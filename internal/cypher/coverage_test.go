@@ -15,7 +15,7 @@ func TestMarkerMethods(t *testing.T) {
 	for _, c := range []Clause{
 		MatchClause{}, CreateClause{}, MergeClause{}, SetClause{}, RemoveClause{},
 		DeleteClause{}, WhereClause{}, ReturnClause{}, WithClause{}, UnwindClause{},
-		ForeachClause{},
+		ForeachClause{}, CallClause{}, NoopClause{},
 	} {
 		c.isClause()
 	}
@@ -26,7 +26,7 @@ func TestMarkerMethods(t *testing.T) {
 		LitExpr{}, ParamExpr{}, VarExpr{}, PropExpr{}, IndexExpr{}, SliceExpr{},
 		ListExpr{}, MapExpr{}, ListCompExpr{}, PatternCompExpr{}, CaseExpr{},
 		BinExpr{}, UnExpr{}, CallExpr{}, ExistsExpr{}, PredCallExpr{}, HasLabelExpr{},
-		StarExpr{},
+		ReduceExpr{}, SubqueryExpr{}, PatternExpr{}, StarExpr{},
 	} {
 		e.isExpr()
 	}
