@@ -47,6 +47,19 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/opencypher/openCypher.git "$RUNNER_TEMP/opencypher"
           test "$(git -C "$RUNNER_TEMP/opencypher" rev-parse HEAD)" = "$OPENCYPHER_TCK_COMMIT"
+      - name: Pin timezone data for the TCK
+        run: |
+          tzdata_dir="$RUNNER_TEMP/tzdata-2022b"
+          zoneinfo_dir="$RUNNER_TEMP/zoneinfo-2022b"
+          mkdir -p "$tzdata_dir" "$zoneinfo_dir"
+          curl --fail --silent --show-error --location \
+            https://data.iana.org/time-zones/releases/tzdata2022b.tar.gz \
+            | tar -xz -C "$tzdata_dir"
+          zic -d "$zoneinfo_dir" "$tzdata_dir"/africa "$tzdata_dir"/antarctica \
+            "$tzdata_dir"/asia "$tzdata_dir"/australasia "$tzdata_dir"/backward \
+            "$tzdata_dir"/etcetera "$tzdata_dir"/europe "$tzdata_dir"/northamerica \
+            "$tzdata_dir"/southamerica
+          echo "ZONEINFO=$zoneinfo_dir" >> "$GITHUB_ENV"
       - name: Run every TCK scenario
         env:
           TCK_FEATURES: ${{ runner.temp }}/opencypher/tck/features
