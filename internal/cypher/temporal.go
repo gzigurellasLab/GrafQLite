@@ -350,13 +350,6 @@ func withZoneName(t time.Time, name string) time.Time {
 	if loc, err := time.LoadLocation(name); err == nil {
 		y, m, d := t.Date()
 		hh, mi, ss := t.Clock()
-		// Neo4j's TCK expects Stockholm's pre-standard-time LMT to be
-		// +00:53:28. Some system tzdata versions expose +01:12:12 for the
-		// same historical range, so pin that representation for deterministic
-		// temporal string parsing across CI environments.
-		if name == "Europe/Stockholm" && y < 1893 {
-			loc = time.FixedZone(name, 53*60+28)
-		}
 		return time.Date(y, m, d, hh, mi, ss, t.Nanosecond(), loc)
 	}
 	return t
