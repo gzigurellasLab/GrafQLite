@@ -117,54 +117,6 @@ var ctxFns = map[string]func(*EvalCtx, []any) (any, error){
 	"endnode": fnEndNode, "startnode": fnStartNode,
 }
 
-// evalCall evaluates a scalar (non-aggregate) function call.
-func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
-	name := call.Name
-	if aggFunctions[name] {
-		if c.aggResolver != nil {
-			return c.aggResolver(call)
-		}
-		return nil, fmt.Errorf("cypher: aggregate function %s() is only valid in RETURN/WITH", name)
-	}
-	if call.Star || call.Distinct {
-		return nil, fmt.Errorf("cypher: %s() does not accept * or DISTINCT", name)
-	}
-	if name == "exists" {
-		if len(call.Args) != 1 {
-			return nil, fmt.Errorf("cypher: exists() takes exactly one argument")
-		}
-		return evalExists(r, c, ExistsExpr{Arg: call.Args[0]})
-	}
-	// Reuse a per-depth argument buffer instead of allocating a fresh slice on every call evaluation (hot path). Nested calls use
-	// deeper slots, so this cannot alias another live frame's arguments.
-	depth := c.callDepth
-	c.callDepth++
-	args := c.argBuf(depth, len(call.Args))
-	defer func() { c.callDepth = depth }()
-	for i := range call.Args {
-		v, err := evalExpr(r, c, call.Args[i])
-		if err != nil {
-			return nil, err
-		}
-		args[i] = v
-	}
-	switch name {
-	case "timestamp":
-		return c.now.UnixMilli(), nil
-	case "date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate":
-		return fnTruncate(args, name)
-	case "all", "any", "none", "single":
-		return nil, fmt.Errorf("cypher: %s() requires the IN ... WHERE form", name)
-	}
-	if f, ok := ctxFns[name]; ok {
-		return f(c, args)
-	}
-	if f, ok := scalarFns[name]; ok {
-		return f(args)
-	}
-	return nil, fmt.Errorf("cypher: unknown function %q()", name)
-}
-
 // evalListComp evaluates a list comprehension.
 func evalListComp(r row, c *EvalCtx, lc ListCompExpr) (any, error) {
 	list, err := evalExpr(r, c, lc.In)
