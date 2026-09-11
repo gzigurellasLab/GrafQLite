@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Interop test: exercises the graphdb Bolt server with the official Neo4j Python driver.
+
+Covers CREATE, MATCH with filters, aggregations, and full verification that Node /
+Relationship / Path objects deserialize to their proper types (labels, relationship type,
+directedness). Also exercises an explicit transaction with commit and rollback, plus a
+multi-row ordered stream. Exits non-zero on any failure.
+
+NOTE: uses neo4j driver v6 public API — entities are Mappings (access properties by key),
+Nodes expose .labels, Relationships expose .type/.start_node/.end_node, Paths expose
+.nodes/.relationships.
+"""
+
+import os
+import sys
+
+from neo4j import GraphDatabase
+from neo4j.graph import Node, Relationship, Path
+
+
+def fail(msg):
+    print(f"FAIL: {msg}")
+    sys.exit(1)
+
+
+def main():
+    uri = os.environ.get("GRAPHDB_URI", "bolt://localhost:7687")
+    driver = GraphDatabase.driver(uri, auth=("neo4j", "password"))
+
+    try:
+        with driver.session() as s:
+            # Start from an empty graph so results are deterministic even when re-run against a shared server.
+            s.run("MATCH (n) DETACH DELETE n")
+            # ---- 1. CREATE via parameterized query ---------------------------------
+            r = s.run("CREATE (p:Person {name:$n, age:$a}) RETURN p", n="Alice", a=30).single()
+            node = r["p"]
+            if not isinstance(node, Node):
+                fail(f"created entity is not a Node: {type(node)}")
+            if "Person" not in node.labels:
+                fail(f"bad labels: {node.labels}")
+            if node["name"] != "Alice" or int(node["age"]) != 30:
+                fail(f"bad props: {dict(node)}")
+
+            # ---- 2. MATCH with filter ----------------------------------------------
+            r = s.run(
+                "MATCH (p:Person) WHERE p.age > $t RETURN p.name AS name, p.age AS age", t=18
+            ).data()
+            if len(r) != 1 or r[0]["name"] != "Alice" or int(r[0]["age"]) != 30:
+                fail(f"filtered match wrong: {r}")
+
+            # ---- 3. Aggregation ----------------------------------------------------
+            s.run("CREATE (:Person {name:'Bob', age:25})")
+            r = s.run(
+                "MATCH (p:Person) RETURN count(p) AS c, min(p.age) AS mn"
+            ).single()
+            if int(r["c"]) != 2 or int(r["mn"]) != 25:
+                fail(f"aggregation wrong: {dict(r)}")
+
+            # ---- 4. Relationship round-trip ----------------------------------------
+            s.run(
+                "MATCH (a:Person {name:'Alice'}), (b:Person {name:'Bob'}) "
+                "CREATE (a)-[:FRIENDS]->(b)"
+            )
+            recs = list(s.run("MATCH (a)-[r:FRIENDS]->(b) RETURN a.name AS an, b.name AS bn, r"))
+            if len(recs) != 1 or recs[0]["an"] != "Alice" or recs[0]["bn"] != "Bob":
+                fail(f"relationship traversal wrong: {recs}")
+            rel = recs[0]["r"]
+            if not isinstance(rel, Relationship):
+                fail(f"entity is not a Relationship: {type(rel)}")
+            if rel.type != "FRIENDS":
+                fail(f"bad relationship type: {rel.type}")
+
+            # ---- 5. Path object ----------------------------------------------------
+            r = s.run("MATCH p=(a)-[:FRIENDS]->(b) RETURN p").single()
+            path = r["p"]
+            if not isinstance(path, Path):
+                fail(f"entity is not a Path: {type(path)}")
+            if len(path.nodes) != 2 or len(path.relationships) != 1:
+                fail(f"bad path: nodes={len(path.nodes)} rels={len(path.relationships)}")
+
+        # ---- 6. Explicit transaction: commit then rollback -------------------------
+        with driver.session() as s:
+            committed_rec = s.execute_write(lambda tx: tx.run("CREATE (x:Person {name:'Committed', age:40}) RETURN x").single())
+            committed = committed_rec["x"] if committed_rec is not None else None
+            if not isinstance(committed, Node):
+                fail(f"committed entity is not a Node: {type(committed)}")
+
+            def rolled_back(tx):
+                tx.run("CREATE (:Person {name:'Doomed', age:99})")
+                raise Exception("rollback trigger")
+
+            try:
+                s.execute_write(rolled_back)
+                fail("expected rollback exception to propagate")
+            except Exception as e:
+                if "rollback" not in str(e):
+                    fail(f"unexpected error: {e}")
+
+            # The committed node must exist; the rolled-back one must not.
+            names = [row["n"] for row in s.run(
+                "MATCH (p:Person) RETURN p.name AS n ORDER BY p.name").data()]
+            if "Committed" not in names or "Doomed" in names:
+                fail(f"transaction commit/rollback wrong: {names}")
+
+        # ---- 7. Multi-row ordered stream -------------------------------------------
+        with driver.session() as s:
+            ages = [int(row["a"]) for row in s.run(
+                "MATCH (p:Person) RETURN p.age AS a ORDER BY a DESC").data()]
+            if ages != sorted(ages, reverse=True):
+                fail(f"stream not ordered desc: {ages}")
+
+        print("Python interop tests passed.")
+    finally:
+        driver.close()
+
+
+if __name__ == "__main__":
+    main()

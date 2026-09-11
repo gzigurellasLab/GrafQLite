@@ -1,0 +1,15 @@
+{
+  "name": "graphdb-interop",
+  "private": true,
+  "type": "module",
+  "description": "Neo4j JS-driver interoperability test for the graphdb Bolt server.",
+  "scripts": {
+    "test": "tsx interop_ts.ts"
+  },
+  "dependencies": {
+    "neo4j-driver": "^5.26.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  }
+}

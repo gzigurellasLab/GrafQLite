@@ -1,0 +1,24 @@
+# Build artifacts and local binaries
+/graphdb
+/bin/
+*.test
+*.out
+*.tmp
+
+# Local databases and storage files
+*.db
+*.db-*
+*.bin
+*.seg
+nodes.bin
+rels.bin
+props.bin
+meta.bin
+
+# Dependency trees used by interoperability checks
+tests/interop/node_modules/
+
+# Editor and OS metadata
+.DS_Store
+.idea/
+.vscode/

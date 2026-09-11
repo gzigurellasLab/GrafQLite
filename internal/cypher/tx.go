@@ -1,0 +1,187 @@
+package cypher
+
+import (
+	"fmt"
+
+	"graphdb/internal/graph"
+)
+
+// TxMode controls whether a procedure may mutate the graph during its execution.
+type TxMode int
+
+const (
+	TxReadOnly TxMode = iota // default: read-only access to the current graph state
+	TxWrite                  // may add/delete nodes, relationships and properties
+)
+
+func (m TxMode) String() string {
+	if m == TxWrite {
+		return "write"
+	}
+	return "read"
+}
+
+// Tx is the transactional handle passed to procedures. It exposes the current graph state for
+// reads and, when in write mode, mutation operations that commit atomically with the enclosing
+// query: a write query executes against a working copy of the graph that is applied only on
+// success (see ExecParams), so an error raised mid-procedure leaves the committed graph
+// unchanged. Procedures never touch the graph package directly; they go through Tx, which lets
+// the engine later swap in WAL-backed or MVCC-aware implementations without changing procedure
+// code. Node/Rel lookups return a nil pointer when the id is absent (matching *graph.Graph).
+type Tx struct {
+	g    *graph.Graph
+	mode TxMode
+}
+
+func newTx(g *graph.Graph, mode TxMode) *Tx { return &Tx{g: g, mode: mode} }
+
+// CanWrite reports whether this transaction permits graph mutation.
+func (t *Tx) CanWrite() bool { return t.mode == TxWrite }
+
+// --- read API (always available) ----------------------------------------------
+
+// NodeCount returns the number of nodes in the graph.
+func (t *Tx) NodeCount() int { return t.g.NodeCount() }
+
+// RelCount returns the number of relationships in the graph.
+func (t *Tx) RelCount() int { return t.g.RelCount() }
+
+// Node returns the node with the given id, or nil if absent.
+func (t *Tx) Node(id uint64) *graph.Node { return t.g.Node(id) }
+
+// Rel returns the relationship with the given id, or nil if absent.
+func (t *Tx) Rel(id uint64) *graph.Relationship { return t.g.Rel(id) }
+
+// Nodes returns every node in the graph (unstable order).
+func (t *Tx) Nodes() []*graph.Node { return t.g.Nodes() }
+
+// Rels returns every relationship in the graph (unstable order).
+func (t *Tx) Rels() []*graph.Relationship { return t.g.Rels() }
+
+// NodeIDsByLabel lists node ids carrying the given label.
+func (t *Tx) NodeIDsByLabel(label string) []uint64 { return t.g.NodesByLabel(label) }
+
+// RelIDsByType lists relationship ids of the given type.
+func (t *Tx) RelIDsByType(relType string) []uint64 { return t.g.RelIDsByType(relType) }
+
+// Labels returns the set of node labels present in the graph, sorted.
+func (t *Tx) Labels() []string { return t.g.Labels() }
+
+// Types returns the set of relationship types present in the graph, sorted.
+func (t *Tx) Types() []string { return t.g.Types() }
+
+// Neighbors returns relationships incident to a node in the given direction; typ may be ""
+// for any type.
+func (t *Tx) Neighbors(id uint64, dir graph.Direction, typ string) []*graph.Relationship {
+	return t.g.Neighbors(id, dir, typ)
+}
+
+// --- write API (require TxWrite mode; mutate the working copy) -----------------
+
+func (t *Tx) checkWrite(op string) error {
+	if !t.CanWrite() {
+		return fmt.Errorf("cypher: procedure attempted a %s in a read-only transaction", op)
+	}
+	return nil
+}
+
+// AddNode creates a new node with the given labels and properties, returning its id.
+func (t *Tx) AddNode(labels []string, props map[string]any) (uint64, error) {
+	if err := t.checkWrite("node create"); err != nil {
+		return 0, err
+	}
+	return t.g.AddNode(labels, props)
+}
+
+// AddRel creates a new relationship of the given type from start to end, returning its id.
+func (t *Tx) AddRel(relType string, start, end uint64, props map[string]any) (uint64, error) {
+	if err := t.checkWrite("relationship create"); err != nil {
+		return 0, err
+	}
+	return t.g.AddRel(relType, start, end, props)
+}
+
+// SetNodeProp sets a property on a node.
+func (t *Tx) SetNodeProp(nodeID uint64, key string, v any) error {
+	if err := t.checkWrite("property set"); err != nil {
+		return err
+	}
+	return t.g.SetNodeProp(nodeID, key, v)
+}
+
+// RemoveNodeProp removes a property from a node.
+func (t *Tx) RemoveNodeProp(nodeID uint64, key string) error {
+	if err := t.checkWrite("property remove"); err != nil {
+		return err
+	}
+	t.g.RemoveNodeProp(nodeID, key)
+	return nil
+}
+
+// ReplaceNodeProps wholesale replaces a node's property map.
+func (t *Tx) ReplaceNodeProps(nodeID uint64, props map[string]any) error {
+	if err := t.checkWrite("property replace"); err != nil {
+		return err
+	}
+	return t.g.ReplaceNodeProps(nodeID, props)
+}
+
+// AddNodeLabel adds a label to a node.
+func (t *Tx) AddNodeLabel(nodeID uint64, label string) error {
+	if err := t.checkWrite("label add"); err != nil {
+		return err
+	}
+	t.g.AddNodeLabel(nodeID, label)
+	return nil
+}
+
+// RemoveNodeLabel removes a label from a node.
+func (t *Tx) RemoveNodeLabel(nodeID uint64, label string) error {
+	if err := t.checkWrite("label remove"); err != nil {
+		return err
+	}
+	t.g.RemoveNodeLabel(nodeID, label)
+	return nil
+}
+
+// SetRelProp sets a property on a relationship.
+func (t *Tx) SetRelProp(relID uint64, key string, v any) error {
+	if err := t.checkWrite("property set"); err != nil {
+		return err
+	}
+	return t.g.SetRelProp(relID, key, v)
+}
+
+// RemoveRelProp removes a property from a relationship.
+func (t *Tx) RemoveRelProp(relID uint64, key string) error {
+	if err := t.checkWrite("property remove"); err != nil {
+		return err
+	}
+	t.g.RemoveRelProp(relID, key)
+	return nil
+}
+
+// ReplaceRelProps wholesale replaces a relationship's property map.
+func (t *Tx) ReplaceRelProps(relID uint64, props map[string]any) error {
+	if err := t.checkWrite("property replace"); err != nil {
+		return err
+	}
+	return t.g.ReplaceRelProps(relID, props)
+}
+
+// DeleteRel removes a relationship from the graph.
+func (t *Tx) DeleteRel(relID uint64) error {
+	if err := t.checkWrite("relationship delete"); err != nil {
+		return err
+	}
+	t.g.DeleteRel(relID)
+	return nil
+}
+
+// DeleteNode removes a node; when detach is true its incident relationships are removed too.
+func (t *Tx) DeleteNode(nodeID uint64, detach bool) error {
+	if err := t.checkWrite("node delete"); err != nil {
+		return err
+	}
+	return t.g.DeleteNode(nodeID, detach)
+}

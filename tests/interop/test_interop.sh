@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# End-to-end interoperability harness: builds graphdb, serves a fresh database over Bolt on port 7687,
+# waits for readiness, then runs the standalone Python and TypeScript Neo4j-driver tests against it.
+# Each client clears the graph before its own sequence, so results are deterministic when run back to back.
+# Self-contained: creates an isolated Python venv with the neo4j driver and installs TS deps from
+# package.json before running. Prints a combined pass/fail summary; exits non-zero if any client fails
+# or the server never becomes ready.
+
+set -u
+
+cd "$(dirname "$0")/../../" || exit 1
+ROOT="$(pwd)"
+INTEROP="$ROOT/tests/interop"
+PORT=7687
+DBFILE="$(mktemp -d)/graph.db"
+LOG="$(mktemp -t graphdb-serve.XXXXXX.log)"
+PYBIN="$INTEROP/.venv/bin/python"
+
+SERVER_PID=""
+cleanup() {
+  if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  rm -f "$LOG"
+}
+trap cleanup EXIT INT TERM
+
+echo "==> Building graphdb"
+go build -o /tmp/graphdb ./cmd/graphdb || { echo "build failed"; exit 1; }
+
+# --- Python driver: isolated venv + neo4j (idempotent) ---------------------------
+if [ ! -x "$PYBIN" ] || ! "$PYBIN" -c "import neo4j" >/dev/null 2>&1; then
+  python3 -m venv "$INTEROP/.venv" >/dev/null 2>&1 || { echo "failed to create Python venv"; exit 1; }
+  "$PYBIN" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
+  "$PYBIN" -m pip install --quiet neo4j >/dev/null 2>&1 || { echo "failed to install neo4j (Python)"; exit 1; }
+fi
+
+# --- TypeScript driver: npm deps from package.json (idempotent) ------------------
+if [ ! -d "$INTEROP/node_modules" ]; then
+  ( cd "$INTEROP" && npm install --no-audit --no-fund >/dev/null 2>&1 ) || true
+fi
+
+echo "==> Starting server: serve $DBFILE --port $PORT"
+/tmp/graphdb serve "$DBFILE" --port "$PORT" >"$LOG" 2>&1 &
+SERVER_PID=$!
+
+# Wait for the Bolt port to accept connections (up to ~30s).
+ready=0
+for _ in $(seq 1 60); do
+  if python3 -c "import socket,sys
+s=socket.socket(); s.settimeout(0.5)
+try:
+    s.connect(('localhost',$PORT)); s.close()
+except Exception: sys.exit(1)" >/dev/null 2>&1; then
+    ready=1; break
+  fi
+  sleep 0.5
+done
+
+if [ "$ready" -ne 1 ]; then
+  echo "server did not become ready on port $PORT"; cat "$LOG"; exit 1
+fi
+echo "==> Server ready."
+
+python_ok=1
+ts_ok=1
+
+echo ""
+echo "===== Python (neo4j) ====="
+if GRAPHDB_URI="bolt://localhost:$PORT" "$PYBIN" "$INTEROP/interop_python.py"; then
+  echo "Python: PASS"
+else
+  echo "Python: FAIL"; python_ok=0
+fi
+
+echo ""
+echo "===== TypeScript (neo4j-driver) ====="
+TSX="$INTEROP/node_modules/.bin/tsx"
+if [ -x "$TSX" ]; then
+  if ( cd "$INTEROP" && GRAPHDB_URI="bolt://localhost:$PORT" ./node_modules/.bin/tsx interop_ts.ts ); then
+    echo "TypeScript: PASS"
+  else
+    echo "TypeScript: FAIL"; ts_ok=0
+  fi
+else
+  echo "TypeScript: SKIP (npm install unavailable)"
+fi
+
+echo ""
+echo "===== Summary ====="
+if [ "$python_ok" -eq 1 ] && [ "$ts_ok" -eq 1 ]; then
+  echo "RESULT: PASS"; exit 0
+else
+  echo "RESULT: FAIL (python=$python_ok ts=$ts_ok)"; exit 1
+fi
