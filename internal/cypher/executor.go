@@ -2,7 +2,6 @@ package cypher
 
 import (
 	"fmt"
-	"time"
 
 	"graphdb/internal/graph"
 )
@@ -131,108 +130,6 @@ func execClausesFrom(g *graph.Graph, clauses []Clause, p Params, startRows []row
 	}
 	// A query without RETURN produces no rows (as in Neo4j).
 	return &Result{}, nil
-}
-
-// runClauses executes a clause list, returning the intermediate rows and the
-// final projected result (nil when there was no RETURN).
-func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]row, *Result, error) {
-	ctx := NewEvalCtx(g, p)
-	rows := startRows
-	var final *Result
-	qStart := time.Now() // query-level tracing: total duration + result size; fires on every return path.
-	var qErr error
-	defer func() {
-		nrows := 0
-		if final != nil {
-			nrows = len(final.Rows)
-		} else if rows != nil {
-			nrows = len(rows)
-		}
-		logQuery(time.Since(qStart), nrows, qErr)
-	}()
-	// generate candidate rows via ANN instead of a full scan. WHERE/projection/ORDER/LIMIT then run unchanged on those
-	// candidates, so results match scanning exactly but cost far less on large graphs (nothing beyond the ANN window is
-	// materialized).
-	vsPlan, vsOK := detectVectorSeek(clauses)
-	vsUsed := false
-	// A predicate anywhere before the projection (folded MATCH ... WHERE or a standalone WHERE) makes lossy post-filtering of an
-	// ANN window unsafe for Top-K recall; such queries take the exact scan path instead.
-	vsFiltered := false
-	if vsOK {
-		for _, cc := range clauses {
-			if wc, isW := cc.(WhereClause); isW && wc.Expr != nil {
-				vsFiltered = true
-				break
-			}
-		}
-	}
-
-	for _, clause := range clauses {
-		var err error
-		clauseStart := time.Now() // per-clause tracing: kind + row counts + duration when a logger is installed (no-op otherwise).
-		rowsIn, kind := len(rows), clauseKind(clause)
-		switch c := clause.(type) {
-		case MatchClause:
-			if vsOK && !vsUsed && len(c.Patterns) == 1 && patternAnchoredAt(c.Patterns[0], vsPlan.NodeVar) {
-				vsUsed = true
-				// Cost-based stage ordering for vector search: with no predicate, ANN seek is the cheap (effectively exact) Top-K
-				// path; with a predicate, post-filtering an ANN window cannot guarantee recall under arbitrary predicates, so use
-				// the exact label-indexed match + filter. Downstream ORDER BY / LIMIT then rank and truncate correctly either way.
-				if c.Where == nil && !vsFiltered {
-					rows, err = vectorSeekCandidates(g, p, vsPlan) // ANN fast path (no lossy post-filter)
-				} else {
-					rows, err = execMatch(g, rows, c, p) // exact filtered scan + its WHERE
-				}
-			} else {
-				rows, err = execMatch(g, rows, c, p)
-			}
-			if err == nil {
-				ctx.boundCols = matchBoundVars(ctx.boundCols, c.Patterns)
-			}
-		case WhereClause:
-			rows, err = execWhere(ctx, rows, c.Expr)
-		case CreateClause:
-			rows, err = execCreate(g, rows, c, p)
-			if err == nil {
-				ctx.boundCols = matchBoundVars(ctx.boundCols, c.Patterns)
-			}
-		case MergeClause:
-			rows, err = execMerge(g, rows, c, p)
-		case SetClause:
-			err = execSet(ctx, g, rows, c)
-		case RemoveClause:
-			err = execRemove(ctx, g, rows, c)
-		case DeleteClause:
-			err = execDelete(ctx, g, rows, c)
-		case UnwindClause:
-			rows, err = execUnwind(ctx, rows, c)
-			if err == nil && c.As != "" {
-				ctx.boundCols = append(ctx.boundCols, c.As)
-			}
-		case ForeachClause:
-			err = execForeach(ctx, g, rows, c)
-		case CallClause:
-			rows, err = execCall(g, p, rows, c)
-		case ReturnClause:
-			var res *Result
-			res, err = project(ctx, rows, c.Projection)
-			if err == nil {
-				final = res
-			}
-			rows = nil
-		case WithClause:
-			rows, err = projectRows(ctx, rows, c.Projection)
-			if err == nil {
-				ctx.boundCols = projectionOutCols(c.Projection, ctx.boundCols)
-			}
-		}
-		if err != nil {
-			qErr = err // surfaced by the deferred query-level trace record.
-			return nil, nil, err
-		}
-		logClause(kind, rowsIn, len(rows), time.Since(clauseStart))
-	}
-	return rows, final, nil
 }
 
 // optionalMatchRows implements OPTIONAL MATCH for a single pattern against each
