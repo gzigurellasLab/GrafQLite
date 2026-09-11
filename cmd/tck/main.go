@@ -31,6 +31,7 @@ func main() {
 	sort.Strings(featurePaths)
 
 	runner := tck.NewRunner()
+	runner.Strict = os.Getenv("TCK_STRICT") == "1"
 	parseFailed := false
 	for _, p := range featurePaths {
 		f, err := tck.ParseFile(p)

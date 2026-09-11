@@ -517,7 +517,7 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if err != nil {
 		return err
 	}
-	m, ok := val.(map[string]any)
+	m, ok := propertiesForSetAll(val)
 	if !ok {
 		return fmt.Errorf("cypher: SET = requires a map, got %s", describe(val))
 	}
@@ -542,6 +542,21 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		return fmt.Errorf("cypher: SET target must be a node or relationship, got %s", describe(tv))
 	}
 	return nil
+}
+
+// propertiesForSetAll normalizes the two equivalent Cypher RHS forms accepted by SET =:
+// a literal/map expression or another node/relationship whose properties are copied.
+func propertiesForSetAll(value any) (map[string]any, bool) {
+	switch v := value.(type) {
+	case map[string]any:
+		return v, true
+	case *graph.Node:
+		return map[string]any(v.Props), true
+	case *graph.Relationship:
+		return map[string]any(v.Props), true
+	default:
+		return nil, false
+	}
 }
 
 // addNodeLabelsItem applies SET n += labels (or SET labels(n) = ...): it adds each label to the target node. A null target is ignored (Neo4j behavior).

@@ -129,10 +129,17 @@ fi
 echo "CLI feature demo passed"
 
 if [ -n "${TCK_FEATURES:-}" ]; then
-    echo "==> 7/7 openCypher TCK (features: ${TCK_FEATURES})"
-    go build -o "$BIN/tck" ./cmd/tck
-    "$BIN/tck" "$TCK_FEATURES" | tee "$BIN/tck.out"
-    echo "TCK run complete (informational; not a gate)."
+	 echo "==> 7/7 openCypher TCK (features: ${TCK_FEATURES})"
+	 go build -o "$BIN/tck" ./cmd/tck
+	 TCK_STRICT="${TCK_STRICT:-0}" "$BIN/tck" "$TCK_FEATURES" | tee "$BIN/tck.out"
+	 if [ "${TCK_STRICT:-0}" = "1" ]; then
+		 if ! grep -q 'failed: 0' "$BIN/tck.out" || ! grep -q 'skipped: 0' "$BIN/tck.out"; then
+			 echo "FAIL: strict openCypher TCK requires failed: 0 and skipped: 0" >&2
+			 exit 1
+		 fi
+	 else
+		 echo "TCK run complete (non-strict mode)."
+	 fi
 fi
 
 echo

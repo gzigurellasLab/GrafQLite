@@ -23,6 +23,7 @@ type Result struct {
 // Runner executes TCK scenarios against the engine.
 type Runner struct {
 	SkipFunc func(sc *Scenario) bool
+	Strict   bool // treat scenarios selected by SkipFunc as failures instead of silently skipping them
 	Total    int
 	Passed   int
 	Failed   int
@@ -58,6 +59,14 @@ func (r *Runner) RunFeature(f *Feature) {
 func (r *Runner) RunScenario(feature string, sc *Scenario) {
 	res := Result{Feature: feature, Scenario: sc.Name}
 	if r.SkipFunc(sc) {
+		if r.Strict {
+			res.Failed = true
+			res.Reason = "scenario skipped in strict TCK mode: unsupported setup"
+			r.Failed++
+			r.Total++
+			r.Failures = append(r.Failures, res)
+			return
+		}
 		res.Skipped = true
 		res.Reason = "unsupported setup"
 		r.Skipped++

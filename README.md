@@ -27,6 +27,8 @@ go run ./cmd/tck /path/to/opencypher/tck/features
 
 The runner exits non-zero when a feature cannot be parsed or a scenario fails.
 Set `OPENCYPHER_TCK` when running the optional parser diagnostic test.
+CI runs the official openCypher corpus in strict mode. In that mode every
+scenario must execute: both `failed: 0` and `skipped: 0` are required.
 
 ## Durability and recovery
 

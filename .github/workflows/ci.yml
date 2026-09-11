@@ -31,3 +31,24 @@ jobs:
           cache: true
       - run: ./check.sh full
       - run: go test -bench=Disk -benchmem ./internal/diskstorage
+
+  opencypher-tck:
+    name: Strict openCypher TCK
+    runs-on: ubuntu-latest
+    env:
+      OPENCYPHER_TCK_COMMIT: 677cbafabb8c3c5eed458fd3b1ec0daec8d67d23
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Fetch pinned openCypher corpus
+        run: |
+          git clone --depth 1 https://github.com/opencypher/openCypher.git "$RUNNER_TEMP/opencypher"
+          test "$(git -C "$RUNNER_TEMP/opencypher" rev-parse HEAD)" = "$OPENCYPHER_TCK_COMMIT"
+      - name: Run every TCK scenario
+        env:
+          TCK_FEATURES: ${{ runner.temp }}/opencypher/tck/features
+          TCK_STRICT: "1"
+        run: ./check.sh fast
