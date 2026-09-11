@@ -81,6 +81,8 @@ jobs:
         with:
           name: cli-binaries
           path: ${{ runner.temp }}/grafqlite-bin
+      - name: Restore executable permissions
+        run: chmod +x "$RUNNER_TEMP/grafqlite-bin/gql" "$RUNNER_TEMP/grafqlite-bin/mcpdemo"
       - name: Run MCP demo
         run: |
           db="$RUNNER_TEMP/mcp-demo.db"
