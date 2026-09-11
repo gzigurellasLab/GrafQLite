@@ -14,10 +14,14 @@ go test ./...
 go vet ./...
 ./check.sh fast   # quick local checks
 ./check.sh full   # race-enabled and integration checks
+./check.sh coverage  # coverage gates only
+TCK_FEATURES=/path/to/opencypher/tck/features TCK_STRICT=1 ./check.sh tck
 ```
 
-The remote CI runs both modes. The fast job is intended for frequent local
-feedback; the full job also runs the disk backend benchmarks.
+The remote CI splits static checks, package-level race tests, coverage, smoke
+tests, the strict openCypher TCK and disk benchmarks into independent jobs. The
+package race tests run in parallel; `fast` and `full` remain convenient local
+aggregate commands.
 
 The optional openCypher TCK runner needs a checked-out feature directory:
 

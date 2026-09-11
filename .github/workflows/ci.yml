@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
+env:
+  GOFLAGS: -mod=readonly
+
 jobs:
-  fast:
-    name: Fast checks
+  static:
+    name: Build, format and vet
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,10 +21,48 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: ./check.sh fast
+      - name: Check formatting
+        run: test -z "$(gofmt -l cmd internal)"
+      - name: Vet
+        run: go vet ./...
+      - name: Build command binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/grafqlite-bin"
+          go build -o "$RUNNER_TEMP/grafqlite-bin/gql" ./cmd/graphdb
+          go build -o "$RUNNER_TEMP/grafqlite-bin/mcpdemo" ./cmd/mcpdemo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-binaries
+          path: ${{ runner.temp }}/grafqlite-bin
 
-  full:
-    name: Full race and integration checks
+  race-tests:
+    name: Race tests (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - ./internal/bolt
+          - ./internal/boltserver
+          - ./internal/cypher
+          - ./internal/db
+          - ./internal/diskstorage
+          - ./internal/graph
+          - ./internal/mcpserver
+          - ./internal/storage
+          - ./internal/tck
+          - ./internal/vectordb
+          - ./internal/wal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race -count=1 ${{ matrix.package }}
+
+  coverage:
+    name: Coverage gates
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,14 +70,33 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: ./check.sh full
-      - run: go test -bench=Disk -benchmem ./internal/diskstorage
+      - run: ./check.sh coverage
 
-  opencypher-tck:
+  smoke:
+    name: MCP and CLI smoke tests
+    runs-on: ubuntu-latest
+    needs: static
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-binaries
+          path: ${{ runner.temp }}/grafqlite-bin
+      - name: Run MCP demo
+        run: |
+          db="$RUNNER_TEMP/mcp-demo.db"
+          "$RUNNER_TEMP/grafqlite-bin/mcpdemo" "$RUNNER_TEMP/grafqlite-bin/gql" "$db"
+          "$RUNNER_TEMP/grafqlite-bin/gql" stats "$db" | grep -q '"nodes": 3'
+      - name: Run CLI feature smoke test
+        run: |
+          db="$RUNNER_TEMP/features.db"
+          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$db" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (a {name:"Alice"}) -[:KNOWS*2]-> (c) RETURN c.name' | grep -q '"Carol"'
+          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$db" 'MATCH (n {name:"Bob"}) SET n.age = 26'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (n:Person) RETURN sum(n.age) AS total' | grep -q '91'
+
+  openCypher-tck:
     name: Strict openCypher TCK
     runs-on: ubuntu-latest
-    env:
-      OPENCYPHER_TCK_COMMIT: 677cbafabb8c3c5eed458fd3b1ec0daec8d67d23
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -44,6 +104,8 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Fetch pinned openCypher corpus
+        env:
+          OPENCYPHER_TCK_COMMIT: 677cbafabb8c3c5eed458fd3b1ec0daec8d67d23
         run: |
           git clone --depth 1 https://github.com/opencypher/openCypher.git "$RUNNER_TEMP/opencypher"
           test "$(git -C "$RUNNER_TEMP/opencypher" rev-parse HEAD)" = "$OPENCYPHER_TCK_COMMIT"
@@ -64,4 +126,15 @@ jobs:
         env:
           TCK_FEATURES: ${{ runner.temp }}/opencypher/tck/features
           TCK_STRICT: "1"
-        run: ./check.sh fast
+        run: ./check.sh tck
+
+  disk-benchmarks:
+    name: Disk storage benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -run '^$' -bench=Disk -benchmem ./internal/diskstorage

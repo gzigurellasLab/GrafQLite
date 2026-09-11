@@ -19,8 +19,8 @@ STORAGE_COVERAGE_FLOOR="${STORAGE_COVERAGE_FLOOR:-60.0}"
 DISKSTORAGE_COVERAGE_FLOOR="${DISKSTORAGE_COVERAGE_FLOOR:-60.0}"
 MCP_COVERAGE_FLOOR="${MCP_COVERAGE_FLOOR:-30.0}"
 MODE="${1:-full}"
-if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ]; then
-    echo "usage: $0 [fast|full]" >&2
+if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ] && [ "$MODE" != "coverage" ] && [ "$MODE" != "tck" ]; then
+    echo "usage: $0 [fast|full|coverage|tck]" >&2
     exit 2
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,6 +28,23 @@ cd "$ROOT"
 
 BIN="$(mktemp -d)"
 trap 'rm -rf "$BIN"' EXIT
+
+if [ "$MODE" = "tck" ]; then
+    if [ -z "${TCK_FEATURES:-}" ]; then
+        echo "FAIL: TCK_FEATURES must point to the openCypher feature directory" >&2
+        exit 2
+    fi
+    echo "==> openCypher TCK (features: ${TCK_FEATURES})"
+    go build -o "$BIN/tck" ./cmd/tck
+    TCK_STRICT="${TCK_STRICT:-0}" "$BIN/tck" "$TCK_FEATURES" | tee "$BIN/tck.out"
+    if [ "${TCK_STRICT:-0}" = "1" ]; then
+        if ! grep -q 'failed: 0' "$BIN/tck.out" || ! grep -q 'skipped: 0' "$BIN/tck.out"; then
+            echo "FAIL: strict openCypher TCK requires failed: 0 and skipped: 0" >&2
+            exit 1
+        fi
+    fi
+    exit 0
+fi
 
 echo "==> 0/5 gofmt"
 UNFORMATTED="$(gofmt -l .)"
@@ -37,18 +54,20 @@ if [ -n "$UNFORMATTED" ]; then
     exit 1
 fi
 
-echo "==> 1/5 go build"
-go build ./...
+if [ "$MODE" != "coverage" ]; then
+    echo "==> 1/5 go build"
+    go build ./...
 
-echo "==> 2/6 go vet"
-go vet ./...
+    echo "==> 2/6 go vet"
+    go vet ./...
 
-if [ "$MODE" = "full" ]; then
-    echo "==> 3/6 go test -race (full)"
-    go test -race ./...
-else
-    echo "==> 3/6 go test (fast)"
-    go test ./...
+    if [ "$MODE" = "full" ]; then
+        echo "==> 3/6 go test -race (full)"
+        go test -race ./...
+    else
+        echo "==> 3/6 go test (fast)"
+        go test ./...
+    fi
 fi
 
 echo "==> 4/6 coverage gate (Cypher floor >= ${COVERAGE_FLOOR}%, target ${COVERAGE_TARGET}%)"
@@ -83,6 +102,10 @@ check_package_coverage ./internal/graph "$GRAPH_COVERAGE_FLOOR"
 check_package_coverage ./internal/storage "$STORAGE_COVERAGE_FLOOR"
 check_package_coverage ./internal/diskstorage "$DISKSTORAGE_COVERAGE_FLOOR"
 check_package_coverage ./internal/mcpserver "$MCP_COVERAGE_FLOOR"
+
+if [ "$MODE" = "coverage" ]; then
+    exit 0
+fi
 
 echo "==> 5/6 MCP end-to-end demo"
 go build -o "$BIN/gql" ./cmd/graphdb
@@ -135,7 +158,7 @@ if [ -n "${TCK_FEATURES:-}" ]; then
 	 if [ "${TCK_STRICT:-0}" = "1" ]; then
 		 if ! grep -q 'failed: 0' "$BIN/tck.out" || ! grep -q 'skipped: 0' "$BIN/tck.out"; then
 			 echo "FAIL: strict openCypher TCK requires failed: 0 and skipped: 0" >&2
-			 exit 1
+			exit 1
 		 fi
 	 else
 		 echo "TCK run complete (non-strict mode)."
