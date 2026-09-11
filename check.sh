@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Automated verification for the graphdb project.
+# Automated verification for the GrafQLite project.
 #
 # Runs, in order:
 #   1. go build ./...          — everything compiles
@@ -85,15 +85,15 @@ check_package_coverage ./internal/diskstorage "$DISKSTORAGE_COVERAGE_FLOOR"
 check_package_coverage ./internal/mcpserver "$MCP_COVERAGE_FLOOR"
 
 echo "==> 5/6 MCP end-to-end demo"
-go build -o "$BIN/graphdb" ./cmd/graphdb
+go build -o "$BIN/gql" ./cmd/graphdb
 go build -o "$BIN/mcpdemo" ./cmd/mcpdemo
 DB="$BIN/demo.db"
 rm -f "$DB"
-"$BIN/mcpdemo" "$BIN/graphdb" "$DB"
+"$BIN/mcpdemo" "$BIN/gql" "$DB"
 
-# Persistence across process restarts: a fresh graphdb process must read
+# Persistence across process restarts: a fresh gql process must read
 # the data the MCP client wrote.
-STATS="$("$BIN/graphdb" stats "$DB")"
+STATS="$("$BIN/gql" stats "$DB")"
 echo "$STATS"
 if ! echo "$STATS" | grep -q '"nodes": 3'; then
     echo "FAIL: expected 3 persisted nodes after restart (Alice, Bob, Mallory)"
@@ -105,23 +105,23 @@ echo "==> 6/6 CLI feature demo"
 FEAT="$BIN/features.db"
 rm -f "$FEAT"
 # MERGE (idempotent), SET, aggregation, var-length path, DELETE/DETACH.
-"$BIN/graphdb" exec "$FEAT" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})' >/dev/null
-OUT="$("$BIN/graphdb" query "$FEAT" 'MATCH (a {name:"Alice"}) -[:KNOWS*2]-> (c) RETURN c.name')"
+"$BIN/gql" exec "$FEAT" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})' >/dev/null
+OUT="$("$BIN/gql" query "$FEAT" 'MATCH (a {name:"Alice"}) -[:KNOWS*2]-> (c) RETURN c.name')"
 echo "$OUT"
 if ! echo "$OUT" | grep -q '"Carol"'; then
     echo "FAIL: var-length path demo"
     exit 1
 fi
-"$BIN/graphdb" exec "$FEAT" 'MATCH (n {name:"Bob"}) SET n.age = 26' >/dev/null
-OUT="$("$BIN/graphdb" query "$FEAT" 'MATCH (n:Person) RETURN sum(n.age) AS total')"
+"$BIN/gql" exec "$FEAT" 'MATCH (n {name:"Bob"}) SET n.age = 26' >/dev/null
+OUT="$("$BIN/gql" query "$FEAT" 'MATCH (n:Person) RETURN sum(n.age) AS total')"
 echo "$OUT"
 if ! echo "$OUT" | grep -q '91'; then
     echo "FAIL: aggregation demo (sum)"
     exit 1
 fi
-OUT="$("$BIN/graphdb" exec "$FEAT" 'MATCH (b {name:"Bob"}) DETACH DELETE b')"
+OUT="$("$BIN/gql" exec "$FEAT" 'MATCH (b {name:"Bob"}) DETACH DELETE b')"
 echo "$OUT"
-OUT="$("$BIN/graphdb" stats "$FEAT")"
+OUT="$("$BIN/gql" stats "$FEAT")"
 if echo "$OUT" | grep -q '"nodes": 3'; then
     echo "FAIL: DETACH DELETE demo"
     exit 1

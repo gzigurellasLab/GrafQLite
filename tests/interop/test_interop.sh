@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end interoperability harness: builds graphdb, serves a fresh database over Bolt on port 7687,
+# End-to-end interoperability harness: builds gql, serves a fresh database over Bolt on port 7687,
 # waits for readiness, then runs the standalone Python and TypeScript Neo4j-driver tests against it.
 # Each client clears the graph before its own sequence, so results are deterministic when run back to back.
 # Self-contained: creates an isolated Python venv with the neo4j driver and installs TS deps from
@@ -13,7 +13,7 @@ ROOT="$(pwd)"
 INTEROP="$ROOT/tests/interop"
 PORT=7687
 DBFILE="$(mktemp -d)/graph.db"
-LOG="$(mktemp -t graphdb-serve.XXXXXX.log)"
+LOG="$(mktemp -t gql-serve.XXXXXX.log)"
 PYBIN="$INTEROP/.venv/bin/python"
 
 SERVER_PID=""
@@ -26,8 +26,8 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "==> Building graphdb"
-go build -o /tmp/graphdb ./cmd/graphdb || { echo "build failed"; exit 1; }
+echo "==> Building gql"
+go build -o /tmp/gql ./cmd/graphdb || { echo "build failed"; exit 1; }
 
 # --- Python driver: isolated venv + neo4j (idempotent) ---------------------------
 if [ ! -x "$PYBIN" ] || ! "$PYBIN" -c "import neo4j" >/dev/null 2>&1; then
@@ -42,7 +42,7 @@ if [ ! -d "$INTEROP/node_modules" ]; then
 fi
 
 echo "==> Starting server: serve $DBFILE --port $PORT"
-/tmp/graphdb serve "$DBFILE" --port "$PORT" >"$LOG" 2>&1 &
+/tmp/gql serve "$DBFILE" --port "$PORT" >"$LOG" 2>&1 &
 SERVER_PID=$!
 
 # Wait for the Bolt port to accept connections (up to ~30s).

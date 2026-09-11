@@ -1,8 +1,8 @@
-// Command mcpdemo is an MCP client that connects over stdio to a graphdb
+// Command mcpdemo is an MCP client that connects over stdio to GrafQLite
 // server, runs a scripted session (stats, CREATE, MATCH), and asserts the
 // results. It exits 0 on success and non-zero on any assertion failure.
 //
-// Usage: mcpdemo <graphdb-binary> <file.db>
+// Usage: mcpdemo <gql-binary> <file.db>
 //
 // The database file is created fresh by the server.
 package main
@@ -19,7 +19,7 @@ import (
 
 func main() {
 	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: mcpdemo <graphdb-binary> <file.db>")
+		fmt.Fprintln(os.Stderr, "usage: mcpdemo <gql-binary> <file.db>")
 		os.Exit(2)
 	}
 	bin, dbPath := os.Args[1], os.Args[2]

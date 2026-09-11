@@ -1,4 +1,4 @@
-// Command bench1b loads a large directed graph into graphdb's compact CSR (DenseStorage) engine and traverses all of its
+// Command bench1b loads a large directed graph into GrafQLite's compact CSR (DenseStorage) engine and traverses all of its
 // edges through the real Cypher executor, reporting wall-clock time and peak RSS. It is used to compare single-instance
 // edge-traversal performance against Neo4j at 1B-node / 1B-edge scale.
 //

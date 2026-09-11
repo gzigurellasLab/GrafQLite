@@ -1,5 +1,5 @@
 // Command nrefcmp runs Cypher queries from a file (one per line, blank lines and
-// '#' comments ignored) against the in-memory graphdb engine and prints one
+// '#' comments ignored) against the in-memory GrafQLite engine and prints one
 // normalized result value per query for side-by-side comparison with Neo4j.
 package main
 

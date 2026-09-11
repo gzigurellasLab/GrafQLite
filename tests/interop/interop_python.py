@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interop test: exercises the graphdb Bolt server with the official Neo4j Python driver.
+"""Interop test: exercises the GrafQLite Bolt server with the official Neo4j Python driver.
 
 Covers CREATE, MATCH with filters, aggregations, and full verification that Node /
 Relationship / Path objects deserialize to their proper types (labels, relationship type,

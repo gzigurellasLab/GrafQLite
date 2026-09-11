@@ -1,6 +1,6 @@
-# graphdb
+# GrafQLite
 
-`graphdb` is a Go property-graph database prototype with a Cypher query engine,
+`GrafQLite` is a Go property-graph database prototype with a Cypher query engine,
 durable snapshot/WAL storage, Bolt protocol support, MCP integration, and
 optional disk-backed graph storage.
 
@@ -47,22 +47,22 @@ frames after the snapshot and ignores a torn final frame.
 The CLI binds to localhost by default:
 
 ```sh
-graphdb serve ./data --port 7687
+gql serve ./data --port 7687
 ```
 
 For a deliberate network bind, specify `--listen` and enable authentication:
 
 ```sh
-graphdb serve ./data --listen 0.0.0.0 --port 7687 \
-  --user graphdb --password 'use-a-secret-from-your-secret-store'
+gql serve ./data --listen 0.0.0.0 --port 7687 \
+  --user gql --password 'use-a-secret-from-your-secret-store'
 ```
 
 The CLI can terminate TLS directly when a certificate and private key are
 available:
 
 ```sh
-graphdb serve ./data --listen 0.0.0.0 --tls-cert server.crt --tls-key server.key \
-  --user graphdb --password 'use-a-secret-from-your-secret-store'
+gql serve ./data --listen 0.0.0.0 --tls-cert server.crt --tls-key server.key \
+  --user gql --password 'use-a-secret-from-your-secret-store'
 ```
 
 TLS requires version 1.2 or newer. Certificate rotation currently requires a

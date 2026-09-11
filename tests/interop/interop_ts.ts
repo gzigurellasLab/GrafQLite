@@ -1,4 +1,4 @@
-// Interop test: exercises the graphdb Bolt server with the official Neo4j JS driver.
+// Interop test: exercises the GrafQLite Bolt server with the official Neo4j JS driver.
 // Mirrors interop_python.py — CREATE, MATCH with filters, aggregations, Node/Relationship/
 // Path type verification, and an explicit transaction (commit + rollback). Exits non-zero on failure.
 

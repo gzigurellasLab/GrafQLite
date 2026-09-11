@@ -1,4 +1,4 @@
-// Command tck runs the openCypher TCK feature files against the graphdb
+// Command tck runs the openCypher TCK feature files against GrafQLite
 // engine and reports pass/fail/skip per scenario.
 //
 // Usage: tck <features-dir> [<features-dir>...]

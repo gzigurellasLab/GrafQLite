@@ -1,12 +1,12 @@
-// Command graphdb is the CLI for the single-file property-graph database.
+// Command gql is the GrafQLite CLI for the single-file property-graph database.
 //
 // Subcommands:
 //
-//	graphdb init  <file.db>              create an empty database
-//	graphdb query <file.db> "<cypher>"   run a read query, print JSON
-//	graphdb exec  <file.db> "<cypher>"   run any query (writes commit), print JSON
-//	graphdb stats <file.db>              print node/rel counts, labels, types
-//	graphdb mcp   <file.db>              serve the MCP protocol over stdio
+//	gql init  <file.db>              create an empty database
+//	gql query <file.db> "<cypher>"   run a read query, print JSON
+//	gql exec  <file.db> "<cypher>"   run any query (writes commit), print JSON
+//	gql stats <file.db>              print node/rel counts, labels, types
+//	gql mcp   <file.db>              serve the MCP protocol over stdio
 package main
 
 import (
@@ -40,19 +40,19 @@ func main() {
 	case "help", "-h", "--help":
 		usage()
 	default:
-		fmt.Fprintf(os.Stderr, "graphdb: unknown command %q\n", os.Args[1])
+		fmt.Fprintf(os.Stderr, "gql: unknown command %q\n", os.Args[1])
 		usage()
 	}
 }
 
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
-  graphdb init  <file.db>
-  graphdb query <file.db> "<cypher>"
-  graphdb exec  <file.db> "<cypher>"
-  graphdb stats <file.db>
-  graphdb mcp   <file.db>
-	graphdb serve <file.db> [--listen ADDR] [--port N] [--user USER --password PASS]
+	gql init  <file.db>
+	gql query <file.db> "<cypher>"
+	gql exec  <file.db> "<cypher>"
+	gql stats <file.db>
+	gql mcp   <file.db>
+	gql serve <file.db> [--listen ADDR] [--port N] [--user USER --password PASS]
                     [--tls-cert FILE --tls-key FILE]
 `)
 	os.Exit(2)
@@ -60,7 +60,7 @@ func usage() {
 
 func needArgs(args []string, n int) {
 	if len(args) < n {
-		fmt.Fprintln(os.Stderr, "graphdb: missing arguments")
+		fmt.Fprintln(os.Stderr, "gql: missing arguments")
 		usage()
 	}
 }
@@ -160,9 +160,9 @@ func cmdServe(args []string) {
 	defer d.Close()
 	var srv *boltserver.Server
 	if user != "" {
-		srv = boltserver.NewServerWithAuth(d, "graphdb 1.0", user, password)
+		srv = boltserver.NewServerWithAuth(d, "GrafQLite 1.0", user, password)
 	} else {
-		srv = boltserver.NewServer(d, "graphdb 1.0")
+		srv = boltserver.NewServer(d, "GrafQLite 1.0")
 	}
 	addr := net.JoinHostPort(listen, port)
 	var ln net.Listener
@@ -185,6 +185,6 @@ func cmdServe(args []string) {
 }
 
 func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "graphdb:", err)
+	fmt.Fprintln(os.Stderr, "gql:", err)
 	os.Exit(1)
 }

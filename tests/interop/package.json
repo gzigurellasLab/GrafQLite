@@ -1,8 +1,8 @@
 {
-  "name": "graphdb-interop",
+  "name": "grafqlite-interop",
   "private": true,
   "type": "module",
-  "description": "Neo4j JS-driver interoperability test for the graphdb Bolt server.",
+  "description": "Neo4j JS-driver interoperability test for the GrafQLite Bolt server.",
   "scripts": {
     "test": "tsx interop_ts.ts"
   },
