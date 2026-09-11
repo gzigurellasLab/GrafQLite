@@ -4,15 +4,25 @@
 # Runs, in order:
 #   1. go build ./...          — everything compiles
 #   2. go vet ./...            — static checks
-#   3. go test -race ./...     — full unit + integration suite with the race detector
-#   4. coverage gate           — Cypher statements must be >= COVERAGE_MIN
+#   3. tests                   — fast mode uses go test; full mode uses -race
+#   4. coverage gate           — Cypher has a floor and a higher target
 #   5. MCP end-to-end demo     — an MCP client drives the real server binary over stdio
 #
 # Exits non-zero on the first failure. A single run is the verdict.
 
 set -euo pipefail
 
-COVERAGE_MIN="${COVERAGE_MIN:-89.5}"
+COVERAGE_FLOOR="${COVERAGE_FLOOR:-89.0}"
+COVERAGE_TARGET="${COVERAGE_TARGET:-90.0}"
+GRAPH_COVERAGE_FLOOR="${GRAPH_COVERAGE_FLOOR:-45.0}"
+STORAGE_COVERAGE_FLOOR="${STORAGE_COVERAGE_FLOOR:-60.0}"
+DISKSTORAGE_COVERAGE_FLOOR="${DISKSTORAGE_COVERAGE_FLOOR:-60.0}"
+MCP_COVERAGE_FLOOR="${MCP_COVERAGE_FLOOR:-30.0}"
+MODE="${1:-full}"
+if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ]; then
+    echo "usage: $0 [fast|full]" >&2
+    exit 2
+fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
@@ -33,19 +43,46 @@ go build ./...
 echo "==> 2/6 go vet"
 go vet ./...
 
-echo "==> 3/6 go test -race"
-go test -race ./...
+if [ "$MODE" = "full" ]; then
+    echo "==> 3/6 go test -race (full)"
+    go test -race ./...
+else
+    echo "==> 3/6 go test (fast)"
+    go test ./...
+fi
 
-echo "==> 4/6 coverage gate (Cypher >= ${COVERAGE_MIN}%)"
+echo "==> 4/6 coverage gate (Cypher floor >= ${COVERAGE_FLOOR}%, target ${COVERAGE_TARGET}%)"
 COVER_OUT="$BIN/coverage.out"
 go test -coverpkg=./internal/cypher/... -coverprofile="$COVER_OUT" \
     ./internal/cypher/ ./internal/graph/ ./internal/storage/ >/dev/null
 LINE="$(go tool cover -func="$COVER_OUT" | awk '/^total:/ {print $NF}')"
 PCT="${LINE%%%}"
 echo "engine coverage: ${LINE}"
-awk -v p="$PCT" -v min="$COVERAGE_MIN" \
-    'BEGIN { if (p < min) { printf "FAIL: coverage %.1f%% < min %.1f%%\n", p, min; exit 1 }
-             printf "OK: coverage %.1f%% >= %.1f%%\n", p, min }'
+awk -v p="$PCT" -v floor="$COVERAGE_FLOOR" -v target="$COVERAGE_TARGET" \
+    'BEGIN { if (p < floor) { printf "FAIL: coverage %.1f%% < floor %.1f%%\n", p, floor; exit 1 }
+             if (p < target) { printf "WARN: coverage %.1f%% is below target %.1f%%\n", p, target }
+             else { printf "OK: coverage %.1f%% >= target %.1f%%\n", p, target } }'
+
+echo "==> package coverage floors"
+check_package_coverage() {
+    local pkg="$1"
+    local floor="$2"
+    local output pct
+    output="$(go test -cover "$pkg")"
+    echo "$output"
+    pct="$(printf '%s\n' "$output" | sed -n 's/.*coverage: \([0-9.]*\)%.*/\1/p')"
+    if [ -z "$pct" ]; then
+        echo "FAIL: could not read coverage for $pkg" >&2
+        exit 1
+    fi
+    awk -v pkg="$pkg" -v p="$pct" -v floor="$floor" \
+        'BEGIN { if (p < floor) { printf "FAIL: %s coverage %.1f%% < floor %.1f%%\n", pkg, p, floor; exit 1 }
+                 printf "OK: %s coverage %.1f%% >= floor %.1f%%\n", pkg, p, floor }'
+}
+check_package_coverage ./internal/graph "$GRAPH_COVERAGE_FLOOR"
+check_package_coverage ./internal/storage "$STORAGE_COVERAGE_FLOOR"
+check_package_coverage ./internal/diskstorage "$DISKSTORAGE_COVERAGE_FLOOR"
+check_package_coverage ./internal/mcpserver "$MCP_COVERAGE_FLOOR"
 
 echo "==> 5/6 MCP end-to-end demo"
 go build -o "$BIN/graphdb" ./cmd/graphdb

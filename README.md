@@ -6,14 +6,18 @@ optional disk-backed graph storage.
 
 ## Build and verify
 
-Requires Go 1.21 or newer.
+Requires Go 1.26.6 or newer, matching the `go` directive in `go.mod`.
 
 ```sh
 go build ./...
 go test ./...
 go vet ./...
-./check.sh
+./check.sh fast   # quick local checks
+./check.sh full   # race-enabled and integration checks
 ```
+
+The remote CI runs both modes. The fast job is intended for frequent local
+feedback; the full job also runs the disk backend benchmarks.
 
 The optional openCypher TCK runner needs a checked-out feature directory:
 
@@ -63,9 +67,8 @@ TLS requires version 1.2 or newer. Certificate rotation currently requires a
 process restart.
 
 Bolt messages are capped at 8 MiB. The server applies a five-minute connection
-deadline. This is a lightweight protocol layer, not a TLS terminator; use a
-TLS-capable reverse proxy or private network when traffic crosses an untrusted
-network.
+deadline. TLS is optional: when it is not configured, use a TLS-capable reverse
+proxy or a private network for traffic crossing an untrusted network.
 
 ## Scope
 
@@ -73,3 +76,22 @@ Cypher compatibility is partial and is tracked by the test suite and optional
 openCypher TCK runs. The dense backend is intended for benchmark scenarios;
 applications should use the default in-memory or disk-backed backend unless
 they explicitly require its benchmark semantics.
+
+## Storage backend guidance
+
+The default database path uses the in-memory graph engine together with the
+durable snapshot/WAL layer. It is the preferred choice for normal application
+workloads: commits clone the graph state, and readers receive immutable
+snapshots.
+
+The disk engine is selected through `db.OpenWith` and
+`diskstorage.NewDiskStorage`. Use it when the graph itself must remain in
+fixed-size page files and the working set should be bounded by a page cache.
+Its transaction commit currently adopts the working copy by copying records
+and overflow payloads into the owner engine, so commit cost grows with the
+transaction state and payload volume. The `BenchmarkDisk*` benchmarks measure
+this behavior; run them with `go test -bench=Disk -benchmem ./internal/diskstorage`.
+
+The disk backend is not a drop-in performance replacement for the in-memory
+engine. Choose it for bounded storage behavior and inspect benchmark results
+with representative graph sizes before using it for latency-sensitive loads.

@@ -156,42 +156,6 @@ func (ds *DurableStore) Commit(ms []Mutation) error {
 	return nil
 }
 
-// CommitDelta appends and fsyncs a delta frame and publishes the corresponding graph in one serialized
-// operation. It intentionally applies the delta itself so callers cannot leave the LSN ahead of memory.
-func (ds *DurableStore) CommitDelta(ms []Mutation) error {
-	if len(ms) == 0 {
-		return nil
-	}
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	if ds.closed {
-		return errors.New("storage: store is closed")
-	}
-	next := graph.Clone(ds.Graph())
-	if err := ApplyMutations(next, ms); err != nil {
-		return fmt.Errorf("storage: apply delta: %w", err)
-	}
-	n := ds.LSN() + 1
-	if err := ds.log.Append(n, MarshalMutations(ms)); err != nil {
-		return fmt.Errorf("storage: log commit %d: %w", n, err)
-	}
-	next.BuildIndex()
-	ds.snap.Store(&commitState{lsn: n, g: next})
-	return nil
-}
-
-// SwapGraph atomically publishes next as the new committed graph version. It is retained for internal migration
-// callers; new code should prefer Commit or CommitDelta, which couple WAL durability and graph publication.
-func (ds *DurableStore) SwapGraph(next *graph.Graph) {
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	if ds.closed {
-		return
-	}
-	next.BuildIndex() // ensure readers see a fully-built index on the published version
-	ds.snap.Store(&commitState{lsn: ds.LSN(), g: next})
-}
-
 // ErrConflict reports that a transaction cannot commit because a concurrent commit modified an entity in its
 // write set after the transaction's snapshot was taken. The caller may retry against a fresh snapshot.
 var ErrConflict = errors.New("storage: write conflict with a concurrent commit")

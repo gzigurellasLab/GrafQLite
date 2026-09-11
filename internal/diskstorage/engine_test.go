@@ -384,6 +384,52 @@ func TestPageCacheBounded(t *testing.T) {
 	}
 }
 
+// BenchmarkDiskTxnCommit measures the current adopt-from-working-copy commit path. It intentionally grows a
+// representative graph so changes that accidentally make the full-state copy more expensive are visible.
+func BenchmarkDiskTxnCommit(b *testing.B) {
+	e, err := NewDiskStorage(b.TempDir(), 32)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer e.Close()
+	for i := 0; i < 1000; i++ {
+		if _, err := e.AddNode([]string{"Seed"}, graph.Properties{"i": int64(i)}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		tx := e.Begin()
+		if _, err := tx.AddNode([]string{"Bench"}, graph.Properties{"i": int64(i)}); err != nil {
+			b.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkDiskClone measures the working-copy construction separately from commit adoption.
+func BenchmarkDiskClone(b *testing.B) {
+	e, err := NewDiskStorage(b.TempDir(), 32)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer e.Close()
+	for i := 0; i < 1000; i++ {
+		if _, err := e.AddNode([]string{"Seed"}, graph.Properties{"i": int64(i)}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		clone := e.Clone().(*DiskStorageEngine)
+		if err := clone.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // TestObjectCacheBoundedOnInsert proves the identity-cache cap is enforced on the INSERT path (not only reads), so bulk loads do
 // not grow RAM without bound. It pairs with TestPageCacheBounded: together they show both in-memory structures are bounded by
 // their configured limits, independent of record count. Without write-path eviction this test fails.
