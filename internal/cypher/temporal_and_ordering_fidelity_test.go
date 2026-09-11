@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -32,6 +33,14 @@ func TestTemporalEquality(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: got %v want %v", c.q, got, c.want)
 		}
+	}
+}
+
+func TestHistoricalNamedTimezoneParsing(t *testing.T) {
+	g := fixture(t)
+	res := run(t, g, `RETURN toString(datetime('1818-07-21T21:40:32.142[Europe/Stockholm]'))`)
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1818-07-21T21:40:32.142+00:53:28[Europe/Stockholm]"}) {
+		t.Fatalf("historical Stockholm timezone: %#v", got)
 	}
 }
 
