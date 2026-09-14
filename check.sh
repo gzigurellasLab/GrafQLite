@@ -31,14 +31,14 @@ if [ "$MODE" = "release" ]; then
     echo "==> release preflight: full repository checks"
     "$ROOT/check.sh" full
     echo "==> release preflight: blocking reproducible gates"
-    bash tests/durability/recovery_gate.sh
-    bash tests/durability/host_tmpfs_gate.sh
-    bash tests/compatibility/version_matrix_gate.sh
-    bash tests/security/bolt_security_gate.sh
-    bash tests/perf/benchmark_gate.sh
-    bash tests/fuzz/fuzz_gate.sh
-    bash tests/compatibility/gap_matrix_gate.sh
-    bash tests/compatibility/release_readiness_gate.sh
+    bash tests/gates/durability/recovery_gate.sh
+    bash tests/gates/durability/host_tmpfs_gate.sh
+    bash tests/gates/compatibility/version_matrix_gate.sh
+    bash tests/gates/security/bolt_security_gate.sh
+    bash tests/gates/performance/benchmark_gate.sh
+    bash tests/gates/fuzz/fuzz_gate.sh
+    bash tests/gates/compatibility/gap_matrix_gate.sh
+    bash tests/gates/compatibility/release_readiness_gate.sh
     echo "RELEASE PREFLIGHT PASSED (CI Neo4j/TCK evidence still required)"
     exit 0
 fi

@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 
 workflow=".github/workflows/ci.yml"
-contract="compatibility/release-readiness.md"
+contract="docs/compatibility/release-readiness.md"
 test -f "$workflow"
 test -f "$contract"
 
 for gate in \
-  tests/durability/recovery_gate.sh \
-  tests/durability/host_tmpfs_gate.sh \
-  tests/fuzz/fuzz_gate.sh \
-  tests/perf/benchmark_gate.sh \
-  tests/compatibility/gap_matrix_gate.sh \
-  tests/compatibility/version_matrix_gate.sh \
-  tests/security/bolt_security_gate.sh; do
+  tests/gates/durability/recovery_gate.sh \
+  tests/gates/durability/host_tmpfs_gate.sh \
+  tests/gates/fuzz/fuzz_gate.sh \
+  tests/gates/performance/benchmark_gate.sh \
+  tests/gates/compatibility/gap_matrix_gate.sh \
+  tests/gates/compatibility/version_matrix_gate.sh \
+  tests/gates/security/bolt_security_gate.sh; do
   test -x "$gate" || {
     echo "release contract references missing/non-executable gate: $gate" >&2
     exit 1
@@ -33,21 +33,21 @@ for workflow_ref in \
   'TCK_STRICT: "1"' \
   'go test -race -count=1' \
   'neo4j: ["5.20-community", "5.22-community", "5.24-community", "5.26-community"]' \
-  'tests/interop/differential_parity.py' \
-  'tests/interop/interop_python.py' \
-  'npm test --prefix tests/interop' \
-  'tests/interop/vector_score_parity.py' \
-  'tests/interop/test_tls.sh' \
-  'tests/interop/test_dump_parity_container.sh' \
-  'tests/interop/schema_parity.py' \
-  'tests/interop/fulltext_parity.py' \
-  'tests/interop/procedure_parity.py' \
-  'tests/interop/admin_parity.py' \
-  'tests/interop/concurrency_parity.py' \
-  'tests/interop/transaction_parity.py' \
-  'tests/interop/database_selection_parity.py' \
-  'tests/interop/database_lifecycle_parity.py' \
-  'tests/interop/export_import_parity.py' \
+  'tests/differential/neo4j/python/differential_parity.py' \
+  'tests/interop/python/interop_python.py' \
+  'npm test --prefix tests/interop/typescript' \
+  'tests/differential/neo4j/python/vector_score_parity.py' \
+  'tests/differential/bolt/test_tls.sh' \
+  'tests/differential/neo4j/dumps/test_dump_parity_container.sh' \
+  'tests/differential/neo4j/python/schema_parity.py' \
+  'tests/differential/neo4j/python/fulltext_parity.py' \
+  'tests/differential/neo4j/python/procedure_parity.py' \
+  'tests/differential/neo4j/python/admin_parity.py' \
+  'tests/differential/neo4j/python/concurrency_parity.py' \
+  'tests/differential/neo4j/python/transaction_parity.py' \
+  'tests/differential/neo4j/python/database_selection_parity.py' \
+  'tests/differential/neo4j/python/database_lifecycle_parity.py' \
+  'tests/differential/neo4j/python/export_import_parity.py' \
   'backup "$db"' \
   'restore "$RUNNER_TEMP/features-backup.gqlb"' \
   'native-backup.gqlb' \

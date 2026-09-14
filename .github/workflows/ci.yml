@@ -27,13 +27,13 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Validate normative compatibility contract
-        run: bash tests/compatibility/gap_matrix_gate.sh
+        run: bash tests/gates/compatibility/gap_matrix_gate.sh
       - name: Validate release readiness wiring
-        run: bash tests/compatibility/release_readiness_gate.sh
+        run: bash tests/gates/compatibility/release_readiness_gate.sh
       - name: Validate persistent format compatibility matrix
-        run: bash tests/compatibility/version_matrix_gate.sh
+        run: bash tests/gates/compatibility/version_matrix_gate.sh
       - name: Validate Bolt security invariants
-        run: bash tests/security/bolt_security_gate.sh
+        run: bash tests/gates/security/bolt_security_gate.sh
       - name: Build command binaries
         run: |
           mkdir -p "$RUNNER_TEMP/grafqlite-bin"
@@ -56,9 +56,9 @@ jobs:
       - name: Run the complete test suite
         run: go test -count=1 ./...
       - name: Verify durability and crash recovery contract
-        run: bash tests/durability/recovery_gate.sh
+        run: bash tests/gates/durability/recovery_gate.sh
       - name: Verify isolated filesystem-full behavior
-        run: bash tests/durability/host_tmpfs_gate.sh
+        run: bash tests/gates/durability/host_tmpfs_gate.sh
 
   race-tests:
     name: Race tests (${{ matrix.package }})
@@ -97,7 +97,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Run reproducible benchmark budgets
-        run: bash tests/perf/benchmark_gate.sh
+        run: bash tests/gates/performance/benchmark_gate.sh
 
   fuzz-smoke:
     name: Fuzzing smoke targets
@@ -109,7 +109,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Run bounded fuzz targets
-        run: bash tests/fuzz/fuzz_gate.sh
+        run: bash tests/gates/fuzz/fuzz_gate.sh
 
   coverage:
     name: Coverage gates
@@ -246,19 +246,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: tests/interop/package-lock.json
+          cache-dependency-path: tests/interop/typescript/package-lock.json
       - name: Install JavaScript interop dependencies
-        run: npm ci --prefix tests/interop --ignore-scripts
+        run: npm ci --prefix tests/interop/typescript --ignore-scripts
       - name: Validate interop harnesses
-        run: python3 -m py_compile tests/interop/*.py
+        run: python3 -m py_compile tests/differential/neo4j/python/*.py tests/interop/python/*.py
       - name: Verify TLS Bolt endpoint
-        run: PYBIN=python3 tests/interop/test_tls.sh
+        run: PYBIN=python3 tests/differential/bolt/test_tls.sh
       - name: Run differential corpus
         env:
-          PYTHONPATH: tests/interop
+          PYTHONPATH: tests/differential/neo4j/python
         run: |
           set -o pipefail
-          python3 tests/interop/differential_parity.py \
+          python3 tests/differential/neo4j/python/differential_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password | tee "$RUNNER_TEMP/differential.out"
@@ -274,69 +274,69 @@ jobs:
       - name: Run JavaScript driver interop
         env:
           GRAPHDB_URI: bolt://127.0.0.1:7688
-        run: npm test --prefix tests/interop
+        run: npm test --prefix tests/interop/typescript
       - name: Run Python driver interop
         env:
           GRAPHDB_URI: bolt://127.0.0.1:7688
-        run: python3 tests/interop/interop_python.py
+        run: python3 tests/interop/python/interop_python.py
       - name: Verify Bolt export/import round-trip
         run: |
-          python3 tests/interop/export_import_parity.py \
+          python3 tests/differential/neo4j/python/export_import_parity.py \
             --source bolt://127.0.0.1:7687 \
             --target bolt://127.0.0.1:7688 \
             --user neo4j --password password
       - name: Verify schema administration parity
         run: |
-          python3 tests/interop/schema_parity.py \
+          python3 tests/differential/neo4j/python/schema_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
       - name: Verify full-text analyzer parity
         run: |
-          python3 tests/interop/fulltext_parity.py \
+          python3 tests/differential/neo4j/python/fulltext_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
       - name: Verify common procedure parity
         run: |
-          python3 tests/interop/procedure_parity.py \
+          python3 tests/differential/neo4j/python/procedure_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
       - name: Verify authenticated administration parity
         run: |
-          python3 tests/interop/admin_parity.py \
+          python3 tests/differential/neo4j/python/admin_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
       - name: Verify deterministic vector score parity
         run: |
-          python3 tests/interop/vector_score_parity.py \
+          python3 tests/differential/neo4j/python/vector_score_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
       - name: Verify concurrent constraint parity
         run: |
-          python3 tests/interop/concurrency_parity.py \
+          python3 tests/differential/neo4j/python/concurrency_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
       - name: Verify explicit transaction parity
         run: |
-          python3 tests/interop/transaction_parity.py \
+          python3 tests/differential/neo4j/python/transaction_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
       - name: Verify database selection parity
         run: |
-          python3 tests/interop/database_selection_parity.py \
+          python3 tests/differential/neo4j/python/database_selection_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --neo4j-database neo4j --gql-database gql \
             --user neo4j --password password
       - name: Verify database lifecycle and alias parity
         run: |
-          python3 tests/interop/database_lifecycle_parity.py \
+          python3 tests/differential/neo4j/python/database_lifecycle_parity.py \
             --gql bolt://127.0.0.1:7689 \
             --user neo4j --password password
 
@@ -357,7 +357,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify movies dump round-trip
-        run: tests/interop/test_dump_parity_container.sh movies
+        run: tests/differential/neo4j/dumps/test_dump_parity_container.sh movies
 
   release-gate:
     name: Release gate aggregate
@@ -384,7 +384,7 @@ jobs:
             test "$result" = success || { echo "blocking CI job result: $result" >&2; exit 1; }
           done
       - name: Revalidate release readiness wiring
-        run: bash tests/compatibility/release_readiness_gate.sh
+        run: bash tests/gates/compatibility/release_readiness_gate.sh
       - name: Write release evidence manifest
         if: ${{ always() }}
         env:

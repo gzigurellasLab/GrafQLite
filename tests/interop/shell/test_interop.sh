@@ -8,9 +8,10 @@
 
 set -u
 
-cd "$(dirname "$0")/../../" || exit 1
-ROOT="$(pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+cd "$ROOT" || exit 1
 INTEROP="$ROOT/tests/interop"
+DIFFERENTIAL="$ROOT/tests/differential"
 PORT="${GRAPHDB_PORT:-7687}"
 DBFILE="$(mktemp -d)/graph.db"
 LOG="$(mktemp -t gql-serve.XXXXXX.log)"
@@ -37,8 +38,8 @@ if [ ! -x "$PYBIN" ] || ! "$PYBIN" -c "import neo4j" >/dev/null 2>&1; then
 fi
 
 # --- TypeScript driver: npm deps from package.json (idempotent) ------------------
-if [ ! -d "$INTEROP/node_modules" ]; then
-  ( cd "$INTEROP" && npm install --no-audit --no-fund >/dev/null 2>&1 ) || { echo "failed to install TypeScript Neo4j driver"; exit 1; }
+if [ ! -d "$INTEROP/typescript/node_modules" ]; then
+  ( cd "$INTEROP/typescript" && npm install --no-audit --no-fund >/dev/null 2>&1 ) || { echo "failed to install TypeScript Neo4j driver"; exit 1; }
 fi
 
 # Optional full-fidelity dump parity run. It loads the official Neo4j example
@@ -51,9 +52,9 @@ fi
 if [ "${DUMP_PARITY:-0}" = "1" ]; then
   echo "==> Official dump parity (Neo4j vs gql)"
   if [ -n "${NEO4J_PARITY_URI:-}" ]; then
-    "$PYBIN" "$INTEROP/dump_parity.py" ${DUMP_PARITY_DATASETS:-movies northwind stackoverflow}
+    "$PYBIN" "$DIFFERENTIAL/neo4j/dumps/dump_parity.py" ${DUMP_PARITY_DATASETS:-movies northwind stackoverflow}
   else
-    "$INTEROP/test_dump_parity_container.sh" ${DUMP_PARITY_DATASETS:-movies northwind stackoverflow}
+    "$DIFFERENTIAL/neo4j/dumps/test_dump_parity_container.sh" ${DUMP_PARITY_DATASETS:-movies northwind stackoverflow}
   fi
 fi
 
@@ -62,7 +63,7 @@ fi
 # self-contained; CI can provide both endpoints through a service matrix.
 if [ -n "${NEO4J_DIFFERENTIAL_URI:-}" ] && [ -n "${GQL_DIFFERENTIAL_URI:-}" ]; then
   echo "==> Differential Bolt parity (Neo4j vs gql)"
-  "$PYBIN" "$INTEROP/differential_parity.py" \
+  "$PYBIN" "$DIFFERENTIAL/neo4j/python/differential_parity.py" \
     --neo4j "$NEO4J_DIFFERENTIAL_URI" \
     --gql "$GQL_DIFFERENTIAL_URI" \
     --user "${NEO4J_DIFFERENTIAL_USER:-neo4j}" \
@@ -71,12 +72,12 @@ fi
 
 if [ "${TLS_INTEROP:-0}" = "1" ]; then
   echo "==> TLS Bolt smoke test"
-  "$INTEROP/test_tls.sh"
+  "$DIFFERENTIAL/bolt/test_tls.sh"
 fi
 
 if [ -n "${EXPORT_IMPORT_SOURCE_URI:-}" ] && [ -n "${EXPORT_IMPORT_TARGET_URI:-}" ]; then
   echo "==> Bolt export/import parity"
-  "$PYBIN" "$INTEROP/export_import_parity.py" \
+  "$PYBIN" "$DIFFERENTIAL/neo4j/python/export_import_parity.py" \
     --source "$EXPORT_IMPORT_SOURCE_URI" \
     --target "$EXPORT_IMPORT_TARGET_URI" \
     --user "${EXPORT_IMPORT_USER:-neo4j}" \
@@ -110,7 +111,7 @@ ts_ok=1
 
 echo ""
 echo "===== Python (neo4j) ====="
-if GRAPHDB_URI="bolt://localhost:$PORT" "$PYBIN" "$INTEROP/interop_python.py"; then
+if GRAPHDB_URI="bolt://localhost:$PORT" "$PYBIN" "$INTEROP/python/interop_python.py"; then
   echo "Python: PASS"
 else
   echo "Python: FAIL"; python_ok=0
@@ -118,9 +119,9 @@ fi
 
 echo ""
 echo "===== TypeScript (neo4j-driver) ====="
-TSX="$INTEROP/node_modules/.bin/tsx"
+TSX="$INTEROP/typescript/node_modules/.bin/tsx"
 if [ -x "$TSX" ]; then
-  if ( cd "$INTEROP" && GRAPHDB_URI="bolt://localhost:$PORT" ./node_modules/.bin/tsx interop_ts.ts ); then
+  if ( cd "$INTEROP/typescript" && GRAPHDB_URI="bolt://localhost:$PORT" ./node_modules/.bin/tsx interop_ts.ts ); then
     echo "TypeScript: PASS"
   else
     echo "TypeScript: FAIL"; ts_ok=0

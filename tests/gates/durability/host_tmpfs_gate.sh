@@ -4,7 +4,7 @@ set -euo pipefail
 # Exercise a real ENOSPC path in an isolated tmpfs. The database and failed
 # writes never touch the host filesystem; Docker is used only as a portable
 # Linux harness for a bounded filesystem.
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 IMAGE="${DURABILITY_TMPFS_IMAGE:-neo4j:5.26-community}"
 SIZE="${DURABILITY_TMPFS_SIZE:-128k}"
 TMP="$(mktemp -d)"

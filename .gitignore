@@ -16,7 +16,21 @@ props.bin
 meta.bin
 
 # Dependency trees used by interoperability checks
-tests/interop/node_modules/
+tests/interop/**/node_modules/
+tests/interop/.venv/
+
+# Python and other local caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local verification and release output
+.artifacts/
+release-evidence.txt
+docs/releases/*/run-*.txt
+
+# Accidental local database/output directories
+--help/
 
 # Editor and OS metadata
 .DS_Store

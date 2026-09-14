@@ -50,4 +50,4 @@ The executable evidence is `TestNativeBackupArchiveRoundTrip`,
 `TestArchiveOperationsRefuseExistingDestinations`,
 `TestRestoreArchiveRejectsUnsupportedVersionsWithoutOutput`,
 `TestRestoreArchiveRejectsManifestMismatch`, and the blocking
-`tests/compatibility/version_matrix_gate.sh`.
+`tests/gates/compatibility/version_matrix_gate.sh`.

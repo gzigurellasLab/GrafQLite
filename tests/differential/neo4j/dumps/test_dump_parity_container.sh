@@ -4,8 +4,8 @@
 # container ports to the host.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-INTEROP="$ROOT/tests/interop"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+INTEROP="$ROOT/tests/differential/neo4j/dumps"
 DATASETS="${*:-movies northwind stackoverflow}"
 NAME="gqlite-dump-parity-$$"
 GQL_PORT="${GQL_PARITY_PORT:-$((18000 + $$ % 1000))}"

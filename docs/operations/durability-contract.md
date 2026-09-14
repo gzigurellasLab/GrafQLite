@@ -63,11 +63,11 @@ Therefore:
 
 ## Required evidence
 
-The blocking `tests/durability/recovery_gate.sh` covers commit/crash windows,
+The blocking `tests/gates/durability/recovery_gate.sh` covers commit/crash windows,
 crash during WAL replay (`TestCrashDuringRecoveryReplaysCompleteWAL`),
 checkpoint and WAL rotation, torn tails, corruption, invalid payloads,
 concurrent readers/writers, native single-file recovery, backups, restores,
-and persistent size limits. The blocking `tests/durability/host_tmpfs_gate.sh`
+and persistent size limits. The blocking `tests/gates/durability/host_tmpfs_gate.sh`
 also fills an isolated real `tmpfs` and verifies ENOSPC handling plus
 post-failure integrity. The remaining `PARTIAL` classification is for a
 hardware/kernel `fsync` failure, which is not portable to CI.

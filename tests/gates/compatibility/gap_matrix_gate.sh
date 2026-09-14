@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-matrix="${1:-compatibility/gap-matrix.md}"
+matrix="${1:-docs/compatibility/gap-matrix.md}"
 test -f "$matrix"
 
 awk '
@@ -138,10 +138,10 @@ while IFS= read -r script; do
   }
 done <<< "$script_refs"
 
-doc_refs=$(grep -Eo 'compatibility/[A-Za-z0-9_./-]+\.md' "$matrix" | sort -u)
+doc_refs=$(grep -Eo '(compatibility|operations)/[A-Za-z0-9_./-]+\.md' "$matrix" | sort -u)
 while IFS= read -r doc; do
   test -n "$doc" || continue
-  if [[ ! -f "$doc" ]]; then
+  if [[ ! -f "$doc" && ! -f "docs/$doc" ]]; then
     echo "matrix references missing normative document: ${doc}" >&2
     exit 1
   fi

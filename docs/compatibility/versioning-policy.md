@@ -26,7 +26,7 @@ archives, and persisted schema catalogs.
 - Readers may automatically migrate a known older format only after validating
   the complete input and publishing the replacement atomically with fsync.
 - A newer or unknown format is rejected without modifying the source file.
-- The `.gqlb` archive follows the normative `compatibility/backup-format.md`
+- The `.gqlb` archive follows the normative `operations/backup-format.md`
   specification and has an independent version marker and checksum manifest.
   Restore validates the marker, paths, file count, and every checksum before
   publishing output. It can carry either a directory-backed database image or
@@ -61,5 +61,5 @@ archives, and persisted schema catalogs.
 Every release candidate must pass the repository's full unit/race suite,
 strict TCK, differential version matrix, backup/restore tests, format future-
 version rejection tests, the executable persistent-format matrix
-(`tests/compatibility/version_matrix_gate.sh`), and the normative
+(`tests/gates/compatibility/version_matrix_gate.sh`), and the normative
 compatibility-matrix gate.
