@@ -49,11 +49,12 @@ type MergeClause struct {
 // SetItem is a SET update: property assignment, property-map merge, or label
 // addition.
 type SetItem struct {
-	Kind   SetKind
-	Target Expr // property lhs for SetProp, node/rel for SetAllProps/AddLabel
-	Key    string
-	Value  Expr // rhs value (SetProp/SetAllProps)
-	Labels []string
+	Kind          SetKind
+	Target        Expr // property lhs for SetProp, node/rel for SetAllProps/AddLabel
+	Key           string
+	Value         Expr // rhs value (SetProp/SetAllProps)
+	Labels        []string
+	DynamicLabels []Expr
 }
 
 // SetKind enumerates SET forms.
@@ -68,10 +69,11 @@ const (
 
 // RemoveItem is a REMOVE update: remove a property or a label.
 type RemoveItem struct {
-	RemoveProp bool
-	Target     Expr // node/rel when removing label; prop expr when removing property
-	Key        string
-	Labels     []string
+	RemoveProp    bool
+	Target        Expr // node/rel when removing label; prop expr when removing property
+	Key           string
+	Labels        []string
+	DynamicLabels []Expr
 }
 
 // DeleteClause deletes nodes/relationships (DETACH also removes relationships
@@ -139,19 +141,20 @@ type ReturnItem struct {
 	Alias string
 }
 
-func (MatchClause) isClause()   {}
-func (CreateClause) isClause()  {}
-func (MergeClause) isClause()   {}
-func (SetClause) isClause()     {}
-func (RemoveClause) isClause()  {}
-func (DeleteClause) isClause()  {}
-func (WhereClause) isClause()   {}
-func (ReturnClause) isClause()  {}
-func (WithClause) isClause()    {}
-func (UnwindClause) isClause()  {}
-func (ForeachClause) isClause() {}
-func (CallClause) isClause()    {}
-func (NoopClause) isClause()    {}
+func (MatchClause) isClause()    {}
+func (CreateClause) isClause()   {}
+func (MergeClause) isClause()    {}
+func (SetClause) isClause()      {}
+func (RemoveClause) isClause()   {}
+func (DeleteClause) isClause()   {}
+func (WhereClause) isClause()    {}
+func (ReturnClause) isClause()   {}
+func (WithClause) isClause()     {}
+func (UnwindClause) isClause()   {}
+func (ForeachClause) isClause()  {}
+func (CallClause) isClause()     {}
+func (SubqueryClause) isClause() {}
+func (NoopClause) isClause()     {}
 
 // SetClause applies a list of SET updates.
 type SetClause struct{ Items []SetItem }
@@ -170,11 +173,18 @@ type YieldItem struct {
 // Yields and InQuery false) exposes every output column; otherwise only the named ones are
 // bound for later clauses.
 type CallClause struct {
-	Proc      string
-	Args      []Expr
-	Yields    []YieldItem
-	YieldStar bool
-	InQuery   bool // true when another clause follows this call in the query.
+	Proc         string
+	Args         []Expr
+	ArgsProvided bool // true when the query explicitly included parentheses, even for zero args
+	Yields       []YieldItem
+	YieldStar    bool
+	InQuery      bool // true when another clause follows this call in the query.
+}
+
+// SubqueryClause executes an inline CALL { ... } pipeline, preserving the
+// outer row as the correlation scope and exposing returned columns downstream.
+type SubqueryClause struct {
+	Clauses []Clause
 }
 
 // RemoveClause applies a list of REMOVE updates.
@@ -192,21 +202,23 @@ type PatternElem interface{ isElem() }
 
 // NodeElem is a single node pattern: (var:Label:Label2 {props}).
 type NodeElem struct {
-	Var    string
-	Labels []string
-	Props  map[string]Expr // equality constraints (MATCH) / values (CREATE)
+	Var           string
+	Labels        []string
+	DynamicLabels []Expr
+	Props         map[string]Expr // equality constraints (MATCH) / values (CREATE)
 }
 
 // RelElem is a single relationship pattern:
 // -[var:Type1|Type2 {props}]->, optionally variable-length.
 type RelElem struct {
-	Var       string
-	Types     []string
-	Props     map[string]Expr
-	Dir       Direction
-	MinHops   int // -1 = unbound
-	MaxHops   int // -1 = unbound (only valid with MinHops set)
-	VarLength bool
+	Var          string
+	Types        []string
+	DynamicTypes []Expr
+	Props        map[string]Expr
+	Dir          Direction
+	MinHops      int // -1 = unbound
+	MaxHops      int // -1 = unbound (only valid with MinHops set)
+	VarLength    bool
 }
 
 func (NodeElem) isElem() {}
@@ -251,6 +263,22 @@ type MapExpr struct {
 	Keys []string
 	Vals []Expr
 }
+
+// MapProjectionExpr projects properties and expressions from a node,
+// relationship, or map: n{.name, age: n.age, .*}.
+type MapProjectionExpr struct {
+	Source  Expr
+	Entries []MapProjectionEntry
+}
+
+type MapProjectionEntry struct {
+	Key       string
+	Expr      Expr
+	Shorthand bool
+	All       bool
+}
+
+func (MapProjectionExpr) isExpr() {}
 
 // ListCompExpr is a list comprehension: [x IN list WHERE p | result]
 type ListCompExpr struct {

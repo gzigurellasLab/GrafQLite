@@ -1,0 +1,73 @@
+# GrafQLite durability contract
+
+This document is normative for the embedded storage contract. It applies to
+both the native `.gqlite` backend and the directory-backed compatibility
+backend; backend-specific differences are called out explicitly.
+
+## Commit invariant
+
+A successful commit has this ordering:
+
+1. validate and apply the mutation batch to a private graph clone;
+2. append the known-valid batch to the WAL or native file;
+3. `fsync` the durable record;
+4. publish the clone as the committed in-memory state.
+
+Therefore:
+
+- a returned commit cannot be lost by a subsequent process crash, provided the
+  operating system honors the successful `fsync`;
+- a rejected mutation cannot become a recoverable commit;
+- a crash after the durable record and before publication is recovered by WAL
+  replay;
+- a failed write or sync is rolled back and does not publish state.
+
+## Recovery invariant
+
+- Complete records are checksum-validated before replay.
+- Only a physically truncated tail of the newest WAL/file is tolerated as a
+  crash artifact; it is removed and fsynced before a later append.
+- CRC/magic corruption, malformed mutation payloads, invalid record kinds, and
+  corruption in an older WAL segment fail closed.
+- Snapshot replacement is temporary-file write, file `fsync`, atomic rename,
+  and directory `fsync`.
+- WAL reset after checkpoint also fsyncs the WAL directory.
+- A single-writer lock prevents two processes from mutating one database at
+  the same time.
+
+## Checkpoint, backup, and restore
+
+- A checkpoint is serialized with commits and never replaces the previous
+  snapshot before the new snapshot is complete and synced.
+- Online backup takes a consistent checkpointed image while holding the store
+  lock; native and archive restore validate checksums and metadata before
+  publishing output.
+- Backup archives fsync both their contents and the parent directory before
+  reporting success, so the archive entry itself is durable after a crash.
+- Existing backup/restore destinations are never overwritten in place.
+- The directory-backed database state includes its snapshot, WAL, and schema
+  catalogs. Native `.gqlite` state is self-contained in one file.
+
+## Limits and non-guarantees
+
+- The default mutation payload limit is 64 MiB.
+- The default snapshot/native-file limit is 1 GiB; callers may override both
+  limits through the storage options.
+- Filesystem-full, permission, device, and hardware `fsync` failures are
+  surfaced as errors. CI deterministically injects these failures; a release
+  cannot claim immunity from host or hardware failure without an environment-
+  specific test.
+- A database that fails integrity validation must be restored from a validated
+  backup or repaired by an explicit versioned migration; recovery does not
+  silently discard a complete corrupt record.
+
+## Required evidence
+
+The blocking `tests/durability/recovery_gate.sh` covers commit/crash windows,
+crash during WAL replay (`TestCrashDuringRecoveryReplaysCompleteWAL`),
+checkpoint and WAL rotation, torn tails, corruption, invalid payloads,
+concurrent readers/writers, native single-file recovery, backups, restores,
+and persistent size limits. The blocking `tests/durability/host_tmpfs_gate.sh`
+also fills an isolated real `tmpfs` and verifies ENOSPC handling plus
+post-failure integrity. The remaining `PARTIAL` classification is for a
+hardware/kernel `fsync` failure, which is not portable to CI.

@@ -36,6 +36,7 @@ func TestTemporalMapArgs(t *testing.T) {
 		want any
 	}{
 		{`RETURN toString(datetime({year: 1984, month: 10, day: 11}))`, "1984-10-11T00:00Z"},
+		{`RETURN toString(datetime({year: 2024, month: 10, day: 27, hour: 2, minute: 30, timezone: 'Europe/Stockholm'}))`, "2024-10-27T02:30+02:00[Europe/Stockholm]"},
 		{`RETURN toString(date({year: 2020, month: 5, day: 6}))`, "2020-05-06"},
 		{`RETURN toString(time({hour: 10, minute: 30}))`, "10:30Z"},
 		{`RETURN toString(localtime({hour: 10, minute: 30}))`, "10:30"},
@@ -51,6 +52,58 @@ func TestTemporalMapArgs(t *testing.T) {
 	}
 }
 
+func TestTemporalEpochMapConstructors(t *testing.T) {
+	g := fixture(t)
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{`RETURN toString(datetime({epochSeconds: 0}))`, "1970-01-01T00:00Z"},
+		{`RETURN toString(datetime({epochMillis: 1, timezone: '+02:00'}))`, "1970-01-01T02:00:00.001+02:00"},
+		{`RETURN toString(datetime({epochMillis: 1234567890123}))`, "2009-02-13T23:31:30.123Z"},
+		{`RETURN toString(datetime({epochSeconds: 1.25}))`, "1970-01-01T00:00:01.25Z"},
+	}
+	for _, tc := range cases {
+		res := run(t, g, tc.query)
+		if got := col(res, 0); !reflect.DeepEqual(got, []any{tc.want}) {
+			t.Fatalf("%q: got %v want %v", tc.query, got, tc.want)
+		}
+	}
+	if err := runErr(t, g, `RETURN datetime({epochSeconds: 1, epochMillis: 1})`); err == nil {
+		t.Fatal("mixed epoch units should fail")
+	}
+	if err := runErr(t, g, `RETURN localdatetime({epochMillis: 1000})`); err == nil {
+		t.Fatal("localdatetime epoch units should be rejected")
+	}
+	if err := runErr(t, g, `RETURN date('2020-02-30')`); err == nil {
+		t.Fatal("invalid calendar date should be rejected")
+	}
+	if err := runErr(t, g, `RETURN datetime('2024-01-15T12:34:56+02:00[Europe/Rome]')`); err == nil {
+		t.Fatal("timezone/offset mismatch should be rejected")
+	}
+	if got := col(run(t, g, `RETURN toString(datetime({epochSeconds: 0, nanosecond: 12}))`), 0); !reflect.DeepEqual(got, []any{"1970-01-01T00:00:00.000000012Z"}) {
+		t.Fatalf("epoch nanosecond override: got %v", got)
+	}
+	if err := runErr(t, g, `RETURN localtime({hour: 12, seconds: 14})`); err == nil {
+		t.Fatal("unknown localtime map field should be rejected")
+	}
+}
+
+func TestTemporalDSTOverlapUsesEarlierOffset(t *testing.T) {
+	g := fixture(t)
+	res := run(t, g, `RETURN toString(datetime("2024-10-27T02:30:00+02:00[Europe/Rome]"))`)
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"2024-10-27T02:30+02:00[Europe/Rome]"}) {
+		t.Fatalf("DST overlap: got %v", got)
+	}
+}
+
+func TestTemporalRejectsUnknownTimezone(t *testing.T) {
+	g := fixture(t)
+	if err := runErr(t, g, `RETURN datetime("2024-01-01T00:00:00+01:00[Not/AZone]")`); err == nil {
+		t.Fatal("unknown timezone was accepted")
+	}
+}
+
 func TestTemporalAccessors(t *testing.T) {
 	g := fixture(t)
 	res := run(t, g, `RETURN date("1984-10-11").year, date("1984-10-11").month, date("1984-10-11").day`)
@@ -60,13 +113,16 @@ func TestTemporalAccessors(t *testing.T) {
 	if got := col(res, 1); !reflect.DeepEqual(got, []any{int64(10)}) {
 		t.Fatalf("month: %v", got)
 	}
-	// quarter, weekDay, ordinalDay, dayOfQuarter
-	res = run(t, g, `RETURN date("1984-10-11").quarter, date("1984-10-11").weekDay, date("1984-10-11").ordinalDay, date("1984-10-11").dayOfQuarter`)
+	// quarter, weekDay/dayOfWeek, ordinalDay, dayOfQuarter
+	res = run(t, g, `RETURN date("1984-10-11").quarter, date("1984-10-11").weekDay, date("1984-10-11").dayOfWeek, date("1984-10-11").ordinalDay, date("1984-10-11").dayOfQuarter`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(4)}) {
 		t.Fatalf("quarter: %v", got)
 	}
 	if got := col(res, 1); !reflect.DeepEqual(got, []any{int64(4)}) {
 		t.Fatalf("weekDay (Thu): %v", got)
+	}
+	if got := col(res, 2); !reflect.DeepEqual(got, []any{int64(4)}) {
+		t.Fatalf("dayOfWeek (Thu): %v", got)
 	}
 	// datetime components
 	res = run(t, g, `RETURN datetime("1984-10-11T12:31:14Z").hour, datetime("1984-10-11T12:31:14Z").minute, datetime("1984-10-11T12:31:14Z").second`)
@@ -192,12 +248,14 @@ func TestTemporalCrossComponentNil(t *testing.T) {
 		`RETURN time("10:00:00").year`,
 		`RETURN duration({days:1}).year`,
 		`RETURN point({x:1,y:1}).z`,
-		`RETURN point({x:1,y:1}).srid`,
 	} {
 		res := run(t, g, q)
 		if got := col(res, 0); !reflect.DeepEqual(got, []any{nil}) {
 			t.Fatalf("%q: got %v want null", q, got)
 		}
+	}
+	if got := col(run(t, g, `RETURN point({x:1,y:1}).srid`), 0); !reflect.DeepEqual(got, []any{int64(7203)}) {
+		t.Fatalf("point srid: got %v want 7203", got)
 	}
 }
 
@@ -314,5 +372,47 @@ func TestDurationBetweenNow(t *testing.T) {
 	res := run(t, g, `RETURN duration.between(localtime(), localtime())`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{"PT0S"}) {
 		t.Fatalf("duration.between(now, now): expected PT0S, got %v", got)
+	}
+}
+
+func TestDateTimeNamedZonePreservesCompactOffset(t *testing.T) {
+	value, err := parseDateTimeString("2015-07-21T21:40:32.142-04[America/New_York]")
+	if err != nil {
+		t.Fatalf("parse compact offset: %v", err)
+	}
+	name, offset := value.Zone()
+	if value.Location().String() != "America/New_York" || offset != -4*60*60 {
+		t.Fatalf("location=%q zone=%q offset=%d, want America/New_York/-14400", value.Location(), name, offset)
+	}
+}
+
+func TestProtocolTemporalAndPointConstructors(t *testing.T) {
+	instant := time.Date(2024, time.March, 1, 12, 34, 56, 789, time.UTC)
+	if got := NewDateValue(instant).Time(); !got.Equal(instant) {
+		t.Fatalf("date constructor lost instant: %v", got)
+	}
+	if got := NewDateTimeValue(instant).Time(); !got.Equal(instant) {
+		t.Fatalf("datetime constructor lost instant: %v", got)
+	}
+	if got := NewLocalDateTimeValue(instant).Time(); !got.Equal(instant) {
+		t.Fatalf("localdatetime constructor lost instant: %v", got)
+	}
+	if got := NewTimeValue(instant).Time(); !got.Equal(instant) {
+		t.Fatalf("time constructor lost instant: %v", got)
+	}
+	if got := NewLocalTimeValue(instant).Time(); !got.Equal(instant) {
+		t.Fatalf("localtime constructor lost instant: %v", got)
+	}
+	if got := NewDurationValue(1, 2, 3, 4); got.Months != 1 || got.Days != 2 || got.Seconds != 3 || got.Nanos != 4 {
+		t.Fatalf("duration constructor = %#v", got)
+	}
+	if got := NewPointValue(1, 2); got.X != 1 || got.Y != 2 || got.SRID != 7203 || got.HasZ {
+		t.Fatalf("2D point constructor = %#v", got)
+	}
+	if got := NewPointValueWithSRID(1, 2, 4979); got.SRID != 4979 || got.HasZ {
+		t.Fatalf("SRID point constructor = %#v", got)
+	}
+	if got := NewPoint3DValue(1, 2, 3, 4979); got.Z != 3 || got.SRID != 4979 || !got.HasZ {
+		t.Fatalf("3D point constructor = %#v", got)
 	}
 }

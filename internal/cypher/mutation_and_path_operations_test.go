@@ -57,9 +57,8 @@ func TestRenderPath(t *testing.T) {
 
 func TestSumFloatAndEvalBoundErrors(t *testing.T) {
 	g := fixture(t)
-	res := run(t, g, `RETURN sum([1.5, 2.5])`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{float64(4)}) {
-		t.Fatalf("sum float: %v", got)
+	if err := runErr(t, g, `RETURN sum([1.5, 2.5])`); err == nil {
+		t.Fatal("sum over a list should be rejected")
 	}
 	if err := runErr(t, g, `MATCH (n) RETURN n LIMIT "x"`); err == nil {
 		t.Fatal("expected non-integer limit error")

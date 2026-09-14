@@ -151,7 +151,7 @@ func TestWithClause(t *testing.T) {
 	}
 	// WITH aggregation into the next stage.
 	res = run(t, g, `MATCH (n) WITH n.age AS age RETURN sum(age)`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{float64(120)}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(120)}) {
 		t.Fatalf("with agg: %v", got)
 	}
 }

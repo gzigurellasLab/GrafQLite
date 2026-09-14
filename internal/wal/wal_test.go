@@ -2,11 +2,194 @@ package wal
 
 import (
 	"bytes"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestWALInjectedSyncFailureRollsBackFrame(t *testing.T) {
+	dir := t.TempDir()
+	fail := true
+	l, err := OpenWithHooks(dir, 0, &FaultHooks{BeforeSync: func(uint64, []byte) error {
+		if fail {
+			fail = false
+			return errors.New("injected fsync failure")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(1, []byte("must-not-commit")); err == nil {
+		t.Fatal("Append unexpectedly succeeded")
+	}
+	frames, err := Recover(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(frames) != 0 {
+		t.Fatalf("failed append left %d recoverable frames", len(frames))
+	}
+	if err := l.Append(2, []byte("committed")); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+}
+
+func TestWALInjectedWriteENOSPCRollsBackFrame(t *testing.T) {
+	dir := t.TempDir()
+	fail := true
+	l, err := OpenWithHooks(dir, 0, &FaultHooks{BeforeWrite: func(uint64, []byte) error {
+		if fail {
+			fail = false
+			return errors.New("injected ENOSPC")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(1, []byte("must-not-commit")); err == nil {
+		t.Fatal("Append unexpectedly succeeded")
+	}
+	frames, err := Recover(dir)
+	if err != nil || len(frames) != 0 {
+		t.Fatalf("write failure left frames=%v err=%v", frames, err)
+	}
+	if err := l.Append(1, []byte("committed-after-retry")); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	frames, err = Recover(dir)
+	if err != nil || len(frames) != 1 || frames[0].LSN != 1 || string(frames[0].Payload) != "committed-after-retry" {
+		t.Fatalf("recovered frames=%v err=%v, want one retried frame", frames, err)
+	}
+}
+
+func TestWALInjectedRotationFailureLeavesPriorSegmentsIntact(t *testing.T) {
+	dir := t.TempDir()
+	fail := true
+	l, err := OpenWithHooks(dir, 32, &FaultHooks{BeforeRotate: func(uint32) error {
+		if fail {
+			fail = false
+			return errors.New("injected rotation failure")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(1, bytes.Repeat([]byte("a"), 20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(2, bytes.Repeat([]byte("b"), 20)); err == nil {
+		t.Fatal("rotation unexpectedly succeeded")
+	}
+	frames, err := Recover(dir)
+	if err != nil || len(frames) != 1 {
+		t.Fatalf("after injected rotation failure frames=%d err=%v, want one", len(frames), err)
+	}
+	if err := l.Append(2, bytes.Repeat([]byte("b"), 20)); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+}
+
+func TestWALInjectedSegmentOpenFailureRestoresWriter(t *testing.T) {
+	dir := t.TempDir()
+	fail := true
+	l, err := OpenWithHooks(dir, 32, &FaultHooks{BeforeOpen: func(sequence uint32) error {
+		if sequence > 1 && fail {
+			fail = false
+			return errors.New("injected segment-open ENOSPC")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(1, bytes.Repeat([]byte("a"), 20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(2, bytes.Repeat([]byte("b"), 20)); err == nil {
+		t.Fatal("segment open unexpectedly succeeded")
+	}
+	frames, err := Recover(dir)
+	if err != nil || len(frames) != 1 || frames[0].LSN != 1 {
+		t.Fatalf("after segment-open failure frames=%v err=%v, want only LSN 1", frames, err)
+	}
+	if err := l.Append(2, bytes.Repeat([]byte("b"), 20)); err != nil {
+		t.Fatalf("retry after segment-open failure: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	frames, err = Recover(dir)
+	if err != nil || len(frames) != 2 || frames[1].LSN != 2 {
+		t.Fatalf("recovered frames=%v err=%v, want LSNs 1,2", frames, err)
+	}
+}
+
+func TestWALCrashHelperAfterRotation(t *testing.T) {
+	if os.Getenv("GQLITE_WAL_ROTATION_CRASH_HELPER") != "1" {
+		t.Skip("subprocess crash helper")
+	}
+	l, err := OpenWithHooks(os.Getenv("GQLITE_WAL_ROTATION_DIR"), 32, &FaultHooks{
+		AfterRotate: func(_, _ uint32) { os.Exit(77) },
+	})
+	if err != nil {
+		os.Exit(70)
+	}
+	if err := l.Append(1, bytes.Repeat([]byte("a"), 20)); err != nil {
+		os.Exit(71)
+	}
+	if err := l.Append(2, bytes.Repeat([]byte("b"), 20)); err != nil {
+		os.Exit(72)
+	}
+	os.Exit(73)
+}
+
+func TestWALCrashAfterRotationRecoversPrefix(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWALCrashHelperAfterRotation$")
+	cmd.Env = append(os.Environ(),
+		"GQLITE_WAL_ROTATION_CRASH_HELPER=1",
+		"GQLITE_WAL_ROTATION_DIR="+dir,
+	)
+	err := cmd.Run()
+	if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 77 {
+		t.Fatalf("rotation crash helper exit = %v, want status 77", err)
+	}
+
+	frames, err := Recover(dir)
+	if err != nil {
+		t.Fatalf("recover after rotation crash: %v", err)
+	}
+	if len(frames) != 1 || frames[0].LSN != 1 || string(frames[0].Payload) != string(bytes.Repeat([]byte("a"), 20)) {
+		t.Fatalf("recovered frames=%v, want only durable pre-rotation frame", frames)
+	}
+
+	l, err := Open(dir, 32)
+	if err != nil {
+		t.Fatalf("reopen after rotation crash: %v", err)
+	}
+	if err := l.Append(2, bytes.Repeat([]byte("b"), 20)); err != nil {
+		l.Close() //nolint:errcheck
+		t.Fatalf("append after rotation crash: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	frames, err = Recover(dir)
+	if err != nil || len(frames) != 2 || frames[1].LSN != 2 {
+		t.Fatalf("recovered frames after retry=%v err=%v, want LSNs 1,2", frames, err)
+	}
+}
 
 // TestWALRoundTrip verifies frames appended to a fresh log are recovered in LSN order with intact
 // payloads.
@@ -118,6 +301,52 @@ func TestWALTornTailRecovery(t *testing.T) {
 	}
 }
 
+func TestWALTornTailIsTruncatedBeforeRetry(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := bytes.Repeat([]byte("a"), 80)
+	second := bytes.Repeat([]byte("b"), 80)
+	if err := l.Append(1, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(2, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "wal-00000001.seg")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := len(encodeFrame(1, first)) + len(encodeFrame(2, second))/2
+	if err := os.WriteFile(path, data[:cut], 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	l, err = Open(dir, 0)
+	if err != nil {
+		t.Fatalf("reopen torn WAL: %v", err)
+	}
+	if err := l.Append(2, []byte("retry")); err != nil {
+		t.Fatalf("append after torn-tail recovery: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	frames, err := Recover(dir)
+	if err != nil {
+		t.Fatalf("recover retried WAL: %v", err)
+	}
+	if len(frames) != 2 || frames[0].LSN != 1 || frames[1].LSN != 2 || string(frames[1].Payload) != "retry" {
+		t.Fatalf("recovered frames=%v, want original frame plus retried frame", frames)
+	}
+}
+
 // TestWALCorruptCRC verifies that a checksum-invalid frame stops recovery there, discarding it and
 // any frames after.
 func TestWALCorruptCRC(t *testing.T) {
@@ -142,12 +371,40 @@ func TestWALCorruptCRC(t *testing.T) {
 		t.Fatalf("write corrupt: %v", err)
 	}
 
-	frames, err := Recover(dir)
-	if err != nil {
-		t.Fatalf("Recover: %v", err)
+	if _, err := Recover(dir); err == nil {
+		t.Fatal("expected recovery to fail closed on a checksum-corrupt frame")
 	}
-	if len(frames) != 0 {
-		t.Fatalf("expected recovery to stop at the corrupted first frame, got LSNs %v", lsnList(frames))
+}
+
+func TestWALCorruptOlderSegmentFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := uint64(1); i <= 4; i++ {
+		if err := l.Append(i, bytes.Repeat([]byte("x"), 40)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	segments, err := segmentFiles(dir)
+	if err != nil || len(segments) < 2 {
+		t.Fatalf("segments=%v err=%v, want multiple segments", segments, err)
+	}
+	path := filepath.Join(dir, segments[0])
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[header+1] ^= 0xFF
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Recover(dir); err == nil {
+		t.Fatal("expected recovery to fail closed on a corrupt older segment")
 	}
 }
 

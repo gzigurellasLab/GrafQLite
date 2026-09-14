@@ -2,6 +2,7 @@ package graph
 
 import (
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -100,5 +101,20 @@ func TestListRoundTrip(t *testing.T) {
 	// truncated temporal
 	if _, _, err := DecodeValue([]byte{typeTemp}); err == nil {
 		t.Fatal("expected truncated temporal error")
+	}
+}
+
+func TestFloat32ListRoundTrip(t *testing.T) {
+	want := Float32List{1.25, -2.5, 3.75}
+	buf := AppendValue(nil, want)
+	got, used, err := DecodeValue(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used != len(buf) {
+		t.Fatalf("consumed %d of %d", used, len(buf))
+	}
+	if typed, ok := got.(Float32List); !ok || !reflect.DeepEqual(typed, want) {
+		t.Fatalf("float32 list roundtrip: got %#v (%T), want %#v", got, got, want)
 	}
 }

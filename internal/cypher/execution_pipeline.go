@@ -37,6 +37,10 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 	}
 
 	for _, clause := range clauses {
+		if err := ctx.checkCancelled(); err != nil {
+			qErr = err
+			return nil, nil, err
+		}
 		var err error
 		clauseStart := time.Now()
 		rowsIn, kind := len(rows), clauseKind(clause)
@@ -70,6 +74,8 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 			err = execForeach(ctx, g, rows, c)
 		case CallClause:
 			rows, err = execCall(g, p, rows, c)
+		case SubqueryClause:
+			rows, err = execSubquery(g, p, rows, c)
 		case ReturnClause:
 			final, err = project(ctx, rows, c.Projection)
 			rows = nil

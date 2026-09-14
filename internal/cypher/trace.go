@@ -64,6 +64,8 @@ func clauseKind(c Clause) string {
 		return "FOREACH"
 	case CallClause:
 		return "CALL"
+	case SubqueryClause:
+		return "CALL_SUBQUERY"
 	case ReturnClause:
 		return "RETURN"
 	case WithClause:

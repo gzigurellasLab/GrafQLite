@@ -50,6 +50,19 @@ func exprText(e Expr) string {
 			parts[i] = v.Keys[i] + ": " + exprText(v.Vals[i])
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
+	case MapProjectionExpr:
+		parts := make([]string, len(v.Entries))
+		for i, entry := range v.Entries {
+			switch {
+			case entry.All:
+				parts[i] = ".*"
+			case entry.Shorthand:
+				parts[i] = "." + entry.Key
+			default:
+				parts[i] = entry.Key + ": " + exprText(entry.Expr)
+			}
+		}
+		return exprText(v.Source) + "{" + strings.Join(parts, ", ") + "}"
 	case ListCompExpr:
 		s := "[" + v.Var + " IN " + exprText(v.In)
 		if v.Where != nil {

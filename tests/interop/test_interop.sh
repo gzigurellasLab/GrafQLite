@@ -11,7 +11,7 @@ set -u
 cd "$(dirname "$0")/../../" || exit 1
 ROOT="$(pwd)"
 INTEROP="$ROOT/tests/interop"
-PORT=7687
+PORT="${GRAPHDB_PORT:-7687}"
 DBFILE="$(mktemp -d)/graph.db"
 LOG="$(mktemp -t gql-serve.XXXXXX.log)"
 PYBIN="$INTEROP/.venv/bin/python"
@@ -32,13 +32,55 @@ go build -o /tmp/gql ./cmd/graphdb || { echo "build failed"; exit 1; }
 # --- Python driver: isolated venv + neo4j (idempotent) ---------------------------
 if [ ! -x "$PYBIN" ] || ! "$PYBIN" -c "import neo4j" >/dev/null 2>&1; then
   python3 -m venv "$INTEROP/.venv" >/dev/null 2>&1 || { echo "failed to create Python venv"; exit 1; }
-  "$PYBIN" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
+  "$PYBIN" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || { echo "failed to upgrade pip"; exit 1; }
   "$PYBIN" -m pip install --quiet neo4j >/dev/null 2>&1 || { echo "failed to install neo4j (Python)"; exit 1; }
 fi
 
 # --- TypeScript driver: npm deps from package.json (idempotent) ------------------
 if [ ! -d "$INTEROP/node_modules" ]; then
-  ( cd "$INTEROP" && npm install --no-audit --no-fund >/dev/null 2>&1 ) || true
+  ( cd "$INTEROP" && npm install --no-audit --no-fund >/dev/null 2>&1 ) || { echo "failed to install TypeScript Neo4j driver"; exit 1; }
+fi
+
+# Optional full-fidelity dump parity run. It loads the official Neo4j example
+# dumps with neo4j-admin, mirrors them through Bolt into gql, and compares a
+# generated Cypher corpus against both engines. Set DUMP_PARITY_DATASETS to a
+# space-separated subset (movies northwind stackoverflow recommendations
+# fincen pole twitter-v2) to narrow the run.
+# For an already-running Neo4j, set NEO4J_PARITY_URI and optionally
+# NEO4J_PARITY_AUTH=user:password; otherwise Docker is used.
+if [ "${DUMP_PARITY:-0}" = "1" ]; then
+  echo "==> Official dump parity (Neo4j vs gql)"
+  if [ -n "${NEO4J_PARITY_URI:-}" ]; then
+    "$PYBIN" "$INTEROP/dump_parity.py" ${DUMP_PARITY_DATASETS:-movies northwind stackoverflow}
+  else
+    "$INTEROP/test_dump_parity_container.sh" ${DUMP_PARITY_DATASETS:-movies northwind stackoverflow}
+  fi
+fi
+
+# Differential mode compares one corpus against an existing Neo4j and gql.
+# It is intentionally opt-in so the ordinary local interop check stays
+# self-contained; CI can provide both endpoints through a service matrix.
+if [ -n "${NEO4J_DIFFERENTIAL_URI:-}" ] && [ -n "${GQL_DIFFERENTIAL_URI:-}" ]; then
+  echo "==> Differential Bolt parity (Neo4j vs gql)"
+  "$PYBIN" "$INTEROP/differential_parity.py" \
+    --neo4j "$NEO4J_DIFFERENTIAL_URI" \
+    --gql "$GQL_DIFFERENTIAL_URI" \
+    --user "${NEO4J_DIFFERENTIAL_USER:-neo4j}" \
+    --password "${NEO4J_DIFFERENTIAL_PASSWORD:-password}" || exit 1
+fi
+
+if [ "${TLS_INTEROP:-0}" = "1" ]; then
+  echo "==> TLS Bolt smoke test"
+  "$INTEROP/test_tls.sh"
+fi
+
+if [ -n "${EXPORT_IMPORT_SOURCE_URI:-}" ] && [ -n "${EXPORT_IMPORT_TARGET_URI:-}" ]; then
+  echo "==> Bolt export/import parity"
+  "$PYBIN" "$INTEROP/export_import_parity.py" \
+    --source "$EXPORT_IMPORT_SOURCE_URI" \
+    --target "$EXPORT_IMPORT_TARGET_URI" \
+    --user "${EXPORT_IMPORT_USER:-neo4j}" \
+    --password "${EXPORT_IMPORT_PASSWORD:-password}" || exit 1
 fi
 
 echo "==> Starting server: serve $DBFILE --port $PORT"
@@ -84,7 +126,7 @@ if [ -x "$TSX" ]; then
     echo "TypeScript: FAIL"; ts_ok=0
   fi
 else
-  echo "TypeScript: SKIP (npm install unavailable)"
+  echo "TypeScript: FAIL (tsx dependency unavailable)"; ts_ok=0
 fi
 
 echo ""

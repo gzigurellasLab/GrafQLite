@@ -60,6 +60,9 @@ func (s *InMemoryStorage) ScanNodesByLabel(label string) []uint64 {
 	for id := range s.byLabel[label] {
 		ids = append(ids, id)
 	}
+	if len(ids) > 1 {
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	}
 	return ids
 }
 
@@ -68,6 +71,9 @@ func (s *InMemoryStorage) ScanRelsByType(typ string) []uint64 {
 	ids := make([]uint64, 0, len(s.byType[typ]))
 	for id := range s.byType[typ] {
 		ids = append(ids, id)
+	}
+	if len(ids) > 1 {
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	}
 	return ids
 }
@@ -98,6 +104,9 @@ func (s *InMemoryStorage) Nodes() []*Node {
 	for _, n := range s.nodes {
 		out = append(out, n)
 	}
+	if len(out) > 1 {
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	}
 	return out
 }
 
@@ -106,6 +115,9 @@ func (s *InMemoryStorage) Rels() []*Relationship {
 	out := make([]*Relationship, 0, len(s.rels))
 	for _, r := range s.rels {
 		out = append(out, r)
+	}
+	if len(out) > 1 {
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	}
 	return out
 }
@@ -163,6 +175,9 @@ func (s *InMemoryStorage) GetNeighbors(id uint64, dir Direction, typ string) []*
 				out = append(out, s.rels[relID])
 			}
 		}
+	}
+	if len(out) > 1 {
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	}
 	return out
 }

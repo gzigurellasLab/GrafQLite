@@ -11,23 +11,31 @@ import (
 // annCache lazily builds and caches a vectordb.HNSW index over the engine's current vectors so repeated ANN searches do not
 // rebuild the graph. It is invalidated on any vector mutation (SetVector/DeleteVector) and rebuilt on demand.
 type annCache struct {
-	mu    sync.Mutex
-	index *vectordb.Index
-	dim   int
-	stale bool
+	mu      sync.Mutex
+	indexes map[annKey]*vectordb.Index
+	dim     int
+	stale   bool
 }
 
-func newAnnCache() *annCache { return &annCache{stale: true} }
+type annKey struct {
+	metric         vectordb.Metric
+	m              int
+	efConstruction int
+}
+
+func newAnnCache() *annCache {
+	return &annCache{indexes: make(map[annKey]*vectordb.Index), stale: true}
+}
 
 func (c *annCache) invalidate() {
 	c.mu.Lock()
 	c.stale = true
-	c.index = nil
+	c.indexes = make(map[annKey]*vectordb.Index)
 	c.mu.Unlock()
 }
 
 // build returns a fresh HNSW index over vecs, or reuses the cached one when still valid for the same dimensionality.
-func (c *annCache) build(vecs map[uint64][]float32) (*vectordb.Index, int) {
+func (c *annCache) build(vecs map[uint64][]float32, metric vectordb.Metric, m, efConstruction int) (*vectordb.Index, int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -38,21 +46,25 @@ func (c *annCache) build(vecs map[uint64][]float32) (*vectordb.Index, int) {
 			break
 		}
 	}
-	if !c.stale && c.index != nil && dim == c.dim {
-		return c.index, dim
+	key := annKey{metric: metric, m: m, efConstruction: efConstruction}
+	if !c.stale && c.indexes != nil && c.indexes[key] != nil && dim == c.dim {
+		return c.indexes[key], dim
 	}
 
 	store := vectordb.New("", dim) // empty on-disk store used purely as a vector resolver for the index build
 	for id, v := range vecs {
 		_ = store.Put(id, v)
 	}
-	idx := vectordb.NewIndex(vectordb.Config{M: 16, EfConstruction: 48}, store)
+	idx := vectordb.NewIndex(vectordb.Config{M: m, EfConstruction: efConstruction, Metric: metric}, store)
 	idx.Rebuild() // bulk lock-free build + connectivity repair
 
-	c.index = idx
+	if c.indexes == nil {
+		c.indexes = make(map[annKey]*vectordb.Index)
+	}
+	c.indexes[key] = idx
 	c.dim = dim
 	c.stale = false
-	return c.index, dim
+	return idx, dim
 }
 
 // --- Vector entity access (first-class entities keyed by node ID) -------------------------------
@@ -121,7 +133,7 @@ func (e *DiskStorageEngine) SearchVector(q []float32, opts graph.VectorQuery) ([
 		metric = vectordb.Cosine
 	}
 	vecs := e.AllVectors()
-	idx, dim := e.ann.build(vecs)
+	idx, dim := e.ann.build(vecs, metric, opts.M, opts.EfConstruction)
 	res := idx.Search(q, k, opts.Ef)
 	hits := make([]graph.VectorHit, 0, len(res))
 	for _, r := range res {

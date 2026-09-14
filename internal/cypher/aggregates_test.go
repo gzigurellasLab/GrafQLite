@@ -31,7 +31,7 @@ func TestCountVariants(t *testing.T) {
 func TestAggregateFunctions(t *testing.T) {
 	g := fixture(t)
 	res := run(t, g, `MATCH (n) RETURN sum(n.age)`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{float64(120)}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(120)}) {
 		t.Fatalf("sum: %v", got)
 	}
 	res = run(t, g, `MATCH (n) RETURN avg(n.age)`)
@@ -51,7 +51,7 @@ func TestAggregateFunctions(t *testing.T) {
 		t.Fatalf("collect: %v", c)
 	}
 	res = run(t, g, `MATCH (n) RETURN sum(DISTINCT n.age)`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{float64(90)}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(90)}) {
 		t.Fatalf("sum distinct: %v", got)
 	}
 }
@@ -190,10 +190,9 @@ func TestAggregateOnlyInProjection(t *testing.T) {
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(2)}) {
 		t.Fatalf("count(*)+1: %v", got)
 	}
-	// sum over a list literal inside RETURN is valid and returns 3.
-	res = run(t, g, `RETURN sum([1,2])`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{float64(3)}) {
-		t.Fatalf("sum list: %v", got)
+	// Neo4j rejects list-valued aggregate arguments.
+	if err := runErr(t, g, `RETURN sum([1,2])`); err == nil {
+		t.Fatal("sum over a list should be rejected")
 	}
 }
 
@@ -229,7 +228,7 @@ func TestNestedAggregates(t *testing.T) {
 	}
 	// Aggregate inside a list literal.
 	res = run(t, g, `MATCH (n:Person) RETURN [count(n), sum(n.age)] AS l`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{[]any{int64(4), float64(120)}}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{[]any{int64(4), int64(120)}}) {
 		t.Fatalf("nested list agg: %v", got)
 	}
 	// Nested aggregate with GROUP BY.
@@ -261,7 +260,7 @@ func TestNestedAggregateExprPositions(t *testing.T) {
 	g := fixture(t)
 	// Aggregate in CASE and in list-comprehension positions.
 	res := run(t, g, `MATCH (n:Person) RETURN CASE WHEN count(*) > 0 THEN sum(n.age) ELSE 0 END`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{float64(120)}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(120)}) {
 		t.Fatalf("case agg: %v", got)
 	}
 	// Aggregates are not allowed inside list comprehensions (Neo4j

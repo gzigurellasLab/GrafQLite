@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+
+# This is the executable format-compatibility matrix. Each row names a
+# fixture-backed behavior; an unlisted format transition is not implied.
+go test ./internal/storage -count=1 -run 'Test(SingleFileV1MigratesToV2|SingleFileFutureVersionFailsClosed|V1SnapshotMigratesToV2OnOpen|V1SnapshotMigrationFailureLeavesSourceUntouched|V1SnapshotMigrationPostRenameFailureLeavesValidV2|NativeBackupArchiveRoundTrip|VersionedNativeBackupFixtureRestores|NativeBackupArchiveRestoresLegacyNativeV1|RestoreArchiveRejectsUnsafePaths|RestoreArchiveCleansStagingOnExtractionFailure|ArchiveOperationsRefuseExistingDestinations|RestoreArchiveRejectsUnsupportedVersionsWithoutOutput|RestoreArchiveRejectsManifestMismatch)$'
+go test ./internal/db -count=1 -run 'Test(LegacySchemaCatalogsMigrateToVersionedEnvelope|FutureSchemaCatalogVersionFailsClosed|MigrateSingleFileSchemaAppliesDDLAndKeepsBackup|MigrateSingleFileSchemaFailureLeavesSourceUntouched|MigrateSingleFileSchemaRejectsDataWrites|RestoreSingleFileRoundTrip)$'
+
+echo "version compatibility matrix: PASS"

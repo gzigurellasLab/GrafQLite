@@ -29,11 +29,32 @@ func (m TxMode) String() string {
 // the engine later swap in WAL-backed or MVCC-aware implementations without changing procedure
 // code. Node/Rel lookups return a nil pointer when the id is absent (matching *graph.Graph).
 type Tx struct {
-	g    *graph.Graph
-	mode TxMode
+	g      *graph.Graph
+	mode   TxMode
+	params Params
 }
 
-func newTx(g *graph.Graph, mode TxMode) *Tx { return &Tx{g: g, mode: mode} }
+func newTx(g *graph.Graph, mode TxMode, params Params) *Tx {
+	return &Tx{g: g, mode: mode, params: params}
+}
+
+// ContextValue returns an internal execution-context value supplied by the
+// Bolt adapter. User parameters remain available to Cypher, while built-in
+// procedures can consume server-owned identity metadata.
+func (t *Tx) ContextValue(name string) (any, bool) {
+	v, ok := t.params[name]
+	return v, ok
+}
+
+// CheckCancelled reports whether the enclosing query has been terminated.
+// Procedures that perform long-running scans should call it at cooperative
+// boundaries so Bolt termination also reaches custom procedure code.
+func (t *Tx) CheckCancelled() error {
+	if c, ok := t.params["__gql.cancel"].(Cancellation); ok && c.IsCancelled() {
+		return ErrQueryTerminated
+	}
+	return nil
+}
 
 // CanWrite reports whether this transaction permits graph mutation.
 func (t *Tx) CanWrite() bool { return t.mode == TxWrite }
@@ -69,6 +90,20 @@ func (t *Tx) Labels() []string { return t.g.Labels() }
 
 // Types returns the set of relationship types present in the graph, sorted.
 func (t *Tx) Types() []string { return t.g.Types() }
+
+func (t *Tx) FulltextIndex(name string) (graph.FulltextIndex, bool) {
+	if t.g.IndexCatalog() == nil {
+		return graph.FulltextIndex{}, false
+	}
+	return t.g.IndexCatalog().Fulltext(name)
+}
+
+func (t *Tx) VectorIndex(name string) (graph.VectorIndex, bool) {
+	if t.g.IndexCatalog() == nil {
+		return graph.VectorIndex{}, false
+	}
+	return t.g.IndexCatalog().Vector(name)
+}
 
 // Neighbors returns relationships incident to a node in the given direction; typ may be ""
 // for any type.

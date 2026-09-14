@@ -29,8 +29,37 @@ func project(ctx *EvalCtx, rows []row, proj Projection) (*Result, error) {
 			rendered[i] = render(p.vals[i])
 		}
 		res.Rows = append(res.Rows, rendered)
+		wire := make([]any, len(p.vals))
+		for i, value := range p.vals {
+			wire[i] = wireValue(value)
+		}
+		res.RawRows = append(res.RawRows, wire)
 	}
 	return res, nil
+}
+
+// wireValue preserves typed scalar and graph values for Bolt. Graph entities
+// must remain typed here so the Bolt adapter can select the correct entity
+// struct shape for the negotiated protocol generation.
+func wireValue(v any) any {
+	switch value := v.(type) {
+	case *graph.Node, *graph.Relationship, PathValue:
+		return value
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = wireValue(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(value))
+		for key, item := range value {
+			out[key] = wireValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // projectRows evaluates a WITH projection into new binding rows for the next
@@ -342,6 +371,11 @@ func walk(e Expr, fn func(Expr) bool) {
 		for _, el := range v.Vals {
 			walk(el, fn)
 		}
+	case MapProjectionExpr:
+		walk(v.Source, fn)
+		for _, entry := range v.Entries {
+			walk(entry.Expr, fn)
+		}
 	case ListCompExpr:
 		walk(v.In, fn)
 		walk(v.Where, fn)
@@ -403,15 +437,32 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 		copy(out, acc.values)
 		return out, nil
 	case "sum":
-		nums, err := expandNumeric(acc.values)
+		nums, allIntegers, err := expandNumericTyped(acc.values)
 		if err != nil {
 			return nil, err
+		}
+		if allIntegers {
+			var sum int64
+			overflow := false
+			addInteger := func(value int64) {
+				if (value > 0 && sum > math.MaxInt64-value) || (value < 0 && sum < math.MinInt64-value) {
+					overflow = true
+					return
+				}
+				sum += value
+			}
+			for _, value := range acc.values {
+				addInteger(value.(int64))
+			}
+			if !overflow {
+				return sum, nil
+			}
 		}
 		var sum float64
 		for _, f := range nums {
 			sum += f
 		}
-		return intOrFloat(sum, acc.values), nil
+		return sum, nil
 	case "avg":
 		nums, err := expandNumeric(acc.values)
 		if err != nil {
@@ -497,37 +548,33 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 	return nil, fmt.Errorf("cypher: unknown aggregate %q()", call.Name)
 }
 
-// expandNumeric flattens list values and converts each element to float64,
-// for sum()/avg() over scalar or list arguments.
+// expandNumeric converts scalar numeric aggregate arguments to float64.
+// Neo4j rejects list-valued arguments to sum()/avg() instead of flattening
+// them, so list values are reported as a type error here.
 func expandNumeric(values []any) ([]float64, error) {
-	var out []float64
-	for _, v := range values {
-		if list, ok := v.([]any); ok {
-			for _, e := range list {
-				f, ok := toFloat(e)
-				if !ok {
-					return nil, fmt.Errorf("cypher: sum/avg require numeric values, got %s", describe(e))
-				}
-				out = append(out, f)
-			}
-			continue
-		}
-		f, ok := toFloat(v)
-		if !ok {
-			return nil, fmt.Errorf("cypher: sum/avg require numeric values, got %s", describe(v))
-		}
-		out = append(out, f)
-	}
-	return out, nil
+	nums, _, err := expandNumericTyped(values)
+	return nums, err
 }
 
-func intOrFloat(f float64, values []any) any {
+func expandNumericTyped(values []any) ([]float64, bool, error) {
+	var out []float64
+	allIntegers := true
 	for _, v := range values {
-		if _, ok := v.(int64); ok {
-			return f
+		if _, ok := v.([]any); ok {
+			return nil, false, fmt.Errorf("cypher: sum/avg require numeric values, got %s", describe(v))
 		}
+		if integer, ok := v.(int64); ok {
+			out = append(out, float64(integer))
+			continue
+		}
+		f, ok := v.(float64)
+		if !ok {
+			return nil, false, fmt.Errorf("cypher: sum/avg require numeric values, got %s", describe(v))
+		}
+		allIntegers = false
+		out = append(out, f)
 	}
-	return f
+	return out, allIntegers, nil
 }
 
 // hasAggregate reports whether any projection item contains an aggregate

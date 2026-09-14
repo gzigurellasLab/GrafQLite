@@ -1,7 +1,7 @@
 // Package wal implements a small, self-contained write-ahead log with append-only segments and
-// torn-write-safe recovery. It is the durability backbone for turning in-memory graph mutations
-// into durable commits: a transaction appends one LSN-tagged frame (its batch of mutations) to the
-// log and fsyncs before applying them to memory; on startup, Recover replays every complete,
+// torn-write-safe recovery. It is the durability backbone for turning validated in-memory graph
+// mutations into durable commits: a transaction appends one LSN-tagged frame (its batch of
+// mutations) and fsyncs it before publication; on startup, Recover replays every complete,
 // checksum-valid frame in order and ignores a torn tail left by a crash.
 package wal
 
@@ -29,6 +29,20 @@ type Frame struct {
 	Payload []byte
 }
 
+// FaultHooks are test-only failure points. Production callers should leave
+// them nil; they make write/fsync/rotation failures reproducible without
+// relying on host-specific permissions or disk exhaustion behavior.
+type FaultHooks struct {
+	BeforeWrite  func(lsn uint64, frame []byte) error
+	BeforeSync   func(lsn uint64, frame []byte) error
+	BeforeRotate func(sequence uint32) error
+	BeforeOpen   func(sequence uint32) error
+	// AfterRotate runs after the old segment is closed and the new segment is
+	// opened, but before the triggering frame is written. Tests use it to model
+	// a process crash in the rotation window.
+	AfterRotate func(oldSequence, newSequence uint32)
+}
+
 // Log appends frames to a directory of append-only segment files. A single writer is assumed (the
 // engine's commit path); the log is safe for sequential use by one goroutine at a time.
 type Log struct {
@@ -37,16 +51,22 @@ type Log struct {
 	seq        uint32
 	f          *os.File
 	offset     int64
+	hooks      *FaultHooks
 }
 
 // Open opens (or creates) a WAL rooted at dir, positioning the writer just past the last complete
 // frame in the newest segment so new appends continue the log. maxSegmentBytes bounds how large a
 // single segment grows before rotation; pass <=0 for a single unbounded segment.
 func Open(dir string, maxSegmentBytes int64) (*Log, error) {
+	return OpenWithHooks(dir, maxSegmentBytes, nil)
+}
+
+// OpenWithHooks is Open with deterministic test fault injection.
+func OpenWithHooks(dir string, maxSegmentBytes int64, hooks *FaultHooks) (*Log, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("wal: create dir: %w", err)
 	}
-	l := &Log{dir: dir, maxSegment: maxSegmentBytes}
+	l := &Log{dir: dir, maxSegment: maxSegmentBytes, hooks: hooks}
 
 	segs, err := segmentFiles(dir)
 	if err != nil {
@@ -73,11 +93,32 @@ func Open(dir string, maxSegmentBytes int64) (*Log, error) {
 	}
 	l.seq = seq
 	l.f = f
-	l.offset, _ = endOfLastCompleteFrame(f) // a torn tail is fine; we resume after the last good frame
+	l.offset, _ = endOfLastCompleteFrame(f) // a torn tail is fine; resume after the last good frame
+	if info, statErr := f.Stat(); statErr != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("wal: stat newest segment %q: %w", newest, statErr)
+	} else if l.offset < info.Size() {
+		// Remove bytes from the interrupted append before accepting another
+		// frame. Otherwise a shorter retry can leave stale bytes after the new
+		// frame and make the next recovery look corrupt.
+		if err := f.Truncate(l.offset); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("wal: truncate torn tail in %q: %w", newest, err)
+		}
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("wal: fsync torn-tail truncation in %q: %w", newest, err)
+		}
+	}
 	return l, nil
 }
 
 func (l *Log) openSegment(seq uint32) (*os.File, int64, error) {
+	if l.hooks != nil && l.hooks.BeforeOpen != nil {
+		if err := l.hooks.BeforeOpen(seq); err != nil {
+			return nil, 0, fmt.Errorf("wal: open segment %d: %w", seq, err)
+		}
+	}
 	path := segmentPath(l.dir, seq)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
@@ -101,31 +142,72 @@ func (l *Log) Append(lsn uint64, payload []byte) error {
 			return err
 		}
 	}
+	start := l.offset
+	rollback := func(cause error) error {
+		if err := l.f.Truncate(start); err != nil {
+			return fmt.Errorf("wal: %v; rollback failed: %w", cause, err)
+		}
+		l.offset = start
+		if err := l.f.Sync(); err != nil {
+			return fmt.Errorf("wal: %v; rollback fsync failed: %w", cause, err)
+		}
+		return cause
+	}
+	if l.hooks != nil && l.hooks.BeforeWrite != nil {
+		if err := l.hooks.BeforeWrite(lsn, frame); err != nil {
+			return fmt.Errorf("wal: write frame %d: %w", lsn, err)
+		}
+	}
 
 	if _, err := l.f.WriteAt(frame, l.offset); err != nil {
-		return fmt.Errorf("wal: write frame %d: %w", lsn, err)
+		return rollback(fmt.Errorf("wal: write frame %d: %w", lsn, err))
 	}
 	l.offset += int64(len(frame))
+	if l.hooks != nil && l.hooks.BeforeSync != nil {
+		if err := l.hooks.BeforeSync(lsn, frame); err != nil {
+			return rollback(fmt.Errorf("wal: fsync frame %d: %w", lsn, err))
+		}
+	}
 	if err := l.f.Sync(); err != nil {
-		return fmt.Errorf("wal: fsync frame %d: %w", lsn, err)
+		return rollback(fmt.Errorf("wal: fsync frame %d: %w", lsn, err))
 	}
 	return nil
 }
 
 // rotate closes the current segment and starts a new one.
 func (l *Log) rotate() error {
+	if l.hooks != nil && l.hooks.BeforeRotate != nil {
+		if err := l.hooks.BeforeRotate(l.seq); err != nil {
+			return fmt.Errorf("wal: rotate segment %d: %w", l.seq, err)
+		}
+	}
 	if err := l.f.Sync(); err != nil { //nolint:errcheck
 		return fmt.Errorf("wal: fsync before rotation: %w", err)
 	}
+	oldSeq := l.seq
+	oldOffset := l.offset
+	oldPath := segmentPath(l.dir, oldSeq)
 	if err := l.f.Close(); err != nil { //nolint:errcheck
 		return fmt.Errorf("wal: close segment %d: %w", l.seq, err)
 	}
-	l.seq++
-	f, off, err := l.openSegment(l.seq)
+	newSeq := oldSeq + 1
+	f, off, err := l.openSegment(newSeq)
 	if err != nil {
+		// Rotation must not strand the writer after the old durable segment has
+		// been closed. Reopen it at its known complete-frame boundary so a
+		// transient ENOSPC/open failure can be retried without losing data.
+		old, reopenErr := os.OpenFile(oldPath, os.O_RDWR, 0o644)
+		if reopenErr != nil {
+			l.f = nil
+			return fmt.Errorf("%w; reopen previous segment: %v", err, reopenErr)
+		}
+		l.seq, l.f, l.offset = oldSeq, old, oldOffset
 		return err
 	}
-	l.f, l.offset = f, off
+	l.seq, l.f, l.offset = newSeq, f, off
+	if l.hooks != nil && l.hooks.AfterRotate != nil {
+		l.hooks.AfterRotate(oldSeq, newSeq)
+	}
 	return nil
 }
 
@@ -173,7 +255,20 @@ func (l *Log) Reset() error {
 		return err
 	}
 	l.f, l.offset = f, off
-	return nil
+	return syncDirectory(l.dir)
+}
+
+func syncDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("wal: open directory for sync: %w", err)
+	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	if syncErr != nil {
+		return fmt.Errorf("wal: sync directory: %w", syncErr)
+	}
+	return closeErr
 }
 
 // Close flushes and closes the current segment.
@@ -187,23 +282,58 @@ func (l *Log) Close() error {
 }
 
 // Recover replays every complete, checksum-valid frame across all segments in the directory, in
-// segment then offset order (which is LSN order for a correctly written log). It stops at the first
-// torn or corrupt frame within each segment, so a crash mid-write never surfaces garbage to the
-// caller. An empty or missing directory yields an empty slice and no error.
+// segment then offset order (which is LSN order for a correctly written log). A truncated tail is
+// tolerated only in the newest segment because it is the expected crash window; CRC/magic
+// corruption and malformed older segments fail closed instead of allowing later segments to be
+// replayed without their prefix. An empty or missing directory yields an empty slice and no error.
 func Recover(dir string) ([]Frame, error) {
 	segs, err := segmentFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []Frame
-	for _, name := range segs {
+	for index, name := range segs {
 		f, err := os.Open(filepath.Join(dir, name))
 		if err != nil {
-			continue // a vanished segment is not an error during recovery
+			return nil, fmt.Errorf("wal: open segment %s during recovery: %w", name, err)
 		}
-		frames, _, _ := readFrames(f) //nolint:errcheck // torn tails are expected and ignored
+		frames, _, readErr := readFramesRecoverable(f, index == len(segs)-1)
+		closeErr := f.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("wal: recover segment %s: %w", name, readErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("wal: close segment %s during recovery: %w", name, closeErr)
+		}
 		out = append(out, frames...)
-		f.Close() //nolint:errcheck
+	}
+	return out, nil
+}
+
+// RecoverStrict is the integrity-check variant of Recover. It reports malformed
+// headers and checksum mismatches, including in the newest segment, while
+// accepting only a physically truncated tail of that newest segment as the
+// expected crash artifact.
+func RecoverStrict(dir string) ([]Frame, error) {
+	segs, err := segmentFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []Frame
+	for index, name := range segs {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		frames, _, readErr := readFramesRecoverable(f, index == len(segs)-1)
+		closeErr := f.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("wal: integrity %s: %w", name, readErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("wal: close %s during integrity scan: %w", name, closeErr)
+		}
+		out = append(out, frames...)
 	}
 	return out, nil
 }
@@ -259,6 +389,93 @@ func readFrames(f *os.File) ([]Frame, int64, error) {
 		cursor += frameSize
 	}
 	return out, cursor, nil
+}
+
+// readFramesRecoverable is the startup-recovery scanner. It differs from the
+// permissive low-level scanner by distinguishing a short final write from a
+// complete frame with invalid integrity data.
+func readFramesRecoverable(f *os.File, allowTornTail bool) ([]Frame, int64, error) {
+	var out []Frame
+	info, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	size := info.Size()
+	var cursor int64
+	for cursor < size {
+		remaining := size - cursor
+		if remaining < int64(header) {
+			if allowTornTail {
+				return out, cursor, nil
+			}
+			return nil, cursor, fmt.Errorf("truncated header at offset %d", cursor)
+		}
+		hdr := make([]byte, header)
+		if _, err := f.ReadAt(hdr, cursor); err != nil {
+			return nil, cursor, fmt.Errorf("read header at offset %d: %w", cursor, err)
+		}
+		if !bytes.Equal(hdr[:len(magic)], magicBytes()) {
+			return nil, cursor, fmt.Errorf("invalid magic at offset %d", cursor)
+		}
+		length := int64(binary.BigEndian.Uint32(hdr[len(magic)+8 : len(magic)+12]))
+		frameSize := int64(header) + length + int64(trailer)
+		if cursor+frameSize > size {
+			if allowTornTail {
+				return out, cursor, nil
+			}
+			return nil, cursor, fmt.Errorf("truncated frame at offset %d", cursor)
+		}
+		body := make([]byte, frameSize)
+		copy(body[:header], hdr)
+		if _, err := f.ReadAt(body[header:], cursor+int64(header)); err != nil {
+			return nil, cursor, fmt.Errorf("read payload at offset %d: %w", cursor, err)
+		}
+		stored := binary.BigEndian.Uint32(body[frameSize-trailer:])
+		calculated := crc32.ChecksumIEEE(body[:frameSize-trailer])
+		if stored != calculated {
+			return nil, cursor, fmt.Errorf("checksum mismatch at offset %d", cursor)
+		}
+		out = append(out, Frame{
+			LSN:     binary.BigEndian.Uint64(hdr[len(magic) : len(magic)+8]),
+			Payload: append([]byte(nil), body[int64(header):int64(header)+length]...),
+		})
+		cursor += frameSize
+	}
+	return out, cursor, nil
+}
+
+func readFramesStrict(f *os.File) ([]Frame, error) {
+	var out []Frame
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := info.Size()
+	for cursor := int64(0); cursor < size; {
+		hdr := make([]byte, header)
+		if _, err := f.ReadAt(hdr, cursor); err != nil {
+			return nil, fmt.Errorf("truncated header at offset %d", cursor)
+		}
+		if !bytes.Equal(hdr[:len(magic)], magicBytes()) {
+			return nil, fmt.Errorf("invalid magic at offset %d", cursor)
+		}
+		length := int64(binary.BigEndian.Uint32(hdr[len(magic)+8 : len(magic)+12]))
+		frameSize := int64(header) + length + int64(trailer)
+		if cursor+frameSize > size {
+			return nil, fmt.Errorf("truncated frame at offset %d", cursor)
+		}
+		body := make([]byte, frameSize)
+		copy(body[:header], hdr)
+		if _, err := f.ReadAt(body[header:], cursor+int64(header)); err != nil {
+			return nil, fmt.Errorf("truncated payload at offset %d", cursor)
+		}
+		if stored, calculated := binary.BigEndian.Uint32(body[frameSize-trailer:]), crc32.ChecksumIEEE(body[:frameSize-trailer]); stored != calculated {
+			return nil, fmt.Errorf("checksum mismatch at offset %d", cursor)
+		}
+		out = append(out, Frame{LSN: binary.BigEndian.Uint64(hdr[len(magic) : len(magic)+8]), Payload: append([]byte(nil), body[int64(header):int64(header)+length]...)})
+		cursor += frameSize
+	}
+	return out, nil
 }
 
 // endOfLastCompleteFrame returns the file offset just past the last complete valid frame.

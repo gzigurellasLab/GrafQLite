@@ -117,6 +117,56 @@ async function main(): Promise<void> {
     }
     check(sortedDesc, `stream not ordered desc: ${ages.join(",")}`);
 
+    // ---- 7. Spatial + temporal Bolt types -----------------------------------------
+    const typed = await driver.session().run(
+      "RETURN point({x: 1.5, y: 2.5, z: 3.5, srid: 9157}) AS p, " +
+        "datetime('2024-01-15T12:34:56.123456789+01:00[Europe/Rome]') AS dt, " +
+        "duration({months: 2, days: 3, seconds: 4, nanoseconds: 5}) AS dur"
+    );
+    if (typed.records.length === 1) {
+      const rec = typed.records[0];
+      const point = rec.get("p") as { srid?: unknown; x?: unknown; y?: unknown; z?: unknown };
+      check(
+        toNum(point.srid) === 9157 &&
+          toNum(point.x) === 1.5 &&
+          toNum(point.y) === 2.5 &&
+          toNum(point.z) === 3.5,
+        `3D point mismatch: ${String(point.srid)}, ${String(point.x)}, ${String(point.y)}, ${String(point.z)}`
+      );
+      const dt = rec.get("dt") as { nanosecond?: unknown };
+      check(toNum(dt.nanosecond) === 123456789, `datetime nanosecond mismatch: ${String(dt.nanosecond)}`);
+      const dur = rec.get("dur") as { months?: unknown; nanoseconds?: unknown };
+      check(
+        toNum(dur.months) === 2 && toNum(dur.nanoseconds) === 5,
+        `duration mismatch: ${String(dur.months)}, ${String(dur.nanoseconds)}`
+      );
+    } else {
+      check(false, `expected typed-value row, got ${typed.records.length}`);
+    }
+
+    // ---- 8. Null, numeric limits, and nested containers ---------------------------
+    const nested = await driver.session().run(
+      "RETURN $max AS max, $min AS min, $large AS large, $payload AS payload",
+      {
+        max: neo4j.int("9223372036854775807"),
+        min: neo4j.int("-9223372036854775808"),
+        large: 1.0e308,
+        payload: { items: [1, null, { ok: true }], absent: null },
+      }
+    );
+    if (nested.records.length === 1) {
+      const rec = nested.records[0];
+      check(String(rec.get("max")) === "9223372036854775807", `max integer mismatch: ${String(rec.get("max"))}`);
+      check(String(rec.get("min")) === "-9223372036854775808", `min integer mismatch: ${String(rec.get("min"))}`);
+      check(toNum(rec.get("large")) === 1.0e308, `large float mismatch: ${String(rec.get("large"))}`);
+      const payload = rec.get("payload") as { items?: unknown[]; absent?: unknown };
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      check(items.length === 3 && items[1] === null && (items[2] as { ok?: unknown })?.ok === true, "nested payload mismatch");
+      check(payload.absent === null, "nested null mismatch");
+    } else {
+      check(false, `expected scalar/container row, got ${nested.records.length}`);
+    }
+
     if (failures === 0) {
       console.log("TypeScript interop tests passed.");
     } else {

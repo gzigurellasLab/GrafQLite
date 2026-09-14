@@ -18,6 +18,7 @@ const (
 	tString
 	tNumber
 	tParam    // $name
+	tDynamic  // $(name), used by dynamic labels and relationship types
 	tLParen   // (
 	tRParen   // )
 	tLBrace   // {
@@ -150,7 +151,7 @@ var keywords = map[string]bool{
 	"scan": true, "call": true, "yield": true, "exists": true,
 	"drop": true, "show": true, "constraint": true, "constraints": true, "indexes": true,
 	"for": true, "if": true,
-	"any": true, "none": true, "single": true,
+	"any": true, "none": true, "single": true, "join": true,
 }
 
 type lexer struct {
@@ -379,6 +380,22 @@ func (l *lexer) emit(k tokKind, text string, val any) {
 func (l *lexer) lexParam(start int) error {
 	if l.pos >= len(l.src) {
 		return fmt.Errorf("cypher: expected parameter name after '$' at byte %d", start)
+	}
+	if l.src[l.pos] == '(' {
+		l.pos++
+		if l.pos >= len(l.src) || !isIdentStart(rune(l.src[l.pos])) {
+			return fmt.Errorf("cypher: expected dynamic token expression after '$(' at byte %d", start)
+		}
+		nameStart := l.pos
+		for l.pos < len(l.src) && isIdentPart(rune(l.src[l.pos])) {
+			l.pos++
+		}
+		if l.pos >= len(l.src) || l.src[l.pos] != ')' {
+			return fmt.Errorf("cypher: expected ')' after dynamic token expression at byte %d", start)
+		}
+		l.pos++
+		l.emit(tDynamic, l.src[nameStart:l.pos-1], nil)
+		return nil
 	}
 	c := l.src[l.pos]
 	if !isIdentStart(rune(c)) && !(c >= '0' && c <= '9') {

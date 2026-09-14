@@ -109,11 +109,11 @@ func NewVectorSeek(g *graph.Graph) *VectorSeek { return &VectorSeek{g: g} }
 
 // Open runs the ANN search for query, fetching up to k candidates (ef controls recall/effort). It returns any error from the
 // underlying index build/search; on success Next yields the ranked hits until exhausted.
-func (s *VectorSeek) Open(query []float32, k int, ef int) error {
+func (s *VectorSeek) Open(query []float32, k int, ef, m, efConstruction int) error {
 	if len(query) == 0 {
 		return fmt.Errorf("cypher: vector seek requires a non-empty query vector")
 	}
-	hits, err := s.g.SearchVector(query, graph.VectorQuery{K: k, Ef: ef})
+	hits, err := s.g.SearchVector(query, graph.VectorQuery{K: k, Ef: ef, M: m, EfConstruction: efConstruction})
 	if err != nil {
 		return err
 	}
@@ -218,14 +218,23 @@ func vectorSeekCandidates(g *graph.Graph, p Params, plan vectorSeekPlan) ([]row,
 		}
 	}
 
+	m, efConstruction := 0, 0
+	if catalog := g.IndexCatalog(); catalog != nil && len(plan.Anchor.Labels) > 0 {
+		if index, ok := catalog.FindVector(plan.Anchor.Labels[0], plan.Property); ok {
+			m, efConstruction = index.HNSWM, index.HNSWEFConstruction
+		}
+	}
 	s := NewVectorSeek(g)
-	if err := s.Open(vec, window, ef); err != nil {
+	if err := s.Open(vec, window, ef, m, efConstruction); err != nil {
 		return nil, err
 	}
 	defer s.Close()
 
 	var rows []row
 	for {
+		if err := ctx.checkCancelled(); err != nil {
+			return nil, err
+		}
 		id, _, more := s.Next()
 		if !more {
 			break
@@ -239,7 +248,11 @@ func vectorSeekCandidates(g *graph.Graph, p Params, plan vectorSeekPlan) ([]row,
 		// Expand the rest of the anchored pattern forward from this candidate. For a bare single-node match this returns just the
 		// seeded row; for a traversal it also binds the connected nodes and relationships. The anchor's own labels/props are
 		// re-verified by the matcher, so candidates that fail them yield no frames.
-		for _, fr := range matchPattern(g, ctx, []row{seeded}, plan.Pattern) {
+		frames, err := matchPattern(g, ctx, []row{seeded}, plan.Pattern)
+		if err != nil {
+			return nil, err
+		}
+		for _, fr := range frames {
 			rows = append(rows, fr.r)
 		}
 	}

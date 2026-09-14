@@ -229,16 +229,34 @@ func (p *parser) parseOneClause() (Clause, error) {
 		p.pos++
 		return p.parseForeach()
 	case p.atKw("using"):
-		// USING INDEX/SCAN: parsed and ignored (no real indexes).
+		// Planner hints are accepted for Neo4j source compatibility. gql's
+		// matcher already chooses the equivalent access path; retaining the
+		// hint as an inert clause keeps the observable query semantics while
+		// avoiding a false syntax error for clients that emit hints.
 		p.pos++
-		if p.atKw("index") || p.atKw("scan") {
+		if !p.atKw("index") && !p.atKw("scan") && !p.atKw("join") {
+			return nil, fmt.Errorf("cypher: expected INDEX, SCAN, or JOIN after USING")
+		}
+		p.pos++
+		start := p.pos
+		clauseStart := map[string]bool{
+			"match": true, "optional": true, "where": true, "return": true,
+			"create": true, "merge": true, "set": true, "remove": true,
+			"delete": true, "detach": true, "with": true, "unwind": true,
+			"foreach": true, "call": true, "union": true, "order": true,
+			"limit": true, "skip": true, "yield": true, "drop": true, "show": true,
+		}
+		for !p.atEOF() && !p.at(tSemi) {
+			t := p.peek()
+			if t.kind == tKeyword && clauseStart[strings.ToLower(t.text)] {
+				break
+			}
 			p.pos++
 		}
-		for !p.atEOF() && p.peek().kind != tKeyword {
-			p.pos++
+		if p.pos == start {
+			return nil, fmt.Errorf("cypher: planner hint requires a target")
 		}
-		// Re-dispatch to the next clause (MATCH) — USING precedes MATCH.
-		return nil, fmt.Errorf("cypher: USING INDEX/SCAN is not supported")
+		return NoopClause{}, nil
 	case p.atKw("call"):
 		p.pos++
 		return p.parseCallClause()
@@ -381,15 +399,21 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		}
 		if p.at(tColon) {
 			var labels []string
+			var dynamic []Expr
 			for p.at(tColon) {
 				p.pos++
+				if p.at(tDynamic) {
+					t := p.next()
+					dynamic = append(dynamic, VarExpr{Name: t.text})
+					continue
+				}
 				lbl, err := p.expectName("label name")
 				if err != nil {
 					return SetItem{}, err
 				}
 				labels = append(labels, lbl)
 			}
-			return SetItem{Kind: SetAddLabels, Target: VarExpr{Name: v}, Labels: labels}, nil
+			return SetItem{Kind: SetAddLabels, Target: VarExpr{Name: v}, Labels: labels, DynamicLabels: dynamic}, nil
 		}
 		return SetItem{}, fmt.Errorf("cypher: invalid SET target at %s", p.peek().String())
 	}
@@ -424,15 +448,21 @@ func (p *parser) parseRemoveItem() (RemoveItem, error) {
 			return RemoveItem{RemoveProp: true, Target: VarExpr{Name: v}, Key: k}, nil
 		}
 		var labels []string
+		var dynamic []Expr
 		for p.at(tColon) {
 			p.pos++
+			if p.at(tDynamic) {
+				t := p.next()
+				dynamic = append(dynamic, VarExpr{Name: t.text})
+				continue
+			}
 			lbl, err := p.expectName("label name")
 			if err != nil {
 				return RemoveItem{}, err
 			}
 			labels = append(labels, lbl)
 		}
-		return RemoveItem{Target: VarExpr{Name: v}, Labels: labels}, nil
+		return RemoveItem{Target: VarExpr{Name: v}, Labels: labels, DynamicLabels: dynamic}, nil
 	}
 	return RemoveItem{}, fmt.Errorf("cypher: invalid REMOVE target at %s", p.peek().String())
 }
@@ -501,11 +531,11 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 			item := ReturnItem{Expr: e}
 			if p.atKw("as") {
 				p.pos++
-				a, err := p.expect(tIdent, "alias")
+				a, err := p.expectName("alias")
 				if err != nil {
 					return proj, err
 				}
-				item.Alias = a.text
+				item.Alias = a
 			}
 			proj.Items = append(proj.Items, item)
 			if p.at(tComma) {
@@ -623,6 +653,11 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	}
 	for p.at(tColon) {
 		p.pos++
+		if p.at(tDynamic) {
+			t := p.next()
+			e.DynamicLabels = append(e.DynamicLabels, VarExpr{Name: t.text})
+			continue
+		}
 		lbl, err := p.expectName("label name")
 		if err != nil {
 			return e, err
@@ -709,6 +744,11 @@ func (p *parser) parseRelBody(e *RelElem) error {
 		for {
 			if p.at(tColon) {
 				p.pos++
+			}
+			if p.at(tDynamic) {
+				t := p.next()
+				e.DynamicTypes = append(e.DynamicTypes, VarExpr{Name: t.text})
+				break
 			}
 			tt, err := p.expectName("relationship type")
 			if err != nil {
@@ -1144,6 +1184,12 @@ func (p *parser) parsePostfix() (Expr, error) {
 				return nil, err
 			}
 			e = PropExpr{Target: e, Key: k}
+		case tLBrace:
+			projection, err := p.parseMapProjection(e)
+			if err != nil {
+				return nil, err
+			}
+			e = projection
 		case tLBracket:
 			p.pos++
 			// slice or index
@@ -1393,22 +1439,38 @@ func (p *parser) skipAdmin() (Clause, error) {
 // clause follows (or a yield is given), the exposed columns are bound for later clauses;
 // otherwise it is a standalone call and Parse appends an implicit RETURN of those columns.
 func (p *parser) parseCallClause() (Clause, error) {
-	n, err := p.expect(tIdent, "procedure name")
-	if err != nil {
-		return nil, err
-	}
-	name := n.text
-	for p.at(tDot) {
+	if p.at(tLBrace) {
 		p.pos++
-		su, err := p.expect(tIdent, ".suffix")
+		clauses, err := p.parseClauses()
 		if err != nil {
 			return nil, err
 		}
-		name += "." + su.text
+		if len(clauses) == 0 {
+			return nil, fmt.Errorf("cypher: empty CALL subquery")
+		}
+		if _, err := p.expect(tRBrace, "'}'"); err != nil {
+			return nil, err
+		}
+		return SubqueryClause{Clauses: clauses}, nil
+	}
+	namePart, err := p.expectName("procedure name")
+	if err != nil {
+		return nil, err
+	}
+	name := namePart
+	for p.at(tDot) {
+		p.pos++
+		suffix, err := p.expectName(".suffix")
+		if err != nil {
+			return nil, err
+		}
+		name += "." + suffix
 	}
 
 	var args []Expr
+	argsProvided := false
 	if p.at(tLParen) {
+		argsProvided = true
 		p.pos++
 		for !p.at(tRParen) {
 			e, err := p.parseExpr()
@@ -1426,7 +1488,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 		}
 	}
 
-	c := CallClause{Proc: name, Args: args}
+	c := CallClause{Proc: name, Args: args, ArgsProvided: argsProvided}
 	if p.atKw("yield") {
 		p.pos++
 		for {
@@ -1674,6 +1736,54 @@ func (p *parser) parseMapExpr() (Expr, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+func (p *parser) parseMapProjection(source Expr) (Expr, error) {
+	if _, err := p.expect(tLBrace, "'{'"); err != nil {
+		return nil, err
+	}
+	projection := MapProjectionExpr{Source: source}
+	for !p.at(tRBrace) {
+		entry := MapProjectionEntry{}
+		if p.at(tDot) {
+			p.pos++
+			if p.at(tStar) {
+				p.pos++
+				entry.All = true
+			} else {
+				key, err := p.expectName("map projection property")
+				if err != nil {
+					return nil, err
+				}
+				entry.Key = key
+				entry.Shorthand = true
+			}
+		} else {
+			key, err := p.expectName("map projection key")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tColon, "':'"); err != nil {
+				return nil, err
+			}
+			value, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			entry.Key = key
+			entry.Expr = value
+		}
+		projection.Entries = append(projection.Entries, entry)
+		if p.at(tComma) {
+			p.pos++
+			continue
+		}
+		break
+	}
+	if _, err := p.expect(tRBrace, "'}'"); err != nil {
+		return nil, err
+	}
+	return projection, nil
 }
 
 // parseListOrComp parses [ ... ] which may be a list literal, a list

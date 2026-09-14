@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"math"
 	"reflect"
 	"testing"
 )
@@ -89,6 +90,29 @@ func TestNewFunctionNullAndEdgePaths(t *testing.T) {
 	res = run(t, g, `RETURN collinsert([1,2], 10, 9)`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{[]any{int64(1), int64(2), int64(9)}}) {
 		t.Fatalf("collinsert oob: %v", got)
+	}
+}
+
+func TestPointDistanceNamespace(t *testing.T) {
+	g := fixture(t)
+	if _, ok := scalarFns["point.distance"]; !ok {
+		t.Fatal("point.distance is missing from scalar function registry")
+	}
+	res := run(t, g, `RETURN point.distance(point({x: 0.0, y: 0.0, z: 0.0, srid: 9157}), point({x: 3.0, y: 4.0, z: 0.0, srid: 9157}))`)
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{float64(5)}) {
+		t.Fatalf("point.distance = %v", got)
+	}
+	res = run(t, g, `RETURN point.distance(point({longitude: 0.0, latitude: 0.0, crs: 'wgs-84'}), point({longitude: 1.0, latitude: 0.0, crs: 'wgs-84'}))`)
+	if got := col(res, 0); len(got) != 1 || math.Abs(got[0].(float64)-111319.54315315113) > 1e-6 {
+		t.Fatalf("point.distance WGS84 = %v", got)
+	}
+	res = run(t, g, `RETURN point.distance(point({longitude: 0.0, latitude: 0.0, height: 100.0, crs: 'wgs-84-3d'}), point({longitude: 1.0, latitude: 0.0, height: 100.0, crs: 'wgs-84-3d'}))`)
+	if got := col(res, 0); len(got) != 1 || math.Abs(got[0].(float64)-111321.28848240312) > 1e-6 {
+		t.Fatalf("point.distance WGS84 3D = %v", got)
+	}
+	res = run(t, g, `RETURN point.distance(point({x: 0.0, y: 0.0, crs: 'cartesian'}), point({longitude: 0.0, latitude: 0.0, crs: 'wgs-84'}))`)
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{nil}) {
+		t.Fatalf("point.distance CRS mismatch = %v", got)
 	}
 }
 

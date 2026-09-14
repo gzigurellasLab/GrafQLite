@@ -13,9 +13,12 @@ Nodes expose .labels, Relationships expose .type/.start_node/.end_node, Paths ex
 
 import os
 import sys
+from datetime import timezone
 
 from neo4j import GraphDatabase
 from neo4j.graph import Node, Relationship, Path
+from neo4j.spatial import CartesianPoint, Point
+from neo4j.time import DateTime, Duration
 
 
 def fail(msg):
@@ -47,6 +50,55 @@ def main():
             ).data()
             if len(r) != 1 or r[0]["name"] != "Alice" or int(r[0]["age"]) != 30:
                 fail(f"filtered match wrong: {r}")
+
+            # ---- 2b. Temporal/spatial Bolt values -------------------------------
+            temporal_spatial = s.run(
+                "RETURN point({x: 1.5, y: 2.5, z: 3.5, srid: 9157}) AS p, "
+                "datetime('2024-01-15T12:34:56.123456789+01:00[Europe/Rome]') AS dt, "
+                "duration({months: 2, days: 3, seconds: 4, nanoseconds: 5}) AS dur"
+            ).single()
+            point = temporal_spatial["p"]
+            if not isinstance(point, Point) or point.srid != 9157 or point.z != 3.5:
+                fail(f"3D spatial Bolt value was not preserved: {point!r}")
+            dt = temporal_spatial["dt"]
+            if not isinstance(dt, DateTime) or dt.nanosecond != 123456789:
+                fail(f"temporal Bolt nanoseconds were not preserved: {dt!r}")
+            dur = temporal_spatial["dur"]
+            if not isinstance(dur, Duration) or dur.months != 2 or dur.nanoseconds != 5:
+                fail(f"duration Bolt value was not preserved: {dur!r}")
+
+            # Driver -> server typed parameters, including Bolt 5 UTC temporal tags.
+            typed_params = s.run(
+                "RETURN $p AS p, $dt AS dt, $dur AS dur",
+                p=CartesianPoint((1.5, 2.5, 3.5)),
+                dt=DateTime(2024, 1, 15, 12, 34, 56, 123456789, tzinfo=timezone.utc),
+                dur=Duration(months=2, days=3, seconds=4, nanoseconds=5),
+            ).single()
+            input_point = typed_params["p"]
+            if not isinstance(input_point, Point) or input_point.srid != 9157 or input_point.z != 3.5:
+                fail(f"3D spatial parameter was not preserved: {input_point!r}")
+            input_dt = typed_params["dt"]
+            if not isinstance(input_dt, DateTime) or input_dt.nanosecond != 123456789:
+                fail(f"datetime parameter nanoseconds were not preserved: {input_dt!r}")
+            input_dur = typed_params["dur"]
+            if not isinstance(input_dur, Duration) or input_dur.months != 2 or input_dur.nanoseconds != 5:
+                fail(f"duration parameter was not preserved: {input_dur!r}")
+
+            # Null, integer boundaries, large FLOAT and nested map/list parameters.
+            limits = s.run(
+                "RETURN $max AS max, $min AS min, $large AS large, $payload AS payload",
+                max=9223372036854775807,
+                min=-9223372036854775808,
+                large=1.0e308,
+                payload={"items": [1, None, {"ok": True}], "absent": None},
+            ).single()
+            if int(limits["max"]) != 9223372036854775807 or int(limits["min"]) != -9223372036854775808:
+                fail(f"integer boundary mismatch: {limits!r}")
+            if float(limits["large"]) != 1.0e308:
+                fail(f"large float mismatch: {limits['large']!r}")
+            payload = limits["payload"]
+            if payload["items"][1] is not None or payload["items"][2]["ok"] is not True or payload["absent"] is not None:
+                fail(f"nested null/container mismatch: {payload!r}")
 
             # ---- 3. Aggregation ----------------------------------------------------
             s.run("CREATE (:Person {name:'Bob', age:25})")

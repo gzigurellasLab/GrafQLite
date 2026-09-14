@@ -56,7 +56,17 @@ func (d Direction) String() string {
 // Graph is the executor-facing property graph facade. It holds no element data itself; every operation delegates to
 // the active StorageEngine (g.Engine()). Not safe for concurrent mutation — callers guard access via the DB layer.
 type Graph struct {
-	e StorageEngine
+	e              StorageEngine
+	catalog        *IndexCatalog
+	propertyDeltas map[PropertyDeltaKey]any
+}
+
+// PropertyDeltaKey identifies a numeric property update that can be rebased
+// onto a newer snapshot at commit time.
+type PropertyDeltaKey struct {
+	Entity string
+	ID     uint64
+	Key    string
 }
 
 // New returns an empty in-memory graph (the default backend).
@@ -65,6 +75,10 @@ func New() *Graph { return &Graph{e: newInMemory()} }
 // NewWithEngine wraps the supplied storage engine as a Graph. This is the injection point used by the database manager
 // to select which backend backs the graph (in-memory today, disk later); the executor only ever sees this facade.
 func NewWithEngine(e StorageEngine) *Graph { return &Graph{e: e} }
+
+// SetIndexCatalog attaches the schema catalog shared by MVCC snapshots.
+func (g *Graph) SetIndexCatalog(catalog *IndexCatalog) { g.catalog = catalog }
+func (g *Graph) IndexCatalog() *IndexCatalog           { return g.catalog }
 
 // Engine exposes the underlying storage engine for advanced callers (diffing, building a second view over the same
 // data). Most executor code should use the Graph facade methods instead.
@@ -257,10 +271,50 @@ func (g *Graph) PropPointCount(label, key string, value any) int {
 // --- Package-level helpers -----------------------------------------------
 
 // Clone returns a deep copy of the graph backed by an independent clone of its engine.
-func Clone(g *Graph) *Graph { return &Graph{e: g.e.Clone()} }
+func Clone(g *Graph) *Graph {
+	out := &Graph{e: g.e.Clone(), catalog: g.catalog}
+	if len(g.propertyDeltas) > 0 {
+		out.propertyDeltas = make(map[PropertyDeltaKey]any, len(g.propertyDeltas))
+		for k, v := range g.propertyDeltas {
+			out.propertyDeltas[k] = v
+		}
+	}
+	return out
+}
 
 // ReplaceInto clears dst and copies all of src into it, replacing dst's engine with a clone of src's.
-func ReplaceInto(dst, src *Graph) { dst.e = src.e.Clone() }
+func ReplaceInto(dst, src *Graph) { *dst = *Clone(src) }
+
+// RecordPropertyDelta marks a numeric read-modify-write update for MVCC
+// rebasing. It is executor metadata and is not part of the graph's values.
+func (g *Graph) RecordPropertyDelta(entity string, id uint64, key string, delta any) {
+	if g.propertyDeltas == nil {
+		g.propertyDeltas = make(map[PropertyDeltaKey]any)
+	}
+	k := PropertyDeltaKey{Entity: entity, ID: id, Key: key}
+	if previous, ok := g.propertyDeltas[k]; ok {
+		switch a := previous.(type) {
+		case int64:
+			if b, ok := delta.(int64); ok {
+				delta = a + b
+			}
+		case float64:
+			if b, ok := delta.(float64); ok {
+				delta = a + b
+			}
+		}
+	}
+	g.propertyDeltas[k] = delta
+}
+
+// ClearPropertyDelta removes a stale rebasing hint after an absolute
+// assignment, property removal, or another update that is not additive.
+func (g *Graph) ClearPropertyDelta(entity string, id uint64, key string) {
+	delete(g.propertyDeltas, PropertyDeltaKey{Entity: entity, ID: id, Key: key})
+}
+
+// PropertyDeltas returns the rebasing hints recorded while evaluating a query.
+func (g *Graph) PropertyDeltas() map[PropertyDeltaKey]any { return g.propertyDeltas }
 
 // String renders the graph as a compact, deterministic summary for debugging and tests.
 func (g *Graph) String() string {

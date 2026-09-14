@@ -39,7 +39,7 @@ func buildKnownFunctionSet() map[string]bool {
 		"exp", "floor", "format", "haversin", "head", "id", "isempty", "isnan",
 		"keys", "labels", "last", "left", "length", "ln", "localdatetime",
 		"localtime", "log", "log10", "ltrim", "nodes", "normalize", "nullif", "pi",
-		"point", "properties", "radians", "rand", "randomuuid", "range",
+		"point", "point.distance", "properties", "radians", "rand", "randomuuid", "range",
 		"relationships", "replace", "reverse", "right", "round", "rtrim", "sign",
 		"sin", "sinh", "size", "split", "sqrt", "startnode", "stringindexof",
 		"stringjoin", "stringregexreplace", "substring", "tail", "tan", "tanh",
@@ -52,10 +52,7 @@ func buildKnownFunctionSet() map[string]bool {
 		"lower", "zoneddatetime", "zonedtime", "all", "any", "none", "single",
 		"date.truncate",
 		"datetime.truncate", "localdatetime.truncate", "localtime.truncate",
-		"time.truncate", "duration.between", "duration.inseconds",
-		"duration.inmilliseconds", "duration.inmicroseconds", "duration.innanoseconds",
-		"duration.indays", "duration.inhours", "duration.inminutes", "duration.inmonths",
-		"duration.inquarters", "duration.inweeks", "duration.inyears",
+		"time.truncate", "duration.between", "duration.inseconds", "duration.indays", "duration.inmonths",
 		"date.statement", "date.fromclock", "date.transaction",
 		"datetime.fromclock", "localdatetime.fromclock", "localtime.fromclock",
 		"time.fromclock", "date.realtime", "datetime.realtime",
@@ -157,6 +154,11 @@ func analyzeClause(s *semScope, c Clause) error {
 			if err := checkExpr(s, it.Target); err != nil {
 				return err
 			}
+			for _, label := range it.DynamicLabels {
+				if err := checkExpr(s, label); err != nil {
+					return err
+				}
+			}
 		}
 	case DeleteClause:
 		for _, e := range v.Items {
@@ -234,7 +236,41 @@ func analyzeClause(s *semScope, c Clause) error {
 			}
 			s.vars[n] = semVar{kind: "value"}
 		}
+	case SubqueryClause:
+		// The subquery can read the current scope (including variables imported
+		// with WITH); analyze it against a copy so its bindings do not leak until
+		// the subquery's final RETURN exposes them.
+		inner := newSemScope()
+		for name, value := range s.vars {
+			inner.vars[name] = value
+		}
+		if err := analyzeQuery(inner, &Query{Clauses: v.Clauses}); err != nil {
+			return err
+		}
+		for _, name := range subqueryOutputNames(v.Clauses) {
+			if _, bound := s.vars[name]; bound {
+				return fmt.Errorf("cypher: variable %q is already bound", name)
+			}
+			s.vars[name] = semVar{kind: "value"}
+		}
 	case NoopClause:
+	}
+	return nil
+}
+
+func subqueryOutputNames(clauses []Clause) []string {
+	for i := len(clauses) - 1; i >= 0; i-- {
+		if ret, ok := clauses[i].(ReturnClause); ok {
+			names := make([]string, 0, len(ret.Items))
+			for _, item := range ret.Items {
+				if item.Alias != "" {
+					names = append(names, item.Alias)
+				} else if name := exprText(item.Expr); name != "" {
+					names = append(names, name)
+				}
+			}
+			return names
+		}
 	}
 	return nil
 }
@@ -266,7 +302,7 @@ func analyzeCreate(s *semScope, c CreateClause) error {
 func analyzeMerge(s *semScope, m MergeClause) error {
 	// MERGE requires exactly one relationship type.
 	for _, el := range m.Pattern.Elements {
-		if re, ok := el.(RelElem); ok && len(re.Types) != 1 {
+		if re, ok := el.(RelElem); ok && len(re.Types)+len(re.DynamicTypes) != 1 {
 			return fmt.Errorf("cypher: MERGE requires a single relationship type")
 		}
 	}
@@ -280,6 +316,12 @@ func analyzeMerge(s *semScope, m MergeClause) error {
 		if it.Kind != SetAddLabels {
 			if err := checkExpr(s, it.Value); err != nil {
 				return err
+			}
+		} else {
+			for _, label := range it.DynamicLabels {
+				if err := checkExpr(s, label); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -318,12 +360,22 @@ func analyzePattern(s *semScope, p Pattern, create bool, declared map[string]boo
 	for _, el := range p.Elements {
 		switch e := el.(type) {
 		case NodeElem:
+			for _, v := range e.DynamicLabels {
+				if err := checkExpr(s, v); err != nil {
+					return err
+				}
+			}
 			for _, v := range e.Props {
 				if err := checkExpr(s, v); err != nil {
 					return err
 				}
 			}
 		case RelElem:
+			for _, v := range e.DynamicTypes {
+				if err := checkExpr(s, v); err != nil {
+					return err
+				}
+			}
 			for _, v := range e.Props {
 				if err := checkExpr(s, v); err != nil {
 					return err
@@ -361,7 +413,7 @@ func analyzePattern(s *semScope, p Pattern, create bool, declared map[string]boo
 			}
 			// A node is a reference anchor (not a declaration) only when it is bare — no labels and no properties — sits in a multi-element
 			// pattern, and its variable is already defined; every other named or constrained node declares a new binding.
-			isAnchor := !single && len(e.Labels) == 0 && e.Props == nil && defined
+			isAnchor := !single && len(e.Labels) == 0 && len(e.DynamicLabels) == 0 && e.Props == nil && defined
 			if isAnchor {
 				continue // reference anchor; nothing new bound
 			}
@@ -585,6 +637,15 @@ func checkExpr(s *semScope, e Expr) error {
 	case MapExpr:
 		for _, el := range v.Vals {
 			if err := checkExpr(s, el); err != nil {
+				return err
+			}
+		}
+	case MapProjectionExpr:
+		if err := checkExpr(s, v.Source); err != nil {
+			return err
+		}
+		for _, entry := range v.Entries {
+			if err := checkExpr(s, entry.Expr); err != nil {
 				return err
 			}
 		}
@@ -957,6 +1018,11 @@ func exprChildren(e Expr, f func(Expr)) {
 		for _, val := range v.Vals {
 			f(val)
 		}
+	case MapProjectionExpr:
+		f(v.Source)
+		for _, entry := range v.Entries {
+			f(entry.Expr)
+		}
 	case PropExpr:
 		f(v.Target)
 	case IndexExpr:
@@ -1109,6 +1175,8 @@ func inferredKind(s *semScope, e Expr) string {
 	case ListExpr:
 		return "list"
 	case MapExpr:
+		return "map"
+	case MapProjectionExpr:
 		return "map"
 	case LitExpr:
 		switch v.Val.(type) {

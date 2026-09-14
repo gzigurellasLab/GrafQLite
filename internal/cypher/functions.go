@@ -32,11 +32,11 @@ var aggFunctions = map[string]bool{
 var scalarFns = map[string]func([]any) (any, error){
 	"id": fnID, "type": fnType, "labels": fnLabels, "keys": fnKeys, "properties": fnProperties,
 	"nodes": fnNodes, "relationships": fnRelationships, "length": fnLength, "size": fnSize,
-	"head": fnHead, "last": fnLast, "tail": fnTail, "reverse": fnReverse, "range": fnRange,
+	"head": fnHead, "last": fnLast, "tail": fnTail, "reverse": fnReverse,
 	"coalesce": fnCoalesce, "celldistinct": fnCollDistinct, "celldistinctalias": fnCollDistinct,
 	"collflatten": fnCollFlatten, "collindexof": fnCollIndexOf, "collinsert": fnCollInsert,
 	"collmax": fnCollMax, "collmin": fnCollMin, "collremove": fnCollRemove, "collsort": fnCollSort,
-	"nullif": fnNullIf, "elementid": fnElementID, "valuetype": fnValueType, "distance": fnDistance,
+	"nullif": fnNullIf, "elementid": fnElementID, "valuetype": fnValueType, "distance": fnDistance, "point.distance": fnDistance,
 	"withinbbox": fnWithinBBox, "isempty": fnIsEmpty, "btrim": fnBTrim,
 	"stringindexof": fnStringIndexOf, "stringjoin": fnStringJoin, "stringregexreplace": fnStringRegexReplace,
 	"substring": fnSubstring, "split": fnSplit, "replace": fnReplace, "tostring": fnToString,
@@ -57,12 +57,9 @@ var scalarFns = map[string]func([]any) (any, error){
 	// Left/right string windowing.
 	"left":  func(a []any) (any, error) { return fnLeftRight(a, true) },
 	"right": func(a []any) (any, error) { return fnLeftRight(a, false) },
-	// Duration unit conversions.
-	"duration.inseconds": durIn("seconds"), "duration.inmilliseconds": durIn("milliseconds"),
-	"duration.inmicroseconds": durIn("microseconds"), "duration.innanoseconds": durIn("nanoseconds"),
-	"duration.indays": durIn("days"), "duration.inhours": durIn("hours"), "duration.inminutes": durIn("minutes"),
-	"duration.inmonths": durIn("months"), "duration.inquarters": durIn("quarters"), "duration.inweeks": durIn("weeks"),
-	"duration.inyears": durIn("years"),
+	// Neo4j exposes only these temporal-difference helpers; each requires two
+	// temporal arguments and returns a duration value.
+	"duration.inseconds": durIn("seconds"), "duration.indays": durIn("days"), "duration.inmonths": durIn("months"),
 	// Single-argument numeric functions via num1.
 	"abs": n1(math.Abs, false), "ceil": n1(math.Ceil, false), "floor": n1(math.Floor, false),
 	"sqrt": n1(math.Sqrt, true), "exp": n1(math.Exp, true), "log": n1(math.Log, true),
@@ -114,6 +111,7 @@ var ctxFns = map[string]func(*EvalCtx, []any) (any, error){
 	"localtime": fnLocalTime, "localtime.transaction": fnLocalTime, "localtime.statement": fnLocalTime,
 	"localtime.realtime": fnLocalTime, "localtime.fromclock": fnLocalTime,
 	"duration": fnDuration, "duration.transaction": fnDuration, "duration.statement": fnDuration,
+	"range":   fnRangeCtx,
 	"endnode": fnEndNode, "startnode": fnStartNode,
 }
 
@@ -132,6 +130,9 @@ func evalListComp(r row, c *EvalCtx, lc ListCompExpr) (any, error) {
 	}
 	out := make([]any, 0, len(lv))
 	for _, item := range lv {
+		if err := c.checkCancelled(); err != nil {
+			return nil, err
+		}
 		sub := cloneRow(r)
 		sub[lc.Var] = item
 		if lc.Where != nil {
@@ -161,7 +162,10 @@ func evalListComp(r row, c *EvalCtx, lc ListCompExpr) (any, error) {
 
 // evalPatternComp evaluates a pattern comprehension.
 func evalPatternComp(r row, c *EvalCtx, pc PatternCompExpr) (any, error) {
-	frames := matchPattern(c.g, c, []row{r}, pc.Pattern)
+	frames, err := matchPattern(c.g, c, []row{r}, pc.Pattern)
+	if err != nil {
+		return nil, err
+	}
 	var out []any
 	for _, fr := range frames {
 		if pc.Pattern.PathVar != "" {
@@ -518,7 +522,11 @@ func fnReverse(args []any) (any, error) {
 	return out, nil
 }
 
-func fnRange(args []any) (any, error) {
+func fnRangeCtx(c *EvalCtx, args []any) (any, error) {
+	return fnRangeWithCancel(args, c.checkCancelled)
+}
+
+func fnRangeWithCancel(args []any, cancelled func() error) (any, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("cypher: range() takes two or three arguments")
 	}
@@ -541,10 +549,20 @@ func fnRange(args []any) (any, error) {
 	var out []any
 	if step > 0 {
 		for i := start; i <= end; i += step {
+			if cancelled != nil && len(out)%1024 == 0 {
+				if err := cancelled(); err != nil {
+					return nil, err
+				}
+			}
 			out = append(out, i)
 		}
 	} else {
 		for i := start; i >= end; i += step {
+			if cancelled != nil && len(out)%1024 == 0 {
+				if err := cancelled(); err != nil {
+					return nil, err
+				}
+			}
 			out = append(out, i)
 		}
 	}
@@ -1399,8 +1417,44 @@ func fnDistance(args []any) (any, error) {
 	if !ok1 || !ok2 {
 		return nil, fmt.Errorf("cypher: distance() requires two points")
 	}
+	if p1.SRID != p2.SRID || p1.HasZ != p2.HasZ {
+		return nil, nil
+	}
+	if p1.SRID == 4326 || p1.SRID == 4979 {
+		if p1.SRID == 4979 {
+			return wgs84Distance3D(p1, p2), nil
+		}
+		return wgs84Distance(p1, p2), nil
+	}
 	dx, dy := p1.X-p2.X, p1.Y-p2.Y
-	return math.Sqrt(dx*dx + dy*dy), nil
+	distance := dx*dx + dy*dy
+	if p1.HasZ {
+		dz := p1.Z - p2.Z
+		distance += dz * dz
+	}
+	return math.Sqrt(distance), nil
+}
+
+// wgs84Distance follows Neo4j's spherical WGS-84 distance contract. Neo4j
+// uses the WGS-84 semi-major radius for its great-circle calculation rather
+// than treating longitude/latitude as Cartesian coordinates.
+func wgs84Distance(a, b PointValue) float64 {
+	const earthRadius = 6378140.0
+	return wgs84ArcDistance(a, b, earthRadius)
+}
+
+func wgs84Distance3D(a, b PointValue) float64 {
+	const earthRadius = 6378140.0
+	surface := wgs84ArcDistance(a, b, earthRadius+(a.Z+b.Z)/2)
+	return math.Hypot(surface, a.Z-b.Z)
+}
+
+func wgs84ArcDistance(a, b PointValue, radius float64) float64 {
+	lat1, lat2 := a.Y*math.Pi/180, b.Y*math.Pi/180
+	dLat := (b.Y - a.Y) * math.Pi / 180
+	dLon := (b.X - a.X) * math.Pi / 180
+	h := math.Sin(dLat/2)*math.Sin(dLat/2) + math.Cos(lat1)*math.Cos(lat2)*math.Sin(dLon/2)*math.Sin(dLon/2)
+	return radius * 2 * math.Asin(math.Sqrt(h))
 }
 
 func fnWithinBBox(args []any) (any, error) {
@@ -1456,107 +1510,68 @@ func floorDivInt64(a, b int64) int64 {
 	return q
 }
 
-// fnDurationInUnits converts a duration to a total count in the given unit.
-// It accepts one duration or two temporal values (computing the duration
-// between them first).
+// fnDurationInUnits computes a duration between two temporal values. Neo4j
+// does not expose a one-argument duration conversion overload.
 func fnDurationInUnits(args []any, unit string) (any, error) {
-	if len(args) == 2 {
-		// duration.inXxx(a, b) with two temporal values computes the duration
-		// between them and represents it in the given unit (as a duration, not
-		// a numeric count).
-		a := temporalTime(args[0])
-		b := temporalTime(args[1])
-		if args[0] == nil || args[1] == nil {
-			return nil, nil // null propagates for the two-argument form
-		}
-		if a == nil || b == nil {
-			return nil, fmt.Errorf("cypher: duration.in%s() requires temporal values", unit)
-		}
-		a, b = alignTimeDates(args[0], args[1], a, b)
-		a, b = alignZones(args, a, b)
-		// Total elapsed whole seconds computed via absolute day counts so spans far
-		// beyond time.Duration's range (e.g. +/-999999999 years) do not overflow. Read
-		// the components in UTC: after alignment both instants are comparable and a
-		// location-relative Date()/Clock() would miscount across zone/DST boundaries.
-		au, bu := a.UTC(), b.UTC()
-		ay, amo, ad := au.Date()
-		by, bmo, bd := bu.Date()
-		dayDelta := absoluteDays(by, bmo, bd) - absoluteDays(ay, amo, ad)
-		clka := clockSeconds(&au)
-		clkb := clockSeconds(&bu)
-		totalSecs := dayDelta*86400 + (clkb - clka)
-		fracNanos := int64(bu.Nanosecond()) - int64(au.Nanosecond())
-		// Times have no date component, so calendar units are zero for them.
-		hasDate := hasDateComponents(args[0]) && hasDateComponents(args[1])
-		switch unit {
-		case "months":
-			if !hasDate {
-				return DurationValue{}, nil
-			}
-			// Months between, reusing duration.between's alignment and sign handling.
-			dv, err := fnDurationBetween(args)
-			if err != nil {
-				return nil, err
-			}
-			if d, okk := dv.(DurationValue); okk {
-				return DurationValue{Months: d.Months}, nil
-			}
-			return DurationValue{}, nil
-		case "days":
-			if !hasDate {
-				return DurationValue{}, nil
-			}
-			// Whole days between (calendar-aware); truncate toward zero to match Neo4j.
-			days := totalSecs / 86400
-			return DurationValue{Days: days}, nil
-		default: // seconds and sub-units (large-safe)
-			dv := DurationValue{Seconds: totalSecs, Nanos: fracNanos}
-			if dv.Nanos < 0 {
-				dv.Nanos += 1_000_000_000
-				dv.Seconds--
-			}
-			return dv, nil
-		}
+	if len(args) != 2 {
+		return nil, fmt.Errorf("cypher: duration.in%s() takes exactly two arguments", unit)
 	}
-	if len(args) != 1 {
-		return nil, fmt.Errorf("cypher: duration.in%s() takes one or two arguments", unit)
+	// duration.inXxx(a, b) with two temporal values computes the duration
+	// between them and represents it in the given unit (as a duration, not
+	// a numeric count).
+	a := temporalTime(args[0])
+	b := temporalTime(args[1])
+	if args[0] == nil || args[1] == nil {
+		return nil, nil // null propagates for the two-argument form
 	}
-	if args[0] == nil {
-		return nil, nil
+	if a == nil || b == nil {
+		return nil, fmt.Errorf("cypher: duration.in%s() requires temporal values", unit)
 	}
-	d, ok := args[0].(DurationValue)
-	if !ok {
-		return nil, fmt.Errorf("cypher: duration.in%s() requires a duration, got %s", unit, describe(args[0]))
-	}
-	totalSeconds := d.Seconds
-	if d.Nanos > 0 {
-		totalSeconds += 1 // round fractional seconds up for inXxx units
-	}
+	a, b = alignTimeDates(args[0], args[1], a, b)
+	a, b = alignZones(args, a, b)
+	// Total elapsed whole seconds computed via absolute day counts so spans far
+	// beyond time.Duration's range (e.g. +/-999999999 years) do not overflow. Read
+	// the components in UTC: after alignment both instants are comparable and a
+	// location-relative Date()/Clock() would miscount across zone/DST boundaries.
+	au, bu := a.UTC(), b.UTC()
+	ay, amo, ad := au.Date()
+	by, bmo, bd := bu.Date()
+	dayDelta := absoluteDays(by, bmo, bd) - absoluteDays(ay, amo, ad)
+	clka := clockSeconds(&au)
+	clkb := clockSeconds(&bu)
+	totalSecs := dayDelta*86400 + (clkb - clka)
+	fracNanos := int64(bu.Nanosecond()) - int64(au.Nanosecond())
+	// Times have no date component, so calendar units are zero for them.
+	hasDate := hasDateComponents(args[0]) && hasDateComponents(args[1])
 	switch unit {
-	case "seconds":
-		return d.Months*2629746 + d.Days*86400 + totalSeconds, nil
-	case "milliseconds":
-		return d.Months*2629746000 + d.Days*86400000 + totalSeconds*1000, nil
-	case "microseconds":
-		return d.Months*2629746000000 + d.Days*86400000000 + totalSeconds*1000000, nil
-	case "nanoseconds":
-		return d.Months*2629746000000000 + d.Days*86400000000000 + totalSeconds*1000000000 + d.Nanos, nil
-	case "days":
-		return d.Days + (d.Seconds / 86400) + (d.Months * 30), nil
-	case "hours":
-		return d.Months*730 + d.Days*24 + (d.Seconds / 3600), nil
-	case "minutes":
-		return d.Months*43829 + d.Days*1440 + (d.Seconds / 60), nil
 	case "months":
-		return d.Months + d.Days/30 + d.Seconds/2629746, nil
-	case "quarters":
-		return d.Months/3 + d.Days/90 + d.Seconds/7889238, nil
-	case "weeks":
-		return d.Days/7 + d.Months/4 + d.Seconds/604800, nil
-	case "years":
-		return d.Months/12 + d.Days/365 + d.Seconds/31556952, nil
+		if !hasDate {
+			return DurationValue{}, nil
+		}
+		// Months between, reusing duration.between's alignment and sign handling.
+		dv, err := fnDurationBetween(args)
+		if err != nil {
+			return nil, err
+		}
+		if d, okk := dv.(DurationValue); okk {
+			return DurationValue{Months: d.Months}, nil
+		}
+		return DurationValue{}, nil
+	case "days":
+		if !hasDate {
+			return DurationValue{}, nil
+		}
+		// Whole days between (calendar-aware); truncate toward zero to match Neo4j.
+		days := totalSecs / 86400
+		return DurationValue{Days: days}, nil
+	default: // seconds and sub-units (large-safe)
+		dv := DurationValue{Seconds: totalSecs, Nanos: fracNanos}
+		if dv.Nanos < 0 {
+			dv.Nanos += 1_000_000_000
+			dv.Seconds--
+		}
+		return dv, nil
 	}
-	return nil, fmt.Errorf("cypher: unknown duration unit %q", unit)
 }
 
 // alignTimeDates aligns a bare-time operand's date to the other operand's

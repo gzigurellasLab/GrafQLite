@@ -68,10 +68,14 @@ func Marshal(g *graph.Graph) []byte {
 	binary.BigEndian.PutUint64(tmp[:], uint64(len(vecs))) // vecCnt (v2 header)
 	buf = append(buf, tmp[:]...)
 
-	for _, n := range g.Nodes() {
+	nodes := g.Nodes()
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
+	for _, n := range nodes {
 		buf = appendNode(buf, n)
 	}
-	for _, r := range g.Rels() {
+	rels := g.Rels()
+	sort.Slice(rels, func(i, j int) bool { return rels[i].ID < rels[j].ID })
+	for _, r := range rels {
 		buf = appendRel(buf, r)
 	}
 	for _, id := range vecs { // deterministic: sorted node-ID order
@@ -218,7 +222,8 @@ func appendNode(buf []byte, n *graph.Node) []byte {
 	}
 	binary.BigEndian.PutUint32(tmp[:4], uint32(len(n.Props)))
 	buf = append(buf, tmp[:4]...)
-	for k, v := range n.Props {
+	for _, k := range sortedPropertyKeys(n.Props) {
+		v := n.Props[k]
 		binary.BigEndian.PutUint16(tmp[:2], uint16(len(k)))
 		buf = append(buf, tmp[:2]...)
 		buf = append(buf, k...)
@@ -240,13 +245,23 @@ func appendRel(buf []byte, r *graph.Relationship) []byte {
 	buf = append(buf, tmp[:]...)
 	binary.BigEndian.PutUint32(tmp[:4], uint32(len(r.Props)))
 	buf = append(buf, tmp[:4]...)
-	for k, v := range r.Props {
+	for _, k := range sortedPropertyKeys(r.Props) {
+		v := r.Props[k]
 		binary.BigEndian.PutUint16(tmp[:2], uint16(len(k)))
 		buf = append(buf, tmp[:2]...)
 		buf = append(buf, k...)
 		buf = graph.AppendValue(buf, v)
 	}
 	return buf
+}
+
+func sortedPropertyKeys(props graph.Properties) []string {
+	keys := make([]string, 0, len(props))
+	for key := range props {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func decodeNode(buf []byte) (id uint64, labels []string, props graph.Properties, n int, err error) {

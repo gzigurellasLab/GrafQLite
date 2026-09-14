@@ -8,13 +8,14 @@ import (
 
 // Type tags used in the on-disk property encoding.
 const (
-	typeNil    byte = 0
-	typeBool   byte = 1
-	typeInt    byte = 2
-	typeFloat  byte = 3
-	typeString byte = 4
-	typeList   byte = 5
-	typeTemp   byte = 6
+	typeNil         byte = 0
+	typeBool        byte = 1
+	typeInt         byte = 2
+	typeFloat       byte = 3
+	typeString      byte = 4
+	typeList        byte = 5
+	typeTemp        byte = 6
+	typeFloat32List byte = 7
 )
 
 // TemporalDecoder, when set by the query engine (e.g. cypher), converts a temporal's canonical string back into its concrete
@@ -58,6 +59,16 @@ func AppendValue(buf []byte, v any) []byte {
 		buf = append(buf, tmp[:]...)
 		for _, el := range t {
 			buf = AppendValue(buf, el)
+		}
+	case Float32List:
+		buf = append(buf, typeFloat32List)
+		var tmp [4]byte
+		binary.BigEndian.PutUint32(tmp[:], uint32(len(t)))
+		buf = append(buf, tmp[:]...)
+		for _, el := range t {
+			var value [4]byte
+			binary.BigEndian.PutUint32(value[:], math.Float32bits(el))
+			buf = append(buf, value[:]...)
 		}
 	case Temporal:
 		// Temporal values are serialized by their canonical string form.
@@ -123,6 +134,19 @@ func DecodeValue(buf []byte) (any, int, error) {
 			out = append(out, el)
 		}
 		return out, pos, nil
+	case typeFloat32List:
+		if len(buf) < 5 {
+			return nil, 0, fmt.Errorf("graph: truncated float32 list length")
+		}
+		n := int(binary.BigEndian.Uint32(buf[1:5]))
+		if len(buf) < 5+4*n {
+			return nil, 0, fmt.Errorf("graph: truncated float32 list value")
+		}
+		out := make(Float32List, n)
+		for i := range out {
+			out[i] = math.Float32frombits(binary.BigEndian.Uint32(buf[5+4*i : 9+4*i]))
+		}
+		return out, 5 + 4*n, nil
 	case typeTemp:
 		if len(buf) < 5 {
 			return nil, 0, fmt.Errorf("graph: truncated temporal length")

@@ -301,21 +301,10 @@ func TestTemporalAccessorZones(t *testing.T) {
 
 func TestDurationInUnits(t *testing.T) {
 	g := fixture(t)
-	cases := []struct {
-		q    string
-		want int64
-	}{
-		{`RETURN duration.inSeconds(duration({days: 1, hours: 1}))`, 90000},
-		{`RETURN duration.inMinutes(duration({hours: 2}))`, 120},
-		{`RETURN duration.inHours(duration({days: 1}))`, 24},
-		{`RETURN duration.inDays(duration({hours: 48}))`, 2},
-		{`RETURN duration.inMonths(duration({months: 12}))`, 12},
-		{`RETURN duration.inYears(duration({years: 2}))`, 2},
-		{`RETURN duration.inWeeks(duration({days: 14}))`, 2},
-		{`RETURN duration.inQuarters(duration({months: 6}))`, 2},
-		{`RETURN duration.inMilliseconds(duration({seconds: 1}))`, 1000},
-		{`RETURN duration.inMicroseconds(duration({seconds: 1}))`, 1000000},
-		{`RETURN duration.inNanoseconds(duration({seconds: 1}))`, 1000000000},
+	cases := []struct{ q, want string }{
+		{`RETURN toString(duration.inSeconds(localdatetime('2020-01-01T00:00:00'), localdatetime('2020-01-01T01:00:00')))`, "PT1H"},
+		{`RETURN toString(duration.inDays(date('2020-01-01'), date('2020-01-03')))`, "P2D"},
+		{`RETURN toString(duration.inMonths(date('2020-01-01'), date('2021-03-01')))`, "P1Y2M"},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)
@@ -327,7 +316,9 @@ func TestDurationInUnits(t *testing.T) {
 	for _, q := range []string{
 		`RETURN duration.inSeconds(5)`,
 		`RETURN duration.inSeconds()`,
+		`RETURN duration.inSeconds(duration({days: 1}))`,
 		`RETURN duration.inSeconds(duration({days: 1}), 2)`,
+		`RETURN duration.inYears(duration({years: 2}))`,
 	} {
 		if err := runErr(t, g, q); err == nil {
 			t.Fatalf("expected error for %q", q)

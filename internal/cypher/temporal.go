@@ -51,9 +51,13 @@ type DurationValue struct {
 	Nanos   int64
 }
 
-// PointValue is a 2D spatial point.
+// PointValue is a spatial point. Z is used when HasZ is true; SRID identifies
+// the coordinate reference system (7203 is Neo4j's default Cartesian 2D SRID).
 type PointValue struct {
 	X, Y float64
+	Z    float64
+	SRID int64
+	HasZ bool
 }
 
 // String renders a temporal value in its canonical (Neo4j) form.
@@ -112,6 +116,26 @@ func (d LocalDateTimeValue) Time() time.Time { return d.t }
 func (d TimeValue) Time() time.Time          { return d.t }
 func (d LocalTimeValue) Time() time.Time     { return d.t }
 
+// NewDateValue and the related constructors are used by protocol adapters
+// when they decode Neo4j's typed Bolt temporal values. Keeping construction in
+// this package preserves the engine's temporal types without making their
+// internal representation part of the wire layer.
+func NewDateValue(t time.Time) DateValue                   { return DateValue{t: t} }
+func NewDateTimeValue(t time.Time) DateTimeValue           { return DateTimeValue{t: t} }
+func NewLocalDateTimeValue(t time.Time) LocalDateTimeValue { return LocalDateTimeValue{t: t} }
+func NewTimeValue(t time.Time) TimeValue                   { return TimeValue{t: t} }
+func NewLocalTimeValue(t time.Time) LocalTimeValue         { return LocalTimeValue{t: t} }
+func NewDurationValue(months, days, seconds, nanos int64) DurationValue {
+	return DurationValue{Months: months, Days: days, Seconds: seconds, Nanos: nanos}
+}
+func NewPointValue(x, y float64) PointValue { return PointValue{X: x, Y: y, SRID: 7203} }
+func NewPointValueWithSRID(x, y float64, srid int64) PointValue {
+	return PointValue{X: x, Y: y, SRID: srid}
+}
+func NewPoint3DValue(x, y, z float64, srid int64) PointValue {
+	return PointValue{X: x, Y: y, Z: z, SRID: srid, HasZ: true}
+}
+
 // parseClockString parses a clock-time string with optional fraction and
 // (for zoned values) an offset, e.g. "12:31:14", "12:31:14.645", "+01:00".
 func parseClockString(s string, zoned bool) (time.Time, bool) {
@@ -169,7 +193,12 @@ func parseCompactClock(s string, zoned bool) (time.Time, bool) {
 	nanos := 0
 	if i := strings.IndexByte(tp, '.'); i >= 0 {
 		frac := tp[i+1:]
-		tp = tp[:i]
+		digits := 0
+		for digits < len(frac) && frac[digits] >= '0' && frac[digits] <= '9' {
+			digits++
+		}
+		frac = frac[:digits]
+		tp = tp[:i] + tp[i+1+digits:]
 		fv, _ := strconv.Atoi(frac)
 		for k := len(frac); k < 9; k++ {
 			fv *= 10
@@ -297,6 +326,9 @@ func (d DurationValue) String() string {
 
 // String renders a point in Neo4j form.
 func (p PointValue) String() string {
+	if p.HasZ {
+		return fmt.Sprintf("point({x: %g, y: %g, z: %g})", p.X, p.Y, p.Z)
+	}
 	return fmt.Sprintf("point({x: %g, y: %g})", p.X, p.Y)
 }
 
@@ -332,27 +364,78 @@ func parseDateTimeString(s string) (time.Time, error) {
 	}
 	for _, l := range layouts {
 		if t, err := time.Parse(l, s); err == nil {
-			return withZoneName(t, zoneName), nil
+			zoned, zoneErr := withZoneName(t, zoneName, datetimeHasExplicitOffset(s))
+			if zoneErr != nil {
+				return time.Time{}, zoneErr
+			}
+			return zoned, nil
 		}
 	}
 	// Fall back to a manual ISO parser for week/ordinal/compact formats.
 	if t, ok := parseISODateTime(s); ok {
-		return withZoneName(t, zoneName), nil
+		zoned, zoneErr := withZoneName(t, zoneName, datetimeHasExplicitOffset(s))
+		if zoneErr != nil {
+			return time.Time{}, zoneErr
+		}
+		return zoned, nil
 	}
 	return time.Time{}, fmt.Errorf("invalid datetime %q", s)
 }
 
 // withZoneName reinterprets a parsed time in a named zone if provided.
-func withZoneName(t time.Time, name string) time.Time {
+func datetimeHasExplicitOffset(s string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(s))
+	if strings.HasSuffix(upper, "Z") {
+		return true
+	}
+	if marker := strings.IndexAny(upper, "T "); marker >= 0 {
+		clock := upper[marker+1:]
+		return strings.ContainsAny(clock, "+-")
+	}
+	return false
+}
+
+func withZoneName(t time.Time, name string, explicitOffset bool) (time.Time, error) {
 	if name == "" {
-		return t
+		return t, nil
 	}
-	if loc, err := time.LoadLocation(name); err == nil {
-		y, m, d := t.Date()
-		hh, mi, ss := t.Clock()
-		return time.Date(y, m, d, hh, mi, ss, t.Nanosecond(), loc)
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("cypher: unknown timezone %q", name)
 	}
-	return t
+	y, m, d := t.Date()
+	hh, mi, ss := t.Clock()
+	wall := neo4jWallClockDate(y, m, d, hh, mi, ss, t.Nanosecond(), loc)
+	if explicitOffset {
+		_, supplied := t.Zone()
+		_, actual := wall.Zone()
+		if supplied != actual {
+			return time.Time{}, fmt.Errorf("cypher: timezone and offset do not match: %s[%s]", t.Format(time.RFC3339Nano), name)
+		}
+	}
+	return wall, nil
+}
+
+// neo4jWallClockDate chooses the earlier instant when a named timezone has an
+// autumn DST overlap. Go's time.Date may choose the later offset (for example
+// +01:00 for Europe/Rome 02:30), while Neo4j resolves the same wall clock to
+// the earlier +02:00 occurrence. The scan also handles 30-minute transitions.
+func neo4jWallClockDate(year int, month time.Month, day, hour, minute, second, nanos int, loc *time.Location) time.Time {
+	chosen := time.Date(year, month, day, hour, minute, second, nanos, loc)
+	_, chosenOffset := chosen.Zone()
+	for delta := -3 * time.Hour; delta <= 3*time.Hour; delta += time.Minute {
+		candidate := chosen.Add(delta)
+		cy, cm, cd := candidate.Date()
+		ch, cmin, cs := candidate.Clock()
+		if cy != year || cm != month || cd != day || ch != hour || cmin != minute || cs != second || candidate.Nanosecond() != nanos {
+			continue
+		}
+		_, offset := candidate.Zone()
+		if offset > chosenOffset {
+			chosen, chosenOffset = candidate, offset
+		}
+	}
+	return chosen
 }
 
 // parseISODateTime parses extended ISO formats: week dates (2015-W30-2),
@@ -372,6 +455,14 @@ func parseISODateTime(s string) (time.Time, bool) {
 	}
 	year, month, day, ok := parseISODatePart(datePart)
 	if !ok {
+		return time.Time{}, false
+	}
+	if month < 1 || month > 12 || day < 1 {
+		return time.Time{}, false
+	}
+	calendar := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	cy, cm, cd := calendar.Date()
+	if cy != year || int(cm) != month || cd != day {
 		return time.Time{}, false
 	}
 	hour, minute, second, nanos, loc := parseISOTimePart(timePart)
@@ -479,7 +570,12 @@ func parseISOTimePart(timePart string) (hour, minute, second, nanos int, loc *ti
 	// Fractional seconds.
 	if i := strings.IndexByte(tp, '.'); i >= 0 {
 		frac := tp[i+1:]
-		tp = tp[:i]
+		digits := 0
+		for digits < len(frac) && frac[digits] >= '0' && frac[digits] <= '9' {
+			digits++
+		}
+		frac = frac[:digits]
+		tp = tp[:i] + tp[i+1+digits:]
 		fracDigits := 0
 		for _, c := range frac {
 			if c >= '0' && c <= '9' {
@@ -618,6 +714,9 @@ func parseWideTemporal(s string) *time.Time {
 	// Construct directly with all components: adding a clock duration to a large
 	// base time truncates the seconds at extreme years in Go's wall-clock encoding.
 	t := time.Date(year, time.Month(mo), day, hh, mi, sec, nano, time.UTC)
+	if t.Year() != year || t.Month() != time.Month(mo) || t.Day() != day {
+		return nil
+	}
 	return &t
 }
 
@@ -853,6 +952,22 @@ func parseDuration(s string) (DurationValue, error) {
 	// DurationValue.parse: fractional years/months first fold into a running month count (so P0.5Y is 6 months),
 	// the leftover fraction of a month becomes time via the average month length, and whole days/weeks stay in the
 	// day field while their fractions join the time part. The time part itself is never carried into days.
+	// Neo4j accepts a sign before the complete ISO duration as well as signs
+	// on individual components (for example -P2DT0.5S). Parse the unsigned
+	// form through the normal state machine, then negate every bucket so the
+	// canonical representation remains component-wise negative.
+	if len(s) > 0 && (s[0] == '-' || s[0] == '+') {
+		sign := s[0]
+		d, err := parseDuration(s[1:])
+		if err != nil {
+			return DurationValue{}, fmt.Errorf("cypher: invalid duration %q", s)
+		}
+		if sign == '-' {
+			d.Months, d.Days, d.Seconds, d.Nanos = -d.Months, -d.Days, -d.Seconds, -d.Nanos
+			d.normalize()
+		}
+		return d, nil
+	}
 	if len(s) == 0 || s[0] != 'P' {
 		return DurationValue{}, fmt.Errorf("cypher: invalid duration %q", s)
 	}
@@ -960,6 +1075,16 @@ func fnDate(c *EvalCtx, args []any) (any, error) {
 	if len(args) == 0 {
 		return DateValue{t: c.now}, nil
 	}
+	if m, ok := args[0].(map[string]any); ok {
+		if err := validateTemporalMap(m, "No such field", "year", "month", "day", "week", "dayOfWeek", "ordinalDay", "quarter", "dayOfQuarter", "date", "epochSeconds", "epochMillis"); err != nil {
+			return nil, err
+		}
+		for _, key := range []string{"epochSeconds", "epochMillis"} {
+			if _, exists := m[key]; exists {
+				return nil, fmt.Errorf("cypher: Not supported: %s", key)
+			}
+		}
+	}
 	return dateFromArg(args[0])
 }
 
@@ -976,13 +1101,23 @@ func fnDateTime(c *EvalCtx, args []any) (any, error) {
 	if s, ok := args[0].(string); ok {
 		if t, err := parseDateTimeString(s); err == nil {
 			return DateTimeValue{t: t}, nil
+		} else {
+			return nil, err
 		}
-		return nil, fmt.Errorf("cypher: invalid datetime %q", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
+		if err := validateTemporalMap(m, "No such field", "year", "month", "day", "week", "dayOfWeek", "ordinalDay", "quarter", "dayOfQuarter", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone", "date", "datetime", "localdatetime", "time", "epochSeconds", "epochMillis"); err != nil {
+			return nil, err
+		}
 		loc := time.UTC
 		if lz, okk := timezoneFromMap(m); okk {
 			loc = lz
+		}
+		if t, okk, err := epochFromMap(m, loc); okk {
+			if err != nil {
+				return nil, err
+			}
+			return DateTimeValue{t: t}, nil
 		}
 		t, err := buildDateTimeFromMap(m, loc, true)
 		if err != nil {
@@ -1047,6 +1182,20 @@ func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: invalid local datetime %q", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
+		if err := validateTemporalMap(m, "No such field", "year", "month", "day", "week", "dayOfWeek", "ordinalDay", "quarter", "dayOfQuarter", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "date", "datetime", "localdatetime", "time", "epochSeconds", "epochMillis"); err != nil {
+			return nil, err
+		}
+		for _, key := range []string{"epochSeconds", "epochMillis"} {
+			if _, exists := m[key]; exists {
+				return nil, fmt.Errorf("cypher: Not supported: %s", key)
+			}
+		}
+		if t, okk, err := epochFromMap(m, time.UTC); okk {
+			if err != nil {
+				return nil, err
+			}
+			return LocalDateTimeValue{t: t.UTC()}, nil
+		}
 		t, err := buildDateTimeFromMap(m, time.UTC, false)
 		if err != nil {
 			return nil, err
@@ -1057,6 +1206,78 @@ func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 		return LocalDateTimeValue{t: *tv}, nil
 	}
 	return nil, fmt.Errorf("cypher: localdatetime() requires a string or map")
+}
+
+// epochFromMap implements the epoch-based map constructors accepted by
+// Neo4j's datetime/localdatetime functions. It returns ok=false when the map
+// has no epoch key, allowing ordinary component construction to continue.
+func epochFromMap(m map[string]any, loc *time.Location) (t time.Time, ok bool, err error) {
+	extraNanos := int64(0)
+	if value, ok := mapInt(m, "millisecond"); ok {
+		extraNanos += value * 1_000_000
+	}
+	if value, ok := mapInt(m, "microsecond"); ok {
+		extraNanos += value * 1_000
+	}
+	if value, ok := mapInt(m, "nanosecond"); ok {
+		extraNanos += value
+	}
+	key := ""
+	for _, candidate := range []string{"epochSeconds", "epochMillis"} {
+		if _, exists := m[candidate]; exists {
+			if key != "" {
+				return time.Time{}, true, fmt.Errorf("cypher: epochSeconds and epochMillis are mutually exclusive")
+			}
+			key = candidate
+		}
+	}
+	if key == "" {
+		return time.Time{}, false, nil
+	}
+	if integer, isInteger := m[key].(int64); isInteger {
+		if key == "epochMillis" {
+			seconds := integer / 1000
+			remainder := integer % 1000
+			if remainder < 0 {
+				seconds--
+				remainder += 1000
+			}
+			if loc == nil {
+				loc = time.UTC
+			}
+			return time.Unix(seconds, remainder*1_000_000+extraNanos).In(loc), true, nil
+		}
+		if loc == nil {
+			loc = time.UTC
+		}
+		return time.Unix(integer, extraNanos).In(loc), true, nil
+	}
+	if integer, isInteger := m[key].(int); isInteger {
+		return epochFromMap(map[string]any{key: int64(integer)}, loc)
+	}
+	value, ok := floatVal(m[key])
+	if !ok || math.IsNaN(value) || math.IsInf(value, 0) {
+		return time.Time{}, true, fmt.Errorf("cypher: %s must be numeric", key)
+	}
+	var seconds float64
+	if key == "epochMillis" {
+		seconds = value / 1000
+	} else {
+		seconds = value
+	}
+	whole := math.Floor(seconds)
+	nanos := int64(math.Round((seconds - whole) * 1e9))
+	if nanos >= 1_000_000_000 {
+		whole++
+		nanos -= 1_000_000_000
+	}
+	if whole < math.MinInt64 || whole > math.MaxInt64 {
+		return time.Time{}, true, fmt.Errorf("cypher: epoch value is out of range")
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	return time.Unix(int64(whole), nanos+extraNanos).In(loc), true, nil
 }
 
 func fnTime(c *EvalCtx, args []any) (any, error) {
@@ -1076,6 +1297,14 @@ func fnTime(c *EvalCtx, args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: invalid time %q", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
+		if err := validateTemporalMap(m, "No such field", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone", "time", "epochSeconds", "epochMillis"); err != nil {
+			return nil, err
+		}
+		for _, key := range []string{"epochSeconds", "epochMillis"} {
+			if _, exists := m[key]; exists {
+				return nil, fmt.Errorf("cypher: Not supported: %s", key)
+			}
+		}
 		loc := time.UTC
 		if lz, okk := timezoneFromMap(m); okk {
 			loc = lz
@@ -1139,6 +1368,13 @@ func fnLocalTime(c *EvalCtx, args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: invalid localtime %q", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
+		for key := range m {
+			switch key {
+			case "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "time":
+			default:
+				return nil, fmt.Errorf("cypher: No such field: %s", key)
+			}
+		}
 		t, err := timeFromComponents(m)
 		if err != nil {
 			return nil, err
@@ -1172,6 +1408,9 @@ func fnDuration(c *EvalCtx, args []any) (any, error) {
 	}
 	if m, ok := args[0].(map[string]any); ok {
 		fields := []string{"years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"}
+		if err := validateTemporalMap(m, "Unknown field", fields...); err != nil {
+			return nil, err
+		}
 
 		isInt := func(k string) bool {
 			v, ok := m[k]
@@ -1272,7 +1511,7 @@ func reinterpretWallClock(t time.Time, loc *time.Location) time.Time {
 	}
 	y, m, d := t.Date()
 	hh, mi, ss := t.Clock()
-	return time.Date(y, m, d, hh, mi, ss, t.Nanosecond(), loc)
+	return neo4jWallClockDate(y, m, d, hh, mi, ss, t.Nanosecond(), loc)
 }
 
 // buildDateTimeFromMap builds a date-time from a map, combining an optional
@@ -1299,6 +1538,12 @@ func buildDateTimeFromMap(m map[string]any, loc *time.Location, zoned bool) (tim
 			timeBase = t
 			timeVal = v
 		}
+	}
+
+	// A clock component without an hour is invalid even when no base temporal is present.
+	hasTimeField := hasAnyKey(m, "hour", "minute", "second", "nanosecond", "microsecond", "millisecond") || timeBase != nil
+	if dateBase == nil && timeBase == nil && hasTimeField && !hasAnyKey(m, "hour") {
+		return time.Time{}, fmt.Errorf("cypher: hour must be specified")
 	}
 
 	// No base temporal: pure component construction (handles week/ordinalDay/etc.).
@@ -1342,8 +1587,10 @@ func buildDateTimeFromMap(m map[string]any, loc *time.Location, zoned bool) (tim
 	if !hasYear && dateBase == nil {
 		return time.Time{}, fmt.Errorf("cypher: year must be specified")
 	}
-	hasTimeField := hasAnyKey(m, "hour", "minute", "second", "nanosecond", "microsecond", "millisecond") || timeBase != nil
 	if dateBase == nil {
+		if hasTimeField && timeBase == nil && !hasAnyKey(m, "hour") {
+			return time.Time{}, fmt.Errorf("cypher: hour must be specified")
+		}
 		if _, ok := mapInt(m, "month"); !ok && hasTimeField {
 			return time.Time{}, fmt.Errorf("cypher: month must be specified")
 		}
@@ -1376,10 +1623,10 @@ func buildDateTimeFromMap(m map[string]any, loc *time.Location, zoned bool) (tim
 
 	var t time.Time
 	if baseZonedLoc != nil {
-		base := time.Date(fy, fmo, fday, fh, fm, fs, ft.Nanosecond(), baseZonedLoc)
+		base := neo4jWallClockDate(fy, fmo, fday, fh, fm, fs, ft.Nanosecond(), baseZonedLoc)
 		t = base.In(target)
 	} else {
-		t = time.Date(fy, fmo, fday, fh, fm, fs, ft.Nanosecond(), target)
+		t = neo4jWallClockDate(fy, fmo, fday, fh, fm, fs, ft.Nanosecond(), target)
 	}
 	return t, nil
 }
@@ -1418,6 +1665,19 @@ func hasAnyKey(m map[string]any, keys ...string) bool {
 		}
 	}
 	return false
+}
+
+func validateTemporalMap(m map[string]any, message string, allowed ...string) error {
+	set := make(map[string]struct{}, len(allowed))
+	for _, key := range allowed {
+		set[key] = struct{}{}
+	}
+	for key := range m {
+		if _, ok := set[key]; !ok {
+			return fmt.Errorf("cypher: %s: %s", message, key)
+		}
+	}
+	return nil
 }
 
 func timeFromComponents(m map[string]any) (time.Time, error) {
@@ -1460,7 +1720,7 @@ func timeFromComponentsLoc(m map[string]any, loc *time.Location) (time.Time, err
 			ss = int(v)
 		}
 		ok = true
-		return time.Date(yy, mm, dd, hh, mi, ss, nanos, loc), nil
+		return neo4jWallClockDate(yy, mm, dd, hh, mi, ss, nanos, loc), nil
 	}
 	if od, okk := mapInt(m, "ordinalDay"); okk {
 		t := time.Date(year, 1, 1, 0, 0, 0, 0, loc).AddDate(0, 0, int(od)-1)
@@ -1505,7 +1765,7 @@ func timeFromComponentsLoc(m map[string]any, loc *time.Location) (time.Time, err
 		nanos += int(v) * 1000000
 	}
 	_ = ok
-	return time.Date(year, time.Month(month), day, hour, min, sec, nanos, loc), nil
+	return neo4jWallClockDate(year, time.Month(month), day, hour, min, sec, nanos, loc), nil
 }
 
 func fnPoint(args []any) (any, error) {
@@ -1516,22 +1776,111 @@ func fnPoint(args []any) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("cypher: point() requires a map")
 	}
-	x, xok := m["x"].(float64)
-	y, yok := m["y"].(float64)
-	if !xok {
-		if xi, ok := m["x"].(int64); ok {
-			x, xok = float64(xi), true
+	// Neo4j also accepts a named CRS map, e.g. {cartesian: {x, y}} or
+	// {wgs-84-3d: {longitude, latitude, height}}. Flatten its coordinates into
+	// the same representation used by the numeric-SRID form.
+	coordinateCRS := int64(0)
+	coordinates := m
+	for name, srid := range map[string]int64{"cartesian": 7203, "cartesian-3d": 9157, "wgs-84": 4326, "wgs-84-3d": 4979} {
+		if nested, nestedOK := m[name].(map[string]any); nestedOK {
+			coordinates = make(map[string]any, len(m)+len(nested))
+			for key, value := range m {
+				coordinates[key] = value
+			}
+			for key, value := range nested {
+				if key == "height" {
+					key = "z"
+				}
+				if _, exists := coordinates[key]; !exists {
+					coordinates[key] = value
+				}
+			}
+			coordinateCRS = srid
+			break
 		}
 	}
-	if !yok {
-		if yi, ok := m["y"].(int64); ok {
-			y, yok = float64(yi), true
+	if coordinateCRS == 0 {
+		if raw, ok := m["crs"].(string); ok {
+			switch strings.ToLower(raw) {
+			case "cartesian":
+				coordinateCRS = 7203
+			case "cartesian-3d":
+				coordinateCRS = 9157
+			case "wgs-84", "wgs84":
+				coordinateCRS = 4326
+			case "wgs-84-3d", "wgs84-3d":
+				coordinateCRS = 4979
+			default:
+				return nil, fmt.Errorf("cypher: unknown coordinate reference system %q", raw)
+			}
 		}
+	}
+	if _, hasZ := coordinates["z"]; !hasZ {
+		if height, ok := coordinates["height"]; ok {
+			coordinates["z"] = height
+		}
+	}
+	readNumber := func(key string) (float64, bool) {
+		switch n := coordinates[key].(type) {
+		case float64:
+			return n, true
+		case int64:
+			return float64(n), true
+		default:
+			return 0, false
+		}
+	}
+	x, xok := readNumber("x")
+	y, yok := readNumber("y")
+	if !xok {
+		x, xok = readNumber("longitude")
+	}
+	if !yok {
+		y, yok = readNumber("latitude")
 	}
 	if !xok || !yok {
 		return nil, fmt.Errorf("cypher: point() requires x and y")
 	}
-	return PointValue{X: x, Y: y}, nil
+	srid := int64(7203)
+	if coordinateCRS != 0 {
+		srid = coordinateCRS
+	} else if _, hasGeo := coordinates["longitude"]; hasGeo {
+		srid = 4326
+	}
+	if raw, ok := coordinates["srid"]; ok {
+		switch n := raw.(type) {
+		case int64:
+			srid = n
+		case float64:
+			srid = int64(n)
+		default:
+			return nil, fmt.Errorf("cypher: point() srid must be an integer")
+		}
+	}
+	if z, ok := readNumber("z"); ok {
+		if !pointCRSSupportsDimension(srid, true) {
+			return nil, fmt.Errorf("cypher: SRID %d does not support 3D points", srid)
+		}
+		return NewPoint3DValue(x, y, z, srid), nil
+	}
+	if !pointCRSSupportsDimension(srid, false) {
+		return nil, fmt.Errorf("cypher: SRID %d does not support 2D points", srid)
+	}
+	return NewPointValueWithSRID(x, y, srid), nil
+}
+
+// pointCRSSupportsDimension covers Neo4j's built-in Cartesian and WGS-84
+// coordinate reference systems. Unknown SRIDs are rejected rather than
+// silently creating values that cannot be compared or indexed consistently.
+func pointCRSSupportsDimension(srid int64, threeD bool) bool {
+	switch srid {
+	case 7203, 4326:
+		return !threeD
+	case 9157, 4979:
+		return threeD
+	default:
+		return false
+	}
 }
 
 func dateFromArg(a any) (any, error) {

@@ -6,6 +6,26 @@ import (
 	"graphdb/internal/graph"
 )
 
+func TestCallOutputsForCatalogProcedures(t *testing.T) {
+	tests := map[string][]string{
+		"db.labels":            {"label"},
+		"db.relationshipTypes": {"relationshipType"},
+		"db.propertyKeys":      {"propertyKey"},
+		"test.unknown":         nil,
+	}
+	for proc, want := range tests {
+		got := callOutputs(proc)
+		if len(got) != len(want) {
+			t.Fatalf("callOutputs(%q) = %v, want %v", proc, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("callOutputs(%q) = %v, want %v", proc, got, want)
+			}
+		}
+	}
+}
+
 // registerMyProc installs a canonical test procedure used across the CALL tests.
 func registerMyProc(t *testing.T) {
 	t.Helper()
@@ -31,6 +51,92 @@ func TestCallExplicitArgs(t *testing.T) {
 	res = run(t, g, `CALL test.my.proc('Petra', 1) YIELD city RETURN city`)
 	if got := col(res, 0); len(got) != 1 || got[0] != "London" {
 		t.Fatalf("expected London, got %v", got)
+	}
+}
+
+func TestOperationalBuiltinsAndExplicitEmptyArgs(t *testing.T) {
+	g := graph.New()
+	ResetProcedures()
+	res := run(t, g, `CALL db.ping() YIELD success RETURN success`)
+	if got := col(res, 0); len(got) != 1 || got[0] != true {
+		t.Fatalf("db.ping() = %v, want [true]", got)
+	}
+	// An explicit empty argument list must not be treated as an implicit
+	// parameter call; Neo4j permits the optional timeout to be omitted.
+	if _, err := Parse(`CALL db.awaitIndexes()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExecParams(g, mustParse(t, `CALL db.awaitIndexes()`), nil); err != nil {
+		t.Fatalf("db.awaitIndexes() = %v", err)
+	}
+	if _, err := ExecParams(g, mustParse(t, `CALL db.awaitIndex('missing', 0)`), nil); err != nil {
+		t.Fatalf("db.awaitIndex() = %v", err)
+	}
+	config := run(t, g, `CALL dbms.listConfig('db.checkpoint') YIELD name, value, dynamic RETURN name, value, dynamic ORDER BY name`)
+	if config.RowCount() != 5 || config.Rows[0][0] != "db.checkpoint" || config.Rows[0][1] != "PERIODIC" {
+		t.Fatalf("dbms.listConfig() = %v, want checkpoint configuration rows", config.Rows)
+	}
+}
+
+func TestQueryJmxRejectsMalformedObjectNamePattern(t *testing.T) {
+	g := graph.New()
+	ResetProcedures()
+	if err := runErr(t, g, `CALL dbms.queryJmx('*')`); err == nil {
+		t.Fatal("malformed JMX object-name pattern should fail")
+	}
+	res := run(t, g, `CALL dbms.queryJmx('gql.compatibility.no_such_domain:*')`)
+	if res.RowCount() != 0 {
+		t.Fatalf("unknown JMX domain returned rows: %v", res.Rows)
+	}
+}
+
+func TestStatisticsProceduresExposeGraphAndCollectorContracts(t *testing.T) {
+	g := graph.New()
+	ResetProcedures()
+	if _, err := ExecParams(g, mustParse(t, `CREATE (a:Alpha {value: 1})-[:LINKS]->(b:Beta)`), nil); err != nil {
+		t.Fatal(err)
+	}
+	counts := run(t, g, `CALL db.stats.retrieve('GRAPH COUNTS') YIELD section, data RETURN section, data`)
+	if counts.RowCount() != 1 || counts.Rows[0][0] != "GRAPH COUNTS" {
+		t.Fatalf("unexpected graph statistics: %#v", counts.Rows)
+	}
+	data, ok := counts.Rows[0][1].(map[string]any)
+	if !ok || len(data["nodes"].([]any)) != 3 || len(data["relationships"].([]any)) != 2 {
+		t.Fatalf("graph statistics data=%#v", counts.Rows[0][1])
+	}
+	status := run(t, g, `CALL db.stats.status() YIELD section, status, data RETURN section, status, data`)
+	if status.RowCount() != 1 || status.Rows[0][0] != "QUERIES" {
+		t.Fatalf("unexpected statistics status: %#v", status.Rows)
+	}
+	stopped := run(t, g, `CALL db.stats.stop('QUERIES') YIELD success RETURN success`)
+	if stopped.Rows[0][0] != true {
+		t.Fatalf("stop result=%#v", stopped.Rows)
+	}
+	cleared := run(t, g, `CALL db.stats.clear('QUERIES') YIELD success RETURN success`)
+	if cleared.Rows[0][0] != true {
+		t.Fatalf("clear result=%#v", cleared.Rows)
+	}
+	if _, err := ExecParams(g, mustParse(t, `CALL db.stats.collect('QUERIES')`), nil); err != nil {
+		t.Fatal(err)
+	}
+	withSchema, err := ExecParams(g, mustParse(t, `CALL db.stats.retrieve('GRAPH COUNTS') YIELD data RETURN data`), Params{
+		"__gql.statsIndexes":     []any{map[string]any{"indexType": "RANGE"}},
+		"__gql.statsConstraints": []any{map[string]any{"type": "UNIQUENESS"}},
+	})
+	if err != nil || withSchema.RowCount() != 1 {
+		t.Fatalf("schema graph statistics = %#v err=%v", withSchema, err)
+	}
+	dataWithSchema := withSchema.Rows[0][0].(map[string]any)
+	if len(dataWithSchema["indexes"].([]any)) != 1 || len(dataWithSchema["constraints"].([]any)) != 1 {
+		t.Fatalf("schema graph statistics data=%#v", dataWithSchema)
+	}
+	lookup, err := ExecParams(g, mustParse(t, `CALL db.stats.retrieve('GRAPH COUNTS') YIELD data RETURN data`), Params{
+		"__gql.statsIndexes": []any{map[string]any{
+			"indexType": "LOOKUP", "properties": []any{}, "labels": []any{},
+		}},
+	})
+	if err != nil || lookup.RowCount() != 1 {
+		t.Fatalf("lookup graph statistics = %#v err=%v", lookup.Rows, err)
 	}
 }
 

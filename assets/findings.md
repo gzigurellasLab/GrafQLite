@@ -2,10 +2,11 @@
 
 | ID | Severity | Status | Merge Blocker | Description | Reference | Suggested Fix |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| F-001 | Critical | Open | true | **MVCC Violation: Concurrent Modification of Committed Snapshots.** `DenseStorage.Clone` performs a shallow copy of slices (`nodeLabels`, `nodeProps`, etc.). When `CommitTx` clones the committed graph to apply mutations, it modifies the underlying arrays of the committed state in-place. Concurrent readers observing the "immutable" snapshot will see uncommitted or partially applied changes, violating snapshot isolation. | `internal/graph/dense.go:563-586`, `internal/storage/durable.go:190-215` | Implement deep copying of slices in `DenseStorage.Clone` or use a copy-on-write (CoW) mechanism for slice modifications. |
+| F-001 | Critical | Closed | true | **MVCC Violation: Concurrent Modification of Committed Snapshots.** `DenseStorage.Clone` performed a shallow copy of slices (`nodeLabels`, `nodeProps`, etc.), allowing a transaction clone to mutate committed reader state. | `internal/graph/dense.go:620-660`, `internal/storage/durable.go:190-215` | Fixed with deep copies for structural slices, property maps, label/type maps, and vector storage; regression coverage is in `internal/graph/dense_clone_test.go` and race-verified with `go test -race ./internal/graph ./internal/storage ./internal/db`. |
 
 ## Merge Blocker Verification
 
 ### F-001
-- **Defect-class verification:** PASS. This is a fundamental correctness bug causing data inconsistency and violating the promised MVCC snapshot isolation.
-- **Merge-impact verification:** PASS. The bug is in the primary write path (`CommitTx`) and the core cloning mechanism. It introduces non-deterministic read-side corruption on any reachable path involving concurrent reads and writes.
+- **Defect-class verification:** PASS. The defect was reproducible in the clone/write path and violated MVCC snapshot isolation.
+- **Fix verification:** PASS. `DenseStorage.Clone` now deep-copies all mutable engine state; clone-isolation tests cover labels, properties, vectors, structural arrays, and type registries.
+- **Race verification:** PASS. `go test -race -count=1 ./internal/graph ./internal/storage ./internal/db`.

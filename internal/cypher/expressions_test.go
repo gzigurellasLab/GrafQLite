@@ -49,6 +49,9 @@ func TestListAndMapLiteral(t *testing.T) {
 	if m["name"] != "Alice" || m["age"] != int64(30) {
 		t.Fatalf("map literal: %v", m)
 	}
+	if err := runErr(t, g, `RETURN {a: 1} + {b: 2}`); err == nil {
+		t.Fatal("map addition should remain unsupported, matching Neo4j")
+	}
 }
 
 func TestListComprehension(t *testing.T) {

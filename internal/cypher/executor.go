@@ -6,10 +6,23 @@ import (
 	"graphdb/internal/graph"
 )
 
-// Result is the outcome of a query: columns plus rendered rows.
+// Result is the outcome of a query: columns plus rendered rows. RawRows keeps
+// typed values for protocol adapters (notably Bolt), while Rows remains the
+// stable JSON/TCK representation.
 type Result struct {
 	Columns []string
 	Rows    [][]any
+	RawRows [][]any
+}
+
+// WireRows returns typed rows when the projection retained them, otherwise the
+// rendered rows. This lets Bolt preserve temporal/spatial values without
+// changing CLI, MCP, or TCK output semantics.
+func (r *Result) WireRows() [][]any {
+	if len(r.RawRows) != 0 {
+		return r.RawRows
+	}
+	return r.Rows
 }
 
 // RowCount returns the number of rows.
@@ -22,7 +35,14 @@ func HasCreate(q *Query) bool { return HasWrite(q) }
 // procedure also counts as a write, so such calls execute against an atomic working copy that
 // commits only on success (matching Neo4j's transactional CALL semantics).
 func HasWrite(q *Query) bool {
-	for _, c := range q.Clauses {
+	if hasWriteClauses(q.Clauses) {
+		return true
+	}
+	return q.Union != nil && HasWrite(q.Union)
+}
+
+func hasWriteClauses(clauses []Clause) bool {
+	for _, c := range clauses {
 		switch cc := c.(type) {
 		case CreateClause, MergeClause, SetClause, RemoveClause, DeleteClause, ForeachClause:
 			return true
@@ -30,9 +50,13 @@ func HasWrite(q *Query) bool {
 			if procedureIsWrite(cc.Proc) {
 				return true
 			}
+		case SubqueryClause:
+			if hasWriteClauses(cc.Clauses) {
+				return true
+			}
 		}
 	}
-	return q.Union != nil && HasWrite(q.Union)
+	return false
 }
 
 // Exec runs a parsed query against the graph g without parameters.
@@ -113,6 +137,8 @@ func mergeUnion(left, right *Result, all bool) (*Result, error) {
 		}
 		res.Rows = append(res.Rows, r)
 	}
+	res.RawRows = append(res.RawRows, left.RawRows...)
+	res.RawRows = append(res.RawRows, right.RawRows...)
 	return res, nil
 }
 
@@ -140,7 +166,10 @@ func execClausesFrom(g *graph.Graph, clauses []Clause, p Params, startRows []row
 func optionalMatchRows(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern, where Expr) ([]row, error) {
 	var out []row
 	for _, r := range rows {
-		frames := matchPattern(g, ctx, []row{cloneRow(r)}, pat)
+		frames, err := matchPattern(g, ctx, []row{cloneRow(r)}, pat)
+		if err != nil {
+			return nil, err
+		}
 		if pat.PathVar != "" {
 			for i := range frames {
 				frames[i].r[pat.PathVar] = PathValue(append([]any(nil), frames[i].path...))
@@ -198,7 +227,10 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 	ctx := NewEvalCtx(g, p)
 	for _, pat := range c.Patterns {
 		if !c.Optional {
-			frames := matchPattern(g, ctx, rows, pat)
+			frames, matchErr := matchPattern(g, ctx, rows, pat)
+			if matchErr != nil {
+				return nil, matchErr
+			}
 			if pat.PathVar != "" {
 				for i := range frames {
 					frames[i].r[pat.PathVar] = PathValue(append([]any(nil), frames[i].path...))
@@ -288,10 +320,10 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		if re.Dir == DirEither && !mergeCreate {
 			return nil, fmt.Errorf("cypher: CREATE requires a relationship direction")
 		}
-		if len(re.Types) == 0 {
+		if len(re.Types)+len(re.DynamicTypes) == 0 {
 			return nil, fmt.Errorf("cypher: CREATE relationship requires a type")
 		}
-		if len(re.Types) > 1 {
+		if len(re.Types)+len(re.DynamicTypes) > 1 {
 			return nil, fmt.Errorf("cypher: CREATE relationship may have only one type")
 		}
 		if re.VarLength {
@@ -310,6 +342,15 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		typ := ""
 		if len(re.Types) > 0 {
 			typ = re.Types[0]
+		} else {
+			dynamic, err := evalDynamicTokens(r, ctx, re.DynamicTypes)
+			if err != nil {
+				return nil, err
+			}
+			if len(dynamic) != 1 {
+				return nil, fmt.Errorf("cypher: exactly one relationship type must be specified, but %d were found", len(dynamic))
+			}
+			typ = dynamic[0]
 		}
 		props, err := evalProps(r, ctx, re.Props)
 		if err != nil {
@@ -341,7 +382,7 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 				n, _ = bound.(*graph.Node)
 				// Neo4j rejects re-specifying labels/props on an already-bound
 				// node in CREATE.
-				if n != nil && (len(ne.Labels) > 0 || len(ne.Props) > 0) {
+				if n != nil && (len(ne.Labels) > 0 || len(ne.DynamicLabels) > 0 || len(ne.Props) > 0) {
 					return nil, fmt.Errorf("cypher: CREATE cannot set labels or properties on already-bound node %q", ne.Var)
 				}
 			}
@@ -351,7 +392,13 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 			if err != nil {
 				return nil, err
 			}
-			id, err := g.AddNode(ne.Labels, props)
+			labels := append([]string(nil), ne.Labels...)
+			dynamic, err := evalDynamicLabels(r, ctx, ne.DynamicLabels)
+			if err != nil {
+				return nil, err
+			}
+			labels = append(labels, dynamic...)
+			id, err := g.AddNode(labels, props)
 			if err != nil {
 				return nil, err
 			}
@@ -390,7 +437,10 @@ func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, erro
 	ctx := NewEvalCtx(g, p)
 	var out []row
 	for _, r := range rows {
-		frames := matchPattern(g, ctx, []row{cloneRow(r)}, c.Pattern)
+		frames, err := matchPattern(g, ctx, []row{cloneRow(r)}, c.Pattern)
+		if err != nil {
+			return nil, err
+		}
 		if len(frames) > 0 {
 			for i := range frames {
 				nr := frames[i].r
@@ -482,8 +532,14 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if err != nil {
 		return err
 	}
+	delta, additive := additivePropertyDelta(r, ctx, it)
 	switch t := tv.(type) {
 	case *graph.Node:
+		if additive {
+			g.RecordPropertyDelta("node", t.ID, it.Key, delta)
+		} else {
+			g.ClearPropertyDelta("node", t.ID, it.Key)
+		}
 		if val == nil {
 			g.RemoveNodeProp(t.ID, it.Key) // SET prop = null deletes the property.
 		} else if err := g.SetNodeProp(t.ID, it.Key, val); err != nil {
@@ -493,6 +549,11 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 			syncNodeVector(g, t.ID) // SET prop = null deletes the property.
 		}
 	case *graph.Relationship:
+		if additive {
+			g.RecordPropertyDelta("rel", t.ID, it.Key, delta)
+		} else {
+			g.ClearPropertyDelta("rel", t.ID, it.Key)
+		}
 		if val == nil {
 			g.RemoveRelProp(t.ID, it.Key)
 		} else if err := g.SetRelProp(t.ID, it.Key, val); err != nil {
@@ -502,6 +563,39 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		return fmt.Errorf("cypher: SET property target must be a node or relationship, got %s", describe(tv))
 	}
 	return nil
+}
+
+func additivePropertyDelta(r row, ctx *EvalCtx, it SetItem) (any, bool) {
+	b, ok := it.Value.(BinExpr)
+	if !ok || b.Op != "+" {
+		return nil, false
+	}
+	var other Expr
+	if p, ok := b.L.(PropExpr); ok && sameProperty(p, it.Target, it.Key) {
+		other = b.R
+	} else if p, ok := b.R.(PropExpr); ok && sameProperty(p, it.Target, it.Key) {
+		other = b.L
+	} else {
+		return nil, false
+	}
+	d, err := evalExpr(r, ctx, other)
+	if err != nil {
+		return nil, false
+	}
+	switch d.(type) {
+	case int64, int, float64, float32:
+		return d, true
+	}
+	return nil, false
+}
+
+func sameProperty(p PropExpr, target Expr, key string) bool {
+	if p.Key != key {
+		return false
+	}
+	a, aok := p.Target.(VarExpr)
+	b, bok := target.(VarExpr)
+	return aok && bok && a.Name == b.Name
 }
 
 // setAllPropsItem applies SET n = {map}: it replaces the whole property map of a node or relationship (a null value drops the key) and keeps any node's vector in sync. A null target is ignored (Neo4j behavior).
@@ -573,6 +667,13 @@ func addNodeLabelsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		return fmt.Errorf("cypher: SET labels target must be a node, got %s", describe(tv))
 	}
 	for _, l := range it.Labels {
+		g.AddNodeLabel(n.ID, l)
+	}
+	dynamic, err := evalDynamicLabels(r, ctx, it.DynamicLabels)
+	if err != nil {
+		return err
+	}
+	for _, l := range dynamic {
 		g.AddNodeLabel(n.ID, l)
 	}
 	return nil
@@ -673,6 +774,13 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				for _, l := range it.Labels {
 					g.RemoveNodeLabel(n.ID, l)
 				}
+				dynamic, err := evalDynamicLabels(r, ctx, it.DynamicLabels)
+				if err != nil {
+					return err
+				}
+				for _, l := range dynamic {
+					g.RemoveNodeLabel(n.ID, l)
+				}
 			}
 		}
 	}
@@ -766,13 +874,17 @@ func deleteValue(g *graph.Graph, v any, detach bool) error {
 func execCall(g *graph.Graph, p Params, rows []row, c CallClause) ([]row, error) {
 	ctx := NewEvalCtx(g, p)
 	nParams, _ := procParamCount(c.Proc)
+	minParams, _ := procMinParamCount(c.Proc)
 	argNames := procArgNames(c.Proc)
 	argTypes := procArgTypes(c.Proc)
 
 	var args []any
-	if len(c.Args) > 0 {
-		if nParams >= 0 && len(c.Args) != nParams {
-			return nil, fmt.Errorf("cypher: procedure %q expects %d argument(s), got %d", c.Proc, nParams, len(c.Args))
+	if c.ArgsProvided || len(c.Args) > 0 {
+		if len(c.Args) < minParams || len(c.Args) > nParams {
+			if minParams == nParams {
+				return nil, fmt.Errorf("cypher: procedure %q expects %d argument(s), got %d", c.Proc, nParams, len(c.Args))
+			}
+			return nil, fmt.Errorf("cypher: procedure %q expects between %d and %d argument(s), got %d", c.Proc, minParams, nParams, len(c.Args))
 		}
 		for i, a := range c.Args {
 			v, err := evalExpr(rows[0], ctx, a)
@@ -793,7 +905,7 @@ func execCall(g *graph.Graph, p Params, rows []row, c CallClause) ([]row, error)
 		args = procImplicitArgs(c.Proc, p)
 	}
 
-	procRows, err := procInvoke(g, c.Proc, args)
+	procRows, err := procInvoke(g, c.Proc, args, p)
 	if err != nil {
 		return nil, err
 	}
@@ -846,6 +958,38 @@ func execCall(g *graph.Graph, p Params, rows []row, c CallClause) ([]row, error)
 	}
 	return out, nil
 }
+
+// execSubquery runs the inline pipeline once per outer row. The outer row is
+// copied into the subquery scope, allowing WITH to correlate values; returned
+// columns replace the scope for following clauses.
+func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row, error) {
+	var out []row
+	for _, outer := range rows {
+		_, result, err := runClauses(g, c.Clauses, p, []row{cloneRow(outer)})
+		if err != nil {
+			return nil, err
+		}
+		if result == nil {
+			out = append(out, cloneRow(outer))
+			continue
+		}
+		values := result.RawRows
+		if len(values) == 0 {
+			values = result.Rows
+		}
+		for _, projected := range values {
+			next := row{}
+			for i, name := range result.Columns {
+				if i < len(projected) {
+					next[name] = projected[i]
+				}
+			}
+			out = append(out, next)
+		}
+	}
+	return out, nil
+}
+
 func execUnwind(ctx *EvalCtx, rows []row, c UnwindClause) ([]row, error) {
 	var out []row
 	for _, r := range rows {

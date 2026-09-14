@@ -2,6 +2,24 @@ package cypher
 
 import "testing"
 
+func TestPlannerHintsAreAcceptedAndValidated(t *testing.T) {
+	g := fixture(t)
+	for _, query := range []string{
+		`MATCH (n:Person) USING INDEX n:Person(name) WHERE n.name = "Alice" RETURN n.name`,
+		`MATCH (n:Person) USING SCAN n:Person RETURN n.name`,
+		`MATCH (a:Person)-[:KNOWS]->(b:Person) USING JOIN ON b RETURN count(*)`,
+	} {
+		if _, err := Exec(g, mustParse(t, query)); err != nil {
+			t.Fatalf("planner hint %q: %v", query, err)
+		}
+	}
+	for _, query := range []string{`MATCH (n) USING`, `MATCH (n) USING INDEX`} {
+		if _, err := Parse(query); err == nil {
+			t.Fatalf("expected malformed planner hint to fail: %q", query)
+		}
+	}
+}
+
 func TestMoreParserErrors(t *testing.T) {
 	cases := []string{
 		`MATCH (n) DELETE`,
@@ -34,7 +52,6 @@ func TestMoreParserErrors(t *testing.T) {
 		`RETURN CASE WHEN`,
 		`RETURN exists()`,
 		`MATCH (n) RETURN n UNION MATCH (n) RETURN n UNION`,
-		`MATCH (n) USING SCAN n:Person`,
 		`MATCH (n) RETURN count(`,
 	}
 	for _, src := range cases {

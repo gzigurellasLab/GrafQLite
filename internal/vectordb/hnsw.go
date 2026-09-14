@@ -19,10 +19,11 @@ import (
 var hnswMagic = [8]byte{'H', 'N', 'S', 'W', '1', 0, 0, 0}
 
 // Config tunes an HNSW index. Zero fields fall back to documented defaults that give good recall with modest memory for
-// embedding-scale data (M=16, efConstruction=48, cosine).
+// embedding-scale data (M=16, efConstruction=100, cosine), matching the
+// default used by Neo4j's current vector index profile.
 type Config struct {
 	M              int    // max neighbors per node on layers >= 1; layer 0 uses 2*M. Default 16.
-	EfConstruction int    // candidate-list width during insert. Default 48.
+	EfConstruction int    // candidate-list width during insert. Default 100.
 	Metric         Metric // distance function; must match the `<->` operator used against this index. Default Cosine.
 }
 
@@ -31,7 +32,7 @@ func (c Config) withDefaults() Config {
 		c.M = 16
 	}
 	if c.EfConstruction <= 0 {
-		c.EfConstruction = 48
+		c.EfConstruction = 100
 	}
 	return c
 }

@@ -27,9 +27,17 @@ func (e *ErrDimMismatch) Error() string {
 // VectorQuery configures an ANN search over the engine's stored vectors. Zero-value fields take sensible defaults
 // (Cosine metric, ef = max(2*k, 16)).
 type VectorQuery struct {
-	K      int
-	Ef     int
-	Metric vectordb.Metric
+	K              int
+	Ef             int
+	Metric         vectordb.Metric
+	M              int // HNSW max-neighbor parameter; zero uses the engine default.
+	EfConstruction int // HNSW build candidate width; zero uses the engine default.
+}
+
+type annKey struct {
+	metric         vectordb.Metric
+	m              int
+	efConstruction int
 }
 
 // VectorHit is one result of an ANN search: the node ID carrying the nearest vector and its distance to the query.
@@ -42,24 +50,27 @@ type VectorHit struct {
 // annCache lazily builds and caches a vectordb.HNSW index over the engine's current vectors so repeated ANN searches
 // do not rebuild the graph. It is invalidated on any vector mutation (SetVector/DeleteVector) and rebuilt on demand.
 type annCache struct {
-	mu    sync.Mutex
-	index *vectordb.Index
-	dim   int
-	stale bool
+	mu      sync.Mutex
+	indexes map[annKey]*vectordb.Index
+	dim     int
+	stale   bool
 }
 
-func newAnnCache() *annCache { return &annCache{stale: true} }
+func newAnnCache() *annCache {
+	return &annCache{indexes: make(map[annKey]*vectordb.Index), stale: true}
+}
 
 // invalidate marks the cached index dirty so the next search rebuilds it from the current vectors.
 func (c *annCache) invalidate() {
 	c.mu.Lock()
 	c.stale = true
-	c.index = nil
+	c.indexes = make(map[annKey]*vectordb.Index)
 	c.mu.Unlock()
 }
 
-// build returns a fresh HNSW index over vecs, or reuses the cached one when still valid for the same dimensionality.
-func (c *annCache) build(vecs map[uint64][]float32) (*vectordb.Index, int) {
+// build returns a fresh HNSW index over vecs for metric, or reuses the cached one when still valid for the same
+// dimensionality. Each metric needs its own topology because HNSW neighbor selection depends on the distance function.
+func (c *annCache) build(vecs map[uint64][]float32, metric vectordb.Metric, m, efConstruction int) (*vectordb.Index, int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -70,21 +81,25 @@ func (c *annCache) build(vecs map[uint64][]float32) (*vectordb.Index, int) {
 			break
 		}
 	}
-	if !c.stale && c.index != nil && dim == c.dim {
-		return c.index, dim
+	key := annKey{metric: metric, m: m, efConstruction: efConstruction}
+	if !c.stale && c.indexes != nil && c.indexes[key] != nil && dim == c.dim {
+		return c.indexes[key], dim
 	}
 
 	store := vectordb.New("", dim) // empty on-disk store used purely as a vector resolver for the index build
 	for id, v := range vecs {
 		_ = store.Put(id, v)
 	}
-	idx := vectordb.NewIndex(vectordb.Config{M: 16, EfConstruction: 48}, store)
+	idx := vectordb.NewIndex(vectordb.Config{M: m, EfConstruction: efConstruction, Metric: metric}, store)
 	idx.Rebuild() // bulk lock-free build + connectivity repair
 
-	c.index = idx
+	if c.indexes == nil {
+		c.indexes = make(map[annKey]*vectordb.Index)
+	}
+	c.indexes[key] = idx
 	c.dim = dim
 	c.stale = false
-	return c.index, dim
+	return idx, dim
 }
 
 // --- Vector entity access (first-class entities keyed by node ID) -------------------------------
@@ -156,7 +171,7 @@ func (s *InMemoryStorage) SearchVector(q []float32, opts VectorQuery) ([]VectorH
 		metric = vectordb.Cosine
 	}
 	vecs := s.AllVectors()
-	idx, dim := s.ann.build(vecs)
+	idx, dim := s.ann.build(vecs, metric, opts.M, opts.EfConstruction)
 	res := idx.Search(q, k, opts.Ef)
 	hits := make([]VectorHit, 0, len(res))
 	for _, r := range res {

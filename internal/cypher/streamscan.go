@@ -73,7 +73,7 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 	needStart := n0.Var != ""
 	nameRel := re.Var != ""
 	nameEnd := n2.Var != ""
-	needEndCheck := len(n2.Labels) > 0 || n2.Props != nil
+	needEndCheck := len(n2.Labels) > 0 || len(n2.DynamicLabels) > 0 || n2.Props != nil
 	allPlainCount := true
 	for _, pc := range isPlainCount {
 		if !pc {
@@ -81,7 +81,7 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 			break
 		}
 	}
-	fast := dir == graph.Outgoing && !needStart && !nameEnd && !needEndCheck && re.Props == nil && len(re.Types) <= 1 && allPlainCount
+	fast := dir == graph.Outgoing && !needStart && !nameEnd && !needEndCheck && re.Props == nil && len(re.Types) <= 1 && len(re.DynamicTypes) == 0 && allPlainCount
 	// Fastest path: a single plain count of outgoing edges (optionally of one type) whose argument is the edge itself — reduce to an O(E)
 	// counter with no per-edge callback, row lookup, or Relationship materialization. Valid because in this shape every matched edge binds
 	// the relationship non-null, so count(*) / count(<relvar>) equals the number of matching edges.
@@ -93,7 +93,8 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 			if len(re.Types) == 1 {
 				wantType = re.Types[0]
 			}
-			if d := g.DenseEngine(); d != nil {
+			_, cancellable := p["__gql.cancel"]
+			if d := g.DenseEngine(); d != nil && !cancellable {
 				return &Result{Columns: []string{colName(rc.Projection.Items[0])}, Rows: [][]any{{int64(d.CountOutgoing(wantType))}}}, true, nil
 			}
 		}
@@ -108,6 +109,10 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 		}
 		rel := &graph.Relationship{} // reused across edges (safe: only plain counts run here, retaining nothing).
 		d.ForEachOutgoingEdge(func(edgeID, start, end uint64, typ string) bool {
+			if err := ctx.checkCancelled(); err != nil {
+				scanErr = err
+				return false
+			}
 			if wantType != "" && typ != wantType {
 				return true // skip non-matching type without touching the reused rel
 			}
@@ -125,10 +130,18 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 	}
 	if !done {
 		g.ForEachNodeID(func(sid uint64) bool {
+			if err := ctx.checkCancelled(); err != nil {
+				scanErr = err
+				return false
+			}
 			if needStart {
 				r[n0.Var] = g.Node(sid)
 			}
 			for _, rel := range g.Neighbors(sid, dir, "") {
+				if err := ctx.checkCancelled(); err != nil {
+					scanErr = err
+					return false
+				}
 				if !orientationOk(rel, sid, re.Dir) {
 					continue
 				}

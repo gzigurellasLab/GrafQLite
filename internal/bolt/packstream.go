@@ -49,16 +49,20 @@ const (
 	structBase     byte = 0xB0 // + field count (0..15), then a tag byte, then fields
 
 	// Bolt-level struct tags for graph / temporal / spatial values (value.go).
-	tagNode          byte = 'N' // NODE: [id:int, labels:list[string], props:map]
-	tagRelationship  byte = 'R' // RELATIONSHIP: [id:int, startNode:int, endNode:int, type:string, props:map]
-	tagPath          byte = 'P' // PATH: [nodes:list[node], rels:list[relationship]]
-	tagDate          byte = 'D' // DATE: [days:int]
-	tagTime          byte = 'T' // TIME (zoned): [nanosOfDay:int, offsetSeconds:int]
-	tagLocalTime     byte = 't' // LOCAL_TIME: [nanosOfDay:int]
-	tagLocalDateTime byte = 'd' // LOCAL_DATETIME: [seconds:int, nanos:int]
-	tagZonedDateTime byte = 'F' // ZONED_DATETIME (offset form): [seconds:int, nanos:int]
-	tagDuration      byte = 'E' // DURATION: [months:int, days:int, seconds:int, nanos:int]
-	tagPoint2D       byte = 'X' // POINT: [pointType:int, coords:list[float], srid:int]
+	tagNode              byte = 'N' // NODE: [id:int, labels:list[string], props:map]
+	tagRelationship      byte = 'R' // RELATIONSHIP: [id:int, startNode:int, endNode:int, type:string, props:map]
+	tagPath              byte = 'P' // PATH: [nodes:list[node], rels:list[relationship]]
+	tagDate              byte = 'D' // DATE: [days:int]
+	tagTime              byte = 'T' // TIME (zoned): [nanosOfDay:int, offsetSeconds:int]
+	tagLocalTime         byte = 't' // LOCAL_TIME: [nanosOfDay:int]
+	tagLocalDateTime     byte = 'd' // LOCAL_DATETIME: [seconds:int, nanos:int]
+	tagZonedDateTime     byte = 'F' // ZONED_DATETIME (offset form): [seconds:int, nanos:int, offsetSeconds:int]
+	tagZonedDateTimeZone byte = 'f' // ZONED_DATETIME (zone-id form): [seconds:int, nanos:int, zone:string]
+	tagUTCDateTime       byte = 'I' // Bolt 5 UTC-patched offset form
+	tagUTCDateTimeZone   byte = 'i' // Bolt 5 UTC-patched named-zone form
+	tagDuration          byte = 'E' // DURATION: [months:int, days:int, seconds:int, nanos:int]
+	tagPoint2D           byte = 'X' // POINT: [pointType:int, coords:list[float], srid:int]
+	tagPoint3D           byte = 'Y' // POINT: [pointType:int, coords:list[float], srid:int]
 )
 
 // errShort reports a truncated PackStream stream.

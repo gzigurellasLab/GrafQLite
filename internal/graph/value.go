@@ -9,6 +9,11 @@ type Temporal interface {
 	TemporalString() string
 }
 
+// Float32List preserves Neo4j's FloatArray vector-property representation.
+// It is encoded as a numeric property list over Bolt while retaining its
+// element width for schema introspection and persistence.
+type Float32List []float32
+
 // ValidateValue reports whether v is a storable graph property value. Allowed: nil, bool, int64, float64, string, a
 // Temporal, and lists ([]any) of any of those (recursively). Anything else — including Go-native slices such as []byte,
 // maps, or other struct types — is rejected so the on-disk format stays closed and decodable.
@@ -24,6 +29,8 @@ func ValidateValue(v any) error {
 				return fmt.Errorf("list element %d: %w", i, err)
 			}
 		}
+		return nil
+	case Float32List:
 		return nil
 	default:
 		return fmt.Errorf("graph: unsupported property value type %T", v)

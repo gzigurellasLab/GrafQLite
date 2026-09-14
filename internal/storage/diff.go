@@ -43,7 +43,7 @@ func DiffGraphs(before, after *graph.Graph) []Mutation {
 			ms = append(ms, Mutation{Op: opCreateNode, ID: id, Labels: copySlice(an.Labels), Props: an.Props})
 			continue
 		}
-		ms = append(ms, diffNodeProps(id, bn, an)...)
+		ms = append(ms, diffNodeProps(id, bn, an, before.PropertyDeltas(), after.PropertyDeltas())...)
 	}
 
 	afterRels := make(map[uint64]struct{}, len(after.AllRelIDs()))
@@ -73,7 +73,7 @@ func DiffGraphs(before, after *graph.Graph) []Mutation {
 			ms = append(ms, Mutation{Op: opCreateRel, ID: id, Type: ar.Type, Start: ar.Start, End: ar.End, Props: ar.Props})
 			continue
 		}
-		ms = append(ms, diffRelProps(id, br, ar)...)
+		ms = append(ms, diffRelProps(id, br, ar, before.PropertyDeltas(), after.PropertyDeltas())...)
 	}
 
 	// Vector entities: emit deletions first, then additions/changes (deterministic replay order).
@@ -122,12 +122,19 @@ func diffVectors(beforeVecs, afterVecs map[uint64][]float32) []Mutation {
 }
 
 // diffRelProps emits property mutations that take relationship br to ar. Relationships carry only properties (labels are node-only), so this is the relationship analogue of diffNodeProps minus label handling.
-func diffRelProps(id uint64, br, ar *graph.Relationship) []Mutation {
+func diffRelProps(id uint64, br, ar *graph.Relationship, beforeD, afterD map[graph.PropertyDeltaKey]any) []Mutation {
 	var ms []Mutation
 	for k, v := range ar.Props {
 		bv, ok := br.Props[k]
 		if !ok || !reflect.DeepEqual(bv, v) {
-			ms = append(ms, Mutation{Op: opSetProp, Entity: entityRel, ID: id, Key: k, Value: v})
+			m := Mutation{Op: opSetProp, Entity: entityRel, ID: id, Key: k, Value: v}
+			if d, ok := afterD[graph.PropertyDeltaKey{Entity: "rel", ID: id, Key: k}]; ok {
+				if _, existed := beforeD[graph.PropertyDeltaKey{Entity: "rel", ID: id, Key: k}]; !existed {
+					m.Additive = true
+					m.Delta = d
+				}
+			}
+			ms = append(ms, m)
 		}
 	}
 	for k := range br.Props {
@@ -139,7 +146,7 @@ func diffRelProps(id uint64, br, ar *graph.Relationship) []Mutation {
 }
 
 // diffNodeProps emits label and property mutations that take node bn to an.
-func diffNodeProps(id uint64, bn, an *graph.Node) []Mutation {
+func diffNodeProps(id uint64, bn, an *graph.Node, beforeD, afterD map[graph.PropertyDeltaKey]any) []Mutation {
 	var ms []Mutation
 
 	beforeLabels := make(map[string]struct{}, len(bn.Labels))
@@ -173,7 +180,14 @@ func diffNodeProps(id uint64, bn, an *graph.Node) []Mutation {
 	for k, v := range an.Props {
 		bv, ok := bn.Props[k]
 		if !ok || !reflect.DeepEqual(bv, v) {
-			ms = append(ms, Mutation{Op: opSetProp, Entity: entityNode, ID: id, Key: k, Value: v})
+			m := Mutation{Op: opSetProp, Entity: entityNode, ID: id, Key: k, Value: v}
+			if d, ok := afterD[graph.PropertyDeltaKey{Entity: "node", ID: id, Key: k}]; ok {
+				if _, existed := beforeD[graph.PropertyDeltaKey{Entity: "node", ID: id, Key: k}]; !existed {
+					m.Additive = true
+					m.Delta = d
+				}
+			}
+			ms = append(ms, m)
 		}
 	}
 	for k := range bn.Props {

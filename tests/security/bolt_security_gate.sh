@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+
+# Security invariants that must remain visible in source and executable tests.
+grep -Fq 'MinVersion: tls.VersionTLS12' cmd/graphdb/main.go
+grep -Fq 'Password               string `json:"-"`' internal/boltserver/server.go
+grep -Fq 'refusing unauthenticated non-loopback Bolt bind' cmd/graphdb/main.go
+grep -Fq 'subtle.ConstantTimeCompare' internal/boltserver/server.go
+
+go test ./cmd/graphdb ./internal/boltserver -count=1 -run 'Test(ValidateServeSecurity|ConfiguredUsers|ConfiguredUsersComposeRolesForOnePrincipal|AuthCatalog|CurrentUserPasswordChangeRequiredWorkflow|BoltAuthentication|TLS|.*Role.*|.*Password.*)'
+
+echo "Bolt security gate: PASS"

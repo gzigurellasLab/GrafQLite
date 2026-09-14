@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -19,12 +20,26 @@ type row map[string]any
 // Params are query parameters referenced by $name.
 type Params map[string]any
 
+// Cancellation is an optional cooperative query-cancellation hook. Protocol
+// adapters can provide it through the reserved __gql.cancel parameter without
+// exposing transport concerns to the evaluator.
+type Cancellation interface {
+	IsCancelled() bool
+}
+
+var ErrQueryTerminated = errors.New("cypher: query terminated")
+
 // EvalCtx carries state needed to evaluate expressions: the graph (for
 // pattern comprehension) and query parameters.
 type EvalCtx struct {
 	g      *graph.Graph
 	params Params
 	now    time.Time
+	// matchErr carries an expression error out of the boolean matcher helpers,
+	// whose public shape is intentionally a predicate.  Cypher must surface
+	// errors from dynamic tokens (for example a null label), not silently turn
+	// them into an empty match.
+	matchErr error
 	// aggResolver, when set, resolves aggregate function calls (used to
 	// evaluate expressions containing aggregates during group-by projection).
 	aggResolver func(call CallExpr) (any, error)
@@ -37,7 +52,20 @@ type EvalCtx struct {
 	argScratch [][]any
 }
 
+func (c *EvalCtx) recordMatchError(err error) {
+	if c.matchErr == nil {
+		c.matchErr = err
+	}
+}
+
 func NewEvalCtx(g *graph.Graph, p Params) *EvalCtx { return &EvalCtx{g: g, params: p, now: time.Now()} }
+
+func (c *EvalCtx) checkCancelled() error {
+	if token, ok := c.params["__gql.cancel"].(Cancellation); ok && token.IsCancelled() {
+		return ErrQueryTerminated
+	}
+	return nil
+}
 
 // argBuf returns a reusable argument scratch slice at the given call depth, growing it only when needed. Callers fill every element
 // before use; stale tail elements beyond len are invisible to consumers of the returned slice.
@@ -113,6 +141,43 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 			out[v.Keys[i]] = val
 		}
 		return out, nil
+	case MapProjectionExpr:
+		source, err := evalExpr(r, c, v.Source)
+		if err != nil {
+			return nil, err
+		}
+		if source == nil {
+			return nil, nil
+		}
+		out := make(map[string]any)
+		if v.Entries != nil {
+			for _, entry := range v.Entries {
+				if entry.All {
+					props, err := fnProperties([]any{source})
+					if err != nil {
+						return nil, err
+					}
+					for key, value := range props.(map[string]any) {
+						out[key] = value
+					}
+					continue
+				}
+				if entry.Shorthand {
+					value, err := propValue(source, entry.Key)
+					if err != nil {
+						return nil, err
+					}
+					out[entry.Key] = value
+					continue
+				}
+				value, err := evalExpr(r, c, entry.Expr)
+				if err != nil {
+					return nil, err
+				}
+				out[entry.Key] = value
+			}
+		}
+		return out, nil
 	case ListCompExpr:
 		return evalListComp(r, c, v)
 	case PatternCompExpr:
@@ -134,7 +199,10 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case SubqueryExpr:
 		return evalSubquery(r, c, v)
 	case PatternExpr:
-		frames := matchPattern(c.g, c, []row{r}, v.Pattern)
+		frames, err := matchPattern(c.g, c, []row{r}, v.Pattern)
+		if err != nil {
+			return nil, err
+		}
 		return len(frames) > 0, nil
 	case HasLabelExpr:
 		switch x := r[v.Var].(type) {
@@ -469,6 +537,12 @@ func temporalAccessor(el any, key string) (any, bool) {
 			return v.X, true
 		case "y":
 			return v.Y, true
+		case "z":
+			if v.HasZ {
+				return v.Z, true
+			}
+		case "srid":
+			return v.SRID, true
 		}
 	}
 	return nil, false
@@ -492,7 +566,7 @@ func dateComponent(t time.Time, key string) (any, bool) {
 		return int64(t.Day()), true
 	case "ordinalDay":
 		return int64(t.YearDay()), true
-	case "weekDay":
+	case "weekDay", "dayOfWeek", "dayofweek":
 		return int64(neo4jWeekDay(t)), true
 	case "dayOfQuarter":
 		qStart := time.Date(t.Year(), time.Month(((int(t.Month())-1)/3)*3+1), 1, 0, 0, 0, 0, t.Location())
@@ -1325,7 +1399,7 @@ func temporalEqual(a, b any) (bool, bool) {
 		if !ok {
 			return false, false
 		}
-		return av.X == bv.X && av.Y == bv.Y, true
+		return av.SRID == bv.SRID && av.HasZ == bv.HasZ && av.X == bv.X && av.Y == bv.Y && (!av.HasZ || av.Z == bv.Z), true
 	}
 	return false, false
 }

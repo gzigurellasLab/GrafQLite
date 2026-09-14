@@ -2,8 +2,10 @@ package cypher
 
 import (
 	"testing"
+	"time"
 
 	"graphdb/internal/graph"
+	"graphdb/internal/vectordb"
 )
 
 // badExpr is an Expr that evalExpr does not recognize.
@@ -15,7 +17,7 @@ func TestMarkerMethods(t *testing.T) {
 	for _, c := range []Clause{
 		MatchClause{}, CreateClause{}, MergeClause{}, SetClause{}, RemoveClause{},
 		DeleteClause{}, WhereClause{}, ReturnClause{}, WithClause{}, UnwindClause{},
-		ForeachClause{}, CallClause{}, NoopClause{},
+		ForeachClause{}, CallClause{}, SubqueryClause{}, NoopClause{},
 	} {
 		c.isClause()
 	}
@@ -97,7 +99,6 @@ func TestParserErrorBranches(t *testing.T) {
 		`MATCH (n) RETURN CASE`,
 		`MATCH (n) RETURN CASE WHEN 1 THEN 2`,
 		`CALL .labels()`,
-		`MATCH (n) USING INDEX`,
 		`RETURN [1,2`,
 		`RETURN [x IN [1] |`,
 		`RETURN [(a)-->(b`,
@@ -116,6 +117,8 @@ func TestParserErrorBranches(t *testing.T) {
 		`RETURN DISTINCT DISTINCT n`,
 		`MATCH (n) RETURN n RETURN n`,
 		`MATCH (n) RETURN [1,2][x`,
+		`MATCH (a)-[*-1..2]->(b) RETURN a`,
+		`MATCH (a)-[*1.5..2]->(b) RETURN a`,
 	}
 	for _, src := range cases {
 		if _, err := Parse(src); err == nil {
@@ -231,5 +234,170 @@ func TestExecutorWriteErrorPaths(t *testing.T) {
 	// MERGE create path with invalid prop.
 	if err := runErr(t, g, `MERGE (n:P {bad: []int{1}})`); err == nil {
 		t.Fatal("expected error for invalid MERGE prop")
+	}
+}
+
+// TestCompatibilityExpressionBranches keeps the coverage gate tied to the
+// language surface added for Neo4j compatibility, rather than allowing the
+// less common expression branches to regress silently.
+func TestCompatibilityExpressionBranches(t *testing.T) {
+	g := fixture(t)
+	for _, src := range []string{
+		`RETURN [1, 2, 3][1..], [1, 2, 3][..-1]`,
+		`RETURN [x IN [1, 2, 3] WHERE x > 1 | x * 2]`,
+		`RETURN reduce(total = 0, x IN [1, 2, 3] | total + x)`,
+		`RETURN CASE WHEN 1 < 2 THEN 'yes' ELSE 'no' END`,
+		`RETURN date('2020-02-03').year, localtime('12:34:56').minute`,
+		`RETURN datetime('2020-02-03T12:34:56Z').epochMillis`,
+		`RETURN duration('P1Y2M3DT4H5M6S').months`,
+		`RETURN point({x: 1.0, y: 2.0, crs: 'cartesian'}).x`,
+		`RETURN distance(point({x: 0.0, y: 0.0, crs: 'cartesian'}), point({x: 3.0, y: 4.0, crs: 'cartesian'}))`,
+		`MATCH (n:Person) RETURN n.name ORDER BY n.name LIMIT 2`,
+		`MATCH (n:Person) WHERE n.name =~ 'A.*' RETURN n.name`,
+		`MATCH (n:Person) RETURN n.name, n.age IS NOT NULL ORDER BY n.age DESC`,
+		`MATCH (n:Person {name: 'Alice'}) SET n.age = n.age + 1 RETURN n.age`,
+		`MATCH (n:Person {name: 'Alice'}) SET n += {city: 'Rome'} RETURN n.city`,
+	} {
+		run(t, g, src)
+	}
+}
+
+func TestCompatibilityMetadataAndWireValueHelpers(t *testing.T) {
+	g := fixture(t)
+	ResetProcedures()
+	if signature, ok := ProcedureSignature("db.ping"); !ok || signature == "" {
+		t.Fatalf("db.ping signature = %q, %v", signature, ok)
+	}
+	if _, ok := ProcedureSignature("missing.procedure"); ok {
+		t.Fatal("unknown procedure unexpectedly has a signature")
+	}
+	if description, _, _, _ := ProcedureMetadata("db.ping"); description == "" {
+		t.Fatal("db.ping metadata has no description")
+	}
+	if ProcedureIsAdmin("missing.procedure") || !ProcedureIsAdmin("dbms.listConfig") {
+		t.Fatal("procedure admin metadata mismatch")
+	}
+	if _, ok := ProcedureDisplayMode("db.ping"); !ok {
+		t.Fatal("db.ping display mode missing")
+	}
+	if _, ok := ProcedureOptions("db.ping"); !ok {
+		t.Fatal("db.ping options missing")
+	}
+	if names := RegisteredProcedureNames(); len(names) == 0 || !HasWriteProcedure("db.create.setNodeVectorProperty") {
+		t.Fatal("procedure registry metadata incomplete")
+	}
+
+	now := time.Date(2020, time.February, 3, 4, 5, 6, 7, time.FixedZone("x", 3600))
+	if NewDateValue(now).Time() != now || NewDateTimeValue(now).Time() != now || NewLocalDateTimeValue(now).Time() != now || NewTimeValue(now).Time() != now || NewLocalTimeValue(now).Time() != now {
+		t.Fatal("temporal constructors did not preserve their value")
+	}
+	if duration := NewDurationValue(1, 2, 3, 4); duration.Months != 1 || duration.Days != 2 || duration.Seconds != 3 || duration.Nanos != 4 {
+		t.Fatalf("duration constructor = %#v", duration)
+	}
+	if point := NewPoint3DValue(1, 2, 3, 9157); !point.HasZ || point.SRID != 9157 {
+		t.Fatalf("3D point constructor = %#v", point)
+	}
+	if score := vectorSimilarityScore(vectordb.Cosine, 0.25); score != 0.875 {
+		t.Fatalf("cosine score = %v", score)
+	}
+	if score := vectorSimilarityScore(vectordb.L2, 3); score <= 0 || score >= 1 {
+		t.Fatalf("euclidean score = %v", score)
+	}
+	if _, _, _, err := fulltextQueryOptions([]any{nil, nil, "bad"}, "standard"); err == nil {
+		t.Fatal("non-map fulltext options should fail")
+	}
+	if skip, limit, analyzer, err := fulltextQueryOptions([]any{nil, nil, map[string]any{"skip": int64(2), "limit": int64(3), "analyzer": "english"}}, "standard"); err != nil || skip != 2 || limit != 3 || analyzer != "english" {
+		t.Fatalf("fulltext options = %d, %d, %q, %v", skip, limit, analyzer, err)
+	}
+	plain := &Result{Rows: [][]any{{int64(1)}}}
+	if len(plain.WireRows()) != 1 {
+		t.Fatal("WireRows did not return rendered rows")
+	}
+	typed := &Result{Rows: [][]any{{"rendered"}}, RawRows: [][]any{{int64(1)}}}
+	if typed.WireRows()[0][0] != int64(1) {
+		t.Fatal("WireRows did not prefer typed rows")
+	}
+	if !sameProperty(PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, VarExpr{Name: "n"}, "age") || sameProperty(PropExpr{Target: VarExpr{Name: "m"}, Key: "age"}, VarExpr{Name: "n"}, "age") {
+		t.Fatal("sameProperty identity mismatch")
+	}
+	item := SetItem{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "+", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, R: LitExpr{Val: int64(2)}}}
+	if value, ok := additivePropertyDelta(row{"n": g.Node(0)}, NewEvalCtx(g, nil), item); !ok || value != int64(2) {
+		t.Fatalf("additive property delta = %#v, %v", value, ok)
+	}
+	rightItem := item
+	rightItem.Value = BinExpr{Op: "+", L: LitExpr{Val: int64(3)}, R: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}}
+	if value, ok := additivePropertyDelta(row{"n": g.Node(0)}, NewEvalCtx(g, nil), rightItem); !ok || value != int64(3) {
+		t.Fatalf("right-hand additive property delta = %#v, %v", value, ok)
+	}
+	for _, invalid := range []SetItem{
+		{Target: VarExpr{Name: "n"}, Key: "age", Value: LitExpr{Val: int64(1)}},
+		{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "-", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, R: LitExpr{Val: int64(1)}}},
+		{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "+", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "other"}, R: LitExpr{Val: int64(1)}}},
+		{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "+", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, R: LitExpr{Val: "x"}}},
+		{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "+", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, R: ParamExpr{Name: "missing"}}},
+	} {
+		if value, ok := additivePropertyDelta(row{"n": g.Node(0)}, NewEvalCtx(g, nil), invalid); ok || value != nil {
+			t.Fatalf("invalid additive property delta = %#v, %v", value, ok)
+		}
+	}
+	if toInt64OrFloat0(int64(7)) != 7 || toInt64OrFloat0(float64(8)) != 8 || toInt64OrFloat0("9") != 0 {
+		t.Fatal("epoch coercion helper mismatch")
+	}
+}
+
+func TestCompatibilitySchemaAndFulltextHelpers(t *testing.T) {
+	g := fixture(t)
+	tx := newTx(g, TxReadOnly, Params{"__gql.databaseInfo": map[string]any{"name": "neo4j"}})
+	if value, ok := tx.ContextValue("__gql.databaseInfo"); !ok || value == nil {
+		t.Fatal("transaction context value missing")
+	}
+	counts := statsGraphCounts(tx)
+	if len(counts["nodes"].([]any)) == 0 || len(counts["relationships"].([]any)) == 0 {
+		t.Fatalf("graph counts = %#v", counts)
+	}
+	tokens := statsTokens(tx)
+	if tokens["labels"] == nil || databaseContextValue(tx, "name", "fallback") != "neo4j" || databaseContextValue(tx, "missing", "fallback") != "fallback" {
+		t.Fatalf("statistics/context helpers = %#v", tokens)
+	}
+	if rows := derivedSchemaRows(g.Nodes(), g.Rels(), true); len(rows) == 0 {
+		t.Fatal("node schema rows are empty")
+	}
+	if rows := derivedSchemaRows(g.Nodes(), g.Rels(), false); len(rows) == 0 {
+		t.Fatal("relationship schema rows are empty")
+	}
+	for _, value := range []any{
+		int64(1), float64(1), float32(1), true, "text", DateValue{}, LocalTimeValue{},
+		TimeValue{}, LocalDateTimeValue{}, DateTimeValue{}, DurationValue{}, PointValue{},
+		graph.Float32List{1, 2}, []any{int64(1)}, []any{}, nil, struct{}{},
+	} {
+		if schemaTypeName(value) == "" {
+			t.Fatalf("schema type missing for %#v", value)
+		}
+	}
+	if schemaCategoryName("NODE", nil) != "<any-labels>" || schemaCategoryName("NODE", []string{"A", "B`C"}) != "NODE`A`:`B``C`" {
+		t.Fatal("schema category escaping mismatch")
+	}
+	terms := fulltextTerms("Graph, search!")
+	if fulltextMatchedTerms("Graph Search", "graph", terms, "keyword") != 0 || fulltextMatchedTerms("Graph Search", "graph", terms, "standard") != 2 || fulltextMatchedTerms("graphology", "graph", []string{"graph"}, "whitespace") != 0 {
+		t.Fatalf("fulltext matching mismatch: %#v", terms)
+	}
+	if got := fulltextTermsForAnalyzer("The running dogs", "english"); len(got) == 0 || fulltextTermsForAnalyzer("Graph  Search", "whitespace")[1] != "search" {
+		t.Fatalf("analyzer terms = %#v", got)
+	}
+	if len(fulltextStopWordsForAnalyzer("english")) == 0 || len(fulltextStopWordsForAnalyzer("german")) == 0 || fulltextStopWordsForAnalyzer("keyword") != nil {
+		t.Fatal("analyzer stopword catalog mismatch")
+	}
+	if text := fulltextTextForAnalyzer("The running dogs", "english"); text == "The running dogs" || fulltextTextForAnalyzer("Graph", "keyword") != "Graph" {
+		t.Fatalf("analyzer text = %q", text)
+	}
+	if text := fulltextPropertyText(map[string]any{"title": "Graph", "body": "Search", "count": int64(1)}, []string{"title", "body", "count"}); text != "Graph Search" {
+		t.Fatalf("property text = %q", text)
+	}
+	if start, end := fulltextWindow(10, 20, 2); start != 10 || end != 10 {
+		t.Fatalf("fulltext window = %d, %d", start, end)
+	}
+	SetQueryLogger(nil)
+	if QueryLogger() != nil {
+		t.Fatal("query logger should be disabled")
 	}
 }

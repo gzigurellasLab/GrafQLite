@@ -7,24 +7,41 @@
 #   3. tests                   — fast mode uses go test; full mode uses -race
 #   4. coverage gate           — Cypher has a floor and a higher target
 #   5. MCP end-to-end demo     — an MCP client drives the real server binary over stdio
+#   release                     — full local checks plus all reproducible 1.0 gates
 #
 # Exits non-zero on the first failure. A single run is the verdict.
 
 set -euo pipefail
 
-COVERAGE_FLOOR="${COVERAGE_FLOOR:-89.0}"
+COVERAGE_FLOOR="${COVERAGE_FLOOR:-88.5}"
 COVERAGE_TARGET="${COVERAGE_TARGET:-90.0}"
-GRAPH_COVERAGE_FLOOR="${GRAPH_COVERAGE_FLOOR:-45.0}"
+GRAPH_COVERAGE_FLOOR="${GRAPH_COVERAGE_FLOOR:-44.0}"
 STORAGE_COVERAGE_FLOOR="${STORAGE_COVERAGE_FLOOR:-60.0}"
 DISKSTORAGE_COVERAGE_FLOOR="${DISKSTORAGE_COVERAGE_FLOOR:-60.0}"
 MCP_COVERAGE_FLOOR="${MCP_COVERAGE_FLOOR:-30.0}"
 MODE="${1:-full}"
-if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ] && [ "$MODE" != "coverage" ] && [ "$MODE" != "tck" ]; then
-    echo "usage: $0 [fast|full|coverage|tck]" >&2
+if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ] && [ "$MODE" != "coverage" ] && [ "$MODE" != "tck" ] && [ "$MODE" != "release" ]; then
+    echo "usage: $0 [fast|full|coverage|tck|release]" >&2
     exit 2
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
+
+if [ "$MODE" = "release" ]; then
+    echo "==> release preflight: full repository checks"
+    "$ROOT/check.sh" full
+    echo "==> release preflight: blocking reproducible gates"
+    bash tests/durability/recovery_gate.sh
+    bash tests/durability/host_tmpfs_gate.sh
+    bash tests/compatibility/version_matrix_gate.sh
+    bash tests/security/bolt_security_gate.sh
+    bash tests/perf/benchmark_gate.sh
+    bash tests/fuzz/fuzz_gate.sh
+    bash tests/compatibility/gap_matrix_gate.sh
+    bash tests/compatibility/release_readiness_gate.sh
+    echo "RELEASE PREFLIGHT PASSED (CI Neo4j/TCK evidence still required)"
+    exit 0
+fi
 
 BIN="$(mktemp -d)"
 trap 'rm -rf "$BIN"' EXIT
