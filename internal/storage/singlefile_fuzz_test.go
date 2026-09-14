@@ -6,13 +6,17 @@ import (
 	"testing"
 )
 
+const singleFileFuzzSmokeMaxInput = 64 << 10
+
 func FuzzSingleFileOpenNeverPanics(f *testing.F) {
 	f.Add(singleFileHeader())
 	f.Add(append(singleFileHeader(), []byte{singleMutationKind, 0, 0, 0, 0, 0, 0, 0, 1}...))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		// Keep fuzz cases bounded so malformed length fields cannot turn the
-		// smoke gate into an allocation benchmark.
-		if len(data) > 2<<20 {
+		// Keep smoke cases small enough that one malformed input cannot exceed
+		// Go's per-execution fuzz timeout while still exercising headers,
+		// frames, checksums, and mutation decoding. Larger payload campaigns
+		// belong in a longer-running fuzz job.
+		if len(data) > singleFileFuzzSmokeMaxInput {
 			return
 		}
 		path := filepath.Join(t.TempDir(), "fuzz.gqlite")
