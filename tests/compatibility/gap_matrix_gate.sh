@@ -114,10 +114,10 @@ awk '
 # Keep the normative evidence honest: every explicitly named Go test in the
 # contract must still exist. Generic evidence such as TCK, differential, or a
 # benchmark gate is intentionally left to the CI workflow checks above.
-test_names=$(rg -o 'Test[A-Za-z0-9_]+' "$matrix" | sort -u)
+test_names=$(grep -Eo 'Test[A-Za-z0-9_]+' "$matrix" | sort -u)
 while IFS= read -r test_name; do
   test -n "$test_name" || continue
-  if ! rg -q "func ${test_name}\\(" --glob '*.go' .; then
+  if ! find . -name '*.go' -type f -print0 | xargs -0 grep -Eq "func ${test_name}\\("; then
     echo "matrix references missing test: ${test_name}" >&2
     exit 1
   fi
@@ -125,7 +125,7 @@ done <<< "$test_names"
 
 # Script references are part of the evidence contract: a matrix row cannot
 # claim a gate that is absent or merely local-only.
-script_refs=$(rg -o 'tests/[A-Za-z0-9_./-]+\.(sh|py)' "$matrix" | sort -u)
+script_refs=$(grep -Eo 'tests/[A-Za-z0-9_./-]+\.(sh|py)' "$matrix" | sort -u)
 while IFS= read -r script; do
   test -n "$script" || continue
   test -f "$script" || {
@@ -138,7 +138,7 @@ while IFS= read -r script; do
   }
 done <<< "$script_refs"
 
-doc_refs=$(rg -o 'compatibility/[A-Za-z0-9_./-]+\.md' "$matrix" | sort -u)
+doc_refs=$(grep -Eo 'compatibility/[A-Za-z0-9_./-]+\.md' "$matrix" | sort -u)
 while IFS= read -r doc; do
   test -n "$doc" || continue
   if [[ ! -f "$doc" ]]; then
