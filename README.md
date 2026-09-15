@@ -184,6 +184,8 @@ the bundled web assets, so Node.js/npm must be available:
 ./check.sh full       # fast checks with the race detector
 ./check.sh coverage   # coverage gates only
 ./check.sh release    # full checks plus reproducible release gates
+./check.sh static     # shared format, asset build, build and vet checks
+./check.sh frontend   # ESLint, TypeScript, Vitest and asset checks
 ```
 
 The optional openCypher TCK requires a checked-out feature directory:
@@ -199,12 +201,13 @@ depending on the selected mode. The helper scripts are described in
 [`docs/README.md`](docs/README.md) and [`tools/README.md`](tools/README.md).
 
 The web editor is developed in `webapp/` and its bundled assets are tracked in
-`internal/webserver/static/`. After changing the React source, rebuild the
-assets before rebuilding the Go binary:
+`internal/webserver/static/`. After changing the React source, run the shared
+frontend check; browser smoke tests additionally require Chromium:
 
 ```sh
 npm ci --prefix webapp
-npm run build --prefix webapp
+npx --prefix webapp playwright install chromium
+./check.sh frontend
 go build -o bin/gql ./cmd/graphdb
 ```
 

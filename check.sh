@@ -19,24 +19,66 @@ GRAPH_COVERAGE_FLOOR="${GRAPH_COVERAGE_FLOOR:-44.0}"
 STORAGE_COVERAGE_FLOOR="${STORAGE_COVERAGE_FLOOR:-60.0}"
 DISKSTORAGE_COVERAGE_FLOOR="${DISKSTORAGE_COVERAGE_FLOOR:-60.0}"
 MCP_COVERAGE_FLOOR="${MCP_COVERAGE_FLOOR:-30.0}"
+BOLTSERVER_COVERAGE_FLOOR="${BOLTSERVER_COVERAGE_FLOOR:-45.0}"
+WEBSERVER_COVERAGE_FLOOR="${WEBSERVER_COVERAGE_FLOOR:-40.0}"
+GRAFQLITE_COVERAGE_FLOOR="${GRAFQLITE_COVERAGE_FLOOR:-40.0}"
 MODE="${1:-full}"
-if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ] && [ "$MODE" != "coverage" ] && [ "$MODE" != "tck" ] && [ "$MODE" != "release" ]; then
-    echo "usage: $0 [fast|full|coverage|tck|release]" >&2
+if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ] && [ "$MODE" != "coverage" ] && [ "$MODE" != "tck" ] && [ "$MODE" != "release" ] && [ "$MODE" != "static" ] && [ "$MODE" != "frontend" ]; then
+    echo "usage: $0 [fast|full|coverage|tck|release|static|frontend]" >&2
     exit 2
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+ensure_frontend_dependencies() {
+    if [ ! -x "$ROOT/webapp/node_modules/.bin/esbuild" ] || \
+       [ ! -x "$ROOT/webapp/node_modules/.bin/eslint" ] || \
+       [ ! -x "$ROOT/webapp/node_modules/.bin/tsc" ] || \
+       [ ! -x "$ROOT/webapp/node_modules/.bin/vitest" ] || \
+       [ ! -x "$ROOT/webapp/node_modules/.bin/playwright" ]; then
+        npm ci --prefix "$ROOT/webapp" --ignore-scripts
+    fi
+}
+
+build_web_assets() {
+    ensure_frontend_dependencies
+    npm run build --prefix "$ROOT/webapp"
+    if [ "${CI:-}" = "true" ] && ! git diff --quiet -- internal/webserver/static; then
+        echo "FAIL: generated web assets are stale; commit the output of npm run build --prefix webapp" >&2
+        git diff --stat -- internal/webserver/static >&2
+        exit 1
+    elif ! git diff --quiet -- internal/webserver/static; then
+        echo "NOTICE: generated web assets changed; include internal/webserver/static in the commit"
+    fi
+}
+
+if [ "$MODE" = "frontend" ]; then
+    echo "==> frontend quality checks"
+    ensure_frontend_dependencies
+    npm run check --prefix "$ROOT/webapp"
+    build_web_assets
+    exit 0
+fi
+
+if [ "$MODE" = "static" ]; then
+    echo "==> 0/3 gofmt"
+    UNFORMATTED="$(gofmt -l .)"
+    if [ -n "$UNFORMATTED" ]; then
+        echo "FAIL: files not gofmt-formatted:"
+        echo "$UNFORMATTED"
+        exit 1
+    fi
+    echo "==> 1/3 web editor assets"
+    build_web_assets
+    echo "==> 2/3 go build"
+    go build ./...
+    echo "==> 3/3 go vet"
+    go vet ./...
+    exit 0
+fi
+
 echo "==> web editor assets"
-if [ ! -x "$ROOT/webapp/node_modules/.bin/esbuild" ]; then
-    npm ci --prefix "$ROOT/webapp" --ignore-scripts
-fi
-npm run build --prefix "$ROOT/webapp"
-if ! git diff --quiet -- internal/webserver/static; then
-    echo "FAIL: generated web assets are stale; commit the output of npm run build --prefix webapp" >&2
-    git diff --stat -- internal/webserver/static >&2
-    exit 1
-fi
+build_web_assets
 
 if [ "$MODE" = "release" ]; then
     echo "==> release preflight: full repository checks"
@@ -130,6 +172,9 @@ check_package_coverage ./internal/graph "$GRAPH_COVERAGE_FLOOR"
 check_package_coverage ./internal/storage "$STORAGE_COVERAGE_FLOOR"
 check_package_coverage ./internal/diskstorage "$DISKSTORAGE_COVERAGE_FLOOR"
 check_package_coverage ./internal/mcpserver "$MCP_COVERAGE_FLOOR"
+check_package_coverage ./internal/boltserver "$BOLTSERVER_COVERAGE_FLOOR"
+check_package_coverage ./internal/webserver "$WEBSERVER_COVERAGE_FLOOR"
+check_package_coverage ./pkg/grafqlite "$GRAFQLITE_COVERAGE_FLOOR"
 
 if [ "$MODE" = "coverage" ]; then
     exit 0

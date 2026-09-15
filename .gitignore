@@ -1,2 +1,4 @@
 bin/*
 **/node_modules/
+webapp/test-results/
+webapp/playwright-report/

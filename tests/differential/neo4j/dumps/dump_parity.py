@@ -131,7 +131,8 @@ def start_neo4j(dump: Path, name: str, port: int) -> tuple[Any, str]:
     docker_args = ["docker", "run", "--name", name, "-d", "-p", f"{port}:7687"]
     if os.environ.get("DOCKER_HOST_NETWORK") == "1":
         docker_args = ["docker", "run", "--name", name, "-d", "--network", "host"]
-    run(*docker_args, "-e", "NEO4J_AUTH=neo4j/password", "neo4j:5.26-community", "tail", "-f", "/dev/null")
+    image = os.environ.get("NEO4J_IMAGE", "neo4j@sha256:22ec5cd05a8cbb372fc4bed5e384c30bc75fd92504c72be4462039761b105f61")
+    run(*docker_args, "-e", "NEO4J_AUTH=neo4j/password", image, "tail", "-f", "/dev/null")
     try:
         # neo4j-admin selects archives by database name; the upstream files
         # carry a version suffix (for example movies-50.dump), so present it

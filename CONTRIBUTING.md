@@ -9,12 +9,12 @@ a supported guarantee.
 
 ## Local setup
 
-Install Go 1.26.6 or newer. If you change the browser editor, install Node.js
-and rebuild its tracked assets:
+Install Go 1.26.6 or newer and Node.js 22 or newer. The shared checks install
+the locked frontend dependencies when needed:
 
 ```sh
 npm ci --prefix webapp
-npm run build --prefix webapp
+./check.sh frontend
 ```
 
 ## Verification
@@ -24,6 +24,8 @@ Run the relevant checks before opening a pull request:
 ```sh
 ./check.sh fast
 ./check.sh full
+./check.sh frontend
+./check.sh static
 ```
 
 Changes to persistence, protocol behavior, compatibility, security, or release
@@ -37,6 +39,8 @@ may require Docker or external fixtures.
 - Add regression tests for bugs and compatibility changes.
 - Update the relevant contract or README when behavior or workflow changes.
 - Keep generated web assets in sync with `webapp/src`.
+- Browser smoke tests require Chromium, installable with
+  `npx --prefix webapp playwright install chromium`.
 - Do not commit credentials, local databases, dependency directories, or
   generated dump archives.
 

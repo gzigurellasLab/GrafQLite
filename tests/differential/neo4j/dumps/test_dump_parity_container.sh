@@ -9,6 +9,7 @@ INTEROP="$ROOT/tests/differential/neo4j/dumps"
 DATASETS="${*:-movies northwind stackoverflow}"
 NAME="gqlite-dump-parity-$$"
 GQL_PORT="${GQL_PARITY_PORT:-$((18000 + $$ % 1000))}"
+NEO4J_IMAGE="${NEO4J_IMAGE:-neo4j@sha256:22ec5cd05a8cbb372fc4bed5e384c30bc75fd92504c72be4462039761b105f61}"
 TMP="$(mktemp -d -t gqlite-dumps.XXXXXX)"
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -18,7 +19,7 @@ trap cleanup EXIT INT TERM
 
 go build -o "$TMP/gql" ./cmd/graphdb
 docker run --name "$NAME" -d --network host -e NEO4J_AUTH=neo4j/password \
-  neo4j:5.26-community tail -f /dev/null >/dev/null
+  "$NEO4J_IMAGE" tail -f /dev/null >/dev/null
 docker exec "$NAME" neo4j-admin dbms set-initial-password password >/dev/null
 
 for dataset in $DATASETS; do
@@ -41,10 +42,10 @@ for dataset in $DATASETS; do
   docker exec -d "$NAME" /tmp/gql serve /tmp/$dataset.db --listen 0.0.0.0 --port "$GQL_PORT" --user neo4j --password password >/dev/null
   docker exec -d "$NAME" neo4j console >/dev/null
   docker run --rm --network container:"$NAME" \
-    -v "$INTEROP:/interop:ro" -e NEO4J_PARITY_URI=bolt://127.0.0.1:7687 \
+    -v "$INTEROP:/interop:ro" -v "$ROOT/requirements-ci.txt:/requirements-ci.txt:ro" -e NEO4J_PARITY_URI=bolt://127.0.0.1:7687 \
     -e GQL_PARITY_URI=bolt://127.0.0.1:"$GQL_PORT" \
     python:3.14-slim sh -lc \
-    'pip install --quiet neo4j && python /interop/dump_parity.py "$1"' sh "$dataset"
+    'pip install --quiet -r /requirements-ci.txt && python /interop/dump_parity.py "$1"' sh "$dataset"
   docker exec "$NAME" pkill -f '/tmp/gql serve' >/dev/null 2>&1 || true
   docker exec "$NAME" neo4j stop >/dev/null 2>&1 || true
 done

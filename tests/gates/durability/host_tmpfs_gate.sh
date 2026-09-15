@@ -5,7 +5,7 @@ set -euo pipefail
 # writes never touch the host filesystem; Docker is used only as a portable
 # Linux harness for a bounded filesystem.
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-IMAGE="${DURABILITY_TMPFS_IMAGE:-neo4j:5.26-community}"
+IMAGE="${DURABILITY_TMPFS_IMAGE:-neo4j@sha256:22ec5cd05a8cbb372fc4bed5e384c30bc75fd92504c72be4462039761b105f61}"
 SIZE="${DURABILITY_TMPFS_SIZE:-128k}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

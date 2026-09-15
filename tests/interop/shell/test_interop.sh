@@ -34,7 +34,7 @@ go build -o /tmp/gql ./cmd/graphdb || { echo "build failed"; exit 1; }
 if [ ! -x "$PYBIN" ] || ! "$PYBIN" -c "import neo4j" >/dev/null 2>&1; then
   python3 -m venv "$INTEROP/.venv" >/dev/null 2>&1 || { echo "failed to create Python venv"; exit 1; }
   "$PYBIN" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || { echo "failed to upgrade pip"; exit 1; }
-  "$PYBIN" -m pip install --quiet neo4j >/dev/null 2>&1 || { echo "failed to install neo4j (Python)"; exit 1; }
+  "$PYBIN" -m pip install --quiet -r "$ROOT/requirements-ci.txt" >/dev/null 2>&1 || { echo "failed to install neo4j (Python)"; exit 1; }
 fi
 
 # --- TypeScript driver: npm deps from package.json (idempotent) ------------------

@@ -32,7 +32,11 @@ done
 for workflow_ref in \
   'TCK_STRICT: "1"' \
   'go test -race -count=1' \
-  'neo4j: ["5.20-community", "5.22-community", "5.24-community", "5.26-community"]' \
+  'version: 5.20-community' \
+  'version: 5.22-community' \
+  'version: 5.24-community' \
+  'version: 5.26-community' \
+  'image: neo4j@sha256:' \
   'tests/differential/neo4j/python/differential_parity.py' \
   'tests/interop/python/interop_python.py' \
   'npm test --prefix tests/interop/typescript' \
