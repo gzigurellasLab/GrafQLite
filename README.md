@@ -21,3 +21,10 @@ The GitHub Actions workflow remains at
 [.github/workflows/ci.yml](.github/workflows/ci.yml). Test conventions and the
 distinction between CI gates, differential tests, fixtures, local tools, and
 bootstrap scripts are documented in [docs/README.md](docs/README.md).
+
+## Pi memory package
+
+The [pi/](pi/) directory contains the first-class Pi package for using
+GrafQLite as persistent agent memory. See [pi/README.md](pi/README.md) for
+installation, configuration, and the `memory_remember`, `memory_recall`, and
+`memory_query` tools.

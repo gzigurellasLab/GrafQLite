@@ -268,6 +268,24 @@ The CLI binds to localhost by default:
 gql serve ./data --port 7687
 ```
 
+For a local, browser-based graph editor, add `--web`:
+
+```sh
+gql serve ./data --web
+```
+
+This starts the editor on `http://127.0.0.1:8080` alongside Bolt. Nodes can be
+added, edited, and removed from the panel; drag the purple source handle on one
+node onto the blue target handle on another to open the relationship editor;
+and click a
+relationship to edit its properties or remove it. Use `--web-port` or
+`--web-listen` to change the loopback HTTP bind. Non-loopback web binds are
+rejected because the editor has write access and does not add authentication.
+
+The editor source lives in `webapp/` and is bundled into the Go binary's
+embedded assets. After changing the React UI, run `npm install && npm run build`
+from that directory before rebuilding GrafQLite.
+
 For a deliberate network bind, specify `--listen` and enable authentication;
 the CLI refuses unauthenticated non-loopback binds:
 

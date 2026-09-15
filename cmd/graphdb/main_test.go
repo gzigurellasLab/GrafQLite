@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -45,6 +47,80 @@ func TestConfiguredUsersComposeRolesForOnePrincipal(t *testing.T) {
 		if got.Roles[i] != want {
 			t.Errorf("role[%d] = %q, want %q", i, got.Roles[i], want)
 		}
+	}
+}
+
+func TestSplitQueryArgs(t *testing.T) {
+	q, p, err := splitQueryArgs([]string{"x.db", `MATCH (n) WHERE n.age >= $min RETURN n`})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if q != `MATCH (n) WHERE n.age >= $min RETURN n` {
+		t.Errorf("query = %q", q)
+	}
+	if p != "" {
+		t.Errorf("paramsJSON = %q, want empty", p)
+	}
+
+	q, p, err = splitQueryArgs([]string{"x.db", `RETURN 1`, "--params", `{"min":18}`})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if q != `RETURN 1` || p != `{"min":18}` {
+		t.Errorf("query=%q params=%q", q, p)
+	}
+
+	// --params-file reads the JSON from disk
+	tmp := filepath.Join(t.TempDir(), "p.json")
+	if err := os.WriteFile(tmp, []byte(`{"a":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	q, p, err = splitQueryArgs([]string{"x.db", `RETURN 1`, "--params-file", tmp})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if p != `{"a":2}` {
+		t.Errorf("paramsJSON = %q, want file contents", p)
+	}
+
+	if _, _, err = splitQueryArgs([]string{"x.db", `RETURN 1`, "--params"}); err == nil {
+		t.Error("expected error for dangling --params flag")
+	}
+	if _, _, err = splitQueryArgs([]string{"x.db"}); err == nil {
+		t.Error("expected error for missing cypher argument")
+	}
+	if _, _, err = splitQueryArgs([]string{"x.db", `RETURN 1`, "--bogus"}); err == nil {
+		t.Error("expected error for unknown flag")
+	}
+}
+
+func TestParseWebOptions(t *testing.T) {
+	enabled, port, listen, err := parseWebOptions([]string{"--port", "7687", "--web", "--web-port", "9090", "--web-listen", "127.0.0.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enabled || port != "9090" || listen != "127.0.0.2" {
+		t.Fatalf("web options = enabled=%v port=%q listen=%q", enabled, port, listen)
+	}
+
+	enabled, port, listen, err = parseWebOptions(nil)
+	if err != nil || enabled || port != "8080" || listen != "127.0.0.1" {
+		t.Fatalf("web defaults = enabled=%v port=%q listen=%q err=%v", enabled, port, listen, err)
+	}
+	if _, _, _, err = parseWebOptions([]string{"--web-port"}); err == nil {
+		t.Fatal("expected an error for a dangling --web-port flag")
+	}
+	boltPort, _, _, _, _, _, _, _, _, _ := parseServeOptions([]string{"--web", "--web-port", "9090", "--port", "9999"})
+	if boltPort != "9999" {
+		t.Fatalf("Bolt port after web flags = %q, want 9999", boltPort)
+	}
+	for _, listen := range []string{"localhost", "127.0.0.2", "::1"} {
+		if err := validateWebSecurity(listen); err != nil {
+			t.Errorf("loopback web bind %q rejected: %v", listen, err)
+		}
+	}
+	if err := validateWebSecurity("0.0.0.0"); err == nil {
+		t.Error("expected non-loopback web bind to be rejected")
 	}
 }
 

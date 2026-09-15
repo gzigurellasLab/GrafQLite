@@ -18,6 +18,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -217,6 +218,32 @@ func (d *DB) Path() string { return d.ds.Path() }
 // Info returns the persistent identity metadata for this database.
 func (d *DB) Info() DatabaseInfo { return d.info }
 
+// LoadMetadata reads an application metadata value. Directory databases use
+// a durable sidecar file; single-file databases store the same value inside
+// the .gqlite file.
+func (d *DB) LoadMetadata(name string) ([]byte, bool, error) {
+	d.constraintsMu.RLock()
+	defer d.constraintsMu.RUnlock()
+	data, err := d.schemaStore.Load(name)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return append([]byte(nil), data...), true, nil
+}
+
+// SaveMetadata durably replaces an application metadata value.
+func (d *DB) SaveMetadata(name string, data []byte) error {
+	if err := d.ensureWritable(); err != nil {
+		return err
+	}
+	d.constraintsMu.Lock()
+	defer d.constraintsMu.Unlock()
+	return d.schemaStore.Save(name, append([]byte(nil), data...))
+}
+
 // statsSchemaRows adapts the administrative schema catalog to the shape used
 // by db.stats.retrieve('GRAPH COUNTS'). The statistics procedure runs inside
 // Cypher and therefore receives this immutable snapshot through reserved
@@ -404,6 +431,119 @@ func (d *DB) ensureWritable() error {
 func (d *DB) Stats() Stats {
 	g := d.ds.Graph()
 	return Stats{Nodes: g.NodeCount(), Relationships: g.RelCount(), Labels: g.Labels(), Types: g.Types()}
+}
+
+// Node returns a point-in-time copy of a node. It is intended for read-only
+// adapters such as the local web editor and avoids exposing the storage graph
+// to callers outside this package.
+func (d *DB) Node(id uint64) *graph.Node {
+	n := d.ds.Graph().Node(id)
+	if n == nil || n.Deleted {
+		return nil
+	}
+	copyNode := *n
+	copyNode.Labels = append([]string(nil), n.Labels...)
+	copyNode.Props = cloneProperties(n.Props)
+	return &copyNode
+}
+
+// Relationship returns a point-in-time copy of a relationship.
+func (d *DB) Relationship(id uint64) *graph.Relationship {
+	r := d.ds.Graph().Rel(id)
+	if r == nil || r.Deleted {
+		return nil
+	}
+	copyRel := *r
+	copyRel.Props = cloneProperties(r.Props)
+	return &copyRel
+}
+
+// ExploreNodes returns a bounded, deterministic page of nodes matching a
+// label and a textual search over the id or property values. The scan stops as
+// soon as the requested page and one look-ahead item are found, so callers do
+// not receive an unbounded graph snapshot.
+func (d *DB) ExploreNodes(labels []string, search string, offset, limit int) (nodes []*graph.Node, more bool) {
+	if limit <= 0 {
+		return []*graph.Node{}, false
+	}
+	search = strings.ToLower(search)
+	matched := 0
+	d.ds.Graph().ForEachNodeID(func(id uint64) bool {
+		n := d.ds.Graph().Node(id)
+		if n == nil || n.Deleted {
+			return true
+		}
+		if len(labels) > 0 && !containsAnyString(n.Labels, labels) {
+			return true
+		}
+		if search != "" {
+			idText := strconv.FormatUint(id, 10)
+			propsText := strings.ToLower(fmt.Sprint(n.Props))
+			if !strings.Contains(idText, search) && !strings.Contains(propsText, search) {
+				return true
+			}
+		}
+		if matched < offset {
+			matched++
+			return true
+		}
+		if len(nodes) >= limit {
+			more = true
+			return false
+		}
+		nodes = append(nodes, d.Node(id))
+		matched++
+		return true
+	})
+	return nodes, more
+}
+
+// RelationshipsBetween returns only relationships whose two endpoints are in
+// the supplied bounded node set.
+func (d *DB) RelationshipsBetween(nodeIDs map[uint64]bool, limit int) (rels []*graph.Relationship, more bool) {
+	if limit <= 0 {
+		return []*graph.Relationship{}, false
+	}
+	for _, id := range d.ds.Graph().AllRelIDs() {
+		rel := d.ds.Graph().Rel(id)
+		if rel == nil || rel.Deleted || !nodeIDs[rel.Start] || !nodeIDs[rel.End] {
+			continue
+		}
+		if len(rels) >= limit {
+			return rels, true
+		}
+		rels = append(rels, d.Relationship(id))
+	}
+	return rels, false
+}
+
+func containsString(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func containsAnyString(values, wanted []string) bool {
+	for _, candidate := range wanted {
+		if containsString(values, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneProperties(props graph.Properties) graph.Properties {
+	if props == nil {
+		return graph.Properties{}
+	}
+	out := make(graph.Properties, len(props))
+	for key, value := range props {
+		out[key] = value
+	}
+	return out
 }
 
 // Stats is a point-in-time summary of database contents.

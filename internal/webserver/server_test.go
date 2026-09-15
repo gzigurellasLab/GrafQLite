@@ -1,0 +1,158 @@
+package webserver
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"graphdb/internal/db"
+)
+
+func testServer(t *testing.T) http.Handler {
+	t.Helper()
+	database, err := db.Open(filepath.Join(t.TempDir(), "graph.gqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	if _, err := database.Query(`CREATE (a:Person {name:"Alice", age:30})-[:KNOWS {since:2020}]->(b:Person {name:"Bob"}), (c:Company {name:"Acme"})`); err != nil {
+		t.Fatal(err)
+	}
+	return NewHandler(database)
+}
+
+func getJSON(t *testing.T, handler http.Handler, path string, value any) {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET %s: status %d body %s", path, recorder.Code, recorder.Body.String())
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBoundedExploreAndNeighbors(t *testing.T) {
+	handler := testServer(t)
+	var overview overviewResponse
+	getJSON(t, handler, "/api/overview", &overview)
+	if overview.Nodes != 3 || overview.Relationships != 1 || len(overview.Labels) != 2 {
+		t.Fatalf("unexpected overview: %+v", overview)
+	}
+	var sample struct {
+		Graph graphResponse `json:"graph"`
+		More  bool          `json:"hasMore"`
+	}
+	getJSON(t, handler, "/api/explore?label=Person&limit=1", &sample)
+	if len(sample.Graph.Nodes) != 1 || !sample.More {
+		t.Fatalf("expected bounded sample with more flag: %+v", sample)
+	}
+	var fullSample struct {
+		Graph graphResponse `json:"graph"`
+	}
+	getJSON(t, handler, "/api/explore?label=Person&limit=50", &fullSample)
+	if len(fullSample.Graph.Relationships) != 1 || fullSample.Graph.Nodes[0].ID != "0" || fullSample.Graph.Relationships[0].Start != "0" {
+		t.Fatalf("expected relationships inside sample: %+v", fullSample.Graph)
+	}
+	var combined struct {
+		Graph graphResponse `json:"graph"`
+	}
+	getJSON(t, handler, "/api/explore?label=Person&label=Company&limit=50", &combined)
+	if len(combined.Graph.Nodes) != 3 {
+		t.Fatalf("expected OR semantics for multiple labels: %+v", combined.Graph)
+	}
+	var neighbors struct {
+		Graph graphResponse `json:"graph"`
+	}
+	getJSON(t, handler, "/api/neighbors?id=0&direction=out&limit=50", &neighbors)
+	if len(neighbors.Graph.Nodes) != 2 || len(neighbors.Graph.Relationships) != 1 {
+		t.Fatalf("unexpected neighbors: %+v", neighbors.Graph)
+	}
+	var search struct {
+		Graph graphResponse `json:"graph"`
+	}
+	getJSON(t, handler, "/api/explore?q=alice&limit=50", &search)
+	if len(search.Graph.Nodes) != 1 || search.Graph.Nodes[0].Properties["name"] != "Alice" {
+		t.Fatalf("property search failed: %+v", search.Graph)
+	}
+}
+
+func TestObservedSchemaAndManualMetadata(t *testing.T) {
+	handler := testServer(t)
+	var response schemaResponse
+	getJSON(t, handler, "/api/schema", &response)
+	if len(response.Observed.Labels) != 2 {
+		t.Fatalf("unexpected observed labels: %+v", response.Observed.Labels)
+	}
+	var person db.ObservedLabel
+	for _, label := range response.Observed.Labels {
+		if label.Name == "Person" {
+			person = label
+		}
+	}
+	if person.Count != 2 || len(person.Fields) != 2 {
+		t.Fatalf("unexpected Person schema: %+v", person)
+	}
+	var age db.ObservedField
+	for _, field := range person.Fields {
+		if field.Name == "age" {
+			age = field
+		}
+	}
+	if age.Present != 1 || age.Total != 2 || len(age.Types) != 1 || age.Types[0] != "integer" {
+		t.Fatalf("expected optional integer age field: %+v", age)
+	}
+
+	manual := manualDocument{Version: 1, Labels: map[string]manualLabelDoc{
+		"Person": {Description: "People in the graph", Fields: map[string]manualFieldDoc{
+			"age": {Description: "Optional age", Type: "integer"},
+		}},
+	}, Relationships: map[string]manualEntityDoc{}}
+	body, _ := json.Marshal(manual)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/manual", bytes.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("manual save status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var saved schemaResponse
+	getJSON(t, handler, "/api/schema", &saved)
+	if saved.Manual.Labels["Person"].Fields["age"].Description != "Optional age" {
+		t.Fatalf("manual metadata did not persist: %+v", saved.Manual)
+	}
+}
+
+func TestQueryReturnsGraphAndPersistsWrites(t *testing.T) {
+	handler := testServer(t)
+	body, _ := json.Marshal(map[string]any{"query": "MATCH (n)-[r]->(m) RETURN n, r, m", "params": map[string]any{}})
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("query status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var result queryResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Graph.Nodes) != 2 || len(result.Graph.Relationships) != 1 || result.Mutated {
+		t.Fatalf("unexpected graph query result: %+v", result)
+	}
+
+	body, _ = json.Marshal(map[string]any{"query": "CREATE (n:Person {name:$name})", "params": map[string]any{"name": "Cara"}})
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("write query status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var writeResult queryResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &writeResult); err != nil {
+		t.Fatal(err)
+	}
+	if !writeResult.Mutated {
+		t.Fatal("write query was not marked mutated")
+	}
+}

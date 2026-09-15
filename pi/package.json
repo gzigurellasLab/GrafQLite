@@ -1,0 +1,17 @@
+{
+	"name": "gqlite-pi-memory",
+	"version": "0.1.0",
+	"description": "GrafQLite long-term memory for Pi: remember, recall and openCypher query tools backed by the gql CLI",
+	"keywords": ["pi-package", "pi", "memory", "gqlite", "grafqlite"],
+	"license": "MIT",
+	"type": "module",
+	"files": ["index.ts", "package.json", "README.md"],
+	"peerDependencies": {
+		"@earendil-works/pi-ai": "*",
+		"@earendil-works/pi-coding-agent": "*",
+		"typebox": "*"
+	},
+	"pi": {
+		"extensions": ["./index.ts"]
+	}
+}

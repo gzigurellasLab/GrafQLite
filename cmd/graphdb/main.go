@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 
@@ -25,6 +26,7 @@ import (
 	"graphdb/internal/cypher"
 	"graphdb/internal/db"
 	"graphdb/internal/mcpserver"
+	"graphdb/internal/webserver"
 )
 
 func main() {
@@ -61,8 +63,8 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
 	gql init  <file.db|file.gqlite>
-	gql query <file.db|file.gqlite> "<cypher>"
-	gql exec  <file.db|file.gqlite> "<cypher>"
+	gql query <file.db|file.gqlite> "<cypher>" [--params JSON | --params-file FILE]
+	gql exec  <file.db|file.gqlite> "<cypher>" [--params JSON | --params-file FILE]
 	gql stats <file.db|file.gqlite>
 	gql check <file.db|file.gqlite>
 	gql backup <file.db> <backup.db>
@@ -71,7 +73,8 @@ func usage() {
 	gql serve <file.db> [--listen ADDR] [--port N] [--user USER --password PASS]
 	                    [--reader-user USER --reader-password PASS]
 	                    [--writer-user USER --writer-password PASS]
-	                    [--tls-cert FILE --tls-key FILE]
+	                    [--tls-cert FILE --tls-key FILE] [--web]
+	                    [--web-listen ADDR --web-port N]
 	gql serve-root <directory> [--listen ADDR] [--port N] [--user USER --password PASS]
 	                         [--reader-user USER --reader-password PASS]
 	                         [--writer-user USER --writer-password PASS]
@@ -104,14 +107,57 @@ func cmdInit(args []string) {
 	fmt.Printf("initialized %s\n", d.Path())
 }
 
+// splitQueryArgs separates the cypher text from --params / --params-file flags.
+func splitQueryArgs(args []string) (query string, paramsJSON string, err error) {
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--params":
+			if i+1 >= len(args) {
+				return "", "", fmt.Errorf("missing value for --params")
+			}
+			paramsJSON = args[i+1]
+			i++
+		case "--params-file":
+			if i+1 >= len(args) {
+				return "", "", fmt.Errorf("missing value for --params-file")
+			}
+			data, rerr := os.ReadFile(args[i+1])
+			if rerr != nil {
+				return "", "", rerr
+			}
+			paramsJSON = string(data)
+			i++
+		default:
+			if strings.HasPrefix(args[i], "--") {
+				return "", "", fmt.Errorf("unknown flag %q", args[i])
+			}
+			query = args[i]
+		}
+	}
+	if query == "" {
+		return "", "", fmt.Errorf("missing cypher argument")
+	}
+	return query, paramsJSON, nil
+}
+
 func cmdQuery(args []string) {
 	needArgs(args, 2)
+	query, paramsJSON, err := splitQueryArgs(args)
+	if err != nil {
+		fatal(err)
+	}
 	d, err := openCLI(args[0])
 	if err != nil {
 		fatal(err)
 	}
 	defer d.Close()
-	res, err := d.Query(args[1])
+	var params cypher.Params
+	if strings.TrimSpace(paramsJSON) != "" {
+		if err := json.Unmarshal([]byte(paramsJSON), &params); err != nil {
+			fatal(fmt.Errorf("invalid --params JSON: %w", err))
+		}
+	}
+	res, err := d.QueryParams(query, params)
 	if err != nil {
 		fatal(err)
 	}
@@ -211,6 +257,10 @@ func cmdServe(args []string) {
 	needArgs(args, 1)
 	dbPath := args[0]
 	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile := parseServeOptions(args[1:])
+	webEnabled, webPort, webListen, err := parseWebOptions(args[1:])
+	if err != nil {
+		fatal(err)
+	}
 	d, err := openCLI(dbPath)
 	if err != nil {
 		fatal(err)
@@ -240,10 +290,60 @@ func cmdServe(args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	if webEnabled {
+		if err := validateWebSecurity(webListen); err != nil {
+			fatal(err)
+		}
+		webLn, err := net.Listen("tcp", net.JoinHostPort(webListen, webPort))
+		if err != nil {
+			fatal(fmt.Errorf("start web UI: %w", err))
+		}
+		webSrv := &http.Server{Handler: webserver.NewHandler(d)}
+		go func() {
+			if err := webSrv.Serve(webLn); err != nil && err != http.ErrServerClosed {
+				fmt.Fprintf(os.Stderr, "gql web UI: %v\n", err)
+			}
+		}()
+		defer webLn.Close()
+		fmt.Printf("Web UI listening on http://%s (database: %s)\n", webLn.Addr(), d.Path())
+	}
 	fmt.Printf("Bolt server listening on %s (database: %s)\n", ln.Addr(), d.Path())
 	if err := srv.Serve(ln); err != nil {
 		fatal(err)
 	}
+}
+
+func parseWebOptions(args []string) (enabled bool, port, listen string, err error) {
+	port, listen = "8080", "127.0.0.1"
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--web":
+			enabled = true
+		case "--web-port":
+			if i+1 >= len(args) {
+				return false, "", "", fmt.Errorf("missing value for --web-port")
+			}
+			enabled, port = true, args[i+1]
+			i++
+		case "--web-listen":
+			if i+1 >= len(args) {
+				return false, "", "", fmt.Errorf("missing value for --web-listen")
+			}
+			enabled, listen = true, args[i+1]
+			i++
+		}
+	}
+	return enabled, port, listen, nil
+}
+
+func validateWebSecurity(listen string) error {
+	if listen == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(listen); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("refusing non-loopback web UI bind %q; use localhost or a loopback address", listen)
 }
 
 // cmdServeRoot exposes a persistent catalog of named databases over Bolt.
@@ -290,32 +390,66 @@ func cmdServeRoot(args []string) {
 
 func parseServeOptions(args []string) (port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile string) {
 	port, listen = "7687", "127.0.0.1"
-	for i := 0; i+1 < len(args); i++ {
+	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--port", "-p":
-			port = args[i+1]
+			if i+1 < len(args) {
+				port = args[i+1]
+				i++
+			}
 		case "--listen":
-			listen = args[i+1]
+			if i+1 < len(args) {
+				listen = args[i+1]
+				i++
+			}
 		case "--user":
-			user = args[i+1]
+			if i+1 < len(args) {
+				user = args[i+1]
+				i++
+			}
 		case "--password":
-			password = args[i+1]
+			if i+1 < len(args) {
+				password = args[i+1]
+				i++
+			}
 		case "--reader-user":
-			readerUser = args[i+1]
+			if i+1 < len(args) {
+				readerUser = args[i+1]
+				i++
+			}
 		case "--reader-password":
-			readerPassword = args[i+1]
+			if i+1 < len(args) {
+				readerPassword = args[i+1]
+				i++
+			}
 		case "--writer-user":
-			writerUser = args[i+1]
+			if i+1 < len(args) {
+				writerUser = args[i+1]
+				i++
+			}
 		case "--writer-password":
-			writerPassword = args[i+1]
+			if i+1 < len(args) {
+				writerPassword = args[i+1]
+				i++
+			}
 		case "--tls-cert":
-			certFile = args[i+1]
+			if i+1 < len(args) {
+				certFile = args[i+1]
+				i++
+			}
 		case "--tls-key":
-			keyFile = args[i+1]
-		default:
-			continue
+			if i+1 < len(args) {
+				keyFile = args[i+1]
+				i++
+			}
+		case "--web-port", "--web-listen":
+			// These belong to the optional HTTP listener. Consume their
+			// values here so the legacy Bolt options that follow remain
+			// order-independent; parseWebOptions validates them separately.
+			if i+1 < len(args) {
+				i++
+			}
 		}
-		i++
 	}
 	if (user == "") != (password == "") {
 		fatal(fmt.Errorf("--user and --password must be supplied together"))
