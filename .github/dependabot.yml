@@ -1,3 +1,4 @@
+# Keep Dependabot configuration changes observable when runner settings change.
 version: 2
 updates:
   - package-ecosystem: gomod
