@@ -1,38 +1,24 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider, useI18n } from './i18n.js';
+import { api } from './api.js';
+import { focusedNodes, mergeGraphs, nodeTitle } from './graph-utils.js';
 import { ArrowDownIcon, ChevronLeftIcon, ChevronRightIcon, GearIcon, MoonIcon, PlusIcon, SearchIcon, SunIcon, SyncIcon, XIcon } from '@primer/octicons-react';
 import {
-  Background, BackgroundVariant, Controls, Handle, MarkerType, MiniMap, Panel, Position, ReactFlow,
+  Background, BackgroundVariant, Controls, MarkerType, MiniMap, Panel, Position, ReactFlow,
   useEdgesState, useNodesState,
 } from '@xyflow/react';
+import * as XYFlow from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
+
+/** @type {any} */
+const Handle = XYFlow.Handle;
 
 const STREAM_CHUNK_SIZE = 500;
 const DEFAULT_RELATIONSHIP_LIMIT = 100;
 const MAX_RENDER_NODES = 1200;
 const MAX_RENDER_RELS = 3000;
-
-async function api(path, options = {}) {
-  const response = await fetch(path, { headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }, ...options });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || response.statusText);
-  return body;
-}
-
-function nodeTitle(node) {
-  const props = node?.properties || {};
-  return String(props.name ?? props.title ?? node?.labels?.[0] ?? `Node ${node?.id ?? '?'}`);
-}
-
-function mergeGraphs(base, addition) {
-  const nodes = new Map(base.nodes.map((node) => [String(node.id), node]));
-  const relationships = new Map(base.relationships.map((rel) => [String(rel.id), rel]));
-  for (const node of addition.nodes || []) nodes.set(String(node.id), node);
-  for (const rel of addition.relationships || []) relationships.set(String(rel.id), rel);
-  return { nodes: [...nodes.values()], relationships: [...relationships.values()] };
-}
 
 function graphToFlow(graph, positions, selected, visibleTypes, showEdgeLabels, edgeStyle) {
   const displayNodes = graph.nodes.length <= MAX_RENDER_NODES ? graph.nodes : focusedNodes(graph, selected);
@@ -57,35 +43,6 @@ function graphToFlow(graph, positions, selected, visibleTypes, showEdgeLabels, e
       markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--edge-arrow)' },
     })),
   };
-}
-
-function focusedNodes(graph, selected) {
-  const nodes = new Map(graph.nodes.map((node) => [String(node.id), node]));
-  const adjacency = new Map();
-  for (const rel of graph.relationships) {
-    const start = String(rel.start);
-    const end = String(rel.end);
-    if (!adjacency.has(start)) adjacency.set(start, []);
-    if (!adjacency.has(end)) adjacency.set(end, []);
-    adjacency.get(start).push(end);
-    adjacency.get(end).push(start);
-  }
-  const seed = selected?.kind === 'node' && nodes.has(selected.id) ? selected.id : String(graph.nodes[0]?.id);
-  const chosen = new Set();
-  const queue = seed && nodes.has(seed) ? [seed] : [];
-  while (queue.length && chosen.size < MAX_RENDER_NODES) {
-    const id = queue.shift();
-    if (chosen.has(id)) continue;
-    chosen.add(id);
-    for (const neighbor of adjacency.get(id) || []) {
-      if (!chosen.has(neighbor) && queue.length + chosen.size < MAX_RENDER_NODES) queue.push(neighbor);
-    }
-  }
-  for (const node of graph.nodes) {
-    if (chosen.size >= MAX_RENDER_NODES) break;
-    chosen.add(String(node.id));
-  }
-  return graph.nodes.filter((node) => chosen.has(String(node.id)));
 }
 
 function SkeletonBlock({ className = '' }) { return <span className={`skeleton-block ${className}`} aria-hidden="true" />; }
@@ -315,7 +272,7 @@ function NodeTable({ filter, onSelect }) {
     <p className="panel-note">{t('explore.tableHelp')}</p>
     {loading && <div className="node-table-wrap skeleton-table" aria-label={t('explore.loading')}>{Array.from({ length: 10 }).map((_, index) => <div className="skeleton-table-row" key={index}><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /></div>)}</div>}
     {error && <div className="table-error">{error}</div>}
-    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex="0" onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t('explore.noNodes')}</div>}</div>}
+    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex={0} onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t('explore.noNodes')}</div>}</div>}
     <div className="table-pagination"><label>{t('explore.pageSize')} <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}>{[25, 50, 100, 250].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><button disabled={page === 0 || loading} onClick={() => setPage((value) => value - 1)}>{t('explore.previous')}</button><span>{t('explore.page', { page: page + 1 })}</span><button disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>{t('explore.next')}</button></div>
   </section>;
 }
@@ -392,7 +349,7 @@ function ResizeHandle({ side, axis, label, onResize }) {
     event.preventDefault();
     onResize(amount);
   };
-  return <div className={`resize-handle ${side}`} role="separator" aria-label={label} aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'} tabIndex="0" onPointerDown={onPointerDown} onKeyDown={onKeyDown} />;
+  return <div className={`resize-handle ${side}`} role="separator" aria-label={label} aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'} tabIndex={0} onPointerDown={onPointerDown} onKeyDown={onKeyDown} />;
 }
 
 function App() {
@@ -538,6 +495,8 @@ function App() {
 
   const nodeTypes = useMemo(() => ({ graphNode: GraphNode }), []);
   const largeDataset = overview.relationships > DEFAULT_RELATIONSHIP_LIMIT;
+  /** @type {any} */
+  const workspaceStyle = { '--left-width': `${leftWidth}px`, '--right-width': `${rightWidth}px`, '--query-height': `${queryHeight}px` };
   const refresh = async () => { try { if (filter.labels.length || filter.q) { await Promise.all([loadOverview(), loadSchema()]); await loadSample({ ...filter, offset: 0 }); } else await loadDefaultGraph(); setFilter((value) => ({ ...value, offset: 0 })); setDataChanged(false); setMessage(t('status.viewRefreshed')); } catch (error) { setMessage(error.message, true); } };
   const saveManual = async (manual) => { const saved = await api('/api/manual', { method: 'PUT', body: JSON.stringify(manual) }); setSchema((current) => ({ ...current, manual: saved })); };
   const onConnect = useCallback((params) => { if (!params.source || !params.target) return; setPendingConnection({ start: String(params.source), end: String(params.target) }); setConnection({ type: 'RELATED_TO', properties: '{}', target: String(params.target) }); setSourceDetailsOpen(false); setTargetDetailsOpen(false); }, []);
@@ -571,7 +530,7 @@ function App() {
   const panelTitle = pendingConnection ? t('inspector.createRelationship') : newNodeOpen ? t('inspector.newNode') : selectedNode ? t('inspector.node', { id: selectedNode.id }) : selectedEdge ? t('inspector.relationship', { type: selectedEdge.type, id: selectedEdge.id }) : '';
   return <div className={`app theme-${theme}`}>
     <header className="app-header"><div className="brand"><GraphMark /><h1>Graph Editor</h1></div><label className="locale-picker"><span className="sr-only">{t('locale.label')}</span><select value={locale} onChange={(event) => setLocale(event.target.value)} aria-label={t('locale.label')}><option value="en">🇬🇧 English</option><option value="it">🇮🇹 Italiano</option></select></label><span className="subtitle">{t('app.subtitle')}</span><div className="header-actions">{dataChanged && <span className="stale-badge">{t('app.databaseChanged')}</span>}<button className="icon theme-toggle" onClick={() => setTheme(theme === 'light' ? 'dark-purple' : 'light')} title={theme === 'light' ? t('settings.switchToDark') : t('settings.switchToLight')} aria-label={theme === 'light' ? t('settings.switchToDark') : t('settings.switchToLight')}>{theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}</button><button className="icon" onClick={() => setSettingsOpen(!settingsOpen)} title={t('settings.title')} aria-label={t('settings.title')}><GearIcon size={16} /></button><button className="icon" onClick={refresh} title={t('app.refresh')} aria-label={t('app.refresh')}><SyncIcon size={16} /></button></div></header>
-    <main className={`workspace ${leftOpen ? '' : 'left-collapsed'} ${queryOpen ? 'query-open' : ''}`} style={{ '--left-width': `${leftWidth}px`, '--right-width': `${rightWidth}px`, '--query-height': `${queryHeight}px` }}>
+    <main className={`workspace ${leftOpen ? '' : 'left-collapsed'} ${queryOpen ? 'query-open' : ''}`} style={workspaceStyle}>
       {initialLoading && <div className="initial-loading-overlay"><ExploreSkeleton /><CanvasSkeleton /></div>}
       {leftOpen && leftMode === 'explore' && <aside className="schema-panel"><div className="panel-top"><div><span className="eyebrow">{t('nav.database')}</span><h2>{t('nav.explore')}</h2></div><button className="icon small" onClick={() => setLeftOpen(false)} title={t('nav.close')} aria-label={t('nav.close')}><ChevronLeftIcon size={16} /></button></div><div className="sidebar-tabs"><button className="active" onClick={() => setLeftMode('explore')}>{t('nav.explore')}</button><button onClick={() => setLeftMode('manual')}>{t('nav.manual')}</button></div><form className="search-form" onSubmit={submitSearch}><input value={filter.q} onChange={(event) => setFilter({ ...filter, q: event.target.value })} placeholder={t('explore.searchPlaceholder')} /><button className="primary" type="submit">{t('explore.search')}</button></form><div className="db-stats"><div><strong>{overview.nodes}</strong><span>{t('explore.nodes')}</span></div><div><strong>{overview.relationships}</strong><span>{t('explore.relationships')}</span></div></div><div className="schema-heading"><span>{t('explore.labels')}</span><button onClick={() => { const next = { labels: [], q: '', offset: 0 }; setFilter(next); loadSample(next).catch((error) => setMessage(error.message, true)); }}>{t('explore.all')}</button></div><div className="schema-list">{overview.labels.map((item) => <button className={filter.labels.includes(item.name) ? 'schema-item active' : 'schema-item'} key={item.name} onClick={(event) => selectLabel(item.name, event)} title={t('explore.labelHelp')}><span className="schema-dot" />{item.name}<small>{item.count}</small></button>)}</div><div className="schema-heading"><span>{t('explore.relationshipTypes')}</span></div><div className="schema-list type-list">{overview.types.map((item) => <span className="type-chip" key={item.name}>{item.name}<small>{item.count}</small></span>)}</div><div className="sample-nav">{(sampleInfo.hasMore || filter.offset > 0) && <button disabled={filter.offset === 0} onClick={() => { const next = { ...filter, offset: Math.max(0, filter.offset - 50) }; setFilter(next); loadSample(next).catch((error) => setMessage(error.message, true)); }}>{t('explore.previous')}</button>}<span>{filter.offset + 1}–{filter.offset + 50}</span>{sampleInfo.hasMore && <button onClick={() => { const next = { ...filter, offset: filter.offset + 50 }; setFilter(next); loadSample(next).catch((error) => setMessage(error.message, true)); }}>{t('explore.next')}</button>}</div><p className="panel-note">{t('explore.help')}</p></aside>}
       {leftOpen && leftMode === 'manual' && <aside className="schema-panel manual-sidebar"><ManualPanel schema={schema} onSave={saveManual} setMessage={setMessage} onClose={() => setLeftOpen(false)} onExplore={() => setLeftMode('explore')} /></aside>}

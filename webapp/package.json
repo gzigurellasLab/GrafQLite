@@ -3,16 +3,30 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.jsx --bundle --format=esm --minify --outfile=../internal/webserver/static/app.js && esbuild src/layout.worker.js --bundle --format=esm --minify --outfile=../internal/webserver/static/layout.worker.js && esbuild src/styles.css --bundle --minify --outfile=../internal/webserver/static/app.css"
+    "build": "esbuild src/main.jsx --bundle --format=esm --minify --outfile=../internal/webserver/static/app.js && esbuild src/layout.worker.js --bundle --format=esm --minify --outfile=../internal/webserver/static/layout.worker.js && esbuild src/styles.css --bundle --minify --outfile=../internal/webserver/static/app.css",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "test:browser": "playwright test",
+    "check": "npm run lint && npm run typecheck && npm run test:unit"
   },
   "dependencies": {
-    "@primer/octicons-react": "^19.35.0",
-    "@xyflow/react": "^12.8.6",
-    "d3-force": "^3.0.0",
-    "esbuild": "^0.25.9",
-    "i18next": "^26.4.2",
-    "react": "^19.1.1",
-    "react-dom": "^19.1.1",
-    "react-i18next": "^17.0.14"
+    "@primer/octicons-react": "19.35.0",
+    "@xyflow/react": "12.11.6",
+    "d3-force": "3.0.0",
+    "esbuild": "0.25.12",
+    "i18next": "26.4.2",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-i18next": "17.0.14"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.15.0",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.10.0",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
   }
 }

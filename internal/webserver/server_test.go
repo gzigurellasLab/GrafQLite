@@ -3,9 +3,11 @@ package webserver
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/gzigurella/GrafQLite/internal/db"
@@ -162,5 +164,62 @@ func TestQueryReturnsGraphAndPersistsWrites(t *testing.T) {
 	}
 	if !writeResult.Mutated {
 		t.Fatal("write query was not marked mutated")
+	}
+}
+
+func TestConcurrentHTTPRequests(t *testing.T) {
+	handler := testServer(t)
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	client := server.Client()
+	readPaths := []string{
+		"/api/overview",
+		"/api/schema",
+		"/api/explore?limit=50",
+		"/api/connected?limit=50",
+	}
+	errs := make(chan error, 32)
+	var wait sync.WaitGroup
+
+	for i := 0; i < 16; i++ {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			if index%2 == 0 {
+				request, err := http.NewRequest(http.MethodPost, server.URL+"/api/nodes", bytes.NewReader([]byte(fmt.Sprintf(`{"labels":["Concurrent"],"properties":{"id":%d}}`, index))))
+				if err != nil {
+					errs <- err
+					return
+				}
+				request.Header.Set("Content-Type", "application/json")
+				response, err := client.Do(request)
+				if err != nil {
+					errs <- err
+					return
+				}
+				defer response.Body.Close()
+				if response.StatusCode != http.StatusCreated {
+					errs <- fmt.Errorf("POST /api/nodes: status %d", response.StatusCode)
+				}
+				return
+			}
+
+			response, err := client.Get(server.URL + readPaths[index%len(readPaths)])
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				errs <- fmt.Errorf("GET %s: status %d", readPaths[index%len(readPaths)], response.StatusCode)
+			}
+		}(i)
+	}
+
+	wait.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
 	}
 }
