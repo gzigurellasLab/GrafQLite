@@ -12,8 +12,9 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
   },
   webServer: {
-    command: "tmp=$(mktemp -d); trap 'rm -rf \"$tmp\"' EXIT; go run ./cmd/graphdb exec \"$tmp/graph.db\" 'CREATE (:Person {name:\"Alice\", age:30})' >/dev/null && exec go run ./cmd/graphdb serve \"$tmp/graph.db\" --port 0 --web --web-port 18080",
+    command: 'bash webapp/tests/e2e/start-web-server.sh',
     cwd: '..',
+    url: 'http://127.0.0.1:18080/',
     reuseExistingServer: !process.env.CI,
     timeout: 120000,
   },

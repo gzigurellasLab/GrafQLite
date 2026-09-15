@@ -87,6 +87,20 @@ func newDriver(t *testing.T, uri string) neo4j.Driver {
 	if err := drv.VerifyConnectivity(); err != nil {
 		t.Fatalf("connect (handshake/HELLO failed): %v", err)
 	}
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	result, err := session.Run("RETURN 1", nil)
+	if err != nil {
+		t.Fatalf("server info probe: %v", err)
+	}
+	summary, err := result.Consume()
+	_ = session.Close()
+	if err != nil {
+		t.Fatalf("consume server info probe: %v", err)
+	}
+	info := summary.Server()
+	if !strings.HasPrefix(info.Agent(), "Neo4j/") {
+		t.Fatalf("Bolt HELLO server agent = %q, want Neo4j-compatible prefix", info.Agent())
+	}
 	return drv
 }
 

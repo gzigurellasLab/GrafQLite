@@ -27,6 +27,7 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersio
 		s.updateConnection(cs)
 	}
 	s.sendSuccessMap(w, map[string]any{
+		"server":           neo4jServerAgent(s.version),
 		"server_version":   s.version,
 		"connection_id":    "graphdb",
 		"protocol_version": int(chosen.major)*100 + int(chosen.minor),

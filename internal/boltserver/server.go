@@ -91,6 +91,20 @@ type Server struct {
 // NewServer constructs a Bolt server over d, advertising versionString (e.g. "graphdb 1.0").
 func NewServer(d *db.DB, versionString string) *Server { return &Server{db: d, version: versionString} }
 
+// neo4jServerAgent returns the product identifier expected by Neo4j drivers in
+// the Bolt HELLO response. Keep the configurable version in the suffix while
+// preserving the Neo4j-compatible product prefix used by the driver protocol.
+func neo4jServerAgent(version string) string {
+	version = strings.TrimSpace(version)
+	if strings.HasPrefix(version, "Neo4j/") {
+		return version
+	}
+	if version == "" {
+		return "Neo4j/GrafQLite"
+	}
+	return "Neo4j/" + version
+}
+
 // NewServerWithAuth enables simple username/password authentication in the Bolt HELLO exchange.
 // It is intentionally opt-in so embedded users retain the historical unauthenticated behavior.
 func NewServerWithAuth(d *db.DB, versionString, username, password string) *Server {
