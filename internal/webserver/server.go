@@ -114,9 +114,11 @@ type schemaResponse struct {
 }
 
 const (
-	defaultPageSize = 50
-	maxPageSize     = 50
-	maxQueryRows    = 1000
+	defaultPageSize      = 50
+	maxPageSize          = 500
+	connectedPageSize    = 200
+	maxConnectedPageSize = 500
+	maxQueryRows         = 1000
 )
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +178,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.explore(w, r)
+	case r.URL.Path == "/api/connected":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.connected(w, r)
 	case r.URL.Path == "/api/neighbors":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
@@ -489,6 +497,47 @@ func (s *Server) explore(w http.ResponseWriter, r *http.Request) {
 		graph.Relationships = append(graph.Relationships, relResponse{ID: idText(rel.ID), Type: rel.Type, Start: idText(rel.Start), End: idText(rel.End), Properties: propertyMap(rel.Props)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"graph": graph, "offset": offset, "limit": limit, "hasMore": hasMore || relsMore})
+}
+
+// connected returns relationship-centered pages. Unlike /api/explore, it never
+// selects unrelated nodes: every returned node belongs to a returned edge.
+// The web client consumes these pages incrementally so a large graph becomes
+// visible immediately while the complete graph is still loaded in the
+// background.
+func (s *Server) connected(w http.ResponseWriter, r *http.Request) {
+	limit := queryInt(r, "limit", connectedPageSize, maxConnectedPageSize)
+	offset := queryInt(r, "offset", 0, 1<<30)
+	if r.URL.Query().Get("nodes") == "1" {
+		items, hasMore := s.db.ExploreNodes(nil, "", offset, limit)
+		graph := graphResponse{Nodes: make([]nodeResponse, 0, len(items)), Relationships: []relResponse{}}
+		for _, node := range items {
+			graph.Nodes = append(graph.Nodes, nodeResponse{ID: idText(node.ID), Labels: append([]string(nil), node.Labels...), Properties: propertyMap(node.Props)})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"graph": graph, "offset": offset, "limit": limit, "hasMore": hasMore,
+		})
+		return
+	}
+	res, err := s.db.QueryParams(`MATCH (a)-[r]->(b)
+		RETURN id(a) AS aid, labels(a) AS alabels, properties(a) AS aprops,
+		       id(b) AS bid, labels(b) AS blabels, properties(b) AS bprops,
+		       id(r) AS rid, type(r) AS rtype, properties(r) AS rprops
+		ORDER BY id(r) SKIP $offset LIMIT $limit`, cypher.Params{
+		"offset": int64(offset), "limit": int64(limit),
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	graph, err := neighborRows(res.Rows)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"graph": graph, "offset": offset, "limit": limit,
+		"hasMore": len(graph.Relationships) == limit,
+	})
 }
 
 func (s *Server) neighbors(w http.ResponseWriter, r *http.Request) {

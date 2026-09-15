@@ -80,6 +80,14 @@ func TestBoundedExploreAndNeighbors(t *testing.T) {
 	if len(search.Graph.Nodes) != 1 || search.Graph.Nodes[0].Properties["name"] != "Alice" {
 		t.Fatalf("property search failed: %+v", search.Graph)
 	}
+	var connected struct {
+		Graph graphResponse `json:"graph"`
+		More  bool          `json:"hasMore"`
+	}
+	getJSON(t, handler, "/api/connected?limit=1", &connected)
+	if len(connected.Graph.Nodes) != 2 || len(connected.Graph.Relationships) != 1 || !connected.More {
+		t.Fatalf("expected relationship-centered page: %+v", connected)
+	}
 }
 
 func TestObservedSchemaAndManualMetadata(t *testing.T) {

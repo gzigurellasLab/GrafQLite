@@ -9,8 +9,10 @@ import {
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 
-const MAX_VISIBLE_NODES = 300;
-const MAX_VISIBLE_RELS = 600;
+const STREAM_CHUNK_SIZE = 500;
+const DEFAULT_RELATIONSHIP_LIMIT = 100;
+const MAX_RENDER_NODES = 1200;
+const MAX_RENDER_RELS = 3000;
 
 async function api(path, options = {}) {
   const response = await fetch(path, { headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }, ...options });
@@ -29,21 +31,24 @@ function mergeGraphs(base, addition) {
   const relationships = new Map(base.relationships.map((rel) => [String(rel.id), rel]));
   for (const node of addition.nodes || []) nodes.set(String(node.id), node);
   for (const rel of addition.relationships || []) relationships.set(String(rel.id), rel);
-  return { nodes: [...nodes.values()].slice(0, MAX_VISIBLE_NODES), relationships: [...relationships.values()].slice(0, MAX_VISIBLE_RELS) };
+  return { nodes: [...nodes.values()], relationships: [...relationships.values()] };
 }
 
 function graphToFlow(graph, positions, selected, visibleTypes, showEdgeLabels, edgeStyle) {
+  const displayNodes = graph.nodes.length <= MAX_RENDER_NODES ? graph.nodes : focusedNodes(graph, selected);
+  const displayIDs = new Set(displayNodes.map((node) => String(node.id)));
+  const displayRelationships = graph.relationships.filter((rel) => displayIDs.has(String(rel.start)) && displayIDs.has(String(rel.end))).slice(0, MAX_RENDER_RELS);
   const connected = new Set();
   if (selected?.kind === 'node') {
-    for (const rel of graph.relationships) if (String(rel.start) === selected.id || String(rel.end) === selected.id) connected.add(String(rel.id));
+    for (const rel of displayRelationships) if (String(rel.start) === selected.id || String(rel.end) === selected.id) connected.add(String(rel.id));
   }
   return {
-    nodes: graph.nodes.map((node, index) => ({
+    nodes: displayNodes.map((node, index) => ({
       id: String(node.id), type: 'graphNode', data: node,
       position: positions[String(node.id)] || { x: 420 + (index % 5) * 180, y: 220 + Math.floor(index / 5) * 150 },
       selected: selected?.kind === 'node' && selected.id === String(node.id),
     })),
-    edges: graph.relationships.filter((rel) => !visibleTypes || visibleTypes.includes(rel.type)).map((rel) => ({
+    edges: displayRelationships.filter((rel) => !visibleTypes || visibleTypes.includes(rel.type)).map((rel) => ({
       id: String(rel.id), source: String(rel.start), target: String(rel.end), type: edgeStyle, data: rel,
       selected: selected?.kind === 'rel' && selected.id === String(rel.id),
       className: selected && !connected.has(String(rel.id)) && !(selected.kind === 'rel' && selected.id === String(rel.id)) ? 'edge-dimmed' : '',
@@ -52,6 +57,45 @@ function graphToFlow(graph, positions, selected, visibleTypes, showEdgeLabels, e
       markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--edge-arrow)' },
     })),
   };
+}
+
+function focusedNodes(graph, selected) {
+  const nodes = new Map(graph.nodes.map((node) => [String(node.id), node]));
+  const adjacency = new Map();
+  for (const rel of graph.relationships) {
+    const start = String(rel.start);
+    const end = String(rel.end);
+    if (!adjacency.has(start)) adjacency.set(start, []);
+    if (!adjacency.has(end)) adjacency.set(end, []);
+    adjacency.get(start).push(end);
+    adjacency.get(end).push(start);
+  }
+  const seed = selected?.kind === 'node' && nodes.has(selected.id) ? selected.id : String(graph.nodes[0]?.id);
+  const chosen = new Set();
+  const queue = seed && nodes.has(seed) ? [seed] : [];
+  while (queue.length && chosen.size < MAX_RENDER_NODES) {
+    const id = queue.shift();
+    if (chosen.has(id)) continue;
+    chosen.add(id);
+    for (const neighbor of adjacency.get(id) || []) {
+      if (!chosen.has(neighbor) && queue.length + chosen.size < MAX_RENDER_NODES) queue.push(neighbor);
+    }
+  }
+  for (const node of graph.nodes) {
+    if (chosen.size >= MAX_RENDER_NODES) break;
+    chosen.add(String(node.id));
+  }
+  return graph.nodes.filter((node) => chosen.has(String(node.id)));
+}
+
+function SkeletonBlock({ className = '' }) { return <span className={`skeleton-block ${className}`} aria-hidden="true" />; }
+
+function ExploreSkeleton() {
+  return <div className="initial-skeleton-sidebar"><SkeletonBlock className="skeleton-title" /><SkeletonBlock className="skeleton-search" /><div className="skeleton-stats"><SkeletonBlock /><SkeletonBlock /></div><SkeletonBlock className="skeleton-heading" />{Array.from({ length: 5 }).map((_, index) => <SkeletonBlock key={index} className="skeleton-row" />)}<SkeletonBlock className="skeleton-heading" />{Array.from({ length: 4 }).map((_, index) => <SkeletonBlock key={index} className="skeleton-row" />)}</div>;
+}
+
+function CanvasSkeleton() {
+  return <div className="initial-skeleton-canvas"><div className="skeleton-canvas-heading"><SkeletonBlock /><SkeletonBlock /></div><div className="skeleton-canvas-nodes">{Array.from({ length: 6 }).map((_, index) => <SkeletonBlock key={index} />)}</div></div>;
 }
 
 function GraphMark() {
@@ -241,6 +285,41 @@ function formatValue(value) {
   return String(value);
 }
 
+function NodeTable({ filter, onSelect }) {
+  const { t } = useI18n();
+  const [items, setItems] = useState([]);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    const params = new URLSearchParams({ q: filter.q, offset: String(page * pageSize), limit: String(pageSize) });
+    for (const label of filter.labels) params.append('label', label);
+    api(`/api/explore?${params}`).then((response) => {
+      if (!active) return;
+      setItems(response.graph.nodes || []);
+      setHasMore(response.hasMore);
+    }).catch((cause) => { if (active) setError(cause.message); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [filter.q, filter.labels.join('|'), page, pageSize]);
+
+  useEffect(() => setPage(0), [filter.q, filter.labels.join('|')]);
+
+  return <section className="node-table-view">
+    <div className="table-first-heading"><div><span className="eyebrow">{t('explore.tableEyebrow')}</span><h2>{t('explore.selectNode')}</h2></div><span className="table-count">{t('explore.tableCount', { count: items.length })}</span></div>
+    <p className="panel-note">{t('explore.tableHelp')}</p>
+    {loading && <div className="node-table-wrap skeleton-table" aria-label={t('explore.loading')}>{Array.from({ length: 10 }).map((_, index) => <div className="skeleton-table-row" key={index}><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /></div>)}</div>}
+    {error && <div className="table-error">{error}</div>}
+    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex="0" onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t('explore.noNodes')}</div>}</div>}
+    <div className="table-pagination"><label>{t('explore.pageSize')} <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}>{[25, 50, 100, 250].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><button disabled={page === 0 || loading} onClick={() => setPage((value) => value - 1)}>{t('explore.previous')}</button><span>{t('explore.page', { page: page + 1 })}</span><button disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>{t('explore.next')}</button></div>
+  </section>;
+}
+
 function QueryPanel({ open, onClose, onResult, result, history, setHistory, setMessage, onResize, resizeLabel }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('MATCH (n)-[r]->(m) RETURN n, r, m LIMIT 50');
@@ -321,6 +400,7 @@ function App() {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
   const [graph, setGraph] = useState({ nodes: [], relationships: [] });
+  const graphRef = useRef(graph);
   const [positions, setPositions] = useState({});
   const positionsRef = useRef({});
   const workerRef = useRef(null);
@@ -350,12 +430,15 @@ function App() {
   const [connection, setConnection] = useState({ type: 'RELATED_TO', properties: '{}', target: '' });
   const [filter, setFilter] = useState({ labels: [], q: '', offset: 0 });
   const [sampleInfo, setSampleInfo] = useState({ hasMore: false, offset: 0 });
+  const [tableViewOpen, setTableViewOpen] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [neighborOffset, setNeighborOffset] = useState(0);
   const [dataChanged, setDataChanged] = useState(false);
   const flowApi = useRef(null);
   const [leftWidth, setLeftWidth] = useState(() => readStoredSize('grafqlite.leftWidth', 280));
   const [rightWidth, setRightWidth] = useState(() => readStoredSize('grafqlite.rightWidth', 310));
   const [queryHeight, setQueryHeight] = useState(() => readStoredSize('grafqlite.queryHeight', 320));
+  const streamRunRef = useRef(0);
 
   const setMessage = useCallback((text, error = false, persist = false) => {
     if (statusTimerRef.current) {
@@ -392,24 +475,70 @@ function App() {
     worker.postMessage({ nodes: nextGraph.nodes.map((node) => ({ id: String(node.id), group: node.labels?.[0] || '(unlabeled)', ...(known[String(node.id)] || {}), locked: Boolean(known[String(node.id)]) })), edges: nextGraph.relationships.map((rel) => ({ source: String(rel.start), target: String(rel.end) })), width: 1200, height: 760, rearrange });
   }, []);
 
-  const applyGraph = useCallback((next, { merge = false, rearrange = false } = {}) => {
-    const value = merge ? mergeGraphs(graph, next) : next;
-    setGraph(value); layoutGraph(value, rearrange);
+  const applyGraph = useCallback((next, { merge = false, rearrange = false, layout = true } = {}) => {
+    const value = merge ? mergeGraphs(graphRef.current, next) : next;
+    graphRef.current = value;
+    setGraph(value);
+    if (layout) layoutGraph(value, rearrange);
     if (selected && !value.nodes.some((node) => String(node.id) === selected.id) && !value.relationships.some((rel) => String(rel.id) === selected.id)) setSelected(null);
-  }, [graph, layoutGraph, selected]);
+  }, [layoutGraph, selected]);
 
-  const loadOverview = useCallback(async () => { setOverview(await api('/api/overview')); }, []);
+  const loadOverview = useCallback(async () => { const value = await api('/api/overview'); setOverview(value); return value; }, []);
   const loadSchema = useCallback(async () => { setSchema(await api('/api/schema')); }, []);
-  const loadSample = useCallback(async (nextFilter = filter, replace = true) => { const params = new URLSearchParams({ q: nextFilter.q, offset: String(nextFilter.offset), limit: '50' }); for (const label of nextFilter.labels) params.append('label', label); const response = await api(`/api/explore?${params}`); applyGraph(response.graph, { merge: !replace }); setSampleInfo({ hasMore: response.hasMore, offset: response.offset }); }, [applyGraph, filter]);
+  const loadSample = useCallback(async (nextFilter = filter, replace = true) => { streamRunRef.current += 1; const params = new URLSearchParams({ q: nextFilter.q, offset: String(nextFilter.offset), limit: '50' }); for (const label of nextFilter.labels) params.append('label', label); const response = await api(`/api/explore?${params}`); applyGraph(response.graph, { merge: !replace }); setSampleInfo({ hasMore: response.hasMore, offset: response.offset }); }, [applyGraph, filter]);
 
-  useEffect(() => { loadOverview().catch((error) => setMessage(error.message, true)); loadSchema().catch((error) => setMessage(error.message, true)); loadSample({ labels: [], q: '', offset: 0 }).catch((error) => setMessage(error.message, true)); return () => workerRef.current?.terminate(); }, []);
+  const loadConnectedGraph = useCallback(async () => {
+    const run = ++streamRunRef.current;
+    applyGraph({ nodes: [], relationships: [] }, { layout: false });
+    let offset = 0;
+    while (run === streamRunRef.current) {
+      const response = await api('/api/connected?offset=' + offset + '&limit=' + STREAM_CHUNK_SIZE);
+      if (run !== streamRunRef.current) return;
+      applyGraph(response.graph, { merge: offset > 0, layout: offset === 0 });
+      offset += response.limit;
+      if (!response.hasMore) {
+        let nodeOffset = 0;
+        let nodesMore = true;
+        while (run === streamRunRef.current && nodesMore) {
+          const nodeResponse = await api('/api/connected?nodes=1&offset=' + nodeOffset + '&limit=' + STREAM_CHUNK_SIZE);
+          if (run !== streamRunRef.current) return;
+          applyGraph(nodeResponse.graph, { merge: true, layout: false });
+          nodeOffset += nodeResponse.limit;
+          nodesMore = nodeResponse.hasMore;
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  }, [applyGraph]);
+
+  const loadDefaultGraph = useCallback(async () => {
+    const currentOverview = await loadOverview();
+    await loadSchema();
+    if (currentOverview.relationships > DEFAULT_RELATIONSHIP_LIMIT) {
+      const run = ++streamRunRef.current;
+      setTableViewOpen(true);
+      setSelected(null);
+      applyGraph({ nodes: [], relationships: [] }, { layout: false });
+      const response = await api('/api/connected?offset=0&limit=' + DEFAULT_RELATIONSHIP_LIMIT);
+      if (run !== streamRunRef.current) return;
+      applyGraph(response.graph, { layout: true });
+      setSampleInfo({ hasMore: false, offset: 0 });
+      return;
+    }
+    await loadConnectedGraph();
+  }, [applyGraph, loadConnectedGraph, loadOverview, loadSchema]);
+
+  useEffect(() => { loadDefaultGraph().catch((error) => setMessage(error.message, true)).finally(() => setInitialLoading(false)); return () => { streamRunRef.current += 1; workerRef.current?.terminate(); }; }, []);
   useEffect(() => { const flow = graphToFlow(graph, positions, selected, visibleTypes, showEdgeLabels, edgeStyle); setNodes(flow.nodes); setEdges(flow.edges); }, [graph, positions, selected, visibleTypes, showEdgeLabels, edgeStyle, setNodes, setEdges]);
   useEffect(() => { if (selectedNode) setEditNode({ labels: selectedNode.labels.join(', '), properties: JSON.stringify(selectedNode.properties || {}, null, 2) }); if (selectedEdge) setEditRelationship(JSON.stringify(selectedEdge.properties || {}, null, 2)); }, [selectedNode, selectedEdge]);
   useEffect(() => { setNeighborOffset(0); }, [selected?.id]);
   useEffect(() => { requestAnimationFrame(() => flowApi.current?.fitView({ padding: .2, duration: 180 })); }, [leftOpen]);
 
   const nodeTypes = useMemo(() => ({ graphNode: GraphNode }), []);
-  const refresh = async () => { try { await Promise.all([loadOverview(), loadSchema()]); await loadSample({ ...filter, offset: 0 }); setFilter((value) => ({ ...value, offset: 0 })); setDataChanged(false); setMessage(t('status.viewRefreshed')); } catch (error) { setMessage(error.message, true); } };
+  const largeDataset = overview.relationships > DEFAULT_RELATIONSHIP_LIMIT;
+  const refresh = async () => { try { if (filter.labels.length || filter.q) { await Promise.all([loadOverview(), loadSchema()]); await loadSample({ ...filter, offset: 0 }); } else await loadDefaultGraph(); setFilter((value) => ({ ...value, offset: 0 })); setDataChanged(false); setMessage(t('status.viewRefreshed')); } catch (error) { setMessage(error.message, true); } };
   const saveManual = async (manual) => { const saved = await api('/api/manual', { method: 'PUT', body: JSON.stringify(manual) }); setSchema((current) => ({ ...current, manual: saved })); };
   const onConnect = useCallback((params) => { if (!params.source || !params.target) return; setPendingConnection({ start: String(params.source), end: String(params.target) }); setConnection({ type: 'RELATED_TO', properties: '{}', target: String(params.target) }); setSourceDetailsOpen(false); setTargetDetailsOpen(false); }, []);
   const onNodeClick = useCallback((_event, node) => { setSettingsOpen(false); setSelected({ kind: 'node', id: String(node.id) }); }, []);
@@ -424,6 +553,7 @@ function App() {
   async function saveRelationship() { if (!selectedEdge) return; try { const properties = JSON.parse(editRelationship || '{}'); await api(`/api/relationships/${selectedEdge.id}`, { method: 'PATCH', body: JSON.stringify({ properties }) }); applyGraph({ nodes: graph.nodes, relationships: graph.relationships.map((rel) => rel.id === selectedEdge.id ? { ...rel, properties } : rel) }); await loadSchema(); setMessage(t('status.relationshipSaved')); } catch (error) { setMessage(error.message, true); } }
   async function removeRelationship() { if (!selectedEdge || !window.confirm(t('confirm.removeRelationship', { type: selectedEdge.type }))) return; try { await api(`/api/relationships/${selectedEdge.id}`, { method: 'DELETE' }); setSelected(null); applyGraph({ nodes: graph.nodes, relationships: graph.relationships.filter((rel) => String(rel.id) !== selectedEdge.id) }); await Promise.all([loadOverview(), loadSchema()]); setMessage(t('status.relationshipRemoved')); } catch (error) { setMessage(error.message, true); } }
   async function expandNeighbors(direction = 'both') { if (!selectedNode) return; try { const response = await api(`/api/neighbors?id=${selectedNode.id}&direction=${direction}&offset=${neighborOffset}&limit=50`); applyGraph(response.graph, { merge: true }); setNeighborOffset(response.hasMore ? neighborOffset + 50 : 0); setMessage(response.hasMore ? t('status.neighborsRemain') : t('status.neighborsExpanded')); } catch (error) { setMessage(error.message, true); } }
+  async function inspectTableNode(node) { try { streamRunRef.current += 1; const response = await api(`/api/neighbors?id=${node.id}&direction=both&offset=0&limit=50`); applyGraph(response.graph, { layout: true }); setTableViewOpen(false); setSelected({ kind: 'node', id: String(node.id) }); setMessage(t('status.neighborhoodLoaded')); } catch (error) { setMessage(error.message, true); } }
   function connectSelected() { if (selectedNode) { setPendingConnection({ start: String(selectedNode.id), end: String(selectedNode.id) }); setConnection({ type: 'RELATED_TO', properties: '{}', target: String(selectedNode.id) }); setSourceDetailsOpen(false); setTargetDetailsOpen(false); } }
   const deleteSelected = useCallback(() => { if (selected?.kind === 'node') removeNode(); if (selected?.kind === 'rel') removeRelationship(); }, [selected, selectedNode, selectedEdge]);
   useEffect(() => { if (typeof localStorage !== 'undefined') localStorage.setItem('grafqlite.theme', theme); }, [theme]);
@@ -433,8 +563,8 @@ function App() {
   useEffect(() => { if (typeof localStorage !== 'undefined') localStorage.setItem('grafqlite.queryHeight', String(queryHeight)); }, [queryHeight]);
   useEffect(() => { const onKeyDown = (event) => { if ((event.key === 'Delete' || event.key === 'Backspace') && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) deleteSelected(); if (event.key === 'Escape') { setPendingConnection(null); setQueryOpen(false); setSettingsOpen(false); } }; window.addEventListener('keydown', onKeyDown); return () => window.removeEventListener('keydown', onKeyDown); }, [deleteSelected]);
 
-  const selectLabel = async (label, event) => { const labels = event?.shiftKey ? (filter.labels.includes(label) ? filter.labels.filter((item) => item !== label) : [...filter.labels, label]) : [label]; const next = { labels, q: '', offset: 0 }; setFilter(next); try { await loadSample(next); } catch (error) { setMessage(error.message, true); } };
-  const submitSearch = async (event) => { event.preventDefault(); const next = { ...filter, offset: 0 }; setFilter(next); try { await loadSample(next); } catch (error) { setMessage(error.message, true); } };
+  const selectLabel = async (label, event) => { const labels = event?.shiftKey ? (filter.labels.includes(label) ? filter.labels.filter((item) => item !== label) : [...filter.labels, label]) : [label]; const next = { labels, q: '', offset: 0 }; setFilter(next); if (largeDataset) return; try { await loadSample(next); } catch (error) { setMessage(error.message, true); } };
+  const submitSearch = async (event) => { event.preventDefault(); const next = { ...filter, offset: 0 }; setFilter(next); if (largeDataset) return; try { await loadSample(next); } catch (error) { setMessage(error.message, true); } };
   const resultHandler = (result) => { setQueryResult(result); if (result.graph.nodes.length || result.graph.relationships.length) applyGraph(result.graph); setDataChanged(Boolean(result.mutated)); if (result.mutated) Promise.all([loadOverview(), loadSchema()]).catch((error) => setMessage(error.message, true)); };
   const pendingStartNode = pendingConnection && graph.nodes.find((node) => String(node.id) === pendingConnection.start);
   const pendingTargetNode = pendingConnection && graph.nodes.find((node) => String(node.id) === String(connection.target || pendingConnection.end));
@@ -442,10 +572,11 @@ function App() {
   return <div className={`app theme-${theme}`}>
     <header className="app-header"><div className="brand"><GraphMark /><h1>Graph Editor</h1></div><label className="locale-picker"><span className="sr-only">{t('locale.label')}</span><select value={locale} onChange={(event) => setLocale(event.target.value)} aria-label={t('locale.label')}><option value="en">🇬🇧 English</option><option value="it">🇮🇹 Italiano</option></select></label><span className="subtitle">{t('app.subtitle')}</span><div className="header-actions">{dataChanged && <span className="stale-badge">{t('app.databaseChanged')}</span>}<button className="icon theme-toggle" onClick={() => setTheme(theme === 'light' ? 'dark-purple' : 'light')} title={theme === 'light' ? t('settings.switchToDark') : t('settings.switchToLight')} aria-label={theme === 'light' ? t('settings.switchToDark') : t('settings.switchToLight')}>{theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}</button><button className="icon" onClick={() => setSettingsOpen(!settingsOpen)} title={t('settings.title')} aria-label={t('settings.title')}><GearIcon size={16} /></button><button className="icon" onClick={refresh} title={t('app.refresh')} aria-label={t('app.refresh')}><SyncIcon size={16} /></button></div></header>
     <main className={`workspace ${leftOpen ? '' : 'left-collapsed'} ${queryOpen ? 'query-open' : ''}`} style={{ '--left-width': `${leftWidth}px`, '--right-width': `${rightWidth}px`, '--query-height': `${queryHeight}px` }}>
+      {initialLoading && <div className="initial-loading-overlay"><ExploreSkeleton /><CanvasSkeleton /></div>}
       {leftOpen && leftMode === 'explore' && <aside className="schema-panel"><div className="panel-top"><div><span className="eyebrow">{t('nav.database')}</span><h2>{t('nav.explore')}</h2></div><button className="icon small" onClick={() => setLeftOpen(false)} title={t('nav.close')} aria-label={t('nav.close')}><ChevronLeftIcon size={16} /></button></div><div className="sidebar-tabs"><button className="active" onClick={() => setLeftMode('explore')}>{t('nav.explore')}</button><button onClick={() => setLeftMode('manual')}>{t('nav.manual')}</button></div><form className="search-form" onSubmit={submitSearch}><input value={filter.q} onChange={(event) => setFilter({ ...filter, q: event.target.value })} placeholder={t('explore.searchPlaceholder')} /><button className="primary" type="submit">{t('explore.search')}</button></form><div className="db-stats"><div><strong>{overview.nodes}</strong><span>{t('explore.nodes')}</span></div><div><strong>{overview.relationships}</strong><span>{t('explore.relationships')}</span></div></div><div className="schema-heading"><span>{t('explore.labels')}</span><button onClick={() => { const next = { labels: [], q: '', offset: 0 }; setFilter(next); loadSample(next).catch((error) => setMessage(error.message, true)); }}>{t('explore.all')}</button></div><div className="schema-list">{overview.labels.map((item) => <button className={filter.labels.includes(item.name) ? 'schema-item active' : 'schema-item'} key={item.name} onClick={(event) => selectLabel(item.name, event)} title={t('explore.labelHelp')}><span className="schema-dot" />{item.name}<small>{item.count}</small></button>)}</div><div className="schema-heading"><span>{t('explore.relationshipTypes')}</span></div><div className="schema-list type-list">{overview.types.map((item) => <span className="type-chip" key={item.name}>{item.name}<small>{item.count}</small></span>)}</div><div className="sample-nav">{(sampleInfo.hasMore || filter.offset > 0) && <button disabled={filter.offset === 0} onClick={() => { const next = { ...filter, offset: Math.max(0, filter.offset - 50) }; setFilter(next); loadSample(next).catch((error) => setMessage(error.message, true)); }}>{t('explore.previous')}</button>}<span>{filter.offset + 1}–{filter.offset + 50}</span>{sampleInfo.hasMore && <button onClick={() => { const next = { ...filter, offset: filter.offset + 50 }; setFilter(next); loadSample(next).catch((error) => setMessage(error.message, true)); }}>{t('explore.next')}</button>}</div><p className="panel-note">{t('explore.help')}</p></aside>}
       {leftOpen && leftMode === 'manual' && <aside className="schema-panel manual-sidebar"><ManualPanel schema={schema} onSave={saveManual} setMessage={setMessage} onClose={() => setLeftOpen(false)} onExplore={() => setLeftMode('explore')} /></aside>}
       {!leftOpen && <button className="open-left" onClick={() => setLeftOpen(true)}><ChevronRightIcon size={16} /> {t('nav.explore')}</button>}
-      <section className="canvas-wrap">{leftOpen && <ResizeHandle side="left" axis="x" label={t('layout.resizeSidebar')} onResize={(delta) => setLeftWidth((value) => clampSize(value + delta, 220, 440))} />}{(settingsOpen || pendingConnection || newNodeOpen || selectedNode || selectedEdge) && <ResizeHandle side="right" axis="x" label={t('layout.resizeInspector')} onResize={(delta) => setRightWidth((value) => clampSize(value - delta, 280, 500))} />}<ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={(instance) => { flowApi.current = instance; }} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={onNodeClick} onEdgeClick={onEdgeClick} onPaneClick={onPaneClick} onNodeDragStop={onNodeDragStop} fitView fitViewOptions={{ padding: .2 }} deleteKeyCode={null} nodesConnectable nodesDraggable selectionOnDrag={false} snapToGrid snapGrid={[16, 16]} minZoom={.15} maxZoom={2.5} defaultEdgeOptions={{ type: 'smoothstep', markerEnd: { type: MarkerType.ArrowClosed } }}><Background variant={BackgroundVariant.Dots} gap={28} size={1.4} color="var(--canvas-grid)" /><Controls showInteractive={false} /><MiniMap nodeColor={(node) => node.selected ? 'var(--accent-bright)' : 'var(--minimap-node)'} maskColor="#080b1099" pannable zoomable /><Panel position="top-left" className="canvas-toolbar"><button onClick={() => setNewNodeOpen(true)}><PlusIcon size={14} />{t('toolbar.node')}</button><button onClick={() => layoutGraph(graph, true)}>{t('toolbar.rearrange')}</button><button className={queryOpen ? 'active' : ''} onClick={() => setQueryOpen(!queryOpen)}>{t('toolbar.query')}</button></Panel><Panel position="top-right" className="canvas-legend"><span className="legend-title">{t('canvas.legendTitle')}</span><span><i className="legend-dot output" />{t('canvas.output')}</span><span><i className="legend-dot input" />{t('canvas.input')}</span><span className="legend-help">{t('canvas.dragBody')}</span><span className="legend-help">{t('canvas.dragRelationship')}</span></Panel></ReactFlow></section>
+      <section className="canvas-wrap">{leftOpen && <ResizeHandle side="left" axis="x" label={t('layout.resizeSidebar')} onResize={(delta) => setLeftWidth((value) => clampSize(value + delta, 220, 440))} />}{(settingsOpen || pendingConnection || newNodeOpen || selectedNode || selectedEdge) && <ResizeHandle side="right" axis="x" label={t('layout.resizeInspector')} onResize={(delta) => setRightWidth((value) => clampSize(value - delta, 280, 500))} />}{largeDataset && tableViewOpen && !settingsOpen && !newNodeOpen && !pendingConnection ? <NodeTable filter={filter} onSelect={inspectTableNode} /> : <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={(instance) => { flowApi.current = instance; }} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={onNodeClick} onEdgeClick={onEdgeClick} onPaneClick={onPaneClick} onNodeDragStop={onNodeDragStop} fitView fitViewOptions={{ padding: .2 }} deleteKeyCode={null} nodesConnectable nodesDraggable selectionOnDrag={false} snapToGrid snapGrid={[16, 16]} minZoom={.15} maxZoom={2.5} defaultEdgeOptions={{ type: 'smoothstep', markerEnd: { type: MarkerType.ArrowClosed } }}><Background variant={BackgroundVariant.Dots} gap={28} size={1.4} color="var(--canvas-grid)" /><Controls showInteractive={false} /><MiniMap nodeColor={(node) => node.selected ? 'var(--accent-bright)' : 'var(--minimap-node)'} maskColor="#080b1099" pannable zoomable /><Panel position="top-left" className="canvas-toolbar">{largeDataset && !tableViewOpen && <button onClick={() => { setSelected(null); setTableViewOpen(true); }}>{t('toolbar.backToTable')}</button>}<button onClick={() => setNewNodeOpen(true)}><PlusIcon size={14} />{t('toolbar.node')}</button><button onClick={() => layoutGraph(graph, true)}>{t('toolbar.rearrange')}</button><button className={queryOpen ? 'active' : ''} onClick={() => setQueryOpen(!queryOpen)}>{t('toolbar.query')}</button></Panel><Panel position="top-right" className="canvas-legend"><span className="legend-title">{t('canvas.legendTitle')}</span><span><i className="legend-dot output" />{t('canvas.output')}</span><span><i className="legend-dot input" />{t('canvas.input')}</span><span className="legend-help">{t('canvas.dragBody')}</span><span className="legend-help">{t('canvas.dragRelationship')}</span></Panel></ReactFlow>}</section>
       {settingsOpen && <SettingsPanel types={overview.types} visibleTypes={visibleTypes} setVisibleTypes={setVisibleTypes} showEdgeLabels={showEdgeLabels} setShowEdgeLabels={setShowEdgeLabels} edgeStyle={edgeStyle} setEdgeStyle={setEdgeStyle} onClose={() => setSettingsOpen(false)} />}
       {!settingsOpen && (pendingConnection || newNodeOpen || selectedNode || selectedEdge) && <aside className="inspector"><div className="panel-top"><div><span className="eyebrow">{t('inspector.title')}</span><h2>{panelTitle}</h2></div><button className="icon small" onClick={() => { setSelected(null); setPendingConnection(null); setNewNodeOpen(false); }} title={t('nav.close')} aria-label={t('nav.close')}><XIcon size={16} /></button></div>
         {pendingConnection && <section className="connection-editor"><div className="connection-endpoints"><ConnectionNodeCard node={pendingStartNode} role={t('inspector.source')} readOnly expanded={sourceDetailsOpen} onToggle={() => setSourceDetailsOpen((value) => !value)} /><div className="connection-direction" aria-hidden="true"><ArrowDownIcon size={16} /></div><ConnectionNodeCard node={pendingTargetNode} role={t('inspector.target')} expanded={targetDetailsOpen} onToggle={() => setTargetDetailsOpen((value) => !value)} /></div><FieldLabel>{t('inspector.target')}</FieldLabel><select value={connection.target} onChange={(event) => { setConnection({ ...connection, target: event.target.value }); setPendingConnection({ ...pendingConnection, end: event.target.value }); }}><option value="">{t('inspector.chooseNode')}</option>{graph.nodes.map((node) => <option key={node.id} value={node.id}>{nodeTitle(node)} · #{node.id}</option>)}</select><FieldLabel>{t('inspector.relationshipType')}</FieldLabel><input value={connection.type} onChange={(event) => setConnection({ ...connection, type: event.target.value })} /><FieldLabel>{t('inspector.properties')}</FieldLabel><textarea value={connection.properties} onChange={(event) => setConnection({ ...connection, properties: event.target.value })} /><div className="button-row"><button className="primary" onClick={createConnection} disabled={!connection.target}>{t('inspector.create')}</button><button onClick={() => setPendingConnection(null)}>{t('inspector.cancel')}</button></div></section>}
