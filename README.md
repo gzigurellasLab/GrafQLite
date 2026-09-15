@@ -28,3 +28,9 @@ The [pi/](pi/) directory contains the first-class Pi package for using
 GrafQLite as persistent agent memory. See [pi/README.md](pi/README.md) for
 installation, configuration, and the `memory_remember`, `memory_recall`, and
 `memory_query` tools.
+
+## Example graphs
+
+Official Neo4j example sources and dump-download tooling are available in
+[examples/](examples/). See the instructions in
+[examples/README.md](examples/README.md).
