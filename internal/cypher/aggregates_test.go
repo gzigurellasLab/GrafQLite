@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func TestCountVariants(t *testing.T) {

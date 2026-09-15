@@ -3,7 +3,7 @@ package cypher
 import (
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestCoverageDurationColonBranches feeds malformed colon/time-position duration strings to

@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // projRow is one projected output row plus the source binding used to

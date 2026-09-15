@@ -3,7 +3,7 @@ package cypher
 import (
 	"fmt"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TxMode controls whether a procedure may mutate the graph during its execution.

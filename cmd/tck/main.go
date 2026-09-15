@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"graphdb/internal/tck"
+	"github.com/gzigurella/GrafQLite/internal/tck"
 )
 
 func main() {

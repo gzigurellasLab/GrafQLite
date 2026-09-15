@@ -3,8 +3,9 @@
 This document is the detailed guide for product behavior, local operation,
 performance, and release checks. Keep normative contracts in
 `docs/compatibility/`, review history in `docs/reviews/`, and one-run CI
-evidence in `docs/releases/<version>/`. The root `README.md` is intentionally a
-short project entry point.
+evidence in `docs/releases/<version>/`. The root `README.md` is the user-facing
+entry point; this document contains the deeper operational and verification
+detail.
 
 ## Repository conventions
 
@@ -32,13 +33,15 @@ short project entry point.
 | `tests/differential/` | Neo4j/reference comparisons and dump parity |
 | `tests/interop/` | Python/TypeScript/Shell driver smoke harnesses |
 | `tools/` | Local-only utilities and bootstrap scripts |
+| `pkg/grafqlite/` | Supported public Go SDK |
 
 ## Product guide
 
 `GrafQLite` is an embedded Go property-graph database with a Cypher query
 engine, durable snapshot/WAL storage, an optional Bolt compatibility endpoint,
-and MCP integration. The product contract is deliberately narrower than
-universal Neo4j parity: the supported subset and every known divergence are
+MCP integration, and a small public Go SDK at `pkg/grafqlite`. The product
+contract is deliberately narrower than universal Neo4j parity: the supported
+subset and every known divergence are
 tracked in the [compatibility gap matrix](compatibility/gap-matrix.md).
 
 ## Product contract
@@ -72,6 +75,7 @@ Requires Go 1.26.6 or newer, matching the `go` directive in `go.mod`.
 go build ./...
 go test ./...
 go vet ./...
+npm run build --prefix webapp
 ./check.sh fast   # quick local checks
 ./check.sh full   # race-enabled and integration checks
 ./check.sh coverage  # coverage gates only

@@ -3,7 +3,7 @@ package cypher
 import (
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestCoverageExprChildrenDirect drives the generic expression child-walker on each node

@@ -6,7 +6,7 @@ import (
 	"math"
 	"sync"
 
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 // ErrEmptyVector is returned when a zero-length vector is supplied to SetVector or SearchVector; such values carry no

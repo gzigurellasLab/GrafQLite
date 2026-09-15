@@ -3,7 +3,7 @@ package cypher
 import (
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // leb128s encodes v as a signed LEB128 integer (the form WebAssembly uses for i32.const).

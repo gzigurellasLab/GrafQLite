@@ -24,9 +24,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	bolt "graphdb/internal/bolt"
-	"graphdb/internal/cypher"
-	"graphdb/internal/db"
+	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/db"
 )
 
 // Bolt message struct tags, shared across versions 3/4/5.

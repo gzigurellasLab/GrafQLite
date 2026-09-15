@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func TestFulltextAnalyzerCapabilityAndTokenMatching(t *testing.T) {

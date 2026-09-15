@@ -3,7 +3,7 @@ package cypher
 import (
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestBarePatternSubquery verifies the compact subquery form where a bare

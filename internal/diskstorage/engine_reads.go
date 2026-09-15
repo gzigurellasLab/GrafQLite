@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // nodeExists reports whether a valid node record is present at id.

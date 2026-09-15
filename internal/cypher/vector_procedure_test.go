@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"graphdb/internal/graph"
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 func TestVectorSimilarityScoreMatchesNeo4jContract(t *testing.T) {

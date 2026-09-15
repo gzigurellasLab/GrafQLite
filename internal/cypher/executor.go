@@ -3,7 +3,7 @@ package cypher
 import (
 	"fmt"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // Result is the outcome of a query: columns plus rendered rows. RawRows keeps

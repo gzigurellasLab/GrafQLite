@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // PathValue is a concrete graph path: alternating *graph.Node and

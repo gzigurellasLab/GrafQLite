@@ -3,8 +3,8 @@ package diskstorage
 import (
 	"testing"
 
-	"graphdb/internal/graph"
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 func TestSearchVectorUsesRequestedMetricAcrossCachedTopologies(t *testing.T) {

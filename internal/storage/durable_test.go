@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func TestV1SnapshotMigratesToV2OnOpen(t *testing.T) {

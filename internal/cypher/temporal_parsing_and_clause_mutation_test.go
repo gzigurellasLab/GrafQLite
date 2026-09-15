@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestCoverageParseClock exercises the clock-string parser across valid and

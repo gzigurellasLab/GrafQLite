@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"graphdb/internal/db"
-	"graphdb/internal/graph"
-	"graphdb/internal/storage"
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/storage"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 const benchmarkNodes = 2000

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestNeo4jSemanticFidelity verifies behaviors that must match Neo4j exactly.

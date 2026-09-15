@@ -3,7 +3,7 @@ package cypher
 import (
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestCoverageDeleteValueDirect exercises every branch of deleteValue directly.

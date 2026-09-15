@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"graphdb/internal/graph"
-	"graphdb/internal/wal"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/wal"
 )
 
 func TestCommitInjectedWALSyncFailureDoesNotPublishOrRecover(t *testing.T) {

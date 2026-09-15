@@ -27,6 +27,17 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+echo "==> web editor assets"
+if [ ! -x "$ROOT/webapp/node_modules/.bin/esbuild" ]; then
+    npm ci --prefix "$ROOT/webapp" --ignore-scripts
+fi
+npm run build --prefix "$ROOT/webapp"
+if ! git diff --quiet -- internal/webserver/static; then
+    echo "FAIL: generated web assets are stale; commit the output of npm run build --prefix webapp" >&2
+    git diff --stat -- internal/webserver/static >&2
+    exit 1
+fi
+
 if [ "$MODE" = "release" ]; then
     echo "==> release preflight: full repository checks"
     "$ROOT/check.sh" full

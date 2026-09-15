@@ -3,7 +3,7 @@ package storage
 import (
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func sampleGraph(t *testing.T) *graph.Graph {

@@ -1,0 +1,432 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOFLAGS: -mod=readonly
+
+jobs:
+  static:
+    name: Build, format and vet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check formatting
+        run: test -z "$(gofmt -l cmd internal pkg)"
+      - name: Build web editor assets
+        run: |
+          npm ci --prefix webapp --ignore-scripts
+          npm run build --prefix webapp
+          git diff --exit-code -- internal/webserver/static
+      - name: Vet
+        run: go vet ./...
+      - name: Validate normative compatibility contract
+        run: bash tests/gates/compatibility/gap_matrix_gate.sh
+      - name: Validate release readiness wiring
+        run: bash tests/gates/compatibility/release_readiness_gate.sh
+      - name: Validate persistent format compatibility matrix
+        run: bash tests/gates/compatibility/version_matrix_gate.sh
+      - name: Validate Bolt security invariants
+        run: bash tests/gates/security/bolt_security_gate.sh
+      - name: Build command binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/grafqlite-bin"
+          go build -o "$RUNNER_TEMP/grafqlite-bin/gql" ./cmd/graphdb
+          go build -o "$RUNNER_TEMP/grafqlite-bin/mcpdemo" ./cmd/mcpdemo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-binaries
+          path: ${{ runner.temp }}/grafqlite-bin
+
+  unit-tests:
+    name: Unit and integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run the complete test suite
+        run: go test -count=1 ./...
+      - name: Verify durability and crash recovery contract
+        run: bash tests/gates/durability/recovery_gate.sh
+      - name: Verify isolated filesystem-full behavior
+        run: bash tests/gates/durability/host_tmpfs_gate.sh
+
+  race-tests:
+    name: Race tests (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - ./internal/bolt
+          - ./internal/boltserver
+          - ./internal/cypher
+          - ./internal/db
+          - ./internal/diskstorage
+          - ./internal/graph
+          - ./internal/mcpserver
+          - ./internal/perf
+          - ./pkg/grafqlite
+          - ./internal/storage
+          - ./internal/tck
+          - ./internal/vectordb
+          - ./internal/wal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race -count=1 ${{ matrix.package }}
+
+  performance:
+    name: Performance regression budgets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run reproducible benchmark budgets
+        run: bash tests/gates/performance/benchmark_gate.sh
+
+  fuzz-smoke:
+    name: Fuzzing smoke targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run bounded fuzz targets
+        run: bash tests/gates/fuzz/fuzz_gate.sh
+
+  coverage:
+    name: Coverage gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: ./check.sh coverage
+
+  smoke:
+    name: MCP and CLI smoke tests
+    runs-on: ubuntu-latest
+    needs: static
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-binaries
+          path: ${{ runner.temp }}/grafqlite-bin
+      - name: Restore executable permissions
+        run: chmod +x "$RUNNER_TEMP/grafqlite-bin/gql" "$RUNNER_TEMP/grafqlite-bin/mcpdemo"
+      - name: Run MCP demo
+        run: |
+          db="$RUNNER_TEMP/mcp-demo.db"
+          "$RUNNER_TEMP/grafqlite-bin/mcpdemo" "$RUNNER_TEMP/grafqlite-bin/gql" "$db"
+          "$RUNNER_TEMP/grafqlite-bin/gql" stats "$db" | grep -q '"nodes": 3'
+      - name: Run CLI feature smoke test
+        run: |
+          db="$RUNNER_TEMP/features.db"
+          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$db" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (a {name:"Alice"}) -[:KNOWS*2]-> (c) RETURN c.name' | grep -q '"Carol"'
+          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$db" 'MATCH (n {name:"Bob"}) SET n.age = 26'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (n:Person) RETURN sum(n.age) AS total' | grep -q '91'
+          "$RUNNER_TEMP/grafqlite-bin/gql" check "$db" | grep -q 'integrity OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" backup "$db" "$RUNNER_TEMP/features-backup.db" | grep -q 'backup OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" check "$RUNNER_TEMP/features-backup.db" | grep -q 'integrity OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" backup "$db" "$RUNNER_TEMP/features-backup.gqlb" | grep -q 'backup OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" restore "$RUNNER_TEMP/features-backup.gqlb" "$RUNNER_TEMP/features-restored.db" | grep -q 'restore OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" check "$RUNNER_TEMP/features-restored.db" | grep -q 'integrity OK'
+      - name: Run native single-file smoke test
+        run: |
+          native="$RUNNER_TEMP/native.gqlite"
+          native_backup="$RUNNER_TEMP/native-backup.gqlite"
+          native_restored="$RUNNER_TEMP/native-restored.gqlite"
+          native_archive="$RUNNER_TEMP/native-backup.gqlb"
+          native_archive_restored="$RUNNER_TEMP/native-archive-restored.gqlite"
+          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$native" 'CREATE (:Native {ok: true})'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$native" 'MATCH (n:Native) RETURN n.ok' | grep -q 'true'
+          "$RUNNER_TEMP/grafqlite-bin/gql" check "$native" | grep -q 'integrity OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" backup "$native" "$native_backup" | grep -q 'backup OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" restore "$native_backup" "$native_restored" | grep -q 'restore OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" check "$native_restored" | grep -q 'integrity OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" backup "$native" "$native_archive" | grep -q 'backup OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" restore "$native_archive" "$native_archive_restored" | grep -q 'restore OK'
+          "$RUNNER_TEMP/grafqlite-bin/gql" check "$native_archive_restored" | grep -q 'integrity OK'
+
+  openCypher-tck:
+    name: Strict openCypher TCK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Fetch pinned openCypher corpus
+        env:
+          OPENCYPHER_TCK_COMMIT: 677cbafabb8c3c5eed458fd3b1ec0daec8d67d23
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/opencypher/openCypher.git "$RUNNER_TEMP/opencypher"
+          git -C "$RUNNER_TEMP/opencypher" fetch --depth 1 origin "$OPENCYPHER_TCK_COMMIT"
+          git -C "$RUNNER_TEMP/opencypher" checkout --detach "$OPENCYPHER_TCK_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/opencypher" rev-parse HEAD)" = "$OPENCYPHER_TCK_COMMIT"
+      - name: Pin timezone data for the TCK
+        run: |
+          tzdata_dir="$RUNNER_TEMP/tzdata-2022b"
+          zoneinfo_dir="$RUNNER_TEMP/zoneinfo-2022b"
+          mkdir -p "$tzdata_dir" "$zoneinfo_dir"
+          curl --fail --silent --show-error --location \
+            https://data.iana.org/time-zones/releases/tzdata2022b.tar.gz \
+            | tar -xz -C "$tzdata_dir"
+          zic -d "$zoneinfo_dir" "$tzdata_dir"/africa "$tzdata_dir"/antarctica \
+            "$tzdata_dir"/asia "$tzdata_dir"/australasia "$tzdata_dir"/backward \
+            "$tzdata_dir"/etcetera "$tzdata_dir"/europe "$tzdata_dir"/northamerica \
+            "$tzdata_dir"/southamerica
+          echo "ZONEINFO=$zoneinfo_dir" >> "$GITHUB_ENV"
+      - name: Run every TCK scenario
+        env:
+          TCK_FEATURES: ${{ runner.temp }}/opencypher/tck/features
+          TCK_STRICT: "1"
+        run: ./check.sh tck
+
+  bolt-differential:
+    name: Bolt differential (Neo4j ${{ matrix.neo4j }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        neo4j: ["5.20-community", "5.22-community", "5.24-community", "5.26-community"]
+    services:
+      neo4j:
+        image: neo4j:${{ matrix.neo4j }}
+        env:
+          NEO4J_AUTH: neo4j/password
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:7474 || exit 1"
+          --health-interval 10s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Start gql
+        run: |
+          go build -o "$RUNNER_TEMP/gql" ./cmd/graphdb
+          "$RUNNER_TEMP/gql" serve "$RUNNER_TEMP/differential.db" --port 7688 --user neo4j --password password >"$RUNNER_TEMP/gql.log" 2>&1 &
+          "$RUNNER_TEMP/gql" serve-root "$RUNNER_TEMP/catalog" --port 7689 --user neo4j --password password >"$RUNNER_TEMP/catalog.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            (echo >/dev/tcp/127.0.0.1/7688) >/dev/null 2>&1 && \
+            (echo >/dev/tcp/127.0.0.1/7689) >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          (echo >/dev/tcp/127.0.0.1/7688) >/dev/null 2>&1
+          (echo >/dev/tcp/127.0.0.1/7689) >/dev/null 2>&1
+      - name: Install Python Bolt driver
+        run: python3 -m pip install --user neo4j
+      - name: Install JavaScript Bolt driver
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/interop/typescript/package-lock.json
+      - name: Install JavaScript interop dependencies
+        run: npm ci --prefix tests/interop/typescript --ignore-scripts
+      - name: Validate interop harnesses
+        run: python3 -m py_compile tests/differential/neo4j/python/*.py tests/interop/python/*.py
+      - name: Verify TLS Bolt endpoint
+        run: PYBIN=python3 tests/differential/bolt/test_tls.sh
+      - name: Run differential corpus
+        env:
+          PYTHONPATH: tests/differential/neo4j/python
+        run: |
+          set -o pipefail
+          python3 tests/differential/neo4j/python/differential_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password | tee "$RUNNER_TEMP/differential.out"
+          grep -Eq 'DIFFERENTIAL SUMMARY: .*failed=0 .*corpus=127$' "$RUNNER_TEMP/differential.out"
+          case "${{ matrix.neo4j }}" in
+            5.20-community|5.22-community|5.24-community)
+              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=7 .*corpus=127$' "$RUNNER_TEMP/differential.out"
+              ;;
+            5.26-community)
+              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=0 .*corpus=127$' "$RUNNER_TEMP/differential.out"
+              ;;
+          esac
+      - name: Run JavaScript driver interop
+        env:
+          GRAPHDB_URI: bolt://127.0.0.1:7688
+        run: npm test --prefix tests/interop/typescript
+      - name: Run Python driver interop
+        env:
+          GRAPHDB_URI: bolt://127.0.0.1:7688
+        run: python3 tests/interop/python/interop_python.py
+      - name: Verify Bolt export/import round-trip
+        run: |
+          python3 tests/differential/neo4j/python/export_import_parity.py \
+            --source bolt://127.0.0.1:7687 \
+            --target bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify schema administration parity
+        run: |
+          python3 tests/differential/neo4j/python/schema_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify full-text analyzer parity
+        run: |
+          python3 tests/differential/neo4j/python/fulltext_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify common procedure parity
+        run: |
+          python3 tests/differential/neo4j/python/procedure_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify authenticated administration parity
+        run: |
+          python3 tests/differential/neo4j/python/admin_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify deterministic vector score parity
+        run: |
+          python3 tests/differential/neo4j/python/vector_score_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify concurrent constraint parity
+        run: |
+          python3 tests/differential/neo4j/python/concurrency_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify explicit transaction parity
+        run: |
+          python3 tests/differential/neo4j/python/transaction_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify database selection parity
+        run: |
+          python3 tests/differential/neo4j/python/database_selection_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --neo4j-database neo4j --gql-database gql \
+            --user neo4j --password password
+      - name: Verify database lifecycle and alias parity
+        run: |
+          python3 tests/differential/neo4j/python/database_lifecycle_parity.py \
+            --gql bolt://127.0.0.1:7689 \
+            --user neo4j --password password
+
+  disk-benchmarks:
+    name: Disk storage benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -run '^$' -bench=Disk -benchmem ./internal/diskstorage
+
+  official-dump-parity:
+    name: Official Neo4j dump parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify movies dump round-trip
+        run: tests/differential/neo4j/dumps/test_dump_parity_container.sh movies
+
+  release-gate:
+    name: Release gate aggregate
+    if: ${{ always() }}
+    needs: [static, unit-tests, race-tests, performance, fuzz-smoke, coverage, smoke, openCypher-tck, bolt-differential, disk-benchmarks, official-dump-parity]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require every blocking job to pass
+        env:
+          STATIC: ${{ needs.static.result }}
+          UNIT: ${{ needs['unit-tests'].result }}
+          RACE: ${{ needs['race-tests'].result }}
+          PERFORMANCE: ${{ needs.performance.result }}
+          FUZZ: ${{ needs['fuzz-smoke'].result }}
+          COVERAGE: ${{ needs.coverage.result }}
+          SMOKE: ${{ needs.smoke.result }}
+          TCK: ${{ needs['openCypher-tck'].result }}
+          DIFFERENTIAL: ${{ needs['bolt-differential'].result }}
+          DISK: ${{ needs['disk-benchmarks'].result }}
+          DUMP: ${{ needs['official-dump-parity'].result }}
+        run: |
+          for result in "$STATIC" "$UNIT" "$RACE" "$PERFORMANCE" "$FUZZ" "$COVERAGE" "$SMOKE" "$TCK" "$DIFFERENTIAL" "$DISK" "$DUMP"; do
+            test "$result" = success || { echo "blocking CI job result: $result" >&2; exit 1; }
+          done
+      - name: Revalidate release readiness wiring
+        run: bash tests/gates/compatibility/release_readiness_gate.sh
+      - name: Write release evidence manifest
+        if: ${{ always() }}
+        env:
+          STATIC: ${{ needs.static.result }}
+          UNIT: ${{ needs['unit-tests'].result }}
+          RACE: ${{ needs.race-tests.result }}
+          PERFORMANCE: ${{ needs.performance.result }}
+          FUZZ: ${{ needs['fuzz-smoke'].result }}
+          COVERAGE: ${{ needs.coverage.result }}
+          SMOKE: ${{ needs.smoke.result }}
+          TCK: ${{ needs['openCypher-tck'].result }}
+          DIFFERENTIAL: ${{ needs['bolt-differential'].result }}
+          DISK: ${{ needs['disk-benchmarks'].result }}
+          DUMP: ${{ needs['official-dump-parity'].result }}
+        run: |
+          {
+            echo "workflow: CI"
+            echo "commit: $GITHUB_SHA"
+            echo "run: $GITHUB_RUN_ID"
+            echo "generated_at_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "static: $STATIC"
+            echo "unit: $UNIT"
+            echo "race: $RACE"
+            echo "performance: $PERFORMANCE"
+            echo "fuzz: $FUZZ"
+            echo "coverage: $COVERAGE"
+            echo "smoke: $SMOKE"
+            echo "tck: $TCK"
+            echo "differential: $DIFFERENTIAL"
+            echo "disk: $DISK"
+            echo "dump: $DUMP"
+          } > release-evidence.txt
+      - name: Upload release evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-evidence
+          path: release-evidence.txt
+          if-no-files-found: error

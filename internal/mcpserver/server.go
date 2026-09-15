@@ -9,8 +9,8 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
-	"graphdb/internal/cypher"
-	"graphdb/internal/db"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/db"
 )
 
 // Run opens the database at path and serves the MCP protocol over stdio

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestMarshalBoundaryLengthFields verifies that node labels, relationship types, and property keys at exactly the uint16

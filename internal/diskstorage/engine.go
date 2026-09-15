@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // --- Fixed record access -------------------------------------------------

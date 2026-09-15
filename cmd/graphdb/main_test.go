@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"graphdb/internal/boltserver"
+	"github.com/gzigurella/GrafQLite/internal/boltserver"
 )
 
 func TestConfiguredUsers(t *testing.T) {

@@ -3,8 +3,8 @@ package tck
 import (
 	"os"
 
-	"graphdb/internal/diskstorage"
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/diskstorage"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // newBaseGraph returns the storage backend for each scenario. By default it is the reference in-memory engine; when the

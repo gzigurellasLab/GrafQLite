@@ -4,8 +4,8 @@ import (
 	"math"
 	"sync"
 
-	"graphdb/internal/graph"
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 // annCache lazily builds and caches a vectordb.HNSW index over the engine's current vectors so repeated ANN searches do not

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"graphdb/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
 )
 
 func TestNormalizeTemporalAndSpatialParameters(t *testing.T) {

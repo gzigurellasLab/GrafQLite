@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // OpKind classifies one logical operation in the query plan, mirroring the clause kind that produces it.

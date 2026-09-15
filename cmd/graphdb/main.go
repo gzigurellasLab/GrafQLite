@@ -22,11 +22,11 @@ import (
 	"os"
 	"strings"
 
-	"graphdb/internal/boltserver"
-	"graphdb/internal/cypher"
-	"graphdb/internal/db"
-	"graphdb/internal/mcpserver"
-	"graphdb/internal/webserver"
+	"github.com/gzigurella/GrafQLite/internal/boltserver"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurella/GrafQLite/internal/mcpserver"
+	"github.com/gzigurella/GrafQLite/internal/webserver"
 )
 
 func main() {

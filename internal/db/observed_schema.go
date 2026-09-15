@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // ObservedSchema describes the shape of the currently stored graph. It is

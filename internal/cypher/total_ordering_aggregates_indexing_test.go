@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestCoverageCompareTotalDirect drives the total-order comparator across every value

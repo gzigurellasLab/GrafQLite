@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"graphdb/internal/cypher"
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // mix is splitmix64 — a fast deterministic scramble used to choose each edge's target so the graph is a random functional

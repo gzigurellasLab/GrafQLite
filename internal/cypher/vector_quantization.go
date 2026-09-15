@@ -4,8 +4,8 @@ import (
 	"math"
 	"sort"
 
-	"graphdb/internal/graph"
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 // scalarVectorQuantizer mirrors the legacy Lucene 7-bit scalar quantizer used

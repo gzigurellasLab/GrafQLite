@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 func TestSearchVectorUsesRequestedMetric(t *testing.T) {

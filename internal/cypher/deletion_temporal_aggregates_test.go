@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestCoverageDeleteOps exercises the DELETE clause and deleteValue across node,

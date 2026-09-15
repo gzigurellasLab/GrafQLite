@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // cosineDistance is 1 - cos(a,b), the ascending distance used by vectordb.Cosine; smaller means more similar. It mirrors the

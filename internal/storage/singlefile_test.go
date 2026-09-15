@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func TestSingleFileCrashHelperAfterSync(t *testing.T) {

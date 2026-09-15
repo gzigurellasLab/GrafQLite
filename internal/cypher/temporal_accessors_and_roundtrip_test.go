@@ -2,10 +2,10 @@ package cypher
 
 import (
 	"fmt"
-	"graphdb/internal/storage"
+	"github.com/gzigurella/GrafQLite/internal/storage"
 	"time"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 
 	"reflect"
 	"strings"

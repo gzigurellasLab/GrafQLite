@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"graphdb/internal/cypher"
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // NormalizeValue converts PackStream structs received as query parameters

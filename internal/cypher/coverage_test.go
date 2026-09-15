@@ -1,11 +1,12 @@
 package cypher
 
 import (
+	"errors"
 	"testing"
 	"time"
 
-	"graphdb/internal/graph"
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 // badExpr is an Expr that evalExpr does not recognize.
@@ -399,5 +400,202 @@ func TestCompatibilitySchemaAndFulltextHelpers(t *testing.T) {
 	SetQueryLogger(nil)
 	if QueryLogger() != nil {
 		t.Fatal("query logger should be disabled")
+	}
+}
+
+func TestRemainingCoverageBranches(t *testing.T) {
+	// Keep the ordering and temporal accessors executable even when no query
+	// happens to project one of the less common value types.
+	g := graph.New()
+	nID, _ := g.AddNode([]string{"Person"}, map[string]any{"name": "Alice"})
+	n := g.Node(nID)
+	rID, _ := g.AddRel("KNOWS", nID, nID, nil)
+	r := g.Rel(rID)
+	values := []struct {
+		value any
+		want  int
+	}{
+		{DateTimeValue{}, 0}, {LocalDateTimeValue{}, 1}, {DateValue{}, 2}, {TimeValue{}, 3}, {LocalTimeValue{}, 4},
+		{DurationValue{}, 5}, {PointValue{}, 6}, {map[string]any{}, 7}, {n, 8}, {r, 9}, {[]any{}, 10}, {PathValue{}, 11},
+		{"text", 12}, {true, 13}, {int64(1), 14}, {float64(1), 14}, {nil, 15}, {struct{}{}, 16},
+	}
+	for _, test := range values {
+		value, want := test.value, test.want
+		if got := typeRank(value); got != want {
+			t.Fatalf("typeRank(%T) = %d, want %d", value, got, want)
+		}
+	}
+
+	when := time.Date(2024, time.January, 7, 13, 14, 15, 123456789, time.FixedZone("Europe/Rome", 2*60*60))
+	for _, key := range []string{"year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "weekDay", "dayOfWeek", "dayofweek", "dayOfQuarter"} {
+		if value, ok := dateComponent(when, key); !ok || value == nil {
+			t.Fatalf("dateComponent(%q) = %#v, %v", key, value, ok)
+		}
+	}
+	if _, ok := dateComponent(when, "unknown"); ok {
+		t.Fatal("unknown date component unexpectedly resolved")
+	}
+	for _, key := range []string{"hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone", "offset", "offsetminutes", "offsetMinutes", "offsetseconds", "offsetSeconds", "epochseconds", "epochSeconds", "epochmillis", "epochMillis"} {
+		if value, ok := timeComponent(when, key); !ok || value == nil {
+			t.Fatalf("timeComponent(%q) = %#v, %v", key, value, ok)
+		}
+	}
+	if timezone, _ := timeComponent(time.Unix(0, 0).UTC(), "timezone"); timezone != "Z" {
+		t.Fatalf("UTC timezone = %#v", timezone)
+	}
+	if offset, _ := timeComponent(time.Date(2024, 1, 1, 0, 0, 0, 0, time.FixedZone("negative", -90*60)), "offset"); offset != "-01:30" {
+		t.Fatalf("negative offset = %#v", offset)
+	}
+	if _, ok := timeComponent(when, "unknown"); ok {
+		t.Fatal("unknown time component unexpectedly resolved")
+	}
+
+	duration := DurationValue{Months: 14, Days: 15, Seconds: 3661, Nanos: 123456789}
+	for _, key := range []string{"years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds", "quartersofyear", "quartersOfYear", "monthsofquarter", "monthsOfQuarter", "monthsofyear", "monthsOfYear", "daysofweek", "daysOfWeek", "minutesofhour", "minutesOfHour", "secondsofminute", "secondsOfMinute", "millisecondsofsecond", "millisecondsOfSecond", "microsecondsofsecond", "microsecondsOfSecond", "nanosecondsofsecond", "nanosecondsOfSecond"} {
+		if value, ok := durationComponent(duration, key); !ok || value == nil {
+			t.Fatalf("durationComponent(%q) = %#v, %v", key, value, ok)
+		}
+	}
+	if _, ok := durationComponent(duration, "unknown"); ok {
+		t.Fatal("unknown duration component unexpectedly resolved")
+	}
+	for _, test := range []struct {
+		value any
+		key   string
+	}{
+		{NewDateValue(when), "year"}, {NewLocalDateTimeValue(when), "year"}, {NewDateTimeValue(when), "year"},
+		{NewTimeValue(when), "hour"}, {NewLocalTimeValue(when), "hour"}, {duration, "days"},
+		{NewPoint3DValue(1, 2, 3, 9157), "x"},
+	} {
+		if value, ok := temporalAccessor(test.value, test.key); !ok || value == nil {
+			t.Fatalf("temporalAccessor(%T, %s) = %#v, %v", test.value, test.key, value, ok)
+		}
+	}
+	if _, ok := temporalAccessor(PointValue{X: 1, Y: 2}, "z"); ok {
+		t.Fatal("2D point unexpectedly exposed z")
+	}
+	if _, ok := temporalAccessor(struct{}{}, "year"); ok {
+		t.Fatal("unknown temporal type unexpectedly resolved")
+	}
+
+	if !dataLeavesCovered(VarExpr{Name: "n"}, map[string]bool{exprText(VarExpr{Name: "n"}): true}) {
+		t.Fatal("known variable should be covered")
+	}
+	if dataLeavesCovered(PropExpr{Target: VarExpr{Name: "n"}, Key: "missing"}, map[string]bool{}) {
+		t.Fatal("unknown property should not be covered")
+	}
+	if dataLeavesCovered(LitExpr{Val: int64(1)}, map[string]bool{}) {
+		t.Fatal("literal should not provide a data leaf")
+	}
+	if dataLeavesCovered(CallExpr{Name: "count", Args: []Expr{VarExpr{Name: "n"}}}, map[string]bool{}) {
+		t.Fatal("aggregate arguments should not provide grouping leaves")
+	}
+
+	for _, src := range []string{
+		`RETURN EXISTS { (n:Person) }`,
+		`RETURN EXISTS { (n:Person) WHERE n.name = 'Alice' }`,
+		`RETURN EXISTS { MATCH (n:Person) RETURN n }`,
+	} {
+		if _, err := Parse(src); err != nil {
+			t.Fatalf("parse %q: %v", src, err)
+		}
+	}
+	if _, err := Parse(`RETURN EXISTS {}`); err == nil {
+		t.Fatal("empty subquery unexpectedly parsed")
+	}
+
+	for _, name := range []string{"all", "any", "none", "single"} {
+		for _, item := range []any{true, false, nil} {
+			pc := PredCallExpr{Name: name, Var: "x", List: ListExpr{Elems: []Expr{LitExpr{Val: item}}}, Where: VarExpr{Name: "x"}}
+			if _, err := evalPredCall(row{}, NewEvalCtx(g, nil), pc); err != nil && item != "bad" {
+				t.Fatalf("predicate %s(%#v): %v", name, item, err)
+			}
+		}
+	}
+	if errString(nil) != "" || errString(errors.New("boom")) != "boom" {
+		t.Fatal("errString result mismatch")
+	}
+	if literal, ok := literalOrRowValue(nil, nil, LitExpr{Val: int64(1)}); !ok || literal != int64(1) {
+		t.Fatalf("literal probe = %#v, %v", literal, ok)
+	}
+	if _, ok := literalOrRowValue(nil, nil, LitExpr{Val: nil}); ok {
+		t.Fatal("null literal should not be an index probe")
+	}
+	if _, ok := literalOrRowValue(nil, nil, VarExpr{Name: "n"}); ok {
+		t.Fatal("row expression without context should not be an index probe")
+	}
+	ctx := NewEvalCtx(g, nil)
+	if value, ok := literalOrRowValue(ctx, row{"n": int64(1)}, VarExpr{Name: "n"}); !ok || value != int64(1) {
+		t.Fatalf("row probe = %#v, %v", value, ok)
+	}
+	if _, ok := literalOrRowValue(ctx, row{}, VarExpr{Name: "n"}); ok {
+		t.Fatal("missing row value should not be an index probe")
+	}
+
+	if !nodeHasAnyLabel(n, nil) || !nodeHasAnyLabel(n, []string{"Missing", "Person"}) || nodeHasAnyLabel(n, []string{"Missing"}) {
+		t.Fatal("node label matching mismatch")
+	}
+	if got := (PointValue{X: 1, Y: 2}).String(); got != "point({x: 1, y: 2})" {
+		t.Fatalf("2D point string = %q", got)
+	}
+	if got := NewPoint3DValue(1, 2, 3, 9157).String(); got != "point({x: 1, y: 2, z: 3})" {
+		t.Fatalf("3D point string = %q", got)
+	}
+	parsed, err := lex("RETURN 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &parser{toks: parsed}
+	if p.peekN(1).kind == tEOF || p.peekN(99).kind != tEOF {
+		t.Fatal("peekN bounds mismatch")
+	}
+	tx := newTx(g, TxReadOnly, nil)
+	if _, ok := tx.FulltextIndex("missing"); ok {
+		t.Fatal("fulltext index unexpectedly found in graph without catalog")
+	}
+	if _, ok := tx.VectorIndex("missing"); ok {
+		t.Fatal("vector index unexpectedly found in graph without catalog")
+	}
+	for _, input := range []string{"+123456", "-123456"} {
+		if seconds, ok := parseOffset(input); !ok || seconds == 0 {
+			t.Fatalf("parseOffset(%q) = %d, %v", input, seconds, ok)
+		}
+	}
+	if _, ok := parseOffset("+1234567"); ok {
+		t.Fatal("overlong offset unexpectedly parsed")
+	}
+	if tokens, err := lex(";"); err != nil || len(tokens) < 2 || tokens[0].kind != tSemi {
+		t.Fatalf("semicolon lexing = %#v, %v", tokens, err)
+	}
+	if tokens, err := lex("!="); err != nil || len(tokens) < 2 || tokens[0].kind != tNeq {
+		t.Fatalf("not-equal lexing = %#v, %v", tokens, err)
+	}
+	gs := &groupState{nonAgg: map[int]any{1: "old"}, aggs: map[int]*aggAccum{2: {rows: 1, values: []any{int64(1)}}}}
+	gs.merge(&groupState{nonAgg: map[int]any{1: "new"}, aggs: map[int]*aggAccum{2: {rows: 2, values: []any{int64(2)}}, 3: {values: []any{"x"}}}, src: row{"n": n}})
+	if gs.nonAgg[1] != "new" || gs.aggs[2].rows != 3 || len(gs.aggs[2].values) != 2 || gs.aggs[3].rows != 1 || gs.src == nil {
+		t.Fatalf("group merge result = %#v", gs)
+	}
+	for _, word := range []string{"finissements", "agissant", "rapidement"} {
+		if frenchLightStem(word) == "" {
+			t.Fatalf("frenchLightStem(%q) is empty", word)
+		}
+	}
+	ResetProcedures()
+	showUser, ok := lookupProcedure("dbms.showCurrentUser")
+	if !ok {
+		t.Fatal("dbms.showCurrentUser is not registered")
+	}
+	if rows, err := showUser.Fn(newTx(g, TxReadOnly, nil), nil); err != nil || rows[0][0] != "neo4j" {
+		t.Fatalf("default current user = %#v, %v", rows, err)
+	}
+	if rows, err := showUser.Fn(newTx(g, TxReadOnly, Params{"__gql.principal": "alice"}), nil); err != nil || rows[0][0] != "alice" {
+		t.Fatalf("authenticated current user = %#v, %v", rows, err)
+	}
+	stats, ok := lookupProcedure("db.stats.retrieveAllAnonymized")
+	if !ok {
+		t.Fatal("db.stats.retrieveAllAnonymized is not registered")
+	}
+	if rows, err := stats.Fn(newTx(g, TxReadOnly, nil), []any{"token"}); err != nil || len(rows) != 4 {
+		t.Fatalf("anonymized stats = %#v, %v", rows, err)
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 type cancellationProbe struct {

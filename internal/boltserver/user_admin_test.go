@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"graphdb/internal/cypher"
-	"graphdb/internal/db"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/db"
 )
 
 func TestUserAndRoleAdministration(t *testing.T) {

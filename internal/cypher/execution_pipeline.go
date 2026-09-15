@@ -3,7 +3,7 @@ package cypher
 import (
 	"time"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // runClauses is the execution orchestrator. Clause-specific work remains in the existing exec* functions; this function

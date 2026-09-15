@@ -3,7 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
-	"graphdb/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
 	"os"
 	"path/filepath"
 	"sort"

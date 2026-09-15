@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"graphdb/internal/cypher"
-	"graphdb/internal/db"
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 //go:embed static/*

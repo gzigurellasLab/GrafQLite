@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"graphdb/internal/storage"
+	"github.com/gzigurella/GrafQLite/internal/storage"
 )
 
 // TestConcurrentMultiWriter verifies true multi-writer ACID: two writers create nodes concurrently. Their node

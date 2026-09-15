@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"graphdb/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
 )
 
 func TestUniqueConstraintEnforcedAndPersisted(t *testing.T) {

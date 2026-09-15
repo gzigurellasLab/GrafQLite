@@ -4,7 +4,7 @@ import (
 	"container/list"
 	"fmt"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // commitNode persists a node's adjacency pointers and payload blob. It is the single write path for every node mutation so

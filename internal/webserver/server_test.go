@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"graphdb/internal/db"
+	"github.com/gzigurella/GrafQLite/internal/db"
 )
 
 func testServer(t *testing.T) http.Handler {

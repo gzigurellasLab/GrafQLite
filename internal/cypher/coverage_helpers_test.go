@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func TestVectorAndLimitHelpers(t *testing.T) {

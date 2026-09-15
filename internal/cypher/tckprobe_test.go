@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func TestTCKProbe(t *testing.T) {

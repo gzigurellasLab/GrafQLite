@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // toAnyList converts a float64 vector into the []any property/param form the engine accepts.

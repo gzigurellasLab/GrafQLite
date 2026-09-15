@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestProcedureFunctionReadOnly verifies a function-based procedure can run arbitrary logic

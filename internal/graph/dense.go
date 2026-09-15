@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"sort"
 
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 // DenseStorage is a memory-optimized StorageEngine for very large graphs. Unlike InMemoryStorage, which keeps per-node /

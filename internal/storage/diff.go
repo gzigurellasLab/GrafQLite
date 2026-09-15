@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"sort"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // DiffGraphs computes the minimal ordered batch of mutations that transforms before into after. It is

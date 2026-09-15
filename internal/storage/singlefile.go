@@ -16,7 +16,7 @@ import (
 	"sync"
 	"syscall"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 const (

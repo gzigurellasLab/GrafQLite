@@ -3,8 +3,8 @@ package boltserver
 import (
 	"testing"
 
-	"graphdb/internal/cypher"
-	"graphdb/internal/db"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/db"
 )
 
 func TestRoleCapabilityHierarchy(t *testing.T) {

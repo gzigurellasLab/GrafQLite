@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // runScenario drives an identical write sequence through a storage engine, exercising creates, property/label mutations,

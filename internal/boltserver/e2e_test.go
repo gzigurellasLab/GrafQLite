@@ -10,8 +10,8 @@ import (
 
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
-	bolt "graphdb/internal/bolt"
-	"graphdb/internal/db"
+	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
+	"github.com/gzigurella/GrafQLite/internal/db"
 )
 
 // startServer opens a fresh database, starts the Bolt server on an ephemeral localhost

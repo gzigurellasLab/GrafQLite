@@ -3,7 +3,7 @@ package storage
 import (
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestVectorAtomicCommitWithRecovery verifies that vector entities are journaled and committed atomically with the graph

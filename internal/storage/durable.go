@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"syscall"
 
-	"graphdb/internal/graph"
-	"graphdb/internal/wal"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/wal"
 )
 
 // DurableStore is a log-first persistence layer: each commit validates and applies its batch to a

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func TestLegacySchemaCatalogsMigrateToVersionedEnvelope(t *testing.T) {

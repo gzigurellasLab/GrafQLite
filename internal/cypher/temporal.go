@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 	"strconv"
 	"strings"
 	"time"

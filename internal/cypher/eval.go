@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"graphdb/internal/graph"
-	"graphdb/internal/vectordb"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
 
 // row is one set of variable bindings, mapping variable names to values.

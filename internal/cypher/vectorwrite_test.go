@@ -3,7 +3,7 @@ package cypher
 import (
 	"testing"
 
-	"graphdb/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // TestCypherVectorWriteSearchable verifies that embeddings written through Cypher CREATE and SET become searchable via the <->
