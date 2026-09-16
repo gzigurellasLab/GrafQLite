@@ -152,6 +152,20 @@ func TestQueryReturnsGraphAndPersistsWrites(t *testing.T) {
 		t.Fatalf("unexpected graph query result: %+v", result)
 	}
 
+	body, _ = json.Marshal(map[string]any{"query": `MATCH (n:Person) WHERE n.name = "Missing" RETURN n`, "params": map[string]any{}})
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("empty query status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var emptyResult queryResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &emptyResult); err != nil {
+		t.Fatal(err)
+	}
+	if len(emptyResult.Rows) != 0 || len(emptyResult.Graph.Nodes) != 0 || len(emptyResult.Graph.Relationships) != 0 || bytes.Contains(recorder.Body.Bytes(), []byte(`"rows":null`)) {
+		t.Fatalf("unexpected empty query result: %s", recorder.Body.String())
+	}
+
 	body, _ = json.Marshal(map[string]any{"query": "CREATE (n:Person {name:$name})", "params": map[string]any{"name": "Cara"}})
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))

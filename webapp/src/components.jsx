@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from './i18n.js';
 import { api } from './api.js';
 import { focusedNodes, nodeTitle } from './graph-utils.js';
-import { ChevronLeftIcon, PlusIcon, SearchIcon, XIcon } from '@primer/octicons-react';
+import { ChevronLeftIcon, DatabaseIcon, PlusIcon, SearchIcon, XIcon } from '@primer/octicons-react';
 import * as XYFlow from '@xyflow/react';
 
 export const STREAM_CHUNK_SIZE = 500;
@@ -46,20 +46,47 @@ export function CanvasSkeleton() {
 }
 
 export function GraphMark() {
-  return <svg className="brand-mark" viewBox="0 0 32 32" role="img" aria-label="Graph Editor icon">
-    <defs>
-      <linearGradient id="graph-mark-gradient" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-        <stop stopColor="#111a32" />
-        <stop offset="1" stopColor="#19264a" />
-      </linearGradient>
-    </defs>
-    <rect x="1" y="1" width="30" height="30" rx="8" fill="url(#graph-mark-gradient)" />
-    <path d="M25 10A11 11 0 1 0 26 20h-8v-4h9" fill="none" stroke="#f8fafc" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-    <path d="M25 10 28.5 7M5 16 1.8 16M15.5 26.5 18 30" fill="none" stroke="#8b5cf6" strokeWidth="1.4" strokeLinecap="round" />
-    <circle cx="25" cy="10" r="2.5" fill="#38bdf8" stroke="#0b1220" strokeWidth="1" />
-    <circle cx="5" cy="16" r="2.5" fill="#a78bfa" stroke="#0b1220" strokeWidth="1" />
-    <circle cx="15.5" cy="26.5" r="2.5" fill="#38bdf8" stroke="#0b1220" strokeWidth="1" />
-  </svg>;
+  return <img className="brand-mark" src="/brand/grafqlite-mark.png" alt="GrafQLite icon" />;
+}
+
+const localeFlags = {
+  en: { labelKey: 'locale.english', src: 'https://www.untitledui.com/images/flags/rectangle/GB.svg' },
+  it: { labelKey: 'locale.italian', src: 'https://www.untitledui.com/images/flags/rectangle/IT.svg' },
+};
+
+export function LocalePicker() {
+  const { t, locale, setLocale } = useI18n();
+  const [open, setOpen] = useState(false);
+  const pickerRef = useRef(null);
+  const current = localeFlags[locale] || localeFlags.en;
+  const currentLabel = t(current.labelKey);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOnOutsideClick = (event) => {
+      if (!pickerRef.current?.contains(event.target)) setOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [open]);
+
+  return <div className="locale-picker" ref={pickerRef}>
+    <button type="button" className="locale-trigger" aria-label={`${t('locale.label')}: ${currentLabel}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      <img className="locale-flag" src={current.src} alt="" aria-hidden="true" />
+    </button>
+    {open && <div className="locale-menu" role="listbox" aria-label={t('locale.label')}>
+      {Object.entries(localeFlags).map(([value, option]) => <button type="button" role="option" aria-selected={locale === value} className={`locale-option ${locale === value ? 'active' : ''}`} key={value} onClick={() => { setLocale(value); setOpen(false); }}>
+        <img className="locale-flag" src={option.src} alt={t(option.labelKey)} />
+      </button>)}
+    </div>}
+  </div>;
 }
 
 export function GraphNode({ data, selected }) {
@@ -231,7 +258,7 @@ export function formatValue(value) {
   return String(value);
 }
 
-export function NodeTable({ filter, onSelect }) {
+export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 'database' }) {
   const { t } = useI18n();
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(0);
@@ -242,6 +269,14 @@ export function NodeTable({ filter, onSelect }) {
 
   useEffect(() => {
     let active = true;
+    if (sourceNodes !== null) {
+      setItems(sourceNodes);
+      setPage(0);
+      setHasMore(false);
+      setLoading(false);
+      setError('');
+      return () => { active = false; };
+    }
     setLoading(true);
     setError('');
     const params = new URLSearchParams({ q: filter.q, offset: String(page * pageSize), limit: String(pageSize) });
@@ -252,18 +287,30 @@ export function NodeTable({ filter, onSelect }) {
       setHasMore(response.hasMore);
     }).catch((cause) => { if (active) setError(cause.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [filter.q, filter.labels.join('|'), page, pageSize]);
+  }, [filter.q, filter.labels.join('|'), page, pageSize, sourceNodes]);
 
   useEffect(() => setPage(0), [filter.q, filter.labels.join('|')]);
 
+  const isQueryResult = sourceLabel === 'query';
   return <section className="node-table-view">
-    <div className="table-first-heading"><div><span className="eyebrow">{t('explore.tableEyebrow')}</span><h2>{t('explore.selectNode')}</h2></div><span className="table-count">{t('explore.tableCount', { count: items.length })}</span></div>
-    <p className="panel-note">{t('explore.tableHelp')}</p>
+    <div className="table-first-heading"><div><span className="eyebrow">{isQueryResult ? t('query.nodeResultEyebrow') : t('explore.tableEyebrow')}</span><h2>{isQueryResult ? t('query.selectNodeResult') : t('explore.selectNode')}</h2></div><span className="table-count">{t('explore.tableCount', { count: items.length })}</span></div>
+    <p className="panel-note">{isQueryResult ? t('query.nodeResultHelp') : t('explore.tableHelp')}</p>
     {loading && <div className="node-table-wrap skeleton-table" aria-label={t('explore.loading')}>{Array.from({ length: 10 }).map((_, index) => <div className="skeleton-table-row" key={index}><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /></div>)}</div>}
     {error && <div className="table-error">{error}</div>}
-    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex={0} onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t('explore.noNodes')}</div>}</div>}
+    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex={0} onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t(isQueryResult ? 'query.noNodeResult' : 'explore.noNodes')}</div>}</div>}
     <div className="table-pagination"><label>{t('explore.pageSize')} <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}>{[25, 50, 100, 250].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><button disabled={page === 0 || loading} onClick={() => setPage((value) => value - 1)}>{t('explore.previous')}</button><span>{t('explore.page', { page: page + 1 })}</span><button disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>{t('explore.next')}</button></div>
   </section>;
+}
+
+export function TableToolbar({ leftOpen, onOpenExplore, onNewNode, onRearrange, queryOpen, onToggleQuery, onBackToTable }) {
+  const { t } = useI18n();
+  return <div className="canvas-toolbar table-toolbar">
+    {!leftOpen && <button className="icon" onClick={onOpenExplore} title={t('nav.explore')} aria-label={t('nav.explore')}><DatabaseIcon size={16} /></button>}
+    {onBackToTable && <button onClick={onBackToTable}>{t('toolbar.backToTable')}</button>}
+    <button onClick={onNewNode}><PlusIcon size={14} />{t('toolbar.node')}</button>
+    <button onClick={onRearrange}>{t('toolbar.rearrange')}</button>
+    <button className={queryOpen ? 'active' : ''} onClick={onToggleQuery}>{t('toolbar.query')}</button>
+  </div>;
 }
 
 export function QueryPanel({ open, onClose, onResult, result, history, setHistory, setMessage, onResize, resizeLabel }) {
@@ -280,9 +327,11 @@ export function QueryPanel({ open, onClose, onResult, result, history, setHistor
     abortRef.current = new AbortController(); setRunning(true); setMessage(t('status.queryRunning'), false, true);
     try {
       const response = await api('/api/query', { method: 'POST', signal: abortRef.current.signal, body: JSON.stringify({ query, params: parsed }) });
-      onResult(response); setView(response.graph.nodes.length || response.graph.relationships.length ? 'graph' : 'table');
+      const graph = response.graph || {};
+      const normalized = { ...response, rows: response.rows || [], graph: { ...graph, nodes: graph.nodes || [], relationships: graph.relationships || [] } };
+      onResult(normalized); setView(normalized.graph.nodes.length || normalized.graph.relationships.length ? 'graph' : 'table');
       setHistory((items) => [{ query, params }, ...items.filter((item) => item.query !== query)].slice(0, 20));
-      setMessage(response.truncated ? t('status.queryCompleteTruncated') : t('status.queryComplete'));
+      setMessage(normalized.truncated ? t('status.queryCompleteTruncated') : t('status.queryComplete'));
     } catch (error) { if (error.name !== 'AbortError') setMessage(error.message, true); }
     finally { setRunning(false); abortRef.current = null; }
   }

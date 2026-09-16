@@ -32,6 +32,9 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows := res.Rows
+	if rows == nil {
+		rows = make([][]any, 0)
+	}
 	truncated := len(rows) > maxQueryRows
 	if truncated {
 		rows = rows[:maxQueryRows]

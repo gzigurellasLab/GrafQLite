@@ -139,6 +139,30 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.serveAsset(w, "layout.worker.js", "text/javascript; charset=utf-8")
+	case r.URL.Path == "/brand/grafqlite-logo-light.png":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.serveAsset(w, "brand/grafqlite-logo-light.png", "image/png")
+	case r.URL.Path == "/brand/grafqlite-logo-dark.png":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.serveAsset(w, "brand/grafqlite-logo-dark.png", "image/png")
+	case r.URL.Path == "/brand/grafqlite-logo-transparent.png":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.serveAsset(w, "brand/grafqlite-logo-transparent.png", "image/png")
+	case r.URL.Path == "/brand/grafqlite-mark.png":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.serveAsset(w, "brand/grafqlite-mark.png", "image/png")
 	case r.URL.Path == "/api/graph":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
