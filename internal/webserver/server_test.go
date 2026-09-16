@@ -39,6 +39,37 @@ func getJSON(t *testing.T, handler http.Handler, path string, value any) {
 	}
 }
 
+func TestBrandAssets(t *testing.T) {
+	handler := testServer(t)
+	assets := []string{
+		"/brand/grafqlite-logo-light.png",
+		"/brand/grafqlite-logo-dark.png",
+		"/brand/grafqlite-logo-transparent.png",
+		"/brand/grafqlite-mark.png",
+	}
+	for _, path := range assets {
+		t.Run(path, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("GET %s: status %d body %s", path, recorder.Code, recorder.Body.String())
+			}
+			if got := recorder.Header().Get("Content-Type"); got != "image/png" {
+				t.Fatalf("GET %s: content type %q", path, got)
+			}
+			if len(recorder.Body.Bytes()) == 0 {
+				t.Fatalf("GET %s: empty asset", path)
+			}
+		})
+	}
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, assets[0], nil))
+	if recorder.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST %s: status %d, want %d", assets[0], recorder.Code, http.StatusMethodNotAllowed)
+	}
+}
+
 func TestBoundedExploreAndNeighbors(t *testing.T) {
 	handler := testServer(t)
 	var overview overviewResponse
