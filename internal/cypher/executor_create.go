@@ -1,0 +1,240 @@
+package cypher
+
+import (
+	"fmt"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+)
+
+func execCreate(g *graph.Graph, rows []row, c CreateClause, p Params) ([]row, error) {
+	ctx := NewEvalCtx(g, p)
+	var out []row
+	for _, r := range rows {
+		nr := cloneRow(r)
+		for _, pat := range c.Patterns {
+			if _, err := createPattern(g, ctx, nr, pat, false); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, nr)
+	}
+	return out, nil
+}
+
+// evalProps evaluates a property expression map into stored properties, dropping null values — Neo4j CREATE omits a property whose value is null rather than storing it.
+func evalProps(r row, ctx *EvalCtx, m map[string]Expr) (graph.Properties, error) {
+	props := make(graph.Properties, len(m))
+	for k, e := range m {
+		v, err := evalExpr(r, ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		if v == nil {
+			continue
+		}
+		props[k] = v
+	}
+	return props, nil
+}
+
+// createRelationships adds one relationship per RelElem in pat between the already-created nodes, enforcing CREATE constraints: a direction must be present (unless merging), exactly one type is required, variable-length relationships are disallowed, and an existing binding may not be re-bound. It returns the created relationships in element order.
+func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes []*graph.Node, mergeCreate bool) ([]*graph.Relationship, error) {
+	leftIdx := 0
+	var rels []*graph.Relationship
+	for _, e := range pat.Elements {
+		re, ok := e.(RelElem)
+		if !ok {
+			continue
+		}
+		if re.Dir == DirEither && !mergeCreate {
+			return nil, fmt.Errorf("cypher: CREATE requires a relationship direction")
+		}
+		if len(re.Types)+len(re.DynamicTypes) == 0 {
+			return nil, fmt.Errorf("cypher: CREATE relationship requires a type")
+		}
+		if len(re.Types)+len(re.DynamicTypes) > 1 {
+			return nil, fmt.Errorf("cypher: CREATE relationship may have only one type")
+		}
+		if re.VarLength {
+			return nil, fmt.Errorf("cypher: CREATE does not allow variable-length relationships")
+		}
+		if re.Var != "" {
+			if _, bound := r[re.Var]; bound {
+				return nil, fmt.Errorf("cypher: CREATE cannot re-bind already-bound relationship %q", re.Var)
+			}
+		}
+		start := nodes[leftIdx]
+		end := nodes[leftIdx+1]
+		if re.Dir == DirIncoming {
+			start, end = end, start
+		}
+		typ := ""
+		if len(re.Types) > 0 {
+			typ = re.Types[0]
+		} else {
+			dynamic, err := evalDynamicTokens(r, ctx, re.DynamicTypes)
+			if err != nil {
+				return nil, err
+			}
+			if len(dynamic) != 1 {
+				return nil, fmt.Errorf("cypher: exactly one relationship type must be specified, but %d were found", len(dynamic))
+			}
+			typ = dynamic[0]
+		}
+		props, err := evalProps(r, ctx, re.Props)
+		if err != nil {
+			return nil, err
+		}
+		id, err := g.AddRel(typ, start.ID, end.ID, props)
+		if err != nil {
+			return nil, err
+		}
+		rel := g.Rel(id)
+		if re.Var != "" {
+			r[re.Var] = rel
+		}
+		rels = append(rels, rel)
+		leftIdx++
+	}
+	return rels, nil
+}
+func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate bool) (PathValue, error) {
+	nodes := make([]*graph.Node, 0, (len(pat.Elements)+1)/2)
+	for _, e := range pat.Elements {
+		ne, ok := e.(NodeElem)
+		if !ok {
+			continue
+		}
+		var n *graph.Node
+		if ne.Var != "" {
+			if bound, ok := r[ne.Var]; ok {
+				n, _ = bound.(*graph.Node)
+				// Neo4j rejects re-specifying labels/props on an already-bound
+				// node in CREATE.
+				if n != nil && (len(ne.Labels) > 0 || len(ne.DynamicLabels) > 0 || len(ne.Props) > 0) {
+					return nil, fmt.Errorf("cypher: CREATE cannot set labels or properties on already-bound node %q", ne.Var)
+				}
+			}
+		}
+		if n == nil {
+			props, err := evalProps(r, ctx, ne.Props)
+			if err != nil {
+				return nil, err
+			}
+			labels := append([]string(nil), ne.Labels...)
+			dynamic, err := evalDynamicLabels(r, ctx, ne.DynamicLabels)
+			if err != nil {
+				return nil, err
+			}
+			labels = append(labels, dynamic...)
+			id, err := g.AddNode(labels, props)
+			if err != nil {
+				return nil, err
+			}
+			n = g.Node(id)
+			if _, has := ne.Props[nodeVectorProp]; has {
+				syncNodeVector(g, id) // CREATE ... {embedding: [...]} makes the node vector-searchable
+			}
+			if ne.Var != "" {
+				r[ne.Var] = n
+			}
+		}
+		nodes = append(nodes, n)
+	}
+	rels, err := createRelationships(g, ctx, r, pat, nodes, mergeCreate)
+	if err != nil {
+		return nil, err
+	}
+	path := make(PathValue, 0, len(pat.Elements))
+	ni, ri := 0, 0
+	for _, e := range pat.Elements {
+		switch e.(type) {
+		case NodeElem:
+			path = append(path, nodes[ni])
+			ni++
+		case RelElem:
+			path = append(path, rels[ri])
+			ri++
+		}
+	}
+	return path, nil
+}
+
+// execMerge matches the pattern; on no match it creates it. ON MATCH / ON
+// CREATE updates apply accordingly.
+func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, error) {
+	ctx := NewEvalCtx(g, p)
+	var out []row
+	for _, r := range rows {
+		frames, err := matchPattern(g, ctx, []row{cloneRow(r)}, c.Pattern)
+		if err != nil {
+			return nil, err
+		}
+		if len(frames) > 0 {
+			for i := range frames {
+				nr := frames[i].r
+				if c.Pattern.PathVar != "" {
+					nr[c.Pattern.PathVar] = PathValue(append([]any(nil), frames[i].path...))
+				}
+				if err := applySetItems(ctx, g, nr, c.OnMatch); err != nil {
+					return nil, err
+				}
+				out = append(out, nr)
+			}
+			continue
+		}
+		nr := cloneRow(r)
+		// MERGE cannot match-or-create on a null property value.
+		for _, el := range c.Pattern.Elements {
+			var props map[string]Expr
+			if ne, ok := el.(NodeElem); ok {
+				props = ne.Props
+			} else if re, ok := el.(RelElem); ok {
+				props = re.Props
+			}
+			for _, e := range props {
+				v, err := evalExpr(nr, ctx, e)
+				if err != nil {
+					return nil, err
+				}
+				if v == nil {
+					return nil, fmt.Errorf("cypher: MERGE cannot use a null property value")
+				}
+			}
+		}
+		path, err := createPattern(g, ctx, nr, c.Pattern, true)
+		if err != nil {
+			return nil, err
+		}
+		if c.Pattern.PathVar != "" {
+			nr[c.Pattern.PathVar] = path
+		}
+		if err := applySetItems(ctx, g, nr, c.OnCreate); err != nil {
+			return nil, err
+		}
+		out = append(out, nr)
+	}
+	return out, nil
+}
+
+// nodeVectorProp is the node property that holds a node's embedding vector. When it stores a numeric list, the node becomes
+// searchable via the <-> similarity operator (Neo4j-style vector index on an embedding property); writing or removing it through
+// Cypher keeps the ANN store in sync so embeddings can be created and updated from within a query.
+const nodeVectorProp = "embedding"
+
+// syncNodeVector re-derives node id's registered vector entity from its current properties: it registers the node when the
+// embedding property holds a numeric list and drops it otherwise. Because this runs against the same working copy that carries
+// the node write, the vector stays atomic with its node (both are diffed/committed or rolled back together). A value whose
+// dimensionality does not match the store's is left unregistered but preserved as ordinary property data.
+func syncNodeVector(g *graph.Graph, id uint64) {
+	n := g.Node(id)
+	if n == nil || n.Deleted {
+		return
+	}
+	if v, ok := toFloat32Vec(n.Props[nodeVectorProp]); ok && len(v) > 0 {
+		_ = g.SetVector(id, v)
+	} else {
+		g.DeleteVector(id)
+	}
+}
+
+// execSet applies SET updates to every row.

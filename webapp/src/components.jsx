@@ -1,0 +1,342 @@
+import { useEffect, useRef, useState } from 'react';
+import { useI18n } from './i18n.js';
+import { api } from './api.js';
+import { focusedNodes, nodeTitle } from './graph-utils.js';
+import { ChevronLeftIcon, PlusIcon, SearchIcon, XIcon } from '@primer/octicons-react';
+import * as XYFlow from '@xyflow/react';
+
+export const STREAM_CHUNK_SIZE = 500;
+export const DEFAULT_RELATIONSHIP_LIMIT = 100;
+export const MAX_RENDER_NODES = 1200;
+export const MAX_RENDER_RELS = 3000;
+
+export function graphToFlow(graph, positions, selected, visibleTypes, showEdgeLabels, edgeStyle) {
+  const displayNodes = graph.nodes.length <= MAX_RENDER_NODES ? graph.nodes : focusedNodes(graph, selected);
+  const displayIDs = new Set(displayNodes.map((node) => String(node.id)));
+  const displayRelationships = graph.relationships.filter((rel) => displayIDs.has(String(rel.start)) && displayIDs.has(String(rel.end))).slice(0, MAX_RENDER_RELS);
+  const connected = new Set();
+  if (selected?.kind === 'node') {
+    for (const rel of displayRelationships) if (String(rel.start) === selected.id || String(rel.end) === selected.id) connected.add(String(rel.id));
+  }
+  return {
+    nodes: displayNodes.map((node, index) => ({
+      id: String(node.id), type: 'graphNode', data: node,
+      position: positions[String(node.id)] || { x: 420 + (index % 5) * 180, y: 220 + Math.floor(index / 5) * 150 },
+      selected: selected?.kind === 'node' && selected.id === String(node.id),
+    })),
+    edges: displayRelationships.filter((rel) => !visibleTypes || visibleTypes.includes(rel.type)).map((rel) => ({
+      id: String(rel.id), source: String(rel.start), target: String(rel.end), type: edgeStyle, data: rel,
+      selected: selected?.kind === 'rel' && selected.id === String(rel.id),
+      className: selected && !connected.has(String(rel.id)) && !(selected.kind === 'rel' && selected.id === String(rel.id)) ? 'edge-dimmed' : '',
+      label: showEdgeLabels ? rel.type : '',
+      labelShowBg: true, labelBgPadding: [5, 3], labelBgBorderRadius: 5,
+      markerEnd: { type: XYFlow.MarkerType.ArrowClosed, color: 'var(--edge-arrow)' },
+    })),
+  };
+}
+
+export function SkeletonBlock({ className = '' }) { return <span className={`skeleton-block ${className}`} aria-hidden="true" />; }
+
+export function ExploreSkeleton() {
+  return <div className="initial-skeleton-sidebar"><SkeletonBlock className="skeleton-title" /><SkeletonBlock className="skeleton-search" /><div className="skeleton-stats"><SkeletonBlock /><SkeletonBlock /></div><SkeletonBlock className="skeleton-heading" />{Array.from({ length: 5 }).map((_, index) => <SkeletonBlock key={index} className="skeleton-row" />)}<SkeletonBlock className="skeleton-heading" />{Array.from({ length: 4 }).map((_, index) => <SkeletonBlock key={index} className="skeleton-row" />)}</div>;
+}
+
+export function CanvasSkeleton() {
+  return <div className="initial-skeleton-canvas"><div className="skeleton-canvas-heading"><SkeletonBlock /><SkeletonBlock /></div><div className="skeleton-canvas-nodes">{Array.from({ length: 6 }).map((_, index) => <SkeletonBlock key={index} />)}</div></div>;
+}
+
+export function GraphMark() {
+  return <svg className="brand-mark" viewBox="0 0 32 32" role="img" aria-label="Graph Editor icon">
+    <defs>
+      <linearGradient id="graph-mark-gradient" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+        <stop stopColor="#111a32" />
+        <stop offset="1" stopColor="#19264a" />
+      </linearGradient>
+    </defs>
+    <rect x="1" y="1" width="30" height="30" rx="8" fill="url(#graph-mark-gradient)" />
+    <path d="M25 10A11 11 0 1 0 26 20h-8v-4h9" fill="none" stroke="#f8fafc" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M25 10 28.5 7M5 16 1.8 16M15.5 26.5 18 30" fill="none" stroke="#8b5cf6" strokeWidth="1.4" strokeLinecap="round" />
+    <circle cx="25" cy="10" r="2.5" fill="#38bdf8" stroke="#0b1220" strokeWidth="1" />
+    <circle cx="5" cy="16" r="2.5" fill="#a78bfa" stroke="#0b1220" strokeWidth="1" />
+    <circle cx="15.5" cy="26.5" r="2.5" fill="#38bdf8" stroke="#0b1220" strokeWidth="1" />
+  </svg>;
+}
+
+export function GraphNode({ data, selected }) {
+  const [hovered, setHovered] = useState(false);
+  const label = data.labels?.[0] || 'Node';
+  const handlesVisible = hovered || selected;
+  const handleClass = handlesVisible ? 'connection-handle handles-visible' : 'connection-handle handles-hidden';
+  return <div className={`graph-node ${selected ? 'selected' : ''}`} title={`${nodeTitle(data)}\n${data.labels?.join(', ') || 'No labels'}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+    <XYFlow.Handle className={`target-handle ${handleClass}`} type="target" position={XYFlow.Position.Left} id="target" />
+    <div className="node-orbit"><span className="node-label">{label}</span><strong>{nodeTitle(data)}</strong><small>#{data.id}</small></div>
+    <XYFlow.Handle className={`source-handle ${handleClass}`} type="source" position={XYFlow.Position.Right} id="source" />
+  </div>;
+}
+
+export function ConnectionNodeCard({ node, role, readOnly = false, expanded = false, onToggle }) {
+  const { t } = useI18n();
+  if (!node) return null;
+  return <div className={`connection-node-card ${expanded ? 'expanded' : ''}`}>
+    <div className="connection-node-header">
+      <div className="connection-node-heading"><span className="connection-node-role">{role}</span><strong>{nodeTitle(node)}</strong><small>{node.labels?.join(' · ') || t('inspector.noLabels')} · #{node.id}</small></div>
+      {onToggle && <button type="button" className="icon small lens-button" onClick={onToggle} aria-expanded={expanded} aria-label={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')} title={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')}><SearchIcon size={16} /></button>}
+    </div>
+    {readOnly && <span className="connection-readonly">{t('inspector.readOnly')}</span>}
+    {expanded && <pre className="connection-node-properties">{JSON.stringify(node.properties || {}, null, 2)}</pre>}
+  </div>;
+}
+
+export function FieldLabel({ children }) { return <label className="field-label">{children}</label>; }
+
+export function propertyType(value) {
+  if (Array.isArray(value)) return 'array';
+  if (value === null) return 'null';
+  return typeof value;
+}
+
+export function castProperty(value, type) {
+  if (type === 'number') return Number(value);
+  if (type === 'boolean') return value === 'true';
+  if (type === 'null') return null;
+  if (type === 'array' || type === 'object') { try { return JSON.parse(value); } catch { return value; } }
+  return value;
+}
+
+export function PropertyFields({ text, onChange }) {
+  const { t } = useI18n();
+  const [advanced, setAdvanced] = useState(false);
+  let object = {};
+  let valid = true;
+  try { object = JSON.parse(text || '{}'); if (!object || Array.isArray(object) || typeof object !== 'object') throw new Error(); } catch { valid = false; }
+  const entries = valid ? Object.entries(object) : [];
+  const update = (oldKey, patch) => {
+    const next = { ...object };
+    delete next[oldKey];
+    const key = patch.key ?? oldKey;
+    next[key] = patch.value === undefined ? object[oldKey] : castProperty(patch.value, patch.type || propertyType(object[oldKey]));
+    onChange(JSON.stringify(next, null, 2));
+  };
+  const add = () => onChange(JSON.stringify({ ...object, new_property: '' }, null, 2));
+  return <div className="properties-editor">
+    <div className="property-toolbar"><span>{t('nodeEditor.properties')}</span><button type="button" onClick={add}><PlusIcon size={12} />{t('nodeEditor.addField')}</button><button type="button" onClick={() => setAdvanced(!advanced)}>{advanced ? t('nodeEditor.fields') : t('nodeEditor.json')}</button></div>
+    {!advanced && valid && entries.map(([key, value]) => <div className="property-row" key={key}>
+      <input value={key} aria-label="Property key" onChange={(event) => update(key, { key: event.target.value })} />
+      <select value={propertyType(value)} onChange={(event) => update(key, { type: event.target.value, value: String(value) })}>{['string', 'number', 'boolean', 'null', 'array', 'object'].map((type) => <option key={type}>{type}</option>)}</select>
+      <input value={value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)} aria-label="Property value" onChange={(event) => update(key, { value: event.target.value })} />
+    </div>)}
+    {!valid && !advanced && <div className="invalid-json">{t('nodeEditor.invalidJson')}</div>}
+    {advanced && <textarea className="json-editor" value={text} onChange={(event) => onChange(event.target.value)} />}
+  </div>;
+}
+
+export function NodeEditor({ value, onChange }) {
+  const { t } = useI18n();
+  return <>
+    <FieldLabel>{t('nodeEditor.labels')} <small>{t('nodeEditor.labelsHint')}</small></FieldLabel>
+    <input value={value.labels} onChange={(event) => onChange({ ...value, labels: event.target.value })} placeholder="Person, Company" />
+    <PropertyFields text={value.properties} onChange={(properties) => onChange({ ...value, properties })} />
+  </>;
+}
+
+export function cloneJSON(value) { return JSON.parse(JSON.stringify(value)); }
+
+export function ManualPanel({ schema, onSave, setMessage, onClose, onExplore }) {
+  const { t } = useI18n();
+  const observed = schema?.observed || { labels: [], relationships: [] };
+  const manual = schema?.manual || { version: 1, labels: {}, relationships: {} };
+  const [labelName, setLabelName] = useState('');
+  const [fieldName, setFieldName] = useState('');
+  const [newField, setNewField] = useState('');
+  const [draft, setDraft] = useState(null);
+  const label = observed.labels.find((item) => item.name === labelName);
+  const labelDoc = manual.labels?.[labelName] || { fields: {} };
+  const observedFields = label?.fields || [];
+  const fieldNames = [...new Set([...observedFields.map((field) => field.name), ...Object.keys(labelDoc.fields || {})])].sort();
+  const selectedObserved = observedFields.find((field) => field.name === fieldName);
+
+  useEffect(() => {
+    if (!observed.labels.some((item) => item.name === labelName)) setLabelName(observed.labels[0]?.name || '');
+  }, [observed.labels, labelName]);
+  useEffect(() => {
+    if (!fieldNames.includes(fieldName)) setFieldName(fieldNames[0] || '');
+  }, [fieldNames.join('|'), fieldName]);
+  useEffect(() => {
+    if (!fieldName) { setDraft(null); return; }
+    setDraft({ description: labelDoc.fields?.[fieldName]?.description || '', type: labelDoc.fields?.[fieldName]?.type || selectedObserved?.types?.join(' | ') || '', required: Boolean(labelDoc.fields?.[fieldName]?.required), example: labelDoc.fields?.[fieldName]?.example || selectedObserved?.examples?.[0] || '', notes: labelDoc.fields?.[fieldName]?.notes || '', deprecated: Boolean(labelDoc.fields?.[fieldName]?.deprecated) });
+  }, [labelName, fieldName, schema]);
+
+  async function saveField() {
+    if (!labelName || !fieldName || !draft) return;
+    const next = cloneJSON(manual); next.version = next.version || 1; next.labels ||= {}; next.labels[labelName] ||= { fields: {} }; next.labels[labelName].fields ||= {}; next.labels[labelName].fields[fieldName] = draft;
+    try { await onSave(next); setMessage(t('status.manualUpdated', { label: labelName, field: fieldName })); } catch (error) { setMessage(error.message, true); }
+  }
+
+  function addField() {
+    const nextName = newField.trim();
+    if (!nextName || fieldNames.includes(nextName)) return;
+    setFieldName(nextName); setNewField(''); setDraft({ description: '', type: '', required: false, example: '', notes: '', deprecated: false });
+  }
+
+  return <div className="manual-panel">
+    <div className="panel-top"><div><span className="eyebrow">{t('nav.documentation')}</span><h2>{t('nav.manual')}</h2></div><button className="icon small" onClick={onClose} title={t('nav.close')} aria-label={t('nav.close')}><ChevronLeftIcon size={16} /></button></div>
+    <div className="sidebar-tabs"><button onClick={onExplore}>{t('nav.explore')}</button><button className="active">{t('nav.manual')}</button></div>
+    <p className="panel-note">{t('manual.description')}</p>
+    <FieldLabel>{t('manual.label')}</FieldLabel>
+    <select value={labelName} onChange={(event) => { setLabelName(event.target.value); setFieldName(''); }}><option value="">{t('manual.chooseLabel')}</option>{observed.labels.map((item) => <option key={item.name} value={item.name}>{item.name} · {item.count}</option>)}</select>
+    {label && <>
+      <div className="manual-entity-heading"><div><strong>{label.name}</strong><small>{label.count} {t('manual.observedNodes')}</small></div><span>{fieldNames.length} {t('manual.fields')}</span></div>
+      <div className="manual-fields">{fieldNames.map((name) => { const field = observedFields.find((item) => item.name === name); const optional = field ? field.present < field.total : !labelDoc.fields?.[name]?.required; return <button key={name} className={fieldName === name ? 'manual-field active' : 'manual-field'} onClick={() => setFieldName(name)}><span><strong>{name}{optional ? '?' : ''}</strong><small>{field ? `${field.present}/${field.total}` : t('manual.documented')}</small></span><em>{field?.types?.join(' | ') || labelDoc.fields?.[name]?.type || 'type?'}</em></button>; })}</div>
+      <div className="manual-add"><input value={newField} onChange={(event) => setNewField(event.target.value)} placeholder={t('manual.newField')} /><button onClick={addField}>{t('manual.add')}</button></div>
+      {draft && <section className="manual-editor"><div className="manual-editor-heading"><strong>{fieldName}{selectedObserved && selectedObserved.present < selectedObserved.total ? '?' : ''}</strong><small>{selectedObserved ? t('manual.present', { present: selectedObserved.present, total: selectedObserved.total }) : t('manual.documented')}</small></div><FieldLabel>{t('manual.descriptionLabel')}</FieldLabel><input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder={t('manual.descriptionPlaceholder')} /><FieldLabel>{t('manual.expectedType')}</FieldLabel><input value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value })} placeholder={t('manual.typePlaceholder')} /><FieldLabel>{t('manual.example')}</FieldLabel><input value={draft.example} onChange={(event) => setDraft({ ...draft, example: event.target.value })} placeholder={t('manual.examplePlaceholder')} /><FieldLabel>{t('manual.notes')}</FieldLabel><textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder={t('manual.notesPlaceholder')} /><label className="manual-check"><input type="checkbox" checked={draft.required} onChange={(event) => setDraft({ ...draft, required: event.target.checked })} /> {t('manual.required')}</label><label className="manual-check"><input type="checkbox" checked={draft.deprecated} onChange={(event) => setDraft({ ...draft, deprecated: event.target.checked })} /> {t('manual.deprecated')}</label><button className="primary full-width" onClick={saveField}>{t('manual.saveField')}</button></section>}
+      <div className="schema-heading"><span>{t('manual.relationships')}</span></div><div className="schema-list type-list">{observed.relationships.map((item) => <span className="type-chip" key={item.name}>{item.name}<small>{item.count}</small></span>)}</div>
+    </>}
+  </div>;
+}
+
+export function SettingsPanel({ types, visibleTypes, setVisibleTypes, showEdgeLabels, setShowEdgeLabels, edgeStyle, setEdgeStyle, onClose }) {
+  const { t } = useI18n();
+  const allTypes = types.map((item) => item.name);
+  const activeTypes = visibleTypes || allTypes;
+  const toggleType = (type) => setVisibleTypes(activeTypes.includes(type) ? activeTypes.filter((item) => item !== type) : [...activeTypes, type]);
+  const edgeStyles = [['default', t('settings.curved')], ['straight', t('settings.straight')], ['smoothstep', t('settings.smoothStep')], ['step', t('settings.step')], ['simplebezier', t('settings.simpleBezier')]];
+  return <aside className="settings-panel">
+    <div className="panel-top"><div><span className="eyebrow">UI</span><h2>{t('settings.title')}</h2></div><button className="icon small" onClick={onClose} title={t('nav.close')} aria-label={t('nav.close')}><XIcon size={16} /></button></div>
+    <p className="panel-note">{t('settings.help')}</p>
+    <div className="settings-section"><div className="settings-heading"><span>{t('settings.relationshipTypes')}</span><div className="button-row compact"><button onClick={() => setVisibleTypes(null)}>{t('settings.allTypes')}</button><button onClick={() => setVisibleTypes([])}>{t('settings.noneTypes')}</button></div></div><div className="settings-type-list">{types.length === 0 && <span className="hint">{t('settings.noneTypes')}</span>}{types.map((item) => <label className="settings-check" key={item.name}><input type="checkbox" checked={activeTypes.includes(item.name)} onChange={() => toggleType(item.name)} /><span>{item.name}</span><small>{item.count}</small></label>)}</div></div>
+    <div className="settings-section"><label className="settings-check"><input type="checkbox" checked={showEdgeLabels} onChange={(event) => setShowEdgeLabels(event.target.checked)} /><span>{t('settings.showLabels')}</span></label></div>
+    <div className="settings-section"><div className="settings-heading"><span>{t('settings.edgeStyle')}</span></div><div className="edge-style-grid">{edgeStyles.map(([value, label]) => <button type="button" key={value} className={`edge-style-option ${edgeStyle === value ? 'active' : ''}`} onClick={() => setEdgeStyle(value)} aria-pressed={edgeStyle === value}><EdgeStyleIcon style={value} /><strong>{label}</strong></button>)}</div></div>
+  </aside>;
+}
+
+export function EdgeStyleIcon({ style }) {
+  const paths = {
+    default: 'M4 20 C 14 20, 24 4, 36 4',
+    straight: 'M4 20 L36 4',
+    smoothstep: 'M4 20 H13 Q18 20 18 15 V9 Q18 4 23 4 H36',
+    step: 'M4 20 H19 V4 H36',
+    simplebezier: 'M4 20 C 12 8, 28 16, 36 4',
+  };
+  return <svg className="edge-style-icon" viewBox="0 0 40 24" aria-hidden="true"><path d={paths[style] || paths.default} /></svg>;
+}
+
+export function GraphTable({ result }) {
+  if (!result) return null;
+  return <div className="result-table-wrap"><table><thead><tr>{result.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{result.rows.map((row, rowIndex) => <tr key={rowIndex}>{result.columns.map((_column, columnIndex) => <td key={columnIndex}>{formatValue(row[columnIndex])}</td>)}</tr>)}</tbody></table></div>;
+}
+
+export function formatValue(value) {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+export function NodeTable({ filter, onSelect }) {
+  const { t } = useI18n();
+  const [items, setItems] = useState([]);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    const params = new URLSearchParams({ q: filter.q, offset: String(page * pageSize), limit: String(pageSize) });
+    for (const label of filter.labels) params.append('label', label);
+    api(`/api/explore?${params}`).then((response) => {
+      if (!active) return;
+      setItems(response.graph.nodes || []);
+      setHasMore(response.hasMore);
+    }).catch((cause) => { if (active) setError(cause.message); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [filter.q, filter.labels.join('|'), page, pageSize]);
+
+  useEffect(() => setPage(0), [filter.q, filter.labels.join('|')]);
+
+  return <section className="node-table-view">
+    <div className="table-first-heading"><div><span className="eyebrow">{t('explore.tableEyebrow')}</span><h2>{t('explore.selectNode')}</h2></div><span className="table-count">{t('explore.tableCount', { count: items.length })}</span></div>
+    <p className="panel-note">{t('explore.tableHelp')}</p>
+    {loading && <div className="node-table-wrap skeleton-table" aria-label={t('explore.loading')}>{Array.from({ length: 10 }).map((_, index) => <div className="skeleton-table-row" key={index}><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /></div>)}</div>}
+    {error && <div className="table-error">{error}</div>}
+    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex={0} onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t('explore.noNodes')}</div>}</div>}
+    <div className="table-pagination"><label>{t('explore.pageSize')} <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}>{[25, 50, 100, 250].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><button disabled={page === 0 || loading} onClick={() => setPage((value) => value - 1)}>{t('explore.previous')}</button><span>{t('explore.page', { page: page + 1 })}</span><button disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>{t('explore.next')}</button></div>
+  </section>;
+}
+
+export function QueryPanel({ open, onClose, onResult, result, history, setHistory, setMessage, onResize, resizeLabel }) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('MATCH (n)-[r]->(m) RETURN n, r, m LIMIT 50');
+  const [params, setParams] = useState('{}');
+  const [running, setRunning] = useState(false);
+  const [view, setView] = useState('graph');
+  const abortRef = useRef(null);
+  if (!open) return null;
+  async function run() {
+    let parsed;
+    try { parsed = JSON.parse(params || '{}'); } catch { setMessage('Parameters must be valid JSON.', true); return; }
+    abortRef.current = new AbortController(); setRunning(true); setMessage(t('status.queryRunning'), false, true);
+    try {
+      const response = await api('/api/query', { method: 'POST', signal: abortRef.current.signal, body: JSON.stringify({ query, params: parsed }) });
+      onResult(response); setView(response.graph.nodes.length || response.graph.relationships.length ? 'graph' : 'table');
+      setHistory((items) => [{ query, params }, ...items.filter((item) => item.query !== query)].slice(0, 20));
+      setMessage(response.truncated ? t('status.queryCompleteTruncated') : t('status.queryComplete'));
+    } catch (error) { if (error.name !== 'AbortError') setMessage(error.message, true); }
+    finally { setRunning(false); abortRef.current = null; }
+  }
+  return <section className="query-panel">
+    <ResizeHandle side="query" axis="y" label={resizeLabel} onResize={onResize} />
+    <div className="query-heading"><div><span className="eyebrow">{t('query.workbench')}</span><h2>{t('query.title')}</h2></div><div className="button-row compact"><button onClick={onClose}>{t('query.close')}</button>{running ? <button onClick={() => abortRef.current?.abort()}>{t('query.cancel')}</button> : <button className="primary" onClick={run}>{t('query.run')} <kbd>Ctrl↵</kbd></button>}</div></div>
+    <textarea className="cypher-editor" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); run(); } }} spellCheck="false" />
+    <div className="query-options"><input value={params} onChange={(event) => setParams(event.target.value)} aria-label={t('query.parameters')} placeholder='Parameters JSON, e.g. {"id": 1}' /><span>{t('query.readsWrites')}</span></div>
+    {history.length > 0 && <details><summary>{t('query.history', { count: history.length })}</summary><div className="history-list">{history.map((item, index) => <button key={index} onClick={() => { setQuery(item.query); setParams(JSON.stringify(item.params, null, 2)); }}>{item.query.split('\n')[0].slice(0, 72)}</button>)}</div></details>}
+    {result && <div className="query-result"><div className="result-toolbar"><span>{t('query.rows', { count: result.rows.length })}{result.truncated ? ` · ${t('query.truncated')}` : ''}</span><div className="button-row compact"><button className={view === 'graph' ? 'active' : ''} onClick={() => setView('graph')}>{t('query.graph')}</button><button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>{t('query.table')}</button></div></div>{view === 'table' ? <GraphTable result={result} /> : <div className="result-summary">{t('query.resultSummary', { nodes: result.graph.nodes.length, relationships: result.graph.relationships.length })}</div>}</div>}
+  </section>;
+}
+
+export function readStoredSize(key, fallback) {
+  if (typeof localStorage === 'undefined') return fallback;
+  const value = Number(localStorage.getItem(key));
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+export function clampSize(value, minimum, maximum) {
+  return Math.max(minimum, Math.min(maximum, value));
+}
+
+export function ResizeHandle({ side, axis, label, onResize }) {
+  const onPointerDown = (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const start = axis === 'x' ? event.clientX : event.clientY;
+    let previous = start;
+    const resizingClass = axis === 'x' ? 'resizing-x' : 'resizing-y';
+    document.body.classList.add(resizingClass);
+    const onPointerMove = (moveEvent) => {
+      const current = axis === 'x' ? moveEvent.clientX : moveEvent.clientY;
+      onResize(current - previous);
+      previous = current;
+    };
+    const onPointerUp = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      document.body.classList.remove(resizingClass);
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+  };
+  const onKeyDown = (event) => {
+    const amount = axis === 'x'
+      ? (event.key === 'ArrowRight' ? 16 : event.key === 'ArrowLeft' ? -16 : 0)
+      : (event.key === 'ArrowDown' ? 16 : event.key === 'ArrowUp' ? -16 : 0);
+    if (!amount) return;
+    event.preventDefault();
+    onResize(amount);
+  };
+  return <div className={`resize-handle ${side}`} role="separator" aria-label={label} aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'} tabIndex={0} onPointerDown={onPointerDown} onKeyDown={onKeyDown} />;
+}

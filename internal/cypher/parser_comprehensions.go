@@ -1,0 +1,323 @@
+package cypher
+
+import (
+	"fmt"
+	"strings"
+)
+
+// tryPatternPredicate detects a pattern predicate at the current '(' and
+// returns a PatternExpr when the parenthesized content is followed by a
+// relationship arrow. On no-match it returns ok=false without advancing.
+func (p *parser) tryPatternPredicate() (Expr, bool, error) {
+	start := p.pos
+	// parseNodePattern consumes the opening '(' itself.
+	if _, err := p.parseNodePattern(); err != nil {
+		p.pos = start
+		return nil, false, nil
+	}
+	if p.at(tMinus) || p.at(tArrowL) {
+		p.pos = start
+		pat, err := p.parsePattern()
+		if err != nil {
+			return nil, false, err
+		}
+		return PatternExpr{Pattern: pat}, true, nil
+	}
+	p.pos = start
+	return nil, false, nil
+}
+
+// parseSubquery parses EXISTS { clauses } / COUNT { clauses }. The '{' is
+// next in the stream.
+func (p *parser) parseSubquery(kind string) (Expr, error) {
+	if _, err := p.expect(tLBrace, "'{'"); err != nil {
+		return nil, err
+	}
+	var clauses []Clause
+	var err error
+	if p.at(tLParen) {
+		// A bare pattern body is an implicit MATCH: exists { (n)-->() }, with an
+		// optional trailing WHERE applied to that match.
+		pat, err := p.parsePattern()
+		if err != nil {
+			return nil, err
+		}
+		mc := MatchClause{Patterns: []Pattern{pat}}
+		if p.atKw("where") {
+			p.pos++
+			mc.Where, err = p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+		}
+		clauses = []Clause{mc}
+	} else {
+		clauses, err = p.parseClauses()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(clauses) == 0 {
+		return nil, fmt.Errorf("cypher: empty %s subquery", kind)
+	}
+	if _, err := p.expect(tRBrace, "'}'"); err != nil {
+		return nil, err
+	}
+	return SubqueryExpr{Kind: kind, Clauses: clauses}, nil
+}
+
+// parseReduce parses reduce(acc = init, x IN list | expr). The opening '('
+// has already been consumed.
+func (p *parser) parseReduce() (Expr, error) {
+	acc, err := p.expect(tIdent, "accumulator variable")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tEq, "'='"); err != nil {
+		return nil, err
+	}
+	init, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tComma, "','"); err != nil {
+		return nil, err
+	}
+	lv, err := p.expect(tIdent, "list variable")
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectKw("in"); err != nil {
+		return nil, err
+	}
+	list, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tPipe, "'|'"); err != nil {
+		return nil, err
+	}
+	body, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tRParen, "')'"); err != nil {
+		return nil, err
+	}
+	return ReduceExpr{AccVar: acc.text, Init: init, ListVar: lv.text, List: list, Body: body}, nil
+}
+
+// parsePredCall parses all/any/none/single(x IN list WHERE pred). The
+// opening '(' must be next in the stream.
+func (p *parser) parsePredCall(name string) (Expr, error) {
+	if _, err := p.expect(tLParen, "'('"); err != nil {
+		return nil, err
+	}
+	v, err := p.expect(tIdent, "variable name")
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectKw("in"); err != nil {
+		return nil, err
+	}
+	list, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	pc := PredCallExpr{Name: name, Var: v.text, List: list}
+	if p.atKw("where") {
+		p.pos++
+		w, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		pc.Where = w
+	}
+	if _, err := p.expect(tRParen, "')'"); err != nil {
+		return nil, err
+	}
+	return pc, nil
+}
+
+func (p *parser) parseMapExpr() (Expr, error) {
+	if _, err := p.expect(tLBrace, "'{'"); err != nil {
+		return nil, err
+	}
+	m := MapExpr{}
+	for !p.at(tRBrace) {
+		kt, err := p.expectName("key")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(tColon, "':'"); err != nil {
+			return nil, err
+		}
+		val, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		m.Keys = append(m.Keys, kt)
+		m.Vals = append(m.Vals, val)
+		if p.at(tComma) {
+			p.pos++
+			continue
+		}
+		break
+	}
+	if _, err := p.expect(tRBrace, "'}'"); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (p *parser) parseMapProjection(source Expr) (Expr, error) {
+	if _, err := p.expect(tLBrace, "'{'"); err != nil {
+		return nil, err
+	}
+	projection := MapProjectionExpr{Source: source}
+	for !p.at(tRBrace) {
+		entry := MapProjectionEntry{}
+		if p.at(tDot) {
+			p.pos++
+			if p.at(tStar) {
+				p.pos++
+				entry.All = true
+			} else {
+				key, err := p.expectName("map projection property")
+				if err != nil {
+					return nil, err
+				}
+				entry.Key = key
+				entry.Shorthand = true
+			}
+		} else {
+			key, err := p.expectName("map projection key")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tColon, "':'"); err != nil {
+				return nil, err
+			}
+			value, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			entry.Key = key
+			entry.Expr = value
+		}
+		projection.Entries = append(projection.Entries, entry)
+		if p.at(tComma) {
+			p.pos++
+			continue
+		}
+		break
+	}
+	if _, err := p.expect(tRBrace, "'}'"); err != nil {
+		return nil, err
+	}
+	return projection, nil
+}
+
+// parseListOrComp parses [ ... ] which may be a list literal, a list
+// comprehension, or a pattern comprehension.
+func (p *parser) parseListOrComp() (Expr, error) {
+	if _, err := p.expect(tLBracket, "'['"); err != nil {
+		return nil, err
+	}
+	// Named pattern comprehension: [ p = (pattern) ... ]
+	if p.at(tIdent) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
+		pathVar := p.next().text
+		p.pos++ // '='
+		pc, err := p.parsePatternComp()
+		if err != nil {
+			return nil, err
+		}
+		if pce, ok := pc.(PatternCompExpr); ok {
+			pce.Pattern.PathVar = pathVar
+			return pce, nil
+		}
+		return pc, nil
+	}
+	// Pattern comprehension: [ (pattern) ... ]
+	if p.at(tLParen) {
+		return p.parsePatternComp()
+	}
+	// List comprehension: [ x IN list ... ]
+	if p.at(tIdent) && p.peekN(1).kind == tKeyword && strings.ToLower(p.peekN(1).text) == "in" {
+		v := p.next().text
+		p.pos++ // IN
+		in, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		lc := ListCompExpr{Var: v, In: in}
+		if p.atKw("where") {
+			p.pos++
+			w, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			lc.Where = w
+		}
+		if p.at(tPipe) {
+			p.pos++
+			r, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			lc.Result = r
+		}
+		if _, err := p.expect(tRBracket, "']'"); err != nil {
+			return nil, err
+		}
+		return lc, nil
+	}
+	// Plain list literal.
+	var elems []Expr
+	for !p.at(tRBracket) {
+		e, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		elems = append(elems, e)
+		if p.at(tComma) {
+			p.pos++
+			continue
+		}
+		break
+	}
+	if _, err := p.expect(tRBracket, "']'"); err != nil {
+		return nil, err
+	}
+	return ListExpr{Elems: elems}, nil
+}
+
+// parsePatternComp parses a pattern comprehension body; the opening '[' has
+// already been consumed and the parser is at '('. Result is optional.
+func (p *parser) parsePatternComp() (Expr, error) {
+	pat, err := p.parsePattern()
+	if err != nil {
+		return nil, err
+	}
+	pc := PatternCompExpr{Pattern: pat}
+	if p.atKw("where") {
+		p.pos++
+		w, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		pc.Where = w
+	}
+	if p.at(tPipe) {
+		p.pos++
+		r, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		pc.Result = r
+	}
+	if _, err := p.expect(tRBracket, "']'"); err != nil {
+		return nil, err
+	}
+	return pc, nil
+}

@@ -1,0 +1,146 @@
+package cypher
+
+import (
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"sort"
+	"strings"
+)
+
+type derivedPropertySchema struct {
+	seen    int
+	present map[string]int
+	types   map[string]map[string]struct{}
+}
+
+func schemaTypeName(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return "Null"
+	case string:
+		return "String"
+	case int64, int:
+		return "Long"
+	case float64:
+		return "Double"
+	case float32:
+		return "Float"
+	case bool:
+		return "Boolean"
+	case DateValue:
+		return "Date"
+	case LocalTimeValue:
+		return "LocalTime"
+	case TimeValue:
+		return "Time"
+	case LocalDateTimeValue:
+		return "LocalDateTime"
+	case DateTimeValue:
+		return "DateTime"
+	case DurationValue:
+		return "Duration"
+	case PointValue:
+		return "Point"
+	case graph.Float32List:
+		return "FloatArray"
+	case []any:
+		if len(v) == 0 {
+			return "Array"
+		}
+		first := schemaTypeName(v[0])
+		for _, item := range v[1:] {
+			if schemaTypeName(item) != first {
+				return "Array"
+			}
+		}
+		return first + "Array"
+	default:
+		return "Any"
+	}
+}
+
+func schemaCategoryName(prefix string, names []string) string {
+	if len(names) == 0 {
+		return "<any-labels>"
+	}
+	parts := make([]string, len(names))
+	for i, name := range names {
+		parts[i] = "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	}
+	return prefix + strings.Join(parts, ":")
+}
+
+func derivedSchemaRows(nodes []*graph.Node, rels []*graph.Relationship, nodeSchema bool) [][]any {
+	categories := make(map[string]*derivedPropertySchema)
+	labelsByKey := make(map[string][]string)
+	add := func(key string, labels []string, properties graph.Properties) {
+		category := categories[key]
+		if category == nil {
+			category = &derivedPropertySchema{present: map[string]int{}, types: map[string]map[string]struct{}{}}
+			categories[key] = category
+			labelsByKey[key] = labels
+		}
+		category.seen++
+		for property, value := range properties {
+			category.present[property]++
+			if category.types[property] == nil {
+				category.types[property] = map[string]struct{}{}
+			}
+			if typ := schemaTypeName(value); typ != "Null" {
+				category.types[property][typ] = struct{}{}
+			}
+		}
+	}
+	if nodeSchema {
+		for _, entity := range nodes {
+			if entity == nil || entity.Deleted {
+				continue
+			}
+			labels := append([]string(nil), entity.Labels...)
+			sort.Strings(labels)
+			add(strings.Join(labels, "\x00"), labels, entity.Props)
+		}
+	} else {
+		for _, entity := range rels {
+			if entity != nil && !entity.Deleted {
+				add(entity.Type, []string{entity.Type}, entity.Props)
+			}
+		}
+	}
+	keys := make([]string, 0, len(categories))
+	for key := range categories {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	rows := make([][]any, 0)
+	for _, key := range keys {
+		category := categories[key]
+		properties := make([]string, 0, len(category.types))
+		for property := range category.types {
+			properties = append(properties, property)
+		}
+		sort.Strings(properties)
+		for _, property := range properties {
+			types := make([]string, 0, len(category.types[property]))
+			for typ := range category.types[property] {
+				types = append(types, typ)
+			}
+			sort.Strings(types)
+			propertyTypes := make([]any, len(types))
+			for i, typ := range types {
+				propertyTypes[i] = typ
+			}
+			mandatory := category.present[property] == category.seen
+			if nodeSchema {
+				labels := labelsByKey[key]
+				labelValues := make([]any, len(labels))
+				for i, label := range labels {
+					labelValues[i] = label
+				}
+				rows = append(rows, []any{schemaCategoryName(":", labels), labelValues, property, propertyTypes, mandatory})
+			} else {
+				rows = append(rows, []any{schemaCategoryName(":", []string{key}), property, propertyTypes, mandatory})
+			}
+		}
+	}
+	return rows
+}

@@ -1,0 +1,514 @@
+package cypher
+
+import (
+	"fmt"
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurella/GrafQLite/internal/vectordb"
+	"math"
+	"regexp"
+	"strings"
+	"time"
+)
+
+func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
+	switch b.Op {
+	case "AND", "OR", "XOR":
+		return evalLogical(r, c, b)
+	case "IS NULL", "IS NOT NULL":
+		l, err := evalExpr(r, c, b.L)
+		if err != nil {
+			return nil, err
+		}
+		isNull := l == nil
+		if b.Op == "IS NULL" {
+			return isNull, nil
+		}
+		return !isNull, nil
+	}
+
+	l, err := evalExpr(r, c, b.L)
+	if err != nil {
+		return nil, err
+	}
+	rv, err := evalExpr(r, c, b.R)
+	if err != nil {
+		return nil, err
+	}
+
+	switch b.Op {
+	case "=", "<>", "!=", "<", "<=", ">", ">=":
+		return compareResult(b.Op, l, rv)
+	case "+", "-", "*", "/", "%", "^":
+		return arith(b.Op, l, rv)
+	case "<->":
+		d, derr := vectorDistance(l, rv)
+		if derr != nil {
+			return nil, derr
+		}
+		return d, nil
+	case "IN":
+		if rv == nil {
+			return nil, nil
+		}
+		list, ok := rv.([]any)
+		if !ok {
+			return nil, fmt.Errorf("cypher: right operand of IN is not a list: %s", describe(rv))
+		}
+		if len(list) == 0 {
+			// An empty list contains nothing; membership is false even for null.
+			return false, nil
+		}
+		if l == nil {
+			return nil, nil
+		}
+		seenNull := false
+		for _, item := range list {
+			eq, isNull := equalThreeWay(l, item)
+			if isNull {
+				seenNull = true
+				continue
+			}
+			if eq {
+				return true, nil
+			}
+		}
+		if seenNull {
+			return nil, nil
+		}
+		return false, nil
+	case "=~":
+		return regexMatch(l, rv)
+	case "STARTS WITH", "ENDS WITH", "CONTAINS":
+		return stringPred(b.Op, l, rv)
+	}
+	return nil, fmt.Errorf("cypher: unknown operator %q", b.Op)
+}
+
+// vectorDistance computes the cosine distance between two vectors (lower = more similar), using the same metric as the ANN
+// index so ORDER BY on `<->` ranks identically to SearchVector. Both operands must be numeric lists of equal length.
+func vectorDistance(l, rv any) (float64, error) {
+	a, okA := toFloat32Vec(l)
+	if !okA {
+		return 0, fmt.Errorf("cypher: left operand of <-> is not a numeric vector")
+	}
+	b, okB := toFloat32Vec(rv)
+	if !okB {
+		return 0, fmt.Errorf("cypher: right operand of <-> is not a numeric vector")
+	}
+	if len(a) != len(b) {
+		return 0, fmt.Errorf("cypher: dimension mismatch in <-> (%d vs %d)", len(a), len(b))
+	}
+	return vectordb.Distance(vectordb.Cosine, a, b), nil
+}
+
+// toFloat32Vec coerces a Cypher numeric-list value into []float32. It accepts a []float32 directly or lists of ints/floats.
+func toFloat32Vec(v any) ([]float32, bool) {
+	switch t := v.(type) {
+	case []float32:
+		return t, true
+	case []int64:
+		out := make([]float32, len(t))
+		for i, x := range t {
+			out[i] = float32(x)
+		}
+		return out, true
+	case []float64:
+		out := make([]float32, len(t))
+		for i, x := range t {
+			out[i] = float32(x)
+		}
+		return out, true
+	case []int:
+		out := make([]float32, len(t))
+		for i, x := range t {
+			out[i] = float32(x)
+		}
+		return out, true
+	case []any:
+		out := make([]float32, 0, len(t))
+		for _, e := range t {
+			switch n := e.(type) {
+			case int64:
+				out = append(out, float32(n))
+			case int:
+				out = append(out, float32(n))
+			case float64:
+				out = append(out, float32(n))
+			case float32:
+				out = append(out, n)
+			default:
+				return nil, false
+			}
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func compareResult(op string, l, r any) (any, error) {
+	if l == nil || r == nil {
+		return nil, nil // null comparison yields null
+	}
+	switch op {
+	case "=":
+		eq, isNull := equalThreeWay(l, r)
+		if isNull {
+			return nil, nil
+		}
+		return eq, nil
+	case "<>", "!=":
+		return !valuesEqual(l, r), nil
+	}
+	cmp, err := compareTernary(l, r)
+	if err != nil {
+		// Comparing incomparable types (e.g. int > string) yields null.
+		return nil, nil
+	}
+	eq := cmp == 0 && !isNanPair(l, r)
+	switch op {
+	case "<":
+		return cmp < 0, nil
+	case "<=":
+		return eq || cmp < 0, nil
+	case ">":
+		return cmp > 0, nil
+	case ">=":
+		return eq || cmp > 0, nil
+	}
+	return nil, fmt.Errorf("cypher: unknown comparison %q", op)
+}
+
+// isNanPair reports whether either operand is a NaN number; such operands compare
+// unequal to every value, so <= and >= must be false rather than true.
+func isNanPair(a, b any) bool {
+	if fa, ok := a.(float64); ok && math.IsNaN(fa) {
+		return true
+	}
+	fb, ok := b.(float64)
+	return ok && math.IsNaN(fb)
+}
+
+// typeRank returns the Neo4j orderability rank for a value (per the ValueGroup
+// CIP ordering; lower = ordered earlier). Null (NO_VALUE) ranks last.
+func typeRank(v any) int {
+	switch v.(type) {
+	case DateTimeValue:
+		return 0 // ZONED_DATE_TIME
+	case LocalDateTimeValue:
+		return 1 // LOCAL_DATE_TIME
+	case DateValue:
+		return 2 // DATE
+	case TimeValue:
+		return 3 // ZONED_TIME
+	case LocalTimeValue:
+		return 4 // LOCAL_TIME
+	case DurationValue:
+		return 5 // DURATION
+	case PointValue:
+		return 6 // POINT (cartesian/geodetic)
+	case map[string]any:
+		return 7 // MAP
+	case *graph.Node:
+		return 8 // NODE
+	case *graph.Relationship:
+		return 9 // RELATIONSHIP
+	case []any:
+		return 10 // LIST
+	case PathValue:
+		return 11 // PATH
+	case string:
+		return 12 // TEXT
+	case bool:
+		return 13 // BOOLEAN
+	case int64, float64:
+		return 14 // NUMBER (INTEGER/FLOAT)
+	case nil:
+		return 15 // NULL (last)
+	default:
+		return 16
+	}
+}
+
+// compareTernary compares two non-null values for the <,<=,>,>= operators.
+// Values of different types (different ranks) are a type error, matching
+// Neo4j's ternary comparison (UNDEFINED).
+func compareTernary(a, b any) (int, error) {
+	if typeRank(a) != typeRank(b) {
+		return 0, fmt.Errorf("cypher: cannot compare %s and %s", describe(a), describe(b))
+	}
+	cmp, defined := orderCompare(a, b)
+	if !defined {
+		// Undefined comparison (an incomparable or null list element, or NaN vs a number)
+		// yields null for the relational operators.
+		return 0, fmt.Errorf("cypher: undefined comparison")
+	}
+	return cmp, nil
+}
+
+// orderCompare returns the ternary ordering of a and b for the <, <=, >, >= operators
+// with Neo4j's three-valued semantics: defined=false means the result is null (an
+// operand is NaN, or a list element is incomparable/null at the deciding position).
+func orderCompare(a, b any) (int, bool) {
+	if a == nil || b == nil {
+		return 0, false // a null element makes the ordering comparison undefined
+	}
+	switch x := a.(type) {
+	case int64, float64:
+		an, ok1 := toFloat(a)
+		bn, ok2 := toFloat(b)
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		if math.IsNaN(an) || math.IsNaN(bn) {
+			// NaN compares unequal to every number: all relational operators are false.
+			return 0, true
+		}
+		switch {
+		case an < bn:
+			return -1, true
+		case an > bn:
+			return 1, true
+		default:
+			return 0, true
+		}
+	case []any:
+		y, ok := b.([]any)
+		if !ok {
+			return 0, false
+		}
+		n := len(x)
+		if len(y) < n {
+			n = len(y)
+		}
+		for i := 0; i < n; i++ {
+			cmp, defined := orderCompare(x[i], y[i])
+			if !defined {
+				return 0, false
+			}
+			if cmp != 0 {
+				return cmp, true
+			}
+		}
+		switch {
+		case len(x) < len(y):
+			return -1, true
+		case len(x) > len(y):
+			return 1, true
+		default:
+			return 0, true
+		}
+	default:
+		if typeRank(a) != typeRank(b) {
+			return 0, false // incomparable element types -> undefined
+		}
+		cmp, err := compareSameGroup(a, b)
+		if err != nil {
+			return 0, false
+		}
+		return cmp, true
+	}
+}
+
+// compareTotal compares two values for ORDER BY: cross-type values order by
+// their group rank (no error), and nulls sort last.
+func compareTotal(a, b any) (int, error) {
+	ra, rb := typeRank(a), typeRank(b)
+	if ra != rb {
+		if ra < rb {
+			return -1, nil
+		}
+		return 1, nil
+	}
+	return compareSameGroup(a, b)
+}
+
+// compareSameGroup compares two values of the same type group (compareTotal has
+// already confirmed their ranks match) and returns a total ordering: -1, 0, or 1.
+// It underpins ORDER BY and DISTINCT, so it must be deterministic for every value
+// type. NaN is ordered after all other numbers; nodes and relationships order by ID;
+// lists compare element-wise then by length; temporals and points delegate to
+// compareTemporal. An error is returned only when an operand pair cannot be compared.
+func compareSameGroup(a, b any) (int, error) {
+	switch va := a.(type) {
+	case int64, float64:
+		an, _ := toFloat(a)
+		bn, _ := toFloat(b)
+		nanA, nanB := math.IsNaN(an), math.IsNaN(bn)
+		if nanA != nanB {
+			// NaN sorts after every other number (ascending).
+			if nanA {
+				return 1, nil
+			}
+			return -1, nil
+		}
+		switch {
+		case an < bn:
+			return -1, nil
+		case an > bn:
+			return 1, nil
+		default:
+			return 0, nil
+		}
+	case string:
+		bs := b.(string)
+		switch {
+		case va < bs:
+			return -1, nil
+		case va > bs:
+			return 1, nil
+		default:
+			return 0, nil
+		}
+	case bool:
+		bb := b.(bool)
+		switch {
+		case va == bb:
+			return 0, nil
+		case !va:
+			return -1, nil
+		default:
+			return 1, nil
+		}
+	case *graph.Node:
+		bn, ok := b.(*graph.Node)
+		if !ok {
+			return 0, nil
+		}
+		switch {
+		case va.ID < bn.ID:
+			return -1, nil
+		case va.ID > bn.ID:
+			return 1, nil
+		default:
+			return 0, nil
+		}
+	case *graph.Relationship:
+		br, ok := b.(*graph.Relationship)
+		if !ok {
+			return 0, nil
+		}
+		switch {
+		case va.ID < br.ID:
+			return -1, nil
+		case va.ID > br.ID:
+			return 1, nil
+		default:
+			return 0, nil
+		}
+	case nil:
+		return 0, nil
+	case []any:
+		bl, ok := b.([]any)
+		if !ok {
+			return 0, nil
+		}
+		n := len(va)
+		if len(bl) < n {
+			n = len(bl)
+		}
+		for i := 0; i < n; i++ {
+			cmp, err := compareTotal(va[i], bl[i])
+			if err != nil {
+				return 0, err
+			}
+			if cmp != 0 {
+				return cmp, nil
+			}
+		}
+		switch {
+		case len(va) < len(bl):
+			return -1, nil
+		case len(va) > len(bl):
+			return 1, nil
+		default:
+			return 0, nil
+		}
+	default:
+		return compareTemporal(a, b)
+	}
+}
+
+// compareTemporal compares temporal/point values of the same type.
+func compareTemporal(a, b any) (int, error) {
+	ta := temporalTime(a)
+	tb := temporalTime(b)
+	if ta != nil && tb != nil {
+		switch {
+		case ta.Before(*tb):
+			return -1, nil
+		case ta.After(*tb):
+			return 1, nil
+		default:
+			return 0, nil
+		}
+	}
+	// Same rank but not temporally comparable (e.g. two points).
+	if _, aok := a.(PointValue); aok {
+		return 0, fmt.Errorf("cypher: cannot compare points")
+	}
+	return 0, nil
+}
+
+func temporalTime(v any) *time.Time {
+	switch t := v.(type) {
+	case DateValue:
+		return &t.t
+	case DateTimeValue:
+		return &t.t
+	case LocalDateTimeValue:
+		return &t.t
+	case TimeValue:
+		return &t.t
+	case LocalTimeValue:
+		return &t.t
+	}
+	return nil
+}
+
+func regexMatch(l, r any) (any, error) {
+	if l == nil || r == nil {
+		return nil, nil
+	}
+	s, ok := l.(string)
+	if !ok {
+		return nil, nil
+	}
+	pat, ok := r.(string)
+	if !ok {
+		return nil, nil
+	}
+	re, err := regexp.Compile(pat)
+	if err != nil {
+		return nil, fmt.Errorf("cypher: invalid regex %q: %v", pat, err)
+	}
+	return re.MatchString(s), nil
+}
+
+func stringPred(op string, l, r any) (any, error) {
+	if l == nil || r == nil {
+		return nil, nil
+	}
+	ls, ok := l.(string)
+	if !ok {
+		return nil, nil // non-string operand yields null, as in Neo4j
+	}
+	rs, ok := r.(string)
+	if !ok {
+		return nil, nil
+	}
+	switch op {
+	case "STARTS WITH":
+		return strings.HasPrefix(ls, rs), nil
+	case "ENDS WITH":
+		return strings.HasSuffix(ls, rs), nil
+	case "CONTAINS":
+		return strings.Contains(ls, rs), nil
+	}
+	return nil, fmt.Errorf("cypher: unknown string predicate %q", op)
+}
+
+// evalLogical implements 3-valued logic for AND/OR/XOR. Both operands are
+// evaluated and type-checked before any short-circuit, matching Neo4j which
+// raises a TypeError when either operand is a non-boolean, non-null value even
+// if the other side would otherwise determine the result.
