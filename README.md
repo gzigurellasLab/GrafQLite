@@ -21,10 +21,13 @@ The bundled graph editor executes an openCypher query, presents the matching
 nodes in a table, and opens a selected result in the graph canvas:
 
 <p align="center">
-  <video controls muted playsinline width="960">
-    <source src="assets/grafqlite-movies-demo.mp4" type="video/mp4">
-    <a href="assets/grafqlite-movies-demo.mp4">Watch the GrafQLite Movies demo</a>
-  </video>
+  <a href="assets/grafqlite-movies-demo.mp4">
+    <img src="assets/grafqlite-movies-demo-poster.png" alt="GrafQLite Movies web editor demo — click to watch" width="960">
+  </a>
+</p>
+
+<p align="center">
+  <a href="assets/grafqlite-movies-demo.mp4">Watch or download the GrafQLite Movies demo</a>
 </p>
 
 GrafQLite was developed for local AI-agent memory: a graph store that lives
