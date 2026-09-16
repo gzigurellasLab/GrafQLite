@@ -7,8 +7,9 @@
 //	gql exec  <file.db|file.gqlite> "<cypher>" run any query (writes commit), print JSON
 //	gql stats <file.db|file.gqlite>  print node/rel counts, labels, types
 //	gql check <file.db|file.gqlite>  validate storage and schema catalogs
-//	gql backup <file.db> <backup.db> create a checkpointed backup copy
+//	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb> create a checkpointed backup copy
 //	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
+//	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite> convert storage format
 //	gql mcp   <file.db>              serve the MCP protocol over stdio
 //	gql serve-root <directory>       serve a named-database catalog over Bolt
 package main
@@ -20,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/gzigurella/GrafQLite/internal/boltserver"
@@ -29,9 +31,17 @@ import (
 	"github.com/gzigurella/GrafQLite/internal/webserver"
 )
 
+// buildVersion can be overridden at build time with -ldflags. Development
+// builds intentionally report "dev" rather than pretending to be a release.
+var buildVersion = "dev"
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
+	}
+	if len(os.Args) >= 3 && (os.Args[2] == "-h" || os.Args[2] == "--help") {
+		printUsage(os.Stdout)
+		return
 	}
 	switch os.Args[1] {
 	case "init":
@@ -46,6 +56,8 @@ func main() {
 		cmdBackup(os.Args[2:])
 	case "restore":
 		cmdRestore(os.Args[2:])
+	case "convert":
+		cmdConvert(os.Args[2:])
 	case "mcp":
 		cmdMCP(os.Args[2:])
 	case "serve":
@@ -53,7 +65,9 @@ func main() {
 	case "serve-root":
 		cmdServeRoot(os.Args[2:])
 	case "help", "-h", "--help":
-		usage()
+		printUsage(os.Stdout)
+	case "version", "-v", "--version":
+		fmt.Printf("GrafQLite %s\n", buildVersion)
 	default:
 		fmt.Fprintf(os.Stderr, "gql: unknown command %q\n", os.Args[1])
 		usage()
@@ -61,14 +75,20 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage:
+	printUsage(os.Stderr)
+	os.Exit(2)
+}
+
+func printUsage(w *os.File) {
+	fmt.Fprint(w, `usage:
 	gql init  <file.db|file.gqlite>
 	gql query <file.db|file.gqlite> "<cypher>" [--params JSON | --params-file FILE]
 	gql exec  <file.db|file.gqlite> "<cypher>" [--params JSON | --params-file FILE]
 	gql stats <file.db|file.gqlite>
 	gql check <file.db|file.gqlite>
-	gql backup <file.db> <backup.db>
+	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb>
 	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
+	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
 	gql mcp   <file.db>
 	gql serve <file.db> [--listen ADDR] [--port N] [--user USER --password PASS]
 	                    [--reader-user USER --reader-password PASS]
@@ -78,9 +98,9 @@ func usage() {
 	gql serve-root <directory> [--listen ADDR] [--port N] [--user USER --password PASS]
 	                         [--reader-user USER --reader-password PASS]
 	                         [--writer-user USER --writer-password PASS]
-                         [--tls-cert FILE --tls-key FILE]
+	                         [--tls-cert FILE --tls-key FILE]
+	gql version
 `)
-	os.Exit(2)
 }
 
 func openCLI(path string) (*db.DB, error) {
@@ -90,15 +110,20 @@ func openCLI(path string) (*db.DB, error) {
 	return db.Open(path)
 }
 
-func needArgs(args []string, n int) {
+func needExactArgs(args []string, n int) {
+	if len(args) != n {
+		fatal(fmt.Errorf("expected %d argument(s), got %d", n, len(args)))
+	}
+}
+
+func needAtLeastArgs(args []string, n int) {
 	if len(args) < n {
-		fmt.Fprintln(os.Stderr, "gql: missing arguments")
-		usage()
+		fatal(fmt.Errorf("expected at least %d argument(s), got %d", n, len(args)))
 	}
 }
 
 func cmdInit(args []string) {
-	needArgs(args, 1)
+	needExactArgs(args, 1)
 	d, err := openCLI(args[0])
 	if err != nil {
 		fatal(err)
@@ -109,6 +134,10 @@ func cmdInit(args []string) {
 
 // splitQueryArgs separates the cypher text from --params / --params-file flags.
 func splitQueryArgs(args []string) (query string, paramsJSON string, err error) {
+	if len(args) < 2 {
+		return "", "", fmt.Errorf("expected database path and cypher argument")
+	}
+	querySeen := false
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
 		case "--params":
@@ -131,7 +160,11 @@ func splitQueryArgs(args []string) (query string, paramsJSON string, err error) 
 			if strings.HasPrefix(args[i], "--") {
 				return "", "", fmt.Errorf("unknown flag %q", args[i])
 			}
+			if querySeen {
+				return "", "", fmt.Errorf("multiple cypher arguments; quote the statement as one argument")
+			}
 			query = args[i]
+			querySeen = true
 		}
 	}
 	if query == "" {
@@ -141,7 +174,7 @@ func splitQueryArgs(args []string) (query string, paramsJSON string, err error) 
 }
 
 func cmdQuery(args []string) {
-	needArgs(args, 2)
+	needAtLeastArgs(args, 2)
 	query, paramsJSON, err := splitQueryArgs(args)
 	if err != nil {
 		fatal(err)
@@ -165,7 +198,7 @@ func cmdQuery(args []string) {
 }
 
 func cmdStats(args []string) {
-	needArgs(args, 1)
+	needExactArgs(args, 1)
 	d, err := openCLI(args[0])
 	if err != nil {
 		fatal(err)
@@ -177,7 +210,7 @@ func cmdStats(args []string) {
 }
 
 func cmdCheck(args []string) {
-	needArgs(args, 1)
+	needExactArgs(args, 1)
 	d, err := openCLI(args[0])
 	if err != nil {
 		fatal(err)
@@ -190,7 +223,10 @@ func cmdCheck(args []string) {
 }
 
 func cmdBackup(args []string) {
-	needArgs(args, 2)
+	needExactArgs(args, 2)
+	if !strings.HasSuffix(args[1], ".gqlb") && strings.HasSuffix(args[0], ".gqlite") != strings.HasSuffix(args[1], ".gqlite") {
+		fatal(fmt.Errorf("backup cannot change storage format; use a matching destination suffix or a .gqlb archive"))
+	}
 	d, err := openCLI(args[0])
 	if err != nil {
 		fatal(err)
@@ -222,7 +258,10 @@ func cmdBackup(args []string) {
 }
 
 func cmdRestore(args []string) {
-	needArgs(args, 2)
+	needExactArgs(args, 2)
+	if strings.HasSuffix(args[0], ".gqlite") && !strings.HasSuffix(args[1], ".gqlite") {
+		fatal(fmt.Errorf("native .gqlite restore requires a .gqlite destination; cross-format conversion is not supported"))
+	}
 	var err error
 	if strings.HasSuffix(args[0], ".gqlite") && strings.HasSuffix(args[1], ".gqlite") {
 		err = db.RestoreSingleFile(args[0], args[1])
@@ -235,6 +274,14 @@ func cmdRestore(args []string) {
 	fmt.Printf("restore OK: %s\n", args[1])
 }
 
+func cmdConvert(args []string) {
+	needExactArgs(args, 2)
+	if err := db.Convert(args[0], args[1]); err != nil {
+		fatal(err)
+	}
+	fmt.Printf("convert OK: %s\n", args[1])
+}
+
 func printResult(res *cypher.Result) {
 	out := map[string]any{"columns": res.Columns, "rows": res.Rows}
 	b, err := json.MarshalIndent(out, "", "  ")
@@ -245,7 +292,7 @@ func printResult(res *cypher.Result) {
 }
 
 func cmdMCP(args []string) {
-	needArgs(args, 1)
+	needExactArgs(args, 1)
 	if err := mcpserver.Run(args[0]); err != nil {
 		fatal(err)
 	}
@@ -254,9 +301,12 @@ func cmdMCP(args []string) {
 // cmdServe opens the database and serves it over the Bolt wire protocol on a TCP port,
 // compatible with standard neo4j drivers (e.g. bolt://localhost:<port>).
 func cmdServe(args []string) {
-	needArgs(args, 1)
+	needAtLeastArgs(args, 1)
 	dbPath := args[0]
-	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile := parseServeOptions(args[1:])
+	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile, err := parseServeOptions(args[1:])
+	if err != nil {
+		fatal(err)
+	}
 	webEnabled, webPort, webListen, err := parseWebOptions(args[1:])
 	if err != nil {
 		fatal(err)
@@ -331,7 +381,19 @@ func parseWebOptions(args []string) (enabled bool, port, listen string, err erro
 			}
 			enabled, listen = true, args[i+1]
 			i++
+		case "--port", "-p", "--listen", "--user", "--password",
+			"--reader-user", "--reader-password", "--writer-user", "--writer-password",
+			"--tls-cert", "--tls-key":
+			if i+1 >= len(args) {
+				return false, "", "", fmt.Errorf("missing value for %s", args[i])
+			}
+			i++
+		default:
+			return false, "", "", fmt.Errorf("unknown flag %q", args[i])
 		}
+	}
+	if err := validatePort("--web-port", port); err != nil {
+		return false, "", "", err
 	}
 	return enabled, port, listen, nil
 }
@@ -350,9 +412,12 @@ func validateWebSecurity(listen string) error {
 // Each immediate subdirectory is opened as a database; gql is created as the
 // default when absent. Network and authentication options mirror serve.
 func cmdServeRoot(args []string) {
-	needArgs(args, 1)
+	needAtLeastArgs(args, 1)
 	root := args[0]
-	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile := parseServeOptions(args[1:])
+	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile, err := parseServeOptions(args[1:])
+	if err != nil {
+		fatal(err)
+	}
 	m, err := db.OpenManager(root)
 	if err != nil {
 		fatal(err)
@@ -388,82 +453,115 @@ func cmdServeRoot(args []string) {
 	}
 }
 
-func parseServeOptions(args []string) (port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile string) {
+func parseServeOptions(args []string) (port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile string, err error) {
 	port, listen = "7687", "127.0.0.1"
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--port", "-p":
-			if i+1 < len(args) {
-				port = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			port, i = value, next
 		case "--listen":
-			if i+1 < len(args) {
-				listen = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			listen, i = value, next
 		case "--user":
-			if i+1 < len(args) {
-				user = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			user, i = value, next
 		case "--password":
-			if i+1 < len(args) {
-				password = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			password, i = value, next
 		case "--reader-user":
-			if i+1 < len(args) {
-				readerUser = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			readerUser, i = value, next
 		case "--reader-password":
-			if i+1 < len(args) {
-				readerPassword = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			readerPassword, i = value, next
 		case "--writer-user":
-			if i+1 < len(args) {
-				writerUser = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			writerUser, i = value, next
 		case "--writer-password":
-			if i+1 < len(args) {
-				writerPassword = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			writerPassword, i = value, next
 		case "--tls-cert":
-			if i+1 < len(args) {
-				certFile = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			certFile, i = value, next
 		case "--tls-key":
-			if i+1 < len(args) {
-				keyFile = args[i+1]
-				i++
+			value, next, valueErr := requiredFlagValue(args, i)
+			if valueErr != nil {
+				return "", "", "", "", "", "", "", "", "", "", valueErr
 			}
+			keyFile, i = value, next
 		case "--web-port", "--web-listen":
 			// These belong to the optional HTTP listener. Consume their
 			// values here so the legacy Bolt options that follow remain
 			// order-independent; parseWebOptions validates them separately.
-			if i+1 < len(args) {
-				i++
+			if i+1 >= len(args) {
+				return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("missing value for %s", args[i])
 			}
+			i++
+		case "--web":
+			// Parsed separately by parseWebOptions.
+		default:
+			return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("unknown flag %q", args[i])
 		}
 	}
 	if (user == "") != (password == "") {
-		fatal(fmt.Errorf("--user and --password must be supplied together"))
+		return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("--user and --password must be supplied together")
 	}
 	if (readerUser == "") != (readerPassword == "") {
-		fatal(fmt.Errorf("--reader-user and --reader-password must be supplied together"))
+		return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("--reader-user and --reader-password must be supplied together")
 	}
 	if (writerUser == "") != (writerPassword == "") {
-		fatal(fmt.Errorf("--writer-user and --writer-password must be supplied together"))
+		return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("--writer-user and --writer-password must be supplied together")
 	}
 	if (certFile == "") != (keyFile == "") {
-		fatal(fmt.Errorf("--tls-cert and --tls-key must be supplied together"))
+		return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("--tls-cert and --tls-key must be supplied together")
 	}
-	return
+	if err := validatePort("--port", port); err != nil {
+		return "", "", "", "", "", "", "", "", "", "", err
+	}
+	return port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile, nil
+}
+
+func requiredFlagValue(args []string, index int) (string, int, error) {
+	if index+1 >= len(args) {
+		return "", index, fmt.Errorf("missing value for %s", args[index])
+	}
+	return args[index+1], index + 1, nil
+}
+
+func validatePort(flag, value string) error {
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("%s must be an integer between 0 and 65535, got %q", flag, value)
+	}
+	return nil
 }
 
 func configuredUsers(user, password, readerUser, readerPassword, writerUser, writerPassword string) map[string]boltserver.User {

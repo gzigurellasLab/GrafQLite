@@ -137,6 +137,33 @@ func TestRestoreArchiveRejectsManifestMismatch(t *testing.T) {
 	}
 }
 
+func TestRestoreArchiveRejectsNativeArchiveForDirectoryDestination(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "source.gqlite")
+	store, err := OpenSingleFile(source, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Commit([]Mutation{{Op: opCreateNode, ID: 1, Props: graph.Properties{"name": "native"}}}); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(root, "native.gqlb")
+	if err := store.BackupArchive(archive); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	destination := filepath.Join(root, "restored.db")
+	if err := RestoreArchive(archive, destination); err == nil {
+		t.Fatal("native archive was accepted as a directory-backed restore")
+	}
+	if _, err := os.Stat(destination); !os.IsNotExist(err) {
+		t.Fatalf("rejected restore left destination behind: %v", err)
+	}
+}
+
 func TestRestoreArchiveRejectsUnsupportedVersionsWithoutOutput(t *testing.T) {
 	for _, version := range []string{"GrafQLite backup v1", "GrafQLite backup v99"} {
 		t.Run(version, func(t *testing.T) {

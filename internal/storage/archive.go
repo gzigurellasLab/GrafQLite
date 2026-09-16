@@ -242,6 +242,9 @@ func RestoreArchive(source, destination string) (err error) {
 		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
 			return fmt.Errorf("storage: unsafe backup entry %q", entry.Name)
 		}
+		if clean == backupNativeFileName {
+			return fmt.Errorf("storage: native backup archive requires a .gqlite destination")
+		}
 		if clean == ".gqlb-version" {
 			in, err := entry.Open()
 			if err != nil {

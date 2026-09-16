@@ -92,6 +92,9 @@ func TestSplitQueryArgs(t *testing.T) {
 	if _, _, err = splitQueryArgs([]string{"x.db", `RETURN 1`, "--bogus"}); err == nil {
 		t.Error("expected error for unknown flag")
 	}
+	if _, _, err = splitQueryArgs([]string{"x.db", "RETURN", "1"}); err == nil {
+		t.Error("expected error for multiple cypher arguments")
+	}
 }
 
 func TestParseWebOptions(t *testing.T) {
@@ -110,7 +113,10 @@ func TestParseWebOptions(t *testing.T) {
 	if _, _, _, err = parseWebOptions([]string{"--web-port"}); err == nil {
 		t.Fatal("expected an error for a dangling --web-port flag")
 	}
-	boltPort, _, _, _, _, _, _, _, _, _ := parseServeOptions([]string{"--web", "--web-port", "9090", "--port", "9999"})
+	boltPort, _, _, _, _, _, _, _, _, _, err := parseServeOptions([]string{"--web", "--web-port", "9090", "--port", "9999"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if boltPort != "9999" {
 		t.Fatalf("Bolt port after web flags = %q, want 9999", boltPort)
 	}
@@ -121,6 +127,16 @@ func TestParseWebOptions(t *testing.T) {
 	}
 	if err := validateWebSecurity("0.0.0.0"); err == nil {
 		t.Error("expected non-loopback web bind to be rejected")
+	}
+
+	if _, _, _, _, _, _, _, _, _, _, err := parseServeOptions([]string{"--unknown"}); err == nil {
+		t.Error("expected unknown serve flag to be rejected")
+	}
+	if _, _, _, _, _, _, _, _, _, _, err := parseServeOptions([]string{"--port"}); err == nil {
+		t.Error("expected dangling serve flag to be rejected")
+	}
+	if _, _, _, _, _, _, _, _, _, _, err := parseServeOptions([]string{"--port", "70000"}); err == nil {
+		t.Error("expected out-of-range port to be rejected")
 	}
 }
 

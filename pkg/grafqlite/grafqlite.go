@@ -98,6 +98,13 @@ func RestoreSingleFile(source, destination string) error {
 	return db.RestoreSingleFile(source, destination)
 }
 
+// Convert copies a database into a new storage format selected by the
+// destination suffix. A .gqlite destination is a native single file; any
+// other destination is directory-backed. The destination must not exist.
+func Convert(source, destination string) error {
+	return db.Convert(source, destination)
+}
+
 func cloneRows(rows [][]any) [][]any {
 	if rows == nil {
 		return nil
