@@ -14,14 +14,17 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-go run ./cmd/graphdb exec "$tmp/graph.db" \
+server_bin="$tmp/graphdb"
+go build -o "$server_bin" ./cmd/graphdb
+
+"$server_bin" exec "$tmp/graph.db" \
   'CREATE (:Person {name:"Alice", age:30})' >/dev/null
-go run ./cmd/graphdb serve "$tmp/graph.db" \
+"$server_bin" serve "$tmp/graph.db" \
   --port 0 --web --web-port 18080 >"$server_log" 2>&1 &
 server_pid=$!
 
-for _ in $(seq 1 120); do
-  if curl --fail --silent http://127.0.0.1:18080/ >/dev/null; then
+for _ in $(seq 1 240); do
+  if curl --fail --silent --max-time 1 http://127.0.0.1:18080/ >/dev/null; then
     wait "$server_pid"
     exit $?
   fi

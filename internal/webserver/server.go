@@ -8,6 +8,7 @@ import (
 	"strings"
 )
 
+//go:embed static/*
 var staticFiles embed.FS
 
 type Server struct{ db *db.DB }
