@@ -2,8 +2,8 @@
 # Automated verification for the GrafQLite project.
 #
 # Runs, in order:
-#   1. go build ./...          — everything compiles
-#   2. go vet ./...            — static checks
+#   1. go build ./cmd/... ./internal/... ./pkg/... — everything compiles
+#   2. go vet ./cmd/... ./internal/... ./pkg/...   — static checks
 #   3. tests                   — fast mode uses go test; full mode uses -race
 #   4. coverage gate           — Cypher has a floor and a higher target
 #   5. MCP end-to-end demo     — an MCP client drives the real server binary over stdio
@@ -22,13 +22,15 @@ MCP_COVERAGE_FLOOR="${MCP_COVERAGE_FLOOR:-30.0}"
 BOLTSERVER_COVERAGE_FLOOR="${BOLTSERVER_COVERAGE_FLOOR:-45.0}"
 WEBSERVER_COVERAGE_FLOOR="${WEBSERVER_COVERAGE_FLOOR:-40.0}"
 GRAFQLITE_COVERAGE_FLOOR="${GRAFQLITE_COVERAGE_FLOOR:-40.0}"
-MODE="${1:-full}"
-if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ] && [ "$MODE" != "coverage" ] && [ "$MODE" != "tck" ] && [ "$MODE" != "release" ] && [ "$MODE" != "static" ] && [ "$MODE" != "frontend" ]; then
-    echo "usage: $0 [fast|full|coverage|tck|release|static|frontend]" >&2
+MODE="${1:-fast}"
+if [ "$MODE" != "fast" ] && [ "$MODE" != "full" ] && [ "$MODE" != "coverage" ] && [ "$MODE" != "tck" ] && [ "$MODE" != "release" ] && [ "$MODE" != "static" ] && [ "$MODE" != "backend" ] && [ "$MODE" != "frontend" ] && [ "$MODE" != "frontend-e2e" ]; then
+    echo "usage: $0 [fast|full|backend|coverage|tck|release|static|frontend|frontend-e2e]" >&2
     exit 2
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
+
+GO_PACKAGES=(./cmd/... ./internal/... ./pkg/...)
 
 ensure_frontend_dependencies() {
     if [ ! -x "$ROOT/webapp/node_modules/.bin/esbuild" ] || \
@@ -52,17 +54,21 @@ build_web_assets() {
     fi
 }
 
-if [ "$MODE" = "frontend" ]; then
+if [ "$MODE" = "frontend" ] || [ "$MODE" = "frontend-e2e" ]; then
     echo "==> frontend quality checks"
     ensure_frontend_dependencies
     npm run check --prefix "$ROOT/webapp"
     build_web_assets
+    if [ "$MODE" = "frontend-e2e" ]; then
+        echo "==> browser smoke tests"
+        npm run test:browser --prefix "$ROOT/webapp"
+    fi
     exit 0
 fi
 
 if [ "$MODE" = "static" ]; then
     echo "==> 0/3 gofmt"
-    UNFORMATTED="$(gofmt -l .)"
+    UNFORMATTED="$(gofmt -l cmd internal pkg)"
     if [ -n "$UNFORMATTED" ]; then
         echo "FAIL: files not gofmt-formatted:"
         echo "$UNFORMATTED"
@@ -71,33 +77,28 @@ if [ "$MODE" = "static" ]; then
     echo "==> 1/3 web editor assets"
     build_web_assets
     echo "==> 2/3 go build"
-    go build ./...
+    go build "${GO_PACKAGES[@]}"
     echo "==> 3/3 go vet"
-    go vet ./...
-    exit 0
-fi
-
-echo "==> web editor assets"
-build_web_assets
-
-if [ "$MODE" = "release" ]; then
-    echo "==> release preflight: full repository checks"
-    "$ROOT/check.sh" full
-    echo "==> release preflight: blocking reproducible gates"
-    bash tests/gates/durability/recovery_gate.sh
-    bash tests/gates/durability/host_tmpfs_gate.sh
-    bash tests/gates/compatibility/version_matrix_gate.sh
-    bash tests/gates/security/bolt_security_gate.sh
-    bash tests/gates/performance/benchmark_gate.sh
-    bash tests/gates/fuzz/fuzz_gate.sh
-    bash tests/gates/compatibility/gap_matrix_gate.sh
-    bash tests/gates/compatibility/release_readiness_gate.sh
-    echo "RELEASE PREFLIGHT PASSED (CI Neo4j/TCK evidence still required)"
+    go vet "${GO_PACKAGES[@]}"
     exit 0
 fi
 
 BIN="$(mktemp -d)"
 trap 'rm -rf "$BIN"' EXIT
+
+if [ "$MODE" = "backend" ]; then
+    echo "==> backend format, build, vet and tests"
+    UNFORMATTED="$(gofmt -l cmd internal pkg)"
+    if [ -n "$UNFORMATTED" ]; then
+        echo "FAIL: files not gofmt-formatted:"
+        echo "$UNFORMATTED"
+        exit 1
+    fi
+    go build "${GO_PACKAGES[@]}"
+    go vet "${GO_PACKAGES[@]}"
+    go test "${GO_PACKAGES[@]}"
+    exit 0
+fi
 
 if [ "$MODE" = "tck" ]; then
     if [ -z "${TCK_FEATURES:-}" ]; then
@@ -116,8 +117,29 @@ if [ "$MODE" = "tck" ]; then
     exit 0
 fi
 
+if [ "$MODE" = "release" ]; then
+    echo "==> release preflight: full repository checks"
+    "$ROOT/check.sh" full
+    echo "==> release preflight: blocking reproducible gates"
+    bash tests/gates/durability/recovery_gate.sh
+    bash tests/gates/durability/host_tmpfs_gate.sh
+    bash tests/gates/compatibility/version_matrix_gate.sh
+    bash tests/gates/security/bolt_security_gate.sh
+    bash tests/gates/performance/benchmark_gate.sh
+    bash tests/gates/fuzz/fuzz_gate.sh
+    bash tests/gates/compatibility/gap_matrix_gate.sh
+    bash tests/gates/compatibility/release_readiness_gate.sh
+    echo "RELEASE PREFLIGHT PASSED (CI Neo4j/TCK evidence still required)"
+    exit 0
+fi
+
+if [ "$MODE" != "coverage" ]; then
+    echo "==> web editor assets"
+    build_web_assets
+fi
+
 echo "==> 0/5 gofmt"
-UNFORMATTED="$(gofmt -l .)"
+UNFORMATTED="$(gofmt -l cmd internal pkg)"
 if [ -n "$UNFORMATTED" ]; then
     echo "FAIL: files not gofmt-formatted:"
     echo "$UNFORMATTED"
@@ -126,17 +148,17 @@ fi
 
 if [ "$MODE" != "coverage" ]; then
     echo "==> 1/5 go build"
-    go build ./...
+    go build "${GO_PACKAGES[@]}"
 
     echo "==> 2/6 go vet"
-    go vet ./...
+    go vet "${GO_PACKAGES[@]}"
 
     if [ "$MODE" = "full" ]; then
         echo "==> 3/6 go test -race (full)"
-        go test -race ./...
+        go test -race "${GO_PACKAGES[@]}"
     else
         echo "==> 3/6 go test (fast)"
-        go test ./...
+        go test "${GO_PACKAGES[@]}"
     fi
 fi
 

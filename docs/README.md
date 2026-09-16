@@ -74,12 +74,22 @@ compatibility claims.
 
 ## Build and verify
 
-Requires Go 1.26.6 or newer, matching the `go` directive in `go.mod`.
+Requires Go 1.26.6 or newer, matching the `go` directive in `go.mod`, and
+Node.js 22 or newer for the web editor. Run `./tools/doctor.sh` to inspect the
+local environment, or `./tools/bootstrap.sh` to install locked frontend
+dependencies and build the local CLI/assets.
+
+Agents installing the executable for users can follow the dedicated
+[binary installation runbook](../AGENTS.install.md). Developer setup remains
+documented in this guide and `CONTRIBUTING.md`.
 
 ```sh
-go build ./...
-go test ./...
-go vet ./...
+go build ./cmd/... ./internal/... ./pkg/...
+go test ./cmd/... ./internal/... ./pkg/...
+go vet ./cmd/... ./internal/... ./pkg/...
+./check.sh backend       # Go-only verification
+./check.sh frontend      # lint, typecheck, unit tests and asset freshness
+./check.sh frontend-e2e  # frontend checks plus Playwright smoke tests
 npm run build --prefix webapp
 ./check.sh fast   # quick local checks
 ./check.sh full   # race-enabled and integration checks
@@ -87,6 +97,9 @@ npm run build --prefix webapp
 ./check.sh release   # full checks plus reproducible 1.0 release gates
 TCK_FEATURES=/path/to/opencypher/tck/features TCK_STRICT=1 ./check.sh tck
 ```
+
+The explicit Go package patterns keep `go` from discovering incidental Go
+source shipped inside frontend dependencies under `webapp/node_modules/`.
 
 The remote CI splits static checks, package-level race tests, coverage, smoke
 tests, the strict openCypher TCK and disk benchmarks into independent jobs. The
@@ -254,6 +267,27 @@ paths without an explicit `.gqlite` suffix.
 The public `db.Open` API also selects the native backend automatically for
 `.gqlite` paths; other paths retain the directory-backed compatibility mode.
 
+### Switching storage formats
+
+The path suffix is a format selector when a database is opened:
+
+| Source | Same-format backup/restore destination | Format produced |
+| --- | --- | --- |
+| `source.db` | `backup.db`, `restored.db` | directory-backed snapshot/WAL |
+| `source.gqlite` | `backup.gqlite`, `restored.gqlite` | native single file |
+| either source | `backup.gqlb` | archive preserving the source format |
+
+Renaming a directory or file does not change its storage format. Cross-format
+backup/restore is rejected. Use `gql convert source.db target.gqlite` or
+`gql convert source.gqlite target.db` to create a new database in the other
+format. The destination must not already exist; conversion stages the output,
+copies the graph and vector entities, preserves schema catalogs, migration
+level, and read-only mode, validates integrity, and then publishes it
+atomically. The destination receives a new database identity, while the source
+is left unchanged. There is no in-place conversion: validate the target with
+`gql check` before cutting consumers over, and retain the original until the
+migration is verified.
+
 The normative byte layout and versioning policy are documented in
 [`operations/single-file-format.md`](operations/single-file-format.md)
 and [`compatibility/versioning-policy.md`](compatibility/versioning-policy.md).
@@ -292,8 +326,9 @@ relationship to edit its properties or remove it. Use `--web-port` or
 rejected because the editor has write access and does not add authentication.
 
 The editor source lives in `webapp/` and is bundled into the Go binary's
-embedded assets. After changing the React UI, run `npm install && npm run build`
-from that directory before rebuilding GrafQLite.
+embedded assets. After changing the React UI, run `npm ci --prefix webapp` once
+and then `npm run build --prefix webapp`, or use `./check.sh frontend` to run
+the complete frontend check and asset freshness validation.
 
 For a deliberate network bind, specify `--listen` and enable authentication;
 the CLI refuses unauthenticated non-loopback binds:

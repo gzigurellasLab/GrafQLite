@@ -1,4 +1,5 @@
 bin/*
 **/node_modules/
+**/.venv/
 webapp/test-results/
 webapp/playwright-report/

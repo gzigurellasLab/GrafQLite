@@ -1,3 +1,13 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="internal/webserver/static/brand/grafqlite-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="internal/webserver/static/brand/grafqlite-logo-light.png">
+    <img src="internal/webserver/static/brand/grafqlite-logo-light.png" alt="GrafQLite logo" width="760">
+  </picture>
+</p>
+
+<p align="center">A compact, local-first property-graph database for Go and AI-agent memory.</p>
+
 # GrafQLite
 
 GrafQLite is a compact Go property-graph database with an openCypher query
@@ -5,18 +15,46 @@ engine, durable storage, and optional Neo4j-oriented interfaces. It can run
 inside Go code through the public `pkg/grafqlite` SDK, as a local `gql` command,
 over Bolt, through MCP, or with the bundled browser graph editor.
 
+## Web editor demo
+
+The bundled graph editor executes an openCypher query, presents the matching
+nodes in a table, and opens a selected result in the graph canvas:
+
+<p align="center">
+  <video controls muted playsinline width="960">
+    <source src="grafqlite-movies-demo.mp4" type="video/mp4">
+    <a href="grafqlite-movies-demo.mp4">Watch the GrafQLite Movies demo</a>
+  </video>
+</p>
+
+GrafQLite was developed for local AI-agent memory: a graph store that lives
+next to the agent, is embedded in the application, and requires no database
+infrastructure to administer. Neo4j and other graph databases provide the
+right conceptual model, but are often too external, operationally heavy, or
+dependent on a separate service for this use case. GrafQLite keeps the graph
+model and Cypher workflow while making the database local, portable, and
+zero-ops.
+
 It is not a drop-in replacement for Neo4j. Cypher and Bolt compatibility are
 deliberately scoped and tracked in the [compatibility gap
 matrix](docs/compatibility/gap-matrix.md). The repository has a 1.0 release
 contract, but a green local test run is not by itself a production-readiness
 claim; see [release readiness](docs/compatibility/release-readiness.md).
 
+Agents working in a fresh checkout can use the [installation runbook](AGENTS.install.md);
+the short [AGENTS.md](AGENTS.md) entry point points to it.
+
+To install the CLI into the current user's OS environment, run
+`./tools/install.sh` (default: `~/.local/bin`). For a system-wide installation,
+use `sudo ./tools/install.sh --prefix /usr/local/bin`.
+
 ## Quick start
 
-Requires Go 1.26.6 or newer.
+Requires Go 1.26.6 or newer. To install the locked frontend dependencies and
+build the CLI and embedded web assets in one step, run `./tools/bootstrap.sh`.
 
 ```sh
-go build -o bin/gql ./cmd/graphdb
+./tools/build.sh
 
 # A .gqlite path is a native single-file database.
 ./bin/gql init ./people.gqlite
@@ -29,8 +67,25 @@ go build -o bin/gql ./cmd/graphdb
 ```
 
 The command also accepts a directory path such as `./people.db`; that selects
-the directory-backed snapshot/WAL format. Use `.gqlite` when you want one
-portable file.
+the directory-backed snapshot/WAL format. This is the compatibility-oriented
+layout: the database is a directory containing its snapshot, WAL segments, and
+schema catalogs. Use `.gqlite` when you want one portable file containing the
+same logical database state.
+
+The suffix selects the format when a database is opened; renaming a path does
+not convert it. Backups and restores must keep the same format: use a directory
+destination for a directory-backed source and a `.gqlite` destination for a
+native source. A `.gqlb` archive preserves the source format as well. To switch
+formats, convert into a new path:
+
+```sh
+./bin/gql convert ./people.db ./people.gqlite
+./bin/gql check ./people.gqlite
+```
+
+`convert` refuses an existing destination, builds it atomically, and preserves
+the graph, vectors, schema catalogs, migration level, and read-only mode. The
+destination gets a new database identity; the source remains unchanged.
 
 ## CLI
 
@@ -46,6 +101,7 @@ usage text.
 | `gql check PATH` | Validate storage and schema catalogs |
 | `gql backup PATH DEST` | Create a validated native copy or `.gqlb` archive |
 | `gql restore SOURCE DEST` | Restore a native file or `.gqlb` archive |
+| `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
 | `gql serve PATH` | Serve the database over Bolt |
 | `gql serve-root DIRECTORY` | Serve a catalog of named databases over Bolt |
 | `gql mcp PATH` | Serve MCP over stdio |
@@ -180,12 +236,15 @@ Run the repository checks from the repository root. `check.sh` also verifies
 the bundled web assets, so Node.js/npm must be available:
 
 ```sh
+./check.sh            # same as fast
 ./check.sh fast       # build, vet, tests, coverage floors, smoke demos
 ./check.sh full       # fast checks with the race detector
-./check.sh coverage   # coverage gates only
+./check.sh backend    # Go-only format, build, vet and tests
+./check.sh coverage   # Go coverage gates only
 ./check.sh release    # full checks plus reproducible release gates
 ./check.sh static     # shared format, asset build, build and vet checks
 ./check.sh frontend   # ESLint, TypeScript, Vitest and asset checks
+./check.sh frontend-e2e # frontend checks plus browser smoke tests
 ```
 
 The optional openCypher TCK requires a checked-out feature directory:
@@ -208,7 +267,8 @@ frontend check; browser smoke tests additionally require Chromium:
 npm ci --prefix webapp
 npx --prefix webapp playwright install chromium
 ./check.sh frontend
-go build -o bin/gql ./cmd/graphdb
+./check.sh frontend-e2e  # requires a locally installed Playwright browser
+./tools/build.sh
 ```
 
 ## Repository map
@@ -227,6 +287,9 @@ go build -o bin/gql ./cmd/graphdb
 | `tests/gates` | Blocking durability, security, compatibility, fuzz, and performance gates |
 | `tests/differential`, `tests/interop` | Neo4j comparisons and driver interoperability |
 | `docs` | Product contracts, operations, release policy, and review history |
+| `tools/build.sh` | Build the local `gql` binary into `bin/gql` |
+| `tools/bootstrap.sh` | Install locked frontend dependencies and build local assets/binary |
+| `tools/doctor.sh` | Check required and optional local development tools |
 
 ## Project gaps to close
 

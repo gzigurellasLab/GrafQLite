@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 TMP="$(mktemp -d)"
 PORT="${TLS_INTEROP_PORT:-17689}"
-PYBIN="${PYBIN:-$ROOT/tests/interop/.venv/bin/python}"
+PYBIN="${PYBIN:-}"
 SERVER_PID=""
 cleanup() {
   if [ -n "$SERVER_PID" ]; then
@@ -17,6 +17,13 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap cleanup EXIT INT TERM
+
+if [ -z "$PYBIN" ]; then
+  python3 -m venv "$TMP/venv"
+  PYBIN="$TMP/venv/bin/python"
+  "$PYBIN" -m pip install --quiet --upgrade pip
+  "$PYBIN" -m pip install --quiet -r "$ROOT/requirements-ci.txt"
+fi
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -keyout "$TMP/server.key" -out "$TMP/server.crt" \

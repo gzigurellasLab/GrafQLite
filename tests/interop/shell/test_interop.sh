@@ -6,16 +6,18 @@
 # package.json before running. Prints a combined pass/fail summary; exits non-zero if any client fails
 # or the server never becomes ready.
 
-set -u
+set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT" || exit 1
 INTEROP="$ROOT/tests/interop"
 DIFFERENTIAL="$ROOT/tests/differential"
 PORT="${GRAPHDB_PORT:-7687}"
-DBFILE="$(mktemp -d)/graph.db"
-LOG="$(mktemp -t gql-serve.XXXXXX.log)"
-PYBIN="$INTEROP/.venv/bin/python"
+TMP="$(mktemp -d -t grafqlite-interop.XXXXXX)"
+DBFILE="$TMP/graph.db"
+LOG="$TMP/server.log"
+PYBIN="$TMP/venv/bin/python"
+TSROOT="$TMP/typescript"
 
 SERVER_PID=""
 cleanup() {
@@ -23,24 +25,22 @@ cleanup() {
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
-  rm -f "$LOG"
+  rm -rf "$TMP"
 }
 trap cleanup EXIT INT TERM
 
 echo "==> Building gql"
 go build -o /tmp/gql ./cmd/graphdb || { echo "build failed"; exit 1; }
 
-# --- Python driver: isolated venv + neo4j (idempotent) ---------------------------
-if [ ! -x "$PYBIN" ] || ! "$PYBIN" -c "import neo4j" >/dev/null 2>&1; then
-  python3 -m venv "$INTEROP/.venv" >/dev/null 2>&1 || { echo "failed to create Python venv"; exit 1; }
-  "$PYBIN" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || { echo "failed to upgrade pip"; exit 1; }
-  "$PYBIN" -m pip install --quiet -r "$ROOT/requirements-ci.txt" >/dev/null 2>&1 || { echo "failed to install neo4j (Python)"; exit 1; }
-fi
+# --- Python driver: isolated temporary venv + neo4j ------------------------------
+python3 -m venv "$TMP/venv"
+"$PYBIN" -m pip install --quiet --upgrade pip
+"$PYBIN" -m pip install --quiet -r "$ROOT/requirements-ci.txt"
 
-# --- TypeScript driver: npm deps from package.json (idempotent) ------------------
-if [ ! -d "$INTEROP/typescript/node_modules" ]; then
-  ( cd "$INTEROP/typescript" && npm install --no-audit --no-fund >/dev/null 2>&1 ) || { echo "failed to install TypeScript Neo4j driver"; exit 1; }
-fi
+# --- TypeScript driver: locked npm deps in a temporary directory ------------------
+mkdir -p "$TSROOT"
+cp "$INTEROP/typescript/package.json" "$INTEROP/typescript/package-lock.json" "$TSROOT/"
+npm ci --prefix "$TSROOT" --ignore-scripts --no-audit --no-fund
 
 # Optional full-fidelity dump parity run. It loads the official Neo4j example
 # dumps with neo4j-admin, mirrors them through Bolt into gql, and compares a
@@ -72,7 +72,7 @@ fi
 
 if [ "${TLS_INTEROP:-0}" = "1" ]; then
   echo "==> TLS Bolt smoke test"
-  "$DIFFERENTIAL/bolt/test_tls.sh"
+  PYBIN="$PYBIN" "$DIFFERENTIAL/bolt/test_tls.sh"
 fi
 
 if [ -n "${EXPORT_IMPORT_SOURCE_URI:-}" ] && [ -n "${EXPORT_IMPORT_TARGET_URI:-}" ]; then
@@ -119,9 +119,9 @@ fi
 
 echo ""
 echo "===== TypeScript (neo4j-driver) ====="
-TSX="$INTEROP/typescript/node_modules/.bin/tsx"
+TSX="$TSROOT/node_modules/.bin/tsx"
 if [ -x "$TSX" ]; then
-  if ( cd "$INTEROP/typescript" && GRAPHDB_URI="bolt://localhost:$PORT" ./node_modules/.bin/tsx interop_ts.ts ); then
+  if GRAPHDB_URI="bolt://localhost:$PORT" "$TSX" "$INTEROP/typescript/interop_ts.ts"; then
     echo "TypeScript: PASS"
   else
     echo "TypeScript: FAIL"; ts_ok=0

@@ -7,14 +7,17 @@ matrix](docs/compatibility/gap-matrix.md). Compatibility claims require both
 tests and evidence; do not silently turn a partial or extension behavior into
 a supported guarantee.
 
+For binary installation, use the repository [installation runbook](AGENTS.install.md).
+For a development checkout, use `./tools/bootstrap.sh` as described below.
+
 ## Local setup
 
 Install Go 1.26.6 or newer and Node.js 22 or newer. The shared checks install
 the locked frontend dependencies when needed:
 
 ```sh
-npm ci --prefix webapp
-./check.sh frontend
+./tools/doctor.sh
+./tools/bootstrap.sh
 ```
 
 ## Verification
@@ -24,7 +27,9 @@ Run the relevant checks before opening a pull request:
 ```sh
 ./check.sh fast
 ./check.sh full
+./check.sh backend
 ./check.sh frontend
+./check.sh frontend-e2e
 ./check.sh static
 ```
 

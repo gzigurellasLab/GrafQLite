@@ -24,7 +24,7 @@ jobs:
           cache: true
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: webapp/package-lock.json
       - name: Run shared static checks
@@ -58,7 +58,7 @@ jobs:
           cache: true
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: webapp/package-lock.json
       - name: Run shared frontend checks
@@ -80,7 +80,7 @@ jobs:
       - name: Install pinned govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
       - name: Scan dependencies and packages
-        run: "$(go env GOPATH)/bin/govulncheck ./..."
+        run: "$(go env GOPATH)/bin/govulncheck ./cmd/... ./internal/... ./pkg/..."
 
   unit-tests:
     name: Unit and integration tests
@@ -93,7 +93,7 @@ jobs:
           cache: true
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: webapp/package-lock.json
       - name: Run shared fast checks
@@ -297,7 +297,7 @@ jobs:
       - name: Install JavaScript Bolt driver
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: tests/interop/typescript/package-lock.json
       - name: Install JavaScript interop dependencies
