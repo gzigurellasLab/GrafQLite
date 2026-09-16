@@ -27,6 +27,6 @@
     "@types/react-dom": "19.3.0",
     "eslint": "10.10.0",
     "typescript": "5.9.3",
-    "vitest": "3.2.4"
+    "vitest": "3.2.6"
   }
 }
