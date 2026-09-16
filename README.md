@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="internal/webserver/static/brand/grafqlite-logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="internal/webserver/static/brand/grafqlite-logo-light.png">
-    <img src="internal/webserver/static/brand/grafqlite-logo-light.png" alt="GrafQLite logo" width="760">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/grafqlite-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/grafqlite-logo-light.png">
+    <img src="assets/grafqlite-logo-light.png" alt="GrafQLite logo" width="760">
   </picture>
 </p>
 
@@ -22,8 +22,8 @@ nodes in a table, and opens a selected result in the graph canvas:
 
 <p align="center">
   <video controls muted playsinline width="960">
-    <source src="grafqlite-movies-demo.mp4" type="video/mp4">
-    <a href="grafqlite-movies-demo.mp4">Watch the GrafQLite Movies demo</a>
+    <source src="assets/grafqlite-movies-demo.mp4" type="video/mp4">
+    <a href="assets/grafqlite-movies-demo.mp4">Watch the GrafQLite Movies demo</a>
   </video>
 </p>
 
@@ -282,6 +282,7 @@ npx --prefix webapp playwright install chromium
 | `internal/bolt`, `internal/boltserver` | PackStream/Bolt protocol and server |
 | `internal/mcpserver` | MCP stdio server |
 | `internal/webserver` | Local HTTP API and embedded editor assets |
+| `assets` | README branding and WebUI demo media |
 | `webapp` | React graph editor source |
 | `pi` | Pi memory extension |
 | `tests/gates` | Blocking durability, security, compatibility, fuzz, and performance gates |
