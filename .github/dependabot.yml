@@ -15,10 +15,18 @@ updates:
     schedule:
       interval: monthly
     groups:
-      npm-dependencies:
+      npm-safe:
         applies-to: version-updates
         patterns:
           - "*"
+        exclude-patterns:
+          - "esbuild"
+          - "typescript"
+          - "vitest"
+          - "@types/node"
+        update-types:
+          - minor
+          - patch
   - package-ecosystem: github-actions
     directory: /
     schedule:
