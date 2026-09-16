@@ -46,6 +46,10 @@ builds `gql` into `~/.pi/memory/bin/` without modifying the checkout. Set
   maintenance. Mutations are committed.
 - `/memory` shows database statistics, or executes an openCypher statement.
 
+The design context for the current lexical retrieval pipeline, and its
+possible graph/vector retrieval extensions, is documented in the repository’s
+[research notes and references](../docs/research.md#agent-memory-and-retrieval).
+
 Memory nodes use the `Memory` label and have `id`, `content`, `kind`, `source`,
 `tags`, `created`, and `updated` properties. Tags are also represented as
 `(:Memory)-[:TAGGED]->(:Tag)` edges.

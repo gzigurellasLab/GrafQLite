@@ -67,6 +67,11 @@ backup format, release gates, and versioning rules are normative in
 intentional `EXTENSION`s, unsupported syntax, and out-of-scope Enterprise
 administration are not silently promoted to compatibility claims.
 
+The research and related-work context is collected separately in
+[research notes and references](research.md). Those references describe
+design influences and possible future directions; they are not additional
+compatibility claims.
+
 ## Build and verify
 
 Requires Go 1.26.6 or newer, matching the `go` directive in `go.mod`.
