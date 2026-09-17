@@ -28,6 +28,13 @@ graph exploration, search, pagination, Cypher queries, node and relationship
 editing, schema notes, and configurable layouts and themes. It has write
 access and is intentionally loopback-only by default.
 
+Query results are returned in bounded pages. The `/api/query` request accepts
+`offset` and `limit`; each response reports `totalRows`, `hasMore`,
+`truncated`, `canPage`, and the `serverLimit` (currently 1,000 rows per response). The
+editor's **Load more** action requests the next page, and exports include the
+rows loaded so far. Graph rendering has separate visible-node and
+relationship caps so a large result cannot make the browser unresponsive.
+
 Use `--web-port` or `--web-listen` to change the HTTP endpoint. The editor
 source lives in `webapp/` and its bundled assets are embedded in the Go binary.
 Frontend changes and asset freshness are checked by `./check.sh frontend`.

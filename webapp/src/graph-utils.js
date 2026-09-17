@@ -3,6 +3,18 @@ export function nodeTitle(node) {
   return String(props.name ?? props.title ?? node?.labels?.[0] ?? `Node ${node?.id ?? '?'}`);
 }
 
+export function isWriteQuery(query) {
+  const withoutComments = String(query || '')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\/\/.*$/gm, '');
+  const withoutLiterals = withoutComments
+    .replace(/'(?:\\.|''|[^'])*'/g, ' ')
+    .replace(/"(?:\\.|""|[^"])*"/g, ' ')
+    .replace(/`(?:``|[^`])*`/g, ' ');
+  return /\b(?:CREATE|MERGE|DELETE|SET|REMOVE|FOREACH|DROP|ALTER|RENAME|GRANT|REVOKE)\b/i.test(withoutLiterals)
+    || /\bCALL\s+[A-Za-z_][\w.]*(?:create|drop|delete|set|remove|alter|grant|revoke)[\w.]*/i.test(withoutLiterals);
+}
+
 export function mergeGraphs(base, addition) {
   const nodes = new Map(base.nodes.map((node) => [String(node.id), node]));
   const relationships = new Map(base.relationships.map((rel) => [String(rel.id), rel]));

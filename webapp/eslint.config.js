@@ -1,5 +1,6 @@
 const browserGlobals = {
   AbortController: 'readonly',
+  Blob: 'readonly',
   URL: 'readonly',
   URLSearchParams: 'readonly',
   Worker: 'readonly',

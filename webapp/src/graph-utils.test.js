@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusedNodes, mergeGraphs, nodeTitle } from './graph-utils.js';
+import { focusedNodes, isWriteQuery, mergeGraphs, nodeTitle } from './graph-utils.js';
 
 describe('graph utilities', () => {
   it('chooses a useful display title', () => {
@@ -26,5 +26,13 @@ describe('graph utilities', () => {
       relationships: [{ id: 1, start: 2, end: 3 }, { id: 2, start: 3, end: 4 }],
     };
     expect(focusedNodes(graph, { kind: 'node', id: '3' }, 3).map((node) => node.id)).toEqual([2, 3, 4]);
+  });
+
+  it('distinguishes read and write queries for read-only mode', () => {
+    expect(isWriteQuery('MATCH (n) RETURN n')).toBe(false);
+    expect(isWriteQuery('MATCH (n) SET n.seen = true RETURN n')).toBe(true);
+    expect(isWriteQuery('MATCH (n) RETURN "CREATE is a label"')).toBe(false);
+    expect(isWriteQuery('/* CREATE */ MATCH (n) RETURN n')).toBe(false);
+    expect(isWriteQuery('CALL db.create.setNodeVectorProperty(1, "embedding", [0.1])')).toBe(true);
   });
 });

@@ -210,6 +210,116 @@ func TestQueryReturnsGraphAndPersistsWrites(t *testing.T) {
 	if !writeResult.Mutated {
 		t.Fatal("write query was not marked mutated")
 	}
+	if writeResult.CanPage {
+		t.Fatal("write query must not be pageable because loading another page would re-run it")
+	}
+}
+
+func TestRelationshipTypeChangeReplacesRelationship(t *testing.T) {
+	handler := testServer(t)
+	body, _ := json.Marshal(map[string]any{"type": "FOLLOWS", "properties": map[string]any{"since": 2024}})
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPatch, "/api/relationships/0", bytes.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("relationship type change status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct{ ID string `json:"id"` }
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.ID == "" || response.ID == "0" {
+		t.Fatalf("expected replacement relationship id, got %+v", response)
+	}
+	var result queryResponse
+	body, _ = json.Marshal(map[string]any{"query": "MATCH ()-[r]->() RETURN type(r), r.since", "params": map[string]any{}})
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("relationship verification status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != 1 || result.Rows[0][0] != "FOLLOWS" {
+		t.Fatalf("expected replaced relationship, got %+v", result.Rows)
+	}
+}
+
+func TestReadOnlyOverviewAndQueryGuard(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "readonly.gqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	if _, err := database.Query(`CREATE (:Person {name:"Alice"})`); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SetReadOnly(true); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(database)
+
+	var overview overviewResponse
+	getJSON(t, handler, "/api/overview", &overview)
+	if !overview.ReadOnly {
+		t.Fatal("overview did not report read-only access")
+	}
+
+	readBody, _ := json.Marshal(map[string]any{"query": "MATCH (n) RETURN n", "params": map[string]any{}})
+	readRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(readRecorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(readBody)))
+	if readRecorder.Code != http.StatusOK {
+		t.Fatalf("read query status %d body %s", readRecorder.Code, readRecorder.Body.String())
+	}
+
+	writeBody, _ := json.Marshal(map[string]any{"query": "CREATE (:Blocked)", "params": map[string]any{}})
+	writeRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(writeRecorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(writeBody)))
+	if writeRecorder.Code != http.StatusConflict {
+		t.Fatalf("write query status %d body %s", writeRecorder.Code, writeRecorder.Body.String())
+	}
+	if !bytes.Contains(writeRecorder.Body.Bytes(), []byte("read-only database: write queries are not allowed")) {
+		t.Fatalf("write query error was not explanatory: %s", writeRecorder.Body.String())
+	}
+}
+
+func TestQueryPaginationAndServerLimit(t *testing.T) {
+	handler := testServer(t)
+	postQuery := func(t *testing.T, query string, offset, limit int) queryResponse {
+		t.Helper()
+		body, err := json.Marshal(queryRequest{Query: query, Offset: offset, Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("query status %d body %s", recorder.Code, recorder.Body.String())
+		}
+		var result queryResponse
+		if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	page := postQuery(t, "UNWIND range(1, 5) AS n RETURN n", 2, 2)
+	if page.Offset != 2 || page.Limit != 2 || page.TotalRows != 5 || !page.HasMore || !page.CanPage || !page.Truncated || page.ServerLimit != maxQueryRows {
+		t.Fatalf("unexpected paginated metadata: %+v", page)
+	}
+	if len(page.Rows) != 2 || page.Rows[0][0].(float64) != 3 || page.Rows[1][0].(float64) != 4 {
+		t.Fatalf("unexpected paginated rows: %+v", page.Rows)
+	}
+
+	lastPage := postQuery(t, "UNWIND range(1, 5) AS n RETURN n", 4, 2)
+	if lastPage.HasMore || lastPage.Truncated || len(lastPage.Rows) != 1 || lastPage.Rows[0][0].(float64) != 5 {
+		t.Fatalf("unexpected final page: %+v", lastPage)
+	}
+
+	bounded := postQuery(t, "UNWIND range(1, 1005) AS n RETURN n", 0, 0)
+	if len(bounded.Rows) != maxQueryRows || bounded.TotalRows != 1005 || !bounded.HasMore || !bounded.Truncated || bounded.Limit != maxQueryRows {
+		t.Fatalf("unexpected server-bounded result: rows=%d response=%+v", len(bounded.Rows), bounded)
+	}
 }
 
 func TestConcurrentHTTPRequests(t *testing.T) {
