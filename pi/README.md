@@ -41,7 +41,12 @@ builds `gql` into `~/.pi/memory/bin/` without modifying the checkout. Set
 
 - `memory_remember` stores a durable fact, decision, preference, task, project
   note, or general note. Repeating the same content/kind/source is idempotent.
-- `memory_recall` searches full-text, then tags, then content substring.
+- `memory_recall` searches full-text, then tags, then content substring. It
+  reports `No memories match` only after every strategy succeeds; if a later
+  fallback returns results after an earlier failure it reports `Search
+  degraded`, and if every strategy fails it reports the failed strategies and
+  remediation hints. The structured tool details retain the underlying search
+  errors for debugging.
 - `memory_query` runs parameterized openCypher for advanced inspection and
   maintenance. Mutations are committed.
 - `/memory` shows database statistics, or executes an openCypher statement.

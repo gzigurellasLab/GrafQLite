@@ -73,6 +73,80 @@ type GqlResult = {
 	killed?: boolean;
 };
 
+class GqlCommandError extends Error {
+	constructor(
+		readonly args: string[],
+		readonly result: GqlResult,
+	) {
+		const diagnostic = (result.stderr || result.stdout).trim().slice(0, 1000);
+		super(`gql ${args[0]} failed: ${diagnostic || `exit code ${result.code}`}`);
+		this.name = "GqlCommandError";
+	}
+}
+
+type SearchStrategy = "fulltext" | "tag" | "substring";
+
+type SearchFailure = {
+	strategy: SearchStrategy;
+	remediation: string;
+	error: Record<string, unknown>;
+};
+
+const SEARCH_STRATEGIES: SearchStrategy[] = ["fulltext", "tag", "substring"];
+
+const STRATEGY_LABELS: Record<SearchStrategy, string> = {
+	fulltext: "full-text",
+	tag: "tag",
+	substring: "substring",
+};
+
+const STRATEGY_REMEDIATION: Record<SearchStrategy, string> = {
+	fulltext: `Verify the ${INDEX_NAME} full-text index exists, or rerun memory bootstrap.`,
+	tag: "Verify the memory database and Memory-to-Tag TAGGED relationships are readable.",
+	substring: "Check PI_MEMORY_DB and run `gql check <database>`.",
+};
+
+function structuredError(error: unknown): Record<string, unknown> {
+	if (error instanceof GqlCommandError) {
+		return {
+			name: error.name,
+			message: error.message,
+			code: error.result.code,
+			stderr: error.result.stderr.slice(0, 2000),
+			stdout: error.result.stdout.slice(0, 2000),
+			command: error.args[0],
+			stack: error.stack,
+		};
+	}
+	if (error instanceof Error) {
+		const cause = (error as Error & { cause?: unknown }).cause;
+		return {
+			name: error.name,
+			message: error.message,
+			stack: error.stack,
+			...(cause === undefined ? {} : { cause }),
+		};
+	}
+	return { name: "UnknownError", message: String(error) };
+}
+
+function searchFailure(strategy: SearchStrategy, error: unknown): SearchFailure {
+	return {
+		strategy,
+		remediation: STRATEGY_REMEDIATION[strategy],
+		error: structuredError(error),
+	};
+}
+
+function failureSummary(failures: SearchFailure[]): string {
+	return failures
+		.map(
+			({ strategy, remediation, error }) =>
+				`${STRATEGY_LABELS[strategy]} failed: ${String(error.message)} Remediation: ${remediation}`,
+		)
+		.join(" ");
+}
+
 // Serialize all engine access (single-writer store) and retry once on lock
 // contention from another pi session.
 let chain: Promise<unknown> = Promise.resolve();
@@ -136,9 +210,7 @@ export default function (pi: ExtensionAPI) {
 				res = await pi.exec(b, args, { signal, timeout: 30000 });
 			}
 			if (res.code !== 0) {
-				throw new Error(
-					`gql ${args[0]} failed: ${(res.stderr || res.stdout).slice(0, 1000)}`,
-				);
+				throw new GqlCommandError(args, res);
 			}
 			return res;
 		});
@@ -311,7 +383,7 @@ RETURN count(DISTINCT m) AS ok
 		name: "memory_recall",
 		label: "Memory recall",
 		description:
-			"Search long-term memory: full-text over stored memories, then tag match, then substring scan. Returns the matching memories ranked by relevance.",
+			"Search long-term memory: full-text over stored memories, then tag match, then substring scan. Reports clean misses only after successful searches and identifies degraded or failed strategies with remediation hints.",
 		promptSnippet: "Search long-term memory for previously saved facts",
 		promptGuidelines: [
 			"Use memory_recall before assuming you know project facts, decisions or preferences; search with short keywords rather than full sentences.",
@@ -334,60 +406,79 @@ RETURN count(DISTINCT m) AS ok
 			const limit = Number.isFinite(requestedLimit)
 				? Math.min(Math.max(1, Math.trunc(requestedLimit)), 50)
 				: 10;
-			const out: { via: string; text: string }[] = [];
+			const failures: SearchFailure[] = [];
+			const attempted: SearchStrategy[] = [];
+			let match: { via: SearchStrategy; text: string } | null = null;
 
-			const ft = `CALL db.index.fulltext.queryNodes("${INDEX_NAME}", $q) YIELD node, score RETURN node, score ORDER BY score DESC LIMIT ${limit}`;
-			try {
-				const res = await gql(
-					["query", DB_PATH, ft, "--params", JSON.stringify({ q })],
-					signal,
-				);
-				const { rows } = parseRows(res.stdout);
-				if (rows && rows.length > 0) {
-					out.push({ via: "fulltext", text: formatMemories(rows) });
-				}
-			} catch {
-				// fall through to the other strategies
-			}
-			if (out.length === 0) {
-				const tag = `MATCH (m:Memory)-[:TAGGED]->(:Tag {name: $q}) RETURN m ORDER BY m.updated DESC LIMIT ${limit}`;
+			const queries: Record<SearchStrategy, string> = {
+				fulltext: `CALL db.index.fulltext.queryNodes("${INDEX_NAME}", $q) YIELD node, score RETURN node, score ORDER BY score DESC LIMIT ${limit}`,
+				tag: `MATCH (m:Memory)-[:TAGGED]->(:Tag {name: $q}) RETURN m ORDER BY m.updated DESC LIMIT ${limit}`,
+				substring: `MATCH (m:Memory) WHERE tolower(m.content) CONTAINS tolower($q) RETURN m ORDER BY m.updated DESC LIMIT ${limit}`,
+			};
+
+			for (const strategy of SEARCH_STRATEGIES) {
+				attempted.push(strategy);
 				try {
 					const res = await gql(
-						["query", DB_PATH, tag, "--params", JSON.stringify({ q })],
+						[
+							"query",
+							DB_PATH,
+							queries[strategy],
+							"--params",
+							JSON.stringify({ q }),
+						],
 						signal,
 					);
 					const { rows } = parseRows(res.stdout);
-					if (rows && rows.length > 0)
-						out.push({ via: "tag", text: formatMemories(rows) });
-				} catch {
-					// ignore
+					if (!rows) {
+						throw new Error(
+							`${STRATEGY_LABELS[strategy]} search returned invalid JSON output`,
+						);
+					}
+					if (rows.length > 0) {
+						match = { via: strategy, text: formatMemories(rows) };
+						break;
+					}
+				} catch (error) {
+					failures.push(searchFailure(strategy, error));
 				}
 			}
-			if (out.length === 0) {
-				const scan = `MATCH (m:Memory) WHERE tolower(m.content) CONTAINS tolower($q) RETURN m ORDER BY m.updated DESC LIMIT ${limit}`;
-				try {
-					const res = await gql(
-						["query", DB_PATH, scan, "--params", JSON.stringify({ q })],
-						signal,
-					);
-					const { rows } = parseRows(res.stdout);
-					if (rows && rows.length > 0)
-						out.push({ via: "scan", text: formatMemories(rows) });
-				} catch {
-					// ignore
-				}
-			}
-			if (out.length === 0) {
+
+			if (match) {
+				const details = {
+					query: q,
+					status: failures.length > 0 ? "degraded" : "ok",
+					via: match.via,
+					attempted,
+					errors: failures,
+				};
+				const prefix =
+					failures.length > 0
+						? `Search degraded: ${failureSummary(failures)}\n\n`
+						: "";
 				return {
-					content: [{ type: "text", text: `No memories match "${q}".` }],
-					details: { query: q },
+					content: [{ type: "text", text: `${prefix}(${match.via})\n${match.text}` }],
+					details,
 				};
 			}
+
+			if (failures.length === 0) {
+				return {
+					content: [{ type: "text", text: `No memories match "${q}".` }],
+					details: { query: q, status: "miss", attempted, errors: [] },
+				};
+			}
+
+			const allStrategiesFailed = failures.length === SEARCH_STRATEGIES.length;
+			const status = allStrategiesFailed ? "error" : "degraded";
+			const message = allStrategiesFailed
+				? `Search failed: all memory search strategies failed for "${q}".`
+				: `Search degraded: unable to determine whether memories match "${q}" because some search strategies failed.`;
 			return {
 				content: [
-					{ type: "text", text: out.map((o) => `(${o.via})\n${o.text}`).join("\n") },
+					{ type: "text", text: `${message}\n${failureSummary(failures)}` },
 				],
-				details: { query: q, via: out.map((o) => o.via) },
+				details: { query: q, status, attempted, errors: failures },
 			};
 		},
 	});
