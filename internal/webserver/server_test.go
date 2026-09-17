@@ -78,12 +78,26 @@ func TestBoundedExploreAndNeighbors(t *testing.T) {
 		t.Fatalf("unexpected overview: %+v", overview)
 	}
 	var sample struct {
-		Graph graphResponse `json:"graph"`
-		More  bool          `json:"hasMore"`
+		Graph  graphResponse `json:"graph"`
+		Total  int           `json:"total"`
+		Offset int           `json:"offset"`
+		Limit  int           `json:"limit"`
+		More   bool          `json:"hasMore"`
 	}
 	getJSON(t, handler, "/api/explore?label=Person&limit=1", &sample)
-	if len(sample.Graph.Nodes) != 1 || !sample.More {
+	if len(sample.Graph.Nodes) != 1 || sample.Total != 2 || sample.Offset != 0 || sample.Limit != 1 || !sample.More {
 		t.Fatalf("expected bounded sample with more flag: %+v", sample)
+	}
+	var lastSample struct {
+		Graph  graphResponse `json:"graph"`
+		Total  int           `json:"total"`
+		Offset int           `json:"offset"`
+		Limit  int           `json:"limit"`
+		More   bool          `json:"hasMore"`
+	}
+	getJSON(t, handler, "/api/explore?label=Person&offset=1&limit=1", &lastSample)
+	if len(lastSample.Graph.Nodes) != 1 || lastSample.Graph.Nodes[0].ID != "1" || lastSample.Total != 2 || lastSample.Offset != 1 || lastSample.Limit != 1 || lastSample.More {
+		t.Fatalf("expected final bounded page metadata: %+v", lastSample)
 	}
 	var fullSample struct {
 		Graph graphResponse `json:"graph"`
@@ -112,6 +126,36 @@ func TestBoundedExploreAndNeighbors(t *testing.T) {
 	getJSON(t, handler, "/api/explore?q=alice&limit=50", &search)
 	if len(search.Graph.Nodes) != 1 || search.Graph.Nodes[0].Properties["name"] != "Alice" {
 		t.Fatalf("property search failed: %+v", search.Graph)
+	}
+	var structured struct {
+		Graph graphResponse `json:"graph"`
+		Total int           `json:"total"`
+	}
+	getJSON(t, handler, "/api/explore?q=label:Person+name:alice", &structured)
+	if structured.Total != 1 || len(structured.Graph.Nodes) != 1 || structured.Graph.Nodes[0].ID != "0" {
+		t.Fatalf("structured property search failed: %+v", structured)
+	}
+	var byID struct {
+		Graph graphResponse `json:"graph"`
+	}
+	getJSON(t, handler, "/api/explore?q=id:1", &byID)
+	if len(byID.Graph.Nodes) != 1 || byID.Graph.Nodes[0].ID != "1" {
+		t.Fatalf("structured id search failed: %+v", byID.Graph)
+	}
+	var byType struct {
+		Graph graphResponse `json:"graph"`
+	}
+	getJSON(t, handler, "/api/explore?q=type:KNOWS", &byType)
+	if len(byType.Graph.Nodes) != 2 || len(byType.Graph.Relationships) != 1 || byType.Graph.Relationships[0].Type != "KNOWS" {
+		t.Fatalf("relationship type search failed: %+v", byType.Graph)
+	}
+	var empty struct {
+		Graph graphResponse `json:"graph"`
+		Total int           `json:"total"`
+	}
+	getJSON(t, handler, "/api/explore?q=name:nobody", &empty)
+	if empty.Total != 0 || len(empty.Graph.Nodes) != 0 {
+		t.Fatalf("expected a successful empty search: %+v", empty)
 	}
 	var connected struct {
 		Graph graphResponse `json:"graph"`
@@ -223,7 +267,9 @@ func TestRelationshipTypeChangeReplacesRelationship(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("relationship type change status %d body %s", recorder.Code, recorder.Body.String())
 	}
-	var response struct{ ID string `json:"id"` }
+	var response struct {
+		ID string `json:"id"`
+	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}

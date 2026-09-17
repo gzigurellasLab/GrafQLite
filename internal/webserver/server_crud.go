@@ -131,6 +131,7 @@ func (s *Server) handleRelationship(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPatch:
 		var request struct {
+			Type       string         `json:"type"`
 			Properties map[string]any `json:"properties"`
 		}
 		if err := decodeJSON(r, &request); err != nil {
@@ -141,11 +142,41 @@ func (s *Server) handleRelationship(w http.ResponseWriter, r *http.Request) {
 			request.Properties = map[string]any{}
 		}
 		request.Properties = normalizeMap(request.Properties)
-		if _, err := s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id SET r = $props", cypher.Params{"id": int64(id), "props": request.Properties}); err != nil {
+		current, err := s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id RETURN type(r) AS type", cypher.Params{"id": int64(id)})
+		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		if len(current.Rows) == 0 {
+			writeError(w, http.StatusNotFound, fmt.Errorf("relationship %d not found", id))
+			return
+		}
+		currentType, _ := current.Rows[0][0].(string)
+		if request.Type == "" {
+			request.Type = currentType
+		}
+		if err := validateToken(request.Type, "relationship type"); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		var result *cypher.Result
+		if request.Type != currentType {
+			result, err = s.db.QueryParams(`WITH $id AS relID, $typ AS typ, $props AS props
+				MATCH (a)-[old]->(b) WHERE id(old) = relID
+				CREATE (a)-[replacement:$(typ)]->(b) SET replacement = props DELETE old
+				RETURN id(replacement) AS id`, cypher.Params{"id": int64(id), "typ": request.Type, "props": request.Properties})
+		} else {
+			result, err = s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id SET r = $props RETURN id(r) AS id", cypher.Params{"id": int64(id), "props": request.Properties})
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		if len(result.Rows) == 0 {
+			writeError(w, http.StatusNotFound, fmt.Errorf("relationship %d not found", id))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": strconv.FormatUint(resultID(result), 10)})
 	case http.MethodDelete:
 		if _, err := s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id DELETE r", cypher.Params{"id": int64(id)}); err != nil {
 			writeError(w, http.StatusBadRequest, err)

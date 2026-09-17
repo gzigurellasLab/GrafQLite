@@ -3,26 +3,77 @@ package webserver
 import (
 	"fmt"
 	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/db"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 func (s *Server) explore(w http.ResponseWriter, r *http.Request) {
 	limit := queryInt(r, "limit", defaultPageSize, maxPageSize)
 	offset := queryInt(r, "offset", 0, 1<<30)
-	labels, search := r.URL.Query()["label"], r.URL.Query().Get("q")
-	items, hasMore := s.db.ExploreNodes(labels, search, offset, limit)
+	filter, err := parseExploreFilter(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	page := s.db.ExploreNodesPage(filter, offset, limit)
+	items := page.Nodes
 	graph := graphResponse{Nodes: make([]nodeResponse, 0, len(items)), Relationships: []relResponse{}}
 	nodeIDs := make(map[uint64]bool, len(items))
 	for _, node := range items {
 		graph.Nodes = append(graph.Nodes, nodeResponse{ID: idText(node.ID), Labels: append([]string(nil), node.Labels...), Properties: propertyMap(node.Props)})
 		nodeIDs[node.ID] = true
 	}
-	rels, relsMore := s.db.RelationshipsBetween(nodeIDs, maxPageSize)
+	rels, _ := s.db.RelationshipsBetweenFiltered(nodeIDs, filter.RelationshipTypes, maxPageSize)
 	for _, rel := range rels {
 		graph.Relationships = append(graph.Relationships, relResponse{ID: idText(rel.ID), Type: rel.Type, Start: idText(rel.Start), End: idText(rel.End), Properties: propertyMap(rel.Props)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"graph": graph, "offset": offset, "limit": limit, "hasMore": hasMore || relsMore})
+	writeJSON(w, http.StatusOK, map[string]any{"graph": graph, "total": page.Total, "offset": offset, "limit": limit, "hasMore": page.HasMore})
+}
+
+// parseExploreFilter keeps the free-text q parameter backwards compatible
+// while making structured tokens explicit: label:Person, id:42, name:alice,
+// and type:KNOWS (rel:/relationship: are accepted aliases for type:).
+func parseExploreFilter(r *http.Request) (db.ExploreFilter, error) {
+	filter := db.ExploreFilter{
+		Labels:            append([]string(nil), r.URL.Query()["label"]...),
+		RelationshipTypes: append([]string(nil), r.URL.Query()["type"]...),
+		Properties:        map[string]string{},
+	}
+	text := make([]string, 0)
+	for _, token := range strings.Fields(r.URL.Query().Get("q")) {
+		key, value, structured := strings.Cut(token, ":")
+		if !structured || strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
+			text = append(text, token)
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		value = strings.Trim(strings.TrimSpace(value), "\"'")
+		if value == "" {
+			text = append(text, token)
+			continue
+		}
+		switch key {
+		case "label":
+			filter.Labels = append(filter.Labels, value)
+		case "id":
+			id, err := strconv.ParseUint(value, 10, 64)
+			if err != nil {
+				return db.ExploreFilter{}, fmt.Errorf("id filter must be a non-negative integer")
+			}
+			filter.ID = &id
+		case "type", "rel", "relationship":
+			filter.RelationshipTypes = append(filter.RelationshipTypes, value)
+		default:
+			filter.Properties[strings.TrimSpace(key)] = value
+		}
+	}
+	filter.Text = strings.Join(text, " ")
+	if len(filter.Properties) == 0 {
+		filter.Properties = nil
+	}
+	return filter, nil
 }
 
 // connected returns relationship-centered pages. Unlike /api/explore, it never
@@ -34,13 +85,14 @@ func (s *Server) connected(w http.ResponseWriter, r *http.Request) {
 	limit := queryInt(r, "limit", connectedPageSize, maxConnectedPageSize)
 	offset := queryInt(r, "offset", 0, 1<<30)
 	if r.URL.Query().Get("nodes") == "1" {
-		items, hasMore := s.db.ExploreNodes(nil, "", offset, limit)
+		page := s.db.ExploreNodesPage(db.ExploreFilter{}, offset, limit)
+		items := page.Nodes
 		graph := graphResponse{Nodes: make([]nodeResponse, 0, len(items)), Relationships: []relResponse{}}
 		for _, node := range items {
 			graph.Nodes = append(graph.Nodes, nodeResponse{ID: idText(node.ID), Labels: append([]string(nil), node.Labels...), Properties: propertyMap(node.Props)})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"graph": graph, "offset": offset, "limit": limit, "hasMore": hasMore,
+			"graph": graph, "total": page.Total, "offset": offset, "limit": limit, "hasMore": page.HasMore,
 		})
 		return
 	}

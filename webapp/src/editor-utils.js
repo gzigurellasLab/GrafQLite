@@ -1,5 +1,11 @@
 const tokenPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+function isPropertyValue(value) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  return Array.isArray(value) && value.every(isPropertyValue);
+}
+
 export function parseLabels(text) {
   const labels = String(text || '').split(',').map((value) => value.trim()).filter(Boolean);
   const seen = new Set();
@@ -21,7 +27,7 @@ export function parseProperties(text) {
   if (!properties || Array.isArray(properties) || typeof properties !== 'object') return { error: 'propertiesObject' };
   for (const [key, value] of Object.entries(properties)) {
     if (!key.trim() || !tokenPattern.test(key)) return { error: 'invalidPropertyKey', value: key };
-    if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) return { error: 'invalidPropertyValue', value: key };
+    if (!isPropertyValue(value)) return { error: 'invalidPropertyValue', value: key };
   }
   return { properties };
 }

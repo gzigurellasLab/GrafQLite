@@ -13,6 +13,7 @@ describe('editor validation', () => {
   it('returns focused errors for malformed JSON and non-object properties', () => {
     expect(parseProperties('{oops').error).toBe('invalidJson');
     expect(parseProperties('[]').error).toBe('propertiesObject');
+    expect(parseProperties('{"nested":{"value":true}}').error).toBe('invalidPropertyValue');
     expect(validateNodeDraft({ labels: 'Person', properties: '{"age": 42}' })).toEqual({ labels: ['Person'], properties: { age: 42 } });
     expect(validateRelationshipDraft({ type: 'KNOWS', properties: '{"since":2020}' })).toEqual({ type: 'KNOWS', properties: { since: 2020 } });
   });

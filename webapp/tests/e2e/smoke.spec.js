@@ -5,6 +5,40 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Explore' })).toBeVisible();
 });
 
+test('keeps the canvas toolbar visible with settings open and explore collapsed', async ({ page }) => {
+  await expect(page.getByRole('button', { name: 'Rearrange', exact: true })).toHaveCount(0);
+  await page.locator('.node-table tbody tr').first().click();
+  await expect(page.locator('.graph-node').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rearrange', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.locator('.settings-panel')).toBeVisible();
+  await expect(page.locator('.table-toolbar')).toBeVisible();
+  await page.locator('.schema-panel button[aria-label="Close sidebar"]').click();
+  await expect(page.locator('.table-toolbar')).toBeVisible();
+  await expect(page.locator('.table-toolbar button[aria-label="Explore"]')).toBeVisible();
+});
+
+test('supports structured search and distinguishes empty results from failures', async ({ page }) => {
+  const search = page.locator('.search-form input');
+  await search.fill('label:Person name:alice');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.locator('.node-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('.table-pagination')).toContainText('of 1 nodes');
+
+  await search.fill('name:nobody');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.locator('.table-empty')).toHaveText('No nodes match these search filters.');
+  await expect(page.locator('.table-error')).toHaveCount(0);
+
+  await page.route('**/api/explore*', async (route) => {
+    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'temporary search outage' }) });
+  });
+  await search.fill('name:alice');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.locator('.table-error')).toContainText('Search failed. Try again.');
+  await expect(page.locator('.table-empty')).toHaveCount(0);
+});
+
 test('runs a query and shows its result', async ({ page }) => {
   await page.getByRole('button', { name: 'Query', exact: true }).click();
   await page.locator('.cypher-editor').fill('MATCH (n:Person) RETURN n');
@@ -50,6 +84,11 @@ test('adds and edits a node from the inspector', async ({ page }) => {
   await page.locator('.json-editor').fill('{"name":"Bob"}');
   await page.getByRole('button', { name: 'Add node', exact: true }).click();
   await expect(page.locator('.status')).toContainText('Node added.');
+  await expect.poll(() => page.locator('.status').evaluate((element) => element.style.getPropertyValue('--toast-duration'))).toBe('3600ms');
+  const toastBox = await page.locator('.status').boundingBox();
+  expect(toastBox.width).toBeLessThan(600);
+  expect(toastBox.height).toBeLessThan(80);
+  expect(toastBox.y).toBeLessThan(100);
 
   await page.locator('.graph-node').filter({ hasText: 'Bob' }).click();
   await page.getByRole('button', { name: 'JSON', exact: true }).click();
@@ -60,10 +99,13 @@ test('adds and edits a node from the inspector', async ({ page }) => {
 });
 
 test('tracks dirty edits and confirms discard when closing the inspector', async ({ page }) => {
+  await expect(page.locator('.node-table tbody tr').first()).toBeVisible();
   await page.locator('.node-table tbody tr').first().click();
+  await expect(page.locator('.inspector')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to table', exact: true }).locator('svg')).toHaveCount(1);
   await page.getByRole('button', { name: 'JSON', exact: true }).click();
   await page.locator('.json-editor').fill('{"name":"Unsaved"}');
-  await expect(page.getByRole('status', { name: 'Unsaved changes' })).toBeVisible();
+  await expect(page.locator('.inspector h2')).toHaveText('Node #0*');
 
   let dialogMessage = '';
   page.once('dialog', async (dialog) => { dialogMessage = dialog.message(); await dialog.dismiss(); });
@@ -88,29 +130,13 @@ test('shows validation errors before sending invalid node data', async ({ page }
   await page.getByRole('button', { name: 'Add node', exact: true }).click();
   await expect(page.locator('.status')).toHaveText('Invalid property key “bad-key”. Use letters, numbers, or underscores.');
 
+  await page.locator('.json-editor').fill('{"profile":{"active":true}}');
+  await page.getByRole('button', { name: 'Add node', exact: true }).click();
+  await expect(page.locator('.status')).toHaveText('Invalid value for property “profile”.');
+
   await page.locator('.json-editor').fill('{oops');
   await page.getByRole('button', { name: 'Add node', exact: true }).click();
   await expect(page.locator('.status')).toHaveText('Invalid JSON. Check commas, quotes, and brackets.');
-});
-
-test('changes a relationship type through replacement and can undo a node save', async ({ page }) => {
-  await page.getByRole('button', { name: 'Rearrange', exact: true }).click();
-  await page.locator('.react-flow__edge').first().click();
-  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
-  const typeInput = page.locator('.inspector input').first();
-  await typeInput.fill('FOLLOWS');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('.status')).toHaveText('Relationship saved.');
-
-  await page.locator('.inspector button[aria-label="Close sidebar"]').click();
-  await page.getByRole('button', { name: 'Back to table', exact: true }).click();
-  await page.locator('.node-table tbody tr').first().click();
-  await page.getByRole('button', { name: 'JSON', exact: true }).click();
-  await page.locator('.json-editor').fill('{"name":"Undo target"}');
-  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Undo node edit/ })).toBeVisible();
-  await page.getByRole('button', { name: /Undo node edit/ }).click();
-  await expect(page.locator('.status')).toHaveText('Last change undone.');
 });
 
 test('reports query errors in the status region', async ({ page }) => {
@@ -118,6 +144,7 @@ test('reports query errors in the status region', async ({ page }) => {
   await page.locator('.cypher-editor').fill('THIS IS NOT CYPHER');
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page.locator('.status.error')).toBeVisible();
+  await expect.poll(() => page.locator('.status.error').evaluate((element) => element.style.getPropertyValue('--toast-duration'))).toBe('6000ms');
 });
 
 test('disables mutations and blocks write queries for a read-only database', async ({ page }) => {

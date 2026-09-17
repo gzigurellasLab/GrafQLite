@@ -4,7 +4,7 @@ import { api } from './api.js';
 import { focusedNodes, isWriteQuery, mergeGraphs, nodeTitle } from './graph-utils.js';
 import { downloadText, resultToCSV, resultToJSON } from './result-utils.js';
 import { parseLabels, parseProperties } from './editor-utils.js';
-import { ChevronLeftIcon, DatabaseIcon, PlusIcon, SearchIcon, XIcon } from '@primer/octicons-react';
+import { AlertIcon, ChevronLeftIcon, DatabaseIcon, EyeIcon, PlusIcon, XIcon } from '@primer/octicons-react';
 import * as XYFlow from '@xyflow/react';
 
 export const STREAM_CHUNK_SIZE = 500;
@@ -124,7 +124,7 @@ export function ConnectionNodeCard({ node, role, readOnly = false, expanded = fa
   return <div className={`connection-node-card ${expanded ? 'expanded' : ''}`}>
     <div className="connection-node-header">
       <div className="connection-node-heading"><span className="connection-node-role">{role}</span><strong>{nodeTitle(node)}</strong><small>{node.labels?.join(' · ') || t('inspector.noLabels')} · #{node.id}</small></div>
-      {onToggle && <button type="button" className="icon small lens-button" onClick={onToggle} aria-expanded={expanded} aria-label={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')} title={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')}><SearchIcon size={16} /></button>}
+      {onToggle && <button type="button" className="icon small lens-button" onClick={onToggle} aria-expanded={expanded} aria-label={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')} title={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')}><EyeIcon size={16} /></button>}
     </div>
     {readOnly && <span className="connection-readonly">{t('inspector.readOnly')}</span>}
     {expanded && <pre className="connection-node-properties">{JSON.stringify(node.properties || {}, null, 2)}</pre>}
@@ -286,8 +286,10 @@ export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
   const [hasMore, setHasMore] = useState(false);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -295,6 +297,7 @@ export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 
       setItems(sourceNodes);
       setPage(0);
       setHasMore(false);
+      setTotal(sourceNodes.length);
       setLoading(false);
       setError('');
       return () => { active = false; };
@@ -302,27 +305,30 @@ export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 
     setLoading(true);
     setError('');
     const params = new URLSearchParams({ q: filter.q, offset: String(page * pageSize), limit: String(pageSize) });
-    for (const label of filter.labels) params.append('label', label);
+    for (const label of filter.labels || []) params.append('label', label);
     api(`/api/explore?${params}`).then((response) => {
       if (!active) return;
       setItems(response.graph.nodes || []);
-      setHasMore(response.hasMore);
+      setHasMore(Boolean(response.hasMore));
+      setTotal(Number.isFinite(response.total) ? response.total : (response.graph.nodes || []).length);
     }).catch((cause) => { if (active) setError(cause.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [filter.q, filter.labels.join('|'), page, pageSize, sourceNodes]);
+  }, [filter.q, (filter.labels || []).join('|'), page, pageSize, sourceNodes, retryToken]);
 
-  useEffect(() => setPage(0), [filter.q, filter.labels.join('|')]);
+  useEffect(() => setPage(0), [filter.q, (filter.labels || []).join('|')]);
 
   const isQueryResult = sourceLabel === 'query';
   const isBoundedSample = sourceLabel === 'database' && boundedSample;
+  const firstResult = total === 0 ? 0 : page * pageSize + 1;
+  const lastResult = Math.min(page * pageSize + items.length, total);
   return <section className="node-table-view">
-    <div className="table-first-heading"><div><span className="eyebrow">{isQueryResult ? t('query.nodeResultEyebrow') : t('explore.tableEyebrow')}</span><h2>{isQueryResult ? t('query.selectNodeResult') : t('explore.selectNode')}</h2></div><span className="table-count">{t('explore.tableCount', { count: items.length })}</span></div>
+    <div className="table-first-heading"><div><span className="eyebrow">{isQueryResult ? t('query.nodeResultEyebrow') : t('explore.tableEyebrow')}</span><h2>{isQueryResult ? t('query.selectNodeResult') : t('explore.selectNode')}</h2></div><span className="table-count">{t('explore.tableCount', { count: total })}</span></div>
     {isBoundedSample && <div className="table-sample-callout"><div><strong>{t('explore.boundedSample')}</strong><span>{t('explore.boundedSampleHelp')}</span></div><button className="primary" onClick={onOpenGraphSample}>{t('explore.openGraphSample')}</button></div>}
     <p className="panel-note">{isQueryResult ? t('query.nodeResultHelp') : t('explore.tableHelp')}</p>
     {loading && <div className="node-table-wrap skeleton-table" aria-label={t('explore.loading')}>{Array.from({ length: 10 }).map((_, index) => <div className="skeleton-table-row" key={index}><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /></div>)}</div>}
-    {error && <div className="table-error">{error}</div>}
-    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex={0} onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t(isQueryResult ? 'query.noNodeResult' : 'explore.noNodes')}</div>}</div>}
-    <div className="table-pagination"><label>{t('explore.pageSize')} <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}>{[25, 50, 100, 250].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><button disabled={page === 0 || loading} onClick={() => setPage((value) => value - 1)}>{t('explore.previous')}</button><span>{t('explore.page', { page: page + 1 })}</span><button disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>{t('explore.next')}</button></div>
+    {error && <div className="table-error" role="alert"><AlertIcon size={16} aria-hidden="true" /><div><strong>{t('explore.searchFailed')}</strong><span>{error}</span></div><button onClick={() => setRetryToken((value) => value + 1)}>{t('explore.retry')}</button></div>}
+    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex={0} onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t(isQueryResult ? 'query.noNodeResult' : 'explore.noMatches')}</div>}</div>}
+    <div className="table-pagination"><label>{t('explore.pageSize')} <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}>{[25, 50, 100, 250].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><span>{t('explore.resultsSummary', { from: firstResult, to: lastResult, total })}</span><button disabled={page === 0 || loading} onClick={() => setPage((value) => value - 1)}>{t('explore.previous')}</button><span>{t('explore.page', { page: page + 1 })}</span><button disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>{t('explore.next')}</button></div>
   </section>;
 }
 
@@ -330,14 +336,14 @@ export function TableToolbar({ leftOpen, onOpenExplore, onNewNode, onRearrange, 
   const { t } = useI18n();
   return <div className="canvas-toolbar table-toolbar">
     {!leftOpen && <button className="icon" onClick={onOpenExplore} title={t('nav.explore')} aria-label={t('nav.explore')}><DatabaseIcon size={16} /></button>}
-    {onBackToTable && <button onClick={onBackToTable}>{t('toolbar.backToTable')}</button>}
-    <button onClick={onNewNode} disabled={readOnly} title={readOnly ? t('app.readOnlyIndicator') : undefined}><PlusIcon size={14} />{t('toolbar.node')}</button>
-    <button onClick={onRearrange}>{t('toolbar.rearrange')}</button>
+    {onBackToTable && <button onClick={onBackToTable}><ChevronLeftIcon size={16} />{t('toolbar.backToTable')}</button>}
+    <button onClick={onNewNode} disabled={readOnly} title={readOnly ? t('app.readOnlyIndicator') : undefined}><PlusIcon size={16} />{t('toolbar.node')}</button>
+    {onBackToTable && <button onClick={onRearrange}>{t('toolbar.rearrange')}</button>}
     <button className={queryOpen ? 'active' : ''} onClick={onToggleQuery}>{t('toolbar.query')}</button>
   </div>;
 }
 
-export function QueryPanel({ open, onClose, onResult, result, history, setHistory, setMessage, onResize, resizeLabel, readOnly = false }) {
+export function QueryPanel({ open, onClose, onResult, onBeforeResult, result, history, setHistory, setMessage, onResize, resizeLabel, readOnly = false }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('MATCH (n)-[r]->(m) RETURN n, r, m LIMIT 50');
   const [params, setParams] = useState('{}');
@@ -368,6 +374,7 @@ export function QueryPanel({ open, onClose, onResult, result, history, setHistor
       setMessage(t('status.readOnlyQueryBlocked'), true);
       return;
     }
+    if (onBeforeResult && !onBeforeResult()) return;
     let parsed;
     try { parsed = JSON.parse(params || '{}'); } catch { setMessage('Parameters must be valid JSON.', true); return; }
     abortRef.current = new AbortController(); setRunning(true); setMessage(t('status.queryRunning'), false, true);
