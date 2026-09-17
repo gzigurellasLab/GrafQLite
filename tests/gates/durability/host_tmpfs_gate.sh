@@ -21,7 +21,7 @@ docker run --rm --network none \
     failed=0
     for i in $(seq 1 100); do
       set +e
-      /gql exec /db/host.gqlite "CREATE (:Fill {id: $i, payload: \"$payload\"})" >/dev/null 2>&1
+      /gql query /db/host.gqlite "CREATE (:Fill {id: $i, payload: \"$payload\"})" >/dev/null 2>&1
       rc=$?
       set -e
       if [ "$rc" -ne 0 ]; then

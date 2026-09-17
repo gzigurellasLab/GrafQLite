@@ -3,8 +3,7 @@
 // Subcommands:
 //
 //	gql init  <file.db|file.gqlite>   create an empty database
-//	gql query <file.db|file.gqlite> "<cypher>" run a read query, print JSON
-//	gql exec  <file.db|file.gqlite> "<cypher>" run any query (writes commit), print JSON
+//	gql query <file.db|file.gqlite> "<cypher>" run any query, print JSON
 //	gql stats <file.db|file.gqlite>  print node/rel counts, labels, types
 //	gql check <file.db|file.gqlite>  validate storage and schema catalogs
 //	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb> create a checkpointed backup copy
@@ -46,7 +45,7 @@ func main() {
 	switch os.Args[1] {
 	case "init":
 		cmdInit(os.Args[2:])
-	case "query", "exec":
+	case "query":
 		cmdQuery(os.Args[2:])
 	case "stats":
 		cmdStats(os.Args[2:])
@@ -83,7 +82,6 @@ func printUsage(w *os.File) {
 	fmt.Fprint(w, `usage:
 	gql init  <file.db|file.gqlite>
 	gql query <file.db|file.gqlite> "<cypher>" [--params JSON | --params-file FILE]
-	gql exec  <file.db|file.gqlite> "<cypher>" [--params JSON | --params-file FILE]
 	gql stats <file.db|file.gqlite>
 	gql check <file.db|file.gqlite>
 	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb>

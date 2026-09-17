@@ -17,7 +17,7 @@ trap cleanup EXIT INT TERM
 server_bin="$tmp/graphdb"
 go build -o "$server_bin" ./cmd/graphdb
 
-"$server_bin" exec "$tmp/graph.db" \
+"$server_bin" query "$tmp/graph.db" \
   'CREATE (:Person {name:"Alice", age:30})' >/dev/null
 "$server_bin" serve "$tmp/graph.db" \
   --port 0 --web --web-port 18080 >"$server_log" 2>&1 &

@@ -59,7 +59,7 @@ build the CLI and embedded web assets in one step, run `./tools/bootstrap.sh`.
 
 # A .gqlite path is a native single-file database.
 ./bin/gql init ./people.gqlite
-./bin/gql exec ./people.gqlite \
+./bin/gql query ./people.gqlite \
   'CREATE (a:Person {name:"Alice"})-[:KNOWS]->(b:Person {name:"Bob"})'
 ./bin/gql query ./people.gqlite \
   'MATCH (p:Person) RETURN p.name ORDER BY p.name'
@@ -97,7 +97,6 @@ usage text.
 | --- | --- |
 | `gql init PATH` | Create or open an empty database at `PATH` |
 | `gql query PATH CYPHER` | Execute Cypher and print JSON results |
-| `gql exec PATH CYPHER` | Same executor, conventionally used for writes |
 | `gql stats PATH` | Print node/relationship counts, labels, and types |
 | `gql check PATH` | Validate storage and schema catalogs |
 | `gql backup PATH DEST` | Create a validated native copy or `.gqlb` archive |
@@ -107,9 +106,9 @@ usage text.
 | `gql serve-root DIRECTORY` | Serve a catalog of named databases over Bolt |
 | `gql mcp PATH` | Serve MCP over stdio |
 
-Both `query` and `exec` call the same execution path: read statements are
-read-only, while mutating statements are committed durably regardless of the
-subcommand name. Parameters can be supplied as JSON or from a file:
+`query` is the single Cypher execution command: read statements are read-only,
+while mutating statements are committed durably. Parameters can be supplied as
+JSON or from a file:
 
 ```sh
 ./bin/gql query ./people.gqlite \

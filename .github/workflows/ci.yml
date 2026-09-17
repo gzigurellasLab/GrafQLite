@@ -186,9 +186,9 @@ jobs:
       - name: Run CLI feature smoke test
         run: |
           db="$RUNNER_TEMP/features.db"
-          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$db" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})'
           "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (a {name:"Alice"}) -[:KNOWS*2]-> (c) RETURN c.name' | grep -q '"Carol"'
-          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$db" 'MATCH (n {name:"Bob"}) SET n.age = 26'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (n {name:"Bob"}) SET n.age = 26'
           "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (n:Person) RETURN sum(n.age) AS total' | grep -q '91'
           "$RUNNER_TEMP/grafqlite-bin/gql" check "$db" | grep -q 'integrity OK'
           "$RUNNER_TEMP/grafqlite-bin/gql" backup "$db" "$RUNNER_TEMP/features-backup.db" | grep -q 'backup OK'
@@ -203,7 +203,7 @@ jobs:
           native_restored="$RUNNER_TEMP/native-restored.gqlite"
           native_archive="$RUNNER_TEMP/native-backup.gqlb"
           native_archive_restored="$RUNNER_TEMP/native-archive-restored.gqlite"
-          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$native" 'CREATE (:Native {ok: true})'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$native" 'CREATE (:Native {ok: true})'
           "$RUNNER_TEMP/grafqlite-bin/gql" query "$native" 'MATCH (n:Native) RETURN n.ok' | grep -q 'true'
           "$RUNNER_TEMP/grafqlite-bin/gql" check "$native" | grep -q 'integrity OK'
           "$RUNNER_TEMP/grafqlite-bin/gql" backup "$native" "$native_backup" | grep -q 'backup OK'
