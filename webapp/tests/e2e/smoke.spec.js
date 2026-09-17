@@ -2,23 +2,33 @@ import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Explore' })).toBeVisible();
+  await expect(page.locator('.node-table')).toBeVisible();
+  await expect(page.locator('.canvas-wrap')).toHaveCSS('margin-bottom', '0px');
+  await expect(page.locator('.canvas-wrap')).toHaveCSS('padding-bottom', '0px');
 });
 
 test('keeps the canvas toolbar visible with settings open and explore collapsed', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Rearrange', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.locator('.settings-panel')).toBeVisible();
+  await expect(page.locator('.node-table')).toBeVisible();
+  await page.locator('.settings-panel button[aria-label="Close sidebar"]').click();
   await page.locator('.node-table tbody tr').first().click();
   await expect(page.locator('.graph-node').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rearrange', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.locator('.settings-panel')).toBeVisible();
   await expect(page.locator('.table-toolbar')).toBeVisible();
+  await page.getByRole('button', { name: 'Explore', exact: true }).click();
+  await expect(page.locator('.schema-panel')).toBeVisible();
   await page.locator('.schema-panel button[aria-label="Close sidebar"]').click();
   await expect(page.locator('.table-toolbar')).toBeVisible();
   await expect(page.locator('.table-toolbar button[aria-label="Explore"]')).toBeVisible();
 });
 
 test('supports structured search and distinguishes empty results from failures', async ({ page }) => {
+  await page.getByRole('button', { name: 'Explore', exact: true }).click();
+  await expect(page.locator('.search-form')).toBeVisible();
   const search = page.locator('.search-form input');
   await search.fill('label:Person name:alice');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -39,11 +49,37 @@ test('supports structured search and distinguishes empty results from failures',
   await expect(page.locator('.table-empty')).toHaveCount(0);
 });
 
+test('opens drawers on demand and resizes them', async ({ page }) => {
+  await expect(page.getByRole('button', { name: 'Explore', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Explore', exact: true }).click();
+  const exploreDrawer = page.locator('.schema-panel');
+  const exploreWidth = await exploreDrawer.evaluate((element) => element.getBoundingClientRect().width);
+  await page.getByRole('separator', { name: 'Resize Explore sidebar' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => exploreDrawer.evaluate((element) => element.getBoundingClientRect().width)).toBe(exploreWidth + 16);
+
+  await page.locator('.schema-panel button[aria-label="Close sidebar"]').click();
+  await page.locator('.node-table tbody tr').first().click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settingsDrawer = page.locator('.settings-panel');
+  const settingsWidth = await settingsDrawer.evaluate((element) => element.getBoundingClientRect().width);
+  await page.getByRole('separator', { name: 'Resize inspector' }).focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => settingsDrawer.evaluate((element) => element.getBoundingClientRect().width)).toBe(settingsWidth + 16);
+});
+
 test('runs a query and shows its result', async ({ page }) => {
   await page.getByRole('button', { name: 'Query', exact: true }).click();
   await page.locator('.cypher-editor').fill('MATCH (n:Person) RETURN n');
+  await expect(page.locator('.query-heading kbd')).toHaveText('Ctrl + Enter');
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page.locator('.query-result')).toContainText('1 rows');
+  await expect(page.locator('.query-result table')).toBeVisible();
+  await expect(page.locator('.query-result th').first()).toHaveCSS('background-color', 'rgb(36, 22, 58)');
+  await expect(page.locator('.query-result th').first()).toHaveCSS('color', 'rgb(244, 239, 255)');
+  expect(await page.locator('.view-actions button').allTextContents()).toEqual(['Table', 'Graph']);
+  await expect(page.getByRole('button', { name: 'JSON', exact: true }).locator('svg')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'CSV', exact: true }).locator('svg')).toHaveCount(1);
 });
 
 test('paginates bounded query results and exports the loaded rows', async ({ page }) => {
@@ -79,6 +115,8 @@ test('paginates bounded query results and exports the loaded rows', async ({ pag
 test('adds and edits a node from the inspector', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Node', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Node', exact: true }).click();
+  await expect(page.locator('.node-table')).toBeVisible();
+  await expect(page.locator('.inspector')).toBeVisible();
   await page.locator('input[placeholder="Person, Company"]').fill('Person');
   await page.getByRole('button', { name: 'JSON', exact: true }).click();
   await page.locator('.json-editor').fill('{"name":"Bob"}');
@@ -90,7 +128,7 @@ test('adds and edits a node from the inspector', async ({ page }) => {
   expect(toastBox.height).toBeLessThan(80);
   expect(toastBox.y).toBeLessThan(100);
 
-  await page.locator('.graph-node').filter({ hasText: 'Bob' }).click();
+  await page.locator('.node-table tbody tr').filter({ hasText: 'Bob' }).click();
   await page.getByRole('button', { name: 'JSON', exact: true }).click();
   await page.locator('.json-editor').fill('{"name":"Robert"}');
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();

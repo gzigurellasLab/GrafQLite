@@ -4,7 +4,7 @@ import { api } from './api.js';
 import { focusedNodes, isWriteQuery, mergeGraphs, nodeTitle } from './graph-utils.js';
 import { downloadText, resultToCSV, resultToJSON } from './result-utils.js';
 import { parseLabels, parseProperties } from './editor-utils.js';
-import { AlertIcon, ChevronLeftIcon, DatabaseIcon, EyeIcon, PlusIcon, XIcon } from '@primer/octicons-react';
+import { AlertIcon, ChevronLeftIcon, DatabaseIcon, DownloadIcon, EyeIcon, PlusIcon, XIcon } from '@primer/octicons-react';
 import * as XYFlow from '@xyflow/react';
 
 export const STREAM_CHUNK_SIZE = 500;
@@ -280,7 +280,7 @@ export function formatValue(value) {
   return String(value);
 }
 
-export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 'database', boundedSample = false, onOpenGraphSample }) {
+export function NodeTable({ filter, refreshToken = 0, onSelect, sourceNodes = null, sourceLabel = 'database', boundedSample = false, onOpenGraphSample }) {
   const { t } = useI18n();
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(0);
@@ -313,7 +313,7 @@ export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 
       setTotal(Number.isFinite(response.total) ? response.total : (response.graph.nodes || []).length);
     }).catch((cause) => { if (active) setError(cause.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [filter.q, (filter.labels || []).join('|'), page, pageSize, sourceNodes, retryToken]);
+  }, [filter.q, (filter.labels || []).join('|'), page, pageSize, sourceNodes, refreshToken, retryToken]);
 
   useEffect(() => setPage(0), [filter.q, (filter.labels || []).join('|')]);
 
@@ -349,7 +349,7 @@ export function QueryPanel({ open, onClose, onResult, onBeforeResult, result, hi
   const [params, setParams] = useState('{}');
   const [running, setRunning] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [view, setView] = useState('graph');
+  const [view, setView] = useState('table');
   const abortRef = useRef(null);
   const lastRequestRef = useRef(null);
   if (!open) return null;
@@ -383,7 +383,7 @@ export function QueryPanel({ open, onClose, onResult, onBeforeResult, result, hi
       lastRequestRef.current = request;
       const response = await api('/api/query', { method: 'POST', signal: abortRef.current.signal, body: JSON.stringify(request) });
       const normalized = normalizeResult(response);
-      onResult(normalized); setView(normalized.graph.nodes.length || normalized.graph.relationships.length ? 'graph' : 'table');
+      onResult(normalized); setView('table');
       setHistory((items) => [{ query, params }, ...items.filter((item) => item.query !== query)].slice(0, 20));
       setMessage(t('status.queryComplete'));
     } catch (error) { if (error.name !== 'AbortError') setMessage(error.message, true); }
@@ -404,12 +404,12 @@ export function QueryPanel({ open, onClose, onResult, onBeforeResult, result, hi
   const graphStats = result ? graphDisplayStats(result.graph) : null;
   return <section className="query-panel">
     <ResizeHandle side="query" axis="y" label={resizeLabel} onResize={onResize} />
-    <div className="query-heading"><div><span className="eyebrow">{t('query.workbench')}</span><h2>{t('query.title')}</h2></div><div className="button-row compact"><button onClick={onClose}>{t('query.close')}</button>{running ? <button onClick={() => abortRef.current?.abort()}>{t('query.cancel')}</button> : <button className="primary" onClick={run}>{t('query.run')} <kbd>Ctrl↵</kbd></button>}</div></div>
+    <div className="query-heading"><div><span className="eyebrow">{t('query.workbench')}</span><h2>{t('query.title')}</h2></div><div className="button-row compact"><button onClick={onClose}>{t('query.close')}</button>{running ? <button onClick={() => abortRef.current?.abort()}>{t('query.cancel')}</button> : <button className="primary" onClick={run}>{t('query.run')} <kbd>Ctrl + Enter</kbd></button>}</div></div>
     <textarea className="cypher-editor" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); run(); } }} spellCheck="false" />
     <div className="query-options"><input value={params} onChange={(event) => setParams(event.target.value)} aria-label={t('query.parameters')} placeholder='Parameters JSON, e.g. {"id": 1}' /><span>{readOnly ? t('query.readOnlyHelp') : t('query.readsWrites')}</span></div>
     {history.length > 0 && <details><summary>{t('query.history', { count: history.length })}</summary><div className="history-list">{history.map((item, index) => <button key={index} onClick={() => { setQuery(item.query); setParams(JSON.stringify(item.params, null, 2)); }}>{item.query.split('\n')[0].slice(0, 72)}</button>)}</div></details>}
     {result && <div className="query-result">
-      <div className="result-toolbar"><span>{t('query.rows', { count: result.rows.length })}{result.hasMore ? ` · ${t('query.truncated')}` : ''}</span><div className="button-row compact"><button onClick={exportJSON}>{t('query.exportJSON')}</button><button onClick={exportCSV}>{t('query.exportCSV')}</button><button className={view === 'graph' ? 'active' : ''} onClick={() => setView('graph')}>{t('query.graph')}</button><button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>{t('query.table')}</button></div></div>
+      <div className="result-toolbar"><div className="result-toolbar-leading"><span>{t('query.rows', { count: result.rows.length })}{result.hasMore ? ` · ${t('query.truncated')}` : ''}</span><div className="button-row compact view-actions"><button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>{t('query.table')}</button><button className={view === 'graph' ? 'active' : ''} onClick={() => setView('graph')}>{t('query.graph')}</button></div></div><div className="button-row compact export-actions"><button onClick={exportJSON} title={t('query.exportJSON')}><DownloadIcon size={14} aria-hidden="true" />{t('query.exportJSON')}</button><button onClick={exportCSV} title={t('query.exportCSV')}><DownloadIcon size={14} aria-hidden="true" />{t('query.exportCSV')}</button></div></div>
       {result.hasMore && <div className="query-warning" role="alert"><strong>{t('query.resultWarning', { shown: result.rows.length, total: result.totalRows, limit: result.serverLimit })}</strong><span>{result.canPage ? t('query.resultWarningHelp') : t('query.resultWriteWarning')}</span>{result.canPage && <button className="primary" onClick={loadMore} disabled={loadingMore}>{loadingMore ? t('query.loadingMore') : t('query.loadMore')}</button>}</div>}
       {view === 'table' ? <GraphTable result={result} /> : <div className="result-summary"><span>{t('query.resultSummary', { nodes: graphStats.nodesShown, relationships: graphStats.relationshipsShown })}</span>{(graphStats.nodeLimited || graphStats.relationshipLimited) && <div className="graph-limit-note" role="status">{graphStats.nodeLimited && t('query.graphLimitWarning', { shown: graphStats.nodesShown, total: graphStats.nodesTotal, limit: MAX_RENDER_NODES, kind: t('query.graphNodes') })}{graphStats.relationshipLimited && t('query.graphLimitWarning', { shown: graphStats.relationshipsShown, total: graphStats.relationshipsTotal, limit: MAX_RENDER_RELS, kind: t('query.graphRelationships') })}</div>}</div>}
     </div>}
