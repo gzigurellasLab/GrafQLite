@@ -2,10 +2,10 @@
 
 This document is the detailed guide for product behavior, local operation,
 performance, and release checks. Keep normative contracts in
-`docs/compatibility/`, review history in `docs/reviews/`, and one-run CI
-evidence in `docs/releases/<version>/`. The root `README.md` is the user-facing
-entry point; this document contains the deeper operational and verification
-detail.
+`docs/compatibility/`, and review history in `docs/reviews/`. CI run results
+remain in GitHub Actions; distributable release artifacts are built separately.
+The root `README.md` is the user-facing entry point; this document contains the
+deeper operational and verification detail.
 
 For user-facing workflows, start with the [getting started
 guide](getting-started.md). The focused [CLI reference](cli.md),
@@ -24,10 +24,10 @@ the developer contracts first.
   `python/`, `typescript/`, and `shell/`.
 - Fixtures are input data checked into a clearly named `fixtures/` or
   `testdata/` directory. Generated dumps and reports are local output, not
-  fixtures, unless they are deliberately promoted into a release archive.
+  fixtures, unless they are deliberately promoted into a release asset.
 - `tools/` is for developer utilities and bootstrap helpers; it is not a CI
-  gate. Release evidence is archived under `docs/releases/` or retained in the
-  CI artifact store.
+  gate. CI results are retained in GitHub Actions, while distributable release
+  artifacts are limited to the final binaries.
 
 ## Layout
 

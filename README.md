@@ -1,10 +1,4 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/grafqlite-logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/grafqlite-logo-light.png">
-    <img src="assets/grafqlite-logo-light.png" alt="GrafQLite logo" width="760">
-  </picture>
-</p>
+![GrafQLite logo](assets/grafqlite-logo-light.png)
 
 <p align="center">A compact, local-first property-graph database for Go and AI-agent memory.</p>
 
@@ -20,13 +14,7 @@ over Bolt, through MCP, or with the bundled browser graph editor.
 The bundled graph editor executes an openCypher query, presents the matching
 nodes in a table, and opens a selected result in the graph canvas:
 
-<p align="center">
-  <img src="assets/grafqlite-movies-demo.gif" alt="GrafQLite Movies web editor demo" width="960">
-</p>
-
-<p align="center">
-  <a href="assets/grafqlite-movies-demo.mp4">Download the GrafQLite Movies demo as MP4</a>
-</p>
+![GrafQLite Movies web editor demo](assets/grafqlite-movies-demo.gif)
 
 GrafQLite was developed for local AI-agent memory: a graph store that lives
 next to the agent, is embedded in the application, and requires no database

@@ -44,7 +44,7 @@ such:
 
 ## Release decision
 
-The release owner must review the current CI artifacts and publish the
+The release owner must review the current CI run results and publish the
 compatibility matrix with the release. If any required gate is unavailable,
 stale, or only locally reproduced, the release status is `NOT_READY`, even if
 the implementation appears correct.

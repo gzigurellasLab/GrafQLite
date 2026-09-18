@@ -57,7 +57,7 @@ for workflow_ref in \
   'native-backup.gqlb' \
   'native-archive-restored.gqlite'; do
   grep -Fq "$workflow_ref" "$workflow" || {
-    echo "release evidence is not wired into CI: $workflow_ref" >&2
+    echo "release gate is not wired into CI: $workflow_ref" >&2
     exit 1
   }
 done
@@ -68,8 +68,6 @@ for marker in \
   'bolt-differential' \
   'release-gate:' \
   'Require every blocking job to pass' \
-  'name: release-evidence' \
-  'path: release-evidence.txt' \
   'race-tests' \
   'NOT_READY' \
   'PRODUCTION_READY'; do
