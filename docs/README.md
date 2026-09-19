@@ -34,7 +34,7 @@ the developer contracts first.
 | Area | Purpose |
 | --- | --- |
 | `docs/compatibility/` | Stable compatibility, format, durability, determinism, and release contracts |
-| `docs/reviews/` | Historical review findings and verification notes |
+| `docs/reviews/` | Completed review records and verification notes |
 | `tests/gates/` | Blocking CI/release checks |
 | `tests/differential/` | Neo4j/reference comparisons and dump parity |
 | `tests/interop/` | Python/TypeScript/Shell driver smoke harnesses |
