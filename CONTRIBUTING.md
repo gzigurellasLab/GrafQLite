@@ -38,6 +38,19 @@ gates should also run the focused gate(s) under `tests/gates/`. Neo4j
 differential and openCypher TCK checks are documented in `docs/README.md` and
 may require Docker or external fixtures.
 
+## Commits
+
+Use a Conventional Commit subject in the form:
+
+```text
+type(scope): imperative summary
+```
+
+Use the type that best describes the change, such as `feat`, `fix`, `docs`,
+`refactor`, `test`, `chore`, or `ci`. Keep the summary concise, lowercase
+after the colon, and focused on one logical change. A scope is optional; use it
+when it makes the affected area clearer, for example `docs(reviews): ...`.
+
 ## Pull requests
 
 - Keep changes focused and explain user-visible behavior.
@@ -49,5 +62,5 @@ may require Docker or external fixtures.
 - Do not commit credentials, local databases, dependency directories, or
   generated dump archives.
 
-Use clear imperative commit subjects. Reviewers should be able to reproduce
-the stated verification from the commands and evidence in the pull request.
+Reviewers should be able to reproduce the stated verification from the
+commands and evidence in the pull request.
