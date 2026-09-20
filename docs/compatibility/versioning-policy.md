@@ -56,7 +56,7 @@ archives, and persisted schema catalogs.
 - No release may silently reinterpret an unsupported version or claim rollback
   semantics that its tests do not prove.
 
-## Required release evidence
+## Required release checks
 
 Every release candidate must pass the repository's full unit/race suite,
 strict TCK, differential version matrix, backup/restore tests, format future-

@@ -223,21 +223,21 @@ echo "==> 6/6 CLI feature demo"
 FEAT="$BIN/features.db"
 rm -f "$FEAT"
 # MERGE (idempotent), SET, aggregation, var-length path, DELETE/DETACH.
-"$BIN/gql" exec "$FEAT" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})' >/dev/null
+"$BIN/gql" query "$FEAT" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})' >/dev/null
 OUT="$("$BIN/gql" query "$FEAT" 'MATCH (a {name:"Alice"}) -[:KNOWS*2]-> (c) RETURN c.name')"
 echo "$OUT"
 if ! echo "$OUT" | grep -q '"Carol"'; then
     echo "FAIL: var-length path demo"
     exit 1
 fi
-"$BIN/gql" exec "$FEAT" 'MATCH (n {name:"Bob"}) SET n.age = 26' >/dev/null
+"$BIN/gql" query "$FEAT" 'MATCH (n {name:"Bob"}) SET n.age = 26' >/dev/null
 OUT="$("$BIN/gql" query "$FEAT" 'MATCH (n:Person) RETURN sum(n.age) AS total')"
 echo "$OUT"
 if ! echo "$OUT" | grep -q '91'; then
     echo "FAIL: aggregation demo (sum)"
     exit 1
 fi
-OUT="$("$BIN/gql" exec "$FEAT" 'MATCH (b {name:"Bob"}) DETACH DELETE b')"
+OUT="$("$BIN/gql" query "$FEAT" 'MATCH (b {name:"Bob"}) DETACH DELETE b')"
 echo "$OUT"
 OUT="$("$BIN/gql" stats "$FEAT")"
 if echo "$OUT" | grep -q '"nodes": 3'; then

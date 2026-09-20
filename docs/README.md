@@ -2,10 +2,16 @@
 
 This document is the detailed guide for product behavior, local operation,
 performance, and release checks. Keep normative contracts in
-`docs/compatibility/`, review history in `docs/reviews/`, and one-run CI
-evidence in `docs/releases/<version>/`. The root `README.md` is the user-facing
-entry point; this document contains the deeper operational and verification
-detail.
+`docs/compatibility/`, and review history in `docs/reviews/`. CI run results
+remain in GitHub Actions; distributable release artifacts are built separately.
+The root `README.md` is the user-facing entry point; this document contains the
+deeper operational and verification detail.
+
+For user-facing workflows, start with the [getting started
+guide](getting-started.md). The focused [CLI reference](cli.md),
+[serving and web editor guide](serving.md), [MCP integration guide](integrations/mcp.md),
+and [Go SDK guide](sdk.md) cover the main ways to use GrafQLite without reading
+the developer contracts first.
 
 ## Repository conventions
 
@@ -18,17 +24,17 @@ detail.
   `python/`, `typescript/`, and `shell/`.
 - Fixtures are input data checked into a clearly named `fixtures/` or
   `testdata/` directory. Generated dumps and reports are local output, not
-  fixtures, unless they are deliberately promoted into a release archive.
+  fixtures, unless they are deliberately promoted into a release asset.
 - `tools/` is for developer utilities and bootstrap helpers; it is not a CI
-  gate. Release evidence is archived under `docs/releases/` or retained in the
-  CI artifact store.
+  gate. CI results are retained in GitHub Actions, while distributable release
+  artifacts are limited to the final binaries.
 
 ## Layout
 
 | Area | Purpose |
 | --- | --- |
 | `docs/compatibility/` | Stable compatibility, format, durability, determinism, and release contracts |
-| `docs/reviews/` | Historical review findings and verification notes |
+| `docs/reviews/` | Completed review records and verification notes |
 | `tests/gates/` | Blocking CI/release checks |
 | `tests/differential/` | Neo4j/reference comparisons and dump parity |
 | `tests/interop/` | Python/TypeScript/Shell driver smoke harnesses |
@@ -303,59 +309,20 @@ benchmarks with three bounded 100 ms samples and enforces conservative Linux
 worst observed sample. Vector search warms the lazy HNSW index before timing;
 index-build latency is intentionally a separate future budget.
 
-## Bolt server
+## Bolt server implementation and verification
 
-The CLI binds to localhost by default:
+The user-facing commands and security setup are summarized in the
+[serving and web editor guide](serving.md). The editor source lives in
+`webapp/` and is bundled into the Go binary's embedded assets. After changing
+the React UI, run `npm ci --prefix webapp` once and then
+`npm run build --prefix webapp`, or use `./check.sh frontend` to run the
+complete frontend check and asset freshness validation.
 
-```sh
-gql serve ./data --port 7687
-```
-
-For a local, browser-based graph editor, add `--web`:
-
-```sh
-gql serve ./data --web
-```
-
-This starts the editor on `http://127.0.0.1:8080` alongside Bolt. Nodes can be
-added, edited, and removed from the panel; drag the purple source handle on one
-node onto the blue target handle on another to open the relationship editor;
-and click a
-relationship to edit its properties or remove it. Use `--web-port` or
-`--web-listen` to change the loopback HTTP bind. Non-loopback web binds are
-rejected because the editor has write access and does not add authentication.
-
-The editor source lives in `webapp/` and is bundled into the Go binary's
-embedded assets. After changing the React UI, run `npm ci --prefix webapp` once
-and then `npm run build --prefix webapp`, or use `./check.sh frontend` to run
-the complete frontend check and asset freshness validation.
-
-For a deliberate network bind, specify `--listen` and enable authentication;
-the CLI refuses unauthenticated non-loopback binds:
-
-```sh
-gql serve ./data --listen 0.0.0.0 --port 7687 \
-  --user gql --password 'use-a-secret-from-your-secret-store'
-```
-
-For separate read and write principals, add `--reader-user`/`--reader-password`
-and `--writer-user`/`--writer-password`. The configured `--user` remains the
-admin principal.
-
-The CLI can terminate TLS directly when a certificate and private key are
-available:
-
-```sh
-gql serve ./data --listen 0.0.0.0 --tls-cert server.crt --tls-key server.key \
-  --user gql --password 'use-a-secret-from-your-secret-store'
-```
-
-TLS requires version 1.2 or newer. Certificate rotation currently requires a
-process restart.
-
-Bolt messages are capped at 8 MiB. The server applies a five-minute connection
-deadline. TLS is optional: when it is not configured, use a TLS-capable reverse
-proxy or a private network for traffic crossing an untrusted network.
+Bolt messages are capped at 8 MiB and the server applies a five-minute
+connection deadline. TLS requires version 1.2 or newer; certificate rotation
+currently requires a process restart. When TLS is not configured, use a
+TLS-capable reverse proxy or a private network for traffic crossing an
+untrusted network.
 
 ## Scope
 

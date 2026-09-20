@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from './i18n.js';
 import { api } from './api.js';
-import { focusedNodes, nodeTitle } from './graph-utils.js';
-import { ChevronLeftIcon, DatabaseIcon, PlusIcon, SearchIcon, XIcon } from '@primer/octicons-react';
+import { focusedNodes, isWriteQuery, mergeGraphs, nodeTitle } from './graph-utils.js';
+import { downloadText, resultToCSV, resultToJSON } from './result-utils.js';
+import { parseLabels, parseProperties } from './editor-utils.js';
+import { AlertIcon, ChevronLeftIcon, DatabaseIcon, DownloadIcon, EyeIcon, PlusIcon, XIcon } from '@primer/octicons-react';
 import * as XYFlow from '@xyflow/react';
 
 export const STREAM_CHUNK_SIZE = 500;
@@ -32,6 +34,21 @@ export function graphToFlow(graph, positions, selected, visibleTypes, showEdgeLa
       labelShowBg: true, labelBgPadding: [5, 3], labelBgBorderRadius: 5,
       markerEnd: { type: XYFlow.MarkerType.ArrowClosed, color: 'var(--edge-arrow)' },
     })),
+  };
+}
+
+export function graphDisplayStats(graph) {
+  const source = graph || { nodes: [], relationships: [] };
+  const displayNodes = source.nodes.length <= MAX_RENDER_NODES ? source.nodes : focusedNodes(source, null, MAX_RENDER_NODES);
+  const displayIDs = new Set(displayNodes.map((node) => String(node.id)));
+  const candidateRelationships = source.relationships.filter((rel) => displayIDs.has(String(rel.start)) && displayIDs.has(String(rel.end)));
+  return {
+    nodesShown: displayNodes.length,
+    nodesTotal: source.nodes.length,
+    relationshipsShown: Math.min(candidateRelationships.length, MAX_RENDER_RELS),
+    relationshipsTotal: candidateRelationships.length,
+    nodeLimited: source.nodes.length > MAX_RENDER_NODES,
+    relationshipLimited: candidateRelationships.length > MAX_RENDER_RELS,
   };
 }
 
@@ -107,7 +124,7 @@ export function ConnectionNodeCard({ node, role, readOnly = false, expanded = fa
   return <div className={`connection-node-card ${expanded ? 'expanded' : ''}`}>
     <div className="connection-node-header">
       <div className="connection-node-heading"><span className="connection-node-role">{role}</span><strong>{nodeTitle(node)}</strong><small>{node.labels?.join(' · ') || t('inspector.noLabels')} · #{node.id}</small></div>
-      {onToggle && <button type="button" className="icon small lens-button" onClick={onToggle} aria-expanded={expanded} aria-label={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')} title={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')}><SearchIcon size={16} /></button>}
+      {onToggle && <button type="button" className="icon small lens-button" onClick={onToggle} aria-expanded={expanded} aria-label={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')} title={expanded ? t('inspector.hideTargetDetails') : t('inspector.inspectTarget')}><EyeIcon size={16} /></button>}
     </div>
     {readOnly && <span className="connection-readonly">{t('inspector.readOnly')}</span>}
     {expanded && <pre className="connection-node-properties">{JSON.stringify(node.properties || {}, null, 2)}</pre>}
@@ -130,12 +147,12 @@ export function castProperty(value, type) {
   return value;
 }
 
-export function PropertyFields({ text, onChange }) {
+export function PropertyFields({ text, onChange, readOnly = false }) {
   const { t } = useI18n();
   const [advanced, setAdvanced] = useState(false);
-  let object = {};
-  let valid = true;
-  try { object = JSON.parse(text || '{}'); if (!object || Array.isArray(object) || typeof object !== 'object') throw new Error(); } catch { valid = false; }
+  const parsed = parseProperties(text);
+  const object = parsed.properties || {};
+  const valid = !parsed.error;
   const entries = valid ? Object.entries(object) : [];
   const update = (oldKey, patch) => {
     const next = { ...object };
@@ -144,31 +161,35 @@ export function PropertyFields({ text, onChange }) {
     next[key] = patch.value === undefined ? object[oldKey] : castProperty(patch.value, patch.type || propertyType(object[oldKey]));
     onChange(JSON.stringify(next, null, 2));
   };
-  const add = () => onChange(JSON.stringify({ ...object, new_property: '' }, null, 2));
+  const add = () => { if (!readOnly) onChange(JSON.stringify({ ...object, new_property: '' }, null, 2)); };
   return <div className="properties-editor">
-    <div className="property-toolbar"><span>{t('nodeEditor.properties')}</span><button type="button" onClick={add}><PlusIcon size={12} />{t('nodeEditor.addField')}</button><button type="button" onClick={() => setAdvanced(!advanced)}>{advanced ? t('nodeEditor.fields') : t('nodeEditor.json')}</button></div>
+    <div className="property-toolbar"><span>{t('nodeEditor.properties')}</span><button type="button" onClick={add} disabled={readOnly}><PlusIcon size={12} />{t('nodeEditor.addField')}</button><button type="button" onClick={() => setAdvanced(!advanced)}>{advanced ? t('nodeEditor.fields') : t('nodeEditor.json')}</button></div>
     {!advanced && valid && entries.map(([key, value]) => <div className="property-row" key={key}>
-      <input value={key} aria-label="Property key" onChange={(event) => update(key, { key: event.target.value })} />
-      <select value={propertyType(value)} onChange={(event) => update(key, { type: event.target.value, value: String(value) })}>{['string', 'number', 'boolean', 'null', 'array', 'object'].map((type) => <option key={type}>{type}</option>)}</select>
-      <input value={value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)} aria-label="Property value" onChange={(event) => update(key, { value: event.target.value })} />
+      <input value={key} aria-label="Property key" onChange={(event) => update(key, { key: event.target.value })} disabled={readOnly} />
+      <select value={propertyType(value)} onChange={(event) => update(key, { type: event.target.value, value: String(value) })} disabled={readOnly}>{['string', 'number', 'boolean', 'null', 'array', 'object'].map((type) => <option key={type}>{type}</option>)}</select>
+      <input value={value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)} aria-label="Property value" onChange={(event) => update(key, { value: event.target.value })} disabled={readOnly} />
     </div>)}
-    {!valid && !advanced && <div className="invalid-json">{t('nodeEditor.invalidJson')}</div>}
-    {advanced && <textarea className="json-editor" value={text} onChange={(event) => onChange(event.target.value)} />}
+    {!valid && !advanced && <div className="invalid-json">{t(`validation.${parsed.error}`, { value: parsed.value || '' })}</div>}
+    {advanced && <textarea className="json-editor" value={text} onChange={(event) => onChange(event.target.value)} readOnly={readOnly} />}
   </div>;
 }
 
-export function NodeEditor({ value, onChange }) {
+export function NodeEditor({ value, onChange, readOnly = false }) {
   const { t } = useI18n();
+  const labels = parseLabels(value.labels);
+  const properties = parseProperties(value.properties);
   return <>
     <FieldLabel>{t('nodeEditor.labels')} <small>{t('nodeEditor.labelsHint')}</small></FieldLabel>
-    <input value={value.labels} onChange={(event) => onChange({ ...value, labels: event.target.value })} placeholder="Person, Company" />
-    <PropertyFields text={value.properties} onChange={(properties) => onChange({ ...value, properties })} />
+    <input value={value.labels} onChange={(event) => onChange({ ...value, labels: event.target.value })} placeholder="Person, Company" disabled={readOnly} />
+    {labels.error && <div className="validation-error">{t(`validation.${labels.error}`, { value: labels.value || '' })}</div>}
+    <PropertyFields text={value.properties} onChange={(properties) => onChange({ ...value, properties })} readOnly={readOnly} />
+    {properties.error && <div className="validation-error">{t(`validation.${properties.error}`, { value: properties.value || '' })}</div>}
   </>;
 }
 
 export function cloneJSON(value) { return JSON.parse(JSON.stringify(value)); }
 
-export function ManualPanel({ schema, onSave, setMessage, onClose, onExplore }) {
+export function ManualPanel({ schema, onSave, setMessage, onClose, onExplore, readOnly = false }) {
   const { t } = useI18n();
   const observed = schema?.observed || { labels: [], relationships: [] };
   const manual = schema?.manual || { version: 1, labels: {}, relationships: {} };
@@ -202,6 +223,7 @@ export function ManualPanel({ schema, onSave, setMessage, onClose, onExplore }) 
   function addField() {
     const nextName = newField.trim();
     if (!nextName || fieldNames.includes(nextName)) return;
+    if (readOnly) return;
     setFieldName(nextName); setNewField(''); setDraft({ description: '', type: '', required: false, example: '', notes: '', deprecated: false });
   }
 
@@ -214,8 +236,8 @@ export function ManualPanel({ schema, onSave, setMessage, onClose, onExplore }) 
     {label && <>
       <div className="manual-entity-heading"><div><strong>{label.name}</strong><small>{label.count} {t('manual.observedNodes')}</small></div><span>{fieldNames.length} {t('manual.fields')}</span></div>
       <div className="manual-fields">{fieldNames.map((name) => { const field = observedFields.find((item) => item.name === name); const optional = field ? field.present < field.total : !labelDoc.fields?.[name]?.required; return <button key={name} className={fieldName === name ? 'manual-field active' : 'manual-field'} onClick={() => setFieldName(name)}><span><strong>{name}{optional ? '?' : ''}</strong><small>{field ? `${field.present}/${field.total}` : t('manual.documented')}</small></span><em>{field?.types?.join(' | ') || labelDoc.fields?.[name]?.type || 'type?'}</em></button>; })}</div>
-      <div className="manual-add"><input value={newField} onChange={(event) => setNewField(event.target.value)} placeholder={t('manual.newField')} /><button onClick={addField}>{t('manual.add')}</button></div>
-      {draft && <section className="manual-editor"><div className="manual-editor-heading"><strong>{fieldName}{selectedObserved && selectedObserved.present < selectedObserved.total ? '?' : ''}</strong><small>{selectedObserved ? t('manual.present', { present: selectedObserved.present, total: selectedObserved.total }) : t('manual.documented')}</small></div><FieldLabel>{t('manual.descriptionLabel')}</FieldLabel><input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder={t('manual.descriptionPlaceholder')} /><FieldLabel>{t('manual.expectedType')}</FieldLabel><input value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value })} placeholder={t('manual.typePlaceholder')} /><FieldLabel>{t('manual.example')}</FieldLabel><input value={draft.example} onChange={(event) => setDraft({ ...draft, example: event.target.value })} placeholder={t('manual.examplePlaceholder')} /><FieldLabel>{t('manual.notes')}</FieldLabel><textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder={t('manual.notesPlaceholder')} /><label className="manual-check"><input type="checkbox" checked={draft.required} onChange={(event) => setDraft({ ...draft, required: event.target.checked })} /> {t('manual.required')}</label><label className="manual-check"><input type="checkbox" checked={draft.deprecated} onChange={(event) => setDraft({ ...draft, deprecated: event.target.checked })} /> {t('manual.deprecated')}</label><button className="primary full-width" onClick={saveField}>{t('manual.saveField')}</button></section>}
+    <div className="manual-add"><input value={newField} onChange={(event) => setNewField(event.target.value)} placeholder={t('manual.newField')} disabled={readOnly} /><button onClick={addField} disabled={readOnly}>{t('manual.add')}</button></div>
+      {draft && <section className="manual-editor"><div className="manual-editor-heading"><strong>{fieldName}{selectedObserved && selectedObserved.present < selectedObserved.total ? '?' : ''}</strong><small>{selectedObserved ? t('manual.present', { present: selectedObserved.present, total: selectedObserved.total }) : t('manual.documented')}</small></div><FieldLabel>{t('manual.descriptionLabel')}</FieldLabel><input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder={t('manual.descriptionPlaceholder')} disabled={readOnly} /><FieldLabel>{t('manual.expectedType')}</FieldLabel><input value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value })} placeholder={t('manual.typePlaceholder')} disabled={readOnly} /><FieldLabel>{t('manual.example')}</FieldLabel><input value={draft.example} onChange={(event) => setDraft({ ...draft, example: event.target.value })} placeholder={t('manual.examplePlaceholder')} disabled={readOnly} /><FieldLabel>{t('manual.notes')}</FieldLabel><textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder={t('manual.notesPlaceholder')} readOnly={readOnly} /><label className="manual-check"><input type="checkbox" checked={draft.required} onChange={(event) => setDraft({ ...draft, required: event.target.checked })} disabled={readOnly} /> {t('manual.required')}</label><label className="manual-check"><input type="checkbox" checked={draft.deprecated} onChange={(event) => setDraft({ ...draft, deprecated: event.target.checked })} disabled={readOnly} /> {t('manual.deprecated')}</label><button className="primary full-width" onClick={saveField} disabled={readOnly}>{t('manual.saveField')}</button></section>}
       <div className="schema-heading"><span>{t('manual.relationships')}</span></div><div className="schema-list type-list">{observed.relationships.map((item) => <span className="type-chip" key={item.name}>{item.name}<small>{item.count}</small></span>)}</div>
     </>}
   </div>;
@@ -258,14 +280,16 @@ export function formatValue(value) {
   return String(value);
 }
 
-export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 'database' }) {
+export function NodeTable({ filter, refreshToken = 0, onSelect, sourceNodes = null, sourceLabel = 'database', boundedSample = false, onOpenGraphSample }) {
   const { t } = useI18n();
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
   const [hasMore, setHasMore] = useState(false);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -273,6 +297,7 @@ export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 
       setItems(sourceNodes);
       setPage(0);
       setHasMore(false);
+      setTotal(sourceNodes.length);
       setLoading(false);
       setError('');
       return () => { active = false; };
@@ -280,68 +305,114 @@ export function NodeTable({ filter, onSelect, sourceNodes = null, sourceLabel = 
     setLoading(true);
     setError('');
     const params = new URLSearchParams({ q: filter.q, offset: String(page * pageSize), limit: String(pageSize) });
-    for (const label of filter.labels) params.append('label', label);
+    for (const label of filter.labels || []) params.append('label', label);
     api(`/api/explore?${params}`).then((response) => {
       if (!active) return;
       setItems(response.graph.nodes || []);
-      setHasMore(response.hasMore);
+      setHasMore(Boolean(response.hasMore));
+      setTotal(Number.isFinite(response.total) ? response.total : (response.graph.nodes || []).length);
     }).catch((cause) => { if (active) setError(cause.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [filter.q, filter.labels.join('|'), page, pageSize, sourceNodes]);
+  }, [filter.q, (filter.labels || []).join('|'), page, pageSize, sourceNodes, refreshToken, retryToken]);
 
-  useEffect(() => setPage(0), [filter.q, filter.labels.join('|')]);
+  useEffect(() => setPage(0), [filter.q, (filter.labels || []).join('|')]);
 
   const isQueryResult = sourceLabel === 'query';
+  const isBoundedSample = sourceLabel === 'database' && boundedSample;
+  const firstResult = total === 0 ? 0 : page * pageSize + 1;
+  const lastResult = Math.min(page * pageSize + items.length, total);
   return <section className="node-table-view">
-    <div className="table-first-heading"><div><span className="eyebrow">{isQueryResult ? t('query.nodeResultEyebrow') : t('explore.tableEyebrow')}</span><h2>{isQueryResult ? t('query.selectNodeResult') : t('explore.selectNode')}</h2></div><span className="table-count">{t('explore.tableCount', { count: items.length })}</span></div>
+    <div className="table-first-heading"><div><span className="eyebrow">{isQueryResult ? t('query.nodeResultEyebrow') : t('explore.tableEyebrow')}</span><h2>{isQueryResult ? t('query.selectNodeResult') : t('explore.selectNode')}</h2></div><span className="table-count">{t('explore.tableCount', { count: total })}</span></div>
+    {isBoundedSample && <div className="table-sample-callout"><div><strong>{t('explore.boundedSample')}</strong><span>{t('explore.boundedSampleHelp')}</span></div><button className="primary" onClick={onOpenGraphSample}>{t('explore.openGraphSample')}</button></div>}
     <p className="panel-note">{isQueryResult ? t('query.nodeResultHelp') : t('explore.tableHelp')}</p>
     {loading && <div className="node-table-wrap skeleton-table" aria-label={t('explore.loading')}>{Array.from({ length: 10 }).map((_, index) => <div className="skeleton-table-row" key={index}><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /><SkeletonBlock /></div>)}</div>}
-    {error && <div className="table-error">{error}</div>}
-    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex={0} onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t(isQueryResult ? 'query.noNodeResult' : 'explore.noNodes')}</div>}</div>}
-    <div className="table-pagination"><label>{t('explore.pageSize')} <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}>{[25, 50, 100, 250].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><button disabled={page === 0 || loading} onClick={() => setPage((value) => value - 1)}>{t('explore.previous')}</button><span>{t('explore.page', { page: page + 1 })}</span><button disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>{t('explore.next')}</button></div>
+    {error && <div className="table-error" role="alert"><AlertIcon size={16} aria-hidden="true" /><div><strong>{t('explore.searchFailed')}</strong><span>{error}</span></div><button onClick={() => setRetryToken((value) => value + 1)}>{t('explore.retry')}</button></div>}
+    {!loading && !error && <div className="node-table-wrap"><table className="node-table"><thead><tr><th>{t('explore.id')}</th><th>{t('explore.labels')}</th><th>{t('explore.name')}</th><th>{t('explore.properties')}</th></tr></thead><tbody>{items.map((node) => <tr key={node.id} tabIndex={0} onClick={() => onSelect(node)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node); } }}><td>#{node.id}</td><td>{node.labels?.join(' · ') || '—'}</td><td>{nodeTitle(node)}</td><td>{Object.keys(node.properties || {}).length}</td></tr>)}</tbody></table>{!items.length && <div className="table-empty">{t(isQueryResult ? 'query.noNodeResult' : 'explore.noMatches')}</div>}</div>}
+    <div className="table-pagination"><label>{t('explore.pageSize')} <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}>{[25, 50, 100, 250].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><span>{t('explore.resultsSummary', { from: firstResult, to: lastResult, total })}</span><button disabled={page === 0 || loading} onClick={() => setPage((value) => value - 1)}>{t('explore.previous')}</button><span>{t('explore.page', { page: page + 1 })}</span><button disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>{t('explore.next')}</button></div>
   </section>;
 }
 
-export function TableToolbar({ leftOpen, onOpenExplore, onNewNode, onRearrange, queryOpen, onToggleQuery, onBackToTable }) {
+export function TableToolbar({ leftOpen, onOpenExplore, onNewNode, onRearrange, queryOpen, onToggleQuery, onBackToTable, readOnly = false }) {
   const { t } = useI18n();
   return <div className="canvas-toolbar table-toolbar">
     {!leftOpen && <button className="icon" onClick={onOpenExplore} title={t('nav.explore')} aria-label={t('nav.explore')}><DatabaseIcon size={16} /></button>}
-    {onBackToTable && <button onClick={onBackToTable}>{t('toolbar.backToTable')}</button>}
-    <button onClick={onNewNode}><PlusIcon size={14} />{t('toolbar.node')}</button>
-    <button onClick={onRearrange}>{t('toolbar.rearrange')}</button>
+    {onBackToTable && <button onClick={onBackToTable}><ChevronLeftIcon size={16} />{t('toolbar.backToTable')}</button>}
+    <button onClick={onNewNode} disabled={readOnly} title={readOnly ? t('app.readOnlyIndicator') : undefined}><PlusIcon size={16} />{t('toolbar.node')}</button>
+    {onBackToTable && <button onClick={onRearrange}>{t('toolbar.rearrange')}</button>}
     <button className={queryOpen ? 'active' : ''} onClick={onToggleQuery}>{t('toolbar.query')}</button>
   </div>;
 }
 
-export function QueryPanel({ open, onClose, onResult, result, history, setHistory, setMessage, onResize, resizeLabel }) {
+export function QueryPanel({ open, onClose, onResult, onBeforeResult, result, history, setHistory, setMessage, onResize, resizeLabel, readOnly = false }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('MATCH (n)-[r]->(m) RETURN n, r, m LIMIT 50');
   const [params, setParams] = useState('{}');
   const [running, setRunning] = useState(false);
-  const [view, setView] = useState('graph');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [view, setView] = useState('table');
   const abortRef = useRef(null);
+  const lastRequestRef = useRef(null);
   if (!open) return null;
+  const pageSize = 100;
+  function normalizeResult(response) {
+    const graph = response.graph || {};
+    return {
+      ...response,
+      rows: response.rows || [],
+      graph: { ...graph, nodes: graph.nodes || [], relationships: graph.relationships || [] },
+      offset: response.offset || 0,
+      limit: response.limit || pageSize,
+      totalRows: response.totalRows ?? response.rows?.length ?? 0,
+      hasMore: Boolean(response.hasMore ?? response.truncated),
+      canPage: response.canPage ?? !Boolean(response.mutated),
+      serverLimit: response.serverLimit || 1000,
+      truncated: Boolean(response.truncated ?? response.hasMore),
+    };
+  }
   async function run() {
+    if (readOnly && isWriteQuery(query)) {
+      setMessage(t('status.readOnlyQueryBlocked'), true);
+      return;
+    }
+    if (onBeforeResult && !onBeforeResult()) return;
     let parsed;
     try { parsed = JSON.parse(params || '{}'); } catch { setMessage('Parameters must be valid JSON.', true); return; }
     abortRef.current = new AbortController(); setRunning(true); setMessage(t('status.queryRunning'), false, true);
     try {
-      const response = await api('/api/query', { method: 'POST', signal: abortRef.current.signal, body: JSON.stringify({ query, params: parsed }) });
-      const graph = response.graph || {};
-      const normalized = { ...response, rows: response.rows || [], graph: { ...graph, nodes: graph.nodes || [], relationships: graph.relationships || [] } };
-      onResult(normalized); setView(normalized.graph.nodes.length || normalized.graph.relationships.length ? 'graph' : 'table');
+      const request = { query, params: parsed, offset: 0, limit: pageSize };
+      lastRequestRef.current = request;
+      const response = await api('/api/query', { method: 'POST', signal: abortRef.current.signal, body: JSON.stringify(request) });
+      const normalized = normalizeResult(response);
+      onResult(normalized); setView('table');
       setHistory((items) => [{ query, params }, ...items.filter((item) => item.query !== query)].slice(0, 20));
-      setMessage(normalized.truncated ? t('status.queryCompleteTruncated') : t('status.queryComplete'));
+      setMessage(t('status.queryComplete'));
     } catch (error) { if (error.name !== 'AbortError') setMessage(error.message, true); }
     finally { setRunning(false); abortRef.current = null; }
   }
+  async function loadMore() {
+    if (!result?.hasMore || !result.canPage || loadingMore || !lastRequestRef.current) return;
+    const request = { ...lastRequestRef.current, offset: result.offset + result.rows.length };
+    setLoadingMore(true);
+    try {
+      const next = normalizeResult(await api('/api/query', { method: 'POST', body: JSON.stringify(request) }));
+      onResult({ ...next, offset: result.offset, rows: [...result.rows, ...next.rows], graph: mergeGraphs(result.graph, next.graph) });
+    } catch (error) { setMessage(error.message, true); }
+    finally { setLoadingMore(false); }
+  }
+  function exportJSON() { downloadText('grafqlite-query.json', resultToJSON(result), 'application/json;charset=utf-8'); }
+  function exportCSV() { downloadText('grafqlite-query.csv', resultToCSV(result), 'text/csv;charset=utf-8'); }
+  const graphStats = result ? graphDisplayStats(result.graph) : null;
   return <section className="query-panel">
     <ResizeHandle side="query" axis="y" label={resizeLabel} onResize={onResize} />
-    <div className="query-heading"><div><span className="eyebrow">{t('query.workbench')}</span><h2>{t('query.title')}</h2></div><div className="button-row compact"><button onClick={onClose}>{t('query.close')}</button>{running ? <button onClick={() => abortRef.current?.abort()}>{t('query.cancel')}</button> : <button className="primary" onClick={run}>{t('query.run')} <kbd>Ctrl↵</kbd></button>}</div></div>
+    <div className="query-heading"><div><span className="eyebrow">{t('query.workbench')}</span><h2>{t('query.title')}</h2></div><div className="button-row compact"><button onClick={onClose}>{t('query.close')}</button>{running ? <button onClick={() => abortRef.current?.abort()}>{t('query.cancel')}</button> : <button className="primary" onClick={run}>{t('query.run')} <kbd>Ctrl + Enter</kbd></button>}</div></div>
     <textarea className="cypher-editor" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); run(); } }} spellCheck="false" />
-    <div className="query-options"><input value={params} onChange={(event) => setParams(event.target.value)} aria-label={t('query.parameters')} placeholder='Parameters JSON, e.g. {"id": 1}' /><span>{t('query.readsWrites')}</span></div>
+    <div className="query-options"><input value={params} onChange={(event) => setParams(event.target.value)} aria-label={t('query.parameters')} placeholder='Parameters JSON, e.g. {"id": 1}' /><span>{readOnly ? t('query.readOnlyHelp') : t('query.readsWrites')}</span></div>
     {history.length > 0 && <details><summary>{t('query.history', { count: history.length })}</summary><div className="history-list">{history.map((item, index) => <button key={index} onClick={() => { setQuery(item.query); setParams(JSON.stringify(item.params, null, 2)); }}>{item.query.split('\n')[0].slice(0, 72)}</button>)}</div></details>}
-    {result && <div className="query-result"><div className="result-toolbar"><span>{t('query.rows', { count: result.rows.length })}{result.truncated ? ` · ${t('query.truncated')}` : ''}</span><div className="button-row compact"><button className={view === 'graph' ? 'active' : ''} onClick={() => setView('graph')}>{t('query.graph')}</button><button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>{t('query.table')}</button></div></div>{view === 'table' ? <GraphTable result={result} /> : <div className="result-summary">{t('query.resultSummary', { nodes: result.graph.nodes.length, relationships: result.graph.relationships.length })}</div>}</div>}
+    {result && <div className="query-result">
+      <div className="result-toolbar"><div className="result-toolbar-leading"><span>{t('query.rows', { count: result.rows.length })}{result.hasMore ? ` · ${t('query.truncated')}` : ''}</span><div className="button-row compact view-actions"><button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>{t('query.table')}</button><button className={view === 'graph' ? 'active' : ''} onClick={() => setView('graph')}>{t('query.graph')}</button></div></div><div className="button-row compact export-actions"><button onClick={exportJSON} title={t('query.exportJSON')}><DownloadIcon size={14} aria-hidden="true" />{t('query.exportJSON')}</button><button onClick={exportCSV} title={t('query.exportCSV')}><DownloadIcon size={14} aria-hidden="true" />{t('query.exportCSV')}</button></div></div>
+      {result.hasMore && <div className="query-warning" role="alert"><strong>{t('query.resultWarning', { shown: result.rows.length, total: result.totalRows, limit: result.serverLimit })}</strong><span>{result.canPage ? t('query.resultWarningHelp') : t('query.resultWriteWarning')}</span>{result.canPage && <button className="primary" onClick={loadMore} disabled={loadingMore}>{loadingMore ? t('query.loadingMore') : t('query.loadMore')}</button>}</div>}
+      {view === 'table' ? <GraphTable result={result} /> : <div className="result-summary"><span>{t('query.resultSummary', { nodes: graphStats.nodesShown, relationships: graphStats.relationshipsShown })}</span>{(graphStats.nodeLimited || graphStats.relationshipLimited) && <div className="graph-limit-note" role="status">{graphStats.nodeLimited && t('query.graphLimitWarning', { shown: graphStats.nodesShown, total: graphStats.nodesTotal, limit: MAX_RENDER_NODES, kind: t('query.graphNodes') })}{graphStats.relationshipLimited && t('query.graphLimitWarning', { shown: graphStats.relationshipsShown, total: graphStats.relationshipsTotal, limit: MAX_RENDER_RELS, kind: t('query.graphRelationships') })}</div>}</div>}
+    </div>}
   </section>;
 }
 

@@ -62,15 +62,23 @@ type schemaItem struct {
 type queryRequest struct {
 	Query  string         `json:"query"`
 	Params map[string]any `json:"params"`
+	Offset int            `json:"offset"`
+	Limit  int            `json:"limit"`
 }
 
 type queryResponse struct {
-	Columns    []string      `json:"columns"`
-	Rows       [][]any       `json:"rows"`
-	Graph      graphResponse `json:"graph"`
-	DurationMS int64         `json:"durationMs"`
-	Truncated  bool          `json:"truncated"`
-	Mutated    bool          `json:"mutated"`
+	Columns     []string      `json:"columns"`
+	Rows        [][]any       `json:"rows"`
+	Graph       graphResponse `json:"graph"`
+	DurationMS  int64         `json:"durationMs"`
+	Offset      int           `json:"offset"`
+	Limit       int           `json:"limit"`
+	TotalRows   int           `json:"totalRows"`
+	HasMore     bool          `json:"hasMore"`
+	CanPage     bool          `json:"canPage"`
+	ServerLimit int           `json:"serverLimit"`
+	Truncated   bool          `json:"truncated"`
+	Mutated     bool          `json:"mutated"`
 }
 
 const manualMetadataName = "manual.json"

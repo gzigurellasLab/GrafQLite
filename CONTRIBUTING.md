@@ -1,42 +1,186 @@
 # Contributing to GrafQLite
 
+GrafQLite has several fairly independent contribution areas. Start with the
+path that matches your change; you do not need to understand the whole
+database before working on one of them.
+
+## Choose your contribution path
+
+| If you want to... | Start here | Read first | Verify with |
+| --- | --- | --- | --- |
+| Improve the web editor | `webapp/` | [serving and web editor guide](docs/serving.md) | `./check.sh frontend` |
+| Change the Go engine, Cypher, storage, or transactions | `internal/`, `pkg/` | [developer guide](docs/README.md), relevant operation contract | `./check.sh backend` |
+| Change the CLI, server, Bolt, or MCP integrations | `cmd/`, `internal/webserver/`, `internal/bolt*`, `internal/mcpserver/` | [getting started](docs/getting-started.md), [serving guide](docs/serving.md), [MCP guide](docs/integrations/mcp.md) | `./check.sh backend` plus the focused smoke test |
+| Improve the Pi memory extension | `pi/` | [Pi package guide](pi/README.md) | the focused Pi/manual checks plus the affected Go checks |
+| Add compatibility or interoperability coverage | `tests/differential/`, `tests/interop/`, `cmd/tck`, `tools/tck/` | [compatibility gap matrix](docs/compatibility/gap-matrix.md) | focused gate, differential test, or TCK |
+| Improve durability, security, performance, or release checks | `tests/gates/`, `tools/` | [release-readiness contract](docs/compatibility/release-readiness.md) | the affected gate and, when appropriate, `./check.sh release` |
+| Improve documentation or developer tooling | `docs/`, `tools/`, root Markdown files | [developer guide](docs/README.md) | documentation checks plus the affected local check |
+
+The sections below describe the minimum setup for each path.
+
 ## Before you start
 
-Read the [developer guide](docs/README.md) and the [compatibility gap
-matrix](docs/compatibility/gap-matrix.md). Compatibility claims require both
-tests and evidence; do not silently turn a partial or extension behavior into
-a supported guarantee.
-
-For binary installation, use the repository [installation runbook](AGENTS.install.md).
-For a development checkout, use `./tools/bootstrap.sh` as described below.
-
-## Local setup
-
-Install Go 1.26.6 or newer and Node.js 22 or newer. The shared checks install
-the locked frontend dependencies when needed:
+For a full development checkout, use:
 
 ```sh
 ./tools/doctor.sh
 ./tools/bootstrap.sh
 ```
 
-## Verification
+The full repository setup uses Go 1.26.6 or newer and Node.js 22 or newer.
+You only need the toolchain required by your contribution:
 
-Run the relevant checks before opening a pull request:
+- Web editor-only work normally needs Node.js and the locked dependencies in
+  `webapp/`. From the repository root, install only those dependencies with
+  `npm ci --prefix webapp --ignore-scripts`. You do not need to study the Go
+  engine first.
+- Go engine, CLI, server, protocol, and storage work needs Go.
+- Integration, browser, compatibility, and release checks may also need Node,
+  Docker, Chromium, or external fixtures; the relevant path below calls this
+  out.
+
+For binary installation rather than development, use the [installation
+runbook](AGENTS.install.md).
+
+## Web editor contributions
+
+The React/TypeScript editor lives in `webapp/`. Its bundled assets are emitted
+into `internal/webserver/static/` and embedded by the Go server.
+
+For a UI-only change:
 
 ```sh
-./check.sh fast
-./check.sh full
-./check.sh backend
-./check.sh frontend
-./check.sh frontend-e2e
-./check.sh static
+npm run check --prefix webapp
+npm run build --prefix webapp
 ```
 
-Changes to persistence, protocol behavior, compatibility, security, or release
-gates should also run the focused gate(s) under `tests/gates/`. Neo4j
-differential and openCypher TCK checks are documented in `docs/README.md` and
-may require Docker or external fixtures.
+For the repository's frontend verification, including asset freshness:
+
+```sh
+./check.sh frontend
+```
+
+For browser smoke tests, install Chromium once and run:
+
+```sh
+npx --prefix webapp playwright install chromium
+./check.sh frontend-e2e
+```
+
+If you need to exercise the editor against a real database, start the server
+with `gql serve PATH --web` and open `http://127.0.0.1:8080`. See the [serving
+guide](docs/serving.md). Commit regenerated files under
+`internal/webserver/static/` when the source change updates them.
+
+## Go engine and backend contributions
+
+Use this path for changes to Cypher execution, graph state, transactions,
+storage, WAL/recovery, the public Go SDK, or backend services.
+
+Run the focused package tests while iterating, then the backend suite:
+
+```sh
+go test ./internal/your/package/...
+./check.sh backend
+```
+
+Changes involving persistence, concurrency, protocol behavior, security, or
+compatibility should also run the relevant gate under `tests/gates/`. The
+[durability contracts](docs/operations/durability-contract.md) and
+[compatibility matrix](docs/compatibility/gap-matrix.md) explain which behavior
+is part of the product contract.
+
+## CLI, server, Bolt, and MCP contributions
+
+Use the same Go setup as backend work, but begin with the user-facing or
+protocol documentation for the surface being changed:
+
+- CLI and database workflows: [getting started](docs/getting-started.md) and
+  [CLI reference](docs/cli.md)
+- HTTP/web and Bolt serving: [serving guide](docs/serving.md)
+- MCP behavior: [MCP integration guide](docs/integrations/mcp.md)
+
+Run `./check.sh backend` and the focused smoke or interoperability test. For
+changes that alter a protocol or compatibility claim, include a regression
+test and update the relevant compatibility documentation.
+
+## Pi memory extension contributions
+
+The Pi extension lives in `pi/` and is loaded directly as TypeScript; it has no
+build step. Read the [Pi package guide](pi/README.md) for installation,
+configuration, and the executable lookup rules.
+
+For focused development, run the extension from the checkout:
+
+```sh
+PI_MEMORY_REPO="$PWD" pi -e ./pi/index.ts
+```
+
+Changes to the extension usually need the corresponding CLI or database checks
+as well, because the extension invokes `gql` and persists native GrafQLite
+databases.
+
+## Compatibility, interoperability, and release checks
+
+Compatibility work needs more than a local unit test. Keep the relevant
+contract and evidence together:
+
+- Differential checks compare GrafQLite with the supported Neo4j Community
+  matrix and may require Docker.
+- The openCypher TCK requires a checked-out feature directory:
+
+  ```sh
+  TCK_FEATURES=/path/to/opencypher/tck/features TCK_STRICT=1 ./check.sh tck
+  ```
+
+- Persistence, security, fuzz, performance, and compatibility gates live under
+  `tests/gates/`.
+- `./check.sh release` is a local preflight. The CI Neo4j matrix and strict TCK
+  remain required for release readiness.
+
+Do not turn a `PARTIAL`, `EXTENSION`, or known compatibility gap into a
+`SUPPORTED` claim without the tests and documentation required by the
+[compatibility gap matrix](docs/compatibility/gap-matrix.md).
+
+## Documentation and tooling contributions
+
+Documentation-only changes usually do not require the Go or Node toolchains.
+Keep user-facing instructions in the relevant guide and developer contracts in
+`docs/compatibility/` or `docs/operations/`. Completed review records belong in
+`docs/reviews/`; unresolved findings belong in the issue or pull-request
+workflow, not in the review archive.
+
+For tooling or CI changes, run the narrowest affected command and inspect the
+workflow locally when possible. Do not commit credentials, local databases,
+dependency directories, generated dump archives, or unrelated generated
+output.
+
+## General verification
+
+When the change crosses multiple areas, use the aggregate checks:
+
+```sh
+./check.sh fast       # quick repository checks
+./check.sh full       # race-enabled repository checks
+./check.sh static     # formatting, assets, build, and vet
+```
+
+Run only the checks relevant to the change while iterating, but report the
+commands you ran in the pull request. Reviewers should be able to reproduce
+the stated verification.
+
+## Commits
+
+Use a Conventional Commit subject in the form:
+
+```text
+type(scope): imperative summary
+```
+
+Use the type that best describes the change, such as `feat`, `fix`, `docs`,
+`refactor`, `test`, `chore`, or `ci`. Keep the summary concise, lowercase
+after the colon, and focused on one logical change. A scope is optional; use it
+when it makes the affected area clearer, for example `docs(reviews): ...`.
 
 ## Pull requests
 
@@ -44,10 +188,4 @@ may require Docker or external fixtures.
 - Add regression tests for bugs and compatibility changes.
 - Update the relevant contract or README when behavior or workflow changes.
 - Keep generated web assets in sync with `webapp/src`.
-- Browser smoke tests require Chromium, installable with
-  `npx --prefix webapp playwright install chromium`.
-- Do not commit credentials, local databases, dependency directories, or
-  generated dump archives.
-
-Use clear imperative commit subjects. Reviewers should be able to reproduce
-the stated verification from the commands and evidence in the pull request.
+- Explain any unavailable external dependency or CI-only verification.

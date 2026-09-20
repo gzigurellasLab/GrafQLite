@@ -186,9 +186,9 @@ jobs:
       - name: Run CLI feature smoke test
         run: |
           db="$RUNNER_TEMP/features.db"
-          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$db" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'CREATE (a:Person {name:"Alice", age:30}) -[:KNOWS]-> (b:Person {name:"Bob", age:25}) -[:KNOWS]-> (c:Person {name:"Carol", age:35})'
           "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (a {name:"Alice"}) -[:KNOWS*2]-> (c) RETURN c.name' | grep -q '"Carol"'
-          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$db" 'MATCH (n {name:"Bob"}) SET n.age = 26'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (n {name:"Bob"}) SET n.age = 26'
           "$RUNNER_TEMP/grafqlite-bin/gql" query "$db" 'MATCH (n:Person) RETURN sum(n.age) AS total' | grep -q '91'
           "$RUNNER_TEMP/grafqlite-bin/gql" check "$db" | grep -q 'integrity OK'
           "$RUNNER_TEMP/grafqlite-bin/gql" backup "$db" "$RUNNER_TEMP/features-backup.db" | grep -q 'backup OK'
@@ -203,7 +203,7 @@ jobs:
           native_restored="$RUNNER_TEMP/native-restored.gqlite"
           native_archive="$RUNNER_TEMP/native-backup.gqlb"
           native_archive_restored="$RUNNER_TEMP/native-archive-restored.gqlite"
-          "$RUNNER_TEMP/grafqlite-bin/gql" exec "$native" 'CREATE (:Native {ok: true})'
+          "$RUNNER_TEMP/grafqlite-bin/gql" query "$native" 'CREATE (:Native {ok: true})'
           "$RUNNER_TEMP/grafqlite-bin/gql" query "$native" 'MATCH (n:Native) RETURN n.ok' | grep -q 'true'
           "$RUNNER_TEMP/grafqlite-bin/gql" check "$native" | grep -q 'integrity OK'
           "$RUNNER_TEMP/grafqlite-bin/gql" backup "$native" "$native_backup" | grep -q 'backup OK'
@@ -409,6 +409,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Verify movies dump round-trip
         run: tests/differential/neo4j/dumps/test_dump_parity_container.sh movies
 
@@ -440,46 +444,3 @@ jobs:
           done
       - name: Revalidate release readiness wiring
         run: bash tests/gates/compatibility/release_readiness_gate.sh
-      - name: Write release evidence manifest
-        if: ${{ always() }}
-        env:
-          STATIC: ${{ needs.static.result }}
-          FRONTEND: ${{ needs.frontend.result }}
-          VULNERABILITY_SCAN: ${{ needs['vulnerability-scan'].result }}
-          UNIT: ${{ needs['unit-tests'].result }}
-          RACE: ${{ needs.race-tests.result }}
-          PERFORMANCE: ${{ needs.performance.result }}
-          FUZZ: ${{ needs['fuzz-smoke'].result }}
-          COVERAGE: ${{ needs.coverage.result }}
-          SMOKE: ${{ needs.smoke.result }}
-          TCK: ${{ needs['openCypher-tck'].result }}
-          DIFFERENTIAL: ${{ needs['bolt-differential'].result }}
-          DISK: ${{ needs['disk-benchmarks'].result }}
-          DUMP: ${{ needs['official-dump-parity'].result }}
-        run: |
-          {
-            echo "workflow: CI"
-            echo "commit: $GITHUB_SHA"
-            echo "run: $GITHUB_RUN_ID"
-            echo "generated_at_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "static: $STATIC"
-            echo "frontend: $FRONTEND"
-            echo "vulnerability_scan: $VULNERABILITY_SCAN"
-            echo "unit: $UNIT"
-            echo "race: $RACE"
-            echo "performance: $PERFORMANCE"
-            echo "fuzz: $FUZZ"
-            echo "coverage: $COVERAGE"
-            echo "smoke: $SMOKE"
-            echo "tck: $TCK"
-            echo "differential: $DIFFERENTIAL"
-            echo "disk: $DISK"
-            echo "dump: $DUMP"
-          } > release-evidence.txt
-      - name: Upload release evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: release-evidence
-          path: release-evidence.txt
-          if-no-files-found: error

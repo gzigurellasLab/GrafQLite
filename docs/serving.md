@@ -1,0 +1,79 @@
+# Serving databases and using the web editor
+
+GrafQLite can expose a database over Bolt and can serve its local browser
+editor alongside the Bolt endpoint.
+
+## Local serving
+
+The default Bolt listener is loopback-only:
+
+```sh
+gql serve ./people.gqlite
+```
+
+The server listens on `127.0.0.1:7687` by default. It exposes the
+Neo4j-oriented Bolt surface used by the official Python and JavaScript driver
+checks.
+
+## Web editor
+
+Start the database with the browser editor enabled:
+
+```sh
+gql serve ./people.gqlite --web
+```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The editor supports
+graph exploration, search, pagination, Cypher queries, node and relationship
+editing, schema notes, and configurable layouts and themes. It has write
+access and is intentionally loopback-only by default.
+
+Query results are returned in bounded pages. The `/api/query` request accepts
+`offset` and `limit`; each response reports `totalRows`, `hasMore`,
+`truncated`, `canPage`, and the `serverLimit` (currently 1,000 rows per response). The
+editor's **Load more** action requests the next page, and exports include the
+rows loaded so far. Graph rendering has separate visible-node and
+relationship caps so a large result cannot make the browser unresponsive.
+
+Use `--web-port` or `--web-listen` to change the HTTP endpoint. The editor
+source lives in `webapp/` and its bundled assets are embedded in the Go binary.
+Frontend changes and asset freshness are checked by `./check.sh frontend`.
+
+## Network access and security
+
+Non-loopback Bolt binds require authentication:
+
+```sh
+gql serve ./people.gqlite --listen 0.0.0.0 \
+  --user gql --password 'use-a-secret'
+```
+
+For TLS, provide a certificate and private key:
+
+```sh
+gql serve ./people.gqlite --listen 0.0.0.0 \
+  --user gql --password 'use-a-secret' \
+  --tls-cert server.crt --tls-key server.key
+```
+
+Separate read and write principals can be configured with
+`--reader-user`/`--reader-password` and
+`--writer-user`/`--writer-password`. The configured `--user` remains the
+administrator. TLS requires version 1.2 or newer; certificate rotation
+currently requires a process restart.
+
+The web editor has write access and does not add authentication, so keep it on
+loopback or place it behind an appropriately secured network boundary.
+
+## Database catalogs
+
+`serve-root` serves a directory of named databases:
+
+```sh
+gql serve-root ./databases
+```
+
+Each immediate subdirectory is a named database, and the default `gql`
+database is created when needed. Catalog administration and the deeper Bolt
+compatibility details are documented in the
+[developer guide](README.md#bolt-server-implementation-and-verification).

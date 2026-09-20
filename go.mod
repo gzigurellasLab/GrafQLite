@@ -3,7 +3,7 @@ module github.com/gzigurella/GrafQLite
 go 1.26.6
 
 require (
-	github.com/mark3labs/mcp-go v1.0.0
+	github.com/mark3labs/mcp-go v1.1.0
 	github.com/neo4j/neo4j-go-driver/v5 v5.28.4
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/text v0.42.0
