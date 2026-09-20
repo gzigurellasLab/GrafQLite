@@ -11,7 +11,7 @@
     "check": "npm run lint && npm run typecheck && npm run test:unit"
   },
   "dependencies": {
-    "@primer/octicons-react": "19.35.0",
+    "@primer/octicons-react": "19.37.0",
     "@xyflow/react": "12.11.6",
     "d3-force": "3.0.0",
     "esbuild": "0.25.12",
