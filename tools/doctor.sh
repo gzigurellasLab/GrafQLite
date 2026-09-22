@@ -35,8 +35,27 @@ fi
 
 if command -v node >/dev/null 2>&1; then
     node_version="$(node -p 'process.versions.node' 2>/dev/null || true)"
-    if [ -n "$node_version" ] && [ "$(printf '%s\n' '22.12.0' "$node_version" | sort -V | head -n 1)" != "22.12.0" ]; then
-        echo "FAIL: Node.js $node_version is too old; need 22.12.0 or newer" >&2
+    node_major="${node_version%%.*}"
+    node_minor="${node_version#*.}"
+    node_minor="${node_minor%%.*}"
+    node_supported=0
+    case "$node_major" in
+        22)
+            if [ "$node_minor" -ge 12 ] 2>/dev/null; then
+                node_supported=1
+            fi
+            ;;
+        24)
+            node_supported=1
+            ;;
+        *)
+            if [ "$node_major" -ge 26 ] 2>/dev/null; then
+                node_supported=1
+            fi
+            ;;
+    esac
+    if [ -n "$node_version" ] && [ "$node_supported" -ne 1 ]; then
+        echo "FAIL: Node.js $node_version is unsupported; need 22.12.0+, 24.x, or 26+" >&2
         failed=1
     fi
 fi
