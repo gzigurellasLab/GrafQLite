@@ -22,7 +22,7 @@ require_command() {
 }
 
 require_command go "install Go 1.26.6 or newer"
-require_command node "install Node.js 22 or newer"
+require_command node "install Node.js 22.12.0 or newer"
 require_command npm "install npm (bundled with Node.js)"
 
 if command -v go >/dev/null 2>&1; then
@@ -35,9 +35,8 @@ fi
 
 if command -v node >/dev/null 2>&1; then
     node_version="$(node -p 'process.versions.node' 2>/dev/null || true)"
-    node_major="${node_version%%.*}"
-    if [ -n "$node_major" ] && [ "$node_major" -lt 22 ] 2>/dev/null; then
-        echo "FAIL: Node.js $node_version is too old; need 22 or newer" >&2
+    if [ -n "$node_version" ] && [ "$(printf '%s\n' '22.12.0' "$node_version" | sort -V | head -n 1)" != "22.12.0" ]; then
+        echo "FAIL: Node.js $node_version is too old; need 22.12.0 or newer" >&2
         failed=1
     fi
 fi

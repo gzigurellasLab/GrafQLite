@@ -2,6 +2,9 @@
   "name": "grafqlite-web-editor",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "build": "esbuild src/main.jsx --bundle --format=esm --minify --outfile=../internal/webserver/static/app.js && esbuild src/layout.worker.js --bundle --format=esm --minify --outfile=../internal/webserver/static/layout.worker.js && esbuild src/styles.css --bundle --minify --outfile=../internal/webserver/static/app.css",
     "lint": "eslint .",

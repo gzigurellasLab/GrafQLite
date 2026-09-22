@@ -27,7 +27,7 @@ For a full development checkout, use:
 ./tools/bootstrap.sh
 ```
 
-The full repository setup uses Go 1.26.6 or newer and Node.js 22 or newer.
+The full repository setup uses Go 1.26.6 or newer and Node.js 22.12.0 or newer.
 You only need the toolchain required by your contribution:
 
 - Web editor-only work normally needs Node.js and the locked dependencies in
