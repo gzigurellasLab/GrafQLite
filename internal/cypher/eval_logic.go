@@ -10,14 +10,28 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	left, isLeftBoolean := l.(bool)
+	if l != nil && !isLeftBoolean {
+		return nil, fmt.Errorf("cypher: %s requires boolean operands, got %s", b.Op, describe(l))
+	}
+	if b.Op == "AND" && isLeftBoolean && !left {
+		if staticallyKnownNonBoolean(b.R) {
+			return nil, fmt.Errorf("cypher: %s requires boolean operands", b.Op)
+		}
+		return false, nil
+	}
+	if b.Op == "OR" && isLeftBoolean && left {
+		if staticallyKnownNonBoolean(b.R) {
+			return nil, fmt.Errorf("cypher: %s requires boolean operands", b.Op)
+		}
+		return true, nil
+	}
 	rv, err := evalExpr(r, c, b.R)
 	if err != nil {
 		return nil, err
 	}
-	for _, v := range []any{l, rv} {
-		if v != nil && !isBool(v) {
-			return nil, fmt.Errorf("cypher: %s requires boolean operands, got %s", b.Op, describe(v))
-		}
+	if rv != nil && !isBool(rv) {
+		return nil, fmt.Errorf("cypher: %s requires boolean operands, got %s", b.Op, describe(rv))
 	}
 	lb := boolOf(l)
 	rb := boolOf(rv)
@@ -51,6 +65,11 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 		return *lb != *rb, nil
 	}
 	return nil, fmt.Errorf("cypher: unknown logical op %q", b.Op)
+}
+
+func staticallyKnownNonBoolean(expression Expr) bool {
+	typ := inferStaticCypherType(nil, expression)
+	return typ != "" && typ != "ANY" && typ != "BOOLEAN" && typ != "NULL"
 }
 
 func isBool(v any) bool {
@@ -214,22 +233,8 @@ func valuesEqual(a, b any) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	// Exact integer comparison first so large int64 values are not rounded through float64.
-	if ai, aok := a.(int64); aok && ai != int64OverflowMag {
-		if bi, bok := b.(int64); bok && bi != int64OverflowMag {
-			return ai == bi
-		}
-	}
-	if an, aok := toFloat(a); aok {
-		if bn, bok := toFloat(b); bok {
-			return an == bn
-		}
-		return false
-	}
-	if eq, ok := temporalEqual(a, b); ok {
-		return eq
-	}
-	return reflect.DeepEqual(a, b)
+	equal, isNull := equalThreeWay(a, b)
+	return !isNull && equal
 }
 
 // compare orders two comparable values (numbers or strings).

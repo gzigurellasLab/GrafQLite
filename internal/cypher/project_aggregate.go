@@ -11,11 +11,25 @@ func projectAggregate(ctx *EvalCtx, rows []row, proj Projection, cols []string) 
 		return nil, err
 	}
 	if len(order) == 0 {
+		if proj.GroupBySet && !proj.GroupByAll && len(proj.GroupBy) > 0 {
+			return nil, nil
+		}
 		if hasVariableGroupingKey(proj, aggCalls) {
 			return nil, nil
 		}
 		order = []string{""}
-		groups[""] = &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}}
+		empty := &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}}
+		for index, item := range proj.Items {
+			if len(aggCalls[index]) != 0 || len(exprVars(item.Expr)) != 0 {
+				continue
+			}
+			value, err := evalExpr(nil, ctx, item.Expr)
+			if err != nil {
+				return nil, err
+			}
+			empty.nonAgg[index] = value
+		}
+		groups[""] = empty
 	}
 	return renderAggregateGroups(ctx, proj, cols, aggCalls, groups, order)
 }
@@ -31,14 +45,29 @@ func collectProjectionAggregates(proj Projection) [][]*CallExpr {
 func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls [][]*CallExpr) (map[string]*groupState, []string, error) {
 	groups := map[string]*groupState{}
 	order := []string{}
+	var explicitKeys []Expr
+	if proj.GroupBySet && !proj.GroupByAll {
+		var err error
+		explicitKeys, err = resolveProjectionGroupKeys(proj)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	for _, r := range rows {
 		state := &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}}
 		var keyParts []any
+		for _, expression := range explicitKeys {
+			value, err := evalExpr(r, ctx, expression)
+			if err != nil {
+				return nil, nil, err
+			}
+			keyParts = append(keyParts, value)
+		}
 		for i := range proj.Items {
 			if err := accumulateProjectionItem(ctx, state, i, r, proj.Items[i].Expr, aggCalls[i]); err != nil {
 				return nil, nil, err
 			}
-			if len(aggCalls[i]) == 0 {
+			if len(aggCalls[i]) == 0 && (!proj.GroupBySet || proj.GroupByAll) {
 				keyParts = append(keyParts, state.nonAgg[i])
 			}
 		}
@@ -76,6 +105,14 @@ func accumulateProjectionItem(ctx *EvalCtx, state *groupState, item int, r row, 
 			acc.rows++
 		}
 		if !call.Star && len(call.Args) > 0 {
+			if _, custom := lookupUserAggregateFunction(call.Name); custom {
+				args, err := evalAggregateArguments(ctx, r, call.Args)
+				if err != nil {
+					return err
+				}
+				acc.values = append(acc.values, args)
+				continue
+			}
 			value, err := evalExpr(r, ctx, call.Args[0])
 			if err != nil {
 				return err
@@ -91,6 +128,15 @@ func accumulateProjectionItem(ctx *EvalCtx, state *groupState, item int, r row, 
 func accumulateAggregateCall(ctx *EvalCtx, state *groupState, item int, call *CallExpr, r row) error {
 	acc := &aggAccum{rows: 1}
 	if !call.Star && len(call.Args) > 0 {
+		if _, custom := lookupUserAggregateFunction(call.Name); custom {
+			args, err := evalAggregateArguments(ctx, r, call.Args)
+			if err != nil {
+				return err
+			}
+			acc.values = []any{args}
+			state.aggs[item] = acc
+			return nil
+		}
 		value, err := evalExpr(r, ctx, call.Args[0])
 		if err != nil {
 			return err
@@ -101,6 +147,18 @@ func accumulateAggregateCall(ctx *EvalCtx, state *groupState, item int, call *Ca
 	}
 	state.aggs[item] = acc
 	return nil
+}
+
+func evalAggregateArguments(ctx *EvalCtx, r row, expressions []Expr) ([]any, error) {
+	args := make([]any, len(expressions))
+	for index, expression := range expressions {
+		value, err := evalExpr(r, ctx, expression)
+		if err != nil {
+			return nil, err
+		}
+		args[index] = value
+	}
+	return args, nil
 }
 
 func hasVariableGroupingKey(proj Projection, aggCalls [][]*CallExpr) bool {

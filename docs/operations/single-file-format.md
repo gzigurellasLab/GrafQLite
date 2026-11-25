@@ -6,14 +6,14 @@ layout. A `.gqlb` archive may contain this native image as `database.gqlite`,
 protected by the archive manifest and the same native single-file validation
 path.
 
-## Version 2 layout
+## Version 3 layout
 
 All integers are big-endian. The file starts with a 16-byte header:
 
 | Offset | Size | Field |
 | ---: | ---: | --- |
 | 0 | 8 | ASCII magic `GQLSFILE` |
-| 8 | 4 | format version `2` |
+| 8 | 4 | format version `3` |
 | 12 | 4 | flags `0` (reserved; non-zero values are rejected) |
 
 The header is followed by zero or more records. Every record has a 17-byte
@@ -32,16 +32,39 @@ Record kinds are:
   codec;
 - `2`: mutation batch, encoded with the versioned mutation codec;
 - `3`: metadata key length (`uint32`), UTF-8 key, and opaque metadata bytes.
+- `4`: an atomic change-capture commit: mutation-payload length (`uint32`),
+  encoded mutation batch, change-payload length (`uint32`), and opaque change
+  batch. The frame's LSN is the transaction cursor; both payloads are covered
+  by the same CRC and `fsync`.
+- `5`: a compacted change-capture snapshot: batch count (`uint32`), followed by
+  each batch's LSN (`uint64`), payload length (`uint32`), and opaque payload.
 
-Commits append and `fsync` a mutation record before publishing the in-memory
-graph. Checkpoints atomically replace the file with the header, one complete
-snapshot record, and the latest value of each metadata key in lexical key
-order.
+Creating a database durably creates any missing parent directories from the
+top down, syncing each directory's parent after adding its entry. It then writes
+and `fsync`s the v3 header and `fsync`s the directory containing the database
+file before open succeeds. This makes the complete path and file entry part of
+the durability boundary; if a required directory sync fails, initialization
+returns an error instead of claiming the file is ready.
+
+Ordinary commits append and `fsync` a mutation record before publishing the
+in-memory graph. When change capture is enabled, its payload is included in the
+same commit frame and becomes visible only with the graph commit. Checkpoints
+atomically replace the file with the header, one complete graph snapshot, the
+change-capture snapshot when retained events exist, and the latest value of
+each metadata key in lexical key order.
+
+Checkpoint compaction writes to a uniquely created sibling staging file and
+renames it over the database only after the staged image is synced. It never
+deletes or reuses the predictable `<database>.tmp` path; that path may belong
+to the caller. The regression test
+`TestSingleFileCheckpointPreservesConventionalTempFile` checks both successful
+and failed checkpoint attempts.
 
 ## Compatibility policy
 
-- A v2 reader accepts v1 files and migrates them atomically to v2 on open;
-  `TestSingleFileV1MigratesToV2` is the compatibility fixture.
+- A v3 reader accepts v1 and v2 files and migrates them atomically to v3 on
+  open; `TestSingleFileV1MigratesToCurrentVersion` and
+  `TestSingleFileV2MigratesToCurrentVersion` are the compatibility fixtures.
 - A v1 reader must accept all valid v1 records and may truncate only an
   incomplete final record left by a crash.
 - A complete record with an invalid CRC, unknown record kind, invalid codec
@@ -53,6 +76,6 @@ order.
 - A release that changes this layout increments the format version and adds a
   fixture plus an open/recovery/restore test before promotion.
 
-The current implementation writes v2 and migrates v1. Compatibility with
+The current implementation writes v3 and migrates v1/v2. Compatibility with
 future versions remains unsupported until a versioned migration and fixture are
 added.

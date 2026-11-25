@@ -88,7 +88,14 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		if err != nil {
 			return nil, err
 		}
-		rel := g.Rel(id)
+		created := g.Rel(id)
+		for key := range props {
+			ctx.recordEntityPropertyWrite("RELATIONSHIP", created, key)
+		}
+		ctx.recordDBHits(1)
+		RecordQueryProgress(ctx.params, "relationshipsCreated", 1)
+		RecordQueryProgress(ctx.params, "propertiesSet", int64(len(props)))
+		rel := created
 		if re.Var != "" {
 			r[re.Var] = rel
 		}
@@ -130,7 +137,15 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 			if err != nil {
 				return nil, err
 			}
-			n = g.Node(id)
+			created := g.Node(id)
+			for key := range props {
+				ctx.recordEntityPropertyWrite("NODE", created, key)
+			}
+			ctx.recordDBHits(1)
+			RecordQueryProgress(ctx.params, "nodesCreated", 1)
+			RecordQueryProgress(ctx.params, "labelsAdded", int64(len(labels)))
+			RecordQueryProgress(ctx.params, "propertiesSet", int64(len(props)))
+			n = created
 			if _, has := ne.Props[nodeVectorProp]; has {
 				syncNodeVector(g, id) // CREATE ... {embedding: [...]} makes the node vector-searchable
 			}

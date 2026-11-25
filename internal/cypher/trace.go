@@ -60,12 +60,28 @@ func clauseKind(c Clause) string {
 		return "DELETE"
 	case UnwindClause:
 		return "UNWIND"
+	case ForClause:
+		return "FOR"
+	case FilterClause:
+		return "FILTER"
+	case LetClause:
+		return "LET"
+	case LoadCSVClause:
+		return "LOAD CSV"
+	case UseClause:
+		return "USE"
+	case NextClause:
+		return "NEXT"
+	case FinishClause:
+		return "FINISH"
 	case ForeachClause:
 		return "FOREACH"
 	case CallClause:
 		return "CALL"
 	case SubqueryClause:
 		return "CALL_SUBQUERY"
+	case ConditionalClause:
+		return "WHEN"
 	case ReturnClause:
 		return "RETURN"
 	case WithClause:

@@ -34,7 +34,7 @@ func TestAllNewFunctionErrors(t *testing.T) {
 		`RETURN withinbbox(point({x:1,y:1}))`,
 		`RETURN durationbetween(5, 6)`,
 		// conversions
-		`RETURN tobooleanlist()`, `RETURN tobooleanlist([2])`,
+		`RETURN tobooleanlist()`,
 		`RETURN tofloatlist("x")`, `RETURN tointegerlist("x")`,
 	}
 	for _, src := range cases {
@@ -114,17 +114,24 @@ func TestPointDistanceNamespace(t *testing.T) {
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{nil}) {
 		t.Fatalf("point.distance CRS mismatch = %v", got)
 	}
+	res = run(t, g, `RETURN point.withinBBox(point({longitude: 180.0, latitude: 0.0}), point({longitude: 179.0, latitude: -1.0}), point({longitude: -179.0, latitude: 1.0}))`)
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{true}) {
+		t.Fatalf("point.withinBBox dateline = %v", got)
+	}
+	res = run(t, g, `RETURN point.withinBBox(null, point({x: 0.0, y: 0.0}), point({x: 1.0, y: 1.0})), point.withinBBox(point({x: 0.5, y: 0.5}), point({x: 0.0, y: 0.0, z: 0.0, crs: 'cartesian-3d'}), point({x: 1.0, y: 1.0, z: 1.0, crs: 'cartesian-3d'}))`)
+	if got, want := col(res, 0), []any{nil}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("point.withinBBox null or CRS mismatch = %v", got)
+	}
+	if got, want := col(res, 1), []any{nil}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("point.withinBBox dimensions mismatch = %v", got)
+	}
 }
 
 func TestFormatAndConversions(t *testing.T) {
 	g := fixture(t)
-	res := run(t, g, `RETURN format("%s %d %f", "x", 3, 1.5)`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"x 3 1.500000"}) {
+	res := run(t, g, `CYPHER 25 RETURN format(date('1986-11-18'), 'yyyy-MM-dd')`)
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1986-11-18"}) {
 		t.Fatalf("format: %v", got)
-	}
-	res = run(t, g, `RETURN format("plain")`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"plain"}) {
-		t.Fatalf("format single: %v", got)
 	}
 	// float->integer list conversion.
 	res = run(t, g, `RETURN tointegerlist([1.5, 2.0])`)
@@ -139,5 +146,21 @@ func TestFormatAndConversions(t *testing.T) {
 	res = run(t, g, `RETURN tofloatlist([1, 2.5])`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{[]any{float64(1), float64(2.5)}}) {
 		t.Fatalf("toFloatList: %v", got)
+	}
+}
+
+func TestListConversionsPreserveNullAndNullOutInvalidValues(t *testing.T) {
+	g := fixture(t)
+	res := run(t, g, `RETURN
+		toIntegerList(["12", null, "not-an-integer", [1]]),
+		toFloatList(["2.5", null, "not-a-float", [1]]),
+		toBooleanList([true, null, "not-a-boolean", [1], 2])`)
+	want := [][]any{{
+		[]any{int64(12), nil, nil, nil},
+		[]any{float64(2.5), nil, nil, nil},
+		[]any{true, nil, nil, nil, nil},
+	}}
+	if !reflect.DeepEqual(res.Rows, want) {
+		t.Fatalf("list conversions = %#v; want %#v", res.Rows, want)
 	}
 }

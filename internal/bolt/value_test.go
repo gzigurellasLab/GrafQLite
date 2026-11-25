@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func TestNormalizeTemporalAndSpatialParameters(t *testing.T) {
@@ -99,5 +100,55 @@ func TestEncodePrimitiveSlices(t *testing.T) {
 		if !ok || len(items) != 2 {
 			t.Fatalf("encoded %T as %#v, want two-item list", value, got)
 		}
+	}
+}
+
+func TestBolt5VirtualEntityIDsRemainNegative(t *testing.T) {
+	node := &graph.Node{ID: ^uint64(1), Labels: []string{"NodeElementType"}, Props: graph.Properties{"label": "Person"}}
+	rel := &graph.Relationship{ID: ^uint64(2), Start: ^uint64(1), End: ^uint64(3), Type: "IMPLIES"}
+	for _, test := range []struct {
+		name string
+		item any
+		id   int64
+		elem string
+	}{
+		{name: "node", item: node, id: -2, elem: "-2"},
+		{name: "relationship", item: rel, id: -3, elem: "-3"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			packer := NewPacker()
+			EncodeValueForVersion(packer, test.item, 5)
+			value, err := NewUnpacker(packer.Bytes()).ReadValue()
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, ok := value.(*PackStruct)
+			if !ok || encoded.Fields[0] != test.id {
+				t.Fatalf("encoded virtual entity = %#v", value)
+			}
+			elementIndex := 3
+			if test.name == "relationship" {
+				elementIndex = 5
+			}
+			if encoded.Fields[elementIndex] != test.elem {
+				t.Fatalf("virtual entity element ID = %#v, want %q", encoded.Fields[elementIndex], test.elem)
+			}
+			if test.name == "relationship" && (encoded.Fields[1] != int64(-2) || encoded.Fields[2] != int64(-4) || encoded.Fields[6] != "-2" || encoded.Fields[7] != "-4") {
+				t.Fatalf("virtual relationship endpoint IDs = %#v", encoded.Fields)
+			}
+		})
+	}
+}
+
+func TestUUIDBoltEncodingUsesCanonicalString(t *testing.T) {
+	value := cypher.UUIDValue{0x55, 0x0e, 0x84, 0x00, 0xe2, 0x9b, 0x41, 0xd4, 0xa7, 0x16, 0x44, 0x66, 0x55, 0x44, 0x00, 0x00}
+	packer := NewPacker()
+	EncodeValueForVersion(packer, value, 5)
+	decoded, err := NewUnpacker(packer.Bytes()).ReadValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded != value.String() {
+		t.Fatalf("Bolt UUID value = %#v, want canonical string %q", decoded, value.String())
 	}
 }

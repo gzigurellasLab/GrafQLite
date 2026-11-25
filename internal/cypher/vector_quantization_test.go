@@ -27,6 +27,29 @@ func TestScalarVectorQuantizerMatchesLuceneReferenceCorpus(t *testing.T) {
 			t.Fatalf("l2[%d] = %v, %v; want %.8f", i, got, ok, wantL2[i])
 		}
 	}
+	innerProduct := newScalarVectorQuantizer(vectors, vectordb.InnerProduct)
+	if innerProduct == nil {
+		t.Fatal("inner-product scalar quantizer is nil")
+	}
+	order := []int{0, 3, 4, 2, 1}
+	var previous float64 = math.Inf(1)
+	scores := make([]float64, len(vectors))
+	for i, vector := range vectors {
+		got, ok := innerProduct.score(query, vector)
+		if !ok || math.IsNaN(got) || math.IsInf(got, 0) {
+			t.Fatalf("inner-product[%d] = %v, %v", i, got, ok)
+		}
+		scores[i] = got
+	}
+	for _, index := range order {
+		if scores[index] > previous {
+			t.Fatalf("inner-product scores are not descending at %d: previous=%v current=%v", index, previous, scores[index])
+		}
+		previous = scores[index]
+	}
+	if scores[0] <= 1 {
+		t.Fatalf("positive inner-product score=%v, want greater than 1", scores[0])
+	}
 }
 
 func TestOptimizedScalarVectorQuantizerReferenceCorpus(t *testing.T) {
@@ -54,6 +77,36 @@ func TestOptimizedScalarVectorQuantizerReferenceCorpus(t *testing.T) {
 				t.Fatalf("optimized %v[%d] = %.8f, want %.8f", metric, i, value, test.want[i])
 			}
 		}
+	}
+}
+
+func TestRuntimeVectorScoreQuantizerUsesCurrentLuceneProfile(t *testing.T) {
+	vectors := [][]float32{{1, 0}, {0, 1}, {0.2, 0.8}, {0.5, 0.5}, {0.3, 0.7}}
+	for _, test := range []struct {
+		metric vectordb.Metric
+		want   []float64
+	}{
+		{vectordb.Cosine, []float64{1, 0.5, 0.6212678, 0.8535534, 0.6969596}},
+		{vectordb.L2, []float64{1, 1.0 / 3, 0.4385965, 0.6666667, 0.5050505}},
+	} {
+		quantizer := newVectorScoreQuantizer(vectors, test.metric)
+		if _, ok := quantizer.(*optimizedScalarVectorQuantizer); !ok {
+			t.Fatalf("runtime quantizer for %v has type %T, want optimized profile", test.metric, quantizer)
+		}
+		for i, vector := range vectors {
+			got, ok := quantizer.score([]float32{1, 0}, vector)
+			if !ok || math.Abs(got-test.want[i]) > 1e-5 {
+				t.Fatalf("runtime score %v[%d] = %.8f, %v; want %.8f", test.metric, i, got, ok, test.want[i])
+			}
+		}
+	}
+
+	legacy := newVectorScoreQuantizer(vectors, vectordb.InnerProduct)
+	if _, ok := legacy.(*scalarVectorQuantizer); !ok {
+		t.Fatalf("inner-product runtime quantizer has type %T, want extension fallback", legacy)
+	}
+	if newVectorScoreQuantizer(nil, vectordb.Cosine) != nil {
+		t.Fatal("empty vector corpus unexpectedly produced a runtime quantizer")
 	}
 }
 
@@ -96,8 +149,22 @@ func TestQuantizedVectorIndexDefaultsAndExplicitModes(t *testing.T) {
 	if quantizedVectorIndex(graph.VectorIndex{QuantizationType: "binary"}) {
 		t.Fatal("binary quantization was incorrectly treated as scalar")
 	}
-	if newScalarVectorQuantizer(nil, vectordb.Cosine) != nil || newScalarVectorQuantizer([][]float32{{1, 0}}, vectordb.InnerProduct) != nil {
-		t.Fatal("unsupported quantizer inputs unexpectedly produced a quantizer")
+	if newScalarVectorQuantizer(nil, vectordb.Cosine) != nil {
+		t.Fatal("empty quantizer inputs unexpectedly produced a quantizer")
+	}
+}
+
+func TestBinaryVectorIndexModeIsNotScalarQuantization(t *testing.T) {
+	enabled := true
+	if !binaryVectorIndex(graph.VectorIndex{QuantizationType: "binary", QuantizationEnabled: &enabled}) {
+		t.Fatal("enabled binary index was not recognized")
+	}
+	if quantizedVectorIndex(graph.VectorIndex{QuantizationType: "binary", QuantizationEnabled: &enabled}) {
+		t.Fatal("binary index was incorrectly treated as scalar quantization")
+	}
+	disabled := false
+	if binaryVectorIndex(graph.VectorIndex{QuantizationType: "binary", QuantizationEnabled: &disabled}) {
+		t.Fatal("disabled binary index was recognized as active")
 	}
 }
 
@@ -125,8 +192,137 @@ func TestVectorQueryUsesDefaultScalarQuantization(t *testing.T) {
 	if result.RowCount() != 5 {
 		t.Fatalf("rows = %d, want 5", result.RowCount())
 	}
-	if got, ok := result.Rows[1][1].(float64); !ok || math.Abs(got-0.8532290) > 1e-6 {
-		t.Fatalf("quantized score = %#v, want 0.8532290", result.Rows[1][1])
+	if got, ok := result.Rows[1][1].(float64); !ok || math.Abs(got-0.8535534) > 1e-6 {
+		t.Fatalf("quantized score = %#v, want 0.8535534", result.Rows[1][1])
+	}
+}
+
+func TestBinaryVectorQueryUsesExactOriginalVectorRanking(t *testing.T) {
+	ResetProcedures()
+	g := graph.New()
+	catalog := graph.NewIndexCatalog()
+	enabled := true
+	catalog.PutVector(graph.VectorIndex{Name: "binary_docs", Label: "Doc", Property: "embedding", Dimensions: 2, QuantizationEnabled: &enabled, QuantizationType: "binary", DefaultSearchExpansionFactor: 3})
+	g.SetIndexCatalog(catalog)
+	create, err := Parse(`CREATE (:Doc {embedding: [0.1, 1.0]}), (:Doc {embedding: [0.2, 1.0]}), (:Doc {embedding: [1.0, 0.1]}), (:Doc {embedding: [1.0, 0.2]})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExecParams(g, create, nil); err != nil {
+		t.Fatal(err)
+	}
+	query, err := Parse(`CALL db.index.vector.queryNodes("binary_docs", 1, [1.0, 0.0]) YIELD node, score RETURN node.embedding AS vector, score`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ExecParams(g, query, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RowCount() != 1 {
+		t.Fatalf("rows = %d, want 1", result.RowCount())
+	}
+	vector, ok := toFloat32Vec(result.Rows[0][0])
+	if !ok || vector[0] != 1 || vector[1] != 0.1 {
+		t.Fatalf("binary rerank picked vector %#v; want [1, 0.1]", result.Rows[0][0])
+	}
+	want := vectorSimilarityScore(vectordb.Cosine, vectordb.Distance(vectordb.Cosine, []float32{1, 0}, []float32{1, 0.1}))
+	if got, ok := result.Rows[0][1].(float64); !ok || math.Abs(got-want) > 1e-6 {
+		t.Fatalf("binary result score = %#v, want exact score %v", result.Rows[0][1], want)
+	}
+}
+
+func TestBinaryRelationshipVectorQueryUsesExactOriginalVectorRanking(t *testing.T) {
+	ResetProcedures()
+	g := graph.New()
+	catalog := graph.NewIndexCatalog()
+	enabled := true
+	catalog.PutVector(graph.VectorIndex{Name: "binary_rels", EntityType: "RELATIONSHIP", RelationshipTypes: []string{"SIMILAR"}, Property: "embedding", Dimensions: 2, QuantizationEnabled: &enabled, QuantizationType: "binary", DefaultSearchExpansionFactor: 3})
+	g.SetIndexCatalog(catalog)
+	create, err := Parse(`CREATE (:Doc)-[:SIMILAR {embedding: [0.1, 1.0]}]->(:Doc), (:Doc)-[:SIMILAR {embedding: [0.2, 1.0]}]->(:Doc), (:Doc)-[:SIMILAR {embedding: [1.0, 0.1]}]->(:Doc), (:Doc)-[:SIMILAR {embedding: [1.0, 0.2]}]->(:Doc)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExecParams(g, create, nil); err != nil {
+		t.Fatal(err)
+	}
+	query, err := Parse(`CALL db.index.vector.queryRelationships("binary_rels", 1, [1.0, 0.0]) YIELD relationship, score RETURN relationship.embedding AS vector, score`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ExecParams(g, query, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RowCount() != 1 {
+		t.Fatalf("rows = %d, want 1", result.RowCount())
+	}
+	vector, ok := toFloat32Vec(result.Rows[0][0])
+	if !ok || vector[0] != 1 || vector[1] != 0.1 {
+		t.Fatalf("binary rerank picked vector %#v; want [1, 0.1]", result.Rows[0][0])
+	}
+	want := vectorSimilarityScore(vectordb.Cosine, vectordb.Distance(vectordb.Cosine, []float32{1, 0}, []float32{1, 0.1}))
+	if got, ok := result.Rows[0][1].(float64); !ok || math.Abs(got-want) > 1e-6 {
+		t.Fatalf("binary relationship score = %#v, want exact score %v", result.Rows[0][1], want)
+	}
+}
+
+func TestBinaryVectorRankingIsExactAtEveryExpansionFactor(t *testing.T) {
+	for _, entity := range []struct {
+		name       string
+		entityType string
+		pattern    string
+		query      string
+	}{
+		{
+			name: "nodes", pattern: `CREATE (:Doc {embedding: [0.1, 1.0]}), (:Doc {embedding: [0.2, 1.0]}), (:Doc {embedding: [1.0, 0.1]}), (:Doc {embedding: [1.0, 0.2]})`,
+			query: `CALL db.index.vector.queryNodes("binary", 1, [1.0, 0.0]) YIELD node, score RETURN node.embedding AS vector, score`,
+		},
+		{
+			name: "relationships", entityType: "RELATIONSHIP", pattern: `CREATE (:Doc)-[:SIMILAR {embedding: [0.1, 1.0]}]->(:Doc), (:Doc)-[:SIMILAR {embedding: [0.2, 1.0]}]->(:Doc), (:Doc)-[:SIMILAR {embedding: [1.0, 0.1]}]->(:Doc), (:Doc)-[:SIMILAR {embedding: [1.0, 0.2]}]->(:Doc)`,
+			query: `CALL db.index.vector.queryRelationships("binary", 1, [1.0, 0.0]) YIELD relationship, score RETURN relationship.embedding AS vector, score`,
+		},
+	} {
+		t.Run(entity.name, func(t *testing.T) {
+			for _, factor := range []float64{1, 1.5, 2, 3, 10} {
+				ResetProcedures()
+				g := graph.New()
+				catalog := graph.NewIndexCatalog()
+				enabled := true
+				catalog.PutVector(graph.VectorIndex{Name: "binary", Label: "Doc", EntityType: entity.entityType, RelationshipTypes: []string{"SIMILAR"}, Property: "embedding", Dimensions: 2, QuantizationEnabled: &enabled, QuantizationType: "binary", DefaultSearchExpansionFactor: factor})
+				g.SetIndexCatalog(catalog)
+				create, err := Parse(entity.pattern)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := ExecParams(g, create, nil); err != nil {
+					t.Fatal(err)
+				}
+				query, err := Parse(entity.query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := ExecParams(g, query, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.RowCount() != 1 {
+					t.Fatalf("expansion %v returned %d rows, want 1", factor, result.RowCount())
+				}
+				vector, ok := toFloat32Vec(result.Rows[0][0])
+				if !ok {
+					t.Fatalf("expansion %v returned invalid vector %#v", factor, result.Rows[0][0])
+				}
+				wantVector := []float32{1, 0.1}
+				if vector[0] != wantVector[0] || vector[1] != wantVector[1] {
+					t.Fatalf("expansion %v selected %v, want %v", factor, vector, wantVector)
+				}
+				wantScore := vectorSimilarityScore(vectordb.Cosine, vectordb.Distance(vectordb.Cosine, []float32{1, 0}, wantVector))
+				if got, ok := result.Rows[0][1].(float64); !ok || math.Abs(got-wantScore) > 1e-6 {
+					t.Fatalf("expansion %v score = %#v, want score %v", factor, result.Rows[0][1], wantScore)
+				}
+			}
+		})
 	}
 }
 

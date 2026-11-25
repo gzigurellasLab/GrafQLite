@@ -47,8 +47,17 @@ the developer contracts first.
 engine, durable snapshot/WAL storage, an optional Bolt compatibility endpoint,
 MCP integration, and a small public Go SDK at `pkg/grafqlite`. The product
 contract is deliberately narrower than universal Neo4j parity: the supported
-subset and every known divergence are
-tracked in the [compatibility gap matrix](compatibility/gap-matrix.md).
+subset and every known divergence are tracked in the [compatibility gap
+matrix](compatibility/gap-matrix.md). The active implementation goal includes
+the matrix's evidence-backed compatibility requirements; reconcile historical
+“missing” lists against current code and tests. Preserve the native single-file
+workflow first: opening, querying, backup, restore, and recovery of one
+`.gqlite` file must not depend on a manager/catalog. Multi-database and
+administration features are optional compatibility layers over independent
+files. Cluster/server behavior that cannot be represented honestly by this
+file-backed product is out of scope, not simulated with misleading state.
+Prioritize implementation by value to the standalone product while keeping
+each additional compatibility claim explicit and tested.
 
 ## Product contract
 
@@ -70,8 +79,9 @@ backup format, release gates, and versioning rules are normative in
 [backup-format.md](operations/backup-format.md),
 [release-readiness.md](compatibility/release-readiness.md), and
 [versioning-policy.md](compatibility/versioning-policy.md). `PARTIAL` behavior,
-intentional `EXTENSION`s, unsupported syntax, and out-of-scope Enterprise
-administration are not silently promoted to compatibility claims.
+intentional `EXTENSION`s, unsupported syntax, and physical runtime capabilities
+outside the declared product scope are not silently promoted to compatibility
+claims.
 
 The research and related-work context is collected separately in
 [research notes and references](research.md). Those references describe
@@ -157,15 +167,41 @@ GQL_DIFFERENTIAL_URI=bolt://localhost:7688 \
 The corpus compares normalized rows, stable Bolt error codes (or error
 classes), and node/relationship side-effect deltas. The tracked inventory and
 acceptance gates are in [compatibility/gap-matrix.md](compatibility/gap-matrix.md).
+It clears all nodes and relationships from both target databases before
+running, so use disposable test databases only. Manual invocations must pass
+`--allow-reset` explicitly; CI and the opt-in interop runner do so only for
+their disposable fixtures.
 For the standalone official-driver smoke test, set `GRAPHDB_PORT` when the
 default Bolt port is already occupied, for example
 `GRAPHDB_PORT=17696 ./tests/interop/shell/test_interop.sh`.
 The CI matrix also runs the official Python and JavaScript Neo4j drivers against
 each supported Neo4j version. `tests/differential/neo4j/python/procedure_parity.py` additionally
-checks thirty-one common catalog, schema, full-text, vector, operational, and
+checks forty-five common catalog, schema, full-text, vector, operational, and
 component procedures, including filtered `dbms.listConfig` metadata.
 The same gate covers the `db.stats.*` lifecycle/statistics contracts and
-`dbms.queryJmx()`'s callable surface.
+`dbms.queryJmx()`'s callable surface. `go run
+./tests/differential/neo4j/procedure_catalog_parity` additionally compares
+every Neo4j 5.26 Community procedure name, full signature, and argument/return
+metadata with the live GrafQLite registry; CI requires no missing names or
+drift in signatures or metadata.
+The direct-Bolt auth-rule authorization subset can be rerun against existing
+Neo4j and GrafQLite endpoints with
+`NEO4J_URI=bolt://localhost:17688 GQL_URI=bolt://localhost:17689 go run ./tests/differential/neo4j/auth_rule_parity`.
+It uses unique temporary identities/rules and compares denied, granted, and
+revoked lifecycle operations; it does not replace the broader Python auth-rule
+projection corpus or close the full privilege action/resource audit.
+The focused Cypher 25 temporal-pattern differential can be run against a live
+Neo4j Enterprise 2026.09+ Bolt endpoint with
+`NEO4J_URI=bolt://localhost:17688 go run ./tests/differential/neo4j/cypher25_temporal_parity`;
+GrafQLite is opened from a temporary standalone `.gqlite` file by the harness.
+The focused label-subtraction PROFILE differential uses the same Neo4j URI
+default and starts GrafQLite on an isolated temporary standalone file:
+`NEO4J_URI=bolt://localhost:17688 go run ./tests/differential/neo4j/planner_label_subtraction_profile`.
+It compares result rows and per-operator rows/`dbHits`, and verifies that the
+`Filter` retains the property predicate without repeating label predicates.
+The 5.26 function-catalog comparison also requires every Neo4j function name
+to exist, with exact signatures, descriptions, categories, and argument/return
+metadata; GrafQLite-only extension functions are allowed.
 
 Concurrent uniqueness semantics can be checked against the same two endpoints:
 
@@ -338,11 +374,18 @@ these forms against Neo4j in CI. Temporal map constructors support epoch-based
 `datetime({epochSeconds: ...})`, `datetime({epochMillis: ...})`, and their
 `localdatetime` equivalents.
 
-The Bolt differential corpus now contains 127 cases. It passes 120/120
-applicable cases against Neo4j 5.20, 5.22, and 5.24 (the seven dynamic-token
-cases are explicitly reported as not applicable there), and 127/127 against
-Neo4j 5.26. The same capability-aware gate is blocking across the supported
-Neo4j version matrix in CI. The corpus includes planner hints
+The Bolt differential corpus now contains 131 cases, including duration
+`sum()`/`avg()`, Neo4j 5 vector-similarity parity, and all four Unicode
+`normalize()` forms. The previously verified 128-case corpus passed
+121/121 applicable cases against Neo4j 5.20, 5.22, and 5.24 (the seven
+dynamic-token cases are explicitly reported as not applicable there), and
+128/128 against Neo4j 5.26. A fresh local Neo4j 5.26 Community run of the
+131-case corpus passed all 128 applicable cases; three Enterprise-only role
+and privilege cases are now edition-gated. The 5.20/5.22/5.24 matrix still
+runs as a blocking CI gate. The current full 131-case rerun passes 121/121
+applicable cases on each of 5.20, 5.22, and 5.24, and 128/128 on 5.26; the
+remaining cases are explicitly reported as version- or edition-gated. The
+corpus includes planner hints
 such as `USING INDEX`, `USING SCAN`, and `USING JOIN`, while gql preserves
 their observable query semantics with its own matcher.
 
@@ -409,11 +452,21 @@ entry with `CREATE VECTOR INDEX name FOR ()-[r:TYPE]-() ON (r.embedding)`;
 dimensions, similarity, quantization, and HNSW `m`/`ef_construction` options are
 persisted and exposed through `SHOW INDEXES`.
 
-The required compatibility scope is Neo4j Community Cypher/syntax and Bolt.
-Clustering, JMX/JVM metrics, and Enterprise management are not product targets
-for this milestone. Roles and privileges are an optional local authorization
-profile: gql may intentionally use a different grammar or policy, provided the
-behavior is documented and tested separately from the core compatibility gate.
+The required Community compatibility scope is Neo4j Cypher/syntax and Bolt.
+Enterprise Cypher 25 and selected administration surfaces are compatibility
+extensions tracked in the gap matrix, not prerequisites for the primary product.
+The primary storage unit is one self-contained `.gqlite` file; database catalogs
+and file-per-database lifecycle/routing are opt-in and must not change standalone
+CLI or Go SDK workflows. Report local behavior and Enterprise differential
+parity separately where no Enterprise oracle is available. The current
+remote-server catalog and snapshot routing do not provide consensus-backed
+replication, primary fencing, or automatic failover; catalog grammar does not
+claim those runtime guarantees. The architecture must preserve an optional
+multi-file path for future sharding or HA without changing the standalone
+single-file contract. Before such a runtime is claimed, it needs explicit
+placement/ownership, replication consistency and fencing, recovery, and RPO/RTO
+contracts; the current catalog is not that runtime. JMX/JVM metrics describe a
+separate Neo4j-specific runtime surface.
 
 Operational introspection includes `SHOW DATABASES`, `SHOW PROCEDURES`, the
 index/constraint schema views, and `CALL db.info()`, `CALL dbms.info()`,
@@ -425,12 +478,25 @@ read-only `CALL dbms.listConfig()` surface exposes supported database, Cypher,
 authentication, and Bolt configuration entries with optional search and
 Neo4j-compatible metadata columns. A
 `dbms.listConnections()` reports the live Bolt connections visible at the
-server instance, including their connector and endpoint metadata. A
-multi-database Bolt catalog is available with
-`gql serve-root <directory>`; each immediate subdirectory is a named database and
-`gql` is created as the default. `CREATE DATABASE name` and `DROP DATABASE name`
-are available on the catalog server; dropped directories are moved to a hidden
-recovery location. `CREATE ALIAS alias FOR DATABASE name` and `DROP ALIAS alias`
+server instance, including their connector and endpoint metadata.
+Embedders can register scalar and aggregating user functions backed by
+explicitly configured WASM modules with `cypher.LoadWASMUserFunctionFile` and
+`cypher.LoadWASMUserAggregateFunctionFile`; admins can atomically reload
+matching modules with `CALL dbms.reloadFunctions()`. Aggregate modules receive
+`init`, `step`, and `result` operations over the existing JSON ABI. Module files
+and paths remain host-managed external configuration and are not stored inside
+the single `.gqlite` database file.
+`dbms.killConnection()` / `dbms.killConnections()` closes selected live Bolt
+sockets; this interrupts active work and rolls back any uncommitted explicit
+transaction. Users may terminate their own connections, while terminating
+another user's connection requires the matching `TERMINATE TRANSACTION`
+privilege. A multi-database Bolt catalog is available with
+`gql serve-root <directory>`; each managed database is an independent native
+`.gqlite` file under the root's hidden `.databases/` directory, and `gql` is
+created as the default. Existing directory-backed databases remain readable in
+place for compatibility. `CREATE DATABASE name` and `DROP DATABASE name` are
+available on the catalog server; dropped files or legacy directories are moved
+to a hidden recovery location. `CREATE ALIAS alias FOR DATABASE name` and `DROP ALIAS alias`
 provide persistent routing aliases. `ALTER DATABASE name SET ACCESS READ ONLY`
 and `... READ WRITE` persist the access mode and reject writes with the matching
 Bolt error classification. Admin authorization and the broader Neo4j

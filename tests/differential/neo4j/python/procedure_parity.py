@@ -40,20 +40,39 @@ COMMON = (
     "db.index.fulltext.queryNodes",
     "db.index.fulltext.queryRelationships",
     "db.index.fulltext.listAvailableAnalyzers",
+    "db.index.fulltext.awaitEventuallyConsistentIndexRefresh",
+    "tx.getMetaData",
+    "tx.setMetaData",
     "db.index.vector.queryNodes",
     "db.index.vector.queryRelationships",
+    "db.index.vector.createNodeIndex",
+    "db.createLabel",
+    "db.createProperty",
+    "db.createRelationshipType",
+    "dbms.killConnection",
+    "dbms.killConnections",
     "db.schema.nodeTypeProperties",
     "db.schema.relTypeProperties",
     "db.create.setNodeVectorProperty",
     "db.create.setRelationshipVectorProperty",
     "db.create.setVectorProperty",
     "dbms.components",
+    "db.resampleIndex",
+    "db.resampleOutdatedIndexes",
+    "db.prepareForReplanning",
+    "dbms.upgradeStatus",
+    "dbms.upgrade",
 )
 
 
 def rows(driver: Any, statement: str, **params: Any) -> list[dict[str, Any]]:
     with driver.session() as session:
         return [dict(record) for record in session.run(statement, params)]
+
+
+def rows_on_database(driver: Any, database: str, statement: str) -> list[dict[str, Any]]:
+    with driver.session(database=database) as session:
+        return [dict(record) for record in session.run(statement)]
 
 
 def stable_metadata(driver: Any) -> dict[str, tuple[Any, ...]]:
@@ -126,6 +145,7 @@ def prepare(driver: Any) -> None:
         "DROP INDEX proc_french IF EXISTS",
         "DROP INDEX proc_italian IF EXISTS",
         "DROP INDEX proc_spanish IF EXISTS",
+        "DROP INDEX proc_resample IF EXISTS",
     ):
         try:
             rows(driver, statement)
@@ -159,6 +179,7 @@ def prepare(driver: Any) -> None:
         session.run("CREATE FULLTEXT INDEX proc_spanish FOR (n:ProcDoc) ON EACH [n.spanish_title] OPTIONS {indexConfig: {`fulltext.analyzer`: 'spanish'}}").consume()
         session.run("CREATE VECTOR INDEX proc_vectors FOR (n:ProcDoc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}").consume()
         session.run("CREATE VECTOR INDEX proc_rel_vectors FOR ()-[r:PROC_REL]-() ON (r.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}").consume()
+        session.run("CREATE RANGE INDEX proc_resample FOR (n:ProcDoc) ON (n.title)").consume()
         # Keep setter coverage independent from the ANN fixture: Neo4j's
         # Community vector index may still be repopulating immediately after
         # a setter mutates an indexed property.
@@ -353,6 +374,18 @@ def main() -> int:
 
         prepare(neo)
         prepare(gql)
+        resample_calls = (
+            "CALL db.resampleIndex('proc_resample')",
+            "CALL db.resampleOutdatedIndexes()",
+            "CALL db.prepareForReplanning()",
+            "CALL db.prepareForReplanning(0)",
+        )
+        for statement in resample_calls:
+            for driver, endpoint in ((neo, "neo4j"), (gql, "gql")):
+                result = rows(driver, statement)
+                if result:
+                    print(f"FAIL {statement} on {endpoint}: expected no rows, got {result!r}")
+                    failures += 1
         catalog_cases = {
             "labels": "CALL db.labels() YIELD label RETURN label ORDER BY label",
             "relationshipTypes": "CALL db.relationshipTypes() YIELD relationshipType RETURN relationshipType ORDER BY relationshipType",
@@ -429,8 +462,8 @@ def main() -> int:
                 failures += 1
 
         for label, statement in (
-            ("node-schema", "CALL db.schema.nodeTypeProperties() YIELD nodeType, nodeLabels, propertyName, propertyTypes, mandatory RETURN nodeType, nodeLabels, propertyName, propertyTypes, mandatory ORDER BY nodeType, propertyName"),
-            ("relationship-schema", "CALL db.schema.relTypeProperties() YIELD relType, propertyName, propertyTypes, mandatory RETURN relType, propertyName, propertyTypes, mandatory ORDER BY relType, propertyName"),
+            ("node-schema", "CYPHER 5 CALL db.schema.nodeTypeProperties() YIELD nodeType, nodeLabels, propertyName, propertyTypes, mandatory RETURN nodeType, nodeLabels, propertyName, propertyTypes, mandatory ORDER BY nodeType, propertyName"),
+            ("relationship-schema", "CYPHER 5 CALL db.schema.relTypeProperties() YIELD relType, propertyName, propertyTypes, mandatory RETURN relType, propertyName, propertyTypes, mandatory ORDER BY relType, propertyName"),
         ):
             left = procedure_rows(neo, statement)
             right = procedure_rows(gql, statement)
@@ -523,6 +556,25 @@ def main() -> int:
         if neo_capabilities != gql_capabilities:
             print(f"FAIL dbms.listCapabilities: neo4j={neo_capabilities!r} gql={gql_capabilities!r}")
             failures += 1
+        # Check the virtual-system-only procedures last: Neo4j drivers may
+        # reuse a Bolt connection whose selected database persists across
+        # sessions, while GrafQLite intentionally has no full `system` data DB.
+        upgrade_expectations = (
+            ("dbms.upgradeStatus", [{"status": "CURRENT", "description": "The sub-graph is already at the current version", "resolution": "nothing to do"}]),
+            ("dbms.upgrade", [{"status": "CURRENT", "upgradeResult": "nothing to do"}]),
+        )
+        for procedure, expected in upgrade_expectations:
+            query = f"CALL {procedure}()"
+            for driver, endpoint in ((neo, "neo4j"), (gql, "gql")):
+                try:
+                    actual = rows_on_database(driver, "system", query)
+                except Exception as error:
+                    print(f"FAIL {procedure} on {endpoint} system database: {error}")
+                    failures += 1
+                    continue
+                if actual != expected:
+                    print(f"FAIL {procedure} on {endpoint}: {actual!r}, expected {expected!r}")
+                    failures += 1
         print(f"PROCEDURE PARITY: {'PASS' if failures == 0 else 'FAIL'} ({len(COMMON)} common procedures)")
         return 1 if failures else 0
     finally:

@@ -1,0 +1,98 @@
+package cypher
+
+import "sync/atomic"
+
+// QueryProgress exposes atomic write counters while a Bolt query is running.
+// Its snapshot intentionally contains the metrics Neo4j publishes through
+// SHOW TRANSACTIONS currentQueryProgress.
+type QueryProgress struct {
+	nodesCreated           atomic.Int64
+	nodesDeleted           atomic.Int64
+	relationshipsCreated   atomic.Int64
+	relationshipsDeleted   atomic.Int64
+	propertiesSet          atomic.Int64
+	labelsAdded            atomic.Int64
+	labelsRemoved          atomic.Int64
+	fileLinesRead          atomic.Int64
+	transactionsStarted    atomic.Int64
+	transactionsCommitted  atomic.Int64
+	transactionsRolledBack atomic.Int64
+}
+
+const QueryProgressParam = "__gql.queryProgress"
+
+func NewQueryProgress() *QueryProgress { return &QueryProgress{} }
+
+func RecordQueryProgress(params Params, metric string, delta int64) {
+	if delta == 0 {
+		return
+	}
+	progress, _ := params[QueryProgressParam].(*QueryProgress)
+	if progress == nil {
+		return
+	}
+	var counter *atomic.Int64
+	switch metric {
+	case "nodesCreated":
+		counter = &progress.nodesCreated
+	case "nodesDeleted":
+		counter = &progress.nodesDeleted
+	case "relationshipsCreated":
+		counter = &progress.relationshipsCreated
+	case "relationshipsDeleted":
+		counter = &progress.relationshipsDeleted
+	case "propertiesSet":
+		counter = &progress.propertiesSet
+	case "labelsAdded":
+		counter = &progress.labelsAdded
+	case "labelsRemoved":
+		counter = &progress.labelsRemoved
+	case "fileLinesRead":
+		counter = &progress.fileLinesRead
+	case "transactionsStarted":
+		counter = &progress.transactionsStarted
+	case "transactionsCommitted":
+		counter = &progress.transactionsCommitted
+	case "transactionsRolledBack":
+		counter = &progress.transactionsRolledBack
+	default:
+		return
+	}
+	counter.Add(delta)
+}
+
+func (p *QueryProgress) Snapshot() map[string]any {
+	if p == nil {
+		return nil
+	}
+	return map[string]any{
+		"nodesCreated":           p.nodesCreated.Load(),
+		"nodesDeleted":           p.nodesDeleted.Load(),
+		"relationshipsCreated":   p.relationshipsCreated.Load(),
+		"relationshipsDeleted":   p.relationshipsDeleted.Load(),
+		"propertiesSet":          p.propertiesSet.Load(),
+		"labelsAdded":            p.labelsAdded.Load(),
+		"labelsRemoved":          p.labelsRemoved.Load(),
+		"fileLinesRead":          p.fileLinesRead.Load(),
+		"transactionsStarted":    p.transactionsStarted.Load(),
+		"transactionsCommitted":  p.transactionsCommitted.Load(),
+		"transactionsRolledBack": p.transactionsRolledBack.Load(),
+	}
+}
+
+// MergeCommittedData adds the graph-mutation counters from an inner transaction
+// only after its caller has committed that transaction. Transaction lifecycle
+// counters describe the outer query and are deliberately not included.
+func (p *QueryProgress) MergeCommittedData(inner *QueryProgress) {
+	if p == nil || inner == nil {
+		return
+	}
+	p.nodesCreated.Add(inner.nodesCreated.Load())
+	p.nodesDeleted.Add(inner.nodesDeleted.Load())
+	p.relationshipsCreated.Add(inner.relationshipsCreated.Load())
+	p.relationshipsDeleted.Add(inner.relationshipsDeleted.Load())
+	p.propertiesSet.Add(inner.propertiesSet.Load())
+	p.labelsAdded.Add(inner.labelsAdded.Load())
+	p.labelsRemoved.Add(inner.labelsRemoved.Load())
+	p.fileLinesRead.Add(inner.fileLinesRead.Load())
+}

@@ -341,3 +341,38 @@ func TestRegisterFnGuards(t *testing.T) {
 		t.Fatalf("procParamCount for an unknown procedure should be (0,false), got (%d,%v)", n, ok)
 	}
 }
+
+func TestProcedureShowMetadataIsDerivedFromRegistry(t *testing.T) {
+	ResetProcedures()
+	t.Cleanup(ResetProcedures)
+	args := []ProcParam{{Name: "value", Type: "STRING", Optional: true, Default: "fallback", Description: "input value", IsDeprecated: true}}
+	outs := []ProcOut{{Name: "result", Type: "INTEGER", Description: "computed result"}}
+	RegisterFn(&Procedure{
+		Name: "test.metadata", Args: args, Outs: outs, BuiltIn: false,
+		IsDeprecated: true, DeprecatedBy: "test.replacement",
+		Fn: func(*Tx, []any) ([][]any, error) { return nil, nil },
+	})
+	args[0].Name = "mutated"
+	outs[0].Type = "BOOLEAN"
+
+	argumentDescription, ok := ProcedureArgumentDescription("test.metadata")
+	if !ok || len(argumentDescription) != 1 {
+		t.Fatalf("argument metadata = %#v, ok=%v", argumentDescription, ok)
+	}
+	argument := argumentDescription[0].(map[string]any)
+	if argument["name"] != "value" || argument["type"] != "STRING" || argument["default"] != "fallback" || argument["description"] != "input value" || argument["isDeprecated"] != true {
+		t.Fatalf("argument description = %#v", argument)
+	}
+	returnDescription, ok := ProcedureReturnDescription("test.metadata")
+	if !ok || len(returnDescription) != 1 {
+		t.Fatalf("return metadata = %#v, ok=%v", returnDescription, ok)
+	}
+	returned := returnDescription[0].(map[string]any)
+	if returned["name"] != "result" || returned["type"] != "INTEGER" || returned["description"] != "computed result" || returned["isDeprecated"] != false {
+		t.Fatalf("return description = %#v", returned)
+	}
+	deprecated, replacement, ok := ProcedureDeprecation("test.metadata")
+	if !ok || !deprecated || replacement != "test.replacement" {
+		t.Fatalf("deprecation metadata = %v, %#v, ok=%v", deprecated, replacement, ok)
+	}
+}

@@ -6,10 +6,24 @@ import (
 	"hash/crc64"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
 )
+
+func TestMutationLockKeysKeepRelationshipIDsInRelationshipNamespace(t *testing.T) {
+	mutations := []Mutation{
+		{Op: opCreateNode, ID: 1},
+		{Op: opCreateRel, ID: 1, Start: 2, End: 3},
+		{Op: opDeleteRel, ID: 4},
+		{Op: opSetProp, Entity: entityRel, ID: 5, Key: "weight", Value: int64(1)},
+	}
+	want := []string{"0:1", "0:2", "0:3", "1:1", "1:4", "1:5"}
+	if got := MutationLockKeys(mutations); !reflect.DeepEqual(got, want) {
+		t.Fatalf("mutation lock keys = %#v, want %#v", got, want)
+	}
+}
 
 func TestV1SnapshotMigratesToV2OnOpen(t *testing.T) {
 	dir := t.TempDir()

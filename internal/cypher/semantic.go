@@ -6,19 +6,48 @@ package cypher
 // see zero rows at runtime.
 
 type semVar struct {
-	kind string // "node", "rel", "value", "path"
+	kind         string // "node", "rel", "value", "path", or "list"
+	groupElement string // "node" or "rel" when a list is a quantified-pattern group variable
+	cypherType   string // expression type when statically known
 }
 
 type semScope struct {
-	vars map[string]semVar
+	vars          map[string]semVar
+	imported      map[string]semVar // scope-clause variables are global within their CALL subquery
+	cypherVersion string
 }
 
-func newSemScope() *semScope { return &semScope{vars: map[string]semVar{}} }
+func newSemScope() *semScope {
+	return &semScope{vars: map[string]semVar{}, imported: map[string]semVar{}}
+}
+
+func cloneSemScope(source *semScope) *semScope {
+	clone := newSemScope()
+	if source == nil {
+		return clone
+	}
+	clone.cypherVersion = source.cypherVersion
+	for name, value := range source.vars {
+		clone.vars[name] = value
+	}
+	for name, value := range source.imported {
+		clone.imported[name] = value
+	}
+	return clone
+}
+
+func childSemScope(source *semScope) *semScope {
+	child := newSemScope()
+	if source != nil {
+		child.cypherVersion = source.cypherVersion
+	}
+	return child
+}
 
 func (s *semScope) has(name string) bool { _, ok := s.vars[name]; return ok }
 
-// knownFunctions mirrors the scalar + aggregate functions dispatch so the
-// front-end can raise UnknownFunction before execution.
+// knownFunctions mirrors the built-in scalar + aggregate dispatch. User-defined
+// functions are resolved dynamically through the concurrency-safe registry.
 var knownFunctions = buildKnownFunctionSet()
 
 func buildKnownFunctionSet() map[string]bool {
@@ -26,16 +55,23 @@ func buildKnownFunctionSet() map[string]bool {
 	for name := range aggFunctions {
 		m[name] = true
 	}
+	for name := range scalarFns {
+		m[name] = true
+	}
+	for name := range ctxFns {
+		m[name] = true
+	}
 	for _, name := range []string{
 		"abs", "acos", "asin", "atan", "atan2", "btrim", "ceil", "char_length",
-		"coalesce", "collflatten", "collindexof", "collinsert", "collmax",
+		"coalesce", "collflatten", "collindexof", "collinsert", "collmax", "coll.distinct",
+		"coll.flatten", "coll.indexof", "coll.insert", "coll.max", "coll.min", "coll.remove", "coll.sort",
 		"collmin", "collremove", "collsort", "cos", "cosh", "cot", "coth", "date",
 		"datetime", "degrees", "distance", "duration", "e", "elementid", "endnode",
 		"exp", "floor", "format", "haversin", "head", "id", "isempty", "isnan",
 		"keys", "labels", "last", "left", "length", "ln", "localdatetime",
 		"localtime", "log", "log10", "ltrim", "nodes", "normalize", "nullif", "pi",
-		"point", "point.distance", "properties", "radians", "rand", "randomuuid", "range",
-		"relationships", "replace", "reverse", "right", "round", "rtrim", "sign",
+		"point", "point.distance", "point.withinbbox", "properties", "radians", "rand", "randomuuid", "range",
+		"relationships", "replace", "reverse", "right", "round", "rtrim", "sign", "cardinality",
 		"sin", "sinh", "size", "split", "sqrt", "startnode", "stringindexof",
 		"stringjoin", "stringregexreplace", "substring", "tail", "tan", "tanh",
 		"time", "timestamp", "toboolean", "tobooleanlist", "tobooleanornull",
@@ -44,23 +80,22 @@ func buildKnownFunctionSet() map[string]bool {
 		"toupper", "trim", "type", "valuetype", "withinbbox", "durationbetween",
 		"collflatten", "collindexof", "collinsert", "collmax", "collmin",
 		"collremove", "collsort", "celldistinct", "celldistinctalias", "upper",
-		"lower", "zoneddatetime", "zonedtime", "all", "any", "none", "single",
+		"lower", "zoneddatetime", "zonedtime", "zoned_datetime", "local_date_time", "local_time", "zoned_time", "duration_between", "all", "allreduce", "any", "none", "single",
 		"date.truncate",
 		"datetime.truncate", "localdatetime.truncate", "localtime.truncate",
 		"time.truncate", "duration.between", "duration.inseconds", "duration.indays", "duration.inmonths",
 		"date.statement", "date.fromclock", "date.transaction",
 		"datetime.fromclock", "localdatetime.fromclock", "localtime.fromclock",
 		"time.fromclock", "date.realtime", "datetime.realtime",
+		"__stringinterpolate",
 		"date.transaction", "datetime.transaction", "datetime.statement",
 		"datetime.realtime", "localtime.transaction", "localtime.statement",
 		"localtime.realtime", "time.transaction", "time.statement", "time.realtime",
 		"localdatetime.transaction", "localdatetime.statement", "localdatetime.realtime",
 		"datetime.fromepoch",
-		"localdatetime.fromepoch", "datetime.fromepochmillis",
-		"localdatetime.fromepochmillis", "datetime.fromepochseconds",
-		"localdatetime.fromepochseconds", "datetime.frommicroseconds",
-		"localdatetime.frommicroseconds", "date.year", "date.quarter", "date.month",
+		"datetime.fromepochmillis", "date.year", "date.quarter", "date.month",
 		"date.week", "date.dayofquarter", "date.dayofweek", "date.dayofyear",
+		"abac.native.user_tags", "abac.oidc.user_attribute",
 		"date.ordinalday", "date.weekday",
 	} {
 		m[name] = true

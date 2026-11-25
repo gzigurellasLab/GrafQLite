@@ -55,7 +55,7 @@ UNION ALL RETURN null AS v`
 	if len(res.Rows) != 10 {
 		t.Fatalf("expected 10 rows in rank ordering, got %d", len(res.Rows))
 	}
-	want := []string{"2020-01-01T00:00Z", "2020-01-01T00:00", "2020-01-01", "10:00Z", "10:00", "PT1S", "text", "true", "5"}
+	want := []string{"2020-01-01T00:00:00Z", "2020-01-01T00:00:00", "2020-01-01", "10:00:00Z", "10:00:00", "PT1S", "text", "true", "5"}
 	for i, w := range want {
 		got := fmt.Sprintf("%v", res.Rows[i][0])
 		if got != w {

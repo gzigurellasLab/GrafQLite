@@ -2,9 +2,33 @@ package cypher
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
 )
+
+// TransactionMetadataParam is the adapter-owned execution context key used to
+// carry Bolt transaction metadata into Cypher transaction procedures.
+const TransactionMetadataParam = "__gql.txMetadata"
+
+// RemoteBearerTokenParam carries an authenticated Bolt bearer token only to
+// configured remote aliases. Bolt adapters must overwrite caller-supplied
+// values before execution; remote drivers remove it before forwarding query
+// parameters to the target database.
+const RemoteBearerTokenParam = "__gql.remoteBearerToken"
+
+// ChangeCaptureService is supplied by the database adapter to the built-in
+// CDC procedures. It deliberately exposes only cursors and event rows, not a
+// storage handle.
+type ChangeCaptureService interface {
+	CDCCurrentID() (string, error)
+	CDCCurrentCommitTime() (time.Time, bool, error)
+	CDCEarliestID() (string, error)
+	CDCTranslateID(from string) (string, error)
+	CDCQuery(from string, selectors []any) ([][]any, error)
+}
+
+const ChangeCaptureServiceParam = "__gql.changeCaptureService"
 
 // TxMode controls whether a procedure may mutate the graph during its execution.
 type TxMode int
@@ -44,6 +68,34 @@ func newTx(g *graph.Graph, mode TxMode, params Params) *Tx {
 func (t *Tx) ContextValue(name string) (any, bool) {
 	v, ok := t.params[name]
 	return v, ok
+}
+
+// TransactionMetadata returns a copy of the current transaction metadata.
+func (t *Tx) TransactionMetadata() map[string]any {
+	metadata, _ := t.params[TransactionMetadataParam].(map[string]any)
+	copy := make(map[string]any, len(metadata))
+	for key, value := range metadata {
+		copy[key] = value
+	}
+	return copy
+}
+
+// SetTransactionMetadata replaces the current transaction metadata while
+// preserving the adapter's map identity so the update survives later RUNs in
+// the same Bolt transaction.
+func (t *Tx) SetTransactionMetadata(metadata map[string]any) {
+	if t.params == nil {
+		t.params = Params{}
+	}
+	current, ok := t.params[TransactionMetadataParam].(map[string]any)
+	if !ok {
+		current = make(map[string]any, len(metadata))
+		t.params[TransactionMetadataParam] = current
+	}
+	clear(current)
+	for key, value := range metadata {
+		current[key] = value
+	}
 }
 
 // CheckCancelled reports whether the enclosing query has been terminated.

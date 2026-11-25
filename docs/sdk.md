@@ -28,6 +28,58 @@ The package deliberately exposes a small compatibility-oriented surface. Keep
 advanced engine and storage access behind the public API boundary unless the
 repository documents a stable contract.
 
+Applications can register process-local scalar and aggregating Cypher functions
+for queries executed by any GrafQLite database handle in the same process.
+Registrations are not persisted with the database and must be installed during
+application startup:
+
+```go
+import "strings"
+
+err := grafqlite.RegisterUserFunction(grafqlite.UserFunction{
+	Name: "app.normalizeName", Description: "Normalizes a display name.",
+	Signature: "app.normalizeName(value :: STRING) :: STRING",
+	ReturnDescription: "STRING", MinArgs: 1, MaxArgs: 1,
+}, func(args []any) (any, error) {
+	return strings.TrimSpace(strings.ToLower(args[0].(string))), nil
+})
+```
+
+An aggregate callback maintains a fresh state per group. `Step` receives the
+current state and the evaluated arguments for each row; `Result` produces the
+value for the group:
+
+```go
+import "strings"
+
+err := grafqlite.RegisterUserAggregateFunction(grafqlite.UserAggregateFunction{
+	Name: "app.concatValues", Description: "Concatenates non-null values.",
+	Signature: "app.concatValues(value :: STRING) :: STRING",
+	ReturnDescription: "STRING", MinArgs: 1, MaxArgs: 1,
+	Initialize: func() any { return []string{} },
+	Step: func(state any, args []any) (any, error) {
+		values := state.([]string)
+		if args[0] != nil {
+			values = append(values, args[0].(string))
+		}
+		return values, nil
+	},
+	Result: func(state any) (any, error) {
+		return strings.Join(state.([]string), ","), nil
+	},
+})
+```
+
+Function definitions appear in `SHOW FUNCTIONS` and `SHOW USER DEFINED
+FUNCTIONS`. Authenticated Bolt calls require a matching DBMS
+`EXECUTE USER DEFINED FUNCTION` grant; `RolesExecution` restrictions and
+`DENY` overrides are enforced, and executable-function listings honor those
+grants for scalar and aggregate functions. Registration is process-global,
+case-insensitive by name, and cannot
+replace built-ins. `RolesBoostedExecution` is shown as function metadata, but
+the callback APIs have no graph transaction to elevate; Neo4j-style boosted
+UDF execution is therefore not implemented by this API.
+
 For the full product and persistence contracts, see the
 [developer guide](README.md) and the [compatibility gap
 matrix](compatibility/gap-matrix.md).

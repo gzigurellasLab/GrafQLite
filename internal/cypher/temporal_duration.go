@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -57,7 +58,7 @@ func isWideYearString(s string) bool {
 		n++
 		i++
 	}
-	return n > 4
+	return n > 4 && i < len(s) && s[i] == '-'
 }
 
 // addCalendarTime adds a fractional-calendar-unit remainder (in nanoseconds, < one day when called per-component) to the
@@ -132,6 +133,7 @@ func addTime(d *DurationValue, ns int64) {
 type durationParser struct {
 	src     string // original input, for error messages
 	d       DurationValue
+	sign    int64
 	num     strings.Builder
 	inTime  bool
 	datePos int // pre-T component position (Y, M, D) for '-'-separated form
@@ -162,9 +164,42 @@ func (p *durationParser) flush(unit byte) error {
 	}
 	text := p.num.String()
 	p.num.Reset()
+	if unit == 'H' || unit == 'S' || unit == 'M' && p.inTime {
+		whole, fractionalNanos, ok := parseDurationDecimalParts(text, p.sign)
+		if !ok {
+			return fmt.Errorf("cypher: invalid duration %q", p.src)
+		}
+		secondsPerUnit := int64(1)
+		switch unit {
+		case 'H':
+			secondsPerUnit = 3600
+		case 'M':
+			secondsPerUnit = 60
+		}
+		wholeSeconds, ok := multiplyDurationInt64(whole, secondsPerUnit)
+		if !ok {
+			return fmt.Errorf("cypher: duration %q is outside the supported range", p.src)
+		}
+		fractionProduct := fractionalNanos * secondsPerUnit // strictly less than 3.6e12
+		fractionSeconds := fractionProduct / 1_000_000_000
+		fractionRemainder := fractionProduct % 1_000_000_000
+		if !addDurationInt64(&wholeSeconds, fractionSeconds) || !addDurationInt64(&p.d.Seconds, wholeSeconds) {
+			return fmt.Errorf("cypher: duration %q is outside the supported range", p.src)
+		}
+		p.d.Nanos += fractionRemainder
+		if !addDurationInt64(&p.d.Seconds, p.d.Nanos/1_000_000_000) {
+			return fmt.Errorf("cypher: duration %q is outside the supported range", p.src)
+		}
+		p.d.Nanos %= 1_000_000_000
+		return nil
+	}
 	nanos, ok := decToNanos(text) // exact nanosecond amount (sign included), for this component's unit
 	if !ok {
 		return fmt.Errorf("cypher: invalid duration %q", p.src)
+	}
+	nanos, ok = multiplyDurationInt64(nanos, p.sign)
+	if !ok {
+		return fmt.Errorf("cypher: duration %q is outside the supported range", p.src)
 	}
 	iu := nanos / 1_000_000_000
 	fracNanos := nanos - iu*1_000_000_000 // fractional part of this component, in nanoseconds (signed)
@@ -192,6 +227,79 @@ func (p *durationParser) flush(unit byte) error {
 	}
 	return nil
 }
+
+// parseDurationDecimalParts reads an ISO component without converting its
+// whole-unit portion to nanoseconds. That distinction lets hour/second
+// components represent the full int64 seconds range rather than overflowing
+// at approximately 292 years during an intermediate multiplication.
+func parseDurationDecimalParts(text string, overallSign int64) (whole, fractionalNanos int64, ok bool) {
+	componentNegative := false
+	if strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+") {
+		componentNegative = text[0] == '-'
+		text = text[1:]
+	}
+	integerPart, fractionPart, hasFraction := strings.Cut(text, ".")
+	if integerPart == "" {
+		integerPart = "0"
+	}
+	negative := componentNegative != (overallSign < 0)
+	if negative {
+		integerPart = "-" + integerPart
+	}
+	whole, err := strconv.ParseInt(integerPart, 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	if hasFraction {
+		var digits int
+		for _, char := range fractionPart {
+			if char < '0' || char > '9' {
+				return 0, 0, false
+			}
+			if digits < 9 {
+				fractionalNanos = fractionalNanos*10 + int64(char-'0')
+				digits++
+			}
+		}
+		for digits < 9 {
+			fractionalNanos *= 10
+			digits++
+		}
+	}
+	if negative {
+		fractionalNanos = -fractionalNanos
+	}
+	return whole, fractionalNanos, true
+}
+
+func multiplyDurationInt64(value, multiplier int64) (int64, bool) {
+	maxInt64 := int64(^uint64(0) >> 1)
+	minInt64 := -maxInt64 - 1
+	switch {
+	case value == 0 || multiplier == 0:
+		return 0, true
+	case value > 0 && multiplier > 0 && value > maxInt64/multiplier:
+		return 0, false
+	case value > 0 && multiplier < 0 && multiplier < minInt64/value:
+		return 0, false
+	case value < 0 && multiplier > 0 && value < minInt64/multiplier:
+		return 0, false
+	case value < 0 && multiplier < 0 && value < maxInt64/multiplier:
+		return 0, false
+	}
+	return value * multiplier, true
+}
+
+func addDurationInt64(value *int64, addend int64) bool {
+	maxInt64 := int64(^uint64(0) >> 1)
+	minInt64 := -maxInt64 - 1
+	if addend > 0 && *value > maxInt64-addend || addend < 0 && *value < minInt64-addend {
+		return false
+	}
+	*value += addend
+	return true
+}
+
 func parseDuration(s string) (DurationValue, error) {
 	// ISO 8601 duration: P[nY][nM]...[T[nH][nM][nS]]. Components may carry a fraction or be '-'-separated
 	// ('P2012-02-02T14:37:21.545'). Fractional values are carried into finer units exactly, matching Neo4j's
@@ -199,25 +307,20 @@ func parseDuration(s string) (DurationValue, error) {
 	// the leftover fraction of a month becomes time via the average month length, and whole days/weeks stay in the
 	// day field while their fractions join the time part. The time part itself is never carried into days.
 	// Neo4j accepts a sign before the complete ISO duration as well as signs
-	// on individual components (for example -P2DT0.5S). Parse the unsigned
-	// form through the normal state machine, then negate every bucket so the
-	// canonical representation remains component-wise negative.
+	// on individual components (for example -P2DT0.5S). Apply that outer sign
+	// during component parsing so the negative int64 endpoint need not first be
+	// represented as an overflowing positive magnitude.
+	sign := int64(1)
 	if len(s) > 0 && (s[0] == '-' || s[0] == '+') {
-		sign := s[0]
-		d, err := parseDuration(s[1:])
-		if err != nil {
-			return DurationValue{}, fmt.Errorf("cypher: invalid duration %q", s)
+		if s[0] == '-' {
+			sign = -1
 		}
-		if sign == '-' {
-			d.Months, d.Days, d.Seconds, d.Nanos = -d.Months, -d.Days, -d.Seconds, -d.Nanos
-			d.normalize()
-		}
-		return d, nil
+		s = s[1:]
 	}
 	if len(s) == 0 || s[0] != 'P' {
 		return DurationValue{}, fmt.Errorf("cypher: invalid duration %q", s)
 	}
-	p := &durationParser{src: s, d: DurationValue{}}
+	p := &durationParser{src: s, d: DurationValue{}, sign: sign}
 	body := s[1:]
 	for i := 0; i < len(body); i++ {
 		ch := body[i]

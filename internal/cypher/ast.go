@@ -18,24 +18,155 @@ const (
 // Query is a parsed Cypher statement: an ordered list of clauses, or a UNION
 // of two queries.
 type Query struct {
-	Clauses  []Clause
-	Union    *Query
-	UnionAll bool
+	Clauses []Clause
+	// NextQuery is the sequential query part evaluated with this query's full
+	// result table as input. It is distinct from NextClause, which can occur
+	// before a UNION and feeds each UNION arm.
+	NextQuery *Query
+	// UnionLeft retains a braced UNION group on the left side of this UNION.
+	// A nil value means that Clauses is the left branch, as in a plain query.
+	UnionLeft *Query
+	Union     *Query
+	UnionAll  bool
+	// Source retains this query part's original text without its trailing
+	// UNION operator. Database managers use it to route composite UNION parts
+	// independently while preserving expressions and query options verbatim.
+	Source string
+
+	// Parsed for Neo4j/Cypher source compatibility. Planner names are validated
+	// against the embedded planner's supported modes; runtime remains metadata.
+	Explain          bool
+	Profile          bool
+	CypherVersion    string
+	RequiresCypher25 bool
+	Options          map[string]string
 }
 
 // Clause is one top-level statement clause.
 type Clause interface{ isClause() }
 
+// ConditionalClause executes the first WHEN branch whose predicate is true,
+// or Else when no predicate matches.
+type ConditionalClause struct {
+	Branches []ConditionalBranch
+	Else     *Query
+}
+
+type ConditionalBranch struct {
+	Condition Expr
+	Query     *Query
+}
+
+func (ConditionalClause) isClause() {}
+
 // MatchClause binds pattern variables to graph elements.
 type MatchClause struct {
-	Optional bool // OPTIONAL MATCH
-	Patterns []Pattern
-	Where    Expr
+	Optional                bool // OPTIONAL MATCH
+	RepeatableElements      bool // Cypher 25 MATCH REPEATABLE ELEMENTS permits re-traversal
+	Patterns                []Pattern
+	PlannerHints            []PlannerHint
+	plannerSourceOrder      bool                // planner-only: merged independent sequential MATCH clauses
+	plannerBoundNodeLabels  map[string][]string // planner-only labels guaranteed by the input rows
+	plannerOptionalInterior bool                // planner-only: retain OPTIONAL endpoint expansion order
+	Where                   Expr
+	QuantifiedPruneWhere    Expr
+	Search                  *SearchClause
+	// IndexPredicates are equality predicates pushed from the immediately
+	// following WHERE for candidate selection. WHERE is still evaluated later.
+	IndexPredicates map[string]map[string]Expr
+	// IndexMembershipPredicates are IN predicates and same-property equality
+	// disjunctions pushed from WHERE. They can seek single-property RANGE indexes
+	// or lead composite RANGE indexes; the original WHERE remains authoritative.
+	IndexMembershipPredicates map[string]map[string]Expr
+	// RangeIndexPredicates are order comparisons pushed from WHERE; the
+	// original predicate is still evaluated after candidate selection.
+	RangeIndexPredicates map[string]map[string]IndexRangePredicate
+	// RangeIndexOrder records an ORDER BY that the selected range index can
+	// deliver directly, including per-key direction for composite indexes.
+	RangeIndexOrder *IndexOrder
+	// PreservedInputOrder carries a proven range-index order through a MATCH
+	// expansion whose adjacency order preserves the required node-id prefix.
+	PreservedInputOrder              *IndexOrder
+	OrderedOutputLimit               int  // executor-only output bound for a proven ordered MATCH pipeline
+	OrderedOutputLimitReadAhead      int  // rows beyond the logical LIMIT that this physical bound may consume
+	OrderedOutputLimitProbeGroup     bool // inspect the full final relationship-input group before selecting the output bound
+	OrderedOutputLimitProbeReadAhead bool // account for the next pull after a streamed output cap, including end-of-stream detection
+	SpatialIndexPredicates           map[string]map[string]SpatialIndexPredicate
+}
+
+type IndexOrder struct {
+	Variable             string
+	Property             string
+	Properties           []string
+	NodeIDOrder          []IndexOrderTieBreaker
+	PartialTop           bool // the index supplies the leading ORDER BY prefix; a PartialTop orders the remaining keys
+	Desc                 bool
+	Directions           []bool
+	NumericDomain        int8 // +1/-1: non-negative/non-positive; +3/-3: strictly positive/negative; 2: bounded by [-1,1]; 0: unknown
+	EarlyStopAfter       int  // safe candidate cap for a directly ordered range seek with LIMIT
+	ProbeBeyondEarlyStop bool // charge the next index entry used to observe a PartialTop boundary
+	ProfileProbeRow      bool // expose the boundary entry as a seek row when PIPELINED reports it
+}
+
+type IndexOrderTieBreaker struct {
+	Variable     string
+	Desc         bool
+	Relationship bool
+}
+
+type IndexRangePredicate struct {
+	Operator       string
+	Value          Expr
+	SecondOperator string
+	SecondValue    Expr
+}
+
+type SpatialIndexPredicate struct {
+	Kind       string // "equality", "distance", or "bbox"
+	Operator   string
+	Point      Expr
+	LowerLeft  Expr
+	UpperRight Expr
+	Radius     Expr
+}
+
+// PlannerHint records a parsed USING hint associated with a MATCH clause.
+// Execution/planning can therefore validate and honor the request rather than
+// silently discarding it as a standalone no-op clause.
+type PlannerHint struct {
+	Kind       string // INDEX, SCAN, or JOIN
+	IndexType  string // RANGE, TEXT, or POINT; empty means unspecified
+	Seek       bool
+	Variable   string
+	Token      string
+	Properties []string
+	JoinVars   []string
+}
+
+type plannerHintClause struct{ Hint PlannerHint }
+
+func (plannerHintClause) isClause() {}
+
+// SearchClause is the Cypher 25 SEARCH subclause of MATCH. The binding is
+// supplied by the surrounding pattern; SEARCH restricts it to the top-k hits
+// of a vector or full-text index and may expose a score column.
+type SearchClause struct {
+	Binding        string
+	Kind           string // VECTOR or FULLTEXT
+	IndexName      string
+	IndexNameParam string // parameterized index name, mutually exclusive with IndexName
+	Query          Expr
+	Where          Expr
+	Analyzer       Expr
+	Skip           Expr
+	Limit          Expr
+	ScoreAlias     string
 }
 
 // CreateClause creates graph elements and binds new variables.
 type CreateClause struct {
 	Patterns []Pattern
+	Insert   bool // Cypher 25 INSERT syntax, which has stricter label/type rules than CREATE.
 }
 
 // MergeClause matches-or-creates a pattern, with optional ON MATCH / ON
@@ -52,6 +183,7 @@ type SetItem struct {
 	Kind          SetKind
 	Target        Expr // property lhs for SetProp, node/rel for SetAllProps/AddLabel
 	Key           string
+	DynamicKey    Expr // Dynamic property name expression in SET n[key] = value.
 	Value         Expr // rhs value (SetProp/SetAllProps)
 	Labels        []string
 	DynamicLabels []Expr
@@ -92,13 +224,16 @@ type WhereClause struct {
 // DISTINCT / ORDER BY / SKIP / LIMIT. For WITH, Where filters the projected
 // rows.
 type Projection struct {
-	Items    []ReturnItem
-	Star     bool
-	Distinct bool
-	Order    *OrderClause
-	Skip     Expr
-	Limit    Expr
-	Where    Expr // WITH only
+	Items      []ReturnItem
+	Star       bool
+	Distinct   bool
+	GroupBySet bool
+	GroupByAll bool
+	GroupBy    []Expr
+	Order      *OrderClause
+	Skip       Expr
+	Limit      Expr
+	Where      Expr // WITH only
 }
 
 // ReturnClause projects values and finishes the query pipeline.
@@ -116,6 +251,37 @@ type UnwindClause struct {
 	Expr Expr
 	As   string
 }
+
+// UseClause selects a graph/database. A standalone DB handle validates and
+// consumes the clause locally; db.Manager and Bolt route it to the selected
+// database or composite constituent.
+type UseClause struct{ Graph Expr }
+
+// LoadCSVClause streams CSV records into the pipeline.
+type LoadCSVClause struct {
+	URL             Expr
+	WithHeaders     bool
+	FieldTerminator Expr
+	As              string
+}
+
+// LetClause binds expressions while preserving the incoming row.
+type LetClause struct{ Items []ReturnItem }
+
+// ForClause is the newer spelling of UNWIND.
+type ForClause struct {
+	Var  string
+	List Expr
+}
+
+// FilterClause is the newer spelling of a row predicate.
+type FilterClause struct{ Expr Expr }
+
+// NextClause is a newer pipeline separator; the executor already has stages.
+type NextClause struct{}
+
+// FinishClause terminates a query without a result projection.
+type FinishClause struct{}
 
 // ForeachClause runs updates per element of a list.
 type ForeachClause struct {
@@ -151,6 +317,13 @@ func (WhereClause) isClause()    {}
 func (ReturnClause) isClause()   {}
 func (WithClause) isClause()     {}
 func (UnwindClause) isClause()   {}
+func (UseClause) isClause()      {}
+func (LoadCSVClause) isClause()  {}
+func (LetClause) isClause()      {}
+func (ForClause) isClause()      {}
+func (FilterClause) isClause()   {}
+func (NextClause) isClause()     {}
+func (FinishClause) isClause()   {}
 func (ForeachClause) isClause()  {}
 func (CallClause) isClause()     {}
 func (SubqueryClause) isClause() {}
@@ -179,12 +352,32 @@ type CallClause struct {
 	Yields       []YieldItem
 	YieldStar    bool
 	InQuery      bool // true when another clause follows this call in the query.
+	Optional     bool // OPTIONAL CALL
 }
 
 // SubqueryClause executes an inline CALL { ... } pipeline, preserving the
 // outer row as the correlation scope and exposing returned columns downstream.
 type SubqueryClause struct {
 	Clauses []Clause
+	// Source retains the exact subquery body so database adapters can dispatch
+	// it to remote graphs without attempting to decompile the AST.
+	Source string
+	// Scope is nil for CALL (*) and legacy CALL { ... }. HasScopeClause
+	// distinguishes those forms: explicit scope clauses control imported
+	// variables, while legacy CALL may import through an initial WITH.
+	Scope          []string
+	HasScopeClause bool
+	BatchSize      Expr
+	Concurrent     bool
+	Optional       bool
+	InTransactions bool
+	Concurrency    Expr
+	DisjointMode   string // NONE, AUTO, or expressions supplied in DisjointBy
+	DisjointBy     []Expr
+	OnError        string // FAIL, CONTINUE, BREAK, or RETRY
+	RetryFor       Expr
+	RetryThen      string // fallback mode for RETRY
+	ReportStatus   string
 }
 
 // RemoveClause applies a list of REMOVE updates.
@@ -195,6 +388,27 @@ type RemoveClause struct{ Items []RemoveItem }
 type Pattern struct {
 	Elements []PatternElem
 	PathVar  string // optional p = (a)-[r]->(b)
+	PathMode string // ACYCLIC, TRAIL, or WALK
+	// PathSelector restricts the paths returned for each start/end node pair.
+	// Supported values are ANY, ANY_SHORTEST, SHORTEST, ALL_SHORTEST, and
+	// SHORTEST_GROUPS; PathSelectorCount carries the optional numeric argument.
+	PathSelector          string
+	PathSelectorCount     int
+	PathSelectorCountExpr Expr
+	SubpathVar            string // locally scoped path binding for a parenthesized path predicate
+	Quantified            *QuantifiedPattern
+	Prefix                *Pattern // linear pattern immediately before a quantified path group
+	Where                 Expr     // predicate on a parenthesized path pattern
+}
+
+// QuantifiedPattern represents a repeated parenthesized path pattern such as
+// ((a)-[:NEXT]->(b))+ or ((a)-->(b)){2,5}. The matcher expands all alternating
+// node/relationship segments and accumulates inner variables as group lists.
+type QuantifiedPattern struct {
+	Pattern Pattern
+	Min     int
+	Max     int  // -1 means unbounded
+	Where   Expr // predicate over the current repetition's singleton bindings
 }
 
 // PatternElem is either a NodeElem or a RelElem.
@@ -205,20 +419,35 @@ type NodeElem struct {
 	Var           string
 	Labels        []string
 	DynamicLabels []Expr
+	LabelExpr     *LabelExpr      // modern boolean label expression (:A&(:B|!C))
 	Props         map[string]Expr // equality constraints (MATCH) / values (CREATE)
+	Where         Expr            // inline node predicate in MATCH, e.g. (n WHERE n.age > 18)
+}
+
+// LabelExpr is a boolean label/type expression used by modern pattern syntax.
+// Op is one of "name", "dynamic", "and", "or", or "not".
+type LabelExpr struct {
+	Op          string
+	Name        string
+	Dynamic     Expr
+	DynamicMode string // any or all for Cypher 25 dynamic label predicates
+	Left        *LabelExpr
+	Right       *LabelExpr
 }
 
 // RelElem is a single relationship pattern:
 // -[var:Type1|Type2 {props}]->, optionally variable-length.
 type RelElem struct {
-	Var          string
-	Types        []string
-	DynamicTypes []Expr
-	Props        map[string]Expr
-	Dir          Direction
-	MinHops      int // -1 = unbound
-	MaxHops      int // -1 = unbound (only valid with MinHops set)
-	VarLength    bool
+	Var             string
+	Types           []string
+	DynamicTypes    []Expr
+	Props           map[string]Expr
+	Where           Expr // inline relationship predicate, including each quantified hop
+	Dir             Direction
+	MinHops         int // -1 = unbound
+	MaxHops         int // -1 = unbound (only valid with MinHops set)
+	VarLength       bool
+	LegacyVarLength bool // bracket-star syntax such as [r*1..3], unlike modern suffix quantifiers
 }
 
 func (NodeElem) isElem() {}
@@ -288,6 +517,18 @@ type ListCompExpr struct {
 	Result Expr
 }
 
+// MapCompExpr is a Cypher 25 map comprehension. KeyVar is empty for the list
+// form ({value IN list | key: value}) and set for the map form
+// ({key: value IN map | key: value}).
+type MapCompExpr struct {
+	KeyVar   string
+	ValueVar string
+	In       Expr
+	Where    Expr
+	Key      Expr
+	Value    Expr
+}
+
 // PatternCompExpr is a pattern comprehension: [(a)-[r]->(b) WHERE p | result]
 type PatternCompExpr struct {
 	Pattern Pattern
@@ -304,15 +545,34 @@ type CaseExpr struct {
 
 // CaseWhen is one WHEN/THEN pair.
 type CaseWhen struct {
-	When Expr
-	Then Expr
+	When                   Expr
+	Comparisons            []CaseComparator
+	Labeled                *LabelExpr
+	LabeledNot             bool
+	NormalizationPredicate bool
+	NormalizationForm      string
+	NormalizationNot       bool
+	Then                   Expr
+}
+
+// CaseComparator is one comparator/value pair in an extended simple CASE
+// branch. A branch may contain several alternatives, evaluated left to right.
+type CaseComparator struct {
+	Op                     string
+	Value                  Expr
+	Type                   string
+	Labeled                *LabelExpr
+	NormalizationForm      string
+	NormalizationPredicate bool
+	Negated                bool
 }
 
 // BinExpr is a binary operation.
 type BinExpr struct {
-	Op string
-	L  Expr
-	R  Expr
+	Op                string
+	L                 Expr
+	R                 Expr
+	NormalizationForm string
 }
 
 // UnExpr is a unary operation (NOT, unary minus).
@@ -365,10 +625,34 @@ type ReduceExpr struct {
 	Body    Expr
 }
 
+// AllReduceExpr reduces a list and checks a predicate after each iteration.
+type AllReduceExpr struct {
+	AccVar    string
+	Init      Expr
+	ListVar   string
+	List      Expr
+	Step      Expr
+	Predicate Expr
+}
+
+// LabeledExpr tests a node or relationship against a label/type expression.
+type LabeledExpr struct {
+	Value Expr
+	Expr  LabelExpr
+	Not   bool
+}
+
 // HasLabelExpr tests whether a node has the given labels: n:Label.
 type HasLabelExpr struct {
 	Var    string
 	Labels []string
+}
+
+// TypePredicate implements x IS [NOT] :: TYPE.
+type TypePredicate struct {
+	Value Expr
+	Type  string
+	Not   bool
 }
 
 func (LitExpr) isExpr()         {}
@@ -380,6 +664,7 @@ func (SliceExpr) isExpr()       {}
 func (ListExpr) isExpr()        {}
 func (MapExpr) isExpr()         {}
 func (ListCompExpr) isExpr()    {}
+func (MapCompExpr) isExpr()     {}
 func (PatternCompExpr) isExpr() {}
 func (CaseExpr) isExpr()        {}
 func (BinExpr) isExpr()         {}
@@ -388,7 +673,10 @@ func (CallExpr) isExpr()        {}
 func (ExistsExpr) isExpr()      {}
 func (PredCallExpr) isExpr()    {}
 func (HasLabelExpr) isExpr()    {}
+func (TypePredicate) isExpr()   {}
 func (ReduceExpr) isExpr()      {}
+func (AllReduceExpr) isExpr()   {}
+func (LabeledExpr) isExpr()     {}
 func (SubqueryExpr) isExpr()    {}
 func (PatternExpr) isExpr()     {}
 func (StarExpr) isExpr()        {}

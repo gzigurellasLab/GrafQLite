@@ -97,12 +97,9 @@ func parseCompactClock(s string, zoned bool) (time.Time, bool) {
 	return time.Date(0, 1, 1, hour, minute, second, nanos, loc), true
 }
 
-// formatClockTime renders a clock time, omitting the seconds (and fraction)
-// when they are zero: 10:35 instead of 10:35:00.
+// formatClockTime renders the canonical Cypher clock time, including seconds
+// even when zero; fractions are included only when non-zero.
 func formatClockTime(t time.Time) string {
-	if t.Second() == 0 && t.Nanosecond() == 0 {
-		return t.Format("15:04")
-	}
 	base := t.Format("15:04:05")
 	if t.Nanosecond() != 0 {
 		frac := fmt.Sprintf("%09d", t.Nanosecond())
@@ -148,14 +145,14 @@ func (d DurationValue) String() string {
 		// for a negative one the whole-second magnitude is reduced when a fractional
 		// residual is present (|total| = S*1e9 - R), matching Neo4j's PT-0.001S form.
 		neg := d.Seconds < 0 || (d.Seconds == 0 && d.Nanos < 0)
-		sv := absInt(d.Seconds)
-		nv := absInt(d.Nanos)
+		sv := absUint64(d.Seconds)
+		nv := absUint64(d.Nanos)
 		if sv > 0 && nv != 0 && (d.Seconds < 0) != (d.Nanos < 0) {
 			// Opposite signs: the fractional part reduces the whole-second magnitude.
 			sv--
 			nv = 1000000000 - nv
 		}
-		hours, minutes, secs := int64(0), int64(0), int64(0)
+		hours, minutes, secs := uint64(0), uint64(0), uint64(0)
 		if sv > 0 {
 			hours = sv / 3600
 			mr := sv % 3600
@@ -167,7 +164,7 @@ func (d DurationValue) String() string {
 			f := fmt.Sprintf("%09d", nv)
 			frac = "." + strings.TrimRight(f, "0")
 		}
-		sign := func(v int64) string {
+		sign := func(v uint64) string {
 			if v == 0 || !neg {
 				return ""
 			}
@@ -202,11 +199,11 @@ func (p PointValue) String() string {
 }
 
 // absInt returns the absolute value of n.
-func absInt(n int64) int64 {
+func absUint64(n int64) uint64 {
 	if n < 0 {
-		return -n
+		return uint64(-(n + 1)) + 1
 	}
-	return n
+	return uint64(n)
 }
 
 func parseDateTimeString(s string) (time.Time, error) {
@@ -217,6 +214,19 @@ func parseDateTimeString(s string) (time.Time, error) {
 			zoneName = s[i+1 : j]
 			s = s[:i] + s[j+1:]
 		}
+	}
+	// Go's RFC3339 layouts accept only four-digit years. Decode wide-year values
+	// before those layouts so persisted extended dates keep their temporal type.
+	if isWideYearString(s) {
+		wide, explicitOffset, err := parseWideDateTimeString(s)
+		if err != nil {
+			return time.Time{}, err
+		}
+		zoned, zoneErr := withZoneName(wide, zoneName, explicitOffset)
+		if zoneErr != nil {
+			return time.Time{}, zoneErr
+		}
+		return zoned, nil
 	}
 	layouts := []string{
 		time.RFC3339Nano,
@@ -251,6 +261,42 @@ func parseDateTimeString(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid datetime %q", s)
 }
 
+func parseWideDateTimeString(s string) (time.Time, bool, error) {
+	dateTimeSeparator := strings.IndexByte(s, 'T')
+	if dateTimeSeparator < 0 {
+		return time.Time{}, false, fmt.Errorf("invalid extended-year datetime %q", s)
+	}
+	clockStart := dateTimeSeparator + 1
+	wallText := s
+	offsetSeconds := 0
+	explicitOffset := false
+	clock := s[clockStart:]
+	if strings.HasSuffix(clock, "Z") || strings.HasSuffix(clock, "z") {
+		wallText = s[:len(s)-1]
+		explicitOffset = true
+	} else if offsetStart := strings.IndexAny(clock, "+-"); offsetStart >= 0 {
+		offsetText := clock[offsetStart:]
+		parsedOffset, ok := parseOffset(offsetText)
+		if !ok {
+			return time.Time{}, false, fmt.Errorf("invalid datetime offset %q", offsetText)
+		}
+		offsetSeconds = parsedOffset
+		wallText = s[:clockStart+offsetStart]
+		explicitOffset = true
+	}
+	wall := parseWideTemporal(wallText)
+	if wall == nil {
+		return time.Time{}, false, fmt.Errorf("invalid extended-year datetime %q", s)
+	}
+	year, month, day := wall.Date()
+	hour, minute, second := wall.Clock()
+	location := time.UTC
+	if explicitOffset && offsetSeconds != 0 {
+		location = time.FixedZone("", offsetSeconds)
+	}
+	return time.Date(year, month, day, hour, minute, second, wall.Nanosecond(), location), explicitOffset, nil
+}
+
 // withZoneName reinterprets a parsed time in a named zone if provided.
 func datetimeHasExplicitOffset(s string) bool {
 	upper := strings.ToUpper(strings.TrimSpace(s))
@@ -266,9 +312,19 @@ func datetimeHasExplicitOffset(s string) bool {
 
 func withZoneName(t time.Time, name string, explicitOffset bool) (time.Time, error) {
 	if name == "" {
+		if explicitOffset {
+			_, offset := t.Zone()
+			// An explicit numeric offset is not the host's named local timezone,
+			// even when Go recognizes that offset as time.Local. Preserve it as a
+			// fixed-offset zone so format() does not invent a regional name.
+			if offset == 0 {
+				return t.UTC(), nil
+			}
+			return t.In(time.FixedZone("", offset)), nil
+		}
 		return t, nil
 	}
-	loc, err := time.LoadLocation(name)
+	loc, err := loadTemporalPatternLocation(name)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("cypher: unknown timezone %q", name)
 	}
@@ -292,6 +348,7 @@ func withZoneName(t time.Time, name string, explicitOffset bool) (time.Time, err
 func neo4jWallClockDate(year int, month time.Month, day, hour, minute, second, nanos int, loc *time.Location) time.Time {
 	chosen := time.Date(year, month, day, hour, minute, second, nanos, loc)
 	_, chosenOffset := chosen.Zone()
+	foundWallTime := false
 	for delta := -3 * time.Hour; delta <= 3*time.Hour; delta += time.Minute {
 		candidate := chosen.Add(delta)
 		cy, cm, cd := candidate.Date()
@@ -299,12 +356,62 @@ func neo4jWallClockDate(year int, month time.Month, day, hour, minute, second, n
 		if cy != year || cm != month || cd != day || ch != hour || cmin != minute || cs != second || candidate.Nanosecond() != nanos {
 			continue
 		}
+		foundWallTime = true
 		_, offset := candidate.Zone()
 		if offset > chosenOffset {
 			chosen, chosenOffset = candidate, offset
 		}
 	}
+	if foundWallTime {
+		return chosen
+	}
+	if adjusted, ok := neo4jDSTGapWallClockDate(year, month, day, hour, minute, second, nanos, loc); ok {
+		return adjusted
+	}
 	return chosen
+}
+
+// neo4jDSTGapWallClockDate resolves a nonexistent local wall time by moving it
+// forward by the size of the zone-offset jump. This matches the zoned local
+// date-time resolution used by Neo4j: for example, 02:30 in a one-hour spring
+// gap becomes 03:30, while a 30-minute gap shifts by only 30 minutes.
+func neo4jDSTGapWallClockDate(year int, month time.Month, day, hour, minute, second, nanos int, loc *time.Location) (time.Time, bool) {
+	if loc == nil || loc == time.UTC {
+		return time.Time{}, false
+	}
+	wall := time.Date(year, month, day, hour, minute, second, 0, time.UTC)
+	start, end := wall.Add(-48*time.Hour), wall.Add(48*time.Hour)
+	const step = 15 * time.Minute
+	previous := start
+	_, previousOffset := previous.In(loc).Zone()
+	for sample := start.Add(step); !sample.After(end); sample = sample.Add(step) {
+		_, sampleOffset := sample.In(loc).Zone()
+		if sampleOffset > previousOffset {
+			transition := firstZoneOffsetChange(previous.Unix(), sample.Unix(), previousOffset, loc)
+			beforeLocal := transition + int64(previousOffset)
+			afterLocal := transition + int64(sampleOffset)
+			if wall.Unix() >= beforeLocal && wall.Unix() < afterLocal {
+				adjusted := time.Unix(wall.Unix()-int64(previousOffset), int64(nanos)).In(loc)
+				return adjusted, true
+			}
+		}
+		previous, previousOffset = sample, sampleOffset
+	}
+	return time.Time{}, false
+}
+
+func firstZoneOffsetChange(before, after int64, beforeOffset int, loc *time.Location) int64 {
+	low, high := before, after
+	for high-low > 1 {
+		middle := low + (high-low)/2
+		_, offset := time.Unix(middle, 0).In(loc).Zone()
+		if offset == beforeOffset {
+			low = middle
+		} else {
+			high = middle
+		}
+	}
+	return high
 }
 
 // parseISODateTime parses extended ISO formats: week dates (2015-W30-2),

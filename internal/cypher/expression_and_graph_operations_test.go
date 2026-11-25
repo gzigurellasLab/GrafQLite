@@ -20,6 +20,63 @@ func TestEvalLogicalStrictBranches(t *testing.T) {
 			t.Fatalf("expected error for %q", src)
 		}
 	}
+	for query, want := range map[string]any{
+		`RETURN false AND (1 / 0 = 0)`: false,
+		`RETURN true OR (1 / 0 = 0)`:   true,
+	} {
+		result := run(t, g, query)
+		if got := col(result, 0); !reflect.DeepEqual(got, []any{want}) {
+			t.Errorf("%q = %#v, want %#v", query, got, []any{want})
+		}
+	}
+	if err := runErr(t, g, `RETURN null AND (1 / 0 = 0)`); err == nil {
+		t.Fatal("null AND did not evaluate its right-hand operand")
+	}
+	if err := runErr(t, g, `RETURN false AND 42`); err == nil {
+		t.Fatal("statically non-boolean AND operand was accepted despite short-circuit")
+	}
+}
+
+func TestLogicalOperatorsPropagateNullFromUntypedUnwindLists(t *testing.T) {
+	result, err := Exec(graph.New(), mustParse(t, `UNWIND [true, false, null] AS a UNWIND [true, false, null] AS b RETURN a, b, a AND b, a OR b, a XOR b`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]any{
+		{true, true, true, true, false},
+		{true, false, false, true, true},
+		{true, nil, nil, true, nil},
+		{false, true, false, true, true},
+		{false, false, false, false, false},
+		{false, nil, false, nil, nil},
+		{nil, true, nil, true, nil},
+		{nil, false, false, nil, nil},
+		{nil, nil, nil, nil, nil},
+	}
+	if !reflect.DeepEqual(result.Rows, want) {
+		t.Fatalf("three-valued logical results = %#v, want %#v", result.Rows, want)
+	}
+}
+
+func TestNormalizeSupportsUnicodeForms(t *testing.T) {
+	result, err := Exec(graph.New(), mustParse(t, `RETURN normalize("Å"), normalize("é", NFC), normalize("é", NFD), normalize("﹤", NFKC), normalize("﹤", NFKD)`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]any{{"Å", "é", "é", "<", "<"}}
+	if !reflect.DeepEqual(result.Rows, want) {
+		t.Fatalf("normalize Unicode forms = %#v, want %#v", result.Rows, want)
+	}
+
+	result, err = Exec(graph.New(), mustParse(t, `RETURN normalize(null, NFD)`))
+	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{nil}}) {
+		t.Fatalf("normalize(null, NFD) = %#v, err=%v", result.Rows, err)
+	}
+	for _, query := range []string{`RETURN normalize("x", INVALID)`, `RETURN normalize("x", 1)`, `RETURN normalize("x", NFD, NFC)`} {
+		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil {
+			t.Errorf("normalize accepted invalid form/arity: %s", query)
+		}
+	}
 }
 
 func TestRegexAndSliceBranches(t *testing.T) {
@@ -136,24 +193,69 @@ func TestConversionFunctions(t *testing.T) {
 		t.Fatalf("toBool bad: %v", got)
 	}
 	// round with precision
-	res = run(t, g, `RETURN round(3.14159, 2)`)
+	res = run(t, g, `RETURN round(3.14159, 2, "HALF_UP")`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{3.14}) {
 		t.Fatalf("round precision: %v", got)
 	}
 }
 
+func TestRoundSupportsNeo4jPrecisionModes(t *testing.T) {
+	g := graph.New()
+	for _, test := range []struct {
+		mode string
+		want []any
+	}{
+		{"UP", []any{1.3, -1.3, 1.3, -1.4}},
+		{"DOWN", []any{1.2, -1.2, 1.2, -1.3}},
+		{"CEILING", []any{1.3, -1.2, 1.3, -1.3}},
+		{"FLOOR", []any{1.2, -1.3, 1.2, -1.4}},
+		{"HALF_UP", []any{1.2, -1.3, 1.3, -1.4}},
+		{"HALF_DOWN", []any{1.2, -1.3, 1.2, -1.3}},
+		{"HALF_EVEN", []any{1.2, -1.3, 1.2, -1.4}},
+	} {
+		query := `RETURN round(1.249, 1, "` + test.mode + `"), round(-1.251, 1, "` + test.mode + `"), round(1.25, 1, "` + test.mode + `"), round(-1.35, 1, "` + test.mode + `")`
+		result := run(t, g, query)
+		for index, expected := range test.want {
+			if got := col(result, index); !reflect.DeepEqual(got, []any{expected}) {
+				t.Errorf("round mode %s column %d = %#v, want %#v", test.mode, index, got, expected)
+			}
+		}
+	}
+	result := run(t, g, `RETURN round(1.249, 1), round(-1.5), round(3.14159, 2.0, "HALF_UP"), round(1.0, null), round(1.0, 1, null), round(1.1, 0, "UP")`)
+	for index, expected := range []any{1.2, -1.0, 3.14, nil, nil, 2.0} {
+		if got := col(result, index); !reflect.DeepEqual(got, []any{expected}) {
+			t.Errorf("round default/null column %d = %#v, want %#v", index, got, expected)
+		}
+	}
+	if err := runErr(t, g, `RETURN round(1.2, 1, "UNKNOWN")`); err == nil {
+		t.Fatal("round accepted an unknown rounding mode")
+	}
+}
+
 func TestSizeLengthTypeBranches(t *testing.T) {
 	g := fixture(t)
-	res := run(t, g, `RETURN size("abc"), size({a:1})`)
+	res := run(t, g, `CYPHER 25 RETURN size("abc"), cardinality({a:1})`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(3)}) {
 		t.Fatalf("size string: %v", got)
 	}
 	if got := col(res, 1); !reflect.DeepEqual(got, []any{int64(1)}) {
-		t.Fatalf("size map: %v", got)
+		t.Fatalf("cardinality map: %v", got)
 	}
-	res = run(t, g, `RETURN length("hello")`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(5)}) {
-		t.Fatalf("length string: %v", got)
+	if err := runErr(t, g, `RETURN size({a:1})`); err == nil {
+		t.Fatal("size(map) should be rejected; use cardinality(map)")
+	}
+	if err := runErr(t, g, `CYPHER 5 RETURN cardinality({a:1})`); err == nil {
+		t.Fatal("cardinality() should be rejected in Cypher 5")
+	}
+	if err := runErr(t, g, `RETURN length("hello")`); err == nil {
+		t.Fatal("length(string) should be rejected; use size(string)")
+	}
+	res = run(t, g, `CYPHER 25 RETURN size("é🙂"), character_length("é🙂")`)
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(2)}) {
+		t.Fatalf("Unicode size: %v", got)
+	}
+	if got := col(res, 1); !reflect.DeepEqual(got, []any{int64(2)}) {
+		t.Fatalf("Unicode character_length: %v", got)
 	}
 	// type(null) -> null
 	res = run(t, g, `RETURN type(null), id(null), labels(null), properties(null)`)
@@ -198,7 +300,7 @@ func TestIsEmptyVariants(t *testing.T) {
 		q    string
 		want any
 	}{
-		{`RETURN isEmpty(null)`, true},
+		{`RETURN isEmpty(null)`, nil},
 		{`RETURN isEmpty("x")`, false},
 		{`RETURN isEmpty([1])`, false},
 		{`RETURN isEmpty({a:1})`, false},
@@ -208,6 +310,15 @@ func TestIsEmptyVariants(t *testing.T) {
 			t.Fatalf("%q: %v want %v", tc.q, got, tc.want)
 		}
 	}
+	for _, function := range RegisteredFunctions() {
+		if function.Name == "isEmpty" {
+			if function.Signature != "isEmpty(input :: STRING | MAP | LIST<ANY>) :: BOOLEAN" {
+				t.Fatalf("isEmpty catalog signature = %q", function.Signature)
+			}
+			return
+		}
+	}
+	t.Fatal("isEmpty is missing from the built-in function catalog")
 }
 
 func TestSignAndSubstringEdges(t *testing.T) {

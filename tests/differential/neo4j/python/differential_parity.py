@@ -25,6 +25,7 @@ class Case:
     params: dict[str, Any]
     mutates: bool = False
     min_neo4j: tuple[int, int] = (5, 0)
+    enterprise_only: bool = False
 
 
 CASES = (
@@ -45,11 +46,16 @@ CASES = (
     Case("match-filter", "MATCH (n:Person) WHERE n.age > $age RETURN n.name AS name ORDER BY name", {"age": 18}),
     Case("using-index-hint", "MATCH (n:Person) USING INDEX n:Person(name) WHERE n.name = 'Alice' RETURN n.name AS name ORDER BY name", {}),
     Case("using-scan-hint", "MATCH (n:Person) USING SCAN n:Person RETURN n.name AS name ORDER BY name", {}),
+    Case("using-scan-relationship-hint", "MATCH (a:Chain)-[r:NEXT]->(b:Chain) USING SCAN r:NEXT RETURN a.name AS start, b.name AS end ORDER BY start, end", {}),
     Case("variable-length-path", "MATCH p=(a:Chain {name: 'A'})-[:NEXT*1..2]->(b:Chain) RETURN length(p) AS hops, b.name AS name ORDER BY hops", {}),
     Case("nested-values", "RETURN {a: [1, null, {b: true}], c: $value} AS value", {"value": {"x": [1, 2]} }),
     Case("nested-parameter-projection", "RETURN $payload.items[1] AS second, $payload.meta.ok AS ok", {"payload": {"items": [1, 2], "meta": {"ok": True}}}),
     Case("unwind-with-aggregation", "UNWIND $rows AS row WITH row.kind AS kind, sum(row.value) AS total RETURN kind, total ORDER BY kind", {"rows": [{"kind": "a", "value": 2}, {"kind": "a", "value": 3}, {"kind": "b", "value": 4}]}),
     Case("subquery-write-side-effect", "CALL { CREATE (n:SubqueryProbe {value: $value}) RETURN n.value AS value } RETURN value", {"value": 7}, True),
+    Case("transactional-subquery-success-status", "UNWIND [1, 2, 3, 4] AS x CALL { WITH x CREATE (:TxBatchSuccessParity {value: x}) RETURN x AS written } IN TRANSACTIONS OF 2 ROWS ON ERROR CONTINUE REPORT STATUS AS status RETURN x, written, status.committed AS committed, status.started AS started ORDER BY x", {}, True),
+    Case("transactional-subquery-continue-rolls-back-failed-batch", "UNWIND [1, 0, 2] AS x CALL { WITH x CREATE (:TxBatchContinueParity {value: x}) RETURN 10 / x AS quotient } IN TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status RETURN x, quotient, status.committed AS committed, status.started AS started, status.errorMessage IS NOT NULL AS failed ORDER BY x", {}, True),
+    Case("transactional-subquery-break-reports-unstarted-input", "UNWIND [1, 0, 2] AS x CALL { WITH x CREATE (:TxBatchBreakParity {value: x}) RETURN 10 / x AS quotient } IN TRANSACTIONS OF 1 ROW ON ERROR BREAK REPORT STATUS AS status RETURN x, quotient, status.committed AS committed, status.started AS started, status.errorMessage IS NOT NULL AS failed ORDER BY x", {}, True),
+    Case("transactional-subquery-fail-preserves-prior-commit", "UNWIND [1, 0, 2] AS x CALL { WITH x CREATE (:TxBatchFailParity {value: x}) RETURN 10 / x AS quotient } IN TRANSACTIONS OF 1 ROW ON ERROR FAIL RETURN quotient", {}, True),
     Case("numeric-limits", "RETURN $max AS max, $min AS min, $large AS large", {"max": 9223372036854775807, "min": -9223372036854775808, "large": 1.0e308}),
     Case("sum-positive-overflow-promotes", "UNWIND [9223372036854775807, 1] AS x RETURN sum(x) AS total", {}),
     Case("sum-negative-overflow-promotes", "UNWIND [-9223372036854775808, -1] AS x RETURN sum(x) AS total", {}),
@@ -59,7 +65,11 @@ CASES = (
     Case("mixed-numeric-addition", "RETURN 7 + 2.5 AS value", {}),
     Case("integer-modulo", "RETURN 7 % 2 AS value", {}),
     Case("null-coalesce", "RETURN coalesce(null, 7) AS value", {}),
+    Case("unicode-normalize-forms", "RETURN normalize('Å') AS nfc, normalize('é', NFD) AS nfd, normalize('﹤', NFKC) AS nfkc, normalize('﹤', NFKD) AS nfkd, normalize(null, NFC) AS null_value", {}),
     Case("aggregate-type-mix", "UNWIND [1, 2, 3] AS x RETURN avg(x) AS average, min(x) AS minimum, max(x) AS maximum, stdevp(x) AS deviation", {}),
+    Case("percentile-disc-preserves-integer", "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.5) AS percentile", {}),
+    Case("duration-sum-and-average", "UNWIND [duration('P2DT3H'), duration('PT1H45S')] AS d RETURN sum(d) AS total, avg(d) AS mean", {}),
+    Case("vector-similarity-functions", "RETURN vector.similarity.cosine([1.0, 0.0], [0.0, 1.0]) AS cosine, vector.similarity.euclidean([1.0, 0.0], [0.0, 1.0]) AS euclidean", {}),
     Case("count-null", "UNWIND [null, 1, null] AS x RETURN count(x) AS present", {}),
     Case("collect-distinct", "UNWIND [2, 1, 2, null] AS x RETURN collect(DISTINCT x) AS values", {}),
     Case("merge-relationship", "MERGE (a:MergeNode {id: 1}) MERGE (b:MergeNode {id: 2}) MERGE (a)-[r:LINK {weight: 3}]->(b) RETURN type(r) AS kind, r.weight AS weight", {}, True),
@@ -125,6 +135,7 @@ CASES = (
     Case("temporal-unsupported-duration-in-years", "RETURN duration.inYears(date('2020-01-01'), date('2021-01-01')) AS invalid", {}),
     Case("temporal-truncate-named-zone", "RETURN datetime.truncate('day', datetime('2024-10-27T12:34:56+01:00[Europe/Stockholm]'), {timezone: 'Europe/Stockholm'}) AS truncated", {}),
     Case("temporal-datetime-map-zone", "RETURN datetime({year: 2024, month: 10, day: 27, hour: 2, minute: 30, timezone: 'Europe/Stockholm'}) AS value", {}),
+    Case("temporal-time-map-zone-current-date", "RETURN time({hour: 12, timezone: 'America/Los_Angeles'}) AS value", {}),
     Case("temporal-invalid-date", "RETURN date('2020-02-30') AS invalid", {}),
     Case("temporal-offset-zone-mismatch", "RETURN datetime('2024-01-15T12:34:56+02:00[Europe/Rome]') AS mismatch", {}),
     Case("point-2d", "RETURN point({x: 1.5, y: 2.5}) AS p", {}),
@@ -154,9 +165,13 @@ CASES = (
     Case("set-remove", "MATCH (n:Person {name: $name}) SET n += $props REMOVE n.created RETURN n.name AS name", {"name": "Bob", "props": {"age": 42}}, True),
     Case("delete", "MATCH (n:Person {name: $name}) DELETE n RETURN count(n) AS deleted", {"name": "Bob"}, True),
     Case("unsupported-multi-relationship-range-index", "CREATE INDEX unsupported_multi FOR ()-[r:KNOWS|LIKES]-() ON (r.email)", {}, True),
-    Case("unsupported-administration-command", "SHOW ROLES", {}),
-    Case("unsupported-privileges-command", "SHOW PRIVILEGES", {}),
-    Case("unsupported-role-privileges-command", "SHOW ROLE admin PRIVILEGES", {}),
+    # Compare the built-in role surface only. The oracle endpoint is persistent
+    # across runs and may contain user-created roles from unrelated suites.
+    Case("enterprise-show-roles", "SHOW ROLES YIELD role WHERE role IN ['PUBLIC', 'admin', 'architect', 'editor', 'publisher', 'reader'] RETURN role ORDER BY role", {}, enterprise_only=True),
+    # Likewise, SHOW PRIVILEGES is instance-global; user-created roles and
+    # grants are intentionally excluded from this compatibility smoke case.
+    Case("enterprise-show-privileges", "SHOW PRIVILEGES YIELD access, action, graph, resource, role, segment WHERE role IN ['PUBLIC', 'admin', 'architect', 'editor', 'publisher', 'reader'] RETURN access, action, graph, resource, role, segment", {}, enterprise_only=True),
+    Case("enterprise-show-role-privileges", "SHOW ROLE admin PRIVILEGES", {}, enterprise_only=True),
     Case("show-current-user", "SHOW CURRENT USER", {}),
     Case("show-current-user-projection", "SHOW CURRENT USER YIELD user RETURN user", {}),
     Case("rollback-error", "CREATE (n:RollbackProbe) RETURN 1 / 0 AS impossible", {}, True),
@@ -166,7 +181,7 @@ CASES = (
 # Keep the differential corpus from shrinking without an explicit review. A
 # larger corpus is always allowed; this floor protects the measured scope of
 # the compatibility gate.
-MIN_CORPUS_CASES = 127
+MIN_CORPUS_CASES = 131
 
 
 def normalize(value: Any) -> Any:
@@ -200,12 +215,21 @@ def normalize(value: Any) -> Any:
     return {"__bolt_type__": type(value).__name__, "value": value}
 
 
+def normalize_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a row, treating node labels as a set rather than an ordered list."""
+    normalized = {key: normalize(value) for key, value in record.items()}
+    labels = normalized.get("labels")
+    if isinstance(labels, dict) and labels.get("__bolt_type__") == "LIST":
+        labels["value"].sort(key=lambda item: str(item.get("value", "")))
+    return normalized
+
+
 def run_case(driver: Any, case: Case) -> dict[str, Any]:
     with driver.session() as session:
         before = graph_signature(session)
         try:
             result = session.run(case.statement, case.params)
-            rows = [normalize(dict(record)) for record in result]
+            rows = [normalize_record(dict(record)) for record in result]
             summary = result.consume()
             # The modern status collection includes terminal success statuses;
             # retain only warning/error objects for the notification surface.
@@ -250,7 +274,9 @@ def notification_key(notification: dict[str, Any]) -> tuple[Any, ...]:
     prose must not make a cross-version compatibility run fail.
     """
     code = notification.get("code")
-    if code in {"01N42", "01N51"}:
+    if (code in {"01N42", "01N51"}
+            and notification.get("category") == "UNRECOGNIZED"
+            and "relationship type does not exist" in str(notification.get("description", "")).lower()):
         return ("relationship-type-missing", notification.get("severity"), notification.get("category"))
     return (code, notification.get("title"), notification.get("description"),
             notification.get("severity"), notification.get("category"))
@@ -261,13 +287,23 @@ def notifications_compatible(left: list[dict[str, Any]], right: list[dict[str, A
 
     01N00 (the unscoped CALL-subquery deprecation) and 01G11 (the null-value
     eliminated-in-set-function warning) are version/configuration-dependent in
-    Neo4j 5.x. They remain observable in the raw driver result, but are omitted
-    only from the cross-version differential key.
+    Neo4j 5.x. The driver may surface the CALL deprecation as status 01N42;
+    filter that status only when its category and description identify that
+    exact warning, preserving 01N42 relationship-type warnings.
     All other notification count, category, severity, and text differences
     remain failures.
     """
     def stable(items: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
-        return sorted(notification_key(item) for item in items if item.get("code") not in {"01N00", "01G11"})
+        def optional_call_scope_deprecation(item: dict[str, Any]) -> bool:
+            description = str(item.get("description", "")).lower()
+            return (item.get("category") == "DEPRECATION"
+                    and "call subquery without a variable scope clause" in description)
+
+        return sorted(
+            notification_key(item) for item in items
+            if item.get("code") not in {"01N00", "01G11"}
+            and not (item.get("code") == "01N42" and optional_call_scope_deprecation(item))
+        )
 
     return stable(left) == stable(right)
 
@@ -298,11 +334,12 @@ def reset(driver: Any) -> None:
         session.run("CREATE INDEX diff_person_name IF NOT EXISTS FOR (n:Person) ON (n.name)").consume()
 
 
-def server_version(driver: Any) -> tuple[int, int]:
+def server_info(driver: Any) -> tuple[tuple[int, int], str]:
     with driver.session() as session:
-        value = session.run("CALL dbms.components() YIELD versions RETURN versions[0] AS version").single()["version"]
+        record = session.run("CALL dbms.components() YIELD versions, edition RETURN versions[0] AS version, edition").single()
+        value = record["version"]
     major, minor = (int(part) for part in value.split(".", 2)[:2])
-    return major, minor
+    return (major, minor), str(record["edition"]).lower()
 
 
 def main() -> int:
@@ -311,7 +348,16 @@ def main() -> int:
     parser.add_argument("--gql", required=True, help="gql Bolt URI")
     parser.add_argument("--user", default="neo4j")
     parser.add_argument("--password", default="password")
+    parser.add_argument(
+        "--allow-reset",
+        action="store_true",
+        help="allow clearing every node and relationship in both target databases before the corpus",
+    )
     args = parser.parse_args()
+    if not args.allow_reset:
+        parser.error(
+            "the corpus resets both target graphs; use disposable databases and pass --allow-reset explicitly"
+        )
     if len(CASES) < MIN_CORPUS_CASES:
         print(f"DIFFERENTIAL SUMMARY: corpus has {len(CASES)} cases, minimum is {MIN_CORPUS_CASES}")
         return 1
@@ -322,12 +368,15 @@ def main() -> int:
     try:
         neo.verify_connectivity()
         gql.verify_connectivity()
-        neo4j_version = server_version(neo)
+        neo4j_version, neo4j_edition = server_info(neo)
         reset(neo)
         reset(gql)
         for case in CASES:
             if neo4j_version < case.min_neo4j:
                 print(f"NOT APPLICABLE {case.name}: requires Neo4j >= {case.min_neo4j[0]}.{case.min_neo4j[1]}, server is {neo4j_version[0]}.{neo4j_version[1]}")
+                continue
+            if case.enterprise_only and neo4j_edition != "enterprise":
+                print(f"NOT APPLICABLE {case.name}: requires Neo4j Enterprise, server edition is {neo4j_edition}")
                 continue
             left, right = run_case(neo, case), run_case(gql, case)
             # Error messages are allowed to vary by server version, but the
@@ -349,7 +398,7 @@ def main() -> int:
                 failures += 1
             else:
                 print(f"PASS {case.name}")
-        applicable = sum(1 for case in CASES if neo4j_version >= case.min_neo4j)
+        applicable = sum(1 for case in CASES if neo4j_version >= case.min_neo4j and (not case.enterprise_only or neo4j_edition == "enterprise"))
         not_applicable = len(CASES) - applicable
         print(f"DIFFERENTIAL SUMMARY: passed={applicable - failures} failed={failures} not_applicable={not_applicable} corpus={len(CASES)}")
         return 1 if failures else 0

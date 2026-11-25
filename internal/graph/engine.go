@@ -58,6 +58,9 @@ type StorageEngine interface {
 	// Secondary index for equality point lookups and planner selectivity estimates. BuildIndex forces construction now so a
 	// published version is read-only thereafter; the rest build lazily otherwise.
 	NodeIDsByLabelProp(label, key string, value any) []uint64
+	NodeIDsByLabelPropRange(label, key, operator string, value any) []uint64
+	RelIDsByTypeProp(typ, key string, value any) []uint64
+	RelIDsByTypePropRange(typ, key, operator string, value any) []uint64
 	BuildIndex()
 	NodeCountByLabel(label string) int
 	PropPointCount(label, key string, value any) int

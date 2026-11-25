@@ -5,7 +5,6 @@ import (
 	"github.com/gzigurella/GrafQLite/internal/cypher"
 	"github.com/gzigurella/GrafQLite/internal/graph"
 	"reflect"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -19,7 +18,11 @@ func (d *DB) showDatabases() *cypher.Result {
 }
 
 func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
-	columns := []string{"database", "transactionId", "currentQueryId", "connectionId", "clientAddress", "username", "currentQuery", "startTime", "status", "elapsedTime"}
+	columns := []string{"database", "transactionId", "currentQueryId", "connectionId", "clientAddress", "username", "currentQuery", "startTime", "status", "elapsedTime", "metaData", "currentQueryProgress"}
+	version, _ := params[cypher.CypherVersionParam].(string)
+	if !strings.HasPrefix(strings.TrimSpace(version), "25") {
+		columns = columns[:len(columns)-1]
+	}
 	result := &cypher.Result{Columns: columns}
 	connections, _ := params["__gql.connections"].([]map[string]any)
 	if len(connections) == 0 {
@@ -28,8 +31,9 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		}
 	}
 	filter, _ := params["__gql.transactionIDs"].([]string)
+	filterSpecified, _ := params["__gql.transactionIDsSpecified"].(bool)
 	allowed := func(id string) bool {
-		if len(filter) == 0 {
+		if !filterSpecified && len(filter) == 0 {
 			return true
 		}
 		for _, wanted := range filter {
@@ -59,6 +63,14 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 			}
 		}
 		elapsedDuration := cypher.NewDurationValue(0, 0, int64(elapsed/time.Second), int64(elapsed%time.Second))
+		metadata, _ := connection["metaData"].(map[string]any)
+		if metadata == nil {
+			metadata = map[string]any{}
+		}
+		var progress any
+		if current, ok := connection["currentQueryProgress"].(map[string]any); ok {
+			progress = current
+		}
 		row := []any{
 			database,
 			database + "-transaction-" + connectionID,
@@ -70,7 +82,10 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 			connection["connectTime"],
 			"Running",
 			elapsedDuration,
+			metadata,
+			progress,
 		}
+		row = row[:len(columns)]
 		if !allowed(row[1].(string)) {
 			continue
 		}
@@ -80,29 +95,32 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 	return result
 }
 
-var showTransactionsByIDRE = regexp.MustCompile(`(?is)^\s*SHOW\s+TRANSACTIONS?\s+((?:['"][^'"]+['"]\s*,?\s*)+);?\s*$`)
-
-func parseTransactionIDs(spec string) ([]string, error) {
-	parts := strings.Split(strings.TrimSpace(spec), ",")
-	ids := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if len(part) < 2 || (part[0] != '\'' && part[0] != '"') || part[len(part)-1] != part[0] {
-			return nil, fmt.Errorf("transaction IDs must be quoted strings")
-		}
-		id := part[1 : len(part)-1]
-		if id == "" {
-			return nil, fmt.Errorf("transaction ID cannot be empty")
-		}
-		ids = append(ids, id)
+func defaultShowTransactions(result *cypher.Result) *cypher.Result {
+	if result == nil {
+		return nil
 	}
-	return ids, nil
+	const defaultColumnCount = 10
+	if len(result.Columns) <= defaultColumnCount {
+		return result
+	}
+	result.Columns = result.Columns[:defaultColumnCount]
+	for index := range result.Rows {
+		if len(result.Rows[index]) > defaultColumnCount {
+			result.Rows[index] = result.Rows[index][:defaultColumnCount]
+		}
+	}
+	for index := range result.RawRows {
+		if len(result.RawRows[index]) > defaultColumnCount {
+			result.RawRows[index] = result.RawRows[index][:defaultColumnCount]
+		}
+	}
+	return result
 }
 
 func (d *DB) showProcedures() *cypher.Result {
 	// Keep the first four columns compatible with the original adapter while
 	// exposing the administrative metadata returned by Neo4j SHOW PROCEDURES.
-	cols := []string{"name", "signature", "description", "mode", "worksOnSystem", "worksOnSystemDatabase", "admin", "option"}
+	cols := []string{"name", "signature", "description", "mode", "worksOnSystem", "worksOnSystemDatabase", "admin", "option", "rolesExecution", "rolesBoostedExecution", "argumentDescription", "returnDescription", "isDeprecated", "deprecatedBy"}
 	res := &cypher.Result{Columns: cols}
 	for _, name := range cypher.RegisteredProcedureNames() {
 		mode := "READ"
@@ -115,58 +133,132 @@ func (d *DB) showProcedures() *cypher.Result {
 		description, worksOnSystem, worksOnSystemDatabase, admin := cypher.ProcedureMetadata(name)
 		options, _ := cypher.ProcedureOptions(name)
 		signature, _ := cypher.ProcedureSignature(name)
-		row := []any{name, signature, description, mode, worksOnSystem, worksOnSystemDatabase, admin, options}
+		arguments, _ := cypher.ProcedureArgumentDescription(name)
+		returns, _ := cypher.ProcedureReturnDescription(name)
+		deprecated, deprecatedBy, _ := cypher.ProcedureDeprecation(name)
+		// Role restrictions are populated by the authenticated Bolt SHOW
+		// PROCEDURES EXECUTABLE handler only when the requester has SHOW ROLE.
+		row := []any{name, signature, description, mode, worksOnSystem, worksOnSystemDatabase, admin, options, nil, nil, arguments, returns, deprecated, deprecatedBy}
 		res.Rows = append(res.Rows, row)
 		res.RawRows = append(res.RawRows, row)
 	}
 	return res
 }
 
-func (d *DB) createFulltextIndex(idx graph.FulltextIndex) error {
+func (d *DB) showFunctions(params cypher.Params) *cypher.Result {
+	columns := []string{"name", "category", "description", "signature", "isBuiltIn", "argumentDescription", "returnDescription", "aggregating", "rolesExecution", "rolesBoostedExecution", "isDeprecated", "deprecatedBy"}
+	result := &cypher.Result{Columns: columns}
+	version, _ := params[cypher.CypherVersionParam].(string)
+	for _, function := range cypher.RegisteredFunctionsForCypherVersion(version) {
+		row := []any{
+			function.Name, function.Category, function.Description, function.Signature,
+			function.IsBuiltIn, function.ArgumentDescription, function.ReturnDescription,
+			function.Aggregating, function.RolesExecution, function.RolesBoostedExecution,
+			function.IsDeprecated, function.DeprecatedBy,
+		}
+		result.Rows = append(result.Rows, row)
+		result.RawRows = append(result.RawRows, row)
+	}
+	return result
+}
+
+func (d *DB) createFulltextIndex(idx graph.FulltextIndex) (string, error) {
 	d.constraintsMu.Lock()
 	defer d.constraintsMu.Unlock()
 	if !cypher.IsKnownFulltextAnalyzer(idx.Analyzer) {
-		return fmt.Errorf("unsupported full-text analyzer %q", idx.Analyzer)
+		return "", fmt.Errorf("unsupported full-text analyzer %q", idx.Analyzer)
 	}
 	for _, existing := range d.fulltext {
-		if existing.Name == idx.Name {
-			if reflect.DeepEqual(existing.Labels, idx.Labels) && reflect.DeepEqual(existing.RelationshipTypes, idx.RelationshipTypes) && reflect.DeepEqual(existing.Properties, idx.Properties) && existing.EntityType == idx.EntityType && existing.Analyzer == idx.Analyzer && existing.EventuallyConsistent == idx.EventuallyConsistent && idx.IfNotExists {
-				return nil
+		if sameFulltextIndexSchema(existing, idx) {
+			if idx.IfNotExists {
+				return schemaFulltextIndexCreateStatement(existing), nil
 			}
-			return fmt.Errorf("full-text index `%s` already exists", idx.Name)
+			return "", fmt.Errorf("full-text index `%s` already exists", existing.Name)
 		}
+	}
+	if d.schemaObjectNameExists(idx.Name) {
+		if idx.IfNotExists {
+			return d.schemaObjectCreateStatementByName(idx.Name), nil
+		}
+		return "", fmt.Errorf("index `%s` already exists", idx.Name)
 	}
 	next := append(append([]graph.FulltextIndex(nil), d.fulltext...), idx)
 	if err := persistSchemaListTo(d.schemaStore, fulltextCatalogName, next); err != nil {
-		return err
+		return "", err
 	}
 	d.fulltext = next
 	d.catalog.PutFulltext(idx)
-	return nil
+	return "", nil
 }
 
-func (d *DB) createVectorIndex(idx graph.VectorIndex) error {
+func (d *DB) createVectorIndex(idx graph.VectorIndex) (string, error) {
 	d.constraintsMu.Lock()
 	defer d.constraintsMu.Unlock()
 	for _, existing := range d.vector {
-		if existing.Name == idx.Name {
-			existingSimilarity := existing.Similarity
-			if existingSimilarity == "" {
-				existingSimilarity = "cosine"
+		if sameVectorIndexSchema(existing, idx) {
+			if idx.IfNotExists {
+				return schemaVectorIndexCreateStatement(existing), nil
 			}
-			if reflect.DeepEqual(existing, idx) || (existing.Label == idx.Label && reflect.DeepEqual(existing.RelationshipTypes, idx.RelationshipTypes) && existing.EntityType == idx.EntityType && existing.Property == idx.Property && existing.Dimensions == idx.Dimensions && existingSimilarity == idx.Similarity && reflect.DeepEqual(existing.QuantizationEnabled, idx.QuantizationEnabled) && existing.QuantizationType == idx.QuantizationType && existing.HNSWM == idx.HNSWM && existing.HNSWEFConstruction == idx.HNSWEFConstruction && idx.IfNotExists) {
-				return nil
-			}
-			return fmt.Errorf("vector index `%s` already exists", idx.Name)
+			return "", fmt.Errorf("vector index `%s` already exists", existing.Name)
 		}
+	}
+	if d.schemaObjectNameExists(idx.Name) {
+		if idx.IfNotExists {
+			return d.schemaObjectCreateStatementByName(idx.Name), nil
+		}
+		return "", fmt.Errorf("index `%s` already exists", idx.Name)
 	}
 	next := append(append([]graph.VectorIndex(nil), d.vector...), idx)
 	if err := persistSchemaListTo(d.schemaStore, vectorCatalogName, next); err != nil {
-		return err
+		return "", err
 	}
 	d.vector = next
 	d.catalog.PutVector(idx)
-	return nil
+	return "", nil
+}
+
+func sameFulltextIndexSchema(left, right graph.FulltextIndex) bool {
+	leftEntity, rightEntity := left.EntityType, right.EntityType
+	if leftEntity == "" {
+		leftEntity = "NODE"
+	}
+	if rightEntity == "" {
+		rightEntity = "NODE"
+	}
+	return leftEntity == rightEntity && reflect.DeepEqual(left.Labels, right.Labels) &&
+		reflect.DeepEqual(left.RelationshipTypes, right.RelationshipTypes) &&
+		reflect.DeepEqual(left.Properties, right.Properties) && left.Analyzer == right.Analyzer &&
+		left.EventuallyConsistent == right.EventuallyConsistent
+}
+
+func sameVectorIndexSchema(left, right graph.VectorIndex) bool {
+	leftEntity, rightEntity := left.EntityType, right.EntityType
+	if leftEntity == "" {
+		leftEntity = "NODE"
+	}
+	if rightEntity == "" {
+		rightEntity = "NODE"
+	}
+	leftSimilarity, rightSimilarity := left.Similarity, right.Similarity
+	if leftSimilarity == "" {
+		leftSimilarity = "cosine"
+	}
+	if rightSimilarity == "" {
+		rightSimilarity = "cosine"
+	}
+	leftLabels, rightLabels := left.Labels, right.Labels
+	if len(leftLabels) == 0 && left.Label != "" {
+		leftLabels = []string{left.Label}
+	}
+	if len(rightLabels) == 0 && right.Label != "" {
+		rightLabels = []string{right.Label}
+	}
+	return leftEntity == rightEntity && reflect.DeepEqual(leftLabels, rightLabels) && left.Property == right.Property &&
+		reflect.DeepEqual(left.RelationshipTypes, right.RelationshipTypes) && reflect.DeepEqual(left.FilterProperties, right.FilterProperties) && left.Dimensions == right.Dimensions &&
+		leftSimilarity == rightSimilarity && reflect.DeepEqual(left.QuantizationEnabled, right.QuantizationEnabled) &&
+		left.QuantizationType == right.QuantizationType && left.HNSWM == right.HNSWM &&
+		left.HNSWEFConstruction == right.HNSWEFConstruction &&
+		left.DefaultSearchExpansionFactor == right.DefaultSearchExpansionFactor
 }
 
 func (d *DB) dropFulltextIndex(name string, ifExists bool) error {

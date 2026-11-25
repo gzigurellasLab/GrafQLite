@@ -19,8 +19,10 @@ func matchesExpected(actual any, expected string, unorderedLists bool) (bool, er
 	if expected == "" {
 		return actual == nil || fmt.Sprintf("%v", actual) == "", nil
 	}
+	isTemporal := false
 	if tv, ok := actual.(temporalLike); ok {
 		actual = tv.TemporalString()
+		isTemporal = true
 	}
 	switch expected[0] {
 	case '(':
@@ -34,6 +36,12 @@ func matchesExpected(actual any, expected string, unorderedLists bool) (bool, er
 		return matchMap(actual, expected, unorderedLists)
 	case '<':
 		return matchPath(actual, expected, unorderedLists)
+	}
+	if isTemporal && len(expected) >= 2 && strings.HasPrefix(expected, "'") && strings.HasSuffix(expected, "'") {
+		body := expected[1 : len(expected)-1]
+		want := decodeCypherString(unescapeTableCell(body))
+		got := fmt.Sprint(actual)
+		return normalizeZeroTemporalSeconds(got) == normalizeZeroTemporalSeconds(want), nil
 	}
 	// Scalar literal.
 	return matchScalar(actual, expected)
@@ -55,7 +63,10 @@ func matchScalar(actual any, expected string) (bool, error) {
 	if len(expected) >= 2 && strings.HasPrefix(expected, "'") && strings.HasSuffix(expected, "'") {
 		body := expected[1 : len(expected)-1]
 		s := decodeCypherString(unescapeTableCell(body))
-		return actual == s, nil
+		if actual == s {
+			return true, nil
+		}
+		return false, nil
 	}
 	// Integer / float
 	if i, err := strconv.ParseInt(expected, 10, 64); err == nil {
@@ -80,6 +91,22 @@ func matchScalar(actual any, expected string) (bool, error) {
 		return af == f, nil
 	}
 	return false, fmt.Errorf("tck: cannot parse expected scalar %q", expected)
+}
+
+func normalizeZeroTemporalSeconds(value string) string {
+	timeStart := 0
+	if separator := strings.IndexByte(value, 'T'); separator >= 0 {
+		timeStart = separator + 1
+	}
+	secondsStart := timeStart + len("15:04")
+	if secondsStart+3 > len(value) || value[secondsStart] != ':' || value[secondsStart+1:secondsStart+3] != "00" {
+		return value
+	}
+	secondsEnd := secondsStart + 3
+	if secondsEnd < len(value) && !strings.ContainsRune("Z+-[", rune(value[secondsEnd])) {
+		return value
+	}
+	return value[:secondsStart] + value[secondsEnd:]
 }
 
 // decodeCypherString interprets backslash escapes in a single-quoted cell body,

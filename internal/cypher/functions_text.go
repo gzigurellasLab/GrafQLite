@@ -3,13 +3,41 @@ package cypher
 import (
 	crand "crypto/rand"
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/graph"
-	"golang.org/x/text/unicode/norm"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/gzigurella/GrafQLite/internal/graph"
+	"golang.org/x/text/unicode/norm"
 )
+
+func cypher25CompositeStringification(ctx *EvalCtx) bool {
+	return isCypher25Language(ctx)
+}
+
+func isCypher25Language(ctx *EvalCtx) bool {
+	return ctx != nil && strings.HasPrefix(strings.TrimSpace(ctx.cypherVersion), "25")
+}
+
+func isCompositeStringValue(value any) bool {
+	switch value.(type) {
+	case []any, map[string]any, PathValue, *graph.Node, *graph.Relationship:
+		return true
+	default:
+		return false
+	}
+}
+
+func toStringListTypeMismatch(typ string) error {
+	actual := typ
+	if strings.HasPrefix(typ, "LIST<") && strings.HasSuffix(typ, ">") {
+		element := strings.TrimSuffix(strings.TrimPrefix(typ, "LIST<"), ">")
+		actual = "List<" + titleCypherType(element) + ">"
+	}
+	return fmt.Errorf("cypher: Type mismatch: expected Boolean, Float, Integer, Point, String, UUID, Duration, Date, Time, LocalTime, LocalDateTime, DateTime, Vector, List<Any>, Map, Node, Relationship or Path but was %s", actual)
+}
 
 func fnRangeCtx(c *EvalCtx, args []any) (any, error) {
 	return fnRangeWithCancel(args, c.checkCancelled)
@@ -75,7 +103,7 @@ func fnIsEmpty(args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: isEmpty() takes exactly one argument")
 	}
 	if args[0] == nil {
-		return true, nil
+		return nil, nil
 	}
 	switch v := args[0].(type) {
 	case string:
@@ -149,11 +177,28 @@ func fnSplit(args []any) (any, error) {
 		return nil, nil
 	}
 	s, ok1 := args[0].(string)
-	d, ok2 := args[1].(string)
-	if !ok1 || !ok2 {
-		return nil, fmt.Errorf("cypher: split() requires string arguments")
+	if !ok1 {
+		return nil, fmt.Errorf("cypher: split() requires the original value to be a string")
 	}
-	parts := strings.Split(s, d)
+	var parts []string
+	switch delimiters := args[1].(type) {
+	case string:
+		parts = strings.Split(s, delimiters)
+	case []any:
+		values := make([]string, len(delimiters))
+		for index, delimiter := range delimiters {
+			value, ok := delimiter.(string)
+			if !ok {
+				return nil, fmt.Errorf("cypher: split() delimiters must contain only strings")
+			}
+			values[index] = value
+		}
+		parts = splitStringByAny(s, values)
+	case []string:
+		parts = splitStringByAny(s, delimiters)
+	default:
+		return nil, fmt.Errorf("cypher: split() delimiter must be a string or a list of strings")
+	}
 	out := make([]any, len(parts))
 	for i := range parts {
 		out[i] = parts[i]
@@ -161,12 +206,47 @@ func fnSplit(args []any) (any, error) {
 	return out, nil
 }
 
-func fnReplace(args []any) (any, error) {
-	if len(args) != 3 {
-		return nil, fmt.Errorf("cypher: replace() takes three arguments")
+func splitStringByAny(input string, delimiters []string) []string {
+	if len(delimiters) == 0 {
+		return []string{input}
 	}
-	if args[0] == nil || args[1] == nil || args[2] == nil {
-		return nil, nil
+	if len(delimiters) == 1 && delimiters[0] == "" {
+		return strings.Split(input, "")
+	}
+	var parts []string
+	start := 0
+	for start <= len(input) {
+		matchAt, matchDelimiter := len(input)+1, ""
+		for _, delimiter := range delimiters {
+			if delimiter == "" {
+				continue
+			}
+			index := strings.Index(input[start:], delimiter)
+			if index < 0 {
+				continue
+			}
+			index += start
+			if index < matchAt || index == matchAt && len(delimiter) > len(matchDelimiter) {
+				matchAt, matchDelimiter = index, delimiter
+			}
+		}
+		if matchAt > len(input) {
+			return append(parts, input[start:])
+		}
+		parts = append(parts, input[start:matchAt])
+		start = matchAt + len(matchDelimiter)
+	}
+	return parts
+}
+
+func fnReplace(args []any) (any, error) {
+	if len(args) != 3 && len(args) != 4 {
+		return nil, fmt.Errorf("cypher: replace() takes three or four arguments")
+	}
+	for _, arg := range args {
+		if arg == nil {
+			return nil, nil
+		}
 	}
 	s, ok1 := args[0].(string)
 	old, ok2 := args[1].(string)
@@ -174,7 +254,20 @@ func fnReplace(args []any) (any, error) {
 	if !ok1 || !ok2 || !ok3 {
 		return nil, fmt.Errorf("cypher: replace() requires string arguments")
 	}
-	return strings.ReplaceAll(s, old, new), nil
+	if len(args) == 3 {
+		return strings.ReplaceAll(s, old, new), nil
+	}
+	limit, ok := args[3].(int64)
+	if !ok {
+		return nil, fmt.Errorf("cypher: replace() limit must be an integer")
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("cypher: replace() limit must not be negative")
+	}
+	if limit == 0 {
+		return s, nil
+	}
+	return strings.Replace(s, old, new, int(limit)), nil
 }
 
 func fnToString(args []any) (any, error) {
@@ -184,17 +277,11 @@ func fnToString(args []any) (any, error) {
 	if args[0] == nil {
 		return nil, nil
 	}
-	switch args[0].(type) {
-	case []any, PathValue, map[string]any, *graph.Node, *graph.Relationship:
-		// Neo4j's toString rejects lists, maps, nodes, relationships and paths.
-		return nil, fmt.Errorf("cypher: toString() InvalidArgumentValue: cannot convert %s", describe(args[0]))
-	}
-	// Neo4j's toString renders any other value in its Cypher literal string form.
 	return neo4jStringify(args[0]), nil
 }
 
-// toStringOrNull behaves like toString but returns null for values that have
-// no meaningful string form (nodes, relationships, lists, maps, null).
+// toStringOrNull mirrors toString for values with a Cypher string form and
+// returns null for unsupported runtime values.
 func fnToStringOrNull(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: toStringOrNull() takes one argument")
@@ -203,24 +290,63 @@ func fnToStringOrNull(args []any) (any, error) {
 		return nil, nil
 	}
 	switch args[0].(type) {
-	case string, int64, float64, bool:
+	case string, int64, float64, bool, []any, PathValue, map[string]any,
+		*graph.Node, *graph.Relationship, DateValue, DateTimeValue,
+		LocalDateTimeValue, TimeValue, LocalTimeValue, DurationValue, PointValue, UUIDValue:
 		return neo4jStringify(args[0]), nil
 	}
 	return nil, nil
 }
 
+func fnToStringList(args []any, allowComposite bool) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("cypher: toStringList() takes one argument")
+	}
+	if args[0] == nil {
+		return nil, nil
+	}
+	list, ok := args[0].([]any)
+	if !ok {
+		return nil, fmt.Errorf("cypher: toStringList() requires a list, got %s", describe(args[0]))
+	}
+	result := make([]any, len(list))
+	for i, value := range list {
+		if value == nil {
+			if allowComposite {
+				result[i] = "null"
+			}
+			continue
+		}
+		if isCompositeStringValue(value) && !allowComposite {
+			continue // Cypher 5's toStringOrNull() maps unsupported values to null.
+		}
+		converted, err := fnToStringOrNull([]any{value})
+		if err != nil {
+			return nil, err
+		}
+		result[i] = converted
+	}
+	return result, nil
+}
+
 func fnToIntegerOrNull(args []any) (any, error) {
+	if len(args) != 1 {
+		return fnToInteger(args)
+	}
 	v, err := fnToInteger(args)
 	if err != nil {
-		return nil, err
+		return nil, nil
 	}
 	return v, nil
 }
 
 func fnToFloatOrNull(args []any) (any, error) {
+	if len(args) != 1 {
+		return fnToFloat(args)
+	}
 	v, err := fnToFloat(args)
 	if err != nil {
-		return nil, err
+		return nil, nil
 	}
 	return v, nil
 }
@@ -269,6 +395,15 @@ func fnToInteger(args []any) (any, error) {
 	case int64:
 		return v, nil
 	case float64:
+		// Neo4j follows Java's floating-point-to-long conversion: values
+		// outside INTEGER range saturate instead of wrapping.
+		const int64Limit = 9223372036854775808.0
+		if v >= int64Limit {
+			return int64(1<<63 - 1), nil
+		}
+		if v < -int64Limit {
+			return int64(-1 << 63), nil
+		}
 		return int64(v), nil
 	case bool:
 		if v {
@@ -276,10 +411,29 @@ func fnToInteger(args []any) (any, error) {
 		}
 		return int64(0), nil
 	case string:
-		var i int64
-		if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d", &i); err == nil {
-			return i, nil
+		text := strings.TrimSpace(v)
+		integer, err := strconv.ParseInt(text, 10, 64)
+		if err == nil {
+			return integer, nil
 		}
+		if numErr, ok := err.(*strconv.NumError); ok && numErr.Err == strconv.ErrRange {
+			return nil, fmt.Errorf("cypher: toInteger() InvalidArgumentValue: integer, %s, is too large", text)
+		}
+		if strings.Trim(text, "0123456789+-.eE") == "" {
+			rational, ok := new(big.Rat).SetString(text)
+			if !ok {
+				return nil, nil
+			}
+			minInteger := new(big.Rat).SetInt64(-1 << 63)
+			maxInteger := new(big.Rat).SetInt64(1<<63 - 1)
+			if rational.Cmp(minInteger) < 0 || rational.Cmp(maxInteger) > 0 {
+				return nil, fmt.Errorf("cypher: toInteger() InvalidArgumentValue: integer, %s, is too large", text)
+			}
+			integer := new(big.Int).Quo(rational.Num(), rational.Denom())
+			return integer.Int64(), nil
+		}
+		// Only decimal integer/floating strings are valid here; ParseFloat also
+		// accepts hexadecimal floats and non-finite names that Neo4j maps to null.
 		return nil, nil
 	default:
 		return nil, fmt.Errorf("cypher: toInteger() InvalidArgumentValue: cannot convert %s", describe(args[0]))
@@ -299,9 +453,14 @@ func fnToFloat(args []any) (any, error) {
 	case int64:
 		return float64(v), nil
 	case string:
-		var f float64
-		if _, err := fmt.Sscanf(strings.TrimSpace(v), "%g", &f); err == nil {
-			return f, nil
+		number, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err == nil {
+			return number, nil
+		}
+		if numErr, ok := err.(*strconv.NumError); ok && numErr.Err == strconv.ErrRange {
+			// ParseFloat returns the correctly signed infinity on overflow and
+			// signed zero on underflow; Neo4j exposes those IEEE-754 results.
+			return number, nil
 		}
 		return nil, nil
 	default:
@@ -311,6 +470,8 @@ func fnToFloat(args []any) (any, error) {
 
 func neo4jStringify(v any) string {
 	switch t := v.(type) {
+	case nil:
+		return "null"
 	case string:
 		return t
 	case int64:
@@ -330,6 +491,8 @@ func neo4jStringify(v any) string {
 			parts[i] = neo4jStringify(t[i])
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
+	case PathValue:
+		return neo4jStringifyPath(t)
 	case map[string]any:
 		keys := make([]string, 0, len(t))
 		for k := range t {
@@ -342,14 +505,82 @@ func neo4jStringify(v any) string {
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	case *graph.Node:
-		return fmt.Sprintf("(%d)", t.ID)
+		if t == nil {
+			return "null"
+		}
+		labels := append([]string(nil), t.Labels...)
+		sort.Strings(labels)
+		for i := range labels {
+			labels[i] = neo4jQuoteIdentifier(labels[i])
+		}
+		if len(labels) == 0 {
+			return "()"
+		}
+		return "(:" + strings.Join(labels, ":") + ")"
 	case *graph.Relationship:
-		return fmt.Sprintf("[:%s]", t.Type)
+		if t == nil {
+			return "null"
+		}
+		return "[:" + neo4jQuoteIdentifier(t.Type) + "]"
 	case fmt.Stringer:
 		return t.String()
 	default:
 		return fmt.Sprintf("%v", v)
 	}
+}
+
+func neo4jQuoteIdentifier(identifier string) string {
+	if identifier != "" {
+		valid := true
+		for i, r := range identifier {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || (i > 0 && r >= '0' && r <= '9') {
+				continue
+			}
+			valid = false
+			break
+		}
+		if valid {
+			return identifier
+		}
+	}
+	return "`" + strings.ReplaceAll(identifier, "`", "``") + "`"
+}
+
+func neo4jStringifyPath(path PathValue) string {
+	if len(path) == 0 {
+		return ""
+	}
+	first, ok := path[0].(*graph.Node)
+	if !ok || first == nil {
+		return fmt.Sprint(path)
+	}
+	var result strings.Builder
+	result.WriteString(neo4jStringify(first))
+	for i := 1; i+1 < len(path); i += 2 {
+		relationship, relOK := path[i].(*graph.Relationship)
+		node, nodeOK := path[i+1].(*graph.Node)
+		if !relOK || relationship == nil || !nodeOK || node == nil {
+			return fmt.Sprint(path)
+		}
+		if relationship.Start == first.ID && relationship.End == node.ID {
+			result.WriteString("-" + neo4jStringify(relationship) + "->")
+		} else if relationship.End == first.ID && relationship.Start == node.ID {
+			result.WriteString("<-" + neo4jStringify(relationship) + "-")
+		} else {
+			// Virtual graph-type relationships may carry endpoint objects whose
+			// IDs are synthetic; use those references to preserve path direction.
+			if relationship.VirtualStart == first && relationship.VirtualEnd == node {
+				result.WriteString("-" + neo4jStringify(relationship) + "->")
+			} else if relationship.VirtualEnd == first && relationship.VirtualStart == node {
+				result.WriteString("<-" + neo4jStringify(relationship) + "-")
+			} else {
+				return fmt.Sprint(path)
+			}
+		}
+		result.WriteString(neo4jStringify(node))
+		first = node
+	}
+	return result.String()
 }
 
 func randomUUID() string {
@@ -377,8 +608,30 @@ func fnCharLength(args []any) (any, error) {
 }
 
 func fnNormalize(args []any) (any, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("cypher: normalize() takes one argument")
+	if len(args) < 1 || len(args) > 2 {
+		return nil, fmt.Errorf("cypher: normalize() takes one or two arguments")
+	}
+	form := norm.NFC
+	if len(args) == 2 {
+		if args[1] == nil {
+			return nil, fmt.Errorf("cypher: normalize() form must be NFC, NFD, NFKC, or NFKD")
+		}
+		name, ok := args[1].(string)
+		if !ok {
+			return nil, fmt.Errorf("cypher: normalize() form must be a normalization keyword, got %s", describe(args[1]))
+		}
+		switch strings.ToUpper(name) {
+		case "NFC":
+			form = norm.NFC
+		case "NFD":
+			form = norm.NFD
+		case "NFKC":
+			form = norm.NFKC
+		case "NFKD":
+			form = norm.NFKD
+		default:
+			return nil, fmt.Errorf("cypher: normalize() form must be NFC, NFD, NFKC, or NFKD, got %q", name)
+		}
 	}
 	if args[0] == nil {
 		return nil, nil
@@ -387,13 +640,16 @@ func fnNormalize(args []any) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("cypher: normalize() requires a string, got %s", describe(args[0]))
 	}
-	return norm.NFC.String(s), nil
+	return form.String(s), nil
 }
 
 func fnToBooleanOrNull(args []any) (any, error) {
+	if len(args) != 1 {
+		return fnToBoolean(args)
+	}
 	v, err := fnToBoolean(args)
 	if err != nil {
-		return nil, err
+		return nil, nil
 	}
 	return v, nil
 }

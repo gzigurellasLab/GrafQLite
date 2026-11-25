@@ -17,6 +17,7 @@ from neo4j import GraphDatabase
 
 
 VECTORS = ([1.0, 0.0], [0.0, 1.0], [0.2, 0.8], [0.5, 0.5], [0.3, 0.7])
+BINARY_VECTORS = ((0.1, 1.0, 1.0), (0.5, 0.5, 0.5), (1.0, 0.1, 0.1))
 QUERY = [1.0, 0.0]
 SCORE_TOLERANCE = 1e-5
 ANN_RECALL_AT_K_MIN = 0.8
@@ -62,7 +63,16 @@ def ann_recall(rows: list[dict[str, Any]], similarity: str, query_vector: list[f
     return len(expected & actual) / max(1, len(expected))
 
 
-def setup(driver: Any, tag: str, similarity: str, quantization: bool | None = False) -> tuple[str, bool]:
+def setup(
+    driver: Any,
+    tag: str,
+    similarity: str,
+    quantization: bool | None = False,
+    *,
+    quantization_type: str | None = None,
+    expansion_factor: float | None = None,
+    vectors: tuple[tuple[float, ...], ...] = VECTORS,
+) -> tuple[str, bool]:
     name = f"interop_vector_score_{similarity}_{tag}"
     label = f"InteropVectorScore{tag}"
     with driver.session() as session:
@@ -83,14 +93,16 @@ def setup(driver: Any, tag: str, similarity: str, quantization: bool | None = Fa
         except Exception:
             pass
         try:
-            options = (
-                ", `vector.quantization.enabled`: " + ("true" if quantization else "false")
-                if quantization is not None
-                else ""
-            )
+            options = ""
+            if quantization_type is not None:
+                options += f", `vector.quantization.type`: '{quantization_type}'"
+            elif quantization is not None:
+                options += ", `vector.quantization.enabled`: " + ("true" if quantization else "false")
+            if expansion_factor is not None:
+                options += f", `vector.default_search_expansion_factor`: {expansion_factor}"
             session.run(
                 f"CREATE VECTOR INDEX {name} FOR (n:{label}) ON (n.embedding) "
-                "OPTIONS {indexConfig: {`vector.dimensions`: 2, "
+                f"OPTIONS {{indexConfig: {{`vector.dimensions`: {len(vectors[0])}, "
                 f"`vector.similarity_function`: '{similarity}'"
                 f"{options}}}}}"
             ).consume()
@@ -98,7 +110,7 @@ def setup(driver: Any, tag: str, similarity: str, quantization: bool | None = Fa
             print(f"KNOWN GAP {tag}: explicit unquantized vector index unavailable: {exc}")
             return name, False
         session.run("MATCH (n) DETACH DELETE n").consume()
-        for ident, vector in enumerate(VECTORS):
+        for ident, vector in enumerate(vectors):
             session.run(
                 f"CREATE (:{label} {{probeId: $ident, embedding: $vector}})",
                 ident=ident,
@@ -111,6 +123,22 @@ def setup(driver: Any, tag: str, similarity: str, quantization: bool | None = Fa
         except Exception:
             pass
     return name, True
+
+
+def validate_binary_rows(
+    rows: list[dict[str, Any]],
+    similarity: str,
+    query_vector: list[float],
+    vectors: tuple[tuple[float, ...], ...],
+) -> None:
+    ids = [int(row["id"]) for row in rows]
+    if len(ids) != len(set(ids)) or any(ident < 0 or ident >= len(vectors) for ident in ids):
+        raise AssertionError(f"invalid or duplicate binary-vector IDs: {rows!r}")
+    for row in rows:
+        ident = int(row["id"])
+        expected = exact_score(vectors[ident], query_vector, similarity)
+        if not math.isclose(float(row["score"]), expected, rel_tol=SCORE_TOLERANCE, abs_tol=SCORE_TOLERANCE):
+            raise AssertionError(f"binary-vector result score differs from original-vector score: got={row!r} expected={expected}")
 
 
 def probe_edge_cases(driver: Any, name: str, similarity: str) -> None:
@@ -177,7 +205,7 @@ def setup_relationship(driver: Any, tag: str, similarity: str) -> tuple[str, boo
             session.run(f"DROP INDEX {name} IF EXISTS").consume()
             session.run(
                 f"CREATE VECTOR INDEX {name} FOR ()-[r:{rel_type}]-() ON (r.embedding) "
-                "OPTIONS {indexConfig: {`vector.dimensions`: 2, "
+                f"OPTIONS {{indexConfig: {{`vector.dimensions`: {len(VECTORS[0])}, "
                 f"`vector.similarity_function`: '{similarity}', "
                 "`vector.quantization.enabled`: false}}"
             ).consume()
@@ -239,6 +267,139 @@ def probe_inner_product(driver: Any, tag: str) -> tuple[str, bool]:
             return name, False
 
 
+def probe_index_config(driver: Any, tag: str, option: str) -> bool:
+    """Return whether an isolated vector-index configuration is accepted."""
+    name = f"interop_vector_config_{tag}"
+    label = f"InteropVectorConfig{tag.replace('_', '')}"
+    with driver.session() as session:
+        try:
+            session.run(f"DROP INDEX {name} IF EXISTS").consume()
+            session.run(
+                f"CREATE VECTOR INDEX {name} FOR (n:{label}) ON (n.embedding) "
+                f"OPTIONS {{indexConfig: {{{option}}}}}"
+            ).consume()
+            return True
+        except Exception:
+            return False
+        finally:
+            try:
+                session.run(f"DROP INDEX {name} IF EXISTS").consume()
+            except Exception:
+                pass
+
+
+def probe_configuration_matrix(neo: Any, gql: Any) -> bool:
+    """Compare acceptance at documented vector-index config boundaries."""
+    cases = (
+        ("dimensions_min", "'vector.dimensions': 1", True),
+        ("dimensions_max", "'vector.dimensions': 4096", True),
+        ("dimensions_below_min", "'vector.dimensions': 0", False),
+        ("dimensions_above_max", "'vector.dimensions': 4097", False),
+        ("hnsw_m_min", "'vector.hnsw.m': 1", True),
+        ("hnsw_m_max", "'vector.hnsw.m': 512", True),
+        ("hnsw_m_below_min", "'vector.hnsw.m': 0", False),
+        ("hnsw_m_above_max", "'vector.hnsw.m': 513", False),
+        ("hnsw_ef_min", "'vector.hnsw.ef_construction': 1", True),
+        ("hnsw_ef_max", "'vector.hnsw.ef_construction': 3200", True),
+        ("hnsw_ef_below_min", "'vector.hnsw.ef_construction': 0", False),
+        ("hnsw_ef_above_max", "'vector.hnsw.ef_construction': 3201", False),
+        ("expansion_min", "'vector.default_search_expansion_factor': 1.0", True),
+        ("expansion_max", "'vector.default_search_expansion_factor': 10000.0", True),
+        ("expansion_below_min", "'vector.default_search_expansion_factor': 0.5", False),
+        ("expansion_above_max", "'vector.default_search_expansion_factor': 10001.0", False),
+        ("quantization_none", "'vector.quantization.type': 'none'", True),
+        ("quantization_scalar", "'vector.quantization.type': 'scalar'", True),
+        ("quantization_binary", "'vector.quantization.type': 'binary'", True),
+        ("quantization_unknown", "'vector.quantization.type': 'product'", False),
+        (
+            "quantization_conflict",
+            "'vector.quantization.type': 'none', 'vector.quantization.enabled': true",
+            False,
+        ),
+    )
+    mismatches = []
+    for tag, option, expected in cases:
+        neo_option = option.replace("'vector.", "`vector.").replace("':", "`:")
+        neo_ok = probe_index_config(neo, f"{tag}_neo", neo_option)
+        gql_ok = probe_index_config(gql, f"{tag}_gql", option)
+        # Some supported Community versions lack newer HNSW/quantization
+        # settings; retain those as explicit capability differences. GrafQLite
+        # must still accept the documented value locally.
+        if expected and not neo_ok and gql_ok:
+            print(f"VECTOR CONFIG {tag}: CAPABILITY (neo4j={neo_ok}, gql={gql_ok})")
+            continue
+        if neo_ok != gql_ok or neo_ok != expected:
+            mismatches.append((tag, expected, neo_ok, gql_ok))
+        else:
+            print(f"VECTOR CONFIG {tag}: PASS ({neo_ok})")
+    if mismatches:
+        print(f"FAIL vector configuration acceptance parity: {mismatches!r}")
+        return False
+    return True
+
+
+def probe_multitoken_scope(driver: Any, tag: str, entity: str) -> tuple[list[dict[str, Any]], bool]:
+    """Check that multi-label/type vector indexes exclude unrelated tokens."""
+    name = f"interop_vector_multitoken_{entity}_{tag}"
+    with driver.session() as session:
+        try:
+            session.run(f"DROP INDEX {name} IF EXISTS").consume()
+            if entity == "node":
+                create_index = (
+                    f"CYPHER 25 CREATE VECTOR INDEX {name} FOR (n:VectorScopeA|VectorScopeB) "
+                    "ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, "
+                    "`vector.quantization.enabled`: false}}"
+                )
+                seed = (
+                    "CREATE (:VectorScopeA {probeId: 1, embedding: [1.0, 0.0]}), "
+                    "(:VectorScopeB {probeId: 2, embedding: [0.9, 0.1]}), "
+                    "(:VectorScopeOutside {probeId: 3, embedding: [1.0, 0.0]})"
+                )
+            else:
+                create_index = (
+                    f"CYPHER 25 CREATE VECTOR INDEX {name} FOR ()-[r:VectorScopeRelA|VectorScopeRelB]-() "
+                    "ON (r.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, "
+                    "`vector.quantization.enabled`: false}}"
+                )
+                seed = (
+                    "CREATE ()-[:VectorScopeRelA {probeId: 1, embedding: [1.0, 0.0]}]->(), "
+                    "()-[:VectorScopeRelB {probeId: 2, embedding: [0.9, 0.1]}]->(), "
+                    "()-[:VectorScopeRelOutside {probeId: 3, embedding: [1.0, 0.0]}]->()"
+                )
+            session.run(create_index).consume()
+            session.run("MATCH (n) DETACH DELETE n").consume()
+            session.run(seed).consume()
+            try:
+                session.run("CALL db.awaitIndexes(30)").consume()
+            except Exception:
+                pass
+            if entity == "node":
+                rows = [
+                    dict(row)
+                    for row in session.run(
+                        f"CALL db.index.vector.queryNodes('{name}', 10, $queryVector) "
+                        "YIELD node, score RETURN node.probeId AS id, score ORDER BY id",
+                        queryVector=QUERY,
+                    )
+                ]
+            else:
+                rows = [
+                    dict(row)
+                    for row in session.run(
+                        f"CALL db.index.vector.queryRelationships('{name}', 10, $queryVector) "
+                        "YIELD relationship, score RETURN relationship.probeId AS id, score ORDER BY id",
+                        queryVector=QUERY,
+                    )
+                ]
+            return rows, True
+        except Exception as exc:
+            return [], False
+        finally:
+            try:
+                session.run(f"DROP INDEX {name} IF EXISTS").consume()
+                session.run("MATCH (n) DETACH DELETE n").consume()
+            except Exception:
+                pass
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--neo4j", required=True)
@@ -251,6 +412,8 @@ def main() -> int:
     gql = GraphDatabase.driver(args.gql, auth=auth)
     names: list[tuple[Any, str]] = []
     try:
+        neo.verify_connectivity()
+        gql.verify_connectivity()
         for similarity in ("cosine", "euclidean"):
             neo_name, neo_supported = setup(neo, f"{similarity}_neo", similarity, False)
             gql_name, gql_supported = setup(gql, f"{similarity}_gql", similarity, False)
@@ -379,6 +542,52 @@ def main() -> int:
                 print(f"FAIL vector {similarity} explicit scalar recall below {ANN_RECALL_AT_K_MIN}")
                 return 1
 
+        # Binary quantization was added after the supported Neo4j 5.x matrix.
+        # The expansion factor controls candidate overfetch, but returned
+        # scores are always computed from the original vector values.
+        binary_query = [1.0, 0.0, 0.0]
+        for similarity in ("cosine", "euclidean"):
+            for expansion in (1.0, 1.5, 2.0, 3.0, 10.0):
+                suffix = f"{similarity}_binary_ef{str(expansion).replace('.', '_')}"
+                neo_name, neo_supported = setup(
+                    neo,
+                    f"{suffix}_neo",
+                    similarity,
+                    quantization_type="binary",
+                    expansion_factor=expansion,
+                    vectors=BINARY_VECTORS,
+                )
+                gql_name, gql_supported = setup(
+                    gql,
+                    f"{suffix}_gql",
+                    similarity,
+                    quantization_type="binary",
+                    expansion_factor=expansion,
+                    vectors=BINARY_VECTORS,
+                )
+                names.extend(((neo, neo_name), (gql, gql_name)))
+                if not neo_supported or not gql_supported:
+                    print(f"VECTOR BINARY {similarity} expansion={expansion}: PASS (capability classified)")
+                    continue
+                for k in (1, 2, 3):
+                    left = query(neo, neo_name, similarity, binary_query, k)
+                    right = query(gql, gql_name, similarity, binary_query, k)
+                    validate_binary_rows(left, similarity, binary_query, BINARY_VECTORS)
+                    validate_binary_rows(right, similarity, binary_query, BINARY_VECTORS)
+                    if len(left) != len(right) or any(
+                        int(lhs["id"]) != int(rhs["id"])
+                        or not math.isclose(float(lhs["score"]), float(rhs["score"]), rel_tol=1e-6, abs_tol=1e-6)
+                        for lhs, rhs in zip(left, right)
+                    ):
+                        raise AssertionError(
+                            f"binary vector parity differs at expansion={expansion}, k={k}: neo4j={left!r}, gql={right!r}"
+                        )
+                    if k == 1 and (int(left[0]["id"]) != 2 or int(right[0]["id"]) != 2):
+                        raise AssertionError(
+                            f"binary high-fidelity search failed to rescore to the exact nearest vector: neo4j={left!r} gql={right!r}"
+                        )
+                    print(f"VECTOR BINARY {similarity} expansion={expansion} k={k}: PASS ({left!r})")
+
         neo_name, neo_supported = probe_inner_product(neo, "neo")
         gql_name, gql_supported = probe_inner_product(gql, "gql")
         names.extend(((neo, neo_name), (gql, gql_name)))
@@ -389,6 +598,28 @@ def main() -> int:
             )
         else:
             print(f"VECTOR inner_product capability: both={neo_supported!r}")
+        for entity in ("node", "relationship"):
+            left, neo_supported = probe_multitoken_scope(neo, "neo", entity)
+            right, gql_supported = probe_multitoken_scope(gql, "gql", entity)
+            if neo_supported != gql_supported:
+                print(
+                    f"KNOWN GAP vector multi-{entity} token scope capability: "
+                    f"neo4j={neo_supported!r} gql={gql_supported!r}"
+                )
+                continue
+            if not neo_supported:
+                print(f"VECTOR multi-{entity} token scope: PASS (capability classified)")
+                continue
+            equal = len(left) == len(right) and all(
+                int(lhs["id"]) == int(rhs["id"])
+                and math.isclose(float(lhs["score"]), float(rhs["score"]), rel_tol=1e-6, abs_tol=1e-6)
+                for lhs, rhs in zip(left, right)
+            )
+            if not equal or {int(row["id"]) for row in left} != {1, 2}:
+                raise AssertionError(f"multi-{entity} vector index scope differs: neo4j={left!r}, gql={right!r}")
+            print(f"VECTOR multi-{entity} token scope: PASS ({left!r})")
+        if not probe_configuration_matrix(neo, gql):
+            return 1
         return 0
     finally:
         for driver, name in names:

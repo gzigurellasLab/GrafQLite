@@ -7,17 +7,27 @@ import (
 )
 
 func fnDuration(c *EvalCtx, args []any) (any, error) {
-	if len(args) == 1 && args[0] == nil {
+	if len(args) > 0 && args[0] == nil || len(args) > 1 && args[1] == nil {
 		return nil, nil
 	}
-	if len(args) > 1 {
-		return nil, fmt.Errorf("cypher: duration() takes zero or one argument")
+	if len(args) > 2 {
+		return nil, fmt.Errorf("cypher: duration() takes zero, one, or two arguments")
 	}
 	if len(args) == 0 {
 		return DurationValue{}, nil
 	}
 	if s, ok := args[0].(string); ok {
+		if len(args) == 2 {
+			pattern, ok := args[1].(string)
+			if !ok {
+				return nil, fmt.Errorf("cypher: duration() pattern must be a STRING")
+			}
+			return parseDurationWithPattern(s, pattern)
+		}
 		return parseDuration(s)
+	}
+	if len(args) == 2 {
+		return nil, fmt.Errorf("cypher: duration() with a pattern requires string input")
 	}
 	if m, ok := args[0].(map[string]any); ok {
 		fields := []string{"years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"}

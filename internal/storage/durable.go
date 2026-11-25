@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -442,6 +443,41 @@ func mutationWriteSet(ms []Mutation) map[uint64]struct{} {
 		}
 	}
 	return set
+}
+
+// MutationLockKeys returns stable entity keys for the rows touched by a
+// mutation batch. Relationship creation also locks its endpoint nodes so a
+// concurrent delete/update cannot race the new edge's endpoint validation.
+func MutationLockKeys(ms []Mutation) []string {
+	set := make(map[string]struct{}, len(ms)*2)
+	add := func(entity entityKind, id uint64) {
+		set[fmt.Sprintf("%d:%d", entity, id)] = struct{}{}
+	}
+	for _, mutation := range ms {
+		entity := mutation.Entity
+		if mutation.Op == opCreateRel || mutation.Op == opDeleteRel {
+			// Create/delete relationship mutations do not carry Entity because
+			// their operation already determines the entity kind. Treating the
+			// zero value as a node both conflates ID spaces and reports a
+			// relationship lock as NODE through db.listLocks().
+			entity = entityRel
+		}
+		add(entity, mutation.ID)
+		if mutation.Op == opCreateRel {
+			if mutation.Start != 0 {
+				add(entityNode, mutation.Start)
+			}
+			if mutation.End != 0 {
+				add(entityNode, mutation.End)
+			}
+		}
+	}
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // mutationConflictSet omits the local identity of relationships created by a

@@ -41,6 +41,9 @@ func detectVectorSeek(clauses []Clause) (vectorSeekPlan, bool) {
 			continue
 		}
 		pat := m.Patterns[0]
+		if pat.Quantified != nil || len(pat.Elements) == 0 {
+			continue
+		}
 		node, isNode := pat.Elements[0].(NodeElem)
 		if !isNode || node.Var == "" {
 			continue // only patterns anchored on a named first node are eligible for ANN candidate generation

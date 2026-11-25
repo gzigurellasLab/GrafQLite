@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
@@ -18,11 +19,14 @@ func TestVectorSimilarityScoreMatchesNeo4jContract(t *testing.T) {
 	if got := vectorSimilarityScore(vectordb.L2, 4); math.Abs(got-0.2) > 1e-12 {
 		t.Fatalf("euclidean score=%v, want 0.2", got)
 	}
-	if got := vectorSimilarityScore(vectordb.InnerProduct, 0); got != 1 {
-		t.Fatalf("inner-product identical score=%v, want 1", got)
+	if got := vectorSimilarityScore(vectordb.InnerProduct, -4); got != 5 {
+		t.Fatalf("inner-product positive score=%v, want 5", got)
 	}
-	if got := vectorSimilarityScore(vectordb.InnerProduct, 1); math.Abs(got-0.5) > 1e-12 {
-		t.Fatalf("inner-product score=%v, want 0.5", got)
+	if got := vectorSimilarityScore(vectordb.InnerProduct, 2); math.Abs(got-1.0/3) > 1e-7 {
+		t.Fatalf("inner-product negative score=%v, want 1/3", got)
+	}
+	if got := vectorSimilarityScore(vectordb.InnerProduct, 0); got != 1 {
+		t.Fatalf("inner-product zero score=%v, want 1", got)
 	}
 	if got := vectorSimilarityScore(vectordb.Cosine, -1); got != 1 {
 		t.Fatalf("cosine upper clamp=%v, want 1", got)
@@ -58,6 +62,38 @@ func TestVectorQueryNodesProcedure(t *testing.T) {
 	}
 	if res.RowCount() != 1 || res.Rows[0][0] != "near" || res.Rows[0][1] != float64(1) {
 		t.Fatalf("unexpected vector results: %+v", res.Rows)
+	}
+}
+
+func TestQuantizedInnerProductVectorQueryRanksByMaximumInnerProduct(t *testing.T) {
+	ResetProcedures()
+	g := graph.New()
+	catalog := graph.NewIndexCatalog()
+	catalog.PutVector(graph.VectorIndex{
+		Name: "inner", Label: "Doc", Property: "embedding", Dimensions: 2,
+		Similarity: "inner_product",
+	})
+	g.SetIndexCatalog(catalog)
+	create, err := Parse(`CREATE (:Doc {title: "high", embedding: [2.0, 0.0]}), (:Doc {title: "orthogonal", embedding: [0.0, 1.0]}), (:Doc {title: "negative", embedding: [-1.0, 0.0]})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExecParams(g, create, nil); err != nil {
+		t.Fatal(err)
+	}
+	query, err := Parse(`CALL db.index.vector.queryNodes("inner", 3, [1.0, 0.0]) YIELD node, score RETURN node.title AS title, score`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ExecParams(g, query, nil)
+	if err != nil || result.RowCount() != 3 {
+		t.Fatalf("quantized inner-product query = %#v err=%v", result, err)
+	}
+	if result.Rows[0][0] != "high" || result.Rows[1][0] != "orthogonal" || result.Rows[2][0] != "negative" {
+		t.Fatalf("inner-product ranking = %#v", result.Rows)
+	}
+	if score, ok := result.Rows[0][1].(float64); !ok || score <= 1 {
+		t.Fatalf("positive dot-product score = %#v, want > 1", result.Rows[0][1])
 	}
 }
 
@@ -133,6 +169,14 @@ func TestVectorPropertySetterProcedures(t *testing.T) {
 			t.Fatalf("node vector setter failed: rows=<nil> err=%v", err)
 		}
 		t.Fatalf("node vector setter failed: rows=%+v err=%v", result.Rows, err)
+	}
+	legacySetter, err := Parse(`MATCH (n:Doc {title: "node"}) CALL db.create.setVectorProperty(n, "legacyEmbedding", [0.5, 0.25]) YIELD node RETURN node.title, node.legacyEmbedding`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyResult, err := ExecParams(g, legacySetter, nil)
+	if err != nil || legacyResult.RowCount() != 1 || legacyResult.Rows[0][0] != "node" || !reflect.DeepEqual(legacyResult.Rows[0][1], graph.Float32List{0.5, 0.25}) {
+		t.Fatalf("legacy vector setter result = %#v, err=%v; want updated node", legacyResult, err)
 	}
 	setRel, err := Parse(`MATCH ()-[r:SIMILAR]->() CALL db.create.setRelationshipVectorProperty(r, "embedding", [0.0, 1.0]) RETURN r.embedding AS embedding`)
 	if err != nil {

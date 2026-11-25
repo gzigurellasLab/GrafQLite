@@ -95,6 +95,22 @@ func TestWriteTokensRejectsDynamicLabelAndType(t *testing.T) {
 	}
 }
 
+func TestWriteTokensCollectsLabelExpressionTree(t *testing.T) {
+	q, err := Parse(`WITH $label AS label CREATE (n:A&!B|$(label))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := WriteTokens(q)
+	for _, want := range []string{"A", "B"} {
+		if !containsWriteToken(tokens.Labels, want) {
+			t.Fatalf("label-expression tokens = %#v, missing %q", tokens, want)
+		}
+	}
+	if !tokens.DynamicLabelOrType || len(tokens.DynamicLabelExpressions) != 1 {
+		t.Fatalf("dynamic label-expression token = %#v", tokens)
+	}
+}
+
 func TestWriteTokensCoversNestedWritesAndUnion(t *testing.T) {
 	pattern := Pattern{Elements: []PatternElem{
 		NodeElem{Labels: []string{"A"}, Props: map[string]Expr{"p": LitExpr{Val: int64(1)}}},

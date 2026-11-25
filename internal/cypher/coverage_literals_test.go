@@ -216,7 +216,7 @@ func TestTimezoneHandling(t *testing.T) {
 	}
 	// datetime with offset.
 	res = run(t, g, `RETURN toString(datetime({year: 1984, month: 10, day: 11, hour: 12, minute: 31, timezone: '+02:00'}))`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1984-10-11T12:31+02:00"}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1984-10-11T12:31:00+02:00"}) {
 		t.Fatalf("datetime zone: %v", got)
 	}
 	// time with Z (UTC) and fraction round-trips through toString/time().
@@ -370,7 +370,7 @@ func TestTruncateOverridesAndUnits(t *testing.T) {
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{"2020-01-15"}) {
 		t.Fatalf("date.truncate datetime: %v", got)
 	}
-	if got := col(res, 1); !reflect.DeepEqual(got, []any{"2020-01-15T00:00Z"}) {
+	if got := col(res, 1); !reflect.DeepEqual(got, []any{"2020-01-15T00:00:00Z"}) {
 		t.Fatalf("datetime.truncate datetime: %v", got)
 	}
 	// 3rd arg not a map errors.
@@ -391,7 +391,7 @@ func TestDateComponentConstruction(t *testing.T) {
 		{`RETURN toString(date({year: 1984, month: 10}))`, "1984-10-01"},
 		{`RETURN toString(date({date: date('1816-12-30'), week: 2, dayOfWeek: 3}))`, "1817-01-08"},
 		{`RETURN toString(date({date: date('1816-12-31'), week: 2}))`, "1817-01-07"},
-		{`RETURN toString(localdatetime({year: 1816, week: 52}))`, "1816-12-23T00:00"},
+		{`RETURN toString(localdatetime({year: 1816, week: 52}))`, "1816-12-23T00:00:00"},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)
@@ -431,7 +431,7 @@ func TestNamedTimezone(t *testing.T) {
 	}
 	// Fixed offset renders without a bracket name.
 	res = run(t, g, `RETURN toString(datetime({year: 1984, hour: 12, timezone: '+02:00'}))`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1984-01-01T12:00+02:00"}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1984-01-01T12:00:00+02:00"}) {
 		t.Fatalf("fixed offset: %v", got)
 	}
 }
@@ -492,11 +492,11 @@ func TestDateExtraction(t *testing.T) {
 func TestTemporalExtraction(t *testing.T) {
 	g := fixture(t)
 	cases := []struct{ q, want string }{
-		{`RETURN toString(localtime(datetime({year: 1984, hour: 12, minute: 31})))`, "12:31"},
+		{`RETURN toString(localtime(datetime({year: 1984, hour: 12, minute: 31})))`, "12:31:00"},
 		{`RETURN toString(time(localdatetime({hour: 12, minute: 31, second: 14})))`, "12:31:14Z"},
-		{`RETURN toString(localdatetime(date('2020-05-06')))`, "2020-05-06T00:00"},
-		{`RETURN toString(datetime(date('2020-05-06')))`, "2020-05-06T00:00Z"},
-		{`RETURN toString(datetime(localdatetime('2020-05-06T12:30:00')))`, "2020-05-06T12:30Z"},
+		{`RETURN toString(localdatetime(date('2020-05-06')))`, "2020-05-06T00:00:00"},
+		{`RETURN toString(datetime(date('2020-05-06')))`, "2020-05-06T00:00:00Z"},
+		{`RETURN toString(datetime(localdatetime('2020-05-06T12:30:00')))`, "2020-05-06T12:30:00Z"},
 		{`RETURN toString(date(localdatetime('2020-05-06T12:30:00')))`, "2020-05-06"},
 	}
 	for _, c := range cases {
@@ -529,8 +529,8 @@ func TestTemporalMapBases(t *testing.T) {
 	cases := []struct{ q, want, errSub string }{
 		{`RETURN toString(localtime({time: localtime({hour: 12, minute: 31, second: 14}), second: 42}))`, "12:31:42", ""},
 		{`RETURN toString(localdatetime({date: date('1984-10-11'), hour: 10, minute: 10, second: 10}))`, "1984-10-11T10:10:10", ""},
-		{`RETURN toString(localdatetime({datetime: localdatetime('2020-05-06T12:30:00'), day: 20}))`, "2020-05-20T12:30", ""},
-		{`RETURN toString(datetime({date: date('1984-10-11'), hour: 10}))`, "1984-10-11T10:00Z", ""},
+		{`RETURN toString(localdatetime({datetime: localdatetime('2020-05-06T12:30:00'), day: 20}))`, "2020-05-20T12:30:00", ""},
+		{`RETURN toString(datetime({date: date('1984-10-11'), hour: 10}))`, "1984-10-11T10:00:00Z", ""},
 		// A clock with no date base or explicit year must be rejected, matching Neo4j.
 		{`RETURN toString(datetime({time: time({hour: 12, timezone: '+05:00'}), timezone: '+01:00'}))`, "", "year must be specified"},
 	}
@@ -555,9 +555,9 @@ func TestTemporalMapBases(t *testing.T) {
 func TestTemporalMapBases2(t *testing.T) {
 	g := fixture(t)
 	cases := []struct{ q, want string }{
-		{`RETURN toString(localdatetime({date: date('1984-10-11'), month: 3, day: 5}))`, "1984-03-05T00:00"},
-		{`RETURN toString(time({time: time({hour: 12, timezone: '-05:00'}), timezone: '+02:00'}))`, "19:00+02:00"},
-		{`RETURN toString(datetime({year: 2020, timezone: '-07:00'}))`, "2020-01-01T00:00-07:00"},
+		{`RETURN toString(localdatetime({date: date('1984-10-11'), month: 3, day: 5}))`, "1984-03-05T00:00:00"},
+		{`RETURN toString(time({time: time({hour: 12, timezone: '-05:00'}), timezone: '+02:00'}))`, "19:00:00+02:00"},
+		{`RETURN toString(datetime({year: 2020, timezone: '-07:00'}))`, "2020-01-01T00:00:00-07:00"},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)
@@ -576,7 +576,7 @@ func TestWeekDateWithTime(t *testing.T) {
 	}
 	// datetime with week + time.
 	res = run(t, g, `RETURN toString(datetime({year: 1984, week: 10, dayOfWeek: 3, hour: 12, timezone: '+01:00'}))`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1984-03-07T12:00+01:00"}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1984-03-07T12:00:00+01:00"}) {
 		t.Fatalf("week datetime: %v", got)
 	}
 	// extract time from a week-based localdatetime.
@@ -591,8 +591,8 @@ func TestCombinedDateTimeBases(t *testing.T) {
 	cases := []struct{ q, want string }{
 		{`RETURN toString(localdatetime({date: date('1984-10-11'), time: localtime({hour: 12, minute: 31, second: 14})}))`, "1984-10-11T12:31:14"},
 		{`RETURN toString(localdatetime({date: date('1984-10-11'), time: localtime({hour: 12}), day: 28, second: 42}))`, "1984-10-28T12:00:42"},
-		{`RETURN toString(localdatetime({date: date('1984-10-11'), time: localtime({hour: 12}), month: 3, day: 5}))`, "1984-03-05T12:00"},
-		{`RETURN toString(localdatetime({date: date('1984-10-11'), time: localtime({hour: 12}), year: 2000}))`, "2000-10-11T12:00"},
+		{`RETURN toString(localdatetime({date: date('1984-10-11'), time: localtime({hour: 12}), month: 3, day: 5}))`, "1984-03-05T12:00:00"},
+		{`RETURN toString(localdatetime({date: date('1984-10-11'), time: localtime({hour: 12}), year: 2000}))`, "2000-10-11T12:00:00"},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)
@@ -642,12 +642,12 @@ func TestBidirectionalRel(t *testing.T) {
 func TestTruncateTimezoneOverride(t *testing.T) {
 	g := fixture(t)
 	res := run(t, g, `RETURN toString(datetime.truncate('millennium', date({year: 2017, month: 10, day: 11}), {timezone: 'Europe/Stockholm'}))`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"2000-01-01T00:00+01:00[Europe/Stockholm]"}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"2000-01-01T00:00:00+01:00[Europe/Stockholm]"}) {
 		t.Fatalf("truncate tz: %v", got)
 	}
 	// Reinterpret wall-clock in override zone (not UTC conversion).
 	res = run(t, g, `RETURN toString(datetime.truncate('millennium', datetime({year: 2017, month: 10, day: 11, timezone: '-01:00'}), {timezone: 'Europe/Stockholm'}))`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"2000-01-01T00:00+01:00[Europe/Stockholm]"}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"2000-01-01T00:00:00+01:00[Europe/Stockholm]"}) {
 		t.Fatalf("truncate tz reinterpret: %v", got)
 	}
 }
@@ -657,7 +657,7 @@ func TestTruncateWeekOverrides(t *testing.T) {
 	cases := []struct{ q, want string }{
 		{`RETURN toString(date.truncate('weekYear', date({year: 1984, month: 2, day: 1}), {day: 5}))`, "1984-01-05"},
 		{`RETURN toString(date.truncate('weekYear', date({year: 1984, month: 2, day: 1}), {}))`, "1984-01-02"},
-		{`RETURN toString(localdatetime.truncate('week', localdatetime({year: 1984, month: 10, day: 11}), {dayOfWeek: 2}))`, "1984-10-09T00:00"},
+		{`RETURN toString(localdatetime.truncate('week', localdatetime({year: 1984, month: 10, day: 11}), {dayOfWeek: 2}))`, "1984-10-09T00:00:00"},
 		{`RETURN toString(localdatetime.truncate('day', localdatetime({year: 1984, month: 10, day: 11}), {nanosecond: 2}))`, "1984-10-11T00:00:00.000000002"},
 	}
 	for _, c := range cases {
@@ -674,10 +674,10 @@ func TestISOParse(t *testing.T) {
 		{`RETURN toString(datetime('2015-W30-2T214032.142Z'))`, "2015-07-21T21:40:32.142Z"},
 		{`RETURN toString(datetime('2015-202T21:40:32+01:00'))`, "2015-07-21T21:40:32+01:00"},
 		{`RETURN toString(datetime('2015T214032-0100'))`, "2015-01-01T21:40:32-01:00"},
-		{`RETURN toString(datetime('20150721T21:40-01:30'))`, "2015-07-21T21:40-01:30"},
-		{`RETURN toString(datetime('2015-W30T2140-00:00'))`, "2015-07-20T21:40Z"},
-		{`RETURN toString(datetime('2015-W30T2140-02'))`, "2015-07-20T21:40-02:00"},
-		{`RETURN toString(datetime('2015202T21+18:00'))`, "2015-07-21T21:00+18:00"},
+		{`RETURN toString(datetime('20150721T21:40-01:30'))`, "2015-07-21T21:40:00-01:30"},
+		{`RETURN toString(datetime('2015-W30T2140-00:00'))`, "2015-07-20T21:40:00Z"},
+		{`RETURN toString(datetime('2015-W30T2140-02'))`, "2015-07-20T21:40:00-02:00"},
+		{`RETURN toString(datetime('2015202T21+18:00'))`, "2015-07-21T21:00:00+18:00"},
 		{`RETURN toString(datetime('2015-07-21T21:40:32.142+0845[Australia/Eucla]'))`, "2015-07-21T21:40:32.142+08:45[Australia/Eucla]"},
 	}
 	for _, c := range cases {
@@ -693,8 +693,8 @@ func TestCompactTemporalParse(t *testing.T) {
 	cases := []struct{ q, want string }{
 		{`RETURN toString(localtime('214032.142'))`, "21:40:32.142"},
 		{`RETURN toString(localtime('214032'))`, "21:40:32"},
-		{`RETURN toString(localtime('2140'))`, "21:40"},
-		{`RETURN toString(localtime('21'))`, "21:00"},
+		{`RETURN toString(localtime('2140'))`, "21:40:00"},
+		{`RETURN toString(localtime('21'))`, "21:00:00"},
 		{`RETURN toString(date('2015W302'))`, "2015-07-21"},
 		{`RETURN toString(date('2015-W30'))`, "2015-07-20"},
 		{`RETURN toString(localdatetime('2015-W30-2T214032.142'))`, "2015-07-21T21:40:32.142"},
@@ -727,9 +727,9 @@ func TestCompactZonedParse(t *testing.T) {
 func TestDateTimeOrdinalQuarter(t *testing.T) {
 	g := fixture(t)
 	cases := []struct{ q, want string }{
-		{`RETURN toString(datetime({year: 1984, ordinalDay: 202, hour: 12}))`, "1984-07-20T12:00Z"},
-		{`RETURN toString(datetime({year: 1984, quarter: 3, dayOfQuarter: 45}))`, "1984-08-14T00:00Z"},
-		{`RETURN toString(localdatetime({year: 1984, ordinalDay: 202}))`, "1984-07-20T00:00"},
+		{`RETURN toString(datetime({year: 1984, ordinalDay: 202, hour: 12}))`, "1984-07-20T12:00:00Z"},
+		{`RETURN toString(datetime({year: 1984, quarter: 3, dayOfQuarter: 45}))`, "1984-08-14T00:00:00Z"},
+		{`RETURN toString(localdatetime({year: 1984, ordinalDay: 202}))`, "1984-07-20T00:00:00"},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)
@@ -755,7 +755,7 @@ func TestTemporalArithmetic(t *testing.T) {
 	cases := []struct{ q, want string }{
 		{`RETURN toString(date('2020-01-01') + duration({days: 10}))`, "2020-01-11"},
 		{`RETURN toString(date('2020-01-01') - duration({months: 1}))`, "2019-12-01"},
-		{`RETURN toString(localdatetime('2020-01-01T00:00:00') + duration({hours: 5}))`, "2020-01-01T05:00"},
+		{`RETURN toString(localdatetime('2020-01-01T00:00:00') + duration({hours: 5}))`, "2020-01-01T05:00:00"},
 		{`RETURN toString(duration({days: 1}) + duration({days: 2}))`, "P3D"},
 		{`RETURN toString(duration({days: 5}) - duration({days: 2}))`, "P3D"},
 	}
@@ -889,7 +889,7 @@ func TestFractionalOverrideBranches(t *testing.T) {
 	cases := []struct{ q, want string }{
 		{`RETURN toString(time({time: time('12:00:00'), microsecond: 5}))`, "12:00:00.000005Z"},
 		{`RETURN toString(time({time: time('12:00:00'), millisecond: 7}))`, "12:00:00.007Z"},
-		{`RETURN toString(localdatetime({date: date('2020-01-01'), time: localtime('12:00'), hour: 10, minute: 30}))`, "2020-01-01T10:30"},
+		{`RETURN toString(localdatetime({date: date('2020-01-01'), time: localtime('12:00'), hour: 10, minute: 30}))`, "2020-01-01T10:30:00"},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)

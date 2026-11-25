@@ -2,14 +2,106 @@ package cypher
 
 import (
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
+	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
 
 type cancellationProbe struct {
 	checks int
 	limit  int
+}
+
+type retryCancellationProbe struct {
+	cancelled atomic.Bool
+	cancelAt  atomic.Int64
+}
+
+func (p *retryCancellationProbe) IsCancelled() bool { return p.cancelled.Load() }
+
+func TestTransactionalRetryBackoffHonorsCancellation(t *testing.T) {
+	probe := &retryCancellationProbe{}
+	commits := 0
+	params := Params{
+		"__gql.cancel": probe,
+		TransactionBatchCommitParam: TransactionBatchCommitFunc(func(_, _ *graph.Graph) error {
+			commits++
+			if commits == 6 {
+				time.AfterFunc(20*time.Millisecond, func() {
+					probe.cancelAt.Store(time.Now().UnixNano())
+					probe.cancelled.Store(true)
+				})
+			}
+			return transientCommitTestError{}
+		}),
+	}
+	query := mustParse(t, `UNWIND [1] AS x CALL (x) { CREATE (:RetryCancellation {value: x}) RETURN x AS result } IN TRANSACTIONS ON ERROR RETRY FOR 5 SECONDS`)
+	started := time.Now()
+	_, err := ExecParams(graph.New(), query, params)
+	if !errors.Is(err, ErrQueryTerminated) {
+		t.Fatalf("canceled retry error = %v, want ErrQueryTerminated", err)
+	}
+	if commits != 6 {
+		t.Fatalf("batch commit attempts after cancellation = %d, want cancellation during sixth backoff to stop before another attempt", commits)
+	}
+	canceledAt := time.Unix(0, probe.cancelAt.Load())
+	if canceledAt.IsZero() {
+		t.Fatal("retry cancellation timer did not fire")
+	}
+	if elapsed := time.Since(canceledAt); elapsed > 150*time.Millisecond {
+		t.Fatalf("retry backoff delayed cancellation for %s (total query time %s)", elapsed, time.Since(started))
+	}
+}
+
+func TestTransactionalErrorModesDoNotSwallowQueryCancellation(t *testing.T) {
+	for _, query := range []string{
+		`UNWIND [1, 2] AS x CALL (x) { CREATE (:CancelBatch {x: x}) } IN TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status RETURN x, status.committed`,
+		`UNWIND [1, 2] AS x CALL (x) { CREATE (:CancelBatch {x: x}) } IN TRANSACTIONS OF 1 ROW ON ERROR BREAK REPORT STATUS AS status RETURN x, status.committed`,
+		`UNWIND [1, 2] AS x CALL (x) { CREATE (:CancelBatch {x: x}) } IN 1 CONCURRENT TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status RETURN x, status.committed`,
+		`UNWIND [1, 2] AS x CALL (x) { CREATE (:CancelBatch {x: x}) } IN 1 CONCURRENT TRANSACTIONS OF 1 ROW ON ERROR BREAK REPORT STATUS AS status RETURN x, status.committed`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			g := graph.New()
+			probe := &cancellationProbe{limit: 2}
+			_, err := ExecParams(g, mustParse(t, query), Params{"__gql.cancel": probe})
+			if !errors.Is(err, ErrQueryTerminated) {
+				t.Fatalf("cancellation error = %v, want ErrQueryTerminated", err)
+			}
+			if probe.checks != 3 {
+				t.Fatalf("execution continued after cancellation for %d checks, want immediate propagation after check 3", probe.checks)
+			}
+			if g.NodeCount() != 0 {
+				t.Fatalf("canceled batch committed %d nodes", g.NodeCount())
+			}
+		})
+	}
+}
+
+func TestTransactionalErrorModesPropagateRemoteTermination(t *testing.T) {
+	for _, concurrency := range []string{"IN ", "IN 1 CONCURRENT "} {
+		t.Run(strings.TrimSpace(concurrency), func(t *testing.T) {
+			calls := atomic.Int32{}
+			params := Params{
+				TransactionSubqueryRouterParam: TransactionSubqueryRouter(func(string, *Query, string, Params, []map[string]any) ([]TransactionSubqueryRow, error) {
+					calls.Add(1)
+					return nil, &neo4j.Neo4jError{Code: "Neo.ClientError.Transaction.Terminated"}
+				}),
+			}
+			query := mustParse(t, `UNWIND [1, 2] AS x CALL (x) { USE remote CREATE (:RemoteBatch {x: x}) RETURN x AS out } `+concurrency+`TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status RETURN out`)
+			_, err := ExecParams(graph.New(), query, params)
+			neoErr, ok := err.(*neo4j.Neo4jError)
+			if !ok || neoErr.Code != "Neo.ClientError.Transaction.Terminated" {
+				t.Fatalf("remote termination error = %v, want Neo.ClientError.Transaction.Terminated", err)
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("remote batches attempted after termination = %d, want 1", got)
+			}
+		})
+	}
 }
 
 func (p *cancellationProbe) IsCancelled() bool {
@@ -70,6 +162,15 @@ func TestStreamingAggregateHonorsCooperativeCancellation(t *testing.T) {
 	if _, err := g.AddRel("LINK", start, end, nil); err != nil {
 		t.Fatal(err)
 	}
+	for range 2 {
+		next, err := g.AddNode(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.AddRel("LINK", start, next, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	query, err := Parse("MATCH ()-[r:LINK]->() RETURN count(r) AS total")
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +179,44 @@ func TestStreamingAggregateHonorsCooperativeCancellation(t *testing.T) {
 	_, err = ExecParams(g, query, Params{"__gql.cancel": probe})
 	if !errors.Is(err, ErrQueryTerminated) {
 		t.Fatalf("canceled streaming aggregate error = %v, want ErrQueryTerminated", err)
+	}
+}
+
+func TestDenseStreamingAggregateHonorsCooperativeCancellation(t *testing.T) {
+	engine := graph.NewDense()
+	start, err := engine.AddNode(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err := engine.AddNode(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		engine.AddEdge("LINK", start, end)
+	}
+	engine.BuildCSR()
+	g := graph.NewWithEngine(engine)
+	query := mustParse(t, `MATCH ()-[r:LINK]->() RETURN count(*) AS all, count(r) AS rels`)
+	probe := &cancellationProbe{}
+	_, err = ExecParams(g, query, Params{"__gql.cancel": probe})
+	if !errors.Is(err, ErrQueryTerminated) {
+		t.Fatalf("canceled dense streaming aggregate error = %v, want ErrQueryTerminated", err)
+	}
+}
+
+func TestStreamingAggregateChecksCancellationAcrossIsolatedNodes(t *testing.T) {
+	g := graph.New()
+	for range 3 {
+		if _, err := g.AddNode(nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := mustParse(t, `MATCH ()-[r:LINK]->() RETURN count(*)`)
+	probe := &cancellationProbe{}
+	_, err := ExecParams(g, query, Params{"__gql.cancel": probe})
+	if !errors.Is(err, ErrQueryTerminated) {
+		t.Fatalf("canceled empty streaming scan error = %v, want ErrQueryTerminated", err)
 	}
 }
 
@@ -146,7 +285,7 @@ func TestRelationshipMatcherCancellationBoundaries(t *testing.T) {
 	}
 	ctx := NewEvalCtx(g, Params{"__gql.cancel": &cancellationProbe{limit: -1}})
 	frames := []matchFrame{{path: []any{g.Node(start)}}}
-	_, err = expandRel(g, ctx, frames, RelElem{Dir: DirOutgoing, Types: []string{"LINK"}}, NodeElem{})
+	_, _, _, err = expandRel(g, ctx, frames, RelElem{Dir: DirOutgoing, Types: []string{"LINK"}}, NodeElem{})
 	if !errors.Is(err, ErrQueryTerminated) {
 		t.Fatalf("relationship cancellation error = %v", err)
 	}

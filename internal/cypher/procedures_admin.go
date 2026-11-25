@@ -2,16 +2,569 @@ package cypher
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
+
+// DatabaseCheckpointParam is an adapter-owned callback installed by the DB
+// layer. It keeps persistence operations out of the graph transaction API.
+const DatabaseCheckpointParam = "__gql.databaseCheckpoint"
+
+// DatabaseTLSReloadParam carries the host's atomic TLS-certificate reload
+// callback into the DBMS procedure context.
+const DatabaseTLSReloadParam = "__gql.databaseTLSReload"
+
+// DatabaseTransactionIDParam carries the DBMS-visible ID into storage lock
+// bookkeeping without exposing it as a Cypher parameter.
+const DatabaseTransactionIDParam = "__gql.databaseTransactionId"
+
+// DatabaseListLocksParam is an adapter-owned callback for the current
+// database's granted storage locks.
+const DatabaseListLocksParam = "__gql.databaseListLocks"
+
+// DatabaseListActiveLocksParam is an adapter-owned callback for granted
+// locks associated with a database query ID.
+const DatabaseListActiveLocksParam = "__gql.databaseListActiveLocks"
+
+// DatabaseRecreateParam is an adapter-owned callback used to schedule the
+// post-query recreation of a managed database. The manager must wait until the
+// procedure's containing query has completed before replacing its backing file.
+const DatabaseRecreateParam = "__gql.databaseRecreate"
+
+// DatabasePromoteReplicaParam carries a manager-owned callback that schedules
+// promotion after the procedure's containing query has committed.
+const DatabasePromoteReplicaParam = "__gql.databasePromoteReplica"
+
+func registerDatabaseRecreateProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:        "dbms.recreateDatabase",
+		Description: "The seeding and topology options to use for recreating the database.",
+		Args: []ProcParam{
+			{Name: "database", Type: "STRING", Description: "The name of the database to recreate."},
+			{Name: "options", Type: "MAP", Default: map[string]any{}, Description: "The seeding and topology options to use for recreating the database."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, BuiltIn: true,
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
+			name, ok := args[0].(string)
+			if !ok || strings.TrimSpace(name) == "" {
+				return nil, fmt.Errorf("dbms.recreateDatabase: database must be a non-empty string")
+			}
+			options, ok := args[1].(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("dbms.recreateDatabase: options must be a map")
+			}
+			clearData, ok := options["clearData"].(bool)
+			if !ok || !clearData {
+				return nil, fmt.Errorf("An unexpected error has occurred: Could not recreate database '%s'. OPTIONS specify 'existingData' expecting 'seedingServers' and/or 'seedURI' to be present.", name)
+			}
+			for key := range options {
+				if key != "clearData" {
+					return nil, fmt.Errorf("dbms.recreateDatabase: option %q is not supported by the standalone file runtime", key)
+				}
+			}
+			callback, ok := tx.ContextValue(DatabaseRecreateParam)
+			schedule, valid := callback.(func(string) error)
+			if !ok || !valid || schedule == nil {
+				return nil, fmt.Errorf("dbms.recreateDatabase: requires a managed database context")
+			}
+			if err := schedule(name); err != nil {
+				if strings.Contains(strings.ToLower(err.Error()), "does not exist") {
+					return nil, fmt.Errorf("An unexpected error has occurred: Failed to recreate the specified database '%s': No database exists with that name or alias.", name)
+				}
+				return nil, fmt.Errorf("dbms.recreateDatabase: %w", err)
+			}
+			return nil, nil
+		},
+	})
+}
+
+func registerDatabasePromoteReplicaProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:        "dbms.promoteReplicaDatabase",
+		Description: "Converts a managed secondary database into the primary while preserving its data.",
+		Args: []ProcParam{
+			{Name: "database", Type: "STRING", Description: "database :: STRING"},
+			{Name: "options", Type: "MAP", Description: "Topology options for the promoted database"},
+		},
+		Mode: TxWrite, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
+			database, ok := args[0].(string)
+			if !ok || strings.TrimSpace(database) == "" {
+				return nil, fmt.Errorf("dbms.promoteReplicaDatabase: database must be a non-empty string")
+			}
+			options, ok := args[1].(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("dbms.promoteReplicaDatabase: options must be a map")
+			}
+			callback, ok := tx.ContextValue(DatabasePromoteReplicaParam)
+			schedule, valid := callback.(func(string, map[string]any) error)
+			if !ok || !valid || schedule == nil {
+				return nil, fmt.Errorf("dbms.promoteReplicaDatabase requires a managed database context")
+			}
+			if err := schedule(database, options); err != nil {
+				return nil, fmt.Errorf("dbms.promoteReplicaDatabase: %w", err)
+			}
+			return nil, nil
+		},
+	})
+}
+
+func registerDatabaseCheckpointProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:        "db.checkpoint",
+		Description: "Forces a checkpoint of the database store.",
+		Outs: []ProcOut{
+			{Name: "success", Type: "BOOLEAN", Description: "Whether the checkpoint has successfully completed."},
+			{Name: "message", Type: "STRING", Description: "Details about the outcome of the procedure."},
+		},
+		Mode: TxReadOnly, Admin: true, BuiltIn: true,
+		Fn: func(tx *Tx, _ []any) ([][]any, error) {
+			callback, ok := tx.ContextValue(DatabaseCheckpointParam)
+			checkpoint, valid := callback.(func() error)
+			if !ok || !valid || checkpoint == nil {
+				return nil, fmt.Errorf("db.checkpoint requires a database storage context")
+			}
+			if err := checkpoint(); err != nil {
+				return [][]any{{false, err.Error()}}, nil
+			}
+			return [][]any{{true, "Checkpoint completed."}}, nil
+		},
+	})
+}
+
+func registerDatabaseListLocksProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:        "db.listLocks",
+		Description: "Lists the locks currently held by transactions in this database.",
+		Outs: []ProcOut{
+			{Name: "mode", Type: "STRING", Description: "The locking mode this lock is using, either \"SHARED\" or \"EXCLUSIVE\"."},
+			{Name: "resourceType", Type: "STRING", Description: "The type of resource (e.g. nodes, relationships, labels) this lock protects."},
+			{Name: "resourceId", Type: "INTEGER", Description: "The id of the resource this lock protects."},
+			{Name: "transactionId", Type: "STRING", Description: "The id of the transaction that owns this lock."},
+		},
+		Mode: TxReadOnly, Admin: true, BuiltIn: true,
+		Fn: func(tx *Tx, _ []any) ([][]any, error) {
+			callback, ok := tx.ContextValue(DatabaseListLocksParam)
+			list, valid := callback.(func() ([][]any, error))
+			if !ok || !valid || list == nil {
+				return nil, fmt.Errorf("db.listLocks requires a database lock context")
+			}
+			return list()
+		},
+	})
+}
+
+func registerDatabaseListActiveLocksProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:        "dbms.listActiveLocks",
+		Description: "Lists locks held by the transaction executing the specified query.",
+		Args:        []ProcParam{{Name: "queryId", Type: "STRING", Description: "The id of the query to check for active locks on."}},
+		Outs: []ProcOut{
+			{Name: "mode", Type: "STRING", Description: "The lock type: ('SHARED', 'EXCLUSIVE')."},
+			{Name: "resourceType", Type: "STRING", Description: "The locked resource."},
+			{Name: "resourceId", Type: "INTEGER", Description: "The id of the locked resource."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, BuiltIn: true,
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
+			queryID, validID := args[0].(string)
+			if !validID {
+				return nil, fmt.Errorf("dbms.listActiveLocks queryId must be a string")
+			}
+			callback, ok := tx.ContextValue(DatabaseListActiveLocksParam)
+			list, valid := callback.(func(string) ([][]any, error))
+			if !ok || !valid || list == nil {
+				return nil, fmt.Errorf("dbms.listActiveLocks requires a database lock context")
+			}
+			return list(queryID)
+		},
+	})
+}
+
+func serverPlacementProcedureOutputs() []ProcOut {
+	return []ProcOut{
+		{Name: "database", Type: "STRING", Description: "The name of the database."},
+		{Name: "fromServerName", Type: "STRING", Description: "The name of the server."},
+		{Name: "fromServerId", Type: "STRING", Description: "The id of the server."},
+		{Name: "toServerName", Type: "STRING", Description: "The name of the server."},
+		{Name: "toServerId", Type: "STRING", Description: "The id of the server."},
+		{Name: "mode", Type: "STRING", Description: "The mode in which the database is hosted."},
+	}
+}
+
+func registerClearAuthCacheProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:          "dbms.security.clearAuthCache",
+		Description:   "Clears authentication and authorization cache.",
+		Mode:          TxReadOnly,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		// The embedded server does not retain authentication or authorization
+		// decisions between requests, so there is no cache state to invalidate.
+		Fn: func(_ *Tx, _ []any) ([][]any, error) { return nil, nil },
+	})
+}
+
+func registerReloadTLSProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:          "dbms.security.reloadTLS",
+		Description:   "Trigger the dynamic reloading of all TLS certificates and configuration.",
+		Mode:          TxReadOnly,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(tx *Tx, _ []any) ([][]any, error) {
+			value, ok := tx.ContextValue(DatabaseTLSReloadParam)
+			reload, valid := value.(func() error)
+			if !ok || !valid || reload == nil {
+				return nil, fmt.Errorf("dbms.security.reloadTLS requires a TLS-enabled server context")
+			}
+			if err := reload(); err != nil {
+				return nil, fmt.Errorf("reload TLS certificates: %w", err)
+			}
+			return nil, nil
+		},
+	})
+}
+
+func registerReloadProceduresProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:          "dbms.reloadProcedures",
+		Description:   "Reload procedures from disk.",
+		Args:          []ProcParam{{Name: "namespaces", Type: "STRING", Default: "*", HasDefault: true, Optional: true, Description: "namespaces = * :: STRING"}},
+		Outs:          []ProcOut{{Name: "name", Type: "STRING", Description: "name :: STRING"}, {Name: "type", Type: "STRING", Description: "type :: STRING"}},
+		Mode:          TxReadOnly,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(_ *Tx, args []any) ([][]any, error) {
+			namespaces := "*"
+			if len(args) > 0 {
+				value, ok := args[0].(string)
+				if !ok {
+					return nil, fmt.Errorf("dbms.reloadProcedures: namespaces must be a string")
+				}
+				namespaces = value
+			}
+			return ReloadWASMProcedures(namespaces)
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:          "dbms.reloadFunctions",
+		Description:   "Reload scalar user-defined functions from configured WebAssembly files.",
+		Args:          []ProcParam{{Name: "namespaces", Type: "STRING", Default: "*", HasDefault: true, Optional: true, Description: "namespaces = * :: STRING"}},
+		Outs:          []ProcOut{{Name: "name", Type: "STRING", Description: "name :: STRING"}, {Name: "type", Type: "STRING", Description: "type :: STRING"}},
+		Mode:          TxReadOnly,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(_ *Tx, args []any) ([][]any, error) {
+			namespaces := "*"
+			if len(args) > 0 {
+				value, ok := args[0].(string)
+				if !ok {
+					return nil, fmt.Errorf("dbms.reloadFunctions: namespaces must be a string")
+				}
+				namespaces = value
+			}
+			return ReloadWASMFunctions(namespaces)
+		},
+	})
+}
 
 // registerAdminBuiltinsLocked registers the administration and core built-ins. Caller holds procMu.
 func registerAdminBuiltinsLocked() {
+	registerStandaloneSchedulerProceduresLocked()
+	registerDatabaseRecreateProcedureLocked()
+	registerDatabasePromoteReplicaProcedureLocked()
+	registerDatabaseCheckpointProcedureLocked()
+	registerDatabaseListLocksProcedureLocked()
+	registerDatabaseListActiveLocksProcedureLocked()
+	registerClearAuthCacheProcedureLocked()
+	registerReloadTLSProcedureLocked()
+	registerReloadProceduresProcedureLocked()
+	storeUnlocked(&Procedure{
+		Name:        "dbms.upgradeStatus",
+		Description: "Report the current status of the system database sub-graph schema.",
+		Outs: []ProcOut{
+			{Name: "status", Type: "STRING", Description: "The upgrade status of the system database."},
+			{Name: "description", Type: "STRING", Description: "Information describing the upgrade status."},
+			{Name: "resolution", Type: "STRING", Description: "Information about the steps necessary to upgrade."},
+		},
+		Mode:          TxReadOnly,
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		IsDeprecated:  true,
+		DeprecatedBy:  "Automatic upgrade",
+		Options:       map[string]any{"deprecated": true},
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return [][]any{{"CURRENT", "The sub-graph is already at the current version", "nothing to do"}}, nil
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.upgrade",
+		Description: "Upgrade the system database schema if it is not the current schema.",
+		Outs: []ProcOut{
+			{Name: "status", Type: "STRING", Description: "The upgrade status of the system database."},
+			{Name: "upgradeResult", Type: "STRING", Description: "Information about the upgrade outcome."},
+		},
+		Mode:          TxWrite,
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		IsDeprecated:  true,
+		DeprecatedBy:  "Automatic upgrade",
+		Options:       map[string]any{"deprecated": true},
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return [][]any{{"CURRENT", "nothing to do"}}, nil
+		},
+	})
+
+	routingTable := &Procedure{
+		Name:        "dbms.routing.getRoutingTable",
+		Description: "Returns Bolt endpoints for routing reads, writes, and future routing-table requests.",
+		Args: []ProcParam{
+			{Name: "context", Type: "MAP", Description: "Routing context, for example, routing policies."},
+			{Name: "database", Type: "STRING", Optional: true, Default: nil, HasDefault: true, Description: "The database to get a routing table for."},
+		},
+		Outs: []ProcOut{
+			{Name: "ttl", Type: "INTEGER", Description: "Time to live (in seconds) for the routing table."},
+			{Name: "servers", Type: "LIST<MAP>", Description: "Servers grouped by whether they are readers, writers, or routers."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.routing.getRoutingTable requires a DBMS routing context")
+		},
+	}
+	storeUnlocked(routingTable)
+	legacyRoutingTable := *routingTable
+	legacyRoutingTable.Name = "dbms.cluster.routing.getRoutingTable"
+	legacyRoutingTable.Description = "Deprecated alias for dbms.routing.getRoutingTable."
+	legacyRoutingTable.IsDeprecated = true
+	legacyRoutingTable.DeprecatedBy = "dbms.routing.getRoutingTable"
+	storeUnlocked(&legacyRoutingTable)
+
+	storeUnlocked(&Procedure{
+		Name:          "dbms.checkConfigValue",
+		Description:   "Checks whether a potential configuration setting value is valid.",
+		WorksOnSystem: true,
+		Args: []ProcParam{
+			{Name: "setting", Type: "STRING", Description: "The name of the setting."},
+			{Name: "value", Type: "STRING", Description: "The setting value to verify."},
+		},
+		Outs: []ProcOut{
+			{Name: "valid", Type: "BOOLEAN", Description: "Whether or not the setting value is valid."},
+			{Name: "message", Type: "STRING", Description: "Details about the outcome of the procedure."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, args []any) ([][]any, error) {
+			if len(args) != 2 {
+				return nil, fmt.Errorf("dbms.checkConfigValue requires setting and value")
+			}
+			name, nameOK := args[0].(string)
+			value, valueOK := args[1].(string)
+			if !nameOK {
+				return nil, fmt.Errorf("dbms.checkConfigValue expects STRING setting and value arguments")
+			}
+			if args[1] == nil {
+				value, valueOK = "null", true
+			}
+			if !valueOK {
+				return nil, fmt.Errorf("dbms.checkConfigValue expects STRING setting and value arguments")
+			}
+			valid, message := checkConfigValue(name, value)
+			return [][]any{{valid, message}}, nil
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.setConfigValue",
+		Description: "Dynamically updates a supported configuration setting; an empty value restores its default.",
+		Args: []ProcParam{
+			{Name: "setting", Type: "STRING", Description: "The name of the setting."},
+			{Name: "value", Type: "STRING", Description: "The value to set."},
+		},
+		Mode:          TxReadOnly,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(_ *Tx, args []any) ([][]any, error) {
+			if len(args) != 2 {
+				return nil, fmt.Errorf("dbms.setConfigValue requires setting and value")
+			}
+			name, nameOK := args[0].(string)
+			value, valueOK := args[1].(string)
+			if !nameOK || !valueOK {
+				return nil, fmt.Errorf("dbms.setConfigValue expects STRING setting and value arguments")
+			}
+			if err := setDBMSConfigValue(name, value); err != nil {
+				return nil, err
+			}
+			return nil, nil
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:          "dbms.setDefaultDatabase",
+		Description:   "Changes the default database after the current default database has been stopped.",
+		Args:          []ProcParam{{Name: "databaseName", Type: "STRING", Description: "The name of the database."}},
+		Outs:          []ProcOut{{Name: "result", Type: "STRING", Description: "Information about the default database."}},
+		Mode:          TxWrite,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.setDefaultDatabase requires a DBMS database-catalog context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.setDefaultAllocationNumbers",
+		Description: "Sets the default number of primary and secondary allocations for databases created without an explicit topology.",
+		Args: []ProcParam{
+			{Name: "primaries", Type: "INTEGER", Description: "The default number of primaries."},
+			{Name: "secondaries", Type: "INTEGER", Description: "The default number of secondaries."},
+			{Name: "propertyShardReplicas", Type: "INTEGER", Optional: true, Default: nil, HasDefault: true, Description: "The default number of property shard replicas."},
+		},
+		Mode: TxWrite, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.setDefaultAllocationNumbers requires a DBMS topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.showTopologyGraphConfig",
+		Description: "Shows the persisted logical database-allocation defaults.",
+		Outs: []ProcOut{
+			{Name: "allocator", Type: "STRING", Description: "The name of the allocator."},
+			{Name: "defaultPrimariesCount", Type: "INTEGER", Description: "The default number of primaries."},
+			{Name: "defaultSecondariesCount", Type: "INTEGER", Description: "The default number of secondaries."},
+			{Name: "defaultDatabase", Type: "STRING", Description: "The name of the default database."},
+			{Name: "autoEnableFreeServers", Type: "BOOLEAN", Description: "Whether or not to automatically enable free servers."},
+			{Name: "propertyShardReplicas", Type: "INTEGER", Description: "The default number of property shard replicas."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.showTopologyGraphConfig requires a DBMS topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:          "dbms.cluster.cordonServer",
+		Description:   "Marks a server as unsuitable for new database allocations while preserving its current allocations.",
+		Args:          []ProcParam{{Name: "server", Type: "STRING", Description: "The name or id of the server to be cordoned."}},
+		Mode:          TxWrite,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.cluster.cordonServer requires a DBMS server-topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:          "dbms.cluster.uncordonServer",
+		Description:   "Removes a server cordon and returns it to the enabled state. Deprecated in Cypher 5.23 and removed in Cypher 25; use ENABLE SERVER.",
+		Args:          []ProcParam{{Name: "server", Type: "STRING", Description: "Name or ID of the server to uncordon."}},
+		Mode:          TxWrite,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.cluster.uncordonServer requires a DBMS server-topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:          "dbms.cluster.setAutomaticallyEnableFreeServers",
+		Description:   "Sets whether newly discovered free servers are automatically enabled.",
+		Args:          []ProcParam{{Name: "autoEnable", Type: "BOOLEAN", Description: "Whether or not to automatically enable free servers."}},
+		Mode:          TxWrite,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.cluster.setAutomaticallyEnableFreeServers requires a DBMS server-topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.cluster.deallocateDatabaseFromServer",
+		Description: "Moves one database placement away from a server without deallocating the server itself.",
+		Args: []ProcParam{
+			{Name: "server", Type: "STRING", Description: "The id of the server to deallocate from."},
+			{Name: "database", Type: "STRING", Description: "The name of the database to deallocate."},
+			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
+		},
+		Outs: serverPlacementProcedureOutputs(),
+		Mode: TxWrite, Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.cluster.deallocateDatabaseFromServer requires a DBMS server-topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.cluster.deallocateNumberOfDatabases",
+		Description: "Deallocates up to a specified number of user databases from one server without deallocating the server.",
+		Args: []ProcParam{
+			{Name: "server", Type: "STRING", Description: "The id of the server to deallocate from."},
+			{Name: "number", Type: "INTEGER", Description: "The number of databases to deallocate."},
+			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
+		},
+		Outs: serverPlacementProcedureOutputs(),
+		Mode: TxWrite, Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.cluster.deallocateNumberOfDatabases requires a DBMS server-topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.cluster.reallocateNumberOfDatabases",
+		Description: "Reallocates up to a specified number of user databases across eligible servers.",
+		Args: []ProcParam{
+			{Name: "number", Type: "INTEGER", Description: "The number of databases to reallocate."},
+			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
+		},
+		Outs: serverPlacementProcedureOutputs(),
+		Mode: TxWrite, Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.cluster.reallocateNumberOfDatabases requires a DBMS server-topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.cluster.reallocateDatabase",
+		Description: "Reallocates a specific database to an eligible server.",
+		Args: []ProcParam{
+			{Name: "database", Type: "STRING", Description: "The name of the database to reallocate."},
+			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
+		},
+		Outs: serverPlacementProcedureOutputs(),
+		Mode: TxWrite, Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.cluster.reallocateDatabase requires a DBMS server-topology context")
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.cluster.deallocateDatabaseFromServers",
+		Description: "Moves one database placement away from selected servers without deallocating those servers.",
+		Args: []ProcParam{
+			{Name: "servers", Type: "LIST<STRING>", Description: "The ids of the servers to deallocate from."},
+			{Name: "database", Type: "STRING", Description: "The id of the database to deallocate."},
+			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
+		},
+		Outs: serverPlacementProcedureOutputs(),
+		Mode: TxWrite, Admin: true, BuiltIn: true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return nil, fmt.Errorf("dbms.cluster.deallocateDatabaseFromServers requires a DBMS server-topology context")
+		},
+	})
 	storeUnlocked(&Procedure{
 		Name:          "db.ping",
 		Description:   "This procedure can be used by client side tooling to test whether they are correctly connected to a database. The procedure is available in all databases and always returns true. A faulty connection can be detected by not being able to call this procedure.",
-		Outs:          []ProcOut{{Name: "success", Type: "BOOLEAN"}},
+		Outs:          []ProcOut{{Name: "success", Type: "BOOLEAN", Description: "Whether or not the connection call to the database has been successful."}},
 		Mode:          TxReadOnly,
 		WorksOnSystem: true,
 		BuiltIn:       true,
@@ -20,29 +573,27 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "dbms.showCurrentUser",
-		Description:   "Show the current user.",
-		Outs:          []ProcOut{{Name: "username", Type: "STRING"}, {Name: "roles", Type: "LIST<STRING>"}, {Name: "flags", Type: "LIST<STRING>"}},
+		Name:        "dbms.showCurrentUser",
+		Description: "Show the current user.",
+		Outs: []ProcOut{
+			{Name: "username", Type: "STRING", Description: "The name of the current user."},
+			{Name: "roles", Type: "LIST<STRING>", Description: "The roles assigned to the current user."},
+			{Name: "flags", Type: "LIST<STRING>", Description: "The flags set on the current user."},
+		},
 		Mode:          TxReadOnly,
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
 		BuiltIn:       true,
-		Fn: func(tx *Tx, _ []any) ([][]any, error) {
-			principal, _ := tx.ContextValue("__gql.principal")
-			username, _ := principal.(string)
-			if username == "" {
-				username = "neo4j"
-			}
-			// Neo4j Community exposes null for roles on this procedure. The
-			// authenticated connection state remains the source of truth for
-			// authorization; it must not be conflated with this metadata shape.
-			return [][]any{{username, nil, []any{}}}, nil
-		},
+		Fn:            func(tx *Tx, _ []any) ([][]any, error) { return [][]any{currentUserProcedureRow(tx)}, nil },
 	})
 	storeUnlocked(&Procedure{
-		Name:          "db.info",
-		Description:   "Provides information regarding the database.",
-		Outs:          []ProcOut{{Name: "id", Type: "STRING"}, {Name: "name", Type: "STRING"}, {Name: "creationDate", Type: "STRING"}},
+		Name:        "db.info",
+		Description: "Provides information regarding the database.",
+		Outs: []ProcOut{
+			{Name: "id", Type: "STRING", Description: "The id of the database."},
+			{Name: "name", Type: "STRING", Description: "The name of the database."},
+			{Name: "creationDate", Type: "STRING", Description: "The creation date of the database, formatted according to the ISO-8601 Standard."},
+		},
 		Mode:          TxReadOnly,
 		WorksOnSystem: true,
 		BuiltIn:       true,
@@ -51,9 +602,13 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "dbms.info",
-		Description:   "Provides information regarding the DBMS.",
-		Outs:          []ProcOut{{Name: "id", Type: "STRING"}, {Name: "name", Type: "STRING"}, {Name: "creationDate", Type: "STRING"}},
+		Name:        "dbms.info",
+		Description: "Provides information regarding the DBMS.",
+		Outs: []ProcOut{
+			{Name: "id", Type: "STRING", Description: "The id of the DBMS."},
+			{Name: "name", Type: "STRING", Description: "The name of the DBMS."},
+			{Name: "creationDate", Type: "STRING", Description: "The creation date of the DBMS."},
+		},
 		Mode:          TxReadOnly,
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
@@ -64,9 +619,13 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "dbms.listCapabilities",
-		Description:   "List capabilities.",
-		Outs:          []ProcOut{{Name: "name", Type: "STRING"}, {Name: "description", Type: "STRING"}, {Name: "value", Type: "ANY"}},
+		Name:        "dbms.listCapabilities",
+		Description: "List capabilities.",
+		Outs: []ProcOut{
+			{Name: "name", Type: "STRING", Description: `The full name of the capability (e.g. "dbms.instance.version").`},
+			{Name: "description", Type: "STRING", Description: `The capability description (e.g. "Neo4j version this instance is running").`},
+			{Name: "value", Type: "ANY", Description: `The capability object if it is present in the system (e.g. "5.20.0").`},
+		},
 		Mode:          TxReadOnly,
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
@@ -74,10 +633,19 @@ func registerAdminBuiltinsLocked() {
 		Fn:            func(_ *Tx, _ []any) ([][]any, error) { return nil, nil },
 	})
 	storeUnlocked(&Procedure{
-		Name:          "dbms.listConfig",
-		Description:   "List the currently active configuration settings of Neo4j.",
-		Args:          []ProcParam{{Name: "searchString", Type: "STRING", Optional: true}},
-		Outs:          []ProcOut{{Name: "name", Type: "STRING"}, {Name: "description", Type: "STRING"}, {Name: "value", Type: "STRING"}, {Name: "dynamic", Type: "BOOLEAN"}, {Name: "defaultValue", Type: "STRING"}, {Name: "startupValue", Type: "STRING"}, {Name: "explicitlySet", Type: "BOOLEAN"}, {Name: "validValues", Type: "STRING"}},
+		Name:        "dbms.listConfig",
+		Description: "List the currently active configuration settings of Neo4j.",
+		Args:        []ProcParam{{Name: "searchString", Type: "STRING", Optional: true, Default: "", HasDefault: true, Description: "A string that filters on the name of config settings."}},
+		Outs: []ProcOut{
+			{Name: "name", Type: "STRING", Description: "The name of the setting."},
+			{Name: "description", Type: "STRING", Description: "The description of the setting."},
+			{Name: "value", Type: "STRING", Description: "The set value of the setting."},
+			{Name: "dynamic", Type: "BOOLEAN", Description: "If the setting can be set dynamically or not."},
+			{Name: "defaultValue", Type: "STRING", Description: "The default value of the setting."},
+			{Name: "startupValue", Type: "STRING", Description: "The value of the setting when the database started."},
+			{Name: "explicitlySet", Type: "BOOLEAN", Description: "Whether or not the setting was explicitly set."},
+			{Name: "validValues", Type: "STRING", Description: "A description of the valid values."},
+		},
 		Mode:          TxReadOnly,
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
@@ -96,9 +664,41 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "dbms.listConnections",
-		Description:   "List all accepted network connections at this instance that are visible to the user.",
-		Outs:          []ProcOut{{Name: "connectionId", Type: "STRING"}, {Name: "connectTime", Type: "STRING"}, {Name: "connector", Type: "STRING"}, {Name: "username", Type: "STRING"}, {Name: "userAgent", Type: "STRING"}, {Name: "serverAddress", Type: "STRING"}, {Name: "clientAddress", Type: "STRING"}},
+		Name:        "dbms.listPools",
+		Description: "List the Go process heap pool visible to the user; memory cannot be attributed to an individual database and native allocations are not measurable.",
+		Outs: []ProcOut{
+			{Name: "pool", Type: "STRING", Description: "The name of the memory pool."},
+			{Name: "databaseName", Type: "STRING", Description: "The name of the database."},
+			{Name: "heapMemoryUsed", Type: "STRING", Description: "The amount of heap memory used."},
+			{Name: "heapMemoryUsedBytes", Type: "STRING", Description: "The amount of heap memory used in bytes."},
+			{Name: "nativeMemoryUsed", Type: "STRING", Description: "The amount of native memory used."},
+			{Name: "nativeMemoryUsedBytes", Type: "STRING", Description: "The amount of native memory used in bytes."},
+			{Name: "freeMemory", Type: "STRING", Description: "The amount of free memory."},
+			{Name: "freeMemoryBytes", Type: "STRING", Description: "The amount of free memory in bytes."},
+			{Name: "totalPoolMemory", Type: "STRING", Description: "The total pool memory."},
+			{Name: "totalPoolMemoryBytes", Type: "STRING", Description: "The total pool memory in bytes."},
+		},
+		Mode:          TxReadOnly,
+		DisplayMode:   "DBMS",
+		WorksOnSystem: true,
+		Admin:         true,
+		BuiltIn:       true,
+		Fn: func(_ *Tx, _ []any) ([][]any, error) {
+			return [][]any{localRuntimeMemoryPool()}, nil
+		},
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.listConnections",
+		Description: "List all accepted network connections at this instance that are visible to the user.",
+		Outs: []ProcOut{
+			{Name: "connectionId", Type: "STRING", Description: "The id of the connection."},
+			{Name: "connectTime", Type: "STRING", Description: "The time the connection was established, formatted according to the ISO-8601 Standard."},
+			{Name: "connector", Type: "STRING", Description: "The protocol of the connector."},
+			{Name: "username", Type: "STRING", Description: "The username of the connected user."},
+			{Name: "userAgent", Type: "STRING", Description: "The active agent."},
+			{Name: "serverAddress", Type: "STRING", Description: "The address of the connected server."},
+			{Name: "clientAddress", Type: "STRING", Description: "The address of the connected client."},
+		},
 		Mode:          TxReadOnly,
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
@@ -125,11 +725,23 @@ func registerAdminBuiltinsLocked() {
 			return [][]any{{values["connectionId"], values["connectTime"], values["connector"], values["username"], values["userAgent"], values["serverAddress"], values["clientAddress"]}}, nil
 		},
 	})
+	storeUnlocked(dbmsListTransactionsProcedure())
+	for _, name := range []string{"dbms.killTransaction", "dbms.killTransactions", "dbms.killQuery", "dbms.killQueries"} {
+		storeUnlocked(dbmsKillTransactionsProcedure(name))
+	}
+	storeUnlocked(dbmsKillConnectionsProcedure(false))
+	storeUnlocked(dbmsKillConnectionsProcedure(true))
 	storeUnlocked(&Procedure{
-		Name:          "db.stats.retrieve",
-		Description:   "Retrieve statistical data about the current database. Valid sections are 'GRAPH COUNTS', 'TOKENS', 'QUERIES', 'META'",
-		Args:          []ProcParam{{Name: "section", Type: "STRING"}, {Name: "config", Type: "MAP", Optional: true}},
-		Outs:          []ProcOut{{Name: "section", Type: "STRING"}, {Name: "data", Type: "MAP"}},
+		Name:        "db.stats.retrieve",
+		Description: "Retrieve statistical data about the current database. Valid sections are 'GRAPH COUNTS', 'TOKENS', 'QUERIES', 'META'",
+		Args: []ProcParam{
+			{Name: "section", Type: "STRING", Description: "A section of stats to retrieve: ('GRAPH COUNTS', 'TOKENS', 'QUERIES', 'META')."},
+			{Name: "config", Type: "MAP", Optional: true, Default: map[string]any{}, HasDefault: true, Description: "{maxInvocations = 100 :: INTEGER}"},
+		},
+		Outs: []ProcOut{
+			{Name: "section", Type: "STRING", Description: "The section retrieved."},
+			{Name: "data", Type: "MAP", Description: "Data pertaining to the retrieved statistics."},
+		},
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
@@ -153,9 +765,13 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "db.stats.status",
-		Description:   "Retrieve the status of all available collector daemons, for this database.",
-		Outs:          []ProcOut{{Name: "section", Type: "STRING"}, {Name: "status", Type: "STRING"}, {Name: "data", Type: "MAP"}},
+		Name:        "db.stats.status",
+		Description: "Retrieve the status of all available collector daemons, for this database.",
+		Outs: []ProcOut{
+			{Name: "section", Type: "STRING", Description: `String with the message "QUERIES".`},
+			{Name: "status", Type: "STRING", Description: `The status of the QueryCollector: "idle" or "collecting".`},
+			{Name: "data", Type: "MAP", Description: "data :: MAP"},
+		},
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
@@ -170,10 +786,16 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "db.stats.retrieveAllAnonymized",
-		Description:   "Retrieve all available statistical data about the current database, in an anonymized form.",
-		Args:          []ProcParam{{Name: "graphToken", Type: "STRING"}, {Name: "config", Type: "MAP", Optional: true}},
-		Outs:          []ProcOut{{Name: "section", Type: "STRING"}, {Name: "data", Type: "MAP"}},
+		Name:        "db.stats.retrieveAllAnonymized",
+		Description: "Retrieve all available statistical data about the current database, in an anonymized form.",
+		Args: []ProcParam{
+			{Name: "graphToken", Type: "STRING", Description: "The name of the graph token."},
+			{Name: "config", Type: "MAP", Optional: true, Default: map[string]any{}, HasDefault: true, Description: "{maxInvocations = 100 :: INTEGER}"},
+		},
+		Outs: []ProcOut{
+			{Name: "section", Type: "STRING", Description: "The section retrieved."},
+			{Name: "data", Type: "MAP", Description: "Data pertaining to the retrieved statistics."},
+		},
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
@@ -195,10 +817,17 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "db.stats.collect",
-		Description:   "Start data collection of a given data section. Valid sections are 'QUERIES'",
-		Args:          []ProcParam{{Name: "section", Type: "STRING"}, {Name: "config", Type: "MAP", Optional: true}},
-		Outs:          []ProcOut{{Name: "section", Type: "STRING"}, {Name: "success", Type: "BOOLEAN"}, {Name: "message", Type: "STRING"}},
+		Name:        "db.stats.collect",
+		Description: "Start data collection of a given data section. Valid sections are 'QUERIES'",
+		Args: []ProcParam{
+			{Name: "section", Type: "STRING", Description: "The section to collect. The only available section is: 'QUERIES'."},
+			{Name: "config", Type: "MAP", Optional: true, Default: map[string]any{}, HasDefault: true, Description: "{durationSeconds = -1 :: INTEGER}"},
+		},
+		Outs: []ProcOut{
+			{Name: "section", Type: "STRING", Description: "The section collected."},
+			{Name: "success", Type: "BOOLEAN", Description: "Whether the section was successfully collected."},
+			{Name: "message", Type: "STRING", Description: "Details about the outcome of the procedure."},
+		},
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
@@ -219,10 +848,14 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "db.stats.stop",
-		Description:   "Stop data collection of a given data section. Valid sections are 'QUERIES'",
-		Args:          []ProcParam{{Name: "section", Type: "STRING"}},
-		Outs:          []ProcOut{{Name: "section", Type: "STRING"}, {Name: "success", Type: "BOOLEAN"}, {Name: "message", Type: "STRING"}},
+		Name:        "db.stats.stop",
+		Description: "Stop data collection of a given data section. Valid sections are 'QUERIES'",
+		Args:        []ProcParam{{Name: "section", Type: "STRING", Description: "The section to stop. The only available section is: 'QUERIES'."}},
+		Outs: []ProcOut{
+			{Name: "section", Type: "STRING", Description: "The stopped section."},
+			{Name: "success", Type: "BOOLEAN", Description: "Whether the section was successfully stopped."},
+			{Name: "message", Type: "STRING", Description: "Details about the outcome of the procedure."},
+		},
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
@@ -238,10 +871,14 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "db.stats.clear",
-		Description:   "Clear collected data of a given data section. Valid sections are 'QUERIES'",
-		Args:          []ProcParam{{Name: "section", Type: "STRING"}},
-		Outs:          []ProcOut{{Name: "section", Type: "STRING"}, {Name: "success", Type: "BOOLEAN"}, {Name: "message", Type: "STRING"}},
+		Name:        "db.stats.clear",
+		Description: "Clear collected data of a given data section. Valid sections are 'QUERIES'",
+		Args:        []ProcParam{{Name: "section", Type: "STRING", Description: "The section to clear. The only available section is: 'QUERIES'."}},
+		Outs: []ProcOut{
+			{Name: "section", Type: "STRING", Description: "The section cleared."},
+			{Name: "success", Type: "BOOLEAN", Description: "Whether the section was successfully cleared."},
+			{Name: "message", Type: "STRING", Description: "Details about the outcome of the procedure."},
+		},
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
@@ -260,10 +897,14 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "dbms.queryJmx",
-		Description:   "Query JMX management data by domain and name. For instance, use `*:*` to find all JMX beans.",
-		Args:          []ProcParam{{Name: "query", Type: "STRING"}},
-		Outs:          []ProcOut{{Name: "name", Type: "STRING"}, {Name: "description", Type: "STRING"}, {Name: "attributes", Type: "MAP"}},
+		Name:        "dbms.queryJmx",
+		Description: "Query JMX management data by domain and name. For instance, use `*:*` to find all JMX beans.",
+		Args:        []ProcParam{{Name: "query", Type: "STRING", Description: `A query for MBeans on this MBeanServer (e.g. '*:*,name=*neo4j*' for all metrics in neo4j database).`}},
+		Outs: []ProcOut{
+			{Name: "name", Type: "STRING", Description: "The name of the metric."},
+			{Name: "description", Type: "STRING", Description: "The description of the metric."},
+			{Name: "attributes", Type: "MAP", Description: "A collection with the attributes (values) of that metric."},
+		},
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
 		BuiltIn:       true,
@@ -283,7 +924,7 @@ func registerAdminBuiltinsLocked() {
 	storeUnlocked(&Procedure{
 		Name:          "db.clearQueryCaches",
 		Description:   "Clears all query caches.",
-		Outs:          []ProcOut{{Name: "value", Type: "STRING"}},
+		Outs:          []ProcOut{{Name: "value", Type: "STRING", Description: "Information about the number of cleared query caches."}},
 		Mode:          TxReadOnly,
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
@@ -293,9 +934,12 @@ func registerAdminBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:          "db.awaitIndex",
-		Description:   "Wait for an index to come online (for example: CALL db.awaitIndex(\"MyIndex\", 300)).",
-		Args:          []ProcParam{{Name: "indexName", Type: "STRING"}, {Name: "timeOutSeconds", Type: "INTEGER", Optional: true}},
+		Name:        "db.awaitIndex",
+		Description: "Wait for an index to come online (for example: CALL db.awaitIndex(\"MyIndex\", 300)).",
+		Args: []ProcParam{
+			{Name: "indexName", Type: "STRING", Description: "The name of the awaited index."},
+			{Name: "timeOutSeconds", Type: "INTEGER", Optional: true, Default: int64(300), HasDefault: true, Description: "The maximum time to wait in seconds."},
+		},
 		Mode:          TxReadOnly,
 		WorksOnSystem: true,
 		BuiltIn:       true,
@@ -304,10 +948,343 @@ func registerAdminBuiltinsLocked() {
 	storeUnlocked(&Procedure{
 		Name:          "db.awaitIndexes",
 		Description:   "Wait for all indexes to come online (for example: CALL db.awaitIndexes(300)).",
-		Args:          []ProcParam{{Name: "timeOutSeconds", Type: "INTEGER", Optional: true}},
+		Args:          []ProcParam{{Name: "timeOutSeconds", Type: "INTEGER", Optional: true, Default: int64(300), HasDefault: true, Description: "The maximum time to wait in seconds."}},
 		Mode:          TxReadOnly,
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn:            func(_ *Tx, _ []any) ([][]any, error) { return nil, nil },
 	})
+}
+
+// registerStandaloneSchedulerProceduresLocked exposes the scheduler
+// introspection surface without pretending that the standalone runtime runs
+// Neo4j's asynchronous server jobs. This process currently schedules no
+// background jobs, so the three read-only catalog procedures correctly return
+// no rows. Keeping the signatures lets clients discover and call the same
+// introspection API while the single-file runtime remains free of a fabricated
+// cluster/server scheduler.
+func registerStandaloneSchedulerProceduresLocked() {
+	for _, procedure := range []*Procedure{
+		{
+			Name:        "dbms.scheduler.groups",
+			Description: "Lists scheduler groups with their configured worker counts.",
+			Outs: []ProcOut{
+				{Name: "group", Type: "STRING", Description: "The name of the job group."},
+				{Name: "threads", Type: "INTEGER", Description: "The number of active threads in that job group."},
+			},
+		},
+		{
+			Name:        "dbms.scheduler.jobs",
+			Description: "Lists scheduled background jobs for the current runtime.",
+			Outs: []ProcOut{
+				{Name: "jobId", Type: "STRING", Description: "The id of the job."},
+				{Name: "group", Type: "STRING", Description: "The category of the job."},
+				{Name: "submitted", Type: "STRING", Description: "The submission time of the job."},
+				{Name: "database", Type: "STRING", Description: "The name of the database the job is in."},
+				{Name: "submitter", Type: "STRING", Description: "The creator of the job."},
+				{Name: "description", Type: "STRING", Description: "Information about the job."},
+				{Name: "type", Type: "STRING", Description: "The interval of the job."},
+				{Name: "scheduledAt", Type: "STRING", Description: "The start time of the job."},
+				{Name: "period", Type: "STRING", Description: "The interval for jobs run periodically."},
+				{Name: "state", Type: "STRING", Description: "The state of the job: ('EXECUTING', 'SCHEDULED')."},
+				{Name: "currentStateDescription", Type: "STRING", Description: "A description of the job state."},
+			},
+		},
+		{
+			Name:        "dbms.scheduler.failedJobs",
+			Description: "Lists failed background jobs for the current runtime.",
+			Outs: []ProcOut{
+				{Name: "jobId", Type: "STRING", Description: "The id of the failed job."},
+				{Name: "group", Type: "STRING", Description: "The category of the failed job."},
+				{Name: "database", Type: "STRING", Description: "The name of the database the job failed in."},
+				{Name: "submitter", Type: "STRING", Description: "The creator of the failed job."},
+				{Name: "description", Type: "STRING", Description: "Information about the failed job."},
+				{Name: "type", Type: "STRING", Description: "The interval of the failed job."},
+				{Name: "submitted", Type: "STRING", Description: "The submission time of the failed job."},
+				{Name: "executionStart", Type: "STRING", Description: "The start time of the failed job."},
+				{Name: "failureTime", Type: "STRING", Description: "The failure time of the failed job."},
+				{Name: "failureDescription", Type: "STRING", Description: "Information about the job failure."},
+			},
+		},
+	} {
+		procedure.Mode = TxReadOnly
+		procedure.DisplayMode = "DBMS"
+		procedure.WorksOnSystem = true
+		procedure.Admin = true
+		procedure.BuiltIn = true
+		procedure.Fn = func(_ *Tx, _ []any) ([][]any, error) { return nil, nil }
+		storeUnlocked(procedure)
+	}
+}
+
+// dbmsListTransactionsProcedure is the deprecated, procedure-form equivalent
+// of SHOW TRANSACTIONS. The Bolt server supplies a security-filtered snapshot;
+// keeping the callback server-owned prevents this DBMS operation from becoming
+// a way for embedded callers to enumerate unrelated process state.
+func currentUserProcedureRow(tx *Tx) []any {
+	principal, _ := tx.ContextValue("__gql.principal")
+	username, _ := principal.(string)
+	if username == "" {
+		username = "neo4j"
+	}
+	var roles any
+	showRoles, _ := tx.ContextValue("__gql.showCurrentUserRoles")
+	if showRoles == true {
+		if raw, ok := tx.ContextValue("__gql.roles"); ok {
+			if names, ok := raw.([]string); ok {
+				visible := make([]string, 0, len(names)+1)
+				for _, name := range names {
+					if !strings.EqualFold(name, "PUBLIC") {
+						visible = append(visible, name)
+					}
+				}
+				sort.Slice(visible, func(i, j int) bool { return strings.ToLower(visible[i]) < strings.ToLower(visible[j]) })
+				visible = append(visible, "PUBLIC")
+				roles = visible
+			}
+		}
+	}
+	return []any{username, roles, []any{}}
+}
+
+func dbmsListTransactionsProcedure() *Procedure {
+	outs := []ProcOut{
+		{Name: "transactionId", Type: "STRING"}, {Name: "username", Type: "STRING"},
+		{Name: "metaData", Type: "MAP"}, {Name: "startTime", Type: "STRING"},
+		{Name: "protocol", Type: "STRING"}, {Name: "clientAddress", Type: "STRING"},
+		{Name: "requestUri", Type: "STRING"}, {Name: "currentQueryId", Type: "STRING"},
+		{Name: "currentQuery", Type: "STRING"}, {Name: "activeLockCount", Type: "INTEGER"},
+		{Name: "status", Type: "STRING"}, {Name: "resourceInformation", Type: "MAP"},
+		{Name: "elapsedTimeMillis", Type: "INTEGER"}, {Name: "cpuTimeMillis", Type: "INTEGER"},
+		{Name: "waitTimeMillis", Type: "INTEGER"}, {Name: "idleTimeMillis", Type: "INTEGER"},
+		{Name: "allocatedBytes", Type: "INTEGER"}, {Name: "allocatedDirectBytes", Type: "INTEGER"},
+		{Name: "pageHits", Type: "INTEGER"}, {Name: "pageFaults", Type: "INTEGER"},
+		{Name: "connectionId", Type: "STRING"}, {Name: "initializationStackTrace", Type: "STRING"},
+		{Name: "database", Type: "STRING"}, {Name: "estimatedUsedHeapMemory", Type: "INTEGER"},
+	}
+	return &Procedure{
+		Name: "dbms.listTransactions", Description: "List active transactions (deprecated; use SHOW TRANSACTIONS).",
+		Outs: outs, Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true,
+		BuiltIn: true, IsDeprecated: true, DeprecatedBy: "SHOW TRANSACTIONS",
+		Options: map[string]any{"deprecated": true},
+		Fn: func(tx *Tx, _ []any) ([][]any, error) {
+			value, exists := tx.ContextValue("__gql.listTransactions")
+			list, ok := value.(func() ([][]any, error))
+			if !exists || !ok || list == nil {
+				return nil, fmt.Errorf("dbms.listTransactions requires a live Bolt server context")
+			}
+			return list()
+		},
+	}
+}
+
+func dbmsKillTransactionsProcedure(name string) *Procedure {
+	argument, argumentType := "transactionId", "STRING"
+	idOutput := "transactionId"
+	if strings.Contains(strings.ToLower(name), "quer") {
+		idOutput = "queryId"
+	}
+	if strings.HasSuffix(strings.ToLower(name), "transactions") || strings.HasSuffix(strings.ToLower(name), "queries") {
+		argument, argumentType = "transactionIds", "LIST<STRING>"
+	}
+	return &Procedure{
+		Name: name, Description: "Terminate the transaction or query with the given id (deprecated; use TERMINATE TRANSACTIONS).",
+		Args: []ProcParam{{Name: argument, Type: argumentType}},
+		Outs: []ProcOut{{Name: idOutput, Type: "STRING"}, {Name: "username", Type: "STRING"}, {Name: "message", Type: "STRING"}},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, BuiltIn: true,
+		IsDeprecated: true, DeprecatedBy: "TERMINATE TRANSACTIONS", Options: map[string]any{"deprecated": true},
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
+			var ids []string
+			if argumentType == "STRING" {
+				id, ok := args[0].(string)
+				if !ok {
+					return nil, fmt.Errorf("%s transactionId must be a string", name)
+				}
+				ids = []string{id}
+			} else {
+				values, ok := args[0].([]any)
+				if !ok {
+					return nil, fmt.Errorf("%s transactionIds must be a list of strings", name)
+				}
+				ids = make([]string, len(values))
+				for index, value := range values {
+					id, ok := value.(string)
+					if !ok {
+						return nil, fmt.Errorf("%s transactionIds must contain only strings", name)
+					}
+					ids[index] = id
+				}
+			}
+			callbackValue, exists := tx.ContextValue("__gql.killTransactions")
+			callback, ok := callbackValue.(func([]string, string) ([][]any, error))
+			if !exists || !ok || callback == nil {
+				return nil, fmt.Errorf("%s requires a live Bolt server context", name)
+			}
+			kind := "transaction"
+			if strings.Contains(strings.ToLower(name), "quer") {
+				kind = "query"
+			}
+			return callback(ids, kind)
+		},
+	}
+}
+
+func dbmsKillConnectionsProcedure(single bool) *Procedure {
+	name, argument, argumentType, description := "dbms.killConnections", "ids", "LIST<STRING>", "Kill all network connections with the given connection ids."
+	if single {
+		name, argument, argumentType, description = "dbms.killConnection", "id", "STRING", "Kill network connection with the given connection id."
+	}
+	return &Procedure{
+		Name: name, Description: description,
+		Args: []ProcParam{{Name: argument, Type: argumentType, Description: map[bool]string{true: "The id of the connection to kill.", false: "The ids of the connections to kill."}[single]}},
+		Outs: []ProcOut{
+			{Name: "connectionId", Type: "STRING", Description: "The id of the connection killed."},
+			{Name: "username", Type: "STRING", Description: "The username of the user of the killed connection."},
+			{Name: "message", Type: "STRING", Description: "Details about the outcome of the procedure."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, BuiltIn: true,
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
+			var ids []string
+			if single {
+				id, ok := args[0].(string)
+				if !ok {
+					return nil, fmt.Errorf("%s id must be a string", name)
+				}
+				ids = []string{id}
+			} else {
+				values, ok := args[0].([]any)
+				if !ok {
+					return nil, fmt.Errorf("%s ids must be a list of strings", name)
+				}
+				ids = make([]string, len(values))
+				for index, value := range values {
+					id, ok := value.(string)
+					if !ok {
+						return nil, fmt.Errorf("%s ids must contain only strings", name)
+					}
+					ids[index] = id
+				}
+			}
+			callbackValue, ok := tx.ContextValue("__gql.killConnections")
+			callback, valid := callbackValue.(func([]string) ([][]any, error))
+			if !ok || !valid || callback == nil {
+				return nil, fmt.Errorf("%s requires a live Bolt server context", name)
+			}
+			return callback(ids)
+		},
+	}
+}
+
+func checkConfigValue(name, value string) (bool, string) {
+	var setting *dbmsConfigEntry
+	for index := range dbmsConfigEntries {
+		if strings.EqualFold(dbmsConfigEntries[index].name, name) {
+			setting = &dbmsConfigEntries[index]
+			break
+		}
+	}
+	if setting == nil {
+		return false, fmt.Sprintf("Unknown configuration setting %q", name)
+	}
+	valid := true
+	switch setting.name {
+	case "db.checkpoint":
+		valid = containsConfigChoice(value, "PERIODIC", "CONTINUOUS", "VOLUME", "VOLUMETRIC")
+	case "db.checkpoint.interval.time":
+		_, err := time.ParseDuration(value)
+		valid = err == nil
+	case "db.lock.acquisition.timeout":
+		duration, err := parseConfigDuration(value)
+		valid = err == nil && duration >= 0
+	case "db.checkpoint.interval.tx", "db.checkpoint.iops.limit":
+		integer, err := strconv.ParseInt(value, 10, 64)
+		valid = err == nil && (setting.name != "db.checkpoint.interval.tx" || integer >= 1)
+	case "db.checkpoint.interval.volume":
+		valid = validConfigByteSize(value)
+	case "db.checkpoint.throughput.limit":
+		valid = strings.EqualFold(strings.TrimSpace(value), "null") || validConfigByteSizeAtLeast(value, 8*1024)
+	case "db.filewatcher.enabled", "dbms.security.auth_enabled", "server.bolt.enabled", "db.index.fulltext.eventually_consistent", "db.import.csv.legacy_quote_escaping":
+		valid = strings.EqualFold(value, "true") || strings.EqualFold(value, "false")
+	case "db.index.fulltext.default_analyzer":
+		valid = IsKnownFulltextAnalyzer(value)
+	case "server.bolt.connection_keep_alive":
+		_, err := time.ParseDuration(value)
+		valid = err == nil
+	case "dbms.cypher.transactions.default_subquery_retry_timeout":
+		duration, err := parseConfigDuration(value)
+		valid = err == nil && duration >= 0
+	case "dbms.cypher.transactions.default_subquery_batch_strategy":
+		valid = containsConfigChoice(value, "DEFAULT", "NONE", "AUTO")
+	case "server.bolt.connection_keep_alive_for_requests":
+		valid = containsConfigChoice(value, "ALL", "NONE", "READS", "WRITES")
+	}
+	if !valid {
+		return false, fmt.Sprintf("Invalid value %q for setting %q; expected %s", value, setting.name, setting.validValues)
+	}
+	if setting.dynamic {
+		return true, ""
+	}
+	return true, "requires restart"
+}
+
+func parseConfigDuration(value string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(value)
+	if seconds, err := strconv.ParseFloat(trimmed, 64); err == nil {
+		if seconds < 0 || math.IsInf(seconds, 0) || math.IsNaN(seconds) || seconds > float64(int64(^uint64(0)>>1))/float64(time.Second) {
+			return 0, fmt.Errorf("invalid duration %q", value)
+		}
+		return time.Duration(seconds * float64(time.Second)), nil
+	}
+	if strings.HasSuffix(strings.ToLower(trimmed), "d") {
+		amount := strings.TrimSpace(trimmed[:len(trimmed)-1])
+		days, err := strconv.ParseFloat(amount, 64)
+		if err != nil || days < 0 || math.IsInf(days, 0) || math.IsNaN(days) || days > float64(int64(^uint64(0)>>1))/float64(24*time.Hour) {
+			return 0, fmt.Errorf("invalid duration %q", value)
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
+	}
+	return time.ParseDuration(trimmed)
+}
+
+func containsConfigChoice(value string, choices ...string) bool {
+	for _, choice := range choices {
+		if strings.EqualFold(value, choice) {
+			return true
+		}
+	}
+	return false
+}
+
+func validConfigByteSize(value string) bool {
+	value = strings.TrimSpace(value)
+	_, ok := parseConfigByteSize(value)
+	return ok
+}
+
+func validConfigByteSizeAtLeast(value string, minimum float64) bool {
+	bytes, ok := parseConfigByteSize(value)
+	return ok && bytes >= minimum
+}
+
+func parseConfigByteSize(value string) (float64, bool) {
+	value = strings.TrimSpace(value)
+	units := []struct {
+		name       string
+		multiplier float64
+	}{
+		{"KiB", 1 << 10}, {"MiB", 1 << 20}, {"GiB", 1 << 30}, {"TiB", 1 << 40},
+		{"KB", 1e3}, {"MB", 1e6}, {"GB", 1e9}, {"TB", 1e12}, {"B", 1},
+	}
+	for _, unit := range units {
+		if !strings.HasSuffix(strings.ToUpper(value), strings.ToUpper(unit.name)) {
+			continue
+		}
+		numeric := strings.TrimSpace(value[:len(value)-len(unit.name)])
+		amount, err := strconv.ParseFloat(numeric, 64)
+		if err != nil || amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
+			return 0, false
+		}
+		return amount * unit.multiplier, true
+	}
+	return 0, false
 }

@@ -46,3 +46,35 @@ func TestCoverageParseClockEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDurationPreservesWideExplicitTimeComponents(t *testing.T) {
+	for _, test := range []struct {
+		input string
+		want  DurationValue
+	}{
+		{"PT2777777H46M40S", DurationValue{Seconds: 10_000_000_000}},
+		{"PT2777777H46M40.125S", DurationValue{Seconds: 10_000_000_000, Nanos: 125_000_000}},
+		{"-PT2777777H46M40.125S", DurationValue{Seconds: -10_000_000_000, Nanos: -125_000_000}},
+		{"PT166666666M40S", DurationValue{Seconds: 10_000_000_000}},
+		{"PT-9223372036854775808S", DurationValue{Seconds: -1 << 63}},
+		{"-PT9223372036854775808S", DurationValue{Seconds: -1 << 63}},
+		{"PT90S.", DurationValue{Seconds: 90}},
+	} {
+		got, err := parseDuration(test.input)
+		if err != nil || got != test.want {
+			t.Errorf("parseDuration(%q) = %#v, %v; want %#v", test.input, got, err, test.want)
+		}
+	}
+	for _, invalid := range []string{"PT9223372036854775808S", "PT2562047788015216H"} {
+		if _, err := parseDuration(invalid); err == nil {
+			t.Errorf("parseDuration(%q) accepted a component outside int64 range", invalid)
+		}
+	}
+	minimum := DurationValue{Seconds: -1 << 63}
+	if rendered := minimum.String(); rendered != "PT-2562047788015215H-30M-8S" {
+		t.Fatalf("minimum-duration canonical form = %q; want PT-2562047788015215H-30M-8S", rendered)
+	}
+	if reparsed, err := parseDuration(minimum.String()); err != nil || reparsed != minimum {
+		t.Fatalf("minimum-duration round trip = %#v, %v; want %#v", reparsed, err, minimum)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
 )
@@ -26,7 +27,12 @@ func project(ctx *EvalCtx, rows []row, proj Projection) (*Result, error) {
 	for _, p := range out {
 		rendered := make([]any, len(p.vals))
 		for i := range p.vals {
-			rendered[i] = render(p.vals[i])
+			value, err := sanitizeVisibleValue(ctx, p.vals[i])
+			if err != nil {
+				return nil, err
+			}
+			p.vals[i] = value
+			rendered[i] = render(value)
 		}
 		res.Rows = append(res.Rows, rendered)
 		wire := make([]any, len(p.vals))
@@ -36,6 +42,63 @@ func project(ctx *EvalCtx, rows []row, proj Projection) (*Result, error) {
 		res.RawRows = append(res.RawRows, wire)
 	}
 	return res, nil
+}
+
+func sanitizeVisibleValue(ctx *EvalCtx, value any) (any, error) {
+	if ctx == nil || ctx.entityPropertyAccessFilter == nil {
+		return value, nil
+	}
+	switch v := value.(type) {
+	case *graph.Node:
+		props, err := visibleEntityProperties(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		copy := *v
+		copy.Labels = append([]string(nil), v.Labels...)
+		copy.Props = props
+		return &copy, nil
+	case *graph.Relationship:
+		props, err := visibleEntityProperties(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		copy := *v
+		copy.Props = props
+		return &copy, nil
+	case PathValue:
+		out := make(PathValue, len(v))
+		for i, item := range v {
+			clean, err := sanitizeVisibleValue(ctx, item)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = clean
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			clean, err := sanitizeVisibleValue(ctx, item)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = clean
+		}
+		return out, nil
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			clean, err := sanitizeVisibleValue(ctx, item)
+			if err != nil {
+				return nil, err
+			}
+			out[key] = clean
+		}
+		return out, nil
+	default:
+		return value, nil
+	}
 }
 
 // wireValue preserves typed scalar and graph values for Bolt. Graph entities
@@ -75,7 +138,19 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 		for i, c := range cols {
 			nr[c] = p.vals[i]
 		}
+		// LOAD CSV metadata is expression context, not a user-visible binding;
+		// carry it across WITH without adding columns to the query scope.
+		for _, key := range []string{loadCSVFileRowKey, loadCSVLineRowKey} {
+			if value, exists := p.src[key]; exists {
+				nr[key] = value
+			}
+		}
 		if proj.Where != nil {
+			filterStart := time.Now()
+			filterDBHitsBefore := int64(0)
+			if ctx.dbHits != nil {
+				filterDBHitsBefore = ctx.dbHits.Load()
+			}
 			// WITH ... WHERE may reference pre-projection variables too, so
 			// evaluate the predicate against a row merged with the source.
 			merged := cloneRow(p.src)
@@ -84,7 +159,10 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 					merged[k] = v
 				}
 			}
+			previousFilterState := ctx.profileFilterEvaluation
+			ctx.profileFilterEvaluation = true
 			v, err := evalExpr(merged, ctx, proj.Where)
+			ctx.profileFilterEvaluation = previousFilterState
 			if err != nil {
 				return nil, err
 			}
@@ -92,11 +170,47 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 			if err != nil {
 				return nil, err
 			}
+			if ctx.projectionStats != nil {
+				ctx.projectionStats.HasFilter = true
+				ctx.projectionStats.FilterInputRows++
+				ctx.projectionStats.FilterTimeMicros += time.Since(filterStart).Microseconds()
+				if ctx.dbHits != nil {
+					ctx.projectionStats.FilterDBHits += ctx.dbHits.Load() - filterDBHitsBefore
+				}
+			}
 			if !b {
 				continue
 			}
 		}
 		result = append(result, nr)
+	}
+	if ctx.projectionStats != nil && proj.Where != nil {
+		ctx.projectionStats.FilterRows = int64(len(result))
+	}
+	return result, nil
+}
+
+// projectRowsForNext projects a RETURN into the table consumed by the next
+// Cypher 25 query part. Unlike WITH, NEXT exposes only returned columns; unlike
+// the final-result projector, it preserves values in executable form. Apply
+// the same entity-property redaction as a visible RETURN before those values
+// become inputs to later clauses.
+func projectRowsForNext(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
+	cols, out, err := projectCore(ctx, rows, proj)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]row, 0, len(out))
+	for _, projected := range out {
+		next := make(row, len(cols))
+		for index, column := range cols {
+			value, err := sanitizeVisibleValue(ctx, projected.vals[index])
+			if err != nil {
+				return nil, err
+			}
+			next[column] = value
+		}
+		result = append(result, next)
 	}
 	return result, nil
 }
@@ -116,6 +230,17 @@ func matchBoundVars(bound []string, pats []Pattern) []string {
 		}
 	}
 	for _, p := range pats {
+		if p.Quantified != nil {
+			if p.Prefix != nil {
+				bound = matchBoundVars(bound, []Pattern{*p.Prefix})
+			}
+			bound = matchBoundVars(bound, []Pattern{p.Quantified.Pattern})
+			add(p.PathVar)
+			continue
+		}
+		if p.Prefix != nil {
+			bound = matchBoundVars(bound, []Pattern{*p.Prefix})
+		}
 		for _, el := range p.Elements {
 			switch e := el.(type) {
 			case NodeElem:
@@ -142,7 +267,25 @@ func projectionOutCols(proj Projection, in []string) []string {
 	return cols
 }
 
+func projectionPlanIdentifiers(projection Projection, incoming []string) []string {
+	var identifiers []string
+	if projection.Star {
+		identifiers = append(identifiers, incoming...)
+	}
+	for _, item := range projection.Items {
+		name := item.Alias
+		if name == "" {
+			name = colName(item)
+		}
+		identifiers = appendUniqueColumn(identifiers, name)
+	}
+	return identifiers
+}
+
 func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow, error) {
+	if proj.GroupBySet && !isCypher25Language(ctx) {
+		return nil, nil, fmt.Errorf("cypher: GROUP BY is only available in Cypher 25")
+	}
 	// Determine columns.
 	var cols []string
 	if proj.Star {
@@ -170,7 +313,7 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 
 	var out []projRow
 	var err error
-	if !proj.Star && hasAggregate(proj) {
+	if !proj.Star && (hasAggregate(proj) || proj.GroupBySet) {
 		out, err = projectAggregate(ctx, rows, proj, cols)
 	} else if proj.Star {
 		out, err = projectStar(ctx, rows, proj, cols)
@@ -196,13 +339,6 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 		out = uniq
 	}
 
-	// ORDER BY.
-	if proj.Order != nil {
-		if err := sortProjected(ctx, out, proj.Order, cols); err != nil {
-			return nil, nil, err
-		}
-	}
-
 	// SKIP / LIMIT (may be parameters or literals).
 	skip := 0
 	if proj.Skip != nil {
@@ -218,6 +354,45 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 			return nil, nil, err
 		}
 	}
+	// A sorted LIMIT can retain only the best LIMIT+SKIP candidates while
+	// preserving the full projected-row count for PROFILE accounting.
+	topK := -1
+	if proj.Order != nil && limit >= 0 {
+		if skip > len(out)-min(limit, len(out)) {
+			topK = len(out)
+		} else {
+			topK = skip + limit
+			if topK > len(out) {
+				topK = len(out)
+			}
+		}
+	}
+	// ORDER BY.
+	if proj.Order != nil {
+		sortPropertyHitsBefore := int64(0)
+		measureSortPropertyHits := ctx != nil && ctx.dbHits != nil && ctx.projectionStats != nil
+		if measureSortPropertyHits {
+			sortPropertyHitsBefore = ctx.dbHits.Load()
+		}
+		if err := sortProjected(ctx, out, proj.Order, cols, topK); err != nil {
+			return nil, nil, err
+		}
+		if measureSortPropertyHits {
+			// ORDER BY expressions are materialized before Top/PartialTop. Keep
+			// their reads separate from returned-column reads so the physical
+			// projections can receive the correct PROFILE attribution.
+			sortPropertyHits := ctx.dbHits.Load() - sortPropertyHitsBefore
+			ctx.projectionStats.ProjectionPropertyDBHits += sortPropertyHits
+			ctx.projectionStats.SortPropertyDBHits += sortPropertyHits
+		}
+	}
+	if ctx.projectionStats != nil {
+		ctx.projectionStats.ProjectionRows = int64(len(out))
+		if topK >= 0 {
+			ctx.projectionStats.OrderedTopRows = int64(min(topK, len(out)))
+		}
+	}
+
 	if skip > 0 {
 		if skip >= len(out) {
 			out = nil
@@ -225,8 +400,14 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 			out = out[skip:]
 		}
 	}
+	if ctx.projectionStats != nil {
+		ctx.projectionStats.SkipRows = int64(len(out))
+	}
 	if limit >= 0 && limit < len(out) {
 		out = out[:limit]
+	}
+	if ctx.projectionStats != nil {
+		ctx.projectionStats.LimitRows = int64(len(out))
 	}
 	return cols, out, nil
 }
@@ -270,17 +451,37 @@ func projectStar(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]pr
 func projectPlain(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]projRow, error) {
 	var out []projRow
 	for _, r := range rows {
+		resetProfiledPropertyReadsForProjectionRow(ctx)
 		vals := make([]any, len(proj.Items))
 		for i, item := range proj.Items {
+			propertyHitsBefore := int64(0)
+			measurePropertyHits := ctx != nil && ctx.dbHits != nil && ctx.profiledPropertyReads != nil && ctx.projectionStats != nil
+			if measurePropertyHits {
+				propertyHitsBefore = ctx.dbHits.Load()
+			}
 			v, err := evalExpr(r, ctx, item.Expr)
 			if err != nil {
 				return nil, err
+			}
+			if measurePropertyHits {
+				if propertyHits := ctx.dbHits.Load() - propertyHitsBefore; propertyHits > 0 {
+					// Keep this separate from total execution DBHits: PROFILE assigns
+					// the additional record lookup to Projection, not to its child
+					// scan/seek or to a filter that may have populated the cache.
+					ctx.projectionStats.ProjectionPropertyDBHits += propertyHits
+				}
 			}
 			vals[i] = v
 		}
 		out = append(out, projRow{vals: vals, src: r})
 	}
 	return out, nil
+}
+
+func resetProfiledPropertyReadsForProjectionRow(ctx *EvalCtx) {
+	if ctx != nil && ctx.profiledPropertyReadsPerRow {
+		ctx.resetProfiledPropertyReads()
+	}
 }
 
 // groupState accumulates one aggregate group's per-item state across the input rows that share its key.
@@ -332,7 +533,7 @@ func sameCall(a, b CallExpr) bool {
 func collectAggregates(e Expr) []*CallExpr {
 	var out []*CallExpr
 	walk(e, func(ee Expr) bool {
-		if call, ok := ee.(CallExpr); ok && aggFunctions[call.Name] {
+		if call, ok := ee.(CallExpr); ok && isAggregateFunction(call.Name) {
 			cp := call
 			out = append(out, &cp)
 			return false // don't descend into aggregate args (no nested aggs allowed)
@@ -345,7 +546,7 @@ func collectAggregates(e Expr) []*CallExpr {
 // isTopLevelAggregate reports whether e is exactly an aggregate call.
 func isTopLevelAggregate(e Expr) bool {
 	call, ok := e.(CallExpr)
-	return ok && aggFunctions[call.Name]
+	return ok && isAggregateFunction(call.Name)
 }
 
 // walk visits e and its children, calling fn; returns false to stop descent.
@@ -380,10 +581,18 @@ func walk(e Expr, fn func(Expr) bool) {
 		walk(v.In, fn)
 		walk(v.Where, fn)
 		walk(v.Result, fn)
+	case MapCompExpr:
+		walk(v.In, fn)
+		walk(v.Where, fn)
+		walk(v.Key, fn)
+		walk(v.Value, fn)
 	case CaseExpr:
 		walk(v.Operand, fn)
 		for _, w := range v.Whens {
 			walk(w.When, fn)
+			for _, comparison := range w.Comparisons {
+				walk(comparison.Value, fn)
+			}
 			walk(w.Then, fn)
 		}
 		walk(v.Else, fn)
@@ -412,6 +621,33 @@ type aggAccum struct {
 
 // computeAggregate reduces an accumulator for an aggregate call.
 func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) {
+	if isCypher25OnlyFunction(call.Name) && !isCypher25Language(ctx) {
+		return nil, fmt.Errorf("cypher: %s is only available in Cypher 25", call.Name+"()")
+	}
+	if aggregate, exists := lookupUserAggregateFunction(call.Name); exists {
+		state := aggregate.initial()
+		for _, value := range acc.values {
+			args, ok := value.([]any)
+			if !ok {
+				return nil, fmt.Errorf("cypher: invalid input accumulator for user aggregate %s()", call.Name)
+			}
+			arguments := make([]any, len(args))
+			boosted := userFunctionBoosted(ctx, call.Name)
+			for index, argument := range args {
+				sanitized, err := sanitizeLegacyUserFunctionValue(ctx, argument, boosted)
+				if err != nil {
+					return nil, err
+				}
+				arguments[index] = sanitized
+			}
+			var err error
+			state, err = aggregate.step(state, arguments)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return aggregate.result(state)
+	}
 	if call.Star && call.Name == "count" {
 		return int64(acc.rows), nil
 	}
@@ -432,11 +668,16 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 	switch call.Name {
 	case "count":
 		return int64(len(acc.values)), nil
-	case "collect", "collectlist":
+	case "collect", "collectlist", "collect_list":
 		out := make([]any, len(acc.values))
 		copy(out, acc.values)
 		return out, nil
 	case "sum":
+		if duration, _, isDuration, err := aggregateDurationValues(acc.values); err != nil {
+			return nil, err
+		} else if isDuration {
+			return duration, nil
+		}
 		nums, allIntegers, err := expandNumericTyped(acc.values)
 		if err != nil {
 			return nil, err
@@ -464,6 +705,18 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 		}
 		return sum, nil
 	case "avg":
+		if duration, count, isDuration, err := aggregateDurationValues(acc.values); err != nil {
+			return nil, err
+		} else if isDuration {
+			if count == 0 {
+				return nil, nil
+			}
+			average, ok := durationScale(duration, int64(count), true)
+			if !ok {
+				return nil, fmt.Errorf("cypher: cannot average duration values")
+			}
+			return average, nil
+		}
 		nums, err := expandNumeric(acc.values)
 		if err != nil {
 			return nil, err
@@ -491,7 +744,7 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 			}
 		}
 		return best, nil
-	case "stddev", "stddevp", "stdev", "stdevp":
+	case "stddev", "stddevp", "stdev", "stdevp", "stdev_samp", "stdev_pop":
 		nums, err := expandNumeric(acc.values)
 		if err != nil {
 			return nil, err
@@ -511,15 +764,15 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 		}
 		// stddev/stdev = sample (n-1), stddevp/stdevp = population (n).
 		denom := len(nums)
-		if call.Name == "stddev" || call.Name == "stdev" {
+		if call.Name == "stddev" || call.Name == "stdev" || call.Name == "stdev_samp" {
 			if denom <= 1 {
 				return nil, nil
 			}
 			denom--
 		}
 		return math.Sqrt(sumSq / float64(denom)), nil
-	case "percentilecont", "percentiledisc":
-		nums, err := expandNumeric(acc.values)
+	case "percentilecont", "percentile_cont", "percentiledisc", "percentile_disc":
+		nums, _, err := expandNumericTyped(acc.values)
 		if err != nil {
 			return nil, err
 		}
@@ -535,17 +788,62 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 		if p < 0 || p > 1 {
 			return nil, fmt.Errorf("cypher: percentile must be between 0.0 and 1.0")
 		}
-		sort.Float64s(nums)
+		type percentileValue struct {
+			number float64
+			raw    any
+		}
+		ordered := make([]percentileValue, len(acc.values))
+		for i, value := range acc.values {
+			ordered[i] = percentileValue{number: nums[i], raw: value}
+		}
+		sort.SliceStable(ordered, func(i, j int) bool {
+			leftInt, leftIsInt := ordered[i].raw.(int64)
+			rightInt, rightIsInt := ordered[j].raw.(int64)
+			if leftIsInt && rightIsInt {
+				return leftInt < rightInt
+			}
+			return ordered[i].number < ordered[j].number
+		})
 		idx := p * float64(len(nums)-1)
 		lo := int(math.Floor(idx))
 		hi := int(math.Ceil(idx))
-		if call.Name == "percentiledisc" {
-			return nums[lo], nil
+		if call.Name == "percentiledisc" || call.Name == "percentile_disc" {
+			return ordered[lo].raw, nil
 		}
 		frac := idx - float64(lo)
-		return nums[lo]*(1-frac) + nums[hi]*frac, nil
+		return ordered[lo].number*(1-frac) + ordered[hi].number*frac, nil
 	}
 	return nil, fmt.Errorf("cypher: unknown aggregate %q()", call.Name)
+}
+
+// aggregateDurationValues recognizes homogeneous DURATION aggregate input,
+// sums each duration with Cypher's temporal arithmetic, and reports its count
+// for avg(). A non-duration first value leaves numeric handling to the caller;
+// mixing numeric values and durations is rejected.
+func aggregateDurationValues(values []any) (DurationValue, int, bool, error) {
+	var total DurationValue
+	count, foundDuration := 0, false
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		duration, ok := value.(DurationValue)
+		if !ok {
+			if foundDuration {
+				return DurationValue{}, count, true, fmt.Errorf("cypher: aggregate requires values of one type, got %s", describe(value))
+			}
+			return DurationValue{}, 0, false, nil
+		}
+		foundDuration = true
+		if count == 0 {
+			total = duration
+		} else {
+			summed, _ := temporalAddDuration(total, duration, false)
+			total = summed.(DurationValue)
+		}
+		count++
+	}
+	return total, count, foundDuration, nil
 }
 
 // expandNumeric converts scalar numeric aggregate arguments to float64.
@@ -590,12 +888,14 @@ func hasAggregate(proj Projection) bool {
 
 // sortProjected orders projRows by the ORDER BY items, evaluating each key
 // against the row's source binding (falling back to projected columns).
-func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []string) error {
+func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []string, topK int) error {
+	sortStarted := time.Now()
 	// Pair each row with its precomputed sort keys so indices stay aligned
 	// during the sort.
 	type sortable struct {
-		p    projRow
-		keys []any
+		p       projRow
+		keys    []any
+		ordinal int
 	}
 	rows := make([]sortable, len(out))
 	for i, p := range out {
@@ -611,15 +911,37 @@ func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []strin
 			}
 			keys[j] = v
 		}
-		rows[i] = sortable{p: p, keys: keys}
+		rows[i] = sortable{p: p, keys: keys, ordinal: i}
+	}
+	// A selective ordered index can feed rows directly into projection. Verify
+	// that guarantee (rather than trusting a plan annotation) and avoid an
+	// O(n log n) sort when the input is already in the requested order.
+	alreadyOrdered := true
+	for i := 1; i < len(rows) && alreadyOrdered; i++ {
+		for key, item := range order.Items {
+			comparison, err := compareTotal(rows[i-1].keys[key], rows[i].keys[key])
+			if err != nil {
+				return err
+			}
+			if (item.Desc && comparison < 0) || (!item.Desc && comparison > 0) {
+				alreadyOrdered = false
+				break
+			}
+			if comparison != 0 {
+				break
+			}
+		}
+	}
+	if alreadyOrdered {
+		return nil
 	}
 	var sortErr error
-	sort.SliceStable(rows, func(a, b int) bool {
+	comesBefore := func(a, b sortable) bool {
 		if sortErr != nil {
 			return false
 		}
 		for j := range order.Items {
-			cmp, err := compareTotal(rows[a].keys[j], rows[b].keys[j])
+			cmp, err := compareTotal(a.keys[j], b.keys[j])
 			if err != nil {
 				sortErr = err
 				return false
@@ -632,10 +954,106 @@ func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []strin
 			}
 			return cmp < 0
 		}
-		return false
-	})
+		return a.ordinal < b.ordinal
+	}
+	partialPrefix := len(order.Items)
+	for index := 1; index < len(rows) && partialPrefix > 0; index++ {
+		for key := 0; key < partialPrefix; key++ {
+			comparison, err := compareTotal(rows[index-1].keys[key], rows[index].keys[key])
+			if err != nil {
+				return err
+			}
+			if comparison == 0 {
+				continue
+			}
+			inversion := !order.Items[key].Desc && comparison > 0 || order.Items[key].Desc && comparison < 0
+			if inversion && key < partialPrefix {
+				partialPrefix = key
+			}
+			break
+		}
+	}
+	if topK > 0 && topK < len(rows) {
+		heap := append([]sortable(nil), rows[:topK]...)
+		var siftDown func(int, int)
+		siftDown = func(root, size int) {
+			for {
+				worst := root
+				left := root*2 + 1
+				right := left + 1
+				if left < size && comesBefore(heap[worst], heap[left]) {
+					worst = left
+				}
+				if right < size && comesBefore(heap[worst], heap[right]) {
+					worst = right
+				}
+				if worst == root || sortErr != nil {
+					return
+				}
+				heap[root], heap[worst] = heap[worst], heap[root]
+				root = worst
+			}
+		}
+		for root := topK/2 - 1; root >= 0; root-- {
+			siftDown(root, topK)
+		}
+		for _, candidate := range rows[topK:] {
+			if comesBefore(candidate, heap[0]) {
+				heap[0] = candidate
+				siftDown(0, topK)
+			}
+		}
+		if sortErr == nil {
+			sort.SliceStable(heap, func(a, b int) bool { return comesBefore(heap[a], heap[b]) })
+		}
+		if sortErr == nil {
+			selected := make(map[int]bool, topK)
+			for i := range heap {
+				selected[heap[i].ordinal] = true
+				rows[i] = heap[i]
+			}
+			position := topK
+			for _, candidate := range rows {
+				if !selected[candidate.ordinal] {
+					rows[position] = candidate
+					position++
+				}
+			}
+		}
+	} else if partialPrefix > 0 && partialPrefix < len(order.Items) {
+		// If the input is already ordered by a leading key prefix, equal-prefix
+		// rows are contiguous. Sort only within those groups; this is equivalent
+		// to a full lexicographic sort while doing less work for selective groups.
+		for start := 0; start < len(rows); {
+			end := start + 1
+			for end < len(rows) {
+				equal := true
+				for key := 0; key < partialPrefix; key++ {
+					comparison, err := compareTotal(rows[start].keys[key], rows[end].keys[key])
+					if err != nil {
+						return err
+					}
+					if comparison != 0 {
+						equal = false
+						break
+					}
+				}
+				if !equal {
+					break
+				}
+				end++
+			}
+			sort.SliceStable(rows[start:end], func(a, b int) bool { return comesBefore(rows[start+a], rows[start+b]) })
+			start = end
+		}
+	} else {
+		sort.SliceStable(rows, func(a, b int) bool { return comesBefore(rows[a], rows[b]) })
+	}
 	if sortErr != nil {
 		return sortErr
+	}
+	if ctx.sortTimeMicros != nil {
+		ctx.sortTimeMicros.Add(time.Since(sortStarted).Microseconds())
 	}
 	for i := range rows {
 		out[i] = rows[i].p

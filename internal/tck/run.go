@@ -364,21 +364,22 @@ func compareResult(res *cypher.Result, table string, inOrder, unorderedLists boo
 	}
 	header := rows[0]
 	expectedRows := rows[1:]
+	actualRows := tckComparableRows(res)
 	if len(res.Columns) != len(header) {
 		return fmt.Errorf("column count: expected %d (%v), got %d (%v)", len(header), header, len(res.Columns), res.Columns)
 	}
 	if inOrder {
-		if len(res.Rows) != len(expectedRows) {
-			return fmt.Errorf("row count: expected %d, got %d", len(expectedRows), len(res.Rows))
+		if len(actualRows) != len(expectedRows) {
+			return fmt.Errorf("row count: expected %d, got %d", len(expectedRows), len(actualRows))
 		}
 		for i, erow := range expectedRows {
 			for j, ecell := range erow {
-				ok, err := matchesExpected(res.Rows[i][j], ecell, unorderedLists)
+				ok, err := matchesExpected(actualRows[i][j], ecell, unorderedLists)
 				if err != nil {
 					return err
 				}
 				if !ok {
-					return fmt.Errorf("row %d col %d: expected %q, got %v", i, j, ecell, res.Rows[i][j])
+					return fmt.Errorf("row %d col %d: expected %q, got %v", i, j, ecell, actualRows[i][j])
 				}
 			}
 		}
@@ -388,14 +389,14 @@ func compareResult(res *cypher.Result, table string, inOrder, unorderedLists boo
 	// more than one actual row (e.g. (:A:B) matches both [A,B] and [A,B,C]),
 	// so a greedy match is order-dependent. Use backtracking to find a full
 	// one-to-one matching of expected rows to actual rows.
-	used := make([]bool, len(res.Rows))
+	used := make([]bool, len(actualRows))
 	var match func(ei int) (bool, error)
 	match = func(ei int) (bool, error) {
 		if ei == len(expectedRows) {
 			return true, nil
 		}
 		erow := expectedRows[ei]
-		for ai, arow := range res.Rows {
+		for ai, arow := range actualRows {
 			if used[ai] {
 				continue
 			}
@@ -423,18 +424,78 @@ func compareResult(res *cypher.Result, table string, inOrder, unorderedLists boo
 		return err
 	}
 	if !found {
-		actuals := make([]string, len(res.Rows))
-		for i, r := range res.Rows {
+		actuals := make([]string, len(actualRows))
+		for i, r := range actualRows {
 			actuals[i] = fmt.Sprintf("%v", r[0])
 		}
 		return fmt.Errorf("expected row not found: %v (actual: %v)", expectedRows[0], actuals)
 	}
 	for i, m := range used {
 		if !m {
-			return fmt.Errorf("unexpected extra row: %v", res.Rows[i])
+			return fmt.Errorf("unexpected extra row: %v", actualRows[i])
 		}
 	}
 	return nil
+}
+
+// tckComparableRows prefers the engine's typed result values so the TCK can
+// distinguish temporal values from ordinary strings. Entities are converted
+// to the same map shape exposed in Result.Rows, while recursively preserving
+// their typed properties.
+func tckComparableRows(res *cypher.Result) [][]any {
+	if res == nil || len(res.RawRows) != len(res.Rows) {
+		if res == nil {
+			return nil
+		}
+		return res.Rows
+	}
+	rows := make([][]any, len(res.RawRows))
+	for i, row := range res.RawRows {
+		rows[i] = make([]any, len(row))
+		for j, value := range row {
+			rows[i][j] = tckComparableValue(value)
+		}
+	}
+	return rows
+}
+
+func tckComparableValue(value any) any {
+	switch v := value.(type) {
+	case *graph.Node:
+		return map[string]any{
+			"id":         int64(v.ID),
+			"labels":     v.Labels,
+			"properties": tckComparableValue(v.Props),
+		}
+	case *graph.Relationship:
+		return map[string]any{
+			"id":         int64(v.ID),
+			"type":       v.Type,
+			"start":      int64(v.Start),
+			"end":        int64(v.End),
+			"properties": tckComparableValue(v.Props),
+		}
+	case []any:
+		values := make([]any, len(v))
+		for i, item := range v {
+			values[i] = tckComparableValue(item)
+		}
+		return values
+	case map[string]any:
+		values := make(map[string]any, len(v))
+		for key, item := range v {
+			values[key] = tckComparableValue(item)
+		}
+		return values
+	case cypher.PathValue:
+		values := make([]any, len(v))
+		for i, item := range v {
+			values[i] = tckComparableValue(item)
+		}
+		return values
+	default:
+		return value
+	}
 }
 
 // rowMatches reports whether an actual row satisfies an expected row.

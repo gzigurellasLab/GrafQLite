@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gzigurella/GrafQLite/internal/db"
 )
@@ -20,11 +22,13 @@ import (
 const (
 	msgHello      byte = 0x01
 	msgGoodbye    byte = 0x02
+	msgLogon      byte = 0x6a
 	msgReset      byte = 0x0f
 	msgRun        byte = 0x10
 	msgBegin      byte = 0x11
 	msgCommit     byte = 0x12
 	msgRollback   byte = 0x13
+	msgRoute      byte = 0x66
 	msgDiscardAll byte = 0x2f // DISCARD_ALL (<4.0) / DISCARD_N (>=4.0), tag shared with PULL via field count
 	msgPullAll    byte = 0x3f // PULL_ALL (<4.0) / PULL_N (>=4.0); 0 fields = pull all, 1 field = pull N
 	msgSuccess    byte = 0x70
@@ -48,35 +52,120 @@ func (c *queryCancellation) IsCancelled() bool { return c.Load() }
 // administration; writer users may mutate graph data; reader users are limited
 // to read-only queries. A role implies all capabilities below it.
 type User struct {
-	Password               string `json:"-"`
-	Roles                  []string
+	Password      string `json:"-"`
+	Roles         []string
+	Tags          []string           `json:"tags,omitempty"`
+	AuthProviders []UserAuthProvider `json:"authProviders,omitempty"`
+	// AuthProvider and AuthProviderID are retained for older auth catalogs.
+	// New mutations keep them synchronized with the first AuthProviders entry.
+	AuthProvider   string `json:"authProvider,omitempty"`
+	AuthProviderID string `json:"authProviderId,omitempty"`
+	// OIDCClaims are trusted runtime identity attributes; they are never stored
+	// in the local auth catalog and must only be populated by the server host.
+	OIDCClaims             map[string]any `json:"-"`
 	PasswordChangeRequired bool
 	Suspended              bool
+	HomeDatabase           string `json:"homeDatabase,omitempty"`
 	PasswordHash           string `json:"passwordHash,omitempty"`
 	PasswordSalt           string `json:"passwordSalt,omitempty"`
+}
+
+// Privilege is a local, durable authorization rule attached to a role. Effect
+// is GRANT or DENY; Action is a normalized capability such as READ, WRITE,
+// SCHEMA, or ADMIN; Graph is a database name or "*".
+type Privilege struct {
+	Effect            string                 `json:"effect"`
+	Immutable         bool                   `json:"immutable,omitempty"`
+	Action            string                 `json:"action"`
+	Scope             string                 `json:"scope"`
+	Graph             string                 `json:"graph"`
+	EntityKind        string                 `json:"entityKind,omitempty"`
+	Elements          []string               `json:"elements,omitempty"`
+	Properties        []string               `json:"properties,omitempty"`
+	Users             []string               `json:"users,omitempty"`
+	PredicateVariable string                 `json:"predicateVariable,omitempty"`
+	Predicate         string                 `json:"predicate,omitempty"`
+	PatternProperties string                 `json:"patternProperties,omitempty"`
+	StartVariable     string                 `json:"startVariable,omitempty"`
+	StartLabels       []string               `json:"startLabels,omitempty"`
+	EndVariable       string                 `json:"endVariable,omitempty"`
+	EndLabels         []string               `json:"endLabels,omitempty"`
+	PatternDirection  string                 `json:"patternDirection,omitempty"`
+	PathPattern       string                 `json:"pathPattern,omitempty"`
+	PathBindings      []PrivilegePathBinding `json:"pathBindings,omitempty"`
+}
+
+// PrivilegePathBinding identifies a named node or relationship variable in a
+// graph privilege path selector.
+type PrivilegePathBinding struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+type persistedAuth struct {
+	Users          map[string]User        `json:"users"`
+	RolePrivileges map[string][]Privilege `json:"rolePrivileges,omitempty"`
+	ImmutableRoles map[string]bool        `json:"immutableRoles,omitempty"`
+	AuthRules      map[string]AuthRule    `json:"authRules,omitempty"`
+}
+
+// AuthRule is a native local ABAC rule. Conditions are pure Cypher predicates;
+// `abac.native.user_tags()` resolves to the user's persisted tag set.
+type AuthRule struct {
+	Name      string   `json:"name"`
+	Condition string   `json:"condition"`
+	Enabled   bool     `json:"enabled"`
+	Roles     []string `json:"roles,omitempty"`
 }
 
 // supportedVersions are the Bolt versions this server can speak, in preference
 // order. Prefer modern Bolt so drivers can use database selection, metadata
 // and status notifications; retain Bolt 3 as a legacy fallback.
-var supportedVersions = []boltVersion{{major: 5, minor: 0}, {major: 4, minor: 1}, {major: 3, minor: 0}}
+var supportedVersions = []boltVersion{{major: 5, minor: 7}, {major: 5, minor: 0}, {major: 4, minor: 1}, {major: 3, minor: 0}}
 
 // Server is a Bolt protocol server backed by a *db.DB. It is safe for concurrent use; each accepted connection is
 // handled in its own goroutine with private buffered I/O and independent session/transaction state.
 type Server struct {
-	db               *db.DB
-	manager          *db.Manager
-	version          string // advertised to clients in the HELLO response
-	users            map[string]User
-	usersMu          sync.RWMutex
-	usersPath        string
-	connectionsMu    sync.RWMutex
-	connections      map[string]map[string]any
-	connectionStates map[string]*connState
+	db             *db.DB
+	manager        *db.Manager
+	version        string // advertised to clients in the HELLO response
+	users          map[string]User
+	usersMu        sync.RWMutex
+	usersPath      string
+	rolePrivileges map[string][]Privilege
+	immutableRoles map[string]bool
+	authRules      map[string]AuthRule
+	oidcProviders  map[string]configuredOIDCProvider
+	// nil preserves the local profile's legacy behavior; a non-nil map is an
+	// explicit ABAC provider allowlist, and an empty map disables ABAC rules.
+	abacAuthorizationProviders map[string]bool
+	connectionsMu              sync.RWMutex
+	connections                map[string]map[string]any
+	connectionStates           map[string]*connState
+	tlsReloadMu                sync.RWMutex
+	tlsReloader                func() error
+	lifecycleMu                sync.Mutex
+	lifecycleTail              <-chan struct{}
+	lifecycleNextID            uint64
+	lifecycleStates            map[string]databaseLifecycleState
 }
 
 // NewServer constructs a Bolt server over d, advertising versionString (e.g. "graphdb 1.0").
 func NewServer(d *db.DB, versionString string) *Server { return &Server{db: d, version: versionString} }
+
+// SetTLSReloader attaches the listener's atomic certificate-reload operation
+// to DBMS procedures. It is configured by the host before Serve starts.
+func (s *Server) SetTLSReloader(reload func() error) {
+	s.tlsReloadMu.Lock()
+	s.tlsReloader = reload
+	s.tlsReloadMu.Unlock()
+}
+
+func (s *Server) configuredTLSReloader() func() error {
+	s.tlsReloadMu.RLock()
+	defer s.tlsReloadMu.RUnlock()
+	return s.tlsReloader
+}
 
 // neo4jServerAgent returns the product identifier expected by Neo4j drivers in
 // the Bolt HELLO response. Keep the configurable version in the suffix while
@@ -101,7 +190,7 @@ func NewServerWithAuth(d *db.DB, versionString, username, password string) *Serv
 // NewServerWithUsers enables username/password authentication with explicit
 // roles. The map is copied so callers may safely reuse their configuration.
 func NewServerWithUsers(d *db.DB, versionString string, users map[string]User) *Server {
-	s := &Server{db: d, version: versionString, users: copyUsers(users)}
+	s := &Server{db: d, version: versionString, users: copyUsers(users), rolePrivileges: map[string][]Privilege{"public": defaultPublicPrivileges()}, immutableRoles: map[string]bool{}}
 	if d != nil {
 		s.usersPath = d.Path() + ".auth.json"
 	}
@@ -131,12 +220,23 @@ func NewServerWithManagerAndAuth(m *db.Manager, versionString, username, passwor
 func NewServerWithManagerUsers(m *db.Manager, versionString string, users map[string]User) *Server {
 	s := NewServerWithManager(m, versionString)
 	s.users = copyUsers(users)
+	s.rolePrivileges = map[string][]Privilege{"public": defaultPublicPrivileges()}
+	s.immutableRoles = map[string]bool{}
 	if m != nil {
 		s.usersPath = filepath.Join(m.Root(), "auth.json")
 	}
 	s.loadUsers()
 	s.persistUsers()
 	return s
+}
+
+func defaultPublicPrivileges() []Privilege {
+	return []Privilege{
+		{Effect: "GRANT", Action: "ACCESS", Scope: "DATABASE", Graph: "HOME"},
+		{Effect: "GRANT", Action: "EXECUTE PROCEDURE *", Scope: "DBMS"},
+		{Effect: "GRANT", Action: "EXECUTE USER DEFINED FUNCTION *", Scope: "DBMS"},
+		{Effect: "GRANT", Action: "LOAD", Scope: "FILE", Graph: "ALL DATA"},
+	}
 }
 
 func copyUsers(users map[string]User) map[string]User {
@@ -146,6 +246,9 @@ func copyUsers(users map[string]User) map[string]User {
 	out := make(map[string]User, len(users))
 	for name, user := range users {
 		user.Roles = append([]string(nil), user.Roles...)
+		user.Tags = append([]string(nil), user.Tags...)
+		user.AuthProviders = append([]UserAuthProvider(nil), user.AuthProviders...)
+		user.OIDCClaims = cloneAuthAttributes(user.OIDCClaims)
 		out[name] = user
 	}
 	return out
@@ -159,10 +262,59 @@ func (s *Server) authEnabled() bool {
 
 func (s *Server) lookupUser(name string) (User, bool) {
 	s.usersMu.RLock()
-	defer s.usersMu.RUnlock()
 	user, ok := s.users[name]
 	user.Roles = append([]string(nil), user.Roles...)
+	user.Tags = append([]string(nil), user.Tags...)
+	user.AuthProviders = append([]UserAuthProvider(nil), user.AuthProviders...)
+	user.OIDCClaims = cloneAuthAttributes(user.OIDCClaims)
+	rules := make([]AuthRule, 0, len(s.authRules))
+	for _, rule := range s.authRules {
+		rule.Roles = append([]string(nil), rule.Roles...)
+		rules = append(rules, rule)
+	}
+	providers := cloneABACAuthorizationProviders(s.abacAuthorizationProviders)
+	s.usersMu.RUnlock()
+	sort.Slice(rules, func(i, j int) bool { return rules[i].Name < rules[j].Name })
+	if ok {
+		user.Roles = authRuleGrantedRoles(rules, user, providers, time.Now())
+	}
 	return user, ok
+}
+
+func (s *Server) lookupOIDCUser(provider, subject string, claims map[string]any) (string, User, bool) {
+	s.usersMu.RLock()
+	var name string
+	var user User
+	for candidate, configured := range s.users {
+		for _, authProvider := range authProvidersForUser(configured) {
+			configuredProvider, isOIDC := oidcProviderNameForUserAuth(authProvider.Name)
+			if isOIDC && strings.EqualFold(configuredProvider, provider) && authProvider.ID == subject && authProvider.ID != "" {
+				name, user = candidate, configured
+				break
+			}
+		}
+		if name != "" {
+			break
+		}
+	}
+	if name == "" {
+		s.usersMu.RUnlock()
+		return "", User{}, false
+	}
+	user.Roles = append([]string(nil), user.Roles...)
+	user.Tags = append([]string(nil), user.Tags...)
+	user.AuthProviders = append([]UserAuthProvider(nil), user.AuthProviders...)
+	user.OIDCClaims = cloneAuthAttributes(claims)
+	rules := make([]AuthRule, 0, len(s.authRules))
+	for _, rule := range s.authRules {
+		rule.Roles = append([]string(nil), rule.Roles...)
+		rules = append(rules, rule)
+	}
+	providers := cloneABACAuthorizationProviders(s.abacAuthorizationProviders)
+	s.usersMu.RUnlock()
+	sort.Slice(rules, func(i, j int) bool { return rules[i].Name < rules[j].Name })
+	user.Roles = authRuleGrantedRoles(rules, user, providers, time.Now())
+	return name, user, true
 }
 
 func (s *Server) loadUsers() {
@@ -173,14 +325,46 @@ func (s *Server) loadUsers() {
 	if err != nil {
 		return
 	}
-	var persisted map[string]User
-	if json.Unmarshal(data, &persisted) != nil {
+	var state persistedAuth
+	if json.Unmarshal(data, &state) != nil {
 		return
+	}
+	if state.Users == nil {
+		// Backward compatibility with the original auth.json shape, which was
+		// a plain username-to-user map.
+		var legacy map[string]User
+		if json.Unmarshal(data, &legacy) != nil {
+			return
+		}
+		state.Users = legacy
+	}
+	if s.rolePrivileges == nil {
+		s.rolePrivileges = map[string][]Privilege{}
+	}
+	for role, privileges := range state.RolePrivileges {
+		s.rolePrivileges[role] = append([]Privilege(nil), privileges...)
+	}
+	if s.immutableRoles == nil {
+		s.immutableRoles = map[string]bool{}
+	}
+	for role, immutable := range state.ImmutableRoles {
+		if immutable {
+			s.immutableRoles[strings.ToLower(role)] = true
+		}
+	}
+	if s.authRules == nil {
+		s.authRules = map[string]AuthRule{}
+	}
+	for name, rule := range state.AuthRules {
+		if _, exists := s.authRules[name]; !exists {
+			rule.Roles = append([]string(nil), rule.Roles...)
+			s.authRules[name] = rule
+		}
 	}
 	if s.users == nil {
 		s.users = make(map[string]User)
 	}
-	for name, user := range persisted {
+	for name, user := range state.Users {
 		if _, configured := s.users[name]; !configured {
 			s.users[name] = user
 		}
@@ -197,8 +381,11 @@ func (s *Server) persistUsers() {
 }
 
 func (s *Server) persistUsersLocked() error {
-	if s.usersPath == "" || len(s.users) == 0 {
+	if s.usersPath == "" || (len(s.users) == 0 && len(s.rolePrivileges) == 0 && len(s.immutableRoles) == 0 && len(s.authRules) == 0) {
 		return nil
+	}
+	if s.users == nil {
+		s.users = map[string]User{}
 	}
 	for name, user := range s.users {
 		if user.PasswordHash == "" && user.Password != "" {
@@ -207,7 +394,7 @@ func (s *Server) persistUsersLocked() error {
 			s.users[name] = user
 		}
 	}
-	data, err := json.MarshalIndent(s.users, "", "  ")
+	data, err := json.MarshalIndent(persistedAuth{Users: s.users, RolePrivileges: s.rolePrivileges, ImmutableRoles: s.immutableRoles, AuthRules: s.authRules}, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -22,6 +22,9 @@ func TestConvertPreservesGraphSchemaAndAccessAcrossFormats(t *testing.T) {
 		`CREATE INDEX person_name FOR (n:Person) ON (n.name)`,
 		`CREATE FULLTEXT INDEX person_search FOR (n:Person) ON EACH [n.name]`,
 		`CREATE VECTOR INDEX person_embedding FOR (n:Person) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+		`CALL db.createLabel('UnusedLabel')`,
+		`CALL db.createProperty('unusedProperty')`,
+		`CALL db.createRelationshipType('UNUSED_TYPE')`,
 	} {
 		if _, err := source.Query(query); err != nil {
 			t.Fatalf("source query %q: %v", query, err)
@@ -139,6 +142,10 @@ func assertConvertedDatabase(t *testing.T, converted *DB) {
 	}
 	if len(converted.indexes) != 1 || len(converted.fulltext) != 1 || len(converted.vector) != 1 {
 		t.Fatalf("converted schema indexes = range:%d fulltext:%d vector:%d", len(converted.indexes), len(converted.fulltext), len(converted.vector))
+	}
+	labels, types, properties := converted.SchemaTokens()
+	if !containsString(labels, "UnusedLabel") || !containsString(types, "UNUSED_TYPE") || !containsString(properties, "unusedProperty") {
+		t.Fatalf("converted database lost explicit schema tokens: labels=%v types=%v properties=%v", labels, types, properties)
 	}
 	vectors := converted.ds.Graph().AllVectors()
 	if len(vectors) != 1 || len(vectors[0]) != 2 || vectors[0][0] != 1 || vectors[0][1] != 0 {

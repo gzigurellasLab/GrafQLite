@@ -241,6 +241,13 @@ func exploreValueContains(value any, needle string) bool {
 			}
 		}
 		return false
+	case graph.Vector:
+		for _, item := range value.Coordinates() {
+			if exploreValueContains(item, needle) {
+				return true
+			}
+		}
+		return false
 	default:
 		return false
 	}
@@ -306,6 +313,17 @@ func (d *DB) SchemaTokens() (labels, types, properties []string) {
 			seenProperties[key] = struct{}{}
 		}
 	}
+	d.constraintsMu.RLock()
+	for _, value := range d.tokens.Labels {
+		seenLabels[value] = struct{}{}
+	}
+	for _, value := range d.tokens.RelationshipTypes {
+		seenTypes[value] = struct{}{}
+	}
+	for _, value := range d.tokens.Properties {
+		seenProperties[value] = struct{}{}
+	}
+	d.constraintsMu.RUnlock()
 	for value := range seenLabels {
 		labels = append(labels, value)
 	}

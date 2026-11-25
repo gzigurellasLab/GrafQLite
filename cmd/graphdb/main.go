@@ -22,6 +22,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/gzigurella/GrafQLite/internal/boltserver"
 	"github.com/gzigurella/GrafQLite/internal/cypher"
@@ -33,6 +34,41 @@ import (
 // buildVersion can be overridden at build time with -ldflags. Development
 // builds intentionally report "dev" rather than pretending to be a release.
 var buildVersion = "dev"
+
+type reloadableTLSCertificate struct {
+	certificateFile string
+	privateKeyFile  string
+	current         atomic.Pointer[tls.Certificate]
+}
+
+func newReloadableTLSConfig(certificateFile, privateKeyFile string) (*tls.Config, func() error, error) {
+	store := &reloadableTLSCertificate{certificateFile: certificateFile, privateKeyFile: privateKeyFile}
+	if err := store.reload(); err != nil {
+		return nil, nil, err
+	}
+	config := &tls.Config{
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: store.getCertificate,
+	}
+	return config, store.reload, nil
+}
+
+func (r *reloadableTLSCertificate) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	certificate := r.current.Load()
+	if certificate == nil {
+		return nil, fmt.Errorf("TLS certificate is not loaded")
+	}
+	return certificate, nil
+}
+
+func (r *reloadableTLSCertificate) reload() error {
+	certificate, err := tls.LoadX509KeyPair(r.certificateFile, r.privateKeyFile)
+	if err != nil {
+		return fmt.Errorf("load TLS certificate: %w", err)
+	}
+	r.current.Store(&certificate)
+	return nil
+}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -59,6 +95,8 @@ func main() {
 		cmdConvert(os.Args[2:])
 	case "mcp":
 		cmdMCP(os.Args[2:])
+	case "memory-mcp":
+		cmdMemoryMCP(os.Args[2:])
 	case "serve":
 		cmdServe(os.Args[2:])
 	case "serve-root":
@@ -88,6 +126,7 @@ func printUsage(w *os.File) {
 	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
 	gql mcp   <file.db>
+	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)
 	gql serve <file.db> [--listen ADDR] [--port N] [--user USER --password PASS]
 	                    [--reader-user USER --reader-password PASS]
 	                    [--writer-user USER --writer-password PASS]
@@ -281,17 +320,34 @@ func cmdConvert(args []string) {
 }
 
 func printResult(res *cypher.Result) {
-	out := map[string]any{"columns": res.Columns, "rows": res.Rows}
-	b, err := json.MarshalIndent(out, "", "  ")
+	b, err := marshalQueryResult(res)
 	if err != nil {
 		fatal(err)
 	}
 	fmt.Println(string(b))
 }
 
+func marshalQueryResult(res *cypher.Result) ([]byte, error) {
+	out := map[string]any{"columns": res.Columns, "rows": res.Rows}
+	if res.Plan != nil {
+		out["plan"] = res.Plan
+	}
+	if res.Profile != nil {
+		out["profile"] = res.Profile
+	}
+	return json.MarshalIndent(out, "", "  ")
+}
+
 func cmdMCP(args []string) {
 	needExactArgs(args, 1)
 	if err := mcpserver.Run(args[0]); err != nil {
+		fatal(err)
+	}
+}
+
+func cmdMemoryMCP(args []string) {
+	needExactArgs(args, 0)
+	if err := mcpserver.RunBoltMemory(os.Getenv("GQL_BOLT_URI"), os.Getenv("GQL_DATABASE"), os.Getenv("GQL_USERNAME"), os.Getenv("GQL_PASSWORD")); err != nil {
 		fatal(err)
 	}
 }
@@ -327,11 +383,12 @@ func cmdServe(args []string) {
 	addr := net.JoinHostPort(listen, port)
 	var ln net.Listener
 	if certFile != "" {
-		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+		tlsConfig, reloadTLS, err := newReloadableTLSConfig(certFile, keyFile)
 		if err != nil {
-			fatal(fmt.Errorf("load TLS certificate: %w", err))
+			fatal(err)
 		}
-		ln, err = tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		srv.SetTLSReloader(reloadTLS)
+		ln, err = tls.Listen("tcp", addr, tlsConfig)
 	} else {
 		ln, err = net.Listen("tcp", addr)
 	}
@@ -434,11 +491,12 @@ func cmdServeRoot(args []string) {
 	addr := net.JoinHostPort(listen, port)
 	var ln net.Listener
 	if certFile != "" {
-		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+		tlsConfig, reloadTLS, err := newReloadableTLSConfig(certFile, keyFile)
 		if err != nil {
-			fatal(fmt.Errorf("load TLS certificate: %w", err))
+			fatal(err)
 		}
-		ln, err = tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		srv.SetTLSReloader(reloadTLS)
+		ln, err = tls.Listen("tcp", addr, tlsConfig)
 	} else {
 		ln, err = net.Listen("tcp", addr)
 	}
@@ -453,6 +511,7 @@ func cmdServeRoot(args []string) {
 
 func parseServeOptions(args []string) (port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile string, err error) {
 	port, listen = "7687", "127.0.0.1"
+	user, password = os.Getenv("GQL_BOLT_USERNAME"), os.Getenv("GQL_BOLT_PASSWORD")
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--port", "-p":

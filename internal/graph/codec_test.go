@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"encoding/binary"
 	"math"
 	"reflect"
 	"testing"
@@ -116,5 +117,97 @@ func TestFloat32ListRoundTrip(t *testing.T) {
 	}
 	if typed, ok := got.(Float32List); !ok || !reflect.DeepEqual(typed, want) {
 		t.Fatalf("float32 list roundtrip: got %#v (%T), want %#v", got, got, want)
+	}
+}
+
+func TestTypedVectorRoundTrip(t *testing.T) {
+	want := NewVector("INTEGER16", []any{int64(-12), int64(34)})
+	buf := AppendValue(nil, want)
+	got, used, err := DecodeValue(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used != len(buf) {
+		t.Fatalf("consumed %d of %d", used, len(buf))
+	}
+	vector, ok := got.(Vector)
+	if !ok || vector.CoordinateType() != want.CoordinateType() || !reflect.DeepEqual(vector.Coordinates(), want.Coordinates()) {
+		t.Fatalf("typed vector roundtrip: got %#v (%T), want %#v", got, got, want)
+	}
+	coordinates := want.Coordinates()
+	coordinates[0] = int64(999)
+	if want.Coordinates()[0] != int64(-12) {
+		t.Fatal("Vector.Coordinates exposed mutable internal storage")
+	}
+}
+
+func TestValidateTypedVector(t *testing.T) {
+	for _, test := range []struct {
+		value Vector
+		want  bool
+	}{
+		{NewVector("FLOAT32", []any{float32(1), float32(-2.5)}), true},
+		{NewVector("FLOAT64", []any{float64(1), float64(-2.5)}), true},
+		{NewVector("FLOAT64", []any{float32(1)}), false},
+		{NewVector("INTEGER8", []any{int64(-128), int64(127)}), true},
+		{NewVector("INTEGER8", []any{int64(128)}), false},
+		{NewVector("FLOAT64", []any{int64(1)}), false},
+		{NewVector("UNKNOWN", []any{float64(1)}), false},
+		{NewVector("FLOAT64", nil), false},
+	} {
+		err := ValidateValue(test.value)
+		if (err == nil) != test.want {
+			t.Errorf("ValidateValue(%#v) error = %v, want valid=%t", test.value, err, test.want)
+		}
+	}
+}
+
+func TestDecodeRejectsInvalidTypedVector(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		typ  string
+		n    uint32
+	}{
+		{"zero dimension", "FLOAT32", 0},
+		{"oversized dimension", "FLOAT32", 4097},
+		{"unknown coordinate", "UNKNOWN", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			buf := []byte{typeVector, 0, 0, 0, byte(len(test.typ))}
+			buf = append(buf, test.typ...)
+			var dimension [4]byte
+			binary.BigEndian.PutUint32(dimension[:], test.n)
+			buf = append(buf, dimension[:]...)
+			if test.n == 1 {
+				buf = AppendValue(buf, float64(1))
+			}
+			if _, _, err := DecodeValue(buf); err == nil {
+				t.Fatal("DecodeValue accepted malformed typed vector")
+			}
+		})
+	}
+}
+
+func TestSpatialPointRoundTrip(t *testing.T) {
+	for _, want := range []spatialTestPoint{
+		{x: 1.25, y: -2.5, srid: 7203},
+		{x: 1.25, y: -2.5, z: 8.75, srid: 4979, hasZ: true},
+	} {
+		buf := AppendValue(nil, want)
+		got, used, err := DecodeValue(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if used != len(buf) {
+			t.Fatalf("consumed %d of %d", used, len(buf))
+		}
+		point, ok := got.(SpatialValue)
+		if !ok {
+			t.Fatalf("decoded point has type %T, want SpatialValue", got)
+		}
+		x, y, z, srid, hasZ := point.SpatialCoordinates()
+		if x != want.x || y != want.y || z != want.z || srid != want.srid || hasZ != want.hasZ {
+			t.Fatalf("decoded point coordinates = (%v,%v,%v,%d,%v), want (%v,%v,%v,%d,%v)", x, y, z, srid, hasZ, want.x, want.y, want.z, want.srid, want.hasZ)
+		}
 	}
 }

@@ -28,6 +28,31 @@ func TestCountVariants(t *testing.T) {
 	}
 }
 
+func TestCountRelationshipAfterWhereProducesZeroForNoMatches(t *testing.T) {
+	g := graph.New()
+	from, _ := g.AddNode(nil, nil)
+	to, _ := g.AddNode(nil, nil)
+	if _, err := g.AddRel("REL", from, to, graph.Properties{"code": int64(1)}); err != nil {
+		t.Fatal(err)
+	}
+	unaggregated := run(t, g, `MATCH ()-[r:REL]->() WHERE r.code = 2 RETURN r.code`)
+	if len(unaggregated.Rows) != 0 {
+		t.Fatalf("relationship WHERE returned rows for a nonmatching value: %#v", unaggregated.Rows)
+	}
+	res := run(t, g, `MATCH ()-[r:REL]->() WHERE r.code = 2 RETURN count(r)`)
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{int64(0)}) {
+		t.Fatalf("count after relationship WHERE with no matches = %#v, want [0]", got)
+	}
+	secured, err := ExecParams(g, mustParse(t, `MATCH ()-[r:REL]->() RETURN count(*)`), Params{
+		EntityAccessFilterParam: EntityAccessFilter(func(kind string, _ any, _ *graph.Graph) (bool, error) {
+			return kind != "RELATIONSHIP", nil
+		}),
+	})
+	if err != nil || !reflect.DeepEqual(col(secured, 0), []any{int64(0)}) {
+		t.Fatalf("count bypassed relationship visibility filtering: result=%#v err=%v", secured, err)
+	}
+}
+
 func TestAggregateFunctions(t *testing.T) {
 	g := fixture(t)
 	res := run(t, g, `MATCH (n) RETURN sum(n.age)`)

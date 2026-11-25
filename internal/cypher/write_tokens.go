@@ -40,6 +40,16 @@ func WriteTokens(q *Query) WriteSchemaTokens {
 			collectClauseTokens(&out, c.Clauses)
 		}
 	}
+	if q.UnionLeft != nil {
+		other := WriteTokens(q.UnionLeft)
+		appendUnique(&out.Labels, other.Labels...)
+		appendUnique(&out.Types, other.Types...)
+		appendUnique(&out.Properties, other.Properties...)
+		out.DynamicLabelExpressions = append(out.DynamicLabelExpressions, other.DynamicLabelExpressions...)
+		out.DynamicTypeExpressions = append(out.DynamicTypeExpressions, other.DynamicTypeExpressions...)
+		out.DynamicPropertyKey = out.DynamicPropertyKey || other.DynamicPropertyKey
+		out.DynamicLabelOrType = out.DynamicLabelOrType || other.DynamicLabelOrType
+	}
 	if q.Union != nil {
 		other := WriteTokens(q.Union)
 		appendUnique(&out.Labels, other.Labels...)
@@ -75,17 +85,37 @@ func collectClauseTokens(out *WriteSchemaTokens, clauses []Clause) {
 }
 
 func collectPatternTokens(out *WriteSchemaTokens, pattern Pattern) {
+	if pattern.Quantified != nil {
+		collectPatternTokens(out, pattern.Quantified.Pattern)
+		return
+	}
 	for _, elem := range pattern.Elements {
 		switch e := elem.(type) {
 		case NodeElem:
 			appendUnique(&out.Labels, e.Labels...)
 			appendDynamicExpressions(&out.DynamicLabelExpressions, &out.DynamicLabelOrType, e.DynamicLabels)
+			collectLabelExprTokens(out, e.LabelExpr)
 			appendMapKeys(out, e.Props)
 		case RelElem:
 			appendUnique(&out.Types, e.Types...)
 			appendDynamicExpressions(&out.DynamicTypeExpressions, &out.DynamicLabelOrType, e.DynamicTypes)
 			appendMapKeys(out, e.Props)
 		}
+	}
+}
+
+func collectLabelExprTokens(out *WriteSchemaTokens, expr *LabelExpr) {
+	if expr == nil {
+		return
+	}
+	switch expr.Op {
+	case "name":
+		appendUnique(&out.Labels, expr.Name)
+	case "dynamic":
+		appendDynamicExpressions(&out.DynamicLabelExpressions, &out.DynamicLabelOrType, []Expr{expr.Dynamic})
+	default:
+		collectLabelExprTokens(out, expr.Left)
+		collectLabelExprTokens(out, expr.Right)
 	}
 }
 

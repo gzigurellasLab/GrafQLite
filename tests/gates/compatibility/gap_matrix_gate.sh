@@ -114,7 +114,9 @@ awk '
 # Keep the normative evidence honest: every explicitly named Go test in the
 # contract must still exist. Generic evidence such as TCK, differential, or a
 # benchmark gate is intentionally left to the CI workflow checks above.
-test_names=$(grep -Eo 'Test[A-Za-z0-9_]+' "$matrix" | sort -u)
+# Go test functions conventionally capitalize the first character after Test;
+# requiring it avoids treating prose such as "Tests cover ..." as a symbol.
+test_names=$(grep -Eo 'Test[A-Z][A-Za-z0-9_]+' "$matrix" | sort -u)
 while IFS= read -r test_name; do
   test -n "$test_name" || continue
   if ! find . -name '*.go' -type f -print0 | xargs -0 grep -Eq "func ${test_name}\\("; then

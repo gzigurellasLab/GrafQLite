@@ -16,12 +16,18 @@ const (
 	typeList        byte = 5
 	typeTemp        byte = 6
 	typeFloat32List byte = 7
+	typeUUID        byte = 8
+	typeVector      byte = 9
 )
 
 // TemporalDecoder, when set by the query engine (e.g. cypher), converts a temporal's canonical string back into its concrete
 // typed value on decode. When nil, temporals decode to their plain canonical string form. This keeps graph free of any dependency
 // on the query language while letting every persistence backend re-hydrate stored date/time/duration values uniformly.
 var TemporalDecoder func(string) (any, error)
+
+// UUIDDecoder rehydrates UUID properties without introducing a dependency on
+// the package that owns the concrete UUID value type.
+var UUIDDecoder func([16]byte) any
 
 // AppendValue encodes a property value into buf. It returns the extended
 // slice. v must be a valid property value (see ValidateValue).
@@ -70,6 +76,37 @@ func AppendValue(buf []byte, v any) []byte {
 			binary.BigEndian.PutUint32(value[:], math.Float32bits(el))
 			buf = append(buf, value[:]...)
 		}
+	case Vector:
+		buf = append(buf, typeVector)
+		var tmp [4]byte
+		binary.BigEndian.PutUint32(tmp[:], uint32(len(t.coordinateType)))
+		buf = append(buf, tmp[:]...)
+		buf = append(buf, t.coordinateType...)
+		binary.BigEndian.PutUint32(tmp[:], uint32(len(t.coordinates)))
+		buf = append(buf, tmp[:]...)
+		for _, coordinate := range t.coordinates {
+			if number, ok := coordinate.(float32); ok {
+				coordinate = float64(number) // exactly preserves every FLOAT32 coordinate
+			}
+			buf = AppendValue(buf, coordinate)
+		}
+	case UUID:
+		buf = append(buf, typeUUID)
+		value := t.UUIDBytes()
+		buf = append(buf, value[:]...)
+	case SpatialValue:
+		x, y, z, srid, hasZ := t.SpatialCoordinates()
+		var str string
+		if hasZ {
+			str = fmt.Sprintf("point({x: %g, y: %g, z: %g, srid: %d})", x, y, z, srid)
+		} else {
+			str = fmt.Sprintf("point({x: %g, y: %g, srid: %d})", x, y, srid)
+		}
+		buf = append(buf, typeTemp)
+		var tmp [4]byte
+		binary.BigEndian.PutUint32(tmp[:], uint32(len(str)))
+		buf = append(buf, tmp[:]...)
+		buf = append(buf, str...)
 	case Temporal:
 		// Temporal values are serialized by their canonical string form.
 		buf = append(buf, typeTemp)
@@ -147,6 +184,44 @@ func DecodeValue(buf []byte) (any, int, error) {
 			out[i] = math.Float32frombits(binary.BigEndian.Uint32(buf[5+4*i : 9+4*i]))
 		}
 		return out, 5 + 4*n, nil
+	case typeVector:
+		if len(buf) < 5 {
+			return nil, 0, fmt.Errorf("graph: truncated vector coordinate type length")
+		}
+		typeLen := int(binary.BigEndian.Uint32(buf[1:5]))
+		if len(buf) < 5+typeLen+4 {
+			return nil, 0, fmt.Errorf("graph: truncated vector coordinate type")
+		}
+		coordinateType := string(buf[5 : 5+typeLen])
+		n := int(binary.BigEndian.Uint32(buf[5+typeLen : 9+typeLen]))
+		if n == 0 || n > 4096 {
+			return nil, 0, fmt.Errorf("graph: invalid vector dimension %d", n)
+		}
+		pos := 9 + typeLen
+		coordinates := make([]any, 0, n)
+		for i := 0; i < n; i++ {
+			coordinate, used, err := DecodeValue(buf[pos:])
+			if err != nil {
+				return nil, 0, fmt.Errorf("graph: vector coordinate %d: %w", i, err)
+			}
+			pos += used
+			coordinates = append(coordinates, coordinate)
+		}
+		vector := NewVector(coordinateType, coordinates)
+		if err := ValidateValue(vector); err != nil {
+			return nil, 0, fmt.Errorf("graph: invalid vector: %w", err)
+		}
+		return vector, pos, nil
+	case typeUUID:
+		if len(buf) < 17 {
+			return nil, 0, fmt.Errorf("graph: truncated UUID value")
+		}
+		var value [16]byte
+		copy(value[:], buf[1:17])
+		if UUIDDecoder != nil {
+			return UUIDDecoder(value), 17, nil
+		}
+		return value, 17, nil
 	case typeTemp:
 		if len(buf) < 5 {
 			return nil, 0, fmt.Errorf("graph: truncated temporal length")
@@ -161,6 +236,9 @@ func DecodeValue(buf []byte) (any, int, error) {
 			if rv, err := TemporalDecoder(str); err == nil {
 				return rv, 5 + n, nil
 			}
+		}
+		if point, ok := parseStoredPoint(str); ok {
+			return point, 5 + n, nil
 		}
 		return str, 5 + n, nil
 	default:

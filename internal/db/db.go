@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
 	"github.com/gzigurella/GrafQLite/internal/graph"
 	"github.com/gzigurella/GrafQLite/internal/storage"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -65,6 +68,7 @@ type storeBackend interface {
 	Snapshot() (uint64, *graph.Graph)
 	CommitTx(uint64, []storage.Mutation) error
 	CheckIntegrity() error
+	Checkpoint() error
 	Backup(string) error
 	BackupArchive(string) error
 	Close() error
@@ -109,17 +113,24 @@ const walSegmentBytes int64 = 1 << 20 // rotate WAL segments at ~1 MiB
 // WAL, then atomically publishes the new committed version — giving writers linearizability and readers
 // snapshot isolation.
 type DB struct {
-	ds            storeBackend
-	accessMu      sync.RWMutex
-	readOnly      bool
-	constraintsMu sync.RWMutex
-	constraints   []uniqueConstraint
-	indexes       []propertyIndex
-	fulltext      []graph.FulltextIndex
-	vector        []graph.VectorIndex
-	catalog       *graph.IndexCatalog
-	schemaStore   schemaStore
-	info          DatabaseInfo
+	ds             storeBackend
+	databaseName   string
+	accessMu       sync.RWMutex
+	readOnly       atomic.Bool
+	constraintsMu  sync.RWMutex
+	constraints    []uniqueConstraint
+	indexes        []propertyIndex
+	lookupIndexes  []propertyIndex
+	fulltext       []graph.FulltextIndex
+	vector         []graph.VectorIndex
+	tokens         schemaTokens
+	catalog        *graph.IndexCatalog
+	graphType      graphTypeCatalog
+	schemaStore    schemaStore
+	info           DatabaseInfo
+	writeLocks     *entityWriteLocks
+	planCacheMu    sync.RWMutex
+	explainedPlans map[string]struct{}
 }
 
 // Open opens (or creates) the database rooted at path, backed by the default in-memory storage engine.
@@ -171,6 +182,11 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
+	lookupIndexes, err := loadLookupIndexesFrom(store)
+	if err != nil {
+		_ = ds.Close()
+		return nil, err
+	}
 	fulltext, err := loadFulltextIndexesFrom(store)
 	if err != nil {
 		_ = ds.Close()
@@ -181,12 +197,23 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
+	tokens, err := loadSchemaTokensFrom(store)
+	if err != nil {
+		_ = ds.Close()
+		return nil, err
+	}
+	graphType, err := loadGraphTypeFrom(store)
+	if err != nil {
+		_ = ds.Close()
+		return nil, err
+	}
 	info, err := loadDatabaseInfoFrom(store)
 	if err != nil {
 		_ = ds.Close()
 		return nil, err
 	}
 	catalog := graph.NewIndexCatalog()
+	catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes))
 	for _, index := range fulltext {
 		catalog.PutFulltext(index)
 	}
@@ -199,7 +226,9 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
-	return &DB{ds: ds, readOnly: readOnly, constraints: constraints, indexes: indexes, fulltext: fulltext, vector: vector, catalog: catalog, schemaStore: store, info: info}, nil
+	database := &DB{ds: ds, databaseName: "gql", constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: tokens, catalog: catalog, graphType: graphType, schemaStore: store, info: info, writeLocks: newEntityWriteLocks(), explainedPlans: make(map[string]struct{})}
+	database.readOnly.Store(readOnly)
+	return database, nil
 }
 
 // Path returns the database root directory.
@@ -239,6 +268,16 @@ func (d *DB) SaveMetadata(name string, data []byte) error {
 // Cypher and therefore receives this immutable snapshot through reserved
 // context values, just like database identity metadata.
 func (d *DB) statsSchemaRows() ([]any, []any) {
+	return d.statsSchemaRowsForGraph(nil)
+}
+
+func (d *DB) statsIndexRows() []any {
+	_, current := d.ds.Snapshot()
+	indexes, _ := d.statsSchemaRowsForGraph(current)
+	return indexes
+}
+
+func (d *DB) statsSchemaRowsForGraph(g *graph.Graph) ([]any, []any) {
 	indexes := d.showIndexes()
 	indexRows := make([]any, 0, len(indexes.Rows))
 	for _, row := range indexes.Rows {
@@ -253,13 +292,14 @@ func (d *DB) statsSchemaRows() ([]any, []any) {
 		if schemaNames == nil {
 			schemaNames = []any{}
 		}
+		totalSize, uniqueSize := graphIndexCardinality(g, row[4], row[5], schemaNames, properties)
 		entry := map[string]any{
 			"updatesSinceEstimation": int64(0),
 			"indexType":              row[4],
-			"totalSize":              int64(0),
+			"totalSize":              totalSize,
 			"indexProvider":          row[8],
 			"properties":             properties,
-			"estimatedUniqueSize":    int64(0),
+			"estimatedUniqueSize":    uniqueSize,
 		}
 		if row[5] == "RELATIONSHIP" {
 			entry["relationshipTypes"] = schemaNames
@@ -287,6 +327,78 @@ func (d *DB) statsSchemaRows() ([]any, []any) {
 		constraintRows = append(constraintRows, entry)
 	}
 	return indexRows, constraintRows
+}
+
+func graphIndexCardinality(g *graph.Graph, indexType, entityType any, schemaNames, rawProperties any) (int64, int64) {
+	if g == nil || strings.EqualFold(fmt.Sprint(indexType), "LOOKUP") {
+		return 0, 0
+	}
+	properties := statsStringSlice(rawProperties)
+	if len(properties) == 0 {
+		return 0, 0
+	}
+	entityKind := strings.ToUpper(fmt.Sprint(entityType))
+	tokens := statsStringSlice(schemaNames)
+	if len(tokens) == 0 {
+		return 0, 0
+	}
+	seenEntities := make(map[uint64]struct{})
+	uniqueValues := make(map[string]struct{})
+	var totalSize int64
+	visit := func(id uint64, props graph.Properties) {
+		if _, seen := seenEntities[id]; seen {
+			return
+		}
+		seenEntities[id] = struct{}{}
+		var key strings.Builder
+		for _, property := range properties {
+			value, exists := props[property]
+			if !exists || value == nil {
+				return
+			}
+			encoded := graph.AppendValue(nil, value)
+			key.WriteString(strconv.Itoa(len(encoded)))
+			key.WriteByte(':')
+			key.Write(encoded)
+		}
+		totalSize++
+		uniqueValues[key.String()] = struct{}{}
+	}
+	for _, token := range tokens {
+		if entityKind == "RELATIONSHIP" {
+			for _, id := range g.RelIDsByType(token) {
+				relationship := g.Rel(id)
+				if relationship != nil {
+					visit(id, relationship.Props)
+				}
+			}
+			continue
+		}
+		for _, id := range g.NodesByLabel(token) {
+			node := g.Node(id)
+			if node != nil {
+				visit(id, node.Props)
+			}
+		}
+	}
+	return totalSize, int64(len(uniqueValues))
+}
+
+func statsStringSlice(value any) []string {
+	switch values := value.(type) {
+	case []string:
+		return append([]string(nil), values...)
+	case []any:
+		result := make([]string, 0, len(values))
+		for _, value := range values {
+			if name, ok := value.(string); ok {
+				result = append(result, name)
+			}
+		}
+		return result
+	default:
+		return nil
+	}
 }
 
 func firstSchemaName(value any) any {
@@ -323,6 +435,12 @@ func (d *DB) CheckIntegrity() error {
 	if _, err := loadVectorIndexesFrom(d.schemaStore); err != nil {
 		return err
 	}
+	if _, err := loadSchemaTokensFrom(d.schemaStore); err != nil {
+		return err
+	}
+	if _, err := loadGraphTypeFrom(d.schemaStore); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -333,6 +451,83 @@ func (d *DB) Backup(destination string) error {
 	defer d.constraintsMu.RUnlock()
 	return d.ds.Backup(destination)
 }
+
+// Checkpoint durably folds committed writes into the store's snapshot. It is
+// available on a standalone database handle and does not require a manager or
+// database catalog.
+func (d *DB) Checkpoint() error {
+	d.constraintsMu.RLock()
+	defer d.constraintsMu.RUnlock()
+	return d.ds.Checkpoint()
+}
+
+func (d *DB) transactionID(params cypher.Params) string {
+	if transactionID, ok := params[cypher.DatabaseTransactionIDParam].(string); ok && transactionID != "" {
+		return transactionID
+	}
+	if connection, ok := params["__gql.connection"].(map[string]any); ok {
+		if connectionID, _ := connection["connectionId"].(string); connectionID != "" {
+			return d.databaseName + "-transaction-" + connectionID
+		}
+	}
+	return d.databaseName + "-transaction-" + strconv.FormatUint(newWriteLockOwner(), 10)
+}
+
+func (d *DB) listLocks() [][]any {
+	return d.listLocksForTransaction("")
+}
+
+func (d *DB) listActiveLocks(queryID string) [][]any {
+	prefix := d.databaseName + "-query-"
+	if !strings.HasPrefix(queryID, prefix) || len(queryID) == len(prefix) {
+		return nil
+	}
+	connectionID := strings.TrimPrefix(queryID, prefix)
+	transactionID := d.databaseName + "-transaction-" + connectionID
+	locks := d.listLocksForTransaction(transactionID)
+	active := make([][]any, len(locks))
+	for index, lock := range locks {
+		active[index] = append([]any(nil), lock[:3]...)
+	}
+	return active
+}
+
+func (d *DB) listLocksForTransaction(transactionID string) [][]any {
+	snapshots := d.writeLocks.snapshot()
+	rows := make([][]any, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		if transactionID != "" && snapshot.transactionID != transactionID {
+			continue
+		}
+		resourceKind, resourceID, ok := strings.Cut(snapshot.key, ":")
+		if !ok {
+			continue
+		}
+		id, err := strconv.ParseUint(resourceID, 10, 64)
+		if err != nil {
+			continue
+		}
+		resourceType := ""
+		switch resourceKind {
+		case "0":
+			resourceType = "NODE"
+		case "1":
+			resourceType = "RELATIONSHIP"
+		default:
+			continue
+		}
+		rows = append(rows, []any{"EXCLUSIVE", resourceType, int64(id), snapshot.transactionID})
+	}
+	return rows
+}
+
+// ListLocks returns a point-in-time view of locks currently held on this
+// database handle. It is primarily used by the Bolt procedure adapter.
+func (d *DB) ListLocks() [][]any { return d.listLocks() }
+
+// ListActiveLocks reports entity locks held by the transaction associated
+// with a query ID from this database's SHOW TRANSACTIONS view.
+func (d *DB) ListActiveLocks(queryID string) [][]any { return d.listActiveLocks(queryID) }
 
 // BackupArchive creates a deterministic single-file backup container.
 func (d *DB) BackupArchive(destination string) error {
@@ -391,9 +586,7 @@ func RestoreSingleFile(source, destination string) error {
 // ReadOnly reports whether writes to this database are rejected. The setting
 // is persisted beside the database snapshot so it survives manager restarts.
 func (d *DB) ReadOnly() bool {
-	d.accessMu.RLock()
-	defer d.accessMu.RUnlock()
-	return d.readOnly
+	return d.readOnly.Load()
 }
 
 // SetReadOnly changes and persists the database access mode.
@@ -403,7 +596,7 @@ func (d *DB) SetReadOnly(readOnly bool) error {
 	if err := persistReadOnlyTo(d.schemaStore, readOnly); err != nil {
 		return err
 	}
-	d.readOnly = readOnly
+	d.readOnly.Store(readOnly)
 	return nil
 }
 

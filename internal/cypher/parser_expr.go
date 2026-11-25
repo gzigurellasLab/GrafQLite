@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 )
 
 // ---- Expressions ----
@@ -200,12 +201,83 @@ func (p *parser) parseContainment() (Expr, error) {
 // addIsNull applies a trailing IS [NOT] NULL to an operand. It binds tighter
 // than comparison operators: false = true IS NULL -> false = (true IS NULL).
 func (p *parser) addIsNull(e Expr) (Expr, error) {
+	if p.at(tColon) && p.peekN(1).kind == tColon {
+		p.pos += 2
+		typ, err := p.parseTypePredicateType()
+		if err != nil {
+			return nil, err
+		}
+		return TypePredicate{Value: e, Type: typ}, nil
+	}
 	if p.atKw("is") {
 		p.pos++
 		neg := false
 		if p.atKw("not") {
 			p.pos++
 			neg = true
+		}
+		if p.at(tColon) {
+			p.pos++
+			if _, err := p.expect(tColon, "':'"); err != nil {
+				return nil, err
+			}
+			typ, err := p.parseTypePredicateType()
+			if err != nil {
+				return nil, err
+			}
+			return TypePredicate{Value: e, Type: typ, Not: neg}, nil
+		}
+		if (p.at(tIdent) || p.at(tKeyword)) && strings.EqualFold(p.peek().text, "typed") {
+			p.pos++
+			typ, err := p.parseTypePredicateType()
+			if err != nil {
+				return nil, err
+			}
+			return TypePredicate{Value: e, Type: typ, Not: neg}, nil
+		}
+		if p.atKw("normalized") {
+			p.pos++
+			op := "IS NORMALIZED"
+			if neg {
+				op = "IS NOT NORMALIZED"
+			}
+			return BinExpr{Op: op, L: e, NormalizationForm: "NFC"}, nil
+		}
+		form := "NFC"
+		if p.at(tIdent) || p.at(tKeyword) {
+			candidate := strings.ToUpper(p.peek().text)
+			switch candidate {
+			case "NFC", "NFD", "NFKC", "NFKD":
+				form = candidate
+				p.pos++
+				if err := p.expectKw("normalized"); err != nil {
+					return nil, err
+				}
+				op := "IS NORMALIZED"
+				if neg {
+					op = "IS NOT NORMALIZED"
+				}
+				return BinExpr{Op: op, L: e, NormalizationForm: form}, nil
+			}
+		}
+		if p.atKw("labeled") {
+			p.requiresCypher25 = true
+			p.pos++
+			labels, err := p.parseLabelOr()
+			if err != nil {
+				return nil, err
+			}
+			return LabeledExpr{Value: e, Expr: labels, Not: neg}, nil
+		}
+		if neg && !p.atKw("null") {
+			// Cypher also accepts the shorter `value IS NOT labelExpression`
+			// spelling as a whole-expression negation of the label predicate.
+			p.requiresCypher25 = true
+			labels, err := p.parseLabelOr()
+			if err != nil {
+				return nil, err
+			}
+			return LabeledExpr{Value: e, Expr: labels, Not: true}, nil
 		}
 		if err := p.expectKw("null"); err != nil {
 			return nil, err
@@ -219,15 +291,129 @@ func (p *parser) addIsNull(e Expr) (Expr, error) {
 	return e, nil
 }
 
+// parseTypePredicateType reads Cypher's compound type syntax after `IS ::`,
+// `IS TYPED`, or the shorthand `::` form.
+// Type expressions contain names, unions, generic angle brackets, and the
+// optional VECTOR dimension tuple. Other tokens belong to the surrounding
+// boolean/comparison expression and are left for its parser.
+func (p *parser) parseTypePredicateType() (string, error) {
+	if !(p.at(tIdent) || p.at(tKeyword)) {
+		return "", fmt.Errorf("cypher: expected type name at %s", p.peek().String())
+	}
+	start := p.peek().pos - len(p.peek().text)
+	end := p.peek().pos
+	angleDepth, parenDepth := 0, 0
+	vectorType := false
+	for !p.atEOF() {
+		t := p.peek()
+		switch t.kind {
+		case tIdent, tKeyword:
+			word := strings.ToUpper(t.text)
+			if angleDepth == 0 && parenDepth == 0 {
+				switch word {
+				case "AND", "OR", "XOR", "IN", "IS", "AS", "THEN", "ELSE", "END",
+					"CONTAINS", "STARTS", "ENDS", "WHERE", "ORDER", "SKIP", "LIMIT",
+					"RETURN", "UNWIND", "MATCH", "CREATE", "SET", "REMOVE", "DELETE",
+					"UNION", "CALL", "NEXT", "FILTER", "FOR", "LET", "FINISH":
+					return p.typePredicateSource(start, end)
+				case "WITH", "WITHOUT":
+					if !p.isTemporalZoneContinuation(start) {
+						return p.typePredicateSource(start, end)
+					}
+				case "NOT":
+					next := p.peekN(1)
+					if !(next.kind == tKeyword || next.kind == tIdent) || !strings.EqualFold(next.text, "NULL") {
+						return p.typePredicateSource(start, end)
+					}
+				}
+			}
+			if word == "VECTOR" {
+				vectorType = true
+			}
+		case tLt:
+			angleDepth++
+		case tGt:
+			if angleDepth == 0 {
+				return p.typePredicateSource(start, end)
+			}
+			angleDepth--
+		case tPipe, tBang:
+		case tLParen:
+			if !vectorType {
+				return p.typePredicateSource(start, end)
+			}
+			parenDepth++
+		case tRParen:
+			if parenDepth == 0 {
+				return p.typePredicateSource(start, end)
+			}
+			parenDepth--
+		case tComma:
+			if parenDepth == 0 {
+				return p.typePredicateSource(start, end)
+			}
+		case tNumber:
+			if parenDepth == 0 {
+				return p.typePredicateSource(start, end)
+			}
+		default:
+			return p.typePredicateSource(start, end)
+		}
+		end = t.pos
+		if t.text == "" {
+			// Punctuation tokens are emitted before the lexer advances; word
+			// tokens, by contrast, retain their end offset.
+			end++
+		}
+		p.pos++
+	}
+	return p.typePredicateSource(start, end)
+}
+
+func (p *parser) isTemporalZoneContinuation(typeStart int) bool {
+	if typeStart < 0 || typeStart > len(p.src) {
+		return false
+	}
+	base := strings.ToUpper(strings.TrimSpace(p.src[typeStart : p.peek().pos-len(p.peek().text)]))
+	if base != "TIME" && base != "TIMESTAMP" {
+		return false
+	}
+	next, zone := p.peekN(1), p.peekN(2)
+	return (next.kind == tKeyword || next.kind == tIdent) && strings.EqualFold(next.text, "TIME") &&
+		(zone.kind == tKeyword || zone.kind == tIdent) && strings.EqualFold(zone.text, "ZONE")
+}
+
+func (p *parser) typePredicateSource(start, end int) (string, error) {
+	if end <= start {
+		return "", fmt.Errorf("cypher: expected type name at %s", p.peek().String())
+	}
+	if end > len(p.src) {
+		return "", fmt.Errorf("cypher: invalid type expression")
+	}
+	typeName := strings.TrimSpace(p.src[start:end])
+	if err := validateCypherPredicateType(typeName); err != nil {
+		return "", fmt.Errorf("cypher: invalid type predicate: %w", err)
+	}
+	// Explicit VECTOR types were introduced with Cypher 25 in Neo4j 2025.10.
+	// Keep them out of the Cypher 5 grammar even when the operand is an
+	// ordinary list (where execution would otherwise quietly return false).
+	if strings.Contains(strings.ToUpper(typeName), "VECTOR") {
+		p.requiresCypher25 = true
+	}
+	return typeName, nil
+}
+
 func (p *parser) parseAdditive() (Expr, error) {
 	left, err := p.parseMultiplicative()
 	if err != nil {
 		return nil, err
 	}
-	for p.at(tPlus) || p.at(tMinus) {
+	for p.at(tPlus) || p.at(tMinus) || p.at(tConcat) {
 		op := "+"
 		if p.at(tMinus) {
 			op = "-"
+		} else if p.at(tConcat) {
+			op = "||"
 		}
 		p.pos++
 		right, err := p.parseMultiplicative()
@@ -308,26 +494,24 @@ func (p *parser) parsePostfix() (Expr, error) {
 	for {
 		switch p.peek().kind {
 		case tColon:
-			// n:Label — boolean label check.
-			if ve, ok := e.(VarExpr); ok {
-				p.pos++ // consume ':'
-				var labels []string
-				for {
-					lbl, err := p.expectName("label name")
-					if err != nil {
-						return nil, err
-					}
-					labels = append(labels, lbl)
-					if p.at(tColon) {
-						p.pos++
-						continue
-					}
-					break
-				}
-				e = HasLabelExpr{Var: ve.Name, Labels: labels}
-				continue
+			if p.stopAtColon {
+				return e, nil
 			}
-			return e, nil
+			// `::` belongs to the type-predicate grammar handled by the outer
+			// expression parser, not to the colon label-predicate form.
+			if p.peekN(1).kind == tColon {
+				return e, nil
+			}
+			// <expr>:<label-expression> is a predicate on any Cypher
+			// expression, not only on a variable reference. Reuse the pattern
+			// label grammar so boolean, dynamic, and wildcard terms have the same
+			// semantics in MATCH and value expressions.
+			p.pos++ // consume ':'
+			labelExpr, err := p.parseLabelOr()
+			if err != nil {
+				return nil, err
+			}
+			e = LabeledExpr{Value: e, Expr: labelExpr}
 		case tDot:
 			p.pos++
 			k, err := p.expectName("property name")
@@ -393,6 +577,9 @@ func (p *parser) parseExprOpt() (Expr, error) {
 func (p *parser) parsePrimary() (Expr, error) {
 	t := p.peek()
 	switch t.kind {
+	case tInterpolatedString:
+		p.pos++
+		return p.parseInterpolatedString(t.text)
 	case tString, tNumber:
 		p.pos++
 		if t.val == int64OverflowMag {
@@ -404,6 +591,15 @@ func (p *parser) parsePrimary() (Expr, error) {
 		return ParamExpr{Name: t.text}, nil
 	case tKeyword:
 		switch strings.ToLower(t.text) {
+		case "rows", "status":
+			// ROWS and STATUS are structural in transaction modifiers, but are
+			// valid variable names in ordinary expressions and projections.
+			p.pos++
+			return VarExpr{Name: t.text}, nil
+		case "end":
+			// END closes CASE expressions, but Neo4j also accepts it as a
+			// variable in ordinary expression positions (for example ORDER BY).
+			return p.parseEndKeyword(t), nil
 		case "true":
 			p.pos++
 			return LitExpr{Val: true}, nil
@@ -433,6 +629,23 @@ func (p *parser) parsePrimary() (Expr, error) {
 				return nil, err
 			}
 			return ExistsExpr{Arg: arg}, nil
+		case "vector":
+			if p.peekN(1).kind == tLParen {
+				p.pos++
+				return p.parseCall("vector")
+			}
+			if p.peekN(1).kind == tDot {
+				p.pos++
+				qualifiedName := t.text
+				for p.at(tDot) && (p.peekN(1).kind == tIdent || p.peekN(1).kind == tKeyword) {
+					p.pos++
+					qualifiedName += "." + p.next().text
+					if p.at(tLParen) {
+						return p.parseCall(qualifiedName)
+					}
+				}
+				return nil, fmt.Errorf("cypher: unexpected %s in expression", t.text)
+			}
 		case "all", "any", "none", "single":
 			// These are keywords (UNION ALL) but also predicate functions.
 			name := strings.ToLower(t.text)
@@ -464,18 +677,29 @@ func (p *parser) parsePrimary() (Expr, error) {
 		return p.parseMapExpr()
 	case tIdent:
 		name := p.next().text
-		if p.at(tLBrace) && strings.ToLower(name) == "count" {
-			return p.parseSubquery("count")
+		if p.at(tLBrace) {
+			switch strings.ToLower(name) {
+			case "count", "collect":
+				return p.parseSubquery(strings.ToLower(name))
+			}
 		}
 		if p.at(tLParen) {
 			return p.parseCall(name)
 		}
-		// Namespaced function: date.truncate(...), duration.between(...).
-		if p.at(tDot) && (p.peekN(1).kind == tIdent || p.peekN(1).kind == tKeyword) &&
-			p.peekN(2).kind == tLParen {
-			p.pos++ // '.'
-			sub := p.next().text
-			return p.parseCall(name + "." + sub)
+		// Namespaced functions may contain multiple segments, for example
+		// date.truncate(...) and vector.similarity.cosine(...). Leave the dot
+		// untouched when the sequence is a property access instead.
+		if p.at(tDot) {
+			start := p.pos
+			qualifiedName := name
+			for p.at(tDot) && (p.peekN(1).kind == tIdent || p.peekN(1).kind == tKeyword) {
+				p.pos++ // '.'
+				qualifiedName += "." + p.next().text
+				if p.at(tLParen) {
+					return p.parseCall(qualifiedName)
+				}
+			}
+			p.pos = start
 		}
 		return VarExpr{Name: name}, nil
 	case tStar:
@@ -483,6 +707,160 @@ func (p *parser) parsePrimary() (Expr, error) {
 		return StarExpr{}, nil
 	}
 	return nil, fmt.Errorf("cypher: unexpected %s in expression", t.String())
+}
+
+func (p *parser) parseEndKeyword(t token) Expr {
+	p.pos++
+	return VarExpr{Name: t.text}
+}
+
+func (p *parser) parseInterpolatedString(body string) (Expr, error) {
+	parts := make([]Expr, 0, 4)
+	var literal strings.Builder
+	flushLiteral := func() error {
+		if literal.Len() == 0 {
+			return nil
+		}
+		decoded, err := decodeInterpolatedLiteral(literal.String())
+		if err != nil {
+			return err
+		}
+		parts = append(parts, LitExpr{Val: decoded})
+		literal.Reset()
+		return nil
+	}
+	for position := 0; position < len(body); {
+		if body[position] == '\\' && position+1 < len(body) && (body[position+1] == '{' || body[position+1] == '}') {
+			literal.WriteByte(body[position])
+			literal.WriteByte(body[position+1])
+			position += 2
+			continue
+		}
+		if body[position] != '{' {
+			r, size := utf8.DecodeRuneInString(body[position:])
+			literal.WriteRune(r)
+			position += size
+			continue
+		}
+		if err := flushLiteral(); err != nil {
+			return nil, err
+		}
+		end, err := interpolationExpressionEnd(body, position+1)
+		if err != nil {
+			return nil, err
+		}
+		expressionSource := strings.TrimSpace(body[position+1 : end])
+		if expressionSource == "" {
+			return nil, fmt.Errorf("cypher: string interpolation requires a non-empty expression")
+		}
+		tokens, err := lex(expressionSource)
+		if err != nil {
+			return nil, fmt.Errorf("cypher: invalid string interpolation expression: %w", err)
+		}
+		inner := &parser{src: expressionSource, toks: tokens}
+		expression, err := inner.parseExpr()
+		if err != nil {
+			return nil, fmt.Errorf("cypher: invalid string interpolation expression: %w", err)
+		}
+		if !inner.atEOF() {
+			return nil, fmt.Errorf("cypher: unexpected %s in string interpolation expression", inner.peek().String())
+		}
+		parts = append(parts, CallExpr{Name: "__stringinterpolate", Args: []Expr{expression}})
+		position = end + 1
+	}
+	if err := flushLiteral(); err != nil {
+		return nil, err
+	}
+	if len(parts) == 0 {
+		return LitExpr{Val: ""}, nil
+	}
+	result := parts[0]
+	for _, part := range parts[1:] {
+		result = BinExpr{Op: "||", L: result, R: part}
+	}
+	return result, nil
+}
+
+func interpolationExpressionEnd(body string, start int) (int, error) {
+	depth := 0
+	var quote byte
+	for position := start; position < len(body); position++ {
+		char := body[position]
+		if quote != 0 {
+			if char == '\\' {
+				position++
+				continue
+			}
+			if char == quote {
+				if quote == '`' && position+1 < len(body) && body[position+1] == '`' {
+					position++
+					continue
+				}
+				quote = 0
+			}
+			continue
+		}
+		switch char {
+		case '\'', '"', '`':
+			if char != '`' && interpolationQuotePrefix(body, position) {
+				end, err := interpolatedStringEnd(body, position+1, char)
+				if err != nil {
+					return 0, err
+				}
+				position = end
+			} else {
+				quote = char
+			}
+		case '{':
+			depth++
+		case '}':
+			if depth == 0 {
+				return position, nil
+			}
+			depth--
+		}
+	}
+	return 0, fmt.Errorf("cypher: unterminated string interpolation expression")
+}
+
+// interpolationQuotePrefix reports whether the quote at position begins a
+// nested s'...' / s"..." literal rather than an ordinary quoted expression
+// value. Nested interpolated literals contain their own brace-delimited
+// expressions, so treating them as opaque quoted strings would mistake a
+// quote inside one of those expressions for the literal's closing quote.
+func interpolationQuotePrefix(source string, position int) bool {
+	if position == 0 || (source[position-1] != 's' && source[position-1] != 'S') {
+		return false
+	}
+	if position == 1 {
+		return true
+	}
+	previous := source[position-2]
+	return !((previous >= 'a' && previous <= 'z') || (previous >= 'A' && previous <= 'Z') ||
+		(previous >= '0' && previous <= '9') || previous == '_' || previous == '$')
+}
+
+// interpolatedStringEnd returns the closing quote of a nested interpolated
+// literal, recursively skipping each embedded expression while respecting
+// escapes. The caller resumes scanning immediately after that quote.
+func interpolatedStringEnd(source string, start int, quote byte) (int, error) {
+	for position := start; position < len(source); position++ {
+		if source[position] == '\\' {
+			position++
+			continue
+		}
+		switch source[position] {
+		case quote:
+			return position, nil
+		case '{':
+			end, err := interpolationExpressionEnd(source, position+1)
+			if err != nil {
+				return 0, err
+			}
+			position = end
+		}
+	}
+	return 0, fmt.Errorf("cypher: unterminated nested interpolated string")
 }
 
 func (p *parser) parseCase() (Expr, error) {
@@ -497,9 +875,31 @@ func (p *parser) parseCase() (Expr, error) {
 	}
 	for p.atKw("when") {
 		p.pos++
-		w, err := p.parseExpr()
-		if err != nil {
-			return nil, err
+		clause := CaseWhen{}
+		if c.Operand != nil && isExtendedCaseComparatorStart(p) {
+			for {
+				comparison, err := p.parseCaseComparator()
+				if err != nil {
+					return nil, err
+				}
+				clause.Comparisons = append(clause.Comparisons, comparison)
+				if !p.at(tComma) {
+					break
+				}
+				p.pos++
+			}
+		} else {
+			for {
+				w, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				clause.Comparisons = append(clause.Comparisons, CaseComparator{Op: "=", Value: w})
+				if !p.at(tComma) {
+					break
+				}
+				p.pos++
+			}
 		}
 		if err := p.expectKw("then"); err != nil {
 			return nil, err
@@ -508,7 +908,12 @@ func (p *parser) parseCase() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.Whens = append(c.Whens, CaseWhen{When: w, Then: th})
+		clause.Then = th
+		if len(clause.Comparisons) == 1 && clause.Comparisons[0].Op == "=" {
+			clause.When = clause.Comparisons[0].Value
+			clause.Comparisons = nil
+		}
+		c.Whens = append(c.Whens, clause)
 	}
 	if len(c.Whens) == 0 {
 		return nil, fmt.Errorf("cypher: CASE requires at least one WHEN")
@@ -527,13 +932,157 @@ func (p *parser) parseCase() (Expr, error) {
 	return c, nil
 }
 
+func isExtendedCaseComparatorStart(p *parser) bool {
+	if p.at(tEq) || p.at(tNeq) || p.at(tLt) || p.at(tLe) || p.at(tGt) || p.at(tGe) || p.at(tMatch) {
+		return true
+	}
+	return p.atKw("is") || p.atKw("starts") || p.atKw("ends")
+}
+
+func (p *parser) parseCaseComparator() (CaseComparator, error) {
+	comparison := CaseComparator{Op: "="}
+	switch p.peek().kind {
+	case tEq, tNeq, tLt, tLe, tGt, tGe, tMatch:
+		comparison.Op = map[tokKind]string{
+			tEq: "=", tNeq: "<>", tLt: "<", tLe: "<=", tGt: ">", tGe: ">=", tMatch: "=~",
+		}[p.peek().kind]
+		p.pos++
+	case tKeyword, tIdent:
+		if p.atKw("starts") || p.atKw("ends") {
+			comparison.Op = strings.ToUpper(p.peek().text) + " WITH"
+			p.pos++
+			if err := p.expectKw("with"); err != nil {
+				return CaseComparator{}, err
+			}
+		} else if p.atKw("is") {
+			p.pos++
+			if p.atKw("not") {
+				comparison.Negated = true
+				p.pos++
+			}
+			switch {
+			case p.atKw("null"):
+				comparison.Op = "IS NULL"
+				if comparison.Negated {
+					comparison.Op = "IS NOT NULL"
+				}
+				p.pos++
+				return comparison, nil
+			case p.atWord("typed"):
+				comparison.Op = "IS TYPED"
+				if comparison.Negated {
+					comparison.Op = "IS NOT TYPED"
+				}
+				p.pos++
+				typ, err := p.parseTypePredicateType()
+				if err != nil {
+					return CaseComparator{}, err
+				}
+				comparison.Type = typ
+				return comparison, nil
+			case p.at(tColon):
+				p.requiresCypher25 = true
+				comparison.Op = "IS TYPED"
+				if comparison.Negated {
+					comparison.Op = "IS NOT TYPED"
+				}
+				p.pos++
+				if _, err := p.expect(tColon, "':'"); err != nil {
+					return CaseComparator{}, err
+				}
+				typ, err := p.parseTypePredicateType()
+				if err != nil {
+					return CaseComparator{}, err
+				}
+				comparison.Type = typ
+				return comparison, nil
+			case p.atKw("labeled"):
+				p.requiresCypher25 = true
+				comparison.Op = "IS LABELED"
+				if comparison.Negated {
+					comparison.Op = "IS NOT LABELED"
+				}
+				p.pos++
+				labels, err := p.parseLabelOr()
+				if err != nil {
+					return CaseComparator{}, err
+				}
+				comparison.Labeled = &labels
+				return comparison, nil
+			case p.atKw("normalized") || isNormalizationFormToken(p):
+				comparison.Op = "IS NORMALIZED"
+				comparison.NormalizationPredicate = true
+				comparison.NormalizationForm = "NFC"
+				if comparison.Negated {
+					comparison.Op = "IS NOT NORMALIZED"
+				}
+				if isNormalizationFormToken(p) {
+					comparison.NormalizationForm = strings.ToUpper(p.peek().text)
+					p.pos++
+				}
+				if err := p.expectKw("normalized"); err != nil {
+					return CaseComparator{}, err
+				}
+				return comparison, nil
+			default:
+				return CaseComparator{}, fmt.Errorf("cypher: expected NULL, TYPED, LABELED, or NORMALIZED after IS in extended CASE")
+			}
+		} else {
+			return CaseComparator{}, fmt.Errorf("cypher: unsupported extended CASE comparator")
+		}
+	default:
+		return CaseComparator{}, fmt.Errorf("cypher: expected extended CASE comparator at %s", p.peek().String())
+	}
+	value, err := p.parseExpr()
+	if err != nil {
+		return CaseComparator{}, err
+	}
+	comparison.Value = value
+	return comparison, nil
+}
+
+func isNormalizationFormToken(p *parser) bool {
+	if !(p.at(tIdent) || p.at(tKeyword)) {
+		return false
+	}
+	switch strings.ToUpper(p.peek().text) {
+	case "NFC", "NFD", "NFKC", "NFKD":
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *parser) parseCall(name string) (Expr, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return nil, err
 	}
 	lower := strings.ToLower(name)
+	if lower == "trim" {
+		return p.parseTrimCall()
+	}
+	if lower == "property_exists" {
+		element, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(tComma, "','"); err != nil {
+			return nil, err
+		}
+		property, err := p.expectName("property name")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(tRParen, "')'"); err != nil {
+			return nil, err
+		}
+		return CallExpr{Name: lower, Args: []Expr{element, LitExpr{Val: property}}}, nil
+	}
 	if lower == "reduce" {
 		return p.parseReduce()
+	}
+	if lower == "allreduce" {
+		return p.parseAllReduce()
 	}
 	call := CallExpr{Name: lower}
 	if p.atKw("distinct") {
@@ -545,7 +1094,16 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		call.Star = true
 	} else if !p.at(tRParen) {
 		for {
-			a, err := p.parseExpr()
+			metricArgument := (lower == "vector_distance" && len(call.Args) == 2) || (lower == "vector_norm" && len(call.Args) == 1)
+			coordinateTypeArgument := lower == "vector" && len(call.Args) == 2
+			normalizationFormArgument := lower == "normalize" && len(call.Args) == 1
+			var a Expr
+			var err error
+			if (metricArgument || coordinateTypeArgument || normalizationFormArgument) && (p.at(tIdent) || p.at(tKeyword)) {
+				a = LitExpr{Val: strings.ToUpper(p.next().text)}
+			} else {
+				a, err = p.parseExpr()
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -560,5 +1118,80 @@ func (p *parser) parseCall(name string) (Expr, error) {
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err
 	}
+	if err := validateDurationFunctionArity(lower, len(call.Args), p.cypherVersion); err != nil {
+		return nil, err
+	}
 	return call, nil
+}
+
+func validateDurationFunctionArity(name string, argumentCount int, cypherVersion string) error {
+	version := strings.ToUpper(strings.TrimSpace(cypherVersion))
+	version = strings.TrimSpace(strings.TrimPrefix(version, "CYPHER"))
+	if strings.EqualFold(name, "duration") && (argumentCount > 2 || (argumentCount == 2 && version != "25")) {
+		return fmt.Errorf("cypher: function call does not provide the required number of arguments: expected 1 got 2")
+	}
+	return nil
+}
+
+// parseTrimCall handles both the simple trim(input) spelling and Cypher's
+// grammar form trim([LEADING|TRAILING|BOTH] [characters] FROM input).
+func (p *parser) parseTrimCall() (Expr, error) {
+	if p.at(tRParen) {
+		p.pos++
+		return CallExpr{Name: "trim"}, nil
+	}
+	direction := "BOTH"
+	hasDirection := false
+	if p.at(tIdent) || p.at(tKeyword) {
+		switch strings.ToUpper(p.peek().text) {
+		case "LEADING", "TRAILING", "BOTH":
+			direction = strings.ToUpper(p.next().text)
+			hasDirection = true
+		}
+	}
+	if p.atKw("from") {
+		p.pos++
+		input, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(tRParen, "')'"); err != nil {
+			return nil, err
+		}
+		return normalizedTrimCall(input, nil, direction, false), nil
+	}
+	first, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if p.atKw("from") {
+		p.pos++
+		input, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(tRParen, "')'"); err != nil {
+			return nil, err
+		}
+		return normalizedTrimCall(input, first, direction, true), nil
+	}
+	if hasDirection {
+		return nil, fmt.Errorf("cypher: trim(%s ...) requires FROM", direction)
+	}
+	if p.at(tComma) {
+		return nil, fmt.Errorf("cypher: trim character syntax requires FROM")
+	}
+	if _, err := p.expect(tRParen, "')'"); err != nil {
+		return nil, err
+	}
+	return CallExpr{Name: "trim", Args: []Expr{first}}, nil
+}
+
+func normalizedTrimCall(input, characters Expr, direction string, hasCharacters bool) CallExpr {
+	if characters == nil {
+		characters = LitExpr{Val: nil}
+	}
+	return CallExpr{Name: "trim", Args: []Expr{
+		input, characters, LitExpr{Val: direction}, LitExpr{Val: hasCharacters},
+	}}
 }

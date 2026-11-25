@@ -274,6 +274,7 @@ jobs:
         options: >-
           --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:7474 || exit 1"
           --health-interval 10s --health-timeout 5s --health-retries 20
+          --add-host=host.docker.internal:host-gateway
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -314,16 +315,25 @@ jobs:
           python3 tests/differential/neo4j/python/differential_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
-            --user neo4j --password password | tee "$RUNNER_TEMP/differential.out"
-          grep -Eq 'DIFFERENTIAL SUMMARY: .*failed=0 .*corpus=127$' "$RUNNER_TEMP/differential.out"
+            --user neo4j --password password --allow-reset | tee "$RUNNER_TEMP/differential.out"
+          grep -Eq 'DIFFERENTIAL SUMMARY: .*failed=0 .*corpus=137$' "$RUNNER_TEMP/differential.out"
           case "${{ matrix.neo4j.version }}" in
             5.20-community|5.22-community|5.24-community)
-              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=7 .*corpus=127$' "$RUNNER_TEMP/differential.out"
+              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=10 .*corpus=137$' "$RUNNER_TEMP/differential.out"
               ;;
             5.26-community)
-              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=0 .*corpus=127$' "$RUNNER_TEMP/differential.out"
+              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=3 .*corpus=137$' "$RUNNER_TEMP/differential.out"
               ;;
           esac
+      - name: Verify single-file LOAD CSV behavior
+        env:
+          PYTHONPATH: tests/differential/neo4j/python
+        run: |
+          python3 tests/differential/neo4j/python/load_csv_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --fixture-bind 0.0.0.0 \
+            --fixture-host host.docker.internal
       - name: Run JavaScript driver interop
         env:
           GRAPHDB_URI: bolt://127.0.0.1:7688
@@ -356,6 +366,277 @@ jobs:
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
+      - name: Verify indexed planner membership estimates (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/planner_membership_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password
+      - name: Verify interior-anchor estimates across graph populations (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        env:
+          NEO4J_URI: bolt://127.0.0.1:7687
+          INTERIOR_ESTIMATE_ONLY: "1"
+          INTERIOR_REQUIRE_PROFILE_HITS: "1"
+        run: |
+          INTERIOR_EXTRA_ROOT_NODES=5 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_TARGET_NODES=5 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=5 INTERIOR_EXTRA_TARGET_NODES=5 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_ESTIMATE_ONLY=1 INTERIOR_EXTRA_TARGET_NODES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_ESTIMATE_ONLY=1 INTERIOR_EXTRA_TARGET_NODES=4 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_ESTIMATE_ONLY=1 INTERIOR_EXTRA_TARGET_NODES=10 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_BACKGROUND_NODES=5 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_BACKGROUND_NODES=100 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_BACKGROUND_NODES=1000 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_BACKGROUND_NODES=10000 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+      - name: Verify label PROFILE counter parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/planner_membership_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 \
+            --user neo4j --password password --profile-only
+      - name: Verify label-subtraction residual PROFILE parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        env:
+          NEO4J_URI: bolt://127.0.0.1:7687
+          NEO4J_DATABASE: neo4j
+          NEO4J_USER: neo4j
+          NEO4J_PASSWORD: password
+        run: go run ./tests/differential/neo4j/planner_label_subtraction_profile
+      - name: Verify self-loop planner and PROFILE parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        env:
+          NEO4J_URI: bolt://127.0.0.1:7687
+        run: |
+          go test ./tests/differential/neo4j/planner_self_loop_parity -count=1
+          go run ./tests/differential/neo4j/planner_self_loop_parity
+      - name: Verify label-expression PROFILE parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          go run ./tests/differential/neo4j/planner_label_expr_profile_probe \
+            bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
+      - name: Verify function catalog parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          go run ./tests/differential/neo4j/function_catalog_parity.go \
+            -neo4j bolt://127.0.0.1:7687 \
+            -gql bolt://127.0.0.1:7688 \
+            -neo4j-database neo4j -gql-database gql \
+            -user neo4j -password password -strict -strict-metadata -strict-names
+      - name: Verify complete procedure catalog parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          go run ./tests/differential/neo4j/procedure_catalog_parity \
+            -neo4j bolt://127.0.0.1:7687 \
+            -gql bolt://127.0.0.1:7688 \
+            -neo4j-database neo4j -gql-database gql \
+            -user neo4j -password password -strict -strict-metadata
+      - name: Verify Enterprise privilege catalog parity
+        if: ${{ vars.NEO4J_ENTERPRISE_URI != '' }}
+        env:
+          NEO4J_ENTERPRISE_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_ENTERPRISE_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_ENTERPRISE_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          python3 tests/differential/neo4j/python/privilege_catalog_parity.py \
+            --neo4j "$NEO4J_ENTERPRISE_URI" \
+            --gql bolt://127.0.0.1:7688 \
+            --gql-user neo4j --gql-password password \
+            --neo4j-user "${NEO4J_ENTERPRISE_USER:-neo4j}" \
+            --neo4j-password "${NEO4J_ENTERPRISE_PASSWORD:-password}"
+      - name: Verify single and plural graph privilege parity (Neo4j Enterprise)
+        if: ${{ vars.NEO4J_ENTERPRISE_URI != '' }}
+        env:
+          NEO4J_ENTERPRISE_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_ENTERPRISE_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_ENTERPRISE_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          python3 tests/differential/neo4j/python/plural_graph_privilege_parity.py \
+            --neo4j "$NEO4J_ENTERPRISE_URI" \
+            --gql bolt://127.0.0.1:7688 \
+            --neo4j-user "${NEO4J_ENTERPRISE_USER:-neo4j}" \
+            --neo4j-password "${NEO4J_ENTERPRISE_PASSWORD:-password}" \
+            --gql-user neo4j --gql-password password --gql-database gql
+      - name: Verify expanded interior-anchor estimates (Neo4j Enterprise)
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+          INTERIOR_ESTIMATE_ONLY: "1"
+          INTERIOR_REQUIRE_PROFILE_HITS: "1"
+          INTERIOR_RUNTIME: pipelined
+          INTERIOR_ESTIMATE_EXTRA_FIXTURES: qpp,range,range-populations
+          INTERIOR_EXTRA_ROOT_NODES: "5"
+        run: go run ./tests/differential/neo4j/planner_interior_anchor_parity
+      - name: Verify interior-anchor fan-out order and PROFILE parity (Neo4j Enterprise)
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+          INTERIOR_REQUIRE_PROFILE_HITS: "1"
+          INTERIOR_RUNTIME: pipelined
+        run: |
+          INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_ESTIMATE_ONLY=1 INTERIOR_EXTRA_ROOT_NODES=127 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_ESTIMATE_ONLY=1 INTERIOR_EXTRA_ROOT_NODES=255 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=1 INTERIOR_EXTRA_S_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=2 INTERIOR_EXTRA_S_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=5 INTERIOR_EXTRA_S_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=2 INTERIOR_EXTRA_S_EDGE_COPIES=1 INTERIOR_EXTRA_TARGET_NODES=10 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=1 INTERIOR_EXTRA_S_EDGE_COPIES=2 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=1 INTERIOR_EXTRA_S_EDGE_COPIES=3 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=3 INTERIOR_EXTRA_S_EDGE_COPIES=2 INTERIOR_EXTRA_TARGET_NODES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=10 INTERIOR_EXTRA_S_EDGE_COPIES=1 INTERIOR_EXTRA_TARGET_NODES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=8 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=9 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=10 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_SKEW_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=9 INTERIOR_EXTRA_TARGET_NODES=10 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=1 INTERIOR_EXTRA_TARGET_NODES=10 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=2 INTERIOR_EXTRA_TARGET_NODES=10 INTERIOR_EXTRA_S_EDGE_COPIES=1 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=1 INTERIOR_EXTRA_TARGET_NODES=1 INTERIOR_EXTRA_S_EDGE_COPIES=1 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=2 INTERIOR_EXTRA_TARGET_NODES=10 INTERIOR_EXTRA_M_EDGE_COPIES=1 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=10 INTERIOR_EXTRA_TARGET_NODES=10 INTERIOR_EXTRA_S_EDGE_COPIES=1 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=10 INTERIOR_EXTRA_TARGET_NODES=1 INTERIOR_EXTRA_S_EDGE_COPIES=1 INTERIOR_EXTRA_R_EDGE_COPIES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=2 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=10 INTERIOR_EXTRA_TARGET_NODES=10 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=100 INTERIOR_EXTRA_TARGET_NODES=10 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=100 INTERIOR_EXTRA_TARGET_NODES=100 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=100 INTERIOR_EXTRA_TARGET_NODES=100 INTERIOR_EXTRA_R_EDGE_COPIES=2 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=100 INTERIOR_EXTRA_TARGET_NODES=100 INTERIOR_EXTRA_R_EDGE_COPIES=6 INTERIOR_LIMIT=40 INTERIOR_QUERY_ONLY='MATCH / four bound interior nodes' go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=100 INTERIOR_EXTRA_TARGET_NODES=100 INTERIOR_EXTRA_R_EDGE_COPIES=7 INTERIOR_LIMIT=40 INTERIOR_QUERY_ONLY='MATCH / four bound interior nodes' go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=100 INTERIOR_EXTRA_TARGET_NODES=100 INTERIOR_EXTRA_R_EDGE_COPIES=8 INTERIOR_LIMIT=40 INTERIOR_QUERY_ONLY='MATCH / four bound interior nodes' go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_ROOT_NODES=100 INTERIOR_EXTRA_TARGET_NODES=100 INTERIOR_EXTRA_R_EDGE_COPIES=9 INTERIOR_LIMIT=40 INTERIOR_QUERY_ONLY='MATCH / four bound interior nodes' go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=20 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=40 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=50 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=63 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=64 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=100 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=106 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=120 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=127 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=128 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=129 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=142 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=143 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=166 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_R_EDGE_COPIES=201 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_ESTIMATE_ONLY=1 INTERIOR_LABEL_SELECTIVITY_ONLY=1 INTERIOR_EXTRA_R_EDGE_COPIES=119 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_ESTIMATE_ONLY=1 INTERIOR_LABEL_SELECTIVITY_ONLY=1 INTERIOR_EXTRA_R_EDGE_COPIES=120 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_TARGET_NODES=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_EXTRA_TARGET_NODES=10 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+          INTERIOR_BOUND_SOURCE_LABEL_PROBE=1 go run ./tests/differential/neo4j/planner_interior_anchor_parity
+      - name: Verify row-bound dynamic-label estimates (Neo4j Enterprise)
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          RBDL_NODE_COUNT=0 RBDL_PROJECTION=count go run ./tests/differential/neo4j/planner_rowbound_dynamic_label
+          RBDL_NODE_COUNT=1 go run ./tests/differential/neo4j/planner_rowbound_dynamic_label
+          RBDL_NODE_COUNT=21 go run ./tests/differential/neo4j/planner_rowbound_dynamic_label
+          RBDL_NODE_COUNT=128 go run ./tests/differential/neo4j/planner_rowbound_dynamic_label
+          RBDL_NODE_COUNT=257 go run ./tests/differential/neo4j/planner_rowbound_dynamic_label
+          RBDL_NODE_COUNT=1000 RBDL_PROJECTION=property go run ./tests/differential/neo4j/planner_rowbound_dynamic_label
+      - name: Verify concurrent transactional status parity (Neo4j Enterprise)
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_ENTERPRISE_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_ENTERPRISE_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_ENTERPRISE_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          python3 tests/differential/neo4j/python/transaction_retry_report_status_parity.py \
+            --neo4j "$NEO4J_ENTERPRISE_URI" \
+            --gql bolt://127.0.0.1:7688 \
+            --neo4j-database neo4j --gql-database gql --reuse-databases \
+            --neo4j-password "${NEO4J_ENTERPRISE_PASSWORD:-password}" \
+            --gql-password password
+      - name: Verify transactional option expression parity (Neo4j Enterprise)
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: go run ./tests/differential/neo4j/transaction_batch_size_parity
+      - name: Verify Enterprise auth-rule lifecycle and authorization parity
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_ENTERPRISE_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_ENTERPRISE_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_ENTERPRISE_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          # Auth rules and local user/role administration are exercised against
+          # a single .gqlite file. Only the Neo4j oracle uses its system database.
+          python3 tests/differential/neo4j/python/auth_rule_parity.py \
+            --neo4j "$NEO4J_ENTERPRISE_URI" \
+            --gql bolt://127.0.0.1:7688 \
+            --neo4j-database system --gql-database gql \
+            --neo4j-user "${NEO4J_ENTERPRISE_USER:-neo4j}" \
+            --neo4j-password "${NEO4J_ENTERPRISE_PASSWORD:-password}" \
+            --gql-user neo4j \
+            --gql-password password
+      - name: Verify Enterprise graph property privilege enforcement
+        if: ${{ vars.NEO4J_ENTERPRISE_URI != '' }}
+        env:
+          NEO4J_ENTERPRISE_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_ENTERPRISE_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_ENTERPRISE_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          # This corpus includes DBMS/database lifecycle, server, and alias
+          # commands; exercise that optional catalog surface via serve-root.
+          python3 tests/differential/neo4j/python/privilege_enforcement_parity.py \
+            --neo4j "$NEO4J_ENTERPRISE_URI" \
+            --gql bolt://127.0.0.1:7689 \
+            --neo4j-database neo4j --gql-database gql \
+            --neo4j-user "${NEO4J_ENTERPRISE_USER:-neo4j}" \
+            --neo4j-password "${NEO4J_ENTERPRISE_PASSWORD:-password}" \
+            --gql-user neo4j --gql-password password
+      - name: Verify Cypher 25 syntax and behavior parity (Neo4j Enterprise)
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_ENTERPRISE_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_ENTERPRISE_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_ENTERPRISE_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          python3 tests/differential/neo4j/python/cypher25_syntax_parity.py \
+            --neo4j "$NEO4J_ENTERPRISE_URI" \
+            --gql bolt://127.0.0.1:7688 \
+            --neo4j-user "${NEO4J_ENTERPRISE_USER:-neo4j}" \
+            --neo4j-password "${NEO4J_ENTERPRISE_PASSWORD:-password}" \
+            --gql-user neo4j --gql-password password
+      - name: Verify inline pattern predicate scope (Neo4j Enterprise)
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_ENTERPRISE_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_ENTERPRISE_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_ENTERPRISE_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          go run ./tests/differential/neo4j/pattern_inline_scope_parity \
+            -neo4j "$NEO4J_ENTERPRISE_URI" \
+            -gql bolt://127.0.0.1:7688 \
+            -neo4j-database neo4j -gql-database gql \
+            -neo4j-user "${NEO4J_ENTERPRISE_USER:-neo4j}" \
+            -neo4j-password "${NEO4J_ENTERPRISE_PASSWORD:-password}" \
+            -gql-user neo4j -gql-password password
+      - name: Verify graph-type grammar, lifecycle, and enforcement parity
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_ENTERPRISE_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_ENTERPRISE_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_ENTERPRISE_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: |
+          python3 tests/differential/neo4j/python/graph_type_parity.py \
+            --neo4j "$NEO4J_ENTERPRISE_URI" \
+            --gql bolt://127.0.0.1:7688 \
+            --neo4j-user "${NEO4J_ENTERPRISE_USER:-neo4j}" \
+            --neo4j-password "${NEO4J_ENTERPRISE_PASSWORD:-password}" \
+            --gql-user neo4j --gql-password password
       - name: Verify authenticated administration parity
         run: |
           python3 tests/differential/neo4j/python/admin_parity.py \
@@ -392,6 +673,13 @@ jobs:
           python3 tests/differential/neo4j/python/database_lifecycle_parity.py \
             --gql bolt://127.0.0.1:7689 \
             --user neo4j --password password
+      - name: Verify clear-data database recreation parity (Neo4j Enterprise)
+        if: matrix.neo4j.version == '5.26-community' && vars.NEO4J_ENTERPRISE_URI != ''
+        env:
+          NEO4J_URI: ${{ vars.NEO4J_ENTERPRISE_URI }}
+          NEO4J_USER: ${{ vars.NEO4J_ENTERPRISE_USER }}
+          NEO4J_PASSWORD: ${{ secrets.NEO4J_ENTERPRISE_PASSWORD }}
+        run: go run ./tests/differential/neo4j/database_recreate_parity
 
   disk-benchmarks:
     name: Disk storage benchmarks

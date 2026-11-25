@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
@@ -45,6 +46,8 @@ func TestSemanticValidPathsNotRejected(t *testing.T) {
 		`MATCH (n) RETURN count(*)`,
 		`MATCH (n) WITH n.x AS x, count(*) AS c RETURN x, c`,
 		`MATCH (n) RETURN n.x AS x ORDER BY x`,
+		`MATCH (n) RETURN DISTINCT n.x ORDER BY n.x`,
+		`MATCH (n) RETURN DISTINCT n.x AS x ORDER BY n.x`,
 		`MATCH p = (n)-->(m) RETURN length(p)`,
 		`MATCH (n) WITH n MATCH (n)-->(m) RETURN m`,
 	}
@@ -52,6 +55,274 @@ func TestSemanticValidPathsNotRejected(t *testing.T) {
 		if err := runErr(t, g, q); err != nil {
 			t.Fatalf("unexpected error for valid %q: %v", q, err)
 		}
+	}
+}
+
+func TestSemanticDistinctOrderByOnlyUsesProjectedExpressions(t *testing.T) {
+	g := fixture(t)
+	for _, query := range []string{
+		`MATCH (n) RETURN DISTINCT n.x ORDER BY n.x`,
+		`MATCH (n) RETURN DISTINCT n.x AS x ORDER BY n.x`,
+	} {
+		if err := runErr(t, g, query); err != nil {
+			t.Errorf("projected DISTINCT ordering %q rejected: %v", query, err)
+		}
+	}
+	for _, query := range []string{
+		`MATCH (n) RETURN DISTINCT n.x ORDER BY n.y`,
+		`MATCH (n) RETURN DISTINCT n.x AS x ORDER BY n.y`,
+	} {
+		if err := runErr(t, g, query); err == nil {
+			t.Errorf("unprojected DISTINCT ordering %q was accepted", query)
+		}
+	}
+}
+
+func TestReturnDistinctOrderBySourceExpressionExecutes(t *testing.T) {
+	g := graph.New()
+	for _, group := range []int64{2, 1, 2, 0} {
+		if _, err := g.AddNode([]string{"Person"}, graph.Properties{"grp": group}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, query := range []string{
+		`MATCH (n:Person) RETURN DISTINCT n.grp ORDER BY n.grp`,
+		`MATCH (n:Person) RETURN DISTINCT n.grp AS grp ORDER BY n.grp`,
+	} {
+		result, err := Exec(g, mustParseT(t, query))
+		if err != nil {
+			t.Fatalf("execute %q: %v", query, err)
+		}
+		if len(result.Rows) != 3 || result.Rows[0][0] != int64(0) || result.Rows[1][0] != int64(1) || result.Rows[2][0] != int64(2) {
+			t.Errorf("%q rows = %#v, want ordered distinct groups 0, 1, 2", query, result.Rows)
+		}
+	}
+}
+
+func TestSemanticRejectsMapAdditionAsSyntaxTypeMismatch(t *testing.T) {
+	for _, query := range []string{
+		`RETURN {outer: {left: 1}} + {outer: {right: 2}}`,
+		`WITH {a: 1} AS left, {b: 2} AS right RETURN left + right`,
+	} {
+		err := runErr(t, graph.New(), query)
+		if err == nil || !strings.Contains(err.Error(), "Type mismatch: expected List<T> but was Map") {
+			t.Errorf("map addition error = %v for %q; want a static type mismatch", err, query)
+		}
+	}
+	_, err := ExecParams(graph.New(), mustParse(t, `RETURN $left + $right`), Params{
+		"left": map[string]any{"a": int64(1)}, "right": map[string]any{"b": int64(2)},
+	})
+	if err == nil || !strings.Contains(err.Error(), "Type mismatch: expected List<T> but was Map") {
+		t.Fatalf("map parameter addition error = %v; want a runtime type mismatch", err)
+	}
+}
+
+func TestSemanticRejectsKnownInvalidAdditionTypes(t *testing.T) {
+	for _, query := range []string{
+		`RETURN true + 1`,
+		`RETURN {a: 1} + 1`,
+		`RETURN 1 + {a: 1}`,
+		`RETURN "value=" + {a: 1}`,
+		`RETURN {a: 1} + "value="`,
+	} {
+		err := runErr(t, graph.New(), query)
+		if err == nil || !strings.Contains(err.Error(), "Type mismatch:") {
+			t.Errorf("addition error = %v for %q; want static type mismatch", err, query)
+		}
+	}
+}
+
+func TestSemanticRejectsNonBooleanLogicalOperandsAtCompileTime(t *testing.T) {
+	for _, query := range []string{
+		`RETURN 123 OR true`,
+		`RETURN true OR []`,
+		`RETURN false AND [null]`,
+		`RETURN {} XOR false`,
+		`RETURN true XOR [false]`,
+	} {
+		if err := AnalyzeQuery(mustParseT(t, query)); err == nil {
+			t.Errorf("AnalyzeQuery accepted statically non-boolean logical operand in %q", query)
+		}
+	}
+	for _, query := range []string{
+		`RETURN true OR null`,
+		`RETURN false AND null`,
+		`RETURN true XOR false`,
+		`RETURN true OR $unknown`,
+		`UNWIND [true, false, null] AS a UNWIND [true, false, null] AS b RETURN a AND b, a OR b, a XOR b`,
+	} {
+		if err := AnalyzeQuery(mustParseT(t, query)); err != nil {
+			t.Errorf("AnalyzeQuery rejected valid/unknown logical operand in %q: %v", query, err)
+		}
+	}
+}
+
+func TestStaticPropertyAccessTypeCheckingAcrossCaseBranches(t *testing.T) {
+	g := fixture(t)
+	for _, query := range []string{
+		`WITH "2024-08-05" AS date, "string" AS kind RETURN CASE kind WHEN "string" THEN date WHEN "date" THEN datetime({year: date.year, month: date.month, day: date.day}) ELSE date END`,
+		`WITH 1 AS value RETURN value.foo`,
+		`WITH true AS value RETURN value.foo`,
+		`WITH [1, 2] AS value RETURN value.foo`,
+	} {
+		if err := runErr(t, g, query); err == nil {
+			t.Errorf("expected static property-access type error for %q", query)
+		}
+	}
+
+	for _, query := range []string{
+		`WITH {year: 2024} AS value RETURN value.year`,
+		`RETURN date("2024-08-05").year`,
+		`RETURN null.foo`,
+	} {
+		if err := runErr(t, g, query); err != nil {
+			t.Errorf("unexpected error for property-capable or unknown value in %q: %v", query, err)
+		}
+	}
+
+	for _, test := range []struct {
+		name        string
+		withHeaders bool
+		wantType    string
+		wantPropErr bool
+	}{
+		{"header row is a map", true, "MAP", false},
+		{"headerless row is a list", false, "LIST<STRING>", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			scope := newSemScope()
+			clause := LoadCSVClause{URL: LitExpr{Val: "file:///unused.csv"}, WithHeaders: test.withHeaders, As: "row"}
+			if err := analyzeClause(scope, clause); err != nil {
+				t.Fatal(err)
+			}
+			if got := inferStaticCypherType(scope, VarExpr{Name: "row"}); got != test.wantType {
+				t.Fatalf("LOAD CSV row type = %q, want %q", got, test.wantType)
+			}
+			err := checkExpr(scope, PropExpr{Target: VarExpr{Name: "row"}, Key: "name"})
+			if (err != nil) != test.wantPropErr {
+				t.Fatalf("property check error = %v, wantError %t", err, test.wantPropErr)
+			}
+		})
+	}
+}
+
+func TestStaticCypherTypeInferenceForAllReduce(t *testing.T) {
+	scope := newSemScope()
+	scope.vars["integer"] = semVar{kind: "value", cypherType: "INTEGER"}
+	integer := LitExpr{Val: int64(1)}
+	stringValue := LitExpr{Val: "one"}
+	floatValue := LitExpr{Val: float64(1)}
+	cases := []struct {
+		name string
+		expr Expr
+		want string
+	}{
+		{"null literal", LitExpr{}, "NULL"},
+		{"boolean literal", LitExpr{Val: true}, "BOOLEAN"},
+		{"integer literal", integer, "INTEGER"},
+		{"float literal", floatValue, "FLOAT"},
+		{"string literal", stringValue, "STRING"},
+		{"literal map", LitExpr{Val: map[string]any{"x": int64(1)}}, "MAP"},
+		{"literal list", LitExpr{Val: []any{int64(1), nil}}, "LIST<ANY>"},
+		{"empty literal list", LitExpr{Val: []any{}}, "LIST<ANY>"},
+		{"map literal", MapExpr{}, "MAP"},
+		{"unknown variable", VarExpr{Name: "missing"}, ""},
+		{"typed variable", VarExpr{Name: "integer"}, "INTEGER"},
+		{"function with fixed string return", CallExpr{Name: "toString", Args: []Expr{integer}}, "STRING"},
+		{"function with fixed integer return", CallExpr{Name: "size", Args: []Expr{stringValue}}, "INTEGER"},
+		{"function with aliased temporal return", CallExpr{Name: "localtime"}, "TIME"},
+		{"function with ambiguous return", CallExpr{Name: "abs", Args: []Expr{integer}}, ""},
+		{"empty list literal", ListExpr{}, "LIST<ANY>"},
+		{"homogeneous list literal", ListExpr{Elems: []Expr{integer, LitExpr{Val: int64(2)}}}, "LIST<INTEGER>"},
+		{"heterogeneous list literal", ListExpr{Elems: []Expr{integer, stringValue}}, "LIST<INTEGER | STRING>"},
+		{"unknown list member", ListExpr{Elems: []Expr{integer, ParamExpr{Name: "item"}}}, ""},
+		{"typed list comprehension", ListCompExpr{Var: "item", In: ListExpr{Elems: []Expr{integer}}, Result: VarExpr{Name: "item"}}, "LIST<INTEGER>"},
+		{"typed function list comprehension", ListCompExpr{Var: "item", In: CallExpr{Name: "range", Args: []Expr{integer, integer}}, Result: VarExpr{Name: "item"}}, "LIST<INTEGER>"},
+		{"function list result comprehension", ListCompExpr{Var: "item", In: ListExpr{Elems: []Expr{integer}}, Result: CallExpr{Name: "toString", Args: []Expr{VarExpr{Name: "item"}}}}, "LIST<STRING>"},
+		{"unknown-source comprehension", ListCompExpr{Var: "item", In: ParamExpr{Name: "items"}, Result: VarExpr{Name: "item"}}, ""},
+		{"unknown-result comprehension", ListCompExpr{Var: "item", In: ListExpr{Elems: []Expr{integer}}, Result: PropExpr{Target: VarExpr{Name: "item"}, Key: "age"}}, ""},
+		{"map comprehension", MapCompExpr{ValueVar: "item", In: ListExpr{Elems: []Expr{integer}}, Key: stringValue, Value: VarExpr{Name: "item"}}, "MAP"},
+		{"map projection", MapProjectionExpr{}, "MAP"},
+		{"comparison", BinExpr{Op: "=", L: integer, R: floatValue}, "BOOLEAN"},
+		{"string concatenation", BinExpr{Op: "+", L: stringValue, R: stringValue}, "STRING"},
+		{"list concatenation", BinExpr{Op: "+", L: ListExpr{Elems: []Expr{integer}}, R: ListExpr{Elems: []Expr{integer}}}, "LIST<INTEGER>"},
+		{"mismatched list concatenation", BinExpr{Op: "+", L: ListExpr{Elems: []Expr{integer}}, R: ListExpr{Elems: []Expr{stringValue}}}, ""},
+		{"integer addition", BinExpr{Op: "+", L: integer, R: integer}, "INTEGER"},
+		{"numeric promotion", BinExpr{Op: "+", L: integer, R: floatValue}, "FLOAT"},
+		{"integer division", BinExpr{Op: "/", L: integer, R: integer}, "FLOAT"},
+		{"string and integer concatenation", BinExpr{Op: "+", L: integer, R: stringValue}, "STRING"},
+		{"logical negation", UnExpr{Op: "NOT", X: LitExpr{Val: true}}, "BOOLEAN"},
+		{"unary minus", UnExpr{Op: "-", X: integer}, "INTEGER"},
+		{"unknown unary", UnExpr{Op: "??", X: integer}, ""},
+		{"case null branch", CaseExpr{Whens: []CaseWhen{{Then: LitExpr{}}}, Else: integer}, "INTEGER"},
+		{"case union", CaseExpr{Whens: []CaseWhen{{Then: integer}}, Else: stringValue}, "INTEGER | STRING"},
+		{"case union in branches", CaseExpr{Whens: []CaseWhen{{Then: integer}, {Then: stringValue}}}, "INTEGER | STRING"},
+		{"case unknown branch", CaseExpr{Whens: []CaseWhen{{Then: ParamExpr{Name: "choice"}}}, Else: integer}, ""},
+		{"case unknown else", CaseExpr{Whens: []CaseWhen{{Then: integer}}, Else: ParamExpr{Name: "choice"}}, ""},
+		{"unknown expression", PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, ""},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := inferStaticCypherType(scope, test.expr); got != test.want {
+				t.Fatalf("inferStaticCypherType(%#v) = %q, want %q", test.expr, got, test.want)
+			}
+		})
+	}
+	listCases := []struct {
+		name string
+		expr Expr
+		want string
+	}{
+		{"list expression", ListExpr{Elems: []Expr{integer, LitExpr{}}}, "ANY"},
+		{"list parameter value", LitExpr{Val: []any{int64(1), int64(2)}}, "INTEGER"},
+		{"list parameter with null", LitExpr{Val: []any{int64(1), nil}}, "ANY"},
+		{"empty list", ListExpr{}, "ANY"},
+		{"heterogeneous list", ListExpr{Elems: []Expr{integer, stringValue}}, "INTEGER | STRING"},
+		{"unknown list member", ListExpr{Elems: []Expr{integer, ParamExpr{Name: "item"}}}, ""},
+		{"non-list literal", stringValue, ""},
+		{"computed list", BinExpr{Op: "+", L: ListExpr{Elems: []Expr{integer}}, R: ListExpr{Elems: []Expr{integer}}}, "INTEGER"},
+	}
+	for _, test := range listCases {
+		t.Run("list source/"+test.name, func(t *testing.T) {
+			if got := inferStaticListElementType(scope, test.expr); got != test.want {
+				t.Fatalf("inferStaticListElementType(%#v) = %q, want %q", test.expr, got, test.want)
+			}
+		})
+	}
+	if got := mergeStaticCypherTypes("STRING", "INTEGER"); got != "INTEGER | STRING" {
+		t.Fatalf("mergeStaticCypherTypes() = %q", got)
+	}
+	if got := mergeStaticCypherTypes("LIST<INTEGER | STRING>", "LIST<FLOAT>"); got != "LIST<FLOAT> | LIST<INTEGER | STRING>" {
+		t.Fatalf("mergeStaticCypherTypes() split a nested list union: %q", got)
+	}
+	if got := mergeStaticCypherTypes("INTEGER | STRING", "FLOAT"); got != "FLOAT | INTEGER | STRING" {
+		t.Fatalf("mergeStaticCypherTypes() did not merge top-level unions: %q", got)
+	}
+	for _, test := range []struct {
+		description string
+		want        string
+	}{
+		{"STRING?", "STRING"},
+		{"LOCAL TIME", "TIME"},
+		{"ZONED DATETIME", "DATETIME"},
+		{"INTEGER | FLOAT", ""},
+		{"LIST<ANY>", ""},
+		{"", ""},
+	} {
+		if got := normalizeStaticFunctionType(test.description); got != test.want {
+			t.Errorf("normalizeStaticFunctionType(%q) = %q, want %q", test.description, got, test.want)
+		}
+	}
+	gotFunctionTypes := staticFunctionReturnTypes([]FunctionInfo{
+		{Name: "fixed", ReturnDescription: "STRING", IsBuiltIn: true},
+		{Name: "FIXED", ReturnDescription: "STRING", IsBuiltIn: true},
+		{Name: "ambiguous", ReturnDescription: "INTEGER", IsBuiltIn: true},
+		{Name: "ambiguous", ReturnDescription: "FLOAT", IsBuiltIn: true},
+		{Name: "unknown", ReturnDescription: "ANY", IsBuiltIn: true},
+		{Name: "userOnly", ReturnDescription: "BOOLEAN", IsBuiltIn: false},
+	})
+	if len(gotFunctionTypes) != 1 || gotFunctionTypes["fixed"] != "STRING" {
+		t.Fatalf("staticFunctionReturnTypes() = %#v, want only the unambiguous built-in return", gotFunctionTypes)
 	}
 }
 

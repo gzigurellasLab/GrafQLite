@@ -4,7 +4,10 @@
 // engine is InMemoryStorage; a disk backend can be injected later without changing any executor code.
 package graph
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // Value is a supported property value. Allowed concrete types: nil, bool, int64, float64, string (and lists of those).
 type Value = any
@@ -22,12 +25,14 @@ type Node struct {
 
 // Relationship is a typed, directed edge between two nodes. Both endpoints are referenced by node ID.
 type Relationship struct {
-	ID      uint64
-	Type    string
-	Start   uint64
-	End     uint64
-	Props   Properties
-	Deleted bool // set when removed; access after deletion is an error
+	ID           uint64
+	Type         string
+	Start        uint64
+	End          uint64
+	Props        Properties
+	Deleted      bool  // set when removed; access after deletion is an error
+	VirtualStart *Node `json:"-"`
+	VirtualEnd   *Node `json:"-"`
 }
 
 // Direction selects traversal orientation.
@@ -187,6 +192,30 @@ func (g *Graph) Neighbors(id uint64, dir Direction, typ string) []*Relationship 
 	return g.e.GetNeighbors(id, dir, typ)
 }
 
+// RelationshipsBetweenNodes returns relationships matching a bound endpoint
+// pair when the storage engine has a direct endpoint index. The boolean is
+// false when callers should use the ordinary adjacency cursor instead.
+func (g *Graph) RelationshipsBetweenNodes(start, end uint64, dir Direction, typ string) ([]*Relationship, bool) {
+	if indexed, ok := g.e.(interface {
+		GetRelationshipsBetween(uint64, uint64, Direction, string) []*Relationship
+	}); ok {
+		return indexed.GetRelationshipsBetween(start, end, dir, typ), true
+	}
+	return nil, false
+}
+
+// RelationshipTypeGroupsBefore returns the number of distinct relationship
+// type groups on node id that precede typ in relationship-type token order.
+// It is used by PROFILE accounting for SLOTTED typed adjacency expansion.
+func (g *Graph) RelationshipTypeGroupsBefore(id uint64, typ string) int64 {
+	if indexed, ok := g.e.(interface {
+		GetRelationshipTypeGroupsBefore(uint64, string) int64
+	}); ok {
+		return indexed.GetRelationshipTypeGroupsBefore(id, typ)
+	}
+	return 0
+}
+
 // --- Legacy write API (delegated) ----------------------------------------
 
 // AddNode inserts a node with labels and props, assigning it a fresh ID. The labels/props are copied; callers may keep
@@ -255,6 +284,191 @@ func (g *Graph) DeleteNode(id uint64, detach bool) error { return g.e.DeleteNode
 // NodeIDsByLabelProp returns the IDs of nodes carrying label with Props[key] == value using the secondary index.
 func (g *Graph) NodeIDsByLabelProp(label, key string, value any) []uint64 {
 	return g.e.NodeIDsByLabelProp(label, key, value)
+}
+
+// NodeIDsByLabelPropRange selects candidate node IDs through the secondary
+// property index for an orderable comparison. Callers must verify the complete
+// Cypher predicate against the matched entity.
+func (g *Graph) NodeIDsByLabelPropRange(label, key, operator string, value any) []uint64 {
+	return g.e.NodeIDsByLabelPropRange(label, key, operator, value)
+}
+
+// NodeIDsByLabelPropText returns candidates from a text-specific posting
+// index when the storage engine provides one, otherwise from its generic
+// property postings. The matcher always rechecks the Cypher predicate.
+func (g *Graph) NodeIDsByLabelPropText(label, key, operator, value string) []uint64 {
+	if index, ok := g.e.(interface {
+		NodeIDsByLabelPropText(string, string, string, string) []uint64
+	}); ok {
+		return index.NodeIDsByLabelPropText(label, key, operator, value)
+	}
+	return g.e.NodeIDsByLabelPropRange(label, key, operator, value)
+}
+
+// NodeIDsByLabelPropTextWithWork exposes measured posting work when the
+// storage engine has a text-specific candidate index. The boolean is false
+// for engines using the generic property-posting fallback.
+func (g *Graph) NodeIDsByLabelPropTextWithWork(label, key, operator, value string) ([]uint64, int64, bool) {
+	if index, ok := g.e.(interface {
+		NodeIDsByLabelPropTextWithWork(string, string, string, string) ([]uint64, int64)
+	}); ok {
+		ids, work := index.NodeIDsByLabelPropTextWithWork(label, key, operator, value)
+		return ids, work, true
+	}
+	return g.NodeIDsByLabelPropText(label, key, operator, value), 0, false
+}
+
+// NodeIDsByLabelPropSpatialBox returns indexed point candidates and reports
+// whether the selected engine implements a spatial candidate index.
+func (g *Graph) NodeIDsByLabelPropSpatialBox(label, key string, srid int64, hasZ bool, minX, maxX, minY, maxY, minZ, maxZ float64) ([]uint64, bool) {
+	indexer, ok := g.e.(interface {
+		NodeIDsByLabelPropSpatialBox(string, string, int64, bool, float64, float64, float64, float64, float64, float64) []uint64
+	})
+	if !ok {
+		return nil, false
+	}
+	return indexer.NodeIDsByLabelPropSpatialBox(label, key, srid, hasZ, minX, maxX, minY, maxY, minZ, maxZ), true
+}
+
+func (g *Graph) RelIDsByTypePropSpatialBox(typ, key string, srid int64, hasZ bool, minX, maxX, minY, maxY, minZ, maxZ float64) ([]uint64, bool) {
+	indexer, ok := g.e.(interface {
+		RelIDsByTypePropSpatialBox(string, string, int64, bool, float64, float64, float64, float64, float64, float64) []uint64
+	})
+	if !ok {
+		return nil, false
+	}
+	return indexer.RelIDsByTypePropSpatialBox(typ, key, srid, hasZ, minX, maxX, minY, maxY, minZ, maxZ), true
+}
+
+// NodeIDsByLabelProps intersects the property point-index postings for an
+// equality prefix of a schema index. The result is a candidate set; callers
+// still verify full Cypher value equality against the graph entities.
+func (g *Graph) NodeIDsByLabelProps(label string, values map[string]any) []uint64 {
+	if len(values) == 0 {
+		return g.NodesByLabel(label)
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var candidates []uint64
+	var postings [][]uint64
+	candidateIndex := -1
+	for _, key := range keys {
+		posting := g.NodeIDsByLabelProp(label, key, values[key])
+		postings = append(postings, posting)
+		if candidates == nil || len(posting) < len(candidates) {
+			candidates = posting
+			candidateIndex = len(postings) - 1
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	sets := make([]map[uint64]struct{}, 0, len(postings)-1)
+	for i, posting := range postings {
+		if i == candidateIndex {
+			continue
+		}
+		set := make(map[uint64]struct{}, len(posting))
+		for _, id := range posting {
+			set[id] = struct{}{}
+		}
+		sets = append(sets, set)
+	}
+	selected := make([]uint64, 0, len(candidates))
+	for _, id := range candidates {
+		matches := true
+		for _, set := range sets {
+			if _, present := set[id]; !present {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			selected = append(selected, id)
+		}
+	}
+	return selected
+}
+
+func (g *Graph) RelIDsByTypeProp(typ, key string, value any) []uint64 {
+	return g.e.RelIDsByTypeProp(typ, key, value)
+}
+
+func (g *Graph) RelIDsByTypePropRange(typ, key, operator string, value any) []uint64 {
+	return g.e.RelIDsByTypePropRange(typ, key, operator, value)
+}
+
+// RelIDsByTypePropText is the relationship-property counterpart to
+// NodeIDsByLabelPropText.
+func (g *Graph) RelIDsByTypePropText(typ, key, operator, value string) []uint64 {
+	if index, ok := g.e.(interface {
+		RelIDsByTypePropText(string, string, string, string) []uint64
+	}); ok {
+		return index.RelIDsByTypePropText(typ, key, operator, value)
+	}
+	return g.e.RelIDsByTypePropRange(typ, key, operator, value)
+}
+
+func (g *Graph) RelIDsByTypePropTextWithWork(typ, key, operator, value string) ([]uint64, int64, bool) {
+	if index, ok := g.e.(interface {
+		RelIDsByTypePropTextWithWork(string, string, string, string) ([]uint64, int64)
+	}); ok {
+		ids, work := index.RelIDsByTypePropTextWithWork(typ, key, operator, value)
+		return ids, work, true
+	}
+	return g.RelIDsByTypePropText(typ, key, operator, value), 0, false
+}
+
+func (g *Graph) RelIDsByTypeProps(typ string, values map[string]any) []uint64 {
+	if len(values) == 0 {
+		return g.RelIDsByType(typ)
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	postings := make([][]uint64, 0, len(keys))
+	candidateIndex := 0
+	for i, key := range keys {
+		posting := g.RelIDsByTypeProp(typ, key, values[key])
+		postings = append(postings, posting)
+		if i == 0 || len(posting) < len(postings[candidateIndex]) {
+			candidateIndex = i
+		}
+	}
+	candidates := postings[candidateIndex]
+	if len(candidates) == 0 {
+		return nil
+	}
+	sets := make([]map[uint64]struct{}, 0, len(postings)-1)
+	for i, posting := range postings {
+		if i == candidateIndex {
+			continue
+		}
+		set := make(map[uint64]struct{}, len(posting))
+		for _, id := range posting {
+			set[id] = struct{}{}
+		}
+		sets = append(sets, set)
+	}
+	result := make([]uint64, 0, len(candidates))
+	for _, id := range candidates {
+		matches := true
+		for _, set := range sets {
+			if _, ok := set[id]; !ok {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			result = append(result, id)
+		}
+	}
+	return result
 }
 
 // BuildIndex forces construction of the secondary index now so a published version is read-only thereafter.

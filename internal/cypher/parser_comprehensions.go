@@ -107,6 +107,53 @@ func (p *parser) parseReduce() (Expr, error) {
 	return ReduceExpr{AccVar: acc.text, Init: init, ListVar: lv.text, List: list, Body: body}, nil
 }
 
+// parseAllReduce parses allReduce(acc = init, x IN list | step, predicate).
+func (p *parser) parseAllReduce() (Expr, error) {
+	acc, err := p.expect(tIdent, "accumulator variable")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tEq, "'='"); err != nil {
+		return nil, err
+	}
+	init, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tComma, "','"); err != nil {
+		return nil, err
+	}
+	stepVar, err := p.expect(tIdent, "step variable")
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectKw("in"); err != nil {
+		return nil, err
+	}
+	list, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tPipe, "'|'"); err != nil {
+		return nil, err
+	}
+	step, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tComma, "','"); err != nil {
+		return nil, err
+	}
+	predicate, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tRParen, "')'"); err != nil {
+		return nil, err
+	}
+	return AllReduceExpr{AccVar: acc.text, Init: init, ListVar: stepVar.text, List: list, Step: step, Predicate: predicate}, nil
+}
+
 // parsePredCall parses all/any/none/single(x IN list WHERE pred). The
 // opening '(' must be next in the stream.
 func (p *parser) parsePredCall(name string) (Expr, error) {
@@ -143,6 +190,19 @@ func (p *parser) parseMapExpr() (Expr, error) {
 	if _, err := p.expect(tLBrace, "'{'"); err != nil {
 		return nil, err
 	}
+	// Cypher 25 map comprehensions have either a list source
+	// ({value IN list | key: value}) or a map source
+	// ({key: value IN map | key: value}).
+	if p.at(tIdent) && p.peekN(1).kind == tKeyword && strings.EqualFold(p.peekN(1).text, "in") {
+		return p.parseMapComp("", p.next().text)
+	}
+	if p.at(tIdent) && p.peekN(1).kind == tColon && p.peekN(2).kind == tIdent &&
+		p.peekN(3).kind == tKeyword && strings.EqualFold(p.peekN(3).text, "in") {
+		keyVar := p.next().text
+		p.pos++ // ':'
+		valueVar := p.next().text
+		return p.parseMapComp(keyVar, valueVar)
+	}
 	m := MapExpr{}
 	for !p.at(tRBrace) {
 		kt, err := p.expectName("key")
@@ -168,6 +228,46 @@ func (p *parser) parseMapExpr() (Expr, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+func (p *parser) parseMapComp(keyVar, valueVar string) (Expr, error) {
+	if err := p.expectKw("in"); err != nil {
+		return nil, err
+	}
+	in, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	comp := MapCompExpr{KeyVar: keyVar, ValueVar: valueVar, In: in}
+	if p.atKw("where") {
+		p.pos++
+		comp.Where, err = p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, err := p.expect(tPipe, "'|'"); err != nil {
+		return nil, err
+	}
+	oldStopAtColon := p.stopAtColon
+	p.stopAtColon = true // the first top-level colon separates key from value
+	comp.Key, err = p.parseExpr()
+	p.stopAtColon = oldStopAtColon
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tColon, "':'"); err != nil {
+		return nil, fmt.Errorf("cypher: map comprehension output key: %w", err)
+	}
+	comp.Value, err = p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tRBrace, "'}'"); err != nil {
+		return nil, err
+	}
+	p.requiresCypher25 = true
+	return comp, nil
 }
 
 func (p *parser) parseMapProjection(source Expr) (Expr, error) {

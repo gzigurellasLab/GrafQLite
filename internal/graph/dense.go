@@ -1,8 +1,9 @@
 package graph
 
 import (
-	"reflect"
+	"fmt"
 	"sort"
+	"sync"
 
 	"github.com/gzigurella/GrafQLite/internal/vectordb"
 )
@@ -26,6 +27,7 @@ type DenseStorage struct {
 	relType  []byte   // type code per edge (index into s.typeNames)
 	relStart []uint32 // start node id per edge
 	relEnd   []uint32 // end node id per edge
+	relProps []Properties
 
 	// CSR adjacency. outOrder / inOrder are permutations of the edge indices sorted by start / end node respectively; the
 	// matching offset array gives [off[i], off[i+1]) as that node's slice into the permutation. The outgoing index is built
@@ -45,6 +47,17 @@ type DenseStorage struct {
 	byTypeCache  map[string][]uint64 // type  -> rel ids  (built lazily by Scan*)
 	nodePtrs     []*Node             // cached pointer view over nodes (built once by Nodes())
 
+	// Lazily-built property postings used by ordered range queries. They are
+	// invalidated by every relevant mutation and omitted from Clone so snapshots
+	// rebuild them against their own data.
+	rangeNodeIndex   propIdx
+	rangeNodeOrder   map[string]map[string][]propertyValueEntry
+	spatialNodeIndex map[string][]spatialValueEntry
+	spatialRelIndex  map[string][]spatialValueEntry
+	spatialMu        *sync.Mutex
+	rangeRelIndex    propIdx
+	rangeRelOrder    map[string]map[string][]propertyValueEntry
+
 	vectors map[uint64][]float32 // first-class vector entities keyed by node ID (unused at scale; kept for the interface)
 }
 
@@ -55,6 +68,7 @@ func NewDense() *DenseStorage {
 		typeNameToCode: map[string]int{},
 		labelsSet:      map[string]struct{}{},
 		vectors:        map[uint64][]float32{},
+		spatialMu:      &sync.Mutex{},
 	}
 }
 
@@ -62,6 +76,7 @@ func NewDense() *DenseStorage {
 // scale stays lean. Payloads (labels/properties) are allocated lazily on first write via ensurePayloads.
 func (s *DenseStorage) ReserveNodes(n int) {
 	s.nNodes = n
+	s.invalidateRangeIndexes()
 }
 
 // ensurePayloads allocates the per-node label/property arrays to nNodes on demand, preserving any already-written entries.
@@ -96,6 +111,7 @@ func (s *DenseStorage) SetLabel(id uint64, label string) {
 		s.labelsSet[label] = struct{}{}
 	}
 	s.nodeLabels[id] = label
+	s.invalidateRangeIndexes()
 }
 
 // AddEdge appends an edge from start to end with the given type. Edges are buffered and CSR is finalized by BuildCSR, so a
@@ -104,6 +120,8 @@ func (s *DenseStorage) AddEdge(typ string, start, end uint64) {
 	s.relType = append(s.relType, s.typeCode(typ))
 	s.relStart = append(s.relStart, uint32(start))
 	s.relEnd = append(s.relEnd, uint32(end))
+	s.relProps = append(s.relProps, nil)
+	s.invalidateRangeIndexes()
 }
 
 // BuildCSR finalizes the buffered edges into outgoing CSR (incoming is built lazily) and must be called once after all
@@ -166,6 +184,33 @@ func (s *DenseStorage) typeCode(typ string) byte {
 	return byte(c)
 }
 
+// GetRelationshipTypeGroupsBefore reports the distinct incident type groups
+// whose token codes precede typ. Group order is the type-code assignment order.
+func (s *DenseStorage) GetRelationshipTypeGroupsBefore(id uint64, typ string) int64 {
+	if id >= uint64(s.nNodes) || s.outOff == nil {
+		return 0
+	}
+	s.buildIncoming()
+	targetCode, ok := s.typeNameToCode[typ]
+	if !ok {
+		return 0
+	}
+	seen := make(map[byte]struct{})
+	for edge := int(s.outOff[id]); edge < int(s.outOff[id+1]); edge++ {
+		code := s.relType[s.outOrder[edge]]
+		if int(code) < targetCode {
+			seen[code] = struct{}{}
+		}
+	}
+	for edge := int(s.inOff[id]); edge < int(s.inOff[id+1]); edge++ {
+		code := s.relType[s.inOrder[edge]]
+		if int(code) < targetCode {
+			seen[code] = struct{}{}
+		}
+	}
+	return int64(len(seen))
+}
+
 // --- StorageEngine: reads -------------------------------------------------
 
 func (s *DenseStorage) GetNode(id uint64) *Node {
@@ -189,7 +234,7 @@ func (s *DenseStorage) GetRel(id uint64) *Relationship {
 	if c < len(s.typeNames) {
 		typ = s.typeNames[c]
 	}
-	return &Relationship{ID: id, Type: typ, Start: uint64(s.relStart[id]), End: uint64(s.relEnd[id])}
+	return &Relationship{ID: id, Type: typ, Start: uint64(s.relStart[id]), End: uint64(s.relEnd[id]), Props: s.relProps[id]}
 }
 
 func (s *DenseStorage) NodeCount() int     { return s.nNodes }
@@ -260,7 +305,7 @@ func (s *DenseStorage) relsIn(perm []uint32, lo, hi int, typ string) []*Relation
 		if typ != "" && t != typ {
 			continue
 		}
-		out = append(out, &Relationship{ID: uint64(e), Type: t, Start: uint64(s.relStart[e]), End: uint64(s.relEnd[e])})
+		out = append(out, &Relationship{ID: uint64(e), Type: t, Start: uint64(s.relStart[e]), End: uint64(s.relEnd[e]), Props: s.relProps[e]})
 	}
 	return out
 }
@@ -289,6 +334,12 @@ func (s *DenseStorage) CountOutgoing(typ string) int64 {
 	var n int64
 	for i := range s.outOrder {
 		e := int(s.outOrder[i])
+		// MATCH never surfaces dangling relationships: both endpoints must
+		// resolve to stored nodes. Keep the count-store shortcut consistent
+		// with neighbor traversal when callers construct an incomplete graph.
+		if uint64(s.relEnd[e]) >= uint64(s.nNodes) {
+			continue
+		}
 		if typ == "" || s.typeNames[s.relType[e]] == typ {
 			n++
 		}
@@ -350,7 +401,7 @@ func (s *DenseStorage) Rels() []*Relationship {
 		if c < len(s.typeNames) {
 			t = s.typeNames[c]
 		}
-		out = append(out, &Relationship{ID: uint64(i), Type: t, Start: uint64(s.relStart[i]), End: uint64(s.relEnd[i])})
+		out = append(out, &Relationship{ID: uint64(i), Type: t, Start: uint64(s.relStart[i]), End: uint64(s.relEnd[i]), Props: s.relProps[i]})
 	}
 	return out
 }
@@ -468,6 +519,7 @@ func (s *DenseStorage) AddNode(labels []string, props Properties) (uint64, error
 	}
 	s.nodeLabels[id] = l
 	s.nodeProps[id] = cloneProps(props)
+	s.invalidateRangeIndexes()
 	return id, nil
 }
 
@@ -486,6 +538,7 @@ func (s *DenseStorage) AdoptNode(id uint64, labels []string, props Properties) e
 	}
 	s.nodeLabels[id] = l
 	s.nodeProps[id] = cloneProps(props)
+	s.invalidateRangeIndexes()
 	return nil
 }
 
@@ -496,6 +549,8 @@ func (s *DenseStorage) AddRel(typ string, start, end uint64, props Properties) (
 	id := uint64(s.nRels)
 	s.AddEdge(typ, start, end)
 	s.nRels = len(s.relEnd)
+	s.relProps[id] = cloneProps(props)
+	s.invalidateRangeIndexes()
 	return id, nil
 }
 
@@ -503,14 +558,18 @@ func (s *DenseStorage) AdoptRel(id uint64, typ string, start, end uint64, props 
 	if err := validateProps(props); err != nil {
 		return err
 	}
-	for s.nRels <= int(id) {
+	for len(s.relEnd) <= int(id) {
 		s.relType = append(s.relType, 0)
 		s.relStart = append(s.relStart, 0)
 		s.relEnd = append(s.relEnd, 0)
+		s.relProps = append(s.relProps, nil)
 	}
+	s.nRels = len(s.relEnd)
 	s.relType[id] = s.typeCode(typ)
 	s.relStart[id] = uint32(start)
 	s.relEnd[id] = uint32(end)
+	s.relProps[id] = cloneProps(props)
+	s.invalidateRangeIndexes()
 	return nil
 }
 
@@ -518,12 +577,14 @@ func (s *DenseStorage) SetNodeProp(id uint64, key string, val any) error {
 	if err := ValidateValue(val); err != nil {
 		return err
 	}
+	val = normalizeStoredPropertyValue(val)
 	p := s.nodeProps[id]
 	if p == nil {
 		p = Properties{}
 	}
 	p[key] = val
 	s.nodeProps[id] = p
+	s.invalidateRangeIndexes()
 	return nil
 }
 
@@ -531,6 +592,7 @@ func (s *DenseStorage) RemoveNodeProp(id uint64, key string) {
 	p := s.nodeProps[id]
 	if p != nil {
 		delete(p, key)
+		s.invalidateRangeIndexes()
 	}
 }
 
@@ -539,17 +601,51 @@ func (s *DenseStorage) ReplaceNodeProps(id uint64, props Properties) error {
 		return err
 	}
 	s.nodeProps[id] = cloneProps(props)
+	s.invalidateRangeIndexes()
 	return nil
 }
 
-func (s *DenseStorage) AddNodeLabel(id uint64, label string)            { s.labelsSet[label] = struct{}{} }
-func (s *DenseStorage) RemoveNodeLabel(id uint64, label string)         {}
-func (s *DenseStorage) SetRelProp(id uint64, key string, val any) error { return ValidateValue(val) }
-func (s *DenseStorage) RemoveRelProp(id uint64, key string)             {}
-func (s *DenseStorage) ReplaceRelProps(id uint64, props Properties) error {
-	return validateProps(props)
+func (s *DenseStorage) AddNodeLabel(id uint64, label string) {
+	s.labelsSet[label] = struct{}{}
+	s.invalidateRangeIndexes()
 }
-func (s *DenseStorage) DeleteRel(id uint64) {}
+func (s *DenseStorage) RemoveNodeLabel(id uint64, label string) { s.invalidateRangeIndexes() }
+func (s *DenseStorage) SetRelProp(id uint64, key string, val any) error {
+	if id >= uint64(s.nRels) || key == "" {
+		return fmt.Errorf("graph: cannot set prop on missing rel or empty key")
+	}
+	if len(key) > maxFieldLen {
+		return fmt.Errorf("graph: property key too long (%d bytes); maximum is %d to stay within the on-disk format", len(key), maxFieldLen)
+	}
+	if err := ValidateValue(val); err != nil {
+		return err
+	}
+	val = normalizeStoredPropertyValue(val)
+	if s.relProps[id] == nil {
+		s.relProps[id] = Properties{}
+	}
+	s.relProps[id][key] = val
+	s.invalidateRangeIndexes()
+	return nil
+}
+func (s *DenseStorage) RemoveRelProp(id uint64, key string) {
+	if id < uint64(s.nRels) && s.relProps[id] != nil {
+		delete(s.relProps[id], key)
+		s.invalidateRangeIndexes()
+	}
+}
+func (s *DenseStorage) ReplaceRelProps(id uint64, props Properties) error {
+	if id >= uint64(s.nRels) {
+		return fmt.Errorf("graph: cannot replace props on missing rel")
+	}
+	if err := validateProps(props); err != nil {
+		return err
+	}
+	s.relProps[id] = cloneProps(props)
+	s.invalidateRangeIndexes()
+	return nil
+}
+func (s *DenseStorage) DeleteRel(id uint64) { s.invalidateRangeIndexes() }
 
 func (s *DenseStorage) DeleteNode(id uint64, detach bool) error {
 	if id >= uint64(s.nNodes) {
@@ -558,19 +654,112 @@ func (s *DenseStorage) DeleteNode(id uint64, detach bool) error {
 	s.nodeLabels[id] = ""
 	s.nodeProps[id] = nil
 	delete(s.vectors, id)
+	s.invalidateRangeIndexes()
 	return nil
 }
 
 // NodeIDsByLabelProp scans the label's nodes for Props[key] == value. It is a candidate set (callers re-verify); at scale
 // it is only used by point lookups that selectivity planning has already routed here.
 func (s *DenseStorage) NodeIDsByLabelProp(label, key string, value any) []uint64 {
+	if s.rangeNodeIndex == nil {
+		s.buildRangeNodeIndex()
+	}
+	return propertyEqualityIDs(s.rangeNodeIndex[label][key], s.rangeNodeOrder[label][key], value)
+}
+
+func (s *DenseStorage) NodeIDsByLabelPropRange(label, key, operator string, bound any) []uint64 {
+	if s.rangeNodeIndex == nil {
+		s.buildRangeNodeIndex()
+	}
 	var out []uint64
-	for _, id := range s.byLabel()[label] {
-		if p := s.nodeProps[id]; p != nil && reflect.DeepEqual(p[key], value) {
-			out = append(out, id)
-		}
+	for _, encoded := range propertyRangeKeys(s.rangeNodeOrder[label][key], operator, bound) {
+		out = append(out, s.rangeNodeIndex[label][key][encoded]...)
 	}
 	return out
+}
+
+func (s *DenseStorage) RelIDsByTypeProp(typ, key string, value any) []uint64 {
+	if s.rangeRelIndex == nil {
+		s.buildRangeRelIndex()
+	}
+	return propertyEqualityIDs(s.rangeRelIndex[typ][key], s.rangeRelOrder[typ][key], value)
+}
+
+func (s *DenseStorage) RelIDsByTypePropRange(typ, key, operator string, bound any) []uint64 {
+	if s.rangeRelIndex == nil {
+		s.buildRangeRelIndex()
+	}
+	var out []uint64
+	for _, encoded := range propertyRangeKeys(s.rangeRelOrder[typ][key], operator, bound) {
+		out = append(out, s.rangeRelIndex[typ][key][encoded]...)
+	}
+	return out
+}
+
+func (s *DenseStorage) SupportsOrderedPropertyRanges() bool { return true }
+
+func (s *DenseStorage) invalidateRangeIndexes() {
+	s.rangeNodeIndex, s.rangeNodeOrder = nil, nil
+	s.spatialNodeIndex = nil
+	s.spatialRelIndex = nil
+	s.rangeRelIndex, s.rangeRelOrder = nil, nil
+	s.byLabelCache, s.byTypeCache = nil, nil
+}
+
+func (s *DenseStorage) buildRangeNodeIndex() {
+	index := make(propIdx)
+	values := map[string]map[string]map[string]any{}
+	for label, ids := range s.byLabel() {
+		for _, id := range ids {
+			for key, value := range s.nodeProps[id] {
+				encoded := string(valueKey(value))
+				if index[label] == nil {
+					index[label] = map[string]map[string][]uint64{}
+				}
+				if index[label][key] == nil {
+					index[label][key] = map[string][]uint64{}
+				}
+				index[label][key][encoded] = append(index[label][key][encoded], id)
+				if values[label] == nil {
+					values[label] = map[string]map[string]any{}
+				}
+				if values[label][key] == nil {
+					values[label][key] = map[string]any{}
+				}
+				values[label][key][encoded] = value
+			}
+		}
+	}
+	s.rangeNodeIndex = index
+	s.rangeNodeOrder = buildPropertyValueOrder(values)
+}
+
+func (s *DenseStorage) buildRangeRelIndex() {
+	index := make(propIdx)
+	values := map[string]map[string]map[string]any{}
+	for typ, ids := range s.byType() {
+		for _, id := range ids {
+			for key, value := range s.relProps[id] {
+				encoded := string(valueKey(value))
+				if index[typ] == nil {
+					index[typ] = map[string]map[string][]uint64{}
+				}
+				if index[typ][key] == nil {
+					index[typ][key] = map[string][]uint64{}
+				}
+				index[typ][key][encoded] = append(index[typ][key][encoded], id)
+				if values[typ] == nil {
+					values[typ] = map[string]map[string]any{}
+				}
+				if values[typ][key] == nil {
+					values[typ][key] = map[string]any{}
+				}
+				values[typ][key][encoded] = value
+			}
+		}
+	}
+	s.rangeRelIndex = index
+	s.rangeRelOrder = buildPropertyValueOrder(values)
 }
 
 func (s *DenseStorage) BuildIndex() {}
@@ -639,6 +828,7 @@ func (s *DenseStorage) Clone() StorageEngine {
 		relType:        copySlice(s.relType),
 		relStart:       copySlice(s.relStart),
 		relEnd:         copySlice(s.relEnd),
+		relProps:       clonePropsSlice(s.relProps),
 		outOrder:       copySlice(s.outOrder),
 		outOff:         copySlice(s.outOff),
 		inBuilt:        s.inBuilt,
@@ -648,6 +838,7 @@ func (s *DenseStorage) Clone() StorageEngine {
 		typeNameToCode: copyIntMap(s.typeNameToCode),
 		labelsSet:      copyLabelSet(s.labelsSet),
 		vectors:        copyVectorMap(s.vectors),
+		spatialMu:      &sync.Mutex{},
 	}
 }
 

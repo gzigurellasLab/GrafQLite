@@ -135,6 +135,55 @@ func TestNeighbors(t *testing.T) {
 	}
 }
 
+func TestRelationshipsBetweenNodesUsesEndpointIndex(t *testing.T) {
+	g := New()
+	a, _ := g.AddNode([]string{"N"}, nil)
+	b, _ := g.AddNode([]string{"N"}, nil)
+	c, _ := g.AddNode([]string{"N"}, nil)
+	outOne, _ := g.AddRel("R", a, b, nil)
+	outTwo, _ := g.AddRel("R", a, b, nil)
+	_, _ = g.AddRel("OTHER", a, b, nil)
+	incoming, _ := g.AddRel("R", b, a, nil)
+	_, _ = g.AddRel("R", a, c, nil)
+	loop, _ := g.AddRel("R", a, a, nil)
+
+	assertIDs := func(name string, got []*Relationship, want ...uint64) {
+		t.Helper()
+		ids := make([]uint64, len(got))
+		for index, relationship := range got {
+			ids[index] = relationship.ID
+		}
+		if len(ids) == 0 && len(want) == 0 {
+			return
+		}
+		if !reflect.DeepEqual(ids, want) {
+			t.Errorf("%s relationship IDs = %v, want %v", name, ids, want)
+		}
+	}
+	get := func(start, end uint64, direction Direction, typ string) []*Relationship {
+		t.Helper()
+		relationships, indexed := g.RelationshipsBetweenNodes(start, end, direction, typ)
+		if !indexed {
+			t.Fatal("in-memory endpoint lookup did not use its index")
+		}
+		return relationships
+	}
+	assertIDs("outgoing", get(a, b, Outgoing, "R"), outOne, outTwo)
+	assertIDs("incoming", get(a, b, Incoming, "R"), incoming)
+	assertIDs("either", get(a, b, Either, "R"), outOne, outTwo, incoming)
+	assertIDs("typed empty", get(a, b, Outgoing, "MISSING"))
+	assertIDs("self-loop is not duplicated", get(a, a, Either, "R"), loop)
+
+	g.DeleteRel(outOne)
+	assertIDs("delete updates endpoint index", get(a, b, Outgoing, "R"), outTwo)
+	clone := NewWithEngine(g.Engine().Clone())
+	cloned, indexed := clone.RelationshipsBetweenNodes(a, b, Outgoing, "R")
+	if !indexed {
+		t.Fatal("cloned in-memory endpoint lookup did not use its index")
+	}
+	assertIDs("clone rebuilds endpoint index", cloned, outTwo)
+}
+
 func TestAdoptRaisesCounters(t *testing.T) {
 	g := New()
 	if err := g.AdoptNode(7, []string{"X"}, nil); err != nil {
@@ -175,6 +224,70 @@ func TestStringSummary(t *testing.T) {
 	_, _ = g.AddNode(nil, nil)
 	if got := g.String(); got != "Graph{nodes=1 rels=0 nextNode=1 nextRel=0}" {
 		t.Fatalf("unexpected summary: %s", got)
+	}
+}
+
+func TestRelationshipTypeGroupsBeforeUsesCreationOrderAndDeduplicatesDirections(t *testing.T) {
+	for _, engine := range []struct {
+		name string
+		new  func() StorageEngine
+	}{
+		{name: "memory", new: func() StorageEngine { return NewInMemory() }},
+		{name: "dense", new: func() StorageEngine { return NewDense() }},
+	} {
+		t.Run(engine.name, func(t *testing.T) {
+			g := NewWithEngine(engine.new())
+			source, _ := g.AddNode(nil, nil)
+			target, _ := g.AddNode(nil, nil)
+			other, _ := g.AddNode(nil, nil)
+			if _, err := g.AddRel("Earlier", other, source, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.AddRel("Later", source, target, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.AddRel("Later", source, target, nil); err != nil {
+				t.Fatal(err)
+			}
+			if dense, ok := g.Engine().(*DenseStorage); ok {
+				dense.BuildCSR()
+			}
+			if got := g.RelationshipTypeGroupsBefore(source, "Later"); got != 1 {
+				t.Fatalf("preceding relationship groups = %d, want 1", got)
+			}
+			if got := g.RelationshipTypeGroupsBefore(source, "Earlier"); got != 0 {
+				t.Fatalf("groups before first type = %d, want 0", got)
+			}
+			if got := g.RelationshipTypeGroupsBefore(target, "Later"); got != 0 {
+				t.Fatalf("parallel incoming edges must share one type group, got preceding groups %d", got)
+			}
+		})
+	}
+}
+
+func TestRelationshipTypeGroupOrderSurvivesSnapshotClone(t *testing.T) {
+	g := New()
+	first, _ := g.AddNode(nil, nil)
+	second, _ := g.AddNode(nil, nil)
+	source, _ := g.AddNode(nil, nil)
+	target, _ := g.AddNode(nil, nil)
+	discarded, err := g.AddRel("Earlier", first, second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.AddRel("Later", source, target, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.AddRel("Earlier", source, target, nil); err != nil {
+		t.Fatal(err)
+	}
+	g.DeleteRel(discarded)
+	if got := g.RelationshipTypeGroupsBefore(source, "Later"); got != 1 {
+		t.Fatalf("original preceding type groups = %d, want 1", got)
+	}
+	clone := NewWithEngine(g.Engine().Clone())
+	if got := clone.RelationshipTypeGroupsBefore(source, "Later"); got != 1 {
+		t.Fatalf("snapshot clone preceding type groups = %d, want 1", got)
 	}
 }
 

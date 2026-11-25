@@ -163,7 +163,6 @@ let registered = false;
 
 export default function (pi: ExtensionAPI) {
 	if (registered) return;
-	registered = true;
 
 	let bin: string | null = null;
 	let ready = false;
@@ -555,6 +554,8 @@ RETURN count(DISTINCT m) AS ok
 			}
 		},
 	});
+
+	registered = true;
 }
 
 export { DB_PATH, REPO_ROOT };

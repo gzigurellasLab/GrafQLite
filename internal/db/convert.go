@@ -121,6 +121,12 @@ func copyConversionSchema(source, target *DB) error {
 	indexes := clonePropertyIndexes(source.indexes)
 	fulltext := cloneFulltextIndexes(source.fulltext)
 	vector := cloneVectorIndexes(source.vector)
+	tokens := schemaTokens{
+		Labels:            append([]string(nil), source.tokens.Labels...),
+		RelationshipTypes: append([]string(nil), source.tokens.RelationshipTypes...),
+		Properties:        append([]string(nil), source.tokens.Properties...),
+	}
+	graphType := source.graphType
 	source.constraintsMu.RUnlock()
 
 	target.constraintsMu.Lock()
@@ -137,12 +143,21 @@ func copyConversionSchema(source, target *DB) error {
 	if err := persistSchemaListTo(target.schemaStore, vectorCatalogName, vector); err != nil {
 		return err
 	}
+	if err := persistSchemaTokens(target.schemaStore, tokens); err != nil {
+		return err
+	}
+	if err := persistGraphTypeTo(target.schemaStore, graphType); err != nil {
+		return err
+	}
 
 	target.constraints = constraints
 	target.indexes = indexes
 	target.fulltext = fulltext
 	target.vector = vector
+	target.tokens = tokens
+	target.graphType = graphType
 	target.catalog = graph.NewIndexCatalog()
+	target.catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes))
 	for _, index := range fulltext {
 		target.catalog.PutFulltext(index)
 	}
@@ -205,7 +220,12 @@ func cloneConstraints(values []uniqueConstraint) []uniqueConstraint {
 }
 
 func clonePropertyIndexes(values []propertyIndex) []propertyIndex {
-	return append([]propertyIndex(nil), values...)
+	result := append([]propertyIndex(nil), values...)
+	for i := range result {
+		result[i].Properties = append([]string(nil), values[i].Properties...)
+		result[i].IndexConfig = cloneIndexConfig(values[i].IndexConfig)
+	}
+	return result
 }
 
 func cloneFulltextIndexes(values []graph.FulltextIndex) []graph.FulltextIndex {
@@ -214,6 +234,7 @@ func cloneFulltextIndexes(values []graph.FulltextIndex) []graph.FulltextIndex {
 		result[i] = value
 		result[i].Labels = append([]string(nil), value.Labels...)
 		result[i].RelationshipTypes = append([]string(nil), value.RelationshipTypes...)
+		result[i].Labels = append([]string(nil), value.Labels...)
 		result[i].Properties = append([]string(nil), value.Properties...)
 	}
 	return result
@@ -259,6 +280,8 @@ func clonePropertyValue(value any) any {
 		return append([]float64(nil), value...)
 	case []bool:
 		return append([]bool(nil), value...)
+	case graph.Vector:
+		return graph.NewVector(value.CoordinateType(), value.Coordinates())
 	default:
 		return value
 	}

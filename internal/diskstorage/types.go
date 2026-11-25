@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
 )
@@ -38,13 +39,20 @@ type DiskStorageEngine struct {
 	propsPM    *PageManager // props.bin  — variable-length overflow (labels + properties)
 	cacheLimit int          // max pages cached per file; bounds RAM regardless of record count
 
-	objCacheLimit int        // identity-cache bound: max decoded *Node/*Relationship kept for object stability
-	nodeLRU       *list.List // LRU recency for the node identity cache (front = oldest)
-	relLRU        *list.List // LRU recency for the relationship identity cache (front = oldest)
-	nodeObj       map[uint64]*graph.Node
-	relObj        map[uint64]*graph.Relationship
-	vectors       map[uint64][]float32 // first-class vector entities keyed by node ID (embeddings)
-	ann           *annCache            // lazily-built HNSW index over vectors; invalidated on any vector mutation
+	objCacheLimit  int        // identity-cache bound: max decoded *Node/*Relationship kept for object stability
+	nodeLRU        *list.List // LRU recency for the node identity cache (front = oldest)
+	relLRU         *list.List // LRU recency for the relationship identity cache (front = oldest)
+	nodeObj        map[uint64]*graph.Node
+	relObj         map[uint64]*graph.Relationship
+	vectors        map[uint64][]float32 // first-class vector entities keyed by node ID (embeddings)
+	ann            *annCache            // lazily-built HNSW index over vectors; invalidated on any vector mutation
+	derivedIndexMu sync.Mutex
+	spatialNodes   map[string][]spatialValueEntry
+	spatialRels    map[string][]spatialValueEntry
+	rangeNodes     map[string][]rangeValueEntry
+	rangeRels      map[string][]rangeValueEntry
+	textNodes      map[string]textPostings
+	textRels       map[string]textPostings
 
 	m       meta  // ID allocation + overflow cursor, persisted to meta.bin on Flush
 	copyErr error // deferred clone error; Clone cannot change the StorageEngine interface to return errors

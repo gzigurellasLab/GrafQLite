@@ -198,6 +198,12 @@ func encodeValueVersion(p *Packer, v any, major byte) {
 		for _, item := range x {
 			p.PackFloat(float64(item))
 		}
+	case graph.Vector:
+		coordinates := x.Coordinates()
+		p.PackListStart(len(coordinates))
+		for _, item := range coordinates {
+			encodeValueVersion(p, item, major)
+		}
 	case map[string]any:
 		p.PackMapStart(len(x))
 		for key, item := range x {
@@ -231,6 +237,10 @@ func encodeValue(p *Packer, v any) {
 		p.PackFloat(float64(x))
 	case string:
 		p.PackString(x)
+	case cypher.UUIDValue:
+		// Bolt/PackStream currently has no standardized UUID structure, so expose
+		// the canonical 8-4-4-4-12 representation at the protocol boundary.
+		p.PackString(x.String())
 	case []byte:
 		p.PackBytes(x)
 	case *graph.Node:
@@ -266,6 +276,12 @@ func encodeValue(p *Packer, v any) {
 		p.PackListStart(len(x))
 		for _, el := range x {
 			p.PackFloat(float64(el))
+		}
+	case graph.Vector:
+		coordinates := x.Coordinates()
+		p.PackListStart(len(coordinates))
+		for _, el := range coordinates {
+			encodeValue(p, el)
 		}
 	case map[string]any:
 		if encodeGraphValue(p, x) { // rendered node/relationship takes precedence over a plain map
@@ -351,7 +367,7 @@ func encodeNodeVersion(p *Packer, n *graph.Node) {
 		p.PackString(l)
 	}
 	encodeProps(p, n.Props)
-	p.PackString(fmt.Sprintf("%d", n.ID))
+	p.PackString(entityElementID(n.ID))
 }
 
 // encodeRelationship emits STRUCT('R') [id:int, startNode:int, endNode:int, type:string, props:map].
@@ -375,12 +391,14 @@ func encodeRelationshipVersion(p *Packer, r *graph.Relationship, major byte) {
 	p.PackInt(int64(r.End))
 	p.PackString(r.Type)
 	encodeProps(p, r.Props)
-	p.PackString(fmt.Sprintf("%d", r.ID))
+	p.PackString(entityElementID(r.ID))
 	if major >= 5 {
-		p.PackString(fmt.Sprintf("%d", r.Start))
-		p.PackString(fmt.Sprintf("%d", r.End))
+		p.PackString(entityElementID(r.Start))
+		p.PackString(entityElementID(r.End))
 	}
 }
+
+func entityElementID(id uint64) string { return fmt.Sprintf("%d", int64(id)) }
 
 // encodePathVersion keeps the compact relationship entries required by the
 // Bolt PATH structure while using the negotiated standalone node layout.

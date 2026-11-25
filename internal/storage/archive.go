@@ -42,10 +42,11 @@ func (ds *DurableStore) BackupArchive(destination string) error {
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644) //nolint:gosec
+	f, stage, err := createBackupArchiveStage(destination)
 	if err != nil {
-		return fmt.Errorf("storage: create backup archive: %w", err)
+		return err
 	}
+	defer os.Remove(stage) //nolint:errcheck
 	zw := zip.NewWriter(f)
 	versionHeader := &zip.FileHeader{Name: ".gqlb-version", Method: zip.Store}
 	versionHeader.SetModTime(time.Unix(0, 0).UTC())
@@ -121,12 +122,11 @@ func (ds *DurableStore) BackupArchive(destination string) error {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil {
-		err = syncDirectory(filepath.Dir(destination))
-	}
 	if err != nil {
-		_ = os.Remove(destination)
 		return fmt.Errorf("storage: write backup archive: %w", err)
+	}
+	if err := publishSingleFileNoReplace(stage, destination); err != nil {
+		return fmt.Errorf("storage: install backup archive: %w", err)
 	}
 	return nil
 }
@@ -142,10 +142,11 @@ func writeBackupArchive(destination string, files map[string][]byte) error {
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644) //nolint:gosec
+	f, stage, err := createBackupArchiveStage(destination)
 	if err != nil {
-		return fmt.Errorf("storage: create backup archive: %w", err)
+		return err
 	}
+	defer os.Remove(stage) //nolint:errcheck
 	zw := zip.NewWriter(f)
 	writeEntry := func(name string, data []byte) error {
 		h := &zip.FileHeader{Name: name, Method: zip.Store}
@@ -195,10 +196,21 @@ func writeBackupArchive(destination string, files map[string][]byte) error {
 		writeErr = syncDirectory(filepath.Dir(destination))
 	}
 	if writeErr != nil {
-		_ = os.Remove(destination)
 		return fmt.Errorf("storage: write backup archive: %w", writeErr)
 	}
+	if err := publishSingleFileNoReplace(stage, destination); err != nil {
+		return fmt.Errorf("storage: install backup archive: %w", err)
+	}
 	return nil
+}
+
+func createBackupArchiveStage(destination string) (*os.File, string, error) {
+	pattern := "." + filepath.Base(destination) + ".tmp-*"
+	f, err := os.CreateTemp(filepath.Dir(destination), pattern)
+	if err != nil {
+		return nil, "", fmt.Errorf("storage: create backup archive staging file: %w", err)
+	}
+	return f, f.Name(), nil
 }
 
 // RestoreArchive extracts a single-file backup into a new database directory.

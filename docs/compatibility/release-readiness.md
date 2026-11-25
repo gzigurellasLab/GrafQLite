@@ -23,7 +23,7 @@ all of them report `success`.
 | Fuzz smoke | parser, PackStream, WAL and single-file recovery targets pass | `tests/gates/fuzz/fuzz_gate.sh` |
 | Performance | all benchmark ceilings pass on the CI runner | `tests/gates/performance/benchmark_gate.sh` |
 | Compatibility contract | every matrix row has a recognized test/gate/probe/scope audit and all five statuses remain represented | `tests/gates/compatibility/gap_matrix_gate.sh` |
-| Persistent format compatibility | v1→v2 migration, legacy catalog migration, current archive/native round trips, and future-version fail-closed behavior | `tests/gates/compatibility/version_matrix_gate.sh` |
+| Persistent format compatibility | v1/v2→v3 migration, legacy catalog migration, current archive/native round trips, and future-version fail-closed behavior | `tests/gates/compatibility/version_matrix_gate.sh` |
 | Bolt security hardening | TLS 1.2 minimum, constant-time password verification, non-loopback authentication guard, and non-plaintext credential persistence | `tests/gates/security/bolt_security_gate.sh` and `tests/differential/bolt/test_tls.sh` |
 | openCypher | pinned strict corpus reports `failed: 0` and `skipped: 0` | `openCypher-tck` CI job |
 | Neo4j differential | supported corpus passes on every declared Community version | `bolt-differential` matrix |

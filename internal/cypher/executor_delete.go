@@ -18,9 +18,17 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 			if it.RemoveProp {
 				switch t := tv.(type) {
 				case *graph.Node:
+					if _, exists := t.Props[it.Key]; exists {
+						RecordQueryProgress(ctx.params, "propertiesSet", 1)
+					}
 					g.RemoveNodeProp(t.ID, it.Key)
+					ctx.recordDBHits(1)
 				case *graph.Relationship:
+					if _, exists := t.Props[it.Key]; exists {
+						RecordQueryProgress(ctx.params, "propertiesSet", 1)
+					}
 					g.RemoveRelProp(t.ID, it.Key)
+					ctx.recordDBHits(1)
 				default:
 					return fmt.Errorf("cypher: REMOVE property target must be a node or relationship, got %s", describe(tv))
 				}
@@ -29,16 +37,29 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				if !ok {
 					return fmt.Errorf("cypher: REMOVE label target must be a node, got %s", describe(tv))
 				}
+				var removedLabels int64
+				seenRemoved := make(map[string]bool)
 				for _, l := range it.Labels {
+					if hasNodeLabel(n, l) && !seenRemoved[l] {
+						removedLabels++
+						seenRemoved[l] = true
+					}
 					g.RemoveNodeLabel(n.ID, l)
+					ctx.recordDBHits(1)
 				}
 				dynamic, err := evalDynamicLabels(r, ctx, it.DynamicLabels)
 				if err != nil {
 					return err
 				}
 				for _, l := range dynamic {
+					if hasNodeLabel(n, l) && !seenRemoved[l] {
+						removedLabels++
+						seenRemoved[l] = true
+					}
 					g.RemoveNodeLabel(n.ID, l)
+					ctx.recordDBHits(1)
 				}
+				RecordQueryProgress(ctx.params, "labelsRemoved", removedLabels)
 			}
 		}
 	}
@@ -62,11 +83,24 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 	}
 	for id := range relSet {
 		g.DeleteRel(id)
+		ctx.recordDBHits(1)
+		RecordQueryProgress(ctx.params, "relationshipsDeleted", 1)
 	}
 	for id := range nodeSet {
+		if c.Detach {
+			var detached int64
+			for _, relationship := range g.Rels() {
+				if relationship.Start == id || relationship.End == id {
+					detached++
+				}
+			}
+			RecordQueryProgress(ctx.params, "relationshipsDeleted", detached)
+		}
 		if err := g.DeleteNode(id, c.Detach); err != nil {
 			return err
 		}
+		ctx.recordDBHits(1)
+		RecordQueryProgress(ctx.params, "nodesDeleted", 1)
 	}
 	return nil
 }

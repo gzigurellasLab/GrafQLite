@@ -25,10 +25,25 @@ func arith(op string, a, b any) (any, error) {
 			return r, nil
 		}
 	}
-	if op == "+" {
+	if op == "+" || op == "||" {
 		if as, aok := a.(string); aok {
 			if bs, bok := b.(string); bok {
 				return as + bs, nil
+			}
+			if op == "+" {
+				if _, isMap := b.(map[string]any); isMap {
+					return nil, fmt.Errorf("cypher: Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime, DateTime, Vector or List<T> but was Map")
+				}
+				if _, isList := b.([]any); !isList {
+					return as + neo4jStringify(b), nil
+				}
+			}
+		} else if bs, bok := b.(string); bok && op == "+" {
+			if _, isMap := a.(map[string]any); isMap {
+				return nil, fmt.Errorf("cypher: Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime, DateTime, Vector or List<T> but was Map")
+			}
+			if _, isList := a.([]any); !isList {
+				return neo4jStringify(a) + bs, nil
 			}
 		}
 		if al, aok := a.([]any); aok {
@@ -38,6 +53,9 @@ func arith(op string, a, b any) (any, error) {
 				out = append(out, bl...)
 				return out, nil
 			}
+			if op == "||" {
+				return nil, fmt.Errorf("cypher: type mismatch for operator ||: expected two strings or lists")
+			}
 			// list + scalar appends.
 			out := make([]any, 0, len(al)+1)
 			out = append(out, al...)
@@ -45,11 +63,24 @@ func arith(op string, a, b any) (any, error) {
 			return out, nil
 		}
 		if bl, bok := b.([]any); bok {
+			if op == "||" {
+				return nil, fmt.Errorf("cypher: type mismatch for operator ||: expected two strings or lists")
+			}
 			// scalar + list prepends.
 			out := make([]any, 0, len(bl)+1)
 			out = append(out, a)
 			out = append(out, bl...)
 			return out, nil
+		}
+		if op == "||" {
+			return nil, fmt.Errorf("cypher: type mismatch for operator ||: expected two strings or lists")
+		}
+	}
+	if op == "+" {
+		if _, leftIsMap := a.(map[string]any); leftIsMap {
+			if _, rightIsMap := b.(map[string]any); rightIsMap {
+				return nil, fmt.Errorf("cypher: Type mismatch: expected List<T> but was Map")
+			}
 		}
 	}
 	an, aok := toFloat(a)

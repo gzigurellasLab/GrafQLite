@@ -38,6 +38,60 @@ type LocalTimeValue struct {
 	t time.Time
 }
 
+// The graph package uses these methods to build ordered property postings
+// without importing Cypher's temporal value definitions.
+func (DateValue) IndexOrderFamily() int          { return 10 }
+func (DateTimeValue) IndexOrderFamily() int      { return 11 }
+func (LocalDateTimeValue) IndexOrderFamily() int { return 12 }
+func (TimeValue) IndexOrderFamily() int          { return 13 }
+func (LocalTimeValue) IndexOrderFamily() int     { return 14 }
+func (v DateValue) CompareIndexOrderValue(other any) (int, bool) {
+	value, ok := other.(DateValue)
+	if !ok {
+		return 0, false
+	}
+	return compareIndexTimes(v.t, value.t)
+}
+func (v DateTimeValue) CompareIndexOrderValue(other any) (int, bool) {
+	value, ok := other.(DateTimeValue)
+	if !ok {
+		return 0, false
+	}
+	return compareIndexTimes(v.t, value.t)
+}
+func (v LocalDateTimeValue) CompareIndexOrderValue(other any) (int, bool) {
+	value, ok := other.(LocalDateTimeValue)
+	if !ok {
+		return 0, false
+	}
+	return compareIndexTimes(v.t, value.t)
+}
+func (v TimeValue) CompareIndexOrderValue(other any) (int, bool) {
+	value, ok := other.(TimeValue)
+	if !ok {
+		return 0, false
+	}
+	return compareIndexTimes(v.t, value.t)
+}
+func (v LocalTimeValue) CompareIndexOrderValue(other any) (int, bool) {
+	value, ok := other.(LocalTimeValue)
+	if !ok {
+		return 0, false
+	}
+	return compareIndexTimes(v.t, value.t)
+}
+
+func compareIndexTimes(left, right time.Time) (int, bool) {
+	switch {
+	case left.Before(right):
+		return -1, true
+	case left.After(right):
+		return 1, true
+	default:
+		return 0, true
+	}
+}
+
 // DurationValue is a temporal duration (months, days, seconds).
 type DurationValue struct {
 	Months  int64
@@ -55,17 +109,23 @@ type PointValue struct {
 	HasZ bool
 }
 
+// SpatialCoordinates exposes immutable point components to graph indexes
+// without making the graph package depend on Cypher value types.
+func (p PointValue) SpatialCoordinates() (x, y, z float64, srid int64, hasZ bool) {
+	return p.X, p.Y, p.Z, p.SRID, p.HasZ
+}
+
 // String renders a temporal value in its canonical (Neo4j) form.
-func (d DateValue) String() string { return d.t.Format("2006-01-02") }
+func (d DateValue) String() string { return formatTemporalDate(d.t) }
 func (d DateTimeValue) String() string {
-	date := d.t.Format("2006-01-02")
+	date := formatTemporalDate(d.t)
 	_, off := d.t.Zone()
 	rendered := date + "T" + formatClockTime(d.t) + formatOffset(off)
 	// Append the IANA zone name when it is a named zone (loaded via
 	// LoadLocation); fixed offsets and UTC have no bracket name.
 	loc := d.t.Location()
 	if loc != time.UTC {
-		if name := loc.String(); name != "" && name != "UTC" {
+		if name := loc.String(); name != "" {
 			rendered += "[" + name + "]"
 		}
 	}
@@ -90,8 +150,20 @@ func formatOffset(off int) string {
 	return fmt.Sprintf("%s%02d:%02d", sign, h, m)
 }
 func (d LocalDateTimeValue) String() string {
-	date := d.t.Format("2006-01-02")
+	date := formatTemporalDate(d.t)
 	return date + "T" + formatClockTime(d.t)
+}
+
+func formatTemporalDate(value time.Time) string {
+	year, month, day := value.Date()
+	switch {
+	case year < 0:
+		return fmt.Sprintf("-%04d-%02d-%02d", -year, month, day)
+	case year > 9999:
+		return fmt.Sprintf("+%d-%02d-%02d", year, month, day)
+	default:
+		return value.Format("2006-01-02")
+	}
 }
 func (d TimeValue) String() string {
 	s := formatClockTime(d.t)

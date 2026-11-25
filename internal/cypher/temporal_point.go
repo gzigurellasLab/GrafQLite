@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -83,6 +84,9 @@ func fnPoint(args []any) (any, error) {
 		srid = coordinateCRS
 	} else if _, hasGeo := coordinates["longitude"]; hasGeo {
 		srid = 4326
+		if _, hasZ := coordinates["z"]; hasZ {
+			srid = 4979
+		}
 	}
 	if raw, ok := coordinates["srid"]; ok {
 		switch n := raw.(type) {
@@ -94,6 +98,12 @@ func fnPoint(args []any) (any, error) {
 			return nil, fmt.Errorf("cypher: point() srid must be an integer")
 		}
 	}
+	if srid == 4326 || srid == 4979 {
+		if y < -90 || y > 90 {
+			return nil, fmt.Errorf("cypher: WGS-84 latitude %v is outside [-90, 90]", y)
+		}
+		x = normalizeWGS84Longitude(x)
+	}
 	if z, ok := readNumber("z"); ok {
 		if !pointCRSSupportsDimension(srid, true) {
 			return nil, fmt.Errorf("cypher: SRID %d does not support 3D points", srid)
@@ -104,6 +114,19 @@ func fnPoint(args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: SRID %d does not support 2D points", srid)
 	}
 	return NewPointValueWithSRID(x, y, srid), nil
+}
+
+func normalizeWGS84Longitude(longitude float64) float64 {
+	if longitude >= -180 && longitude <= 180 {
+		return longitude
+	}
+	longitude = math.Mod(longitude, 360)
+	if longitude > 180 {
+		longitude -= 360
+	} else if longitude < -180 {
+		longitude += 360
+	}
+	return longitude
 }
 
 // pointCRSSupportsDimension covers Neo4j's built-in Cartesian and WGS-84

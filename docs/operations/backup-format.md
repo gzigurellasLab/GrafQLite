@@ -32,6 +32,43 @@ fsynced before creation succeeds. A checkpoint is completed before archive captu
 the archive therefore represents one committed state, not an arbitrary WAL
 prefix.
 
+## Native single-file backup and restore publication
+
+Standalone `.gqlite` backup and restore stage bytes in a uniquely created file
+beside the destination. They never delete or reuse a predictable
+`<destination>.tmp` path. Restore requires an existing source, holds its
+single-writer lock while copying one consistent image, and validates/migrates
+only the staged copy; it never modifies a legacy v1 backup during restore.
+After the staged file is synced and closed, a same-directory hard link
+publishes it atomically only if the destination is still absent; this preserves
+the no-overwrite contract even if another process creates the destination
+during the operation. The parent directory is synced after publication.
+`TestSingleFileBackupAndRestorePreserveConventionalTempFiles`,
+`TestPublishSingleFileNoReplaceDoesNotOverwriteDestination`,
+`TestRestoreSingleFileLeavesLegacySourceUnchanged`, and
+`TestRestoreSingleFileDoesNotCreateMissingSource` enforce these properties.
+`TestRestoreSingleFileWithOpsCoversFailureStages` exercises failure cleanup at
+the source lock/stat, staging, validation, integrity, close, and publication
+boundaries; the restore orchestration, bounded stage writer, and staging/
+publication helpers each have 100% focused statement coverage.
+
+Single-file checkpoint compaction follows the same temp-file safety rule but
+still atomically replaces its own database path: it stages under a unique
+sibling name and never removes `<database>.tmp`. Both successful and injected
+failure paths preserve a caller-owned sentinel at that conventional path via
+`TestSingleFileCheckpointPreservesConventionalTempFile`.
+
+Both native single-file and directory-backed `.gqlb` archive writers also
+build the complete archive in a uniquely created sibling file. They sync and
+close it before no-replace publication; staging and published archives are
+owner-only by default, errors leave no partial archive at the destination, and
+the conventional `<destination>.tmp` path is never reused.
+`TestBackupArchivesPublishFromUniqueStages` verifies archive validity and
+sentinel preservation for both backends, while
+`TestCreateBackupArchiveStageFailure` covers stage creation failure, and
+`TestWriteBackupArchiveWriteFailureDoesNotPublishOrTouchTempSentinel` verifies
+that an invalid ZIP entry leaves no published archive or staging file.
+
 ## Compatibility policy
 
 - A v2 reader accepts v2 archives produced by older compatible releases when

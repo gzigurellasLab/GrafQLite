@@ -57,9 +57,11 @@ func (s *InMemoryStorage) AddRel(typ string, start, end uint64, props Properties
 	if err := validateProps(props); err != nil {
 		return 0, err
 	}
+	s.ensureRelationshipTypeOrder(typ)
 	id := s.nextRelID
 	s.nextRelID++
 	s.rels[id] = &Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props)}
+	s.addRelationshipEndpointIndex(id, start, end)
 	if s.byType[typ] == nil {
 		s.byType[typ] = make(map[uint64]struct{})
 	}
@@ -72,6 +74,7 @@ func (s *InMemoryStorage) AddRel(typ string, start, end uint64, props Properties
 		s.in[end] = make(map[uint64]uint64)
 	}
 	s.in[end][id] = start
+	s.invalidateRelPropIndex()
 	return id, nil
 }
 
@@ -84,7 +87,9 @@ func (s *InMemoryStorage) AdoptRel(id uint64, typ string, start, end uint64, pro
 	if err := validateProps(props); err != nil {
 		return err
 	}
+	s.ensureRelationshipTypeOrder(typ)
 	s.rels[id] = &Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props)}
+	s.addRelationshipEndpointIndex(id, start, end)
 	if s.byType[typ] == nil {
 		s.byType[typ] = make(map[uint64]struct{})
 	}
@@ -100,7 +105,16 @@ func (s *InMemoryStorage) AdoptRel(id uint64, typ string, start, end uint64, pro
 	if id >= s.nextRelID {
 		s.nextRelID = id + 1
 	}
+	s.invalidateRelPropIndex()
 	return nil
+}
+
+func (s *InMemoryStorage) ensureRelationshipTypeOrder(typ string) {
+	if _, exists := s.typeOrder[typ]; exists {
+		return
+	}
+	s.typeOrder[typ] = s.nextTypeID
+	s.nextTypeID++
 }
 
 // --- Node property / label mutators --------------------------------------
@@ -116,6 +130,7 @@ func (s *InMemoryStorage) SetNodeProp(id uint64, key string, val any) error {
 	if err := ValidateValue(val); err != nil {
 		return err
 	}
+	val = normalizeStoredPropertyValue(val)
 	if n.Props == nil {
 		n.Props = Properties{}
 	}
@@ -200,16 +215,19 @@ func (s *InMemoryStorage) SetRelProp(id uint64, key string, val any) error {
 	if err := ValidateValue(val); err != nil {
 		return err
 	}
+	val = normalizeStoredPropertyValue(val)
 	if r.Props == nil {
 		r.Props = Properties{}
 	}
 	r.Props[key] = val
+	s.invalidateRelPropIndex()
 	return nil
 }
 
 func (s *InMemoryStorage) RemoveRelProp(id uint64, key string) {
 	if r := s.rels[id]; r != nil && r.Props != nil {
 		delete(r.Props, key)
+		s.invalidateRelPropIndex()
 	}
 }
 
@@ -226,6 +244,7 @@ func (s *InMemoryStorage) ReplaceRelProps(id uint64, props Properties) error {
 	} else {
 		r.Props = cloneProps(props)
 	}
+	s.invalidateRelPropIndex()
 	return nil
 }
 
@@ -237,6 +256,7 @@ func (s *InMemoryStorage) DeleteRel(id uint64) {
 		return
 	}
 	r.Deleted = true // held references now surface a deleted-entity error on access
+	s.removeRelationshipEndpointIndex(id, r.Start, r.End)
 	delete(s.out[r.Start], id)
 	if len(s.out[r.Start]) == 0 {
 		delete(s.out, r.Start)
@@ -251,6 +271,7 @@ func (s *InMemoryStorage) DeleteRel(id uint64) {
 	}
 	delete(s.rels, id)
 	s.invalidatePropIndex()
+	s.invalidateRelPropIndex()
 }
 
 func (s *InMemoryStorage) DeleteNode(id uint64, detach bool) error {
@@ -343,10 +364,32 @@ func cloneProps(p Properties) Properties {
 	}
 	cp := make(Properties, len(p))
 	for k, v := range p {
-		cp[k] = v
+		cp[k] = normalizeStoredPropertyValue(v)
 	}
 	return cp
 }
 
 // invalidatePropIndex marks the cached secondary index stale so it is rebuilt on next use.
-func (s *InMemoryStorage) invalidatePropIndex() { s.propIndex = nil }
+func (s *InMemoryStorage) invalidatePropIndex() {
+	s.textIndexMu.Lock()
+	s.propIndex = nil
+	s.propValues = nil
+	s.propOrder = nil
+	s.textNodes = nil
+	s.spatialNodeIndex = nil
+	s.relPropIndex = nil
+	s.relPropValues = nil
+	s.relPropOrder = nil
+	s.textRels = nil
+	s.textIndexMu.Unlock()
+}
+
+func (s *InMemoryStorage) invalidateRelPropIndex() {
+	s.textIndexMu.Lock()
+	s.relPropIndex = nil
+	s.relPropValues = nil
+	s.relPropOrder = nil
+	s.textRels = nil
+	s.spatialRelIndex = nil
+	s.textIndexMu.Unlock()
+}

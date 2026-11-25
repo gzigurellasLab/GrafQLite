@@ -2,8 +2,10 @@ package cypher
 
 import (
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"strconv"
 	"strings"
+
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 // RehydrateTemporal reconstructs a typed temporal value from its canonical string form (the output of TemporalString()),
@@ -13,6 +15,9 @@ import (
 func RehydrateTemporal(s string) (any, error) {
 	if len(s) == 0 {
 		return nil, fmt.Errorf("cypher: cannot rehydrate empty temporal")
+	}
+	if point, ok := rehydrateLegacyPoint(s); ok {
+		return point, nil
 	}
 	// Duration: ISO 8601, always begins with 'P'.
 	if s[0] == 'P' {
@@ -53,6 +58,54 @@ func RehydrateTemporal(s string) (any, error) {
 		return nil, fmt.Errorf("cypher: cannot rehydrate temporal %q", s)
 	}
 	return d, nil
+}
+
+// rehydrateLegacyPoint handles records written before the codec had a typed
+// POINT representation. Those records encoded PointValue.String(), which
+// retained coordinates and dimension but not CRS metadata; infer the Cypher
+// default CRS for that dimensionality while preserving the available data.
+func rehydrateLegacyPoint(s string) (PointValue, bool) {
+	if !strings.HasPrefix(s, "point({") || !strings.HasSuffix(s, "})") {
+		return PointValue{}, false
+	}
+	coordinates := map[string]float64{}
+	var srid int64
+	hasSRID := false
+	fields := strings.Split(strings.TrimSuffix(strings.TrimPrefix(s, "point({"), "})"), ",")
+	for _, field := range fields {
+		key, raw, ok := strings.Cut(field, ":")
+		if !ok {
+			return PointValue{}, false
+		}
+		key, raw = strings.TrimSpace(key), strings.TrimSpace(raw)
+		if key == "srid" {
+			var err error
+			srid, err = strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return PointValue{}, false
+			}
+			hasSRID = true
+			continue
+		}
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return PointValue{}, false
+		}
+		coordinates[key] = value
+	}
+	x, hasX := coordinates["x"]
+	y, hasY := coordinates["y"]
+	z, hasZ := coordinates["z"]
+	if !hasX || !hasY || len(coordinates) != 2 && len(coordinates) != 3 {
+		return PointValue{}, false
+	}
+	if !hasSRID {
+		srid = 7203
+		if hasZ {
+			srid = 9157
+		}
+	}
+	return PointValue{X: x, Y: y, Z: z, SRID: srid, HasZ: hasZ}, true
 }
 
 // hasTemporalZone reports whether a date/time canonical string carries an explicit zone — a bracketed IANA name, a numeric offset

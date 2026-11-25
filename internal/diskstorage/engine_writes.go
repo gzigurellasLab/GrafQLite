@@ -22,6 +22,7 @@ func (e *DiskStorageEngine) commitNode(id uint64, firstOut, firstIn uint64, labe
 	if err := e.writeNodeRaw(id, rec); err != nil {
 		return err
 	}
+	e.invalidateDerivedIndexes()
 	return nil
 }
 
@@ -39,6 +40,7 @@ func (e *DiskStorageEngine) commitRel(id uint64, start, end, nextOut, prevOut, n
 	if err := e.writeRelRaw(id, rec); err != nil {
 		return err
 	}
+	e.invalidateDerivedIndexes()
 	return nil
 }
 
@@ -262,6 +264,7 @@ func (e *DiskStorageEngine) AddRel(typ string, start, end uint64, props graph.Pr
 	if err := linkNodeHeads(e, start, end, id); err != nil {
 		return 0, err
 	}
+	e.invalidateDerivedIndexes()
 	e.cacheRel(id, &graph.Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props)})
 	return id, nil
 }
@@ -297,6 +300,7 @@ func (e *DiskStorageEngine) AdoptRel(id uint64, typ string, start, end uint64, p
 	if err := linkNodeHeads(e, start, end, id); err != nil {
 		return err
 	}
+	e.invalidateDerivedIndexes()
 	e.cacheRel(id, &graph.Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props)})
 	return nil
 }
@@ -353,6 +357,7 @@ func (e *DiskStorageEngine) DeleteRel(id uint64) {
 	if r := e.relObj[id]; r != nil {
 		r.Deleted = true
 	}
+	e.invalidateDerivedIndexes()
 }
 
 func (e *DiskStorageEngine) DeleteNode(id uint64, detach bool) error {
@@ -372,6 +377,7 @@ func (e *DiskStorageEngine) DeleteNode(id uint64, detach bool) error {
 	}
 	nrec = [9]uint64{0, nullID, nullID, nullID, nrec[3], nrec[4]}
 	_ = e.writeNodeRaw(id, nrec)
+	e.invalidateDerivedIndexes()
 	if n := e.nodeObj[id]; n != nil {
 		n.Deleted = true
 	}
@@ -524,6 +530,7 @@ func (e *DiskStorageEngine) adoptFrom(other *DiskStorageEngine) error {
 	if other.copyErr != nil {
 		return other.copyErr
 	}
+	e.invalidateDerivedIndexes()
 	e.m = other.m
 	for _, id := range other.AllNodeIDs() {
 		if err := other.copyNodeRecord(e, id); err != nil {

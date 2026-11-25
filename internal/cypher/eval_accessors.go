@@ -88,6 +88,49 @@ func propValue(el any, key string) (any, error) {
 	}
 }
 
+func propertyVisible(ctx *EvalCtx, entity any, key string) (bool, error) {
+	if ctx == nil || ctx.entityPropertyAccessFilter == nil {
+		return true, nil
+	}
+	switch entity.(type) {
+	case *graph.Node:
+		return ctx.entityPropertyAccessFilter("NODE", entity, key, ctx.g)
+	case *graph.Relationship:
+		return ctx.entityPropertyAccessFilter("RELATIONSHIP", entity, key, ctx.g)
+	default:
+		return true, nil
+	}
+}
+
+func visibleEntityProperties(ctx *EvalCtx, entity any) (map[string]any, error) {
+	props, ok := graphEntityProperties(entity)
+	if !ok {
+		return nil, nil
+	}
+	visible := make(map[string]any, len(props))
+	for key, value := range props {
+		allowed, err := propertyVisible(ctx, entity, key)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			visible[key] = cloneUserFunctionValue(value)
+		}
+	}
+	return visible, nil
+}
+
+func graphEntityProperties(entity any) (map[string]any, bool) {
+	switch value := entity.(type) {
+	case *graph.Node:
+		return value.Props, true
+	case *graph.Relationship:
+		return value.Props, true
+	default:
+		return nil, false
+	}
+}
+
 func propLookup(el any, key string) (any, bool) {
 	switch v := el.(type) {
 	case *graph.Node:
@@ -126,9 +169,32 @@ func temporalAccessor(el any, key string) (any, bool) {
 			return v.X, true
 		case "y":
 			return v.Y, true
+		case "longitude":
+			if v.SRID == 4326 || v.SRID == 4979 {
+				return v.X, true
+			}
+		case "latitude":
+			if v.SRID == 4326 || v.SRID == 4979 {
+				return v.Y, true
+			}
 		case "z":
 			if v.HasZ {
 				return v.Z, true
+			}
+		case "height":
+			if v.HasZ && (v.SRID == 4979) {
+				return v.Z, true
+			}
+		case "crs":
+			switch v.SRID {
+			case 7203:
+				return "cartesian", true
+			case 9157:
+				return "cartesian-3d", true
+			case 4326:
+				return "wgs-84", true
+			case 4979:
+				return "wgs-84-3d", true
 			}
 		case "srid":
 			return v.SRID, true

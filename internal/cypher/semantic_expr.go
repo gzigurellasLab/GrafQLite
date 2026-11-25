@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"strings"
 )
 
 func checkExpr(s *semScope, e Expr) error {
@@ -22,6 +23,9 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		if err := checkExpr(s, v.Target); err != nil {
 			return err
+		}
+		if typ := inferStaticCypherType(s, v.Target); staticallyCannotHaveProperties(typ) {
+			return fmt.Errorf("cypher: cannot access property %q on a value of type %s", v.Key, typ)
 		}
 	case IndexExpr:
 		if err := checkExpr(s, v.Target); err != nil {
@@ -66,15 +70,35 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.In); err != nil {
 			return err
 		}
-		sub := newSemScope()
+		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars) // comprehension body sees outer variables
 		sub.vars[v.Var] = semVar{kind: "value"}
 		if err := checkExpr(sub, v.Where); err != nil {
 			return err
 		}
 		return checkExpr(sub, v.Result)
+	case MapCompExpr:
+		if hasAggregateNoSubquery(v.Where) || hasAggregateNoSubquery(v.Key) || hasAggregateNoSubquery(v.Value) {
+			return fmt.Errorf("cypher: aggregate functions are not allowed in map comprehensions")
+		}
+		if err := checkExpr(s, v.In); err != nil {
+			return err
+		}
+		sub := childSemScope(s)
+		sub.vars = cloneVars(s.vars)
+		if v.KeyVar != "" {
+			sub.vars[v.KeyVar] = semVar{kind: "value"}
+		}
+		sub.vars[v.ValueVar] = semVar{kind: "value"}
+		if err := checkExpr(sub, v.Where); err != nil {
+			return err
+		}
+		if err := checkExpr(sub, v.Key); err != nil {
+			return err
+		}
+		return checkExpr(sub, v.Value)
 	case PatternCompExpr:
-		sub := newSemScope()
+		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)
 		if err := analyzePattern(sub, v.Pattern, false, map[string]bool{}); err != nil {
 			return err
@@ -91,7 +115,33 @@ func checkExpr(s *semScope, e Expr) error {
 			return err
 		}
 		for _, w := range v.Whens {
-			if err := checkExpr(s, w.When); err != nil {
+			if len(w.Comparisons) > 0 {
+				for _, comparison := range w.Comparisons {
+					if comparison.Labeled != nil {
+						if v.Operand == nil {
+							return fmt.Errorf("cypher: WHEN IS LABELED requires a simple CASE operand")
+						}
+						if err := checkLabelPredicateOperand(s, v.Operand); err != nil {
+							return err
+						}
+						if err := checkLabelExpr(s, *comparison.Labeled); err != nil {
+							return err
+						}
+					} else if err := checkExpr(s, comparison.Value); err != nil {
+						return err
+					}
+				}
+			} else if w.Labeled != nil {
+				if v.Operand == nil {
+					return fmt.Errorf("cypher: WHEN IS LABELED requires a simple CASE operand")
+				}
+				if err := checkLabelPredicateOperand(s, v.Operand); err != nil {
+					return err
+				}
+				if err := checkLabelExpr(s, *w.Labeled); err != nil {
+					return err
+				}
+			} else if err := checkExpr(s, w.When); err != nil {
 				return err
 			}
 			if err := checkExpr(s, w.Then); err != nil {
@@ -103,7 +153,51 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.L); err != nil {
 			return err
 		}
-		return checkExpr(s, v.R)
+		if err := checkExpr(s, v.R); err != nil {
+			return err
+		}
+		if v.Op == "AND" || v.Op == "OR" || v.Op == "XOR" {
+			for _, operand := range []Expr{v.L, v.R} {
+				typ := inferStaticCypherType(s, operand)
+				// ANY is an unresolved/heterogeneous static type (for example, a
+				// list containing booleans and nulls), not proof of a non-boolean
+				// operand. Runtime evaluation still rejects actual non-booleans.
+				if typ != "" && typ != "ANY" && typ != "BOOLEAN" && typ != "NULL" {
+					return fmt.Errorf("cypher: %s requires boolean operands, got %s", v.Op, titleCypherType(typ))
+				}
+			}
+		}
+		if v.Op == "||" {
+			left, right := inferStaticCypherType(s, v.L), inferStaticCypherType(s, v.R)
+			if left != "" && right != "" && left != "NULL" && right != "NULL" {
+				bothStrings := left == "STRING" && right == "STRING"
+				bothLists := strings.HasPrefix(left, "LIST<") && strings.HasPrefix(right, "LIST<")
+				if !bothStrings && !bothLists {
+					return fmt.Errorf("cypher: type mismatch for operator ||: expected compatible strings or lists but got %s and %s", left, right)
+				}
+			}
+		}
+		if v.Op == "+" {
+			left, right := inferStaticCypherType(s, v.L), inferStaticCypherType(s, v.R)
+			if left == "MAP" && right == "MAP" {
+				return fmt.Errorf("cypher: Type mismatch: expected List<T> but was Map")
+			}
+			if left == "MAP" && right != "" && right != "NULL" && !strings.HasPrefix(right, "LIST<") {
+				return fmt.Errorf("cypher: Type mismatch: expected List<T> but was %s", titleCypherType(right))
+			}
+			if right == "MAP" && left != "" && left != "NULL" && !strings.HasPrefix(left, "LIST<") {
+				return fmt.Errorf("cypher: Type mismatch: expected List<T> but was %s", titleCypherType(left))
+			}
+			leftNumeric := left == "INTEGER" || left == "FLOAT"
+			rightNumeric := right == "INTEGER" || right == "FLOAT"
+			if left == "BOOLEAN" && rightNumeric {
+				return fmt.Errorf("cypher: Type mismatch: expected String or List<T> but was %s", titleCypherType(right))
+			}
+			if right == "BOOLEAN" && leftNumeric {
+				return fmt.Errorf("cypher: Type mismatch: expected String or List<T> but was %s", titleCypherType(left))
+			}
+		}
+		return nil
 	case UnExpr:
 		return checkExpr(s, v.X)
 	case CallExpr:
@@ -114,7 +208,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.List); err != nil {
 			return err
 		}
-		sub := newSemScope()
+		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars) // quantifier body sees outer variables
 		sub.vars[v.Var] = semVar{kind: "value"}
 		return checkExpr(sub, v.Where)
@@ -122,6 +216,8 @@ func checkExpr(s *semScope, e Expr) error {
 		if !s.has(v.Var) {
 			return fmt.Errorf("cypher: variable %q not defined", v.Var)
 		}
+	case TypePredicate:
+		return checkExpr(s, v.Value)
 	case ReduceExpr:
 		if err := checkExpr(s, v.Init); err != nil {
 			return err
@@ -129,11 +225,48 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.List); err != nil {
 			return err
 		}
-		sub := newSemScope()
+		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars) // reduce body sees outer variables
 		sub.vars[v.AccVar] = semVar{kind: "value"}
 		sub.vars[v.ListVar] = semVar{kind: "value"}
 		return checkExpr(sub, v.Body)
+	case AllReduceExpr:
+		if err := checkExpr(s, v.Init); err != nil {
+			return err
+		}
+		if err := checkExpr(s, v.List); err != nil {
+			return err
+		}
+		initialType := inferStaticCypherType(s, v.Init)
+		if initialType == "NULL" {
+			initialType = ""
+		}
+		sub := childSemScope(s)
+		sub.vars = cloneVars(s.vars)
+		sub.vars[v.AccVar] = semVar{kind: "value", cypherType: initialType}
+		sub.vars[v.ListVar] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.List)}
+		if err := checkExpr(sub, v.Step); err != nil {
+			return err
+		}
+		if err := checkPredicate(sub, v.Predicate); err != nil {
+			return err
+		}
+		stepType := inferStaticCypherType(sub, v.Step)
+		if stepType == "NULL" {
+			stepType = ""
+		}
+		if initialType != "" && stepType != "" && initialType != stepType {
+			return fmt.Errorf("cypher: allReduce() reducer has type %s, but accumulator initial value has type %s", stepType, initialType)
+		}
+		return nil
+	case LabeledExpr:
+		if err := checkExpr(s, v.Value); err != nil {
+			return err
+		}
+		if err := checkLabelPredicateOperand(s, v.Value); err != nil {
+			return err
+		}
+		return checkLabelExpr(s, v.Expr)
 	case SubqueryExpr:
 		return checkSubqueryExpr(s, v)
 	case PatternExpr:
@@ -146,7 +279,7 @@ func checkExpr(s *semScope, e Expr) error {
 				return fmt.Errorf("cypher: variable %q not defined", re.Var)
 			}
 		}
-		sub := newSemScope()
+		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)
 		return analyzePattern(sub, v.Pattern, false, map[string]bool{})
 	case StarExpr, LitExpr, ParamExpr:
@@ -154,14 +287,112 @@ func checkExpr(s *semScope, e Expr) error {
 	return nil
 }
 
+// staticallyCannotHaveProperties identifies types whose values can never be
+// property containers. Keep this deliberately narrow: MAP, graph entities,
+// temporal values, points, unknown values, and NULL retain their own semantics.
+func staticallyCannotHaveProperties(typ string) bool {
+	switch typ {
+	case "BOOLEAN", "FLOAT", "INTEGER", "STRING", "VECTOR":
+		return true
+	}
+	return strings.HasPrefix(typ, "LIST<")
+}
+
+func expressionContainsSubquery(expression Expr) bool {
+	contains := func(expressions ...Expr) bool {
+		for _, child := range expressions {
+			if expressionContainsSubquery(child) {
+				return true
+			}
+		}
+		return false
+	}
+	containsLabel := func(label LabelExpr) bool { return labelExprContainsSubquery(label) }
+	switch value := expression.(type) {
+	case SubqueryExpr, PatternExpr:
+		return true
+	case ExistsExpr:
+		return expressionContainsSubquery(value.Arg)
+	case PropExpr:
+		return contains(value.Target)
+	case IndexExpr:
+		return contains(value.Target, value.Index)
+	case SliceExpr:
+		return contains(value.Target, value.From, value.To)
+	case ListExpr:
+		return contains(value.Elems...)
+	case MapExpr:
+		return contains(value.Vals...)
+	case MapProjectionExpr:
+		if contains(value.Source) {
+			return true
+		}
+		for _, entry := range value.Entries {
+			if expressionContainsSubquery(entry.Expr) {
+				return true
+			}
+		}
+	case ListCompExpr:
+		return contains(value.In, value.Where, value.Result)
+	case MapCompExpr:
+		return contains(value.In, value.Where, value.Key, value.Value)
+	case PatternCompExpr:
+		return true
+	case CaseExpr:
+		if contains(value.Operand, value.Else) {
+			return true
+		}
+		for _, branch := range value.Whens {
+			if contains(branch.When, branch.Then) || branch.Labeled != nil && containsLabel(*branch.Labeled) {
+				return true
+			}
+			for _, comparison := range branch.Comparisons {
+				if contains(comparison.Value) || comparison.Labeled != nil && containsLabel(*comparison.Labeled) {
+					return true
+				}
+			}
+		}
+	case BinExpr:
+		return contains(value.L, value.R)
+	case UnExpr:
+		return contains(value.X)
+	case CallExpr:
+		return contains(value.Args...)
+	case PredCallExpr:
+		return contains(value.List, value.Where)
+	case ReduceExpr:
+		return contains(value.Init, value.List, value.Body)
+	case AllReduceExpr:
+		return contains(value.Init, value.List, value.Step, value.Predicate)
+	case LabeledExpr:
+		return contains(value.Value) || containsLabel(value.Expr)
+	}
+	return false
+}
+
+func labelExprContainsSubquery(expression LabelExpr) bool {
+	if expressionContainsSubquery(expression.Dynamic) {
+		return true
+	}
+	if expression.Left != nil && labelExprContainsSubquery(*expression.Left) {
+		return true
+	}
+	return expression.Right != nil && labelExprContainsSubquery(*expression.Right)
+}
+
 // checkCallExpr validates a function call expression: the name must be known, every argument must itself be valid, size() rejects bare patterns, aggregates may not embed rand(), and the argument types must match.
 func checkCallExpr(s *semScope, v CallExpr) error {
-	if !knownFunctions[v.Name] {
+	if !isKnownFunction(v.Name) {
 		return fmt.Errorf("cypher: unknown function %q()", v.Name)
 	}
 	for _, a := range v.Args {
 		if err := checkExpr(s, a); err != nil {
 			return err
+		}
+	}
+	if aggregate, exists := lookupUserAggregateFunction(v.Name); exists {
+		if v.Star || len(v.Args) < aggregate.minArgs || aggregate.maxArgs >= 0 && len(v.Args) > aggregate.maxArgs {
+			return fmt.Errorf("cypher: invalid number of arguments for aggregate function %s()", v.Name)
 		}
 	}
 	// size() rejects a bare pattern argument (use a pattern comprehension instead).
@@ -172,7 +403,7 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 			}
 		}
 	}
-	if aggFunctions[v.Name] {
+	if isAggregateFunction(v.Name) {
 		for _, a := range v.Args {
 			if containsRand(a) {
 				return fmt.Errorf("cypher: non-deterministic function rand() cannot be used inside an aggregate")
@@ -185,19 +416,22 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 // checkSubqueryExpr validates an EXISTS/COUNT subquery. An exists subquery may not contain update clauses; the inner
 // clauses are analyzed in a scope that inherits all outer variables.
 func checkSubqueryExpr(s *semScope, v SubqueryExpr) error {
-	if v.Kind == "exists" {
+	if v.Kind == "exists" || v.Kind == "count" || v.Kind == "collect" {
 		for _, c := range v.Clauses {
 			if HasWrite(&Query{Clauses: []Clause{c}}) {
-				return fmt.Errorf("cypher: EXISTS subquery cannot contain a write clause")
+				return fmt.Errorf("cypher: %s subquery cannot contain a write clause", strings.ToUpper(v.Kind))
 			}
 		}
 	}
-	sub := newSemScope()
+	sub := childSemScope(s)
 	sub.vars = cloneVars(s.vars)
 	for _, c := range v.Clauses {
 		if err := analyzeClause(sub, c); err != nil {
 			return err
 		}
+	}
+	if v.Kind == "collect" && len(subqueryOutputNames(v.Clauses)) != 1 {
+		return fmt.Errorf("cypher: COLLECT subquery must return exactly one column")
 	}
 	return nil
 }

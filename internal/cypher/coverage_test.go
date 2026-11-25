@@ -27,9 +27,9 @@ func TestMarkerMethods(t *testing.T) {
 	}
 	for _, e := range []Expr{
 		LitExpr{}, ParamExpr{}, VarExpr{}, PropExpr{}, IndexExpr{}, SliceExpr{},
-		ListExpr{}, MapExpr{}, ListCompExpr{}, PatternCompExpr{}, CaseExpr{},
+		ListExpr{}, MapExpr{}, ListCompExpr{}, MapCompExpr{}, PatternCompExpr{}, CaseExpr{},
 		BinExpr{}, UnExpr{}, CallExpr{}, ExistsExpr{}, PredCallExpr{}, HasLabelExpr{},
-		ReduceExpr{}, SubqueryExpr{}, PatternExpr{}, StarExpr{},
+		ReduceExpr{}, AllReduceExpr{}, LabeledExpr{}, SubqueryExpr{}, PatternExpr{}, StarExpr{},
 	} {
 		e.isExpr()
 	}
@@ -341,8 +341,9 @@ func TestCompatibilityMetadataAndWireValueHelpers(t *testing.T) {
 			t.Fatalf("invalid additive property delta = %#v, %v", value, ok)
 		}
 	}
-	if toInt64OrFloat0(int64(7)) != 7 || toInt64OrFloat0(float64(8)) != 8 || toInt64OrFloat0("9") != 0 {
-		t.Fatal("epoch coercion helper mismatch")
+	seconds, nanos, err := splitEpochUnits(float64(7.5), 1)
+	if err != nil || seconds != 7 || nanos != 500_000_000 {
+		t.Fatalf("epoch unit split = (%d, %d, %v)", seconds, nanos, err)
 	}
 }
 
@@ -360,10 +361,10 @@ func TestCompatibilitySchemaAndFulltextHelpers(t *testing.T) {
 	if tokens["labels"] == nil || databaseContextValue(tx, "name", "fallback") != "neo4j" || databaseContextValue(tx, "missing", "fallback") != "fallback" {
 		t.Fatalf("statistics/context helpers = %#v", tokens)
 	}
-	if rows := derivedSchemaRows(g.Nodes(), g.Rels(), true); len(rows) == 0 {
+	if rows := derivedSchemaRows(g.Nodes(), g.Rels(), true, "5"); len(rows) == 0 {
 		t.Fatal("node schema rows are empty")
 	}
-	if rows := derivedSchemaRows(g.Nodes(), g.Rels(), false); len(rows) == 0 {
+	if rows := derivedSchemaRows(g.Nodes(), g.Rels(), false, "5"); len(rows) == 0 {
 		t.Fatal("relationship schema rows are empty")
 	}
 	for _, value := range []any{
@@ -417,7 +418,7 @@ func TestRemainingCoverageBranches(t *testing.T) {
 	}{
 		{DateTimeValue{}, 0}, {LocalDateTimeValue{}, 1}, {DateValue{}, 2}, {TimeValue{}, 3}, {LocalTimeValue{}, 4},
 		{DurationValue{}, 5}, {PointValue{}, 6}, {map[string]any{}, 7}, {n, 8}, {r, 9}, {[]any{}, 10}, {PathValue{}, 11},
-		{"text", 12}, {true, 13}, {int64(1), 14}, {float64(1), 14}, {nil, 15}, {struct{}{}, 16},
+		{"text", 12}, {UUIDValue{}, 13}, {true, 14}, {int64(1), 15}, {float64(1), 15}, {nil, 16}, {struct{}{}, 17},
 	}
 	for _, test := range values {
 		value, want := test.value, test.want
@@ -588,7 +589,7 @@ func TestRemainingCoverageBranches(t *testing.T) {
 	if rows, err := showUser.Fn(newTx(g, TxReadOnly, nil), nil); err != nil || rows[0][0] != "neo4j" {
 		t.Fatalf("default current user = %#v, %v", rows, err)
 	}
-	if rows, err := showUser.Fn(newTx(g, TxReadOnly, Params{"__gql.principal": "alice"}), nil); err != nil || rows[0][0] != "alice" {
+	if rows, err := showUser.Fn(newTx(g, TxReadOnly, Params{"__gql.principal": "alice"}), nil); err != nil || rows[0][0] != "alice" || rows[0][1] != nil {
 		t.Fatalf("authenticated current user = %#v, %v", rows, err)
 	}
 	stats, ok := lookupProcedure("db.stats.retrieveAllAnonymized")

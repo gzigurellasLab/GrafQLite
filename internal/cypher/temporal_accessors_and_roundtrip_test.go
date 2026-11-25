@@ -35,12 +35,12 @@ func TestTemporalMapArgs(t *testing.T) {
 		q    string
 		want any
 	}{
-		{`RETURN toString(datetime({year: 1984, month: 10, day: 11}))`, "1984-10-11T00:00Z"},
-		{`RETURN toString(datetime({year: 2024, month: 10, day: 27, hour: 2, minute: 30, timezone: 'Europe/Stockholm'}))`, "2024-10-27T02:30+02:00[Europe/Stockholm]"},
+		{`RETURN toString(datetime({year: 1984, month: 10, day: 11}))`, "1984-10-11T00:00:00Z"},
+		{`RETURN toString(datetime({year: 2024, month: 10, day: 27, hour: 2, minute: 30, timezone: 'Europe/Stockholm'}))`, "2024-10-27T02:30:00+02:00[Europe/Stockholm]"},
 		{`RETURN toString(date({year: 2020, month: 5, day: 6}))`, "2020-05-06"},
-		{`RETURN toString(time({hour: 10, minute: 30}))`, "10:30Z"},
-		{`RETURN toString(localtime({hour: 10, minute: 30}))`, "10:30"},
-		{`RETURN toString(localdatetime({year: 2020, month: 1, day: 2, hour: 3}))`, "2020-01-02T03:00"},
+		{`RETURN toString(time({hour: 10, minute: 30}))`, "10:30:00Z"},
+		{`RETURN toString(localtime({hour: 10, minute: 30}))`, "10:30:00"},
+		{`RETURN toString(localdatetime({year: 2020, month: 1, day: 2, hour: 3}))`, "2020-01-02T03:00:00"},
 		{`RETURN toString(duration({days: 2, hours: 3}))`, "P2DT3H"},
 		{`RETURN toString(duration({months: 1, days: 2}))`, "P1M2D"},
 	}
@@ -58,7 +58,7 @@ func TestTemporalEpochMapConstructors(t *testing.T) {
 		query string
 		want  string
 	}{
-		{`RETURN toString(datetime({epochSeconds: 0}))`, "1970-01-01T00:00Z"},
+		{`RETURN toString(datetime({epochSeconds: 0}))`, "1970-01-01T00:00:00Z"},
 		{`RETURN toString(datetime({epochMillis: 1, timezone: '+02:00'}))`, "1970-01-01T02:00:00.001+02:00"},
 		{`RETURN toString(datetime({epochMillis: 1234567890123}))`, "2009-02-13T23:31:30.123Z"},
 		{`RETURN toString(datetime({epochSeconds: 1.25}))`, "1970-01-01T00:00:01.25Z"},
@@ -92,8 +92,66 @@ func TestTemporalEpochMapConstructors(t *testing.T) {
 func TestTemporalDSTOverlapUsesEarlierOffset(t *testing.T) {
 	g := fixture(t)
 	res := run(t, g, `RETURN toString(datetime("2024-10-27T02:30:00+02:00[Europe/Rome]"))`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"2024-10-27T02:30+02:00[Europe/Rome]"}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"2024-10-27T02:30:00+02:00[Europe/Rome]"}) {
 		t.Fatalf("DST overlap: got %v", got)
+	}
+}
+
+func TestTemporalDSTGapsAdvanceByTheOffsetChange(t *testing.T) {
+	g := fixture(t)
+	for _, test := range []struct {
+		name, query, want string
+	}{
+		{
+			name:  "one-hour gap from zoned string",
+			query: `RETURN toString(datetime("2024-03-31T02:30:00.123[Europe/Rome]"))`,
+			want:  "2024-03-31T03:30:00.123+02:00[Europe/Rome]",
+		},
+		{
+			name:  "one-hour gap from components",
+			query: `RETURN toString(datetime({year: 2024, month: 3, day: 31, hour: 2, minute: 30, timezone: "Europe/Rome"}))`,
+			want:  "2024-03-31T03:30:00+02:00[Europe/Rome]",
+		},
+		{
+			name:  "one-hour gap from Cypher 25 zone-ID pattern",
+			query: `CYPHER 25 RETURN toString(datetime("2024-03-31 02:30:00 Europe/Rome", "yyyy-MM-dd HH:mm:ss VV"))`,
+			want:  "2024-03-31T03:30:00+02:00[Europe/Rome]",
+		},
+		{
+			name:  "half-hour gap",
+			query: `RETURN toString(datetime("2024-10-06T02:15:00[Australia/Lord_Howe]"))`,
+			want:  "2024-10-06T02:45:00+11:00[Australia/Lord_Howe]",
+		},
+		{
+			name:  "whole-day date-line gap",
+			query: `RETURN toString(datetime("2011-12-30T12:00:00[Pacific/Apia]"))`,
+			want:  "2011-12-31T12:00:00+14:00[Pacific/Apia]",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := run(t, g, test.query)
+			if got := col(result, 0); !reflect.DeepEqual(got, []any{test.want}) {
+				t.Fatalf("DST-gap resolution = %#v, want %q", got, test.want)
+			}
+		})
+	}
+	rome, err := time.LoadLocation("Europe/Rome")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := neo4jDSTGapWallClockDate(2024, time.January, 1, 2, 30, 0, 0, time.UTC); ok {
+		t.Fatal("UTC unexpectedly reported a daylight-saving gap")
+	}
+	if _, ok := neo4jDSTGapWallClockDate(2024, time.March, 30, 2, 30, 0, 0, rome); ok {
+		t.Fatal("ordinary Rome wall time unexpectedly reported a daylight-saving gap")
+	}
+	transition := time.Date(2024, time.March, 31, 1, 0, 0, 0, time.UTC).Unix()
+	if got := firstZoneOffsetChange(transition-3600, transition+3600, 3600, rome); got != transition {
+		t.Fatalf("Rome DST transition = %d, want %d", got, transition)
+	}
+	goNormalized := time.Date(2024, time.January, 1, 25, 0, 0, 0, rome)
+	if got := neo4jWallClockDate(2024, time.January, 1, 25, 0, 0, 0, rome); !got.Equal(goNormalized) {
+		t.Fatalf("nonexistent non-gap wall time fallback = %v, want %v", got, goNormalized)
 	}
 }
 
@@ -218,7 +276,7 @@ func TestIntValFloatAndConvertBranches(t *testing.T) {
 	g := fixture(t)
 	// intVal float64 branch via fractional numeric components.
 	res := run(t, g, `RETURN toString(time({hour: 10.0, minute: 30.0}))`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"10:30Z"}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"10:30:00Z"}) {
 		t.Fatalf("float comp: %v", got)
 	}
 	// convertValue integer branches.
@@ -362,7 +420,7 @@ func TestTimeZonedConversion(t *testing.T) {
 	g := fixture(t)
 	// Base: 12:00+01:00. Result should be 16:00+05:00.
 	res := run(t, g, `RETURN time({time: time({hour: 12, timezone: '+01:00'}), timezone: '+05:00'})`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"16:00+05:00"}) {
+	if got := col(res, 0); !reflect.DeepEqual(got, []any{"16:00:00+05:00"}) {
 		t.Fatalf("zoned conversion: expected 16:00+05:00, got %v", got)
 	}
 }

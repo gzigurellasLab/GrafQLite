@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
@@ -51,6 +52,66 @@ func TestListAndMapLiteral(t *testing.T) {
 	}
 	if err := runErr(t, g, `RETURN {a: 1} + {b: 2}`); err == nil {
 		t.Fatal("map addition should remain unsupported, matching Neo4j")
+	}
+}
+
+func TestGQLConcatenationOperatorRequiresLikeOperands(t *testing.T) {
+	g := graph.New()
+	for _, tc := range []struct {
+		query string
+		want  any
+	}{
+		{query: `RETURN "Alpha" || " " || "Beta"`, want: "Alpha Beta"},
+		{query: `RETURN [1, 2] || [3, 4]`, want: []any{int64(1), int64(2), int64(3), int64(4)}},
+		{query: `RETURN [1, null] || [2.0]`, want: []any{int64(1), nil, float64(2)}},
+		{query: `RETURN ['x'] || []`, want: []any{"x"}},
+		{query: `RETURN "left" || "right"`, want: "leftright"},
+		{query: `RETURN "x" || null`, want: nil},
+		{query: `RETURN null || [1]`, want: nil},
+	} {
+		result, err := Exec(g, mustParse(t, tc.query))
+		if err != nil || result.RowCount() != 1 || !reflect.DeepEqual(result.Rows[0][0], tc.want) {
+			t.Errorf("%s = %#v, err=%v; want %#v", tc.query, result, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{query: `RETURN 1 + "text"`, want: "1text"},
+		{query: `RETURN "text" + 1`, want: "text1"},
+		{query: `RETURN true + "!"`, want: "true!"},
+		{query: `RETURN "value=" + false`, want: "value=false"},
+	} {
+		result, err := Exec(g, mustParse(t, tc.query))
+		if err != nil || result.RowCount() != 1 || result.Rows[0][0] != tc.want {
+			t.Errorf("Cypher string addition %s = %#v, err=%v; want %q", tc.query, result, err, tc.want)
+		}
+	}
+	for _, query := range []string{
+		`RETURN [1] || 2`,
+		`RETURN 1 || [2]`,
+		`RETURN 1 || 2`,
+		`RETURN "text" || [1]`,
+	} {
+		if _, err := Exec(g, mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "type mismatch for operator ||") {
+			t.Errorf("%s error = %v; want operand-type error", query, err)
+		}
+	}
+	if _, err := ExecParams(g, mustParse(t, `RETURN $value || [2]`), Params{"value": int64(1)}); err == nil || !strings.Contains(err.Error(), "type mismatch for parameter") {
+		t.Errorf("parameterized GQL concatenation error = %v; want runtime operand-type error", err)
+	}
+	for _, tc := range []struct {
+		query string
+		want  []any
+	}{
+		{query: `RETURN [1] + 2`, want: []any{int64(1), int64(2)}},
+		{query: `RETURN 1 + [2]`, want: []any{int64(1), int64(2)}},
+	} {
+		result, err := Exec(g, mustParse(t, tc.query))
+		if err != nil || !reflect.DeepEqual(result.Rows[0][0], tc.want) {
+			t.Errorf("legacy list addition %s = %#v, err=%v", tc.query, result, err)
+		}
 	}
 }
 

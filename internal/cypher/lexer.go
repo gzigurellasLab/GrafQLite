@@ -16,6 +16,7 @@ const (
 	tIdent
 	tKeyword
 	tString
+	tInterpolatedString
 	tNumber
 	tParam    // $name
 	tDynamic  // $(name), used by dynamic labels and relationship types
@@ -31,6 +32,8 @@ const (
 	tColon   // :
 	tSemi    // ;
 	tPipe    // |
+	tAmp     // &
+	tBang    // !
 	tEq      // =
 	tNeq     // <> or !=
 	tLt      // <
@@ -43,6 +46,7 @@ const (
 	tSlash   // /
 	tPercent // %
 	tPow     // ^
+	tConcat  // ||
 	tMatch   // =~
 	tArrowL  // <-
 	tArrowR  // ->
@@ -73,6 +77,8 @@ func tokName(k tokKind) string {
 		return "keyword"
 	case tString:
 		return "string"
+	case tInterpolatedString:
+		return "interpolated string"
 	case tNumber:
 		return "number"
 	case tParam:
@@ -101,6 +107,10 @@ func tokName(k tokKind) string {
 		return "';'"
 	case tPipe:
 		return "'|'"
+	case tAmp:
+		return "'&'"
+	case tBang:
+		return "'!'"
 	case tEq:
 		return "'='"
 	case tNeq:
@@ -125,6 +135,8 @@ func tokName(k tokKind) string {
 		return "'%'"
 	case tPow:
 		return "'^'"
+	case tConcat:
+		return "'||'"
 	case tMatch:
 		return "'=~'"
 	case tArrowL:
@@ -141,17 +153,30 @@ func tokName(k tokKind) string {
 var keywords = map[string]bool{
 	"match": true, "optional": true, "where": true, "return": true,
 	"create": true, "merge": true, "on": true, "set": true, "remove": true,
-	"delete": true, "detach": true, "with": true, "unwind": true,
+	"delete": true, "detach": true, "nodetach": true, "with": true, "unwind": true,
 	"foreach": true, "as": true, "and": true, "or": true, "not": true,
 	"xor": true, "distinct": true, "order": true, "by": true, "limit": true,
 	"skip": true, "asc": true, "desc": true, "ascending": true, "descending": true, "true": true, "false": true,
 	"null": true, "in": true, "starts": true, "ends": true, "contains": true,
+	"from": true, "of": true,
 	"is": true, "case": true, "when": true, "then": true, "else": true,
 	"end": true, "union": true, "all": true, "using": true, "index": true,
 	"scan": true, "call": true, "yield": true, "exists": true,
 	"drop": true, "show": true, "constraint": true, "constraints": true, "indexes": true,
 	"for": true, "if": true,
-	"any": true, "none": true, "single": true, "join": true,
+	"any": true, "none": true, "single": true, "join": true, "disjoint": true, "auto": true,
+	"shortest": true, "groups": true,
+	"use": true, "load": true, "csv": true, "headers": true,
+	"fieldterminator": true, "insert": true, "finish": true,
+	"let": true, "filter": true, "next": true, "offset": true,
+	"explain": true, "profile": true, "cypher": true, "runtime": true,
+	"planner": true, "operatorengine": true, "transactions": true,
+	"concurrent": true, "rows": true, "search": true, "normalized": true,
+	"repeatable": true, "elements": true, "acyclic": true, "trail": true, "walk": true,
+	"different": true,
+	"vector":    true, "fulltext": true,
+	"labeled": true, "error": true, "retry": true, "continue": true,
+	"break": true, "fail": true, "report": true, "status": true,
 }
 
 type lexer struct {
@@ -200,6 +225,9 @@ func (l *lexer) peek(n int) byte {
 func (l *lexer) lexToken() error {
 	c := l.src[l.pos]
 	start := l.pos
+	if (c == 's' || c == 'S') && (l.peek(1) == '\'' || l.peek(1) == '"') {
+		return l.lexInterpolatedString(start)
+	}
 
 	// Multi-char operators with lookahead.
 	switch {
@@ -225,6 +253,10 @@ func (l *lexer) lexToken() error {
 		return nil
 	case c == '=' && l.peek(1) == '~':
 		l.emit(tMatch, "", nil)
+		l.pos += 2
+		return nil
+	case c == '|' && l.peek(1) == '|':
+		l.emit(tConcat, "", nil)
 		l.pos += 2
 		return nil
 	case c == '!' && l.peek(1) == '=':
@@ -297,6 +329,14 @@ func (l *lexer) lexToken() error {
 		l.emit(tPipe, "", nil)
 		l.pos++
 		return nil
+	case '&':
+		l.emit(tAmp, "", nil)
+		l.pos++
+		return nil
+	case '!':
+		l.emit(tBang, "", nil)
+		l.pos++
+		return nil
 	case '=':
 		l.emit(tEq, "", nil)
 		l.pos++
@@ -342,7 +382,8 @@ func (l *lexer) lexToken() error {
 	if isDigit(c) || (c == '-' && isDigit(l.peek(1))) {
 		return l.lexNumber()
 	}
-	if isIdentStart(rune(c)) {
+	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
+	if isIdentStart(r) {
 		return l.lexIdent()
 	}
 	return fmt.Errorf("cypher: unexpected character %q at byte %d", string(rune(c)), start)
@@ -382,28 +423,59 @@ func (l *lexer) lexParam(start int) error {
 		return fmt.Errorf("cypher: expected parameter name after '$' at byte %d", start)
 	}
 	if l.src[l.pos] == '(' {
-		l.pos++
-		if l.pos >= len(l.src) || !isIdentStart(rune(l.src[l.pos])) {
-			return fmt.Errorf("cypher: expected dynamic token expression after '$(' at byte %d", start)
-		}
-		nameStart := l.pos
-		for l.pos < len(l.src) && isIdentPart(rune(l.src[l.pos])) {
+		l.pos++ // '('
+		exprStart := l.pos
+		depth := 1
+		quote := byte(0)
+		for l.pos < len(l.src) {
+			c := l.src[l.pos]
+			if quote != 0 {
+				if c == '\\' {
+					l.pos += 2
+					continue
+				}
+				if c == quote {
+					quote = 0
+				}
+				l.pos++
+				continue
+			}
+			if c == '\'' || c == '"' || c == '`' {
+				quote = c
+				l.pos++
+				continue
+			}
+			switch c {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					inner := strings.TrimSpace(l.src[exprStart:l.pos])
+					if inner == "" {
+						return fmt.Errorf("cypher: expected dynamic token expression after '$(' at byte %d", start)
+					}
+					l.emit(tDynamic, inner, nil)
+					l.pos++
+					return nil
+				}
+			}
 			l.pos++
 		}
-		if l.pos >= len(l.src) || l.src[l.pos] != ')' {
-			return fmt.Errorf("cypher: expected ')' after dynamic token expression at byte %d", start)
-		}
-		l.pos++
-		l.emit(tDynamic, l.src[nameStart:l.pos-1], nil)
-		return nil
+		return fmt.Errorf("cypher: expected ')' after dynamic token expression at byte %d", start)
 	}
 	c := l.src[l.pos]
-	if !isIdentStart(rune(c)) && !(c >= '0' && c <= '9') {
+	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
+	if !isIdentStart(r) && !(c >= '0' && c <= '9') {
 		return fmt.Errorf("cypher: expected parameter name after '$' at byte %d", start)
 	}
 	nameStart := l.pos
-	for l.pos < len(l.src) && isIdentPart(rune(l.src[l.pos])) {
-		l.pos++
+	for l.pos < len(l.src) {
+		r, size := utf8.DecodeRuneInString(l.src[l.pos:])
+		if !isIdentPart(r) {
+			break
+		}
+		l.pos += size
 	}
 	l.emit(tParam, l.src[nameStart:l.pos], nil)
 	return nil
@@ -461,6 +533,83 @@ func (l *lexer) lexString() error {
 		l.pos += sz
 	}
 	return fmt.Errorf("cypher: unterminated string starting at byte %d", start)
+}
+
+// lexInterpolatedString keeps the literal body raw so the expression parser
+// can distinguish escaped braces from {expression} placeholders.
+func (l *lexer) lexInterpolatedString(start int) error {
+	quote := l.src[l.pos+1]
+	l.pos += 2
+	bodyStart := l.pos
+	for l.pos < len(l.src) {
+		if l.src[l.pos] == '\\' {
+			l.pos += 2
+			continue
+		}
+		if l.src[l.pos] == '{' {
+			end, err := interpolationExpressionEnd(l.src, l.pos+1)
+			if err != nil {
+				return fmt.Errorf("cypher: unterminated interpolated expression starting at byte %d: %w", l.pos, err)
+			}
+			l.pos = end + 1
+			continue
+		}
+		if l.src[l.pos] == quote {
+			body := l.src[bodyStart:l.pos]
+			l.pos++
+			l.emit(tInterpolatedString, body, nil)
+			return nil
+		}
+		_, size := utf8.DecodeRuneInString(l.src[l.pos:])
+		l.pos += size
+	}
+	return fmt.Errorf("cypher: unterminated interpolated string starting at byte %d", start)
+}
+
+func decodeInterpolatedLiteral(input string) (string, error) {
+	var output strings.Builder
+	for position := 0; position < len(input); {
+		if input[position] != '\\' || position+1 >= len(input) {
+			r, size := utf8.DecodeRuneInString(input[position:])
+			output.WriteRune(r)
+			position += size
+			continue
+		}
+		escape := input[position+1]
+		switch escape {
+		case 'n':
+			output.WriteByte('\n')
+		case 't':
+			output.WriteByte('\t')
+		case 'b':
+			output.WriteByte('\b')
+		case 'f':
+			output.WriteByte('\f')
+		case 'r':
+			output.WriteByte('\r')
+		case '\\', '\'', '"':
+			output.WriteByte(escape)
+		case 'u', 'U':
+			digits := 4
+			if escape == 'U' {
+				digits = 8
+			}
+			if position+2+digits > len(input) {
+				return "", fmt.Errorf("cypher: invalid unicode escape in interpolated string")
+			}
+			codepoint, err := strconv.ParseUint(input[position+2:position+2+digits], 16, 32)
+			if err != nil {
+				return "", fmt.Errorf("cypher: invalid unicode escape in interpolated string")
+			}
+			output.WriteRune(rune(codepoint))
+			position += 2 + digits
+			continue
+		default:
+			output.WriteByte(escape)
+		}
+		position += 2
+	}
+	return output.String(), nil
 }
 
 func (l *lexer) lexNumber() error {
@@ -597,8 +746,12 @@ func isHex(b byte) bool {
 
 func (l *lexer) lexIdent() error {
 	start := l.pos
-	for l.pos < len(l.src) && isIdentPart(rune(l.src[l.pos])) {
-		l.pos++
+	for l.pos < len(l.src) {
+		r, size := utf8.DecodeRuneInString(l.src[l.pos:])
+		if !isIdentPart(r) {
+			break
+		}
+		l.pos += size
 	}
 	text := l.src[start:l.pos]
 	if keywords[strings.ToLower(text)] {
@@ -612,9 +765,11 @@ func (l *lexer) lexIdent() error {
 func isDigit(b byte) bool { return b >= '0' && b <= '9' }
 
 func isIdentStart(r rune) bool {
-	return r == '_' || unicode.IsLetter(r)
+	otherIDStart := unicode.Properties["Other_ID_Start"]
+	return r == '_' || unicode.IsLetter(r) || (otherIDStart != nil && unicode.Is(otherIDStart, r))
 }
 
 func isIdentPart(r rune) bool {
-	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+	otherIDContinue := unicode.Properties["Other_ID_Continue"]
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || unicode.Is(unicode.Pc, r) || (otherIDContinue != nil && unicode.Is(otherIDContinue, r))
 }

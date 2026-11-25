@@ -164,8 +164,10 @@ fi
 
 echo "==> 4/6 coverage gate (Cypher floor >= ${COVERAGE_FLOOR}%, target ${COVERAGE_TARGET}%)"
 COVER_OUT="$BIN/coverage.out"
+# Routed and transactional Cypher paths are exercised by DB/Bolt integration tests.
 go test -coverpkg=./internal/cypher/... -coverprofile="$COVER_OUT" \
-    ./internal/cypher/ ./internal/graph/ ./internal/storage/ >/dev/null
+    ./internal/cypher/ ./internal/graph/ ./internal/storage/ \
+    ./internal/db/ ./internal/boltserver/ >/dev/null
 LINE="$(go tool cover -func="$COVER_OUT" | awk '/^total:/ {print $NF}')"
 PCT="${LINE%%%}"
 echo "engine coverage: ${LINE}"

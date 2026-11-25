@@ -72,6 +72,15 @@ func exprText(e Expr) string {
 			s += " | " + exprText(v.Result)
 		}
 		return s + "]"
+	case MapCompExpr:
+		s := "{" + v.ValueVar + " IN " + exprText(v.In)
+		if v.KeyVar != "" {
+			s = "{" + v.KeyVar + ": " + v.ValueVar + " IN " + exprText(v.In)
+		}
+		if v.Where != nil {
+			s += " WHERE " + exprText(v.Where)
+		}
+		return s + " | " + exprText(v.Key) + ": " + exprText(v.Value) + "}"
 	case PatternCompExpr:
 		return "[pattern]"
 	case CaseExpr:
@@ -80,14 +89,49 @@ func exprText(e Expr) string {
 			s += " " + exprText(v.Operand)
 		}
 		for _, w := range v.Whens {
-			s += " WHEN " + exprText(w.When) + " THEN " + exprText(w.Then)
+			if len(w.Comparisons) > 0 {
+				parts := make([]string, len(w.Comparisons))
+				for index, comparison := range w.Comparisons {
+					parts[index] = caseComparatorText(comparison)
+				}
+				s += " WHEN " + strings.Join(parts, ", ")
+			} else if w.NormalizationPredicate {
+				s += " WHEN IS "
+				if w.NormalizationNot {
+					s += "NOT "
+				}
+				if w.NormalizationForm != "" && w.NormalizationForm != "NFC" {
+					s += w.NormalizationForm + " "
+				}
+				s += "NORMALIZED"
+			} else if w.Labeled != nil {
+				s += " WHEN IS "
+				if w.LabeledNot {
+					s += "NOT "
+				}
+				s += "LABELED " + labelExprText(*w.Labeled)
+			} else {
+				s += " WHEN " + exprText(w.When)
+			}
+			s += " THEN " + exprText(w.Then)
 		}
 		if v.Else != nil {
 			s += " ELSE " + exprText(v.Else)
 		}
 		return s + " END"
 	case BinExpr:
-		if v.Op == "IS NULL" || v.Op == "IS NOT NULL" {
+		if strings.HasPrefix(v.Op, "IS ") {
+			if v.Op == "IS NORMALIZED" || v.Op == "IS NOT NORMALIZED" {
+				form := v.NormalizationForm
+				if form == "" || form == "NFC" {
+					return "(" + exprText(v.L) + " " + v.Op + ")"
+				}
+				prefix := "IS "
+				if v.Op == "IS NOT NORMALIZED" {
+					prefix = "IS NOT "
+				}
+				return "(" + exprText(v.L) + " " + prefix + form + " NORMALIZED)"
+			}
 			return "(" + exprText(v.L) + " " + v.Op + ")"
 		}
 		return "(" + exprText(v.L) + " " + v.Op + " " + exprText(v.R) + ")"
@@ -119,11 +163,72 @@ func exprText(e Expr) string {
 		return s + ")"
 	case HasLabelExpr:
 		return v.Var + ":" + strings.Join(v.Labels, ":")
+	case TypePredicate:
+		not := ""
+		if v.Not {
+			not = " NOT"
+		}
+		return "(" + exprText(v.Value) + " IS" + not + " :: " + v.Type + ")"
+	case LabeledExpr:
+		not := ""
+		if v.Not {
+			not = " NOT"
+		}
+		return "(" + exprText(v.Value) + " IS" + not + " LABELED " + labelExprText(v.Expr) + ")"
 	case PatternExpr:
 		return "[pattern predicate]"
 	case ReduceExpr:
 		return "reduce(" + v.AccVar + " = " + exprText(v.Init) + ", " + v.ListVar + " IN " +
 			exprText(v.List) + " | " + exprText(v.Body) + ")"
+	case AllReduceExpr:
+		return "allReduce(" + v.AccVar + " = " + exprText(v.Init) + ", " + v.ListVar + " IN " +
+			exprText(v.List) + " | " + exprText(v.Step) + ", " + exprText(v.Predicate) + ")"
 	}
 	return "?"
+}
+
+func caseComparatorText(comparison CaseComparator) string {
+	switch comparison.Op {
+	case "IS NULL", "IS NOT NULL":
+		return comparison.Op
+	case "IS TYPED", "IS NOT TYPED":
+		return comparison.Op + " " + comparison.Type
+	case "IS LABELED", "IS NOT LABELED":
+		return comparison.Op + " " + labelExprText(*comparison.Labeled)
+	case "IS NORMALIZED", "IS NOT NORMALIZED":
+		text := "IS "
+		if comparison.Op == "IS NOT NORMALIZED" {
+			text += "NOT "
+		}
+		if comparison.NormalizationForm != "" && comparison.NormalizationForm != "NFC" {
+			text += comparison.NormalizationForm + " "
+		}
+		return text + "NORMALIZED"
+	default:
+		return comparison.Op + " " + exprText(comparison.Value)
+	}
+}
+
+func labelExprText(expr LabelExpr) string {
+	switch expr.Op {
+	case "name":
+		return expr.Name
+	case "wildcard":
+		return "%"
+	case "dynamic":
+		if expr.DynamicMode != "" {
+			return "$" + expr.DynamicMode + "(" + exprText(expr.Dynamic) + ")"
+		}
+		return "$(" + exprText(expr.Dynamic) + ")"
+	case "not":
+		return "!" + labelExprText(*expr.Left)
+	case "and", "or":
+		separator := "&"
+		if expr.Op == "or" {
+			separator = "|"
+		}
+		return "(" + labelExprText(*expr.Left) + separator + labelExprText(*expr.Right) + ")"
+	default:
+		return "?"
+	}
 }

@@ -67,7 +67,8 @@ if [ -n "${NEO4J_DIFFERENTIAL_URI:-}" ] && [ -n "${GQL_DIFFERENTIAL_URI:-}" ]; t
     --neo4j "$NEO4J_DIFFERENTIAL_URI" \
     --gql "$GQL_DIFFERENTIAL_URI" \
     --user "${NEO4J_DIFFERENTIAL_USER:-neo4j}" \
-    --password "${NEO4J_DIFFERENTIAL_PASSWORD:-password}" || exit 1
+    --password "${NEO4J_DIFFERENTIAL_PASSWORD:-password}" \
+    --allow-reset || exit 1
 fi
 
 if [ "${TLS_INTEROP:-0}" = "1" ]; then

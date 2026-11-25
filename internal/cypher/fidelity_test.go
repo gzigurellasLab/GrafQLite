@@ -3,6 +3,7 @@ package cypher
 import (
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
@@ -56,7 +57,10 @@ func TestNeo4jToStringFidelity(t *testing.T) {
 		{`RETURN toString(42)`, "42"},
 		{`RETURN toString(true)`, "true"},
 		{`RETURN toString(null)`, nil},
-		{`RETURN toStringOrNull([1,2])`, nil},
+		{`CYPHER 25 RETURN toString([1,"two"])`, "[1, two]"},
+		{`CYPHER 25 RETURN toString({b:2, a:1})`, "{a: 1, b: 2}"},
+		{`CYPHER 25 RETURN toStringOrNull([1,2])`, "[1, 2]"},
+		{`CYPHER 25 RETURN toStringOrNull({a:1})`, "{a: 1}"},
 		{`RETURN toStringOrNull(5)`, "5"},
 	}
 	for _, c := range cases {
@@ -65,17 +69,74 @@ func TestNeo4jToStringFidelity(t *testing.T) {
 			t.Fatalf("%q: got %v want %v", c.q, got, c.want)
 		}
 	}
-	// Neo4j's toString rejects lists, maps and (by extension) graph entities.
-	for _, q := range []string{`RETURN toString([1,2])`, `RETURN toString({a:1})`} {
-		if err := runErr(t, g, q); err == nil {
-			t.Fatalf("%q must error", q)
+}
+
+func TestToStringCompositeInputsAreCypher25Only(t *testing.T) {
+	g := graph.New()
+	if _, err := Exec(g, mustParse(t, `CREATE (n:Thing)-[r:LINK]->()`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`RETURN toString([1, 2])`,
+		`RETURN toString({a: 1})`,
+		`MATCH (n:Thing) RETURN toString(n)`,
+		`MATCH ()-[r:LINK]->() RETURN toString(r)`,
+		`MATCH p=(n:Thing)-[:LINK]->() RETURN toString(p)`,
+	} {
+		if _, err := Exec(g, mustParse(t, query)); err == nil {
+			t.Errorf("Cypher 5 accepted composite toString input: %s", query)
 		}
 	}
-	for _, c := range cases {
-		res := run(t, g, c.q)
-		if got := col(res, 0); !reflect.DeepEqual(got, []any{c.want}) {
-			t.Fatalf("%q: got %v want %v", c.q, got, c.want)
+	nullResult, err := Exec(g, mustParse(t, `RETURN toStringOrNull([1, 2])`))
+	if err != nil || !reflect.DeepEqual(col(nullResult, 0), []any{nil}) {
+		t.Fatalf("Cypher 5 toStringOrNull(list) = %#v, err=%v", nullResult, err)
+	}
+	modernResult, err := Exec(g, mustParse(t, `CYPHER 25 RETURN toString([1, "two"]), toString({a: 1})`))
+	if err != nil || !reflect.DeepEqual(modernResult.Rows, [][]any{{"[1, two]", "{a: 1}"}}) {
+		t.Fatalf("Cypher 25 composite conversion = %#v, err=%v", modernResult, err)
+	}
+}
+
+func TestCypher25ToStringRequiresListAny(t *testing.T) {
+	g := graph.New()
+	for _, query := range []string{
+		`CYPHER 25 RETURN toString([1, 2])`,
+		`CYPHER 25 WITH [1, 2] AS values RETURN toString(values)`,
+	} {
+		_, err := Exec(g, mustParse(t, query))
+		if err == nil || !strings.Contains(err.Error(), "Type mismatch") || !strings.Contains(err.Error(), "List<Integer>") {
+			t.Errorf("%q error = %v, want List<Integer> type mismatch", query, err)
 		}
+	}
+	_, err := ExecParams(g, mustParse(t, `CYPHER 25 RETURN toString($values)`), Params{
+		"values": []any{int64(1), int64(2)},
+	})
+	if err == nil || !strings.Contains(err.Error(), "List<Integer>") {
+		t.Fatalf("parameterized homogeneous-list toString error = %v, want List<Integer> mismatch", err)
+	}
+	accepted, err := Exec(g, mustParse(t, `CYPHER 25 RETURN toString([]), toString([null, 1]), toString([1, "two"])`))
+	if err != nil || !reflect.DeepEqual(accepted.Rows, [][]any{{"[]", "[null, 1]", "[1, two]"}}) {
+		t.Fatalf("LIST<ANY> toString results = %#v, err=%v", accepted, err)
+	}
+}
+
+func TestNeo4jToStringGraphEntitiesAndPaths(t *testing.T) {
+	g := fixture(t)
+	if _, err := Exec(g, mustParse(t, `CREATE (:Zebra:Alpha)-[:KNOWS]->(:Person)`)); err != nil {
+		t.Fatal(err)
+	}
+	forward := run(t, g, `CYPHER 25 MATCH p=(a:Zebra:Alpha)-[r:KNOWS]->(b:Person)
+		RETURN toString(a), toString(r), toString(p), toStringOrNull(a), toStringOrNull(r), toStringOrNull(p)`)
+	want := [][]any{{
+		"(:Alpha:Zebra)", "[:KNOWS]", "(:Alpha:Zebra)-[:KNOWS]->(:Person)",
+		"(:Alpha:Zebra)", "[:KNOWS]", "(:Alpha:Zebra)-[:KNOWS]->(:Person)",
+	}}
+	if !reflect.DeepEqual(forward.Rows, want) {
+		t.Fatalf("toString graph entity/path values = %#v, want %#v", forward.Rows, want)
+	}
+	backward := run(t, g, `CYPHER 25 MATCH p=(b:Person)<-[:KNOWS]-(a:Zebra) RETURN toString(p)`)
+	if got := col(backward, 0); !reflect.DeepEqual(got, []any{"(:Person)<-[:KNOWS]-(:Alpha:Zebra)"}) {
+		t.Fatalf("toString backwards path = %#v", got)
 	}
 }
 
@@ -127,6 +188,14 @@ func TestNeo4jProcedures(t *testing.T) {
 	if !got["Person"] || !got["Engineer"] {
 		t.Fatalf("db.labels: %v", got)
 	}
+	filtered := run(t, g, `CALL db.labels() YIELD label AS name WHERE name = 'Person' RETURN name`)
+	if rows := col(filtered, 0); !reflect.DeepEqual(rows, []any{"Person"}) {
+		t.Fatalf("procedure YIELD WHERE with alias = %#v, want [Person]", rows)
+	}
+	filtered = run(t, g, `CALL db.labels() YIELD label WHERE label = null RETURN label`)
+	if filtered.RowCount() != 0 {
+		t.Fatalf("procedure YIELD WHERE retained a row for an unknown predicate: %#v", filtered.Rows)
+	}
 	res = run(t, g, `CALL db.relationshipTypes() YIELD relationshipType RETURN relationshipType`)
 	if res.RowCount() != 2 {
 		t.Fatalf("db.relationshipTypes: %d", res.RowCount())
@@ -174,7 +243,7 @@ func TestNeo4jFunctions(t *testing.T) {
 				t.Fatalf("toIntegerOrNull bad string: %v", v)
 			}
 		}},
-		{`RETURN char_length("héllo")`, func(t *testing.T, v any) {
+		{`CYPHER 25 RETURN char_length("héllo")`, func(t *testing.T, v any) {
 			if v != int64(5) {
 				t.Fatalf("char_length: %v", v)
 			}

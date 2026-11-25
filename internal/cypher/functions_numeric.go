@@ -3,8 +3,8 @@ package cypher
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 func fnLeftRight(args []any, left bool) (any, error) {
@@ -76,30 +76,72 @@ func fnSign(args []any) (any, error) {
 }
 
 func fnRound(args []any) (any, error) {
-	if len(args) < 1 || len(args) > 2 {
-		return nil, fmt.Errorf("cypher: round() takes one or two arguments")
+	if len(args) < 1 || len(args) > 3 {
+		return nil, fmt.Errorf("cypher: round() takes one, two, or three arguments")
 	}
-	if args[0] == nil {
-		return nil, nil
+	for _, arg := range args {
+		if arg == nil {
+			return nil, nil
+		}
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
 		return nil, fmt.Errorf("cypher: round() requires a number")
 	}
-	if len(args) == 2 {
-		prec, ok := args[1].(int64)
+	if len(args) == 1 {
+		// round(value) follows the JVM Math.round contract used by Neo4j:
+		// nearest integer, with ties toward positive infinity.
+		return math.Floor(f + 0.5), nil
+	}
+	precisionValue, ok := toFloat(args[1])
+	if !ok || math.IsNaN(precisionValue) || math.IsInf(precisionValue, 0) {
+		return nil, fmt.Errorf("cypher: round() precision must be a finite number")
+	}
+	precision := math.Trunc(precisionValue)
+	if precision < -308 || precision > 308 {
+		return nil, fmt.Errorf("cypher: round() precision is out of range")
+	}
+	// Neo4j's two-argument form rounds to the nearest value (ties away from
+	// zero); UP remains available when explicitly requested as the third arg.
+	mode := "HALF_UP"
+	if len(args) == 3 {
+		modeValue, ok := args[2].(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: round() precision must be an integer")
+			return nil, fmt.Errorf("cypher: round() mode must be a string")
 		}
-		scale := math.Pow(10, float64(prec))
-		r := math.Round(f*scale) / scale
-		return r, nil
+		mode = strings.ToUpper(strings.TrimSpace(modeValue))
 	}
-	r := math.Round(f)
-	if _, isInt := args[0].(int64); isInt {
-		return int64(r), nil
+	scale := math.Pow(10, precision)
+	return roundToMode(f, scale, mode)
+}
+
+func roundToMode(value, scale float64, mode string) (float64, error) {
+	scaled := value * scale
+	var rounded float64
+	switch mode {
+	case "UP":
+		rounded = math.Copysign(math.Ceil(math.Abs(scaled)), scaled)
+	case "DOWN":
+		rounded = math.Trunc(scaled)
+	case "CEILING":
+		rounded = math.Ceil(scaled)
+	case "FLOOR":
+		rounded = math.Floor(scaled)
+	case "HALF_UP":
+		rounded = math.Round(scaled)
+	case "HALF_DOWN":
+		absolute := math.Abs(scaled)
+		whole, fraction := math.Modf(absolute)
+		if fraction > 0.5 {
+			whole++
+		}
+		rounded = math.Copysign(whole, scaled)
+	case "HALF_EVEN":
+		rounded = math.RoundToEven(scaled)
+	default:
+		return 0, fmt.Errorf("cypher: round() mode must be UP, DOWN, CEILING, FLOOR, HALF_UP, HALF_DOWN, or HALF_EVEN")
 	}
-	return r, nil
+	return rounded / scale, nil
 }
 
 func fnAtan2(args []any) (any, error) {
@@ -132,19 +174,7 @@ func fnIsNaN(args []any) (any, error) {
 }
 
 func fnFormat(args []any) (any, error) {
-	if len(args) < 1 {
-		return nil, fmt.Errorf("cypher: format() takes at least one argument")
-	}
-	fs, ok := args[0].(string)
-	if !ok {
-		return nil, fmt.Errorf("cypher: format() format must be a string")
-	}
-	if len(args) == 1 {
-		return fs, nil
-	}
-	// Java String.format is close to Go's for %s/%d/%f/%b.
-	gof := strings.ReplaceAll(fs, "%d", "%d")
-	return fmt.Sprintf(gof, args[1:]...), nil
+	return fnCypherFormat(args)
 }
 
 func fnBTrim(args []any) (any, error) {
@@ -187,6 +217,54 @@ func fnStringIndexOf(args []any) (any, error) {
 	return int64(idx + 1), nil // 1-based
 }
 
+// fnCypherStringIndexOf implements the Cypher 25 namespaced function. Unlike
+// the legacy compatibility helper above, its result is zero-based and -1 when
+// the value is absent; indexes count Unicode code points, not UTF-8 bytes.
+func fnCypherStringIndexOf(args []any) (any, error) {
+	if len(args) != 2 {
+		return nil, fmt.Errorf("cypher: string.indexOf() takes two arguments")
+	}
+	if args[0] == nil || args[1] == nil {
+		return nil, nil
+	}
+	input, inputOK := args[0].(string)
+	value, valueOK := args[1].(string)
+	if !inputOK || !valueOK {
+		return nil, fmt.Errorf("cypher: string.indexOf() requires strings")
+	}
+	index := strings.Index(input, value)
+	if index < 0 {
+		return int64(-1), nil
+	}
+	return int64(utf8.RuneCountInString(input[:index])), nil
+}
+
+func fnCypherStringJoin(args []any) (any, error) {
+	if len(args) != 2 {
+		return nil, fmt.Errorf("cypher: string.join() takes two arguments")
+	}
+	if args[0] == nil || args[1] == nil {
+		return nil, nil
+	}
+	items, ok := args[0].([]any)
+	if !ok {
+		return nil, fmt.Errorf("cypher: string.join() requires a list of strings")
+	}
+	delimiter, ok := args[1].(string)
+	if !ok {
+		return nil, fmt.Errorf("cypher: string.join() delimiter must be a string")
+	}
+	parts := make([]string, len(items))
+	for i, item := range items {
+		part, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("cypher: string.join() list items must be strings")
+		}
+		parts[i] = part
+	}
+	return strings.Join(parts, delimiter), nil
+}
+
 func fnStringJoin(args []any) (any, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("cypher: stringjoin() takes two arguments")
@@ -222,9 +300,13 @@ func fnStringRegexReplace(args []any) (any, error) {
 	if !ok1 || !ok2 || !ok3 {
 		return nil, fmt.Errorf("cypher: stringregexreplace() requires strings")
 	}
-	re, err := regexp.Compile(pat)
+	re, err := compileCypherRegex(pat)
 	if err != nil {
 		return nil, fmt.Errorf("cypher: invalid regex %q", pat)
 	}
-	return re.ReplaceAllString(s, rep), nil
+	result, err := re.Replace(s, rep)
+	if err != nil {
+		return nil, fmt.Errorf("cypher: regex replacement failed: %w", err)
+	}
+	return result, nil
 }

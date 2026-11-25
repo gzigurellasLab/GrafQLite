@@ -14,6 +14,12 @@ import (
 // that does not match this exact shape, letting the caller fall back to the normal batch executor — which keeps results
 // identical on small graphs (the openCypher TCK) while making 1B-edge scans memory-bounded here.
 func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool, error) {
+	// This path bypasses the row matcher. Never use it when authenticated
+	// visibility filtering is installed; MATCH must evaluate the policy for
+	// each endpoint and relationship before aggregating.
+	if _, filtered := p[EntityAccessFilterParam]; filtered {
+		return nil, false, nil
+	}
 	rc, n0, re, n2, dir, ok := detectStreamShape(q)
 	if !ok {
 		return nil, false, nil
@@ -27,10 +33,9 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 	isPlainCount := make([]bool, nItems) // count(*) / count(x): tally only, no retained values (O(1) memory at scale)
 	plainCnt := make([]int64, nItems)
 	for i, item := range rc.Projection.Items {
-		call, ok := item.Expr.(CallExpr)
-		if !ok {
-			return nil, false, nil
-		}
+		// detectStreamShape guarantees each projection expression is a top-level
+		// aggregate CallExpr, so no per-item fallback is needed here.
+		call := item.Expr.(CallExpr)
 		calls[i] = &call
 		accs[i] = &aggAccum{rows: 0}
 		isPlainCount[i] = call.Name == "count" && !call.Distinct && (call.Star || len(call.Args) == 1)
@@ -152,10 +157,14 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 				if re.Dir == DirIncoming {
 					endID = rel.Start
 				}
-				if nameEnd {
-					r[n2.Var] = g.Node(endID)
+				endNode := g.Node(endID)
+				if endNode == nil {
+					continue
 				}
-				if !relMatches(rel, re, r, ctx) || (needEndCheck && !nodeMatches(g.Node(endID), n2, r, ctx)) {
+				if nameEnd {
+					r[n2.Var] = endNode
+				}
+				if !relMatches(rel, re, r, ctx) || (needEndCheck && !nodeMatches(endNode, n2, r, ctx)) {
 					continue
 				}
 				if err := feedEdge(r); err != nil {
@@ -168,7 +177,10 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 	}
 
 	if scanErr != nil {
-		return nil, false, scanErr
+		// The fast path has already evaluated expressions for this query.
+		// Report it as handled so the executor does not retry the same UDFs,
+		// errors, or cancellation checks through the general matcher.
+		return nil, true, scanErr
 	}
 	cols := make([]string, 0, nItems)
 	for _, item := range rc.Projection.Items {
@@ -182,7 +194,7 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 		} else {
 			c, err := computeAggregate(ctx, calls[i], accs[i])
 			if err != nil {
-				return nil, false, err
+				return nil, true, err
 			}
 			v = c
 		}
@@ -202,11 +214,11 @@ func detectStreamShape(q *Query) (rc ReturnClause, n0 NodeElem, re RelElem, n2 N
 	}
 	mc, okM := q.Clauses[0].(MatchClause)
 	rc, okR := q.Clauses[1].(ReturnClause)
-	if !okM || !okR || mc.Optional || len(mc.Patterns) != 1 {
+	if !okM || !okR || mc.Optional || mc.RepeatableElements || mc.Where != nil || mc.Search != nil || len(mc.PlannerHints) != 0 || len(mc.Patterns) != 1 {
 		return rc, n0, re, n2, dir, false
 	}
 	pat := mc.Patterns[0]
-	if len(pat.Elements) != 3 {
+	if len(pat.Elements) != 3 || pat.PathVar != "" || pat.PathMode != "" || pat.PathSelector != "" || pat.PathSelectorCount != 0 || pat.PathSelectorCountExpr != nil || pat.SubpathVar != "" || pat.Quantified != nil || pat.Prefix != nil || pat.Where != nil {
 		return rc, n0, re, n2, dir, false
 	}
 	n0, okA := pat.Elements[0].(NodeElem)
@@ -218,7 +230,10 @@ func detectStreamShape(q *Query) (rc ReturnClause, n0 NodeElem, re RelElem, n2 N
 	// The start node must be an unconstrained full-scan (no labels, no property predicates); the relationship must not be variable-length;
 	// and direction must be unambiguous so each edge has a single well-defined end node. End-node constraints are applied per edge during
 	// the stream.
-	if len(n0.Labels) != 0 || n0.Props != nil || re.VarLength || re.Dir == DirEither {
+	if len(n0.Labels) != 0 || len(n0.DynamicLabels) != 0 || n0.LabelExpr != nil || n0.Props != nil || n0.Where != nil || re.VarLength || re.Dir == DirEither || re.Where != nil {
+		return rc, n0, re, n2, dir, false
+	}
+	if n2.Where != nil || n2.LabelExpr != nil {
 		return rc, n0, re, n2, dir, false
 	}
 	// A same-variable start/end endpoint ((n)-[r]->(n)) constrains the edge to a self-loop (start == end). The full-scan below cannot express
@@ -227,7 +242,8 @@ func detectStreamShape(q *Query) (rc ReturnClause, n0 NodeElem, re RelElem, n2 N
 		return rc, n0, re, n2, dir, false
 	}
 	// Every projection item must be a single top-level aggregate -> one group, no keys.
-	if !isPureAggregate(rc.Projection) {
+	projection := rc.Projection
+	if projection.Distinct || projection.GroupBySet || projection.GroupByAll || len(projection.GroupBy) != 0 || projection.Order != nil || projection.Skip != nil || projection.Limit != nil || projection.Where != nil || !isPureAggregate(projection) {
 		return rc, n0, re, n2, dir, false
 	}
 	switch re.Dir {

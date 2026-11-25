@@ -6,11 +6,14 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
 	"net"
+	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func hashPassword(password string) (encoded, salt string) {
@@ -30,6 +33,9 @@ func hashPassword(password string) (encoded, salt string) {
 }
 
 func verifyPassword(user User, password string) bool {
+	if !userHasAuthProvider(user, "native") {
+		return false
+	}
 	if user.PasswordHash == "" {
 		return subtle.ConstantTimeCompare([]byte(user.Password), []byte(password)) == 1
 	}
@@ -66,6 +72,9 @@ func (s *Server) updateConnection(cs *connState) { s.registerConnection(cs) }
 
 func (s *Server) unregisterConnection(id string) {
 	s.connectionsMu.Lock()
+	if state := s.connectionStates[id]; state != nil {
+		state.remoteBearerToken = ""
+	}
 	delete(s.connections, id)
 	delete(s.connectionStates, id)
 	s.connectionsMu.Unlock()
@@ -78,6 +87,11 @@ func (s *Server) connectionSnapshot() []map[string]any {
 	for _, values := range s.connections {
 		copy := make(map[string]any, len(values))
 		for key, value := range values {
+			if key == "currentQueryProgress" {
+				if progress, ok := value.(*cypher.QueryProgress); ok {
+					value = progress.Snapshot()
+				}
+			}
 			copy[key] = value
 		}
 		rows = append(rows, copy)
@@ -85,19 +99,74 @@ func (s *Server) connectionSnapshot() []map[string]any {
 	return rows
 }
 
-func connectionMetadata(cs *connState) map[string]any {
-	return map[string]any{
-		"database":      cs.database,
-		"connectionId":  cs.connectionID,
-		"connectTime":   cs.connectTime,
-		"connector":     cs.connector,
-		"username":      cs.principal,
-		"userAgent":     cs.userAgent,
-		"serverAddress": cs.serverAddress,
-		"clientAddress": cs.clientAddress,
-		"currentQuery":  cs.currentQuery,
-		"queryStarted":  cs.queryStarted,
+func (s *Server) killConnections(requester *connState, ids []string) ([][]any, error) {
+	rows := make([][]any, 0, len(ids))
+	for _, id := range ids {
+		s.connectionsMu.RLock()
+		state := s.connectionStates[id]
+		s.connectionsMu.RUnlock()
+		if state == nil {
+			rows = append(rows, []any{id, "n/a", "No connection found with this id"})
+			continue
+		}
+		if requester != nil && !strings.EqualFold(requester.principal, state.principal) &&
+			!s.transactionPrivilegeAllows(requester, state.database, state.principal, "TERMINATE TRANSACTION") {
+			return nil, fmt.Errorf("connection privilege does not cover user %q on database %q", state.principal, state.database)
+		}
+		state.terminated.Store(true)
+		if cancel := state.queryCancel.Load(); cancel != nil {
+			cancel.Store(true)
+		}
+		if remoteTransaction := state.remoteTxCancel.Load(); remoteTransaction != nil {
+			remoteTransaction.transaction.CancelQuery()
+		}
+		if state.netConn != nil {
+			_ = state.netConn.Close()
+		}
+		rows = append(rows, []any{id, state.principal, "Connection found"})
 	}
+	return rows, nil
+}
+
+func connectionMetadata(cs *connState) map[string]any {
+	metadata := make(map[string]any, len(cs.txMetadata))
+	for key, value := range cs.txMetadata {
+		metadata[key] = value
+	}
+	return map[string]any{
+		"database":             cs.database,
+		"connectionId":         cs.connectionID,
+		"connectTime":          cs.connectTime,
+		"connector":            cs.connector,
+		"username":             cs.principal,
+		"userAgent":            cs.userAgent,
+		"serverAddress":        cs.serverAddress,
+		"clientAddress":        cs.clientAddress,
+		"currentQuery":         cs.currentQuery,
+		"queryStarted":         cs.queryStarted,
+		"currentQueryProgress": cs.queryProgress,
+		"metaData":             metadata,
+	}
+}
+
+func (s *Server) listActiveLocksForQuery(requester *connState, database *db.DB, databaseName, queryID string) ([][]any, error) {
+	marker := "-query-"
+	markerIndex := strings.LastIndex(queryID, marker)
+	if markerIndex < 0 || markerIndex+len(marker) == len(queryID) || !strings.EqualFold(queryID[:markerIndex], databaseName) {
+		return [][]any{}, nil
+	}
+	connectionID := queryID[markerIndex+len(marker):]
+	for _, connection := range s.connectionSnapshot() {
+		id, _ := connection["connectionId"].(string)
+		connectionDatabase, _ := connection["database"].(string)
+		username, _ := connection["username"].(string)
+		if id != connectionID || !strings.EqualFold(connectionDatabase, databaseName) ||
+			!s.transactionPrivilegeAllows(requester, connectionDatabase, username, "SHOW TRANSACTION") {
+			continue
+		}
+		return database.ListActiveLocks(queryID), nil
+	}
+	return [][]any{}, nil
 }
 
 // Serve accepts connections on l until the listener is closed or an accept error occurs; each connection is served in a
@@ -122,56 +191,199 @@ func (s *Server) selectedDB(cs *connState) (*db.DB, error) {
 	return s.db, nil
 }
 
+func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Params) (*db.DB, string, error) {
+	fields := strings.Fields(strings.TrimSpace(query))
+	startsWithUse := len(fields) > 0 && strings.EqualFold(fields[0], "USE")
+	if len(fields) > 0 && (strings.EqualFold(fields[0], "CYPHER") || strings.EqualFold(fields[0], "EXPLAIN") || strings.EqualFold(fields[0], "PROFILE")) {
+		if parsed, err := cypher.Parse(query); err == nil {
+			_, startsWithUse, _ = cypher.ResolveUseDatabase(parsed, params)
+		}
+	}
+	if !startsWithUse {
+		name := cs.database
+		if strings.TrimSpace(name) == "" {
+			name = "gql"
+		}
+		if s.manager != nil {
+			if s.manager.IsRemoteAlias(name) {
+				return nil, name, nil
+			}
+			canonical := s.manager.CanonicalName(name)
+			database, err := s.manager.Get(name)
+			return database, canonical, err
+		}
+		database, err := s.selectedDB(cs)
+		return database, name, err
+	}
+	q, err := cypher.Parse(query)
+	if err != nil {
+		return nil, "", err
+	}
+	name, hasUse, err := cypher.ResolveUseDatabase(q, params)
+	if err != nil {
+		// A top-level UNION may route each branch to a different constituent
+		// database. Leave the session database selected here; Manager.QueryParams
+		// performs branch-level routing after authorization. Other USE errors
+		// (invalid parameters, malformed placement, etc.) remain fatal.
+		if q.Union == nil || !strings.Contains(err.Error(), "UNION branches must select the same database") {
+			return nil, "", err
+		}
+		name, hasUse = cs.database, false
+	}
+	if !hasUse {
+		name = cs.database
+	}
+	if strings.TrimSpace(name) == "" {
+		name = "gql"
+	}
+	if s.manager != nil {
+		if s.manager.IsRemoteAlias(name) {
+			return nil, name, nil
+		}
+		if s.manager.IsCompositeDatabase(name) {
+			return nil, name, nil
+		}
+		canonical := s.manager.CanonicalName(name)
+		database, err := s.manager.Get(name)
+		return database, canonical, err
+	}
+	if hasUse && !strings.EqualFold(name, "gql") {
+		return nil, "", fmt.Errorf("database %q does not exist", name)
+	}
+	database, err := s.selectedDB(cs)
+	return database, name, err
+}
+
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
-	database      string    // selected database for this connection; the embedded store is named "gql"
-	principal     string    // authenticated principal, empty for unauthenticated compatibility servers
-	roles         []string  // copied role names for the authenticated principal
-	connectionID  string    // stable identifier for this accepted Bolt connection
-	connectTime   string    // RFC3339 timestamp captured at accept time
-	connector     string    // protocol connector name
-	userAgent     string    // driver user agent announced in HELLO
-	serverAddress string    // listener address
-	clientAddress string    // remote client address
-	currentQuery  string    // most recent RUN statement, for SHOW TRANSACTIONS introspection
-	queryStarted  time.Time // start of the most recent RUN statement
-	queryCancel   atomic.Pointer[queryCancellation]
-	txn           *db.WorkingTxn // non-nil while inside BEGIN..COMMIT/ROLLBACK
-	txOpen        atomic.Bool    // transaction lifecycle visible to the admin registry
-	terminated    atomic.Bool    // set by TERMINATE TRANSACTIONS until rollback/reset
-	pend          *pendingResult // rows produced by the most recent RUN, streamed out on PULL
+	netConn           net.Conn
+	database          string    // selected database for this connection; the embedded store is named "gql"
+	helloComplete     bool      // HELLO succeeded on this Bolt connection
+	principal         string    // authenticated principal, empty for unauthenticated compatibility servers
+	authPrincipal     string    // identity authenticated at HELLO, retained across Bolt impersonation
+	remoteBearerToken string    // verified Bolt bearer credential, held only for this connection lifetime
+	roles             []string  // copied role names for the authenticated principal
+	authRoles         []string  // authenticated roles retained while acting as another user
+	impersonatedUser  string    // effective transaction principal selected via Bolt imp_user
+	connectionID      string    // stable identifier for this accepted Bolt connection
+	connectTime       string    // RFC3339 timestamp captured at accept time
+	connector         string    // protocol connector name
+	userAgent         string    // driver user agent announced in HELLO
+	requiresLogon     bool      // Bolt 5.1+ separates authentication into LOGON
+	logonComplete     bool      // LOGON succeeded on this Bolt connection
+	serverAddress     string    // listener address
+	clientAddress     string    // remote client address
+	currentQuery      string    // most recent RUN statement, for SHOW TRANSACTIONS introspection
+	queryStarted      time.Time // start of the most recent RUN statement
+	queryProgress     *cypher.QueryProgress
+	queryCancel       atomic.Pointer[queryCancellation]
+	txMetadata        map[string]any
+	txn               *db.WorkingTxn // non-nil while inside BEGIN..COMMIT/ROLLBACK
+	remoteTxn         db.RemoteTransaction
+	remoteTxCancel    atomic.Pointer[remoteTransactionHandle]
+	txOpen            atomic.Bool    // transaction lifecycle visible to the admin registry
+	terminated        atomic.Bool    // set by TERMINATE TRANSACTIONS until rollback/reset
+	pend              *pendingResult // rows produced by the most recent RUN, streamed out on PULL
 }
+
+type remoteTransactionHandle struct{ transaction db.RemoteTransaction }
 
 // pendingResult holds one result set and its streaming cursor so PULL_N can emit it in blocks rather than all at once.
 type pendingResult struct {
-	cols  []string
-	rows  [][]any
-	off   int
-	done  bool // terminal SUCCESS already emitted
-	major byte // negotiated Bolt major version for entity encoding
+	cols    []string
+	rows    [][]any
+	summary map[string]any
+	off     int
+	done    bool // terminal SUCCESS already emitted
+	major   byte // negotiated Bolt major version for entity encoding
 }
 
 // executeQuery runs a statement either inside the active explicit transaction (against its working copy, so writes are
 // buffered and visible to later statements in the same transaction) or as an auto-commit statement.
 func (s *Server) executeQuery(cs *connState, query string, params cypher.Params) (*cypher.Result, error) {
-	if cs.txn == nil {
+	if cs.txn == nil && cs.remoteTxn == nil {
 		if res, handled, err := s.executeAdminQueryWithParams(cs, query, params); handled {
 			return res, err
 		}
 	}
-	d, err := s.selectedDB(cs)
-	if err != nil {
-		return nil, err
+	if strings.EqualFold(cs.database, "system") {
+		return nil, fmt.Errorf("database %q is an administration catalog, not a graph database", cs.database)
 	}
 	if cs.txn != nil {
 		q, err := cypher.Parse(query)
 		if err != nil {
 			return nil, err
 		}
+		if cypher.HasTransactionalSubquery(q) {
+			return nil, fmt.Errorf("cypher: semantic error: CALL { ... } IN TRANSACTIONS is only allowed in an implicit transaction")
+		}
+		name, hasUse, err := cypher.ResolveUseDatabase(q, params)
+		if err != nil {
+			return nil, err
+		}
+		if hasUse {
+			current := cs.database
+			if s.manager != nil {
+				current = s.manager.CanonicalName(current)
+				name = s.manager.CanonicalName(name)
+			}
+			if !strings.EqualFold(name, current) {
+				return nil, fmt.Errorf("cannot switch databases inside an explicit transaction")
+			}
+		}
 		// ExecParams applies writes back into the working copy in place (via ReplaceInto), so successive statements see
 		// each other's changes until COMMIT publishes them.
+		if params == nil {
+			params = cypher.Params{}
+		}
+		params[cypher.TransactionTimeParam] = cs.txn.StartedAt
+		database, dbErr := s.selectedDB(cs)
+		if dbErr != nil {
+			return nil, dbErr
+		}
+		params[cypher.DatabaseTransactionIDParam] = cs.database + "-transaction-" + cs.connectionID
+		params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return database.ListLocks(), nil }
+		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
+			return s.listActiveLocksForQuery(cs, database, cs.database, queryID)
+		}
+		if s.manager != nil {
+			params = s.manager.WithSubqueryRouter(params)
+			params = s.withRoutedDatabaseAuthorization(cs, params)
+		}
+		beforeStatement := graph.Clone(cs.txn.Work)
 		res, err := cypher.ExecParams(cs.txn.Work, q, params)
+		if err == nil {
+			if lockErr := database.LockWorkingTxnWrites(cs.txn); lockErr != nil {
+				graph.ReplaceInto(cs.txn.Work, beforeStatement)
+				return nil, lockErr
+			}
+		}
 		return res, err
+	}
+	if cs.remoteTxn != nil {
+		q, err := cypher.Parse(query)
+		if err != nil {
+			return nil, err
+		}
+		if cypher.HasTransactionalSubquery(q) {
+			return nil, fmt.Errorf("cypher: semantic error: CALL { ... } IN TRANSACTIONS is only allowed in an implicit transaction")
+		}
+		name, hasUse, err := cypher.ResolveUseDatabase(q, params)
+		if err != nil {
+			return nil, err
+		}
+		if hasUse && !strings.EqualFold(name, cs.database) {
+			return nil, fmt.Errorf("cannot switch databases inside an explicit transaction")
+		}
+		return cs.remoteTxn.Query(query, params)
+	}
+	d, _, err := s.databaseForQuery(cs, query, params)
+	if err != nil {
+		return nil, err
+	}
+	if s.manager != nil {
+		params = s.withRoutedDatabaseAuthorization(cs, params)
+		return s.manager.QueryParams(cs.database, query, params)
 	}
 	return d.QueryParams(query, params)
 }

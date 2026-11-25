@@ -17,6 +17,10 @@ type scalarVectorQuantizer struct {
 	alpha, scale float32
 }
 
+type vectorScoreQuantizer interface {
+	score(query, candidate []float32) (float64, bool)
+}
+
 // optimizedScalarVectorQuantizer mirrors Lucene's post-legacy scalar profile
 // used by current Neo4j vector indexes. Unlike the legacy profile above, it
 // computes a normalized segment centroid and an optimized interval for each
@@ -71,6 +75,21 @@ func newOptimizedScalarVectorQuantizer(vectors [][]float32, metric vectordb.Metr
 		centroidDP += value * value
 	}
 	return &optimizedScalarVectorQuantizer{metric: metric, centroid: centroid, centroidDP: centroidDP, bits: 7, lambda: 0.1, iterations: 5}
+}
+
+// newVectorScoreQuantizer selects the current Neo4j-compatible scalar profile
+// for cosine/L2 indexes. The older quantizer remains the fallback for metrics
+// without an optimized Lucene profile, including GrafQLite's inner-product
+// extension.
+func newVectorScoreQuantizer(vectors [][]float32, metric vectordb.Metric) vectorScoreQuantizer {
+	if optimized := newOptimizedScalarVectorQuantizer(vectors, metric); optimized != nil {
+		return optimized
+	}
+	legacy := newScalarVectorQuantizer(vectors, metric)
+	if legacy == nil {
+		return nil
+	}
+	return legacy
 }
 
 func normalizeFloat32(vector []float32) bool {
@@ -268,8 +287,15 @@ func quantizedVectorIndex(index graph.VectorIndex) bool {
 	return *index.QuantizationEnabled
 }
 
+func binaryVectorIndex(index graph.VectorIndex) bool {
+	if index.QuantizationType != "binary" {
+		return false
+	}
+	return index.QuantizationEnabled == nil || *index.QuantizationEnabled
+}
+
 func newScalarVectorQuantizer(vectors [][]float32, metric vectordb.Metric) *scalarVectorQuantizer {
-	if metric != vectordb.Cosine && metric != vectordb.L2 || len(vectors) == 0 {
+	if metric != vectordb.Cosine && metric != vectordb.L2 && metric != vectordb.InnerProduct || len(vectors) == 0 {
 		return nil
 	}
 	values := make([]float32, 0)
@@ -361,6 +387,9 @@ func (q *scalarVectorQuantizer) score(query, candidate []float32) (float64, bool
 		dot += int(queryBytes[i]) * int(candidateBytes[i])
 	}
 	adjusted := float32(dot)*q.alpha*q.alpha + queryCorrection + candidateCorrection
+	if q.metric == vectordb.InnerProduct {
+		return maximumInnerProductScore(adjusted), true
+	}
 	score := float32((float32(1) + adjusted) / 2)
 	if score < 0 {
 		score = 0

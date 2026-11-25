@@ -71,13 +71,13 @@ func queryRelationshipVectorIndex(tx *Tx, args []any) ([][]any, error) {
 		}
 		scored = append(scored, scoredRelationship{rel: rel, vector: vector, dist: distance})
 	}
-	quantizer := (*scalarVectorQuantizer)(nil)
+	var quantizer vectorScoreQuantizer
 	if quantizedVectorIndex(index) {
 		vectors := make([][]float32, 0, len(scored))
 		for _, hit := range scored {
 			vectors = append(vectors, hit.vector)
 		}
-		quantizer = newScalarVectorQuantizer(vectors, metric)
+		quantizer = newVectorScoreQuantizer(vectors, metric)
 	}
 	if quantizer != nil {
 		for i := range scored {
@@ -135,13 +135,20 @@ func vectorSimilarityScore(metric vectordb.Metric, distance float64) float64 {
 	case vectordb.L2:
 		return 1 / (1 + distance)
 	case vectordb.InnerProduct:
-		if distance <= 0 {
-			return 1
-		}
-		return 1 / (1 + distance)
+		return maximumInnerProductScore(float32(-distance))
 	default:
 		return 0
 	}
+}
+
+// maximumInnerProductScore maps a raw dot product to Lucene's non-negative
+// maximum-inner-product score. Positive dot products retain their magnitude;
+// negative products are compressed into (0, 1].
+func maximumInnerProductScore(dot float32) float64 {
+	if dot < 0 {
+		return float64(1 / (1 - dot))
+	}
+	return float64(dot + 1)
 }
 
 func setVectorPropertyProcedure(tx *Tx, args []any, node bool, procedure string) ([][]any, error) {

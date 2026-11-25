@@ -1,9 +1,11 @@
 package cypher
 
 import (
-	"github.com/gzigurella/GrafQLite/internal/graph"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 type derivedPropertySchema struct {
@@ -13,6 +15,73 @@ type derivedPropertySchema struct {
 }
 
 func schemaTypeName(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return "Null"
+	case string:
+		return "STRING NOT NULL"
+	case int64, int:
+		return "INTEGER NOT NULL"
+	case float64, float32:
+		return "FLOAT NOT NULL"
+	case bool:
+		return "BOOLEAN NOT NULL"
+	case DateValue:
+		return "DATE NOT NULL"
+	case LocalTimeValue:
+		return "LOCAL TIME NOT NULL"
+	case TimeValue:
+		return "ZONED TIME NOT NULL"
+	case LocalDateTimeValue:
+		return "LOCAL DATETIME NOT NULL"
+	case DateTimeValue:
+		return "ZONED DATETIME NOT NULL"
+	case DurationValue:
+		return "DURATION NOT NULL"
+	case PointValue:
+		return "POINT NOT NULL"
+	case graph.Float32List:
+		return "LIST<FLOAT NOT NULL> NOT NULL"
+	case graph.Vector:
+		return "VECTOR<" + v.CoordinateType() + ">(" + strconv.Itoa(len(v.Coordinates())) + ") NOT NULL"
+	case []any:
+		if len(v) == 0 {
+			return "LIST<ANY NOT NULL> NOT NULL"
+		}
+		types := make(map[string]struct{})
+		for _, item := range v {
+			typeName := schemaTypeName(item)
+			if typeName == "Null" {
+				continue
+			}
+			types[strings.TrimSuffix(typeName, " NOT NULL")] = struct{}{}
+		}
+		if _, hasInteger := types["INTEGER"]; hasInteger {
+			if _, hasFloat := types["FLOAT"]; hasFloat {
+				delete(types, "INTEGER")
+			}
+		}
+		if len(types) == 0 {
+			return "LIST<ANY NOT NULL> NOT NULL"
+		}
+		items := make([]string, 0, len(types))
+		for typeName := range types {
+			items = append(items, typeName+" NOT NULL")
+		}
+		sort.Strings(items)
+		return "LIST<" + strings.Join(items, " | ") + "> NOT NULL"
+	default:
+		return "ANY NOT NULL"
+	}
+}
+
+// schemaTypeNameForVersion preserves Neo4j 5's Java-oriented names for the
+// legacy derived-schema procedures. Cypher 25 reports the modern GQL type
+// spellings instead.
+func schemaTypeNameForVersion(value any, version string) string {
+	if strings.HasPrefix(strings.TrimSpace(version), "25") {
+		return schemaTypeName(value)
+	}
 	switch v := value.(type) {
 	case nil:
 		return "Null"
@@ -42,20 +111,45 @@ func schemaTypeName(value any) string {
 		return "Point"
 	case graph.Float32List:
 		return "FloatArray"
+	case graph.Vector:
+		switch strings.ToUpper(v.CoordinateType()) {
+		case "FLOAT32":
+			return "FloatArray"
+		case "FLOAT64":
+			return "DoubleArray"
+		default:
+			return "Any"
+		}
+	case []byte:
+		return "ByteArray"
 	case []any:
 		if len(v) == 0 {
-			return "Array"
+			return "Any"
 		}
-		first := schemaTypeName(v[0])
+		name := schemaTypeNameForVersion(v[0], version)
+		if !strings.HasSuffix(name, "Array") {
+			name += "Array"
+		}
 		for _, item := range v[1:] {
-			if schemaTypeName(item) != first {
-				return "Array"
+			if schemaTypeNameForVersion(item, version) != strings.TrimSuffix(name, "Array") {
+				return "Any"
 			}
 		}
-		return first + "Array"
+		return name
 	default:
 		return "Any"
 	}
+}
+
+func schemaCypherVersion(tx *Tx) string {
+	if tx != nil {
+		if version, ok := tx.ContextValue(CypherVersionParam); ok {
+			if value, ok := version.(string); ok && value != "" {
+				return value
+			}
+		}
+	}
+	return "5"
 }
 
 func schemaCategoryName(prefix string, names []string) string {
@@ -69,7 +163,7 @@ func schemaCategoryName(prefix string, names []string) string {
 	return prefix + strings.Join(parts, ":")
 }
 
-func derivedSchemaRows(nodes []*graph.Node, rels []*graph.Relationship, nodeSchema bool) [][]any {
+func derivedSchemaRows(nodes []*graph.Node, rels []*graph.Relationship, nodeSchema bool, version string) [][]any {
 	categories := make(map[string]*derivedPropertySchema)
 	labelsByKey := make(map[string][]string)
 	add := func(key string, labels []string, properties graph.Properties) {
@@ -85,7 +179,7 @@ func derivedSchemaRows(nodes []*graph.Node, rels []*graph.Relationship, nodeSche
 			if category.types[property] == nil {
 				category.types[property] = map[string]struct{}{}
 			}
-			if typ := schemaTypeName(value); typ != "Null" {
+			if typ := schemaTypeNameForVersion(value, version); typ != "Null" {
 				category.types[property][typ] = struct{}{}
 			}
 		}

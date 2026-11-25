@@ -441,3 +441,11 @@ func ApplyMutations(g *graph.Graph, ms []Mutation) error {
 	}
 	return nil
 }
+
+// ApplyMutationsRebased applies a transaction's graph delta to a newer graph
+// image. Newly created entity IDs are remapped when another transaction has
+// already allocated them, including relationship endpoints and references in
+// the same mutation batch.
+func ApplyMutationsRebased(g *graph.Graph, ms []Mutation) error {
+	return ApplyMutations(g, rebaseCreatedIDs(g, ms))
+}

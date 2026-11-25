@@ -1,13 +1,15 @@
 package cypher
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/gzigurella/GrafQLite/internal/graph"
 	"github.com/gzigurella/GrafQLite/internal/vectordb"
 	"math"
-	"regexp"
 	"strings"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
@@ -24,6 +26,12 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 			return isNull, nil
 		}
 		return !isNull, nil
+	case "IS NORMALIZED", "IS NOT NORMALIZED":
+		l, err := evalExpr(r, c, b.L)
+		if err != nil {
+			return nil, err
+		}
+		return evalNormalizedPredicate(l, b.NormalizationForm, b.Op == "IS NOT NORMALIZED")
 	}
 
 	l, err := evalExpr(r, c, b.L)
@@ -40,6 +48,14 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 		return compareResult(b.Op, l, rv)
 	case "+", "-", "*", "/", "%", "^":
 		return arith(b.Op, l, rv)
+	case "||":
+		result, concatErr := arith(b.Op, l, rv)
+		if concatErr != nil {
+			if parameter, ok := incompatibleConcatenationParameter(b); ok {
+				return nil, fmt.Errorf("cypher: type mismatch for parameter %q: expected String or List<T> but was %s", parameter.Name, neo4jCypherTypeName(parameterValue(b, l, rv)))
+			}
+		}
+		return result, concatErr
 	case "<->":
 		d, derr := vectorDistance(l, rv)
 		if derr != nil {
@@ -84,6 +100,72 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 	return nil, fmt.Errorf("cypher: unknown operator %q", b.Op)
 }
 
+func incompatibleConcatenationParameter(expression BinExpr) (ParamExpr, bool) {
+	if parameter, ok := expression.L.(ParamExpr); ok {
+		return parameter, true
+	}
+	if parameter, ok := expression.R.(ParamExpr); ok {
+		return parameter, true
+	}
+	return ParamExpr{}, false
+}
+
+func parameterValue(expression BinExpr, left, right any) any {
+	if _, ok := expression.L.(ParamExpr); ok {
+		return left
+	}
+	return right
+}
+
+func neo4jCypherTypeName(value any) string {
+	switch value.(type) {
+	case nil:
+		return "Null"
+	case bool:
+		return "Boolean"
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return "Integer"
+	case float32, float64:
+		return "Float"
+	case string:
+		return "String"
+	case []any:
+		return "List<T>"
+	case map[string]any:
+		return "Map"
+	default:
+		return describe(value)
+	}
+}
+
+func evalNormalizedPredicate(value any, form string, negated bool) (any, error) {
+	text, ok := value.(string)
+	if !ok {
+		return nil, nil
+	}
+	if form == "" {
+		form = "NFC"
+	}
+	var normalization norm.Form
+	switch form {
+	case "NFC":
+		normalization = norm.NFC
+	case "NFD":
+		normalization = norm.NFD
+	case "NFKC":
+		normalization = norm.NFKC
+	case "NFKD":
+		normalization = norm.NFKD
+	default:
+		return nil, fmt.Errorf("cypher: unsupported Unicode normalization form %q", form)
+	}
+	normalized := normalization.IsNormalString(text)
+	if negated {
+		normalized = !normalized
+	}
+	return normalized, nil
+}
+
 // vectorDistance computes the cosine distance between two vectors (lower = more similar), using the same metric as the ANN
 // index so ORDER BY on `<->` ranks identically to SearchVector. Both operands must be numeric lists of equal length.
 func vectorDistance(l, rv any) (float64, error) {
@@ -106,6 +188,19 @@ func toFloat32Vec(v any) ([]float32, bool) {
 	switch t := v.(type) {
 	case []float32:
 		return t, true
+	case graph.Float32List:
+		return []float32(t), true
+	case graph.Vector:
+		values := t.Coordinates()
+		out := make([]float32, len(values))
+		for i, value := range values {
+			number, ok := vectorNumber(value)
+			if !ok || math.IsNaN(number) || math.IsInf(number, 0) || math.Abs(number) > math.MaxFloat32 {
+				return nil, false
+			}
+			out[i] = float32(number)
+		}
+		return out, true
 	case []int64:
 		out := make([]float32, len(t))
 		for i, x := range t {
@@ -219,14 +314,16 @@ func typeRank(v any) int {
 		return 11 // PATH
 	case string:
 		return 12 // TEXT
+	case UUIDValue:
+		return 13 // UUID
 	case bool:
-		return 13 // BOOLEAN
+		return 14 // BOOLEAN
 	case int64, float64:
-		return 14 // NUMBER (INTEGER/FLOAT)
+		return 15 // NUMBER (INTEGER/FLOAT)
 	case nil:
-		return 15 // NULL (last)
+		return 16 // NULL (last)
 	default:
-		return 16
+		return 17
 	}
 }
 
@@ -398,6 +495,12 @@ func compareSameGroup(a, b any) (int, error) {
 		}
 	case nil:
 		return 0, nil
+	case UUIDValue:
+		bv, ok := b.(UUIDValue)
+		if !ok {
+			return 0, nil
+		}
+		return bytes.Compare(va[:], bv[:]), nil
 	case []any:
 		bl, ok := b.([]any)
 		if !ok {
@@ -478,11 +581,11 @@ func regexMatch(l, r any) (any, error) {
 	if !ok {
 		return nil, nil
 	}
-	re, err := regexp.Compile(pat)
+	re, err := compileCypherRegex(pat)
 	if err != nil {
 		return nil, fmt.Errorf("cypher: invalid regex %q: %v", pat, err)
 	}
-	return re.MatchString(s), nil
+	return re.MatchString(s)
 }
 
 func stringPred(op string, l, r any) (any, error) {
@@ -508,7 +611,6 @@ func stringPred(op string, l, r any) (any, error) {
 	return nil, fmt.Errorf("cypher: unknown string predicate %q", op)
 }
 
-// evalLogical implements 3-valued logic for AND/OR/XOR. Both operands are
-// evaluated and type-checked before any short-circuit, matching Neo4j which
-// raises a TypeError when either operand is a non-boolean, non-null value even
-// if the other side would otherwise determine the result.
+// evalLogical implements 3-valued logic for AND/OR/XOR. A decisive left
+// boolean short-circuits the right operand; semantic analysis remains
+// responsible for rejecting statically known non-boolean operands.

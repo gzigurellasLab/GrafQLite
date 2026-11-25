@@ -1,6 +1,9 @@
 package db
 
 import (
+	"strconv"
+	"time"
+
 	"github.com/gzigurella/GrafQLite/internal/cypher"
 	"github.com/gzigurella/GrafQLite/internal/graph"
 	"github.com/gzigurella/GrafQLite/internal/storage"
@@ -9,6 +12,14 @@ import (
 func (d *DB) Begin() *Snapshot {
 	snap, g := d.ds.Snapshot()
 	return &Snapshot{g: g, ts: snap}
+}
+
+// GraphSnapshot returns an isolated mutable copy of the latest committed graph.
+// It is intended for preflight analysis that must evaluate query semantics
+// without publishing changes to the database.
+func (d *DB) GraphSnapshot() *graph.Graph {
+	_, snapshot := d.ds.Snapshot()
+	return graph.Clone(snapshot)
 }
 
 // Snapshot is a point-in-time, read-only view of committed data for MVCC reads. It holds an immutable graph
@@ -26,32 +37,70 @@ func (s *Snapshot) CommitID() uint64 { return s.ts }
 // mutations can later be diffed and published atomically (commit) or simply dropped (rollback). This mirrors Neo4j's
 // explicit-transaction model on top of the MVCC store.
 type WorkingTxn struct {
-	Before  *graph.Graph // committed snapshot at begin — the diff baseline
-	Work    *graph.Graph // mutable working copy statements execute against
-	BaseLSN uint64       // LSN the eventual commit is validated against
+	Before        *graph.Graph // committed snapshot at begin — the diff baseline
+	Work          *graph.Graph // mutable working copy statements execute against
+	BaseLSN       uint64       // LSN the eventual commit is validated against
+	StartedAt     time.Time    // fixed transaction clock for Cypher temporal functions
+	lockOwner     uint64
+	transactionID string
 }
 
 // BeginWorking captures an MVCC snapshot of the current committed state and returns a private working copy for it. Run
 // Cypher statements against txn.Work (via cypher.ExecParams) to accumulate changes; publish them with CommitWorking or drop
 // the txn to roll back.
-func (d *DB) BeginWorking() *WorkingTxn {
+func (d *DB) BeginWorking(transactionIDs ...string) *WorkingTxn {
 	snap, before := d.ds.Snapshot()
-	return &WorkingTxn{Before: before, Work: graph.Clone(before), BaseLSN: snap}
+	owner := newWriteLockOwner()
+	transactionID := d.databaseName + "-transaction-" + strconv.FormatUint(owner, 10)
+	if len(transactionIDs) > 0 && transactionIDs[0] != "" {
+		transactionID = transactionIDs[0]
+	}
+	return &WorkingTxn{Before: before, Work: graph.Clone(before), BaseLSN: snap, StartedAt: time.Now(), lockOwner: owner, transactionID: transactionID}
 }
 
 // CommitWorking atomically publishes the mutations observed between txn.Before and txn.Work by diffing them and committing
 // against txn.BaseLSN. It returns an error (e.g. a write conflict) if the store rejects the commit; on error the caller
 // should treat the transaction as rolled back.
 func (d *DB) CommitWorking(txn *WorkingTxn) error {
-	if err := d.ensureWritable(); err != nil {
-		return err
+	defer d.ReleaseWorkingTxnLocks(txn)
+	d.accessMu.RLock()
+	defer d.accessMu.RUnlock()
+	return d.commitWorkingWithAccessHeld(txn)
+}
+
+func (d *DB) LockWorkingTxnWrites(txn *WorkingTxn) error {
+	if txn == nil || txn.lockOwner == 0 {
+		return nil
+	}
+	_, err := d.writeLocks.acquireForTransaction(txn.lockOwner, storage.MutationLockKeys(storage.DiffGraphs(txn.Before, txn.Work)), cypher.LockAcquisitionTimeout(), txn.transactionID)
+	return err
+}
+
+func (d *DB) ReleaseWorkingTxnLocks(txn *WorkingTxn) {
+	if txn != nil && txn.lockOwner != 0 && d.writeLocks != nil {
+		d.writeLocks.release(txn.lockOwner)
+	}
+}
+
+// commitWorkingWithAccessHeld publishes a write while its caller holds
+// accessMu.RLock, either directly or for the duration of a surrounding query.
+func (d *DB) commitWorkingWithAccessHeld(txn *WorkingTxn) error {
+	mutations := storage.DiffGraphs(txn.Before, txn.Work)
+	if len(mutations) == 0 {
+		return nil
+	}
+	if d.readOnly.Load() {
+		return errReadOnly
 	}
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
 	if err := validateConstraints(txn.Work, d.constraints); err != nil {
 		return err
 	}
-	return d.ds.CommitTx(txn.BaseLSN, storage.DiffGraphs(txn.Before, txn.Work))
+	if err := validateGraphType(txn.Work, d.graphType); err != nil {
+		return err
+	}
+	return d.commitTxWithChangeCapture(txn.BaseLSN, txn.Before, txn.Work, mutations)
 }
 
 type IsolationLevel int
@@ -77,15 +126,16 @@ func (l IsolationLevel) String() string {
 // Txn is a read-only transaction honoring an isolation level over the MVCC store. It never mutates shared state,
 // so it is safe for concurrent use; mutating statements are issued through DB.Query and commit optimistically.
 type Txn struct {
-	d     *DB
-	level IsolationLevel
-	pin   *Snapshot // pinned view, populated only under SnapshotIsolation
+	d         *DB
+	level     IsolationLevel
+	pin       *Snapshot // pinned view, populated only under SnapshotIsolation
+	startedAt time.Time
 }
 
 // OpenTxn starts a read transaction at the given isolation level. Under SnapshotIsolation it captures the current
 // committed version immediately; under ReadCommitted each statement captures its own fresh snapshot on execution.
 func (d *DB) OpenTxn(level IsolationLevel) *Txn {
-	t := &Txn{d: d, level: level}
+	t := &Txn{d: d, level: level, startedAt: time.Now()}
 	if level == SnapshotIsolation {
 		t.pin = d.Begin() // pin the version now; all statements read from it
 	}
@@ -102,7 +152,19 @@ func (t *Txn) Query(src string, p cypher.Params) (*cypher.Result, error) {
 	if snap == nil { // ReadCommitted: capture a fresh snapshot for this statement
 		snap = t.d.Begin()
 	}
-	return cypher.ExecParams(snap.g, q, p)
+	return cypher.ExecParams(snap.g, q, withTransactionTime(p, t.startedAt))
+}
+
+// withTransactionTime gives each explicit transaction one immutable temporal
+// clock without mutating the caller's parameter map. The reserved value is
+// always supplied by the transaction, never trusted from user parameters.
+func withTransactionTime(params cypher.Params, startedAt time.Time) cypher.Params {
+	result := make(cypher.Params, len(params)+1)
+	for key, value := range params {
+		result[key] = value
+	}
+	result[cypher.TransactionTimeParam] = startedAt
+	return result
 }
 
 // CommitID reports the MVCC version this transaction reads from — the pinned version under SnapshotIsolation, or

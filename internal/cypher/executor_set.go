@@ -23,6 +23,18 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if tv == nil {
 		return nil // SET on a null target is ignored (Neo4j behavior).
 	}
+	key := it.Key
+	if it.DynamicKey != nil {
+		value, err := evalExpr(r, ctx, it.DynamicKey)
+		if err != nil {
+			return err
+		}
+		var ok bool
+		key, ok = value.(string)
+		if !ok {
+			return fmt.Errorf("cypher: dynamic SET property key must evaluate to STRING")
+		}
+	}
 	val, err := evalExpr(r, ctx, it.Value)
 	if err != nil {
 		return err
@@ -31,29 +43,43 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	switch t := tv.(type) {
 	case *graph.Node:
 		if additive {
-			g.RecordPropertyDelta("node", t.ID, it.Key, delta)
+			g.RecordPropertyDelta("node", t.ID, key, delta)
 		} else {
-			g.ClearPropertyDelta("node", t.ID, it.Key)
+			g.ClearPropertyDelta("node", t.ID, key)
 		}
 		if val == nil {
-			g.RemoveNodeProp(t.ID, it.Key) // SET prop = null deletes the property.
-		} else if err := g.SetNodeProp(t.ID, it.Key, val); err != nil {
+			if _, exists := t.Props[key]; exists {
+				RecordQueryProgress(ctx.params, "propertiesSet", 1)
+			}
+			g.RemoveNodeProp(t.ID, key) // SET prop = null deletes the property.
+		} else if err := g.SetNodeProp(t.ID, key, val); err != nil {
 			return err
+		} else {
+			ctx.recordEntityPropertyWrite("NODE", t, key)
+			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
-		if it.Key == nodeVectorProp {
+		ctx.recordDBHits(1)
+		if key == nodeVectorProp {
 			syncNodeVector(g, t.ID) // SET prop = null deletes the property.
 		}
 	case *graph.Relationship:
 		if additive {
-			g.RecordPropertyDelta("rel", t.ID, it.Key, delta)
+			g.RecordPropertyDelta("rel", t.ID, key, delta)
 		} else {
-			g.ClearPropertyDelta("rel", t.ID, it.Key)
+			g.ClearPropertyDelta("rel", t.ID, key)
 		}
 		if val == nil {
-			g.RemoveRelProp(t.ID, it.Key)
-		} else if err := g.SetRelProp(t.ID, it.Key, val); err != nil {
+			if _, exists := t.Props[key]; exists {
+				RecordQueryProgress(ctx.params, "propertiesSet", 1)
+			}
+			g.RemoveRelProp(t.ID, key)
+		} else if err := g.SetRelProp(t.ID, key, val); err != nil {
 			return err
+		} else {
+			ctx.recordEntityPropertyWrite("RELATIONSHIP", t, key)
+			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
+		ctx.recordDBHits(1)
 	default:
 		return fmt.Errorf("cypher: SET property target must be a node or relationship, got %s", describe(tv))
 	}
@@ -119,18 +145,39 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	}
 	switch t := tv.(type) {
 	case *graph.Node:
+		propertyChanges := propertyKeyUnionSize(t.Props, cleaned)
 		if err := g.ReplaceNodeProps(t.ID, cleaned); err != nil {
 			return err
 		}
+		for key := range cleaned {
+			ctx.recordEntityPropertyWrite("NODE", t, key)
+		}
+		RecordQueryProgress(ctx.params, "propertiesSet", int64(propertyChanges))
 		syncNodeVector(g, t.ID) // SET = may add/drop the embedding property wholesale.
 	case *graph.Relationship:
+		propertyChanges := propertyKeyUnionSize(t.Props, cleaned)
 		if err := g.ReplaceRelProps(t.ID, cleaned); err != nil {
 			return err
 		}
+		for key := range cleaned {
+			ctx.recordEntityPropertyWrite("RELATIONSHIP", t, key)
+		}
+		RecordQueryProgress(ctx.params, "propertiesSet", int64(propertyChanges))
 	default:
 		return fmt.Errorf("cypher: SET target must be a node or relationship, got %s", describe(tv))
 	}
 	return nil
+}
+
+func propertyKeyUnionSize(current, replacement graph.Properties) int {
+	keys := make(map[string]struct{}, len(current)+len(replacement))
+	for key := range current {
+		keys[key] = struct{}{}
+	}
+	for key := range replacement {
+		keys[key] = struct{}{}
+	}
+	return len(keys)
 }
 
 // propertiesForSetAll normalizes the two equivalent Cypher RHS forms accepted by SET =:
@@ -161,7 +208,16 @@ func addNodeLabelsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if !ok {
 		return fmt.Errorf("cypher: SET labels target must be a node, got %s", describe(tv))
 	}
+	addedLabels := int64(0)
+	seenLabels := make(map[string]bool, len(n.Labels)+len(it.Labels))
+	for _, label := range n.Labels {
+		seenLabels[label] = true
+	}
 	for _, l := range it.Labels {
+		if !seenLabels[l] {
+			addedLabels++
+		}
+		seenLabels[l] = true
 		g.AddNodeLabel(n.ID, l)
 	}
 	dynamic, err := evalDynamicLabels(r, ctx, it.DynamicLabels)
@@ -169,9 +225,26 @@ func addNodeLabelsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		return err
 	}
 	for _, l := range dynamic {
+		if !seenLabels[l] {
+			addedLabels++
+		}
+		seenLabels[l] = true
 		g.AddNodeLabel(n.ID, l)
 	}
+	RecordQueryProgress(ctx.params, "labelsAdded", addedLabels)
 	return nil
+}
+
+func hasNodeLabel(node *graph.Node, label string) bool {
+	if node == nil {
+		return false
+	}
+	for _, existing := range node.Labels {
+		if existing == label {
+			return true
+		}
+	}
+	return false
 }
 
 // mergePropsItem applies SET n += {map}: it merges the map into a node's or relationship's properties (a null value removes that key), keeping any node's vector in sync. A null target is ignored (Neo4j behavior).
@@ -195,23 +268,33 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	case *graph.Node:
 		for k, v := range m {
 			if v == nil {
+				if _, exists := t.Props[k]; exists {
+					RecordQueryProgress(ctx.params, "propertiesSet", 1)
+				}
 				g.RemoveNodeProp(t.ID, k)
 				continue
 			}
 			if err := g.SetNodeProp(t.ID, k, v); err != nil {
 				return err
 			}
+			ctx.recordEntityPropertyWrite("NODE", t, k)
+			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
 		syncNodeVector(g, t.ID) // SET += may add/update the embedding property.
 	case *graph.Relationship:
 		for k, v := range m {
 			if v == nil {
+				if _, exists := t.Props[k]; exists {
+					RecordQueryProgress(ctx.params, "propertiesSet", 1)
+				}
 				g.RemoveRelProp(t.ID, k)
 				continue
 			}
 			if err := g.SetRelProp(t.ID, k, v); err != nil {
 				return err
 			}
+			ctx.recordEntityPropertyWrite("RELATIONSHIP", t, k)
+			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
 	default:
 		return fmt.Errorf("cypher: SET target must be a node or relationship, got %s", describe(tv))

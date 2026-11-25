@@ -34,6 +34,15 @@ gql query ./people.gqlite \
   --params-file params.json
 ```
 
+`EXPLAIN` includes the logical plan in the JSON result's `plan` field.
+`PROFILE` includes its measured operator tree in `profile`. Ordinary queries
+keep the compact `columns` and `rows` shape.
+
+```sh
+gql query ./people.gqlite 'EXPLAIN MATCH (p:Person) RETURN p.name'
+gql query ./people.gqlite 'PROFILE MATCH (p:Person) RETURN p.name'
+```
+
 Use a driver, Bolt, or MCP when you need a longer session or transaction
 workflow.
 

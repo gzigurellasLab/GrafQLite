@@ -2,6 +2,8 @@ package cypher
 
 import (
 	"fmt"
+	"unicode/utf8"
+
 	"github.com/gzigurella/GrafQLite/internal/graph"
 	"sort"
 )
@@ -159,10 +161,22 @@ func fnLength(args []any) (any, error) {
 	switch v := args[0].(type) {
 	case PathValue:
 		return int64(len(v) / 2), nil
-	case string:
-		return int64(len(v)), nil
 	}
-	return nil, fmt.Errorf("cypher: length() requires a path or string, got %s", describe(args[0]))
+	return nil, fmt.Errorf("cypher: length() requires a path, got %s", describe(args[0]))
+}
+
+func fnPathLength(args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("cypher: path_length() takes exactly one argument")
+	}
+	if args[0] == nil {
+		return nil, nil
+	}
+	path, ok := args[0].(PathValue)
+	if !ok {
+		return nil, fmt.Errorf("cypher: path_length() requires a path, got %s", describe(args[0]))
+	}
+	return int64(len(path) / 2), nil
 }
 
 func fnSize(args []any) (any, error) {
@@ -175,12 +189,33 @@ func fnSize(args []any) (any, error) {
 	switch v := args[0].(type) {
 	case []any:
 		return int64(len(v)), nil
+	case graph.Float32List:
+		return int64(len(v)), nil
+	case graph.Vector:
+		return int64(len(v.Coordinates())), nil
 	case string:
-		return int64(len(v)), nil
-	case map[string]any:
-		return int64(len(v)), nil
+		return int64(utf8.RuneCountInString(v)), nil
 	}
-	return nil, fmt.Errorf("cypher: size() requires a list, string, or map, got %s", describe(args[0]))
+	return nil, fmt.Errorf("cypher: size() requires a list, vector, or string, got %s", describe(args[0]))
+}
+
+func fnCardinality(args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("cypher: cardinality() takes exactly one argument")
+	}
+	if args[0] == nil {
+		return nil, nil
+	}
+	switch value := args[0].(type) {
+	case []any:
+		return int64(len(value)), nil
+	case map[string]any:
+		return int64(len(value)), nil
+	case PathValue:
+		return int64(len(value)), nil
+	default:
+		return nil, fmt.Errorf("cypher: cardinality() requires a list, map, or path, got %s", describe(args[0]))
+	}
 }
 
 func fnHead(args []any) (any, error) {

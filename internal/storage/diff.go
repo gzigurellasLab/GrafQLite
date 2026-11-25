@@ -7,6 +7,36 @@ import (
 	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
+// MutationEntityIDs returns the node and relationship identities directly
+// changed by a mutation batch, in stable ascending order. Vector payloads are
+// node properties outside the graph entity mutation stream.
+func MutationEntityIDs(ms []Mutation) (nodes, relationships []uint64) {
+	nodeSet, relationshipSet := make(map[uint64]struct{}), make(map[uint64]struct{})
+	for _, mutation := range ms {
+		switch mutation.Op {
+		case opCreateNode, opDeleteNode:
+			nodeSet[mutation.ID] = struct{}{}
+		case opCreateRel, opDeleteRel:
+			relationshipSet[mutation.ID] = struct{}{}
+		case opSetProp, opRemoveProp, opAddLabel, opRemoveLabel:
+			if mutation.Entity == entityNode {
+				nodeSet[mutation.ID] = struct{}{}
+			} else {
+				relationshipSet[mutation.ID] = struct{}{}
+			}
+		}
+	}
+	for id := range nodeSet {
+		nodes = append(nodes, id)
+	}
+	for id := range relationshipSet {
+		relationships = append(relationships, id)
+	}
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i] < nodes[j] })
+	sort.Slice(relationships, func(i, j int) bool { return relationships[i] < relationships[j] })
+	return nodes, relationships
+}
+
 // DiffGraphs computes the minimal ordered batch of mutations that transforms before into after. It is
 // used by the durable write path: a query runs to completion on a clone, and only this delta is logged
 // to the WAL before the live graph is swapped in place. Because nodes/rels are enumerated in sorted ID

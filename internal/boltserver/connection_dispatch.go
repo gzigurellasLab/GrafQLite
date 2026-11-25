@@ -2,6 +2,9 @@ package boltserver
 
 import (
 	"bufio"
+	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
@@ -10,22 +13,20 @@ import (
 
 func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
 	auth := helloAuth(ps)
-	if s.authEnabled() {
-		principal, _ := auth["principal"].(string)
-		credentials, _ := auth["credentials"].(string)
-		user, ok := s.lookupUser(principal)
-		if !ok || user.Suspended || !verifyPassword(user, credentials) {
-			s.sendFailure(w, "Neo.ClientError.Security.Unauthorized", "invalid credentials")
+	cs.requiresLogon = chosen.major > 5 || chosen.major == 5 && chosen.minor >= 1
+	cs.remoteBearerToken = ""
+	if !cs.requiresLogon {
+		if err := s.authenticateBolt(cs, auth); err != nil {
+			s.sendFailure(w, boltAuthErrorCode(err), err.Error())
 			return false
 		}
-		cs.principal = principal
-		cs.roles = append([]string(nil), user.Roles...)
-		s.updateConnection(cs)
+		cs.logonComplete = true
 	}
 	if userAgent, ok := auth["user_agent"].(string); ok {
 		cs.userAgent = userAgent
 		s.updateConnection(cs)
 	}
+	cs.helloComplete = true
 	s.sendSuccessMap(w, map[string]any{
 		"server":           neo4jServerAgent(s.version),
 		"server_version":   s.version,
@@ -35,11 +36,183 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersio
 	return true
 }
 
+func (s *Server) dispatchLogon(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
+	if !cs.helloComplete || !cs.requiresLogon || chosen.major == 5 && chosen.minor < 1 {
+		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "LOGON requires a Bolt 5.1+ HELLO")
+		return true
+	}
+	auth, _ := fieldAt(ps, 0).(map[string]any)
+	if err := s.authenticateBolt(cs, auth); err != nil {
+		s.sendFailure(w, boltAuthErrorCode(err), err.Error())
+		return false
+	}
+	cs.logonComplete = true
+	s.sendSuccessMap(w, map[string]any{})
+	return true
+}
+
+func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
+	if !s.authEnabled() {
+		return nil
+	}
+	principal, _ := auth["principal"].(string)
+	credentials, _ := auth["credentials"].(string)
+	scheme, _ := auth["scheme"].(string)
+	var user User
+	var ok bool
+	if strings.EqualFold(scheme, "bearer") {
+		realm, _ := auth["realm"].(string)
+		authCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		provider, claims, verified := s.verifyOIDCBearer(authCtx, realm, credentials)
+		cancel()
+		if verified {
+			if subject, valid := claims["sub"].(string); valid {
+				principal, user, ok = s.lookupOIDCUser(provider, subject, claims)
+			}
+		}
+	} else {
+		user, ok = s.lookupUser(principal)
+		ok = ok && verifyPassword(user, credentials)
+	}
+	if !ok || user.Suspended {
+		return fmt.Errorf("invalid credentials")
+	}
+	if strings.EqualFold(scheme, "bearer") {
+		cs.remoteBearerToken = credentials
+	}
+	if home := strings.TrimSpace(user.HomeDatabase); home != "" {
+		if s.manager == nil {
+			if !strings.EqualFold(home, "gql") {
+				return fmt.Errorf("home database is unavailable")
+			}
+		} else if _, err := s.manager.Get(home); err != nil {
+			return fmt.Errorf("home database is unavailable")
+		}
+	}
+	cs.principal = principal
+	cs.roles = append([]string(nil), user.Roles...)
+	cs.authPrincipal = principal
+	cs.authRoles = append([]string(nil), user.Roles...)
+	if strings.TrimSpace(user.HomeDatabase) != "" {
+		cs.database = user.HomeDatabase
+	}
+	s.updateConnection(cs)
+	return nil
+}
+
+func boltAuthErrorCode(err error) string {
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "invalid credentials") {
+		return "Neo.ClientError.Security.Unauthorized"
+	}
+	if strings.Contains(message, "home database is unavailable") {
+		return "Neo.ClientError.Database.DatabaseNotFound"
+	}
+	return boltErrorCode(err)
+}
+
+// dispatchRoute implements Bolt 4.3+'s ROUTE message. Drivers using neo4j://
+// request this metadata directly; the older CALL dbms.routing procedure is a
+// separate Cypher entry point over RUN/PULL.
+func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps *bolt.PackStruct) bool {
+	if !cs.helloComplete {
+		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE requires a successfully authenticated HELLO")
+		return true
+	}
+	if cs.txOpen.Load() || cs.txn != nil || cs.remoteTxn != nil {
+		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE cannot be called inside a transaction")
+		return true
+	}
+	if len(ps.Fields) < 1 || len(ps.Fields) > 3 {
+		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE requires routing context, bookmarks, and optional metadata")
+		return true
+	}
+	context, ok := ps.Fields[0].(map[string]any)
+	if !ok {
+		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE routing context must be a dictionary")
+		return true
+	}
+	databaseName := cs.database
+	if databaseName == "" {
+		databaseName = "gql"
+	}
+	if len(ps.Fields) >= 3 && ps.Fields[2] != nil {
+		metadata, ok := ps.Fields[2].(map[string]any)
+		if !ok {
+			s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE metadata must be a dictionary")
+			return true
+		}
+		restoreIdentity, err := s.applyBoltImpersonation(cs, metadata)
+		if err != nil {
+			s.sendFailure(w, "Neo.ClientError.Security.Forbidden", err.Error())
+			return true
+		}
+		if restoreIdentity != nil {
+			defer restoreIdentity()
+		}
+		if database, ok := metadata["db"].(string); ok && strings.TrimSpace(database) != "" {
+			databaseName = strings.TrimSpace(database)
+		}
+	}
+	if s.authEnabled() && !s.databaseNameVisibleTo(cs, databaseName) {
+		s.sendFailure(w, "Neo.ClientError.Database.DatabaseNotFound", fmt.Sprintf("database %q does not exist", databaseName))
+		return true
+	}
+	if err := s.selectDatabase(cs, map[string]any{"db": databaseName}); err != nil {
+		s.sendFailure(w, boltErrorCode(err), err.Error())
+		return true
+	}
+	address, _ := context["address"].(string)
+	if strings.TrimSpace(address) == "" {
+		address = cs.serverAddress
+	}
+	var ttl int64 = 300
+	var servers []map[string]any
+	if s.manager != nil {
+		var err error
+		ttl, servers, err = s.manager.RoutingTable(databaseName, address)
+		if err != nil {
+			s.sendFailure(w, boltErrorCode(err), err.Error())
+			return true
+		}
+	} else {
+		if s.db == nil {
+			s.sendFailure(w, "Neo.ClientError.Database.DatabaseNotFound", "database is unavailable")
+			return true
+		}
+		addresses := []any{address}
+		writers := addresses
+		if s.db.ReadOnly() {
+			writers = []any{}
+		}
+		servers = []map[string]any{{"role": "ROUTE", "addresses": addresses}, {"role": "READ", "addresses": addresses}, {"role": "WRITE", "addresses": writers}}
+	}
+	serverValues := make([]any, len(servers))
+	for index := range servers {
+		serverValues[index] = servers[index]
+	}
+	s.sendSuccessMap(w, map[string]any{"rt": map[string]any{"ttl": ttl, "db": databaseName, "servers": serverValues}})
+	return true
+}
+
 func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
 	cs.pend = nil
+	if cs.requiresLogon && !cs.logonComplete {
+		s.sendFailure(w, "Neo.ClientError.Security.Unauthorized", "authentication required before RUN")
+		return true
+	}
 	if cs.terminated.Load() {
 		s.sendFailure(w, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
 		return true
+	}
+	implicitTransaction := cs.txn == nil && cs.remoteTxn == nil
+	restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 2))
+	if err != nil {
+		s.sendFailure(w, "Neo.ClientError.Security.Forbidden", err.Error())
+		return true
+	}
+	if implicitTransaction && restoreIdentity != nil {
+		defer restoreIdentity()
 	}
 	if err := s.selectDatabase(cs, fieldAt(ps, 2)); err != nil {
 		s.sendFailure(w, boltErrorCode(err), err.Error())
@@ -48,12 +221,44 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	query, _ := fieldAt(ps, 0).(string)
 	cs.currentQuery = query
 	cs.queryStarted = time.Now().UTC()
+	cs.queryProgress = &cypher.QueryProgress{}
+	s.updateConnection(cs)
+	defer func() {
+		cs.queryProgress = nil
+		s.updateConnection(cs)
+	}()
+	if implicitTransaction {
+		cs.txMetadata = boltTransactionMetadata(fieldAt(ps, 2))
+	} else if cs.txMetadata == nil {
+		cs.txMetadata = map[string]any{}
+	}
 	s.updateConnection(cs)
 	params := cypher.Params{}
 	if m, ok := fieldAt(ps, 1).(map[string]any); ok {
 		params = bolt.NormalizeValue(m).(map[string]any)
 	}
+	if reloadTLS := s.configuredTLSReloader(); reloadTLS != nil {
+		params[cypher.DatabaseTLSReloadParam] = reloadTLS
+	}
+	params[cypher.TransactionMetadataParam] = cs.txMetadata
+	params[cypher.QueryProgressParam] = cs.queryProgress
+	delete(params, cypher.RemoteBearerTokenParam)
+	if cs.remoteBearerToken != "" {
+		params[cypher.RemoteBearerTokenParam] = cs.remoteBearerToken
+	}
+	delete(params, cypher.LoadCSVSourceCacheParam)
+	if s.authEnabled() {
+		if parsed, err := cypher.Parse(query); err == nil && cypher.HasLoadCSV(parsed) && cypher.WriteTokens(parsed).DynamicLabelOrType {
+			cache := cypher.NewLoadCSVSourceCache()
+			params[cypher.LoadCSVSourceCacheParam] = cache
+			defer func() { _ = cache.Close() }()
+		}
+	}
 	if err := s.authorizeQueryWithParams(cs, query, params); err != nil {
+		if implicitTransaction {
+			cs.txMetadata = nil
+			s.updateConnection(cs)
+		}
 		s.sendFailure(w, boltErrorCode(err), err.Error())
 		return true
 	}
@@ -62,12 +267,21 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	if cs.principal != "" {
 		params["__gql.roles"] = append([]string(nil), cs.roles...)
 	}
-	if database, err := s.selectedDB(cs); err == nil {
+	if s.authEnabled() {
+		// Roles belong to the authenticated principal, independently of whether
+		// the server routes to one standalone file or a managed file catalog.
+		params["__gql.showCurrentUserRoles"] = true
+	}
+	if database, databaseName, err := s.databaseForQuery(cs, query, params); err == nil && database != nil {
 		info := database.Info()
 		params["__gql.databaseInfo"] = map[string]any{
 			"id":           info.ID,
-			"name":         cs.database,
+			"name":         databaseName,
 			"creationDate": info.CreationDate,
+		}
+		params["__gql.indexNames"] = database.IndexNames()
+		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
+			return s.listActiveLocksForQuery(cs, database, databaseName, queryID)
 		}
 	}
 	params["__gql.connection"] = map[string]any{
@@ -81,26 +295,224 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	}
 	params["__gql.currentQuery"] = query
 	params["__gql.connections"] = s.connectionSnapshot()
+	params["__gql.listTransactions"] = func() ([][]any, error) {
+		rows := make([][]any, 0)
+		for _, connection := range s.connectionSnapshot() {
+			database, _ := connection["database"].(string)
+			username, _ := connection["username"].(string)
+			if !s.transactionPrivilegeAllows(cs, database, username, "SHOW TRANSACTION") {
+				continue
+			}
+			connectionID, _ := connection["connectionId"].(string)
+			currentQueryID := "query-" + connectionID
+			elapsedMillis := int64(0)
+			if started, ok := connection["queryStarted"].(time.Time); ok && !started.IsZero() {
+				elapsedMillis = time.Since(started).Milliseconds()
+				if elapsedMillis < 0 {
+					elapsedMillis = 0
+				}
+			}
+			metadata, _ := connection["metaData"].(map[string]any)
+			if metadata == nil {
+				metadata = map[string]any{}
+			}
+			rows = append(rows, []any{
+				database + "-transaction-" + connectionID, username, metadata,
+				connection["connectTime"], connection["connector"], connection["clientAddress"], nil,
+				currentQueryID, connection["currentQuery"], int64(0), "Running", map[string]any{},
+				elapsedMillis, nil, nil, nil, nil, nil, nil, nil, connectionID, nil, database, nil,
+			})
+		}
+		return rows, nil
+	}
+	params["__gql.killConnections"] = func(ids []string) ([][]any, error) {
+		return s.killConnections(cs, ids)
+	}
+	params["__gql.killTransactions"] = func(ids []string, kind string) ([][]any, error) {
+		rows := make([][]any, 0, len(ids))
+		for _, id := range ids {
+			connectionID := ""
+			expectedDatabase := ""
+			switch kind {
+			case "transaction":
+				marker := "-transaction-"
+				if index := strings.LastIndex(id, marker); index >= 0 && index+len(marker) < len(id) {
+					expectedDatabase = id[:index]
+					connectionID = id[index+len(marker):]
+				}
+			case "query":
+				if strings.HasPrefix(id, "query-") {
+					connectionID = strings.TrimPrefix(id, "query-")
+				}
+			}
+			if connectionID == "" {
+				rows = append(rows, []any{id, "n/a", "No transaction found with this id"})
+				continue
+			}
+			if expectedDatabase != "" {
+				s.connectionsMu.RLock()
+				state := s.connectionStates[connectionID]
+				validDatabase := state != nil && strings.EqualFold(state.database, expectedDatabase)
+				s.connectionsMu.RUnlock()
+				if !validDatabase {
+					rows = append(rows, []any{id, "n/a", "No transaction found with this id"})
+					continue
+				}
+			}
+			killed, err := s.killConnections(cs, []string{connectionID})
+			if err != nil {
+				return nil, err
+			}
+			if len(killed) == 0 {
+				rows = append(rows, []any{id, "n/a", "No transaction found with this id"})
+				continue
+			}
+			message := "Transaction terminated"
+			if strings.Contains(fmt.Sprint(killed[0][2]), "No connection found") {
+				message = "No transaction found with this id"
+			} else if fmt.Sprint(killed[0][2]) == "Connection found" {
+				message = "Transaction found"
+			}
+			rows = append(rows, []any{id, killed[0][1], message})
+		}
+		return rows, nil
+	}
 	cancel := &queryCancellation{}
 	cs.queryCancel.Store(cancel)
 	params["__gql.cancel"] = cancel
 	res, qerr := s.executeQuery(cs, query, params)
 	cs.queryCancel.Store(nil)
+	if implicitTransaction {
+		cs.txMetadata = nil
+	}
+	s.updateConnection(cs)
 	if qerr != nil {
 		s.sendFailure(w, boltErrorCode(qerr), qerr.Error())
 		return true
 	}
-	cs.pend = &pendingResult{cols: res.Columns, rows: res.WireRows(), major: chosen.major}
+	var summary map[string]any
+	if res.Plan != nil {
+		summary = map[string]any{"plan": res.Plan}
+	}
+	if res.Profile != nil {
+		summary = map[string]any{"profile": boltProfileMetadata(res.Profile)}
+	}
+	statuses := append([]any(nil), res.Statuses...)
+	statuses = append(statuses, s.queryNotifications(cs, query, params)...)
+	if len(statuses) != 0 {
+		if summary == nil {
+			summary = make(map[string]any)
+		}
+		// Notifications are result-summary metadata, so they travel with the
+		// terminal PULL SUCCESS rather than the RUN SUCCESS response.
+		summary["statuses"] = gqlStatusMetadata(statuses)
+		summary["notifications"] = notificationMetadata(statuses)
+	}
+	cs.pend = &pendingResult{cols: res.Columns, rows: res.WireRows(), summary: summary, major: chosen.major}
 	fields := make([]any, len(res.Columns))
 	for i, c := range res.Columns {
 		fields[i] = c
 	}
 	meta := map[string]any{"fields": fields}
-	if notifications := s.queryNotifications(cs, query); len(notifications) != 0 {
-		meta["statuses"] = notifications
-	}
 	s.sendSuccessMap(w, meta)
 	return true
+}
+
+// Cypher's internal PROFILE measurements are accumulated in microseconds.
+// Bolt plan metadata represents per-operator time in milliseconds, so convert
+// only at the wire boundary and leave the embedded Result API precise. Copy
+// recursively so adapting protocol metadata never mutates the Cypher result.
+func boltProfileMetadata(profile map[string]any) map[string]any {
+	converted := make(map[string]any, len(profile))
+	for key, value := range profile {
+		switch typed := value.(type) {
+		case int64:
+			if key == "time" {
+				converted[key] = typed / 1000
+			} else {
+				converted[key] = typed
+			}
+		case map[string]any:
+			if key == "args" {
+				arguments := make(map[string]any, len(typed))
+				for argument, value := range typed {
+					arguments[argument] = value
+				}
+				converted[key] = arguments
+			} else {
+				converted[key] = boltProfileMetadata(typed)
+			}
+		case []any:
+			children := make([]any, len(typed))
+			for index, child := range typed {
+				if childProfile, ok := child.(map[string]any); ok {
+					children[index] = boltProfileMetadata(childProfile)
+				} else {
+					children[index] = child
+				}
+			}
+			converted[key] = children
+		default:
+			converted[key] = value
+		}
+	}
+	// Neo4j exposes runtime counters both through ProfiledPlan's typed fields
+	// and in the operator's Arguments map. Keep the typed fields above, and
+	// mirror the counters into Bolt arguments so drivers inspecting Arguments()
+	// see the same metadata shape. Page-cache values are explicitly zero for
+	// this in-memory query execution path.
+	if args, ok := converted["args"].(map[string]any); ok {
+		for source, target := range map[string]string{
+			"rows": "Rows", "dbHits": "DbHits",
+			"pageCacheHits": "PageCacheHits", "pageCacheMisses": "PageCacheMisses",
+		} {
+			if value, exists := converted[source]; exists {
+				args[target] = value
+			}
+		}
+		converted["args"] = args
+	}
+	assignBoltProfilePlanIDs(converted)
+	return converted
+}
+
+func assignBoltProfilePlanIDs(profile map[string]any) {
+	if profile == nil {
+		return
+	}
+	var visit func(map[string]any)
+	var id int64
+	visit = func(operator map[string]any) {
+		if operator == nil {
+			return
+		}
+		args, _ := operator["args"].(map[string]any)
+		if args == nil {
+			args = make(map[string]any)
+			operator["args"] = args
+		}
+		args["Id"] = id
+		id++
+		children, _ := operator["children"].([]any)
+		// Outer hash-join plan arguments are numbered from the bound input
+		// side first, even when the PROFILE tree exposes the optional branch
+		// first in Children(). Neo4j assigns IDs in depth-first pre-order, so
+		// visit the complete bound subtree before the optional subtree.
+		if operator["operatorType"] == "NodeRightOuterHashJoin" && len(children) == 2 {
+			children = []any{children[1], children[0]}
+		}
+		// Cartesian-product inputs are numbered in reverse of the displayed
+		// child order by Neo4j's logical plan builder.
+		if operator["operatorType"] == "CartesianProduct" && len(children) == 2 {
+			children = []any{children[1], children[0]}
+		}
+		for _, child := range children {
+			if nested, ok := child.(map[string]any); ok {
+				visit(nested)
+			}
+		}
+	}
+	visit(profile)
 }
 
 func (s *Server) dispatchStreaming(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) {
@@ -122,58 +534,169 @@ func (s *Server) dispatchStreaming(w *bufio.Writer, cs *connState, ps *bolt.Pack
 func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	switch ps.Tag {
 	case msgBegin:
+		restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 0))
+		if err != nil {
+			s.sendFailure(w, "Neo.ClientError.Security.Forbidden", err.Error())
+			return true
+		}
+		cs.txMetadata = boltTransactionMetadata(fieldAt(ps, 0))
 		if err := s.selectDatabase(cs, fieldAt(ps, 0)); err != nil {
+			cs.txMetadata = nil
+			if restoreIdentity != nil {
+				restoreIdentity()
+			}
 			s.sendFailure(w, boltErrorCode(err), err.Error())
+			return true
+		}
+		if s.manager != nil && s.manager.IsRemoteAlias(cs.database) {
+			transaction, err := s.manager.BeginRemoteTransactionWithMetadata(cs.database, cs.txMetadata, cs.remoteBearerToken)
+			if err != nil {
+				cs.txMetadata = nil
+				if restoreIdentity != nil {
+					restoreIdentity()
+				}
+				s.sendFailure(w, boltErrorCode(err), err.Error())
+				return true
+			}
+			cs.remoteTxn = transaction
+			cs.remoteTxCancel.Store(&remoteTransactionHandle{transaction: transaction})
+			cs.txOpen.Store(true)
+			cs.terminated.Store(false)
+			cs.pend = nil
+			s.updateConnection(cs)
+			s.sendSuccessMap(w, map[string]any{})
 			return true
 		}
 		d, err := s.selectedDB(cs)
 		if err != nil {
+			cs.txMetadata = nil
+			if restoreIdentity != nil {
+				restoreIdentity()
+			}
 			s.sendFailure(w, boltErrorCode(err), err.Error())
 			return true
 		}
-		cs.txn = d.BeginWorking()
+		cs.txn = d.BeginWorking(cs.database + "-transaction-" + cs.connectionID)
 		cs.txOpen.Store(true)
 		cs.terminated.Store(false)
 		cs.pend = nil
+		s.updateConnection(cs)
 		s.sendSuccessMap(w, map[string]any{})
 
 	case msgCommit:
 		if cs.terminated.Load() {
+			if cs.remoteTxn != nil {
+				_ = cs.remoteTxn.Rollback()
+				cs.remoteTxn = nil
+				cs.remoteTxCancel.Store(nil)
+			}
+			if cs.txn != nil {
+				if d, err := s.selectedDB(cs); err == nil {
+					d.ReleaseWorkingTxnLocks(cs.txn)
+				}
+			}
 			cs.txn = nil
 			cs.txOpen.Store(false)
 			cs.terminated.Store(false)
+			cs.txMetadata = nil
+			s.clearBoltImpersonation(cs)
+			s.updateConnection(cs)
 			s.sendFailure(w, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
+			return true
+		}
+		if cs.remoteTxn != nil {
+			transaction := cs.remoteTxn
+			cs.remoteTxn = nil
+			cs.remoteTxCancel.Store(nil)
+			cs.txOpen.Store(false)
+			cs.txMetadata = nil
+			s.clearBoltImpersonation(cs)
+			s.updateConnection(cs)
+			if err := transaction.Commit(); err != nil {
+				s.sendFailure(w, boltErrorCode(err), err.Error())
+				return true
+			}
+			if s.manager != nil {
+				if err := s.manager.SyncSecondaryReplicas(cs.database); err != nil {
+					s.sendFailure(w, boltErrorCode(err), fmt.Sprintf("primary transaction committed but secondary replication failed: %v", err))
+					return true
+				}
+			}
+			s.sendSuccessMap(w, map[string]any{})
 			return true
 		}
 		if cs.txn != nil {
 			d, err := s.selectedDB(cs)
 			if err != nil {
+				cs.txn = nil
+				cs.txOpen.Store(false)
+				cs.txMetadata = nil
+				s.clearBoltImpersonation(cs)
+				s.updateConnection(cs)
 				s.sendFailure(w, boltErrorCode(err), err.Error())
 				return true
 			}
 			if err := d.CommitWorking(cs.txn); err != nil {
 				cs.txn = nil
 				cs.txOpen.Store(false)
+				cs.txMetadata = nil
+				s.clearBoltImpersonation(cs)
+				s.updateConnection(cs)
 				s.sendFailure(w, boltErrorCode(err), err.Error())
 				return true
 			}
 			cs.txn = nil
 			cs.txOpen.Store(false)
+			cs.txMetadata = nil
+			s.clearBoltImpersonation(cs)
+			s.updateConnection(cs)
+			if s.manager != nil {
+				if err := s.manager.SyncSecondaryReplicas(cs.database); err != nil {
+					s.sendFailure(w, boltErrorCode(err), fmt.Sprintf("primary transaction committed but secondary replication failed: %v", err))
+					return true
+				}
+			}
 		}
 		s.sendSuccessMap(w, map[string]any{})
 
 	case msgRollback:
+		if cs.remoteTxn != nil {
+			_ = cs.remoteTxn.Rollback()
+			cs.remoteTxn = nil
+			cs.remoteTxCancel.Store(nil)
+		}
+		if cs.txn != nil {
+			if d, err := s.selectedDB(cs); err == nil {
+				d.ReleaseWorkingTxnLocks(cs.txn)
+			}
+		}
 		cs.txn = nil
 		cs.txOpen.Store(false)
 		cs.terminated.Store(false)
+		cs.txMetadata = nil
 		cs.pend = nil
+		s.clearBoltImpersonation(cs)
+		s.updateConnection(cs)
 		s.sendSuccessMap(w, map[string]any{})
 
 	case msgReset:
+		if cs.remoteTxn != nil {
+			_ = cs.remoteTxn.Rollback()
+			cs.remoteTxn = nil
+			cs.remoteTxCancel.Store(nil)
+		}
+		if cs.txn != nil {
+			if d, err := s.selectedDB(cs); err == nil {
+				d.ReleaseWorkingTxnLocks(cs.txn)
+			}
+		}
 		cs.txn = nil
 		cs.txOpen.Store(false)
 		cs.terminated.Store(false)
+		cs.txMetadata = nil
 		cs.pend = nil
+		s.clearBoltImpersonation(cs)
+		s.updateConnection(cs)
 		// RESET is the driver's recovery boundary after a FAILURE. Neo4j
 		// acknowledges it with SUCCESS, allowing the session to issue the
 		// next RUN; IGNORE is only valid for messages discarded while a

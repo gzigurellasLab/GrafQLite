@@ -2,8 +2,11 @@ package cypher
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
+
+	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
 func absoluteDays(year int, mo time.Month, day int) int64 {
@@ -182,9 +185,30 @@ func fnDateTimeFromEpoch(args []any) (any, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("cypher: fromepoch() takes two arguments")
 	}
-	sec := toInt64OrFloat0(args[0])
-	nsec := toInt64OrFloat0(args[1])
-	return DateTimeValue{t: time.Unix(sec, nsec).UTC()}, nil
+	if args[0] == nil || args[1] == nil {
+		return nil, nil
+	}
+	seconds, ok := toFloat(args[0])
+	if !ok {
+		return nil, fmt.Errorf("cypher: datetime.fromEpoch() seconds must be a number, got %s", describe(args[0]))
+	}
+	nanoseconds, ok := toFloat(args[1])
+	if !ok {
+		return nil, fmt.Errorf("cypher: datetime.fromEpoch() nanoseconds must be a number, got %s", describe(args[1]))
+	}
+	sec, nsec, err := splitEpochUnits(seconds, 1)
+	if err != nil {
+		return nil, fmt.Errorf("cypher: datetime.fromEpoch() seconds: %w", err)
+	}
+	adjustmentSeconds, adjustmentNanos, err := splitEpochUnits(nanoseconds, 1e9)
+	if err != nil {
+		return nil, fmt.Errorf("cypher: datetime.fromEpoch() nanoseconds: %w", err)
+	}
+	sec, ok = addInt64Checked(sec, adjustmentSeconds)
+	if !ok {
+		return nil, fmt.Errorf("cypher: datetime.fromEpoch() value is outside the supported range")
+	}
+	return DateTimeValue{t: time.Unix(sec, nsec+adjustmentNanos).UTC()}, nil
 }
 
 // fnDateTimeFromEpochMillis builds a UTC zoned date-time from epoch milliseconds:
@@ -193,24 +217,42 @@ func fnDateTimeFromEpochMillis(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: fromepochmillis() takes one argument")
 	}
-	millis := toInt64OrFloat0(args[0])
-	sec, nsec := millis/1e3, (millis%1e3)*1e6
-	if nsec < 0 {
-		nsec += 1e9
-		sec--
+	if args[0] == nil {
+		return nil, nil
+	}
+	millis, ok := toFloat(args[0])
+	if !ok {
+		return nil, fmt.Errorf("cypher: datetime.fromEpochMillis() milliseconds must be a number, got %s", describe(args[0]))
+	}
+	sec, nsec, err := splitEpochUnits(millis, 1e3)
+	if err != nil {
+		return nil, fmt.Errorf("cypher: datetime.fromEpochMillis(): %w", err)
 	}
 	return DateTimeValue{t: time.Unix(sec, nsec).UTC()}, nil
 }
 
-// toInt64OrFloat0 coerces an integer or integral float argument to int64.
-func toInt64OrFloat0(v any) int64 {
-	if iv, ok := v.(int64); ok {
-		return iv
+// splitEpochUnits converts a finite count of units into whole seconds and a
+// sub-second nanosecond adjustment. Fractional values are truncated at the
+// nanosecond boundary, matching the precision of temporal instants.
+func splitEpochUnits(value, unitsPerSecond float64) (int64, int64, error) {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, 0, fmt.Errorf("value must be finite")
 	}
-	if fv, ok := v.(float64); ok {
-		return int64(fv)
+	seconds := math.Trunc(value / unitsPerSecond)
+	// float64(math.MaxInt64) rounds up to 2^63, so use explicit power-of-two bounds.
+	if seconds < -math.Ldexp(1, 63) || seconds >= math.Ldexp(1, 63) {
+		return 0, 0, fmt.Errorf("value is outside the supported range")
 	}
-	return 0
+	remainder := value - seconds*unitsPerSecond
+	nanos := math.Trunc(remainder * (1e9 / unitsPerSecond))
+	return int64(seconds), int64(nanos), nil
+}
+
+func addInt64Checked(a, b int64) (int64, bool) {
+	if b > 0 && a > math.MaxInt64-b || b < 0 && a < math.MinInt64-b {
+		return 0, false
+	}
+	return a + b, true
 }
 
 func fnDurationBetween(args []any) (any, error) {
@@ -333,14 +375,29 @@ func fnToXList(args []any, kind string) (any, error) {
 		return nil, nil
 	}
 	list, ok := args[0].([]any)
+	if vector, isVector := args[0].(graph.Vector); isVector {
+		list = vector.Coordinates()
+		for index, coordinate := range list {
+			if value, isFloat32 := coordinate.(float32); isFloat32 {
+				list[index] = float64(value)
+			}
+		}
+		ok = true
+	}
 	if !ok {
 		return nil, fmt.Errorf("cypher: to%sList() requires a list", kind)
 	}
 	out := make([]any, len(list))
 	for i, v := range list {
+		// Cypher's to*List() conversions are element-wise and null-tolerant:
+		// existing nulls stay null, and values that cannot be converted become
+		// null without aborting the query.
+		if v == nil {
+			continue
+		}
 		conv, err := convertValue(v, kind)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		out[i] = conv
 	}
@@ -366,11 +423,7 @@ func convertValue(v any, kind string) (any, error) {
 		}
 		return nil, fmt.Errorf("cypher: cannot convert to boolean")
 	case "float":
-		f, ok := toFloat(v)
-		if !ok {
-			return nil, fmt.Errorf("cypher: cannot convert to float")
-		}
-		return f, nil
+		return fnToFloat([]any{v})
 	case "integer":
 		switch t := v.(type) {
 		case int64:

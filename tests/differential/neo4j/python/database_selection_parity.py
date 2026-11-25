@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import uuid
 from typing import Any
 
 from neo4j import GraphDatabase
@@ -14,6 +15,32 @@ def run_value(driver: Any, database: str) -> int:
     with driver.session(database=database) as session:
         record = session.run("RETURN 1 AS value").single()
         return int(record["value"])
+
+
+def nested_use_contract(driver: Any, session_database: str, run_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Check local nested routing and transactional batches on the selected graph."""
+    with driver.session(database=session_database) as session:
+        try:
+            nested = [dict(record) for record in session.run(
+                "CYPHER 5 CALL { USE $database RETURN 7 AS value } RETURN value",
+                database=session_database,
+            )]
+            batches = [dict(record) for record in session.run(
+                "CYPHER 5 UNWIND [1, 2, 3] AS value "
+                "CALL { USE $database "
+                "CREATE (:NestedUseSelectionParity {runId: $runId, value: 1}) "
+                "RETURN 7 AS written } "
+                "IN TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status "
+                "RETURN written, status.committed ORDER BY written",
+                database=session_database,
+                runId=run_id,
+            )]
+            return nested, batches
+        finally:
+            session.run(
+                "MATCH (n:NestedUseSelectionParity {runId: $runId}) DETACH DELETE n",
+                runId=run_id,
+            ).consume()
 
 
 def error_code(driver: Any, database: str) -> str | None:
@@ -105,6 +132,20 @@ def main() -> int:
     try:
         if run_value(neo, args.neo4j_database) != 1 or run_value(gql, args.gql_database) != 1:
             print("FAIL explicit database selection did not return 1")
+            return 1
+        run_id = f"nested-use-{uuid.uuid4()}"
+        neo_nested_use = nested_use_contract(neo, args.neo4j_database, run_id)
+        gql_nested_use = nested_use_contract(gql, args.gql_database, run_id)
+        if neo_nested_use != gql_nested_use or neo_nested_use[0] != [{"value": 7}]:
+            print(f"FAIL nested USE routing: neo4j={neo_nested_use!r} gql={gql_nested_use!r}")
+            return 1
+        expected_batches = [
+            {"written": 7, "committed": True},
+            {"written": 7, "committed": True},
+            {"written": 7, "committed": True},
+        ]
+        if neo_nested_use[1] != expected_batches:
+            print(f"FAIL nested transactional USE batches: neo4j={neo_nested_use[1]!r} gql={gql_nested_use[1]!r}")
             return 1
         neo_tx_keys, neo_tx = transaction_contract(neo, args.neo4j_database)
         gql_tx_keys, gql_tx = transaction_contract(gql, args.gql_database)

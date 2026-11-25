@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"strings"
 )
 
 // skipAdmin consumes an admin statement (CREATE INDEX, SHOW, DROP ...) until
@@ -17,10 +18,30 @@ func (p *parser) skipAdmin() (Clause, error) {
 		"foreach": true, "call": true, "union": true, "order": true,
 		"limit": true, "skip": true, "yield": true, "drop": true, "show": true,
 	}
+	parenDepth, braceDepth, bracketDepth := 0, 0, 0
 	for !p.atEOF() && !p.at(tSemi) {
 		t := p.peek()
-		if t.kind == tKeyword && clauseStart[t.text] {
+		if (t.kind == tRParen && parenDepth == 0) ||
+			(t.kind == tRBrace && braceDepth == 0) ||
+			(t.kind == tRBracket && bracketDepth == 0) {
 			break
+		}
+		if parenDepth == 0 && braceDepth == 0 && bracketDepth == 0 && t.kind == tKeyword && clauseStart[t.text] {
+			break
+		}
+		switch t.kind {
+		case tLParen:
+			parenDepth++
+		case tRParen:
+			parenDepth--
+		case tLBrace:
+			braceDepth++
+		case tRBrace:
+			braceDepth--
+		case tLBracket:
+			bracketDepth++
+		case tRBracket:
+			bracketDepth--
 		}
 		p.pos++
 	}
@@ -31,8 +52,43 @@ func (p *parser) skipAdmin() (Clause, error) {
 // clause follows (or a yield is given), the exposed columns are bound for later clauses;
 // otherwise it is a standalone call and Parse appends an implicit RETURN of those columns.
 func (p *parser) parseCallClause() (Clause, error) {
-	if p.at(tLBrace) {
+	var scope []string
+	if p.at(tLParen) {
+		// Cypher 25: CALL (p, q) { ... }. Keep an explicit empty slice for
+		// CALL () so semantic analysis can distinguish it from legacy CALL {}.
+		scope = []string{}
 		p.pos++
+		if p.at(tStar) {
+			p.pos++
+			if !p.at(tRParen) {
+				return nil, fmt.Errorf("cypher: '*' must be the only entry in a CALL scope clause")
+			}
+			scope = nil // (*) imports the complete outer scope.
+		} else {
+			seen := map[string]bool{}
+			for !p.at(tRParen) {
+				name, err := p.expectName("CALL scope variable")
+				if err != nil {
+					return nil, err
+				}
+				if seen[strings.ToLower(name)] {
+					return nil, fmt.Errorf("cypher: variable %q is imported more than once in CALL scope clause", name)
+				}
+				seen[strings.ToLower(name)] = true
+				scope = append(scope, name)
+				if !p.at(tComma) {
+					break
+				}
+				p.pos++
+			}
+		}
+		if _, err := p.expect(tRParen, "')'"); err != nil {
+			return nil, err
+		}
+		open, err := p.expect(tLBrace, "'{'")
+		if err != nil {
+			return nil, err
+		}
 		clauses, err := p.parseClauses()
 		if err != nil {
 			return nil, err
@@ -40,10 +96,30 @@ func (p *parser) parseCallClause() (Clause, error) {
 		if len(clauses) == 0 {
 			return nil, fmt.Errorf("cypher: empty CALL subquery")
 		}
-		if _, err := p.expect(tRBrace, "'}'"); err != nil {
+		close, err := p.expect(tRBrace, "'}'")
+		if err != nil {
 			return nil, err
 		}
-		return SubqueryClause{Clauses: clauses}, nil
+		c := SubqueryClause{Clauses: clauses, Scope: scope, HasScopeClause: true, Source: p.subquerySource(open, close)}
+		return p.parseSubquerySuffix(c)
+	}
+	if p.at(tLBrace) {
+		open, err := p.expect(tLBrace, "'{'")
+		if err != nil {
+			return nil, err
+		}
+		clauses, err := p.parseClauses()
+		if err != nil {
+			return nil, err
+		}
+		if len(clauses) == 0 {
+			return nil, fmt.Errorf("cypher: empty CALL subquery")
+		}
+		close, err := p.expect(tRBrace, "'}'")
+		if err != nil {
+			return nil, err
+		}
+		return p.parseSubquerySuffix(SubqueryClause{Clauses: clauses, Source: p.subquerySource(open, close)})
 	}
 	namePart, err := p.expectName("procedure name")
 	if err != nil {
@@ -89,18 +165,18 @@ func (p *parser) parseCallClause() (Clause, error) {
 				p.pos++
 				c.YieldStar = true
 			default:
-				colTok, err := p.expect(tIdent, "YIELD column name")
+				column, err := p.expectName("YIELD column name")
 				if err != nil {
 					return nil, err
 				}
-				item := YieldItem{Col: colTok.text}
+				item := YieldItem{Col: column}
 				if p.atKw("as") {
 					p.pos++
-					atok, err := p.expect(tIdent, "yield alias")
+					alias, err := p.expectName("yield alias")
 					if err != nil {
 						return nil, err
 					}
-					item.Alias = atok.text
+					item.Alias = alias
 				}
 				c.Yields = append(c.Yields, item)
 			}
@@ -125,6 +201,191 @@ func (p *parser) parseCallClause() (Clause, error) {
 	}
 	c.InQuery = follows
 	return c, nil
+}
+
+func (p *parser) subquerySource(open, close token) string {
+	start, end := open.pos+1, close.pos
+	if start < 0 || end < start || end > len(p.src) {
+		return ""
+	}
+	return strings.TrimSpace(p.src[start:end])
+}
+
+func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
+	if !p.atKw("in") {
+		return c, nil
+	}
+	p.pos++
+	c.InTransactions = true
+	if !p.atKw("concurrent") && !p.atKw("transactions") {
+		concurrency, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		c.Concurrency = concurrency
+		if err := p.expectKw("concurrent"); err != nil {
+			return nil, err
+		}
+		c.Concurrent = true
+	} else if p.atKw("concurrent") {
+		p.pos++
+		c.Concurrent = true
+	}
+	if err := p.expectKw("transactions"); err != nil {
+		return nil, err
+	}
+	if p.atKw("of") {
+		p.pos++
+		e, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		c.BatchSize = e
+		word, err := p.expectName("ROW or ROWS")
+		if err != nil {
+			return nil, err
+		}
+		if !strings.EqualFold(word, "row") && !strings.EqualFold(word, "rows") {
+			return nil, fmt.Errorf("cypher: expected ROW or ROWS, got %q", word)
+		}
+	}
+	sawOnError, sawReportStatus := false, false
+	for p.atKw("on") || p.atKw("report") || p.atKw("disjoint") {
+		if p.atKw("disjoint") {
+			// DISJOINT BY batch scheduling was introduced with Cypher 25.
+			p.requiresCypher25 = true
+			if c.DisjointMode != "" || len(c.DisjointBy) != 0 {
+				return nil, fmt.Errorf("cypher: DISJOINT BY may only be specified once")
+			}
+			p.pos++
+			if err := p.expectKw("by"); err != nil {
+				return nil, err
+			}
+			if p.atKw("none") || p.atKw("auto") {
+				c.DisjointMode = strings.ToUpper(p.next().text)
+				continue
+			}
+			if _, err := p.expect(tLParen, "'('"); err != nil {
+				return nil, err
+			}
+			for {
+				expression, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				c.DisjointBy = append(c.DisjointBy, expression)
+				if !p.at(tComma) {
+					break
+				}
+				p.pos++
+			}
+			if _, err := p.expect(tRParen, "')'"); err != nil {
+				return nil, err
+			}
+			if len(c.DisjointBy) == 0 {
+				return nil, fmt.Errorf("cypher: DISJOINT BY requires at least one expression")
+			}
+			c.DisjointMode = "EXPRESSIONS"
+			continue
+		}
+		if p.atKw("report") {
+			if sawReportStatus {
+				return nil, fmt.Errorf("cypher: REPORT STATUS may only be specified once")
+			}
+			sawReportStatus = true
+			p.pos++
+			if err := p.expectKw("status"); err != nil {
+				return nil, err
+			}
+			if err := p.expectKw("as"); err != nil {
+				return nil, err
+			}
+			name, err := p.expectName("status variable")
+			if err != nil {
+				return nil, err
+			}
+			c.ReportStatus = name
+			continue
+		}
+		if sawOnError {
+			return nil, fmt.Errorf("cypher: ON ERROR may only be specified once")
+		}
+		sawOnError = true
+		p.pos++
+		if err := p.expectKw("error"); err != nil {
+			return nil, err
+		}
+		mode, err := p.expectName("error mode")
+		if err != nil {
+			return nil, err
+		}
+		c.OnError = strings.ToUpper(mode)
+		switch c.OnError {
+		case "CONTINUE", "BREAK", "FAIL":
+		case "RETRY":
+			hasFor := false
+			if p.atKw("for") {
+				p.pos++
+				hasFor = true
+			}
+			// The timeout is a Cypher value expression, not just a number or
+			// parameter. Do not consume the following error/report options when
+			// no timeout was supplied.
+			startsRetryDuration := p.retryDurationExpressionMayStart()
+			if hasFor || startsRetryDuration {
+				duration, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				unit, err := p.expectName("retry duration unit")
+				if err != nil {
+					return nil, err
+				}
+				if !strings.EqualFold(unit, "sec") && !strings.EqualFold(unit, "second") && !strings.EqualFold(unit, "seconds") {
+					return nil, fmt.Errorf("cypher: retry duration unit must be seconds")
+				}
+				c.RetryFor = duration
+			}
+			if p.atKw("then") {
+				p.pos++
+				fallback, err := p.expectName("retry fallback mode")
+				if err != nil {
+					return nil, err
+				}
+				c.RetryThen = strings.ToUpper(fallback)
+				if c.RetryThen != "CONTINUE" && c.RetryThen != "BREAK" && c.RetryThen != "FAIL" {
+					return nil, fmt.Errorf("cypher: invalid retry fallback mode %q", fallback)
+				}
+			}
+		default:
+			return nil, fmt.Errorf("cypher: invalid ON ERROR mode %q", mode)
+		}
+	}
+	return c, nil
+}
+
+func (p *parser) retryDurationExpressionMayStart() bool {
+	token := p.peek()
+	switch token.kind {
+	case tNumber, tParam, tIdent, tString, tInterpolatedString, tLParen, tLBracket, tLBrace, tPlus, tMinus:
+		return true
+	case tKeyword:
+		switch strings.ToLower(token.text) {
+		case "then", "report", "on", "disjoint",
+			"return", "with", "match", "optional", "unwind", "call", "create", "merge",
+			"set", "remove", "delete", "detach", "foreach", "load", "use", "finish",
+			"insert", "filter", "let", "for", "offset", "skip", "limit", "order", "yield",
+			"next", "search", "show", "drop", "alter", "grant", "deny", "revoke", "start",
+			"stop", "terminate":
+			return false
+		default:
+			// TRUE/FALSE/NULL, CASE, NOT, and expression keywords are valid
+			// starts; the evaluator performs the numeric-duration check.
+			return true
+		}
+	default:
+		return false
+	}
 }
 
 // synthesizeStandaloneCall appends an implicit RETURN of the call's exposed columns (in order)

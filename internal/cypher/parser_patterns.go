@@ -2,7 +2,105 @@ package cypher
 
 import (
 	"fmt"
+	"strings"
 )
+
+func (p *parser) parseSearch() (SearchClause, error) {
+	var c SearchClause
+	p.requiresCypher25 = true
+	var err error
+	c.Binding, err = p.expectName("SEARCH binding")
+	if err != nil {
+		return c, err
+	}
+	if err := p.expectKw("in"); err != nil {
+		return c, err
+	}
+	if _, err := p.expect(tLParen, "'('"); err != nil {
+		return c, err
+	}
+	kind, err := p.expectName("VECTOR or FULLTEXT")
+	if err != nil {
+		return c, err
+	}
+	c.Kind = strings.ToUpper(kind)
+	if c.Kind != "VECTOR" && c.Kind != "FULLTEXT" {
+		return c, fmt.Errorf("cypher: SEARCH expects VECTOR or FULLTEXT, got %q", kind)
+	}
+	if err := p.expectKw("index"); err != nil {
+		return c, err
+	}
+	if p.at(tParam) {
+		if c.Kind == "VECTOR" {
+			return c, fmt.Errorf("cypher: vector SEARCH index name cannot be a parameter")
+		}
+		c.IndexNameParam = p.next().text
+	} else {
+		c.IndexName, err = p.expectName("index name")
+		if err != nil {
+			return c, err
+		}
+	}
+	if err := p.expectKw("for"); err != nil {
+		return c, err
+	}
+	c.Query, err = p.parseExpr()
+	if err != nil {
+		return c, err
+	}
+	if c.Kind == "FULLTEXT" && p.atKw("with") {
+		p.pos++
+		if !(p.at(tIdent) || p.at(tKeyword)) || !strings.EqualFold(p.peek().text, "analyzer") {
+			return c, fmt.Errorf("cypher: expected %q at %s, got %s", "analyzer", p.peek().String(), tokName(p.peek().kind))
+		}
+		p.pos++
+		c.Analyzer, err = p.parseExpr()
+		if err != nil {
+			return c, err
+		}
+	}
+	if p.atKw("where") {
+		if c.Kind != "VECTOR" {
+			return c, fmt.Errorf("cypher: SEARCH WHERE filters are only supported for VECTOR indexes")
+		}
+		p.pos++
+		c.Where, err = p.parseExpr()
+		if err != nil {
+			return c, err
+		}
+	}
+	if p.atKw("skip") || p.atKw("offset") {
+		if c.Kind != "FULLTEXT" {
+			return c, fmt.Errorf("cypher: SEARCH SKIP/OFFSET is only supported for FULLTEXT indexes")
+		}
+		p.pos++
+		c.Skip, err = p.parseExpr()
+		if err != nil {
+			return c, err
+		}
+	}
+	if err := p.expectKw("limit"); err != nil {
+		return c, err
+	}
+	c.Limit, err = p.parseExpr()
+	if err != nil {
+		return c, err
+	}
+	if _, err := p.expect(tRParen, "')'"); err != nil {
+		return c, err
+	}
+	if (p.at(tIdent) || p.at(tKeyword)) && strings.EqualFold(p.peek().text, "score") {
+		p.pos++
+		if err := p.expectKw("as"); err != nil {
+			return c, err
+		}
+		c.ScoreAlias, err = p.expectName("score alias")
+		if err != nil {
+			return c, err
+		}
+	}
+	return c, nil
+}
 
 func (p *parser) parsePatterns() ([]Pattern, error) {
 	var out []Pattern
@@ -27,6 +125,72 @@ func (p *parser) parsePattern() (Pattern, error) {
 		pat.PathVar = p.next().text
 		p.pos++
 	}
+	if selector, ok := p.legacyShortestPathSelector(); ok {
+		p.pos += 2 // function name and wrapper opening parenthesis
+		inner, err := p.parsePattern()
+		if err != nil {
+			return Pattern{}, err
+		}
+		if _, err := p.expect(tRParen, "')'"); err != nil {
+			return Pattern{}, err
+		}
+		inner.PathVar = pat.PathVar
+		inner.PathMode = pat.PathMode
+		inner.PathSelector = selector
+		inner.PathSelectorCount = 1
+		return p.parseFollowingQuantifiedPathPatterns(inner)
+	}
+	if p.atKw("any") || p.atKw("shortest") || p.atKw("all") {
+		if err := p.parsePathSelector(&pat); err != nil {
+			return pat, err
+		}
+	}
+	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
+		pat.PathMode = strings.ToUpper(p.next().text)
+	}
+	// A selective path search may wrap a subpath declaration and a predicate,
+	// e.g. SHORTEST 1 (p = (a)-[:R]->+(b) WHERE length(p) > 3). The predicate
+	// is a pre-filter: it participates in candidate generation before path
+	// selection, unlike the graph-pattern WHERE clause parsed by parseMatch.
+	if pat.PathSelector != "" && p.at(tLParen) && (p.peekN(1).kind == tIdent || p.peekN(1).kind == tKeyword) && p.peekN(2).kind == tEq {
+		p.pos++
+		subpathVar := p.next().text
+		p.pos++ // '='
+		inner, err := p.parsePattern()
+		if err != nil {
+			return Pattern{}, err
+		}
+		var where Expr
+		if p.atKw("where") {
+			p.pos++
+			where, err = p.parseExpr()
+			if err != nil {
+				return Pattern{}, err
+			}
+		}
+		if _, err := p.expect(tRParen, "')'"); err != nil {
+			return Pattern{}, err
+		}
+		inner.PathVar = pat.PathVar
+		inner.PathMode = pat.PathMode
+		inner.PathSelector = pat.PathSelector
+		inner.PathSelectorCount = pat.PathSelectorCount
+		inner.PathSelectorCountExpr = pat.PathSelectorCountExpr
+		inner.SubpathVar = subpathVar
+		inner.Where = where
+		return p.parseFollowingQuantifiedPathPatterns(inner)
+	}
+	if p.at(tLParen) && p.peekN(1).kind == tLParen {
+		quantified, err := p.parseQuantifiedPattern(pat.PathVar)
+		quantified.PathMode = pat.PathMode
+		quantified.PathSelector = pat.PathSelector
+		quantified.PathSelectorCount = pat.PathSelectorCount
+		quantified.PathSelectorCountExpr = pat.PathSelectorCountExpr
+		if err != nil {
+			return quantified, err
+		}
+		return p.parseFollowingQuantifiedPathPatterns(quantified)
+	}
 	node, err := p.parseNodePattern()
 	if err != nil {
 		return pat, err
@@ -34,6 +198,23 @@ func (p *parser) parsePattern() (Pattern, error) {
 	pat.Elements = append(pat.Elements, node)
 	for {
 		if !p.at(tMinus) && !p.at(tArrowL) {
+			// Cypher permits a quantified path pattern to continue directly
+			// from a preceding node pattern, e.g. (s) (()-[:R]->(n)){2}.
+			if p.at(tLParen) && p.peekN(1).kind == tLParen {
+				quantified, err := p.parseQuantifiedPattern("")
+				if err != nil {
+					return pat, err
+				}
+				prefix := pat
+				prefix.PathVar = ""
+				quantified.Prefix = &prefix
+				quantified.PathVar = pat.PathVar
+				quantified.PathMode = pat.PathMode
+				quantified.PathSelector = pat.PathSelector
+				quantified.PathSelectorCount = pat.PathSelectorCount
+				quantified.PathSelectorCountExpr = pat.PathSelectorCountExpr
+				return p.parseFollowingQuantifiedPathPatterns(quantified)
+			}
 			return pat, nil
 		}
 		rel, err := p.parseRelPattern()
@@ -49,6 +230,194 @@ func (p *parser) parsePattern() (Pattern, error) {
 	}
 }
 
+func (p *parser) legacyShortestPathSelector() (string, bool) {
+	if !(p.at(tIdent) || p.at(tKeyword)) || p.peekN(1).kind != tLParen || p.peekN(2).kind != tLParen {
+		return "", false
+	}
+	switch strings.ToLower(p.peek().text) {
+	case "shortestpath":
+		return "ANY_SHORTEST", true
+	case "allshortestpaths":
+		return "ALL_SHORTEST", true
+	default:
+		return "", false
+	}
+}
+
+func (p *parser) parsePathSelector(pattern *Pattern) error {
+	p.requiresCypher25 = true
+	p.selectivePathSelector = true
+	switch {
+	case p.atKw("any"):
+		p.pos++
+		if p.atKw("shortest") {
+			p.pos++
+			pattern.PathSelector = "ANY_SHORTEST"
+			pattern.PathSelectorCount = 1
+		} else {
+			if p.at(tNumber) {
+				pattern.PathSelector = "ANY"
+				count, ok := p.peek().val.(int64)
+				if !ok || count < 1 || count > int64(^uint(0)>>1) {
+					return fmt.Errorf("cypher: ANY path count must be a positive integer")
+				}
+				pattern.PathSelectorCount = int(count)
+				p.pos++
+			} else {
+				// In Cypher, ANY without an explicit count is the reachability
+				// selector and returns one shortest path per endpoint pair.
+				pattern.PathSelector = "ANY_SHORTEST"
+				pattern.PathSelectorCount = 1
+			}
+		}
+	case p.atKw("all"):
+		p.pos++
+		pattern.PathSelector = "ALL"
+		if p.atKw("shortest") {
+			p.pos++
+			pattern.PathSelector = "ALL_SHORTEST"
+		}
+		pattern.PathSelectorCount = 1
+	case p.atKw("shortest"):
+		p.pos++
+		pattern.PathSelector = "SHORTEST"
+		pattern.PathSelectorCount = 1
+		if p.at(tParam) {
+			count, err := p.parseExpr()
+			if err != nil {
+				return err
+			}
+			pattern.PathSelectorCountExpr = count
+		} else if p.at(tNumber) {
+			count, ok := p.peek().val.(int64)
+			if !ok || count < 1 || count > int64(^uint(0)>>1) {
+				return fmt.Errorf("cypher: SHORTEST count must be a positive integer")
+			}
+			pattern.PathSelectorCount = int(count)
+			p.pos++
+		}
+	}
+	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
+		pattern.PathMode = strings.ToUpper(p.next().text)
+	}
+	if (p.at(tIdent) || p.at(tKeyword)) && (strings.EqualFold(p.peek().text, "path") || strings.EqualFold(p.peek().text, "paths")) {
+		p.pos++
+	}
+	if pattern.PathSelector == "SHORTEST" && (p.at(tIdent) || p.at(tKeyword)) && (strings.EqualFold(p.peek().text, "group") || strings.EqualFold(p.peek().text, "groups")) {
+		p.pos++
+		pattern.PathSelector = "SHORTEST_GROUPS"
+	}
+	return nil
+}
+
+// parseFollowingQuantifiedPathPatterns parses adjacent quantified path
+// patterns as one path expression. Prefix is recursive, so retaining the
+// previous phrase there preserves each repetition's independent bounds and
+// group-variable scope for matching and semantic analysis.
+func (p *parser) parseFollowingQuantifiedPathPatterns(pattern Pattern) (Pattern, error) {
+	pathVar, pathMode := pattern.PathVar, pattern.PathMode
+	pathSelector, pathSelectorCount := pattern.PathSelector, pattern.PathSelectorCount
+	pathSelectorCountExpr := pattern.PathSelectorCountExpr
+	for {
+		if p.at(tLParen) && p.peekN(1).kind == tLParen {
+			next, err := p.parseQuantifiedPattern("")
+			if err != nil {
+				return Pattern{}, err
+			}
+			prefix := pattern
+			prefix.PathVar = ""
+			next.Prefix = &prefix
+			next.PathVar = pathVar
+			next.PathMode = pathMode
+			next.PathSelector = pathSelector
+			next.PathSelectorCount = pathSelectorCount
+			next.PathSelectorCountExpr = pathSelectorCountExpr
+			pattern = next
+			continue
+		}
+		if !p.at(tLParen) {
+			break
+		}
+		// A simple node/path phrase may follow a quantified phrase. Store it
+		// as the suffix elements with the existing phrase as its recursive
+		// prefix; matching merges the adjacent boundary-node patterns.
+		node, err := p.parseNodePattern()
+		if err != nil {
+			return Pattern{}, err
+		}
+		suffix := Pattern{Elements: []PatternElem{node}}
+		for p.at(tMinus) || p.at(tArrowL) {
+			relationship, err := p.parseRelPattern()
+			if err != nil {
+				return Pattern{}, err
+			}
+			nextNode, err := p.parseNodePattern()
+			if err != nil {
+				return Pattern{}, err
+			}
+			suffix.Elements = append(suffix.Elements, relationship, nextNode)
+		}
+		prefix := pattern
+		prefix.PathVar = ""
+		pattern = Pattern{Prefix: &prefix, Elements: suffix.Elements, PathVar: pathVar, PathMode: pathMode, PathSelector: pathSelector, PathSelectorCount: pathSelectorCount, PathSelectorCountExpr: pathSelectorCountExpr}
+	}
+	return pattern, nil
+}
+
+func (p *parser) parseQuantifiedPattern(pathVar string) (Pattern, error) {
+	if _, err := p.expect(tLParen, "'('"); err != nil {
+		return Pattern{}, err
+	}
+	inner, err := p.parsePattern()
+	if err != nil {
+		return Pattern{}, err
+	}
+	var where Expr
+	if p.atKw("where") {
+		p.pos++
+		where, err = p.parseExpr()
+		if err != nil {
+			return Pattern{}, err
+		}
+	}
+	if _, err := p.expect(tRParen, "')'"); err != nil {
+		return Pattern{}, err
+	}
+	min, max := 1, -1
+	switch {
+	case p.at(tPlus):
+		p.pos++
+	case p.at(tStar):
+		p.pos++
+		min = 0
+	case p.at(tLBrace):
+		min, max, err = p.parseGeneralQuantifier()
+		if err != nil {
+			return Pattern{}, err
+		}
+	default:
+		inner.PathVar = pathVar
+		inner.Where = where
+		return inner, nil
+	}
+	if containsLegacyVariableLengthRelationship(inner) {
+		return Pattern{}, fmt.Errorf("cypher: variable-length relationships cannot be part of a quantified path pattern")
+	}
+	return Pattern{PathVar: pathVar, Quantified: &QuantifiedPattern{Pattern: inner, Min: min, Max: max, Where: where}}, nil
+}
+
+func containsLegacyVariableLengthRelationship(pattern Pattern) bool {
+	for _, element := range pattern.Elements {
+		if relationship, ok := element.(RelElem); ok && relationship.VarLength {
+			return true
+		}
+	}
+	if pattern.Quantified != nil && containsLegacyVariableLengthRelationship(pattern.Quantified.Pattern) {
+		return true
+	}
+	return pattern.Prefix != nil && containsLegacyVariableLengthRelationship(*pattern.Prefix)
+}
+
 func (p *parser) parseNodePattern() (NodeElem, error) {
 	e := NodeElem{}
 	if _, err := p.expect(tLParen, "'('"); err != nil {
@@ -57,11 +426,37 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	if p.at(tIdent) || p.at(tKeyword) {
 		e.Var = p.next().text
 	}
-	for p.at(tColon) {
+	if p.insertMode && p.at(tColon) {
+		p.pos++
+		label, err := p.expectName("INSERT label name")
+		if err != nil {
+			return e, err
+		}
+		e.Labels = append(e.Labels, label)
+		for p.at(tAmp) {
+			p.pos++
+			label, err = p.expectName("INSERT label name after '&'")
+			if err != nil {
+				return e, err
+			}
+			e.Labels = append(e.Labels, label)
+		}
+	} else if p.at(tColon) && p.labelExprAhead() {
+		p.pos++
+		labelExpr, err := p.parseLabelOr()
+		if err != nil {
+			return e, err
+		}
+		e.LabelExpr = &labelExpr
+	}
+	for !p.insertMode && p.at(tColon) {
 		p.pos++
 		if p.at(tDynamic) {
-			t := p.next()
-			e.DynamicLabels = append(e.DynamicLabels, VarExpr{Name: t.text})
+			dynamic, err := p.parseDynamicExpr()
+			if err != nil {
+				return e, err
+			}
+			e.DynamicLabels = append(e.DynamicLabels, dynamic)
 			continue
 		}
 		lbl, err := p.expectName("label name")
@@ -77,10 +472,124 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		}
 		e.Props = props
 	}
+	if p.atKw("where") {
+		p.pos++
+		where, err := p.parseExpr()
+		if err != nil {
+			return e, err
+		}
+		e.Where = where
+	}
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return e, err
 	}
 	return e, nil
+}
+
+func (p *parser) labelExprAhead() bool {
+	for i := 0; ; i++ {
+		t := p.peekN(i)
+		switch t.kind {
+		case tAmp, tPipe, tBang, tPercent:
+			return true
+		case tParam:
+			if p.peekN(i+1).kind == tLParen {
+				return true
+			}
+		case tLBrace, tRParen, tEOF:
+			return false
+		}
+	}
+}
+
+func (p *parser) parseLabelOr() (LabelExpr, error) {
+	left, err := p.parseLabelAnd()
+	if err != nil {
+		return LabelExpr{}, err
+	}
+	for p.at(tPipe) {
+		p.pos++
+		right, err := p.parseLabelAnd()
+		if err != nil {
+			return LabelExpr{}, err
+		}
+		leftCopy, rightCopy := left, right
+		left = LabelExpr{Op: "or", Left: &leftCopy, Right: &rightCopy}
+	}
+	return normalizeLabelExpression(left), nil
+}
+
+func (p *parser) parseLabelAnd() (LabelExpr, error) {
+	left, err := p.parseLabelUnary()
+	if err != nil {
+		return LabelExpr{}, err
+	}
+	for p.at(tAmp) || p.at(tColon) {
+		p.pos++
+		right, err := p.parseLabelUnary()
+		if err != nil {
+			return LabelExpr{}, err
+		}
+		leftCopy, rightCopy := left, right
+		left = LabelExpr{Op: "and", Left: &leftCopy, Right: &rightCopy}
+	}
+	return normalizeLabelExpression(left), nil
+}
+
+func (p *parser) parseLabelUnary() (LabelExpr, error) {
+	if p.at(tLParen) {
+		p.pos++
+		expr, err := p.parseLabelOr()
+		if err != nil {
+			return LabelExpr{}, err
+		}
+		if _, err := p.expect(tRParen, "')'"); err != nil {
+			return LabelExpr{}, err
+		}
+		return expr, nil
+	}
+	if p.at(tBang) {
+		p.pos++
+		inner, err := p.parseLabelUnary()
+		if err != nil {
+			return LabelExpr{}, err
+		}
+		return LabelExpr{Op: "not", Left: &inner}, nil
+	}
+	if p.at(tPercent) {
+		p.pos++
+		return LabelExpr{Op: "wildcard"}, nil
+	}
+	if p.at(tDynamic) {
+		e, err := p.parseDynamicExpr()
+		if err != nil {
+			return LabelExpr{}, err
+		}
+		return LabelExpr{Op: "dynamic", Dynamic: e}, nil
+	}
+	if p.at(tParam) && p.peekN(1).kind == tLParen {
+		mode := strings.ToLower(p.next().text)
+		switch mode {
+		case "any", "all":
+			p.requiresCypher25 = true
+		default:
+			return LabelExpr{}, fmt.Errorf("cypher: unsupported dynamic label predicate $%s", mode)
+		}
+		p.pos++ // '('
+		expression, err := p.parseExpr()
+		if err != nil {
+			return LabelExpr{}, err
+		}
+		if _, err := p.expect(tRParen, "')'"); err != nil {
+			return LabelExpr{}, err
+		}
+		return LabelExpr{Op: "dynamic", Dynamic: expression, DynamicMode: mode}, nil
+	}
+	name, err := p.expectName("label expression")
+	if err != nil {
+		return LabelExpr{}, err
+	}
+	return LabelExpr{Op: "name", Name: name}, nil
 }
 
 func (p *parser) parseRelPattern() (RelElem, error) {
@@ -96,13 +605,13 @@ func (p *parser) parseRelPattern() (RelElem, error) {
 			if p.at(tArrowR) {
 				p.pos++
 				e.Dir = DirEither
-				return e, nil
+				return p.parseRelationshipQuantifier(e)
 			}
 		}
 		if p.at(tArrowR) { // <--> bidirectional, no body
 			p.pos++
 			e.Dir = DirEither
-			return e, nil
+			return p.parseRelationshipQuantifier(e)
 		}
 		if _, err := p.expect(tMinus, "'-'"); err != nil {
 			return e, err
@@ -135,6 +644,27 @@ func (p *parser) parseRelPattern() (RelElem, error) {
 	default:
 		return e, fmt.Errorf("cypher: expected relationship at %s", t.String())
 	}
+	return p.parseRelationshipQuantifier(e)
+}
+
+// parseRelationshipQuantifier handles the modern suffix form, for example
+// -[r:KNOWS]->{1,3} or -[:KNOWS]-+.
+func (p *parser) parseRelationshipQuantifier(e RelElem) (RelElem, error) {
+	switch {
+	case p.at(tPlus):
+		p.pos++
+		e.VarLength, e.MinHops, e.MaxHops = true, 1, -1
+	case p.at(tStar):
+		p.pos++
+		e.VarLength, e.MinHops, e.MaxHops = true, 0, -1
+	case p.at(tLBrace):
+		e.VarLength = true
+		minHops, maxHops, err := p.parseGeneralQuantifier()
+		if err != nil {
+			return e, err
+		}
+		e.MinHops, e.MaxHops = minHops, maxHops
+	}
 	return e, nil
 }
 
@@ -147,25 +677,36 @@ func (p *parser) parseRelBody(e *RelElem) error {
 	}
 	if p.at(tColon) {
 		p.pos++
-		for {
-			if p.at(tColon) {
-				p.pos++
-			}
-			if p.at(tDynamic) {
-				t := p.next()
-				e.DynamicTypes = append(e.DynamicTypes, VarExpr{Name: t.text})
-				break
-			}
-			tt, err := p.expectName("relationship type")
+		if p.insertMode {
+			typ, err := p.expectName("INSERT relationship type")
 			if err != nil {
 				return err
 			}
-			e.Types = append(e.Types, tt)
-			if p.at(tPipe) {
-				p.pos++
-				continue
+			e.Types = append(e.Types, typ)
+		} else {
+			for {
+				if p.at(tColon) {
+					p.pos++
+				}
+				if p.at(tDynamic) {
+					dynamic, err := p.parseDynamicExpr()
+					if err != nil {
+						return err
+					}
+					e.DynamicTypes = append(e.DynamicTypes, dynamic)
+					break
+				}
+				tt, err := p.expectName("relationship type")
+				if err != nil {
+					return err
+				}
+				e.Types = append(e.Types, tt)
+				if p.at(tPipe) {
+					p.pos++
+					continue
+				}
+				break
 			}
-			break
 		}
 	}
 	if p.at(tLBrace) {
@@ -177,7 +718,7 @@ func (p *parser) parseRelBody(e *RelElem) error {
 	}
 	if p.at(tStar) {
 		p.pos++
-		e.VarLength = true
+		e.VarLength, e.LegacyVarLength = true, true
 		// [*], [*2], [*1..3], [*..3], [*1..]
 		e.MinHops, e.MaxHops = -1, -1
 		if p.at(tNumber) {
@@ -209,6 +750,17 @@ func (p *parser) parseRelBody(e *RelElem) error {
 			e.Props = props
 		}
 	}
+	if p.atKw("where") {
+		if e.VarLength {
+			return fmt.Errorf("cypher: inline WHERE is not allowed in legacy variable-length relationships; use a quantified relationship")
+		}
+		p.pos++
+		var err error
+		e.Where, err = p.parseExpr()
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
 		return err
 	}
@@ -228,7 +780,49 @@ func (p *parser) parseIntVal() (int, error) {
 	if i < 0 {
 		return 0, fmt.Errorf("cypher: negative hop count not allowed")
 	}
+	if uint64(i) > uint64(^uint(0)>>1) {
+		return 0, fmt.Errorf("cypher: hop count exceeds the supported integer range")
+	}
 	return int(i), nil
+}
+
+// parseGeneralQuantifier parses {n}, {m,n}, {m,}, {,n}, and {,} into
+// inclusive minimum/maximum bounds. A maximum of -1 represents no upper bound.
+func (p *parser) parseGeneralQuantifier() (int, int, error) {
+	if _, err := p.expect(tLBrace, "'{'"); err != nil {
+		return 0, 0, err
+	}
+	min, max := 0, -1
+	hasLower := false
+	if !p.at(tComma) {
+		var err error
+		min, err = p.parseIntVal()
+		if err != nil {
+			return 0, 0, err
+		}
+		max = min
+		hasLower = true
+	}
+	if p.at(tComma) {
+		p.pos++
+		max = -1
+		if !p.at(tRBrace) {
+			var err error
+			max, err = p.parseIntVal()
+			if err != nil {
+				return 0, 0, err
+			}
+		}
+	} else if !hasLower {
+		return 0, 0, fmt.Errorf("cypher: quantifier requires a bound or comma")
+	}
+	if _, err := p.expect(tRBrace, "'}'"); err != nil {
+		return 0, 0, err
+	}
+	if max >= 0 && max < min {
+		return 0, 0, fmt.Errorf("cypher: quantifier upper bound is smaller than lower bound")
+	}
+	return min, max, nil
 }
 
 func (p *parser) parsePropMap() (map[string]Expr, error) {

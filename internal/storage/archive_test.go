@@ -72,6 +72,119 @@ func TestNativeBackupArchiveRestoresLegacyNativeV1(t *testing.T) {
 	}
 }
 
+func TestBackupArchivesPublishFromUniqueStages(t *testing.T) {
+	for _, backend := range []string{"native", "directory"} {
+		t.Run(backend, func(t *testing.T) {
+			root := t.TempDir()
+			var backup func(string) error
+			var closeStore func() error
+			if backend == "native" {
+				store, err := OpenSingleFile(filepath.Join(root, "source.gqlite"), 1<<20)
+				if err != nil {
+					t.Fatal(err)
+				}
+				backup = store.BackupArchive
+				closeStore = store.Close
+			} else {
+				store, err := OpenDurable(filepath.Join(root, "source"), 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				backup = store.BackupArchive
+				closeStore = store.Close
+			}
+			defer func() {
+				if err := closeStore(); err != nil {
+					t.Error(err)
+				}
+			}()
+
+			destination := filepath.Join(root, "backup.gqlb")
+			sentinel := []byte("user-owned temp file")
+			if err := os.WriteFile(destination+".tmp", sentinel, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := backup(destination); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(destination + ".tmp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, sentinel) {
+				t.Fatalf("archive changed conventional temp file: %q", got)
+			}
+			reader, err := zip.OpenReader(destination)
+			if err != nil {
+				t.Fatalf("published archive is invalid: %v", err)
+			}
+			if err := reader.Close(); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm()&0o077 != 0 {
+				t.Fatalf("backup archive permissions = %o, want owner-only", info.Mode().Perm())
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), ".backup.gqlb.tmp-") {
+					t.Fatalf("archive writer left staging file %q", entry.Name())
+				}
+			}
+		})
+	}
+}
+
+func TestCreateBackupArchiveStageFailure(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(file, []byte("caller data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, stage, err := createBackupArchiveStage(filepath.Join(file, "backup.gqlb"))
+	if err == nil || f != nil || stage != "" {
+		t.Fatalf("createBackupArchiveStage on invalid parent = (%v, %q, %v)", f, stage, err)
+	}
+}
+
+func TestWriteBackupArchiveWriteFailureDoesNotPublishOrTouchTempSentinel(t *testing.T) {
+	root := t.TempDir()
+	destination := filepath.Join(root, "failed.gqlb")
+	sentinel := []byte("user-owned temp file")
+	if err := os.WriteFile(destination+".tmp", sentinel, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	longZipEntryName := strings.Repeat("x", 1<<16)
+	if err := writeBackupArchive(destination, map[string][]byte{longZipEntryName: []byte("payload")}); err == nil {
+		t.Fatal("archive writer unexpectedly accepted an entry name too long for ZIP")
+	}
+	if _, err := os.Stat(destination); err == nil {
+		t.Fatal("failed archive unexpectedly published destination")
+	}
+	got, err := os.ReadFile(destination + ".tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, sentinel) {
+		t.Fatalf("failed archive changed conventional temp file: %q", got)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".failed.gqlb.tmp-") {
+			t.Fatalf("failed archive left staging file %q", entry.Name())
+		}
+	}
+}
+
 func TestRestoreArchiveRejectsManifestMismatch(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "source")
 	ds, err := OpenDurable(source, 0)

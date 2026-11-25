@@ -39,6 +39,8 @@ func runScenario(t *testing.T, e graph.StorageEngine) {
 		t.Fatalf("SetRelProp: %v", err)
 	}
 	e.RemoveRelProp(r1, "since")
+	assertU64Slice(t, []uint64{r2}, e.RelIDsByTypeProp("WORKS_AT", "fullTime", true), "RelIDsByTypeProp after relationship mutation")
+	assertU64Slice(t, nil, e.RelIDsByTypeProp("KNOWS", "since", int64(2020)), "RelIDsByTypeProp after property removal")
 
 	// r3 is the only relationship touching d; remove it so a non-detach delete of d succeeds.
 	e.DeleteRel(r3)
@@ -504,5 +506,190 @@ func TestMemoryFlatAsNGrows(t *testing.T) {
 	// linear growth.
 	if large > 4*small {
 		t.Fatalf("engine memory grew ~linearly with N: HeapInuse %d bytes at N=1M vs %d at N=50k", large, small)
+	}
+}
+
+func TestDiskOrderedPropertyRangePostingsTrackMutationsAndReopen(t *testing.T) {
+	dir := t.TempDir()
+	e, err := NewDiskStorage(dir, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := make([]uint64, 3)
+	start, err := e.AddNode([]string{"Start"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, value := range []int64{3, 1, 2} {
+		nodes[i], err = e.AddNode([]string{"Person"}, graph.Properties{"age": value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.AddRel("LINK", start, nodes[i], graph.Properties{"weight": value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := e.NodeIDsByLabelPropRange("Person", "age", "<=", int64(2)); !reflect.DeepEqual(got, []uint64{nodes[1], nodes[2]}) {
+		t.Fatalf("node <= range postings = %v", got)
+	}
+	if got := e.RelIDsByTypePropRange("LINK", "weight", ">", int64(1)); !reflect.DeepEqual(got, []uint64{2, 0}) {
+		t.Fatalf("relationship > range postings = %v", got)
+	}
+	if err := e.SetNodeProp(nodes[1], "age", int64(4)); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.NodeIDsByLabelPropRange("Person", "age", ">", int64(2)); !reflect.DeepEqual(got, []uint64{nodes[0], nodes[1]}) {
+		t.Fatalf("node range postings after mutation = %v", got)
+	}
+	if err := e.SetRelProp(1, "weight", int64(5)); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.RelIDsByTypePropRange("LINK", "weight", ">=", int64(3)); !reflect.DeepEqual(got, []uint64{0, 1}) {
+		t.Fatalf("relationship range postings after mutation = %v", got)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewDiskStorage(dir, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got := reopened.NodeIDsByLabelPropRange("Person", "age", ">=", int64(3)); !reflect.DeepEqual(got, []uint64{nodes[0], nodes[1]}) {
+		t.Fatalf("reopened node range postings = %v", got)
+	}
+	if got := reopened.RelIDsByTypePropRange("LINK", "weight", ">=", int64(3)); !reflect.DeepEqual(got, []uint64{0, 1}) {
+		t.Fatalf("reopened relationship range postings = %v", got)
+	}
+}
+
+func TestDiskTextPredicateCandidatesTrackMutationsAndReopen(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewDiskStorage(dir, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]uint64, 3)
+	for index, title := range []string{"GraphQLite guide", "ordinary text", "Lite graph"} {
+		ids[index], err = engine.AddNode([]string{"Doc"}, graph.Properties{"title": title})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	relationshipIDs := make([]uint64, 2)
+	for index, body := range []string{"GraphQLite mentions graph search", "plain text"} {
+		relationshipIDs[index], err = engine.AddRel("MENTIONS", ids[index], ids[(index+1)%len(ids)], graph.Properties{"body": body})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		operator string
+		bound    string
+		want     []uint64
+	}{
+		{"STARTS WITH", "Graph", []uint64{ids[0]}},
+		{"ENDS WITH", "graph", []uint64{ids[2]}},
+		{"CONTAINS", "raphQ", []uint64{ids[0]}},
+	} {
+		if got := engine.NodeIDsByLabelPropRange("Doc", "title", test.operator, test.bound); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s candidates = %v, want %v", test.operator, got, test.want)
+		}
+	}
+	if got := engine.NodeIDsByLabelPropText("Doc", "title", "CONTAINS", "raphQ"); !reflect.DeepEqual(got, []uint64{ids[0]}) {
+		t.Fatalf("bigram intersection candidates = %v, want only %d", got, ids[0])
+	}
+	if got := engine.NodeIDsByLabelPropText("Doc", "title", "STARTS WITH", "Graph"); !reflect.DeepEqual(got, []uint64{ids[0]}) {
+		t.Fatalf("anchored prefix candidates = %v, want only %d", got, ids[0])
+	}
+	if got := engine.NodeIDsByLabelPropText("Doc", "title", "ENDS WITH", "graph"); !reflect.DeepEqual(got, []uint64{ids[2]}) {
+		t.Fatalf("anchored suffix candidates = %v, want only %d", got, ids[2])
+	}
+	if got := engine.RelIDsByTypePropText("MENTIONS", "body", "CONTAINS", "raphQ"); !reflect.DeepEqual(got, []uint64{relationshipIDs[0]}) {
+		t.Fatalf("relationship bigram candidates = %v, want only %d", got, relationshipIDs[0])
+	}
+	if err := engine.SetNodeProp(ids[1], "title", "Graph database"); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.NodeIDsByLabelPropText("Doc", "title", "STARTS WITH", "Graph"); !reflect.DeepEqual(got, []uint64{ids[0], ids[1]}) {
+		t.Fatalf("prefix candidates after update = %v", got)
+	}
+	if err := engine.SetRelProp(relationshipIDs[1], "body", "GraphQLite reference"); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.RelIDsByTypePropText("MENTIONS", "body", "STARTS WITH", "Graph"); !reflect.DeepEqual(got, relationshipIDs) {
+		t.Fatalf("relationship prefix candidates after update = %v", got)
+	}
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewDiskStorage(dir, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got := reopened.NodeIDsByLabelPropText("Doc", "title", "CONTAINS", "database"); !reflect.DeepEqual(got, []uint64{ids[1]}) {
+		t.Fatalf("reopened substring candidates = %v", got)
+	}
+	if got := reopened.RelIDsByTypePropText("MENTIONS", "body", "CONTAINS", "reference"); !reflect.DeepEqual(got, []uint64{relationshipIDs[1]}) {
+		t.Fatalf("reopened relationship text candidates = %v", got)
+	}
+	entries := []rangeValueEntry{{value: "GraphQLite", id: 1}, {value: int64(7), id: 2}}
+	for _, test := range []struct {
+		name, operator string
+		bound          any
+	}{
+		{name: "non-string text bound", operator: "CONTAINS", bound: int64(1)},
+		{name: "unknown operator", operator: "MATCHES", bound: "Graph"},
+		{name: "unsupported ordered family", operator: ">", bound: struct{}{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := rangeCandidates(entries, test.operator, test.bound); len(got) != 0 {
+				t.Fatalf("rangeCandidates(%s, %#v) = %v, want empty", test.operator, test.bound, got)
+			}
+		})
+	}
+	if got := rangeCandidates([]rangeValueEntry{{value: "only text", id: 1}}, ">", int64(1)); len(got) != 0 {
+		t.Fatalf("ordered seek with no values in the bound family = %v", got)
+	}
+}
+
+func TestTextPostingGramShapesAndIntersections(t *testing.T) {
+	postings := make(textPostings)
+	addTextPostings(postings, "banana", 0)
+	addTextPostings(postings, "bandana", 1)
+	addTextPostings(postings, "abba", 2)
+	for _, test := range []struct {
+		operator string
+		needle   string
+		want     []uint64
+	}{
+		{"STARTS WITH", "", []uint64{0, 1, 2}},
+		{"ENDS WITH", "", []uint64{0, 1, 2}},
+		{"CONTAINS", "", []uint64{0, 1, 2}},
+		{"STARTS WITH", "ban", []uint64{0, 1}},
+		{"ENDS WITH", "ana", []uint64{0, 1}},
+		{"CONTAINS", "a", []uint64{0, 1, 2}},
+		{"CONTAINS", "ana", []uint64{0, 1}},
+		{"CONTAINS", "zz", nil},
+		{"MATCHES", "banana", nil},
+		{"MATCHES", "", nil},
+	} {
+		if got := textPostingCandidates(postings, test.operator, test.needle); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s %q candidates = %v, want %v", test.operator, test.needle, got, test.want)
+		}
+	}
+	if got := intersectSortedTextPostings([]uint64{1, 3, 5}, []uint64{2, 3, 4}); !reflect.DeepEqual(got, []uint64{3}) {
+		t.Fatalf("sorted posting intersection = %v", got)
+	}
+	if got := intersectSortedTextPostings([]uint64{1, 2}, []uint64{3, 4}); len(got) != 0 {
+		t.Fatalf("disjoint posting intersection = %v", got)
+	}
+	selectivePostings := textPostings{"Cab": {1, 2, 3}, "Cbc": {3}}
+	if got, work := textPostingCandidatesWithWork(selectivePostings, "CONTAINS", "abc"); !reflect.DeepEqual(got, []uint64{3}) || work != 6 {
+		t.Fatalf("rarest-gram-first candidates/work = %v/%d, want [3]/6", got, work)
+	}
+	if got, work := textPostingCandidatesWithWork(textPostings{"Cab": {3}}, "CONTAINS", "abc"); len(got) != 0 || work != 2 {
+		t.Fatalf("missing-gram candidates/work = %v/%d, want []/2", got, work)
 	}
 }

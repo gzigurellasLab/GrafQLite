@@ -10,6 +10,7 @@ import (
 	"time"
 
 	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
+	"github.com/gzigurella/GrafQLite/internal/cypher"
 )
 
 // serveConn owns the protocol lifecycle for one client connection. Message-specific work is delegated to the existing
@@ -25,6 +26,7 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 	acceptedAt := time.Now().UTC()
 	cs := &connState{
+		netConn:       conn,
 		database:      selected,
 		connectionID:  "bolt-" + conn.RemoteAddr().String(),
 		connectTime:   acceptedAt.Format(time.RFC3339Nano),
@@ -33,6 +35,16 @@ func (s *Server) serveConn(conn net.Conn) {
 		clientAddress: conn.RemoteAddr().String(),
 	}
 	defer s.unregisterConnection(cs.connectionID)
+	defer func() {
+		if cs.remoteTxn != nil {
+			_ = cs.remoteTxn.Rollback()
+		}
+		if cs.txn != nil {
+			if d, err := s.selectedDB(cs); err == nil {
+				d.ReleaseWorkingTxnLocks(cs.txn)
+			}
+		}
+	}()
 
 	var hs [20]byte
 	if _, err := io.ReadFull(r, hs[:]); err != nil {
@@ -77,6 +89,10 @@ func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, chosen boltVers
 	switch ps.Tag {
 	case msgHello:
 		return s.dispatchHello(w, cs, chosen, ps)
+	case msgLogon:
+		return s.dispatchLogon(w, cs, chosen, ps)
+	case msgRoute:
+		return s.dispatchRoute(w, cs, chosen, ps)
 	case msgRun:
 		return s.dispatchRun(w, cs, chosen, ps)
 	case msgPullAll, msgDiscardAll:
@@ -123,14 +139,25 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 	if !ok {
 		return nil
 	}
-	if cs.txn != nil && !strings.EqualFold(cs.database, name) {
+	if (cs.txn != nil || cs.remoteTxn != nil) && !strings.EqualFold(cs.database, name) {
 		return fmt.Errorf("cannot change database while a transaction is open")
+	}
+	// Administration commands are routed through Neo4j's system database.
+	// GrafQLite does not expose system as a data database, but accepting it as
+	// a Bolt session selection lets the server's admin-query dispatcher handle
+	// START/STOP and other DBMS commands without misrouting them to graph data.
+	if strings.EqualFold(name, "system") {
+		cs.database = "system"
+		s.updateConnection(cs)
+		return nil
 	}
 	if s.manager == nil {
 		return selectDatabase(cs, metadata)
 	}
-	if _, err := s.manager.Get(name); err != nil {
-		return err
+	if !s.manager.IsRemoteAlias(name) {
+		if _, err := s.manager.Get(name); err != nil {
+			return err
+		}
 	}
 	cs.database = name
 	s.updateConnection(cs)
@@ -144,24 +171,63 @@ var introducedRelationshipTypeRe = regexp.MustCompile(`(?is)\b(?:CREATE|MERGE)\b
 // refers to a relationship type that is absent from the current database.
 // It is deliberately generated before execution so it remains a query
 // notification, not an execution error.
-func (s *Server) queryNotifications(cs *connState, query string) []any {
+func (s *Server) queryNotifications(cs *connState, query string, params cypher.Params) []any {
+	var out []any
+	parsed, parseErr := cypher.Parse(query)
+	if parseErr == nil && parsed != nil {
+		for _, clause := range parsed.Clauses {
+			call, ok := clause.(cypher.CallClause)
+			if !ok {
+				continue
+			}
+			deprecated, replacement, found := cypher.ProcedureDeprecation(call.Proc)
+			if !found || !deprecated {
+				continue
+			}
+			replacementName := fmt.Sprint(replacement)
+			description := fmt.Sprintf("The query used a deprecated procedure. ('%s' has been replaced by '%s')", call.Proc, replacementName)
+			at := strings.Index(strings.ToLower(query), strings.ToLower(call.Proc))
+			if at < 0 {
+				at = 0
+			}
+			column := len(query[:at]) - strings.LastIndex(query[:at], "\n")
+			out = append(out, map[string]any{
+				"gql_status":         "01N00",
+				"neo4j_code":         "Neo.ClientNotification.Statement.FeatureDeprecationWarning",
+				"title":              "This feature is deprecated and will be removed in future versions.",
+				"description":        description,
+				"status_description": "warn: feature deprecated. " + description,
+				"diagnostic_record": map[string]any{
+					"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+					"_classification": "DEPRECATION", "_severity": "WARNING",
+					"_position": map[string]any{
+						"line": int64(strings.Count(query[:at], "\n") + 1), "column": int64(column),
+					},
+				},
+			})
+		}
+		out = append(out, unscopedSubqueryDeprecationNotifications(query, parsed)...)
+	}
 	known := map[string]bool{}
-	d, err := s.selectedDB(cs)
+	d, _, err := s.databaseForQuery(cs, query, params)
 	if err != nil {
-		return nil
+		return out
+	}
+	if d == nil {
+		return out
 	}
 	for _, typ := range d.Stats().Types {
 		known[typ] = true
 	}
+	code := maskCypherStringsCommentsAndIdentifiers(query)
 	// Types introduced by CREATE/MERGE in the same statement already exist
 	// when the query's later MATCH/DETACH DELETE clauses are planned. Neo4j
 	// therefore does not emit the missing-type warning for those references;
 	// account for them before scanning all relationship patterns.
-	for _, match := range introducedRelationshipTypeRe.FindAllStringSubmatch(query, -1) {
+	for _, match := range introducedRelationshipTypeRe.FindAllStringSubmatch(code, -1) {
 		known[match[1]] = true
 	}
-	var out []any
-	for _, match := range relationshipTypeRe.FindAllStringSubmatchIndex(query, -1) {
+	for _, match := range relationshipTypeRe.FindAllStringSubmatchIndex(code, -1) {
 		typ := query[match[2]:match[3]]
 		if known[typ] {
 			continue
@@ -174,6 +240,9 @@ func (s *Server) queryNotifications(cs *connState, query string) []any {
 		}
 		out = append(out, map[string]any{
 			"gql_status":         "01N51",
+			"neo4j_code":         "01N51",
+			"title":              "relationship type does not exist",
+			"description":        fmt.Sprintf("The relationship type `%s` does not exist. Verify that the spelling is correct.", typ),
 			"status_description": fmt.Sprintf("warn: relationship type does not exist. The relationship type `%s` does not exist. Verify that the spelling is correct.", typ),
 			"diagnostic_record": map[string]any{
 				"OPERATION":       "",
@@ -188,30 +257,165 @@ func (s *Server) queryNotifications(cs *connState, query string) []any {
 			},
 		})
 	}
-	// Neo4j 5 warns that a correlated CALL { ... } without an explicit scope
-	// clause is deprecated. Emit the same stable status so differential clients
-	// can compare notifications rather than treating this as an implementation
-	// detail of the reference planner.
-	lower := strings.ToLower(query)
-	if strings.Contains(lower, "call {") && !strings.Contains(lower, "call (") {
-		at := strings.Index(lower, "call {") + len("call ")
-		out = append(out, map[string]any{
+	return out
+}
+
+// maskCypherStringsCommentsAndIdentifiers keeps source offsets stable while
+// preventing text that merely resembles a relationship pattern from causing
+// an unknown-type warning. Newlines are retained so later diagnostic columns
+// can still be calculated from the original query.
+func maskCypherStringsCommentsAndIdentifiers(query string) string {
+	masked := []byte(query)
+	mask := func(start, end int) {
+		for index := start; index < end; index++ {
+			if masked[index] != '\n' && masked[index] != '\r' {
+				masked[index] = ' '
+			}
+		}
+	}
+	for index := 0; index < len(query); {
+		switch {
+		case query[index] == '/' && index+1 < len(query) && query[index+1] == '/':
+			end := index + 2
+			for end < len(query) && query[end] != '\n' && query[end] != '\r' {
+				end++
+			}
+			mask(index, end)
+			index = end
+		case query[index] == '/' && index+1 < len(query) && query[index+1] == '*':
+			end := index + 2
+			for end+1 < len(query) && !(query[end] == '*' && query[end+1] == '/') {
+				end++
+			}
+			if end+1 < len(query) {
+				end += 2
+			} else {
+				end = len(query)
+			}
+			mask(index, end)
+			index = end
+		case query[index] == '\'' || query[index] == '"' || query[index] == '`':
+			quote := query[index]
+			end := index + 1
+			for end < len(query) {
+				if query[end] == '\\' && quote != '`' && end+1 < len(query) {
+					end += 2
+					continue
+				}
+				if query[end] == quote {
+					if end+1 < len(query) && query[end+1] == quote {
+						end += 2
+						continue
+					}
+					end++
+					break
+				}
+				end++
+			}
+			mask(index, end)
+			index = end
+		default:
+			index++
+		}
+	}
+	return string(masked)
+}
+
+var unscopedSubqueryCallRE = regexp.MustCompile(`(?i)\bCALL\s*\{`)
+
+func unscopedSubqueryDeprecationNotifications(query string, parsed *cypher.Query) []any {
+	if parsed == nil {
+		return nil
+	}
+	searchFrom := 0
+	var notifications []any
+	for _, clause := range parsed.Clauses {
+		subquery, ok := clause.(cypher.SubqueryClause)
+		if !ok || subquery.Scope != nil {
+			continue
+		}
+		match := unscopedSubqueryCallRE.FindStringIndex(query[searchFrom:])
+		if match == nil {
+			break
+		}
+		at := searchFrom + match[0]
+		searchFrom = searchFrom + match[1]
+		if at < 0 || at >= len(query) {
+			continue
+		}
+		scope := suggestedSubqueryScope(subquery)
+		description := "CALL subquery without a variable scope clause is now deprecated. Use CALL " + scope + " { ... }"
+		column := at - strings.LastIndex(query[:at], "\n")
+		notifications = append(notifications, map[string]any{
 			"gql_status":         "01N00",
-			"status_description": "warn: feature deprecated. CALL subquery without a variable scope clause is deprecated. Use CALL (x) { ... }",
+			"neo4j_code":         "01N00",
+			"title":              "This feature is deprecated and will be removed in future versions.",
+			"description":        description,
+			"status_description": "warn: feature deprecated. " + description,
 			"diagnostic_record": map[string]any{
-				"OPERATION":       "",
-				"OPERATION_CODE":  "0",
-				"CURRENT_SCHEMA":  "/",
-				"_classification": "DEPRECATION",
-				"_severity":       "WARNING",
+				"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+				"_classification": "DEPRECATION", "_severity": "WARNING",
 				"_position": map[string]any{
-					"line":   int64(strings.Count(query[:at], "\n") + 1),
-					"column": int64(len(query[:at]) - strings.LastIndex(query[:at], "\n")),
+					"line": int64(strings.Count(query[:at], "\n") + 1), "column": int64(column),
 				},
 			},
 		})
 	}
-	return out
+	return notifications
+}
+
+func suggestedSubqueryScope(subquery cypher.SubqueryClause) string {
+	if len(subquery.Clauses) > 0 {
+		if imports, ok := subquery.Clauses[0].(cypher.WithClause); ok && !imports.Star {
+			var names []string
+			for _, item := range imports.Items {
+				variable, ok := item.Expr.(cypher.VarExpr)
+				if !ok || item.Alias != "" {
+					return "()"
+				}
+				names = append(names, variable.Name)
+			}
+			return "(" + strings.Join(names, ", ") + ")"
+		}
+	}
+	return "()"
+}
+
+func notificationMetadata(statuses []any) []any {
+	result := make([]any, 0, len(statuses))
+	for _, value := range statuses {
+		status, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		diagnostic, _ := status["diagnostic_record"].(map[string]any)
+		notification := map[string]any{
+			"code":        status["neo4j_code"],
+			"title":       status["title"],
+			"description": status["description"],
+			"severity":    diagnostic["_severity"],
+			"category":    diagnostic["_classification"],
+		}
+		if position, ok := diagnostic["_position"]; ok {
+			notification["position"] = position
+		}
+		result = append(result, notification)
+	}
+	return result
+}
+
+// gqlStatusMetadata preserves the full GQL status surface for Bolt 5.7+
+// clients. Keep the legacy notifications field alongside it for older drivers.
+func gqlStatusMetadata(statuses []any) []any {
+	result := make([]any, 0, len(statuses))
+	for _, value := range statuses {
+		status, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		result = append(result, status)
+	}
+	return result
 }
 
 // helloAuth locates the authentication metadata across Bolt generations. The
@@ -238,11 +442,74 @@ func helloAuth(ps *bolt.PackStruct) map[string]any {
 func boltErrorCode(err error) string {
 	msg := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(msg, "load csv") && (strings.Contains(msg, "http status") || strings.Contains(msg, "open ")):
+		return "Neo.ClientError.Statement.ExternalResourceFailed"
+	case strings.Contains(msg, "load csv") && strings.Contains(msg, "parse error"):
+		return "Neo.DatabaseError.Statement.ExecutionFailed"
+	case strings.Contains(msg, "fieldterminator"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "dbms.recreatedatabase"), strings.Contains(msg, "could not recreate database"), strings.Contains(msg, "failed to recreate the specified database"):
+		return "Neo.ClientError.Procedure.ProcedureCallFailed"
+	case strings.Contains(msg, "configured timeout") && strings.Contains(msg, "locks"):
+		return "Neo.TransientError.Transaction.LockAcquisitionTimeout"
 	case strings.Contains(msg, "query terminated"):
 		return "Neo.ClientError.Transaction.Terminated"
+	case (strings.Contains(msg, "cannot deallocate") || strings.Contains(msg, "could not deallocate")) && strings.Contains(msg, "server"):
+		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "division by zero"):
 		return "Neo.ClientError.Statement.ArithmeticError"
-	case strings.Contains(msg, "invalid datetime") || strings.Contains(msg, "invalid date") || strings.Contains(msg, "unknown timezone"):
+	case strings.Contains(msg, "invalid value for duration, will cause overflow"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "inaccessible variable"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "unsupported") && strings.Contains(msg, "format()") && strings.Contains(msg, "day-of-week field"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "format() period-of-day field supports"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "format() pattern contains unsupported field"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, `format() pattern field "zzzzz"`) && strings.Contains(msg, "invalid width"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "format() field") && strings.Contains(msg, "pad width"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "format()") && strings.Contains(msg, "unquoted reserved character"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "vector.default_search_expansion_factor must be a finite number"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "indexprovider is not supported in cypher 25 point index options") ||
+		strings.Contains(msg, "invalid point index provider option"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "unsupported point index configuration key") ||
+		strings.Contains(msg, "point index configuration") && (strings.Contains(msg, "requires ") || strings.Contains(msg, "invalid coordinate")) ||
+		strings.Contains(msg, "point index minimum exceeds maximum") ||
+		strings.Contains(msg, "unsupported point index provider"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "'vector.") && strings.Contains(msg, "must be between") && strings.Contains(msg, "numeric value"):
+		return "Neo.ClientError.General.InvalidArguments"
+	case strings.Contains(msg, "unsupported vector similarity function"),
+		strings.Contains(msg, "unsupported vector quantization type"):
+		return "Neo.ClientError.General.InvalidArguments"
+	case strings.Contains(msg, "vector.dimensions must be an integer"),
+		strings.Contains(msg, "vector.hnsw.m must be an integer"),
+		strings.Contains(msg, "vector.hnsw.ef_construction must be an integer"),
+		strings.Contains(msg, "vector.default_search_expansion_factor must be a number"):
+		return "Neo.ClientError.General.InvalidArguments"
+	case strings.Contains(msg, "vector quantization type") && strings.Contains(msg, "conflicts with vector.quantization.enabled"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "unknown vector index configuration setting"),
+		strings.Contains(msg, "vector.quantization.enabled must be a boolean"):
+		return "Neo.ClientError.General.InvalidArguments"
+	case strings.Contains(msg, "type mismatch") && strings.Contains(msg, "expected node or relationship"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(strings.ToLower(msg), "type mismatch:"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "type mismatch") && strings.Contains(msg, "expected list<t> but was map"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "type mismatch for parameter") && strings.Contains(msg, "expected string or list"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "type mismatch for operator ||"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "invalid datetime") || strings.Contains(msg, "invalid date") || strings.Contains(msg, "cannot parse date") || strings.Contains(msg, "cannot parse time") || strings.Contains(msg, "cannot parse localtime") || strings.Contains(msg, "cannot parse localdatetime") || strings.Contains(msg, "cannot parse datetime") || strings.Contains(msg, "unknown timezone") || strings.Contains(msg, "duration pattern") || strings.Contains(msg, "modified-julian-day") || strings.Contains(msg, "unsupported") && strings.Contains(msg, "pattern field"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "timezone and offset do not match"):
 		return "Neo.ClientError.Statement.ArgumentError"
@@ -251,8 +518,14 @@ func boltErrorCode(err error) string {
 	case strings.Contains(msg, "no such field"):
 		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "unknown field"):
-		return "Neo.DatabaseError.Statement.ExecutionFailed"
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "constraint definitions are not supported in the alter current graph type alter operation"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "requires cypher 25"):
+		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "not supported"):
+		return "Neo.ClientError.Statement.TypeError"
+	case strings.Contains(msg, "tointeger() invalidargumentvalue"):
 		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "dynamic label must evaluate") || strings.Contains(msg, "dynamic relationship type must evaluate") || strings.Contains(msg, "dynamic token must evaluate"):
 		return "Neo.ClientError.Statement.TypeError"
@@ -260,21 +533,62 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "unsupported property value type"):
 		return "Neo.ClientError.Statement.TypeError"
+	case strings.Contains(msg, "property arrays must contain values of the same type"):
+		return "Neo.ClientError.Statement.TypeError"
+	case strings.Contains(msg, "unsupported graph type property type") ||
+		strings.Contains(msg, "unsupported graph type constraint type") ||
+		strings.Contains(msg, "failed to create graph type constraint: invalid property type"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "node graph type") && strings.Contains(msg, "does not exist") ||
+		strings.Contains(msg, "relationship graph type") && strings.Contains(msg, "does not exist"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "invalid graph type declaration") ||
+		strings.Contains(msg, "invalid graph type relationship declaration") ||
+		strings.Contains(msg, "node element type requires an implied label or property declaration") ||
+		strings.Contains(msg, "relationship element type requires a typed endpoint or property declaration"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "variable-length relationships cannot be part of a quantified path pattern"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "multiple path patterns cannot be used in the same clause with a selective path selector"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "repeatable elements requires every quantified pattern to have an upper bound"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "explicit path modes cannot be used with variable-length relationships"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "vector search index name cannot be a parameter"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "invalid search vector where predicate combination"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "graph type schema creation failed") || strings.Contains(msg, "constraint validation during schema creation"):
+		return "Neo.DatabaseError.Schema.ConstraintCreationFailed"
+	case strings.Contains(msg, "property uniqueness constraint violated") ||
+		strings.Contains(msg, "must have the following properties") ||
+		strings.Contains(msg, "with value type") ||
+		strings.Contains(msg, "required the property") && strings.Contains(msg, "but was of type"):
+		return "Neo.ClientError.Schema.ConstraintValidationFailed"
 	case strings.Contains(msg, "constraint") && strings.Contains(msg, "already exists"):
 		return "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists"
 	case strings.Contains(msg, "constraint") && strings.Contains(msg, "does not exist"):
 		return "Neo.DatabaseError.Schema.ConstraintDropFailed"
 	case strings.Contains(msg, "index") && strings.Contains(msg, "already exists"):
 		return "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists"
+	case strings.Contains(msg, "no such index"):
+		return "Neo.ClientError.Schema.IndexNotFound"
 	case strings.Contains(msg, "index") && strings.Contains(msg, "does not exist"):
 		return "Neo.DatabaseError.Schema.IndexDropFailed"
 	case strings.Contains(msg, "unique constraint") || strings.Contains(msg, "constraint validation") || strings.Contains(msg, "constraint `") || strings.Contains(msg, "node key constraint"):
 		return "Neo.ClientError.Schema.ConstraintValidationFailed"
+	case strings.Contains(msg, "required the property") && strings.Contains(msg, "but was of type"):
+		return "Neo.ClientError.Schema.ConstraintValidationFailed"
+	case strings.Contains(msg, "graph type violation"):
+		return "Neo.ClientError.Schema.ConstraintValidationFailed"
+	case strings.Contains(msg, "access on database") && strings.Contains(msg, "not allowed"):
+		return "Neo.ClientError.Security.Forbidden"
 	case strings.Contains(msg, "does not exist") && strings.Contains(msg, "database"):
 		return "Neo.ClientError.Database.DatabaseNotFound"
 	case strings.Contains(msg, "database is read-only"):
 		return "Neo.ClientError.General.ForbiddenOnReadOnlyDatabase"
-	case strings.Contains(msg, "requires admin role") || strings.Contains(msg, "requires writer role") || strings.Contains(msg, "publisher role required") || strings.Contains(msg, "editor role cannot"):
+	case strings.Contains(msg, "requires admin role") || strings.Contains(msg, "requires writer role") || strings.Contains(msg, "requires reader role") || strings.Contains(msg, "requires privilege") || strings.Contains(msg, "privilege denied") || strings.Contains(msg, "publisher role required") || strings.Contains(msg, "editor role cannot"):
 		return "Neo.ClientError.Security.Forbidden"
 	case strings.Contains(msg, "password change required"):
 		return "Neo.ClientError.Security.Forbidden"
@@ -282,13 +596,30 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Security.Forbidden"
 	case strings.Contains(msg, "invalid current password"):
 		return "Neo.ClientError.Security.Unauthorized"
+	case strings.Contains(msg, "old password and new password cannot be the same"):
+		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "dbms.queryjmx:"):
 		return "Neo.ClientError.Procedure.ProcedureCallFailed"
 	case strings.Contains(msg, "unsupported administration command"):
 		return "Neo.ClientError.Statement.UnsupportedAdministrationCommand"
-	case strings.Contains(msg, "expected") || strings.Contains(msg, "unexpected") || strings.Contains(msg, "malformed") || strings.Contains(msg, "unknown function") || strings.Contains(msg, "takes exactly") || strings.Contains(msg, "sum/avg require numeric values") || strings.Contains(msg, "unsupported index syntax") || strings.Contains(msg, "unsupported constraint syntax") || strings.Contains(msg, "unsupported full-text index syntax") || strings.Contains(msg, "unsupported vector index syntax"):
+	case strings.Contains(msg, "graph type alter cannot define key or uniqueness constraints") ||
+		strings.Contains(msg, "independent constraints cannot be defined on label") ||
+		strings.Contains(msg, "independent constraints cannot be defined on relationship type") ||
+		strings.Contains(msg, "create or replace auth rule cannot be combined with if not exists") ||
+		strings.Contains(msg, "is referenced in a relationship type and cannot be dropped") ||
+		strings.Contains(msg, "is different to the one specified in the query") ||
+		strings.Contains(msg, "partial or mismatched definition cannot be used to drop") ||
+		strings.Contains(msg, "graph type add cannot alter existing"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "not defined") || strings.Contains(msg, "semantic") || strings.Contains(msg, "cannot use"):
+	case strings.Contains(msg, "expected") || strings.Contains(msg, "unexpected") || strings.Contains(msg, "malformed") || strings.Contains(msg, "invalid type predicate") || strings.Contains(msg, "inline where is not allowed in legacy variable-length relationships") || strings.Contains(msg, "unknown function") || strings.Contains(msg, "takes exactly") || strings.Contains(msg, "sum/avg require numeric values") || strings.Contains(msg, "unsupported index syntax") || strings.Contains(msg, "unsupported point index syntax") || strings.Contains(msg, "only single property point indexes are supported") || strings.Contains(msg, "unsupported constraint syntax") || strings.Contains(msg, "unsupported full-text index syntax") || strings.Contains(msg, "unsupported vector index syntax"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "batch size expression cannot reference variables"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "retry duration expression cannot reference variables"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "not defined"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "semantic") || strings.Contains(msg, "cannot use"):
 		return "Neo.ClientError.Statement.SemanticError"
 	default:
 		return "Neo.ClientError.Statement.ExecutionFailed"

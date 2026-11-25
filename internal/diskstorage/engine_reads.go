@@ -2,6 +2,7 @@ package diskstorage
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
@@ -239,6 +240,20 @@ func (e *DiskStorageEngine) NodeIDsByLabelProp(label, key string, value any) []u
 	return out
 }
 
+func (e *DiskStorageEngine) RelIDsByTypeProp(typ, key string, value any) []uint64 {
+	var matches []uint64
+	for _, id := range e.ScanRelsByType(typ) {
+		rel := e.GetRel(id)
+		if rel == nil {
+			continue
+		}
+		if actual, ok := rel.Props[key]; ok && propsEqual(actual, value) {
+			matches = append(matches, id)
+		}
+	}
+	return matches
+}
+
 func containsString(ss []string, want string) bool {
 	for _, s := range ss {
 		if s == want {
@@ -273,5 +288,8 @@ func propsEqual(a, b any) bool {
 		}
 		return true
 	}
-	return a == b
+	if comparison, comparable := graph.CompareIndexValues(a, b); comparable {
+		return comparison == 0
+	}
+	return reflect.DeepEqual(a, b)
 }

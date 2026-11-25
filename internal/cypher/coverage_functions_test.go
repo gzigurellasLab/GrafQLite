@@ -14,13 +14,12 @@ func TestNewNumericFunctions(t *testing.T) {
 		{`RETURN acos(1)`, float64(0)},
 		{`RETURN asin(0)`, float64(0)},
 		{`RETURN atan(0)`, float64(0)},
-		{`RETURN cosh(0)`, float64(1)},
-		{`RETURN sinh(0)`, float64(0)},
-		{`RETURN tanh(0)`, float64(0)},
-		{`RETURN ln(e())`, float64(1)},
+		{`CYPHER 25 RETURN cosh(0)`, float64(1)},
+		{`CYPHER 25 RETURN sinh(0)`, float64(0)},
+		{`CYPHER 25 RETURN tanh(0)`, float64(0)},
+		{`CYPHER 25 RETURN ln(e())`, float64(1)},
 		{`RETURN haversin(0)`, float64(0)},
 		{`RETURN isnan(5)`, false},
-		{`RETURN format("%d-%s", 7, "x")`, "7-x"},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)
@@ -33,7 +32,7 @@ func TestNewNumericFunctions(t *testing.T) {
 		t.Fatalf("atan2: %v", v)
 	}
 	// cot/coth of nonzero angles are finite.
-	res = run(t, g, `RETURN cot(pi()/4), coth(1)`)
+	res = run(t, g, `CYPHER 25 RETURN cot(pi()/4), coth(1)`)
 	if v := res.Rows[0][0].(float64); v < 0.9 || v > 1.1 {
 		t.Fatalf("cot(pi/4): %v", v)
 	}
@@ -173,7 +172,7 @@ func TestNewAggregates(t *testing.T) {
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{float64(30)}) {
 		t.Fatalf("percentilecont: %v", got)
 	}
-	if got := col(res, 1); !reflect.DeepEqual(got, []any{float64(30)}) {
+	if got := col(res, 1); !reflect.DeepEqual(got, []any{int64(30)}) {
 		t.Fatalf("percentiledisc: %v", got)
 	}
 	// Invalid percentile range errors.

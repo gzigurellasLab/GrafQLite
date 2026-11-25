@@ -139,7 +139,7 @@ func dataLeavesCovered(c Expr, exprKeys map[string]bool) bool {
 	walk = func(x Expr) {
 		switch v := x.(type) {
 		case CallExpr:
-			if aggFunctions[v.Name] {
+			if isAggregateFunction(v.Name) {
 				return // aggregated arguments are not grouping data
 			}
 			for _, a := range v.Args {
@@ -203,6 +203,11 @@ func exprChildren(e Expr, f func(Expr)) {
 		for _, val := range v.Vals {
 			f(val)
 		}
+	case MapCompExpr:
+		f(v.In)
+		f(v.Where)
+		f(v.Key)
+		f(v.Value)
 	case MapProjectionExpr:
 		f(v.Source)
 		for _, entry := range v.Entries {
@@ -266,7 +271,7 @@ func hasAggregateNoSubquery(e Expr) bool {
 		case SubqueryExpr:
 			return false
 		case CallExpr:
-			if aggFunctions[x.(CallExpr).Name] {
+			if isAggregateFunction(x.(CallExpr).Name) {
 				found = true
 				return false
 			}

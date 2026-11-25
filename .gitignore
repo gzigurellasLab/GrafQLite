@@ -3,3 +3,9 @@ bin/*
 **/.venv/
 webapp/test-results/
 webapp/playwright-report/
+
+# Local runtime and generated test artifacts
+*.gqlite.auth.json
+**/__pycache__/
+*.pyc
+/transaction_batch_size_parity
