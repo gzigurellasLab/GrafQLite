@@ -26,6 +26,10 @@ class Case:
     mutates: bool = False
     min_neo4j: tuple[int, int] = (5, 0)
     enterprise_only: bool = False
+    # Columns Neo4j Community always returns as null because the feature behind
+    # them is Enterprise-only, while GrafQLite implements it. They are left out
+    # of the comparison on Community only; see mask_enterprise_columns.
+    enterprise_columns: tuple[str, ...] = ()
 
 
 CASES = (
@@ -172,7 +176,10 @@ CASES = (
     # grants are intentionally excluded from this compatibility smoke case.
     Case("enterprise-show-privileges", "SHOW PRIVILEGES YIELD access, action, graph, resource, role, segment WHERE role IN ['PUBLIC', 'admin', 'architect', 'editor', 'publisher', 'reader'] RETURN access, action, graph, resource, role, segment", {}, enterprise_only=True),
     Case("enterprise-show-role-privileges", "SHOW ROLE admin PRIVILEGES", {}, enterprise_only=True),
-    Case("show-current-user", "SHOW CURRENT USER", {}),
+    # GrafQLite implements the Enterprise role and account-status catalog, so it
+    # reports real values here (gap matrix, "SHOW CURRENT USER contract"). The
+    # Enterprise oracle still compares both columns.
+    Case("show-current-user", "SHOW CURRENT USER", {}, enterprise_columns=("roles", "suspended")),
     Case("show-current-user-projection", "SHOW CURRENT USER YIELD user RETURN user", {}),
     Case("rollback-error", "CREATE (n:RollbackProbe) RETURN 1 / 0 AS impossible", {}, True),
     Case("side-effect-count", "MATCH (n) RETURN count(n) AS c", {}),
@@ -182,6 +189,18 @@ CASES = (
 # larger corpus is always allowed; this floor protects the measured scope of
 # the compatibility gate.
 MIN_CORPUS_CASES = 131
+
+
+def mask_enterprise_columns(oracle: list[dict[str, Any]], actual: list[dict[str, Any]],
+                            columns: tuple[str, ...], null: Any = None) -> list[dict[str, Any]]:
+    """Null the Enterprise-only columns of GrafQLite's rows for a Community oracle.
+
+    A column is masked only while the oracle returns null for it in every row,
+    and only where GrafQLite returned it, so a missing column or a new non-null
+    Community value still fails the comparison.
+    """
+    masked = [column for column in columns if all(column in row and row[column] == null for row in oracle)]
+    return [{key: null if key in masked else value for key, value in row.items()} for row in actual]
 
 
 def normalize(value: Any) -> Any:
@@ -379,6 +398,11 @@ def main() -> int:
                 print(f"NOT APPLICABLE {case.name}: requires Neo4j Enterprise, server edition is {neo4j_edition}")
                 continue
             left, right = run_case(neo, case), run_case(gql, case)
+            right_rows = right["rows"]
+            if case.enterprise_columns and neo4j_edition != "enterprise":
+                right_rows = mask_enterprise_columns(left["rows"], right_rows, case.enterprise_columns, normalize(None))
+                print(f"NOT APPLICABLE {case.name} columns {', '.join(case.enterprise_columns)}: "
+                      f"require Neo4j Enterprise, server edition is {neo4j_edition}")
             # Error messages are allowed to vary by server version, but the
             # error surface and stable Bolt code must agree when available.
             if left["error"] or right["error"]:
@@ -389,7 +413,7 @@ def main() -> int:
                              else left["error"]["class"] == right["error"]["class"])
                     equal = equal and left["delta"] == right["delta"] and left["state"] == right["state"]
             else:
-                equal = (left["rows"] == right["rows"]
+                equal = (left["rows"] == right_rows
                          and notifications_compatible(left["notifications"], right["notifications"])
                          and left["delta"] == right["delta"]
                          and left["state"] == right["state"])

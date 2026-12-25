@@ -9,6 +9,8 @@ from typing import Any
 
 from neo4j import GraphDatabase
 
+from differential_parity import mask_enterprise_columns, server_info
+
 
 def rows(driver: Any, statement: str) -> list[dict[str, Any]]:
     with driver.session() as session:
@@ -32,8 +34,13 @@ def main() -> int:
         "RETURN user, passwordChangeRequired, suspended, home ORDER BY user",
     )
     try:
+        _, edition = server_info(neo)
         for statement in projections:
             left, right = rows(neo, statement), rows(gql, statement)
+            if edition != "enterprise":
+                # Community always returns null for the account status, which
+                # GrafQLite implements (gap matrix, "SHOW CURRENT USER contract").
+                right = mask_enterprise_columns(left, right, ("suspended",))
             if left != right:
                 print(f"FAIL {statement}: neo4j={left!r} gql={right!r}")
                 return 1
