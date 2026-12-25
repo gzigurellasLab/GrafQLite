@@ -24,7 +24,9 @@ dependent on a separate service for this use case. GrafQLite keeps the graph
 model and Cypher workflow while making the database local, portable, and
 zero-ops.
 
-It is not a drop-in replacement for Neo4j. Cypher and Bolt compatibility are
+It is not yet a drop-in replacement for Neo4j: 1.0 aims for parity with the
+documented behaviour of Neo4j 5.26 and 2026.x ([ADR
+0001](docs/adr/0001-documented-neo4j-parity-for-1.0.md)). Until then, Cypher and Bolt compatibility are
 deliberately scoped and tracked in the [compatibility gap
 matrix](docs/compatibility/gap-matrix.md). The repository has a 1.0 release
 contract, but a green local test run is not by itself a production-readiness
