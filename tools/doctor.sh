@@ -21,14 +21,14 @@ require_command() {
     echo "OK: $command_name ($version_output)"
 }
 
-require_command go "install Go 1.26.6 or newer"
+require_command go "install Go 1.26.12 or newer"
 require_command node "install Node.js 22.12.0 or newer"
 require_command npm "install npm (bundled with Node.js)"
 
 if command -v go >/dev/null 2>&1; then
     go_version="$(go env GOVERSION 2>/dev/null | sed 's/^go//' || true)"
-    if [ -n "$go_version" ] && [ "$(printf '%s\n' '1.26.6' "$go_version" | sort -V | head -n 1)" != "1.26.6" ]; then
-        echo "FAIL: Go $go_version is too old; need 1.26.6 or newer" >&2
+    if [ -n "$go_version" ] && [ "$(printf '%s\n' '1.26.12' "$go_version" | sort -V | head -n 1)" != "1.26.12" ]; then
+        echo "FAIL: Go $go_version is too old; need 1.26.12 or newer" >&2
         failed=1
     fi
 fi

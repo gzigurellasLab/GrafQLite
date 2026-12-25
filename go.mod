@@ -1,6 +1,6 @@
 module github.com/gzigurella/GrafQLite
 
-go 1.26.6
+go 1.26.12
 
 require (
 	github.com/agentable/go-intl v0.1.0
