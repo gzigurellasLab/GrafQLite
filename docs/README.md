@@ -90,7 +90,7 @@ compatibility claims.
 
 ## Build and verify
 
-Requires Go 1.26.6 or newer, matching the `go` directive in `go.mod`, and
+Requires Go 1.26.12 or newer, matching the `go` directive in `go.mod`, and
 Node.js 22.12.0+, 24.x, or 26+ for the web editor. Run `./tools/doctor.sh` to
 inspect the local environment, or `./tools/bootstrap.sh` to install locked
 frontend dependencies and build the local CLI/assets.
