@@ -41,7 +41,7 @@ For the complete first-run workflow, see the [getting started guide](docs/gettin
 
 ## Quick start
 
-Requires Go 1.26.6 or newer. From a development checkout, build the CLI with
+Requires Go 1.26.12 or newer. From a development checkout, build the CLI with
 `./tools/build.sh`; if you have installed it, use `gql` instead of `./bin/gql`.
 
 ```sh
