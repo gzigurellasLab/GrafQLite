@@ -244,8 +244,10 @@ func (p *parser) legacyShortestPathSelector() (string, bool) {
 	}
 }
 
+// parsePathSelector parses the selectors of both languages. Cypher 5 has them
+// too, but without path modes, parameter counts, or a bare SHORTEST.
 func (p *parser) parsePathSelector(pattern *Pattern) error {
-	p.requiresCypher25 = true
+	bareShortest := false
 	p.selectivePathSelector = true
 	switch {
 	case p.atKw("any"):
@@ -282,7 +284,9 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 		p.pos++
 		pattern.PathSelector = "SHORTEST"
 		pattern.PathSelectorCount = 1
+		bareShortest = !p.at(tNumber)
 		if p.at(tParam) {
+			p.requiresCypher25 = true
 			count, err := p.parseExpr()
 			if err != nil {
 				return err
@@ -298,6 +302,7 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 		}
 	}
 	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
+		p.requiresCypher25 = true
 		pattern.PathMode = strings.ToUpper(p.next().text)
 	}
 	if (p.at(tIdent) || p.at(tKeyword)) && (strings.EqualFold(p.peek().text, "path") || strings.EqualFold(p.peek().text, "paths")) {
@@ -306,6 +311,9 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 	if pattern.PathSelector == "SHORTEST" && (p.at(tIdent) || p.at(tKeyword)) && (strings.EqualFold(p.peek().text, "group") || strings.EqualFold(p.peek().text, "groups")) {
 		p.pos++
 		pattern.PathSelector = "SHORTEST_GROUPS"
+	}
+	if bareShortest && pattern.PathSelector == "SHORTEST" {
+		p.requiresCypher25 = true
 	}
 	return nil
 }
@@ -540,6 +548,12 @@ func (p *parser) labelExprAhead() bool {
 	}
 }
 
+func labelExprHasDynamicMode(expression LabelExpr) bool {
+	return expression.DynamicMode != "" ||
+		expression.Left != nil && labelExprHasDynamicMode(*expression.Left) ||
+		expression.Right != nil && labelExprHasDynamicMode(*expression.Right)
+}
+
 func (p *parser) parseLabelOr() (LabelExpr, error) {
 	left, err := p.parseLabelAnd()
 	if err != nil {
@@ -609,7 +623,6 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 		mode := strings.ToLower(p.next().text)
 		switch mode {
 		case "any", "all":
-			p.requiresCypher25 = true
 		default:
 			return LabelExpr{}, fmt.Errorf("cypher: unsupported dynamic label predicate $%s", mode)
 		}

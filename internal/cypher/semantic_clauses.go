@@ -1496,6 +1496,9 @@ func layerAliases(base *semScope, nextVars map[string]semVar, includeBase bool) 
 // write executors ignore them, so they must not reach execution.
 func checkWritePatterns(patterns []Pattern) error {
 	for _, pattern := range patterns {
+		if pattern.PathSelector != "" {
+			return fmt.Errorf("cypher: path selectors are only allowed in MATCH, not in CREATE or MERGE")
+		}
 		for _, element := range pattern.Elements {
 			if node, ok := element.(NodeElem); ok && node.LabelExpr != nil {
 				return fmt.Errorf("cypher: label expressions other than A&B and $all() are only allowed in MATCH, not in CREATE or MERGE")

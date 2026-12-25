@@ -430,7 +430,7 @@ type LabelExpr struct {
 	Op          string
 	Name        string
 	Dynamic     Expr
-	DynamicMode string // any or all for Cypher 25 dynamic label predicates
+	DynamicMode string // any or all for $any() and $all()
 	Left        *LabelExpr
 	Right       *LabelExpr
 }
