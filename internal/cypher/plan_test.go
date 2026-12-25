@@ -24093,6 +24093,37 @@ func TestOrderedLimitReadAheadTracksUpstreamInputGroups(t *testing.T) {
 	}
 }
 
+func TestBoundInteriorPipelinedEndpointFiltersChargeOneLabelHitPerRow(t *testing.T) {
+	for _, test := range []struct {
+		name                 string
+		rootLabel, target    string
+		wantRoot, wantTarget int64
+	}{
+		{name: "anonymous endpoints", rootLabel: "anon:Root", target: "anon:Target", wantRoot: 6, wantTarget: 6},
+		{name: "named endpoints own their record reads", rootLabel: "r:Root", target: "t:Target", wantRoot: 12, wantTarget: 12},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			targetExpand := map[string]any{"operatorType": "Expand(All)", "__gqlProfileRelationshipIndex": 5}
+			targetFilter := map[string]any{"operatorType": "Filter", "args": map[string]any{"Details": test.target}, "children": []any{targetExpand}}
+			rootExpand := map[string]any{"operatorType": "Expand(All)", "__gqlProfileRelationshipIndex": 1, "children": []any{targetFilter}}
+			rootFilter := map[string]any{"operatorType": "Filter", "args": map[string]any{"Details": test.rootLabel}, "children": []any{rootExpand}}
+			middleExpand := map[string]any{"operatorType": "Expand(Into)", "__gqlProfileRelationshipIndex": 3, "children": []any{rootFilter}}
+			plan := map[string]any{"operatorType": "ProduceResults", "children": []any{middleExpand}}
+			endpoint := RelationshipExpansionMeasurement{Rows: 6, DBHits: 18, InputRows: 6, EndpointLabelHits: 6, EndpointNodeRecordHits: 6}
+			hits := MatchPatternHits{RelationshipExpansions: map[int]RelationshipExpansionMeasurement{
+				1: endpoint, 3: {Rows: 6, DBHits: 12}, 5: endpoint,
+			}}
+			if !profileBoundInteriorFixedPatternBranchWithRuntime(plan, hits, false) {
+				t.Fatal("valid two-anchor fixed path profile was rejected")
+			}
+			applyInteriorEndpointLabelFilterHits(plan, false)
+			if rootFilter["dbHits"] != test.wantRoot || targetFilter["dbHits"] != test.wantTarget {
+				t.Fatalf("endpoint Filter dbHits = %v/%v, want %d/%d", rootFilter["dbHits"], targetFilter["dbHits"], test.wantRoot, test.wantTarget)
+			}
+		})
+	}
+}
+
 func TestDenseBoundInteriorAnonymousEndpointProfileByRuntime(t *testing.T) {
 	g := graph.New()
 	root, err := g.AddNode([]string{"DenseRoot"}, nil)
