@@ -289,3 +289,58 @@ func TestShowFunctionsDatePatternMetadataIsCypher25Only(t *testing.T) {
 		}
 	}
 }
+
+// TestQueryAdministrationIgnoresOrdinaryStatementsCheaply guards the per-query
+// cost of administration dispatch. Every statement passes through it, so a
+// statement that is not SHOW must be declined without building the function,
+// procedure, index, or constraint tables that only SHOW returns.
+func TestQueryAdministrationIgnoresOrdinaryStatementsCheaply(t *testing.T) {
+	database, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	// One function catalog alone costs thousands of allocations.
+	const maxAllocations = 200
+	for _, source := range []string{
+		"MATCH (n:Bench {id: 7}) RETURN n.id",
+		"CYPHER 25 MATCH (n) RETURN n",
+		"EXPLAIN MATCH (n) RETURN n",
+		"CREATE (:Bench {name: 'SHOW FUNCTIONS'})",
+		"RETURN 1 AS show UNION RETURN 2 AS show",
+		"SHOWCASE",
+		"",
+	} {
+		allocations := testing.AllocsPerRun(5, func() {
+			if _, handled, err := database.queryAdministration(source, nil); handled || err != nil {
+				t.Errorf("queryAdministration(%q) handled=%t err=%v, want declined", source, handled, err)
+			}
+		})
+		if allocations > maxAllocations {
+			t.Errorf("queryAdministration(%q) made %.0f allocations, want at most %d", source, allocations, maxAllocations)
+		}
+	}
+}
+
+func TestQueryAdministrationRecognizesShowSpellings(t *testing.T) {
+	database, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	for _, source := range []string{
+		"SHOW FUNCTIONS",
+		"show functions;",
+		" \t\n SHOW PROCEDURES ;",
+		"CYPHER 25 SHOW FUNCTIONS YIELD name",
+		"\nshow\tconstraints",
+		"\nShow\n indexes YIELD name",
+		"SHOW DATABASES YIELD name",
+		"SHOW TRANSACTIONS",
+		"SHOW FUNCTIONS YIELD name RETURN name UNION SHOW PROCEDURES YIELD name RETURN name",
+	} {
+		if _, handled, err := database.queryAdministration(source, nil); !handled || err != nil {
+			t.Errorf("queryAdministration(%q) handled=%t err=%v, want handled", source, handled, err)
+		}
+	}
+}

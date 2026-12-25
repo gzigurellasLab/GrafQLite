@@ -47,6 +47,12 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 			return result, handled, err
 		}
 	}
+	// Every statement passes through here, while everything below only matches
+	// SHOW. Decline the rest now: the table sources below are built eagerly, and
+	// the function and procedure catalogs cost milliseconds per statement.
+	if head := strings.Fields(src); len(head) == 0 || !strings.EqualFold(head[0], "SHOW") {
+		return nil, false, nil
+	}
 	src = normalizeShowIndexHead(src)
 	if match := showConstraintHeadRE.FindStringSubmatch(src); match != nil {
 		result := filterShowConstraints(d.showConstraints(), strings.ToUpper(strings.Join(strings.Fields(match[1]), " ")))
