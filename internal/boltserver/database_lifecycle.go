@@ -276,10 +276,31 @@ type databaseLifecycleState struct {
 	message      string
 }
 
+// isDatabaseSettingCommand reports whether query only edits a database's
+// catalog configuration. NOWAIT skips waiting for a database to change state;
+// it does not defer the configuration commit, so these changes must be visible
+// to every session once the statement returns.
+func isDatabaseSettingCommand(query string) bool {
+	return alterDefaultLanguageRE.MatchString(query) ||
+		alterDatabaseOptionRE.MatchString(query) ||
+		removeDatabaseOptionRE.MatchString(query)
+}
+
 // enqueueDatabaseLifecycle serializes management jobs while allowing callers
 // to either wait for completion or return immediately. Jobs are not cancelled
 // when a caller's WAIT deadline expires.
 func (s *Server) enqueueDatabaseLifecycle(database, databaseType, requested, state string, run func() (*cypher.Result, bool, error)) (*databaseLifecycleJob, error) {
+	return s.enqueueDatabaseJob(database, databaseType, requested, state, false, run)
+}
+
+// enqueueDatabaseJob orders lifecycle jobs globally. Setting jobs follow only
+// earlier jobs for the same database, so a slow operation on another database
+// cannot hold up a caller that needs the configuration committed.
+func (s *Server) enqueueDatabaseJob(database, databaseType, requested, state string, setting bool, run func() (*cypher.Result, bool, error)) (*databaseLifecycleJob, error) {
+	orderKey := database
+	if s.manager != nil {
+		orderKey = s.manager.CanonicalName(database)
+	}
 	job := &databaseLifecycleJob{
 		database: database, databaseType: databaseType, requested: requested,
 		state: state, done: make(chan struct{}),
@@ -304,12 +325,21 @@ func (s *Server) enqueueDatabaseLifecycle(database, databaseType, requested, sta
 			return nil, err
 		}
 	}
-	previous := s.lifecycleTail
-	s.lifecycleTail = job.done
+	previous := []<-chan struct{}{s.lifecycleDatabaseTails[orderKey]}
+	if !setting {
+		previous = append(previous, s.lifecycleTail)
+		s.lifecycleTail = job.done
+	}
+	if s.lifecycleDatabaseTails == nil {
+		s.lifecycleDatabaseTails = make(map[string]<-chan struct{})
+	}
+	s.lifecycleDatabaseTails[orderKey] = job.done
 	s.lifecycleMu.Unlock()
 	go func() {
-		if previous != nil {
-			<-previous
+		for _, done := range previous {
+			if done != nil {
+				<-done
+			}
 		}
 		var handled bool
 		job.result, handled, job.err = run()
@@ -340,6 +370,9 @@ func (s *Server) enqueueDatabaseLifecycle(database, databaseType, requested, sta
 				delete(s.lifecycleStates, database)
 			}
 		}
+		if s.lifecycleDatabaseTails[orderKey] == job.done {
+			delete(s.lifecycleDatabaseTails, orderKey)
+		}
 		s.lifecycleMu.Unlock()
 		close(job.done)
 	}()
@@ -361,13 +394,20 @@ func (s *Server) executeDatabaseLifecycleWithWait(requester *connState, query st
 		manager = s.manager
 	}
 	database, databaseType, requested, state := databaseLifecycleIdentity(query, manager)
-	job, err := s.enqueueDatabaseLifecycle(database, databaseType, requested, state, func() (*cypher.Result, bool, error) {
+	setting := isDatabaseSettingCommand(query)
+	job, err := s.enqueueDatabaseJob(database, databaseType, requested, state, setting, func() (*cypher.Result, bool, error) {
 		return s.executeAdminQueryCoreWithParams(lifecycleRequester, query, params)
 	})
 	if err != nil {
 		return nil, true, err
 	}
 	if option.mode == "NOWAIT" {
+		if setting {
+			<-job.done
+			if job.err != nil {
+				return nil, true, job.err
+			}
+		}
 		return &cypher.Result{}, true, nil
 	}
 	if option.timeout == 0 {

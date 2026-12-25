@@ -240,6 +240,100 @@ func TestDatabaseLifecycleNowaitReturnsBeforeQueuedOperation(t *testing.T) {
 	}
 }
 
+func TestDatabaseSettingNowaitIsVisibleOnReturn(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	server := NewServerWithManager(manager, "graphdb test")
+	setting := func(field string) any {
+		t.Helper()
+		shown, _, err := server.executeAdminQuery("SHOW DATABASES YIELD name, " + field + " WHERE name = 'gql' RETURN " + field)
+		if err != nil || len(shown.Rows) != 1 {
+			t.Fatalf("SHOW DATABASES %s = %#v, err=%v", field, shown, err)
+		}
+		return shown.Rows[0][0]
+	}
+
+	// A slow operation on another database must neither hide the committed
+	// settings nor hold up the statements that change them.
+	release := make(chan struct{})
+	blocker, err := server.enqueueDatabaseLifecycle("", "", "", "", func() (*cypher.Result, bool, error) {
+		<-release
+		return &cypher.Result{}, true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		close(release)
+		<-blocker.done
+	}()
+	requester := &connState{connectionID: "bolt-test-connection", serverAddress: "127.0.0.1:7687"}
+	for _, test := range []struct {
+		query, field, want string
+	}{
+		{`ALTER DATABASE gql SET OPTION txLogEnrichment "FULL" NOWAIT`, "options", "map[txLogEnrichment:FULL]"},
+		{`ALTER DATABASE gql REMOVE OPTION txLogEnrichment NOWAIT`, "options", "map[]"},
+		{`ALTER DATABASE gql SET OPTION txLogEnrichment "DIFF"`, "options", "map[txLogEnrichment:DIFF]"},
+		{`ALTER DATABASE gql SET DEFAULT LANGUAGE CYPHER 25 NOWAIT`, "defaultLanguage", "CYPHER 25"},
+	} {
+		if _, handled, err := server.executeAdminQueryWithParams(requester, test.query, nil); err != nil || !handled {
+			t.Fatalf("%s: handled=%v err=%v", test.query, handled, err)
+		}
+		if got := fmt.Sprint(setting(test.field)); got != test.want {
+			t.Fatalf("%s returned before its change was visible: %s = %s, want %s", test.query, test.field, got, test.want)
+		}
+	}
+	if _, _, err := server.executeAdminQuery("ALTER DATABASE missing REMOVE OPTION txLogEnrichment NOWAIT"); err == nil {
+		t.Fatal("failed NOWAIT setting change reported success")
+	}
+}
+
+func TestDatabaseSettingNowaitFollowsEarlierJobsForSameDatabase(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	if err := manager.CreateAlias("gql_alias", "gql"); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServerWithManager(manager, "graphdb test")
+	release := make(chan struct{})
+	earlier, err := server.enqueueDatabaseLifecycle("gql", "standard", "online", "updating", func() (*cypher.Result, bool, error) {
+		<-release
+		return &cypher.Result{}, true, manager.SetDatabaseOption("gql", "txLogEnrichment", "FULL")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := make(chan error, 1)
+	go func() {
+		_, _, err := server.executeAdminQuery("ALTER DATABASE gql_alias REMOVE OPTION txLogEnrichment NOWAIT")
+		removed <- err
+	}()
+	for queued := false; !queued; time.Sleep(time.Millisecond) {
+		server.lifecycleMu.Lock()
+		queued = server.lifecycleNextID > earlier.id
+		server.lifecycleMu.Unlock()
+	}
+	select {
+	case err := <-removed:
+		t.Fatalf("setting change overtook an earlier job for the same database: %v", err)
+	default:
+	}
+	close(release)
+	if err := <-removed; err != nil {
+		t.Fatal(err)
+	}
+	shown, _, err := server.executeAdminQuery("SHOW DATABASES YIELD name, options WHERE name = 'gql' RETURN options")
+	if err != nil || len(shown.Rows) != 1 || fmt.Sprint(shown.Rows[0][0]) != "map[]" {
+		t.Fatalf("options after queued removal = %#v, err=%v", shown, err)
+	}
+}
+
 func TestDatabaseLifecycleNowaitErrorRemainsVisibleInShowDatabases(t *testing.T) {
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {
