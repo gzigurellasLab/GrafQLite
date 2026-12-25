@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"math/big"
@@ -2139,15 +2140,13 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 		if match.RangeIndexOrder.EarlyStopAfter > 0 {
 			// SLOTTED PartialTop's source cap already contains its runtime read-ahead,
 			// including when it is extended to finish a duplicate leading-key group.
-			// Do not charge a second cursor probe. Ordinary SLOTTED range limits and
-			// PIPELINED PartialTop retain their separately measured boundary probes.
+			// Do not charge a second cursor probe. Ordinary SLOTTED range limits stop
+			// inside their window; PIPELINED PartialTop retains its measured probe.
 			partialTopBoundaryProbe := partialTopFromRangeOrder(planned[projectionIndex], match.RangeIndexOrder, params) &&
 				(projectionIndex == len(planned)-1 || projectionIndex+1 == len(planned)-1)
-			match.RangeIndexOrder.ProbeBeyondEarlyStop = strings.EqualFold(runtime, "slotted") &&
-				!partialTopFromRangeOrder(planned[projectionIndex], match.RangeIndexOrder, params) ||
-				strings.EqualFold(runtime, "pipelined") && partialTopBoundaryProbe
-			match.RangeIndexOrder.ProfileProbeRow = strings.EqualFold(runtime, "pipelined") &&
-				partialTopBoundaryProbe
+			pipelinedProbe := strings.EqualFold(runtime, "pipelined") && partialTopBoundaryProbe
+			match.RangeIndexOrder.ProbeBeyondEarlyStop = pipelinedProbe
+			match.RangeIndexOrder.ProfileProbeRow = pipelinedProbe
 		}
 		planned[index] = match
 		for _, matchIndex := range orderPreservingMatchIndexes {
@@ -2589,8 +2588,13 @@ func orderedRangeEarlyStopAfter(clause Clause, order *IndexOrder, g *graph.Graph
 		}
 		return demand
 	}
-	// Neo4j's ordered range seek reads one candidate beyond the requested
-	// window so the Limit operator can observe whether more rows are available.
+	if len(runtimes) != 0 && strings.EqualFold(runtimes[0], "slotted") &&
+		!partialTopFromRangeOrder(clause, order, params) {
+		// SLOTTED pulls one row at a time and stops when Limit has its window.
+		return orderedWindow
+	}
+	// PartialTop and PIPELINED ordered range seeks read one candidate beyond the
+	// requested window so the downstream operator can observe whether more rows are available.
 	// Keep that read-ahead in the measured profile while the downstream
 	// Skip/Limit operators still trim the result to the requested window.
 	return orderedWindow + 1
@@ -3357,6 +3361,8 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 	rangeOrderAnchor := ""
 	orderedProjection := []string(nil)
 	projectedLetOrder := map[string]projectedIndexProperty(nil)
+	sortState := &sortPipelineState{}
+	slottedRuntime := effectiveQueryRuntime(q) == "slotted"
 	plannedQuery := *q
 	plannedQuery.Clauses = applyRangeIndexOrderHints(g, OptimizeClausesWithPlanner(g, q.Clauses, q.Options["planner"], params), params, effectiveQueryRuntime(q))
 	plannedQuery.Clauses = mergeIndependentMatchClauses(plannedQuery.Clauses)
@@ -3390,6 +3396,9 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 			rangeOrder = nil
 			rangeOrderAnchor = ""
 			projectedLetOrder = nil
+		}
+		if !preservesClauseInputOrder(clause) {
+			sortState.order = nil
 		}
 		indexSeek := false
 		if match, ok := clause.(MatchClause); ok && !match.Optional && opIndex+1 < len(plan.Ops) {
@@ -3644,7 +3653,7 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 				}
 			}
 			if projectedIntersectionFilter != nil {
-				operatorEstimate = float64(g.NodeCountByLabel(projectedIntersectionScanLabel))
+				operatorEstimate = labelScanEstimate(g, projectedIntersectionScanLabel)
 			}
 			if (clause.Where != nil && !indexSeek) || clause.Search != nil {
 				if clause.Where != nil {
@@ -3762,6 +3771,15 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 		returnOrder := projectionOrder(clause)
 		needsProjectionSort := returnProjectionNeedsSort(clause, rangeOrder, orderedProjection, params)
 		partialProjectionSort := projectionOrderProvidedByPreviousProjectionPrefix(clause, orderedProjection)
+		var sortPipeline map[string]any
+		if slottedRuntime && needsProjectionSort && !queryHasRowBoundDynamicNodeLabels(q) {
+			projection, _ := planProjection(clause)
+			if sortState.provides(projection) {
+				needsProjectionSort = false
+			} else if !partialProjectionSort && !partialTopFromRangeOrder(clause, rangeOrder, params) {
+				sortPipeline = describeSortPipeline(g, params, clause, child, sortState, opIndex, profileInternal)
+			}
+		}
 		if returned, ok := clause.(ReturnClause); ok && (returnNeedsProjection(returned.Projection) || projectionPlanOperator(returned.Projection) != "" || len(children) == 0 && len(returned.Items) != 0) {
 			projectionForOperator := returned.Projection
 			if beforeSort, _, split := splitSortedReturnProjection(returned.Projection); split && needsProjectionSort {
@@ -4066,6 +4084,18 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 				"children":      children,
 			}
 		}
+		if sortPipeline != nil {
+			if _, isReturn := clause.(ReturnClause); isReturn {
+				child["children"] = []any{sortPipeline}
+			} else {
+				child = sortPipeline
+			}
+		} else if with, isWith := clause.(WithClause); isWith {
+			sortState.observeProjection(with.Projection)
+		}
+		if match, ok := clause.(MatchClause); ok {
+			sortState.observeMatch(match)
+		}
 		if with, isWith := clause.(WithClause); isWith && with.Projection.Where != nil {
 			filter := map[string]any{
 				"operatorType": "Filter",
@@ -4097,6 +4127,9 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 				selected = describeUnboundSelectorQuantifiedPatterns(g, params, plannedMatch, operatorEstimate, profileInternal)
 				if selected == nil {
 					product = describeIndependentPatternProduct(g, params, plannedMatch, profileInternal)
+					if effectiveQueryRuntime(q) == "slotted" {
+						product = nestIndependentNodeProduct(product, plannedMatch)
+					}
 				}
 			}
 			if product != nil {
@@ -4201,7 +4234,6 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 					filter["__gqlProfileLabelIntersectionInputRows"] = int64(g.NodeCountByLabel(projectedIntersectionScanLabel))
 					filter["__gqlProfileLabelIntersectionRows"] = int64(len(candidates))
 					filter["__gqlProfileLabelIntersectionScanHits"] = int64(g.NodeCountByLabel(projectedIntersectionScanLabel) + 1)
-					filter["__gqlProfileLabelIntersectionFilterHits"] = int64(0)
 					filter["__gqlProfileLabelIntersectionFilter"] = true
 					filter["__gqlProfileFilterClauseIndex"] = opIndex
 				}
@@ -4416,59 +4448,27 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 		right := describeQueryPlanInternalContext(g, q.Union, profileInternal, subqueryProfile, params)
 		child = unionPlanOperator(q, child, right)
 	}
-	orientOptionalHashJoinsForLabelScan(g, child, profileInternal)
+	orientOptionalHashJoinsForLabelScan(child)
 	return child
 }
 
-func orientOptionalHashJoinsForLabelScan(g *graph.Graph, root map[string]any, profileInternal bool) {
+func orientOptionalHashJoinsForLabelScan(root map[string]any) {
 	if root == nil {
 		return
 	}
 	children, _ := root["children"].([]any)
 	if root["operatorType"] == "NodeRightOuterHashJoin" && len(children) == 2 {
-		if preservedInput, ok := children[1].(map[string]any); ok && planContainsLabelFilterOnNodeScan(preservedInput) {
+		if optionalHashJoinBuildsOnPreservedInput(children[0], children[1]) {
 			root["operatorType"] = "NodeLeftOuterHashJoin"
 			root["children"] = []any{children[1], children[0]}
 			children, _ = root["children"].([]any)
-			orientLabelIntersectionSourceScan(g, preservedInput, profileInternal)
 		}
 	}
 	for _, child := range children {
 		if nested, ok := child.(map[string]any); ok {
-			orientOptionalHashJoinsForLabelScan(g, nested, profileInternal)
+			orientOptionalHashJoinsForLabelScan(nested)
 		}
 	}
-}
-
-func orientLabelIntersectionSourceScan(g *graph.Graph, input map[string]any, profileInternal bool) {
-	if g == nil || input == nil || input["operatorType"] != "Filter" {
-		return
-	}
-	children, _ := input["children"].([]any)
-	if len(children) != 1 {
-		return
-	}
-	scan, ok := children[0].(map[string]any)
-	if !ok || scan["operatorType"] != "NodeByLabelScan" {
-		return
-	}
-	filterArgs, _ := input["args"].(map[string]any)
-	filterDetails, _ := filterArgs["Details"].(string)
-	scanArgs, _ := scan["args"].(map[string]any)
-	scanDetails, _ := scanArgs["Details"].(string)
-	filterVariable, filterLabel, filterOK := strings.Cut(filterDetails, ":")
-	scanVariable, scanLabel, scanOK := strings.Cut(scanDetails, ":")
-	if !filterOK || !scanOK || filterVariable != scanVariable || filterLabel == "" || scanLabel == "" || filterLabel == scanLabel {
-		return
-	}
-	rows := int64(g.NodeCountByLabel(filterLabel))
-	scanArgs["Details"] = filterDetails
-	scan["estimatedRows"] = float64(rows)
-	if profileInternal {
-		scan["rows"] = rows
-		scan["dbHits"] = rows + 1
-	}
-	filterArgs["Details"] = scanDetails
 }
 
 // mergeIndependentMatchClauses exposes the Cartesian product between
@@ -4842,7 +4842,28 @@ func cacheIndependentCartesianProperties(product map[string]any, projection Proj
 		return nil
 	}
 	var cachedVariables []string
+	nested := product["__gqlNestedNodeProduct"] == true
+	if nested {
+		// The innermost scan emits the final rows, so its properties are read by
+		// the projection. Every outer branch is read once and cached.
+		defer func() {
+			total, cached := 0, 0
+			for variable, names := range properties {
+				total += len(names)
+				if containsString(cachedVariables, variable) {
+					cached += len(names)
+				}
+			}
+			product["__gqlProjectedProperties"], product["__gqlCachedProperties"] = total, cached
+		}()
+	}
 	for branchIndex, rawBranch := range children {
+		if nested && branchIndex == len(children)-1 {
+			if inner, ok := rawBranch.(map[string]any); ok && inner["operatorType"] == "CartesianProduct" {
+				cachedVariables = appendUniqueColumns(cachedVariables, cacheIndependentCartesianProperties(inner, projection, profileInternal))
+			}
+			break
+		}
 		branch, ok := rawBranch.(map[string]any)
 		if !ok {
 			continue
@@ -4877,7 +4898,7 @@ func cacheCartesianBranchPropertyTracked(branch map[string]any, variable string,
 		containsString(planIdentifiers(branch["identifiers"]), variable) {
 		cached := map[string]any{
 			"operatorType": "CacheProperties",
-			"args":         map[string]any{"Details": "cache[" + strings.Join(properties, ", ") + "]"},
+			"args":         map[string]any{"Details": "cache[" + strings.Join(properties, "], cache[") + "]"},
 			"identifiers":  branch["identifiers"], "estimatedRows": branch["estimatedRows"],
 			"children": []any{branch},
 		}
@@ -5066,7 +5087,7 @@ func cacheOptionalHashJoinProperties(join map[string]any, projection Projection,
 	if len(children) != 2 {
 		return nil
 	}
-	if preserved, ok := children[1].(map[string]any); ok && planContainsLabelFilterOnNodeScan(preserved) {
+	if optionalHashJoinBuildsOnPreservedInput(children[0], children[1]) {
 		return nil
 	}
 	branch, ok := children[0].(map[string]any)
@@ -5077,6 +5098,7 @@ func cacheOptionalHashJoinProperties(join map[string]any, projection Projection,
 	// optional hash join. Unlike the relationship-type-scan case, that cache
 	// belongs above the complete repeated branch (including its seed scan).
 	if !planContainsOperator([]any{branch}, "DirectedRelationshipTypeScan") &&
+		!planContainsOperator([]any{branch}, "DirectedUnionRelationshipTypesScan") &&
 		!planContainsOperator([]any{branch}, "Repeat(Trail)") &&
 		!planContainsOperator([]any{branch}, "VarLengthExpand(All)") {
 		return nil
@@ -5112,7 +5134,7 @@ func cacheOptionalHashJoinProperties(join map[string]any, projection Projection,
 		filterChildren, _ := branch["children"].([]any)
 		if strings.Contains(filterDetails, "|") && len(filterChildren) == 1 {
 			if child, ok := filterChildren[0].(map[string]any); ok &&
-				(child["operatorType"] == "DirectedRelationshipTypeScan" || child["operatorType"] == "UndirectedRelationshipTypeScan") {
+				isRelationshipTypeScanOperator(fmt.Sprint(child["operatorType"])) {
 				cacheChild = child
 				cacheBelowFilter = true
 			}
@@ -6050,11 +6072,37 @@ func describeCorrelatedQPPGroupIndexPlan(g *graph.Graph, params Params, match Ma
 	); estimated {
 		joinRows *= selectivity
 	}
+	if comparison, ok := match.Where.(BinExpr); ok && (comparison.Op == "=" || comparison.Op == "==") &&
+		correlatedQPPPrefersHashJoin(planEstimatedRows(branch), planEstimatedRows(input)) {
+		// The list-index equality is the whole predicate, so Neo4j can join the
+		// independently expanded QPP with the incoming anchor scan on it. The
+		// smaller side builds the hash table.
+		joinChildren := []any{branch, input}
+		branchIndex := 0
+		joinDetails := strings.TrimSuffix(strings.TrimPrefix(exprText(match.Where), "("), ")")
+		if planEstimatedRows(input) < planEstimatedRows(branch) {
+			joinChildren = []any{input, branch}
+			branchIndex = 1
+			if groupVariable, anchor, ok := quantifiedGroupIndexAnchor(pattern, match.Where, inputBound); ok {
+				joinDetails = fmt.Sprintf("%s = %s[0]", anchor, groupVariable)
+			}
+		}
+		join := map[string]any{
+			"operatorType": "ValueHashJoin", "args": map[string]any{"Details": joinDetails},
+			"identifiers":                      stringValues(allIdentifiers),
+			"estimatedRows":                    joinRows,
+			"children":                         joinChildren,
+			"__gqlConsumesGroupIndexPredicate": true,
+		}
+		if profileInternal {
+			join["__gqlProfileConsumesWhere"] = true
+			join["__gqlProfileInputChildIndex"] = 1 - branchIndex
+		}
+		return join
+	}
 	product := map[string]any{
-		// Neo4j plans this list-index equality as a residual Filter over the
-		// independently expanded QPP and the incoming anchor scan, rather than
-		// folding it into a ValueHashJoin. Keep the source branch order so the
-		// tree and PROFILE attribution mirror that execution strategy.
+		// A compound predicate stays a residual Filter over the independently
+		// expanded QPP and the incoming anchor scan, in source branch order.
 		"operatorType": "CartesianProduct", "args": map[string]any{},
 		"identifiers":   stringValues(allIdentifiers),
 		"estimatedRows": joinRows,
@@ -6065,6 +6113,15 @@ func describeCorrelatedQPPGroupIndexPlan(g *graph.Graph, params Params, match Ma
 		product["__gqlProfileInternal"] = true
 	}
 	return product
+}
+
+// correlatedQPPPrefersHashJoin compares rescanning the anchor for every QPP row
+// with hashing both sides once. The per-row costs (1.1 for the anchor access,
+// 2.5 for the join) reproduce the choices of a live Neo4j 5.26 planner.
+func correlatedQPPPrefersHashJoin(branchRows, inputRows float64) bool {
+	const accessCost, hashCost = 1.1, 2.5
+	inputCost := inputRows * accessCost
+	return branchRows*inputCost > inputCost+(branchRows+inputRows)*hashCost
 }
 
 // describeBoundSelectorQuantifiedPatterns keeps the actual selector and
@@ -6651,6 +6708,18 @@ func describeOptionalHashJoinFromRelationshipTypeScan(g *graph.Graph, params Par
 	}
 }
 
+// optionalHashJoinBuildsOnPreservedInput reports whether an OPTIONAL hash join
+// over a filtered label scan builds its table from the preserved input. Neo4j
+// builds from the side it estimates smaller, and from the preserved one on ties.
+func optionalHashJoinBuildsOnPreservedInput(optionalBranch, preservedInput any) bool {
+	preserved, ok := preservedInput.(map[string]any)
+	if !ok || !planContainsLabelFilterOnNodeScan(preserved) {
+		return false
+	}
+	branch, ok := optionalBranch.(map[string]any)
+	return ok && planEstimatedRows(preserved) <= planEstimatedRows(branch)
+}
+
 func planContainsLabelFilterOnNodeScan(root map[string]any) bool {
 	if root == nil {
 		return false
@@ -7136,18 +7205,13 @@ func describeUnboundQuantifiedPatternPlan(g *graph.Graph, params Params, pattern
 	if !ok {
 		return nil, false
 	}
-	// Neo4j exposes an unbound QPP as one Repeat(All, Trail) pipeline, with
-	// NullifyMetadata above it. The seed scan feeds the repeated inner operators.
+	// Neo4j exposes an unbound QPP as one Repeat(Trail) pipeline. The seed scan
+	// feeds the repeated inner operators.
 	seed["children"] = []any{innerPlan}
-	repeat := map[string]any{
-		"operatorType": "Repeat(All, Trail)", "args": map[string]any{"Details": details},
+	branch := map[string]any{
+		"operatorType": "Repeat(Trail)", "args": map[string]any{"Details": details},
 		"identifiers":   stringValues(matchBoundVars(nil, []Pattern{pattern})),
 		"estimatedRows": estimatedRows, "children": []any{seed},
-	}
-	branch := map[string]any{
-		"operatorType": "NullifyMetadata", "args": map[string]any{},
-		"identifiers":   stringValues(matchBoundVars(nil, []Pattern{pattern})),
-		"estimatedRows": estimatedRows, "children": []any{repeat},
 	}
 	lastNode, ok := inner.Elements[len(inner.Elements)-1].(NodeElem)
 	if ok && lastNode.Var != "" && len(lastNode.Labels) > 0 {
@@ -7331,6 +7395,12 @@ func nodeLabelExpressionFilters(node NodeElem, parameterSets ...Params) ([]Expr,
 	return predicates, selectivities
 }
 
+// labelScanEstimate is the planner's row estimate for a label scan. Neo4j never
+// estimates a label below ten nodes, so smaller labels tie.
+func labelScanEstimate(g *graph.Graph, label string) float64 {
+	return max(10, float64(g.NodeCountByLabel(label)))
+}
+
 func projectedLabelIntersectionPlan(g *graph.Graph, match MatchClause, projection Projection) (scanLabel string, filter Expr) {
 	if g == nil || match.Optional || match.Where != nil || len(match.Patterns) != 1 ||
 		len(match.Patterns[0].Elements) != 1 {
@@ -7342,7 +7412,7 @@ func projectedLabelIntersectionPlan(g *graph.Graph, match MatchClause, projectio
 	}
 	if len(node.Labels) == 2 && node.LabelExpr == nil {
 		scanLabel, filterLabel := node.Labels[0], node.Labels[1]
-		if g.NodeCountByLabel(filterLabel) < g.NodeCountByLabel(scanLabel) {
+		if labelScanEstimate(g, filterLabel) < labelScanEstimate(g, scanLabel) {
 			scanLabel, filterLabel = filterLabel, scanLabel
 		}
 		return scanLabel, HasLabelExpr{Var: node.Var, Labels: []string{filterLabel}}
@@ -7364,7 +7434,7 @@ func projectedLabelIntersectionPlan(g *graph.Graph, match MatchClause, projectio
 		return "", nil
 	}
 	left, right := node.LabelExpr.Left.Name, node.LabelExpr.Right.Name
-	if g.NodeCountByLabel(left) <= g.NodeCountByLabel(right) {
+	if labelScanEstimate(g, left) <= labelScanEstimate(g, right) {
 		scanLabel = left
 		filter = HasLabelExpr{Var: node.Var, Labels: []string{right}}
 	} else {
@@ -9259,6 +9329,18 @@ func describeBoundInteriorFixedPatternPlan(g *graph.Graph, params Params, match 
 				}
 			}
 		}
+		// Without fan-out the most selective bound-pair probe runs first. Its
+		// selectivity depends on both endpoint populations, not only on the
+		// number of relationships.
+		selectiveFirst := func(left, right Pattern) bool {
+			leftFactor, leftOK := estimateInteriorSegmentFactor(g, left, bound, interiorOrderLabels)
+			rightFactor, rightOK := estimateInteriorSegmentFactor(g, right, bound, interiorOrderLabels)
+			if leftOK && rightOK {
+				return leftFactor < rightFactor
+			}
+			return interiorRelationshipRowsForLabels(g, left, interiorOrderLabels) >
+				interiorRelationshipRowsForLabels(g, right, interiorOrderLabels)
+		}
 		if len(boundPositions) > 3 && largeEndpointPopulation && veryHighFanoutOrderChanged && len(middle) > 2 {
 			// At the measured eight-edge-per-bound-pair crossover on large endpoint
 			// populations, Neo4j moves the high-fanout R join ahead of the lighter
@@ -9306,7 +9388,11 @@ func describeBoundInteriorFixedPatternPlan(g *graph.Graph, params Params, match 
 				return interiorRelationshipRowsForLabels(g, middle[left].pattern, interiorOrderLabels) <
 					interiorRelationshipRowsForLabels(g, middle[right].pattern, interiorOrderLabels)
 			})
-		} else if len(boundPositions) == 3 && (fanoutOrderChanged || interiorPopulationChangesMiddleOrder) {
+		} else if len(boundPositions) == 3 && !fanoutOrderChanged && interiorPopulationChangesMiddleOrder {
+			sort.SliceStable(middle, func(left, right int) bool {
+				return selectiveFirst(middle[left].pattern, middle[right].pattern)
+			})
+		} else if len(boundPositions) == 3 && fanoutOrderChanged {
 			sort.SliceStable(middle, func(left, right int) bool {
 				leftFanout := interiorBoundSegmentAverageFanout(g, middle[left].pattern, interiorOrderLabels, bound)
 				rightFanout := interiorBoundSegmentAverageFanout(g, middle[right].pattern, interiorOrderLabels, bound)
@@ -9331,13 +9417,10 @@ func describeBoundInteriorFixedPatternPlan(g *graph.Graph, params Params, match 
 		} else if len(boundPositions) > 3 && interiorPopulationChangesMiddleOrder && len(middle) > 2 {
 			// For longer multi-anchor paths, keep the rightmost terminal join
 			// outermost in the displayed plan while ordering the preceding joins
-			// by measured relationship work. In the no-fanout three-join case,
-			// this places the lower-work M join above R without moving SinkEdge.
+			// by selectivity.
 			inner := middle[:len(middle)-1]
 			sort.SliceStable(inner, func(left, right int) bool {
-				leftRows := interiorRelationshipRowsForLabels(g, inner[left].pattern, interiorOrderLabels)
-				rightRows := interiorRelationshipRowsForLabels(g, inner[right].pattern, interiorOrderLabels)
-				return leftRows > rightRows
+				return selectiveFirst(inner[left].pattern, inner[right].pattern)
 			})
 		}
 		prefixWork := float64(0)
@@ -14009,12 +14092,13 @@ func describeQueryProfileFromPlan(plan map[string]any, q *Query, measurements []
 	measurements = omitFusedWithReturnProfileMeasurement(q, plan, measurements)
 	measurements = profileIndependentSingleNodeMatches(q, measurements, plan)
 	plan = profilePlanBranch(plan, measurements, q.Options, graphs...)
-	profileOptionalHashJoinSubtractionScanHits(plan)
-	profileOptionalHashJoinLabelScanHits(plan)
+	slottedRuntime := effectiveQueryRuntime(q) == "slotted"
 	profileIndexedNodeProjectionHits(plan, q)
-	profileCompositeNodeRangeProjectionHits(plan, q)
+	if !slottedRuntime {
+		profileCompositeNodeRangeProjectionHits(plan, q)
+	}
 	profileDynamicNodeLabelProjectionHits(plan, q)
-	profileOptionalHashJoinCacheProperties(plan, measurements)
+	profileOptionalHashJoinCacheProperties(plan, measurements, slottedRuntime)
 	attachInMemoryPageCacheProfileMetrics(plan)
 	return plan
 }
@@ -14140,61 +14224,6 @@ func partialTopSourceNodeHits(measurements []OperatorMeasurement, clauseIndex in
 		return hits, true
 	}
 	return MatchPatternHits{}, false
-}
-
-func profileOptionalHashJoinSubtractionScanHits(root map[string]any) {
-	if root == nil {
-		return
-	}
-	if root["operatorType"] == "NodeRightOuterHashJoin" {
-		children, _ := root["children"].([]any)
-		if len(children) == 2 {
-			if preservedInput, ok := children[1].(map[string]any); ok {
-				if scan := firstNodeScanOperator(preservedInput); scan != nil && scan["operatorType"] == "SubtractionNodeByLabelsScan" {
-					if hits, ok := scan["dbHits"].(int64); ok && hits > 0 {
-						// Neo4j's OPTIONAL hash-join source subtraction scan omits one
-						// access counted by the general predicate-scan measurement.
-						scan["dbHits"] = hits - 1
-					}
-				}
-			}
-		}
-	}
-	children, _ := root["children"].([]any)
-	for _, child := range children {
-		if nested, ok := child.(map[string]any); ok {
-			profileOptionalHashJoinSubtractionScanHits(nested)
-		}
-	}
-}
-
-func profileOptionalHashJoinLabelScanHits(root map[string]any) {
-	if root == nil {
-		return
-	}
-	if root["operatorType"] == "NodeLeftOuterHashJoin" {
-		children, _ := root["children"].([]any)
-		if len(children) == 2 {
-			if preservedInput, ok := children[0].(map[string]any); ok && preservedInput["operatorType"] == "Filter" {
-				filterChildren, _ := preservedInput["children"].([]any)
-				if len(filterChildren) == 1 {
-					if scan, ok := filterChildren[0].(map[string]any); ok && scan["operatorType"] == "NodeByLabelScan" {
-						if estimatedRows, ok := scan["estimatedRows"].(float64); ok && estimatedRows >= 0 {
-							rows := int64(math.Round(estimatedRows))
-							scan["rows"] = rows
-							scan["dbHits"] = rows + 1
-						}
-					}
-				}
-			}
-		}
-	}
-	children, _ := root["children"].([]any)
-	for _, child := range children {
-		if nested, ok := child.(map[string]any); ok {
-			profileOptionalHashJoinLabelScanHits(nested)
-		}
-	}
 }
 
 // profileDynamicNodeLabelProjectionHits accounts for the additional entity
@@ -14786,17 +14815,6 @@ func attachInMemoryPageCacheProfileMetrics(operator map[string]any) {
 	if operator == nil {
 		return
 	}
-	if operator["operatorType"] == "NullifyMetadata" {
-		if children, ok := operator["children"].([]any); ok && len(children) > 0 {
-			if child, ok := children[0].(map[string]any); ok {
-				if rows, ok := child["rows"].(int64); ok {
-					operator["rows"] = rows
-				}
-			}
-		}
-		operator["dbHits"] = int64(0)
-		operator["time"] = int64(0)
-	}
 	if _, profiled := operator["rows"]; profiled {
 		operator["pageCacheHits"] = int64(0)
 		operator["pageCacheMisses"] = int64(0)
@@ -14806,6 +14824,100 @@ func attachInMemoryPageCacheProfileMetrics(operator map[string]any) {
 	for _, child := range children {
 		if nested, ok := child.(map[string]any); ok {
 			attachInMemoryPageCacheProfileMetrics(nested)
+		}
+	}
+}
+
+// nestIndependentNodeProduct orders disconnected single-node patterns the way
+// the Neo4j 5.26 slotted planner does. A branch is rerun for every row of the
+// branches outside it, so the order minimizes scan cost plus outer rows times
+// inner cost, products nest to the right, and inner estimates include the outer
+// rows. Label expressions and inline predicates keep the unordered product.
+func nestIndependentNodeProduct(product map[string]any, match MatchClause) map[string]any {
+	if product == nil || product["operatorType"] != "CartesianProduct" || !allIndependentSingleNodePatterns(match.Patterns) {
+		return product
+	}
+	for _, pattern := range match.Patterns {
+		if node := pattern.Elements[0].(NodeElem); node.LabelExpr != nil || len(node.DynamicLabels) != 0 || node.Where != nil {
+			return product
+		}
+	}
+	var branches []map[string]any
+	for current := product; ; {
+		children, _ := current["children"].([]any)
+		if len(children) != 2 {
+			return product
+		}
+		left, _ := children[0].(map[string]any)
+		right, _ := children[1].(map[string]any)
+		if left == nil || right == nil {
+			return product
+		}
+		branches = append(branches, right)
+		if left["operatorType"] != "CartesianProduct" {
+			branches = append(branches, left)
+			break
+		}
+		current = left
+	}
+	// branches lists the construction order backwards, which is the source
+	// order unless the product was built from merged MATCH clauses.
+	if product["__gqlSourceOrderedBranches"] == true {
+		slices.Reverse(branches)
+	}
+	// Comparing costA + rowsA*costB with costB + rowsB*costA reduces to one rank
+	// per branch. An all-nodes scan costs more per row than a label scan or seek.
+	rank := func(branch map[string]any) float64 {
+		rows := planEstimatedRows(branch)
+		cost := max(rows, 1)
+		if branch["operatorType"] == "AllNodesScan" {
+			cost *= 1.2
+		}
+		return (rows - 1) / cost
+	}
+	slices.SortStableFunc(branches, func(left, right map[string]any) int {
+		return cmp.Compare(rank(left), rank(right))
+	})
+	totalRows := planEstimatedRows(product)
+	outerRows := float64(1)
+	for _, branch := range branches {
+		rows := planEstimatedRows(branch)
+		scaleEstimatedBranch(branch, outerRows)
+		outerRows *= rows
+	}
+	nested := branches[len(branches)-1]
+	for index := len(branches) - 2; index >= 0; index-- {
+		nested = map[string]any{
+			"operatorType": "CartesianProduct", "args": map[string]any{},
+			"identifiers":            stringValues(appendUniqueColumns(planIdentifiers(branches[index]["identifiers"]), planIdentifiers(nested["identifiers"]))),
+			"estimatedRows":          totalRows,
+			"children":               []any{branches[index], nested},
+			"__gqlNestedNodeProduct": true,
+		}
+	}
+	return nested
+}
+
+func scaleEstimatedBranch(operator map[string]any, factor float64) {
+	operator["estimatedRows"] = planEstimatedRows(operator) * factor
+	children, _ := operator["children"].([]any)
+	for _, raw := range children {
+		if child, ok := raw.(map[string]any); ok {
+			scaleEstimatedBranch(child, factor)
+		}
+	}
+}
+
+func scaleProfiledBranch(operator map[string]any, factor int64) {
+	for _, counter := range []string{"rows", "dbHits"} {
+		if value, ok := operator[counter].(int64); ok {
+			operator[counter] = value * factor
+		}
+	}
+	children, _ := operator["children"].([]any)
+	for _, raw := range children {
+		if child, ok := raw.(map[string]any); ok {
+			scaleProfiledBranch(child, factor)
 		}
 	}
 }
@@ -14839,6 +14951,8 @@ func profileIndependentSingleNodeMatches(query *Query, measurements []OperatorMe
 	if len(planOrder) != matchCount {
 		return measurements
 	}
+	product := findProfileOperatorByType(plan, "CartesianProduct")
+	nestedProduct := product != nil && product["__gqlNestedNodeProduct"] == true
 	merged := measurements[0]
 	merged.MatchPatternHits = make([]MatchPatternHits, matchCount)
 	merged.DBHits = 0
@@ -14881,6 +14995,12 @@ func profileIndependentSingleNodeMatches(query *Query, measurements []OperatorMe
 		hits := MatchPatternHits{
 			NodeRows: candidates[patternIndex], NodeScan: onePassHits[patternIndex],
 			MatchedRows: rows,
+		}
+		if nestedProduct && branchIndex == len(planOrder)-1 {
+			// The projection reads the innermost branch's properties.
+			merged.MatchPatternHits[patternIndex] = hits
+			merged.DBHits += hits.NodeScan
+			continue
 		}
 		for variable := range patternVars(query.Clauses[patternIndex].(MatchClause).Patterns[0]) {
 			if _, projected := matchedVariables[variable]; projected && hasDirectPropertyProjectionForVariable(projection, variable) {
@@ -15036,6 +15156,10 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 		if current == nil {
 			break
 		}
+		if input, ok := profileSortPipeline(current, measurements[index], index); ok {
+			current = input
+			continue
+		}
 		measurementNode := current
 		syntheticReturnProjection := false
 		var returnSort map[string]any
@@ -15168,6 +15292,17 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 			// CacheProperties accounts for values read on the driving branch;
 			// remaining scalar reads still belong to the projection.
 			measuredHits = measurements[index].ProjectionDBHits
+			if product := findProfileOperatorByType(root, "CartesianProduct"); product != nil && product["__gqlNestedNodeProduct"] == true {
+				total, _ := product["__gqlProjectedProperties"].(int)
+				cached, _ := product["__gqlCachedProperties"].(int)
+				inputRows := measurements[index].Rows
+				if index > 0 {
+					inputRows = measurements[index-1].Rows
+				}
+				// Two variables bound to the same node still read separately, and
+				// other expressions keep whatever the cache does not cover.
+				measuredHits = max(inputRows*int64(total-cached), measurements[index].DBHits-inputRows*int64(cached))
+			}
 			if planContainsAggregationGroupingCache(measurementNode) {
 				// Direct grouping properties are materialized by the upstream
 				// CacheProperties operator before optional expansion; they must not
@@ -15177,10 +15312,10 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 			if cachedHits, ok := optionalHashJoinCachedPropertyHits(root, measurements); ok {
 				if planContainsOperator([]any{root}, "VarLengthExpand(All)") {
 					measuredHits = max(int64(0), measurements[index].DBHits-cachedHits)
-					if optionalHashJoinProjectionCacheRead(root, measurements) {
+					if !slottedRuntime && optionalHashJoinProjectionCacheRead(root, measurements) {
 						measuredHits = max(int64(optionalHashJoinCachePropertyCount(root)), measuredHits)
 					}
-				} else if optionalHashJoinUsesCompositeKeys(root) {
+				} else if !slottedRuntime && optionalHashJoinUsesCompositeKeys(root) {
 					// The fixed composite-key branch caches RHS properties, but the
 					// return measurement already contains the preserved-side reads
 					// for each bound join key. Subtracting branch-cache reads here
@@ -15188,10 +15323,12 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 					measuredHits = measurements[index].DBHits
 				} else {
 					measuredHits = max(int64(0), measurements[index].DBHits-cachedHits)
-					// Neo4j's fixed-length OPTIONAL hash-join projection charges
-					// each remaining direct property read twice in PROFILE.
-					measuredHits *= 2
-					if findProfileOperatorByType(root, "NodeLeftOuterHashJoin") != nil && planContainsLabelFilterOnNodeScan(root) {
+					if !slottedRuntime {
+						// PIPELINED charges each remaining direct property read of a
+						// fixed-length OPTIONAL hash-join projection twice.
+						measuredHits *= 2
+					}
+					if !slottedRuntime && findProfileOperatorByType(root, "NodeLeftOuterHashJoin") != nil && planContainsLabelFilterOnNodeScan(root) {
 						// With a filtered label-scan input, Neo4j also charges the
 						// projected values on both sides of the left outer join.
 						measuredHits *= 2
@@ -15199,14 +15336,14 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 				}
 			}
 		}
-		if syntheticReturnProjection && !planContainsOperator([]any{measurementNode}, "CacheProperties") &&
+		if !slottedRuntime && syntheticReturnProjection && !planContainsOperator([]any{measurementNode}, "CacheProperties") &&
 			((findProfileOperatorByType(root, "NodeLeftOuterHashJoin") != nil && planContainsLabelFilterOnNodeScan(root)) ||
 				planContainsOperator([]any{root}, "SubtractionNodeByLabelsScan")) {
-			// Neo4j charges remaining direct property reads twice for a left outer
+			// PIPELINED charges remaining direct property reads twice for a left outer
 			// join over label filters and for a node-pattern subtraction scan.
 			measuredHits *= 2
 		}
-		if syntheticReturnProjection && !planContainsOperator([]any{measurementNode}, "CacheProperties") &&
+		if !slottedRuntime && syntheticReturnProjection && !planContainsOperator([]any{measurementNode}, "CacheProperties") &&
 			profileHasRelationshipTypeSelfLoop(measurements) {
 			measuredHits += measurements[index].ProjectionPropertyDBHits
 		}
@@ -15259,8 +15396,8 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 				}
 				if branch, ok := children[branchIndex].(map[string]any); ok {
 					hits := measurements[index].MatchPatternHits[0]
-					if profileOptionalHashJoinRelationshipScanBranch(branch, hits) ||
-						profileOptionalHashJoinVariableLengthBranch(branch, hits, measurements[index].InlineFilters) ||
+					if profileOptionalHashJoinRelationshipScanBranch(branch, hits, slottedRuntime) ||
+						profileOptionalHashJoinVariableLengthBranch(branch, hits, measurements[index].InlineFilters, slottedRuntime) ||
 						profileSingleRelationshipPatternWithRuntime(branch, hits, slottedRuntime) {
 						measurementNode = branch
 					}
@@ -15289,7 +15426,7 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 						// expandRel records both the relationship candidate and its
 						// endpoint lookup; Neo4j's OptionalExpand dbHits count the
 						// relationship candidate for this operator.
-						measuredHits = optionalExpandMeasuredDBHits(hits)
+						measuredHits = optionalExpandMeasuredDBHits(hits, slottedRuntime)
 					}
 				} else {
 					measuredRows = hits.NodeRows
@@ -15303,7 +15440,7 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 			hits := measurements[index].MatchPatternHits[0]
 			measurementNode = current
 			measuredRows = measurements[index].Rows
-			measuredHits = optionalExpandMeasuredDBHits(hits)
+			measuredHits = optionalExpandMeasuredDBHits(hits, slottedRuntime)
 		}
 		children, _ := current["children"].([]any)
 		if isSubqueryApplyOperator(current["operatorType"]) && len(children) > 1 {
@@ -15347,11 +15484,11 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 				// candidate and seek counters are collected independently from node
 				// expansion counters.
 			} else if len(measurements[index].MatchPatternHits) == 1 && profileOptionalHashJoinVariableLengthBranch(
-				measurementNode, measurements[index].MatchPatternHits[0], measurements[index].InlineFilters,
+				measurementNode, measurements[index].MatchPatternHits[0], measurements[index].InlineFilters, slottedRuntime,
 			) {
 				// Keep endpoint-label work on the residual Filter after the generic
 				// single-expansion pass, which otherwise folds it into VarLengthExpand.
-			} else if len(measurements[index].MatchPatternHits) == 1 && profileOptionalHashJoinChainBranch(measurementNode, measurements[index].MatchPatternHits[0], measuredRows) {
+			} else if len(measurements[index].MatchPatternHits) == 1 && profileOptionalHashJoinChainBranch(measurementNode, measurements[index].MatchPatternHits[0], measuredRows, slottedRuntime) {
 				// A multi-hop optional hash join profiles its independently built
 				// RHS by segment, while the hash join itself performs no graph reads.
 			} else if len(measurements[index].MatchPatternHits) == 1 && profileBoundTargetCartesianExpansion(root, measurements[index].MatchPatternHits[0]) {
@@ -15371,10 +15508,10 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 				if !profileSingleRelationshipPatternForClauseWithRuntime(root, hits, &index, slottedRuntime) {
 					profileDependentMatchPatternsForClauseWithRuntime(root, measuredRows, []MatchPatternHits{hits}, &index, slottedRuntime)
 				}
-			} else if len(measurements[index].MatchPatternHits) == 1 && profileRelationshipTypeScanBranch(measurementNode, measurements[index].MatchPatternHits[0]) {
+			} else if len(measurements[index].MatchPatternHits) == 1 && profileRelationshipTypeScanBranch(measurementNode, measurements[index].MatchPatternHits[0], slottedRuntime) {
 				// The type scan and its endpoint-label filter are separately
 				// measurable from the direct relationship candidate counter.
-				profileOptionalHashJoinRelationshipScanBranch(measurementNode, measurements[index].MatchPatternHits[0])
+				profileOptionalHashJoinRelationshipScanBranch(measurementNode, measurements[index].MatchPatternHits[0], slottedRuntime)
 			} else if len(measurements[index].MatchPatternHits) == 1 && hasMatchPatternPlanRootsForClause(root, index) {
 				// Sequential MATCH clauses can be fused into one physical pipeline
 				// both at top level and inside a subquery. Assign each measurement to
@@ -15393,16 +15530,22 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 				measurementNode["time"] = measuredTime
 				measurementNode["dbHits"] = measuredHits
 			}
+			if measurementNode["__gqlProfileConsumesWhere"] == true {
+				// The join evaluated the WHERE itself, so it emits the filtered rows.
+				measurementNode["rows"] = measurements[index].Rows
+				measurementNode["dbHits"] = int64(0)
+				delete(measurementNode, "__gqlProfileConsumesWhere")
+			}
 			if len(measurements[index].MatchPatternHits) == 1 {
 				// The unbound QPP is represented as one Repeat(Trail) pipeline. Pass
 				// the full tree so the profiler can assign its scan, inner expansions,
 				// and filters without relying on a synthetic second branch.
-				if !profileUnboundQuantifiedPatternBranch(root, measurements[index].MatchPatternHits[0]) {
+				if !profileUnboundQuantifiedPatternBranch(root, measurements[index].MatchPatternHits[0], slottedRuntime) {
 					profileRepeatPatternBranch(measurementNode, measurements[index].MatchPatternHits[0])
 				}
 			}
 			if measurementNode["operatorType"] == "CartesianProduct" && len(measurements[index].MatchPatternHits) > 1 {
-				patternHits := profileCartesianMatchPatterns(measurementNode, measurements[index].MatchPatternHits)
+				patternHits := profileCartesianMatchPatterns(measurementNode, measurements[index].MatchPatternHits, slottedRuntime)
 				measurementNode["dbHits"] = max(int64(0), measuredHits-patternHits)
 			} else if len(measurements[index].MatchPatternHits) > 1 && hasMatchPatternPlanRootsForClause(root, index) {
 				patternClauseIndex, isPatternRoot := measurementNode["__gqlMatchClauseIndex"].(int)
@@ -15520,16 +15663,16 @@ func profilePlanBranchContext(root map[string]any, measurements []OperatorMeasur
 		children, _ := join["children"].([]any)
 		if len(children) == 2 {
 			if branch, ok := children[0].(map[string]any); ok {
-				profileOptionalHashJoinRelationshipScanBranch(branch, hits)
+				profileOptionalHashJoinRelationshipScanBranch(branch, hits, slottedRuntime)
 			}
 		}
 	}
 	attachNamedEndpointLabelFilterMeasurements(root, measurements, slottedRuntime)
 	attachAnonymousEndpointLabelFilterProfile(root, slottedRuntime)
-	attachProfileFilterRows(root, measurements)
-	attachLabelExpressionPropertyProfile(root)
-	attachRelationshipTypeFilterProfile(root)
-	attachLabelIntersectionProfile(root)
+	attachProfileFilterRows(root, measurements, slottedRuntime)
+	attachLabelExpressionPropertyProfile(root, slottedRuntime)
+	attachRelationshipTypeFilterProfile(root, slottedRuntime)
+	attachLabelIntersectionProfile(root, slottedRuntime)
 	applyOrderedLimitReadAheadFilterProfile(root, measurements)
 	applyInteriorEndpointLabelFilterHits(root, slottedRuntime, graphs...)
 	applyOrderedLimitStreamExhaustionProfile(root, measurements)
@@ -15962,6 +16105,10 @@ func profileAggregationGroupingCaches(root map[string]any) {
 
 func profilePlanContinuationChildIndex(operator map[string]any, childCount int) int {
 	if childCount == 2 && operator != nil {
+		if index, ok := operator["__gqlProfileInputChildIndex"].(int); ok {
+			delete(operator, "__gqlProfileInputChildIndex")
+			return index
+		}
 		switch operator["operatorType"] {
 		case "NodeRightOuterHashJoin", "ValueHashJoin":
 			// Right outer hash joins build the optional branch first and preserve
@@ -16130,6 +16277,9 @@ func attachNamedEndpointLabelFilterMeasurements(root map[string]any, measurement
 								// probes at 1, 2, 3, and 4 distinct inputs show no discount
 								// for the singleton case and one shared hit for larger batches.
 								expansionHits = max(int64(0), expansionHits-1)
+							}
+							if reads, ok := slottedExpandAllReads(measured, slottedRuntime); ok {
+								expansionHits = reads
 							}
 							expansion["dbHits"] = expansionHits
 							expansion["time"] = int64(0)
@@ -16521,6 +16671,9 @@ func profileSingleRelationshipPatternForClauseWithRuntime(root map[string]any, h
 		} else {
 			expansions[0]["dbHits"] = profileExpandDBHitsWithRuntime(expansions[0], measurement, slottedRuntime)
 		}
+		if reads, ok := slottedExpandAllReads(measuredSegment, slottedRuntime); ok && expansions[0]["operatorType"] == "Expand(All)" {
+			expansions[0]["dbHits"] = reads
+		}
 		expansions[0]["time"] = int64(0)
 	}
 	return true
@@ -16590,12 +16743,11 @@ func profileRepeatPatternBranch(root map[string]any, hits MatchPatternHits) {
 	visit(root)
 }
 
-func profileUnboundQuantifiedPatternBranch(root map[string]any, hits MatchPatternHits) bool {
+func profileUnboundQuantifiedPatternBranch(root map[string]any, hits MatchPatternHits, slottedRuntime bool) bool {
 	if root == nil || len(hits.RelationshipExpansions) == 0 {
 		return false
 	}
 	var repeat map[string]any
-	var nullifyMetadata map[string]any
 	var findRepeat func(map[string]any)
 	findRepeat = func(operator map[string]any) {
 		if operator == nil {
@@ -16603,9 +16755,6 @@ func profileUnboundQuantifiedPatternBranch(root map[string]any, hits MatchPatter
 		}
 		if repeat == nil && isRepeatTrailOperator(fmt.Sprint(operator["operatorType"])) {
 			repeat = operator
-		}
-		if nullifyMetadata == nil && operator["operatorType"] == "NullifyMetadata" {
-			nullifyMetadata = operator
 		}
 		children, _ := operator["children"].([]any)
 		for _, child := range children {
@@ -16656,7 +16805,7 @@ func profileUnboundQuantifiedPatternBranch(root map[string]any, hits MatchPatter
 	for index, position := range positions {
 		measurement := hits.RelationshipExpansions[position]
 		expansions[index]["rows"] = measurement.Rows
-		expansions[index]["dbHits"] = qppExpansionProfileDBHits(measurement)
+		expansions[index]["dbHits"] = qppExpansionProfileDBHits(measurement, slottedRuntime)
 		expansions[index]["time"] = int64(0)
 	}
 	if access := firstNodeScanOperator(branch); access != nil {
@@ -16714,7 +16863,7 @@ func profileUnboundQuantifiedPatternBranch(root map[string]any, hits MatchPatter
 				}
 			}
 			operator["rows"] = rows
-			operator["dbHits"] = qppFilterProfileDBHits(operator, rows)
+			operator["dbHits"] = qppFilterProfileDBHits(operator, rows, slottedRuntime)
 			operator["time"] = int64(0)
 			operator["__gqlQPPProfiled"] = true
 			delete(operator, "__gqlQPPFilterRole")
@@ -16727,11 +16876,6 @@ func profileUnboundQuantifiedPatternBranch(root map[string]any, hits MatchPatter
 		}
 	}
 	assignFilterMetrics(root)
-	if nullifyMetadata != nil {
-		nullifyMetadata["rows"] = hits.MatchedRows
-		nullifyMetadata["dbHits"] = int64(0)
-		nullifyMetadata["time"] = int64(0)
-	}
 	repeat["rows"] = hits.MatchedRows
 	repeat["dbHits"] = int64(0)
 	repeat["time"] = int64(0)
@@ -16739,10 +16883,11 @@ func profileUnboundQuantifiedPatternBranch(root map[string]any, hits MatchPatter
 }
 
 // qppFilterProfileDBHits maps the local endpoint-label predicate measurement
-// to Neo4j's PROFILE accounting, which records both the label-token lookup
-// and the entity-label membership check for a simple QPP label filter.
-func qppFilterProfileDBHits(filter map[string]any, rows int64) int64 {
-	if rows <= 0 {
+// to Neo4j's PROFILE accounting. PIPELINED records both the label-token lookup
+// and the entity-label membership check for a simple QPP label filter; SLOTTED
+// records only the membership check.
+func qppFilterProfileDBHits(filter map[string]any, rows int64, slottedRuntime bool) int64 {
+	if rows <= 0 || slottedRuntime {
 		return rows
 	}
 	args, _ := filter["args"].(map[string]any)
@@ -16760,7 +16905,10 @@ func qppFilterProfileDBHits(filter map[string]any, rows int64) int64 {
 // qppExpansionProfileDBHits includes the adjacency probe Neo4j charges for
 // each input row that yields no relationship expansion. Matcher measurements
 // intentionally retain only graph records actually visited.
-func qppExpansionProfileDBHits(measurement RelationshipExpansionMeasurement) int64 {
+func qppExpansionProfileDBHits(measurement RelationshipExpansionMeasurement, slottedRuntime bool) int64 {
+	if reads, ok := slottedExpandAllReads(measurement, slottedRuntime); ok {
+		return reads
+	}
 	misses := measurement.InputRows - measurement.Rows
 	if misses <= 0 {
 		return measurement.DBHits
@@ -16771,7 +16919,14 @@ func qppExpansionProfileDBHits(measurement RelationshipExpansionMeasurement) int
 	return measurement.DBHits + misses
 }
 
-func optionalExpandMeasuredDBHits(hits MatchPatternHits) int64 {
+func optionalExpandMeasuredDBHits(hits MatchPatternHits, slottedRuntime bool) int64 {
+	if len(hits.RelationshipExpansions) == 1 {
+		for _, measurement := range hits.RelationshipExpansions {
+			if reads, ok := slottedExpandAllReads(measurement, slottedRuntime); ok {
+				return reads
+			}
+		}
+	}
 	if hits.OptionalExpandProfiled {
 		return hits.OptionalExpandDBHits
 	}
@@ -17211,6 +17366,15 @@ func profileHasPartialTopInput(operator map[string]any) bool {
 // endpoint-label Filter owns them; rejected endpoint probes remain charged.
 // The fixed-path callers mark the specific steps that charge endpoint probes;
 // SLOTTED Expand(Into) uses unique bound-pair and candidate measurements.
+// slottedExpandAllReads reports the dbHits of a completed Expand(All) in the
+// slotted runtime. Endpoint records and labels belong to the Filter above it.
+func slottedExpandAllReads(measurement RelationshipExpansionMeasurement, slottedRuntime bool) (int64, bool) {
+	if !slottedRuntime || measurement.PartialAdjacency || measurement.AdjacencyReads == 0 {
+		return 0, false
+	}
+	return measurement.AdjacencyReads, true
+}
+
 func profileExpandDBHits(operator map[string]any, measurement RelationshipExpansionMeasurement) int64 {
 	return profileExpandDBHitsWithRuntime(operator, measurement, true)
 }
@@ -17221,6 +17385,16 @@ func profileExpandDBHitsWithRuntime(operator map[string]any, measurement Relatio
 		return neo4jSlottedExpandIntoDBHits(measurement)
 	}
 	if operator != nil && operator["operatorType"] == "Expand(All)" {
+		if reads, ok := slottedExpandAllReads(measurement, slottedRuntime); ok {
+			for _, marker := range []string{
+				"__gqlProfileSlottedInputAccesses", "__gqlProfileSlottedIndexDrivenEndpointRead",
+				"__gqlProfileSlottedUnwindInputAccesses", "__gqlProfileAnonymousEndpointTerminal",
+				"__gqlProfilePartialTopEndpointProbe",
+			} {
+				delete(operator, marker)
+			}
+			return reads
+		}
 		endpointHits := measurement.EndpointNodeRecordHits
 		endpointLabelHits := measurement.EndpointLabelHits
 		slottedInputHits, _ := operator["__gqlProfileSlottedInputAccesses"].(int64)
@@ -17713,22 +17887,31 @@ func profileParentOfSpecificOperator(root, target map[string]any) map[string]any
 	return nil
 }
 
-func profileOptionalHashJoinRelationshipScanBranch(root map[string]any, hits MatchPatternHits) bool {
+// relationshipTypeScanOperators are the leaves that read relationships by type.
+var relationshipTypeScanOperators = []string{
+	"DirectedRelationshipTypeScan", "DirectedUnionRelationshipTypesScan",
+	"UndirectedRelationshipTypeScan", "UndirectedUnionRelationshipTypesScan",
+}
+
+func isRelationshipTypeScanOperator(operator string) bool {
+	return slices.Contains(relationshipTypeScanOperators, operator)
+}
+
+func profileOptionalHashJoinRelationshipScanBranch(root map[string]any, hits MatchPatternHits, slottedRuntime bool) bool {
 	if root == nil || hits.TypeScanRows == 0 || len(hits.RelationshipExpansions) == 0 {
 		return false
 	}
-	scan := findProfileOperatorByType(root, "DirectedRelationshipTypeScan")
-	if scan == nil {
-		scan = findProfileOperatorByType(root, "UndirectedRelationshipTypeScan")
+	var scan, scanFilter map[string]any
+	for _, operator := range relationshipTypeScanOperators {
+		if scan = findProfileOperatorByType(root, operator); scan != nil {
+			scanFilter = profileParentOfOperatorType(root, operator)
+			break
+		}
 	}
 	expansion := findProfileOperatorByType(root, "Expand(All)")
 	measurement, ok := hits.RelationshipExpansions[1]
 	if scan == nil || expansion == nil || !ok {
 		return false
-	}
-	scanFilter := profileParentOfOperatorType(root, "DirectedRelationshipTypeScan")
-	if scanFilter == nil {
-		scanFilter = profileParentOfOperatorType(root, "UndirectedRelationshipTypeScan")
 	}
 	prefixFilter := profileParentOfOperatorType(root, "Expand(All)")
 	expansion["rows"] = measurement.Rows
@@ -17736,10 +17919,16 @@ func profileOptionalHashJoinRelationshipScanBranch(root map[string]any, hits Mat
 	// above this expansion in Neo4j's physical plan. Move those reads out of
 	// Expand(All) instead of attributing them to both operators.
 	expansion["dbHits"] = max(int64(0), measurement.DBHits-measurement.EndpointLabelHits)
+	if reads, ok := slottedExpandAllReads(measurement, slottedRuntime); ok {
+		expansion["dbHits"] = reads
+	}
 	expansion["time"] = int64(0)
 	if scanFilter != nil && scanFilter["operatorType"] == "Filter" {
 		scanFilter["rows"] = hits.MatchedRows
 		scanFilter["dbHits"] = hits.TypeScanEndpointLabelHits
+		if slottedRuntime {
+			scanFilter["dbHits"] = hits.TypeScanEndpointLabelHits - hits.TypeScanEndpointLabelTokenHits
+		}
 		scanFilter["time"] = int64(0)
 	}
 	scan["rows"] = hits.TypeScanRows
@@ -17747,13 +17936,16 @@ func profileOptionalHashJoinRelationshipScanBranch(root map[string]any, hits Mat
 	scan["time"] = int64(0)
 	if prefixFilter != nil && prefixFilter["operatorType"] == "Filter" {
 		prefixFilter["rows"] = hits.MatchedRows
-		prefixFilter["dbHits"] = measurement.EndpointLabelHits * 2
+		prefixFilter["dbHits"] = measurement.EndpointLabelHits
+		if !slottedRuntime {
+			prefixFilter["dbHits"] = measurement.EndpointLabelHits * 2
+		}
 		prefixFilter["time"] = int64(0)
 	}
 	return true
 }
 
-func profileOptionalHashJoinVariableLengthBranch(root map[string]any, hits MatchPatternHits, inlineFilters map[string]InlineFilterMeasurement) bool {
+func profileOptionalHashJoinVariableLengthBranch(root map[string]any, hits MatchPatternHits, inlineFilters map[string]InlineFilterMeasurement, slottedRuntime bool) bool {
 	if root == nil || !planContainsOperator([]any{root}, "CacheProperties") ||
 		!planContainsOperator([]any{root}, "VarLengthExpand(All)") || len(hits.RelationshipExpansions) == 0 {
 		return false
@@ -17765,7 +17957,7 @@ func profileOptionalHashJoinVariableLengthBranch(root map[string]any, hits Match
 		return false
 	}
 	filterExpressions, _ := filter["__gqlProfileInlineExpressions"].([]string)
-	var filterRows, filterHits int64
+	var filterRows, filterHits, filterTokenHits int64
 	for _, expression := range filterExpressions {
 		measurement, ok := inlineFilters[expression]
 		if !ok {
@@ -17773,6 +17965,7 @@ func profileOptionalHashJoinVariableLengthBranch(root map[string]any, hits Match
 		}
 		filterRows += measurement.Rows
 		filterHits += measurement.DBHits
+		filterTokenHits += measurement.LabelTokenHits
 	}
 	if filterHits == 0 || hits.Expand+hits.Other < filterHits {
 		return false
@@ -17791,6 +17984,9 @@ func profileOptionalHashJoinVariableLengthBranch(root map[string]any, hits Match
 	expansion["time"] = int64(0)
 	filter["rows"] = filterRows
 	filter["dbHits"] = filterHits
+	if slottedRuntime {
+		filter["dbHits"] = filterHits - filterTokenHits
+	}
 	filter["time"] = int64(0)
 	scan["rows"] = profiledNodeAccessRows(scan, hits)
 	scan["dbHits"] = hits.NodeScan
@@ -17924,7 +18120,7 @@ func optionalHashJoinProjectionCacheRead(root map[string]any, measurements []Ope
 	return false
 }
 
-func profileOptionalHashJoinCacheProperties(root map[string]any, measurements []OperatorMeasurement) {
+func profileOptionalHashJoinCacheProperties(root map[string]any, measurements []OperatorMeasurement, slottedRuntime bool) {
 	var visit func(map[string]any)
 	visit = func(operator map[string]any) {
 		if operator == nil {
@@ -17935,16 +18131,22 @@ func profileOptionalHashJoinCacheProperties(root map[string]any, measurements []
 			if indexOK && matchIndex >= 0 && matchIndex < len(measurements) && len(measurements[matchIndex].MatchPatternHits) == 1 {
 				rows := measurements[matchIndex].MatchPatternHits[0].MatchedRows
 				operator["rows"] = rows
-				// Fixed-length optional joins charge each cached property read
-				// twice in Neo4j PROFILE. Quantified branches use the distinct
-				// traversal cache accounting: one entity read plus each value.
-				readsPerRow := propertyCount * 2
-				if planContainsOperator([]any{operator}, "VarLengthExpand(All)") {
-					readsPerRow = propertyCount + 1
+				// SLOTTED charges one read per cached property. PIPELINED charges
+				// each read twice for fixed-length optional joins, and one entity
+				// read plus each value for quantified branches.
+				readsPerRow := propertyCount
+				if !slottedRuntime {
+					if planContainsOperator([]any{operator}, "VarLengthExpand(All)") {
+						readsPerRow = propertyCount + 1
+					} else {
+						readsPerRow = propertyCount * 2
+					}
 				}
 				operator["dbHits"] = rows * int64(readsPerRow)
 				operator["time"] = int64(0)
-				profileOptionalHashJoinLabelFilterHits(operator, measurements[matchIndex])
+				if !slottedRuntime {
+					profileOptionalHashJoinLabelFilterHits(operator, measurements[matchIndex])
+				}
 			}
 			delete(operator, "__gqlProfileOptionalHashJoinCacheReads")
 			delete(operator, "__gqlProfileOptionalHashJoinCacheMatchIndex")
@@ -17989,7 +18191,7 @@ func profileOptionalHashJoinLabelFilterHits(root map[string]any, measurement Ope
 	visit(root)
 }
 
-func profileOptionalHashJoinChainBranch(root map[string]any, hits MatchPatternHits, outputRows int64) bool {
+func profileOptionalHashJoinChainBranch(root map[string]any, hits MatchPatternHits, outputRows int64, slottedRuntime bool) bool {
 	if root == nil || (root["operatorType"] != "NodeLeftOuterHashJoin" && root["operatorType"] != "NodeRightOuterHashJoin") || len(hits.RelationshipExpansions) < 2 {
 		return false
 	}
@@ -18051,6 +18253,9 @@ func profileOptionalHashJoinChainBranch(root map[string]any, hits MatchPatternHi
 	for _, expansion := range measured {
 		expansion.operator["rows"] = expansion.measurement.Rows
 		expansion.operator["dbHits"] = expansion.measurement.DBHits
+		if reads, ok := slottedExpandAllReads(expansion.measurement, slottedRuntime); ok && expansion.operator["operatorType"] == "Expand(All)" {
+			expansion.operator["dbHits"] = reads
+		}
 		expansion.operator["time"] = int64(0)
 		delete(expansion.operator, "__gqlProfileRelationshipIndex")
 	}
@@ -18095,10 +18300,9 @@ func inlineFilterWork(filters map[string]InlineFilterMeasurement) (hits, elapsed
 	return hits, elapsed
 }
 
-func profileRelationshipTypeScanBranch(root map[string]any, hits MatchPatternHits) bool {
+func profileRelationshipTypeScanBranch(root map[string]any, hits MatchPatternHits, slottedRuntime bool) bool {
 	var scans []map[string]any
 	var filters []map[string]any
-	var unions, distincts []map[string]any
 	var visit func(map[string]any)
 	visit = func(operator map[string]any) {
 		if operator["__gqlProfileRelationshipTypeScan"] == true {
@@ -18108,12 +18312,6 @@ func profileRelationshipTypeScanBranch(root map[string]any, hits MatchPatternHit
 		if operator["__gqlProfileRelationshipTypeFilter"] == true {
 			filters = append(filters, operator)
 			delete(operator, "__gqlProfileRelationshipTypeFilter")
-		}
-		switch operator["operatorType"] {
-		case "Union":
-			unions = append(unions, operator)
-		case "Distinct":
-			distincts = append(distincts, operator)
 		}
 		children, _ := operator["children"].([]any)
 		for _, child := range children {
@@ -18133,49 +18331,21 @@ func profileRelationshipTypeScanBranch(root map[string]any, hits MatchPatternHit
 	if scanRows == 0 {
 		scanRows = hits.Expand
 	}
-	if len(scans) > 1 {
-		equalityRows := int64(0)
-		for _, scan := range scans {
-			typ, _ := scan["__gqlProfileRelationshipTypeName"].(string)
-			delete(scan, "__gqlProfileRelationshipTypeName")
-			profile := hits.TypeScanByType[typ]
-			equalityRows += profile.EqualityRows
-			scan["rows"] = profile.Rows
-			scan["dbHits"] = profile.DBHits
-			scan["time"] = int64(0)
-		}
-		if equalityRows > 0 {
-			scanRows = equalityRows
-		}
-		for _, union := range unions {
-			union["rows"] = scanRows
-			union["dbHits"] = int64(0)
-			union["time"] = int64(0)
-		}
-		for _, distinct := range distincts {
-			distinct["rows"] = scanRows
-			distinct["dbHits"] = int64(0)
-			distinct["time"] = int64(0)
-		}
-	} else {
-		scan := scans[0]
-		scan["rows"] = scanRows
-		scan["dbHits"] = hits.Expand + hits.TypeScanTokenHits
-		scan["time"] = int64(0)
-	}
+	scan := scans[0]
+	scan["rows"] = scanRows
+	scan["dbHits"] = hits.Expand + hits.TypeScanTokenHits
+	scan["time"] = int64(0)
 	for _, filter := range filters {
-		if typ, ok := filter["__gqlProfileRelationshipTypeName"].(string); ok {
-			filter["rows"] = hits.TypeScanByType[typ].EqualityRows
-			filter["dbHits"] = int64(0)
-			delete(filter, "__gqlProfileRelationshipTypeName")
-		} else {
-			filterRows := hits.MatchedRows
-			if hits.TypeScanMatchedRowsRecorded {
-				filterRows = hits.TypeScanMatchedRows
-			}
-			filter["rows"] = filterRows
-			filter["dbHits"] = max(int64(0), hits.Other-hits.TypeScanTokenHits)
+		filterRows := hits.MatchedRows
+		if hits.TypeScanMatchedRowsRecorded {
+			filterRows = hits.TypeScanMatchedRows
 		}
+		filter["rows"] = filterRows
+		filterHits := hits.Other - hits.TypeScanTokenHits
+		if slottedRuntime {
+			filterHits -= hits.TypeScanEndpointLabelTokenHits
+		}
+		filter["dbHits"] = max(int64(0), filterHits)
 		filter["time"] = int64(0)
 	}
 	return true
@@ -18194,8 +18364,8 @@ func profileApplyRightBranchWithRuntime(right map[string]any, patternHits []Matc
 		if profileBoundTargetCartesianExpansionWithInputRows(right, hits, rows) ||
 			profileRelationshipIndexSeekBranch(right, hits) ||
 			profileBoundInteriorFixedPatternBranchWithRuntime(right, hits, slottedRuntime) ||
-			profileUnboundQuantifiedPatternBranch(right, hits) ||
-			profileRelationshipTypeScanBranch(right, hits) ||
+			profileUnboundQuantifiedPatternBranch(right, hits, slottedRuntime) ||
+			profileRelationshipTypeScanBranch(right, hits, slottedRuntime) ||
 			profileSingleRelationshipPattern(right, hits) {
 			return true
 		}
@@ -18248,7 +18418,7 @@ func profileRelationshipIndexSeekBranch(root map[string]any, hits MatchPatternHi
 // profileCartesianMatchPatterns moves measured MATCH work from the synthetic
 // product node to the independently executed pattern branches, which retain
 // source order just like the executor's pattern measurements.
-func profileCartesianMatchPatterns(product map[string]any, patternHits []MatchPatternHits) int64 {
+func profileCartesianMatchPatterns(product map[string]any, patternHits []MatchPatternHits, slottedRuntime bool) int64 {
 	var branches []map[string]any
 	var flatten func(map[string]any)
 	flatten = func(operator map[string]any) {
@@ -18265,6 +18435,8 @@ func profileCartesianMatchPatterns(product map[string]any, patternHits []MatchPa
 	}
 	flatten(product)
 	sourceOrder := product["__gqlSourceOrderedBranches"] == true
+	nestedProduct := product["__gqlNestedNodeProduct"] == true
+	outerRows := int64(1)
 	var assignedHits int64
 	for branchIndex, branch := range branches {
 		patternIndex := branchIndex
@@ -18278,7 +18450,7 @@ func profileCartesianMatchPatterns(product map[string]any, patternHits []MatchPa
 			continue
 		}
 		hits := patternHits[patternIndex]
-		if profileRelationshipTypeScanBranch(branch, hits) {
+		if profileRelationshipTypeScanBranch(branch, hits, slottedRuntime) {
 			// The type scan's candidate count and the endpoint Filter's output
 			// count are recorded independently by the matcher.
 			if scan := firstNodeScanOperator(branch); scan != nil {
@@ -18318,6 +18490,28 @@ func profileCartesianMatchPatterns(product map[string]any, patternHits []MatchPa
 		if branch["operatorType"] == "CacheProperties" {
 			assignedHits += hits.NodeRows
 		}
+		if nestedProduct {
+			if branch["operatorType"] == "CacheProperties" {
+				args, _ := branch["args"].(map[string]any)
+				branch["dbHits"] = hits.NodeRows * int64(strings.Count(fmt.Sprint(args["Details"]), "cache["))
+			}
+			branchRows, _ := branch["rows"].(int64)
+			// The slotted runtime reruns this branch for every row of the
+			// branches outside it; the matcher measured one pass.
+			scaleProfiledBranch(branch, outerRows)
+			outerRows *= branchRows
+		}
+	}
+	if nestedProduct {
+		children, _ := product["children"].([]any)
+		for len(children) == 2 {
+			inner, _ := children[1].(map[string]any)
+			if inner == nil || inner["operatorType"] != "CartesianProduct" {
+				break
+			}
+			inner["rows"], inner["dbHits"], inner["time"] = outerRows, int64(0), int64(0)
+			children, _ = inner["children"].([]any)
+		}
 	}
 	return assignedHits
 }
@@ -18350,7 +18544,9 @@ func annotateMatchPatternPlanRoots(root map[string]any, clauseIndex int, singleP
 	if root == nil {
 		return
 	}
-	if root["__gqlProfileNamedEndpointLabelFilter"] == true {
+	if _, tagged := root["__gqlMatchClauseIndex"]; !tagged && root["__gqlProfileNamedEndpointLabelFilter"] == true {
+		// Later clauses annotate the whole tree again; an earlier clause keeps
+		// the endpoint filter it already owns.
 		root["__gqlMatchClauseIndex"] = clauseIndex
 	}
 	annotateSinglePatternRoots := len(singlePattern) != 0 && singlePattern[0]
@@ -18477,7 +18673,7 @@ func profileDependentMatchPatternsForClauseWithRuntime(root map[string]any, rows
 					}
 					if selectedQPP {
 						// Per-operator counters were assigned by the selected-QPP handler.
-					} else if !profileRelationshipTypeScanBranch(operator, hits) {
+					} else if !profileRelationshipTypeScanBranch(operator, hits, slottedRuntime) {
 						if isRelationshipExpansionOperator(operator["operatorType"]) {
 							if scan := firstNodeScanBeforePatternRoot(operator); scan != nil {
 								operator["dbHits"] = hits.Expand + hits.Other
@@ -18617,6 +18813,9 @@ func profileSingleExpansionPatternRootForClauseWithRuntime(root map[string]any, 
 		expansion["dbHits"] = profileExpandDBHitsWithRuntime(expansion, profiledExpansion, slottedRuntime)
 	} else {
 		expansion["dbHits"] = expansionHits
+	}
+	if reads, ok := slottedExpandAllReads(relationshipMeasurement, slottedRuntime); ok && expansion["operatorType"] == "Expand(All)" {
+		expansion["dbHits"] = reads
 	}
 	expansion["time"] = int64(0)
 	if root["operatorType"] == "Filter" {
@@ -18908,8 +19107,6 @@ func partialTopProfileRows(operator map[string]any, measurements []OperatorMeasu
 	topRows = measurement.OrderedTopRows
 	if window, ok := operator["__gqlProfileTopWindow"].(int64); ok {
 		topRows = min(window, max(int64(0), inputRows))
-	} else {
-		fmt.Printf("DEBUG no window clause=%d measurement=%+v input=%d top=%d\n", clauseIndex, measurement, inputRows, topRows)
 	}
 	return inputRows, topRows
 }
@@ -19014,7 +19211,7 @@ func annotateProjectionPagination(root map[string]any, measurements []OperatorMe
 	return found
 }
 
-func attachProfileFilterRows(root map[string]any, measurements []OperatorMeasurement) {
+func attachProfileFilterRows(root map[string]any, measurements []OperatorMeasurement, slottedRuntime bool) {
 	if root == nil {
 		return
 	}
@@ -19038,7 +19235,7 @@ func attachProfileFilterRows(root map[string]any, measurements []OperatorMeasure
 					attachInlineFilterMeasurement(root, inlineMeasurements)
 				} else if measurements[index].HasFilter {
 					root["rows"] = measurements[index].FilterRows
-					root["dbHits"] = profileFilterDBHits(root, measurements[index])
+					root["dbHits"] = profileFilterDBHits(root, measurements[index], slottedRuntime)
 					root["time"] = measurements[index].FilterTimeMicros
 				}
 			}
@@ -19047,7 +19244,7 @@ func attachProfileFilterRows(root map[string]any, measurements []OperatorMeasure
 	children, _ := root["children"].([]any)
 	for _, child := range children {
 		if nested, ok := child.(map[string]any); ok {
-			attachProfileFilterRows(nested, measurements)
+			attachProfileFilterRows(nested, measurements, slottedRuntime)
 		}
 	}
 }
@@ -19071,7 +19268,7 @@ func inlineFilterMeasurementHasRows(root map[string]any, measurements map[string
 	return false
 }
 
-func profileFilterDBHits(filter map[string]any, measurement OperatorMeasurement) int64 {
+func profileFilterDBHits(filter map[string]any, measurement OperatorMeasurement, slottedRuntime bool) int64 {
 	if profileFilterUsesLabelExpressionScan(filter) && measurement.FilterDBHits == 0 {
 		// A label scan may leave a logical Filter in the plan solely to preserve
 		// the source predicate. When no residual storage reads were measured,
@@ -19080,8 +19277,8 @@ func profileFilterDBHits(filter map[string]any, measurement OperatorMeasurement)
 		// is not an additional Filter hit in Neo4j's profile.
 		return measurement.FilterInputRows
 	}
-	if profileFilterHasSingleNegativeEquality(filter) {
-		// Neo4j represents `property <> value` as a negated equality and reports
+	if !slottedRuntime && profileFilterHasSingleNegativeEquality(filter) {
+		// PIPELINED represents `property <> value` as a negated equality and reports
 		// one property comparison plus one input-row read in this residual
 		// Filter shape. The local evaluator accounts for the comparison read;
 		// restore the additional per-input read in the exposed PROFILE metric.
@@ -19144,7 +19341,7 @@ func attachInlineFilterMeasurement(root map[string]any, measurements map[string]
 // and token-access counters separate. A property already read by that Filter
 // is also available to the immediately consuming Projection without another
 // PROFILE dbHit.
-func attachLabelExpressionPropertyProfile(root map[string]any) []string {
+func attachLabelExpressionPropertyProfile(root map[string]any, slottedRuntime bool) []string {
 	if root == nil {
 		return nil
 	}
@@ -19152,7 +19349,7 @@ func attachLabelExpressionPropertyProfile(root map[string]any) []string {
 	var descendantProperties []string
 	for _, child := range children {
 		if nested, ok := child.(map[string]any); ok {
-			descendantProperties = append(descendantProperties, attachLabelExpressionPropertyProfile(nested)...)
+			descendantProperties = append(descendantProperties, attachLabelExpressionPropertyProfile(nested, slottedRuntime)...)
 		}
 	}
 	if root["operatorType"] == "Filter" && len(children) == 1 {
@@ -19185,7 +19382,9 @@ func attachLabelExpressionPropertyProfile(root map[string]any) []string {
 			if standaloneNegatedLabel {
 				scan["rows"] = inputRows
 			}
-			if labelExpressionScan {
+			if labelExpressionScan && !slottedRuntime {
+				// PIPELINED adds one record access per scanned row to the property
+				// read; SLOTTED reports the property read alone.
 				if args, ok := root["args"].(map[string]any); ok {
 					if details, ok := args["Details"].(string); ok && profileFilterProperty(details) != "" {
 						rows, _ := scan["rows"].(int64)
@@ -19207,7 +19406,7 @@ func attachLabelExpressionPropertyProfile(root map[string]any) []string {
 				}
 			}
 		}
-	} else if root["operatorType"] == "Projection" && len(children) == 1 {
+	} else if !slottedRuntime && root["operatorType"] == "Projection" && len(children) == 1 {
 		if scan, ok := children[0].(map[string]any); ok && scan["operatorType"] == "UnionNodeByLabelsScan" {
 			if args, ok := root["args"].(map[string]any); ok {
 				if details, ok := args["Details"].(string); ok {
@@ -19252,17 +19451,18 @@ func profileFilterProperty(details string) string {
 	return ""
 }
 
-// Neo4j applies a pure negated relationship-type predicate as part of the
-// relationship scan. Keep the logical Filter in the plan, but attribute no
-// separate PROFILE dbHits to it.
-func attachRelationshipTypeFilterProfile(root map[string]any) {
+// attachRelationshipTypeFilterProfile accounts for a pure negated
+// relationship-type predicate above a relationship scan. SLOTTED reads the type
+// once per scanned row on the Filter; PIPELINED evaluates it with the scan and
+// attributes no separate PROFILE dbHits to the Filter.
+func attachRelationshipTypeFilterProfile(root map[string]any, slottedRuntime bool) {
 	if root == nil {
 		return
 	}
 	children, _ := root["children"].([]any)
 	for _, child := range children {
 		if nested, ok := child.(map[string]any); ok {
-			attachRelationshipTypeFilterProfile(nested)
+			attachRelationshipTypeFilterProfile(nested, slottedRuntime)
 		}
 	}
 	if root["operatorType"] != "Filter" || len(children) != 1 {
@@ -19281,10 +19481,14 @@ func attachRelationshipTypeFilterProfile(root map[string]any) {
 	details, _ := args["Details"].(string)
 	if strings.HasPrefix(strings.TrimSpace(details), "NOT ") && strings.Contains(details, "IS LABELED") && !strings.Contains(details, ".") {
 		root["dbHits"] = int64(0)
+		if slottedRuntime {
+			rows, _ := scan["rows"].(int64)
+			root["dbHits"] = rows
+		}
 	}
 }
 
-func attachLabelIntersectionProfile(root map[string]any) {
+func attachLabelIntersectionProfile(root map[string]any, slottedRuntime bool) {
 	if root == nil {
 		return
 	}
@@ -19304,20 +19508,22 @@ func attachLabelIntersectionProfile(root map[string]any) {
 		if rows, ok := root["__gqlProfileLabelIntersectionRows"].(int64); ok {
 			root["rows"] = rows
 		}
-		if hits, ok := root["__gqlProfileLabelIntersectionFilterHits"].(int64); ok {
-			root["dbHits"] = hits
+		root["dbHits"] = int64(0)
+		if slottedRuntime {
+			// SLOTTED tests the second label once for each row of the label scan.
+			rows, _ := root["__gqlProfileLabelIntersectionInputRows"].(int64)
+			root["dbHits"] = rows
 		}
 		delete(root, "__gqlProfileLabelIntersectionInputRows")
 		delete(root, "__gqlProfileLabelIntersectionRows")
 		delete(root, "__gqlProfileLabelIntersectionScanHits")
-		delete(root, "__gqlProfileLabelIntersectionFilterHits")
 		delete(root, "__gqlProfileInternal")
 		delete(root, "__gqlProfileFilterClauseIndex")
 	}
 	children, _ := root["children"].([]any)
 	for _, child := range children {
 		if nested, ok := child.(map[string]any); ok {
-			attachLabelIntersectionProfile(nested)
+			attachLabelIntersectionProfile(nested, slottedRuntime)
 		}
 	}
 	if root["operatorType"] == "ProduceResults" && len(children) == 1 {

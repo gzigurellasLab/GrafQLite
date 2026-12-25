@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -2150,7 +2151,7 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 		nodeElem := inner.Elements[i+1].(NodeElem)
 		var next []quantifiedIterationFrame
 		inputRows := int64(len(frames))
-		var expansionHits int64
+		var expansionHits, adjacencyReads int64
 		for _, candidate := range frames {
 			dir := graph.Either
 			switch relElem.Dir {
@@ -2165,6 +2166,8 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 			expansionHits += candidateHits
 			if ctx.matchPatternHits == nil {
 				ctx.recordDBHits(candidateHits)
+			} else {
+				adjacencyReads += slottedAdjacencyReads(g, candidate.end.ID, dir, relationshipTypesForAdjacency(relElem, dynamicType))
 			}
 			for _, rel := range relCandidates {
 				if (!ctx.repeatableElements && relUsed(candidate.frame.path, rel.ID)) || !orientationOk(rel, candidate.end.ID, relElem.Dir) {
@@ -2214,7 +2217,7 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 		if ctx.matchPatternHits != nil {
 			ctx.recordDBHits(expansionHits)
 		}
-		recordQuantifiedRelationshipExpansion(ctx, i, inputRows, int64(len(next)), expansionHits)
+		recordQuantifiedRelationshipExpansion(ctx, i, inputRows, int64(len(next)), expansionHits, adjacencyReads)
 		frames = next
 		if ctx.matchErr != nil {
 			return nil, ctx.matchErr
@@ -2254,7 +2257,7 @@ func nodeMatchesQuantifiedIteration(node *graph.Node, pattern NodeElem, bindings
 	return matched
 }
 
-func recordQuantifiedRelationshipExpansion(ctx *EvalCtx, patternIndex int, inputRows, rows, dbHits int64) {
+func recordQuantifiedRelationshipExpansion(ctx *EvalCtx, patternIndex int, inputRows, rows, dbHits, adjacencyReads int64) {
 	if ctx == nil || ctx.matchPatternHits == nil {
 		return
 	}
@@ -2268,6 +2271,7 @@ func recordQuantifiedRelationshipExpansion(ctx *EvalCtx, patternIndex int, input
 	measurement.InputRows += inputRows
 	measurement.Rows += rows
 	measurement.DBHits += dbHits
+	measurement.AdjacencyReads += adjacencyReads
 	ctx.matchPatternHits.RelationshipExpansions[patternIndex] = measurement
 	ctx.matchPatternHits.Expand += dbHits
 }
@@ -3691,9 +3695,9 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 					}
 				}
 			} else if len(ne.Labels) > 0 {
-				if len(ne.Labels) == 1 && g.NodeCountByLabel(ne.Labels[0]) > 0 && ctx.dbHits != nil {
-					// Neo4j charges one token lookup in addition to the rows yielded
-					// by a static NodeByLabelScan.
+				if len(ne.Labels) == 1 && ctx.dbHits != nil {
+					// Neo4j charges one lookup in addition to the rows yielded by a
+					// static NodeByLabelScan, also when the label has no nodes.
 					ctx.recordDBHits(1)
 				}
 				// Multiple static labels are an intersection. Scan the smallest label
@@ -3857,22 +3861,11 @@ func staticLabelExpressionProfile(g *graph.Graph, expression *LabelExpr) ([]uint
 	if g == nil || expression == nil || expression.Left == nil || expression.Right == nil {
 		return nil, 0, false
 	}
-	if positive, _, ok := staticLabelSubtractionOperands(*expression); ok {
+	if positive, negative, ok := staticLabelSubtractionOperands(*expression); ok {
 		positiveIDs, _ := staticLabelExpressionCandidateIDs(g, &positive)
+		negativeIDs, _ := staticLabelExpressionCandidateIDs(g, &negative)
 		ids, _ := staticLabelExpressionCandidateIDs(g, expression)
-		remaining := make(map[uint64]struct{}, len(ids))
-		for _, id := range ids {
-			remaining[id] = struct{}{}
-		}
-		excluded := 0
-		for _, id := range positiveIDs {
-			if _, exists := remaining[id]; !exists {
-				excluded++
-			}
-		}
-		// Predicate-driven subtraction reports positive posting rows, removed
-		// intersection rows, and three label/access bookkeeping hits.
-		return ids, int64(len(positiveIDs) + excluded + 3), true
+		return ids, labelSubtractionScanHits(positiveIDs, negativeIDs), true
 	}
 	left, leftOK := staticLabelExpressionCandidateIDs(g, expression.Left)
 	right, rightOK := staticLabelExpressionCandidateIDs(g, expression.Right)
@@ -3891,10 +3884,7 @@ func staticLabelExpressionProfile(g *graph.Graph, expression *LabelExpr) ([]uint
 				intersection = append(intersection, id)
 			}
 		}
-		// The intersection probes both label postings for every result and
-		// performs four fixed token/iterator setup accesses in Neo4j's profile.
-		hits := int64(2*len(intersection) + 4)
-		return intersection, hits, true
+		return intersection, labelIntersectionScanHits(left, right), true
 	case "or":
 		ids, _ := staticLabelExpressionCandidateIDs(g, expression)
 		hits := int64(len(left) + len(right) + 2)
@@ -3902,6 +3892,74 @@ func staticLabelExpressionProfile(g *graph.Graph, expression *LabelExpr) ([]uint
 	default:
 		return nil, 0, false
 	}
+}
+
+// labelIntersectionScanHits returns the PROFILE hits of an ordered merge over
+// two label postings. Opening each posting is one hit and so is every node a
+// cursor lands on; a cursor that falls behind seeks straight to the other one.
+// Both ID lists must be in ascending order.
+func labelIntersectionScanHits(left, right []uint64) int64 {
+	hits := int64(2)
+	if len(left) == 0 || len(right) == 0 {
+		return hits + int64(min(len(left), 1))
+	}
+	hits += 2
+	i, j := 0, 0
+	for {
+		switch {
+		case left[i] == right[j]:
+			if i++; i == len(left) {
+				return hits
+			}
+			hits++
+			if j++; j == len(right) {
+				return hits
+			}
+			hits++
+		case left[i] < right[j]:
+			if i = seekPosting(left, i+1, right[j]); i == len(left) {
+				return hits
+			}
+			hits++
+		default:
+			if j = seekPosting(right, j+1, left[i]); j == len(right) {
+				return hits
+			}
+			hits++
+		}
+	}
+}
+
+// labelSubtractionScanHits is the counterpart of labelIntersectionScanHits for
+// positive&!negative: every positive node is read, and the negative cursor moves
+// only as far as needed to decide each of them.
+func labelSubtractionScanHits(positive, negative []uint64) int64 {
+	hits := int64(2 + len(positive))
+	if len(positive) == 0 || len(negative) == 0 {
+		return hits
+	}
+	hits++
+	j, matched := 0, false
+	for _, id := range positive {
+		if matched {
+			if j++; j == len(negative) {
+				return hits
+			}
+			hits++
+		}
+		if negative[j] < id {
+			if j = seekPosting(negative, j+1, id); j == len(negative) {
+				return hits
+			}
+			hits++
+		}
+		matched = negative[j] == id
+	}
+	return hits
+}
+
+func seekPosting(ids []uint64, from int, target uint64) int {
+	return from + sort.Search(len(ids)-from, func(offset int) bool { return ids[from+offset] >= target })
 }
 
 func staticNodePatternLabelExpressionProfile(g *graph.Graph, expression *LabelExpr) ([]uint64, int64, bool) {
@@ -4099,9 +4157,11 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 	seenInputNodesWithPriorGroups := make(map[uint64]struct{})
 	var distinctExpansionEndpoints int64
 	var relationshipGroupProbes int64
+	var adjacencyReads int64
+	partialAdjacency := false
 	defer func() {
 		if ctx == nil || ctx.matchPatternHits == nil || patternIndex < 0 ||
-			(len(seenBoundPairs) == 0 && distinctExpansionEndpoints == 0 && relationshipGroupProbes == 0) {
+			(len(seenBoundPairs) == 0 && distinctExpansionEndpoints == 0 && relationshipGroupProbes == 0 && adjacencyReads == 0) {
 			return
 		}
 		if originalIndex, ok := ctx.matchPatternRelationshipIndexes[patternIndex]; ok {
@@ -4113,6 +4173,8 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 		measurement := ctx.matchPatternHits.RelationshipExpansions[patternIndex]
 		measurement.DistinctExpansionEndpoints += distinctExpansionEndpoints
 		measurement.RelationshipGroupProbes += relationshipGroupProbes
+		measurement.AdjacencyReads += adjacencyReads
+		measurement.PartialAdjacency = measurement.PartialAdjacency || partialAdjacency
 		measurement.DistinctInputNodesWithPriorRelationshipGroups += int64(len(seenInputNodesWithPriorGroups))
 		if ctx.matchPatternHits.distinctBoundPairsByPattern == nil {
 			ctx.matchPatternHits.distinctBoundPairsByPattern = make(map[int]map[profiledBoundPair]int64)
@@ -4338,6 +4400,9 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 				rels = relationshipNeighborsForMatch(g, ctx, pv.ID, dir, relationshipTypeForLookup(re, dynamicTypeAnchor))
 			}
 		}
+		if ctx.matchPatternHits != nil && !boundEndpointLookup {
+			adjacencyReads += slottedAdjacencyReads(g, pv.ID, dir, relationshipTypesForAdjacency(re, dynamicTypeAnchor))
+		}
 		if boundEndpointLookup && !indexedLookup {
 			// Count the endpoint-pair index lookup even when no edge matches,
 			// then count each relationship record fetched from the posting list.
@@ -4464,6 +4529,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 				if inputOutputRows > 0 {
 					matchedInputRows++
 				}
+				partialAdjacency = true
 				return out, matchedInputRows, consumedInputRows, nil
 			}
 		}
@@ -4474,6 +4540,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			matchedInputRows++
 		}
 		if limitReached {
+			partialAdjacency = true
 			return out, matchedInputRows, consumedInputRows, nil
 		}
 	}
@@ -4556,6 +4623,62 @@ func relationshipNeighborsForMatch(g *graph.Graph, ctx *EvalCtx, nodeID uint64, 
 	// needed, each endpoint node fetched), matching Neo4j's record-access
 	// accounting instead of charging one synthetic hit per input row.
 	return g.Neighbors(nodeID, dir, typ)
+}
+
+// denseNodeDegree is the relationship count above which Neo4j's record store
+// groups a node's relationships by type (db.relationship_grouping_threshold).
+const denseNodeDegree = 50
+
+// slottedAdjacencyReads returns the dbHits Neo4j 5.26 SLOTTED charges to expand
+// one node. A sparse node has a single relationship chain, so its record and
+// the whole chain are read whatever the type and direction. A dense node reads
+// its record, the group records in type order until one lies beyond the last
+// requested type, and then only the matching relationships. While a requested
+// type has no token yet, every type name is looked up again for each row.
+func slottedAdjacencyReads(g *graph.Graph, nodeID uint64, dir graph.Direction, types []string) int64 {
+	reads := int64(1)
+	if len(types) != 0 {
+		known := g.Types()
+		if slices.ContainsFunc(types, func(typ string) bool { return !slices.Contains(known, typ) }) {
+			reads += int64(len(types))
+		}
+	}
+	relationships := g.Neighbors(nodeID, graph.Either, "")
+	if len(relationships) <= denseNodeDegree {
+		return reads + int64(len(relationships))
+	}
+	groups := make(map[string]struct{})
+	var matching int64
+	for _, relationship := range relationships {
+		groups[relationship.Type] = struct{}{}
+		if (len(types) == 0 || slices.Contains(types, relationship.Type)) &&
+			(dir == graph.Either || dir == graph.Outgoing && relationship.Start == nodeID ||
+				dir == graph.Incoming && relationship.End == nodeID) {
+			matching++
+		}
+	}
+	groupReads := int64(len(groups))
+	if len(types) != 0 {
+		var requested int64
+		for _, typ := range types {
+			through := g.RelationshipTypeGroupsBefore(nodeID, typ) + 1
+			if _, present := groups[typ]; present {
+				through++
+			}
+			requested = max(requested, through)
+		}
+		groupReads = min(groupReads, requested)
+	}
+	return reads + groupReads + matching
+}
+
+// relationshipTypesForAdjacency lists the types an expansion can restrict its
+// relationship chains to. An empty list means that every type is read.
+func relationshipTypesForAdjacency(re RelElem, dynamicTypeAnchor string) []string {
+	if typ := relationshipTypeForLookup(re, dynamicTypeAnchor); typ != "" {
+		return []string{typ}
+	}
+	return re.Types
 }
 
 // boundRelationshipEndpoint reports whether a row binding is a live node at
@@ -5330,6 +5453,7 @@ func nodeMatchesInternal(n *graph.Node, ne NodeElem, r row, ctx *EvalCtx, resolv
 			ctx.recordDBHits(2)
 			if ctx.matchPatternHits != nil {
 				ctx.matchPatternHits.TypeScanEndpointLabelHits += 2
+				ctx.matchPatternHits.TypeScanEndpointLabelTokenHits++
 			}
 		}
 		if ctx != nil && ctx.relationshipExpansionLabelProfile {
@@ -5353,7 +5477,7 @@ func nodeMatchesInternal(n *graph.Node, ne NodeElem, r row, ctx *EvalCtx, resolv
 		if ctx.dbHits != nil {
 			hits = ctx.dbHits.Load() - labelHitsBefore
 		}
-		ctx.inlineFilterProfile.record(exprText(HasLabelExpr{Var: ne.Var, Labels: append([]string(nil), ne.Labels...)}), 1, boolInt64(staticLabelsMatch), hits, time.Since(labelStarted).Microseconds())
+		ctx.inlineFilterProfile.recordLabelTest(exprText(HasLabelExpr{Var: ne.Var, Labels: append([]string(nil), ne.Labels...)}), 1, boolInt64(staticLabelsMatch), hits, int64(len(ne.Labels)), time.Since(labelStarted).Microseconds())
 	}
 	if !staticLabelsMatch {
 		return false
