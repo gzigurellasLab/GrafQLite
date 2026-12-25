@@ -153,6 +153,23 @@ Run only the checks relevant to the change while iterating, but report the
 commands you ran in the pull request. Reviewers should be able to reproduce
 the stated verification.
 
+## Branches
+
+The project follows git-flow. `master` holds released code and `develop` holds
+the work for the next release.
+
+| Branch | Starts from | Pull request into | Use for |
+| --- | --- | --- | --- |
+| `feature/<name>` | `develop` | `develop` | features, documentation, tooling, and refactoring |
+| `bugfix/<name>` | `develop` | `develop` | fixes for unreleased code |
+| `release/<version>` | `develop` | `master`, then back into `develop` | release preparation, such as `release/1.0.0` |
+| `hotfix/<version>` | `master` | `master`, then back into `develop` | urgent fixes to a released version |
+
+Name a branch in plain words, so that a reader can tell what it changes without
+opening it. Use lowercase words separated by hyphens, for example
+`bugfix/removed-database-option-stays-visible`. Do not use generated names,
+session identifiers, or a bare issue number.
+
 ## Commits
 
 Use a Conventional Commit subject in the form:
@@ -168,7 +185,15 @@ when it makes the affected area clearer, for example `docs(reviews): ...`.
 
 ## Pull requests
 
-- Keep changes focused and explain user-visible behavior.
+- Make each pull request as small as it can be while still passing its checks on
+  its own: one bug, one feature, or one documentation topic. Split unrelated
+  changes, even small ones, into separate pull requests.
+- Give the pull request a Conventional Commit title, because it becomes the
+  commit subject when the pull request is squashed.
+- Link the issue it resolves. GitHub closes issues automatically only for merges
+  into the default branch, so close the issue by hand after merging into
+  `develop`.
+- Explain user-visible behavior.
 - Add regression tests for bugs and compatibility changes.
 - Update the relevant contract or README when behavior or workflow changes.
 - Keep generated web assets in sync with `webapp/src`.
