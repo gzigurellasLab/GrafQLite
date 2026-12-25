@@ -6024,7 +6024,12 @@ databases, start/stop, and supported ALTER DATABASE changes. Bolt lifecycle
 commands without a suffix and explicit `NOWAIT` are enqueued asynchronously
 in request order; `WAIT` (300 seconds by default) waits for the operation and
 returns a per-server status row, while timeout returns `Pending` and leaves the
-operation running. `SHOW DATABASES` overlays queued lifecycle states and keeps
+operation running. Default-language and database-option changes are catalog
+settings: even with `NOWAIT` they are committed, and visible to every session,
+when the statement returns, and a failure is returned to the caller. They wait
+only for earlier jobs on the same database
+(`TestDatabaseSettingNowaitIsVisibleOnReturn`,
+`TestDatabaseSettingNowaitFollowsEarlierJobsForSameDatabase`). `SHOW DATABASES` overlays queued lifecycle states and keeps
 the final asynchronous failure in `statusMessage` until a later lifecycle
 request replaces it. The lifecycle outcome catalog is durable: failures remain
 visible after restart, while jobs interrupted mid-flight are restored as failed
