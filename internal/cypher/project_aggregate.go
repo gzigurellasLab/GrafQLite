@@ -54,7 +54,8 @@ func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls []
 		}
 	}
 	for _, r := range rows {
-		state := &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}}
+		state := &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}, reads: ctx.newProfiledPropertyRow()}
+		restoreRow := ctx.profilePropertyRow(state.reads)
 		var keyParts []any
 		for _, expression := range explicitKeys {
 			value, err := evalExpr(r, ctx, expression)
@@ -71,6 +72,7 @@ func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls []
 				keyParts = append(keyParts, state.nonAgg[i])
 			}
 		}
+		restoreRow()
 		state.src = r
 		key := sortKeysString(keyParts)
 		if existing, ok := groups[key]; ok {
@@ -185,7 +187,7 @@ func renderAggregateGroups(ctx *EvalCtx, proj Projection, cols []string, aggCall
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, projRow{vals: values, src: src, aggCtx: aggregateContext(ctx, proj, aggCalls, state)})
+		out = append(out, projRow{vals: values, src: src, aggCtx: aggregateContext(ctx, proj, aggCalls, state), reads: state.reads})
 	}
 	return out, nil
 }

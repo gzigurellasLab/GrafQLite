@@ -209,14 +209,6 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 	ids := relationshipTypeScanIDs(g, types)
 	if ctx.matchPatternHits != nil {
 		ctx.matchPatternHits.TypeScanTokenHits += int64(len(types))
-		if len(types) > 1 {
-			if ctx.matchPatternHits.TypeScanByType == nil {
-				ctx.matchPatternHits.TypeScanByType = make(map[string]RelationshipTypeScanProfile, len(types))
-			}
-			for _, typ := range types {
-				ctx.matchPatternHits.TypeScanByType[typ] = RelationshipTypeScanProfile{DBHits: 1}
-			}
-		}
 	}
 	if !forced && !relationshipTypeScanCostCompetitive(g, pattern, types, relationship.Dir, ctx.params) {
 		return nil, false, nil
@@ -243,11 +235,6 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 			ctx.recordDBHits(1)
 			if ctx.matchPatternHits != nil {
 				ctx.matchPatternHits.Expand++
-				if len(types) > 1 && rel != nil {
-					profile := ctx.matchPatternHits.TypeScanByType[rel.Type]
-					profile.DBHits++
-					ctx.matchPatternHits.TypeScanByType[rel.Type] = profile
-				}
 			}
 			if rel == nil {
 				continue
@@ -263,13 +250,6 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 			}
 			if ctx.matchPatternHits != nil {
 				ctx.matchPatternHits.TypeScanRows += int64(len(orientations))
-				if len(types) > 1 {
-					for range orientations {
-						profile := ctx.matchPatternHits.TypeScanByType[rel.Type]
-						profile.Rows++
-						ctx.matchPatternHits.TypeScanByType[rel.Type] = profile
-					}
-				}
 			}
 			if (len(relationship.Props) != 0 || relationship.Where != nil) && !relMatchesProperties(rel, relationship, frame.r, ctx) {
 				continue
@@ -298,11 +278,6 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 				}
 				if !compatiblePattern {
 					continue
-				}
-				if ctx.matchPatternHits != nil && len(types) > 1 && selfLoopVariable {
-					profile := ctx.matchPatternHits.TypeScanByType[rel.Type]
-					profile.EqualityRows++
-					ctx.matchPatternHits.TypeScanByType[rel.Type] = profile
 				}
 				outputFrames := []matchFrame{frame}
 				if !perInputRow {
@@ -764,9 +739,25 @@ func relationshipSelfLoopScanCardinality(
 }
 
 func relationshipTypeScanEstimatedRows(g *graph.Graph, relationshipTypes []string, direction Direction) float64 {
-	// Neo4j exposes a three-row estimate for sparse relationship-type scans,
-	// even though local execution and access-path costing retain exact counts.
-	return math.Max(3, relationshipTypeScanCardinality(g, relationshipTypes, direction))
+	// Neo4j never estimates fewer than three relationships of a type and counts
+	// both orientations of an undirected scan, self-relationships included.
+	// Local execution and access-path costing retain exact counts.
+	types := distinctRelationshipTypes(relationshipTypes)
+	if len(types) == 0 {
+		types = []string{""}
+	}
+	rows := 0.0
+	for _, typ := range types {
+		var filter []string
+		if typ != "" {
+			filter = []string{typ}
+		}
+		rows += math.Max(3, relationshipTypeScanCardinality(g, filter, DirOutgoing))
+	}
+	if direction == DirEither {
+		rows *= 2
+	}
+	return rows
 }
 
 // relationshipSelfLoopPlanEstimate applies the endpoint-equality selectivity
@@ -805,60 +796,21 @@ func relationshipTypeScanPlan(g *graph.Graph, pattern Pattern, estimatedRows flo
 	if selfLoop {
 		selfLoopRelationship, selfLoopEndpoint = relationshipSelfLoopAnonymousNames(pattern)
 	}
+	// Neo4j reads several types with one union scan: the leaf keeps every type.
+	relationship.Types = types
+	scanPattern := pattern
+	scanPattern.Elements = []PatternElem{start, relationship, end}
 	var scan map[string]any
-	if len(types) > 1 && len(relationship.DynamicTypes) == 0 {
-		branches := make([]any, 0, len(types))
-		branchRowsTotal := 0.0
-		for _, typ := range types {
-			branchPattern := pattern
-			branchPattern.Elements = append([]PatternElem(nil), pattern.Elements...)
-			branchRelationship := relationship
-			branchRelationship.Types = []string{typ}
-			branchRows := relationshipTypeScanEstimatedRows(g, []string{typ}, relationship.Dir)
-			if selfLoop {
-				branchRelationship.Var = selfLoopRelationship
-				branchEnd := end
-				branchEnd.Var = selfLoopEndpoint
-				branchPattern.Elements[2] = branchEnd
-			}
-			branchPattern.Elements[1] = branchRelationship
-			branch := relationshipTypeScanLeaf(branchPattern, branchRows, profileInternal, typ)
-			if selfLoop {
-				branchEstimatedRows := branchRows * 0.1
-				branch = relationshipSelfLoopEqualityFilter(branch, pattern, selfLoopRelationship, selfLoopEndpoint, branchEstimatedRows, profileInternal)
-				branchRowsTotal += branchEstimatedRows
-			}
-			branches = append(branches, branch)
-		}
-		if selfLoop {
-			estimatedRows = branchRowsTotal
-		}
-		union := map[string]any{
-			"operatorType": "Union", "args": map[string]any{},
-			"identifiers": identifiers, "estimatedRows": estimatedRows,
-			"children": branches,
-		}
-		scan = map[string]any{
-			"operatorType": "Distinct", "args": map[string]any{},
-			"identifiers": identifiers, "estimatedRows": estimatedRows,
-			"children": []any{union},
-		}
+	if selfLoop {
+		scanRelationship, scanEnd := relationship, end
+		scanRelationship.Var = selfLoopRelationship
+		scanEnd.Var = selfLoopEndpoint
+		scanPattern.Elements = []PatternElem{start, scanRelationship, scanEnd}
+		scanRows := relationshipTypeScanEstimatedRows(g, types, relationship.Dir)
+		scan = relationshipTypeScanLeaf(scanPattern, scanRows, profileInternal)
+		scan = relationshipSelfLoopEqualityFilter(scan, pattern, selfLoopRelationship, selfLoopEndpoint, estimatedRows, profileInternal)
 	} else {
-		if selfLoop {
-			scanRows := relationshipTypeScanEstimatedRows(g, types, relationship.Dir)
-			scanPattern := pattern
-			scanPattern.Elements = append([]PatternElem(nil), pattern.Elements...)
-			scanRelationship := relationship
-			scanRelationship.Var = selfLoopRelationship
-			scanPattern.Elements[1] = scanRelationship
-			scanEnd := end
-			scanEnd.Var = selfLoopEndpoint
-			scanPattern.Elements[2] = scanEnd
-			scan = relationshipTypeScanLeaf(scanPattern, scanRows, profileInternal, "")
-			scan = relationshipSelfLoopEqualityFilter(scan, pattern, selfLoopRelationship, selfLoopEndpoint, estimatedRows, profileInternal)
-		} else {
-			scan = relationshipTypeScanLeaf(pattern, estimatedRows, profileInternal, "")
-		}
+		scan = relationshipTypeScanLeaf(scanPattern, estimatedRows, profileInternal)
 	}
 	filters := make([]string, 0, 8)
 	for _, node := range []NodeElem{start, end} {
@@ -957,9 +909,6 @@ func relationshipSelfLoopEqualityFilter(
 	}
 	if profileInternal {
 		filter["__gqlProfileRelationshipTypeFilter"] = true
-		if typ, ok := input["__gqlProfileRelationshipTypeName"].(string); ok {
-			filter["__gqlProfileRelationshipTypeName"] = typ
-		}
 	}
 	return filter
 }
@@ -989,7 +938,7 @@ func relationshipSelfLoopAnonymousNames(pattern Pattern) (string, string) {
 	return relationshipVariable, next()
 }
 
-func relationshipTypeScanLeaf(pattern Pattern, estimatedRows float64, profileInternal bool, profileType string) map[string]any {
+func relationshipTypeScanLeaf(pattern Pattern, estimatedRows float64, profileInternal bool) map[string]any {
 	start := pattern.Elements[0].(NodeElem)
 	relationship := pattern.Elements[1].(RelElem)
 	end := pattern.Elements[2].(NodeElem)
@@ -1000,14 +949,19 @@ func relationshipTypeScanLeaf(pattern Pattern, estimatedRows float64, profileInt
 	scanRelationship := relationship
 	scanRelationship.Dir = DirOutgoing
 	details := fixedRelationshipSegment(scanStart, scanRelationship, scanEnd)
+	union := len(relationship.Types) > 1 && len(relationship.DynamicTypes) == 0
 	operator := "DirectedRelationshipTypeScan"
 	if len(relationship.Types) == 0 && len(relationship.DynamicTypes) == 0 {
 		operator = "DirectedAllRelationshipsScan"
+	} else if union {
+		operator = "DirectedUnionRelationshipTypesScan"
 	}
 	if relationship.Dir == DirEither {
 		operator = "UndirectedRelationshipTypeScan"
 		if len(relationship.Types) == 0 && len(relationship.DynamicTypes) == 0 {
 			operator = "UndirectedAllRelationshipsScan"
+		} else if union {
+			operator = "UndirectedUnionRelationshipTypesScan"
 		}
 		scanRelationship.Dir = DirEither
 		details = fixedRelationshipSegment(start, scanRelationship, end)
@@ -1018,9 +972,6 @@ func relationshipTypeScanLeaf(pattern Pattern, estimatedRows float64, profileInt
 	}
 	if profileInternal {
 		scan["__gqlProfileRelationshipTypeScan"] = true
-		if profileType != "" {
-			scan["__gqlProfileRelationshipTypeName"] = profileType
-		}
 	}
 	return scan
 }

@@ -2150,7 +2150,7 @@ func TestBoltUndirectedRelationshipTypeScanPreservesRowsAndProfile(t *testing.T)
 		t.Fatalf("consume undirected scan EXPLAIN: %v", err)
 	}
 	scan := boltFindPlanOperator(explainSummary.Plan(), "UndirectedRelationshipTypeScan")
-	if scan == nil || scan.Arguments()["EstimatedRows"] != float64(3) {
+	if scan == nil || scan.Arguments()["EstimatedRows"] != float64(6) {
 		t.Fatalf("Bolt EXPLAIN undirected relationship scan = %#v, plan=%#v", scan, explainSummary.Plan())
 	}
 
@@ -2186,9 +2186,8 @@ func TestBoltUndirectedRelationshipTypeScanPreservesRowsAndProfile(t *testing.T)
 	if err != nil {
 		t.Fatalf("consume union-type EXPLAIN: %v", err)
 	}
-	unionPlan := boltFindPlanOperator(unionExplainSummary.Plan(), "Union")
-	if unionPlan == nil || boltFindPlanOperator(unionExplainSummary.Plan(), "Distinct") == nil || boltCountPlanOperators(unionExplainSummary.Plan(), "UndirectedRelationshipTypeScan") != 2 {
-		t.Fatalf("Bolt EXPLAIN union relationship types did not expose distinct per-type scans: %#v", unionExplainSummary.Plan())
+	if boltCountPlanOperators(unionExplainSummary.Plan(), "UndirectedUnionRelationshipTypesScan") != 1 || boltFindPlanOperator(unionExplainSummary.Plan(), "Distinct") != nil {
+		t.Fatalf("Bolt EXPLAIN union relationship types did not expose one union scan: %#v", unionExplainSummary.Plan())
 	}
 	unionProfiled, err := session.Run("PROFILE "+unionQuery, nil)
 	if err != nil {
@@ -2208,9 +2207,9 @@ func TestBoltUndirectedRelationshipTypeScanPreservesRowsAndProfile(t *testing.T)
 	if err != nil {
 		t.Fatalf("consume union-type PROFILE: %v", err)
 	}
-	unionProfile := boltFindProfileOperator(unionSummary.Profile(), "Union")
-	if unionProfile == nil || unionProfile.Records() != 5 || boltFindProfileOperator(unionSummary.Profile(), "Distinct") == nil || boltCountProfileOperators(unionSummary.Profile(), "UndirectedRelationshipTypeScan") != 2 {
-		t.Fatalf("Bolt per-type union PROFILE rows/shape = %#v; want 5 rows, Distinct, and two type scans", unionProfile)
+	unionProfile := boltFindProfileOperator(unionSummary.Profile(), "UndirectedUnionRelationshipTypesScan")
+	if unionProfile == nil || unionProfile.Records() != 5 || unionProfile.DbHits() != 5 || boltFindProfileOperator(unionSummary.Profile(), "Distinct") != nil {
+		t.Fatalf("Bolt union-type PROFILE = %#v; want 5 rows, 3 relationship reads, and 2 type-token lookups", unionProfile)
 	}
 
 	dynamicQuery := `CYPHER 25 MATCH (a:Station)-[r:$( $reltype )]-(b:Station) RETURN a.name AS a, b.name AS b ORDER BY a, b`
@@ -17736,8 +17735,8 @@ func TestBoltExplainProfileCorrelatedQPPUsesCartesianProduct(t *testing.T) {
 	var operators []string
 	collectOperatorsMap(plan, &operators)
 	if !containsRawPlanOperator(plan, "CartesianProduct") || !containsRawPlanOperator(plan, "Filter") ||
-		containsRawPlanOperator(plan, "ValueHashJoin") || !containsRawPlanOperator(plan, "Repeat(All, Trail)") {
-		t.Fatalf("raw Bolt EXPLAIN correlated QPP operators = %#v, want CartesianProduct, Filter and Repeat(All, Trail)", operators)
+		containsRawPlanOperator(plan, "ValueHashJoin") || !containsRawPlanOperator(plan, "Repeat(Trail)") {
+		t.Fatalf("raw Bolt EXPLAIN correlated QPP operators = %#v, want CartesianProduct, Filter and Repeat(Trail)", operators)
 	}
 
 	profiled, err := session.Run(`PROFILE `+query, nil)
@@ -17753,8 +17752,8 @@ func TestBoltExplainProfileCorrelatedQPPUsesCartesianProduct(t *testing.T) {
 	profileSummary := rawBoltSummary(t, listener.Addr().String(), "PROFILE", query)
 	profile, ok := profileSummary["profile"].(map[string]any)
 	if !ok || !containsRawPlanOperator(profile, "CartesianProduct") || !containsRawPlanOperator(profile, "Filter") ||
-		containsRawPlanOperator(profile, "ValueHashJoin") || !containsRawPlanOperator(profile, "Repeat(All, Trail)") {
-		t.Fatalf("raw Bolt PROFILE correlated QPP plan = %#v, want CartesianProduct and Repeat(All, Trail)", profileSummary)
+		containsRawPlanOperator(profile, "ValueHashJoin") || !containsRawPlanOperator(profile, "Repeat(Trail)") {
+		t.Fatalf("raw Bolt PROFILE correlated QPP plan = %#v, want CartesianProduct and Repeat(Trail)", profileSummary)
 	}
 }
 
