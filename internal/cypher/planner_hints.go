@@ -2,14 +2,16 @@ package cypher
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gzigurella/GrafQLite/internal/graph"
 )
 
-// validatePlannerIndexHints checks that an INDEX hint names a real schema
-// index and that the MATCH clause supplies predicates for its indexed fields.
-// The ordinary matcher can then use the same index candidates as it would
-// without a hint; an unusable request is rejected instead of silently ignored.
+// validatePlannerIndexHints checks that an INDEX hint targets a pattern
+// variable and that the MATCH clause supplies predicates for its fields. The
+// ordinary matcher can then use the same index candidates as it would without
+// a hint. A hint that the query text can never satisfy is rejected; a hint for
+// an index the schema lacks is reported by missingHintedIndexStatuses instead.
 func validatePlannerIndexHints(g *graph.Graph, q *Query) error {
 	if q == nil {
 		return nil
@@ -47,23 +49,14 @@ func validatePlannerIndexHints(g *graph.Graph, q *Query) error {
 			if !found {
 				return fmt.Errorf("cypher: index hint target %s:%s is not present in MATCH", hint.Variable, hint.Token)
 			}
-			if g == nil || g.IndexCatalog() == nil {
-				return fmt.Errorf("cypher: index hint for %s:%s has no matching schema index", hint.Variable, hint.Token)
-			}
-			indexType := hint.IndexType
-			if indexType == "" {
-				indexType = "RANGE"
-			}
-			index, exists := g.IndexCatalog().FindPropertyIndexByHint(entityType, token, hint.Properties, indexType)
-			if !exists {
-				return fmt.Errorf("cypher: no %s index exists for %s:%s(%v)", indexType, hint.Variable, hint.Token, hint.Properties)
-			}
-			if indexType == "TEXT" && !plannerHintHasTextPredicate(match, hint.Variable, hint.Properties) {
+			// An absent index is not an error: missingHintedIndexStatuses reports
+			// it as a warning and the query runs without the hint, as in Neo4j.
+			if hint.IndexType == "TEXT" && hintedIndexExists(g, entityType, token, hint) && !plannerHintHasTextPredicate(match, hint.Variable, hint.Properties) {
 				return fmt.Errorf("cypher: text index hint for %s:%s(%v) requires STARTS WITH, ENDS WITH, or CONTAINS", hint.Variable, hint.Token, hint.Properties)
 			}
 			for _, property := range hint.Properties {
 				if !plannerHintPropertyConstrained(match, hint.Variable, property) {
-					return fmt.Errorf("cypher: index hint %s for %s:%s(%s) cannot be used without a predicate on that property", index.Name, hint.Variable, hint.Token, property)
+					return fmt.Errorf("cypher: index hint for %s:%s(%s) cannot be used without a predicate on that property", hint.Variable, hint.Token, property)
 				}
 			}
 		}
@@ -82,6 +75,89 @@ func validatePlannerIndexHints(g *graph.Graph, q *Query) error {
 		return validatePlannerIndexHints(g, q.NextQuery)
 	}
 	return nil
+}
+
+// hintedIndexExists reports whether the schema holds an index the hint can use.
+// A hint without an index type accepts any property index family.
+func hintedIndexExists(g *graph.Graph, entityType, token string, hint PlannerHint) bool {
+	if g == nil {
+		return false
+	}
+	indexTypes := []string{hint.IndexType}
+	if hint.IndexType == "" {
+		indexTypes = []string{"RANGE", "TEXT", "POINT"}
+	}
+	for _, indexType := range indexTypes {
+		if _, exists := g.IndexCatalog().FindPropertyIndexByHint(entityType, token, hint.Properties, indexType); exists {
+			return true
+		}
+	}
+	return false
+}
+
+// missingHintedIndexStatuses returns one warning for each INDEX hint whose
+// index is absent from the schema. Neo4j plans such a query without the hint.
+func missingHintedIndexStatuses(g *graph.Graph, q *Query) []any {
+	if q == nil {
+		return nil
+	}
+	statuses := missingHintedIndexStatusesInClauses(g, q.Clauses)
+	for _, nested := range []*Query{q.UnionLeft, q.Union, q.NextQuery} {
+		statuses = append(statuses, missingHintedIndexStatuses(g, nested)...)
+	}
+	return statuses
+}
+
+func missingHintedIndexStatusesInClauses(g *graph.Graph, clauses []Clause) []any {
+	var statuses []any
+	for _, clause := range clauses {
+		switch value := clause.(type) {
+		case SubqueryClause:
+			if len(value.Clauses) != 0 {
+				if _, routed := value.Clauses[0].(UseClause); routed {
+					// These clauses run against another graph's schema.
+					continue
+				}
+			}
+			statuses = append(statuses, missingHintedIndexStatusesInClauses(g, value.Clauses)...)
+		case MatchClause:
+			for _, hint := range value.PlannerHints {
+				if hint.Kind != "INDEX" {
+					continue
+				}
+				entityType, token, found := plannerHintTarget(value.Patterns, hint)
+				if found && !hintedIndexExists(g, entityType, token, hint) {
+					statuses = append(statuses, missingHintedIndexStatus(entityType, token, hint))
+				}
+			}
+		}
+	}
+	return statuses
+}
+
+func missingHintedIndexStatus(entityType, token string, hint PlannerHint) map[string]any {
+	family := strings.TrimSpace(hint.IndexType + " INDEX")
+	properties := make([]string, len(hint.Properties))
+	for index, property := range hint.Properties {
+		properties[index] = fmt.Sprintf("`%s`.`%s`", hint.Variable, property)
+	}
+	target := fmt.Sprintf("(`%s`:`%s`)", hint.Variable, token)
+	if entityType == "RELATIONSHIP" {
+		target = fmt.Sprintf("()-[`%s`:`%s`]-()", hint.Variable, token)
+	}
+	return map[string]any{
+		"gql_status": "01N31",
+		"neo4j_code": "Neo.ClientNotification.Schema.HintedIndexNotFound",
+		"title":      "The request (directly or indirectly) referred to an index that does not exist.",
+		"description": fmt.Sprintf("The hinted index does not exist, please check the schema (index is: %s FOR %s ON (%s))",
+			family, target, strings.Join(properties, ", ")),
+		"status_description": fmt.Sprintf("warn: hinted index does not exist. Unable to create a plan with '%s :%s(%s)' because the index does not exist.",
+			family, token, strings.Join(hint.Properties, ", ")),
+		"diagnostic_record": map[string]any{
+			"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+			"_classification": "HINT", "_severity": "WARNING",
+		},
+	}
 }
 
 func plannerHintHasTextPredicate(match MatchClause, variable string, properties []string) bool {

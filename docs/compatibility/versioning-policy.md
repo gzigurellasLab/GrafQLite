@@ -8,8 +8,9 @@ archives, and persisted schema catalogs.
 - Before 1.0, the embedded Go API and the declared Cypher subset may change
   incompatibly only with an explicit compatibility-matrix update and release
   note.
-- From 1.0 onward, public Go APIs, CLI commands, Bolt behavior, and the
-  documented Cypher subset follow Semantic Versioning:
+- From 1.0 onward, public Go APIs, CLI commands, Bolt behavior, documented
+  Cypher, MCP tools, and the web editor's HTTP API and startup options follow
+  Semantic Versioning. The editor's appearance may change at any time:
   - patch releases contain compatible fixes only;
   - minor releases may add syntax, procedures, options, and metadata without
     removing documented behavior;

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2035,14 +2036,20 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 			if _, spatialUsable := nodeSchemaSpatialIndexCandidatesForRow(g, planningCtx, nil, node, spatialPredicates); spatialUsable {
 				continue // spatial candidate selection precedes range seeks during execution
 			}
-			_, _, _, _, _, compositeUsable := nodeSchemaCompositeRangeIndexProbeForRow(g, planningCtx, nil, node, equalityPredicates, nil, rangePredicates)
+			_, _, prefixValues, _, _, compositeUsable := nodeSchemaCompositeRangeIndexProbeForRow(g, planningCtx, nil, node, equalityPredicates, nil, rangePredicates)
 			if compositeUsable {
 				// Neo4j 5.26 PROFILE differentials show composite NodeIndexSeek
-				// plans retain Top/Sort and consume the complete seek, even when
-				// the equality-fixed prefix makes its suffix mathematically ordered.
-				// Do not advertise composite node seeks as ordered; single-property
-				// range indexes remain handled by simpleUsable below.
-				compositeOrderUsable = false
+				// plans retain Top/Sort and consume the complete seek when the
+				// requested order omits the index's leading key, even when the
+				// equality-fixed prefix makes its suffix mathematically ordered.
+				// Aggregation and DISTINCT stream when they group directly on the
+				// index keys starting with the leading one. Do not advertise other
+				// composite node seeks as ordered; single-property range indexes
+				// remain handled by simpleUsable below.
+				compositeIndex, _, found := g.IndexCatalog().FindNodeCompositeRangeIndex(node.Labels[0], prefixValues, property)
+				compositeOrderUsable = found && len(properties) <= len(compositeIndex.Properties) &&
+					slices.Equal(properties, compositeIndex.Properties[:len(properties)]) &&
+					projectionsGroupDirectlyByProperties(planned[index+1:projectionIndex+1], rangeVariable, properties, params)
 			}
 			_, _, _, _, simpleUsable = nodeSchemaRangeIndexProbeForRow(g, planningCtx, nil, node, rangePredicates)
 			if simpleUsable {
@@ -10688,6 +10695,41 @@ func projectionGroupsIndexProperties(projection Projection, entity string, previ
 	return mapped
 }
 
+// projectionsGroupDirectlyByProperties reports whether the first grouping
+// projection in clauses has every property of variable as an uncomputed key.
+func projectionsGroupDirectlyByProperties(clauses []Clause, variable string, properties []string, params Params) bool {
+	for _, clause := range clauses {
+		projection, ok := planProjection(clause)
+		if !ok {
+			continue
+		}
+		grouped := projectionGroupsIndexProperties(projection, variable, nil, params)
+		if len(grouped) == 0 {
+			continue
+		}
+		direct := make(map[string]bool, len(grouped))
+		for _, item := range projection.Items {
+			name := item.Alias
+			if name == "" {
+				name = colName(item)
+			}
+			if _, isGroupKey := grouped[name]; !isGroupKey {
+				continue
+			}
+			if property, isProperty := item.Expr.(PropExpr); isProperty {
+				direct[property.Key] = true
+			}
+		}
+		for _, property := range properties {
+			if !direct[property] {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func projectionBoundNames(projection Projection, previous map[string]bool) map[string]bool {
 	bound := map[string]bool{}
 	if projection.Star {
@@ -17116,12 +17158,35 @@ func profileBoundInteriorFixedPatternBranchWithRuntime(root map[string]any, hits
 		expansion["__gqlProfileSharedFilterRelationshipIndex"] = position
 		delete(expansion, "__gqlProfileRelationshipIndex")
 	}
-	if !slottedRuntime && len(expansions) == 2 && len(endpointFilters) == 2 {
+	if !slottedRuntime && len(endpointFilters) == 2 &&
+		(len(expansions) == 2 || anonymousTwoAnchorFixedPath(expansions)) {
 		for _, filter := range endpointFilters {
 			filter["__gqlProfileRequiredFixedEndpointFilter"] = true
 		}
 	}
 	return true
+}
+
+// anonymousTwoAnchorFixedPath reports whether the expansions form a fixed path
+// through two bound interior nodes: two anonymous labelled endpoint arms plus
+// the Expand(Into) that joins the bound pair. The leading Expand(All) of this
+// shape keeps its measured endpoint-record and label reads, so doubling the
+// adjacent Filter for the record read would charge that access twice. Neo4j
+// 5.26 reports one label hit per output row on both endpoint Filters.
+func anonymousTwoAnchorFixedPath(expansions []map[string]any) bool {
+	if len(expansions) != 3 {
+		return false
+	}
+	endpointArms, boundPairs := 0, 0
+	for _, expansion := range expansions {
+		switch {
+		case expansion["operatorType"] == "Expand(Into)":
+			boundPairs++
+		case expansion["__gqlProfileAnonymousEndpointLabelFilter"] == true:
+			endpointArms++
+		}
+	}
+	return endpointArms == 2 && boundPairs == 1
 }
 
 func profileHasPartialTopInput(operator map[string]any) bool {

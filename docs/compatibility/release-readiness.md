@@ -11,6 +11,13 @@ the CI Neo4j version matrix or strict openCypher TCK artifacts.
 The `release-gate` workflow job aggregates every blocking job and fails unless
 all of them report `success`.
 
+The 1.0 scope is decided in
+[ADR 0001](../adr/0001-documented-neo4j-parity-for-1.0.md): documented parity
+with Neo4j 5.26 and 2026.x, including Enterprise features and an optional
+cluster. The gates below apply to every release. 1.0 also requires that no row
+of the compatibility matrix is `PARTIAL`. Earlier 0.x releases may contain
+`PARTIAL` rows, provided the matrix describes them.
+
 ## Blocking gates
 
 | Area | Required evidence | Current gate |
@@ -35,8 +42,8 @@ all of them report `success`.
 The following do not block this product contract and must remain documented as
 such:
 
-- Enterprise privilege grammar and administration parity;
-- clustering;
+- for 0.x releases only: Enterprise privilege grammar, administration parity,
+  and clustering;
 - JMX and JVM/system metrics;
 - Neo4j quantized ANN score/order byte parity;
 - GrafQLite `inner_product`, which is an explicit extension;

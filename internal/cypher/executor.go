@@ -699,7 +699,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	p = versionParams
 	if q.Explain {
 		planned := optimizeQuery(g, q, p)
-		return &Result{Columns: queryOutputColumns(q), Plan: describeQueryPlan(g, planned, p)}, nil
+		return &Result{Columns: queryOutputColumns(q), Plan: describeQueryPlan(g, planned, p), Statuses: missingHintedIndexStatuses(g, q)}, nil
 	}
 	if q.Profile {
 		profileParams := make(Params, len(p)+3)
@@ -715,6 +715,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	ownsCollector := !hasCollector
 	if ownsCollector {
 		collector = &QueryStatusCollector{}
+		collector.Add(missingHintedIndexStatuses(g, q)...)
 		collectorParams := make(Params, len(p)+1)
 		for key, value := range p {
 			collectorParams[key] = value

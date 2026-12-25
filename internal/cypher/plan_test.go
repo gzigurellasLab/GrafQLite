@@ -10167,11 +10167,13 @@ func TestPlannerPrefersBoundNodeExpansionForOutgoingLabeledPattern(t *testing.T)
 
 func TestMergeBoundNodeIntoFollowingRelationshipMatchGuards(t *testing.T) {
 	base := func() (MatchClause, MatchClause) {
-		return MatchClause{Patterns: []Pattern{{Elements: []PatternElem{
+		first := MatchClause{Patterns: []Pattern{{Elements: []PatternElem{
 			NodeElem{Var: "a", Labels: []string{"Person"}},
-		}}}}, MatchClause{Patterns: []Pattern{{Elements: []PatternElem{
+		}}}}
+		second := MatchClause{Patterns: []Pattern{{Elements: []PatternElem{
 			NodeElem{Var: "a"}, RelElem{Types: []string{"M"}, Dir: DirOutgoing}, NodeElem{Var: "b"},
 		}}}}
+		return first, second
 	}
 	tests := []struct {
 		name   string
@@ -11275,6 +11277,88 @@ func TestCompositeRangeIndexFixedGroupingPrefixUsesExplicitSort(t *testing.T) {
 					}
 					if prefix == "PROFILE " {
 						operator := findPlanOperatorByType(plan, test.operator)
+						seek := findPlanOperatorByType(plan, "NodeIndexSeek")
+						if operator["dbHits"] != int64(0) || seek == nil || seek["dbHits"] != int64(4) {
+							t.Errorf("covering composite PROFILE dbHits = operator %#v, seek %#v; want 0 and 4", operator["dbHits"], seek)
+						}
+					}
+				}
+				if prefix != "EXPLAIN " && !reflect.DeepEqual(result.Rows, test.want) {
+					t.Errorf("%s rows = %#v, want %#v", prefix, result.Rows, test.want)
+				}
+			}
+		})
+	}
+}
+
+// Neo4j 5.26 streams the grouping only when it includes the index's leading
+// key, even though that key is fixed by equality. Omitting the leading key is
+// covered by TestCompositeRangeIndexFixedGroupingPrefixUsesExplicitSort.
+func TestCompositeRangeIndexOrderSupportsFixedGroupingPrefix(t *testing.T) {
+	g := graph.New()
+	for _, properties := range []graph.Properties{
+		{"tenant": "acme", "age": int64(20), "score": int64(2)},
+		{"tenant": "acme", "age": int64(20), "score": int64(1)},
+		{"tenant": "acme", "age": int64(20), "score": int64(1)},
+		{"tenant": "acme", "age": int64(21), "score": int64(0)},
+		{"tenant": "other", "age": int64(20), "score": int64(0)},
+	} {
+		if _, err := g.AddNode([]string{"Person"}, properties); err != nil {
+			t.Fatal(err)
+		}
+	}
+	catalog := graph.NewIndexCatalog()
+	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "tenant_age_score", Label: "Person", Properties: []string{"tenant", "age", "score"}, Type: "RANGE"}})
+	g.SetIndexCatalog(catalog)
+
+	for _, test := range []struct {
+		name, query, operator string
+		want                  [][]any
+	}{
+		{
+			name:     "aggregation includes leading key",
+			query:    `MATCH (n:Person {tenant: "acme", age: 20}) WHERE n.score >= 0 RETURN n.tenant AS tenant, n.age AS age, n.score AS score, count(*) AS total ORDER BY tenant, age, score`,
+			operator: "OrderedAggregation",
+			want:     [][]any{{"acme", int64(20), int64(1), int64(2)}, {"acme", int64(20), int64(2), int64(1)}},
+		},
+		{
+			name:     "distinct includes leading key",
+			query:    `MATCH (n:Person {tenant: "acme", age: 20}) WHERE n.score >= 0 WITH DISTINCT n.tenant AS tenant, n.age AS age, n.score AS score RETURN tenant, age, score ORDER BY tenant, age, score`,
+			operator: "OrderedDistinct",
+			want:     [][]any{{"acme", int64(20), int64(1)}, {"acme", int64(20), int64(2)}},
+		},
+		{
+			name:     "aggregation through with",
+			query:    `MATCH (n:Person {tenant: "acme", age: 20}) WHERE n.score >= 0 WITH n.tenant AS tenant, n.age AS age, n.score AS score, count(*) AS total RETURN tenant, age, score, total ORDER BY tenant, age, score`,
+			operator: "OrderedAggregation",
+			want:     [][]any{{"acme", int64(20), int64(1), int64(2)}, {"acme", int64(20), int64(2), int64(1)}},
+		},
+		{
+			name:     "descending aggregation",
+			query:    `MATCH (n:Person {tenant: "acme", age: 20}) WHERE n.score >= 0 RETURN n.tenant AS tenant, n.age AS age, n.score AS score, count(*) AS total ORDER BY tenant DESC, age DESC, score DESC`,
+			operator: "OrderedAggregation",
+			want:     [][]any{{"acme", int64(20), int64(2), int64(1)}, {"acme", int64(20), int64(1), int64(2)}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, prefix := range []string{"EXPLAIN ", "PROFILE ", ""} {
+				result, err := Exec(g, mustParseT(t, prefix+test.query))
+				if err != nil {
+					t.Fatalf("%s: %v", prefix, err)
+				}
+				plan := result.Plan
+				if prefix == "PROFILE " {
+					plan = result.Profile
+				}
+				if prefix != "" {
+					if got := countPlanOperators(plan, "Sort"); got != 0 {
+						t.Errorf("%s retained %d redundant Sort operators: %#v", prefix, got, plan)
+					}
+					operator := findPlanOperatorByType(plan, test.operator)
+					if operator == nil {
+						t.Fatalf("%s plan omitted %s: %#v", prefix, test.operator, plan)
+					}
+					if prefix == "PROFILE " {
 						seek := findPlanOperatorByType(plan, "NodeIndexSeek")
 						if operator["dbHits"] != int64(0) || seek == nil || seek["dbHits"] != int64(4) {
 							t.Errorf("covering composite PROFILE dbHits = operator %#v, seek %#v; want 0 and 4", operator["dbHits"], seek)
@@ -24086,6 +24170,37 @@ func TestOrderedLimitReadAheadTracksUpstreamInputGroups(t *testing.T) {
 			}
 			if got := access["dbHits"]; got != test.wantAccessHits {
 				t.Fatalf("NodeIndexSeekByRange dbHits = %v, want %d", got, test.wantAccessHits)
+			}
+		})
+	}
+}
+
+func TestBoundInteriorPipelinedEndpointFiltersChargeOneLabelHitPerRow(t *testing.T) {
+	for _, test := range []struct {
+		name                 string
+		rootLabel, target    string
+		wantRoot, wantTarget int64
+	}{
+		{name: "anonymous endpoints", rootLabel: "anon:Root", target: "anon:Target", wantRoot: 6, wantTarget: 6},
+		{name: "named endpoints own their record reads", rootLabel: "r:Root", target: "t:Target", wantRoot: 12, wantTarget: 12},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			targetExpand := map[string]any{"operatorType": "Expand(All)", "__gqlProfileRelationshipIndex": 5}
+			targetFilter := map[string]any{"operatorType": "Filter", "args": map[string]any{"Details": test.target}, "children": []any{targetExpand}}
+			rootExpand := map[string]any{"operatorType": "Expand(All)", "__gqlProfileRelationshipIndex": 1, "children": []any{targetFilter}}
+			rootFilter := map[string]any{"operatorType": "Filter", "args": map[string]any{"Details": test.rootLabel}, "children": []any{rootExpand}}
+			middleExpand := map[string]any{"operatorType": "Expand(Into)", "__gqlProfileRelationshipIndex": 3, "children": []any{rootFilter}}
+			plan := map[string]any{"operatorType": "ProduceResults", "children": []any{middleExpand}}
+			endpoint := RelationshipExpansionMeasurement{Rows: 6, DBHits: 18, InputRows: 6, EndpointLabelHits: 6, EndpointNodeRecordHits: 6}
+			hits := MatchPatternHits{RelationshipExpansions: map[int]RelationshipExpansionMeasurement{
+				1: endpoint, 3: {Rows: 6, DBHits: 12}, 5: endpoint,
+			}}
+			if !profileBoundInteriorFixedPatternBranchWithRuntime(plan, hits, false) {
+				t.Fatal("valid two-anchor fixed path profile was rejected")
+			}
+			applyInteriorEndpointLabelFilterHits(plan, false)
+			if rootFilter["dbHits"] != test.wantRoot || targetFilter["dbHits"] != test.wantTarget {
+				t.Fatalf("endpoint Filter dbHits = %v/%v, want %d/%d", rootFilter["dbHits"], targetFilter["dbHits"], test.wantRoot, test.wantTarget)
 			}
 		})
 	}

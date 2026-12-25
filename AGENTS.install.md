@@ -6,7 +6,7 @@ repository root. It is not a development or test guide.
 
 ## Prerequisite
 
-Install Go 1.26.6 or newer. Node.js, npm, Python, Docker, and Chromium are not
+Install Go 1.26.12 or newer. Node.js, npm, Python, Docker, and Chromium are not
 required to build and install the CLI binary.
 
 ## Per-user installation
@@ -78,29 +78,3 @@ file is client-specific; the usual shape is:
 
 Use an absolute path to `gql` instead of `"gql"` when the host does not inherit
 the user's `PATH`. The server exposes `run_cypher` and `graph_stats` over stdio.
-
-## Optional Pi package
-
-When the user runs the [Pi](https://pi.dev) harness, install the memory package
-after installing `gql`:
-
-```sh
-pi install ./pi
-```
-
-For the published package, use:
-
-```sh
-pi install npm:gqlite-pi-memory
-```
-
-The package uses `gql` from `PATH`. If Pi runs with a restricted environment,
-point it explicitly to the installed binary:
-
-```sh
-PI_MEMORY_GQL="$(command -v gql)" pi
-```
-
-The default Pi database is `~/.pi/memory/memory.gqlite`. Set `PI_MEMORY_DB` to
-override it. The package provides `memory_remember`, `memory_recall`,
-`memory_query`, and the `/memory` command.

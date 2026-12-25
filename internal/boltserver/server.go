@@ -146,6 +146,7 @@ type Server struct {
 	tlsReloader                func() error
 	lifecycleMu                sync.Mutex
 	lifecycleTail              <-chan struct{}
+	lifecycleDatabaseTails     map[string]<-chan struct{}
 	lifecycleNextID            uint64
 	lifecycleStates            map[string]databaseLifecycleState
 }

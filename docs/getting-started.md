@@ -1,11 +1,11 @@
 # Getting started with GrafQLite
 
 This guide takes a new installation from the `gql` command to a database you
-can query, inspect in the web editor, back up, and use from Pi.
+can query, inspect in the web editor, back up, and use from an AI agent.
 
 ## 1. Install the CLI
 
-GrafQLite requires Go 1.26.6 or newer to build. From the repository root, run:
+GrafQLite requires Go 1.26.12 or newer to build. From the repository root, run:
 
 ```sh
 ./tools/install.sh
@@ -93,20 +93,19 @@ Do not overwrite an existing destination. Keep the source and destination
 formats consistent: a native source restores to `.gqlite`, while a
 directory-backed source restores to a directory.
 
-## 6. Integrate with Pi
+## 6. Connect an AI agent over MCP
 
-After installing `gql`, install the Pi memory package from this checkout:
-
-```sh
-pi install ./pi
-```
-
-The package stores memory in `~/.pi/memory/memory.gqlite` by default and uses
-`gql` from `PATH`. For the published package, use:
+`gql` includes an MCP server, so an agent can use the database as long-term
+memory. Configure your MCP client to run this command, using an absolute
+database path:
 
 ```sh
-pi install npm:gqlite-pi-memory
+gql mcp /absolute/path/to/memory.gqlite
 ```
 
-The [Pi memory guide](../pi/README.md) is the canonical reference for binary
-detection, environment variables, memory tools, and development.
+The client starts the server and communicates with it over stdio. The agent
+can then read and write the graph with the `run_cypher` tool and inspect it
+with `graph_stats`.
+
+See the [MCP integration guide](integrations/mcp.md) for the client
+configuration and a smoke test.

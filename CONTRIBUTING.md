@@ -11,7 +11,6 @@ database before working on one of them.
 | Improve the web editor | `webapp/` | [serving and web editor guide](docs/serving.md) | `./check.sh frontend` |
 | Change the Go engine, Cypher, storage, or transactions | `internal/`, `pkg/` | [developer guide](docs/README.md), relevant operation contract | `./check.sh backend` |
 | Change the CLI, server, Bolt, or MCP integrations | `cmd/`, `internal/webserver/`, `internal/bolt*`, `internal/mcpserver/` | [getting started](docs/getting-started.md), [serving guide](docs/serving.md), [MCP guide](docs/integrations/mcp.md) | `./check.sh backend` plus the focused smoke test |
-| Improve the Pi memory extension | `pi/` | [Pi package guide](pi/README.md) | the focused Pi/manual checks plus the affected Go checks |
 | Add compatibility or interoperability coverage | `tests/differential/`, `tests/interop/`, `cmd/tck`, `tools/tck/` | [compatibility gap matrix](docs/compatibility/gap-matrix.md) | focused gate, differential test, or TCK |
 | Improve durability, security, performance, or release checks | `tests/gates/`, `tools/` | [release-readiness contract](docs/compatibility/release-readiness.md) | the affected gate and, when appropriate, `./check.sh release` |
 | Improve documentation or developer tooling | `docs/`, `tools/`, root Markdown files | [developer guide](docs/README.md) | documentation checks plus the affected local check |
@@ -27,7 +26,7 @@ For a full development checkout, use:
 ./tools/bootstrap.sh
 ```
 
-The full repository setup uses Go 1.26.6 or newer and Node.js 22.12.0+, 24.x,
+The full repository setup uses Go 1.26.12 or newer and Node.js 22.12.0+, 24.x,
 or 26+ (the versions supported by Vitest 5).
 You only need the toolchain required by your contribution:
 
@@ -105,22 +104,6 @@ Run `./check.sh backend` and the focused smoke or interoperability test. For
 changes that alter a protocol or compatibility claim, include a regression
 test and update the relevant compatibility documentation.
 
-## Pi memory extension contributions
-
-The Pi extension lives in `pi/` and is loaded directly as TypeScript; it has no
-build step. Read the [Pi package guide](pi/README.md) for installation,
-configuration, and the executable lookup rules.
-
-For focused development, run the extension from the checkout:
-
-```sh
-PI_MEMORY_REPO="$PWD" pi -e ./pi/index.ts
-```
-
-Changes to the extension usually need the corresponding CLI or database checks
-as well, because the extension invokes `gql` and persists native GrafQLite
-databases.
-
 ## Compatibility, interoperability, and release checks
 
 Compatibility work needs more than a local unit test. Keep the relevant
@@ -170,6 +153,23 @@ Run only the checks relevant to the change while iterating, but report the
 commands you ran in the pull request. Reviewers should be able to reproduce
 the stated verification.
 
+## Branches
+
+The project follows git-flow. `master` holds released code and `develop` holds
+the work for the next release.
+
+| Branch | Starts from | Pull request into | Use for |
+| --- | --- | --- | --- |
+| `feature/<name>` | `develop` | `develop` | features, documentation, tooling, and refactoring |
+| `bugfix/<name>` | `develop` | `develop` | fixes for unreleased code |
+| `release/<version>` | `develop` | `master`, then back into `develop` | release preparation, such as `release/1.0.0` |
+| `hotfix/<version>` | `master` | `master`, then back into `develop` | urgent fixes to a released version |
+
+Name a branch in plain words, so that a reader can tell what it changes without
+opening it. Use lowercase words separated by hyphens, for example
+`bugfix/removed-database-option-stays-visible`. Do not use generated names,
+session identifiers, or a bare issue number.
+
 ## Commits
 
 Use a Conventional Commit subject in the form:
@@ -185,7 +185,15 @@ when it makes the affected area clearer, for example `docs(reviews): ...`.
 
 ## Pull requests
 
-- Keep changes focused and explain user-visible behavior.
+- Make each pull request as small as it can be while still passing its checks on
+  its own: one bug, one feature, or one documentation topic. Split unrelated
+  changes, even small ones, into separate pull requests.
+- Give the pull request a Conventional Commit title, because it becomes the
+  commit subject when the pull request is squashed.
+- Link the issue it resolves. GitHub closes issues automatically only for merges
+  into the default branch, so close the issue by hand after merging into
+  `develop`.
+- Explain user-visible behavior.
 - Add regression tests for bugs and compatibility changes.
 - Update the relevant contract or README when behavior or workflow changes.
 - Keep generated web assets in sync with `webapp/src`.

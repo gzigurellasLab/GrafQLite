@@ -10,6 +10,8 @@ from typing import Any
 
 from neo4j import GraphDatabase
 
+from differential_parity import language_prefix, server_info
+
 
 def rows(session: Any, statement: str) -> list[dict[str, Any]]:
     return [dict(record) for record in session.run(statement)]
@@ -145,6 +147,8 @@ def main() -> int:
     relationship_vector_supported: dict[str, bool] = {}
     lookup_indexes: dict[str, list[tuple[Any, ...]]] = {}
     try:
+        neo_version, _ = server_info(neo)
+        language = language_prefix(neo_version, 25)
         # Neo4j creates two token lookup indexes automatically. Their names
         # and IDs are generated, so compare only their stable shape.
         for endpoint, driver, database in (("neo4j", neo, args.neo4j_database), ("gql", gql, args.gql_database)):
@@ -290,7 +294,7 @@ def main() -> int:
                     type_constraint_supported[endpoint] = False
                 try:
                     session.run(
-                        f"CYPHER 25 CREATE CONSTRAINT {names['relationship_type_constraint']} "
+                        f"{language}CREATE CONSTRAINT {names['relationship_type_constraint']} "
                         "FOR ()-[r:InteropRelationshipTypedProbe]-() REQUIRE r.amount IS :: INTEGER"
                     ).consume()
                     relationship_type_supported[endpoint] = True
@@ -298,7 +302,7 @@ def main() -> int:
                     relationship_type_supported[endpoint] = False
                 try:
                     session.run(
-                        f"CYPHER 25 CREATE CONSTRAINT {names['relationship_key_constraint']} "
+                        f"{language}CREATE CONSTRAINT {names['relationship_key_constraint']} "
                         "FOR ()-[r:InteropRelationshipKeyProbe]-() "
                         "REQUIRE (r.tenant, r.id) IS RELATIONSHIP KEY"
                     ).consume()
@@ -438,6 +442,12 @@ def main() -> int:
                     else:
                         after_catalogs[endpoint] = [stable_constraint(row) for row in rows(session, "SHOW CONSTRAINTS") if row.get("name") == conflict_constraint]
                     session.run(cleanup_statement).consume()
+            if neo_version < (5, 26) and all(signature[0] == "SUCCESS" for signature in signatures.values()):
+                # The GQLSTATUS code and wording settled in 5.26. The legacy
+                # notification (code, text, severity, category) is unchanged.
+                print(f"NOT APPLICABLE: {case_name} GQLSTATUS text differs before Neo4j 5.26; "
+                      f"comparing the notification only: neo4j={signatures['neo4j'][2]!r}")
+                signatures = {endpoint: signature[:2] for endpoint, signature in signatures.items()}
             if signatures["neo4j"][0] != "SUCCESS" or signatures["gql"][0] != "SUCCESS" or signatures["neo4j"] != signatures["gql"]:
                 print(f"FAIL {case_name} IF NOT EXISTS outcome/notification: neo4j={signatures['neo4j']!r} gql={signatures['gql']!r}")
                 failures += 1
@@ -471,14 +481,14 @@ def main() -> int:
                 runtime_cases = (
                     (
                         "accept INTEGER relationship property",
-                        "CYPHER 25 CREATE "
+                        f"{language}CREATE "
                         "(:InteropRelationshipTypeAnchor {runId: $runId})-"
                         "[:InteropRelationshipTypedProbe {runId: $runId, amount: 7}]->"
                         "(:InteropRelationshipTypeTarget {runId: $runId})",
                     ),
                     (
                         "reject STRING relationship property",
-                        "CYPHER 25 CREATE "
+                        f"{language}CREATE "
                         "(:InteropRelationshipTypeAnchor {runId: $runId})-"
                         "[:InteropRelationshipTypedProbe {runId: $runId, amount: 'wrong'}]->"
                         "(:InteropRelationshipTypeTarget {runId: $runId})",
@@ -488,21 +498,21 @@ def main() -> int:
                 runtime_cases = (
                     (
                         "accept complete relationship key",
-                        "CYPHER 25 CREATE "
+                        f"{language}CREATE "
                         "(:InteropRelationshipKeyAnchor {runId: $runId})-"
                         "[:InteropRelationshipKeyProbe {runId: $runId, tenant: 'north', id: 1}]->"
                         "(:InteropRelationshipKeyTarget {runId: $runId})",
                     ),
                     (
                         "reject missing relationship-key property",
-                        "CYPHER 25 CREATE "
+                        f"{language}CREATE "
                         "(:InteropRelationshipKeyAnchor {runId: $runId})-"
                         "[:InteropRelationshipKeyProbe {runId: $runId, tenant: 'south'}]->"
                         "(:InteropRelationshipKeyTarget {runId: $runId})",
                     ),
                     (
                         "reject duplicate composite relationship key",
-                        "CYPHER 25 CREATE "
+                        f"{language}CREATE "
                         "(:InteropRelationshipKeyAnchor {runId: $runId})-"
                         "[:InteropRelationshipKeyProbe {runId: $runId, tenant: 'north', id: 1}]->"
                         "(:InteropRelationshipKeyTarget {runId: $runId})",
@@ -624,7 +634,7 @@ def main() -> int:
         point_queries = (
             (
                 "node POINT-index distance predicate",
-                "PROFILE CYPHER 25 MATCH (n:InteropPointPlace) "
+                f"PROFILE {language}MATCH (n:InteropPointPlace) "
                 "USING POINT INDEX SEEK n:InteropPointPlace(location) "
                 "WHERE n.runId = $runId AND "
                 "point.distance(n.location, point({x: 0.0, y: 0.0})) < 2 "
@@ -632,7 +642,7 @@ def main() -> int:
             ),
             (
                 "node POINT-index bounding-box predicate",
-                "PROFILE CYPHER 25 MATCH (n:InteropPointPlace) "
+                f"PROFILE {language}MATCH (n:InteropPointPlace) "
                 "USING POINT INDEX SEEK n:InteropPointPlace(location) "
                 "WHERE n.runId = $runId AND point.withinBBox(n.location, "
                 "point({x: -2.0, y: -1.0}), point({x: 2.0, y: 1.0})) "
@@ -640,7 +650,7 @@ def main() -> int:
             ),
             (
                 "relationship POINT-index distance predicate",
-                "PROFILE CYPHER 25 MATCH (a:InteropPointAnchor)-"
+                f"PROFILE {language}MATCH (a:InteropPointAnchor)-"
                 "[r:InteropPointRoute]->(b:InteropPointTarget) "
                 "USING POINT INDEX SEEK r:InteropPointRoute(location) "
                 "WHERE r.runId = $runId AND "
@@ -649,7 +659,7 @@ def main() -> int:
             ),
             (
                 "relationship POINT-index bounding-box predicate",
-                "PROFILE CYPHER 25 MATCH (a:InteropPointAnchor)-"
+                f"PROFILE {language}MATCH (a:InteropPointAnchor)-"
                 "[r:InteropPointRoute]->(b:InteropPointTarget) "
                 "USING POINT INDEX SEEK r:InteropPointRoute(location) "
                 "WHERE r.runId = $runId AND point.withinBBox(r.location, "
@@ -722,7 +732,13 @@ def main() -> int:
         for option_case in ("unknown key", "wrong dimension", "inverted bounds"):
             neo_code = point_config_error_codes.get("neo4j", {}).get(option_case)
             gql_code = point_config_error_codes.get("gql", {}).get(option_case)
-            if neo_code != gql_code or neo_code != "Neo.ClientError.Statement.ArgumentError":
+            argument_error = "Neo.ClientError.Statement.ArgumentError"
+            if (neo_version < (2025, 0) and neo_code == "Neo.DatabaseError.Statement.ExecutionFailed"
+                    and gql_code == argument_error):
+                # Neo4j 5.x reports this user error as an internal database
+                # error; 2026.x and GrafQLite report it as the client's.
+                print(f"NOT APPLICABLE: Neo4j 5.x reports point index {option_case} as {neo_code}; gql={gql_code}")
+            elif neo_code != gql_code or neo_code != argument_error:
                 print(f"FAIL point index {option_case} error code: neo4j={neo_code!r} gql={gql_code!r}")
                 failures += 1
             else:

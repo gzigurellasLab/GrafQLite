@@ -24,7 +24,9 @@ dependent on a separate service for this use case. GrafQLite keeps the graph
 model and Cypher workflow while making the database local, portable, and
 zero-ops.
 
-It is not a drop-in replacement for Neo4j. Cypher and Bolt compatibility are
+It is not yet a drop-in replacement for Neo4j: 1.0 aims for parity with the
+documented behaviour of Neo4j 5.26 and 2026.x ([ADR
+0001](docs/adr/0001-documented-neo4j-parity-for-1.0.md)). Until then, Cypher and Bolt compatibility are
 deliberately scoped and tracked in the [compatibility gap
 matrix](docs/compatibility/gap-matrix.md). The repository has a 1.0 release
 contract, but a green local test run is not by itself a production-readiness
@@ -41,7 +43,7 @@ For the complete first-run workflow, see the [getting started guide](docs/gettin
 
 ## Quick start
 
-Requires Go 1.26.6 or newer. From a development checkout, build the CLI with
+Requires Go 1.26.12 or newer. From a development checkout, build the CLI with
 `./tools/build.sh`; if you have installed it, use `gql` instead of `./bin/gql`.
 
 ```sh
@@ -54,21 +56,22 @@ Requires Go 1.26.6 or newer. From a development checkout, build the CLI with
   'MATCH (p:Person) RETURN p.name ORDER BY p.name'
 ```
 
-## Pi memory integration
+## Agent memory over MCP
 
-Pi can use GrafQLite as durable long-term memory through the bundled package:
+AI agents can use a GrafQLite database as durable long-term memory through the
+MCP server built into `gql`:
 
 ```sh
-pi install ./pi
+gql mcp /absolute/path/to/memory.gqlite
 ```
 
-See the [Pi memory guide](pi/README.md) for the canonical installation,
-configuration, tools, and development instructions.
+See the [MCP integration guide](docs/integrations/mcp.md) for client
+configuration and the available tools.
 
 ## Documentation
 
 - [Getting started](docs/getting-started.md): install, create, query, serve,
-  back up, and integrate with Pi.
+  back up, and connect an agent over MCP.
 - [CLI reference](docs/cli.md): commands, query parameters, and storage-format
   operations.
 - [Serving and web editor](docs/serving.md): Bolt, browser access,
