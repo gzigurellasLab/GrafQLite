@@ -51,8 +51,10 @@ func validatePlannerIndexHints(g *graph.Graph, q *Query) error {
 			}
 			// An absent index is not an error: missingHintedIndexStatuses reports
 			// it as a warning and the query runs without the hint, as in Neo4j.
-			if hint.IndexType == "TEXT" && hintedIndexExists(g, entityType, token, hint) && !plannerHintHasTextPredicate(match, hint.Variable, hint.Properties) {
-				return fmt.Errorf("cypher: text index hint for %s:%s(%v) requires STARTS WITH, ENDS WITH, or CONTAINS", hint.Variable, hint.Token, hint.Properties)
+			if hint.IndexType == "TEXT" && hintedIndexExists(g, entityType, token, hint) &&
+				!plannerHintHasTextPredicate(match, hint.Variable, hint.Properties) &&
+				!plannerHintHasStringEquality(match, hint.Variable, hint.Properties) {
+				return fmt.Errorf("cypher: text index hint for %s:%s(%v) requires STARTS WITH, ENDS WITH, CONTAINS, or equality with a string", hint.Variable, hint.Token, hint.Properties)
 			}
 			for _, property := range hint.Properties {
 				if !plannerHintPropertyConstrained(match, hint.Variable, property) {
@@ -166,6 +168,47 @@ func plannerHintHasTextPredicate(match MatchClause, variable string, properties 
 	}
 	predicate := extractIndexRangePredicates(match.Patterns, match.Where)[variable][properties[0]]
 	return isTextSearchOperator(predicate.Operator)
+}
+
+// plannerHintHasStringEquality reports whether an equality or IN predicate can
+// use a TEXT index. The compared value must be a string, or an expression whose
+// type is unknown until execution, such as a parameter.
+func plannerHintHasStringEquality(match MatchClause, variable string, properties []string) bool {
+	if len(properties) != 1 {
+		return false
+	}
+	property := properties[0]
+	mayBeString := func(expression Expr) bool {
+		if _, propertyValue := expression.(PropExpr); propertyValue {
+			return false
+		}
+		typ := inferStaticCypherType(nil, expression)
+		return typ == "" || typ == "STRING"
+	}
+	if value := extractIndexEqualityPredicates(match.Patterns, match.Where)[variable][property]; value != nil && mayBeString(value) {
+		return true
+	}
+	if value := patternPropertyValue(match.Patterns, variable, property); value != nil && mayBeString(value) {
+		return true
+	}
+	values := extractIndexMembershipPredicates(match.Patterns, match.Where)[variable][property]
+	if membership, ok := values.(indexMembershipInExpr); ok {
+		values = membership.expression
+	}
+	if values == nil {
+		return false
+	}
+	list, ok := values.(ListExpr)
+	if !ok {
+		typ := inferStaticCypherType(nil, values)
+		return typ == "" || typ == "LIST<STRING>"
+	}
+	for _, element := range list.Elems {
+		if !mayBeString(element) {
+			return false
+		}
+	}
+	return len(list.Elems) != 0
 }
 
 func plannerRelationshipScanHintVariables(match MatchClause) map[string]bool {
@@ -903,29 +946,35 @@ func plannerHintPropertyConstrained(match MatchClause, variable, property string
 	if spatials := extractSpatialIndexPredicates(match.Patterns, match.Where)[variable]; spatials[property].Kind != "" {
 		return true
 	}
-	return patternPropertyConstrained(match.Patterns, variable, property)
+	return patternPropertyValue(match.Patterns, variable, property) != nil
 }
 
-func patternPropertyConstrained(patterns []Pattern, variable, property string) bool {
+// patternPropertyValue returns the value that a pattern's property map requires
+// for the variable, or nil when no map mentions the property.
+func patternPropertyValue(patterns []Pattern, variable, property string) Expr {
 	for _, pattern := range patterns {
 		for _, element := range pattern.Elements {
 			switch value := element.(type) {
 			case NodeElem:
 				if value.Var == variable && value.Props[property] != nil {
-					return true
+					return value.Props[property]
 				}
 			case RelElem:
 				if value.Var == variable && value.Props[property] != nil {
-					return true
+					return value.Props[property]
 				}
 			}
 		}
-		if pattern.Prefix != nil && patternPropertyConstrained([]Pattern{*pattern.Prefix}, variable, property) {
-			return true
+		if pattern.Prefix != nil {
+			if value := patternPropertyValue([]Pattern{*pattern.Prefix}, variable, property); value != nil {
+				return value
+			}
 		}
-		if pattern.Quantified != nil && patternPropertyConstrained([]Pattern{pattern.Quantified.Pattern}, variable, property) {
-			return true
+		if pattern.Quantified != nil {
+			if value := patternPropertyValue([]Pattern{pattern.Quantified.Pattern}, variable, property); value != nil {
+				return value
+			}
 		}
 	}
-	return false
+	return nil
 }

@@ -146,8 +146,8 @@ func TestTextIndexPredicatesUseTextIndexCandidatesAcrossStorageEngines(t *testin
 					t.Fatalf("relationship PROFILE omitted measured TEXT posting work: %#v", relationshipProfile.Profile)
 				}
 			}
-			if _, err := Exec(g, mustParse(t, `CYPHER 25 MATCH (n:Doc) USING TEXT INDEX SEEK n:Doc(title) WHERE n.title = "GraphQLite guide" RETURN n.title`)); err == nil {
-				t.Fatal("TEXT hint with equality instead of a text predicate was accepted")
+			if _, err := Exec(g, mustParse(t, `CYPHER 25 MATCH (n:Doc) USING TEXT INDEX SEEK n:Doc(title) WHERE n.title > "GraphQLite guide" RETURN n.title`)); err == nil {
+				t.Fatal("TEXT hint with a range predicate was accepted")
 			}
 			if _, err := Exec(g, mustParse(t, `MATCH (n:Doc {title: "unrelated"}) SET n.title = "GraphQLite updated"`)); err != nil {
 				t.Fatal(err)
