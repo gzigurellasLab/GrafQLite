@@ -2208,9 +2208,9 @@ func TestSingleFileOptionalMultiInteriorAnchorProfileMeasuresExecutedWorkAfterRe
 	}
 	coldExpansions := coldProfile.OperatorMeasurements[3].MatchPatternHits[0].RelationshipExpansions
 	wantColdExpansions := map[int]cypher.RelationshipExpansionMeasurement{
-		1: {Rows: 3, DBHits: 9, CandidateRelationships: 3, InputRows: 4, InputRowsConsumed: 4, DistinctInputNodes: 4, DistinctExpansionEndpoints: 3, RelationshipGroupProbes: 4, DistinctInputNodesWithPriorRelationshipGroups: 4, MatchedInputRows: 3, EndpointLabelHits: 3, EndpointNodeRecordHits: 3},
+		1: {Rows: 3, DBHits: 9, CandidateRelationships: 3, InputRows: 4, InputRowsConsumed: 4, DistinctInputNodes: 4, DistinctExpansionEndpoints: 3, RelationshipGroupProbes: 4, DistinctInputNodesWithPriorRelationshipGroups: 4, MatchedInputRows: 3, EndpointLabelHits: 3, EndpointNodeRecordHits: 3, AdjacencyReads: 11},
 		3: {Rows: 6, DBHits: 12, CandidateRelationships: 6, InputRows: 6, InputRowsConsumed: 6, DistinctInputNodes: 6, DistinctExpansionEndpoints: 6, DistinctBoundPairs: 3, DistinctBoundPairRelations: 3, MatchedInputRows: 6},
-		5: {Rows: 6, DBHits: 18, CandidateRelationships: 6, InputRows: 3, InputRowsConsumed: 3, DistinctInputNodes: 3, DistinctExpansionEndpoints: 6, RelationshipGroupProbes: 3, DistinctInputNodesWithPriorRelationshipGroups: 3, MatchedInputRows: 3, EndpointLabelHits: 6, EndpointNodeRecordHits: 6},
+		5: {Rows: 6, DBHits: 18, CandidateRelationships: 6, InputRows: 3, InputRowsConsumed: 3, DistinctInputNodes: 3, DistinctExpansionEndpoints: 6, RelationshipGroupProbes: 3, DistinctInputNodesWithPriorRelationshipGroups: 3, MatchedInputRows: 3, EndpointLabelHits: 6, EndpointNodeRecordHits: 6, AdjacencyReads: 12},
 	}
 	if !reflect.DeepEqual(coldExpansions, wantColdExpansions) {
 		t.Fatalf("single-file cold OPTIONAL interior-anchor segment measurements=%#v want=%#v", coldExpansions, wantColdExpansions)
@@ -2228,9 +2228,9 @@ func TestSingleFileOptionalMultiInteriorAnchorProfileMeasuresExecutedWorkAfterRe
 	}
 	gotExpansions := profiled.OperatorMeasurements[3].MatchPatternHits[0].RelationshipExpansions
 	wantExpansions := map[int]cypher.RelationshipExpansionMeasurement{
-		1: {Rows: 3, DBHits: 9, CandidateRelationships: 3, InputRows: 4, InputRowsConsumed: 4, DistinctInputNodes: 4, DistinctExpansionEndpoints: 3, RelationshipGroupProbes: 4, DistinctInputNodesWithPriorRelationshipGroups: 4, MatchedInputRows: 3, EndpointLabelHits: 3, EndpointNodeRecordHits: 3},
+		1: {Rows: 3, DBHits: 9, CandidateRelationships: 3, InputRows: 4, InputRowsConsumed: 4, DistinctInputNodes: 4, DistinctExpansionEndpoints: 3, RelationshipGroupProbes: 4, DistinctInputNodesWithPriorRelationshipGroups: 4, MatchedInputRows: 3, EndpointLabelHits: 3, EndpointNodeRecordHits: 3, AdjacencyReads: 11},
 		3: {Rows: 6, DBHits: 12, CandidateRelationships: 6, InputRows: 6, InputRowsConsumed: 6, DistinctInputNodes: 6, DistinctExpansionEndpoints: 6, DistinctBoundPairs: 3, DistinctBoundPairRelations: 3, MatchedInputRows: 6},
-		5: {Rows: 6, DBHits: 18, CandidateRelationships: 6, InputRows: 3, InputRowsConsumed: 3, DistinctInputNodes: 3, DistinctExpansionEndpoints: 6, RelationshipGroupProbes: 3, DistinctInputNodesWithPriorRelationshipGroups: 3, MatchedInputRows: 3, EndpointLabelHits: 6, EndpointNodeRecordHits: 6},
+		5: {Rows: 6, DBHits: 18, CandidateRelationships: 6, InputRows: 3, InputRowsConsumed: 3, DistinctInputNodes: 3, DistinctExpansionEndpoints: 6, RelationshipGroupProbes: 3, DistinctInputNodesWithPriorRelationshipGroups: 3, MatchedInputRows: 3, EndpointLabelHits: 6, EndpointNodeRecordHits: 6, AdjacencyReads: 12},
 	}
 	if !reflect.DeepEqual(gotExpansions, wantExpansions) {
 		t.Fatalf("single-file OPTIONAL interior-anchor segment measurements=%#v want=%#v", gotExpansions, wantExpansions)
@@ -3488,9 +3488,9 @@ func TestSingleFileRelationshipRangeLimitStopsAtOrderedPrefix(t *testing.T) {
 			hits   int64
 			params cypher.Params
 		}{
-			{`PROFILE MATCH (a)-[r:LINK]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC SKIP 1 LIMIT 2`, [][]any{{int64(98)}, {int64(97)}}, 4, 5, nil},
-			{`PROFILE MATCH (a)-[r:LINK {tenant: 'acme'}]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC LIMIT 2`, [][]any{{int64(98)}, {int64(96)}}, 3, 4, nil},
-			{`PROFILE MATCH (a)-[r:LINK {tenant: $tenant}]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC LIMIT 2`, [][]any{{int64(98)}, {int64(96)}}, 3, 4, cypher.Params{"tenant": "acme"}},
+			{`PROFILE MATCH (a)-[r:LINK]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC SKIP 1 LIMIT 2`, [][]any{{int64(98)}, {int64(97)}}, 3, 4, nil},
+			{`PROFILE MATCH (a)-[r:LINK {tenant: 'acme'}]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC LIMIT 2`, [][]any{{int64(98)}, {int64(96)}}, 2, 3, nil},
+			{`PROFILE MATCH (a)-[r:LINK {tenant: $tenant}]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC LIMIT 2`, [][]any{{int64(98)}, {int64(96)}}, 2, 3, cypher.Params{"tenant": "acme"}},
 		} {
 			result, err := database.QueryParams(test.query, test.params)
 			if err != nil || !reflect.DeepEqual(result.Rows, test.want) {
@@ -5332,10 +5332,8 @@ func TestSingleFileLongQuantifiedPathGroupVariablesSurviveReopen(t *testing.T) {
 			rows, rowsOK := operator["rows"].(int64)
 			dbHits, hitsOK := operator["dbHits"].(int64)
 			measurement := measurementByPosition[positions[sourceSegment]]
-			profileHits := measurement.DBHits
-			if measurement.InputRows > measurement.Rows {
-				profileHits += measurement.InputRows - measurement.Rows
-			}
+			// Each input row charges its node record and relationship chain.
+			profileHits := measurement.AdjacencyReads
 			if !rowsOK || !hitsOK || rows != measurement.Rows || dbHits != profileHits {
 				t.Fatalf("long quantified-path PROFILE segment %d rows/dbHits=%#v/%#v, runtime measurement=%#v; operator=%#v", sourceSegment, operator["rows"], operator["dbHits"], measurement, operator)
 			}
@@ -5437,10 +5435,8 @@ func TestSingleFileExactQuantifiedPathProfileMeasuresBranchingSegmentsAfterReope
 		for sourceSegment, position := range positions {
 			operator := expansions[len(expansions)-1-sourceSegment]
 			measurement := hitsByPosition[position]
-			profileHits := measurement.DBHits
-			if measurement.InputRows > measurement.Rows {
-				profileHits += measurement.InputRows - measurement.Rows
-			}
+			// Each input row charges its node record and relationship chain.
+			profileHits := measurement.AdjacencyReads
 			if operator["rows"] != measurement.Rows || operator["dbHits"] != profileHits {
 				t.Fatalf("branching exact QPP segment %d counters = %v/%v, runtime measurement=%#v", sourceSegment, operator["rows"], operator["dbHits"], measurement)
 			}

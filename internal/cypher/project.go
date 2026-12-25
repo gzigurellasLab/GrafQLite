@@ -15,6 +15,7 @@ type projRow struct {
 	vals   []any
 	src    row
 	aggCtx *EvalCtx // per-group aggregate resolver for ORDER BY (aggregation projections)
+	reads  map[profiledPropertyRead]struct{}
 }
 
 // project evaluates a RETURN projection into a final Result.
@@ -409,6 +410,7 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 	if ctx.projectionStats != nil {
 		ctx.projectionStats.LimitRows = int64(len(out))
 	}
+	ctx.keepProfiledPropertyRows(out)
 	return cols, out, nil
 }
 
@@ -452,6 +454,8 @@ func projectPlain(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]p
 	var out []projRow
 	for _, r := range rows {
 		resetProfiledPropertyReadsForProjectionRow(ctx)
+		reads := ctx.newProfiledPropertyRow()
+		restoreRow := ctx.profilePropertyRow(reads)
 		vals := make([]any, len(proj.Items))
 		for i, item := range proj.Items {
 			propertyHitsBefore := int64(0)
@@ -473,7 +477,8 @@ func projectPlain(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]p
 			}
 			vals[i] = v
 		}
-		out = append(out, projRow{vals: vals, src: r})
+		restoreRow()
+		out = append(out, projRow{vals: vals, src: r, reads: reads})
 	}
 	return out, nil
 }
@@ -488,7 +493,8 @@ func resetProfiledPropertyReadsForProjectionRow(ctx *EvalCtx) {
 type groupState struct {
 	nonAgg map[int]any       // evaluated non-aggregate (grouping-key) values, by item index
 	aggs   map[int]*aggAccum // aggregate accumulators; top-level single-aggregate items use the raw item index as key
-	src    row               // representative source row so nested-agg / ORDER BY can resolve pre-projection variables
+	reads  map[profiledPropertyRead]struct{}
+	src    row // representative source row so nested-agg / ORDER BY can resolve pre-projection variables
 }
 
 // merge folds a freshly accumulated per-row group state into an existing group, combining its accumulators and non-aggregate
@@ -903,6 +909,10 @@ func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []strin
 		if p.aggCtx != nil {
 			effCtx = p.aggCtx
 		}
+		if p.reads == nil {
+			p.reads = ctx.newProfiledPropertyRow()
+		}
+		restoreRow := ctx.profilePropertyRow(p.reads)
 		keys := make([]any, len(order.Items))
 		for j, oi := range order.Items {
 			v, err := evalOrderKey(effCtx, p.src, oi.Expr, cols, p.vals)
@@ -911,6 +921,7 @@ func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []strin
 			}
 			keys[j] = v
 		}
+		restoreRow()
 		rows[i] = sortable{p: p, keys: keys, ordinal: i}
 	}
 	// A selective ordered index can feed rows directly into projection. Verify

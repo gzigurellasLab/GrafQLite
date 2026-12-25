@@ -174,7 +174,7 @@ func executeAdaptiveOrderedLimit(g *graph.Graph, q *Query, p Params, input []row
 		}
 		if profiled, _ := p[profileMeasurementsParam].(bool); profiled {
 			prefixParams[profileDBHitsParam] = &atomic.Int64{}
-			prefixParams[profiledPropertyReadsParam] = &profiledPropertyReadTracker{seen: make(map[profiledPropertyRead]struct{})}
+			prefixParams[profiledPropertyReadsParam] = freshProfiledPropertyReadTracker(p)
 		}
 
 		rows, _, err := runClauses(g, prefixClauses, prefixParams, input)
@@ -246,7 +246,7 @@ func executeAdaptiveOrderedLimit(g *graph.Graph, q *Query, p Params, input []row
 					boundedParams[profileSubqueryCollectorParam] = boundedCollector
 					if profiled, _ := p[profileMeasurementsParam].(bool); profiled {
 						boundedParams[profileDBHitsParam] = &atomic.Int64{}
-						boundedParams[profiledPropertyReadsParam] = &profiledPropertyReadTracker{seen: make(map[profiledPropertyRead]struct{})}
+						boundedParams[profiledPropertyReadsParam] = freshProfiledPropertyReadTracker(p)
 					}
 					boundedRows, _, boundedErr := runClauses(g, boundedClauses, boundedParams, input)
 					if boundedErr != nil {
@@ -353,7 +353,7 @@ func executeAdaptivePartialTopOrderedLimit(g *graph.Graph, q *Query, p Params, i
 		passParams[profileSubqueryCollectorParam] = collector
 		if profiled, _ := p[profileMeasurementsParam].(bool); profiled {
 			passParams[profileDBHitsParam] = &atomic.Int64{}
-			passParams[profiledPropertyReadsParam] = &profiledPropertyReadTracker{seen: make(map[profiledPropertyRead]struct{})}
+			passParams[profiledPropertyReadsParam] = freshProfiledPropertyReadTracker(p)
 		}
 		rows, _, err := runClauses(g, clauses, passParams, input)
 		if err != nil {

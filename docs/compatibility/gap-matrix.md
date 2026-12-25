@@ -15777,8 +15777,60 @@ printed as `NOT APPLICABLE`, accepted only for the exact values observed:
 - the GQLSTATUS text of an `IF NOT EXISTS` no-op differs before 5.26;
 - 5.x rejects `USE $database`, which GrafQLite accepts as an extension.
 
-`planner_self_loop_parity` now runs on Community in the empty default database.
-Rows and root estimates match 5.26, but it still fails on PROFILE: Projection
-and Filter `dbHits` are twice Neo4j's, and 5.26 scans several types with
-`DirectedUnionRelationshipTypesScan` where GrafQLite uses `Distinct` over
-`Union`, the 2026.x plan (issue #74).
+## Neo4j 5.26 Community versus 2026.09 Enterprise planner values (2026-12-25)
+
+Several plan and PROFILE expectations had been measured on Neo4j Enterprise
+2026.09.0, while CI compares with Neo4j 5.26 Community. Where the two disagree,
+GrafQLite now follows 5.26. The 5.26 values below were measured live on
+5.26 Community; the 2026.09 values come from the earlier entries in this file
+and from the tests that asserted them. No 2026.09 server was rerun, and the two
+servers also differ in edition, default runtime (SLOTTED versus PIPELINED), and
+possibly store format, so this table does not say which of these causes a
+difference.
+
+| Area | Neo4j 5.26 Community (followed by default) | Neo4j Enterprise 2026.09.0 | `runtime=pipelined` in GrafQLite |
+| --- | --- | --- | --- |
+| Property and label reads in PROFILE | One hit per read, once per row unless an earlier operator cached the value | A second access per read; a projected value counted once per entity | Keeps the 2026.09 accounting |
+| Label intersection and subtraction scans | Hits of an ordered merge of the label postings | Fixed formula | Uses the 5.26 merge |
+| Ordered range seek under `SKIP`/`LIMIT` | Stops inside the window | Reads one candidate ahead | Keeps the read-ahead |
+| Unbound quantified patterns | One `Repeat(Trail)` | `Repeat(All, Trail)` with `NullifyMetadata` | Uses the 5.26 operators |
+| Quantified pattern correlated with a bound node | `ValueHashJoin`, or `Filter` over `CartesianProduct` when rescanning is cheaper | `Filter` over `CartesianProduct` | Uses the 5.26 operators |
+| `Expand(All)`, `OptionalExpand(All)`, quantified expansion | Node record plus the relationship chain: all of it for up to 50 relationships, else the type groups up to the requested type plus the matches | Matched relationships plus endpoint and input-row reads | Keeps the 2026.09 accounting |
+| Relationship scan over several types | One `DirectedUnionRelationshipTypesScan` or `UndirectedUnionRelationshipTypesScan` | `Distinct` over `Union` over one scan per type | Uses the 5.26 operator |
+| Disconnected node patterns | Cheapest order outermost; the inner branch is rerun, and charged, for every outer row; only outer branches are cached | One pass over each branch | Keeps the previous shape |
+| `ORDER BY` | Sort keys are projected below `Sort`/`Top`; other columns are projected above, so `LIMIT` also limits their reads | Not remeasured | Not measured on 5.26 |
+| `NodeByLabelScan` on an empty or unknown label | One hit | Not remeasured | One hit |
+| Order of `Expand(Into)` joins between several bound anchors | Most selective bound pair first when there is no relationship fan-out | Population and fan-out thresholds | Shares the no-fan-out rule |
+
+Evidence: `planner_membership_parity.py` passes in full and with
+`--profile-only`, as do `planner_label_expr_profile_probe`,
+`planner_label_subtraction_profile`, `planner_self_loop_parity`, and the ten
+CI configurations of `planner_interior_anchor_parity`, all against 5.26
+Community. Focused regressions include `TestProfilePipelinedRuntimeKeepsSecondAccess`,
+`TestProfileChargesProjectedPropertiesPerRow`, `TestLabelPostingMergeScanHits`,
+`TestCorrelatedQPPGroupIndexAnchorHashJoin`,
+`TestSlottedAdjacencyReadsFollowRelationshipChains`,
+`TestIndependentNodeProductNestsSmallestBranchOutermost`,
+`TestSlottedSortPipelineCounters`,
+`TestProfileLabelScanChargesLookupForEmptyLabel`,
+`TestMultiAnchorBoundPairOrderFollowsSelectivity`, and
+`TestProfileDependentMatchFiltersKeepTheirOwnClause`.
+
+The checks above do not cover these known 5.26 differences:
+
+- An unsorted `RETURN` of several properties of one entity uses
+  `CacheProperties` in Neo4j; GrafQLite charges the same total in `Projection`.
+- Disconnected patterns with label expressions, inline predicates or a
+  pushed-down `WHERE`, and `ValueHashJoin` for equalities such as `a.id = b.id`.
+- `LIMIT` streamed into scans, `ORDER BY id(n)` elision, ordered aggregation,
+  and sort keys that are function calls.
+- An equality on the first key of a composite relationship range index plus
+  `ORDER BY` its second key: 5.26 reads every matching entry below a `Top`;
+  GrafQLite uses the index order and stops at `LIMIT`.
+- A quantified pattern correlated with a bound node on a graph small enough for
+  the `Filter` over `CartesianProduct` fallback: 5.26 puts the quantified
+  pattern on the outer side and rescans the anchor; GrafQLite keeps the anchor
+  outside and reports the pattern's hits on the anchor scan.
+- Build side and seed of some OPTIONAL hash joins, `Expand(Into)` in some
+  slotted shapes, start operator and estimates of some multi-hop paths,
+  `RelationshipCountFromCountStore`, and dynamic label or type scans.

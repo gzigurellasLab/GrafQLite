@@ -555,9 +555,6 @@ func TestSubqueryProfileCollectorAggregatesAndClonesRelationshipTypeHits(t *test
 			CandidateRelationships: 7, InputRows: 5, DistinctInputNodes: 4, BoundInputRows: 2, MatchedInputRows: 2,
 			EndpointLabelHits: 1, EndpointNodeRecordHits: 2,
 		}},
-		TypeScanByType: map[string]RelationshipTypeScanProfile{
-			"KNOWS": {Rows: 2, DBHits: 3},
-		},
 	}}}})
 	collector.add([]OperatorMeasurement{{MatchPatternHits: []MatchPatternHits{{
 		OptionalExpandDBHits:   3,
@@ -570,16 +567,8 @@ func TestSubqueryProfileCollectorAggregatesAndClonesRelationshipTypeHits(t *test
 			},
 			3: {Rows: 2, DBHits: 7, CandidateRelationships: 11, InputRows: 4, DistinctInputNodes: 6, BoundInputRows: 1, MatchedInputRows: 4, EndpointLabelHits: 3, EndpointNodeRecordHits: 1},
 		},
-		TypeScanByType: map[string]RelationshipTypeScanProfile{
-			"KNOWS": {Rows: 4, DBHits: 5},
-			"LIKES": {Rows: 1, DBHits: 2},
-		},
 	}}}})
 	measurements := collector.snapshot()
-	profiles := measurements[0].MatchPatternHits[0].TypeScanByType
-	if profiles["KNOWS"] != (RelationshipTypeScanProfile{Rows: 6, DBHits: 8}) || profiles["LIKES"] != (RelationshipTypeScanProfile{Rows: 1, DBHits: 2}) {
-		t.Fatalf("aggregated per-type hits = %#v", profiles)
-	}
 	patternHits := measurements[0].MatchPatternHits[0]
 	if patternHits.OptionalExpandDBHits != 5 || !patternHits.OptionalExpandProfiled {
 		t.Fatalf("aggregated optional-expand hits = %#v", patternHits)
@@ -596,11 +585,6 @@ func TestSubqueryProfileCollectorAggregatesAndClonesRelationshipTypeHits(t *test
 		t.Fatalf("aggregated per-segment expansions = %#v", expansions)
 	}
 	cloned := cloneOperatorMeasurements(measurements)
-	cloneProfiles := cloned[0].MatchPatternHits[0].TypeScanByType
-	cloneProfiles["KNOWS"] = RelationshipTypeScanProfile{}
-	if profiles["KNOWS"] != (RelationshipTypeScanProfile{Rows: 6, DBHits: 8}) {
-		t.Fatalf("cloning relationship type hits aliased source map: source=%#v clone=%#v", profiles, cloneProfiles)
-	}
 	cloneExpansions := cloned[0].MatchPatternHits[0].RelationshipExpansions
 	cloneExpansions[1] = RelationshipExpansionMeasurement{}
 	if expansions[1] != (RelationshipExpansionMeasurement{
@@ -1251,7 +1235,7 @@ func TestBoundSelfLoopExpansionEstimateCountsOnlyMatchingLoops(t *testing.T) {
 		)
 		want := 0.6
 		if strings.Contains(query, ")-[:R|S]-(") {
-			want = 0.7
+			want = 1.2
 		}
 		if !ok || math.Abs(got-want) > 1e-9 {
 			t.Errorf("self-loop planner estimate for %q = %g, %v; want %g rows", query, got, ok, want)
@@ -1337,27 +1321,16 @@ func TestBoundSelfLoopExpansionEstimateCountsOnlyMatchingLoops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	union := findPlanOperatorByType(result.Plan, "Union")
-	if union == nil || math.Abs(union["estimatedRows"].(float64)-0.6) > 1e-9 || math.Abs(result.Plan["estimatedRows"].(float64)-0.6) > 1e-9 {
-		t.Fatalf("EXPLAIN self-loop union/root estimates = %#v / %#v; want 0.6 rows", union, result.Plan["estimatedRows"])
+	scan := findPlanOperatorByType(result.Plan, "DirectedUnionRelationshipTypesScan")
+	if scan == nil || scan["estimatedRows"] != float64(6) || math.Abs(result.Plan["estimatedRows"].(float64)-0.6) > 1e-9 {
+		t.Fatalf("EXPLAIN self-loop union scan/root estimates = %#v / %#v; want 6 and 0.6 rows", scan, result.Plan["estimatedRows"])
 	}
-	branches, ok := union["children"].([]any)
-	if !ok || len(branches) != 2 {
-		t.Fatalf("self-loop UNION children = %#v; want two per-type filters", union["children"])
+	filter := findPlanOperatorByType(result.Plan, "Filter")
+	if filter == nil || math.Abs(filter["estimatedRows"].(float64)-0.6) > 1e-9 {
+		t.Fatalf("self-loop equality filter = %#v; want estimatedRows=0.6", filter)
 	}
-	for _, branchValue := range branches {
-		branch, ok := branchValue.(map[string]any)
-		if !ok || branch["operatorType"] != "Filter" || math.Abs(branch["estimatedRows"].(float64)-0.3) > 1e-9 {
-			t.Fatalf("self-loop branch = %#v; want Filter estimatedRows=0.3", branchValue)
-		}
-		details := branch["args"].(map[string]any)["Details"].(string)
-		if !strings.Contains(details, "a = anon_") {
-			t.Errorf("self-loop equality filter details = %q", details)
-		}
-		scan, ok := branch["children"].([]any)
-		if !ok || len(scan) != 1 || scan[0].(map[string]any)["operatorType"] != "DirectedRelationshipTypeScan" || scan[0].(map[string]any)["estimatedRows"] != float64(3) {
-			t.Errorf("self-loop filter child = %#v; want three-row type scan", branch["children"])
-		}
+	if details := filter["args"].(map[string]any)["Details"].(string); !strings.Contains(details, "a = anon_") {
+		t.Errorf("self-loop equality filter details = %q", details)
 	}
 	singleTypePattern := mustParseT(t, `MATCH (a)-[:R]->(a) RETURN a`).Clauses[0].(MatchClause).Patterns[0]
 	singleTypePlan := relationshipTypeScanPlan(g, singleTypePattern, 2, true)
@@ -1389,49 +1362,21 @@ func TestBoundSelfLoopExpansionEstimateCountsOnlyMatchingLoops(t *testing.T) {
 	if profiled.RowCount() != actual.RowCount() {
 		t.Fatalf("PROFILE self-loop query returned %d rows; MATCH returned %d", profiled.RowCount(), actual.RowCount())
 	}
-	profileUnion := findPlanOperatorByType(profiled.Profile, "Union")
-	profileDistinct := findPlanOperatorByType(profiled.Profile, "Distinct")
-	if profileUnion == nil || profileUnion["rows"] != int64(4) || profileDistinct == nil || profileDistinct["rows"] != int64(4) {
-		t.Fatalf("PROFILE omitted self-loop UNION: %#v", profiled.Profile)
+	profileScan := findPlanOperatorByType(profiled.Profile, "DirectedUnionRelationshipTypesScan")
+	if profileScan == nil || profileScan["rows"] != int64(5) || profileScan["dbHits"] != int64(7) {
+		t.Fatalf("PROFILE self-loop union scan = %#v; want 5 rows and 7 hits", profileScan)
 	}
-	profileBranches, ok := profileUnion["children"].([]any)
-	if !ok || len(profileBranches) != 2 {
-		t.Fatalf("PROFILE self-loop union = %#v", profileUnion)
-	}
-	wantByType := map[string][2]int64{"R": {3, 4}, "S": {2, 3}}
-	for _, branchValue := range profileBranches {
-		branch, ok := branchValue.(map[string]any)
-		if !ok || branch["operatorType"] != "Filter" || branch["rows"] != int64(2) || branch["dbHits"] != int64(0) {
-			t.Fatalf("PROFILE self-loop branch filter = %#v", branchValue)
-		}
-		children, ok := branch["children"].([]any)
-		if !ok || len(children) != 1 {
-			t.Fatalf("PROFILE self-loop filter children = %#v", branch["children"])
-		}
-		scan, ok := children[0].(map[string]any)
-		if !ok || scan["operatorType"] != "DirectedRelationshipTypeScan" || scan["rows"] == nil || scan["dbHits"] == nil {
-			t.Fatalf("PROFILE self-loop scan = %#v", children[0])
-		}
-		details, _ := scan["args"].(map[string]any)
-		typeName := ""
-		if details != nil {
-			typeName, _ = details["Details"].(string)
-		}
-		if strings.Contains(typeName, ":R]") {
-			if scan["rows"] != wantByType["R"][0] || scan["dbHits"] != wantByType["R"][1] {
-				t.Fatalf("PROFILE R self-loop scan = %#v, want rows/dbHits 3/4", scan)
-			}
-		} else if scan["rows"] != wantByType["S"][0] || scan["dbHits"] != wantByType["S"][1] {
-			t.Fatalf("PROFILE S self-loop scan = %#v, want rows/dbHits 2/3", scan)
-		}
+	profileFilter := findPlanOperatorByType(profiled.Profile, "Filter")
+	if profileFilter == nil || profileFilter["rows"] != int64(3) || profileFilter["dbHits"] != int64(4) {
+		t.Fatalf("PROFILE self-loop filter = %#v; want 3 rows and 4 label hits", profileFilter)
 	}
 	propertyProfile, err := Exec(g, mustParseT(t, `PROFILE MATCH (a:Anchor) MATCH (a)-[:R|S]->(a) RETURN a.id`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	projection := findProfileOperatorByType(propertyProfile.Profile, "Projection")
-	if projection == nil || projection["rows"] != int64(3) || projection["dbHits"] != int64(6) {
-		t.Fatalf("PROFILE self-loop property projection = %#v; want rows=3 dbHits=6", projection)
+	if projection == nil || projection["rows"] != int64(3) || projection["dbHits"] != int64(3) {
+		t.Fatalf("PROFILE self-loop property projection = %#v; want rows=3 dbHits=3", projection)
 	}
 }
 
@@ -1840,13 +1785,13 @@ func TestQuantifiedPathStartsFromFilteredNodeCandidates(t *testing.T) {
 	if !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("quantified-path rows = %#v, want %#v", result.Rows, want)
 	}
-	repeat := findPlanOperatorByType(result.Profile, "Repeat(All, Trail)")
+	repeat := findPlanOperatorByType(result.Profile, "Repeat(Trail)")
 	if repeat == nil {
-		t.Fatalf("PROFILE omitted Repeat(All, Trail): %#v", result.Profile)
+		t.Fatalf("PROFILE omitted Repeat(Trail): %#v", result.Profile)
 	}
 	children, _ := repeat["children"].([]any)
-	if repeat["operatorType"] != "Repeat(All, Trail)" || len(children) != 1 {
-		t.Fatalf("PROFILE did not expose one Repeat(All, Trail) pipeline: %#v", repeat)
+	if repeat["operatorType"] != "Repeat(Trail)" || len(children) != 1 {
+		t.Fatalf("PROFILE did not expose one Repeat(Trail) pipeline: %#v", repeat)
 	}
 	inner := children[0].(map[string]any)
 	if findPlanOperatorByType(inner, "Argument") == nil || findPlanOperatorByType(inner, "Expand(All)") == nil {
@@ -1878,7 +1823,7 @@ func TestProfileQuantifiedPathMeasuresEachInnerExpansion(t *testing.T) {
 	if err != nil || result.RowCount() != 1 {
 		t.Fatalf("two-segment quantified PROFILE rows=%d err=%v", result.RowCount(), err)
 	}
-	repeat := findPlanOperatorByType(result.Profile, "Repeat(All, Trail)")
+	repeat := findPlanOperatorByType(result.Profile, "Repeat(Trail)")
 	if repeat == nil || repeat["dbHits"] != int64(0) {
 		t.Fatalf("QPP repeat operator metrics = %#v; want zero traversal hits", repeat)
 	}
@@ -1888,8 +1833,8 @@ func TestProfileQuantifiedPathMeasuresEachInnerExpansion(t *testing.T) {
 	if len(expansions) != 2 {
 		t.Fatalf("two-segment QPP inner expands = %#v", inner)
 	}
-	if expansions[0]["dbHits"] != int64(2) || expansions[1]["dbHits"] != int64(5) {
-		t.Fatalf("mixed-type per-segment QPP dbHits = root/child %#v/%#v, want measured reads plus empty adjacency probes: %#v", expansions[0]["dbHits"], expansions[1]["dbHits"], inner)
+	if expansions[0]["dbHits"] != int64(3) || expansions[1]["dbHits"] != int64(9) {
+		t.Fatalf("mixed-type per-segment QPP dbHits = root/child %#v/%#v, want each node record and its relationship chain: %#v", expansions[0]["dbHits"], expansions[1]["dbHits"], inner)
 	}
 	var totalHits, totalRows int64
 	for _, expansion := range expansions {
@@ -1901,12 +1846,12 @@ func TestProfileQuantifiedPathMeasuresEachInnerExpansion(t *testing.T) {
 		totalHits += hits
 		totalRows += rows
 	}
-	if totalHits != 7 || totalRows != 2 {
-		t.Fatalf("per-segment QPP expansion totals rows=%d dbHits=%d, want two rows and seven PROFILE hits including empty adjacency probes: %#v; measurements=%#v", totalRows, totalHits, expansions, result.OperatorMeasurements)
+	if totalHits != 12 || totalRows != 2 {
+		t.Fatalf("per-segment QPP expansion totals rows=%d dbHits=%d, want two rows and twelve PROFILE hits: %#v; measurements=%#v", totalRows, totalHits, expansions, result.OperatorMeasurements)
 	}
 	segmentHits := result.OperatorMeasurements[0].MatchPatternHits[0].RelationshipExpansions
-	if segmentHits[1] != (RelationshipExpansionMeasurement{Rows: 1, DBHits: 2, InputRows: 4}) ||
-		segmentHits[3] != (RelationshipExpansionMeasurement{Rows: 1, DBHits: 2, InputRows: 1}) {
+	if segmentHits[1] != (RelationshipExpansionMeasurement{Rows: 1, DBHits: 2, InputRows: 4, AdjacencyReads: 9}) ||
+		segmentHits[3] != (RelationshipExpansionMeasurement{Rows: 1, DBHits: 2, InputRows: 1, AdjacencyReads: 3}) {
 		t.Fatalf("mixed-type QPP profile did not preserve runtime candidate/endpoint measurements: %#v", segmentHits)
 	}
 	argument := findPlanOperatorByType(inner, "Argument")
@@ -1914,10 +1859,10 @@ func TestProfileQuantifiedPathMeasuresEachInnerExpansion(t *testing.T) {
 	if argumentRows != 4 || argument["dbHits"] != int64(0) {
 		t.Fatalf("QPP Argument profile rows/hits=%d/%#v, want 4/0: %#v", argumentRows, argument["dbHits"], argument)
 	}
-	nullify := findPlanOperatorByType(result.Profile, "NullifyMetadata")
-	if nullify == nil || nullify["rows"] != int64(1) || nullify["dbHits"] != int64(0) {
-		t.Fatalf("QPP PROFILE NullifyMetadata rows/dbHits = %#v/%#v, want 1/0: %#v", nullify["rows"], nullify["dbHits"], result.Profile)
+	if findPlanOperatorByType(result.Profile, "NullifyMetadata") != nil {
+		t.Fatalf("Neo4j 5.26 has no NullifyMetadata above the QPP: %#v", result.Profile)
 	}
+
 	var endpointLabelRows int64
 	for _, filter := range findPlanOperatorsByType(inner, "Filter") {
 		args, _ := filter["args"].(map[string]any)
@@ -1931,14 +1876,8 @@ func TestProfileQuantifiedPathMeasuresEachInnerExpansion(t *testing.T) {
 	for _, filter := range findPlanOperatorsByType(inner, "Filter") {
 		rows, rowsOK := filter["rows"].(int64)
 		dbHits, hitsOK := filter["dbHits"].(int64)
-		wantHits := rows
-		args, _ := filter["args"].(map[string]any)
-		details, _ := args["Details"].(string)
-		if strings.HasSuffix(details, ":QPPProfile") {
-			wantHits = rows * 2 // Neo4j counts label-token lookup and membership check.
-		}
-		if !rowsOK || !hitsOK || dbHits != wantHits {
-			t.Fatalf("QPP inner Filter rows/dbHits = %v/%v, want %d measured hits: %#v", filter["rows"], filter["dbHits"], wantHits, filter)
+		if !rowsOK || !hitsOK || dbHits != rows {
+			t.Fatalf("QPP inner Filter rows/dbHits = %v/%v, want one hit per row: %#v", filter["rows"], filter["dbHits"], filter)
 		}
 	}
 }
@@ -1958,7 +1897,7 @@ func TestQPPFilterProfileDBHits(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := qppFilterProfileDBHits(test.filter, test.rows); got != test.want {
+			if got := qppFilterProfileDBHits(test.filter, test.rows, false); got != test.want {
 				t.Fatalf("qppFilterProfileDBHits(%#v, %d) = %d, want %d", test.filter, test.rows, got, test.want)
 			}
 		})
@@ -1977,7 +1916,7 @@ func TestQPPExpansionProfileDBHits(t *testing.T) {
 		{name: "saturates", measurement: RelationshipExpansionMeasurement{InputRows: math.MaxInt64, Rows: 0, DBHits: 1}, want: math.MaxInt64},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := qppExpansionProfileDBHits(test.measurement); got != test.want {
+			if got := qppExpansionProfileDBHits(test.measurement, true); got != test.want {
 				t.Fatalf("qppExpansionProfileDBHits(%#v) = %d, want %d", test.measurement, got, test.want)
 			}
 		})
@@ -2001,7 +1940,7 @@ func TestProfileQuantifiedPathChargesFailedAdjacencyProbe(t *testing.T) {
 	if err != nil || result.RowCount() != 0 {
 		t.Fatalf("PROFILE quantified path without its second edge yielded %d rows, err=%v", result.RowCount(), err)
 	}
-	repeat := findPlanOperatorByType(result.Profile, "Repeat(All, Trail)")
+	repeat := findPlanOperatorByType(result.Profile, "Repeat(Trail)")
 	if repeat == nil {
 		t.Fatalf("PROFILE omitted Repeat(Trail): %#v", result.Profile)
 	}
@@ -2009,7 +1948,7 @@ func TestProfileQuantifiedPathChargesFailedAdjacencyProbe(t *testing.T) {
 	if len(expansions) != 2 {
 		t.Fatalf("PROFILE inner expansion count = %d, want two: %#v", len(expansions), repeat)
 	}
-	if expansions[0]["rows"] != int64(0) || expansions[0]["dbHits"] != int64(1) || expansions[1]["dbHits"] == int64(0) {
+	if expansions[0]["rows"] != int64(0) || expansions[0]["dbHits"] != int64(3) || expansions[1]["dbHits"] != int64(4) {
 		t.Fatalf("PROFILE did not charge the failed adjacency probe on the empty QPP segment: %#v", expansions)
 	}
 }
@@ -2915,7 +2854,7 @@ func TestProfileSlottedUnwindExpansionChargesEachIncomingRow(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantRows := int64(6 * copies)
-			wantHits := wantRows + int64(2*4*copies)
+			wantHits := wantRows + int64(4*copies)
 			expansion := findPlanOperatorByType(result.Profile, "Expand(All)")
 			if result.RowCount() != int(wantRows) || expansion == nil || expansion["rows"] != wantRows || expansion["dbHits"] != wantHits {
 				t.Fatalf("%d-copy PROFILE resultRows=%d Expand(All)=%#v, want %d rows/%d dbHits", copies, result.RowCount(), expansion, wantRows, wantHits)
@@ -3001,21 +2940,21 @@ func TestNamedEndpointFilterDoesNotOverrideInteriorFixedPathProfile(t *testing.T
 
 func TestRecordQuantifiedRelationshipExpansionTracksSourcePosition(t *testing.T) {
 	var noMeasurements *MatchPatternHits
-	recordQuantifiedRelationshipExpansion(nil, 1, 2, 3, 4)
-	recordQuantifiedRelationshipExpansion(&EvalCtx{}, 1, 2, 3, 4)
+	recordQuantifiedRelationshipExpansion(nil, 1, 2, 3, 4, 5)
+	recordQuantifiedRelationshipExpansion(&EvalCtx{}, 1, 2, 3, 4, 5)
 
 	measurements := MatchPatternHits{}
 	ctx := &EvalCtx{
 		matchPatternHits:                &measurements,
 		matchPatternRelationshipIndexes: map[int]int{3: 1},
 	}
-	recordQuantifiedRelationshipExpansion(ctx, 3, 4, 2, 7)
+	recordQuantifiedRelationshipExpansion(ctx, 3, 4, 2, 7, 0)
 	if got := measurements.RelationshipExpansions[1]; got != (RelationshipExpansionMeasurement{InputRows: 4, Rows: 2, DBHits: 7}) || measurements.Expand != 7 {
 		t.Fatalf("remapped quantified segment measurement = %#v; aggregate dbHits=%d", got, measurements.Expand)
 	}
 
 	ctx.matchPatternHits = noMeasurements
-	recordQuantifiedRelationshipExpansion(ctx, 1, 1, 1, 1)
+	recordQuantifiedRelationshipExpansion(ctx, 1, 1, 1, 1, 0)
 	if len(measurements.RelationshipExpansions) != 1 || measurements.Expand != 7 {
 		t.Fatalf("quantified segment without a profile collector changed measurements: %#v", measurements)
 	}
@@ -3041,7 +2980,7 @@ func TestProfileQuantifiedPathMeasuresThreeMixedSegments(t *testing.T) {
 	if err != nil || result.RowCount() != 1 {
 		t.Fatalf("three-segment quantified PROFILE rows=%d err=%v", result.RowCount(), err)
 	}
-	repeat := findPlanOperatorByType(result.Profile, "Repeat(All, Trail)")
+	repeat := findPlanOperatorByType(result.Profile, "Repeat(Trail)")
 	if repeat == nil || repeat["dbHits"] != int64(0) {
 		t.Fatalf("three-segment QPP repeat metrics = %#v", repeat)
 	}
@@ -3060,7 +2999,7 @@ func TestProfileQuantifiedPathMeasuresThreeMixedSegments(t *testing.T) {
 		if hits <= 0 || rows <= 0 {
 			t.Fatalf("three-segment QPP expansion %d has no profile: %#v", sourceIndex, expansion)
 		}
-		if got := measurements[sourceIndex*2+1]; qppExpansionProfileDBHits(got) != hits || got.Rows != rows {
+		if got := measurements[sourceIndex*2+1]; qppExpansionProfileDBHits(got, true) != hits || got.Rows != rows {
 			t.Fatalf("three-segment QPP source measurement %d = %#v, operator=%#v", sourceIndex, got, expansion)
 		}
 		totalHits += hits
@@ -3207,19 +3146,19 @@ func TestProfileUnboundQuantifiedPatternBranchRejectsIncompatibleTrees(t *testin
 		"expansion-count mismatch": repeat([]any{map[string]any{"operatorType": "NodeByLabelScan", "children": []any{map[string]any{"operatorType": "Argument"}}}}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if profileUnboundQuantifiedPatternBranch(root, hits) {
+			if profileUnboundQuantifiedPatternBranch(root, hits, false) {
 				t.Fatalf("accepted incompatible plan tree: %#v", root)
 			}
 		})
 	}
-	if profileUnboundQuantifiedPatternBranch(map[string]any{"operatorType": "NodeByLabelScan"}, MatchPatternHits{}) {
+	if profileUnboundQuantifiedPatternBranch(map[string]any{"operatorType": "NodeByLabelScan"}, MatchPatternHits{}, false) {
 		t.Fatal("accepted an empty relationship-expansion measurement")
 	}
 	for name, root := range map[string]map[string]any{
 		"nil child": repeat([]any{nil, map[string]any{"operatorType": "Expand(All)"}}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if profileUnboundQuantifiedPatternBranch(root, hits) {
+			if profileUnboundQuantifiedPatternBranch(root, hits, false) {
 				t.Fatalf("accepted a plan with an invalid child: %#v", root)
 			}
 		})
@@ -3230,7 +3169,7 @@ func TestProfileUnboundQuantifiedPatternBranchRejectsIncompatibleTrees(t *testin
 		}}}),
 		map[string]any{"operatorType": "Argument"},
 	}}
-	if !profileUnboundQuantifiedPatternBranch(root, hits) {
+	if !profileUnboundQuantifiedPatternBranch(root, hits, false) {
 		t.Fatalf("failed to find a valid QPP repeat under a plan root: %#v", root)
 	}
 	minimalRepeat := map[string]any{"operatorType": "Repeat(Trail)", "children": []any{
@@ -3240,7 +3179,7 @@ func TestProfileUnboundQuantifiedPatternBranchRejectsIncompatibleTrees(t *testin
 			map[string]any{"operatorType": "NullifyMetadata", "children": []any{map[string]any{"operatorType": "Argument"}}},
 		}},
 	}}
-	if !profileUnboundQuantifiedPatternBranch(minimalRepeat, hits) {
+	if !profileUnboundQuantifiedPatternBranch(minimalRepeat, hits, false) {
 		t.Fatalf("rejected compatible QPP plan without a separate outer scan: %#v", minimalRepeat)
 	}
 }
@@ -3324,19 +3263,19 @@ func TestDescribeUnboundQuantifiedPatternPlanUsesSingleTrailPipeline(t *testing.
 	if !ok || plan["operatorType"] != "Filter" || plan["args"].(map[string]any)["Details"] != "end:End" {
 		t.Fatalf("labeled QPP plan = %#v, ok=%t", plan, ok)
 	}
-	repeat := findPlanOperatorByType(plan, "Repeat(All, Trail)")
-	if repeat == nil || len(repeat["children"].([]any)) != 1 || findPlanOperatorByType(plan, "NullifyMetadata") == nil {
-		t.Fatalf("QPP was not represented by one NullifyMetadata/Repeat(All, Trail) pipeline: %#v", plan)
+	repeat := findPlanOperatorByType(plan, "Repeat(Trail)")
+	if repeat == nil || len(repeat["children"].([]any)) != 1 || findPlanOperatorByType(plan, "NullifyMetadata") != nil {
+		t.Fatalf("QPP was not represented by one Repeat(Trail) pipeline: %#v", plan)
 	}
 	seedChild := repeat["children"].([]any)[0].(map[string]any)
 	if seedChild["operatorType"] != "NodeByLabelScan" || findPlanOperatorByType(seedChild, "Argument") == nil || findPlanOperatorByType(seedChild, "Expand(All)") == nil {
-		t.Fatalf("Repeat(All, Trail) seed pipeline omitted scan/inner operators: %#v", repeat)
+		t.Fatalf("Repeat(Trail) seed pipeline omitted scan/inner operators: %#v", repeat)
 	}
 	if _, ok := plan["__gqlQPPFilterRole"]; !ok {
 		t.Fatalf("outer endpoint label filter lacks its PROFILE role: %#v", plan)
 	}
 	optionalPlan, ok := describeUnboundQuantifiedPatternPlan(g, nil, pattern, inner, map[string]any{"operatorType": "NodeByLabelScan", "children": []any{}}, 3, "qpp", true, true)
-	if !ok || optionalPlan["operatorType"] != "Optional" || findPlanOperatorByType(optionalPlan, "Repeat(All, Trail)") == nil || findPlanOperatorByType(optionalPlan, "NullifyMetadata") == nil || findPlanOperatorByType(optionalPlan, "Expand(All)") == nil {
+	if !ok || optionalPlan["operatorType"] != "Optional" || findPlanOperatorByType(optionalPlan, "Repeat(Trail)") == nil || findPlanOperatorByType(optionalPlan, "NullifyMetadata") != nil || findPlanOperatorByType(optionalPlan, "Expand(All)") == nil {
 		t.Fatalf("optional QPP plan did not retain the Optional/Repeat/Expand pipeline: %#v, ok=%t", optionalPlan, ok)
 	}
 
@@ -3347,7 +3286,7 @@ func TestDescribeUnboundQuantifiedPatternPlanUsesSingleTrailPipeline(t *testing.
 	unlabeled.Elements[2] = end
 	unlabeledPattern := Pattern{Quantified: &QuantifiedPattern{Pattern: unlabeled, Min: 1, Max: 2}}
 	unlabeledPlan, ok := describeUnboundQuantifiedPatternPlan(g, nil, unlabeledPattern, unlabeled, map[string]any{"operatorType": "AllNodesScan"}, 3, "qpp", false, false)
-	if !ok || unlabeledPlan["operatorType"] != "NullifyMetadata" || findPlanOperatorByType(unlabeledPlan, "Repeat(All, Trail)") == nil {
+	if !ok || unlabeledPlan["operatorType"] != "Repeat(Trail)" {
 		t.Fatalf("unlabeled endpoint plan = %#v, ok=%t", unlabeledPlan, ok)
 	}
 	for name, bad := range map[string]struct {
@@ -3453,7 +3392,7 @@ func TestQuantifiedPathEstimatesIncludeEveryHopAndRepeatedNodeFilters(t *testing
 	if len(profiled.Rows) != 1 || !reflect.DeepEqual(profiled.Rows, [][]any{{int64(1)}}) {
 		t.Fatalf("PROFILE changed quantified-path results: rows=%#v", profiled.Rows)
 	}
-	repeat := findPlanOperatorByType(profiled.Profile, "Repeat(All, Trail)")
+	repeat := findPlanOperatorByType(profiled.Profile, "Repeat(Trail)")
 	if repeat == nil || repeat["rows"] != int64(1) {
 		t.Fatalf("PROFILE omitted actual quantified-path rows: %#v", profiled.Profile)
 	}
@@ -4025,12 +3964,12 @@ func TestQuantifiedPathProfileTracksRepeatedSegmentExpansions(t *testing.T) {
 		t.Fatalf("PROFILE result/measurements = %#v / %#v", profiled.Rows, profiled.OperatorMeasurements)
 	}
 	expansions := profiled.OperatorMeasurements[0].MatchPatternHits[0].RelationshipExpansions
-	if expansions[1] != (RelationshipExpansionMeasurement{Rows: 4, DBHits: 8, InputRows: 6}) ||
-		expansions[3] != (RelationshipExpansionMeasurement{Rows: 2, DBHits: 4, InputRows: 4}) {
+	if expansions[1] != (RelationshipExpansionMeasurement{Rows: 4, DBHits: 8, InputRows: 6, AdjacencyReads: 18}) ||
+		expansions[3] != (RelationshipExpansionMeasurement{Rows: 2, DBHits: 4, InputRows: 4, AdjacencyReads: 12}) {
 		t.Fatalf("QPP PROFILE expansion measurements = %#v", expansions)
 	}
 	planExpansions := findPlanOperatorsByType(profiled.Profile, "Expand(All)")
-	if len(planExpansions) != 2 || planExpansions[0]["dbHits"] != int64(6) || planExpansions[1]["dbHits"] != int64(10) {
+	if len(planExpansions) != 2 || planExpansions[0]["dbHits"] != int64(12) || planExpansions[1]["dbHits"] != int64(18) {
 		t.Fatalf("QPP PROFILE expansion operators = %#v", profiled.Profile)
 	}
 }
@@ -4157,7 +4096,7 @@ func TestExplainPropagatesSkipAndLimitCardinality(t *testing.T) {
 	profileTop := findPlanOperatorByType(profiled.Profile, "Top")
 	profileSkip := findPlanOperatorByType(profiled.Profile, "Skip")
 	profileSort := findPlanOperatorByType(profiled.Profile, "Sort")
-	if profileTop == nil || profileSkip == nil || profileSort != nil || profileTop["rows"] != int64(3) || profileSkip["rows"] != int64(3) {
+	if profileTop == nil || profileSkip == nil || profileSort != nil || profileTop["rows"] != int64(3) || profileSkip["rows"] != int64(2) {
 		t.Fatalf("PROFILE did not attribute actual projection, skip, and limit rows: %#v", profiled.Profile)
 	}
 	profiledWith, err := Exec(g, mustParseT(t, `PROFILE MATCH (n:Page) WITH n.name AS name ORDER BY name SKIP 1 LIMIT 2 RETURN name`))
@@ -4167,7 +4106,7 @@ func TestExplainPropagatesSkipAndLimitCardinality(t *testing.T) {
 	profileWithTop := findPlanOperatorByType(profiledWith.Profile, "Top")
 	profileWithSkip := findPlanOperatorByType(profiledWith.Profile, "Skip")
 	profileWithSort := findPlanOperatorByType(profiledWith.Profile, "Sort")
-	if profileWithTop == nil || profileWithSkip == nil || profileWithSort != nil || profileWithTop["rows"] != int64(3) || profileWithSkip["rows"] != int64(3) {
+	if profileWithTop == nil || profileWithSkip == nil || profileWithSort != nil || profileWithTop["rows"] != int64(3) || profileWithSkip["rows"] != int64(2) {
 		t.Fatalf("PROFILE WITH did not attribute actual projection, skip, and limit rows: %#v", profiledWith.Profile)
 	}
 }
@@ -4296,7 +4235,7 @@ func TestExplainAndProfileUseTopForOrderedLimit(t *testing.T) {
 
 	// A MATCH that extends an existing row must preserve variables from earlier
 	// clauses in its physical identifiers. Otherwise the following identity
-	// WITH incorrectly retains a Projection before Top.
+	// WITH incorrectly projects those variables again before Top.
 	matchGraph := graph.New()
 	if _, err := Exec(matchGraph, mustParseT(t, `CREATE (:PlanIdentityA {rank: 1})-[:PLAN_IDENTITY_R]->(:PlanIdentityB)-[:PLAN_IDENTITY_S]->(:PlanIdentityC)`)); err != nil {
 		t.Fatal(err)
@@ -4312,8 +4251,8 @@ func TestExplainAndProfileUseTopForOrderedLimit(t *testing.T) {
 		t.Fatalf("EXPLAIN multi-clause identity WITH omitted Top: %#v", matchIdentityPlan.Plan)
 	}
 	matchIdentityInput := matchIdentityTop["children"].([]any)[0].(map[string]any)
-	if matchIdentityInput["operatorType"] == "Projection" {
-		t.Fatalf("EXPLAIN multi-clause identity WITH retained a redundant projection: %#v", matchIdentityPlan.Plan)
+	if details := matchIdentityInput["args"].(map[string]any)["Details"]; matchIdentityInput["operatorType"] != "Projection" || details != "a.rank AS `a.rank`" {
+		t.Fatalf("EXPLAIN multi-clause identity WITH input = %#v; want only the sort key projected", matchIdentityInput)
 	}
 }
 
@@ -4424,8 +4363,8 @@ func TestExplainAndProfileIncludeFixedRelationshipExpansion(t *testing.T) {
 		t.Fatalf("PROFILE did not attribute measured MATCH hits to DirectedRelationshipTypeScan: %#v", profiled.Profile)
 	}
 	endpointFilter := findPlanOperatorByType(profiled.Profile, "Filter")
-	if endpointFilter == nil || endpointFilter["rows"] != int64(1) || endpointFilter["dbHits"] != int64(4) {
-		t.Fatalf("PROFILE relationship endpoint-label Filter = %#v; want one row and four endpoint label hits; measurements=%#v", endpointFilter, profiled.OperatorMeasurements)
+	if endpointFilter == nil || endpointFilter["rows"] != int64(1) || endpointFilter["dbHits"] != int64(2) {
+		t.Fatalf("PROFILE relationship endpoint-label Filter = %#v; want one row and two endpoint label hits; measurements=%#v", endpointFilter, profiled.OperatorMeasurements)
 	}
 	scan := findPlanOperatorByType(profiled.Profile, "NodeByLabelScan")
 	if scan != nil {
@@ -4456,8 +4395,8 @@ func TestProfileRelationshipScanEndpointLabelsShortCircuit(t *testing.T) {
 	}
 	scan := findPlanOperatorByType(profiled.Profile, "DirectedRelationshipTypeScan")
 	filter := findPlanOperatorByType(profiled.Profile, "Filter")
-	if scan == nil || scan["rows"] != int64(4) || scan["dbHits"] != int64(5) || filter == nil || filter["rows"] != int64(2) || filter["dbHits"] != int64(12) {
-		t.Fatalf("selective relationship scan profile scan=%#v filter=%#v; want 4/5 and 2/12", scan, filter)
+	if scan == nil || scan["rows"] != int64(4) || scan["dbHits"] != int64(5) || filter == nil || filter["rows"] != int64(2) || filter["dbHits"] != int64(6) {
+		t.Fatalf("selective relationship scan profile scan=%#v filter=%#v; want 4/5 and 2/6", scan, filter)
 	}
 }
 
@@ -4561,8 +4500,8 @@ func TestProfileRelationshipTypePredicateCountsFilterDBHits(t *testing.T) {
 		t.Fatal(err)
 	}
 	filter := findPlanOperatorByType(profiled.Profile, "Filter")
-	if filter == nil || filter["rows"] != int64(2) || filter["dbHits"] != int64(0) {
-		t.Fatalf("relationship-type Filter profile = %#v; want two rows and zero separately attributed dbHits", filter)
+	if filter == nil || filter["rows"] != int64(2) || filter["dbHits"] != int64(4) {
+		t.Fatalf("relationship-type Filter profile = %#v; want two rows and one hit per scanned row", filter)
 	}
 }
 
@@ -4585,17 +4524,17 @@ func TestProfileFilterUsesLabelExpressionScan(t *testing.T) {
 			}
 		})
 	}
-	attachProfileFilterRows(nil, nil)
+	attachProfileFilterRows(nil, nil, false)
 }
 
 func TestProfileLabelScanDoesNotDoubleCountResidualFilterHits(t *testing.T) {
 	filter := map[string]any{"children": []any{map[string]any{"operatorType": "UnionNodeByLabelsScan"}}}
 	withoutResidualRead := OperatorMeasurement{FilterInputRows: 700}
-	if got := profileFilterDBHits(filter, withoutResidualRead); got != 700 {
+	if got := profileFilterDBHits(filter, withoutResidualRead, false); got != 700 {
 		t.Fatalf("label-only filter dbHits = %d, want input-row count 700", got)
 	}
 	withResidualRead := OperatorMeasurement{FilterInputRows: 700, FilterDBHits: 700}
-	if got := profileFilterDBHits(filter, withResidualRead); got != 700 {
+	if got := profileFilterDBHits(filter, withResidualRead, false); got != 700 {
 		t.Fatalf("label scan plus residual property-filter dbHits = %d, want residual-only 700", got)
 	}
 }
@@ -4744,7 +4683,7 @@ func TestUndirectedRelationshipTypeScanPreservesOrientationsAndSelfLoops(t *test
 		t.Fatal(err)
 	}
 	scan := findPlanOperatorByType(explained.Plan, "UndirectedRelationshipTypeScan")
-	if scan == nil || scan["estimatedRows"] != float64(3) {
+	if scan == nil || scan["estimatedRows"] != float64(6) {
 		t.Fatalf("EXPLAIN undirected type scan = %#v, plan=%#v", scan, explained.Plan)
 	}
 
@@ -4785,11 +4724,9 @@ func TestRelationshipTypeScanUnionsAndDeduplicatesTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	distinct := findPlanOperatorByType(explained.Plan, "Distinct")
-	union := findPlanOperatorByType(explained.Plan, "Union")
-	leaves := findPlanOperatorsByType(explained.Plan, "UndirectedRelationshipTypeScan")
-	if distinct == nil || distinct["estimatedRows"] != float64(5) || union == nil || len(leaves) != 2 {
-		t.Fatalf("multi-type EXPLAIN did not expose Distinct > Union > per-type scans: %#v", explained.Plan)
+	scan := findPlanOperatorByType(explained.Plan, "UndirectedUnionRelationshipTypesScan")
+	if scan == nil || scan["estimatedRows"] != float64(12) || scan["args"].(map[string]any)["Details"] != "(a)-[:KNOWS|LIKES]-(b)" {
+		t.Fatalf("multi-type EXPLAIN did not expose one union scan: %#v", explained.Plan)
 	}
 	profiled, err := Exec(g, mustParseT(t, `PROFILE `+query))
 	if err != nil {
@@ -4799,16 +4736,9 @@ func TestRelationshipTypeScanUnionsAndDeduplicatesTypes(t *testing.T) {
 	if !reflect.DeepEqual(profiled.Rows, want) {
 		t.Fatalf("multi-type scan rows = %#v, want %#v", profiled.Rows, want)
 	}
-	distinct = findPlanOperatorByType(profiled.Profile, "Distinct")
-	union = findPlanOperatorByType(profiled.Profile, "Union")
-	leaves = findPlanOperatorsByType(profiled.Profile, "UndirectedRelationshipTypeScan")
-	if distinct == nil || distinct["rows"] != int64(5) || distinct["dbHits"] != int64(0) ||
-		union == nil || union["rows"] != int64(5) || union["dbHits"] != int64(0) || len(leaves) != 2 {
-		t.Fatalf("multi-type PROFILE union tree = %#v", profiled.Profile)
-	}
-	if leaves[0]["dbHits"] != int64(2) || leaves[1]["dbHits"] != int64(3) ||
-		leaves[0]["rows"] != int64(2) || leaves[1]["rows"] != int64(3) {
-		t.Fatalf("per-type PROFILE scans = %#v; want 2/2 and 3/3 row/hit metrics", leaves)
+	scan = findPlanOperatorByType(profiled.Profile, "UndirectedUnionRelationshipTypesScan")
+	if scan == nil || scan["rows"] != int64(5) || scan["dbHits"] != int64(5) {
+		t.Fatalf("multi-type PROFILE union scan = %#v; want 5 rows and 5 hits (three relationships, two types)", scan)
 	}
 }
 
@@ -4819,9 +4749,8 @@ func TestDirectedRelationshipTypeUnionScanPlan(t *testing.T) {
 		NodeElem{Var: "b"},
 	}}
 	plan := relationshipTypeScanPlan(graph.New(), pattern, 7, true)
-	union := findPlanOperatorByType(plan, "Union")
-	leaves := findPlanOperatorsByType(plan, "DirectedRelationshipTypeScan")
-	if plan["operatorType"] != "Distinct" || union == nil || len(leaves) != 2 {
+	if plan["operatorType"] != "DirectedUnionRelationshipTypesScan" || len(plan["children"].([]any)) != 0 ||
+		plan["args"].(map[string]any)["Details"] != "(a)-[r:KNOWS|LIKES]->(b)" {
 		t.Fatalf("directed union type scan plan = %#v", plan)
 	}
 }
@@ -4914,13 +4843,12 @@ func TestRelationshipTypeScanPlanBranchesAndEndpointFilters(t *testing.T) {
 	}}
 	plan := relationshipTypeScanPlan(nil, incoming, 7, true)
 	filter := findPlanOperatorByType(plan, "Filter")
-	union := findPlanOperatorByType(plan, "Union")
-	scan := findPlanOperatorByType(plan, "DirectedRelationshipTypeScan")
-	if filter == nil || filter["__gqlProfileRelationshipTypeFilter"] != true || union == nil || scan == nil {
+	scan := findPlanOperatorByType(plan, "DirectedUnionRelationshipTypesScan")
+	if filter == nil || filter["__gqlProfileRelationshipTypeFilter"] != true || scan == nil {
 		t.Fatalf("incoming multi-type plan lost endpoint filter or combined scan: %#v", plan)
 	}
-	if details := scan["args"].(map[string]any)["Details"]; details != "(b)-[r:KNOWS]->(a)" {
-		t.Fatalf("incoming per-type scan details = %#v", details)
+	if details := scan["args"].(map[string]any)["Details"]; details != "(b)-[r:KNOWS|LIKES]->(a)" {
+		t.Fatalf("incoming union scan details = %#v", details)
 	}
 	if got := distinctRelationshipTypes([]string{"KNOWS", "LIKES", "KNOWS"}); !reflect.DeepEqual(got, []string{"KNOWS", "LIKES"}) {
 		t.Fatalf("distinct relationship types = %#v", got)
@@ -4932,7 +4860,7 @@ func TestRelationshipTypeScanPlanBranchesAndEndpointFilters(t *testing.T) {
 		wantTypes int
 	}{
 		{name: "single undirected type", rel: RelElem{Types: []string{"KNOWS"}, Dir: DirEither}, wantScan: "UndirectedRelationshipTypeScan", wantTypes: 1},
-		{name: "multiple undirected types", rel: RelElem{Types: []string{"KNOWS", "LIKES"}, Dir: DirEither}, wantScan: "UndirectedRelationshipTypeScan", wantTypes: 2},
+		{name: "multiple undirected types", rel: RelElem{Types: []string{"KNOWS", "LIKES"}, Dir: DirEither}, wantScan: "UndirectedUnionRelationshipTypesScan", wantTypes: 1},
 		{name: "untyped undirected", rel: RelElem{Dir: DirEither}, wantScan: "UndirectedAllRelationshipsScan", wantTypes: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -4959,7 +4887,7 @@ func TestProfileRelationshipTypeScanBranchAccounting(t *testing.T) {
 		}},
 	}
 	hits := MatchPatternHits{Expand: 3, TypeScanRows: 5, TypeScanTokenHits: 2, Other: 6, MatchedRows: 2}
-	if !profileRelationshipTypeScanBranch(root, hits) {
+	if !profileRelationshipTypeScanBranch(root, hits, false) {
 		t.Fatal("relationship type scan branch was not recognized")
 	}
 	children := root["children"].([]any)
@@ -4971,10 +4899,10 @@ func TestProfileRelationshipTypeScanBranchAccounting(t *testing.T) {
 		t.Fatalf("relationship type filter metrics = %#v, want 2 rows and 4 residual hits", root)
 	}
 	fallback := map[string]any{"__gqlProfileRelationshipTypeScan": true}
-	if !profileRelationshipTypeScanBranch(fallback, MatchPatternHits{Expand: 4}) || fallback["rows"] != int64(4) {
+	if !profileRelationshipTypeScanBranch(fallback, MatchPatternHits{Expand: 4}, false) || fallback["rows"] != int64(4) {
 		t.Fatalf("relationship scan row fallback was not used: %#v", fallback)
 	}
-	if profileRelationshipTypeScanBranch(nil, hits) || profileRelationshipTypeScanBranch(map[string]any{}, hits) {
+	if profileRelationshipTypeScanBranch(nil, hits, false) || profileRelationshipTypeScanBranch(map[string]any{}, hits, false) {
 		t.Fatal("missing relationship scan marker should not be recognized")
 	}
 }
@@ -5138,7 +5066,8 @@ func TestProfileScopedSubqueryRetainsPerPatternPlanRoots(t *testing.T) {
 	if scan == nil || expand == nil {
 		t.Fatalf("scoped subquery RHS plan omitted its scan/expand roots: %#v", right)
 	}
-	wantExpandHits := measuredPatterns[1].NodeScan + measuredPatterns[1].Expand + measuredPatterns[1].Other
+	// SLOTTED reads one node record and one relationship per outer row.
+	const wantExpandHits = int64(4)
 	if scan["dbHits"] == nil || scan["dbHits"] == int64(0) || expand["dbHits"] != wantExpandHits {
 		t.Fatalf("PROFILE failed to map correlated pattern counters: scan=%#v expand=%#v measurements=%#v", scan, expand, measuredPatterns)
 	}
@@ -5529,7 +5458,7 @@ func TestOptionalHashJoinCachedPropertyHitsUseMatchedJoinRows(t *testing.T) {
 	if got, ok := optionalHashJoinCachedPropertyHits(root, measurements); !ok || got != 0 {
 		t.Fatalf("cached-property hit deduction = %d, %v; want 0, true when no optional rows join", got, ok)
 	}
-	profileOptionalHashJoinCacheProperties(root, measurements)
+	profileOptionalHashJoinCacheProperties(root, measurements, false)
 	if root["rows"] != int64(5) || root["dbHits"] != int64(20) {
 		t.Fatalf("independent branch cache profile = %#v, want 5 rows and two reads per cached property", root)
 	}
@@ -5539,7 +5468,7 @@ func TestOptionalHashJoinCachedPropertyHitsUseMatchedJoinRows(t *testing.T) {
 		"__gqlProfileOptionalHashJoinCacheMatchIndex": 0,
 		"children": []any{map[string]any{"operatorType": "VarLengthExpand(All)"}},
 	}
-	profileOptionalHashJoinCacheProperties(quantifiedCache, measurements)
+	profileOptionalHashJoinCacheProperties(quantifiedCache, measurements, false)
 	if quantifiedCache["dbHits"] != int64(15) {
 		t.Fatalf("quantified branch cache profile = %#v, want 5 rows and one entity read plus two cached values per row", quantifiedCache)
 	}
@@ -5609,7 +5538,7 @@ func TestProfileOptionalHashJoinRelationshipScanBranchRejectsIncompleteMeasureme
 			1: {Rows: 2, DBHits: 8, EndpointLabelHits: 2},
 		},
 	}
-	if !profileOptionalHashJoinRelationshipScanBranch(accountingRoot, accountingHits) {
+	if !profileOptionalHashJoinRelationshipScanBranch(accountingRoot, accountingHits, false) {
 		t.Fatal("selective optional scan branch was not recognized")
 	}
 	scan := findPlanOperatorByType(accountingRoot, "DirectedRelationshipTypeScan")
@@ -5625,7 +5554,7 @@ func TestProfileOptionalHashJoinRelationshipScanBranchRejectsIncompleteMeasureme
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if profileOptionalHashJoinRelationshipScanBranch(tc.root, tc.hits) {
+			if profileOptionalHashJoinRelationshipScanBranch(tc.root, tc.hits, false) {
 				t.Fatal("incomplete measurements should not be attributed to the optional branch")
 			}
 		})
@@ -5657,7 +5586,7 @@ func TestRelationshipTypeScanResolvesDynamicParameterTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	scan := findPlanOperatorByType(explained.Plan, "UndirectedRelationshipTypeScan")
-	if scan == nil || scan["estimatedRows"] != float64(3) {
+	if scan == nil || scan["estimatedRows"] != float64(6) {
 		t.Fatalf("dynamic-type EXPLAIN scan = %#v, plan=%#v", scan, explained.Plan)
 	}
 	profiled, err := ExecParams(g, mustParseT(t, `PROFILE `+query), params)
@@ -5819,8 +5748,8 @@ func TestExplainAndProfileRepresentIndependentMatchPatterns(t *testing.T) {
 	for _, scan := range profileScans {
 		rowsByDetails[scan["args"].(map[string]any)["Details"].(string)] = scan["rows"].(int64)
 	}
-	if rowsByDetails["p:Person"] != 2 || rowsByDetails["t:Team"] != 3 {
-		t.Fatalf("PROFILE scan candidate rows = %#v, want p:Person=2 and t:Team=3: %#v", rowsByDetails, profiled.Profile)
+	if rowsByDetails["p:Person"] != 2 || rowsByDetails["t:Team"] != 6 {
+		t.Fatalf("PROFILE scan candidate rows = %#v, want p:Person=2 and t:Team=3 for each of them: %#v", rowsByDetails, profiled.Profile)
 	}
 }
 
@@ -6229,7 +6158,7 @@ func TestExplainAndProfileRepresentSharedVariableRelationshipPatterns(t *testing
 		t.Fatalf("dependent expansion details = %#v", expansions[0])
 	}
 
-	profiled, err := Exec(g, mustParseT(t, `PROFILE `+query))
+	profiled, err := Exec(g, mustParseT(t, `PROFILE CYPHER runtime=pipelined `+query))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6306,7 +6235,7 @@ func TestExplainAndProfileExpandAroundSharedInteriorEndpoint(t *testing.T) {
 	if !strings.Contains(strings.Join(details, " "), "(b)<-[:R]-(x)") || !strings.Contains(strings.Join(details, " "), "(b)-[:R]->(y)") {
 		t.Fatalf("EXPLAIN did not expand outward from the bound interior node: %#v", details)
 	}
-	profiled, err := Exec(g, mustParseT(t, `PROFILE `+query))
+	profiled, err := Exec(g, mustParseT(t, `PROFILE CYPHER runtime=pipelined `+query))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6715,6 +6644,53 @@ func TestExplainAndProfileCorrelatedQPPGroupIndexAnchor(t *testing.T) {
 		findPlanOperatorByType(profiled.Profile, "ValueHashJoin") != nil ||
 		findPlanOperatorByType(profiled.Profile, "Repeat(Trail)") == nil {
 		t.Fatalf("PROFILE did not represent the correlated QPP as a Cartesian product with a residual filter: %#v", profiled.Profile)
+	}
+}
+
+// The expected shapes and counters were measured on Neo4j 5.26: more QPP rows
+// make hashing cheaper than rescanning the anchor, and the smaller side builds.
+func TestCorrelatedQPPGroupIndexAnchorHashJoin(t *testing.T) {
+	for _, test := range []struct {
+		name                string
+		anchors, chain      int
+		inputFirst          bool
+		joinRows, inputRows int64
+	}{
+		{name: "QPP builds", anchors: 5, chain: 6, joinRows: 9, inputRows: 5},
+		{name: "anchor builds", anchors: 1, chain: 30, inputFirst: true, joinRows: 2, inputRows: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			g := graph.New()
+			for _, setup := range []string{
+				fmt.Sprintf(`UNWIND range(0, %d) AS i CREATE (:P {i: i})`, test.chain-1),
+				fmt.Sprintf(`MATCH (n:P) WHERE n.i < %d SET n:A`, test.anchors),
+				`MATCH (a:P), (b:P) WHERE b.i = a.i + 1 CREATE (a)-[:K]->(b)`,
+			} {
+				if _, err := Exec(g, mustParse(t, setup)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			query := `MATCH (anchor:A) MATCH ((x:P)-[:K]->(y:P)){1,2} WHERE x[0] = anchor RETURN anchor.i, y[-1].i`
+			result, err := Exec(g, mustParse(t, `PROFILE `+query))
+			if err != nil {
+				t.Fatal(err)
+			}
+			join := findPlanOperatorByType(result.Profile, "ValueHashJoin")
+			if join == nil || join["rows"] != test.joinRows || join["dbHits"] != int64(0) {
+				t.Fatalf("ValueHashJoin rows/dbHits, want %d/0: %#v", test.joinRows, result.Profile)
+			}
+			children := join["children"].([]any)
+			input, branch := children[1].(map[string]any), children[0].(map[string]any)
+			if test.inputFirst {
+				input, branch = branch, input
+			}
+			if input["operatorType"] != "NodeByLabelScan" || input["rows"] != test.inputRows || input["dbHits"] != test.inputRows+1 {
+				t.Fatalf("anchor scan = %#v, want %d rows", input, test.inputRows)
+			}
+			if findPlanOperatorByType(branch, "Repeat(Trail)") == nil {
+				t.Fatalf("join branch is not the QPP: %#v", branch)
+			}
+		})
 	}
 }
 
@@ -7263,9 +7239,9 @@ func TestProfileOptionalMultiInteriorAnchorMeasurements(t *testing.T) {
 		t.Fatalf("optional multi-anchor profile measurements = %#v", result.OperatorMeasurements)
 	}
 	wantExpansions := map[int]RelationshipExpansionMeasurement{
-		1: {Rows: 3, DBHits: 9, CandidateRelationships: 3, InputRows: 4, InputRowsConsumed: 4, DistinctInputNodes: 4, DistinctExpansionEndpoints: 3, RelationshipGroupProbes: 4, DistinctInputNodesWithPriorRelationshipGroups: 4, MatchedInputRows: 3, EndpointLabelHits: 3, EndpointNodeRecordHits: 3},
+		1: {Rows: 3, DBHits: 9, CandidateRelationships: 3, InputRows: 4, InputRowsConsumed: 4, DistinctInputNodes: 4, DistinctExpansionEndpoints: 3, RelationshipGroupProbes: 4, DistinctInputNodesWithPriorRelationshipGroups: 4, MatchedInputRows: 3, EndpointLabelHits: 3, EndpointNodeRecordHits: 3, AdjacencyReads: 11},
 		3: {Rows: 6, DBHits: 12, CandidateRelationships: 6, InputRows: 6, InputRowsConsumed: 6, DistinctInputNodes: 6, DistinctExpansionEndpoints: 6, DistinctBoundPairs: 3, DistinctBoundPairRelations: 3, MatchedInputRows: 6},
-		5: {Rows: 6, DBHits: 18, CandidateRelationships: 6, InputRows: 3, InputRowsConsumed: 3, DistinctInputNodes: 3, DistinctExpansionEndpoints: 6, RelationshipGroupProbes: 3, DistinctInputNodesWithPriorRelationshipGroups: 3, MatchedInputRows: 3, EndpointLabelHits: 6, EndpointNodeRecordHits: 6},
+		5: {Rows: 6, DBHits: 18, CandidateRelationships: 6, InputRows: 3, InputRowsConsumed: 3, DistinctInputNodes: 3, DistinctExpansionEndpoints: 6, RelationshipGroupProbes: 3, DistinctInputNodesWithPriorRelationshipGroups: 3, MatchedInputRows: 3, EndpointLabelHits: 6, EndpointNodeRecordHits: 6, AdjacencyReads: 12},
 	}
 	gotExpansions := result.OperatorMeasurements[3].MatchPatternHits[0].RelationshipExpansions
 	if !reflect.DeepEqual(gotExpansions, wantExpansions) {
@@ -7290,9 +7266,9 @@ func TestProfileOptionalMultiInteriorAnchorMeasurements(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantWarmedExpansions := map[int]RelationshipExpansionMeasurement{
-		1: {Rows: 3, DBHits: 9, CandidateRelationships: 3, InputRows: 4, InputRowsConsumed: 4, DistinctInputNodes: 4, DistinctExpansionEndpoints: 3, RelationshipGroupProbes: 4, DistinctInputNodesWithPriorRelationshipGroups: 4, MatchedInputRows: 3, EndpointLabelHits: 3, EndpointNodeRecordHits: 3},
+		1: {Rows: 3, DBHits: 9, CandidateRelationships: 3, InputRows: 4, InputRowsConsumed: 4, DistinctInputNodes: 4, DistinctExpansionEndpoints: 3, RelationshipGroupProbes: 4, DistinctInputNodesWithPriorRelationshipGroups: 4, MatchedInputRows: 3, EndpointLabelHits: 3, EndpointNodeRecordHits: 3, AdjacencyReads: 11},
 		3: {Rows: 6, DBHits: 12, CandidateRelationships: 6, InputRows: 6, InputRowsConsumed: 6, DistinctInputNodes: 6, DistinctExpansionEndpoints: 6, DistinctBoundPairs: 3, DistinctBoundPairRelations: 3, MatchedInputRows: 6},
-		5: {Rows: 6, DBHits: 18, CandidateRelationships: 6, InputRows: 3, InputRowsConsumed: 3, DistinctInputNodes: 3, DistinctExpansionEndpoints: 6, RelationshipGroupProbes: 3, DistinctInputNodesWithPriorRelationshipGroups: 3, MatchedInputRows: 3, EndpointLabelHits: 6, EndpointNodeRecordHits: 6},
+		5: {Rows: 6, DBHits: 18, CandidateRelationships: 6, InputRows: 3, InputRowsConsumed: 3, DistinctInputNodes: 3, DistinctExpansionEndpoints: 6, RelationshipGroupProbes: 3, DistinctInputNodesWithPriorRelationshipGroups: 3, MatchedInputRows: 3, EndpointLabelHits: 6, EndpointNodeRecordHits: 6, AdjacencyReads: 12},
 	}
 	if !reflect.DeepEqual(warmed.Rows, result.Rows) || len(warmed.OperatorMeasurements) != 5 ||
 		!reflect.DeepEqual(warmed.OperatorMeasurements[3].MatchPatternHits[0].RelationshipExpansions, wantWarmedExpansions) ||
@@ -7350,14 +7326,14 @@ func TestProfileFourInteriorAnchorRawMeasurements(t *testing.T) {
 	if got, want := expansions[1], (RelationshipExpansionMeasurement{
 		Rows: 36, DBHits: 108, CandidateRelationships: 36, InputRows: 36, InputRowsConsumed: 36,
 		DistinctInputNodes: 36, DistinctExpansionEndpoints: 36, RelationshipGroupProbes: 36,
-		DistinctInputNodesWithPriorRelationshipGroups: 36, MatchedInputRows: 36, EndpointLabelHits: 36, EndpointNodeRecordHits: 36,
+		DistinctInputNodesWithPriorRelationshipGroups: 36, MatchedInputRows: 36, EndpointLabelHits: 36, EndpointNodeRecordHits: 36, AdjacencyReads: 108,
 	}); got != want {
 		t.Fatalf("four-anchor first endpoint measurements = %#v, want %#v", got, want)
 	}
 	if got, want := expansions[9], (RelationshipExpansionMeasurement{
 		Rows: 36, DBHits: 108, CandidateRelationships: 36, InputRows: 36, InputRowsConsumed: 36,
 		DistinctInputNodes: 36, DistinctExpansionEndpoints: 36, RelationshipGroupProbes: 36,
-		DistinctInputNodesWithPriorRelationshipGroups: 36, MatchedInputRows: 36, EndpointLabelHits: 36, EndpointNodeRecordHits: 36,
+		DistinctInputNodesWithPriorRelationshipGroups: 36, MatchedInputRows: 36, EndpointLabelHits: 36, EndpointNodeRecordHits: 36, AdjacencyReads: 108,
 	}); got != want {
 		t.Fatalf("four-anchor last endpoint measurements = %#v, want %#v", got, want)
 	}
@@ -7581,7 +7557,7 @@ func TestOptionalExpandMeasuredDBHitsNeverScalesAggregateWork(t *testing.T) {
 		{name: "no expansion work", hits: MatchPatternHits{}, want: 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := optionalExpandMeasuredDBHits(test.hits); got != test.want {
+			if got := optionalExpandMeasuredDBHits(test.hits, true); got != test.want {
 				t.Fatalf("optionalExpandMeasuredDBHits(%+v) = %d, want %d", test.hits, got, test.want)
 			}
 		})
@@ -7718,8 +7694,8 @@ func TestOptionalMatchStartsFromAlreadyBoundNodeInPlan(t *testing.T) {
 		t.Fatalf("PROFILE omitted bound OPTIONAL MATCH measurements: %#v", profiled.OperatorMeasurements)
 	}
 	hits := profiled.OperatorMeasurements[1].MatchPatternHits[0]
-	if hits.OptionalExpandDBHits != 1 || optional["dbHits"] != int64(1) {
-		t.Fatalf("PROFILE did not count only directed/type-matching relationship candidates: profile=%#v measurements=%#v", optional, hits)
+	if hits.OptionalExpandDBHits != 1 || optional["dbHits"] != int64(5) {
+		t.Fatalf("PROFILE did not charge each node record and its relationship chain: profile=%#v measurements=%#v", optional, hits)
 	}
 
 	intoQuery := `MATCH (a:Person)-[:KNOWS]->(b:Person) OPTIONAL MATCH (a)-[r:KNOWS]->(b) RETURN a.name, b.name`
@@ -8631,8 +8607,8 @@ func TestOptionalExpandAdjacencyProfileRequiresBoundSingleHopPattern(t *testing.
 		t.Fatal(err)
 	}
 	optional := findPlanOperatorByType(profiled.Profile, "OptionalExpand(All)")
-	if optional == nil || optional["dbHits"] != int64(0) {
-		t.Fatalf("empty-adjacency OPTIONAL MATCH should report zero relationship-candidate hits: %#v", profiled.Profile)
+	if optional == nil || optional["dbHits"] != int64(2) {
+		t.Fatalf("empty-adjacency OPTIONAL MATCH should read the node record and look up the missing type: %#v", profiled.Profile)
 	}
 	if len(profiled.OperatorMeasurements) < 2 || len(profiled.OperatorMeasurements[1].MatchPatternHits) != 1 || profiled.OperatorMeasurements[1].MatchPatternHits[0].OptionalExpandDBHits != 0 {
 		t.Fatalf("empty-adjacency probe was not retained in the profile measurement: %#v", profiled.OperatorMeasurements)
@@ -9347,7 +9323,7 @@ func TestExplainIndependentSequentialMatchesUseCartesianProduct(t *testing.T) {
 		t.Fatal(err)
 	}
 	projection := findPlanOperatorByType(propertyPlan.Plan, "Projection")
-	if projection == nil || projection["args"].(map[string]any)["Details"] != "cache[a.id] AS `a.id`, cache[b.id] AS `b.id`" {
+	if projection == nil || projection["args"].(map[string]any)["Details"] != "cache[a.id] AS `a.id`, b.id AS `b.id`" {
 		t.Fatalf("scalar property projection details = %#v, want Neo4j cache markers", projection)
 	}
 	product = findPlanOperatorByType(propertyPlan.Plan, "CartesianProduct")
@@ -9359,9 +9335,9 @@ func TestExplainIndependentSequentialMatchesUseCartesianProduct(t *testing.T) {
 	if scan := findPlanOperatorByType(cache, "NodeByLabelScan"); scan == nil {
 		t.Fatalf("CacheProperties branch has no scan: %#v", cache)
 	}
-	secondCache, ok := children[1].(map[string]any)
-	if !ok || secondCache["operatorType"] != "CacheProperties" || secondCache["args"].(map[string]any)["Details"] != "cache[b.id]" {
-		t.Fatalf("second property projection branch = %#v; want CacheProperties cache[b.id]", children[1])
+	secondScan, ok := children[1].(map[string]any)
+	if !ok || secondScan["operatorType"] != "NodeByLabelScan" || secondScan["estimatedRows"] != float64(100) {
+		t.Fatalf("second property projection branch = %#v; want a plain scan estimated once per outer row", children[1])
 	}
 	profiled, err := Exec(g, mustParseT(t, `PROFILE MATCH (a:AuditA) MATCH (b:AuditB) RETURN a.id, b.id`))
 	if err != nil {
@@ -9372,8 +9348,15 @@ func TestExplainIndependentSequentialMatchesUseCartesianProduct(t *testing.T) {
 		t.Fatalf("independent PROFILE CartesianProduct = %#v", profileProduct)
 	}
 	profileCaches := findPlanOperatorsByType(profiled.Profile, "CacheProperties")
-	if len(profileCaches) != 2 || profileCaches[0]["rows"] != int64(3) || profileCaches[0]["dbHits"] != int64(3) || profileCaches[1]["rows"] != int64(2) || profileCaches[1]["dbHits"] != int64(2) {
+	if len(profileCaches) != 1 || profileCaches[0]["rows"] != int64(3) || profileCaches[0]["dbHits"] != int64(3) {
 		t.Fatalf("independent PROFILE cache measurements = %#v; operators=%#v", profileCaches, profiled.OperatorMeasurements)
+	}
+	profileScans := findPlanOperatorsByType(profiled.Profile, "NodeByLabelScan")
+	if len(profileScans) != 2 || profileScans[1]["rows"] != int64(6) || profileScans[1]["dbHits"] != int64(9) {
+		t.Fatalf("inner PROFILE scan = %#v; want two rows and three hits for each of the three outer rows", profileScans)
+	}
+	if projection := findPlanOperatorByType(profiled.Profile, "Projection"); projection == nil || projection["dbHits"] != int64(6) {
+		t.Fatalf("independent PROFILE projection = %#v; want one uncached read per row", projection)
 	}
 
 	groupedOptional, err := Exec(g, mustParseT(t, `EXPLAIN MATCH (a:AuditA) OPTIONAL MATCH (a)-[:AuditR]->(b) RETURN a.name, count(b) AS targets`))
@@ -9384,6 +9367,69 @@ func TestExplainIndependentSequentialMatchesUseCartesianProduct(t *testing.T) {
 	if groupedCache == nil || groupedCache["args"].(map[string]any)["Details"] != "cache[a.name]" ||
 		findPlanOperatorByType(groupedCache, "NodeByLabelScan") == nil {
 		t.Fatalf("optional aggregation group property cache = %#v; plan=%#v", groupedCache, groupedOptional.Plan)
+	}
+}
+
+func TestIndependentNodeProductNestsSmallestBranchOutermost(t *testing.T) {
+	g := graph.New()
+	for label, count := range map[string]int{"NestA": 20, "NestB": 12, "NestC": 15} {
+		for index := 0; index < count; index++ {
+			if _, err := g.AddNode([]string{label}, graph.Properties{"id": int64(index)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	type measured struct {
+		operator     string
+		rows, dbHits int64
+	}
+	for _, test := range []struct {
+		query string
+		want  []measured
+	}{
+		{`MATCH (a:NestA), (b:NestB), (c:NestC) RETURN a.id, b.id, c.id`, []measured{
+			{"ProduceResults", 3600, 0}, {"Projection", 3600, 3600}, {"CartesianProduct", 3600, 0},
+			{"CacheProperties", 12, 12}, {"NodeByLabelScan", 12, 13}, {"CartesianProduct", 3600, 0},
+			{"CacheProperties", 180, 180}, {"NodeByLabelScan", 180, 192}, {"NodeByLabelScan", 3600, 3780},
+		}},
+		{`MATCH (a:NestA) MATCH (b:NestB) RETURN a.id, b.id`, []measured{
+			{"ProduceResults", 240, 0}, {"Projection", 240, 240}, {"CartesianProduct", 240, 0},
+			{"CacheProperties", 12, 12}, {"NodeByLabelScan", 12, 13}, {"NodeByLabelScan", 240, 252},
+		}},
+		// The dearer all-nodes scan goes outside even though it emits more rows.
+		{`MATCH (a), (b:NestB) RETURN a.id, b.id`, []measured{
+			{"ProduceResults", 564, 0}, {"Projection", 564, 564}, {"CartesianProduct", 564, 0},
+			{"CacheProperties", 47, 47}, {"AllNodesScan", 47, 48}, {"NodeByLabelScan", 564, 611},
+		}},
+	} {
+		result, err := Exec(g, mustParseT(t, `PROFILE `+test.query))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []measured
+		var walk func(map[string]any)
+		walk = func(operator map[string]any) {
+			rows, _ := operator["rows"].(int64)
+			hits, _ := operator["dbHits"].(int64)
+			got = append(got, measured{operator["operatorType"].(string), rows, hits})
+			for _, child := range operator["children"].([]any) {
+				walk(child.(map[string]any))
+			}
+		}
+		walk(result.Profile)
+		if !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s profile = %v, want %v", test.query, got, test.want)
+		}
+	}
+}
+
+func TestProfileLabelScanChargesLookupForEmptyLabel(t *testing.T) {
+	result, err := Exec(graph.New(), mustParseT(t, `PROFILE MATCH (n:Missing) RETURN n.o`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scan := findPlanOperatorByType(result.Profile, "NodeByLabelScan"); scan == nil || scan["rows"] != int64(0) || scan["dbHits"] != int64(1) {
+		t.Fatalf("empty label scan = %#v, want no rows and one lookup", scan)
 	}
 }
 
@@ -9532,7 +9578,7 @@ func TestIndependentCartesianPropertyCacheHelpers(t *testing.T) {
 	children := product["children"].([]any)
 	first := children[0].(map[string]any)
 	second := children[1].(map[string]any)
-	if first["operatorType"] != "CacheProperties" || first["args"].(map[string]any)["Details"] != "cache[a.id, a.name]" || first["__gqlProfileInternal"] != true {
+	if first["operatorType"] != "CacheProperties" || first["args"].(map[string]any)["Details"] != "cache[a.id], cache[a.name]" || first["__gqlProfileInternal"] != true {
 		t.Fatalf("first cache branch = %#v", first)
 	}
 	if second["operatorType"] != "CacheProperties" || second["args"].(map[string]any)["Details"] != "cache[b.id]" || second["__gqlProfileInternal"] != true {
@@ -10082,8 +10128,8 @@ func TestPlannerAccountsForEndpointChecksBeforeGlobalRelationshipScan(t *testing
 		t.Fatalf("expanded relationship rows = %d, want 8", profiled.RowCount())
 	}
 	expansion := findPlanOperatorByType(profiled.Profile, "Expand(All)")
-	if expansion == nil || expansion["dbHits"] != int64(8) {
-		t.Fatalf("unlabelled endpoint expansion PROFILE = %#v, want eight relationship reads with successful endpoint lookups excluded", profiled.Profile)
+	if expansion == nil || expansion["dbHits"] != int64(12) {
+		t.Fatalf("unlabelled endpoint expansion PROFILE = %#v, want four node records and eight relationship reads", profiled.Profile)
 	}
 }
 
@@ -10443,7 +10489,7 @@ func TestCompositeNodeRangeProjectionCountsUnindexedPropertyRecordRead(t *testin
 		property       string
 		wantProjection int64
 	}{
-		{name: "unindexed property", property: "sequence", wantProjection: 6},
+		{name: "unindexed property", property: "sequence", wantProjection: 3},
 		{name: "covered property", property: "score", wantProjection: 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -11584,8 +11630,8 @@ func TestWhereRangeUsesRangeIndexInPlanAndExecution(t *testing.T) {
 		}
 	}
 	limitedSeek := limitedNode
-	if limitedSeek["rows"] != int64(3) || limitedSeek["dbHits"] != int64(5) {
-		t.Fatalf("ordered range LIMIT seek rows/dbHits = %v/%v, want 3/5 including SLOTTED cursor and iterator probes", limitedSeek["rows"], limitedSeek["dbHits"])
+	if limitedSeek["rows"] != int64(2) || limitedSeek["dbHits"] != int64(3) {
+		t.Fatalf("ordered range LIMIT seek rows/dbHits = %v/%v, want 2/3 without read-ahead", limitedSeek["rows"], limitedSeek["dbHits"])
 	}
 
 	withLimitedQuery := `MATCH (n:Person) WHERE n.age >= 195 WITH n.age AS age ORDER BY age DESC LIMIT 2 RETURN age`
@@ -11597,8 +11643,8 @@ func TestWhereRangeUsesRangeIndexInPlanAndExecution(t *testing.T) {
 		t.Fatalf("ordered range WITH LIMIT rows = %#v, want %#v", withLimited.Rows, want)
 	}
 	withLimitedSeek := findPlanOperatorByType(withLimited.Profile, "NodeIndexSeekByRange")
-	if withLimitedSeek == nil || withLimitedSeek["rows"] != int64(3) || withLimitedSeek["dbHits"] != int64(5) {
-		t.Fatalf("ordered range WITH LIMIT seek rows/dbHits = %#v, want 3/5 including SLOTTED cursor and iterator probes", withLimitedSeek)
+	if withLimitedSeek == nil || withLimitedSeek["rows"] != int64(2) || withLimitedSeek["dbHits"] != int64(3) {
+		t.Fatalf("ordered range WITH LIMIT seek rows/dbHits = %#v, want 2/3 without read-ahead", withLimitedSeek)
 	}
 	if findPlanOperatorByType(withLimited.Profile, "Sort") != nil {
 		t.Fatalf("ordered range WITH LIMIT retained a redundant Sort: %#v", withLimited.Profile)
@@ -11613,8 +11659,8 @@ func TestWhereRangeUsesRangeIndexInPlanAndExecution(t *testing.T) {
 		t.Fatalf("ordered range WITH SKIP/LIMIT rows = %#v, want %#v", withSkippedLimit.Rows, want)
 	}
 	withSkippedSeek := findPlanOperatorByType(withSkippedLimit.Profile, "NodeIndexSeekByRange")
-	if withSkippedSeek == nil || withSkippedSeek["rows"] != int64(4) || withSkippedSeek["dbHits"] != int64(6) {
-		t.Fatalf("ordered range WITH SKIP/LIMIT seek rows/dbHits = %#v, want 4/6 including SLOTTED cursor and iterator probes", withSkippedSeek)
+	if withSkippedSeek == nil || withSkippedSeek["rows"] != int64(3) || withSkippedSeek["dbHits"] != int64(4) {
+		t.Fatalf("ordered range WITH SKIP/LIMIT seek rows/dbHits = %#v, want 3/4 without read-ahead", withSkippedSeek)
 	}
 
 	withFilteredLimitQuery := `MATCH (n:Person) WHERE n.age >= 195 AND n.age < 199 WITH n.age AS age ORDER BY age DESC LIMIT 2 RETURN age`
@@ -11639,8 +11685,8 @@ func TestWhereRangeUsesRangeIndexInPlanAndExecution(t *testing.T) {
 		t.Fatalf("ordered range SKIP/LIMIT rows = %#v, want %#v", skippedLimit.Rows, want)
 	}
 	skippedSeek := findPlanOperatorByType(skippedLimit.Profile, "NodeIndexSeekByRange")
-	if skippedSeek == nil || skippedSeek["rows"] != int64(4) || skippedSeek["dbHits"] != int64(6) {
-		t.Fatalf("ordered range SKIP/LIMIT seek rows/dbHits = %#v, want 4/6 including SLOTTED cursor and iterator probes", skippedSeek)
+	if skippedSeek == nil || skippedSeek["rows"] != int64(3) || skippedSeek["dbHits"] != int64(4) {
+		t.Fatalf("ordered range SKIP/LIMIT seek rows/dbHits = %#v, want 3/4 without read-ahead", skippedSeek)
 	}
 
 	filteredLimitQuery := `MATCH (n:Person) WHERE n.age >= 195 AND n.age < 199 RETURN n.age ORDER BY n.age DESC LIMIT 2`
@@ -12284,42 +12330,42 @@ func TestRelationshipRangeIndexOrderStopsAfterDirectLimit(t *testing.T) {
 			name:       "outgoing descending limit",
 			query:      `MATCH (a)-[r:LINK]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC LIMIT 2`,
 			want:       [][]any{{int64(99)}, {int64(98)}},
-			wantRows:   3,
-			wantDBHits: 4,
+			wantRows:   2,
+			wantDBHits: 3,
 			operator:   "DirectedRelationshipIndexSeekByRange",
 		},
 		{
 			name:       "incoming descending skip limit",
 			query:      `MATCH (a)<-[r:LINK]-(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC SKIP 1 LIMIT 2`,
 			want:       [][]any{{int64(98)}, {int64(97)}},
-			wantRows:   4,
-			wantDBHits: 5,
+			wantRows:   3,
+			wantDBHits: 4,
 			operator:   "DirectedRelationshipIndexSeekByRange",
 		},
 		{
 			name:       "composite prefix descending limit",
 			query:      `MATCH (a)-[r:LINK {tenant: 'acme'}]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC LIMIT 2`,
 			want:       [][]any{{int64(98)}, {int64(96)}},
-			wantRows:   3,
-			wantDBHits: 4,
+			wantRows:   2,
+			wantDBHits: 3,
 			operator:   "DirectedRelationshipIndexSeek",
 		},
 		{
 			name:       "parameterized composite prefix descending limit",
 			query:      `MATCH (a)-[r:LINK {tenant: $tenant}]->(b) WHERE r.weight >= 0 RETURN r.weight ORDER BY r.weight DESC LIMIT 2`,
 			want:       [][]any{{int64(98)}, {int64(96)}},
-			wantRows:   3,
-			wantDBHits: 4,
+			wantRows:   2,
+			wantDBHits: 3,
 			operator:   "DirectedRelationshipIndexSeek",
 			params:     Params{"tenant": "acme"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			parsed := mustParseT(t, test.query)
-			planned := applyRangeIndexOrderHints(g, OptimizeClausesWithPlanner(g, parsed.Clauses, "", test.params), test.params)
+			planned := applyRangeIndexOrderHints(g, OptimizeClausesWithPlanner(g, parsed.Clauses, "", test.params), test.params, "slotted")
 			match, ok := planned[0].(MatchClause)
 			if !ok || match.RangeIndexOrder == nil || match.RangeIndexOrder.EarlyStopAfter != int(test.wantRows) {
-				t.Fatalf("ordered relationship range limit hint = %#v; want cap %d including read-ahead", match.RangeIndexOrder, test.wantRows)
+				t.Fatalf("ordered relationship range limit hint = %#v; want cap %d", match.RangeIndexOrder, test.wantRows)
 			}
 			explained, err := ExecParams(g, mustParseT(t, "EXPLAIN "+test.query), test.params)
 			if err != nil {
@@ -14869,8 +14915,8 @@ func TestMembershipIndexSeekWinsOverAutomaticRelationshipTypeScan(t *testing.T) 
 	if expansion != nil {
 		expansionHits, hasExpansionHits = expansion["dbHits"].(int64)
 	}
-	if expansion == nil || expansion["rows"] != int64(4) || !hasExpansionHits || expansionHits != int64(11) {
-		t.Fatalf("membership-driven expansion profile = %#v; want four matched rows and eleven hits", expansion)
+	if expansion == nil || expansion["rows"] != int64(4) || !hasExpansionHits || expansionHits != int64(8) {
+		t.Fatalf("membership-driven expansion profile = %#v; want four matched rows and eight hits", expansion)
 	}
 	if filter := findPlanOperatorForTest(profiled.Profile, "Filter"); filter == nil || filter["rows"] != int64(4) || filter["dbHits"] != int64(4) {
 		t.Fatalf("membership endpoint filter profile = %#v; want four rows and four label checks", filter)
@@ -15110,9 +15156,9 @@ func TestExplainEstimatesBooleanAndDynamicLabelExpressions(t *testing.T) {
 		want       float64
 		filterWant float64
 	}{
-		{query: `MATCH (n:A:B {selected: true}) RETURN n`, want: 5},
-		{query: `MATCH (n:A:B {selected: $selected}) RETURN n`, params: Params{"selected": true}, want: 5},
-		{query: `MATCH (n:A:B WHERE n.selected = true) RETURN n`, want: 5},
+		{query: `MATCH (n:A:B {selected: true}) RETURN n`, want: 10},
+		{query: `MATCH (n:A:B {selected: $selected}) RETURN n`, params: Params{"selected": true}, want: 10},
+		{query: `MATCH (n:A:B WHERE n.selected = true) RETURN n`, want: 10},
 		{query: `CYPHER 25 MATCH (n:A&B) RETURN n`, want: 100.0 / 12.0},
 		{query: `CYPHER 25 MATCH (n:A&B {selected: true}) RETURN n`, want: 100.0 / 12.0, filterWant: (100.0 / 12.0) * 0.05},
 		{query: `CYPHER 25 MATCH (n:A&B WHERE n.selected = true) RETURN n`, want: 100.0 / 12.0, filterWant: (100.0 / 12.0) * 0.05},
@@ -15414,8 +15460,8 @@ func TestExplainEstimatesWhereLabelPredicatesUsingNeo4jSelectivityStats(t *testi
 		{"negated disjunction", `MATCH (n) WHERE NOT (n:A OR n:B) RETURN n`, 350, 300, 0, "AllNodesScan", 0, 0, true},
 		{"mixed positive label and property filter", `MATCH (n) WHERE n:A AND n.id = 1 RETURN n`, 25, 0, 500, "NodeByLabelScan", 501, 500, true},
 		{"mixed negative label and property filter", `MATCH (n) WHERE NOT n:A AND n.id = 1 RETURN n`, 25, 0, 0, "AllNodesScan", 0, 0, true},
-		{"mixed negative and pushed positive label with property filter", `MATCH (n) WHERE NOT n:A AND n:B AND n.id = 1 RETURN n`, 7.5, 0, 200, "SubtractionNodeByLabelsScan", 403, 400, true},
-		{"mixed label disjunction and property filter", `MATCH (n) WHERE (n:A OR n:B) AND n.id = 1 RETURN n`, 32.5, 0, 700, "UnionNodeByLabelsScan", 802, 1400, true},
+		{"mixed negative and pushed positive label with property filter", `MATCH (n) WHERE NOT n:A AND n:B AND n.id = 1 RETURN n`, 7.5, 0, 200, "SubtractionNodeByLabelsScan", 403, 200, true},
+		{"mixed label disjunction and property filter", `MATCH (n) WHERE (n:A OR n:B) AND n.id = 1 RETURN n`, 32.5, 0, 700, "UnionNodeByLabelsScan", 802, 700, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			result, err := Exec(g, mustParseT(t, `EXPLAIN `+test.query))
@@ -15719,10 +15765,10 @@ func TestEstimateLabelPredicateRowsConservativeFallbacks(t *testing.T) {
 }
 
 func TestLabelUnionPropertyProfileCounters(t *testing.T) {
-	if got := attachLabelExpressionPropertyProfile(nil); got != nil {
+	if got := attachLabelExpressionPropertyProfile(nil, false); got != nil {
 		t.Fatalf("nil profile descendant properties = %#v", got)
 	}
-	if got := attachLabelExpressionPropertyProfile(map[string]any{"children": []any{map[string]any{"operatorType": "Filter"}}}); len(got) != 0 {
+	if got := attachLabelExpressionPropertyProfile(map[string]any{"children": []any{map[string]any{"operatorType": "Filter"}}}, false); len(got) != 0 {
 		t.Fatalf("filter without union descendant properties = %#v", got)
 	}
 	projection := map[string]any{
@@ -15730,7 +15776,7 @@ func TestLabelUnionPropertyProfileCounters(t *testing.T) {
 		"args":     map[string]any{"Details": "n.name AS `n.name`"},
 		"children": []any{map[string]any{"operatorType": "UnionNodeByLabelsScan", "rows": int64(700)}},
 	}
-	attachLabelExpressionPropertyProfile(projection)
+	attachLabelExpressionPropertyProfile(projection, false)
 	if projection["dbHits"] != int64(1400) {
 		t.Fatalf("label-union property Projection dbHits = %#v, want 1400", projection["dbHits"])
 	}
@@ -15746,7 +15792,7 @@ func TestLabelUnionPropertyProfileCounters(t *testing.T) {
 		"args":     map[string]any{"Details": "n.id = 42"},
 		"children": []any{map[string]any{"operatorType": "UnionNodeByLabelsScan", "rows": int64(700)}},
 	}
-	attachLabelExpressionPropertyProfile(filter)
+	attachLabelExpressionPropertyProfile(filter, false)
 	if filter["dbHits"] != int64(1400) {
 		t.Fatalf("label-union property Filter dbHits = %#v, want 1400", filter["dbHits"])
 	}
@@ -15755,7 +15801,7 @@ func TestLabelUnionPropertyProfileCounters(t *testing.T) {
 		"args":     map[string]any{"Details": "n:LabelA|LabelB AND n.id > 0"},
 		"children": []any{map[string]any{"operatorType": "UnionNodeByLabelsScan", "rows": int64(700)}},
 	}
-	attachLabelExpressionPropertyProfile(rangeFilter)
+	attachLabelExpressionPropertyProfile(rangeFilter, false)
 	if rangeFilter["dbHits"] != int64(1400) || profileFilterProperty("n:LabelA|LabelB AND n.id > 0") != "n.id" {
 		t.Fatalf("label-union range Filter PROFILE = %#v", rangeFilter)
 	}
@@ -15764,7 +15810,7 @@ func TestLabelUnionPropertyProfileCounters(t *testing.T) {
 		"args":     map[string]any{"Details": "NOT n:LabelA AND n:LabelB AND n.id > 0"},
 		"children": []any{map[string]any{"operatorType": "SubtractionNodeByLabelsScan", "rows": int64(200)}},
 	}
-	attachLabelExpressionPropertyProfile(subtractionFilter)
+	attachLabelExpressionPropertyProfile(subtractionFilter, false)
 	if subtractionFilter["dbHits"] != int64(400) {
 		t.Fatalf("label-subtraction range Filter PROFILE = %#v, want 400", subtractionFilter["dbHits"])
 	}
@@ -15774,7 +15820,7 @@ func TestLabelUnionPropertyProfileCounters(t *testing.T) {
 		"__gqlProfileInlineInputRows": int64(4),
 		"children":                    []any{map[string]any{"operatorType": "UnionNodeByLabelsScan", "rows": int64(2)}},
 	}
-	if got := attachLabelExpressionPropertyProfile(inlineFilter); !reflect.DeepEqual(got, []string{"n.id"}) {
+	if got := attachLabelExpressionPropertyProfile(inlineFilter, false); !reflect.DeepEqual(got, []string{"n.id"}) {
 		t.Fatalf("inline filter descendant properties = %#v, want n.id", got)
 	}
 	if inlineFilter["dbHits"] != int64(8) || inlineFilter["__gqlProfileInlineInputRows"] != nil {
@@ -15786,7 +15832,7 @@ func TestLabelUnionPropertyProfileCounters(t *testing.T) {
 		"__gqlProfileInlinePatternFilter": true, "__gqlProfileInlineInputRows": int64(300),
 		"children": []any{map[string]any{"operatorType": "NodeByLabelScan", "rows": int64(2), "dbHits": int64(301)}},
 	}
-	attachLabelExpressionPropertyProfile(nodeInlineFilter)
+	attachLabelExpressionPropertyProfile(nodeInlineFilter, false)
 	nodeScan := nodeInlineFilter["children"].([]any)[0].(map[string]any)
 	if nodeScan["rows"] != int64(300) || nodeInlineFilter["rows"] != int64(2) || nodeInlineFilter["__gqlProfileInlineInputRows"] != nil {
 		t.Fatalf("inline node-label scan PROFILE = %#v, want 300 scan candidates and 2 filtered rows", nodeInlineFilter)
@@ -15795,7 +15841,7 @@ func TestLabelUnionPropertyProfileCounters(t *testing.T) {
 		"operatorType": "Projection", "rows": int64(1), "dbHits": int64(1),
 		"args": map[string]any{"Details": "n.id AS `n.id`"}, "children": []any{inlineFilter},
 	}
-	attachLabelExpressionPropertyProfile(inlineProjection)
+	attachLabelExpressionPropertyProfile(inlineProjection, false)
 	if inlineProjection["dbHits"] != int64(0) {
 		t.Fatalf("projection re-reading inline-filter property has dbHits %#v, want zero", inlineProjection["dbHits"])
 	}
@@ -15837,7 +15883,7 @@ func TestRelationshipTypeFilterProfileIsScanAttributed(t *testing.T) {
 				"args":     map[string]any{"Details": test.details},
 				"children": []any{map[string]any{"operatorType": test.operator}},
 			}
-			attachRelationshipTypeFilterProfile(filter)
+			attachRelationshipTypeFilterProfile(filter, false)
 			if filter["dbHits"] != test.want {
 				t.Fatalf("Filter dbHits = %#v, want %d", filter["dbHits"], test.want)
 			}
@@ -15850,7 +15896,7 @@ func TestRelationshipTypeFilterProfileIsScanAttributed(t *testing.T) {
 			map[string]any{"operatorType": "Argument"},
 		},
 	}
-	attachRelationshipTypeFilterProfile(multipleChildren)
+	attachRelationshipTypeFilterProfile(multipleChildren, false)
 	if multipleChildren["dbHits"] != int64(9) {
 		t.Fatalf("multi-child Filter dbHits = %#v, want 9", multipleChildren["dbHits"])
 	}
@@ -15858,17 +15904,17 @@ func TestRelationshipTypeFilterProfileIsScanAttributed(t *testing.T) {
 		"operatorType": "Filter", "dbHits": int64(9),
 		"children": []any{map[string]any{"operatorType": "UndirectedAllRelationshipsScan"}},
 	}
-	attachRelationshipTypeFilterProfile(missingArgs)
+	attachRelationshipTypeFilterProfile(missingArgs, false)
 	if missingArgs["dbHits"] != int64(9) {
 		t.Fatalf("Filter without args dbHits = %#v, want 9", missingArgs["dbHits"])
 	}
 	invalidChild := map[string]any{"operatorType": "Filter", "dbHits": int64(9), "children": []any{"not-an-operator"}}
-	attachRelationshipTypeFilterProfile(invalidChild)
+	attachRelationshipTypeFilterProfile(invalidChild, false)
 	if invalidChild["dbHits"] != int64(9) {
 		t.Fatalf("Filter with a non-map child dbHits = %#v, want 9", invalidChild["dbHits"])
 	}
-	attachRelationshipTypeFilterProfile(map[string]any{"operatorType": "Projection"})
-	attachRelationshipTypeFilterProfile(nil)
+	attachRelationshipTypeFilterProfile(map[string]any{"operatorType": "Projection"}, false)
+	attachRelationshipTypeFilterProfile(nil, false)
 }
 
 func TestStaticLabelExpressionProfileCountersAndFallbacks(t *testing.T) {
@@ -16822,8 +16868,8 @@ func TestProfileDependentLabeledMatchesChargeBoundSourceProbes(t *testing.T) {
 	if terminal == nil {
 		t.Fatalf("PROFILE omitted terminal expansion: %#v", profiled.Profile)
 	}
-	if got := terminal["dbHits"]; got != int64(10) {
-		t.Fatalf("terminal Expand(All) dbHits = %v, want 10 relationship and bound-source probe hits: %#v", got, terminal)
+	if got := terminal["dbHits"]; got != int64(14) {
+		t.Fatalf("terminal Expand(All) dbHits = %v, want 14 node-record and relationship-chain hits: %#v", got, terminal)
 	}
 	pipelined, err := Exec(g, mustParseT(t, `PROFILE CYPHER runtime=pipelined `+query))
 	if err != nil {
@@ -16979,8 +17025,8 @@ func TestProfileLabelExpressionPropertyMapSeparatesFilterAndScanWork(t *testing.
 	if scan == nil || scan["rows"] != int64(70) || scan["dbHits"] != int64(92) {
 		t.Fatalf("PROFILE union scan counters = %#v, want rows 70 and dbHits 92; filter=%#v projection=%#v measurements=%#v", scan, findPlanOperatorByType(profiled.Profile, "Filter"), findPlanOperatorByType(profiled.Profile, "Projection"), profiled.OperatorMeasurements)
 	}
-	if filter == nil || filter["rows"] != int64(1) || filter["dbHits"] != int64(140) {
-		t.Fatalf("PROFILE property-map Filter counters = %#v, want rows 1 and dbHits 140", filter)
+	if filter == nil || filter["rows"] != int64(1) || filter["dbHits"] != int64(70) {
+		t.Fatalf("PROFILE property-map Filter counters = %#v, want rows 1 and dbHits 70", filter)
 	}
 	if projection == nil || projection["rows"] != int64(1) || projection["dbHits"] != int64(0) {
 		t.Fatalf("PROFILE projection counters = %#v, want rows 1 and dbHits 0", projection)
@@ -17004,8 +17050,8 @@ func TestProfileLabelExpressionPropertyMapSeparatesFilterAndScanWork(t *testing.
 	if scan == nil || scan["rows"] != int64(40) || scan["dbHits"] != int64(41) {
 		t.Fatalf("PROFILE intersection scan counters = %#v, want rows 40 and dbHits 41", scan)
 	}
-	if filter == nil || filter["rows"] != int64(20) || filter["dbHits"] != int64(0) {
-		t.Fatalf("PROFILE intersection Filter counters = %#v, want rows 20 and dbHits 0", filter)
+	if filter == nil || filter["rows"] != int64(20) || filter["dbHits"] != int64(40) {
+		t.Fatalf("PROFILE intersection Filter counters = %#v, want rows 20 and dbHits 40", filter)
 	}
 	if projection == nil || projection["rows"] != int64(20) || projection["dbHits"] != int64(20) {
 		t.Fatalf("PROFILE intersection projection counters = %#v, want rows 20 and dbHits 20", projection)
@@ -17075,7 +17121,7 @@ func TestProfileResidualNodeLabelPredicateCountsLabelAndScanReads(t *testing.T) 
 	}
 }
 
-func TestProfileNegativeEqualityAddsNeo4jFilterInputReads(t *testing.T) {
+func TestProfileNegativeEqualityReadsPropertyOncePerRow(t *testing.T) {
 	g := graph.New()
 	for _, node := range []struct {
 		labels []string
@@ -17097,12 +17143,12 @@ func TestProfileNegativeEqualityAddsNeo4jFilterInputReads(t *testing.T) {
 		t.Fatalf("negative-equality PROFILE rows = %#v, want one", profiled.Rows)
 	}
 	filter := findPlanOperatorByType(profiled.Profile, "Filter")
-	if filter == nil || filter["rows"] != int64(1) || filter["dbHits"] != int64(4) {
-		t.Fatalf("negative-equality Filter rows/dbHits = %#v, want 1/4", filter)
+	if filter == nil || filter["rows"] != int64(1) || filter["dbHits"] != int64(2) {
+		t.Fatalf("negative-equality Filter rows/dbHits = %#v, want 1/2", filter)
 	}
 }
 
-func TestProfileOptionalFanoutRepeatsProjectedPropertyReads(t *testing.T) {
+func TestProfileOptionalFanoutReusesFilteredPropertyPerRow(t *testing.T) {
 	g := graph.New()
 	if _, err := Exec(g, mustParseT(t, `CREATE (a:ProfileFanout {name: 'a'})-[:PROFILE_FANOUT]->(:ProfileFanout {name: 'b'}), (a)-[:PROFILE_FANOUT]->(:ProfileFanout {name: 'c'})`)); err != nil {
 		t.Fatal(err)
@@ -17115,8 +17161,39 @@ func TestProfileOptionalFanoutRepeatsProjectedPropertyReads(t *testing.T) {
 		t.Fatalf("OPTIONAL fan-out rows = %#v, want 2", profiled.Rows)
 	}
 	projection := findPlanOperatorByType(profiled.Profile, "Projection")
-	if projection == nil || projection["rows"] != int64(2) || projection["dbHits"] != int64(4) {
-		t.Fatalf("OPTIONAL fan-out projection counters = %#v, want rows 2/dbHits 4", projection)
+	if projection == nil || projection["rows"] != int64(2) || projection["dbHits"] != int64(2) {
+		t.Fatalf("OPTIONAL fan-out projection counters = %#v, want rows 2/dbHits 2", projection)
+	}
+}
+
+// SLOTTED reads a projected property once per row, except where an earlier
+// operator already cached it for that row. Expected values are Neo4j 5.26's.
+func TestProfileChargesProjectedPropertiesPerRow(t *testing.T) {
+	g := graph.New()
+	if _, err := Exec(g, mustParseT(t, `CREATE (a:P {name: 'a', age: 1}), (b:P {name: 'b', age: 2}), (c:P {name: 'c', age: 3}), (d:P {name: 'd'})
+		CREATE (a)-[:R {w: 1}]->(b), (a)-[:R {w: 2}]->(c), (b)-[:R {w: 3}]->(c), (d)-[:R {w: 4}]->(a)`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		query, operator string
+		want            int64
+	}{
+		{`MATCH (a:P)-[:R]->(b) RETURN a.name, b.name`, "Projection", 8},
+		{`MATCH (a:P)-[:R]->(b) RETURN a.name AS x, a.name AS y`, "Projection", 4},
+		{`MATCH (a:P)-[r:R]->(b) RETURN r.w, a.name`, "Projection", 8},
+		{`MATCH (a:P)-[:R]->(b) WHERE b.age > 0 RETURN a.name, b.age`, "Projection", 4},
+		{`MATCH (a:P)-[:R]->(b)-[:R]->(c) RETURN a.name, b.name, c.name`, "Projection", 9},
+		{`MATCH (a:P) OPTIONAL MATCH (a)-[:R]->(b) RETURN a.name, b.name`, "Projection", 9},
+		{`MATCH (a:P) WHERE a.age > 0 OPTIONAL MATCH (a)-[:R]->(b) RETURN a.name, b.name, a.age`, "Projection", 7},
+		{`MATCH (a:P)-[:R]->(b) RETURN a.name, count(*)`, "EagerAggregation", 4},
+	} {
+		profiled, err := Exec(g, mustParseT(t, `PROFILE `+test.query))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if operator := findPlanOperatorByType(profiled.Profile, test.operator); operator == nil || operator["dbHits"] != test.want {
+			t.Errorf("%s: %s = %#v, want %d hits", test.query, test.operator, operator, test.want)
+		}
 	}
 }
 
@@ -17134,11 +17211,11 @@ func TestProfileOptionalFixedHashJoinProjectionChargesRemainingPropertyReads(t *
 	}
 	projections := findPlanOperatorsByType(profiled.Profile, "Projection")
 	for _, projection := range projections {
-		if projection["rows"] == int64(3) && projection["dbHits"] == int64(2) {
+		if projection["rows"] == int64(3) && projection["dbHits"] == int64(1) {
 			return
 		}
 	}
-	t.Fatalf("OPTIONAL hash-join projections = %#v, want output projection rows 3/dbHits 2", projections)
+	t.Fatalf("OPTIONAL hash-join projections = %#v, want output projection rows 3/dbHits 1", projections)
 }
 
 func TestProfileNodePatternLabelSubtractionCounters(t *testing.T) {
@@ -17154,12 +17231,12 @@ func TestProfileNodePatternLabelSubtractionCounters(t *testing.T) {
 		t.Fatalf("node-pattern subtraction rows = %#v, want 2", profiled.Rows)
 	}
 	scan := findPlanOperatorByType(profiled.Profile, "SubtractionNodeByLabelsScan")
-	if scan == nil || scan["rows"] != int64(2) || scan["dbHits"] != int64(7) {
-		t.Fatalf("node-pattern subtraction scan = %#v, want rows 2/dbHits 7", scan)
+	if scan == nil || scan["rows"] != int64(2) || scan["dbHits"] != int64(6) {
+		t.Fatalf("node-pattern subtraction scan = %#v, want rows 2/dbHits 6", scan)
 	}
 	projection := findPlanOperatorByType(profiled.Profile, "Projection")
-	if projection == nil || projection["rows"] != int64(2) || projection["dbHits"] != int64(4) {
-		t.Fatalf("node-pattern subtraction projection = %#v, want rows 2/dbHits 4", projection)
+	if projection == nil || projection["rows"] != int64(2) || projection["dbHits"] != int64(2) {
+		t.Fatalf("node-pattern subtraction projection = %#v, want rows 2/dbHits 2", projection)
 	}
 }
 
@@ -17185,7 +17262,7 @@ func TestProfileOptionalHashJoinLabelSubtractionUsesSourceScanHits(t *testing.T)
 	}
 }
 
-func TestProfileOptionalHashJoinLabelIntersectionUsesLeftOuterPlan(t *testing.T) {
+func TestProfileOptionalHashJoinLabelIntersectionBuildsOnSmallerSide(t *testing.T) {
 	g := graph.New()
 	if _, err := Exec(g, mustParseT(t, `CREATE
 		(both:ProfileOptionalIntersectionA:ProfileOptionalIntersectionBoth {name: 'both'}),
@@ -17203,16 +17280,99 @@ func TestProfileOptionalHashJoinLabelIntersectionUsesLeftOuterPlan(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if join := findPlanOperatorByType(profiled.Profile, "NodeLeftOuterHashJoin"); join == nil {
-		t.Fatalf("optional label-intersection plan = %#v; want NodeLeftOuterHashJoin", profiled.Profile)
+	if join := findPlanOperatorByType(profiled.Profile, "NodeRightOuterHashJoin"); join == nil {
+		t.Fatalf("optional label-intersection plan = %#v; want NodeRightOuterHashJoin", profiled.Profile)
+	}
+	if cache := findPlanOperatorByType(profiled.Profile, "CacheProperties"); cache == nil || cache["rows"] != int64(1) || cache["dbHits"] != int64(2) {
+		t.Fatalf("optional label-intersection property cache = %#v; want rows 1/dbHits 2", cache)
 	}
 	scan := findPlanOperatorByType(profiled.Profile, "NodeByLabelScan")
 	if scan == nil || scan["rows"] != int64(3) || scan["dbHits"] != int64(4) {
 		t.Fatalf("optional label-intersection preserved scan = %#v; want rows 3/dbHits 4", scan)
 	}
 	projection := findPlanOperatorByType(profiled.Profile, "Projection")
-	if projection == nil || projection["dbHits"] != int64(4) {
-		t.Fatalf("optional label-intersection projection = %#v; want dbHits 4", projection)
+	if projection == nil || projection["dbHits"] != int64(0) {
+		t.Fatalf("optional label-intersection projection = %#v; want both properties served by the cache", projection)
+	}
+
+	// Unrelated nodes make the intersection estimate the smaller side, so the
+	// join builds from the preserved input and nothing is cached on the branch.
+	if _, err := Exec(g, mustParseT(t, `UNWIND range(1, 60) AS i CREATE (:ProfileOptionalIntersectionOther)`)); err != nil {
+		t.Fatal(err)
+	}
+	profiled, err = Exec(g, mustParseT(t, query))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection = findPlanOperatorByType(profiled.Profile, "Projection")
+	if findPlanOperatorByType(profiled.Profile, "NodeLeftOuterHashJoin") == nil || findPlanOperatorByType(profiled.Profile, "CacheProperties") != nil || projection["dbHits"] != int64(2) {
+		t.Fatalf("optional label-intersection plan with a small preserved side = %#v; want NodeLeftOuterHashJoin without a cache", profiled.Profile)
+	}
+}
+
+// Under runtime=pipelined PROFILE keeps the accounting measured on Neo4j
+// 2026.09 Enterprise, where several operators charge a second access per read.
+func TestProfilePipelinedRuntimeKeepsSecondAccess(t *testing.T) {
+	g := graph.New()
+	if _, err := Exec(g, mustParseT(t, `CREATE (:A:B {id: 1})-[:R]->(:T {id: 2}), (:A {id: 3})-[:S]->(:B {id: 4}), (:A {id: 5})`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, query, operator string
+		slotted, pipelined    int64
+	}{
+		{"label expression filter", `MATCH (n:A|B) WHERE n.id = 3 RETURN count(n)`, "Filter", 4, 8},
+		{"negative equality filter", `MATCH (n:A) WHERE n.id <> 3 RETURN count(n)`, "Filter", 3, 6},
+		{"relationship type filter", `MATCH ()-[r]-() WHERE NOT r:R RETURN count(r)`, "Filter", 4, 0},
+		{"relationship endpoint label filter", `MATCH (a:A)-[:R]->(b:T) RETURN count(*)`, "Filter", 2, 4},
+		{"subtraction projection", `MATCH (n:A&!B) RETURN n.id`, "Projection", 2, 4},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for runtime, want := range map[string]int64{"slotted": test.slotted, "pipelined": test.pipelined} {
+				profiled, err := Exec(g, mustParseT(t, `PROFILE CYPHER runtime=`+runtime+` `+test.query))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if operator := findPlanOperatorByType(profiled.Profile, test.operator); operator == nil || operator["dbHits"] != want {
+					t.Errorf("%s %s = %#v, want %d hits", runtime, test.operator, operator, want)
+				}
+			}
+		})
+	}
+}
+
+// Expected values were read from Neo4j 5.26 with the same node order.
+func TestLabelPostingMergeScanHits(t *testing.T) {
+	for _, test := range []struct {
+		layout                    string // a = first label only, b = both, x = second only
+		subtraction, intersection int64
+	}{
+		{"aab", 6, 5}, {"baa", 6, 5}, {"aba", 6, 6}, {"abb", 7, 7}, {"bba", 7, 7}, {"bb", 6, 6},
+		{"aabx", 6, 5}, {"xaab", 7, 6}, {"axab", 7, 7}, {"abx", 5, 5}, {"aaaabxx", 8, 5},
+		{"xxaaab", 8, 6}, {"axxxx", 4, 4}, {"xxxxa", 4, 4}, {"bxxxx", 4, 4}, {"axa", 5, 5},
+		{"bxxb", 7, 7}, {"aaaaxb", 9, 6},
+	} {
+		var first, second []uint64
+		for index, node := range test.layout {
+			if node != 'x' {
+				first = append(first, uint64(index))
+			}
+			if node != 'a' {
+				second = append(second, uint64(index))
+			}
+		}
+		if got := labelSubtractionScanHits(first, second); got != test.subtraction {
+			t.Errorf("subtraction hits for %s = %d, want %d", test.layout, got, test.subtraction)
+		}
+		if got := labelIntersectionScanHits(first, second); got != test.intersection {
+			t.Errorf("intersection hits for %s = %d, want %d", test.layout, got, test.intersection)
+		}
+	}
+	if got := labelSubtractionScanHits(nil, []uint64{1}); got != 2 {
+		t.Errorf("empty subtraction hits = %d, want 2", got)
+	}
+	if got := labelIntersectionScanHits([]uint64{1}, nil); got != 3 {
+		t.Errorf("empty intersection hits = %d, want 3", got)
 	}
 }
 
@@ -17277,8 +17437,9 @@ func TestProjectedLabelIntersectionPlanSelection(t *testing.T) {
 		rightCount int
 		wantScan   string
 	}{
-		{name: "left label is rarer", leftCount: 1, rightCount: 2, wantScan: "A"},
-		{name: "right label is rarer", leftCount: 2, rightCount: 1, wantScan: "B"},
+		{name: "left label is rarer", leftCount: 11, rightCount: 12, wantScan: "A"},
+		{name: "right label is rarer", leftCount: 12, rightCount: 11, wantScan: "B"},
+		{name: "labels below the estimate floor tie", leftCount: 2, rightCount: 1, wantScan: "A"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			g := graph.New()
@@ -17295,8 +17456,9 @@ func TestProjectedLabelIntersectionPlanSelection(t *testing.T) {
 	}
 	colonGraph := graph.New()
 	_, _ = colonGraph.AddNode([]string{"A", "B"}, nil)
-	_, _ = colonGraph.AddNode([]string{"A"}, nil)
-	_, _ = colonGraph.AddNode([]string{"A"}, nil)
+	for range 12 {
+		_, _ = colonGraph.AddNode([]string{"A"}, nil)
+	}
 	colonMatch := MatchClause{Patterns: []Pattern{{Elements: []PatternElem{NodeElem{Var: "n", Labels: []string{"A", "B"}}}}}}
 	if scan, filter := projectedLabelIntersectionPlan(colonGraph, colonMatch, propertyProjection); scan != "B" || filter == nil || exprText(filter) != "n:A" {
 		t.Fatalf("colon-label plan = scan %q, filter %v; want selective-label scan B and residual n:A", scan, filter)
@@ -18688,7 +18850,7 @@ func planOperatorMatchesExpected(actual any, expected string) bool {
 	if expected == "RelationshipIndexSeek" && (actual == "DirectedRelationshipIndexSeek" || actual == "UndirectedRelationshipIndexSeek") {
 		return true
 	}
-	return expected == "Repeat(Trail)" && actual == "Repeat(All, Trail)"
+	return false
 }
 
 func TestRelationshipIndexSeekPlannerHelpers(t *testing.T) {
@@ -21425,8 +21587,8 @@ func TestProfileKeepsDependentMatchOnPlannedAdjacencyExpansionAfterWith(t *testi
 		}
 	}
 	visit(result.Profile)
-	if result.RowCount() != 642 || expansion == nil || expansion["rows"] != int64(642) || expansion["dbHits"] != int64(646) {
-		t.Fatalf("dependent MATCH PROFILE rows=%d expansion=%#v measurements=%#v; want Expand(All) 642/646", result.RowCount(), expansion, result.OperatorMeasurements)
+	if result.RowCount() != 642 || expansion == nil || expansion["rows"] != int64(642) || expansion["dbHits"] != int64(654) {
+		t.Fatalf("dependent MATCH PROFILE rows=%d expansion=%#v measurements=%#v; want Expand(All) 642/654 (dense nodes read their record and two type groups)", result.RowCount(), expansion, result.OperatorMeasurements)
 	}
 }
 
@@ -23876,7 +24038,7 @@ func TestPlannerOrdersIndependentIndexedPatternsUsingRuntimeParameters(t *testin
 	if len(spatialChildren) != 2 {
 		t.Fatalf("spatial CartesianProduct children = %#v", spatialChildren)
 	}
-	spatialBranch := spatialChildren[1].(map[string]any)
+	spatialBranch := spatialChildren[0].(map[string]any)
 	if spatialBranch["operatorType"] != "NodeIndexSeekByRange" || !strings.Contains(spatialBranch["args"].(map[string]any)["Details"].(string), "c:C") || spatialBranch["estimatedRows"] != float64(1) {
 		t.Fatalf("EXPLAIN omitted the selective point-index seek or its filtered cardinality: %#v", spatialChildren)
 	}
@@ -24292,5 +24454,64 @@ func TestDenseBoundInteriorAnonymousEndpointProfileByRuntime(t *testing.T) {
 				t.Fatalf("%s endpoint Filter/Expand PROFILE = %#v/%#v; want %d/%d", runtime.name, rootFilter, rootExpansion, runtime.wantFilter, runtime.wantExpand)
 			}
 		})
+	}
+}
+
+// The orders and counters were measured on Neo4j 5.26 Community.
+func TestMultiAnchorBoundPairOrderFollowsSelectivity(t *testing.T) {
+	const query = `PROFILE MATCH (a:Person) WHERE a.age >= 20 MATCH (a)-[:M]->(b) MATCH (b)-[:R]->(c:Target) ` +
+		`WITH a, b, c ORDER BY a.age LIMIT 100 ` +
+		`MATCH (:Root)-[:S]->(a)-[:M]->(b)-[:R]->(c)-[:SE]->(:Sink) RETURN a.age ORDER BY a.age`
+	for _, test := range []struct {
+		extraTargets int64
+		outermost    string
+	}{{0, "(b)-[:R]->(c)"}, {5, "(b)-[:R]->(c)"}, {8, "(b)-[:R]->(c)"}, {10, "(a)-[:M]->(b)"}} {
+		g := graph.New()
+		for _, statement := range []string{
+			`CREATE (:Root), (:Person {age: 40}), (:Person {age: 20}), (:Person {age: 30}), (:Person {age: 25})`,
+			`MATCH (root:Root), (a:Person) WHERE a.age IN [20, 30, 40] CREATE (root)-[:S]->(a)`,
+			`MATCH (a:Person) CREATE (a)-[:M]->(:Companion)`,
+			`MATCH (a:Person)-[:M]->(b) WHERE a.age IN [20, 30, 40] CREATE (b)-[:R]->(:Target), (b)-[:R]->(:Target)`,
+			`MATCH (c:Target) CREATE (c)-[:SE]->(:Sink)`,
+			`MATCH (n:Sink) CREATE (n)-[:TE]->(:Tail)`,
+			fmt.Sprintf(`UNWIND range(1, %d) AS i CREATE (:Target)`, test.extraTargets),
+		} {
+			if _, err := Exec(g, mustParseT(t, statement)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := Exec(g, mustParseT(t, query))
+		if err != nil {
+			t.Fatal(err)
+		}
+		joins := findPlanOperatorsByType(result.Profile, "Expand(Into)")
+		if len(joins) != 2 || joins[0]["args"].(map[string]any)["Details"] != test.outermost {
+			t.Errorf("%d extra targets: bound-pair joins = %#v, want %s outermost", test.extraTargets, joins, test.outermost)
+		}
+	}
+}
+
+func TestProfileDependentMatchFiltersKeepTheirOwnClause(t *testing.T) {
+	g := graph.New()
+	for _, statement := range []string{
+		`UNWIND [1, 2, 3, 4] AS id CREATE (:Person {id: id})-[:M]->(:Companion {id: id})`,
+		`MATCH (b:Companion) WHERE b.id < 4 CREATE (b)-[:R]->(:Target), (b)-[:R]->(:Target)`,
+		`MATCH (c:Target) CREATE (c)-[:SE]->(:Sink)`,
+	} {
+		if _, err := Exec(g, mustParseT(t, statement)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := Exec(g, mustParseT(t, `PROFILE MATCH (a:Person) WHERE a.id > 0 MATCH (a)-[:M]->(b) MATCH (b)-[:R]->(c:Target) MATCH (c)-[:SE]->(d:Sink) RETURN a.id`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expansions := findPlanOperatorsByType(result.Profile, "Expand(All)")
+	if len(expansions) != 3 {
+		t.Fatalf("expansions = %#v, want three", expansions)
+	}
+	// Three sources have a chain of three relationships, one has a chain of one.
+	if expansions[1]["rows"] != int64(6) || expansions[1]["dbHits"] != int64(14) {
+		t.Fatalf("second expansion = %#v, want 6 rows and 14 hits", expansions[1])
 	}
 }

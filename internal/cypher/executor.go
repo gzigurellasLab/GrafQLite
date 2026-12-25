@@ -177,6 +177,9 @@ type InlineFilterMeasurement struct {
 	Rows       int64
 	DBHits     int64
 	TimeMicros int64
+	// LabelTokenHits is the label-token share of DBHits, which only PIPELINED
+	// reports.
+	LabelTokenHits int64
 }
 
 type inlineFilterProfile struct {
@@ -185,6 +188,10 @@ type inlineFilterProfile struct {
 }
 
 func (p *inlineFilterProfile) record(expression string, inputRows, rows, dbHits, timeMicros int64) {
+	p.recordLabelTest(expression, inputRows, rows, dbHits, 0, timeMicros)
+}
+
+func (p *inlineFilterProfile) recordLabelTest(expression string, inputRows, rows, dbHits, labelTokenHits, timeMicros int64) {
 	if p == nil {
 		return
 	}
@@ -196,6 +203,7 @@ func (p *inlineFilterProfile) record(expression string, inputRows, rows, dbHits,
 	value.InputRows += inputRows
 	value.Rows += rows
 	value.DBHits += dbHits
+	value.LabelTokenHits += labelTokenHits
 	value.TimeMicros += timeMicros
 	p.values[expression] = value
 	p.mu.Unlock()
@@ -229,18 +237,20 @@ type MatchPatternHits struct {
 	TypeScanMatchedRowsRecorded  bool
 	TypeScanTokenHits            int64
 	TypeScanEndpointLabelHits    int64
-	TypeScanByType               map[string]RelationshipTypeScanProfile
-	RelationshipTypeSelfLoop     bool
-	Other                        int64
-	NodeRows                     int64
-	MatchedRows                  int64
-	NodeIndexProbeRows           int64
-	BoundTargetLabelRows         int64
-	BoundTargetLabelDBHits       int64
-	BoundTargetExpandDBHits      int64
-	OptionalJoinMatchedRows      int64
-	OrderedOutputLimitProbeHits  int64
-	distinctBoundPairsByPattern  map[int]map[profiledBoundPair]int64
+	// TypeScanEndpointLabelTokenHits is the label-token share of
+	// TypeScanEndpointLabelHits, which only PIPELINED reports.
+	TypeScanEndpointLabelTokenHits int64
+	RelationshipTypeSelfLoop       bool
+	Other                          int64
+	NodeRows                       int64
+	MatchedRows                    int64
+	NodeIndexProbeRows             int64
+	BoundTargetLabelRows           int64
+	BoundTargetLabelDBHits         int64
+	BoundTargetExpandDBHits        int64
+	OptionalJoinMatchedRows        int64
+	OrderedOutputLimitProbeHits    int64
+	distinctBoundPairsByPattern    map[int]map[profiledBoundPair]int64
 }
 
 type profiledBoundPair struct {
@@ -268,12 +278,11 @@ type RelationshipExpansionMeasurement struct {
 	MatchedInputRows                              int64
 	EndpointLabelHits                             int64
 	EndpointNodeRecordHits                        int64
-}
-
-type RelationshipTypeScanProfile struct {
-	Rows         int64
-	DBHits       int64
-	EqualityRows int64
+	// AdjacencyReads is the store work of a Neo4j 5.26 SLOTTED Expand(All) over
+	// the same input rows. PartialAdjacency marks an expansion that stopped
+	// early, whose reads are therefore not known.
+	AdjacencyReads   int64
+	PartialAdjacency bool
 }
 
 type subqueryProfileCollector struct {
@@ -308,12 +317,6 @@ func cloneOperatorMeasurements(source []OperatorMeasurement) []OperatorMeasureme
 				cloned[index].MatchPatternHits[patternIndex].RelationshipExpansions = make(map[int]RelationshipExpansionMeasurement, len(source[index].MatchPatternHits[patternIndex].RelationshipExpansions))
 				for segment, profile := range source[index].MatchPatternHits[patternIndex].RelationshipExpansions {
 					cloned[index].MatchPatternHits[patternIndex].RelationshipExpansions[segment] = profile
-				}
-			}
-			if source[index].MatchPatternHits[patternIndex].TypeScanByType != nil {
-				cloned[index].MatchPatternHits[patternIndex].TypeScanByType = make(map[string]RelationshipTypeScanProfile, len(source[index].MatchPatternHits[patternIndex].TypeScanByType))
-				for typ, profile := range source[index].MatchPatternHits[patternIndex].TypeScanByType {
-					cloned[index].MatchPatternHits[patternIndex].TypeScanByType[typ] = profile
 				}
 			}
 		}
@@ -384,6 +387,8 @@ func aggregateOperatorMeasurementSets(sets [][]OperatorMeasurement) []OperatorMe
 						current.MatchedInputRows += profile.MatchedInputRows
 						current.EndpointLabelHits += profile.EndpointLabelHits
 						current.EndpointNodeRecordHits += profile.EndpointNodeRecordHits
+						current.AdjacencyReads += profile.AdjacencyReads
+						current.PartialAdjacency = current.PartialAdjacency || profile.PartialAdjacency
 						bySegment[segment] = current
 					}
 				}
@@ -392,6 +397,7 @@ func aggregateOperatorMeasurementSets(sets [][]OperatorMeasurement) []OperatorMe
 				target.MatchPatternHits[patternIndex].TypeScanMatchedRowsRecorded = target.MatchPatternHits[patternIndex].TypeScanMatchedRowsRecorded || hits.TypeScanMatchedRowsRecorded
 				target.MatchPatternHits[patternIndex].TypeScanTokenHits += hits.TypeScanTokenHits
 				target.MatchPatternHits[patternIndex].TypeScanEndpointLabelHits += hits.TypeScanEndpointLabelHits
+				target.MatchPatternHits[patternIndex].TypeScanEndpointLabelTokenHits += hits.TypeScanEndpointLabelTokenHits
 				target.MatchPatternHits[patternIndex].Other += hits.Other
 				target.MatchPatternHits[patternIndex].NodeRows += hits.NodeRows
 				target.MatchPatternHits[patternIndex].MatchedRows += hits.MatchedRows
@@ -401,20 +407,6 @@ func aggregateOperatorMeasurementSets(sets [][]OperatorMeasurement) []OperatorMe
 				target.MatchPatternHits[patternIndex].OrderedOutputLimitProbeHits += hits.OrderedOutputLimitProbeHits
 				target.MatchPatternHits[patternIndex].OptionalJoinMatchedRows += hits.OptionalJoinMatchedRows
 				target.MatchPatternHits[patternIndex].RelationshipTypeSelfLoop = target.MatchPatternHits[patternIndex].RelationshipTypeSelfLoop || hits.RelationshipTypeSelfLoop
-				if len(hits.TypeScanByType) > 0 {
-					profileByType := target.MatchPatternHits[patternIndex].TypeScanByType
-					if profileByType == nil {
-						profileByType = make(map[string]RelationshipTypeScanProfile, len(hits.TypeScanByType))
-						target.MatchPatternHits[patternIndex].TypeScanByType = profileByType
-					}
-					for typ, profile := range hits.TypeScanByType {
-						current := profileByType[typ]
-						current.Rows += profile.Rows
-						current.DBHits += profile.DBHits
-						current.EqualityRows += profile.EqualityRows
-						profileByType[typ] = current
-					}
-				}
 			}
 			target.SortTimeMicros += measurement.SortTimeMicros
 			target.ProjectionRows += measurement.ProjectionRows
@@ -435,6 +427,7 @@ func aggregateOperatorMeasurementSets(sets [][]OperatorMeasurement) []OperatorMe
 				current.Rows += value.Rows
 				current.DBHits += value.DBHits
 				current.TimeMicros += value.TimeMicros
+				current.LabelTokenHits += value.LabelTokenHits
 				target.InlineFilters[expression] = current
 			}
 			if len(measurement.SubqueryMeasurements) != 0 {
@@ -705,7 +698,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		}
 		profileParams[profileMeasurementsParam] = true
 		profileParams[profileDBHitsParam] = &atomic.Int64{}
-		profileParams[profiledPropertyReadsParam] = &profiledPropertyReadTracker{seen: make(map[profiledPropertyRead]struct{})}
+		profileParams[profiledPropertyReadsParam] = newProfiledPropertyReadTracker(effectiveQueryRuntime(q) == "slotted")
 		p = profileParams
 	}
 	collector, hasCollector := p[QueryStatusCollectorParam].(*QueryStatusCollector)
