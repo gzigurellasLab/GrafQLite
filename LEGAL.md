@@ -28,8 +28,16 @@ Compatibility work may be informed by:
 - publicly available product documentation;
 - publicly observable input/output behaviour used for interoperability testing;
 - generally known graph-database concepts, interfaces, and software functionality;
+- behaviour descriptions written by observers who may read the public Neo4j
+  Community source code, as described below;
 - the project's own requirements, design decisions, tests, and implementation
   history.
+
+People and agents who implement GrafQLite do not read Neo4j source code. Separate
+observers may read the public Community source and write descriptions of its
+behaviour that contain no Neo4j code. Nobody decompiles, disassembles, or reads
+the memory of Neo4j Enterprise. The full rules are in
+[ADR 0002](docs/adr/0002-clean-room-with-separate-observers.md).
 
 Where GrafQLite exposes functionality that resembles a feature associated with
 Neo4j Community or Enterprise, that resemblance is the result of a good-faith,
