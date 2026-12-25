@@ -110,6 +110,7 @@ func (p *parser) parseQuery() (*Query, error) {
 	}
 	if p.at(tLBrace) {
 		p.pos++
+		p.requiresCypher25 = true
 		grouped, err := p.parseQuery()
 		if err != nil {
 			return nil, err
@@ -145,14 +146,11 @@ func (p *parser) parseQuery() (*Query, error) {
 	if p.atKw("union") {
 		p.pos++
 		all := false
-		explicitDistinct := false
 		if p.atKw("all") {
 			p.pos++
 			all = true
 		} else if p.atKw("distinct") {
 			p.pos++
-			explicitDistinct = true
-			p.requiresCypher25 = true
 		}
 		right, err := p.parseQuery()
 		if err != nil {
@@ -168,13 +166,13 @@ func (p *parser) parseQuery() (*Query, error) {
 				Explain:          left.Explain,
 				Profile:          left.Profile,
 				CypherVersion:    left.CypherVersion,
-				RequiresCypher25: left.RequiresCypher25 || explicitDistinct || right.RequiresCypher25,
+				RequiresCypher25: left.RequiresCypher25 || right.RequiresCypher25,
 				Options:          left.Options,
 			}
 		} else {
 			q.Union = right
 			q.UnionAll = all
-			q.RequiresCypher25 = q.RequiresCypher25 || explicitDistinct || right.RequiresCypher25
+			q.RequiresCypher25 = q.RequiresCypher25 || right.RequiresCypher25
 		}
 		// NEXT after a UNION applies to the combined table, not just the
 		// recursively parsed right-hand branch. Hoist that continuation onto
@@ -462,7 +460,6 @@ func (p *parser) parseOneClause() (Clause, error) {
 		return DeleteClause{Detach: true, Items: items}, nil
 	case p.atKw("nodetach"):
 		p.pos++
-		p.requiresCypher25 = true
 		if err := p.expectKw("delete"); err != nil {
 			return nil, err
 		}
@@ -509,7 +506,6 @@ func (p *parser) parseOneClause() (Clause, error) {
 		}
 		return WithClause{Projection: proj}, nil
 	case p.atKw("order") || p.atKw("skip") || p.atKw("offset") || p.atKw("limit"):
-		p.requiresCypher25 = true
 		proj, err := p.parseStandaloneOrderPage()
 		if err != nil {
 			return nil, err
@@ -583,7 +579,6 @@ func (p *parser) parseOneClause() (Clause, error) {
 		return NextClause{}, nil
 	case p.atKw("finish"):
 		p.pos++
-		p.requiresCypher25 = true
 		return FinishClause{}, nil
 	case p.atKw("foreach"):
 		p.pos++
@@ -1154,7 +1149,7 @@ func (p *parser) isPredicateAllCall() bool {
 		strings.EqualFold(p.peekN(3).text, "in")
 }
 
-// parseStandaloneOrderPage parses the Cypher 25 pipeline form ORDER BY,
+// parseStandaloneOrderPage parses the pipeline form ORDER BY,
 // OFFSET/SKIP, and LIMIT. The grammar permits ORDER BY followed by an optional
 // offset and limit, or an offset followed by an optional limit.
 func (p *parser) parseStandaloneOrderPage() (Projection, error) {

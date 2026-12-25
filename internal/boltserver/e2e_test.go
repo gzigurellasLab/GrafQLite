@@ -741,7 +741,7 @@ func TestBoltCypher25FormatSubdayFields(t *testing.T) {
 	}
 }
 
-func TestBoltExecutesCypher25InsertAndRejectsLegacyForms(t *testing.T) {
+func TestBoltExecutesInsertInBothLanguages(t *testing.T) {
 	uri, cleanup := startServer(t)
 	defer cleanup()
 	driver := newDriver(t, uri)
@@ -778,17 +778,17 @@ func TestBoltExecutesCypher25InsertAndRejectsLegacyForms(t *testing.T) {
 		if err == nil {
 			_, err = result.Consume()
 		}
-		if err == nil {
-			t.Errorf("legacy INSERT unexpectedly succeeded: %s", legacy)
+		if err != nil {
+			t.Errorf("Cypher 5 INSERT %s: %v", legacy, err)
 		}
 	}
 	check, err := session.Run(`MATCH (n:LegacyInsert) RETURN count(n)`, nil)
 	if err != nil {
-		t.Fatalf("verify rejected INSERT had no side effects: %v", err)
+		t.Fatalf("count nodes created by INSERT: %v", err)
 	}
 	rows, err := check.Collect()
-	if err != nil || len(rows) != 1 || rows[0].Values[0] != int64(0) {
-		t.Fatalf("rejected legacy INSERT side effects = %#v err=%v", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].Values[0] != int64(1) {
+		t.Fatalf("Cypher 5 INSERT stored %#v err=%v", rows, err)
 	}
 }
 
@@ -8724,14 +8724,15 @@ func TestBoltCypher25ClausesAreVersionGatedAndExecute(t *testing.T) {
 	defer session.Close()
 
 	cases := []struct {
-		clause string
-		rows   [][]any
+		clause  string
+		rows    [][]any
+		cypher5 bool // Neo4j 5.26 accepts it under Cypher 5 too
 	}{
 		{clause: `LET value = 1 RETURN value`, rows: [][]any{{int64(1)}}},
 		{clause: `FOR value IN [1] RETURN value`, rows: [][]any{{int64(1)}}},
 		{clause: `FILTER true RETURN 1`, rows: [][]any{{int64(1)}}},
 		{clause: `FOR value IN [1, 2] FILTER WHERE value > 1 RETURN value`, rows: [][]any{{int64(2)}}},
-		{clause: `CREATE (node:Ephemeral) WITH node NODETACH DELETE node RETURN 1 AS result`, rows: [][]any{{int64(1)}}},
+		{clause: `CREATE (node:Ephemeral) WITH node NODETACH DELETE node RETURN 1 AS result`, rows: [][]any{{int64(1)}}, cypher5: true},
 		{clause: `FOR value IN [3, 1, 2] ORDER BY value RETURN value`, rows: [][]any{{int64(1)}, {int64(2)}, {int64(3)}}},
 		{clause: `FOR value IN [3, 1, 2] OFFSET 1 LIMIT 1 RETURN value`, rows: [][]any{{int64(1)}}},
 		{clause: `UNWIND [1, 1, 2] AS value RETURN ALL value ORDER BY value`, rows: [][]any{{int64(1)}, {int64(1)}, {int64(2)}}},
@@ -8740,10 +8741,10 @@ func TestBoltCypher25ClausesAreVersionGatedAndExecute(t *testing.T) {
 		{clause: `FOR value IN [2, 1, 2, 1, 2] RETURN value AS n NEXT RETURN n, count(*) AS occurrences ORDER BY n`, rows: [][]any{{int64(1), int64(2)}, {int64(2), int64(3)}}},
 		{clause: `FOR n IN [1, 2] RETURN n NEXT RETURN n AS value UNION ALL RETURN n + 10 AS value`, rows: [][]any{{int64(1)}, {int64(2)}, {int64(11)}, {int64(12)}}},
 		{clause: `RETURN 1 AS n UNION ALL RETURN 2 AS n NEXT RETURN n * 10 AS value ORDER BY value`, rows: [][]any{{int64(10)}, {int64(20)}}},
-		{clause: `RETURN 1 AS value UNION DISTINCT RETURN 1 AS value`, rows: [][]any{{int64(1)}}},
+		{clause: `RETURN 1 AS value UNION DISTINCT RETURN 1 AS value`, rows: [][]any{{int64(1)}}, cypher5: true},
 		{clause: `{ RETURN 1 AS value UNION DISTINCT RETURN 2 AS value } UNION ALL RETURN 3 AS value`, rows: [][]any{{int64(1)}, {int64(2)}, {int64(3)}}},
 		{clause: `RETURN 1 AS value NEXT RETURN value`, rows: [][]any{{int64(1)}}},
-		{clause: `FINISH`, rows: [][]any{}},
+		{clause: `FINISH`, rows: [][]any{}, cypher5: true},
 		{clause: `WHEN false THEN { RETURN 1 AS value } ELSE { RETURN 2 AS value }`, rows: [][]any{{int64(2)}}},
 		{clause: `{ WHEN true THEN RETURN 3 AS value } UNION ALL { WHEN false THEN RETURN 4 AS value ELSE RETURN 5 AS value }`, rows: [][]any{{int64(3)}, {int64(5)}}},
 		{clause: `UNWIND [1, 2] AS age CALL (age) { WHEN age > 1 THEN { RETURN "older" AS band } ELSE { RETURN "younger" AS band } } RETURN band ORDER BY band`, rows: [][]any{{"older"}, {"younger"}}},
@@ -8755,7 +8756,11 @@ func TestBoltCypher25ClausesAreVersionGatedAndExecute(t *testing.T) {
 			if err == nil {
 				_, err = cypher5.Consume()
 			}
-			if err == nil || !strings.Contains(err.Error(), "requires Cypher 25") {
+			if tc.cypher5 {
+				if err != nil {
+					t.Fatalf("Cypher 5 rejected %q over Bolt: %v", tc.clause, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "requires Cypher 25") {
 				t.Fatalf("Cypher 5 accepted %q over Bolt: %v", tc.clause, err)
 			}
 

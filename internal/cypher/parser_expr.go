@@ -511,6 +511,10 @@ func (p *parser) parsePostfix() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
+			// Cypher 5 has $any() and $all() in patterns, not in predicates.
+			if labelExprHasDynamicMode(labelExpr) {
+				p.requiresCypher25 = true
+			}
 			e = LabeledExpr{Value: e, Expr: labelExpr}
 		case tDot:
 			p.pos++

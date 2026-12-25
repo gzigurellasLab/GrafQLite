@@ -682,9 +682,6 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 			version = "5"
 		}
 	}
-	if queryContainsInsert(q) && !strings.HasPrefix(strings.TrimSpace(version), "25") {
-		return nil, fmt.Errorf("cypher: INSERT requires Cypher 25")
-	}
 	if q.RequiresCypher25 && !strings.HasPrefix(strings.TrimSpace(version), "25") {
 		return nil, fmt.Errorf("cypher: this syntax requires Cypher 25")
 	}
@@ -857,31 +854,6 @@ func effectiveQueryRuntime(query *Query) string {
 // adapters that dispatch schema or administrative statements outside Exec.
 func ValidateQueryOptions(query *Query) error {
 	return validatePlannerOptions(query)
-}
-
-func queryContainsInsert(query *Query) bool {
-	if query == nil {
-		return false
-	}
-	for _, clause := range query.Clauses {
-		switch value := clause.(type) {
-		case CreateClause:
-			if value.Insert {
-				return true
-			}
-		case SubqueryClause:
-			if queryContainsInsert(&Query{Clauses: value.Clauses}) {
-				return true
-			}
-		case ForeachClause:
-			for _, update := range value.Updates {
-				if create, ok := update.(CreateClause); ok && create.Insert {
-					return true
-				}
-			}
-		}
-	}
-	return queryContainsInsert(query.UnionLeft) || queryContainsInsert(query.Union) || queryContainsInsert(query.NextQuery)
 }
 
 func execOn(g *graph.Graph, q *Query, p Params) (*Result, error) {

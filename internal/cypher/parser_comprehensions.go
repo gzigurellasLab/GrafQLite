@@ -63,6 +63,9 @@ func (p *parser) parseSubquery(kind string) (Expr, error) {
 	if _, err := p.expect(tRBrace, "'}'"); err != nil {
 		return nil, err
 	}
+	if endsInFinish(clauses) {
+		return nil, fmt.Errorf("cypher: %s subquery cannot end with FINISH", kind)
+	}
 	return SubqueryExpr{Kind: kind, Clauses: clauses}, nil
 }
 
