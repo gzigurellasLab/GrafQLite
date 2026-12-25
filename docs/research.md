@@ -1,7 +1,7 @@
 # Research notes and references
 
-This page records the research that informs GrafQLite and the Pi memory
-package. The references are deliberately separated from the root README:
+This page records the research that informs GrafQLite and its use as agent
+memory. The references are deliberately separated from the root README:
 they explain design context and current gaps, but they are not compatibility
 claims or a promise that every idea in a cited work is implemented here.
 
@@ -9,7 +9,8 @@ claims or a promise that every idea in a cited work is implemented here.
 
 GrafQLite currently combines an embedded property graph, an openCypher query
 engine, durable storage, native node vectors, and approximate vector search.
-The Pi package builds a durable agent-memory layer on top of that substrate.
+Agents use that substrate as durable memory through the
+[MCP server](integrations/mcp.md).
 
 The closest architectural reference is **AkasicDB**: it describes a unified
 execution model for vector similarity, graph traversal, and relational
@@ -81,21 +82,21 @@ GrafQLite implements every index or compression method described in the paper.
 
 ## Agent memory and retrieval
 
-The current Pi memory package intentionally uses a small, deterministic
-retrieval pipeline: full-text search, tag matching, and content substring
-fallback. The following references explain possible directions without
+The `gql mcp` server does not prescribe a retrieval pipeline: the agent chooses
+its own Cypher queries, such as full-text search, graph traversal, or substring
+matching. The following references explain possible directions without
 overstating the current implementation.
 
 - “[RepoGraph](https://arxiv.org/abs/2410.14684)” — dependency-graph retrieval
   for repository-level coding agents.
 - “[Keyword Search is All You Need](https://arxiv.org/abs/2602.23368)” — a
-  lexical/agentic retrieval direction that is closer to the current Pi
-  fallback than an embedding-first design.
+  lexical/agentic retrieval direction that is closer to full-text and
+  substring queries than an embedding-first design.
 - “[Context Selection for Repository-Level Code Generation](https://arxiv.org/abs/2503.20589)”
   — evidence for selecting structural context such as signatures and API
   contracts rather than indiscriminately retrieving similar text.
 
-The Pi/runtime context also includes “[Honey, I Shrunk the Coding Agent](https://open.substack.com/pub/itayinbarr/p/honey-i-shrunk-the-coding-agent)”.
+Agent-runtime context also includes “[Honey, I Shrunk the Coding Agent](https://open.substack.com/pub/itayinbarr/p/honey-i-shrunk-the-coding-agent)”.
 It discusses scaffold/model fit, local models, benchmark work, and KV-cache
 constraints. It is a useful agent-runtime reference, but it is not a core
 GrafQLite database or memory-system paper.
