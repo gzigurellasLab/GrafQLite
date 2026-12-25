@@ -152,7 +152,7 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 				if err != nil {
 					return nil, err
 				}
-				if result == nil {
+				if result == nil || endsInFinish(c.Clauses) {
 					out = append(out, cloneRow(outer))
 					continue
 				}
@@ -197,7 +197,7 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 			}
 		}
 		subqueryParams := paramsWithSubqueryImports(p, c.Scope)
-		_, result, err := runClauses(g, c.Clauses, subqueryParams, []row{scope})
+		result, err := runSubqueryClauses(g, c.Clauses, subqueryParams, scope)
 		if err != nil {
 			return nil, err
 		}
@@ -230,6 +230,24 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 	return out, nil
 }
 
+// runSubqueryClauses returns a nil result for a unit subquery, which keeps each
+// outer row. A subquery that ends in FINISH is one: it has no output table.
+func runSubqueryClauses(g *graph.Graph, clauses []Clause, p Params, scope row) (*Result, error) {
+	_, result, err := runClauses(g, clauses, p, []row{scope})
+	if err == nil && endsInFinish(clauses) {
+		return nil, nil
+	}
+	return result, err
+}
+
+func endsInFinish(clauses []Clause) bool {
+	if len(clauses) == 0 {
+		return false
+	}
+	_, finished := clauses[len(clauses)-1].(FinishClause)
+	return finished
+}
+
 func execLocalUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause, use UseClause) ([]row, error) {
 	current, _ := p[ResolvedDatabaseParam].(string)
 	if current == "" {
@@ -250,7 +268,7 @@ func execLocalUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause
 			return nil, err
 		}
 		subqueryParams := paramsWithSubqueryImports(p, c.Scope)
-		_, result, err := runClauses(g, c.Clauses[1:], subqueryParams, []row{scope})
+		result, err := runSubqueryClauses(g, c.Clauses[1:], subqueryParams, scope)
 		if err != nil {
 			return nil, err
 		}
@@ -1059,7 +1077,7 @@ func executeTransactionalBatch(g *graph.Graph, p Params, c SubqueryClause, batch
 		var batchRows []row
 		for i, scope := range batch.scopes {
 			currentScope := refreshTransactionalScope(scope, working)
-			_, result, err := runClauses(working, c.Clauses, innerParams, []row{currentScope})
+			result, err := runSubqueryClauses(working, c.Clauses, innerParams, currentScope)
 			if err != nil {
 				RecordQueryProgress(p, "transactionsRolledBack", 1)
 				return transactionOutcome{started: true, err: err}
@@ -1139,7 +1157,7 @@ func executeRoutedTransactionalBatch(p Params, c SubqueryClause, batch transacti
 		var output []row
 		columns := subqueryOutputNames(query.Clauses)
 		for index, values := range rowsByInput {
-			if len(values) == 0 && c.Optional {
+			if len(values) == 0 && (c.Optional || endsInFinish(query.Clauses)) {
 				next := cloneRow(batch.outer[index])
 				for _, column := range columns {
 					next[column] = nil
@@ -1436,7 +1454,7 @@ func execConcurrentTransactionalBatches(g *graph.Graph, p Params, c SubqueryClau
 						var batchRows []row
 						for i, scope := range batch.scopes {
 							currentScope := refreshTransactionalScope(scope, working)
-							_, result, err := runClauses(working, c.Clauses, innerParams, []row{currentScope})
+							result, err := runSubqueryClauses(working, c.Clauses, innerParams, currentScope)
 							if err != nil {
 								RecordQueryProgress(p, "transactionsRolledBack", 1)
 								return transactionOutcome{started: true, err: err}
