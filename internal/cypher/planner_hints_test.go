@@ -36,12 +36,17 @@ func TestPlannerIndexHintValidationPaths(t *testing.T) {
 	if err := validatePlannerIndexHints(graphWithCatalog, makeQuery(MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "JOIN", JoinVars: []string{"n"}}}})); err != nil {
 		t.Fatalf("non-index hint validation = %v", err)
 	}
-	if err := validatePlannerIndexHints(nil, makeQuery(valid)); err == nil {
-		t.Fatal("index hint without graph/catalog was accepted")
+	if statuses := missingHintedIndexStatuses(graphWithCatalog, makeQuery(valid)); len(statuses) != 0 {
+		t.Fatalf("usable index hint statuses = %#v, want none", statuses)
 	}
-	withoutCatalog := graph.New()
-	if err := validatePlannerIndexHints(withoutCatalog, makeQuery(valid)); err == nil {
-		t.Fatal("index hint without a schema catalog was accepted")
+	// Neo4j 5.26 runs a query whose hinted index does not exist and warns.
+	for name, g := range map[string]*graph.Graph{"nil graph": nil, "graph without a schema catalog": graph.New()} {
+		if err := validatePlannerIndexHints(g, makeQuery(valid)); err != nil {
+			t.Fatalf("missing-index hint validation with %s = %v", name, err)
+		}
+		if statuses := missingHintedIndexStatuses(g, makeQuery(valid)); len(statuses) != 1 {
+			t.Fatalf("missing-index hint statuses with %s = %#v, want one", name, statuses)
+		}
 	}
 	for _, test := range []struct {
 		name  string
@@ -49,7 +54,7 @@ func TestPlannerIndexHintValidationPaths(t *testing.T) {
 	}{
 		{name: "unknown variable", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "missing", Token: "Person", Properties: []string{"name"}}}, Where: equality}},
 		{name: "unknown label", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "n", Token: "Other", Properties: []string{"name"}}}, Where: equality}},
-		{name: "missing index", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "n", Token: "Person", Properties: []string{"age"}}}, Where: equality}},
+		{name: "missing index without a predicate on its property", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "n", Token: "Person", Properties: []string{"age"}}}, Where: equality}},
 		{name: "unconstrained property", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{hint}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -127,6 +132,63 @@ func TestPlannerIndexHintValidationPaths(t *testing.T) {
 	} {
 		if err := validatePlannerIndexHints(graphWithCatalog, outer); err == nil {
 			t.Error("invalid nested planner hint unexpectedly passed validation")
+		}
+	}
+}
+
+// The expected texts were read from Neo4j Community 5.26 over Bolt.
+func TestMissingHintedIndexRunsQueryAndWarns(t *testing.T) {
+	g := graph.New()
+	catalog := graph.NewIndexCatalog()
+	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "hp_text", Label: "HP", Property: "t", Type: "TEXT"}})
+	g.SetIndexCatalog(catalog)
+	if _, err := Exec(g, mustParse(t, `CREATE (:HP {a: 1, t: "abc"})-[:HR {w: 1}]->(:HP {a: 2})`)); err != nil {
+		t.Fatal(err)
+	}
+	const rangeOnA = "RANGE INDEX FOR (`n`:`HP`) ON (`n`.`a`)"
+	for _, test := range []struct {
+		query string
+		rows  [][]any
+		plans []string
+		specs []string
+	}{
+		{"MATCH (n:HP) USING RANGE INDEX n:HP(a) WHERE n.a >= 0 RETURN n.a ORDER BY n.a", [][]any{{int64(1)}, {int64(2)}}, []string{"RANGE INDEX :HP(a)"}, []string{rangeOnA}},
+		{"PROFILE MATCH (n:HP) USING RANGE INDEX n:HP(a) WHERE n.a >= 0 RETURN n.a ORDER BY n.a", [][]any{{int64(1)}, {int64(2)}}, []string{"RANGE INDEX :HP(a)"}, []string{rangeOnA}},
+		{"EXPLAIN MATCH (n:HP) USING RANGE INDEX n:HP(a) WHERE n.a >= 0 RETURN n.a", nil, []string{"RANGE INDEX :HP(a)"}, []string{rangeOnA}},
+		{"MATCH (n:HP) USING INDEX n:HP(a) WHERE n.a = 1 RETURN n.a", [][]any{{int64(1)}}, []string{"INDEX :HP(a)"}, []string{"INDEX FOR (`n`:`HP`) ON (`n`.`a`)"}},
+		{"MATCH (n:HP) USING TEXT INDEX n:HP(a) WHERE n.a STARTS WITH 'x' RETURN n.a", [][]any{}, []string{"TEXT INDEX :HP(a)"}, []string{"TEXT INDEX FOR (`n`:`HP`) ON (`n`.`a`)"}},
+		{"MATCH (n:HP)-[r:HR]->() USING RANGE INDEX r:HR(w, a) WHERE r.w = 1 AND r.a = 2 RETURN n.a", [][]any{}, []string{"RANGE INDEX :HR(w, a)"}, []string{"RANGE INDEX FOR ()-[`r`:`HR`]-() ON (`r`.`w`, `r`.`a`)"}},
+		{"MATCH (n:HP) USING RANGE INDEX n:HP(a) WHERE n.a = 1 CALL () { MATCH (m:HP) USING RANGE INDEX m:HP(a) WHERE m.a >= 0 RETURN count(m) AS c } RETURN n.a, c", [][]any{{int64(1), int64(2)}}, []string{"RANGE INDEX :HP(a)", "RANGE INDEX :HP(a)"}, []string{rangeOnA, "RANGE INDEX FOR (`m`:`HP`) ON (`m`.`a`)"}},
+		// A hint without an index type is satisfied by any property index.
+		{"MATCH (n:HP) USING INDEX n:HP(t) WHERE n.t STARTS WITH 'a' RETURN n.a", [][]any{{int64(1)}}, nil, nil},
+	} {
+		result, err := Exec(g, mustParse(t, test.query))
+		if err != nil {
+			t.Errorf("%s: %v", test.query, err)
+			continue
+		}
+		if len(result.Rows) != len(test.rows) || len(test.rows) != 0 && !reflect.DeepEqual(result.Rows, test.rows) {
+			t.Errorf("%s rows = %#v, want %#v", test.query, result.Rows, test.rows)
+		}
+		if len(result.Statuses) != len(test.specs) {
+			t.Errorf("%s statuses = %#v, want %d", test.query, result.Statuses, len(test.specs))
+			continue
+		}
+		for index, spec := range test.specs {
+			want := map[string]any{
+				"gql_status":         "01N31",
+				"neo4j_code":         "Neo.ClientNotification.Schema.HintedIndexNotFound",
+				"title":              "The request (directly or indirectly) referred to an index that does not exist.",
+				"description":        "The hinted index does not exist, please check the schema (index is: " + spec + ")",
+				"status_description": "warn: hinted index does not exist. Unable to create a plan with '" + test.plans[index] + "' because the index does not exist.",
+				"diagnostic_record": map[string]any{
+					"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+					"_classification": "HINT", "_severity": "WARNING",
+				},
+			}
+			if !reflect.DeepEqual(result.Statuses[index], want) {
+				t.Errorf("%s status %d = %#v, want %#v", test.query, index, result.Statuses[index], want)
+			}
 		}
 	}
 }
