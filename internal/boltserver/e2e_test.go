@@ -10891,6 +10891,58 @@ func TestBoltSessionRecoversAfterFailure(t *testing.T) {
 	}
 }
 
+// Roles and suspended follow Neo4j Enterprise: visible with SHOW USER METADATA,
+// null without it. Neo4j Community always returns null for both.
+func TestShowCurrentUserRolesAndSuspendedRequireUserMetadataPrivilegeOverBolt(t *testing.T) {
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	server := NewServerWithUsers(database, "gql", map[string]User{
+		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
+		"alice": {Password: "alice-secret", Roles: []string{"reader"}},
+	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go server.Serve(listener)
+	defer listener.Close()
+	uri := fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
+	for _, tc := range []struct {
+		user string
+		want []any
+	}{
+		{"admin", []any{"admin", []any{"admin", "PUBLIC"}, false, false, nil}},
+		{"alice", []any{"alice", nil, false, nil, nil}},
+	} {
+		t.Run(tc.user, func(t *testing.T) {
+			driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth(tc.user, tc.user+"-secret", ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer driver.Close()
+			session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+			defer session.Close()
+			result, err := session.Run("SHOW CURRENT USER", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, err := result.Single()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if wantKeys := []string{"user", "roles", "passwordChangeRequired", "suspended", "home"}; !reflect.DeepEqual(record.Keys, wantKeys) {
+				t.Fatalf("columns = %v, want %v", record.Keys, wantKeys)
+			}
+			if !reflect.DeepEqual(record.Values, tc.want) {
+				t.Fatalf("row = %#v, want %#v", record.Values, tc.want)
+			}
+		})
+	}
+}
+
 func TestShowCurrentUserDoesNotRequireShowUserPrivilegeOverBolt(t *testing.T) {
 	database, err := db.Open(t.TempDir())
 	if err != nil {
