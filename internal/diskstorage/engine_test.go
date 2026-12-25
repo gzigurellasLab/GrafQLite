@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // runScenario drives an identical write sequence through a storage engine, exercising creates, property/label mutations,

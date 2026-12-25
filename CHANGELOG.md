@@ -4,6 +4,9 @@ All notable changes to GrafQLite are documented here.
 
 ## Unreleased
 
+- **Breaking:** the Go module path is now `github.com/gzigurellasLab/GrafQLite`,
+  the same as the repository. Replace `github.com/gzigurella/GrafQLite` in
+  imports of the SDK.
 - **Breaking:** removed the Pi memory extension (`pi/`, also documented as the
   `gqlite-pi-memory` package). [MCP](docs/integrations/mcp.md) is now the
   supported way to give an agent GrafQLite memory. Existing memory is not
@@ -11,7 +14,7 @@ All notable changes to GrafQLite are documented here.
   `PI_MEMORY_DB`. It is a regular native GrafQLite database, so `gql` can still
   open it, for example with `gql stats ~/.pi/memory/memory.gqlite`, and
   `gql mcp` can serve it to an MCP client.
-- Added a public Go SDK at `github.com/gzigurella/GrafQLite/pkg/grafqlite`.
+- Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
 - Restored the GitHub Actions release workflow and corrected its openCypher
   release-gate dependency.
 - Added repository contribution, security, and MIT license guidance.

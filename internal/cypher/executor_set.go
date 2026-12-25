@@ -2,7 +2,7 @@ package cypher
 
 import (
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func execSet(ctx *EvalCtx, g *graph.Graph, rows []row, c SetClause) error {

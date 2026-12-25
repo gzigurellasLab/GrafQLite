@@ -2,8 +2,8 @@ package cypher
 
 import (
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/graph"
-	"github.com/gzigurella/GrafQLite/internal/vectordb"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/vectordb"
 	"math"
 	"sort"
 	"strings"

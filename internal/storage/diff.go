@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // MutationEntityIDs returns the node and relationship identities directly

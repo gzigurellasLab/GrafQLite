@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // sortPipelineState carries what later clauses need to know about the rows a

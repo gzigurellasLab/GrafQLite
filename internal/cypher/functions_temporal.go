@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func absoluteDays(year int, mo time.Month, day int) int64 {

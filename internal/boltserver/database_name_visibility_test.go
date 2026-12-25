@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 func TestDatabaseNameVisibleToHonorsAccessAndManagementPrivileges(t *testing.T) {

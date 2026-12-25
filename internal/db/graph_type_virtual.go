@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // graphTypeVirtualValues builds the read-only virtual graph exposed by

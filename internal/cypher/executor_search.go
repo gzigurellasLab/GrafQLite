@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // execSearch applies a SEARCH subclause after the surrounding MATCH has

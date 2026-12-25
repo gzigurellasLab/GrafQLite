@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gzigurella/GrafQLite/internal/boltserver"
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
 

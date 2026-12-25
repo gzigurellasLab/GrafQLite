@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // matchSingleRelationshipRangeIndexSeek uses the relationship range index as

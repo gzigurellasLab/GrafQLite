@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 // parseProcField splits a "(name :: TYPE?, name2 :: TYPE)" list into ordered name/type pairs.

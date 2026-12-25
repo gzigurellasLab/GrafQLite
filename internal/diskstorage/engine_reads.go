@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // nodeExists reports whether a valid node record is present at id.
