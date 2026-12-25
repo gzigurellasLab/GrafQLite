@@ -10,6 +10,8 @@ from typing import Any
 
 from neo4j import GraphDatabase
 
+from differential_parity import language_prefix, server_info
+
 
 def run_value(driver: Any, database: str) -> int:
     with driver.session(database=database) as session:
@@ -17,21 +19,25 @@ def run_value(driver: Any, database: str) -> int:
         return int(record["value"])
 
 
-def nested_use_contract(driver: Any, session_database: str, run_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Check local nested routing and transactional batches on the selected graph."""
+def nested_use_contract(driver: Any, session_database: str, run_id: str,
+                        language: str, target: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Check local nested routing and transactional batches on the selected graph.
+
+    target is the graph reference after USE: a quoted name or `$database`.
+    """
     with driver.session(database=session_database) as session:
         try:
             nested = [dict(record) for record in session.run(
-                "CYPHER 5 CALL { USE $database RETURN 7 AS value } RETURN value",
+                f"{language}CALL {{ USE {target} RETURN 7 AS value }} RETURN value",
                 database=session_database,
             )]
             batches = [dict(record) for record in session.run(
-                "CYPHER 5 UNWIND [1, 2, 3] AS value "
-                "CALL { USE $database "
+                f"{language}UNWIND [1, 2, 3] AS value "
+                f"CALL {{ USE {target} "
                 "CREATE (:NestedUseSelectionParity {runId: $runId, value: 1}) "
                 "RETURN 7 AS written } "
                 "IN TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status "
-                "RETURN written, status.committed ORDER BY written",
+                "RETURN written, status.committed AS committed ORDER BY written",
                 database=session_database,
                 runId=run_id,
             )]
@@ -134,8 +140,10 @@ def main() -> int:
             print("FAIL explicit database selection did not return 1")
             return 1
         run_id = f"nested-use-{uuid.uuid4()}"
-        neo_nested_use = nested_use_contract(neo, args.neo4j_database, run_id)
-        gql_nested_use = nested_use_contract(gql, args.gql_database, run_id)
+        neo_version, _ = server_info(neo)
+        language = language_prefix(neo_version, 5)
+        neo_nested_use = nested_use_contract(neo, args.neo4j_database, run_id, language, f"`{args.neo4j_database}`")
+        gql_nested_use = nested_use_contract(gql, args.gql_database, run_id, language, f"`{args.gql_database}`")
         if neo_nested_use != gql_nested_use or neo_nested_use[0] != [{"value": 7}]:
             print(f"FAIL nested USE routing: neo4j={neo_nested_use!r} gql={gql_nested_use!r}")
             return 1
@@ -146,6 +154,17 @@ def main() -> int:
         ]
         if neo_nested_use[1] != expected_batches:
             print(f"FAIL nested transactional USE batches: neo4j={neo_nested_use[1]!r} gql={gql_nested_use[1]!r}")
+            return 1
+        # `USE $database` is a syntax error on every Neo4j 5.x server. GrafQLite
+        # accepts it as an extension, which must route like the literal name.
+        gql_parameter_use = nested_use_contract(gql, args.gql_database, run_id, language, "$database")
+        if neo_version >= (2025, 0):
+            neo_parameter_use = nested_use_contract(neo, args.neo4j_database, run_id, language, "$database")
+        else:
+            print("NOT APPLICABLE: Neo4j 5.x rejects USE $database; checking GrafQLite against its literal form only")
+            neo_parameter_use = neo_nested_use
+        if gql_parameter_use != neo_parameter_use:
+            print(f"FAIL parameterized nested USE routing: neo4j={neo_parameter_use!r} gql={gql_parameter_use!r}")
             return 1
         neo_tx_keys, neo_tx = transaction_contract(neo, args.neo4j_database)
         gql_tx_keys, gql_tx = transaction_contract(gql, args.gql_database)

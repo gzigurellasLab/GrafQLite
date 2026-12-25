@@ -15,6 +15,8 @@ from typing import Any
 
 from neo4j import GraphDatabase
 
+from differential_parity import language_prefix, mask_enterprise_columns, server_info
+
 
 COMMON = (
     "db.labels",
@@ -63,6 +65,39 @@ COMMON = (
     "dbms.upgradeStatus",
     "dbms.upgrade",
 )
+
+# Catalog metadata that Neo4j itself changed between releases. GrafQLite reports
+# the newest form, so an older oracle legitimately differs. Each entry is
+# (first release with the new value, old value, new value); a difference is
+# accepted only below that release and only between exactly these two values.
+CHANGED_METADATA = {
+    ("db.prepareForReplanning", "description"): (
+        (2025, 0),
+        "Triggers an index resample and waits for it to complete, and after that clears query caches. "
+        "After this procedure has finished queries will be planned using the latest database statistics.",
+        "Triggers an index resample and waits for its completion. If the wait time is 0, it skips waiting. "
+        "After that, the procedure clears query caches. Once the process is complete, queries are planned "
+        "using the latest database statistics.",
+    ),
+    # Replaced by the SEARCH clause, which no 5.x release has.
+    ("db.index.vector.queryNodes", "option"): ((2025, 0), {"deprecated": False}, {"deprecated": True}),
+    ("db.index.vector.queryRelationships", "option"): ((2025, 0), {"deprecated": False}, {"deprecated": True}),
+    # Replaced by CREATE VECTOR INDEX.
+    ("db.index.vector.createNodeIndex", "option"): ((5, 26), {"deprecated": False}, {"deprecated": True}),
+}
+
+# Setting that no Neo4j 5.x Community server lists, with GrafQLite's defaults.
+THROUGHPUT_SETTING = ("db.checkpoint.throughput.limit", None, True, None, None, False)
+
+
+def changed_metadata(neo4j_version: tuple[int, int], name: str, field: str, neo: Any, gql: Any) -> bool:
+    """Report whether a difference is only Neo4j's own change in a later release."""
+    since, old, new = CHANGED_METADATA.get((name, field), ((0, 0), None, None))
+    if neo4j_version >= since or neo != old or gql != new:
+        return False
+    print(f"NOT APPLICABLE: {name} {field} changed after Neo4j {'.'.join(map(str, neo4j_version))}; "
+          f"neo4j={neo!r} gql={gql!r}")
+    return True
 
 
 def rows(driver: Any, statement: str, **params: Any) -> list[dict[str, Any]]:
@@ -232,6 +267,8 @@ def main() -> int:
     try:
         neo.verify_connectivity()
         gql.verify_connectivity()
+        neo_version, neo_edition = server_info(neo)
+        cypher5 = language_prefix(neo_version, 5)
         neo_meta = stable_metadata(neo)
         gql_meta = stable_metadata(gql)
         neo_signatures = stable_signatures(neo)
@@ -263,10 +300,14 @@ def main() -> int:
                 failures += 1
         for name in COMMON:
             if name in neo_descriptions and name in gql_descriptions and neo_descriptions[name] != gql_descriptions[name]:
+                if changed_metadata(neo_version, name, "description", neo_descriptions[name], gql_descriptions[name]):
+                    continue
                 print(f"FAIL description {name}: neo4j={neo_descriptions[name]!r} gql={gql_descriptions[name]!r}")
                 failures += 1
         for name in COMMON:
             if name in neo_options and name in gql_options and neo_options[name] != gql_options[name]:
+                if changed_metadata(neo_version, name, "option", neo_options[name], gql_options[name]):
+                    continue
                 print(f"FAIL option metadata {name}: neo4j={neo_options[name]!r} gql={gql_options[name]!r}")
                 failures += 1
 
@@ -288,6 +329,10 @@ def main() -> int:
         )
         neo_config = [tuple(row[key] for key in ("name", "value", "dynamic", "defaultValue", "startupValue", "explicitlySet")) for row in rows(neo, config_query)]
         gql_config = [tuple(row[key] for key in ("name", "value", "dynamic", "defaultValue", "startupValue", "explicitlySet")) for row in rows(gql, config_query)]
+        if neo_version < (2025, 0) and THROUGHPUT_SETTING in gql_config and all(
+                row[0] != THROUGHPUT_SETTING[0] for row in neo_config):
+            print(f"NOT APPLICABLE: this Neo4j {neo_edition} server has no {THROUGHPUT_SETTING[0]} setting")
+            gql_config.remove(THROUGHPUT_SETTING)
         if neo_config != gql_config:
             print(f"FAIL dbms.listConfig: neo4j={neo_config!r} gql={gql_config!r}")
             failures += 1
@@ -462,8 +507,8 @@ def main() -> int:
                 failures += 1
 
         for label, statement in (
-            ("node-schema", "CYPHER 5 CALL db.schema.nodeTypeProperties() YIELD nodeType, nodeLabels, propertyName, propertyTypes, mandatory RETURN nodeType, nodeLabels, propertyName, propertyTypes, mandatory ORDER BY nodeType, propertyName"),
-            ("relationship-schema", "CYPHER 5 CALL db.schema.relTypeProperties() YIELD relType, propertyName, propertyTypes, mandatory RETURN relType, propertyName, propertyTypes, mandatory ORDER BY relType, propertyName"),
+            ("node-schema", f"{cypher5}CALL db.schema.nodeTypeProperties() YIELD nodeType, nodeLabels, propertyName, propertyTypes, mandatory RETURN nodeType, nodeLabels, propertyName, propertyTypes, mandatory ORDER BY nodeType, propertyName"),
+            ("relationship-schema", f"{cypher5}CALL db.schema.relTypeProperties() YIELD relType, propertyName, propertyTypes, mandatory RETURN relType, propertyName, propertyTypes, mandatory ORDER BY relType, propertyName"),
         ):
             left = procedure_rows(neo, statement)
             right = procedure_rows(gql, statement)
@@ -527,6 +572,13 @@ def main() -> int:
                 failures += 1
         neo_user = rows(neo, "CALL dbms.showCurrentUser() YIELD username, roles, flags RETURN username, roles, flags")
         gql_user = rows(gql, "CALL dbms.showCurrentUser() YIELD username, roles, flags RETURN username, roles, flags")
+        if neo_edition != "enterprise":
+            # Community has no roles and always returns null for them;
+            # GrafQLite implements roles for authenticated users.
+            masked_user = mask_enterprise_columns(neo_user, gql_user, ("roles",))
+            if masked_user != gql_user:
+                print(f"NOT APPLICABLE: Neo4j {neo_edition} has no roles in dbms.showCurrentUser; gql={gql_user!r}")
+            gql_user = masked_user
         if [(row.get("username"), row.get("flags")) for row in neo_user] != [(row.get("username"), row.get("flags")) for row in gql_user]:
             print(f"FAIL dbms.showCurrentUser identity: neo4j={neo_user!r} gql={gql_user!r}")
             failures += 1

@@ -361,6 +361,25 @@ def server_info(driver: Any) -> tuple[tuple[int, int], str]:
     return (major, minor), str(record["edition"]).lower()
 
 
+# First Neo4j release in the matrix that accepts each `CYPHER <n>` prefix.
+# 5.20 rejects the version selector itself; no 5.x release knows Cypher 25.
+LANGUAGE_MIN_NEO4J = {5: (5, 22), 25: (2025, 6)}
+
+
+def language_prefix(neo4j_version: tuple[int, int], language: int) -> str:
+    """Return the `CYPHER <n> ` prefix, or say it is left out for this oracle.
+
+    Without a prefix both servers use their default language, so a statement
+    that is valid in either language is still compared rather than skipped.
+    """
+    if neo4j_version >= LANGUAGE_MIN_NEO4J[language]:
+        return f"CYPHER {language} "
+    release = ".".join(map(str, neo4j_version))
+    print(f"NOT APPLICABLE: Neo4j {release} has no CYPHER {language} prefix; "
+          "running those statements in the default language")
+    return ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--neo4j", required=True, help="Neo4j Bolt URI")
