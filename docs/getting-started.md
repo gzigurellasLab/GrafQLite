@@ -5,7 +5,7 @@ can query, inspect in the web editor, back up, and use from Pi.
 
 ## 1. Install the CLI
 
-GrafQLite requires Go 1.26.6 or newer to build. From the repository root, run:
+GrafQLite requires Go 1.26.11 or newer to build. From the repository root, run:
 
 ```sh
 ./tools/install.sh

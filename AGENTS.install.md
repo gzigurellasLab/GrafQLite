@@ -6,7 +6,7 @@ repository root. It is not a development or test guide.
 
 ## Prerequisite
 
-Install Go 1.26.6 or newer. Node.js, npm, Python, Docker, and Chromium are not
+Install Go 1.26.11 or newer. Node.js, npm, Python, Docker, and Chromium are not
 required to build and install the CLI binary.
 
 ## Per-user installation

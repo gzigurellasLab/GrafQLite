@@ -39,7 +39,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if ! command -v go >/dev/null 2>&1; then
-    echo "error: Go is required; install Go 1.26.6 or newer" >&2
+    echo "error: Go is required; install Go 1.26.11 or newer" >&2
     exit 1
 fi
 
