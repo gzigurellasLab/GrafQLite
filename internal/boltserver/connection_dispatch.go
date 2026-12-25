@@ -158,6 +158,7 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 		s.sendFailure(w, "Neo.ClientError.Database.DatabaseNotFound", fmt.Sprintf("database %q does not exist", databaseName))
 		return true
 	}
+	s.awaitPendingDatabases(databaseName)
 	if err := s.selectDatabase(cs, map[string]any{"db": databaseName}); err != nil {
 		s.sendFailure(w, boltErrorCode(err), err.Error())
 		return true
@@ -213,6 +214,11 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	}
 	if implicitTransaction && restoreIdentity != nil {
 		defer restoreIdentity()
+	}
+	if implicitTransaction {
+		statement, _ := fieldAt(ps, 0).(string)
+		parameters, _ := fieldAt(ps, 1).(map[string]any)
+		s.awaitStatementDatabases(requestedDatabase(cs, fieldAt(ps, 2)), statement, parameters)
 	}
 	if err := s.selectDatabase(cs, fieldAt(ps, 2)); err != nil {
 		s.sendFailure(w, boltErrorCode(err), err.Error())
@@ -540,6 +546,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			return true
 		}
 		cs.txMetadata = boltTransactionMetadata(fieldAt(ps, 0))
+		s.awaitPendingDatabases(requestedDatabase(cs, fieldAt(ps, 0)))
 		if err := s.selectDatabase(cs, fieldAt(ps, 0)); err != nil {
 			cs.txMetadata = nil
 			if restoreIdentity != nil {

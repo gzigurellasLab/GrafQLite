@@ -13,6 +13,8 @@ import (
 
 var databaseWaitSuffixRE = regexp.MustCompile(`(?is)\s+(WAIT(?:\s+([0-9]+)(?:\s+SEC(?:OND(?:S)?)?)?)?|NOWAIT)\s*;?\s*$`)
 var databaseLifecycleCommandRE = regexp.MustCompile(`(?is)^\s*(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:COMPOSITE\s+)?DATABASE|DROP\s+(?:COMPOSITE\s+)?DATABASE|START\s+DATABASE|STOP\s+DATABASE|ALTER\s+DATABASE)\b`)
+var showDatabaseStatusRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:DEFAULT|HOME)\s+)?DATABASES?\b`)
+var databaseNameTokenRE = regexp.MustCompile(`[\p{L}\p{N}_][\p{L}\p{N}_.\-]*`)
 
 type databaseWaitOption struct {
 	mode    string
@@ -290,13 +292,15 @@ func isDatabaseSettingCommand(query string) bool {
 // to either wait for completion or return immediately. Jobs are not cancelled
 // when a caller's WAIT deadline expires.
 func (s *Server) enqueueDatabaseLifecycle(database, databaseType, requested, state string, run func() (*cypher.Result, bool, error)) (*databaseLifecycleJob, error) {
-	return s.enqueueDatabaseJob(database, databaseType, requested, state, false, run)
+	return s.enqueueDatabaseJob(database, databaseType, requested, state, false, changesDatabaseAvailability(state), run)
 }
 
 // enqueueDatabaseJob orders lifecycle jobs globally. Setting jobs follow only
 // earlier jobs for the same database, so a slow operation on another database
-// cannot hold up a caller that needs the configuration committed.
-func (s *Server) enqueueDatabaseJob(database, databaseType, requested, state string, setting bool, run func() (*cypher.Result, bool, error)) (*databaseLifecycleJob, error) {
+// cannot hold up a caller that needs the configuration committed. Later
+// statements that use the database wait for an awaited job; see
+// awaitPendingDatabases.
+func (s *Server) enqueueDatabaseJob(database, databaseType, requested, state string, setting, awaited bool, run func() (*cypher.Result, bool, error)) (*databaseLifecycleJob, error) {
 	orderKey := database
 	if s.manager != nil {
 		orderKey = s.manager.CanonicalName(database)
@@ -334,6 +338,12 @@ func (s *Server) enqueueDatabaseJob(database, databaseType, requested, state str
 		s.lifecycleDatabaseTails = make(map[string]<-chan struct{})
 	}
 	s.lifecycleDatabaseTails[orderKey] = job.done
+	if awaited && database != "" {
+		if s.lifecyclePending == nil {
+			s.lifecyclePending = make(map[string]<-chan struct{})
+		}
+		s.lifecyclePending[database] = job.done
+	}
 	s.lifecycleMu.Unlock()
 	go func() {
 		for _, done := range previous {
@@ -373,10 +383,93 @@ func (s *Server) enqueueDatabaseJob(database, databaseType, requested, state str
 		if s.lifecycleDatabaseTails[orderKey] == job.done {
 			delete(s.lifecycleDatabaseTails, orderKey)
 		}
+		if s.lifecyclePending[database] == job.done {
+			delete(s.lifecyclePending, database)
+		}
 		s.lifecycleMu.Unlock()
 		close(job.done)
 	}()
 	return job, nil
+}
+
+// changesDatabaseAvailability reports whether a job in this state decides what
+// a database name resolves to. Statements that use the name must follow it.
+func changesDatabaseAvailability(state string) bool {
+	return state == "creating" || state == "dropping" || state == "starting"
+}
+
+// awaitPendingDatabases blocks until every CREATE, DROP, START, or SET ACCESS
+// that had already returned for one of names has finished. NOWAIT frees its caller
+// from waiting for the operation; it does not let a later statement that uses
+// the database overtake it. Names may be aliases. Statements that use other
+// databases are not held up.
+func (s *Server) awaitPendingDatabases(names ...string) {
+	if s.manager == nil {
+		return
+	}
+	s.lifecycleMu.Lock()
+	pending := make(map[string]<-chan struct{}, len(s.lifecyclePending))
+	for name, done := range s.lifecyclePending {
+		pending[name] = done
+	}
+	s.lifecycleMu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			name = s.manager.DefaultName()
+		}
+		for _, candidate := range []string{name, s.manager.CanonicalName(name)} {
+			if done := pending[candidate]; done != nil {
+				<-done
+			}
+		}
+	}
+}
+
+// awaitStatementDatabases applies awaitPendingDatabases to the session database
+// and to every name in an autocommit statement. Matching any identifier or
+// string, rather than parsing each statement form, covers alias and privilege
+// DDL as well as nested USE clauses; a coincidental match only delays the
+// statement until the pending operation ends.
+func (s *Server) awaitStatementDatabases(sessionDatabase, query string, params map[string]any) {
+	s.lifecycleMu.Lock()
+	idle := len(s.lifecyclePending) == 0
+	s.lifecycleMu.Unlock()
+	if idle || s.manager == nil {
+		return
+	}
+	if stripped, err := cypher.StripComments(query); err == nil {
+		query = stripped
+	}
+	// SHOW DATABASES must report pending operations, and lifecycle commands are
+	// already ordered by the job queue. Neither uses the session database, but
+	// it still has to exist for the session to be accepted.
+	if showDatabaseStatusRE.MatchString(query) || databaseLifecycleCommandRE.MatchString(query) && !isDatabaseSettingCommand(query) {
+		if _, err := s.manager.Get(sessionDatabase); err != nil {
+			s.awaitPendingDatabases(sessionDatabase)
+		}
+		return
+	}
+	names := []string{sessionDatabase}
+	for _, name := range databaseNameTokenRE.FindAllString(query, -1) {
+		names = append(names, name)
+		if strings.Contains(name, ".") {
+			for _, part := range strings.Split(name, ".") {
+				if part != "" {
+					names = append(names, part)
+				}
+			}
+		}
+	}
+	for _, value := range params {
+		if name, ok := value.(string); ok && strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	s.awaitPendingDatabases(names...)
 }
 
 func (s *Server) executeDatabaseLifecycleWithWait(requester *connState, query string, params cypher.Params, option databaseWaitOption) (*cypher.Result, bool, error) {
@@ -395,7 +488,11 @@ func (s *Server) executeDatabaseLifecycleWithWait(requester *connState, query st
 	}
 	database, databaseType, requested, state := databaseLifecycleIdentity(query, manager)
 	setting := isDatabaseSettingCommand(query)
-	job, err := s.enqueueDatabaseJob(database, databaseType, requested, state, setting, func() (*cypher.Result, bool, error) {
+	// An access-mode change waits for running queries, so its caller does not
+	// wait for it, but later statements must already see the new mode.
+	access := alterAccessRE.MatchString(query)
+	awaited := access || changesDatabaseAvailability(state)
+	job, err := s.enqueueDatabaseJob(database, databaseType, requested, state, setting || access, awaited, func() (*cypher.Result, bool, error) {
 		return s.executeAdminQueryCoreWithParams(lifecycleRequester, query, params)
 	})
 	if err != nil {
