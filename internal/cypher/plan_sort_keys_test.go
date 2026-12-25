@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func profiledOperatorSummary(operator map[string]any) string {

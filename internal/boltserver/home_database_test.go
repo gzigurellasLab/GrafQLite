@@ -6,7 +6,7 @@ import (
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 // Drivers reuse connections, so a request that names no database must run on

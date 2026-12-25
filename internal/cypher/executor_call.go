@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
-	"github.com/gzigurella/GrafQLite/internal/storage"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 	neo4jdb "github.com/neo4j/neo4j-go-driver/v5/neo4j/db"
 )

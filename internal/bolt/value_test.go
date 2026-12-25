@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestNormalizeTemporalAndSpatialParameters(t *testing.T) {

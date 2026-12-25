@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // matchFrame is one intermediate match: the variable bindings plus the

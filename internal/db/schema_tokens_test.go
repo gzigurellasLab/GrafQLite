@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 func TestSchemaTokenCreationProceduresPersistAndExposePropertyKeys(t *testing.T) {

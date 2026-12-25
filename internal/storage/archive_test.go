@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestVersionedNativeBackupFixtureRestores(t *testing.T) {

@@ -3,7 +3,7 @@ package cypher
 import (
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // TestCoverageDeletePath exercises deleting a path value (its nodes and relationships).

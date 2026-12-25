@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestNeo4jAcosMatchesJavaFdlibmResults(t *testing.T) {

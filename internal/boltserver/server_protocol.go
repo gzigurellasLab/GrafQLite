@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
+	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 )
 
 func (s *Server) stream(cs *connState, w *bufio.Writer, n int) {

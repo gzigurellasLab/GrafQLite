@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 // serveConn owns the protocol lifecycle for one client connection. Message-specific work is delegated to the existing

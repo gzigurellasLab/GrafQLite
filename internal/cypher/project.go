@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // projRow is one projected output row plus the source binding used to

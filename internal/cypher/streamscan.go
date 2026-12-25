@@ -1,7 +1,7 @@
 package cypher
 
 import (
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // streamFullScanAggregate is a streaming fast path for full-scan aggregations of the form:

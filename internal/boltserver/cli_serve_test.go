@@ -29,7 +29,7 @@ func freePort(t *testing.T) string {
 func TestServeCLISmoke(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "graphdb")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/gzigurella/GrafQLite/cmd/graphdb").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/gzigurellasLab/GrafQLite/cmd/graphdb").CombinedOutput(); err != nil {
 		t.Fatalf("build graphdb: %v\n%s", err, out)
 	}
 

@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func execConditional(g *graph.Graph, ctx *EvalCtx, params Params, rows []row, conditional ConditionalClause) ([]row, error) {

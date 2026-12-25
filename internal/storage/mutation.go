@@ -6,7 +6,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // A Mutation is one atomic graph change, small enough to be the unit of a write-ahead log record.

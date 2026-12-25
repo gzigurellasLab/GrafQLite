@@ -1,4 +1,4 @@
-module github.com/gzigurella/GrafQLite
+module github.com/gzigurellasLab/GrafQLite
 
 go 1.26.12
 

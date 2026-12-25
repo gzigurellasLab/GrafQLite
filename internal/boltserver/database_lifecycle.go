@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 var databaseWaitSuffixRE = regexp.MustCompile(`(?is)\s+(WAIT(?:\s+([0-9]+)(?:\s+SEC(?:OND(?:S)?)?)?)?|NOWAIT)\s*;?\s*$`)

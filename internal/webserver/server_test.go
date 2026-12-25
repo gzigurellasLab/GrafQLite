@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 func testServer(t *testing.T) http.Handler {

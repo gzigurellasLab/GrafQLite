@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestDatabaseCheckpointProcedureSyntaxAndStorageContext(t *testing.T) {

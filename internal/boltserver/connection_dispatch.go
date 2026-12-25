@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {

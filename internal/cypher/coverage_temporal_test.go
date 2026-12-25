@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/agentable/go-intl/datetimeformat"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestTemporalPatternWeekdayValidationCoverage(t *testing.T) {

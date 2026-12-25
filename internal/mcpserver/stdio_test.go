@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/boltserver"
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 // stdioClient drives a server through the process's standard streams, as an MCP

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
-	"github.com/gzigurella/GrafQLite/internal/wal"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/wal"
 )
 
 func TestOversizedMutationIsRejectedBeforeWAL(t *testing.T) {
