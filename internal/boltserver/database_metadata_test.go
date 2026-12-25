@@ -934,6 +934,7 @@ func TestCreateDatabaseTopologyAndWaitOptions(t *testing.T) {
 	if result, handled, err := server.executeAdminQuery(`ALTER DATABASE missing_access IF EXISTS SET ACCESS READ WRITE NOWAIT`); err != nil || !handled || result == nil {
 		t.Fatalf("ALTER DATABASE ACCESS IF EXISTS = %#v handled=%v err=%v", result, handled, err)
 	}
+	server.awaitPendingDatabases("missing_access") // NOWAIT still writes to the temporary directory
 	if requirement, ok := adminPrivilegeRequirement(`ALTER DATABASE topo_zero_secondary SET TOPOLOGY 1 PRIMARY 0 SECONDARIES`); !ok || requirement.Scope != "DATABASE" || requirement.Action != "ALTER DATABASE" || requirement.Element != "topo_zero_secondary" {
 		t.Fatalf("ALTER DATABASE topology privilege requirement = %#v, %v", requirement, ok)
 	}
