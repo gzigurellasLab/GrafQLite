@@ -422,7 +422,8 @@ func analyzeClause(s *semScope, c Clause) error {
 		if err := checkExpr(s, v.List); err != nil {
 			return err
 		}
-		sub := childSemScope(s)
+		// The body sees the outer variables; what it declares stays inside.
+		sub := cloneSemScope(s)
 		sub.vars[v.Var] = semVar{kind: "value"}
 		for _, u := range v.Updates {
 			if err := analyzeClause(sub, u); err != nil {
