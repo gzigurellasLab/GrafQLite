@@ -21,17 +21,16 @@ func TestPlannerHintsAreAcceptedAndValidated(t *testing.T) {
 	for _, query := range []string{
 		`MATCH (n:Person) USING INDEX n:Person(name) WHERE n.name = "Alice" RETURN n.name`,
 		`MATCH (n:Person) USING INDEX n:Person(name, age) WHERE n.name = "Alice" AND n.age = 30 RETURN n.name`,
+		// Neo4j accepts SEEK hints in both languages; 5.20 already does.
+		`MATCH (n:Person) USING INDEX SEEK n:Person(name) WHERE n.name = "Alice" RETURN n.name`,
+		`CYPHER 5 MATCH (n:Person) USING RANGE INDEX SEEK n:Person(name) WHERE n.name = "Alice" RETURN n.name`,
 		`CYPHER 25 MATCH (n:Person) USING INDEX SEEK n:Person(name) WHERE n.name = "Alice" RETURN n.name`,
 		`CYPHER 25 MATCH (n:Person) USING RANGE INDEX SEEK n:Person(name) WHERE n.name = "Alice" RETURN n.name`,
 		`MATCH (n:Person) USING SCAN n:Person RETURN n.name`,
 		`MATCH (:Person)-[r:KNOWS]->() USING SCAN r:KNOWS RETURN r`,
 		`MATCH (a:Person)-[:KNOWS]->(b:Person) USING JOIN ON b RETURN count(*)`,
 	} {
-		parsed := mustParse(t, query)
-		if strings.Contains(query, "INDEX SEEK") && !parsed.RequiresCypher25 {
-			t.Fatalf("modern planner hint %q did not require Cypher 25", query)
-		}
-		result, err := Exec(g, parsed)
+		result, err := Exec(g, mustParse(t, query))
 		if err != nil {
 			t.Fatalf("planner hint %q: %v", query, err)
 		}

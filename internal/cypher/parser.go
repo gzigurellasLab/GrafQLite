@@ -634,7 +634,6 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 	if hint.Kind == "INDEX" && p.atWord("seek") {
 		hint.Seek = true
 		p.pos++
-		p.requiresCypher25 = true
 	}
 	var err error
 	if hint.Variable, err = p.expectName("planner hint variable"); err != nil {
