@@ -20,20 +20,16 @@ func (s *Server) serveConn(conn net.Conn) {
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Minute))
 	r := bufio.NewReaderSize(conn, 64*1024)
 	w := bufio.NewWriterSize(conn, 256*1024)
-	selected := "gql"
-	if s.manager != nil {
-		selected = s.manager.DefaultName()
-	}
 	acceptedAt := time.Now().UTC()
 	cs := &connState{
 		netConn:       conn,
-		database:      selected,
 		connectionID:  "bolt-" + conn.RemoteAddr().String(),
 		connectTime:   acceptedAt.Format(time.RFC3339Nano),
 		connector:     "bolt",
 		serverAddress: conn.LocalAddr().String(),
 		clientAddress: conn.RemoteAddr().String(),
 	}
+	cs.database = s.homeDatabase(cs)
 	defer s.unregisterConnection(cs.connectionID)
 	defer func() {
 		if cs.remoteTxn != nil {
@@ -134,18 +130,43 @@ func databaseNameFromMetadata(metadata any) (string, bool) {
 	return strings.TrimSpace(name), true
 }
 
-// requestedDatabase names the database a request runs against: the one in its
-// metadata, or else the one already selected on the connection.
-func requestedDatabase(cs *connState, metadata any) string {
+// homeDatabase names the database for requests that do not choose one: the
+// current user's home database, or else the server default.
+func (s *Server) homeDatabase(cs *connState) string {
+	s.usersMu.RLock()
+	home := strings.TrimSpace(s.users[cs.principal].HomeDatabase)
+	s.usersMu.RUnlock()
+	if home != "" {
+		return home
+	}
+	if s.manager != nil {
+		return s.manager.DefaultName()
+	}
+	return "gql"
+}
+
+// requestedDatabase names the database a request outside a transaction runs
+// against: the one in its metadata, or else the home database.
+func (s *Server) requestedDatabase(cs *connState, metadata any) string {
 	if name, ok := databaseNameFromMetadata(metadata); ok {
 		return name
 	}
-	return cs.database
+	return s.homeDatabase(cs)
 }
 
 func (s *Server) selectDatabase(cs *connState, metadata any) error {
 	name, ok := databaseNameFromMetadata(metadata)
 	if !ok {
+		// Clients reuse connections, so an earlier request's database must not
+		// carry over. Statements in a transaction stay on the one it began with.
+		// An unavailable home database is reported when it is used, so that
+		// administration commands can still repair it.
+		if cs.txn == nil && cs.remoteTxn == nil {
+			if home := s.homeDatabase(cs); home != cs.database {
+				cs.database = home
+				s.updateConnection(cs)
+			}
+		}
 		return nil
 	}
 	if (cs.txn != nil || cs.remoteTxn != nil) && !strings.EqualFold(cs.database, name) {
