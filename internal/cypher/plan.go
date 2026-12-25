@@ -17116,12 +17116,35 @@ func profileBoundInteriorFixedPatternBranchWithRuntime(root map[string]any, hits
 		expansion["__gqlProfileSharedFilterRelationshipIndex"] = position
 		delete(expansion, "__gqlProfileRelationshipIndex")
 	}
-	if !slottedRuntime && len(expansions) == 2 && len(endpointFilters) == 2 {
+	if !slottedRuntime && len(endpointFilters) == 2 &&
+		(len(expansions) == 2 || anonymousTwoAnchorFixedPath(expansions)) {
 		for _, filter := range endpointFilters {
 			filter["__gqlProfileRequiredFixedEndpointFilter"] = true
 		}
 	}
 	return true
+}
+
+// anonymousTwoAnchorFixedPath reports whether the expansions form a fixed path
+// through two bound interior nodes: two anonymous labelled endpoint arms plus
+// the Expand(Into) that joins the bound pair. The leading Expand(All) of this
+// shape keeps its measured endpoint-record and label reads, so doubling the
+// adjacent Filter for the record read would charge that access twice. Neo4j
+// 5.26 reports one label hit per output row on both endpoint Filters.
+func anonymousTwoAnchorFixedPath(expansions []map[string]any) bool {
+	if len(expansions) != 3 {
+		return false
+	}
+	endpointArms, boundPairs := 0, 0
+	for _, expansion := range expansions {
+		switch {
+		case expansion["operatorType"] == "Expand(Into)":
+			boundPairs++
+		case expansion["__gqlProfileAnonymousEndpointLabelFilter"] == true:
+			endpointArms++
+		}
+	}
+	return endpointArms == 2 && boundPairs == 1
 }
 
 func profileHasPartialTopInput(operator map[string]any) bool {
