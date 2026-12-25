@@ -54,21 +54,22 @@ Requires Go 1.26.6 or newer. From a development checkout, build the CLI with
   'MATCH (p:Person) RETURN p.name ORDER BY p.name'
 ```
 
-## Pi memory integration
+## Agent memory over MCP
 
-Pi can use GrafQLite as durable long-term memory through the bundled package:
+AI agents can use a GrafQLite database as durable long-term memory through the
+MCP server built into `gql`:
 
 ```sh
-pi install ./pi
+gql mcp /absolute/path/to/memory.gqlite
 ```
 
-See the [Pi memory guide](pi/README.md) for the canonical installation,
-configuration, tools, and development instructions.
+See the [MCP integration guide](docs/integrations/mcp.md) for client
+configuration and the available tools.
 
 ## Documentation
 
 - [Getting started](docs/getting-started.md): install, create, query, serve,
-  back up, and integrate with Pi.
+  back up, and connect an agent over MCP.
 - [CLI reference](docs/cli.md): commands, query parameters, and storage-format
   operations.
 - [Serving and web editor](docs/serving.md): Bolt, browser access,
