@@ -4442,11 +4442,11 @@ existence declarations; `SHOW` returns unescaped names and `DROP` removes them
 after enforcement has been exercised
 (`TestQuotedConstraintIdentifiersAcrossKindsAndLifecycle`).
 
-Update: Cypher 25 `INSERT` now creates nodes and relationships, enforces the
+Update: `INSERT` now creates nodes and relationships, enforces the
 GQL `&` separator for multiple node labels, rejects dynamic labels/types, and
-fails under Cypher 5 (including `EXPLAIN`). Runtime and parser behavior are
+works in both languages. Runtime and parser behavior are
 covered by `TestCypher25InsertExecutesWithGQLLabelSyntax` and
-`TestBoltExecutesCypher25InsertAndRejectsLegacyForms`. The 14-case
+`TestBoltExecutesInsertInBothLanguages`. The 14-case
 `cypher25_syntax_parity.py` differential also verifies created node/relationship
 results and the `Neo.ClientError.Statement.SyntaxError` code for colon-separated
 labels against Neo4j Enterprise 2026.08.1.
@@ -4705,10 +4705,13 @@ executing against the caller's graph
 additionally verifies dynamic `graph.byElementId($id)` routing, query/session
 isolation, and composite graph properties
 (`TestBoltUseClauseRoutesQueryOverWireWithoutChangingSession`).
-`LET`, `FOR`, `FILTER`, `NEXT`, and `FINISH` now require a Cypher 25 language
+`LET`, `FOR`, `FILTER`, and `NEXT` now require a Cypher 25 language
 context; a Cypher 5 context rejects them rather than silently executing syntax
 introduced by the newer language (`TestCypher25QueryClausesRejectCypher5`).
-Each clause also has Cypher 5 rejection and Cypher 25 execution coverage over
+`FINISH`, `INSERT`, `NODETACH DELETE`, standalone `ORDER BY`/`SKIP`/`LIMIT`,
+`UNION DISTINCT`, path selectors, and `$any()`/`$all()` in patterns work in both
+languages, as in Neo4j 5.26 (`TestCypher5AcceptsSyntaxOfNeo4j526`).
+Each Cypher 25 clause also has Cypher 5 rejection and Cypher 25 execution coverage over
 the real Bolt driver path (`TestBoltCypher25ClausesAreVersionGatedAndExecute`).
 A Cypher 25 conditional query now selects the first matching `WHEN` branch (or
 `ELSE`) for each input row, executes the selected branch in the enclosing
@@ -4724,19 +4727,19 @@ single-column result contract. `UNION`/`UNION ALL` are supported both inside a
 conditional branch's query and between braced conditional queries; the
 deduplication, column checks, and mixed-operator validation use the ordinary
 query union path.
-Cypher 25's explicit `UNION DISTINCT` spelling is accepted and version-gated;
+The explicit `UNION DISTINCT` spelling is accepted in both languages;
 it has the same duplicate-removing behavior and `Union` plan operator as plain
 `UNION`. Grouped Cypher 25 queries can mix `UNION DISTINCT` and `UNION ALL`
 without changing either branch's duplicate semantics. Engine and Bolt coverage
-includes rows, plans, and Cypher 5 rejection
-(`TestCypher25UnionDistinctIsExplicitAndVersionGated`,
+includes rows, plans, and Cypher 5 execution
+(`TestUnionDistinctIsExplicitInBothLanguages`,
 `TestBoltCypher25ClausesAreVersionGatedAndExecute`).
 A single-DB handle rejects another database, and top-level cross-database
 switching inside an explicit transaction is rejected. Correlated subqueries
 route to local or remote composite constituents; writes commit on the selected
 constituent (and are not atomically coupled to an explicit transaction on a
 different database).
-Cypher 25 `FINISH` runs preceding side effects without producing a result and
+`FINISH` runs preceding side effects without producing a result and
 is now enforced as a terminal query-part clause: parsing rejects following
 clauses and `UNION`, and direct AST execution cannot run clauses after it
 (`TestFinishTerminatesQueryPartWithoutResultOrLaterWrites`).
@@ -4780,10 +4783,12 @@ quantified relationships now have explicit result and PROFILE regressions for
 outgoing/incoming `+`, bounded `{m,n}`, fixed `{n}`, and list-valued group
 variables (`TestDirectedQuantifiedRelationshipsAndGroupVariableBindings`);
 undirected and open-bound forms remain covered separately.
-Cypher 25 path selectors `ALL`, `ANY [k]`, `ANY SHORTEST`, `SHORTEST k`,
+Path selectors `ALL`, `ANY [k]`, `ANY SHORTEST`, `SHORTEST k`,
 `ALL SHORTEST`, and `SHORTEST k GROUPS` now execute over fixed,
 variable-length, and quantified path matches. Optional `PATH`/`PATHS` selector
-keywords, path modes, and parameterized shortest-path counts are parsed.
+keywords, path modes, and parameterized shortest-path counts are parsed; path
+modes after a selector, parameterized counts, and `SHORTEST` without a count
+require Cypher 25.
 Selection is performed independently for each incoming row and each concrete
 start/end node pair; `SHORTEST k` ranks individual paths,
 `SHORTEST k GROUPS` retains every path in the first k distinct length groups,
@@ -4791,7 +4796,7 @@ and `SHORTEST $k` evaluates and validates its positive integer parameter at
 runtime. A selective path search must be the only pattern in its `MATCH`.
 Match-level `WHERE` remains a post-selection filter. Direct engine tests
 cover tied routes, multiple endpoints, the distinction between path-count and
-length-group limits, malformed counts, and Cypher 5 rejection; the official
+length-group limits, and malformed counts; the official
 Neo4j Go driver verifies `ANY`, `SHORTEST 1`, `ALL SHORTEST`, and
 `SHORTEST 2 GROUPS` over Bolt (`TestCypher25PathSelectorsExecuteByEndpointPartition`,
 `TestBoltExecutesCypher25ShortestPathSelectors`). `EXPLAIN`/`PROFILE` now expose

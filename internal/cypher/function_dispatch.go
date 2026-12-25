@@ -173,7 +173,7 @@ func isCypher25OnlyFunction(name string) bool {
 	switch name {
 	case "cardinality", "db.namefromelementid", "coll.distinct", "coll.flatten", "coll.indexof", "coll.insert",
 		"coll.max", "coll.min", "coll.remove", "coll.sort", "ceiling", "collect_list",
-		"char_length", "character_length", "cosh", "coth", "format", "ln", "path_length", "percentile_cont", "percentile_disc", "sinh", "stdev_samp", "stdev_pop", "tanh",
+		"cosh", "coth", "format", "ln", "path_length", "percentile_cont", "percentile_disc", "sinh", "stdev_samp", "stdev_pop", "tanh",
 		"string.indexof", "string.join", "string.regexreplace", "local_datetime",
 		"vector", "vector_dimension_count", "vector_norm", "vector_distance", "__stringinterpolate",
 		"abac.native.user_tags", "abac.oidc.user_attribute":

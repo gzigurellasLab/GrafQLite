@@ -1370,10 +1370,10 @@ func TestProfileUnionAndClauseEntryPoints(t *testing.T) {
 	}
 }
 
-func TestCypher25UnionDistinctIsExplicitAndVersionGated(t *testing.T) {
+func TestUnionDistinctIsExplicitInBothLanguages(t *testing.T) {
 	queryText := `CYPHER 25 RETURN 1 AS value UNION DISTINCT RETURN 1 AS value UNION DISTINCT RETURN 2 AS value`
 	query := mustParse(t, queryText)
-	if !query.RequiresCypher25 || query.Union == nil || query.UnionAll {
+	if query.RequiresCypher25 || query.Union == nil || query.UnionAll {
 		t.Fatalf("UNION DISTINCT parse metadata = %#v", query)
 	}
 	for _, prefix := range []string{"EXPLAIN ", "PROFILE ", ""} {
@@ -1398,8 +1398,8 @@ func TestCypher25UnionDistinctIsExplicitAndVersionGated(t *testing.T) {
 		`RETURN 1 AS value UNION DISTINCT RETURN 1 AS value`,
 		`CYPHER 5 RETURN 1 AS value UNION DISTINCT RETURN 1 AS value`,
 	} {
-		if _, err := Exec(graph.New(), mustParse(t, legacy)); err == nil || !strings.Contains(err.Error(), "requires Cypher 25") {
-			t.Errorf("pre-Cypher-25 UNION DISTINCT %q error = %v", legacy, err)
+		if result, err := Exec(graph.New(), mustParse(t, legacy)); err != nil || !reflect.DeepEqual(result.Rows, [][]any{{int64(1)}}) {
+			t.Errorf("Cypher 5 UNION DISTINCT %q = %#v, %v", legacy, result, err)
 		}
 	}
 	query = mustParse(t, `RETURN 1 AS value UNION DISTINCT RETURN 1 AS value`)

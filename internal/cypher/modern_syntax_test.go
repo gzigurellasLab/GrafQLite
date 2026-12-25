@@ -241,8 +241,8 @@ func TestCypher25PathSelectorsExecuteByEndpointPartition(t *testing.T) {
 	if got := len(run("ANY 2").Rows); got != 4 {
 		t.Errorf("ANY 2 returned %d rows, want up to two paths per endpoint", got)
 	}
-	if _, err := Exec(g, mustParse(t, `CYPHER 5 MATCH SHORTEST 1 (s:Start)-[:R]->+(t:Target) RETURN t`)); err == nil {
-		t.Error("Cypher 5 accepted Cypher 25 path selector syntax")
+	if _, err := Exec(g, mustParse(t, `CYPHER 5 MATCH SHORTEST 1 (s:Start)-[:R]->+(t:Target) RETURN t`)); err != nil {
+		t.Errorf("Cypher 5 path selector: %v", err)
 	}
 	qpp, err := Exec(g, mustParse(t, `CYPHER 25 MATCH p = SHORTEST 1 ((s:Start)-[:R]->(t:Target)){1,2} RETURN length(p)`))
 	if err != nil || qpp.RowCount() != 2 {
@@ -569,8 +569,6 @@ func TestCypher25QueryClausesRejectCypher5(t *testing.T) {
 		`FOR x IN [1] RETURN x`,
 		`FILTER true RETURN 1`,
 		`RETURN 1 AS value NEXT RETURN value`,
-		`FINISH`,
-		`MATCH (n) NODETACH DELETE n`,
 		`UNWIND [1] AS x WITH ALL x RETURN x`,
 		`UNWIND [1] AS x CALL (x) { RETURN x AS value } IN CONCURRENT TRANSACTIONS DISJOINT BY NONE RETURN value`,
 	} {
@@ -927,8 +925,8 @@ func TestFinishTerminatesQueryPartWithoutResultOrLaterWrites(t *testing.T) {
 			t.Errorf("query after FINISH was accepted: %s", query)
 		}
 	}
-	if _, err := Exec(g, mustParse(t, `CYPHER 5 FINISH`)); err == nil || !strings.Contains(err.Error(), "requires Cypher 25") {
-		t.Fatalf("Cypher 5 accepted FINISH: %v", err)
+	if _, err := Exec(g, mustParse(t, `CYPHER 5 FINISH`)); err != nil {
+		t.Fatalf("Cypher 5 rejected FINISH: %v", err)
 	}
 
 	// The executor also treats FINISH as terminal if a caller bypasses Parse.
@@ -1062,8 +1060,8 @@ func TestCypher25InsertExecutesWithGQLLabelSyntax(t *testing.T) {
 		`EXPLAIN CYPHER 5 INSERT (:Person&Actor)`,
 		`CALL { INSERT (:Person&Actor) RETURN 1 AS n } RETURN n`,
 	} {
-		if _, err := Exec(graph.New(), mustParse(t, legacy)); err == nil || !strings.Contains(err.Error(), "INSERT requires Cypher 25") {
-			t.Errorf("legacy-version INSERT %q error = %v", legacy, err)
+		if _, err := Exec(graph.New(), mustParse(t, legacy)); err != nil {
+			t.Errorf("Cypher 5 INSERT %q error = %v", legacy, err)
 		}
 	}
 	for _, invalid := range []string{
@@ -6056,7 +6054,7 @@ func TestToStringListUsesVersionedCompositeConversionAndCatalogMetadata(t *testi
 	}
 }
 
-func TestCypher25CharacterLengthAliasesAreVersionGated(t *testing.T) {
+func TestCharacterLengthAliasesInBothLanguages(t *testing.T) {
 	result, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN char_length('café'), character_length('🙂')`))
 	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{int64(4), int64(1)}}) {
 		t.Fatalf("Cypher 25 character length aliases = %#v, err=%v", result.Rows, err)
@@ -6067,8 +6065,8 @@ func TestCypher25CharacterLengthAliasesAreVersionGated(t *testing.T) {
 		`RETURN character_length('abc')`,
 		`CYPHER 5 RETURN character_length('abc')`,
 	} {
-		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "only available in Cypher 25") {
-			t.Errorf("legacy query %q error = %v; want Cypher 25 availability error", query, err)
+		if legacy, err := Exec(graph.New(), mustParse(t, query)); err != nil || !reflect.DeepEqual(legacy.Rows, [][]any{{int64(3)}}) {
+			t.Errorf("Cypher 5 query %q = %#v, %v", query, legacy, err)
 		}
 	}
 	want := map[string]string{
