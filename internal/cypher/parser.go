@@ -417,6 +417,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
+		foldWrittenLabels(patterns)
 		return CreateClause{Patterns: patterns}, nil
 	case p.atKw("insert"):
 		p.pos++
@@ -801,6 +802,7 @@ func (p *parser) parseMerge() (Clause, error) {
 	if err != nil {
 		return nil, err
 	}
+	foldWrittenLabels([]Pattern{pat})
 	c := MergeClause{Pattern: pat}
 	for p.atKw("on") {
 		p.pos++
