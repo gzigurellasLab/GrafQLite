@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // leb128s encodes v as a signed LEB128 integer (the form WebAssembly uses for i32.const).

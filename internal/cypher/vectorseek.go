@@ -3,7 +3,7 @@ package cypher
 import (
 	"fmt"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // vectorSeekPlan is the recognized shape of a vector-similarity query: a single-node MATCH on some labels whose result is

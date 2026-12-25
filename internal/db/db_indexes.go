@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func (d *DB) createConstraint(c uniqueConstraint) (string, error) {

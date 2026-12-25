@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 func TestSingleFileListLocksReportsCurrentEntityLocks(t *testing.T) {

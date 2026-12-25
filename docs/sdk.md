@@ -7,7 +7,7 @@ directory-backed database paths used by the CLI.
 ```go
 package main
 
-import "github.com/gzigurella/GrafQLite/pkg/grafqlite"
+import "github.com/gzigurellasLab/GrafQLite/pkg/grafqlite"
 
 func main() {
 	database, err := grafqlite.Open("./people.gqlite")

@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 const (

@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
-	"github.com/gzigurella/GrafQLite/internal/vectordb"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/vectordb"
 )
 
 func TestScalarVectorQuantizerMatchesLuceneReferenceCorpus(t *testing.T) {

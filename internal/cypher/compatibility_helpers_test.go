@@ -12,7 +12,7 @@ import (
 
 	"github.com/agentable/go-intl/datetimeformat"
 	"github.com/agentable/go-intl/locale"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestGraphNameHelpersAndBTrim(t *testing.T) {

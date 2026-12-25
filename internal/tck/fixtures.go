@@ -3,8 +3,8 @@ package tck
 import (
 	"fmt"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // namedGraphScripts holds the canonical CREATE scripts for the TCK's named graph

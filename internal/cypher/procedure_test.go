@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestCallOutputsForCatalogProcedures(t *testing.T) {

@@ -3,7 +3,7 @@ package webserver
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"net/http"
 	"sort"
 	"strconv"

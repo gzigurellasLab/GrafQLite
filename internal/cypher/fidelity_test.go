@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // TestNeo4jSemanticFidelity verifies behaviors that must match Neo4j exactly.
