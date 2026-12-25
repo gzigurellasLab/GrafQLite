@@ -256,8 +256,14 @@ func analyzeClause(s *semScope, c Clause) error {
 	case MatchClause:
 		return analyzeMatch(s, v)
 	case CreateClause:
+		if err := checkWritePatterns(v.Patterns); err != nil {
+			return err
+		}
 		return analyzeCreate(s, v)
 	case MergeClause:
+		if err := checkWritePatterns([]Pattern{v.Pattern}); err != nil {
+			return err
+		}
 		return analyzeMerge(s, v)
 	case WhereClause:
 		return checkPredicate(s, v.Expr)
@@ -1485,3 +1491,16 @@ func layerAliases(base *semScope, nextVars map[string]semVar, includeBase bool) 
 // projection; when the projection aggregates, an order-by item mixing an aggregate with other terms may only add simple references
 // (anything more is ambiguous); and every item must type-check against the pre-distinct binding table. For a DISTINCT RETURN only the
 // projected aliases remain visible; otherwise incoming variables are still in scope too.
+
+// checkWritePatterns rejects pattern forms that only select existing data. The
+// write executors ignore them, so they must not reach execution.
+func checkWritePatterns(patterns []Pattern) error {
+	for _, pattern := range patterns {
+		for _, element := range pattern.Elements {
+			if node, ok := element.(NodeElem); ok && node.LabelExpr != nil {
+				return fmt.Errorf("cypher: label expressions other than A&B and $all() are only allowed in MATCH, not in CREATE or MERGE")
+			}
+		}
+	}
+	return nil
+}
