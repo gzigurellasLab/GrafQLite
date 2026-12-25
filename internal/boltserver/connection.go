@@ -518,7 +518,9 @@ func boltErrorCode(err error) string {
 	case strings.Contains(msg, "no such field"):
 		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "unknown field"):
-		return "Neo.ClientError.Statement.ArgumentError"
+		// Only duration() reports "Unknown field"; Neo4j 5.x raises it as an
+		// internal error, unlike "No such field" from the other constructors.
+		return "Neo.DatabaseError.Statement.ExecutionFailed"
 	case strings.Contains(msg, "constraint definitions are not supported in the alter current graph type alter operation"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "requires cypher 25"):
