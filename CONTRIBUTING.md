@@ -11,7 +11,6 @@ database before working on one of them.
 | Improve the web editor | `webapp/` | [serving and web editor guide](docs/serving.md) | `./check.sh frontend` |
 | Change the Go engine, Cypher, storage, or transactions | `internal/`, `pkg/` | [developer guide](docs/README.md), relevant operation contract | `./check.sh backend` |
 | Change the CLI, server, Bolt, or MCP integrations | `cmd/`, `internal/webserver/`, `internal/bolt*`, `internal/mcpserver/` | [getting started](docs/getting-started.md), [serving guide](docs/serving.md), [MCP guide](docs/integrations/mcp.md) | `./check.sh backend` plus the focused smoke test |
-| Improve the Pi memory extension | `pi/` | [Pi package guide](pi/README.md) | the focused Pi/manual checks plus the affected Go checks |
 | Add compatibility or interoperability coverage | `tests/differential/`, `tests/interop/`, `cmd/tck`, `tools/tck/` | [compatibility gap matrix](docs/compatibility/gap-matrix.md) | focused gate, differential test, or TCK |
 | Improve durability, security, performance, or release checks | `tests/gates/`, `tools/` | [release-readiness contract](docs/compatibility/release-readiness.md) | the affected gate and, when appropriate, `./check.sh release` |
 | Improve documentation or developer tooling | `docs/`, `tools/`, root Markdown files | [developer guide](docs/README.md) | documentation checks plus the affected local check |
@@ -104,22 +103,6 @@ protocol documentation for the surface being changed:
 Run `./check.sh backend` and the focused smoke or interoperability test. For
 changes that alter a protocol or compatibility claim, include a regression
 test and update the relevant compatibility documentation.
-
-## Pi memory extension contributions
-
-The Pi extension lives in `pi/` and is loaded directly as TypeScript; it has no
-build step. Read the [Pi package guide](pi/README.md) for installation,
-configuration, and the executable lookup rules.
-
-For focused development, run the extension from the checkout:
-
-```sh
-PI_MEMORY_REPO="$PWD" pi -e ./pi/index.ts
-```
-
-Changes to the extension usually need the corresponding CLI or database checks
-as well, because the extension invokes `gql` and persists native GrafQLite
-databases.
 
 ## Compatibility, interoperability, and release checks
 
