@@ -5735,10 +5735,9 @@ func (s *Server) showUsersAsCommands(showTags, includeAuth bool) (*cypher.Result
 	return result, nil
 }
 
-// showCurrentUser exposes the Community-compatible SHOW CURRENT USER shape.
-// Role details are intentionally omitted here: Community Neo4j returns null
-// for roles, suspended and home in this projection; SHOW USERS remains the
-// role-management view for gql's authenticated server.
+// showCurrentUser returns the SHOW CURRENT USER row. As in Neo4j Enterprise,
+// roles and suspended carry real values only when the user holds SHOW USER
+// METADATA and are null otherwise. Neo4j Community always returns null for both.
 func (s *Server) showCurrentUser(requester *connState) *cypher.Result {
 	return s.showCurrentUserWithTags(requester, false, s.canShowUserMetadata(requester))
 }
