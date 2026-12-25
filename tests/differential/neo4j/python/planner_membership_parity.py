@@ -139,7 +139,7 @@ OPTIONAL_QUANTIFIED_JOIN_TERMINAL_QUERY = (
 )
 
 
-def prepare(driver: Any, database: str) -> None:
+def clear_fixture(driver: Any, database: str) -> None:
     with driver.session(database=database) as session:
         session.run("MATCH (n:PlannerMembershipPerson) DETACH DELETE n").consume()
         session.run("MATCH (n:PlannerUnitInterval) DETACH DELETE n").consume()
@@ -186,6 +186,11 @@ def prepare(driver: Any, database: str) -> None:
         session.run("MATCH (n:PlannerOptionalJoinB) DETACH DELETE n").consume()
         session.run("MATCH (n:PlannerOptionalJoinSource) DETACH DELETE n").consume()
         session.run("MATCH (n:PlannerOptionalJoinTarget) DETACH DELETE n").consume()
+
+
+def prepare(driver: Any, database: str) -> None:
+    clear_fixture(driver, database)
+    with driver.session(database=database) as session:
         remaining = session.run("MATCH (n) RETURN count(n) AS count").single()["count"]
         if remaining:
             raise RuntimeError(
@@ -1440,6 +1445,10 @@ def main() -> int:
         print("PLANNER CARDINALITY PARITY: PASS")
         return 0
     finally:
+        # Later checks need a database without other nodes, which would change
+        # the planner's estimates.
+        clear_fixture(neo, args.neo4j_database)
+        clear_fixture(gql, args.gql_database)
         neo.close()
         gql.close()
 
