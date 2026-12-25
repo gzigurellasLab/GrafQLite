@@ -43,3 +43,20 @@ func TestCreateAndMergeStoreLabelConjunctions(t *testing.T) {
 		}
 	}
 }
+
+func TestSubqueryEndingInFinishKeepsOuterRows(t *testing.T) {
+	want := [][]any{{int64(1)}, {int64(2)}}
+	for _, call := range []string{
+		`CALL (x) { CREATE (:Written {x: x}) FINISH }`,
+		`CALL (x) { UNWIND [] AS missing FINISH }`,
+		`CALL (x) { UNWIND [1, 2, 3] AS many FINISH }`,
+		`OPTIONAL CALL (x) { MATCH (:Missing) FINISH }`,
+		`CALL (x) { CREATE (:Written) FINISH } IN TRANSACTIONS OF 1 ROW`,
+		`CALL (x) { CREATE (:Written) FINISH } IN 2 CONCURRENT TRANSACTIONS OF 1 ROW`,
+	} {
+		result, err := Exec(graph.New(), mustParse(t, `CYPHER 25 UNWIND [1, 2] AS x `+call+` RETURN x ORDER BY x`))
+		if err != nil || !reflect.DeepEqual(result.Rows, want) {
+			t.Errorf("%s = %#v, %v; want %#v", call, result, err, want)
+		}
+	}
+}
