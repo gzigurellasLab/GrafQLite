@@ -10167,11 +10167,13 @@ func TestPlannerPrefersBoundNodeExpansionForOutgoingLabeledPattern(t *testing.T)
 
 func TestMergeBoundNodeIntoFollowingRelationshipMatchGuards(t *testing.T) {
 	base := func() (MatchClause, MatchClause) {
-		return MatchClause{Patterns: []Pattern{{Elements: []PatternElem{
+		first := MatchClause{Patterns: []Pattern{{Elements: []PatternElem{
 			NodeElem{Var: "a", Labels: []string{"Person"}},
-		}}}}, MatchClause{Patterns: []Pattern{{Elements: []PatternElem{
+		}}}}
+		second := MatchClause{Patterns: []Pattern{{Elements: []PatternElem{
 			NodeElem{Var: "a"}, RelElem{Types: []string{"M"}, Dir: DirOutgoing}, NodeElem{Var: "b"},
 		}}}}
+		return first, second
 	}
 	tests := []struct {
 		name   string
