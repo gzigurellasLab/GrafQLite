@@ -329,6 +329,9 @@ jobs:
         env:
           PYTHONPATH: tests/differential/neo4j/python
         run: |
+          # Both servers load the same URL. Docker maps this name only inside
+          # the Neo4j container; gql runs on the runner itself.
+          echo "127.0.0.1 host.docker.internal" | sudo tee -a /etc/hosts
           python3 tests/differential/neo4j/python/load_csv_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
