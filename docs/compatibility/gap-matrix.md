@@ -10636,9 +10636,9 @@ Enterprise 2026.09.0 with GrafQLite served from one standalone `.gqlite` file.
 The strict procedure-catalog comparison also passes for
 `db.prepareForReplanning`, `dbms.showCurrentUser`, and both vector-query
 procedures. This run corrected the `db.prepareForReplanning` description and
-vector-procedure deprecation metadata. `dbms.showCurrentUser` now preserves
-Community's `NULL` roles in standalone mode and returns authenticated roles
-plus `PUBLIC` in optional manager/catalog mode, with both paths covered by
+vector-procedure deprecation metadata. `dbms.showCurrentUser` returns the
+authenticated user's roles plus `PUBLIC` in standalone and in optional
+manager/catalog mode, and `NULL` without authentication, with both paths covered by
 Bolt tests (`TestAuthenticatedCurrentUserProcedure`,
 `TestManagerCurrentUserProcedureIncludesEnterpriseRoles`) and the projection
 helper at 100% focused statement coverage.
@@ -15727,3 +15727,30 @@ repeated-bound-pair Filter/Projection access accounting and other four-anchor
 `Expand(All)` costs (including R and SinkEdge), so this does not establish
 complete planner/profile parity. `INTERIOR_M_BEFORE_S=1` on the
 interior-anchor runner reproduces the relationship-type-order control.
+
+Neo4j 5.20-5.26 Community oracle scope (2026-12-25): `schema_parity.py`,
+`procedure_parity.py`, and `database_selection_parity.py` pass over direct Bolt
+against all four Community images pinned in `ci.yml` (5.20, 5.22, 5.24, 5.26).
+`USING [RANGE|TEXT|POINT] INDEX SEEK` hints were wrongly gated to Cypher 25;
+every one of those servers accepts them without a language prefix, and
+GrafQLite now does too. The remaining differences belong to the oracle and are
+printed as `NOT APPLICABLE`, accepted only for the exact values observed:
+
+- no 5.x server has `CYPHER 25`, and 5.20 has no `CYPHER 5` prefix; the
+  statements run in the default language instead;
+- the `db.prepareForReplanning` description, the deprecation of the vector
+  query procedures, and (before 5.26) of `db.index.vector.createNodeIndex`
+  follow the newer release in GrafQLite;
+- 5.x Community lists no `db.checkpoint.throughput.limit` setting, and
+  Community returns `NULL` roles from `dbms.showCurrentUser`;
+- 5.x reports invalid POINT index options as
+  `Neo.DatabaseError.Statement.ExecutionFailed`, 2026.09 and GrafQLite as
+  `Neo.ClientError.Statement.ArgumentError`;
+- the GQLSTATUS text of an `IF NOT EXISTS` no-op differs before 5.26;
+- 5.x rejects `USE $database`, which GrafQLite accepts as an extension.
+
+`planner_self_loop_parity` now runs on Community in the empty default database.
+Rows and root estimates match 5.26, but it still fails on PROFILE: Projection
+and Filter `dbHits` are twice Neo4j's, and 5.26 scans several types with
+`DirectedUnionRelationshipTypesScan` where GrafQLite uses `Distinct` over
+`Union`, the 2026.x plan (issue #74).
