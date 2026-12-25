@@ -132,10 +132,6 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE routing context must be a dictionary")
 		return true
 	}
-	databaseName := cs.database
-	if databaseName == "" {
-		databaseName = "gql"
-	}
 	if len(ps.Fields) >= 3 && ps.Fields[2] != nil {
 		metadata, ok := ps.Fields[2].(map[string]any)
 		if !ok {
@@ -150,10 +146,8 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 		if restoreIdentity != nil {
 			defer restoreIdentity()
 		}
-		if database, ok := metadata["db"].(string); ok && strings.TrimSpace(database) != "" {
-			databaseName = strings.TrimSpace(database)
-		}
 	}
+	databaseName := s.requestedDatabase(cs, fieldAt(ps, 2))
 	if s.authEnabled() && !s.databaseNameVisibleTo(cs, databaseName) {
 		s.sendFailure(w, "Neo.ClientError.Database.DatabaseNotFound", fmt.Sprintf("database %q does not exist", databaseName))
 		return true
@@ -218,7 +212,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	if implicitTransaction {
 		statement, _ := fieldAt(ps, 0).(string)
 		parameters, _ := fieldAt(ps, 1).(map[string]any)
-		s.awaitStatementDatabases(requestedDatabase(cs, fieldAt(ps, 2)), statement, parameters)
+		s.awaitStatementDatabases(s.requestedDatabase(cs, fieldAt(ps, 2)), statement, parameters)
 	}
 	if err := s.selectDatabase(cs, fieldAt(ps, 2)); err != nil {
 		s.sendFailure(w, boltErrorCode(err), err.Error())
@@ -546,7 +540,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			return true
 		}
 		cs.txMetadata = boltTransactionMetadata(fieldAt(ps, 0))
-		s.awaitPendingDatabases(requestedDatabase(cs, fieldAt(ps, 0)))
+		s.awaitPendingDatabases(s.requestedDatabase(cs, fieldAt(ps, 0)))
 		if err := s.selectDatabase(cs, fieldAt(ps, 0)); err != nil {
 			cs.txMetadata = nil
 			if restoreIdentity != nil {
