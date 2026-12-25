@@ -1,6 +1,8 @@
 // planner_self_loop_parity compares same-variable relationship estimates and
 // result rows over Bolt against Neo4j, with GrafQLite opened from one .gqlite
-// file and Neo4j using a disposable database.
+// file and Neo4j using a disposable database. Community cannot create one, so
+// there the fixture goes into the default database, which must be empty because
+// the compared estimates depend on whole-graph counts.
 package main
 
 import (
@@ -34,9 +36,18 @@ func main() {
 		return
 	}
 
-	neoDatabase := "gqlite-selfloop-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:14]
-	createDatabase(ctx, neoDriver, neoDatabase)
-	defer dropDatabase(ctx, neoDriver, neoDatabase)
+	neoDatabase := os.Getenv("NEO4J_DATABASE")
+	if neoDatabase == "" && serverEdition(ctx, neoDriver) == "enterprise" {
+		neoDatabase = "gqlite-selfloop-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:14]
+		createDatabase(ctx, neoDriver, neoDatabase)
+		defer dropDatabase(ctx, neoDriver, neoDatabase)
+	} else {
+		if neoDatabase == "" {
+			neoDatabase = "neo4j"
+		}
+		requireEmptyDatabase(ctx, neoDriver, neoDatabase)
+		fmt.Printf("using existing empty Neo4j database %q instead of a disposable one\n", neoDatabase)
+	}
 
 	tempDir, err := os.MkdirTemp("", "gqlite-self-loop-")
 	check(err)
@@ -70,6 +81,7 @@ func main() {
 		{name: "S", query: fmt.Sprintf("MATCH (a:%s) MATCH (a)-[:%s]->(a) RETURN a.id ORDER BY a.id", label, typeS), want: []string{"2"}, types: 1},
 		{name: "R|S", query: fmt.Sprintf("MATCH (a:%s) MATCH (a)-[:%s|%s]->(a) RETURN a.id ORDER BY a.id", label, typeR, typeS), want: []string{"0", "0", "2"}, types: 2},
 	}
+	defer deleteFixture(ctx, neoDriver, neoDatabase, label, noise)
 	engines := []struct {
 		name     string
 		driver   neo4j.DriverWithContext
@@ -108,10 +120,12 @@ func main() {
 		}
 		check(session.Close(ctx))
 	}
+	differences := 0
 	for _, probe := range queries {
-		if differences := reportProfileCounterParity(probe.name, profilePlans[probe.name]); differences != 0 {
-			panic(fmt.Sprintf("%s PROFILE counter parity failed with %d differences", probe.name, differences))
-		}
+		differences += reportProfileCounterParity(probe.name, profilePlans[probe.name])
+	}
+	if differences != 0 {
+		panic(fmt.Sprintf("PROFILE counter parity failed with %d differences", differences))
 	}
 	fmt.Println("SELF-LOOP PLANNER PARITY PROBE: PASS (rows, root estimates, and PROFILE counters match)")
 }
@@ -198,6 +212,12 @@ func checkSelfLoopPlanShape(name string, plan neo4j.Plan, types int) {
 		child(filter, 0, "DirectedRelationshipTypeScan")
 		return
 	}
+	// Neo4j 5.26 scans several types in one operator; 2026.x merges one scan per
+	// type. Either is a self-loop plan; the PROFILE comparison below requires
+	// both engines to use the same one.
+	if children := filter.Children(); len(children) == 1 && planOperatorName(children[0].Operator()) == "DirectedUnionRelationshipTypesScan" {
+		return
+	}
 	distinct := child(filter, 0, "Distinct")
 	union := child(distinct, 0, "Union")
 	if len(union.Children()) != types {
@@ -229,6 +249,12 @@ func checkSelfLoopProfilePlanShape(name string, plan neo4j.ProfiledPlan, types i
 	filter := child(projection, 0, "Filter")
 	if types == 1 {
 		child(filter, 0, "DirectedRelationshipTypeScan")
+		return
+	}
+	// Neo4j 5.26 scans several types in one operator; 2026.x merges one scan per
+	// type. Either is a self-loop plan; the PROFILE comparison below requires
+	// both engines to use the same one.
+	if children := filter.Children(); len(children) == 1 && planOperatorName(children[0].Operator()) == "DirectedUnionRelationshipTypesScan" {
 		return
 	}
 	distinct := child(filter, 0, "Distinct")
@@ -364,6 +390,34 @@ func createDatabase(ctx context.Context, driver neo4j.DriverWithContext, name st
 		_, err = result.Consume(ctx)
 	}
 	check(err)
+}
+
+func serverEdition(ctx context.Context, driver neo4j.DriverWithContext) string {
+	result, err := neo4j.ExecuteQuery(ctx, driver, "CALL dbms.components() YIELD edition RETURN edition", nil,
+		neo4j.EagerResultTransformer)
+	check(err)
+	if len(result.Records) != 1 {
+		panic(fmt.Sprintf("dbms.components returned %d rows; want 1", len(result.Records)))
+	}
+	return strings.ToLower(fmt.Sprint(result.Records[0].Values[0]))
+}
+
+func requireEmptyDatabase(ctx context.Context, driver neo4j.DriverWithContext, name string) {
+	result, err := neo4j.ExecuteQuery(ctx, driver, "MATCH (n) RETURN count(n)", nil,
+		neo4j.EagerResultTransformer, neo4j.ExecuteQueryWithDatabase(name))
+	check(err)
+	if count := result.Records[0].Values[0]; count != int64(0) {
+		panic(fmt.Sprintf("Neo4j database %q holds %v nodes; this check needs an empty one", name, count))
+	}
+}
+
+func deleteFixture(ctx context.Context, driver neo4j.DriverWithContext, database string, labels ...string) {
+	for _, label := range labels {
+		if _, err := neo4j.ExecuteQuery(ctx, driver, "MATCH (n:"+label+") DETACH DELETE n", nil,
+			neo4j.EagerResultTransformer, neo4j.ExecuteQueryWithDatabase(database)); err != nil {
+			fmt.Fprintf(os.Stderr, "cleanup fixture %s: %v\n", label, err)
+		}
+	}
 }
 
 func dropDatabase(ctx context.Context, driver neo4j.DriverWithContext, name string) {
