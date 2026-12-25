@@ -134,6 +134,15 @@ func databaseNameFromMetadata(metadata any) (string, bool) {
 	return strings.TrimSpace(name), true
 }
 
+// requestedDatabase names the database a request runs against: the one in its
+// metadata, or else the one already selected on the connection.
+func requestedDatabase(cs *connState, metadata any) string {
+	if name, ok := databaseNameFromMetadata(metadata); ok {
+		return name
+	}
+	return cs.database
+}
+
 func (s *Server) selectDatabase(cs *connState, metadata any) error {
 	name, ok := databaseNameFromMetadata(metadata)
 	if !ok {

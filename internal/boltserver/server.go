@@ -147,6 +147,7 @@ type Server struct {
 	lifecycleMu                sync.Mutex
 	lifecycleTail              <-chan struct{}
 	lifecycleDatabaseTails     map[string]<-chan struct{}
+	lifecyclePending           map[string]<-chan struct{} // jobs that later statements on a database wait for
 	lifecycleNextID            uint64
 	lifecycleStates            map[string]databaseLifecycleState
 }

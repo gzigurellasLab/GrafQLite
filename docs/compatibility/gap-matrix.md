@@ -6040,7 +6040,14 @@ settings: even with `NOWAIT` they are committed, and visible to every session,
 when the statement returns, and a failure is returned to the caller. They wait
 only for earlier jobs on the same database
 (`TestDatabaseSettingNowaitIsVisibleOnReturn`,
-`TestDatabaseSettingNowaitFollowsEarlierJobsForSameDatabase`). `SHOW DATABASES` overlays queued lifecycle states and keeps
+`TestDatabaseSettingNowaitFollowsEarlierJobsForSameDatabase`). `CREATE`, `DROP`,
+`START`, and `SET ACCESS` still return immediately, but a later Bolt statement
+that uses the database (as its session database, in `USE`, or by naming it, for
+example in `CREATE ALIAS`) waits for the pending operation instead of overtaking
+it. Statements on other databases and `SHOW DATABASES` do not wait
+(`TestBoltStatementsFollowPendingDatabaseOperations`,
+`TestBoltWritesFollowPendingAccessChange`). `STOP` and `SET TOPOLOGY` stay fully
+asynchronous. `SHOW DATABASES` overlays queued lifecycle states and keeps
 the final asynchronous failure in `statusMessage` until a later lifecycle
 request replaces it. The lifecycle outcome catalog is durable: failures remain
 visible after restart, while jobs interrupted mid-flight are restored as failed
