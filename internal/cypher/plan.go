@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2035,14 +2036,20 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 			if _, spatialUsable := nodeSchemaSpatialIndexCandidatesForRow(g, planningCtx, nil, node, spatialPredicates); spatialUsable {
 				continue // spatial candidate selection precedes range seeks during execution
 			}
-			_, _, _, _, _, compositeUsable := nodeSchemaCompositeRangeIndexProbeForRow(g, planningCtx, nil, node, equalityPredicates, nil, rangePredicates)
+			_, _, prefixValues, _, _, compositeUsable := nodeSchemaCompositeRangeIndexProbeForRow(g, planningCtx, nil, node, equalityPredicates, nil, rangePredicates)
 			if compositeUsable {
 				// Neo4j 5.26 PROFILE differentials show composite NodeIndexSeek
-				// plans retain Top/Sort and consume the complete seek, even when
-				// the equality-fixed prefix makes its suffix mathematically ordered.
-				// Do not advertise composite node seeks as ordered; single-property
-				// range indexes remain handled by simpleUsable below.
-				compositeOrderUsable = false
+				// plans retain Top/Sort and consume the complete seek when the
+				// requested order omits the index's leading key, even when the
+				// equality-fixed prefix makes its suffix mathematically ordered.
+				// Aggregation and DISTINCT stream when they group directly on the
+				// index keys starting with the leading one. Do not advertise other
+				// composite node seeks as ordered; single-property range indexes
+				// remain handled by simpleUsable below.
+				compositeIndex, _, found := g.IndexCatalog().FindNodeCompositeRangeIndex(node.Labels[0], prefixValues, property)
+				compositeOrderUsable = found && len(properties) <= len(compositeIndex.Properties) &&
+					slices.Equal(properties, compositeIndex.Properties[:len(properties)]) &&
+					projectionsGroupDirectlyByProperties(planned[index+1:projectionIndex+1], rangeVariable, properties, params)
 			}
 			_, _, _, _, simpleUsable = nodeSchemaRangeIndexProbeForRow(g, planningCtx, nil, node, rangePredicates)
 			if simpleUsable {
@@ -10686,6 +10693,41 @@ func projectionGroupsIndexProperties(projection Projection, entity string, previ
 		}
 	}
 	return mapped
+}
+
+// projectionsGroupDirectlyByProperties reports whether the first grouping
+// projection in clauses has every property of variable as an uncomputed key.
+func projectionsGroupDirectlyByProperties(clauses []Clause, variable string, properties []string, params Params) bool {
+	for _, clause := range clauses {
+		projection, ok := planProjection(clause)
+		if !ok {
+			continue
+		}
+		grouped := projectionGroupsIndexProperties(projection, variable, nil, params)
+		if len(grouped) == 0 {
+			continue
+		}
+		direct := make(map[string]bool, len(grouped))
+		for _, item := range projection.Items {
+			name := item.Alias
+			if name == "" {
+				name = colName(item)
+			}
+			if _, isGroupKey := grouped[name]; !isGroupKey {
+				continue
+			}
+			if property, isProperty := item.Expr.(PropExpr); isProperty {
+				direct[property.Key] = true
+			}
+		}
+		for _, property := range properties {
+			if !direct[property] {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func projectionBoundNames(projection Projection, previous map[string]bool) map[string]bool {
