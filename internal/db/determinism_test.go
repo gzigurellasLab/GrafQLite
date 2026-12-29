@@ -90,7 +90,7 @@ func TestDeterministicResultsCoverGraphAndTypedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := `MATCH p=(a:Typed)-[r:LINK]->(b:Typed)
-		RETURN a, r, b, p, date("2024-02-29"), point({cartesian: {x: 1.5, y: -2.25}}),
+		RETURN a, r, b, p, date("2024-02-29"), point({x: 1.5, y: -2.25}),
 			[null, {nested: [1, 2, 3]}]`
 	var want [][]any
 	for i := 0; i < 6; i++ {

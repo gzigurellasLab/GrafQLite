@@ -31,36 +31,15 @@ func TestPointCRSAndDimensions(t *testing.T) {
 	}
 }
 
-func TestNamedPointCRSMaps(t *testing.T) {
-	cases := []map[string]any{
+func TestNamedPointCRSMapsAreRejected(t *testing.T) {
+	for _, value := range []map[string]any{
 		{"cartesian": map[string]any{"x": float64(1), "y": float64(2)}},
-		{"cartesian-3d": map[string]any{"x": float64(1), "y": float64(2), "z": float64(3)}},
-		{"wgs-84": map[string]any{"longitude": float64(1), "latitude": float64(2)}},
 		{"wgs-84-3d": map[string]any{"longitude": float64(1), "latitude": float64(2), "height": float64(3)}},
-	}
-	want := []struct {
-		srid int64
-		z    bool
-	}{{7203, false}, {9157, true}, {4326, false}, {4979, true}}
-	for i, value := range cases {
-		before := make(map[string]any, len(value))
-		for key, field := range value {
-			before[key] = field
+		{"x": float64(1), "y": float64(2), "crs": "mars-2000"},
+	} {
+		if got, err := fnPoint([]any{value}); err == nil {
+			t.Errorf("point(%v) = %v, want an error as in Neo4j", value, got)
 		}
-		got, err := fnPoint([]any{value})
-		if err != nil {
-			t.Fatalf("named CRS %v rejected: %v", value, err)
-		}
-		point := got.(PointValue)
-		if point.SRID != want[i].srid || point.HasZ != want[i].z {
-			t.Fatalf("named CRS %v = SRID %d/3D %v, want %d/%v", value, point.SRID, point.HasZ, want[i].srid, want[i].z)
-		}
-		if len(value) != len(before) {
-			t.Fatalf("named CRS input was mutated: before=%v after=%v", before, value)
-		}
-	}
-	if _, err := fnPoint([]any{map[string]any{"x": float64(1), "y": float64(2), "crs": "mars-2000"}}); err == nil {
-		t.Fatal("unknown named CRS was accepted")
 	}
 }
 

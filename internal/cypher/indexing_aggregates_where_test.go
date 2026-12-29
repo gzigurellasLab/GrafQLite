@@ -51,7 +51,7 @@ func TestCoverageMoreFunctionErrors(t *testing.T) {
 		`RETURN head([1]) + 0`, `RETURN reverse(true)`, `RETURN join(["a","b"], ",") + ""`,
 		`RETURN split("a,b,c", ",")[0]`, `RETURN trim("") = ""`, `RETURN coalesce(5, "x")`,
 		`RETURN sign(-3)`, `RETURN abs(-2.5)`, `RETURN toFloat("1.5")`, `RETURN toInteger("42")`,
-		`RETURN point({cartesian: {x: 0, y: 0}})`, `RETURN id(5)`, `RETURN size([1,2]) + 0`,
+		`RETURN point({x: 0, y: 0})`, `RETURN id(5)`, `RETURN size([1,2]) + 0`,
 		`RETURN length("abc")`, `RETURN toString({a: 1})`, `RETURN properties({k: 1})`,
 	} {
 		qp, err := Parse(q)
