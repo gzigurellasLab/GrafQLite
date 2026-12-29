@@ -26,6 +26,7 @@ def discard(n=-1, **metadata):
     return DISCARD, {"n": n, **metadata}
 
 
+OWN = "own bookmark"
 begin, commit, rollback, reset = (BEGIN, {}), (COMMIT,), (ROLLBACK,), (RESET,)
 
 FLOWS = [
@@ -69,6 +70,15 @@ FLOWS = [
     [begin, run(), run(), pull(), pull(), reset],
     [begin, run(), pull(), pull(qid=0), commit, reset],
     [begin, pull(1), reset],
+    # Committed transactions have a bookmark. OWN stands for the last one.
+    [run("EXPLAIN RETURN 1"), pull()],
+    [run(), discard(), run(bookmarks=[OWN]), pull(), (BEGIN, {"bookmarks": [OWN, OWN]}), commit],
+    [run("SHOW USERS", db="system"), discard(), run(bookmarks=[OWN]), pull(), run(bookmarks=[OWN]), pull()],
+    [run(bookmarks=[]), pull(), run(bookmarks=None), pull(), run(bookmarks=[None, "FB:"]), pull()],
+    [run(bookmarks="x"), run(bookmarks=[1]), run(), pull()],
+    [(BEGIN, {"bookmarks": "x"}), (BEGIN, {"bookmarks": [1]}), begin, run(bookmarks=["nonsense"]), commit],
+    [run(bookmarks=["nonsense"]), pull(), reset, (BEGIN, {"bookmarks": ["FB:zzz"]}), commit, reset],
+    [run(bookmarks=["neo4j:bookmark:v1:tx1"]), reset],
 ]
 
 
@@ -76,23 +86,29 @@ def answer(kind, value):
     if kind == "RECORD":
         return f"RECORD {value}"
     if kind == "FAILURE":
-        # The text of a syntax error is not part of the protocol.
+        # The text of other errors, such as syntax errors, is not part of the protocol.
         text = value["message"] if ".Request." in value["code"] else ""
         return f"FAILURE {value['code']} {text}".rstrip()
     if kind == "SUCCESS":
         # summary_parity.py compares the other values.
         shown = {key: value[key] for key in ("has_more", "qid") if key in value}
-        # GrafQLite has no bookmarks yet (#109).
-        return f"SUCCESS {shown} {sorted(value.keys() - {'bookmark'})}"
+        return f"SUCCESS {shown} {sorted(value)}"
     return kind
 
 
 def observe(uri, flow):
     connection = Connection(uri)
     lines = []
+    own = None
     for tag, *fields in flow:
+        sent = [
+            {**field, "bookmarks": [own if item == OWN else item for item in field["bookmarks"]]}
+            if isinstance(field, dict) and OWN in (field.get("bookmarks") or []) else field
+            for field in fields
+        ]
         try:
-            answers = connection.ask(tag, *fields)
+            answers = connection.ask(tag, *sent)
+            own = (answers[-1][1] or {}).get("bookmark", own)
         except OSError:
             answers = [("CLOSED", None)]
         lines.append(f"{NAMES[tag]} {fields}: " + ", ".join(answer(*item) for item in answers))
