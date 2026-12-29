@@ -1,5 +1,7 @@
 package cypher
 
+import "strings"
+
 // WriteSchemaTokens describes schema tokens introduced or written by a query.
 // It is intentionally syntax-derived: callers use it for authorization before
 // executing the query, so it never evaluates expressions or parameters.
@@ -34,6 +36,8 @@ func WriteTokens(q *Query) WriteSchemaTokens {
 			collectSetTokens(&out, c.OnCreate)
 		case SetClause:
 			collectSetTokens(&out, c.Items)
+		case CallClause:
+			collectCallTokens(&out, c)
 		case ForeachClause:
 			collectClauseTokens(&out, c.Updates)
 		case SubqueryClause:
@@ -76,12 +80,38 @@ func collectClauseTokens(out *WriteSchemaTokens, clauses []Clause) {
 			collectSetTokens(out, c.OnCreate)
 		case SetClause:
 			collectSetTokens(out, c.Items)
+		case CallClause:
+			collectCallTokens(out, c)
 		case ForeachClause:
 			collectClauseTokens(out, c.Updates)
 		case SubqueryClause:
 			collectClauseTokens(out, c.Clauses)
 		}
 	}
+}
+
+// collectCallTokens finds the names that db.createLabel and its siblings create.
+func collectCallTokens(out *WriteSchemaTokens, call CallClause) {
+	var names *[]string
+	switch strings.ToLower(call.Proc) {
+	case "db.createlabel":
+		names = &out.Labels
+	case "db.createrelationshiptype":
+		names = &out.Types
+	case "db.createproperty":
+		names = &out.Properties
+	default:
+		return
+	}
+	if len(call.Args) == 1 {
+		if value, constant, err := EvaluateConstantExpression(call.Args[0], nil); err == nil && constant {
+			if name, ok := value.(string); ok {
+				appendUnique(names, name)
+				return
+			}
+		}
+	}
+	out.DynamicLabelOrType = true
 }
 
 func collectPatternTokens(out *WriteSchemaTokens, pattern Pattern) {
