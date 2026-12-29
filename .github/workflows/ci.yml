@@ -691,6 +691,11 @@ jobs:
         run: |
           python3 tests/differential/neo4j/python/notification_parity.py \
             bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
+      - name: Verify schema transaction parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/schema_transaction_parity.py \
+            bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
       - name: Verify database selection parity
         run: |
           python3 tests/differential/neo4j/python/database_selection_parity.py \
