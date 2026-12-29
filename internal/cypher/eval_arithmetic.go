@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"math"
@@ -89,21 +90,9 @@ func arith(op string, a, b any) (any, error) {
 		return nil, fmt.Errorf("cypher: operator %s requires numeric operands, got %s and %s",
 			op, describe(a), describe(b))
 	}
-	// Integer / integer yields integer (truncating) division, like Neo4j.
-	if ai, aIsInt := a.(int64); aIsInt {
+	if ai, aIsInt := a.(int64); aIsInt && op != "^" {
 		if bi, bIsInt := b.(int64); bIsInt {
-			if op == "/" {
-				if bi == 0 {
-					return nil, fmt.Errorf("cypher: division by zero")
-				}
-				return ai / bi, nil
-			}
-			if op == "%" {
-				if bi == 0 {
-					return nil, fmt.Errorf("cypher: division by zero")
-				}
-				return ai % bi, nil
-			}
+			return integerArith(op, ai, bi)
 		}
 	}
 	var res float64
@@ -129,14 +118,56 @@ func arith(op string, a, b any) (any, error) {
 	default:
 		return nil, fmt.Errorf("cypher: unknown arithmetic operator %q", op)
 	}
-	if _, aInt := a.(int64); aInt {
-		if _, bInt := b.(int64); bInt {
-			if res == math.Trunc(res) && res >= math.MinInt64 && res <= math.MaxInt64 {
-				return int64(res), nil
-			}
-		}
-	}
 	return res, nil
+}
+
+// integerArith calculates with integers only, because a FLOAT is not exact
+// above 2^53. Division truncates, like Neo4j.
+func integerArith(op string, a, b int64) (any, error) {
+	result, fits := int64(0), true
+	switch op {
+	case "+":
+		result, fits = addIntegers(a, b)
+	case "-":
+		result = a - b
+		fits = (result < a) == (b > 0)
+	case "*":
+		result, fits = multiplyIntegers(a, b)
+	case "/", "%":
+		if b == 0 {
+			return nil, fmt.Errorf("cypher: division by zero")
+		}
+		if op == "/" {
+			return a / b, nil
+		}
+		return a % b, nil
+	default:
+		return nil, fmt.Errorf("cypher: unknown arithmetic operator %q", op)
+	}
+	if !fits {
+		return nil, errIntegerOverflow
+	}
+	return result, nil
+}
+
+var errIntegerOverflow = errors.New("cypher: integer overflow")
+
+// addIntegers reports false if the sum does not fit an INTEGER.
+func addIntegers(a, b int64) (int64, bool) {
+	sum := a + b
+	return sum, (sum < a) == (b < 0)
+}
+
+// multiplyIntegers reports false if the product does not fit an INTEGER.
+func multiplyIntegers(a, b int64) (int64, bool) {
+	if a == 0 || b == 0 {
+		return 0, true
+	}
+	if a == -1 && b == math.MinInt64 || b == -1 && a == math.MinInt64 {
+		return 0, false
+	}
+	product := a * b
+	return product, product/b == a
 }
 
 // temporalAddDuration applies a duration to a temporal value (t + d / t - d),

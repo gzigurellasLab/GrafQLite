@@ -59,6 +59,35 @@ type ConditionalBranch struct {
 
 func (ConditionalClause) isClause() {}
 
+// UnionClause is the only clause of a subquery that contains UNION. Query is
+// the UNION itself. The scope is that of the CALL: each part imports the outer
+// variables for itself.
+type UnionClause struct {
+	Query          *Query
+	Scope          []string
+	HasScopeClause bool
+}
+
+func (UnionClause) isClause() {}
+
+// Parts returns the parts of the UNION as subqueries of their own.
+func (u UnionClause) Parts() []SubqueryClause {
+	var parts []SubqueryClause
+	for q := u.Query; q != nil; q = q.Union {
+		parts = append(parts, SubqueryClause{Clauses: q.Clauses, Source: q.Source, Scope: u.Scope, HasScopeClause: u.HasScopeClause})
+	}
+	return parts
+}
+
+// subqueryUnion returns the UNION that is the body of a subquery.
+func subqueryUnion(clauses []Clause) (UnionClause, bool) {
+	if len(clauses) != 1 {
+		return UnionClause{}, false
+	}
+	union, ok := clauses[0].(UnionClause)
+	return union, ok
+}
+
 // MatchClause binds pattern variables to graph elements.
 type MatchClause struct {
 	Optional                bool // OPTIONAL MATCH

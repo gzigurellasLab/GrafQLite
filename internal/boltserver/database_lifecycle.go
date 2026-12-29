@@ -301,6 +301,9 @@ func (s *Server) enqueueDatabaseLifecycle(database, databaseType, requested, sta
 // statements that use the database wait for an awaited job; see
 // awaitPendingDatabases.
 func (s *Server) enqueueDatabaseJob(database, databaseType, requested, state string, setting, awaited bool, run func() (*cypher.Result, bool, error)) (*databaseLifecycleJob, error) {
+	if s.manager != nil {
+		database = s.manager.FoldName(database)
+	}
 	orderKey := database
 	if s.manager != nil {
 		orderKey = s.manager.CanonicalName(database)

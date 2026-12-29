@@ -21,7 +21,9 @@ var (
 var (
 	schemaCommandRE = regexp.MustCompile(`(?i)^(?:(?:CREATE|DROP)\s+(?:(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR|BTREE)\s+)?(?:INDEX|CONSTRAINT)\b\s*[^=\s]|ALTER\s+CURRENT\s+GRAPH\s+TYPE\b|CALL\s+db\.index\.vector\.createNodeIndex\b)`)
 	showCommandRE   = regexp.MustCompile(`(?i)^SHOW\s`)
-	explainPrefixRE = regexp.MustCompile(`(?is)^(?:CYPHER\s.*?)?\bEXPLAIN\s`)
+	// The administration commands that no Cypher clause can start like.
+	administrationRE = regexp.MustCompile(`(?i)^(?:(?:CREATE|DROP|ALTER|RENAME|START|STOP|ENABLE)\s+(?:OR\s+REPLACE\s+)?(?:(?:COMPOSITE|IMMUTABLE|CURRENT)\s+)?(?:USERS?|ROLE|DATABASE|ALIAS|SERVER|AUTH\s+RULE)|GRANT|DENY|REVOKE)\s+[^=\s]`)
+	explainPrefixRE  = regexp.MustCompile(`(?is)^(?:CYPHER\s.*?)?\bEXPLAIN\s`)
 )
 
 func commandText(query string) string {
@@ -48,6 +50,46 @@ func SchemaCommandText(query string) (string, bool) {
 	}
 	text = stripQueryExecutionPrefix(text)
 	return text, schemaCommandRE.MatchString(text)
+}
+
+var (
+	useCommandRE       = regexp.MustCompile("(?is)^USE\\s+((?:`(?:[^`]|``)+`|[\\p{L}_][\\p{L}\\p{N}_.-]*)(?:\\s*\\.\\s*`(?:[^`]|``)+`)*)\\s*(\\s.+)$")
+	graphTypeCommandRE = regexp.MustCompile(`(?i)^(?:SHOW|ALTER)\s+CURRENT\s+GRAPH\s+TYPE\b`)
+	profilePrefixRE    = regexp.MustCompile(`(?i)\bPROFILE\s+`)
+)
+
+// NormalizeCommand prepares a schema, SHOW or administration command. It removes
+// a USE clause, whose database it returns, and PROFILE where the command has no
+// profile. It returns every other query unchanged.
+func NormalizeCommand(query string) (command, database string) {
+	text, err := cypher.StripComments(query)
+	if err != nil {
+		return query, ""
+	}
+	text = strings.TrimSpace(text)
+	if explainPrefixRE.MatchString(text) {
+		return query, ""
+	}
+	body := stripQueryExecutionPrefix(text)
+	prefix := text[:len(text)-len(body)]
+	if match := useCommandRE.FindStringSubmatch(body); match != nil {
+		parsed, err := cypher.Parse("USE " + match[1] + " RETURN 1")
+		if err != nil {
+			return query, ""
+		}
+		name, _, err := cypher.ResolveUseDatabase(parsed, nil)
+		if err != nil {
+			return query, ""
+		}
+		body, database = strings.TrimSpace(match[2]), name
+	}
+	if !schemaCommandRE.MatchString(body) && !showCommandRE.MatchString(body) && !administrationRE.MatchString(body) {
+		return query, ""
+	}
+	if !graphTypeCommandRE.MatchString(body) { // the only commands with a profile
+		prefix = profilePrefixRE.ReplaceAllString(prefix, "")
+	}
+	return prefix + body, database
 }
 
 // IsShowCommand reports whether a query is a SHOW command.
@@ -114,6 +156,17 @@ func (txn *WorkingTxn) StartWrite() error {
 	}
 	txn.usedWrite = true
 	return nil
+}
+
+// Kind names what the transaction has done, as error messages show it.
+func (txn *WorkingTxn) Kind() string {
+	switch {
+	case txn.usedSchema:
+		return "Schema modification"
+	case txn.usedWrite:
+		return "Write query"
+	}
+	return "Read query"
 }
 
 // QueryWorkingCommand executes a schema or SHOW command inside a transaction.

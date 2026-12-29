@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -325,6 +326,14 @@ func (c *LoadCSVSourceCache) Close() error {
 // ResolvedDatabaseParam is populated by db.Manager so elementId() values are
 // globally routeable across databases managed by the same process.
 const ResolvedDatabaseParam = "__gql.resolvedUseDatabase"
+
+// LocalDatabaseNameParam installs a LocalDatabaseName.
+const LocalDatabaseNameParam = "__gql.localDatabaseName"
+
+// LocalDatabaseName resolves a local alias to its database. It returns "" for
+// a remote alias, whose target can have the name of a local database.
+type LocalDatabaseName func(name string) string
+
 const DatabaseNameVisibilityParam = "__gql.databaseNameVisibility"
 
 // DatabaseNameVisibility is an internal protocol hook used to enforce
@@ -1003,6 +1012,9 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 		}
 		switch n := x.(type) {
 		case int64:
+			if n == math.MinInt64 {
+				return nil, errIntegerOverflow
+			}
 			return -n, nil
 		case float64:
 			return -n, nil
@@ -1013,11 +1025,19 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 }
 
 func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
-	rows, final, err := runClauses(c.g, sq.Clauses, c.params, []row{cloneRow(r)})
+	var rows []row
+	var final *Result
+	var err error
+	var n int
+	if union, ok := subqueryUnion(sq.Clauses); ok {
+		final, n, err = runSubqueryUnion(c.g, union, c.params, r)
+	} else {
+		rows, final, err = runClauses(c.g, sq.Clauses, c.params, []row{cloneRow(r)})
+		n = len(rows)
+	}
 	if err != nil {
 		return nil, err
 	}
-	n := len(rows)
 	if sq.Kind == "collect" {
 		if final == nil || len(final.Columns) == 0 {
 			return []any{}, nil

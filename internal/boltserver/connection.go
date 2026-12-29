@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,7 +119,7 @@ func unexpectedMessage(cs *connState, tag byte) (message, state string) {
 	}
 	pulls := tag == msgPullAll || tag == msgDiscardAll
 	switch {
-	case cs.txn != nil || cs.remoteTxn != nil:
+	case cs.inTransaction():
 		if tag == msgBegin {
 			return message, "IN_TRANSACTION"
 		}
@@ -196,8 +197,11 @@ func (s *Server) homeDatabase(cs *connState) string {
 	s.usersMu.RLock()
 	home := strings.TrimSpace(s.users[cs.principal].HomeDatabase)
 	s.usersMu.RUnlock()
+	if home != "" && s.manager != nil {
+		return s.manager.FoldName(home)
+	}
 	if home != "" {
-		return home
+		return "gql"
 	}
 	if s.manager != nil {
 		return s.manager.DefaultName()
@@ -221,7 +225,7 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 		// carry over. Statements in a transaction stay on the one it began with.
 		// An unavailable home database is reported when it is used, so that
 		// administration commands can still repair it.
-		if cs.txn == nil && cs.remoteTxn == nil {
+		if !cs.inTransaction() {
 			if home := s.homeDatabase(cs); home != cs.database {
 				cs.database = home
 				s.updateConnection(cs)
@@ -229,7 +233,7 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 		}
 		return nil
 	}
-	if (cs.txn != nil || cs.remoteTxn != nil) && !strings.EqualFold(cs.database, name) {
+	if cs.inTransaction() && !strings.EqualFold(cs.database, name) {
 		return fmt.Errorf("cannot change database while a transaction is open")
 	}
 	// Administration commands are routed through Neo4j's system database.
@@ -249,7 +253,7 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 			return err
 		}
 	}
-	cs.database = name
+	cs.database = s.manager.FoldName(name)
 	s.updateConnection(cs)
 	return nil
 }
@@ -440,20 +444,27 @@ func unscopedSubqueryDeprecationNotifications(query string, parsed *cypher.Query
 }
 
 func suggestedSubqueryScope(subquery cypher.SubqueryClause) string {
-	if len(subquery.Clauses) > 0 {
-		if imports, ok := subquery.Clauses[0].(cypher.WithClause); ok && !imports.Star {
-			var names []string
-			for _, item := range imports.Items {
-				variable, ok := item.Expr.(cypher.VarExpr)
-				if !ok || item.Alias != "" {
-					return "()"
-				}
+	parts := []cypher.SubqueryClause{subquery}
+	if union, ok := subquery.Clauses[0].(cypher.UnionClause); ok {
+		parts = union.Parts()
+	}
+	var names []string
+	for _, part := range parts {
+		imports, ok := part.Clauses[0].(cypher.WithClause)
+		if !ok || imports.Star {
+			continue
+		}
+		for _, item := range imports.Items {
+			variable, ok := item.Expr.(cypher.VarExpr)
+			if !ok || item.Alias != "" {
+				return "()"
+			}
+			if !slices.Contains(names, variable.Name) {
 				names = append(names, variable.Name)
 			}
-			return "(" + strings.Join(names, ", ") + ")"
 		}
 	}
-	return "()"
+	return "(" + strings.Join(names, ", ") + ")"
 }
 
 func notificationMetadata(statuses []any) []any {
@@ -541,7 +552,7 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Transaction.Terminated"
 	case (strings.Contains(msg, "cannot deallocate") || strings.Contains(msg, "could not deallocate")) && strings.Contains(msg, "server"):
 		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "division by zero"):
+	case strings.Contains(msg, "division by zero"), strings.Contains(msg, "integer overflow"):
 		return "Neo.ClientError.Statement.ArithmeticError"
 	case strings.Contains(msg, "invalid value for duration, will cause overflow"):
 		return "Neo.ClientError.Statement.ArgumentError"
@@ -551,7 +562,10 @@ func boltErrorCode(err error) string {
 		strings.Contains(msg, "a pattern cannot be used in a return/with projection"),
 		strings.Contains(msg, "a pattern cannot be used on the right-hand side of set"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "inaccessible variable"):
+	case strings.Contains(msg, "inaccessible variable"),
+		strings.HasPrefix(msg, "cypher:") && strings.Contains(msg, "variable") &&
+			(strings.Contains(msg, "already declared") || strings.Contains(msg, "reused") ||
+				strings.Contains(msg, ", not a node") || strings.Contains(msg, ", not a relationship")):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "unsupported") && strings.Contains(msg, "format()") && strings.Contains(msg, "day-of-week field"):
 		return "Neo.ClientError.Statement.ArgumentError"
@@ -714,6 +728,30 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "semantic") || strings.Contains(msg, "cannot use"):
 		return "Neo.ClientError.Statement.SemanticError"
+	case strings.Contains(msg, "missing parameter $"):
+		return "Neo.ClientError.Statement.ParameterMissing"
+	case strings.Contains(msg, "cypher: procedure ") && strings.HasSuffix(msg, " not found"):
+		return "Neo.ClientError.Procedure.ProcedureNotFound"
+	case strings.Contains(msg, "unsupported runtime"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case errors.As(err, new(*cypher.SyntaxError)),
+		// The rest are errors of the query text that only its run finds.
+		strings.Contains(msg, "union queries must return"),
+		strings.Contains(msg, "union branches must select the same database"),
+		strings.Contains(msg, "cypher: create relationship "),
+		strings.Contains(msg, "cypher: create requires a relationship direction"),
+		strings.Contains(msg, "cypher: create does not allow variable-length relationships"),
+		strings.Contains(msg, "quantified path must contain at least one relationship"),
+		strings.Contains(msg, "is only valid in return/with"),
+		strings.Contains(msg, "in require does not match for variable"),
+		strings.Contains(msg, "cypher: procedure ") && strings.Contains(msg, " argument(s), got "),
+		strings.Contains(msg, "() takes at least"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "limit/skip "),
+		strings.Contains(msg, "range() step cannot be zero"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "cannot be stored in properties"):
+		return "Neo.ClientError.Statement.TypeError"
 	default:
 		return "Neo.ClientError.Statement.ExecutionFailed"
 	}

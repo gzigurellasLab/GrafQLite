@@ -4,11 +4,69 @@ All notable changes to GrafQLite are documented here.
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-29
+
+The first release with published binaries, for Linux on x86-64 and ARM64. It
+contains all changes of 0.1.0, which has no binaries. Upgrade if your Bolt server
+has several users: see Security here and in 0.1.0.
+
+### Security
+
+- `dbms.listConnections()` showed the user names and addresses of all
+  connections to every user. A user now sees their own connections, and others
+  only with the privilege `SHOW TRANSACTION`. `db.clearQueryCaches()` is an
+  administration procedure, as in Neo4j.
+- `DENY` on the nodes of a label, or the relationships of a type, did not stop a
+  write if the query did not name the label or type, as in `MATCH (n) SET n.k = 1`.
+  Each write now checks the element that it changes, as in Neo4j.
+- A user who could change the nodes of one label could change every node, by using
+  the same variable name twice: `MATCH (n:P) WITH 1 AS x MATCH (n) SET n.k = 1`.
+  The same was possible with a name that a subquery, `FOREACH` or `UNION` uses
+  again, with `(n:P|Q)`, `(n:!P)` and `[r:R|S]`, and with `DELETE` of an element
+  from a list.
+
+### Breaking changes
+
+- The case of letters in database and alias names no longer matters, and new names
+  are stored in lower case, as in Neo4j. Databases with capital letters in their
+  names keep them.
+
+### Fixed
+
+- `+`, `-`, `*` and `abs()` gave wrong results for integers above 2^53, and a wrong
+  number or a `FLOAT` if the result did not fit an `INTEGER`. The results are now
+  exact, and an overflow is an `ArithmeticError`, as in Neo4j.
+- `range()` with an end near the largest `INTEGER` never ended, and used all the
+  memory of the server.
+- `CALL { USE <database> ... }` in explicit transactions of `serve-root`, when it
+  names the transaction's own database: its changes were saved at once and
+  `ROLLBACK` kept them, and it did not see the changes made before. `USE` and
+  `CALL { USE ... }` now also work in explicit transactions of `serve`.
+- `CALL { USE <database> ... }` without `RETURN` on `serve-root` removed the outer
+  rows from the result.
+- `USE <database>` before a schema or `SHOW` command was an error, and with
+  `PROFILE` it reported success and changed nothing. `PROFILE SHOW ...` now
+  returns rows too, but no profile.
+- User, role and privilege commands in explicit Bolt transactions, which the
+  drivers use for `execute_query`, failed with a syntax error. They now take
+  effect together at `COMMIT`, and `ROLLBACK` drops them. As in Neo4j, such a
+  command and a graph query cannot share a transaction. Database, alias and
+  server commands still need an auto-commit transaction.
+- `CREATE` and `MERGE` inside `FOREACH` can declare a variable that already exists
+  outside, as in Neo4j 5.26. The outer variable keeps its value. A variable that
+  is declared twice now gives a `SyntaxError` over Bolt.
+- `CALL { ... }` without a scope clause used the outer variable when it declared a
+  variable with the same name. It is now a new variable, as in Neo4j.
+- `UNION` works in `CALL`, `COUNT`, `EXISTS` and `COLLECT` subqueries, and its parts
+  can end with `FINISH`. The parts can return their columns in another order.
+- Errors in the query text had the code `Neo.ClientError.Statement.ExecutionFailed`.
+  They now have the code of Neo4j, such as `SyntaxError`, `ParameterMissing` or
+  `ProcedureNotFound`.
+
 ## 0.1.0 - 2026-12-29
 
-The first release with published binaries, for Linux on x86-64 and ARM64.
-Upgrade if your Bolt server has several users or you built GrafQLite from an
-earlier commit: see Security.
+This version has no published binaries. Use 0.1.1, which also closes security
+problems that this version still has.
 
 ### Security
 

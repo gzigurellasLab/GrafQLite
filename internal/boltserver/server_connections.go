@@ -100,6 +100,20 @@ func (s *Server) connectionSnapshot() []map[string]any {
 	return rows
 }
 
+// visibleConnections returns the user's own connections, and those of other
+// users whose transactions the user may see.
+func (s *Server) visibleConnections(cs *connState) []map[string]any {
+	visible := make([]map[string]any, 0)
+	for _, connection := range s.connectionSnapshot() {
+		database, _ := connection["database"].(string)
+		username, _ := connection["username"].(string)
+		if s.transactionPrivilegeAllows(cs, database, username, "SHOW TRANSACTION") {
+			visible = append(visible, connection)
+		}
+	}
+	return visible
+}
+
 func (s *Server) killConnections(requester *connState, ids []string) ([][]any, error) {
 	rows := make([][]any, 0, len(ids))
 	for _, id := range ids {
@@ -251,6 +265,9 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 	if hasUse && !strings.EqualFold(name, "gql") {
 		return nil, "", fmt.Errorf("database %q does not exist", name)
 	}
+	if hasUse {
+		name = "gql"
+	}
 	database, err := s.selectedDB(cs)
 	return database, name, err
 }
@@ -293,7 +310,9 @@ type connState struct {
 	queryProgress     *cypher.QueryProgress
 	queryCancel       atomic.Pointer[queryCancellation]
 	txMetadata        map[string]any
-	txn               *db.WorkingTxn // non-nil while inside BEGIN..COMMIT/ROLLBACK
+	txn               *db.WorkingTxn    // non-nil while inside BEGIN..COMMIT/ROLLBACK
+	adminTxn          *adminTransaction // non-nil on system, or after an administration command
+	usedGraph         bool              // the transaction executed a query on a graph
 	remoteTxn         db.RemoteTransaction
 	remoteTxCancel    atomic.Pointer[remoteTransactionHandle]
 	txOpen            atomic.Bool              // transaction lifecycle visible to the admin registry
@@ -339,15 +358,25 @@ func (s *Server) executeTransactionCommand(cs *connState, query string, params c
 }
 
 func (s *Server) executeQuery(cs *connState, query string, params cypher.Params) (*cypher.Result, error) {
-	if cs.txn == nil && cs.remoteTxn == nil {
+	if cs.remoteTxn == nil && cs.inTransaction() {
+		if res, handled, err := s.executeAdministrationInTransaction(cs, query, params); handled {
+			return res, err
+		}
+	}
+	// A transaction on system has no graph, so other commands execute as usual.
+	if !cs.inTransaction() || strings.EqualFold(cs.database, "system") {
 		if res, handled, err := s.executeAdminQueryWithParams(cs, query, params); handled {
 			return res, err
 		}
 	}
 	if strings.EqualFold(cs.database, "system") {
-		return nil, fmt.Errorf("database %q is an administration catalog, not a graph database", cs.database)
+		return nil, &statementError{
+			"Neo.ClientError.Statement.SemanticError",
+			"Not a recognised system command or procedure. This Cypher command can only be executed in a user database: " + query,
+		}
 	}
 	if cs.txn != nil {
+		cs.usedGraph = true
 		if db.IsDatabaseCommand(query) {
 			return s.executeTransactionCommand(cs, query, params)
 		}
@@ -369,6 +398,9 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 				name = s.manager.CanonicalName(name)
 			}
 			if !strings.EqualFold(name, current) {
+				if known := s.manager != nil && (s.manager.HasDatabase(name) || s.manager.IsRemoteAlias(name)); !known {
+					return nil, fmt.Errorf("database %q does not exist", name)
+				}
 				return nil, fmt.Errorf("cannot switch databases inside an explicit transaction")
 			}
 		}
@@ -378,6 +410,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 			params = cypher.Params{}
 		}
 		params[cypher.TransactionTimeParam] = cs.txn.StartedAt
+		params[cypher.ResolvedDatabaseParam] = s.sessionDatabaseName(cs)
 		database, dbErr := s.selectedDB(cs)
 		if dbErr != nil {
 			return nil, dbErr

@@ -64,24 +64,18 @@ func fnRangeWithCancel(args []any, cancelled func() error) (any, error) {
 		}
 	}
 	var out []any
-	if step > 0 {
-		for i := start; i <= end; i += step {
-			if cancelled != nil && len(out)%1024 == 0 {
-				if err := cancelled(); err != nil {
-					return nil, err
-				}
+	for i := start; step > 0 && i <= end || step < 0 && i >= end; {
+		if cancelled != nil && len(out)%1024 == 0 {
+			if err := cancelled(); err != nil {
+				return nil, err
 			}
-			out = append(out, i)
 		}
-	} else {
-		for i := start; i >= end; i += step {
-			if cancelled != nil && len(out)%1024 == 0 {
-				if err := cancelled(); err != nil {
-					return nil, err
-				}
-			}
-			out = append(out, i)
+		out = append(out, i)
+		next, fits := addIntegers(i, step)
+		if !fits {
+			break
 		}
+		i = next
 	}
 	return out, nil
 }

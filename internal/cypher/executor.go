@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -531,6 +532,10 @@ func HasTransactionalSubquery(q *Query) bool {
 	}
 	for _, clause := range q.Clauses {
 		switch value := clause.(type) {
+		case UnionClause:
+			if HasTransactionalSubquery(value.Query) {
+				return true
+			}
 		case SubqueryClause:
 			if value.InTransactions || HasTransactionalSubquery(&Query{Clauses: value.Clauses}) {
 				return true
@@ -554,6 +559,10 @@ func HasLoadCSV(q *Query) bool {
 		switch value := clause.(type) {
 		case LoadCSVClause:
 			return true
+		case UnionClause:
+			if HasLoadCSV(value.Query) {
+				return true
+			}
 		case SubqueryClause:
 			if HasLoadCSV(&Query{Clauses: value.Clauses}) {
 				return true
@@ -599,6 +608,10 @@ func hasWriteClauses(clauses []Clause) bool {
 			}
 		case SubqueryClause:
 			if hasWriteClauses(cc.Clauses) {
+				return true
+			}
+		case UnionClause:
+			if HasWrite(cc.Query) {
 				return true
 			}
 		case ConditionalClause:
@@ -660,7 +673,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		return nil, err
 	}
 	if err := validatePlannerIndexHints(g, q); err != nil {
-		return nil, err
+		return nil, syntaxError(err)
 	}
 	if database, selected, err := ResolveUseDatabase(q, p); err != nil {
 		return nil, err
@@ -992,10 +1005,17 @@ func mergeUnion(left, right *Result, all bool) (*Result, error) {
 	if len(left.Columns) != len(right.Columns) {
 		return nil, fmt.Errorf("cypher: UNION queries must return the same number of columns")
 	}
-	for i := range left.Columns {
-		if left.Columns[i] != right.Columns[i] {
-			return nil, fmt.Errorf("cypher: UNION queries must return the same column names")
+	if !slices.Equal(left.Columns, right.Columns) {
+		// The columns can have another order. The first part decides it.
+		positions := make([]int, len(left.Columns))
+		for i, column := range left.Columns {
+			if positions[i] = slices.Index(right.Columns, column); positions[i] < 0 {
+				return nil, fmt.Errorf("cypher: UNION queries must return the same column names")
+			}
 		}
+		ordered := *right
+		ordered.Columns, ordered.Rows, ordered.RawRows = left.Columns, reorderColumns(right.Rows, positions), reorderColumns(right.RawRows, positions)
+		right = &ordered
 	}
 	res := &Result{Columns: left.Columns}
 	seen := map[string]bool{}
@@ -1044,6 +1064,17 @@ func mergeUnion(left, right *Result, all bool) (*Result, error) {
 		addEstimatedRowsArguments(res.Profile)
 	}
 	return res, nil
+}
+
+func reorderColumns(rows [][]any, positions []int) [][]any {
+	ordered := make([][]any, len(rows))
+	for i, values := range rows {
+		ordered[i] = make([]any, len(positions))
+		for j, position := range positions {
+			ordered[i][j] = values[position]
+		}
+	}
+	return ordered
 }
 
 func planEstimatedRows(plan map[string]any) float64 {

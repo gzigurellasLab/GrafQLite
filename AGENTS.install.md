@@ -12,7 +12,7 @@ not need Go. Set the version to install, then download the archive for this
 machine, verify it, and install it:
 
 ```sh
-version=0.1.0
+version=0.1.1
 case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
 name="gql-$version-linux-$arch"
 url="https://github.com/gzigurellasLab/GrafQLite/releases/download/v$version"

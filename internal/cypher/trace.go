@@ -80,6 +80,8 @@ func clauseKind(c Clause) string {
 		return "CALL"
 	case SubqueryClause:
 		return "CALL_SUBQUERY"
+	case UnionClause:
+		return "UNION"
 	case ConditionalClause:
 		return "WHEN"
 	case ReturnClause:

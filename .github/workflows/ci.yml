@@ -322,13 +322,13 @@ jobs:
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password --allow-reset | tee "$RUNNER_TEMP/differential.out"
-          grep -Eq 'DIFFERENTIAL SUMMARY: .*failed=0 .*corpus=137$' "$RUNNER_TEMP/differential.out"
+          grep -Eq 'DIFFERENTIAL SUMMARY: .*failed=0 .*corpus=143$' "$RUNNER_TEMP/differential.out"
           case "${{ matrix.neo4j.version }}" in
             5.20-community|5.22-community|5.24-community)
-              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=10 .*corpus=137$' "$RUNNER_TEMP/differential.out"
+              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=10 .*corpus=143$' "$RUNNER_TEMP/differential.out"
               ;;
             5.26-community)
-              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=3 .*corpus=137$' "$RUNNER_TEMP/differential.out"
+              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=3 .*corpus=143$' "$RUNNER_TEMP/differential.out"
               ;;
           esac
       - name: Verify single-file LOAD CSV behavior
@@ -696,6 +696,13 @@ jobs:
         run: |
           python3 tests/differential/neo4j/python/schema_transaction_parity.py \
             bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
+      - name: Verify administration transaction parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/admin_transaction_parity.py \
+            --neo4j bolt://127.0.0.1:7687 \
+            --gql bolt://127.0.0.1:7688 --gql bolt://127.0.0.1:7689 \
+            --user neo4j --password password
       - name: Verify database selection parity
         run: |
           python3 tests/differential/neo4j/python/database_selection_parity.py \
