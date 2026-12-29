@@ -120,7 +120,7 @@ func unexpectedMessage(cs *connState, tag byte) (message, state string) {
 		if tag == msgBegin {
 			return message, "IN_TRANSACTION"
 		}
-	case cs.pend != nil && !cs.pend.done:
+	case len(cs.results) != 0:
 		if !pulls {
 			return message, "AUTO_COMMIT"
 		}

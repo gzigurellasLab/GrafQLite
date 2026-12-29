@@ -51,6 +51,24 @@ FLOWS = [
     [run(), reset, pull(), reset],
     [begin, run(), commit, pull(1), reset],
     [begin, run(), rollback, pull(1), reset],
+    # PULL and DISCARD ask for a number of records.
+    [run(), pull(2), pull(2), pull(2), pull(1)],
+    [run(), pull(4), pull(1)],
+    [run(), pull(5)],
+    [run("UNWIND [] AS x RETURN x"), pull(2)],
+    [run(), discard(2), pull(2), discard()],
+    [run(), discard(9), reset],
+    [run(), pull(0), pull(-2), pull(None), pull("1"), pull(1.5), pull(1, qid="a"),
+     discard(0), pull(1), pull()],
+    [run(), pull(1, qid=-1), pull(1, qid=0), pull(1, qid=None), pull(1, qid=5), pull(1), reset],
+    [run(), pull(1), run()],
+    # In a transaction, several results can be open.
+    [begin, run(), run("UNWIND range(11, 15) AS x RETURN x"), pull(2, qid=0), pull(2),
+     pull(2, qid=1), pull(qid=0), run("RETURN 21"), pull(1, qid=1), pull(1), commit],
+    [begin, run(), run(), discard(2, qid=0), pull(1, qid=0), pull(1), commit, begin, run(), rollback],
+    [begin, run(), run(), pull(), pull(), reset],
+    [begin, run(), pull(), pull(qid=0), commit, reset],
+    [begin, pull(1), reset],
 ]
 
 
@@ -61,6 +79,11 @@ def answer(kind, value):
         # The text of a syntax error is not part of the protocol.
         text = value["message"] if ".Request." in value["code"] else ""
         return f"FAILURE {value['code']} {text}".rstrip()
+    if kind == "SUCCESS":
+        # summary_parity.py compares the other values.
+        shown = {key: value[key] for key in ("has_more", "qid") if key in value}
+        # GrafQLite has no bookmarks yet (#109).
+        return f"SUCCESS {shown} {sorted(value.keys() - {'bookmark'})}"
     return kind
 
 

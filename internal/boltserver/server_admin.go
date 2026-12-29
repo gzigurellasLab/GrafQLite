@@ -7556,7 +7556,3 @@ func transactionIDs(spec string, params cypher.Params) ([]string, error) {
 	}
 	return ids, nil
 }
-
-// stream emits result rows for the pending result in blocks: up to n rows when n>=0 (PULL_N), or all remaining rows when
-// n<0 (PULL_ALL). A terminal SUCCESS marking the end of the result is emitted only once the last row has been sent, so a
-// multi-pull stream keeps blocking until fully consumed. This bounds server-side buffering to what each pull requests.
