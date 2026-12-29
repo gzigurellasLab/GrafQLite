@@ -249,7 +249,10 @@ func execLocalUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause
 		if err := validateLocalUseTarget(p, use, scope, current); err != nil {
 			return nil, err
 		}
-		subqueryParams := paramsWithSubqueryImports(p, c.Scope)
+		subqueryParams, err := authorizeLocalUse(current, c, paramsWithSubqueryImports(p, c.Scope))
+		if err != nil {
+			return nil, err
+		}
 		_, result, err := runClauses(g, c.Clauses[1:], subqueryParams, []row{scope})
 		if err != nil {
 			return nil, err
@@ -286,6 +289,16 @@ func execLocalUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause
 	return out, nil
 }
 
+// authorizeLocalUse asks the same question as a router does for another
+// database: a query is authorized without the contents of CALL { USE ... }.
+func authorizeLocalUse(database string, c SubqueryClause, params Params) (Params, error) {
+	authorize, ok := params[RoutedDatabaseAuthorizerParam].(RoutedDatabaseAuthorizer)
+	if !ok {
+		return params, nil
+	}
+	return authorize(database, &Query{Clauses: c.Clauses[1:]}, c.Source, params)
+}
+
 func validateLocalUseTarget(params Params, use UseClause, scope row, current string) error {
 	database, err := resolveUseExpressionForRow(use.Graph, params, scope)
 	if err != nil {
@@ -316,7 +329,8 @@ func validateLocalTransactionalUseTargets(params Params, c SubqueryClause, rows 
 			return err
 		}
 	}
-	return nil
+	_, err := authorizeLocalUse(current, c, paramsWithSubqueryImports(params, c.Scope))
+	return err
 }
 
 func execTransactionalSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row, error) {

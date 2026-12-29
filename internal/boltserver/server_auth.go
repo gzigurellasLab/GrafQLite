@@ -705,14 +705,12 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 			requirements = refined
 		}
 		requirements = append(requirements, s.newSchemaTokenPrivilegeRequirements(cs, query, routedParams, database, requirements)...)
-		allExplicit := len(requirements) > 0
 		for _, requirement := range requirements {
 			granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database, requirement)
 			if denied {
 				return nil, fmt.Errorf("privilege denied for routed query")
 			}
 			if !granted {
-				allExplicit = false
 				if query != nil && cypher.HasWrite(query) {
 					if !hasRole(cs, "writer") && !hasRole(cs, "editor") && !hasRole(cs, "publisher") {
 						return nil, fmt.Errorf("write query requires writer role")
@@ -734,21 +732,19 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 		// Explicit graph grants can be entity- or property-scoped. Rebuild the
 		// runtime filters against the routed target instead of reusing filters
 		// derived for the session database.
-		if allExplicit {
-			filter, err := s.entityAccessFilter(cs, database, authorizedParams)
-			if err != nil {
-				return nil, err
-			}
-			if filter != nil {
-				authorizedParams[cypher.EntityAccessFilterParam] = filter
-			}
-			propertyFilter, err := s.entityPropertyAccessFilter(cs, database, authorizedParams)
-			if err != nil {
-				return nil, err
-			}
-			if propertyFilter != nil {
-				authorizedParams[cypher.EntityPropertyAccessFilterParam] = propertyFilter
-			}
+		filter, err := s.entityAccessFilter(cs, database, authorizedParams)
+		if err != nil {
+			return nil, err
+		}
+		if filter != nil {
+			authorizedParams[cypher.EntityAccessFilterParam] = filter
+		}
+		propertyFilter, err := s.entityPropertyAccessFilter(cs, database, authorizedParams)
+		if err != nil {
+			return nil, err
+		}
+		if propertyFilter != nil {
+			authorizedParams[cypher.EntityPropertyAccessFilterParam] = propertyFilter
 		}
 		return authorizedParams, nil
 	})

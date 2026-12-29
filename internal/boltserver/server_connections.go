@@ -346,9 +346,10 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
 			return s.listActiveLocksForQuery(cs, database, cs.database, queryID)
 		}
+		// The router reads the authorization from params, so it comes second.
+		params = s.withRoutedDatabaseAuthorization(cs, params)
 		if s.manager != nil {
 			params = s.manager.WithSubqueryRouter(params)
-			params = s.withRoutedDatabaseAuthorization(cs, params)
 		}
 		beforeStatement := graph.Clone(cs.txn.Work)
 		res, err := cypher.ExecParams(cs.txn.Work, q, params)
@@ -381,8 +382,8 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 	if err != nil {
 		return nil, err
 	}
+	params = s.withRoutedDatabaseAuthorization(cs, params)
 	if s.manager != nil {
-		params = s.withRoutedDatabaseAuthorization(cs, params)
 		return s.manager.QueryParams(cs.database, query, params)
 	}
 	return d.QueryParams(query, params)

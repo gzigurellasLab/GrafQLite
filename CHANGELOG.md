@@ -4,6 +4,10 @@ All notable changes to GrafQLite are documented here.
 
 ## Unreleased
 
+- **Security:** any user of a Bolt server with authentication could read, change
+  and delete all the data with `CALL { USE <database> ... }`. The contents of
+  the subquery were not checked in explicit transactions, nor in any query to
+  `graphdb serve`. They now need the same privileges as other queries.
 - **Security:** a user without schema privileges could create and drop indexes
   and constraints on a Bolt server, by writing the command with some `CYPHER`
   options or by calling `db.index.vector.createNodeIndex`. Each schema change
