@@ -25,6 +25,10 @@ All notable changes to GrafQLite are documented here.
 - **Breaking:** `exists()` accepts only a pattern, as in Neo4j 5. Replace
   `exists(n.name)` with `n.name IS NOT NULL`. It now tests the pattern: it used
   to be true for every row.
+- **Security:** any user of a Bolt server with authentication could read, change
+  and delete all the data with `CALL { USE <database> ... }`. The contents of
+  the subquery were not checked in explicit transactions, nor in any query to
+  `graphdb serve`. They now need the same privileges as other queries.
 - **Security:** a user without schema privileges could create and drop indexes
   and constraints on a Bolt server, by writing the command with some `CYPHER`
   options or by calling `db.index.vector.createNodeIndex`. Each schema change
