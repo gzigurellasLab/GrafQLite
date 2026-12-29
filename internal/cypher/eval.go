@@ -188,6 +188,12 @@ type LoadCSVAccess struct{ ResolvedIP string }
 // LOAD CSV source before any filesystem or network access occurs.
 type LoadCSVAuthorizer func(string) (LoadCSVAccess, error)
 
+// SchemaAuthorizer decides whether the user may change the schema of a
+// database. The action is a privilege, such as "CREATE INDEX".
+type SchemaAuthorizer func(database, action string) error
+
+const SchemaAuthorizerParam = "__gql.schemaAuthorizer"
+
 const LoadCSVAuthorizerParam = "__gql.loadCSVAuthorizer"
 
 // LoadCSVSourceCacheParam carries a query-scoped cache used only when a query
