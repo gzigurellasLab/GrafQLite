@@ -15834,6 +15834,12 @@ The checks above do not cover these known 5.26 differences:
 - Build side and seed of some OPTIONAL hash joins, `Expand(Into)` in some
   slotted shapes, start operator and estimates of some multi-hop paths,
   `RelationshipCountFromCountStore`, and dynamic label or type scans.
+- Relationship type expressions such as `[:!A]`: 5.26 has a `Filter` with the
+  expression above the scan, and GrafQLite tests the type in the scan or expand.
+
+A result that differs on purpose: Neo4j 5.26 ignores dynamic types in the old
+variable-length form, so `[:$('A')*1..2]` matches every type there. GrafQLite
+matches only `A`, as both do for `-[:$('A')]->{1,2}`.
 
 ### Query summaries over Bolt
 

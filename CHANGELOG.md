@@ -59,6 +59,9 @@ All notable changes to GrafQLite are documented here.
 - `IS` works in the place of `:` before labels and types, as in `(n IS Person)`,
   `[r IS KNOWS]`, `WHERE n IS Person` and `SET n IS Person`. `REMOVE n` without a
   label or a property was accepted and is now an error, as in Neo4j.
+- Relationship types can use `!`, `&`, `%`, parentheses, `$any()` and `$all()`, as in
+  `[r:!KNOWS]` and `[r:$any($types)]`. The old form `[r:A|:B]` with a variable is now
+  an error, as in Neo4j: write `[r:A|B]`.
 
 ## 0.1.0 - 2026-12-29
 

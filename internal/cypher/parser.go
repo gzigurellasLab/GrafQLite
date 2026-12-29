@@ -12,7 +12,7 @@ type parser struct {
 	insertMode              bool
 	requiresCypher25        bool
 	stopAtColon             bool
-	labelsAfterIs           bool // the labels follow IS, so ":" does not join them
+	colonEndsLabels         bool // ":" does not join labels, as after IS and in relationship types
 	cypherVersion           string
 	selectivePathSelector   bool
 	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled

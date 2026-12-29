@@ -600,7 +600,7 @@ func relationshipScanTypes(g *graph.Graph, ctx *EvalCtx, relationship RelElem) (
 		}
 		return types, true, false
 	}
-	if len(relationship.DynamicTypes) != 1 {
+	if _, isExpression := relTypeExpression(relationship); isExpression || len(relationship.DynamicTypes) != 1 {
 		return nil, false, false
 	}
 	// Constant expressions can be resolved before choosing an access path.

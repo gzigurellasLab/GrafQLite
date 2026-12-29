@@ -117,6 +117,10 @@ func PatternText(pattern Pattern) (string, error) {
 				}
 				out.WriteString(cypherIdentifierText(typ))
 			}
+			if expression, ok := relTypeExpression(value); ok {
+				out.WriteString(":" + labelExprText(expression))
+				value.DynamicTypes = nil
+			}
 			for _, dynamic := range value.DynamicTypes {
 				out.WriteString(":$(")
 				out.WriteString(exprText(dynamic))
