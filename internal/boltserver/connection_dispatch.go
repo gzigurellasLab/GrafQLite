@@ -390,19 +390,16 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		s.sendFailure(w, boltErrorCode(qerr), qerr.Error())
 		return true
 	}
-	var summary map[string]any
-	if res.Plan != nil {
-		summary = map[string]any{"plan": res.Plan}
-	}
+	// The summary names the session database, even when the query has a USE clause.
+	summary := map[string]any{"db": s.sessionDatabaseName(cs)}
 	if res.Profile != nil {
-		summary = map[string]any{"profile": boltProfileMetadata(res.Profile)}
+		summary["profile"] = boltProfileMetadata(res.Profile)
+	} else if res.Plan != nil {
+		summary["plan"] = res.Plan
 	}
 	statuses := append([]any(nil), res.Statuses...)
 	statuses = append(statuses, s.queryNotifications(cs, query, params)...)
 	if len(statuses) != 0 {
-		if summary == nil {
-			summary = make(map[string]any)
-		}
 		// Notifications are result-summary metadata, so they travel with the
 		// terminal PULL SUCCESS rather than the RUN SUCCESS response.
 		summary["statuses"] = gqlStatusMetadata(statuses)
@@ -526,8 +523,12 @@ func (s *Server) dispatchStreaming(w *bufio.Writer, cs *connState, ps *bolt.Pack
 		}
 		s.stream(cs, w, n)
 	case msgDiscardAll:
-		cs.pend = nil
-		s.sendSuccessMap(w, map[string]any{})
+		// Discarding skips the rows, not the summary.
+		if cs.pend != nil {
+			cs.pend.rows = nil
+			cs.pend.off = 0
+		}
+		s.stream(cs, w, -1)
 	}
 }
 
