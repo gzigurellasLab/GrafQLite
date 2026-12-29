@@ -231,27 +231,19 @@ func tokenStart(t token) int {
 // because GrafQLite has one embedded execution engine. EXPLAIN/PROFILE and
 // CYPHER prefixes are parsed so portable queries reach the engine.
 func (p *parser) parsePrefixes(q *Query) error {
-	for p.atKw("explain") || p.atKw("profile") {
-		if q.Explain || q.Profile {
-			return fmt.Errorf("cypher: EXPLAIN and PROFILE are mutually exclusive and may only appear once")
-		}
-		if p.atKw("explain") {
-			q.Explain = true
-		} else {
-			q.Profile = true
-		}
-		p.pos++
+	if err := p.parseExecutionMode(q); err != nil {
+		return err
 	}
 	if !p.atKw("cypher") {
 		return nil
 	}
 	p.pos++
-	if p.at(tNumber) || ((p.at(tIdent) || p.at(tKeyword)) && p.peekN(1).kind != tEq) {
+	if p.at(tNumber) || ((p.at(tIdent) || p.at(tKeyword)) && !p.atExecutionMode() && p.peekN(1).kind != tEq) {
 		q.CypherVersion = p.next().text
 		p.cypherVersion = q.CypherVersion
 	}
 	q.Options = map[string]string{}
-	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() {
+	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() && !p.atExecutionMode() {
 		name, err := p.expectName("CYPHER option")
 		if err != nil {
 			return err
@@ -271,6 +263,25 @@ func (p *parser) parsePrefixes(q *Query) error {
 		// A second bare token is not a valid option and is more likely the
 		// first clause, so leave it for the regular parser.
 		return fmt.Errorf("cypher: expected '=' after CYPHER option %q", name)
+	}
+	return p.parseExecutionMode(q)
+}
+
+func (p *parser) atExecutionMode() bool {
+	return p.atKw("explain") || p.atKw("profile")
+}
+
+func (p *parser) parseExecutionMode(q *Query) error {
+	for p.atExecutionMode() {
+		if q.Explain || q.Profile {
+			return fmt.Errorf("cypher: EXPLAIN and PROFILE are mutually exclusive and may only appear once")
+		}
+		if p.atKw("explain") {
+			q.Explain = true
+		} else {
+			q.Profile = true
+		}
+		p.pos++
 	}
 	return nil
 }
