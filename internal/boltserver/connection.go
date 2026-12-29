@@ -278,19 +278,16 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 			if at < 0 {
 				at = 0
 			}
-			column := len(query[:at]) - strings.LastIndex(query[:at], "\n")
 			out = append(out, map[string]any{
 				"gql_status":         "01N00",
-				"neo4j_code":         "Neo.ClientNotification.Statement.FeatureDeprecationWarning",
+				"neo4j_code":         featureDeprecationCode,
 				"title":              "This feature is deprecated and will be removed in future versions.",
 				"description":        description,
 				"status_description": "warn: feature deprecated. " + description,
 				"diagnostic_record": map[string]any{
 					"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
 					"_classification": "DEPRECATION", "_severity": "WARNING",
-					"_position": map[string]any{
-						"line": int64(strings.Count(query[:at], "\n") + 1), "column": int64(column),
-					},
+					"_position": notificationPosition(query, at),
 				},
 			})
 		}
@@ -320,17 +317,11 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 		if known[typ] {
 			continue
 		}
-		column := 1
-		for i, line := range strings.Split(query[:match[0]], "\n") {
-			if i == len(strings.Split(query[:match[0]], "\n"))-1 {
-				column = len(line) + 1
-			}
-		}
 		out = append(out, map[string]any{
 			"gql_status":         "01N51",
-			"neo4j_code":         "01N51",
-			"title":              "relationship type does not exist",
-			"description":        fmt.Sprintf("The relationship type `%s` does not exist. Verify that the spelling is correct.", typ),
+			"neo4j_code":         unknownRelationshipTypeCode,
+			"title":              unknownRelationshipTypeTitle,
+			"description":        fmt.Sprintf(unknownRelationshipTypeText, typ),
 			"status_description": fmt.Sprintf("warn: relationship type does not exist. The relationship type `%s` does not exist. Verify that the spelling is correct.", typ),
 			"diagnostic_record": map[string]any{
 				"OPERATION":       "",
@@ -338,10 +329,7 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 				"CURRENT_SCHEMA":  "/",
 				"_classification": "UNRECOGNIZED",
 				"_severity":       "WARNING",
-				"_position": map[string]any{
-					"line":   int64(strings.Count(query[:match[0]], "\n") + 1),
-					"column": int64(column),
-				},
+				"_position":       notificationPosition(query, match[2]),
 			},
 		})
 	}
@@ -432,20 +420,17 @@ func unscopedSubqueryDeprecationNotifications(query string, parsed *cypher.Query
 			continue
 		}
 		scope := suggestedSubqueryScope(subquery)
-		description := "CALL subquery without a variable scope clause is now deprecated. Use CALL " + scope + " { ... }"
-		column := at - strings.LastIndex(query[:at], "\n")
+		advice := "deprecated. Use CALL " + scope + " { ... }"
 		notifications = append(notifications, map[string]any{
 			"gql_status":         "01N00",
-			"neo4j_code":         "01N00",
+			"neo4j_code":         featureDeprecationCode,
 			"title":              "This feature is deprecated and will be removed in future versions.",
-			"description":        description,
-			"status_description": "warn: feature deprecated. " + description,
+			"description":        "CALL subquery without a variable scope clause is now " + advice,
+			"status_description": "warn: feature deprecated. CALL subquery without a variable scope clause is " + advice,
 			"diagnostic_record": map[string]any{
 				"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
 				"_classification": "DEPRECATION", "_severity": "WARNING",
-				"_position": map[string]any{
-					"line": int64(strings.Count(query[:at], "\n") + 1), "column": int64(column),
-				},
+				"_position": notificationPosition(query, at),
 			},
 		})
 	}
@@ -493,7 +478,7 @@ func notificationMetadata(statuses []any) []any {
 }
 
 // gqlStatusMetadata preserves the full GQL status surface for Bolt 5.7+
-// clients. Keep the legacy notifications field alongside it for older drivers.
+// clients.
 func gqlStatusMetadata(statuses []any) []any {
 	result := make([]any, 0, len(statuses))
 	for _, value := range statuses {
