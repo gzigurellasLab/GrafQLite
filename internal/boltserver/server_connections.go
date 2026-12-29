@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -298,6 +299,7 @@ type connState struct {
 	txOpen            atomic.Bool              // transaction lifecycle visible to the admin registry
 	terminated        atomic.Bool              // set by TERMINATE TRANSACTIONS until rollback/reset
 	results           map[int64]*pendingResult // results that are not fully read, by query ID
+	bookmark          bolt.Bookmark            // what the client knew when the current transaction began
 	queries           int64                    // queries run in this transaction; the last one has the ID queries-1
 }
 
