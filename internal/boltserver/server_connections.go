@@ -265,6 +265,9 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 	if hasUse && !strings.EqualFold(name, "gql") {
 		return nil, "", fmt.Errorf("database %q does not exist", name)
 	}
+	if hasUse {
+		name = "gql"
+	}
 	database, err := s.selectedDB(cs)
 	return database, name, err
 }
