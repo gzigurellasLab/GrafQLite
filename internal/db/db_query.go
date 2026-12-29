@@ -136,6 +136,9 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	if err != nil {
 		return nil, err
 	}
+	if !q.Explain && cypher.IsCommandPlaceholder(q) {
+		return nil, fmt.Errorf("cypher: this command is not supported here")
+	}
 	if q.Explain {
 		d.rememberExplainedPlan(q.Source)
 	} else if d.hasExplainedPlan(q.Source) {

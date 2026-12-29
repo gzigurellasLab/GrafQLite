@@ -13682,7 +13682,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 		!reflect.DeepEqual(shownConfig["spatial.cartesian.max"], []any{float64(50), float64(25)}) {
 		t.Fatalf("Bolt point-index options = %#v", pointRecords[0].Values[0])
 	}
-	dropPoint := "DROP POINT INDEX operator_point"
+	dropPoint := "DROP INDEX operator_point"
 	if err := run(operator, dropPoint); err == nil {
 		t.Fatal("DROP POINT INDEX succeeded without DROP INDEX")
 	}
@@ -13692,7 +13692,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	if err := run(operator, "CYPHER 25 "+dropPoint); err != nil {
 		t.Fatalf("DROP POINT INDEX rejected with DROP INDEX grant: %v", err)
 	}
-	if err := run(operator, "DROP POINT INDEX operator_parameterized_point"); err != nil {
+	if err := run(operator, "DROP INDEX operator_parameterized_point"); err != nil {
 		t.Fatalf("DROP parameterized point index: %v", err)
 	}
 	if err := run(operator, "DROP LOOKUP INDEX gql_lookup_node"); err != nil {
@@ -13833,7 +13833,12 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 		if kind != "INDEX" {
 			nameIndex = 3
 		}
-		dropStatements[index] = "DROP " + kind + " INDEX " + fields[nameIndex]
+		switch kind {
+		case "RANGE", "POINT", "TEXT":
+			dropStatements[index] = "DROP INDEX " + fields[nameIndex] // these have no form with a type
+		default:
+			dropStatements[index] = "DROP " + kind + " INDEX " + fields[nameIndex]
+		}
 	}
 	for _, statement := range dropStatements {
 		if err := run(operator, statement); !hasNeo4jCode(err, "Neo.ClientError.Security.Forbidden") {

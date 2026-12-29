@@ -34,13 +34,17 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 	// update the durable catalog. A leading CYPHER language/options prefix must
 	// not turn DDL into the parser's accepted-but-inert NoopClause. EXPLAIN is
 	// deliberately left for the ordinary planner and must never mutate schema.
-	fields := strings.Fields(strings.TrimSpace(src))
+	src, err := cypher.StripComments(src)
+	if err != nil || explainPrefixRE.MatchString(strings.TrimSpace(src)) {
+		return nil, false, nil
+	}
+	if fields := strings.Fields(src); len(fields) > 0 && strings.EqualFold(fields[0], "PROFILE") {
+		src = strings.TrimSpace(src)[len("PROFILE"):]
+	}
+	fields := strings.Fields(src)
 	queryVersion, _ := params[cypher.CypherVersionParam].(string)
 	if len(fields) > 0 {
 		mode := strings.ToUpper(fields[0])
-		if mode == "EXPLAIN" || mode == "PROFILE" {
-			return nil, false, nil
-		}
 		if mode == "CYPHER" {
 			// Validate language/runtime/planner options before the schema adapter
 			// consumes the prefix. Otherwise prefixed DDL could bypass the same
@@ -71,7 +75,6 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		}
 	}
 	src = stripQueryExecutionPrefix(src)
-	var err error
 	src, err = expandSchemaOptionsParameters(src, params)
 	if err != nil {
 		return &cypher.Result{}, true, err

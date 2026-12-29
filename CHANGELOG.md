@@ -29,6 +29,9 @@ All notable changes to GrafQLite are documented here.
   and constraints on a Bolt server, by writing the command with some `CYPHER`
   options or by calling `db.index.vector.createNodeIndex`. Each schema change
   now checks the privilege.
+- Fixed schema commands with a comment or `PROFILE` in front. They reported
+  success and changed nothing. `DROP RANGE INDEX` and `DROP POINT INDEX`, which
+  did the same, are now errors, as in Neo4j. Use `DROP INDEX`.
 - Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
 - Added a release workflow. Each version tag now publishes `gql` binaries for
   Linux on x86-64 and ARM64, with SHA-256 checksums.
