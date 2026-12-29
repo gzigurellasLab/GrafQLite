@@ -868,7 +868,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case PredCallExpr:
 		return evalPredCall(r, c, v)
 	case ExistsExpr:
-		return evalExists(r, c, v)
+		return evalExpr(r, c, v.Arg)
 	case ReduceExpr:
 		return evalReduce(r, c, v)
 	case AllReduceExpr:
@@ -1004,31 +1004,6 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 		return nil, fmt.Errorf("cypher: unary '-' requires a number, got %s", describe(x))
 	}
 	return nil, fmt.Errorf("cypher: unknown unary op %q", v.Op)
-}
-
-func evalExists(r row, c *EvalCtx, v ExistsExpr) (any, error) {
-	// EXISTS(expr): for property access, true when the property exists
-	// (even if null-valued); otherwise true when the value is non-null.
-	if pe, ok := v.Arg.(PropExpr); ok {
-		tv, err := evalExpr(r, c, pe.Target)
-		if err != nil {
-			return nil, err
-		}
-		visible, err := propertyVisible(c, tv, pe.Key)
-		if err != nil {
-			return nil, err
-		}
-		if !visible {
-			return false, nil
-		}
-		_, present := propLookup(tv, pe.Key)
-		return present, nil
-	}
-	val, err := evalExpr(r, c, v.Arg)
-	if err != nil {
-		return nil, err
-	}
-	return val != nil, nil
 }
 
 func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {

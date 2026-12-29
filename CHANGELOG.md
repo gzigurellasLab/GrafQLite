@@ -22,6 +22,9 @@ All notable changes to GrafQLite are documented here.
   `execute_query`. They reported success and changed nothing. If you created a
   constraint or an index this way, check that it exists with `SHOW CONSTRAINTS`
   or `SHOW INDEXES`.
+- **Breaking:** `exists()` accepts only a pattern, as in Neo4j 5. Replace
+  `exists(n.name)` with `n.name IS NOT NULL`. It now tests the pattern: it used
+  to be true for every row.
 - Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
 - Added a release workflow. Each version tag now publishes `gql` binaries for
   Linux on x86-64 and ARM64, with SHA-256 checksums.
