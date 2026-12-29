@@ -3,6 +3,8 @@ package cypher
 import (
 	"fmt"
 	"reflect"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
@@ -157,17 +159,10 @@ func equalThreeWay(a, b any) (bool, bool) {
 		}
 		return false, false
 	}
-	// Exact integer comparison first so large int64 values are not rounded through float64.
-	if ai, aok := a.(int64); aok && ai != int64OverflowMag {
-		if bi, bok := b.(int64); bok && bi != int64OverflowMag {
-			return ai == bi, false
-		}
-	}
-	if an, anok := toFloat(a); anok {
-		if bn, bok := toFloat(b); bok {
-			return an == bn, false
-		}
-		return false, false
+	switch a.(type) {
+	case int64, float64:
+		order, ok := graph.CompareNumbers(a, b)
+		return ok && order == 0, false
 	}
 	if eq, ok := temporalEqual(a, b); ok {
 		return eq, false

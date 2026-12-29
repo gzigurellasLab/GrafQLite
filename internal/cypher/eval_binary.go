@@ -352,23 +352,12 @@ func orderCompare(a, b any) (int, bool) {
 	}
 	switch x := a.(type) {
 	case int64, float64:
-		an, ok1 := toFloat(a)
-		bn, ok2 := toFloat(b)
-		if !ok1 || !ok2 {
+		if _, ok := toFloat(b); !ok {
 			return 0, false
 		}
-		if math.IsNaN(an) || math.IsNaN(bn) {
-			// NaN compares unequal to every number: all relational operators are false.
-			return 0, true
-		}
-		switch {
-		case an < bn:
-			return -1, true
-		case an > bn:
-			return 1, true
-		default:
-			return 0, true
-		}
+		// NaN has no order: all relational operators are false.
+		order, _ := graph.CompareNumbers(a, b)
+		return order, true
 	case []any:
 		y, ok := b.([]any)
 		if !ok {
@@ -439,14 +428,8 @@ func compareSameGroup(a, b any) (int, error) {
 			}
 			return -1, nil
 		}
-		switch {
-		case an < bn:
-			return -1, nil
-		case an > bn:
-			return 1, nil
-		default:
-			return 0, nil
-		}
+		order, _ := graph.CompareNumbers(a, b)
+		return order, nil
 	case string:
 		bs := b.(string)
 		switch {

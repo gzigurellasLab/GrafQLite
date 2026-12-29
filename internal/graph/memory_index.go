@@ -2,6 +2,7 @@ package graph
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -465,7 +466,7 @@ func propertyEntryKeys(entries []propertyValueEntry) []string {
 }
 
 func propertyValueFamily(value any) int {
-	if _, ok := numericIndexValue(value); ok {
+	if _, ok := CompareNumbers(numericIndexValue(value), int64(0)); ok {
 		return 1
 	}
 	if _, ok := value.(string); ok {
@@ -508,69 +509,30 @@ func CompareIndexValues(left, right any) (int, bool) {
 			return 0, true
 		}
 	}
-	leftInt, leftIntOK := integerIndexValue(left)
-	rightInt, rightIntOK := integerIndexValue(right)
-	if leftIntOK && rightIntOK {
-		switch {
-		case leftInt < rightInt:
-			return -1, true
-		case leftInt > rightInt:
-			return 1, true
-		default:
-			return 0, true
-		}
-	}
-	leftValue, leftOK := numericIndexValue(left)
-	rightValue, rightOK := numericIndexValue(right)
-	if !leftOK || !rightOK {
-		return 0, false
-	}
-	switch {
-	case leftValue < rightValue:
-		return -1, true
-	case leftValue > rightValue:
-		return 1, true
-	default:
-		return 0, true
-	}
+	return CompareNumbers(numericIndexValue(left), numericIndexValue(right))
 }
 
-// integerIndexValue normalizes signed and unsigned integer property values
-// without losing precision above 2^53, where float64 can no longer distinguish
-// adjacent integers.
-func integerIndexValue(value any) (int64, bool) {
-	reflected := reflect.ValueOf(value)
-	if !reflected.IsValid() {
-		return 0, false
+// numericIndexValue returns a number of any Go type as int64 or float64, and
+// nil for other values. An unsigned integer above the range of int64 becomes a
+// float64.
+func numericIndexValue(value any) any {
+	switch value.(type) {
+	case nil, int64, float64:
+		return value
 	}
+	reflected := reflect.ValueOf(value)
 	switch reflected.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return reflected.Int(), true
+		return reflected.Int()
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		unsigned := reflected.Uint()
-		if unsigned > uint64(^uint64(0)>>1) {
-			return 0, false
+		if unsigned := reflected.Uint(); unsigned > math.MaxInt64 {
+			return float64(unsigned)
 		}
-		return int64(unsigned), true
-	default:
-		return 0, false
-	}
-}
-
-func numericIndexValue(value any) (float64, bool) {
-	reflected := reflect.ValueOf(value)
-	if !reflected.IsValid() {
-		return 0, false
-	}
-	switch reflected.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return float64(reflected.Int()), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return float64(reflected.Uint()), true
+		return int64(reflected.Uint())
 	case reflect.Float32, reflect.Float64:
-		return reflected.Float(), true
+		return reflected.Float()
 	default:
-		return 0, false
+		return nil
 	}
 }
 
