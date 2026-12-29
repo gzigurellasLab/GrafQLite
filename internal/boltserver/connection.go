@@ -67,12 +67,12 @@ func (s *Server) serveConn(conn net.Conn) {
 		u := bolt.NewUnpacker(msg)
 		v, derr := u.ReadValue()
 		if derr != nil {
-			s.sendFailure(w, "Neo.ClientError.Request.Invalid", derr.Error())
+			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", derr.Error())
 			continue
 		}
 		ps, ok := v.(*bolt.PackStruct)
 		if !ok || ps == nil {
-			s.sendFailure(w, "Neo.ClientError.Request.Invalid", "Bolt message must be a PackStream structure")
+			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "Bolt message must be a PackStream structure")
 			continue
 		}
 		if !s.dispatchMessage(w, cs, chosen, ps) {
@@ -81,8 +81,54 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 }
 
+// unexpectedMessage reports the name of a message that the connection's current
+// state does not allow, and the name of that state. Both are Neo4j's names.
+func unexpectedMessage(cs *connState, tag byte) (message, state string) {
+	if cs.requiresLogon && !cs.logonComplete || !cs.helloComplete {
+		return "", "" // the handlers require authentication themselves
+	}
+	switch tag {
+	case msgRun:
+		message = "RunMessage"
+	case msgPullAll:
+		message = "PullMessage"
+	case msgDiscardAll:
+		message = "DiscardMessage"
+	case msgBegin:
+		message = "BeginMessage"
+	case msgCommit:
+		message = "CommitMessage"
+	case msgRollback:
+		message = "RollbackMessage"
+	default:
+		return "", ""
+	}
+	pulls := tag == msgPullAll || tag == msgDiscardAll
+	switch {
+	case cs.txn != nil || cs.remoteTxn != nil:
+		if tag == msgBegin {
+			return message, "IN_TRANSACTION"
+		}
+	case cs.pend != nil && !cs.pend.done:
+		if !pulls {
+			return message, "AUTO_COMMIT"
+		}
+	case tag != msgRun && tag != msgBegin:
+		return message, "READY"
+	}
+	return "", ""
+}
+
 // dispatchMessage handles one decoded Bolt message. It returns false when the connection should close.
 func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
+	if cs.failed && ps.Tag != msgReset && ps.Tag != msgGoodbye {
+		s.sendIgnored(w)
+		return true
+	}
+	if message, state := unexpectedMessage(cs, ps.Tag); message != "" {
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("Message of type %s cannot be handled by a session in the %s state.", message, state))
+		return false
+	}
 	switch ps.Tag {
 	case msgHello:
 		return s.dispatchHello(w, cs, chosen, ps)
@@ -99,7 +145,7 @@ func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, chosen boltVers
 	case msgGoodbye:
 		return false
 	default:
-		s.sendFailure(w, "Neo.ClientError.Request.Invalid", fmt.Sprintf("unsupported Bolt message tag 0x%02X", ps.Tag))
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("unsupported Bolt message tag 0x%02X", ps.Tag))
 	}
 	return true
 }
