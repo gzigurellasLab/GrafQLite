@@ -295,12 +295,18 @@ type connState struct {
 	txn               *db.WorkingTxn // non-nil while inside BEGIN..COMMIT/ROLLBACK
 	remoteTxn         db.RemoteTransaction
 	remoteTxCancel    atomic.Pointer[remoteTransactionHandle]
-	txOpen            atomic.Bool    // transaction lifecycle visible to the admin registry
-	terminated        atomic.Bool    // set by TERMINATE TRANSACTIONS until rollback/reset
-	pend              *pendingResult // rows produced by the most recent RUN, streamed out on PULL
+	txOpen            atomic.Bool              // transaction lifecycle visible to the admin registry
+	terminated        atomic.Bool              // set by TERMINATE TRANSACTIONS until rollback/reset
+	results           map[int64]*pendingResult // results that are not fully read, by query ID
+	queries           int64                    // queries run in this transaction; the last one has the ID queries-1
 }
 
 type remoteTransactionHandle struct{ transaction db.RemoteTransaction }
+
+// clearResults forgets open results. Query IDs start again from zero.
+func (cs *connState) clearResults() {
+	cs.results, cs.queries = nil, 0
+}
 
 // pendingResult holds one result set and its streaming cursor so PULL_N can emit it in blocks rather than all at once.
 type pendingResult struct {
@@ -308,7 +314,6 @@ type pendingResult struct {
 	rows    [][]any
 	summary map[string]any
 	off     int
-	done    bool // terminal SUCCESS already emitted
 	major   byte // negotiated Bolt major version for entity encoding
 	// available is when the query finished and its rows became available.
 	available time.Time

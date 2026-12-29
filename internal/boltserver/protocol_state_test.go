@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -175,4 +176,41 @@ func TestOnlyUnauthenticatedConnectionsTimeOut(t *testing.T) {
 	}
 	time.Sleep(200 * time.Millisecond)
 	client.run(msgSuccess, "RETURN 1")
+}
+
+func TestPullReturnsTheRequestedNumberOfRecords(t *testing.T) {
+	client := dialBolt(t, newProtocolServer(t))
+	step := func(tag byte, metadata map[string]any, records []int64, more bool) {
+		t.Helper()
+		answer := client.expect(msgSuccess, tag, metadata)
+		var got []int64
+		for _, record := range answer.records {
+			got = append(got, record[0].(int64))
+		}
+		if !slices.Equal(got, records) || (answer.meta["has_more"] == true) != more {
+			t.Fatalf("0x%02X %v: records %v, metadata %v; want %v, more %t", tag, metadata, got, answer.meta, records, more)
+		}
+		if _, summary := answer.meta["type"]; summary == more {
+			t.Fatalf("0x%02X %v: metadata %v; the summary comes with the last block only", tag, metadata, answer.meta)
+		}
+	}
+	client.run(msgSuccess, "UNWIND range(1, 5) AS x RETURN x")
+	step(msgPullAll, map[string]any{"n": int64(2)}, []int64{1, 2}, true)
+	step(msgDiscardAll, map[string]any{"n": int64(1)}, nil, true)
+	client.expect(msgFailure, msgPullAll, map[string]any{"n": int64(0)})
+	step(msgPullAll, map[string]any{"n": int64(2)}, []int64{4, 5}, false)
+
+	client.expect(msgSuccess, msgBegin, map[string]any{})
+	for qid, query := range []string{"UNWIND range(1, 3) AS x RETURN x", "UNWIND range(11, 13) AS x RETURN x"} {
+		if answer := client.run(msgSuccess, query); answer.meta["qid"] != int64(qid) {
+			t.Fatalf("RUN metadata = %v; want qid %d", answer.meta, qid)
+		}
+	}
+	step(msgPullAll, map[string]any{"n": int64(2), "qid": int64(0)}, []int64{1, 2}, true)
+	step(msgPullAll, map[string]any{"n": int64(2)}, []int64{11, 12}, true)
+	step(msgPullAll, map[string]any{"n": int64(-1), "qid": int64(0)}, []int64{3}, false)
+	step(msgPullAll, map[string]any{"n": int64(-1), "qid": int64(1)}, []int64{13}, false)
+	if answer := client.expect(msgFailure, msgPullAll, map[string]any{"n": int64(1), "qid": int64(0)}); answer.meta["message"] != "No such statement: 0" {
+		t.Fatalf("failure = %v", answer.meta)
+	}
 }
