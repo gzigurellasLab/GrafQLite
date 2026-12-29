@@ -84,6 +84,10 @@ func collectClauseTokens(out *WriteSchemaTokens, clauses []Clause) {
 			collectCallTokens(out, c)
 		case ForeachClause:
 			collectClauseTokens(out, c.Updates)
+		case UnionClause:
+			for _, part := range c.Parts() {
+				collectClauseTokens(out, part.Clauses)
+			}
 		case SubqueryClause:
 			collectClauseTokens(out, c.Clauses)
 		}

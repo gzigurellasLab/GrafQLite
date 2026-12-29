@@ -198,26 +198,11 @@ func (p *parser) parseQuery() (*Query, error) {
 				}
 			}
 		}
-		if queryContainsFinish(q) {
-			return nil, fmt.Errorf("cypher: FINISH cannot be combined with UNION")
-		}
 	}
 	if len(q.Clauses) == 0 && q.UnionLeft == nil && q.Union == nil && q.NextQuery == nil {
 		return nil, fmt.Errorf("cypher: empty statement")
 	}
 	return q, nil
-}
-
-func queryContainsFinish(query *Query) bool {
-	if query == nil {
-		return false
-	}
-	for _, clause := range query.Clauses {
-		if _, ok := clause.(FinishClause); ok {
-			return true
-		}
-	}
-	return queryContainsFinish(query.UnionLeft) || queryContainsFinish(query.Union) || queryContainsFinish(query.NextQuery)
 }
 
 func tokenStart(t token) int {
@@ -377,9 +362,6 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		}
 	}
 	if len(out) != 0 {
-		if _, finished := out[len(out)-1].(FinishClause); finished && p.atKw("union") {
-			return nil, fmt.Errorf("cypher: FINISH cannot be combined with UNION")
-		}
 		if _, next := out[len(out)-1].(NextClause); next && !strings.EqualFold(p.cypherVersion, "5") {
 			return nil, fmt.Errorf("cypher: NEXT must be followed by a query part")
 		}

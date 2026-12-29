@@ -89,12 +89,9 @@ func (p *parser) parseCallClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
-		clauses, err := p.parseClauses()
+		clauses, err := p.parseSubqueryBody("CALL", scope, true)
 		if err != nil {
 			return nil, err
-		}
-		if len(clauses) == 0 {
-			return nil, fmt.Errorf("cypher: empty CALL subquery")
 		}
 		close, err := p.expect(tRBrace, "'}'")
 		if err != nil {
@@ -108,12 +105,9 @@ func (p *parser) parseCallClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
-		clauses, err := p.parseClauses()
+		clauses, err := p.parseSubqueryBody("CALL", nil, false)
 		if err != nil {
 			return nil, err
-		}
-		if len(clauses) == 0 {
-			return nil, fmt.Errorf("cypher: empty CALL subquery")
 		}
 		close, err := p.expect(tRBrace, "'}'")
 		if err != nil {
@@ -201,6 +195,52 @@ func (p *parser) parseCallClause() (Clause, error) {
 	}
 	c.InQuery = follows
 	return c, nil
+}
+
+// parseSubqueryBody parses the clauses between the braces of a subquery.
+func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause bool) ([]Clause, error) {
+	start := tokenStart(p.peek())
+	clauses, err := p.parseClauses()
+	if err != nil {
+		return nil, err
+	}
+	if len(clauses) == 0 {
+		return nil, fmt.Errorf("cypher: empty %s subquery", kind)
+	}
+	if !p.atKw("union") {
+		return clauses, nil
+	}
+	first := &Query{}
+	for last := first; ; {
+		for _, clause := range clauses {
+			if _, next := clause.(NextClause); next {
+				return nil, fmt.Errorf("cypher: NEXT cannot be combined with UNION in a subquery")
+			}
+		}
+		last.Clauses = clauses
+		if end := tokenStart(p.peek()); start >= 0 && start <= end && end <= len(p.src) {
+			last.Source = strings.TrimSpace(p.src[start:end])
+		}
+		if !p.atKw("union") {
+			return []Clause{UnionClause{Query: first, Scope: scope, HasScopeClause: hasScopeClause}}, nil
+		}
+		p.pos++
+		if p.atKw("all") {
+			p.pos++
+			last.UnionAll = true
+		} else if p.atKw("distinct") {
+			p.pos++
+		}
+		start = tokenStart(p.peek())
+		if clauses, err = p.parseClauses(); err != nil {
+			return nil, err
+		}
+		if len(clauses) == 0 {
+			return nil, fmt.Errorf("cypher: empty UNION part in a %s subquery", kind)
+		}
+		last.Union = &Query{}
+		last = last.Union
+	}
 }
 
 func (p *parser) subquerySource(open, close token) string {

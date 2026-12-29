@@ -245,6 +245,12 @@ func safePreflightClauses(clauses []Clause, allowUse, allowLoadCSV bool) bool {
 			if !ok || !procedure.engineOwned || procedure.Admin || procedure.DisplayMode == "DBMS" || (procedure.Mode == TxWrite && !procedure.PreflightSafe) {
 				return false
 			}
+		case UnionClause:
+			for _, part := range value.Parts() {
+				if !safePreflightClauses(part.Clauses, false, allowLoadCSV) {
+					return false
+				}
+			}
 		case SubqueryClause:
 			if value.InTransactions || !safePreflightClauses(value.Clauses, false, allowLoadCSV) {
 				return false
@@ -278,6 +284,10 @@ func HasPreflightSafeWriteProcedure(query *Query) bool {
 		switch value := clause.(type) {
 		case CallClause:
 			if procedure, ok := lookupProcedure(value.Proc); ok && procedure.engineOwned && procedure.Mode == TxWrite && procedure.PreflightSafe && !procedure.Admin && procedure.DisplayMode != "DBMS" {
+				return true
+			}
+		case UnionClause:
+			if HasPreflightSafeWriteProcedure(value.Query) {
 				return true
 			}
 		case SubqueryClause:

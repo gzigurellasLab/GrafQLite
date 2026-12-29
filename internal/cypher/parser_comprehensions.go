@@ -52,7 +52,7 @@ func (p *parser) parseSubquery(kind string) (Expr, error) {
 		}
 		clauses = []Clause{mc}
 	} else {
-		clauses, err = p.parseClauses()
+		clauses, err = p.parseSubqueryBody(strings.ToUpper(kind), nil, true)
 		if err != nil {
 			return nil, err
 		}

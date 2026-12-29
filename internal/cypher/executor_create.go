@@ -84,6 +84,9 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		if err != nil {
 			return nil, err
 		}
+		if err := checkCreate(ctx.params, "RELATIONSHIP", []string{typ}, props); err != nil {
+			return nil, err
+		}
 		id, err := g.AddRel(typ, start.ID, end.ID, props)
 		if err != nil {
 			return nil, err
@@ -133,6 +136,9 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 				return nil, err
 			}
 			labels = append(labels, dynamic...)
+			if err := checkCreate(ctx.params, "NODE", labels, props); err != nil {
+				return nil, err
+			}
 			id, err := g.AddNode(labels, props)
 			if err != nil {
 				return nil, err

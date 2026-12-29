@@ -488,6 +488,7 @@ func (m *Manager) CreateRemoteAliasWithProperties(alias, database, uri, username
 
 // CreateRemoteAliasWithOptions registers a remote alias with driver and language settings.
 func (m *Manager) CreateRemoteAliasWithOptions(alias, database, uri, username, password string, driver map[string]any, defaultLanguage string, properties map[string]any) error {
+	alias = m.FoldName(alias)
 	if err := validateRemoteAlias(alias, database, uri); err != nil {
 		return err
 	}
@@ -534,6 +535,7 @@ func (m *Manager) CreateRemoteAliasWithOptions(alias, database, uri, username, p
 // CreateOrReplaceRemoteAliasWithOptions atomically replaces any existing
 // local, composite, or remote alias while installing the remote target.
 func (m *Manager) CreateOrReplaceRemoteAliasWithOptions(alias, database, uri, username, password string, driver map[string]any, defaultLanguage string, properties map[string]any) error {
+	alias = m.FoldName(alias)
 	if err := validateRemoteAlias(alias, database, uri); err != nil {
 		return err
 	}
@@ -627,6 +629,7 @@ func (m *Manager) CreateOrReplaceRemoteAliasWithOptions(alias, database, uri, us
 }
 
 func (m *Manager) getRemoteAlias(name string) (remoteAlias, bool, error) {
+	name = m.FoldName(name)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if value, ok := m.remoteAliases[name]; ok {
@@ -753,6 +756,7 @@ func runRemoteDatabaseAdminCommand(alias remoteAlias, command string, bearerToke
 
 // IsRemoteAlias reports whether name selects a remote database alias.
 func (m *Manager) IsRemoteAlias(name string) bool {
+	name = m.FoldName(name)
 	_, ok, _ := m.getRemoteAlias(name)
 	return ok
 }

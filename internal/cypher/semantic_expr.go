@@ -424,11 +424,17 @@ func checkSubqueryExpr(s *semScope, v SubqueryExpr) error {
 			}
 		}
 	}
-	sub := childSemScope(s)
-	sub.vars = cloneVars(s.vars)
-	for _, c := range v.Clauses {
-		if err := analyzeClause(sub, c); err != nil {
+	if union, ok := subqueryUnion(v.Clauses); ok {
+		if err := analyzeSubqueryUnion(s, union, true); err != nil {
 			return err
+		}
+	} else {
+		sub := childSemScope(s)
+		sub.vars = cloneVars(s.vars)
+		for _, c := range v.Clauses {
+			if err := analyzeClause(sub, c); err != nil {
+				return err
+			}
 		}
 	}
 	if v.Kind == "collect" && len(subqueryOutputNames(v.Clauses)) != 1 {
