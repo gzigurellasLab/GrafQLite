@@ -42,6 +42,9 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	delta, additive := additivePropertyDelta(r, ctx, it)
 	switch t := tv.(type) {
 	case *graph.Node:
+		if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, key); err != nil {
+			return err
+		}
 		if additive {
 			g.RecordPropertyDelta("node", t.ID, key, delta)
 		} else {
@@ -63,6 +66,9 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 			syncNodeVector(g, t.ID) // SET prop = null deletes the property.
 		}
 	case *graph.Relationship:
+		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, key); err != nil {
+			return err
+		}
 		if additive {
 			g.RecordPropertyDelta("rel", t.ID, key, delta)
 		} else {
@@ -146,6 +152,9 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	switch t := tv.(type) {
 	case *graph.Node:
 		propertyChanges := propertyKeyUnionSize(t.Props, cleaned)
+		if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, propertyNames(t.Props, cleaned)...); err != nil {
+			return err
+		}
 		if err := g.ReplaceNodeProps(t.ID, cleaned); err != nil {
 			return err
 		}
@@ -156,6 +165,9 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		syncNodeVector(g, t.ID) // SET = may add/drop the embedding property wholesale.
 	case *graph.Relationship:
 		propertyChanges := propertyKeyUnionSize(t.Props, cleaned)
+		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, propertyNames(t.Props, cleaned)...); err != nil {
+			return err
+		}
 		if err := g.ReplaceRelProps(t.ID, cleaned); err != nil {
 			return err
 		}
@@ -213,6 +225,9 @@ func addNodeLabelsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	for _, label := range n.Labels {
 		seenLabels[label] = true
 	}
+	if err := checkNodeWrite(ctx.params, "SET LABEL", n.Labels, it.Labels...); err != nil {
+		return err
+	}
 	for _, l := range it.Labels {
 		if !seenLabels[l] {
 			addedLabels++
@@ -222,6 +237,9 @@ func addNodeLabelsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	}
 	dynamic, err := evalDynamicLabels(r, ctx, it.DynamicLabels)
 	if err != nil {
+		return err
+	}
+	if err := checkNodeWrite(ctx.params, "SET LABEL", n.Labels, dynamic...); err != nil {
 		return err
 	}
 	for _, l := range dynamic {
@@ -266,6 +284,9 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	}
 	switch t := tv.(type) {
 	case *graph.Node:
+		if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, propertyNames(m)...); err != nil {
+			return err
+		}
 		for k, v := range m {
 			if v == nil {
 				if _, exists := t.Props[k]; exists {
@@ -282,6 +303,9 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		}
 		syncNodeVector(g, t.ID) // SET += may add/update the embedding property.
 	case *graph.Relationship:
+		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, propertyNames(m)...); err != nil {
+			return err
+		}
 		for k, v := range m {
 			if v == nil {
 				if _, exists := t.Props[k]; exists {

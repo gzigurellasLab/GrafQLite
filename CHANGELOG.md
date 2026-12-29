@@ -10,6 +10,9 @@ All notable changes to GrafQLite are documented here.
   connections to every user. A user now sees their own connections, and others
   only with the privilege `SHOW TRANSACTION`. `db.clearQueryCaches()` is an
   administration procedure, as in Neo4j.
+- `DENY` on the nodes of a label, or the relationships of a type, did not stop a
+  write if the query did not name the label or type, as in `MATCH (n) SET n.k = 1`.
+  Each write now checks the element that it changes, as in Neo4j.
 
 ### Fixed
 

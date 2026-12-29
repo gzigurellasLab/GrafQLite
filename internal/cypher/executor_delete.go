@@ -18,12 +18,18 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 			if it.RemoveProp {
 				switch t := tv.(type) {
 				case *graph.Node:
+					if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, it.Key); err != nil {
+						return err
+					}
 					if _, exists := t.Props[it.Key]; exists {
 						RecordQueryProgress(ctx.params, "propertiesSet", 1)
 					}
 					g.RemoveNodeProp(t.ID, it.Key)
 					ctx.recordDBHits(1)
 				case *graph.Relationship:
+					if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, it.Key); err != nil {
+						return err
+					}
 					if _, exists := t.Props[it.Key]; exists {
 						RecordQueryProgress(ctx.params, "propertiesSet", 1)
 					}
@@ -37,6 +43,9 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				if !ok {
 					return fmt.Errorf("cypher: REMOVE label target must be a node, got %s", describe(tv))
 				}
+				if err := checkNodeWrite(ctx.params, "REMOVE LABEL", n.Labels, it.Labels...); err != nil {
+					return err
+				}
 				var removedLabels int64
 				seenRemoved := make(map[string]bool)
 				for _, l := range it.Labels {
@@ -49,6 +58,9 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				}
 				dynamic, err := evalDynamicLabels(r, ctx, it.DynamicLabels)
 				if err != nil {
+					return err
+				}
+				if err := checkNodeWrite(ctx.params, "REMOVE LABEL", n.Labels, dynamic...); err != nil {
 					return err
 				}
 				for _, l := range dynamic {
@@ -82,11 +94,17 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 		}
 	}
 	for id := range relSet {
+		if err := checkRelDelete(ctx.params, g, id); err != nil {
+			return err
+		}
 		g.DeleteRel(id)
 		ctx.recordDBHits(1)
 		RecordQueryProgress(ctx.params, "relationshipsDeleted", 1)
 	}
 	for id := range nodeSet {
+		if err := checkNodeDelete(ctx.params, g, id, c.Detach); err != nil {
+			return err
+		}
 		if c.Detach {
 			var detached int64
 			for _, relationship := range g.Rels() {

@@ -615,6 +615,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	if params != nil {
 		delete(params, cypher.EntityAccessFilterParam)
 		delete(params, cypher.EntityPropertyAccessFilterParam)
+		delete(params, cypher.WriteAccessFilterParam)
 		graphName := strings.TrimSpace(cs.database)
 		if graphName == "" {
 			graphName = "gql"
@@ -638,6 +639,9 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		}
 		if propertyFilter != nil {
 			params[cypher.EntityPropertyAccessFilterParam] = propertyFilter
+		}
+		if filter := s.writeAccessFilter(cs, graphName); filter != nil {
+			params[cypher.WriteAccessFilterParam] = filter
 		}
 		params[cypher.DatabaseNameVisibilityParam] = cypher.DatabaseNameVisibility(func(database string) bool {
 			return s.databaseNameVisibleTo(cs, database)
@@ -729,6 +733,7 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 		}
 		delete(authorizedParams, cypher.EntityAccessFilterParam)
 		delete(authorizedParams, cypher.EntityPropertyAccessFilterParam)
+		delete(authorizedParams, cypher.WriteAccessFilterParam)
 		// Explicit graph grants can be entity- or property-scoped. Rebuild the
 		// runtime filters against the routed target instead of reusing filters
 		// derived for the session database.
@@ -745,6 +750,9 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 		}
 		if propertyFilter != nil {
 			authorizedParams[cypher.EntityPropertyAccessFilterParam] = propertyFilter
+		}
+		if filter := s.writeAccessFilter(cs, database); filter != nil {
+			authorizedParams[cypher.WriteAccessFilterParam] = filter
 		}
 		return authorizedParams, nil
 	})
