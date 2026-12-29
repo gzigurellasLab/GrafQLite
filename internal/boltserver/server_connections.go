@@ -309,6 +309,8 @@ type pendingResult struct {
 	off     int
 	done    bool // terminal SUCCESS already emitted
 	major   byte // negotiated Bolt major version for entity encoding
+	// available is when the query finished and its rows became available.
+	available time.Time
 }
 
 // executeQuery runs a statement either inside the active explicit transaction (against its working copy, so writes are

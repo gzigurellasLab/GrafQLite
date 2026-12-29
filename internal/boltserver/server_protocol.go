@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 )
@@ -28,6 +29,7 @@ func (s *Server) stream(cs *connState, w *bufio.Writer, n int) {
 		if p.summary == nil {
 			p.summary = map[string]any{}
 		}
+		p.summary["t_last"] = time.Since(p.available).Milliseconds()
 		s.sendSuccessMap(w, p.summary) // terminal success carries query-plan summary metadata when present
 	}
 }
