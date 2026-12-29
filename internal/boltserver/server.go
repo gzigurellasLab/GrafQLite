@@ -40,6 +40,9 @@ const (
 // handshakeMagic is the fixed 4-byte "GoGoBolt" prefix of the client's binary version-negotiation packet.
 var handshakeMagic = [4]byte{0x60, 0x60, 0xb0, 0x17}
 
+// defaultLoginTimeout is Neo4j's default.
+const defaultLoginTimeout = 30 * time.Second
+
 type boltVersion struct {
 	major, minor byte
 }
@@ -126,6 +129,9 @@ var supportedVersions = []boltVersion{{major: 5, minor: 7}, {major: 5, minor: 0}
 // Server is a Bolt protocol server backed by a *db.DB. It is safe for concurrent use; each accepted connection is
 // handled in its own goroutine with private buffered I/O and independent session/transaction state.
 type Server struct {
+	// loginTimeout limits how long a client may take to authenticate. Zero
+	// means defaultLoginTimeout.
+	loginTimeout   time.Duration
 	db             *db.DB
 	manager        *db.Manager
 	version        string // advertised to clients in the HELLO response
