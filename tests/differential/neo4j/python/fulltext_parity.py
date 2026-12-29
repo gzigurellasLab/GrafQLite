@@ -90,6 +90,9 @@ def collect(
                     "ON EACH [n.title] OPTIONS {indexConfig: "
                     f"{{`fulltext.analyzer`: '{analyzer}'}}}}"
                 ).consume()
+                # Neo4j can index a node twice if it is created while the index
+                # is still populating. The scores then count it twice.
+                session.run("CALL db.awaitIndexes()").consume()
                 session.run("MATCH (n:InteropFulltext) DETACH DELETE n").consume()
                 for title in texts:
                     session.run("CREATE (:InteropFulltext {title: $title})", title=title).consume()
