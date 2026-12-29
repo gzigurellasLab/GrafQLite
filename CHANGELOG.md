@@ -49,6 +49,8 @@ All notable changes to GrafQLite are documented here.
 - `CREATE` and `MERGE` inside `FOREACH` can declare a variable that already exists
   outside, as in Neo4j 5.26. The outer variable keeps its value. A variable that
   is declared twice now gives a `SyntaxError` over Bolt.
+- `CASE x WHEN :: INTEGER THEN ...` tests the type of `x`, and one `WHEN` can mix
+  values, comparisons and type tests, as in `WHEN 1, > 5, IS NULL`.
 - `CALL { ... }` without a scope clause used the outer variable when it declared a
   variable with the same name. It is now a new variable, as in Neo4j.
 - `UNION` works in `CALL`, `COUNT`, `EXISTS` and `COLLECT` subqueries, and its parts
