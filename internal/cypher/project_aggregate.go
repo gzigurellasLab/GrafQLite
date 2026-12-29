@@ -74,7 +74,7 @@ func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls []
 		}
 		restoreRow()
 		state.src = r
-		key := sortKeysString(keyParts)
+		key := groupingKey(keyParts)
 		if existing, ok := groups[key]; ok {
 			existing.merge(state)
 		} else {

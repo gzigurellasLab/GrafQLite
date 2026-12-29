@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"math"
-	"sort"
-	"strings"
 	"time"
 )
 
@@ -310,38 +308,4 @@ func describe(v any) string {
 	default:
 		return fmt.Sprintf("%T", v)
 	}
-}
-
-// sortKeys returns deterministic keys for the given list of values (used for
-// DISTINCT dedup).
-func sortKeysString(vals []any) string {
-	var sb strings.Builder
-	for i, v := range vals {
-		if i > 0 {
-			sb.WriteByte('|')
-		}
-		switch t := v.(type) {
-		case *graph.Node:
-			fmt.Fprintf(&sb, "node(%d)", t.ID)
-		case *graph.Relationship:
-			fmt.Fprintf(&sb, "rel(%d)", t.ID)
-		case map[string]any:
-			keys := make([]string, 0, len(t))
-			for k := range t {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			sb.WriteString("{")
-			for j, k := range keys {
-				if j > 0 {
-					sb.WriteString(",")
-				}
-				fmt.Fprintf(&sb, "%s:%v", k, t[k])
-			}
-			sb.WriteString("}")
-		default:
-			fmt.Fprintf(&sb, "%v", v)
-		}
-	}
-	return sb.String()
 }

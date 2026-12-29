@@ -330,7 +330,7 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 		seen := map[string]bool{}
 		uniq := out[:0]
 		for _, p := range out {
-			key := sortKeysString(p.vals)
+			key := groupingKey(p.vals)
 			if seen[key] {
 				continue
 			}
@@ -515,7 +515,9 @@ func (gs *groupState) merge(fresh *groupState) {
 		e.values = append(e.values, acc.values...)
 	}
 	for k, v := range fresh.nonAgg {
-		gs.nonAgg[k] = v
+		if _, seen := gs.nonAgg[k]; !seen {
+			gs.nonAgg[k] = v
+		}
 	}
 	if gs.src == nil {
 		gs.src = fresh.src
@@ -666,7 +668,7 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 		seen := map[string]bool{}
 		var vals []any
 		for _, v := range acc.values {
-			k := sortKeysString([]any{v})
+			k := groupingKey([]any{v})
 			if seen[k] {
 				continue
 			}

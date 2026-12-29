@@ -573,7 +573,7 @@ func TestRemainingCoverageBranches(t *testing.T) {
 	}
 	gs := &groupState{nonAgg: map[int]any{1: "old"}, aggs: map[int]*aggAccum{2: {rows: 1, values: []any{int64(1)}}}}
 	gs.merge(&groupState{nonAgg: map[int]any{1: "new"}, aggs: map[int]*aggAccum{2: {rows: 2, values: []any{int64(2)}}, 3: {values: []any{"x"}}}, src: row{"n": n}})
-	if gs.nonAgg[1] != "new" || gs.aggs[2].rows != 3 || len(gs.aggs[2].values) != 2 || gs.aggs[3].rows != 1 || gs.src == nil {
+	if gs.nonAgg[1] != "old" || gs.aggs[2].rows != 3 || len(gs.aggs[2].values) != 2 || gs.aggs[3].rows != 1 || gs.src == nil {
 		t.Fatalf("group merge result = %#v", gs)
 	}
 	for _, word := range []string{"finissements", "agissant", "rapidement"} {
