@@ -18,7 +18,11 @@ import (
 // query and streaming helpers so the network loop remains a small dispatcher.
 func (s *Server) serveConn(conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Minute))
+	loginTimeout := s.loginTimeout
+	if loginTimeout == 0 {
+		loginTimeout = defaultLoginTimeout
+	}
+	_ = conn.SetDeadline(time.Now().Add(loginTimeout))
 	r := bufio.NewReaderSize(conn, 64*1024)
 	w := bufio.NewWriterSize(conn, 256*1024)
 	acceptedAt := time.Now().UTC()
@@ -59,6 +63,7 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 	s.registerConnection(cs)
 
+	loggedIn := false
 	for {
 		msg, err := bolt.ReadMessage(r)
 		if err != nil {
@@ -77,6 +82,12 @@ func (s *Server) serveConn(conn net.Conn) {
 		}
 		if !s.dispatchMessage(w, cs, chosen, ps) {
 			return
+		}
+		if !loggedIn && cs.helloComplete && (cs.logonComplete || !cs.requiresLogon) {
+			// Drivers keep idle connections in a pool. TCP keep-alive, which Go
+			// enables, detects clients that are gone.
+			loggedIn = true
+			_ = conn.SetDeadline(time.Time{})
 		}
 	}
 }
