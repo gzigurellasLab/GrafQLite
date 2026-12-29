@@ -920,30 +920,22 @@ func (p *parser) parseCase() (Expr, error) {
 	for p.atKw("when") {
 		p.pos++
 		clause := CaseWhen{}
-		if c.Operand != nil && isExtendedCaseComparatorStart(p) {
-			for {
-				comparison, err := p.parseCaseComparator()
-				if err != nil {
-					return nil, err
-				}
-				clause.Comparisons = append(clause.Comparisons, comparison)
-				if !p.at(tComma) {
-					break
-				}
-				p.pos++
+		for {
+			comparison := CaseComparator{Op: "="}
+			var err error
+			if c.Operand != nil && isExtendedCaseComparatorStart(p) {
+				comparison, err = p.parseCaseComparator()
+			} else {
+				comparison.Value, err = p.parseExpr()
 			}
-		} else {
-			for {
-				w, err := p.parseExpr()
-				if err != nil {
-					return nil, err
-				}
-				clause.Comparisons = append(clause.Comparisons, CaseComparator{Op: "=", Value: w})
-				if !p.at(tComma) {
-					break
-				}
-				p.pos++
+			if err != nil {
+				return nil, err
 			}
+			clause.Comparisons = append(clause.Comparisons, comparison)
+			if c.Operand == nil || !p.at(tComma) {
+				break
+			}
+			p.pos++
 		}
 		if err := p.expectKw("then"); err != nil {
 			return nil, err
@@ -980,7 +972,7 @@ func isExtendedCaseComparatorStart(p *parser) bool {
 	if p.at(tEq) || p.at(tNeq) || p.at(tLt) || p.at(tLe) || p.at(tGt) || p.at(tGe) || p.at(tMatch) {
 		return true
 	}
-	return p.atKw("is") || p.atKw("starts") || p.atKw("ends")
+	return p.at(tColon) || p.atKw("is") || p.atKw("starts") || p.atKw("ends")
 }
 
 func (p *parser) parseCaseComparator() (CaseComparator, error) {
@@ -991,6 +983,16 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 			tEq: "=", tNeq: "<>", tLt: "<", tLe: "<=", tGt: ">", tGe: ">=", tMatch: "=~",
 		}[p.peek().kind]
 		p.pos++
+	case tColon:
+		p.pos++
+		if _, err := p.expect(tColon, "':'"); err != nil {
+			return CaseComparator{}, err
+		}
+		typ, err := p.parseTypePredicateType()
+		if err != nil {
+			return CaseComparator{}, err
+		}
+		return CaseComparator{Op: "IS TYPED", Type: typ}, nil
 	case tKeyword, tIdent:
 		if p.atKw("starts") || p.atKw("ends") {
 			comparison.Op = strings.ToUpper(p.peek().text) + " WITH"
