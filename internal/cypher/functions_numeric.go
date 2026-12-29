@@ -54,6 +54,15 @@ func num1(args []any, fn func(float64) float64, floatOnly bool) (any, error) {
 	return r, nil
 }
 
+func fnAbs(args []any) (any, error) {
+	if len(args) == 1 {
+		if n, isInt := args[0].(int64); isInt {
+			return max(n, -n), nil
+		}
+	}
+	return num1(args, math.Abs, false)
+}
+
 func fnSign(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: sign() takes one argument")

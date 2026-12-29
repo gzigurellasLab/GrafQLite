@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -1011,6 +1012,9 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 		}
 		switch n := x.(type) {
 		case int64:
+			if n == math.MinInt64 {
+				return nil, errIntegerOverflow
+			}
 			return -n, nil
 		case float64:
 			return -n, nil

@@ -27,6 +27,11 @@ All notable changes to GrafQLite are documented here.
 
 ### Fixed
 
+- `+`, `-`, `*` and `abs()` gave wrong results for integers above 2^53, and a wrong
+  number or a `FLOAT` if the result did not fit an `INTEGER`. The results are now
+  exact, and an overflow is an `ArithmeticError`, as in Neo4j.
+- `range()` with an end near the largest `INTEGER` never ended, and used all the
+  memory of the server.
 - `CALL { USE <database> ... }` in explicit transactions of `serve-root`, when it
   names the transaction's own database: its changes were saved at once and
   `ROLLBACK` kept them, and it did not see the changes made before. `USE` and

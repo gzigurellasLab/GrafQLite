@@ -552,7 +552,7 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Transaction.Terminated"
 	case (strings.Contains(msg, "cannot deallocate") || strings.Contains(msg, "could not deallocate")) && strings.Contains(msg, "server"):
 		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "division by zero"):
+	case strings.Contains(msg, "division by zero"), strings.Contains(msg, "integer overflow"):
 		return "Neo.ClientError.Statement.ArithmeticError"
 	case strings.Contains(msg, "invalid value for duration, will cause overflow"):
 		return "Neo.ClientError.Statement.ArgumentError"

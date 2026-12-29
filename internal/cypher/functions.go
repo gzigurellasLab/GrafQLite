@@ -66,7 +66,7 @@ var scalarFns = map[string]func([]any) (any, error){
 	// temporal arguments and returns a duration value.
 	"duration.inseconds": durIn("seconds"), "duration.indays": durIn("days"), "duration.inmonths": durIn("months"),
 	// Single-argument numeric functions via num1.
-	"abs": n1(math.Abs, false), "ceil": n1(math.Ceil, false), "ceiling": n1(math.Ceil, false), "floor": n1(math.Floor, false),
+	"abs": fnAbs, "ceil": n1(math.Ceil, false), "ceiling": n1(math.Ceil, false), "floor": n1(math.Floor, false),
 	"sqrt": n1(math.Sqrt, true), "exp": n1(math.Exp, true), "log": n1(math.Log, true),
 	"log10": n1(math.Log10, true), "sin": n1(math.Sin, true), "cos": n1(math.Cos, true),
 	"tan": n1(math.Tan, true), "acos": n1(neo4jAcos, true), "asin": n1(math.Asin, true),

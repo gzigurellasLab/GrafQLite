@@ -58,6 +58,7 @@ func TestBoltErrorCode(t *testing.T) {
 		{"temporal missing field", "No such field: seconds", "Neo.ClientError.Statement.ArgumentError"},
 		{"unsupported temporal constructor", "cypher: Not supported: epochSeconds", "Neo.ClientError.Statement.TypeError"},
 		{"dynamic token type", "dynamic label must evaluate to a string or list", "Neo.ClientError.Statement.TypeError"},
+		{"integer overflow", "cypher: integer overflow", "Neo.ClientError.Statement.ArithmeticError"},
 		{"duration unknown field", "cypher: Unknown field: foo", "Neo.DatabaseError.Statement.ExecutionFailed"},
 		{"unsupported property value type", "unsupported property value type: channel", "Neo.ClientError.Statement.TypeError"},
 		{"heterogeneous property array", "list element 1: property arrays must contain values of the same type", "Neo.ClientError.Statement.TypeError"},
