@@ -22,6 +22,12 @@ All notable changes to GrafQLite are documented here.
   `execute_query`. They reported success and changed nothing. If you created a
   constraint or an index this way, check that it exists with `SHOW CONSTRAINTS`
   or `SHOW INDEXES`.
+- Fixed `CALL { USE <database> ... }` in explicit transactions of `serve-root`
+  when it names the transaction's own database: its changes were saved at once
+  and `ROLLBACK` kept them, and it did not see the changes made before. `USE`
+  and `CALL { USE ... }` now also work in explicit transactions of `serve`.
+- Fixed `CALL { USE <database> ... }` without `RETURN` on `serve-root`: it
+  removed the outer rows from the result.
 - **Breaking:** `exists()` accepts only a pattern, as in Neo4j 5. Replace
   `exists(n.name)` with `n.name IS NOT NULL`. It now tests the pattern: it used
   to be true for every row.

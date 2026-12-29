@@ -325,6 +325,14 @@ func (c *LoadCSVSourceCache) Close() error {
 // ResolvedDatabaseParam is populated by db.Manager so elementId() values are
 // globally routeable across databases managed by the same process.
 const ResolvedDatabaseParam = "__gql.resolvedUseDatabase"
+
+// LocalDatabaseNameParam installs a LocalDatabaseName.
+const LocalDatabaseNameParam = "__gql.localDatabaseName"
+
+// LocalDatabaseName resolves a local alias to its database. It returns "" for
+// a remote alias, whose target can have the name of a local database.
+type LocalDatabaseName func(name string) string
+
 const DatabaseNameVisibilityParam = "__gql.databaseNameVisibility"
 
 // DatabaseNameVisibility is an internal protocol hook used to enforce

@@ -1243,10 +1243,16 @@ func (m *Manager) withGraphNames(name string, params cypher.Params) cypher.Param
 // query parameters. Protocol adapters use it when executing against a pinned
 // local transaction graph instead of calling Manager.QueryParams directly.
 func (m *Manager) WithSubqueryRouter(params cypher.Params) cypher.Params {
-	copyParams := make(cypher.Params, len(params)+2)
+	copyParams := make(cypher.Params, len(params)+3)
 	for key, value := range params {
 		copyParams[key] = value
 	}
+	copyParams[cypher.LocalDatabaseNameParam] = cypher.LocalDatabaseName(func(name string) string {
+		if m.IsRemoteAlias(name) {
+			return ""
+		}
+		return m.CanonicalName(name)
+	})
 	authorize, _ := params[cypher.RoutedDatabaseAuthorizerParam].(cypher.RoutedDatabaseAuthorizer)
 	routedSubquery := cypher.SubqueryRouter(m.executeRoutedSubquery)
 	if authorize != nil {
