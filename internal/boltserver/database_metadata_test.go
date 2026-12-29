@@ -774,7 +774,7 @@ func TestQuotedAliasIdentifiersRoundTripThroughAdministration(t *testing.T) {
 	wantAliases := map[string]string{
 		"monthly`report":              "sales`west",
 		"federated data.north`report": "gql",
-		"remoteArchive":               "remote target",
+		"remotearchive":               "remote target",
 	}
 	for _, row := range manager.ShowAliases().Rows {
 		name, databaseName := row[0].(string), row[1].(string)

@@ -13,6 +13,17 @@ All notable changes to GrafQLite are documented here.
 - `DENY` on the nodes of a label, or the relationships of a type, did not stop a
   write if the query did not name the label or type, as in `MATCH (n) SET n.k = 1`.
   Each write now checks the element that it changes, as in Neo4j.
+- A user who could change the nodes of one label could change every node, by using
+  the same variable name twice: `MATCH (n:P) WITH 1 AS x MATCH (n) SET n.k = 1`.
+  The same was possible with a name that a subquery, `FOREACH` or `UNION` uses
+  again, with `(n:P|Q)`, `(n:!P)` and `[r:R|S]`, and with `DELETE` of an element
+  from a list.
+
+### Breaking changes
+
+- The case of letters in database and alias names no longer matters, and new names
+  are stored in lower case, as in Neo4j. Databases with capital letters in their
+  names keep them.
 
 ### Fixed
 
@@ -33,6 +44,8 @@ All notable changes to GrafQLite are documented here.
 - `CREATE` and `MERGE` inside `FOREACH` can declare a variable that already exists
   outside, as in Neo4j 5.26. The outer variable keeps its value. A variable that
   is declared twice now gives a `SyntaxError` over Bolt.
+- `CALL { ... }` without a scope clause used the outer variable when it declared a
+  variable with the same name. It is now a new variable, as in Neo4j.
 
 ## 0.1.0 - 2026-12-29
 

@@ -371,6 +371,7 @@ func (m *Manager) DefaultName() string {
 // SetDefaultDatabase changes the default after its previous target is stopped.
 // The catalog is persisted before the in-memory selection is changed.
 func (m *Manager) SetDefaultDatabase(name string) (string, error) {
+	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return "", err
 	}
@@ -425,6 +426,65 @@ func (m *Manager) Get(name string) (*DB, error) {
 	return d, nil
 }
 
+// FoldName returns the stored spelling of a database or alias name. The case of
+// letters does not matter, and new names are in lower case, as in Neo4j.
+func (m *Manager) FoldName(name string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.foldNameLocked(name)
+}
+
+func (m *Manager) foldNameLocked(name string) string {
+	lower := strings.ToLower(name)
+	if m.knownNameLocked(name) {
+		return name
+	}
+	if m.knownNameLocked(lower) {
+		return lower
+	}
+	// Earlier versions kept the case of a new name.
+	for _, known := range m.namesLocked() {
+		if strings.EqualFold(known, name) {
+			return known
+		}
+	}
+	for known := range m.composites {
+		if strings.EqualFold(known, name) {
+			return known
+		}
+		// Only the first part of a new composite alias can exist.
+		if composite, constituent, ok := strings.Cut(name, "."); ok && strings.EqualFold(known, composite) {
+			lower = known + "." + strings.ToLower(constituent)
+		}
+	}
+	for known := range m.aliases {
+		if strings.EqualFold(known, name) {
+			return known
+		}
+	}
+	for known := range m.compositeAliases {
+		if strings.EqualFold(known, name) {
+			return known
+		}
+	}
+	for known := range m.remoteAliases {
+		if strings.EqualFold(known, name) {
+			return known
+		}
+	}
+	return lower
+}
+
+func (m *Manager) knownNameLocked(name string) bool {
+	if m.dbs[name] != nil || m.offline[name] || m.composites[name] {
+		return true
+	}
+	_, alias := m.aliases[name]
+	_, compositeAlias := m.compositeAliases[name]
+	_, remoteAlias := m.remoteAliases[name]
+	return alias || compositeAlias || remoteAlias
+}
+
 // CanonicalName resolves an alias to its backing database name.
 func (m *Manager) CanonicalName(name string) string {
 	m.mu.RLock()
@@ -433,6 +493,7 @@ func (m *Manager) CanonicalName(name string) string {
 }
 
 func (m *Manager) resolveNameLocked(name string) string {
+	name = m.foldNameLocked(name)
 	if remote, ok := m.remoteAliases[name]; ok {
 		return remote.Database
 	}
@@ -451,6 +512,7 @@ func (m *Manager) resolveNameLocked(name string) string {
 // CreateComposite registers a local composite database. Its constituents are
 // attached through local aliases and execute against their backing databases.
 func (m *Manager) CreateComposite(name string) error {
+	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return err
 	}
@@ -491,6 +553,7 @@ func (m *Manager) CreateComposite(name string) error {
 
 // DropComposite removes a composite catalog entry; aliases require cascade.
 func (m *Manager) DropComposite(name string, cascade bool) error {
+	name = m.FoldName(name)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.composites[name] {
@@ -554,6 +617,7 @@ func (m *Manager) CreateCompositeAlias(alias, target string) error {
 // CreateCompositeAliasWithProperties attaches a local database and its alias
 // metadata as a constituent graph.
 func (m *Manager) CreateCompositeAliasWithProperties(alias, target string, properties map[string]any) error {
+	alias, target = m.FoldName(alias), m.FoldName(target)
 	if err := validateDatabaseName(target); err != nil {
 		return err
 	}
@@ -670,6 +734,7 @@ func normalizeAliasPropertyValue(value any) any {
 // resolved from the parsed clause stream, so query prefixes such as CYPHER 25
 // do not hide a following USE clause.
 func (m *Manager) QueryParams(selectedDatabase, query string, params cypher.Params) (*cypher.Result, error) {
+	selectedDatabase = m.FoldName(selectedDatabase)
 	if command, database := NormalizeCommand(query); database != "" {
 		selectedDatabase, query = database, command
 	}
@@ -998,6 +1063,7 @@ func (m *Manager) withDatabaseLanguage(name string, query *cypher.Query, params 
 // SetDefaultLanguage persists the default Cypher language for a managed
 // database. Per-query CYPHER prefixes continue to override this setting.
 func (m *Manager) SetDefaultLanguage(name, language string) error {
+	name = m.FoldName(name)
 	name = m.CanonicalName(name)
 	language = strings.ToUpper(strings.Join(strings.Fields(language), " "))
 	if language != "CYPHER 5" && language != "CYPHER 25" {
@@ -1027,6 +1093,7 @@ func (m *Manager) SetDefaultLanguage(name, language string) error {
 // SetDatabaseOption persists a supported standard-database option. The local
 // catalog currently implements Neo4j's txLogEnrichment setting.
 func (m *Manager) SetDatabaseOption(name, option string, value any) error {
+	name = m.FoldName(name)
 	name = m.CanonicalName(name)
 	option = strings.TrimSpace(option)
 	if err := validateDatabaseOption(option, value); err != nil {
@@ -1086,6 +1153,7 @@ func applyStoredDatabaseOptions(database *DB, options map[string]any) error {
 
 // RemoveDatabaseOption removes a persisted standard-database option.
 func (m *Manager) RemoveDatabaseOption(name, option string) error {
+	name = m.FoldName(name)
 	name = m.CanonicalName(name)
 	option = strings.TrimSpace(option)
 	if !strings.EqualFold(option, "txLogEnrichment") {
@@ -1201,6 +1269,7 @@ func (m *Manager) isComposite(name string) bool {
 // IsCompositeDatabase reports whether name resolves to a managed composite
 // database (as opposed to a constituent alias).
 func (m *Manager) IsCompositeDatabase(name string) bool {
+	name = m.FoldName(name)
 	return m.isComposite(m.CanonicalName(name))
 }
 
@@ -1454,6 +1523,7 @@ func (m *Manager) CreateAlias(alias, target string) error {
 
 // CreateAliasWithProperties creates a local alias and persists its metadata.
 func (m *Manager) CreateAliasWithProperties(alias, target string, properties map[string]any) error {
+	alias, target = m.FoldName(alias), m.FoldName(target)
 	if strings.Contains(alias, ".") {
 		return m.CreateCompositeAliasWithProperties(alias, target, properties)
 	}
@@ -1500,6 +1570,7 @@ func (m *Manager) CreateAliasWithProperties(alias, target string, properties map
 // updated with rollback on failure so a failed replacement keeps the prior
 // routing target intact.
 func (m *Manager) CreateOrReplaceAliasWithProperties(alias, target string, properties map[string]any) error {
+	alias, target = m.FoldName(alias), m.FoldName(target)
 	if err := validateDatabaseName(target); err != nil {
 		return err
 	}
@@ -1642,6 +1713,7 @@ func (m *Manager) persistLocalAliasStateLocked(aliases map[string]string, proper
 // AlterAlias updates the persisted target and/or properties of an existing
 // local or remote alias. Remote credentials are replaced only when supplied.
 func (m *Manager) AlterAlias(alias string, target, uri, username *string, password *[]byte, properties, driver *map[string]any, defaultLanguage *string) error {
+	alias = m.FoldName(alias)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if remote, ok := m.remoteAliases[alias]; ok {
@@ -1696,6 +1768,10 @@ func (m *Manager) AlterAlias(alias string, target, uri, username *string, passwo
 	}
 	if uri != nil || username != nil || password != nil || driver != nil || defaultLanguage != nil {
 		return fmt.Errorf("remote alias settings cannot be applied to a local alias")
+	}
+	if target != nil {
+		stored := m.foldNameLocked(*target)
+		target = &stored
 	}
 	if strings.Contains(alias, ".") {
 		current, ok := m.compositeAliases[alias]
@@ -1764,6 +1840,7 @@ func (m *Manager) AlterAlias(alias string, target, uri, username *string, passwo
 
 // DropAlias removes a persistent database routing alias.
 func (m *Manager) DropAlias(alias string) error {
+	alias = m.FoldName(alias)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if remote, ok := m.remoteAliases[alias]; ok {
@@ -1826,6 +1903,7 @@ func (m *Manager) DropAlias(alias string) error {
 // SetAccess changes the access mode of a named database. Aliases are not
 // accepted here: Neo4j administration targets the database name itself.
 func (m *Manager) SetAccess(name string, readOnly bool) error {
+	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return err
 	}
@@ -1907,6 +1985,7 @@ func (m *Manager) persistDatabaseAccessMode(name string, readOnly bool) error {
 // topology allocation, and access mode are retained. Cluster seeding and
 // topology changes are deliberately not emulated by this local operation.
 func (m *Manager) RecreateDatabaseClearData(name string) error {
+	name = m.FoldName(name)
 	return m.recreateDatabaseClearData(name, nativeDatabaseRecreateFileOps())
 }
 
@@ -2081,6 +2160,7 @@ func commitRoutedWorkingTransaction(database *DB, transaction *WorkingTxn, param
 
 // Stop closes a named database while retaining its backing store and catalog entry.
 func (m *Manager) Stop(name string, bearerToken ...string) error {
+	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return err
 	}
@@ -2136,6 +2216,7 @@ func (m *Manager) Stop(name string, bearerToken ...string) error {
 
 // Start opens a previously stopped database and restores it to the active catalog.
 func (m *Manager) Start(name string, bearerToken ...string) error {
+	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return err
 	}
@@ -2194,6 +2275,7 @@ func (m *Manager) Start(name string, bearerToken ...string) error {
 // Create creates and opens a named database. It is safe to call concurrently
 // with Get and with other Create calls.
 func (m *Manager) Create(name string) error {
+	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return err
 	}
@@ -2241,6 +2323,7 @@ func (m *Manager) Create(name string) error {
 // The restored database is opened and registered only after the archive has
 // been installed successfully.
 func (m *Manager) CreateFromArchive(name, source string) error {
+	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return err
 	}
@@ -2341,6 +2424,7 @@ func (m *Manager) DropWithAliasCascade(name string, cascadeAliases bool) error {
 // destroys the recoverable tombstone after the catalog commit. DUMP DATA uses
 // the manager's dumps directory and the native .gqlb archive format.
 func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction string) error {
+	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return err
 	}
