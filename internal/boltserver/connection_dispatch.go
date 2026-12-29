@@ -203,6 +203,9 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		return true
 	}
 	implicitTransaction := cs.txn == nil && cs.remoteTxn == nil
+	if implicitTransaction && !s.receiveBookmarks(w, cs, fieldAt(ps, 2), `Illegal value for field "metadata": `) {
+		return true
+	}
 	restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 2))
 	if err != nil {
 		s.sendFailure(w, cs, "Neo.ClientError.Security.Forbidden", err.Error())
@@ -216,7 +219,11 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		parameters, _ := fieldAt(ps, 1).(map[string]any)
 		s.awaitStatementDatabases(s.requestedDatabase(cs, fieldAt(ps, 2)), statement, parameters)
 	}
-	if err := s.selectDatabase(cs, fieldAt(ps, 2)); err != nil {
+	err = s.selectDatabase(cs, fieldAt(ps, 2))
+	if err == nil && implicitTransaction {
+		err = s.checkBookmark(cs)
+	}
+	if err != nil {
 		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 		return true
 	}
@@ -426,7 +433,9 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		cs.results = make(map[int64]*pendingResult)
 	}
 	cs.results[cs.queries] = result
-	if !implicitTransaction {
+	if implicitTransaction {
+		s.addBookmark(cs, summary, query)
+	} else {
 		meta["qid"] = cs.queries
 	}
 	cs.queries++
@@ -590,6 +599,9 @@ func streamingRequest(ps *bolt.PackStruct) (n, qid int64, err error) {
 func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	switch ps.Tag {
 	case msgBegin:
+		if !s.receiveBookmarks(w, cs, fieldAt(ps, 0), "") {
+			return true
+		}
 		restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 0))
 		if err != nil {
 			s.sendFailure(w, cs, "Neo.ClientError.Security.Forbidden", err.Error())
@@ -597,7 +609,11 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		}
 		cs.txMetadata = boltTransactionMetadata(fieldAt(ps, 0))
 		s.awaitPendingDatabases(s.requestedDatabase(cs, fieldAt(ps, 0)))
-		if err := s.selectDatabase(cs, fieldAt(ps, 0)); err != nil {
+		err = s.selectDatabase(cs, fieldAt(ps, 0))
+		if err == nil {
+			err = s.checkBookmark(cs)
+		}
+		if err != nil {
 			cs.txMetadata = nil
 			if restoreIdentity != nil {
 				restoreIdentity()
@@ -715,7 +731,9 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				}
 			}
 		}
-		s.sendSuccessMap(w, map[string]any{})
+		metadata := map[string]any{}
+		s.addBookmark(cs, metadata, "")
+		s.sendSuccessMap(w, metadata)
 
 	case msgRollback:
 		if cs.remoteTxn != nil {

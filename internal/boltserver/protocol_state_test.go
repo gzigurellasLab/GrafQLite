@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -213,4 +214,81 @@ func TestPullReturnsTheRequestedNumberOfRecords(t *testing.T) {
 	if answer := client.expect(msgFailure, msgPullAll, map[string]any{"n": int64(1), "qid": int64(0)}); answer.meta["message"] != "No such statement: 0" {
 		t.Fatalf("failure = %v", answer.meta)
 	}
+}
+
+func TestBookmarksFollowCommittedTransactions(t *testing.T) {
+	t.Run("file", func(t *testing.T) { testBookmarks(t, filepath.Join(t.TempDir(), "test.gqlite"), true) })
+	t.Run("directory", func(t *testing.T) { testBookmarks(t, t.TempDir(), false) })
+}
+
+func testBookmarks(t *testing.T, path string, refusesLater bool) {
+	database, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := dialBolt(t, NewServer(database, "graphdb 1.0"))
+	all := map[string]any{"n": int64(-1)}
+	with := func(bookmark any) map[string]any { return map[string]any{"bookmarks": []any{bookmark}} }
+	bookmark := func(answer boltAnswer) string {
+		t.Helper()
+		text, _ := answer.meta["bookmark"].(string)
+		if text == "" {
+			t.Fatalf("no bookmark in %v", answer.meta)
+		}
+		return text
+	}
+	client.run(msgSuccess, "RETURN 1")
+	read := bookmark(client.expect(msgSuccess, msgPullAll, all))
+	client.expect(msgSuccess, msgBegin, with(read))
+	client.run(msgSuccess, "CREATE (:Marked)")
+	if answer := client.expect(msgSuccess, msgPullAll, all); answer.meta["bookmark"] != nil {
+		t.Fatalf("bookmark before COMMIT: %v", answer.meta)
+	}
+	written := bookmark(client.expect(msgSuccess, msgCommit))
+	if written == read {
+		t.Fatalf("a write did not change the bookmark %s", read)
+	}
+	client.expect(msgSuccess, msgBegin, map[string]any{})
+	if answer := client.expect(msgSuccess, msgRollback); answer.meta["bookmark"] != nil {
+		t.Fatalf("bookmark after ROLLBACK: %v", answer.meta)
+	}
+
+	invalid := map[string]string{
+		"nonsense": "Neo.ClientError.Transaction.InvalidBookmark",
+	}
+	if refusesLater {
+		invalid[later(t, written, 1)] = "Neo.TransientError.Transaction.BookmarkTimeout"
+	}
+	for text, code := range invalid {
+		for _, message := range [][]any{{msgBegin, with(text)}, {msgRun, "RETURN 1", map[string]any{}, with(text)}} {
+			if answer := client.expect(msgFailure, message[0].(byte), message[1:]...); answer.meta["code"] != code {
+				t.Errorf("bookmark %q: %v; want %s", text, answer.meta, code)
+			}
+			client.expect(msgSuccess, msgReset)
+		}
+	}
+
+	// The bookmark stays valid when the database is opened again.
+	if err := errors.Join(database.Checkpoint(), database.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if database, err = db.Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	client = dialBolt(t, NewServer(database, "graphdb 1.0"))
+	client.expect(msgSuccess, msgRun, "RETURN 1", map[string]any{}, with(written))
+}
+
+// later returns a bookmark for a transaction after the given one.
+func later(t *testing.T, text string, transactions int64) string {
+	t.Helper()
+	bookmark, err := bolt.ParseBookmark(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := range bookmark {
+		bookmark[id] += transactions
+	}
+	return bookmark.String()
 }
