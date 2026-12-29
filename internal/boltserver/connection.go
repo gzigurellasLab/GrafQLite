@@ -118,7 +118,7 @@ func unexpectedMessage(cs *connState, tag byte) (message, state string) {
 	}
 	pulls := tag == msgPullAll || tag == msgDiscardAll
 	switch {
-	case cs.txn != nil || cs.remoteTxn != nil:
+	case cs.inTransaction():
 		if tag == msgBegin {
 			return message, "IN_TRANSACTION"
 		}
@@ -221,7 +221,7 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 		// carry over. Statements in a transaction stay on the one it began with.
 		// An unavailable home database is reported when it is used, so that
 		// administration commands can still repair it.
-		if cs.txn == nil && cs.remoteTxn == nil {
+		if !cs.inTransaction() {
 			if home := s.homeDatabase(cs); home != cs.database {
 				cs.database = home
 				s.updateConnection(cs)
@@ -229,7 +229,7 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 		}
 		return nil
 	}
-	if (cs.txn != nil || cs.remoteTxn != nil) && !strings.EqualFold(cs.database, name) {
+	if cs.inTransaction() && !strings.EqualFold(cs.database, name) {
 		return fmt.Errorf("cannot change database while a transaction is open")
 	}
 	// Administration commands are routed through Neo4j's system database.
