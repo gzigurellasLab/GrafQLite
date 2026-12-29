@@ -20257,7 +20257,13 @@ func describeSubqueryPlan(g *graph.Graph, parent *Query, subquery SubqueryClause
 	if parent != nil {
 		options = parent.Options
 	}
-	plan := describeQueryPlanInternalContext(g, &Query{Clauses: subquery.Clauses, Options: options}, profileInternal, true, params)
+	body := &Query{Clauses: subquery.Clauses, Options: options}
+	if union, ok := subqueryUnion(subquery.Clauses); ok {
+		withOptions := *union.Query
+		withOptions.Options = options
+		body = &withOptions
+	}
+	plan := describeQueryPlanInternalContext(g, body, profileInternal, true, params)
 	if plan == nil {
 		return map[string]any{
 			"operatorType": "Argument", "args": map[string]any{}, "identifiers": stringValues(nil),
@@ -20288,6 +20294,13 @@ func subqueryArgumentIdentifiers(subquery SubqueryClause, outerIdentifiers []str
 			return append([]string(nil), outerIdentifiers...)
 		}
 		return append([]string(nil), subquery.Scope...)
+	}
+	if union, ok := subqueryUnion(subquery.Clauses); ok {
+		var identifiers []string
+		for _, part := range union.Parts() {
+			identifiers = appendUniqueColumns(identifiers, subqueryArgumentIdentifiers(part, outerIdentifiers))
+		}
+		return identifiers
 	}
 	first := 0
 	if len(subquery.Clauses) > 0 {

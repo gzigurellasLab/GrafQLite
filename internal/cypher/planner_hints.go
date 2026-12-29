@@ -114,6 +114,10 @@ func missingHintedIndexStatusesInClauses(g *graph.Graph, clauses []Clause) []any
 	var statuses []any
 	for _, clause := range clauses {
 		switch value := clause.(type) {
+		case UnionClause:
+			for _, part := range value.Parts() {
+				statuses = append(statuses, missingHintedIndexStatusesInClauses(g, []Clause{part})...)
+			}
 		case SubqueryClause:
 			if len(value.Clauses) != 0 {
 				if _, routed := value.Clauses[0].(UseClause); routed {

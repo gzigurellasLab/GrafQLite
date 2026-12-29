@@ -779,6 +779,12 @@ func queryHasWriteOutsideRoutedSubqueries(query *cypher.Query) bool {
 				if clausesHaveWrite(value.Updates) {
 					return true
 				}
+			case cypher.UnionClause:
+				for _, part := range value.Parts() {
+					if clausesHaveWrite([]cypher.Clause{part}) {
+						return true
+					}
+				}
 			case cypher.SubqueryClause:
 				if len(value.Clauses) > 0 {
 					if _, routed := value.Clauses[0].(cypher.UseClause); routed {
@@ -819,6 +825,12 @@ func queryHasMergeClause(query *cypher.Query) bool {
 			switch value := clause.(type) {
 			case cypher.MergeClause:
 				return true
+			case cypher.UnionClause:
+				for _, part := range value.Parts() {
+					if clausesHaveMerge([]cypher.Clause{part}) {
+						return true
+					}
+				}
 			case cypher.SubqueryClause:
 				if clausesHaveMerge(value.Clauses) {
 					return true
@@ -1280,6 +1292,12 @@ func (s *Server) authorizeProcedureCalls(cs *connState, query *cypher.Query, que
 					boostedRoleAllowed := len(boostedRoles) == 0 || functionRolesAllow(boostedRoles, cs.roles)
 					if boosts != nil {
 						boosts[privilegeName] = boostedGranted && !boostedDenied && boostedRoleAllowed
+					}
+				}
+			case cypher.UnionClause:
+				for _, part := range value.Parts() {
+					if err := clauses([]cypher.Clause{part}); err != nil {
+						return err
 					}
 				}
 			case cypher.SubqueryClause:
@@ -2132,6 +2150,10 @@ func privilegePredicateListMembershipApplies(query *cypher.Query, bindings map[s
 				visitClauses(value.Updates)
 			case cypher.CallClause:
 				visitExprs(value.Args, visitExpr)
+			case cypher.UnionClause:
+				for _, part := range value.Parts() {
+					visitClauses([]cypher.Clause{part})
+				}
 			case cypher.SubqueryClause:
 				visitExpr(value.BatchSize)
 				visitExpr(value.Concurrency)
@@ -2839,6 +2861,10 @@ func dynamicWritePrivilegeUses(q *cypher.Query) map[dynamicWritePrivilegeKey]dyn
 					if !item.RemoveProp && len(item.DynamicLabels) > 0 {
 						mark("REMOVE LABEL", "NODE", true, false)
 					}
+				}
+			case cypher.UnionClause:
+				for _, part := range value.Parts() {
+					clauses([]cypher.Clause{part})
 				}
 			case cypher.SubqueryClause:
 				clauses(value.Clauses)
@@ -3589,6 +3615,44 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 		sequentialUnionEntitySelectors = kept
 	}
 	var clauses func([]cypher.Clause)
+	// subquery analyses a CALL subquery and returns the variables that it adds.
+	var subquery func(cypher.SubqueryClause) map[string]privilegeRequirement
+	subquery = func(c cypher.SubqueryClause) map[string]privilegeRequirement {
+		if len(c.Clauses) == 0 {
+			return nil
+		}
+		switch first := c.Clauses[0].(type) {
+		case cypher.UseClause:
+			// This subquery runs against its own database. The routed
+			// authorization hook evaluates its graph requirements there.
+			// Remove its text too, so property references do not bind to
+			// same-named variables in the caller's graph scope.
+			return nil
+		case cypher.UnionClause:
+			var exported map[string]privilegeRequirement
+			for index, part := range first.Parts() {
+				if selectors := subquery(part); index == 0 {
+					exported = selectors
+				} else {
+					exported = commonSelectors(exported, selectors)
+				}
+			}
+			return exported
+		}
+		outer, outerLists, outerOutputs := variables, entityLists, sequentialUnionEntitySelectors
+		remember()
+		inner := subqueryImports(c, outer)
+		entityLists = subqueryImports(c, outerLists)
+		sequentialUnionEntitySelectors = subqueryImports(c, outerOutputs)
+		exported := subqueryExports(c.Clauses, func(list []cypher.Clause) map[string]privilegeRequirement {
+			variables = maps.Clone(inner)
+			clauses(list)
+			remember()
+			return variables
+		})
+		variables, entityLists, sequentialUnionEntitySelectors = outer, outerLists, outerOutputs
+		return exported
+	}
 	clauses = func(list []cypher.Clause) {
 		for index, clause := range list {
 			switch c := clause.(type) {
@@ -3783,29 +3847,12 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 				}
 				nextStageVariables = nil
 				nextStageEntityLists = nil
-			case cypher.SubqueryClause:
-				if len(c.Clauses) > 0 {
-					if _, routed := c.Clauses[0].(cypher.UseClause); routed {
-						// This subquery runs against its own database. The routed
-						// authorization hook evaluates its graph requirements there.
-						// Remove its text too, so property references do not bind to
-						// same-named variables in the caller's graph scope.
-						continue
-					}
+			case cypher.UnionClause:
+				for _, part := range c.Parts() {
+					subquery(part)
 				}
-				outer, outerLists, outerOutputs := variables, entityLists, sequentialUnionEntitySelectors
-				remember()
-				inner := subqueryImports(c, outer)
-				entityLists = subqueryImports(c, outerLists)
-				sequentialUnionEntitySelectors = subqueryImports(c, outerOutputs)
-				exported := subqueryExports(c.Clauses, func(list []cypher.Clause) map[string]privilegeRequirement {
-					variables = maps.Clone(inner)
-					clauses(list)
-					remember()
-					return variables
-				})
-				variables, entityLists, sequentialUnionEntitySelectors = outer, outerLists, outerOutputs
-				for name, selector := range exported {
+			case cypher.SubqueryClause:
+				for name, selector := range subquery(c) {
 					bindVariable(name, selector)
 				}
 			case cypher.ConditionalClause:
@@ -4202,6 +4249,10 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 				for _, item := range c.Items {
 					visitExpr(item.Value)
 					visitExpr(item.DynamicKey)
+				}
+			case cypher.UnionClause:
+				for _, part := range c.Parts() {
+					visitClauseExpressions([]cypher.Clause{part})
 				}
 			case cypher.SubqueryClause:
 				if len(c.Clauses) > 0 {
@@ -5200,6 +5251,27 @@ func subqueryExports(list []cypher.Clause, analyse func([]cypher.Clause) map[str
 		}
 	}
 	return exported
+}
+
+// commonSelectors returns selectors for the columns of a UNION that cover the
+// elements of both parts.
+func commonSelectors(left, right map[string]privilegeRequirement) map[string]privilegeRequirement {
+	common := map[string]privilegeRequirement{}
+	for name, selector := range left {
+		other, found := right[name]
+		switch {
+		case !found:
+			// The column of the other part is not a variable, so the element is
+			// unknown.
+			continue
+		case other.EntityKind != selector.EntityKind:
+			selector = privilegeRequirement{EntityKind: "ELEMENT", Element: "*"}
+		case other.Element != selector.Element:
+			selector = privilegeRequirement{EntityKind: selector.EntityKind, Element: "*"}
+		}
+		common[name] = selector
+	}
+	return common
 }
 
 func labelExprDynamicExpressions(expr *cypher.LabelExpr) []cypher.Expr {
