@@ -816,9 +816,6 @@ func TestCypher25StandaloneOrderAndPageClauses(t *testing.T) {
 	if _, err := Exec(g, cypher5); err == nil || !strings.Contains(err.Error(), "requires Cypher 25") {
 		t.Errorf("Cypher 5 accepted standalone ORDER BY: %v", err)
 	}
-	if _, err := Parse(`CYPHER 25 FOR x IN [1] LIMIT 1 OFFSET 0 RETURN x`); err == nil {
-		t.Error("LIMIT before OFFSET was accepted")
-	}
 }
 
 func TestCypher25ConditionalQueryChoosesFirstMatchingBranch(t *testing.T) {

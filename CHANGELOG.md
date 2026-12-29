@@ -38,6 +38,8 @@ All notable changes to GrafQLite are documented here.
   `CALL { USE ... }` now also work in explicit transactions of `serve`.
 - `CALL { USE <database> ... }` without `RETURN` on `serve-root` removed the outer
   rows from the result.
+- `ORDER BY`, `SKIP` and `LIMIT` between other clauses can be repeated, in any order,
+  as in Neo4j. After `RETURN`, `LIMIT 1 ORDER BY x` was accepted and is now an error.
 - `USE <database>` before a schema or `SHOW` command was an error, and with
   `PROFILE` it reported success and changed nothing. `PROFILE SHOW ...` now
   returns rows too, but no profile.
