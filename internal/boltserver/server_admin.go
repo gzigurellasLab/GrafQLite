@@ -6605,7 +6605,7 @@ func (s *Server) alterUserOptions(name string, ifExists bool, changes userAltera
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func validateUserAuthRemoval(name string, user User, changes userAlterations) error {
@@ -6713,7 +6713,11 @@ func (s *Server) createUser(replace bool, name string, ifNotExists bool, passwor
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	updates := 1
+	if exists {
+		updates = 2 // Neo4j counts the replaced user as well
+	}
+	return &cypher.Result{SystemUpdates: updates}, true, nil
 }
 
 func (s *Server) alterUserIdentity(name, provider, providerID string) (*cypher.Result, bool, error) {
@@ -6734,7 +6738,7 @@ func (s *Server) alterUserIdentity(name, provider, providerID string) (*cypher.R
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) alterUserPassword(name, password string, changeRequired *bool) (*cypher.Result, bool, error) {
@@ -6764,7 +6768,7 @@ func (s *Server) alterUserPassword(name, password string, changeRequired *bool) 
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func ensureUserPasswordChanges(user User, newPassword string) error {
@@ -6788,7 +6792,7 @@ func (s *Server) alterUserStatus(name string, suspended bool) (*cypher.Result, b
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) alterUserHomeDatabase(name, home string, ifExists bool) (*cypher.Result, bool, error) {
@@ -6817,7 +6821,7 @@ func (s *Server) alterUserHomeDatabase(name, home string, ifExists bool) (*cyphe
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) showHomeDatabase(requester *connState) *cypher.Result {
@@ -6917,7 +6921,7 @@ func (s *Server) alterCurrentUser(requester *connState, oldPassword, newPassword
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, bool, error) {
@@ -6938,7 +6942,7 @@ func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, bool, err
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result, bool, error) {
@@ -6975,7 +6979,7 @@ func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result
 	}
 	s.connectionsMu.Unlock()
 	s.usersMu.Unlock()
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) changeUserRoles(roleSpec, userSpec string, grant bool) (*cypher.Result, bool, error) {
