@@ -2,7 +2,7 @@ package cypher
 
 import (
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"math"
 	"sort"
 	"strings"

@@ -4,9 +4,32 @@ This is the focused installation runbook for making the GrafQLite `gql`
 executable available on the operating system. Run the commands from the
 repository root. It is not a development or test guide.
 
-## Prerequisite
+## Download a release
 
-Install Go 1.26.6 or newer. Node.js, npm, Python, Docker, and Chromium are not
+Each [GitHub release](https://github.com/gzigurellasLab/GrafQLite/releases) has
+static `gql` binaries for Linux on x86-64 (`amd64`) and ARM64 (`arm64`). They do
+not need Go. Set the version to install, then download the archive for this
+machine, verify it, and install it:
+
+```sh
+version=0.1.0
+case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+name="gql-$version-linux-$arch"
+url="https://github.com/gzigurellasLab/GrafQLite/releases/download/v$version"
+curl -fLO "$url/$name.tar.gz" -O "$url/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf "$name.tar.gz"
+mkdir -p ~/.local/bin
+install -m 0755 "$name/gql" ~/.local/bin/gql
+```
+
+Stop if `sha256sum` does not print `OK`. Then continue with
+[Verify](#verify). On other systems, or without a release, build `gql` as
+described below.
+
+## Prerequisite for building
+
+Install Go 1.26.12 or newer. Node.js, npm, Python, Docker, and Chromium are not
 required to build and install the CLI binary.
 
 ## Per-user installation
@@ -78,29 +101,3 @@ file is client-specific; the usual shape is:
 
 Use an absolute path to `gql` instead of `"gql"` when the host does not inherit
 the user's `PATH`. The server exposes `run_cypher` and `graph_stats` over stdio.
-
-## Optional Pi package
-
-When the user runs the [Pi](https://pi.dev) harness, install the memory package
-after installing `gql`:
-
-```sh
-pi install ./pi
-```
-
-For the published package, use:
-
-```sh
-pi install npm:gqlite-pi-memory
-```
-
-The package uses `gql` from `PATH`. If Pi runs with a restricted environment,
-point it explicitly to the installed binary:
-
-```sh
-PI_MEMORY_GQL="$(command -v gql)" pi
-```
-
-The default Pi database is `~/.pi/memory/memory.gqlite`. Set `PI_MEMORY_DB` to
-override it. The package provides `memory_remember`, `memory_recall`,
-`memory_query`, and the `/memory` command.

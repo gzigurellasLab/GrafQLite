@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"reflect"
 	"regexp"
 	"sort"
@@ -65,9 +65,9 @@ var (
 	alterUserPasswordRE             = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)\s+SET\s+PASSWORD\s+'([^']*)'(?:\s+CHANGE\s+(REQUIRED|NOT\s+REQUIRED))?\s*;?\s*$`)
 	alterUserStatusRE               = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)\s+SET\s+STATUS\s+(ACTIVE|SUSPENDED)\s*;?\s*$`)
 	alterUserHomeRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)(\s+IF\s+EXISTS)?\s+(?:SET\s+HOME\s+DATABASE\s+(` + adminIdentifier + `)|REMOVE\s+HOME\s+DATABASE)\s*;?\s*$`)
-	alterUserRE                     = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+(.+?)\s*;?\s*$`)
+	alterUserRE                     = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?(?:\s+(.+?))?\s*;?\s*$`)
 	showHomeDatabaseRE              = regexp.MustCompile(`(?is)^\s*SHOW\s+HOME\s+DATABASE(?:\s*;)?\s*$`)
-	alterCurrentUserRE              = regexp.MustCompile(`(?is)^\s*ALTER\s+CURRENT\s+USER\s+SET\s+PASSWORD\s+FROM\s+'([^']*)'\s+TO\s+'([^']*)'\s*;?\s*$`)
+	alterCurrentUserRE              = regexp.MustCompile(`(?is)^\s*ALTER\s+CURRENT\s+USER\s+SET\s+PASSWORD\s+FROM\s+(.+?)\s*;?\s*$`)
 	dropUserRE                      = regexp.MustCompile(`(?is)^\s*DROP\s+USER\s+(` + adminIdentifier + `)(\s+IF\s+EXISTS)?\s*;?\s*$`)
 	renameUserRE                    = regexp.MustCompile(`(?is)^\s*RENAME\s+USER\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
 	grantRoleRE                     = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
@@ -319,7 +319,13 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return fmt.Errorf("password change required")
 		}
 	}
+	params[cypher.SchemaAuthorizerParam] = cypher.SchemaAuthorizer(func(database, action string) error {
+		return s.authorizeSchemaChange(cs, database, action)
+	})
 	adminQuery := strings.TrimSpace(adminCypherPrefixRE.ReplaceAllString(query, ""))
+	if command, ok := db.SchemaCommandText(query); ok {
+		adminQuery = command
+	}
 	if err := validateShowCurrentUserPipeline(adminQuery); err != nil {
 		return err
 	}
@@ -383,7 +389,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 				requirements = append(requirements, compositeReplacementDropRequirement(s.manager, databaseName))
 			}
 			if match := alterUserRE.FindStringSubmatch(adminQuery); match != nil {
-				if changes, err := parseAlterUserOptions(match[3]); err == nil {
+				if changes, err := parseAlterUserOptionsForAuthorization(match[3]); err == nil {
 					requirements = userAlterPrivilegeRequirements(changes)
 				}
 			}
@@ -664,6 +670,15 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	return nil
 }
 
+func (s *Server) authorizeSchemaChange(cs *connState, database, action string) error {
+	requirement := privilegeRequirement{Scope: "DATABASE", Action: action, Element: "*"}
+	granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database, requirement)
+	if denied || !granted {
+		return fmt.Errorf("administrative query requires privilege %s on %s", action, requirement.Scope)
+	}
+	return nil
+}
+
 func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Params) cypher.Params {
 	if params == nil {
 		params = cypher.Params{}
@@ -690,14 +705,12 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 			requirements = refined
 		}
 		requirements = append(requirements, s.newSchemaTokenPrivilegeRequirements(cs, query, routedParams, database, requirements)...)
-		allExplicit := len(requirements) > 0
 		for _, requirement := range requirements {
 			granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database, requirement)
 			if denied {
 				return nil, fmt.Errorf("privilege denied for routed query")
 			}
 			if !granted {
-				allExplicit = false
 				if query != nil && cypher.HasWrite(query) {
 					if !hasRole(cs, "writer") && !hasRole(cs, "editor") && !hasRole(cs, "publisher") {
 						return nil, fmt.Errorf("write query requires writer role")
@@ -719,21 +732,19 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 		// Explicit graph grants can be entity- or property-scoped. Rebuild the
 		// runtime filters against the routed target instead of reusing filters
 		// derived for the session database.
-		if allExplicit {
-			filter, err := s.entityAccessFilter(cs, database, authorizedParams)
-			if err != nil {
-				return nil, err
-			}
-			if filter != nil {
-				authorizedParams[cypher.EntityAccessFilterParam] = filter
-			}
-			propertyFilter, err := s.entityPropertyAccessFilter(cs, database, authorizedParams)
-			if err != nil {
-				return nil, err
-			}
-			if propertyFilter != nil {
-				authorizedParams[cypher.EntityPropertyAccessFilterParam] = propertyFilter
-			}
+		filter, err := s.entityAccessFilter(cs, database, authorizedParams)
+		if err != nil {
+			return nil, err
+		}
+		if filter != nil {
+			authorizedParams[cypher.EntityAccessFilterParam] = filter
+		}
+		propertyFilter, err := s.entityPropertyAccessFilter(cs, database, authorizedParams)
+		if err != nil {
+			return nil, err
+		}
+		if propertyFilter != nil {
+			authorizedParams[cypher.EntityPropertyAccessFilterParam] = propertyFilter
 		}
 		return authorizedParams, nil
 	})
@@ -750,6 +761,10 @@ func queryHasWriteOutsideRoutedSubqueries(query *cypher.Query) bool {
 			switch value := clause.(type) {
 			case cypher.CreateClause, cypher.MergeClause, cypher.SetClause, cypher.RemoveClause, cypher.DeleteClause:
 				return true
+			case cypher.CallClause:
+				if cypher.ProcedureWritesGraph(value.Proc) {
+					return true
+				}
 			case cypher.ForeachClause:
 				if clausesHaveWrite(value.Updates) {
 					return true
@@ -3581,6 +3596,28 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 						selector = privilegeRequirement{EntityKind: "ELEMENT", Element: "*"}
 					}
 					variables[name] = selector
+				}
+				switch strings.ToLower(c.Proc) {
+				case "db.create.setnodevectorproperty", "db.create.setrelationshipvectorproperty", "db.create.setvectorproperty":
+					if len(c.Args) != 3 {
+						add("WRITE", "ELEMENT", "*", "")
+						break
+					}
+					property, known := resolveDynamicPropertyName(c.Args[1], params)
+					if !known {
+						property = "*"
+					}
+					addForTarget(c.Args[0], "SET PROPERTY", property)
+				case "db.createlabel":
+					requirements = append(requirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW LABEL"})
+				case "db.createrelationshiptype":
+					requirements = append(requirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW TYPE"})
+				case "db.createproperty":
+					requirements = append(requirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"})
+				default:
+					if cypher.ProcedureWritesGraph(c.Proc) {
+						add("WRITE", "ELEMENT", "*", "")
+					}
 				}
 			case cypher.MergeClause:
 				// MERGE requires the compound privilege's component capabilities.

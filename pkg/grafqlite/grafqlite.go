@@ -7,8 +7,8 @@
 package grafqlite
 
 import (
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 // Params contains named values referenced by $parameters in a query.

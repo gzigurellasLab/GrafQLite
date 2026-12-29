@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Compare the notifications and GQL statuses of query summaries.
+
+Bolt 5.0 carries "notifications". Bolt 5.7 and later carry "statuses".
+"""
+
+import json
+import sys
+
+from neo4j import GraphDatabase
+
+from bolt_messages import PULL, RESET, RUN, Connection
+
+SETUP = [
+    "CREATE (:NtA {x: 1})-[:NtR]->(:NtA {x: 2})",
+    "CREATE INDEX nt_index FOR (n:NtA) ON (n.x)",
+    "CREATE CONSTRAINT nt_unique FOR (n:NtC) REQUIRE n.x IS UNIQUE",
+]
+CLEANUP = [
+    "MATCH (n:NtA) DETACH DELETE n",
+    "DROP INDEX nt_index IF EXISTS",
+    "DROP CONSTRAINT nt_unique IF EXISTS",
+]
+# Neo4j's query cache ignores spaces, and returns the positions of the query it
+# cached. Two queries must therefore differ in more than their layout.
+QUERIES = [
+    # No notification: one status that tells how the query ended.
+    "RETURN 1 AS x",
+    "UNWIND [] AS x RETURN x",
+    "MATCH (n:NtA) SET n.x = n.x",
+    "MATCH (n:NtA) WHERE n.x > 5 RETURN n",
+    "EXPLAIN RETURN 1 AS x",
+    "SHOW INDEXES YIELD name WHERE name = 'none' RETURN name",
+    # Unknown relationship type.
+    "MATCH (a)-[:Missing]->(b) RETURN a",
+    "MATCH (a)-[r:Missing]->(b) RETURN count(r)",
+    "MATCH (a)\n  -[:MissingBelow]->(b) RETURN a",
+    "WITH 'è€𝄞' AS s MATCH (a)-[:Missing]->(b) RETURN s",
+    "MATCH (n:NtA) WHERE EXISTS { (n)-[:Missing]->() } RETURN n.x",
+    # Deprecated syntax.
+    "CALL { RETURN 1 AS x } RETURN x",
+    "MATCH (n:NtA) CALL { WITH n RETURN 1 AS x } RETURN x",
+    # Schema commands without an effect.
+    "CREATE INDEX nt_index IF NOT EXISTS FOR (n:NtA) ON (n.x)",
+    "CREATE CONSTRAINT nt_unique IF NOT EXISTS FOR (n:NtC) REQUIRE n.x IS UNIQUE",
+    # A hint for an index that does not exist.
+    "MATCH (n:NtA) USING INDEX n:NtA(x, x) WHERE n.x = 1 RETURN n.x",
+]
+
+
+def run_all(driver, queries):
+    with driver.session() as session:
+        for query in queries:
+            session.run(query).consume()
+
+
+def old_protocol(uri):
+    connection = Connection(uri)
+    observed = []
+    for query in QUERIES:
+        kind, value = connection.ask(RUN, query, {}, {})[-1]
+        if kind == "SUCCESS":
+            kind, value = connection.ask(PULL, {"n": -1})[-1]
+        if kind == "SUCCESS":
+            observed.append({key: value.get(key) for key in ("notifications", "statuses")})
+        else:
+            observed.append(value["code"])
+            connection.ask(RESET)
+    connection.close()
+    return observed
+
+
+def new_protocol(driver):
+    observed = []
+    with driver.session() as session:
+        for query in QUERIES:
+            try:
+                metadata = session.run(query).consume().metadata
+                observed.append({key: metadata.get(key) for key in ("notifications", "statuses")})
+            except Exception as error:
+                observed.append(getattr(error, "code", str(error)))
+    return observed
+
+
+def observe(uri):
+    with GraphDatabase.driver(
+        uri, auth=("neo4j", "password"), warn_notification_severity="OFF"
+    ) as driver:
+        run_all(driver, CLEANUP + SETUP)
+        try:
+            return old_protocol(uri), new_protocol(driver)
+        finally:
+            run_all(driver, CLEANUP)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit("usage: notification_parity.py NEO4J_URI GRAFQLITE_URI")
+    neo4j, grafqlite = observe(sys.argv[1]), observe(sys.argv[2])
+    failed = 0
+    for protocol, expected, actual in zip(("Bolt 5.0", "Bolt 5.7+"), neo4j, grafqlite):
+        for query, want, got in zip(QUERIES, expected, actual):
+            if want != got:
+                failed += 1
+                print(f"FAIL {protocol} {query!r}")
+                print(f"  Neo4j:     {json.dumps(want, sort_keys=True)}")
+                print(f"  GrafQLite: {json.dumps(got, sort_keys=True)}")
+    total = 2 * len(QUERIES)
+    print(f"notification parity: {total - failed}/{total} passed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

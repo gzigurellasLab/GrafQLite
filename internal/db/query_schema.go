@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // querySchemaStatement handles schema and index administration before the
@@ -34,13 +34,17 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 	// update the durable catalog. A leading CYPHER language/options prefix must
 	// not turn DDL into the parser's accepted-but-inert NoopClause. EXPLAIN is
 	// deliberately left for the ordinary planner and must never mutate schema.
-	fields := strings.Fields(strings.TrimSpace(src))
+	src, err := cypher.StripComments(src)
+	if err != nil || explainPrefixRE.MatchString(strings.TrimSpace(src)) {
+		return nil, false, nil
+	}
+	if fields := strings.Fields(src); len(fields) > 0 && strings.EqualFold(fields[0], "PROFILE") {
+		src = strings.TrimSpace(src)[len("PROFILE"):]
+	}
+	fields := strings.Fields(src)
 	queryVersion, _ := params[cypher.CypherVersionParam].(string)
 	if len(fields) > 0 {
 		mode := strings.ToUpper(fields[0])
-		if mode == "EXPLAIN" || mode == "PROFILE" {
-			return nil, false, nil
-		}
 		if mode == "CYPHER" {
 			// Validate language/runtime/planner options before the schema adapter
 			// consumes the prefix. Otherwise prefixed DDL could bypass the same
@@ -71,7 +75,6 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		}
 	}
 	src = stripQueryExecutionPrefix(src)
-	var err error
 	src, err = expandSchemaOptionsParameters(src, params)
 	if err != nil {
 		return &cypher.Result{}, true, err
@@ -137,13 +140,14 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		for index := range c.Properties {
 			c.Properties[index] = normalizeSchemaIdentifier(c.Properties[index])
 		}
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "CREATE CONSTRAINT"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		if dynamicConstraintName != "" {
 			c.Name = dynamicConstraintName
 		}
 		existing, err := d.createConstraint(c)
+		recordSchemaChange(params, "constraintsAdded", existing == "", err)
 		return schemaNoopResult(src, existing), true, err
 	}
 	if match := dropConstraintParameterRE.FindStringSubmatch(src); match != nil {
@@ -156,49 +160,57 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		if !ok || strings.TrimSpace(name) == "" {
 			return &cypher.Result{}, true, fmt.Errorf("cypher: constraint name parameter $%s must be a non-empty string", parameter)
 		}
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "DROP CONSTRAINT"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		if dropped, graphTypeErr := d.dropNamedGraphTypeConstraint(name); dropped {
+			recordSchemaChange(params, "constraintsRemoved", true, graphTypeErr)
 			return &cypher.Result{}, true, graphTypeErr
 		}
-		return &cypher.Result{}, true, d.dropConstraint(name, strings.TrimSpace(match[2]) != "")
+		dropped, err := d.dropConstraint(name, strings.TrimSpace(match[2]) != "")
+		recordSchemaChange(params, "constraintsRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if m := dropConstraintRE.FindStringSubmatch(src); m != nil {
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "DROP CONSTRAINT"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		ifExists := strings.TrimSpace(m[2]) != ""
 		name := normalizeSchemaIdentifier(m[1])
 		if dropped, graphTypeErr := d.dropNamedGraphTypeConstraint(name); dropped {
+			recordSchemaChange(params, "constraintsRemoved", true, graphTypeErr)
 			return &cypher.Result{}, true, graphTypeErr
 		}
-		return &cypher.Result{}, true, d.dropConstraint(name, ifExists)
+		dropped, err := d.dropConstraint(name, ifExists)
+		recordSchemaChange(params, "constraintsRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if idx, ok, err := indexStatementForCypherVersion(src, queryVersion, params); ok {
 		if err != nil {
 			return &cypher.Result{}, true, err
 		}
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "CREATE INDEX"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		if dynamicName != "" {
 			idx.Name = dynamicName
 		}
 		existing, err := d.createIndex(idx)
+		recordSchemaChange(params, "indexesAdded", existing == "", err)
 		return schemaNoopResult(src, existing), true, err
 	}
 	if idx, ok, err := fulltextIndexStatement(src); ok {
 		if err != nil {
 			return &cypher.Result{}, true, err
 		}
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "CREATE INDEX"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		if dynamicName != "" {
 			idx.Name = dynamicName
 		}
 		existing, err := d.createFulltextIndex(idx)
+		recordSchemaChange(params, "indexesAdded", existing == "", err)
 		return schemaNoopResult(src, existing), true, err
 	}
 	if idx, ok, err := vectorIndexStatement(src); ok {
@@ -208,54 +220,63 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		if len(idx.Labels) > 1 && queryVersion != "25" {
 			return &cypher.Result{}, true, fmt.Errorf("multi-label vector indexes require CYPHER 25")
 		}
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "CREATE INDEX"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		if dynamicName != "" {
 			idx.Name = dynamicName
 		}
 		existing, err := d.createVectorIndex(idx)
+		recordSchemaChange(params, "indexesAdded", existing == "", err)
 		return schemaNoopResult(src, existing), true, err
 	}
 	if m := dropFulltextIndexRE.FindStringSubmatch(src); m != nil {
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		name := normalizeSchemaIdentifier(m[1])
 		if dynamicName != "" {
 			name = dynamicName
 		}
-		return &cypher.Result{}, true, d.dropFulltextIndex(name, strings.TrimSpace(m[2]) != "")
+		dropped, err := d.dropFulltextIndex(name, strings.TrimSpace(m[2]) != "")
+		recordSchemaChange(params, "indexesRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if m := dropVectorIndexRE.FindStringSubmatch(src); m != nil {
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		name := normalizeSchemaIdentifier(m[1])
 		if dynamicName != "" {
 			name = dynamicName
 		}
-		return &cypher.Result{}, true, d.dropVectorIndex(name, strings.TrimSpace(m[2]) != "")
+		dropped, err := d.dropVectorIndex(name, strings.TrimSpace(m[2]) != "")
+		recordSchemaChange(params, "indexesRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if m := dropLookupIndexRE.FindStringSubmatch(src); m != nil {
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		name := normalizeSchemaIdentifier(m[1])
 		if dynamicName != "" {
 			name = dynamicName
 		}
-		return &cypher.Result{}, true, d.dropIndex(name, strings.TrimSpace(m[2]) != "")
+		dropped, err := d.dropIndex(name, strings.TrimSpace(m[2]) != "")
+		recordSchemaChange(params, "indexesRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if m := dropIndexRE.FindStringSubmatch(src); m != nil {
-		if err := d.ensureWritable(); err != nil {
+		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
 			return &cypher.Result{}, true, err
 		}
 		name := normalizeSchemaIdentifier(m[1])
 		if dynamicName != "" {
 			name = dynamicName
 		}
-		return &cypher.Result{}, true, d.dropAnyIndex(name, strings.TrimSpace(m[2]) != "")
+		dropped, err := d.dropAnyIndex(name, strings.TrimSpace(m[2]) != "")
+		recordSchemaChange(params, "indexesRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	return nil, false, nil
 }
@@ -415,7 +436,7 @@ func (d *DB) queryVectorIndexProcedure(src string, params cypher.Params) (*cyphe
 	if similarity != "cosine" && similarity != "euclidean" {
 		return &cypher.Result{}, true, fmt.Errorf("db.index.vector.createNodeIndex vectorSimilarityFunction must be 'cosine' or 'euclidean'")
 	}
-	if err := d.ensureWritable(); err != nil {
+	if err := d.authorizeSchemaChange(params, "CREATE INDEX"); err != nil {
 		return &cypher.Result{}, true, err
 	}
 	_, createErr := d.createVectorIndex(graph.VectorIndex{
@@ -423,6 +444,25 @@ func (d *DB) queryVectorIndexProcedure(src string, params cypher.Params) (*cyphe
 		Property: normalizeSchemaIdentifier(property), Dimensions: int(dimensions), Similarity: similarity,
 	})
 	return &cypher.Result{}, true, createErr
+}
+
+// authorizeSchemaChange checks the user's privilege where the schema changes, so
+// it does not depend on how the command is written.
+func (d *DB) authorizeSchemaChange(params cypher.Params, action string) error {
+	if authorize, ok := params[cypher.SchemaAuthorizerParam].(cypher.SchemaAuthorizer); ok {
+		if err := authorize(d.databaseName, action); err != nil {
+			return err
+		}
+	}
+	return d.ensureWritable()
+}
+
+// recordSchemaChange counts one schema change for the query summary, unless the
+// command failed or found nothing to change.
+func recordSchemaChange(params cypher.Params, metric string, changed bool, err error) {
+	if changed && err == nil {
+		cypher.RecordQueryProgress(params, metric, 1)
+	}
 }
 
 func schemaNoopResult(commandStatement, existingStatement string) *cypher.Result {

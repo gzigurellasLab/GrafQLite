@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // buildDenseEdges builds a small dense graph and returns it plus the node IDs. Edges:

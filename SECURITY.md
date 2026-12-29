@@ -9,7 +9,7 @@ states otherwise.
 ## Reporting a vulnerability
 
 Please do not disclose an exploitable vulnerability in a public issue. Use a
-private [GitHub security advisory report](https://github.com/gzigurella/GrafQLite/security/advisories/new)
+private [GitHub security advisory report](https://github.com/gzigurellasLab/GrafQLite/security/advisories/new)
 when available. Include the affected commit or version, reproduction steps,
 impact, and any suggested mitigation.
 

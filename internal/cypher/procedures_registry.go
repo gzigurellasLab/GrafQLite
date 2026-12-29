@@ -2,7 +2,7 @@ package cypher
 
 import (
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"sort"
 	"strconv"
 	"strings"
@@ -551,6 +551,14 @@ func RegisteredProcedureNames() []string {
 
 // HasWriteProcedure reports whether a visible procedure may mutate its transaction.
 func HasWriteProcedure(name string) bool { return procedureIsWrite(name) }
+
+// ProcedureWritesGraph reports whether the procedure may change nodes,
+// relationships or names, so a user needs write privileges to call it. The
+// other write procedures have privileges of their own.
+func ProcedureWritesGraph(name string) bool {
+	p, ok := lookupProcedure(name)
+	return ok && p.Mode == TxWrite && !p.Admin && !p.WritesSecrets && p.DisplayMode != "DBMS" && p.DisplayMode != "SCHEMA"
+}
 
 // procImplicitArgs resolves argument values from the query parameters for a procedure called
 // without an explicit argument list but with declared parameter names.

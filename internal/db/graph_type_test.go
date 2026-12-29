@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 type failGraphTypeSaveStore struct{ schemaStore }
@@ -1627,7 +1627,7 @@ func TestSingleFileGraphTypeRejectsEmptyOrMalformedImpliedLabels(t *testing.T) {
 	if _, err := d.Query("CYPHER 25 ALTER CURRENT GRAPH TYPE SET { (:Person => IS Resident&:Employee {name :: STRING NOT NULL}), (:Researcher => :`R&D`) }"); err != nil {
 		t.Fatalf("valid mixed-form and quoted implied labels rejected: %v", err)
 	}
-	if _, err := d.Query(`CYPHER 25 CREATE (:Person:Resident:Employee {name: "Ada"}), (:Researcher:R&D)`); err != nil {
+	if _, err := d.Query("CYPHER 25 CREATE (:Person:Resident:Employee {name: \"Ada\"}), (:Researcher:`R&D`)"); err != nil {
 		t.Fatalf("valid implied labels were not enforced through the standalone file: %v", err)
 	}
 	if _, err := d.Query(`CYPHER 25 CREATE (:Person:Resident {name: "Grace"})`); err == nil {

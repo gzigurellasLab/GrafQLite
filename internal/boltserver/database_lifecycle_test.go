@@ -9,8 +9,8 @@ import (
 
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 func TestParseDatabaseWaitOptions(t *testing.T) {
@@ -240,6 +240,100 @@ func TestDatabaseLifecycleNowaitReturnsBeforeQueuedOperation(t *testing.T) {
 	}
 }
 
+func TestDatabaseSettingNowaitIsVisibleOnReturn(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	server := NewServerWithManager(manager, "graphdb test")
+	setting := func(field string) any {
+		t.Helper()
+		shown, _, err := server.executeAdminQuery("SHOW DATABASES YIELD name, " + field + " WHERE name = 'gql' RETURN " + field)
+		if err != nil || len(shown.Rows) != 1 {
+			t.Fatalf("SHOW DATABASES %s = %#v, err=%v", field, shown, err)
+		}
+		return shown.Rows[0][0]
+	}
+
+	// A slow operation on another database must neither hide the committed
+	// settings nor hold up the statements that change them.
+	release := make(chan struct{})
+	blocker, err := server.enqueueDatabaseLifecycle("", "", "", "", func() (*cypher.Result, bool, error) {
+		<-release
+		return &cypher.Result{}, true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		close(release)
+		<-blocker.done
+	}()
+	requester := &connState{connectionID: "bolt-test-connection", serverAddress: "127.0.0.1:7687"}
+	for _, test := range []struct {
+		query, field, want string
+	}{
+		{`ALTER DATABASE gql SET OPTION txLogEnrichment "FULL" NOWAIT`, "options", "map[txLogEnrichment:FULL]"},
+		{`ALTER DATABASE gql REMOVE OPTION txLogEnrichment NOWAIT`, "options", "map[]"},
+		{`ALTER DATABASE gql SET OPTION txLogEnrichment "DIFF"`, "options", "map[txLogEnrichment:DIFF]"},
+		{`ALTER DATABASE gql SET DEFAULT LANGUAGE CYPHER 25 NOWAIT`, "defaultLanguage", "CYPHER 25"},
+	} {
+		if _, handled, err := server.executeAdminQueryWithParams(requester, test.query, nil); err != nil || !handled {
+			t.Fatalf("%s: handled=%v err=%v", test.query, handled, err)
+		}
+		if got := fmt.Sprint(setting(test.field)); got != test.want {
+			t.Fatalf("%s returned before its change was visible: %s = %s, want %s", test.query, test.field, got, test.want)
+		}
+	}
+	if _, _, err := server.executeAdminQuery("ALTER DATABASE missing REMOVE OPTION txLogEnrichment NOWAIT"); err == nil {
+		t.Fatal("failed NOWAIT setting change reported success")
+	}
+}
+
+func TestDatabaseSettingNowaitFollowsEarlierJobsForSameDatabase(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	if err := manager.CreateAlias("gql_alias", "gql"); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServerWithManager(manager, "graphdb test")
+	release := make(chan struct{})
+	earlier, err := server.enqueueDatabaseLifecycle("gql", "standard", "online", "updating", func() (*cypher.Result, bool, error) {
+		<-release
+		return &cypher.Result{}, true, manager.SetDatabaseOption("gql", "txLogEnrichment", "FULL")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := make(chan error, 1)
+	go func() {
+		_, _, err := server.executeAdminQuery("ALTER DATABASE gql_alias REMOVE OPTION txLogEnrichment NOWAIT")
+		removed <- err
+	}()
+	for queued := false; !queued; time.Sleep(time.Millisecond) {
+		server.lifecycleMu.Lock()
+		queued = server.lifecycleNextID > earlier.id
+		server.lifecycleMu.Unlock()
+	}
+	select {
+	case err := <-removed:
+		t.Fatalf("setting change overtook an earlier job for the same database: %v", err)
+	default:
+	}
+	close(release)
+	if err := <-removed; err != nil {
+		t.Fatal(err)
+	}
+	shown, _, err := server.executeAdminQuery("SHOW DATABASES YIELD name, options WHERE name = 'gql' RETURN options")
+	if err != nil || len(shown.Rows) != 1 || fmt.Sprint(shown.Rows[0][0]) != "map[]" {
+		t.Fatalf("options after queued removal = %#v, err=%v", shown, err)
+	}
+}
+
 func TestDatabaseLifecycleNowaitErrorRemainsVisibleInShowDatabases(t *testing.T) {
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {
@@ -377,4 +471,168 @@ func lifecycleDatabaseRow(t *testing.T, result *cypher.Result, name string) []an
 	}
 	t.Fatalf("SHOW DATABASES omitted %q: %#v", name, result.Rows)
 	return nil
+}
+
+// A CREATE, DROP, or START DATABASE that has returned but not finished must be
+// followed, not overtaken, by later statements that use the database.
+func TestBoltStatementsFollowPendingDatabaseOperations(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	server := NewServerWithManager(manager, "graphdb test")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go server.Serve(listener)
+	defer listener.Close()
+	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
+	defer driver.Close()
+	run := func(database, query string, params map[string]any) ([]*neo4j.Record, error) {
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: database})
+		defer session.Close()
+		result, err := session.Run(query, params)
+		if err != nil {
+			return nil, err
+		}
+		return result.Collect()
+	}
+	begin := func(database, query string, params map[string]any) ([]*neo4j.Record, error) {
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: database})
+		defer session.Close()
+		tx, err := session.BeginTransaction()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Close()
+		result, err := tx.Run(query, params)
+		if err != nil {
+			return nil, err
+		}
+		return result.Collect()
+	}
+	type execute func(string, string, map[string]any) ([]*neo4j.Record, error)
+	for _, test := range []struct {
+		name            string
+		setup           []string
+		operation       string
+		status          string
+		run             execute
+		database, query string
+		params          map[string]any
+		wantErr         string
+	}{
+		{name: "alias", operation: "CREATE DATABASE d_alias", status: "creating", run: run, database: "gql", query: "CREATE ALIAS a_alias FOR DATABASE d_alias"},
+		{name: "constituent", setup: []string{"CREATE DATABASE d_part WAIT"}, operation: "CREATE COMPOSITE DATABASE d_whole", status: "creating", run: run, database: "gql", query: "CREATE ALIAS d_whole.part FOR DATABASE d_part"},
+		{name: "session", operation: "CREATE DATABASE d_session NOWAIT", status: "creating", run: run, database: "d_session", query: "RETURN 1"},
+		{name: "transaction", operation: "CREATE DATABASE d_tx", status: "creating", run: begin, database: "d_tx", query: "RETURN 1"},
+		{name: "use", operation: "CREATE DATABASE `d-use`", status: "creating", run: run, database: "gql", query: "USE `d-use` RETURN 1"},
+		{name: "use parameter", operation: "CREATE DATABASE d_param", status: "creating", run: run, database: "gql", query: "USE graph.byName($name) RETURN 1", params: map[string]any{"name": "d_param"}},
+		{name: "drop", setup: []string{"CREATE DATABASE d_drop WAIT"}, operation: "DROP DATABASE d_drop", status: "dropping", run: run, database: "d_drop", query: "CREATE ()", wantErr: "does not exist"},
+		{name: "start", setup: []string{"CREATE DATABASE d_start WAIT", "STOP DATABASE d_start WAIT"}, operation: "START DATABASE d_start", status: "starting", run: run, database: "d_start", query: "RETURN 1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, query := range test.setup {
+				if _, err := run("gql", query, nil); err != nil {
+					t.Fatalf("%s: %v", query, err)
+				}
+			}
+			release := make(chan struct{})
+			released := false
+			unblock := func() {
+				if !released {
+					released = true
+					close(release)
+				}
+			}
+			defer unblock()
+			if _, err := server.enqueueDatabaseLifecycle("", "", "", "", func() (*cypher.Result, bool, error) {
+				<-release
+				return &cypher.Result{}, true, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := run("gql", test.operation, nil); err != nil {
+				t.Fatalf("%s: %v", test.operation, err)
+			}
+			finished := make(chan error, 1)
+			go func() {
+				_, err := test.run(test.database, test.query, test.params)
+				finished <- err
+			}()
+			// The operation itself stays asynchronous and observable, and
+			// unrelated work is not held up.
+			shown, err := run("gql", "SHOW DATABASES YIELD name, currentStatus WHERE currentStatus = $status RETURN name", map[string]any{"status": test.status})
+			if err != nil || len(shown) != 1 {
+				t.Fatalf("pending %s databases = %#v, err=%v", test.status, shown, err)
+			}
+			if _, err := run("gql", "RETURN 1", nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-finished:
+				t.Fatalf("%s overtook %s: err=%v", test.query, test.operation, err)
+			case <-time.After(50 * time.Millisecond):
+			}
+			unblock()
+			err = <-finished
+			if test.wantErr == "" && err != nil {
+				t.Fatalf("%s after %s: %v", test.query, test.operation, err)
+			}
+			if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("%s after %s: err=%v, want %q", test.query, test.operation, err, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestBoltWritesFollowPendingAccessChange(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	server := NewServerWithManager(manager, "graphdb test")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go server.Serve(listener)
+	defer listener.Close()
+	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
+	defer driver.Close()
+	run := func(query string) error {
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		defer session.Close()
+		result, err := session.Run(query, nil)
+		if err == nil {
+			_, err = result.Consume()
+		}
+		return err
+	}
+	release := make(chan struct{})
+	if _, err := server.enqueueDatabaseLifecycle("gql", "standard", "online", "updating", func() (*cypher.Result, bool, error) {
+		<-release
+		return &cypher.Result{}, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("ALTER DATABASE gql SET ACCESS READ ONLY NOWAIT"); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	written := make(chan error, 1)
+	go func() { written <- run("CREATE ()") }()
+	select {
+	case err := <-written:
+		close(release)
+		t.Fatalf("write overtook the pending access change: err=%v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	if err := <-written; err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("write after SET ACCESS READ ONLY = %v, want read-only error", err)
+	}
 }

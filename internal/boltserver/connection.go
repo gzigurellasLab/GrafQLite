@@ -2,6 +2,7 @@ package boltserver
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -9,31 +10,33 @@ import (
 	"strings"
 	"time"
 
-	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // serveConn owns the protocol lifecycle for one client connection. Message-specific work is delegated to the existing
 // query and streaming helpers so the network loop remains a small dispatcher.
 func (s *Server) serveConn(conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Minute))
+	loginTimeout := s.loginTimeout
+	if loginTimeout == 0 {
+		loginTimeout = defaultLoginTimeout
+	}
+	_ = conn.SetDeadline(time.Now().Add(loginTimeout))
 	r := bufio.NewReaderSize(conn, 64*1024)
 	w := bufio.NewWriterSize(conn, 256*1024)
-	selected := "gql"
-	if s.manager != nil {
-		selected = s.manager.DefaultName()
-	}
 	acceptedAt := time.Now().UTC()
 	cs := &connState{
 		netConn:       conn,
-		database:      selected,
 		connectionID:  "bolt-" + conn.RemoteAddr().String(),
 		connectTime:   acceptedAt.Format(time.RFC3339Nano),
 		connector:     "bolt",
 		serverAddress: conn.LocalAddr().String(),
 		clientAddress: conn.RemoteAddr().String(),
 	}
+	cs.database = s.homeDatabase(cs)
 	defer s.unregisterConnection(cs.connectionID)
 	defer func() {
 		if cs.remoteTxn != nil {
@@ -62,6 +65,7 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 	s.registerConnection(cs)
 
+	loggedIn := false
 	for {
 		msg, err := bolt.ReadMessage(r)
 		if err != nil {
@@ -70,22 +74,74 @@ func (s *Server) serveConn(conn net.Conn) {
 		u := bolt.NewUnpacker(msg)
 		v, derr := u.ReadValue()
 		if derr != nil {
-			s.sendFailure(w, "Neo.ClientError.Request.Invalid", derr.Error())
+			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", derr.Error())
 			continue
 		}
 		ps, ok := v.(*bolt.PackStruct)
 		if !ok || ps == nil {
-			s.sendFailure(w, "Neo.ClientError.Request.Invalid", "Bolt message must be a PackStream structure")
+			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "Bolt message must be a PackStream structure")
 			continue
 		}
 		if !s.dispatchMessage(w, cs, chosen, ps) {
 			return
 		}
+		if !loggedIn && cs.helloComplete && (cs.logonComplete || !cs.requiresLogon) {
+			// Drivers keep idle connections in a pool. TCP keep-alive, which Go
+			// enables, detects clients that are gone.
+			loggedIn = true
+			_ = conn.SetDeadline(time.Time{})
+		}
 	}
+}
+
+// unexpectedMessage reports the name of a message that the connection's current
+// state does not allow, and the name of that state. Both are Neo4j's names.
+func unexpectedMessage(cs *connState, tag byte) (message, state string) {
+	if cs.requiresLogon && !cs.logonComplete || !cs.helloComplete {
+		return "", "" // the handlers require authentication themselves
+	}
+	switch tag {
+	case msgRun:
+		message = "RunMessage"
+	case msgPullAll:
+		message = "PullMessage"
+	case msgDiscardAll:
+		message = "DiscardMessage"
+	case msgBegin:
+		message = "BeginMessage"
+	case msgCommit:
+		message = "CommitMessage"
+	case msgRollback:
+		message = "RollbackMessage"
+	default:
+		return "", ""
+	}
+	pulls := tag == msgPullAll || tag == msgDiscardAll
+	switch {
+	case cs.txn != nil || cs.remoteTxn != nil:
+		if tag == msgBegin {
+			return message, "IN_TRANSACTION"
+		}
+	case len(cs.results) != 0:
+		if !pulls {
+			return message, "AUTO_COMMIT"
+		}
+	case tag != msgRun && tag != msgBegin:
+		return message, "READY"
+	}
+	return "", ""
 }
 
 // dispatchMessage handles one decoded Bolt message. It returns false when the connection should close.
 func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
+	if cs.failed && ps.Tag != msgReset && ps.Tag != msgGoodbye {
+		s.sendIgnored(w)
+		return true
+	}
+	if message, state := unexpectedMessage(cs, ps.Tag); message != "" {
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("Message of type %s cannot be handled by a session in the %s state.", message, state))
+		return false
+	}
 	switch ps.Tag {
 	case msgHello:
 		return s.dispatchHello(w, cs, chosen, ps)
@@ -102,7 +158,7 @@ func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, chosen boltVers
 	case msgGoodbye:
 		return false
 	default:
-		s.sendFailure(w, "Neo.ClientError.Request.Invalid", fmt.Sprintf("unsupported Bolt message tag 0x%02X", ps.Tag))
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("unsupported Bolt message tag 0x%02X", ps.Tag))
 	}
 	return true
 }
@@ -134,9 +190,43 @@ func databaseNameFromMetadata(metadata any) (string, bool) {
 	return strings.TrimSpace(name), true
 }
 
+// homeDatabase names the database for requests that do not choose one: the
+// current user's home database, or else the server default.
+func (s *Server) homeDatabase(cs *connState) string {
+	s.usersMu.RLock()
+	home := strings.TrimSpace(s.users[cs.principal].HomeDatabase)
+	s.usersMu.RUnlock()
+	if home != "" {
+		return home
+	}
+	if s.manager != nil {
+		return s.manager.DefaultName()
+	}
+	return "gql"
+}
+
+// requestedDatabase names the database a request outside a transaction runs
+// against: the one in its metadata, or else the home database.
+func (s *Server) requestedDatabase(cs *connState, metadata any) string {
+	if name, ok := databaseNameFromMetadata(metadata); ok {
+		return name
+	}
+	return s.homeDatabase(cs)
+}
+
 func (s *Server) selectDatabase(cs *connState, metadata any) error {
 	name, ok := databaseNameFromMetadata(metadata)
 	if !ok {
+		// Clients reuse connections, so an earlier request's database must not
+		// carry over. Statements in a transaction stay on the one it began with.
+		// An unavailable home database is reported when it is used, so that
+		// administration commands can still repair it.
+		if cs.txn == nil && cs.remoteTxn == nil {
+			if home := s.homeDatabase(cs); home != cs.database {
+				cs.database = home
+				s.updateConnection(cs)
+			}
+		}
 		return nil
 	}
 	if (cs.txn != nil || cs.remoteTxn != nil) && !strings.EqualFold(cs.database, name) {
@@ -190,19 +280,16 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 			if at < 0 {
 				at = 0
 			}
-			column := len(query[:at]) - strings.LastIndex(query[:at], "\n")
 			out = append(out, map[string]any{
 				"gql_status":         "01N00",
-				"neo4j_code":         "Neo.ClientNotification.Statement.FeatureDeprecationWarning",
+				"neo4j_code":         featureDeprecationCode,
 				"title":              "This feature is deprecated and will be removed in future versions.",
 				"description":        description,
 				"status_description": "warn: feature deprecated. " + description,
 				"diagnostic_record": map[string]any{
 					"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
 					"_classification": "DEPRECATION", "_severity": "WARNING",
-					"_position": map[string]any{
-						"line": int64(strings.Count(query[:at], "\n") + 1), "column": int64(column),
-					},
+					"_position": notificationPosition(query, at),
 				},
 			})
 		}
@@ -232,17 +319,11 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 		if known[typ] {
 			continue
 		}
-		column := 1
-		for i, line := range strings.Split(query[:match[0]], "\n") {
-			if i == len(strings.Split(query[:match[0]], "\n"))-1 {
-				column = len(line) + 1
-			}
-		}
 		out = append(out, map[string]any{
 			"gql_status":         "01N51",
-			"neo4j_code":         "01N51",
-			"title":              "relationship type does not exist",
-			"description":        fmt.Sprintf("The relationship type `%s` does not exist. Verify that the spelling is correct.", typ),
+			"neo4j_code":         unknownRelationshipTypeCode,
+			"title":              unknownRelationshipTypeTitle,
+			"description":        fmt.Sprintf(unknownRelationshipTypeText, typ),
 			"status_description": fmt.Sprintf("warn: relationship type does not exist. The relationship type `%s` does not exist. Verify that the spelling is correct.", typ),
 			"diagnostic_record": map[string]any{
 				"OPERATION":       "",
@@ -250,10 +331,7 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 				"CURRENT_SCHEMA":  "/",
 				"_classification": "UNRECOGNIZED",
 				"_severity":       "WARNING",
-				"_position": map[string]any{
-					"line":   int64(strings.Count(query[:match[0]], "\n") + 1),
-					"column": int64(column),
-				},
+				"_position":       notificationPosition(query, match[2]),
 			},
 		})
 	}
@@ -344,20 +422,17 @@ func unscopedSubqueryDeprecationNotifications(query string, parsed *cypher.Query
 			continue
 		}
 		scope := suggestedSubqueryScope(subquery)
-		description := "CALL subquery without a variable scope clause is now deprecated. Use CALL " + scope + " { ... }"
-		column := at - strings.LastIndex(query[:at], "\n")
+		advice := "deprecated. Use CALL " + scope + " { ... }"
 		notifications = append(notifications, map[string]any{
 			"gql_status":         "01N00",
-			"neo4j_code":         "01N00",
+			"neo4j_code":         featureDeprecationCode,
 			"title":              "This feature is deprecated and will be removed in future versions.",
-			"description":        description,
-			"status_description": "warn: feature deprecated. " + description,
+			"description":        "CALL subquery without a variable scope clause is now " + advice,
+			"status_description": "warn: feature deprecated. CALL subquery without a variable scope clause is " + advice,
 			"diagnostic_record": map[string]any{
 				"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
 				"_classification": "DEPRECATION", "_severity": "WARNING",
-				"_position": map[string]any{
-					"line": int64(strings.Count(query[:at], "\n") + 1), "column": int64(column),
-				},
+				"_position": notificationPosition(query, at),
 			},
 		})
 	}
@@ -405,7 +480,7 @@ func notificationMetadata(statuses []any) []any {
 }
 
 // gqlStatusMetadata preserves the full GQL status surface for Bolt 5.7+
-// clients. Keep the legacy notifications field alongside it for older drivers.
+// clients.
 func gqlStatusMetadata(statuses []any) []any {
 	result := make([]any, 0, len(statuses))
 	for _, value := range statuses {
@@ -440,6 +515,16 @@ func helloAuth(ps *bolt.PackStruct) map[string]any {
 // engine. Keep the fallback distinct: clients can still diagnose unsupported
 // mappings while recognized classes remain driver-compatible.
 func boltErrorCode(err error) string {
+	var statement *statementError
+	if errors.As(err, &statement) {
+		return statement.code
+	}
+	if errors.Is(err, db.ErrSchemaAfterWrite) || errors.Is(err, db.ErrWriteAfterSchema) {
+		return "Neo.ClientError.Transaction.ForbiddenDueToTransactionType"
+	}
+	if errors.Is(err, storage.ErrConflict) {
+		return "Neo.TransientError.Transaction.Outdated" // drivers run the transaction again
+	}
 	msg := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(msg, "load csv") && (strings.Contains(msg, "http status") || strings.Contains(msg, "open ")):
@@ -460,6 +545,12 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.ArithmeticError"
 	case strings.Contains(msg, "invalid value for duration, will cause overflow"):
 		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "this command is not supported"),
+		strings.Contains(msg, "argument to exists(...) is not a pattern"),
+		strings.Contains(msg, "the property existence syntax"),
+		strings.Contains(msg, "a pattern cannot be used in a return/with projection"),
+		strings.Contains(msg, "a pattern cannot be used on the right-hand side of set"):
+		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "inaccessible variable"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "unsupported") && strings.Contains(msg, "format()") && strings.Contains(msg, "day-of-week field"):
@@ -518,7 +609,9 @@ func boltErrorCode(err error) string {
 	case strings.Contains(msg, "no such field"):
 		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "unknown field"):
-		return "Neo.ClientError.Statement.ArgumentError"
+		// Only duration() reports "Unknown field"; Neo4j 5.x raises it as an
+		// internal error, unlike "No such field" from the other constructors.
+		return "Neo.DatabaseError.Statement.ExecutionFailed"
 	case strings.Contains(msg, "constraint definitions are not supported in the alter current graph type alter operation"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "requires cypher 25"):

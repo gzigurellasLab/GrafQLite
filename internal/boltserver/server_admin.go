@@ -3,9 +3,9 @@ package boltserver
 import (
 	"encoding/hex"
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"math/big"
 	"net"
 	"net/url"
@@ -293,7 +293,11 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		return result, true, err
 	}
 	if m := alterCurrentUserRE.FindStringSubmatch(query); m != nil {
-		return s.alterCurrentUser(requester, m[1], m[2])
+		oldPassword, newPassword, err := parseCurrentUserPasswords(m[1], params)
+		if err != nil {
+			return nil, true, err
+		}
+		return s.alterCurrentUser(requester, oldPassword, newPassword)
 	}
 	if (showUsersRE.MatchString(query) || showUsersWithAuthRE.MatchString(query) || showUsersPipelineRE.MatchString(query) || showRolesRE.MatchString(query) || showPrivilegesRE.MatchString(query) || showUserPrivilegesRE.MatchString(query) || showAuthRulePrivilegesRE.MatchString(query) || createAuthRuleRE.MatchString(query) || alterAuthRuleRE.MatchString(query) || dropAuthRuleRE.MatchString(query) || renameAuthRuleRE.MatchString(query) || showAuthRulesRE.MatchString(query) || grantRoleToAuthRuleRE.MatchString(query) || revokeRoleFromAuthRuleRE.MatchString(query) || alterUserTagsRE.MatchString(query) || createUserRE.MatchString(query) || alterUserPasswordRE.MatchString(query) || alterUserAuthRE.MatchString(query) || alterUserStatusRE.MatchString(query) || alterUserHomeRE.MatchString(query) || alterUserRE.MatchString(query) || dropUserRE.MatchString(query) || createRoleRE.MatchString(query) || createImmutableRoleRE.MatchString(query) || createReplaceRoleRE.MatchString(query) || dropRoleRE.MatchString(query) || renameRoleRE.MatchString(query) || grantRoleRE.MatchString(query) || revokeRoleRE.MatchString(query) || privilegeRE.MatchString(query) || privilegePatternRE.MatchString(query) || privilegeRelationshipPatternRE.MatchString(query) || privilegePathRE.MatchString(query) || privilegeHomeRE.MatchString(query) || privilegeDBMSRE.MatchString(query) || privilegeLoadRE.MatchString(query)) && !s.authEnabled() && !isImmutablePrivilegeCommand(query) {
 		return nil, true, fmt.Errorf("user administration requires authentication")
@@ -593,7 +597,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		if err != nil {
 			return nil, true, err
 		}
-		password, changeRequired, suspended, home, err := parseCreateUserOptionsInternal(cleanOptions, len(providers) > 0)
+		password, changeRequired, suspended, home, err := parseCreateUserOptions(cleanOptions, params, len(providers) > 0)
 		if err != nil {
 			return nil, true, err
 		}
@@ -604,9 +608,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		}
 		return s.createUser(m[1] != "", normalizeAdminUser(m[2]), m[3] != "", password, changeRequired, suspended, home, tags, providers)
 	}
-	if m := alterUserPasswordRE.FindStringSubmatch(query); m != nil {
-		return s.alterUserPassword(normalizeAdminUser(m[1]), m[2], optionalChangeRequired(m[3]))
-	}
 	if m := alterUserAuthRE.FindStringSubmatch(query); m != nil {
 		provider := strings.ReplaceAll(m[2], "''", "'")
 		if _, isOIDC := oidcProviderNameForUserAuth(provider); isOIDC {
@@ -616,14 +617,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			}
 			return s.alterUserIdentity(normalizeAdminUser(m[1]), provider, providerID)
 		}
-		if !strings.EqualFold(provider, "native") {
-			return nil, true, fmt.Errorf("authentication provider %q is not configured", m[2])
-		}
-		password, changeRequired, _, _, err := parseCreateUserOptions(m[3])
-		if err != nil {
-			return nil, true, err
-		}
-		return s.alterUserPassword(normalizeAdminUser(m[1]), password, changeRequired)
 	}
 	if m := alterUserStatusRE.FindStringSubmatch(query); m != nil {
 		return s.alterUserStatus(normalizeAdminUser(m[1]), strings.EqualFold(m[2], "SUSPENDED"))
@@ -632,7 +625,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		return s.alterUserHomeDatabase(normalizeAdminUser(m[1]), unquoteAdminIdentifier(m[3]), m[2] != "")
 	}
 	if m := alterUserRE.FindStringSubmatch(query); m != nil {
-		changes, err := parseAlterUserOptions(m[3])
+		changes, err := parseAlterUserOptions(m[3], params)
 		if err != nil {
 			return nil, true, err
 		}
@@ -5735,10 +5728,9 @@ func (s *Server) showUsersAsCommands(showTags, includeAuth bool) (*cypher.Result
 	return result, nil
 }
 
-// showCurrentUser exposes the Community-compatible SHOW CURRENT USER shape.
-// Role details are intentionally omitted here: Community Neo4j returns null
-// for roles, suspended and home in this projection; SHOW USERS remains the
-// role-management view for gql's authenticated server.
+// showCurrentUser returns the SHOW CURRENT USER row. As in Neo4j Enterprise,
+// roles and suspended carry real values only when the user holds SHOW USER
+// METADATA and are null otherwise. Neo4j Community always returns null for both.
 func (s *Server) showCurrentUser(requester *connState) *cypher.Result {
 	return s.showCurrentUserWithTags(requester, false, s.canShowUserMetadata(requester))
 }
@@ -5813,14 +5805,6 @@ func (s *Server) showCurrentUserWithTags(requester *connState, includeTags, show
 	return &cypher.Result{Columns: columns, Rows: [][]any{row}, RawRows: [][]any{row}}
 }
 
-func optionalChangeRequired(value string) *bool {
-	if value == "" {
-		return nil
-	}
-	required := strings.EqualFold(strings.TrimSpace(value), "REQUIRED")
-	return &required
-}
-
 type userOptionToken struct {
 	value  string
 	quoted bool
@@ -5845,20 +5829,29 @@ func tokenizeUserOptions(raw string) ([]userOptionToken, error) {
 			index++
 			continue
 		}
-		if raw[index] == '\'' {
+		if quote := raw[index]; quote == '\'' || quote == '"' {
 			index++
 			var value strings.Builder
 			closed := false
 			for index < len(raw) {
-				if raw[index] == '\'' {
-					if index+1 < len(raw) && raw[index+1] == '\'' {
-						value.WriteByte('\'')
+				if raw[index] == quote {
+					// A doubled single quote is not Neo4j syntax, but SHOW USERS
+					// AS COMMANDS writes it.
+					if quote == '\'' && index+1 < len(raw) && raw[index+1] == quote {
+						value.WriteByte(quote)
 						index += 2
 						continue
 					}
 					index++
 					closed = true
 					break
+				}
+				if raw[index] == '\\' && index+1 < len(raw) {
+					if escaped := strings.IndexByte(`\'"`+"`tnrbf", raw[index+1]); escaped >= 0 {
+						value.WriteByte("\\'\"`\t\n\r\b\f"[escaped])
+						index += 2
+						continue
+					}
 				}
 				value.WriteByte(raw[index])
 				index++
@@ -5870,6 +5863,15 @@ func tokenizeUserOptions(raw string) ([]userOptionToken, error) {
 			continue
 		}
 		start := index
+		if strings.HasPrefix(raw[index:], "$`") {
+			end := strings.IndexByte(raw[index+2:], '`')
+			if end < 0 {
+				return nil, fmt.Errorf("unterminated parameter name in user options")
+			}
+			index += end + 3
+			tokens = append(tokens, userOptionToken{value: raw[start:index]})
+			continue
+		}
 		for index < len(raw) && raw[index] != ' ' && raw[index] != '\t' && raw[index] != '\r' && raw[index] != '\n' && raw[index] != '{' && raw[index] != '}' && raw[index] != ',' {
 			index++
 		}
@@ -5878,13 +5880,12 @@ func tokenizeUserOptions(raw string) ([]userOptionToken, error) {
 	return tokens, nil
 }
 
-func parseCreateUserOptions(raw string) (string, *bool, bool, string, error) {
-	return parseCreateUserOptionsInternal(raw, false)
-}
-
-func parseCreateUserOptionsInternal(raw string, allowNoPassword bool) (string, *bool, bool, string, error) {
+func parseCreateUserOptions(raw string, params cypher.Params, allowNoPassword bool) (string, *bool, bool, string, error) {
 	tokens, err := tokenizeUserOptions(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), ";")))
 	if err != nil {
+		return "", nil, false, "", err
+	}
+	if tokens, err = normalizePasswordClauses(tokens, params); err != nil {
 		return "", nil, false, "", err
 	}
 	fields := make([]string, len(tokens))
@@ -5901,7 +5902,7 @@ func parseCreateUserOptionsInternal(raw string, allowNoPassword bool) (string, *
 		word := strings.ToUpper(fields[index])
 		if word == "CHANGE" || (word == "SET" && index+2 < len(fields) && strings.EqualFold(fields[index+1], "PASSWORD") && strings.EqualFold(fields[index+2], "CHANGE")) {
 			if seenChange {
-				return "", nil, false, "", fmt.Errorf("duplicate password change option")
+				return "", nil, false, "", userSyntaxError("duplicate password change option")
 			}
 			if word == "SET" {
 				index += 2
@@ -5911,27 +5912,27 @@ func parseCreateUserOptionsInternal(raw string, allowNoPassword bool) (string, *
 			}
 			index++
 			if index >= len(fields) {
-				return "", nil, false, "", fmt.Errorf("expected REQUIRED or NOT REQUIRED after CHANGE")
+				return "", nil, false, "", userSyntaxError("expected REQUIRED or NOT REQUIRED after CHANGE")
 			}
 			value := strings.ToUpper(fields[index])
 			index++
 			if value == "NOT" {
 				if index >= len(fields) || !strings.EqualFold(fields[index], "REQUIRED") {
-					return "", nil, false, "", fmt.Errorf("expected REQUIRED after CHANGE NOT")
+					return "", nil, false, "", userSyntaxError("expected REQUIRED after CHANGE NOT")
 				}
 				index++
 				changeRequired = boolPointer(false)
 			} else if value == "REQUIRED" {
 				changeRequired = boolPointer(true)
 			} else {
-				return "", nil, false, "", fmt.Errorf("expected REQUIRED or NOT REQUIRED after CHANGE")
+				return "", nil, false, "", userSyntaxError("expected REQUIRED or NOT REQUIRED after CHANGE")
 			}
 			seenChange = true
 			continue
 		}
 		if word == "SET" && index+1 < len(fields) && (strings.EqualFold(fields[index+1], "PASSWORD") || strings.EqualFold(fields[index+1], "PLAINTEXT") || strings.EqualFold(fields[index+1], "ENCRYPTED")) {
 			if seenPassword {
-				return "", nil, false, "", fmt.Errorf("duplicate user password")
+				return "", nil, false, "", userSyntaxError("duplicate user password")
 			}
 			index++
 			encrypted := strings.EqualFold(fields[index], "ENCRYPTED")
@@ -5946,7 +5947,7 @@ func parseCreateUserOptionsInternal(raw string, allowNoPassword bool) (string, *
 			}
 			index++
 			if index >= len(tokens) || !tokens[index].quoted {
-				return "", nil, false, "", fmt.Errorf("expected quoted password after SET PASSWORD")
+				return "", nil, false, "", userSyntaxError("expected quoted password after SET PASSWORD")
 			}
 			password = tokens[index].value
 			if encrypted {
@@ -5961,7 +5962,7 @@ func parseCreateUserOptionsInternal(raw string, allowNoPassword bool) (string, *
 		}
 		if word == "SET" && index+1 < len(fields) && strings.EqualFold(fields[index+1], "AUTH") {
 			if seenPassword {
-				return "", nil, false, "", fmt.Errorf("duplicate user authentication provider")
+				return "", nil, false, "", userSyntaxError("duplicate user authentication provider")
 			}
 			index += 2
 			if index >= len(tokens) || !tokens[index].quoted {
@@ -5979,36 +5980,36 @@ func parseCreateUserOptionsInternal(raw string, allowNoPassword bool) (string, *
 			providerPassword := false
 			for index < len(fields) && fields[index] != "}" {
 				if !strings.EqualFold(fields[index], "SET") {
-					return "", nil, false, "", fmt.Errorf("expected SET inside native authentication configuration")
+					return "", nil, false, "", userSyntaxError("expected SET inside native authentication configuration")
 				}
 				index++
 				if index < len(fields) && strings.EqualFold(fields[index], "PASSWORD") && index+1 < len(fields) && strings.EqualFold(fields[index+1], "CHANGE") {
 					if seenChange {
-						return "", nil, false, "", fmt.Errorf("duplicate password change option")
+						return "", nil, false, "", userSyntaxError("duplicate password change option")
 					}
 					index += 2
 					if index >= len(fields) {
-						return "", nil, false, "", fmt.Errorf("expected REQUIRED or NOT REQUIRED after CHANGE")
+						return "", nil, false, "", userSyntaxError("expected REQUIRED or NOT REQUIRED after CHANGE")
 					}
 					value := strings.ToUpper(fields[index])
 					index++
 					if value == "NOT" {
 						if index >= len(fields) || !strings.EqualFold(fields[index], "REQUIRED") {
-							return "", nil, false, "", fmt.Errorf("expected REQUIRED after CHANGE NOT")
+							return "", nil, false, "", userSyntaxError("expected REQUIRED after CHANGE NOT")
 						}
 						index++
 						changeRequired = boolPointer(false)
 					} else if value == "REQUIRED" {
 						changeRequired = boolPointer(true)
 					} else {
-						return "", nil, false, "", fmt.Errorf("expected REQUIRED or NOT REQUIRED after CHANGE")
+						return "", nil, false, "", userSyntaxError("expected REQUIRED or NOT REQUIRED after CHANGE")
 					}
 					seenChange = true
 					continue
 				}
 				if index < len(fields) && strings.EqualFold(fields[index], "PASSWORD") {
 					if providerPassword || index+1 >= len(tokens) || !tokens[index+1].quoted {
-						return "", nil, false, "", fmt.Errorf("native SET AUTH requires one quoted PASSWORD")
+						return "", nil, false, "", userSyntaxError("native SET AUTH requires one quoted PASSWORD")
 					}
 					password = tokens[index+1].value
 					providerPassword = true
@@ -6022,7 +6023,7 @@ func parseCreateUserOptionsInternal(raw string, allowNoPassword bool) (string, *
 			}
 			index++
 			if !providerPassword {
-				return "", nil, false, "", fmt.Errorf("native SET AUTH requires SET PASSWORD")
+				return "", nil, false, "", userSyntaxError("native SET AUTH requires SET PASSWORD")
 			}
 			seenPassword = true
 			continue
@@ -6067,7 +6068,7 @@ func parseCreateUserOptionsInternal(raw string, allowNoPassword bool) (string, *
 		return "", nil, false, "", fmt.Errorf("unsupported CREATE USER option %q", fields[index])
 	}
 	if !seenPassword && !allowNoPassword {
-		return "", nil, false, "", fmt.Errorf("CREATE USER requires SET PASSWORD or SET AUTH")
+		return "", nil, false, "", userSyntaxError("CREATE USER requires SET PASSWORD or SET AUTH")
 	}
 	return password, changeRequired, suspended, home, nil
 }
@@ -6146,13 +6147,16 @@ type userAlterations struct {
 	tagOperations      []userTagOperation
 }
 
-func parseAlterUserOptions(raw string) (userAlterations, error) {
+func parseAlterUserOptions(raw string, params cypher.Params) (userAlterations, error) {
 	cleaned, tagOperations, err := extractAlterUserTagOperations(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), ";")))
 	if err != nil {
 		return userAlterations{}, err
 	}
 	tokens, err := tokenizeUserOptions(cleaned)
 	if err != nil {
+		return userAlterations{}, err
+	}
+	if tokens, err = normalizePasswordClauses(tokens, params); err != nil {
 		return userAlterations{}, err
 	}
 	fields := make([]string, len(tokens))
@@ -6163,13 +6167,17 @@ func parseAlterUserOptions(raw string) (userAlterations, error) {
 	changes.tagOperations = tagOperations
 	for i := 0; i < len(fields); {
 		word := strings.ToUpper(fields[i])
+		if word == "SET" && i+2 < len(fields) && strings.EqualFold(fields[i+1], "PASSWORD") && !tokens[i+2].quoted && strings.EqualFold(fields[i+2], "CHANGE") {
+			i += 2 // the CHANGE clause follows
+			continue
+		}
 		if word == "SET" && i+1 < len(fields) && strings.EqualFold(fields[i+1], "PASSWORD") {
 			if changes.password != nil {
-				return userAlterations{}, fmt.Errorf("duplicate user password")
+				return userAlterations{}, userSyntaxError("duplicate user password")
 			}
 			i += 2
 			if i >= len(tokens) || !tokens[i].quoted {
-				return userAlterations{}, fmt.Errorf("expected quoted password after SET PASSWORD")
+				return userAlterations{}, userSyntaxError("expected quoted password after SET PASSWORD")
 			}
 			password := tokens[i].value
 			changes.password = &password
@@ -6177,7 +6185,7 @@ func parseAlterUserOptions(raw string) (userAlterations, error) {
 			i++
 			if i < len(fields) && strings.EqualFold(fields[i], "CHANGE") {
 				if changes.changeRequired != nil {
-					return userAlterations{}, fmt.Errorf("duplicate password change option")
+					return userAlterations{}, userSyntaxError("duplicate password change option")
 				}
 				value, next, err := parsePasswordChangeOption(fields, i+1)
 				if err != nil {
@@ -6189,7 +6197,7 @@ func parseAlterUserOptions(raw string) (userAlterations, error) {
 		}
 		if word == "CHANGE" {
 			if changes.changeRequired != nil {
-				return userAlterations{}, fmt.Errorf("duplicate password change option")
+				return userAlterations{}, userSyntaxError("duplicate password change option")
 			}
 			value, next, err := parsePasswordChangeOption(fields, i+1)
 			if err != nil {
@@ -6261,7 +6269,7 @@ func parseAlterUserOptions(raw string) (userAlterations, error) {
 		return userAlterations{}, fmt.Errorf("ALTER USER must retain at least one authentication provider")
 	}
 	if changes.password == nil && changes.changeRequired == nil && changes.suspended == nil && changes.homeDatabase == nil && !changes.setAuth && len(changes.tagOperations) == 0 {
-		return userAlterations{}, fmt.Errorf("ALTER USER requires at least one option")
+		return userAlterations{}, userSyntaxError("`ALTER USER` requires at least one clause.")
 	}
 	return changes, nil
 }
@@ -6281,6 +6289,7 @@ func parseAlterUserAuthOption(fields []string, tokens []userOptionToken, start i
 		return start, true, fmt.Errorf("SET AUTH requires a braced configuration")
 	}
 	index++
+	braceStart := index
 	if _, isOIDC := oidcProviderNameForUserAuth(provider); isOIDC {
 		if index+1 >= len(fields) || !strings.EqualFold(fields[index], "SET") || !strings.EqualFold(fields[index+1], "ID") {
 			return start, true, fmt.Errorf("OIDC SET AUTH requires SET ID")
@@ -6292,28 +6301,43 @@ func parseAlterUserAuthOption(fields []string, tokens []userOptionToken, start i
 		configured.ID = tokens[index].value
 		index++
 	} else if strings.EqualFold(provider, "native") {
-		if index+1 >= len(fields) || !strings.EqualFold(fields[index], "SET") || !strings.EqualFold(fields[index+1], "PASSWORD") {
-			return start, true, fmt.Errorf("native SET AUTH requires SET PASSWORD")
-		}
-		index += 2
-		if index >= len(tokens) || !tokens[index].quoted {
-			return start, true, fmt.Errorf("native SET AUTH requires one quoted PASSWORD")
-		}
-		password := tokens[index].value
-		if changes.password != nil {
-			return start, true, fmt.Errorf("duplicate native authentication provider")
-		}
-		changes.password = &password
-		index++
-		if index < len(fields) && strings.EqualFold(fields[index], "CHANGE") {
-			if changes.changeRequired != nil {
-				return start, true, fmt.Errorf("duplicate password change option")
+		configuresPassword := false
+		for index < len(fields) && (tokens[index].quoted || fields[index] != "}") {
+			if index+2 >= len(fields) || !strings.EqualFold(fields[index], "SET") || !strings.EqualFold(fields[index+1], "PASSWORD") {
+				return start, true, userSyntaxError("native SET AUTH accepts only SET PASSWORD")
 			}
-			value, next, err := parsePasswordChangeOption(fields, index+1)
-			if err != nil {
-				return start, true, err
+			index += 2
+			if !tokens[index].quoted && strings.EqualFold(fields[index], "CHANGE") {
+				if changes.changeRequired != nil {
+					return start, true, userSyntaxError("Duplicate `SET PASSWORD CHANGE [NOT] REQUIRED` clause.")
+				}
+				value, next, err := parsePasswordChangeOption(fields, index+1)
+				if err != nil {
+					return start, true, err
+				}
+				changes.changeRequired, index = boolPointer(value), next
+				continue
 			}
-			changes.changeRequired, index = boolPointer(value), next
+			if !tokens[index].quoted {
+				return start, true, userSyntaxError("Invalid input '%s': expected a parameter, a string or 'CHANGE'", fields[index])
+			}
+			if changes.password != nil {
+				return start, true, userSyntaxError("Duplicate `SET PASSWORD` clause.")
+			}
+			password := tokens[index].value
+			changes.password, configuresPassword = &password, true
+			index++
+		}
+		if index == braceStart {
+			return start, true, userSyntaxError("Invalid input '}': expected 'SET'")
+		}
+		if !configuresPassword {
+			// Only the change requirement of the existing password changes.
+			if index >= len(fields) {
+				return start, true, userSyntaxError("unterminated authentication provider option")
+			}
+			changes.setAuth = true
+			return index + 1, true, nil
 		}
 	} else {
 		return start, true, fmt.Errorf("authentication provider %q is not configured", provider)
@@ -6529,7 +6553,7 @@ func matchAlterUserOrdinaryHeader(raw string, start int) (int, bool) {
 
 func parsePasswordChangeOption(fields []string, i int) (bool, int, error) {
 	if i >= len(fields) {
-		return false, i, fmt.Errorf("expected REQUIRED or NOT REQUIRED after CHANGE")
+		return false, i, userSyntaxError("expected REQUIRED or NOT REQUIRED after CHANGE")
 	}
 	if strings.EqualFold(fields[i], "REQUIRED") {
 		return true, i + 1, nil
@@ -6537,7 +6561,7 @@ func parsePasswordChangeOption(fields []string, i int) (bool, int, error) {
 	if strings.EqualFold(fields[i], "NOT") && i+1 < len(fields) && strings.EqualFold(fields[i+1], "REQUIRED") {
 		return false, i + 2, nil
 	}
-	return false, i, fmt.Errorf("expected REQUIRED or NOT REQUIRED after CHANGE")
+	return false, i, userSyntaxError("expected REQUIRED or NOT REQUIRED after CHANGE")
 }
 
 func (s *Server) alterUserOptions(name string, ifExists bool, changes userAlterations, params cypher.Params) (*cypher.Result, bool, error) {
@@ -6568,12 +6592,23 @@ func (s *Server) alterUserOptions(name string, ifExists bool, changes userAltera
 		if ifExists {
 			return &cypher.Result{}, true, nil
 		}
-		return nil, true, fmt.Errorf("user %q does not exist", name)
+		if changes.password != nil {
+			if err := validateNewPassword(*changes.password); err != nil {
+				return nil, true, err
+			}
+		}
+		return nil, true, argumentError("Failed to alter the specified user '%s': User does not exist.", name)
 	}
 	if err := validateUserAuthRemoval(name, user, changes); err != nil {
 		return nil, true, err
 	}
+	if changes.password == nil && changes.changeRequired != nil && !containsAuthProvider(authProvidersForUser(user), "native") {
+		return nil, true, userSyntaxError("Clause `SET PASSWORD` is mandatory for auth provider `native`.")
+	}
 	if changes.password != nil {
+		if err := validateNewPassword(*changes.password); err != nil {
+			return nil, true, err
+		}
 		if err := ensureUserPasswordChanges(user, *changes.password); err != nil {
 			return nil, true, err
 		}
@@ -6606,7 +6641,7 @@ func (s *Server) alterUserOptions(name string, ifExists bool, changes userAltera
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func validateUserAuthRemoval(name string, user User, changes userAlterations) error {
@@ -6687,11 +6722,16 @@ func (s *Server) createUser(replace bool, name string, ifNotExists bool, passwor
 	defer s.usersMu.Unlock()
 	before := copyUsers(s.users)
 	_, exists := s.users[name]
-	if exists && !replace {
-		if ifNotExists {
-			return &cypher.Result{}, true, nil
+	if exists && ifNotExists && !replace {
+		return &cypher.Result{}, true, nil
+	}
+	if containsAuthProvider(providers, "native") {
+		if err := validateNewPassword(password); err != nil {
+			return nil, true, err
 		}
-		return nil, true, fmt.Errorf("user %q already exists", name)
+	}
+	if exists && !replace {
+		return nil, true, argumentError("Failed to create the specified user '%s': User already exists.", name)
 	}
 	if s.users == nil {
 		s.users = make(map[string]User)
@@ -6708,13 +6748,21 @@ func (s *Server) createUser(replace bool, name string, ifNotExists bool, passwor
 	setUserAuthProviders(&user, providers)
 	if changeRequired != nil {
 		user.PasswordChangeRequired = *changeRequired
+	} else {
+		// As in Neo4j, a new password must be changed unless the command says
+		// otherwise.
+		user.PasswordChangeRequired = containsAuthProvider(providers, "native")
 	}
 	s.users[name] = user
 	if err := s.persistUsersLocked(); err != nil {
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	updates := 1
+	if exists {
+		updates = 2 // Neo4j counts the replaced user as well
+	}
+	return &cypher.Result{SystemUpdates: updates}, true, nil
 }
 
 func (s *Server) alterUserIdentity(name, provider, providerID string) (*cypher.Result, bool, error) {
@@ -6735,37 +6783,7 @@ func (s *Server) alterUserIdentity(name, provider, providerID string) (*cypher.R
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
-}
-
-func (s *Server) alterUserPassword(name, password string, changeRequired *bool) (*cypher.Result, bool, error) {
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	before := copyUsers(s.users)
-	user, ok := s.users[name]
-	if !ok {
-		return nil, true, fmt.Errorf("user %q does not exist", name)
-	}
-	if err := ensureUserPasswordChanges(user, password); err != nil {
-		return nil, true, err
-	}
-	if hash, salt, encrypted := splitLocalEncryptedPassword(password); encrypted {
-		user.PasswordHash, user.PasswordSalt = hash, salt
-	} else {
-		user.PasswordHash, user.PasswordSalt = hashPassword(password)
-	}
-	user.Password = ""
-	providers := upsertUserAuthProvider(authProvidersForUser(user), UserAuthProvider{Name: "native"})
-	setUserAuthProviders(&user, providers)
-	if changeRequired != nil {
-		user.PasswordChangeRequired = *changeRequired
-	}
-	s.users[name] = user
-	if err := s.persistUsersLocked(); err != nil {
-		s.users = before
-		return nil, true, fmt.Errorf("persist user catalog: %w", err)
-	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func ensureUserPasswordChanges(user User, newPassword string) error {
@@ -6789,7 +6807,7 @@ func (s *Server) alterUserStatus(name string, suspended bool) (*cypher.Result, b
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) alterUserHomeDatabase(name, home string, ifExists bool) (*cypher.Result, bool, error) {
@@ -6818,7 +6836,7 @@ func (s *Server) alterUserHomeDatabase(name, home string, ifExists bool) (*cyphe
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) showHomeDatabase(requester *connState) *cypher.Result {
@@ -6903,12 +6921,18 @@ func (s *Server) alterCurrentUser(requester *connState, oldPassword, newPassword
 	if requester == nil || requester.principal == "" {
 		return nil, true, fmt.Errorf("current user is not authenticated")
 	}
+	if err := validateNewPassword(newPassword); err != nil {
+		return nil, true, err
+	}
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
 	before := copyUsers(s.users)
 	user, ok := s.users[requester.principal]
 	if !ok || !verifyPassword(user, oldPassword) {
-		return nil, true, fmt.Errorf("invalid current password")
+		return nil, true, argumentError("User '%s' failed to alter their own password: Invalid principal or credentials.", requester.principal)
+	}
+	if verifyPassword(user, newPassword) {
+		return nil, true, argumentError("User '%s' failed to alter their own password: Old password and new password cannot be the same.", requester.principal)
 	}
 	user.PasswordHash, user.PasswordSalt = hashPassword(newPassword)
 	user.Password = ""
@@ -6918,7 +6942,7 @@ func (s *Server) alterCurrentUser(requester *connState, oldPassword, newPassword
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, bool, error) {
@@ -6939,7 +6963,7 @@ func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, bool, err
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result, bool, error) {
@@ -6976,7 +7000,7 @@ func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result
 	}
 	s.connectionsMu.Unlock()
 	s.usersMu.Unlock()
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) changeUserRoles(roleSpec, userSpec string, grant bool) (*cypher.Result, bool, error) {
@@ -7532,7 +7556,3 @@ func transactionIDs(spec string, params cypher.Params) ([]string, error) {
 	}
 	return ids, nil
 }
-
-// stream emits result rows for the pending result in blocks: up to n rows when n>=0 (PULL_N), or all remaining rows when
-// n<0 (PULL_ALL). A terminal SUCCESS marking the end of the result is emitted only once the last row has been sent, so a
-// multi-pull stream keeps blocking until fully consumed. This bounds server-side buffering to what each pull requests.

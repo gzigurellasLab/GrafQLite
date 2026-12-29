@@ -2,12 +2,18 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, develop]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer commit replaces the waiting run of the same branch, and the running one
+# of a pull request. On master every commit is checked, because a release needs it.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GOFLAGS: -mod=readonly
@@ -329,6 +335,9 @@ jobs:
         env:
           PYTHONPATH: tests/differential/neo4j/python
         run: |
+          # Both servers load the same URL. Docker maps this name only inside
+          # the Neo4j container; gql runs on the runner itself.
+          echo "127.0.0.1 host.docker.internal" | sudo tee -a /etc/hosts
           python3 tests/differential/neo4j/python/load_csv_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
@@ -377,6 +386,7 @@ jobs:
         if: matrix.neo4j.version == '5.26-community'
         env:
           NEO4J_URI: bolt://127.0.0.1:7687
+          NEO4J_DATABASE: neo4j
           INTERIOR_ESTIMATE_ONLY: "1"
           INTERIOR_REQUIRE_PROFILE_HITS: "1"
         run: |
@@ -661,6 +671,31 @@ jobs:
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password
+      - name: Verify query summary parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/summary_parity.py \
+            bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
+      - name: Verify user password parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/user_password_parity.py \
+            bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
+      - name: Verify Bolt protocol parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/bolt_protocol_parity.py \
+            bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
+      - name: Verify notification parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/notification_parity.py \
+            bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
+      - name: Verify schema transaction parity (Neo4j 5.26)
+        if: matrix.neo4j.version == '5.26-community'
+        run: |
+          python3 tests/differential/neo4j/python/schema_transaction_parity.py \
+            bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
       - name: Verify database selection parity
         run: |
           python3 tests/differential/neo4j/python/database_selection_parity.py \

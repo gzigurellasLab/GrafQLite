@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 func TestManagerDropDataActionsDumpAndDestroy(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/wal"
+	"github.com/gzigurellasLab/GrafQLite/internal/wal"
 )
 
 // CheckIntegrity validates the checkpoint, every recoverable WAL frame, and

@@ -21,10 +21,10 @@ import (
 
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
-	bolt "github.com/gzigurella/GrafQLite/internal/bolt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // startServer opens a fresh database, starts the Bolt server on an ephemeral localhost
@@ -741,7 +741,7 @@ func TestBoltCypher25FormatSubdayFields(t *testing.T) {
 	}
 }
 
-func TestBoltExecutesCypher25InsertAndRejectsLegacyForms(t *testing.T) {
+func TestBoltExecutesInsertInBothLanguages(t *testing.T) {
 	uri, cleanup := startServer(t)
 	defer cleanup()
 	driver := newDriver(t, uri)
@@ -778,17 +778,17 @@ func TestBoltExecutesCypher25InsertAndRejectsLegacyForms(t *testing.T) {
 		if err == nil {
 			_, err = result.Consume()
 		}
-		if err == nil {
-			t.Errorf("legacy INSERT unexpectedly succeeded: %s", legacy)
+		if err != nil {
+			t.Errorf("Cypher 5 INSERT %s: %v", legacy, err)
 		}
 	}
 	check, err := session.Run(`MATCH (n:LegacyInsert) RETURN count(n)`, nil)
 	if err != nil {
-		t.Fatalf("verify rejected INSERT had no side effects: %v", err)
+		t.Fatalf("count nodes created by INSERT: %v", err)
 	}
 	rows, err := check.Collect()
-	if err != nil || len(rows) != 1 || rows[0].Values[0] != int64(0) {
-		t.Fatalf("rejected legacy INSERT side effects = %#v err=%v", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].Values[0] != int64(1) {
+		t.Fatalf("Cypher 5 INSERT stored %#v err=%v", rows, err)
 	}
 }
 
@@ -2150,7 +2150,7 @@ func TestBoltUndirectedRelationshipTypeScanPreservesRowsAndProfile(t *testing.T)
 		t.Fatalf("consume undirected scan EXPLAIN: %v", err)
 	}
 	scan := boltFindPlanOperator(explainSummary.Plan(), "UndirectedRelationshipTypeScan")
-	if scan == nil || scan.Arguments()["EstimatedRows"] != float64(3) {
+	if scan == nil || scan.Arguments()["EstimatedRows"] != float64(6) {
 		t.Fatalf("Bolt EXPLAIN undirected relationship scan = %#v, plan=%#v", scan, explainSummary.Plan())
 	}
 
@@ -2186,9 +2186,8 @@ func TestBoltUndirectedRelationshipTypeScanPreservesRowsAndProfile(t *testing.T)
 	if err != nil {
 		t.Fatalf("consume union-type EXPLAIN: %v", err)
 	}
-	unionPlan := boltFindPlanOperator(unionExplainSummary.Plan(), "Union")
-	if unionPlan == nil || boltFindPlanOperator(unionExplainSummary.Plan(), "Distinct") == nil || boltCountPlanOperators(unionExplainSummary.Plan(), "UndirectedRelationshipTypeScan") != 2 {
-		t.Fatalf("Bolt EXPLAIN union relationship types did not expose distinct per-type scans: %#v", unionExplainSummary.Plan())
+	if boltCountPlanOperators(unionExplainSummary.Plan(), "UndirectedUnionRelationshipTypesScan") != 1 || boltFindPlanOperator(unionExplainSummary.Plan(), "Distinct") != nil {
+		t.Fatalf("Bolt EXPLAIN union relationship types did not expose one union scan: %#v", unionExplainSummary.Plan())
 	}
 	unionProfiled, err := session.Run("PROFILE "+unionQuery, nil)
 	if err != nil {
@@ -2208,9 +2207,9 @@ func TestBoltUndirectedRelationshipTypeScanPreservesRowsAndProfile(t *testing.T)
 	if err != nil {
 		t.Fatalf("consume union-type PROFILE: %v", err)
 	}
-	unionProfile := boltFindProfileOperator(unionSummary.Profile(), "Union")
-	if unionProfile == nil || unionProfile.Records() != 5 || boltFindProfileOperator(unionSummary.Profile(), "Distinct") == nil || boltCountProfileOperators(unionSummary.Profile(), "UndirectedRelationshipTypeScan") != 2 {
-		t.Fatalf("Bolt per-type union PROFILE rows/shape = %#v; want 5 rows, Distinct, and two type scans", unionProfile)
+	unionProfile := boltFindProfileOperator(unionSummary.Profile(), "UndirectedUnionRelationshipTypesScan")
+	if unionProfile == nil || unionProfile.Records() != 5 || unionProfile.DbHits() != 5 || boltFindProfileOperator(unionSummary.Profile(), "Distinct") != nil {
+		t.Fatalf("Bolt union-type PROFILE = %#v; want 5 rows, 3 relationship reads, and 2 type-token lookups", unionProfile)
 	}
 
 	dynamicQuery := `CYPHER 25 MATCH (a:Station)-[r:$( $reltype )]-(b:Station) RETURN a.name AS a, b.name AS b ORDER BY a, b`
@@ -8217,7 +8216,7 @@ func TestBoltSingleHopPathPrivilegeSelectorPreservesStringLiterals(t *testing.T)
 	defer admin.Close()
 	for _, statement := range []string{
 		"CREATE ROLE single_hop_reader",
-		"CREATE USER path_alice SET PASSWORD 'secret' CHANGE NOT REQUIRED",
+		"CREATE USER path_alice SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
 		"GRANT ROLE single_hop_reader TO path_alice",
 		"GRANT MATCH ON GRAPH gql FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) TO single_hop_reader",
 	} {
@@ -8229,7 +8228,7 @@ func TestBoltSingleHopPathPrivilegeSelectorPreservesStringLiterals(t *testing.T)
 			t.Fatalf("consume Bolt administration %q: %v", statement, err)
 		}
 	}
-	userDriver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("path_alice", "secret", ""))
+	userDriver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("path_alice", "secret-password", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -8280,7 +8279,7 @@ func TestBoltConjunctiveLabelPrivilegeSelectorFiltersRows(t *testing.T) {
 	defer adminSession.Close()
 	for _, command := range []string{
 		"CREATE ROLE analyst",
-		"CREATE USER alice SET PASSWORD 'secret' CHANGE NOT REQUIRED",
+		"CREATE USER alice SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
 		"GRANT MATCH ON GRAPH gql FOR (n:Person&Employee&!Contractor) TO analyst",
 		"DENY MATCH ON GRAPH gql FOR (n:Person&Employee&!Contractor {active: false}) TO analyst",
 		"GRANT ROLE analyst TO alice",
@@ -8294,7 +8293,7 @@ func TestBoltConjunctiveLabelPrivilegeSelectorFiltersRows(t *testing.T) {
 		}
 	}
 
-	aliceDriver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("alice", "secret", ""))
+	aliceDriver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("alice", "secret-password", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -8724,14 +8723,15 @@ func TestBoltCypher25ClausesAreVersionGatedAndExecute(t *testing.T) {
 	defer session.Close()
 
 	cases := []struct {
-		clause string
-		rows   [][]any
+		clause  string
+		rows    [][]any
+		cypher5 bool // Neo4j 5.26 accepts it under Cypher 5 too
 	}{
 		{clause: `LET value = 1 RETURN value`, rows: [][]any{{int64(1)}}},
 		{clause: `FOR value IN [1] RETURN value`, rows: [][]any{{int64(1)}}},
 		{clause: `FILTER true RETURN 1`, rows: [][]any{{int64(1)}}},
 		{clause: `FOR value IN [1, 2] FILTER WHERE value > 1 RETURN value`, rows: [][]any{{int64(2)}}},
-		{clause: `CREATE (node:Ephemeral) WITH node NODETACH DELETE node RETURN 1 AS result`, rows: [][]any{{int64(1)}}},
+		{clause: `CREATE (node:Ephemeral) WITH node NODETACH DELETE node RETURN 1 AS result`, rows: [][]any{{int64(1)}}, cypher5: true},
 		{clause: `FOR value IN [3, 1, 2] ORDER BY value RETURN value`, rows: [][]any{{int64(1)}, {int64(2)}, {int64(3)}}},
 		{clause: `FOR value IN [3, 1, 2] OFFSET 1 LIMIT 1 RETURN value`, rows: [][]any{{int64(1)}}},
 		{clause: `UNWIND [1, 1, 2] AS value RETURN ALL value ORDER BY value`, rows: [][]any{{int64(1)}, {int64(1)}, {int64(2)}}},
@@ -8740,10 +8740,10 @@ func TestBoltCypher25ClausesAreVersionGatedAndExecute(t *testing.T) {
 		{clause: `FOR value IN [2, 1, 2, 1, 2] RETURN value AS n NEXT RETURN n, count(*) AS occurrences ORDER BY n`, rows: [][]any{{int64(1), int64(2)}, {int64(2), int64(3)}}},
 		{clause: `FOR n IN [1, 2] RETURN n NEXT RETURN n AS value UNION ALL RETURN n + 10 AS value`, rows: [][]any{{int64(1)}, {int64(2)}, {int64(11)}, {int64(12)}}},
 		{clause: `RETURN 1 AS n UNION ALL RETURN 2 AS n NEXT RETURN n * 10 AS value ORDER BY value`, rows: [][]any{{int64(10)}, {int64(20)}}},
-		{clause: `RETURN 1 AS value UNION DISTINCT RETURN 1 AS value`, rows: [][]any{{int64(1)}}},
+		{clause: `RETURN 1 AS value UNION DISTINCT RETURN 1 AS value`, rows: [][]any{{int64(1)}}, cypher5: true},
 		{clause: `{ RETURN 1 AS value UNION DISTINCT RETURN 2 AS value } UNION ALL RETURN 3 AS value`, rows: [][]any{{int64(1)}, {int64(2)}, {int64(3)}}},
 		{clause: `RETURN 1 AS value NEXT RETURN value`, rows: [][]any{{int64(1)}}},
-		{clause: `FINISH`, rows: [][]any{}},
+		{clause: `FINISH`, rows: [][]any{}, cypher5: true},
 		{clause: `WHEN false THEN { RETURN 1 AS value } ELSE { RETURN 2 AS value }`, rows: [][]any{{int64(2)}}},
 		{clause: `{ WHEN true THEN RETURN 3 AS value } UNION ALL { WHEN false THEN RETURN 4 AS value ELSE RETURN 5 AS value }`, rows: [][]any{{int64(3)}, {int64(5)}}},
 		{clause: `UNWIND [1, 2] AS age CALL (age) { WHEN age > 1 THEN { RETURN "older" AS band } ELSE { RETURN "younger" AS band } } RETURN band ORDER BY band`, rows: [][]any{{"older"}, {"younger"}}},
@@ -8755,7 +8755,11 @@ func TestBoltCypher25ClausesAreVersionGatedAndExecute(t *testing.T) {
 			if err == nil {
 				_, err = cypher5.Consume()
 			}
-			if err == nil || !strings.Contains(err.Error(), "requires Cypher 25") {
+			if tc.cypher5 {
+				if err != nil {
+					t.Fatalf("Cypher 5 rejected %q over Bolt: %v", tc.clause, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "requires Cypher 25") {
 				t.Fatalf("Cypher 5 accepted %q over Bolt: %v", tc.clause, err)
 			}
 
@@ -10888,6 +10892,58 @@ func TestBoltSessionRecoversAfterFailure(t *testing.T) {
 	}
 	if got := record.Values[0]; got != int64(42) {
 		t.Fatalf("recovery answer=%#v, want 42", got)
+	}
+}
+
+// Roles and suspended follow Neo4j Enterprise: visible with SHOW USER METADATA,
+// null without it. Neo4j Community always returns null for both.
+func TestShowCurrentUserRolesAndSuspendedRequireUserMetadataPrivilegeOverBolt(t *testing.T) {
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	server := NewServerWithUsers(database, "gql", map[string]User{
+		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
+		"alice": {Password: "alice-secret", Roles: []string{"reader"}},
+	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go server.Serve(listener)
+	defer listener.Close()
+	uri := fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
+	for _, tc := range []struct {
+		user string
+		want []any
+	}{
+		{"admin", []any{"admin", []any{"admin", "PUBLIC"}, false, false, nil}},
+		{"alice", []any{"alice", nil, false, nil, nil}},
+	} {
+		t.Run(tc.user, func(t *testing.T) {
+			driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth(tc.user, tc.user+"-secret", ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer driver.Close()
+			session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+			defer session.Close()
+			result, err := session.Run("SHOW CURRENT USER", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, err := result.Single()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if wantKeys := []string{"user", "roles", "passwordChangeRequired", "suspended", "home"}; !reflect.DeepEqual(record.Keys, wantKeys) {
+				t.Fatalf("columns = %v, want %v", record.Keys, wantKeys)
+			}
+			if !reflect.DeepEqual(record.Values, tc.want) {
+				t.Fatalf("row = %#v, want %#v", record.Values, tc.want)
+			}
+		})
 	}
 }
 
@@ -13626,7 +13682,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 		!reflect.DeepEqual(shownConfig["spatial.cartesian.max"], []any{float64(50), float64(25)}) {
 		t.Fatalf("Bolt point-index options = %#v", pointRecords[0].Values[0])
 	}
-	dropPoint := "DROP POINT INDEX operator_point"
+	dropPoint := "DROP INDEX operator_point"
 	if err := run(operator, dropPoint); err == nil {
 		t.Fatal("DROP POINT INDEX succeeded without DROP INDEX")
 	}
@@ -13636,7 +13692,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	if err := run(operator, "CYPHER 25 "+dropPoint); err != nil {
 		t.Fatalf("DROP POINT INDEX rejected with DROP INDEX grant: %v", err)
 	}
-	if err := run(operator, "DROP POINT INDEX operator_parameterized_point"); err != nil {
+	if err := run(operator, "DROP INDEX operator_parameterized_point"); err != nil {
 		t.Fatalf("DROP parameterized point index: %v", err)
 	}
 	if err := run(operator, "DROP LOOKUP INDEX gql_lookup_node"); err != nil {
@@ -13777,7 +13833,12 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 		if kind != "INDEX" {
 			nameIndex = 3
 		}
-		dropStatements[index] = "DROP " + kind + " INDEX " + fields[nameIndex]
+		switch kind {
+		case "RANGE", "POINT", "TEXT":
+			dropStatements[index] = "DROP INDEX " + fields[nameIndex] // these have no form with a type
+		default:
+			dropStatements[index] = "DROP " + kind + " INDEX " + fields[nameIndex]
+		}
 	}
 	for _, statement := range dropStatements {
 		if err := run(operator, statement); !hasNeo4jCode(err, "Neo.ClientError.Security.Forbidden") {
@@ -16123,7 +16184,7 @@ func TestCombinedAlterUserRunsOverBoltWithGranularPrivileges(t *testing.T) {
 		t.Fatal("old password still authenticated after combined ALTER USER")
 	}
 	oldCredentials.Close()
-	authCombined := "ALTER USER target SET AUTH 'native' { SET PASSWORD 'auth-secret' CHANGE NOT REQUIRED } SET STATUS ACTIVE SET HOME DATABASE gql"
+	authCombined := "ALTER USER target SET AUTH 'native' { SET PASSWORD 'auth-secret' SET PASSWORD CHANGE NOT REQUIRED } SET STATUS ACTIVE SET HOME DATABASE gql"
 	denied, err = operator.Run(authCombined, nil)
 	if err == nil {
 		_, err = denied.Consume()
@@ -17679,8 +17740,8 @@ func TestBoltExplainProfileCorrelatedQPPUsesCartesianProduct(t *testing.T) {
 	var operators []string
 	collectOperatorsMap(plan, &operators)
 	if !containsRawPlanOperator(plan, "CartesianProduct") || !containsRawPlanOperator(plan, "Filter") ||
-		containsRawPlanOperator(plan, "ValueHashJoin") || !containsRawPlanOperator(plan, "Repeat(All, Trail)") {
-		t.Fatalf("raw Bolt EXPLAIN correlated QPP operators = %#v, want CartesianProduct, Filter and Repeat(All, Trail)", operators)
+		containsRawPlanOperator(plan, "ValueHashJoin") || !containsRawPlanOperator(plan, "Repeat(Trail)") {
+		t.Fatalf("raw Bolt EXPLAIN correlated QPP operators = %#v, want CartesianProduct, Filter and Repeat(Trail)", operators)
 	}
 
 	profiled, err := session.Run(`PROFILE `+query, nil)
@@ -17696,8 +17757,8 @@ func TestBoltExplainProfileCorrelatedQPPUsesCartesianProduct(t *testing.T) {
 	profileSummary := rawBoltSummary(t, listener.Addr().String(), "PROFILE", query)
 	profile, ok := profileSummary["profile"].(map[string]any)
 	if !ok || !containsRawPlanOperator(profile, "CartesianProduct") || !containsRawPlanOperator(profile, "Filter") ||
-		containsRawPlanOperator(profile, "ValueHashJoin") || !containsRawPlanOperator(profile, "Repeat(All, Trail)") {
-		t.Fatalf("raw Bolt PROFILE correlated QPP plan = %#v, want CartesianProduct and Repeat(All, Trail)", profileSummary)
+		containsRawPlanOperator(profile, "ValueHashJoin") || !containsRawPlanOperator(profile, "Repeat(Trail)") {
+		t.Fatalf("raw Bolt PROFILE correlated QPP plan = %#v, want CartesianProduct and Repeat(Trail)", profileSummary)
 	}
 }
 

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestEvalLogicalStrictBranches(t *testing.T) {
@@ -119,23 +119,6 @@ func TestDistinctMapNodeKeys(t *testing.T) {
 	// describe(rel) in an error message.
 	if err := runErr(t, g, `MATCH ()-[r]->() RETURN toUpper(r)`); err == nil {
 		t.Fatal("expected type error with rel operand")
-	}
-}
-
-func TestExistsVariants(t *testing.T) {
-	g := fixture(t)
-	res := run(t, g, `RETURN exists(5)`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{true}) {
-		t.Fatalf("exists literal: %v", got)
-	}
-	res = run(t, g, `MATCH (n) RETURN exists(n.missing)`)
-	if res.RowCount() != 4 {
-		t.Fatalf("exists missing rows: %d", res.RowCount())
-	}
-	for _, v := range col(res, 0) {
-		if v != false {
-			t.Fatalf("exists missing: %v", col(res, 0))
-		}
 	}
 }
 

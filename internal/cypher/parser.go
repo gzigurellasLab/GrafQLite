@@ -110,6 +110,7 @@ func (p *parser) parseQuery() (*Query, error) {
 	}
 	if p.at(tLBrace) {
 		p.pos++
+		p.requiresCypher25 = true
 		grouped, err := p.parseQuery()
 		if err != nil {
 			return nil, err
@@ -145,14 +146,11 @@ func (p *parser) parseQuery() (*Query, error) {
 	if p.atKw("union") {
 		p.pos++
 		all := false
-		explicitDistinct := false
 		if p.atKw("all") {
 			p.pos++
 			all = true
 		} else if p.atKw("distinct") {
 			p.pos++
-			explicitDistinct = true
-			p.requiresCypher25 = true
 		}
 		right, err := p.parseQuery()
 		if err != nil {
@@ -168,13 +166,13 @@ func (p *parser) parseQuery() (*Query, error) {
 				Explain:          left.Explain,
 				Profile:          left.Profile,
 				CypherVersion:    left.CypherVersion,
-				RequiresCypher25: left.RequiresCypher25 || explicitDistinct || right.RequiresCypher25,
+				RequiresCypher25: left.RequiresCypher25 || right.RequiresCypher25,
 				Options:          left.Options,
 			}
 		} else {
 			q.Union = right
 			q.UnionAll = all
-			q.RequiresCypher25 = q.RequiresCypher25 || explicitDistinct || right.RequiresCypher25
+			q.RequiresCypher25 = q.RequiresCypher25 || right.RequiresCypher25
 		}
 		// NEXT after a UNION applies to the combined table, not just the
 		// recursively parsed right-hand branch. Hoist that continuation onto
@@ -233,27 +231,19 @@ func tokenStart(t token) int {
 // because GrafQLite has one embedded execution engine. EXPLAIN/PROFILE and
 // CYPHER prefixes are parsed so portable queries reach the engine.
 func (p *parser) parsePrefixes(q *Query) error {
-	for p.atKw("explain") || p.atKw("profile") {
-		if q.Explain || q.Profile {
-			return fmt.Errorf("cypher: EXPLAIN and PROFILE are mutually exclusive and may only appear once")
-		}
-		if p.atKw("explain") {
-			q.Explain = true
-		} else {
-			q.Profile = true
-		}
-		p.pos++
+	if err := p.parseExecutionMode(q); err != nil {
+		return err
 	}
 	if !p.atKw("cypher") {
 		return nil
 	}
 	p.pos++
-	if p.at(tNumber) || ((p.at(tIdent) || p.at(tKeyword)) && p.peekN(1).kind != tEq) {
+	if p.at(tNumber) || ((p.at(tIdent) || p.at(tKeyword)) && !p.atExecutionMode() && p.peekN(1).kind != tEq) {
 		q.CypherVersion = p.next().text
 		p.cypherVersion = q.CypherVersion
 	}
 	q.Options = map[string]string{}
-	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() {
+	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() && !p.atExecutionMode() {
 		name, err := p.expectName("CYPHER option")
 		if err != nil {
 			return err
@@ -273,6 +263,25 @@ func (p *parser) parsePrefixes(q *Query) error {
 		// A second bare token is not a valid option and is more likely the
 		// first clause, so leave it for the regular parser.
 		return fmt.Errorf("cypher: expected '=' after CYPHER option %q", name)
+	}
+	return p.parseExecutionMode(q)
+}
+
+func (p *parser) atExecutionMode() bool {
+	return p.atKw("explain") || p.atKw("profile")
+}
+
+func (p *parser) parseExecutionMode(q *Query) error {
+	for p.atExecutionMode() {
+		if q.Explain || q.Profile {
+			return fmt.Errorf("cypher: EXPLAIN and PROFILE are mutually exclusive and may only appear once")
+		}
+		if p.atKw("explain") {
+			q.Explain = true
+		} else {
+			q.Profile = true
+		}
+		p.pos++
 	}
 	return nil
 }
@@ -417,6 +426,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
+		foldWrittenLabels(patterns)
 		return CreateClause{Patterns: patterns}, nil
 	case p.atKw("insert"):
 		p.pos++
@@ -461,7 +471,6 @@ func (p *parser) parseOneClause() (Clause, error) {
 		return DeleteClause{Detach: true, Items: items}, nil
 	case p.atKw("nodetach"):
 		p.pos++
-		p.requiresCypher25 = true
 		if err := p.expectKw("delete"); err != nil {
 			return nil, err
 		}
@@ -508,7 +517,6 @@ func (p *parser) parseOneClause() (Clause, error) {
 		}
 		return WithClause{Projection: proj}, nil
 	case p.atKw("order") || p.atKw("skip") || p.atKw("offset") || p.atKw("limit"):
-		p.requiresCypher25 = true
 		proj, err := p.parseStandaloneOrderPage()
 		if err != nil {
 			return nil, err
@@ -582,7 +590,6 @@ func (p *parser) parseOneClause() (Clause, error) {
 		return NextClause{}, nil
 	case p.atKw("finish"):
 		p.pos++
-		p.requiresCypher25 = true
 		return FinishClause{}, nil
 	case p.atKw("foreach"):
 		p.pos++
@@ -634,7 +641,6 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 	if hint.Kind == "INDEX" && p.atWord("seek") {
 		hint.Seek = true
 		p.pos++
-		p.requiresCypher25 = true
 	}
 	var err error
 	if hint.Variable, err = p.expectName("planner hint variable"); err != nil {
@@ -802,6 +808,7 @@ func (p *parser) parseMerge() (Clause, error) {
 	if err != nil {
 		return nil, err
 	}
+	foldWrittenLabels([]Pattern{pat})
 	c := MergeClause{Pattern: pat}
 	for p.atKw("on") {
 		p.pos++
@@ -1153,7 +1160,7 @@ func (p *parser) isPredicateAllCall() bool {
 		strings.EqualFold(p.peekN(3).text, "in")
 }
 
-// parseStandaloneOrderPage parses the Cypher 25 pipeline form ORDER BY,
+// parseStandaloneOrderPage parses the pipeline form ORDER BY,
 // OFFSET/SKIP, and LIMIT. The grammar permits ORDER BY followed by an optional
 // offset and limit, or an offset followed by an optional limit.
 func (p *parser) parseStandaloneOrderPage() (Projection, error) {

@@ -1,7 +1,7 @@
 package db
 
 import (
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"sort"
 	"strconv"
 	"strings"

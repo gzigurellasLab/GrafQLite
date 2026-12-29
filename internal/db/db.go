@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
-	"github.com/gzigurella/GrafQLite/internal/storage"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -236,6 +236,15 @@ func (d *DB) Path() string { return d.ds.Path() }
 
 // Info returns the persistent identity metadata for this database.
 func (d *DB) Info() DatabaseInfo { return d.info }
+
+// LastCommittedLSN returns the log position of the last committed graph write.
+// It is persistent if it never goes back: a directory database counts from zero
+// again when it is opened after a checkpoint.
+func (d *DB) LastCommittedLSN() (lsn uint64, persistent bool) {
+	lsn, _ = d.ds.Snapshot()
+	_, persistent = d.ds.(*storage.SingleFileStore)
+	return lsn, persistent
+}
 
 // LoadMetadata reads an application metadata value. Directory databases use
 // a durable sidecar file; single-file databases store the same value inside

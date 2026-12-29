@@ -2,8 +2,8 @@ package db
 
 import (
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"reflect"
 	"strings"
 	"time"
@@ -261,7 +261,7 @@ func sameVectorIndexSchema(left, right graph.VectorIndex) bool {
 		left.DefaultSearchExpansionFactor == right.DefaultSearchExpansionFactor
 }
 
-func (d *DB) dropFulltextIndex(name string, ifExists bool) error {
+func (d *DB) dropFulltextIndex(name string, ifExists bool) (bool, error) {
 	d.constraintsMu.Lock()
 	defer d.constraintsMu.Unlock()
 	next := make([]graph.FulltextIndex, 0, len(d.fulltext))
@@ -275,19 +275,19 @@ func (d *DB) dropFulltextIndex(name string, ifExists bool) error {
 	}
 	if !found {
 		if ifExists {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("full-text index `%s` does not exist", name)
+		return false, fmt.Errorf("full-text index `%s` does not exist", name)
 	}
 	if err := persistSchemaListTo(d.schemaStore, fulltextCatalogName, next); err != nil {
-		return err
+		return false, err
 	}
 	d.fulltext = next
 	d.catalog.DeleteFulltext(name)
-	return nil
+	return true, nil
 }
 
-func (d *DB) dropVectorIndex(name string, ifExists bool) error {
+func (d *DB) dropVectorIndex(name string, ifExists bool) (bool, error) {
 	d.constraintsMu.Lock()
 	defer d.constraintsMu.Unlock()
 	next := make([]graph.VectorIndex, 0, len(d.vector))
@@ -301,16 +301,16 @@ func (d *DB) dropVectorIndex(name string, ifExists bool) error {
 	}
 	if !found {
 		if ifExists {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("vector index `%s` does not exist", name)
+		return false, fmt.Errorf("vector index `%s` does not exist", name)
 	}
 	if err := persistSchemaListTo(d.schemaStore, vectorCatalogName, next); err != nil {
-		return err
+		return false, err
 	}
 	d.vector = next
 	d.catalog.DeleteVector(name)
-	return nil
+	return true, nil
 }
 
 // IsolationLevel selects how a read transaction observes committed data. Both levels are backed by MVCC

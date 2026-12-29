@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestVectorConstructorValidationEdges(t *testing.T) {

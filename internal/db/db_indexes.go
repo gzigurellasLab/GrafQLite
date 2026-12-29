@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func (d *DB) createConstraint(c uniqueConstraint) (string, error) {
@@ -416,7 +416,7 @@ func sameGraphTypeConstraintSchema(graphConstraint graphTypeConstraint, constrai
 	}
 }
 
-func (d *DB) dropConstraint(name string, ifExists bool) error {
+func (d *DB) dropConstraint(name string, ifExists bool) (bool, error) {
 	d.constraintsMu.Lock()
 	defer d.constraintsMu.Unlock()
 	next := make([]uniqueConstraint, 0, len(d.constraints))
@@ -430,15 +430,15 @@ func (d *DB) dropConstraint(name string, ifExists bool) error {
 	}
 	if !found {
 		if ifExists {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("constraint `%s` does not exist", name)
+		return false, fmt.Errorf("constraint `%s` does not exist", name)
 	}
 	if err := persistConstraintsTo(d.schemaStore, next); err != nil {
-		return err
+		return false, err
 	}
 	d.constraints = next
-	return nil
+	return true, nil
 }
 
 func (d *DB) showConstraints() *cypher.Result {
@@ -668,7 +668,7 @@ func (d *DB) schemaIndexNameExists(name string) bool {
 	return false
 }
 
-func (d *DB) dropIndex(name string, ifExists bool) error {
+func (d *DB) dropIndex(name string, ifExists bool) (bool, error) {
 	d.constraintsMu.Lock()
 	defer d.constraintsMu.Unlock()
 	lookupNext := make([]propertyIndex, 0, len(d.lookupIndexes))
@@ -682,10 +682,10 @@ func (d *DB) dropIndex(name string, ifExists bool) error {
 	}
 	if lookupFound {
 		if err := persistSchemaListTo(d.schemaStore, lookupIndexesCatalogName, lookupNext); err != nil {
-			return err
+			return false, err
 		}
 		d.lookupIndexes = lookupNext
-		return nil
+		return true, nil
 	}
 	next := make([]propertyIndex, 0, len(d.indexes))
 	found := false
@@ -698,16 +698,16 @@ func (d *DB) dropIndex(name string, ifExists bool) error {
 	}
 	if !found {
 		if ifExists {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("index `%s` does not exist", name)
+		return false, fmt.Errorf("index `%s` does not exist", name)
 	}
 	if err := persistIndexesTo(d.schemaStore, next); err != nil {
-		return err
+		return false, err
 	}
 	d.indexes = next
 	d.catalog.SetPropertyIndexes(propertyIndexesForCatalog(next))
-	return nil
+	return true, nil
 }
 
 func propertyIndexesForCatalog(indexes []propertyIndex) []graph.PropertyIndex {
@@ -774,7 +774,7 @@ func normalizeIndexConfig(source map[string]any) map[string]any {
 // dropAnyIndex implements Neo4j's generic DROP INDEX spelling.  The
 // type-specific forms remain available, but Neo4j accepts the generic form
 // for range, text, full-text, and vector indexes alike.
-func (d *DB) dropAnyIndex(name string, ifExists bool) error {
+func (d *DB) dropAnyIndex(name string, ifExists bool) (bool, error) {
 	d.constraintsMu.RLock()
 	fulltext := false
 	vector := false

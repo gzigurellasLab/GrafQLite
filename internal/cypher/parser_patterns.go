@@ -244,8 +244,10 @@ func (p *parser) legacyShortestPathSelector() (string, bool) {
 	}
 }
 
+// parsePathSelector parses the selectors of both languages. Cypher 5 has them
+// too, but without path modes, parameter counts, or a bare SHORTEST.
 func (p *parser) parsePathSelector(pattern *Pattern) error {
-	p.requiresCypher25 = true
+	bareShortest := false
 	p.selectivePathSelector = true
 	switch {
 	case p.atKw("any"):
@@ -282,7 +284,9 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 		p.pos++
 		pattern.PathSelector = "SHORTEST"
 		pattern.PathSelectorCount = 1
+		bareShortest = !p.at(tNumber)
 		if p.at(tParam) {
+			p.requiresCypher25 = true
 			count, err := p.parseExpr()
 			if err != nil {
 				return err
@@ -298,6 +302,7 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 		}
 	}
 	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
+		p.requiresCypher25 = true
 		pattern.PathMode = strings.ToUpper(p.next().text)
 	}
 	if (p.at(tIdent) || p.at(tKeyword)) && (strings.EqualFold(p.peek().text, "path") || strings.EqualFold(p.peek().text, "paths")) {
@@ -306,6 +311,9 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 	if pattern.PathSelector == "SHORTEST" && (p.at(tIdent) || p.at(tKeyword)) && (strings.EqualFold(p.peek().text, "group") || strings.EqualFold(p.peek().text, "groups")) {
 		p.pos++
 		pattern.PathSelector = "SHORTEST_GROUPS"
+	}
+	if bareShortest && pattern.PathSelector == "SHORTEST" {
+		p.requiresCypher25 = true
 	}
 	return nil
 }
@@ -486,6 +494,44 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	return e, nil
 }
 
+// foldWrittenLabels turns the label conjunctions that CREATE and MERGE accept,
+// such as :A&B and :$all(labels), into the plain and dynamic label lists that
+// the write executors apply. Any other label expression stays in place and is
+// rejected by checkWritePatterns.
+func foldWrittenLabels(patterns []Pattern) {
+	for _, pattern := range patterns {
+		for index, element := range pattern.Elements {
+			node, ok := element.(NodeElem)
+			if !ok || node.LabelExpr == nil {
+				continue
+			}
+			labels, dynamic, ok := writtenLabels(*node.LabelExpr)
+			if !ok {
+				continue
+			}
+			node.Labels = append(node.Labels, labels...)
+			node.DynamicLabels = append(node.DynamicLabels, dynamic...)
+			node.LabelExpr = nil
+			pattern.Elements[index] = node
+		}
+	}
+}
+
+func writtenLabels(expression LabelExpr) (labels []string, dynamic []Expr, ok bool) {
+	switch {
+	case expression.Op == "name":
+		return []string{expression.Name}, nil, true
+	case expression.Op == "dynamic" && expression.DynamicMode != "any":
+		return nil, []Expr{expression.Dynamic}, true
+	case expression.Op == "and":
+		left, leftDynamic, leftOK := writtenLabels(*expression.Left)
+		right, rightDynamic, rightOK := writtenLabels(*expression.Right)
+		return append(left, right...), append(leftDynamic, rightDynamic...), leftOK && rightOK
+	default:
+		return nil, nil, false
+	}
+}
+
 func (p *parser) labelExprAhead() bool {
 	for i := 0; ; i++ {
 		t := p.peekN(i)
@@ -500,6 +546,12 @@ func (p *parser) labelExprAhead() bool {
 			return false
 		}
 	}
+}
+
+func labelExprHasDynamicMode(expression LabelExpr) bool {
+	return expression.DynamicMode != "" ||
+		expression.Left != nil && labelExprHasDynamicMode(*expression.Left) ||
+		expression.Right != nil && labelExprHasDynamicMode(*expression.Right)
 }
 
 func (p *parser) parseLabelOr() (LabelExpr, error) {
@@ -571,7 +623,6 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 		mode := strings.ToLower(p.next().text)
 		switch mode {
 		case "any", "all":
-			p.requiresCypher25 = true
 		default:
 			return LabelExpr{}, fmt.Errorf("cypher: unsupported dynamic label predicate $%s", mode)
 		}

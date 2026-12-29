@@ -2,7 +2,7 @@ package webserver
 
 import (
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"net/http"
 	"strings"
 	"time"

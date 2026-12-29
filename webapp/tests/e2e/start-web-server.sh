@@ -14,8 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-server_bin="$tmp/graphdb"
-go build -o "$server_bin" ./cmd/graphdb
+server_bin="$(bash "$(dirname "${BASH_SOURCE[0]}")/build-web-server.sh")"
 
 "$server_bin" query "$tmp/graph.db" \
   'CREATE (:Person {name:"Alice", age:30})' >/dev/null

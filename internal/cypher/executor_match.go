@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 const matchUsedRelationshipsBinding = "\x00gqlite.matchUsedRelationships"
@@ -379,7 +379,7 @@ func interiorRelationshipRanksFromProfilePlan(plan map[string]any, pattern Patte
 		kind, _ := operator["operatorType"].(string)
 		index, hasIndex := operator["__gqlProfileRelationshipIndex"].(int)
 		if hasIndex && index > 0 && index < len(pattern.Elements) && index%2 == 1 &&
-			(kind == "Expand(All)" || kind == "Expand(Into)" || kind == "DirectedRelationshipTypeScan") {
+			(kind == "Expand(All)" || kind == "Expand(Into)" || kind == "DirectedRelationshipTypeScan" || kind == "DirectedUnionRelationshipTypesScan") {
 			if relationship, ok := pattern.Elements[index].(RelElem); ok {
 				details := ""
 				if args, ok := operator["args"].(map[string]any); ok {

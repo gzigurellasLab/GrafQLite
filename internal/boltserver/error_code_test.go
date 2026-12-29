@@ -58,7 +58,7 @@ func TestBoltErrorCode(t *testing.T) {
 		{"temporal missing field", "No such field: seconds", "Neo.ClientError.Statement.ArgumentError"},
 		{"unsupported temporal constructor", "cypher: Not supported: epochSeconds", "Neo.ClientError.Statement.TypeError"},
 		{"dynamic token type", "dynamic label must evaluate to a string or list", "Neo.ClientError.Statement.TypeError"},
-		{"unknown temporal field", "unknown field: seconds", "Neo.ClientError.Statement.ArgumentError"},
+		{"duration unknown field", "cypher: Unknown field: foo", "Neo.DatabaseError.Statement.ExecutionFailed"},
 		{"unsupported property value type", "unsupported property value type: channel", "Neo.ClientError.Statement.TypeError"},
 		{"heterogeneous property array", "list element 1: property arrays must contain values of the same type", "Neo.ClientError.Statement.TypeError"},
 		{"toInteger oversized string", "cypher: toInteger() InvalidArgumentValue: integer, 9223372036854775808, is too large", "Neo.ClientError.Statement.TypeError"},
@@ -233,6 +233,35 @@ func TestBoltFailureGQLMetadataForSinglePrimaryDeallocation(t *testing.T) {
 	forbidden := boltFailureGQLMetadata("Neo.ClientError.Security.Forbidden", "permission denied")
 	if forbidden["gql_status"] != "42NFF" || forbidden["description"] != "error: syntax error or access rule violation - permission/access denied. Access denied, see the security logs for details." {
 		t.Fatalf("forbidden error metadata = %#v", forbidden)
+	}
+}
+
+// Neo4j 5.x raises an internal error for an unknown duration() component, but a
+// client ArgumentError for the other temporal constructors.
+func TestBoltTemporalUnknownFieldErrorCodesOverWire(t *testing.T) {
+	uri, cleanup := startServer(t)
+	defer cleanup()
+	drv := newDriver(t, uri)
+	defer drv.Close()
+	for _, tc := range []struct{ expression, want string }{
+		{"duration({days: 1, foo: 1})", "Neo.DatabaseError.Statement.ExecutionFailed"},
+		{"date({year: 2024, month: 2, day: 29, foo: 1})", "Neo.ClientError.Statement.ArgumentError"},
+		{"time({hour: 12, seconds: 14})", "Neo.ClientError.Statement.ArgumentError"},
+		{"localtime({hour: 12, seconds: 14})", "Neo.ClientError.Statement.ArgumentError"},
+		{"datetime({year: 2024, month: 2, day: 29, foo: 1})", "Neo.ClientError.Statement.ArgumentError"},
+		{"localdatetime({year: 2024, month: 2, day: 29, foo: 1})", "Neo.ClientError.Statement.ArgumentError"},
+	} {
+		t.Run(tc.expression, func(t *testing.T) {
+			session := drv.NewSession(neo4j.SessionConfig{AccessMode: neo4j.AccessModeRead})
+			defer session.Close()
+			result, err := session.Run("RETURN "+tc.expression+" AS invalid", nil)
+			if err == nil {
+				_, err = result.Consume()
+			}
+			if !hasNeo4jCode(err, tc.want) {
+				t.Fatalf("error = %v; want %s", err, tc.want)
+			}
+		})
 	}
 }
 

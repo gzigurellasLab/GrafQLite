@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestPlannerIndexHintValidationPaths(t *testing.T) {
@@ -36,12 +36,17 @@ func TestPlannerIndexHintValidationPaths(t *testing.T) {
 	if err := validatePlannerIndexHints(graphWithCatalog, makeQuery(MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "JOIN", JoinVars: []string{"n"}}}})); err != nil {
 		t.Fatalf("non-index hint validation = %v", err)
 	}
-	if err := validatePlannerIndexHints(nil, makeQuery(valid)); err == nil {
-		t.Fatal("index hint without graph/catalog was accepted")
+	if statuses := missingHintedIndexStatuses(graphWithCatalog, makeQuery(valid)); len(statuses) != 0 {
+		t.Fatalf("usable index hint statuses = %#v, want none", statuses)
 	}
-	withoutCatalog := graph.New()
-	if err := validatePlannerIndexHints(withoutCatalog, makeQuery(valid)); err == nil {
-		t.Fatal("index hint without a schema catalog was accepted")
+	// Neo4j 5.26 runs a query whose hinted index does not exist and warns.
+	for name, g := range map[string]*graph.Graph{"nil graph": nil, "graph without a schema catalog": graph.New()} {
+		if err := validatePlannerIndexHints(g, makeQuery(valid)); err != nil {
+			t.Fatalf("missing-index hint validation with %s = %v", name, err)
+		}
+		if statuses := missingHintedIndexStatuses(g, makeQuery(valid)); len(statuses) != 1 {
+			t.Fatalf("missing-index hint statuses with %s = %#v, want one", name, statuses)
+		}
 	}
 	for _, test := range []struct {
 		name  string
@@ -49,7 +54,7 @@ func TestPlannerIndexHintValidationPaths(t *testing.T) {
 	}{
 		{name: "unknown variable", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "missing", Token: "Person", Properties: []string{"name"}}}, Where: equality}},
 		{name: "unknown label", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "n", Token: "Other", Properties: []string{"name"}}}, Where: equality}},
-		{name: "missing index", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "n", Token: "Person", Properties: []string{"age"}}}, Where: equality}},
+		{name: "missing index without a predicate on its property", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "n", Token: "Person", Properties: []string{"age"}}}, Where: equality}},
 		{name: "unconstrained property", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{hint}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -131,6 +136,63 @@ func TestPlannerIndexHintValidationPaths(t *testing.T) {
 	}
 }
 
+// The expected texts were read from Neo4j Community 5.26 over Bolt.
+func TestMissingHintedIndexRunsQueryAndWarns(t *testing.T) {
+	g := graph.New()
+	catalog := graph.NewIndexCatalog()
+	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "hp_text", Label: "HP", Property: "t", Type: "TEXT"}})
+	g.SetIndexCatalog(catalog)
+	if _, err := Exec(g, mustParse(t, `CREATE (:HP {a: 1, t: "abc"})-[:HR {w: 1}]->(:HP {a: 2})`)); err != nil {
+		t.Fatal(err)
+	}
+	const rangeOnA = "RANGE INDEX FOR (`n`:`HP`) ON (`n`.`a`)"
+	for _, test := range []struct {
+		query string
+		rows  [][]any
+		plans []string
+		specs []string
+	}{
+		{"MATCH (n:HP) USING RANGE INDEX n:HP(a) WHERE n.a >= 0 RETURN n.a ORDER BY n.a", [][]any{{int64(1)}, {int64(2)}}, []string{"RANGE INDEX :HP(a)"}, []string{rangeOnA}},
+		{"PROFILE MATCH (n:HP) USING RANGE INDEX n:HP(a) WHERE n.a >= 0 RETURN n.a ORDER BY n.a", [][]any{{int64(1)}, {int64(2)}}, []string{"RANGE INDEX :HP(a)"}, []string{rangeOnA}},
+		{"EXPLAIN MATCH (n:HP) USING RANGE INDEX n:HP(a) WHERE n.a >= 0 RETURN n.a", nil, []string{"RANGE INDEX :HP(a)"}, []string{rangeOnA}},
+		{"MATCH (n:HP) USING INDEX n:HP(a) WHERE n.a = 1 RETURN n.a", [][]any{{int64(1)}}, []string{"INDEX :HP(a)"}, []string{"INDEX FOR (`n`:`HP`) ON (`n`.`a`)"}},
+		{"MATCH (n:HP) USING TEXT INDEX n:HP(a) WHERE n.a STARTS WITH 'x' RETURN n.a", [][]any{}, []string{"TEXT INDEX :HP(a)"}, []string{"TEXT INDEX FOR (`n`:`HP`) ON (`n`.`a`)"}},
+		{"MATCH (n:HP)-[r:HR]->() USING RANGE INDEX r:HR(w, a) WHERE r.w = 1 AND r.a = 2 RETURN n.a", [][]any{}, []string{"RANGE INDEX :HR(w, a)"}, []string{"RANGE INDEX FOR ()-[`r`:`HR`]-() ON (`r`.`w`, `r`.`a`)"}},
+		{"MATCH (n:HP) USING RANGE INDEX n:HP(a) WHERE n.a = 1 CALL () { MATCH (m:HP) USING RANGE INDEX m:HP(a) WHERE m.a >= 0 RETURN count(m) AS c } RETURN n.a, c", [][]any{{int64(1), int64(2)}}, []string{"RANGE INDEX :HP(a)", "RANGE INDEX :HP(a)"}, []string{rangeOnA, "RANGE INDEX FOR (`m`:`HP`) ON (`m`.`a`)"}},
+		// A hint without an index type is satisfied by any property index.
+		{"MATCH (n:HP) USING INDEX n:HP(t) WHERE n.t STARTS WITH 'a' RETURN n.a", [][]any{{int64(1)}}, nil, nil},
+	} {
+		result, err := Exec(g, mustParse(t, test.query))
+		if err != nil {
+			t.Errorf("%s: %v", test.query, err)
+			continue
+		}
+		if len(result.Rows) != len(test.rows) || len(test.rows) != 0 && !reflect.DeepEqual(result.Rows, test.rows) {
+			t.Errorf("%s rows = %#v, want %#v", test.query, result.Rows, test.rows)
+		}
+		if len(result.Statuses) != len(test.specs) {
+			t.Errorf("%s statuses = %#v, want %d", test.query, result.Statuses, len(test.specs))
+			continue
+		}
+		for index, spec := range test.specs {
+			want := map[string]any{
+				"gql_status":         "01N31",
+				"neo4j_code":         "Neo.ClientNotification.Schema.HintedIndexNotFound",
+				"title":              "The request (directly or indirectly) referred to an index that does not exist.",
+				"description":        "The hinted index does not exist, please check the schema (index is: " + spec + ")",
+				"status_description": "warn: hinted index does not exist. Unable to create a plan with '" + test.plans[index] + "' because the index does not exist.",
+				"diagnostic_record": map[string]any{
+					"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+					"_classification": "HINT", "_severity": "WARNING",
+				},
+			}
+			if !reflect.DeepEqual(result.Statuses[index], want) {
+				t.Errorf("%s status %d = %#v, want %#v", test.query, index, result.Statuses[index], want)
+			}
+		}
+	}
+}
+
 func TestOptionalJoinHintBuildsIndependentHashJoinRHS(t *testing.T) {
 	g := graph.New()
 	if _, err := Exec(g, mustParse(t, `CREATE (:Scientist {name: "Ada"})-[:RESEARCHED]->(:Science {name: "Logic"}), (:Scientist {name: "Grace"}), (:Scientist {name: "Edsger"})-[:RESEARCHED]->(:Science {name: "Algorithms"})`)); err != nil {
@@ -176,7 +238,12 @@ func TestOptionalJoinHintBuildsIndependentHashJoinRHS(t *testing.T) {
 	if filter := profileParentOfOperatorType(profiled.Profile, "DirectedRelationshipTypeScan"); filter != nil && filter["operatorType"] == "Filter" {
 		measuredBranchHits += filter["dbHits"].(int64)
 	}
-	if len(profiled.OperatorMeasurements) < 2 || measuredBranchHits != profiled.OperatorMeasurements[1].DBHits {
+	if len(profiled.OperatorMeasurements) < 2 || len(profiled.OperatorMeasurements[1].MatchPatternHits) != 1 {
+		t.Fatalf("PROFILE RHS was not measured: %#v", profiled.OperatorMeasurements)
+	}
+	// SLOTTED does not report the label-token lookups in the raw measurement.
+	measuredBranchHits += profiled.OperatorMeasurements[1].MatchPatternHits[0].TypeScanEndpointLabelTokenHits
+	if measuredBranchHits != profiled.OperatorMeasurements[1].DBHits {
 		t.Fatalf("PROFILE RHS dbHits %d do not reconcile with measured MATCH work: %#v", measuredBranchHits, profiled.OperatorMeasurements)
 	}
 }
@@ -443,7 +510,7 @@ func TestOptionalJoinHintSupportsStaticLabelExpressions(t *testing.T) {
 		want                             [][]any
 	}{
 		{name: "union", pattern: "(a:JoinExprA|JoinExprB)", operator: "UnionNodeByLabelsScan", details: "JoinExprA|JoinExprB", want: [][]any{{"a-only", nil}, {"b-only", nil}, {"both", "matched"}}},
-		{name: "intersection", pattern: "(a:JoinExprA&JoinExprShared)", operator: "Filter", details: "a:JoinExprA", projectedIntersection: true, want: [][]any{{"both", "matched"}}},
+		{name: "intersection", pattern: "(a:JoinExprA&JoinExprShared)", operator: "Filter", details: "a:JoinExprShared", projectedIntersection: true, want: [][]any{{"both", "matched"}}},
 		{name: "subtraction", pattern: "(a:JoinExprA&!JoinExprShared)", operator: "SubtractionNodeByLabelsScan", details: "JoinExprA&!JoinExprShared", want: [][]any{{"a-only", nil}}},
 	}
 	for _, test := range queries {
@@ -467,17 +534,13 @@ func TestOptionalJoinHintSupportsStaticLabelExpressions(t *testing.T) {
 					plan = result.Profile
 				}
 				if prefix != "" {
-					joinType := "NodeRightOuterHashJoin"
-					if test.projectedIntersection {
-						joinType = "NodeLeftOuterHashJoin"
-					}
-					join := findPlanOperatorByType(plan, joinType)
+					join := findPlanOperatorByType(plan, "NodeRightOuterHashJoin")
 					if join == nil {
 						t.Fatalf("%s did not expose the label-expression hash join: %#v", prefix, plan)
 					}
 					if test.projectedIntersection {
 						children := join["children"].([]any)
-						input := children[0].(map[string]any)
+						input := children[1].(map[string]any)
 						scan := findPlanOperatorByType(input, "NodeByLabelScan")
 						if input["operatorType"] != "Filter" || !strings.Contains(fmt.Sprint(input["args"]), "a:JoinExprShared") || scan == nil ||
 							scan["args"].(map[string]any)["Details"] != "a:JoinExprA" {
@@ -1582,7 +1645,9 @@ func TestOptionalJoinHintBuildsMultiHopHashJoinRHS(t *testing.T) {
 		t.Fatalf("EXPLAIN emitted %d fixed-path expansions, want 2: %#v", planExpansions, join)
 	}
 
-	profiled, err := Exec(g, mustParse(t, `PROFILE `+hinted))
+	// SLOTTED charges whole relationship chains (checked below), so only the
+	// PIPELINED counters reconcile with the raw measurement.
+	profiled, err := Exec(g, mustParse(t, `PROFILE CYPHER runtime=pipelined `+hinted))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1642,6 +1707,16 @@ func TestOptionalJoinHintBuildsMultiHopHashJoinRHS(t *testing.T) {
 		}
 		t.Fatalf("PROFILE branch dbHits do not reconcile: scan=%d expansions=%d optional=%d (scan=%#v expansions=%#v)", scanHits, expansionHits, optionalHits, right, expansions)
 	}
+
+	slotted, err := Exec(g, mustParse(t, `PROFILE CYPHER runtime=slotted `+hinted))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Paper chains: 1+2 and 1+1. Scientist chains: 1+1, 1+1 and 1.
+	about, authored := findPlanOperatorsByType(slotted.Profile, "Expand(All)")[0], findPlanOperatorsByType(slotted.Profile, "Expand(All)")[1]
+	if about["dbHits"] != int64(5) || authored["dbHits"] != int64(5) {
+		t.Fatalf("SLOTTED multi-hop chain reads = %v/%v, want 5/5", about["dbHits"], authored["dbHits"])
+	}
 }
 
 func TestOptionalJoinHintSeedsFromSelectiveFirstRelationship(t *testing.T) {
@@ -1673,12 +1748,12 @@ func TestOptionalJoinHintSeedsFromSelectiveFirstRelationship(t *testing.T) {
 		t.Fatalf("PROFILE plan omitted the measured first-edge relationship scan and suffix expansion: %#v", result.Profile)
 	}
 	cache := findPlanOperatorByType(result.Profile, "CacheProperties")
-	if cache == nil || cache["args"].(map[string]any)["Details"] != "cache[t.name], cache[s.name], cache[p.title]" || cache["rows"] != int64(2) || cache["dbHits"] != int64(12) {
-		t.Fatalf("PROFILE optional-branch property cache = %#v; want pattern-endpoint cache order, two rows, and two reads per cached property", cache)
+	if cache == nil || cache["args"].(map[string]any)["Details"] != "cache[t.name], cache[s.name], cache[p.title]" || cache["rows"] != int64(2) || cache["dbHits"] != int64(6) {
+		t.Fatalf("PROFILE optional-branch property cache = %#v; want pattern-endpoint cache order, two rows, and one read per cached property", cache)
 	}
 	projections := findPlanOperatorsByType(result.Profile, "Projection")
-	if len(projections) != 2 || projections[0]["dbHits"] != int64(0) || projections[1]["dbHits"] != int64(2) {
-		t.Fatalf("PROFILE should separate the output projection from Neo4j's two measured sort-key property hits: %#v", projections)
+	if len(projections) != 2 || projections[0]["dbHits"] != int64(0) || projections[1]["dbHits"] != int64(1) {
+		t.Fatalf("PROFILE should separate the output projection from Neo4j's sort-key property hit for the unmatched row: %#v", projections)
 	}
 	scan := findPlanOperatorByType(result.Profile, "DirectedRelationshipTypeScan")
 	if scan == nil || scan["args"].(map[string]any)["Details"] != "(p)-[:ABOUT]->(t)" {
@@ -1689,10 +1764,10 @@ func TestOptionalJoinHintSeedsFromSelectiveFirstRelationship(t *testing.T) {
 		t.Fatalf("selective optional hash join should expand the prefix from its join node: %#v", expansion)
 	}
 	filters := findPlanOperatorsByType(result.Profile, "Filter")
-	if len(filters) != 2 || filters[0]["rows"] != int64(2) || filters[0]["dbHits"] != int64(4) || filters[1]["rows"] != int64(2) || filters[1]["dbHits"] != int64(8) {
-		t.Fatalf("optional hash-join endpoint label filters = %#v, want four source-label hits and eight scan endpoint hits", filters)
+	if len(filters) != 2 || filters[0]["rows"] != int64(2) || filters[0]["dbHits"] != int64(2) || filters[1]["rows"] != int64(2) || filters[1]["dbHits"] != int64(4) {
+		t.Fatalf("optional hash-join endpoint label filters = %#v, want two source-label hits and four scan endpoint hits", filters)
 	}
-	if expansion["rows"] != int64(2) || expansion["dbHits"] != int64(4) || scan["rows"] != int64(2) || scan["dbHits"] != int64(3) {
+	if expansion["rows"] != int64(2) || expansion["dbHits"] != int64(6) || scan["rows"] != int64(2) || scan["dbHits"] != int64(3) {
 		t.Fatalf("optional hash-join measured scan/expansion counters: scan=%#v expansion=%#v", scan, expansion)
 	}
 }
@@ -2556,8 +2631,8 @@ func TestOptionalHashJoinCachesProjectedPropertiesOnQuantifiedBranch(t *testing.
 	filter := findPlanOperatorByType(branch, "Filter")
 	expansion := findPlanOperatorByType(branch, "VarLengthExpand(All)")
 	scan := findPlanOperatorByType(branch, "NodeByLabelScan")
-	if filter == nil || filter["rows"] != int64(1) || filter["dbHits"] != int64(2) {
-		t.Fatalf("terminal-label Filter PROFILE = %#v; want one row and token+membership label hits", filter)
+	if filter == nil || filter["rows"] != int64(1) || filter["dbHits"] != int64(1) {
+		t.Fatalf("terminal-label Filter PROFILE = %#v; want one row and one label hit", filter)
 	}
 	if expansion == nil || expansion["rows"] != int64(1) || expansion["dbHits"] != int64(3) {
 		t.Fatalf("VarLengthExpand PROFILE = %#v; want one cursor, relationship, and endpoint hit", expansion)
@@ -2605,7 +2680,7 @@ func TestProfileOptionalHashJoinVariableLengthBranch(t *testing.T) {
 		"e:Person": {InputRows: 6, Rows: 6, DBHits: 6},
 	}
 	valid := makeBranch(true, true, []string{"unmeasured predicate", "e:Person"})
-	if !profileOptionalHashJoinVariableLengthBranch(valid, hits, inlineFilters) {
+	if !profileOptionalHashJoinVariableLengthBranch(valid, hits, inlineFilters, false) {
 		t.Fatal("profile helper rejected a measured variable-length branch")
 	}
 	filter := findPlanOperatorByType(valid, "Filter")
@@ -2634,14 +2709,14 @@ func TestProfileOptionalHashJoinVariableLengthBranch(t *testing.T) {
 			if filters == nil && test.name != "no inline measurements" {
 				filters = inlineFilters
 			}
-			if profileOptionalHashJoinVariableLengthBranch(test.root, test.hits, filters) {
+			if profileOptionalHashJoinVariableLengthBranch(test.root, test.hits, filters, false) {
 				t.Fatal("profile helper accepted an incomplete branch")
 			}
 		})
 	}
 	tooFewHits := hits
 	tooFewHits.Expand = 1
-	if profileOptionalHashJoinVariableLengthBranch(makeBranch(true, true, []string{"e:Person"}), tooFewHits, inlineFilters) {
+	if profileOptionalHashJoinVariableLengthBranch(makeBranch(true, true, []string{"e:Person"}), tooFewHits, inlineFilters, false) {
 		t.Fatal("profile helper accepted filter work greater than measured expansion work")
 	}
 }
@@ -2988,8 +3063,8 @@ func TestOptionalHashJoinMatchesCompositeNodeKeys(t *testing.T) {
 	if findPlanOperatorByType(result.Profile, "DirectedRelationshipTypeScan") == nil {
 		t.Fatalf("composite-key PROFILE did not seed its independent branch from the selective suffix relationship: %#v", result.Profile)
 	}
-	if projection := findPlanOperatorByType(result.Profile, "Projection"); projection == nil || projection["dbHits"] != int64(4) {
-		t.Fatalf("composite-key projection PROFILE dbHits = %#v; want 4 reads from the two projected bound keys across matched and null-extended rows", projection)
+	if projection := findPlanOperatorByType(result.Profile, "Projection"); projection == nil || projection["dbHits"] != int64(2) {
+		t.Fatalf("composite-key projection PROFILE dbHits = %#v; want the two bound keys read only for the null-extended row", projection)
 	}
 }
 
@@ -3169,7 +3244,7 @@ func TestProfileOptionalHashJoinChainBranchRejectsInconsistentPlans(t *testing.T
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if profileOptionalHashJoinChainBranch(test.root, test.hits, 7) {
+			if profileOptionalHashJoinChainBranch(test.root, test.hits, 7, true) {
 				t.Fatal("inconsistent plan was accepted for PROFILE assignment")
 			}
 		})
@@ -3436,7 +3511,7 @@ func TestPlannerSchemaIndexAllowedRespectsScanHint(t *testing.T) {
 	}
 }
 
-func TestOptionalJoinWithLabelIntersectionMatchesLeftOuterHashPlan(t *testing.T) {
+func TestOptionalJoinWithLabelIntersectionMatchesRightOuterHashPlan(t *testing.T) {
 	g := graph.New()
 	if _, err := Exec(g, mustParse(t, `CREATE (a:ProfileJoinIntersectionA:ProfileJoinIntersectionBoth {name: 'both'}), (:ProfileJoinIntersectionA {name: 'a-only'}), (:ProfileJoinIntersectionA {name: 'a-only-2'}), (:ProfileJoinIntersectionB {name: 'b-only'}) CREATE (a)-[:PROFILE_JOIN_INTERSECTION_R]->(:ProfileJoinIntersectionTarget {name: 'matched'})`)); err != nil {
 		t.Fatal(err)
@@ -3448,16 +3523,16 @@ func TestOptionalJoinWithLabelIntersectionMatchesLeftOuterHashPlan(t *testing.T)
 	if !reflect.DeepEqual(result.Rows, [][]any{{"both", "matched"}}) {
 		t.Fatalf("label-intersection OPTIONAL rows = %#v", result.Rows)
 	}
-	join := findPlanOperatorByType(result.Profile, "NodeLeftOuterHashJoin")
+	join := findPlanOperatorByType(result.Profile, "NodeRightOuterHashJoin")
 	if join == nil {
-		t.Fatalf("label-intersection OPTIONAL plan should use a left hash join: %#v", result.Profile)
+		t.Fatalf("label-intersection OPTIONAL plan should build from the smaller optional branch: %#v", result.Profile)
 	}
 	children, _ := join["children"].([]any)
 	if len(children) != 2 {
 		t.Fatalf("label-intersection hash-join children = %#v", children)
 	}
-	input, _ := children[0].(map[string]any)
-	branch, _ := children[1].(map[string]any)
+	branch, _ := children[0].(map[string]any)
+	input, _ := children[1].(map[string]any)
 	if findPlanOperatorByType(input, "NodeByLabelScan") == nil || findPlanOperatorByType(input, "Filter") == nil || findPlanOperatorByType(branch, "DirectedRelationshipTypeScan") == nil {
 		t.Fatalf("label-intersection hash-join branches = %#v", children)
 	}
@@ -3466,8 +3541,8 @@ func TestOptionalJoinWithLabelIntersectionMatchesLeftOuterHashPlan(t *testing.T)
 		t.Fatalf("selective label scan counters = %#v, want rows 3/dbHits 4", scan)
 	}
 	projection := findPlanOperatorByType(result.Profile, "Projection")
-	if projection == nil || projection["rows"] != int64(1) || projection["dbHits"] != int64(4) {
-		t.Fatalf("label-intersection output projection = %#v, want rows 1/dbHits 4", projection)
+	if projection == nil || projection["rows"] != int64(1) || projection["dbHits"] != int64(0) {
+		t.Fatalf("label-intersection output projection = %#v, want rows 1 and cached properties", projection)
 	}
 }
 

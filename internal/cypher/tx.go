@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // TransactionMetadataParam is the adapter-owned execution context key used to

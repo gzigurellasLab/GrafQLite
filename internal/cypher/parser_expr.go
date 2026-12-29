@@ -511,6 +511,10 @@ func (p *parser) parsePostfix() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
+			// Cypher 5 has $any() and $all() in patterns, not in predicates.
+			if labelExprHasDynamicMode(labelExpr) {
+				p.requiresCypher25 = true
+			}
 			e = LabeledExpr{Value: e, Expr: labelExpr}
 		case tDot:
 			p.pos++
@@ -613,7 +617,7 @@ func (p *parser) parsePrimary() (Expr, error) {
 			p.pos++
 			return p.parseCase()
 		case "exists":
-			// EXISTS(expr) predicate or EXISTS { subquery }.
+			// exists(pattern) predicate or EXISTS { subquery }.
 			p.pos++
 			if p.at(tLBrace) {
 				return p.parseSubquery("exists")
@@ -628,7 +632,13 @@ func (p *parser) parsePrimary() (Expr, error) {
 			if _, err := p.expect(tRParen, "')'"); err != nil {
 				return nil, err
 			}
-			return ExistsExpr{Arg: arg}, nil
+			switch arg.(type) {
+			case PatternExpr:
+				return ExistsExpr{Arg: arg}, nil
+			case PropExpr:
+				return nil, fmt.Errorf("cypher: The property existence syntax `... exists(variable.property)` is no longer supported. Please use `variable.property IS NOT NULL` instead")
+			}
+			return nil, fmt.Errorf("cypher: Argument to exists(...) is not a pattern")
 		case "vector":
 			if p.peekN(1).kind == tLParen {
 				p.pos++

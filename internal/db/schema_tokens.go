@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 const schemaTokensCatalogName = "schema_tokens.json"

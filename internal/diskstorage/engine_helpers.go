@@ -3,7 +3,7 @@ package diskstorage
 import (
 	"fmt"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // Record field indexes. Node record = [valid, firstOut, firstIn, payloadOff, payloadLen]. Relationship record =

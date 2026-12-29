@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 var showIndexHeadRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEX(?:ES)?\b`)
@@ -24,6 +24,9 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		return ShowAdminPipelineWithExecutor(query, prefix, source, func(continuation string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
 			return d.queryParamsWithInitialVariables(continuation, values, rows, declared)
 		}, params)
+	}
+	if stripped, err := cypher.StripComments(src); err == nil {
+		src = stripped
 	}
 	// Administration table sources are dispatched before Cypher's executor, so
 	// capture a per-query language prefix here as well. Neo4j exposes
@@ -46,6 +49,12 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		if handled || err != nil {
 			return result, handled, err
 		}
+	}
+	// Every statement passes through here, while everything below only matches
+	// SHOW. Decline the rest now: the table sources below are built eagerly, and
+	// the function and procedure catalogs cost milliseconds per statement.
+	if head := strings.Fields(src); len(head) == 0 || !strings.EqualFold(head[0], "SHOW") {
+		return nil, false, nil
 	}
 	src = normalizeShowIndexHead(src)
 	if match := showConstraintHeadRE.FindStringSubmatch(src); match != nil {

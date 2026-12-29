@@ -17,6 +17,11 @@ type QueryProgress struct {
 	transactionsStarted    atomic.Int64
 	transactionsCommitted  atomic.Int64
 	transactionsRolledBack atomic.Int64
+	// Schema changes are reported in the query summary only.
+	indexesAdded       atomic.Int64
+	indexesRemoved     atomic.Int64
+	constraintsAdded   atomic.Int64
+	constraintsRemoved atomic.Int64
 }
 
 const QueryProgressParam = "__gql.queryProgress"
@@ -55,6 +60,14 @@ func RecordQueryProgress(params Params, metric string, delta int64) {
 		counter = &progress.transactionsCommitted
 	case "transactionsRolledBack":
 		counter = &progress.transactionsRolledBack
+	case "indexesAdded":
+		counter = &progress.indexesAdded
+	case "indexesRemoved":
+		counter = &progress.indexesRemoved
+	case "constraintsAdded":
+		counter = &progress.constraintsAdded
+	case "constraintsRemoved":
+		counter = &progress.constraintsRemoved
 	default:
 		return
 	}
@@ -95,4 +108,35 @@ func (p *QueryProgress) MergeCommittedData(inner *QueryProgress) {
 	p.labelsAdded.Add(inner.labelsAdded.Load())
 	p.labelsRemoved.Add(inner.labelsRemoved.Load())
 	p.fileLinesRead.Add(inner.fileLinesRead.Load())
+}
+
+// UpdateCounts returns the changes made by the query under the names of the
+// Bolt "stats" summary field, or nil when the query changed nothing.
+func (p *QueryProgress) UpdateCounts() map[string]any {
+	if p == nil {
+		return nil
+	}
+	counts := map[string]any{}
+	for name, counter := range map[string]*atomic.Int64{
+		"nodes-created":         &p.nodesCreated,
+		"nodes-deleted":         &p.nodesDeleted,
+		"relationships-created": &p.relationshipsCreated,
+		"relationships-deleted": &p.relationshipsDeleted,
+		"properties-set":        &p.propertiesSet,
+		"labels-added":          &p.labelsAdded,
+		"labels-removed":        &p.labelsRemoved,
+		"indexes-added":         &p.indexesAdded,
+		"indexes-removed":       &p.indexesRemoved,
+		"constraints-added":     &p.constraintsAdded,
+		"constraints-removed":   &p.constraintsRemoved,
+	} {
+		if value := counter.Load(); value != 0 {
+			counts[name] = value
+		}
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	counts["contains-updates"] = true
+	return counts
 }

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // row is one set of variable bindings, mapping variable names to values.
@@ -187,6 +187,12 @@ type LoadCSVAccess struct{ ResolvedIP string }
 // LoadCSVAuthorizer is an authenticated adapter hook run for each evaluated
 // LOAD CSV source before any filesystem or network access occurs.
 type LoadCSVAuthorizer func(string) (LoadCSVAccess, error)
+
+// SchemaAuthorizer decides whether the user may change the schema of a
+// database. The action is a privilege, such as "CREATE INDEX".
+type SchemaAuthorizer func(database, action string) error
+
+const SchemaAuthorizerParam = "__gql.schemaAuthorizer"
 
 const LoadCSVAuthorizerParam = "__gql.loadCSVAuthorizer"
 
@@ -440,6 +446,65 @@ type profiledPropertyEntity struct {
 type profiledPropertyReadTracker struct {
 	mu   sync.Mutex
 	seen map[profiledPropertyRead]struct{}
+	// perRow charges a projection's property reads once per row, as SLOTTED
+	// does, instead of once per entity. Reads made by earlier operators stay in
+	// seen, because those rows already carry the cached value.
+	perRow bool
+	row    map[profiledPropertyRead]struct{}
+}
+
+func newProfiledPropertyReadTracker(perRow bool) *profiledPropertyReadTracker {
+	return &profiledPropertyReadTracker{seen: make(map[profiledPropertyRead]struct{}), perRow: perRow}
+}
+
+// freshProfiledPropertyReadTracker starts an empty tracker with the accounting
+// mode of the one already in the parameters.
+func freshProfiledPropertyReadTracker(p Params) *profiledPropertyReadTracker {
+	current, _ := p[profiledPropertyReadsParam].(*profiledPropertyReadTracker)
+	return newProfiledPropertyReadTracker(current != nil && current.perRow)
+}
+
+// profilePropertyRow makes reads the property cache of the row being projected
+// and returns a function that restores the enclosing one.
+func (c *EvalCtx) profilePropertyRow(reads map[profiledPropertyRead]struct{}) func() {
+	if reads == nil {
+		return func() {}
+	}
+	tracker := c.profiledPropertyReads
+	tracker.mu.Lock()
+	previous := tracker.row
+	tracker.row = reads
+	tracker.mu.Unlock()
+	return func() {
+		tracker.mu.Lock()
+		tracker.row = previous
+		tracker.mu.Unlock()
+	}
+}
+
+// newProfiledPropertyRow returns an empty row cache, or nil when property reads
+// are not charged per row.
+func (c *EvalCtx) newProfiledPropertyRow() map[profiledPropertyRead]struct{} {
+	if c == nil || c.dbHits == nil || c.profiledPropertyReads == nil || !c.profiledPropertyReads.perRow {
+		return nil
+	}
+	return make(map[profiledPropertyRead]struct{})
+}
+
+// keepProfiledPropertyRows hands the values cached by projected rows on to the
+// following clauses.
+func (c *EvalCtx) keepProfiledPropertyRows(rows []projRow) {
+	if c == nil || c.profiledPropertyReads == nil || !c.profiledPropertyReads.perRow {
+		return
+	}
+	tracker := c.profiledPropertyReads
+	tracker.mu.Lock()
+	defer tracker.mu.Unlock()
+	for _, projected := range rows {
+		for read := range projected.reads {
+			tracker.seen[read] = struct{}{}
+		}
+	}
 }
 
 const profiledPropertyReadsParam = "__gql.profiledPropertyReads"
@@ -471,7 +536,7 @@ func NewEvalCtx(g *graph.Graph, p Params) *EvalCtx {
 	if ctx.dbHits != nil {
 		ctx.profiledPropertyReads, _ = p[profiledPropertyReadsParam].(*profiledPropertyReadTracker)
 		if ctx.profiledPropertyReads == nil {
-			ctx.profiledPropertyReads = &profiledPropertyReadTracker{seen: make(map[profiledPropertyRead]struct{})}
+			ctx.profiledPropertyReads = newProfiledPropertyReadTracker(false)
 		}
 	}
 	ctx.inlineFilterProfile, _ = p[profileInlineFiltersParam].(*inlineFilterProfile)
@@ -579,7 +644,14 @@ func (c *EvalCtx) recordEntityPropertyRead(entity any, property string) {
 	if _, exists := tracker.seen[read]; exists {
 		return
 	}
-	tracker.seen[read] = struct{}{}
+	cache := tracker.seen
+	if tracker.row != nil {
+		cache = tracker.row
+		if _, exists := cache[read]; exists {
+			return
+		}
+	}
+	cache[read] = struct{}{}
 	c.recordDBHits(1)
 }
 
@@ -802,7 +874,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case PredCallExpr:
 		return evalPredCall(r, c, v)
 	case ExistsExpr:
-		return evalExists(r, c, v)
+		return evalExpr(r, c, v.Arg)
 	case ReduceExpr:
 		return evalReduce(r, c, v)
 	case AllReduceExpr:
@@ -938,31 +1010,6 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 		return nil, fmt.Errorf("cypher: unary '-' requires a number, got %s", describe(x))
 	}
 	return nil, fmt.Errorf("cypher: unknown unary op %q", v.Op)
-}
-
-func evalExists(r row, c *EvalCtx, v ExistsExpr) (any, error) {
-	// EXISTS(expr): for property access, true when the property exists
-	// (even if null-valued); otherwise true when the value is non-null.
-	if pe, ok := v.Arg.(PropExpr); ok {
-		tv, err := evalExpr(r, c, pe.Target)
-		if err != nil {
-			return nil, err
-		}
-		visible, err := propertyVisible(c, tv, pe.Key)
-		if err != nil {
-			return nil, err
-		}
-		if !visible {
-			return false, nil
-		}
-		_, present := propLookup(tv, pe.Key)
-		return present, nil
-	}
-	val, err := evalExpr(r, c, v.Arg)
-	if err != nil {
-		return nil, err
-	}
-	return val != nil, nil
 }
 
 func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {

@@ -2,11 +2,12 @@ package boltserver
 
 import (
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 func TestConnectionSnapshotReadsCurrentQueryProgressAtomically(t *testing.T) {
@@ -109,9 +110,12 @@ func TestRelationshipTypeWarningsIgnoreStringsCommentsAndQuotedNames(t *testing.
 	if len(warnings) != 1 {
 		t.Fatalf("real pattern plus quoted/comment lookalikes produced %#v; want only REAL_MISSING", warnings)
 	}
-	description := warnings[0].(map[string]any)["description"]
-	if description != "The relationship type `REAL_MISSING` does not exist. Verify that the spelling is correct." {
-		t.Fatalf("relationship warning description = %v", description)
+	warning := warnings[0].(map[string]any)
+	if warning["neo4j_code"] != "Neo.ClientNotification.Statement.UnknownRelationshipTypeWarning" ||
+		warning["title"] != "The provided relationship type is not in the database." ||
+		!strings.HasSuffix(warning["description"].(string), "(the missing relationship type is: REAL_MISSING)") ||
+		warning["status_description"] != "warn: relationship type does not exist. The relationship type `REAL_MISSING` does not exist. Verify that the spelling is correct." {
+		t.Fatalf("relationship warning = %v", warning)
 	}
 
 	quotedIdentifier := "MATCH ()-[r:`QUOTED_TYPE`]->() RETURN r\n"

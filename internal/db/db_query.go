@@ -3,9 +3,9 @@ package db
 import (
 	"errors"
 	"fmt"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/graph"
-	"github.com/gzigurella/GrafQLite/internal/storage"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	"os"
 	"sort"
 	"strconv"
@@ -136,6 +136,9 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	if err != nil {
 		return nil, err
 	}
+	if !q.Explain && cypher.IsCommandPlaceholder(q) {
+		return nil, fmt.Errorf("cypher: this command is not supported here")
+	}
 	if q.Explain {
 		d.rememberExplainedPlan(q.Source)
 	} else if d.hasExplainedPlan(q.Source) {
@@ -170,7 +173,13 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		// terminate well before it because each retry advances the base past prior concurrent commits.
 		const maxAttempts = 100_000
 		var lastErr error
+		outerProgress, _ := p[cypher.QueryProgressParam].(*cypher.QueryProgress)
 		for range maxAttempts {
+			// Count only the attempt that commits.
+			progress := cypher.NewQueryProgress()
+			if outerProgress != nil {
+				p[cypher.QueryProgressParam] = progress
+			}
 			// Capture the base version and its graph atomically so they can never skew apart; a skewed pair would let a
 			// writer re-allocate an ID another commit just created and pass conflict detection (a lost update).
 			base, before := d.ds.Snapshot()
@@ -194,6 +203,7 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 			}
 			cerr := d.commitTxWithChangeCapture(base, before, next, delta)
 			if cerr == nil {
+				outerProgress.MergeCommittedData(progress)
 				return res, nil
 			}
 			lastErr = cerr

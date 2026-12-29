@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/gzigurella/GrafQLite/pkg/grafqlite"
+	"github.com/gzigurellasLab/GrafQLite/pkg/grafqlite"
 )
 
 func TestPublicAPIQueryAndPersistence(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func execConditional(g *graph.Graph, ctx *EvalCtx, params Params, rows []row, conditional ConditionalClause) ([]row, error) {
@@ -455,7 +455,7 @@ func projectRelationshipProducedVariables(projection Projection, produced map[st
 }
 
 func activatePerRowPropertyProfileAfterMatchFanout(ctx *EvalCtx, clause Clause, rowsBefore, rowsAfter int) bool {
-	if ctx == nil || ctx.profiledPropertyReads == nil {
+	if ctx == nil || ctx.profiledPropertyReads == nil || ctx.profiledPropertyReads.perRow {
 		return false
 	}
 	match, ok := clause.(MatchClause)

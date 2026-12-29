@@ -24,11 +24,11 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/gzigurella/GrafQLite/internal/boltserver"
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
-	"github.com/gzigurella/GrafQLite/internal/mcpserver"
-	"github.com/gzigurella/GrafQLite/internal/webserver"
+	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/mcpserver"
+	"github.com/gzigurellasLab/GrafQLite/internal/webserver"
 )
 
 // buildVersion can be overridden at build time with -ldflags. Development

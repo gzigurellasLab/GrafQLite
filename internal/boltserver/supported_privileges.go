@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 type supportedPrivilege struct {

@@ -11,9 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gzigurella/GrafQLite/internal/cypher"
-	"github.com/gzigurella/GrafQLite/internal/db"
-	"github.com/gzigurella/GrafQLite/internal/graph"
+	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func hashPassword(password string) (encoded, salt string) {
@@ -254,10 +255,24 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 	return database, name, err
 }
 
+// sessionDatabaseName returns the name of the database selected for the session,
+// with a local alias resolved to its target.
+func (s *Server) sessionDatabaseName(cs *connState) string {
+	name := cs.database
+	if strings.TrimSpace(name) == "" {
+		name = "gql"
+	}
+	if s.manager != nil && !s.manager.IsRemoteAlias(name) {
+		name = s.manager.CanonicalName(name)
+	}
+	return name
+}
+
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
 	netConn           net.Conn
 	database          string    // selected database for this connection; the embedded store is named "gql"
+	failed            bool      // a FAILURE was sent; messages are ignored until RESET
 	helloComplete     bool      // HELLO succeeded on this Bolt connection
 	principal         string    // authenticated principal, empty for unauthenticated compatibility servers
 	authPrincipal     string    // identity authenticated at HELLO, retained across Bolt impersonation
@@ -281,12 +296,19 @@ type connState struct {
 	txn               *db.WorkingTxn // non-nil while inside BEGIN..COMMIT/ROLLBACK
 	remoteTxn         db.RemoteTransaction
 	remoteTxCancel    atomic.Pointer[remoteTransactionHandle]
-	txOpen            atomic.Bool    // transaction lifecycle visible to the admin registry
-	terminated        atomic.Bool    // set by TERMINATE TRANSACTIONS until rollback/reset
-	pend              *pendingResult // rows produced by the most recent RUN, streamed out on PULL
+	txOpen            atomic.Bool              // transaction lifecycle visible to the admin registry
+	terminated        atomic.Bool              // set by TERMINATE TRANSACTIONS until rollback/reset
+	results           map[int64]*pendingResult // results that are not fully read, by query ID
+	bookmark          bolt.Bookmark            // what the client knew when the current transaction began
+	queries           int64                    // queries run in this transaction; the last one has the ID queries-1
 }
 
 type remoteTransactionHandle struct{ transaction db.RemoteTransaction }
+
+// clearResults forgets open results. Query IDs start again from zero.
+func (cs *connState) clearResults() {
+	cs.results, cs.queries = nil, 0
+}
 
 // pendingResult holds one result set and its streaming cursor so PULL_N can emit it in blocks rather than all at once.
 type pendingResult struct {
@@ -294,12 +316,28 @@ type pendingResult struct {
 	rows    [][]any
 	summary map[string]any
 	off     int
-	done    bool // terminal SUCCESS already emitted
 	major   byte // negotiated Bolt major version for entity encoding
+	// available is when the query finished and its rows became available.
+	available time.Time
 }
 
 // executeQuery runs a statement either inside the active explicit transaction (against its working copy, so writes are
 // buffered and visible to later statements in the same transaction) or as an auto-commit statement.
+// executeTransactionCommand runs a schema or SHOW command in an explicit
+// transaction.
+func (s *Server) executeTransactionCommand(cs *connState, query string, params cypher.Params) (*cypher.Result, error) {
+	if db.IsShowCommand(query) {
+		if result, handled, err := s.executeAdminQueryWithParams(cs, query, params); handled {
+			return result, err
+		}
+	}
+	database, err := s.selectedDB(cs)
+	if err != nil {
+		return nil, err
+	}
+	return database.QueryWorkingCommand(cs.txn, query, params)
+}
+
 func (s *Server) executeQuery(cs *connState, query string, params cypher.Params) (*cypher.Result, error) {
 	if cs.txn == nil && cs.remoteTxn == nil {
 		if res, handled, err := s.executeAdminQueryWithParams(cs, query, params); handled {
@@ -310,6 +348,9 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		return nil, fmt.Errorf("database %q is an administration catalog, not a graph database", cs.database)
 	}
 	if cs.txn != nil {
+		if db.IsDatabaseCommand(query) {
+			return s.executeTransactionCommand(cs, query, params)
+		}
 		q, err := cypher.Parse(query)
 		if err != nil {
 			return nil, err
@@ -346,9 +387,23 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
 			return s.listActiveLocksForQuery(cs, database, cs.database, queryID)
 		}
+		// The router reads the authorization from params, so it comes second.
+		params = s.withRoutedDatabaseAuthorization(cs, params)
 		if s.manager != nil {
 			params = s.manager.WithSubqueryRouter(params)
-			params = s.withRoutedDatabaseAuthorization(cs, params)
+		}
+		if !q.Explain {
+			if cypher.IsCommandPlaceholder(q) {
+				return nil, fmt.Errorf("this command is not supported in an explicit transaction")
+			}
+			if cypher.HasWrite(q) {
+				if err := cs.txn.StartWrite(); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if names, changed := cs.txn.WorkingIndexNames(); changed {
+			params["__gql.indexNames"] = names
 		}
 		beforeStatement := graph.Clone(cs.txn.Work)
 		res, err := cypher.ExecParams(cs.txn.Work, q, params)
@@ -381,8 +436,8 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 	if err != nil {
 		return nil, err
 	}
+	params = s.withRoutedDatabaseAuthorization(cs, params)
 	if s.manager != nil {
-		params = s.withRoutedDatabaseAuthorization(cs, params)
 		return s.manager.QueryParams(cs.database, query, params)
 	}
 	return d.QueryParams(query, params)
