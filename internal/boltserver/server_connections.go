@@ -100,6 +100,20 @@ func (s *Server) connectionSnapshot() []map[string]any {
 	return rows
 }
 
+// visibleConnections returns the user's own connections, and those of other
+// users whose transactions the user may see.
+func (s *Server) visibleConnections(cs *connState) []map[string]any {
+	visible := make([]map[string]any, 0)
+	for _, connection := range s.connectionSnapshot() {
+		database, _ := connection["database"].(string)
+		username, _ := connection["username"].(string)
+		if s.transactionPrivilegeAllows(cs, database, username, "SHOW TRANSACTION") {
+			visible = append(visible, connection)
+		}
+	}
+	return visible
+}
+
 func (s *Server) killConnections(requester *connState, ids []string) ([][]any, error) {
 	rows := make([][]any, 0, len(ids))
 	for _, id := range ids {
