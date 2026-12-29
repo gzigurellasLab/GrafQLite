@@ -144,6 +144,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 			c.Name = dynamicConstraintName
 		}
 		existing, err := d.createConstraint(c)
+		recordSchemaChange(params, "constraintsAdded", existing == "", err)
 		return schemaNoopResult(src, existing), true, err
 	}
 	if match := dropConstraintParameterRE.FindStringSubmatch(src); match != nil {
@@ -160,9 +161,12 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 			return &cypher.Result{}, true, err
 		}
 		if dropped, graphTypeErr := d.dropNamedGraphTypeConstraint(name); dropped {
+			recordSchemaChange(params, "constraintsRemoved", true, graphTypeErr)
 			return &cypher.Result{}, true, graphTypeErr
 		}
-		return &cypher.Result{}, true, d.dropConstraint(name, strings.TrimSpace(match[2]) != "")
+		dropped, err := d.dropConstraint(name, strings.TrimSpace(match[2]) != "")
+		recordSchemaChange(params, "constraintsRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if m := dropConstraintRE.FindStringSubmatch(src); m != nil {
 		if err := d.ensureWritable(); err != nil {
@@ -171,9 +175,12 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		ifExists := strings.TrimSpace(m[2]) != ""
 		name := normalizeSchemaIdentifier(m[1])
 		if dropped, graphTypeErr := d.dropNamedGraphTypeConstraint(name); dropped {
+			recordSchemaChange(params, "constraintsRemoved", true, graphTypeErr)
 			return &cypher.Result{}, true, graphTypeErr
 		}
-		return &cypher.Result{}, true, d.dropConstraint(name, ifExists)
+		dropped, err := d.dropConstraint(name, ifExists)
+		recordSchemaChange(params, "constraintsRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if idx, ok, err := indexStatementForCypherVersion(src, queryVersion, params); ok {
 		if err != nil {
@@ -186,6 +193,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 			idx.Name = dynamicName
 		}
 		existing, err := d.createIndex(idx)
+		recordSchemaChange(params, "indexesAdded", existing == "", err)
 		return schemaNoopResult(src, existing), true, err
 	}
 	if idx, ok, err := fulltextIndexStatement(src); ok {
@@ -199,6 +207,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 			idx.Name = dynamicName
 		}
 		existing, err := d.createFulltextIndex(idx)
+		recordSchemaChange(params, "indexesAdded", existing == "", err)
 		return schemaNoopResult(src, existing), true, err
 	}
 	if idx, ok, err := vectorIndexStatement(src); ok {
@@ -215,6 +224,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 			idx.Name = dynamicName
 		}
 		existing, err := d.createVectorIndex(idx)
+		recordSchemaChange(params, "indexesAdded", existing == "", err)
 		return schemaNoopResult(src, existing), true, err
 	}
 	if m := dropFulltextIndexRE.FindStringSubmatch(src); m != nil {
@@ -225,7 +235,9 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		if dynamicName != "" {
 			name = dynamicName
 		}
-		return &cypher.Result{}, true, d.dropFulltextIndex(name, strings.TrimSpace(m[2]) != "")
+		dropped, err := d.dropFulltextIndex(name, strings.TrimSpace(m[2]) != "")
+		recordSchemaChange(params, "indexesRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if m := dropVectorIndexRE.FindStringSubmatch(src); m != nil {
 		if err := d.ensureWritable(); err != nil {
@@ -235,7 +247,9 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		if dynamicName != "" {
 			name = dynamicName
 		}
-		return &cypher.Result{}, true, d.dropVectorIndex(name, strings.TrimSpace(m[2]) != "")
+		dropped, err := d.dropVectorIndex(name, strings.TrimSpace(m[2]) != "")
+		recordSchemaChange(params, "indexesRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if m := dropLookupIndexRE.FindStringSubmatch(src); m != nil {
 		if err := d.ensureWritable(); err != nil {
@@ -245,7 +259,9 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		if dynamicName != "" {
 			name = dynamicName
 		}
-		return &cypher.Result{}, true, d.dropIndex(name, strings.TrimSpace(m[2]) != "")
+		dropped, err := d.dropIndex(name, strings.TrimSpace(m[2]) != "")
+		recordSchemaChange(params, "indexesRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	if m := dropIndexRE.FindStringSubmatch(src); m != nil {
 		if err := d.ensureWritable(); err != nil {
@@ -255,7 +271,9 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		if dynamicName != "" {
 			name = dynamicName
 		}
-		return &cypher.Result{}, true, d.dropAnyIndex(name, strings.TrimSpace(m[2]) != "")
+		dropped, err := d.dropAnyIndex(name, strings.TrimSpace(m[2]) != "")
+		recordSchemaChange(params, "indexesRemoved", dropped, err)
+		return &cypher.Result{}, true, err
 	}
 	return nil, false, nil
 }
@@ -423,6 +441,14 @@ func (d *DB) queryVectorIndexProcedure(src string, params cypher.Params) (*cyphe
 		Property: normalizeSchemaIdentifier(property), Dimensions: int(dimensions), Similarity: similarity,
 	})
 	return &cypher.Result{}, true, createErr
+}
+
+// recordSchemaChange counts one schema change for the query summary, unless the
+// command failed or found nothing to change.
+func recordSchemaChange(params cypher.Params, metric string, changed bool, err error) {
+	if changed && err == nil {
+		cypher.RecordQueryProgress(params, metric, 1)
+	}
 }
 
 func schemaNoopResult(commandStatement, existingStatement string) *cypher.Result {

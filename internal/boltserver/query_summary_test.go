@@ -104,3 +104,54 @@ func summaryDatabase(summary neo4j.ResultSummary) string {
 	}
 	return summary.Database().Name()
 }
+
+func TestBoltSummaryCountsUpdates(t *testing.T) {
+	uri, stop := startServer(t)
+	defer stop()
+	driver := newDriver(t, uri)
+	defer driver.Close()
+	session := driver.NewSession(neo4j.SessionConfig{})
+	defer session.Close()
+	run := func(query string) neo4j.ResultSummary {
+		t.Helper()
+		result, err := session.Run(query, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		summary, err := result.Consume()
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return summary
+	}
+
+	summary := run("CREATE (:A {x: 1})-[:R {y: 1}]->(:B:C)")
+	counters := summary.Counters()
+	if counters.NodesCreated() != 2 || counters.RelationshipsCreated() != 1 || counters.LabelsAdded() != 3 || counters.PropertiesSet() != 2 {
+		t.Errorf("CREATE counters = %+v", counters)
+	}
+	if summary.StatementType() != neo4j.StatementTypeWriteOnly {
+		t.Errorf("CREATE type = %v; want write only", summary.StatementType())
+	}
+	if summary.ResultAvailableAfter() < 0 || summary.ResultConsumedAfter() < 0 {
+		t.Errorf("timings = %v, %v; want both reported", summary.ResultAvailableAfter(), summary.ResultConsumedAfter())
+	}
+	if run("MATCH (n:A) RETURN n").Counters().ContainsUpdates() {
+		t.Error("a read reports updates")
+	}
+	if got := run("CREATE INDEX a_x FOR (n:A) ON (n.x)").Counters().IndexesAdded(); got != 1 {
+		t.Errorf("indexes added = %d; want 1", got)
+	}
+	if run("CREATE INDEX a_x IF NOT EXISTS FOR (n:A) ON (n.x)").Counters().ContainsUpdates() {
+		t.Error("an index that already exists reports updates")
+	}
+	if got := run("DROP INDEX a_x").Counters().IndexesRemoved(); got != 1 {
+		t.Errorf("indexes removed = %d; want 1", got)
+	}
+	if run("DROP INDEX a_x IF EXISTS").Counters().ContainsUpdates() {
+		t.Error("dropping a missing index reports updates")
+	}
+	if got := run("MATCH (n) DETACH DELETE n").Counters(); got.NodesDeleted() != 2 || got.RelationshipsDeleted() != 1 {
+		t.Errorf("DELETE counters = %+v", got)
+	}
+}

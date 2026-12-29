@@ -15834,3 +15834,15 @@ The checks above do not cover these known 5.26 differences:
 - Build side and seed of some OPTIONAL hash joins, `Expand(Into)` in some
   slotted shapes, start operator and estimates of some multi-hop paths,
   `RelationshipCountFromCountStore`, and dynamic label or type scans.
+
+### Query summaries over Bolt
+
+The last `SUCCESS` of a query carries `db`, `type`, `t_last`, and, when the query
+changed something, `stats`. The first one carries `t_first`.
+`tests/differential/neo4j/python/summary_parity.py` compares them with Neo4j 5.26
+in CI. Known differences:
+
+- Administration commands do not report `system-updates` yet.
+- In `SET n += {key: null}` and `SET n = {key: null}`, where `n` has no such
+  property, Neo4j counts one property set if any entity ever had `key`.
+  GrafQLite counts only properties that change.
