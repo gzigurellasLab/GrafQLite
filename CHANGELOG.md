@@ -27,9 +27,6 @@ All notable changes to GrafQLite are documented here.
   take effect together at `COMMIT`, and `ROLLBACK` drops them. As in Neo4j, such
   a command and a graph query cannot share a transaction. Database, alias and
   server commands still need an auto-commit transaction.
-- `CREATE` and `MERGE` inside `FOREACH` can declare a variable that already
-  exists outside, as in Neo4j 5.26. The outer variable keeps its value. A
-  variable that is declared twice now gives a `SyntaxError` over Bolt.
 - **Breaking:** `exists()` accepts only a pattern, as in Neo4j 5. Replace
   `exists(n.name)` with `n.name IS NOT NULL`. It now tests the pattern: it used
   to be true for every row.
@@ -49,6 +46,9 @@ All notable changes to GrafQLite are documented here.
   and create names with `db.createLabel`, `db.createRelationshipType` and
   `db.createProperty`. They now need the same privileges as the clauses that
   write. A custom procedure that writes needs `WRITE` or a role that includes it.
+- `CREATE` and `MERGE` inside `FOREACH` can declare a variable that already
+  exists outside, as in Neo4j 5.26. The outer variable keeps its value. A
+  variable that is declared twice now gives a `SyntaxError` over Bolt.
 - Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
 - Added a release workflow. Each version tag now publishes `gql` binaries for
   Linux on x86-64 and ARM64, with SHA-256 checksums.
