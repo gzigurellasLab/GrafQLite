@@ -115,7 +115,7 @@ func TestUserAuthRemovalParsingAndStateHelpers(t *testing.T) {
 }
 
 func TestMultiProviderUserAuthLifecycle(t *testing.T) {
-	changes, err := parseAlterUserOptions("SET AUTH 'oidc:work' { SET ID 'work-subject' } SET AUTH 'oidc:personal' { SET ID 'personal-subject' } SET AUTH 'native' { SET PASSWORD 'local-secret' }")
+	changes, err := parseAlterUserOptions("SET AUTH 'oidc:work' { SET ID 'work-subject' } SET AUTH 'oidc:personal' { SET ID 'personal-subject' } SET AUTH 'native' { SET PASSWORD 'local-secret' }", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestMultiProviderUserAuthLifecycle(t *testing.T) {
 	if !verifyPassword(user, "local-secret") || !containsAuthProvider(authProvidersForUser(user), "oidc:personal") || !containsAuthProvider(authProvidersForUser(user), "oidc:work") {
 		t.Fatalf("selective provider replacement = %#v", user)
 	}
-	if _, err := parseAlterUserOptions("SET AUTH 'oidc:work' { SET ID 'a' } SET AUTH 'oidc:work' { SET ID 'b' }"); err == nil {
+	if _, err := parseAlterUserOptions("SET AUTH 'oidc:work' { SET ID 'a' } SET AUTH 'oidc:work' { SET ID 'b' }", nil); err == nil {
 		t.Fatal("duplicate provider configuration was accepted")
 	}
 	applyUserAuthChanges(&user, userAlterations{setAuthProviders: []UserAuthProvider{{Name: "unsupported-provider"}}})
@@ -206,7 +206,7 @@ func TestParseAlterUserAuthOptionSyntaxAndState(t *testing.T) {
 		t.Fatalf("valid OIDC option next=%d matched=%v changes=%#v err=%v", next, matched, changes, err)
 	}
 	changes = userAlterations{}
-	next, matched, err = parse("SET AUTH 'native' { SET PASSWORD 'secret' CHANGE NOT REQUIRED }", 0, &changes)
+	next, matched, err = parse("SET AUTH 'native' { SET PASSWORD 'secret' SET PASSWORD CHANGE NOT REQUIRED }", 0, &changes)
 	if err != nil || !matched || next == 0 || changes.password == nil || *changes.password != "secret" || changes.passwordsPrivilege || changes.changeRequired == nil || *changes.changeRequired {
 		t.Fatalf("valid native option next=%d matched=%v changes=%#v err=%v", next, matched, changes, err)
 	}
@@ -601,7 +601,7 @@ func TestUserAndRoleAdministration(t *testing.T) {
 		return result
 	}
 
-	run("CREATE USER alice SET PASSWORD 'one' CHANGE REQUIRED")
+	run("CREATE USER alice SET PASSWORD 'password-one' CHANGE REQUIRED")
 	run("GRANT ROLE reader TO alice")
 	result := run("SHOW USERS")
 	if len(result.Rows) != 2 || result.Rows[0][0] != "admin" || result.Rows[1][0] != "alice" {
@@ -641,9 +641,9 @@ func TestUserAndRoleAdministration(t *testing.T) {
 	if _, ok := s.lookupUser("alice"); !ok {
 		t.Fatal("created user is not available for authentication")
 	}
-	run("ALTER USER alice SET PASSWORD 'two' CHANGE NOT REQUIRED")
+	run("ALTER USER alice SET PASSWORD 'password-two' CHANGE NOT REQUIRED")
 	user, _ := s.lookupUser("alice")
-	if user.PasswordChangeRequired || !verifyPassword(user, "two") || verifyPassword(user, "one") {
+	if user.PasswordChangeRequired || !verifyPassword(user, "password-two") || verifyPassword(user, "password-one") {
 		t.Fatal("updated password was not persisted as a valid replacement")
 	}
 	// Role changes must take effect on an already-open session, not only after
@@ -3658,7 +3658,7 @@ func TestQuotedUserAndRoleIdentifiersRoundTripThroughAdministration(t *testing.T
 	})
 	for _, query := range []string{
 		"CREATE ROLE `auditor team`",
-		"CREATE USER `Alice Smith` SET PASSWORD 'secret' CHANGE NOT REQUIRED",
+		"CREATE USER `Alice Smith` SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
 		"GRANT ROLE `auditor team` TO `Alice Smith`",
 		"RENAME ROLE `auditor team` TO `audit reviewers`",
 	} {
@@ -3873,7 +3873,7 @@ func TestAuthCatalogPersistenceFailureIsReturned(t *testing.T) {
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 	})
 	s.usersPath = filepath.Join(t.TempDir(), "missing", "auth.json")
-	if _, handled, err := s.executeAdminQueryWithParams(&connState{principal: "admin", roles: []string{"admin"}}, "CREATE USER alice SET PASSWORD 'secret'", nil); !handled || err == nil {
+	if _, handled, err := s.executeAdminQueryWithParams(&connState{principal: "admin", roles: []string{"admin"}}, "CREATE USER alice SET PASSWORD 'secret-password'", nil); !handled || err == nil {
 		t.Fatalf("persistence failure handled=%v err=%v, want an error", handled, err)
 	}
 	if _, ok := s.lookupUser("alice"); ok {
@@ -3897,14 +3897,14 @@ func TestCurrentUserPasswordChangeRequiredWorkflow(t *testing.T) {
 	if err := s.authorizeQuery(current, "MATCH (n) RETURN n"); err == nil {
 		t.Fatal("query was allowed before required password change")
 	}
-	if _, _, err := s.executeAdminQueryWithParams(current, "ALTER CURRENT USER SET PASSWORD FROM 'old' TO 'new'", nil); err != nil {
+	if _, _, err := s.executeAdminQueryWithParams(current, "ALTER CURRENT USER SET PASSWORD FROM 'old' TO 'new-password'", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.authorizeQuery(current, "MATCH (n) RETURN n"); err != nil {
 		t.Fatalf("query remained blocked after password change: %v", err)
 	}
 	user, _ := s.lookupUser("alice")
-	if user.PasswordChangeRequired || !verifyPassword(user, "new") {
+	if user.PasswordChangeRequired || !verifyPassword(user, "new-password") {
 		t.Fatalf("password-change state = %#v", user)
 	}
 }

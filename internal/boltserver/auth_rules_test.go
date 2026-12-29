@@ -539,7 +539,7 @@ func TestUserTagMutationVariantsPersist(t *testing.T) {
 	if !user.Suspended || !reflect.DeepEqual(user.Tags, []string{"combined"}) {
 		t.Fatalf("combined status and tag update = suspended:%v tags:%#v", user.Suspended, user.Tags)
 	}
-	combined, err := parseAlterUserOptions("REMOVE TAGS 'combined' ADD TAGS coalesce($tags, []) SET STATUS ACTIVE")
+	combined, err := parseAlterUserOptions("REMOVE TAGS 'combined' ADD TAGS coalesce($tags, []) SET STATUS ACTIVE", nil)
 	if err != nil || len(combined.tagOperations) != 2 || combined.tagOperations[0].expression != "'combined'" || combined.tagOperations[1].expression != "coalesce($tags, [])" || combined.suspended == nil {
 		cleaned, operations, extractErr := extractAlterUserTagOperations("REMOVE TAGS 'combined' ADD TAGS coalesce($tags, []) SET STATUS ACTIVE")
 		t.Fatalf("parse combined ALTER USER options = %#v err=%v; extracted=%q ops=%#v extractErr=%v", combined, err, cleaned, operations, extractErr)
