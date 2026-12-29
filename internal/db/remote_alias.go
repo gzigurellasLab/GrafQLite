@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1029,8 +1030,13 @@ func collectRemoteResult(ctx context.Context, result neo4j.ResultWithContext) (*
 	if err != nil {
 		return nil, err
 	}
-	statusObjects := summary.GqlStatusObjects()
-	for _, notification := range summary.Notifications() {
+	// The driver derives both lists from the same data, in the same order. The
+	// status list also has the outcome of the query, which is not a notification.
+	statusObjects := slices.DeleteFunc(slices.Clone(summary.GqlStatusObjects()), func(status neo4j.GqlStatusObject) bool {
+		return !status.IsNotification()
+	})
+	for index, notification := range summary.Notifications() {
+		gqlStatus := notification.Code()
 		statusDescription := notification.Description()
 		diagnostic := map[string]any{
 			"OPERATION":       "",
@@ -1046,17 +1052,15 @@ func collectRemoteResult(ctx context.Context, result neo4j.ResultWithContext) (*
 				"column": int64(position.Column()),
 			}
 		}
-		for _, status := range statusObjects {
-			if status.IsNotification() && status.GqlStatus() == notification.Code() {
-				statusDescription = status.StatusDescription()
-				for key, value := range status.DiagnosticRecord() {
-					diagnostic[key] = value
-				}
-				break
+		if index < len(statusObjects) {
+			status := statusObjects[index]
+			gqlStatus, statusDescription = status.GqlStatus(), status.StatusDescription()
+			for key, value := range status.DiagnosticRecord() {
+				diagnostic[key] = value
 			}
 		}
 		rows.Statuses = append(rows.Statuses, map[string]any{
-			"gql_status":         notification.Code(),
+			"gql_status":         gqlStatus,
 			"neo4j_code":         notification.Code(),
 			"title":              notification.Title(),
 			"description":        notification.Description(),
@@ -1066,9 +1070,6 @@ func collectRemoteResult(ctx context.Context, result neo4j.ResultWithContext) (*
 	}
 	if len(summary.Notifications()) == 0 {
 		for _, status := range statusObjects {
-			if !status.IsNotification() {
-				continue
-			}
 			rows.Statuses = append(rows.Statuses, map[string]any{
 				"gql_status":         status.GqlStatus(),
 				"neo4j_code":         status.GqlStatus(),
