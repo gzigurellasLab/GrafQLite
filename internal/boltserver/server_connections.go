@@ -381,6 +381,9 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 				name = s.manager.CanonicalName(name)
 			}
 			if !strings.EqualFold(name, current) {
+				if known := s.manager != nil && (s.manager.HasDatabase(name) || s.manager.IsRemoteAlias(name)); !known {
+					return nil, fmt.Errorf("database %q does not exist", name)
+				}
 				return nil, fmt.Errorf("cannot switch databases inside an explicit transaction")
 			}
 		}
@@ -390,6 +393,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 			params = cypher.Params{}
 		}
 		params[cypher.TransactionTimeParam] = cs.txn.StartedAt
+		params[cypher.ResolvedDatabaseParam] = s.sessionDatabaseName(cs)
 		database, dbErr := s.selectedDB(cs)
 		if dbErr != nil {
 			return nil, dbErr

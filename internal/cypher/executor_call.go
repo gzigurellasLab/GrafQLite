@@ -128,61 +128,7 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 	}
 	if len(c.Clauses) > 0 {
 		if use, ok := c.Clauses[0].(UseClause); ok {
-			router, routed := p[SubqueryRouterParam].(SubqueryRouter)
-			if !routed {
-				return execLocalUseSubquery(g, p, rows, c, use)
-			}
-			var out []row
-			for _, outer := range rows {
-				scope := outer
-				if c.Scope != nil {
-					scope = row{}
-					for _, name := range c.Scope {
-						if value, ok := outer[name]; ok {
-							scope[name] = value
-						}
-					}
-				}
-				subqueryParams := paramsWithSubqueryImports(p, c.Scope)
-				database, err := resolveUseExpressionForRow(use.Graph, p, scope)
-				if err != nil {
-					return nil, err
-				}
-				result, err := router(database, &Query{Clauses: c.Clauses[1:]}, c.Source, subqueryParams, map[string]any(scope))
-				if err != nil {
-					return nil, err
-				}
-				if result == nil || endsInFinish(c.Clauses) {
-					out = append(out, cloneRow(outer))
-					continue
-				}
-				if collector, ok := p[QueryStatusCollectorParam].(*QueryStatusCollector); ok {
-					collector.Add(result.Statuses...)
-				}
-				values := result.RawRows
-				if len(values) == 0 {
-					values = result.Rows
-				}
-				if len(values) == 0 && c.Optional {
-					next := cloneRow(outer)
-					for _, name := range result.Columns {
-						next[name] = nil
-					}
-					out = append(out, next)
-					continue
-
-				}
-				for _, valuesRow := range values {
-					next := cloneRow(outer)
-					for i, name := range result.Columns {
-						if i < len(valuesRow) {
-							next[name] = valuesRow[i]
-						}
-					}
-					out = append(out, next)
-				}
-			}
-			return out, nil
+			return execUseSubquery(g, p, rows, c, use)
 		}
 	}
 	var out []row
@@ -248,9 +194,13 @@ func endsInFinish(clauses []Clause) bool {
 	return finished
 }
 
-func execLocalUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause, use UseClause) ([]row, error) {
+// execUseSubquery runs CALL { USE ... } once per outer row. The current
+// database uses the working graph of the query, so the subquery sees the
+// changes made so far and belongs to the same transaction.
+func execUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause, use UseClause) ([]row, error) {
 	current, _ := p[ResolvedDatabaseParam].(string)
-	if current == "" {
+	router, routed := p[SubqueryRouterParam].(SubqueryRouter)
+	if current == "" && !routed {
 		return nil, fmt.Errorf("cypher: USE in CALL subqueries requires database-manager routing")
 	}
 	var out []row
@@ -264,14 +214,26 @@ func execLocalUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause
 				}
 			}
 		}
-		if err := validateLocalUseTarget(p, use, scope, current); err != nil {
-			return nil, err
-		}
-		subqueryParams, err := authorizeLocalUse(current, c, paramsWithSubqueryImports(p, c.Scope))
+		database, err := resolveUseExpressionForRow(use.Graph, p, scope)
 		if err != nil {
 			return nil, err
 		}
-		result, err := runSubqueryClauses(g, c.Clauses[1:], subqueryParams, scope)
+		subqueryParams := paramsWithSubqueryImports(p, c.Scope)
+		var result *Result
+		if isCurrentDatabase(p, database, current) {
+			if subqueryParams, err = authorizeLocalUse(current, c, subqueryParams); err != nil {
+				return nil, err
+			}
+			result, err = runSubqueryClauses(g, c.Clauses[1:], subqueryParams, scope)
+		} else if routed {
+			result, err = router(database, &Query{Clauses: c.Clauses[1:]}, c.Source, subqueryParams, map[string]any(scope))
+			// A router reports a unit subquery as a result without columns.
+			if result != nil && (len(result.Columns) == 0 || endsInFinish(c.Clauses)) {
+				result = nil
+			}
+		} else {
+			err = fmt.Errorf("database %q does not exist", database)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -305,6 +267,14 @@ func execLocalUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause
 		}
 	}
 	return out, nil
+}
+
+// isCurrentDatabase reports whether a USE target is the database that the query runs on.
+func isCurrentDatabase(p Params, target, current string) bool {
+	if resolve, ok := p[LocalDatabaseNameParam].(LocalDatabaseName); ok {
+		target = resolve(target)
+	}
+	return current != "" && strings.EqualFold(target, current)
 }
 
 // authorizeLocalUse asks the same question as a router does for another
