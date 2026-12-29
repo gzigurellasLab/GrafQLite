@@ -17,7 +17,7 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersio
 	cs.remoteBearerToken = ""
 	if !cs.requiresLogon {
 		if err := s.authenticateBolt(cs, auth); err != nil {
-			s.sendFailure(w, boltAuthErrorCode(err), err.Error())
+			s.sendFailure(w, cs, boltAuthErrorCode(err), err.Error())
 			return false
 		}
 		cs.logonComplete = true
@@ -38,12 +38,12 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersio
 
 func (s *Server) dispatchLogon(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
 	if !cs.helloComplete || !cs.requiresLogon || chosen.major == 5 && chosen.minor < 1 {
-		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "LOGON requires a Bolt 5.1+ HELLO")
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "LOGON requires a Bolt 5.1+ HELLO")
 		return true
 	}
 	auth, _ := fieldAt(ps, 0).(map[string]any)
 	if err := s.authenticateBolt(cs, auth); err != nil {
-		s.sendFailure(w, boltAuthErrorCode(err), err.Error())
+		s.sendFailure(w, cs, boltAuthErrorCode(err), err.Error())
 		return false
 	}
 	cs.logonComplete = true
@@ -116,31 +116,31 @@ func boltAuthErrorCode(err error) string {
 // separate Cypher entry point over RUN/PULL.
 func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps *bolt.PackStruct) bool {
 	if !cs.helloComplete {
-		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE requires a successfully authenticated HELLO")
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE requires a successfully authenticated HELLO")
 		return true
 	}
 	if cs.txOpen.Load() || cs.txn != nil || cs.remoteTxn != nil {
-		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE cannot be called inside a transaction")
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE cannot be called inside a transaction")
 		return true
 	}
 	if len(ps.Fields) < 1 || len(ps.Fields) > 3 {
-		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE requires routing context, bookmarks, and optional metadata")
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE requires routing context, bookmarks, and optional metadata")
 		return true
 	}
 	context, ok := ps.Fields[0].(map[string]any)
 	if !ok {
-		s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE routing context must be a dictionary")
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE routing context must be a dictionary")
 		return true
 	}
 	if len(ps.Fields) >= 3 && ps.Fields[2] != nil {
 		metadata, ok := ps.Fields[2].(map[string]any)
 		if !ok {
-			s.sendFailure(w, "Neo.ClientError.Request.Invalid", "ROUTE metadata must be a dictionary")
+			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE metadata must be a dictionary")
 			return true
 		}
 		restoreIdentity, err := s.applyBoltImpersonation(cs, metadata)
 		if err != nil {
-			s.sendFailure(w, "Neo.ClientError.Security.Forbidden", err.Error())
+			s.sendFailure(w, cs, "Neo.ClientError.Security.Forbidden", err.Error())
 			return true
 		}
 		if restoreIdentity != nil {
@@ -149,12 +149,12 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 	}
 	databaseName := s.requestedDatabase(cs, fieldAt(ps, 2))
 	if s.authEnabled() && !s.databaseNameVisibleTo(cs, databaseName) {
-		s.sendFailure(w, "Neo.ClientError.Database.DatabaseNotFound", fmt.Sprintf("database %q does not exist", databaseName))
+		s.sendFailure(w, cs, "Neo.ClientError.Database.DatabaseNotFound", fmt.Sprintf("database %q does not exist", databaseName))
 		return true
 	}
 	s.awaitPendingDatabases(databaseName)
 	if err := s.selectDatabase(cs, map[string]any{"db": databaseName}); err != nil {
-		s.sendFailure(w, boltErrorCode(err), err.Error())
+		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 		return true
 	}
 	address, _ := context["address"].(string)
@@ -167,12 +167,12 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 		var err error
 		ttl, servers, err = s.manager.RoutingTable(databaseName, address)
 		if err != nil {
-			s.sendFailure(w, boltErrorCode(err), err.Error())
+			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 			return true
 		}
 	} else {
 		if s.db == nil {
-			s.sendFailure(w, "Neo.ClientError.Database.DatabaseNotFound", "database is unavailable")
+			s.sendFailure(w, cs, "Neo.ClientError.Database.DatabaseNotFound", "database is unavailable")
 			return true
 		}
 		addresses := []any{address}
@@ -193,17 +193,17 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
 	cs.pend = nil
 	if cs.requiresLogon && !cs.logonComplete {
-		s.sendFailure(w, "Neo.ClientError.Security.Unauthorized", "authentication required before RUN")
+		s.sendFailure(w, cs, "Neo.ClientError.Security.Unauthorized", "authentication required before RUN")
 		return true
 	}
 	if cs.terminated.Load() {
-		s.sendFailure(w, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
+		s.sendFailure(w, cs, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
 		return true
 	}
 	implicitTransaction := cs.txn == nil && cs.remoteTxn == nil
 	restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 2))
 	if err != nil {
-		s.sendFailure(w, "Neo.ClientError.Security.Forbidden", err.Error())
+		s.sendFailure(w, cs, "Neo.ClientError.Security.Forbidden", err.Error())
 		return true
 	}
 	if implicitTransaction && restoreIdentity != nil {
@@ -215,7 +215,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		s.awaitStatementDatabases(s.requestedDatabase(cs, fieldAt(ps, 2)), statement, parameters)
 	}
 	if err := s.selectDatabase(cs, fieldAt(ps, 2)); err != nil {
-		s.sendFailure(w, boltErrorCode(err), err.Error())
+		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 		return true
 	}
 	query, _ := fieldAt(ps, 0).(string)
@@ -258,7 +258,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 			cs.txMetadata = nil
 			s.updateConnection(cs)
 		}
-		s.sendFailure(w, boltErrorCode(err), err.Error())
+		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 		return true
 	}
 	// Authorization may try the query on a snapshot. Those changes do not count.
@@ -388,7 +388,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	}
 	s.updateConnection(cs)
 	if qerr != nil {
-		s.sendFailure(w, boltErrorCode(qerr), qerr.Error())
+		s.sendFailure(w, cs, boltErrorCode(qerr), qerr.Error())
 		return true
 	}
 	// The summary names the session database, even when the query has a USE clause.
@@ -546,7 +546,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 	case msgBegin:
 		restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 0))
 		if err != nil {
-			s.sendFailure(w, "Neo.ClientError.Security.Forbidden", err.Error())
+			s.sendFailure(w, cs, "Neo.ClientError.Security.Forbidden", err.Error())
 			return true
 		}
 		cs.txMetadata = boltTransactionMetadata(fieldAt(ps, 0))
@@ -556,7 +556,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			if restoreIdentity != nil {
 				restoreIdentity()
 			}
-			s.sendFailure(w, boltErrorCode(err), err.Error())
+			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 			return true
 		}
 		if s.manager != nil && s.manager.IsRemoteAlias(cs.database) {
@@ -566,7 +566,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				if restoreIdentity != nil {
 					restoreIdentity()
 				}
-				s.sendFailure(w, boltErrorCode(err), err.Error())
+				s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 				return true
 			}
 			cs.remoteTxn = transaction
@@ -584,7 +584,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			if restoreIdentity != nil {
 				restoreIdentity()
 			}
-			s.sendFailure(w, boltErrorCode(err), err.Error())
+			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 			return true
 		}
 		cs.txn = d.BeginWorking(cs.database + "-transaction-" + cs.connectionID)
@@ -595,6 +595,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		s.sendSuccessMap(w, map[string]any{})
 
 	case msgCommit:
+		cs.pend = nil // a result cannot be read after its transaction
 		if cs.terminated.Load() {
 			if cs.remoteTxn != nil {
 				_ = cs.remoteTxn.Rollback()
@@ -612,7 +613,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
-			s.sendFailure(w, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
+			s.sendFailure(w, cs, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
 			return true
 		}
 		if cs.remoteTxn != nil {
@@ -624,12 +625,12 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
 			if err := transaction.Commit(); err != nil {
-				s.sendFailure(w, boltErrorCode(err), err.Error())
+				s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 				return true
 			}
 			if s.manager != nil {
 				if err := s.manager.SyncSecondaryReplicas(cs.database); err != nil {
-					s.sendFailure(w, boltErrorCode(err), fmt.Sprintf("primary transaction committed but secondary replication failed: %v", err))
+					s.sendFailure(w, cs, boltErrorCode(err), fmt.Sprintf("primary transaction committed but secondary replication failed: %v", err))
 					return true
 				}
 			}
@@ -644,7 +645,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				cs.txMetadata = nil
 				s.clearBoltImpersonation(cs)
 				s.updateConnection(cs)
-				s.sendFailure(w, boltErrorCode(err), err.Error())
+				s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 				return true
 			}
 			if err := d.CommitWorking(cs.txn); err != nil {
@@ -653,7 +654,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				cs.txMetadata = nil
 				s.clearBoltImpersonation(cs)
 				s.updateConnection(cs)
-				s.sendFailure(w, boltErrorCode(err), err.Error())
+				s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 				return true
 			}
 			cs.txn = nil
@@ -663,7 +664,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.updateConnection(cs)
 			if s.manager != nil {
 				if err := s.manager.SyncSecondaryReplicas(cs.database); err != nil {
-					s.sendFailure(w, boltErrorCode(err), fmt.Sprintf("primary transaction committed but secondary replication failed: %v", err))
+					s.sendFailure(w, cs, boltErrorCode(err), fmt.Sprintf("primary transaction committed but secondary replication failed: %v", err))
 					return true
 				}
 			}
@@ -691,6 +692,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		s.sendSuccessMap(w, map[string]any{})
 
 	case msgReset:
+		cs.failed = false
 		if cs.remoteTxn != nil {
 			_ = cs.remoteTxn.Rollback()
 			cs.remoteTxn = nil

@@ -1,0 +1,161 @@
+package boltserver
+
+import (
+	"bufio"
+	"errors"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+)
+
+// boltClient sends single Bolt 5.0 messages, which the drivers do not allow.
+type boltClient struct {
+	t      *testing.T
+	conn   net.Conn
+	reader *bufio.Reader
+}
+
+type boltAnswer struct {
+	tag     byte
+	records [][]any
+	meta    map[string]any
+}
+
+func dialBolt(t *testing.T, server *Server) *boltClient {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go server.Serve(listener)
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	client := &boltClient{t: t, conn: conn, reader: bufio.NewReader(conn)}
+	if _, err := conn.Write(append(append([]byte{}, handshakeMagic[:]...), 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	version := make([]byte, 4)
+	if _, err := client.reader.Read(version); err != nil || version[3] != 5 {
+		t.Fatalf("handshake version = %v, %v", version, err)
+	}
+	client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1", "scheme": "none"})
+	return client
+}
+
+func (c *boltClient) ask(tag byte, fields ...any) boltAnswer {
+	c.t.Helper()
+	packer := bolt.NewPacker()
+	packer.PackStructStart(tag, len(fields))
+	for _, field := range fields {
+		bolt.EncodeValueForVersion(packer, field, 5)
+	}
+	writer := bufio.NewWriter(c.conn)
+	if err := errors.Join(bolt.WriteChunk(writer, packer.Bytes()), bolt.WriteEmptyChunk(writer), writer.Flush()); err != nil {
+		c.t.Fatal(err)
+	}
+	var answer boltAnswer
+	for {
+		message, err := bolt.ReadMessage(c.reader)
+		if err != nil {
+			return answer // the server closed the connection
+		}
+		value, err := bolt.NewUnpacker(message).ReadValue()
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		structure := value.(*bolt.PackStruct)
+		if structure.Tag == msgRecord {
+			answer.records = append(answer.records, structure.Fields[0].([]any))
+			continue
+		}
+		answer.tag = structure.Tag
+		answer.meta, _ = fieldAt(structure, 0).(map[string]any)
+		return answer
+	}
+}
+
+func (c *boltClient) expect(want, tag byte, fields ...any) boltAnswer {
+	c.t.Helper()
+	answer := c.ask(tag, fields...)
+	if answer.tag != want {
+		c.t.Fatalf("message 0x%02X %v: answer 0x%02X %v; want 0x%02X", tag, fields, answer.tag, answer.meta, want)
+	}
+	return answer
+}
+
+func (c *boltClient) run(want byte, query string) boltAnswer {
+	c.t.Helper()
+	return c.expect(want, msgRun, query, map[string]any{}, map[string]any{})
+}
+
+func newProtocolServer(t *testing.T) *Server {
+	t.Helper()
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	return NewServer(database, "graphdb 1.0")
+}
+
+func TestFailedTransactionIsNotCommitted(t *testing.T) {
+	client := dialBolt(t, newProtocolServer(t))
+	all := map[string]any{"n": int64(-1)}
+	client.expect(msgSuccess, msgBegin, map[string]any{})
+	client.run(msgSuccess, "CREATE (:Half)")
+	client.expect(msgSuccess, msgPullAll, all)
+	client.run(msgFailure, "RETUR 1")
+	client.run(msgIgnored, "CREATE (:Half)")
+	client.expect(msgIgnored, msgPullAll, all)
+	client.expect(msgIgnored, msgCommit)
+	client.expect(msgSuccess, msgReset)
+	client.run(msgSuccess, "MATCH (n:Half) RETURN count(n)")
+	if answer := client.expect(msgSuccess, msgPullAll, all); answer.records[0][0] != int64(0) {
+		t.Fatalf("%v nodes of the failed transaction were committed", answer.records[0][0])
+	}
+}
+
+func TestMessageInTheWrongStateClosesTheConnection(t *testing.T) {
+	server := newProtocolServer(t)
+	run := func(client *boltClient) { client.run(msgSuccess, "RETURN 1") }
+	begin := func(client *boltClient) { client.expect(msgSuccess, msgBegin, map[string]any{}) }
+	for name, test := range map[string]struct {
+		prepare func(*boltClient)
+		tag     byte
+		fields  []any
+		state   string
+	}{
+		"pull without a result":        {nil, msgPullAll, []any{map[string]any{"n": int64(1)}}, "READY"},
+		"discard without a result":     {nil, msgDiscardAll, []any{map[string]any{"n": int64(1)}}, "READY"},
+		"commit without a transaction": {nil, msgCommit, nil, "READY"},
+		"rollback without transaction": {nil, msgRollback, nil, "READY"},
+		"begin in a transaction":       {begin, msgBegin, []any{map[string]any{}}, "IN_TRANSACTION"},
+		"run with an unread result":    {run, msgRun, []any{"RETURN 2", map[string]any{}, map[string]any{}}, "AUTO_COMMIT"},
+		"begin with an unread result":  {run, msgBegin, []any{map[string]any{}}, "AUTO_COMMIT"},
+		"commit with an unread result": {run, msgCommit, nil, "AUTO_COMMIT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := dialBolt(t, server)
+			if test.prepare != nil {
+				test.prepare(client)
+			}
+			answer := client.expect(msgFailure, test.tag, test.fields...)
+			want := "cannot be handled by a session in the " + test.state + " state."
+			if message, _ := answer.meta["message"].(string); answer.meta["code"] != "Neo.ClientError.Request.Invalid" || len(message) < len(want) || message[len(message)-len(want):] != want {
+				t.Errorf("failure = %v; want a message that ends with %q", answer.meta, want)
+			}
+			if _, err := client.reader.ReadByte(); err != io.EOF {
+				t.Errorf("the connection is still open: %v", err)
+			}
+		})
+	}
+}

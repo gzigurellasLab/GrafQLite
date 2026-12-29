@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Compare the answers to sequences of single Bolt messages."""
+
+import sys
+
+from bolt_messages import (
+    BEGIN, COMMIT, DISCARD, PULL, RESET, ROLLBACK, RUN, Connection,
+)
+
+NAMES = {
+    BEGIN: "BEGIN", COMMIT: "COMMIT", DISCARD: "DISCARD", PULL: "PULL",
+    RESET: "RESET", ROLLBACK: "ROLLBACK", RUN: "RUN",
+}
+FIVE = "UNWIND range(1, 5) AS x RETURN x"
+
+
+def run(query=FIVE, **metadata):
+    return RUN, query, {}, metadata
+
+
+def pull(n=-1, **metadata):
+    return PULL, {"n": n, **metadata}
+
+
+def discard(n=-1, **metadata):
+    return DISCARD, {"n": n, **metadata}
+
+
+begin, commit, rollback, reset = (BEGIN, {}), (COMMIT,), (ROLLBACK,), (RESET,)
+
+FLOWS = [
+    # After a failure, messages are ignored until RESET.
+    [run("RETUR 1"), pull(), run("RETURN 1"), reset, run("RETURN 1"), pull()],
+    [begin, run("RETUR 1"), pull(), commit, rollback, reset, begin, commit],
+    [begin, run("CREATE (:Parity)"), pull(), run("RETUR 1"), commit, reset,
+     run("MATCH (n:Parity) RETURN count(n)"), pull()],
+    [run("RETUR 1"), reset, reset, run("RETURN 1"), pull()],
+    # A message that the state does not allow closes the connection.
+    [pull(1), reset],
+    [discard(1), reset],
+    [commit, reset],
+    [rollback, reset],
+    [begin, begin, reset],
+    [begin, reset, commit, reset],
+    [begin, commit, rollback],
+    [run("RETURN 1"), pull(), pull(), reset],
+    [run(), run(), reset],
+    [run(), begin, reset],
+    [run(), commit, reset],
+    [run(), rollback, reset],
+    [run(), reset, pull(), reset],
+    [begin, run(), commit, pull(1), reset],
+    [begin, run(), rollback, pull(1), reset],
+]
+
+
+def answer(kind, value):
+    if kind == "RECORD":
+        return f"RECORD {value}"
+    if kind == "FAILURE":
+        # The text of a syntax error is not part of the protocol.
+        text = value["message"] if ".Request." in value["code"] else ""
+        return f"FAILURE {value['code']} {text}".rstrip()
+    return kind
+
+
+def observe(uri, flow):
+    connection = Connection(uri)
+    lines = []
+    for tag, *fields in flow:
+        try:
+            answers = connection.ask(tag, *fields)
+        except OSError:
+            answers = [("CLOSED", None)]
+        lines.append(f"{NAMES[tag]} {fields}: " + ", ".join(answer(*item) for item in answers))
+        if answers[-1][0] == "CLOSED":
+            break
+    connection.close()
+    return lines
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit("usage: bolt_protocol_parity.py NEO4J_URI GRAFQLITE_URI")
+    failed = 0
+    for flow in FLOWS:
+        neo4j, grafqlite = (observe(uri, flow) for uri in sys.argv[1:])
+        if neo4j != grafqlite:
+            failed += 1
+            print("FAIL")
+            for name, lines in (("Neo4j", neo4j), ("GrafQLite", grafqlite)):
+                print(f"  {name}")
+                for line in lines:
+                    print(f"    {line}")
+    print(f"Bolt protocol parity: {len(FLOWS) - failed}/{len(FLOWS)} passed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

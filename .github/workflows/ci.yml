@@ -673,6 +673,10 @@ jobs:
         run: |
           python3 tests/differential/neo4j/python/user_password_parity.py \
             bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
+      - name: Verify Bolt protocol parity
+        run: |
+          python3 tests/differential/neo4j/python/bolt_protocol_parity.py \
+            bolt://127.0.0.1:7687 bolt://127.0.0.1:7688
       - name: Verify database selection parity
         run: |
           python3 tests/differential/neo4j/python/database_selection_parity.py \

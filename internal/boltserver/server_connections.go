@@ -271,6 +271,7 @@ func (s *Server) sessionDatabaseName(cs *connState) string {
 type connState struct {
 	netConn           net.Conn
 	database          string    // selected database for this connection; the embedded store is named "gql"
+	failed            bool      // a FAILURE was sent; messages are ignored until RESET
 	helloComplete     bool      // HELLO succeeded on this Bolt connection
 	principal         string    // authenticated principal, empty for unauthenticated compatibility servers
 	authPrincipal     string    // identity authenticated at HELLO, retained across Bolt impersonation
