@@ -761,6 +761,10 @@ func queryHasWriteOutsideRoutedSubqueries(query *cypher.Query) bool {
 			switch value := clause.(type) {
 			case cypher.CreateClause, cypher.MergeClause, cypher.SetClause, cypher.RemoveClause, cypher.DeleteClause:
 				return true
+			case cypher.CallClause:
+				if cypher.ProcedureWritesGraph(value.Proc) {
+					return true
+				}
 			case cypher.ForeachClause:
 				if clausesHaveWrite(value.Updates) {
 					return true
@@ -3592,6 +3596,28 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 						selector = privilegeRequirement{EntityKind: "ELEMENT", Element: "*"}
 					}
 					variables[name] = selector
+				}
+				switch strings.ToLower(c.Proc) {
+				case "db.create.setnodevectorproperty", "db.create.setrelationshipvectorproperty", "db.create.setvectorproperty":
+					if len(c.Args) != 3 {
+						add("WRITE", "ELEMENT", "*", "")
+						break
+					}
+					property, known := resolveDynamicPropertyName(c.Args[1], params)
+					if !known {
+						property = "*"
+					}
+					addForTarget(c.Args[0], "SET PROPERTY", property)
+				case "db.createlabel":
+					requirements = append(requirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW LABEL"})
+				case "db.createrelationshiptype":
+					requirements = append(requirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW TYPE"})
+				case "db.createproperty":
+					requirements = append(requirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"})
+				default:
+					if cypher.ProcedureWritesGraph(c.Proc) {
+						add("WRITE", "ELEMENT", "*", "")
+					}
 				}
 			case cypher.MergeClause:
 				// MERGE requires the compound privilege's component capabilities.

@@ -12,6 +12,11 @@ All notable changes to GrafQLite are documented here.
   and constraints on a Bolt server, by writing the command with some `CYPHER`
   options or by calling `db.index.vector.createNodeIndex`. Each schema change
   now checks the privilege.
+- **Security:** a user with the role `reader` could change data on a Bolt server
+  by calling a procedure that writes, such as `db.create.setNodeVectorProperty`,
+  and create names with `db.createLabel`, `db.createRelationshipType` and
+  `db.createProperty`. They now need the same privileges as the clauses that
+  write. A custom procedure that writes needs `WRITE` or a role that includes it.
 - Added a public Go SDK at `github.com/gzigurella/GrafQLite/pkg/grafqlite`.
 - Restored the GitHub Actions release workflow and corrected its openCypher
   release-gate dependency.
