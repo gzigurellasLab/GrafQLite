@@ -467,8 +467,10 @@ type LabelExpr struct {
 // RelElem is a single relationship pattern:
 // -[var:Type1|Type2 {props}]->, optionally variable-length.
 type RelElem struct {
-	Var             string
-	Types           []string
+	Var   string
+	Types []string
+	// DynamicTypes has the $(expression) types. A type expression such as !A
+	// is one element, a LabeledExpr: see relTypeExpression.
 	DynamicTypes    []Expr
 	Props           map[string]Expr
 	Where           Expr // inline relationship predicate, including each quantified hop

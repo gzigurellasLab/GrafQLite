@@ -1347,6 +1347,15 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 			if create && e.Where != nil {
 				return fmt.Errorf("cypher: inline relationship predicates are only valid in MATCH")
 			}
+			if expression, ok := relTypeExpression(e); ok {
+				if create {
+					return fmt.Errorf("cypher: relationship type expressions are only valid in MATCH; CREATE and MERGE need one type")
+				}
+				if err := checkLabelExpr(s, expression); err != nil {
+					return err
+				}
+				e.DynamicTypes = nil
+			}
 			for _, v := range e.DynamicTypes {
 				if err := checkExpr(s, v); err != nil {
 					return err

@@ -525,9 +525,9 @@ func (p *parser) parseIsLabels() (LabelExpr, error) {
 	if err := p.expectKw("is"); err != nil {
 		return LabelExpr{}, err
 	}
-	previous := p.labelsAfterIs
-	p.labelsAfterIs = true
-	defer func() { p.labelsAfterIs = previous }()
+	previous := p.colonEndsLabels
+	p.colonEndsLabels = true
+	defer func() { p.colonEndsLabels = previous }()
 	return p.parseLabelOr()
 }
 
@@ -553,11 +553,18 @@ func (p *parser) parseNodeIsLabels(e *NodeElem) error {
 
 // foldWrittenLabels turns the label conjunctions that CREATE and MERGE accept,
 // such as :A&B and :$all(labels), into the plain and dynamic label lists that
-// the write executors apply. Any other label expression stays in place and is
+// the write executors apply, and :$all(types) in the same way. Any other label expression stays in place and is
 // rejected by checkWritePatterns.
 func foldWrittenLabels(patterns []Pattern) {
 	for _, pattern := range patterns {
 		for index, element := range pattern.Elements {
+			if relationship, ok := element.(RelElem); ok {
+				if expression, ok := relTypeExpression(relationship); ok && expression.Op == "dynamic" && expression.DynamicMode == "all" {
+					relationship.DynamicTypes = []Expr{expression.Dynamic}
+					pattern.Elements[index] = relationship
+				}
+				continue
+			}
 			node, ok := element.(NodeElem)
 			if !ok || node.LabelExpr == nil {
 				continue
@@ -633,7 +640,7 @@ func (p *parser) parseLabelAnd() (LabelExpr, error) {
 	if err != nil {
 		return LabelExpr{}, err
 	}
-	for p.at(tAmp) || p.at(tColon) && !p.labelsAfterIs {
+	for p.at(tAmp) || p.at(tColon) && !p.colonEndsLabels {
 		p.pos++
 		right, err := p.parseLabelUnary()
 		if err != nil {
@@ -776,7 +783,76 @@ func (p *parser) parseRelationshipQuantifier(e RelElem) (RelElem, error) {
 	return e, nil
 }
 
+// parseRelTypes parses a type expression. The old form [:A|:B] is possible
+// after a colon, and colonBeforeType reports that the pattern uses it.
+func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType bool, err error) {
+	previous := p.colonEndsLabels
+	p.colonEndsLabels = true
+	defer func() { p.colonEndsLabels = previous }()
+	var alternatives []LabelExpr
+	for {
+		alternative, err := p.parseLabelAnd()
+		if err != nil {
+			return false, err
+		}
+		alternatives = append(alternatives, alternative)
+		if !p.at(tPipe) {
+			break
+		}
+		p.pos++
+		if colon && p.at(tColon) {
+			p.pos++
+			colonBeforeType = true
+		}
+	}
+	// Names, with or without one $(expression) at the end, have fields of
+	// their own, which the planner knows.
+	for index, alternative := range alternatives {
+		switch {
+		case alternative.Op == "name":
+			e.Types = append(e.Types, alternative.Name)
+			continue
+		case alternative.Op == "dynamic" && alternative.DynamicMode == "" && index == len(alternatives)-1:
+			e.DynamicTypes = []Expr{alternative.Dynamic}
+			continue
+		}
+		expression := alternatives[0]
+		for _, next := range alternatives[1:] {
+			left, right := expression, next
+			expression = LabelExpr{Op: "or", Left: &left, Right: &right}
+		}
+		e.Types = nil
+		e.DynamicTypes = []Expr{LabeledExpr{Value: LitExpr{}, Expr: normalizeLabelExpression(expression)}}
+		break
+	}
+	return colonBeforeType, nil
+}
+
+// relTypeExpression returns the type expression of a relationship whose types
+// are more than a list of names.
+func relTypeExpression(e RelElem) (LabelExpr, bool) {
+	if len(e.DynamicTypes) == 1 {
+		if labeled, ok := e.DynamicTypes[0].(LabeledExpr); ok && labeled.Value == (LitExpr{}) {
+			return labeled.Expr, true
+		}
+	}
+	return LabelExpr{}, false
+}
+
+// labelExprIsAlternatives reports whether the expression is only names and
+// dynamic types with '|' between them.
+func labelExprIsAlternatives(expression LabelExpr) bool {
+	switch expression.Op {
+	case "name", "dynamic":
+		return true
+	case "or":
+		return labelExprIsAlternatives(*expression.Left) && labelExprIsAlternatives(*expression.Right)
+	}
+	return false
+}
+
 func (p *parser) parseRelBody(e *RelElem) error {
+	colonBeforeType := false
 	if _, err := p.expect(tLBracket, "'['"); err != nil {
 		return err
 	}
@@ -793,28 +869,9 @@ func (p *parser) parseRelBody(e *RelElem) error {
 			}
 			e.Types = append(e.Types, typ)
 		} else {
-			for {
-				if colon && p.at(tColon) {
-					p.pos++
-				}
-				if p.at(tDynamic) {
-					dynamic, err := p.parseDynamicExpr()
-					if err != nil {
-						return err
-					}
-					e.DynamicTypes = append(e.DynamicTypes, dynamic)
-					break
-				}
-				tt, err := p.expectName("relationship type")
-				if err != nil {
-					return err
-				}
-				e.Types = append(e.Types, tt)
-				if p.at(tPipe) {
-					p.pos++
-					continue
-				}
-				break
+			var err error
+			if colonBeforeType, err = p.parseRelTypes(e, colon); err != nil {
+				return err
 			}
 		}
 	}
@@ -872,6 +929,12 @@ func (p *parser) parseRelBody(e *RelElem) error {
 	}
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
 		return err
+	}
+	if colonBeforeType && (e.Var != "" || e.Props != nil || e.Where != nil || e.VarLength) {
+		return fmt.Errorf("cypher: write [:A|B] instead of [:A|:B] in a relationship with a variable, properties, a predicate or a variable length")
+	}
+	if expression, ok := relTypeExpression(*e); ok && e.VarLength && !labelExprIsAlternatives(expression) {
+		return fmt.Errorf("cypher: a relationship type expression is not allowed in a variable-length relationship; use a quantified relationship")
 	}
 	return nil
 }

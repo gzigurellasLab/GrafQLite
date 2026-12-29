@@ -5319,7 +5319,8 @@ func relTypes(re RelElem) string {
 // expansion path so that validation, disjunctions, and function-call
 // semantics remain owned by relMatches.
 func relTypeLookupForRow(ctx *EvalCtx, bindings row, relationship RelElem) string {
-	if ctx == nil || len(relationship.Types) != 0 || len(relationship.DynamicTypes) != 1 ||
+	if _, isExpression := relTypeExpression(relationship); isExpression || ctx == nil ||
+		len(relationship.Types) != 0 || len(relationship.DynamicTypes) != 1 ||
 		!dynamicTokenExpressionIsPure(relationship.DynamicTypes[0]) {
 		return ""
 	}
@@ -5678,10 +5679,24 @@ func relMatchesTypeAndAccess(r *graph.Relationship, re RelElem, row row, ctx *Ev
 		row[re.Var] = r
 	}
 	types := append([]string(nil), re.Types...)
-	dynamic, err := evalDynamicTokens(row, ctx, re.DynamicTypes)
-	if err != nil {
-		ctx.recordMatchError(err)
-		return false
+	var dynamic []string
+	if expression, ok := relTypeExpression(re); ok {
+		matched, err := evalLabelExpr(expression, []string{r.Type}, row, ctx)
+		if err != nil {
+			ctx.recordMatchError(err)
+		}
+		if err != nil || !matched {
+			return false
+		}
+		dynamic = []string{r.Type}
+	} else {
+		var err error
+		if dynamic, err = evalDynamicTokens(row, ctx, re.DynamicTypes); err != nil {
+			ctx.recordMatchError(err)
+			return false
+		}
+		slices.Sort(dynamic)
+		dynamic = slices.Compact(dynamic)
 	}
 	// A dynamic relationship type expression may evaluate to a list. Neo4j
 	// treats a single-item list as that type and a multi-item list as an
