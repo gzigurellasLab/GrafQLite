@@ -1021,7 +1021,12 @@ func mergeUnion(left, right *Result, all bool) (*Result, error) {
 	seen := map[string]bool{}
 	for _, source := range []*Result{left, right} {
 		for index, r := range source.Rows {
-			key := sortKeysString(r)
+			// Rows has the contents of an entity, which tell apart entities with
+			// the same ID in two databases. RawRows has the types of all values.
+			key := groupingKey(r)
+			if index < len(source.RawRows) {
+				key += groupingKey(source.RawRows[index])
+			}
 			if !all && seen[key] {
 				continue
 			}

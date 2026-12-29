@@ -1482,13 +1482,13 @@ func TestUnionDistinctIsExplicitInBothLanguages(t *testing.T) {
 func TestMergeUnionResultsValidatesAndMergesTypedRows(t *testing.T) {
 	left := &Result{
 		Columns: []string{"value"}, Rows: [][]any{{int64(1)}, {int64(1)}},
-		RawRows: [][]any{{int64(10)}, {int64(11)}},
+		RawRows: [][]any{{int64(10)}, {int64(10)}},
 		Plan:    map[string]any{"estimatedRows": float64(2)},
 		Profile: map[string]any{"time": int64(3), "dbHits": int64(4)},
 	}
 	right := &Result{
 		Columns: []string{"value"}, Rows: [][]any{{int64(1)}, {int64(2)}},
-		RawRows: [][]any{{int64(12)}, {int64(13)}},
+		RawRows: [][]any{{int64(10)}, {int64(13)}},
 		Plan:    map[string]any{"estimatedRows": float64(2)},
 		Profile: map[string]any{"time": int64(5), "dbHits": int64(6)},
 	}

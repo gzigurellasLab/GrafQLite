@@ -301,7 +301,7 @@ func TestDescribeAndSortKeyBranches(t *testing.T) {
 	if err := runErr(t, g, `RETURN toUpper(1.5)`); err == nil {
 		t.Fatal("expected error")
 	}
-	// DISTINCT over relationships and maps (sortKeysString rel/map branches).
+	// DISTINCT over relationships and maps (groupingKey rel/map branches).
 	res := run(t, g, `MATCH ()-[r]->() RETURN DISTINCT r`)
 	if res.RowCount() != 4 {
 		t.Fatalf("distinct rels: %d", res.RowCount())
