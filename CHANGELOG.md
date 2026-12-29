@@ -10,6 +10,11 @@ All notable changes to GrafQLite are documented here.
   connections to every user. A user now sees their own connections, and others
   only with the privilege `SHOW TRANSACTION`. `db.clearQueryCaches()` is an
   administration procedure, as in Neo4j.
+- A user who could change the nodes of one label could change every node, by using
+  the same variable name twice: `MATCH (n:P) WITH 1 AS x MATCH (n) SET n.k = 1`.
+  The same was possible with a name that a subquery, `FOREACH` or `UNION` uses
+  again, with `(n:P|Q)`, `(n:!P)` and `[r:R|S]`, and with `DELETE` of an element
+  from a list.
 
 ### Fixed
 
