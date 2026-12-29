@@ -94,7 +94,7 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
 	cs.authPrincipal = principal
 	cs.authRoles = append([]string(nil), user.Roles...)
 	if strings.TrimSpace(user.HomeDatabase) != "" {
-		cs.database = user.HomeDatabase
+		cs.database = s.homeDatabase(cs)
 	}
 	s.updateConnection(cs)
 	return nil

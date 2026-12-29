@@ -561,6 +561,7 @@ func (m *Manager) showServerVersions() map[string]string {
 // the connected address for this manager's local server when it has no explicit
 // advertised address.
 func (m *Manager) RoutingTable(name, clientAddress string) (int64, []map[string]any, error) {
+	name = m.FoldName(name)
 	name = m.CanonicalName(name)
 	m.mu.RLock()
 	if m.offline[name] {
@@ -1435,6 +1436,7 @@ func (m *Manager) DeallocateDatabaseFromServer(selector, database string, dryRun
 // eligible managed server, then durably publishes the secondary placement.
 // It never changes the query-routing primary.
 func (m *Manager) AddSecondaryReplica(database, selector string) error {
+	database = m.FoldName(database)
 	m.replicaMu.Lock()
 	defer m.replicaMu.Unlock()
 	m.mu.Lock()
@@ -1519,6 +1521,7 @@ func (m *Manager) AddSecondaryReplica(database, selector string) error {
 // AddAnySecondaryReplica places one secondary on the least-loaded eligible
 // managed server. A secondary's database must already exist on that server.
 func (m *Manager) AddAnySecondaryReplica(database string) error {
+	database = m.FoldName(database)
 	m.mu.RLock()
 	databaseName := m.resolveNameLocked(database)
 	if databaseName == "" {
@@ -1560,6 +1563,7 @@ func (m *Manager) AddAnySecondaryReplica(database string) error {
 // AddSecondaryReplicas places count replicas on distinct least-loaded
 // eligible managed servers. Each completed placement is durably recorded.
 func (m *Manager) AddSecondaryReplicas(database string, count int) error {
+	database = m.FoldName(database)
 	if count < 0 {
 		return fmt.Errorf("secondary replica count must not be negative")
 	}
@@ -1594,6 +1598,7 @@ func (m *Manager) AddSecondaryReplicas(database string, count int) error {
 // primary copy is removed after the placement commit. Options are restricted
 // to the topology supported by this file-per-database runtime.
 func (m *Manager) PromoteReplicaDatabase(database string, options map[string]any) error {
+	database = m.FoldName(database)
 	primaries, err := topologyCountOption(options, "primaries", 1)
 	if err != nil {
 		return err
@@ -1701,6 +1706,7 @@ func topologyCountOption(options map[string]any, name string, fallback int) (int
 // SetDatabaseTopology applies the supported single-primary topology and
 // reconciles the requested secondary count with the persisted placement.
 func (m *Manager) SetDatabaseTopology(database string, primaries, secondaries int) error {
+	database = m.FoldName(database)
 	if primaries != 1 {
 		return fmt.Errorf("requested database topology requires %d primary allocation(s); this runtime supports one primary", primaries)
 	}
@@ -1782,6 +1788,7 @@ func setManagedServerDatabaseReadOnly(database string, target ManagedServer, rea
 // from the currently routed primary. A read-only secondary is temporarily made
 // writable for the replacement and returned to read-only mode before success.
 func (m *Manager) SyncSecondaryReplicas(database string) error {
+	database = m.FoldName(database)
 	m.replicaMu.Lock()
 	defer m.replicaMu.Unlock()
 	m.mu.RLock()
@@ -1910,6 +1917,7 @@ func (m *Manager) DeallocateNumberOfDatabases(selector string, number int, dryRu
 // DeallocateDatabaseFromServers removes a database's placement from any of
 // the selected servers, choosing an eligible destination outside that set.
 func (m *Manager) DeallocateDatabaseFromServers(selectors []string, database string, dryRun bool) (*cypher.Result, error) {
+	database = m.FoldName(database)
 	m.replicaMu.Lock()
 	defer m.replicaMu.Unlock()
 	m.mu.Lock()
@@ -1980,6 +1988,7 @@ func (m *Manager) ReallocateNumberOfDatabases(number int, dryRun bool) (*cypher.
 // ReallocateDatabase rebalances a single named database, if its current
 // placement differs from the allocator's preferred eligible server.
 func (m *Manager) ReallocateDatabase(database string, dryRun bool) (*cypher.Result, error) {
+	database = m.FoldName(database)
 	database = strings.TrimSpace(database)
 	if database == "" {
 		return nil, fmt.Errorf("database name must not be empty")

@@ -16,6 +16,12 @@ All notable changes to GrafQLite are documented here.
   again, with `(n:P|Q)`, `(n:!P)` and `[r:R|S]`, and with `DELETE` of an element
   from a list.
 
+### Breaking changes
+
+- The case of letters in database and alias names no longer matters, and new names
+  are stored in lower case, as in Neo4j. Databases with capital letters in their
+  names keep them.
+
 ### Fixed
 
 - `CALL { USE <database> ... }` in explicit transactions of `serve-root`, when it
