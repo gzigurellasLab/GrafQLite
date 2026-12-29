@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A newer commit replaces the waiting run of the same branch, and the running one
+# of a pull request. On master every commit is checked, because a release needs it.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   GOFLAGS: -mod=readonly
 
