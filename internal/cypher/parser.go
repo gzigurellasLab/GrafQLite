@@ -479,7 +479,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		return WhereClause{Expr: e}, nil
 	case p.atKw("return"):
 		p.pos++
-		proj, err := p.parseProjection(true)
+		proj, err := p.parseProjection(false)
 		if err != nil {
 			return nil, err
 		}
@@ -1132,7 +1132,8 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 		}
 		proj.Limit = e
 	}
-	if p.atKw("skip") || p.atKw("offset") || p.atKw("limit") {
+	// After WITH, another ORDER BY, SKIP or LIMIT is a clause of its own.
+	if !with && (p.atKw("order") || p.atKw("skip") || p.atKw("offset") || p.atKw("limit")) {
 		return proj, fmt.Errorf("cypher: invalid pagination clause order or duplicate clause")
 	}
 	return proj, nil
@@ -1144,9 +1145,8 @@ func (p *parser) isPredicateAllCall() bool {
 		strings.EqualFold(p.peekN(3).text, "in")
 }
 
-// parseStandaloneOrderPage parses the pipeline form ORDER BY,
-// OFFSET/SKIP, and LIMIT. The grammar permits ORDER BY followed by an optional
-// offset and limit, or an offset followed by an optional limit.
+// parseStandaloneOrderPage parses one ORDER BY, OFFSET/SKIP and LIMIT, each of
+// them optional. What follows in another order is the next clause.
 func (p *parser) parseStandaloneOrderPage() (Projection, error) {
 	proj := Projection{Star: true}
 	if p.atKw("order") {
@@ -1175,9 +1175,6 @@ func (p *parser) parseStandaloneOrderPage() (Projection, error) {
 	}
 	if proj.Order == nil && proj.Skip == nil && proj.Limit == nil {
 		return proj, fmt.Errorf("cypher: expected ORDER BY, OFFSET, SKIP, or LIMIT")
-	}
-	if p.atKw("skip") || p.atKw("offset") || p.atKw("limit") || p.atKw("order") {
-		return proj, fmt.Errorf("cypher: invalid standalone ORDER BY/OFFSET/LIMIT clause order")
 	}
 	return proj, nil
 }
