@@ -589,7 +589,7 @@ type CallExpr struct {
 	Args     []Expr
 }
 
-// ExistsExpr is the EXISTS(expr) predicate.
+// ExistsExpr is the exists(pattern) predicate. Its argument is a PatternExpr.
 type ExistsExpr struct{ Arg Expr }
 
 // PredCallExpr is a list predicate: all/any/none/single(x IN list WHERE p).

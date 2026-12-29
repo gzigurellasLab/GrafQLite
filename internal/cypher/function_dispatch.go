@@ -48,7 +48,10 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		if len(call.Args) != 1 {
 			return nil, fmt.Errorf("cypher: exists() takes exactly one argument")
 		}
-		return evalExists(r, c, ExistsExpr{Arg: call.Args[0]})
+		if _, ok := call.Args[0].(PatternExpr); !ok {
+			return nil, fmt.Errorf("cypher: Argument to exists(...) is not a pattern")
+		}
+		return evalExpr(r, c, call.Args[0])
 	}
 
 	depth := c.callDepth
