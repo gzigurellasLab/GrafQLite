@@ -10,6 +10,9 @@ All notable changes to GrafQLite are documented here.
   connections to every user. A user now sees their own connections, and others
   only with the privilege `SHOW TRANSACTION`. `db.clearQueryCaches()` is an
   administration procedure, as in Neo4j.
+- `DENY` on the nodes of a label, or the relationships of a type, did not stop a
+  write if the query did not name the label or type, as in `MATCH (n) SET n.k = 1`.
+  Each write now checks the element that it changes, as in Neo4j.
 - A user who could change the nodes of one label could change every node, by using
   the same variable name twice: `MATCH (n:P) WITH 1 AS x MATCH (n) SET n.k = 1`.
   The same was possible with a name that a subquery, `FOREACH` or `UNION` uses
@@ -43,6 +46,8 @@ All notable changes to GrafQLite are documented here.
   is declared twice now gives a `SyntaxError` over Bolt.
 - `CALL { ... }` without a scope clause used the outer variable when it declared a
   variable with the same name. It is now a new variable, as in Neo4j.
+- `UNION` works in `CALL`, `COUNT`, `EXISTS` and `COLLECT` subqueries, and its parts
+  can end with `FINISH`. The parts can return their columns in another order.
 - `+`, `-`, `*` and `abs()` gave wrong results for integers above 2^53, and a wrong
   number or a `FLOAT` if the result did not fit an `INTEGER`. The results are now
   exact, and an overflow is an `ArithmeticError`, as in Neo4j.

@@ -68,6 +68,10 @@ func callsSchemaOrDBMSProcedure(query *Query) bool {
 			if mode, _ := ProcedureDisplayMode(value.Proc); mode == "DBMS" || mode == "SCHEMA" {
 				return true
 			}
+		case UnionClause:
+			if callsSchemaOrDBMSProcedure(value.Query) {
+				return true
+			}
 		case SubqueryClause:
 			if callsSchemaOrDBMSProcedure(&Query{Clauses: value.Clauses}) {
 				return true

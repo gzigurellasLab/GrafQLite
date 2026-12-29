@@ -1025,11 +1025,19 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 }
 
 func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
-	rows, final, err := runClauses(c.g, sq.Clauses, c.params, []row{cloneRow(r)})
+	var rows []row
+	var final *Result
+	var err error
+	var n int
+	if union, ok := subqueryUnion(sq.Clauses); ok {
+		final, n, err = runSubqueryUnion(c.g, union, c.params, r)
+	} else {
+		rows, final, err = runClauses(c.g, sq.Clauses, c.params, []row{cloneRow(r)})
+		n = len(rows)
+	}
 	if err != nil {
 		return nil, err
 	}
-	n := len(rows)
 	if sq.Kind == "collect" {
 		if final == nil || len(final.Columns) == 0 {
 			return []any{}, nil

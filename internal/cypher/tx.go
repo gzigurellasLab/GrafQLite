@@ -172,9 +172,26 @@ func (t *Tx) checkWrite(op string) error {
 	return nil
 }
 
+func (t *Tx) checkNode(action string, nodeID uint64, name string) error {
+	if node := t.g.Node(nodeID); node != nil {
+		return checkNodeWrite(t.params, action, node.Labels, name)
+	}
+	return nil
+}
+
+func (t *Tx) checkRelProps(relID uint64, names ...string) error {
+	if relationship := t.g.Rel(relID); relationship != nil {
+		return checkRelWrite(t.params, "SET PROPERTY", relationship.Type, names...)
+	}
+	return nil
+}
+
 // AddNode creates a new node with the given labels and properties, returning its id.
 func (t *Tx) AddNode(labels []string, props map[string]any) (uint64, error) {
 	if err := t.checkWrite("node create"); err != nil {
+		return 0, err
+	}
+	if err := checkCreate(t.params, "NODE", labels, props); err != nil {
 		return 0, err
 	}
 	return t.g.AddNode(labels, props)
@@ -185,6 +202,9 @@ func (t *Tx) AddRel(relType string, start, end uint64, props map[string]any) (ui
 	if err := t.checkWrite("relationship create"); err != nil {
 		return 0, err
 	}
+	if err := checkCreate(t.params, "RELATIONSHIP", []string{relType}, props); err != nil {
+		return 0, err
+	}
 	return t.g.AddRel(relType, start, end, props)
 }
 
@@ -193,12 +213,18 @@ func (t *Tx) SetNodeProp(nodeID uint64, key string, v any) error {
 	if err := t.checkWrite("property set"); err != nil {
 		return err
 	}
+	if err := t.checkNode("SET PROPERTY", nodeID, key); err != nil {
+		return err
+	}
 	return t.g.SetNodeProp(nodeID, key, v)
 }
 
 // RemoveNodeProp removes a property from a node.
 func (t *Tx) RemoveNodeProp(nodeID uint64, key string) error {
 	if err := t.checkWrite("property remove"); err != nil {
+		return err
+	}
+	if err := t.checkNode("SET PROPERTY", nodeID, key); err != nil {
 		return err
 	}
 	t.g.RemoveNodeProp(nodeID, key)
@@ -210,12 +236,20 @@ func (t *Tx) ReplaceNodeProps(nodeID uint64, props map[string]any) error {
 	if err := t.checkWrite("property replace"); err != nil {
 		return err
 	}
+	if node := t.g.Node(nodeID); node != nil {
+		if err := checkNodeWrite(t.params, "SET PROPERTY", node.Labels, propertyNames(node.Props, props)...); err != nil {
+			return err
+		}
+	}
 	return t.g.ReplaceNodeProps(nodeID, props)
 }
 
 // AddNodeLabel adds a label to a node.
 func (t *Tx) AddNodeLabel(nodeID uint64, label string) error {
 	if err := t.checkWrite("label add"); err != nil {
+		return err
+	}
+	if err := t.checkNode("SET LABEL", nodeID, label); err != nil {
 		return err
 	}
 	t.g.AddNodeLabel(nodeID, label)
@@ -227,6 +261,9 @@ func (t *Tx) RemoveNodeLabel(nodeID uint64, label string) error {
 	if err := t.checkWrite("label remove"); err != nil {
 		return err
 	}
+	if err := t.checkNode("REMOVE LABEL", nodeID, label); err != nil {
+		return err
+	}
 	t.g.RemoveNodeLabel(nodeID, label)
 	return nil
 }
@@ -236,12 +273,18 @@ func (t *Tx) SetRelProp(relID uint64, key string, v any) error {
 	if err := t.checkWrite("property set"); err != nil {
 		return err
 	}
+	if err := t.checkRelProps(relID, key); err != nil {
+		return err
+	}
 	return t.g.SetRelProp(relID, key, v)
 }
 
 // RemoveRelProp removes a property from a relationship.
 func (t *Tx) RemoveRelProp(relID uint64, key string) error {
 	if err := t.checkWrite("property remove"); err != nil {
+		return err
+	}
+	if err := t.checkRelProps(relID, key); err != nil {
 		return err
 	}
 	t.g.RemoveRelProp(relID, key)
@@ -253,12 +296,20 @@ func (t *Tx) ReplaceRelProps(relID uint64, props map[string]any) error {
 	if err := t.checkWrite("property replace"); err != nil {
 		return err
 	}
+	if relationship := t.g.Rel(relID); relationship != nil {
+		if err := t.checkRelProps(relID, propertyNames(relationship.Props, props)...); err != nil {
+			return err
+		}
+	}
 	return t.g.ReplaceRelProps(relID, props)
 }
 
 // DeleteRel removes a relationship from the graph.
 func (t *Tx) DeleteRel(relID uint64) error {
 	if err := t.checkWrite("relationship delete"); err != nil {
+		return err
+	}
+	if err := checkRelDelete(t.params, t.g, relID); err != nil {
 		return err
 	}
 	t.g.DeleteRel(relID)
@@ -268,6 +319,9 @@ func (t *Tx) DeleteRel(relID uint64) error {
 // DeleteNode removes a node; when detach is true its incident relationships are removed too.
 func (t *Tx) DeleteNode(nodeID uint64, detach bool) error {
 	if err := t.checkWrite("node delete"); err != nil {
+		return err
+	}
+	if err := checkNodeDelete(t.params, t.g, nodeID, detach); err != nil {
 		return err
 	}
 	return t.g.DeleteNode(nodeID, detach)
