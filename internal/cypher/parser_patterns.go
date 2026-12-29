@@ -431,10 +431,15 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return e, err
 	}
-	if p.at(tIdent) || p.at(tKeyword) {
+	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
 		e.Var = p.next().text
 	}
-	if p.insertMode && p.at(tColon) {
+	afterIs := p.atKw("is")
+	if afterIs {
+		if err := p.parseNodeIsLabels(&e); err != nil {
+			return e, err
+		}
+	} else if p.insertMode && p.at(tColon) {
 		p.pos++
 		label, err := p.expectName("INSERT label name")
 		if err != nil {
@@ -457,7 +462,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		}
 		e.LabelExpr = &labelExpr
 	}
-	for !p.insertMode && p.at(tColon) {
+	for !p.insertMode && !afterIs && p.at(tColon) {
 		p.pos++
 		if p.at(tDynamic) {
 			dynamic, err := p.parseDynamicExpr()
@@ -492,6 +497,58 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		return e, err
 	}
 	return e, nil
+}
+
+// atIsBeforeLabels reports whether IS starts the labels of an element without a
+// variable, as in (IS Person). In (is), (is:Person) and (is IS Person) it is
+// the variable.
+func (p *parser) atIsBeforeLabels() bool {
+	if !p.atKw("is") {
+		return false
+	}
+	endsElement := func(offset int) bool {
+		switch p.peekN(offset).kind {
+		case tRParen, tRBracket, tColon, tLBrace, tStar, tEOF:
+			return true
+		}
+		return strings.EqualFold(p.peekN(offset).text, "where") && p.peekN(offset).kind == tKeyword
+	}
+	if endsElement(1) {
+		return false
+	}
+	return !strings.EqualFold(p.peekN(1).text, "is") || endsElement(2)
+}
+
+// parseIsLabels parses the label expression after IS, which cannot use ':'
+// between the labels.
+func (p *parser) parseIsLabels() (LabelExpr, error) {
+	if err := p.expectKw("is"); err != nil {
+		return LabelExpr{}, err
+	}
+	previous := p.labelsAfterIs
+	p.labelsAfterIs = true
+	defer func() { p.labelsAfterIs = previous }()
+	return p.parseLabelOr()
+}
+
+func (p *parser) parseNodeIsLabels(e *NodeElem) error {
+	expression, err := p.parseIsLabels()
+	if err != nil {
+		return err
+	}
+	labels, dynamic, ok := writtenLabels(expression)
+	switch {
+	case p.insertMode:
+		if !ok || len(dynamic) != 0 {
+			return fmt.Errorf("cypher: INSERT needs label names, with '&' between them")
+		}
+		e.Labels = labels
+	case expression.Op == "name", expression.Op == "dynamic" && expression.DynamicMode == "":
+		e.Labels, e.DynamicLabels = labels, dynamic
+	default:
+		e.LabelExpr = &expression
+	}
+	return nil
 }
 
 // foldWrittenLabels turns the label conjunctions that CREATE and MERGE accept,
@@ -548,10 +605,10 @@ func (p *parser) labelExprAhead() bool {
 	}
 }
 
-func labelExprHasDynamicMode(expression LabelExpr) bool {
-	return expression.DynamicMode != "" ||
-		expression.Left != nil && labelExprHasDynamicMode(*expression.Left) ||
-		expression.Right != nil && labelExprHasDynamicMode(*expression.Right)
+func labelExprIsDynamic(expression LabelExpr) bool {
+	return expression.Op == "dynamic" ||
+		expression.Left != nil && labelExprIsDynamic(*expression.Left) ||
+		expression.Right != nil && labelExprIsDynamic(*expression.Right)
 }
 
 func (p *parser) parseLabelOr() (LabelExpr, error) {
@@ -576,7 +633,7 @@ func (p *parser) parseLabelAnd() (LabelExpr, error) {
 	if err != nil {
 		return LabelExpr{}, err
 	}
-	for p.at(tAmp) || p.at(tColon) {
+	for p.at(tAmp) || p.at(tColon) && !p.labelsAfterIs {
 		p.pos++
 		right, err := p.parseLabelUnary()
 		if err != nil {
@@ -723,10 +780,11 @@ func (p *parser) parseRelBody(e *RelElem) error {
 	if _, err := p.expect(tLBracket, "'['"); err != nil {
 		return err
 	}
-	if p.at(tIdent) || p.at(tKeyword) {
+	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
 		e.Var = p.next().text
 	}
-	if p.at(tColon) {
+	if p.at(tColon) || p.atKw("is") {
+		colon := p.at(tColon)
 		p.pos++
 		if p.insertMode {
 			typ, err := p.expectName("INSERT relationship type")
@@ -736,7 +794,7 @@ func (p *parser) parseRelBody(e *RelElem) error {
 			e.Types = append(e.Types, typ)
 		} else {
 			for {
-				if p.at(tColon) {
+				if colon && p.at(tColon) {
 					p.pos++
 				}
 				if p.at(tDynamic) {
