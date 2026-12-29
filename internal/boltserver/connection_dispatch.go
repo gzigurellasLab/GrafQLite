@@ -191,7 +191,9 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 }
 
 func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
-	cs.pend = nil
+	if cs.txn == nil && cs.remoteTxn == nil {
+		cs.clearResults()
+	}
 	if cs.requiresLogon && !cs.logonComplete {
 		s.sendFailure(w, cs, "Neo.ClientError.Security.Unauthorized", "authentication required before RUN")
 		return true
@@ -414,12 +416,20 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		summary["statuses"] = gqlStatusMetadata(statuses)
 		summary["notifications"] = notificationMetadata(statuses)
 	}
-	cs.pend = &pendingResult{cols: res.Columns, rows: res.WireRows(), summary: summary, major: chosen.major, available: time.Now()}
+	result := &pendingResult{cols: res.Columns, rows: res.WireRows(), summary: summary, major: chosen.major, available: time.Now()}
 	fields := make([]any, len(res.Columns))
 	for i, c := range res.Columns {
 		fields[i] = c
 	}
-	meta := map[string]any{"fields": fields, "t_first": cs.pend.available.Sub(cs.queryStarted).Milliseconds()}
+	meta := map[string]any{"fields": fields, "t_first": result.available.Sub(cs.queryStarted).Milliseconds()}
+	if cs.results == nil {
+		cs.results = make(map[int64]*pendingResult)
+	}
+	cs.results[cs.queries] = result
+	if !implicitTransaction {
+		meta["qid"] = cs.queries
+	}
+	cs.queries++
 	s.sendSuccessMap(w, meta)
 	return true
 }
@@ -521,24 +531,60 @@ func assignBoltProfilePlanIDs(profile map[string]any) {
 	visit(profile)
 }
 
+// dispatchStreaming handles PULL and DISCARD.
 func (s *Server) dispatchStreaming(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) {
-	switch ps.Tag {
-	case msgPullAll:
-		n := -1
-		if len(ps.Fields) > 0 {
-			if iv, ok := ps.Fields[0].(int64); ok {
-				n = int(iv)
-			}
-		}
-		s.stream(cs, w, n)
-	case msgDiscardAll:
-		// Discarding skips the rows, not the summary.
-		if cs.pend != nil {
-			cs.pend.rows = nil
-			cs.pend.off = 0
-		}
-		s.stream(cs, w, -1)
+	n, qid, err := streamingRequest(ps)
+	if err != nil {
+		// As in Neo4j, a malformed request does not affect the open result.
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", err.Error())
+		cs.failed = false
+		return
 	}
+	if qid == lastQuery {
+		qid = max(cs.queries-1, 0)
+	}
+	result := cs.results[qid]
+	if result == nil {
+		s.sendFailure(w, cs, "Neo.ClientError.Request.InvalidFormat", fmt.Sprintf("No such statement: %d", qid))
+		return
+	}
+	if s.stream(w, result, n, ps.Tag == msgDiscardAll) {
+		delete(cs.results, qid)
+	}
+}
+
+const (
+	allRecords = -1 // the value of "n" that asks for every record
+	lastQuery  = -1 // the value of "qid" that means the most recent query
+)
+
+// streamingRequest reads how many records a PULL or DISCARD asks for, and from
+// which query. Bolt 3 messages have no fields and mean all records.
+func streamingRequest(ps *bolt.PackStruct) (n, qid int64, err error) {
+	if len(ps.Fields) == 0 {
+		return allRecords, lastQuery, nil
+	}
+	metadata, ok := ps.Fields[0].(map[string]any)
+	if !ok {
+		return 0, 0, fmt.Errorf(`Illegal value for field "meta": Expected a map`)
+	}
+	value := metadata["n"]
+	if value == nil {
+		return 0, 0, fmt.Errorf(`Illegal value for field "meta": Illegal value for field "n": Expected value to be non-null`)
+	}
+	if n, ok = value.(int64); !ok {
+		return 0, 0, fmt.Errorf(`Illegal value for field "meta": Illegal value for field "n": Expected long`)
+	}
+	if n < 1 && n != allRecords {
+		return 0, 0, fmt.Errorf(`Illegal value for field "meta": Illegal value for field "n": Expecting size to be at least 1, but got: %d`, n)
+	}
+	qid = lastQuery
+	if value := metadata["qid"]; value != nil {
+		if qid, ok = value.(int64); !ok {
+			return 0, 0, fmt.Errorf(`Illegal value for field "meta": Illegal value for field "qid": Expected long`)
+		}
+	}
+	return n, qid, nil
 }
 
 func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
@@ -573,7 +619,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.remoteTxCancel.Store(&remoteTransactionHandle{transaction: transaction})
 			cs.txOpen.Store(true)
 			cs.terminated.Store(false)
-			cs.pend = nil
+			cs.clearResults()
 			s.updateConnection(cs)
 			s.sendSuccessMap(w, map[string]any{})
 			return true
@@ -590,12 +636,12 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		cs.txn = d.BeginWorking(cs.database + "-transaction-" + cs.connectionID)
 		cs.txOpen.Store(true)
 		cs.terminated.Store(false)
-		cs.pend = nil
+		cs.clearResults()
 		s.updateConnection(cs)
 		s.sendSuccessMap(w, map[string]any{})
 
 	case msgCommit:
-		cs.pend = nil // a result cannot be read after its transaction
+		cs.clearResults() // a result cannot be read after its transaction
 		if cs.terminated.Load() {
 			if cs.remoteTxn != nil {
 				_ = cs.remoteTxn.Rollback()
@@ -686,7 +732,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		cs.txOpen.Store(false)
 		cs.terminated.Store(false)
 		cs.txMetadata = nil
-		cs.pend = nil
+		cs.clearResults()
 		s.clearBoltImpersonation(cs)
 		s.updateConnection(cs)
 		s.sendSuccessMap(w, map[string]any{})
@@ -707,7 +753,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		cs.txOpen.Store(false)
 		cs.terminated.Store(false)
 		cs.txMetadata = nil
-		cs.pend = nil
+		cs.clearResults()
 		s.clearBoltImpersonation(cs)
 		s.updateConnection(cs)
 		// RESET is the driver's recovery boundary after a FAILURE. Neo4j

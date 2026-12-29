@@ -10,28 +10,26 @@ import (
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 )
 
-func (s *Server) stream(cs *connState, w *bufio.Writer, n int) {
-	p := cs.pend
-	if p == nil || p.done {
-		s.sendSuccessMap(w, map[string]any{}) // nothing left: complete the pull with an empty terminal success
-		return
+// stream sends, or with discard skips, the next n records of a result. It
+// reports whether that was the last block, which carries the query summary.
+func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool) (finished bool) {
+	end := len(p.rows)
+	if n != allRecords && n < int64(end-p.off) {
+		end = p.off + int(n)
 	}
-	count := len(p.rows) - p.off
-	if n >= 0 && n < count {
-		count = n
-	}
-	for i := 0; i < count; i++ {
-		s.sendRecord(w, p.rows[p.off+i], p.major)
-	}
-	p.off += count
-	if p.off >= len(p.rows) {
-		p.done = true
-		if p.summary == nil {
-			p.summary = map[string]any{}
+	if !discard {
+		for _, row := range p.rows[p.off:end] {
+			s.sendRecord(w, row, p.major)
 		}
-		p.summary["t_last"] = time.Since(p.available).Milliseconds()
-		s.sendSuccessMap(w, p.summary) // terminal success carries query-plan summary metadata when present
 	}
+	p.off = end
+	if p.off < len(p.rows) {
+		s.sendSuccessMap(w, map[string]any{"has_more": true})
+		return false
+	}
+	p.summary["t_last"] = time.Since(p.available).Milliseconds()
+	s.sendSuccessMap(w, p.summary)
+	return true
 }
 
 // negotiate picks the highest mutually-supported Bolt version from the client's offered slots. Each slot is 4 bytes
