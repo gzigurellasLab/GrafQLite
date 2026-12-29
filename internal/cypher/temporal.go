@@ -1,7 +1,9 @@
 package cypher
 
 import (
+	"cmp"
 	"fmt"
+	"reflect"
 	"time"
 )
 
@@ -46,50 +48,76 @@ func (LocalDateTimeValue) IndexOrderFamily() int { return 12 }
 func (TimeValue) IndexOrderFamily() int          { return 13 }
 func (LocalTimeValue) IndexOrderFamily() int     { return 14 }
 func (v DateValue) CompareIndexOrderValue(other any) (int, bool) {
-	value, ok := other.(DateValue)
-	if !ok {
-		return 0, false
-	}
-	return compareIndexTimes(v.t, value.t)
+	return compareTemporalOrder(v, other)
 }
 func (v DateTimeValue) CompareIndexOrderValue(other any) (int, bool) {
-	value, ok := other.(DateTimeValue)
-	if !ok {
-		return 0, false
-	}
-	return compareIndexTimes(v.t, value.t)
+	return compareTemporalOrder(v, other)
 }
 func (v LocalDateTimeValue) CompareIndexOrderValue(other any) (int, bool) {
-	value, ok := other.(LocalDateTimeValue)
-	if !ok {
-		return 0, false
-	}
-	return compareIndexTimes(v.t, value.t)
+	return compareTemporalOrder(v, other)
 }
 func (v TimeValue) CompareIndexOrderValue(other any) (int, bool) {
-	value, ok := other.(TimeValue)
-	if !ok {
-		return 0, false
-	}
-	return compareIndexTimes(v.t, value.t)
+	return compareTemporalOrder(v, other)
 }
 func (v LocalTimeValue) CompareIndexOrderValue(other any) (int, bool) {
-	value, ok := other.(LocalTimeValue)
-	if !ok {
-		return 0, false
-	}
-	return compareIndexTimes(v.t, value.t)
+	return compareTemporalOrder(v, other)
 }
 
-func compareIndexTimes(left, right time.Time) (int, bool) {
-	switch {
-	case left.Before(right):
-		return -1, true
-	case left.After(right):
-		return 1, true
-	default:
-		return 0, true
+// compareTemporalOrder orders two temporal values of the same type. Values with
+// a time zone are ordered by instant, then by offset, then by zone name, where
+// an offset without a name is first. They are equal only if all three are.
+func compareTemporalOrder(left, right any) (int, bool) {
+	if reflect.TypeOf(left) != reflect.TypeOf(right) {
+		return 0, false
 	}
+	l, lok := comparableTime(left)
+	r, rok := comparableTime(right)
+	if !lok || !rok {
+		return 0, false
+	}
+	_, leftOffset := l.Zone()
+	_, rightOffset := r.Zone()
+	return cmp.Or(
+		l.Compare(r),
+		cmp.Compare(leftOffset, rightOffset),
+		cmp.Compare(zoneName(l), zoneName(r)),
+	), true
+}
+
+// comparableTime returns only what belongs to the value. The stored time can
+// have more: localdatetime(x) keeps the zone of x, and time(x) keeps its date.
+func comparableTime(value any) (time.Time, bool) {
+	switch value := value.(type) {
+	case DateTimeValue:
+		return value.t, true
+	case DateValue:
+		year, month, day := value.t.Date()
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC), true
+	case LocalDateTimeValue:
+		if value.t.Location() == time.UTC {
+			return value.t, true
+		}
+		year, month, day := value.t.Date()
+		return clockTime(value.t, year, month, day, time.UTC), true
+	case LocalTimeValue:
+		return clockTime(value.t, 1970, 1, 1, time.UTC), true
+	case TimeValue:
+		_, offset := value.t.Zone()
+		return clockTime(value.t, 1970, 1, 1, time.FixedZone("", offset)), true
+	}
+	return time.Time{}, false
+}
+
+func clockTime(t time.Time, year int, month time.Month, day int, zone *time.Location) time.Time {
+	return time.Date(year, month, day, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), zone)
+}
+
+// zoneName returns the name of a named time zone, and "" for an offset.
+func zoneName(t time.Time) string {
+	if t.Location() == time.UTC {
+		return ""
+	}
+	return t.Location().String()
 }
 
 // DurationValue is a temporal duration (months, days, seconds).
@@ -123,11 +151,8 @@ func (d DateTimeValue) String() string {
 	rendered := date + "T" + formatClockTime(d.t) + formatOffset(off)
 	// Append the IANA zone name when it is a named zone (loaded via
 	// LoadLocation); fixed offsets and UTC have no bracket name.
-	loc := d.t.Location()
-	if loc != time.UTC {
-		if name := loc.String(); name != "" {
-			rendered += "[" + name + "]"
-		}
+	if name := zoneName(d.t); name != "" {
+		rendered += "[" + name + "]"
 	}
 	return rendered
 }

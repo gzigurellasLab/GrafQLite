@@ -171,9 +171,7 @@ func equalThreeWay(a, b any) (bool, bool) {
 }
 
 // temporalEqual reports whether a and b are the same temporal or point type and
-// compare equal by value (not by reflect.DeepEqual). Durations compare their
-// normalized totals; zoned temporals (DateTime, Time) compare instants; local
-// temporals and dates compare wall-clock components. ok is false when a and b
+// compare equal by value (not by reflect.DeepEqual). ok is false when a and b
 // are not both the same temporal/point type.
 func temporalEqual(a, b any) (bool, bool) {
 	switch av := a.(type) {
@@ -184,36 +182,6 @@ func temporalEqual(a, b any) (bool, bool) {
 		}
 		return av.Months == bv.Months && av.Days == bv.Days &&
 			av.Seconds*1000000000+av.Nanos == bv.Seconds*1000000000+bv.Nanos, true
-	case DateValue:
-		bv, ok := b.(DateValue)
-		if !ok {
-			return false, false
-		}
-		return av.t.Format("2006-01-02") == bv.t.Format("2006-01-02"), true
-	case LocalDateTimeValue:
-		bv, ok := b.(LocalDateTimeValue)
-		if !ok {
-			return false, false
-		}
-		return av.String() == bv.String(), true
-	case DateTimeValue:
-		bv, ok := b.(DateTimeValue)
-		if !ok {
-			return false, false
-		}
-		return av.t.Equal(bv.t), true
-	case LocalTimeValue:
-		bv, ok := b.(LocalTimeValue)
-		if !ok {
-			return false, false
-		}
-		return av.String() == bv.String(), true
-	case TimeValue:
-		bv, ok := b.(TimeValue)
-		if !ok {
-			return false, false
-		}
-		return av.t.Equal(bv.t), true
 	case PointValue:
 		bv, ok := b.(PointValue)
 		if !ok {
@@ -221,7 +189,8 @@ func temporalEqual(a, b any) (bool, bool) {
 		}
 		return av.SRID == bv.SRID && av.HasZ == bv.HasZ && av.X == bv.X && av.Y == bv.Y && (!av.HasZ || av.Z == bv.Z), true
 	}
-	return false, false
+	order, ok := compareTemporalOrder(a, b)
+	return ok && order == 0, ok
 }
 
 func valuesEqual(a, b any) bool {

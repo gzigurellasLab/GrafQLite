@@ -20,7 +20,7 @@ func TestTemporalEquality(t *testing.T) {
 		{`RETURN date("2020-01-01") = datetime("2020-01-01T00:00:00Z")`, false}, // cross-type
 		{`RETURN localdatetime("2020-01-01T00:00:00") = localdatetime("2020-01-01T00:00:00")`, true},
 		{`RETURN localdatetime("2020-01-01T00:00:00") = localdatetime("2020-01-01T00:00:01")`, false},
-		{`RETURN datetime("2020-01-01T00:00:00Z") = datetime("2020-01-01T01:00:00+01:00")`, true},  // same instant
+		{`RETURN datetime("2020-01-01T00:00:00Z") = datetime("2020-01-01T01:00:00+01:00")`, false}, // same instant, other offset
 		{`RETURN datetime("2020-01-01T00:00:00Z") = datetime("2020-01-01T00:00:00+01:00")`, false}, // different instant
 		{`RETURN localtime("10:00:00") = localtime("10:00:00")`, true},
 		{`RETURN time("10:00:00Z") = time("10:00:00+02:00")`, false}, // different instant
