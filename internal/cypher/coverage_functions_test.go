@@ -115,7 +115,7 @@ func TestNewScalarFunctions(t *testing.T) {
 	}
 	// valueType.
 	for _, tc := range []struct{ q, want string }{
-		{`RETURN valuetype(42)`, "INTEGER"},
+		{`RETURN valuetype(42)`, "INTEGER NOT NULL"},
 		{`RETURN valuetype(1.5)`, "FLOAT"},
 		{`RETURN valuetype("x")`, "STRING"},
 		{`RETURN valuetype(true)`, "BOOLEAN"},
