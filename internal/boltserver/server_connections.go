@@ -323,6 +323,21 @@ type pendingResult struct {
 
 // executeQuery runs a statement either inside the active explicit transaction (against its working copy, so writes are
 // buffered and visible to later statements in the same transaction) or as an auto-commit statement.
+// executeTransactionCommand runs a schema or SHOW command in an explicit
+// transaction.
+func (s *Server) executeTransactionCommand(cs *connState, query string, params cypher.Params) (*cypher.Result, error) {
+	if db.IsShowCommand(query) {
+		if result, handled, err := s.executeAdminQueryWithParams(cs, query, params); handled {
+			return result, err
+		}
+	}
+	database, err := s.selectedDB(cs)
+	if err != nil {
+		return nil, err
+	}
+	return database.QueryWorkingCommand(cs.txn, query, params)
+}
+
 func (s *Server) executeQuery(cs *connState, query string, params cypher.Params) (*cypher.Result, error) {
 	if cs.txn == nil && cs.remoteTxn == nil {
 		if res, handled, err := s.executeAdminQueryWithParams(cs, query, params); handled {
@@ -333,6 +348,9 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		return nil, fmt.Errorf("database %q is an administration catalog, not a graph database", cs.database)
 	}
 	if cs.txn != nil {
+		if db.IsDatabaseCommand(query) {
+			return s.executeTransactionCommand(cs, query, params)
+		}
 		q, err := cypher.Parse(query)
 		if err != nil {
 			return nil, err
@@ -372,6 +390,19 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		if s.manager != nil {
 			params = s.manager.WithSubqueryRouter(params)
 			params = s.withRoutedDatabaseAuthorization(cs, params)
+		}
+		if !q.Explain {
+			if cypher.IsCommandPlaceholder(q) {
+				return nil, fmt.Errorf("this command is not supported in an explicit transaction")
+			}
+			if cypher.HasWrite(q) {
+				if err := cs.txn.StartWrite(); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if names, changed := cs.txn.WorkingIndexNames(); changed {
+			params["__gql.indexNames"] = names
 		}
 		beforeStatement := graph.Clone(cs.txn.Work)
 		res, err := cypher.ExecParams(cs.txn.Work, q, params)

@@ -43,6 +43,9 @@ type WorkingTxn struct {
 	StartedAt     time.Time    // fixed transaction clock for Cypher temporal functions
 	lockOwner     uint64
 	transactionID string
+	schema        *workingSchema // private schema, after the first schema command
+	usedSchema    bool
+	usedWrite     bool
 }
 
 // BeginWorking captures an MVCC snapshot of the current committed state and returns a private working copy for it. Run
@@ -85,6 +88,9 @@ func (d *DB) ReleaseWorkingTxnLocks(txn *WorkingTxn) {
 // commitWorkingWithAccessHeld publishes a write while its caller holds
 // accessMu.RLock, either directly or for the duration of a surrounding query.
 func (d *DB) commitWorkingWithAccessHeld(txn *WorkingTxn) error {
+	if txn.schema != nil {
+		return d.commitSchema(txn.schema) // such a transaction has no writes
+	}
 	mutations := storage.DiffGraphs(txn.Before, txn.Work)
 	if len(mutations) == 0 {
 		return nil

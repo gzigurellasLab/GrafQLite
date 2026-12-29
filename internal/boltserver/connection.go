@@ -12,6 +12,8 @@ import (
 
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // serveConn owns the protocol lifecycle for one client connection. Message-specific work is delegated to the existing
@@ -516,6 +518,12 @@ func boltErrorCode(err error) string {
 	var statement *statementError
 	if errors.As(err, &statement) {
 		return statement.code
+	}
+	if errors.Is(err, db.ErrSchemaAfterWrite) || errors.Is(err, db.ErrWriteAfterSchema) {
+		return "Neo.ClientError.Transaction.ForbiddenDueToTransactionType"
+	}
+	if errors.Is(err, storage.ErrConflict) {
+		return "Neo.TransientError.Transaction.Outdated" // drivers run the transaction again
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
