@@ -155,3 +155,45 @@ func TestBoltSummaryCountsUpdates(t *testing.T) {
 		t.Errorf("DELETE counters = %+v", got)
 	}
 }
+
+func TestBoltSummaryCountsUserChanges(t *testing.T) {
+	uri, stop := startAuthServer(t)
+	defer stop()
+	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "system"})
+	defer session.Close()
+	for _, test := range []struct {
+		query string
+		want  int
+	}{
+		{"CREATE USER bob SET PASSWORD 'password1'", 1},
+		{"CREATE USER bob IF NOT EXISTS SET PASSWORD 'password1'", 0},
+		{"CREATE OR REPLACE USER bob SET PASSWORD 'password2'", 2},
+		{"CREATE OR REPLACE USER carol SET PASSWORD 'password2'", 1},
+		{"ALTER USER bob SET PASSWORD 'password3'", 1},
+		{"ALTER USER bob IF EXISTS SET PASSWORD 'password4' CHANGE NOT REQUIRED", 1},
+		{"ALTER USER nobody IF EXISTS SET PASSWORD 'password4'", 0},
+		{"RENAME USER bob TO dave", 1},
+		{"RENAME USER bob IF EXISTS TO erin", 0},
+		{"DROP USER dave", 1},
+		{"DROP USER dave IF EXISTS", 0},
+		{"SHOW USERS", 0},
+	} {
+		result, err := session.Run(test.query, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", test.query, err)
+		}
+		summary, err := result.Consume()
+		if err != nil {
+			t.Fatalf("%s: %v", test.query, err)
+		}
+		counters := summary.Counters()
+		if counters.SystemUpdates() != test.want || counters.ContainsSystemUpdates() != (test.want != 0) || counters.ContainsUpdates() {
+			t.Errorf("%s: system updates = %d (%t), graph updates = %t; want %d", test.query, counters.SystemUpdates(), counters.ContainsSystemUpdates(), counters.ContainsUpdates(), test.want)
+		}
+	}
+}

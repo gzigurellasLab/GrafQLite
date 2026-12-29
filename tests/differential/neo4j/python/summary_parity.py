@@ -95,7 +95,15 @@ CASES = [
     for query in [
         "SHOW DATABASES YIELD name RETURN count(name) AS c",
         "SHOW USERS",
-        "DROP USER summary_user IF EXISTS",
+        "CREATE USER summary_user SET PASSWORD 'password12' CHANGE NOT REQUIRED",
+        "CREATE USER summary_user IF NOT EXISTS SET PASSWORD 'password12'",
+        "CREATE OR REPLACE USER summary_user SET PASSWORD 'password13'",
+        "ALTER USER summary_user SET PASSWORD 'password14'",
+        "ALTER USER summary_missing IF EXISTS SET PASSWORD 'password14'",
+        "RENAME USER summary_user TO summary_user2",
+        "RENAME USER summary_user IF EXISTS TO summary_user3",
+        "DROP USER summary_user2",
+        "DROP USER summary_user2 IF EXISTS",
     ]
 ]
 
