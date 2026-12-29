@@ -88,15 +88,18 @@ func (s *Server) sendRecord(w *bufio.Writer, row []any, major byte) {
 	s.flushMsg(w, p.Bytes())
 }
 
-// sendIgnored writes an empty IGNORE message (used to acknowledge RESET).
+// sendIgnored writes an empty IGNORED message, the answer to every message
+// between a FAILURE and the next RESET.
 func (s *Server) sendIgnored(w *bufio.Writer) {
 	p := bolt.NewPacker()
 	p.PackStructStart(msgIgnored, 0)
 	s.flushMsg(w, p.Bytes())
 }
 
-// sendFailure writes a FAILURE message carrying a human-readable message and an error code.
-func (s *Server) sendFailure(w *bufio.Writer, code, message string) {
+// sendFailure writes a FAILURE message carrying a human-readable message and an
+// error code. The connection then ignores messages until RESET.
+func (s *Server) sendFailure(w *bufio.Writer, cs *connState, code, message string) {
+	cs.failed = true
 	message = boltFailureMessage(code, message)
 	m := map[string]any{"message": message, "code": code}
 	for key, value := range boltFailureGQLMetadata(code, message) {
