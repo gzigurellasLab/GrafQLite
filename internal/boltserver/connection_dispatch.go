@@ -304,15 +304,12 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		"clientAddress": cs.clientAddress,
 	}
 	params["__gql.currentQuery"] = query
-	params["__gql.connections"] = s.connectionSnapshot()
+	params["__gql.connections"] = s.visibleConnections(cs)
 	params["__gql.listTransactions"] = func() ([][]any, error) {
 		rows := make([][]any, 0)
-		for _, connection := range s.connectionSnapshot() {
+		for _, connection := range s.visibleConnections(cs) {
 			database, _ := connection["database"].(string)
 			username, _ := connection["username"].(string)
-			if !s.transactionPrivilegeAllows(cs, database, username, "SHOW TRANSACTION") {
-				continue
-			}
 			connectionID, _ := connection["connectionId"].(string)
 			currentQueryID := "query-" + connectionID
 			elapsedMillis := int64(0)

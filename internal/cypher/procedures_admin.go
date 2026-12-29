@@ -928,6 +928,7 @@ func registerAdminBuiltinsLocked() {
 		Mode:          TxReadOnly,
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
+		Admin:         true,
 		BuiltIn:       true,
 		Fn: func(_ *Tx, _ []any) ([][]any, error) {
 			return [][]any{{"Query caches successfully cleared of 0 queries."}}, nil
