@@ -49,6 +49,8 @@ notes="$(changelog_section "$version")"
 if [ -z "$notes" ] && [ "${3:-}" = "--draft-notes" ]; then
     echo "notice: CHANGELOG.md has no section for $version; using Unreleased"
     notes="$(changelog_section Unreleased)"
+    # The section is empty right after a release.
+    notes="${notes:-No changes yet.}"
 fi
 if [ -z "$notes" ]; then
     echo "error: CHANGELOG.md has no notes under \"## $version\"" >&2
