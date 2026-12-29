@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -440,20 +441,27 @@ func unscopedSubqueryDeprecationNotifications(query string, parsed *cypher.Query
 }
 
 func suggestedSubqueryScope(subquery cypher.SubqueryClause) string {
-	if len(subquery.Clauses) > 0 {
-		if imports, ok := subquery.Clauses[0].(cypher.WithClause); ok && !imports.Star {
-			var names []string
-			for _, item := range imports.Items {
-				variable, ok := item.Expr.(cypher.VarExpr)
-				if !ok || item.Alias != "" {
-					return "()"
-				}
+	parts := []cypher.SubqueryClause{subquery}
+	if union, ok := subquery.Clauses[0].(cypher.UnionClause); ok {
+		parts = union.Parts()
+	}
+	var names []string
+	for _, part := range parts {
+		imports, ok := part.Clauses[0].(cypher.WithClause)
+		if !ok || imports.Star {
+			continue
+		}
+		for _, item := range imports.Items {
+			variable, ok := item.Expr.(cypher.VarExpr)
+			if !ok || item.Alias != "" {
+				return "()"
+			}
+			if !slices.Contains(names, variable.Name) {
 				names = append(names, variable.Name)
 			}
-			return "(" + strings.Join(names, ", ") + ")"
 		}
 	}
-	return "()"
+	return "(" + strings.Join(names, ", ") + ")"
 }
 
 func notificationMetadata(statuses []any) []any {

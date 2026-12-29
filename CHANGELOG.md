@@ -37,6 +37,8 @@ All notable changes to GrafQLite are documented here.
   is declared twice now gives a `SyntaxError` over Bolt.
 - `CALL { ... }` without a scope clause used the outer variable when it declared a
   variable with the same name. It is now a new variable, as in Neo4j.
+- `UNION` works in `CALL`, `COUNT`, `EXISTS` and `COLLECT` subqueries, and its parts
+  can end with `FINISH`. The parts can return their columns in another order.
 
 ## 0.1.0 - 2026-12-29
 

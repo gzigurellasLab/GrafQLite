@@ -917,12 +917,19 @@ func TestFinishTerminatesQueryPartWithoutResultOrLaterWrites(t *testing.T) {
 		`CYPHER 25 FINISH RETURN 1`,
 		`CYPHER 25 FINISH CREATE (:AfterFinish)`,
 		`CYPHER 25 FINISH FINISH`,
-		`CYPHER 25 FINISH UNION RETURN 1`,
 		`CYPHER 25 RETURN 1 FINISH`,
-		`CYPHER 25 RETURN 1 UNION FINISH`,
 	} {
 		if _, err := Parse(query); err == nil {
 			t.Errorf("query after FINISH was accepted: %s", query)
+		}
+	}
+	for query, accepted := range map[string]bool{
+		`FINISH UNION FINISH`:   true,
+		`FINISH UNION RETURN 1`: false,
+		`RETURN 1 UNION FINISH`: false,
+	} {
+		if _, err := Exec(g, mustParse(t, query)); (err == nil) != accepted {
+			t.Errorf("%s: %v, want accepted = %v", query, err, accepted)
 		}
 	}
 	if _, err := Exec(g, mustParse(t, `CYPHER 5 FINISH`)); err != nil {

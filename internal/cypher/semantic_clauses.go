@@ -2,6 +2,8 @@ package cypher
 
 import (
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -92,6 +94,13 @@ func validateTransactionalSubqueryPlacement(q *Query) error {
 func validateTransactionalClauses(clauses []Clause, insideCall bool) error {
 	writeSeen := false
 	for _, clause := range clauses {
+		if union, ok := clause.(UnionClause); ok {
+			for _, part := range union.Parts() {
+				if err := validateTransactionalClauses(part.Clauses, true); err != nil {
+					return err
+				}
+			}
+		}
 		subquery, isSubquery := clause.(SubqueryClause)
 		if isSubquery {
 			if subquery.InTransactions {
@@ -337,6 +346,8 @@ func analyzeClause(s *semScope, c Clause) error {
 		s.vars[v.Var] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.List)}
 	case FilterClause:
 		return checkPredicate(s, v.Expr)
+	case UnionClause:
+		return analyzeSubqueryUnion(s, v, false)
 	case ConditionalClause:
 		var output []string
 		branches := append([]ConditionalBranch(nil), v.Branches...)
@@ -525,6 +536,23 @@ func analyzeClause(s *semScope, c Clause) error {
 				}
 			}
 		}
+		if union, ok := subqueryUnion(v.Clauses); ok {
+			if len(v.DisjointBy) > 0 {
+				return fmt.Errorf("cypher: DISJOINT BY cannot be combined with UNION in the subquery")
+			}
+			for _, part := range union.Parts() {
+				if _, use := part.Clauses[0].(UseClause); use && v.InTransactions {
+					return fmt.Errorf("cypher: USE in a UNION part cannot be combined with IN TRANSACTIONS")
+				}
+			}
+			if err := analyzeSubqueryUnion(s, union, false); err != nil {
+				return err
+			}
+			if v.ReportStatus != "" {
+				s.vars[v.ReportStatus] = semVar{kind: "map"}
+			}
+			break
+		}
 		// The subquery can read the current scope (including variables imported
 		// with WITH); analyze it against a copy so its bindings do not leak until
 		// the subquery's final RETURN exposes them.
@@ -572,10 +600,65 @@ func analyzeClause(s *semScope, c Clause) error {
 			}
 			s.vars[name] = semVar{kind: "value"}
 		}
+		if returned, ok := v.Clauses[len(v.Clauses)-1].(ReturnClause); ok && returned.Star {
+			for name := range inner.vars {
+				if _, bound := s.vars[name]; !bound {
+					s.vars[name] = semVar{kind: "value"}
+				}
+			}
+		}
 		if v.ReportStatus != "" {
 			s.vars[v.ReportStatus] = semVar{kind: "map"}
 		}
 	case NoopClause:
+	}
+	return nil
+}
+
+// analyzeSubqueryUnion analyzes each part of a UNION in a subquery with the
+// variables that it imports, and adds the common output to the scope. In an
+// expression, UNION ALL can combine parts without RETURN.
+func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error {
+	if err := checkUnionMixing(union.Query); err != nil {
+		return err
+	}
+	var output []string
+	for i, part := range union.Parts() {
+		scope := cloneSemScope(s)
+		if expression {
+			scope = childSemScope(s)
+			scope.vars = cloneVars(s.vars)
+			if err := analyzeQuery(scope, &Query{Clauses: part.Clauses}, nil); err != nil {
+				return err
+			}
+		} else if err := analyzeClause(scope, part); err != nil {
+			return err
+		}
+		var names []string
+		last := part.Clauses[len(part.Clauses)-1]
+		if returned, ok := last.(ReturnClause); ok {
+			names = subqueryOutputNames(part.Clauses)
+			if returned.Star {
+				for name := range scope.vars {
+					if !s.has(name) && !slices.Contains(names, name) {
+						names = append(names, name)
+					}
+				}
+			}
+		} else if expression && !union.Query.UnionAll {
+			return fmt.Errorf("cypher: each part of UNION in a subquery expression must end with RETURN")
+		}
+		sort.Strings(names)
+		if i == 0 {
+			output = names
+		} else if !slices.Equal(output, names) {
+			return fmt.Errorf("cypher: all parts of a UNION must return the same column names")
+		}
+	}
+	if !expression {
+		for _, name := range output {
+			s.vars[name] = semVar{kind: "value"}
+		}
 	}
 	return nil
 }
@@ -707,6 +790,10 @@ func rejectInertAdminQuery(q *Query) error {
 		switch v := clause.(type) {
 		case NoopClause:
 			return fmt.Errorf("cypher: administrative commands have no data-query execution semantics")
+		case UnionClause:
+			if err := rejectInertAdminQuery(v.Query); err != nil {
+				return err
+			}
 		case SubqueryClause:
 			if err := rejectInertAdminQuery(&Query{Clauses: v.Clauses}); err != nil {
 				return err
@@ -762,6 +849,9 @@ func sameOutputNames(left, right []string) bool {
 
 func subqueryOutputNames(clauses []Clause) []string {
 	for i := len(clauses) - 1; i >= 0; i-- {
+		if union, ok := clauses[i].(UnionClause); ok {
+			return subqueryOutputNames(union.Query.Clauses)
+		}
 		if ret, ok := clauses[i].(ReturnClause); ok {
 			names := make([]string, 0, len(ret.Items))
 			for _, item := range ret.Items {

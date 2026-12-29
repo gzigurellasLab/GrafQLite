@@ -172,6 +172,9 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 // a scope clause these are the ones that its first WITH imports.
 func subqueryInput(c SubqueryClause, outer row) row {
 	names := c.Scope
+	if _, union := subqueryUnion(c.Clauses); union {
+		return cloneRow(outer) // Each part takes what it imports.
+	}
 	if names == nil {
 		if c.HasScopeClause { // CALL (*)
 			return cloneRow(outer)
@@ -211,11 +214,60 @@ func useInput(c SubqueryClause, outer, scope row) row {
 // runSubqueryClauses returns a nil result for a unit subquery, which keeps each
 // outer row. A subquery that ends in FINISH is one: it has no output table.
 func runSubqueryClauses(g *graph.Graph, clauses []Clause, p Params, scope row) (*Result, error) {
+	if union, ok := subqueryUnion(clauses); ok {
+		result, _, err := runSubqueryUnion(g, union, p, scope)
+		return result, err
+	}
 	_, result, err := runClauses(g, clauses, p, []row{scope})
 	if err == nil && endsInFinish(clauses) {
 		return nil, nil
 	}
 	return result, err
+}
+
+// runSubqueryUnion runs the parts of a UNION in a subquery. The result is nil
+// if the parts return nothing. The count includes the rows of parts without
+// RETURN, which COUNT and EXISTS use.
+func runSubqueryUnion(g *graph.Graph, union UnionClause, p Params, outer row) (*Result, int, error) {
+	var merged *Result
+	count := 0
+	for i, part := range union.Parts() {
+		var result *Result
+		var rows []row
+		var err error
+		if use, ok := part.Clauses[0].(UseClause); ok {
+			result, err = runUseSubquery(g, p, part, use, outer)
+		} else {
+			rows, result, err = runClauses(g, part.Clauses, paramsWithSubqueryImports(p, part.Scope), []row{subqueryInput(part, outer)})
+			if endsInFinish(part.Clauses) {
+				result = nil
+			}
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		if result == nil {
+			count += len(rows)
+			continue
+		}
+		if i == 0 {
+			merged = result
+			continue
+		}
+		if merged, err = mergeUnion(merged, result, union.Query.UnionAll); err != nil {
+			return nil, 0, err
+		}
+	}
+	if merged != nil {
+		if !union.Query.UnionAll {
+			var err error
+			if merged, err = mergeUnion(merged, &Result{Columns: merged.Columns}, false); err != nil {
+				return nil, 0, err
+			}
+		}
+		count += merged.RowCount()
+	}
+	return merged, count, nil
 }
 
 func endsInFinish(clauses []Clause) bool {
@@ -230,43 +282,15 @@ func endsInFinish(clauses []Clause) bool {
 // database uses the working graph of the query, so the subquery sees the
 // changes made so far and belongs to the same transaction.
 func execUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause, use UseClause) ([]row, error) {
-	current, _ := p[ResolvedDatabaseParam].(string)
-	router, routed := p[SubqueryRouterParam].(SubqueryRouter)
-	if current == "" && !routed {
-		return nil, fmt.Errorf("cypher: USE in CALL subqueries requires database-manager routing")
-	}
 	var out []row
 	for _, outer := range rows {
-		scope := subqueryInput(c, outer)
-		database, err := resolveUseExpressionForRow(use.Graph, p, useInput(c, outer, scope))
-		if err != nil {
-			return nil, err
-		}
-		subqueryParams := paramsWithSubqueryImports(p, c.Scope)
-		var result *Result
-		if isCurrentDatabase(p, database, current) {
-			if subqueryParams, err = authorizeLocalUse(current, c, subqueryParams); err != nil {
-				return nil, err
-			}
-			result, err = runSubqueryClauses(g, c.Clauses[1:], subqueryParams, scope)
-		} else if routed {
-			result, err = router(database, &Query{Clauses: c.Clauses[1:]}, c.Source, subqueryParams, map[string]any(scope))
-			// A router reports a unit subquery as a result without columns.
-			if result != nil && (len(result.Columns) == 0 || endsInFinish(c.Clauses)) {
-				result = nil
-			}
-		} else {
-			err = fmt.Errorf("database %q does not exist", database)
-		}
+		result, err := runUseSubquery(g, p, c, use, outer)
 		if err != nil {
 			return nil, err
 		}
 		if result == nil {
 			out = append(out, cloneRow(outer))
 			continue
-		}
-		if collector, ok := p[QueryStatusCollectorParam].(*QueryStatusCollector); ok {
-			collector.Add(result.Statuses...)
 		}
 		values := result.RawRows
 		if len(values) == 0 {
@@ -291,6 +315,44 @@ func execUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause, use
 		}
 	}
 	return out, nil
+}
+
+// runUseSubquery runs CALL { USE ... } for one outer row. The result is nil for
+// a unit subquery.
+func runUseSubquery(g *graph.Graph, p Params, c SubqueryClause, use UseClause, outer row) (*Result, error) {
+	current, _ := p[ResolvedDatabaseParam].(string)
+	router, routed := p[SubqueryRouterParam].(SubqueryRouter)
+	if current == "" && !routed {
+		return nil, fmt.Errorf("cypher: USE in CALL subqueries requires database-manager routing")
+	}
+	scope := subqueryInput(c, outer)
+	database, err := resolveUseExpressionForRow(use.Graph, p, useInput(c, outer, scope))
+	if err != nil {
+		return nil, err
+	}
+	subqueryParams := paramsWithSubqueryImports(p, c.Scope)
+	var result *Result
+	if isCurrentDatabase(p, database, current) {
+		if subqueryParams, err = authorizeLocalUse(current, c, subqueryParams); err != nil {
+			return nil, err
+		}
+		result, err = runSubqueryClauses(g, c.Clauses[1:], subqueryParams, scope)
+	} else if routed {
+		result, err = router(database, &Query{Clauses: c.Clauses[1:]}, c.Source, subqueryParams, map[string]any(scope))
+		// A router reports a unit subquery as a result without columns.
+		if result != nil && (len(result.Columns) == 0 || endsInFinish(c.Clauses)) {
+			result = nil
+		}
+	} else {
+		err = fmt.Errorf("database %q does not exist", database)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if collector, ok := p[QueryStatusCollectorParam].(*QueryStatusCollector); ok && result != nil {
+		collector.Add(result.Statuses...)
+	}
+	return result, nil
 }
 
 // isCurrentDatabase reports whether a USE target is the database that the query runs on.
@@ -789,6 +851,10 @@ func autoDisjointExpressions(clauses []Clause, params Params, imported ...map[st
 				}
 			case ForeachClause:
 				visitClauses(value.Updates)
+			case UnionClause:
+				for _, part := range value.Parts() {
+					visitClauses([]Clause{part})
+				}
 			case ConditionalClause:
 				for _, branch := range value.Branches {
 					if branch.Query != nil {
