@@ -11,6 +11,12 @@ All notable changes to GrafQLite are documented here.
   only with the privilege `SHOW TRANSACTION`. `db.clearQueryCaches()` is an
   administration procedure, as in Neo4j.
 
+### Breaking changes
+
+- The case of letters in database and alias names no longer matters, and new names
+  are stored in lower case, as in Neo4j. Databases with capital letters in their
+  names keep them.
+
 ### Fixed
 
 - `CALL { USE <database> ... }` in explicit transactions of `serve-root`, when it

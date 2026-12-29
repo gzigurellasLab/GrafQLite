@@ -196,8 +196,11 @@ func (s *Server) homeDatabase(cs *connState) string {
 	s.usersMu.RLock()
 	home := strings.TrimSpace(s.users[cs.principal].HomeDatabase)
 	s.usersMu.RUnlock()
+	if home != "" && s.manager != nil {
+		return s.manager.FoldName(home)
+	}
 	if home != "" {
-		return home
+		return "gql"
 	}
 	if s.manager != nil {
 		return s.manager.DefaultName()
@@ -249,7 +252,7 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 			return err
 		}
 	}
-	cs.database = name
+	cs.database = s.manager.FoldName(name)
 	s.updateConnection(cs)
 	return nil
 }

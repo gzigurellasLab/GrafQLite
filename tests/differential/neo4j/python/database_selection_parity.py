@@ -49,6 +49,17 @@ def nested_use_contract(driver: Any, session_database: str, run_id: str,
             ).consume()
 
 
+def name_case_contract(driver: Any, database: str) -> list[str]:
+    """The case of a database name must not matter, in the session or in USE."""
+    names = []
+    for selected, prefix in ((database.upper(), ""), (database, f"USE {database.upper()} ")):
+        with driver.session(database=selected) as session:
+            result = session.run(prefix + "CALL db.info() YIELD name RETURN name")
+            names.append(result.single()["name"])
+            names.append(result.consume().database)
+    return names
+
+
 def error_code(driver: Any, database: str) -> str | None:
     try:
         with driver.session(database=database) as session:
@@ -139,6 +150,11 @@ def main() -> int:
         if run_value(neo, args.neo4j_database) != 1 or run_value(gql, args.gql_database) != 1:
             print("FAIL explicit database selection did not return 1")
             return 1
+        for driver, database in ((neo, args.neo4j_database), (gql, args.gql_database)):
+            names = name_case_contract(driver, database)
+            if names != [database] * 4:
+                print(f"FAIL database name case for {database}: {names!r}")
+                return 1
         run_id = f"nested-use-{uuid.uuid4()}"
         neo_version, _ = server_info(neo)
         language = language_prefix(neo_version, 5)

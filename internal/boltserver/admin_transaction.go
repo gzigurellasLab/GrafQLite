@@ -208,5 +208,8 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 	}
 	session := cs.database
 	cs.database = name
+	if s.manager != nil {
+		cs.database = s.manager.FoldName(name)
+	}
 	return command, func() { cs.database = session }, nil
 }
