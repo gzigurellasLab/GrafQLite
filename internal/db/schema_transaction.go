@@ -116,6 +116,17 @@ func (txn *WorkingTxn) StartWrite() error {
 	return nil
 }
 
+// Kind names what the transaction has done, as error messages show it.
+func (txn *WorkingTxn) Kind() string {
+	switch {
+	case txn.usedSchema:
+		return "Schema modification"
+	case txn.usedWrite:
+		return "Write query"
+	}
+	return "Read query"
+}
+
 // QueryWorkingCommand executes a schema or SHOW command inside a transaction.
 // Only the transaction sees the change until CommitWorking publishes it.
 func (d *DB) QueryWorkingCommand(txn *WorkingTxn, query string, params cypher.Params) (*cypher.Result, error) {

@@ -307,7 +307,9 @@ type connState struct {
 	queryProgress     *cypher.QueryProgress
 	queryCancel       atomic.Pointer[queryCancellation]
 	txMetadata        map[string]any
-	txn               *db.WorkingTxn // non-nil while inside BEGIN..COMMIT/ROLLBACK
+	txn               *db.WorkingTxn    // non-nil while inside BEGIN..COMMIT/ROLLBACK
+	adminTxn          *adminTransaction // non-nil on system, or after an administration command
+	usedGraph         bool              // the transaction executed a query on a graph
 	remoteTxn         db.RemoteTransaction
 	remoteTxCancel    atomic.Pointer[remoteTransactionHandle]
 	txOpen            atomic.Bool              // transaction lifecycle visible to the admin registry
@@ -353,15 +355,25 @@ func (s *Server) executeTransactionCommand(cs *connState, query string, params c
 }
 
 func (s *Server) executeQuery(cs *connState, query string, params cypher.Params) (*cypher.Result, error) {
-	if cs.txn == nil && cs.remoteTxn == nil {
+	if cs.remoteTxn == nil && cs.inTransaction() {
+		if res, handled, err := s.executeAdministrationInTransaction(cs, query, params); handled {
+			return res, err
+		}
+	}
+	// A transaction on system has no graph, so other commands execute as usual.
+	if !cs.inTransaction() || strings.EqualFold(cs.database, "system") {
 		if res, handled, err := s.executeAdminQueryWithParams(cs, query, params); handled {
 			return res, err
 		}
 	}
 	if strings.EqualFold(cs.database, "system") {
-		return nil, fmt.Errorf("database %q is an administration catalog, not a graph database", cs.database)
+		return nil, &statementError{
+			"Neo.ClientError.Statement.SemanticError",
+			"Not a recognised system command or procedure. This Cypher command can only be executed in a user database: " + query,
+		}
 	}
 	if cs.txn != nil {
+		cs.usedGraph = true
 		if db.IsDatabaseCommand(query) {
 			return s.executeTransactionCommand(cs, query, params)
 		}
