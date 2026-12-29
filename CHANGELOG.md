@@ -22,6 +22,11 @@ All notable changes to GrafQLite are documented here.
   `execute_query`. They reported success and changed nothing. If you created a
   constraint or an index this way, check that it exists with `SHOW CONSTRAINTS`
   or `SHOW INDEXES`.
+- Fixed user, role and privilege commands in explicit Bolt transactions, which
+  the drivers use for `execute_query`. They failed with a syntax error. They now
+  take effect together at `COMMIT`, and `ROLLBACK` drops them. As in Neo4j, such
+  a command and a graph query cannot share a transaction. Database, alias and
+  server commands still need an auto-commit transaction.
 - **Breaking:** `exists()` accepts only a pattern, as in Neo4j 5. Replace
   `exists(n.name)` with `n.name IS NOT NULL`. It now tests the pattern: it used
   to be true for every row.

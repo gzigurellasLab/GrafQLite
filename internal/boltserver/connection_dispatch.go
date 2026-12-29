@@ -119,7 +119,7 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE requires a successfully authenticated HELLO")
 		return true
 	}
-	if cs.txOpen.Load() || cs.txn != nil || cs.remoteTxn != nil {
+	if cs.txOpen.Load() || cs.inTransaction() {
 		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE cannot be called inside a transaction")
 		return true
 	}
@@ -191,7 +191,7 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 }
 
 func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
-	if cs.txn == nil && cs.remoteTxn == nil {
+	if !cs.inTransaction() {
 		cs.clearResults()
 	}
 	if cs.requiresLogon && !cs.logonComplete {
@@ -202,7 +202,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		s.sendFailure(w, cs, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
 		return true
 	}
-	implicitTransaction := cs.txn == nil && cs.remoteTxn == nil
+	implicitTransaction := !cs.inTransaction()
 	if implicitTransaction && !s.receiveBookmarks(w, cs, fieldAt(ps, 2), `Illegal value for field "metadata": `) {
 		return true
 	}
@@ -638,6 +638,15 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.sendSuccessMap(w, map[string]any{})
 			return true
 		}
+		if strings.EqualFold(cs.database, "system") {
+			cs.adminTxn = &adminTransaction{}
+			cs.txOpen.Store(true)
+			cs.terminated.Store(false)
+			cs.clearResults()
+			s.updateConnection(cs)
+			s.sendSuccessMap(w, map[string]any{})
+			return true
+		}
 		d, err := s.selectedDB(cs)
 		if err != nil {
 			cs.txMetadata = nil
@@ -668,7 +677,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				}
 			}
 			cs.txn = nil
-			cs.txOpen.Store(false)
+			cs.closeTransaction()
 			cs.terminated.Store(false)
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
@@ -680,7 +689,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			transaction := cs.remoteTxn
 			cs.remoteTxn = nil
 			cs.remoteTxCancel.Store(nil)
-			cs.txOpen.Store(false)
+			cs.closeTransaction()
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
@@ -697,11 +706,31 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.sendSuccessMap(w, map[string]any{})
 			return true
 		}
+		if err := s.commitAdministration(cs); err != nil {
+			if cs.txn != nil {
+				if d, dbErr := s.selectedDB(cs); dbErr == nil {
+					d.ReleaseWorkingTxnLocks(cs.txn)
+				}
+			}
+			cs.txn = nil
+			cs.closeTransaction()
+			cs.txMetadata = nil
+			s.clearBoltImpersonation(cs)
+			s.updateConnection(cs)
+			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+			return true
+		}
+		if cs.txn == nil {
+			cs.closeTransaction()
+			cs.txMetadata = nil
+			s.clearBoltImpersonation(cs)
+			s.updateConnection(cs)
+		}
 		if cs.txn != nil {
 			d, err := s.selectedDB(cs)
 			if err != nil {
 				cs.txn = nil
-				cs.txOpen.Store(false)
+				cs.closeTransaction()
 				cs.txMetadata = nil
 				s.clearBoltImpersonation(cs)
 				s.updateConnection(cs)
@@ -710,7 +739,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			}
 			if err := d.CommitWorking(cs.txn); err != nil {
 				cs.txn = nil
-				cs.txOpen.Store(false)
+				cs.closeTransaction()
 				cs.txMetadata = nil
 				s.clearBoltImpersonation(cs)
 				s.updateConnection(cs)
@@ -718,7 +747,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				return true
 			}
 			cs.txn = nil
-			cs.txOpen.Store(false)
+			cs.closeTransaction()
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
@@ -745,7 +774,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			}
 		}
 		cs.txn = nil
-		cs.txOpen.Store(false)
+		cs.closeTransaction()
 		cs.terminated.Store(false)
 		cs.txMetadata = nil
 		cs.clearResults()
@@ -766,7 +795,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			}
 		}
 		cs.txn = nil
-		cs.txOpen.Store(false)
+		cs.closeTransaction()
 		cs.terminated.Store(false)
 		cs.txMetadata = nil
 		cs.clearResults()
