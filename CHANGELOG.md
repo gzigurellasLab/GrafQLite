@@ -4,6 +4,18 @@ All notable changes to GrafQLite are documented here.
 
 ## Unreleased
 
+### Added
+
+- `IS` works in the place of `:` before labels and types, as in `(n IS Person)`,
+  `[r IS KNOWS]`, `WHERE n IS Person` and `SET n IS Person`. `REMOVE n` without a
+  label or a property was accepted and is now an error, as in Neo4j.
+
+## 0.1.1 - 2026-12-29
+
+The first release with published binaries, for Linux on x86-64 and ARM64. It
+contains all changes of 0.1.0, which has no binaries. Upgrade if your Bolt server
+has several users: see Security here and in 0.1.0.
+
 ### Security
 
 - `dbms.listConnections()` showed the user names and addresses of all
@@ -56,15 +68,11 @@ All notable changes to GrafQLite are documented here.
 - Errors in the query text had the code `Neo.ClientError.Statement.ExecutionFailed`.
   They now have the code of Neo4j, such as `SyntaxError`, `ParameterMissing` or
   `ProcedureNotFound`.
-- `IS` works in the place of `:` before labels and types, as in `(n IS Person)`,
-  `[r IS KNOWS]`, `WHERE n IS Person` and `SET n IS Person`. `REMOVE n` without a
-  label or a property was accepted and is now an error, as in Neo4j.
 
 ## 0.1.0 - 2026-12-29
 
-The first release with published binaries, for Linux on x86-64 and ARM64.
-Upgrade if your Bolt server has several users or you built GrafQLite from an
-earlier commit: see Security.
+This version has no published binaries. Use 0.1.1, which also closes security
+problems that this version still has.
 
 ### Security
 
