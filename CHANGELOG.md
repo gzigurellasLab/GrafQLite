@@ -49,8 +49,6 @@ All notable changes to GrafQLite are documented here.
 - `CREATE` and `MERGE` inside `FOREACH` can declare a variable that already exists
   outside, as in Neo4j 5.26. The outer variable keeps its value. A variable that
   is declared twice now gives a `SyntaxError` over Bolt.
-- `CASE x WHEN :: INTEGER THEN ...` tests the type of `x`, and one `WHEN` can mix
-  values, comparisons and type tests, as in `WHEN 1, > 5, IS NULL`.
 - `CALL { ... }` without a scope clause used the outer variable when it declared a
   variable with the same name. It is now a new variable, as in Neo4j.
 - `UNION` works in `CALL`, `COUNT`, `EXISTS` and `COLLECT` subqueries, and its parts
@@ -58,6 +56,9 @@ All notable changes to GrafQLite are documented here.
 - Errors in the query text had the code `Neo.ClientError.Statement.ExecutionFailed`.
   They now have the code of Neo4j, such as `SyntaxError`, `ParameterMissing` or
   `ProcedureNotFound`.
+- `IS` works in the place of `:` before labels and types, as in `(n IS Person)`,
+  `[r IS KNOWS]`, `WHERE n IS Person` and `SET n IS Person`. `REMOVE n` without a
+  label or a property was accepted and is now an error, as in Neo4j.
 
 ## 0.1.0 - 2026-12-29
 

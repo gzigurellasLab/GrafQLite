@@ -493,6 +493,18 @@ func (p *parser) parsePostfix() (Expr, error) {
 	}
 	for {
 		switch p.peek().kind {
+		case tKeyword:
+			if !p.atIsLabelPredicate() {
+				return e, nil
+			}
+			labelExpr, err := p.parseIsLabels()
+			if err != nil {
+				return nil, err
+			}
+			if labelExprIsDynamic(labelExpr) {
+				p.requiresCypher25 = true
+			}
+			e = LabeledExpr{Value: e, Expr: labelExpr}
 		case tColon:
 			if p.stopAtColon {
 				return e, nil
@@ -511,8 +523,8 @@ func (p *parser) parsePostfix() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			// Cypher 5 has $any() and $all() in patterns, not in predicates.
-			if labelExprHasDynamicMode(labelExpr) {
+			// Cypher 5 has dynamic labels in patterns, not in predicates.
+			if labelExprIsDynamic(labelExpr) {
 				p.requiresCypher25 = true
 			}
 			e = LabeledExpr{Value: e, Expr: labelExpr}
@@ -568,6 +580,28 @@ func (p *parser) parsePostfix() (Expr, error) {
 			return e, nil
 		}
 	}
+}
+
+// atIsLabelPredicate reports whether IS starts a label predicate such as
+// `n IS Person`, and not IS NULL, IS TYPED or IS NORMALIZED.
+func (p *parser) atIsLabelPredicate() bool {
+	if !p.atKw("is") {
+		return false
+	}
+	switch next := p.peekN(1); next.kind {
+	case tColon:
+		return false
+	case tKeyword, tIdent:
+		switch strings.ToUpper(next.text) {
+		case "NULL", "NOT", "NORMALIZED", "LABELED":
+			return next.kind != tKeyword
+		case "TYPED":
+			return false
+		case "NFC", "NFD", "NFKC", "NFKD":
+			return !strings.EqualFold(p.peekN(2).text, "normalized")
+		}
+	}
+	return true
 }
 
 // parseExprOpt parses an expression or nil (empty slice bound).
