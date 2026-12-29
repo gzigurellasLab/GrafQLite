@@ -116,17 +116,17 @@ func TestNewScalarFunctions(t *testing.T) {
 	// valueType.
 	for _, tc := range []struct{ q, want string }{
 		{`RETURN valuetype(42)`, "INTEGER NOT NULL"},
-		{`RETURN valuetype(1.5)`, "FLOAT"},
-		{`RETURN valuetype("x")`, "STRING"},
-		{`RETURN valuetype(true)`, "BOOLEAN"},
+		{`RETURN valuetype(1.5)`, "FLOAT NOT NULL"},
+		{`RETURN valuetype("x")`, "STRING NOT NULL"},
+		{`RETURN valuetype(true)`, "BOOLEAN NOT NULL"},
 		{`RETURN valuetype(null)`, "NULL"},
-		{`RETURN valuetype([1])`, "LIST OF ANY?"},
-		{`RETURN valuetype({a:1})`, "MAP"},
-		{`RETURN valuetype(date("2020-01-01"))`, "DATE"},
-		{`RETURN valuetype(datetime("2020-01-01T00:00:00Z"))`, "DATETIME"},
-		{`RETURN valuetype(time("10:00:00"))`, "TIME"},
-		{`RETURN valuetype(duration("P1D"))`, "DURATION"},
-		{`RETURN valuetype(point({x:1,y:1}))`, "POINT"},
+		{`RETURN valuetype([1])`, "LIST<INTEGER NOT NULL> NOT NULL"},
+		{`RETURN valuetype({a:1})`, "MAP NOT NULL"},
+		{`RETURN valuetype(date("2020-01-01"))`, "DATE NOT NULL"},
+		{`RETURN valuetype(datetime("2020-01-01T00:00:00Z"))`, "ZONED DATETIME NOT NULL"},
+		{`RETURN valuetype(time("10:00:00"))`, "ZONED TIME NOT NULL"},
+		{`RETURN valuetype(duration("P1D"))`, "DURATION NOT NULL"},
+		{`RETURN valuetype(point({x:1,y:1}))`, "POINT NOT NULL"},
 	} {
 		res := run(t, g, tc.q)
 		if got := col(res, 0); !reflect.DeepEqual(got, []any{tc.want}) {
