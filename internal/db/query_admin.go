@@ -25,6 +25,9 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 			return d.queryParamsWithInitialVariables(continuation, values, rows, declared)
 		}, params)
 	}
+	if stripped, err := cypher.StripComments(src); err == nil {
+		src = stripped
+	}
 	// Administration table sources are dispatched before Cypher's executor, so
 	// capture a per-query language prefix here as well. Neo4j exposes
 	// currentQueryProgress only under Cypher 25; managed databases may supply

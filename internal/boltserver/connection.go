@@ -545,7 +545,8 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.ArithmeticError"
 	case strings.Contains(msg, "invalid value for duration, will cause overflow"):
 		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "argument to exists(...) is not a pattern"),
+	case strings.Contains(msg, "this command is not supported"),
+		strings.Contains(msg, "argument to exists(...) is not a pattern"),
 		strings.Contains(msg, "the property existence syntax"),
 		strings.Contains(msg, "a pattern cannot be used in a return/with projection"),
 		strings.Contains(msg, "a pattern cannot be used on the right-hand side of set"):
