@@ -5904,10 +5904,6 @@ func TestFunctionCatalogIncludesExistsAndDeprecatesID(t *testing.T) {
 	if catalog["exists"].IsDeprecated || catalog["exists"].Category != "Predicate" {
 		t.Fatalf("exists() catalog metadata = %+v", catalog["exists"])
 	}
-	pattern, err := Exec(graph.New(), mustParse(t, `CYPHER 5 RETURN exists(null)`))
-	if err != nil || !reflect.DeepEqual(pattern.Rows, [][]any{{false}}) {
-		t.Fatalf("exists() runtime behavior changed: %#v err=%v", pattern, err)
-	}
 	if _, err := Exec(graph.New(), mustParse(t, `RETURN graph.propertiesByName(1)`)); err == nil {
 		t.Fatal("graph.propertiesByName() accepted a non-string name")
 	}

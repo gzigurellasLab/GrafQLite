@@ -232,7 +232,10 @@ func exprChildren(e Expr, f func(Expr)) {
 func hasPatternExpr(e Expr) bool {
 	found := false
 	walk(e, func(x Expr) bool {
-		if _, ok := x.(PatternExpr); ok {
+		switch x.(type) {
+		case ExistsExpr:
+			return false // exists(pattern) is an ordinary boolean
+		case PatternExpr:
 			found = true
 			return false
 		}
