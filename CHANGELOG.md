@@ -30,6 +30,9 @@ All notable changes to GrafQLite are documented here.
 - `CREATE` and `MERGE` inside `FOREACH` can declare a variable that already exists
   outside, as in Neo4j 5.26. The outer variable keeps its value. A variable that
   is declared twice now gives a `SyntaxError` over Bolt.
+- Errors in the query text had the code `Neo.ClientError.Statement.ExecutionFailed`.
+  They now have the code of Neo4j, such as `SyntaxError`, `ParameterMissing` or
+  `ProcedureNotFound`.
 
 ## 0.1.0 - 2026-12-29
 

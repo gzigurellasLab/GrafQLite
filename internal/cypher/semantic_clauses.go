@@ -12,6 +12,10 @@ func AnalyzeQuery(q *Query) error {
 // AnalyzeQueryWithInitialVariables runs semantic analysis for a query whose
 // first clause receives variables from a table-like source such as SHOW.
 func AnalyzeQueryWithInitialVariables(q *Query, names []string) error {
+	return syntaxError(analyzeQueryWithInitialVariables(q, names))
+}
+
+func analyzeQueryWithInitialVariables(q *Query, names []string) error {
 	// Database/admin statements are dispatched by the DBMS before regular
 	// semantic analysis. If one reaches this data-query path as a syntax-only
 	// NoopClause, accepting it would falsely report success without applying
