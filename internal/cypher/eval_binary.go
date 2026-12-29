@@ -517,17 +517,8 @@ func compareSameGroup(a, b any) (int, error) {
 
 // compareTemporal compares temporal/point values of the same type.
 func compareTemporal(a, b any) (int, error) {
-	ta := temporalTime(a)
-	tb := temporalTime(b)
-	if ta != nil && tb != nil {
-		switch {
-		case ta.Before(*tb):
-			return -1, nil
-		case ta.After(*tb):
-			return 1, nil
-		default:
-			return 0, nil
-		}
+	if order, ok := compareTemporalOrder(a, b); ok {
+		return order, nil
 	}
 	// Same rank but not temporally comparable (e.g. two points).
 	if _, aok := a.(PointValue); aok {
