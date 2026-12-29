@@ -7,7 +7,7 @@ import "strings"
 // columns, and "s" changes the schema or runs an administration command.
 func QueryType(source string, returnsColumns bool) string {
 	query, err := Parse(source)
-	if err != nil || isCommandPlaceholder(query) {
+	if err != nil || IsCommandPlaceholder(query) {
 		// The Cypher parser does not cover schema and administration commands.
 		return commandType(source)
 	}
@@ -23,7 +23,9 @@ func QueryType(source string, returnsColumns bool) string {
 	}
 }
 
-func isCommandPlaceholder(query *Query) bool {
+// IsCommandPlaceholder reports whether a query parsed as a command that the
+// Cypher engine accepts and does not execute.
+func IsCommandPlaceholder(query *Query) bool {
 	if len(query.Clauses) == 0 {
 		return false
 	}

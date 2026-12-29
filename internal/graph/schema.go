@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"maps"
 	"strings"
 	"sync"
 )
@@ -354,6 +355,17 @@ func (c *IndexCatalog) findPropertyIndex(entityType, token string, values map[st
 
 func NewIndexCatalog() *IndexCatalog {
 	return &IndexCatalog{fulltext: map[string]FulltextIndex{}, vector: map[string]VectorIndex{}}
+}
+
+// CopyFrom replaces the whole catalog at once.
+func (c *IndexCatalog) CopyFrom(source *IndexCatalog) {
+	source.mu.RLock()
+	property := append([]PropertyIndex(nil), source.property...)
+	fulltext, vector := maps.Clone(source.fulltext), maps.Clone(source.vector)
+	source.mu.RUnlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.property, c.fulltext, c.vector = property, fulltext, vector
 }
 
 func (c *IndexCatalog) PutFulltext(index FulltextIndex) {

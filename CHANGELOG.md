@@ -18,6 +18,10 @@ All notable changes to GrafQLite are documented here.
   least 8 characters, and a user made by `CREATE USER` without a `CHANGE` clause
   must change their password at first login. Add `CHANGE NOT REQUIRED` to keep
   the old behavior.
+- Fixed schema commands in explicit Bolt transactions, which the drivers use for
+  `execute_query`. They reported success and changed nothing. If you created a
+  constraint or an index this way, check that it exists with `SHOW CONSTRAINTS`
+  or `SHOW INDEXES`.
 - Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
 - Added a release workflow. Each version tag now publishes `gql` binaries for
   Linux on x86-64 and ARM64, with SHA-256 checksums.
