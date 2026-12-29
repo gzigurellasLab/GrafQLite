@@ -1,0 +1,106 @@
+package boltserver
+
+import (
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+)
+
+func TestBoltSummaryNamesTheSessionDatabase(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	if err := manager.Create("other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.CreateAlias("other_alias", "other"); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go NewServerWithManager(manager, "graphdb 1.0").Serve(listener)
+	driver := newDriver(t, "bolt://"+listener.Addr().String())
+	defer driver.Close()
+
+	for _, test := range []struct{ session, query, want string }{
+		{"", "RETURN 1", "gql"},
+		{"", "SHOW DATABASES", "gql"},
+		{"system", "SHOW DATABASES", "system"},
+		{"other", "RETURN 1", "other"},
+		{"other_alias", "RETURN 1", "other"},
+		// As in Neo4j, USE does not change the reported database.
+		{"", "USE other RETURN 1", "gql"},
+	} {
+		t.Run(test.session+" "+test.query, func(t *testing.T) {
+			session := driver.NewSession(neo4j.SessionConfig{DatabaseName: test.session})
+			defer session.Close()
+			result, err := session.Run(test.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			summary, err := result.Consume()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := summaryDatabase(summary); got != test.want {
+				t.Errorf("autocommit database = %q; want %q", got, test.want)
+			}
+			if test.session == "system" || strings.HasPrefix(test.query, "USE ") {
+				return // not available in an explicit transaction
+			}
+			transaction, err := session.BeginTransaction()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer transaction.Close()
+			result, err = transaction.Run(test.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if summary, err = result.Consume(); err != nil {
+				t.Fatal(err)
+			}
+			if got := summaryDatabase(summary); got != test.want {
+				t.Errorf("transaction database = %q; want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// A client that discards the rows still gets the plan and notifications.
+func TestBoltDiscardKeepsTheSummary(t *testing.T) {
+	uri, stop := startServer(t)
+	defer stop()
+	driver := newDriver(t, uri)
+	defer driver.Close()
+	session := driver.NewSession(neo4j.SessionConfig{FetchSize: 1})
+	defer session.Close()
+
+	result, err := session.Run("EXPLAIN MATCH (a)-[:MISSING]->(b) RETURN a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := result.Consume()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Plan() == nil || len(summary.Notifications()) == 0 || summaryDatabase(summary) != "gql" {
+		t.Fatalf("plan = %v, notifications = %v, database = %q", summary.Plan(), summary.Notifications(), summaryDatabase(summary))
+	}
+}
+
+func summaryDatabase(summary neo4j.ResultSummary) string {
+	if summary.Database() == nil {
+		return ""
+	}
+	return summary.Database().Name()
+}

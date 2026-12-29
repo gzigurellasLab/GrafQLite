@@ -254,6 +254,19 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 	return database, name, err
 }
 
+// sessionDatabaseName returns the name of the database selected for the session,
+// with a local alias resolved to its target.
+func (s *Server) sessionDatabaseName(cs *connState) string {
+	name := cs.database
+	if strings.TrimSpace(name) == "" {
+		name = "gql"
+	}
+	if s.manager != nil && !s.manager.IsRemoteAlias(name) {
+		name = s.manager.CanonicalName(name)
+	}
+	return name
+}
+
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
 	netConn           net.Conn
