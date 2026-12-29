@@ -417,13 +417,11 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	}
 	statuses := append([]any(nil), res.Statuses...)
 	statuses = append(statuses, s.queryNotifications(cs, query, params)...)
-	if len(statuses) != 0 {
-		// Notifications are result-summary metadata, so they travel with the
-		// terminal PULL SUCCESS rather than the RUN SUCCESS response.
-		summary["statuses"] = gqlStatusMetadata(statuses)
-		summary["notifications"] = notificationMetadata(statuses)
-	}
-	result := &pendingResult{cols: res.Columns, rows: res.WireRows(), summary: summary, major: chosen.major, available: time.Now()}
+	// Notifications are result-summary metadata, so they travel with the
+	// terminal PULL SUCCESS rather than the RUN SUCCESS response.
+	rows := res.WireRows()
+	addStatuses(summary, chosen, statuses, len(res.Columns), len(rows), res.Plan != nil && res.Profile == nil)
+	result := &pendingResult{cols: res.Columns, rows: rows, summary: summary, major: chosen.major, available: time.Now()}
 	fields := make([]any, len(res.Columns))
 	for i, c := range res.Columns {
 		fields[i] = c
