@@ -3748,7 +3748,24 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 					collectBranch(branch)
 				}
 			case cypher.ForeachClause:
-				clauses(c.Updates)
+				for _, update := range c.Updates {
+					// The clause can declare outer variables again. The later
+					// expression pass uses these names too, so a name with two
+					// meanings needs privileges on every element.
+					outer := map[string]privilegeRequirement{}
+					for _, name := range cypher.DeclaredVariables(update) {
+						if selector, found := variables[name]; found {
+							outer[name] = selector
+							delete(variables, name)
+						}
+					}
+					clauses([]cypher.Clause{update})
+					for name, selector := range outer {
+						if variables[name] != selector {
+							variables[name] = privilegeRequirement{EntityKind: "ELEMENT", Element: "*"}
+						}
+					}
+				}
 			}
 		}
 	}

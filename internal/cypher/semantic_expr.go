@@ -14,6 +14,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if !s.has(v.Name) {
 			return fmt.Errorf("cypher: variable %q not defined", v.Name)
 		}
+		delete(s.redeclarable, v.Name)
 	case PropExpr:
 		if ve, ok := v.Target.(VarExpr); ok {
 			if sv, ok := s.vars[ve.Name]; ok && sv.kind == "path" {

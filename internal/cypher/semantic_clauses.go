@@ -423,8 +423,7 @@ func analyzeClause(s *semScope, c Clause) error {
 			return err
 		}
 		// The body sees the outer variables; what it declares stays inside.
-		sub := cloneSemScope(s)
-		sub.vars[v.Var] = semVar{kind: "value"}
+		sub := foreachSemScope(s, v.Var)
 		for _, u := range v.Updates {
 			if err := analyzeClause(sub, u); err != nil {
 				return err
@@ -1081,6 +1080,7 @@ func exprReferencesVariable(expr Expr, name string) bool {
 // analyzeCreate validates a CREATE clause: re-binding an existing node/rel is
 // a VariableAlreadyBound error.
 func analyzeCreate(s *semScope, c CreateClause) error {
+	s.redeclare(c.Patterns...)
 	for _, p := range c.Patterns {
 		if err := analyzePattern(s, p, true, map[string]bool{}); err != nil {
 			return err
@@ -1097,6 +1097,7 @@ func analyzeMerge(s *semScope, m MergeClause) error {
 			return fmt.Errorf("cypher: MERGE requires a single relationship type")
 		}
 	}
+	s.redeclare(m.Pattern)
 	if err := analyzePattern(s, m.Pattern, true, map[string]bool{}); err != nil {
 		return err
 	}
@@ -1306,6 +1307,7 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 			// pattern, and its variable is already defined; every other named or constrained node declares a new binding.
 			isAnchor := !single && len(e.Labels) == 0 && len(e.DynamicLabels) == 0 && e.LabelExpr == nil && e.Props == nil && e.Where == nil && defined
 			if isAnchor {
+				delete(s.redeclarable, e.Var)
 				continue // reference anchor; nothing new bound
 			}
 			// Clause-local redeclaration is always an error.

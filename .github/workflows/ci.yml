@@ -322,13 +322,13 @@ jobs:
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
             --user neo4j --password password --allow-reset | tee "$RUNNER_TEMP/differential.out"
-          grep -Eq 'DIFFERENTIAL SUMMARY: .*failed=0 .*corpus=137$' "$RUNNER_TEMP/differential.out"
+          grep -Eq 'DIFFERENTIAL SUMMARY: .*failed=0 .*corpus=143$' "$RUNNER_TEMP/differential.out"
           case "${{ matrix.neo4j.version }}" in
             5.20-community|5.22-community|5.24-community)
-              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=10 .*corpus=137$' "$RUNNER_TEMP/differential.out"
+              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=10 .*corpus=143$' "$RUNNER_TEMP/differential.out"
               ;;
             5.26-community)
-              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=3 .*corpus=137$' "$RUNNER_TEMP/differential.out"
+              grep -Eq 'DIFFERENTIAL SUMMARY: .*not_applicable=3 .*corpus=143$' "$RUNNER_TEMP/differential.out"
               ;;
           esac
       - name: Verify single-file LOAD CSV behavior

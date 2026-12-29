@@ -551,7 +551,10 @@ func boltErrorCode(err error) string {
 		strings.Contains(msg, "a pattern cannot be used in a return/with projection"),
 		strings.Contains(msg, "a pattern cannot be used on the right-hand side of set"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "inaccessible variable"):
+	case strings.Contains(msg, "inaccessible variable"),
+		strings.HasPrefix(msg, "cypher:") && strings.Contains(msg, "variable") &&
+			(strings.Contains(msg, "already declared") || strings.Contains(msg, "reused") ||
+				strings.Contains(msg, ", not a node") || strings.Contains(msg, ", not a relationship")):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "unsupported") && strings.Contains(msg, "format()") && strings.Contains(msg, "day-of-week field"):
 		return "Neo.ClientError.Statement.ArgumentError"
