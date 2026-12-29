@@ -1165,7 +1165,7 @@ func allReduceAccumulatorType(value any) string {
 	if values, ok := value.([]any); ok && len(values) == 0 {
 		return ""
 	}
-	return strings.TrimSuffix(valueTypeNameCypher25(value), " NOT NULL")
+	return strings.TrimSuffix(valueTypeName(value), " NOT NULL")
 }
 
 func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {

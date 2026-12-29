@@ -117,14 +117,6 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 	switch name {
 	case "timestamp":
 		return c.now.UnixMilli(), nil
-	case "valuetype":
-		if len(args) != 1 {
-			return nil, fmt.Errorf("cypher: valueType() takes one argument")
-		}
-		if isCypher25Language(c) {
-			return valueTypeNameCypher25(args[0]), nil
-		}
-		return valueTypeName(args[0]), nil
 	case "btrim", "ltrim", "rtrim", "trim":
 		return fnCypherTrim(name, args)
 	case "tostring":
