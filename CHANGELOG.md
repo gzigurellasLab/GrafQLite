@@ -25,6 +25,10 @@ All notable changes to GrafQLite are documented here.
 - **Breaking:** `exists()` accepts only a pattern, as in Neo4j 5. Replace
   `exists(n.name)` with `n.name IS NOT NULL`. It now tests the pattern: it used
   to be true for every row.
+- **Security:** a user without schema privileges could create and drop indexes
+  and constraints on a Bolt server, by writing the command with some `CYPHER`
+  options or by calling `db.index.vector.createNodeIndex`. Each schema change
+  now checks the privilege.
 - Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
 - Added a release workflow. Each version tag now publishes `gql` binaries for
   Linux on x86-64 and ARM64, with SHA-256 checksums.

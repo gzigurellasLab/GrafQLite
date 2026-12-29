@@ -319,7 +319,13 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return fmt.Errorf("password change required")
 		}
 	}
+	params[cypher.SchemaAuthorizerParam] = cypher.SchemaAuthorizer(func(database, action string) error {
+		return s.authorizeSchemaChange(cs, database, action)
+	})
 	adminQuery := strings.TrimSpace(adminCypherPrefixRE.ReplaceAllString(query, ""))
+	if command, ok := db.SchemaCommandText(query); ok {
+		adminQuery = command
+	}
 	if err := validateShowCurrentUserPipeline(adminQuery); err != nil {
 		return err
 	}
@@ -660,6 +666,15 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		if err := s.authorizeEditorTokens(cs, parsed, query, params); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (s *Server) authorizeSchemaChange(cs *connState, database, action string) error {
+	requirement := privilegeRequirement{Scope: "DATABASE", Action: action, Element: "*"}
+	granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database, requirement)
+	if denied || !granted {
+		return fmt.Errorf("administrative query requires privilege %s on %s", action, requirement.Scope)
 	}
 	return nil
 }

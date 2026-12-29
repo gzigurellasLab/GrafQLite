@@ -39,6 +39,17 @@ func IsDatabaseCommand(query string) bool {
 	return schemaCommandRE.MatchString(text) || showCommandRE.MatchString(text)
 }
 
+// SchemaCommandText returns a schema command without comments and without the
+// CYPHER, PROFILE and EXPLAIN prefixes.
+func SchemaCommandText(query string) (string, bool) {
+	text, err := cypher.StripComments(query)
+	if err != nil {
+		return "", false
+	}
+	text = stripQueryExecutionPrefix(text)
+	return text, schemaCommandRE.MatchString(text)
+}
+
 // IsShowCommand reports whether a query is a SHOW command.
 func IsShowCommand(query string) bool { return showCommandRE.MatchString(commandText(query)) }
 
