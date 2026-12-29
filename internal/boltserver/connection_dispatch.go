@@ -241,7 +241,6 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		params[cypher.DatabaseTLSReloadParam] = reloadTLS
 	}
 	params[cypher.TransactionMetadataParam] = cs.txMetadata
-	params[cypher.QueryProgressParam] = cs.queryProgress
 	delete(params, cypher.RemoteBearerTokenParam)
 	if cs.remoteBearerToken != "" {
 		params[cypher.RemoteBearerTokenParam] = cs.remoteBearerToken
@@ -262,6 +261,8 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		s.sendFailure(w, boltErrorCode(err), err.Error())
 		return true
 	}
+	// Authorization may try the query on a snapshot. Those changes do not count.
+	params[cypher.QueryProgressParam] = cs.queryProgress
 	// Reserved server-owned context consumed by introspection procedures.
 	params["__gql.principal"] = cs.principal
 	if cs.principal != "" {
@@ -391,7 +392,13 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		return true
 	}
 	// The summary names the session database, even when the query has a USE clause.
-	summary := map[string]any{"db": s.sessionDatabaseName(cs)}
+	summary := map[string]any{
+		"db":   s.sessionDatabaseName(cs),
+		"type": cypher.QueryType(query, len(res.Columns) != 0),
+	}
+	if counts := cs.queryProgress.UpdateCounts(); counts != nil {
+		summary["stats"] = counts
+	}
 	if res.Profile != nil {
 		summary["profile"] = boltProfileMetadata(res.Profile)
 	} else if res.Plan != nil {
@@ -405,12 +412,12 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		summary["statuses"] = gqlStatusMetadata(statuses)
 		summary["notifications"] = notificationMetadata(statuses)
 	}
-	cs.pend = &pendingResult{cols: res.Columns, rows: res.WireRows(), summary: summary, major: chosen.major}
+	cs.pend = &pendingResult{cols: res.Columns, rows: res.WireRows(), summary: summary, major: chosen.major, available: time.Now()}
 	fields := make([]any, len(res.Columns))
 	for i, c := range res.Columns {
 		fields[i] = c
 	}
-	meta := map[string]any{"fields": fields}
+	meta := map[string]any{"fields": fields, "t_first": cs.pend.available.Sub(cs.queryStarted).Milliseconds()}
 	s.sendSuccessMap(w, meta)
 	return true
 }

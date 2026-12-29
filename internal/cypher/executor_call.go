@@ -1127,10 +1127,6 @@ func executeRoutedTransactionalBatch(p Params, c SubqueryClause, batch transacti
 		var attemptCollector *QueryStatusCollector
 		if rootCollector != nil {
 			attemptCollector = &QueryStatusCollector{}
-			attemptParams = make(Params, len(subqueryParams)+1)
-			for key, value := range subqueryParams {
-				attemptParams[key] = value
-			}
 			attemptParams[QueryStatusCollectorParam] = attemptCollector
 		}
 		resultRows, err := router(batch.database, query, c.Source, attemptParams, inputs)
