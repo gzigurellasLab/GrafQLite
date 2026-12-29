@@ -84,6 +84,11 @@ func checkProjectionScopeExpr(source *semScope, projected map[string]semVar, vis
 
 // analyzeProjection validates RETURN/WITH items and updates the scope.
 func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
+	for _, bound := range []Expr{p.Skip, p.Limit} {
+		if err := checkLiteralBound(bound); err != nil {
+			return err
+		}
+	}
 	groupKeys := []Expr(nil)
 	if p.GroupBySet {
 		if p.Star {
@@ -294,3 +299,16 @@ func explicitGroupingExpressionCovered(expression Expr, keys map[string]bool) bo
 
 // checkExpr validates every variable reference in e is in scope, descending
 // into local-binding constructs (list comps, predicates, reduce).
+
+// checkLiteralBound checks a SKIP or LIMIT that does not depend on a parameter.
+func checkLiteralBound(expression Expr) error {
+	if expression == nil {
+		return nil
+	}
+	value, constant, err := EvaluateConstantExpression(expression, nil)
+	if !constant || err != nil {
+		return nil
+	}
+	_, err = boundValue(value)
+	return err
+}

@@ -673,7 +673,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		return nil, err
 	}
 	if err := validatePlannerIndexHints(g, q); err != nil {
-		return nil, err
+		return nil, syntaxError(err)
 	}
 	if database, selected, err := ResolveUseDatabase(q, p); err != nil {
 		return nil, err

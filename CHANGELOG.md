@@ -48,6 +48,9 @@ All notable changes to GrafQLite are documented here.
   variable with the same name. It is now a new variable, as in Neo4j.
 - `UNION` works in `CALL`, `COUNT`, `EXISTS` and `COLLECT` subqueries, and its parts
   can end with `FINISH`. The parts can return their columns in another order.
+- Errors in the query text had the code `Neo.ClientError.Statement.ExecutionFailed`.
+  They now have the code of Neo4j, such as `SyntaxError`, `ParameterMissing` or
+  `ProcedureNotFound`.
 
 ## 0.1.0 - 2026-12-29
 

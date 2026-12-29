@@ -425,6 +425,10 @@ func evalBound(ctx *EvalCtx, rows []row, e Expr) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return boundValue(v)
+}
+
+func boundValue(v any) (int, error) {
 	if v == nil {
 		return 0, nil
 	}

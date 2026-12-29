@@ -728,6 +728,30 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "semantic") || strings.Contains(msg, "cannot use"):
 		return "Neo.ClientError.Statement.SemanticError"
+	case strings.Contains(msg, "missing parameter $"):
+		return "Neo.ClientError.Statement.ParameterMissing"
+	case strings.Contains(msg, "cypher: procedure ") && strings.HasSuffix(msg, " not found"):
+		return "Neo.ClientError.Procedure.ProcedureNotFound"
+	case strings.Contains(msg, "unsupported runtime"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case errors.As(err, new(*cypher.SyntaxError)),
+		// The rest are errors of the query text that only its run finds.
+		strings.Contains(msg, "union queries must return"),
+		strings.Contains(msg, "union branches must select the same database"),
+		strings.Contains(msg, "cypher: create relationship "),
+		strings.Contains(msg, "cypher: create requires a relationship direction"),
+		strings.Contains(msg, "cypher: create does not allow variable-length relationships"),
+		strings.Contains(msg, "quantified path must contain at least one relationship"),
+		strings.Contains(msg, "is only valid in return/with"),
+		strings.Contains(msg, "in require does not match for variable"),
+		strings.Contains(msg, "cypher: procedure ") && strings.Contains(msg, " argument(s), got "),
+		strings.Contains(msg, "() takes at least"):
+		return "Neo.ClientError.Statement.SyntaxError"
+	case strings.Contains(msg, "limit/skip "),
+		strings.Contains(msg, "range() step cannot be zero"):
+		return "Neo.ClientError.Statement.ArgumentError"
+	case strings.Contains(msg, "cannot be stored in properties"):
+		return "Neo.ClientError.Statement.TypeError"
 	default:
 		return "Neo.ClientError.Statement.ExecutionFailed"
 	}

@@ -21,10 +21,11 @@ type parser struct {
 func Parse(src string) (*Query, error) {
 	toks, err := lex(src)
 	if err != nil {
-		return nil, err
+		return nil, syntaxError(err)
 	}
 	p := &parser{toks: toks, src: src}
-	return p.parseQuery()
+	query, err := p.parseQuery()
+	return query, syntaxError(err)
 }
 
 func (p *parser) peek() token { return p.toks[p.pos] }
