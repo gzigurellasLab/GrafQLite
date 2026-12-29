@@ -4,114 +4,119 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
+// The built-in coordinate reference systems, by SRID.
+const (
+	sridCartesian   = 7203
+	sridCartesian3D = 9157
+	sridWGS84       = 4326
+	sridWGS843D     = 4979
+)
+
+var pointCRSNames = map[string]int64{
+	"cartesian": sridCartesian, "cartesian-3d": sridCartesian3D,
+	"wgs-84": sridWGS84, "wgs-84-3d": sridWGS843D,
+}
+
+// fnPoint builds a point from a map, or from the properties of a node or
+// relationship. As in Neo4j, names are not case-sensitive, other fields are
+// ignored, and any null field makes the result null.
 func fnPoint(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: point() takes one argument")
 	}
-	m, ok := args[0].(map[string]any)
-	if !ok {
+	var source map[string]any
+	switch value := args[0].(type) {
+	case nil:
+		return nil, nil
+	case map[string]any:
+		source = value
+	case *graph.Node:
+		source = value.Props
+	case *graph.Relationship:
+		source = value.Props
+	default:
 		return nil, fmt.Errorf("cypher: point() requires a map")
 	}
-	// Neo4j also accepts a named CRS map, e.g. {cartesian: {x, y}} or
-	// {wgs-84-3d: {longitude, latitude, height}}. Flatten its coordinates into
-	// the same representation used by the numeric-SRID form.
-	coordinateCRS := int64(0)
-	coordinates := m
-	for name, srid := range map[string]int64{"cartesian": 7203, "cartesian-3d": 9157, "wgs-84": 4326, "wgs-84-3d": 4979} {
-		if nested, nestedOK := m[name].(map[string]any); nestedOK {
-			coordinates = make(map[string]any, len(m)+len(nested))
-			for key, value := range m {
-				coordinates[key] = value
-			}
-			for key, value := range nested {
-				if key == "height" {
-					key = "z"
-				}
-				if _, exists := coordinates[key]; !exists {
-					coordinates[key] = value
-				}
-			}
-			coordinateCRS = srid
-			break
+
+	coordinates := make(map[string]float64, len(source))
+	var crs, srid int64
+	for name, value := range source {
+		if value == nil {
+			return nil, nil
 		}
-	}
-	if coordinateCRS == 0 {
-		if raw, ok := m["crs"].(string); ok {
-			switch strings.ToLower(raw) {
-			case "cartesian":
-				coordinateCRS = 7203
-			case "cartesian-3d":
-				coordinateCRS = 9157
-			case "wgs-84", "wgs84":
-				coordinateCRS = 4326
-			case "wgs-84-3d", "wgs84-3d":
-				coordinateCRS = 4979
-			default:
-				return nil, fmt.Errorf("cypher: unknown coordinate reference system %q", raw)
+		name = strings.ToLower(name)
+		valid := true
+		switch name {
+		case "x", "y", "z", "longitude", "latitude", "height":
+			coordinates[name], valid = toFloat(value)
+		case "crs":
+			var crsName string
+			crsName, valid = value.(string)
+			if crs = pointCRSNames[strings.ToLower(crsName)]; valid && crs == 0 {
+				return nil, fmt.Errorf("cypher: unknown coordinate reference system: %s", crsName)
+			}
+		case "srid":
+			if srid, valid = value.(int64); valid && !pointCRSSupportsDimension(srid, false) && !pointCRSSupportsDimension(srid, true) {
+				return nil, fmt.Errorf("cypher: unknown coordinate reference system: %d", srid)
 			}
 		}
-	}
-	if _, hasZ := coordinates["z"]; !hasZ {
-		if height, ok := coordinates["height"]; ok {
-			coordinates["z"] = height
+		if !valid {
+			return nil, fmt.Errorf("cypher: cannot assign %s to point field %s", describe(value), name)
 		}
 	}
-	readNumber := func(key string) (float64, bool) {
-		switch n := coordinates[key].(type) {
-		case float64:
-			return n, true
-		case int64:
-			return float64(n), true
-		default:
-			return 0, false
+	if crs != 0 && srid != 0 {
+		return nil, fmt.Errorf("cypher: cannot create point with both crs and srid")
+	}
+	return pointFromCoordinates(coordinates, crs+srid)
+}
+
+// pointFromCoordinates builds a point from numbers with lower-case names. An
+// SRID of 0 selects the reference system that fits the coordinates.
+func pointFromCoordinates(coordinates map[string]float64, srid int64) (any, error) {
+	x, hasX := coordinates["x"]
+	y, hasY := coordinates["y"]
+	z, hasZ := coordinates["z"]
+	defaultSRID, defaultSRID3D := int64(sridCartesian), int64(sridCartesian3D)
+	if !hasX || !hasY {
+		var hasLongitude, hasLatitude bool
+		x, hasLongitude = coordinates["longitude"]
+		y, hasLatitude = coordinates["latitude"]
+		if !hasLongitude || !hasLatitude {
+			return nil, fmt.Errorf("cypher: a point must contain either 'x' and 'y' or 'latitude' and 'longitude'")
+		}
+		if srid == sridCartesian || srid == sridCartesian3D {
+			return nil, fmt.Errorf("cypher: cannot create point: a geographic point does not support SRID %d", srid)
+		}
+		if !hasZ {
+			z, hasZ = coordinates["height"]
+		}
+		defaultSRID, defaultSRID3D = sridWGS84, sridWGS843D
+	}
+	if srid == 0 {
+		if srid = defaultSRID; hasZ {
+			srid = defaultSRID3D
 		}
 	}
-	x, xok := readNumber("x")
-	y, yok := readNumber("y")
-	if !xok {
-		x, xok = readNumber("longitude")
+	if !pointCRSSupportsDimension(srid, hasZ) {
+		return nil, fmt.Errorf("cypher: cannot create point: SRID %d has another number of coordinates", srid)
 	}
-	if !yok {
-		y, yok = readNumber("latitude")
-	}
-	if !xok || !yok {
-		return nil, fmt.Errorf("cypher: point() requires x and y")
-	}
-	srid := int64(7203)
-	if coordinateCRS != 0 {
-		srid = coordinateCRS
-	} else if _, hasGeo := coordinates["longitude"]; hasGeo {
-		srid = 4326
-		if _, hasZ := coordinates["z"]; hasZ {
-			srid = 4979
+	for _, coordinate := range []float64{x, y, z} {
+		if math.IsNaN(coordinate) || math.IsInf(coordinate, 0) {
+			return nil, fmt.Errorf("cypher: cannot create point with non-finite coordinate values")
 		}
 	}
-	if raw, ok := coordinates["srid"]; ok {
-		switch n := raw.(type) {
-		case int64:
-			srid = n
-		case float64:
-			srid = int64(n)
-		default:
-			return nil, fmt.Errorf("cypher: point() srid must be an integer")
-		}
-	}
-	if srid == 4326 || srid == 4979 {
+	if srid == sridWGS84 || srid == sridWGS843D {
 		if y < -90 || y > 90 {
-			return nil, fmt.Errorf("cypher: WGS-84 latitude %v is outside [-90, 90]", y)
+			return nil, fmt.Errorf("cypher: cannot create point: latitude %v is outside [-90, 90]", y)
 		}
 		x = normalizeWGS84Longitude(x)
 	}
-	if z, ok := readNumber("z"); ok {
-		if !pointCRSSupportsDimension(srid, true) {
-			return nil, fmt.Errorf("cypher: SRID %d does not support 3D points", srid)
-		}
+	if hasZ {
 		return NewPoint3DValue(x, y, z, srid), nil
-	}
-	if !pointCRSSupportsDimension(srid, false) {
-		return nil, fmt.Errorf("cypher: SRID %d does not support 2D points", srid)
 	}
 	return NewPointValueWithSRID(x, y, srid), nil
 }
@@ -134,9 +139,9 @@ func normalizeWGS84Longitude(longitude float64) float64 {
 // silently creating values that cannot be compared or indexed consistently.
 func pointCRSSupportsDimension(srid int64, threeD bool) bool {
 	switch srid {
-	case 7203, 4326:
+	case sridCartesian, sridWGS84:
 		return !threeD
-	case 9157, 4979:
+	case sridCartesian3D, sridWGS843D:
 		return threeD
 	default:
 		return false
