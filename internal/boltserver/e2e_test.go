@@ -8216,7 +8216,7 @@ func TestBoltSingleHopPathPrivilegeSelectorPreservesStringLiterals(t *testing.T)
 	defer admin.Close()
 	for _, statement := range []string{
 		"CREATE ROLE single_hop_reader",
-		"CREATE USER path_alice SET PASSWORD 'secret' CHANGE NOT REQUIRED",
+		"CREATE USER path_alice SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
 		"GRANT ROLE single_hop_reader TO path_alice",
 		"GRANT MATCH ON GRAPH gql FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) TO single_hop_reader",
 	} {
@@ -8228,7 +8228,7 @@ func TestBoltSingleHopPathPrivilegeSelectorPreservesStringLiterals(t *testing.T)
 			t.Fatalf("consume Bolt administration %q: %v", statement, err)
 		}
 	}
-	userDriver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("path_alice", "secret", ""))
+	userDriver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("path_alice", "secret-password", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -8279,7 +8279,7 @@ func TestBoltConjunctiveLabelPrivilegeSelectorFiltersRows(t *testing.T) {
 	defer adminSession.Close()
 	for _, command := range []string{
 		"CREATE ROLE analyst",
-		"CREATE USER alice SET PASSWORD 'secret' CHANGE NOT REQUIRED",
+		"CREATE USER alice SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
 		"GRANT MATCH ON GRAPH gql FOR (n:Person&Employee&!Contractor) TO analyst",
 		"DENY MATCH ON GRAPH gql FOR (n:Person&Employee&!Contractor {active: false}) TO analyst",
 		"GRANT ROLE analyst TO alice",
@@ -8293,7 +8293,7 @@ func TestBoltConjunctiveLabelPrivilegeSelectorFiltersRows(t *testing.T) {
 		}
 	}
 
-	aliceDriver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("alice", "secret", ""))
+	aliceDriver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("alice", "secret-password", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -16179,7 +16179,7 @@ func TestCombinedAlterUserRunsOverBoltWithGranularPrivileges(t *testing.T) {
 		t.Fatal("old password still authenticated after combined ALTER USER")
 	}
 	oldCredentials.Close()
-	authCombined := "ALTER USER target SET AUTH 'native' { SET PASSWORD 'auth-secret' CHANGE NOT REQUIRED } SET STATUS ACTIVE SET HOME DATABASE gql"
+	authCombined := "ALTER USER target SET AUTH 'native' { SET PASSWORD 'auth-secret' SET PASSWORD CHANGE NOT REQUIRED } SET STATUS ACTIVE SET HOME DATABASE gql"
 	denied, err = operator.Run(authCombined, nil)
 	if err == nil {
 		_, err = denied.Consume()

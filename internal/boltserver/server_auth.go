@@ -65,9 +65,9 @@ var (
 	alterUserPasswordRE             = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)\s+SET\s+PASSWORD\s+'([^']*)'(?:\s+CHANGE\s+(REQUIRED|NOT\s+REQUIRED))?\s*;?\s*$`)
 	alterUserStatusRE               = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)\s+SET\s+STATUS\s+(ACTIVE|SUSPENDED)\s*;?\s*$`)
 	alterUserHomeRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)(\s+IF\s+EXISTS)?\s+(?:SET\s+HOME\s+DATABASE\s+(` + adminIdentifier + `)|REMOVE\s+HOME\s+DATABASE)\s*;?\s*$`)
-	alterUserRE                     = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+(.+?)\s*;?\s*$`)
+	alterUserRE                     = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?(?:\s+(.+?))?\s*;?\s*$`)
 	showHomeDatabaseRE              = regexp.MustCompile(`(?is)^\s*SHOW\s+HOME\s+DATABASE(?:\s*;)?\s*$`)
-	alterCurrentUserRE              = regexp.MustCompile(`(?is)^\s*ALTER\s+CURRENT\s+USER\s+SET\s+PASSWORD\s+FROM\s+'([^']*)'\s+TO\s+'([^']*)'\s*;?\s*$`)
+	alterCurrentUserRE              = regexp.MustCompile(`(?is)^\s*ALTER\s+CURRENT\s+USER\s+SET\s+PASSWORD\s+FROM\s+(.+?)\s*;?\s*$`)
 	dropUserRE                      = regexp.MustCompile(`(?is)^\s*DROP\s+USER\s+(` + adminIdentifier + `)(\s+IF\s+EXISTS)?\s*;?\s*$`)
 	renameUserRE                    = regexp.MustCompile(`(?is)^\s*RENAME\s+USER\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
 	grantRoleRE                     = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
@@ -383,7 +383,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 				requirements = append(requirements, compositeReplacementDropRequirement(s.manager, databaseName))
 			}
 			if match := alterUserRE.FindStringSubmatch(adminQuery); match != nil {
-				if changes, err := parseAlterUserOptions(match[3]); err == nil {
+				if changes, err := parseAlterUserOptionsForAuthorization(match[3]); err == nil {
 					requirements = userAlterPrivilegeRequirements(changes)
 				}
 			}

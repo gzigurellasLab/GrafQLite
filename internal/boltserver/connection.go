@@ -2,6 +2,7 @@ package boltserver
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -470,6 +471,10 @@ func helloAuth(ps *bolt.PackStruct) map[string]any {
 // engine. Keep the fallback distinct: clients can still diagnose unsupported
 // mappings while recognized classes remain driver-compatible.
 func boltErrorCode(err error) string {
+	var statement *statementError
+	if errors.As(err, &statement) {
+		return statement.code
+	}
 	msg := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(msg, "load csv") && (strings.Contains(msg, "http status") || strings.Contains(msg, "open ")):
