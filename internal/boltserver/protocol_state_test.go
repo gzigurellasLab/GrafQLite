@@ -159,3 +159,20 @@ func TestMessageInTheWrongStateClosesTheConnection(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyUnauthenticatedConnectionsTimeOut(t *testing.T) {
+	server := newProtocolServer(t)
+	server.loginTimeout = 100 * time.Millisecond
+	client := dialBolt(t, server)
+	silent, err := net.Dial("tcp", client.conn.RemoteAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	_ = silent.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := silent.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("a client that sends nothing is not disconnected: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	client.run(msgSuccess, "RETURN 1")
+}
