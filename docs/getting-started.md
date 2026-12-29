@@ -5,7 +5,9 @@ can query, inspect in the web editor, back up, and use from an AI agent.
 
 ## 1. Install the CLI
 
-GrafQLite requires Go 1.26.12 or newer to build. From the repository root, run:
+On Linux you can [download a release binary](../AGENTS.install.md#download-a-release).
+To build `gql` instead, you need Go 1.26.12 or newer. From the repository root,
+run:
 
 ```sh
 ./tools/install.sh

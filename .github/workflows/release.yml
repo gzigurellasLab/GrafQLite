@@ -1,0 +1,109 @@
+name: Release
+
+# A version tag builds, checks, and publishes a release. A manual run, or a pull
+# request that changes the release tooling, does the same without publishing.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - tools/release/**
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build without publishing, such as 0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  GOFLAGS: -mod=readonly
+
+jobs:
+  build:
+    name: Build release files
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Choose the version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            push) version="${GITHUB_REF_NAME#v}" ;;
+            workflow_dispatch) version="${REQUESTED#v}" ;;
+            *) version=0.0.0-dryrun ;;
+          esac
+          printf 'version=%s\n' "$version" >>"$GITHUB_OUTPUT"
+      - name: Build archives, checksums, and notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            ./tools/release/build.sh "$VERSION" "$RUNNER_TEMP/release"
+          else
+            ./tools/release/build.sh "$VERSION" "$RUNNER_TEMP/release" --draft-notes
+          fi
+          cat "$RUNNER_TEMP/release/SHA256SUMS" "$RUNNER_TEMP/release/notes.md" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+
+  smoke:
+    name: Run the binary (${{ matrix.runner }})
+    needs: build
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Verify and run the release archive
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: ./tools/release/smoke.sh "$VERSION" "$RUNNER_TEMP/release"
+
+  publish:
+    name: Publish the release
+    if: github.event_name == 'push'
+    needs: [build, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Require a released commit that passed the release gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/release/require-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          options=(--verify-tag --title "GrafQLite $VERSION" --notes-file "$RUNNER_TEMP/release/notes.md")
+          case "$VERSION" in *-*) options+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" "${options[@]}" \
+            "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/release/SHA256SUMS"

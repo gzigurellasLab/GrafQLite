@@ -15,8 +15,8 @@ All notable changes to GrafQLite are documented here.
   open it, for example with `gql stats ~/.pi/memory/memory.gqlite`, and
   `gql mcp` can serve it to an MCP client.
 - Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
-- Restored the GitHub Actions release workflow and corrected its openCypher
-  release-gate dependency.
+- Added a release workflow. Each version tag now publishes `gql` binaries for
+  Linux on x86-64 and ARM64, with SHA-256 checksums.
 - Added repository contribution, security, and MIT license guidance.
 - Added web-editor asset freshness verification to `check.sh` and CI.
 - Expanded the root README with installation, CLI, server, storage, MCP,
