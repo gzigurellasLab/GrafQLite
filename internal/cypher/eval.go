@@ -1237,7 +1237,7 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 		}
 		if c.Operand != nil {
 			// simple CASE: equality with the operand.
-			if valuesEqual(operand, when) {
+			if equal, unknown := equalThreeWay(operand, when); equal && !unknown {
 				return evalExpr(r, ctx, w.Then)
 			}
 		} else {
