@@ -43,6 +43,11 @@ All notable changes to GrafQLite are documented here.
   is declared twice now gives a `SyntaxError` over Bolt.
 - `CALL { ... }` without a scope clause used the outer variable when it declared a
   variable with the same name. It is now a new variable, as in Neo4j.
+- `+`, `-`, `*` and `abs()` gave wrong results for integers above 2^53, and a wrong
+  number or a `FLOAT` if the result did not fit an `INTEGER`. The results are now
+  exact, and an overflow is an `ArithmeticError`, as in Neo4j.
+- `range()` with an end near the largest `INTEGER` never ended, and used all the
+  memory of the server.
 
 ## 0.1.0 - 2026-12-29
 
