@@ -133,15 +133,7 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 	}
 	var out []row
 	for _, outer := range rows {
-		scope := cloneRow(outer)
-		if c.Scope != nil {
-			scope = row{}
-			for _, name := range c.Scope {
-				if value, ok := outer[name]; ok {
-					scope[name] = value
-				}
-			}
-		}
+		scope := subqueryInput(c, outer)
 		subqueryParams := paramsWithSubqueryImports(p, c.Scope)
 		result, err := runSubqueryClauses(g, c.Clauses, subqueryParams, scope)
 		if err != nil {
@@ -176,6 +168,46 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 	return out, nil
 }
 
+// subqueryInput returns the outer variables that a CALL subquery sees. Without
+// a scope clause these are the ones that its first WITH imports.
+func subqueryInput(c SubqueryClause, outer row) row {
+	names := c.Scope
+	if names == nil {
+		if c.HasScopeClause { // CALL (*)
+			return cloneRow(outer)
+		}
+		clauses := c.Clauses
+		if len(clauses) > 0 {
+			if _, use := clauses[0].(UseClause); use {
+				clauses = clauses[1:]
+			}
+		}
+		if len(clauses) > 0 {
+			if with, ok := clauses[0].(WithClause); ok {
+				for _, item := range with.Items {
+					names = append(names, exprVars(item.Expr)...)
+				}
+			}
+		}
+	}
+	scope := row{}
+	for _, name := range names {
+		if value, ok := outer[name]; ok {
+			scope[name] = value
+		}
+	}
+	return scope
+}
+
+// useInput returns the variables that the target of USE can refer to. Without
+// a scope clause it sees every outer variable.
+func useInput(c SubqueryClause, outer, scope row) row {
+	if c.Scope == nil && !c.HasScopeClause {
+		return outer
+	}
+	return scope
+}
+
 // runSubqueryClauses returns a nil result for a unit subquery, which keeps each
 // outer row. A subquery that ends in FINISH is one: it has no output table.
 func runSubqueryClauses(g *graph.Graph, clauses []Clause, p Params, scope row) (*Result, error) {
@@ -205,16 +237,8 @@ func execUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause, use
 	}
 	var out []row
 	for _, outer := range rows {
-		scope := outer
-		if c.Scope != nil {
-			scope = row{}
-			for _, name := range c.Scope {
-				if value, ok := outer[name]; ok {
-					scope[name] = value
-				}
-			}
-		}
-		database, err := resolveUseExpressionForRow(use.Graph, p, scope)
+		scope := subqueryInput(c, outer)
+		database, err := resolveUseExpressionForRow(use.Graph, p, useInput(c, outer, scope))
 		if err != nil {
 			return nil, err
 		}
@@ -304,16 +328,7 @@ func validateLocalTransactionalUseTargets(params Params, c SubqueryClause, rows 
 		return fmt.Errorf("cypher: USE in CALL ... IN TRANSACTIONS requires database-manager routing")
 	}
 	for _, outer := range rows {
-		scope := outer
-		if c.Scope != nil {
-			scope = row{}
-			for _, name := range c.Scope {
-				if value, ok := outer[name]; ok {
-					scope[name] = value
-				}
-			}
-		}
-		if err := validateLocalUseTarget(params, use, scope, current); err != nil {
+		if err := validateLocalUseTarget(params, use, useInput(c, outer, subqueryInput(c, outer)), current); err != nil {
 			return err
 		}
 	}
@@ -376,15 +391,7 @@ func execTransactionalSubquery(g *graph.Graph, p Params, rows []row, c SubqueryC
 		outerBatch := rows[offset:end]
 		scopes := make([]row, 0, len(outerBatch))
 		for _, outer := range outerBatch {
-			scope := cloneRow(outer)
-			if c.Scope != nil {
-				scope = row{}
-				for _, name := range c.Scope {
-					if value, ok := outer[name]; ok {
-						scope[name] = value
-					}
-				}
-			}
+			scope := subqueryInput(c, outer)
 			scopes = append(scopes, scope)
 		}
 		transactions = append(transactions, transactionBatch{number: len(transactions) + 1, outer: outerBatch, scopes: scopes})
@@ -395,7 +402,7 @@ func execTransactionalSubquery(g *graph.Graph, p Params, rows []row, c SubqueryC
 		for _, batch := range transactions {
 			firstRoutedBatch := len(routedTransactions)
 			for index, scope := range batch.scopes {
-				database, err := resolveUseExpressionForRow(routedUse.Graph, p, scope)
+				database, err := resolveUseExpressionForRow(routedUse.Graph, p, useInput(c, batch.outer[index], scope))
 				if err != nil {
 					return nil, err
 				}
