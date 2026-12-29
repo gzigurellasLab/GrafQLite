@@ -15853,3 +15853,14 @@ in CI. Known differences:
 - In `SET n += {key: null}` and `SET n = {key: null}`, where `n` has no such
   property, Neo4j counts one property set if any entity ever had `key`.
   GrafQLite counts only properties that change.
+
+### Comparing INTEGER with FLOAT
+
+GrafQLite compares the exact values, as Neo4j 5.26 does for variables and
+properties. Neo4j contradicts itself in two cases, which GrafQLite does not copy:
+
+- Two literals, such as `9007199254740993 = 9007199254740992.0`: Neo4j returns
+  `true` for `=` and also for `<>`.
+- `9223372036854775807` with `9223372036854775807.0`: Neo4j returns `true` for
+  `=` and also for `<`. With `-9223372036854775808` and its FLOAT, it returns
+  `true` for `=` and `false` for `<=`.
