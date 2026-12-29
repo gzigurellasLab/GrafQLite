@@ -670,6 +670,9 @@ func normalizeAliasPropertyValue(value any) any {
 // resolved from the parsed clause stream, so query prefixes such as CYPHER 25
 // do not hide a following USE clause.
 func (m *Manager) QueryParams(selectedDatabase, query string, params cypher.Params) (*cypher.Result, error) {
+	if command, database := NormalizeCommand(query); database != "" {
+		selectedDatabase, query = database, command
+	}
 	parsed, err := cypher.Parse(query)
 	if err != nil {
 		if remote, ok, remoteErr := m.getRemoteAlias(selectedDatabase); remoteErr != nil {

@@ -262,6 +262,17 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 			defer func() { _ = cache.Close() }()
 		}
 	}
+	command, restoreDatabase, err := s.selectCommandDatabase(cs, query)
+	if err != nil {
+		if implicitTransaction {
+			cs.txMetadata = nil
+			s.updateConnection(cs)
+		}
+		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+		return true
+	}
+	defer restoreDatabase()
+	query = command
 	if err := s.authorizeQueryWithParams(cs, query, params); err != nil {
 		if implicitTransaction {
 			cs.txMetadata = nil
@@ -389,6 +400,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	params["__gql.cancel"] = cancel
 	res, qerr := s.executeQuery(cs, query, params)
 	cs.queryCancel.Store(nil)
+	restoreDatabase()
 	if implicitTransaction {
 		cs.txMetadata = nil
 	}
