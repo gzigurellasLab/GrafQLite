@@ -36,6 +36,11 @@ All notable changes to GrafQLite are documented here.
 - Fixed schema commands with a comment or `PROFILE` in front. They reported
   success and changed nothing. `DROP RANGE INDEX` and `DROP POINT INDEX`, which
   did the same, are now errors, as in Neo4j. Use `DROP INDEX`.
+- **Security:** a user with the role `reader` could change data on a Bolt server
+  by calling a procedure that writes, such as `db.create.setNodeVectorProperty`,
+  and create names with `db.createLabel`, `db.createRelationshipType` and
+  `db.createProperty`. They now need the same privileges as the clauses that
+  write. A custom procedure that writes needs `WRITE` or a role that includes it.
 - Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
 - Added a release workflow. Each version tag now publishes `gql` binaries for
   Linux on x86-64 and ARM64, with SHA-256 checksums.
