@@ -15,6 +15,8 @@ type semScope struct {
 	vars          map[string]semVar
 	imported      map[string]semVar // scope-clause variables are global within their CALL subquery
 	cypherVersion string
+	// redeclarable holds the outer variables that a FOREACH body has not used.
+	redeclarable map[string]bool
 }
 
 func newSemScope() *semScope {
@@ -42,6 +44,66 @@ func childSemScope(source *semScope) *semScope {
 		child.cypherVersion = source.cypherVersion
 	}
 	return child
+}
+
+// foreachSemScope is the scope of a FOREACH body. It sees the outer variables,
+// and can declare each one again until it uses it.
+func foreachSemScope(source *semScope, loopVariable string) *semScope {
+	scope := cloneSemScope(source)
+	scope.redeclarable = make(map[string]bool, len(source.vars))
+	for name := range source.vars {
+		scope.redeclarable[name] = true
+	}
+	scope.vars[loopVariable] = semVar{kind: "value"}
+	delete(scope.redeclarable, loopVariable)
+	return scope
+}
+
+// redeclare hides the outer variables that the patterns declare again.
+func (s *semScope) redeclare(patterns ...Pattern) {
+	for _, name := range declaredVariables(patterns...) {
+		if s.redeclarable[name] {
+			delete(s.redeclarable, name)
+			delete(s.vars, name)
+			delete(s.imported, name)
+		}
+	}
+}
+
+// DeclaredVariables returns the variables that a CREATE or MERGE clause always
+// declares. In a FOREACH body they hide outer variables with the same name.
+func DeclaredVariables(clause Clause) []string {
+	switch value := clause.(type) {
+	case CreateClause:
+		return declaredVariables(value.Patterns...)
+	case MergeClause:
+		return declaredVariables(value.Pattern)
+	}
+	return nil
+}
+
+// declaredVariables returns the variables that patterns of CREATE or MERGE
+// always declare. A node that is part of a longer pattern can be a reference.
+func declaredVariables(patterns ...Pattern) []string {
+	var names []string
+	for _, pattern := range patterns {
+		if pattern.PathVar != "" {
+			names = append(names, pattern.PathVar)
+		}
+		for _, element := range pattern.Elements {
+			switch value := element.(type) {
+			case NodeElem:
+				if value.Var != "" && len(pattern.Elements) == 1 {
+					names = append(names, value.Var)
+				}
+			case RelElem:
+				if value.Var != "" {
+					names = append(names, value.Var)
+				}
+			}
+		}
+	}
+	return names
 }
 
 func (s *semScope) has(name string) bool { _, ok := s.vars[name]; return ok }

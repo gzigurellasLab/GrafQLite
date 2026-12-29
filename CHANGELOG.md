@@ -27,6 +27,9 @@ All notable changes to GrafQLite are documented here.
   take effect together at `COMMIT`, and `ROLLBACK` drops them. As in Neo4j, such
   a command and a graph query cannot share a transaction. Database, alias and
   server commands still need an auto-commit transaction.
+- `CREATE` and `MERGE` inside `FOREACH` can declare a variable that already
+  exists outside, as in Neo4j 5.26. The outer variable keeps its value. A
+  variable that is declared twice now gives a `SyntaxError` over Bolt.
 - **Breaking:** `exists()` accepts only a pattern, as in Neo4j 5. Replace
   `exists(n.name)` with `n.name IS NOT NULL`. It now tests the pattern: it used
   to be true for every row.

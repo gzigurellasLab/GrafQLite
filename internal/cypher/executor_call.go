@@ -1823,7 +1823,36 @@ func execUnwind(ctx *EvalCtx, rows []row, c UnwindClause) ([]row, error) {
 	return out, nil
 }
 
+// foreachStep is a part of a FOREACH body. It starts with a clause that declares
+// outer variables again, so the outer values must not reach it.
+type foreachStep struct {
+	hidden  []string
+	updates []Clause
+}
+
+func foreachSteps(outer row, updates []Clause) []foreachStep {
+	steps := []foreachStep{{}}
+	for _, update := range updates {
+		var hidden []string
+		for _, name := range DeclaredVariables(update) {
+			if _, exists := outer[name]; exists {
+				hidden = append(hidden, name)
+			}
+		}
+		if len(hidden) > 0 {
+			steps = append(steps, foreachStep{hidden: hidden})
+		}
+		last := &steps[len(steps)-1]
+		last.updates = append(last.updates, update)
+	}
+	return steps
+}
+
 func execForeach(ctx *EvalCtx, g *graph.Graph, rows []row, c ForeachClause) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	steps := foreachSteps(rows[0], c.Updates)
 	for _, r := range rows {
 		v, err := evalExpr(r, ctx, c.List)
 		if err != nil {
@@ -1839,8 +1868,19 @@ func execForeach(ctx *EvalCtx, g *graph.Graph, rows []row, c ForeachClause) erro
 		for _, item := range list {
 			sub := cloneRow(r)
 			sub[c.Var] = item
-			if _, err := execClausesFrom(g, c.Updates, ctx.params, []row{sub}); err != nil {
-				return err
+			body := []row{sub}
+			for _, step := range steps {
+				if len(step.updates) == 0 {
+					continue
+				}
+				for _, current := range body {
+					for _, name := range step.hidden {
+						delete(current, name)
+					}
+				}
+				if body, _, err = runClauses(g, step.updates, ctx.params, body); err != nil {
+					return err
+				}
 			}
 		}
 	}
