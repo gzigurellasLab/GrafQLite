@@ -165,9 +165,13 @@ fi
 echo "==> 4/6 coverage gate (Cypher floor >= ${COVERAGE_FLOOR}%, target ${COVERAGE_TARGET}%)"
 COVER_OUT="$BIN/coverage.out"
 # Routed and transactional Cypher paths are exercised by DB/Bolt integration tests.
-go test -coverpkg=./internal/cypher/... -coverprofile="$COVER_OUT" \
+if ! COVER_LOG="$(go test -coverpkg=./internal/cypher/... -coverprofile="$COVER_OUT" \
     ./internal/cypher/ ./internal/graph/ ./internal/storage/ \
-    ./internal/db/ ./internal/boltserver/ >/dev/null
+    ./internal/db/ ./internal/boltserver/ 2>&1)"; then
+    printf '%s\n' "$COVER_LOG" >&2
+    echo "FAIL: tests failed while measuring coverage" >&2
+    exit 1
+fi
 LINE="$(go tool cover -func="$COVER_OUT" | awk '/^total:/ {print $NF}')"
 PCT="${LINE%%%}"
 echo "engine coverage: ${LINE}"
@@ -181,7 +185,11 @@ check_package_coverage() {
     local pkg="$1"
     local floor="$2"
     local output pct
-    output="$(go test -cover "$pkg")"
+    if ! output="$(go test -cover "$pkg" 2>&1)"; then
+        printf '%s\n' "$output" >&2
+        echo "FAIL: tests failed in $pkg" >&2
+        exit 1
+    fi
     echo "$output"
     pct="$(printf '%s\n' "$output" | sed -n 's/.*coverage: \([0-9.]*\)%.*/\1/p')"
     if [ -z "$pct" ]; then
