@@ -65,6 +65,10 @@ func (d *DB) Query(src string) (*cypher.Result, error) {
 
 // QueryParams parses and executes a Cypher statement with query parameters.
 func (d *DB) QueryParams(src string, p cypher.Params) (*cypher.Result, error) {
+	src, use := NormalizeCommand(src)
+	if use != "" && !useTargetRoutesToDatabase(use, d.databaseName, p[managerUseRoutingContextParam]) {
+		return nil, fmt.Errorf("database %q does not exist", use)
+	}
 	return d.queryParams(src, p, nil)
 }
 

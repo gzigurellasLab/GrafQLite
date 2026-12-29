@@ -154,3 +154,59 @@ func (s *Server) commitAdministration(cs *connState) error {
 	}
 	return nil
 }
+
+// selectCommandDatabase moves the connection to the database that USE names
+// before a schema or SHOW command, so that its privileges are checked there. It
+// returns the command without USE. The caller calls restore after the command.
+func (s *Server) selectCommandDatabase(cs *connState, query string) (command string, restore func(), err error) {
+	restore = func() {}
+	if cs.remoteTxn != nil {
+		return query, restore, nil // the remote server runs the original text
+	}
+	command, name := db.NormalizeCommand(query)
+	if name == "" {
+		return command, restore, nil
+	}
+	if _, administration := administrationCommand(command); administration {
+		return "", restore, &statementError{
+			"Neo.ClientError.Statement.SyntaxError",
+			"The `USE` clause is not required for Administration Commands. Retry your query omitting the `USE` clause and it will be routed automatically.",
+		}
+	}
+	current := cs.database
+	if s.manager == nil {
+		if !strings.EqualFold(name, "gql") {
+			return "", restore, fmt.Errorf("database %q does not exist", name)
+		}
+	} else if !s.manager.HasDatabase(name) && !s.manager.IsRemoteAlias(name) {
+		return "", restore, fmt.Errorf("database %q does not exist", name)
+	} else {
+		current = s.manager.CanonicalName(current)
+	}
+	if cs.inTransaction() {
+		canonical := name
+		if s.manager != nil {
+			canonical = s.manager.CanonicalName(name)
+		}
+		if !strings.EqualFold(canonical, current) || s.manager != nil && s.manager.IsRemoteAlias(name) {
+			return "", restore, fmt.Errorf("cannot switch databases inside an explicit transaction")
+		}
+		return command, restore, nil
+	}
+	if s.authEnabled() {
+		if user, ok := s.lookupUser(cs.principal); ok {
+			cs.roles = append(cs.roles[:0], user.Roles...) // another session may have changed them
+		}
+		database := name
+		if s.manager != nil {
+			database = s.manager.CanonicalName(name)
+		}
+		granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database, privilegeRequirement{Scope: "DATABASE", Action: "ACCESS"})
+		if denied || !granted {
+			return "", restore, s.databaseAccessDenied(cs, name)
+		}
+	}
+	session := cs.database
+	cs.database = name
+	return command, func() { cs.database = session }, nil
+}
