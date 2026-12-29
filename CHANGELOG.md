@@ -14,6 +14,10 @@ All notable changes to GrafQLite are documented here.
   `PI_MEMORY_DB`. It is a regular native GrafQLite database, so `gql` can still
   open it, for example with `gql stats ~/.pi/memory/memory.gqlite`, and
   `gql mcp` can serve it to an MCP client.
+- **Breaking:** user passwords follow Neo4j's rules. A new password must have at
+  least 8 characters, and a user made by `CREATE USER` without a `CHANGE` clause
+  must change their password at first login. Add `CHANGE NOT REQUIRED` to keep
+  the old behavior.
 - Added a public Go SDK at `github.com/gzigurellasLab/GrafQLite/pkg/grafqlite`.
 - Added a release workflow. Each version tag now publishes `gql` binaries for
   Linux on x86-64 and ARM64, with SHA-256 checksums.
