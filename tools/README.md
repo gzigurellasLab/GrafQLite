@@ -20,3 +20,6 @@ GrafQLite database and serves it in the local web editor.
 - `tools/tck/run.sh` runs the openCypher TCK command.
 - `tools/benchmarks/run.sh` runs the reproducible performance gate.
 - `tools/release/preflight.sh` runs the local release preflight.
+- `tools/release/build.sh` builds the files of a release without publishing.
+- `tools/release/smoke.sh` checks the archive for the current machine.
+- `tools/release/require-gate.sh` checks that a commit may be released.

@@ -170,6 +170,23 @@ opening it. Use lowercase words separated by hyphens, for example
 `bugfix/removed-database-option-stays-visible`. Do not use generated names,
 session identifiers, or a bare issue number.
 
+## Releases
+
+1. On `release/<version>`, rename the `Unreleased` section of `CHANGELOG.md` to
+   `## <version> - <date>`, for example `## 0.1.0 - 2027-01-15`. It becomes the
+   release notes. Add a new empty `Unreleased` section above it.
+2. Check the files with
+   `./tools/release/build.sh <version> <empty directory>`. This publishes
+   nothing.
+3. Merge the branch into `master` and wait for its CI to pass.
+4. Tag that commit on `master` as `v<version>` and push the tag.
+
+The release workflow then builds the binaries, runs them on x86-64 and ARM64,
+and publishes them. It refuses if the commit is not on `master` or the release
+gate has not passed for it. If the tag was pushed too early, rerun the failed
+job after CI passes. Versions with a suffix, such as `0.2.0-rc.1`, become
+pre-releases.
+
 ## Commits
 
 Use a Conventional Commit subject in the form:
