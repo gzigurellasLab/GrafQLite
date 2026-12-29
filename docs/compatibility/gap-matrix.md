@@ -15842,7 +15842,8 @@ changed something, `stats`. The first one carries `t_first`.
 `tests/differential/neo4j/python/summary_parity.py` compares them with Neo4j 5.26
 in CI. Known differences:
 
-- Administration commands do not report `system-updates` yet.
+- Role, privilege, database, and alias commands do not report `system-updates`.
+  Their Neo4j values need an Enterprise server.
 - In `SET n += {key: null}` and `SET n = {key: null}`, where `n` has no such
   property, Neo4j counts one property set if any entity ever had `key`.
   GrafQLite counts only properties that change.

@@ -136,7 +136,10 @@ type Result struct {
 	Plan                 map[string]any
 	Profile              map[string]any
 	OperatorMeasurements []OperatorMeasurement
-	unionProfile         *unionProfileMeasurement
+	// SystemUpdates counts the changes an administration command made to the
+	// system catalog. Role, privilege, and database commands do not set it yet.
+	SystemUpdates int
+	unionProfile  *unionProfileMeasurement
 }
 
 type unionProfileMeasurement struct {

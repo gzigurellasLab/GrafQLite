@@ -398,6 +398,8 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	}
 	if counts := cs.queryProgress.UpdateCounts(); counts != nil {
 		summary["stats"] = counts
+	} else if res.SystemUpdates != 0 {
+		summary["stats"] = map[string]any{"system-updates": int64(res.SystemUpdates), "contains-system-updates": true}
 	}
 	if res.Profile != nil {
 		summary["profile"] = boltProfileMetadata(res.Profile)
