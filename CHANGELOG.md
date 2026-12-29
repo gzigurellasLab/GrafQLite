@@ -38,8 +38,6 @@ All notable changes to GrafQLite are documented here.
   `CALL { USE ... }` now also work in explicit transactions of `serve`.
 - `CALL { USE <database> ... }` without `RETURN` on `serve-root` removed the outer
   rows from the result.
-- `ORDER BY`, `SKIP` and `LIMIT` between other clauses can be repeated, in any order,
-  as in Neo4j. After `RETURN`, `LIMIT 1 ORDER BY x` was accepted and is now an error.
 - `USE <database>` before a schema or `SHOW` command was an error, and with
   `PROFILE` it reported success and changed nothing. `PROFILE SHOW ...` now
   returns rows too, but no profile.
@@ -58,6 +56,9 @@ All notable changes to GrafQLite are documented here.
 - Errors in the query text had the code `Neo.ClientError.Statement.ExecutionFailed`.
   They now have the code of Neo4j, such as `SyntaxError`, `ParameterMissing` or
   `ProcedureNotFound`.
+- `IS` works in the place of `:` before labels and types, as in `(n IS Person)`,
+  `[r IS KNOWS]`, `WHERE n IS Person` and `SET n IS Person`. `REMOVE n` without a
+  label or a property was accepted and is now an error, as in Neo4j.
 
 ## 0.1.0 - 2026-12-29
 

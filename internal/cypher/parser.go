@@ -12,6 +12,7 @@ type parser struct {
 	insertMode              bool
 	requiresCypher25        bool
 	stopAtColon             bool
+	labelsAfterIs           bool // the labels follow IS, so ":" does not join them
 	cypherVersion           string
 	selectivePathSelector   bool
 	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
@@ -921,24 +922,10 @@ func (p *parser) parseSetItem() (SetItem, error) {
 			}
 			return SetItem{Kind: SetAllProps, Target: VarExpr{Name: v}, Value: val}, nil
 		}
-		if p.at(tColon) {
-			var labels []string
-			var dynamic []Expr
-			for p.at(tColon) {
-				p.pos++
-				if p.at(tDynamic) {
-					e, err := p.parseDynamicExpr()
-					if err != nil {
-						return SetItem{}, err
-					}
-					dynamic = append(dynamic, e)
-					continue
-				}
-				lbl, err := p.expectName("label name")
-				if err != nil {
-					return SetItem{}, err
-				}
-				labels = append(labels, lbl)
+		if p.at(tColon) || p.atKw("is") {
+			labels, dynamic, err := p.parseLabelItem()
+			if err != nil {
+				return SetItem{}, err
 			}
 			return SetItem{Kind: SetAddLabels, Target: VarExpr{Name: v}, Labels: labels, DynamicLabels: dynamic}, nil
 		}
@@ -974,27 +961,41 @@ func (p *parser) parseRemoveItem() (RemoveItem, error) {
 			}
 			return RemoveItem{RemoveProp: true, Target: VarExpr{Name: v}, Key: k}, nil
 		}
-		var labels []string
-		var dynamic []Expr
-		for p.at(tColon) {
-			p.pos++
-			if p.at(tDynamic) {
-				e, err := p.parseDynamicExpr()
-				if err != nil {
-					return RemoveItem{}, err
-				}
-				dynamic = append(dynamic, e)
-				continue
-			}
-			lbl, err := p.expectName("label name")
-			if err != nil {
-				return RemoveItem{}, err
-			}
-			labels = append(labels, lbl)
+		if !p.at(tColon) && !p.atKw("is") {
+			return RemoveItem{}, fmt.Errorf("cypher: invalid REMOVE target at %s", p.peek().String())
+		}
+		labels, dynamic, err := p.parseLabelItem()
+		if err != nil {
+			return RemoveItem{}, err
 		}
 		return RemoveItem{Target: VarExpr{Name: v}, Labels: labels, DynamicLabels: dynamic}, nil
 	}
 	return RemoveItem{}, fmt.Errorf("cypher: invalid REMOVE target at %s", p.peek().String())
+}
+
+// parseLabelItem parses the labels after the variable in SET and REMOVE: one
+// label after IS, or a list of labels that each have a ':'.
+func (p *parser) parseLabelItem() (labels []string, dynamic []Expr, err error) {
+	list := !p.atKw("is")
+	for {
+		p.pos++ // ':' or IS
+		if p.at(tDynamic) {
+			expression, err := p.parseDynamicExpr()
+			if err != nil {
+				return nil, nil, err
+			}
+			dynamic = append(dynamic, expression)
+		} else {
+			label, err := p.expectName("label name")
+			if err != nil {
+				return nil, nil, err
+			}
+			labels = append(labels, label)
+		}
+		if !list || !p.at(tColon) {
+			return labels, dynamic, nil
+		}
+	}
 }
 
 func (p *parser) parseDeleteItems() ([]Expr, error) {
