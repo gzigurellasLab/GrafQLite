@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -129,39 +130,29 @@ func fnSubstring(args []any) (any, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("cypher: substring() takes two or three arguments")
 	}
-	if args[0] == nil {
+	if slices.Contains(args, nil) {
 		return nil, nil
 	}
 	s, ok := args[0].(string)
 	if !ok {
 		return nil, fmt.Errorf("cypher: substring() requires a string, got %s", describe(args[0]))
 	}
-	start, ok1 := args[1].(int64)
-	if !ok1 {
+	start, ok := args[1].(int64)
+	if !ok {
 		return nil, fmt.Errorf("cypher: substring() start must be an integer")
 	}
 	runes := []rune(s)
-	if start < 0 {
-		start = int64(len(runes)) + start
-	}
-	if start < 0 {
-		start = 0
-	}
-	if start >= int64(len(runes)) {
-		return "", nil
-	}
-	end := int64(len(runes))
+	length := int64(len(runes))
 	if len(args) == 3 {
-		n, ok2 := args[2].(int64)
-		if !ok2 {
+		if length, ok = args[2].(int64); !ok {
 			return nil, fmt.Errorf("cypher: substring() length must be an integer")
 		}
-		if n < 0 {
-			return nil, fmt.Errorf("cypher: substring() length must not be negative")
-		}
-		end = start + min(n, end-start)
 	}
-	return string(runes[start:end]), nil
+	if start < 0 || length < 0 {
+		return nil, argumentOutOfRange("substring")
+	}
+	runes = runes[min(start, int64(len(runes))):]
+	return string(runes[:min(length, int64(len(runes)))]), nil
 }
 
 func fnSplit(args []any) (any, error) {

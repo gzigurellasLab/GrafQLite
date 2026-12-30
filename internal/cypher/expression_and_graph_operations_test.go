@@ -313,12 +313,12 @@ func TestSignAndSubstringEdges(t *testing.T) {
 	if got := col(res, 1); !reflect.DeepEqual(got, []any{int64(-1)}) {
 		t.Fatalf("sign neg: %v", got)
 	}
-	res = run(t, g, `RETURN substring("hello", 10), substring("hello", -2)`)
+	res = run(t, g, `RETURN substring("hello", 10), substring("hello", 3)`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{""}) {
 		t.Fatalf("substring oob: %v", got)
 	}
 	if got := col(res, 1); !reflect.DeepEqual(got, []any{"lo"}) {
-		t.Fatalf("substring neg: %v", got)
+		t.Fatalf("substring near end: %v", got)
 	}
 }
 

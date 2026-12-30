@@ -205,10 +205,7 @@ func fnDistance(args []any) (any, error) {
 	}
 	p1, ok1 := args[0].(PointValue)
 	p2, ok2 := args[1].(PointValue)
-	if !ok1 || !ok2 {
-		return nil, fmt.Errorf("cypher: distance() requires two points")
-	}
-	if p1.SRID != p2.SRID || p1.HasZ != p2.HasZ {
+	if !ok1 || !ok2 || p1.SRID != p2.SRID || p1.HasZ != p2.HasZ {
 		return nil, nil
 	}
 	if p1.SRID == 4326 || p1.SRID == 4979 {
@@ -252,16 +249,10 @@ func fnWithinBBox(args []any) (any, error) {
 	if len(args) != 3 {
 		return nil, fmt.Errorf("cypher: withinBBox() takes three arguments")
 	}
-	if args[0] == nil || args[1] == nil || args[2] == nil {
-		return nil, nil
-	}
 	pt, ok := args[0].(PointValue)
 	ll, ok1 := args[1].(PointValue)
 	ur, ok2 := args[2].(PointValue)
-	if !ok || !ok1 || !ok2 {
-		return nil, fmt.Errorf("cypher: withinBBox() requires three points")
-	}
-	if pt.SRID != ll.SRID || pt.SRID != ur.SRID || pt.HasZ != ll.HasZ || pt.HasZ != ur.HasZ {
+	if !ok || !ok1 || !ok2 || pt.SRID != ll.SRID || pt.SRID != ur.SRID || pt.HasZ != ll.HasZ || pt.HasZ != ur.HasZ {
 		return nil, nil
 	}
 	if ll.Y > ur.Y || pt.Y < ll.Y || pt.Y > ur.Y {

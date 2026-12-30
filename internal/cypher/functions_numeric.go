@@ -7,32 +7,31 @@ import (
 	"unicode/utf8"
 )
 
-func fnLeftRight(args []any, left bool) (any, error) {
+func fnLeftRight(args []any, name string) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("cypher: function takes two arguments")
+		return nil, fmt.Errorf("cypher: %s() takes two arguments", name)
 	}
-	if args[0] == nil {
+	if args[0] == nil || args[1] == nil {
 		return nil, nil
 	}
 	s, ok1 := args[0].(string)
 	n, ok2 := args[1].(int64)
 	if !ok1 || !ok2 {
-		return nil, fmt.Errorf("cypher: function requires a string and integer")
+		return nil, fmt.Errorf("cypher: %s() requires a string and integer", name)
+	}
+	if n < 0 {
+		return nil, argumentOutOfRange(name)
 	}
 	runes := []rune(s)
-	if n < 0 {
-		n = 0
-	}
-	if n > int64(len(runes)) {
-		n = int64(len(runes))
-	}
-	if left {
+	length := int64(len(runes))
+	n = min(n, length)
+	if name == "left" {
 		return string(runes[:n]), nil
 	}
-	return string(runes[int64(len(runes))-n:]), nil
+	return string(runes[length-n:]), nil
 }
 
-func num1(args []any, fn func(float64) float64, floatOnly bool) (any, error) {
+func num1(args []any, fn func(float64) float64) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: function takes one argument")
 	}
@@ -43,15 +42,7 @@ func num1(args []any, fn func(float64) float64, floatOnly bool) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("cypher: function requires a number, got %s", describe(args[0]))
 	}
-	r := fn(f)
-	if floatOnly {
-		return r, nil
-	}
-	// Preserve integer-ness for abs/ceil/floor/sign where natural.
-	if _, isInt := args[0].(int64); isInt && r == math.Trunc(r) {
-		return int64(r), nil
-	}
-	return r, nil
+	return fn(f), nil
 }
 
 func fnAbs(args []any) (any, error) {
@@ -60,7 +51,7 @@ func fnAbs(args []any) (any, error) {
 			return max(n, -n), nil
 		}
 	}
-	return num1(args, math.Abs, false)
+	return num1(args, math.Abs)
 }
 
 func fnSign(args []any) (any, error) {

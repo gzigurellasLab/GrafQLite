@@ -92,8 +92,6 @@ func TestNewStringAndListErrors(t *testing.T) {
 		`RETURN nullif()`, `RETURN nullif(1)`,
 		`RETURN elementid(5)`, `RETURN endnode(5)`, `RETURN startnode(5)`,
 		`RETURN valuetype()`, `RETURN valuetype(1,2)`,
-		`RETURN distance(point({x:1,y:1}), 5)`,
-		`RETURN withinbbox(5, point({x:0,y:0}), point({x:1,y:1}))`,
 		`RETURN durationbetween(5, 5)`,
 		`RETURN tobooleanlist(5)`, `RETURN tofloatlist("x")`,
 	} {
