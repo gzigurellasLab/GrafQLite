@@ -97,6 +97,11 @@ QUERIES = [
     "EXPLAIN DROP INDEX $zz IF EXISTS",
     "RETURN $zz AS x, $yy AS y",
     "MATCH (n:NtMissing {v: $zz}) RETURN n",
+    # Nodes and relationships as property maps.
+    "MATCH (n:NtA)-[r]->(m) SET n = m, m += (r), r = properties(n)",
+    "MATCH (n:NtA) MERGE (m:NtMissing) ON CREATE SET m = n FOREACH (x IN [1] | SET m += n) DELETE m",
+    "MATCH (n:NtA) CALL (n) { WITH n AS `m n` SET n = `m n` } RETURN count(n)",
+    "MATCH (n:NtA)-[r]->() SET n = startNode(r)",
     # Schema commands without effect.
     "DROP INDEX nt_missing IF EXISTS",
     "DROP CONSTRAINT `nt missing` IF EXISTS",

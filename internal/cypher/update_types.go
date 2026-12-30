@@ -75,7 +75,13 @@ func checkSetTypes(s *semScope, item SetItem) error {
 			return err
 		}
 		switch value := staticTypeName(s, item.Value); value {
-		case "", "Map", "Node", "Relationship":
+		case "", "Map":
+			return nil
+		case "Node", "Relationship":
+			if s.isCypher25() {
+				return typeMismatch("Map", value)
+			}
+			s.noteCopiedEntity(item)
 			return nil
 		default:
 			return typeMismatch("Map, Node or Relationship", value)

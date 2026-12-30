@@ -3,6 +3,7 @@ package cypher
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -37,6 +38,9 @@ func DeprecationWarnings(query *Query, version string) []any {
 	uses := make([]deprecatedUse, 0, len(query.deprecations))
 	for _, use := range query.deprecations {
 		uses = append(uses, use)
+	}
+	if query.deprecatedByType {
+		uses = slices.AppendSeq(uses, maps.Values(deprecationsByType(query, version)))
 	}
 	slices.SortFunc(uses, func(a, b deprecatedUse) int { return cmp.Compare(a.offset, b.offset) })
 	var warnings []any
@@ -210,4 +214,33 @@ func (p *parser) noteDeprecatedOption(name token, value string) {
 				"The option is ignored, eagerness analysis is systematically performed on the logical plan regardless of the value provided.")
 		})
 	}
+}
+
+// deprecationsByType returns the deprecations that need the types of variables.
+// An error of the query is not one of them: the query fails with it.
+func deprecationsByType(query *Query, version string) (found map[int]deprecatedUse) {
+	var err error
+	defer recoverPanic(&err)
+	found = map[int]deprecatedUse{}
+	scope := newSemScope()
+	scope.cypherVersion, scope.deprecations = version, found
+	err = analyzeQuery(scope, query, nil)
+	return found
+}
+
+// noteCopiedEntity reports SET n = m where m is a node or a relationship.
+func (s *semScope) noteCopiedEntity(item SetItem) {
+	value, ok := item.Value.(VarExpr)
+	if !ok || item.valueAt == 0 || s.deprecations == nil {
+		return
+	}
+	operator := " = "
+	if item.Kind == SetMergeProps {
+		operator = " += "
+	}
+	change := "SET " + item.Target.(VarExpr).Name + operator
+	s.deprecations[item.valueAt] = deprecatedUse{offset: item.valueAt, status: func(string) map[string]any {
+		return replacedStatus("'"+change+value.Name+"'", "'"+change+"properties("+value.Name+")'", "The use of nodes or relationships for setting properties is deprecated "+
+			"and will be removed in a future version. Please use properties() instead.")
+	}}
 }
