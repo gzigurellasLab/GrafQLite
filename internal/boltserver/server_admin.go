@@ -6989,7 +6989,7 @@ func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result
 	for id, state := range s.connectionStates {
 		if state.principal == name {
 			state.principal = newName
-			s.connections[id] = connectionMetadata(state)
+			s.connections[id]["username"] = newName
 		}
 	}
 	s.connectionsMu.Unlock()
@@ -7337,13 +7337,7 @@ func (s *Server) terminateTransactions(spec string, requester *connState, params
 	}
 	result := &cypher.Result{Columns: []string{"transactionId", "username", "message"}}
 	for _, id := range ids {
-		connectionID := id
-		if marker := strings.Index(connectionID, "-transaction-"); marker >= 0 {
-			connectionID = connectionID[marker+len("-transaction-"):]
-		}
-		s.connectionsMu.RLock()
-		state := s.connectionStates[connectionID]
-		s.connectionsMu.RUnlock()
+		_, state := s.findTransaction(id)
 		var username any
 		message := "Transaction not found."
 		if state != nil && requester != nil && !s.transactionPrivilegeAllows(requester, state.database, state.principal, "TERMINATE TRANSACTION") {
