@@ -33,7 +33,10 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.Target); err != nil {
 			return err
 		}
-		return checkExpr(s, v.Index)
+		if err := checkExpr(s, v.Index); err != nil {
+			return err
+		}
+		return checkIndexTypes(s, v)
 	case SliceExpr:
 		if err := checkExpr(s, v.Target); err != nil {
 			return err
@@ -41,7 +44,21 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.From); err != nil {
 			return err
 		}
-		return checkExpr(s, v.To)
+		if err := checkExpr(s, v.To); err != nil {
+			return err
+		}
+		if err := checkStaticType(s, v.Target, "LIST<ANY>"); err != nil {
+			return err
+		}
+		for _, bound := range []Expr{v.From, v.To} {
+			if bound == nil {
+				continue
+			}
+			if err := checkStaticType(s, bound, "INTEGER"); err != nil {
+				return err
+			}
+		}
+		return nil
 	case ListExpr:
 		for _, el := range v.Elems {
 			if err := checkExpr(s, el); err != nil {
@@ -70,6 +87,9 @@ func checkExpr(s *semScope, e Expr) error {
 			return fmt.Errorf("cypher: aggregate functions are not allowed in list comprehensions")
 		}
 		if err := checkExpr(s, v.In); err != nil {
+			return err
+		}
+		if err := checkStaticType(s, v.In, "LIST<ANY>"); err != nil {
 			return err
 		}
 		sub := childSemScope(s)
@@ -203,6 +223,9 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.List); err != nil {
 			return err
 		}
+		if err := checkStaticType(s, v.List, "LIST<ANY>"); err != nil {
+			return err
+		}
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars) // quantifier body sees outer variables
 		sub.vars[v.Var] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.List)}
@@ -214,6 +237,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if !s.has(v.Var) {
 			return fmt.Errorf("cypher: variable %q not defined", v.Var)
 		}
+		return checkLabelPredicateOperand(s, VarExpr{Name: v.Var})
 	case TypePredicate:
 		return checkExpr(s, v.Value)
 	case ReduceExpr:
@@ -223,11 +247,14 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.List); err != nil {
 			return err
 		}
-		sub := childSemScope(s)
-		sub.vars = cloneVars(s.vars) // reduce body sees outer variables
-		sub.vars[v.AccVar] = semVar{kind: "value"}
-		sub.vars[v.ListVar] = semVar{kind: "value"}
-		return checkExpr(sub, v.Body)
+		if err := checkStaticType(s, v.List, "LIST<ANY>"); err != nil {
+			return err
+		}
+		sub := reduceScope(s, v) // the body sees outer variables too
+		if err := checkExpr(sub, v.Body); err != nil {
+			return err
+		}
+		return checkReduceTypes(inferStaticCypherType(s, v.Init), inferStaticCypherType(sub, v.Body))
 	case AllReduceExpr:
 		if err := checkExpr(s, v.Init); err != nil {
 			return err

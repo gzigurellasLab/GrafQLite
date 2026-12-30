@@ -5263,13 +5263,12 @@ func TestLabelPredicateTypeHelpers(t *testing.T) {
 		VarExpr{Name: "rel"},
 		VarExpr{Name: "value"},
 		VarExpr{Name: "missing"},
-		MapExpr{},
 	} {
 		if err := checkLabelPredicateOperand(semantic, expression); err != nil {
 			t.Errorf("valid or unknown label operand %T: %v", expression, err)
 		}
 	}
-	for _, expression := range []Expr{VarExpr{Name: "path"}, VarExpr{Name: "items"}, LitExpr{Val: int64(1)}} {
+	for _, expression := range []Expr{VarExpr{Name: "path"}, VarExpr{Name: "items"}, LitExpr{Val: int64(1)}, MapExpr{}} {
 		if err := checkLabelPredicateOperand(semantic, expression); err == nil {
 			t.Errorf("statically invalid label operand %T was accepted", expression)
 		}
