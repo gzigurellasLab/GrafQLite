@@ -330,32 +330,6 @@ func procParamCount(name string) (int, bool) {
 	return len(p.Args), true
 }
 
-// procArgNames returns the declared parameter names for a procedure.
-func procArgNames(name string) []string {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return nil
-	}
-	names := make([]string, len(p.Args))
-	for i, a := range p.Args {
-		names[i] = a.Name
-	}
-	return names
-}
-
-// procArgTypes returns the declared parameter types (e.g. "INTEGER", "STRING") for a procedure.
-func procArgTypes(name string) []string {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return nil
-	}
-	types := make([]string, len(p.Args))
-	for i, a := range p.Args {
-		types[i] = a.Type
-	}
-	return types
-}
-
 // ProcedureSignature returns the Neo4j-style textual signature for a visible
 // procedure, derived from the live registry.
 func ProcedureSignature(name string) (string, bool) {
@@ -562,21 +536,6 @@ func ProcedureWritesGraph(name string) bool {
 	return ok && p.Mode == TxWrite && !p.Admin && !p.WritesSecrets && p.DisplayMode != "DBMS" && p.DisplayMode != "SCHEMA"
 }
 
-// procImplicitArgs resolves argument values from the query parameters for a procedure called
-// without an explicit argument list but with declared parameter names.
-func procImplicitArgs(name string, p Params) []any {
-	names := procArgNames(name)
-	if len(names) == 0 {
-		return nil
-	}
-	args := make([]any, len(names))
-	for i, n := range names {
-		v, _ := p[n]
-		args[i] = v
-	}
-	return args
-}
-
 // procInvoke executes a registered procedure: it builds the transaction handle for its mode,
 // calls its body with the evaluated arguments, and converts the resulting value rows into
 // named output rows keyed by the declared Outs.
@@ -661,28 +620,6 @@ func matchRowTable(args []ProcParam, outs []ProcOut, rows [][]any, callArgs []an
 }
 
 // --- argument type checking (shared by explicit-arg calls and row-table matching) -
-
-// procArgTypeMatch reports whether a concrete argument value satisfies a declared parameter type.
-func procArgTypeMatch(decl string, got any) bool {
-	if got == nil {
-		return true
-	}
-	switch strings.ToUpper(decl) {
-	case "INTEGER", "FLOAT", "NUMBER":
-		if _, ok := asFloat(got); ok {
-			return true
-		}
-		return false
-	case "STRING":
-		_, ok := got.(string)
-		return ok
-	case "BOOLEAN":
-		_, ok := got.(bool)
-		return ok
-	default:
-		return true // unknown type: accept
-	}
-}
 
 // procValueMatch reports whether a supplied argument value satisfies the declared parameter
 // type AND equals the expected table value. Used by row-table procedures.

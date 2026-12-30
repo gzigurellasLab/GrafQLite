@@ -157,27 +157,23 @@ func (p *parser) parseCallClause() (Clause, error) {
 	c := CallClause{Proc: name, Args: args, ArgsProvided: argsProvided}
 	if p.atKw("yield") {
 		p.pos++
-		for {
-			switch {
-			case p.at(tStar):
+		if p.at(tStar) {
+			p.pos++
+			c.YieldStar = true
+		}
+		for !c.YieldStar {
+			column, err := p.expectName("YIELD column name")
+			if err != nil {
+				return nil, err
+			}
+			item := YieldItem{Col: column}
+			if p.atKw("as") {
 				p.pos++
-				c.YieldStar = true
-			default:
-				column, err := p.expectName("YIELD column name")
-				if err != nil {
+				if item.Alias, err = p.expectName("yield alias"); err != nil {
 					return nil, err
 				}
-				item := YieldItem{Col: column}
-				if p.atKw("as") {
-					p.pos++
-					alias, err := p.expectName("yield alias")
-					if err != nil {
-						return nil, err
-					}
-					item.Alias = alias
-				}
-				c.Yields = append(c.Yields, item)
 			}
+			c.Yields = append(c.Yields, item)
 			if !p.at(tComma) {
 				break
 			}
@@ -435,13 +431,16 @@ func (p *parser) retryDurationExpressionMayStart() bool {
 // synthesizeStandaloneCall appends an implicit RETURN of the call's exposed columns (in order)
 // when a procedure call is the entire query.
 func (p *parser) synthesizeStandaloneCall(q *Query) {
-	if len(q.Clauses) != 1 {
+	if !isOnlyClause(q.Clauses) {
 		return
 	}
-	c, ok := q.Clauses[0].(CallClause)
+	last := len(q.Clauses) - 1
+	c, ok := q.Clauses[last].(CallClause)
 	if !ok || c.InQuery {
 		return
 	}
+	c.Standalone = true
+	q.Clauses[last] = c
 	names := make([]string, 0, len(c.Yields))
 	for _, y := range c.Yields {
 		nm := y.Col

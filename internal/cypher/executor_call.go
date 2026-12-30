@@ -22,39 +22,12 @@ func execCall(g *graph.Graph, p Params, rows []row, c CallClause) ([]row, error)
 		return nil, nil
 	}
 	ctx := NewEvalCtx(g, p)
-	nParams, _ := procParamCount(c.Proc)
-	minParams, _ := procMinParamCount(c.Proc)
-	argNames := procArgNames(c.Proc)
-	argTypes := procArgTypes(c.Proc)
 	var output []row
 	for _, input := range rows {
-		var args []any
-		if c.ArgsProvided || len(c.Args) > 0 {
-			if len(c.Args) < minParams || len(c.Args) > nParams {
-				if minParams == nParams {
-					return nil, fmt.Errorf("cypher: procedure %q expects %d argument(s), got %d", c.Proc, nParams, len(c.Args))
-				}
-				return nil, fmt.Errorf("cypher: procedure %q expects between %d and %d argument(s), got %d", c.Proc, minParams, nParams, len(c.Args))
-			}
-			for i, expression := range c.Args {
-				value, err := evalExpr(input, ctx, expression)
-				if err != nil {
-					return nil, err
-				}
-				if i < len(argTypes) && !procArgTypeMatch(argTypes[i], value) {
-					return nil, fmt.Errorf("cypher: argument %d of procedure %q has invalid type", i+1, c.Proc)
-				}
-				args = append(args, value)
-			}
-		} else if nParams > 0 && len(argNames) == nParams {
-			for _, name := range argNames {
-				if _, ok := p[name]; !ok {
-					return nil, fmt.Errorf("cypher: parameter %q is missing for procedure %q", name, c.Proc)
-				}
-			}
-			args = procImplicitArgs(c.Proc, p)
+		args, err := procedureArguments(input, ctx, c, p)
+		if err != nil {
+			return nil, err
 		}
-
 		procRows, err := procInvoke(g, c.Proc, args, p)
 		if err != nil {
 			return nil, err

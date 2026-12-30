@@ -459,7 +459,7 @@ func checkSubqueryExpr(s *semScope, v SubqueryExpr) error {
 			return err
 		}
 	} else {
-		if err := checkReturnIsLast(v.Clauses); err != nil {
+		if err := checkClauses(v.Clauses); err != nil {
 			return err
 		}
 		sub := childSemScope(s)

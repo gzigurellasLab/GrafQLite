@@ -382,6 +382,7 @@ type CallClause struct {
 	ArgsProvided bool // true when the query explicitly included parentheses, even for zero args
 	Yields       []YieldItem
 	YieldStar    bool
+	Standalone   bool // true when the call is the whole query.
 	InQuery      bool // true when another clause follows this call in the query.
 	Optional     bool // OPTIONAL CALL
 }

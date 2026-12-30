@@ -13,8 +13,7 @@ func checkQueryParts(q *Query) error {
 			return err
 		}
 		if len(q.Clauses) != 0 {
-			standalone := q.UnionLeft == nil && q.Union == nil && q.NextQuery == nil
-			if err := checkClauseOrder(q.Clauses, standalone); err != nil {
+			if err := checkClauseOrder(q.Clauses); err != nil {
 				return err
 			}
 		}
@@ -25,14 +24,14 @@ func checkQueryParts(q *Query) error {
 	return nil
 }
 
-func checkClauseOrder(clauses []Clause, standalone bool) error {
+func checkClauseOrder(clauses []Clause) error {
 	if next := slices.IndexFunc(clauses, func(clause Clause) bool { _, ok := clause.(NextClause); return ok }); next >= 0 {
-		if err := checkClauseOrder(clauses[:next], false); err != nil {
+		if err := checkClauseOrder(clauses[:next]); err != nil {
 			return err
 		}
-		return checkClauseOrder(clauses[next+1:], false)
+		return checkClauseOrder(clauses[next+1:])
 	}
-	if err := checkReturnIsLast(clauses); err != nil {
+	if err := checkClauses(clauses); err != nil {
 		return err
 	}
 	for _, clause := range clauses {
@@ -40,7 +39,7 @@ func checkClauseOrder(clauses []Clause, standalone bool) error {
 			return err
 		}
 	}
-	return checkConclusion(clauses, standalone)
+	return checkConclusion(clauses)
 }
 
 func checkNestedParts(clause Clause) error {
@@ -55,9 +54,9 @@ func checkNestedParts(clause Clause) error {
 			return nil
 		}
 		if len(value.Clauses) != 0 && isYield(value.Clauses[len(value.Clauses)-1]) {
-			return checkReturnIsLast(value.Clauses) // a subquery can end with YIELD
+			return checkClauses(value.Clauses) // a subquery can end with YIELD
 		}
-		return checkClauseOrder(value.Clauses, false)
+		return checkClauseOrder(value.Clauses)
 	case ConditionalClause:
 		for _, branch := range value.Branches {
 			if err := checkQueryParts(branch.Query); err != nil {
@@ -74,8 +73,27 @@ func isYield(clause Clause) bool {
 	return ok && (len(call.Yields) != 0 || call.YieldStar)
 }
 
-func checkReturnIsLast(clauses []Clause) error {
+// isOnlyClause reports whether a query has one clause, after USE or not.
+func isOnlyClause(clauses []Clause) bool {
+	if len(clauses) == 2 {
+		_, use := clauses[0].(UseClause)
+		return use
+	}
+	return len(clauses) == 1
+}
+
+// checkClauses rejects clauses after RETURN and, in a query that is more than
+// one CALL, a procedure call without parentheses or with YIELD *.
+func checkClauses(clauses []Clause) error {
 	for i, clause := range clauses {
+		if call, ok := clause.(CallClause); ok && !call.Standalone {
+			if call.YieldStar {
+				return fmt.Errorf("cypher: YIELD * is only valid in a standalone CALL")
+			}
+			if !call.ArgsProvided {
+				return fmt.Errorf("cypher: the call of procedure %s needs parentheses inside a query", call.Proc)
+			}
+		}
 		if _, ok := clause.(ReturnClause); ok && i != len(clauses)-1 {
 			if _, next := clauses[i+1].(NextClause); !next {
 				return fmt.Errorf("cypher: RETURN can only be used at the end of the query")
@@ -87,7 +105,7 @@ func checkReturnIsLast(clauses []Clause) error {
 
 // checkConclusion rejects a last clause that gives no result and changes
 // nothing.
-func checkConclusion(clauses []Clause, standalone bool) error {
+func checkConclusion(clauses []Clause) error {
 	if len(clauses) == 0 {
 		return nil
 	}
@@ -114,7 +132,7 @@ func checkConclusion(clauses []Clause, standalone bool) error {
 			name = "CALL"
 		}
 	case CallClause:
-		if _, use := clauses[0].(UseClause); standalone && (len(clauses) == 1 || use && len(clauses) == 2) {
+		if last.Standalone {
 			return nil
 		}
 		if isYield(last) {
