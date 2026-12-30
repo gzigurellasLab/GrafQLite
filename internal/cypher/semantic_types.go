@@ -173,6 +173,16 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		}
 	case IndexExpr:
 		return inferStaticIndexType(inferStaticCypherType(scope, value.Target))
+	case ReduceExpr:
+		return inferReduceType(scope, value)
+	case PatternCompExpr:
+		sub := cloneSemScope(scope)
+		if analyzePattern(sub, value.Pattern, false, map[string]bool{}) == nil {
+			if typ := inferStaticCypherType(sub, value.Result); typ != "" && typ != "NULL" {
+				return "LIST<" + typ + ">"
+			}
+		}
+		return "LIST<ANY>"
 	case SliceExpr:
 		if typ := inferStaticCypherType(scope, value.Target); isListType(typ) {
 			return typ
@@ -448,20 +458,10 @@ func checkLabelPredicateOperand(s *semScope, e Expr) error {
 	if e == nil {
 		return nil
 	}
-	if literal, ok := e.(LitExpr); ok && literal.Val != nil {
-		return labelPredicateTypeMismatch(literal.Val, "")
+	if variable, ok := e.(VarExpr); ok && s.vars[variable.Name].kind == "list" {
+		return staticTypeMismatch([]string{"NODE", "RELATIONSHIP"}, "LIST<ANY>")
 	}
-	if variable, ok := e.(VarExpr); ok {
-		if value, found := s.vars[variable.Name]; found {
-			switch value.kind {
-			case "path":
-				return fmt.Errorf("cypher: Type mismatch: expected Node or Relationship but was Path")
-			case "list":
-				return fmt.Errorf("cypher: Type mismatch: expected Node or Relationship but was List<Any>")
-			}
-		}
-	}
-	return nil
+	return checkStaticType(s, e, "NODE", "RELATIONSHIP")
 }
 
 func labelPredicateTypeMismatch(value any, parameter string) error {

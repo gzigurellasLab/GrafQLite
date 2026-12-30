@@ -455,14 +455,14 @@ func evalBound(ctx *EvalCtx, rows []row, e Expr) (int, error) {
 
 func boundValue(v any) (int, error) {
 	if v == nil {
-		return 0, nil
+		return 0, typeError("LIMIT/SKIP must evaluate to an integer, got null")
 	}
 	i, ok := v.(int64)
 	if !ok {
-		return 0, fmt.Errorf("cypher: LIMIT/SKIP must evaluate to an integer")
+		return 0, argumentError("LIMIT/SKIP must evaluate to an integer")
 	}
 	if i < 0 {
-		return 0, fmt.Errorf("cypher: LIMIT/SKIP cannot be negative")
+		return 0, argumentError("LIMIT/SKIP cannot be negative")
 	}
 	return int(i), nil
 }

@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -337,8 +338,13 @@ func checkLiteralBound(expression Expr) error {
 	if !constant || err != nil {
 		return nil
 	}
-	_, err = boundValue(value)
-	return err
+	if literal, ok := expression.(LitExpr); ok && literal.Val == nil {
+		return syntaxError(fmt.Errorf("cypher: null is not a valid number of rows: LIMIT and SKIP need a non-negative integer"))
+	}
+	if _, err = boundValue(value); err != nil && value != nil {
+		return syntaxError(errors.New(err.Error()))
+	}
+	return nil
 }
 
 func duplicateColumnError(name string) error {

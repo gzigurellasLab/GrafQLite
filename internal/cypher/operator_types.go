@@ -166,7 +166,11 @@ func acceptedOperandTypes(accepted func(string) bool) []string {
 }
 
 func staticTypeMismatch(accepted []string, actual string) error {
-	return syntaxError(fmt.Errorf("cypher: Type mismatch: expected %s but was %s", joinedTypeNames(accepted), joinedTypeNames(splitStaticCypherTypeUnion(actual))))
+	return syntaxError(fmt.Errorf("cypher: Type mismatch: expected %s but was %s", joinedTypeNames(accepted), staticTypeNames(actual)))
+}
+
+func staticTypeNames(typ string) string {
+	return joinedTypeNames(splitStaticCypherTypeUnion(typ))
 }
 
 func joinedTypeNames(types []string) string {
