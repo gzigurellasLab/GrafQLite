@@ -75,12 +75,12 @@ func TestPropertiesForSetAllCopiesEntityProperties(t *testing.T) {
 	node := &graph.Node{Props: graph.Properties{"name": "Alice"}}
 	rel := &graph.Relationship{Props: graph.Properties{"since": int64(2024)}}
 	for name, value := range map[string]any{"node": node, "relationship": rel} {
-		props, ok := propertiesForSetAll(value)
-		if !ok || len(props) != 1 {
-			t.Fatalf("%s properties = %#v, ok=%v", name, props, ok)
+		props, err := copiedProperties(value)
+		if err != nil || len(props) != 1 {
+			t.Fatalf("%s properties = %#v, err=%v", name, props, err)
 		}
 	}
-	if _, ok := propertiesForSetAll(int64(1)); ok {
+	if _, err := copiedProperties(int64(1)); err == nil {
 		t.Fatal("scalar unexpectedly accepted as SET-all property map")
 	}
 }

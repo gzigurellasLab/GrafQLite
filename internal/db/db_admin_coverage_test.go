@@ -2,6 +2,7 @@ package db
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -133,13 +134,22 @@ func TestShowTransactionsFiltersIDsAndBuildsStableRows(t *testing.T) {
 		"__gql.connection":     connection,
 		"__gql.transactionIDs": []string{"analytics-transaction-bolt-7"},
 	}))
-	if len(result.Rows) != 1 || result.Rows[0][0] != "analytics" || result.Rows[0][1] != "analytics-transaction-bolt-7" || result.Rows[0][3] != "bolt-7" || result.Rows[0][5] != "reader" || result.Rows[0][6] != "RETURN 1" {
-		t.Fatalf("SHOW TRANSACTIONS row = %#v", result.Rows)
+	value := func(result *cypher.Result, column string) any {
+		t.Helper()
+		if len(result.Rows) != 1 {
+			t.Fatalf("SHOW TRANSACTIONS rows = %#v", result.Rows)
+		}
+		return result.Rows[0][slices.Index(result.Columns, column)]
 	}
-	if metadata, ok := result.Rows[0][10].(map[string]any); !ok || metadata["request"] != "test" {
-		t.Fatalf("transaction metadata = %#v", result.Rows[0][10])
+	for column, want := range map[string]any{
+		"database": "analytics", "transactionId": "analytics-transaction-bolt-7", "connectionId": "bolt-7",
+		"username": "reader", "currentQuery": "RETURN 1", "metaData": map[string]any{"request": "test"},
+	} {
+		if got := value(result, column); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v, want %#v", column, got, want)
+		}
 	}
-	if got := result.Rows[0][9].(cypher.DurationValue).Seconds; got < 1 {
+	if got := value(result, "elapsedTime").(cypher.DurationValue).Seconds; got < 1 {
 		t.Fatalf("elapsed time = %d seconds, want at least 1", got)
 	}
 	filtered := (&DB{}).showTransactions(cypherParams(map[string]any{
@@ -157,7 +167,7 @@ func TestShowTransactionsFiltersIDsAndBuildsStableRows(t *testing.T) {
 	if len(emptyFilter.Rows) != 0 {
 		t.Fatalf("explicit empty transaction filter returned %#v", emptyFilter.Rows)
 	}
-	if rows := (&DB{}).showTransactions(cypher.Params{}); len(rows.Rows) != 0 || len(rows.Columns) != 11 {
+	if rows := (&DB{}).showTransactions(cypher.Params{}); len(rows.Rows) != 0 || len(rows.Columns) != 39 {
 		t.Fatalf("empty SHOW TRANSACTIONS result = %#v", rows)
 	}
 	stringList := (&DB{}).showTransactions(cypher.Params{
@@ -167,7 +177,9 @@ func TestShowTransactionsFiltersIDsAndBuildsStableRows(t *testing.T) {
 		}},
 		cypher.CypherVersionParam: "25",
 	})
-	if len(stringList.Rows) != 1 || len(stringList.Columns) != 12 || stringList.Rows[0][0] != "gql" || stringList.Rows[0][5] != "" || stringList.Rows[0][11].(map[string]any)["nodesCreated"] != int64(2) || stringList.Rows[0][9].(cypher.DurationValue).Seconds != 0 {
+	if len(stringList.Columns) != 40 || value(stringList, "database") != "gql" || value(stringList, "username") != "" ||
+		value(stringList, "currentQueryProgress").(map[string]any)["nodesCreated"] != int64(2) ||
+		value(stringList, "elapsedTime").(cypher.DurationValue).Seconds != 0 {
 		t.Fatalf("connection-list SHOW TRANSACTIONS result = %#v", stringList)
 	}
 }
@@ -194,27 +206,6 @@ func TestShowTransactionsIDExpressionsFilterRowsBeforeYield(t *testing.T) {
 	empty, handled, err := database.queryAdministration(`CYPHER 25 SHOW TRANSACTIONS []`, params)
 	if err != nil || !handled || len(empty.Rows) != 0 {
 		t.Fatalf("empty SHOW TRANSACTIONS selection = %#v handled=%t err=%v", empty, handled, err)
-	}
-}
-
-func TestDefaultShowTransactionsHandlesNilAndTruncatesRows(t *testing.T) {
-	if defaultShowTransactions(nil) != nil {
-		t.Fatal("nil SHOW TRANSACTIONS result should stay nil")
-	}
-	result := &cypher.Result{
-		Columns: make([]string, 11),
-		Rows:    [][]any{{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
-		RawRows: [][]any{{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
-	}
-	if got := defaultShowTransactions(result); got != result {
-		t.Fatal("SHOW TRANSACTIONS result identity changed")
-	}
-	if len(result.Columns) != 10 || len(result.Rows[0]) != 10 || len(result.RawRows[0]) != 10 {
-		t.Fatalf("default SHOW TRANSACTIONS did not trim metadata column: %#v", result)
-	}
-	short := &cypher.Result{Columns: make([]string, 10)}
-	if defaultShowTransactions(short) != short {
-		t.Fatal("result without metadata column should be returned unchanged")
 	}
 }
 
