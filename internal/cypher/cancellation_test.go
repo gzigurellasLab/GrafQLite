@@ -39,7 +39,7 @@ func TestTransactionalRetryBackoffHonorsCancellation(t *testing.T) {
 			return transientCommitTestError{}
 		}),
 	}
-	query := mustParse(t, `UNWIND [1] AS x CALL (x) { CREATE (:RetryCancellation {value: x}) RETURN x AS result } IN TRANSACTIONS ON ERROR RETRY FOR 5 SECONDS`)
+	query := mustParse(t, `UNWIND [1] AS x CALL (x) { CREATE (:RetryCancellation {value: x}) } IN TRANSACTIONS ON ERROR RETRY FOR 5 SECONDS`)
 	started := time.Now()
 	_, err := ExecParams(graph.New(), query, params)
 	if !errors.Is(err, ErrQueryTerminated) {
