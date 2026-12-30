@@ -2,6 +2,7 @@ package graph
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"slices"
 	"sync"
@@ -257,5 +258,34 @@ func TestWritesDoNotDependOnTheSizeOfTheGraph(t *testing.T) {
 	small, large := fastest(people(t, 1_000)), fastest(people(t, 100_000))
 	if large > 20*small+time.Millisecond {
 		t.Errorf("a write takes %v with 1,000 nodes and %v with 100,000", small, large)
+	}
+}
+
+func TestEqualityLookupFindsEqualValuesOfEachEncoding(t *testing.T) {
+	g := New()
+	stored := []any{int64(1), 1.0, []any{int64(1), int64(2)}, []any{1.0, 2.0}, true, 0.0, []any{0.0}}
+	for _, value := range stored {
+		if _, err := g.AddNode([]string{"A"}, Properties{"v": value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		bound any
+		want  []uint64
+	}{
+		{int64(1), []uint64{0, 1}},
+		{1.0, []uint64{0, 1}},
+		{[]any{1.0, 2.0}, []uint64{2, 3}},
+		{[]any{nil, int64(2)}, []uint64{2, 3}}, // null can be equal
+		{true, []uint64{4}},
+		{int64(0), []uint64{5}},
+		{[]any{math.Copysign(0, -1)}, []uint64{6}},
+		{int64(2), nil},
+		{[]any{int64(2), int64(3)}, nil},
+		{math.NaN(), nil},
+	} {
+		if got := g.NodeIDsByLabelProp("A", "v", test.bound); !slices.Equal(got, test.want) {
+			t.Errorf("%v: nodes %v, want %v", test.bound, got, test.want)
+		}
 	}
 }

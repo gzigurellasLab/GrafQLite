@@ -160,55 +160,6 @@ func TestTextIndexPredicatesUseTextIndexCandidatesAcrossStorageEngines(t *testin
 	}
 }
 
-func TestNumericEqualityFallbackDetectsNestedAndTypedNumericValues(t *testing.T) {
-	tests := []struct {
-		name  string
-		value any
-		want  bool
-	}{
-		{name: "int", value: int(1), want: true},
-		{name: "int8", value: int8(1), want: true},
-		{name: "int16", value: int16(1), want: true},
-		{name: "int32", value: int32(1), want: true},
-		{name: "int64", value: int64(1), want: true},
-		{name: "uint", value: uint(1), want: true},
-		{name: "uint8", value: uint8(1), want: true},
-		{name: "uint16", value: uint16(1), want: true},
-		{name: "uint32", value: uint32(1), want: true},
-		{name: "uint64", value: uint64(1), want: true},
-		{name: "float32", value: float32(1), want: true},
-		{name: "float64", value: float64(1), want: true},
-		{name: "nested list", value: []any{"x", []any{int64(1)}}, want: true},
-		{name: "nested membership", value: indexMembershipValues{values: []any{"x", float64(1)}}, want: true},
-		{name: "nested map", value: map[string]any{"outer": map[string]any{"n": int32(1)}}, want: true},
-		{name: "typed int slice", value: []int64{1}, want: true},
-		{name: "empty typed int slice", value: []int64{}},
-		{name: "typed float slice", value: []float64{1}, want: true},
-		{name: "empty typed float slice", value: []float64{}},
-		{name: "typed float32 slice", value: []float32{1}, want: true},
-		{name: "empty typed float32 slice", value: []float32{}},
-		{name: "empty list", value: []any{}},
-		{name: "empty membership", value: indexMembershipValues{}},
-		{name: "string", value: "1"},
-		{name: "boolean", value: true},
-		{name: "nil", value: nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := containsNumericEqualityValue(tt.value); got != tt.want {
-				t.Fatalf("containsNumericEqualityValue(%#v) = %v, want %v", tt.value, got, tt.want)
-			}
-		})
-	}
-
-	if !hasNumericEqualityValue(map[string]any{"first": "none", "nested": []any{map[string]any{"value": int64(2)}}}) {
-		t.Fatal("hasNumericEqualityValue missed a nested numeric value")
-	}
-	if hasNumericEqualityValue(map[string]any{"first": "none", "second": nil, "empty": []float64{}}) {
-		t.Fatal("hasNumericEqualityValue reported a non-numeric value")
-	}
-}
-
 func TestIndexedEqualityMatchesCypherNumericAndListSemanticsAcrossEngines(t *testing.T) {
 	engines := []struct {
 		name string

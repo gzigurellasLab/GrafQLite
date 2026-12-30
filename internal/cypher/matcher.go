@@ -2604,16 +2604,6 @@ func membershipIndexCandidates(values []any, lookup func(any) []uint64) []uint64
 	return candidates
 }
 
-func membershipContainsNumeric(values []any) bool {
-	for _, value := range values {
-		switch value.(type) {
-		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
-			return true
-		}
-	}
-	return false
-}
-
 func intersectCompositePrefixCandidates(rangeIDs []uint64, prefix map[string]any, lookup func(map[string]any) []uint64) []uint64 {
 	candidates := rangeIDs
 	keys := make([]string, 0, len(prefix))
@@ -2636,12 +2626,6 @@ func intersectCompositePrefixCandidates(rangeIDs []uint64, prefix map[string]any
 						matches = append(matches, id)
 					}
 				}
-			}
-			if len(matches) == 0 && hasNumericEqualityValue(map[string]any{property: membership}) {
-				// Neo4j/Cypher numeric equality is cross-representation (e.g. 1
-				// equals 1.0), while encoded postings can distinguish the values.
-				// Keep the range candidates and let the original predicate decide.
-				continue
 			}
 		} else {
 			matches = lookup(map[string]any{property: value})
@@ -3395,51 +3379,6 @@ func mergeIndexPredicates(properties map[string]Expr, predicates map[string]Expr
 	return merged
 }
 
-// hasNumericEqualityValue indicates whether an empty exact posting lookup must
-// fall back to equality verification for Cypher's cross-numeric comparisons.
-// Lists and maps are recursive property values, so nested INTEGER/FLOAT pairs
-// also require the fallback.
-func hasNumericEqualityValue(values map[string]any) bool {
-	for _, value := range values {
-		if containsNumericEqualityValue(value) {
-			return true
-		}
-	}
-	return false
-}
-
-func containsNumericEqualityValue(value any) bool {
-	switch item := value.(type) {
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
-		return true
-	case []any:
-		for _, child := range item {
-			if containsNumericEqualityValue(child) {
-				return true
-			}
-		}
-	case indexMembershipValues:
-		for _, child := range item.values {
-			if containsNumericEqualityValue(child) {
-				return true
-			}
-		}
-	case map[string]any:
-		for _, child := range item {
-			if containsNumericEqualityValue(child) {
-				return true
-			}
-		}
-	case []int64:
-		return len(item) > 0
-	case []float64:
-		return len(item) > 0
-	case []float32:
-		return len(item) > 0
-	}
-	return false
-}
-
 func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) ([]matchFrame, error) {
 	var out []matchFrame
 	for _, fr := range frames {
@@ -3483,10 +3422,6 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 						coveredIndexProperties = append([]string(nil), index.Properties...)
 					}
 				}
-				if len(ids) == 0 && hasNumericEqualityValue(equalities) {
-					ids = g.NodesByLabel(label)
-					coveredIndexProperties = nil
-				}
 				if order := ctx.rangeIndexOrder; order != nil && order.Variable == ne.Var && order.Property == key {
 					if len(order.Properties) > 1 {
 						if err := sortIDsByProperties(ids, order.Properties, indexOrderDirections(order), func(id uint64, property string) any {
@@ -3517,22 +3452,9 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 				ids = membershipIndexCandidates(values, func(value any) []uint64 {
 					return g.NodeIDsByLabelProp(label, key, value)
 				})
-				if len(ids) == 0 && membershipContainsNumeric(values) {
-					// Indexed numeric encodings can differ despite Cypher numeric
-					// equality; preserve semantics if every exact posting misses.
-					ids = g.NodesByLabel(label)
-				}
 			} else if label, values, ok := nodeSchemaIndexProbeForRow(g, ctx, fr.r, ne, ctx.indexPredicates[ne.Var]); ok {
 				indexProbed = true
-				if candidates := g.NodeIDsByLabelProps(label, values); len(candidates) > 0 {
-					ids = candidates
-				} else if hasNumericEqualityValue(values) {
-					// Numeric equality can equate integer and float values whose point
-					// index encodings differ, so an empty posting list is only a miss
-					// when verified against the label scan. Non-numeric misses do not
-					// need a fallback scan.
-					ids = g.NodesByLabel(label)
-				}
+				ids = g.NodeIDsByLabelProps(label, values)
 			} else if label, key, predicate, value, ok := nodeSchemaRangeIndexProbeForRow(g, ctx, fr.r, ne, ctx.rangeIndexPredicates[ne.Var]); ok {
 				indexProbed = true
 				if isTextSearchOperator(predicate.Operator) {
@@ -3579,13 +3501,8 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 			} else if label, key, value, ok := nodeIndexProbeForRow(g, ctx, fr.r, ne); ok { // implies exactly one label
 				indexProbed = true
 				// A point lookup narrows candidates via the secondary index; nodeMatches below still verifies
-				// every constraint. An empty result is not proof of no match — value equality can coerce across
-				// numeric types while index keys are exact — so fall back to scanning that single label.
-				if cand := g.NodeIDsByLabelProp(label, key, value); len(cand) > 0 {
-					ids = cand
-				} else if hasNumericEqualityValue(map[string]any{key: value}) {
-					ids = g.NodesByLabel(label)
-				}
+				// every constraint.
+				ids = g.NodeIDsByLabelProp(label, key, value)
 			}
 		}
 		if !indexProbed && !modeledLabelProfileHits {
@@ -4187,11 +4104,6 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 					coveredIndexProperties = append([]string(nil), index.Properties...)
 				}
 			}
-			if len(ids) == 0 && hasNumericEqualityValue(equalities) {
-				rels = relationshipNeighborsForMatch(g, ctx, pv.ID, dir, relationshipTypeForLookup(re, dynamicTypeAnchor))
-				indexedLookup = false
-				coveredIndexProperties = nil
-			}
 			if order := ctx.rangeIndexOrder; order != nil && order.Variable == re.Var && order.Property == key {
 				if len(order.Properties) > 1 {
 					if err := sortIDsByProperties(ids, order.Properties, indexOrderDirections(order), func(id uint64, property string) any {
@@ -4207,13 +4119,11 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 					reverseIDs(ids)
 				}
 			}
-			if rels == nil {
-				rels = make([]*graph.Relationship, 0, len(ids))
-				for _, id := range ids {
-					if rel := g.Rel(id); rel != nil {
-						ctx.recordDBHits(1)
-						rels = append(rels, rel)
-					}
+			rels = make([]*graph.Relationship, 0, len(ids))
+			for _, id := range ids {
+				if rel := g.Rel(id); rel != nil {
+					ctx.recordDBHits(1)
+					rels = append(rels, rel)
 				}
 			}
 		} else if typ, key, values, _, indexed := relationshipSchemaMembershipIndexProbeForRow(g, ctx, fr.r, re, ctx.indexMembershipPredicates[re.Var]); indexed {
@@ -4222,19 +4132,11 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			ids := membershipIndexCandidates(values, func(value any) []uint64 {
 				return g.RelIDsByTypeProp(typ, key, value)
 			})
-			if len(ids) == 0 && membershipContainsNumeric(values) {
-				// Keep the numeric cross-representation fallback used by scalar
-				// index seeks; the MATCH predicate still verifies every candidate.
-				rels = relationshipNeighborsForMatch(g, ctx, pv.ID, dir, relationshipTypeForLookup(re, dynamicTypeAnchor))
-				indexedLookup = false
-			}
-			if rels == nil {
-				rels = make([]*graph.Relationship, 0, len(ids))
-				for _, id := range ids {
-					if rel := g.Rel(id); rel != nil {
-						ctx.recordDBHits(1)
-						rels = append(rels, rel)
-					}
+			rels = make([]*graph.Relationship, 0, len(ids))
+			for _, id := range ids {
+				if rel := g.Rel(id); rel != nil {
+					ctx.recordDBHits(1)
+					rels = append(rels, rel)
 				}
 			}
 		} else if typ, values, indexed := relationshipSchemaIndexProbeForRow(g, ctx, fr.r, re, ctx.indexPredicates[re.Var]); indexed {
@@ -4247,12 +4149,6 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 					ctx.recordDBHits(1)
 					rels = append(rels, rel)
 				}
-			}
-			if len(rels) == 0 && hasNumericEqualityValue(values) {
-				// Preserve cross-numeric Cypher equality when exact posting
-				// encodings differ; otherwise an empty seek remains empty.
-				rels = relationshipNeighborsForMatch(g, ctx, pv.ID, dir, relationshipTypeForLookup(re, dynamicTypeAnchor))
-				indexedLookup = false
 			}
 		} else if typ, key, predicate, value, indexed := relationshipSchemaRangeIndexProbeForRow(g, ctx, fr.r, re, ctx.rangeIndexPredicates[re.Var]); indexed {
 			indexedLookup = true
