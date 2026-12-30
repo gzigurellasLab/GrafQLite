@@ -196,7 +196,9 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 	}
 	if p.Star {
 		for name, v := range s.vars {
-			next.vars[name] = v
+			if !isUnnamed(name) {
+				next.vars[name] = v
+			}
 		}
 	}
 	projHasAgg := false
@@ -223,7 +225,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 // subquery did not import with a scope clause.
 func (s *semScope) hasOwnVariables() bool {
 	for name := range s.vars {
-		if _, imported := s.imported[name]; !imported {
+		if _, imported := s.imported[name]; !imported && !isUnnamed(name) {
 			return true
 		}
 	}

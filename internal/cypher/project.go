@@ -225,7 +225,7 @@ func matchBoundVars(bound []string, pats []Pattern) []string {
 		existing[k] = true
 	}
 	add := func(name string) {
-		if name != "" && !existing[name] {
+		if name != "" && !existing[name] && !isUnnamed(name) {
 			existing[name] = true
 			bound = append(bound, name)
 		}
@@ -314,7 +314,9 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 		seen := map[string]bool{}
 		for _, r := range rows {
 			for k := range r {
-				seen[k] = true
+				if !isUnnamed(k) {
+					seen[k] = true
+				}
 			}
 		}
 		for k := range seen {

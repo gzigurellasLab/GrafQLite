@@ -17,6 +17,7 @@ type parser struct {
 	cypherVersion           string
 	selectivePathSelector   bool
 	depth                   int                    // of the syntax tree, see deepen
+	unnamed                 int                    // see unnamedVariable
 	halfArrow               int                    // position after the arrow whose "<" is read, see skipComparison
 	patterns                map[int]patternAttempt // by position, see tryPattern
 	allowMultiPathSelectors bool                   // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
@@ -856,6 +857,7 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 			}
 		}
 	}
+	c.Patterns, c.Where = p.resolvePatternReferences(c.Patterns, c.Where)
 	return c, nil
 }
 
