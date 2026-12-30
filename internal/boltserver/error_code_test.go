@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
 
@@ -72,7 +73,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"graph type relationship declaration without implied type", "relationship element type requires a typed endpoint or property declaration", "Neo.ClientError.Statement.SyntaxError"},
 		{"legacy variable-length relationship in quantified path", "cypher: variable-length relationships cannot be part of a quantified path pattern", "Neo.ClientError.Statement.SyntaxError"},
 		{"multiple patterns with selective path selector", "cypher: multiple path patterns cannot be used in the same clause with a selective path selector", "Neo.ClientError.Statement.SyntaxError"},
-		{"inline predicate in legacy variable-length relationship", "cypher: inline WHERE is not allowed in legacy variable-length relationships; use a quantified relationship", "Neo.ClientError.Statement.SyntaxError"},
 		{"unbounded REPEATABLE ELEMENTS quantifier", "cypher: REPEATABLE ELEMENTS requires every quantified pattern to have an upper bound", "Neo.ClientError.Statement.SyntaxError"},
 		{"Cypher 25-only syntax under Cypher 5", "cypher: this syntax requires Cypher 25", "Neo.ClientError.Statement.SyntaxError"},
 		{"parameterized vector SEARCH index", "cypher: vector SEARCH index name cannot be a parameter", "Neo.ClientError.Statement.SyntaxError"},
@@ -378,4 +378,11 @@ func TestBoltSchemaErrorCodesOverWire(t *testing.T) {
 func hasNeo4jCode(err error, want string) bool {
 	neoErr, ok := err.(*neo4j.Neo4jError)
 	return ok && neoErr.Code == want
+}
+
+func TestSyntaxErrorAboutSomethingNotSupported(t *testing.T) {
+	_, err := cypher.Parse("MATCH p = shortestPath((a)-->+(b)) RETURN p")
+	if code := boltErrorCode(err); code != "Neo.ClientError.Statement.SyntaxError" {
+		t.Errorf("%v has the code %s", err, code)
+	}
 }

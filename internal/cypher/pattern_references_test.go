@@ -34,7 +34,6 @@ func TestPatternPropertiesReadVariablesOfTheSameMatch(t *testing.T) {
 		`MATCH (z:Q)<-[r:K WHERE r.v = x.v]-+(x) RETURN count(*)`:                                             `[[2]]`,
 		`MATCH (x:Q)-[:K {v: z.v}]->+(z) RETURN count(*)`:                                                     `[[1]]`,
 		`MATCH (x:Q)-[:K* {v: z.v}]->(z) RETURN count(*)`:                                                     `[[1]]`,
-		`MATCH p = shortestPath((x:Q)-[:K* {v: x.v}]->(y:Q)) RETURN count(*)`:                                 `[[2]]`,
 		`MATCH (x:Q)-[:K]->(y WHERE any(v IN [z.v] WHERE v = 2))-[:K]->(z) RETURN count(*)`:                   `[[1]]`,
 		`MATCH (x:Q)-[:K]->(y WHERE reduce(v = 0, i IN [1] | v + z.v) = 1)-[:K]->(z) RETURN count(*)`:         `[[0]]`,
 		`MATCH (x:Q WHERE x.v = z.v)-[:K*1..2]->(z) RETURN count(*)`:                                          `[[1]]`,

@@ -127,7 +127,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 		pat.PathVar = p.next().text
 		p.pos++
 	}
-	if selector, ok := p.legacyShortestPathSelector(); ok {
+	if function, ok := p.atShortestPath(); ok {
 		p.pos += 2 // function name and wrapper opening parenthesis
 		inner, err := p.parsePattern()
 		if err != nil {
@@ -136,14 +136,8 @@ func (p *parser) parsePattern() (Pattern, error) {
 		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return Pattern{}, err
 		}
-		if hasQuantifier(inner) {
-			return Pattern{}, fmt.Errorf("cypher: shortestPath and allShortestPaths cannot contain a quantified pattern, use SHORTEST")
-		}
 		inner.PathVar = pat.PathVar
-		inner.PathMode = pat.PathMode
-		inner.PathSelector = selector
-		inner.PathSelectorCount = 1
-		return p.parseFollowingQuantifiedPathPatterns(inner)
+		return legacyShortestPath(function, inner)
 	}
 	if p.atKw("any") || p.atKw("shortest") || p.atKw("all") {
 		if err := p.parsePathSelector(&pat); err != nil {
@@ -235,15 +229,16 @@ func (p *parser) parsePattern() (Pattern, error) {
 	}
 }
 
-func (p *parser) legacyShortestPathSelector() (string, bool) {
+// atShortestPath returns the name of the function that wraps the next pattern.
+func (p *parser) atShortestPath() (string, bool) {
 	if !(p.at(tIdent) || p.at(tKeyword)) || p.peekN(1).kind != tLParen || p.peekN(2).kind != tLParen {
 		return "", false
 	}
 	switch strings.ToLower(p.peek().text) {
 	case "shortestpath":
-		return "ANY_SHORTEST", true
+		return "shortestPath", true
 	case "allshortestpaths":
-		return "ALL_SHORTEST", true
+		return "allShortestPaths", true
 	default:
 		return "", false
 	}
@@ -955,7 +950,7 @@ func (p *parser) parseRelBody(e *RelElem) error {
 	}
 	if p.atKw("where") {
 		if e.VarLength {
-			return fmt.Errorf("cypher: inline WHERE is not allowed in legacy variable-length relationships; use a quantified relationship")
+			return fmt.Errorf("cypher: Relationship pattern predicates are not supported for variable-length relationships.")
 		}
 		p.pos++
 		var err error
