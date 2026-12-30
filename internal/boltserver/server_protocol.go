@@ -9,6 +9,7 @@ import (
 	"time"
 
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // stream sends, or with discard skips, the next n records of a result. It
@@ -127,17 +128,53 @@ func (s *Server) sendIgnored(w *bufio.Writer) {
 // sendFailure writes a FAILURE message carrying a human-readable message and an
 // error code. The connection then ignores messages until RESET.
 func (s *Server) sendFailure(w *bufio.Writer, cs *connState, code, message string) {
+	s.sendFailureWithStatus(w, cs, code, message, nil)
+}
+
+// sendError writes the FAILURE message of an error.
+func (s *Server) sendError(w *bufio.Writer, cs *connState, err error) {
+	s.sendFailureWithStatus(w, cs, boltErrorCode(err), err.Error(), gqlstatus.Of(err))
+}
+
+func (s *Server) sendFailureWithStatus(w *bufio.Writer, cs *connState, code, message string, status *gqlstatus.Status) {
 	cs.failed = true
 	message = boltFailureMessage(code, message)
 	m := map[string]any{"message": message, "code": code}
 	if !cs.version.before(boltVersion{5, 7}) { // which also renamed the code
-		m = boltFailureGQLMetadata(code, message)
+		if status != nil {
+			m = failureStatusMetadata(status)
+			m["neo4j_code"] = code
+		} else {
+			m = boltFailureGQLMetadata(code, message)
+		}
 		m["message"] = message
 	}
 	p := bolt.NewPacker()
 	p.PackStructStart(msgFailure, 1)
 	s.packMap(p, m)
 	s.flushMsg(w, p.Bytes())
+}
+
+func failureStatusMetadata(status *gqlstatus.Status) map[string]any {
+	metadata := map[string]any{
+		"gql_status":        status.Code,
+		"message":           status.Code + ": " + status.Message,
+		"description":       status.Description(),
+		"diagnostic_record": diagnosticRecord(status.Classification()),
+	}
+	if status.Cause != nil {
+		metadata["cause"] = failureStatusMetadata(status.Cause)
+	}
+	return metadata
+}
+
+func diagnosticRecord(classification string) map[string]any {
+	return map[string]any{
+		"_classification": classification,
+		"OPERATION":       "",
+		"OPERATION_CODE":  "0",
+		"CURRENT_SCHEMA":  "/",
+	}
 }
 
 func boltFailureMessage(code, message string) string {
@@ -168,35 +205,6 @@ func boltFailureGQLMetadata(code, message string) map[string]any {
 			strings.Contains(strings.ToLower(message), "could not recreate database") ||
 			strings.Contains(strings.ToLower(message), "failed to recreate the specified database")):
 		status = "52N02"
-	case code == "Neo.ClientError.General.InvalidArguments" && strings.Contains(message, "unknown vector index configuration setting"):
-		status = "42001"
-		description = "error: syntax error or access rule violation - invalid syntax"
-	case code == "Neo.ClientError.General.InvalidArguments" && strings.Contains(message, "vector.quantization.enabled must be a boolean"):
-		status = "22G03"
-		description = "error: data exception - invalid value type"
-	case code == "Neo.ClientError.General.InvalidArguments" && strings.Contains(message, "must be an integer"):
-		status = "22G03"
-		description = "error: data exception - invalid value type"
-	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(message, "conflicts with vector.quantization.enabled"):
-		status = "22N05"
-		description = "error: data exception - input failed validation. Invalid input '" + vectorQuantizationConflictValue(message) + "' for vector.quantization.enabled."
-	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(strings.ToLower(message), "unsupported point index configuration key"):
-		status = "22G03"
-		description = "error: data exception - invalid value type"
-	case code == "Neo.ClientError.Statement.ArgumentError" &&
-		(strings.Contains(strings.ToLower(message), "point index configuration") || strings.Contains(strings.ToLower(message), "point index minimum exceeds maximum") || strings.Contains(strings.ToLower(message), "unsupported point index provider")):
-		status = "22000"
-		description = "error: data exception - invalid data"
-	case code == "Neo.ClientError.General.InvalidArguments" && (strings.Contains(message, "must be an integer") || strings.Contains(message, "must be a number")):
-		status = "22G03"
-		description = "error: data exception - invalid value type"
-	case code == "Neo.ClientError.General.InvalidArguments" && (strings.Contains(message, "unsupported vector similarity function") || strings.Contains(message, "unsupported vector quantization type")):
-		status = "42001"
-		description = "error: syntax error or access rule violation - invalid syntax"
-	case code == "Neo.ClientError.General.InvalidArguments" && strings.Contains(message, "must be between") && strings.Contains(message, "numeric value"):
-		status = "22003"
-		value := vectorOptionOutOfRangeValue(message)
-		description = "error: data exception - numeric value out of range. The numeric value " + value + " is outside the required range."
 	case code == "Neo.ClientError.Statement.SyntaxError" &&
 		strings.Contains(strings.ToLower(message), "type mismatch for parameter") &&
 		(strings.Contains(strings.ToLower(message), "expected node or relationship") ||
@@ -274,36 +282,11 @@ func boltFailureGQLMetadata(code, message string) map[string]any {
 		description = "error: data exception - property uniqueness constraint violated. " + message
 	}
 	return map[string]any{
-		"neo4j_code":  code,
-		"gql_status":  status,
-		"description": description,
-		"diagnostic_record": map[string]any{
-			"_classification": classification,
-			"OPERATION":       "",
-			"OPERATION_CODE":  "0",
-			"CURRENT_SCHEMA":  "/",
-		},
+		"neo4j_code":        code,
+		"gql_status":        status,
+		"description":       description,
+		"diagnostic_record": diagnosticRecord(classification),
 	}
-}
-
-func vectorQuantizationConflictValue(message string) string {
-	if strings.Contains(strings.ToLower(message), `"none"`) {
-		return "Optional[true]"
-	}
-	return "Optional[false]"
-}
-
-func vectorOptionOutOfRangeValue(message string) string {
-	const marker = "numeric value "
-	index := strings.Index(message, marker)
-	if index < 0 {
-		return "?"
-	}
-	rest := message[index+len(marker):]
-	if end := strings.IndexAny(rest, " \t\r\n"); end >= 0 {
-		rest = rest[:end]
-	}
-	return strings.TrimRight(rest, ".,;:")
 }
 
 var graphTypePropertyTypeFailureRE = regexp.MustCompile(`(?i)^(Node|Relationship)\((\d+)\) with (label|type) ` + "`([^`]+)`" + ` required the property ` + "`([^`]+)`" + ` to be of type ` + "`([^`]+)`" + `, but was of type ` + "`([^`]+)`" + `\.$`)

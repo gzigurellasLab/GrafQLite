@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 var constraintKinds = map[string]string{
@@ -133,17 +134,18 @@ func (d *DB) constraintConflict(wanted uniqueConstraint, ifNotExists bool, versi
 		return constraints[named].statement(version), nil
 	}
 	if slices.ContainsFunc(indexes, func(index indexEntry) bool { return index.name == wanted.Name && index.owner == nil }) {
-		return "", commandErrorf(indexNameTaken, "There already exists an index called '%s'.", wanted.Name)
+		return "", commandErrorf(indexNameTaken, "There already exists an index called '%s'.", wanted.Name).with(gqlstatus.New("22N71", wanted.Name))
 	}
 	if named >= 0 {
 		if equal(constraints[named]) {
 			return "", commandErrorf(equivalentSchema, "An equivalent constraint already exists, '%s'.",
-				d.describeConstraint(constraints[named], named, version))
+				d.describeConstraint(constraints[named], named, version)).with(gqlstatus.New("22N65", wanted.Name))
 		}
-		return "", commandErrorf(constraintNameTaken, "There already exists a constraint called '%s'.", wanted.Name)
+		return "", commandErrorf(constraintNameTaken, "There already exists a constraint called '%s'.", wanted.Name).with(gqlstatus.New("22N67", wanted.Name))
 	}
 	if similar >= 0 {
-		return "", commandErrorf(constraintExists, "Constraint already exists: %s", d.describeConstraint(constraints[similar], similar, version))
+		description := d.describeConstraint(constraints[similar], similar, version)
+		return "", commandErrorf(constraintExists, "Constraint already exists: %s", description).with(gqlstatus.New("22N65", description))
 	}
 	// A property cannot be both unique and a key, nor have two types.
 	conflicting := slices.IndexFunc(constraints, func(c uniqueConstraint) bool {
@@ -154,13 +156,15 @@ func (d *DB) constraintConflict(wanted uniqueConstraint, ifNotExists bool, versi
 		if version == "25" {
 			problem = "Conflicting constraint already exists"
 		}
-		return "", commandErrorf(constraintExists, "%s: %s", problem, d.describeConstraint(constraints[conflicting], conflicting, version))
+		description := d.describeConstraint(constraints[conflicting], conflicting, version)
+		return "", commandErrorf(constraintExists, "%s: %s", problem, description).with(gqlstatus.New("22N66", description))
 	}
 	index := indexEntry{
 		kind: "RANGE", entityType: normalizedConstraintEntity(wanted.EntityType), tokens: []string{wanted.Label}, properties: constraintProperties(wanted),
 	}
 	if wanted.ownsIndex() && slices.ContainsFunc(indexes, index.sameSchema) {
-		return "", commandErrorf(indexExists, "There already exists an index %s. A constraint cannot be created until the index has been dropped.", wanted.schema())
+		return "", commandErrorf(indexExists, "There already exists an index %s. A constraint cannot be created until the index has been dropped.", wanted.schema()).
+			with(gqlstatus.New("22N73", index.schema("|")))
 	}
 	return "", nil
 }
@@ -210,5 +214,6 @@ func (d *DB) dropConstraint(name string, ifExists bool) (bool, error) {
 	if ifExists {
 		return false, nil
 	}
-	return false, commandErrorf(constraintDropFailed, "Unable to drop constraint `%s`: No such constraint %s.", name, name)
+	return false, commandErrorf(constraintDropFailed, "Unable to drop constraint `%s`: No such constraint %s.", name, name).
+		with(gqlstatus.New("50N12", name).Because("22N64", name))
 }

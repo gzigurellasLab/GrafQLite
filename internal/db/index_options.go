@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -37,12 +38,17 @@ func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Pa
 	failure := "Could not create " + subject + " with "
 	options, isMap := value.(map[string]any)
 	if !isMap || options == nil {
-		return nil, commandErrorf(invalidArguments, "%soptions '%s'. Expected a map value.", failure, cypher.ValueText(value))
+		return nil, commandErrorf(invalidArguments, "%soptions '%s'. Expected a map value.", failure, cypher.ValueText(value)).
+			with(wrongOptionType(value, "'OPTIONS'", "MAP"))
 	}
 	for _, name := range slices.Sorted(maps.Keys(options)) {
 		if !cypher.ValidOption(name, version) {
 			message := strings.TrimPrefix(command.InvalidOption(name, version, false).Error(), "cypher: ")
-			return nil, commandErrorf(invalidArguments, "%s", message)
+			expected := []string{"indexProvider", "indexConfig"}
+			if version == "25" {
+				expected = expected[1:]
+			}
+			return nil, commandErrorf(invalidArguments, "%s", message).with(invalidOption(name, "'OPTIONS'", expected))
 		}
 	}
 	kind := command.Kind
@@ -52,7 +58,8 @@ func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Pa
 	case "NOT NULL", "TYPED":
 		if len(options) != 0 {
 			_, constraint, _ := strings.Cut(subject, " ")
-			return nil, commandErrorf(invalidArguments, "Could not create %s: %ss have no valid options values.", subject, constraint)
+			return nil, commandErrorf(invalidArguments, "Could not create %s: %ss have no valid options values.", subject, constraint).
+				with(gqlstatus.New("22N81", "'OPTIONS'", command.Subject("25", false)+"s"))
 		}
 	}
 	var config map[string]any
@@ -65,11 +72,13 @@ func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Pa
 			provider, text := value.(string)
 			providers := indexProviders[kind]
 			if !text {
-				return nil, commandErrorf(invalidArguments, "%sspecified index provider '%s'. Expected String value.", failure, cypher.ValueText(value))
+				return nil, commandErrorf(invalidArguments, "%sspecified index provider '%s'. Expected String value.", failure, cypher.ValueText(value)).
+					with(wrongOptionType(value, "'indexProvider'", "STRING"))
 			}
 			if !slices.ContainsFunc(providers, func(known string) bool { return strings.EqualFold(known, provider) }) {
 				return nil, commandErrorf(invalidArguments, "%sspecified index provider '%s'.\n%sThe available index providers for the given type: ['%s'].",
-					failure, provider, otherIndexHint(provider), strings.Join(providers, "', '"))
+					failure, provider, otherIndexHint(provider), strings.Join(providers, "', '")).
+					with(invalidOption(provider, "index provider", providers))
 			}
 			continue
 		}
@@ -99,14 +108,18 @@ func otherIndexHint(provider string) string {
 
 // checkIndexConfig returns the settings with the types that the index needs.
 func checkIndexConfig(kind string, constraint bool, failure string, value any) (map[string]any, error) {
-	invalid := func(problem string) error {
+	report := func(problem string) *CommandError {
 		return commandErrorf(invalidArguments, "%sspecified index config '%s'%s", failure, cypher.OptionValueText(value), problem)
 	}
-	types := map[string]string{
-		"POINT": " from String to Double[]", "FULLTEXT": " from String to Strings and Booleans",
-		"VECTOR": " from String to Booleans, Strings, Integers and Doubles",
+	invalid := func(problem string) error {
+		return report(problem).with(invalidOption(cypher.OptionValueText(value), "index config", indexSettings[kind]))
+	}
+	types := map[string][2]string{
+		"POINT":    {" from String to Double[]", "<STRING, LIST<FLOAT>>"},
+		"FULLTEXT": {" from String to Strings and Booleans", "<STRING, BOOLEAN | STRING>"},
+		"VECTOR":   {" from String to Booleans, Strings, Integers and Doubles", "<STRING, BOOLEAN | STRING | INTEGER | FLOAT>"},
 	}[kind]
-	wrongType := invalid(". Expected a map" + types + ".")
+	wrongType := report(". Expected a map" + types[0] + ".").with(wrongOptionType(value, "'indexConfig'", "MAP"+types[1]))
 	config, isMap := value.(map[string]any)
 	if !isMap {
 		return nil, wrongType
@@ -141,8 +154,50 @@ func checkIndexConfig(kind string, constraint bool, failure string, value any) (
 	return nil, nil
 }
 
+// indexSettings has the settings of each kind of index.
+var indexSettings = map[string][]string{
+	"POINT":    slices.Sorted(maps.Keys(defaultPointIndexConfig())),
+	"FULLTEXT": {"fulltext.analyzer", "fulltext.eventually_consistent"},
+	"VECTOR":   vectorSettings,
+}
+
 func unknownIndexSetting(name string) error {
-	return commandErrorf(argumentError, "Invalid index config key '%s', it was not recognized as an index setting.", name)
+	known := slices.Concat(indexSettings["FULLTEXT"], indexSettings["POINT"], indexSettings["VECTOR"])
+	return commandErrorf(argumentError, "Invalid index config key '%s', it was not recognized as an index setting.", name).
+		with(gqlstatus.New("22G03").Because("22N27", name, "index setting", alternatives(known)))
+}
+
+// wrongOptionType is the status of an option with a value of another type.
+func wrongOptionType(value any, option, expected string) *gqlstatus.Status {
+	return gqlstatus.New("22G03").Because("22N27", cypher.OptionValueText(value), option, expected)
+}
+
+// invalidOption is the status of an option that has none of the valid values.
+func invalidOption(value, option string, valid []string) *gqlstatus.Status {
+	expected := "nothing"
+	if len(valid) != 0 {
+		quoted := make([]string, len(valid))
+		for i, name := range valid {
+			quoted[i] = "'" + name + "'"
+		}
+		expected = alternatives(quoted)
+	}
+	return gqlstatus.New("42001").Because("22N04", value, option, expected)
+}
+
+// alternatives lists the items as "a, b or c".
+func alternatives(items []string) string {
+	last := len(items) - 1
+	if last <= 0 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:last], ", ") + " or " + items[last]
+}
+
+// outOfRange is the status of a number that a setting does not allow.
+func outOfRange(value any, setting, kind, minimum, maximum string) *gqlstatus.Status {
+	number := cypher.OptionValueText(value)
+	return gqlstatus.New("22003", number).Because("22N03", setting, kind+" NOT NULL", minimum, maximum, number)
 }
 
 func pointIndexConfig(config map[string]any, wrongType error) (map[string]any, error) {
@@ -172,7 +227,7 @@ func pointIndexConfig(config map[string]any, wrongType error) (map[string]any, e
 			}
 		}
 		if !valid || slices.ContainsFunc(point, func(number float64) bool { return math.IsNaN(number) || math.IsInf(number, 0) }) {
-			return nil, commandErrorf(argumentError, "Invalid spatial index settings.")
+			return nil, commandErrorf(argumentError, "Invalid spatial index settings.").with(gqlstatus.New("22000"))
 		}
 	}
 	return points, nil
@@ -209,11 +264,13 @@ func checkFulltextConfig(config map[string]any, wrongType error) error {
 		switch name {
 		case "fulltext.analyzer":
 			if analyzer, text := config[name].(string); !text || analyzer == "" || !cypher.IsKnownFulltextAnalyzer(analyzer) {
-				return commandErrorf(argumentError, "No such full-text analyzer: '%v'.", config[name])
+				return commandErrorf(argumentError, "No such full-text analyzer: '%v'.", config[name]).
+					with(gqlstatus.New("22G03").Because("22N27", fmt.Sprint(config[name]), "analyzer name", alternatives(cypher.FulltextAnalyzers())))
 			}
 		case "fulltext.eventually_consistent":
 			if _, boolean := config[name].(bool); !boolean {
-				return commandErrorf(argumentError, "Wrong type for %s. Expected Boolean, got String", name)
+				return commandErrorf(argumentError, "Wrong type for %s. Expected Boolean, got String", name).
+					with(gqlstatus.New("22G03").Because("22N01", config[name], "Boolean", "String"))
 			}
 		default:
 			return unknownIndexSetting(name)
@@ -259,45 +316,49 @@ func vectorIndexConfig(config map[string]any, failure string, invalid func(strin
 		if !given {
 			continue
 		}
-		expected := func(kind string) error {
-			return commandErrorf(invalidArguments, "%sspecified index config '%s'. Expected %s.", failure, name, kind)
+		expected := func(kind, gqlType string) error {
+			return commandErrorf(invalidArguments, "%sspecified index config '%s'. Expected %s.", failure, name, kind).
+				with(wrongOptionType(value, "'"+name+"'", gqlType))
 		}
 		number, numeric := pointIndexCoordinateNumber(value)
 		_, float := value.(float64)
 		switch name {
 		case vectorDimensions, vectorM, vectorConstruction:
 			if !numeric || float {
-				return nil, expected("an Integer")
+				return nil, expected("an Integer", "INTEGER")
 			}
 			maximum := map[string]float64{vectorDimensions: 4096, vectorM: 512, vectorConstruction: 3200}[name]
 			if number < 1 || number > maximum {
-				return nil, commandErrorf(invalidArguments, "'%s' must be between 1 and %.0f inclusively", name, maximum)
+				return nil, commandErrorf(invalidArguments, "'%s' must be between 1 and %.0f inclusively", name, maximum).
+					with(outOfRange(value, name, "INTEGER", "1", fmt.Sprintf("%.0f", maximum)))
 			}
 			settings[name] = int(number)
 		case vectorExpansion:
 			if !numeric {
-				return nil, expected("a Double")
+				return nil, expected("a Double", "FLOAT")
 			}
 			if !(number >= 1 && number <= 10000) {
-				return nil, commandErrorf(invalidArguments, "'%s' must be between 1.0 and 10000.0 inclusively", name)
+				return nil, commandErrorf(invalidArguments, "'%s' must be between 1.0 and 10000.0 inclusively", name).
+					with(outOfRange(value, name, "FLOAT", "1.0", "10000.0"))
 			}
 			settings[name] = number
 		case vectorQuantized:
 			if _, boolean := value.(bool); !boolean {
-				return nil, expected("a Boolean")
+				return nil, expected("a Boolean", "BOOLEAN")
 			}
 		default:
 			text, ok := value.(string)
 			if !ok {
-				return nil, expected("a String")
+				return nil, expected("a String", "STRING")
 			}
 			// inner_product is an extension of GrafQLite.
-			known, supported := []string{"cosine", "euclidean", "inner_product"}, "COSINE, EUCLIDEAN"
+			known, supported := []string{"cosine", "euclidean", "inner_product"}, []string{"COSINE", "EUCLIDEAN"}
 			if name == vectorQuantization {
-				known, supported = []string{"binary", "none", "scalar"}, "BINARY, NONE, SCALAR"
+				known, supported = []string{"binary", "none", "scalar"}, []string{"BINARY", "NONE", "SCALAR"}
 			}
 			if !slices.Contains(known, strings.ToLower(text)) {
-				return nil, commandErrorf(invalidArguments, "'%s' is an unsupported '%s'. Supported: [%s]", strings.ToUpper(text), name, supported)
+				return nil, commandErrorf(invalidArguments, "'%s' is an unsupported '%s'. Supported: [%s]",
+					strings.ToUpper(text), name, strings.Join(supported, ", ")).with(invalidOption(strings.ToUpper(text), name, supported))
 			}
 			settings[name] = strings.ToLower(text)
 		}
@@ -305,7 +366,7 @@ func vectorIndexConfig(config map[string]any, failure string, invalid func(strin
 	if enabled, given := settings[vectorQuantized].(bool); given && settings[vectorQuantization] != nil {
 		if quantization := settings[vectorQuantization]; enabled == (quantization == "none") {
 			return nil, commandErrorf(argumentError, "'%s' %v conflicts with '%s' %s.",
-				vectorQuantized, enabled, vectorQuantization, strings.ToUpper(quantization.(string)))
+				vectorQuantized, enabled, vectorQuantization, strings.ToUpper(quantization.(string))).with(gqlstatus.New("22N05", enabled, vectorQuantized))
 		}
 	}
 	if quantization, given := settings[vectorQuantization]; given {

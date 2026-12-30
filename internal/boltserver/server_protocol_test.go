@@ -20,8 +20,6 @@ func TestBoltFailureGQLMetadataClassifiesConstraintViolations(t *testing.T) {
 		{"security forbidden", "Neo.ClientError.Security.Forbidden", "access denied", "42NFF", "permission/access denied."},
 		{"admin operation", "Neo.ClientError.Statement.ArgumentError", "Could not deallocate server(s) 'local'. Can't move databases with only one primary: [gql].", "51N41", "admin operation failed."},
 		{"duration field overflow", "Neo.ClientError.Statement.ArgumentError", "cypher: invalid value for duration, will cause overflow", "22015", "interval field overflow"},
-		{"unknown point index setting", "Neo.ClientError.Statement.ArgumentError", `unsupported point index configuration key "spatial.unknown.min"`, "22G03", "invalid value type"},
-		{"invalid point index bounds", "Neo.ClientError.Statement.ArgumentError", `point index configuration "spatial.cartesian.min" requires 2 coordinates`, "22000", "invalid data"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -32,49 +30,6 @@ func TestBoltFailureGQLMetadataClassifiesConstraintViolations(t *testing.T) {
 			diagnostic, ok := metadata["diagnostic_record"].(map[string]any)
 			if !ok || diagnostic["_classification"] != "CLIENT_ERROR" {
 				t.Fatalf("constraint GQL failure diagnostic record = %#v", metadata["diagnostic_record"])
-			}
-		})
-	}
-}
-
-func TestBoltVectorIndexOptionErrorMetadata(t *testing.T) {
-	tests := []struct {
-		name, code, message, status, description string
-	}{
-		{
-			name:        "quantization disabled conflicts with expansion factor",
-			code:        "Neo.ClientError.Statement.ArgumentError",
-			message:     `vector.default_search_expansion_factor conflicts with vector.quantization.enabled because vector.quantization.type is "none"`,
-			status:      "22N05",
-			description: "Invalid input 'Optional[true]' for vector.quantization.enabled.",
-		},
-		{
-			name:        "quantization enabled conflicts with expansion factor",
-			code:        "Neo.ClientError.Statement.ArgumentError",
-			message:     `vector.default_search_expansion_factor conflicts with vector.quantization.enabled`,
-			status:      "22N05",
-			description: "Invalid input 'Optional[false]' for vector.quantization.enabled.",
-		},
-		{
-			name:        "numeric value outside vector option range",
-			code:        "Neo.ClientError.General.InvalidArguments",
-			message:     `vector.dimensions must be between 1 and 4096; numeric value 4097 is outside the required range`,
-			status:      "22003",
-			description: "The numeric value 4097 is outside the required range.",
-		},
-		{
-			name:        "malformed numeric range message",
-			code:        "Neo.ClientError.General.InvalidArguments",
-			message:     `vector.dimensions must be between 1 and 4096; numeric value`,
-			status:      "22003",
-			description: "The numeric value ? is outside the required range.",
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			metadata := boltFailureGQLMetadata(test.code, test.message)
-			if metadata["gql_status"] != test.status || !strings.Contains(metadata["description"].(string), test.description) {
-				t.Fatalf("vector-index option metadata = %#v, want GQLSTATUS %s and description containing %q", metadata, test.status, test.description)
 			}
 		})
 	}

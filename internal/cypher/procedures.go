@@ -3,6 +3,7 @@ package cypher
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -374,6 +375,9 @@ func IsKnownFulltextAnalyzer(name string) bool {
 	}
 	return false
 }
+
+// FulltextAnalyzers returns the names of the full-text analyzers.
+func FulltextAnalyzers() []string { return slices.Clone(fulltextAnalyzerNames) }
 
 func registerBuiltins() {
 	procMu.Lock()
