@@ -1,0 +1,144 @@
+package cypher
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// The forms of ISO 8601 that Neo4j reads. A year with a sign has one to nine
+// digits, and then the other parts need their dashes.
+const (
+	dateForm = `(?P<year>\d{4}|[+-]\d{1,9})(?:` +
+		`-(?P<month>\d{1,2})-(?P<day>\d{1,2})|-(?P<month>\d{2})|(?P<month>\d{2})(?P<day>\d{2})?|` +
+		`-?W(?P<week>\d{1,2})(?:-(?P<dayOfWeek>\d))?|W(?P<week>\d{2})(?P<dayOfWeek>\d)|` +
+		`-?Q(?P<quarter>\d)(?:-(?P<dayOfQuarter>\d{1,2}))?|Q(?P<quarter>\d)(?P<dayOfQuarter>\d{2})|` +
+		`-?(?P<ordinalDay>\d{3}))?`
+	clockForm = `(?:(?P<hour>\d{1,2})(?::(?P<minute>\d{1,2})(?::(?P<second>\d{1,2})(?:[.,](?P<fraction>\d{1,9}))?)?)?|` +
+		`(?P<hour>\d{2})(?P<minute>\d{2})(?:(?P<second>\d{2})(?:[.,](?P<fraction>\d{1,9}))?)?)`
+	// Neo4j has no seconds in the offset of a text. Old zones have them, so
+	// they are in stored values.
+	zoneForm = `(?P<offset>Z|[+-]\d{2}(?::?\d{2})?|[+-]\d{2}:\d{2}:\d{2})?(?:\[(?P<zone>[^\[\]]+)\])?`
+)
+
+var temporalTextForms = map[string]*regexp.Regexp{
+	"date":          regexp.MustCompile(`^` + dateForm + `$`),
+	"datetime":      regexp.MustCompile(`(?i)^` + dateForm + `(?:T` + clockForm + zoneForm + `)?$`),
+	"localdatetime": regexp.MustCompile(`(?i)^` + dateForm + `(?:T` + clockForm + `)?$`),
+	"time":          regexp.MustCompile(`(?i)^T?` + clockForm + zoneForm + `$`),
+	"localtime":     regexp.MustCompile(`^T?` + clockForm + `$`),
+}
+
+// temporalText is a text that has the form of a temporal value.
+type temporalText struct {
+	fields       temporalFields
+	offset, zone string
+}
+
+func readTemporalText(function, text string) (temporalText, error) {
+	form := temporalTextForms[function]
+	match := form.FindStringSubmatch(text)
+	if match == nil {
+		return temporalText{}, syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a %s: %q", function, text))
+	}
+	read := temporalText{fields: temporalFields{}}
+	for i, name := range form.SubexpNames() {
+		switch value := match[i]; {
+		case name == "" || value == "":
+		case name == "offset":
+			read.offset = value
+		case name == "zone":
+			read.zone = value
+		case name == "fraction":
+			read.fields["nanosecond"] = decimalNumber((value + "00000000")[:9])
+		default:
+			read.fields[strings.ToLower(name)] = decimalNumber(value)
+		}
+	}
+	return read, nil
+}
+
+// decimalNumber reads at most nine digits with a sign, checked by the caller.
+func decimalNumber(text string) int64 {
+	number := int64(0)
+	for _, digit := range strings.TrimLeft(text, "+-") {
+		number = number*10 + int64(digit-'0')
+	}
+	if text[0] == '-' {
+		return -number
+	}
+	return number
+}
+
+// wallTime returns the date and the time of the text, in UTC.
+func (t temporalText) wallTime() (time.Time, error) {
+	year, month, day := 0, time.January, 1
+	if t.fields.has("year") {
+		if err := t.checkLongYear(); err != nil {
+			return time.Time{}, err
+		}
+		date, err := t.fields.date(nil, false)
+		if err != nil {
+			return time.Time{}, textRangeError(err)
+		}
+		year, month, day = date.Date()
+	}
+	var hour, minute, second, nanosecond int
+	if t.fields.has("hour") {
+		var err error
+		if hour, minute, second, nanosecond, err = t.fields.clock(nil); err != nil {
+			return time.Time{}, textRangeError(err)
+		}
+	}
+	return time.Date(year, month, day, hour, minute, second, nanosecond, time.UTC), nil
+}
+
+// textRangeError reports a value out of range in a text, a syntax error in Neo4j.
+func textRangeError(err error) error {
+	var argument *ArgumentError
+	if errors.As(err, &argument) {
+		return syntaxError(errors.New(argument.Error()))
+	}
+	return err
+}
+
+// checkLongYear rejects a week 53 and days of a quarter that the year does not
+// have. The functions with a map accept them, and return a later date.
+func (t temporalText) checkLongYear() error {
+	year, _ := t.fields.get("year").(int64)
+	if t.fields.get("week") == int64(53) && isoYear(isoWeekDate(year, 53, 1)) != year {
+		return argumentError("Year %d does not contain 53 weeks.", year)
+	}
+	quarter, _ := t.fields.get("quarter").(int64)
+	day, _ := t.fields.get("dayOfQuarter").(int64)
+	if quarter < 1 || quarter > 4 || day < 1 || day > 92 {
+		return nil
+	}
+	start := time.Date(int(year), time.Month(quarter*3-2), 1, 0, 0, 0, 0, time.UTC)
+	if last := int64(start.AddDate(0, 3, -1).YearDay() - start.YearDay() + 1); day > last {
+		return argumentError("Quarter %d of %d only has %d days.", quarter, year, last)
+	}
+	return nil
+}
+
+// offsetZone returns the zone of the offset, or nil without one.
+func (t temporalText) offsetZone() (*time.Location, error) {
+	switch {
+	case t.offset == "":
+		return nil, nil
+	case t.offset == "Z" || t.offset == "z":
+		return time.UTC, nil
+	}
+	digits := strings.ReplaceAll(t.offset[1:], ":", "") + "0000"
+	hours, minutes, seconds := decimalNumber(digits[:2]), decimalNumber(digits[2:4]), decimalNumber(digits[4:6])
+	offset := int(hours*3600 + minutes*60 + seconds)
+	if minutes > 59 || seconds > 59 || offset > 18*3600 {
+		return nil, argumentError("Zone offset not in valid range: -18:00 to +18:00: %s", t.offset)
+	}
+	if t.offset[0] == '-' {
+		offset = -offset
+	}
+	return fixedZone(offset), nil
+}
