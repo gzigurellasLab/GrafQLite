@@ -10,6 +10,7 @@ type parser struct {
 	pos                     int
 	src                     string
 	insertMode              bool
+	createMode              bool // in the patterns of CREATE, where a parameter can have the properties
 	requiresCypher25        bool
 	stopAtColon             bool
 	colonEndsLabels         bool // ":" does not join labels, as after IS and in relationship types
@@ -442,7 +443,10 @@ func (p *parser) parseOneClause() (Clause, error) {
 			return p.skipAdmin()
 		}
 		p.pos++
+		previousMode := p.createMode
+		p.createMode = true
 		patterns, err := p.parsePatterns()
+		p.createMode = previousMode
 		if err != nil {
 			return nil, err
 		}

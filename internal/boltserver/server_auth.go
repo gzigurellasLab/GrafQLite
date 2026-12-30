@@ -3327,7 +3327,7 @@ func createPatternPropertyRequirements(pattern cypher.Pattern, params cypher.Par
 				if len(labels) == 0 {
 					labels = []string{"*"}
 				}
-				for property := range value.Props {
+				for _, property := range createdPropertyKeys(value.Props, value.PropsMap, params) {
 					for _, label := range labels {
 						add("NODE", label, property)
 					}
@@ -3344,7 +3344,7 @@ func createPatternPropertyRequirements(pattern cypher.Pattern, params cypher.Par
 				if len(types) == 0 {
 					types = []string{"*"}
 				}
-				for property := range value.Props {
+				for _, property := range createdPropertyKeys(value.Props, value.PropsMap, params) {
 					for _, typ := range types {
 						add("RELATIONSHIP", typ, property)
 					}
@@ -3354,6 +3354,18 @@ func createPatternPropertyRequirements(pattern cypher.Pattern, params cypher.Par
 	}
 	visit(pattern)
 	return requirements
+}
+
+// createdPropertyKeys returns the property keys that CREATE sets on one element.
+func createdPropertyKeys(properties map[string]cypher.Expr, parameter cypher.Expr, params cypher.Params) []string {
+	if parameter != nil {
+		keys, known := setMergePropertyKeys(parameter, params)
+		if !known {
+			return []string{"*"}
+		}
+		return keys
+	}
+	return slices.Sorted(maps.Keys(properties))
 }
 
 func queryPrivilegeRequirements(q *cypher.Query, source string, params cypher.Params) []privilegeRequirement {

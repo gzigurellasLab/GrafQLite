@@ -451,6 +451,7 @@ type NodeElem struct {
 	DynamicLabels []Expr
 	LabelExpr     *LabelExpr      // modern boolean label expression (:A&(:B|!C))
 	Props         map[string]Expr // equality constraints (MATCH) / values (CREATE)
+	PropsMap      Expr            // parameter with all properties, only in CREATE
 	Where         Expr            // inline node predicate in MATCH, e.g. (n WHERE n.age > 18)
 }
 
@@ -474,6 +475,7 @@ type RelElem struct {
 	// is one element, a LabeledExpr: see relTypeExpression.
 	DynamicTypes    []Expr
 	Props           map[string]Expr
+	PropsMap        Expr // parameter with all properties, only in CREATE
 	Where           Expr // inline relationship predicate, including each quantified hop
 	Dir             Direction
 	MinHops         int // -1 = unbound
