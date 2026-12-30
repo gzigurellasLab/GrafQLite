@@ -24,7 +24,8 @@ type parser struct {
 	names                   []nameRead
 	matches                 map[int]matchRead     // by position, see readMatch
 	deprecations            map[int]deprecatedUse // by position, see noteDeprecated
-	allowMultiPathSelectors bool                  // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
+	deprecatedByType        bool
+	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
@@ -49,6 +50,7 @@ func Parse(src string) (query *Query, err error) {
 		return nil, err
 	}
 	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
+	query.deprecatedByType = p.deprecatedByType
 	if err := p.finishStatement(); err != nil {
 		return nil, err
 	}
@@ -1000,16 +1002,33 @@ func (p *parser) parseSetItem() (SetItem, error) {
 	switch {
 	case p.at(tPlus): // +=
 		p.pos += 2
-		value, err := p.parseExpr()
-		return SetItem{Kind: SetMergeProps, Target: target, Value: value}, err
+		value, at, err := p.parseSetValue()
+		return SetItem{Kind: SetMergeProps, Target: target, Value: value, valueAt: at}, err
 	case p.at(tEq):
 		p.pos++
-		value, err := p.parseExpr()
-		return SetItem{Kind: SetAllProps, Target: target, Value: value}, err
+		value, at, err := p.parseSetValue()
+		return SetItem{Kind: SetAllProps, Target: target, Value: value, valueAt: at}, err
 	default:
 		labels, dynamic, err := p.parseLabelItem()
 		return SetItem{Kind: SetAddLabels, Target: target, Labels: labels, DynamicLabels: dynamic}, err
 	}
+}
+
+// parseSetValue parses the map that SET takes, and gives the offset of a
+// variable. A node or a relationship as a map is deprecated.
+func (p *parser) parseSetValue() (value Expr, variableAt int, err error) {
+	first := p.pos
+	if value, err = p.parseExpr(); err != nil {
+		return nil, 0, err
+	}
+	if _, ok := value.(VarExpr); !ok || p.deprecations == nil {
+		return value, 0, nil
+	}
+	for p.toks[first].kind == tLParen {
+		first++
+	}
+	p.deprecatedByType = true
+	return value, p.toks[first].start, nil
 }
 
 // updatesVariable reports whether SET or REMOVE changes a variable itself,

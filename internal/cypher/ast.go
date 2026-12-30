@@ -40,6 +40,8 @@ type Query struct {
 	matches map[int]matchRead
 	// deprecations are the places that may use something deprecated.
 	deprecations map[int]deprecatedUse
+	// deprecatedByType is set if only the types tell what is deprecated.
+	deprecatedByType bool
 	// parameters are the names of the parameters, in their order.
 	parameters []string
 
@@ -226,6 +228,7 @@ type SetItem struct {
 	Value         Expr // rhs value (SetProp/SetAllProps)
 	Labels        []string
 	DynamicLabels []Expr
+	valueAt       int // offset of the variable that is the value, or 0
 }
 
 // SetKind enumerates SET forms.

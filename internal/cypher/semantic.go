@@ -18,6 +18,8 @@ type semScope struct {
 	// redeclarable holds the outer variables that a FOREACH body has not used.
 	redeclarable map[string]bool
 	owners       ownerTypes // see noteOwner
+	// deprecations has what the types show to be deprecated, if it is not nil.
+	deprecations map[int]deprecatedUse
 }
 
 func newSemScope() *semScope {
@@ -29,7 +31,7 @@ func cloneSemScope(source *semScope) *semScope {
 	if source == nil {
 		return clone
 	}
-	clone.cypherVersion, clone.owners = source.cypherVersion, source.owners
+	clone.cypherVersion, clone.owners, clone.deprecations = source.cypherVersion, source.owners, source.deprecations
 	for name, value := range source.vars {
 		clone.vars[name] = value
 	}
@@ -42,7 +44,7 @@ func cloneSemScope(source *semScope) *semScope {
 func childSemScope(source *semScope) *semScope {
 	child := newSemScope()
 	if source != nil {
-		child.cypherVersion, child.owners = source.cypherVersion, source.owners
+		child.cypherVersion, child.owners, child.deprecations = source.cypherVersion, source.owners, source.deprecations
 	}
 	return child
 }
