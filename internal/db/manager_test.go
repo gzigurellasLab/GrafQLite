@@ -1687,15 +1687,6 @@ func TestAllocationDoesNotSelectManagedServerWithoutUsableBoltAddress(t *testing
 	}
 }
 
-func containsServerName(names []string, target string) bool {
-	for _, name := range names {
-		if name == target {
-			return true
-		}
-	}
-	return false
-}
-
 func TestManagerUseClauseRoutesByIdentifierParameterAndAlias(t *testing.T) {
 	m, err := OpenManager(t.TempDir())
 	if err != nil {

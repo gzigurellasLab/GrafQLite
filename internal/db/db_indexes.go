@@ -358,18 +358,6 @@ func constraintShowOptions(constraint uniqueConstraint) map[string]any {
 	return map[string]any{"indexConfig": config, "indexProvider": provider}
 }
 
-func constraintBackingIndexConfig(constraint uniqueConstraint) map[string]any {
-	options := constraintShowOptions(constraint)
-	if options == nil {
-		return map[string]any{}
-	}
-	config, _ := options["indexConfig"].(map[string]any)
-	if len(config) == 0 {
-		return map[string]any{}
-	}
-	return map[string]any{"indexConfig": config}
-}
-
 func normalizedConstraintKind(kind string) string {
 	switch kind {
 	case "", "NODE_UNIQUENESS", "PROPERTY_UNIQUENESS":

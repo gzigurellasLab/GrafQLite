@@ -10,21 +10,6 @@ import (
 	"strconv"
 )
 
-func nodeRows(rows [][]any) (graphResponse, error) {
-	out := graphResponse{Nodes: make([]nodeResponse, 0, len(rows)), Relationships: []relResponse{}}
-	for _, row := range rows {
-		if len(row) < 3 {
-			continue
-		}
-		id, ok := asUint64(row[0])
-		if !ok {
-			return out, fmt.Errorf("invalid node id in query result")
-		}
-		out.Nodes = append(out.Nodes, nodeResponse{ID: idText(id), Labels: stringList(row[1]), Properties: propertyMap(row[2])})
-	}
-	return out, nil
-}
-
 func neighborRows(rows [][]any) (graphResponse, error) {
 	out := graphResponse{Nodes: []nodeResponse{}, Relationships: []relResponse{}}
 	nodeSeen, relSeen := map[uint64]bool{}, map[uint64]bool{}

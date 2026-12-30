@@ -444,40 +444,6 @@ func readFramesRecoverable(f *os.File, allowTornTail bool) ([]Frame, int64, erro
 	return out, cursor, nil
 }
 
-func readFramesStrict(f *os.File) ([]Frame, error) {
-	var out []Frame
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	size := info.Size()
-	for cursor := int64(0); cursor < size; {
-		hdr := make([]byte, header)
-		if _, err := f.ReadAt(hdr, cursor); err != nil {
-			return nil, fmt.Errorf("truncated header at offset %d", cursor)
-		}
-		if !bytes.Equal(hdr[:len(magic)], magicBytes()) {
-			return nil, fmt.Errorf("invalid magic at offset %d", cursor)
-		}
-		length := int64(binary.BigEndian.Uint32(hdr[len(magic)+8 : len(magic)+12]))
-		frameSize := int64(header) + length + int64(trailer)
-		if cursor+frameSize > size {
-			return nil, fmt.Errorf("truncated frame at offset %d", cursor)
-		}
-		body := make([]byte, frameSize)
-		copy(body[:header], hdr)
-		if _, err := f.ReadAt(body[header:], cursor+int64(header)); err != nil {
-			return nil, fmt.Errorf("truncated payload at offset %d", cursor)
-		}
-		if stored, calculated := binary.BigEndian.Uint32(body[frameSize-trailer:]), crc32.ChecksumIEEE(body[:frameSize-trailer]); stored != calculated {
-			return nil, fmt.Errorf("checksum mismatch at offset %d", cursor)
-		}
-		out = append(out, Frame{LSN: binary.BigEndian.Uint64(hdr[len(magic) : len(magic)+8]), Payload: append([]byte(nil), body[int64(header):int64(header)+length]...)})
-		cursor += frameSize
-	}
-	return out, nil
-}
-
 // endOfLastCompleteFrame returns the file offset just past the last complete valid frame.
 func endOfLastCompleteFrame(f *os.File) (int64, error) {
 	_, end, _ := readFrames(f) //nolint:errcheck

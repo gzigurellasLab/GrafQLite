@@ -23,12 +23,8 @@ type topologySchemaSnapshot struct {
 	graphType   graphTypeCatalog
 }
 
-// transferLocalDatabaseToServer copies graph data and schema into an empty
-// managed Bolt database before the topology catalog publishes the placement.
-func (m *Manager) transferLocalDatabaseToServer(database string, target ManagedServer) error {
-	return m.transferLocalDatabaseToServerMode(database, target, false)
-}
-
+// transferLocalDatabaseToServerMode copies graph data and schema into a managed
+// Bolt database before the topology catalog publishes the placement.
 func (m *Manager) transferLocalDatabaseToServerMode(database string, target ManagedServer, replaceExistingData bool) error {
 	source := m.dbs[database]
 	if source == nil {
@@ -38,10 +34,6 @@ func (m *Manager) transferLocalDatabaseToServerMode(database string, target Mana
 		return err
 	}
 	return m.transferGraphSnapshotToServerModeWithSchema(database, source.GraphSnapshot(), snapshotTopologySchema(source), target, replaceExistingData, replaceExistingData)
-}
-
-func (m *Manager) transferRemoteDatabaseToServer(database string, source, target ManagedServer) error {
-	return m.transferRemoteDatabaseToServerMode(database, source, target, false)
 }
 
 func (m *Manager) transferRemoteDatabaseToServerMode(database string, source, target ManagedServer, replaceExistingData bool) error {

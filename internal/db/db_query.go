@@ -228,22 +228,11 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	return res, err
 }
 
-func executeCypherRows(g *graph.Graph, q *cypher.Query, p cypher.Params, inputRows []map[string]any) (*cypher.Result, error) {
-	return executeCypherRowsWithInitialVariables(g, q, p, inputRows, nil)
-}
-
 func executeCypherRowsWithInitialVariables(g *graph.Graph, q *cypher.Query, p cypher.Params, inputRows []map[string]any, initialVariables []string) (*cypher.Result, error) {
 	if inputRows == nil {
 		return cypher.ExecParams(g, q, p)
 	}
 	return cypher.ExecParamsFromRowsWithInitialVariables(g, q, p, inputRows, initialVariables)
-}
-
-// queryTransactionalSubqueries persists every successful inner batch before
-// the next batch runs. A later failure therefore leaves earlier batches
-// committed, matching CALL ... IN TRANSACTIONS semantics.
-func (d *DB) queryTransactionalSubqueries(q *cypher.Query, params cypher.Params) (*cypher.Result, error) {
-	return d.queryTransactionalSubqueriesFromRows(q, params, nil, nil)
 }
 
 func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher.Params, inputRows []map[string]any, declared []string) (*cypher.Result, error) {

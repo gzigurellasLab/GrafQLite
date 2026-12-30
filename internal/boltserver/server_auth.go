@@ -115,8 +115,6 @@ var (
 	unsupportedTopologyRE           = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+SERVERS|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:REALLOCATE|DEALLOCATE)\s+DATABASE)\b`)
 	showServerSingularRE            = regexp.MustCompile(`(?is)^(\s*SHOW\s+)SERVER(\s|;|$)`)
 	showServersWhereRE              = regexp.MustCompile(`(?is)^\s*SHOW\s+SERVERS\s+WHERE\s+(.+?)\s*;?\s*$`)
-	schemaAdminQueryRE              = regexp.MustCompile(`(?is)^\s*(?:CREATE|DROP|ALTER)\s+(?:(?:RANGE|TEXT|POINT|LOOKUP)\s+)?INDEX|^\s*(?:CREATE|DROP|ALTER)\s+(?:CONSTRAINT|FULLTEXT\s+INDEX|VECTOR\s+INDEX)|^\s*ALTER\s+CURRENT\s+GRAPH\s+TYPE`)
-	schemaShowQueryRE               = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEX(?:ES)?|^\s*SHOW\s+(?:CONSTRAINTS|CURRENT\s+GRAPH\s+TYPE)`)
 	terminateTransactionsRE         = regexp.MustCompile(`(?is)^\s*TERMINATE\s+TRANSACTIONS?\s+(.+?)\s*;?\s*$`)
 )
 

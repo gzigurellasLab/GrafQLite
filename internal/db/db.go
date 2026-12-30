@@ -9,7 +9,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,12 +19,6 @@ import (
 type DatabaseInfo struct {
 	ID           string `json:"id"`
 	CreationDate string `json:"creationDate"`
-}
-
-func databaseInfoPath(root string) string { return filepath.Join(root, "database-info.json") }
-
-func loadDatabaseInfo(root string) (DatabaseInfo, error) {
-	return loadDatabaseInfoFrom(fileSchemaStore{root: root})
 }
 
 func loadDatabaseInfoFrom(store schemaStore) (DatabaseInfo, error) {
@@ -74,10 +67,6 @@ type storeBackend interface {
 	Close() error
 }
 
-func loadReadOnly(path string) (bool, error) {
-	return loadReadOnlyFrom(fileSchemaStore{root: path})
-}
-
 func loadReadOnlyFrom(store schemaStore) (bool, error) {
 	data, err := store.Load("access.json")
 	if os.IsNotExist(err) {
@@ -91,10 +80,6 @@ func loadReadOnlyFrom(store schemaStore) (bool, error) {
 		return false, fmt.Errorf("load database access mode: %w", err)
 	}
 	return metadata.ReadOnly, nil
-}
-
-func persistReadOnly(path string, readOnly bool) error {
-	return persistReadOnlyTo(fileSchemaStore{root: path}, readOnly)
 }
 
 func persistReadOnlyTo(store schemaStore, readOnly bool) error {

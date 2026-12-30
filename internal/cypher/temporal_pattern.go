@@ -29,11 +29,6 @@ var temporalPatternEnglishWeekdays = map[string]time.Weekday{
 	"sun": time.Sunday, "sunday": time.Sunday,
 }
 
-var temporalPatternEnglishNarrowWeekdays = map[time.Weekday]byte{
-	time.Monday: 'M', time.Tuesday: 'T', time.Wednesday: 'W',
-	time.Thursday: 'T', time.Friday: 'F', time.Saturday: 'S', time.Sunday: 'S',
-}
-
 // Java's English narrow weekday parser resolves ambiguous glyphs to the later
 // matching weekday: T means Thursday, and S means Sunday. Formatting remains
 // ambiguous (both weekdays format to the same glyph), but parsing is strict.
