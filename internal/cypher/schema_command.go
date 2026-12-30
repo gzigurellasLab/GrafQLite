@@ -1,16 +1,22 @@
 package cypher
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 )
 
-// SchemaCommand is a parsed command that creates or drops an index. The
-// database runs it. It is the only clause of its query, apart from USE.
+// SchemaCommand is a parsed command that creates or drops an index or a
+// constraint. The database runs it. It is the only clause of its query, apart
+// from USE.
 type SchemaCommand struct {
-	Drop bool
-	// Kind is the type of the index, such as RANGE. DROP does not name it.
+	Drop       bool
+	Constraint bool
+	// Kind is the type of the index, such as RANGE, or what the constraint
+	// requires: UNIQUE, KEY, NOT NULL or TYPED. DROP does not name it.
 	Kind string
+	// PropertyType is the type of a TYPED constraint.
+	PropertyType string
 	// A command without a name has neither Name nor NameParameter.
 	Name          string
 	Named         bool
@@ -18,6 +24,8 @@ type SchemaCommand struct {
 	// Conditional marks IF NOT EXISTS, or IF EXISTS for DROP.
 	Conditional  bool
 	Relationship bool
+	// Variable is the name in the pattern of a constraint.
+	Variable string
 	// Tokens are the labels or the relationship types.
 	Tokens     []string
 	Properties []string
@@ -29,6 +37,36 @@ type SchemaCommand struct {
 	// The errors that depend on the version of Cypher.
 	invalidInCypher5  error
 	invalidInCypher25 error
+	schemaProblems
+}
+
+// schemaProblems are the errors of a schema command with a valid syntax. The
+// first one counts.
+type schemaProblems struct {
+	kind, replace                 *versionedError
+	option                        versionedError
+	propertyType, unknownVariable error
+}
+
+func (c *SchemaCommand) findProblems() {
+	for _, problem := range []*versionedError{
+		c.kind, c.replace, &c.option, {c.propertyType, c.propertyType}, {c.unknownVariable, c.unknownVariable},
+	} {
+		if problem != nil {
+			c.invalidInCypher5 = cmp.Or(c.invalidInCypher5, problem.cypher5)
+			c.invalidInCypher25 = cmp.Or(c.invalidInCypher25, problem.cypher25)
+		}
+	}
+}
+
+func (c *SchemaCommand) wrongKind(format string, args ...any) {
+	err := fmt.Errorf("cypher: "+format, args...)
+	c.kind = &versionedError{err, err}
+}
+
+func (c *SchemaCommand) rejectReplace(subject5, subject25 string) {
+	const reason = "cypher: Failed to create %s: `OR REPLACE` cannot be used together with this command."
+	c.replace = &versionedError{fmt.Errorf(reason, subject5), fmt.Errorf(reason, subject25)}
 }
 
 func (*SchemaCommand) isClause() {}
@@ -52,12 +90,24 @@ func (c *SchemaCommand) check(version string) error {
 
 // Subject names in error messages what the command creates. An error of the
 // syntax tells nodes from relationships for each kind of index.
-func (c *SchemaCommand) Subject(inSyntax bool) string {
+func (c *SchemaCommand) Subject(version string, inSyntax bool) string {
 	kind, entity := strings.ToLower(c.Kind), "node"
 	if c.Relationship {
 		entity = "relationship"
 	}
 	switch {
+	case kind == "unique" && version == "25":
+		return entity + " property uniqueness constraint"
+	case kind == "unique" && !c.Relationship:
+		return "uniqueness constraint"
+	case kind == "unique":
+		return "relationship uniqueness constraint"
+	case kind == "key":
+		return entity + " key constraint"
+	case kind == "not null":
+		return entity + " property existence constraint"
+	case kind == "typed":
+		return entity + " property type constraint"
 	case kind == "lookup":
 		return "token lookup index"
 	case kind == "range":
@@ -74,7 +124,7 @@ func (c *SchemaCommand) InvalidOption(name, version string, inSyntax bool) error
 	if version == "25" {
 		return fmt.Errorf("cypher: Invalid input '%s' for 'OPTIONS'. Expected 'indexConfig'.", name)
 	}
-	return fmt.Errorf("cypher: Failed to create %s: Invalid option provided, valid options are `indexProvider` and `indexConfig`.", c.Subject(inSyntax))
+	return fmt.Errorf("cypher: Failed to create %s: Invalid option provided, valid options are `indexProvider` and `indexConfig`.", c.Subject(version, inSyntax))
 }
 
 // ValidOption reports whether the version has the option.
@@ -87,9 +137,9 @@ var indexKinds = map[string]bool{
 	"BTREE": true, // which Neo4j 5 has removed
 }
 
-// atIndexCommand reports whether CREATE or DROP INDEX starts here. In
-// CREATE INDEX = (n), INDEX is the name of a path.
-func (p *parser) atIndexCommand() bool {
+// atSchemaCommand reports whether CREATE or DROP starts a command for an index
+// or a constraint here. In CREATE INDEX = (n), INDEX is the name of a path.
+func (p *parser) atSchemaCommand() bool {
 	next := 1
 	if !p.atKw("create") && !p.atKw("drop") {
 		return false
@@ -100,7 +150,7 @@ func (p *parser) atIndexCommand() bool {
 	if indexKinds[strings.ToUpper(p.peekN(next).text)] && p.wordAt(next+1, "index") {
 		return true
 	}
-	return p.wordAt(next, "index") && p.peekN(next+1).kind != tEq
+	return (p.wordAt(next, "index") || p.wordAt(next, "constraint")) && p.peekN(next+1).kind != tEq
 }
 
 // onlyUse reports whether the clauses are all USE.
@@ -168,121 +218,152 @@ type versionedError struct{ cypher5, cypher25 error }
 
 func (e *versionedError) Error() string { return e.cypher5.Error() }
 
-func (p *parser) parseIndexCommand() (Clause, error) {
-	clause, err := p.readIndexCommand()
-	if versioned, ok := err.(*versionedError); ok {
+func (p *parser) parseSchemaCommand() (Clause, error) {
+	c := &SchemaCommand{Drop: p.atKw("drop")}
+	err := p.readSchemaCommand(c)
+	versioned, ok := err.(*versionedError)
+	if err != nil && !ok {
+		if c.invalidInCypher5 == nil {
+			return nil, err
+		}
+		versioned = &versionedError{c.invalidInCypher5, err}
+	}
+	if err != nil {
 		// The analysis of the query knows the version and reports the error.
 		p.pos = len(p.toks) - 1
-		return &SchemaCommand{invalidInCypher5: versioned.cypher5, invalidInCypher25: versioned.cypher25}, nil
+		return &SchemaCommand{invalidInCypher5: cmp.Or(c.invalidInCypher5, versioned.cypher5), invalidInCypher25: versioned.cypher25}, nil
 	}
-	return clause, err
+	c.findProblems()
+	return c, nil
 }
 
-func (p *parser) readIndexCommand() (Clause, error) {
-	if p.takeWords("drop") {
-		return p.parseDropIndex()
+func (p *parser) readSchemaCommand(c *SchemaCommand) error {
+	p.pos++ // CREATE or DROP
+	replace := !c.Drop && p.takeWords("or", "replace")
+	c.Constraint = p.wordAt(0, "constraint")
+	switch {
+	case c.Drop && c.Constraint:
+		p.pos++
+		return p.parseDropConstraint(c)
+	case c.Drop:
+		return p.parseDropIndex(c)
+	case c.Constraint:
+		return p.parseCreateConstraint(c, replace)
 	}
-	p.pos++ // CREATE
-	c := &SchemaCommand{Kind: "RANGE"}
-	replace := p.takeWords("or", "replace")
+	return p.parseCreateIndex(c, replace)
+}
+
+func (p *parser) parseCreateIndex(c *SchemaCommand, replace bool) error {
+	c.Kind = "RANGE"
 	if !p.wordAt(0, "index") {
 		c.Kind = strings.ToUpper(p.next().text)
 	}
 	if c.Kind == "BTREE" {
-		return nil, &versionedError{
+		return &versionedError{
 			fmt.Errorf("cypher: Invalid index type b-tree, use range, point or text index instead."), p.unexpected("a graph pattern"),
 		}
 	}
 	p.pos++ // INDEX
 	if p.wordAt(0, "on") && p.peekN(1).kind == tColon {
 		p.pos++
-		return nil, &versionedError{
+		return &versionedError{
 			fmt.Errorf("cypher: Invalid create index syntax, use `CREATE INDEX FOR ...` instead."), p.unexpected("'IF NOT EXISTS' or 'FOR'"),
 		}
 	}
 	if err := p.parseSchemaName(c, "a graph pattern, a parameter, an identifier, 'IF NOT EXISTS' or 'FOR'"); err != nil {
-		return nil, err
+		return err
 	}
-	switch {
-	case p.takeWords("if", "not"):
-		if !p.takeWords("exists") {
-			return nil, p.unexpected("'EXISTS'")
-		}
-		c.Conditional = true
-	case p.takeWords("if"):
-		return nil, p.unexpected("'NOT EXISTS'")
+	if err := p.parseIfNotExists(c); err != nil {
+		return err
 	}
 	if !p.takeWords("for") {
-		return nil, p.unexpected("'IF NOT EXISTS' or 'FOR'")
+		return p.unexpected("'IF NOT EXISTS' or 'FOR'")
 	}
 	variable, err := p.parseSchemaPattern(c)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !p.takeWords("on") {
-		return nil, p.unexpected("'ON'")
+		return p.unexpected("'ON'")
 	}
 	switch c.Kind {
 	case "LOOKUP":
 		err = p.parseLookupFunction(c, variable)
 	case "FULLTEXT":
 		if !p.takeWords("each") {
-			return nil, p.unexpected("'EACH'")
+			return p.unexpected("'EACH'")
 		}
-		c.Properties, err = p.parsePropertyList(variable, tLBracket, tRBracket, "'['", "',' or ']'")
+		c.Properties, err = p.parsePropertyList(c, variable, tLBracket, tRBracket, "'['", "',' or ']'")
 	default:
-		c.Properties, err = p.parseIndexedProperties(variable)
+		c.Properties, err = p.parseIndexedProperties(c, variable)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(c.Properties) > 1 && (c.Kind == "TEXT" || c.Kind == "POINT" || c.Kind == "VECTOR") {
-		return nil, fmt.Errorf("cypher: Only single property %s indexes are supported", strings.ToLower(c.Kind))
+		c.wrongKind("Only single property %s indexes are supported", strings.ToLower(c.Kind))
 	}
 	if c.Kind == "VECTOR" && p.wordAt(0, "with") {
 		c.rejectInCypher5(p.unexpected("'OPTIONS' or <EOF>"))
 		p.pos++
-		if c.FilterProperties, err = p.parsePropertyList(variable, tLBracket, tRBracket, "'['", "',' or ']'"); err != nil {
-			return nil, &versionedError{c.invalidInCypher5, err}
+		if c.FilterProperties, err = p.parsePropertyList(c, variable, tLBracket, tRBracket, "'['", "',' or ']'"); err != nil {
+			return err
 		}
 	}
 	if err := p.parseSchemaOptions(c); err != nil {
-		return nil, err
+		return err
 	}
 	if replace {
-		return nil, fmt.Errorf("cypher: Failed to create index: `OR REPLACE` cannot be used together with this command.")
+		c.rejectReplace("index", "index")
 	}
-	return c, p.endOfSchemaCommand(c)
+	return p.endOfSchemaCommand(c)
 }
 
-func (p *parser) parseDropIndex() (Clause, error) {
+func (p *parser) parseIfNotExists(c *SchemaCommand) error {
+	switch {
+	case p.takeWords("if", "not"):
+		if !p.takeWords("exists") {
+			return p.unexpected("'EXISTS'")
+		}
+		c.Conditional = true
+	case p.takeWords("if"):
+		return p.unexpected("'NOT EXISTS'")
+	}
+	return nil
+}
+
+func (p *parser) parseDropIndex(c *SchemaCommand) error {
 	if !p.takeWords("index") {
-		return nil, &versionedError{
+		return &versionedError{
 			p.unexpected("'ALIAS', 'COMPOSITE', 'CONSTRAINT', 'DATABASE', 'INDEX', 'ROLE', 'SERVER' or 'USER'"),
 			p.unexpected("'ALIAS', 'COMPOSITE', 'CONSTRAINT', 'DATABASE', 'INDEX', 'ROLE', 'AUTH RULE', 'SECRET', 'SERVER' or 'USER'"),
 		}
 	}
-	c := &SchemaCommand{Drop: true}
 	if p.wordAt(0, "on") && p.peekN(1).kind == tColon {
 		p.pos++
-		return nil, &versionedError{
+		return &versionedError{
 			fmt.Errorf("cypher: Indexes cannot be dropped by schema, please drop by name instead: DROP INDEX index_name. The index name can be found using SHOW INDEXES."),
 			p.unexpected("'IF EXISTS' or <EOF>"),
 		}
 	}
 	if !p.atName(0) && !p.at(tParam) {
-		return nil, p.unexpected("a parameter, an identifier or 'ON'")
+		return p.unexpected("a parameter, an identifier or 'ON'")
 	}
+	return p.parseDroppedName(c)
+}
+
+// parseDroppedName reads the name and the rest of a command that drops it.
+func (p *parser) parseDroppedName(c *SchemaCommand) error {
 	if err := p.parseSchemaName(c, ""); err != nil {
-		return nil, err
+		return err
 	}
 	if p.takeWords("if") {
 		if !p.takeWords("exists") {
-			return nil, p.unexpected("'EXISTS'")
+			return p.unexpected("'EXISTS'")
 		}
 		c.Conditional = true
 	}
-	return c, p.endOfSchemaCommand(c)
+	return p.endOfSchemaCommand(c)
 }
 
 func (p *parser) endOfSchemaCommand(c *SchemaCommand) error {
@@ -293,6 +374,8 @@ func (p *parser) endOfSchemaCommand(c *SchemaCommand) error {
 		return p.unexpected("<EOF>")
 	case c.Drop:
 		return p.unexpected("'IF EXISTS' or <EOF>")
+	case c.Kind == "TYPED":
+		return p.unexpected(afterType)
 	default:
 		return p.unexpected("'OPTIONS' or <EOF>")
 	}
@@ -391,24 +474,24 @@ func (c *SchemaCommand) rejectInCypher5(err error) {
 }
 
 // parseIndexedProperties reads n.a, (n.a) or (n.a, n.b).
-func (p *parser) parseIndexedProperties(variable string) ([]string, error) {
+func (p *parser) parseIndexedProperties(c *SchemaCommand, variable string) ([]string, error) {
 	if p.at(tLParen) {
-		return p.parsePropertyList(variable, tLParen, tRParen, "", "')' or ','")
+		return p.parsePropertyList(c, variable, tLParen, tRParen, "", "')' or ','")
 	}
 	if !p.atName(0) {
 		return nil, p.unexpected("a variable name or '('")
 	}
-	property, err := p.parseSchemaProperty(variable)
+	property, err := p.parseSchemaProperty(c, variable)
 	return []string{property}, err
 }
 
-func (p *parser) parsePropertyList(variable string, opening, closing tokKind, first, next string) ([]string, error) {
+func (p *parser) parsePropertyList(c *SchemaCommand, variable string, opening, closing tokKind, first, next string) ([]string, error) {
 	if err := p.take(opening, first); err != nil {
 		return nil, err
 	}
 	var properties []string
 	for {
-		property, err := p.parseSchemaProperty(variable)
+		property, err := p.parseSchemaProperty(c, variable)
 		if err != nil {
 			return nil, err
 		}
@@ -423,7 +506,7 @@ func (p *parser) parsePropertyList(variable string, opening, closing tokKind, fi
 	}
 }
 
-func (p *parser) parseSchemaProperty(variable string) (string, error) {
+func (p *parser) parseSchemaProperty(c *SchemaCommand, variable string) (string, error) {
 	if !p.atName(0) {
 		return "", &versionedError{p.unexpected("an identifier"), p.unexpected("a variable name")}
 	}
@@ -431,8 +514,8 @@ func (p *parser) parseSchemaProperty(variable string) (string, error) {
 	if err := p.take(tDot, "'.'"); err != nil {
 		return "", err
 	}
-	if name != variable {
-		return "", fmt.Errorf("cypher: Variable `%s` not defined", name)
+	if name != variable && c.unknownVariable == nil {
+		c.unknownVariable = fmt.Errorf("cypher: Variable `%s` not defined", name)
 	}
 	return p.takeToken()
 }
@@ -489,11 +572,11 @@ func (p *parser) parseSchemaOptions(c *SchemaCommand) (err error) {
 	}
 	if options, ok := c.Options.(MapExpr); ok {
 		for _, name := range options.Keys {
-			if !ValidOption(name, "5") && c.invalidInCypher5 == nil {
-				c.invalidInCypher5 = c.InvalidOption(name, "5", true)
+			if !ValidOption(name, "5") {
+				c.option.cypher5 = cmp.Or(c.option.cypher5, c.InvalidOption(name, "5", true))
 			}
-			if !ValidOption(name, "25") && c.invalidInCypher25 == nil {
-				c.invalidInCypher25 = c.InvalidOption(name, "25", true)
+			if !ValidOption(name, "25") {
+				c.option.cypher25 = cmp.Or(c.option.cypher25, c.InvalidOption(name, "25", true))
 			}
 		}
 	}

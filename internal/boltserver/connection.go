@@ -515,7 +515,8 @@ func boltErrorCode(err error) string {
 		return "Neo.DatabaseError.Schema.ConstraintDropFailed"
 	case strings.Contains(msg, "no such index"):
 		return "Neo.ClientError.Schema.IndexNotFound"
-	case strings.Contains(msg, "unique constraint") || strings.Contains(msg, "constraint validation") || strings.Contains(msg, "constraint `") || strings.Contains(msg, "node key constraint"):
+	case !errors.As(err, new(*cypher.SyntaxError)) &&
+		(strings.Contains(msg, "unique constraint") || strings.Contains(msg, "constraint validation") || strings.Contains(msg, "constraint `") || strings.Contains(msg, "node key constraint")):
 		return "Neo.ClientError.Schema.ConstraintValidationFailed"
 	case strings.Contains(msg, "required the property") && strings.Contains(msg, "but was of type"):
 		return "Neo.ClientError.Schema.ConstraintValidationFailed"

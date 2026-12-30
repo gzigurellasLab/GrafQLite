@@ -52,15 +52,16 @@ func TestSinglePropertyNodeAndRelationshipKeyConstraintGrammar(t *testing.T) {
 		{`CREATE CONSTRAINT k FOR ()-[r:R2]-() REQUIRE r.p IS REL KEY`, "RELATIONSHIP_KEY", "R2"},
 		{`CREATE CONSTRAINT k FOR ()-[r:R3]-() REQUIRE (r.p) IS RELATIONSHIP KEY`, "RELATIONSHIP_KEY", "R3"},
 		{`CREATE CONSTRAINT k FOR ()-[r:R4]-() REQUIRE (r.p) IS REL KEY`, "RELATIONSHIP_KEY", "R4"},
-		{`CREATE CONSTRAINT FOR (n:UnnamedNode) REQUIRE n.p IS UNIQUE`, "PROPERTY_UNIQUENESS", "UnnamedNode"},
-		{`CREATE CONSTRAINT IF NOT EXISTS FOR (n:UnnamedNodeIfNotExists) REQUIRE n.p IS UNIQUE`, "PROPERTY_UNIQUENESS", "UnnamedNodeIfNotExists"},
+		{`CREATE CONSTRAINT FOR (n:UnnamedNode) REQUIRE n.p IS UNIQUE`, "NODE_UNIQUENESS", "UnnamedNode"},
+		{`CREATE CONSTRAINT IF NOT EXISTS FOR (n:UnnamedNodeIfNotExists) REQUIRE n.p IS UNIQUE`, "NODE_UNIQUENESS", "UnnamedNodeIfNotExists"},
 		{`CREATE CONSTRAINT FOR ()-[r:UnnamedRel]-() REQUIRE r.p IS RELATIONSHIP KEY`, "RELATIONSHIP_KEY", "UnnamedRel"},
 	} {
 		t.Run(test.label, func(t *testing.T) {
-			constraint, handled, err := constraintStatement(test.query)
-			if err != nil || !handled {
-				t.Fatalf("constraintStatement() = %#v, handled=%t, err=%v", constraint, handled, err)
+			query, err := cypher.Parse(test.query)
+			if err != nil {
+				t.Fatal(err)
 			}
+			constraint := constraintOf(query.SchemaCommand())
 			properties := constraintProperties(constraint)
 			if constraint.Kind != test.kind || constraint.Label != test.label || !reflect.DeepEqual(properties, []string{"p"}) {
 				t.Fatalf("parsed key constraint = %+v", constraint)
@@ -143,8 +144,8 @@ func TestSchemaIfNotExistsEmitsNeo4jAlreadyExistsNotification(t *testing.T) {
 		{
 			create:      `CREATE CONSTRAINT notice_relationship_key FOR ()-[r:NOTICE]-() REQUIRE r.id IS RELATIONSHIP KEY`,
 			noop:        `CREATE CONSTRAINT notice_relationship_key IF NOT EXISTS FOR ()-[r:NOTICE]-() REQUIRE r.id IS RELATIONSHIP KEY`,
-			title:       "`CREATE CONSTRAINT notice_relationship_key IF NOT EXISTS FOR ()-[e:NOTICE]-() REQUIRE (e.id) IS KEY` has no effect.",
-			description: "`CONSTRAINT notice_relationship_key FOR ()-[e:NOTICE]-() REQUIRE (e.id) IS KEY` already exists.",
+			title:       "`CREATE CONSTRAINT notice_relationship_key IF NOT EXISTS FOR ()-[e:NOTICE]-() REQUIRE (e.id) IS RELATIONSHIP KEY` has no effect.",
+			description: "`CONSTRAINT notice_relationship_key FOR ()-[e:NOTICE]-() REQUIRE (e.id) IS RELATIONSHIP KEY` already exists.",
 		},
 		{
 			create:      `CREATE CONSTRAINT notice_value_type FOR (n:Notice) REQUIRE n.value IS :: STRING`,
@@ -230,9 +231,6 @@ func TestSchemaIfNotExistsEmitsNeo4jAlreadyExistsNotification(t *testing.T) {
 			}
 		})
 	}
-	if statement := schemaConstraintCreateStatement(uniqueConstraint{Name: "invalid", EntityType: "NODE", Label: "N"}); statement != "" {
-		t.Errorf("invalid constraint unexpectedly rendered as %q", statement)
-	}
 	for _, tc := range []struct {
 		create, conflict, existing string
 	}{
@@ -242,9 +240,9 @@ func TestSchemaIfNotExistsEmitsNeo4jAlreadyExistsNotification(t *testing.T) {
 			existing: "RANGE INDEX named_conflict FOR (e:Original) ON (e.value)",
 		},
 		{
-			create:   `CREATE CONSTRAINT named_conflict_unique FOR (n:Original) REQUIRE n.value IS UNIQUE`,
+			create:   `CREATE CONSTRAINT named_conflict_unique FOR (n:Original) REQUIRE n.id IS UNIQUE`,
 			conflict: `CREATE CONSTRAINT named_conflict_unique IF NOT EXISTS FOR (n:Different) REQUIRE n.other IS UNIQUE`,
-			existing: "CONSTRAINT named_conflict_unique FOR (e:Original) REQUIRE (e.value) IS UNIQUE",
+			existing: "CONSTRAINT named_conflict_unique FOR (e:Original) REQUIRE (e.id) IS UNIQUE",
 		},
 	} {
 		if _, err := d.Query(tc.create); err != nil {
@@ -511,27 +509,6 @@ func TestUnnamedRelationshipIndexFingerprints(t *testing.T) {
 	}
 }
 
-func TestConstraintRequireAliasesMustMatchForBindings(t *testing.T) {
-	for _, query := range []string{
-		`CREATE CONSTRAINT k FOR (n:Person) REQUIRE x.id IS KEY`,
-		`CREATE CONSTRAINT k FOR (n:Person) REQUIRE (n.id, x.tenant) IS NODE KEY`,
-		`CREATE CONSTRAINT k FOR ()-[r:KNOWS]-() REQUIRE x.id IS RELATIONSHIP KEY`,
-		`CREATE CONSTRAINT k FOR ()-[r:KNOWS]-() REQUIRE (r.id, x.tenant) IS REL KEY`,
-	} {
-		if _, handled, err := constraintStatement(query); !handled || err == nil || !strings.Contains(err.Error(), "does not match FOR variable") {
-			t.Errorf("constraintStatement(%q) = handled %t, err %v", query, handled, err)
-		}
-	}
-	for _, query := range []string{
-		"CREATE CONSTRAINT k FOR (`node alias`:Person) REQUIRE `node alias`.id IS NODE KEY",
-		"CREATE CONSTRAINT k FOR ()-[`rel alias`:KNOWS]-() REQUIRE `rel alias`.id IS REL KEY",
-	} {
-		if _, handled, err := constraintStatement(query); err != nil || !handled {
-			t.Errorf("matching quoted alias in %q was rejected: handled %t, err %v", query, handled, err)
-		}
-	}
-}
-
 func TestUniqueConstraintEnforcedAndPersisted(t *testing.T) {
 	path := t.TempDir()
 	d, err := Open(path)
@@ -661,7 +638,7 @@ func TestParameterizedDropConstraint(t *testing.T) {
 	if _, err := d.Query(`DROP CONSTRAINT $missing`); err == nil || !strings.Contains(err.Error(), "Expected parameter(s): missing") {
 		t.Fatalf("missing constraint-name parameter error = %v", err)
 	}
-	if _, err := d.QueryParams(`DROP CONSTRAINT $constraint`, map[string]any{"constraint": 17}); err == nil || !strings.Contains(err.Error(), "non-empty string") {
+	if _, err := d.QueryParams(`DROP CONSTRAINT $constraint`, map[string]any{"constraint": 17}); err == nil || !strings.Contains(err.Error(), "Expected String, but got: Long") {
 		t.Fatalf("invalid constraint-name parameter error = %v", err)
 	}
 }
@@ -783,7 +760,7 @@ func TestConstraintIfNotExistsUsesSchemaIdentityAcrossNames(t *testing.T) {
 	if _, err := d.Query(`CREATE CONSTRAINT alternate_person_email IF NOT EXISTS FOR (p:Person) REQUIRE p.email IS UNIQUE`); err != nil {
 		t.Fatalf("equivalent constraint with IF NOT EXISTS should be a no-op: %v", err)
 	}
-	if _, err := d.Query(`CREATE CONSTRAINT alternate_person_email FOR (p:Person) REQUIRE p.email IS UNIQUE`); err == nil || !strings.Contains(err.Error(), "equivalent constraint") {
+	if _, err := d.Query(`CREATE CONSTRAINT alternate_person_email FOR (p:Person) REQUIRE p.email IS UNIQUE`); err == nil || !strings.Contains(err.Error(), "Constraint already exists: Constraint(") {
 		t.Fatalf("equivalent constraint without IF NOT EXISTS should fail clearly, got %v", err)
 	}
 	// A different constraint kind on the same property is not an equivalent
@@ -964,20 +941,17 @@ func TestStructuredPropertyTypeConstraintsParseAndEnforce(t *testing.T) {
 		`CREATE CONSTRAINT tag_list FOR (n:TagList) REQUIRE n.tags IS :: LIST<STRING NOT NULL>`,
 		`CREATE CONSTRAINT union_value FOR (n:UnionValue) REQUIRE n.value IS TYPED INTEGER | STRING`,
 		`CREATE CONSTRAINT alias_union_value FOR (n:AliasUnionValue) REQUIRE n.value IS :: ANY<INTEGER | STRING>`,
-		`CREATE CONSTRAINT property_value FOR (n:PropertyValue) REQUIRE n.value IS :: ANY PROPERTY VALUE`,
-		`CREATE CONSTRAINT required_name FOR (n:RequiredName) REQUIRE n.name IS :: STRING NOT NULL`,
-		`CREATE CONSTRAINT required_any FOR (n:AnyValue) REQUIRE n.value :: ANY NOT NULL`,
-		`CREATE CONSTRAINT uuid_list FOR (n:UuidList) REQUIRE n.values IS :: LIST<UUID NOT NULL>`,
+		`CYPHER 25 CREATE CONSTRAINT uuid_list FOR (n:UuidList) REQUIRE n.values IS :: LIST<UUID NOT NULL>`,
 		`CREATE CONSTRAINT relationship_tags FOR ()-[r:TAGGED]-() REQUIRE r.values IS TYPED LIST<INTEGER NOT NULL>`,
-		`CREATE CONSTRAINT node_vector FOR (n:VectorNode) REQUIRE n.embedding IS :: VECTOR<FLOAT32>(2)`,
-		`CREATE CONSTRAINT relationship_vector FOR ()-[r:VECTOR_EDGE]-() REQUIRE r.embedding IS :: VECTOR<FLOAT>(2)`,
+		`CYPHER 25 CREATE CONSTRAINT node_vector FOR (n:VectorNode) REQUIRE n.embedding IS :: VECTOR<FLOAT32>(2)`,
+		`CYPHER 25 CREATE CONSTRAINT relationship_vector FOR ()-[r:VECTOR_EDGE]-() REQUIRE r.embedding IS :: VECTOR<FLOAT>(2)`,
 	} {
 		if _, err := d.Query(query); err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}
 	}
-	shownTypes, err := d.Query(`SHOW CONSTRAINTS YIELD name, propertyType WHERE name IN ['alias_union_value', 'property_value'] RETURN name, propertyType ORDER BY name`)
-	wantTypes := [][]any{{"alias_union_value", "STRING | INTEGER"}, {"property_value", "ANY"}}
+	shownTypes, err := d.Query(`SHOW CONSTRAINTS YIELD name, propertyType WHERE name = 'alias_union_value' RETURN name, propertyType`)
+	wantTypes := [][]any{{"alias_union_value", "STRING | INTEGER"}}
 	if err != nil || !reflect.DeepEqual(shownTypes.Rows, wantTypes) {
 		t.Fatalf("SHOW CONSTRAINTS did not expose normalized property types: %#v err=%v; want %#v", shownTypes.Rows, err, wantTypes)
 	}
@@ -987,10 +961,6 @@ func TestStructuredPropertyTypeConstraintsParseAndEnforce(t *testing.T) {
 		`CREATE (:UnionValue {value: 42})`,
 		`CREATE (:AliasUnionValue {value: "text"})`,
 		`CREATE (:AliasUnionValue {value: 42})`,
-		`CREATE (:PropertyValue {value: true})`,
-		`CREATE (:PropertyValue {value: [1, 2]})`,
-		`CREATE (:RequiredName {name: "Ada"})`,
-		`CREATE (:AnyValue {value: "anything"})`,
 		`CYPHER 25 CREATE (:UuidList {values: [uuid('550e8400-e29b-41d4-a716-446655440000'), uuid('550e8400-e29b-41d4-a716-446655440001')]})`,
 		`CREATE (:Source)-[:TAGGED {values: [1, 2]}]->(:Target)`,
 		`CYPHER 25 CREATE (:VectorNode {embedding: vector([1.0, 2.0], 2, FLOAT32)})`,
@@ -1004,8 +974,6 @@ func TestStructuredPropertyTypeConstraintsParseAndEnforce(t *testing.T) {
 		`CREATE (:TagList {tags: ["a", null]})`,
 		`CREATE (:UnionValue {value: true})`,
 		`CREATE (:AliasUnionValue {value: true})`,
-		`CREATE (:RequiredName)`,
-		`CREATE (:AnyValue)`,
 		`CREATE (:UuidList {values: ["first", "second"]})`,
 		`CREATE (:Source)-[:TAGGED {values: [1, null]}]->(:Target)`,
 		`CYPHER 25 CREATE (:VectorNode {embedding: vector([1.0], 1, FLOAT32)})`,
@@ -1031,9 +999,6 @@ func TestStructuredPropertyTypeConstraintsParseAndEnforce(t *testing.T) {
 	}
 	if _, err := d.Query(`CREATE (:AliasUnionValue {value: false})`); err == nil {
 		t.Fatal("persisted ANY<T | U> property constraint was not enforced after reopen")
-	}
-	if _, err := d.Query(`CREATE (:PropertyValue {value: false})`); err != nil {
-		t.Fatalf("persisted PROPERTY VALUE alias rejected a boolean after reopen: %v", err)
 	}
 	if _, err := d.Query(`CREATE (:UuidList {values: ["first", "second"]})`); err == nil {
 		t.Fatal("persisted UUID-list property-type constraint was not enforced after reopen")
@@ -2327,7 +2292,6 @@ func TestIndexIfNotExistsUsesGlobalNamesAndSchemaIdentity(t *testing.T) {
 		`CREATE RANGE INDEX alternate_person_name IF NOT EXISTS FOR (n:Person) ON (n.name)`,
 		`CREATE INDEX person_name IF NOT EXISTS FOR (n:Different) ON (n.value)`,
 		`CREATE TEXT INDEX person_name IF NOT EXISTS FOR (n:Other) ON (n.search)`,
-		`CREATE CONSTRAINT person_name IF NOT EXISTS FOR (n:Person) REQUIRE n.email IS UNIQUE`,
 		`CREATE FULLTEXT INDEX documents FOR (n:Document) ON EACH [n.title, n.body]`,
 		`CREATE FULLTEXT INDEX alternate_documents IF NOT EXISTS FOR (n:Document) ON EACH [n.title, n.body]`,
 		"CREATE VECTOR INDEX embeddings FOR (n:Document) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",

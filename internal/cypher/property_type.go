@@ -1,0 +1,360 @@
+package cypher
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// propertyType is one alternative of the type that a constraint requires.
+type propertyType struct {
+	name string
+	// elements are the alternatives for the elements of a LIST.
+	elements []propertyType
+	// coordinate and dimension belong to a VECTOR that defines them.
+	coordinate, dimension string
+	notNull               bool
+}
+
+func (t propertyType) String() string {
+	text := t.name
+	if t.name == "LIST" {
+		text += "<" + typeText(t.elements) + ">"
+	}
+	if t.coordinate != "" {
+		text += "<" + t.coordinate + " NOT NULL>"
+	}
+	if t.dimension != "" {
+		text += "(" + t.dimension + ")"
+	}
+	if t.notNull {
+		text += " NOT NULL"
+	}
+	return text
+}
+
+func typeText(alternatives []propertyType) string {
+	texts := make([]string, len(alternatives))
+	for i, alternative := range alternatives {
+		texts[i] = alternative.String()
+	}
+	return strings.Join(texts, " | ")
+}
+
+// typeOrder is the order in which Neo4j writes the alternatives. A property can
+// have the types up to LIST.
+var typeOrder = []string{
+	"BOOLEAN", "STRING", "UUID", "INTEGER8", "INTEGER16", "INTEGER32", "INTEGER", "FLOAT32", "FLOAT", "DATE", "LOCAL TIME",
+	"ZONED TIME", "LOCAL DATETIME", "ZONED DATETIME", "DURATION", "POINT", "VECTOR", "LIST",
+	"NODE", "RELATIONSHIP", "MAP", "PATH", "PROPERTY VALUE", "ANY", "NOTHING", "NULL",
+}
+
+func compareTypes(a, b propertyType) int {
+	dimension := func(t propertyType) int { n, _ := strconv.Atoi(t.dimension); return n }
+	return cmp.Or(
+		cmp.Compare(slices.Index(typeOrder, a.name), slices.Index(typeOrder, b.name)),
+		slices.CompareFunc(a.elements, b.elements, compareTypes),
+		cmp.Compare(slices.Index(typeOrder, a.coordinate), slices.Index(typeOrder, b.coordinate)),
+		cmp.Compare(dimension(a), dimension(b)),
+		strings.Compare(a.String(), b.String()),
+	)
+}
+
+func isPropertyType(name string) bool {
+	return slices.Index(typeOrder, name) <= slices.Index(typeOrder, "LIST")
+}
+
+// normalizeType orders the alternatives and leaves out those without effect.
+func normalizeType(alternatives []propertyType) []propertyType {
+	slices.SortFunc(alternatives, compareTypes)
+	alternatives = slices.CompactFunc(alternatives, func(a, b propertyType) bool { return compareTypes(a, b) == 0 })
+	some := slices.DeleteFunc(slices.Clone(alternatives), func(t propertyType) bool { return t.name == "NOTHING" || t.name == "NULL" })
+	if len(some) == 0 {
+		return alternatives
+	}
+	return some
+}
+
+// invalidPropertyType reports whether a constraint cannot require the type, and
+// the reason if there is one to tell.
+func invalidPropertyType(alternatives []propertyType) (reason string, invalid bool) {
+	for _, t := range alternatives {
+		dimension, _ := strconv.Atoi(t.dimension)
+		switch {
+		case t.notNull || !isPropertyType(t.name):
+			return "", true
+		case t.name == "VECTOR" && (t.coordinate == "" || t.dimension == ""):
+			return " Property type constraints for vectors need to define both coordinate type and dimension.", true
+		case t.name == "VECTOR" && (dimension < 1 || dimension > 4096):
+			return " The dimension of property type constraints for vectors needs to be between 1 and 4096.", true
+		case t.name != "LIST":
+			continue
+		}
+		element := t.elements[0]
+		switch {
+		case len(t.elements) > 1:
+			if slices.ContainsFunc(t.elements, func(t propertyType) bool { return !t.notNull }) {
+				return "", true
+			}
+			return " Lists cannot have a union of types as an inner type.", true
+		case element.name == "LIST":
+			return " Lists cannot have lists as an inner type.", true
+		case element.name == "VECTOR":
+			return " Lists cannot have a vector as an inner type.", true
+		case !isPropertyType(element.name):
+			return "", true
+		case !element.notNull:
+			return " Lists cannot have nullable inner types.", true
+		}
+	}
+	return "", false
+}
+
+var typeNames = map[string]string{
+	"BOOL": "BOOLEAN", "BOOLEAN": "BOOLEAN", "VARCHAR": "STRING", "STRING": "STRING", "INT": "INTEGER", "INTEGER": "INTEGER",
+	"FLOAT": "FLOAT", "DATE": "DATE", "DURATION": "DURATION", "POINT": "POINT", "MAP": "MAP", "NODE": "NODE", "VERTEX": "NODE",
+	"RELATIONSHIP": "RELATIONSHIP", "EDGE": "RELATIONSHIP", "PATH": "PATH", "PATHS": "PATH", "NOTHING": "NOTHING", "NULL": "NULL",
+}
+
+var cypher25TypeNames = map[string]string{
+	"INT64": "INTEGER", "INTEGER64": "INTEGER", "FLOAT64": "FLOAT", "UUID": "UUID", "VECTOR": "VECTOR",
+}
+
+// The words that start a type of more than one word.
+var compoundTypes = map[string]bool{
+	"ANY": true, "ARRAY": true, "LIST": true, "LOCAL": true, "PROPERTY": true, "SIGNED": true, "TIME": true, "TIMESTAMP": true, "ZONED": true,
+}
+
+const (
+	afterType       = "'!', 'ARRAY', 'LIST', 'NOT NULL', 'OPTIONS', '|' or <EOF>"
+	afterListedType = "'!', '>', 'ARRAY', 'LIST', 'NOT NULL' or '|'"
+)
+
+// atType tells which versions have the type that starts at the offset.
+func (p *parser) atType(offset int) (cypher5, cypher25 bool) {
+	t := p.peekN(offset)
+	if t.kind != tIdent && t.kind != tKeyword || t.quoted {
+		return false, false
+	}
+	word := strings.ToUpper(t.text)
+	cypher5 = typeNames[word] != "" || compoundTypes[word] && (word != "PROPERTY" || p.wordAt(offset+1, "value"))
+	return cypher5, cypher5 || cypher25TypeNames[word] != ""
+}
+
+func (p *parser) unexpectedType() *versionedError {
+	return &versionedError{
+		p.unexpected("'ARRAY', 'LIST', 'ANY', 'BOOL', 'BOOLEAN', 'DATE', 'DURATION', 'EDGE', 'FLOAT', 'INT', 'INTEGER', 'LOCAL', 'MAP', 'NODE', 'NOTHING', 'NULL', 'PATH', 'PATHS', 'POINT', 'RELATIONSHIP', 'SIGNED', 'STRING', 'TIME', 'TIMESTAMP', 'PROPERTY VALUE', 'VARCHAR', 'VERTEX' or 'ZONED'"),
+		p.unexpected("'ANY', 'ARRAY', 'BOOL', 'BOOLEAN', 'DATE', 'DURATION', 'EDGE', 'FLOAT', 'FLOAT64', 'INT', 'INT64', 'INTEGER', 'INTEGER64', 'LIST', 'LOCAL', 'MAP', 'NODE', 'NOTHING', 'NULL', 'PATH', 'PATHS', 'POINT', 'RELATIONSHIP', 'SIGNED', 'STRING', 'TIME', 'TIMESTAMP', 'UUID', 'PROPERTY VALUE', 'VARCHAR', 'VECTOR', 'VERTEX' or 'ZONED'"),
+	}
+}
+
+// parsePropertyType reads the type of a constraint, with all its alternatives.
+// The expected text is for a token that can neither end nor continue the type.
+func (p *parser) parsePropertyType(c *SchemaCommand, expected string) ([]propertyType, error) {
+	depth := p.depth
+	defer p.restoreDepth(depth)
+	p.deepen()
+	var alternatives []propertyType
+	for {
+		if cypher5, cypher25 := p.atType(0); !cypher25 {
+			return nil, p.unexpectedType()
+		} else if !cypher5 {
+			c.rejectInCypher5(p.unexpectedType().cypher5)
+		}
+		next, err := p.parseSingleType(c, expected)
+		if err != nil {
+			return nil, err
+		}
+		alternatives = append(alternatives, next...)
+		if !p.at(tPipe) {
+			return normalizeType(alternatives), nil
+		}
+		if cypher5, cypher25 := p.atType(1); !cypher25 {
+			return nil, p.unexpected(expected)
+		} else if !cypher5 {
+			c.rejectInCypher5(p.unexpected(expected))
+		}
+		p.pos++
+	}
+}
+
+// parseSingleType reads a type without | outside of brackets. ANY<...> has
+// several alternatives nevertheless.
+func (p *parser) parseSingleType(c *SchemaCommand, expected string) ([]propertyType, error) {
+	alternatives, err := p.parseNamedType(c, expected)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		switch {
+		case p.at(tBang) || p.wordAt(0, "not") && p.wordAt(1, "null"):
+			if len(alternatives) > 1 {
+				return nil, errors.New("cypher: Closed Dynamic Union Types can not be appended with `NOT NULL`, specify `NOT NULL` on all inner types instead.")
+			}
+			if alternatives[0].notNull {
+				return nil, p.unexpected(expected)
+			}
+			if !p.takeWords("not", "null") {
+				p.pos++
+			}
+			alternatives[0].notNull = true
+		case p.takeWords("list") || p.takeWords("array"):
+			p.deepen()
+			alternatives = []propertyType{{name: "LIST", elements: alternatives}}
+		default:
+			return alternatives, nil
+		}
+	}
+}
+
+func (p *parser) parseNamedType(c *SchemaCommand, expected string) ([]propertyType, error) {
+	word := strings.ToUpper(p.next().text)
+	name := cmp.Or(typeNames[word], cypher25TypeNames[word])
+	switch word {
+	case "LIST", "ARRAY":
+		elements, err := p.parseTypeArgument(c)
+		return []propertyType{{name: "LIST", elements: elements}}, err
+	case "VECTOR":
+		vector, err := p.parseVectorType(expected)
+		return []propertyType{vector}, err
+	case "ANY":
+		inner := strings.ToUpper(p.peek().text)
+		switch {
+		case p.takeWords("property", "value"):
+			name = "PROPERTY VALUE"
+		case p.takeWords("node"), p.takeWords("vertex"), p.takeWords("relationship"), p.takeWords("edge"), p.takeWords("map"):
+			name = typeNames[inner]
+		default:
+			name = "ANY"
+			p.takeWords("value")
+			if p.at(tLt) {
+				return p.parseTypeArgument(c)
+			}
+		}
+	case "PROPERTY":
+		name = "PROPERTY VALUE"
+		p.pos++ // VALUE
+	case "SIGNED":
+		if !p.takeWords("integer") {
+			return nil, p.unexpected("'INTEGER'")
+		}
+		name = "INTEGER"
+	case "LOCAL", "ZONED":
+		switch {
+		case p.takeWords("time"):
+			name = word + " TIME"
+		case p.takeWords("datetime"):
+			name = word + " DATETIME"
+		default:
+			return nil, p.unexpected("'DATETIME' or 'TIME'")
+		}
+	case "TIME", "TIMESTAMP":
+		zone := "LOCAL "
+		if p.wordAt(0, "with") {
+			zone = "ZONED "
+		}
+		if !p.takeWords("with") && !p.takeWords("without") {
+			return nil, p.unexpected("'WITH' or 'WITHOUT'")
+		}
+		if !p.takeWords("timezone") && !p.takeWords("time", "zone") {
+			return nil, p.unexpected("'TIMEZONE' or 'TIME ZONE'")
+		}
+		name = zone + strings.Replace(word, "STAMP", "", 1)
+		if word == "TIMESTAMP" {
+			name = zone + "DATETIME"
+		}
+	}
+	return []propertyType{{name: name}}, nil
+}
+
+func (p *parser) parseTypeArgument(c *SchemaCommand) ([]propertyType, error) {
+	if err := p.take(tLt, "'<'"); err != nil {
+		return nil, err
+	}
+	argument, err := p.parsePropertyType(c, afterListedType)
+	if err != nil {
+		return nil, err
+	}
+	return argument, p.take(tGt, afterListedType)
+}
+
+// parseVectorType reads <coordinate>(dimension) or (dimension, coordinate)
+// after VECTOR. Each part can be missing.
+func (p *parser) parseVectorType(expected string) (propertyType, error) {
+	vector := propertyType{name: "VECTOR"}
+	invalid := p.unexpected("'!', '(', '<', " + strings.TrimPrefix(expected, "'!', "))
+	var valid bool
+	if p.at(tLt) {
+		p.pos++
+		if vector.coordinate, valid = p.takeCoordinateType(); !valid || !p.at(tGt) {
+			return vector, invalid
+		}
+		p.pos++
+	}
+	if !p.at(tLParen) {
+		return vector, nil
+	}
+	p.pos++
+	if p.at(tMinus) {
+		vector.dimension = "-"
+		p.pos++
+	}
+	number := p.next()
+	if _, err := strconv.Atoi(number.text); number.kind != tNumber || err != nil {
+		return vector, invalid
+	}
+	vector.dimension += number.text
+	if p.at(tComma) && vector.coordinate == "" {
+		p.pos++
+		if vector.coordinate, valid = p.takeCoordinateType(); !valid {
+			return vector, invalid
+		}
+	}
+	if !p.at(tRParen) {
+		return vector, invalid
+	}
+	p.pos++
+	return vector, nil
+}
+
+func (p *parser) takeCoordinateType() (name string, valid bool) {
+	word := strings.ToUpper(p.next().text)
+	if word == "SIGNED" {
+		if !p.wordAt(0, "integer") {
+			return "", false
+		}
+		word = strings.ToUpper(p.next().text)
+	}
+	switch word {
+	case "INT8", "INT16", "INT32":
+		word = strings.Replace(word, "INT", "INTEGER", 1)
+	case "INTEGER8", "INTEGER16", "INTEGER32", "FLOAT32":
+	default:
+		word = cmp.Or(typeNames[word], cypher25TypeNames[word])
+		if word != "INTEGER" && word != "FLOAT" {
+			return "", false
+		}
+	}
+	if p.at(tBang) {
+		p.pos++
+	} else {
+		p.takeWords("not", "null")
+	}
+	return word, true
+}
+
+// takePropertyType reads the type and checks that a constraint can require it.
+func (p *parser) takePropertyType(c *SchemaCommand) error {
+	alternatives, err := p.parsePropertyType(c, afterType)
+	if err != nil {
+		return err
+	}
+	c.PropertyType = typeText(alternatives)
+	if reason, invalid := invalidPropertyType(alternatives); invalid {
+		c.propertyType = fmt.Errorf("cypher: Failed to create %s: Invalid property type `%s`.%s", c.Subject("", true), c.PropertyType, reason)
+	}
+	return nil
+}

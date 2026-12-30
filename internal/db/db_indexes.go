@@ -5,78 +5,14 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
-	"reflect"
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
-
-func (d *DB) createConstraint(c uniqueConstraint) (string, error) {
-	d.constraintsMu.Lock()
-	defer d.constraintsMu.Unlock()
-	if c.Name != "" && hasNamedGraphTypeConstraint(d.graphType.Constraints, c.Name) {
-		if c.IfNotExists {
-			return graphTypeConstraintCreateStatementByName(d.graphType.Constraints, c.Name), nil
-		}
-		return "", fmt.Errorf("constraint `%s` already exists", c.Name)
-	}
-	for _, existing := range d.constraints {
-		if existing.Name == c.Name {
-			if c.IfNotExists {
-				return schemaConstraintCreateStatement(existing), nil
-			}
-			return "", fmt.Errorf("constraint `%s` already exists", c.Name)
-		}
-	}
-	for _, existing := range d.constraints {
-		if sameConstraintSchema(existing, c) {
-			if c.IfNotExists {
-				return schemaConstraintCreateStatement(existing), nil
-			}
-			return "", fmt.Errorf("equivalent constraint `%s` already exists", existing.Name)
-		}
-	}
-	for _, existing := range d.graphType.Constraints {
-		if sameGraphTypeConstraintSchema(existing, c) {
-			if c.IfNotExists {
-				return graphTypeConstraintCreateStatement(existing), nil
-			}
-			return "", fmt.Errorf("equivalent graph type constraint `%s` already exists", existing.Name)
-		}
-	}
-	if c.Name == "" {
-		baseName := generatedConstraintName(c)
-		c.Name = baseName
-		for suffix := 1; d.schemaObjectNameExists(c.Name); suffix++ {
-			c.Name = fmt.Sprintf("%s_%d", baseName, suffix)
-		}
-	}
-	if c.Name != "" && d.schemaObjectNameExists(c.Name) {
-		if c.IfNotExists {
-			return d.schemaObjectCreateStatementByName(c.Name), nil
-		}
-		return "", fmt.Errorf("constraint `%s` already exists", c.Name)
-	}
-	next := append(append([]uniqueConstraint(nil), d.constraints...), c)
-	if err := validateGraphTypeConstraintBindings(d.graphType, next); err != nil {
-		return "", err
-	}
-	if err := validateConstraints(d.ds.Graph(), []uniqueConstraint{c}); err != nil {
-		constraintName := constraintCreationDisplayName(c)
-		constraintName = strings.ReplaceAll(constraintName, "'", "''")
-		return "", fmt.Errorf("constraint validation during schema creation: Unable to create '%s'. %w", constraintName, err)
-	}
-	if err := persistConstraintsTo(d.schemaStore, next); err != nil {
-		return "", err
-	}
-	d.constraints = next
-	return "", nil
-}
 
 func constraintCreationDisplayName(constraint uniqueConstraint) string {
 	kind := normalizedConstraintKind(constraint.Kind)
@@ -139,42 +75,6 @@ func generatedConstraintName(constraint uniqueConstraint) string {
 	return "constraint_" + hex.EncodeToString(digest[:8])
 }
 
-func (d *DB) schemaObjectCreateStatementByName(name string) string {
-	for _, entry := range d.indexEntries() {
-		if entry.name == name && entry.owner == nil {
-			return entry.statement()
-		}
-	}
-	for _, constraint := range d.constraints {
-		if constraint.Name == name {
-			return schemaConstraintCreateStatement(constraint)
-		}
-	}
-	return graphTypeConstraintCreateStatementByName(d.graphType.Constraints, name)
-}
-
-func graphTypeConstraintCreateStatementByName(constraints []graphTypeConstraint, name string) string {
-	for _, constraint := range constraints {
-		if constraint.Name == name {
-			return graphTypeConstraintCreateStatement(constraint)
-		}
-	}
-	return ""
-}
-
-func schemaConstraintCreateStatement(constraint uniqueConstraint) string {
-	statement, err := topologyConstraintStatement(constraint)
-	if err != nil {
-		return ""
-	}
-	return statement
-}
-
-var schemaNotificationAliasRE = regexp.MustCompile(`\b(?:n|r)([:.])`)
-var schemaNotificationQuotedIdentifierRE = regexp.MustCompile("`([A-Za-z_][A-Za-z0-9_]*)`")
-var schemaNotificationQuotedOptionKeyRE = regexp.MustCompile("'([A-Za-z_][A-Za-z0-9_.-]*)'(\\s*:)")
-var schemaNotificationIntegerOptionRE = regexp.MustCompile(`(:\s*)([0-9]+)(\s*[,}])`)
-
 func schemaAlreadyExistsNotification(command, existing string) map[string]any {
 	descriptionStatement := strings.TrimPrefix(existing, "CREATE ")
 	descriptionStatement = strings.Replace(descriptionStatement, " IF NOT EXISTS", "", 1)
@@ -212,48 +112,6 @@ func schemaDoesNotExistNotification(kind, name string) map[string]any {
 			"_classification": "SCHEMA", "_severity": "INFORMATION",
 		},
 	}
-}
-
-func canonicalSchemaNotificationStatement(statement string) string {
-	statement = schemaNotificationAliasRE.ReplaceAllString(statement, "e$1")
-	statement = schemaNotificationQuotedIdentifierRE.ReplaceAllString(statement, "$1")
-	statement = schemaNotificationQuotedOptionKeyRE.ReplaceAllString(statement, "`$1`$2")
-	statement = strings.Replace(statement, "CREATE INDEX ", "CREATE RANGE INDEX ", 1)
-	if optionsAt := strings.Index(strings.ToUpper(statement), " OPTIONS "); optionsAt >= 0 {
-		optionClause := statement[optionsAt:]
-		autoParameter := 0
-		optionClause = schemaNotificationIntegerOptionRE.ReplaceAllStringFunc(optionClause, func(match string) string {
-			autoParameter++
-			parts := schemaNotificationIntegerOptionRE.FindStringSubmatch(match)
-			return parts[1] + "$autoint_" + strconv.Itoa(autoParameter) + parts[3]
-		})
-		statement = statement[:optionsAt] + optionClause
-	}
-	if strings.HasPrefix(statement, "CREATE CONSTRAINT ") {
-		statement = strings.ReplaceAll(statement, " IS RELATIONSHIP KEY", " IS KEY")
-		statement = strings.ReplaceAll(statement, " IS NODE KEY", " IS KEY")
-		upper := strings.ToUpper(statement)
-		requirement := strings.Index(upper, " REQUIRE ")
-		if requirement >= 0 {
-			propertyStart := requirement + len(" REQUIRE ")
-			propertyEnd := strings.Index(upper[propertyStart:], " IS ")
-			if propertyEnd >= 0 {
-				propertyEnd += propertyStart
-				property := strings.TrimSpace(statement[propertyStart:propertyEnd])
-				if strings.HasPrefix(property, "e.") && !strings.HasPrefix(property, "(") {
-					statement = statement[:propertyStart] + "(" + property + ")" + statement[propertyEnd:]
-				}
-			}
-		}
-	}
-	return statement
-}
-
-func sameConstraintSchema(left, right uniqueConstraint) bool {
-	leftKind, rightKind := normalizedConstraintKind(left.Kind), normalizedConstraintKind(right.Kind)
-	return normalizedConstraintEntity(left.EntityType) == normalizedConstraintEntity(right.EntityType) &&
-		left.Label == right.Label && reflect.DeepEqual(constraintProperties(left), constraintProperties(right)) &&
-		leftKind == rightKind && left.ValueType == right.ValueType && left.Required == right.Required
 }
 
 func constraintShowOptions(constraint uniqueConstraint) map[string]any {
@@ -301,53 +159,6 @@ func constraintProperties(c uniqueConstraint) []string {
 		return nil
 	}
 	return []string{c.Property}
-}
-
-func sameGraphTypeConstraintSchema(graphConstraint graphTypeConstraint, constraint uniqueConstraint) bool {
-	if graphConstraint.Element != constraint.Label ||
-		graphConstraint.EntityType != normalizedConstraintEntity(constraint.EntityType) ||
-		!reflect.DeepEqual(graphConstraint.Properties, constraintProperties(constraint)) {
-		return false
-	}
-	kind := normalizedConstraintKind(constraint.Kind)
-	switch {
-	case graphConstraint.Key:
-		return kind == "NODE_KEY" || kind == "RELATIONSHIP_KEY"
-	case graphConstraint.Unique:
-		return kind == "NODE_UNIQUENESS" || kind == "RELATIONSHIP_UNIQUENESS"
-	case graphConstraint.Required:
-		return kind == "NODE_PROPERTY_EXISTENCE" || kind == "RELATIONSHIP_PROPERTY_EXISTENCE"
-	case graphConstraint.Type != "":
-		return (kind == "NODE_PROPERTY_TYPE" || kind == "RELATIONSHIP_PROPERTY_TYPE") &&
-			graphConstraint.Type == constraint.ValueType && graphConstraint.Required == constraint.Required
-	default:
-		return false
-	}
-}
-
-func (d *DB) dropConstraint(name string, ifExists bool) (bool, error) {
-	d.constraintsMu.Lock()
-	defer d.constraintsMu.Unlock()
-	next := make([]uniqueConstraint, 0, len(d.constraints))
-	found := false
-	for _, c := range d.constraints {
-		if c.Name == name {
-			found = true
-			continue
-		}
-		next = append(next, c)
-	}
-	if !found {
-		if ifExists {
-			return false, nil
-		}
-		return false, fmt.Errorf("constraint `%s` does not exist", name)
-	}
-	if err := persistConstraintsTo(d.schemaStore, next); err != nil {
-		return false, err
-	}
-	d.constraints = next
-	return true, nil
 }
 
 func (d *DB) showConstraints() *cypher.Result {

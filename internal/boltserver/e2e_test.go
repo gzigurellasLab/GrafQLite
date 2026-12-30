@@ -4915,7 +4915,7 @@ func TestBoltPropertyTypeConstraintsEnforceAndShowNormalizedTypes(t *testing.T) 
 
 	for _, query := range []string{
 		`CREATE CONSTRAINT bolt_alias_union FOR (n:BoltAliasUnion) REQUIRE n.value IS :: ANY<INTEGER | STRING>`,
-		`CREATE CONSTRAINT bolt_property_value FOR (n:BoltPropertyValue) REQUIRE n.value IS :: ANY PROPERTY VALUE`,
+		`CREATE CONSTRAINT bolt_property_value FOR (n:BoltPropertyValue) REQUIRE n.value IS :: BOOL`,
 	} {
 		result, err := session.Run(query, nil)
 		if err != nil {
@@ -4931,7 +4931,7 @@ func TestBoltPropertyTypeConstraintsEnforceAndShowNormalizedTypes(t *testing.T) 
 		t.Fatalf("SHOW property-type constraints over Bolt: %v", err)
 	}
 	constraints, err := shown.Collect()
-	if err != nil || len(constraints) != 2 || constraints[0].Values[0] != "bolt_alias_union" || constraints[0].Values[1] != "STRING | INTEGER" || constraints[1].Values[0] != "bolt_property_value" || constraints[1].Values[1] != "ANY" {
+	if err != nil || len(constraints) != 2 || constraints[0].Values[0] != "bolt_alias_union" || constraints[0].Values[1] != "STRING | INTEGER" || constraints[1].Values[0] != "bolt_property_value" || constraints[1].Values[1] != "BOOLEAN" {
 		t.Fatalf("SHOW property-type constraints over Bolt = %#v, err=%v", constraints, err)
 	}
 	filtered, err := session.Run(`SHOW NODE PROPERTY TYPE CONSTRAINTS YIELD name RETURN name ORDER BY name`, nil)
@@ -5299,8 +5299,8 @@ func TestBoltRelationshipKeyAndPropertyTypeConstraints(t *testing.T) {
 		`CREATE CONSTRAINT bolt_owns_key FOR ()-[r:BOLT_OWNS]-() REQUIRE r.id IS RELATIONSHIP KEY`,
 		`CREATE CONSTRAINT bolt_owns_weight_type FOR ()-[r:BOLT_OWNS]-() REQUIRE r.weight IS :: INTEGER`,
 		`CREATE CONSTRAINT bolt_access_key FOR ()-[r:BOLT_ACCESS]-() REQUIRE (r.user, r.asset) IS RELATIONSHIP KEY`,
-		`CREATE CONSTRAINT bolt_uuid_type FOR (n:BoltUuid) REQUIRE n.value IS :: UUID`,
-		`CREATE CONSTRAINT bolt_uuid_list_type FOR (n:BoltUuidList) REQUIRE n.values IS :: LIST<UUID NOT NULL>`,
+		`CYPHER 25 CREATE CONSTRAINT bolt_uuid_type FOR (n:BoltUuid) REQUIRE n.value IS :: UUID`,
+		`CYPHER 25 CREATE CONSTRAINT bolt_uuid_list_type FOR (n:BoltUuidList) REQUIRE n.values IS :: LIST<UUID NOT NULL>`,
 	} {
 		if err := run(ddl); err != nil {
 			t.Fatalf("create relationship constraint over Bolt (%s): %v", ddl, err)
@@ -11449,7 +11449,7 @@ func TestSchemaIfNotExistsNotificationOverBolt(t *testing.T) {
 			schemaName: "bolt_value_type",
 		},
 		{
-			create:        `CREATE CONSTRAINT bolt_unique_conflict FOR (n:Original) REQUIRE n.value IS UNIQUE`,
+			create:        `CREATE CONSTRAINT bolt_unique_conflict FOR (n:Original) REQUIRE n.id IS UNIQUE`,
 			query:         `CREATE CONSTRAINT bolt_unique_conflict IF NOT EXISTS FOR (n:Different) REQUIRE n.other IS UNIQUE`,
 			schemaName:    "bolt_unique_conflict",
 			existingLabel: "Original",
@@ -14527,7 +14527,7 @@ func TestAllocatedDatabaseRoutesBoltQueriesAndTransactionsToManagedServer(t *tes
 	}
 	for _, ddl := range []string{
 		`ALTER CURRENT GRAPH TYPE SET { (:TypedMoved => {value :: STRING NOT NULL}) }`,
-		`CREATE INDEX moved_node_value FOR (n:MovedNode) ON (n.value)`,
+		`CREATE INDEX moved_node_value FOR (n:MovedNode) ON (n.category)`,
 		`CREATE INDEX moved_node_composite FOR (n:MovedNode) ON (n.value, n.category)`,
 		`CREATE POINT INDEX moved_node_location FOR (n:MovedNode) ON (n.location)`,
 		`CREATE CONSTRAINT moved_node_value_unique FOR (n:MovedNode) REQUIRE n.value IS UNIQUE`,

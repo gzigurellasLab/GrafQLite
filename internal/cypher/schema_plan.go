@@ -9,9 +9,13 @@ import (
 
 // explainSchemaCommand describes a schema command that EXPLAIN does not run.
 func explainSchemaCommand(c *SchemaCommand, version string) map[string]any {
-	operator, details := "CreateIndex", c.definition()
+	what, operator := "INDEX", "Index"
+	if c.Constraint {
+		what, operator = "CONSTRAINT", "Constraint"
+	}
+	operator, details := "Create"+operator, c.definition(version)
 	if c.Drop {
-		operator, details = "DropIndex", "INDEX"+c.nameText()
+		operator, details = strings.Replace(operator, "Create", "Drop", 1), what+c.nameText()
 		if c.Conditional {
 			details += " IF EXISTS"
 		}
@@ -22,7 +26,7 @@ func explainSchemaCommand(c *SchemaCommand, version string) map[string]any {
 	}
 	plan := schemaOperator(operator, details+options)
 	if c.Conditional && !c.Drop {
-		plan["children"] = []any{schemaOperator("DoNothingIfExists(INDEX)", details)}
+		plan["children"] = []any{schemaOperator("DoNothingIfExists("+what+")", details)}
 	}
 	args := plan["args"].(map[string]any)
 	args["planner"], args["planner-impl"] = "ADMINISTRATION", "ADMINISTRATION"
@@ -48,7 +52,10 @@ func (c *SchemaCommand) nameText() string {
 }
 
 // definition writes what the command creates, without its options.
-func (c *SchemaCommand) definition() string {
+func (c *SchemaCommand) definition(version string) string {
+	if c.Constraint {
+		return "CONSTRAINT" + c.nameText() + " FOR " + c.requirement(c.Variable, version)
+	}
 	variable := ""
 	if c.Kind == "LOOKUP" {
 		variable = "n"
@@ -91,6 +98,30 @@ func (c *SchemaCommand) schema(entity, owner string) string {
 		text += " WITH [" + strings.Join(filters, ", ") + "]"
 	}
 	return text
+}
+
+// requirement writes the pattern of a constraint and what it requires.
+func (c *SchemaCommand) requirement(variable, version string) string {
+	variable = neo4jQuoteIdentifier(variable)
+	pattern, kind := variable+":"+quoteNames(c.Tokens, "|"), c.Kind
+	if c.Relationship {
+		pattern = "()-[" + pattern + "]-()"
+	} else {
+		pattern = "(" + pattern + ")"
+	}
+	switch {
+	case kind == "TYPED":
+		kind = ":: " + c.PropertyType
+	case kind == "KEY" && version != "25" && c.Relationship:
+		kind = "RELATIONSHIP KEY"
+	case kind == "KEY" && version != "25":
+		kind = "NODE KEY"
+	}
+	properties := make([]string, len(c.Properties))
+	for i, property := range c.Properties {
+		properties[i] = variable + "." + neo4jQuoteIdentifier(property)
+	}
+	return pattern + " REQUIRE (" + strings.Join(properties, ", ") + ") IS " + kind
 }
 
 func quoteNames(names []string, separator string) string {

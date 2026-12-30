@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -15,16 +14,15 @@ import (
 // beside the durable store makes it survive restart without changing the graph
 // snapshot/WAL format.
 type uniqueConstraint struct {
-	Name        string         `json:"name"`
-	Label       string         `json:"label"`
-	Property    string         `json:"property"`
-	Properties  []string       `json:"properties,omitempty"`
-	Kind        string         `json:"kind,omitempty"`
-	EntityType  string         `json:"entityType,omitempty"`
-	ValueType   string         `json:"valueType,omitempty"`
-	Required    bool           `json:"required,omitempty"`
-	Options     map[string]any `json:"options,omitempty"`
-	IfNotExists bool           `json:"-"`
+	Name       string         `json:"name"`
+	Label      string         `json:"label"`
+	Property   string         `json:"property"`
+	Properties []string       `json:"properties,omitempty"`
+	Kind       string         `json:"kind,omitempty"`
+	EntityType string         `json:"entityType,omitempty"`
+	ValueType  string         `json:"valueType,omitempty"`
+	Required   bool           `json:"required,omitempty"`
+	Options    map[string]any `json:"options,omitempty"`
 }
 
 type propertyIndex struct {
@@ -37,24 +35,6 @@ type propertyIndex struct {
 	EntityType       string         `json:"entityType,omitempty"`
 	IndexConfig      map[string]any `json:"indexConfig,omitempty"`
 }
-
-const schemaIndexIdentifier = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[\p{L}_][\p{L}\p{N}\p{M}\p{Pc}]*)`
-const schemaIndexList = `(?:` + schemaIndexIdentifier + `|[^)])+`
-const constraintCreatePrefix = `(?is)^\s*CREATE\s+CONSTRAINT(?:\s+(` + schemaIndexIdentifier + `))?\s+(IF\s+NOT\s+EXISTS\s+)?FOR\s*`
-
-var (
-	createUniqueConstraintRE                      = regexp.MustCompile(constraintCreatePrefix + `\(\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\)\s+REQUIRE\s+` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `)\s+IS\s+UNIQUE\s*;?\s*$`)
-	createCompositeUniqueConstraintRE             = regexp.MustCompile(constraintCreatePrefix + `\(\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\)\s+REQUIRE\s*\((` + schemaIndexList + `)\)\s+IS\s+UNIQUE\s*;?\s*$`)
-	createRelationshipUniqueConstraintRE          = regexp.MustCompile(constraintCreatePrefix + `\(\s*\)\s*-\[\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\]\s*-\(\s*\)\s+REQUIRE\s+` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `)\s+IS\s+UNIQUE\s*;?\s*$`)
-	createRelationshipCompositeUniqueConstraintRE = regexp.MustCompile(constraintCreatePrefix + `\(\s*\)\s*-\[\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\]\s*-\(\s*\)\s+REQUIRE\s*\((` + schemaIndexList + `)\)\s+IS\s+UNIQUE\s*;?\s*$`)
-	createRelationshipKeyConstraintRE             = regexp.MustCompile(constraintCreatePrefix + `\(\s*\)\s*-\[\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\]\s*-\(\s*\)\s+REQUIRE\s*(?:\((` + schemaIndexList + `)\)|` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `))\s+IS\s+(?:REL(?:ATIONSHIP)?\s+)?KEY\s*;?\s*$`)
-	createExistenceConstraintRE                   = regexp.MustCompile(constraintCreatePrefix + `\(\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\)\s+REQUIRE\s+` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `)\s+IS\s+NOT\s+NULL\s*;?\s*$`)
-	createRelationshipExistenceConstraintRE       = regexp.MustCompile(constraintCreatePrefix + `\(\s*\)\s*-\[\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\]\s*-\(\s*\)\s+REQUIRE\s+` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `)\s+IS\s+NOT\s+NULL\s*;?\s*$`)
-	createTypeConstraintRE                        = regexp.MustCompile(constraintCreatePrefix + `\(\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\)\s+REQUIRE\s+` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `)\s+(?:(?:IS\s*(?:::|TYPED)\s*)|::\s*)(.+?)\s*;?\s*$`)
-	createRelationshipTypeConstraintRE            = regexp.MustCompile(constraintCreatePrefix + `\(\s*\)\s*-\[\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\]\s*-\(\s*\)\s+REQUIRE\s+` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `)\s+(?:(?:IS\s*(?:::|TYPED)\s*)|::\s*)(.+?)\s*;?\s*$`)
-	createNodeKeyConstraintRE                     = regexp.MustCompile(constraintCreatePrefix + `\(\s*` + schemaIndexIdentifier + `\s*:\s*(` + schemaIndexIdentifier + `)\s*\)\s+REQUIRE\s*(?:\((` + schemaIndexList + `)\)|` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `))\s+IS\s+(?:NODE\s+)?KEY\s*;?\s*$`)
-	dropConstraintRE                              = regexp.MustCompile(`(?is)^\s*DROP\s+CONSTRAINT\s+(` + schemaIndexIdentifier + `)(\s+IF\s+EXISTS)?\s*;?\s*$`)
-)
 
 type schemaStore interface {
 	Load(name string) ([]byte, error)
@@ -303,171 +283,6 @@ func loadSchemaListFrom[T any](store schemaStore, name, label string) ([]T, erro
 		return nil, fmt.Errorf("load %s: unsupported catalog version %d", label, catalog.Version)
 	}
 	return catalog.Entries, nil
-}
-
-func constraintStatement(src string) (uniqueConstraint, bool, error) {
-	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(src)), "CREATE CONSTRAINT") {
-		if err := validateConstraintAliasBindings(src); err != nil {
-			return uniqueConstraint{}, true, err
-		}
-		src = constraintSinglePropertyRE.ReplaceAllString(src, "REQUIRE $1 ")
-	}
-	if m := createRelationshipKeyConstraintRE.FindStringSubmatch(src); m != nil {
-		properties := []string{}
-		if strings.TrimSpace(m[4]) != "" {
-			parsed, err := parseConstraintPropertyRefs(m[4], 1)
-			if err != nil {
-				return uniqueConstraint{}, true, err
-			}
-			properties = parsed
-		} else {
-			properties = []string{normalizeSchemaIdentifier(m[5])}
-		}
-		return uniqueConstraint{Name: normalizeSchemaIdentifier(m[1]), IfNotExists: strings.TrimSpace(m[2]) != "", Label: normalizeSchemaIdentifier(m[3]), Properties: properties, Kind: "RELATIONSHIP_KEY", EntityType: "RELATIONSHIP"}, true, nil
-	}
-	if m := createRelationshipTypeConstraintRE.FindStringSubmatch(src); m != nil {
-		valueType := canonicalConstraintPropertyType(m[5])
-		if !validConstraintPropertyType(valueType) {
-			return uniqueConstraint{}, true, fmt.Errorf("unsupported property constraint type %q", valueType)
-		}
-		return uniqueConstraint{Name: normalizeSchemaIdentifier(m[1]), IfNotExists: strings.TrimSpace(m[2]) != "", Label: normalizeSchemaIdentifier(m[3]), Property: normalizeSchemaIdentifier(m[4]), Kind: "RELATIONSHIP_PROPERTY_TYPE", EntityType: "RELATIONSHIP", ValueType: valueType, Required: strings.HasSuffix(valueType, " NOT NULL")}, true, nil
-	}
-	if m := createRelationshipCompositeUniqueConstraintRE.FindStringSubmatch(src); m != nil {
-		properties, err := parseConstraintProperties(m[4])
-		if err != nil {
-			return uniqueConstraint{}, true, err
-		}
-		return uniqueConstraint{Name: m[1], IfNotExists: strings.TrimSpace(m[2]) != "", Label: m[3], Properties: properties, Kind: "RELATIONSHIP_UNIQUENESS", EntityType: "RELATIONSHIP"}, true, nil
-	}
-	if m := createRelationshipUniqueConstraintRE.FindStringSubmatch(src); m != nil {
-		return uniqueConstraint{Name: m[1], IfNotExists: strings.TrimSpace(m[2]) != "", Label: m[3], Property: m[4], Kind: "RELATIONSHIP_UNIQUENESS", EntityType: "RELATIONSHIP"}, true, nil
-	}
-	if m := createCompositeUniqueConstraintRE.FindStringSubmatch(src); m != nil {
-		properties, err := parseConstraintProperties(m[4])
-		if err != nil {
-			return uniqueConstraint{}, true, err
-		}
-		return uniqueConstraint{Name: m[1], IfNotExists: strings.TrimSpace(m[2]) != "", Label: m[3], Properties: properties, Kind: "NODE_UNIQUENESS", EntityType: "NODE"}, true, nil
-	}
-	if m := createUniqueConstraintRE.FindStringSubmatch(src); m != nil {
-		return uniqueConstraint{Name: m[1], IfNotExists: strings.TrimSpace(m[2]) != "", Label: m[3], Property: m[4], Kind: "PROPERTY_UNIQUENESS"}, true, nil
-	}
-	if m := createExistenceConstraintRE.FindStringSubmatch(src); m != nil {
-		return uniqueConstraint{Name: m[1], IfNotExists: strings.TrimSpace(m[2]) != "", Label: m[3], Property: m[4], Kind: "NODE_PROPERTY_EXISTENCE"}, true, nil
-	}
-	if m := createRelationshipExistenceConstraintRE.FindStringSubmatch(src); m != nil {
-		return uniqueConstraint{Name: m[1], IfNotExists: strings.TrimSpace(m[2]) != "", Label: m[3], Property: m[4], Kind: "RELATIONSHIP_PROPERTY_EXISTENCE", EntityType: "RELATIONSHIP"}, true, nil
-	}
-	if m := createTypeConstraintRE.FindStringSubmatch(src); m != nil {
-		valueType := canonicalConstraintPropertyType(m[5])
-		if !validConstraintPropertyType(valueType) {
-			return uniqueConstraint{}, true, fmt.Errorf("unsupported property constraint type %q", valueType)
-		}
-		return uniqueConstraint{Name: m[1], IfNotExists: strings.TrimSpace(m[2]) != "", Label: m[3], Property: m[4], Kind: "NODE_PROPERTY_TYPE", ValueType: valueType, Required: strings.HasSuffix(valueType, " NOT NULL")}, true, nil
-	}
-	if m := createNodeKeyConstraintRE.FindStringSubmatch(src); m != nil {
-		var properties []string
-		if strings.TrimSpace(m[4]) != "" {
-			parsed, err := parseConstraintPropertyRefs(m[4], 1)
-			if err != nil {
-				return uniqueConstraint{}, true, err
-			}
-			properties = parsed
-		} else {
-			properties = []string{normalizeSchemaIdentifier(m[5])}
-		}
-		return uniqueConstraint{Name: m[1], IfNotExists: strings.TrimSpace(m[2]) != "", Label: m[3], Properties: properties, Kind: "NODE_KEY"}, true, nil
-	}
-	upper := strings.ToUpper(strings.TrimSpace(src))
-	if strings.HasPrefix(upper, "CREATE CONSTRAINT") {
-		return uniqueConstraint{}, true, fmt.Errorf("unsupported constraint syntax")
-	}
-	return uniqueConstraint{}, false, nil
-}
-
-var (
-	constraintStatementPrefixRE = regexp.MustCompile(constraintCreatePrefix)
-	constraintRequireKeywordRE  = regexp.MustCompile(`(?is)\bREQUIRE\b`)
-	constraintSinglePropertyRE  = regexp.MustCompile(`(?is)\bREQUIRE\s*\(\s*(` + schemaIndexIdentifier + `\s*\.\s*` + schemaIndexIdentifier + `)\s*\)`)
-	constraintNodeBindingRE     = regexp.MustCompile(`(?is)\bFOR\s*\(\s*(` + schemaIndexIdentifier + `)\s*(?::|\bIS\b)\s*` + schemaIndexIdentifier)
-	constraintRelBindingRE      = regexp.MustCompile(`(?is)\bFOR\s*\(\s*\)\s*-\[\s*(` + schemaIndexIdentifier + `)\s*(?::|\bIS\b)\s*` + schemaIndexIdentifier)
-	constraintPropertyRefRE     = regexp.MustCompile(`(?is)(` + schemaIndexIdentifier + `)\s*\.\s*` + schemaIndexIdentifier)
-)
-
-func validateConstraintAliasBindings(source string) error {
-	prefix := constraintStatementPrefixRE.FindStringIndex(source)
-	if prefix == nil {
-		return nil // The regular constraint parser will report malformed syntax.
-	}
-	require := constraintRequireKeywordRE.FindStringIndex(source)
-	forClause := regexp.MustCompile(`(?is)\bFOR\s*`).FindStringIndex(source)
-	if require == nil || forClause == nil || forClause[0] >= require[0] {
-		return nil
-	}
-	requireIndex := require[0]
-	forSource := source[forClause[0]:requireIndex]
-	pattern := constraintNodeBindingRE
-	if strings.Contains(forSource, "-[") {
-		pattern = constraintRelBindingRE
-	}
-	match := pattern.FindStringSubmatch(forSource)
-	if len(match) < 2 {
-		return nil
-	}
-	forAlias := normalizeSchemaIdentifier(match[1])
-	for _, propertyMatch := range constraintPropertyRefRE.FindAllStringSubmatch(source[requireIndex:], -1) {
-		requireAlias := normalizeSchemaIdentifier(propertyMatch[1])
-		if requireAlias != forAlias {
-			return fmt.Errorf("constraint variable %q in REQUIRE does not match FOR variable %q", requireAlias, forAlias)
-		}
-	}
-	return nil
-}
-
-func validConstraintPropertyType(valueType string) bool {
-	return valueType == "LIST" || validGraphTypeType(valueType)
-}
-
-func canonicalConstraintPropertyType(valueType string) string {
-	valueType = normalizeGraphTypeName(valueType)
-	if strings.HasSuffix(valueType, " NOT NULL") {
-		base := strings.TrimSpace(strings.TrimSuffix(valueType, " NOT NULL"))
-		return canonicalConstraintPropertyType(base) + " NOT NULL"
-	}
-	switch valueType {
-	case "DATETIME":
-		return "ZONED DATETIME"
-	case "TIME":
-		return "ZONED TIME"
-	default:
-		return valueType
-	}
-}
-
-func parseConstraintProperties(raw string) ([]string, error) {
-	return parseConstraintPropertyRefs(raw, 2)
-}
-
-func parseConstraintPropertyRefs(raw string, minimum int) ([]string, error) {
-	partRE := regexp.MustCompile(`(?is)^\s*` + schemaIndexIdentifier + `\s*\.\s*(` + schemaIndexIdentifier + `)\s*$`)
-	// Property identifiers may be backtick-quoted and contain commas. Reuse the
-	// schema-list splitter so only commas outside identifiers delimit entries.
-	parts := splitGraphTypeItems(raw)
-	properties := make([]string, 0, len(parts))
-	for _, part := range parts {
-		m := partRE.FindStringSubmatch(part)
-		if m == nil {
-			return nil, fmt.Errorf("invalid constraint property expression %q", strings.TrimSpace(part))
-		}
-		properties = append(properties, normalizeSchemaIdentifier(m[1]))
-	}
-	if len(properties) < minimum {
-		if minimum == 1 {
-			return nil, fmt.Errorf("key constraint requires at least one property")
-		}
-		return nil, fmt.Errorf("composite constraint requires at least two properties")
-	}
-	return properties, nil
 }
 
 func validateConstraints(g *graph.Graph, constraints []uniqueConstraint) error {

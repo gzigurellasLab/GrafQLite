@@ -446,8 +446,8 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		}
 		var c Clause
 		var err error
-		if wholeQuery && onlyUse(out) && p.atIndexCommand() {
-			c, err = p.parseIndexCommand()
+		if wholeQuery && onlyUse(out) && p.atSchemaCommand() {
+			c, err = p.parseSchemaCommand()
 		} else {
 			c, err = p.parseOneClause()
 		}
@@ -552,10 +552,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		p.pos++
 		return p.parseMatch(false)
 	case p.atKw("create"):
-		if p.wordAt(1, "constraint") && p.peekN(2).kind != tEq {
-			return p.skipAdmin()
-		}
-		if p.atIndexCommand() {
+		if p.atSchemaCommand() {
 			p.pos += 2
 			return nil, p.unexpected("a graph pattern")
 		}

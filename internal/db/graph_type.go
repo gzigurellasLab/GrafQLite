@@ -304,7 +304,7 @@ var (
 	graphTypeBareIdentifierRE  = regexp.MustCompile(fmt.Sprintf(`(?is)^%s$`, graphTypeIdentifier))
 	graphTypeAliasPropertyRE   = regexp.MustCompile(fmt.Sprintf(`(?is)^%s\.(%s)$`, graphTypeIdentifier, graphTypeIdentifier))
 	graphTypeConstraintTypeRE  = regexp.MustCompile(fmt.Sprintf(`(?is)^(?:\(?\s*%s\.%s\s*\)?)\s*(?:(?:IS\s+(?:::|TYPED)\s*)|::\s*)(.+?)\s*$`, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeVectorTypeRE      = regexp.MustCompile(`^VECTOR<(INTEGER8|INTEGER16|INTEGER32|INTEGER64|FLOAT32|FLOAT64)(?: NOT NULL)?>\(([1-9][0-9]*)\)$`)
+	graphTypeVectorTypeRE      = regexp.MustCompile(`^VECTOR<(INTEGER8|INTEGER16|INTEGER32|INTEGER64|INTEGER|FLOAT32|FLOAT64|FLOAT)(?: NOT NULL)?>\(([1-9][0-9]*)\)$`)
 	graphTypeVectorFunctionRE  = regexp.MustCompile(`^VECTOR\(\s*([1-9][0-9]*)\s*,\s*(INTEGER8|INT8|INTEGER16|INT16|INTEGER32|INT32|INTEGER64|INT64|INTEGER|FLOAT32|FLOAT64|FLOAT)\s*\)$`)
 	graphTypeStmtRE            = regexp.MustCompile(`(?is)^\s*ALTER\s+CURRENT\s+GRAPH\s+TYPE\s+(SET|ADD|ALTER|DROP)\s*\{(.*)\}\s*;?\s*$`)
 	graphTypeCypherPrefixRE    = regexp.MustCompile(`(?is)^\s*CYPHER\s+(5|25)(?:\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*[A-Za-z0-9_.-]+)*\s+`)

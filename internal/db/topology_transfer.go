@@ -392,7 +392,7 @@ func snapshotRemoteSchema(alias remoteAlias, database string) (topologySchemaSna
 		kind = topologyConstraintKind(kind, entityType)
 		schema.constraints = append(schema.constraints, uniqueConstraint{
 			Name: name, Label: entities[0], Property: firstTopologyString(properties), Properties: properties,
-			Kind: kind, EntityType: entityType, ValueType: valueType, Required: strings.Contains(strings.ToUpper(valueType), "NOT NULL"),
+			Kind: kind, EntityType: entityType, ValueType: valueType, Required: strings.HasSuffix(strings.ToUpper(valueType), "NOT NULL"),
 		})
 	}
 
@@ -880,17 +880,11 @@ func topologySchemaStatements(schema topologySchemaSnapshot) ([]string, error) {
 		graphTypeStatement = "ALTER CURRENT GRAPH TYPE SET " + specification
 		statements = append(statements, graphTypeStatement)
 	}
-	constraints := append([]uniqueConstraint(nil), schema.constraints...)
-	sort.Slice(constraints, func(i, j int) bool { return constraints[i].Name < constraints[j].Name })
-	for _, constraint := range constraints {
-		if graphTypeStatement != "" && topologyConstraintIsGraphTypeSerializable(constraint) {
-			continue
+	// The graph type holds the constraints too.
+	for _, constraint := range schema.constraints {
+		if !topologyConstraintIsGraphTypeSerializable(constraint) {
+			return nil, fmt.Errorf("constraint %q has unsupported kind %q", constraint.Name, constraint.Kind)
 		}
-		statement, err := topologyConstraintStatement(constraint)
-		if err != nil {
-			return nil, err
-		}
-		statements = append(statements, statement)
 	}
 	indexes := append([]propertyIndex(nil), schema.indexes...)
 	sort.Slice(indexes, func(i, j int) bool { return indexes[i].Name < indexes[j].Name })
@@ -958,48 +952,6 @@ func topologyConstraintIsGraphTypeSerializable(constraint uniqueConstraint) bool
 	default:
 		return false
 	}
-}
-
-func topologyConstraintStatement(constraint uniqueConstraint) (string, error) {
-	entityType := normalizedConstraintEntity(constraint.EntityType)
-	variable, pattern := "n", "(n:"+quoteCypherName(constraint.Label)+")"
-	if entityType == "RELATIONSHIP" {
-		variable, pattern = "r", "()-[r:"+quoteCypherName(constraint.Label)+"]-()"
-	} else if entityType != "NODE" {
-		return "", fmt.Errorf("unsupported constraint entity type %q", entityType)
-	}
-	properties := constraintProperties(constraint)
-	if len(properties) == 0 {
-		return "", fmt.Errorf("constraint %q has no properties", constraint.Name)
-	}
-	refs := make([]string, len(properties))
-	for index, property := range properties {
-		refs[index] = variable + "." + quoteCypherName(property)
-	}
-	requirement := refs[0]
-	if len(refs) > 1 {
-		requirement = "(" + strings.Join(refs, ", ") + ")"
-	}
-	kind := normalizedConstraintKind(constraint.Kind)
-	switch kind {
-	case "NODE_UNIQUENESS", "RELATIONSHIP_UNIQUENESS":
-		requirement += " IS UNIQUE"
-	case "NODE_KEY":
-		requirement += " IS NODE KEY"
-	case "RELATIONSHIP_KEY":
-		requirement += " IS RELATIONSHIP KEY"
-	case "NODE_PROPERTY_EXISTENCE", "RELATIONSHIP_PROPERTY_EXISTENCE":
-		requirement += " IS NOT NULL"
-	case "NODE_PROPERTY_TYPE", "RELATIONSHIP_PROPERTY_TYPE":
-		valueType := constraint.ValueType
-		if constraint.Required && !strings.HasSuffix(strings.ToUpper(valueType), " NOT NULL") {
-			valueType += " NOT NULL"
-		}
-		requirement += " IS :: " + valueType
-	default:
-		return "", fmt.Errorf("constraint %q has unsupported kind %q", constraint.Name, constraint.Kind)
-	}
-	return "CREATE CONSTRAINT " + quoteCypherSchemaName(constraint.Name) + " IF NOT EXISTS FOR " + pattern + " REQUIRE " + requirement, nil
 }
 
 func topologyPropertyIndexStatement(index propertyIndex) (string, error) {
