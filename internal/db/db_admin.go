@@ -78,13 +78,11 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		if current, ok := connection["currentQueryProgress"].(map[string]any); ok {
 			progress = current
 		}
-		queryID := ""
-		if currentQuery != "" {
-			queryID = database + "-query-" + connectionID
-		}
+		number, _ := connection["transactionNumber"].(uint64)
+		queryID, _ := connection["currentQueryId"].(string)
 		row := []any{
 			database,
-			database + "-transaction-" + connectionID,
+			TransactionID(database, connectionID, number),
 			queryID,
 			connectionID,
 			clientAddress,

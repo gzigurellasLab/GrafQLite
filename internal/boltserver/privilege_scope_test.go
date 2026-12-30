@@ -4865,3 +4865,39 @@ func TestGraphTypeAuthorizationRequiresNameManagementOnlyForNewTokens(t *testing
 		t.Fatalf("NAME MANAGEMENT grant did not authorize the new graph-type label: %v", err)
 	}
 }
+
+func TestRemovedPropertyNeedsItsPrivilege(t *testing.T) {
+	for text, property := range map[string]string{
+		"MATCH (n:A) REMOVE n.secret":      "secret",
+		"MATCH (n:A) REMOVE n['secret']":   "secret",
+		"MATCH (n:A) REMOVE n[$key]":       "secret",
+		"MATCH (n:A) REMOVE (n)['secret']": "secret",
+		"MATCH (n:A) REMOVE n[n.name]":     "*",
+	} {
+		query, err := cypher.Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, requirement := range queryPrivilegeRequirements(query, text, cypher.Params{"key": "secret"}) {
+			if requirement.Action == "REMOVE PROPERTY" {
+				got = append(got, requirement.Property)
+			}
+		}
+		if len(got) != 1 || got[0] != property {
+			t.Errorf("%s: needs REMOVE PROPERTY for %q, want %q", text, got, property)
+		}
+	}
+	text := "MATCH (n:A) REMOVE n[n.name]"
+	query, err := cypher.Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := false
+	for _, requirement := range queryPrivilegeRequirements(query, text, nil) {
+		reads = reads || requirement.Action == "READ" && requirement.Property == "name"
+	}
+	if !reads {
+		t.Error("the property that gives the name is read without a privilege")
+	}
+}

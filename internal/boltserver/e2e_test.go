@@ -12151,7 +12151,7 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 	if legacyTargetID == "" {
 		t.Fatal("peer Bolt connection for the legacy transaction procedure was not registered")
 	}
-	transactionID := "gql-transaction-" + legacyTargetID
+	transactionID := server.connectionStates[legacyTargetID].transactionID()
 	legacyKill, err := monitor.Run("CALL dbms.killTransaction($id) YIELD transactionId, username, message RETURN transactionId, username, message", map[string]any{"id": transactionID})
 	if err != nil {
 		t.Fatalf("CALL dbms.killTransaction: %v", err)
@@ -12209,7 +12209,7 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 	if pluralTargetID == "" {
 		t.Fatal("peer Bolt connection for dbms.killTransactions was not registered")
 	}
-	pluralTransactionID := "gql-transaction-" + pluralTargetID
+	pluralTransactionID := server.connectionStates[pluralTargetID].transactionID()
 	killTransactions, err := admin.Run("CALL dbms.killTransactions($ids) YIELD transactionId, username, message RETURN transactionId, username, message", map[string]any{"ids": []string{pluralTransactionID}})
 	if err != nil {
 		t.Fatalf("CALL dbms.killTransactions: %v", err)

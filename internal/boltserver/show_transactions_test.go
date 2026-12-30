@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -82,5 +83,54 @@ func TestShowTransactionsListsOpenTransactions(t *testing.T) {
 	}
 	if rows := others(); len(rows) != 0 {
 		t.Fatalf("a closed transaction is listed: %v", rows)
+	}
+}
+
+func TestTransactionIDsAreUnique(t *testing.T) {
+	uri, cleanup := startServer(t)
+	defer cleanup()
+	driver := newDriver(t, uri)
+	defer driver.Close()
+	peer := driver.NewSession(neo4j.SessionConfig{})
+	defer peer.Close()
+
+	seen := map[any]bool{}
+	begin := func() (neo4j.Transaction, string) {
+		t.Helper()
+		tx, err := peer.BeginTransaction()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Run("UNWIND range(1, 2000) AS x RETURN x", nil); err != nil {
+			t.Fatal(err)
+		}
+		records := runQuery(t, driver, "SHOW TRANSACTIONS YIELD transactionId, currentQueryId, connectionId, currentQuery WHERE currentQuery STARTS WITH 'UNWIND'", nil)
+		if len(records) != 1 {
+			t.Fatalf("got %d transactions, want 1", len(records))
+		}
+		for i, form := range []string{`^gql-transaction-\d+$`, `^query-\d+$`} {
+			id, _ := records[0].Values[i].(string)
+			if !regexp.MustCompile(form).MatchString(id) || seen[id] {
+				t.Errorf("%s is %q: want a new ID like %s", records[0].Keys[i], id, form)
+			}
+			seen[id] = true
+		}
+		if id, _ := records[0].Values[2].(string); !regexp.MustCompile(`^bolt-\d+$`).MatchString(id) {
+			t.Errorf("connectionId is %q", id)
+		}
+		return tx, records[0].Values[0].(string)
+	}
+
+	first, firstID := begin()
+	if err := first.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := begin()
+	terminated := runQuery(t, driver, "TERMINATE TRANSACTION $id", map[string]any{"id": firstID})
+	if message := col(t, terminated[0], "message"); message != "Transaction not found." {
+		t.Errorf("terminating a closed transaction: %v", message)
+	}
+	if err := second.Commit(); err != nil {
+		t.Errorf("the ID of a closed transaction terminated the next one: %v", err)
 	}
 }

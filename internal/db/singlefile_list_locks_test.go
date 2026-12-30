@@ -87,7 +87,7 @@ func TestDatabaseTransactionIDUsesReservedContextAndBoltConnection(t *testing.T)
 	}
 }
 
-func TestListActiveLocksMapsQueryIDsToOnlyTheirTransaction(t *testing.T) {
+func TestListActiveLocksOfOneTransaction(t *testing.T) {
 	database, err := OpenSingleFile(filepath.Join(t.TempDir(), "active-locks.gqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -105,16 +105,16 @@ func TestListActiveLocksMapsQueryIDsToOnlyTheirTransaction(t *testing.T) {
 	defer database.writeLocks.release(ownerTwo)
 
 	want := [][]any{{"EXCLUSIVE", "NODE", int64(7)}}
-	if got := database.ListActiveLocks("gql-query-one"); !reflect.DeepEqual(got, want) {
+	if got := database.ListActiveLocks("gql-transaction-one"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("query-specific lock rows = %#v, want %#v", got, want)
 	}
-	for _, queryID := range []string{"other-query-one", "gql-query-"} {
-		if got := database.ListActiveLocks(queryID); len(got) != 0 {
-			t.Errorf("listActiveLocks(%q) = %#v, want no locks", queryID, got)
+	for _, transactionID := range []string{"other-transaction-one", "gql-transaction-", ""} {
+		if got := database.ListActiveLocks(transactionID); len(got) != 0 {
+			t.Errorf("listActiveLocks(%q) = %#v, want no locks", transactionID, got)
 		}
 	}
 	wantSecond := [][]any{{"EXCLUSIVE", "RELATIONSHIP", int64(9)}}
-	if got := database.ListActiveLocks("gql-query-two"); !reflect.DeepEqual(got, wantSecond) {
+	if got := database.ListActiveLocks("gql-transaction-two"); !reflect.DeepEqual(got, wantSecond) {
 		t.Errorf("second query active locks = %#v, want %#v", got, wantSecond)
 	}
 }
