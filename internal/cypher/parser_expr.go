@@ -91,13 +91,12 @@ func (p *parser) parseComparison() (Expr, error) {
 	// consecutive pair sharing the middle operand; anchor tracks that shared operand.
 	var anchor Expr // non-nil when a chain is active (previous op was chainable)
 	for {
-		t := p.peek()
-		op, isCmp := comparisonOp(t)
+		op, isCmp := comparisonOp(p.peek())
 		if !isCmp {
 			break
 		}
 		p.deepen()
-		p.pos++
+		p.skipComparison()
 		right, err := p.parseContainment()
 		if err != nil {
 			return nil, err
@@ -120,6 +119,16 @@ func (p *parser) parseComparison() (Expr, error) {
 	return left, nil
 }
 
+// skipComparison moves past a comparison operator. The arrow of a<-1 is the
+// operator < and a minus sign, which parseUnary takes from the same token.
+func (p *parser) skipComparison() {
+	if p.at(tArrowL) {
+		p.halfArrow = p.pos + 1
+		return
+	}
+	p.pos++
+}
+
 // comparisonOp reports whether t is a binary comparison operator token and
 // returns its string form. Containment operators (IN, STARTS/ENDS WITH,
 // CONTAINS) are NOT comparisons here; they bind tighter and are parsed by
@@ -130,7 +139,7 @@ func comparisonOp(t token) (string, bool) {
 		return "=", true
 	case tNeq:
 		return "<>", true
-	case tLt:
+	case tLt, tArrowL:
 		return "<", true
 	case tGt:
 		return ">", true
@@ -479,25 +488,52 @@ func (p *parser) parseExponent() (Expr, error) {
 	return left, nil
 }
 
+// parseUnary reads one sign and its operand. Only a number can have a sign of
+// its own after that, which has to be a minus: --1, +-1.
 func (p *parser) parseUnary() (Expr, error) {
+	minus := p.at(tMinus) || p.at(tArrowL) && p.halfArrow == p.pos+1
+	if !minus && !p.at(tPlus) {
+		return p.parsePostfix()
+	}
+	p.pos++
+	p.deepen()
+	if p.at(tPlus) {
+		return nil, fmt.Errorf("cypher: invalid input '+': expected an expression")
+	}
 	if p.at(tMinus) {
 		p.pos++
-		p.deepen()
-		// -9223372036854775808 (and hex/octal equivalents) is MinInt64; the
-		// magnitude 2^63 cannot be represented as a positive int64 literal, so
-		// fold it here rather than negating at evaluation time.
-		if t := p.peek(); t.kind == tNumber && t.val == int64OverflowMag {
-			p.pos++
-			// int64(...) forces the literal to be boxed as int64 (math.MinInt64 defaults to type int).
-			return LitExpr{Val: int64(math.MinInt64)}, nil
+		if !p.at(tNumber) {
+			return nil, fmt.Errorf("cypher: invalid input %s: expected a number", p.peek().String())
 		}
-		x, err := p.parseUnary()
-		if err != nil {
-			return nil, err
+		operand, err := p.parseNegative()
+		if err != nil || !minus {
+			return operand, err
 		}
-		return UnExpr{Op: "-", X: x}, nil
+		return UnExpr{Op: "-", X: operand}, nil
 	}
-	return p.parsePostfix()
+	if minus {
+		return p.parseNegative()
+	}
+	operand, err := p.parsePostfix()
+	if err != nil {
+		return nil, err
+	}
+	return UnExpr{Op: "+", X: operand}, nil
+}
+
+// parseNegative reads the operand of a minus sign.
+func (p *parser) parseNegative() (Expr, error) {
+	// The magnitude 2^63 of the smallest integer is not an integer itself, so
+	// the sign has to be applied here.
+	if t := p.peek(); t.kind == tNumber && t.val == int64OverflowMag {
+		p.pos++
+		return LitExpr{Val: int64(math.MinInt64)}, nil
+	}
+	operand, err := p.parsePostfix()
+	if err != nil {
+		return nil, err
+	}
+	return UnExpr{Op: "-", X: operand}, nil
 }
 
 func (p *parser) parsePostfix() (Expr, error) {
@@ -720,9 +756,7 @@ func (p *parser) parsePrimary() (Expr, error) {
 		return p.parseListOrComp()
 	case tLParen:
 		// A pattern predicate: (n)-[:TYPE]->(m) used as a boolean.
-		if pat, ok, err := p.tryPatternPredicate(); err != nil {
-			return nil, err
-		} else if ok {
+		if pat, ok := p.tryPatternPredicate(); ok {
 			return pat, nil
 		}
 		p.pos++
@@ -979,7 +1013,7 @@ func (p *parser) parseCase() (Expr, error) {
 }
 
 func isExtendedCaseComparatorStart(p *parser) bool {
-	if p.at(tEq) || p.at(tNeq) || p.at(tLt) || p.at(tLe) || p.at(tGt) || p.at(tGe) || p.at(tMatch) {
+	if p.at(tEq) || p.at(tNeq) || p.at(tLt) || p.at(tArrowL) || p.at(tLe) || p.at(tGt) || p.at(tGe) || p.at(tMatch) {
 		return true
 	}
 	return p.at(tColon) || p.atKw("is") || p.atKw("starts") || p.atKw("ends")
@@ -988,11 +1022,9 @@ func isExtendedCaseComparatorStart(p *parser) bool {
 func (p *parser) parseCaseComparator() (CaseComparator, error) {
 	comparison := CaseComparator{Op: "="}
 	switch p.peek().kind {
-	case tEq, tNeq, tLt, tLe, tGt, tGe, tMatch:
-		comparison.Op = map[tokKind]string{
-			tEq: "=", tNeq: "<>", tLt: "<", tLe: "<=", tGt: ">", tGe: ">=", tMatch: "=~",
-		}[p.peek().kind]
-		p.pos++
+	case tEq, tNeq, tLt, tArrowL, tLe, tGt, tGe, tMatch:
+		comparison.Op, _ = comparisonOp(p.peek())
+		p.skipComparison()
 	case tColon:
 		p.pos++
 		if _, err := p.expect(tColon, "':'"); err != nil {
