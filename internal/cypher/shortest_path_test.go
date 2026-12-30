@@ -50,3 +50,37 @@ func TestShortestPathNamesAListOfRelationships(t *testing.T) {
 		}
 	}
 }
+
+func TestShortestPathToTheSameNode(t *testing.T) {
+	g := graph.New()
+	run(t, g, "CREATE (:S {k: 1})-[:R]->(:S {k: 2})-[:R]->(:S {k: 3})")
+	rejected := []string{
+		"MATCH p = shortestPath((a:S {k: 1})-[*]->(b:S)) RETURN p",
+		"MATCH p = shortestPath((a:S {k: 1})-[*]-(a)) RETURN p",
+		"MATCH (a:S {k: 1}) MATCH p = shortestPath((a)-[*0..]-(a)) RETURN p",
+		"MATCH (a:S {k: 1}), (b:S {k: 1}) MATCH p = allShortestPaths((a)-[*]->(b)) RETURN p",
+		"MATCH (a:S {k: 1}) OPTIONAL MATCH p = shortestPath((a)-[*]->(a)) RETURN p",
+		"MATCH (a:S), (b:S), p = shortestPath((a)-[*]->(b)) WHERE a.k <= b.k RETURN p",
+		"MATCH (a:S), (b:S) MATCH p = shortestPath((a)-[*]->(b)) WHERE length(p) > 1 RETURN p",
+		"OPTIONAL MATCH (b:Nope) MATCH p = shortestPath((b)-[*]->(b)) RETURN p",
+	}
+	for _, query := range rejected {
+		if err := runErr(t, g, query); err == nil || !strings.Contains(err.Error(), "does not work when the start and end nodes are the same") {
+			t.Errorf("%s: got %v", query, err)
+		}
+	}
+	for query, want := range map[string]int64{
+		"MATCH p = shortestPath((a:S)-[*]->(b:S)) WHERE a <> b RETURN count(p)":                                3,
+		"MATCH (a:S), (b:S), p = shortestPath((a)-[*]->(b)) WHERE a.k < b.k AND length(p) > 1 RETURN count(p)": 1,
+		"MATCH (a:S) OPTIONAL MATCH p = shortestPath((a)-[*]->(b:S)) WHERE a <> b RETURN count(p)":             3,
+		"MATCH (a:S), (b:S) OPTIONAL MATCH (c:S), p = shortestPath((a)-[*]->(b)) WHERE a <> b RETURN count(p)": 9,
+		"MATCH p = shortestPath((a:S WHERE a.k = 1)-[*]->(b:S WHERE b.k > 1)) RETURN count(p)":                 2,
+		"MATCH (a:S), (b:S) MATCH p = shortestPath((a)-[*0..]->(b)) RETURN count(p)":                           6,
+		"OPTIONAL MATCH (b:Nope) MATCH (a:S), p = shortestPath((a)-[*]->(b)) RETURN count(p)":                  0,
+		"MATCH p = ANY SHORTEST (a:S {k: 1})-[*]->(b:S) RETURN count(p)":                                       2,
+	} {
+		if got := run(t, g, query).Rows[0][0]; got != want {
+			t.Errorf("%s = %v, want %d", query, got, want)
+		}
+	}
+}
