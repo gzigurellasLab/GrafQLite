@@ -4,6 +4,7 @@ go 1.26.12
 
 require (
 	github.com/agentable/go-intl v0.1.0
+	github.com/blevesearch/snowballstem v0.9.0
 	github.com/coreos/go-oidc/v3 v3.19.0
 	github.com/dlclark/regexp2 v1.11.0
 	github.com/go-jose/go-jose/v4 v4.1.6

@@ -17,15 +17,15 @@ func TestLocalizedLightStemmingBranches(t *testing.T) {
 		{"german st", germanLightStem, "kunst", "kun"},
 		{"german invalid s ending", germanLightStem, "haus", "haus"},
 		{"french issement", frenchLightStem, "finissements", "fini"},
-		{"french short issant", frenchLightStem, "agissant", "agissant"},
+		{"french short issant", frenchLightStem, "agissant", "agisant"},
 		{"french x", frenchLightStem, "chevaux", "cheval"},
 		{"french short x", frenchLightStem, "prix", "pri"},
 		{"french plural s", frenchLightStem, "amis", "ami"},
 		{"french ement", frenchLightStem, "nationalement", "national"},
 		{"french issant", frenchLightStem, "finissant", "fini"},
-		{"french ation", frenchLightStem, "organisation", "organis"},
-		{"french ition", frenchLightStem, "répétition", "répét"},
-		{"french double", frenchLightStem, "fille", "fill"},
+		{"french ation", frenchLightStem, "organisation", "organ"},
+		{"french ition", frenchLightStem, "répétition", "repet"},
+		{"french double", frenchLightStem, "fille", "file"},
 		{"italian ie", italianLightStem, "veloci", "veloc"},
 		{"italian ai", italianLightStem, "parlai", "parla"},
 		{"italian short", italianLightStem, "cane", "cane"},
@@ -50,10 +50,10 @@ func TestLocalizedLightStemmingBranches(t *testing.T) {
 func TestFrenchLightNormalizationBranches(t *testing.T) {
 	cases := map[string]string{
 		"folie":   "fol",
-		"hiver":   "hive",
+		"hiver":   "hiv",
 		"route":   "rout",
 		"matinee": "matin",
-		"appell":  "appel",
+		"appell":  "apel",
 	}
 	for in, want := range cases {
 		if got := frenchLightNorm(in); got != want {

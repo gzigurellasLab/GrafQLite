@@ -67,3 +67,37 @@ func TestPorterStem(t *testing.T) {
 		}
 	}
 }
+
+// observedStems has words and the terms that the index of Neo4j has for them.
+//
+//go:embed testdata/stems.jsonl
+var observedStems []byte
+
+func TestStemsOfNeo4j(t *testing.T) {
+	for _, observed := range decode[struct {
+		Analyzer, Word string
+		Terms          []string
+	}](t, observedStems) {
+		got := []string{}
+		for _, token := range Analyze(observed.Analyzer, observed.Word) {
+			got = append(got, token.Text)
+		}
+		if !slices.Equal(got, observed.Terms) {
+			t.Errorf("%s: %s: got %q, want %q", observed.Analyzer, observed.Word, got, observed.Terms)
+		}
+	}
+}
+
+func TestEveryAnalyzerHasADescription(t *testing.T) {
+	for _, name := range AnalyzerNames() {
+		if Description(name) == "" {
+			t.Errorf("%s has none", name)
+		}
+	}
+	if got := len(AnalyzerNames()); got != 45 {
+		t.Errorf("got %d analyzers, want 45", got)
+	}
+	if got := StopWords("dutch"); len(got) != 0 {
+		t.Errorf("got the stop words %q for Dutch, which Neo4j does not list", got)
+	}
+}
