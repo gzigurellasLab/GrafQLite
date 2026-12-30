@@ -46,14 +46,13 @@ func TestParseDurationPreservesWideExplicitTimeComponents(t *testing.T) {
 		{"PT166666666M40S", DurationValue{Seconds: 10_000_000_000}},
 		{"PT-9223372036854775808S", DurationValue{Seconds: -1 << 63}},
 		{"-PT9223372036854775808S", DurationValue{Seconds: -1 << 63}},
-		{"PT90S.", DurationValue{Seconds: 90}},
 	} {
 		got, err := parseDuration(test.input)
 		if err != nil || got != test.want {
 			t.Errorf("parseDuration(%q) = %#v, %v; want %#v", test.input, got, err, test.want)
 		}
 	}
-	for _, invalid := range []string{"PT9223372036854775808S", "PT2562047788015216H"} {
+	for _, invalid := range []string{"PT90S.", "PT9223372036854775808S", "PT2562047788015216H"} {
 		if _, err := parseDuration(invalid); err == nil {
 			t.Errorf("parseDuration(%q) accepted a component outside int64 range", invalid)
 		}

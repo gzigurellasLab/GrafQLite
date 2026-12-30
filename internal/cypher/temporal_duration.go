@@ -2,6 +2,10 @@ package cypher
 
 import (
 	"fmt"
+	"math"
+	"math/big"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -21,356 +25,230 @@ func isWideYearString(s string) bool {
 	return n > 4 && i < len(s) && s[i] == '-'
 }
 
-// addCalendarTime adds a fractional-calendar-unit remainder (in nanoseconds, < one day when called per-component) to the
-// duration, carrying any whole days it represents into the day field. This mirrors Neo4j: a fraction of a month/day/week is
-// converted to time and its integer-day part joins D, whereas explicit H/M/S components are never carried (see addTime).
-func addCalendarTime(d *DurationValue, ns int64) {
-	d.Days += ns / 86_400_000_000_000
-	addTime(d, ns%86_400_000_000_000)
+// durationUnits has the part of a duration that each unit belongs to, and how
+// many of the unit of that part it has: months, days, seconds, nanoseconds.
+var durationUnits = []struct {
+	name   string
+	part   int
+	factor int64
+}{
+	{"years", 0, 12}, {"months", 0, 1},
+	{"weeks", 1, 7}, {"days", 1, 1},
+	{"hours", 2, 3600}, {"minutes", 2, 60}, {"seconds", 2, 1},
+	{"milliseconds", 3, 1_000_000}, {"microseconds", 3, 1_000}, {"nanoseconds", 3, 1},
+}
+
+// durationFromUnits adds the amounts of the units. INTEGER amounts give an
+// exact result. With a FLOAT amount, the fraction of a month or a day goes to
+// the smaller parts.
+func durationFromUnits(amounts map[string]any) (DurationValue, error) {
+	exact, fits := true, true
+	var whole [4]int64
+	var approximate [4]float64
+	add := func(part int, amount, factor int64) {
+		product, first := multiplyIntegers(amount, factor)
+		sum, second := addIntegers(whole[part], product)
+		whole[part], fits = sum, fits && first && second
+	}
+	for _, unit := range durationUnits {
+		switch amount := amounts[unit.name].(type) {
+		case int64:
+			approximate[unit.part] += float64(amount) * float64(unit.factor)
+			if unit.part == 3 {
+				perSecond := 1_000_000_000 / unit.factor
+				add(2, amount/perSecond, 1)
+				add(3, amount%perSecond, unit.factor)
+			} else {
+				add(unit.part, amount, unit.factor)
+			}
+		case float64:
+			approximate[unit.part] += amount * float64(unit.factor)
+			exact = false
+		}
+	}
+	switch {
+	case !exact:
+		return durationApproximate(approximate[0], approximate[1], approximate[2], approximate[3])
+	case !fits:
+		return DurationValue{}, argumentError("Invalid value for duration, will cause overflow.")
+	}
+	return checkedDuration(whole[0], whole[1], whole[2], whole[3])
+}
+
+// durationApproximate moves the fraction of each part to the next one, with
+// the average length of a month.
+func durationApproximate(months, days, seconds, nanos float64) (DurationValue, error) {
+	const (
+		nanosPerSecond   = 1e9
+		nanosPerDay      = secsPerDay * nanosPerSecond
+		avgNanosPerMonth = avgSecsPerMonth * nanosPerSecond
+	)
+	parts := [4]float64{months, days, seconds, nanos}
+	var whole [4]int64
+	for i := range parts {
+		value := parts[i]
+		if math.Abs(value) >= math.MaxInt64 {
+			return DurationValue{}, errIntegerOverflow
+		}
+		// NaN gives zero in this part and in all smaller parts, like in Neo4j.
+		if !math.IsNaN(value) {
+			whole[i] = int64(value)
+		}
+		fraction := value - math.Trunc(value)
+		switch i {
+		case 0:
+			parts[1] += avgNanosPerMonth * fraction / nanosPerDay
+		case 1:
+			parts[2] += nanosPerDay * fraction / nanosPerSecond
+		case 2:
+			parts[3] += nanosPerSecond * fraction
+		}
+	}
+	return checkedDuration(whole[0], whole[1], whole[2], whole[3])
+}
+
+// checkedDuration rejects a duration whose approximate length in seconds does
+// not fit an INTEGER, like Neo4j.
+func checkedDuration(months, days, seconds, nanos int64) (DurationValue, error) {
+	const safe = 1 << 40
+	for _, part := range []int64{months, days, seconds, nanos} {
+		if part < -safe || part > safe {
+			return durationFromBigParts(big.NewInt(months), big.NewInt(days), big.NewInt(seconds), big.NewInt(nanos))
+		}
+	}
+	duration := DurationValue{Months: months, Days: days, Seconds: seconds, Nanos: nanos}
+	duration.normalize()
+	return duration, nil
 }
 
 // normalize carries nanosecond overflow into seconds so Nanos stays within
-// (-1e9, 1e9), matching how map/approximate constructors canonicalize values.
+// (-1e9, 1e9).
 func (d *DurationValue) normalize() {
 	d.Seconds += d.Nanos / 1e9
 	d.Nanos = d.Nanos % 1e9
 }
 
-// decToNanos parses a signed decimal string (e.g. "1.999", "-2", "+3") into an
-// exact nanosecond count without going through float64, so sub-second precision
-// is preserved for round-tripping against integer-constructed durations.
-func decToNanos(num string) (int64, bool) {
-	neg := false
-	if len(num) > 0 && (num[0] == '-' || num[0] == '+') {
-		neg = num[0] == '-'
-		num = num[1:]
+const durationNumber = `([+-]?\d+(?:[.,]\d+)?)`
+
+var (
+	durationWithUnits = regexp.MustCompile(`(?i)^([+-]?)P(?:` + durationNumber + `Y)?(?:` + durationNumber + `M)?(?:` +
+		durationNumber + `W)?(?:` + durationNumber + `D)?(?:T(?:` + durationNumber + `H)?(?:` + durationNumber + `M)?(?:` +
+		durationNumber + `S)?)?$`)
+	durationLikeDate = regexp.MustCompile(`(?i)^(?P<sign>[+-]?)P` +
+		`(?:(?P<years>\d{4})-(?P<months>\d{2})-(?P<days>\d{2})|(?P<years>\d{4})(?P<months>\d{2})(?P<days>\d{2}))?` +
+		`(?:T(?P<hours>\d{2})(?::(?P<minutes>\d{2})(?::(?P<seconds>\d{2}(?:[.,]\d{1,9})?))?|` +
+		`(?P<minutes>\d{2})(?:(?P<seconds>\d{2}(?:[.,]\d{1,9})?))?)?)?$`)
+)
+
+// parseDuration reads the forms P1Y2M3DT4H5M6.7S and P2012-02-02T14:37:21.
+func parseDuration(s string) (DurationValue, error) {
+	invalid := syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a Duration: %q", s))
+	last := s[max(len(s)-1, 0):]
+	if last == "" || strings.ContainsAny(last, "PpTt") {
+		return DurationValue{}, invalid
 	}
-	intPart, fracPart := num, ""
-	if i := strings.IndexByte(num, '.'); i >= 0 {
-		intPart, fracPart = num[:i], num[i+1:]
-	}
-	var iv int64
-	for _, r := range intPart {
-		if r < '0' || r > '9' {
-			return 0, false
+	amounts := map[string]any{}
+	if match := durationWithUnits.FindStringSubmatch(s); match != nil {
+		fraction := false
+		for i, text := range match[2:] {
+			if text == "" {
+				continue
+			}
+			// Only the last amount can have a fraction.
+			if fraction {
+				return DurationValue{}, invalid
+			}
+			fraction = strings.ContainsAny(text, ".,")
+			if err := addDurationAmount(amounts, durationUnits[i].name, match[1], text); err != nil {
+				return DurationValue{}, err
+			}
 		}
-		iv = iv*10 + int64(r-'0')
+		return durationFromUnits(amounts)
 	}
-	var fv int64
-	digits := 0
-	for _, r := range fracPart {
-		if r < '0' || r > '9' {
-			return 0, false
+	match := durationLikeDate.FindStringSubmatch(s)
+	if match == nil {
+		return DurationValue{}, invalid
+	}
+	limits := map[string]float64{"months": 12, "days": 31, "hours": 24, "minutes": 60, "seconds": 60}
+	for i, name := range durationLikeDate.SubexpNames() {
+		if i < 2 || match[i] == "" {
+			continue
 		}
-		if digits < 9 {
-			fv = fv*10 + int64(r-'0')
-			digits++
+		number, _ := strconv.ParseFloat(strings.Replace(match[i], ",", ".", 1), 64)
+		if limit, ok := limits[name]; ok && math.Trunc(number) > limit {
+			return DurationValue{}, argumentError("%s is out of range: %s", name, match[i])
+		}
+		if err := addDurationAmount(amounts, name, match[1], match[i]); err != nil {
+			return DurationValue{}, err
 		}
 	}
-	for digits < 9 { // right-pad the fraction to full nanosecond precision
-		fv *= 10
-		digits++
-	}
-	nanos := iv*1_000_000_000 + fv
-	if neg {
-		nanos = -nanos
-	}
-	return nanos, true
+	return durationFromUnits(amounts)
 }
 
-// addTime accumulates an exact nanosecond amount into d's time part, carrying
-// whole days into the Days component (Neo4j keeps |time| < one day).
-func addTime(d *DurationValue, ns int64) {
-	// The time part is kept whole in the (seconds, nanos) field and never carried into days: Neo4j's DurationValue
-	// stores a raw seconds total that may exceed a day, so e.g. 'PT50H' stays 50 hours rather than becoming P2DT2H.
-	d.Seconds += ns / 1_000_000_000
-	d.Nanos += ns % 1_000_000_000
-	d.normalize()
-}
-
-// durationParser is the stateful scanner for an ISO 8601 duration (P[nY][nM]...[T[nH][nM][nS]]). It accumulates each component's exact
-// nanosecond amount and folds fractional date components into a running month count, so parseDuration can drive it as a thin character loop.
-type durationParser struct {
-	src     string // original input, for error messages
-	d       DurationValue
-	sign    int64
-	num     strings.Builder
-	inTime  bool
-	datePos int // pre-T component position (Y, M, D) for '-'-separated form
-	timePos int // post-T component position (H, M, S) for ':'-separated form
-
-	pendingMonthsNanos int64 // fractional month count across date components, in ns-of-a-month (1e9 = one whole month)
-}
-
-// flushMonthFraction folds any accumulated fractional months into d.Months; the leftover fraction of a month becomes time at the average
-// month length.
-func (p *durationParser) flushMonthFraction() {
-	if p.pendingMonthsNanos == 0 {
-		return
-	}
-	p.d.Months += p.pendingMonthsNanos / 1_000_000_000
-	rem := p.pendingMonthsNanos % 1_000_000_000
-	if rem != 0 { // a fraction of a month becomes time at the average month length; whole days join D.
-		addCalendarTime(&p.d, rem*avgSecsPerMonth)
-	}
-	p.pendingMonthsNanos = 0
-}
-
-// flush applies the accumulated number (in p.num) to the field named by unit, carrying its fraction into finer units exactly. A zero unit
-// signals a dangling number at 'T' and is an error.
-func (p *durationParser) flush(unit byte) error {
-	if p.num.Len() == 0 {
-		return nil
-	}
-	text := p.num.String()
-	p.num.Reset()
-	if unit == 'H' || unit == 'S' || unit == 'M' && p.inTime {
-		whole, fractionalNanos, ok := parseDurationDecimalParts(text, p.sign)
-		if !ok {
-			return fmt.Errorf("cypher: invalid duration %q", p.src)
-		}
-		secondsPerUnit := int64(1)
-		switch unit {
-		case 'H':
-			secondsPerUnit = 3600
-		case 'M':
-			secondsPerUnit = 60
-		}
-		wholeSeconds, ok := multiplyDurationInt64(whole, secondsPerUnit)
-		if !ok {
-			return fmt.Errorf("cypher: duration %q is outside the supported range", p.src)
-		}
-		fractionProduct := fractionalNanos * secondsPerUnit // strictly less than 3.6e12
-		fractionSeconds := fractionProduct / 1_000_000_000
-		fractionRemainder := fractionProduct % 1_000_000_000
-		if !addDurationInt64(&wholeSeconds, fractionSeconds) || !addDurationInt64(&p.d.Seconds, wholeSeconds) {
-			return fmt.Errorf("cypher: duration %q is outside the supported range", p.src)
-		}
-		p.d.Nanos += fractionRemainder
-		if !addDurationInt64(&p.d.Seconds, p.d.Nanos/1_000_000_000) {
-			return fmt.Errorf("cypher: duration %q is outside the supported range", p.src)
-		}
-		p.d.Nanos %= 1_000_000_000
-		return nil
-	}
-	nanos, ok := decToNanos(text) // exact nanosecond amount (sign included), for this component's unit
-	if !ok {
-		return fmt.Errorf("cypher: invalid duration %q", p.src)
-	}
-	nanos, ok = multiplyDurationInt64(nanos, p.sign)
-	if !ok {
-		return fmt.Errorf("cypher: duration %q is outside the supported range", p.src)
-	}
-	iu := nanos / 1_000_000_000
-	fracNanos := nanos - iu*1_000_000_000 // fractional part of this component, in nanoseconds (signed)
-	switch unit {
-	case 'Y': // year = 12 months; whole years and their fraction fold into the month count.
-		p.pendingMonthsNanos += iu*12*1_000_000_000 + fracNanos*12
-	case 'M': // calendar month (date part) or time minute.
-		if p.inTime {
-			addTime(&p.d, nanos*60)
+// addDurationAmount reads the amount of a unit. The decimals of the seconds are
+// nanoseconds, so that they are exact.
+func addDurationAmount(amounts map[string]any, unit, sign, text string) error {
+	if sign == "-" {
+		if rest, negative := strings.CutPrefix(text, "-"); negative {
+			text = rest
 		} else {
-			p.pendingMonthsNanos += iu*1_000_000_000 + fracNanos
+			text = "-" + strings.TrimPrefix(text, "+")
 		}
-	case 'D': // day: whole days stay in the field; a fractional day (always < one day) joins the time part.
-		p.d.Days += iu
-		addCalendarTime(&p.d, fracNanos*secsPerDay)
-	case 'W': // week = 7 days; a fractional week's whole-day portion is carried into D (P2.5W -> P17DT12H).
-		p.d.Days += 7 * iu
-		addCalendarTime(&p.d, fracNanos*secsPerWeek)
-	case 'H':
-		addTime(&p.d, nanos*3600)
-	case 'S':
-		addTime(&p.d, nanos)
-	default: // includes the flush(0) at 'T' with a dangling number
-		return fmt.Errorf("cypher: invalid duration %q", p.src)
+	}
+	whole, fraction, hasFraction := strings.Cut(strings.Replace(text, ",", ".", 1), ".")
+	if hasFraction && unit != "seconds" {
+		amount, err := strconv.ParseFloat(whole+"."+fraction, 64)
+		if err != nil {
+			return errIntegerOverflow
+		}
+		amounts[unit] = amount
+		return nil
+	}
+	amount, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil {
+		return argumentError("Invalid value for duration, will cause overflow. Value was %s=%s", unit, whole)
+	}
+	amounts[unit] = amount
+	if hasFraction {
+		if len(fraction) > 9 {
+			return syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a Duration: %q has more than nine decimals", text))
+		}
+		nanos := decimalNumber((fraction + "00000000")[:9])
+		if whole[0] == '-' {
+			nanos = -nanos
+		}
+		amounts["nanoseconds"] = nanos
 	}
 	return nil
 }
 
-// parseDurationDecimalParts reads an ISO component without converting its
-// whole-unit portion to nanoseconds. That distinction lets hour/second
-// components represent the full int64 seconds range rather than overflowing
-// at approximately 292 years during an intermediate multiplication.
-func parseDurationDecimalParts(text string, overallSign int64) (whole, fractionalNanos int64, ok bool) {
-	componentNegative := false
-	if strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+") {
-		componentNegative = text[0] == '-'
-		text = text[1:]
+// durationFromMap returns the value of duration({days: 1}).
+func durationFromMap(m map[string]any) (any, error) {
+	if len(m) == 0 {
+		return nil, argumentError("At least one temporal unit must be specified.")
 	}
-	integerPart, fractionPart, hasFraction := strings.Cut(text, ".")
-	if integerPart == "" {
-		integerPart = "0"
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
 	}
-	negative := componentNegative != (overallSign < 0)
-	if negative {
-		integerPart = "-" + integerPart
-	}
-	whole, err := strconv.ParseInt(integerPart, 10, 64)
-	if err != nil {
-		return 0, 0, false
-	}
-	if hasFraction {
-		var digits int
-		for _, char := range fractionPart {
-			if char < '0' || char > '9' {
-				return 0, 0, false
-			}
-			if digits < 9 {
-				fractionalNanos = fractionalNanos*10 + int64(char-'0')
-				digits++
-			}
+	// The names ignore the case. For {Days: 2, days: 1}, days is the last one.
+	slices.Sort(keys)
+	amounts := map[string]any{}
+	for _, key := range keys {
+		name := strings.ToLower(key)
+		known := false
+		for _, unit := range durationUnits {
+			known = known || unit.name == name
 		}
-		for digits < 9 {
-			fractionalNanos *= 10
-			digits++
+		if !known {
+			return nil, fmt.Errorf("cypher: Unknown field: %s", key)
 		}
-	}
-	if negative {
-		fractionalNanos = -fractionalNanos
-	}
-	return whole, fractionalNanos, true
-}
-
-func multiplyDurationInt64(value, multiplier int64) (int64, bool) {
-	maxInt64 := int64(^uint64(0) >> 1)
-	minInt64 := -maxInt64 - 1
-	switch {
-	case value == 0 || multiplier == 0:
-		return 0, true
-	case value > 0 && multiplier > 0 && value > maxInt64/multiplier:
-		return 0, false
-	case value > 0 && multiplier < 0 && multiplier < minInt64/value:
-		return 0, false
-	case value < 0 && multiplier > 0 && value < minInt64/multiplier:
-		return 0, false
-	case value < 0 && multiplier < 0 && value < maxInt64/multiplier:
-		return 0, false
-	}
-	return value * multiplier, true
-}
-
-func addDurationInt64(value *int64, addend int64) bool {
-	maxInt64 := int64(^uint64(0) >> 1)
-	minInt64 := -maxInt64 - 1
-	if addend > 0 && *value > maxInt64-addend || addend < 0 && *value < minInt64-addend {
-		return false
-	}
-	*value += addend
-	return true
-}
-
-func parseDuration(s string) (DurationValue, error) {
-	// ISO 8601 duration: P[nY][nM]...[T[nH][nM][nS]]. Components may carry a fraction or be '-'-separated
-	// ('P2012-02-02T14:37:21.545'). Fractional values are carried into finer units exactly, matching Neo4j's
-	// DurationValue.parse: fractional years/months first fold into a running month count (so P0.5Y is 6 months),
-	// the leftover fraction of a month becomes time via the average month length, and whole days/weeks stay in the
-	// day field while their fractions join the time part. The time part itself is never carried into days.
-	// Neo4j accepts a sign before the complete ISO duration as well as signs
-	// on individual components (for example -P2DT0.5S). Apply that outer sign
-	// during component parsing so the negative int64 endpoint need not first be
-	// represented as an overflowing positive magnitude.
-	sign := int64(1)
-	if len(s) > 0 && (s[0] == '-' || s[0] == '+') {
-		if s[0] == '-' {
-			sign = -1
-		}
-		s = s[1:]
-	}
-	if len(s) == 0 || s[0] != 'P' {
-		return DurationValue{}, fmt.Errorf("cypher: invalid duration %q", s)
-	}
-	p := &durationParser{src: s, d: DurationValue{}, sign: sign}
-	body := s[1:]
-	for i := 0; i < len(body); i++ {
-		ch := body[i]
-		switch {
-		case ch >= '0' && ch <= '9' || ch == '.' || ch == '+':
-			p.num.WriteByte(ch)
-		case ch == '-':
-			if !p.inTime && p.num.Len() > 0 { // separator, not a sign
-				u := byte('D')
-				switch p.datePos {
-				case 0:
-					u = 'Y'
-				case 1:
-					u = 'M'
-				}
-				p.datePos++
-				if err := p.flush(u); err != nil {
-					return DurationValue{}, err
-				}
-			} else { // sign of a negative component
-				p.num.WriteByte(ch)
-			}
-		case ch == 'T':
-			p.flushMonthFraction()
-			if !p.inTime && p.num.Len() > 0 { // trailing date component before T
-				u := byte('D')
-				switch p.datePos {
-				case 0:
-					u = 'Y'
-				case 1:
-					u = 'M'
-				}
-				p.datePos++
-				if err := p.flush(u); err != nil {
-					return DurationValue{}, err
-				}
-			} else if err := p.flush(0); err != nil {
-				return DurationValue{}, err
-			}
-			p.inTime = true
-			p.timePos = 0
-		case ch == ':': // time separator with implicit H/M/S positions
-			if p.inTime && p.num.Len() > 0 {
-				u := byte('S')
-				switch p.timePos {
-				case 0:
-					u = 'H'
-				case 1:
-					u = 'M'
-				}
-				p.timePos++
-				if err := p.flush(u); err != nil {
-					return DurationValue{}, err
-				}
-			} else if err := p.flush(ch); err != nil {
-				return DurationValue{}, err
-			}
+		switch m[key].(type) {
+		case int64, float64:
+			amounts[name] = m[key]
 		default:
-			if err := p.flush(ch); err != nil {
-				return DurationValue{}, err
-			}
+			return nil, typeError("%s must be a number value, but was %s", name, typeName(m[key]))
 		}
 	}
-	p.flushMonthFraction() // date-only duration: fold any pending fractional months at the end.
-	if p.num.Len() > 0 {   // trailing component without an explicit unit
-		u := byte(0)
-		switch {
-		case !p.inTime:
-			switch p.datePos {
-			case 0:
-				u = 'Y'
-			case 1:
-				u = 'M'
-			default:
-				u = 'D'
-			}
-		case p.timePos == 0:
-			u = 'H'
-		case p.timePos == 1:
-			u = 'M'
-		default:
-			u = 'S'
-		}
-		if err := p.flush(u); err != nil {
-			return DurationValue{}, err
-		}
-		p.flushMonthFraction()
-		p.d.normalize()
-		return p.d, nil
-	}
-	p.d.normalize()
-	return p.d, nil
+	return durationFromUnits(amounts)
 }

@@ -34,14 +34,14 @@ func TestDurationPatternParsing(t *testing.T) {
 }
 
 func TestDurationPatternRejectsApproximationOverflow(t *testing.T) {
-	if _, err := parseDurationWithPattern("9007199254740993", "d"); err == nil || !strings.Contains(err.Error(), "invalid value for duration, will cause overflow") {
+	if _, err := parseDurationWithPattern("9007199254740993", "d"); err == nil || !strings.Contains(err.Error(), "Invalid value for duration, will cause overflow") {
 		t.Fatalf("overflowing day component error = %v, want duration overflow", err)
 	}
 	result, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN toString(duration('9007199254740993', 's'))`))
 	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{"PT2501999792983H36M33S"}}) {
 		t.Fatalf("large integral duration query = %#v, %v", result, err)
 	}
-	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN duration('9007199254740993', 'd')`)); err == nil || !strings.Contains(err.Error(), "invalid value for duration, will cause overflow") {
+	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN duration('9007199254740993', 'd')`)); err == nil || !strings.Contains(err.Error(), "Invalid value for duration, will cause overflow") {
 		t.Fatalf("overflowing duration query error = %v, want duration overflow", err)
 	}
 }

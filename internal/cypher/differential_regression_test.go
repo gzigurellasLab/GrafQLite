@@ -46,7 +46,7 @@ func TestDifferentialNegativeDurationSubsecond(t *testing.T) {
 	}
 }
 
-func TestMultiplyDurationInt64SignedOverflow(t *testing.T) {
+func TestMultiplyIntegersSignedOverflow(t *testing.T) {
 	max := int64(^uint64(0) >> 1)
 	min := -max - 1
 	for _, test := range []struct {
@@ -65,9 +65,9 @@ func TestMultiplyDurationInt64SignedOverflow(t *testing.T) {
 		{value: min, multiplier: 2, wantOK: false},
 		{value: min, multiplier: -1, wantOK: false},
 	} {
-		got, ok := multiplyDurationInt64(test.value, test.multiplier)
-		if got != test.want || ok != test.wantOK {
-			t.Errorf("multiplyDurationInt64(%d, %d) = (%d, %t), want (%d, %t)", test.value, test.multiplier, got, ok, test.want, test.wantOK)
+		got, ok := multiplyIntegers(test.value, test.multiplier)
+		if ok != test.wantOK || ok && got != test.want {
+			t.Errorf("multiplyIntegers(%d, %d) = (%d, %t), want (%d, %t)", test.value, test.multiplier, got, ok, test.want, test.wantOK)
 		}
 	}
 }

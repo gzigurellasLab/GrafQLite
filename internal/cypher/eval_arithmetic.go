@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"math"
+	"math/big"
 	"time"
 )
 
@@ -14,14 +15,26 @@ func arith(op string, a, b any) (any, error) {
 	}
 	// Temporal + duration arithmetic.
 	if op == "+" || op == "-" {
+		if first, ok := a.(DurationValue); ok {
+			if second, ok := b.(DurationValue); ok {
+				sum, err := addDurations(first, second, op == "-")
+				if err != nil {
+					return nil, err
+				}
+				return sum, nil
+			}
+		}
 		if r, ok := temporalAddDuration(a, b, op == "-"); ok {
 			return r, nil
 		}
 	}
 	// duration * number / duration / number.
 	if op == "*" || op == "/" {
-		if r, ok := durationScale(a, b, op == "/"); ok {
-			return r, nil
+		if _, ok := b.(DurationValue); ok && op == "*" {
+			a, b = b, a
+		}
+		if r, ok, err := durationScale(a, b, op == "/"); ok {
+			return r, err
 		}
 	}
 	if op == "+" || op == "||" {
@@ -190,20 +203,6 @@ func addMonthsClamped(t time.Time, months int) time.Time {
 }
 
 func temporalAddDuration(a, b any, subtract bool) (any, bool) {
-	// duration ± duration.
-	if da, ok := a.(DurationValue); ok {
-		if db, ok := b.(DurationValue); ok {
-			if subtract {
-				db.Months = -db.Months
-				db.Days = -db.Days
-				db.Seconds = -db.Seconds
-				db.Nanos = -db.Nanos
-			}
-			res := DurationValue{Months: da.Months + db.Months, Days: da.Days + db.Days, Seconds: da.Seconds + db.Seconds, Nanos: da.Nanos + db.Nanos}
-			res.normalize()
-			return res, true
-		}
-	}
 	// temporal ± duration.
 	ta := temporalTime(a)
 	if ta == nil {
@@ -246,33 +245,52 @@ func temporalAddDuration(a, b any, subtract bool) (any, bool) {
 	return nil, false
 }
 
-// durationScale multiplies or divides a duration by a number.
-func durationScale(a, b any, divide bool) (any, bool) {
+// addDurations adds each part, or subtracts it.
+func addDurations(a, b DurationValue, subtract bool) (DurationValue, error) {
+	parts := [][2]int64{{a.Months, b.Months}, {a.Days, b.Days}, {a.Seconds, b.Seconds}, {a.Nanos, b.Nanos}}
+	var sums [4]*big.Int
+	for i, part := range parts {
+		sums[i] = big.NewInt(part[1])
+		if subtract {
+			sums[i].Neg(sums[i])
+		}
+		sums[i].Add(sums[i], big.NewInt(part[0]))
+	}
+	return durationFromBigParts(sums[0], sums[1], sums[2], sums[3])
+}
+
+// durationScale multiplies or divides a duration by a number. It reports false
+// if a is not a duration, or b not a number.
+func durationScale(a, b any, divide bool) (any, bool, error) {
 	d, ok := a.(DurationValue)
 	if !ok {
-		return nil, false
-	}
-	if !divide {
-		// Neo4j DurationValue.mul: an integral factor multiplies each
-		// component exactly; a floating-point factor uses approximate().
-		if iv, ok := b.(int64); ok {
-			return DurationValue{Months: d.Months * iv, Days: d.Days * iv, Seconds: d.Seconds * iv, Nanos: d.Nanos * iv}, true
-		}
+		return nil, false, nil
 	}
 	n, ok := toFloat(b)
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
-	f := n
-	if divide {
-		if n == 0 {
-			return nil, true
+	if factor, ok := b.(int64); ok {
+		if divide && factor == 0 {
+			return nil, true, fmt.Errorf("cypher: division by zero")
 		}
-		f = 1.0 / n
+		if !divide {
+			var products [4]*big.Int
+			for i, part := range []int64{d.Months, d.Days, d.Seconds, d.Nanos} {
+				products[i] = new(big.Int).Mul(big.NewInt(part), big.NewInt(factor))
+			}
+			product, err := durationFromBigParts(products[0], products[1], products[2], products[3])
+			return product, true, err
+		}
 	}
-	// Neo4j div() always uses approximate(months/n, days/n, seconds/n, nanos/n);
-	// mul() by float uses approximate too.
-	return durationApproximate(float64(d.Months)*f, float64(d.Days)*f, float64(d.Seconds)*f, float64(d.Nanos)*f), true
+	scale := func(part int64) float64 {
+		if divide {
+			return float64(part) / n
+		}
+		return float64(part) * n
+	}
+	scaled, err := durationApproximate(scale(d.Months), scale(d.Days), scale(d.Seconds), scale(d.Nanos))
+	return scaled, true, err
 }
 
 func toFloat(v any) (float64, bool) {

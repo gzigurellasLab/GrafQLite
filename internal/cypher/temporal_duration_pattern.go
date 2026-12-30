@@ -60,7 +60,7 @@ func parseDurationWithPattern(input, pattern string) (DurationValue, error) {
 			nanos += value * 1_000_000
 		}
 	}
-	return durationApproximate(months, days, seconds, nanos), nil
+	return durationApproximate(months, days, seconds, nanos)
 }
 
 // parseIntegralDurationPattern keeps whole-valued duration components exact.
@@ -115,13 +115,20 @@ func parseIntegralDurationPattern(fields []durationPatternField, values []string
 		}
 		target.Add(target, component)
 	}
+	duration, err := durationFromBigParts(months, days, seconds, nanos)
+	return duration, true, err
+}
+
+// durationFromBigParts returns an error if a part of the duration, or its
+// approximate length in seconds, does not fit an INTEGER.
+func durationFromBigParts(months, days, seconds, nanos *big.Int) (DurationValue, error) {
 	secondsPerNano := big.NewInt(1_000_000_000)
 	nanoSeconds, nanoRemainder := new(big.Int), new(big.Int)
 	nanoSeconds.QuoRem(nanos, secondsPerNano, nanoRemainder)
 	seconds.Add(seconds, nanoSeconds)
 	for _, value := range []*big.Int{months, days, seconds, nanoRemainder} {
 		if !value.IsInt64() {
-			return DurationValue{}, true, durationOverflowError(months, days, seconds, nanoRemainder)
+			return DurationValue{}, durationOverflowError(months, days, seconds, nanoRemainder)
 		}
 	}
 	// Neo4j rejects durations whose approximate second count overflows even
@@ -130,15 +137,15 @@ func parseIntegralDurationPattern(fields []durationPatternField, values []string
 	approximateSeconds.Add(approximateSeconds, new(big.Int).Mul(days, big.NewInt(86_400)))
 	approximateSeconds.Add(approximateSeconds, seconds)
 	if !approximateSeconds.IsInt64() {
-		return DurationValue{}, true, durationOverflowError(months, days, seconds, nanoRemainder)
+		return DurationValue{}, durationOverflowError(months, days, seconds, nanoRemainder)
 	}
 	return DurationValue{
 		Months: months.Int64(), Days: days.Int64(), Seconds: seconds.Int64(), Nanos: nanoRemainder.Int64(),
-	}, true, nil
+	}, nil
 }
 
 func durationOverflowError(months, days, seconds, nanos *big.Int) error {
-	return fmt.Errorf("cypher: invalid value for duration, will cause overflow. Value was months=%s, days=%s, seconds=%s, nanos=%s", months, days, seconds, nanos)
+	return argumentError("Invalid value for duration, will cause overflow. Value was months=%s, days=%s, seconds=%s, nanos=%s", months, days, seconds, nanos)
 }
 
 func compileDurationPattern(pattern string) (*regexp.Regexp, []durationPatternField, error) {
