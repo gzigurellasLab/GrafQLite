@@ -52,6 +52,8 @@ func (p *parser) skipAdmin() (Clause, error) {
 // clause follows (or a yield is given), the exposed columns are bound for later clauses;
 // otherwise it is a standalone call and Parse appends an implicit RETURN of those columns.
 func (p *parser) parseCallClause() (Clause, error) {
+	first := p.clauseStart(p.pos - 1)
+	optional := first < p.pos-1
 	var scope []string
 	if p.at(tLParen) {
 		// Cypher 25: CALL (p, q) { ... }. Keep an explicit empty slice for
@@ -115,6 +117,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
+		p.noteDeprecated(p.toks[first].start, deprecatedSubquery(clauses, optional))
 		return p.parseSubquerySuffix(SubqueryClause{Clauses: clauses, Source: p.subquerySource(open, close)})
 	}
 	namePart, err := p.expectName("procedure name")
@@ -131,6 +134,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 		name += "." + suffix
 	}
 
+	p.noteDeprecated(p.toks[first].start, deprecatedProcedure(name))
 	var args []Expr
 	argsProvided := false
 	if p.at(tLParen) {
@@ -467,4 +471,13 @@ func (p *parser) synthesizeStandaloneCall(q *Query) {
 		return
 	}
 	q.Clauses = append(q.Clauses, ReturnClause{Projection: Projection{Items: items}})
+}
+
+// clauseStart returns the position of the first word of the clause whose main
+// word is at the given one: OPTIONAL belongs to the clause.
+func (p *parser) clauseStart(at int) int {
+	if at > 0 && p.toks[at-1].kind == tKeyword && strings.EqualFold(p.toks[at-1].text, "optional") {
+		return at - 1
+	}
+	return at
 }

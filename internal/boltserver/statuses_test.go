@@ -7,7 +7,7 @@ import (
 
 func TestSummaryStatusesDependOnTheBoltVersion(t *testing.T) {
 	warning := map[string]any{
-		"gql_status": "01N00", "neo4j_code": featureDeprecationCode, "title": "t", "description": "d", "status_description": "s",
+		"gql_status": "01N00", "neo4j_code": "Neo.ClientNotification.Statement.FeatureDeprecationWarning", "title": "t", "description": "d", "status_description": "s",
 		"diagnostic_record": map[string]any{"_classification": "DEPRECATION", "_severity": "WARNING"},
 	}
 	schema := map[string]any{

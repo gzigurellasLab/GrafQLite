@@ -38,6 +38,8 @@ type Query struct {
 	names []nameRead
 	// matches are the MATCH clauses with several patterns, by position.
 	matches map[int]matchRead
+	// deprecations are the places that may use something deprecated.
+	deprecations map[int]deprecatedUse
 
 	// Parsed for Neo4j/Cypher source compatibility. Planner names are validated
 	// against the embedded planner's supported modes; runtime remains metadata.

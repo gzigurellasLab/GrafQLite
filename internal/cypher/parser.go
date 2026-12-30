@@ -21,8 +21,9 @@ type parser struct {
 	halfArrow               int                    // position after the arrow whose "<" is read, see skipComparison
 	patterns                map[int]patternAttempt // by position, see tryPattern
 	names                   []nameRead
-	matches                 map[int]matchRead // by position, see readMatch
-	allowMultiPathSelectors bool              // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
+	matches                 map[int]matchRead     // by position, see readMatch
+	deprecations            map[int]deprecatedUse // by position, see noteDeprecated
+	allowMultiPathSelectors bool                  // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
@@ -37,12 +38,12 @@ func Parse(src string) (query *Query, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{toks: toks, src: src}
+	p := &parser{toks: toks, src: src, matches: map[int]matchRead{}, deprecations: map[int]deprecatedUse{}}
 	query, err = p.parseQuery()
 	if err != nil {
 		return nil, err
 	}
-	query.text, query.names, query.matches = src, p.names, p.matches
+	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
 	if err := p.finishStatement(); err != nil {
 		return nil, err
 	}
@@ -328,6 +329,7 @@ func (p *parser) parsePrefixes(q *Query) error {
 	}
 	q.Options = map[string]string{}
 	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() && !p.atExecutionMode() {
+		option := p.peek()
 		name, err := p.expectName("CYPHER option")
 		if err != nil {
 			return err
@@ -339,6 +341,7 @@ func (p *parser) parsePrefixes(q *Query) error {
 				return err
 			}
 			q.Options[strings.ToLower(name)] = value
+			p.noteDeprecatedOption(option, value)
 			if strings.EqualFold(name, "gqlite_multi_path_selectors") {
 				p.allowMultiPathSelectors = strings.EqualFold(value, "true")
 			}

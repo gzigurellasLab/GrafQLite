@@ -68,6 +68,14 @@ QUERIES = [
     # Deprecated syntax.
     "CALL { RETURN 1 AS x } RETURN x",
     "MATCH (n:NtA) CALL { WITH n RETURN 1 AS x } RETURN x",
+    "MATCH (n:NtA) OPTIONAL CALL { WITH n RETURN 1 AS x UNION WITH n RETURN 2 AS x } RETURN x",
+    "CALL { CALL { RETURN 1 AS y } RETURN y AS x } RETURN x",
+    "MATCH (n:NtA) WHERE EXISTS { CALL { RETURN 1 AS x } RETURN x } RETURN count(n)",
+    "MATCH (n:NtA) WHERE id(n) < 0 OR ID( n ) < 0 RETURN n",
+    "MATCH ()-[:NtR|:NtR]->() RETURN count(*)",
+    "MATCH (n:NtA) WHERE (n)-[:NtR|NtR|:NtR]->() RETURN count(*)",
+    "MATCH (n:NtA) CALL (n) { CALL db.create.setVectorProperty(n, 'gone', [1.0]) YIELD node RETURN 1 AS x } RETURN count(*)",
+    "CYPHER planner=idp connectComponentsPlanner=greedy RETURN 1 AS x",
     # Cartesian products.
     "MATCH (n:NtA), (m:NtA) RETURN count(*)",
     "MATCH (n:NtA)\n  OPTIONAL MATCH (a), (b), (a)-->(c), () RETURN count(*)",

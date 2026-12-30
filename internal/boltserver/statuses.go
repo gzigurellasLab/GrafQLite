@@ -5,8 +5,6 @@ import (
 	"strings"
 )
 
-const featureDeprecationCode = "Neo.ClientNotification.Statement.FeatureDeprecationWarning"
-
 // addStatuses adds a query's notifications to its summary. Bolt 5.5 replaced
 // "notifications" with "statuses", which also has one entry for the outcome.
 func addStatuses(summary map[string]any, version boltVersion, statuses []any, columns, rows int, explained bool) {
