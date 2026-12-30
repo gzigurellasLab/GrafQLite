@@ -1908,180 +1908,9 @@ func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.
 		result.Profile = profile
 		return result, true, nil
 	}
-	if planMode != "" && strings.HasPrefix(upper, "SHOW CURRENT GRAPH TYPE") {
-		asGraph := strings.HasPrefix(upper, "SHOW CURRENT GRAPH TYPE AS GRAPH")
-		if !strings.EqualFold(trimmed, "SHOW CURRENT GRAPH TYPE") && !strings.EqualFold(trimmed, "SHOW CURRENT GRAPH TYPE AS GRAPH") {
-			if where := graphTypeImplicitWhereOffset(trimmed); where >= 0 {
-				showSource, handled, err := d.queryGraphTypeStatement(trimmed[:where], params)
-				if !handled || err != nil {
-					return showSource, handled, err
-				}
-				rest := graphTypeDefaultWhereContinuation(showSource, trimmed, where)
-				sourceElapsedMicros := int64(0)
-				result, continued, err := showGeneralCypherPipelineWithExecutorMode(rest, showSource, func(query string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
-					return d.queryParamsWithInitialVariables(query, values, rows, declared)
-				}, planMode, params)
-				if err != nil {
-					return result, true, err
-				}
-				if !continued {
-					return &cypher.Result{}, true, fmt.Errorf("unsupported clause after SHOW CURRENT GRAPH TYPE WHERE")
-				}
-				if planMode == "EXPLAIN" && result.Plan != nil {
-					if !attachGraphTypeShowSource(result.Plan, asGraph, false, showSource.RowCount(), 0) {
-						return &cypher.Result{}, true, fmt.Errorf("cypher: unable to attach SHOW source to continuation plan")
-					}
-				} else if planMode == "PROFILE" && result.Profile != nil {
-					if !attachGraphTypeShowSource(result.Profile, asGraph, true, showSource.RowCount(), sourceElapsedMicros) {
-						return &cypher.Result{}, true, fmt.Errorf("cypher: unable to attach SHOW source to continuation profile")
-					}
-				}
-				return result, true, nil
-			}
-			showTail := graphTypeCypherTailOffset(trimmed)
-			if showTail < 0 {
-				return &cypher.Result{}, true, fmt.Errorf("cypher: invalid SHOW CURRENT GRAPH TYPE continuation")
-			}
-			yield := strings.Index(strings.ToUpper(trimmed[:showTail]), " YIELD ")
-			yieldBodyStart := 0
-			whereOffset := -1
-			if yield >= 0 {
-				yieldBodyStart = yield + len(" YIELD ")
-				whereOffset = graphTypeTopLevelWordOffset(trimmed, yieldBodyStart, showTail, "WHERE")
-			}
-			sourceEnd := showTail
-			if whereOffset >= 0 {
-				sourceEnd = whereOffset
-			}
-			sourceStarted := time.Now()
-			showSource, handled, err := d.queryGraphTypeStatement(trimmed[:sourceEnd], params)
-			sourceElapsedMicros := time.Since(sourceStarted).Microseconds()
-			if !handled || err != nil {
-				return showSource, handled, err
-			}
-			rest := strings.TrimSpace(trimmed[yieldBodyStart:])
-			if yield < 0 {
-				rest = graphTypeDefaultWhereContinuation(showSource, trimmed, showTail)
-			} else if whereOffset >= 0 {
-				rest = strings.Join(showSource.Columns, ", ") + " " + strings.TrimSpace(trimmed[whereOffset:])
-			} else if strings.HasPrefix(rest, "*") {
-				rest = strings.Join(showSource.Columns, ", ") + rest[1:]
-			}
-			result, continued, err := showGeneralCypherPipelineWithExecutorMode(rest, showSource, func(query string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
-				return d.queryParamsWithInitialVariables(query, values, rows, declared)
-			}, planMode, params)
-			if err != nil {
-				return result, true, err
-			}
-			if !continued {
-				return &cypher.Result{}, true, fmt.Errorf("unsupported clause after SHOW CURRENT GRAPH TYPE YIELD")
-			}
-			if planMode == "EXPLAIN" && result.Plan != nil {
-				if !attachGraphTypeShowSource(result.Plan, asGraph, false, showSource.RowCount(), 0) {
-					return &cypher.Result{}, true, fmt.Errorf("cypher: unable to attach SHOW source to continuation plan")
-				}
-			} else if planMode == "PROFILE" && result.Profile != nil {
-				if !attachGraphTypeShowSource(result.Profile, asGraph, true, showSource.RowCount(), sourceElapsedMicros) {
-					return &cypher.Result{}, true, fmt.Errorf("cypher: unable to attach SHOW source to continuation profile")
-				}
-			}
-			return result, true, nil
-		}
-		plan := graphTypeShowPlan(asGraph)
-		if planMode == "EXPLAIN" {
-			return &cypher.Result{Plan: plan}, true, nil
-		}
-		started := time.Now()
-		result, handled, err := d.queryGraphTypeStatement(trimmed, params)
-		if !handled || err != nil {
-			return result, handled, err
-		}
-		result.Profile = graphTypeShowProfile(plan, int64(result.RowCount()), time.Since(started).Microseconds())
-		return result, true, nil
-	}
-	if tail := graphTypeCypherTailOffset(trimmed); tail >= 0 {
-		showSource, handled, err := d.queryGraphTypeStatement(trimmed[:tail], params)
-		if !handled || err != nil {
-			return showSource, handled, err
-		}
-		yield := strings.Index(strings.ToUpper(trimmed[:tail]), " YIELD ")
-		if yield < 0 {
-			rest := graphTypeDefaultWhereContinuation(showSource, trimmed, tail)
-			result, continued, err := showGeneralCypherPipelineWithExecutor(rest, showSource, func(query string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
-				return d.queryParamsWithInitialVariables(query, values, rows, declared)
-			}, params)
-			if err != nil {
-				return result, true, err
-			}
-			if !continued {
-				return &cypher.Result{}, true, fmt.Errorf("unsupported clause after SHOW CURRENT GRAPH TYPE WHERE")
-			}
-			return result, true, nil
-		}
-		yieldBodyStart := yield + len(" YIELD ")
-		if graphTypeTopLevelWordOffset(trimmed, yieldBodyStart, tail, "WHERE") >= 0 {
-			rest := strings.Join(showSource.Columns, ", ") + " " + strings.TrimSpace(trimmed[tail:])
-			result, continued, err := showGeneralCypherPipelineWithExecutor(rest, showSource, func(query string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
-				return d.queryParamsWithInitialVariables(query, values, rows, declared)
-			}, params)
-			if err != nil {
-				return result, true, err
-			}
-			if !continued {
-				return &cypher.Result{}, true, fmt.Errorf("unsupported clause after SHOW CURRENT GRAPH TYPE YIELD")
-			}
-			return result, true, nil
-		}
-		rest := strings.TrimSpace(trimmed[yieldBodyStart:])
-		if strings.HasPrefix(rest, "*") {
-			rest = strings.Join(showSource.Columns, ", ") + rest[1:]
-		}
-		result, continued, err := showGeneralCypherPipelineWithExecutor(rest, showSource, func(query string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
-			return d.queryParamsWithInitialVariables(query, values, rows, declared)
-		}, params)
-		if err != nil {
-			return result, true, err
-		}
-		if !continued {
-			return &cypher.Result{}, true, fmt.Errorf("unsupported clause after SHOW CURRENT GRAPH TYPE YIELD")
-		}
-		return result, true, nil
-	}
-	const asGraphPrefix = "SHOW CURRENT GRAPH TYPE AS GRAPH"
-	if strings.EqualFold(trimmed, asGraphPrefix) || strings.HasPrefix(strings.ToUpper(trimmed), asGraphPrefix+" YIELD ") || strings.HasPrefix(strings.ToUpper(trimmed), asGraphPrefix+" WHERE ") {
-		d.constraintsMu.RLock()
-		nodes, relationships := graphTypeVirtualValues(d.graphType, d.constraints)
-		d.constraintsMu.RUnlock()
-		source := &cypher.Result{
-			Columns: []string{"nodes", "relationships"},
-			Rows:    [][]any{{nodes, relationships}},
-			RawRows: [][]any{{nodes, relationships}},
-		}
-		if strings.EqualFold(trimmed, asGraphPrefix) {
-			return source, true, nil
-		}
-		prefix := asGraphPrefix + " YIELD "
-		if strings.HasPrefix(strings.ToUpper(trimmed), asGraphPrefix+" WHERE ") {
-			filtered := asGraphPrefix + " YIELD nodes, relationships " + strings.TrimSpace(trimmed[len(asGraphPrefix):])
-			return ShowAdminPipeline(filtered, prefix, source)
-		}
-		return ShowAdminPipeline(src, prefix, source)
-	}
-	const graphTypePrefix = "SHOW CURRENT GRAPH TYPE"
-	if strings.EqualFold(trimmed, graphTypePrefix) || strings.HasPrefix(strings.ToUpper(trimmed), graphTypePrefix+" YIELD ") || strings.HasPrefix(strings.ToUpper(trimmed), graphTypePrefix+" WHERE ") {
-		d.constraintsMu.RLock()
-		spec := graphTypeSpecificationWithConstraints(d.graphType, d.constraints)
-		d.constraintsMu.RUnlock()
-		source := &cypher.Result{Columns: []string{"specification"}, Rows: [][]any{{spec}}, RawRows: [][]any{{spec}}}
-		if strings.EqualFold(trimmed, "SHOW CURRENT GRAPH TYPE") {
-			return source, true, nil
-		}
-		prefix := graphTypePrefix + " YIELD "
-		if strings.HasPrefix(strings.ToUpper(trimmed), graphTypePrefix+" WHERE ") {
-			filtered := graphTypePrefix + " YIELD specification " + strings.TrimSpace(trimmed[len(graphTypePrefix):])
-			return ShowAdminPipeline(filtered, prefix, source)
-		}
-		return ShowAdminPipeline(src, prefix, source)
+	if show := showCurrentGraphTypeRE.FindStringSubmatch(trimmed); show != nil {
+		result, err := d.showCurrentGraphType(show[1] != "", strings.TrimSpace(show[2]), planMode, params)
+		return result, true, err
 	}
 	m := graphTypeStmtRE.FindStringSubmatch(src)
 	if m == nil {
@@ -2468,140 +2297,6 @@ func skipGraphTypeConstraintTrivia(source string, index int) int {
 	return index
 }
 
-// graphTypeCypherTailOffset finds a top-level Cypher clause following the
-// explicit YIELD of a SHOW CURRENT GRAPH TYPE source. Quoted text and nested
-// expressions are skipped so clause words in literals are not mistaken for
-// the hand-off point.
-func graphTypeCypherTailOffset(query string) int {
-	yield := strings.Index(strings.ToUpper(query), " YIELD ")
-	if yield < 0 || !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "SHOW CURRENT GRAPH TYPE") {
-		return -1
-	}
-	keywords := []string{
-		"OPTIONAL MATCH", "OPTIONAL CALL", "DETACH DELETE", "LOAD CSV",
-		"WITH", "UNWIND", "MATCH", "CALL", "CREATE", "USE", "SEARCH",
-		"INSERT", "MERGE", "SET", "REMOVE", "DELETE", "LET", "FOR",
-		"FILTER", "NEXT", "FINISH", "OFFSET", "UNION", "RETURN",
-	}
-	quote := byte(0)
-	depth := 0
-	for i := yield + len(" YIELD "); i < len(query); i++ {
-		ch := query[i]
-		if quote != 0 {
-			if ch == quote {
-				if i+1 < len(query) && query[i+1] == quote {
-					i++
-					continue
-				}
-				quote = 0
-			}
-			continue
-		}
-		if ch == '\'' || ch == '"' || ch == '`' {
-			quote = ch
-			continue
-		}
-		switch ch {
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth > 0 {
-				depth--
-			}
-		}
-		if depth != 0 || (i > 0 && !isCypherSpace(query[i-1])) {
-			continue
-		}
-		for _, keyword := range keywords {
-			if !strings.HasPrefix(strings.ToUpper(query[i:]), keyword) {
-				continue
-			}
-			end := i + len(keyword)
-			if end < len(query) && !isCypherSpace(query[end]) && query[end] != ';' {
-				continue
-			}
-			return i
-		}
-	}
-	return -1
-}
-
-func graphTypeImplicitWhereOffset(query string) int {
-	trimmed := strings.TrimLeft(query, " \t\r\n")
-	upper := strings.ToUpper(trimmed)
-	if !strings.HasPrefix(upper, "SHOW CURRENT GRAPH TYPE") {
-		return -1
-	}
-	start := len("SHOW CURRENT GRAPH TYPE")
-	if strings.HasPrefix(upper, "SHOW CURRENT GRAPH TYPE AS GRAPH") {
-		start = len("SHOW CURRENT GRAPH TYPE AS GRAPH")
-	}
-	start += len(query) - len(trimmed)
-	where := graphTypeTopLevelWordOffset(query, start, len(query), "WHERE")
-	if where < 0 || graphTypeTopLevelWordOffset(query, start, where, "YIELD") >= 0 {
-		return -1
-	}
-	return where
-}
-
-func graphTypeTopLevelWordOffset(query string, start, end int, word string) int {
-	if start < 0 {
-		start = 0
-	}
-	if end > len(query) {
-		end = len(query)
-	}
-	if start >= end || word == "" {
-		return -1
-	}
-	quote := byte(0)
-	depth := 0
-	for i := start; i < end && i < len(query); i++ {
-		ch := query[i]
-		if quote != 0 {
-			if ch == quote {
-				if i+1 < end && query[i+1] == quote {
-					i++
-					continue
-				}
-				quote = 0
-			}
-			continue
-		}
-		if ch == '\'' || ch == '"' || ch == '`' {
-			quote = ch
-			continue
-		}
-		switch ch {
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth > 0 {
-				depth--
-			}
-		}
-		if depth != 0 || i+len(word) > end || (i > start && !isCypherSpace(query[i-1])) || !strings.EqualFold(query[i:i+len(word)], word) {
-			continue
-		}
-		wordEnd := i + len(word)
-		if wordEnd < end && !isCypherSpace(query[wordEnd]) {
-			continue
-		}
-		return i
-	}
-	return -1
-}
-
-func graphTypeDefaultWhereContinuation(source *cypher.Result, query string, where int) string {
-	columns := strings.Join(source.Columns, ", ")
-	rest := columns + " " + strings.TrimSpace(query[where:])
-	whereEnd := where + len("WHERE")
-	if graphTypeTopLevelWordOffset(query, whereEnd, len(query), "RETURN") < 0 {
-		rest += " RETURN " + columns
-	}
-	return rest
-}
-
 func isCypherSpace(ch byte) bool { return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' }
 
 func validateGraphTypeConstraintNames(catalog graphTypeCatalog, constraints []uniqueConstraint) error {
@@ -2750,6 +2445,53 @@ func graphTypeShowProfile(plan map[string]any, rows, elapsedMicros int64) map[st
 	root["dbHits"] = int64(0)
 	root["time"] = elapsedMicros
 	return root
+}
+
+var showCurrentGraphTypeRE = regexp.MustCompile(`(?is)^\s*SHOW\s+CURRENT\s+GRAPH\s+TYPE(\s+AS\s+GRAPH)?(?:\s+((?:YIELD|WHERE)\b.*))?$`)
+
+// showCurrentGraphType runs SHOW CURRENT GRAPH TYPE, with the text from YIELD
+// or WHERE on in tail.
+func (d *DB) showCurrentGraphType(asGraph bool, tail, planMode string, params cypher.Params) (*cypher.Result, error) {
+	started := time.Now()
+	columns, row := []string{"specification"}, []any(nil)
+	d.constraintsMu.RLock()
+	if asGraph {
+		nodes, relationships := graphTypeVirtualValues(d.graphType, d.constraints)
+		columns, row = []string{"nodes", "relationships"}, []any{nodes, relationships}
+	} else {
+		row = []any{graphTypeSpecificationWithConstraints(d.graphType, d.constraints)}
+	}
+	d.constraintsMu.RUnlock()
+	source := &cypher.Result{Columns: columns, Rows: [][]any{row}, RawRows: [][]any{row}}
+	elapsedMicros := time.Since(started).Microseconds()
+	if tail == "" {
+		switch planMode {
+		case "EXPLAIN":
+			return &cypher.Result{Plan: graphTypeShowPlan(asGraph)}, nil
+		case "PROFILE":
+			source.Profile = graphTypeShowProfile(graphTypeShowPlan(asGraph), int64(source.RowCount()), elapsedMicros)
+		}
+		return source, nil
+	}
+	if strings.EqualFold(tail[:len("YIELD")], "YIELD") {
+		tail = tail[len("YIELD"):]
+	} else {
+		tail = "* " + tail
+	}
+	result, err := showYield(tail, source, d.queryParamsWithInitialVariables, planMode, params)
+	if err != nil {
+		return result, err
+	}
+	attached := true
+	if planMode == "EXPLAIN" && result.Plan != nil {
+		attached = attachGraphTypeShowSource(result.Plan, asGraph, false, source.RowCount(), 0)
+	} else if planMode == "PROFILE" && result.Profile != nil {
+		attached = attachGraphTypeShowSource(result.Profile, asGraph, true, source.RowCount(), elapsedMicros)
+	}
+	if !attached {
+		return nil, fmt.Errorf("cypher: unable to attach SHOW source to continuation plan")
+	}
+	return result, nil
 }
 
 // attachGraphTypeShowSource replaces the synthetic initial-row Argument in a

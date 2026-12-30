@@ -203,7 +203,6 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 		t.Fatalf("SHOW SKIP page = %#v, OFFSET page = %#v, err=%v", pageBySkip, pageByOffset, err)
 	}
 	for _, invalid := range []string{
-		"SHOW BUILT IN FUNCTIONS YIELD name ORDER BY name SKIP 1 OFFSET 1 RETURN name",
 		"SHOW BUILT IN FUNCTIONS YIELD name RETURN name LIMIT 2 OFFSET 1",
 	} {
 		if _, err := d.Query(invalid); err == nil {

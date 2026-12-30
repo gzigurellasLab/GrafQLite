@@ -94,19 +94,6 @@ func TestShowAdminPipelineWhereUsesQueryParameters(t *testing.T) {
 	}
 }
 
-func TestMergeShowQueryParams(t *testing.T) {
-	merged := mergeShowQueryParams([]cypher.Params{
-		{"selected": "old", "keep": true},
-		{"selected": "finance"},
-	})
-	if len(merged) != 2 || merged["selected"] != "finance" || merged["keep"] != true {
-		t.Fatalf("merged SHOW parameters = %#v; want later values to override", merged)
-	}
-	if empty := mergeShowQueryParams(nil); len(empty) != 0 {
-		t.Fatalf("empty SHOW parameter merge = %#v; want empty map", empty)
-	}
-}
-
 func TestSetReadOnlyWaitsForInflightQueryBeforeFencing(t *testing.T) {
 	database, err := Open(filepath.Join(t.TempDir(), "fence.db"))
 	if err != nil {

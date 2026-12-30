@@ -21,9 +21,7 @@ var quotedTransactionIDListRE = regexp.MustCompile(`(?is)^\s*(?:'(?:''|[^'])*'|"
 // These commands are intentionally kept outside the Cypher execution path.
 func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, bool, error) {
 	runGraphPipeline := func(query, prefix string, source *cypher.Result, params cypher.Params) (*cypher.Result, bool, error) {
-		return ShowAdminPipelineWithExecutor(query, prefix, source, func(continuation string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
-			return d.queryParamsWithInitialVariables(continuation, values, rows, declared)
-		}, params)
+		return ShowAdminPipelineWithExecutor(query, prefix, source, d.queryParamsWithInitialVariables, params)
 	}
 	if stripped, err := cypher.StripComments(src); err == nil {
 		src = stripped
@@ -247,9 +245,7 @@ func (d *DB) queryShowTransactionsSelector(query string, params cypher.Params) (
 	if suffix == "" {
 		return defaultShowTransactions(base), true, nil
 	}
-	result, handled, err := ShowAdminPipelineWithExecutor("SHOW TRANSACTIONS "+suffix, "SHOW TRANSACTIONS YIELD ", base, func(continuation string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
-		return d.queryParamsWithInitialVariables(continuation, values, rows, declared)
-	}, params)
+	result, handled, err := ShowAdminPipelineWithExecutor("SHOW TRANSACTIONS "+suffix, "SHOW TRANSACTIONS YIELD ", base, d.queryParamsWithInitialVariables, params)
 	return result, handled, err
 }
 
@@ -407,6 +403,18 @@ func adminTopLevelWordOffset(source, word string) int {
 		}
 	}
 	return -1
+}
+
+// ShowUnionParts returns the SHOW commands that a UNION combines, or nil for
+// any other query.
+func ShowUnionParts(query string) []string {
+	parts, _, _ := splitShowUnion(query)
+	for _, part := range parts {
+		if !strings.HasPrefix(strings.ToUpper(part), "SHOW ") {
+			return nil
+		}
+	}
+	return parts
 }
 
 // queryShowUnion executes the modern SHOW ... YIELD ... UNION ... form by
