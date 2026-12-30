@@ -292,7 +292,8 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 	if err != nil || database == nil {
 		return out
 	}
-	return append(out, cypher.UnknownNameWarnings(parsed, version, database)...)
+	out = append(out, cypher.UnknownNameWarnings(parsed, version, database)...)
+	return append(out, cypher.DynamicPropertyWarnings(parsed, database.IndexCatalog())...)
 }
 
 func notificationMetadata(statuses []any) []any {

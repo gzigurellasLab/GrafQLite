@@ -44,6 +44,8 @@ type Query struct {
 	matches map[int]matchRead
 	// unbounded are the patterns of shortestPath with [*], by position.
 	unbounded map[int][]token
+	// dynamicReads are the patterns with predicates such as n[$key] = 1, by position.
+	dynamicReads map[int]dynamicRead
 	// deprecatedNames are the names that Cypher 25 accepts only in backticks.
 	deprecatedNames []deprecatedUse
 	// onlyInCypher5 is the error for Cypher 25, if the query is valid only in

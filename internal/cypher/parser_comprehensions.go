@@ -433,6 +433,7 @@ func (p *parser) parseListOrComp() (Expr, error) {
 // [(a)-->(b) WHERE b.x > 1 | b.x].
 func (p *parser) parsePatternComp(pattern Pattern) (Expr, error) {
 	pc := PatternCompExpr{Pattern: pattern}
+	start := p.pos
 	if p.atKw("where") {
 		p.pos++
 		w, err := p.parseExpr()
@@ -451,6 +452,7 @@ func (p *parser) parsePatternComp(pattern Pattern) (Expr, error) {
 	pc.Result = result
 	patterns, where := p.resolvePatternReferences([]Pattern{pattern}, pc.Where)
 	pc.Pattern, pc.Where = patterns[0], where
+	p.readDynamicProperties(start, patterns, where)
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
 		return nil, err
 	}
