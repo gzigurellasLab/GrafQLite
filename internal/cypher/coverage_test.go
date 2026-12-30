@@ -217,8 +217,8 @@ func TestLexerErrorBranches(t *testing.T) {
 		`MATCH #`,
 	}
 	for _, src := range cases {
-		if _, err := lex(src); err == nil {
-			t.Fatalf("expected lex error for %q", src)
+		if _, err := Parse(src); err == nil {
+			t.Fatalf("expected an error for %q", src)
 		}
 	}
 }

@@ -322,6 +322,7 @@ type connState struct {
 	database           string // selected database for this connection; the embedded store is named "gql"
 	failed             bool   // a FAILURE was sent; messages are ignored until RESET
 	helloComplete      bool   // HELLO succeeded on this Bolt connection
+	statement          string // text of the last RUN
 	version            boltVersion
 	dialect            bolt.Dialect
 	principal          string   // authenticated principal, empty for unauthenticated compatibility servers

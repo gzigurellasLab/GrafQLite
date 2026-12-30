@@ -8,6 +8,7 @@ import (
 	"time"
 
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
@@ -132,7 +133,14 @@ func (s *Server) sendFailure(w *bufio.Writer, cs *connState, code, message strin
 
 // sendError writes the FAILURE message of an error.
 func (s *Server) sendError(w *bufio.Writer, cs *connState, err error) {
-	s.sendFailureWithStatus(w, cs, boltErrorCode(err), err.Error(), gqlstatus.Of(err))
+	place, position := cypher.ErrorPlace(err, cs.statement)
+	status := gqlstatus.Of(err)
+	for s := status; s != nil; s = s.Cause {
+		if s.Position != nil {
+			s.Position = position
+		}
+	}
+	s.sendFailureWithStatus(w, cs, boltErrorCode(err), err.Error()+place, status)
 }
 
 func (s *Server) sendFailureWithStatus(w *bufio.Writer, cs *connState, code, message string, status *gqlstatus.Status) {
@@ -160,6 +168,9 @@ func failureStatusMetadata(status *gqlstatus.Status) map[string]any {
 		"message":           status.Code + ": " + status.Message,
 		"description":       status.Description(),
 		"diagnostic_record": diagnosticRecord(status.Classification()),
+	}
+	if status.Position != nil {
+		metadata["diagnostic_record"].(map[string]any)["_position"] = status.Position
 	}
 	if status.Cause != nil {
 		metadata["cause"] = failureStatusMetadata(status.Cause)

@@ -17,12 +17,12 @@ func TestParseAcceptsOneStatement(t *testing.T) {
 		"CREATE (:A); MATCH (n) DETACH DELETE n": several + "2",
 		"CALL db.labels(); CALL db.labels()":     several + "2",
 		"EXPLAIN RETURN 1; RETURN 2":             several + "2",
-		"RETURN 1;;":                             "invalid input",
+		"RETURN 1;;":                             "Invalid input ';'",
 		"RETURN 1; garbage":                      "expected",
-		"CALL { RETURN 1 AS x; } RETURN x":       "expected '}'",
-		"RETURN 1 }":                             "invalid input",
-		"RETURN 1 )":                             "invalid input",
-		"RETURN 1 UNION RETURN 2 }":              "invalid input",
+		"CALL { RETURN 1 AS x; } RETURN x":       "Invalid input ';'",
+		"RETURN 1 }":                             "Invalid input '}'",
+		"RETURN 1 )":                             "Invalid input ')'",
+		"RETURN 1 UNION RETURN 2 }":              "Invalid input '}'",
 	} {
 		_, err := Parse(query)
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {

@@ -9,7 +9,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	var c SearchClause
 	p.requiresCypher25 = true
 	var err error
-	c.Binding, err = p.expectName("SEARCH binding")
+	c.Binding, err = p.expectVariable()
 	if err != nil {
 		return c, err
 	}
@@ -19,7 +19,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return c, err
 	}
-	kind, err := p.expectName("VECTOR or FULLTEXT")
+	kind, err := p.expectName("'FULLTEXT' or 'VECTOR'")
 	if err != nil {
 		return c, err
 	}
@@ -36,7 +36,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 		}
 		c.IndexNameParam = p.next().text
 	} else {
-		c.IndexName, err = p.expectName("index name")
+		c.IndexName, err = p.expectName("an identifier")
 		if err != nil {
 			return c, err
 		}
@@ -94,7 +94,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 		if err := p.expectKw("as"); err != nil {
 			return c, err
 		}
-		c.ScoreAlias, err = p.expectName("score alias")
+		c.ScoreAlias, err = p.expectVariable()
 		if err != nil {
 			return c, err
 		}
@@ -192,6 +192,15 @@ func (p *parser) parsePattern() (Pattern, error) {
 		}
 		return p.parseFollowingQuantifiedPathPatterns(quantified)
 	}
+	if !p.at(tLParen) {
+		if pat.PathVar != "" {
+			return pat, p.wrongInput("'('", "'allShortestPaths'", "'shortestPath'")
+		}
+		if p.atName(0) && p.peekN(1).kind == tEOF {
+			p.pos++ // it could be the name of a path
+		}
+		return pat, p.wrongInput("a graph pattern")
+	}
 	node, err := p.parseNodePattern()
 	if err != nil {
 		return pat, err
@@ -215,6 +224,9 @@ func (p *parser) parsePattern() (Pattern, error) {
 				quantified.PathSelectorCount = pat.PathSelectorCount
 				quantified.PathSelectorCountExpr = pat.PathSelectorCountExpr
 				return p.parseFollowingQuantifiedPathPatterns(quantified)
+			}
+			if p.at(tArrowR) { // (a)->(b)
+				return pat, p.unexpectedAt(p.peek().start+1, ">", p.relationshipStart())
 			}
 			return pat, nil
 		}
@@ -435,6 +447,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	}
 	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
 		e.Var = p.next().text
+		p.follow("a graph pattern", "a parameter", "':'", "'IS'", "'WHERE'", "'{'")
 	}
 	names := len(p.names)
 	afterIs := p.atKw("is")
@@ -444,14 +457,14 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		}
 	} else if p.insertMode && p.at(tColon) {
 		p.pos++
-		label, err := p.expectToken("INSERT label name")
+		label, err := p.expectLabel()
 		if err != nil {
 			return e, err
 		}
 		e.Labels = append(e.Labels, label)
 		for p.at(tAmp) {
 			p.pos++
-			label, err = p.expectToken("INSERT label name after '&'")
+			label, err = p.expectLabel()
 			if err != nil {
 				return e, err
 			}
@@ -475,7 +488,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 			e.DynamicLabels = append(e.DynamicLabels, dynamic)
 			continue
 		}
-		lbl, err := p.expectToken("label name")
+		lbl, err := p.expectLabel()
 		if err != nil {
 			return e, err
 		}
@@ -716,7 +729,7 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 		}
 		return LabelExpr{Op: "dynamic", Dynamic: expression, DynamicMode: mode}, nil
 	}
-	name, err := p.expectToken("label expression")
+	name, err := p.expectLabel()
 	if err != nil {
 		return LabelExpr{}, err
 	}
@@ -762,7 +775,7 @@ func (p *parser) parseRelPattern() (RelElem, error) {
 				p.pos++
 				e.Dir = DirEither
 			} else {
-				return e, fmt.Errorf("cypher: malformed relationship, expected '->' or '-' after '[...]'")
+				return e, p.wrongInput("'-'")
 			}
 		} else if p.at(tMinus) { // '--' undirected, no body
 			p.pos++
@@ -771,10 +784,10 @@ func (p *parser) parseRelPattern() (RelElem, error) {
 			p.pos++
 			e.Dir = DirOutgoing
 		} else {
-			return e, fmt.Errorf("cypher: malformed relationship after '-'")
+			return e, p.unexpected(p.relationshipStart())
 		}
 	default:
-		return e, fmt.Errorf("cypher: expected relationship at %s", t.String())
+		return e, p.wrongInput("'-'", "'<'")
 	}
 	return p.parseRelationshipQuantifier(e)
 }
@@ -886,12 +899,13 @@ func (p *parser) parseRelBody(e *RelElem) error {
 	}
 	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
 		e.Var = p.next().text
+		p.follow("a parameter", "'*'", "':'", "'IS'", "'WHERE'", "'{'")
 	}
 	if p.at(tColon) || p.atKw("is") {
 		colon := p.at(tColon)
 		p.pos++
 		if p.insertMode {
-			typ, err := p.expectToken("INSERT relationship type")
+			typ, err := p.expectLabel()
 			if err != nil {
 				return err
 			}
@@ -941,6 +955,7 @@ func (p *parser) parseRelBody(e *RelElem) error {
 			// [*2] means exactly 2 hops.
 			e.MaxHops = e.MinHops
 		}
+		p.follow("a parameter", "'WHERE'", "'{'", "an integer value")
 		// Properties may follow the var-length spec: [:T* {props}].
 		if p.at(tLBrace) {
 			props, err := p.parsePropMap()
@@ -1052,7 +1067,7 @@ func (p *parser) parsePropMap() (map[string]Expr, error) {
 	}
 	m := map[string]Expr{}
 	for !p.at(tRBrace) {
-		kt, err := p.expectToken("property key")
+		kt, err := p.expectToken("an identifier")
 		if err != nil {
 			return nil, err
 		}
@@ -1068,7 +1083,7 @@ func (p *parser) parsePropMap() (map[string]Expr, error) {
 		if !p.at(tComma) {
 			break
 		}
-		if err := p.skipListComma(); err != nil {
+		if err := p.skipListComma("an identifier"); err != nil {
 			return nil, err
 		}
 	}

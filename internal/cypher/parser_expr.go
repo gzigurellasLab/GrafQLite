@@ -13,7 +13,11 @@ import (
 func (p *parser) parseExpr() (Expr, error) {
 	defer p.restoreDepth(p.depth)
 	p.deepen()
-	return p.parseOr()
+	e, err := p.parseOr()
+	if err == nil {
+		p.follow("an expression")
+	}
+	return e, err
 }
 
 func (p *parser) parseOr() (Expr, error) {
@@ -586,7 +590,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 			e = LabeledExpr{Value: e, Expr: labelExpr}
 		case tDot:
 			p.pos++
-			k, err := p.expectToken("property name")
+			k, err := p.expectToken("an identifier")
 			if err != nil {
 				return nil, err
 			}
@@ -775,7 +779,7 @@ func (p *parser) parsePrimary() (Expr, error) {
 	case tIdent:
 		return p.parseNamed()
 	}
-	return nil, fmt.Errorf("cypher: unexpected %s in expression", t.String())
+	return nil, p.wrongInput("an expression")
 }
 
 // parseNamed parses a variable, or a call of a function.
@@ -1165,14 +1169,14 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		return p.parseTrimCall()
 	}
 	if lower == "property_exists" {
-		element, err := p.expectName("variable")
+		element, err := p.expectVariable()
 		if err != nil {
 			return nil, err
 		}
 		if _, err := p.expect(tComma, "','"); err != nil {
 			return nil, err
 		}
-		property, err := p.expectToken("property name")
+		property, err := p.expectToken("an identifier")
 		if err != nil {
 			return nil, err
 		}

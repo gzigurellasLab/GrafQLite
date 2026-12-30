@@ -30,7 +30,9 @@ type parser struct {
 	searches                map[int]searchRead    // by position
 	dynamicReads            map[int]dynamicRead   // by position, see readDynamicProperties
 	deprecatedByType        bool
-	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
+	following               mayFollow // see follow
+	commaPos                int       // where a list could have gone on
+	allowMultiPathSelectors bool      // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
@@ -47,9 +49,12 @@ func Parse(src string) (query *Query, err error) {
 	}
 	toks, err := lex(src)
 	if err != nil {
+		if placed, ok := err.(*placedError); ok {
+			placed.text = src
+		}
 		return nil, err
 	}
-	p := &parser{toks: toks, src: src, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
+	p := &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
 	query, err = p.parseQuery()
 	if err != nil {
 		return nil, err
@@ -77,7 +82,10 @@ func (p *parser) finishStatement() error {
 		case p.atEOF():
 			return fmt.Errorf("cypher: Expected exactly one statement per query but got: %d", statements)
 		case !semicolon || p.at(tSemi):
-			return fmt.Errorf("cypher: invalid input %s", p.peek().String())
+			if semicolon {
+				return p.wrongInput(append(p.statements(), "<EOF>")...)
+			}
+			return p.wrongInput("<EOF>")
 		}
 		// An error in a later statement is the more useful one to report.
 		p.cypherVersion, p.wholeQuery = "", true
@@ -94,9 +102,14 @@ func (p *parser) peekN(n int) token {
 	}
 	return p.toks[len(p.toks)-1]
 }
-func (p *parser) next() token       { t := p.toks[p.pos]; p.pos++; return t }
-func (p *parser) atEOF() bool       { return p.peek().kind == tEOF }
-func (p *parser) at(k tokKind) bool { return p.peek().kind == k }
+func (p *parser) next() token { t := p.toks[p.pos]; p.pos++; return t }
+func (p *parser) atEOF() bool { return p.peek().kind == tEOF }
+func (p *parser) at(k tokKind) bool {
+	if k == tComma {
+		p.commaPos = p.pos
+	}
+	return p.peek().kind == k
+}
 func (p *parser) atKw(kw string) bool {
 	t := p.peek()
 	return t.kind == tKeyword && strings.ToLower(t.text) == kw
@@ -144,7 +157,7 @@ func (p *parser) atWord(word string) bool {
 func (p *parser) expect(k tokKind, what string) (token, error) {
 	t := p.peek()
 	if t.kind != k {
-		return token{}, fmt.Errorf("cypher: expected %s at %s, got %s", what, t.String(), tokName(t.kind))
+		return token{}, p.wrongInput(what)
 	}
 	p.pos++
 	return t, nil
@@ -159,7 +172,21 @@ func (p *parser) expectName(what string) (string, error) {
 		p.pos++
 		return t.text, nil
 	}
-	return "", fmt.Errorf("cypher: expected %s at %s, got %s", what, t.String(), tokName(t.kind))
+	return "", p.wrongInput(what)
+}
+
+// expectLabel reads the name of a label or of a relationship type.
+func (p *parser) expectLabel() (string, error) {
+	p.follow("'$'", "'%'", "'('")
+	return p.expectToken("a node label/relationship type name")
+}
+
+// expectVariable reads the name of a variable.
+func (p *parser) expectVariable() (string, error) {
+	if p.cypherVersion == "25" {
+		return p.expectName("a variable name")
+	}
+	return p.expectName("an identifier")
 }
 
 // expectToken reads the name of a label, a relationship type or a property.
@@ -173,11 +200,11 @@ func (p *parser) expectToken(what string) (string, error) {
 
 // skipListComma moves past a comma in a list between brackets, which needs
 // another item after it.
-func (p *parser) skipListComma() error {
+func (p *parser) skipListComma(expected string) error {
 	p.pos++
 	switch p.peek().kind {
 	case tRParen, tRBrace, tRBracket:
-		return fmt.Errorf("cypher: expected another item after ',' at %s", p.peek().String())
+		return p.wrongInput(expected)
 	}
 	return nil
 }
@@ -185,7 +212,7 @@ func (p *parser) skipListComma() error {
 func (p *parser) expectKw(kw string) error {
 	t := p.peek()
 	if t.kind != tKeyword || strings.ToLower(t.text) != kw {
-		return fmt.Errorf("cypher: expected %q at %s, got %s", kw, t.String(), tokName(t.kind))
+		return p.wrongInput("'" + strings.ToUpper(kw) + "'")
 	}
 	p.pos++
 	return nil
@@ -313,6 +340,9 @@ func (p *parser) parseQuery() (*Query, error) {
 		}
 	}
 	if len(q.Clauses) == 0 && q.UnionLeft == nil && q.Union == nil && q.NextQuery == nil {
+		if p.pos != 0 && !p.wholeQuery {
+			return nil, p.wrongClause(true, false)
+		}
 		return nil, fmt.Errorf("cypher: empty statement")
 	}
 	return q, nil
@@ -357,9 +387,9 @@ func (p *parser) parseQueryOptions(q *Query) error {
 	if q.Options == nil {
 		q.Options = map[string]string{}
 	}
-	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() && !p.atExecutionMode() && !p.atKw("cypher") {
+	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() && !p.atExecutionMode() && !p.atKw("cypher") && p.peekN(1).kind == tEq {
 		option := p.peek()
-		name, err := p.expectName("CYPHER option")
+		name, err := p.expectName("an identifier")
 		if err != nil {
 			return err
 		}
@@ -367,7 +397,7 @@ func (p *parser) parseQueryOptions(q *Query) error {
 		if _, err := p.expect(tEq, "'='"); err != nil {
 			return err
 		}
-		value, err := p.expectName("CYPHER option value")
+		value, err := p.expectName("an identifier")
 		if err != nil {
 			return err
 		}
@@ -439,7 +469,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		}
 		t := p.peek()
 		if t.kind != tKeyword {
-			return nil, fmt.Errorf("cypher: expected clause keyword at %s, got %s", t.String(), tokName(t.kind))
+			return nil, p.wrongClause(len(out) == 0, wholeQuery)
 		}
 		if strings.ToLower(t.text) == "return" {
 			if sawReturn {
@@ -503,6 +533,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		out = append(out, c)
 	}
 	if len(out) != 0 {
+		p.followClause()
 		if _, next := out[len(out)-1].(NextClause); next && !strings.EqualFold(p.cypherVersion, "5") {
 			return nil, fmt.Errorf("cypher: NEXT must be followed by a query part")
 		}
@@ -681,7 +712,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		if err := p.expectKw("as"); err != nil {
 			return nil, err
 		}
-		v, err := p.expectName("variable name")
+		v, err := p.expectVariable()
 		if err != nil {
 			return nil, err
 		}
@@ -706,7 +737,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 	case p.atKw("for"):
 		p.pos++
 		p.requiresCypher25 = true
-		v, err := p.expectName("FOR variable")
+		v, err := p.expectVariable()
 		if err != nil {
 			return nil, err
 		}
@@ -748,7 +779,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		p.pos++
 		return p.parseCallClause()
 	default:
-		return nil, fmt.Errorf("cypher: unexpected keyword %q", p.peek().text)
+		return nil, p.wrongClause(false, false)
 	}
 }
 
@@ -773,7 +804,7 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 			return nil, err
 		}
 		for {
-			variable, err := p.expectName("JOIN hint variable")
+			variable, err := p.expectVariable()
 			if err != nil {
 				return nil, err
 			}
@@ -790,13 +821,13 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 		p.pos++
 	}
 	var err error
-	if hint.Variable, err = p.expectName("planner hint variable"); err != nil {
+	if hint.Variable, err = p.expectVariable(); err != nil {
 		return nil, err
 	}
 	if _, err := p.expect(tColon, "':'"); err != nil {
 		return nil, err
 	}
-	if hint.Token, err = p.expectToken("planner hint label or relationship type"); err != nil {
+	if hint.Token, err = p.expectLabel(); err != nil {
 		return nil, err
 	}
 	if hint.Kind == "INDEX" {
@@ -804,7 +835,7 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 			return nil, err
 		}
 		for {
-			property, err := p.expectToken("planner hint property")
+			property, err := p.expectToken("an identifier")
 			if err != nil {
 				return nil, err
 			}
@@ -890,7 +921,7 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 		c.RepeatableElements = true
 	} else if p.atKw("different") && !p.endsOperand(1) {
 		p.pos++
-		word, err := p.expectName("RELATIONSHIPS")
+		word, err := p.expectName("'RELATIONSHIPS'")
 		if err != nil {
 			return nil, err
 		}
@@ -902,6 +933,7 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 	previousSelectiveSelector := p.selectivePathSelector
 	p.selectivePathSelector = false
 	start := p.pos
+	p.follow("'DIFFERENT'", "'REPEATABLE'")
 	c.Patterns, err = p.parsePatterns()
 	hasSelectiveSelector := p.selectivePathSelector
 	p.selectivePathSelector = previousSelectiveSelector
@@ -919,6 +951,10 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 		}
 	}
 	p.readMatch(start, c.Patterns)
+	p.follow("a graph pattern", "'USING'", "'WHERE'")
+	if p.cypherVersion == "25" {
+		p.follow("'SEARCH'")
+	}
 	for p.atKw("search") || p.atKw("where") {
 		switch {
 		case p.atKw("search"):
@@ -944,6 +980,9 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 			c.Where, err = p.parseExpr()
 			if err != nil {
 				return nil, err
+			}
+			if p.cypherVersion == "25" && c.Search == nil {
+				p.follow("'SEARCH'")
 			}
 		}
 	}
@@ -978,7 +1017,7 @@ func (p *parser) parseMerge() (Clause, error) {
 			p.pos++
 			target = &c.OnCreate
 		default:
-			return nil, fmt.Errorf("cypher: expected MATCH or CREATE after ON")
+			return nil, p.wrongInput("'CREATE'", "'MATCH'")
 		}
 		if err := p.expectKw("set"); err != nil {
 			return nil, err
@@ -1013,6 +1052,10 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		target, key, dynamicKey, err := p.parseUpdatedProperty("SET")
 		if err != nil {
 			return SetItem{}, err
+		}
+		p.follow("an expression")
+		if p.cypherVersion != "25" {
+			p.follow("'.'")
 		}
 		if _, err := p.expect(tEq, "'='"); err != nil {
 			return SetItem{}, err
@@ -1089,7 +1132,7 @@ func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, d
 	}
 	for {
 		p.pos++ // .
-		if key, err = p.expectToken("property name"); err != nil || !p.at(tDot) {
+		if key, err = p.expectToken("an identifier"); err != nil || !p.at(tDot) {
 			return target, key, nil, err
 		}
 		target = PropExpr{Target: target, Key: key}
@@ -1138,7 +1181,7 @@ func (p *parser) parseLabelItem() (labels []string, dynamic []Expr, err error) {
 			}
 			dynamic = append(dynamic, expression)
 		} else {
-			label, err := p.expectToken("label name")
+			label, err := p.expectLabel()
 			if err != nil {
 				return nil, nil, err
 			}
@@ -1170,7 +1213,7 @@ func (p *parser) parseForeach() (Clause, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return nil, err
 	}
-	v, err := p.expectName("variable name")
+	v, err := p.expectVariable()
 	if err != nil {
 		return nil, err
 	}
@@ -1221,6 +1264,12 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 		p.pos++
 		proj.Star = true
 	}
+	if !proj.Star && !proj.Distinct {
+		p.follow("'*'", "'DISTINCT'")
+		if p.cypherVersion == "25" {
+			p.follow("'ALL'")
+		}
+	}
 	if !proj.Star || p.at(tComma) {
 		if proj.Star {
 			p.pos++
@@ -1231,14 +1280,18 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 			if err != nil {
 				return proj, err
 			}
+			p.follow("'AS'")
 			item := ReturnItem{Expr: e, Text: p.src[p.toks[first].start:p.toks[p.pos-1].end]}
 			if p.atKw("as") {
 				p.pos++
-				a, err := p.expectName("alias")
+				a, err := p.expectVariable()
 				if err != nil {
 					return proj, err
 				}
 				item.Alias = a
+			}
+			if p.cypherVersion == "25" {
+				p.follow("'GROUP BY'")
 			}
 			proj.Items = append(proj.Items, item)
 			if p.at(tComma) {
@@ -1349,7 +1402,7 @@ func (p *parser) parseStandaloneOrderPage() (Projection, error) {
 func (p *parser) parseLetItems() ([]ReturnItem, error) {
 	var items []ReturnItem
 	for {
-		name, err := p.expectName("LET variable")
+		name, err := p.expectVariable()
 		if err != nil {
 			return nil, err
 		}
@@ -1381,6 +1434,9 @@ func (p *parser) parseLoadCSV() (Clause, error) {
 		}
 		c.WithHeaders = true
 	}
+	if !c.WithHeaders {
+		p.follow("'WITH HEADERS'")
+	}
 	if err := p.expectKw("from"); err != nil {
 		return nil, err
 	}
@@ -1399,7 +1455,7 @@ func (p *parser) parseLoadCSV() (Clause, error) {
 	if err := p.expectKw("as"); err != nil {
 		return nil, err
 	}
-	c.As, err = p.expectName("LOAD CSV variable")
+	c.As, err = p.expectVariable()
 	if err != nil {
 		return nil, err
 	}

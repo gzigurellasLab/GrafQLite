@@ -66,7 +66,7 @@ func ShowYieldQuery(text string, columns []string) (query string, used []string,
 	} else {
 		var aliases, items []string
 		for {
-			source, err := p.expectName("column name")
+			source, err := p.expectVariable()
 			if err != nil {
 				return "", nil, err
 			}
@@ -76,7 +76,7 @@ func ShowYieldQuery(text string, columns []string) (query string, used []string,
 			alias, item := source, quotedNames([]string{source})
 			if p.atKw("as") {
 				p.pos++
-				if alias, err = p.expectName("alias"); err != nil {
+				if alias, err = p.expectVariable(); err != nil {
 					return "", nil, err
 				}
 				item += " AS " + quotedNames([]string{alias})
