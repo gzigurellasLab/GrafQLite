@@ -773,9 +773,6 @@ func (p *parser) parsePrimary() (Expr, error) {
 			return LitExpr{Val: value}, nil
 		}
 		return VarExpr{Name: name}, nil
-	case tStar:
-		p.pos++
-		return StarExpr{}, nil
 	}
 	return nil, fmt.Errorf("cypher: unexpected %s in expression", t.String())
 }

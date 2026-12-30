@@ -283,7 +283,7 @@ func checkExpr(s *semScope, e Expr) error {
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)
 		return analyzePattern(sub, v.Pattern, false, map[string]bool{})
-	case StarExpr, LitExpr, ParamExpr:
+	case LitExpr, ParamExpr:
 	}
 	return nil
 }

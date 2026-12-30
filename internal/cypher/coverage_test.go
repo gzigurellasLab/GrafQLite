@@ -29,7 +29,7 @@ func TestMarkerMethods(t *testing.T) {
 		LitExpr{}, ParamExpr{}, VarExpr{}, PropExpr{}, IndexExpr{}, SliceExpr{},
 		ListExpr{}, MapExpr{}, ListCompExpr{}, MapCompExpr{}, PatternCompExpr{}, CaseExpr{},
 		BinExpr{}, UnExpr{}, CallExpr{}, ExistsExpr{}, PredCallExpr{}, HasLabelExpr{},
-		ReduceExpr{}, AllReduceExpr{}, LabeledExpr{}, SubqueryExpr{}, PatternExpr{}, StarExpr{},
+		ReduceExpr{}, AllReduceExpr{}, LabeledExpr{}, SubqueryExpr{}, PatternExpr{},
 	} {
 		e.isExpr()
 	}

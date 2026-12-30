@@ -229,6 +229,9 @@ func legacySubqueryImportingWith(clauses []Clause, outer map[string]semVar) (Wit
 		return WithClause{}, false
 	}
 	projection := with.Projection
+	if projection.Star && len(projection.Items) != 0 {
+		return with, true
+	}
 	expressions := make([]Expr, 0, len(projection.Items)+4)
 	for _, item := range projection.Items {
 		expressions = append(expressions, item.Expr)
