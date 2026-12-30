@@ -93,7 +93,7 @@ func TestCypher5RejectsSyntaxNeo4j526Rejects(t *testing.T) {
 		`RETURN EXISTS { FINISH }`,
 		`RETURN COUNT { MATCH (n) FINISH }`,
 	} {
-		if _, err := Parse(query); err == nil || !strings.Contains(err.Error(), "cannot end with FINISH") {
+		if err := AnalyzeQuery(mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "ending with FINISH") {
 			t.Errorf("%s error = %v", query, err)
 		}
 	}

@@ -3,7 +3,6 @@ package cypher
 import (
 	"fmt"
 	"slices"
-	"strings"
 )
 
 func checkExpr(s *semScope, e Expr) error {
@@ -453,44 +452,67 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 	return checkArgTypes(s, v)
 }
 
-// checkSubqueryExpr validates an EXISTS/COUNT subquery. An exists subquery may not contain update clauses; the inner
-// clauses are analyzed in a scope that inherits all outer variables.
+// checkSubqueryExpr checks a subquery in an expression. Its clauses can use all
+// variables around it.
 func checkSubqueryExpr(s *semScope, v SubqueryExpr) error {
-	if v.Kind == "exists" || v.Kind == "count" || v.Kind == "collect" {
-		for _, c := range v.Clauses {
-			if HasWrite(&Query{Clauses: []Clause{c}}) {
-				return fmt.Errorf("cypher: %s subquery cannot contain a write clause", strings.ToUpper(v.Kind))
-			}
-		}
+	if err := v.checkBody(); err != nil {
+		return err
 	}
 	if union, ok := subqueryUnion(v.Clauses); ok {
-		if err := checkUnion(union.Query, false); err != nil {
+		return analyzeSubqueryUnion(s, union, true)
+	}
+	if err := checkClauses(v.Clauses); err != nil {
+		return err
+	}
+	sub := childSemScope(s)
+	sub.vars = cloneVars(s.vars)
+	for _, c := range v.Clauses {
+		if err := analyzeClause(sub, c); err != nil {
 			return err
-		}
-		if v.Kind != "exists" && !union.Query.UnionAll && returnsNothing(union.Query) {
-			for part := union.Query; part != nil; part = part.Union {
-				if err := checkConclusion(part.Clauses); err != nil {
-					return err
-				}
-			}
-		}
-		if err := analyzeSubqueryUnion(s, union, true); err != nil {
-			return err
-		}
-	} else {
-		if err := checkClauses(v.Clauses); err != nil {
-			return err
-		}
-		sub := childSemScope(s)
-		sub.vars = cloneVars(s.vars)
-		for _, c := range v.Clauses {
-			if err := analyzeClause(sub, c); err != nil {
-				return err
-			}
 		}
 	}
-	if v.Kind == "collect" && len(subqueryOutputNames(v.Clauses)) != 1 {
-		return fmt.Errorf("cypher: COLLECT subquery must return exactly one column")
+	return nil
+}
+
+// checkBody rejects a subquery that updates the graph or has the wrong end.
+func (v SubqueryExpr) checkBody() error {
+	name, kind := "An Exists", "Exists"
+	switch v.Kind {
+	case "count":
+		name, kind = "A Count", "Count"
+	case "collect":
+		name, kind = "A Collect", "Collect"
+	}
+	wrong := func(code, message string, args ...any) error {
+		return &placedError{place: place{offset: -1}, about: v, code: code, args: args, message: name + " Expression " + message}
+	}
+	if HasWrite(&Query{Clauses: v.Clauses}) {
+		return wrong("42N57", "cannot contain any updates", kind)
+	}
+	union, ok := subqueryUnion(v.Clauses)
+	if !ok {
+		union = UnionClause{Query: &Query{Clauses: v.Clauses}}
+	}
+	unionError := checkUnion(union.Query, false)
+	if placed, ok := unionError.(*placedError); ok && placed.code != "42N39" {
+		return unionError
+	}
+	for part := union.Query; part != nil; part = part.Union {
+		if v.Kind == "collect" {
+			if returnsStar(part.Clauses) || unionError != nil || len(subqueryOutputNames(part.Clauses)) != 1 {
+				return wrong("42N22", "must end with a single return column.")
+			}
+		} else if endsInFinish(part.Clauses) {
+			return wrong("42I57", "cannot contain a query ending with FINISH.", name)
+		}
+	}
+	if unionError != nil || v.Kind == "exists" || union.Query.Union == nil || union.Query.UnionAll || !returnsNothing(union.Query) {
+		return unionError
+	}
+	for part := union.Query; part != nil; part = part.Union {
+		if err := checkConclusion(part.Clauses); err != nil {
+			return err
+		}
 	}
 	return nil
 }
