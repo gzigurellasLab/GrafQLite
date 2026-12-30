@@ -61,7 +61,7 @@ func (c *boltClient) ask(tag byte, fields ...any) boltAnswer {
 		bolt.EncodeValueForVersion(packer, field, 5)
 	}
 	writer := bufio.NewWriter(c.conn)
-	if err := errors.Join(bolt.WriteChunk(writer, packer.Bytes()), bolt.WriteEmptyChunk(writer), writer.Flush()); err != nil {
+	if err := bolt.WriteMessage(writer, packer.Bytes()); err != nil {
 		c.t.Fatal(err)
 	}
 	var answer boltAnswer

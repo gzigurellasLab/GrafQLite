@@ -361,7 +361,7 @@ func (u *Unpacker) ReadValue() (any, error) {
 		}
 		return math.Float64frombits(binary.BigEndian.Uint64(v)), nil
 	case b >= bytes8Tag && b <= bytes32Tag: // 0xCC/CD/CE
-		w := int(b - bytes8Tag + 1)
+		w := 1 << (b - bytes8Tag)
 		l, err := u.readLen(w)
 		if err != nil {
 			return nil, err
@@ -372,7 +372,7 @@ func (u *Unpacker) ReadValue() (any, error) {
 		}
 		return v, nil
 	case b >= string8Tag && b <= string32Tag: // 0xD0/D1/D2
-		w := int(b - string8Tag + 1)
+		w := 1 << (b - string8Tag)
 		l, err := u.readLen(w)
 		if err != nil {
 			return nil, err
@@ -383,14 +383,14 @@ func (u *Unpacker) ReadValue() (any, error) {
 		}
 		return string(v), nil
 	case b >= list8Tag && b <= list32Tag: // 0xD4/D5/D6
-		w := int(b - list8Tag + 1)
+		w := 1 << (b - list8Tag)
 		l, err := u.readLen(w)
 		if err != nil {
 			return nil, err
 		}
 		return u.readList(int(l))
 	case b >= map8Tag && b <= map32Tag: // 0xD8/D9/DA
-		w := int(b - map8Tag + 1)
+		w := 1 << (b - map8Tag)
 		l, err := u.readLen(w)
 		if err != nil {
 			return nil, err
@@ -402,6 +402,9 @@ func (u *Unpacker) ReadValue() (any, error) {
 }
 
 func (u *Unpacker) readList(n int) ([]any, error) {
+	if err := u.need(n); err != nil { // an element has at least one byte
+		return nil, err
+	}
 	out := make([]any, 0, n)
 	for i := 0; i < n; i++ {
 		v, err := u.ReadValue()
@@ -414,6 +417,9 @@ func (u *Unpacker) readList(n int) ([]any, error) {
 }
 
 func (u *Unpacker) readMap(n int) (map[string]any, error) {
+	if err := u.need(2 * n); err != nil { // so have a key and a value each
+		return nil, err
+	}
 	out := make(map[string]any, n)
 	for i := 0; i < n; i++ {
 		kv, err := u.ReadValue()
