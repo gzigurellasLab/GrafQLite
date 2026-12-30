@@ -1234,6 +1234,17 @@ func expandRankedShortestToUnboundTargets(g *graph.Graph, ctx *EvalCtx, fr match
 	endpoints := make([]*graph.Node, 0)
 	if minH == 0 && nodeMatches(start, next, fr.r, ctx) {
 		endpoints = append(endpoints, start)
+	} else if !ctx.acyclic {
+		count := ctx.pathSelectorCount
+		ctx.pathSelectorCount = 1
+		cycles, err := shortestPathsToStart(g, ctx, fr, start, re, next, maxH)
+		ctx.pathSelectorCount = count
+		if err != nil {
+			return nil, true, err
+		}
+		if len(cycles) != 0 {
+			endpoints = append(endpoints, start)
+		}
 	}
 	for len(queue) > 0 {
 		if err := ctx.checkCancelled(); err != nil {
@@ -4992,7 +5003,9 @@ func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame
 				if shortest < 0 || current.depth+1 < shortest {
 					shortest = current.depth + 1
 				}
-				continue
+				if !ranked {
+					continue // the shortest path does not pass its start again
+				}
 			}
 			if maxH < 0 || current.depth+1 < maxH {
 				queue = append(queue, queueEntry{node: previous, depth: current.depth + 1})
@@ -5079,7 +5092,6 @@ func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame
 					cutoff = depth
 				}
 			}
-			continue
 		}
 		if ranked && cutoff >= 0 && depth >= cutoff || maxH >= 0 && depth >= maxH {
 			continue
