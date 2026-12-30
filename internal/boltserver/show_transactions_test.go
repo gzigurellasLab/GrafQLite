@@ -134,3 +134,11 @@ func TestTransactionIDsAreUnique(t *testing.T) {
 		t.Errorf("the ID of a closed transaction terminated the next one: %v", err)
 	}
 }
+
+func TestShowTransactionsHidesPasswords(t *testing.T) {
+	cs := &connState{running: true}
+	cs.setCurrentQuery("CREATE USER ann SET PASSWORD 'abc'")
+	if got := connectionMetadata(cs)["currentQuery"]; got != "CREATE USER ann SET PASSWORD ******" {
+		t.Errorf("got %v", got)
+	}
+}
