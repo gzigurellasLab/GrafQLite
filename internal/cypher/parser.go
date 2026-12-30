@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -28,7 +29,11 @@ type parser struct {
 
 // Parse parses a single Cypher statement.
 func Parse(src string) (query *Query, err error) {
-	defer func() { err = syntaxError(err) }()
+	defer func() {
+		if !errors.As(err, new(*ArgumentError)) { // an option of the CYPHER prefix
+			err = syntaxError(err)
+		}
+	}()
 	defer recoverPanic(&err)
 	src, err = DecodeUnicodeEscapes(src)
 	if err != nil {
@@ -311,47 +316,63 @@ func tokenStart(t token) int {
 	return t.pos - len(t.text)
 }
 
-// parsePrefixes accepts the query options emitted by Neo4j drivers. Planner
-// options are validated before execution; runtime options remain metadata
-// because GrafQLite has one embedded execution engine. EXPLAIN/PROFILE and
-// CYPHER prefixes are parsed so portable queries reach the engine.
+// parsePrefixes reads EXPLAIN, PROFILE and CYPHER with its version and options.
+// ValidateQueryOptions checks the options before the query runs.
 func (p *parser) parsePrefixes(q *Query) error {
 	if err := p.parseExecutionMode(q); err != nil {
 		return err
 	}
-	if !p.atKw("cypher") {
-		return nil
+	for p.atKw("cypher") {
+		p.pos++
+		if err := p.parseQueryOptions(q); err != nil {
+			return err
+		}
+		if err := p.parseExecutionMode(q); err != nil {
+			return err
+		}
 	}
-	p.pos++
-	if p.at(tNumber) || ((p.at(tIdent) || p.at(tKeyword)) && !p.atExecutionMode() && p.peekN(1).kind != tEq) {
-		q.CypherVersion = p.next().text
-		p.cypherVersion = q.CypherVersion
+	return nil
+}
+
+func (p *parser) parseQueryOptions(q *Query) error {
+	if p.at(tNumber) {
+		version := p.next().text
+		if version != "5" && version != "25" {
+			return argumentError("%s is not a valid option for cypher version. Valid options are: 5, 25", version)
+		}
+		if q.CypherVersion != "" && q.CypherVersion != version {
+			return argumentError("Can't specify multiple conflicting values for cypher version")
+		}
+		q.CypherVersion, p.cypherVersion = version, version
 	}
-	q.Options = map[string]string{}
-	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() && !p.atExecutionMode() {
+	if q.Options == nil {
+		q.Options = map[string]string{}
+	}
+	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() && !p.atExecutionMode() && !p.atKw("cypher") {
 		option := p.peek()
 		name, err := p.expectName("CYPHER option")
 		if err != nil {
 			return err
 		}
-		if p.at(tEq) {
-			p.pos++
-			value, err := p.expectName("CYPHER option value")
-			if err != nil {
-				return err
-			}
-			q.Options[strings.ToLower(name)] = value
-			p.noteDeprecatedOption(option, value)
-			if strings.EqualFold(name, "gqlite_multi_path_selectors") {
-				p.allowMultiPathSelectors = strings.EqualFold(value, "true")
-			}
-			continue
+		// Without '=' it is not an option, but the start of a wrong clause.
+		if _, err := p.expect(tEq, "'='"); err != nil {
+			return err
 		}
-		// A second bare token is not a valid option and is more likely the
-		// first clause, so leave it for the regular parser.
-		return fmt.Errorf("cypher: expected '=' after CYPHER option %q", name)
+		value, err := p.expectName("CYPHER option value")
+		if err != nil {
+			return err
+		}
+		key := strings.ToLower(name)
+		if earlier, given := q.Options[key]; given && !strings.EqualFold(earlier, value) {
+			return argumentError("Can't specify multiple conflicting values for %s", name)
+		}
+		q.Options[key] = value
+		p.noteDeprecatedOption(option, value)
+		if key == multiPathSelectorsOption {
+			p.allowMultiPathSelectors = strings.EqualFold(value, "true")
+		}
 	}
-	return p.parseExecutionMode(q)
+	return nil
 }
 
 func (p *parser) atExecutionMode() bool {

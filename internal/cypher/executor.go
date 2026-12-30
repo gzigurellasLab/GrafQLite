@@ -705,7 +705,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 			return nil, syntaxError(err)
 		}
 	}
-	if err := validatePlannerOptions(q); err != nil {
+	if err := ValidateQueryOptions(q); err != nil {
 		return nil, err
 	}
 	versionParams := make(Params, len(p)+1)
@@ -819,61 +819,6 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		graph.ReplaceInto(g, target)
 	}
 	return res, nil
-}
-
-// validatePlannerOptions keeps CYPHER planner options from silently claiming
-// support for planner implementations that the embedded engine does not have.
-// cost and idp use the statistics-aware planner; dp uses its exhaustive
-// dependency-valid pattern ordering. The latter is currently the same search
-// strategy as the embedded planner's normal path, but remains explicit so a
-// future bounded cost planner can distinguish it without changing parsing.
-func validatePlannerOptions(query *Query) error {
-	if query == nil {
-		return nil
-	}
-	if planner, ok := query.Options["planner"]; ok {
-		switch strings.ToLower(planner) {
-		case "cost", "idp", "dp":
-		default:
-			return fmt.Errorf("cypher: unsupported planner %q (supported: cost, idp, dp)", planner)
-		}
-	}
-	if runtime, ok := query.Options["runtime"]; ok {
-		switch strings.ToLower(runtime) {
-		case "slotted", "pipelined":
-		default:
-			return fmt.Errorf("cypher: unsupported runtime %q (supported: pipelined, slotted)", runtime)
-		}
-	}
-	if err := validatePlannerOptions(query.UnionLeft); err != nil {
-		return err
-	}
-	if err := validatePlannerOptions(query.Union); err != nil {
-		return err
-	}
-	if err := validatePlannerOptions(query.NextQuery); err != nil {
-		return err
-	}
-	return nil
-}
-
-// effectiveQueryRuntime returns the runtime the query will actually use.
-// GrafQLite's row-oriented executor defaults to Neo4j Community's SLOTTED
-// runtime; PIPELINED is selected only when explicitly requested.
-func effectiveQueryRuntime(query *Query) string {
-	if query == nil {
-		return "slotted"
-	}
-	if runtime := strings.ToLower(strings.TrimSpace(query.Options["runtime"])); runtime != "" {
-		return runtime
-	}
-	return "slotted"
-}
-
-// ValidateQueryOptions checks parsed CYPHER planner and runtime options before
-// adapters that dispatch schema or administrative statements outside Exec.
-func ValidateQueryOptions(query *Query) error {
-	return validatePlannerOptions(query)
 }
 
 func execOn(g *graph.Graph, q *Query, p Params) (*Result, error) {

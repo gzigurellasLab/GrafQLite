@@ -285,6 +285,7 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 	}
 	version, _ := params[cypher.CypherVersionParam].(string)
 	out := append(cypher.DeprecationWarnings(parsed, version), cypher.CartesianProductWarnings(parsed, version)...)
+	out = append(out, cypher.RuntimeWarnings(parsed)...)
 	database, _, err := s.databaseForQuery(cs, query, params)
 	if err != nil || database == nil {
 		return out
@@ -583,8 +584,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.ParameterMissing"
 	case strings.Contains(msg, "cypher: procedure ") && strings.HasSuffix(msg, " not found"):
 		return "Neo.ClientError.Procedure.ProcedureNotFound"
-	case strings.Contains(msg, "unsupported runtime"):
-		return "Neo.ClientError.Statement.ArgumentError"
 	case errors.As(err, new(*cypher.SyntaxError)),
 		// The rest are errors of the query text that only its run finds.
 		strings.Contains(msg, "union queries must return"),
