@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"regexp"
 	"slices"
@@ -50,21 +49,11 @@ func (s *Server) serveConn(conn net.Conn) {
 		}
 	}()
 
-	var hs [20]byte
-	if _, err := io.ReadFull(r, hs[:]); err != nil {
+	version, ok := handshake(r, w)
+	if !ok {
 		return
 	}
-	for i, b := range handshakeMagic {
-		if hs[i] != b {
-			return
-		}
-	}
-	chosen := s.negotiate(hs[4:])
-	resp := [4]byte{0x00, 0x00, chosen.minor, chosen.major}
-	if _, err := w.Write(resp[:]); err != nil || w.Flush() != nil {
-		return
-	}
-	cs.version = chosen
+	cs.version = version
 	s.registerConnection(cs)
 
 	loggedIn := false
@@ -133,21 +122,21 @@ func (cs *connState) authenticated() bool {
 type messageType struct {
 	name   string
 	since  boltVersion
-	fields int // the number of fields, or -1 if the handler checks them
+	fields int
 	states []string
 }
 
 var messageTypes = map[byte]messageType{
-	msgHello:      {"HelloMessage", boltVersion{}, -1, []string{stateNegotiation}},
+	msgHello:      {"HelloMessage", boltVersion{}, 1, []string{stateNegotiation}},
 	msgLogon:      {"LogonMessage", boltVersion{5, 1}, 1, []string{stateAuthentication}},
 	msgLogoff:     {"LogoffMessage", boltVersion{5, 1}, 0, []string{stateReady}},
 	msgTelemetry:  {"TelemetryMessage", boltVersion{5, 4}, 1, []string{stateReady}},
-	msgRoute:      {"RouteMessage", boltVersion{}, -1, []string{stateReady}},
+	msgRoute:      {"RouteMessage", boltVersion{}, 3, []string{stateReady}},
 	msgReset:      {"ResetMessage", boltVersion{}, 0, []string{stateReady, stateAutoCommit, stateInTransaction}},
-	msgRun:        {"RunMessage", boltVersion{}, -1, []string{stateReady, stateInTransaction}},
-	msgPullAll:    {"PullMessage", boltVersion{}, -1, []string{stateAutoCommit, stateInTransaction}},
-	msgDiscardAll: {"DiscardMessage", boltVersion{}, -1, []string{stateAutoCommit, stateInTransaction}},
-	msgBegin:      {"BeginMessage", boltVersion{}, -1, []string{stateReady}},
+	msgRun:        {"RunMessage", boltVersion{}, 3, []string{stateReady, stateInTransaction}},
+	msgPullAll:    {"PullMessage", boltVersion{}, 1, []string{stateAutoCommit, stateInTransaction}},
+	msgDiscardAll: {"DiscardMessage", boltVersion{}, 1, []string{stateAutoCommit, stateInTransaction}},
+	msgBegin:      {"BeginMessage", boltVersion{}, 1, []string{stateReady}},
 	msgCommit:     {"CommitMessage", boltVersion{}, 0, []string{stateInTransaction}},
 	msgRollback:   {"RollbackMessage", boltVersion{}, 0, []string{stateInTransaction}},
 }
@@ -169,7 +158,7 @@ func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, ps *bolt.PackSt
 		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("Message of type %s cannot be handled by a session in the %s state.", message.name, state))
 		return false
 	}
-	if message.fields >= 0 && len(ps.Fields) != message.fields {
+	if len(ps.Fields) != message.fields {
 		s.sendFailure(w, cs, "Neo.ClientError.Request.InvalidFormat", fmt.Sprintf("Illegal struct size: Expected struct to be %d fields but got %d", message.fields, len(ps.Fields)))
 		return true
 	}

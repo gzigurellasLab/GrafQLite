@@ -31,8 +31,8 @@ const (
 	msgCommit     byte = 0x12
 	msgRollback   byte = 0x13
 	msgRoute      byte = 0x66
-	msgDiscardAll byte = 0x2f // DISCARD_ALL (<4.0) / DISCARD_N (>=4.0), tag shared with PULL via field count
-	msgPullAll    byte = 0x3f // PULL_ALL (<4.0) / PULL_N (>=4.0); 0 fields = pull all, 1 field = pull N
+	msgDiscardAll byte = 0x2f
+	msgPullAll    byte = 0x3f
 	msgSuccess    byte = 0x70
 	msgRecord     byte = 0x71
 	msgIgnored    byte = 0x7e
@@ -127,10 +127,12 @@ type AuthRule struct {
 	Roles     []string `json:"roles,omitempty"`
 }
 
-// supportedVersions are the Bolt versions this server can speak, in preference
-// order. Prefer modern Bolt so drivers can use database selection, metadata
-// and status notifications; retain Bolt 3 as a legacy fallback.
-var supportedVersions = []boltVersion{{major: 5, minor: 7}, {major: 5, minor: 0}, {major: 4, minor: 1}, {major: 3, minor: 0}}
+// supportedVersions are the Bolt versions of Neo4j 5.26. Each entry covers the
+// minor versions from one to another. Bolt 5.5 was never released.
+var supportedVersions = []struct{ major, from, to byte }{{4, 0, 4}, {5, 0, 4}, {5, 6, 8}}
+
+// manifestVersion is what a client offers to ask for the supported versions.
+var manifestVersion = boltVersion{255, 1}
 
 // Server is a Bolt protocol server backed by a *db.DB. It is safe for concurrent use; each accepted connection is
 // handled in its own goroutine with private buffered I/O and independent session/transaction state.

@@ -3,6 +3,7 @@ package boltserver
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -32,32 +33,61 @@ func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool
 	return true
 }
 
-// negotiate picks the highest mutually-supported Bolt version from the client's offered slots. Each slot is 4 bytes
-// [0x00, back, minor, major]; a non-zero "back" means the client also accepts every minor from (minor-back) up to minor.
-func (s *Server) negotiate(offered []byte) boltVersion {
-	accepted := map[boltVersion]bool{}
-	for i := 0; i+3 < len(offered); i += 4 {
-		back, minor, major := offered[i+1], offered[i+2], offered[i+3]
-		if major == 0 || int(minor) < int(back) {
-			continue // malformed / reserved slot
+// negotiate picks a version from the four that a client offers in its order of
+// preference. An offer is [0, range, minor, major] and covers the minor
+// versions from minor-range to minor.
+func negotiate(offers []byte) (version boltVersion, ok bool) {
+	for ; len(offers) >= 4; offers = offers[4:] {
+		span, minor, major := int(offers[1]), int(offers[2]), offers[3]
+		if (boltVersion{major, offers[2]}) == manifestVersion {
+			return manifestVersion, true
 		}
-		// Drivers commonly offer a newer minor of a supported major (for
-		// example Bolt 5.8). The wire features used here are compatible with
-		// the supported major baseline, so negotiate that baseline rather than
-		// incorrectly falling back to Bolt 3.
-		if major == 5 || major == 4 || major == 3 {
-			accepted[boltVersion{major: major, minor: 0}] = true
-		}
-		for m := int(minor) - int(back); m <= int(minor); m++ {
-			accepted[boltVersion{major: major, minor: byte(m)}] = true
+		for ; minor >= 0 && span >= 0; minor, span = minor-1, span-1 {
+			if version := (boltVersion{major, byte(minor)}); version.supported() {
+				return version, true
+			}
 		}
 	}
-	for _, v := range supportedVersions {
-		if accepted[v] {
-			return v
+	return boltVersion{}, false
+}
+
+func (v boltVersion) supported() bool {
+	for _, versions := range supportedVersions {
+		if v.major == versions.major && v.minor >= versions.from && v.minor <= versions.to {
+			return true
 		}
 	}
-	return boltVersion{major: 3, minor: 0} // no overlap: fall back to the lowest version we support
+	return false
+}
+
+// handshake reads the versions that a client offers and answers with the one
+// to use. The connection has to close if there is none.
+func handshake(r io.Reader, w *bufio.Writer) (version boltVersion, ok bool) {
+	var request [20]byte
+	if _, err := io.ReadFull(r, request[:]); err != nil || [4]byte(request[:4]) != handshakeMagic {
+		return boltVersion{}, false
+	}
+	version, ok = negotiate(request[4:])
+	answer := []byte{0, 0, version.minor, version.major}
+	if version == manifestVersion {
+		answer = append(answer, byte(len(supportedVersions)))
+		for _, versions := range supportedVersions {
+			answer = append(answer, 0, versions.to-versions.from, versions.to, versions.major)
+		}
+		answer = append(answer, 0) // no capabilities
+	}
+	if _, err := w.Write(answer); err != nil || w.Flush() != nil || !ok {
+		return boltVersion{}, false
+	}
+	if version != manifestVersion {
+		return version, true
+	}
+	var choice [5]byte // the version and the capabilities
+	if _, err := io.ReadFull(r, choice[:]); err != nil {
+		return boltVersion{}, false
+	}
+	version = boltVersion{choice[3], choice[2]}
+	return version, choice[0] == 0 && choice[1] == 0 && choice[4] == 0 && version.supported()
 }
 
 func fieldAt(ps *bolt.PackStruct, i int) any {

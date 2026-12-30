@@ -38,6 +38,11 @@ func dialBolt(t *testing.T, server *Server) *boltClient {
 // connectBolt opens a connection with a minor version of Bolt 5.
 func connectBolt(t *testing.T, server *Server, minor byte) *boltClient {
 	t.Helper()
+	return connectBoltVersion(t, server, boltVersion{5, minor})
+}
+
+func connectBoltVersion(t *testing.T, server *Server, want boltVersion) *boltClient {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -51,11 +56,11 @@ func connectBolt(t *testing.T, server *Server, minor byte) *boltClient {
 	t.Cleanup(func() { conn.Close() })
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
 	client := &boltClient{t: t, conn: conn, reader: bufio.NewReader(conn)}
-	if _, err := conn.Write(append(append([]byte{}, handshakeMagic[:]...), 0, 0, minor, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); err != nil {
+	if _, err := conn.Write(append(append([]byte{}, handshakeMagic[:]...), 0, 0, want.minor, want.major, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	version := make([]byte, 4)
-	if _, err := client.reader.Read(version); err != nil || version[3] != 5 || version[2] != minor {
+	if _, err := client.reader.Read(version); err != nil || version[3] != want.major || version[2] != want.minor {
 		t.Fatalf("handshake version = %v, %v", version, err)
 	}
 	return client

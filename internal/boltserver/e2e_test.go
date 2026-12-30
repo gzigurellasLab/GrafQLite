@@ -8954,7 +8954,7 @@ func TestBoltWirePlanRetainsOrderedRelationshipApply(t *testing.T) {
 	}
 	query := `EXPLAIN MATCH (n:BoltWireOrder) WHERE n.age >= 1 MATCH (m:BoltWirePlace)-[:BOLT_WIRE_IN]->(r:BoltWireRegion) RETURN n.age AS age ORDER BY age`
 	exchange(msgRun, query, map[string]any{}, map[string]any{"db": "gql"})
-	response := exchange(msgPullAll)
+	response := exchange(msgPullAll, map[string]any{"n": int64(-1)})
 	metadata, ok := fieldAt(response, 0).(map[string]any)
 	if !ok {
 		t.Fatalf("PULL summary metadata = %#v", fieldAt(response, 0))
@@ -17424,7 +17424,8 @@ func rawBoltSummary(t *testing.T, address, mode, query string) map[string]any {
 	exchange(msgHello, map[string]any{"scheme": "none", "user_agent": "raw-plan-debug"})
 	exchange(msgRun, mode+` `+query, map[string]any{}, map[string]any{"db": "gql"})
 	pull := bolt.NewPacker()
-	pull.PackStructStart(msgPullAll, 0)
+	pull.PackStructStart(msgPullAll, 1)
+	bolt.EncodeValue(pull, map[string]any{"n": int64(-1)})
 	if err := bolt.WriteMessage(writer, pull.Bytes()); err != nil {
 		t.Fatal(err)
 	}
