@@ -109,6 +109,7 @@ type DB struct {
 	fulltext       []graph.FulltextIndex
 	vector         []graph.VectorIndex
 	tokens         schemaTokens
+	known          knownNames
 	catalog        *graph.IndexCatalog
 	graphType      graphTypeCatalog
 	schemaStore    schemaStore

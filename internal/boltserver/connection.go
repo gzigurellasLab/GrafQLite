@@ -277,13 +277,8 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 	return nil
 }
 
-var relationshipTypeRe = regexp.MustCompile(`\[\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*)?:\s*([A-Za-z_][A-Za-z0-9_]*)`)
-var introducedRelationshipTypeRe = regexp.MustCompile(`(?is)\b(?:CREATE|MERGE)\b[^;]*?-\[\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*)?:\s*([A-Za-z_][A-Za-z0-9_]*)`)
-
-// queryNotifications implements the stable warning Neo4j emits when a query
-// refers to a relationship type that is absent from the current database.
-// It is deliberately generated before execution so it remains a query
-// notification, not an execution error.
+// queryNotifications returns the notifications that follow from the text of a
+// query: what is deprecated in it, and the names that the database lacks.
 func (s *Server) queryNotifications(cs *connState, query string, params cypher.Params) []any {
 	var out []any
 	parsed, parseErr := cypher.Parse(query)
@@ -315,114 +310,18 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 				"diagnostic_record": map[string]any{
 					"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
 					"_classification": "DEPRECATION", "_severity": "WARNING",
-					"_position": notificationPosition(query, at),
+					"_position": cypher.NotificationPosition(query, at),
 				},
 			})
 		}
 		out = append(out, unscopedSubqueryDeprecationNotifications(query, parsed)...)
 	}
-	known := map[string]bool{}
-	d, _, err := s.databaseForQuery(cs, query, params)
-	if err != nil {
+	database, _, err := s.databaseForQuery(cs, query, params)
+	if err != nil || database == nil {
 		return out
 	}
-	if d == nil {
-		return out
-	}
-	for _, typ := range d.Stats().Types {
-		known[typ] = true
-	}
-	code := maskCypherStringsCommentsAndIdentifiers(query)
-	// Types introduced by CREATE/MERGE in the same statement already exist
-	// when the query's later MATCH/DETACH DELETE clauses are planned. Neo4j
-	// therefore does not emit the missing-type warning for those references;
-	// account for them before scanning all relationship patterns.
-	for _, match := range introducedRelationshipTypeRe.FindAllStringSubmatch(code, -1) {
-		known[match[1]] = true
-	}
-	for _, match := range relationshipTypeRe.FindAllStringSubmatchIndex(code, -1) {
-		typ := query[match[2]:match[3]]
-		if known[typ] {
-			continue
-		}
-		out = append(out, map[string]any{
-			"gql_status":         "01N51",
-			"neo4j_code":         unknownRelationshipTypeCode,
-			"title":              unknownRelationshipTypeTitle,
-			"description":        fmt.Sprintf(unknownRelationshipTypeText, typ),
-			"status_description": fmt.Sprintf("warn: relationship type does not exist. The relationship type `%s` does not exist. Verify that the spelling is correct.", typ),
-			"diagnostic_record": map[string]any{
-				"OPERATION":       "",
-				"OPERATION_CODE":  "0",
-				"CURRENT_SCHEMA":  "/",
-				"_classification": "UNRECOGNIZED",
-				"_severity":       "WARNING",
-				"_position":       notificationPosition(query, match[2]),
-			},
-		})
-	}
-	return out
-}
-
-// maskCypherStringsCommentsAndIdentifiers keeps source offsets stable while
-// preventing text that merely resembles a relationship pattern from causing
-// an unknown-type warning. Newlines are retained so later diagnostic columns
-// can still be calculated from the original query.
-func maskCypherStringsCommentsAndIdentifiers(query string) string {
-	masked := []byte(query)
-	mask := func(start, end int) {
-		for index := start; index < end; index++ {
-			if masked[index] != '\n' && masked[index] != '\r' {
-				masked[index] = ' '
-			}
-		}
-	}
-	for index := 0; index < len(query); {
-		switch {
-		case query[index] == '/' && index+1 < len(query) && query[index+1] == '/':
-			end := index + 2
-			for end < len(query) && query[end] != '\n' && query[end] != '\r' {
-				end++
-			}
-			mask(index, end)
-			index = end
-		case query[index] == '/' && index+1 < len(query) && query[index+1] == '*':
-			end := index + 2
-			for end+1 < len(query) && !(query[end] == '*' && query[end+1] == '/') {
-				end++
-			}
-			if end+1 < len(query) {
-				end += 2
-			} else {
-				end = len(query)
-			}
-			mask(index, end)
-			index = end
-		case query[index] == '\'' || query[index] == '"' || query[index] == '`':
-			quote := query[index]
-			end := index + 1
-			for end < len(query) {
-				if query[end] == '\\' && quote != '`' && end+1 < len(query) {
-					end += 2
-					continue
-				}
-				if query[end] == quote {
-					if end+1 < len(query) && query[end+1] == quote {
-						end += 2
-						continue
-					}
-					end++
-					break
-				}
-				end++
-			}
-			mask(index, end)
-			index = end
-		default:
-			index++
-		}
-	}
-	return string(masked)
+	version, _ := params[cypher.CypherVersionParam].(string)
+	return append(out, cypher.UnknownNameWarnings(parsed, version, database)...)
 }
 
 var unscopedSubqueryCallRE = regexp.MustCompile(`(?i)\bCALL\s*\{`)
@@ -458,7 +357,7 @@ func unscopedSubqueryDeprecationNotifications(query string, parsed *cypher.Query
 			"diagnostic_record": map[string]any{
 				"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
 				"_classification": "DEPRECATION", "_severity": "WARNING",
-				"_position": notificationPosition(query, at),
+				"_position": cypher.NotificationPosition(query, at),
 			},
 		})
 	}

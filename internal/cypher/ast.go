@@ -32,6 +32,10 @@ type Query struct {
 	// UNION operator. Database managers use it to route composite UNION parts
 	// independently while preserving expressions and query options verbatim.
 	Source string
+	// text is the whole statement and names what it refers to in the database.
+	// The query that Parse returns has them, and not the parts of it.
+	text  string
+	names []nameRead
 
 	// Parsed for Neo4j/Cypher source compatibility. Planner names are validated
 	// against the embedded planner's supported modes; runtime remains metadata.

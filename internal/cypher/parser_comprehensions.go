@@ -13,6 +13,7 @@ type patternAttempt struct {
 	end     int // 0 without a pattern
 	// requiresCypher25 is true if the pattern uses syntax of Cypher 25.
 	requiresCypher25 bool
+	names            []nameRead
 }
 
 // tryPattern reads a pattern, if there is one. What starts like an arrow can
@@ -28,7 +29,7 @@ func (p *parser) tryPattern() (Pattern, bool) {
 	if !known {
 		pattern, err := p.parsePattern()
 		if err == nil {
-			attempt = patternAttempt{pattern: pattern, end: p.pos, requiresCypher25: p.requiresCypher25}
+			attempt = patternAttempt{pattern: pattern, end: p.pos, requiresCypher25: p.requiresCypher25, names: slices.Clone(p.names[len(before.names):])}
 		}
 		p.patterns[before.pos] = attempt
 	}
@@ -37,16 +38,17 @@ func (p *parser) tryPattern() (Pattern, bool) {
 		return Pattern{}, false
 	}
 	p.pos = attempt.end
+	p.names = append(p.names, attempt.names...)
 	p.requiresCypher25 = p.requiresCypher25 || attempt.requiresCypher25
 	return attempt.pattern, true
 }
 
 // tryPatternPredicate reads a pattern that is used as a condition.
 func (p *parser) tryPatternPredicate() (Expr, bool) {
-	start := p.pos
+	start, names := p.pos, len(p.names)
 	pattern, ok := p.tryPattern()
 	if !ok || len(pattern.Elements) < 2 || hasQuantifier(pattern) || pattern.PathVar != "" {
-		p.pos = start
+		p.pos, p.names = start, p.names[:names]
 		return nil, false
 	}
 	return PatternExpr{Pattern: pattern}, true
@@ -326,6 +328,7 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 				}
 				entry.Key = key
 				entry.Shorthand = true
+				p.readName(propertyName, source)
 			}
 		} else {
 			key, err := p.expectName("map projection key")
@@ -362,11 +365,11 @@ func (p *parser) parseListOrComp() (Expr, error) {
 		return nil, err
 	}
 	if p.at(tLParen) || p.atName(0) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
-		start := p.pos
+		start, names := p.pos, len(p.names)
 		if pattern, ok := p.tryPattern(); ok && !hasQuantifier(pattern) && (p.atKw("where") || p.at(tPipe)) {
 			return p.parsePatternComp(pattern)
 		}
-		p.pos = start
+		p.pos, p.names = start, p.names[:names]
 	}
 	// List comprehension: [ x IN list ... ]
 	if p.atName(0) && p.peekN(1).kind == tKeyword && strings.ToLower(p.peekN(1).text) == "in" {

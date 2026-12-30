@@ -5,15 +5,6 @@ import (
 	"testing"
 )
 
-func TestNotificationPositionCountsUTF16Units(t *testing.T) {
-	query := "RETURN '𝄞',\n '€' AS x"
-	got := notificationPosition(query, len("RETURN '𝄞',\n '€'"))
-	want := map[string]any{"offset": int64(17), "line": int64(2), "column": int64(5)}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("position = %v, want %v", got, want)
-	}
-}
-
 func TestSummaryStatusesDependOnTheBoltVersion(t *testing.T) {
 	warning := map[string]any{
 		"gql_status": "01N00", "neo4j_code": featureDeprecationCode, "title": "t", "description": "d", "status_description": "s",

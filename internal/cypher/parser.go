@@ -20,7 +20,8 @@ type parser struct {
 	unnamed                 int                    // see unnamedVariable
 	halfArrow               int                    // position after the arrow whose "<" is read, see skipComparison
 	patterns                map[int]patternAttempt // by position, see tryPattern
-	allowMultiPathSelectors bool                   // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
+	names                   []nameRead
+	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
@@ -40,6 +41,7 @@ func Parse(src string) (query *Query, err error) {
 	if err != nil {
 		return nil, err
 	}
+	query.text, query.names = src, p.names
 	if err := p.finishStatement(); err != nil {
 		return nil, err
 	}

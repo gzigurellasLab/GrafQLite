@@ -74,7 +74,9 @@ func (d *DB) LockWorkingTxnWrites(txn *WorkingTxn) error {
 	if txn == nil || txn.lockOwner == 0 {
 		return nil
 	}
-	_, err := d.writeLocks.acquireForTransaction(txn.lockOwner, storage.MutationLockKeys(storage.DiffGraphs(txn.Before, txn.Work)), cypher.LockAcquisitionTimeout(), txn.transactionID)
+	mutations := storage.DiffGraphs(txn.Before, txn.Work)
+	d.known.add(mutations)
+	_, err := d.writeLocks.acquireForTransaction(txn.lockOwner, storage.MutationLockKeys(mutations), cypher.LockAcquisitionTimeout(), txn.transactionID)
 	return err
 }
 

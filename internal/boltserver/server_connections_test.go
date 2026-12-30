@@ -118,8 +118,22 @@ func TestRelationshipTypeWarningsIgnoreStringsCommentsAndQuotedNames(t *testing.
 		t.Fatalf("relationship warning = %v", warning)
 	}
 
-	quotedIdentifier := "MATCH ()-[r:`QUOTED_TYPE`]->() RETURN r\n"
-	if got := server.queryNotifications(&connState{database: "gql"}, quotedIdentifier, nil); len(got) != 0 {
-		t.Fatalf("backtick-quoted relationship type produced a warning: %#v", got)
+	quotedIdentifier := "MATCH ()-[r:`QUOTED TYPE`]->() RETURN r\n"
+	quoted := server.queryNotifications(&connState{database: "gql"}, quotedIdentifier, nil)
+	if len(quoted) != 1 || !strings.HasSuffix(quoted[0].(map[string]any)["description"].(string), "(the missing relationship type is: QUOTED TYPE)") {
+		t.Fatalf("relationship type in backticks produced %#v; want one warning", quoted)
+	}
+}
+
+func TestTransactionKnowsTheNamesItCreated(t *testing.T) {
+	client := dialBolt(t, newProtocolServer(t))
+	client.expect(msgSuccess, msgBegin, map[string]any{})
+	client.run(msgSuccess, "CREATE (:Fresh {fresh: 1})-[:FRESH]->(:Fresh)")
+	client.expect(msgSuccess, msgPullAll, map[string]any{"n": int64(-1)})
+	client.run(msgSuccess, "MATCH (n:Fresh)-[:FRESH]->() RETURN n.fresh, n.stale")
+	answer := client.expect(msgSuccess, msgPullAll, map[string]any{"n": int64(-1)})
+	notifications, _ := answer.meta["notifications"].([]any)
+	if len(notifications) != 1 || !strings.HasSuffix(notifications[0].(map[string]any)["description"].(string), "name is: stale)") {
+		t.Fatalf("notifications = %v, want one for the property stale", notifications)
 	}
 }
