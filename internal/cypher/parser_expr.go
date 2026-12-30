@@ -9,7 +9,11 @@ import (
 
 // ---- Expressions ----
 
-func (p *parser) parseExpr() (Expr, error) { return p.parseOr() }
+func (p *parser) parseExpr() (Expr, error) {
+	defer p.restoreDepth(p.depth)
+	p.deepen()
+	return p.parseOr()
+}
 
 func (p *parser) parseOr() (Expr, error) {
 	left, err := p.parseXor()
@@ -17,6 +21,7 @@ func (p *parser) parseOr() (Expr, error) {
 		return nil, err
 	}
 	for p.atKw("or") {
+		p.deepen()
 		p.pos++
 		right, err := p.parseXor()
 		if err != nil {
@@ -33,6 +38,7 @@ func (p *parser) parseXor() (Expr, error) {
 		return nil, err
 	}
 	for p.atKw("xor") {
+		p.deepen()
 		p.pos++
 		right, err := p.parseAnd()
 		if err != nil {
@@ -49,6 +55,7 @@ func (p *parser) parseAnd() (Expr, error) {
 		return nil, err
 	}
 	for p.atKw("and") {
+		p.deepen()
 		p.pos++
 		right, err := p.parseNot()
 		if err != nil {
@@ -62,6 +69,7 @@ func (p *parser) parseAnd() (Expr, error) {
 func (p *parser) parseNot() (Expr, error) {
 	if p.atKw("not") {
 		p.pos++
+		p.deepen()
 		x, err := p.parseNot()
 		if err != nil {
 			return nil, err
@@ -88,6 +96,7 @@ func (p *parser) parseComparison() (Expr, error) {
 		if !isCmp {
 			break
 		}
+		p.deepen()
 		p.pos++
 		right, err := p.parseContainment()
 		if err != nil {
@@ -183,6 +192,7 @@ func (p *parser) parseContainment() (Expr, error) {
 		if !isCont {
 			break
 		}
+		p.deepen()
 		p.pos++
 		if op == "STARTS WITH" || op == "ENDS WITH" {
 			if err := p.expectKw("with"); err != nil {
@@ -409,6 +419,7 @@ func (p *parser) parseAdditive() (Expr, error) {
 		return nil, err
 	}
 	for p.at(tPlus) || p.at(tMinus) || p.at(tConcat) {
+		p.deepen()
 		op := "+"
 		if p.at(tMinus) {
 			op = "-"
@@ -431,6 +442,7 @@ func (p *parser) parseMultiplicative() (Expr, error) {
 		return nil, err
 	}
 	for p.at(tStar) || p.at(tSlash) || p.at(tPercent) {
+		p.deepen()
 		op := "*"
 		if p.at(tSlash) {
 			op = "/"
@@ -456,6 +468,7 @@ func (p *parser) parseExponent() (Expr, error) {
 		return nil, err
 	}
 	for p.at(tPow) {
+		p.deepen()
 		p.pos++
 		right, err := p.parseUnary()
 		if err != nil {
@@ -469,6 +482,7 @@ func (p *parser) parseExponent() (Expr, error) {
 func (p *parser) parseUnary() (Expr, error) {
 	if p.at(tMinus) {
 		p.pos++
+		p.deepen()
 		// -9223372036854775808 (and hex/octal equivalents) is MinInt64; the
 		// magnitude 2^63 cannot be represented as a positive int64 literal, so
 		// fold it here rather than negating at evaluation time.
@@ -491,7 +505,10 @@ func (p *parser) parsePostfix() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	for {
+	for i := 0; ; i++ {
+		if i > 0 {
+			p.deepen()
+		}
 		switch p.peek().kind {
 		case tKeyword:
 			if !p.atIsLabelPredicate() {
@@ -801,7 +818,7 @@ func (p *parser) parseInterpolatedString(body string) (Expr, error) {
 		if err != nil {
 			return nil, fmt.Errorf("cypher: invalid string interpolation expression: %w", err)
 		}
-		inner := &parser{src: expressionSource, toks: tokens}
+		inner := &parser{src: expressionSource, toks: tokens, depth: p.depth}
 		expression, err := inner.parseExpr()
 		if err != nil {
 			return nil, fmt.Errorf("cypher: invalid string interpolation expression: %w", err)

@@ -13,7 +13,8 @@ func AnalyzeQuery(q *Query) error {
 
 // AnalyzeQueryWithInitialVariables runs semantic analysis for a query whose
 // first clause receives variables from a table-like source such as SHOW.
-func AnalyzeQueryWithInitialVariables(q *Query, names []string) error {
+func AnalyzeQueryWithInitialVariables(q *Query, names []string) (err error) {
+	defer recoverPanic(&err)
 	return syntaxError(analyzeQueryWithInitialVariables(q, names))
 }
 

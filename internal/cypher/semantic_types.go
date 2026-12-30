@@ -79,11 +79,14 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 	case CallExpr:
 		return staticFunctionReturnType(value.Name)
 	case BinExpr:
-		left := inferStaticCypherType(scope, value.L)
-		right := inferStaticCypherType(scope, value.R)
-		switch strings.ToUpper(value.Op) {
+		operator := strings.ToUpper(value.Op)
+		switch operator {
 		case "=", "<>", "!=", "<", "<=", ">", ">=", "IN", "AND", "OR", "XOR", "IS", "IS NOT", "IS NORMALIZED", "IS NOT NORMALIZED", "IS LABELED", "IS NOT LABELED", "STARTS WITH", "ENDS WITH", "CONTAINS", "REGEX":
 			return "BOOLEAN"
+		}
+		left := inferStaticCypherType(scope, value.L)
+		right := inferStaticCypherType(scope, value.R)
+		switch operator {
 		case "+":
 			if strings.HasPrefix(left, "LIST<") && strings.HasPrefix(right, "LIST<") && left == right {
 				return left
@@ -94,7 +97,7 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 			fallthrough
 		case "-", "*", "/", "%", "^":
 			if (left == "INTEGER" || left == "FLOAT") && (right == "INTEGER" || right == "FLOAT") {
-				if strings.ToUpper(value.Op) == "/" || left == "FLOAT" || right == "FLOAT" {
+				if operator == "/" || left == "FLOAT" || right == "FLOAT" {
 					return "FLOAT"
 				}
 				return "INTEGER"

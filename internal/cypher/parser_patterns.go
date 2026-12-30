@@ -119,6 +119,8 @@ func (p *parser) parsePatterns() ([]Pattern, error) {
 }
 
 func (p *parser) parsePattern() (Pattern, error) {
+	defer p.restoreDepth(p.depth)
+	p.deepen()
 	var pat Pattern
 	// Optional path assignment: var = pattern
 	if p.at(tIdent) && p.peekN(1).kind == tEq {
@@ -619,12 +621,15 @@ func labelExprIsDynamic(expression LabelExpr) bool {
 }
 
 func (p *parser) parseLabelOr() (LabelExpr, error) {
+	defer p.restoreDepth(p.depth)
+	p.deepen()
 	left, err := p.parseLabelAnd()
 	if err != nil {
 		return LabelExpr{}, err
 	}
 	for p.at(tPipe) {
 		p.pos++
+		p.deepen()
 		right, err := p.parseLabelAnd()
 		if err != nil {
 			return LabelExpr{}, err
@@ -642,6 +647,7 @@ func (p *parser) parseLabelAnd() (LabelExpr, error) {
 	}
 	for p.at(tAmp) || p.at(tColon) && !p.colonEndsLabels {
 		p.pos++
+		p.deepen()
 		right, err := p.parseLabelUnary()
 		if err != nil {
 			return LabelExpr{}, err
@@ -666,6 +672,7 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 	}
 	if p.at(tBang) {
 		p.pos++
+		p.deepen()
 		inner, err := p.parseLabelUnary()
 		if err != nil {
 			return LabelExpr{}, err

@@ -155,10 +155,10 @@ func fnSubstring(args []any) (any, error) {
 		if !ok2 {
 			return nil, fmt.Errorf("cypher: substring() length must be an integer")
 		}
-		end = start + n
-		if end > int64(len(runes)) {
-			end = int64(len(runes))
+		if n < 0 {
+			return nil, fmt.Errorf("cypher: substring() length must not be negative")
 		}
+		end = start + min(n, end-start)
 	}
 	return string(runes[start:end]), nil
 }

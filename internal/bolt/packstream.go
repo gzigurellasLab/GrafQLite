@@ -220,9 +220,14 @@ func (p *Packer) PackStructStart(tag byte, fieldCount int) {
 // Unpacker decodes PackStream values from a byte slice with a moving cursor. It is
 // not safe for concurrent use.
 type Unpacker struct {
-	data []byte
-	pos  int
+	data  []byte
+	pos   int
+	depth int // of the value that ReadValue is in
 }
+
+// maxDepth limits nested values. ReadValue is recursive, and Go cannot recover
+// from a stack overflow.
+const maxDepth = 10_000
 
 func NewUnpacker(data []byte) *Unpacker { return &Unpacker{data: data} }
 
@@ -291,6 +296,10 @@ func (u *Unpacker) PeekStruct() (tag byte, fields int, ok bool, err error) {
 
 // ReadValue decodes and returns the next PackStream value as a generic Go value.
 func (u *Unpacker) ReadValue() (any, error) {
+	if u.depth++; u.depth > maxDepth {
+		return nil, fmt.Errorf("bolt: value nested too deep: the limit is %d levels", maxDepth)
+	}
+	defer func() { u.depth-- }()
 	b, err := u.byteAt()
 	if err != nil {
 		return nil, err
