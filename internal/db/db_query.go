@@ -345,8 +345,13 @@ func showYield(text string, source *cypher.Result, execute showExecutor, mode st
 	if mode != "" {
 		queryText = mode + " " + queryText
 	}
-	input := make([]map[string]any, len(source.Rows))
-	for index, row := range source.Rows {
+	// Rows has durations and other values as text for display.
+	rows := source.Rows
+	if len(source.RawRows) == len(rows) {
+		rows = source.RawRows
+	}
+	input := make([]map[string]any, len(rows))
+	for index, row := range rows {
 		input[index] = make(map[string]any, len(columns))
 		for _, column := range columns {
 			if at := slices.Index(source.Columns, column); at < len(row) {
