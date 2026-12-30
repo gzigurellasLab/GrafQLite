@@ -296,12 +296,6 @@ func TestCompatibilityMetadataAndWireValueHelpers(t *testing.T) {
 	if score := vectorSimilarityScore(vectordb.L2, 3); score <= 0 || score >= 1 {
 		t.Fatalf("euclidean score = %v", score)
 	}
-	if _, _, _, err := fulltextQueryOptions([]any{nil, nil, "bad"}, "standard"); err == nil {
-		t.Fatal("non-map fulltext options should fail")
-	}
-	if skip, limit, analyzer, err := fulltextQueryOptions([]any{nil, nil, map[string]any{"skip": int64(2), "limit": int64(3), "analyzer": "english"}}, "standard"); err != nil || skip != 2 || limit != 3 || analyzer != "english" {
-		t.Fatalf("fulltext options = %d, %d, %q, %v", skip, limit, analyzer, err)
-	}
 	plain := &Result{Rows: [][]any{{int64(1)}}}
 	if len(plain.WireRows()) != 1 {
 		t.Fatal("WireRows did not return rendered rows")

@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"sort"
 	"strings"
@@ -41,28 +40,11 @@ func registerFulltextBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			if len(args) < 2 || len(args) > 3 {
-				return nil, fmt.Errorf("db.index.fulltext.queryNodes: expected index name and query")
-			}
-			indexName, ok := args[0].(string)
-			if !ok || strings.TrimSpace(indexName) == "" {
-				return nil, fmt.Errorf("db.index.fulltext.queryNodes: index name must be a non-empty string")
-			}
-			index, ok := tx.FulltextIndex(indexName)
-			if !ok {
-				return nil, fmt.Errorf("db.index.fulltext.queryNodes: index %q does not exist", indexName)
-			}
-			if index.EntityType == "RELATIONSHIP" {
-				return nil, fmt.Errorf("db.index.fulltext.queryNodes: index %q is a relationship index", indexName)
-			}
-			query, ok := args[1].(string)
-			if !ok || strings.TrimSpace(query) == "" {
-				return nil, fmt.Errorf("db.index.fulltext.queryNodes: query must be a non-empty string")
-			}
-			skip, limit, analyzer, err := fulltextQueryOptions(args, index.Analyzer)
+			read, err := readFulltextQuery(tx, "db.index.fulltext.queryNodes", "NODE", args)
 			if err != nil {
 				return nil, err
 			}
+			index, query, skip, limit, analyzer := read.index, read.text, read.skip, read.limit, read.analyzer
 			terms := fulltextTermsForAnalyzer(query, analyzer)
 			if len(terms) == 0 {
 				return nil, nil
@@ -172,25 +154,11 @@ func registerFulltextBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			if len(args) < 2 || len(args) > 3 {
-				return nil, fmt.Errorf("db.index.fulltext.queryRelationships: expected index name and query")
-			}
-			name, ok := args[0].(string)
-			if !ok || strings.TrimSpace(name) == "" {
-				return nil, fmt.Errorf("db.index.fulltext.queryRelationships: index name must be a non-empty string")
-			}
-			index, ok := tx.FulltextIndex(name)
-			if !ok || index.EntityType != "RELATIONSHIP" {
-				return nil, fmt.Errorf("db.index.fulltext.queryRelationships: index %q does not exist", name)
-			}
-			query, ok := args[1].(string)
-			if !ok || strings.TrimSpace(query) == "" {
-				return nil, fmt.Errorf("db.index.fulltext.queryRelationships: query must be a non-empty string")
-			}
-			skip, limit, analyzer, err := fulltextQueryOptions(args, index.Analyzer)
+			read, err := readFulltextQuery(tx, "db.index.fulltext.queryRelationships", "RELATIONSHIP", args)
 			if err != nil {
 				return nil, err
 			}
+			index, query, skip, limit, analyzer := read.index, read.text, read.skip, read.limit, read.analyzer
 			terms := fulltextTermsForAnalyzer(query, analyzer)
 			if len(terms) == 0 {
 				return nil, nil

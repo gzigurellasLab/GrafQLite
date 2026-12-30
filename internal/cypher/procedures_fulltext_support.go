@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"math"
 	"math/bits"
@@ -21,50 +20,6 @@ func fulltextTerms(query string) []string {
 		}
 	}
 	return terms
-}
-
-func fulltextQueryOptions(args []any, defaultAnalyzer string) (skip, limit int, analyzer string, err error) {
-	limit = -1
-	analyzer = defaultAnalyzer
-	if len(args) < 3 || args[2] == nil {
-		return
-	}
-	options, ok := args[2].(map[string]any)
-	if !ok {
-		err = fmt.Errorf("full-text query options must be a map")
-		return
-	}
-	if value, present := options["skip"]; present {
-		var valid bool
-		skip64, valid := toInt64(value)
-		if !valid || skip64 < 0 {
-			err = fmt.Errorf("full-text query option skip must be a non-negative integer")
-			return
-		}
-		skip = int(skip64)
-	}
-	if value, present := options["limit"]; present {
-		var valid bool
-		limit64, valid := toInt64(value)
-		if !valid || limit64 < 0 {
-			err = fmt.Errorf("full-text query option limit must be a non-negative integer")
-			return
-		}
-		limit = int(limit64)
-	}
-	if value, present := options["analyzer"]; present {
-		var valid bool
-		analyzer, valid = value.(string)
-		if !valid || analyzer == "" {
-			err = fmt.Errorf("full-text query option analyzer must be a non-empty string")
-			return
-		}
-		if !IsKnownFulltextAnalyzer(analyzer) {
-			err = fmt.Errorf("full-text query option analyzer %q is not available", analyzer)
-			return
-		}
-	}
-	return
 }
 
 func fulltextWindow(length, skip, limit int) (start, end int) {

@@ -102,10 +102,10 @@ func execSearch(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, 
 		if err != nil {
 			return nil, err
 		}
+		if query == nil {
+			continue // nothing is like it
+		}
 		if search.Kind == "VECTOR" {
-			if query == nil {
-				continue // it has no neighbors
-			}
 			index, _ := g.IndexCatalog().Vector(indexName)
 			if _, _, invalid := checkQueryVector(index, query); invalid != nil {
 				return nil, invalid
@@ -129,6 +129,11 @@ func execSearch(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, 
 		args, resultKey, err := searchArgs(entity, search, indexName, query, k, ctx, r)
 		if err != nil {
 			return nil, err
+		}
+		if search.Kind == "FULLTEXT" {
+			if err := checkFulltextSearch(query, args[2]); err != nil {
+				return nil, err
+			}
 		}
 		hits, err := procInvoke(g, searchProcedure(search.Kind, resultKey), args, params)
 		if err != nil {
