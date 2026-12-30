@@ -190,37 +190,47 @@ type lexer struct {
 
 func lex(src string) ([]token, error) {
 	l := &lexer{src: src}
-	for l.pos < len(l.src) {
-		c := l.src[l.pos]
-		r, size := utf8.DecodeRuneInString(l.src[l.pos:])
-		switch {
-		case isSpace(r):
-			l.pos += size
-		case c == '/' && l.peek(1) == '/':
-			for l.pos < len(l.src) && l.src[l.pos] != '\n' && l.src[l.pos] != '\r' {
-				l.pos++
-			}
-		case c == '/' && l.peek(1) == '*':
-			l.pos += 2
-			for l.pos < len(l.src) && !(l.src[l.pos] == '*' && l.peek(1) == '/') {
-				l.pos++
-			}
-			if l.pos >= len(l.src) {
-				return nil, fmt.Errorf("cypher: unterminated block comment at byte %d", l.pos)
-			}
-			l.pos += 2
-		default:
-			start, first := l.pos, len(l.toks)
-			if err := l.lexToken(); err != nil {
-				return nil, err
-			}
-			for i := first; i < len(l.toks); i++ {
-				l.toks[i].start, l.toks[i].end = start, l.pos
-			}
+	for {
+		if err := l.skipSpace(); err != nil {
+			return nil, err
+		}
+		if l.pos >= len(l.src) {
+			break
+		}
+		start, first := l.pos, len(l.toks)
+		if err := l.lexToken(); err != nil {
+			return nil, err
+		}
+		for i := first; i < len(l.toks); i++ {
+			l.toks[i].start, l.toks[i].end = start, l.pos
 		}
 	}
 	l.toks = append(l.toks, token{kind: tEOF, pos: l.pos})
 	return l.toks, nil
+}
+
+// skipSpace moves past spaces and comments.
+func (l *lexer) skipSpace() error {
+	for l.pos < len(l.src) {
+		r, size := utf8.DecodeRuneInString(l.src[l.pos:])
+		switch {
+		case isSpace(r):
+			l.pos += size
+		case r == '/' && l.peek(1) == '/':
+			for l.pos < len(l.src) && l.src[l.pos] != '\n' && l.src[l.pos] != '\r' {
+				l.pos++
+			}
+		case r == '/' && l.peek(1) == '*':
+			length := strings.Index(l.src[l.pos+2:], "*/")
+			if length < 0 {
+				return fmt.Errorf("cypher: unterminated block comment at byte %d", l.pos)
+			}
+			l.pos += length + 4
+		default:
+			return nil
+		}
+	}
+	return nil
 }
 
 func (l *lexer) peek(n int) byte {
@@ -425,10 +435,7 @@ func (l *lexer) emit(k tokKind, text string, val any) {
 }
 
 func (l *lexer) lexParam(start int) error {
-	if l.pos >= len(l.src) {
-		return fmt.Errorf("cypher: expected parameter name after '$' at byte %d", start)
-	}
-	if l.src[l.pos] == '(' {
+	if l.peek(0) == '(' {
 		l.pos++ // '('
 		exprStart := l.pos
 		depth := 1
@@ -470,20 +477,20 @@ func (l *lexer) lexParam(start int) error {
 		}
 		return fmt.Errorf("cypher: expected ')' after dynamic token expression at byte %d", start)
 	}
-	c := l.src[l.pos]
-	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
-	if !isIdentStart(r) && !(c >= '0' && c <= '9') {
+	if err := l.skipSpace(); err != nil {
+		return err
+	}
+	if l.peek(0) == '`' {
+		if err := l.lexDelimIdent(); err != nil {
+			return err
+		}
+		l.toks[len(l.toks)-1].kind = tParam
+		return nil
+	}
+	if r, _ := utf8.DecodeRuneInString(l.src[l.pos:]); !isIdentStart(r) && !isDigit(l.peek(0)) {
 		return fmt.Errorf("cypher: expected parameter name after '$' at byte %d", start)
 	}
-	nameStart := l.pos
-	for l.pos < len(l.src) {
-		r, size := utf8.DecodeRuneInString(l.src[l.pos:])
-		if !isIdentPart(r) {
-			break
-		}
-		l.pos += size
-	}
-	l.emit(tParam, l.src[nameStart:l.pos], nil)
+	l.emit(tParam, l.identifier(), nil)
 	return nil
 }
 
@@ -592,7 +599,8 @@ func isHex(b byte) bool {
 	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
 
-func (l *lexer) lexIdent() error {
+// identifier reads the characters of a name.
+func (l *lexer) identifier() string {
 	start := l.pos
 	for l.pos < len(l.src) {
 		r, size := utf8.DecodeRuneInString(l.src[l.pos:])
@@ -601,7 +609,11 @@ func (l *lexer) lexIdent() error {
 		}
 		l.pos += size
 	}
-	text := l.src[start:l.pos]
+	return l.src[start:l.pos]
+}
+
+func (l *lexer) lexIdent() error {
+	text := l.identifier()
 	if keywords[strings.ToLower(text)] {
 		l.emit(tKeyword, text, nil) // keep original case; keyword matching lowercases
 	} else {
