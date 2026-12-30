@@ -64,25 +64,6 @@ func flattenCollectionDepth(input []any, depth int64) []any {
 	return output
 }
 
-func fnCollIndexOf(args []any) (any, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("cypher: collIndexOf() takes two arguments")
-	}
-	if args[0] == nil {
-		return nil, nil
-	}
-	list, ok := args[0].([]any)
-	if !ok {
-		return nil, typeError("collIndexOf() requires a list")
-	}
-	for i, v := range list {
-		if valuesEqual(v, args[1]) {
-			return int64(i + 1), nil
-		}
-	}
-	return nil, nil
-}
-
 func fnCypherCollIndexOf(args []any) (any, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("cypher: coll.indexOf() takes two arguments")
@@ -100,34 +81,6 @@ func fnCypherCollIndexOf(args []any) (any, error) {
 		}
 	}
 	return int64(-1), nil
-}
-
-func fnCollInsert(args []any) (any, error) {
-	if len(args) != 3 {
-		return nil, fmt.Errorf("cypher: collInsert() takes three arguments")
-	}
-	if args[0] == nil {
-		return nil, nil
-	}
-	list, ok := args[0].([]any)
-	if !ok {
-		return nil, typeError("collInsert() requires a list")
-	}
-	idx, ok := args[1].(int64)
-	if !ok {
-		return nil, typeError("collInsert() index must be an integer")
-	}
-	pos := int(idx)
-	out := make([]any, 0, len(list)+1)
-	if pos <= 0 {
-		pos = 0
-	} else if pos > len(list) {
-		pos = len(list)
-	}
-	out = append(out, list[:pos]...)
-	out = append(out, args[2])
-	out = append(out, list[pos:]...)
-	return out, nil
 }
 
 func fnCypherCollInsert(args []any) (any, error) {
@@ -153,34 +106,6 @@ func fnCypherCollInsert(args []any) (any, error) {
 	return result, nil
 }
 
-func fnCollRemove(args []any) (any, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("cypher: collRemove() takes two arguments")
-	}
-	if args[0] == nil {
-		return nil, nil
-	}
-	list, ok := args[0].([]any)
-	if !ok {
-		return nil, typeError("collRemove() requires a list")
-	}
-	idx, ok := args[1].(int64)
-	if !ok {
-		return nil, typeError("collRemove() index must be an integer")
-	}
-	pos := int(idx)
-	if pos < 0 {
-		pos += len(list)
-	}
-	if pos < 0 || pos >= len(list) {
-		return list, nil
-	}
-	out := make([]any, 0, len(list)-1)
-	out = append(out, list[:pos]...)
-	out = append(out, list[pos+1:]...)
-	return out, nil
-}
-
 func fnCypherCollRemove(args []any) (any, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("cypher: coll.remove() takes two arguments")
@@ -201,17 +126,6 @@ func fnCypherCollRemove(args []any) (any, error) {
 	result = append(result, list[:position]...)
 	result = append(result, list[position+1:]...)
 	return result, nil
-}
-
-func fnCollMax(args []any) (any, error) {
-	list, err := asListArg(args)
-	if err != nil {
-		return nil, err
-	}
-	if list == nil {
-		return nil, nil
-	}
-	return listMinMax(list, true)
 }
 
 func fnCypherCollMax(args []any) (any, error) { return fnCypherCollExtreme(args, true) }
@@ -259,34 +173,6 @@ func compareCollectionExtrema(left, right any) (int, error) {
 		return 1, nil
 	}
 	return compareTotal(left, right)
-}
-
-func fnCollMin(args []any) (any, error) {
-	list, err := asListArg(args)
-	if err != nil {
-		return nil, err
-	}
-	if list == nil {
-		return nil, nil
-	}
-	return listMinMax(list, false)
-}
-
-func listMinMax(list []any, max bool) (any, error) {
-	if len(list) == 0 {
-		return nil, nil
-	}
-	best := list[0]
-	for _, v := range list[1:] {
-		cmp, err := compareTernary(v, best)
-		if err != nil {
-			return nil, err
-		}
-		if (max && cmp > 0) || (!max && cmp < 0) {
-			best = v
-		}
-	}
-	return best, nil
 }
 
 func fnCollSort(args []any) (any, error) {

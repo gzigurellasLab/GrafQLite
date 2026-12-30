@@ -3318,18 +3318,18 @@ func extractSpatialIndexPredicates(patterns []Pattern, predicate Expr) map[strin
 			}
 			leftCall, leftIsCall := value.L.(CallExpr)
 			rightCall, rightIsCall := value.R.(CallExpr)
-			if leftIsCall && (strings.EqualFold(leftCall.Name, "distance") || strings.EqualFold(leftCall.Name, "point.distance")) && len(leftCall.Args) == 2 {
+			if leftIsCall && strings.EqualFold(leftCall.Name, "point.distance") && len(leftCall.Args) == 2 {
 				if value.Op == "<" || value.Op == "<=" {
 					add(leftCall.Args[0], SpatialIndexPredicate{Kind: "distance", Operator: value.Op, Point: leftCall.Args[1], Radius: value.R}, leftCall.Args[1], value.R)
 				}
 			}
-			if rightIsCall && (strings.EqualFold(rightCall.Name, "distance") || strings.EqualFold(rightCall.Name, "point.distance")) && len(rightCall.Args) == 2 {
+			if rightIsCall && strings.EqualFold(rightCall.Name, "point.distance") && len(rightCall.Args) == 2 {
 				if value.Op == ">" || value.Op == ">=" {
 					add(rightCall.Args[0], SpatialIndexPredicate{Kind: "distance", Operator: map[string]string{">": "<", ">=": "<="}[value.Op], Point: rightCall.Args[1], Radius: value.L}, rightCall.Args[1], value.L)
 				}
 			}
 		case CallExpr:
-			if (strings.EqualFold(value.Name, "withinbbox") || strings.EqualFold(value.Name, "point.withinbbox")) && len(value.Args) == 3 {
+			if strings.EqualFold(value.Name, "point.withinbbox") && len(value.Args) == 3 {
 				add(value.Args[0], SpatialIndexPredicate{Kind: "bbox", Point: value.Args[0], LowerLeft: value.Args[1], UpperRight: value.Args[2]}, value.Args[1], value.Args[2])
 			}
 		}

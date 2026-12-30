@@ -1107,7 +1107,6 @@ func TestDynamicPropertyKeySetUpdatesAndRemovesNodeAndRelationshipProperties(t *
 func TestCypher25GQLTemporalFunctionAliases(t *testing.T) {
 	query := `CYPHER 25 RETURN
 		zoned_datetime('2020-05-06T12:30:00+01:00') = datetime('2020-05-06T12:30:00+01:00') AS zonedDateTime,
-		local_date_time('2020-05-06T12:30:00') = localdatetime('2020-05-06T12:30:00') AS localDateTime,
 		local_datetime('2020-05-06T12:30:00') = localdatetime('2020-05-06T12:30:00') AS localDateTimeGQLAlias,
 		local_time('12:30:00') = localtime('12:30:00') AS localTime,
 		zoned_time('12:30:00+01:00') = time('12:30:00+01:00') AS zonedTime,
@@ -1116,7 +1115,7 @@ func TestCypher25GQLTemporalFunctionAliases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute Cypher 25 temporal aliases: %v", err)
 	}
-	want := []any{true, true, true, true, true, true}
+	want := []any{true, true, true, true, true}
 	if result.RowCount() != 1 || !reflect.DeepEqual(result.Rows[0], want) {
 		t.Fatalf("temporal alias equivalence = %#v, want %#v", result.Rows, want)
 	}
@@ -1124,7 +1123,6 @@ func TestCypher25GQLTemporalFunctionAliases(t *testing.T) {
 	wantFunctions := map[string]string{
 		"zoned_datetime":   "ZONED DATETIME",
 		"local_datetime":   "LOCAL DATETIME",
-		"local_date_time":  "LOCAL DATETIME",
 		"local_time":       "LOCAL TIME",
 		"zoned_time":       "ZONED TIME",
 		"duration_between": "DURATION",
@@ -5629,7 +5627,7 @@ func TestCypher25FunctionCatalogUsesDocumentedEnterpriseOverloads(t *testing.T) 
 		{"format", "format(value :: DATE | LOCAL TIME | ZONED TIME | LOCAL DATETIME | ZONED DATETIME | DURATION, pattern :: STRING) :: STRING", "Temporal", []string{"value", "pattern"}},
 		{"graph.propertiesByName", "graph.propertiesByName(graphName :: STRING) :: MAP", "Graph", []string{"graphName"}},
 		{"path_length", "path_length(input :: PATH) :: INTEGER", "Scalar", []string{"input"}},
-		{"property_exists", "property_exists(element :: NODE | RELATIONSHIP, propertyKeyName :: STRING) :: BOOLEAN", "Predicate", []string{"element", "propertyKeyName"}},
+		{"property_exists", "property_exists(element :: NODE | RELATIONSHIP, propertyKeyName :: IDENTIFIER) :: BOOLEAN", "Predicate", []string{"element", "propertyKeyName"}},
 		{"replace", "replace(original :: STRING, search :: STRING, replace :: STRING) :: STRING", "String", []string{"original", "search", "replace"}},
 		{"replace", "replace(original :: STRING, search :: STRING, replace :: STRING, limit :: INTEGER) :: STRING", "String", []string{"original", "search", "replace", "limit"}},
 		{"shortestPath", "shortestPath(pathPattern :: PATH) :: PATH", "Path", []string{"pathPattern"}},
@@ -5835,17 +5833,21 @@ func TestPropertyExistsPredicateRequiresAPropertyIdentifier(t *testing.T) {
 	if _, err := Exec(g, mustParse(t, `CREATE (a:Entity {name: "A"})-[:LINK {since: 2020}]->(:Entity)`)); err != nil {
 		t.Fatal(err)
 	}
-	result, err := Exec(g, mustParse(t, `MATCH (n:Entity {name: "A"})-[r:LINK]->() RETURN PROPERTY_EXISTS(n, name), PROPERTY_EXISTS(n, missing), PROPERTY_EXISTS(r, since), PROPERTY_EXISTS(null, name)`))
+	result, err := Exec(g, mustParse(t, `CYPHER 25 MATCH (n:Entity {name: "A"})-[r:LINK]->() OPTIONAL MATCH (m:Nope) RETURN PROPERTY_EXISTS(n, name), PROPERTY_EXISTS(n, missing), PROPERTY_EXISTS(r, since), PROPERTY_EXISTS(m, name)`))
 	want := [][]any{{true, false, true, nil}}
 	if err != nil || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("PROPERTY_EXISTS result = %#v err=%v; want %#v", result, err, want)
 	}
-	if _, err := Exec(g, mustParse(t, `RETURN PROPERTY_EXISTS(1, name)`)); err == nil {
+	if _, err := Exec(g, mustParse(t, `CYPHER 25 WITH 1 AS n RETURN PROPERTY_EXISTS(n, name)`)); err == nil {
 		t.Fatal("PROPERTY_EXISTS accepted a scalar instead of a node or relationship")
 	}
+	if _, err := Exec(g, mustParse(t, `CYPHER 25 RETURN PROPERTY_EXISTS(null, name)`)); err == nil {
+		t.Fatal("PROPERTY_EXISTS accepted null instead of a variable")
+	}
 	for _, query := range []string{
-		`RETURN PROPERTY_EXISTS(null, "name")`,
-		`RETURN PROPERTY_EXISTS(null, propertyName + "x")`,
+		`CYPHER 25 MATCH (n) RETURN PROPERTY_EXISTS(n, "name")`,
+		`CYPHER 25 MATCH (n) RETURN PROPERTY_EXISTS(n, propertyName + "x")`,
+		`CYPHER 25 MATCH (n) RETURN PROPERTY_EXISTS((n), name)`,
 	} {
 		if _, err := Parse(query); err == nil {
 			t.Errorf("PROPERTY_EXISTS accepted a non-identifier property argument: %s", query)

@@ -123,42 +123,11 @@ func buildKnownFunctionSet() map[string]bool {
 	for name := range ctxFns {
 		m[name] = true
 	}
+	// These names are evaluated without an entry in the tables.
 	for _, name := range []string{
-		"abs", "acos", "asin", "atan", "atan2", "btrim", "ceil", "char_length",
-		"coalesce", "collflatten", "collindexof", "collinsert", "collmax", "coll.distinct",
-		"coll.flatten", "coll.indexof", "coll.insert", "coll.max", "coll.min", "coll.remove", "coll.sort",
-		"collmin", "collremove", "collsort", "cos", "cosh", "cot", "coth", "date",
-		"datetime", "degrees", "distance", "duration", "e", "elementid", "endnode",
-		"exp", "floor", "format", "haversin", "head", "id", "isempty", "isnan",
-		"keys", "labels", "last", "left", "length", "ln", "localdatetime",
-		"localtime", "log", "log10", "ltrim", "nodes", "normalize", "nullif", "pi",
-		"point", "point.distance", "point.withinbbox", "properties", "radians", "rand", "randomuuid", "range",
-		"relationships", "replace", "reverse", "right", "round", "rtrim", "sign", "cardinality",
-		"sin", "sinh", "size", "split", "sqrt", "startnode", "stringindexof",
-		"stringjoin", "stringregexreplace", "substring", "tail", "tan", "tanh",
-		"time", "timestamp", "toboolean", "tobooleanlist", "tobooleanornull",
-		"tofloat", "tofloatlist", "tofloatornull", "tointeger", "tointegerlist",
-		"tointegerornull", "tolower", "tostring", "tostringlist", "tostringornull",
-		"toupper", "trim", "type", "valuetype", "withinbbox", "durationbetween",
-		"collflatten", "collindexof", "collinsert", "collmax", "collmin",
-		"collremove", "collsort", "celldistinct", "celldistinctalias", "upper",
-		"lower", "zoneddatetime", "zonedtime", "zoned_datetime", "local_date_time", "local_time", "zoned_time", "duration_between", "all", "allreduce", "any", "none", "single",
-		"date.truncate",
-		"datetime.truncate", "localdatetime.truncate", "localtime.truncate",
-		"time.truncate", "duration.between", "duration.inseconds", "duration.indays", "duration.inmonths",
-		"date.statement", "date.fromclock", "date.transaction",
-		"datetime.fromclock", "localdatetime.fromclock", "localtime.fromclock",
-		"time.fromclock", "date.realtime", "datetime.realtime",
-		"__stringinterpolate",
-		"date.transaction", "datetime.transaction", "datetime.statement",
-		"datetime.realtime", "localtime.transaction", "localtime.statement",
-		"localtime.realtime", "time.transaction", "time.statement", "time.realtime",
-		"localdatetime.transaction", "localdatetime.statement", "localdatetime.realtime",
-		"datetime.fromepoch",
-		"datetime.fromepochmillis", "date.year", "date.quarter", "date.month",
-		"date.week", "date.dayofquarter", "date.dayofweek", "date.dayofyear",
+		"date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate",
+		"timestamp", "allreduce", "__stringinterpolate",
 		"abac.native.user_tags", "abac.oidc.user_attribute",
-		"date.ordinalday", "date.weekday",
 	} {
 		m[name] = true
 	}

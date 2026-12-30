@@ -22,8 +22,8 @@ var functionArgumentTypes = sync.OnceValue(func() map[string][][]string {
 			for i, argument := range function.ArgumentDescription {
 				description, _ := argument.(map[string]any)
 				accepted, _ := description["type"].(string)
-				if strings.HasPrefix(accepted, "[") {
-					accepted = "ANY" // one of several keywords
+				if strings.HasPrefix(accepted, "[") || accepted == "IDENTIFIER" {
+					accepted = "ANY" // the parser checks keywords and names
 				}
 				if i == len(types[name]) {
 					types[name] = append(types[name], nil)

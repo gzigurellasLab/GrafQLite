@@ -37,7 +37,7 @@ func TestTemporalOrdering(t *testing.T) {
 		t.Fatalf("point comparison = %v, want null", got)
 	}
 	// durationBetween.
-	res = run(t, g, `RETURN toString(durationbetween(date("2020-01-01"), date("2020-01-02")))`)
+	res = run(t, g, `RETURN toString(duration.between(date("2020-01-01"), date("2020-01-02")))`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{"P1D"}) {
 		t.Fatalf("duration.between: %v", got)
 	}

@@ -201,25 +201,6 @@ func fnBTrim(args []any) (any, error) {
 	return strings.Trim(s, cut), nil
 }
 
-func fnStringIndexOf(args []any) (any, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("cypher: stringindexof() takes two arguments")
-	}
-	if args[0] == nil || args[1] == nil {
-		return nil, nil
-	}
-	s, ok1 := args[0].(string)
-	sub, ok2 := args[1].(string)
-	if !ok1 || !ok2 {
-		return nil, typeError("stringindexof() requires strings")
-	}
-	idx := strings.Index(s, sub)
-	if idx < 0 {
-		return nil, nil
-	}
-	return int64(idx + 1), nil // 1-based
-}
-
 // fnCypherStringIndexOf implements the Cypher 25 namespaced function. Unlike
 // the legacy compatibility helper above, its result is zero-based and -1 when
 // the value is absent; indexes count Unicode code points, not UTF-8 bytes.
@@ -266,28 +247,6 @@ func fnCypherStringJoin(args []any) (any, error) {
 		parts[i] = part
 	}
 	return strings.Join(parts, delimiter), nil
-}
-
-func fnStringJoin(args []any) (any, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("cypher: stringjoin() takes two arguments")
-	}
-	if args[0] == nil {
-		return nil, nil
-	}
-	list, ok := args[0].([]any)
-	if !ok {
-		return nil, typeError("stringjoin() requires a list")
-	}
-	delim, ok := args[1].(string)
-	if !ok {
-		return nil, typeError("stringjoin() delimiter must be a string")
-	}
-	parts := make([]string, len(list))
-	for i := range list {
-		parts[i] = neo4jStringify(list[i])
-	}
-	return strings.Join(parts, delim), nil
 }
 
 func fnStringRegexReplace(args []any) (any, error) {

@@ -917,7 +917,7 @@ func TestPointIndexBoundsAndDistanceCandidatesInMatch(t *testing.T) {
 				t.Fatalf("point index mismatch or no reduction: indexed rows/hits=%#v/%d scan rows/hits=%#v/%v", indexed.Rows, indexedHits, scanned.Rows, scan["dbHits"])
 			}
 			g.SetIndexCatalog(catalog)
-			bbox, err := Exec(g, mustParse(t, `MATCH (n:Place) WHERE withinbbox(n.location, point({x: -2.0, y: -1.0}), point({x: 2.0, y: 1.0})) RETURN n.id ORDER BY n.id`))
+			bbox, err := Exec(g, mustParse(t, `MATCH (n:Place) WHERE point.withinBBox(n.location, point({x: -2.0, y: -1.0}), point({x: 2.0, y: 1.0})) RETURN n.id ORDER BY n.id`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -927,7 +927,7 @@ func TestPointIndexBoundsAndDistanceCandidatesInMatch(t *testing.T) {
 			if err := g.SetNodeProp(52, "location", NewPointValue(100, 0)); err != nil {
 				t.Fatal(err)
 			}
-			updated, err := Exec(g, mustParse(t, `MATCH (n:Place) WHERE withinbbox(n.location, point({x: -2.0, y: -1.0}), point({x: 2.0, y: 1.0})) RETURN n.id ORDER BY n.id`))
+			updated, err := Exec(g, mustParse(t, `MATCH (n:Place) WHERE point.withinBBox(n.location, point({x: -2.0, y: -1.0}), point({x: 2.0, y: 1.0})) RETURN n.id ORDER BY n.id`))
 			if err != nil || !reflect.DeepEqual(col(updated, 0), []any{int64(-2), int64(-1), int64(0), int64(1)}) {
 				t.Fatalf("point index after property mutation = %#v, err=%v", updated.Rows, err)
 			}
@@ -952,7 +952,7 @@ func TestWGS84PointIndexKeepsDatelineDistanceAndBBoxMatches(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(col(distance, 0), []any{int64(0), int64(1)}) {
 		t.Fatalf("WGS-84 indexed distance across dateline = %#v, err=%v", distance.Rows, err)
 	}
-	bbox, err := Exec(g, mustParse(t, `MATCH (n:Place) WHERE withinbbox(n.location, point({longitude: 179.8, latitude: -1.0}), point({longitude: -179.8, latitude: 1.0})) RETURN n.id ORDER BY n.id`))
+	bbox, err := Exec(g, mustParse(t, `MATCH (n:Place) WHERE point.withinBBox(n.location, point({longitude: 179.8, latitude: -1.0}), point({longitude: -179.8, latitude: 1.0})) RETURN n.id ORDER BY n.id`))
 	if err != nil || !reflect.DeepEqual(col(bbox, 0), []any{int64(0), int64(1)}) {
 		t.Fatalf("WGS-84 indexed bounding box across dateline = %#v, err=%v", bbox.Rows, err)
 	}

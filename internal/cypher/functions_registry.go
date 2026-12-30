@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -24,8 +25,7 @@ type FunctionInfo struct {
 }
 
 // RegisteredFunctions returns a stable catalog of built-in functions exposed
-// by the evaluator. Internal spelling aliases are reported using their
-// Cypher-facing names and duplicate aliases are collapsed.
+// by the evaluator, with their Cypher-facing names.
 func RegisteredFunctions() []FunctionInfo {
 	names := make(map[string]bool)
 	for name := range aggFunctions {
@@ -95,18 +95,19 @@ func RegisteredFunctions() []FunctionInfo {
 }
 
 // RegisteredFunctionsForCypherVersion returns the callable catalog as it is
-// exposed by the requested Cypher language profile. The unqualified catalog
-// remains aligned with the Neo4j 5 compatibility reference; Cypher 25 adds
-// newer type support and signatures whose runtime is explicitly version-gated.
+// exposed by the requested Cypher language profile: Cypher 5 as in Neo4j 5.26,
+// and Cypher 25 as in the current release.
 func RegisteredFunctionsForCypherVersion(version string) []FunctionInfo {
 	functions := RegisteredFunctions()
 	version = strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(version), "CYPHER")))
 	if version != "25" {
-		// Neo4j Enterprise's current Cypher 5 catalog exposes the canonical
-		// mixed-case spellings in addition to the legacy lowercase names used by
-		// Community 5.26. Both are callable aliases in this evaluator, so retain
-		// the Community rows and publish the Enterprise spellings as well.
-		functions = appendStandardDeviationCanonicalAliases(functions)
+		functions = slices.DeleteFunc(functions, func(function FunctionInfo) bool {
+			switch function.Name {
+			case "shortestPath", "allShortestPaths", "allReduce":
+				return true
+			}
+			return function.IsBuiltIn && isCypher25OnlyFunction(strings.ToLower(function.Name))
+		})
 		for index := range functions {
 			switch functions[index].Name {
 			case "graph.names":
@@ -118,13 +119,6 @@ func RegisteredFunctionsForCypherVersion(version string) []FunctionInfo {
 				functions[index].ArgumentDescription = []any{map[string]any{
 					"name": "graphName", "type": "STRING",
 					"description":  "The name of the graph from which all associated properties will be returned.",
-					"isDeprecated": false,
-				}}
-			case "db.nameFromElementId":
-				functions[index].Description = "Resolves the database name for the given element id"
-				functions[index].ArgumentDescription = []any{map[string]any{
-					"name": "elementId", "type": "STRING",
-					"description":  "An element id of a node or relationship.",
 					"isDeprecated": false,
 				}}
 			}
@@ -168,12 +162,12 @@ func RegisteredFunctionsForCypherVersion(version string) []FunctionInfo {
 			functions[index].ArgumentDescription = []any{map[string]any{"name": "input", "type": "PATH", "description": "A path whose relationships will be counted.", "isDeprecated": false}}
 		case "property_exists":
 			functions[index].Description = "Returns true if the given node or relationship has a property with the given key, otherwise false. Returns null if the first argument is null."
-			functions[index].Signature = "property_exists(element :: NODE | RELATIONSHIP, propertyKeyName :: STRING) :: BOOLEAN"
+			functions[index].Signature = "property_exists(element :: NODE | RELATIONSHIP, propertyKeyName :: IDENTIFIER) :: BOOLEAN"
 			functions[index].Category = "Predicate"
 			functions[index].ReturnDescription = "BOOLEAN"
 			functions[index].ArgumentDescription = []any{
 				map[string]any{"name": "element", "type": "NODE | RELATIONSHIP", "description": "A node or relationship to check for the property.", "isDeprecated": false},
-				map[string]any{"name": "propertyKeyName", "type": "STRING", "description": "The name of the property to check for.", "isDeprecated": false},
+				map[string]any{"name": "propertyKeyName", "type": "IDENTIFIER", "description": "The name of the property to check for.", "isDeprecated": false},
 			}
 		case "cosh", "coth", "sinh", "tanh":
 			functions[index].Category = "Trigonometric"
@@ -420,26 +414,6 @@ func RegisteredFunctionsForCypherVersion(version string) []FunctionInfo {
 		patternOverload.Signature = alias.name + canonical.Signature[strings.Index(canonical.Signature, "("):]
 		patternOverload.ArgumentDescription = cloneFunctionArgumentMetadata(canonical.ArgumentDescription)
 		functions = append(functions, patternOverload)
-	}
-	return functions
-}
-
-func appendStandardDeviationCanonicalAliases(functions []FunctionInfo) []FunctionInfo {
-	for _, alias := range []struct {
-		legacy, canonical string
-	}{
-		{legacy: "stdev", canonical: "stDev"},
-		{legacy: "stdevp", canonical: "stDevP"},
-	} {
-		for _, function := range functions {
-			if function.Name != alias.legacy {
-				continue
-			}
-			function.Name = alias.canonical
-			function.Signature = alias.canonical + "(input :: FLOAT) :: FLOAT"
-			functions = append(functions, function)
-			break
-		}
 	}
 	return functions
 }
@@ -896,12 +870,6 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 	case "startnode", "endnode":
 		description = "Returns the start or end node of a relationship."
 		signature, returnDescription = name+"(input :: RELATIONSHIP) :: NODE", "NODE"
-	case "distance":
-		description = "Returns the distance between two points in the same coordinate reference system."
-		signature, returnDescription = "distance(from :: POINT, to :: POINT) :: FLOAT?", "FLOAT?"
-	case "withinbbox":
-		description = "Returns true when a point is within the bounding box defined by two points."
-		signature, returnDescription = "withinBBox(point :: POINT, lowerLeft :: POINT, upperRight :: POINT) :: BOOLEAN?", "BOOLEAN?"
 	case "point":
 		description = "Constructs a point from a coordinate map."
 		signature, returnDescription = "point(input :: MAP) :: POINT", "POINT"
@@ -932,15 +900,6 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 	case "abac.oidc.user_attribute":
 		description = "Returns an OIDC claim in an authentication-rule condition."
 		signature, returnDescription = "abac.oidc.user_attribute(claimKey :: STRING) :: ANY", "ANY"
-	case "stringindexof":
-		description = "Returns the zero-based index of a substring, or -1 if it is absent."
-		signature, returnDescription = "stringIndexOf(input :: STRING, search :: STRING) :: INTEGER", "INTEGER"
-	case "stringjoin":
-		description = "Joins a list of strings using the given delimiter."
-		signature, returnDescription = "stringJoin(input :: LIST<STRING>, delimiter :: STRING) :: STRING", "STRING"
-	case "stringregexreplace":
-		description = "Replaces all regular-expression matches in a string."
-		signature, returnDescription = "stringRegexReplace(input :: STRING, regex :: STRING, replacement :: STRING) :: STRING", "STRING"
 	case "left", "right":
 		description = "Returns the requested number of characters from the left or right of a string."
 		signature, returnDescription = name+"(original :: STRING, length :: INTEGER) :: STRING", "STRING"
@@ -976,8 +935,8 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 	case "char_length":
 		description = "Returns the number of Unicode characters in a string."
 		signature, returnDescription = "char_length(input :: STRING) :: INTEGER", "INTEGER"
-	case "zoneddatetime", "zonedtime", "localdatetime", "localtime", "date", "datetime", "time", "duration":
-		typeName := map[string]string{"zoneddatetime": "ZONED DATETIME", "zonedtime": "ZONED TIME", "localdatetime": "LOCAL DATETIME", "localtime": "LOCAL TIME", "date": "DATE", "datetime": "ZONED DATETIME", "time": "ZONED TIME", "duration": "DURATION"}[strings.ToLower(name)]
+	case "localdatetime", "localtime", "date", "datetime", "time", "duration":
+		typeName := map[string]string{"localdatetime": "LOCAL DATETIME", "localtime": "LOCAL TIME", "date": "DATE", "datetime": "ZONED DATETIME", "time": "ZONED TIME", "duration": "DURATION"}[strings.ToLower(name)]
 		description = "Constructs a " + typeName + " value from an optional temporal value or map."
 		if strings.EqualFold(name, "date") {
 			signature = "date(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: DATE"
@@ -987,24 +946,21 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 			signature = name + "(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: " + typeName
 		}
 		returnDescription = typeName
-	case "date.transaction", "date.statement", "date.realtime", "date.fromclock":
+	case "date.transaction", "date.statement", "date.realtime":
 		description = "Returns the transaction, statement, or realtime date."
 		signature, returnDescription = name+"(timezone = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: DATE", "DATE"
-	case "datetime.transaction", "datetime.statement", "datetime.realtime", "datetime.fromclock":
+	case "datetime.transaction", "datetime.statement", "datetime.realtime":
 		description = "Returns the transaction, statement, or realtime zoned datetime."
 		signature, returnDescription = name+"(timezone = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: ZONED DATETIME", "ZONED DATETIME"
-	case "localdatetime.transaction", "localdatetime.statement", "localdatetime.realtime", "localdatetime.fromclock":
+	case "localdatetime.transaction", "localdatetime.statement", "localdatetime.realtime":
 		description = "Returns the transaction, statement, or realtime local datetime."
 		signature, returnDescription = name+"(timezone = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: LOCAL DATETIME", "LOCAL DATETIME"
-	case "localtime.transaction", "localtime.statement", "localtime.realtime", "localtime.fromclock":
+	case "localtime.transaction", "localtime.statement", "localtime.realtime":
 		description = "Returns the transaction, statement, or realtime local time."
 		signature, returnDescription = name+"(timezone = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: LOCAL TIME", "LOCAL TIME"
-	case "time.transaction", "time.statement", "time.realtime", "time.fromclock":
+	case "time.transaction", "time.statement", "time.realtime":
 		description = "Returns the transaction, statement, or realtime zoned time."
 		signature, returnDescription = name+"(timezone = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: ZONED TIME", "ZONED TIME"
-	case "duration.transaction", "duration.statement":
-		description = "Returns the transaction or statement duration."
-		signature, returnDescription = name+"() :: DURATION", "DURATION"
 	case "duration.between":
 		description = "Returns the duration between two temporal instants."
 		signature, returnDescription = "duration.between(from :: ANY, to :: ANY) :: DURATION", "DURATION"
@@ -1078,9 +1034,6 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 	case "zoned_datetime":
 		description = "Creates a ZONED DATETIME instant; an alias of datetime()."
 		signature, returnDescription = "zoned_datetime(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: ZONED DATETIME", "ZONED DATETIME"
-	case "local_date_time":
-		description = "Creates a LOCAL DATETIME instant; an alias of localdatetime()."
-		signature, returnDescription = "local_date_time(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: LOCAL DATETIME", "LOCAL DATETIME"
 	case "local_datetime":
 		description = "Creates a LOCAL DATETIME instant; an alias of localdatetime()."
 		signature, returnDescription = "local_datetime(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: LOCAL DATETIME", "LOCAL DATETIME"
@@ -1126,10 +1079,10 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 	case "stdev_pop":
 		description = "Returns the population standard deviation; an alias of stDevP()."
 		signature, returnDescription = "stdev_pop(input :: FLOAT) :: FLOAT", "FLOAT"
-	case "stdev", "stddev":
+	case "stdev":
 		description = "Returns the sample standard deviation."
 		signature, returnDescription = name+"(input :: FLOAT) :: FLOAT", "FLOAT"
-	case "stdevp", "stddevp":
+	case "stdevp":
 		description = "Returns the population standard deviation."
 		signature, returnDescription = name+"(input :: FLOAT) :: FLOAT", "FLOAT"
 	case "vector_dimension_count":
@@ -1254,9 +1207,9 @@ func functionArgumentMetadata(name string) []any {
 		arguments = []argument{{name: "input", typ: "PATH", description: "Path whose relationships are returned."}}
 	case "startnode", "endnode":
 		arguments = []argument{{name: "input", typ: "RELATIONSHIP", description: "Relationship endpoint to return."}}
-	case "distance", "point.distance":
+	case "point.distance":
 		arguments = []argument{{name: "from", typ: "POINT", description: "Starting point."}, {name: "to", typ: "POINT", description: "Destination point."}}
-	case "withinbbox", "point.withinbbox":
+	case "point.withinbbox":
 		arguments = []argument{{name: "point", typ: "POINT", description: "Point to test."}, {name: "lowerLeft", typ: "POINT", description: "Lower-left bounding point."}, {name: "upperRight", typ: "POINT", description: "Upper-right bounding point."}}
 	case "point":
 		arguments = []argument{{name: "input", typ: "MAP", description: "Coordinate map used to construct a point."}}
@@ -1312,7 +1265,7 @@ func functionArgumentMetadata(name string) []any {
 		arguments = []argument{{name: "input", typ: "LIST<ANY>", description: "Values to convert."}}
 	case "pi", "e", "rand", "randomuuid", "timestamp":
 		arguments = []argument{}
-	case "date", "datetime", "zoneddatetime", "localdatetime", "time", "zonedtime", "localtime":
+	case "date", "datetime", "localdatetime", "time", "localtime":
 		arguments = []argument{{name: "input", typ: "ANY", description: "Temporal value, string, or component map.", defaultValue: "DefaultParameterValue{value=DEFAULT_TEMPORAL_ARGUMENT, type=ANY}"}}
 	case "duration":
 		arguments = []argument{{name: "input", typ: "ANY", description: "Duration string or component map."}}
@@ -1336,7 +1289,7 @@ func functionArgumentMetadata(name string) []any {
 		arguments = []argument{{name: "input", typ: "ANY", description: "Value to compare within the aggregation group."}}
 	case "collect", "collectlist", "collect_list":
 		arguments = []argument{{name: "input", typ: "ANY", description: "Value appended to the collected list."}}
-	case "stddev", "stddevp", "stdev", "stdevp", "stdev_samp", "stdev_pop":
+	case "stdev", "stdevp", "stdev_samp", "stdev_pop":
 		arguments = []argument{{name: "input", typ: "FLOAT", description: "Numeric value whose standard deviation is calculated."}}
 	case "valuetype":
 		arguments = []argument{{name: "input", typ: "ANY", description: "Value whose precise Cypher type is returned."}}
@@ -1407,7 +1360,7 @@ func functionArgumentMetadata(name string) []any {
 			{name: "regex", typ: "STRING", description: "Regular expression to match."},
 			{name: "replacement", typ: "STRING", description: "Replacement for each match."},
 		}
-	case "zoned_datetime", "local_datetime", "local_date_time", "local_time", "zoned_time":
+	case "zoned_datetime", "local_datetime", "local_time", "zoned_time":
 		arguments = []argument{{name: "input", typ: "ANY", description: "Temporal value, string, or map containing temporal components.", defaultValue: "DEFAULT_TEMPORAL_ARGUMENT"}}
 	case "coll.distinct":
 		arguments = []argument{{name: "list", typ: "LIST<ANY>", description: "List whose duplicate values are removed."}}
@@ -1486,12 +1439,6 @@ func addFunctionName(names map[string]bool, name string) {
 		name = "graph.byName"
 	case "graph.byelementid":
 		name = "graph.byElementId"
-	case "celldistinct", "celldistinctalias":
-		return // private compatibility aliases of coll.distinct
-	case "collflatten":
-		name = "coll.flatten"
-	case "collindexof":
-		name = "coll.indexOf"
 	case "coll.indexof":
 		name = "coll.indexOf"
 	case "coll.hasallof":
@@ -1500,18 +1447,6 @@ func addFunctionName(names map[string]bool, name string) {
 		name = "coll.hasAnyOf"
 	case "coll.hasnoneof":
 		name = "coll.hasNoneOf"
-	case "collinsert":
-		name = "coll.insert"
-	case "collmax":
-		name = "coll.max"
-	case "collmin":
-		name = "coll.min"
-	case "collremove":
-		name = "coll.remove"
-	case "collsort":
-		name = "coll.sort"
-	case "durationbetween":
-		name = "duration.between"
 	case "string.indexof":
 		name = "string.indexOf"
 	case "string.regexreplace":
@@ -1608,7 +1543,7 @@ func functionCategory(name string, aggregating bool) string {
 		return "Security"
 	case lower == "keys" || lower == "labels" || lower == "nodes" || lower == "range" || lower == "reduce" || lower == "relationships" || lower == "tail" || strings.HasSuffix(lower, "list"):
 		return "List"
-	case lower == "time", strings.HasPrefix(lower, "date"), strings.HasPrefix(lower, "datetime"), strings.HasPrefix(lower, "localdate"), strings.HasPrefix(lower, "local_date"), strings.HasPrefix(lower, "localtime"), strings.HasPrefix(lower, "local_time"), strings.HasPrefix(lower, "time."), strings.HasPrefix(lower, "zonedtime"), strings.HasPrefix(lower, "zoned_time"), strings.HasPrefix(lower, "zoned_datetime"), strings.HasPrefix(lower, "duration"):
+	case lower == "time", strings.HasPrefix(lower, "date"), strings.HasPrefix(lower, "datetime"), strings.HasPrefix(lower, "localdate"), strings.HasPrefix(lower, "local_date"), strings.HasPrefix(lower, "localtime"), strings.HasPrefix(lower, "local_time"), strings.HasPrefix(lower, "time."), strings.HasPrefix(lower, "zoned_time"), strings.HasPrefix(lower, "zoned_datetime"), strings.HasPrefix(lower, "duration"):
 		return "Temporal"
 	case lower == "log" || lower == "log10" || lower == "ln" || lower == "exp" || lower == "sqrt" || lower == "e":
 		return "Logarithmic"
@@ -1618,7 +1553,7 @@ func functionCategory(name string, aggregating bool) string {
 		return "Numeric"
 	case lower == "acos" || lower == "asin" || lower == "atan" || lower == "atan2" || lower == "cos" || lower == "cot" || lower == "degrees" || lower == "haversin" || lower == "pi" || lower == "radians" || lower == "sin" || lower == "tan":
 		return "Trigonometric"
-	case lower == "point" || strings.HasPrefix(lower, "point.") || lower == "distance" || lower == "withinbbox":
+	case lower == "point" || strings.HasPrefix(lower, "point."):
 		return "Spatial"
 	case lower == "vector" || strings.HasPrefix(lower, "vector_") || strings.HasPrefix(lower, "vector."):
 		return "Vector"

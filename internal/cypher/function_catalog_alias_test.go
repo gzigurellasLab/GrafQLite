@@ -33,7 +33,7 @@ func TestStandardDeviationCatalogNamesAreVersioned(t *testing.T) {
 		version string
 		want    map[string]bool
 	}{
-		{version: "5", want: map[string]bool{"stdev": true, "stdevp": true, "stDev": true, "stDevP": true}},
+		{version: "5", want: map[string]bool{"stdev": true, "stdevp": true}},
 		{version: "25", want: map[string]bool{"stDev": true, "stDevP": true}},
 	} {
 		found := map[string]bool{}
@@ -59,14 +59,6 @@ func TestCypher5EnterpriseGraphFunctionCatalogMetadata(t *testing.T) {
 			ReturnDescription: "MAP", ArgumentDescription: []any{map[string]any{
 				"name": "graphName", "type": "STRING",
 				"description":  "The name of the graph from which all associated properties will be returned.",
-				"isDeprecated": false,
-			}},
-		},
-		"db.nameFromElementId": {
-			Name: "db.nameFromElementId", Description: "Resolves the database name for the given element id",
-			ArgumentDescription: []any{map[string]any{
-				"name": "elementId", "type": "STRING",
-				"description":  "An element id of a node or relationship.",
 				"isDeprecated": false,
 			}},
 		},
