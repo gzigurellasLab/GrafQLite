@@ -112,13 +112,12 @@ def rows_on_database(driver: Any, database: str, statement: str) -> list[dict[st
 
 def stable_metadata(driver: Any) -> dict[str, tuple[Any, ...]]:
     result: dict[str, tuple[Any, ...]] = {}
-    for row in rows(driver, "SHOW PROCEDURES"):
+    for row in rows(driver, "SHOW PROCEDURES YIELD *"):
         name = row.get("name")
         if name in COMMON:
             result[name] = (
                 row.get("mode"),
                 row.get("worksOnSystem"),
-                row.get("worksOnSystemDatabase"),
                 row.get("admin"),
             )
     return result
@@ -144,7 +143,7 @@ def signature_shape(signature: str | None) -> tuple[tuple[str, ...], tuple[str, 
 
 def stable_signatures(driver: Any) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
     result: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
-    for row in rows(driver, "SHOW PROCEDURES"):
+    for row in rows(driver, "SHOW PROCEDURES YIELD *"):
         name = row.get("name")
         if name in COMMON:
             result[name] = signature_shape(row.get("signature"))
@@ -154,7 +153,7 @@ def stable_signatures(driver: Any) -> dict[str, tuple[tuple[str, ...], tuple[str
 def stable_descriptions(driver: Any) -> dict[str, str | None]:
     return {
         row["name"]: row.get("description")
-        for row in rows(driver, "SHOW PROCEDURES")
+        for row in rows(driver, "SHOW PROCEDURES YIELD *")
         if row.get("name") in COMMON
     }
 
@@ -286,7 +285,7 @@ def main() -> int:
                 # Neo4j 5.20/5.24 omit some null metadata columns; compare
                 # only fields present on both sides.
                 left, right = neo_meta[name], gql_meta[name]
-                for index, field in enumerate(("mode", "worksOnSystem", "worksOnSystemDatabase", "admin")):
+                for index, field in enumerate(("mode", "worksOnSystem", "admin")):
                     if left[index] is not None and right[index] is not None and left[index] != right[index]:
                         print(f"FAIL metadata {name} {field}: neo4j={left[index]!r} gql={right[index]!r}")
                         failures += 1

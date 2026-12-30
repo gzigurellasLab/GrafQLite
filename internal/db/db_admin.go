@@ -118,9 +118,7 @@ func defaultShowTransactions(result *cypher.Result) *cypher.Result {
 }
 
 func (d *DB) showProcedures() *cypher.Result {
-	// Keep the first four columns compatible with the original adapter while
-	// exposing the administrative metadata returned by Neo4j SHOW PROCEDURES.
-	cols := []string{"name", "signature", "description", "mode", "worksOnSystem", "worksOnSystemDatabase", "admin", "option", "rolesExecution", "rolesBoostedExecution", "argumentDescription", "returnDescription", "isDeprecated", "deprecatedBy"}
+	cols := []string{"name", "description", "mode", "worksOnSystem", "signature", "argumentDescription", "returnDescription", "admin", "rolesExecution", "rolesBoostedExecution", "isDeprecated", "deprecatedBy", "option"}
 	res := &cypher.Result{Columns: cols}
 	for _, name := range cypher.RegisteredProcedureNames() {
 		mode := "READ"
@@ -130,7 +128,7 @@ func (d *DB) showProcedures() *cypher.Result {
 		if displayMode, ok := cypher.ProcedureDisplayMode(name); ok && displayMode != "" {
 			mode = displayMode
 		}
-		description, worksOnSystem, worksOnSystemDatabase, admin := cypher.ProcedureMetadata(name)
+		description, worksOnSystem, _, admin := cypher.ProcedureMetadata(name)
 		options, _ := cypher.ProcedureOptions(name)
 		signature, _ := cypher.ProcedureSignature(name)
 		arguments, _ := cypher.ProcedureArgumentDescription(name)
@@ -138,7 +136,7 @@ func (d *DB) showProcedures() *cypher.Result {
 		deprecated, deprecatedBy, _ := cypher.ProcedureDeprecation(name)
 		// Role restrictions are populated by the authenticated Bolt SHOW
 		// PROCEDURES EXECUTABLE handler only when the requester has SHOW ROLE.
-		row := []any{name, signature, description, mode, worksOnSystem, worksOnSystemDatabase, admin, options, nil, nil, arguments, returns, deprecated, deprecatedBy}
+		row := []any{name, description, mode, worksOnSystem, signature, arguments, returns, admin, nil, nil, deprecated, deprecatedBy, options}
 		res.Rows = append(res.Rows, row)
 		res.RawRows = append(res.RawRows, row)
 	}
