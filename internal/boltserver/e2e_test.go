@@ -2569,52 +2569,6 @@ func TestBoltProfileReordersSharedVariableJoinsAndKeepsExpressionDependencies(t 
 	}
 }
 
-func TestBoltProfileReordersQuantifiedPathsBySharedGroupVariable(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	seed, err := session.Run(`UNWIND range(0, 11) AS i CREATE (x:QPPPlannerAnchor {id: i}), (rare:QPPPlannerRareEnd) CREATE (x)-[:QPP_RARE]->(rare) WITH x UNWIND range(0, 19) AS j CREATE (common:QPPPlannerCommonEnd {id: x.id * 20 + j}) CREATE (x)-[:QPP_COMMON]->(common)`, nil)
-	if err != nil {
-		t.Fatalf("seed quantified group-variable planner graph: %v", err)
-	}
-	if _, err := seed.Consume(); err != nil {
-		t.Fatalf("consume quantified group-variable planner seed: %v", err)
-	}
-	query := `CYPHER 25 MATCH ((x:QPPPlannerAnchor)-[:QPP_COMMON]->(common:QPPPlannerCommonEnd)){1,2}, ((x:QPPPlannerAnchor)-[:QPP_RARE]->(rare:QPPPlannerRareEnd)){1,2} RETURN x[0].id, common[0].id, size(rare) ORDER BY x[0].id, common[0].id`
-	result, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatalf("PROFILE quantified shared-group join over Bolt: %v", err)
-	}
-	records, err := result.Collect()
-	if err != nil || len(records) != 240 {
-		t.Fatalf("Bolt quantified shared-group join rows=%d err=%v; want 240", len(records), err)
-	}
-	summary, err := result.Consume()
-	if err != nil || summary.Profile() == nil {
-		t.Fatalf("consume quantified shared-group PROFILE: summary=%v err=%v", summary, err)
-	}
-	var repeatDetails []string
-	var visit func(neo4j.ProfiledPlan)
-	visit = func(plan neo4j.ProfiledPlan) {
-		if plan == nil {
-			return
-		}
-		if boltIsRepeatTrailOperator(plan.Operator()) {
-			repeatDetails = append(repeatDetails, fmt.Sprint(plan.Arguments()["Details"]))
-		}
-		for _, child := range plan.Children() {
-			visit(child)
-		}
-	}
-	visit(summary.Profile())
-	if len(repeatDetails) != 2 || !strings.Contains(repeatDetails[len(repeatDetails)-1], "QPP_RARE") {
-		t.Fatalf("Bolt PROFILE did not seed the shared-group join from the selective QPP: %#v", repeatDetails)
-	}
-}
-
 func TestBoltProfileExecutesSelectorQPPsWithPreboundSharedAnchor(t *testing.T) {
 	uri, cleanup := startServer(t)
 	defer cleanup()
@@ -2710,57 +2664,6 @@ func TestBoltProfileExecutesSelectorQPPsWithPreboundSharedAnchor(t *testing.T) {
 	}
 }
 
-func TestBoltProfileReordersQuantifiedPathsWithInlinePredicatesAndProperties(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	seed, err := session.Run(`UNWIND range(0, 7) AS i CREATE (x:InlineQPPAnchor {id: i}), (rare:InlineQPPRareEnd) CREATE (x)-[:INLINE_RARE {active: true}]->(rare) WITH x UNWIND range(0, 11) AS j CREATE (common:InlineQPPCommonEnd {enabled: true}) CREATE (x)-[:INLINE_COMMON {weight: j + 1}]->(common)`, nil)
-	if err != nil {
-		t.Fatalf("seed inline quantified-path planner graph: %v", err)
-	}
-	if _, err := seed.Consume(); err != nil {
-		t.Fatalf("consume inline quantified-path planner seed: %v", err)
-	}
-	query := `CYPHER 25 MATCH ((x:InlineQPPAnchor)-[:INLINE_COMMON {weight: 1}]->(common:InlineQPPCommonEnd) WHERE common.enabled = true){1,2}, ((x:InlineQPPAnchor)-[r:INLINE_RARE WHERE r.active = true]->(rare:InlineQPPRareEnd)){1,2} RETURN x[0].id, common[0].enabled, size(r) ORDER BY x[0].id`
-	result, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatalf("PROFILE quantified paths with inline predicates over Bolt: %v", err)
-	}
-	records, err := result.Collect()
-	if err != nil || len(records) != 8 {
-		t.Fatalf("Bolt inline quantified-path join rows=%d err=%v; want 8", len(records), err)
-	}
-	for index, record := range records {
-		if record.Values[0] != int64(index) || record.Values[1] != true || record.Values[2] != int64(1) {
-			t.Fatalf("Bolt inline quantified-path row %d = %#v", index, record.Values)
-		}
-	}
-	summary, err := result.Consume()
-	if err != nil || summary.Profile() == nil {
-		t.Fatalf("consume inline quantified-path PROFILE: summary=%v err=%v", summary, err)
-	}
-	var repeatDetails []string
-	var visit func(neo4j.ProfiledPlan)
-	visit = func(plan neo4j.ProfiledPlan) {
-		if plan == nil {
-			return
-		}
-		if boltIsRepeatTrailOperator(plan.Operator()) {
-			repeatDetails = append(repeatDetails, fmt.Sprint(plan.Arguments()["Details"]))
-		}
-		for _, child := range plan.Children() {
-			visit(child)
-		}
-	}
-	visit(summary.Profile())
-	if len(repeatDetails) != 2 || !strings.Contains(repeatDetails[len(repeatDetails)-1], "INLINE_RARE") {
-		t.Fatalf("Bolt PROFILE did not seed the inline quantified join from the selective QPP: %#v", repeatDetails)
-	}
-}
-
 func TestBoltProfileReordersQuantifiedPathsBySharedFixedPrefixEndpoint(t *testing.T) {
 	uri, cleanup := startServer(t)
 	defer cleanup()
@@ -2820,55 +2723,6 @@ func TestBoltProfileReordersQuantifiedPathsBySharedFixedPrefixEndpoint(t *testin
 	visit(summary.Profile())
 	if len(repeatDetails) != 2 || !strings.Contains(repeatDetails[0], "RARE") || joinCount != 1 {
 		t.Fatalf("Bolt PROFILE did not expose the selective QPP as the seed and a hash join: repeats=%#v joins=%d", repeatDetails, joinCount)
-	}
-}
-
-func TestBoltProfilePlansConnectedQuantifiedPrefixSuffixGroupJoin(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	seed, err := session.Run(`CREATE (seedA:PlanSeedA)-[:PLAN_PREFIX]->(:PlanBridgeA)-[:PLAN_ANCHOR]->(x:PlanAnchor {id: 7}), (seedB:PlanSeedB)-[:PLAN_PREFIX]->(:PlanBridgeB)-[:PLAN_ANCHOR]->(x) CREATE (x)-[:PLAN_COMMON]->(commonA:PlanCommon)-[:PLAN_NEXT]->(:PlanTerminal), (x)-[:PLAN_COMMON]->(commonB:PlanCommon)-[:PLAN_NEXT]->(:PlanTerminal), (x)-[:PLAN_RARE]->(:PlanRare)-[:PLAN_NEXT]->(:PlanTerminal) CREATE (commonA)-[:PLAN_TERTIARY]->(:PlanTertiary)-[:PLAN_NEXT]->(:PlanTerminal), (commonB)-[:PLAN_TERTIARY]->(:PlanTertiary)-[:PLAN_NEXT]->(:PlanTerminal)`, nil)
-	if err != nil {
-		t.Fatalf("seed quantified prefix/suffix planner graph: %v", err)
-	}
-	if _, err := seed.Consume(); err != nil {
-		t.Fatalf("consume quantified prefix/suffix planner seed: %v", err)
-	}
-	query := `MATCH (:PlanSeedA)-[:PLAN_PREFIX]->() (()-[:PLAN_ANCHOR]->(x:PlanAnchor)-[:PLAN_COMMON]->(a:PlanCommon)){1,2} (tailA:PlanCommon)-[:PLAN_NEXT]->(endA:PlanTerminal), (:PlanSeedB)-[:PLAN_PREFIX]->() (()-[:PLAN_ANCHOR]->(x:PlanAnchor)-[r:PLAN_RARE]->(b:PlanRare)){1,2} (tailB:PlanRare)-[:PLAN_NEXT]->(endB:PlanTerminal), ((a:PlanCommon)-[:PLAN_TERTIARY]->(c:PlanTertiary)){1} (tailC:PlanTertiary)-[:PLAN_NEXT]->(endC:PlanTerminal) WITH * RETURN x[0].id, a[0], size(r), endA, endB, endC`
-	result, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatalf("PROFILE quantified prefix/suffix group join over Bolt: %v", err)
-	}
-	records, err := result.Collect()
-	if err != nil || len(records) != 2 {
-		t.Fatalf("Bolt connected quantified prefix/suffix join rows=%d err=%v; want two common matches", len(records), err)
-	}
-	for index, record := range records {
-		if len(record.Values) != 6 || record.Values[0] != int64(7) || record.Values[1] == nil || record.Values[2] != int64(1) || record.Values[3] == nil || record.Values[4] == nil || record.Values[5] == nil {
-			t.Fatalf("Bolt connected quantified prefix/suffix row %d lost a group or suffix binding: %#v", index, record.Values)
-		}
-	}
-	summary, err := result.Consume()
-	if err != nil || summary.Profile() == nil {
-		t.Fatalf("consume quantified prefix/suffix PROFILE: summary=%v err=%v", summary, err)
-	}
-	counts := map[string]int{}
-	var visit func(neo4j.ProfiledPlan)
-	visit = func(plan neo4j.ProfiledPlan) {
-		if plan == nil {
-			return
-		}
-		counts[plan.Operator()]++
-		for _, child := range plan.Children() {
-			visit(child)
-		}
-	}
-	visit(summary.Profile())
-	if counts["ValueHashJoin"] != 2 || counts["Repeat(Trail)"]+counts["Repeat(All, Trail)"] != 3 || counts["Expand(All)"] < 5 {
-		t.Fatalf("Bolt PROFILE omitted a connected group join or fixed prefix/suffix expansions: %#v", counts)
 	}
 }
 
@@ -2933,19 +2787,6 @@ func TestBoltCypher25QuantifiedRelationshipDirections(t *testing.T) {
 				t.Fatalf("Bolt quantified relationship rows = %#v, want %#v", actual, test.want)
 			}
 		})
-	}
-	groupJoin, err := session.Run(`CYPHER 25 MATCH REPEATABLE ELEMENTS ((a:QuantifierNode)-[r:QUANTIFIER_REL]->(b:QuantifierNode)){1,2}, ((c:QuantifierNode)-[r:QUANTIFIER_REL]->(d:QuantifierNode)){1,2} RETURN a[0].name, b[size(b)-1].name, c[0].name, d[size(d)-1].name, size(r) ORDER BY size(r), a[0].name`, nil)
-	if err != nil {
-		t.Fatalf("run repeated QPP relationship group-variable join over Bolt: %v", err)
-	}
-	groupRecords, err := groupJoin.Collect()
-	wantGroups := [][]any{{"A", "B", "A", "B", int64(1)}, {"B", "C", "B", "C", int64(1)}, {"A", "C", "A", "C", int64(2)}}
-	actualGroups := make([][]any, len(groupRecords))
-	for index, record := range groupRecords {
-		actualGroups[index] = record.Values
-	}
-	if err != nil || !reflect.DeepEqual(actualGroups, wantGroups) {
-		t.Fatalf("Bolt repeated QPP group-variable results = %#v, err=%v; want %#v", actualGroups, err, wantGroups)
 	}
 }
 
@@ -3775,7 +3616,7 @@ func TestBoltRangeIndexOrderPlanAndProfile(t *testing.T) {
 	if !reflect.DeepEqual(optionalShortestRows, shortestWant) || optionalShortestSummary.Profile() == nil || boltProfileContainsOperator(optionalShortestSummary.Profile(), "Sort") {
 		t.Fatalf("Bolt PROFILE optional shortest-path rows/order or plan = %#v / %#v", optionalShortestRows, optionalShortestSummary.Profile())
 	}
-	optionalQuantifiedQuery := `CYPHER 25 MATCH (n:BoltOrderExpand) WHERE n.age >= 1 LET age = n.age OPTIONAL MATCH p = SHORTEST 1 ((n)-[:EDGE]->(m:BoltTarget)){1,2} RETURN age, length(p) ORDER BY age`
+	optionalQuantifiedQuery := `CYPHER 25 MATCH (n:BoltOrderExpand) WHERE n.age >= 1 LET age = n.age OPTIONAL MATCH p = SHORTEST 1 (n)((a)-[:EDGE]->(m:BoltTarget)){1,2} RETURN age, length(p) ORDER BY age`
 	optionalQuantifiedProfile, err := session.Run(`PROFILE `+optionalQuantifiedQuery, nil)
 	if err != nil {
 		t.Fatalf("PROFILE optional quantified range order: %v", err)
@@ -4512,7 +4353,7 @@ func TestBoltOptionalMatchPlannerKeepsBoundInputAndNullExtension(t *testing.T) {
 	if initialQuantifiedProfile == nil || initialQuantifiedProfile.Records() != 1 || initialQuantifiedProfile.DbHits() != 0 || !boltProfileContainsOperator(initialQuantifiedSummary.Profile(), "Repeat(Trail)") {
 		t.Fatalf("Bolt PROFILE omitted initial optional quantified-path plan: %#v", initialQuantifiedSummary.Profile())
 	}
-	initialPrefixQuantified, err := session.Run(`PROFILE OPTIONAL MATCH (a:Person)-[p:KNOWS]->(b:Person) ((b:Person)-[r:KNOWS]->(c:Person)){1} RETURN a, p, b, r, c`, nil)
+	initialPrefixQuantified, err := session.Run(`PROFILE OPTIONAL MATCH (a:Person)-[p:KNOWS]->(b:Person) ((x:Person)-[r:KNOWS]->(c:Person)){1} RETURN a, p, b, r, c`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4646,7 +4487,7 @@ func TestBoltOptionalMatchPlannerKeepsBoundInputAndNullExtension(t *testing.T) {
 	if optional := boltFindProfileOperator(selectiveOptionalSummary.Profile(), "Optional"); optional == nil || optional.Records() != 13 {
 		t.Fatalf("Bolt PROFILE omitted selective OPTIONAL null-extension cardinality: %#v", selectiveOptionalSummary.Profile())
 	}
-	boundQuantifiedQuery := `MATCH (a:Person {name: "Ada"}) OPTIONAL MATCH ((a)-[:KNOWS]->(b:Person)){2} RETURN a.name, b`
+	boundQuantifiedQuery := `MATCH (a:Person {name: "Ada"}) OPTIONAL MATCH (a)((x)-[:KNOWS]->(b:Person)){2} RETURN a.name, b`
 	boundQuantifiedExplain, err := session.Run(`EXPLAIN `+boundQuantifiedQuery, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -4675,7 +4516,7 @@ func TestBoltOptionalMatchPlannerKeepsBoundInputAndNullExtension(t *testing.T) {
 	if boundQuantifiedOptionalProfile == nil || boundQuantifiedOptionalProfile.Records() != 1 {
 		t.Fatalf("Bolt PROFILE omitted bound quantified Optional row: %#v", boundQuantifiedSummary.Profile())
 	}
-	boundPrefixQuantifiedQuery := `MATCH (a:Person {name: "Ada"}) OPTIONAL MATCH (a)-[:KNOWS]->(b:Person) ((b)-[:WORKS_WITH]->(c:Person)){1} RETURN a.name, b, c`
+	boundPrefixQuantifiedQuery := `MATCH (a:Person {name: "Ada"}) OPTIONAL MATCH (a)-[:KNOWS]->(b:Person) ((x)-[:WORKS_WITH]->(c:Person)){1} RETURN a.name, b, c`
 	boundPrefixQuantified, err := session.Run(`PROFILE `+boundPrefixQuantifiedQuery, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -16542,81 +16383,6 @@ func TestProcedureYieldEntityWriteOverBoltOnSingleFile(t *testing.T) {
 	}
 }
 
-func TestQuantifiedPatternComprehensionEntitySelectorOverBoltOnSingleFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "quantified-pattern-comprehension.gqlite")
-	database, err := db.OpenSingleFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Query(`CREATE (:Person {name: 'Start'})-[:KNOWS]->(:Person {name: 'Middle'})-[:KNOWS]->(:Person {name: 'End'})`); err != nil {
-		_ = database.Close()
-		t.Fatal(err)
-	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
-		"alice": {Password: "secret", Roles: []string{"pattern_writer"}},
-	})
-	server.rolePrivileges["pattern_writer"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"*"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}},
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		_ = database.Close()
-		t.Fatal(err)
-	}
-	go server.Serve(listener)
-	uri := fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
-	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("alice", "secret", ""))
-	if err != nil {
-		_ = listener.Close()
-		_ = database.Close()
-		t.Fatal(err)
-	}
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	query := `CYPHER 25 MATCH (n:Person) LET selected = head([(root:Person) ((a:Person)-[:KNOWS]->(b:Person)){1,2} (tail:Person) | head(b)]) SET selected.name = 'Ada'`
-	result, err := session.Run(query, nil)
-	if err == nil {
-		_, err = result.Consume()
-	}
-	if err != nil {
-		_ = session.Close()
-		_ = driver.Close()
-		_ = listener.Close()
-		_ = database.Close()
-		t.Fatalf("scoped Person grant rejected quantified pattern-comprehension mutation over Bolt: %v", err)
-	}
-	query = `CYPHER 25 MATCH (n:Person) WITH collect(coalesce(head([(root:Person) ((a:Person)-[:KNOWS]->(b:Person)){1,2} (tail:Person) | head(b)]), n)) AS selected FOR alias IN selected SET alias.name = 'Ada'`
-	result, err = session.Run(query, nil)
-	if err == nil {
-		_, err = result.Consume()
-	}
-	_ = session.Close()
-	_ = driver.Close()
-	_ = listener.Close()
-	if err != nil {
-		_ = database.Close()
-		t.Fatalf("scoped Person grant rejected collected quantified-comprehension entities over Bolt: %v", err)
-	}
-	updated, err := database.Query(`MATCH (n:Person) WHERE n.name = 'Ada' RETURN count(n)`)
-	if err != nil || updated.RowCount() != 1 || updated.Rows[0][0] == int64(0) {
-		_ = database.Close()
-		t.Fatalf("quantified pattern-comprehension mutation did not update the single-file graph: %#v, err=%v", updated, err)
-	}
-	if err := database.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := db.OpenSingleFile(path)
-	if err != nil {
-		t.Fatalf("reopen single-file graph after scoped Bolt mutation: %v", err)
-	}
-	defer reopened.Close() //nolint:errcheck
-	if err := reopened.CheckIntegrity(); err != nil {
-		t.Fatalf("single-file integrity after Bolt mutation: %v", err)
-	}
-}
-
 func TestE2ESchemaTokenCreationProceduresOverBolt(t *testing.T) {
 	uri, cleanup := startServer(t)
 	defer cleanup()
@@ -17573,126 +17339,6 @@ func TestBoltBoundQuantifiedRelationshipPatternUsesCorrelatedPlan(t *testing.T) 
 	}
 }
 
-func TestBoltQuantifiedPathCanExpandFromBoundEndNode(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	seed, err := session.Run(`CREATE (:N {name: "A"})-[:R]->(:N {name: "B"}), (:N {name: "D"})-[:T]->(:N {name: "B"})`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `MATCH (a:N)-[:R]->(b:N), ((d:N)-[:T]->(b:N)){1,2} RETURN a.name, d[0].name, size(b)`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if boltPlanContainsOperator(explainSummary.Plan(), "CartesianProduct") || !boltPlanContainsOperator(explainSummary.Plan(), "Repeat(Trail)") {
-		t.Fatalf("Bolt EXPLAIN did not correlate the quantified expansion to its bound end node: %#v", explainSummary.Plan())
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	if err != nil || len(records) != 1 || !reflect.DeepEqual(records[0].Values, []any{"A", "D", int64(1)}) {
-		t.Fatalf("Bolt PROFILE shared-end quantified records = %#v, err=%v", records, err)
-	}
-	profileSummary, err := profiled.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if repeat := boltFindProfileOperator(profileSummary.Profile(), "Repeat(Trail)"); repeat == nil || repeat.DbHits() == 0 {
-		t.Fatalf("Bolt PROFILE omitted measured work for the bound-end quantified expansion: %#v", profileSummary.Profile())
-	}
-}
-
-func TestBoltOptionalQuantifiedPathCanAnchorAtBoundEndNode(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	seed, err := session.Run(`CREATE (:N {name: "A", value: 0})-[:R]->(b:N {name: "B", value: 10}), (:N {name: "D", value: 2})-[:T {weight: 5}]->(b)`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `MATCH (a:N)-[:R]->(b:N) OPTIONAL MATCH ((d:N)-[:MISSING]->(b:N)){1,2} RETURN a.name, b.name, d`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := explainSummary.Plan()
-	if !boltPlanContainsOperator(plan, "Optional") || !boltPlanContainsOperator(plan, "Repeat(Trail)") || boltPlanContainsOperator(plan, "CartesianProduct") || !boltPlanContainsOperator(plan, "DirectedRelationshipTypeScan") {
-		t.Fatalf("Bolt EXPLAIN did not correlate the optional QPP to its bound end node: %#v", plan)
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	if err != nil || len(records) != 1 || !reflect.DeepEqual(records[0].Values, []any{"A", "B", nil}) {
-		t.Fatalf("Bolt PROFILE end-bound optional QPP rows = %#v, err=%v", records, err)
-	}
-	profileSummary, err := profiled.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optional := boltFindProfileOperator(profileSummary.Profile(), "Optional")
-	if optional == nil || optional.Records() != 1 {
-		t.Fatalf("Bolt PROFILE lost the null-extended row from the end-bound QPP: %#v", profileSummary.Profile())
-	}
-	predicateQuery := `MATCH (a:N {name: "A"})-[:R]->(b:N) OPTIONAL MATCH ((d:N WHERE d.value > 0)-[r:T WHERE r.weight > d.value]->(b:N WHERE b.value > d.value)){1} RETURN a.name, size(b), d, r`
-	predicateExplain, err := session.Run(`EXPLAIN `+predicateQuery, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	predicateExplainSummary, err := predicateExplain.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	predicatePlan := predicateExplainSummary.Plan()
-	anchorScans := boltCountPlanOperators(predicatePlan, "NodeByLabelScan") + boltCountPlanOperators(predicatePlan, "DirectedRelationshipTypeScan")
-	if !boltPlanContainsOperator(predicatePlan, "Optional") || !boltPlanContainsOperator(predicatePlan, "Repeat(Trail)") || boltPlanContainsOperator(predicatePlan, "CartesianProduct") || anchorScans != 1 {
-		t.Fatalf("Bolt EXPLAIN lost iteration predicates or end-bound correlation: %#v", predicatePlan)
-	}
-	predicateProfile, err := session.Run(`PROFILE `+predicateQuery, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	predicateRecords, err := predicateProfile.Collect()
-	if err != nil || len(predicateRecords) != 1 || !reflect.DeepEqual(predicateRecords[0].Values[:2], []any{"A", int64(1)}) {
-		t.Fatalf("Bolt end-bound optional QPP predicate rows = %#v err=%v", predicateRecords, err)
-	}
-	groupNodes, nodesOK := predicateRecords[0].Values[2].([]any)
-	groupRelationships, relationshipsOK := predicateRecords[0].Values[3].([]any)
-	if !nodesOK || len(groupNodes) != 1 || !relationshipsOK || len(groupRelationships) != 1 {
-		t.Fatalf("Bolt end-bound optional QPP group bindings = %#v", predicateRecords[0].Values[2:])
-	}
-	matchedNode, nodeOK := groupNodes[0].(neo4j.Node)
-	matchedRelationship, relationshipOK := groupRelationships[0].(neo4j.Relationship)
-	if !nodeOK || matchedNode.Props["name"] != "D" || !relationshipOK || matchedRelationship.Props["weight"] != int64(5) {
-		t.Fatalf("Bolt end-bound optional QPP iteration values = %#v", predicateRecords[0].Values[2:])
-	}
-}
-
 func TestBoltExplainProfileCorrelatedQPPUsesCartesianProduct(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "planner.gqlite")
 	database, err := db.OpenSingleFile(path)
@@ -17918,100 +17564,6 @@ func rawProfileOperatorDBHits(profile map[string]any, expected string) (int64, b
 	return 0, false
 }
 
-func TestBoltOptionalQuantifiedPathsJoinAtMultipleInteriorGroupVariables(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	seed, err := session.Run(`CREATE (:Seed {name: "A"}), (:Seed {name: "X"}) CREATE (b:N {name: "B"}) CREATE (c:N {name: "C"}) CREATE (a:N {name: "A"})-[:R]->(b)-[:S]->(c)-[:V]->(d:N {name: "D"}) CREATE (x:N {name: "Y"})-[:T]->(b)-[:U]->(c)-[:W]->(y:N {name: "Z"})`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 MATCH (seed:Seed) OPTIONAL MATCH ((a:N WHERE a.name = seed.name)-[:R]->(b:N)-[:S]->(c:N)-[:V]->(d:N)){1}, ((x:N)-[:T]->(b:N)-[:U]->(c:N)-[:W]->(y:N)){1} RETURN seed.name, a[0].name, x[0].name ORDER BY seed.name`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := explainSummary.Plan()
-	if !boltPlanContainsOperator(plan, "Apply") || !boltPlanContainsOperator(plan, "Optional") || boltCountPlanOperators(plan, "Repeat(Trail)") < 2 || boltPlanContainsOperator(plan, "CartesianProduct") {
-		t.Fatalf("Bolt EXPLAIN did not retain the multi-anchor optional QPP join: %#v", plan)
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	if err != nil || len(records) != 2 || !reflect.DeepEqual(records[0].Values, []any{"A", "A", "Y"}) || !reflect.DeepEqual(records[1].Values, []any{"X", nil, nil}) {
-		t.Fatalf("Bolt PROFILE multi-anchor optional QPP rows = %#v, err=%v", records, err)
-	}
-	profileSummary, err := profiled.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optional := boltFindProfileOperator(profileSummary.Profile(), "Optional")
-	if optional == nil || optional.Records() != 2 || boltFindProfileOperator(profileSummary.Profile(), "Repeat(Trail)") == nil {
-		t.Fatalf("Bolt PROFILE lost optional null-extension or quantified traversal: %#v", profileSummary.Profile())
-	}
-}
-
-func TestBoltOptionalQuantifiedPathsCorrelateToInputAndSharedGroups(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	seed, err := session.Run(`CREATE (seed:Seed {name: "A", minimum: 1})-[:ANCHOR]->(b:N {name: "B"}), (other:Seed {name: "X", minimum: 5})-[:ANCHOR]->(bx:N {name: "BX"}), (b)-[:R]->(m:N {name: "M", value: 2})-[:S]->(z:N {name: "Z"}), (bx)-[:R]->(mx:N {name: "MX", value: 3})-[:S]->(zx:N {name: "ZX"}), (x:N {name: "Y"})-[:T]->(m)-[:U]->(z), (xx:N {name: "YX"})-[:T]->(mx)-[:U]->(zx)`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH ((b:N)-[:R]->(m:N WHERE m.value > seed.minimum)-[:S]->(z:N)){1}, ((x:N)-[:T]->(m:N)-[:U]->(z:N)){1} RETURN seed.name, m[0].name, x[0].name ORDER BY seed.name`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := explainSummary.Plan()
-	if !boltPlanContainsOperator(plan, "Apply") || !boltPlanContainsOperator(plan, "Optional") ||
-		boltCountPlanOperators(plan, "Repeat(Trail)") < 2 || boltPlanContainsOperator(plan, "CartesianProduct") {
-		t.Fatalf("Bolt EXPLAIN did not correlate optional QPPs to input and shared group variables: %#v", plan)
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	want := [][]any{{"A", "M", "Y"}, {"X", nil, nil}}
-	if err != nil || len(records) != len(want) ||
-		!reflect.DeepEqual(records[0].Values, want[0]) || !reflect.DeepEqual(records[1].Values, want[1]) {
-		t.Fatalf("Bolt PROFILE input-correlated optional QPP rows = %#v, err=%v; want %#v", records, err, want)
-	}
-	profileSummary, err := profiled.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optional := boltFindProfileOperator(profileSummary.Profile(), "Optional")
-	if optional == nil || optional.Records() != 2 || !boltProfileContainsOperator(profileSummary.Profile(), "Repeat(Trail)") ||
-		boltProfileContainsOperator(profileSummary.Profile(), "CartesianProduct") {
-		t.Fatalf("Bolt PROFILE lost the correlated quantified work or null extension: %#v", profileSummary.Profile())
-	}
-}
-
 func TestBoltProfileReordersPrefixedQPPWithFixedEndpointJoin(t *testing.T) {
 	databasePath := filepath.Join(t.TempDir(), "qpp-planner.gqlite")
 	database, err := db.OpenSingleFile(databasePath)
@@ -18189,271 +17741,6 @@ func TestBoltSingleFileRangeIndexProvesPowerOrderingFromNumericDomain(t *testing
 		if boltFindProfileOperator(summary.Profile(), "NodeIndexSeekByRange") == nil || boltFindProfileOperator(summary.Profile(), "Sort") != nil {
 			t.Fatalf("PROFILE %s did not preserve the monotone index order: %#v", function, summary.Profile())
 		}
-	}
-}
-
-func TestBoltOptionalQuantifiedPathsJoinThreeBranchesAtSharedInteriorGroups(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	created, err := session.Run(`CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(b:N {name: "B"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "BX"}), (b)-[:R]->(m:N {name: "M"})-[:S]->(z:N {name: "Z"}), (x:N {name: "Y"})-[:T]->(m)-[:U]->(z), (y:N {name: "Q"})-[:V]->(m)-[:W]->(z)`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := created.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH ((b:N)-[:R]->(m:N)-[:S]->(z:N)){1}, ((x:N)-[:T]->(m:N)-[:U]->(z:N)){1}, ((y:N)-[:V]->(m:N)-[:W]->(z:N)){1} RETURN seed.name, m[0].name, x[0].name, y[0].name ORDER BY seed.name`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := explainSummary.Plan()
-	if !boltPlanContainsOperator(plan, "Apply") || !boltPlanContainsOperator(plan, "Optional") ||
-		boltCountPlanOperators(plan, "Repeat(Trail)") < 3 || boltPlanContainsOperator(plan, "CartesianProduct") {
-		t.Fatalf("Bolt EXPLAIN lost the three-branch optional QPP join: apply=%v optional=%v repeats=%d product=%v plan=%#v",
-			boltPlanContainsOperator(plan, "Apply"), boltPlanContainsOperator(plan, "Optional"),
-			boltCountPlanOperators(plan, "Repeat(Trail)"), boltPlanContainsOperator(plan, "CartesianProduct"), plan)
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	want := [][]any{{"A", "M", "Y", "Q"}, {"X", nil, nil, nil}}
-	if err != nil || len(records) != len(want) {
-		t.Fatalf("Bolt PROFILE three-branch optional QPP rows = %#v, err=%v; want %#v", records, err, want)
-	}
-	for index := range want {
-		if !reflect.DeepEqual(records[index].Values, want[index]) {
-			t.Fatalf("Bolt PROFILE row %d = %#v, want %#v", index, records[index].Values, want[index])
-		}
-	}
-	profileSummary, err := profiled.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optional := boltFindProfileOperator(profileSummary.Profile(), "Optional")
-	if optional == nil || optional.Records() != 2 || boltCountProfileOperators(optional, "Repeat(Trail)") < 3 ||
-		boltProfileContainsOperator(optional, "CartesianProduct") {
-		t.Fatalf("Bolt PROFILE lost a QPP branch or null extension: %#v", profileSummary.Profile())
-	}
-}
-
-func TestBoltOptionalCorrelatedQuantifiedSelectorWithFixedPrefix(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	created, err := session.Run(`CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(b:N {name: "B"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "BX"}), (b)-[:R]->(a:N {name: "A1"})-[:S]->(m:N {name: "M"}), (x:N {name: "X"})-[:T]->(m)-[:U]->(y:N {name: "Y"})`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := created.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH p = SHORTEST 1 (b:N)-[:R]->(a:N) ((a:N)-[:S]->(m:N)){1}, q = SHORTEST 1 ((x:N)-[:T]->(m:N)-[:U]->(y:N)){1} RETURN seed.name, length(p), m[0].name, x[0].name ORDER BY seed.name`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optional := boltFindPlanOperator(explainSummary.Plan(), "Optional")
-	if optional == nil || boltFindPlanOperator(optional, "Expand(All)") == nil ||
-		boltFindPlanOperator(optional, "Repeat(Trail)") == nil ||
-		boltCountPlanOperators(optional, "StatefulShortestPath(All)") < 2 ||
-		boltPlanContainsOperator(optional, "CartesianProduct") {
-		t.Fatalf("Bolt EXPLAIN did not preserve fixed-prefix correlation and selection inside OPTIONAL: optional=%v expand=%d repeat=%d selected=%d plan=%#v", optional != nil, boltCountPlanOperators(optional, "Expand(All)"), boltCountPlanOperators(optional, "Repeat(Trail)"), boltCountPlanOperators(optional, "StatefulShortestPath(All)"), explainSummary.Plan())
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	want := [][]any{{"A", int64(2), "M", "X"}, {"X", nil, nil, nil}}
-	if err != nil || len(records) != len(want) {
-		t.Fatalf("Bolt PROFILE prefixed optional selector rows = %#v, err=%v; want %#v", records, err, want)
-	}
-	for index := range want {
-		if !reflect.DeepEqual(records[index].Values, want[index]) {
-			t.Fatalf("Bolt PROFILE row %d = %#v, want %#v", index, records[index].Values, want[index])
-		}
-	}
-	profileSummary, err := profiled.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optionalProfile := boltFindProfileOperator(profileSummary.Profile(), "Optional")
-	if optionalProfile == nil || optionalProfile.Records() != 2 ||
-		boltCountProfileOperators(optionalProfile, "StatefulShortestPath(All)") < 2 ||
-		boltProfileContainsOperator(optionalProfile, "CartesianProduct") {
-		t.Fatalf("Bolt PROFILE lost prefixed selector work or null extension: %#v", profileSummary.Profile())
-	}
-}
-
-func TestBoltOptionalCorrelatedMixedFixedAndQuantifiedSelectors(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	created, err := session.Run(`CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(b:N {name: "B"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "BX"}), (b)-[:R]->(a:N {name: "A1"})-[:S]->(m:N {name: "M"}), (x:N {name: "X"})-[:T]->(m)-[:U]->(y:N {name: "Y"})`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := created.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH (b:N)-[:R]->(a:N), p = SHORTEST 1 ((a:N)-[:S]->(m:N)){1}, q = SHORTEST 1 ((x:N)-[:T]->(m:N)-[:U]->(y:N)){1} RETURN seed.name, length(p), length(q), m[0].name, x[0].name ORDER BY seed.name`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optional := boltFindPlanOperator(explainSummary.Plan(), "Optional")
-	if optional == nil || boltFindPlanOperator(optional, "Expand(All)") == nil ||
-		boltCountPlanOperators(optional, "Repeat(Trail)") < 2 ||
-		boltCountPlanOperators(optional, "StatefulShortestPath(All)") < 2 ||
-		boltPlanContainsOperator(optional, "CartesianProduct") {
-		t.Fatalf("Bolt EXPLAIN did not keep mixed fixed/QPP selectors under OPTIONAL: %#v", explainSummary.Plan())
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	want := [][]any{{"A", int64(1), int64(2), "M", "X"}, {"X", nil, nil, nil, nil}}
-	if err != nil || len(records) != len(want) {
-		t.Fatalf("Bolt PROFILE mixed fixed/QPP selector rows = %#v, err=%v; want %#v", records, err, want)
-	}
-	for index := range want {
-		if !reflect.DeepEqual(records[index].Values, want[index]) {
-			t.Fatalf("Bolt PROFILE row %d = %#v, want %#v", index, records[index].Values, want[index])
-		}
-	}
-	profileSummary, err := profiled.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optionalProfile := boltFindProfileOperator(profileSummary.Profile(), "Optional")
-	if optionalProfile == nil || optionalProfile.Records() != 2 ||
-		boltCountProfileOperators(optionalProfile, "Repeat(Trail)") < 2 ||
-		boltCountProfileOperators(optionalProfile, "StatefulShortestPath(All)") < 2 ||
-		boltProfileContainsOperator(optionalProfile, "CartesianProduct") {
-		t.Fatalf("Bolt PROFILE lost mixed correlated selector work or null extension: %#v", profileSummary.Profile())
-	}
-}
-
-func TestBoltOptionalCorrelatedQuantifiedSelectorSubpathPredicateAtInteriorGroup(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	created, err := session.Run(`CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(b:N {name: "B"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "BX"}), (b)-[:R]->(a:N {name: "A1"})-[:S]->(m:N {name: "M"}), (x:N {name: "X"})-[:T]->(m)-[:U]->(y:N {name: "Y"})`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := created.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH (b:N)-[:R]->(a:N), p = SHORTEST 1 ((a:N)-[:S]->(m:N)){1}, q = SHORTEST 1 (candidate = ((x:N)-[:T]->(m:N)-[:U]->(y:N)){1} WHERE length(candidate) = 2) RETURN seed.name, length(p), length(q), m[0].name, x[0].name ORDER BY seed.name`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optional := boltFindPlanOperator(explainSummary.Plan(), "Optional")
-	if optional == nil || boltCountPlanOperators(optional, "Repeat(Trail)") < 2 ||
-		boltCountPlanOperators(optional, "StatefulShortestPath(All)") < 2 ||
-		boltPlanContainsOperator(optional, "CartesianProduct") {
-		t.Fatalf("Bolt EXPLAIN lost the interior-group pre-filter selector: %#v", explainSummary.Plan())
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	want := [][]any{{"A", int64(1), int64(2), "M", "X"}, {"X", nil, nil, nil, nil}}
-	if err != nil || len(records) != len(want) {
-		t.Fatalf("Bolt PROFILE interior-group pre-filter rows = %#v, err=%v; want %#v", records, err, want)
-	}
-	for index := range want {
-		if !reflect.DeepEqual(records[index].Values, want[index]) {
-			t.Fatalf("Bolt PROFILE row %d = %#v, want %#v", index, records[index].Values, want[index])
-		}
-	}
-}
-
-func TestBoltOptionalQuantifiedShortestPathKeepsSelectorInsideOptional(t *testing.T) {
-	uri, cleanup := startServer(t)
-	defer cleanup()
-	driver := newDriver(t, uri)
-	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	defer session.Close()
-	seed, err := session.Run(`CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(start:N {name: "A"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "X"}), (start)-[:R]->(target:N {name: "D"}), (start)-[:R]->(middle:N {name: "M"})-[:R]->(target)`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Consume(); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH p = SHORTEST 1 ((b:N)-[:R]->(m:N)){1,2} RETURN seed.name, length(p), m[0].name ORDER BY seed.name, m[0].name`
-	explained, err := session.Run(`EXPLAIN `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	explainSummary, err := explained.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optionalPlan := boltFindPlanOperator(explainSummary.Plan(), "Optional")
-	if optionalPlan == nil || boltFindPlanOperator(optionalPlan, "StatefulShortestPath(All)") == nil ||
-		boltFindPlanOperator(optionalPlan, "Repeat(Trail)") == nil {
-		t.Fatalf("Bolt EXPLAIN placed shortest-path selection outside the optional branch: %#v", explainSummary.Plan())
-	}
-	profiled, err := session.Run(`PROFILE `+query, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := profiled.Collect()
-	want := [][]any{{"A", int64(1), "D"}, {"A", int64(1), "M"}, {"X", nil, nil}}
-	if err != nil || len(records) != len(want) {
-		t.Fatalf("Bolt PROFILE optional shortest rows = %#v, err=%v; want %#v", records, err, want)
-	}
-	for index := range want {
-		if !reflect.DeepEqual(records[index].Values, want[index]) {
-			t.Fatalf("Bolt PROFILE optional shortest row %d = %#v, want %#v", index, records[index].Values, want[index])
-		}
-	}
-	profileSummary, err := profiled.Consume()
-	if err != nil {
-		t.Fatal(err)
-	}
-	optionalProfile := boltFindProfileOperator(profileSummary.Profile(), "Optional")
-	if optionalProfile == nil || optionalProfile.Records() != 3 || !boltProfileContainsOperator(optionalProfile, "StatefulShortestPath(All)") {
-		t.Fatalf("Bolt PROFILE lost shortest-path work or optional null extension: %#v", profileSummary.Profile())
 	}
 }
 

@@ -6599,56 +6599,6 @@ func TestQuantifiedPathPatternExecutes(t *testing.T) {
 	}
 }
 
-func TestQuantifiedPathRelationshipGroupVariableEquijoinsBySequence(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (:N {name: "A"})-[:R]->(:N {name: "B"})-[:R]->(:N {name: "C"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `MATCH REPEATABLE ELEMENTS ((a:N)-[r:R]->(b:N)){1,2}, ((c:N)-[r:R]->(d:N)){1,2} RETURN a[0].name, b[size(b)-1].name, c[0].name, d[size(d)-1].name, size(r) ORDER BY size(r), a[0].name`
-	result, err := Exec(g, mustParse(t, query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := [][]any{
-		{"A", "B", "A", "B", int64(1)},
-		{"B", "C", "B", "C", int64(1)},
-		{"A", "C", "A", "C", int64(2)},
-	}
-	if !reflect.DeepEqual(result.Rows, want) {
-		t.Fatalf("reused quantified relationship group variable = %#v, want exact ordered-sequence equijoin %#v", result.Rows, want)
-	}
-
-	reversed, err := Exec(g, mustParse(t, `MATCH REPEATABLE ELEMENTS ((a:N)-[r:R]->(b:N)){1,2}, ((c:N)<-[r:R]-(d:N)){1,2} RETURN a[0].name, b[size(b)-1].name, c[0].name, d[size(d)-1].name, size(r) ORDER BY a[0].name`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantReversed := [][]any{{"A", "B", "B", "A", int64(1)}, {"B", "C", "C", "B", int64(1)}}
-	if !reflect.DeepEqual(reversed.Rows, wantReversed) {
-		t.Fatalf("reversed QPP relationship group variable = %#v, want only one-edge sequence matches %#v", reversed.Rows, wantReversed)
-	}
-
-	acrossWith, err := Exec(g, mustParse(t, `MATCH ((a:N)-[r:R]->(b:N)){1,2} WITH r AS rels MATCH ((c:N)-[rels:R]->(d:N)){1,2} RETURN c[0].name, d[size(d)-1].name, size(rels) ORDER BY size(rels), c[0].name`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantAcrossWith := [][]any{{"A", "B", int64(1)}, {"B", "C", int64(1)}, {"A", "C", int64(2)}}
-	if !reflect.DeepEqual(acrossWith.Rows, wantAcrossWith) {
-		t.Fatalf("QPP relationship group variable through WITH = %#v, want %#v", acrossWith.Rows, wantAcrossWith)
-	}
-
-	nodeGroupJoin, err := Exec(g, mustParse(t, `MATCH REPEATABLE ELEMENTS ((x:N)-[:R]->(b:N)){1,2}, ((x:N)-[:R]->(d:N)){1,2} RETURN x[0].name, size(x), b[size(b)-1].name, d[size(d)-1].name ORDER BY size(x), x[0].name`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantNodeGroups := [][]any{{"A", int64(1), "B", "B"}, {"B", int64(1), "C", "C"}, {"A", int64(2), "C", "C"}}
-	if !reflect.DeepEqual(nodeGroupJoin.Rows, wantNodeGroups) {
-		t.Fatalf("QPP node group-variable equijoin = %#v, want %#v", nodeGroupJoin.Rows, wantNodeGroups)
-	}
-	if _, err := Exec(g, mustParse(t, `WITH [1] AS r MATCH ((a:N)-[r:R]->(b:N)){1} RETURN a`)); err == nil {
-		t.Fatal("an ordinary list was accepted as a relationship group variable")
-	}
-}
-
 func TestConcatenatedQuantifiedPathPatternsKeepIndependentGroupVariables(t *testing.T) {
 	g := graph.New()
 	if _, err := Exec(g, mustParse(t, `CREATE (:N {name: "A"})-[:R]->(:N {name: "B"})-[:S]->(:N {name: "C"})-[:S]->(:N {name: "D"})`)); err != nil {

@@ -45,7 +45,7 @@ func (p *parser) tryPattern() (Pattern, bool) {
 func (p *parser) tryPatternPredicate() (Expr, bool) {
 	start := p.pos
 	pattern, ok := p.tryPattern()
-	if !ok || len(pattern.Elements) < 2 || pattern.Quantified != nil || pattern.Prefix != nil || pattern.PathVar != "" {
+	if !ok || len(pattern.Elements) < 2 || hasQuantifier(pattern) || pattern.PathVar != "" {
 		p.pos = start
 		return nil, false
 	}
@@ -363,7 +363,7 @@ func (p *parser) parseListOrComp() (Expr, error) {
 	}
 	if p.at(tLParen) || p.atName(0) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
 		start := p.pos
-		if pattern, ok := p.tryPattern(); ok && (p.atKw("where") || p.at(tPipe)) {
+		if pattern, ok := p.tryPattern(); ok && !hasQuantifier(pattern) && (p.atKw("where") || p.at(tPipe)) {
 			return p.parsePatternComp(pattern)
 		}
 		p.pos = start

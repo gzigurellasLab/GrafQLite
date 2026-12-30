@@ -2269,34 +2269,6 @@ The focused coverage selection including these planner regressions measures
 `plannerOptionalHashJoinHints` at 98.5% statement coverage. Nested QPPs, other
 path modes, and live Neo4j operator/cost parity remain open.
 
-Quantified-group OPTIONAL JOIN extension (2026-10-12): a linear QPP with a
-static fixed prefix (including multiple hops with deterministic inline
-predicates) can now hash-join an already-bound relationship or node group
-variable, including mixed composite keys such as
-`USING JOIN ON m, first, second` (one node group and two relationship groups).
-Composite keys encode each ordered entity identity with node/relationship type
-markers, so different paths and group kinds remain distinct; incompatible
-overlapping bindings fall back to OPTIONAL null extension. Direct Cypher
-regressions compare hinted and ordinary single- and multi-group results and
-require the prefix expansion, hash-join, and `Repeat(Trail)` operators in
-EXPLAIN/PROFILE. Lower-level tests cover empty, malformed, mixed kind, and
-conflicting group bindings. Public `OpenSingleFile` regressions repeat
-single- and multi-group results and plans before and after close/reopen and check
-integrity
-(`TestOptionalJoinHintHashesQuantifiedRelationshipGroupVariables`,
-`TestQuantifiedGroupHashJoinHelpersValidateBindings`,
-`TestSingleFileOptionalHashJoinOnQuantifiedRelationshipGroupSurvivesReopen`,
-`TestSingleFileOptionalHashJoinOnMultipleQuantifiedGroupsSurvivesReopen`).
-The focused join test selection (`Test.*(Join|HashJoin|Hash_Join)`) measures
-100% statement coverage for `hashJoinGroupTuple`,
-`rowsHaveBoundGroupVariables`, `plannerOptionalHashJoinQuantifiedPattern`, and
-`plannerOptionalHashJoinGroupVariables`; it measures 96.1% for
-`optionalHashJoinRowsOnGroupVariables` and 95.2% for
-`describeOptionalHashJoinHint`. The unmatched 3.9% and 4.8% are defensive error
-paths for invalid/traversal-failure shapes that a planner-eligible static QPP
-cannot trigger in the fixture. Correlated or variable-length/dynamic prefixes
-and live Neo4j planner/cost parity remain unverified.
-
 Selected-path quantified OPTIONAL JOIN extension (2026-10-05): the scalar-
 prefix hash-join path accepts outer `SHORTEST`, `ALL SHORTEST`, and `ANY
 SHORTEST` selectors as well as `SHORTEST k GROUPS` on a single linear QPP.
@@ -3930,21 +3902,9 @@ from this rule
 `TestRewritePlanReordersSharedJoinWithMultipleInteriorAnchors`; Bolt PROFILE
 execution is covered by `TestBoltProfileReordersSharedVariableJoinsAndKeepsExpressionDependencies`).
 That selective interior-anchor branch may seed multiple fixed endpoint
-branches. Earlier notes that classified every multi-QPP/shared-interior
-correlated optional join as incomplete are superseded: two QPPs joined through
-multiple interior group variables, including an input-bound start, and a
-three-branch optional QPP join sharing two interior group variables now have
-engine and Bolt regressions for plan shape, matched rows, and null extension
-(`TestOptionalQuantifiedPathsJoinAtMultipleSharedInteriorGroupVariablesWithNullExtension`,
-`TestOptionalQuantifiedPathsCorrelateToInputAndSharedInteriorGroups`,
-`TestBoltOptionalQuantifiedPathsJoinAtMultipleInteriorGroupVariables`,
-`TestBoltOptionalQuantifiedPathsCorrelateToInputAndSharedGroups`,
-`TestOptionalQuantifiedPathsJoinThreeBranchesAtSharedInteriorGroups`,
-`TestBoltOptionalQuantifiedPathsJoinThreeBranchesAtSharedInteriorGroups`). The verified
-optional selector cases below also cover fixed prefixes, mixed fixed/QPP
-branches, and an interior-group subpath predicate. This evidence does not
-establish general parity for arbitrary numbers/shapes of correlated QPPs or
-selectors on unbound shared variables; those broader shapes remain unverified.
+branches. The variables of a quantified path pattern are always new: a query
+that uses one of them in another pattern or an earlier clause is a syntax error,
+as in Neo4j (`TestVariablesOfAQuantifiedPattern`), so there are no joins on them.
 Whole-path predicates on a single fixed path anchored at an input-bound
 interior node are planned as filters inside the optional branch, preserving
 null extension when all candidate paths fail (`TestOptionalInteriorAnchoredWholePathPredicateFiltersInsideNullExtension`).
@@ -3953,23 +3913,13 @@ optional branch when the first path is anchored at an input-bound interior
 node and the second reuses its output variables before joining back to an
 input-bound endpoint (`TestOptionalCommaSeparatedFixedPathsCorrelateThroughSharedBindings`);
 more complex correlated path combinations remain outside this verified shape.
-Update: a bounded linear quantified path pattern with an already-bound start
-can now be composed after a preceding fixed pattern in the same `MATCH`; the
-planner emits `Repeat(Trail)` over the incoming expansion instead of dropping
-the quantified branch or claiming a Cartesian product. `EXPLAIN`, `PROFILE`,
-and duplicate-preserving result rows are covered by
-`TestExplainAndProfileComposeQuantifiedPathWithDependentPattern`. Multiple
+A quantified path pattern whose start node is already bound continues from the
+input rows, without a scan of its own
+(`TestPlanOfAQuantifiedPatternWithABoundStart`). Multiple
 disconnected simple QPPs are also represented as a `CartesianProduct` with a
 separate `Repeat(Trail)` branch each; engine and Bolt driver tests verify both
 branches and their result cardinality (`TestExplainAndProfileRepresentIndependentQuantifiedPathPatterns`,
 the independent-QPP case in `TestBoltExecutesAllReduceOverQuantifiedPathGroupVariable`).
-Two simple linear QPPs that share a same-kind node or relationship group
-variable may now be reordered by estimated selectivity; list equijoins preserve
-the same sequence bindings regardless of which pattern seeds the join. The
-regression verifies planner order, two `Repeat(Trail)` operators, and all 240
-runtime rows directly and through the official Bolt driver
-(`TestRewritePlanReordersQuantifiedPathsBySharedGroupVariable`,
-`TestBoltProfileReordersQuantifiedPathsBySharedGroupVariable`).
 The planner can also reorder one simple prefixed QPP against one simple fixed
 path when they share only a scalar endpoint outside the repeated body. It
 reports a `ValueHashJoin` with the QPP's `Repeat(Trail)` branch and does not
@@ -4009,56 +3959,7 @@ available as an explicitly local extension through
 `CYPHER 25 gqlite_multi_path_selectors=true`; focused engine and Bolt tests use
 that opt-in, and it is not claimed as Neo4j syntax. Separate sequential `MATCH`
 clauses remain standard syntax; the live corpus verifies independent selected
-paths and selectors joined through a shared endpoint. Correlated QPP selectors
-inside one path pattern continue to be planned after candidate expansion and
-before dependent patterns, including inside optional branches
-(`TestOptionalCorrelatedQuantifiedPathSelectorStaysInsideOptional`).
-Correlated optional QPP planning now supports a fixed linear prefix before a
-quantified segment with its own shortest-path selector, followed by another
-selected QPP correlated through the first segment's group variable. Both
-selectors, the fixed-prefix expansion, path-variable projection, and null
-extension (including null path values on unmatched rows) remain inside the
-optional branch. `EXPLAIN` and `PROFILE` plus matched/unmatched rows are covered
-by `TestOptionalCorrelatedQuantifiedSelectorWithFixedPrefix`; the official Bolt
-driver repeats the plan and row checks in
-`TestBoltOptionalCorrelatedQuantifiedSelectorWithFixedPrefix`. A mixed
-correlated `OPTIONAL MATCH` can also continue from a fixed relationship
-expansion into two selected QPPs joined at a group variable; both selectors and
-both `Repeat(Trail)` operators stay inside one optional branch, and path values
-null-extend when no fixed prefix matches. Direct and official Bolt-driver
-`EXPLAIN`/`PROFILE` checks are covered by
-`TestOptionalCorrelatedMixedFixedAndQuantifiedSelectors` and
-`TestBoltOptionalCorrelatedMixedFixedAndQuantifiedSelectors`. A subsequent
-QPP selector can also apply its parenthesized subpath predicate while joining
-through an interior group variable; the plan places that filter below the
-shortest-path selector, and unmatched rows retain null path values. Direct and
-official Bolt-driver execution are covered by
-`TestOptionalCorrelatedQuantifiedSelectorSubpathPredicateAtInteriorGroup` and
-`TestBoltOptionalCorrelatedQuantifiedSelectorSubpathPredicateAtInteriorGroup`.
-Other complex quantified selector combinations remain open. In particular,
-do not infer that the verified two-QPP/shared-interior optional cases above
-cover arbitrary multi-pattern joins or selector reorderings. A linear
-quantified path in a
-multi-pattern `MATCH` can now correlate through a previously bound
-interior node group variable even when neither endpoint is shared. The planner
-nests its `Repeat(Trail)` under the preceding pattern instead of introducing a
-`CartesianProduct`; `EXPLAIN`, `PROFILE`, and the shared group-variable result
-are covered by `TestExplainAndProfileJoinsQuantifiedPatternsAtSharedInteriorGroupVariable`.
-A multi-pattern `OPTIONAL MATCH` with an outer-correlated inline predicate and
-two QPPs joined through two interior group variables now plans as `Apply` plus
-`Optional`, preserving the unmatched input row with null group variables;
-`TestOptionalQuantifiedPathsJoinAtMultipleSharedInteriorGroupVariablesWithNullExtension`
-covers its plan and execution. The same result shape and operator family are
-verified through the official Neo4j Go driver by
-`TestBoltOptionalQuantifiedPathsJoinAtMultipleInteriorGroupVariables`.
-The same optional multi-QPP plan now also accepts an input-bound endpoint on
-the first quantified pattern, then joins the next pattern through shared group
-variables. An inline predicate that reads an outer-row value remains within
-the optional branch: a rejected candidate null-extends all QPP bindings while
-the matching row returns its joined groups. Direct and Bolt-driver
-`EXPLAIN`/`PROFILE` regressions cover this shape
-(`TestOptionalQuantifiedPathsCorrelateToInputAndSharedInteriorGroups`,
-`TestBoltOptionalQuantifiedPathsCorrelateToInputAndSharedGroups`).
+paths and selectors joined through a shared endpoint.
 Simple fixed relationship patterns chained through a shared start variable now
 produce sequential `Expand(All)`/`Expand(Into)` operators, with per-pattern
 `PROFILE` hits; when only the final endpoint is already bound the planner
@@ -4074,21 +3975,6 @@ interior variables now uses the first as its traversal anchor and emits
 `Expand(Into)` for later shared endpoints; direct and Bolt EXPLAIN/result tests
 cover that shape (`TestExplainAndProfileExpandAcrossMultipleBoundInteriorVariables`,
 `TestBoltOptionalMatchPlannerKeepsBoundInputAndNullExtension`).
-An initial fixed relationship path can also feed a quantified path whose
-end—not start—is already bound: planning keeps `Repeat(Trail)` over the
-incoming expansion instead of opening a new scan or forming a Cartesian
-product. `EXPLAIN`, result cardinality, and non-zero measured repeat work are
-covered by `TestExplainAndProfileJoinsQuantifiedPatternsAtSharedEndNode`.
-A quantified optional path can likewise correlate through its already-bound
-end node. The planner keeps `Optional` above `Repeat(Trail)`, uses the incoming
-binding instead of a second label scan, and preserves the null-extended input
-when no repeated path matches. Engine and Bolt-driver EXPLAIN/PROFILE and row
-assertions cover this behavior (`TestOptionalQuantifiedPathCanAnchorAtBoundEndNode`,
-`TestBoltOptionalQuantifiedPathCanAnchorAtBoundEndNode`). A further engine and
-Bolt regression confirms that reverse anchoring preserves inline node and
-relationship predicates evaluated against the current repetition and retains
-the resulting group-variable entities (`TestOptionalEndBoundQuantifiedPathPreservesIterationPredicates`,
-`TestBoltOptionalQuantifiedPathCanAnchorAtBoundEndNode`).
 A repeated node variable inside one fixed path now also selects `Expand(Into)`
 for the endpoint join rather than describing a second independent expansion;
 direct and Bolt-driver EXPLAIN/PROFILE coverage verifies the cycle's result,
@@ -4799,13 +4685,7 @@ Neo4j Go driver verifies `ANY`, `SHORTEST 1`, `ALL SHORTEST`, and
 `StatefulShortestPath(All)` for discovered endpoints and
 `StatefulShortestPath(Into)` when both endpoints are bound by prior clauses;
 operator placement and output rows are checked by
-`TestExplainAndProfilePlanShortestPathSelectors`. A selected quantified path
-inside `OPTIONAL MATCH` keeps `StatefulShortestPath` below the `Optional`
-operator, returns one shortest path per endpoint pair, and still emits a
-null-extended row for an input with no path; direct engine and official Bolt
-driver tests verify plan nesting, rows, and optional cardinality
-(`TestOptionalQuantifiedShortestPathKeepsSelectorInsideOptional`,
-`TestBoltOptionalQuantifiedShortestPathKeepsSelectorInsideOptional`). For a single quantified
+`TestExplainAndProfilePlanShortestPathSelectors`. For a single quantified
 relationship with a bound end node, breadth-first matching stops expanding
 deeper levels when the requested path count/length groups are complete; direct
 matcher regressions compare selected rows and DB hits with exhaustive
@@ -5140,27 +5020,13 @@ patterns are treated as join keys when every shared binding is an endpoint of
 both paths (including tested three-way joins), or one or more shared interior
 nodes anchor a fixed path with at least one unbound endpoint; named relationships,
 property maps, and inline node/relationship predicates are retained across the
-split expansions. For simple linear quantified-path pairs, same-kind group
-variables can also drive join ordering when the repeated segments contain
-inline node/relationship predicates, per-repetition `WHERE`, or property maps.
-Shared scalar endpoints in fixed prefixes/suffixes can also drive ordering when
-all other shared bindings are matching group-variable kinds
+split expansions. Shared scalar endpoints in fixed prefixes/suffixes can also
+drive ordering
 (`TestRewritePlanReordersQuantifiedPathsBySharedFixedPrefixEndpoint`,
 `TestBoltProfileReordersQuantifiedPathsBySharedFixedPrefixEndpoint`). Expression
-references across patterns remain ordering dependencies
-(`TestRewritePlanReordersQuantifiedPathsWithInlinePredicatesAndProperties`,
-`TestBoltProfileReordersQuantifiedPathsWithInlinePredicatesAndProperties`).
-Independent fixed linear prefixes are now composed with the quantified-segment
-estimate; fixed suffix paths are estimated from their bound QPP endpoint. Both
-may be reordered when their variables do not collide with group variables
-(`TestRewritePlanOrdersConnectedQuantifiedGroupsWithFixedPrefixesAndSuffixes`).
-For connected shared-group QPP joins, including three-pattern join trees where
-the first and last patterns do not share a variable directly, EXPLAIN/PROFILE
-retain each fixed prefix and suffix as its own scan/Repeat/Expand branch and
-expose a `ValueHashJoin` at each connected edge. Result values, suffix
-bindings, and the two-join operator tree are verified through an official Bolt
-driver (`TestRewritePlanOrdersConnectedQuantifiedGroupsWithFixedPrefixesAndSuffixes`,
-`TestBoltProfilePlansConnectedQuantifiedPrefixSuffixGroupJoin`). Selector QPPs
+references across patterns remain ordering dependencies.
+Independent fixed linear prefixes are composed with the quantified-segment
+estimate; fixed suffix paths are estimated from their bound QPP endpoint. Selector QPPs
 may also be reordered when all shared variables are bound by an earlier clause;
 the selector then evaluates against the same incoming bindings regardless of
 join order. `EXPLAIN`/`PROFILE` expose both `Repeat(Trail)` and
@@ -5168,24 +5034,9 @@ join order. `EXPLAIN`/`PROFILE` expose both `Repeat(Trail)` and
 same selector execution and selective branch order
 (`TestBoltProfileExecutesSelectorQPPsWithPreboundSharedAnchor`).
 Selectors may be reordered when unbound shared variables are scalar endpoints
-in fixed segments outside the repeated QPP body, or same-kind group/list
-variables in both simple repeated bodies. Group variables are never treated as
-scalar endpoints; node groups only join node groups and relationship groups
-only join relationship groups. A shared-interior fixture verifies the
-`ValueHashJoin` key, both selector/Repeat branches, result rows, and PROFILE;
-the direct Cypher test and a public `OpenSingleFile` test run it before and after
-closing/reopening one `.gqlite` file
-(`TestExplainAndProfileJoinSelectorQuantifiedPathsAtSharedInteriorGroup`,
-`TestSingleFileSelectorQPPJoinUsesSharedInteriorGroupAfterReopen`). The existing
+in fixed segments outside the repeated QPP body. The existing
 selective-vs-common endpoint fixture still verifies 32/8 branch rows and
-close/reopen behavior. A fan-out fixture verifies that joining on a shared
-group list preserves each distinct start/end pair, including repeated projected
-values produced by distinct paths (`TestSelectorQPPGroupJoinPreservesDistinctEndpointPairs`).
-A three-selector chain sharing two distinct interior
-group variables now exposes two connected hash joins without a Cartesian
-product, and its PROFILE rows and operator shape survive close/reopen of one
-`.gqlite` file (`TestExplainAndProfileJoinThreeSelectorQPPsThroughGroupVariableChain`,
-`TestSingleFileThreeSelectorQPPJoinChainSurvivesReopen`). This remains limited to simple linear QPPs; nested
+close/reopen behavior. This remains limited to simple linear QPPs; nested
 quantified bodies, mismatched group kinds, and general selector planning remain
 conservative. These local checks do not establish Neo4j cardinality-estimate,
 `dbHits`, or full operator-tree parity for unbound selector QPPs. The focused
@@ -5717,14 +5568,8 @@ whole-path variable length across concatenated quantified/fixed phrases; direct
 execution and Bolt-driver coverage includes both forms
 (`TestConcatenatedQuantifiedPathPatternsKeepIndependentGroupVariables`,
 `TestBoltExecutesAllReduceOverQuantifiedPathGroupVariable`).
-Repeated node and relationship group variables in separate quantified path
-patterns now impose ordered-list equijoins, including across `WITH`; reversing
-relationship traversal only matches when the ordered relationship sequence is
-identical. Cypher execution covers sequence identity, node and relationship
-groups, and rejection of ordinary lists in relationship positions, while the
-official Bolt driver verifies repeated relationship-group joins
-(`TestQuantifiedPathRelationshipGroupVariableEquijoinsBySequence`,
-`TestBoltCypher25QuantifiedRelationshipDirections`). A persistent
+A node variable that occurs twice in one quantified pattern is the same node in
+each repetition (`TestRepeatedNodeInAQuantifiedPattern`). A persistent
 graph-type catalog supports `ALTER CURRENT GRAPH TYPE SET/ADD/ALTER/DROP`,
 `SHOW CURRENT
 GRAPH TYPE`, and commit-time enforcement for property types and nullability,
@@ -8357,9 +8202,7 @@ A single static label/type remains narrow; unlabeled, multi-label, dynamic,
 variable-length, and repeated bindings widen conservatively. Tests verify that
 `head([(m:Person) | m])`, a fixed `Person` binding around a quantified group,
 and `head()` of a typed group variable authorize the scoped mutation, while
-direct or nested group-list results remain fail-closed. The Bolt regression
-mutates and reopens one standalone `.gqlite`
-file (`TestQuantifiedPatternComprehensionEntitySelectorOverBoltOnSingleFile`).
+direct or nested group-list results remain fail-closed.
 Focused statement coverage is 100% for the alias- and pattern-binding helpers;
 the list-element selector is 97.1%, with only the defensive pattern-binding
 failure branch uncovered. Broader expression-provenance and live Enterprise

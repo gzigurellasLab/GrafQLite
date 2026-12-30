@@ -5771,30 +5771,32 @@ func appendBoundQuantifiedPattern(g *graph.Graph, params Params, current map[str
 	endBound := innerEnd.Var != "" && known[innerEnd.Var]
 	if pattern.Prefix != nil {
 		prefix := *pattern.Prefix
-		if len(prefix.Elements) < 3 || !fixedPatternSupportsInteriorJoin(prefix) {
-			return nil, known, false
-		}
 		prefixStart, ok := prefix.Elements[0].(NodeElem)
 		if !ok || prefixStart.Var == "" || !known[prefixStart.Var] {
 			return nil, known, false
 		}
-		var err error
-		current, err = appendDependentPatternExpansions(g, params, current, prefix, prior, known, match, profileInternal)
-		if err != nil {
-			return nil, known, false
+		if len(prefix.Elements) == 1 {
+			// The path starts at a node of the input, there is nothing to expand.
+			if len(prefixStart.Labels) != 0 || prefixStart.LabelExpr != nil || len(prefixStart.Props) != 0 || prefixStart.Where != nil {
+				return nil, known, false
+			}
+		} else {
+			if !fixedPatternSupportsInteriorJoin(prefix) {
+				return nil, known, false
+			}
+			var err error
+			current, err = appendDependentPatternExpansions(g, params, current, prefix, prior, known, match, profileInternal)
+			if err != nil {
+				return nil, known, false
+			}
 		}
 		for identifier := range patternVars(prefix) {
 			known[identifier] = true
 		}
 	}
 	if pattern.Prefix != nil {
-		// The quantified group continues from the last node expanded by the
-		// fixed prefix even when that node has no variable name. Preserve a
-		// named binding when present, but the anonymous endpoint is still a
-		// concrete correlated input to Repeat(Trail).
-		if innerStart.Var != "" && !known[innerStart.Var] {
-			return nil, known, false
-		}
+		// The quantified part continues from the last node of the prefix, also
+		// when that node has no name.
 		startBound = true
 	} else if !startBound && !endBound {
 		return nil, known, false
@@ -8658,6 +8660,9 @@ func describeFixedRelationshipPlanWithRelationshipScan(g *graph.Graph, params Pa
 			prefixMatch.Patterns = []Pattern{*pattern.Prefix}
 			current = describeFixedRelationshipPlan(g, params, prefixMatch, scanOperator, scanDetails,
 				float64(estimateSelectivity(g, *pattern.Prefix)), children, profileInternal)
+			if current == nil {
+				current = boundPatternInput(*pattern.Prefix, children)
+			}
 		}
 		if current == nil {
 			if pattern.Prefix != nil && len(pattern.Prefix.Elements) > 0 {
@@ -10123,6 +10128,17 @@ func independentFixedRelationshipPattern(pattern Pattern, orderedVariable string
 	return true
 }
 
+// startNodeName returns the name of the node where a prefix starts. The prefix
+// can be this node alone.
+func startNodeName(prefix Pattern) (string, bool) {
+	if prefix.Prefix == nil && prefix.Quantified == nil && len(prefix.Elements) == 1 {
+		node, ok := prefix.Elements[0].(NodeElem)
+		return node.Var, ok && node.Where == nil
+	}
+	name, _, supported := linearPatternOrderEndpoints(prefix)
+	return name, supported
+}
+
 func linearPatternOrderEndpoints(pattern Pattern) (string, string, bool) {
 	// Prefix nodes are structural path concatenations, so their boundary
 	// bindings need not use the same variable name. Requiring every component
@@ -10138,7 +10154,7 @@ func linearPatternOrderEndpoints(pattern Pattern) (string, string, bool) {
 			return "", "", false
 		}
 		if pattern.Prefix != nil {
-			prefixStart, _, supported := linearPatternOrderEndpoints(*pattern.Prefix)
+			prefixStart, supported := startNodeName(*pattern.Prefix)
 			if !supported {
 				return "", "", false
 			}
