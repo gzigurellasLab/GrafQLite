@@ -84,7 +84,7 @@ func validateStorablePropertyList(values []any) error {
 		}
 		elementType, numeric, ok := propertyListElementType(value)
 		if !ok {
-			return fmt.Errorf("list element %d: unsupported property array element type %T", index, value)
+			return fmt.Errorf("list element %d: unsupported property value type %T", index, value)
 		}
 		if numeric {
 			elementType = "NUMBER"
