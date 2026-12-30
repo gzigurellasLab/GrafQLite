@@ -98,6 +98,41 @@ func schemaAlreadyExistsNotification(command, existing string) map[string]any {
 	}
 }
 
+// providerNotification says that the option indexProvider has no use.
+func providerNotification() map[string]any {
+	const description = "The `indexProvider` option is deprecated and will be removed in a future version. " +
+		"Neo4j does not use the given option but instead selects the most performant index provider available."
+	return map[string]any{
+		"gql_status":         "01N00",
+		"neo4j_code":         "Neo.ClientNotification.Statement.FeatureDeprecationWarning",
+		"title":              "This feature is deprecated and will be removed in future versions.",
+		"description":        description,
+		"status_description": "warn: feature deprecated. " + description,
+		"diagnostic_record": map[string]any{
+			"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+			"_classification": "DEPRECATION", "_severity": "WARNING",
+		},
+	}
+}
+
+// dimensionsNotification advises to give a vector index its dimensions.
+func dimensionsNotification() map[string]any {
+	const description = "When creating a vector index, `vector.dimensions` should be specified. Omitting it is allowed, " +
+		"but specifying dimensions ensures that only vectors of that size are indexed and makes dimension mismatches fail clearly at query time. " +
+		"For example, set `OPTIONS { indexConfig: { `vector.dimensions`: 1536 } }` when creating the index."
+	return map[string]any{
+		"gql_status":         "00NA2",
+		"neo4j_code":         "Neo.ClientNotification.Schema.VectorIndexDimensionsNotSpecified",
+		"title":              "Vector index dimensions not specified.",
+		"description":        description,
+		"status_description": "note: successful completion - vector index dimensions not specified. " + description,
+		"diagnostic_record": map[string]any{
+			"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+			"_classification": "SCHEMA", "_severity": "INFORMATION",
+		},
+	}
+}
+
 func schemaDoesNotExistNotification(kind, name string) map[string]any {
 	command := "DROP " + kind + " " + quoteCypherSchemaName(name) + " IF EXISTS"
 	return map[string]any{
