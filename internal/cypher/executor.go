@@ -729,6 +729,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	if q.Explain {
 		planned := optimizeQuery(g, q, p)
 		plan := describeQueryPlan(g, planned, p)
+		showIDSeeks(plan, planned)
 		nameUniqueIndexSeeks(plan, g.IndexCatalog())
 		return &Result{Columns: queryOutputColumns(q), Plan: plan, Statuses: missingHintedIndexStatuses(g, q)}, nil
 	}
@@ -828,6 +829,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	if q.Profile && res != nil {
 		res.Profile = describeQueryProfileFromPlan(profilePlan, planned, res.OperatorMeasurements, int64(res.RowCount()), time.Since(started).Microseconds(), target)
 		applyUnionProfileMeasurements(res.Profile, planned, res.unionProfile)
+		showIDSeeks(res.Profile, planned)
 		nameUniqueIndexSeeks(res.Profile, g.IndexCatalog())
 	}
 	if target != g {

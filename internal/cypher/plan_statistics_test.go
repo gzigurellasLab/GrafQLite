@@ -221,3 +221,56 @@ func sortedRows(result *Result) []string {
 	slices.Sort(rows)
 	return rows
 }
+
+// An identifier gives the element without a scan, also when a function or an
+// earlier clause returns it.
+func TestIdentifiersFindElementsWithoutAScan(t *testing.T) {
+	g, engine := ringGraph(t, 5000)
+	params := Params{"id": int64(5), "text": "5", "texts": []any{"5", "7", "99999", nil, "x", "5"}}
+	for query, want := range map[string]string{
+		"MATCH (a) WHERE id(a) = 5 RETURN a.id":                                                            "[[5]]",
+		"MATCH (a) WHERE 5 = id(a) RETURN a.id":                                                            "[[5]]",
+		"MATCH (a) WHERE id(a) = 5.0 RETURN a.id":                                                          "[[5]]",
+		"MATCH (a) WHERE id(a) = -5 RETURN a.id":                                                           "[]",
+		"MATCH (a) WHERE id(a) = '5' RETURN a.id":                                                          "[]",
+		"MATCH (a) WHERE id(a) = null RETURN a.id":                                                         "[]",
+		"MATCH (a:B) WHERE id(a) = 5 RETURN a.id":                                                          "[]",
+		"MATCH (a:A) WHERE id(a) = 5 AND a.id > 5 RETURN a.id":                                             "[]",
+		"MATCH (a:A) WHERE id(a) = toInteger($text) RETURN a.id":                                           "[[5]]",
+		"MATCH (a WHERE elementId(a) = $text) RETURN a.id":                                                 "[[5]]",
+		"MATCH (a) WHERE elementId(a) IN $texts RETURN a.id":                                               "[[5] [7]]",
+		"MATCH (a) WHERE elementId(a) = 'gql1:bm8:5' RETURN a.id":                                          "[]",
+		"MATCH (a) WHERE id(a) = 5 OR id(a) IN [9, 7] RETURN a.id":                                         "[[5] [7] [9]]",
+		"MATCH (a), (b) WHERE elementId(a) = $text AND elementId(b) = '6' RETURN a.id, b.id":               "[[5 6]]",
+		"UNWIND ['5', '6'] AS i MATCH (a) WHERE elementId(a) = i RETURN a.id":                              "[[5] [6]]",
+		"MATCH (a) WHERE id(a) = $id MATCH (b) WHERE id(b) = a.id + 1 RETURN b.id":                         "[[6]]",
+		"MATCH (a)-[:N]->(b) WHERE elementId(b) = $text RETURN a.id":                                       "[[4]]",
+		"MATCH (a)-[:N]->(b)-[:N]->(c) WHERE id(b) = 5 RETURN a.id, c.id":                                  "[[4 6]]",
+		"MATCH (a)-[r]->(b) WHERE id(a) = 5 AND id(b) = 6 RETURN id(r)":                                    "[[5]]",
+		"MATCH (a)-[r:N]->(b) WHERE elementId(r) = $text RETURN a.id, b.id":                                "[[5 6]]",
+		"MATCH (a)<-[r:N]-(b) WHERE elementId(r) = $text RETURN a.id, b.id":                                "[[6 5]]",
+		"MATCH (a)-[r:N]-(b) WHERE elementId(r) = $text RETURN a.id, b.id":                                 "[[5 6] [6 5]]",
+		"MATCH (a)-[r:M]->(b) WHERE id(r) = 5 RETURN a.id":                                                 "[]",
+		"MATCH (:B)-[r]->() WHERE id(r) = 5 RETURN 1":                                                      "[]",
+		"MATCH p = ()-[r]->() WHERE id(r) IN [5, 8] RETURN [n IN nodes(p) | n.id]":                         "[[[5 6]] [[8 9]]]",
+		"MATCH (a)-[r WHERE id(r) = 5]->(b) RETURN a.id":                                                   "[[5]]",
+		"MATCH (a:A) WHERE id(a) IN [5, 9, 7] AND a.id > 5 RETURN a.id ORDER BY a.id DESC":                 "[[9] [7]]",
+		"MATCH (a:A) WHERE id(a) IN [5, 9, 7] AND a.group >= 0 RETURN a.id ORDER BY a.group":               "[[7] [9] [5]]",
+		"MATCH (a:A) WHERE id(a) IN [5, 9, 7] AND a.group >= 0 RETURN a.id ORDER BY a.group, a.id LIMIT 2": "[[7] [9]]",
+		"MATCH (a:A) WHERE id(a) IN [5, 9, 7] RETURN max(a.id), min(a.group)":                              "[[9 0]]",
+		"MATCH ()-[r:N]->() WHERE id(r) IN [5, 9, 7] AND r.w > 5 RETURN r.w ORDER BY r.w DESC":             "[[9] [7]]",
+		"MATCH ()-[r:N]->() WHERE id(r) IN [5, 9, 7] AND r.w > 5 RETURN r.w ORDER BY r.w DESC LIMIT 1":     "[[9]]",
+		"OPTIONAL MATCH (a) WHERE id(a) = 5 RETURN a.id":                                                   "[[5]]",
+		"OPTIONAL MATCH (a) WHERE id(a) = 99999 RETURN a.id":                                               "[[<nil>]]",
+		"MATCH (a) WHERE id(a) = 5 OPTIONAL MATCH (a)-[r]->(b) WHERE id(r) = 6 RETURN a.id, b.id":          "[[5 <nil>]]",
+	} {
+		runP(t, g, query, params)
+		engine.reads = 0
+		if got := fmt.Sprint(runP(t, g, query, params).Rows); got != want {
+			t.Errorf("%s = %s, want %s", query, got, want)
+		}
+		if engine.reads > 200 {
+			t.Errorf("%s reads %d elements", query, engine.reads)
+		}
+	}
+}

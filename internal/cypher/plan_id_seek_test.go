@@ -1,0 +1,41 @@
+package cypher
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+)
+
+// The plans of Neo4j 2026.11 for the same queries, with our text for values.
+func TestPlansShowSeeksByIdentifier(t *testing.T) {
+	g, _ := ringGraph(t, 1500)
+	for query, want := range map[string]string{
+		"MATCH (a) WHERE id(a) = 5 RETURN a":                                 "NodeByIdSeek a WHERE id(a) = 5",
+		"MATCH (a WHERE elementId(a) IN $ids) RETURN a":                      "NodeByElementIdSeek a WHERE elementId(a) IN $ids",
+		"MATCH (a:A) WHERE id(a) = 5 AND a.id > 3 RETURN a":                  "Filter a:A AND (a.id > 3); NodeByIdSeek a WHERE id(a) = 5",
+		"MATCH (a)-[r]->() WHERE elementId(a) = $id RETURN r":                "Expand(All) (a)-[r]->(); NodeByElementIdSeek a WHERE elementId(a) = $id",
+		"MATCH (a:A)-[r:N]->(b) WHERE elementId(r) = $id RETURN a":           `Filter type(r) IN "N" AND a:A; DirectedRelationshipByElementIdSeek (a)-[r]->(b) WHERE elementId(r) = $id`,
+		"MATCH (a)<-[r:N|M]-(b) WHERE id(r) = 5 RETURN a":                    `Filter type(r) IN ["N", "M"]; DirectedRelationshipByIdSeek (a)<-[r]-(b) WHERE id(r) = 5`,
+		"MATCH (a)-[r]-(b) WHERE id(r) = 5 RETURN a":                         "UndirectedRelationshipByIdSeek (a)-[r]-(b) WHERE id(r) = 5",
+		"MATCH (a) WHERE id(a) > 5 RETURN a":                                 "Filter id(a) > 5; AllNodesScan a",
+		"UNWIND $rows AS row MATCH (a) WHERE elementId(a) = row.id RETURN a": "NodeByElementIdSeek a WHERE elementId(a) = row.id; Unwind",
+		"OPTIONAL MATCH (a) WHERE id(a) = 5 RETURN a":                        "Optional; NodeByIdSeek a WHERE id(a) = 5",
+	} {
+		if got := planBelowResults(t, g, query); got != want {
+			t.Errorf("%s\n got %s\nwant %s", query, got, want)
+		}
+	}
+}
+
+// planBelowResults returns the operators of a plan without branches.
+func planBelowResults(t *testing.T, g *graph.Graph, query string) string {
+	t.Helper()
+	result := runP(t, g, "EXPLAIN "+query, Params{"id": "5", "ids": []any{"5"}, "rows": []any{}})
+	var operators []string
+	for children := planChildren(result.Plan); len(children) == 1; children = planChildren(children[0]) {
+		operator, _ := children[0]["operatorType"].(string)
+		operators = append(operators, strings.TrimSpace(operator+" "+planDetails(children[0])))
+	}
+	return strings.Join(operators, "; ")
+}

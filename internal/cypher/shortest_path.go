@@ -118,6 +118,7 @@ func checkShortestPathEnds(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pat
 	}
 	probe := NewEvalCtx(g, ctx.params) // so that a profile does not count these reads
 	probe.dbHits = nil
+	probe.idPredicates = ctx.idPredicates
 	excluded := func(r row, node *graph.Node) (bool, error) {
 		if node != nil {
 			r = cloneRow(r)

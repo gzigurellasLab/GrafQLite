@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"maps"
 	"math"
 	"slices"
 
@@ -81,7 +82,7 @@ func (p pathEnds) inner(pattern Pattern) (int, bool) {
 				return 0, false
 			}
 		case NodeElem:
-			if element.Var == "" || p.bound[element.Var] || element.Where != nil {
+			if element.Var == "" || p.bound[element.Var] {
 				continue
 			}
 			if rows, selective := p.rows(element); selective && rows < fewest {
@@ -105,14 +106,39 @@ func plainPath(pattern Pattern) bool {
 }
 
 // dependsOnOrder tells whether an element refers to another one of the pattern,
-// or whether a relationship has a value or an index of its own.
+// or whether a relationship has a value or can be found by itself.
 func (p pathEnds) dependsOnOrder(pattern Pattern) bool {
-	names := patternVariablesInScope(pattern)
-	refersToOther := func(own string, properties map[string]Expr, others ...Expr) bool {
-		for _, expression := range properties {
-			others = append(others, expression)
+	if elementsReferToOthers(pattern) {
+		return true
+	}
+	for _, element := range pattern.Elements {
+		if relationship, ok := element.(RelElem); ok {
+			_, _, seek := relationshipSchemaIndexProbeForRow(p.g, p.ctx, nil, relationship, p.match.IndexPredicates[relationship.Var])
+			if _, byID := p.match.IDPredicates[relationship.Var]; seek || byID || p.bound[relationship.Var] {
+				return true
+			}
 		}
-		for _, expression := range others {
+	}
+	return false
+}
+
+// elementsReferToOthers tells whether a property or predicate inside of an
+// element uses another element of the pattern.
+func elementsReferToOthers(pattern Pattern) bool {
+	names := patternVariablesInScope(pattern)
+	for i, element := range pattern.Elements {
+		var own string
+		var expressions []Expr
+		switch value := element.(type) {
+		case NodeElem:
+			if i%2 != 0 {
+				return true
+			}
+			own, expressions = value.Var, append(slices.Collect(maps.Values(value.Props)), append(slices.Clone(value.DynamicLabels), value.Where)...)
+		case RelElem:
+			own, expressions = value.Var, append(slices.Collect(maps.Values(value.Props)), append(slices.Clone(value.DynamicTypes), value.Where)...)
+		}
+		for _, expression := range expressions {
 			if expression == nil {
 				continue
 			}
@@ -120,22 +146,6 @@ func (p pathEnds) dependsOnOrder(pattern Pattern) bool {
 				if name != own && names[name] {
 					return true
 				}
-			}
-		}
-		return false
-	}
-	for i, element := range pattern.Elements {
-		switch value := element.(type) {
-		case NodeElem:
-			if i%2 != 0 || refersToOther(value.Var, value.Props, append(slices.Clone(value.DynamicLabels), value.Where)...) {
-				return true
-			}
-		case RelElem:
-			if p.bound[value.Var] || refersToOther(value.Var, value.Props, append(slices.Clone(value.DynamicTypes), value.Where)...) {
-				return true
-			}
-			if _, _, seek := relationshipSchemaIndexProbeForRow(p.g, p.ctx, nil, value, p.match.IndexPredicates[value.Var]); seek {
-				return true
 			}
 		}
 	}
@@ -146,6 +156,12 @@ func (p pathEnds) dependsOnOrder(pattern Pattern) bool {
 // the pattern. It reports whether it finds them without a scan.
 func (p pathEnds) rows(node NodeElem) (float64, bool) {
 	if node.Var != "" && p.bound[node.Var] {
+		return 1, true
+	}
+	if predicate, exists := p.match.IDPredicates[node.Var]; exists {
+		if ids, known := predicate.ids(p.ctx, nil); known {
+			return float64(len(ids)), true
+		}
 		return 1, true
 	}
 	scan := float64(p.g.NodeCount())

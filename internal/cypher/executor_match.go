@@ -130,7 +130,7 @@ func matchIndependentStaticNodePattern(g *graph.Graph, ctx *EvalCtx, rows []row,
 		return nil, false, nil
 	}
 	node, ok := pattern.Elements[0].(NodeElem)
-	if !ok || node.Var == "" || node.Where != nil || node.LabelExpr != nil ||
+	if _, known := ctx.idPredicates[node.Var]; !ok || known || node.Var == "" || node.Where != nil || node.LabelExpr != nil ||
 		len(node.DynamicLabels) != 0 || len(node.Props) != 0 {
 		return nil, false, nil
 	}
@@ -177,6 +177,7 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 	ctx.repeatableElements = c.RepeatableElements
 	ctx.indexPredicates = c.IndexPredicates
 	ctx.indexMembershipPredicates = c.IndexMembershipPredicates
+	ctx.idPredicates = c.IDPredicates
 	ctx.rangeIndexPredicates = c.RangeIndexPredicates
 	ctx.rangeIndexOrder = c.RangeIndexOrder
 	if c.PreservedInputOrder != nil {
