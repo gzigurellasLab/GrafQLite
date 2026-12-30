@@ -559,18 +559,12 @@ func orderedRangeValueGroupCandidates(g *graph.Graph, clause MatchClause, params
 	if !indexed || property != clause.RangeIndexOrder.Property {
 		return nil, "", false
 	}
-	ids := g.NodeIDsByLabelPropRange(label, property, evaluated.Operator, bound)
-	if evaluated.SecondOperator != "" {
-		second, err := evalExpr(nil, ctx, evaluated.SecondValue)
-		if err != nil || second == nil {
-			return nil, "", false
-		}
-		ids = intersectRangeCandidates(ids, g.NodeIDsByLabelPropRange(label, property, evaluated.SecondOperator, second))
+	wanted := propertyRange(ctx, nil, evaluated, bound)
+	if wanted.SecondOperator != evaluated.SecondOperator {
+		return nil, "", false
 	}
-	if clause.RangeIndexOrder.Desc {
-		reverseIDs(ids)
-	}
-	return ids, property, true
+	wanted.Descending = clause.RangeIndexOrder.Desc
+	return g.NodeIDsInRange(label, property, wanted), property, true
 }
 
 // orderedRangeSlottedPartialTopDemand lets SLOTTED PartialTop see a complete

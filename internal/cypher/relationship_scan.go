@@ -71,12 +71,7 @@ func matchSingleRelationshipRangeIndexSeek(g *graph.Graph, ctx *EvalCtx, frames 
 	} else {
 		typ, key, predicate, bound, indexed = relationshipSchemaRangeIndexProbeForRow(g, ctx, frames[0].r, relationship, ctx.rangeIndexPredicates[relationship.Var])
 		if indexed {
-			ids = g.RelIDsByTypePropRange(typ, key, predicate.Operator, bound)
-			if predicate.SecondOperator != "" {
-				if second, err := evalExpr(frames[0].r, ctx, predicate.SecondValue); err == nil && second != nil {
-					ids = intersectRangeCandidates(ids, g.RelIDsByTypePropRange(typ, key, predicate.SecondOperator, second))
-				}
-			}
+			ids = g.RelIDsInRange(typ, key, propertyRange(ctx, frames[0].r, predicate, bound))
 		}
 	}
 	// Composite range probing can also select a text-index-backed access path

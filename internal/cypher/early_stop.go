@@ -234,7 +234,7 @@ func idsInRange(g *graph.Graph, ctx *EvalCtx, r row, node NodeElem) ([]uint64, b
 	if !found || isTextSearchOperator(predicate.Operator) {
 		return nil, false
 	}
-	return slices.Sorted(slices.Values(g.NodeIDsByLabelPropRange(label, key, predicate.Operator, value))), true
+	return slices.Sorted(slices.Values(g.NodeIDsInRange(label, key, propertyRange(ctx, r, predicate, value)))), true
 }
 
 // scannedTypes returns the types of the relationships of a pattern with one

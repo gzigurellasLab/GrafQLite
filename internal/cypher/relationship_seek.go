@@ -132,5 +132,5 @@ func relationshipCandidates(g *graph.Graph, ctx *EvalCtx, r row, start NodeElem,
 	if !indexed || isTextSearchOperator(predicate.Operator) {
 		return nil, false
 	}
-	return slices.Sorted(slices.Values(g.RelIDsByTypePropRange(name, property, predicate.Operator, bound))), true
+	return slices.Sorted(slices.Values(g.RelIDsInRange(name, property, propertyRange(ctx, r, predicate, bound)))), true
 }
