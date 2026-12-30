@@ -169,7 +169,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		}
 		dropped, err := d.dropConstraint(name, strings.TrimSpace(match[2]) != "")
 		recordSchemaChange(params, "constraintsRemoved", dropped, err)
-		return &cypher.Result{}, true, err
+		return schemaDropResult("CONSTRAINT", name, dropped), true, err
 	}
 	if m := dropConstraintRE.FindStringSubmatch(src); m != nil {
 		if err := d.authorizeSchemaChange(params, "DROP CONSTRAINT"); err != nil {
@@ -183,7 +183,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		}
 		dropped, err := d.dropConstraint(name, ifExists)
 		recordSchemaChange(params, "constraintsRemoved", dropped, err)
-		return &cypher.Result{}, true, err
+		return schemaDropResult("CONSTRAINT", name, dropped), true, err
 	}
 	if idx, ok, err := indexStatementForCypherVersion(src, queryVersion, params); ok {
 		if err != nil {
@@ -240,7 +240,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		}
 		dropped, err := d.dropFulltextIndex(name, strings.TrimSpace(m[2]) != "")
 		recordSchemaChange(params, "indexesRemoved", dropped, err)
-		return &cypher.Result{}, true, err
+		return schemaDropResult("INDEX", name, dropped), true, err
 	}
 	if m := dropVectorIndexRE.FindStringSubmatch(src); m != nil {
 		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
@@ -252,7 +252,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		}
 		dropped, err := d.dropVectorIndex(name, strings.TrimSpace(m[2]) != "")
 		recordSchemaChange(params, "indexesRemoved", dropped, err)
-		return &cypher.Result{}, true, err
+		return schemaDropResult("INDEX", name, dropped), true, err
 	}
 	if m := dropLookupIndexRE.FindStringSubmatch(src); m != nil {
 		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
@@ -264,7 +264,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		}
 		dropped, err := d.dropIndex(name, strings.TrimSpace(m[2]) != "")
 		recordSchemaChange(params, "indexesRemoved", dropped, err)
-		return &cypher.Result{}, true, err
+		return schemaDropResult("INDEX", name, dropped), true, err
 	}
 	if m := dropIndexRE.FindStringSubmatch(src); m != nil {
 		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
@@ -276,7 +276,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		}
 		dropped, err := d.dropAnyIndex(name, strings.TrimSpace(m[2]) != "")
 		recordSchemaChange(params, "indexesRemoved", dropped, err)
-		return &cypher.Result{}, true, err
+		return schemaDropResult("INDEX", name, dropped), true, err
 	}
 	return nil, false, nil
 }
@@ -469,6 +469,14 @@ func schemaNoopResult(commandStatement, existingStatement string) *cypher.Result
 	result := &cypher.Result{}
 	if commandStatement != "" && existingStatement != "" {
 		result.Statuses = append(result.Statuses, schemaAlreadyExistsNotification(commandStatement, existingStatement))
+	}
+	return result
+}
+
+func schemaDropResult(kind, name string, dropped bool) *cypher.Result {
+	result := &cypher.Result{}
+	if !dropped {
+		result.Statuses = append(result.Statuses, schemaDoesNotExistNotification(kind, name))
 	}
 	return result
 }
