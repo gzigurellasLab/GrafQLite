@@ -89,7 +89,7 @@ func TestManagerCreatesRoutesAndReopensNamedDatabases(t *testing.T) {
 	if _, err := m.Get("reports"); err != nil {
 		t.Fatalf("alias did not resolve: %v", err)
 	}
-	if got := m.ShowDatabases().RowCount(); got != 2 {
+	if got := len(m.DatabaseStatuses()); got != 2 {
 		t.Fatalf("SHOW DATABASES rows = %d", got)
 	}
 	analytics, err := m.Get("analytics")
@@ -650,11 +650,11 @@ func TestManagerSetDefaultDatabasePersistsAndRequiresStoppedCurrentDefault(t *te
 	if got := manager.DefaultName(); got != "analytics" {
 		t.Fatalf("default database = %q", got)
 	}
-	rows := manager.ShowDatabases().Rows
+	rows := manager.DatabaseStatuses()
 	var defaultFound bool
-	for _, row := range rows {
-		if row[0] == "analytics" {
-			defaultFound = row[10] == true
+	for _, status := range rows {
+		if status.Name == "analytics" {
+			defaultFound = status.Default
 		}
 	}
 	if !defaultFound {
@@ -923,16 +923,10 @@ func TestManagerDefaultCypherLanguagePersistsAndCanBeOverriddenPerQuery(t *testi
 	if err != nil || compositeResult.RowCount() != 1 || compositeResult.Rows[0][0] != true {
 		t.Fatalf("composite default CYPHER 25 query = %#v, err=%v", compositeResult, err)
 	}
-	shown := manager.ShowDatabases()
-	column := -1
-	for i, name := range shown.Columns {
-		if name == "defaultLanguage" {
-			column = i
-		}
-	}
+	shown := manager.DatabaseStatuses()
 	found := false
-	for _, row := range shown.Rows {
-		if row[0] == "language_test" && column >= 0 && row[column] == "CYPHER 25" {
+	for _, status := range shown {
+		if status.Name == "language_test" && status.DefaultLanguage == "CYPHER 25" {
 			found = true
 		}
 	}
@@ -979,16 +973,10 @@ func TestManagerDatabaseOptionsPersistAndAppearInShowDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	column := -1
-	for i, name := range manager.ShowDatabases().Columns {
-		if name == "options" {
-			column = i
-		}
-	}
 	var options map[string]any
-	for _, row := range manager.ShowDatabases().Rows {
-		if row[0] == "option_test" && column >= 0 {
-			options, _ = row[column].(map[string]any)
+	for _, status := range manager.DatabaseStatuses() {
+		if status.Name == "option_test" {
+			options = status.Options
 		}
 	}
 	if options["txLogEnrichment"] != "DIFF" {
@@ -1012,13 +1000,9 @@ func TestManagerDatabaseOptionsPersistAndAppearInShowDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	for _, row := range manager.ShowDatabases().Rows {
-		if row[0] == "option_test" {
-			for i, name := range manager.ShowDatabases().Columns {
-				if name == "options" && len(row[i].(map[string]any)) != 0 {
-					t.Fatalf("removed database option reappeared after restart: %#v", row[i])
-				}
-			}
+	for _, status := range manager.DatabaseStatuses() {
+		if status.Name == "option_test" && len(status.Options) != 0 {
+			t.Fatalf("removed database option reappeared after restart: %#v", status.Options)
 		}
 	}
 }
@@ -1598,12 +1582,12 @@ func TestShowDatabasesReportsRemoteAllocationAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, row := range manager.ShowDatabases().Rows {
-		if row[0] != "analytics" {
+	for _, status := range manager.DatabaseStatuses() {
+		if status.Name != "analytics" {
 			continue
 		}
-		if row[4] != address || row[5] != "primary" || row[6] != true || row[7] != "online" || row[8] != "online" {
-			t.Fatalf("SHOW DATABASES did not reflect the remote primary allocation: %#v", row)
+		if status.Address != address || status.ServerID != workerID || status.Role != "primary" || !status.Writer || status.RequestedStatus != "online" || status.CurrentStatus != "online" {
+			t.Fatalf("SHOW DATABASES did not reflect the remote primary allocation: %#v", status)
 		}
 		return
 	}
@@ -2529,8 +2513,8 @@ func TestManagerStartStopPersistsOfflineStateAndData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows := m.ShowDatabases(); rows.RowCount() != 2 || rows.Rows[0][7] != "offline" || rows.Rows[1][7] != "online" {
-		t.Fatalf("database catalog after reopen = %#v", rows.Rows)
+	if rows := m.DatabaseStatuses(); len(rows) != 2 || rows[0].RequestedStatus != "offline" || rows[1].RequestedStatus != "online" {
+		t.Fatalf("database catalog after reopen = %#v", rows)
 	}
 	if err := m.Start("analytics"); err != nil {
 		t.Fatal(err)

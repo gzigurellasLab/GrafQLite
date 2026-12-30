@@ -451,8 +451,11 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		pipeline := "SHOW CURRENT USER YIELD * " + tail
 		return s.showPipelineWithSelectedDatabase(requester, pipeline, "SHOW CURRENT USER YIELD ", s.showCurrentUserWithTags(requester, true, s.canShowUserMetadata(requester)), params)
 	}
-	if showHomeDatabaseRE.MatchString(query) {
-		return s.showHomeDatabase(requester), true, nil
+	if command, ok, err := cypher.ParseShowDatabases(query); ok || err != nil {
+		if err != nil {
+			return nil, true, err
+		}
+		return s.showDatabases(requester, command, params)
 	}
 	if showSupportedPrivilegesRE.MatchString(query) {
 		result := showSupportedPrivileges()
@@ -466,14 +469,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			return s.showPipelineWithSelectedDatabase(requester, pipeline, trimmedQuery[:whereAt]+" YIELD ", result, params)
 		}
 		return result, true, nil
-	}
-	if strings.HasPrefix(strings.ToUpper(trimmed), "SHOW HOME DATABASE YIELD ") {
-		return s.showPipelineWithSelectedDatabase(requester, query, "SHOW HOME DATABASE YIELD ", s.showHomeDatabase(requester), params)
-	}
-	if strings.HasPrefix(strings.ToUpper(trimmed), "SHOW HOME DATABASE WHERE ") {
-		tail := strings.TrimSpace(trimmed[len("SHOW HOME DATABASE"):])
-		pipeline := "SHOW HOME DATABASE YIELD * " + tail
-		return s.showPipelineWithSelectedDatabase(requester, pipeline, "SHOW HOME DATABASE YIELD ", s.showHomeDatabase(requester), params)
 	}
 	if aliasQuery := showAliasForDatabaseRE.FindStringSubmatch(trimmed); aliasQuery != nil {
 		if s.manager == nil {
@@ -718,95 +713,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	}
 	if m := privilegeDBMSRE.FindStringSubmatch(query); m != nil {
 		return s.changePrivilege(m[1], m[2], "DBMS", "", "", "", m[4])
-	}
-	if databaseQuery := showDatabaseCommandRE.FindStringSubmatch(trimmed); databaseQuery != nil {
-		showDefaultDatabase := strings.HasPrefix(strings.ToUpper(trimmed), "SHOW DEFAULT DATABASE")
-		base := (*cypher.Result)(nil)
-		if s.manager != nil {
-			base = s.manager.ShowDatabases()
-		} else if s.db != nil {
-			// A single-database server still exposes the current database catalog.
-			// Neo4j accepts SHOW DATABASES on an authenticated standalone endpoint.
-			var err error
-			base, err = s.db.Query("SHOW DATABASES")
-			if err != nil {
-				return nil, true, err
-			}
-		} else {
-			return nil, true, fmt.Errorf("database catalog is unavailable")
-		}
-		if s.manager != nil {
-			base = s.applyDatabaseLifecycleStates(base)
-		}
-		if requester != nil && s.authEnabled() {
-			visible := &cypher.Result{Columns: append([]string(nil), base.Columns...)}
-			for index, row := range base.Rows {
-				if len(row) == 0 || !s.databaseNameVisibleTo(requester, fmt.Sprint(row[0])) {
-					continue
-				}
-				visible.Rows = append(visible.Rows, row)
-				if index < len(base.RawRows) {
-					visible.RawRows = append(visible.RawRows, base.RawRows[index])
-				} else {
-					visible.RawRows = append(visible.RawRows, row)
-				}
-			}
-			base = visible
-		}
-		if showDefaultDatabase {
-			defaultDatabase := &cypher.Result{Columns: append([]string(nil), base.Columns...)}
-			for index, row := range base.Rows {
-				if len(row) <= 10 || row[10] != true {
-					continue
-				}
-				defaultDatabase.Rows = append(defaultDatabase.Rows, row)
-				if index < len(base.RawRows) {
-					defaultDatabase.RawRows = append(defaultDatabase.RawRows, base.RawRows[index])
-				} else {
-					defaultDatabase.RawRows = append(defaultDatabase.RawRows, row)
-				}
-			}
-			base = defaultDatabase
-		}
-		tail := strings.TrimSpace(databaseQuery[1])
-		selectedDatabase := ""
-		if tail != "" {
-			fields := strings.Fields(tail)
-			if len(fields) > 0 && !strings.EqualFold(fields[0], "YIELD") && !strings.EqualFold(fields[0], "WHERE") {
-				selectedDatabase = strings.Trim(fields[0], "`")
-				tail = strings.TrimSpace(strings.TrimPrefix(tail, fields[0]))
-			}
-		}
-		if selectedDatabase != "" {
-			filtered := &cypher.Result{Columns: append([]string(nil), base.Columns...)}
-			for index, row := range base.Rows {
-				if len(row) > 0 && strings.EqualFold(fmt.Sprint(row[0]), selectedDatabase) {
-					filtered.Rows = append(filtered.Rows, row)
-					if index < len(base.RawRows) {
-						filtered.RawRows = append(filtered.RawRows, base.RawRows[index])
-					}
-				}
-			}
-			base = filtered
-		}
-		head := "SHOW DATABASES"
-		if showDefaultDatabase {
-			head = "SHOW DEFAULT DATABASE"
-		} else if strings.HasPrefix(strings.ToUpper(trimmed), "SHOW DATABASE ") {
-			head = "SHOW DATABASE"
-		}
-		if selectedDatabase != "" {
-			head += " " + selectedDatabase
-		}
-		if tail == "" {
-			return base, true, nil
-		}
-		pipelineQuery := trimmed
-		prefix := head + " YIELD "
-		if strings.HasPrefix(strings.ToUpper(tail), "WHERE ") {
-			pipelineQuery = head + " YIELD * " + tail
-		}
-		return s.showPipelineWithSelectedDatabase(requester, pipelineQuery, prefix, base, params)
 	}
 	if m := createOrReplaceCompositeRE.FindStringSubmatch(query); m != nil {
 		if s.manager == nil {
@@ -6814,84 +6720,6 @@ func (s *Server) alterUserHomeDatabase(name, home string, ifExists bool) (*cyphe
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
 	return &cypher.Result{SystemUpdates: 1}, true, nil
-}
-
-func (s *Server) showHomeDatabase(requester *connState) *cypher.Result {
-	home := ""
-	if requester != nil && requester.principal != "" {
-		s.usersMu.RLock()
-		home = s.users[requester.principal].HomeDatabase
-		s.usersMu.RUnlock()
-	}
-	var databases *cypher.Result
-	if s.manager != nil {
-		if home == "" {
-			home = s.manager.DefaultName()
-		}
-		home = s.manager.CanonicalName(home)
-		databases = s.manager.ShowDatabases()
-	} else if s.db != nil {
-		if home == "" {
-			home = "gql"
-		}
-		databases, _ = s.db.Query("SHOW DATABASES")
-	}
-	if databases == nil {
-		return &cypher.Result{Columns: []string{"name", "type", "aliases", "access", "address", "role", "writer", "requestedStatus", "currentStatus", "statusMessage", "constituents"}}
-	}
-	out := &cypher.Result{}
-	columnIndexes := make([]int, 0, len(databases.Columns))
-	for index, column := range databases.Columns {
-		if strings.EqualFold(column, "default") {
-			continue
-		}
-		out.Columns = append(out.Columns, column)
-		columnIndexes = append(columnIndexes, index)
-	}
-	constituentsIndex := -1
-	for i, column := range out.Columns {
-		if strings.EqualFold(column, "constituents") {
-			constituentsIndex = i
-			break
-		}
-	}
-	if constituentsIndex < 0 {
-		out.Columns = append(out.Columns, "constituents")
-	}
-	for i, values := range databases.Rows {
-		if len(values) > 0 && strings.EqualFold(fmt.Sprint(values[0]), home) {
-			projected := make([]any, 0, len(columnIndexes)+1)
-			for _, index := range columnIndexes {
-				if index < len(values) {
-					projected = append(projected, values[index])
-				} else {
-					projected = append(projected, nil)
-				}
-			}
-			if constituentsIndex < 0 {
-				projected = append(projected, []any{})
-			}
-			out.Rows = append(out.Rows, projected)
-			if i < len(databases.RawRows) {
-				raw := databases.RawRows[i]
-				rawProjected := make([]any, 0, len(columnIndexes)+1)
-				for _, index := range columnIndexes {
-					if index < len(raw) {
-						rawProjected = append(rawProjected, raw[index])
-					} else {
-						rawProjected = append(rawProjected, nil)
-					}
-				}
-				if constituentsIndex < 0 {
-					rawProjected = append(rawProjected, []any{})
-				}
-				out.RawRows = append(out.RawRows, rawProjected)
-			} else {
-				out.RawRows = append(out.RawRows, projected)
-			}
-		}
-	}
-	return out
 }
 
 func (s *Server) alterCurrentUser(requester *connState, oldPassword, newPassword string) (*cypher.Result, bool, error) {

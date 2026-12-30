@@ -2319,7 +2319,7 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 	if rows := server.showUsers(); rows.Rows[1][0] != "alice" || rows.Rows[1][4] != "reports" {
 		t.Fatalf("ALTER USER did not update SHOW USERS home column: %#v", rows.Rows)
 	}
-	if got := server.showHomeDatabase(&connState{principal: "alice"}); got.RowCount() != 1 || got.Rows[0][0] != "analytics" {
+	if got, _, err := server.executeAdminQueryWithParams(&connState{principal: "alice"}, "SHOW HOME DATABASE", nil); err != nil || got.RowCount() != 1 || got.Rows[0][0] != "analytics" {
 		t.Fatalf("SHOW HOME DATABASE = %#v", got.Rows)
 	} else if strings.Contains(strings.Join(got.Columns, ","), "default") || got.Columns[len(got.Columns)-1] != "constituents" {
 		t.Fatalf("SHOW HOME DATABASE columns = %v", got.Columns)

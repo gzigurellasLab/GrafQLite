@@ -165,8 +165,8 @@ func TestBoltAgainstSingleFileDatabase(t *testing.T) {
 		t.Fatalf("single-file SHOW DATABASES: %v", err)
 	}
 	catalogRecords, err := catalog.Collect()
-	if err != nil || len(catalogRecords) != 1 || catalogRecords[0].Values[0] != "gql" {
-		t.Fatalf("single-file database catalog = %#v, err=%v; want only gql", catalogRecords, err)
+	if err != nil || len(catalogRecords) != 2 || catalogRecords[0].Values[0] != "gql" || catalogRecords[1].Values[0] != "system" {
+		t.Fatalf("single-file database catalog = %#v, err=%v; want gql and system", catalogRecords, err)
 	}
 	useResult, err := session.Run("USE another RETURN 1", nil)
 	if err == nil {
@@ -5912,8 +5912,8 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 			t.Fatalf("matching SHOW DATABASE grant rejected comment-prefixed %q: %v", query, runErr)
 		}
 		rows, consumeErr := result.Collect()
-		if consumeErr != nil || len(rows) != 1 {
-			t.Fatalf("comment-prefixed %q returned %d rows, err=%v; want one", query, len(rows), consumeErr)
+		if consumeErr != nil || len(rows) != 2 {
+			t.Fatalf("comment-prefixed %q returned %d rows, err=%v; want gql and system", query, len(rows), consumeErr)
 		}
 	}
 	denyShowDatabase, err := adminSession.Run("DENY SHOW DATABASE ON DBMS TO viewer", nil)
@@ -9023,8 +9023,8 @@ func TestAuthenticatedStandaloneShowDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SHOW DATABASES consume failed: %v", err)
 	}
-	if len(records) != 1 || records[0].Values[0] != "gql" {
-		t.Fatalf("SHOW DATABASES = %#v, want one gql row", records)
+	if len(records) != 2 || records[0].Values[0] != "gql" || records[1].Values[0] != "system" {
+		t.Fatalf("SHOW DATABASES = %#v, want gql and system", records)
 	}
 }
 
@@ -11149,7 +11149,7 @@ func TestBoltShowPipelineAndUnion(t *testing.T) {
 	defer driver.Close()
 	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
 	defer session.Close()
-	result, err := session.Run(`SHOW DATABASES YIELD name CALL db.ping() YIELD success RETURN name, success`, nil)
+	result, err := session.Run(`SHOW DATABASES YIELD name WHERE name = 'gql' CALL db.ping() YIELD success RETURN name, success`, nil)
 	if err != nil {
 		t.Fatalf("Bolt SHOW DATABASES procedure continuation: %v", err)
 	}
@@ -14938,7 +14938,7 @@ func TestBoltDatabaseLifecycleCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	records, err := rows.Collect()
-	if err != nil || len(records) != 2 {
+	if err != nil || len(records) != 3 {
 		sess.Close()
 		t.Fatalf("SHOW DATABASES = %#v, err=%v", records, err)
 	}
@@ -15161,7 +15161,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 	for _, record := range visibleRecords {
 		visibleNames = append(visibleNames, record.Values[0].(string))
 	}
-	if want := []string{"gql", "reporting"}; !reflect.DeepEqual(visibleNames, want) {
+	if want := []string{"gql", "reporting", "system"}; !reflect.DeepEqual(visibleNames, want) {
 		operator.Close()
 		t.Fatalf("SHOW DATABASES visible names = %v, want only %v (hide secret)", visibleNames, want)
 	}
@@ -15183,7 +15183,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 	for _, record := range visibleRecords {
 		visibleNames = append(visibleNames, record.Values[0].(string))
 	}
-	if want := []string{"gql", "reporting", "secret"}; !reflect.DeepEqual(visibleNames, want) {
+	if want := []string{"gql", "reporting", "secret", "system"}; !reflect.DeepEqual(visibleNames, want) {
 		operator.Close()
 		t.Fatalf("SHOW DATABASES visibility after DBMS SET DATABASE DEFAULT LANGUAGE grant = %v, want %v", visibleNames, want)
 	}
@@ -15238,7 +15238,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 	for _, record := range visibleRecords {
 		visibleNames = append(visibleNames, record.Values[0].(string))
 	}
-	if want := []string{"gql", "reporting", "secret"}; !reflect.DeepEqual(visibleNames, want) {
+	if want := []string{"gql", "reporting", "secret", "system"}; !reflect.DeepEqual(visibleNames, want) {
 		operator.Close()
 		t.Fatalf("unrelated DBMS DENY hid metadata despite CREATE DATABASE grant: got %v, want %v", visibleNames, want)
 	}
@@ -15616,7 +15616,7 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorized database topology change failed: %v", err)
 	}
-	shown, err := admin.Run(`SHOW DATABASES YIELD name, defaultLanguage WHERE name = 'gql' RETURN defaultLanguage`, nil)
+	shown, err := admin.Run(`CYPHER 25 SHOW DATABASES YIELD name, defaultLanguage WHERE name = 'gql' RETURN defaultLanguage`, nil)
 	if err != nil {
 		t.Fatalf("SHOW DATABASES did not expose the configured default language: %v", err)
 	}
@@ -16708,7 +16708,7 @@ func TestBoltShowAliasForDatabaseSelectorsAndFilters(t *testing.T) {
 	if err != nil || databaseRecord.Values[0] != "analytics" {
 		t.Fatalf("Bolt named SHOW DATABASE = %#v err=%v", databaseRecord, err)
 	}
-	databaseFilter, err := session.Run(`SHOW DATABASES WHERE name = 'analytics' RETURN name`, nil)
+	databaseFilter, err := session.Run(`SHOW DATABASES YIELD name WHERE name = 'analytics' RETURN name`, nil)
 	if err != nil {
 		t.Fatalf("Bolt filtered SHOW DATABASES: %v", err)
 	}

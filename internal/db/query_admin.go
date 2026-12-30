@@ -84,8 +84,20 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		}
 		return d.showTable(filterProcedureKind(showProcedures(version), kind), "PROCEDURES", match[2], p)
 	}
-	if match := showDatabasesRE.FindStringSubmatch(src); match != nil {
-		return d.showTable(d.showDatabases(), "", match[1], p)
+	if command, ok, err := cypher.ParseShowDatabases(src); ok || err != nil {
+		if err != nil {
+			return nil, true, err
+		}
+		statuses, err := SelectDatabases([]DatabaseStatus{d.Status()}, command, p)
+		if err != nil {
+			return nil, true, err
+		}
+		version, _ := p[cypher.CypherVersionParam].(string)
+		tail := ""
+		if command.Yield != "" {
+			tail = "YIELD " + command.Yield
+		}
+		return d.showTable(DatabaseTable(statuses, command, version), command.Noun(), tail, p)
 	}
 	if result, handled, err := d.queryShowTransactionsSelector(src, p); handled || err != nil {
 		return result, handled, err
@@ -101,7 +113,6 @@ var (
 	showIndexesRE      = regexp.MustCompile(`(?is)^SHOW\s+(?:(FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEXES\b(.*)$`)
 	showFunctionsRE    = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS\b(?:\s+EXECUTABLE\b(?:\s+BY\s+CURRENT\s+USER\b)?)?(.*)$`)
 	showProceduresRE   = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES\b(?:\s+EXECUTABLE\b(?:\s+BY\s+CURRENT\s+USER\b)?)?(.*)$`)
-	showDatabasesRE    = regexp.MustCompile(`(?is)^SHOW\s+DATABASES\b(.*)$`)
 	showTransactionsRE = regexp.MustCompile(`(?is)^SHOW\s+TRANSACTIONS\b(.*)$`)
 )
 

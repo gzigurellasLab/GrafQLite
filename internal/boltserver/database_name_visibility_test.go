@@ -191,7 +191,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		t.Fatalf("authorize SHOW DATABASES: %v", err)
 	}
 	result, handled, err := server.executeAdminQueryWithParams(requester, query, nil)
-	want := [][]any{{"analytics"}, {"gql"}}
+	want := [][]any{{"analytics"}, {"gql"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("SHOW DATABASES visible rows = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -200,7 +200,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		Effect: "GRANT", Scope: "DBMS", Action: "CREATE COMPOSITE DATABASE",
 	})
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"analytics"}, {"federated"}, {"gql"}}
+	want = [][]any{{"analytics"}, {"federated"}, {"gql"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("composite database management visibility = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -209,7 +209,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		Effect: "DENY", Scope: "DATABASE", Action: "ACCESS", Graph: "analytics",
 	})
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"federated"}, {"gql"}}
+	want = [][]any{{"federated"}, {"gql"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("database ACCESS deny visibility = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -217,7 +217,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		Effect: "GRANT", Scope: "DBMS", Action: "CREATE DATABASE",
 	})
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"analytics"}, {"federated"}, {"gql"}, {"secret"}}
+	want = [][]any{{"analytics"}, {"federated"}, {"gql"}, {"secret"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("database metadata management visibility despite ACCESS deny = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -226,7 +226,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		{Effect: "GRANT", Scope: "DBMS", Action: "SET DATABASE DEFAULT LANGUAGE"},
 	}
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"analytics"}, {"gql"}, {"secret"}}
+	want = [][]any{{"analytics"}, {"gql"}, {"secret"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("database visibility through SET DATABASE DEFAULT LANGUAGE = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}

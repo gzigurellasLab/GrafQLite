@@ -142,7 +142,10 @@ var showDefaultColumns = map[string][]string{
 	"INDEXES":      {"id", "name", "state", "populationPercent", "type", "entityType", "labelsOrTypes", "properties", "indexProvider", "owningConstraint", "lastRead", "readCount"},
 	"CONSTRAINTS":  {"id", "name", "type", "entityType", "labelsOrTypes", "properties", "ownedIndex", "propertyType"},
 	"TRANSACTIONS": {"database", "transactionId", "currentQueryId", "connectionId", "clientAddress", "username", "currentQuery", "startTime", "status", "elapsedTime"},
-	"SETTINGS":     {"name", "value", "isDynamic", "defaultValue", "description"},
+	"DATABASES":    {"name", "type", "aliases", "access", "address", "role", "writer", "requestedStatus", "currentStatus", "statusMessage", "default", "home", "constituents"},
+	// SHOW DEFAULT DATABASE and SHOW HOME DATABASE
+	"SCOPED DATABASE": {"name", "type", "aliases", "access", "address", "role", "writer", "requestedStatus", "currentStatus", "statusMessage", "constituents"},
+	"SETTINGS":        {"name", "value", "isDynamic", "defaultValue", "description"},
 }
 
 var showQualifiers = strings.Fields("ALL BUILT IN USER DEFINED FULLTEXT LOOKUP POINT RANGE TEXT VECTOR NODE RELATIONSHIP REL PROPERTY UNIQUE UNIQUENESS EXIST EXISTENCE TYPE KEY")
@@ -160,6 +163,9 @@ func CanonicalShowCommand(command string) string {
 		return command
 	}
 	p.pos++
+	if p.atWord("database") || p.atWord("databases") {
+		return command // see ParseShowDatabases
+	}
 	if p.atWord("all") {
 		p.pos++
 	}

@@ -249,7 +249,7 @@ func TestDatabaseSettingNowaitIsVisibleOnReturn(t *testing.T) {
 	server := NewServerWithManager(manager, "graphdb test")
 	setting := func(field string) any {
 		t.Helper()
-		shown, _, err := server.executeAdminQuery("SHOW DATABASES YIELD name, " + field + " WHERE name = 'gql' RETURN " + field)
+		shown, _, err := server.executeAdminQuery("CYPHER 25 SHOW DATABASES YIELD name, " + field + " WHERE name = 'gql' RETURN " + field)
 		if err != nil || len(shown.Rows) != 1 {
 			t.Fatalf("SHOW DATABASES %s = %#v, err=%v", field, shown, err)
 		}

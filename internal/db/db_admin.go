@@ -10,14 +10,6 @@ import (
 	"time"
 )
 
-func (d *DB) showDatabases() *cypher.Result {
-	return &cypher.Result{
-		Columns: []string{"name", "type", "aliases", "access", "address", "role", "writer", "requestedStatus", "currentStatus", "statusMessage", "default"},
-		Rows:    [][]any{{"gql", "standard", []any{}, "read-write", nil, "primary", true, "online", "online", "", true}},
-		RawRows: [][]any{{"gql", "standard", []any{}, "read-write", nil, "primary", true, "online", "online", "", true}},
-	}
-}
-
 // ActiveLockCountParam has the function that counts the locks of a transaction,
 // given the name of its database and its ID.
 const ActiveLockCountParam = "__gql.activeLockCount"
