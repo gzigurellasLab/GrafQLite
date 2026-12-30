@@ -15,8 +15,10 @@ type parser struct {
 	colonEndsLabels         bool // ":" does not join labels, as after IS and in relationship types
 	cypherVersion           string
 	selectivePathSelector   bool
-	depth                   int  // of the syntax tree, see deepen
-	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
+	depth                   int                    // of the syntax tree, see deepen
+	halfArrow               int                    // position after the arrow whose "<" is read, see skipComparison
+	patterns                map[int]patternAttempt // by position, see tryPattern
+	allowMultiPathSelectors bool                   // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
