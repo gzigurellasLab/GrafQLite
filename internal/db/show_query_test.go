@@ -63,3 +63,22 @@ func TestShowCommandsAreQueriesOnTheirTable(t *testing.T) {
 		}
 	}
 }
+
+func TestShowKeepsValueTypes(t *testing.T) {
+	database, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	source, err := database.Query("RETURN duration('PT1S') AS elapsedTime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _, err := database.ShowAdminPipelineWithCypher("SHOW X YIELD elapsedTime RETURN valueType(elapsedTime)", "SHOW X YIELD ", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Rows[0][0]; got != "DURATION NOT NULL" {
+		t.Fatalf("got %v, want a duration", got)
+	}
+}
