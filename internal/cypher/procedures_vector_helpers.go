@@ -12,35 +12,11 @@ import (
 // --- built-in procedures ----------------------------------------------------------
 
 func queryRelationshipVectorIndex(tx *Tx, args []any) ([][]any, error) {
-	if len(args) != 3 {
-		return nil, fmt.Errorf("db.index.vector.queryRelationships: expected index name, k and query vector")
+	read, err := readVectorQuery(tx, "db.index.vector.queryRelationships", "RELATIONSHIP", args)
+	if err != nil {
+		return nil, err
 	}
-	name, ok := args[0].(string)
-	if !ok || strings.TrimSpace(name) == "" {
-		return nil, fmt.Errorf("db.index.vector.queryRelationships: index name must be a non-empty string")
-	}
-	index, ok := tx.VectorIndex(name)
-	if !ok || index.EntityType != "RELATIONSHIP" {
-		return nil, fmt.Errorf("db.index.vector.queryRelationships: index %q does not exist", name)
-	}
-	k, ok := args[1].(int64)
-	if !ok {
-		if value, isInt := args[1].(int); isInt {
-			k = int64(value)
-		} else {
-			return nil, fmt.Errorf("db.index.vector.queryRelationships: k must be an integer")
-		}
-	}
-	if k <= 0 {
-		return nil, fmt.Errorf("db.index.vector.queryRelationships: k must be positive")
-	}
-	query, ok := toFloat32Vec(args[2])
-	if !ok || len(query) == 0 {
-		return nil, fmt.Errorf("db.index.vector.queryRelationships: query vector must be a non-empty numeric list")
-	}
-	if index.Dimensions > 0 && len(query) != index.Dimensions {
-		return nil, fmt.Errorf("db.index.vector.queryRelationships: query vector has dimension %d, index requires %d", len(query), index.Dimensions)
-	}
+	index, k, query := read.index, read.limit, read.vector
 	metric := vectordb.Cosine
 	if index.Similarity == "euclidean" || index.Similarity == "l2" {
 		metric = vectordb.L2
@@ -99,7 +75,7 @@ func queryRelationshipVectorIndex(tx *Tx, args []any) ([][]any, error) {
 			return scored[i].dist < scored[j].dist
 		})
 	}
-	if int64(len(scored)) > k {
+	if len(scored) > k {
 		scored = scored[:k]
 	}
 	out := make([][]any, 0, len(scored))

@@ -10,6 +10,12 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
+const (
+	argumentErrorCode = "Neo.ClientError.Statement.ArgumentError"
+	indexNotFoundCode = "Neo.ClientError.Schema.IndexNotFound"
+	typeErrorCode     = "Neo.ClientError.Statement.TypeError"
+)
+
 // IndexError is an error of a query on an index, with the code that Neo4j
 // gives it.
 type IndexError struct {
@@ -43,16 +49,16 @@ func checkSearchedIndexes(g *graph.Graph, query *Query, params Params) error {
 		kind, entity := indexKind(g.IndexCatalog(), name)
 		if kind == "" {
 			status := gqlstatus.New("22N69", name)
-			return &IndexError{"Neo.ClientError.Schema.IndexNotFound", status.Code + ": " + status.Message, status}
+			return &IndexError{indexNotFoundCode, status.Code + ": " + status.Message, status}
 		}
 		if wanted := strings.ToLower(search.clause.Kind); kind != wanted {
 			status := gqlstatus.New("22NCG", name, wanted, kind)
-			return &IndexError{"Neo.ClientError.Statement.ArgumentError", status.Code + ": " + status.Message, status}
+			return &IndexError{argumentErrorCode, status.Code + ": " + status.Message, status}
 		}
 		bound := map[string]string{"node": "NODE", "rel": "RELATIONSHIP"}[search.entity]
 		if bound != "" && bound != entity {
 			status := gqlstatus.New("22G03").Because("22N01", fmt.Sprintf("`%s`", search.clause.Binding), entity, bound)
-			return &IndexError{"Neo.ClientError.Statement.TypeError", status.Cause.Code + ": " + status.Cause.Message, status}
+			return &IndexError{typeErrorCode, status.Cause.Code + ": " + status.Cause.Message, status}
 		}
 	}
 	return nil

@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -98,8 +99,11 @@ func ValueText(value any) string {
 		return `String("` + v + `")`
 	case bool:
 		return fmt.Sprintf("Boolean('%t')", v)
-	case float32, float64:
-		return "Double(" + OptionValueText(v) + ")"
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return "Double(" + formatFloat(v) + ")"
+		}
+		return fmt.Sprintf("Double(%e)", v)
 	case int, int8, int16, int32, int64:
 		return fmt.Sprintf("Long(%d)", v)
 	case []any:

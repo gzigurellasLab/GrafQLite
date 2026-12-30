@@ -102,6 +102,15 @@ func execSearch(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, 
 		if err != nil {
 			return nil, err
 		}
+		if search.Kind == "VECTOR" {
+			if query == nil {
+				continue // it has no neighbors
+			}
+			index, _ := g.IndexCatalog().Vector(indexName)
+			if _, _, invalid := checkQueryVector(index, query); invalid != nil {
+				return nil, invalid
+			}
+		}
 		groupSkip, err := searchBoundInt(ctx, []row{r}, search.Skip, "SEARCH SKIP")
 		if err != nil {
 			return nil, err

@@ -167,12 +167,11 @@ func failureStatusMetadata(status *gqlstatus.Status) map[string]any {
 }
 
 func diagnosticRecord(classification string) map[string]any {
-	return map[string]any{
-		"_classification": classification,
-		"OPERATION":       "",
-		"OPERATION_CODE":  "0",
-		"CURRENT_SCHEMA":  "/",
+	record := map[string]any{"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/"}
+	if classification != "" {
+		record["_classification"] = classification
 	}
+	return record
 }
 
 func boltFailureMessage(code, message string) string {

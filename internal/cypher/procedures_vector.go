@@ -6,7 +6,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/vectordb"
 	"math"
 	"sort"
-	"strings"
 )
 
 func vectorIndexLabels(index graph.VectorIndex) []string {
@@ -102,36 +101,11 @@ func registerVectorBuiltinsLocked() {
 		Mode:    TxReadOnly,
 		BuiltIn: true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			if len(args) != 3 {
-				return nil, fmt.Errorf("db.index.vector.queryNodes: expected index name, k and query vector")
+			query, err := readVectorQuery(tx, "db.index.vector.queryNodes", "NODE", args)
+			if err != nil {
+				return nil, err
 			}
-			name, ok := args[0].(string)
-			if !ok || strings.TrimSpace(name) == "" {
-				return nil, fmt.Errorf("db.index.vector.queryNodes: index name must be a non-empty string")
-			}
-			index, ok := tx.VectorIndex(name)
-			if !ok {
-				return nil, fmt.Errorf("db.index.vector.queryNodes: index %q does not exist", name)
-			}
-			k := 0
-			switch value := args[1].(type) {
-			case int64:
-				k = int(value)
-			case int:
-				k = value
-			default:
-				return nil, fmt.Errorf("db.index.vector.queryNodes: k must be an integer")
-			}
-			if k <= 0 {
-				return nil, fmt.Errorf("db.index.vector.queryNodes: k must be positive")
-			}
-			vector, ok := toFloat32Vec(args[2])
-			if !ok || len(vector) == 0 {
-				return nil, fmt.Errorf("db.index.vector.queryNodes: query vector must be a non-empty numeric list")
-			}
-			if index.Dimensions > 0 && len(vector) != index.Dimensions {
-				return nil, fmt.Errorf("db.index.vector.queryNodes: query vector has dimension %d, index requires %d", len(vector), index.Dimensions)
-			}
+			index, k, vector := query.index, query.limit, query.vector
 			metric := vectordb.Cosine
 			switch index.Similarity {
 			case "euclidean", "l2":

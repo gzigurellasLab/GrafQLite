@@ -20,6 +20,7 @@ const (
 	data       = "data exception"
 	syntax     = "syntax error or access rule violation"
 	processing = "general processing exception"
+	procedure  = "procedure exception"
 )
 
 var conditions = map[string]condition{
@@ -30,7 +31,9 @@ var conditions = map[string]condition{
 	"22N03": {data, "specified numeric value out of range", "Expected '%s' to be of type %s and in the range %v to %v but found %v."},
 	"22N04": {data, "invalid input value", "Invalid input '%s' for %s. Expected %s."},
 	"22N05": {data, "input failed validation", "Invalid input '%v' for %s."},
+	"22N06": {data, "required input missing", "Invalid input. '%s' needs to be specified."},
 	"22N27": {data, "invalid entity type", "Invalid input '%s' for %s. Expected to be %s."},
+	"22N38": {data, "invalid function argument", "Invalid argument to the function %s()."},
 	"22N64": {data, "constraint does not exist", "The constraint '%s' does not exist."},
 	"22N65": {data, "equivalent constraint already exists", "An equivalent constraint already exists: '%s'"},
 	"22N66": {data, "conflicting constraint already exists", "A conflicting constraint already exists: '%s'"},
@@ -48,11 +51,18 @@ var conditions = map[string]condition{
 	"22N80": {data, "index entry conflict", "Index entry conflict: %s."},
 	"22N81": {data, "expression type unsupported here", "Invalid input: %s is not supported in %s."},
 	"22NBC": {data, "index belongs to constraint", "Index belongs to constraint '%s'."},
+	"22NBG": {data, "invalid vector coordinates", "Invalid vector coordinates. The vector coordinates must be finite, but are %s."},
 	"22NCG": {data, "wrong index type", "Expected the index `%s` to be a %s index but was a %s index."},
 	"42001": {syntax, "invalid syntax", ""},
 	"50N10": {processing, "index drop failed", "Unable to drop '%s'."},
 	"50N11": {processing, "constraint creation failed", "Unable to create '%s'."},
 	"50N12": {processing, "constraint drop failed", "Unable to drop '%s'."},
+	"51N65": {"system configuration or operation exception", "vector index dimensionality mismatch", "Vector index `%s` has a configured dimensionality of %d, but the provided vector has a dimension %d."},
+	"52N02": {procedure, "procedure execution client error", "Execution of the procedure %s() failed due to a client error."},
+	"52N16": {procedure, "invalid procedure argument list", "Invalid arguments to procedure."},
+	"52N36": {procedure, "invalid procedure argument with API documentation hint", "Invalid argument `%[1]s` for `%[2]s` on procedure %[3]s(). The expected format of `%[2]s` is outlined in the %[4]s API documentation."},
+	"52N37": {procedure, "procedure execution error", "Execution of the procedure %s() failed."},
+	"52U00": {procedure, "custom procedure execution error cause", "Execution of the procedure %s() failed due to %s."},
 }
 
 // New returns the status with this code. The arguments complete its message.
@@ -78,9 +88,13 @@ func (s *Status) Description() string {
 	return text
 }
 
+// Classification is empty for errors of code that the server does not know.
 func (s *Status) Classification() string {
-	if s.Code == "50N10" || s.Code == "50N11" {
+	switch s.Code {
+	case "50N10", "50N11":
 		return "DATABASE_ERROR"
+	case "52N37", "52U00":
+		return ""
 	}
 	return "CLIENT_ERROR"
 }
