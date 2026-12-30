@@ -525,10 +525,10 @@ func (c *EvalCtx) recordMatchError(err error) {
 }
 
 func NewEvalCtx(g *graph.Graph, p Params) *EvalCtx {
-	now := time.Now()
+	now := time.Now().UTC() // the default time zone of Neo4j, not that of the server
 	ctx := &EvalCtx{g: g, params: p, now: now, txNow: now}
 	if transactionTime, ok := p[TransactionTimeParam].(time.Time); ok {
-		ctx.txNow = transactionTime
+		ctx.txNow = transactionTime.UTC()
 	}
 	ctx.entityAccessFilter, _ = p[EntityAccessFilterParam].(EntityAccessFilter)
 	ctx.entityPropertyAccessFilter, _ = p[EntityPropertyAccessFilterParam].(EntityPropertyAccessFilter)
