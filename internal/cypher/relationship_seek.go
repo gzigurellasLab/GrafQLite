@@ -129,7 +129,7 @@ func relationshipCandidates(g *graph.Graph, ctx *EvalCtx, r row, start NodeElem,
 		return nil, false // matchSingleRelationshipRangeIndexSeek reads the range once.
 	}
 	name, property, predicate, bound, indexed := relationshipSchemaRangeIndexProbeForRow(g, ctx, r, relationship, ctx.rangeIndexPredicates[relationship.Var])
-	if !indexed || isTextSearchOperator(predicate.Operator) {
+	if !indexed || predicate.TextIndex {
 		return nil, false
 	}
 	return slices.Sorted(slices.Values(g.RelIDsInRange(name, property, propertyRange(ctx, r, predicate, bound)))), true

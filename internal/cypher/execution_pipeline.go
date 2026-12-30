@@ -139,14 +139,14 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 			if where, isWhere := clauses[clauseIndex+1].(WhereClause); isWhere {
 				match.QuantifiedPruneWhere = where.Expr
 				match.IndexPredicates = extractIndexEqualityPredicates(match.Patterns, where.Expr)
-				match.RangeIndexPredicates = extractIndexRangePredicates(match.Patterns, where.Expr)
+				match.RangeIndexPredicates = match.rangePredicates(where.Expr)
 				match.SpatialIndexPredicates = extractSpatialIndexPredicates(match.Patterns, where.Expr)
 				clause = match
 			}
 		}
 		if match, ok := clause.(MatchClause); ok && !match.Optional && match.Search == nil && match.Where != nil {
 			match.IndexPredicates = extractIndexEqualityPredicates(match.Patterns, match.Where)
-			match.RangeIndexPredicates = extractIndexRangePredicates(match.Patterns, match.Where)
+			match.RangeIndexPredicates = match.rangePredicates(match.Where)
 			match.SpatialIndexPredicates = extractSpatialIndexPredicates(match.Patterns, match.Where)
 			clause = match
 		}
