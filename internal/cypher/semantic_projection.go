@@ -13,8 +13,10 @@ func checkProjectionOrder(s *semScope, nextVars map[string]semVar, p Projection,
 		if _, variable := it.Expr.(VarExpr); !variable && projectionContainsExpression(p, it.Expr) {
 			continue // already checked as a projected expression
 		}
-		if !projHasAgg && hasAggregateNoSubquery(it.Expr) {
-			return fmt.Errorf("cypher: aggregate functions in ORDER BY require aggregation in the projection")
+		if projHasAgg {
+			orderScope.aggregates = withAggregates
+		} else if err := checkOrderWithoutAggregates(s, p, it.Expr, isReturn); err != nil {
+			return err
 		}
 		if projHasAgg && hasAggregateNoSubquery(it.Expr) {
 			for _, part := range orderNonAggParts(it.Expr) {
@@ -148,7 +150,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 		if _, ok := it.Expr.(PatternExpr); ok {
 			return fmt.Errorf("cypher: a pattern cannot be used in a RETURN/WITH projection")
 		}
-		if err := checkExpr(s, it.Expr); err != nil {
+		if err := checkAggregating(s, it.Expr); err != nil {
 			return err
 		}
 		name := it.Alias

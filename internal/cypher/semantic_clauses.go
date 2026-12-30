@@ -423,6 +423,11 @@ func analyzeClause(s *semScope, c Clause) error {
 					return err
 				}
 			}
+			for _, label := range it.DynamicLabels {
+				if err := checkExpr(s, label); err != nil {
+					return err
+				}
+			}
 			if it.Kind != SetAddLabels {
 				// A pattern expression is not allowed on the right-hand side
 				// of a SET assignment.
@@ -491,13 +496,14 @@ func analyzeClause(s *semScope, c Clause) error {
 		if _, ok := lookupProcedureForVersion(v.Proc, s.cypherVersion); !ok {
 			return unknownProcedure(v.Proc)
 		}
-		for _, a := range v.Args {
-			if hasAggregateNoSubquery(a) {
-				return fmt.Errorf("cypher: aggregation function cannot be used in a CALL argument")
-			}
-		}
-		if err := checkProcedureArguments(s, v); err != nil {
+		if err := s.using(withAggregates, func() error { return checkProcedureArguments(s, v) }); err != nil {
 			return err
+		}
+		for _, a := range v.Args {
+			if aggregate := firstAggregate(a); aggregate != nil {
+				return misplacedAggregate(aggregate, "Procedure call cannot take an aggregating function as argument, please add a 'WITH' to your statement.\n"+
+					"For example:\n    MATCH (n:Person) WITH collect(n.name) AS names CALL proc(names) YIELD value RETURN value")
+			}
 		}
 		// An in-query call whose procedure produces output must explicitly YIELD the columns it exposes.
 		outs, _ := procOutputs(v.Proc)

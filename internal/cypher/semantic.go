@@ -22,6 +22,7 @@ type semScope struct {
 	// deprecations has what the types show to be deprecated, if it is not nil.
 	deprecations map[int]deprecatedUse
 	creation     *creation // the clause whose properties are checked
+	aggregates   aggregateUse
 }
 
 func newSemScope() *semScope {
