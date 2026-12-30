@@ -2267,8 +2267,44 @@ func literalOrRowValue(ctx *EvalCtx, r row, expr Expr) (any, bool) {
 	if ctx == nil {
 		return nil, false
 	}
-	v, err := evalExpr(r, ctx, expr)
+	v, err := evalIndexValue(r, ctx, expr)
 	return v, err == nil && v != nil
+}
+
+// evalIndexValue evaluates a value for an index lookup. The planner has no row,
+// and gets a rowValue if there will be one.
+func evalIndexValue(r row, ctx *EvalCtx, expr Expr) (any, error) {
+	value, err := evalExpr(r, ctx, expr)
+	if err == nil || ctx == nil || !ctx.planning {
+		return value, err
+	}
+	if in, ok := expr.(indexMembershipInExpr); ok {
+		expr = in.expression
+	}
+	if !valueKnownBefore(expr, ctx.planned) {
+		return nil, err
+	}
+	list, ok := expr.(ListExpr)
+	if !ok {
+		return rowValue{exprText(expr)}, nil
+	}
+	values := make([]any, len(list.Elems))
+	for i, element := range list.Elems {
+		if values[i], err = evalIndexValue(r, ctx, element); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
+}
+
+// rowValue stands for a value that each input row has, while there is no row.
+type rowValue struct{ text string }
+
+func (v rowValue) String() string { return v.text }
+
+func isRowValue(value any) bool {
+	_, ok := value.(rowValue)
+	return ok
 }
 
 func nodeSchemaIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r row, ne NodeElem, wherePredicates ...map[string]Expr) (string, map[string]any, bool) {
@@ -2390,7 +2426,7 @@ func nodeSchemaCompositeRangeIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r ro
 		if !ok {
 			continue
 		}
-		value, err := evalExpr(r, ctx, predicate.Value)
+		value, err := evalIndexValue(r, ctx, predicate.Value)
 		if err != nil || value == nil {
 			continue
 		}
@@ -2399,7 +2435,7 @@ func nodeSchemaCompositeRangeIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r ro
 				continue
 			}
 		}
-		if _, comparable := graph.CompareIndexValues(value, value); !comparable {
+		if _, comparable := graph.CompareIndexValues(value, value); !comparable && !isRowValue(value) {
 			continue
 		}
 		prefixValues := make(map[string]any, len(prefix))
@@ -2454,7 +2490,7 @@ func relationshipSchemaCompositeRangeIndexProbeForRow(g *graph.Graph, ctx *EvalC
 		if !ok {
 			continue
 		}
-		value, err := evalExpr(r, ctx, predicate.Value)
+		value, err := evalIndexValue(r, ctx, predicate.Value)
 		if err != nil || value == nil {
 			continue
 		}
@@ -2463,7 +2499,7 @@ func relationshipSchemaCompositeRangeIndexProbeForRow(g *graph.Graph, ctx *EvalC
 				continue
 			}
 		}
-		if _, comparable := graph.CompareIndexValues(value, value); !comparable {
+		if _, comparable := graph.CompareIndexValues(value, value); !comparable && !isRowValue(value) {
 			continue
 		}
 		prefixValues := make(map[string]any, len(prefix))
@@ -2516,12 +2552,12 @@ func evaluatedSecondRangeBound(ctx *EvalCtx, r row, predicate IndexRangePredicat
 	if predicate.SecondOperator == "" {
 		return predicate, nil, false
 	}
-	value, err := evalExpr(r, ctx, predicate.SecondValue)
+	value, err := evalIndexValue(r, ctx, predicate.SecondValue)
 	if err != nil || value == nil {
 		predicate.SecondOperator, predicate.SecondValue = "", nil
 		return predicate, nil, false
 	}
-	if _, comparable := graph.CompareIndexValues(value, value); !comparable {
+	if _, comparable := graph.CompareIndexValues(value, value); !comparable && !isRowValue(value) {
 		predicate.SecondOperator, predicate.SecondValue = "", nil
 		return predicate, nil, false
 	}
@@ -2529,6 +2565,9 @@ func evaluatedSecondRangeBound(ctx *EvalCtx, r row, predicate IndexRangePredicat
 }
 
 func indexMembershipList(value any) ([]any, bool) {
+	if isRowValue(value) {
+		return []any{value}, true
+	}
 	raw := reflect.ValueOf(value)
 	if !raw.IsValid() || raw.Kind() != reflect.Slice || raw.Type().Elem().Kind() == reflect.Uint8 {
 		return nil, false
@@ -2556,7 +2595,7 @@ func nodeSchemaMembershipIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r row, n
 		if !indexed {
 			continue
 		}
-		value, err := evalExpr(r, ctx, predicates[property])
+		value, err := evalIndexValue(r, ctx, predicates[property])
 		if err != nil {
 			continue
 		}
@@ -2585,7 +2624,7 @@ func relationshipSchemaMembershipIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, 
 		if !indexed {
 			continue
 		}
-		value, err := evalExpr(r, ctx, predicates[property])
+		value, err := evalIndexValue(r, ctx, predicates[property])
 		if err != nil {
 			continue
 		}
@@ -2658,7 +2697,7 @@ func nodeCompositeRangeCandidates(g *graph.Graph, label, property, operator stri
 func nodeCompositeRangeCandidatesForPredicate(g *graph.Graph, label, property string, predicate IndexRangePredicate, bound any, prefix map[string]any, ctx *EvalCtx, r row) []uint64 {
 	ids := nodeCompositeRangeCandidates(g, label, property, predicate.Operator, bound, prefix)
 	if predicate.SecondOperator != "" {
-		if second, err := evalExpr(r, ctx, predicate.SecondValue); err == nil && second != nil {
+		if second, err := evalIndexValue(r, ctx, predicate.SecondValue); err == nil && second != nil {
 			if _, comparable := graph.CompareIndexValues(second, second); comparable {
 				ids = intersectRangeCandidates(ids, g.NodeIDsByLabelPropRange(label, property, predicate.SecondOperator, second))
 			}
@@ -2677,7 +2716,7 @@ func relationshipCompositeRangeCandidates(g *graph.Graph, typ, property, operato
 func relationshipCompositeRangeCandidatesForPredicate(g *graph.Graph, typ, property string, predicate IndexRangePredicate, bound any, prefix map[string]any, ctx *EvalCtx, r row) []uint64 {
 	ids := relationshipCompositeRangeCandidates(g, typ, property, predicate.Operator, bound, prefix)
 	if predicate.SecondOperator != "" {
-		if second, err := evalExpr(r, ctx, predicate.SecondValue); err == nil && second != nil {
+		if second, err := evalIndexValue(r, ctx, predicate.SecondValue); err == nil && second != nil {
 			if _, comparable := graph.CompareIndexValues(second, second); comparable {
 				ids = intersectRangeCandidates(ids, g.RelIDsByTypePropRange(typ, property, predicate.SecondOperator, second))
 			}
@@ -2710,7 +2749,7 @@ func nodeSchemaRangeIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r row, ne Nod
 		if _, ok := g.IndexCatalog().FindPropertyIndexByHint("NODE", ne.Labels[0], []string{key}, indexType); !ok {
 			continue
 		}
-		value, err := evalExpr(r, ctx, predicate.Value)
+		value, err := evalIndexValue(r, ctx, predicate.Value)
 		if err != nil || value == nil {
 			continue
 		}
@@ -2719,7 +2758,7 @@ func nodeSchemaRangeIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r row, ne Nod
 				continue
 			}
 		}
-		if _, comparable := graph.CompareIndexValues(value, value); !comparable {
+		if _, comparable := graph.CompareIndexValues(value, value); !comparable && !isRowValue(value) {
 			continue // avoid pruning valid temporal/spatial/list comparisons we cannot order here
 		}
 		predicate, _, _ = evaluatedSecondRangeBound(ctx, r, predicate)
@@ -2935,7 +2974,7 @@ func relationshipSchemaRangeIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r row
 		if _, ok := g.IndexCatalog().FindPropertyIndexByHint("RELATIONSHIP", re.Types[0], []string{key}, indexType); !ok {
 			continue
 		}
-		value, err := evalExpr(r, ctx, predicate.Value)
+		value, err := evalIndexValue(r, ctx, predicate.Value)
 		if err != nil || value == nil {
 			continue
 		}
@@ -2944,7 +2983,7 @@ func relationshipSchemaRangeIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r row
 				continue
 			}
 		}
-		if _, comparable := graph.CompareIndexValues(value, value); !comparable {
+		if _, comparable := graph.CompareIndexValues(value, value); !comparable && !isRowValue(value) {
 			continue // keep unsupported ordered types on the ordinary traversal path
 		}
 		predicate, _, _ = evaluatedSecondRangeBound(ctx, r, predicate)
@@ -3045,7 +3084,7 @@ func extractIndexEqualityPredicates(patterns []Pattern, predicate Expr) map[stri
 		}
 		add := func(property, value Expr) {
 			prop, ok := property.(PropExpr)
-			if !ok || !authorizationConstantExpr(value) {
+			if !ok || !valueKnownBefore(value, patternVariables) {
 				return
 			}
 			variable, ok := prop.Target.(VarExpr)
@@ -3108,7 +3147,7 @@ func extractIndexMembershipPredicates(patterns []Pattern, predicate Expr) map[st
 		}
 		add := func(property, value Expr) (membership, bool) {
 			prop, ok := property.(PropExpr)
-			if !ok || !authorizationConstantExpr(value) {
+			if !ok || !valueKnownBefore(value, patternVariables) {
 				return membership{}, false
 			}
 			variable, ok := prop.Target.(VarExpr)
@@ -3162,7 +3201,7 @@ func extractIndexMembershipPredicates(patterns []Pattern, predicate Expr) map[st
 			}
 			return
 		}
-		if !strings.EqualFold(binary.Op, "IN") || !authorizationConstantExpr(binary.R) {
+		if !strings.EqualFold(binary.Op, "IN") || !valueKnownBefore(binary.R, patternVariables) {
 			return
 		}
 		property, ok := binary.L.(PropExpr)
@@ -3225,7 +3264,7 @@ func extractIndexRangePredicates(patterns []Pattern, predicate Expr) map[string]
 		}
 		add := func(property, value Expr, op string) {
 			prop, ok := property.(PropExpr)
-			if !ok || !authorizationConstantExpr(value) {
+			if !ok || !valueKnownBefore(value, patternVariables) {
 				return
 			}
 			variable, ok := prop.Target.(VarExpr)
@@ -3423,6 +3462,9 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 		modeledLabelProfileHits := false
 		var resolvedDynamicLabels []string
 		dynamicLabelsResolved := false
+		if ctx.comparesWithNull(fr.r, ne.Props, ctx.indexPredicates[ne.Var]) {
+			continue
+		}
 		if known, exists := ctx.idsOf(ne.Var, fr.r); exists {
 			indexProbed, indexProbeReads = true, 0
 			ids = slices.DeleteFunc(known, func(id uint64) bool { return g.Node(id) == nil })

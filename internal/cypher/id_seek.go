@@ -18,13 +18,19 @@ type IDPredicate struct {
 	Predicate Expr // as in the query
 }
 
-// matchIDPredicates returns the predicates on identifiers of a MATCH clause and
-// of its WHERE, which can be the next clause.
+// matchIDPredicates returns the predicates on identifiers of a MATCH clause.
 func matchIDPredicates(clauses []Clause, index int) map[string]IDPredicate {
 	match, ok := clauses[index].(MatchClause)
 	if !ok {
 		return nil
 	}
+	return extractIDPredicates(match.Patterns, whereOfMatch(clauses, index))
+}
+
+// whereOfMatch returns the predicate of a MATCH clause, which can be the next
+// clause.
+func whereOfMatch(clauses []Clause, index int) Expr {
+	match := clauses[index].(MatchClause)
 	where := match.Where
 	if where == nil && index+1 < len(clauses) {
 		switch filter := clauses[index+1].(type) {
@@ -36,7 +42,7 @@ func matchIDPredicates(clauses []Clause, index int) map[string]IDPredicate {
 			}
 		}
 	}
-	return extractIDPredicates(match.Patterns, where)
+	return where
 }
 
 // extractIDPredicates returns the predicates that give the identifiers of
@@ -187,6 +193,49 @@ func (p IDPredicate) id(value any) (uint64, bool) {
 	return 0, false
 }
 
+// candidatesDependOnRow tells whether an identifier or an index finds other
+// elements for a variable in each row.
+func (ctx *EvalCtx) candidatesDependOnRow(variable string) bool {
+	if _, exists := ctx.idPredicates[variable]; exists {
+		return true
+	}
+	depends := func(value Expr) bool {
+		if in, ok := value.(indexMembershipInExpr); ok {
+			value = in.expression
+		}
+		return value != nil && !authorizationConstantExpr(value)
+	}
+	for _, values := range []map[string]Expr{ctx.indexPredicates[variable], ctx.indexMembershipPredicates[variable]} {
+		for _, value := range values {
+			if depends(value) {
+				return true
+			}
+		}
+	}
+	for _, predicate := range ctx.rangeIndexPredicates[variable] {
+		if depends(predicate.Value) || depends(predicate.SecondValue) {
+			return true
+		}
+	}
+	return false
+}
+
+// comparesWithNull tells whether a property of a pattern has to be equal to a
+// value that is null in this row, so that no element matches.
+func (ctx *EvalCtx) comparesWithNull(r row, properties ...map[string]Expr) bool {
+	for _, values := range properties {
+		for _, value := range values {
+			if !valueKnownBefore(value, nil) {
+				continue
+			}
+			if known, err := evalExpr(r, ctx, value); err == nil && known == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (ctx *EvalCtx) idsOf(variable string, r row) ([]uint64, bool) {
 	predicate, exists := ctx.idPredicates[variable]
 	if !exists || ctx.scanHintVariables[variable] || ctx.scanHintRelationshipVars[variable] {
@@ -273,4 +322,10 @@ func seeksRelationshipByID(pattern Pattern) bool {
 	}
 	relationship, ok := pattern.Elements[1].(RelElem)
 	return ok && !relationship.VarLength
+}
+
+// valueKnownBefore tells whether an index can use a value: it is a constant, or
+// each input row of a match that binds these variables has one.
+func valueKnownBefore(value Expr, bound map[string]bool) bool {
+	return authorizationConstantExpr(value) || knownBefore(value, bound)
 }

@@ -52,3 +52,19 @@ func TestPlansOfSubqueriesStartAtOuterVariables(t *testing.T) {
 		t.Errorf("input of the subquery = %v", input["operatorType"])
 	}
 }
+
+func TestPlansShowSeeksForValuesOfRows(t *testing.T) {
+	g, _ := ringGraph(t, 1500)
+	for query, want := range map[string]string{
+		"UNWIND $rows AS row MATCH (a:A) WHERE a.id = row.id RETURN a":   "NodeIndexSeek a:A(id = row.id) range index ids; Unwind",
+		"UNWIND $rows AS row MATCH (a:A {id: row.id})-[r]->() RETURN r":  "Expand(All) (a)-[r]->(); NodeIndexSeek a:A(id = row.id) range index ids; Unwind",
+		"UNWIND $rows AS row MATCH ()-[r]->(a:A {id: row.id}) RETURN r":  "Expand(All) (a)<-[r]-(); NodeIndexSeek a:A(id = row.id) range index ids; Unwind",
+		"UNWIND $rows AS row MATCH (a:A) WHERE a.id > row.id RETURN a":   "NodeIndexSeekByRange RANGE INDEX a:A(id) WHERE id > row.id; Unwind",
+		"UNWIND $rows AS row MATCH (a:A) WHERE a.id IN row.ids RETURN a": "NodeIndexSeek a:A(id IN [row.ids]) range index ids; Unwind",
+		"OPTIONAL MATCH (a:A) WHERE a.id = 5 RETURN a":                   "Optional; NodeIndexSeek a:A(id = 5) range index ids",
+	} {
+		if got := planBelowResults(t, g, query); got != want {
+			t.Errorf("%s\n got %s\nwant %s", query, got, want)
+		}
+	}
+}

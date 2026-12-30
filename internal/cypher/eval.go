@@ -413,13 +413,16 @@ type EvalCtx struct {
 	indexPredicates           map[string]map[string]Expr
 	indexMembershipPredicates map[string]map[string]Expr
 	idPredicates              map[string]IDPredicate
-	rangeIndexPredicates      map[string]map[string]IndexRangePredicate
-	rangeIndexOrder           *IndexOrder
-	orderedPathNodeIDs        []IndexOrderTieBreaker
-	spatialIndexPredicates    map[string]map[string]SpatialIndexPredicate
-	scanHintVariables         map[string]bool
-	scanHintRelationshipVars  map[string]bool
-	plannerHashJoinScanVar    string
+	// planning makes the values that only a row has known to index lookups.
+	planning                 bool
+	planned                  map[string]bool // the variables that the planned match binds
+	rangeIndexPredicates     map[string]map[string]IndexRangePredicate
+	rangeIndexOrder          *IndexOrder
+	orderedPathNodeIDs       []IndexOrderTieBreaker
+	spatialIndexPredicates   map[string]map[string]SpatialIndexPredicate
+	scanHintVariables        map[string]bool
+	scanHintRelationshipVars map[string]bool
+	plannerHashJoinScanVar   string
 	// quantifiedPruneWhere is the enclosing MATCH predicate. allReduce over a
 	// quantified-path group variable can reject a prefix before expanding it.
 	quantifiedPruneWhere Expr
