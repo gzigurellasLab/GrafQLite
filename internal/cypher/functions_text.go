@@ -40,6 +40,9 @@ func fnRangeWithCancel(args []any, cancelled func() error) (any, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("cypher: range() takes two or three arguments")
 	}
+	if len(args) == 3 && args[2] == int64(0) {
+		return nil, argumentError("range() step cannot be zero")
+	}
 	start, ok1 := args[0].(int64)
 	end, ok2 := args[1].(int64)
 	if !ok1 || !ok2 {
@@ -52,9 +55,6 @@ func fnRangeWithCancel(args []any, cancelled func() error) (any, error) {
 			return nil, typeError("range() step must be an integer")
 		}
 		step = s
-		if step == 0 {
-			return nil, fmt.Errorf("cypher: range() step cannot be zero")
-		}
 	}
 	var out []any
 	for i := start; step > 0 && i <= end || step < 0 && i >= end; {
@@ -582,24 +582,13 @@ func fnNormalize(args []any) (any, error) {
 	}
 	form := norm.NFC
 	if len(args) == 2 {
-		if args[1] == nil {
-			return nil, fmt.Errorf("cypher: normalize() form must be NFC, NFD, NFKC, or NFKD")
-		}
-		name, ok := args[1].(string)
-		if !ok {
-			return nil, fmt.Errorf("cypher: normalize() form must be a normalization keyword, got %s", describe(args[1]))
-		}
-		switch strings.ToUpper(name) {
-		case "NFC":
-			form = norm.NFC
+		switch args[1] {
 		case "NFD":
 			form = norm.NFD
 		case "NFKC":
 			form = norm.NFKC
 		case "NFKD":
 			form = norm.NFKD
-		default:
-			return nil, fmt.Errorf("cypher: normalize() form must be NFC, NFD, NFKC, or NFKD, got %q", name)
 		}
 	}
 	if args[0] == nil {

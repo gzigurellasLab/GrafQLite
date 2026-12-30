@@ -773,8 +773,7 @@ func boltErrorCode(err error) string {
 		strings.Contains(msg, "cypher: procedure ") && strings.Contains(msg, " argument(s), got "),
 		strings.Contains(msg, "() takes at least"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "limit/skip "),
-		strings.Contains(msg, "range() step cannot be zero"):
+	case strings.Contains(msg, "limit/skip "):
 		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "cannot be stored in properties"):
 		return "Neo.ClientError.Statement.TypeError"

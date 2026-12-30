@@ -3,6 +3,7 @@ package cypher
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -1187,10 +1188,11 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		for {
 			metricArgument := (lower == "vector_distance" && len(call.Args) == 2) || (lower == "vector_norm" && len(call.Args) == 1)
 			coordinateTypeArgument := lower == "vector" && len(call.Args) == 2
-			normalizationFormArgument := lower == "normalize" && len(call.Args) == 1
 			var a Expr
 			var err error
-			if (metricArgument || coordinateTypeArgument || normalizationFormArgument) && (p.at(tIdent) || p.at(tKeyword)) {
+			if lower == "normalize" && len(call.Args) == 1 {
+				a, err = p.parseNormalForm()
+			} else if (metricArgument || coordinateTypeArgument) && (p.at(tIdent) || p.at(tKeyword)) {
 				a = LitExpr{Val: strings.ToUpper(p.next().text)}
 			} else {
 				a, err = p.parseExpr()
@@ -1211,6 +1213,18 @@ func (p *parser) parseCall(name string) (Expr, error) {
 	}
 	return call, nil
 }
+
+// parseNormalForm reads the second argument of normalize(), which is a keyword.
+func (p *parser) parseNormalForm() (Expr, error) {
+	word := p.next()
+	form := strings.ToUpper(word.text)
+	if word.kind != tIdent && word.kind != tKeyword || word.quoted || !slices.Contains(normalForms, form) || !p.at(tRParen) {
+		return nil, fmt.Errorf("cypher: invalid normal form, expected NFC, NFD, NFKC or NFKD")
+	}
+	return LitExpr{Val: form}, nil
+}
+
+var normalForms = []string{"NFC", "NFD", "NFKC", "NFKD"}
 
 // parseTrimCall handles both the simple trim(input) spelling and Cypher's
 // grammar form trim([LEADING|TRAILING|BOTH] [characters] FROM input).
