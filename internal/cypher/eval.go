@@ -751,8 +751,6 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 			return nil, fmt.Errorf("cypher: missing parameter $%s", v.Name)
 		}
 		return val, nil
-	case StarExpr:
-		return nil, fmt.Errorf("cypher: '*' is only valid in RETURN * or count(*)")
 	case VarExpr:
 		val, ok := r[v.Name]
 		if !ok {

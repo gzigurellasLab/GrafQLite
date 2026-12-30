@@ -748,9 +748,6 @@ func (p *parser) parsePrimary() (Expr, error) {
 		return p.parseMapExpr()
 	case tIdent:
 		return p.parseNamed()
-	case tStar:
-		p.pos++
-		return StarExpr{}, nil
 	}
 	return nil, fmt.Errorf("cypher: unexpected %s in expression", t.String())
 }
