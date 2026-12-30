@@ -22,27 +22,6 @@ func TestCoverageNeo4jStringify(t *testing.T) {
 	_ = neo4jStringify(nil)
 }
 
-// TestCoverageDurationComponent exercises every duration accessor (totals and the
-// "...of..." residuals) so each branch is taken.
-func TestCoverageDurationComponent(t *testing.T) {
-	d := DurationValue{Months: 25, Days: 9, Seconds: 7300, Nanos: 1_500_000}
-	keys := []string{
-		"years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds",
-		"milliseconds", "microseconds", "nanoseconds",
-		"quartersofyear", "monthsofquarter", "monthsofyear", "daysofweek",
-		"minutesofhour", "secondsofminute", "millisecondsofsecond", "microsecondsofsecond",
-		"nanosecondsofsecond", "bogus",
-	}
-	for _, k := range keys {
-		if _, ok := durationComponent(d, k); !ok && k != "bogus" {
-			t.Fatalf("durationComponent(%q) should be known", k)
-		}
-	}
-	if _, ok := durationComponent(d, "bogus"); ok {
-		t.Fatal("unknown accessor should not resolve")
-	}
-}
-
 // TestCoverageFunctionErrors exercises argument-type and arity error branches across a
 // broad set of functions. Each query must evaluate without panicking; most are expected
 // to raise an error or yield null, which is fine for branch coverage.

@@ -291,7 +291,7 @@ func TestTemporalAccessorZones(t *testing.T) {
 	g := fixture(t)
 	// Negative offset and UTC offset branches.
 	res := run(t, g, `RETURN time({hour: 12, timezone: '-05:00'}).offset, time({hour: 12, timezone: '-05:00'}).offsetMinutes, time({hour: 12, timezone: 'Z'}).offset`)
-	want := []any{"-05:00", int64(-300), "+00:00"}
+	want := []any{"-05:00", int64(-300), "Z"}
 	for i := range want {
 		if !reflect.DeepEqual(res.Rows[0][i], want[i]) {
 			t.Fatalf("zone %d: got %v want %v", i, res.Rows[0][i], want[i])

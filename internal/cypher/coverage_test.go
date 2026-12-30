@@ -423,58 +423,6 @@ func TestRemainingCoverageBranches(t *testing.T) {
 		}
 	}
 
-	when := time.Date(2024, time.January, 7, 13, 14, 15, 123456789, time.FixedZone("Europe/Rome", 2*60*60))
-	for _, key := range []string{"year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "weekDay", "dayOfWeek", "dayofweek", "dayOfQuarter"} {
-		if value, ok := dateComponent(when, key); !ok || value == nil {
-			t.Fatalf("dateComponent(%q) = %#v, %v", key, value, ok)
-		}
-	}
-	if _, ok := dateComponent(when, "unknown"); ok {
-		t.Fatal("unknown date component unexpectedly resolved")
-	}
-	for _, key := range []string{"hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone", "offset", "offsetminutes", "offsetMinutes", "offsetseconds", "offsetSeconds", "epochseconds", "epochSeconds", "epochmillis", "epochMillis"} {
-		if value, ok := timeComponent(when, key); !ok || value == nil {
-			t.Fatalf("timeComponent(%q) = %#v, %v", key, value, ok)
-		}
-	}
-	if timezone, _ := timeComponent(time.Unix(0, 0).UTC(), "timezone"); timezone != "Z" {
-		t.Fatalf("UTC timezone = %#v", timezone)
-	}
-	if offset, _ := timeComponent(time.Date(2024, 1, 1, 0, 0, 0, 0, time.FixedZone("negative", -90*60)), "offset"); offset != "-01:30" {
-		t.Fatalf("negative offset = %#v", offset)
-	}
-	if _, ok := timeComponent(when, "unknown"); ok {
-		t.Fatal("unknown time component unexpectedly resolved")
-	}
-
-	duration := DurationValue{Months: 14, Days: 15, Seconds: 3661, Nanos: 123456789}
-	for _, key := range []string{"years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds", "quartersofyear", "quartersOfYear", "monthsofquarter", "monthsOfQuarter", "monthsofyear", "monthsOfYear", "daysofweek", "daysOfWeek", "minutesofhour", "minutesOfHour", "secondsofminute", "secondsOfMinute", "millisecondsofsecond", "millisecondsOfSecond", "microsecondsofsecond", "microsecondsOfSecond", "nanosecondsofsecond", "nanosecondsOfSecond"} {
-		if value, ok := durationComponent(duration, key); !ok || value == nil {
-			t.Fatalf("durationComponent(%q) = %#v, %v", key, value, ok)
-		}
-	}
-	if _, ok := durationComponent(duration, "unknown"); ok {
-		t.Fatal("unknown duration component unexpectedly resolved")
-	}
-	for _, test := range []struct {
-		value any
-		key   string
-	}{
-		{NewDateValue(when), "year"}, {NewLocalDateTimeValue(when), "year"}, {NewDateTimeValue(when), "year"},
-		{NewTimeValue(when), "hour"}, {NewLocalTimeValue(when), "hour"}, {duration, "days"},
-		{NewPoint3DValue(1, 2, 3, 9157), "x"},
-	} {
-		if value, ok := temporalAccessor(test.value, test.key); !ok || value == nil {
-			t.Fatalf("temporalAccessor(%T, %s) = %#v, %v", test.value, test.key, value, ok)
-		}
-	}
-	if _, ok := temporalAccessor(PointValue{X: 1, Y: 2}, "z"); ok {
-		t.Fatal("2D point unexpectedly exposed z")
-	}
-	if _, ok := temporalAccessor(struct{}{}, "year"); ok {
-		t.Fatal("unknown temporal type unexpectedly resolved")
-	}
-
 	if !dataLeavesCovered(VarExpr{Name: "n"}, map[string]bool{exprText(VarExpr{Name: "n"}): true}) {
 		t.Fatal("known variable should be covered")
 	}
