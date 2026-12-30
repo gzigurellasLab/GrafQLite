@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"reflect"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -37,11 +36,14 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 	}
 	written := make(map[string]bool, len(items))
 	for i, item := range items {
-		key, err := updatedKey(ctx, r, "SET", item.Key, item.DynamicKey)
+		key, err := updatedKey(ctx, r, item.Key, item.DynamicKey)
 		if err != nil {
 			return err
 		}
 		delta := assignments[i].delta
+		if !validTokenName(key) && assignments[i].value != nil {
+			return &TokenNameError{key}
+		}
 		if written[key] {
 			delta = nil // it replaces the value that was just written
 		}
@@ -103,25 +105,9 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta an
 		}
 		ctx.recordDBHits(1)
 	default:
-		return fmt.Errorf("cypher: SET property target must be a node or relationship, got %s", describe(target))
+		return notAnEntity(target)
 	}
 	return nil
-}
-
-// updatedKey returns the name of the property that SET or REMOVE changes.
-func updatedKey(ctx *EvalCtx, r row, clause, key string, dynamicKey Expr) (string, error) {
-	if dynamicKey == nil {
-		return key, nil
-	}
-	value, err := evalExpr(r, ctx, dynamicKey)
-	if err != nil {
-		return "", err
-	}
-	key, ok := value.(string)
-	if !ok {
-		return "", fmt.Errorf("cypher: dynamic %s property key must evaluate to STRING", clause)
-	}
-	return key, nil
 }
 
 // additivePropertyDelta returns the number that SET n.k = n.k + number adds.
@@ -171,9 +157,9 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if err != nil {
 		return err
 	}
-	m, ok := propertiesForSetAll(val)
-	if !ok {
-		return fmt.Errorf("cypher: SET = requires a map, got %s", describe(val))
+	m, err := copiedProperties(val)
+	if err != nil {
+		return err
 	}
 	cleaned := make(graph.Properties, len(m))
 	for k, v := range m {
@@ -209,7 +195,7 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		}
 		RecordQueryProgress(ctx.params, "propertiesSet", int64(propertyChanges))
 	default:
-		return fmt.Errorf("cypher: SET target must be a node or relationship, got %s", describe(tv))
+		return notAnEntity(tv)
 	}
 	return nil
 }
@@ -225,21 +211,6 @@ func propertyKeyUnionSize(current, replacement graph.Properties) int {
 	return len(keys)
 }
 
-// propertiesForSetAll normalizes the two equivalent Cypher RHS forms accepted by SET =:
-// a literal/map expression or another node/relationship whose properties are copied.
-func propertiesForSetAll(value any) (map[string]any, bool) {
-	switch v := value.(type) {
-	case map[string]any:
-		return v, true
-	case *graph.Node:
-		return map[string]any(v.Props), true
-	case *graph.Relationship:
-		return map[string]any(v.Props), true
-	default:
-		return nil, false
-	}
-}
-
 // addNodeLabelsItem applies SET n += labels (or SET labels(n) = ...): it adds each label to the target node. A null target is ignored (Neo4j behavior).
 func addNodeLabelsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	tv, err := evalExpr(r, ctx, it.Target)
@@ -251,7 +222,7 @@ func addNodeLabelsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	}
 	n, ok := tv.(*graph.Node)
 	if !ok {
-		return fmt.Errorf("cypher: SET labels target must be a node, got %s", describe(tv))
+		return notANode(tv)
 	}
 	addedLabels := int64(0)
 	seenLabels := make(map[string]bool, len(n.Labels)+len(it.Labels))
@@ -311,9 +282,9 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if err != nil {
 		return err
 	}
-	m, ok := val.(map[string]any)
-	if !ok {
-		return fmt.Errorf("cypher: SET += requires a map, got %s", describe(val))
+	m, err := copiedProperties(val)
+	if err != nil {
+		return err
 	}
 	switch t := tv.(type) {
 	case *graph.Node:
@@ -354,7 +325,7 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
 	default:
-		return fmt.Errorf("cypher: SET target must be a node or relationship, got %s", describe(tv))
+		return notAnEntity(tv)
 	}
 	return nil
 }

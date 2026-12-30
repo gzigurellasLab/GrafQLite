@@ -410,6 +410,9 @@ func analyzeClause(s *semScope, c Clause) error {
 					return err
 				}
 			}
+			if err := checkSetTypes(s, it); err != nil {
+				return err
+			}
 		}
 	case RemoveClause:
 		for _, it := range v.Items {
@@ -425,6 +428,9 @@ func analyzeClause(s *semScope, c Clause) error {
 				if err := checkExpr(s, label); err != nil {
 					return err
 				}
+			}
+			if err := checkRemoveTypes(s, it); err != nil {
+				return err
 			}
 		}
 	case DeleteClause:
@@ -1221,6 +1227,9 @@ func analyzeMerge(s *semScope, m MergeClause) error {
 					return err
 				}
 			}
+		}
+		if err := checkSetTypes(s, it); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -545,6 +545,10 @@ func boltErrorCode(err error) string {
 	if errors.As(err, &typ) {
 		return "Neo.ClientError.Statement.TypeError"
 	}
+	var token *cypher.TokenNameError
+	if errors.As(err, &token) {
+		return "Neo.ClientError.Schema.TokenNameError"
+	}
 	if errors.Is(err, storage.ErrConflict) {
 		return "Neo.TransientError.Transaction.Outdated" // drivers run the transaction again
 	}
