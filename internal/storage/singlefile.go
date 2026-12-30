@@ -257,7 +257,7 @@ func (s *SingleFileStore) load() error {
 			return fmt.Errorf("storage: unknown single-file frame kind %d", frame.kind)
 		}
 	}
-	s.g.BuildIndex()
+	s.g.Publish()
 	// A process cannot retain an open transaction across a close/reopen. Treat
 	// the recovered graph as the baseline version for all its existing entities;
 	// commits made after open then track precise per-entity conflicts in memory.
@@ -512,7 +512,7 @@ func (s *SingleFileStore) commitLockedWithChanges(ms []Mutation, changes []byte)
 	if err := ApplyMutations(next, ms); err != nil {
 		return err
 	}
-	next.BuildIndex()
+	next.Publish()
 	payload := MarshalMutations(ms)
 	frameKind := singleMutationKind
 	if changes != nil {

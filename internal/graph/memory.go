@@ -1,58 +1,99 @@
 package graph
 
 import (
-	"sort"
+	"cmp"
+	"maps"
+	"slices"
 	"sync"
+
+	"github.com/tidwall/btree"
 )
 
-// InMemoryStorage is the default, fully in-memory implementation of StorageEngine. It holds every node and
-// relationship plus the label/type/adjacency/secondary indexes as maps keyed by ID. Its behaviour is identical
-// to the pre-refactor Graph (which now delegates here), so the openCypher TCK stays green. A disk backend can be
-// swapped in later behind the same interface without touching the Cypher executor or this type's callers.
+// InMemoryStorage is the default, fully in-memory implementation of StorageEngine.
+//
+// The versions of a graph share what did not change: a clone copies only the
+// parts of the trees that it writes. An element in a tree never changes. The
+// first access to it through a storage that is not published makes a copy for
+// this storage, so that a caller that holds an element sees later writes to it.
 type InMemoryStorage struct {
-	nodes       map[uint64]*Node
-	rels        map[uint64]*Relationship
-	byEndpoints map[relationshipEndpoints]map[uint64]struct{}
-	vectors     map[uint64][]float32 // first-class vector entities keyed by node ID (embeddings)
-	ann         *annCache            // lazily-built HNSW index over vectors; invalidated on any vector mutation
-	byLabel     map[string]map[uint64]struct{}
-	byType      map[string]map[uint64]struct{}
-	typeOrder   map[string]int
-	nextTypeID  int
-	out         map[uint64]map[uint64]uint64 // start -> relID -> end
-	in          map[uint64]map[uint64]uint64 // end   -> relID -> start
-	nextNodeID  uint64
-	nextRelID   uint64
+	nodes elements[Node]
+	rels  elements[Relationship]
 
-	propIndex        propIdx                              // derived label->key->valueKey->nodeIDs; nil until built
-	propValues       map[string]map[string]map[string]any // decoded distinct values for ordered range candidate selection
-	propOrder        map[string]map[string][]propertyValueEntry
+	out     *btree.BTreeG[incidence]
+	in      *btree.BTreeG[incidence]
+	byLabel sharedTrees[string, *btree.Set[uint64]]
+	byType  sharedTrees[string, *btree.Set[uint64]]
+
+	typeOrder  map[string]int
+	nextNodeID uint64
+	nextRelID  uint64
+
+	vectors        *btree.Map[uint64, []float32] // embeddings by node ID
+	changedVectors *btree.Set[uint64]
+	ann            *annCache // the HNSW indexes of these vectors
+
+	// published marks a version that concurrent readers use.
+	published bool
+	// origin identifies the published version that the changed elements of all
+	// storages with the same origin refer to.
+	origin *int
+
+	nodeIndex propertyIndex
+	relIndex  propertyIndex
+
 	textIndexMu      *sync.Mutex
 	textNodes        map[string]memoryTextPostings
+	textRels         map[string]memoryTextPostings
+	spatialMu        *sync.Mutex
 	spatialNodeIndex map[string][]spatialValueEntry
 	spatialRelIndex  map[string][]spatialValueEntry
-	spatialMu        *sync.Mutex
-	relPropIndex     propIdx // derived type->key->valueKey->relationshipIDs; nil until built
-	relPropValues    map[string]map[string]map[string]any
-	relPropOrder     map[string]map[string][]propertyValueEntry
-	textRels         map[string]memoryTextPostings
+}
+
+// incidence is a relationship at one of its ends. A tree orders the
+// relationships of a node by the other end, and then by ID.
+type incidence struct{ node, other, rel uint64 }
+
+func incidenceLess(a, b incidence) bool {
+	return cmp.Or(cmp.Compare(a.node, b.node), cmp.Compare(a.other, b.other), cmp.Compare(a.rel, b.rel)) < 0
+}
+
+func newIncidences() *btree.BTreeG[incidence] {
+	return btree.NewBTreeGOptions(incidenceLess, btree.Options{NoLocks: true})
 }
 
 func newInMemory() *InMemoryStorage {
 	return &InMemoryStorage{
-		nodes:       map[uint64]*Node{},
-		rels:        map[uint64]*Relationship{},
-		byEndpoints: map[relationshipEndpoints]map[uint64]struct{}{},
-		vectors:     map[uint64][]float32{},
-		byLabel:     map[string]map[uint64]struct{}{},
-		byType:      map[string]map[uint64]struct{}{},
-		typeOrder:   map[string]int{},
-		out:         map[uint64]map[uint64]uint64{},
-		in:          map[uint64]map[uint64]uint64{},
-		ann:         newAnnCache(),
-		textIndexMu: &sync.Mutex{},
-		spatialMu:   &sync.Mutex{},
+		nodes:          newElements[Node](),
+		rels:           newElements[Relationship](),
+		out:            newIncidences(),
+		in:             newIncidences(),
+		typeOrder:      map[string]int{},
+		vectors:        &btree.Map[uint64, []float32]{},
+		changedVectors: &btree.Set[uint64]{},
+		ann:            newAnnCache(),
+		origin:         new(int),
+		textIndexMu:    &sync.Mutex{},
+		spatialMu:      &sync.Mutex{},
 	}
+}
+
+// incident calls visit for the relationships at one end of a node, ordered by
+// their other end.
+func incident(tree *btree.BTreeG[incidence], node uint64, visit func(other, rel uint64)) {
+	tree.Ascend(incidence{node: node}, func(at incidence) bool {
+		if at.node == node {
+			visit(at.other, at.rel)
+		}
+		return at.node == node
+	})
+}
+
+func hasIncident(tree *btree.BTreeG[incidence], node uint64) (found bool) {
+	tree.Ascend(incidence{node: node}, func(at incidence) bool {
+		found = at.node == node
+		return false
+	})
+	return found
 }
 
 // GetRelationshipTypeGroupsBefore reports how many distinct incident type
@@ -64,19 +105,12 @@ func (s *InMemoryStorage) GetRelationshipTypeGroupsBefore(id uint64, typ string)
 		return 0
 	}
 	seen := make(map[string]struct{})
-	for relID := range s.out[id] {
-		if relationship := s.rels[relID]; relationship != nil {
-			if order, exists := s.typeOrder[relationship.Type]; exists && order < targetOrder {
+	for _, tree := range []*btree.BTreeG[incidence]{s.out, s.in} {
+		incident(tree, id, func(_, relID uint64) {
+			if relationship := s.GetRel(relID); s.typeOrder[relationship.Type] < targetOrder {
 				seen[relationship.Type] = struct{}{}
 			}
-		}
-	}
-	for relID := range s.in[id] {
-		if relationship := s.rels[relID]; relationship != nil {
-			if order, exists := s.typeOrder[relationship.Type]; exists && order < targetOrder {
-				seen[relationship.Type] = struct{}{}
-			}
-		}
+		})
 	}
 	return int64(len(seen))
 }
@@ -91,196 +125,91 @@ func NewEngine() StorageEngine { return newInMemory() }
 
 // --- Reads ---------------------------------------------------------------
 
-func (s *InMemoryStorage) GetNode(id uint64) *Node { return s.nodes[id] }
+func (s *InMemoryStorage) GetNode(id uint64) *Node { return s.nodes.get(id, s.published) }
 
 // GetRel returns the relationship with the given ID, or nil.
-func (s *InMemoryStorage) GetRel(id uint64) *Relationship { return s.rels[id] }
+func (s *InMemoryStorage) GetRel(id uint64) *Relationship { return s.rels.get(id, s.published) }
 
-func (s *InMemoryStorage) NodeCount() int     { return len(s.nodes) }
-func (s *InMemoryStorage) RelCount() int      { return len(s.rels) }
+func (s *InMemoryStorage) NodeCount() int     { return s.nodes.tree.Len() }
+func (s *InMemoryStorage) RelCount() int      { return s.rels.tree.Len() }
 func (s *InMemoryStorage) NextNodeID() uint64 { return s.nextNodeID }
 func (s *InMemoryStorage) NextRelID() uint64  { return s.nextRelID }
 
-// ScanNodesByLabel returns the IDs of all nodes carrying label.
+// ScanNodesByLabel returns the IDs of all nodes carrying label, in order.
 func (s *InMemoryStorage) ScanNodesByLabel(label string) []uint64 {
-	ids := make([]uint64, 0, len(s.byLabel[label]))
-	for id := range s.byLabel[label] {
-		ids = append(ids, id)
-	}
-	if len(ids) > 1 {
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	}
-	return ids
+	return sortedIDs(s.byLabel.trees[label])
 }
 
-// ScanRelsByType returns the IDs of all relationships of type typ.
-func (s *InMemoryStorage) ScanRelsByType(typ string) []uint64 {
-	ids := make([]uint64, 0, len(s.byType[typ]))
-	for id := range s.byType[typ] {
-		ids = append(ids, id)
-	}
-	if len(ids) > 1 {
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	}
-	return ids
-}
+// ScanRelsByType returns the IDs of all relationships of type typ, in order.
+func (s *InMemoryStorage) ScanRelsByType(typ string) []uint64 { return sortedIDs(s.byType.trees[typ]) }
 
-// AllNodeIDs returns the IDs of every node currently in the storage, sorted for deterministic output.
-func (s *InMemoryStorage) AllNodeIDs() []uint64 {
-	ids := make([]uint64, 0, len(s.nodes))
-	for id := range s.nodes {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
-}
+// AllNodeIDs returns the IDs of all nodes, in order.
+func (s *InMemoryStorage) AllNodeIDs() []uint64 { return s.nodes.tree.Keys() }
 
-// AllRelIDs returns the IDs of every relationship currently in the storage, sorted for deterministic output.
-func (s *InMemoryStorage) AllRelIDs() []uint64 {
-	ids := make([]uint64, 0, len(s.rels))
-	for id := range s.rels {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
-}
+// AllRelIDs returns the IDs of all relationships, in order.
+func (s *InMemoryStorage) AllRelIDs() []uint64 { return s.rels.tree.Keys() }
 
-// Nodes returns all nodes in unspecified order.
-func (s *InMemoryStorage) Nodes() []*Node {
-	out := make([]*Node, 0, len(s.nodes))
-	for _, n := range s.nodes {
-		out = append(out, n)
-	}
-	if len(out) > 1 {
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	}
-	return out
-}
+// Nodes returns all nodes in the order of their IDs.
+func (s *InMemoryStorage) Nodes() []*Node { return s.nodes.all(s.published) }
 
-// Rels returns all relationships in unspecified order.
-func (s *InMemoryStorage) Rels() []*Relationship {
-	out := make([]*Relationship, 0, len(s.rels))
-	for _, r := range s.rels {
-		out = append(out, r)
-	}
-	if len(out) > 1 {
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	}
-	return out
-}
+// Rels returns all relationships in the order of their IDs.
+func (s *InMemoryStorage) Rels() []*Relationship { return s.rels.all(s.published) }
 
 // Labels returns the distinct labels present in the storage, sorted.
-func (s *InMemoryStorage) Labels() []string {
-	ls := make([]string, 0, len(s.byLabel))
-	for l := range s.byLabel {
-		ls = append(ls, l)
-	}
-	sort.Strings(ls)
-	return ls
-}
+func (s *InMemoryStorage) Labels() []string { return slices.Sorted(maps.Keys(s.byLabel.trees)) }
 
 // Types returns the distinct relationship types present, sorted.
-func (s *InMemoryStorage) Types() []string {
-	ts := make([]string, 0, len(s.byType))
-	for t := range s.byType {
-		ts = append(ts, t)
-	}
-	sort.Strings(ts)
-	return ts
-}
+func (s *InMemoryStorage) Types() []string { return slices.Sorted(maps.Keys(s.byType.trees)) }
 
 // GetNeighbors returns relationships touching id in the given direction, optionally filtered by relationship type
 // (empty matches any). For Either both orientations are returned and r.Start/End reflect the stored orientation.
 func (s *InMemoryStorage) GetNeighbors(id uint64, dir Direction, typ string) []*Relationship {
-	var out []*Relationship
-	collect := func(edgeMap map[uint64]uint64) {
-		for relID := range edgeMap {
-			if typ != "" && s.rels[relID].Type != typ {
-				continue
-			}
-			out = append(out, s.rels[relID])
+	var found []*Relationship
+	collect := func(relID uint64) {
+		if relationship := s.GetRel(relID); typ == "" || relationship.Type == typ {
+			found = append(found, relationship)
 		}
 	}
-	switch dir {
-	case Outgoing:
-		collect(s.out[id])
-	case Incoming:
-		collect(s.in[id])
-	default: // Either: dedupe by relID
-		seen := make(map[uint64]struct{})
-		for relID := range s.out[id] {
-			if typ == "" || s.rels[relID].Type == typ {
-				seen[relID] = struct{}{}
-				out = append(out, s.rels[relID])
-			}
-		}
-		for relID := range s.in[id] {
-			if _, ok := seen[relID]; ok {
-				continue
-			}
-			if typ == "" || s.rels[relID].Type == typ {
-				out = append(out, s.rels[relID])
-			}
-		}
+	if dir != Incoming {
+		incident(s.out, id, func(_, relID uint64) { collect(relID) })
 	}
-	if len(out) > 1 {
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if dir != Outgoing {
+		incident(s.in, id, func(other, relID uint64) {
+			if dir == Incoming || other != id { // a loop is also outgoing
+				collect(relID)
+			}
+		})
 	}
-	return out
+	sortByID(found)
+	return found
 }
 
-type relationshipEndpoints struct {
-	start uint64
-	end   uint64
+func sortByID(relationships []*Relationship) {
+	slices.SortFunc(relationships, func(a, b *Relationship) int { return cmp.Compare(a.ID, b.ID) })
 }
 
 // GetRelationshipsBetween returns only the relationships connecting the two
-// supplied endpoints in the requested pattern direction. The endpoint index
-// avoids scanning unrelated relationships on a bound-endpoint expansion.
+// supplied endpoints in the requested pattern direction, without reading the
+// other relationships of the nodes.
 func (s *InMemoryStorage) GetRelationshipsBetween(start, end uint64, dir Direction, typ string) []*Relationship {
-	ids := make(map[uint64]struct{})
-	collect := func(pair relationshipEndpoints) {
-		for id := range s.byEndpoints[pair] {
-			if relationship := s.rels[id]; relationship != nil && (typ == "" || relationship.Type == typ) {
-				ids[id] = struct{}{}
+	found := make([]*Relationship, 0)
+	collect := func(start, end uint64) {
+		s.out.Ascend(incidence{node: start, other: end}, func(at incidence) bool {
+			if at.node != start || at.other != end {
+				return false
 			}
-		}
+			if relationship := s.GetRel(at.rel); typ == "" || relationship.Type == typ {
+				found = append(found, relationship)
+			}
+			return true
+		})
 	}
-	switch dir {
-	case Outgoing:
-		collect(relationshipEndpoints{start: start, end: end})
-	case Incoming:
-		collect(relationshipEndpoints{start: end, end: start})
-	default:
-		collect(relationshipEndpoints{start: start, end: end})
-		if start != end {
-			collect(relationshipEndpoints{start: end, end: start})
-		}
+	if dir != Incoming {
+		collect(start, end)
 	}
-	ordered := make([]uint64, 0, len(ids))
-	for id := range ids {
-		ordered = append(ordered, id)
+	if dir == Incoming || dir == Either && start != end {
+		collect(end, start)
 	}
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
-	relationships := make([]*Relationship, 0, len(ordered))
-	for _, id := range ordered {
-		relationships = append(relationships, s.rels[id])
-	}
-	return relationships
-}
-
-func (s *InMemoryStorage) addRelationshipEndpointIndex(id, start, end uint64) {
-	pair := relationshipEndpoints{start: start, end: end}
-	if s.byEndpoints[pair] == nil {
-		s.byEndpoints[pair] = make(map[uint64]struct{})
-	}
-	s.byEndpoints[pair][id] = struct{}{}
-}
-
-func (s *InMemoryStorage) removeRelationshipEndpointIndex(id, start, end uint64) {
-	pair := relationshipEndpoints{start: start, end: end}
-	delete(s.byEndpoints[pair], id)
-	if len(s.byEndpoints[pair]) == 0 {
-		delete(s.byEndpoints, pair)
-	}
+	sortByID(found)
+	return found
 }

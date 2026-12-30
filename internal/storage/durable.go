@@ -179,7 +179,7 @@ func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine fu
 		return nil, fmt.Errorf("storage: open WAL writer: %w", err)
 	}
 	ds.log = log
-	g.BuildIndex()
+	g.Publish()
 	ds.snap.Store(&commitState{lsn: recLSN, g: g}) // publish the recovered state as one atomic version
 	opened = true
 	return ds, nil
@@ -259,7 +259,7 @@ func (ds *DurableStore) Commit(ms []Mutation) error {
 	if err := ApplyMutations(next, ms); err != nil {
 		return fmt.Errorf("storage: apply commit %d: %w", n, err)
 	}
-	next.BuildIndex() // readers of the published version must never build a shared index lazily
+	next.Publish() // readers of the published version must never build a shared index lazily
 	payload := MarshalMutations(ms)
 	if int64(len(payload)) > ds.limits.MaxMutationPayloadBytes {
 		return fmt.Errorf("storage: transaction payload is %d bytes; maximum is %d", len(payload), ds.limits.MaxMutationPayloadBytes)
@@ -368,7 +368,7 @@ func (ds *DurableStore) CommitTx(base uint64, delta []Mutation) error {
 	if ds.testAfterWAL != nil {
 		ds.testAfterWAL()
 	}
-	next.BuildIndex()
+	next.Publish()
 	for id := range writeSet {
 		ds.entityVersion[id] = n
 	}

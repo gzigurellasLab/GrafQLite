@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -43,112 +45,59 @@ func MutationEntityIDs(ms []Mutation) (nodes, relationships []uint64) {
 // order and deletions precede creations for a given entity kind, replaying the batch over any prior
 // snapshot reproduces after exactly.
 func DiffGraphs(before, after *graph.Graph) []Mutation {
-	var ms []Mutation
-
-	afterNodes := make(map[uint64]struct{}, len(after.AllNodeIDs()))
-	for _, id := range after.AllNodeIDs() {
-		afterNodes[id] = struct{}{}
-	}
-	beforeNodes := make(map[uint64]struct{}, len(before.AllNodeIDs()))
-	for _, id := range before.AllNodeIDs() {
-		beforeNodes[id] = struct{}{}
+	nodes, rels, vectors, known := graph.ChangedElements(before, after)
+	if !known {
+		nodes = union(before.AllNodeIDs(), after.AllNodeIDs())
+		rels = union(before.AllRelIDs(), after.AllRelIDs())
+		vectors = union(slices.Collect(maps.Keys(before.AllVectors())), slices.Collect(maps.Keys(after.AllVectors())))
 	}
 
-	// Nodes: emit deletions first (stable order), then creations/modifications.
-	var deletedNodes []uint64
-	for id := range beforeNodes {
-		if _, ok := afterNodes[id]; !ok {
-			deletedNodes = append(deletedNodes, id)
-		}
-	}
-	sort.Slice(deletedNodes, func(i, j int) bool { return deletedNodes[i] < deletedNodes[j] })
-	for _, id := range deletedNodes {
-		ms = append(ms, Mutation{Op: opDeleteNode, ID: id})
-	}
-
-	for _, id := range after.AllNodeIDs() { // sorted by AllNodeIDs
-		an := after.Node(id)
-		bn := before.Node(id)
-		if bn == nil {
+	var deletions, ms []Mutation
+	for _, id := range nodes {
+		bn, an := before.Node(id), after.Node(id)
+		switch {
+		case an == nil && bn != nil:
+			deletions = append(deletions, Mutation{Op: opDeleteNode, ID: id})
+		case an != nil && bn == nil:
 			ms = append(ms, Mutation{Op: opCreateNode, ID: id, Labels: copySlice(an.Labels), Props: an.Props})
-			continue
-		}
-		ms = append(ms, diffNodeProps(id, bn, an, before.PropertyDeltas(), after.PropertyDeltas())...)
-	}
-
-	afterRels := make(map[uint64]struct{}, len(after.AllRelIDs()))
-	for _, id := range after.AllRelIDs() {
-		afterRels[id] = struct{}{}
-	}
-	beforeRels := make(map[uint64]struct{}, len(before.AllRelIDs()))
-	for _, id := range before.AllRelIDs() {
-		beforeRels[id] = struct{}{}
-	}
-
-	var deletedRels []uint64
-	for id := range beforeRels {
-		if _, ok := afterRels[id]; !ok {
-			deletedRels = append(deletedRels, id)
+		case an != nil:
+			ms = append(ms, diffNodeProps(id, bn, an, before.PropertyDeltas(), after.PropertyDeltas())...)
 		}
 	}
-	sort.Slice(deletedRels, func(i, j int) bool { return deletedRels[i] < deletedRels[j] })
-	for _, id := range deletedRels {
-		ms = append(ms, Mutation{Op: opDeleteRel, ID: id})
-	}
+	all := append(deletions, ms...)
 
-	for _, id := range after.AllRelIDs() { // sorted by AllRelIDs
-		ar := after.Rel(id)
-		br := before.Rel(id)
-		if br == nil {
+	deletions, ms = nil, nil
+	for _, id := range rels {
+		br, ar := before.Rel(id), after.Rel(id)
+		switch {
+		case ar == nil && br != nil:
+			deletions = append(deletions, Mutation{Op: opDeleteRel, ID: id})
+		case ar != nil && br == nil:
 			ms = append(ms, Mutation{Op: opCreateRel, ID: id, Type: ar.Type, Start: ar.Start, End: ar.End, Props: ar.Props})
-			continue
+		case ar != nil:
+			ms = append(ms, diffRelProps(id, br, ar, before.PropertyDeltas(), after.PropertyDeltas())...)
 		}
-		ms = append(ms, diffRelProps(id, br, ar, before.PropertyDeltas(), after.PropertyDeltas())...)
 	}
+	all = append(append(all, deletions...), ms...)
 
-	// Vector entities: emit deletions first, then additions/changes (deterministic replay order).
-	ms = append(ms, diffVectors(before.AllVectors(), after.AllVectors())...)
-
-	return ms
+	deletions, ms = nil, nil
+	for _, id := range vectors {
+		bv, had := before.GetVector(id)
+		av, has := after.GetVector(id)
+		switch {
+		case had && !has:
+			deletions = append(deletions, Mutation{Op: opDeleteVector, ID: id})
+		case has && (!had || !slices.Equal(bv, av)):
+			ms = append(ms, Mutation{Op: opSetVector, ID: id, VecData: av})
+		}
+	}
+	return append(append(all, deletions...), ms...)
 }
 
-// vectorsEqual reports whether two vectors hold identical values (exact float32 equality), used to detect changed entities.
-func vectorsEqual(a, b []float32) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// diffVectors emits vector-entity mutations that take beforeVecs to afterVecs: deletions first, then additions/changes, each in stable order for deterministic replay.
-func diffVectors(beforeVecs, afterVecs map[uint64][]float32) []Mutation {
-	var ms []Mutation
-	var deleted []uint64
-	for id := range beforeVecs {
-		if _, ok := afterVecs[id]; !ok {
-			deleted = append(deleted, id)
-		}
-	}
-	sort.Slice(deleted, func(i, j int) bool { return deleted[i] < deleted[j] })
-	for _, id := range deleted {
-		ms = append(ms, Mutation{Op: opDeleteVector, ID: id})
-	}
-	var changed []uint64
-	for id, v := range afterVecs {
-		if old, ok := beforeVecs[id]; !ok || !vectorsEqual(old, v) {
-			changed = append(changed, id)
-		}
-	}
-	sort.Slice(changed, func(i, j int) bool { return changed[i] < changed[j] })
-	for _, id := range changed {
-		ms = append(ms, Mutation{Op: opSetVector, ID: id, VecData: afterVecs[id]})
-	}
-	return ms
+func union(a, b []uint64) []uint64 {
+	all := slices.Concat(a, b)
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // diffRelProps emits property mutations that take relationship br to ar. Relationships carry only properties (labels are node-only), so this is the relationship analogue of diffNodeProps minus label handling.

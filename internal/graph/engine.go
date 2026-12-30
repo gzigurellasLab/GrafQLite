@@ -55,20 +55,20 @@ type StorageEngine interface {
 	DeleteRel(id uint64)
 	DeleteNode(id uint64, detach bool) error
 
-	// Secondary index for equality point lookups and planner selectivity estimates. BuildIndex forces construction now so a
+	// Secondary index for equality point lookups and planner selectivity estimates. Publish forces construction now so a
 	// published version is read-only thereafter; the rest build lazily otherwise.
 	NodeIDsByLabelProp(label, key string, value any) []uint64
 	NodeIDsByLabelPropRange(label, key, operator string, value any) []uint64
 	RelIDsByTypeProp(typ, key string, value any) []uint64
 	RelIDsByTypePropRange(typ, key, operator string, value any) []uint64
-	BuildIndex()
+	Publish()
 	NodeCountByLabel(label string) int
 	PropPointCount(label, key string, value any) int
 
 	// Begin starts an atomic write transaction over this engine (see StorageTxn).
 	Begin() StorageTxn
 
-	// Clone returns an independent deep copy of the current state.
+	// Clone returns an independent graph with the current state. Engines may share what did not change.
 	Clone() StorageEngine
 }
 

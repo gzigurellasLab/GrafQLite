@@ -1,28 +1,18 @@
 package graph
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+
+	"github.com/tidwall/btree"
+)
 
 // --- Writes --------------------------------------------------------------
 
 // AddNode inserts a node, assigning it a fresh ID. Labels are copied; callers may keep mutating their own copy.
 func (s *InMemoryStorage) AddNode(labels []string, props Properties) (uint64, error) {
-	if err := validateLabels(labels); err != nil {
-		return 0, err
-	}
-	if err := validateProps(props); err != nil {
-		return 0, err
-	}
 	id := s.nextNodeID
-	s.nextNodeID++
-	s.nodes[id] = &Node{ID: id, Labels: append([]string(nil), labels...), Props: cloneProps(props)}
-	for _, l := range labels {
-		if s.byLabel[l] == nil {
-			s.byLabel[l] = make(map[uint64]struct{})
-		}
-		s.byLabel[l][id] = struct{}{}
-	}
-	s.invalidatePropIndex()
-	return id, nil
+	return id, s.AdoptNode(id, labels, props)
 }
 
 // AdoptNode inserts a node with an explicit ID, rebuilding label indexes and raising the next-ID counter if id is
@@ -34,48 +24,35 @@ func (s *InMemoryStorage) AdoptNode(id uint64, labels []string, props Properties
 	if err := validateProps(props); err != nil {
 		return err
 	}
-	s.nodes[id] = &Node{ID: id, Labels: append([]string(nil), labels...), Props: cloneProps(props)}
-	for _, l := range labels {
-		if s.byLabel[l] == nil {
-			s.byLabel[l] = make(map[uint64]struct{})
-		}
-		s.byLabel[l][id] = struct{}{}
+	s.published = false
+	if replaced, exists := s.nodes.tree.Get(id); exists {
+		s.unlistNode(replaced)
 	}
-	if id >= s.nextNodeID {
-		s.nextNodeID = id + 1
+	node := &Node{ID: id, Labels: slices.Clone(labels), Props: cloneProps(props)}
+	s.nodes.put(id, node)
+	for _, label := range labels {
+		s.byLabel.writable(label, newIDs).Insert(id)
 	}
-	s.invalidatePropIndex()
+	s.nodeIndex.addAll(labels, node.Props, id)
+	s.nextNodeID = max(s.nextNodeID, id+1)
+	s.forgetNodeSearches()
 	return nil
+}
+
+// unlistNode takes a node out of the label sets and the property index.
+func (s *InMemoryStorage) unlistNode(node *Node) {
+	for _, label := range node.Labels {
+		s.byLabel.writable(label, newIDs).Delete(node.ID)
+		s.byLabel.dropEmpty(label)
+	}
+	s.nodeIndex.removeAll(node.Labels, node.Props, node.ID)
 }
 
 // AddRel inserts a relationship of the given type between start and end, assigning a fresh ID. Endpoints need not
 // exist yet (dangling edges are permitted to keep storage simple); traversal surfaces them only when both exist.
 func (s *InMemoryStorage) AddRel(typ string, start, end uint64, props Properties) (uint64, error) {
-	if err := validField("relationship type", typ); err != nil {
-		return 0, err
-	}
-	if err := validateProps(props); err != nil {
-		return 0, err
-	}
-	s.ensureRelationshipTypeOrder(typ)
 	id := s.nextRelID
-	s.nextRelID++
-	s.rels[id] = &Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props)}
-	s.addRelationshipEndpointIndex(id, start, end)
-	if s.byType[typ] == nil {
-		s.byType[typ] = make(map[uint64]struct{})
-	}
-	s.byType[typ][id] = struct{}{}
-	if s.out[start] == nil {
-		s.out[start] = make(map[uint64]uint64)
-	}
-	s.out[start][id] = end
-	if s.in[end] == nil {
-		s.in[end] = make(map[uint64]uint64)
-	}
-	s.in[end][id] = start
-	s.invalidateRelPropIndex()
-	return id, nil
+	return id, s.AdoptRel(id, typ, start, end, props)
 }
 
 // AdoptRel inserts a relationship with an explicit ID, rebuilding adjacency and type indexes and raising the next-ID
@@ -87,40 +64,43 @@ func (s *InMemoryStorage) AdoptRel(id uint64, typ string, start, end uint64, pro
 	if err := validateProps(props); err != nil {
 		return err
 	}
+	s.published = false
+	if replaced, exists := s.rels.tree.Get(id); exists {
+		s.unlistRel(replaced)
+	}
 	s.ensureRelationshipTypeOrder(typ)
-	s.rels[id] = &Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props)}
-	s.addRelationshipEndpointIndex(id, start, end)
-	if s.byType[typ] == nil {
-		s.byType[typ] = make(map[uint64]struct{})
-	}
-	s.byType[typ][id] = struct{}{}
-	if s.out[start] == nil {
-		s.out[start] = make(map[uint64]uint64)
-	}
-	s.out[start][id] = end
-	if s.in[end] == nil {
-		s.in[end] = make(map[uint64]uint64)
-	}
-	s.in[end][id] = start
-	if id >= s.nextRelID {
-		s.nextRelID = id + 1
-	}
-	s.invalidateRelPropIndex()
+	relationship := &Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props)}
+	s.rels.put(id, relationship)
+	s.out.Set(incidence{node: start, other: end, rel: id})
+	s.in.Set(incidence{node: end, other: start, rel: id})
+	s.byType.writable(typ, newIDs).Insert(id)
+	s.relIndex.addAll([]string{typ}, relationship.Props, id)
+	s.nextRelID = max(s.nextRelID, id+1)
+	s.forgetRelSearches()
 	return nil
+}
+
+// unlistRel takes a relationship out of the trees that lead to it.
+func (s *InMemoryStorage) unlistRel(relationship *Relationship) {
+	id, start, end := relationship.ID, relationship.Start, relationship.End
+	s.out.Delete(incidence{node: start, other: end, rel: id})
+	s.in.Delete(incidence{node: end, other: start, rel: id})
+	s.byType.writable(relationship.Type, newIDs).Delete(id)
+	s.byType.dropEmpty(relationship.Type)
+	s.relIndex.removeAll([]string{relationship.Type}, relationship.Props, id)
 }
 
 func (s *InMemoryStorage) ensureRelationshipTypeOrder(typ string) {
 	if _, exists := s.typeOrder[typ]; exists {
 		return
 	}
-	s.typeOrder[typ] = s.nextTypeID
-	s.nextTypeID++
+	s.typeOrder[typ] = len(s.typeOrder)
 }
 
 // --- Node property / label mutators --------------------------------------
 
 func (s *InMemoryStorage) SetNodeProp(id uint64, key string, val any) error {
-	n := s.nodes[id]
+	n := s.writableNode(id)
 	if n == nil || key == "" {
 		return fmt.Errorf("graph: cannot set prop on missing node or empty key")
 	}
@@ -134,78 +114,68 @@ func (s *InMemoryStorage) SetNodeProp(id uint64, key string, val any) error {
 	if n.Props == nil {
 		n.Props = Properties{}
 	}
+	s.nodeIndex.remove(n.Labels, key, n.Props[key], id)
 	n.Props[key] = val
-	s.invalidatePropIndex()
+	s.nodeIndex.add(n.Labels, key, val, id)
+	s.forgetNodeSearches()
 	return nil
 }
 
 func (s *InMemoryStorage) RemoveNodeProp(id uint64, key string) {
-	if n := s.nodes[id]; n != nil && n.Props != nil {
+	if n := s.writableNode(id); n != nil {
+		s.nodeIndex.remove(n.Labels, key, n.Props[key], id)
 		delete(n.Props, key)
-		s.invalidatePropIndex()
+		s.forgetNodeSearches()
 	}
 }
 
 func (s *InMemoryStorage) ReplaceNodeProps(id uint64, props Properties) error {
-	n := s.nodes[id]
+	n := s.writableNode(id)
 	if n == nil {
 		return fmt.Errorf("graph: cannot replace props on missing node")
 	}
 	if err := validateProps(props); err != nil {
 		return err
 	}
-	if props == nil {
+	s.nodeIndex.removeAll(n.Labels, n.Props, id)
+	if n.Props = cloneProps(props); props == nil {
 		n.Props = Properties{}
-	} else {
-		n.Props = cloneProps(props)
 	}
-	s.invalidatePropIndex()
+	s.nodeIndex.addAll(n.Labels, n.Props, id)
+	s.forgetNodeSearches()
 	return nil
 }
 
 func (s *InMemoryStorage) AddNodeLabel(id uint64, label string) {
-	n := s.nodes[id]
-	if n == nil || label == "" || len(label) > maxFieldLen {
+	if label == "" || len(label) > maxFieldLen {
 		return // labels longer than the on-disk uint16 limit cannot be persisted without corruption, so reject them here
 	}
-	for _, l := range n.Labels {
-		if l == label {
-			return
-		}
+	n := s.writableNode(id)
+	if n == nil || slices.Contains(n.Labels, label) {
+		return
 	}
 	n.Labels = append(n.Labels, label)
-	if s.byLabel[label] == nil {
-		s.byLabel[label] = make(map[uint64]struct{})
-	}
-	s.byLabel[label][id] = struct{}{}
-	s.invalidatePropIndex()
+	s.byLabel.writable(label, newIDs).Insert(id)
+	s.nodeIndex.addAll([]string{label}, n.Props, id)
+	s.forgetNodeSearches()
 }
 
 func (s *InMemoryStorage) RemoveNodeLabel(id uint64, label string) {
-	n := s.nodes[id]
-	if n == nil || label == "" {
+	n := s.writableNode(id)
+	if n == nil || !slices.Contains(n.Labels, label) {
 		return
 	}
-	out := make([]string, 0, len(n.Labels))
-	for _, l := range n.Labels {
-		if l != label {
-			out = append(out, l)
-		}
-	}
-	n.Labels = out
-	if set := s.byLabel[label]; set != nil {
-		delete(set, id)
-		if len(set) == 0 {
-			delete(s.byLabel, label)
-		}
-	}
-	s.invalidatePropIndex()
+	n.Labels = slices.DeleteFunc(n.Labels, func(l string) bool { return l == label })
+	s.byLabel.writable(label, newIDs).Delete(id)
+	s.byLabel.dropEmpty(label)
+	s.nodeIndex.removeAll([]string{label}, n.Props, id)
+	s.forgetNodeSearches()
 }
 
 // --- Relationship property mutators --------------------------------------
 
 func (s *InMemoryStorage) SetRelProp(id uint64, key string, val any) error {
-	r := s.rels[id]
+	r := s.writableRel(id)
 	if r == nil || key == "" {
 		return fmt.Errorf("graph: cannot set prop on missing rel or empty key")
 	}
@@ -219,95 +189,71 @@ func (s *InMemoryStorage) SetRelProp(id uint64, key string, val any) error {
 	if r.Props == nil {
 		r.Props = Properties{}
 	}
+	s.relIndex.remove([]string{r.Type}, key, r.Props[key], id)
 	r.Props[key] = val
-	s.invalidateRelPropIndex()
+	s.relIndex.add([]string{r.Type}, key, val, id)
+	s.forgetRelSearches()
 	return nil
 }
 
 func (s *InMemoryStorage) RemoveRelProp(id uint64, key string) {
-	if r := s.rels[id]; r != nil && r.Props != nil {
+	if r := s.writableRel(id); r != nil {
+		s.relIndex.remove([]string{r.Type}, key, r.Props[key], id)
 		delete(r.Props, key)
-		s.invalidateRelPropIndex()
+		s.forgetRelSearches()
 	}
 }
 
 func (s *InMemoryStorage) ReplaceRelProps(id uint64, props Properties) error {
-	r := s.rels[id]
+	r := s.writableRel(id)
 	if r == nil {
 		return fmt.Errorf("graph: cannot replace props on missing rel")
 	}
 	if err := validateProps(props); err != nil {
 		return err
 	}
-	if props == nil {
+	s.relIndex.removeAll([]string{r.Type}, r.Props, id)
+	if r.Props = cloneProps(props); props == nil {
 		r.Props = Properties{}
-	} else {
-		r.Props = cloneProps(props)
 	}
-	s.invalidateRelPropIndex()
+	s.relIndex.addAll([]string{r.Type}, r.Props, id)
+	s.forgetRelSearches()
 	return nil
 }
 
 // --- Deletes -------------------------------------------------------------
 
 func (s *InMemoryStorage) DeleteRel(id uint64) {
-	r := s.rels[id]
+	r := s.writableRel(id)
 	if r == nil {
 		return
 	}
 	r.Deleted = true // held references now surface a deleted-entity error on access
-	s.removeRelationshipEndpointIndex(id, r.Start, r.End)
-	delete(s.out[r.Start], id)
-	if len(s.out[r.Start]) == 0 {
-		delete(s.out, r.Start)
-	}
-	delete(s.in[r.End], id)
-	if len(s.in[r.End]) == 0 {
-		delete(s.in, r.End)
-	}
-	delete(s.byType[r.Type], id)
-	if set := s.byType[r.Type]; set != nil && len(set) == 0 {
-		delete(s.byType, r.Type)
-	}
-	delete(s.rels, id)
-	s.invalidatePropIndex()
-	s.invalidateRelPropIndex()
+	s.unlistRel(r)
+	s.rels.remove(id)
+	s.forgetRelSearches()
 }
 
 func (s *InMemoryStorage) DeleteNode(id uint64, detach bool) error {
-	n := s.nodes[id]
+	n := s.writableNode(id)
 	if n == nil {
 		return fmt.Errorf("graph: cannot delete missing node %d", id)
 	}
-	if !detach {
-		if len(s.out[id]) > 0 || len(s.in[id]) > 0 {
-			return fmt.Errorf("graph: node %d still has relationships; pass detach=true to remove them", id)
-		}
-	} else {
-		for relID := range s.out[id] {
-			s.DeleteRel(relID)
-		}
-		for relID := range s.in[id] {
-			s.DeleteRel(relID)
-		}
-		delete(s.out, id)
-		delete(s.in, id)
+	if !detach && (hasIncident(s.out, id) || hasIncident(s.in, id)) {
+		return fmt.Errorf("graph: node %d still has relationships; pass detach=true to remove them", id)
 	}
-	for _, l := range n.Labels {
-		if set := s.byLabel[l]; set != nil {
-			delete(set, id)
-			if len(set) == 0 {
-				delete(s.byLabel, l)
-			}
-		}
+	var attached []uint64
+	for _, tree := range []*btree.BTreeG[incidence]{s.out, s.in} {
+		incident(tree, id, func(_, rel uint64) { attached = append(attached, rel) })
+	}
+	for _, rel := range attached {
+		s.DeleteRel(rel)
 	}
 	n.Deleted = true // held references now surface a deleted-entity error on access
-	delete(s.nodes, id)
-	if _, ok := s.vectors[id]; ok { // cascade: dropping a node also drops its vector entity
-		delete(s.vectors, id)
-		s.ann.invalidate()
-	}
-	s.invalidatePropIndex()
+	s.unlistNode(n)
+	s.nodes.remove(id)
+	s.DeleteVector(id) // cascade: dropping a node also drops its vector entity
+	s.forgetNodeSearches()
 	return nil
 }
 
@@ -369,27 +315,8 @@ func cloneProps(p Properties) Properties {
 	return cp
 }
 
-// invalidatePropIndex marks the cached secondary index stale so it is rebuilt on next use.
-func (s *InMemoryStorage) invalidatePropIndex() {
-	s.textIndexMu.Lock()
-	s.propIndex = nil
-	s.propValues = nil
-	s.propOrder = nil
-	s.textNodes = nil
-	s.spatialNodeIndex = nil
-	s.relPropIndex = nil
-	s.relPropValues = nil
-	s.relPropOrder = nil
-	s.textRels = nil
-	s.textIndexMu.Unlock()
-}
+// forgetNodeSearches drops the text and point indexes, which the next search
+// builds again.
+func (s *InMemoryStorage) forgetNodeSearches() { s.textNodes, s.spatialNodeIndex = nil, nil }
 
-func (s *InMemoryStorage) invalidateRelPropIndex() {
-	s.textIndexMu.Lock()
-	s.relPropIndex = nil
-	s.relPropValues = nil
-	s.relPropOrder = nil
-	s.textRels = nil
-	s.spatialRelIndex = nil
-	s.textIndexMu.Unlock()
-}
+func (s *InMemoryStorage) forgetRelSearches() { s.textRels, s.spatialRelIndex = nil, nil }

@@ -211,9 +211,9 @@ func (e *DiskStorageEngine) Types() []string {
 	return setKeys(set)
 }
 
-// BuildIndex is a no-op for the disk engine: scans stream records on demand, so there is nothing to pre-build. It exists to
+// Publish is a no-op for the disk engine: scans stream records on demand, so there is nothing to pre-build. It exists to
 // satisfy the interface and to give callers a hook that remains cheap and side-effect free.
-func (e *DiskStorageEngine) BuildIndex() {}
+func (e *DiskStorageEngine) Publish() {}
 
 // NodeCountByLabel counts nodes carrying label by streaming scan.
 func (e *DiskStorageEngine) NodeCountByLabel(label string) int { return len(e.ScanNodesByLabel(label)) }
