@@ -4740,7 +4740,7 @@ func expandVarLength(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.N
 			// If the end node variable is already bound, the path must end there.
 			endOk := true
 			if bn, bound := fr.r[next.Var]; bound && next.Var != "" {
-				if bn.(*graph.Node) != cur.node {
+				if end, _ := bn.(*graph.Node); end != cur.node {
 					endOk = false
 				}
 			}
