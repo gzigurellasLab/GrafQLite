@@ -10,7 +10,7 @@ func TestSortProjectedUsesOrderedPrefixGroups(t *testing.T) {
 		{src: row{"key": int64(2), "suffix": int64(2)}},
 		{src: row{"key": int64(2), "suffix": int64(1)}},
 	}
-	if err := sortProjected(NewEvalCtx(nil, nil), rows, order, nil, 0); err != nil {
+	if err := sortProjected(NewEvalCtx(nil, nil), rows, Projection{Order: order}, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	want := [][2]int64{{1, 1}, {1, 3}, {2, 1}, {2, 2}}
@@ -28,7 +28,7 @@ func TestSortProjectedFallsBackWhenLeadingPrefixIsNotOrdered(t *testing.T) {
 		{src: row{"key": int64(1), "suffix": int64(2)}},
 		{src: row{"key": int64(1), "suffix": int64(1)}},
 	}
-	if err := sortProjected(NewEvalCtx(nil, nil), rows, order, nil, 0); err != nil {
+	if err := sortProjected(NewEvalCtx(nil, nil), rows, Projection{Order: order}, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	want := [][2]int64{{1, 1}, {1, 2}, {2, 1}}
