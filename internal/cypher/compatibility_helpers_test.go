@@ -152,7 +152,6 @@ func TestUseResolutionTransactionalDetectionAndPlanningEstimates(t *testing.T) {
 		{`RETURN 1`, false},
 		{`CALL { RETURN 1 } RETURN 1`, false},
 		{`CALL { CREATE (:X) } IN TRANSACTIONS`, true},
-		{`FOREACH (x IN [] | CALL { RETURN x } IN TRANSACTIONS)`, true},
 		{`RETURN 1 UNION CALL { RETURN 2 } IN TRANSACTIONS`, true},
 	} {
 		query, err := Parse(test.query)
@@ -1520,7 +1519,6 @@ func TestHasPreflightSafeWriteProcedureTraversesQuery(t *testing.T) {
 	for _, query := range []string{
 		`CALL db.createNode("Person", "Ada")`,
 		`CALL { CALL db.createNode("Person", "Ada") }`,
-		`FOREACH (x IN [] | CALL db.createNode("Person", x))`,
 		`RETURN 0 UNION CALL db.createNode("Person", "Ada")`,
 	} {
 		if !HasPreflightSafeWriteProcedure(parse(query)) {

@@ -213,6 +213,8 @@ func (p *parser) parsePredCall(name string) (Expr, error) {
 			return nil, err
 		}
 		pc.Where = w
+	} else {
+		return nil, fmt.Errorf("cypher: %s(...) requires a WHERE predicate", name)
 	}
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err

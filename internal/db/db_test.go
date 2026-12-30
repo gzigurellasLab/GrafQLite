@@ -44,15 +44,17 @@ func TestAdminDDLInDataQueryDoesNotSilentlySucceed(t *testing.T) {
 	defer d.Close()
 
 	for _, test := range []struct {
-		name, query string
+		name, query, message string
 	}{
 		{
-			name:  "subquery_noop",
-			query: `CALL { CREATE INDEX subquery_noop FOR (n:SubqueryNoop) ON (n.value) RETURN 1 AS value } RETURN value`,
+			name:    "subquery_noop",
+			message: "administrative commands have no data-query execution semantics",
+			query:   `CALL { CREATE INDEX subquery_noop FOR (n:SubqueryNoop) ON (n.value) RETURN 1 AS value } RETURN value`,
 		},
 		{
-			name:  "foreach_noop",
-			query: `FOREACH (x IN [1] | CREATE INDEX foreach_noop FOR (n:ForeachNoop) ON (n.value))`,
+			name:    "foreach_noop",
+			message: "only updating clauses can be used inside FOREACH",
+			query:   `FOREACH (x IN [1] | CREATE INDEX foreach_noop FOR (n:ForeachNoop) ON (n.value))`,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -60,7 +62,7 @@ func TestAdminDDLInDataQueryDoesNotSilentlySucceed(t *testing.T) {
 			if err == nil {
 				t.Fatal("admin DDL in a data query must not silently succeed")
 			}
-			if got := err.Error(); !strings.Contains(got, "administrative commands have no data-query execution semantics") {
+			if got := err.Error(); !strings.Contains(got, test.message) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
