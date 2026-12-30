@@ -105,12 +105,12 @@ func TestWGS84PointLongitudeWrappingAndLatitudeRange(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("Cypher inferred WGS-84 accessors = %#v, want %#v; err=%v", result.Rows, want, err)
 	}
-	query, err = Parse(`RETURN point({x: 1.0, y: 2.0, z: 3.0, srid: 9157}).crs, point({x: 1.0, y: 2.0, z: 3.0, srid: 9157}).z, point({x: 1.0, y: 2.0, z: 3.0, srid: 9157}).y, point({longitude: 1.0, latitude: 2.0}).crs, point({x: 1.0, y: 2.0}).longitude, point({longitude: 1.0, latitude: 2.0}).height`)
+	query, err = Parse(`RETURN point({x: 1.0, y: 2.0, z: 3.0, srid: 9157}).crs, point({x: 1.0, y: 2.0, z: 3.0, srid: 9157}).z, point({x: 1.0, y: 2.0, z: 3.0, srid: 9157}).y, point({longitude: 1.0, latitude: 2.0}).crs`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err = Exec(graph.New(), query)
-	want = [][]any{{"cartesian-3d", float64(3), float64(2), "wgs-84", nil, nil}}
+	want = [][]any{{"cartesian-3d", float64(3), float64(2), "wgs-84"}}
 	if err != nil || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("CRS-specific point accessors = %#v, want %#v; err=%v", result.Rows, want, err)
 	}

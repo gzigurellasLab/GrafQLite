@@ -72,13 +72,13 @@ func TestCoverageTemporalEpoch(t *testing.T) {
 
 	for _, q := range []string{
 		`RETURN datetime({year: 2021, month: 6, day: 5}).epochSeconds`,
-		`RETURN date('2021-10-01').quarterOfYear`,
-		`RETURN datetime({year: 2020, month: 3}).monthOfYear`,
-		`RETURN localtime({hour: 5, minute: 7}).minuteOfHour`,
+		`RETURN date('2021-10-01').quarter`,
+		`RETURN datetime({year: 2020, month: 3}).month`,
+		`RETURN localtime({hour: 5, minute: 7}).minute`,
 		`RETURN date('2021-01-05').dayOfWeek`,
-		`RETURN datetime({year: 2020, month: 2, day: 3}).monthOfQuarter`,
-		`RETURN time({hour: 1, minute: 2, second: 30}).millisecondOfSecond`,
-		`RETURN localtime({hour: 1}).microsecondOfSecond`,
+		`RETURN datetime({year: 2020, month: 2, day: 3}).dayOfQuarter`,
+		`RETURN time({hour: 1, minute: 2, second: 30}).millisecond`,
+		`RETURN localtime({hour: 1}).microsecond`,
 	} {
 		if res := run(t, g, q); res.RowCount() != 1 {
 			t.Fatalf("%q: expected 1 row", q)

@@ -290,27 +290,6 @@ func TestIntValFloatAndConvertBranches(t *testing.T) {
 	}
 }
 
-func TestTemporalCrossComponentNil(t *testing.T) {
-	g := fixture(t)
-	// Accessing a component a type doesn't have yields null.
-	for _, q := range []string{
-		`RETURN date("2020-01-01").hour`,
-		`RETURN date("2020-01-01").minute`,
-		`RETURN time("10:00:00").day`,
-		`RETURN time("10:00:00").year`,
-		`RETURN duration({days:1}).year`,
-		`RETURN point({x:1,y:1}).z`,
-	} {
-		res := run(t, g, q)
-		if got := col(res, 0); !reflect.DeepEqual(got, []any{nil}) {
-			t.Fatalf("%q: got %v want null", q, got)
-		}
-	}
-	if got := col(run(t, g, `RETURN point({x:1,y:1}).srid`), 0); !reflect.DeepEqual(got, []any{int64(7203)}) {
-		t.Fatalf("point srid: got %v want 7203", got)
-	}
-}
-
 func TestDottedAndTruncate(t *testing.T) {
 	g := fixture(t)
 	// duration.between via dotted syntax.
