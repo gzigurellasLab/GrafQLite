@@ -5632,12 +5632,14 @@ optional depth argument; `allReduce()` has its predicate-style signature rather
 than a generic `ANY` signature (`TestShowFunctionsCatalogAndPipeline`). `size()`
 also counts FLOAT32 and integer vectors, in addition to strings and lists
 (`TestCardinalityAndUnicodeSizeSemantics`).
-Cypher 25 `valueType()` now returns normalized GQL type names with nullability
-for scalars and constructed values (including homogeneous, nullable, and empty
+`valueType()` returns normalized GQL type names with nullability, in Cypher 5 and
+Cypher 25 as in Neo4j 5.26 and 2026.11, for scalars and constructed values (including homogeneous, nullable, and empty
 lists, UUIDs, and typed vectors); heterogeneous nested-list unions and vector
 unions sort by their normalized inner types, coordinate types, and dimensions,
-independent of input list order. Cypher 5 retains its legacy output
-(`TestCypher25ValueTypeReportsNormalizedNullability`,
+independent of input list order. A type that another one includes is left out;
+Neo4j also leaves out some types that no other one includes, such as
+`LIST<LIST<INTEGER>>` next to `LIST<STRING | INTEGER>`, which GrafQLite does not copy
+(`TestValueTypeNames`, `TestCypher25ValueTypeReportsNormalizedNullability`,
 `TestCypher25ValueTypeOrdersNestedAndVectorTypesDeterministically`,
 `TestBoltCypher25ValueTypeReportsNormalizedTypes`).
 Cypher 25-only availability is enforced for `allReduce()`, `cardinality()`,

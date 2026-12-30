@@ -7260,18 +7260,11 @@ func TestCypher25ValueTypeReportsNormalizedNullability(t *testing.T) {
 	}
 	want := [][]any{{
 		"INTEGER NOT NULL", "LIST<DATE NOT NULL> NOT NULL", "LIST<INTEGER> NOT NULL",
-		"LIST<NOTHING NOT NULL> NOT NULL", "MAP NOT NULL", "VECTOR<INTEGER8>(2) NOT NULL",
+		"LIST<NOTHING> NOT NULL", "MAP NOT NULL", "VECTOR<INTEGER8>(2) NOT NULL",
 		"UUID NOT NULL", "NULL",
 	}}
 	if !reflect.DeepEqual(modern.Rows, want) {
 		t.Fatalf("Cypher 25 valueType rows = %#v, want %#v", modern.Rows, want)
-	}
-	legacy, err := Exec(g, mustParse(t, `CYPHER 5 RETURN valueType(42), valueType([1])`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(legacy.Rows, [][]any{{"INTEGER", "LIST OF ANY?"}}) {
-		t.Fatalf("Cypher 5 valueType changed: %#v", legacy.Rows)
 	}
 }
 
