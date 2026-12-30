@@ -1,9 +1,11 @@
 package cypher
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -23,41 +25,64 @@ func RehydrateTemporal(s string) (any, error) {
 	if s[0] == 'P' {
 		return parseDuration(s)
 	}
-	if strings.ContainsRune(s, 'T') {
-		// Datetime family: zoned when a zone follows the clock, otherwise local.
-		if hasTemporalZone(s) {
-			t, err := parseDateTimeString(s)
-			if err != nil {
-				return nil, fmt.Errorf("cypher: cannot rehydrate temporal %q", s)
-			}
-			return DateTimeValue{t}, nil
+	function := "date"
+	if zoned := hasTemporalZone(s); strings.Contains(s, "T") {
+		function = "localdatetime"
+		if zoned {
+			function = "datetime"
 		}
-		l, err := parseLocalDateTime(s)
-		if err != nil {
-			return nil, fmt.Errorf("cypher: cannot rehydrate temporal %q", s)
+	} else if strings.Contains(s, ":") {
+		function = "localtime"
+		if zoned {
+			function = "time"
 		}
-		return l, nil
 	}
-	if strings.ContainsRune(s, ':') {
-		// Time family: zoned when a numeric offset (or bracketed zone) follows the clock.
-		if hasTemporalZone(s) {
-			t, ok := parseClockString(s, true)
-			if !ok {
-				return nil, fmt.Errorf("cypher: cannot rehydrate temporal %q", s)
-			}
-			return TimeValue{t}, nil
-		}
-		t, ok := parseClockString(s, false)
-		if !ok {
-			return nil, fmt.Errorf("cypher: cannot rehydrate temporal %q", s)
-		}
-		return LocalTimeValue{t}, nil
-	}
-	d, err := parseDate(s)
+	value, err := storedTemporal(function, s)
 	if err != nil {
-		return nil, fmt.Errorf("cypher: cannot rehydrate temporal %q", s)
+		return nil, fmt.Errorf("cypher: cannot rehydrate temporal %q: %w", s, err)
 	}
-	return d, nil
+	return value, nil
+}
+
+// storedTemporal reads the text of a stored value. It accepts zones that a
+// query cannot name, so that values of earlier versions keep their type.
+func storedTemporal(function, s string) (any, error) {
+	// Most values do not need the full reader, which is slower.
+	for _, layout := range []string{"2006-01-02", "2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05", "15:04:05Z07:00", "15:04:05"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			_, offset := t.Zone()
+			return temporalNow(function, atOffset(t, fixedZone(offset))), nil
+		}
+	}
+	read, err := readTemporalText(function, s)
+	if err != nil {
+		return nil, err
+	}
+	wall, err := read.wallTime()
+	if err != nil {
+		return nil, err
+	}
+	zone, err := read.offsetZone()
+	if err != nil {
+		return nil, err
+	}
+	if function == "datetime" && read.zone != "" {
+		named, err := temporalZone(read.zone)
+		if err != nil && read.zone != "Local" {
+			named, err = time.LoadLocation(read.zone)
+		}
+		if err != nil {
+			_, offset := wall.In(cmp.Or(zone, time.UTC)).Zone()
+			named = time.FixedZone(read.zone, offset)
+		}
+		if zone == nil {
+			return DateTimeValue{t: reinterpretWallClock(wall, named)}, nil
+		}
+		// The offset gives the instant, also in the hour that the end of summer
+		// time repeats and after a change of the rules of the zone.
+		return DateTimeValue{t: atOffset(wall, zone).In(named)}, nil
+	}
+	return temporalNow(function, atOffset(wall, cmp.Or(zone, time.UTC))), nil
 }
 
 // rehydrateLegacyPoint handles records written before the codec had a typed

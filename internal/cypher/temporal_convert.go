@@ -24,10 +24,13 @@ func localDateTimeValue(t time.Time) LocalDateTimeValue {
 
 func localTimeValue(t time.Time) LocalTimeValue { return LocalTimeValue{t: atUTC(t)} }
 
-func atUTC(t time.Time) time.Time {
+func atUTC(t time.Time) time.Time { return atOffset(t, time.UTC) }
+
+// atOffset returns the same local time in a zone that always has one offset.
+func atOffset(t time.Time, zone *time.Location) time.Time {
 	year, month, day := t.Date()
 	hour, minute, second := t.Clock()
-	return time.Date(year, month, day, hour, minute, second, t.Nanosecond(), time.UTC)
+	return time.Date(year, month, day, hour, minute, second, t.Nanosecond(), zone)
 }
 
 // temporalFrom converts a temporal value to the type that a function such as
