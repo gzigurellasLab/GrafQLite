@@ -430,7 +430,7 @@ func TestNamedTimezone(t *testing.T) {
 		t.Fatalf("named zone: %v", got[0])
 	}
 	// Fixed offset renders without a bracket name.
-	res = run(t, g, `RETURN toString(datetime({year: 1984, hour: 12, timezone: '+02:00'}))`)
+	res = run(t, g, `RETURN toString(datetime({year: 1984, month: 1, day: 1, hour: 12, timezone: '+02:00'}))`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{"1984-01-01T12:00:00+02:00"}) {
 		t.Fatalf("fixed offset: %v", got)
 	}
@@ -492,8 +492,8 @@ func TestDateExtraction(t *testing.T) {
 func TestTemporalExtraction(t *testing.T) {
 	g := fixture(t)
 	cases := []struct{ q, want string }{
-		{`RETURN toString(localtime(datetime({year: 1984, hour: 12, minute: 31})))`, "12:31:00"},
-		{`RETURN toString(time(localdatetime({hour: 12, minute: 31, second: 14})))`, "12:31:14Z"},
+		{`RETURN toString(localtime(datetime({year: 1984, month: 1, day: 1, hour: 12, minute: 31})))`, "12:31:00"},
+		{`RETURN toString(time(localdatetime({year: 1984, ordinalDay: 1, hour: 12, minute: 31, second: 14})))`, "12:31:14Z"},
 		{`RETURN toString(localdatetime({date: date('2020-05-06')}))`, "2020-05-06T00:00:00"},
 		{`RETURN toString(datetime({date: date('2020-05-06')}))`, "2020-05-06T00:00:00Z"},
 		{`RETURN toString(datetime(localdatetime('2020-05-06T12:30:00')))`, "2020-05-06T12:30:00Z"},
@@ -580,7 +580,7 @@ func TestWeekDateWithTime(t *testing.T) {
 		t.Fatalf("week datetime: %v", got)
 	}
 	// extract time from a week-based localdatetime.
-	res = run(t, g, `RETURN toString(localtime({time: localdatetime({year: 1984, week: 10, hour: 12, minute: 31, second: 14})}))`)
+	res = run(t, g, `RETURN toString(localtime({time: localdatetime({year: 1984, week: 10, dayOfWeek: 3, hour: 12, minute: 31, second: 14})}))`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{"12:31:14"}) {
 		t.Fatalf("extract time from week datetime: %v", got)
 	}

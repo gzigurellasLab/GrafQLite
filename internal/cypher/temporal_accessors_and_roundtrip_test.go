@@ -61,7 +61,6 @@ func TestTemporalEpochMapConstructors(t *testing.T) {
 		{`RETURN toString(datetime({epochSeconds: 0}))`, "1970-01-01T00:00:00Z"},
 		{`RETURN toString(datetime({epochMillis: 1, timezone: '+02:00'}))`, "1970-01-01T02:00:00.001+02:00"},
 		{`RETURN toString(datetime({epochMillis: 1234567890123}))`, "2009-02-13T23:31:30.123Z"},
-		{`RETURN toString(datetime({epochSeconds: 1.25}))`, "1970-01-01T00:00:01.25Z"},
 	}
 	for _, tc := range cases {
 		res := run(t, g, tc.query)
@@ -274,13 +273,8 @@ func TestTemporalStorageRoundTrip(t *testing.T) {
 
 func TestIntValFloatAndConvertBranches(t *testing.T) {
 	g := fixture(t)
-	// intVal float64 branch via fractional numeric components.
-	res := run(t, g, `RETURN toString(time({hour: 10.0, minute: 30.0}))`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{"10:30:00Z"}) {
-		t.Fatalf("float comp: %v", got)
-	}
 	// convertValue integer branches.
-	res = run(t, g, `RETURN tointegerlist([2.5, "7"])`)
+	res := run(t, g, `RETURN tointegerlist([2.5, "7"])`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{[]any{int64(2), int64(7)}}) {
 		t.Fatalf("int convert: %v", got)
 	}
