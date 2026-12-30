@@ -11740,27 +11740,6 @@ func estimatePatternExpansionWithMembership(g *graph.Graph, pattern Pattern, bou
 			candidates := membershipIndexCandidates(values, func(value any) []uint64 {
 				return g.NodeIDsByLabelProp(label, key, value)
 			})
-			if len(candidates) == 0 && membershipContainsNumeric(values) {
-				// Numeric equality spans integer/float representations. When the
-				// index has no exact posting, estimate against the label population
-				// using Cypher equality instead of reverting to generic selectivity.
-				for _, candidateID := range g.NodesByLabel(label) {
-					candidate := g.Node(candidateID)
-					if candidate == nil {
-						continue
-					}
-					actual, exists := candidate.Props[key]
-					if !exists {
-						continue
-					}
-					for _, value := range values {
-						if valuesEqual(actual, value) {
-							candidates = append(candidates, candidate.ID)
-							break
-						}
-					}
-				}
-			}
 			startCandidates = estimateNodeMembershipRows(g, label, key, membershipPredicates[key], values, float64(len(candidates)))
 		} else if label, key, predicate, _, indexed := nodeSchemaRangeIndexProbeForRow(g, planningCtx, nil, start, rangePredicates[start.Var]); indexed {
 			startCandidates = estimateSinglePropertyRangeSeekRows(key, predicate, g.NodesByLabel(label), func(id uint64) graph.Properties {
@@ -12302,26 +12281,6 @@ func estimateSingleRelationshipMembershipPattern(g *graph.Graph, pattern Pattern
 		return g.RelIDsByTypeProp(typ, property, value)
 	}) {
 		candidateSet[id] = struct{}{}
-	}
-	if membershipContainsNumeric(values) {
-		// Integer and floating-point values may compare equal in Cypher while
-		// using different point-index encodings.
-		for _, id := range g.RelIDsByType(typ) {
-			rel := g.Rel(id)
-			if rel == nil {
-				continue
-			}
-			actual, exists := rel.Props[property]
-			if !exists {
-				continue
-			}
-			for _, value := range values {
-				if value != nil && valuesEqual(actual, value) {
-					candidateSet[id] = struct{}{}
-					break
-				}
-			}
-		}
 	}
 	rows := 0
 	for id := range candidateSet {

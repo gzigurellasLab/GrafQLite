@@ -2,7 +2,6 @@ package diskstorage
 
 import (
 	"fmt"
-	"reflect"
 	"sort"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -222,7 +221,7 @@ func (e *DiskStorageEngine) NodeCountByLabel(label string) int { return len(e.Sc
 func (e *DiskStorageEngine) PropPointCount(label, key string, value any) int {
 	n := 0
 	for _, id := range e.ScanNodesByLabel(label) {
-		if node, _ := e.getNodeObj(id); node != nil && propsEqual(node.Props[key], value) {
+		if node, _ := e.getNodeObj(id); node != nil && graph.IndexValuesMayEqual(node.Props[key], value) {
 			n++
 		}
 	}
@@ -233,7 +232,7 @@ func (e *DiskStorageEngine) PropPointCount(label, key string, value any) int {
 func (e *DiskStorageEngine) NodeIDsByLabelProp(label, key string, value any) []uint64 {
 	var out []uint64
 	for _, id := range e.ScanNodesByLabel(label) {
-		if node, _ := e.getNodeObj(id); node != nil && propsEqual(node.Props[key], value) {
+		if node, _ := e.getNodeObj(id); node != nil && graph.IndexValuesMayEqual(node.Props[key], value) {
 			out = append(out, id)
 		}
 	}
@@ -247,7 +246,7 @@ func (e *DiskStorageEngine) RelIDsByTypeProp(typ, key string, value any) []uint6
 		if rel == nil {
 			continue
 		}
-		if actual, ok := rel.Props[key]; ok && propsEqual(actual, value) {
+		if actual, ok := rel.Props[key]; ok && graph.IndexValuesMayEqual(actual, value) {
 			matches = append(matches, id)
 		}
 	}
@@ -270,26 +269,4 @@ func setKeys(set map[string]struct{}) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// propsEqual compares two decoded property values for equality. Lists compare element-wise; everything else uses ==. The
-// disk engine stores values as their codec-decoded form (Temporal becomes its canonical string), so this mirrors how the
-// in-memory backend compares them after a WAL round-trip.
-func propsEqual(a, b any) bool {
-	if la, ok := a.([]any); ok {
-		lb, ok2 := b.([]any)
-		if !ok2 || len(la) != len(lb) {
-			return false
-		}
-		for i := range la {
-			if !propsEqual(la[i], lb[i]) {
-				return false
-			}
-		}
-		return true
-	}
-	if comparison, comparable := graph.CompareIndexValues(a, b); comparable {
-		return comparison == 0
-	}
-	return reflect.DeepEqual(a, b)
 }
