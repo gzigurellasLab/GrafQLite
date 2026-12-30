@@ -1134,6 +1134,11 @@ func (p *parser) parseCall(name string) (Expr, error) {
 	if p.atKw("distinct") {
 		p.pos++
 		call.Distinct = true
+	} else if p.atKw("all") && !p.isPredicateAllCall() {
+		p.pos++ // the default
+		if p.at(tStar) {
+			return nil, fmt.Errorf("cypher: expected an expression after ALL, got '*'")
+		}
 	}
 	if p.at(tStar) {
 		p.pos++
