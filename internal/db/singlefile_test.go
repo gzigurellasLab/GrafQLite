@@ -4483,7 +4483,7 @@ func TestOpenSingleFilePersistsFulltextAndVectorCatalogs(t *testing.T) {
 	if _, err := d.Query(`CREATE FULLTEXT INDEX docs FOR (n:Doc) ON EACH [n.title, n.body]`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE VECTOR INDEX embeddings FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.similarity_function': 'cosine'}}`); err != nil {
+	if _, err := d.Query("CREATE VECTOR INDEX embeddings FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}"); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Close(); err != nil {
@@ -4520,7 +4520,7 @@ func TestSingleFileSearchIndexesAcrossReopen(t *testing.T) {
 	for _, query := range []string{
 		`CREATE (:SearchDoc {title: "graph alpha", embedding: [1.0, 0.0]})`,
 		`CREATE FULLTEXT INDEX search_text FOR (n:SearchDoc) ON EACH [n.title]`,
-		`CREATE VECTOR INDEX search_vector FOR (n:SearchDoc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.similarity_function': 'cosine'}}`,
+		"CREATE VECTOR INDEX search_vector FOR (n:SearchDoc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}",
 	} {
 		if _, err := database.Query(query); err != nil {
 			t.Fatalf("single-file setup %q: %v", query, err)
@@ -4559,7 +4559,7 @@ func TestSingleFileBinaryVectorExpansionControlsRescoringAfterReopen(t *testing.
 		t.Fatal(err)
 	}
 	for _, query := range []string{
-		`CREATE VECTOR INDEX binary_embeddings FOR (n:BinaryExpansion) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.similarity_function': 'cosine', 'vector.quantization.type': 'binary', 'vector.default_search_expansion_factor': 1.0}}`,
+		"CREATE VECTOR INDEX binary_embeddings FOR (n:BinaryExpansion) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine', `vector.quantization.type`: 'binary', `vector.default_search_expansion_factor`: 1.0}}",
 		`CREATE (:BinaryExpansion {name: 'sign-first', embedding: [0.1, 1.0]}), (:BinaryExpansion {name: 'sign-second', embedding: [0.2, 1.0]}), (:BinaryExpansion {name: 'exact-first', embedding: [1.0, 0.1]}), (:BinaryExpansion {name: 'exact-second', embedding: [1.0, 0.2]})`,
 	} {
 		if _, err := database.Query(query); err != nil {

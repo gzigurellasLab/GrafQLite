@@ -19,14 +19,7 @@ func TestTopologyVectorIndexTransferPreservesSearchFilterProperties(t *testing.T
 		{Name: "edges", EntityType: "RELATIONSHIP", RelationshipTypes: []string{"RELATED_TO"}, Property: "embedding", FilterProperties: []string{"confidence"}, Dimensions: 2},
 	}
 	for _, original := range tests {
-		statement, err := topologyVectorIndexStatement(original)
-		if err != nil {
-			t.Fatalf("render vector index %q for transfer: %v", original.Name, err)
-		}
-		transferred, handled, err := vectorIndexStatement(statement)
-		if err != nil || !handled {
-			t.Fatalf("parse transferred vector index %q: handled=%v err=%v statement=%s", original.Name, handled, err, statement)
-		}
+		statement, transferred := transferVectorIndex(t, original)
 		wantSimilarity := original.Similarity
 		if wantSimilarity == "" {
 			wantSimilarity = "cosine"
@@ -67,22 +60,46 @@ func TestPrimaryMoveTargetPrefersSpareThenPromotesHealthyReplica(t *testing.T) {
 	}
 }
 
-func TestTopologyVectorIndexTransferPreservesMultipleNodeLabels(t *testing.T) {
-	statement, err := topologyVectorIndexStatement(graph.VectorIndex{
+func TestTopologyVectorIndexTransferPreservesMultipleTokens(t *testing.T) {
+	statement, index := transferVectorIndex(t, graph.VectorIndex{
 		Name: "media_vectors", Labels: []string{"Movie", "Actor"}, Label: "Movie",
 		Property: "embedding", FilterProperties: []string{"title"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "CREATE VECTOR INDEX media_vectors IF NOT EXISTS FOR (n:`Movie`|`Actor`) ON (n.`embedding`) WITH [n.`title`]"
+	want := "CYPHER 25 CREATE VECTOR INDEX media_vectors IF NOT EXISTS FOR (n:`Movie`|`Actor`) ON (n.`embedding`) WITH [n.`title`]"
 	if statement != want {
 		t.Fatalf("topology transfer vector DDL = %q, want %q", statement, want)
 	}
-	transferred, handled, err := vectorIndexStatement(statement)
-	if err != nil || !handled || !reflect.DeepEqual(transferred.Labels, []string{"Movie", "Actor"}) || !reflect.DeepEqual(transferred.FilterProperties, []string{"title"}) {
-		t.Fatalf("round-trip multi-label vector schema = %#v, handled=%v err=%v", transferred, handled, err)
+	if !reflect.DeepEqual(index.Labels, []string{"Movie", "Actor"}) || !reflect.DeepEqual(index.FilterProperties, []string{"title"}) {
+		t.Fatalf("round-trip multi-label vector schema = %#v", index)
 	}
+	_, index = transferVectorIndex(t, graph.VectorIndex{
+		Name: "links", EntityType: "RELATIONSHIP", RelationshipTypes: []string{"LIKES", "KNOWS"}, Property: "embedding",
+	})
+	if !reflect.DeepEqual(index.RelationshipTypes, []string{"LIKES", "KNOWS"}) {
+		t.Fatalf("round-trip relationship types = %#v", index)
+	}
+}
+
+func TestTopologyVectorIndexTransferReplacesTheOldEuclideanName(t *testing.T) {
+	_, index := transferVectorIndex(t, graph.VectorIndex{Name: "old", Labels: []string{"A"}, Label: "A", Property: "a", Similarity: "l2"})
+	if !strings.EqualFold(index.Similarity, "euclidean") {
+		t.Fatalf("similarity function = %q, want euclidean", index.Similarity)
+	}
+}
+
+// transferVectorIndex creates the index from the command of a transfer.
+func transferVectorIndex(t *testing.T, index graph.VectorIndex) (string, graph.VectorIndex) {
+	t.Helper()
+	statements, err := topologySchemaStatements(topologySchemaSnapshot{vector: []graph.VectorIndex{index}})
+	if err != nil || len(statements) != 1 {
+		t.Fatalf("render vector index %q for transfer: %q, %v", index.Name, statements, err)
+	}
+	d := openTestDB(t)
+	defer d.Close()
+	if _, err := d.Query(statements[0]); err != nil {
+		t.Fatalf("%s: %v", statements[0], err)
+	}
+	return statements[0], d.vector[0]
 }
 
 func TestTopologyReplicaAPIsValidateRequestsAndEmptySyncIsNoop(t *testing.T) {

@@ -17,6 +17,7 @@ type parser struct {
 	colonEndsLabels         bool // ":" does not join labels, as after IS and in relationship types
 	cypherVersion           string
 	selectivePathSelector   bool
+	wholeQuery              bool                   // at the start, and not in a part of a query
 	depth                   int                    // of the syntax tree, see deepen
 	unnamed                 int                    // see unnamedVariable
 	halfArrow               int                    // position after the arrow whose "<" is read, see skipComparison
@@ -45,7 +46,7 @@ func Parse(src string) (query *Query, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{toks: toks, src: src, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}}
+	p := &parser{toks: toks, src: src, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}}
 	query, err = p.parseQuery()
 	if err != nil {
 		return nil, err
@@ -76,7 +77,7 @@ func (p *parser) finishStatement() error {
 			return fmt.Errorf("cypher: invalid input %s", p.peek().String())
 		}
 		// An error in a later statement is the more useful one to report.
-		p.cypherVersion = ""
+		p.cypherVersion, p.wholeQuery = "", true
 		if _, err := p.parseQuery(); err != nil {
 			return err
 		}
@@ -220,7 +221,7 @@ func (p *parser) parseQuery() (*Query, error) {
 	}
 	if p.at(tLBrace) {
 		p.pos++
-		p.requiresCypher25 = true
+		p.requiresCypher25, p.wholeQuery = true, false
 		grouped, err := p.parseQuery()
 		if err != nil {
 			return nil, err
@@ -421,6 +422,8 @@ func (p *parser) parseClauses() ([]Clause, error) {
 	defer p.restoreDepth(p.depth)
 	p.deepen()
 	var out []Clause
+	wholeQuery := p.wholeQuery
+	p.wholeQuery = false
 	sawReturn := false
 	for !p.atEOF() && !p.at(tSemi) && !p.atKw("union") && !p.at(tRParen) && !p.at(tRBrace) {
 		if len(out) != 0 {
@@ -441,7 +444,13 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			}
 			sawReturn = true
 		}
-		c, err := p.parseOneClause()
+		var c Clause
+		var err error
+		if wholeQuery && onlyUse(out) && p.atIndexCommand() {
+			c, err = p.parseIndexCommand()
+		} else {
+			c, err = p.parseOneClause()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -543,9 +552,12 @@ func (p *parser) parseOneClause() (Clause, error) {
 		p.pos++
 		return p.parseMatch(false)
 	case p.atKw("create"):
-		// CREATE INDEX/CONSTRAINT are accepted as no-ops (no real indexes).
-		if p.peekN(1).kind == tKeyword && p.peekN(2).kind != tEq && (strings.ToLower(p.peekN(1).text) == "index" || strings.ToLower(p.peekN(1).text) == "constraint") {
+		if p.wordAt(1, "constraint") && p.peekN(2).kind != tEq {
 			return p.skipAdmin()
+		}
+		if p.atIndexCommand() {
+			p.pos += 2
+			return nil, p.unexpected("a graph pattern")
 		}
 		p.pos++
 		previousMode := p.createMode

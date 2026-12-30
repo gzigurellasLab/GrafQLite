@@ -21,7 +21,7 @@ func TestConvertPreservesGraphSchemaAndAccessAcrossFormats(t *testing.T) {
 		`CREATE (a:Person {name: "Alice"}), (b:Person {name: "Bob"}), (a)-[:KNOWS]->(b)`,
 		`CREATE INDEX person_name FOR (n:Person) ON (n.name)`,
 		`CREATE FULLTEXT INDEX person_search FOR (n:Person) ON EACH [n.name]`,
-		`CREATE VECTOR INDEX person_embedding FOR (n:Person) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+		"CREATE VECTOR INDEX person_embedding FOR (n:Person) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 		`CALL db.createLabel('UnusedLabel')`,
 		`CALL db.createProperty('unusedProperty')`,
 		`CALL db.createRelationshipType('UNUSED_TYPE')`,

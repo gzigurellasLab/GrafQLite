@@ -48,12 +48,12 @@ func TestAdminDDLInDataQueryDoesNotSilentlySucceed(t *testing.T) {
 	}{
 		{
 			name:    "subquery_noop",
-			message: "administrative commands have no data-query execution semantics",
+			message: "Invalid input 'subquery_noop': expected a graph pattern",
 			query:   `CALL { CREATE INDEX subquery_noop FOR (n:SubqueryNoop) ON (n.value) RETURN 1 AS value } RETURN value`,
 		},
 		{
 			name:    "foreach_noop",
-			message: "only updating clauses can be used inside FOREACH",
+			message: "Invalid input 'foreach_noop': expected a graph pattern",
 			query:   `FOREACH (x IN [1] | CREATE INDEX foreach_noop FOR (n:ForeachNoop) ON (n.value))`,
 		},
 	} {

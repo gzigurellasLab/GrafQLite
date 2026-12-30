@@ -6471,9 +6471,11 @@ graph snapshot: existing property tokens may be updated, new ones remain
 `Neo.ClientError.Security.Unauthorized`; the TLS gate therefore covers
 encryption and authentication together rather than encryption alone.
 
-Generic `DROP INDEX name` is also verified for full-text and vector indexes,
-matching Neo4j's schema DDL; type-specific `DROP FULLTEXT INDEX` and `DROP
-VECTOR INDEX` remain supported as well.
+`DROP INDEX name` drops an index of any kind. Like Neo4j, GrafQLite rejects a
+kind in the command, such as `DROP FULLTEXT INDEX`. The commands that create or
+drop an index have their own parser, whose results, errors, and plans follow
+Neo4j 5.26 and 2026.x (`TestIndexCommandsAreParsed`, `TestIndexCommandErrors`,
+`TestIndexOptionErrors`, `TestExplainShowsIndexCommands`).
 
 The typed differential corpus found and closed three aggregation mismatches: gql
 now returns an integer for `sum()` over integer inputs, matching Neo4j, while

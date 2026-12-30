@@ -139,14 +139,6 @@ func generatedConstraintName(constraint uniqueConstraint) string {
 	return "constraint_" + hex.EncodeToString(digest[:8])
 }
 
-func generatedSchemaIndexName(statement string) string {
-	if generated, ok := neo4jGeneratedSchemaIndexName(statement); ok {
-		return generated
-	}
-	digest := sha256.Sum256([]byte(strings.TrimSpace(statement)))
-	return "index_" + hex.EncodeToString(digest[:8])
-}
-
 func (d *DB) schemaObjectCreateStatementByName(name string) string {
 	for _, index := range d.lookupIndexes {
 		if index.Name == name {
@@ -189,7 +181,7 @@ func schemaPropertyIndexCreateStatement(index propertyIndex) string {
 	if strings.EqualFold(index.Type, "LOOKUP") {
 		entityType := strings.ToUpper(index.EntityType)
 		if entityType == "RELATIONSHIP" {
-			return "CREATE LOOKUP INDEX " + quoteCypherSchemaName(index.Name) + " IF NOT EXISTS FOR (e) ON EACH type(e)"
+			return "CREATE LOOKUP INDEX " + quoteCypherSchemaName(index.Name) + " IF NOT EXISTS FOR ()-[e]-() ON EACH type(e)"
 		}
 		return "CREATE LOOKUP INDEX " + quoteCypherSchemaName(index.Name) + " IF NOT EXISTS FOR (e) ON EACH labels(e)"
 	}
@@ -235,7 +227,6 @@ var schemaNotificationQuotedOptionKeyRE = regexp.MustCompile("'([A-Za-z_][A-Za-z
 var schemaNotificationIntegerOptionRE = regexp.MustCompile(`(:\s*)([0-9]+)(\s*[,}])`)
 
 func schemaAlreadyExistsNotification(command, existing string) map[string]any {
-	command = canonicalSchemaNotificationStatement(command)
 	existing = canonicalSchemaNotificationStatement(existing)
 	descriptionStatement := strings.TrimPrefix(existing, "CREATE ")
 	descriptionStatement = strings.Replace(descriptionStatement, " IF NOT EXISTS", "", 1)
@@ -308,42 +299,6 @@ func canonicalSchemaNotificationStatement(statement string) string {
 		}
 	}
 	return statement
-}
-
-func neo4jGeneratedSchemaIndexName(statement string) (string, bool) {
-	match := unnamedIndexNamePositionRE.FindStringSubmatchIndex(statement)
-	if match == nil {
-		return "", false
-	}
-	named := statement[:match[3]] + " gql_generated_index " + statement[match[3]:]
-	if fulltext, matched, err := fulltextIndexStatement(named); matched && err == nil {
-		entityType := fulltext.EntityType
-		tokens := fulltext.Labels
-		if strings.EqualFold(entityType, "RELATIONSHIP") {
-			tokens = fulltext.RelationshipTypes
-		}
-		return neo4jSchemaIndexName(entityType, "FULLTEXT", tokens, fulltext.Properties)
-	}
-	if vector, matched, err := vectorIndexStatement(named); matched && err == nil {
-		entityType := vector.EntityType
-		tokens := vector.Labels
-		if strings.EqualFold(entityType, "RELATIONSHIP") {
-			tokens = vector.RelationshipTypes
-		}
-		return neo4jSchemaIndexName(entityType, "VECTOR", tokens, []string{vector.Property})
-	}
-	if index, matched, err := indexStatement(named); matched && err == nil {
-		tokens := []string{index.Label}
-		if strings.EqualFold(index.EntityType, "RELATIONSHIP") {
-			tokens = []string{index.RelationshipType}
-		}
-		properties := index.Properties
-		if len(properties) == 0 && index.Property != "" {
-			properties = []string{index.Property}
-		}
-		return neo4jSchemaIndexName(index.EntityType, index.Type, tokens, properties)
-	}
-	return "", false
 }
 
 func sameConstraintSchema(left, right uniqueConstraint) bool {

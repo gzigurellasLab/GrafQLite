@@ -36,7 +36,7 @@ FLOWS = [([], [create], end) for create in CREATES for end in ("commit", "rollba
     ([], ["PROFILE " + INDEX], "commit"),
     ([], ["/* comment */ " + INDEX, "// comment\n" + SHOW], "commit"),
     ([], ["/* comment */ CREATE /* comment */ TEXT INDEX st FOR (n:St) ON (n.a) // end"], "commit"),
-    ([INDEX], ["DROP RANGE INDEX st"], "commit"),
+    ([INDEX], ["DROP INDEX st"], "commit"),
     ([INDEX], [SHOW], "commit"),
     ([INDEX], [DROP], "commit"),
     ([INDEX], [DROP, SHOW], "rollback"),

@@ -5562,7 +5562,7 @@ func TestBoltGraphTypeContinuationEnforcesGraphPrivileges(t *testing.T) {
 		`DENY CREATE ON GRAPH gql NODES * TO graph_type_viewer`,
 		`ALTER CURRENT GRAPH TYPE SET { (:Protected => {name :: STRING}) }`,
 		`CREATE (:ProtectedSearch {embedding: [1.0, 0.0]})`,
-		`CREATE VECTOR INDEX protected_search FOR (n:ProtectedSearch) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+		"CREATE VECTOR INDEX protected_search FOR (n:ProtectedSearch) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 	} {
 		result, err := admin.Run(context.Background(), query, nil)
 		if err != nil {
@@ -11470,8 +11470,8 @@ func TestSchemaIfNotExistsNotificationOverBolt(t *testing.T) {
 			schemaName: "bolt_notice_fulltext",
 		},
 		{
-			create:     `CREATE VECTOR INDEX bolt_notice_vector FOR (n:Notice) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
-			query:      `CREATE VECTOR INDEX bolt_notice_vector IF NOT EXISTS FOR (n:Notice) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+			create:     "CREATE VECTOR INDEX bolt_notice_vector FOR (n:Notice) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
+			query:      "CREATE VECTOR INDEX bolt_notice_vector IF NOT EXISTS FOR (n:Notice) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 			schemaName: "bolt_notice_vector",
 		},
 		{
@@ -13493,25 +13493,25 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	}
 	dropPoint := "DROP INDEX operator_point"
 	if err := run(operator, dropPoint); err == nil {
-		t.Fatal("DROP POINT INDEX succeeded without DROP INDEX")
+		t.Fatal("DROP INDEX succeeded without DROP INDEX")
 	}
 	if err := run(admin, "GRANT DROP INDEX ON DATABASE gql TO index_operator"); err != nil {
 		t.Fatalf("grant DROP INDEX: %v", err)
 	}
 	if err := run(operator, "CYPHER 25 "+dropPoint); err != nil {
-		t.Fatalf("DROP POINT INDEX rejected with DROP INDEX grant: %v", err)
+		t.Fatalf("DROP INDEX rejected with DROP INDEX grant: %v", err)
 	}
 	if err := run(operator, "DROP INDEX operator_parameterized_point"); err != nil {
 		t.Fatalf("DROP parameterized point index: %v", err)
 	}
-	if err := run(operator, "DROP LOOKUP INDEX gql_lookup_node"); err != nil {
+	if err := run(operator, "DROP INDEX gql_lookup_node"); err != nil {
 		t.Fatalf("DROP default node lookup index: %v", err)
 	}
 	if err := run(operator, "CREATE LOOKUP INDEX operator_lookup FOR (n) ON EACH labels(n)"); err != nil {
 		t.Fatalf("CREATE LOOKUP INDEX rejected with CREATE INDEX grant: %v", err)
 	}
-	if err := run(operator, "DROP LOOKUP INDEX operator_lookup"); err != nil {
-		t.Fatalf("DROP LOOKUP INDEX rejected with DROP INDEX grant: %v", err)
+	if err := run(operator, "DROP INDEX operator_lookup"); err != nil {
+		t.Fatalf("DROP INDEX rejected with DROP INDEX grant: %v", err)
 	}
 }
 
@@ -13571,10 +13571,10 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 		}
 		return err
 	}
-	if err := run(admin, "DROP LOOKUP INDEX gql_lookup_node"); err != nil {
+	if err := run(admin, "DROP INDEX gql_lookup_node"); err != nil {
 		t.Fatalf("remove built-in node lookup index for isolated privilege test: %v", err)
 	}
-	if err := run(admin, "DROP LOOKUP INDEX gql_lookup_relationship"); err != nil {
+	if err := run(admin, "DROP INDEX gql_lookup_relationship"); err != nil {
 		t.Fatalf("remove built-in relationship lookup index for isolated privilege test: %v", err)
 	}
 	createStatements := []string{
@@ -13636,18 +13636,8 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 	}
 	dropStatements := make([]string, len(createStatements))
 	for index, create := range createStatements {
-		fields := strings.Fields(create)
-		kind := fields[1]
-		nameIndex := 2
-		if kind != "INDEX" {
-			nameIndex = 3
-		}
-		switch kind {
-		case "RANGE", "POINT", "TEXT":
-			dropStatements[index] = "DROP INDEX " + fields[nameIndex] // these have no form with a type
-		default:
-			dropStatements[index] = "DROP " + kind + " INDEX " + fields[nameIndex]
-		}
+		name := strings.Fields(create[strings.Index(create, "INDEX "):])[1]
+		dropStatements[index] = "DROP INDEX " + name
 	}
 	for _, statement := range dropStatements {
 		if err := run(operator, statement); !hasNeo4jCode(err, "Neo.ClientError.Security.Forbidden") {
@@ -14545,7 +14535,7 @@ func TestAllocatedDatabaseRoutesBoltQueriesAndTransactionsToManagedServer(t *tes
 		`CREATE CONSTRAINT moved_link_weight_type FOR ()-[r:MOVED_LINK]-() REQUIRE r.weight IS :: INTEGER`,
 		`CREATE RANGE INDEX moved_link_composite FOR ()-[r:MOVED_LINK]-() ON (r.weight, r.code)`,
 		`CREATE FULLTEXT INDEX moved_node_search FOR (n:MovedNode) ON EACH [n.value]`,
-		`CREATE VECTOR INDEX moved_node_embedding FOR (n:MovedNode) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+		"CREATE VECTOR INDEX moved_node_embedding FOR (n:MovedNode) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 	} {
 		if _, err := sourceDatabase.Query(ddl); err != nil {
 			t.Fatalf("create source schema %q before remote allocation: %v", ddl, err)
@@ -16216,7 +16206,7 @@ func TestE2EIndexProcedures(t *testing.T) {
 	drv := newDriver(t, uri)
 	defer drv.Close()
 	runQuery(t, drv, `CREATE FULLTEXT INDEX docs FOR (n:Doc) ON EACH [n.title]`, nil)
-	runQuery(t, drv, `CREATE VECTOR INDEX embeddings FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`, nil)
+	runQuery(t, drv, "CREATE VECTOR INDEX embeddings FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}", nil)
 	runQuery(t, drv, `CREATE (:Doc {title: "Graph", embedding: [1.0, 0.0]})`, nil)
 	if rows := runQuery(t, drv, `CALL db.index.fulltext.awaitEventuallyConsistentIndexRefresh()`, nil); len(rows) != 0 {
 		t.Fatalf("full-text refresh barrier returned rows over Bolt: %#v", rows)
@@ -16240,7 +16230,7 @@ func TestBoltSearchIndexSelectionOnStandaloneFile(t *testing.T) {
 	for _, query := range []string{
 		`CREATE (:BoltSearchDoc {title: "graph alpha", embedding: [1.0, 0.0]})`,
 		`CREATE FULLTEXT INDEX bolt_search_text FOR (n:BoltSearchDoc) ON EACH [n.title]`,
-		`CREATE VECTOR INDEX bolt_search_vector FOR (n:BoltSearchDoc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+		"CREATE VECTOR INDEX bolt_search_vector FOR (n:BoltSearchDoc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 		`CALL db.index.fulltext.awaitEventuallyConsistentIndexRefresh()`,
 	} {
 		if _, err := database.Query(query); err != nil {
@@ -16415,7 +16405,7 @@ func TestE2EMultiTypeRelationshipVectorIndexOverBolt(t *testing.T) {
 	drv := newDriver(t, uri)
 	defer drv.Close()
 
-	runQuery(t, drv, `CREATE VECTOR INDEX relation_vectors FOR ()-[r:KNOWS|LIKES]-() ON (r.embedding) WITH [r.note] OPTIONS {indexConfig: {'vector.dimensions': 2}}`, nil)
+	runQuery(t, drv, "CYPHER 25 CREATE VECTOR INDEX relation_vectors FOR ()-[r:KNOWS|LIKES]-() ON (r.embedding) WITH [r.note] OPTIONS {indexConfig: {`vector.dimensions`: 2}}", nil)
 	runQuery(t, drv, `CREATE ()-[:KNOWS {embedding: [1.0, 0.0], note: 'known'}]->(), ()-[:LIKES {embedding: [0.9, 0.1], note: 'liked'}]->(), ()-[:DISLIKES {embedding: [1.0, 0.0], note: 'excluded'}]->()`, nil)
 
 	indexes := runQuery(t, drv, `SHOW VECTOR INDEXES YIELD name, labelsOrTypes, properties RETURN name, labelsOrTypes, properties`, nil)
@@ -16438,7 +16428,7 @@ func TestE2EMultiLabelVectorIndexOverBolt(t *testing.T) {
 	drv := newDriver(t, uri)
 	defer drv.Close()
 
-	runQuery(t, drv, `CYPHER 25 CREATE VECTOR INDEX media_vectors FOR (n:Movie|Actor) ON (n.embedding) WITH [n.title] OPTIONS {indexConfig: {'vector.dimensions': 2}}`, nil)
+	runQuery(t, drv, "CYPHER 25 CREATE VECTOR INDEX media_vectors FOR (n:Movie|Actor) ON (n.embedding) WITH [n.title] OPTIONS {indexConfig: {`vector.dimensions`: 2}}", nil)
 	runQuery(t, drv, `CREATE (:Movie {embedding: [1.0, 0.0], title: 'movie'}), (:Actor {embedding: [0.9, 0.1], title: 'actor'}), (:Other {embedding: [1.0, 0.0], title: 'excluded'})`, nil)
 
 	indexes := runQuery(t, drv, `SHOW VECTOR INDEXES YIELD name, labelsOrTypes, properties RETURN name, labelsOrTypes, properties`, nil)
@@ -16456,7 +16446,7 @@ func TestE2EBinaryVectorProcedureUsesExactRankingOverBolt(t *testing.T) {
 	defer cleanup()
 	drv := newDriver(t, uri)
 	defer drv.Close()
-	runQuery(t, drv, `CREATE VECTOR INDEX binary_embeddings FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.quantization.type': 'binary', 'vector.default_search_expansion_factor': 3}}`, nil)
+	runQuery(t, drv, "CREATE VECTOR INDEX binary_embeddings FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.quantization.type`: 'binary', `vector.default_search_expansion_factor`: 3}}", nil)
 	runQuery(t, drv, `CREATE (:Doc {title: 'weak-a', embedding: [0.1, 1.0]}), (:Doc {title: 'weak-b', embedding: [0.2, 1.0]}), (:Doc {title: 'best', embedding: [1.0, 0.1]}), (:Doc {title: 'runner-up', embedding: [1.0, 0.2]})`, nil)
 	rows := runQuery(t, drv, `CALL db.index.vector.queryNodes('binary_embeddings', 1, [1.0, 0.0]) YIELD node, score RETURN node.title AS title, score`, nil)
 	if len(rows) != 1 || col(t, rows[0], "title") != "best" {
@@ -16466,7 +16456,7 @@ func TestE2EBinaryVectorProcedureUsesExactRankingOverBolt(t *testing.T) {
 	if !ok || score < 0.99 || score >= 1 {
 		t.Fatalf("binary vector procedure exposed non-exact score %#v", col(t, rows[0], "score"))
 	}
-	runQuery(t, drv, `CREATE VECTOR INDEX binary_embeddings_factor_one FOR (n:DocFactorOne) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.quantization.type': 'binary', 'vector.default_search_expansion_factor': 1}}`, nil)
+	runQuery(t, drv, "CREATE VECTOR INDEX binary_embeddings_factor_one FOR (n:DocFactorOne) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.quantization.type`: 'binary', `vector.default_search_expansion_factor`: 1}}", nil)
 	runQuery(t, drv, `CREATE (:DocFactorOne {title: 'weak-a', embedding: [0.1, 1.0]}), (:DocFactorOne {title: 'weak-b', embedding: [0.2, 1.0]}), (:DocFactorOne {title: 'best', embedding: [1.0, 0.1]}), (:DocFactorOne {title: 'runner-up', embedding: [1.0, 0.2]})`, nil)
 	rows = runQuery(t, drv, `CALL db.index.vector.queryNodes('binary_embeddings_factor_one', 1, [1.0, 0.0]) YIELD node, score RETURN node.title AS title, score`, nil)
 	if len(rows) != 1 || col(t, rows[0], "title") != "best" {

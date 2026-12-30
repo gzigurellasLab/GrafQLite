@@ -920,6 +920,9 @@ func topologySchemaStatements(schema topologySchemaSnapshot) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(index.Labels) > 1 || len(index.RelationshipTypes) > 1 || len(index.FilterProperties) != 0 {
+			statement = "CYPHER 25 " + statement
+		}
 		statements = append(statements, statement)
 	}
 	return statements, nil
@@ -1105,7 +1108,11 @@ func topologyVectorIndexStatement(index graph.VectorIndex) (string, error) {
 		if len(index.RelationshipTypes) == 0 {
 			return "", fmt.Errorf("vector index %q has no relationship type", index.Name)
 		}
-		variable, pattern = "r", "()-[r:"+quoteCypherName(index.RelationshipTypes[0])+"]-()"
+		types := make([]string, len(index.RelationshipTypes))
+		for i, name := range index.RelationshipTypes {
+			types[i] = quoteCypherName(name)
+		}
+		variable, pattern = "r", "()-[r:"+strings.Join(types, "|")+"]-()"
 	} else if index.EntityType != "" && !strings.EqualFold(index.EntityType, "NODE") {
 		return "", fmt.Errorf("vector index %q has unsupported entity type %q", index.Name, index.EntityType)
 	} else if len(labels) == 0 {
@@ -1128,6 +1135,9 @@ func topologyVectorIndexStatement(index graph.VectorIndex) (string, error) {
 	}
 	if index.Similarity != "" && !strings.EqualFold(index.Similarity, "cosine") {
 		options["vector.similarity_function"] = index.Similarity
+		if strings.EqualFold(index.Similarity, "l2") { // a name that older versions accepted
+			options["vector.similarity_function"] = "euclidean"
+		}
 	}
 	if index.QuantizationEnabled != nil {
 		options["vector.quantization.enabled"] = *index.QuantizationEnabled

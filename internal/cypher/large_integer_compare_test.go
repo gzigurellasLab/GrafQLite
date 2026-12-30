@@ -46,7 +46,9 @@ func TestLargeIntegerPropertiesCompareExactly(t *testing.T) {
 			return result
 		}
 		if indexed {
-			run("CREATE INDEX big FOR (n:Big) ON (n.v)")
+			catalog := graph.NewIndexCatalog()
+			catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "big", Label: "Big", Property: "v", Type: "RANGE"}})
+			g.SetIndexCatalog(catalog)
 		}
 		run("UNWIND [[1, 9007199254740993], [2, 9007199254740992], [3, 9007199254740991], [4, 9007199254740992.0]] AS p CREATE (:Big {id: p[0], v: p[1]})")
 		for where, want := range map[string]string{

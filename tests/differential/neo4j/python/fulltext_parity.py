@@ -38,7 +38,7 @@ def drop_index(driver: Any, name: str) -> None:
             # gql exposes the specific form for full-text indexes; the generic
             # form above is the portable Neo4j spelling.
             try:
-                session.run(f"DROP FULLTEXT INDEX {name} IF EXISTS").consume()
+                session.run(f"DROP INDEX {name} IF EXISTS").consume()
             except Exception:
                 pass
 
