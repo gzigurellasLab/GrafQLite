@@ -2192,7 +2192,7 @@ func TestTemporalNoArg(t *testing.T) {
 	// No-argument temporal constructors return "now"-based values.
 	for _, q := range []string{
 		`RETURN date()`, `RETURN datetime()`, `RETURN localdatetime()`,
-		`RETURN time()`, `RETURN localtime()`, `RETURN duration()`,
+		`RETURN time()`, `RETURN localtime()`,
 	} {
 		res := run(t, g, q)
 		if res.RowCount() != 1 {

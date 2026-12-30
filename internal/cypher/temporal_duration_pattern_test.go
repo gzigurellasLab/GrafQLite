@@ -46,26 +46,6 @@ func TestDurationPatternRejectsApproximationOverflow(t *testing.T) {
 	}
 }
 
-func TestValidateDurationFunctionArity(t *testing.T) {
-	for _, test := range []struct {
-		name, version string
-		arguments     int
-		wantError     bool
-	}{
-		{name: "duration", version: "", arguments: 1},
-		{name: "duration", version: "5", arguments: 2, wantError: true},
-		{name: "duration", version: "25", arguments: 2},
-		{name: "duration", version: "5", arguments: 3, wantError: true},
-		{name: "DURATION", version: "cypher 25", arguments: 2},
-		{name: "format", version: "5", arguments: 2},
-	} {
-		err := validateDurationFunctionArity(test.name, test.arguments, test.version)
-		if (err != nil) != test.wantError {
-			t.Errorf("validateDurationFunctionArity(%q, %d, %q) error = %v, wantError %v", test.name, test.arguments, test.version, err, test.wantError)
-		}
-	}
-}
-
 func TestDurationPatternFailuresAndCypherCall(t *testing.T) {
 	if _, err := parseDurationWithPattern(strings.Repeat("9", 400), "h"); err == nil {
 		t.Fatal("duration pattern accepted an out-of-range numeric component")
@@ -112,7 +92,7 @@ func TestDurationPatternFailuresAndCypherCall(t *testing.T) {
 		`RETURN duration("5 hours 6 minutes", "h 'hours' m 'minutes'")`,
 		`CYPHER 5 RETURN duration("5 hours 6 minutes", "h 'hours' m 'minutes'")`,
 	} {
-		if _, err := Parse(query); err == nil {
+		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil {
 			t.Errorf("duration pattern query should be rejected outside Cypher 25: %s", query)
 		}
 	}

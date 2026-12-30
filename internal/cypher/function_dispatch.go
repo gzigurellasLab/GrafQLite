@@ -32,9 +32,6 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 	if isCypher25OnlyFunction(name) && !isCypher25Language(c) {
 		return nil, fmt.Errorf("cypher: %s is only available in Cypher 25", name+"()")
 	}
-	if strings.EqualFold(name, "replace") && len(call.Args) == 4 && !isCypher25Language(c) {
-		return nil, fmt.Errorf("cypher: replace() with a limit is only available in Cypher 25")
-	}
 	if isAggregateFunction(name) {
 		if c.aggResolver != nil {
 			return c.aggResolver(call)

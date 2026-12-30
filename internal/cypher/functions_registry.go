@@ -472,7 +472,9 @@ func cypher25CatalogOverloads(functions []FunctionInfo) []FunctionInfo {
 				},
 			)...)
 		case "replace":
-			result = append(result, entry)
+			withLimit := entry
+			withLimit.Signature = "replace(original :: STRING, search :: STRING, replace :: STRING, limit :: INTEGER) :: STRING"
+			result = append(result, entry, withLimit)
 		case "format":
 			value := map[string]any{"name": "value", "type": "DATE | LOCAL TIME | ZONED TIME | LOCAL DATETIME | ZONED DATETIME | DURATION", "description": "A temporal value to be formatted.", "isDeprecated": false}
 			pattern := map[string]any{"name": "pattern", "type": "STRING", "description": "A pattern used to format the temporal value. If the pattern is not provided the value will be formatted according to ISO 8601.", "isDeprecated": false}
@@ -565,11 +567,6 @@ func functionSignatureOverloads(entry FunctionInfo) []FunctionInfo {
 		signatures = []string{"range(start :: INTEGER, end :: INTEGER) :: LIST<INTEGER>", "range(start :: INTEGER, end :: INTEGER, step :: INTEGER) :: LIST<INTEGER>"}
 	case "round":
 		signatures = []string{"round(value :: FLOAT) :: FLOAT", "round(value :: FLOAT, precision :: INTEGER | FLOAT) :: FLOAT", "round(value :: FLOAT, precision :: INTEGER | FLOAT, mode :: STRING) :: FLOAT"}
-	case "replace":
-		signatures = []string{
-			"replace(original :: STRING, search :: STRING, replace :: STRING) :: STRING",
-			"replace(original :: STRING, search :: STRING, replace :: STRING, limit :: INTEGER) :: STRING",
-		}
 	case "substring":
 		signatures = []string{"substring(original :: STRING, start :: INTEGER) :: STRING", "substring(original :: STRING, start :: INTEGER, length :: INTEGER) :: STRING"}
 	case "trim":
@@ -1379,7 +1376,6 @@ func functionArgumentMetadata(name string) []any {
 			{name: "original", typ: "STRING", description: "String to modify."},
 			{name: "search", typ: "STRING", description: "Substring to replace."},
 			{name: "replace", typ: "STRING", description: "Replacement substring."},
-			{name: "limit", typ: "INTEGER", description: "Maximum number of replacements, starting from the left."},
 		}
 	case "string.indexof":
 		arguments = []argument{

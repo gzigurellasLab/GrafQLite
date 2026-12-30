@@ -1253,7 +1253,7 @@ func TestCypher25ReplaceWithLimit(t *testing.T) {
 			t.Errorf("replace() accepted invalid limit: %s", invalid)
 		}
 	}
-	if _, err := Exec(graph.New(), mustParse(t, `RETURN replace('aaa', 'a', 'b', 1)`)); err == nil || !strings.Contains(err.Error(), "only available in Cypher 25") {
+	if _, err := Exec(graph.New(), mustParse(t, `RETURN replace('aaa', 'a', 'b', 1)`)); err == nil || !strings.Contains(err.Error(), "Too many parameters") {
 		t.Fatalf("four-argument replace() should be gated to Cypher 25, got %v", err)
 	}
 	legacy, err := Exec(graph.New(), mustParse(t, `RETURN replace('hello', 'l', 'w')`))
@@ -5597,8 +5597,7 @@ func TestFunctionCatalogPreservesDocumentedOverloads(t *testing.T) {
 			"trim([[LEADING | TRAILING | BOTH] [trimCharacterString :: STRING] FROM] input :: STRING) :: STRING": true,
 		},
 		"replace": {
-			"replace(original :: STRING, search :: STRING, replace :: STRING) :: STRING":                   true,
-			"replace(original :: STRING, search :: STRING, replace :: STRING, limit :: INTEGER) :: STRING": true,
+			"replace(original :: STRING, search :: STRING, replace :: STRING) :: STRING": true,
 		},
 	}
 	for _, function := range RegisteredFunctions() {

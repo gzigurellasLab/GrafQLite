@@ -157,16 +157,12 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 			t.Errorf("SHOW FUNCTIONS argumentDescription for %q has %d entries, want %d: %#v", name, got, wantCount, arguments[name])
 		}
 	}
-	for _, signature := range []string{
-		"replace(original :: STRING, search :: STRING, replace :: STRING) :: STRING",
-		"replace(original :: STRING, search :: STRING, replace :: STRING, limit :: INTEGER) :: STRING",
-	} {
-		if !replaceSignatures[signature] {
-			t.Errorf("SHOW FUNCTIONS omitted replace overload %q", signature)
-		}
+	// The limit of replace() is new in Cypher 25.
+	if len(replaceSignatures) != 1 || !replaceSignatures["replace(original :: STRING, search :: STRING, replace :: STRING) :: STRING"] {
+		t.Errorf("SHOW FUNCTIONS replace signatures = %v", replaceSignatures)
 	}
-	if !replaceArgumentCounts[3] || !replaceArgumentCounts[4] {
-		t.Errorf("SHOW FUNCTIONS replace argument overloads = %v", replaceArgumentCounts)
+	if len(replaceArgumentCounts) != 1 || !replaceArgumentCounts[3] {
+		t.Errorf("SHOW FUNCTIONS replace argument counts = %v", replaceArgumentCounts)
 	}
 	for signature, wantArguments := range map[string]int{
 		"uuid() :: UUID":               0,
