@@ -202,6 +202,16 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		s.sendFailure(w, cs, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
 		return true
 	}
+	// Privilege checks read the text of a query, so they have to see it as the
+	// parser does.
+	if text, ok := fieldAt(ps, 0).(string); ok {
+		decoded, err := cypher.DecodeUnicodeEscapes(text)
+		if err != nil {
+			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+			return true
+		}
+		ps.Fields[0] = decoded
+	}
 	implicitTransaction := !cs.inTransaction()
 	if implicitTransaction && !s.receiveBookmarks(w, cs, fieldAt(ps, 2), `Illegal value for field "metadata": `) {
 		return true

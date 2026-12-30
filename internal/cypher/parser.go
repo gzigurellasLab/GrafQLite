@@ -23,6 +23,10 @@ type parser struct {
 func Parse(src string) (query *Query, err error) {
 	defer func() { err = syntaxError(err) }()
 	defer recoverPanic(&err)
+	src, err = DecodeUnicodeEscapes(src)
+	if err != nil {
+		return nil, err
+	}
 	toks, err := lex(src)
 	if err != nil {
 		return nil, err

@@ -2,12 +2,11 @@ package cypher
 
 import "testing"
 
-func TestDecodeInterpolatedLiteralEscapesAndErrors(t *testing.T) {
+func TestDecodeInterpolatedLiteralEscapes(t *testing.T) {
 	tests := []struct {
 		name string
 		in   string
 		want string
-		fail bool
 	}{
 		{name: "newline", in: `\n`, want: "\n"},
 		{name: "tab", in: `\t`, want: "\t"},
@@ -17,24 +16,14 @@ func TestDecodeInterpolatedLiteralEscapesAndErrors(t *testing.T) {
 		{name: "backslash", in: `\\`, want: `\`},
 		{name: "single quote", in: `\'`, want: `'`},
 		{name: "double quote", in: `\"`, want: `"`},
-		{name: "unicode BMP", in: `\u263A`, want: "☺"},
-		{name: "unicode supplementary", in: `\U0001F642`, want: "🙂"},
-		{name: "unknown escape drops slash", in: `\q`, want: "q"},
+		{name: "escaped brace", in: `\{\}`, want: "{}"},
+		{name: "unknown escape keeps slash", in: `\q`, want: `\q`},
 		{name: "trailing slash remains literal", in: `tail\`, want: `tail\`},
-		{name: "short unicode", in: `\u12`, fail: true},
-		{name: "invalid unicode", in: `\uZZZZ`, fail: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := decodeInterpolatedLiteral(tt.in)
-			if tt.fail {
-				if err == nil {
-					t.Fatalf("decodeInterpolatedLiteral(%q) unexpectedly succeeded with %q", tt.in, got)
-				}
-				return
-			}
-			if err != nil || got != tt.want {
-				t.Fatalf("decodeInterpolatedLiteral(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+			if got := decodeInterpolatedLiteral(tt.in); got != tt.want {
+				t.Fatalf("decodeInterpolatedLiteral(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}
@@ -52,7 +41,6 @@ func TestInterpolatedStringLexerAndParserErrors(t *testing.T) {
 		name string
 		body string
 	}{
-		{name: "escaped unicode failure", body: `\uZZZZ{1}`},
 		{name: "unterminated expression", body: "prefix {1"},
 		{name: "empty expression", body: "{}"},
 		{name: "invalid expression lexer input", body: `{'unterminated}`},
@@ -66,9 +54,6 @@ func TestInterpolatedStringLexerAndParserErrors(t *testing.T) {
 				t.Fatalf("parseInterpolatedString(%q) unexpectedly succeeded", tt.body)
 			}
 		})
-	}
-	if _, err := (&parser{}).parseInterpolatedString(`\uZZZZ{1}`); err == nil {
-		t.Fatal("parser accepted an invalid escaped Unicode literal")
 	}
 	if _, err := (&parser{}).parseInterpolatedString(`plain \{brace\} {1}`); err != nil {
 		t.Fatalf("parser rejected escaped braces with a placeholder: %v", err)
