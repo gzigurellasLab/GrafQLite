@@ -129,9 +129,6 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		if result, handled, err := d.queryVectorIndexProcedure(src, p); handled {
 			return result, err
 		}
-		if result, handled, err := d.querySchemaStatement(src, p); handled {
-			return result, err
-		}
 		if result, handled, err := d.queryGraphTypeStatement(src, p); handled {
 			return result, err
 		}
@@ -147,7 +144,7 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		return nil, fmt.Errorf("cypher: this command is not supported here")
 	}
 	if q.SchemaCommand() != nil && !q.Explain {
-		return d.queryIndexCommand(q, p)
+		return d.querySchemaCommand(q, p)
 	}
 	if q.Explain {
 		d.rememberExplainedPlan(q.Source)

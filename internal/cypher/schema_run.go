@@ -32,13 +32,19 @@ func PrepareSchemaCommand(query *Query, params Params) (*SchemaCommand, string, 
 	return &command, version, nil
 }
 
-// Statement writes a command that creates an index as notifications show it.
+// Statement writes a command that creates an index or a constraint as
+// notifications show it.
 func (c *SchemaCommand) Statement(version string) string {
 	name := ""
 	if c.Named {
 		name = " " + neo4jQuoteIdentifier(c.Name)
 	}
-	text := "CREATE " + c.Kind + " INDEX" + name + " IF NOT EXISTS FOR " + c.schema("e", "e")
+	text := "CREATE " + c.Kind + " INDEX" + name + " IF NOT EXISTS FOR "
+	if c.Constraint {
+		text = "CREATE CONSTRAINT" + name + " IF NOT EXISTS FOR " + c.requirement("e", version)
+	} else {
+		text += c.schema("e", "e")
+	}
 	if c.Options == nil {
 		return text
 	}

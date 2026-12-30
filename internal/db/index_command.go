@@ -24,8 +24,9 @@ func commandErrorf(code, format string, args ...any) error {
 	return &CommandError{code, fmt.Sprintf(format, args...)}
 }
 
-// queryIndexCommand runs a query that creates or drops an index.
-func (d *DB) queryIndexCommand(query *cypher.Query, params cypher.Params) (*cypher.Result, error) {
+// querySchemaCommand runs a query that creates or drops an index or a
+// constraint.
+func (d *DB) querySchemaCommand(query *cypher.Query, params cypher.Params) (*cypher.Result, error) {
 	command, version, err := cypher.PrepareSchemaCommand(query, params)
 	if err != nil {
 		return nil, err
@@ -33,17 +34,20 @@ func (d *DB) queryIndexCommand(query *cypher.Query, params cypher.Params) (*cyph
 	if command.Named && strings.TrimSpace(command.Name) == "" {
 		return nil, commandErrorf(argumentError, "Schema rule name cannot be the empty string or only contain whitespace.")
 	}
-	action, metric := "CREATE INDEX", "indexesAdded"
-	if command.Drop {
-		action, metric = "DROP INDEX", "indexesRemoved"
+	what, metric, drop := "INDEX", "indexes", d.dropIndex
+	if command.Constraint {
+		what, metric, drop = "CONSTRAINT", "constraints", d.dropConstraint
 	}
-	if err := d.authorizeSchemaChange(params, action); err != nil {
+	if command.Drop {
+		if err := d.authorizeSchemaChange(params, "DROP "+what); err != nil {
+			return nil, err
+		}
+		dropped, err := drop(command.Name, command.Conditional)
+		recordSchemaChange(params, metric+"Removed", dropped, err)
+		return schemaDropResult(what, command.Name, dropped), err
+	}
+	if err := d.authorizeSchemaChange(params, "CREATE "+what); err != nil {
 		return nil, err
-	}
-	if command.Drop {
-		dropped, err := d.dropIndex(command.Name, command.Conditional)
-		recordSchemaChange(params, metric, dropped, err)
-		return schemaDropResult("INDEX", command.Name, dropped), err
 	}
 	config, err := indexConfig(command, version, params)
 	if err != nil {
@@ -52,8 +56,13 @@ func (d *DB) queryIndexCommand(query *cypher.Query, params cypher.Params) (*cyph
 	if err := checkRepeatedNames(command, version); err != nil {
 		return nil, err
 	}
-	existing, err := d.createCommandIndex(command, version, config)
-	recordSchemaChange(params, metric, existing == "", err)
+	var existing string
+	if command.Constraint {
+		existing, err = d.createConstraint(command, version)
+	} else {
+		existing, err = d.createCommandIndex(command, version, config)
+	}
+	recordSchemaChange(params, metric+"Added", existing == "", err)
 	result := &cypher.Result{}
 	if err == nil && existing != "" {
 		result.Statuses = append(result.Statuses, schemaAlreadyExistsNotification(command.Statement(version), existing))
@@ -126,7 +135,7 @@ func (d *DB) createCommandIndex(command *cypher.SchemaCommand, version string, c
 	return "", d.setPropertyIndexes(append(slices.Clone(d.indexes), index))
 }
 
-// checkRepeatedNames rejects an index with the same label or property twice.
+// checkRepeatedNames rejects the same label or property twice.
 func checkRepeatedNames(command *cypher.SchemaCommand, version string) error {
 	properties := append(slices.Clone(command.Properties), command.FilterProperties...)
 	schema := ":" + quoteSchemaNames(command.Tokens, tokenSeparator(version)) + " {" + quoteSchemaNames(properties, ", ") + "}"
@@ -135,11 +144,15 @@ func checkRepeatedNames(command *cypher.SchemaCommand, version string) error {
 	} else {
 		schema = "(" + schema + ")"
 	}
+	what := "Index"
+	if command.Constraint {
+		what = "Constraint"
+	}
 	if repeats(command.Tokens) {
-		return commandErrorf("Neo.ClientError.Schema.RepeatedLabelInSchema", "Index on %s includes a label more than once.", schema)
+		return commandErrorf("Neo.ClientError.Schema.RepeatedLabelInSchema", "%s on %s includes a label more than once.", what, schema)
 	}
 	if repeats(properties) {
-		return commandErrorf("Neo.ClientError.Schema.RepeatedPropertyInCompositeSchema", "Index on %s includes a property more than once.", schema)
+		return commandErrorf("Neo.ClientError.Schema.RepeatedPropertyInCompositeSchema", "%s on %s includes a property more than once.", what, schema)
 	}
 	return nil
 }

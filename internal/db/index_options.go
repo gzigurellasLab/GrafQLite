@@ -20,8 +20,8 @@ var indexProviders = map[string][]string{
 	"VECTOR":   {"vector-1.0", "vector-2.0"},
 }
 
-// indexConfig evaluates the options of a command that creates an index and
-// returns the settings of the index.
+// indexConfig evaluates the options of a command and returns the settings of
+// the index that it creates.
 func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Params) (map[string]any, error) {
 	if command.Options == nil {
 		return nil, nil
@@ -33,42 +33,72 @@ func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Pa
 	if !constant {
 		return nil, commandErrorf(invalidArguments, "The options of a schema command must be literals or parameters.")
 	}
-	failure := "Could not create " + command.Subject(false) + " with "
+	subject := command.Subject(version, false)
+	failure := "Could not create " + subject + " with "
 	options, isMap := value.(map[string]any)
 	if !isMap || options == nil {
 		return nil, commandErrorf(invalidArguments, "%soptions '%s'. Expected a map value.", failure, cypher.ValueText(value))
 	}
-	var config map[string]any
 	for _, name := range slices.Sorted(maps.Keys(options)) {
-		value := options[name]
 		if !cypher.ValidOption(name, version) {
 			message := strings.TrimPrefix(command.InvalidOption(name, version, false).Error(), "cypher: ")
 			return nil, commandErrorf(invalidArguments, "%s", message)
 		}
+	}
+	kind := command.Kind
+	switch kind {
+	case "UNIQUE", "KEY":
+		kind = "RANGE"
+	case "NOT NULL", "TYPED":
+		if len(options) != 0 {
+			_, constraint, _ := strings.Cut(subject, " ")
+			return nil, commandErrorf(invalidArguments, "Could not create %s: %ss have no valid options values.", subject, constraint)
+		}
+	}
+	var config map[string]any
+	for _, name := range slices.Sorted(maps.Keys(options)) {
+		value := options[name]
 		if value == nil {
 			continue
 		}
 		if strings.EqualFold(name, "indexProvider") {
 			provider, text := value.(string)
-			providers := indexProviders[command.Kind]
+			providers := indexProviders[kind]
 			if !text {
 				return nil, commandErrorf(invalidArguments, "%sspecified index provider '%s'. Expected String value.", failure, cypher.ValueText(value))
 			}
 			if !slices.ContainsFunc(providers, func(known string) bool { return strings.EqualFold(known, provider) }) {
-				return nil, commandErrorf(invalidArguments, "%sspecified index provider '%s'.\nThe available index providers for the given type: ['%s'].",
-					failure, provider, strings.Join(providers, "', '"))
+				return nil, commandErrorf(invalidArguments, "%sspecified index provider '%s'.\n%sThe available index providers for the given type: ['%s'].",
+					failure, provider, otherIndexHint(provider), strings.Join(providers, "', '"))
 			}
 			continue
 		}
-		if config, err = checkIndexConfig(command.Kind, failure, value); err != nil {
+		if config, err = checkIndexConfig(kind, command.Constraint, failure, value); err != nil {
 			return nil, err
 		}
 	}
 	return config, nil
 }
 
+// otherIndexHint says how to create the index that a provider is for.
+func otherIndexHint(provider string) string {
+	if provider == "native-btree-1.0" {
+		return "Invalid index type b-tree, use range, point or text index instead.\n"
+	}
+	for kind, providers := range indexProviders {
+		if slices.Contains(providers, provider) {
+			name := strings.ToLower(kind)
+			if kind == "LOOKUP" {
+				name = "token lookup"
+			}
+			return fmt.Sprintf("To create %s index, please use 'CREATE %s INDEX ...'.\n", name, kind)
+		}
+	}
+	return ""
+}
+
 // checkIndexConfig returns the settings with the types that the index needs.
-func checkIndexConfig(kind, failure string, value any) (map[string]any, error) {
+func checkIndexConfig(kind string, constraint bool, failure string, value any) (map[string]any, error) {
 	invalid := func(problem string) error {
 		return commandErrorf(invalidArguments, "%sspecified index config '%s'%s", failure, cypher.OptionValueText(value), problem)
 	}
@@ -81,12 +111,13 @@ func checkIndexConfig(kind, failure string, value any) (map[string]any, error) {
 	if !isMap {
 		return nil, wrongType
 	}
+	plainRange := kind == "RANGE" && !constraint
 	for _, other := range []struct{ prefix, kind, options string }{
 		{"vector.", "VECTOR", "vector config options"},
 		{"fulltext.", "FULLTEXT", "fulltext config options"},
 		{"spatial.", "POINT", "spatial config settings options"},
 	} {
-		if other.kind == kind || other.kind == "VECTOR" && kind == "RANGE" {
+		if other.kind == kind || other.kind == "VECTOR" && plainRange {
 			continue
 		}
 		for name := range config {
