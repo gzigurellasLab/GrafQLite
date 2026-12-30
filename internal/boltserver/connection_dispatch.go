@@ -240,9 +240,10 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	}
 	query, _ := fieldAt(ps, 0).(string)
 	cs.currentQuery = query
+	cs.queryID = fmt.Sprintf("query-%d", s.querySequence.Add(1))
 	cs.queryStarted = time.Now().UTC()
 	if implicitTransaction {
-		cs.transactionStarted = cs.queryStarted
+		cs.startTransaction()
 	}
 	cs.queryProgress = &cypher.QueryProgress{}
 	cs.running = true
@@ -322,13 +323,14 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		}
 	}
 	params["__gql.connection"] = map[string]any{
-		"connectionId":  cs.connectionID,
-		"connectTime":   cs.connectTime,
-		"connector":     cs.connector,
-		"username":      cs.principal,
-		"userAgent":     cs.userAgent,
-		"serverAddress": cs.serverAddress,
-		"clientAddress": cs.clientAddress,
+		"connectionId":      cs.connectionID,
+		"transactionNumber": cs.transactionNumber.Load(),
+		"connectTime":       cs.connectTime,
+		"connector":         cs.connector,
+		"username":          cs.principal,
+		"userAgent":         cs.userAgent,
+		"serverAddress":     cs.serverAddress,
+		"clientAddress":     cs.clientAddress,
 	}
 	params["__gql.currentQuery"] = query
 	params["__gql.connections"] = s.visibleConnections(cs)
@@ -341,7 +343,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 			database, _ := connection["database"].(string)
 			username, _ := connection["username"].(string)
 			connectionID, _ := connection["connectionId"].(string)
-			currentQueryID := "query-" + connectionID
+			number, _ := connection["transactionNumber"].(uint64)
 			elapsedMillis := int64(0)
 			if started, ok := connection["transactionStarted"].(time.Time); ok && !started.IsZero() {
 				elapsedMillis = time.Since(started).Milliseconds()
@@ -354,9 +356,9 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 				metadata = map[string]any{}
 			}
 			rows = append(rows, []any{
-				database + "-transaction-" + connectionID, username, metadata,
+				db.TransactionID(database, connectionID, number), username, metadata,
 				db.TransactionStartTime(connection), connection["connector"], connection["clientAddress"], nil,
-				currentQueryID, connection["currentQuery"], int64(0), "Running", map[string]any{},
+				connection["currentQueryId"], connection["currentQuery"], int64(0), "Running", map[string]any{},
 				elapsedMillis, nil, nil, nil, nil, nil, nil, nil, connectionID, nil, database, nil,
 			})
 		}
@@ -369,32 +371,21 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		rows := make([][]any, 0, len(ids))
 		for _, id := range ids {
 			connectionID := ""
-			expectedDatabase := ""
-			switch kind {
-			case "transaction":
-				marker := "-transaction-"
-				if index := strings.LastIndex(id, marker); index >= 0 && index+len(marker) < len(id) {
-					expectedDatabase = id[:index]
-					connectionID = id[index+len(marker):]
+			for _, connection := range s.connectionSnapshot() {
+				database, _ := connection["database"].(string)
+				current, _ := connection["connectionId"].(string)
+				number, _ := connection["transactionNumber"].(uint64)
+				if connection["idle"] == true {
+					continue
 				}
-			case "query":
-				if strings.HasPrefix(id, "query-") {
-					connectionID = strings.TrimPrefix(id, "query-")
+				if kind == "transaction" && strings.EqualFold(id, db.TransactionID(database, current, number)) ||
+					kind == "query" && connection["currentQueryId"] == id {
+					connectionID = current
 				}
 			}
 			if connectionID == "" {
 				rows = append(rows, []any{id, "n/a", "No transaction found with this id"})
 				continue
-			}
-			if expectedDatabase != "" {
-				s.connectionsMu.RLock()
-				state := s.connectionStates[connectionID]
-				validDatabase := state != nil && strings.EqualFold(state.database, expectedDatabase)
-				s.connectionsMu.RUnlock()
-				if !validDatabase {
-					rows = append(rows, []any{id, "n/a", "No transaction found with this id"})
-					continue
-				}
 			}
 			killed, err := s.killConnections(cs, []string{connectionID})
 			if err != nil {
@@ -628,7 +619,7 @@ func streamingRequest(ps *bolt.PackStruct) (n, qid int64, err error) {
 func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	switch ps.Tag {
 	case msgBegin:
-		cs.transactionStarted = time.Now().UTC()
+		cs.startTransaction()
 		if !s.receiveBookmarks(w, cs, fieldAt(ps, 0), "") {
 			return true
 		}
@@ -688,7 +679,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 			return true
 		}
-		cs.txn = d.BeginWorking(cs.database + "-transaction-" + cs.connectionID)
+		cs.txn = d.BeginWorking(cs.transactionID())
 		cs.txOpen.Store(true)
 		cs.terminated.Store(false)
 		cs.clearResults()

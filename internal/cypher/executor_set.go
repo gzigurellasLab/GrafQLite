@@ -23,17 +23,9 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if tv == nil {
 		return nil // SET on a null target is ignored (Neo4j behavior).
 	}
-	key := it.Key
-	if it.DynamicKey != nil {
-		value, err := evalExpr(r, ctx, it.DynamicKey)
-		if err != nil {
-			return err
-		}
-		var ok bool
-		key, ok = value.(string)
-		if !ok {
-			return fmt.Errorf("cypher: dynamic SET property key must evaluate to STRING")
-		}
+	key, err := updatedKey(ctx, r, "SET", it.Key, it.DynamicKey)
+	if err != nil {
+		return err
 	}
 	val, err := evalExpr(r, ctx, it.Value)
 	if err != nil {
@@ -90,6 +82,22 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		return fmt.Errorf("cypher: SET property target must be a node or relationship, got %s", describe(tv))
 	}
 	return nil
+}
+
+// updatedKey returns the name of the property that SET or REMOVE changes.
+func updatedKey(ctx *EvalCtx, r row, clause, key string, dynamicKey Expr) (string, error) {
+	if dynamicKey == nil {
+		return key, nil
+	}
+	value, err := evalExpr(r, ctx, dynamicKey)
+	if err != nil {
+		return "", err
+	}
+	key, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("cypher: dynamic %s property key must evaluate to STRING", clause)
+	}
+	return key, nil
 }
 
 func additivePropertyDelta(r row, ctx *EvalCtx, it SetItem) (any, bool) {

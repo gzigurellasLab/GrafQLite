@@ -159,32 +159,50 @@ func connectionMetadata(cs *connState) map[string]any {
 		"clientAddress":        cs.clientAddress,
 		"currentQuery":         "",
 		"idle":                 !cs.running && !cs.inTransaction(),
+		"transactionNumber":    cs.transactionNumber.Load(),
 		"transactionStarted":   cs.transactionStarted,
 		"currentQueryProgress": cs.queryProgress,
 		"metaData":             metadata,
 	}
 	if cs.running || len(cs.results) != 0 {
 		connection["currentQuery"], connection["queryStarted"] = cs.currentQuery, cs.queryStarted
+		connection["currentQueryId"] = cs.queryID
 	}
 	return connection
 }
 
-func (s *Server) listActiveLocksForQuery(requester *connState, database *db.DB, databaseName, queryID string) ([][]any, error) {
-	marker := "-query-"
-	markerIndex := strings.LastIndex(queryID, marker)
-	if markerIndex < 0 || markerIndex+len(marker) == len(queryID) || !strings.EqualFold(queryID[:markerIndex], databaseName) {
-		return [][]any{}, nil
+func (cs *connState) startTransaction() {
+	cs.transactionNumber.Store(db.NextTransactionNumber())
+	cs.transactionStarted = time.Now().UTC()
+}
+
+// transactionID identifies the most recent transaction of the connection.
+func (cs *connState) transactionID() string {
+	return db.TransactionID(cs.database, cs.connectionID, cs.transactionNumber.Load())
+}
+
+// findTransaction returns the connection whose most recent transaction has the
+// given ID. That transaction may already be closed.
+func (s *Server) findTransaction(id string) (connectionID string, state *connState) {
+	s.connectionsMu.RLock()
+	defer s.connectionsMu.RUnlock()
+	for connectionID, state := range s.connectionStates {
+		if strings.EqualFold(id, db.TransactionID(state.database, connectionID, state.transactionNumber.Load())) {
+			return connectionID, state
+		}
 	}
-	connectionID := queryID[markerIndex+len(marker):]
-	for _, connection := range s.connectionSnapshot() {
-		id, _ := connection["connectionId"].(string)
+	return "", nil
+}
+
+func (s *Server) listActiveLocksForQuery(requester *connState, database *db.DB, databaseName, queryID string) ([][]any, error) {
+	for _, connection := range s.visibleConnections(requester) {
 		connectionDatabase, _ := connection["database"].(string)
-		username, _ := connection["username"].(string)
-		if id != connectionID || !strings.EqualFold(connectionDatabase, databaseName) ||
-			!s.transactionPrivilegeAllows(requester, connectionDatabase, username, "SHOW TRANSACTION") {
+		if queryID == "" || connection["currentQueryId"] != queryID || !strings.EqualFold(connectionDatabase, databaseName) {
 			continue
 		}
-		return database.ListActiveLocks(queryID), nil
+		connectionID, _ := connection["connectionId"].(string)
+		number, _ := connection["transactionNumber"].(uint64)
+		return database.ListActiveLocks(db.TransactionID(connectionDatabase, connectionID, number)), nil
 	}
 	return [][]any{}, nil
 }
@@ -293,27 +311,29 @@ func (s *Server) sessionDatabaseName(cs *connState) string {
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
 	netConn            net.Conn
-	database           string    // selected database for this connection; the embedded store is named "gql"
-	failed             bool      // a FAILURE was sent; messages are ignored until RESET
-	helloComplete      bool      // HELLO succeeded on this Bolt connection
-	principal          string    // authenticated principal, empty for unauthenticated compatibility servers
-	authPrincipal      string    // identity authenticated at HELLO, retained across Bolt impersonation
-	remoteBearerToken  string    // verified Bolt bearer credential, held only for this connection lifetime
-	roles              []string  // copied role names for the authenticated principal
-	authRoles          []string  // authenticated roles retained while acting as another user
-	impersonatedUser   string    // effective transaction principal selected via Bolt imp_user
-	connectionID       string    // stable identifier for this accepted Bolt connection
-	connectTime        string    // RFC3339 timestamp captured at accept time
-	connector          string    // protocol connector name
-	userAgent          string    // driver user agent announced in HELLO
-	requiresLogon      bool      // Bolt 5.1+ separates authentication into LOGON
-	logonComplete      bool      // LOGON succeeded on this Bolt connection
-	serverAddress      string    // listener address
-	clientAddress      string    // remote client address
-	currentQuery       string    // most recent RUN statement, for SHOW TRANSACTIONS introspection
-	queryStarted       time.Time // start of the most recent RUN statement
-	running            bool      // the most recent RUN statement has not finished
-	transactionStarted time.Time // start of the most recent transaction
+	database           string        // selected database for this connection; the embedded store is named "gql"
+	failed             bool          // a FAILURE was sent; messages are ignored until RESET
+	helloComplete      bool          // HELLO succeeded on this Bolt connection
+	principal          string        // authenticated principal, empty for unauthenticated compatibility servers
+	authPrincipal      string        // identity authenticated at HELLO, retained across Bolt impersonation
+	remoteBearerToken  string        // verified Bolt bearer credential, held only for this connection lifetime
+	roles              []string      // copied role names for the authenticated principal
+	authRoles          []string      // authenticated roles retained while acting as another user
+	impersonatedUser   string        // effective transaction principal selected via Bolt imp_user
+	connectionID       string        // stable identifier for this accepted Bolt connection
+	connectTime        string        // RFC3339 timestamp captured at accept time
+	connector          string        // protocol connector name
+	userAgent          string        // driver user agent announced in HELLO
+	requiresLogon      bool          // Bolt 5.1+ separates authentication into LOGON
+	logonComplete      bool          // LOGON succeeded on this Bolt connection
+	serverAddress      string        // listener address
+	clientAddress      string        // remote client address
+	currentQuery       string        // most recent RUN statement, for SHOW TRANSACTIONS introspection
+	queryStarted       time.Time     // start of the most recent RUN statement
+	running            bool          // the most recent RUN statement has not finished
+	transactionStarted time.Time     // start of the most recent transaction
+	transactionNumber  atomic.Uint64 // unique number of the most recent transaction
+	queryID            string        // unique ID of the most recent RUN statement
 	queryProgress      *cypher.QueryProgress
 	queryCancel        atomic.Pointer[queryCancellation]
 	txMetadata         map[string]any
@@ -422,7 +442,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		if dbErr != nil {
 			return nil, dbErr
 		}
-		params[cypher.DatabaseTransactionIDParam] = cs.database + "-transaction-" + cs.connectionID
+		params[cypher.DatabaseTransactionIDParam] = cs.transactionID()
 		params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return database.ListLocks(), nil }
 		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
 			return s.listActiveLocksForQuery(cs, database, cs.database, queryID)

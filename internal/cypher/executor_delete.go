@@ -16,24 +16,28 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				continue
 			}
 			if it.RemoveProp {
+				key, err := updatedKey(ctx, r, "REMOVE", it.Key, it.DynamicKey)
+				if err != nil {
+					return err
+				}
 				switch t := tv.(type) {
 				case *graph.Node:
-					if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, it.Key); err != nil {
+					if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, key); err != nil {
 						return err
 					}
-					if _, exists := t.Props[it.Key]; exists {
+					if _, exists := t.Props[key]; exists {
 						RecordQueryProgress(ctx.params, "propertiesSet", 1)
 					}
-					g.RemoveNodeProp(t.ID, it.Key)
+					g.RemoveNodeProp(t.ID, key)
 					ctx.recordDBHits(1)
 				case *graph.Relationship:
-					if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, it.Key); err != nil {
+					if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, key); err != nil {
 						return err
 					}
-					if _, exists := t.Props[it.Key]; exists {
+					if _, exists := t.Props[key]; exists {
 						RecordQueryProgress(ctx.params, "propertiesSet", 1)
 					}
-					g.RemoveRelProp(t.ID, it.Key)
+					g.RemoveRelProp(t.ID, key)
 					ctx.recordDBHits(1)
 				default:
 					return fmt.Errorf("cypher: REMOVE property target must be a node or relationship, got %s", describe(tv))

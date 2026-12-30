@@ -113,7 +113,7 @@ func TestBoltDatabaseListLocksTracksExplicitTransaction(t *testing.T) {
 	if !ok || fmt.Sprint(activeResourceID) != fmt.Sprint(nodeID) {
 		t.Fatalf("active lock resourceId=%#v (present=%t), want %v", activeResourceID, ok, nodeID)
 	}
-	wrongQuery, err := observer.Run(`CALL dbms.listActiveLocks('gql-query-not-the-writer') YIELD mode RETURN mode`, nil)
+	wrongQuery, err := observer.Run(`CALL dbms.listActiveLocks('query-0') YIELD mode RETURN mode`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestListActiveLocksRequiresVisibleActiveTransaction(t *testing.T) {
 		Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "SHOW TRANSACTION",
 	}}
 
-	writer := &connState{connectionID: "writer-1", database: "gql", principal: "alice", roles: []string{"reader"}}
+	writer := &connState{connectionID: "writer-1", database: "gql", principal: "alice", roles: []string{"reader"}, running: true, queryID: "query-1"}
 	server.updateConnection(writer)
 	txn := database.BeginWorking("gql-transaction-writer-1")
 	if _, err := txn.Work.AddNode([]string{"ActiveLockVisibilityProbe"}, nil); err != nil {
@@ -214,19 +214,19 @@ func TestListActiveLocksRequiresVisibleActiveTransaction(t *testing.T) {
 	}
 	defer database.ReleaseWorkingTxnLocks(txn)
 
-	rows, err := server.listActiveLocksForQuery(&connState{database: "gql", principal: "alice", roles: []string{"reader"}}, database, "gql", "gql-query-writer-1")
+	rows, err := server.listActiveLocksForQuery(&connState{database: "gql", principal: "alice", roles: []string{"reader"}}, database, "gql", "query-1")
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("owner active lock rows=%#v err=%v; want one", rows, err)
 	}
-	rows, err = server.listActiveLocksForQuery(&connState{database: "gql", principal: "bob", roles: []string{"inspector"}}, database, "gql", "gql-query-writer-1")
+	rows, err = server.listActiveLocksForQuery(&connState{database: "gql", principal: "bob", roles: []string{"inspector"}}, database, "gql", "query-1")
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("privileged observer lock rows=%#v err=%v; want one", rows, err)
 	}
-	rows, err = server.listActiveLocksForQuery(&connState{database: "gql", principal: "bob", roles: []string{"reader"}}, database, "gql", "gql-query-writer-1")
+	rows, err = server.listActiveLocksForQuery(&connState{database: "gql", principal: "bob", roles: []string{"reader"}}, database, "gql", "query-1")
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("unprivileged observer lock rows=%#v err=%v; want none", rows, err)
 	}
-	for _, queryID := range []string{"gql-query-unknown", "other-query-writer-1", "gql-query-"} {
+	for _, queryID := range []string{"query-2", ""} {
 		rows, err := server.listActiveLocksForQuery(&connState{database: "gql", principal: "bob", roles: []string{"inspector"}}, database, "gql", queryID)
 		if err != nil || len(rows) != 0 {
 			t.Errorf("active locks for %q = %#v err=%v; want none", queryID, rows, err)

@@ -31,7 +31,7 @@ func (s *Server) serveConn(conn net.Conn) {
 	acceptedAt := time.Now().UTC()
 	cs := &connState{
 		netConn:       conn,
-		connectionID:  "bolt-" + conn.RemoteAddr().String(),
+		connectionID:  fmt.Sprintf("bolt-%d", s.connectionSequence.Add(1)),
 		connectTime:   acceptedAt.Format(time.RFC3339Nano),
 		connector:     "bolt",
 		serverAddress: conn.LocalAddr().String(),

@@ -2077,6 +2077,7 @@ func privilegePredicateListMembershipApplies(query *cypher.Query, bindings map[s
 			case cypher.RemoveClause:
 				for _, item := range value.Items {
 					visitExpr(item.Target)
+					visitExpr(item.DynamicKey)
 					for _, expr := range item.DynamicLabels {
 						visitExpr(expr)
 					}
@@ -3734,17 +3735,7 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 						}
 						addDynamicLabelsForTarget(item.Target, "SET LABEL", item.DynamicLabels)
 					case cypher.SetProp:
-						property := item.Key
-						if item.DynamicKey != nil {
-							if resolved, ok := resolveDynamicPropertyName(item.DynamicKey, params); ok {
-								property = resolved
-							} else {
-								// Unknown row-dependent keys must require a wildcard property
-								// grant; an empty property requirement would match every
-								// property-scoped privilege.
-								property = "*"
-							}
-						}
+						property := updatedPropertyName(item.Key, item.DynamicKey, params)
 						addForTarget(item.Target, "SET PROPERTY", property)
 					case cypher.SetAllProps, cypher.SetMergeProps:
 						if item.Kind == cypher.SetAllProps {
@@ -3765,7 +3756,7 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 			case cypher.RemoveClause:
 				for _, item := range c.Items {
 					if item.RemoveProp {
-						addForTarget(item.Target, "REMOVE PROPERTY", item.Key)
+						addForTarget(item.Target, "REMOVE PROPERTY", updatedPropertyName(item.Key, item.DynamicKey, params))
 					} else {
 						for _, label := range item.Labels {
 							addLabelForTarget(item.Target, "REMOVE LABEL", label)
@@ -4140,6 +4131,16 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 		visitExpr(projection.Limit)
 		visitExpr(projection.Where)
 	}
+	visitSetItems := func(items []cypher.SetItem) {
+		for _, item := range items {
+			visitExpr(item.Target)
+			visitExpr(item.DynamicKey)
+			visitExpr(item.Value)
+			for _, label := range item.DynamicLabels {
+				visitExpr(label)
+			}
+		}
+	}
 	visitClauseExpressions = func(list []cypher.Clause) {
 		for _, clause := range list {
 			switch c := clause.(type) {
@@ -4206,14 +4207,21 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 				visitExpr(c.List)
 				visitClauseExpressions(c.Updates)
 			case cypher.MergeClause:
-				for _, item := range append(append([]cypher.SetItem(nil), c.OnMatch...), c.OnCreate...) {
-					visitExpr(item.Value)
-					visitExpr(item.DynamicKey)
-				}
+				visitSetItems(c.OnMatch)
+				visitSetItems(c.OnCreate)
 			case cypher.SetClause:
+				visitSetItems(c.Items)
+			case cypher.RemoveClause:
 				for _, item := range c.Items {
-					visitExpr(item.Value)
+					visitExpr(item.Target)
 					visitExpr(item.DynamicKey)
+					for _, label := range item.DynamicLabels {
+						visitExpr(label)
+					}
+				}
+			case cypher.DeleteClause:
+				for _, item := range c.Items {
+					visitExpr(item)
 				}
 			case cypher.UnionClause:
 				for _, part := range c.Parts() {
@@ -4282,6 +4290,19 @@ func conditionalAuthorizationBranches(clause cypher.ConditionalClause, params cy
 	return nil
 }
 
+// updatedPropertyName returns the property that SET or REMOVE changes. A name
+// that depends on the row needs a grant for all properties: an empty name would
+// match every property-scoped privilege.
+func updatedPropertyName(key string, dynamicKey cypher.Expr, params cypher.Params) string {
+	if dynamicKey == nil {
+		return key
+	}
+	if resolved, ok := resolveDynamicPropertyName(dynamicKey, params); ok {
+		return resolved
+	}
+	return "*"
+}
+
 func mergeSetPrivilegeRequirements(items []cypher.SetItem, params cypher.Params, targetSelectors func(cypher.Expr) []privilegeRequirement) []privilegeRequirement {
 	var requirements []privilegeRequirement
 	add := func(action string, selector privilegeRequirement, property string) {
@@ -4321,14 +4342,7 @@ func mergeSetPrivilegeRequirements(items []cypher.SetItem, params cypher.Params,
 				}
 			}
 		case cypher.SetProp:
-			property := item.Key
-			if item.DynamicKey != nil {
-				if resolved, ok := resolveDynamicPropertyName(item.DynamicKey, params); ok {
-					property = resolved
-				} else {
-					property = "*"
-				}
-			}
+			property := updatedPropertyName(item.Key, item.DynamicKey, params)
 			for _, selector := range targetSelectors(item.Target) {
 				add("SET PROPERTY", selector, property)
 			}
