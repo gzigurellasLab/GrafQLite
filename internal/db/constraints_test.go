@@ -2791,11 +2791,11 @@ func TestDatabaseInfoIsPersistent(t *testing.T) {
 func TestShowProceduresUsesLiveRegistry(t *testing.T) {
 	d := openTestDB(t)
 	defer d.Close()
-	res, err := d.Query(`SHOW PROCEDURES`)
+	res, err := d.Query(`SHOW PROCEDURES YIELD *`)
 	if err != nil || res.RowCount() == 0 {
 		t.Fatalf("SHOW PROCEDURES should list built-ins: result=%+v err=%v", res, err)
 	}
-	if len(res.Columns) != 14 || !reflect.DeepEqual(res.Columns[8:10], []string{"rolesExecution", "rolesBoostedExecution"}) {
+	if len(res.Columns) != 13 || !reflect.DeepEqual(res.Columns[8:10], []string{"rolesExecution", "rolesBoostedExecution"}) {
 		t.Fatalf("SHOW PROCEDURES role metadata columns = %v", res.Columns)
 	}
 	found := false
@@ -2811,117 +2811,117 @@ func TestShowProceduresUsesLiveRegistry(t *testing.T) {
 	foundDeallocateDatabases := false
 	for _, row := range res.Rows {
 		if row[0] == "db.index.vector.createNodeIndex" {
-			arguments, argsOK := row[10].([]any)
-			if row[3] != "SCHEMA" || row[6] != false || !argsOK || len(arguments) != 5 || arguments[3].(map[string]any)["name"] != "vectorDimension" || row[12] != true || row[13] != "CREATE VECTOR INDEX" {
+			arguments, argsOK := row[5].([]any)
+			if row[2] != "SCHEMA" || row[7] != false || !argsOK || len(arguments) != 5 || arguments[3].(map[string]any)["name"] != "vectorDimension" || row[10] != true || row[11] != "CREATE VECTOR INDEX" {
 				t.Fatalf("vector index creator procedure metadata = %#v", row)
 			}
 			foundVectorIndexCreator = true
 		}
 		if row[0] == "db.labels" {
-			if row[1] != "db.labels() :: (label :: STRING)" || row[2] != "List all labels attached to nodes within a database according to the user's access rights. The procedure returns empty results if the user is not authorized to view those labels." || row[3] != "READ" {
+			if row[4] != "db.labels() :: (label :: STRING)" || row[1] != "List all labels attached to nodes within a database according to the user's access rights. The procedure returns empty results if the user is not authorized to view those labels." || row[2] != "READ" {
 				t.Fatalf("db.labels signature mismatch: %v", row)
 			}
-			if row[4] != true || row[5] != false || row[6] != false {
+			if row[3] != true || row[7] != false {
 				t.Fatalf("db.labels administrative metadata mismatch: %v", row)
 			}
-			if options, ok := row[7].(map[string]any); !ok || options["deprecated"] != false {
+			if options, ok := row[12].(map[string]any); !ok || options["deprecated"] != false {
 				t.Fatalf("db.labels options mismatch: %v", row)
 			}
-			if arguments, ok := row[10].([]any); !ok || len(arguments) != 0 {
-				t.Fatalf("db.labels argument metadata = %#v", row[10])
+			if arguments, ok := row[5].([]any); !ok || len(arguments) != 0 {
+				t.Fatalf("db.labels argument metadata = %#v", row[5])
 			}
-			if returns, ok := row[11].([]any); !ok || len(returns) != 1 || returns[0].(map[string]any)["type"] != "STRING" {
-				t.Fatalf("db.labels return metadata = %#v", row[11])
+			if returns, ok := row[6].([]any); !ok || len(returns) != 1 || returns[0].(map[string]any)["type"] != "STRING" {
+				t.Fatalf("db.labels return metadata = %#v", row[6])
 			}
-			if row[12] != false || row[13] != nil {
-				t.Fatalf("db.labels deprecation metadata = %#v / %#v", row[12], row[13])
+			if row[10] != false || row[11] != nil {
+				t.Fatalf("db.labels deprecation metadata = %#v / %#v", row[10], row[11])
 			}
 			found = true
 		}
 		if row[0] == "db.createNode" {
-			arguments, ok := row[10].([]any)
+			arguments, ok := row[5].([]any)
 			if !ok || len(arguments) != 2 || arguments[0].(map[string]any)["name"] != "label" {
-				t.Fatalf("db.createNode argument metadata = %#v", row[10])
+				t.Fatalf("db.createNode argument metadata = %#v", row[5])
 			}
 			foundTypedMetadata = true
 		}
 		if row[0] == "dbms.cluster.cordonServer" {
-			arguments, ok := row[10].([]any)
-			if row[3] != "DBMS" || row[6] != true || !ok || len(arguments) != 1 || arguments[0].(map[string]any)["name"] != "server" {
+			arguments, ok := row[5].([]any)
+			if row[2] != "DBMS" || row[7] != true || !ok || len(arguments) != 1 || arguments[0].(map[string]any)["name"] != "server" {
 				t.Fatalf("cordonServer procedure metadata = %#v", row)
 			}
 			foundCordonServer = true
 		}
 		if row[0] == "dbms.cluster.uncordonServer" {
-			arguments, ok := row[10].([]any)
-			if row[3] != "DBMS" || row[6] != true || !ok || len(arguments) != 1 || arguments[0].(map[string]any)["name"] != "server" {
+			arguments, ok := row[5].([]any)
+			if row[2] != "DBMS" || row[7] != true || !ok || len(arguments) != 1 || arguments[0].(map[string]any)["name"] != "server" {
 				t.Fatalf("uncordonServer procedure metadata = %#v", row)
 			}
 			foundUncordonServer = true
 		}
 		if row[0] == "dbms.cluster.setAutomaticallyEnableFreeServers" {
-			arguments, ok := row[10].([]any)
-			if row[3] != "DBMS" || row[6] != true || !ok || len(arguments) != 1 || arguments[0].(map[string]any)["name"] != "autoEnable" || arguments[0].(map[string]any)["type"] != "BOOLEAN" {
+			arguments, ok := row[5].([]any)
+			if row[2] != "DBMS" || row[7] != true || !ok || len(arguments) != 1 || arguments[0].(map[string]any)["name"] != "autoEnable" || arguments[0].(map[string]any)["type"] != "BOOLEAN" {
 				t.Fatalf("setAutomaticallyEnableFreeServers procedure metadata = %#v", row)
 			}
 			foundAutoEnableFreeServers = true
 		}
 		if row[0] == "dbms.cluster.reallocateNumberOfDatabases" {
-			arguments, argsOK := row[10].([]any)
-			returns, returnsOK := row[11].([]any)
-			if row[3] != "WRITE" || row[6] != true || !argsOK || len(arguments) != 2 || !returnsOK || len(returns) != 6 {
+			arguments, argsOK := row[5].([]any)
+			returns, returnsOK := row[6].([]any)
+			if row[2] != "WRITE" || row[7] != true || !argsOK || len(arguments) != 2 || !returnsOK || len(returns) != 6 {
 				t.Fatalf("reallocateNumberOfDatabases procedure metadata = %#v", row)
 			}
-			if arguments[0].(map[string]any)["name"] != "number" || arguments[0].(map[string]any)["type"] != "INTEGER" || arguments[1].(map[string]any)["name"] != "dryrun" || arguments[1].(map[string]any)["default"] != false {
+			if arguments[0].(map[string]any)["name"] != "number" || arguments[0].(map[string]any)["type"] != "INTEGER" || arguments[1].(map[string]any)["name"] != "dryrun" || arguments[1].(map[string]any)["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("reallocateNumberOfDatabases argument metadata = %#v", arguments)
 			}
 			foundReallocateNumberOfDatabases = true
 		}
 		if row[0] == "dbms.cluster.reallocateDatabase" {
-			arguments, argsOK := row[10].([]any)
-			returns, returnsOK := row[11].([]any)
-			if row[3] != "WRITE" || row[6] != true || !argsOK || len(arguments) != 2 || !returnsOK || len(returns) != 6 {
+			arguments, argsOK := row[5].([]any)
+			returns, returnsOK := row[6].([]any)
+			if row[2] != "WRITE" || row[7] != true || !argsOK || len(arguments) != 2 || !returnsOK || len(returns) != 6 {
 				t.Fatalf("reallocateDatabase procedure metadata = %#v", row)
 			}
-			if arguments[0].(map[string]any)["name"] != "database" || arguments[0].(map[string]any)["type"] != "STRING" || arguments[1].(map[string]any)["name"] != "dryrun" || arguments[1].(map[string]any)["default"] != false {
+			if arguments[0].(map[string]any)["name"] != "database" || arguments[0].(map[string]any)["type"] != "STRING" || arguments[1].(map[string]any)["name"] != "dryrun" || arguments[1].(map[string]any)["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("reallocateDatabase argument metadata = %#v", arguments)
 			}
 			foundReallocateDatabase = true
 		}
 		if row[0] == "dbms.cluster.deallocateNumberOfDatabases" {
-			arguments, argsOK := row[10].([]any)
-			returns, returnsOK := row[11].([]any)
-			if row[3] != "WRITE" || row[6] != true || !argsOK || len(arguments) != 3 || !returnsOK || len(returns) != 6 {
+			arguments, argsOK := row[5].([]any)
+			returns, returnsOK := row[6].([]any)
+			if row[2] != "WRITE" || row[7] != true || !argsOK || len(arguments) != 3 || !returnsOK || len(returns) != 6 {
 				t.Fatalf("deallocateNumberOfDatabases procedure metadata = %#v", row)
 			}
-			if arguments[0].(map[string]any)["name"] != "server" || arguments[1].(map[string]any)["type"] != "INTEGER" || arguments[2].(map[string]any)["name"] != "dryrun" || arguments[2].(map[string]any)["default"] != false {
+			if arguments[0].(map[string]any)["name"] != "server" || arguments[1].(map[string]any)["type"] != "INTEGER" || arguments[2].(map[string]any)["name"] != "dryrun" || arguments[2].(map[string]any)["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("deallocateNumberOfDatabases argument metadata = %#v", arguments)
 			}
 			foundDeallocateNumberOfDatabases = true
 		}
 		if row[0] == "dbms.cluster.deallocateDatabaseFromServer" {
-			arguments, argsOK := row[10].([]any)
-			returns, returnsOK := row[11].([]any)
-			if row[3] != "WRITE" || row[6] != true || !argsOK || len(arguments) != 3 || !returnsOK || len(returns) != 6 {
+			arguments, argsOK := row[5].([]any)
+			returns, returnsOK := row[6].([]any)
+			if row[2] != "WRITE" || row[7] != true || !argsOK || len(arguments) != 3 || !returnsOK || len(returns) != 6 {
 				t.Fatalf("deallocateDatabaseFromServer procedure metadata = %#v", row)
 			}
 			optional := arguments[2].(map[string]any)
-			if optional["name"] != "dryrun" || optional["default"] != false {
+			if optional["name"] != "dryrun" || optional["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("deallocateDatabaseFromServer optional argument metadata = %#v", optional)
 			}
 			foundDeallocateDatabase = true
 		}
 		if row[0] == "dbms.cluster.deallocateDatabaseFromServers" {
-			arguments, argsOK := row[10].([]any)
-			returns, returnsOK := row[11].([]any)
-			if row[3] != "WRITE" || row[6] != true || !argsOK || len(arguments) != 3 || !returnsOK || len(returns) != 6 {
+			arguments, argsOK := row[5].([]any)
+			returns, returnsOK := row[6].([]any)
+			if row[2] != "WRITE" || row[7] != true || !argsOK || len(arguments) != 3 || !returnsOK || len(returns) != 6 {
 				t.Fatalf("deallocateDatabaseFromServers procedure metadata = %#v", row)
 			}
 			if arguments[0].(map[string]any)["type"] != "LIST<STRING>" || arguments[1].(map[string]any)["type"] != "STRING" {
 				t.Fatalf("deallocateDatabaseFromServers argument types = %#v", arguments)
 			}
 			optional := arguments[2].(map[string]any)
-			if optional["name"] != "dryrun" || optional["default"] != false {
+			if optional["name"] != "dryrun" || optional["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("deallocateDatabaseFromServers optional argument metadata = %#v", optional)
 			}
 			foundDeallocateDatabases = true

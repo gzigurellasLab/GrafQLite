@@ -366,12 +366,8 @@ func TestShowTerminateShowTransactionsOverSingleFileBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write, err := tx.Run("CREATE (:MixedChainFileProbe {value: 1})", nil)
-	if err != nil {
+	if _, err := tx.Run("CREATE (:MixedChainFileProbe {value: 1})"+manyRows, nil); err != nil {
 		t.Fatalf("start pending write on standalone file: %v", err)
-	}
-	if _, err := write.Consume(); err != nil {
-		t.Fatalf("consume pending standalone-file write: %v", err)
 	}
 	rows, err := observer.Run("SHOW TRANSACTIONS", nil)
 	if err != nil {
@@ -380,7 +376,7 @@ func TestShowTerminateShowTransactionsOverSingleFileBolt(t *testing.T) {
 	transactionID := ""
 	for rows.Next() {
 		record := rows.Record()
-		if query, _ := record.Get("currentQuery"); query == "CREATE (:MixedChainFileProbe {value: 1})" {
+		if query, _ := record.Get("currentQuery"); query == "CREATE (:MixedChainFileProbe {value: 1})"+manyRows {
 			if value, ok := record.Get("transactionId"); ok {
 				transactionID, _ = value.(string)
 			}
@@ -394,7 +390,7 @@ func TestShowTerminateShowTransactionsOverSingleFileBolt(t *testing.T) {
 		t.Fatal("pending peer transaction is not visible on standalone file")
 	}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText, username AS user " +
-		"WHERE queryText = 'CREATE (:MixedChainFileProbe {value: 1})' " +
+		"WHERE queryText = 'CREATE (:MixedChainFileProbe {value: 1})" + manyRows + "' " +
 		"TERMINATE TRANSACTIONS txId YIELD message AS terminationMessage WHERE terminationMessage IS NOT NULL " +
 		"SHOW TRANSACTIONS YIELD username AS otherUser, transactionId AS otherTxId " +
 		"WHERE otherUser = user AND otherTxId <> txId " +
@@ -465,9 +461,9 @@ func TestRepeatedShowTerminateTransactionsOverSingleFileBolt(t *testing.T) {
 	observer := driver.NewSession(neo4j.SessionConfig{AccessMode: neo4j.AccessModeRead})
 	transactions := make([]neo4j.Transaction, 0, 3)
 	queries := []string{
-		"CREATE (:RepeatedChainFileProbeOne {value: 1})",
-		"RETURN 2",
-		"RETURN 3",
+		"CREATE (:RepeatedChainFileProbeOne {value: 1})" + manyRows,
+		"UNWIND range(1, 2000) AS two RETURN two",
+		"UNWIND range(1, 2000) AS three RETURN three",
 	}
 	for _, query := range queries {
 		peer := peerOne
@@ -481,12 +477,8 @@ func TestRepeatedShowTerminateTransactionsOverSingleFileBolt(t *testing.T) {
 			t.Fatal(err)
 		}
 		transactions = append(transactions, tx)
-		result, err := tx.Run(query, nil)
-		if err != nil {
+		if _, err := tx.Run(query, nil); err != nil {
 			t.Fatalf("start pending write %q on standalone file: %v", query, err)
-		}
-		if _, err := result.Consume(); err != nil {
-			t.Fatalf("consume pending write %q: %v", query, err)
 		}
 	}
 	listed, err := observer.Run("SHOW TRANSACTIONS", nil)
@@ -513,13 +505,13 @@ func TestRepeatedShowTerminateTransactionsOverSingleFileBolt(t *testing.T) {
 		}
 	}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS firstId, currentQuery AS firstQuery, username AS firstUser " +
-		"WHERE firstQuery = 'CREATE (:RepeatedChainFileProbeOne {value: 1})' " +
+		"WHERE firstQuery = '" + queries[0] + "' " +
 		"TERMINATE TRANSACTIONS firstId YIELD transactionId AS firstTermId, message AS firstMessage " +
 		"SHOW TRANSACTIONS YIELD transactionId AS secondId, currentQuery AS secondQuery, username AS secondUser " +
-		"WHERE secondQuery = 'RETURN 2' AND secondUser = firstUser " +
+		"WHERE secondQuery = '" + queries[1] + "' AND secondUser = firstUser " +
 		"TERMINATE TRANSACTIONS secondId YIELD transactionId AS secondTermId " +
 		"SHOW TRANSACTIONS YIELD transactionId AS thirdId, currentQuery AS thirdQuery, username AS thirdUser " +
-		"WHERE thirdQuery = 'RETURN 3' AND thirdUser = firstUser " +
+		"WHERE thirdQuery = '" + queries[2] + "' AND thirdUser = firstUser " +
 		"TERMINATE TRANSACTIONS thirdId YIELD transactionId AS thirdTermId, message AS thirdMessage " +
 		"RETURN firstTermId, firstMessage, secondTermId, thirdTermId, thirdMessage"
 	result, err := observer.Run(query, nil)

@@ -418,20 +418,12 @@ func ProcedureArgumentDescription(name string) ([]any, bool) {
 		if typ == "" {
 			typ = "ANY"
 		}
-		defaultValue := arg.Default
-		if value, ok := defaultValue.(map[string]any); ok {
-			copy := make(map[string]any, len(value))
-			for key, item := range value {
-				copy[key] = item
-			}
-			defaultValue = copy
-		}
 		argument := map[string]any{
 			"name": arg.Name, "type": typ,
 			"isDeprecated": arg.IsDeprecated, "description": arg.Description,
 		}
 		if arg.HasDefault || arg.Default != nil {
-			argument["default"] = defaultValue
+			argument["default"] = "DefaultParameterValue{value=" + procedureDefaultLiteral(arg.Default) + ", type=" + typ + "}"
 		}
 		result = append(result, argument)
 	}

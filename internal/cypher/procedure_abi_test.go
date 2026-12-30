@@ -360,7 +360,7 @@ func TestProcedureShowMetadataIsDerivedFromRegistry(t *testing.T) {
 		t.Fatalf("argument metadata = %#v, ok=%v", argumentDescription, ok)
 	}
 	argument := argumentDescription[0].(map[string]any)
-	if argument["name"] != "value" || argument["type"] != "STRING" || argument["default"] != "fallback" || argument["description"] != "input value" || argument["isDeprecated"] != true {
+	if argument["name"] != "value" || argument["type"] != "STRING" || argument["default"] != "DefaultParameterValue{value=fallback, type=STRING}" || argument["description"] != "input value" || argument["isDeprecated"] != true {
 		t.Fatalf("argument description = %#v", argument)
 	}
 	returnDescription, ok := ProcedureReturnDescription("test.metadata")

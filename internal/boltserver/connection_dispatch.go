@@ -9,6 +9,7 @@ import (
 
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
@@ -240,9 +241,14 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	query, _ := fieldAt(ps, 0).(string)
 	cs.currentQuery = query
 	cs.queryStarted = time.Now().UTC()
+	if implicitTransaction {
+		cs.transactionStarted = cs.queryStarted
+	}
 	cs.queryProgress = &cypher.QueryProgress{}
+	cs.running = true
 	s.updateConnection(cs)
 	defer func() {
+		cs.running = false
 		cs.queryProgress = nil
 		s.updateConnection(cs)
 	}()
@@ -329,12 +335,15 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	params["__gql.listTransactions"] = func() ([][]any, error) {
 		rows := make([][]any, 0)
 		for _, connection := range s.visibleConnections(cs) {
+			if connection["idle"] == true {
+				continue
+			}
 			database, _ := connection["database"].(string)
 			username, _ := connection["username"].(string)
 			connectionID, _ := connection["connectionId"].(string)
 			currentQueryID := "query-" + connectionID
 			elapsedMillis := int64(0)
-			if started, ok := connection["queryStarted"].(time.Time); ok && !started.IsZero() {
+			if started, ok := connection["transactionStarted"].(time.Time); ok && !started.IsZero() {
 				elapsedMillis = time.Since(started).Milliseconds()
 				if elapsedMillis < 0 {
 					elapsedMillis = 0
@@ -346,7 +355,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 			}
 			rows = append(rows, []any{
 				database + "-transaction-" + connectionID, username, metadata,
-				connection["connectTime"], connection["connector"], connection["clientAddress"], nil,
+				db.TransactionStartTime(connection), connection["connector"], connection["clientAddress"], nil,
 				currentQueryID, connection["currentQuery"], int64(0), "Running", map[string]any{},
 				elapsedMillis, nil, nil, nil, nil, nil, nil, nil, connectionID, nil, database, nil,
 			})
@@ -576,6 +585,9 @@ func (s *Server) dispatchStreaming(w *bufio.Writer, cs *connState, ps *bolt.Pack
 	}
 	if s.stream(w, result, n, ps.Tag == msgDiscardAll) {
 		delete(cs.results, qid)
+		if cs.inTransaction() {
+			s.updateConnection(cs) // the query is not the current one any more
+		}
 	}
 }
 
@@ -616,6 +628,7 @@ func streamingRequest(ps *bolt.PackStruct) (n, qid int64, err error) {
 func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	switch ps.Tag {
 	case msgBegin:
+		cs.transactionStarted = time.Now().UTC()
 		if !s.receiveBookmarks(w, cs, fieldAt(ps, 0), "") {
 			return true
 		}

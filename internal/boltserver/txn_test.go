@@ -742,9 +742,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := tx.Run("CREATE (:TerminateProbe {value: 1})", nil); err != nil {
-		t.Fatal(err)
-	} else if _, err := result.Consume(); err != nil {
+	if _, err := tx.Run("CREATE (:TerminateProbe {value: 1})"+manyRows, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -754,7 +752,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	}
 	var transactionID string
 	for result.Next() {
-		if query, ok := result.Record().Get("currentQuery"); ok && query == "CREATE (:TerminateProbe {value: 1})" {
+		if query, ok := result.Record().Get("currentQuery"); ok && query == "CREATE (:TerminateProbe {value: 1})"+manyRows {
 			value, ok := result.Record().Get("transactionId")
 			if !ok {
 				t.Fatal("SHOW TRANSACTIONS row has no transactionId")
@@ -806,9 +804,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := composedTx.Run("CREATE (:ComposedTerminateProbe {value: 2})", nil); err != nil {
-		t.Fatal(err)
-	} else if _, err := result.Consume(); err != nil {
+	if _, err := composedTx.Run("CREATE (:ComposedTerminateProbe {value: 2})"+manyRows, nil); err != nil {
 		t.Fatal(err)
 	}
 	composedTransactionID := ""
@@ -818,7 +814,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	}
 	for composedTransactions.Next() {
 		record := composedTransactions.Record()
-		if query, ok := record.Get("currentQuery"); ok && query == "CREATE (:ComposedTerminateProbe {value: 2})" {
+		if query, ok := record.Get("currentQuery"); ok && query == "CREATE (:ComposedTerminateProbe {value: 2})"+manyRows {
 			if value, ok := record.Get("transactionId"); ok {
 				composedTransactionID, _ = value.(string)
 			}
@@ -831,7 +827,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	if composedTransactionID == "" {
 		t.Fatal("composed explicit transaction was not visible before list termination")
 	}
-	composed, err := observer.Run("CYPHER 25 SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText WHERE queryText = 'CREATE (:ComposedTerminateProbe {value: 2})' TERMINATE TRANSACTIONS $targets YIELD message WITH txId, message UNWIND [message] AS terminationMessage RETURN txId, terminationMessage", map[string]any{"targets": []any{composedTransactionID, nil}})
+	composed, err := observer.Run("CYPHER 25 SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText WHERE queryText = 'CREATE (:ComposedTerminateProbe {value: 2})"+manyRows+"' TERMINATE TRANSACTIONS $targets YIELD message WITH txId, message UNWIND [message] AS terminationMessage RETURN txId, terminationMessage", map[string]any{"targets": []any{composedTransactionID, nil}})
 	if err != nil {
 		t.Fatalf("composed SHOW/TERMINATE query: %v", err)
 	}
@@ -856,9 +852,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reverseTx.Rollback()
-	if result, err := reverseTx.Run("CREATE (:ReverseComposedTerminateProbe {value: 3})", nil); err != nil {
-		t.Fatal(err)
-	} else if _, err := result.Consume(); err != nil {
+	if _, err := reverseTx.Run("CREATE (:ReverseComposedTerminateProbe {value: 3})"+manyRows, nil); err != nil {
 		t.Fatal(err)
 	}
 	reverseTransactionID := ""
@@ -868,7 +862,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	}
 	for reverseTransactions.Next() {
 		record := reverseTransactions.Record()
-		if query, ok := record.Get("currentQuery"); ok && query == "CREATE (:ReverseComposedTerminateProbe {value: 3})" {
+		if query, ok := record.Get("currentQuery"); ok && query == "CREATE (:ReverseComposedTerminateProbe {value: 3})"+manyRows {
 			if value, ok := record.Get("transactionId"); ok {
 				reverseTransactionID, _ = value.(string)
 			}
@@ -906,9 +900,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := mixedTx.Run("CREATE (:MixedChainProbe {value: 4})", nil); err != nil {
-		t.Fatal(err)
-	} else if _, err := result.Consume(); err != nil {
+	if _, err := mixedTx.Run("CREATE (:MixedChainProbe {value: 4})"+manyRows, nil); err != nil {
 		t.Fatal(err)
 	}
 	mixedTransactionID := ""
@@ -918,7 +910,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	}
 	for mixedRows.Next() {
 		record := mixedRows.Record()
-		if query, _ := record.Get("currentQuery"); query == "CREATE (:MixedChainProbe {value: 4})" {
+		if query, _ := record.Get("currentQuery"); query == "CREATE (:MixedChainProbe {value: 4})"+manyRows {
 			if value, ok := record.Get("transactionId"); ok {
 				mixedTransactionID, _ = value.(string)
 			}
@@ -932,7 +924,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 		t.Fatal("mixed-chain explicit transaction was not visible")
 	}
 	mixedQuery := "SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText, username AS user " +
-		"WHERE queryText = 'CREATE (:MixedChainProbe {value: 4})' " +
+		"WHERE queryText = 'CREATE (:MixedChainProbe {value: 4})" + manyRows + "' " +
 		"TERMINATE TRANSACTIONS txId YIELD message AS terminationMessage WHERE terminationMessage IS NOT NULL " +
 		"SHOW TRANSACTIONS YIELD username AS otherUser, transactionId AS otherTxId " +
 		"WHERE otherUser = user AND otherTxId <> txId " +
@@ -971,9 +963,7 @@ func TestChainedShowTransactionsOverBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := tx.Run("CREATE (:ChainedShowProbe {value: 1})", nil); err != nil {
-		t.Fatal(err)
-	} else if _, err := result.Consume(); err != nil {
+	if _, err := tx.Run("CREATE (:ChainedShowProbe {value: 1})"+manyRows, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := observer.Run("SHOW TRANSACTIONS", nil)
@@ -984,7 +974,7 @@ func TestChainedShowTransactionsOverBolt(t *testing.T) {
 	for rows.Next() {
 		record := rows.Record()
 		query, _ := record.Get("currentQuery")
-		if query == "CREATE (:ChainedShowProbe {value: 1})" {
+		if query == "CREATE (:ChainedShowProbe {value: 1})"+manyRows {
 			if value, ok := record.Get("transactionId"); ok {
 				transactionID, _ = value.(string)
 			}
@@ -2155,11 +2145,8 @@ func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer aliceTx.Rollback()
-	aliceQuery, err := aliceTx.Run("RETURN 1 AS alice_open", nil)
+	_, err = aliceTx.Run("UNWIND range(1, 2000) AS alice_open RETURN alice_open", nil)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := aliceQuery.Consume(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2174,11 +2161,8 @@ func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bobTx.Rollback()
-	bobQuery, err := bobTx.Run("RETURN 2 AS bob_open", nil)
+	_, err = bobTx.Run("UNWIND range(1, 2000) AS bob_open RETURN bob_open", nil)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bobQuery.Consume(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2195,14 +2179,14 @@ func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {
 		if row.Values[1] == "bob" {
 			t.Fatalf("alice saw bob's transaction without a selector grant: %#v", row.Values)
 		}
-		if row.Values[1] == "alice" && row.Values[2] == "RETURN 1 AS alice_open" {
+		if row.Values[1] == "alice" && row.Values[2] == "UNWIND range(1, 2000) AS alice_open RETURN alice_open" {
 			aliceTransactionID, _ = row.Values[0].(string)
 		}
 	}
 	if aliceTransactionID == "" {
 		t.Fatalf("alice could not see her own open transaction; rows=%#v", rows)
 	}
-	bobTransactionResult, err := bobObserver.Run("SHOW TRANSACTIONS YIELD transactionId, currentQuery WHERE currentQuery = 'RETURN 2 AS bob_open' RETURN transactionId", nil)
+	bobTransactionResult, err := bobObserver.Run("SHOW TRANSACTIONS YIELD transactionId, currentQuery WHERE currentQuery = 'UNWIND range(1, 2000) AS bob_open RETURN bob_open' RETURN transactionId", nil)
 	if err != nil {
 		t.Fatalf("SHOW own transaction ID for selector-projection test: %v", err)
 	}
@@ -2264,11 +2248,7 @@ func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyQuery, err := legacyOwnerTx.Run("RETURN 3 AS legacy_open", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := legacyQuery.Consume(); err != nil {
+	if _, err := legacyOwnerTx.Run("UNWIND range(1, 2000) AS legacy_open RETURN legacy_open", nil); err != nil {
 		t.Fatal(err)
 	}
 	legacyOwnRows, err := aliceObserver.Run("CALL dbms.listTransactions() YIELD transactionId, currentQuery RETURN transactionId, currentQuery", nil)
@@ -2281,7 +2261,7 @@ func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {
 	}
 	var legacyTransactionID string
 	for _, row := range legacyOwnRecords {
-		if row.Values[1] == "RETURN 3 AS legacy_open" {
+		if row.Values[1] == "UNWIND range(1, 2000) AS legacy_open RETURN legacy_open" {
 			legacyTransactionID, _ = row.Values[0].(string)
 			break
 		}

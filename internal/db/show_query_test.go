@@ -119,3 +119,24 @@ func TestShowKeepsValueTypes(t *testing.T) {
 		t.Fatalf("got %v, want a duration", got)
 	}
 }
+
+func TestShowProceduresColumns(t *testing.T) {
+	database, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	for command, want := range map[string]string{
+		"SHOW PROCEDURES":            "[name description mode worksOnSystem]",
+		"SHOW PROCEDURES EXECUTABLE": "[name description mode worksOnSystem]",
+		"SHOW PROCEDURES YIELD *":    "[name description mode worksOnSystem signature argumentDescription returnDescription admin rolesExecution rolesBoostedExecution isDeprecated deprecatedBy option]",
+	} {
+		result, err := database.Query(command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(result.Columns); got != want {
+			t.Errorf("%s: got %s, want %s", command, got, want)
+		}
+	}
+}
