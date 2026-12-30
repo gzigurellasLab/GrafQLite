@@ -295,7 +295,7 @@ func analyzeClause(s *semScope, c Clause) error {
 		if _, imported := s.imported[v.As]; imported {
 			return fmt.Errorf("cypher: scope-clause variable %q cannot be redeclared", v.As)
 		}
-		s.vars[v.As] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.Expr)}
+		s.vars[v.As] = semVar{kind: "value", cypherType: iteratedType(s, v.Expr)}
 	case UseClause:
 		// Database names may intentionally be unresolved in an embedded handle
 		// (for example USE $database), so this clause is syntax-only here.
@@ -443,9 +443,9 @@ func analyzeClause(s *semScope, c Clause) error {
 			case HasLabelExpr, LabeledExpr:
 				return fmt.Errorf("cypher: invalid DELETE: cannot delete a label")
 			}
-			// DELETE requires a node, relationship, or path (or list of them).
-			if !isDeletableExpr(s, e) {
-				return fmt.Errorf("cypher: invalid DELETE: expected a node, relationship, or path")
+			// DELETE requires a node, relationship, or path.
+			if err := checkStaticType(s, e, "NODE", "RELATIONSHIP", "PATH"); err != nil {
+				return err
 			}
 		}
 	case ForeachClause:
@@ -454,6 +454,7 @@ func analyzeClause(s *semScope, c Clause) error {
 		}
 		// The body sees the outer variables; what it declares stays inside.
 		sub := foreachSemScope(s, v.Var)
+		sub.vars[v.Var] = semVar{kind: "value", cypherType: iteratedType(s, v.List)}
 		for _, u := range v.Updates {
 			if err := analyzeClause(sub, u); err != nil {
 				return err
@@ -485,6 +486,7 @@ func analyzeClause(s *semScope, c Clause) error {
 		if len(names) == 0 {
 			names = callOutputs(v.Proc)
 		}
+		types := procedureOutputTypes(v.Proc)
 		exposed := make([]string, 0, len(v.Yields))
 		for _, y := range v.Yields {
 			nm := y.Col
@@ -496,6 +498,7 @@ func analyzeClause(s *semScope, c Clause) error {
 					// alias shadowing a bound variable is rejected by checkCallSemantics.
 				}
 				exposed = append(exposed, y.Alias)
+				types[y.Alias] = types[nm]
 			} else {
 				exposed = append(exposed, nm)
 			}
@@ -508,7 +511,7 @@ func analyzeClause(s *semScope, c Clause) error {
 			if _, bound := s.vars[n]; bound {
 				return fmt.Errorf("cypher: variable %q is already bound", n)
 			}
-			s.vars[n] = semVar{kind: "value"}
+			s.vars[n] = semVar{kind: "value", cypherType: types[n]}
 		}
 	case SubqueryClause:
 		if err := rejectInertAdminQuery(&Query{Clauses: v.Clauses}); err != nil {
@@ -617,12 +620,12 @@ func analyzeClause(s *semScope, c Clause) error {
 			if _, bound := s.vars[name]; bound {
 				return fmt.Errorf("cypher: variable %q is already bound", name)
 			}
-			s.vars[name] = semVar{kind: "value"}
+			s.vars[name] = subqueryColumn(inner, name)
 		}
 		if returned, ok := v.Clauses[len(v.Clauses)-1].(ReturnClause); ok && returned.Star {
 			for name := range inner.vars {
 				if _, bound := s.vars[name]; !bound {
-					s.vars[name] = semVar{kind: "value"}
+					s.vars[name] = inner.vars[name]
 				}
 			}
 		}
@@ -642,6 +645,7 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 		return err
 	}
 	var output []string
+	columns := map[string]semVar{}
 	for i, part := range union.Parts() {
 		scope := cloneSemScope(s)
 		if expression {
@@ -673,10 +677,17 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 		} else if !slices.Equal(output, names) {
 			return fmt.Errorf("cypher: all parts of a UNION must return the same column names")
 		}
+		for _, name := range names {
+			column := subqueryColumn(scope, name)
+			if i > 0 {
+				column = mergeVariables(columns[name], column)
+			}
+			columns[name] = column
+		}
 	}
 	if !expression {
 		for _, name := range output {
-			s.vars[name] = semVar{kind: "value"}
+			s.vars[name] = columns[name]
 		}
 	}
 	return nil
@@ -946,7 +957,7 @@ func analyzeMatch(s *semScope, m MatchClause) error {
 			if s.has(m.Search.ScoreAlias) {
 				return fmt.Errorf("cypher: variable %q is already bound", m.Search.ScoreAlias)
 			}
-			s.vars[m.Search.ScoreAlias] = semVar{kind: "value"}
+			s.vars[m.Search.ScoreAlias] = semVar{kind: "value", cypherType: "FLOAT"}
 		}
 	}
 	if m.Where != nil {
@@ -1279,6 +1290,7 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 		if err := validateQuantifiedPatternBody(p.Quantified.Pattern); err != nil {
 			return err
 		}
+		outer := cloneVars(s.vars)
 		if err := analyzePatternMode(s, p.Quantified.Pattern, false, declared, true); err != nil {
 			return err
 		}
@@ -1291,6 +1303,9 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 			if variable, ok := s.vars[group.name]; ok && (variable.kind == "node" || variable.kind == "rel") {
 				variable.kind = "list"
 				variable.groupElement = group.kind
+				if _, bound := outer[group.name]; !bound {
+					variable.cypherType = "LIST<" + variableType(semVar{kind: group.kind}) + ">"
+				}
 				s.vars[group.name] = variable
 			}
 		}
@@ -1421,6 +1436,11 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 				case "path", "rel", "map", "scalar":
 					return fmt.Errorf("cypher: variable %q is a %s, not a node", e.Var, k)
 				}
+				if variable.kind != "list" {
+					if err := checkPatternVariable(e.Var, "NODE", variable); err != nil {
+						return err
+					}
+				}
 			}
 			// A node is a reference anchor (not a declaration) only when it is bare — no labels and no properties — sits in a multi-element
 			// pattern, and its variable is already defined; every other named or constrained node declares a new binding.
@@ -1463,16 +1483,21 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 				if variable.kind != "rel" && !(variable.kind == "list" && (e.VarLength || quantifiedIteration && variable.groupElement == "rel")) {
 					return fmt.Errorf("cypher: variable %q is a %s, not a relationship", e.Var, variable.kind)
 				}
+				if e.VarLength {
+					if err := checkPatternVariable(e.Var, "LIST<RELATIONSHIP>", variable); err != nil {
+						return err
+					}
+				}
 				continue // MATCH reuse is a filter.
 			}
 			if create {
 				declared[e.Var] = true
 			}
-			kind := "rel"
+			variable := semVar{kind: "rel"}
 			if e.VarLength {
-				kind = "list" // a var-length rel variable binds to a list of rels
+				variable = semVar{kind: "list", cypherType: "LIST<RELATIONSHIP>"}
 			}
-			s.vars[e.Var] = semVar{kind: kind}
+			s.vars[e.Var] = variable
 		}
 	}
 	if p.PathVar != "" {
@@ -1511,6 +1536,9 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 			if !quantifiedIteration {
 				predicateScope = childSemScope(s)
 				predicateScope.vars = cloneVars(pathPredicateVars)
+			}
+			if rel, ok := el.(RelElem); ok && rel.VarLength && rel.Var != "" {
+				predicateScope.vars[rel.Var] = semVar{kind: "rel"} // each relationship of the list
 			}
 			if err := checkPredicate(predicateScope, predicate); err != nil {
 				return err
@@ -1626,4 +1654,12 @@ func checkWritePatterns(patterns []Pattern) error {
 		}
 	}
 	return nil
+}
+
+// subqueryColumn returns the variable that a subquery gives under a name.
+func subqueryColumn(inner *semScope, name string) semVar {
+	if variable, ok := inner.vars[name]; ok {
+		return variable
+	}
+	return semVar{kind: "value"}
 }

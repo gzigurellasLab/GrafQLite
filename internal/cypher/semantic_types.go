@@ -102,11 +102,7 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		}
 	case VarExpr:
 		if scope != nil {
-			variable := scope.vars[value.Name]
-			if variable.cypherType != "" {
-				return variable.cypherType
-			}
-			return map[string]string{"node": "NODE", "rel": "RELATIONSHIP", "path": "PATH", "map": "MAP"}[variable.kind]
+			return variableType(scope.vars[value.Name])
 		}
 	case ListExpr:
 		if len(value.Elems) == 0 {

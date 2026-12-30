@@ -26,7 +26,7 @@ func TestDeleteListAndPath(t *testing.T) {
 	_, _ = g.AddRel("R1", 0, 1, nil)
 	_, _ = g.AddRel("R2", 1, 2, nil)
 	// DELETE a list of rels.
-	run(t, g, `MATCH ()-[r]->() WITH collect(r) AS rs DELETE rs`)
+	run(t, g, `MATCH ()-[r]->() WITH collect(r) AS rs FOREACH (r IN rs | DELETE r)`)
 	if g.RelCount() != 0 {
 		t.Fatalf("delete list: %d rels", g.RelCount())
 	}

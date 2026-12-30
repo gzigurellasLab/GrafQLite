@@ -614,7 +614,7 @@ func TestQuantifiedPathPlanEstimatesUseParametersAndEmptyExactMatches(t *testing
 			t.Fatal(err)
 		}
 	}
-	query := mustParseT(t, `EXPLAIN MATCH ((a:Person {name: $name})-[:KNOWS]->(b:Person)){1,2} RETURN a.name`)
+	query := mustParseT(t, `EXPLAIN MATCH ((a:Person {name: $name})-[:KNOWS]->(b:Person)){1,2} RETURN a[0].name`)
 	matched, err := ExecParams(g, query, Params{"name": "Ada"})
 	if err != nil {
 		t.Fatal(err)
@@ -3372,8 +3372,8 @@ func TestQuantifiedPathEstimatesIncludeEveryHopAndRepeatedNodeFilters(t *testing
 		}
 		return rows
 	}
-	oneHop := `MATCH ((a:N)-[:R]->(b:N)){1} RETURN a.name`
-	twoHops := `MATCH ((a:N)-[:R]->(b:N)-[:R]->(c:N)){1} RETURN a.name`
+	oneHop := `MATCH ((a:N)-[:R]->(b:N)){1} RETURN a[0].name`
+	twoHops := `MATCH ((a:N)-[:R]->(b:N)-[:R]->(c:N)){1} RETURN a[0].name`
 	filteredHop := `MATCH ((a:N)-[:R]->(b:N {rare: true})){1} RETURN size(a)`
 	oneHopEstimate := estimatedRepeatRows(oneHop)
 	twoHopEstimate := estimatedRepeatRows(twoHops)
