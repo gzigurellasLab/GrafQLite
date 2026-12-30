@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -90,10 +91,7 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 	}
 	if match := showTransactionsRE.FindStringSubmatch(src); match != nil {
 		transactions := d.showTransactions(p)
-		if strings.Trim(match[1], " \t\r\n;") == "" {
-			return defaultShowTransactions(transactions), true, nil
-		}
-		return d.showTable(transactions, "", match[1], p)
+		return d.showTable(transactions, "TRANSACTIONS", match[1], p)
 	}
 	return nil, false, nil
 }
@@ -125,6 +123,22 @@ func (d *DB) showTable(table *cypher.Result, noun, tail string, params cypher.Pa
 	return result, true, err
 }
 
+// DefaultShowView returns the columns that a SHOW command has without YIELD.
+func DefaultShowView(table *cypher.Result, noun string) *cypher.Result {
+	result := &cypher.Result{Columns: cypher.ShowDefaultColumns(noun)}
+	for _, row := range table.Rows {
+		values := make([]any, len(result.Columns))
+		for i, column := range result.Columns {
+			if at := slices.Index(table.Columns, column); at >= 0 && at < len(row) {
+				values[i] = row[at]
+			}
+		}
+		result.Rows = append(result.Rows, values)
+		result.RawRows = append(result.RawRows, values)
+	}
+	return result
+}
+
 func (d *DB) queryShowTransactionsSelector(query string, params cypher.Params) (*cypher.Result, bool, error) {
 	ids, suffix, selected, err := ResolveShowTransactionSelector(query, params)
 	if err != nil || !selected {
@@ -138,7 +152,7 @@ func (d *DB) queryShowTransactionsSelector(query string, params cypher.Params) (
 	filtered["__gql.transactionIDsSpecified"] = true
 	base := d.showTransactions(filtered)
 	if suffix == "" {
-		return defaultShowTransactions(base), true, nil
+		return DefaultShowView(base, "TRANSACTIONS"), true, nil
 	}
 	result, handled, err := ShowAdminPipelineWithExecutor("SHOW TRANSACTIONS "+suffix, "SHOW TRANSACTIONS YIELD ", base, d.queryParamsWithInitialVariables, params)
 	return result, handled, err

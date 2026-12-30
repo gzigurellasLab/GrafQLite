@@ -7282,6 +7282,9 @@ and common-procedure differential tests cover the contract
 `TestShowTransactionsCanYieldTransactionMetadata`,
 `TestRemoteAliasForwardsGqlStatusesOverBolt`).
 
+`SHOW TRANSACTIONS YIELD *` has the 39 columns of Neo4j 5.26 (`TestShowTransactionsColumns`).
+CPU times, memory use and `currentQueryActiveLockCount` are null: they are not measured.
+
 Cypher 25 `SHOW TRANSACTIONS YIELD currentQueryProgress` exposes atomic
 in-flight modification counters for nodes, relationships, properties, labels,
 and CSV lines, plus started, committed, and rolled-back inner transactions.
