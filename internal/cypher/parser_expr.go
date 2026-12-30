@@ -80,11 +80,8 @@ func (p *parser) parseNot() (Expr, error) {
 }
 
 func (p *parser) parseComparison() (Expr, error) {
-	left, err := p.parseContainment()
+	left, err := p.parsePredicate()
 	if err != nil {
-		return nil, err
-	}
-	if left, err = p.addIsNull(left); err != nil {
 		return nil, err
 	}
 	// Chained comparison operators (a < b = c <> d) evaluate as the AND of each
@@ -97,11 +94,8 @@ func (p *parser) parseComparison() (Expr, error) {
 		}
 		p.deepen()
 		p.skipComparison()
-		right, err := p.parseContainment()
+		right, err := p.parsePredicate()
 		if err != nil {
-			return nil, err
-		}
-		if right, err = p.addIsNull(right); err != nil {
 			return nil, err
 		}
 		if chainable(op) && anchor != nil {
@@ -130,9 +124,8 @@ func (p *parser) skipComparison() {
 }
 
 // comparisonOp reports whether t is a binary comparison operator token and
-// returns its string form. Containment operators (IN, STARTS/ENDS WITH,
-// CONTAINS) are NOT comparisons here; they bind tighter and are parsed by
-// parseContainment so that e.g. `a < b IN c` groups as `a < (b IN c)`.
+// returns its string form. The operators of predicateOp bind tighter:
+// `a < b IN c` is `a < (b IN c)`.
 func comparisonOp(t token) (string, bool) {
 	switch t.kind {
 	case tEq:
@@ -147,8 +140,6 @@ func comparisonOp(t token) (string, bool) {
 		return "<=", true
 	case tGe:
 		return ">=", true
-	case tMatch:
-		return "=~", true
 	case tVecSim:
 		return "<->", true
 	default:
@@ -156,11 +147,12 @@ func comparisonOp(t token) (string, bool) {
 	}
 }
 
-// containmentOp reports whether t is a list/string containment operator and
-// returns its string form (e.g. "IN", "STARTS WITH"). It binds tighter than
-// comparison operators and boolean operators, looser than additive: an
-// operand of a containment operator is just an AdditiveExpression.
-func containmentOp(t token) (string, bool) {
+// predicateOp returns the operator of a predicate about one operand, such as
+// "IN" or "=~".
+func predicateOp(t token) (string, bool) {
+	if t.kind == tMatch {
+		return "=~", true
+	}
 	if t.kind != tKeyword {
 		return "", false
 	}
@@ -178,7 +170,7 @@ func containmentOp(t token) (string, bool) {
 	}
 }
 
-// chainable reports whether op participates in comparison chaining: the six relational/equality operators (not regex =~) can link consecutive operands.
+// chainable reports whether op participates in comparison chaining: the six relational/equality operators can link consecutive operands.
 func chainable(op string) bool {
 	switch op {
 	case "=", "<>", "<", ">", "<=", ">=":
@@ -188,33 +180,30 @@ func chainable(op string) bool {
 	}
 }
 
-// parseContainment parses an AdditiveExpression followed by zero or more
-// containment operators (IN, STARTS WITH, ENDS WITH, CONTAINS). This level
-// sits between additive and comparison precedence.
-func (p *parser) parseContainment() (Expr, error) {
+// parsePredicate parses an operand with at most one predicate after it:
+// x IN list, x STARTS WITH y, x =~ y, x IS NULL, x IS :: type. A predicate about
+// the result of another one needs parentheses.
+func (p *parser) parsePredicate() (Expr, error) {
 	left, err := p.parseAdditive()
 	if err != nil {
 		return nil, err
 	}
-	for {
-		op, isCont := containmentOp(p.peek())
-		if !isCont {
-			break
-		}
-		p.deepen()
-		p.pos++
-		if op == "STARTS WITH" || op == "ENDS WITH" {
-			if err := p.expectKw("with"); err != nil {
-				return nil, err
-			}
-		}
-		right, err := p.parseAdditive()
-		if err != nil {
+	op, ok := predicateOp(p.peek())
+	if !ok {
+		return p.addIsNull(left)
+	}
+	p.deepen()
+	p.pos++
+	if op == "STARTS WITH" || op == "ENDS WITH" {
+		if err := p.expectKw("with"); err != nil {
 			return nil, err
 		}
-		left = BinExpr{Op: op, L: left, R: right}
 	}
-	return left, nil
+	right, err := p.parseAdditive()
+	if err != nil {
+		return nil, err
+	}
+	return BinExpr{Op: op, L: left, R: right}, nil
 }
 
 // addIsNull applies a trailing IS [NOT] NULL to an operand. It binds tighter
@@ -601,6 +590,9 @@ func (p *parser) parsePostfix() (Expr, error) {
 				to, err := p.parseExprOpt()
 				if err != nil {
 					return nil, err
+				}
+				if to == nil {
+					return nil, fmt.Errorf("cypher: a list slice needs a start or an end")
 				}
 				if _, err := p.expect(tRBracket, "']'"); err != nil {
 					return nil, err
@@ -1002,7 +994,10 @@ func isExtendedCaseComparatorStart(p *parser) bool {
 func (p *parser) parseCaseComparator() (CaseComparator, error) {
 	comparison := CaseComparator{Op: "="}
 	switch p.peek().kind {
-	case tEq, tNeq, tLt, tArrowL, tLe, tGt, tGe, tMatch:
+	case tMatch:
+		comparison.Op = "=~"
+		p.pos++
+	case tEq, tNeq, tLt, tArrowL, tLe, tGt, tGe:
 		comparison.Op, _ = comparisonOp(p.peek())
 		p.skipComparison()
 	case tColon:

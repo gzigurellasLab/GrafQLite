@@ -512,7 +512,7 @@ func TestRemainingCoverageBranches(t *testing.T) {
 	if tokens, err := lex(";"); err != nil || len(tokens) < 2 || tokens[0].kind != tSemi {
 		t.Fatalf("semicolon lexing = %#v, %v", tokens, err)
 	}
-	if tokens, err := lex("!="); err != nil || len(tokens) < 2 || tokens[0].kind != tNeq {
+	if tokens, err := lex("<>"); err != nil || len(tokens) < 2 || tokens[0].kind != tNeq {
 		t.Fatalf("not-equal lexing = %#v, %v", tokens, err)
 	}
 	gs := &groupState{nonAgg: map[int]any{1: "old"}, aggs: map[int]*aggAccum{2: {rows: 1, values: []any{int64(1)}}}}
