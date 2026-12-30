@@ -162,60 +162,29 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		return checkExpr(s, v.Else)
 	case BinExpr:
+		if isArithmetic(v.Op) {
+			_, err := checkArithmetic(s, v)
+			return err
+		}
 		if err := checkExpr(s, v.L); err != nil {
 			return err
 		}
 		if err := checkExpr(s, v.R); err != nil {
 			return err
 		}
-		if v.Op == "AND" || v.Op == "OR" || v.Op == "XOR" {
-			for _, operand := range []Expr{v.L, v.R} {
-				if err := checkBoolean(s, operand); err != nil {
-					return err
-				}
+		switch v.Op {
+		case "AND", "OR", "XOR":
+			if err := checkBoolean(s, v.L); err != nil {
+				return err
 			}
-		}
-		if v.Op == "+" {
-			left, right := inferStaticCypherType(s, v.L), inferStaticCypherType(s, v.R)
-			if left == "MAP" && right == "MAP" {
-				return fmt.Errorf("cypher: Type mismatch: expected List<T> but was Map")
+			return checkBoolean(s, v.R)
+		case "=~":
+			if err := checkStaticType(s, v.L, "STRING"); err != nil {
+				return err
 			}
-			if left == "MAP" && right == "STRING" || left == "STRING" && right == "MAP" {
-				return fmt.Errorf("cypher: Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime, DateTime, Vector or List<T> but was Map")
-			}
-		}
-		if v.Op == "||" {
-			left, right := inferStaticCypherType(s, v.L), inferStaticCypherType(s, v.R)
-			unknown := func(typ string) bool {
-				return typ == "" || typ == "ANY" || typ == "NULL" || strings.Contains(typ, " | ")
-			}
-			if !unknown(left) && !unknown(right) {
-				bothStrings := left == "STRING" && right == "STRING"
-				bothLists := strings.HasPrefix(left, "LIST<") && strings.HasPrefix(right, "LIST<")
-				if !bothStrings && !bothLists {
-					return fmt.Errorf("cypher: type mismatch for operator ||: expected compatible strings or lists but got %s and %s", left, right)
-				}
-			}
-		}
-		if v.Op == "+" {
-			left, right := inferStaticCypherType(s, v.L), inferStaticCypherType(s, v.R)
-			if left == "MAP" && right == "MAP" {
-				return fmt.Errorf("cypher: Type mismatch: expected List<T> but was Map")
-			}
-			if left == "MAP" && right != "" && right != "NULL" && !strings.HasPrefix(right, "LIST<") {
-				return fmt.Errorf("cypher: Type mismatch: expected List<T> but was %s", titleCypherType(right))
-			}
-			if right == "MAP" && left != "" && left != "NULL" && !strings.HasPrefix(left, "LIST<") {
-				return fmt.Errorf("cypher: Type mismatch: expected List<T> but was %s", titleCypherType(left))
-			}
-			leftNumeric := left == "INTEGER" || left == "FLOAT"
-			rightNumeric := right == "INTEGER" || right == "FLOAT"
-			if left == "BOOLEAN" && rightNumeric {
-				return fmt.Errorf("cypher: Type mismatch: expected String or List<T> but was %s", titleCypherType(right))
-			}
-			if right == "BOOLEAN" && leftNumeric {
-				return fmt.Errorf("cypher: Type mismatch: expected String or List<T> but was %s", titleCypherType(left))
-			}
+			return checkStaticType(s, v.R, "STRING")
+		case "IN":
+			return checkStaticType(s, v.R, "LIST<ANY>")
 		}
 		return nil
 	case UnExpr:
@@ -284,8 +253,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if stepType == "NULL" {
 			stepType = ""
 		}
-		wrongType := func(typ string) bool { return !acceptsStaticType(initialType, typ) }
-		if initialType != "" && stepType != "" && slices.ContainsFunc(splitStaticCypherTypeUnion(stepType), wrongType) {
+		if !slices.ContainsFunc(possibleTypes(initialType), func(typ string) bool { return acceptsStaticType(typ, stepType) }) {
 			return fmt.Errorf("cypher: allReduce() reducer has type %s, but accumulator initial value has type %s", stepType, initialType)
 		}
 		return nil
@@ -325,7 +293,7 @@ func staticallyCannotHaveProperties(typ string) bool {
 	case "BOOLEAN", "FLOAT", "INTEGER", "STRING", "VECTOR":
 		return true
 	}
-	return strings.HasPrefix(typ, "LIST<")
+	return isListType(typ)
 }
 
 func expressionContainsSubquery(expression Expr) bool {

@@ -87,7 +87,7 @@ func TestRegexAndSliceBranches(t *testing.T) {
 	}
 	// Non-string operands yield null (Neo4j behavior), not an error.
 	for _, q := range []string{
-		`RETURN 5 =~ "a"`, `RETURN 5 STARTS WITH "a"`,
+		`RETURN 5 STARTS WITH "a"`,
 		`RETURN "a" ENDS WITH 5`, `RETURN 5 CONTAINS "a"`,
 	} {
 		res := run(t, g, q)

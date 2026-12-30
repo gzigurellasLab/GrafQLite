@@ -94,7 +94,7 @@ func TestGQLConcatenationOperatorRequiresLikeOperands(t *testing.T) {
 		`RETURN 1 || 2`,
 		`RETURN "text" || [1]`,
 	} {
-		if _, err := Exec(g, mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "type mismatch for operator ||") {
+		if _, err := Exec(g, mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "Type mismatch") {
 			t.Errorf("%s error = %v; want operand-type error", query, err)
 		}
 	}
