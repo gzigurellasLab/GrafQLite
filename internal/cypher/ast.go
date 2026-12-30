@@ -231,8 +231,9 @@ const (
 // RemoveItem is a REMOVE update: remove a property or a label.
 type RemoveItem struct {
 	RemoveProp    bool
-	Target        Expr // node/rel when removing label; prop expr when removing property
+	Target        Expr // the node or relationship
 	Key           string
+	DynamicKey    Expr // the property name in REMOVE n[key]
 	Labels        []string
 	DynamicLabels []Expr
 }

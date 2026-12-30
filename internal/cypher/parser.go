@@ -915,102 +915,74 @@ func (p *parser) parseSetItems() ([]SetItem, error) {
 }
 
 func (p *parser) parseSetItem() (SetItem, error) {
-	// parenthesized base property assignment: SET (n).prop = expr
-	if p.at(tLParen) {
-		p.pos++ // (
-		base, err := p.parseExpr()
+	if !p.updatesVariable() {
+		target, key, dynamicKey, err := p.parseUpdatedProperty("SET")
 		if err != nil {
 			return SetItem{}, err
 		}
-		if _, err := p.expect(tRParen, "')'"); err != nil {
+		if _, err := p.expect(tEq, "'='"); err != nil {
 			return SetItem{}, err
 		}
-		if !p.at(tDot) {
-			return SetItem{}, fmt.Errorf("cypher: invalid SET target at %s", p.peek().String())
+		value, err := p.parseExpr()
+		return SetItem{Kind: SetProp, Target: target, Key: key, DynamicKey: dynamicKey, Value: value}, err
+	}
+	target := VarExpr{Name: p.next().text}
+	switch {
+	case p.at(tPlus): // +=
+		p.pos += 2
+		value, err := p.parseExpr()
+		return SetItem{Kind: SetMergeProps, Target: target, Value: value}, err
+	case p.at(tEq):
+		p.pos++
+		value, err := p.parseExpr()
+		return SetItem{Kind: SetAllProps, Target: target, Value: value}, err
+	default:
+		labels, dynamic, err := p.parseLabelItem()
+		return SetItem{Kind: SetAddLabels, Target: target, Labels: labels, DynamicLabels: dynamic}, err
+	}
+}
+
+// updatesVariable reports whether SET or REMOVE changes a variable itself,
+// n = {}, n += {} or n:Label, and not one property of an expression.
+func (p *parser) updatesVariable() bool {
+	if !p.atName(0) {
+		return false
+	}
+	switch next := p.peekN(1); next.kind {
+	case tEq, tColon:
+		return true
+	case tPlus:
+		return p.peekN(2).kind == tEq
+	default:
+		return next.kind == tKeyword && strings.EqualFold(next.text, "is")
+	}
+}
+
+// parseUpdatedProperty parses the property that SET or REMOVE changes: names
+// after an expression, as in n.a and (n).a.b, or one computed name, as in n['a'].
+func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, dynamicKey Expr, err error) {
+	if (p.peekN(1).kind == tDot || p.peekN(1).kind == tLBracket) && p.atName(0) && !p.atWord("null") {
+		target = VarExpr{Name: p.next().text} // also a name such as case
+	} else if target, err = p.parsePrimary(); err != nil {
+		return nil, "", nil, err
+	}
+	switch {
+	case p.at(tLBracket):
+		p.pos++
+		if dynamicKey, err = p.parseExpr(); err == nil {
+			_, err = p.expect(tRBracket, "']'")
 		}
+		return target, "", dynamicKey, err
+	case !p.at(tDot):
+		return nil, "", nil, fmt.Errorf("cypher: invalid %s target at %s", clause, p.peek().String())
+	}
+	for {
 		p.pos++ // .
-		k, err := p.expectName("property name")
-		if err != nil {
-			return SetItem{}, err
+		if key, err = p.expectName("property name"); err != nil || !p.at(tDot) {
+			return target, key, nil, err
 		}
-		if _, err := p.expect(tEq, "'='"); err != nil {
-			return SetItem{}, err
-		}
-		val, err := p.parseExpr()
-		if err != nil {
-			return SetItem{}, err
-		}
-		return SetItem{Kind: SetProp, Target: base, Key: k, Value: val}, nil
+		target = PropExpr{Target: target, Key: key}
 	}
-	// SET n.prop = expr | SET n = {map} | SET n:Label
-	if p.at(tColon) {
-		// label set on a variable already parsed? Not valid standalone; handled below.
-	}
-	// property assignment: parse a primary var, then '.', key, '=', value
-	if p.atName(0) && p.peekN(1).kind == tLBracket {
-		v := p.next().text
-		p.pos++ // [
-		key, err := p.parseExpr()
-		if err != nil {
-			return SetItem{}, err
-		}
-		if _, err := p.expect(tRBracket, "']'"); err != nil {
-			return SetItem{}, err
-		}
-		if _, err := p.expect(tEq, "'='"); err != nil {
-			return SetItem{}, err
-		}
-		val, err := p.parseExpr()
-		if err != nil {
-			return SetItem{}, err
-		}
-		return SetItem{Kind: SetProp, Target: VarExpr{Name: v}, DynamicKey: key, Value: val}, nil
-	}
-	if p.atName(0) && p.peekN(1).kind == tDot {
-		v := p.next().text
-		p.pos++ // .
-		k, err := p.expectName("property name")
-		if err != nil {
-			return SetItem{}, err
-		}
-		if _, err := p.expect(tEq, "'='"); err != nil {
-			return SetItem{}, err
-		}
-		val, err := p.parseExpr()
-		if err != nil {
-			return SetItem{}, err
-		}
-		return SetItem{Kind: SetProp, Target: VarExpr{Name: v}, Key: k, Value: val}, nil
-	}
-	// label set or property-map set on a variable: SET n:Label OR SET n = {...}
-	if p.atName(0) {
-		v := p.next().text
-		if p.at(tPlus) && p.peekN(1).kind == tEq {
-			p.pos += 2 // +=
-			val, err := p.parseExpr()
-			if err != nil {
-				return SetItem{}, err
-			}
-			return SetItem{Kind: SetMergeProps, Target: VarExpr{Name: v}, Value: val}, nil
-		}
-		if p.at(tEq) {
-			p.pos++
-			val, err := p.parseExpr()
-			if err != nil {
-				return SetItem{}, err
-			}
-			return SetItem{Kind: SetAllProps, Target: VarExpr{Name: v}, Value: val}, nil
-		}
-		if p.at(tColon) || p.atKw("is") {
-			labels, dynamic, err := p.parseLabelItem()
-			if err != nil {
-				return SetItem{}, err
-			}
-			return SetItem{Kind: SetAddLabels, Target: VarExpr{Name: v}, Labels: labels, DynamicLabels: dynamic}, nil
-		}
-		return SetItem{}, fmt.Errorf("cypher: invalid SET target at %s", p.peek().String())
-	}
-	return SetItem{}, fmt.Errorf("cypher: invalid SET target at %s", p.peek().String())
 }
 
 func (p *parser) parseRemoveItems() ([]RemoveItem, error) {
@@ -1030,26 +1002,16 @@ func (p *parser) parseRemoveItems() ([]RemoveItem, error) {
 }
 
 func (p *parser) parseRemoveItem() (RemoveItem, error) {
-	if p.atName(0) {
-		v := p.next().text
-		if p.at(tDot) {
-			p.pos++
-			k, err := p.expectName("property name")
-			if err != nil {
-				return RemoveItem{}, err
-			}
-			return RemoveItem{RemoveProp: true, Target: VarExpr{Name: v}, Key: k}, nil
-		}
-		if !p.at(tColon) && !p.atKw("is") {
-			return RemoveItem{}, fmt.Errorf("cypher: invalid REMOVE target at %s", p.peek().String())
-		}
-		labels, dynamic, err := p.parseLabelItem()
-		if err != nil {
-			return RemoveItem{}, err
-		}
-		return RemoveItem{Target: VarExpr{Name: v}, Labels: labels, DynamicLabels: dynamic}, nil
+	if !p.updatesVariable() {
+		target, key, dynamicKey, err := p.parseUpdatedProperty("REMOVE")
+		return RemoveItem{RemoveProp: true, Target: target, Key: key, DynamicKey: dynamicKey}, err
 	}
-	return RemoveItem{}, fmt.Errorf("cypher: invalid REMOVE target at %s", p.peek().String())
+	target := VarExpr{Name: p.next().text}
+	if !p.at(tColon) && !p.atKw("is") {
+		return RemoveItem{}, fmt.Errorf("cypher: invalid REMOVE target at %s", p.peek().String())
+	}
+	labels, dynamic, err := p.parseLabelItem()
+	return RemoveItem{Target: target, Labels: labels, DynamicLabels: dynamic}, err
 }
 
 // parseLabelItem parses the labels after the variable in SET and REMOVE: one
