@@ -130,7 +130,7 @@ func matchIndependentStaticNodePattern(g *graph.Graph, ctx *EvalCtx, rows []row,
 		return nil, false, nil
 	}
 	node, ok := pattern.Elements[0].(NodeElem)
-	if _, known := ctx.idPredicates[node.Var]; !ok || known || node.Var == "" || node.Where != nil || node.LabelExpr != nil ||
+	if !ok || ctx.candidatesDependOnRow(node.Var) || node.Var == "" || node.Where != nil || node.LabelExpr != nil ||
 		len(node.DynamicLabels) != 0 || len(node.Props) != 0 {
 		return nil, false, nil
 	}

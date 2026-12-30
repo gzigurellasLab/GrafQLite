@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -210,4 +211,35 @@ func indexedValueKey(values graph.Properties, properties []string) (string, bool
 		tuple.Write(encoded)
 	}
 	return tuple.String(), true
+}
+
+// planningContext evaluates values for the index lookups of a match without its
+// input rows.
+func planningContext(g *graph.Graph, params Params, patterns []Pattern) *EvalCtx {
+	ctx := NewEvalCtx(g, params)
+	ctx.planning, ctx.planned = true, map[string]bool{}
+	for _, name := range matchBoundVars(nil, patterns) {
+		ctx.planned[name] = true
+	}
+	return ctx
+}
+
+// nodeSeekRows returns how many nodes an index finds for these values. For a
+// value that differs between rows it is the average.
+func nodeSeekRows(g *graph.Graph, label string, values map[string]any) float64 {
+	if slices.ContainsFunc(slices.Collect(maps.Values(values)), isRowValue) {
+		return indexedNodes(g, label).valuesOf(slices.Sorted(maps.Keys(values))...).average()
+	}
+	return float64(len(g.NodeIDsByLabelProps(label, values)))
+}
+
+func relationshipSeekRows(g *graph.Graph, relationshipType string, values map[string]any) float64 {
+	if slices.ContainsFunc(slices.Collect(maps.Values(values)), isRowValue) {
+		return indexedRelationships(g, relationshipType).valuesOf(slices.Sorted(maps.Keys(values))...).average()
+	}
+	return float64(len(g.RelIDsByTypeProps(relationshipType, values)))
+}
+
+func (v indexedValues) average() float64 {
+	return float64(v.population) / float64(max(v.distinct, 1))
 }

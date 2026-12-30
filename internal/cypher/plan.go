@@ -259,13 +259,20 @@ func OptimizeClausesWithPlanner(g *graph.Graph, clauses []Clause, planner string
 		}
 		ids := matchIDPredicates(clauses, index)
 		if match.Optional {
-			if len(ids) != 0 {
-				if !copiedClauses {
-					planningClauses, copiedClauses = slices.Clone(clauses), true
-				}
-				match.IDPredicates = ids
-				planningClauses[index] = match
+			if !copiedClauses {
+				planningClauses, copiedClauses = slices.Clone(clauses), true
 			}
+			where := whereOfMatch(clauses, index)
+			match.IDPredicates = ids
+			match.IndexPredicates = extractIndexEqualityPredicates(match.Patterns, where)
+			match.IndexMembershipPredicates = extractIndexMembershipPredicates(match.Patterns, where)
+			match.RangeIndexPredicates = extractIndexRangePredicates(match.Patterns, where)
+			for variable := range ids {
+				delete(match.IndexPredicates, variable)
+				delete(match.IndexMembershipPredicates, variable)
+				delete(match.RangeIndexPredicates, variable)
+			}
+			planningClauses[index] = match
 			continue
 		}
 		whereExpr := match.Where
@@ -3403,7 +3410,7 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 				clause = match
 			}
 		}
-		if match, ok := clause.(MatchClause); ok && !match.Optional && len(plannerRelationshipScanHintVariables(match)) == 0 && match.Search == nil &&
+		if match, ok := clause.(MatchClause); ok && len(plannerRelationshipScanHintVariables(match)) == 0 && match.Search == nil &&
 			(match.Where != nil || len(match.IndexPredicates) > 0 || len(match.IndexMembershipPredicates) > 0 || len(match.RangeIndexPredicates) > 0 || len(match.SpatialIndexPredicates) > 0) {
 			predicates := match.IndexPredicates
 			memberships := match.IndexMembershipPredicates
@@ -3424,7 +3431,7 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 			}
 			if len(predicates) > 0 || len(memberships) > 0 || len(rangePredicates) > 0 || len(match.SpatialIndexPredicates) > 0 {
 				indexedPatterns := patternsWithIndexPredicates(match.Patterns, predicates)
-				planningCtx := NewEvalCtx(g, params)
+				planningCtx := planningContext(g, params, match.Patterns)
 				for _, pattern := range indexedPatterns {
 					if len(pattern.Elements) == 0 {
 						continue
@@ -8705,6 +8712,11 @@ func describeFixedRelationshipPlanWithRelationshipScan(g *graph.Graph, params Pa
 		current = map[string]any{
 			"operatorType": scanOperator, "args": scanArgs, "identifiers": stringValues(baseIdentifiers),
 			"estimatedRows": baseRows, "children": []any{},
+		}
+		if len(children) == 1 {
+			if input, _ := children[0].(map[string]any); input["operatorType"] == "Unwind" {
+				current["children"] = children
+			}
 		}
 		if profileInternal {
 			current["__gqlProfileInternal"] = true
@@ -19109,6 +19121,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 	operator = clauseKind(clause)
 	switch c := clause.(type) {
 	case MatchClause:
+		planningCtx = planningContext(g, params, c.Patterns)
 		operator = "AllNodesScan"
 		bestEstimate := math.Inf(1)
 		for _, pattern := range c.Patterns {
@@ -19219,7 +19232,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 						candidateOperator = "NodeIndexSeek"
 						catalog := g.IndexCatalog()
 						index, properties, _ := catalog.FindNodePropertyIndex(label, values)
-						spatialEstimate = float64(len(g.NodeIDsByLabelProps(label, values)))
+						spatialEstimate = nodeSeekRows(g, label, values)
 						conditions := make([]string, 0, len(properties))
 						for _, property := range properties {
 							conditions = append(conditions, fmt.Sprintf("%s = %v", property, values[property]))
@@ -19299,7 +19312,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 							for _, property := range properties {
 								conditions = append(conditions, fmt.Sprintf("%s = %v", property, values[property]))
 							}
-							relationshipEstimate := float64(len(g.RelIDsByTypeProps(typ, values)))
+							relationshipEstimate := relationshipSeekRows(g, typ, values)
 							if relationshipSeekIsCheaper(relationshipEstimate, spatialEstimate) {
 								candidateOperator = relationshipIndexSeekOperator(relationship.Dir)
 								candidateDetails = fmt.Sprintf("%s:%s(%s) range index %s", relationship.Var, typ, strings.Join(conditions, ", "), index.Name)

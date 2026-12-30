@@ -206,6 +206,10 @@ func TestStartNodesDoNotChangeResults(t *testing.T) {
 			text = "(a" + text[1:]
 		}
 		prefix := []string{"MATCH p = ", "MATCH (b:A {id: 4}) MATCH p = ", "MATCH (z:B) OPTIONAL MATCH p = ", "UNWIND [2, 4] AS i MATCH (a:A {id: i}) MATCH p = "}[random.IntN(4)]
+		if strings.HasPrefix(prefix, "UNWIND") && strings.Contains(text, "(b") {
+			text = strings.ReplaceAll(text, "{k: 1}", "{k: i - 2}")
+			text += []string{"", " WHERE b.k = i - 2", " WHERE b.id = i", " WHERE b.k IN [i - 3, 0]", " WHERE b.k >= i - 3 AND b.id > i"}[random.IntN(5)]
+		}
 		query := prefix + text + " RETURN " + strings.Join(returned, ", ")
 		if random.IntN(3) == 0 {
 			query = "CALL () { " + query + " } RETURN *"
@@ -312,6 +316,40 @@ func TestSubqueriesDoNotReadTheWholeGraph(t *testing.T) {
 			t.Errorf("%s = %s, want %s", query, got, want)
 		}
 		if engine.reads > 200 {
+			t.Errorf("%s reads %d elements", query, engine.reads)
+		}
+	}
+}
+
+// A value of an earlier clause finds nodes in an index like a constant.
+func TestValuesOfEarlierClausesSeekInIndexes(t *testing.T) {
+	g, engine := ringGraph(t, 1500)
+	params := Params{"rows": []any{map[string]any{"id": int64(5)}, map[string]any{"id": int64(6)}, map[string]any{}}}
+	for query, want := range map[string]string{
+		"UNWIND $rows AS row MATCH (a:A) WHERE a.id = row.id RETURN a.id":                                    "[[5] [6]]",
+		"UNWIND $rows AS row MATCH (a:A {id: row.id}) RETURN a.id":                                           "[[5] [6]]",
+		"UNWIND [5, 6] AS i MATCH (a:A) WHERE i = a.id RETURN a.id":                                          "[[5] [6]]",
+		"UNWIND [5, 6] AS i MATCH (a:A) WHERE a.id = i + 1 RETURN a.id":                                      "[[6] [7]]",
+		"UNWIND [5, 6] AS i MATCH (a:A) WHERE a.id IN [i, 9] RETURN a.id":                                    "[[5] [9] [6] [9]]",
+		"UNWIND [5, 6] AS i MATCH (a:A) WHERE a.id = i OR a.id = 9 RETURN a.id":                              "[[5] [9] [6] [9]]",
+		"WITH [5, 6] AS ids MATCH (a:A) WHERE a.id IN ids RETURN a.id":                                       "[[5] [6]]",
+		"UNWIND [1496, 1497] AS i MATCH (a:A) WHERE a.id > i RETURN a.id":                                    "[[1497] [1498] [1499] [1498] [1499]]",
+		"UNWIND [1496, 1497] AS i MATCH (a:A) WHERE a.id > i RETURN a.id ORDER BY a.id LIMIT 3":              "[[1497] [1498] [1498]]",
+		"UNWIND [1497, 1496] AS i MATCH (a:A) WHERE a.id > i RETURN a.id ORDER BY a.id DESC":                 "[[1499] [1499] [1498] [1498] [1497]]",
+		"MATCH (a:A {id: 5}) MATCH (b:A) WHERE b.id = a.id + 1 RETURN b.id":                                  "[[6]]",
+		"UNWIND $rows AS row MATCH (a:A)-[:N]->(b) WHERE a.id = row.id RETURN b.id":                          "[[6] [7]]",
+		"UNWIND $rows AS row MATCH (b)-[:N]->(a:A) WHERE a.id = row.id RETURN b.id":                          "[[4] [5]]",
+		"UNWIND $rows AS row MATCH (a:A), (b:A) WHERE a.id = row.id AND b.id = row.id + 1 RETURN a.id, b.id": "[[5 6] [6 7]]",
+		"UNWIND [5, 6] AS i CALL (i) { MATCH (a:A) WHERE a.id = i RETURN a.id AS v } RETURN v":               "[[5] [6]]",
+		"UNWIND [5, 6] AS i OPTIONAL MATCH (a:A {id: i}) WHERE a.id > 5 RETURN a.id":                         "[[<nil>] [6]]",
+		"UNWIND [5, -6] AS i OPTIONAL MATCH (a:A) WHERE a.id = i RETURN a.id":                                "[[5] [<nil>]]",
+	} {
+		runP(t, g, query, params)
+		engine.reads = 0
+		if got := fmt.Sprint(runP(t, g, query, params).Rows); got != want {
+			t.Errorf("%s = %s, want %s", query, got, want)
+		}
+		if engine.reads > 100 {
 			t.Errorf("%s reads %d elements", query, engine.reads)
 		}
 	}
