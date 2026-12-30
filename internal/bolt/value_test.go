@@ -15,7 +15,7 @@ func TestNormalizeTemporalAndSpatialParameters(t *testing.T) {
 		want any
 	}{
 		{"date", &PackStruct{Tag: tagDate, Fields: []any{int64(1)}}, cypher.NewDateValue(time.Unix(86400, 0).UTC())},
-		{"time", &PackStruct{Tag: tagTime, Fields: []any{int64(3723000000000), int64(3600)}}, cypher.NewTimeValue(time.Unix(0, 3723000000000).UTC().In(time.FixedZone("", 3600)))},
+		{"time", &PackStruct{Tag: tagTime, Fields: []any{int64(3723000000000), int64(3600)}}, cypher.NewTimeValue(time.Date(1970, 1, 1, 1, 2, 3, 0, time.FixedZone("", 3600)))},
 		{"local time", &PackStruct{Tag: tagLocalTime, Fields: []any{int64(3723000000000)}}, cypher.NewLocalTimeValue(time.Unix(0, 3723000000000).UTC())},
 		{"local datetime", &PackStruct{Tag: tagLocalDateTime, Fields: []any{int64(86400), int64(123)}}, cypher.NewLocalDateTimeValue(time.Unix(86400, 123).UTC())},
 		{"datetime", &PackStruct{Tag: tagZonedDateTime, Fields: []any{int64(86400), int64(123)}}, cypher.NewDateTimeValue(time.Unix(86400, 123).UTC())},

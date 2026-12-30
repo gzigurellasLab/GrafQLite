@@ -56,7 +56,8 @@ func normalizeStruct(s *PackStruct) any {
 	case tagTime:
 		if nanos, ok := structInt(s.Fields, 0); ok {
 			offset, _ := structInt(s.Fields, 1)
-			return cypher.NewTimeValue(time.Unix(0, nanos).UTC().In(time.FixedZone("", int(offset))))
+			clock := time.Unix(0, nanos).UTC()
+			return cypher.NewTimeValue(cypher.WallClockIn(clock, time.FixedZone("", int(offset))))
 		}
 	case tagLocalTime:
 		if nanos, ok := structInt(s.Fields, 0); ok {
@@ -75,7 +76,10 @@ func normalizeStruct(s *PackStruct) any {
 				if offset != 0 {
 					location = time.FixedZone("", int(offset))
 				}
-				return cypher.NewDateTimeValue(time.Unix(seconds, nanos).UTC().In(location))
+				if s.Tag == tagZonedDateTime {
+					seconds -= offset
+				}
+				return cypher.NewDateTimeValue(time.Unix(seconds, nanos).In(location))
 			}
 			return cypher.NewDateTimeValue(time.Unix(seconds, nanos).UTC())
 		}
@@ -90,6 +94,9 @@ func normalizeStruct(s *PackStruct) any {
 			location, err := time.LoadLocation(zone)
 			if err != nil {
 				location = time.UTC
+			}
+			if s.Tag == tagZonedDateTimeZone {
+				return cypher.NewDateTimeValue(cypher.WallClockIn(time.Unix(seconds, nanos).UTC(), location))
 			}
 			return cypher.NewDateTimeValue(time.Unix(seconds, nanos).In(location))
 		}
@@ -158,6 +165,7 @@ func EncodeValue(p *Packer, v any) { encodeValue(p, v) }
 // has three node fields and five relationship fields; newer versions append
 // the stable element id to each standalone entity.
 func EncodeValueForVersion(p *Packer, v any, major byte) {
+	p.utcDateTimes = major >= 5
 	if major < 4 {
 		encodeValue(p, v)
 		return
@@ -210,8 +218,6 @@ func encodeValueVersion(p *Packer, v any, major byte) {
 			p.PackString(key)
 			encodeValueVersion(p, item, major)
 		}
-	case cypher.DateTimeValue:
-		encodeZonedDateTimeVersion(p, x.Time(), major)
 	default:
 		encodeValue(p, v)
 	}
@@ -577,35 +583,23 @@ func encodeLocalDateTime(p *Packer, t time.Time) {
 }
 
 func encodeZonedDateTime(p *Packer, t time.Time) {
-	sec := int64(t.UnixNano() / int64(time.Second))
-	nano := int64(t.Nanosecond())
-	_, offset := t.Zone()
-	p.PackStructStart(tagZonedDateTime, 3)
-	p.PackInt(sec)
-	p.PackInt(nano)
-	p.PackInt(int64(offset))
-}
-
-func encodeZonedDateTimeVersion(p *Packer, t time.Time, major byte) {
-	sec := int64(t.UnixNano() / int64(time.Second))
-	nano := int64(t.Nanosecond())
 	zone, offset := t.Zone()
-	if major >= 5 {
-		loc := t.Location()
-		if loc != time.UTC && loc.String() != "" && zone != "UTC" {
-			p.PackStructStart(tagUTCDateTimeZone, 3)
-			p.PackInt(sec)
-			p.PackInt(nano)
-			p.PackString(loc.String())
-			return
-		}
-		p.PackStructStart(tagUTCDateTime, 3)
-		p.PackInt(sec)
-		p.PackInt(nano)
-		p.PackInt(int64(offset))
+	seconds, offsetTag, zoneTag := t.Unix(), tagUTCDateTime, tagUTCDateTimeZone
+	if !p.utcDateTimes {
+		seconds, offsetTag, zoneTag = seconds+int64(offset), tagZonedDateTime, tagZonedDateTimeZone
+	}
+	location := t.Location()
+	if location != time.UTC && location.String() != "" && zone != "UTC" {
+		p.PackStructStart(zoneTag, 3)
+		p.PackInt(seconds)
+		p.PackInt(int64(t.Nanosecond()))
+		p.PackString(location.String())
 		return
 	}
-	encodeZonedDateTime(p, t)
+	p.PackStructStart(offsetTag, 3)
+	p.PackInt(seconds)
+	p.PackInt(int64(t.Nanosecond()))
+	p.PackInt(int64(offset))
 }
 
 // encodePoint emits the official Bolt spatial layout: [srid, x, y] for 2D

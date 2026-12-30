@@ -124,8 +124,11 @@ func floatVal(v any) (float64, bool) {
 	return 0, false
 }
 
-// timeFromComponents builds a time from a map of {year, month, day, hour,
-// minute, second} components.
+// WallClockIn returns the time that shows the same date and clock as t in loc.
+func WallClockIn(t time.Time, loc *time.Location) time.Time {
+	return reinterpretWallClock(t, loc)
+}
+
 // reinterpretWallClock rebuilds a time in loc treating the current wall-clock
 // components as being in loc (not an instant conversion).
 func reinterpretWallClock(t time.Time, loc *time.Location) time.Time {
