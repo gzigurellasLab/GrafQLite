@@ -32,15 +32,6 @@ func isCompositeStringValue(value any) bool {
 	}
 }
 
-func toStringListTypeMismatch(typ string) error {
-	actual := typ
-	if strings.HasPrefix(typ, "LIST<") && strings.HasSuffix(typ, ">") {
-		element := strings.TrimSuffix(strings.TrimPrefix(typ, "LIST<"), ">")
-		actual = "List<" + titleCypherType(element) + ">"
-	}
-	return fmt.Errorf("cypher: Type mismatch: expected Boolean, Float, Integer, Point, String, UUID, Duration, Date, Time, LocalTime, LocalDateTime, DateTime, Vector, List<Any>, Map, Node, Relationship or Path but was %s", actual)
-}
-
 func fnRangeCtx(c *EvalCtx, args []any) (any, error) {
 	return fnRangeWithCancel(args, c.checkCancelled)
 }

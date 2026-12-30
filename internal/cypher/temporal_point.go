@@ -21,6 +21,11 @@ var pointCRSNames = map[string]int64{
 	"wgs-84": sridWGS84, "wgs-84-3d": sridWGS843D,
 }
 
+var crsNames = map[int64]string{
+	sridCartesian: "cartesian", sridCartesian3D: "cartesian-3d",
+	sridWGS84: "wgs-84", sridWGS843D: "wgs-84-3d",
+}
+
 // fnPoint builds a point from a map, or from the properties of a node or
 // relationship. As in Neo4j, names are not case-sensitive, other fields are
 // ignored, and any null field makes the result null.

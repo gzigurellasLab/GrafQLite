@@ -480,10 +480,10 @@ func TestRemainingCoverageBranches(t *testing.T) {
 	if !nodeHasAnyLabel(n, nil) || !nodeHasAnyLabel(n, []string{"Missing", "Person"}) || nodeHasAnyLabel(n, []string{"Missing"}) {
 		t.Fatal("node label matching mismatch")
 	}
-	if got := (PointValue{X: 1, Y: 2}).String(); got != "point({x: 1, y: 2})" {
+	if got := (PointValue{X: 1, Y: 2}).String(); got != "point({x: 1.0, y: 2.0, crs: ''})" {
 		t.Fatalf("2D point string = %q", got)
 	}
-	if got := NewPoint3DValue(1, 2, 3, 9157).String(); got != "point({x: 1, y: 2, z: 3})" {
+	if got := NewPoint3DValue(1, 2, 3, 9157).String(); got != "point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'})" {
 		t.Fatalf("3D point string = %q", got)
 	}
 	parsed, err := lex("RETURN 1")

@@ -85,6 +85,7 @@ CASES = (
         "CYPHER 25 MATCH p=(a:Cypher25ParityStart {runId: $runId})-"
         "[r:Cypher25ParityHop]->(b:Cypher25ParityNode) "
         "RETURN toString([1, 'two']) AS listValue, "
+        "toString([1, 2]) AS integerListValue, "
         "toString({a: 1, b: 2}) AS mapValue, "
         "toString(a) AS nodeValue, toString(r) AS relationshipValue, "
         "toString(p) AS pathValue, "
@@ -1055,11 +1056,6 @@ def main() -> int:
         prepare(gql, args.gql_database, run_id)
         gql_prepared = True
         compare_temporal_cc_rejection(neo, gql, args.neo4j_database, args.gql_database)
-        compare_error_case(
-            neo, gql, args.neo4j_database, args.gql_database,
-            "toString rejects a statically typed homogeneous list",
-            "CYPHER 25 RETURN toString([1, 2])",
-        )
         for name, statement, parameters in CASES:
             if statement is None:
                 statement = long_qpp_group_variable_query()

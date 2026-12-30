@@ -102,10 +102,11 @@ func (d DurationValue) String() string {
 
 // String renders a point in Neo4j form.
 func (p PointValue) String() string {
+	text := "point({x: " + formatFloat(p.X) + ", y: " + formatFloat(p.Y)
 	if p.HasZ {
-		return fmt.Sprintf("point({x: %g, y: %g, z: %g})", p.X, p.Y, p.Z)
+		text += ", z: " + formatFloat(p.Z)
 	}
-	return fmt.Sprintf("point({x: %g, y: %g})", p.X, p.Y)
+	return text + ", crs: '" + crsNames[p.SRID] + "'})"
 }
 
 // absInt returns the absolute value of n.

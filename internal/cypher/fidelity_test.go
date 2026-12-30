@@ -3,7 +3,6 @@ package cypher
 import (
 	"reflect"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -94,29 +93,6 @@ func TestToStringCompositeInputsAreCypher25Only(t *testing.T) {
 	modernResult, err := Exec(g, mustParse(t, `CYPHER 25 RETURN toString([1, "two"]), toString({a: 1})`))
 	if err != nil || !reflect.DeepEqual(modernResult.Rows, [][]any{{"[1, two]", "{a: 1}"}}) {
 		t.Fatalf("Cypher 25 composite conversion = %#v, err=%v", modernResult, err)
-	}
-}
-
-func TestCypher25ToStringRequiresListAny(t *testing.T) {
-	g := graph.New()
-	for _, query := range []string{
-		`CYPHER 25 RETURN toString([1, 2])`,
-		`CYPHER 25 WITH [1, 2] AS values RETURN toString(values)`,
-	} {
-		_, err := Exec(g, mustParse(t, query))
-		if err == nil || !strings.Contains(err.Error(), "Type mismatch") || !strings.Contains(err.Error(), "List<Integer>") {
-			t.Errorf("%q error = %v, want List<Integer> type mismatch", query, err)
-		}
-	}
-	_, err := ExecParams(g, mustParse(t, `CYPHER 25 RETURN toString($values)`), Params{
-		"values": []any{int64(1), int64(2)},
-	})
-	if err == nil || !strings.Contains(err.Error(), "List<Integer>") {
-		t.Fatalf("parameterized homogeneous-list toString error = %v, want List<Integer> mismatch", err)
-	}
-	accepted, err := Exec(g, mustParse(t, `CYPHER 25 RETURN toString([]), toString([null, 1]), toString([1, "two"])`))
-	if err != nil || !reflect.DeepEqual(accepted.Rows, [][]any{{"[]", "[null, 1]", "[1, two]"}}) {
-		t.Fatalf("LIST<ANY> toString results = %#v, err=%v", accepted, err)
 	}
 }
 
@@ -264,7 +240,7 @@ func TestNeo4jFunctions(t *testing.T) {
 			}
 		}},
 		{`RETURN toString(point({x:1.5, y:2.5}))`, func(t *testing.T, v any) {
-			if v != "point({x: 1.5, y: 2.5})" {
+			if v != "point({x: 1.5, y: 2.5, crs: 'cartesian'})" {
 				t.Fatalf("point: %v", v)
 			}
 		}},
