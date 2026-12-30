@@ -316,11 +316,17 @@ func (d *DB) queryVectorIndexProcedure(src string, params cypher.Params) (*cyphe
 	if err := d.authorizeSchemaChange(params, "CREATE INDEX"); err != nil {
 		return &cypher.Result{}, true, err
 	}
-	_, createErr := d.createVectorIndex(graph.VectorIndex{
+	index := graph.VectorIndex{
 		Name: normalizeSchemaIdentifier(name), Label: normalizeSchemaIdentifier(label),
 		Property: normalizeSchemaIdentifier(property), Dimensions: int(dimensions), Similarity: similarity,
-	})
-	return &cypher.Result{}, true, createErr
+	}
+	d.constraintsMu.Lock()
+	defer d.constraintsMu.Unlock()
+	wanted := indexEntry{name: index.Name, kind: "VECTOR", entityType: "NODE", tokens: []string{index.Label}, properties: []string{index.Property}}
+	if _, err := d.indexConflict(wanted, false, tokenSeparator("5")); err != nil {
+		return &cypher.Result{}, true, err
+	}
+	return &cypher.Result{}, true, d.addVectorIndex(index)
 }
 
 // authorizeSchemaChange checks the user's privilege where the schema changes, so
@@ -345,7 +351,7 @@ func recordSchemaChange(params cypher.Params, metric string, changed bool, err e
 func schemaNoopResult(commandStatement, existingStatement string) *cypher.Result {
 	result := &cypher.Result{}
 	if commandStatement != "" && existingStatement != "" {
-		result.Statuses = append(result.Statuses, schemaAlreadyExistsNotification(canonicalSchemaNotificationStatement(commandStatement), existingStatement))
+		result.Statuses = append(result.Statuses, schemaAlreadyExistsNotification(canonicalSchemaNotificationStatement(commandStatement), canonicalSchemaNotificationStatement(existingStatement)))
 	}
 	return result
 }

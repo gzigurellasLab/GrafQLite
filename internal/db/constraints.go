@@ -36,7 +36,6 @@ type propertyIndex struct {
 	Type             string         `json:"type,omitempty"`
 	EntityType       string         `json:"entityType,omitempty"`
 	IndexConfig      map[string]any `json:"indexConfig,omitempty"`
-	IfNotExists      bool           `json:"-"`
 }
 
 const schemaIndexIdentifier = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[\p{L}_][\p{L}\p{N}\p{M}\p{Pc}]*)`

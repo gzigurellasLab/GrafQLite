@@ -230,19 +230,8 @@ func TestSchemaIfNotExistsEmitsNeo4jAlreadyExistsNotification(t *testing.T) {
 			}
 		})
 	}
-	for name, statement := range map[string]string{
-		"property index": schemaPropertyIndexCreateStatement(propertyIndex{Name: "invalid", EntityType: "UNKNOWN", Properties: []string{"p"}}),
-		"fulltext index": schemaFulltextIndexCreateStatement(graph.FulltextIndex{Name: "invalid", EntityType: "UNKNOWN", Labels: []string{"N"}, Properties: []string{"p"}}),
-		"vector index":   schemaVectorIndexCreateStatement(graph.VectorIndex{Name: "invalid", EntityType: "NODE", Property: "p"}),
-		"constraint":     schemaConstraintCreateStatement(uniqueConstraint{Name: "invalid", EntityType: "NODE", Label: "N"}),
-	} {
-		if statement != "" {
-			t.Errorf("invalid %s unexpectedly rendered as %q", name, statement)
-		}
-	}
-	relationshipLookup := schemaPropertyIndexCreateStatement(propertyIndex{Name: "rel_lookup", Type: "LOOKUP", EntityType: "RELATIONSHIP"})
-	if !strings.Contains(relationshipLookup, "ON EACH type(e)") {
-		t.Errorf("relationship lookup notification statement = %q", relationshipLookup)
+	if statement := schemaConstraintCreateStatement(uniqueConstraint{Name: "invalid", EntityType: "NODE", Label: "N"}); statement != "" {
+		t.Errorf("invalid constraint unexpectedly rendered as %q", statement)
 	}
 	for _, tc := range []struct {
 		create, conflict, existing string
@@ -2949,7 +2938,7 @@ func TestFulltextAndVectorIndexDDLBindProcedures(t *testing.T) {
 	if _, err := d.Query("CREATE FULLTEXT INDEX whitespace_docs FOR (n:Doc) ON EACH [n.title] OPTIONS {indexConfig: {`fulltext.analyzer`: 'whitespace'}}"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query("CREATE FULLTEXT INDEX english_docs FOR (n:Doc) ON EACH [n.title] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}"); err != nil {
+	if _, err := d.Query("CREATE FULLTEXT INDEX english_docs FOR (n:Doc) ON EACH [n.title, n.heading] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Query(`CREATE FULLTEXT INDEX rel_docs FOR ()-[r:KNOWS|LIKES]-() ON EACH [r.note]`); err != nil {

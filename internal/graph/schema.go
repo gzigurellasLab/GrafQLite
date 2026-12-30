@@ -17,7 +17,6 @@ type FulltextIndex struct {
 	EntityType           string   `json:"entityType,omitempty"`
 	Analyzer             string   `json:"analyzer,omitempty"`
 	EventuallyConsistent bool     `json:"eventuallyConsistent,omitempty"`
-	IfNotExists          bool     `json:"-"`
 }
 
 // VectorIndex describes a node label or relationship type/property and optional
@@ -40,7 +39,6 @@ type VectorIndex struct {
 	DefaultSearchExpansionFactor float64  `json:"defaultSearchExpansionFactor,omitempty"`
 	HNSWM                        int      `json:"hnswM,omitempty"`
 	HNSWEFConstruction           int      `json:"hnswEfConstruction,omitempty"`
-	IfNotExists                  bool     `json:"-"`
 }
 
 // PropertyIndex describes a persisted range, point, or text schema index.
