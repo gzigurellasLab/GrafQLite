@@ -303,14 +303,14 @@ func analyzeClause(s *semScope, c Clause) error {
 		if err := checkExpr(s, v.URL); err != nil {
 			return err
 		}
-		if typ := inferStaticCypherType(s, v.URL); typ != "" && typ != "STRING" {
+		if typ := inferStaticCypherType(s, v.URL); !acceptsStaticType("STRING", typ) {
 			return fmt.Errorf("cypher: Type mismatch: expected String but was %s", typ)
 		}
 		if err := checkExpr(s, v.FieldTerminator); err != nil {
 			return err
 		}
 		if v.FieldTerminator != nil {
-			if typ := inferStaticCypherType(s, v.FieldTerminator); typ != "" && typ != "STRING" {
+			if typ := inferStaticCypherType(s, v.FieldTerminator); !acceptsStaticType("STRING", typ) {
 				return fmt.Errorf("cypher: Type mismatch: expected String but was %s", typ)
 			}
 			if literal, ok := v.FieldTerminator.(LitExpr); ok {

@@ -187,7 +187,7 @@ func plannerHintHasStringEquality(match MatchClause, variable string, properties
 			return false
 		}
 		typ := inferStaticCypherType(nil, expression)
-		return typ == "" || typ == "STRING"
+		return typ != "NULL" && acceptsStaticType("STRING", typ)
 	}
 	if value := extractIndexEqualityPredicates(match.Patterns, match.Where)[variable][property]; value != nil && mayBeString(value) {
 		return true
@@ -204,8 +204,7 @@ func plannerHintHasStringEquality(match MatchClause, variable string, properties
 	}
 	list, ok := values.(ListExpr)
 	if !ok {
-		typ := inferStaticCypherType(nil, values)
-		return typ == "" || typ == "LIST<STRING>"
+		return acceptsStaticType("LIST<STRING>", inferStaticCypherType(nil, values))
 	}
 	for _, element := range list.Elems {
 		if !mayBeString(element) {

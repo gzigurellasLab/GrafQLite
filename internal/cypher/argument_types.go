@@ -84,47 +84,29 @@ func checkPointKeys(point MapExpr) error {
 // checkStaticType rejects an expression with a known type that is not accepted.
 func checkStaticType(s *semScope, expression Expr, accepted ...string) error {
 	actual := inferStaticCypherType(s, expression)
-	if property, ok := expression.(PropExpr); ok && actual == "" {
-		if kind := staticKind(s, property.Target); kind == "node" || kind == "rel" {
-			actual = typeOfProperty
-		}
-	}
 	if actual == "" || slices.ContainsFunc(accepted, func(typ string) bool { return acceptsStaticType(typ, actual) }) {
 		return nil
 	}
-	expected := titleCypherType(accepted[0])
-	for i, typ := range accepted[1:] {
-		separator := ", "
-		if i == len(accepted)-2 {
-			separator = " or "
-		}
-		expected += separator + titleCypherType(typ)
-	}
-	if actual == typeOfProperty {
-		actual = "a stored property"
-	}
-	return syntaxError(fmt.Errorf("cypher: Type mismatch: expected %s but was %s", expected, titleCypherType(actual)))
+	return staticTypeMismatch(accepted, actual)
 }
 
+// acceptsStaticType reports whether a value of the actual type, or of one of
+// its types when it is a union, can stand where a type is expected.
 func acceptsStaticType(accepted, actual string) bool {
-	switch {
-	case accepted == "ANY", actual == "ANY", actual == "NULL", accepted == actual, hasStaticTypeUnion(actual) && !strings.HasPrefix(actual, "LIST<"):
-		return true
-	case accepted == "FLOAT":
-		return actual == "INTEGER" || actual == typeOfProperty
-	case accepted == "MAP":
-		return actual == "NODE" || actual == "RELATIONSHIP"
-	case actual == typeOfProperty:
-		return accepted != "NODE" && accepted != "RELATIONSHIP" && accepted != "PATH"
-	}
-	list, isList := strings.CutPrefix(accepted, "LIST<")
-	element, actualList := strings.CutPrefix(actual, "LIST<")
-	if !isList || !actualList {
-		return false
-	}
-	element = strings.TrimSuffix(element, ">")
-	return slices.ContainsFunc(splitStaticCypherTypeUnion(strings.TrimSuffix(list, ">")), func(typ string) bool {
-		return acceptsStaticType(typ, element)
+	return slices.ContainsFunc(possibleTypes(actual), func(typ string) bool {
+		switch {
+		case accepted == "ANY", typ == accepted:
+			return true
+		case accepted == "FLOAT":
+			return typ == "INTEGER"
+		case accepted == "MAP":
+			return typ == "NODE" || typ == "RELATIONSHIP"
+		case !isListType(accepted) || !isListType(typ):
+			return false
+		}
+		return slices.ContainsFunc(splitStaticCypherTypeUnion(listElementType(accepted)), func(element string) bool {
+			return acceptsStaticType(element, listElementType(typ))
+		})
 	})
 }
 
@@ -133,7 +115,11 @@ func checkBoolean(s *semScope, expression Expr) error {
 	if expression == nil {
 		return nil
 	}
-	if strings.HasPrefix(inferStaticCypherType(s, expression), "LIST<") {
+	types := splitStaticCypherTypeUnion(inferStaticCypherType(s, expression))
+	if slices.ContainsFunc(types, isListType) {
+		if slices.ContainsFunc(types, func(typ string) bool { return !isListType(typ) }) {
+			return nil
+		}
 		return syntaxError(fmt.Errorf("cypher: Coercion of list to boolean is not allowed. Please use `NOT isEmpty(...)` instead."))
 	}
 	return checkStaticType(s, expression, "BOOLEAN")

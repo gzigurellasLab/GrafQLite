@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -54,20 +55,21 @@ func titleCypherType(typ string) string {
 // checkSignOperand rejects an operand that is known not to be a number. A plus
 // sign returns temporal values as they are.
 func checkSignOperand(scope *semScope, expression UnExpr) error {
-	sign, typ := expression.Op, inferStaticCypherType(scope, expression.X)
-	if entity := map[string]string{"node": "Node", "rel": "Relationship", "path": "Path"}[staticKind(scope, expression.X)]; entity != "" {
-		typ = entity
-	}
-	isList := strings.HasPrefix(typ, "LIST<")
-	switch {
-	case sign != "+" && sign != "-", !isList && hasStaticTypeUnion(typ):
-		return nil
-	case isList, typ == "STRING", typ == "BOOLEAN", typ == "MAP", typ == "POINT", typ == "Node", typ == "Relationship", typ == "Path":
-	case sign == "-" && (typ == "DURATION" || typ == "DATE" || typ == "TIME" || typ == "DATETIME"):
+	accepted := numberTypes
+	switch expression.Op {
+	case "-":
+	case "+":
+		accepted = append(append([]string{}, numberTypes...), "DURATION", "DATE", "TIME", "DATETIME")
 	default:
 		return nil
 	}
-	return fmt.Errorf("cypher: Type mismatch: expected Float or Integer but was %s", titleCypherType(typ))
+	actual := inferStaticCypherType(scope, expression.X)
+	for _, typ := range accepted {
+		if actual == "" || acceptsStaticType(typ, actual) {
+			return nil
+		}
+	}
+	return staticTypeMismatch(numberTypes, actual)
 }
 
 // inferStaticCypherType returns a deliberately conservative type for expression
@@ -117,10 +119,13 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 			kind:       "value",
 			cypherType: inferStaticListElementType(scope, value.In),
 		}
-		elementType := inferStaticCypherType(sub, value.Result)
-		if elementType != "" {
+		if value.Result == nil {
+			return inferStaticCypherType(scope, value.In)
+		}
+		if elementType := inferStaticCypherType(sub, value.Result); elementType != "" {
 			return "LIST<" + elementType + ">"
 		}
+		return "LIST<ANY>"
 	case MapCompExpr, MapExpr, MapProjectionExpr:
 		return "MAP"
 	case SubqueryExpr:
@@ -129,72 +134,113 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 			return "BOOLEAN"
 		case "count":
 			return "INTEGER"
+		case "collect":
+			return "LIST<ANY>"
 		}
 	case CallExpr:
-		return staticFunctionReturnType(value.Name)
+		return inferStaticCallType(scope, value)
 	case BinExpr:
 		operator := strings.ToUpper(value.Op)
 		switch operator {
-		case "=", "<>", "!=", "<", "<=", ">", ">=", "IN", "AND", "OR", "XOR", "IS", "IS NOT", "IS NORMALIZED", "IS NOT NORMALIZED", "IS LABELED", "IS NOT LABELED", "STARTS WITH", "ENDS WITH", "CONTAINS", "REGEX":
+		case "=", "<>", "!=", "<", "<=", ">", ">=", "IN", "AND", "OR", "XOR", "IS", "IS NOT", "IS NORMALIZED", "IS NOT NORMALIZED", "IS LABELED", "IS NOT LABELED", "STARTS WITH", "ENDS WITH", "CONTAINS", "=~", "IS NULL", "IS NOT NULL":
 			return "BOOLEAN"
 		}
-		left := inferStaticCypherType(scope, value.L)
-		right := inferStaticCypherType(scope, value.R)
-		switch operator {
-		case "+":
-			if strings.HasPrefix(left, "LIST<") && strings.HasPrefix(right, "LIST<") && left == right {
-				return left
-			}
-			if left == "STRING" || right == "STRING" {
-				if other := strings.Replace(left+right, "STRING", "", 1); other == "" || strings.HasPrefix(other, "LIST<") {
-					return "" // the other operand can be a list
-				}
-				return "STRING"
-			}
-			fallthrough
-		case "-", "*", "/", "%", "^":
-			if (left == "INTEGER" || left == "FLOAT") && (right == "INTEGER" || right == "FLOAT") {
-				if operator == "^" || left == "FLOAT" || right == "FLOAT" {
-					return "FLOAT"
-				}
-				return "INTEGER"
-			}
-		}
+		return inferOperatorType(operator, inferStaticCypherType(scope, value.L), inferStaticCypherType(scope, value.R))
 	case UnExpr:
 		switch strings.ToUpper(value.Op) {
 		case "NOT":
 			return "BOOLEAN"
 		case "+", "-":
-			return inferStaticCypherType(scope, value.X)
+			if typ := inferStaticCypherType(scope, value.X); typ != "" && typ != "NULL" && typ != typeOfProperty {
+				return typ
+			}
+			if value.Op == "-" {
+				return "FLOAT | INTEGER"
+			}
 		}
 	case CaseExpr:
-		var result string
+		results := make([]Expr, 0, len(value.Whens)+1)
 		for _, branch := range value.Whens {
-			typ := inferStaticCypherType(scope, branch.Then)
-			if typ == "NULL" {
-				continue
-			}
-			if typ == "" {
-				return ""
-			}
-			if result == "" {
-				result = typ
-			} else {
-				result = mergeStaticCypherTypes(result, typ)
-			}
+			results = append(results, branch.Then)
 		}
-		if typ := inferStaticCypherType(scope, value.Else); typ != "" && typ != "NULL" {
-			if result == "" {
-				result = typ
-			} else {
-				result = mergeStaticCypherTypes(result, typ)
-			}
-		} else if value.Else != nil && typ == "" {
-			return ""
+		if value.Else != nil {
+			results = append(results, value.Else)
 		}
-		return result
+		return inferStaticUnion(scope, results)
+	case PropExpr:
+		if kind := staticKind(scope, value.Target); kind == "node" || kind == "rel" {
+			return typeOfProperty
+		}
+	case IndexExpr:
+		return inferStaticIndexType(inferStaticCypherType(scope, value.Target))
+	case SliceExpr:
+		if typ := inferStaticCypherType(scope, value.Target); isListType(typ) {
+			return typ
+		}
+		return "LIST<ANY>"
+	case PredCallExpr, HasLabelExpr, LabeledExpr, TypePredicate, ExistsExpr:
+		return "BOOLEAN"
 	}
 	return ""
+}
+
+// inferStaticUnion returns the types that one of several expressions can have,
+// or "" when one of them is null or unknown.
+func inferStaticUnion(scope *semScope, expressions []Expr) string {
+	var union string
+	for i, expression := range expressions {
+		typ := inferStaticCypherType(scope, expression)
+		switch {
+		case typ == "" || typ == "NULL":
+			return ""
+		case i == 0:
+			union = typ
+		default:
+			union = mergeStaticCypherTypes(union, typ)
+		}
+	}
+	return union
+}
+
+// inferStaticIndexType returns the type of an element of a value.
+func inferStaticIndexType(target string) string {
+	switch {
+	case isListType(target):
+		return staticElementType(target)
+	case target == "NODE", target == "RELATIONSHIP", target == typeOfProperty:
+		return typeOfProperty
+	}
+	return ""
+}
+
+// inferStaticCallType returns the type of the result of a function. The result
+// of some functions has the type of their argument.
+func inferStaticCallType(scope *semScope, call CallExpr) string {
+	var argument string
+	if len(call.Args) > 0 {
+		argument = inferStaticCypherType(scope, call.Args[0])
+	}
+	switch strings.ToLower(call.Name) {
+	case "coalesce":
+		return inferStaticUnion(scope, call.Args)
+	case "max", "min":
+		return argument
+	case "collect":
+		if argument == "" || argument == "NULL" {
+			return "LIST<ANY>"
+		}
+		return "LIST<" + argument + ">"
+	case "head", "last":
+		if isListType(argument) {
+			return staticElementType(argument)
+		}
+		return ""
+	case "tail", "reverse":
+		if isListType(argument) || argument == "STRING" {
+			return argument
+		}
+	}
+	return staticFunctionReturnType(call.Name)
 }
 
 func staticFunctionReturnType(name string) string {
@@ -233,8 +279,14 @@ func normalizeStaticFunctionType(description string) string {
 	typ := strings.ToUpper(strings.Join(strings.Fields(description), " "))
 	typ = strings.TrimSuffix(typ, "?")
 	typ = strings.TrimSuffix(typ, " NOT NULL")
-	if typ == "" || typ == "ANY" || typ == "ANY?" || strings.Contains(typ, "ANY") || strings.Contains(typ, " | ") {
+	if typ == "" || typ == "ANY" {
 		return ""
+	}
+	if members := splitStaticCypherTypeUnion(typ); len(members) > 1 {
+		for i, member := range members {
+			members[i] = normalizeStaticFunctionType(member)
+		}
+		return strings.Join(members, " | ")
 	}
 	switch typ {
 	case "LOCAL TIME", "ZONED TIME":
@@ -246,11 +298,28 @@ func normalizeStaticFunctionType(description string) string {
 }
 
 func inferStaticListElementType(scope *semScope, expression Expr) string {
-	listType := inferStaticCypherType(scope, expression)
-	if strings.HasPrefix(listType, "LIST<") && strings.HasSuffix(listType, ">") {
-		return strings.TrimSuffix(strings.TrimPrefix(listType, "LIST<"), ">")
+	typ := inferStaticCypherType(scope, expression)
+	if isListType(typ) {
+		return staticElementType(typ)
 	}
 	return ""
+}
+
+// staticElementType returns the type of an element of a list, which is ANY when
+// the elements are of types that have nothing in common.
+func staticElementType(list string) string {
+	element := listElementType(list)
+	types := splitStaticCypherTypeUnion(element)
+	all := func(accepted ...string) bool {
+		return !slices.ContainsFunc(types, func(typ string) bool { return !slices.Contains(accepted, typ) })
+	}
+	switch {
+	case len(types) == 1, all("INTEGER", "FLOAT"), all("NODE", "RELATIONSHIP"):
+		return element
+	case !slices.ContainsFunc(types, func(typ string) bool { return !isListType(typ) }):
+		return "LIST<ANY>"
+	}
+	return "ANY"
 }
 
 func inferStaticListType(scope *semScope, elements []Expr) string {
@@ -263,7 +332,7 @@ func inferStaticListType(scope *semScope, elements []Expr) string {
 			continue
 		}
 		if typ == "" {
-			return ""
+			return "LIST<ANY>"
 		}
 		if elementType == "" {
 			elementType = typ
@@ -365,10 +434,10 @@ func checkArgTypes(s *semScope, c CallExpr) error {
 func staticKind(s *semScope, e Expr) string {
 	switch v := e.(type) {
 	case VarExpr:
-		if sv, ok := s.vars[v.Name]; ok {
-			return sv.kind
+		if s == nil {
+			return ""
 		}
-		return ""
+		return s.vars[v.Name].kind
 	case PropExpr:
 		return ""
 	}

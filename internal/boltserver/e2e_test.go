@@ -976,7 +976,7 @@ func TestBoltCypher25ConcatenationOperatorSemantics(t *testing.T) {
 	assertTypeError := func(err error) {
 		t.Helper()
 		neoErr, ok := err.(*neo4j.Neo4jError)
-		if !ok || neoErr.Code != "Neo.ClientError.Statement.SyntaxError" || !strings.Contains(err.Error(), "type mismatch for operator ||") {
+		if !ok || neoErr.Code != "Neo.ClientError.Statement.SyntaxError" || !strings.Contains(err.Error(), "Type mismatch") {
 			t.Fatalf("mixed list/scalar || error = %v, want Neo4j syntax/type error", err)
 		}
 	}

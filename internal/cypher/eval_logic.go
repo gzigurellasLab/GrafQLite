@@ -71,7 +71,7 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 
 func staticallyKnownNonBoolean(expression Expr) bool {
 	typ := inferStaticCypherType(nil, expression)
-	return typ != "" && typ != "ANY" && typ != "BOOLEAN" && typ != "NULL"
+	return !acceptsStaticType("BOOLEAN", typ)
 }
 
 func isBool(v any) bool {
