@@ -4,47 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 )
-
-func parseDate(s string) (DateValue, error) {
-	layouts := []string{"2006-01-02", "20060102", "2006-01", "200601"}
-	for _, l := range layouts {
-		if t, err := time.Parse(l, s); err == nil {
-			return DateValue{t: t}, nil
-		}
-	}
-	// Week dates (2015-W30-2, 2015-W30) and compact forms (2015W302).
-	if t, ok := parseISODateTime(s); ok {
-		return DateValue{t: t}, nil
-	}
-	// Signed / wide years that time.Parse cannot handle.
-	if wt := parseWideTemporal(s); wt != nil {
-		return DateValue{t: *wt}, nil
-	}
-	return DateValue{}, fmt.Errorf("cypher: invalid date %q", s)
-}
-
-func parseLocalDateTime(s string) (LocalDateTimeValue, error) {
-	// Wide years (>4 digits or signed) must bypass time.Parse, which truncates the
-	// clock at extreme years in Go's wall-clock encoding; construct them directly.
-	if isWideYearString(s) {
-		if wt := parseWideTemporal(s); wt != nil {
-			return LocalDateTimeValue{t: *wt}, nil
-		}
-		return LocalDateTimeValue{}, fmt.Errorf("cypher: invalid local datetime %q", s)
-	}
-	layouts := []string{"2006-01-02T15:04:05", "2006-01-02T15:04:05.999999999", "2006-01-02T15:04"}
-	for _, l := range layouts {
-		if t, err := time.Parse(l, s); err == nil {
-			return LocalDateTimeValue{t: t}, nil
-		}
-	}
-	if wt := parseWideTemporal(s); wt != nil {
-		return LocalDateTimeValue{t: *wt}, nil
-	}
-	return LocalDateTimeValue{}, fmt.Errorf("cypher: invalid local datetime %q", s)
-}
 
 // isWideYearString reports whether the leading year field of a temporal string has
 // more than four digits or an explicit sign, indicating Go's time.Parse would lose clock precision.

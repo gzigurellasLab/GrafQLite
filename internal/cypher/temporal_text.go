@@ -11,11 +11,12 @@ import (
 // The forms of ISO 8601 that Neo4j reads. A year with a sign has one to nine
 // digits, and then the other parts need their dashes.
 const (
-	dateForm = `(?P<year>\d{4}|[+-]\d{1,9})(?:` +
+	dateForm = `(?:(?P<year>\d{4})(?:W(?P<week>\d{2})(?P<dayOfWeek>\d)|Q(?P<quarter>\d)(?P<dayOfQuarter>\d{2}))|` +
+		`(?P<year>\d{4}|[+-]\d{1,9})(?:` +
 		`-(?P<month>\d{1,2})-(?P<day>\d{1,2})|-(?P<month>\d{2})|(?P<month>\d{2})(?P<day>\d{2})?|` +
-		`-?W(?P<week>\d{1,2})(?:-(?P<dayOfWeek>\d))?|W(?P<week>\d{2})(?P<dayOfWeek>\d)|` +
-		`-?Q(?P<quarter>\d)(?:-(?P<dayOfQuarter>\d{1,2}))?|Q(?P<quarter>\d)(?P<dayOfQuarter>\d{2})|` +
-		`-?(?P<ordinalDay>\d{3}))?`
+		`-?W(?P<week>\d{1,2})(?:-(?P<dayOfWeek>\d))?|` +
+		`-?Q(?P<quarter>\d)(?:-(?P<dayOfQuarter>\d{1,2}))?|` +
+		`-?(?P<ordinalDay>\d{3}))?)`
 	clockForm = `(?:(?P<hour>\d{1,2})(?::(?P<minute>\d{1,2})(?::(?P<second>\d{1,2})(?:[.,](?P<fraction>\d{1,9}))?)?)?|` +
 		`(?P<hour>\d{2})(?P<minute>\d{2})(?:(?P<second>\d{2})(?:[.,](?P<fraction>\d{1,9}))?)?)`
 	// Neo4j has no seconds in the offset of a text. Old zones have them, so
@@ -141,4 +142,46 @@ func (t temporalText) offsetZone() (*time.Location, error) {
 		offset = -offset
 	}
 	return fixedZone(offset), nil
+}
+
+// parseTemporalText returns the value of a function such as date('2020-01-01').
+func parseTemporalText(function, text string) (any, error) {
+	read, err := readTemporalText(function, text)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Count(read.offset, ":") == 2 || strings.ContainsAny(read.zone, ": ") {
+		return nil, syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a %s: %q", function, text))
+	}
+	if function == "time" && read.zone != "" {
+		return nil, argumentError("Using a named time zone e.g. [UTC] is not valid for a time without a date. Instead, use a specific time zone string e.g. +00:00.")
+	}
+	wall, err := read.wallTime()
+	if err != nil {
+		return nil, err
+	}
+	zone, err := read.offsetZone()
+	if err != nil {
+		return nil, err
+	}
+	if read.zone != "" {
+		named, err := temporalZone(read.zone)
+		if err != nil {
+			return nil, err
+		}
+		if zone == nil {
+			return DateTimeValue{t: reinterpretWallClock(wall, named)}, nil
+		}
+		// In the hour that the end of summer time repeats, the offset selects
+		// the first or the second one.
+		instant := atOffset(wall, zone).In(named)
+		if !atUTC(instant).Equal(wall) {
+			return nil, argumentError("Timezone and offset do not match: %s", text)
+		}
+		return DateTimeValue{t: instant}, nil
+	}
+	if zone == nil {
+		zone = time.UTC
+	}
+	return temporalNow(function, atOffset(wall, zone)), nil
 }

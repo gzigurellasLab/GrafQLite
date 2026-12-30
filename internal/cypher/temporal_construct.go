@@ -426,16 +426,13 @@ func temporalZone(value any) (*time.Location, error) {
 		return fixedZone(offset), nil
 	}
 	for _, prefix := range []string{"UTC", "GMT", "UT"} {
-		if offset, ok := zoneOffset(strings.TrimPrefix(name, prefix)); ok {
-			return time.FixedZone(name, offset), nil
+		rest, ok := strings.CutPrefix(strings.ToUpper(name), prefix)
+		if offset, valid := zoneOffset(rest); ok && (valid || rest == "" && prefix == "UT") {
+			return time.FixedZone(prefix+rest, offset), nil
 		}
 	}
-	switch name {
-	case "", "Local", "EST", "MST", "HST": // names of Go, not of Neo4j
-	default:
-		if location, err := loadTemporalPatternLocation(name); err == nil {
-			return location, nil
-		}
+	if canonical, ok := zoneNames[strings.ToLower(name)]; ok {
+		return loadTemporalPatternLocation(canonical)
 	}
 	return nil, syntaxError(fmt.Errorf("cypher: Invalid value for TimeZone: Text '%s' could not be parsed", name))
 }

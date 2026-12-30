@@ -52,16 +52,3 @@ func TestCoverageComparisonTypeMismatch(t *testing.T) {
 		_, _ = Exec(g, qp)
 	}
 }
-
-// TestCoverageMoreTemporalParse exercises additional date/time string branches.
-func TestCoverageMoreTemporalParse(t *testing.T) {
-	for _, s := range []string{
-		"2021-03-05T10:20", "2021-03-05 10:20:30.987654321", "2021W114",
-		"-00010101", "99991231T235959Z",
-	} {
-		parseDateTimeString(s)
-		parseLocalDateTime(s)
-		parseDate(s)
-		parseCompactClock(s, false)
-	}
-}
