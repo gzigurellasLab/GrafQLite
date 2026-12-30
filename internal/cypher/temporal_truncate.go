@@ -26,7 +26,9 @@ func truncateTemporal(c *EvalCtx, function string, args []any) (any, error) {
 	unit, isText := args[0].(string)
 	isMap := len(args) < 3 || args[2] == nil
 	if !isMap {
-		fields, isMap = args[2].(map[string]any)
+		var err error
+		fields, err = copiedProperties(args[2])
+		isMap = err == nil
 	}
 	source := temporalTime(args[1])
 	if !isText || !isMap || source == nil {
