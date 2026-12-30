@@ -161,34 +161,34 @@ func constraintProperties(c uniqueConstraint) []string {
 	return []string{c.Property}
 }
 
-func (d *DB) showConstraints() *cypher.Result {
+// showConstraints returns the table of SHOW CONSTRAINTS for a version of Cypher.
+func (d *DB) showConstraints(version string) *cypher.Result {
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
-	columns := []string{"id", "name", "type", "entityType", "labelsOrTypes", "properties", "ownedIndex", "propertyType", "options", "createStatement"}
-	graphTyped := len(d.graphType.Nodes)+len(d.graphType.Relationships)+len(d.graphType.Constraints) > 0
-	if graphTyped {
-		columns = slices.Insert(columns, 6, "enforcedLabel", "classification")
+	columns := []string{
+		"id", "name", "type", "entityType", "labelsOrTypes", "properties", "enforcedLabel", "classification",
+		"ownedIndex", "propertyType", "options", "createStatement",
 	}
 	var rows [][]any
 	for i, c := range d.constraints {
-		kind := c.Kind
-		if normalizedConstraintKind(kind) == "NODE_UNIQUENESS" {
-			kind = "UNIQUENESS"
+		kind, entity := normalizedConstraintKind(c.Kind), normalizedConstraintEntity(c.EntityType)
+		if strings.HasSuffix(kind, "_UNIQUENESS") {
+			kind = shownUniqueness(entity, version)
 		}
-		row := []any{int64(i), c.Name, kind, normalizedConstraintEntity(c.EntityType), []any{c.Label}, anyStrings(constraintProperties(c)), nil, nil, nil, nil}
-		if c.ValueType != "" {
-			row[7] = c.ValueType
+		var index, options any
+		if used := constraintShowOptions(c); used != nil {
+			index, options = c.Name, used
 		}
-		if options := constraintShowOptions(c); options != nil {
-			row[6], row[8] = c.Name, options
-		}
-		row[9] = showConstraintCreateStatement(c)
-		if graphTyped {
-			row = slices.Insert(row, 6, any(nil), any(nil))
-		}
-		rows = append(rows, row)
+		rows = append(rows, []any{
+			int64(i), c.Name, kind, entity, []any{c.Label}, anyStrings(constraintProperties(c)), nil, "undesignated",
+			index, nullIfEmpty(c.ValueType), options, showConstraintCreateStatement(c),
+		})
 	}
 	for i, c := range graphTypeConstraintRows(d.graphType) {
+		kind := c.kind
+		if strings.HasSuffix(kind, "UNIQUENESS") {
+			kind = shownUniqueness(c.entityType, version)
+		}
 		var properties, options any
 		if c.properties != nil {
 			properties = anyStrings(c.properties)
@@ -197,11 +197,43 @@ func (d *DB) showConstraints() *cypher.Result {
 			options = cloneGraphTypeOptions(c.options)
 		}
 		rows = append(rows, []any{
-			int64(len(d.constraints) + i), c.name, c.kind, c.entityType, []any{c.element}, properties,
+			int64(len(d.constraints) + i), c.name, kind, c.entityType, []any{c.element}, properties,
 			nullIfEmpty(c.enforcedLabel), c.classification, nil, nullIfEmpty(c.propertyType), options, nullIfEmpty(c.createStatement),
 		})
 	}
-	return schemaTable(columns, rows)
+	table := schemaTable(columns, rows)
+	if version == "25" {
+		return withoutProviderInOptions(table)
+	}
+	for i, row := range table.Rows {
+		table.Rows[i] = slices.Delete(row, 6, 8)
+	}
+	table.Columns = slices.Delete(columns, 6, 8)
+	return table
+}
+
+func shownUniqueness(entity, version string) string {
+	switch {
+	case version == "25":
+		return entity + "_PROPERTY_UNIQUENESS"
+	case entity == "RELATIONSHIP":
+		return "RELATIONSHIP_UNIQUENESS"
+	}
+	return "UNIQUENESS"
+}
+
+// withoutProviderInOptions leaves the provider out of the options of indexes or
+// constraints, as Cypher 25 does.
+func withoutProviderInOptions(table *cypher.Result) *cypher.Result {
+	column := slices.Index(table.Columns, "options")
+	for _, row := range table.Rows {
+		if options, ok := row[column].(map[string]any); ok {
+			options = maps.Clone(options)
+			delete(options, "indexProvider")
+			row[column] = options
+		}
+	}
+	return table
 }
 
 func nullIfEmpty(text string) any {

@@ -327,7 +327,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		}
 		return nil
 	}
-	adminQuery = cypher.CanonicalShowCommand(adminQuery)
+	adminQuery = cypher.CanonicalShowCommand(adminQuery, "")
 	if err := validateShowCurrentUserPipeline(adminQuery); err != nil {
 		return err
 	}

@@ -58,10 +58,11 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 	if head := strings.Fields(src); len(head) == 0 || !strings.EqualFold(head[0], "SHOW") {
 		return nil, false, nil
 	}
-	src = cypher.CanonicalShowCommand(src)
+	version, _ := p[cypher.CypherVersionParam].(string)
+	src = cypher.CanonicalShowCommand(src, version)
 	if match := showConstraintHeadRE.FindStringSubmatch(src); match != nil {
 		kind := strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
-		return d.showTable(filterShowConstraints(d.showConstraints(), kind), "CONSTRAINTS", match[2], p)
+		return d.showTable(filterShowConstraints(d.showConstraints(version), kind), "CONSTRAINTS", match[2], p)
 	}
 	if invalidShowConstraintFilterRE.MatchString(src) {
 		return nil, true, fmt.Errorf("cypher: invalid SHOW CONSTRAINTS type filter")
@@ -70,6 +71,9 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		indexes := d.showIndexes()
 		if match[1] != "" {
 			indexes = d.showIndexesByType(strings.ToUpper(match[1]))
+		}
+		if version == "25" {
+			indexes = withoutProviderInOptions(indexes)
 		}
 		return d.showTable(indexes, "INDEXES", match[2], p)
 	}
@@ -84,7 +88,6 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		if err != nil {
 			return nil, true, err
 		}
-		version, _ := p[cypher.CypherVersionParam].(string)
 		tail := ""
 		if command.Yield != "" {
 			tail = "YIELD " + command.Yield
@@ -113,7 +116,7 @@ var (
 // ShowCatalog runs SHOW FUNCTIONS and SHOW PROCEDURES, which need no database.
 func ShowCatalog(src string, p cypher.Params) (*cypher.Result, bool, error) {
 	src, p = showCommandText(src, p)
-	return showCatalog(cypher.CanonicalShowCommand(src), p, nil)
+	return showCatalog(cypher.CanonicalShowCommand(src, ""), p, nil)
 }
 
 func showCatalog(src string, p cypher.Params, execute showExecutor) (*cypher.Result, bool, error) {
@@ -145,7 +148,8 @@ func (d *DB) showTable(table *cypher.Result, noun, tail string, params cypher.Pa
 func showTable(table *cypher.Result, noun, tail string, params cypher.Params, execute showExecutor) (*cypher.Result, bool, error) {
 	tail = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(tail), ";"))
 	if tail == "" {
-		defaults := cypher.ShowDefaultColumns(noun)
+		version, _ := params[cypher.CypherVersionParam].(string)
+		defaults := cypher.ShowDefaultColumns(noun, version)
 		if defaults == nil {
 			return table, true, nil
 		}
@@ -161,7 +165,7 @@ func showTable(table *cypher.Result, noun, tail string, params cypher.Params, ex
 
 // DefaultShowView returns the columns that a SHOW command has without YIELD.
 func DefaultShowView(table *cypher.Result, noun string) *cypher.Result {
-	result := &cypher.Result{Columns: cypher.ShowDefaultColumns(noun)}
+	result := &cypher.Result{Columns: cypher.ShowDefaultColumns(noun, "")}
 	for _, row := range table.Rows {
 		values := make([]any, len(result.Columns))
 		for i, column := range result.Columns {
