@@ -3268,8 +3268,9 @@ func extractIndexRangePredicates(patterns []Pattern, predicate Expr) map[string]
 			}
 		}
 		add(binary.L, binary.R, operator)
-		reversed := map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<="}[operator]
-		add(binary.R, binary.L, reversed)
+		if reversed, ok := map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<="}[operator]; ok {
+			add(binary.R, binary.L, reversed)
+		}
 	}
 	visitMatchPatternPredicates(patterns, predicate, visit)
 	return result
