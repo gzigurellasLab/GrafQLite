@@ -315,6 +315,7 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 			})
 		}
 		out = append(out, unscopedSubqueryDeprecationNotifications(query, parsed)...)
+		out = append(out, cypher.CartesianProductWarnings(parsed, version)...)
 	}
 	database, _, err := s.databaseForQuery(cs, query, params)
 	if err != nil || database == nil {
