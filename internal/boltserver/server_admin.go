@@ -572,8 +572,15 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		return result, true, nil
 	}
 	if m := createUserRE.FindStringSubmatch(query); m != nil {
+		names, err := userNames(params, m[2])
+		if err != nil {
+			return nil, true, err
+		}
 		if m[1] != "" && m[3] != "" {
-			return nil, true, fmt.Errorf("CREATE OR REPLACE USER cannot be combined with IF NOT EXISTS")
+			return nil, true, userSyntaxError("Failed to create the specified user '%s': cannot have both `OR REPLACE` and `IF NOT EXISTS`.", names[0])
+		}
+		if m[1] != "" && isOwnUser(requester, names[0]) {
+			return nil, true, argumentError("Failed to replace the specified user '%s': Deleting yourself is not allowed.", names[0])
 		}
 		options := m[4]
 		tagMatches := createUserTagsRE.FindAllStringSubmatch(options, -1)
@@ -602,36 +609,38 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		} else if password != "" {
 			providers = upsertUserAuthProvider(providers, UserAuthProvider{Name: "native"})
 		}
-		return s.createUser(m[1] != "", normalizeAdminUser(m[2]), m[3] != "", password, changeRequired, suspended, home, tags, providers)
-	}
-	if m := alterUserAuthRE.FindStringSubmatch(query); m != nil {
-		provider := strings.ReplaceAll(m[2], "''", "'")
-		if _, isOIDC := oidcProviderNameForUserAuth(provider); isOIDC {
-			providerID, err := parseOIDCUserID(m[3])
-			if err != nil {
-				return nil, true, err
-			}
-			return s.alterUserIdentity(normalizeAdminUser(m[1]), provider, providerID)
-		}
-	}
-	if m := alterUserStatusRE.FindStringSubmatch(query); m != nil {
-		return s.alterUserStatus(normalizeAdminUser(m[1]), strings.EqualFold(m[2], "SUSPENDED"))
-	}
-	if m := alterUserHomeRE.FindStringSubmatch(query); m != nil {
-		return s.alterUserHomeDatabase(normalizeAdminUser(m[1]), unquoteAdminIdentifier(m[3]), m[2] != "")
+		return s.createUser(m[1] != "", names[0], m[3] != "", password, changeRequired, suspended, home, tags, providers)
 	}
 	if m := alterUserRE.FindStringSubmatch(query); m != nil {
+		names, err := userNames(params, m[1])
+		if err != nil {
+			return nil, true, err
+		}
 		changes, err := parseAlterUserOptions(m[3], params)
 		if err != nil {
 			return nil, true, err
 		}
-		return s.alterUserOptions(normalizeAdminUser(m[1]), m[2] != "", changes, params)
+		if changes.suspended != nil && isOwnUser(requester, names[0]) {
+			return nil, true, argumentError("Failed to alter the specified user '%s': Changing your own activation status is not allowed.", names[0])
+		}
+		return s.alterUserOptions(names[0], m[2] != "", changes, params)
 	}
 	if m := dropUserRE.FindStringSubmatch(query); m != nil {
-		return s.dropUser(normalizeAdminUser(m[1]), m[2] != "")
+		names, err := userNames(params, m[1])
+		if err != nil {
+			return nil, true, err
+		}
+		if isOwnUser(requester, names[0]) {
+			return nil, true, argumentError("Failed to delete the specified user '%s': Deleting yourself is not allowed.", names[0])
+		}
+		return s.dropUser(names[0], m[2] != "")
 	}
 	if m := renameUserRE.FindStringSubmatch(query); m != nil {
-		return s.renameUser(normalizeAdminUser(m[1]), normalizeAdminUser(m[3]), m[2] != "")
+		names, err := userNames(params, m[1], m[3])
+		if err != nil {
+			return nil, true, err
+		}
+		return s.renameUser(names[0], names[1], m[2] != "")
 	}
 	if m := createReplaceRoleRE.FindStringSubmatch(query); m != nil {
 		return s.replaceRole(normalizePrivilegeIdentifier(m[2]), strings.TrimSpace(m[1]) != "", normalizePrivilegeIdentifier(m[3]))
@@ -5835,7 +5844,7 @@ func parseCreateUserOptions(raw string, params cypher.Params, allowNoPassword bo
 			password = tokens[index].value
 			if encrypted {
 				if !validLocalEncryptedPassword(password) {
-					return "", nil, false, "", fmt.Errorf("unsupported encrypted password format")
+					return "", nil, false, "", argumentError("Incorrect format of encrypted password. Correct format is '<encryption-version>,<hash>,<salt>'.")
 				}
 				password = "\x00GQLITE:" + password
 			}
@@ -5951,7 +5960,10 @@ func parseCreateUserOptions(raw string, params cypher.Params, allowNoPassword bo
 		return "", nil, false, "", fmt.Errorf("unsupported CREATE USER option %q", fields[index])
 	}
 	if !seenPassword && !allowNoPassword {
-		return "", nil, false, "", userSyntaxError("CREATE USER requires SET PASSWORD or SET AUTH")
+		if seenChange {
+			return "", nil, false, "", userSyntaxError("Clause `SET PASSWORD` is mandatory for auth provider `native`.")
+		}
+		return "", nil, false, "", userSyntaxError("No auth given for user.")
 	}
 	return password, changeRequired, suspended, home, nil
 }
@@ -5981,14 +5993,6 @@ func extractOIDCUserAuth(raw string) (providers []UserAuthProvider, remaining st
 	}
 	cleaned.WriteString(raw[position:])
 	return providers, strings.TrimSpace(cleaned.String()), nil
-}
-
-func parseOIDCUserID(raw string) (string, error) {
-	m := oidcUserIDRE.FindStringSubmatch(raw)
-	if m == nil || strings.TrimSpace(strings.ReplaceAll(m[1], "''", "'")) == "" {
-		return "", fmt.Errorf("OIDC SET AUTH requires one non-empty quoted ID")
-	}
-	return strings.ReplaceAll(m[1], "''", "'"), nil
 }
 
 func validLocalEncryptedPassword(value string) bool {
@@ -6492,8 +6496,8 @@ func (s *Server) alterUserOptions(name string, ifExists bool, changes userAltera
 		if err := validateNewPassword(*changes.password); err != nil {
 			return nil, true, err
 		}
-		if err := ensureUserPasswordChanges(user, *changes.password); err != nil {
-			return nil, true, err
+		if verifyPassword(user, *changes.password) {
+			return nil, true, argumentError("Failed to alter the specified user '%s': Old password and new password cannot be the same.", name)
 		}
 	}
 	before := copyUsers(s.users)
@@ -6613,6 +6617,9 @@ func (s *Server) createUser(replace bool, name string, ifNotExists bool, passwor
 			return nil, true, err
 		}
 	}
+	if err := validateNewUserName(name); err != nil {
+		return nil, true, err
+	}
 	if exists && !replace {
 		return nil, true, argumentError("Failed to create the specified user '%s': User already exists.", name)
 	}
@@ -6646,80 +6653,6 @@ func (s *Server) createUser(replace bool, name string, ifNotExists bool, passwor
 		updates = 2 // Neo4j counts the replaced user as well
 	}
 	return &cypher.Result{SystemUpdates: updates}, true, nil
-}
-
-func (s *Server) alterUserIdentity(name, provider, providerID string) (*cypher.Result, bool, error) {
-	if _, isOIDC := oidcProviderNameForUserAuth(provider); !isOIDC {
-		return nil, true, fmt.Errorf("authentication provider %q is not a supported OIDC provider reference", provider)
-	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	before := copyUsers(s.users)
-	user, ok := s.users[name]
-	if !ok {
-		return nil, true, fmt.Errorf("user %q does not exist", name)
-	}
-	providers := upsertUserAuthProvider(authProvidersForUser(user), UserAuthProvider{Name: provider, ID: providerID})
-	setUserAuthProviders(&user, providers)
-	s.users[name] = user
-	if err := s.persistUsersLocked(); err != nil {
-		s.users = before
-		return nil, true, fmt.Errorf("persist user catalog: %w", err)
-	}
-	return &cypher.Result{SystemUpdates: 1}, true, nil
-}
-
-func ensureUserPasswordChanges(user User, newPassword string) error {
-	if verifyPassword(user, newPassword) {
-		return fmt.Errorf("Old password and new password cannot be the same.")
-	}
-	return nil
-}
-
-func (s *Server) alterUserStatus(name string, suspended bool) (*cypher.Result, bool, error) {
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	before := copyUsers(s.users)
-	user, ok := s.users[name]
-	if !ok {
-		return nil, true, fmt.Errorf("user %q does not exist", name)
-	}
-	user.Suspended = suspended
-	s.users[name] = user
-	if err := s.persistUsersLocked(); err != nil {
-		s.users = before
-		return nil, true, fmt.Errorf("persist user catalog: %w", err)
-	}
-	return &cypher.Result{SystemUpdates: 1}, true, nil
-}
-
-func (s *Server) alterUserHomeDatabase(name, home string, ifExists bool) (*cypher.Result, bool, error) {
-	if home != "" {
-		if s.manager == nil {
-			if !strings.EqualFold(home, "gql") {
-				return nil, true, fmt.Errorf("database %q does not exist", home)
-			}
-		} else if _, err := s.manager.Get(home); err != nil {
-			return nil, true, err
-		}
-	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	before := copyUsers(s.users)
-	user, ok := s.users[name]
-	if !ok {
-		if ifExists {
-			return &cypher.Result{}, true, nil
-		}
-		return nil, true, fmt.Errorf("user %q does not exist", name)
-	}
-	user.HomeDatabase = home
-	s.users[name] = user
-	if err := s.persistUsersLocked(); err != nil {
-		s.users = before
-		return nil, true, fmt.Errorf("persist user catalog: %w", err)
-	}
-	return &cypher.Result{SystemUpdates: 1}, true, nil
 }
 
 func (s *Server) alterCurrentUser(requester *connState, oldPassword, newPassword string) (*cypher.Result, bool, error) {
@@ -6758,7 +6691,7 @@ func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, bool, err
 		if ifExists {
 			return &cypher.Result{}, true, nil
 		}
-		return nil, true, fmt.Errorf("user %q does not exist", name)
+		return nil, true, argumentError("Failed to delete the specified user '%s': User does not exist.", name)
 	}
 	if len(s.users) == 1 {
 		return nil, true, fmt.Errorf("cannot drop the last user")
@@ -6772,6 +6705,9 @@ func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, bool, err
 }
 
 func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result, bool, error) {
+	if err := validateNewUserName(newName); err != nil {
+		return nil, true, err
+	}
 	s.usersMu.Lock()
 	before := copyUsers(s.users)
 	user, exists := s.users[name]
@@ -6780,11 +6716,11 @@ func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result
 		if ifExists {
 			return &cypher.Result{}, true, nil
 		}
-		return nil, true, fmt.Errorf("user %q does not exist", name)
+		return nil, true, argumentError("Failed to rename the specified user '%s' to '%s': The user '%s' does not exist.", name, newName, name)
 	}
-	if _, collision := s.users[newName]; collision {
+	if _, collision := s.users[newName]; collision && newName != name {
 		s.usersMu.Unlock()
-		return nil, true, fmt.Errorf("user %q already exists", newName)
+		return nil, true, argumentError("Failed to rename the specified user '%s' to '%s': User '%s' already exists.", name, newName, newName)
 	}
 	delete(s.users, name)
 	s.users[newName] = user
