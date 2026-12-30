@@ -2,10 +2,12 @@ package cypher
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // The messages are those of Neo4j 5.26, and of 2026.11 for Cypher 25.
@@ -223,5 +225,60 @@ func TestErrorsOfResultColumnsSayWhereTheyAre(t *testing.T) {
 		if status := gqlstatus.Of(err); status == nil || status.Cause == nil || status.Cause.Code != tc.code {
 			t.Errorf("%s: status %v, want the cause %s", tc.query, status, tc.code)
 		}
+	}
+}
+
+func TestErrorsOfLimitAndSkipSayWhatIsWrong(t *testing.T) {
+	const (
+		number   = "Invalid input. '%s' is not a valid value. Must be a non-negative integer."
+		variable = "It is not allowed to refer to variables in LIMIT, so that the value for LIMIT can be statically calculated."
+	)
+	for _, tc := range []struct {
+		query         string
+		parameter     any
+		message       string
+		offset        int
+		status, cause string
+	}{
+		{"RETURN 1 LIMIT -1", nil, fmt.Sprintf(number, "-1"), 15, "42001", "42N31"},
+		{"RETURN 1 SKIP 1.5", nil, fmt.Sprintf(number, "1.5"), 14, "42001", "42N31"},
+		{"RETURN 1 LIMIT 'a'", nil, fmt.Sprintf(number, "a"), 15, "42001", "42N31"},
+		{"RETURN 1 LIMIT null", nil, fmt.Sprintf(number, "NULL"), 15, "42001", "42N31"},
+		{"RETURN 1 LIMIT true", nil, fmt.Sprintf(number, "true"), 15, "42001", "42N31"},
+		{"RETURN 1 LIMIT [1]", nil, "Type mismatch: expected Integer but was List<Integer>", 15, "42001", "22NB1"},
+		{"RETURN 1 AS x LIMIT x", nil, variable, 20, "42001", "42N28"},
+		{"MATCH (n) RETURN n LIMIT n.a", nil, variable, 25, "42001", "42N28"},
+		{"MATCH (n) RETURN n LIMIT count(n)", nil, variable, 31, "42001", "42N28"},
+		{"UNWIND [1] AS x WITH x LIMIT x RETURN x", nil, variable, 29, "42001", "42N28"},
+		{"RETURN 1 LIMIT size([1]) + q", nil, variable, 27, "42001", "42N28"},
+		{"RETURN 1 LIMIT $p", int64(-1), "LIMIT: " + fmt.Sprintf(number, "-1"), -1, "22003", "22N03"},
+		{"RETURN 1 SKIP $p", 1.5, "SKIP: " + fmt.Sprintf(number, "1.5"), -1, "22003", "22N03"},
+		{"RETURN 1 LIMIT $p", "a", "Type mismatch for parameter 'p': expected Integer but was String", 15, "22G03", "22N27"},
+	} {
+		_, err := ExecParams(graph.New(), mustParse(t, tc.query), Params{"p": tc.parameter})
+		if err == nil || err.Error() != "cypher: "+tc.message {
+			t.Errorf("%s: %v", tc.query, err)
+			continue
+		}
+		place, _ := ErrorPlace(err, tc.query)
+		if want := fmt.Sprintf("(line 1, column %d (offset: %d))", tc.offset+1, tc.offset); tc.offset >= 0 && !strings.Contains(place, want) || tc.offset < 0 && place != "" {
+			t.Errorf("%s: place %q, want %s", tc.query, place, want)
+		}
+		if status := gqlstatus.Of(err); status == nil || status.Code != tc.status || status.Cause == nil || status.Cause.Code != tc.cause {
+			t.Errorf("%s: status %v, want %s with the cause %s", tc.query, status, tc.status, tc.cause)
+		}
+	}
+}
+
+// A subquery has one value of an imported variable for each of its runs.
+func TestSubqueriesLimitRowsByImportedVariables(t *testing.T) {
+	const query = "UNWIND [1, 2] AS n CALL (n) { UNWIND [1, 2, 3] AS x RETURN x LIMIT n } RETURN n, x"
+	result, err := Exec(graph.New(), mustParse(t, query))
+	if want := [][]any{{int64(1), int64(1)}, {int64(2), int64(1)}, {int64(2), int64(2)}}; err != nil || !reflect.DeepEqual(result.Rows, want) {
+		t.Errorf("got %v (%v), want %v", result, err, want)
+	}
+	result, err = Exec(graph.New(), mustParse(t, "UNWIND [1, 2] AS n CALL (n) { MATCH (x:Nope) RETURN x LIMIT n } RETURN n, x"))
+	if err != nil || len(result.Rows) != 0 {
+		t.Errorf("without rows: got %v (%v)", result, err)
 	}
 }

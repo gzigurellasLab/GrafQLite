@@ -682,6 +682,7 @@ func cypherVersionOf(q *Query, p Params) string {
 
 func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariables []string) (result *Result, err error) {
 	defer recoverPanic(&err)
+	defer func() { placeIn(err, q.text) }()
 	version := cypherVersionOf(q, p)
 	if err := analyzeQueryForVersion(q, initialVariables, version); err != nil {
 		return nil, err

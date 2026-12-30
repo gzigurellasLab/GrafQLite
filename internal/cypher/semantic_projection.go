@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"errors"
 	"fmt"
 )
 
@@ -88,8 +87,8 @@ func checkProjectionScopeExpr(source *semScope, projected map[string]semVar, vis
 
 // analyzeProjection validates RETURN/WITH items and updates the scope.
 func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
-	for _, bound := range []Expr{p.Skip, p.Limit} {
-		if err := checkLiteralBound(bound); err != nil {
+	for _, bound := range []rowBound{skipBound(p), limitBound(p)} {
+		if err := bound.check(s); err != nil {
 			return err
 		}
 	}
@@ -330,24 +329,6 @@ func explicitGroupingExpressionCovered(expression Expr, keys map[string]bool) bo
 
 // checkExpr validates every variable reference in e is in scope, descending
 // into local-binding constructs (list comps, predicates, reduce).
-
-// checkLiteralBound checks a SKIP or LIMIT that does not depend on a parameter.
-func checkLiteralBound(expression Expr) error {
-	if expression == nil {
-		return nil
-	}
-	value, constant, err := EvaluateConstantExpression(expression, nil)
-	if !constant || err != nil {
-		return nil
-	}
-	if literal, ok := expression.(LitExpr); ok && literal.Val == nil {
-		return syntaxError(fmt.Errorf("cypher: null is not a valid number of rows: LIMIT and SKIP need a non-negative integer"))
-	}
-	if _, err = boundValue(value); err != nil && value != nil {
-		return syntaxError(errors.New(err.Error()))
-	}
-	return nil
-}
 
 // duplicateColumnError is about the first of two items in Cypher 5, and about
 // the name of the second in Cypher 25.

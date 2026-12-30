@@ -370,14 +370,14 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 	// SKIP / LIMIT (may be parameters or literals).
 	skip := 0
 	if proj.Skip != nil {
-		skip, err = evalBound(ctx, rows, proj.Skip)
+		skip, err = numberOfRows(ctx, rows, skipBound(proj))
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	limit := -1 // -1 = unbounded
 	if proj.Limit != nil {
-		limit, err = evalBound(ctx, rows, proj.Limit)
+		limit, err = numberOfRows(ctx, rows, limitBound(proj))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -439,34 +439,6 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 	}
 	ctx.keepProfiledPropertyRows(out)
 	return cols, out, nil
-}
-
-// evalBound evaluates a SKIP/LIMIT expression (caller checks nil first).
-func evalBound(ctx *EvalCtx, rows []row, e Expr) (int, error) {
-	// Evaluate against the first row (params and constants).
-	var base row
-	if len(rows) > 0 {
-		base = rows[0]
-	}
-	v, err := evalExpr(base, ctx, e)
-	if err != nil {
-		return 0, err
-	}
-	return boundValue(v)
-}
-
-func boundValue(v any) (int, error) {
-	if v == nil {
-		return 0, typeError("LIMIT/SKIP must evaluate to an integer, got null")
-	}
-	i, ok := v.(int64)
-	if !ok {
-		return 0, argumentError("LIMIT/SKIP must evaluate to an integer")
-	}
-	if i < 0 {
-		return 0, argumentError("LIMIT/SKIP cannot be negative")
-	}
-	return int(i), nil
 }
 
 func projectStar(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]projRow, error) {

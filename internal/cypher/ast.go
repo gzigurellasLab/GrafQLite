@@ -299,6 +299,8 @@ type Projection struct {
 	Limit      Expr
 	Where      Expr // WITH only
 	at         sourceOffset
+	skipAt     sourceOffset
+	limitAt    sourceOffset
 }
 
 // ReturnClause projects values and finishes the query pipeline.
