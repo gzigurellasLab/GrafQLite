@@ -3,6 +3,7 @@ package boltserver
 import (
 	"bufio"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 
@@ -174,12 +175,13 @@ func diagnosticRecord(classification string) map[string]any {
 	return record
 }
 
+// packagePrefix is how errors of Go name the package that they come from.
+var packagePrefix = regexp.MustCompile(`^((bolt|cypher|databases|diskstorage|graph|manager|storage|vectordb|wal|wasm): )+`)
+
+// boltFailureMessage returns the message as Neo4j words it.
 func boltFailureMessage(code, message string) string {
-	if code == "Neo.ClientError.Statement.ArithmeticError" && strings.EqualFold(strings.TrimSpace(message), "cypher: division by zero") {
-		// Neo4j exposes Go/Cypher integer division-by-zero failures over Bolt as
-		// the arithmetic detail "/ by zero" rather than the evaluator's internal
-		// diagnostic. Restrict the rewrite to this bare message so transactional
-		// wrappers retain their committed-batch context.
+	message = packagePrefix.ReplaceAllString(message, "")
+	if code == "Neo.ClientError.Statement.ArithmeticError" && message == "division by zero" {
 		return "/ by zero"
 	}
 	return message
