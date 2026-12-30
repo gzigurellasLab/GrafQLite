@@ -36,6 +36,7 @@ func TestCartesianProducts(t *testing.T) {
 		"MATCH (a)-[r]->(), (:B)-->(c) RETURN 1":                          {"(a)-[r]->(), (:B)-->(c) (identifier is: (c))"},
 		"MATCH (n) WITH n MATCH (a), (n) RETURN 1":                        {"(a), (n) (identifier is: (n))"},
 		"MATCH (n) WHERE EXISTS { MATCH (a), (b) } RETURN n":              {"(a), (b) (identifier is: (b))"},
+		"MATCH (n) WHERE (n)-->({x: COUNT { (a), (b) }}) RETURN 1":        {"(a), (b) (identifier is: (b))"},
 		"RETURN COUNT { (a), (b) }":                                       {"(a), (b) (identifier is: (b))"},
 		"MATCH (a), (b) CREATE (:C)":                                      {"(a), (b) (identifier is: (b))"},
 		"MATCH (a), (b) RETURN 1 AS r UNION MATCH (c), (d) RETURN 1 AS r": {"(a), (b) (identifier is: (b))", "(c), (d) (identifier is: (d))"},

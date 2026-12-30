@@ -812,20 +812,29 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType bool, er
 	names := len(p.names)
 	defer func() { p.decideNames(names, relationshipTypeName, nil) }()
 	var alternatives []LabelExpr
+	var written typeAlternatives
+	separator := ""
 	for {
 		alternative, err := p.parseLabelAnd()
 		if err != nil {
 			return false, err
 		}
 		alternatives = append(alternatives, alternative)
+		written.add(separator, alternativeText(alternative))
 		if !p.at(tPipe) {
 			break
 		}
+		separator = "|"
 		p.pos++
 		if colon && p.at(tColon) {
+			written.offset = p.toks[p.pos-1].start
+			separator = "|:"
 			p.pos++
 			colonBeforeType = true
 		}
+	}
+	if colonBeforeType {
+		p.noteDeprecated(written.offset, written.status)
 	}
 	// Names, with or without one $(expression) at the end, have fields of
 	// their own, which the planner knows.

@@ -1155,6 +1155,9 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		return nil, err
 	}
 	lower := strings.ToLower(name)
+	if lower == "id" {
+		p.noteDeprecated(p.toks[p.pos-2].start, deprecatedID)
+	}
 	if lower == "trim" {
 		return p.parseTrimCall()
 	}

@@ -14,22 +14,17 @@ type matchRead struct {
 }
 
 // readMatch keeps a MATCH whose patterns are the tokens from start to p.pos.
+// A parser of a part of the text does not know the positions, and keeps none.
 func (p *parser) readMatch(start int, patterns []Pattern) {
-	if len(patterns) < 2 {
+	if len(patterns) < 2 || p.matches == nil {
 		return
 	}
 	first := start // EXISTS { (a), (b) } has no MATCH
 	for at := start - 1; at >= 0 && at >= start-3; at-- {
 		if word := p.toks[at]; word.kind == tKeyword && strings.EqualFold(word.text, "match") {
-			first = at
-			if at > 0 && p.toks[at-1].kind == tKeyword && strings.EqualFold(p.toks[at-1].text, "optional") {
-				first--
-			}
+			first = p.clauseStart(at)
 			break
 		}
-	}
-	if p.matches == nil {
-		p.matches = map[int]matchRead{}
 	}
 	// The parser can read a MATCH twice when it lies inside an expression.
 	offset := p.toks[first].start

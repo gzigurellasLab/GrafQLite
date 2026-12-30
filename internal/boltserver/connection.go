@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -280,113 +279,17 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 // queryNotifications returns the notifications that follow from the text of a
 // query: what is deprecated in it, and the names that the database lacks.
 func (s *Server) queryNotifications(cs *connState, query string, params cypher.Params) []any {
-	var out []any
-	parsed, parseErr := cypher.Parse(query)
-	if parseErr == nil && parsed != nil {
-		version := parsed.CypherVersion
-		if version == "" {
-			version, _ = params[cypher.CypherVersionParam].(string)
-		}
-		for _, clause := range parsed.Clauses {
-			call, ok := clause.(cypher.CallClause)
-			if !ok {
-				continue
-			}
-			procedure, found := cypher.ProcedureForCypherVersion(call.Proc, version)
-			if !found || !procedure.IsDeprecated {
-				continue
-			}
-			description := fmt.Sprintf("The query used a deprecated procedure. ('%s' has been replaced by '%s')", call.Proc, procedure.DeprecatedBy)
-			at := strings.Index(strings.ToLower(query), strings.ToLower(call.Proc))
-			if at < 0 {
-				at = 0
-			}
-			out = append(out, map[string]any{
-				"gql_status":         "01N00",
-				"neo4j_code":         featureDeprecationCode,
-				"title":              "This feature is deprecated and will be removed in future versions.",
-				"description":        description,
-				"status_description": "warn: feature deprecated. " + description,
-				"diagnostic_record": map[string]any{
-					"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
-					"_classification": "DEPRECATION", "_severity": "WARNING",
-					"_position": cypher.NotificationPosition(query, at),
-				},
-			})
-		}
-		out = append(out, unscopedSubqueryDeprecationNotifications(query, parsed)...)
-		out = append(out, cypher.CartesianProductWarnings(parsed, version)...)
+	parsed, err := cypher.Parse(query)
+	if err != nil {
+		return nil
 	}
+	version, _ := params[cypher.CypherVersionParam].(string)
+	out := append(cypher.DeprecationWarnings(parsed, version), cypher.CartesianProductWarnings(parsed, version)...)
 	database, _, err := s.databaseForQuery(cs, query, params)
 	if err != nil || database == nil {
 		return out
 	}
-	version, _ := params[cypher.CypherVersionParam].(string)
 	return append(out, cypher.UnknownNameWarnings(parsed, version, database)...)
-}
-
-var unscopedSubqueryCallRE = regexp.MustCompile(`(?i)\bCALL\s*\{`)
-
-func unscopedSubqueryDeprecationNotifications(query string, parsed *cypher.Query) []any {
-	if parsed == nil {
-		return nil
-	}
-	searchFrom := 0
-	var notifications []any
-	for _, clause := range parsed.Clauses {
-		subquery, ok := clause.(cypher.SubqueryClause)
-		if !ok || subquery.Scope != nil {
-			continue
-		}
-		match := unscopedSubqueryCallRE.FindStringIndex(query[searchFrom:])
-		if match == nil {
-			break
-		}
-		at := searchFrom + match[0]
-		searchFrom = searchFrom + match[1]
-		if at < 0 || at >= len(query) {
-			continue
-		}
-		scope := suggestedSubqueryScope(subquery)
-		advice := "deprecated. Use CALL " + scope + " { ... }"
-		notifications = append(notifications, map[string]any{
-			"gql_status":         "01N00",
-			"neo4j_code":         featureDeprecationCode,
-			"title":              "This feature is deprecated and will be removed in future versions.",
-			"description":        "CALL subquery without a variable scope clause is now " + advice,
-			"status_description": "warn: feature deprecated. CALL subquery without a variable scope clause is " + advice,
-			"diagnostic_record": map[string]any{
-				"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
-				"_classification": "DEPRECATION", "_severity": "WARNING",
-				"_position": cypher.NotificationPosition(query, at),
-			},
-		})
-	}
-	return notifications
-}
-
-func suggestedSubqueryScope(subquery cypher.SubqueryClause) string {
-	parts := []cypher.SubqueryClause{subquery}
-	if union, ok := subquery.Clauses[0].(cypher.UnionClause); ok {
-		parts = union.Parts()
-	}
-	var names []string
-	for _, part := range parts {
-		imports, ok := part.Clauses[0].(cypher.WithClause)
-		if !ok || imports.Star {
-			continue
-		}
-		for _, item := range imports.Items {
-			variable, ok := item.Expr.(cypher.VarExpr)
-			if !ok || item.Alias != "" {
-				return "()"
-			}
-			if !slices.Contains(names, variable.Name) {
-				names = append(names, variable.Name)
-			}
-		}
-	}
-	return "(" + strings.Join(names, ", ") + ")"
 }
 
 func notificationMetadata(statuses []any) []any {
