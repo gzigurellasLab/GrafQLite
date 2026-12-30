@@ -144,6 +144,17 @@ func (p *parser) expectName(what string) (string, error) {
 	return "", fmt.Errorf("cypher: expected %s at %s, got %s", what, t.String(), tokName(t.kind))
 }
 
+// skipListComma moves past a comma in a list between brackets, which needs
+// another item after it.
+func (p *parser) skipListComma() error {
+	p.pos++
+	switch p.peek().kind {
+	case tRParen, tRBrace, tRBracket:
+		return fmt.Errorf("cypher: expected another item after ',' at %s", p.peek().String())
+	}
+	return nil
+}
+
 func (p *parser) expectKw(kw string) error {
 	t := p.peek()
 	if t.kind != tKeyword || strings.ToLower(t.text) != kw {

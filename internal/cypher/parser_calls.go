@@ -79,7 +79,9 @@ func (p *parser) parseCallClause() (Clause, error) {
 				if !p.at(tComma) {
 					break
 				}
-				p.pos++
+				if err := p.skipListComma(); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if _, err := p.expect(tRParen, "')'"); err != nil {
@@ -143,7 +145,9 @@ func (p *parser) parseCallClause() (Clause, error) {
 			if !p.at(tComma) {
 				break
 			}
-			p.pos++
+			if err := p.skipListComma(); err != nil {
+				return nil, err
+			}
 		}
 		if _, err := p.expect(tRParen, ")"); err != nil {
 			return nil, err
