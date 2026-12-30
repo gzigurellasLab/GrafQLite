@@ -74,8 +74,11 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars) // comprehension body sees outer variables
-		sub.vars[v.Var] = semVar{kind: "value"}
+		sub.vars[v.Var] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.In)}
 		if err := checkExpr(sub, v.Where); err != nil {
+			return err
+		}
+		if err := checkBoolean(sub, v.Where); err != nil {
 			return err
 		}
 		return checkExpr(sub, v.Result)
@@ -109,6 +112,9 @@ func checkExpr(s *semScope, e Expr) error {
 			sub.vars[v.Pattern.PathVar] = semVar{kind: "path"}
 		}
 		if err := checkExpr(sub, v.Where); err != nil {
+			return err
+		}
+		if err := checkBoolean(sub, v.Where); err != nil {
 			return err
 		}
 		return checkExpr(sub, v.Result)
@@ -145,6 +151,10 @@ func checkExpr(s *semScope, e Expr) error {
 				}
 			} else if err := checkExpr(s, w.When); err != nil {
 				return err
+			} else if v.Operand == nil {
+				if err := checkBoolean(s, w.When); err != nil {
+					return err
+				}
 			}
 			if err := checkExpr(s, w.Then); err != nil {
 				return err
@@ -160,12 +170,8 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		if v.Op == "AND" || v.Op == "OR" || v.Op == "XOR" {
 			for _, operand := range []Expr{v.L, v.R} {
-				typ := inferStaticCypherType(s, operand)
-				// ANY is an unresolved/heterogeneous static type (for example, a
-				// list containing booleans and nulls), not proof of a non-boolean
-				// operand. Runtime evaluation still rejects actual non-booleans.
-				if typ != "" && typ != "ANY" && typ != "BOOLEAN" && typ != "NULL" && !strings.Contains(typ, " | ") {
-					return fmt.Errorf("cypher: %s requires boolean operands, got %s", v.Op, titleCypherType(typ))
+				if err := checkBoolean(s, operand); err != nil {
+					return err
 				}
 			}
 		}
@@ -216,6 +222,9 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.X); err != nil {
 			return err
 		}
+		if v.Op == "NOT" {
+			return checkBoolean(s, v.X)
+		}
 		return checkSignOperand(s, v)
 	case CallExpr:
 		return checkCallExpr(s, v)
@@ -227,8 +236,11 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars) // quantifier body sees outer variables
-		sub.vars[v.Var] = semVar{kind: "value"}
-		return checkExpr(sub, v.Where)
+		sub.vars[v.Var] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.List)}
+		if err := checkExpr(sub, v.Where); err != nil {
+			return err
+		}
+		return checkBoolean(sub, v.Where)
 	case HasLabelExpr:
 		if !s.has(v.Var) {
 			return fmt.Errorf("cypher: variable %q not defined", v.Var)

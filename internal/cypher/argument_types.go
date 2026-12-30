@@ -127,3 +127,14 @@ func acceptsStaticType(accepted, actual string) bool {
 		return acceptsStaticType(typ, element)
 	})
 }
+
+// checkBoolean rejects an expression that is known not to be a boolean.
+func checkBoolean(s *semScope, expression Expr) error {
+	if expression == nil {
+		return nil
+	}
+	if strings.HasPrefix(inferStaticCypherType(s, expression), "LIST<") {
+		return syntaxError(fmt.Errorf("cypher: Coercion of list to boolean is not allowed. Please use `NOT isEmpty(...)` instead."))
+	}
+	return checkStaticType(s, expression, "BOOLEAN")
+}
