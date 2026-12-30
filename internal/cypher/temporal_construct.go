@@ -227,9 +227,13 @@ func (f temporalFields) selected(function string, zone *time.Location) (*time.Ti
 		if zone == nil {
 			zone = time.UTC
 		}
-		instant := time.Unix(number, 0)
-		if epoch == "epochMillis" {
-			instant = time.UnixMilli(number)
+		instant := time.UnixMilli(number)
+		if epoch == "epochSeconds" {
+			value, err := epochDateTime(number, 0)
+			if err != nil {
+				return nil, nil, err
+			}
+			instant = value.(DateTimeValue).t
 		}
 		instant = instant.In(zone)
 		return &instant, &selectedClock{instant, zone}, nil
