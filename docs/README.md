@@ -424,6 +424,25 @@ per-query `analyzer`. Create a node index with
 `CREATE FULLTEXT INDEX name FOR (n:Label) ON EACH [n.title, n.body]`; multiple
 node labels can be listed with `|`. Relationship indexes use
 `FOR ()-[r:TYPE|OTHER]-() ON EACH [r.note]`.
+
+A query has the syntax of Lucene:
+
+| Query | Finds |
+| --- | --- |
+| `full metal` | any of the words |
+| `full AND metal`, `+full +metal` | all the words |
+| `full NOT metal`, `full -metal` | the first word without the second |
+| `title:full` | the word in one property |
+| `"full jacket"`, `"full jacket"~2` | the phrase, or its words at most two places apart |
+| `met*`, `m?tal` | words that match a pattern |
+| `metla~`, `metla~1` | words with up to two characters, or one, that differ |
+| `[jacket TO metal]`, `{a TO b}` | words in a range, with or without its ends |
+| `/m[aeiou]tal/` | words that match a regular expression |
+| `(full OR metal) AND jacket`, `metal^2` | groups, and words that count more |
+
+A backslash before a character removes its special meaning. A query that breaks
+the syntax is an error.
+
 The supported analyzer values include `standard`, `standard-no-stop-words`,
 `classic`, `stop`, `simple`, `keyword`, `whitespace`, and
 `unicode_whitespace`; the whitespace variants use exact whitespace-token

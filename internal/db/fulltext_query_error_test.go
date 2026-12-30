@@ -40,6 +40,7 @@ func TestErrorsOfFulltextQueries(t *testing.T) {
 		{call: "db.index.fulltext.queryNodes('nodes', null)", exception: "java.lang.NullPointerException: 'queryString' must not be null"},
 		{call: "db.index.fulltext.queryNodes('nodes', 'x', null)", exception: "java.lang.NullPointerException: 'options' must not be null"},
 		{call: "db.index.fulltext.queryNodes('nodes', ' ')", exception: "java.lang.RuntimeException: Could not parse the given fulltext search query: ' '."},
+		{call: "db.index.fulltext.queryNodes('nodes', 'a AND')", exception: "java.lang.RuntimeException: Could not parse the given fulltext search query: 'a AND'."},
 	})
 	// Options of another type do nothing.
 	for _, options := range []string{"{}", "{limit: 'a', skip: 1.5, analyzer: 1, other: 2}", "{limit: null, skip: null, analyzer: null}"} {
@@ -51,6 +52,7 @@ func TestErrorsOfFulltextQueries(t *testing.T) {
 	const search = "CYPHER 25 MATCH (n:X) SEARCH n IN (FULLTEXT INDEX nodes FOR "
 	for query, want := range map[string]string{
 		"'x' WITH ANALYZER 'foo'": "No such full-text analyzer: 'foo'.",
+		"'(a'":                    "Could not parse the given fulltext search query: '(a'.",
 		"''":                      "Could not parse the given fulltext search query: ''.",
 	} {
 		_, err := d.Query(search + query + " LIMIT 1) RETURN n")

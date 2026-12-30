@@ -104,6 +104,14 @@ func (c *column) add(document int, a analyzer, texts []string) {
 	c.terms += length
 }
 
+// column returns the terms of a field. An unknown field has none.
+func (x *Index) column(field string) *column {
+	if c := x.columns[field]; c != nil {
+		return c
+	}
+	return &column{}
+}
+
 // Search returns the documents that a query finds, the best ones first.
 func (x *Index) Search(query Query) []Hit {
 	found := query.find(x, 1)

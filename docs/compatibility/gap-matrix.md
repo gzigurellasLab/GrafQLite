@@ -6095,6 +6095,13 @@ analyzer of the index splits the texts, and the one of the call splits the query
 The analyzers of other languages than English, French, German, Italian and
 Spanish split words, but do not find stems or leave out stop words yet.
 
+Queries have the syntax of the classic parser of Lucene. `TestQueriesOfNeo4j`
+compares the results and the scores of 446 queries with those of Neo4j 5.26 and
+2026.11, which are the same. One operator differs: in a regular expression, `~`
+negates in 5.26 and is a plain character in 2026.11, and GrafQLite follows
+2026.11. The message for a query that breaks the syntax does not list the tokens
+that the parser expected.
+
 Neo4j 5.26 also exposes
 `db.index.fulltext.awaitEventuallyConsistentIndexRefresh()`. GrafQLite registers
 the same zero-argument procedure; because its full-text results are updated
