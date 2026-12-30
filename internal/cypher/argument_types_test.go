@@ -150,6 +150,21 @@ func TestLiteralMapOfPointNeedsCoordinates(t *testing.T) {
 	}
 }
 
+// A string plus a property can be a list, and the division of integers is an
+// integer.
+func TestArgumentTypesOfOperators(t *testing.T) {
+	for _, query := range []string{
+		`MATCH (n:Nope) RETURN head('a' + n.list) AS result`,
+		`RETURN head('a' + ['b']) AS result`,
+		`RETURN left('abc', 5 / 2) AS result`,
+		`CYPHER 25 RETURN allReduce(sum = 1.5, x IN [1, 2] | x / 2, sum >= 0) AS result`,
+	} {
+		if _, err := Exec(graph.New(), mustParse(t, query)); err != nil {
+			t.Errorf("%s: %v", query, err)
+		}
+	}
+}
+
 // assertAcceptedTypes checks which of the values of a known type can stand for
 // the @ of an expression in a query that finds no rows.
 func assertAcceptedTypes(t *testing.T, expression string, accepted []string) {

@@ -145,13 +145,16 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 			if strings.HasPrefix(left, "LIST<") && strings.HasPrefix(right, "LIST<") && left == right {
 				return left
 			}
-			if (left == "STRING" || right == "STRING") && !strings.HasPrefix(left, "LIST<") && !strings.HasPrefix(right, "LIST<") {
+			if left == "STRING" || right == "STRING" {
+				if other := strings.Replace(left+right, "STRING", "", 1); other == "" || strings.HasPrefix(other, "LIST<") {
+					return "" // the other operand can be a list
+				}
 				return "STRING"
 			}
 			fallthrough
 		case "-", "*", "/", "%", "^":
 			if (left == "INTEGER" || left == "FLOAT") && (right == "INTEGER" || right == "FLOAT") {
-				if operator == "/" || left == "FLOAT" || right == "FLOAT" {
+				if operator == "^" || left == "FLOAT" || right == "FLOAT" {
 					return "FLOAT"
 				}
 				return "INTEGER"
