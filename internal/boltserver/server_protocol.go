@@ -100,8 +100,9 @@ func (s *Server) sendFailure(w *bufio.Writer, cs *connState, code, message strin
 	cs.failed = true
 	message = boltFailureMessage(code, message)
 	m := map[string]any{"message": message, "code": code}
-	for key, value := range boltFailureGQLMetadata(code, message) {
-		m[key] = value
+	if !cs.version.before(boltVersion{5, 7}) { // which also renamed the code
+		m = boltFailureGQLMetadata(code, message)
+		m["message"] = message
 	}
 	p := bolt.NewPacker()
 	p.PackStructStart(msgFailure, 1)

@@ -23,6 +23,8 @@ const (
 	msgHello      byte = 0x01
 	msgGoodbye    byte = 0x02
 	msgLogon      byte = 0x6a
+	msgLogoff     byte = 0x6b
+	msgTelemetry  byte = 0x54
 	msgReset      byte = 0x0f
 	msgRun        byte = 0x10
 	msgBegin      byte = 0x11
@@ -45,6 +47,10 @@ const defaultLoginTimeout = 30 * time.Second
 
 type boltVersion struct {
 	major, minor byte
+}
+
+func (v boltVersion) before(other boltVersion) bool {
+	return v.major < other.major || v.major == other.major && v.minor < other.minor
 }
 
 type queryCancellation struct{ atomic.Bool }

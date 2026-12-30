@@ -2243,7 +2243,7 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 		t.Fatalf("native provider credential rotation = %#v exists=%v", dave, ok)
 	}
 	daveConnection := &connState{}
-	if !server.dispatchHello(bufio.NewWriter(&response), daveConnection, boltVersion{major: 5}, &bolt.PackStruct{Fields: []any{map[string]any{"principal": "dave", "credentials": "rotated pass"}}}) || daveConnection.database != "reports" {
+	if !server.dispatchHello(bufio.NewWriter(&response), daveConnection, &bolt.PackStruct{Fields: []any{map[string]any{"principal": "dave", "credentials": "rotated pass"}}}) || daveConnection.database != "reports" {
 		t.Fatalf("native provider login/default route failed: accepted connection=%#v", daveConnection)
 	}
 	if _, handled, err := server.executeAdminQueryWithParams(admin, "CREATE USER external SET AUTH 'oidc' { SET ID 'subject-42' }", nil); err != nil || !handled {
@@ -2355,7 +2355,7 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 		t.Fatalf("persisted user home database = %#v, exists=%v", user, ok)
 	}
 	cs := &connState{}
-	if !server.dispatchHello(bufio.NewWriter(&response), cs, boltVersion{major: 5}, &bolt.PackStruct{Fields: []any{map[string]any{"principal": "alice", "credentials": "secret"}}}) {
+	if !server.dispatchHello(bufio.NewWriter(&response), cs, &bolt.PackStruct{Fields: []any{map[string]any{"principal": "alice", "credentials": "secret"}}}) {
 		t.Fatal("HELLO rejected a valid user")
 	}
 	if cs.database != "reports" {
@@ -2369,7 +2369,7 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Reset()
-	if server.dispatchHello(bufio.NewWriter(&response), &connState{}, boltVersion{major: 5}, &bolt.PackStruct{Fields: []any{map[string]any{"principal": "carol", "credentials": "secret"}}}) {
+	if server.dispatchHello(bufio.NewWriter(&response), &connState{}, &bolt.PackStruct{Fields: []any{map[string]any{"principal": "carol", "credentials": "secret"}}}) {
 		t.Fatal("HELLO accepted a user whose home database is stopped")
 	}
 	server = NewServerWithManagerUsers(manager, "gql", nil)

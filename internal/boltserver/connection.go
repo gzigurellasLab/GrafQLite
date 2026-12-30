@@ -64,6 +64,7 @@ func (s *Server) serveConn(conn net.Conn) {
 	if _, err := w.Write(resp[:]); err != nil || w.Flush() != nil {
 		return
 	}
+	cs.version = chosen
 	s.registerConnection(cs)
 
 	loggedIn := false
@@ -83,83 +84,112 @@ func (s *Server) serveConn(conn net.Conn) {
 			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "Bolt message must be a PackStream structure")
 			continue
 		}
-		if !s.dispatchMessage(w, cs, chosen, ps) {
+		if !s.dispatchMessage(w, cs, ps) {
 			return
 		}
-		if !loggedIn && cs.helloComplete && (cs.logonComplete || !cs.requiresLogon) {
+		if now := cs.authenticated(); now != loggedIn {
 			// Drivers keep idle connections in a pool. TCP keep-alive, which Go
 			// enables, detects clients that are gone.
-			loggedIn = true
-			_ = conn.SetDeadline(time.Time{})
+			deadline := time.Time{}
+			if !now {
+				deadline = time.Now().Add(loginTimeout) // after a LOGOFF
+			}
+			loggedIn = now
+			_ = conn.SetDeadline(deadline)
 		}
+
 	}
 }
 
-// unexpectedMessage reports the name of a message that the connection's current
-// state does not allow, and the name of that state. Both are Neo4j's names.
-func unexpectedMessage(cs *connState, tag byte) (message, state string) {
-	if cs.requiresLogon && !cs.logonComplete || !cs.helloComplete {
-		return "", "" // the handlers require authentication themselves
-	}
-	switch tag {
-	case msgRun:
-		message = "RunMessage"
-	case msgPullAll:
-		message = "PullMessage"
-	case msgDiscardAll:
-		message = "DiscardMessage"
-	case msgBegin:
-		message = "BeginMessage"
-	case msgCommit:
-		message = "CommitMessage"
-	case msgRollback:
-		message = "RollbackMessage"
-	default:
-		return "", ""
-	}
-	pulls := tag == msgPullAll || tag == msgDiscardAll
+// The states of a connection, with the names of Neo4j. A failure or a RESET
+// does not change them.
+const (
+	stateNegotiation    = "NEGOTIATION"
+	stateAuthentication = "AUTHENTICATION"
+	stateReady          = "READY"
+	stateAutoCommit     = "AUTO_COMMIT"
+	stateInTransaction  = "IN_TRANSACTION"
+)
+
+func (cs *connState) state() string {
 	switch {
+	case !cs.helloComplete:
+		return stateNegotiation
+	case !cs.authenticated():
+		return stateAuthentication
 	case cs.inTransaction():
-		if tag == msgBegin {
-			return message, "IN_TRANSACTION"
-		}
+		return stateInTransaction
 	case len(cs.results) != 0:
-		if !pulls {
-			return message, "AUTO_COMMIT"
-		}
-	case tag != msgRun && tag != msgBegin:
-		return message, "READY"
+		return stateAutoCommit
 	}
-	return "", ""
+	return stateReady
+}
+
+func (cs *connState) authenticated() bool {
+	return cs.helloComplete && (cs.logonComplete || !cs.requiresLogon)
+}
+
+// messageType is what the protocol says about a message from a client.
+type messageType struct {
+	name   string
+	since  boltVersion
+	fields int // the number of fields, or -1 if the handler checks them
+	states []string
+}
+
+var messageTypes = map[byte]messageType{
+	msgHello:      {"HelloMessage", boltVersion{}, -1, []string{stateNegotiation}},
+	msgLogon:      {"LogonMessage", boltVersion{5, 1}, 1, []string{stateAuthentication}},
+	msgLogoff:     {"LogoffMessage", boltVersion{5, 1}, 0, []string{stateReady}},
+	msgTelemetry:  {"TelemetryMessage", boltVersion{5, 4}, 1, []string{stateReady}},
+	msgRoute:      {"RouteMessage", boltVersion{}, -1, []string{stateReady}},
+	msgReset:      {"ResetMessage", boltVersion{}, 0, []string{stateReady, stateAutoCommit, stateInTransaction}},
+	msgRun:        {"RunMessage", boltVersion{}, -1, []string{stateReady, stateInTransaction}},
+	msgPullAll:    {"PullMessage", boltVersion{}, -1, []string{stateAutoCommit, stateInTransaction}},
+	msgDiscardAll: {"DiscardMessage", boltVersion{}, -1, []string{stateAutoCommit, stateInTransaction}},
+	msgBegin:      {"BeginMessage", boltVersion{}, -1, []string{stateReady}},
+	msgCommit:     {"CommitMessage", boltVersion{}, 0, []string{stateInTransaction}},
+	msgRollback:   {"RollbackMessage", boltVersion{}, 0, []string{stateInTransaction}},
 }
 
 // dispatchMessage handles one decoded Bolt message. It returns false when the connection should close.
-func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
-	if cs.failed && ps.Tag != msgReset && ps.Tag != msgGoodbye {
+func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
+	if ps.Tag == msgGoodbye {
+		return false
+	}
+	message, known := messageTypes[ps.Tag]
+	if !known || cs.version.before(message.since) {
+		return false
+	}
+	if cs.failed && ps.Tag != msgReset {
 		s.sendIgnored(w)
 		return true
 	}
-	if message, state := unexpectedMessage(cs, ps.Tag); message != "" {
-		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("Message of type %s cannot be handled by a session in the %s state.", message, state))
+	if state := cs.state(); !slices.Contains(message.states, state) {
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("Message of type %s cannot be handled by a session in the %s state.", message.name, state))
 		return false
+	}
+	if message.fields >= 0 && len(ps.Fields) != message.fields {
+		s.sendFailure(w, cs, "Neo.ClientError.Request.InvalidFormat", fmt.Sprintf("Illegal struct size: Expected struct to be %d fields but got %d", message.fields, len(ps.Fields)))
+		return true
 	}
 	switch ps.Tag {
 	case msgHello:
-		return s.dispatchHello(w, cs, chosen, ps)
+		return s.dispatchHello(w, cs, ps)
 	case msgLogon:
-		return s.dispatchLogon(w, cs, chosen, ps)
+		return s.dispatchLogon(w, cs, ps)
+	case msgLogoff:
+		s.dispatchLogoff(w, cs)
+	case msgTelemetry:
+		s.dispatchTelemetry(w, cs, ps)
 	case msgRoute:
-		return s.dispatchRoute(w, cs, chosen, ps)
+		return s.dispatchRoute(w, cs, ps)
 	case msgRun:
-		return s.dispatchRun(w, cs, chosen, ps)
+		return s.dispatchRun(w, cs, ps)
 	case msgPullAll, msgDiscardAll:
 		s.dispatchStreaming(w, cs, ps)
-	case msgBegin, msgCommit, msgRollback, msgReset:
-		return s.dispatchTransaction(w, cs, ps)
-	case msgGoodbye:
-		return false
 	default:
-		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("unsupported Bolt message tag 0x%02X", ps.Tag))
+		return s.dispatchTransaction(w, cs, ps)
 	}
 	return true
 }

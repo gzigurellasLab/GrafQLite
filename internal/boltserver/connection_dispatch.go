@@ -14,9 +14,9 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
+func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	auth := helloAuth(ps)
-	cs.requiresLogon = chosen.major > 5 || chosen.major == 5 && chosen.minor >= 1
+	cs.requiresLogon = !cs.version.before(boltVersion{5, 1})
 	cs.remoteBearerToken = ""
 	if !cs.requiresLogon {
 		if err := s.authenticateBolt(cs, auth); err != nil {
@@ -34,10 +34,10 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersio
 		"server":           neo4jServerAgent(s.version),
 		"server_version":   s.version,
 		"connection_id":    "graphdb",
-		"protocol_version": int(chosen.major)*100 + int(chosen.minor),
+		"protocol_version": int(cs.version.major)*100 + int(cs.version.minor),
 	}
-	cs.dialect = bolt.DialectFor(chosen.major)
-	if patches, _ := auth["patch_bolt"].([]any); chosen.major == 4 && slices.Contains(patches, any("utc")) {
+	cs.dialect = bolt.DialectFor(cs.version.major)
+	if patches, _ := auth["patch_bolt"].([]any); cs.version.major == 4 && slices.Contains(patches, any("utc")) {
 		cs.dialect.UTCDateTimes = true
 		answer["patch_bolt"] = []any{"utc"}
 	}
@@ -45,11 +45,7 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersio
 	return true
 }
 
-func (s *Server) dispatchLogon(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
-	if !cs.helloComplete || !cs.requiresLogon || chosen.major == 5 && chosen.minor < 1 {
-		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "LOGON requires a Bolt 5.1+ HELLO")
-		return true
-	}
+func (s *Server) dispatchLogon(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	auth, _ := fieldAt(ps, 0).(map[string]any)
 	if err := s.authenticateBolt(cs, auth); err != nil {
 		s.sendFailure(w, cs, boltAuthErrorCode(err), err.Error())
@@ -58,6 +54,26 @@ func (s *Server) dispatchLogon(w *bufio.Writer, cs *connState, chosen boltVersio
 	cs.logonComplete = true
 	s.sendSuccessMap(w, map[string]any{})
 	return true
+}
+
+// dispatchLogoff ends the authentication, so that another user can log on.
+func (s *Server) dispatchLogoff(w *bufio.Writer, cs *connState) {
+	cs.logonComplete = false
+	cs.principal, cs.authPrincipal, cs.remoteBearerToken = "", "", ""
+	cs.roles, cs.authRoles = nil, nil
+	cs.database = s.homeDatabase(cs)
+	s.updateConnection(cs)
+	s.sendSuccessMap(w, map[string]any{})
+}
+
+// dispatchTelemetry accepts the report of the driver API that a client uses.
+// The server does not keep it.
+func (s *Server) dispatchTelemetry(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) {
+	if api, ok := ps.Fields[0].(int64); !ok || api < 0 || api > 3 {
+		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", fmt.Sprintf("Unknown driver interface type %v", ps.Fields[0]))
+		return
+	}
+	s.sendSuccessMap(w, map[string]any{})
 }
 
 func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
@@ -123,15 +139,7 @@ func boltAuthErrorCode(err error) string {
 // dispatchRoute implements Bolt 4.3+'s ROUTE message. Drivers using neo4j://
 // request this metadata directly; the older CALL dbms.routing procedure is a
 // separate Cypher entry point over RUN/PULL.
-func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps *bolt.PackStruct) bool {
-	if !cs.helloComplete {
-		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE requires a successfully authenticated HELLO")
-		return true
-	}
-	if cs.txOpen.Load() || cs.inTransaction() {
-		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE cannot be called inside a transaction")
-		return true
-	}
+func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	if len(ps.Fields) < 1 || len(ps.Fields) > 3 {
 		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE requires routing context, bookmarks, and optional metadata")
 		return true
@@ -199,13 +207,9 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, _ boltVersion, ps
 	return true
 }
 
-func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion, ps *bolt.PackStruct) bool {
+func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	if !cs.inTransaction() {
 		cs.clearResults()
-	}
-	if cs.requiresLogon && !cs.logonComplete {
-		s.sendFailure(w, cs, "Neo.ClientError.Security.Unauthorized", "authentication required before RUN")
-		return true
 	}
 	if cs.terminated.Load() {
 		s.sendFailure(w, cs, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
@@ -462,7 +466,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	// Notifications are result-summary metadata, so they travel with the
 	// terminal PULL SUCCESS rather than the RUN SUCCESS response.
 	rows := res.WireRows()
-	addStatuses(summary, chosen, statuses, len(res.Columns), len(rows), res.Plan != nil && res.Profile == nil)
+	addStatuses(summary, cs.version, statuses, len(res.Columns), len(rows), res.Plan != nil && res.Profile == nil)
 	result := &pendingResult{cols: res.Columns, rows: rows, summary: summary, dialect: cs.dialect, available: time.Now()}
 	fields := make([]any, len(res.Columns))
 	for i, c := range res.Columns {
