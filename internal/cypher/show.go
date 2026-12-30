@@ -133,3 +133,83 @@ func quotedNames(names []string) string {
 	}
 	return strings.Join(quoted, ", ")
 }
+
+// showDefaultColumns has the columns of the SHOW commands that have others
+// behind YIELD *.
+var showDefaultColumns = map[string][]string{
+	"FUNCTIONS":    {"name", "category", "description"},
+	"PROCEDURES":   {"name", "description", "mode", "worksOnSystem"},
+	"INDEXES":      nil,
+	"CONSTRAINTS":  nil,
+	"TRANSACTIONS": {"database", "transactionId", "currentQueryId", "connectionId", "clientAddress", "username", "currentQuery", "startTime", "status", "elapsedTime"},
+	"SETTINGS":     {"name", "value", "isDynamic", "defaultValue", "description"},
+}
+
+var showQualifiers = strings.Fields("ALL BUILT IN USER DEFINED FULLTEXT LOOKUP POINT RANGE TEXT VECTOR NODE RELATIONSHIP REL PROPERTY UNIQUE UNIQUENESS EXIST EXISTENCE TYPE KEY")
+
+// CanonicalShowCommand writes a SHOW command in the one form that its handlers
+// know: SHOW ALL INDEX WHERE … is SHOW INDEXES YIELD * WHERE (…). It returns
+// other queries unchanged.
+func CanonicalShowCommand(command string) string {
+	toks, err := lex(command)
+	if err != nil {
+		return command
+	}
+	p := &parser{toks: toks, src: command}
+	if !p.atWord("show") {
+		return command
+	}
+	p.pos++
+	if p.atWord("all") {
+		p.pos++
+	}
+	var words []string
+	noun := ""
+	for noun == "" {
+		if !p.atName(0) || p.peek().quoted {
+			return command
+		}
+		word := strings.ToUpper(p.next().text)
+		for _, plural := range []string{word, word + "S", word + "ES"} {
+			if _, ok := showDefaultColumns[plural]; ok {
+				noun, word = plural, plural
+				break
+			}
+		}
+		// SHOW USER index PRIVILEGES has a user with the name index.
+		if noun == "" && !slices.Contains(showQualifiers, word) || word == "USER" && !p.atWord("defined") {
+			return command
+		}
+		words = append(words, word)
+	}
+	head := "SHOW " + strings.Join(words, " ")
+	start, depth := p.peek().start, 0
+	for ; !p.at(tEOF); p.pos++ {
+		switch p.peek().kind {
+		case tLParen, tLBrace, tLBracket:
+			depth++
+		case tRParen, tRBrace, tRBracket:
+			depth--
+		}
+		if depth != 0 || p.peek().quoted || p.peekN(1).kind == tEOF || !p.atWord("yield") && !p.atWord("where") {
+			continue
+		}
+		if selector := strings.TrimSpace(command[start:p.peek().start]); selector != "" {
+			head += " " + selector
+		}
+		if p.atWord("yield") {
+			return head + " YIELD " + strings.TrimSpace(command[p.peek().end:])
+		}
+		columns := "*"
+		if defaults := showDefaultColumns[noun]; defaults != nil {
+			columns = quotedNames(defaults)
+		}
+		predicate := strings.TrimSuffix(strings.TrimSpace(command[p.peek().end:]), ";")
+		// In brackets, because no other clause can follow without YIELD.
+		return head + " YIELD " + columns + " WHERE (" + predicate + "\n)"
+	}
+	if start == 0 {
+		return head
+	}
+	return strings.TrimSpace(head + " " + strings.TrimSpace(command[start:]))
+}

@@ -116,6 +116,7 @@ func (s *Server) executeAdminQueryWithParams(requester *connState, query string,
 		return nil, true, commentErr
 	}
 	query = normalizeCreateDatabaseTopologyOptions(query)
+	query = cypher.CanonicalShowCommand(query)
 	if option, baseQuery, ok, err := parseDatabaseWaitOption(query); err != nil {
 		return nil, true, err
 	} else if ok && databaseLifecycleCommandRE.MatchString(baseQuery) {

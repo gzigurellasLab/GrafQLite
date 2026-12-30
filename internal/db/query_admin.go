@@ -10,7 +10,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-var showIndexHeadRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEX(?:ES)?\b`)
 var showConstraintHeadRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|NODE(?:\s+PROPERTY)?\s+UNIQUE(?:NESS)?|REL(?:ATIONSHIP)?\s+(?:PROPERTY\s+)?UNIQUE(?:NESS)?|(?:PROPERTY\s+)?UNIQUE(?:NESS)?|NODE(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|REL(?:ATIONSHIP)?(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|(?:PROPERTY\s+)?EXIST(?:ENCE)?|NODE\s+PROPERTY\s+TYPE|REL(?:ATIONSHIP)?\s+PROPERTY\s+TYPE|PROPERTY\s+TYPE|NODE\s+KEY|REL(?:ATIONSHIP)?\s+KEY|KEY)\s+)?CONSTRAINTS?\b(.*)$`)
 var invalidShowConstraintFilterRE = regexp.MustCompile(`(?is)^\s*SHOW\s+.+\s+CONSTRAINTS?\b`)
 var showUnionYieldRE = regexp.MustCompile(`(?is)\bYIELD\b`)
@@ -20,9 +19,6 @@ var quotedTransactionIDListRE = regexp.MustCompile(`(?is)^\s*(?:'(?:''|[^'])*'|"
 // queryAdministration handles the SHOW table sources and their projections.
 // These commands are intentionally kept outside the Cypher execution path.
 func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, bool, error) {
-	runGraphPipeline := func(query, prefix string, source *cypher.Result, params cypher.Params) (*cypher.Result, bool, error) {
-		return ShowAdminPipelineWithExecutor(query, prefix, source, d.queryParamsWithInitialVariables, params)
-	}
 	if stripped, err := cypher.StripComments(src); err == nil {
 		src = stripped
 	}
@@ -54,180 +50,78 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 	if head := strings.Fields(src); len(head) == 0 || !strings.EqualFold(head[0], "SHOW") {
 		return nil, false, nil
 	}
-	src = normalizeShowIndexHead(src)
+	src = cypher.CanonicalShowCommand(src)
 	if match := showConstraintHeadRE.FindStringSubmatch(src); match != nil {
-		result := filterShowConstraints(d.showConstraints(), strings.ToUpper(strings.Join(strings.Fields(match[1]), " ")))
-		rest := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(match[2]), ";"))
-		if rest == "" {
-			return result, true, nil
-		}
-		if strings.HasPrefix(strings.ToUpper(rest), "YIELD ") {
-			return runGraphPipeline("SHOW CONSTRAINTS "+rest, "SHOW CONSTRAINTS YIELD ", result, p)
-		}
-		if strings.HasPrefix(strings.ToUpper(rest), "WHERE ") {
-			return runGraphPipeline("SHOW CONSTRAINTS YIELD * "+rest, "SHOW CONSTRAINTS YIELD ", result, p)
-		}
-		return nil, true, fmt.Errorf("cypher: SHOW CONSTRAINTS expects YIELD or WHERE after the command")
+		kind := strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
+		return d.showTable(filterShowConstraints(d.showConstraints(), kind), nil, match[2], p)
 	}
 	if invalidShowConstraintFilterRE.MatchString(src) {
 		return nil, true, fmt.Errorf("cypher: invalid SHOW CONSTRAINTS type filter")
 	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW CONSTRAINTS") {
-		return d.showConstraints(), true, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW INDEXES") {
-		return d.showIndexes(), true, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW FULLTEXT INDEXES") {
-		return d.showIndexesByType("FULLTEXT"), true, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW VECTOR INDEXES") {
-		return d.showIndexesByType("VECTOR"), true, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW RANGE INDEXES") {
-		return d.showIndexesByType("RANGE"), true, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW POINT INDEXES") {
-		return d.showIndexesByType("POINT"), true, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW TEXT INDEXES") {
-		return d.showIndexesByType("TEXT"), true, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW LOOKUP INDEXES") {
-		return d.showIndexesByType("LOOKUP"), true, nil
-	}
-	procedures := d.showProcedures()
-	for _, view := range []struct {
-		prefix string
-		kind   string
-	}{
-		{"SHOW PROCEDURE EXECUTABLE YIELD ", "ALL"},
-		{"SHOW PROCEDURE EXECUTABLE BY CURRENT USER YIELD ", "ALL"},
-		{"SHOW PROCEDURES EXECUTABLE YIELD ", "ALL"},
-		{"SHOW PROCEDURES EXECUTABLE BY CURRENT USER YIELD ", "ALL"},
-		{"SHOW BUILT IN PROCEDURES EXECUTABLE YIELD ", "BUILT IN"},
-		{"SHOW BUILT IN PROCEDURES EXECUTABLE BY CURRENT USER YIELD ", "BUILT IN"},
-		{"SHOW USER DEFINED PROCEDURES EXECUTABLE YIELD ", "USER DEFINED"},
-		{"SHOW USER DEFINED PROCEDURES EXECUTABLE BY CURRENT USER YIELD ", "USER DEFINED"},
-	} {
-		if result, handled, err := runGraphPipeline(src, view.prefix, filterProcedureKind(procedures, view.kind), p); handled {
-			return result, true, err
+	if match := showIndexesRE.FindStringSubmatch(src); match != nil {
+		indexes := d.showIndexes()
+		if match[1] != "" {
+			indexes = d.showIndexesByType(strings.ToUpper(match[1]))
 		}
+		return d.showTable(indexes, nil, match[2], p)
 	}
-	if result, handled, err := runGraphPipeline(src, "SHOW PROCEDURES YIELD ", procedures, p); handled {
-		return result, true, err
-	}
-	for _, view := range []struct {
-		prefix      string
-		builtIn     bool
-		userDefined bool
-	}{
-		{prefix: "SHOW FUNCTION EXECUTABLE YIELD "},
-		{prefix: "SHOW FUNCTION EXECUTABLE BY CURRENT USER YIELD "},
-		{prefix: "SHOW FUNCTIONS EXECUTABLE YIELD "},
-		{prefix: "SHOW FUNCTIONS EXECUTABLE BY CURRENT USER YIELD "},
-		{prefix: "SHOW ALL FUNCTION EXECUTABLE YIELD "},
-		{prefix: "SHOW ALL FUNCTION EXECUTABLE BY CURRENT USER YIELD "},
-		{prefix: "SHOW ALL FUNCTIONS EXECUTABLE YIELD "},
-		{prefix: "SHOW ALL FUNCTIONS EXECUTABLE BY CURRENT USER YIELD "},
-		{prefix: "SHOW BUILT IN FUNCTION EXECUTABLE YIELD ", builtIn: true},
-		{prefix: "SHOW BUILT IN FUNCTION EXECUTABLE BY CURRENT USER YIELD ", builtIn: true},
-		{prefix: "SHOW BUILT IN FUNCTIONS EXECUTABLE YIELD ", builtIn: true},
-		{prefix: "SHOW BUILT IN FUNCTIONS EXECUTABLE BY CURRENT USER YIELD ", builtIn: true},
-		{prefix: "SHOW USER DEFINED FUNCTION EXECUTABLE YIELD ", userDefined: true},
-		{prefix: "SHOW USER DEFINED FUNCTION EXECUTABLE BY CURRENT USER YIELD ", userDefined: true},
-		{prefix: "SHOW USER DEFINED FUNCTIONS EXECUTABLE YIELD ", userDefined: true},
-		{prefix: "SHOW USER DEFINED FUNCTIONS EXECUTABLE BY CURRENT USER YIELD ", userDefined: true},
-		{prefix: "SHOW FUNCTIONS YIELD "},
-		{prefix: "SHOW ALL FUNCTIONS YIELD "},
-		{prefix: "SHOW BUILT IN FUNCTIONS YIELD ", builtIn: true},
-		{prefix: "SHOW USER DEFINED FUNCTIONS YIELD ", userDefined: true},
-	} {
+	if match := showFunctionsRE.FindStringSubmatch(src); match != nil {
 		functions := d.showFunctions(p)
-		if view.userDefined {
-			functions = filterUserDefinedFunctions(functions)
-		} else if view.builtIn {
+		switch strings.ToUpper(strings.Join(strings.Fields(match[1]), " ")) {
+		case "BUILT IN":
 			functions = filterBuiltInFunctions(functions)
+		case "USER DEFINED":
+			functions = filterUserDefinedFunctions(functions)
 		}
-		if result, handled, err := runGraphPipeline(src, view.prefix, functions, p); handled {
-			return result, true, err
+		return d.showTable(functions, []string{"name", "category", "description"}, match[2], p)
+	}
+	if match := showProceduresRE.FindStringSubmatch(src); match != nil {
+		kind := "ALL"
+		if match[1] != "" {
+			kind = strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
 		}
+		return d.showTable(filterProcedureKind(d.showProcedures(), kind), nil, match[2], p)
 	}
-	if result, handled, err := runGraphPipeline(src, "SHOW DATABASES YIELD ", d.showDatabases(), p); handled {
-		return result, true, err
-	}
-	for _, view := range []struct {
-		prefix string
-		result *cypher.Result
-	}{
-		{"SHOW CONSTRAINTS YIELD ", d.showConstraints()},
-		{"SHOW INDEXES YIELD ", d.showIndexes()},
-		{"SHOW FULLTEXT INDEXES YIELD ", d.showIndexesByType("FULLTEXT")},
-		{"SHOW VECTOR INDEXES YIELD ", d.showIndexesByType("VECTOR")},
-		{"SHOW RANGE INDEXES YIELD ", d.showIndexesByType("RANGE")},
-		{"SHOW POINT INDEXES YIELD ", d.showIndexesByType("POINT")},
-		{"SHOW TEXT INDEXES YIELD ", d.showIndexesByType("TEXT")},
-		{"SHOW LOOKUP INDEXES YIELD ", d.showIndexesByType("LOOKUP")},
-	} {
-		if result, handled, err := runGraphPipeline(src, view.prefix, view.result, p); handled {
-			return result, true, err
-		}
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW DATABASES") {
-		return d.showDatabases(), true, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW PROCEDURES") {
-		return procedures, true, nil
-	}
-	for _, variant := range []string{
-		"SHOW PROCEDURE EXECUTABLE", "SHOW PROCEDURE EXECUTABLE BY CURRENT USER",
-		"SHOW PROCEDURES EXECUTABLE", "SHOW PROCEDURES EXECUTABLE BY CURRENT USER",
-		"SHOW BUILT IN PROCEDURES EXECUTABLE", "SHOW BUILT IN PROCEDURES EXECUTABLE BY CURRENT USER",
-		"SHOW USER DEFINED PROCEDURES EXECUTABLE", "SHOW USER DEFINED PROCEDURES EXECUTABLE BY CURRENT USER",
-	} {
-		if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), variant) {
-			kind := "ALL"
-			if strings.Contains(strings.ToUpper(variant), "BUILT IN") {
-				kind = "BUILT IN"
-			} else if strings.Contains(strings.ToUpper(variant), "USER DEFINED") {
-				kind = "USER DEFINED"
-			}
-			return filterProcedureKind(procedures, kind), true, nil
-		}
-	}
-	for _, variant := range []string{
-		"SHOW FUNCTIONS", "SHOW ALL FUNCTIONS", "SHOW BUILT IN FUNCTIONS", "SHOW USER DEFINED FUNCTIONS",
-		"SHOW FUNCTION EXECUTABLE", "SHOW FUNCTION EXECUTABLE BY CURRENT USER",
-		"SHOW FUNCTIONS EXECUTABLE", "SHOW FUNCTIONS EXECUTABLE BY CURRENT USER",
-		"SHOW ALL FUNCTION EXECUTABLE", "SHOW ALL FUNCTION EXECUTABLE BY CURRENT USER", "SHOW ALL FUNCTIONS EXECUTABLE", "SHOW ALL FUNCTIONS EXECUTABLE BY CURRENT USER",
-		"SHOW BUILT IN FUNCTION EXECUTABLE", "SHOW BUILT IN FUNCTION EXECUTABLE BY CURRENT USER", "SHOW BUILT IN FUNCTIONS EXECUTABLE", "SHOW BUILT IN FUNCTIONS EXECUTABLE BY CURRENT USER",
-		"SHOW USER DEFINED FUNCTION EXECUTABLE", "SHOW USER DEFINED FUNCTION EXECUTABLE BY CURRENT USER", "SHOW USER DEFINED FUNCTIONS EXECUTABLE", "SHOW USER DEFINED FUNCTIONS EXECUTABLE BY CURRENT USER",
-	} {
-		if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), variant) {
-			functions := d.showFunctions(p)
-			if strings.Contains(strings.ToUpper(variant), "USER DEFINED") {
-				functions = filterUserDefinedFunctions(functions)
-			} else if strings.Contains(strings.ToUpper(variant), "BUILT IN") {
-				functions = filterBuiltInFunctions(functions)
-			}
-			functions.Columns = []string{"name", "category", "description"}
-			for index := range functions.Rows {
-				functions.Rows[index] = functions.Rows[index][:3]
-				functions.RawRows[index] = functions.RawRows[index][:3]
-			}
-			return functions, true, nil
-		}
-	}
-	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(src, ";")), "SHOW TRANSACTIONS") {
-		return defaultShowTransactions(d.showTransactions(p)), true, nil
+	if match := showDatabasesRE.FindStringSubmatch(src); match != nil {
+		return d.showTable(d.showDatabases(), nil, match[1], p)
 	}
 	if result, handled, err := d.queryShowTransactionsSelector(src, p); handled || err != nil {
 		return result, handled, err
 	}
-	if result, handled, err := runGraphPipeline(src, "SHOW TRANSACTIONS YIELD ", d.showTransactions(p), p); handled {
-		return result, true, err
+	if match := showTransactionsRE.FindStringSubmatch(src); match != nil {
+		transactions := d.showTransactions(p)
+		if strings.Trim(match[1], " \t\r\n;") == "" {
+			return defaultShowTransactions(transactions), true, nil
+		}
+		return d.showTable(transactions, nil, match[1], p)
 	}
 	return nil, false, nil
+}
+
+var (
+	showIndexesRE      = regexp.MustCompile(`(?is)^SHOW\s+(?:(FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEXES\b(.*)$`)
+	showFunctionsRE    = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS\b(?:\s+EXECUTABLE\b(?:\s+BY\s+CURRENT\s+USER\b)?)?(.*)$`)
+	showProceduresRE   = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES\b(?:\s+EXECUTABLE\b(?:\s+BY\s+CURRENT\s+USER\b)?)?(.*)$`)
+	showDatabasesRE    = regexp.MustCompile(`(?is)^SHOW\s+DATABASES\b(.*)$`)
+	showTransactionsRE = regexp.MustCompile(`(?is)^SHOW\s+TRANSACTIONS\b(.*)$`)
+)
+
+// showTable returns the default columns of a table, or all of them when there
+// are none, or runs the query that begins with YIELD in the tail.
+func (d *DB) showTable(table *cypher.Result, defaults []string, tail string, params cypher.Params) (*cypher.Result, bool, error) {
+	tail = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(tail), ";"))
+	if tail == "" {
+		if defaults == nil {
+			return table, true, nil
+		}
+		tail = "YIELD " + strings.Join(defaults, ", ")
+	}
+	word := strings.Fields(tail)[0]
+	if !strings.EqualFold(word, "YIELD") {
+		return nil, true, fmt.Errorf("cypher: SHOW expects YIELD or WHERE after the command, not %q", word)
+	}
+	result, err := showYield(tail[len(word):], table, d.queryParamsWithInitialVariables, "", params)
+	return result, true, err
 }
 
 func (d *DB) queryShowTransactionsSelector(query string, params cypher.Params) (*cypher.Result, bool, error) {
@@ -631,24 +525,6 @@ func filterShowConstraints(source *cypher.Result, filter string) *cypher.Result 
 		}
 	}
 	return result
-}
-
-// normalizeShowIndexHead maps the grammatical SHOW INDEX variants to the
-// canonical table sources handled below while preserving any YIELD pipeline.
-func normalizeShowIndexHead(src string) string {
-	match := showIndexHeadRE.FindStringSubmatchIndex(src)
-	if match == nil {
-		return src
-	}
-	selector := ""
-	if match[2] >= 0 {
-		selector = strings.ToUpper(strings.TrimSpace(src[match[2]:match[3]]))
-	}
-	canonical := "SHOW INDEXES"
-	if selector != "" && selector != "ALL" {
-		canonical = "SHOW " + selector + " INDEXES"
-	}
-	return canonical + src[match[1]:]
 }
 
 func filterProcedureKind(catalog *cypher.Result, kind string) *cypher.Result {

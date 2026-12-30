@@ -64,6 +64,43 @@ func TestShowCommandsAreQueriesOnTheirTable(t *testing.T) {
 	}
 }
 
+func TestShowCommandsWithWhere(t *testing.T) {
+	database, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Query("CREATE INDEX people FOR (n:Person) ON (n.name)"); err != nil {
+		t.Fatal(err)
+	}
+	for command, want := range map[string]string{
+		"SHOW FUNCTIONS WHERE toUpper(name) = 'ABS'": "[name category description] 1",
+		"SHOW ALL FUNCTION WHERE name = 'abs'":       "[name category description] 1",
+		"SHOW FUNCTION EXECUTABLE WHERE name='abs';": "[name category description] 1",
+		"SHOW PROCEDURE WHERE name = 'db.labels'":    "[name description mode worksOnSystem] 1",
+		"SHOW TRANSACTION WHERE status = 'x'":        "[database transactionId currentQueryId connectionId clientAddress username currentQuery startTime status elapsedTime] 0",
+		"SHOW INDEX WHERE name = 'people' // people": "",
+		"SHOW RANGE INDEX WHERE name = 'people'":     "",
+	} {
+		result, err := database.Query(command)
+		if err != nil {
+			t.Errorf("%s: %v", command, err)
+		} else if got := fmt.Sprint(result.Columns, len(result.Rows)); want != "" && got != want || want == "" && len(result.Rows) != 1 {
+			t.Errorf("%s: got %s, want %s", command, got, want)
+		}
+	}
+	for _, command := range []string{
+		"SHOW FUNCTIONS WHERE signature = 'x'",
+		"SHOW FUNCTIONS WHERE name = 'abs' RETURN name",
+		"SHOW FUNCTIONS WHERE name = 'abs' MATCH (n) RETURN n",
+		"SHOW FUNCTIONS WHERE",
+	} {
+		if result, err := database.Query(command); err == nil {
+			t.Errorf("%s: got %v, want an error", command, result.Rows)
+		}
+	}
+}
+
 func TestShowKeepsValueTypes(t *testing.T) {
 	database, err := Open(t.TempDir())
 	if err != nil {
