@@ -490,6 +490,9 @@ func (g *Graph) Publish() { g.e.Publish() }
 // NodeCountByLabel reports how many nodes currently carry label (O(1) from the primary index).
 func (g *Graph) NodeCountByLabel(label string) int { return g.e.NodeCountByLabel(label) }
 
+// RelCountByType reports how many relationships have the type (O(1) from the primary index).
+func (g *Graph) RelCountByType(typ string) int { return g.e.RelCountByType(typ) }
+
 // PropPointCount reports how many nodes carry label with Props[key] == value, via the secondary index.
 func (g *Graph) PropPointCount(label, key string, value any) int {
 	return g.e.PropPointCount(label, key, value)

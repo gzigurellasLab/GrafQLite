@@ -22,6 +22,7 @@ type elements[T any] struct {
 	// changed has the elements that differ from the published version that this
 	// one comes from: also those that are gone.
 	changed *btree.Set[uint64]
+	writes  uint64 // in this version and in those before it
 }
 
 func newElements[T any]() elements[T] {
@@ -37,7 +38,7 @@ func (e *elements[T]) share() elements[T] {
 	if e.writable != nil {
 		e.writable = nil
 	}
-	return elements[T]{tree: e.tree.Copy(), changed: e.changed.Copy()}
+	return elements[T]{tree: e.tree.Copy(), changed: e.changed.Copy(), writes: e.writes}
 }
 
 func (e *elements[T]) publish() {
@@ -84,6 +85,7 @@ func (e *elements[T]) put(id uint64, element *T) {
 	e.handedOut[id], e.writable[id] = element, true
 	e.tree.Set(id, element)
 	e.changed.Insert(id)
+	e.writes++
 }
 
 func (e *elements[T]) remove(id uint64) {
@@ -91,6 +93,7 @@ func (e *elements[T]) remove(id uint64) {
 	delete(e.writable, id)
 	e.tree.Delete(id)
 	e.changed.Insert(id)
+	e.writes++
 }
 
 // writableNode returns the node of this version with its own labels and
@@ -190,6 +193,7 @@ func (s *InMemoryStorage) Clone() StorageEngine {
 		changedVectors: s.changedVectors.Copy(),
 		ann:            s.ann,
 		origin:         s.origin,
+		stats:          s.stats,
 		nodeIndex:      s.nodeIndex.share(),
 		relIndex:       s.relIndex.share(),
 		textIndexMu:    &sync.Mutex{},

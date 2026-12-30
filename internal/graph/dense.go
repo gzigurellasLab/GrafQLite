@@ -455,6 +455,7 @@ func (s *DenseStorage) byType() map[string][]uint64 {
 }
 
 func (s *DenseStorage) NodeCountByLabel(label string) int { return len(s.byLabel()[label]) }
+func (s *DenseStorage) RelCountByType(typ string) int     { return len(s.byType()[typ]) }
 
 // --- StorageEngine: vectors (kept minimal; unused by the 1B traversal benchmark) ---
 

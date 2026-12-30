@@ -1646,7 +1646,7 @@ func estimateNodeSelectivity(g *graph.Graph, node NodeElem, total int) int {
 	if len(node.Labels) == 0 {
 		return total
 	}
-	candidate := estimateNodeLabelIntersection(g, node.Labels)
+	candidate := nodesWithLabels(g, node.Labels)
 	if len(node.Labels) == 1 {
 		label := node.Labels[0]
 		for _, key := range sortedLiteralPropKeys(node.Props) {
@@ -1657,46 +1657,6 @@ func estimateNodeSelectivity(g *graph.Graph, node NodeElem, total int) int {
 		}
 	}
 	return candidate
-}
-
-// estimateNodeLabelIntersection counts nodes carrying every requested label.
-// Starting from the rarest label bounds the work and avoids the old min(label
-// counts) estimate, which can dramatically overstate conjunction selectivity.
-func estimateNodeLabelIntersection(g *graph.Graph, labels []string) int {
-	if g == nil || len(labels) == 0 {
-		if g == nil {
-			return 0
-		}
-		return g.NodeCount()
-	}
-	rarest := labels[0]
-	for _, label := range labels[1:] {
-		if g.NodeCountByLabel(label) < g.NodeCountByLabel(rarest) {
-			rarest = label
-		}
-	}
-	candidates := g.NodesByLabel(rarest)
-	if len(labels) == 1 {
-		return len(candidates)
-	}
-	count := 0
-	for _, id := range candidates {
-		node := g.Node(id)
-		if node == nil {
-			continue
-		}
-		matches := true
-		for _, label := range labels {
-			if !containsString(node.Labels, label) {
-				matches = false
-				break
-			}
-		}
-		if matches {
-			count++
-		}
-	}
-	return count
 }
 
 // sortedLiteralPropKeys returns the keys of ne.Props whose constraint is a non-nil literal, sorted for
@@ -8853,23 +8813,14 @@ func describeBoundTargetLabelScan(g *graph.Graph, params Params, pattern Pattern
 	if len(startLabels) == 0 {
 		return nil
 	}
-	sourceNodes := make([]*graph.Node, 0)
-	for _, node := range g.Nodes() {
-		if nodeMatchesStaticLabels(node, startLabels) {
-			sourceNodes = append(sourceNodes, node)
-		}
-	}
-	targetNodes := make([]*graph.Node, 0)
-	for _, node := range g.Nodes() {
-		if nodeMatchesStaticLabels(node, end.Labels) {
-			targetNodes = append(targetNodes, node)
-		}
-	}
 	// UNWIND duplicates the bound source rows and uses Neo4j's measured
 	// six-batch crossover for the target-label pair probe.
 	afterLimit := planContainsOperator([]any{input}, "Top") || planContainsOperator([]any{input}, "PartialTop") || planContainsOperator([]any{input}, "Limit") ||
 		planContainsOperator([]any{input}, "Unwind")
-	if !preferBoundRelationshipTargetLabelScanAtBound(pattern, sourceNodes, targetNodes, g, afterLimit) {
+	sources := nodesWithLabels(g, startLabels)
+	if !preferBoundRelationshipTargetLabelScanWithInputRows(pattern, sources, func(node *graph.Node) bool {
+		return nodeMatchesStaticLabels(node, startLabels)
+	}, g, afterLimit, float64(sources)) {
 		return nil
 	}
 	target := end
@@ -9515,27 +9466,7 @@ func interiorRelationshipRowsForLabels(g *graph.Graph, pattern Pattern, boundNod
 	}
 	startLabels := appendUniqueLabels(append([]string(nil), boundNodeLabels[start.Var]...), start.Labels)
 	endLabels := appendUniqueLabels(append([]string(nil), boundNodeLabels[end.Var]...), end.Labels)
-	seen := make(map[uint64]struct{})
-	for _, typ := range relationship.Types {
-		for _, id := range g.RelIDsByType(typ) {
-			if _, duplicate := seen[id]; duplicate {
-				continue
-			}
-			rel := g.Rel(id)
-			if rel == nil {
-				continue
-			}
-			leftID, rightID := rel.Start, rel.End
-			if relationship.Dir == DirIncoming {
-				leftID, rightID = rightID, leftID
-			}
-			left, right := g.Node(leftID), g.Node(rightID)
-			if left != nil && right != nil && nodeMatchesStaticLabels(left, startLabels) && nodeMatchesStaticLabels(right, endLabels) {
-				seen[id] = struct{}{}
-			}
-		}
-	}
-	return float64(len(seen))
+	return float64(relationshipsBetweenLabels(g, relationship.Types, relationship.Dir, startLabels, endLabels))
 }
 
 // interiorBoundSegmentAverageFanout measures how many distinct relationship
@@ -9554,33 +9485,7 @@ func interiorBoundSegmentAverageFanout(g *graph.Graph, pattern Pattern, boundNod
 	}
 	startLabels := appendUniqueLabels(append([]string(nil), boundNodeLabels[start.Var]...), start.Labels)
 	endLabels := appendUniqueLabels(append([]string(nil), boundNodeLabels[end.Var]...), end.Labels)
-	type endpointPair struct{ start, end uint64 }
-	pairs := make(map[endpointPair]int)
-	for _, typ := range relationship.Types {
-		for _, id := range g.RelIDsByType(typ) {
-			rel := g.Rel(id)
-			if rel == nil {
-				continue
-			}
-			leftID, rightID := rel.Start, rel.End
-			if relationship.Dir == DirIncoming {
-				leftID, rightID = rightID, leftID
-			}
-			left, right := g.Node(leftID), g.Node(rightID)
-			if left == nil || right == nil || !nodeMatchesStaticLabels(left, startLabels) || !nodeMatchesStaticLabels(right, endLabels) {
-				continue
-			}
-			pairs[endpointPair{start: leftID, end: rightID}]++
-		}
-	}
-	if len(pairs) == 0 {
-		return 1
-	}
-	var relationshipCount int
-	for _, count := range pairs {
-		relationshipCount += count
-	}
-	return float64(relationshipCount) / float64(len(pairs))
+	return relationshipsPerPair(g, relationship.Types, relationship.Dir, startLabels, endLabels)
 }
 
 // interiorMiddleInterleaveByFanout places a bound-pair probe between endpoint
@@ -9606,27 +9511,7 @@ func interiorMiddleInterleaveByFanout(g *graph.Graph, prefix, suffix Pattern, bo
 		endLabels := append([]string(nil), boundNodeLabels[end.Var]...)
 		startLabels = appendUniqueLabels(startLabels, start.Labels)
 		endLabels = appendUniqueLabels(endLabels, end.Labels)
-		seen := make(map[uint64]struct{})
-		for _, typ := range relationship.Types {
-			for _, id := range g.RelIDsByType(typ) {
-				if _, duplicate := seen[id]; duplicate {
-					continue
-				}
-				rel := g.Rel(id)
-				if rel == nil {
-					continue
-				}
-				leftID, rightID := rel.Start, rel.End
-				if relationship.Dir == DirIncoming {
-					leftID, rightID = rightID, leftID
-				}
-				left, right := g.Node(leftID), g.Node(rightID)
-				if left != nil && right != nil && nodeMatchesStaticLabels(left, startLabels) && nodeMatchesStaticLabels(right, endLabels) {
-					seen[id] = struct{}{}
-				}
-			}
-		}
-		return float64(len(seen))
+		return float64(relationshipsBetweenLabels(g, relationship.Types, relationship.Dir, startLabels, endLabels))
 	}
 	prefixWork, suffixWork := count(prefix), count(suffix)
 	if prefixWork <= 0 || suffixWork <= 0 {
@@ -10789,48 +10674,11 @@ func addRelationshipEndpointEstimateLabels(g *graph.Graph, target map[string][]s
 		if len(leftLabels) == 0 && len(rightLabels) == 0 {
 			continue
 		}
-		var common []string
-		observed := false
-		for _, typ := range relationship.Types {
-			for _, id := range g.RelIDsByType(typ) {
-				rel := g.Rel(id)
-				if rel == nil {
-					continue
-				}
-				leftID, rightID := rel.Start, rel.End
-				if relationship.Dir == DirIncoming {
-					leftID, rightID = rightID, leftID
-				}
-				leftNode, rightNode := g.Node(leftID), g.Node(rightID)
-				if leftNode == nil || rightNode == nil || !nodeMatchesStaticLabels(leftNode, leftLabels) || !nodeMatchesStaticLabels(rightNode, rightLabels) {
-					continue
-				}
-				candidate := rightNode.Labels
-				if len(rightLabels) != 0 {
-					candidate = leftNode.Labels
-				}
-				if !observed {
-					common = append([]string(nil), candidate...)
-					observed = true
-				} else {
-					filtered := common[:0]
-					for _, label := range common {
-						if containsString(candidate, label) {
-							filtered = append(filtered, label)
-						}
-					}
-					common = filtered
-				}
-			}
-		}
-		if !observed {
-			continue
-		}
 		variable := right.Var
 		if len(rightLabels) != 0 {
 			variable = left.Var
 		}
-		for _, label := range common {
+		for _, label := range labelsAcross(g, relationship.Types, relationship.Dir, leftLabels, rightLabels) {
 			target[variable] = appendUniqueColumn(target[variable], label)
 		}
 	}
@@ -11132,42 +10980,16 @@ func estimateBoundSingleRelationshipExpansionByLabels(
 	if len(sourceLabels) == 0 {
 		return 0, false
 	}
-	population := 0
-	for _, id := range g.NodesByLabel(sourceLabels[0]) {
-		node := g.Node(id)
-		if node != nil && nodeMatchesStaticLabels(node, sourceLabels) {
-			population++
-		}
-	}
+	population := nodesWithLabels(g, sourceLabels)
 	if population == 0 {
 		return 0, true
 	}
 
-	seen := make(map[uint64]struct{})
-	matches := 0
-	for _, typ := range relationship.Types {
-		for _, id := range g.RelIDsByType(typ) {
-			if _, duplicate := seen[id]; duplicate {
-				continue
-			}
-			seen[id] = struct{}{}
-			rel := g.Rel(id)
-			if rel == nil {
-				continue
-			}
-			anchorID, endpointID := rel.Start, rel.End
-			if relationship.Dir == DirIncoming {
-				anchorID, endpointID = rel.End, rel.Start
-			}
-			if endBound {
-				anchorID, endpointID = endpointID, anchorID
-			}
-			anchorNode, endpointNode := g.Node(anchorID), g.Node(endpointID)
-			if anchorNode != nil && endpointNode != nil && nodeMatchesStaticLabels(anchorNode, sourceLabels) && nodeMatchesStaticLabels(endpointNode, endpointPattern.Labels) {
-				matches++
-			}
-		}
+	startLabels, endLabels := sourceLabels, endpointPattern.Labels
+	if endBound {
+		startLabels, endLabels = endLabels, startLabels
 	}
+	matches := relationshipsBetweenLabels(g, relationship.Types, relationship.Dir, startLabels, endLabels)
 	return float64(matches) / float64(population), true
 }
 
@@ -11215,44 +11037,7 @@ func estimateBoundRelationshipPairSelectivityByLabels(
 		return 0, true
 	}
 
-	seen := make(map[uint64]struct{})
-	matches := 0
-	for _, typ := range relationship.Types {
-		for _, id := range g.RelIDsByType(typ) {
-			if _, duplicate := seen[id]; duplicate {
-				continue
-			}
-			seen[id] = struct{}{}
-			rel := g.Rel(id)
-			if rel == nil {
-				continue
-			}
-			startID, endID := rel.Start, rel.End
-			if relationship.Dir == DirIncoming {
-				startID, endID = rel.End, rel.Start
-			}
-			startNode, endNode := g.Node(startID), g.Node(endID)
-			if startNode == nil || endNode == nil {
-				continue
-			}
-			forward := nodeMatchesStaticLabels(startNode, startLabels) && nodeMatchesStaticLabels(endNode, endLabels)
-			if relationship.Dir != DirEither {
-				if forward {
-					matches++
-				}
-				continue
-			}
-			if forward {
-				matches++
-			}
-			// Undirected patterns expose both endpoint assignments when the
-			// relationship connects two distinct nodes. A self-loop contributes
-			// only one assignment, even when both label predicates overlap.
-			if startID != endID && nodeMatchesStaticLabels(startNode, endLabels) && nodeMatchesStaticLabels(endNode, startLabels) {
-				matches++
-			}
-		}
-	}
+	matches := relationshipsBetweenLabels(g, relationship.Types, relationship.Dir, startLabels, endLabels)
 	return float64(matches) / (float64(startPopulation) * float64(endPopulation)), true
 }
 
@@ -11308,41 +11093,7 @@ func estimateInteriorSegmentFactor(
 	if startPopulation <= 0 || endPopulation <= 0 {
 		return 0, true
 	}
-	seen := make(map[uint64]struct{})
-	var pairs float64
-	for _, typ := range relationship.Types {
-		for _, id := range g.RelIDsByType(typ) {
-			if _, duplicate := seen[id]; duplicate {
-				continue
-			}
-			seen[id] = struct{}{}
-			rel := g.Rel(id)
-			if rel == nil {
-				continue
-			}
-			leftID, rightID := rel.Start, rel.End
-			if relationship.Dir == DirIncoming {
-				leftID, rightID = rightID, leftID
-			}
-			left, right := g.Node(leftID), g.Node(rightID)
-			if left == nil || right == nil {
-				continue
-			}
-			forward := nodeMatchesStaticLabels(left, startLabels) && nodeMatchesStaticLabels(right, endLabels)
-			if relationship.Dir != DirEither {
-				if forward {
-					pairs++
-				}
-				continue
-			}
-			if forward {
-				pairs++
-			}
-			if leftID != rightID && nodeMatchesStaticLabels(left, endLabels) && nodeMatchesStaticLabels(right, startLabels) {
-				pairs++
-			}
-		}
-	}
+	pairs := float64(relationshipsBetweenLabels(g, relationship.Types, relationship.Dir, startLabels, endLabels))
 	if startBound && endBound {
 		return pairs / (startPopulation * endPopulation), true
 	}
@@ -11358,22 +11109,10 @@ func isInvalidInteriorEstimateRelationship(relationship RelElem, bound map[strin
 }
 
 func staticLabelPopulation(g *graph.Graph, labels []string) int {
-	if g == nil || len(labels) == 0 {
+	if len(labels) == 0 {
 		return 0
 	}
-	rareset := labels[0]
-	for _, label := range labels[1:] {
-		if g.NodeCountByLabel(label) < g.NodeCountByLabel(rareset) {
-			rareset = label
-		}
-	}
-	population := 0
-	for _, id := range g.NodesByLabel(rareset) {
-		if node := g.Node(id); node != nil && nodeMatchesStaticLabels(node, labels) {
-			population++
-		}
-	}
-	return population
+	return nodesWithLabels(g, labels)
 }
 
 func neo4jBoundEndpointPairSelectivityForLabels(g *graph.Graph, labels []string) float64 {
@@ -11419,47 +11158,12 @@ func estimateSingleRelationshipExpansionFromNodeScan(g *graph.Graph, pattern Pat
 			return 0, false
 		}
 	}
-	sourcePopulation := g.NodeCount()
-	if len(sourceLabels) != 0 {
-		rarest := sourceLabels[0]
-		for _, label := range sourceLabels[1:] {
-			if g.NodeCountByLabel(label) < g.NodeCountByLabel(rarest) {
-				rarest = label
-			}
-		}
-		sourcePopulation = 0
-		for _, id := range g.NodesByLabel(rarest) {
-			if node := g.Node(id); node != nil && nodeMatchesStaticLabels(node, sourceLabels) {
-				sourcePopulation++
-			}
-		}
-	}
+	sourcePopulation := nodesWithLabels(g, sourceLabels)
 	if sourcePopulation == 0 {
 		return 0, true
 	}
 
-	seenRelationships := make(map[uint64]struct{})
-	matchedRelationships := 0
-	for _, typ := range relationship.Types {
-		for _, id := range g.RelIDsByType(typ) {
-			if _, seen := seenRelationships[id]; seen {
-				continue
-			}
-			seenRelationships[id] = struct{}{}
-			rel := g.Rel(id)
-			if rel == nil {
-				continue
-			}
-			sourceID, targetID := rel.Start, rel.End
-			if relationship.Dir == DirIncoming {
-				sourceID, targetID = rel.End, rel.Start
-			}
-			source, target := g.Node(sourceID), g.Node(targetID)
-			if source != nil && target != nil && nodeMatchesStaticLabels(source, sourceLabels) && nodeMatchesStaticLabels(target, end.Labels) {
-				matchedRelationships++
-			}
-		}
-	}
+	matchedRelationships := relationshipsBetweenLabels(g, relationship.Types, relationship.Dir, sourceLabels, end.Labels)
 	if matchedRelationships == 0 {
 		return 0, true
 	}
@@ -11726,13 +11430,7 @@ func estimatePatternExpansionWithMembership(g *graph.Graph, pattern Pattern, bou
 		} else if label, key, equalities, predicate, bound, indexed := nodeSchemaCompositeRangeIndexProbeForRow(g, planningCtx, nil, start, equalityPredicates[start.Var], membershipPredicates, rangePredicates[start.Var]); indexed {
 			index, prefix, found := g.IndexCatalog().FindNodeCompositeRangeIndex(label, equalities, key)
 			if found {
-				startCandidates = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), g.NodesByLabel(label), func(id uint64) graph.Properties {
-					node := g.Node(id)
-					if node == nil {
-						return nil
-					}
-					return node.Props
-				})
+				startCandidates = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), indexedNodes(g, label))
 			} else {
 				startCandidates = float64(len(nodeCompositeRangeCandidatesForPredicate(g, label, key, predicate, bound, equalities, planningCtx, nil)))
 			}
@@ -11742,13 +11440,7 @@ func estimatePatternExpansionWithMembership(g *graph.Graph, pattern Pattern, bou
 			})
 			startCandidates = estimateNodeMembershipRows(g, label, key, membershipPredicates[key], values, float64(len(candidates)))
 		} else if label, key, predicate, _, indexed := nodeSchemaRangeIndexProbeForRow(g, planningCtx, nil, start, rangePredicates[start.Var]); indexed {
-			startCandidates = estimateSinglePropertyRangeSeekRows(key, predicate, g.NodesByLabel(label), func(id uint64) graph.Properties {
-				node := g.Node(id)
-				if node == nil {
-					return nil
-				}
-				return node.Props
-			})
+			startCandidates = estimateSinglePropertyRangeSeekRows(key, predicate, indexedNodes(g, label))
 		} else if label, equalities, indexed := nodeSchemaIndexProbeForRow(g, planningCtx, nil, start, equalityPredicates[start.Var]); indexed {
 			startCandidates = float64(len(g.NodeIDsByLabelProps(label, equalities)))
 		}
@@ -11773,7 +11465,7 @@ func estimatePatternExpansionWithMembership(g *graph.Graph, pattern Pattern, bou
 		} else if len(relationship.Types) > 0 {
 			relCount = 0
 			for _, typ := range relationship.Types {
-				relCount += float64(len(g.RelIDsByType(typ)))
+				relCount += float64(g.RelCountByType(typ))
 			}
 		}
 		if relationship.Var != "" {
@@ -11786,25 +11478,12 @@ func estimatePatternExpansionWithMembership(g *graph.Graph, pattern Pattern, bou
 			} else if typ, key, equalities, predicate, bound, indexed := relationshipSchemaCompositeRangeIndexProbeForRow(g, planningCtx, nil, relationship, equalityPredicates[relationship.Var], nil, rangePredicates[relationship.Var]); indexed {
 				index, prefix, found := g.IndexCatalog().FindRelationshipCompositeRangeIndex(typ, equalities, key)
 				if found {
-					relCount = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), g.RelIDsByType(typ), func(id uint64) graph.Properties {
-						relationship := g.Rel(id)
-						if relationship == nil {
-							return nil
-						}
-						return relationship.Props
-					})
+					relCount = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), indexedRelationships(g, typ))
 				} else {
 					relCount = float64(len(relationshipCompositeRangeCandidatesForPredicate(g, typ, key, predicate, bound, equalities, planningCtx, nil)))
 				}
 			} else if typ, key, predicate, _, indexed := relationshipSchemaRangeIndexProbeForRow(g, planningCtx, nil, relationship, rangePredicates[relationship.Var]); indexed {
-				relationshipIDs := g.RelIDsByType(typ)
-				relCount = estimateSinglePropertyRangeSeekRows(key, predicate, relationshipIDs, func(id uint64) graph.Properties {
-					relationship := g.Rel(id)
-					if relationship == nil {
-						return nil
-					}
-					return relationship.Props
-				})
+				relCount = estimateSinglePropertyRangeSeekRows(key, predicate, indexedRelationships(g, typ))
 			} else if typ, equalities, indexed := relationshipSchemaIndexProbeForRow(g, planningCtx, nil, relationship, equalityPredicates[relationship.Var]); indexed {
 				relCount = float64(len(g.RelIDsByTypeProps(typ, equalities)))
 			}
@@ -11872,27 +11551,17 @@ const neo4jDefaultRangeSeekFactor = 0.03
 // frequency, independent of the literal bound values. Neo4j reports a
 // selectivity rather than an absolute row count for index populations up to
 // ten, and applies a one-row floor to strict ranges before that conversion.
-func estimateSinglePropertyRangeSeekRows(property string, predicate IndexRangePredicate, entityIDs []uint64, properties func(uint64) graph.Properties) float64 {
-	if property == "" || len(entityIDs) == 0 || properties == nil {
-		return float64(len(entityIDs))
+func estimateSinglePropertyRangeSeekRows(property string, predicate IndexRangePredicate, elements indexedElements) float64 {
+	if property == "" || elements.count == 0 {
+		return float64(elements.count)
 	}
-	population := 0
-	distinct := make(map[string]struct{})
-	for _, id := range entityIDs {
-		entityProperties := properties(id)
-		value, exists := entityProperties[property]
-		key, valid := membershipStatisticKey(value)
-		if !exists || !valid {
-			continue
-		}
-		population++
-		distinct[key] = struct{}{}
-	}
-	if population == 0 || len(distinct) == 0 {
+	values := elements.valuesOf(property)
+	population := values.population
+	if population == 0 || values.distinct == 0 {
 		return 0
 	}
 	bounds := compositeRangeBoundCount(predicate)
-	averageFrequency := float64(population) / float64(len(distinct))
+	averageFrequency := float64(population) / float64(values.distinct)
 	estimate := (float64(population) - averageFrequency) * neo4jDefaultRangeSeekFactor / float64(bounds)
 	if isInclusiveRangeOperator(predicate.Operator) || isInclusiveRangeOperator(predicate.SecondOperator) {
 		estimate += averageFrequency
@@ -11921,54 +11590,30 @@ func compositeRangeBoundCount(predicate IndexRangePredicate) int {
 // of distinct indexed tuples supplies a per-property equality selectivity, and
 // a range predicate adds the default range factor. This is deliberately kept
 // separate from candidate generation, which continues to use exact bounds.
-func estimateCompositeRangeSeekRows(index graph.PropertyIndex, equalityPrefix []string, rangeBounds int, entityIDs []uint64, properties func(uint64) graph.Properties) float64 {
+func estimateCompositeRangeSeekRows(index graph.PropertyIndex, equalityPrefix []string, rangeBounds int, elements indexedElements) float64 {
 	indexedProperties := index.Properties
 	if len(indexedProperties) == 0 && index.Property != "" {
 		indexedProperties = []string{index.Property}
 	}
-	if len(indexedProperties) < 2 || len(equalityPrefix) == 0 || len(entityIDs) == 0 || properties == nil {
-		return float64(len(entityIDs))
+	if len(indexedProperties) < 2 || len(equalityPrefix) == 0 || elements.count == 0 {
+		return float64(elements.count)
 	}
 	if rangeBounds < 1 {
 		rangeBounds = 1
 	} else if rangeBounds > 2 {
 		rangeBounds = 2
 	}
-	distinctTuples := make(map[string]struct{})
-	indexedCount := 0
-	for _, id := range entityIDs {
-		entityProperties := properties(id)
-		if len(entityProperties) == 0 {
-			continue
-		}
-		var tuple strings.Builder
-		complete := true
-		for _, property := range indexedProperties {
-			value, exists := entityProperties[property]
-			if !exists || value == nil {
-				complete = false
-				break
-			}
-			encoded := graph.AppendValue(nil, value)
-			fmt.Fprintf(&tuple, "%d:", len(encoded))
-			tuple.Write(encoded)
-		}
-		if !complete {
-			continue
-		}
-		indexedCount++
-		distinctTuples[tuple.String()] = struct{}{}
-	}
-	if indexedCount == 0 || len(distinctTuples) == 0 {
+	values := elements.valuesOf(indexedProperties...)
+	if values.population == 0 || values.distinct == 0 {
 		return 0
 	}
-	perPropertySelectivity := math.Pow(1/float64(len(distinctTuples)), 1/float64(len(indexedProperties)))
+	perPropertySelectivity := math.Pow(1/float64(values.distinct), 1/float64(len(indexedProperties)))
 	if perPropertySelectivity <= 0 || math.IsNaN(perPropertySelectivity) {
 		return 0
 	}
 	rangeSelectivity := perPropertySelectivity + (1-perPropertySelectivity)*neo4jDefaultRangeSeekFactor/float64(rangeBounds)
 	rangeSelectivity = math.Max(perPropertySelectivity, rangeSelectivity)
-	return float64(indexedCount) * math.Pow(perPropertySelectivity, float64(len(equalityPrefix))) * rangeSelectivity
+	return float64(values.population) * math.Pow(perPropertySelectivity, float64(len(equalityPrefix))) * rangeSelectivity
 }
 
 func membershipStatisticKey(value any) (string, bool) {
@@ -11989,58 +11634,14 @@ func membershipStatisticKey(value any) (string, bool) {
 	return "number:" + number.RatString(), true
 }
 
-func nodeMembershipStatistics(g *graph.Graph, label, property string) (int, int) {
-	if g == nil {
-		return 0, 0
-	}
-	population := 0
-	distinct := map[string]struct{}{}
-	for _, id := range g.NodesByLabel(label) {
-		node := g.Node(id)
-		if node == nil {
-			continue
-		}
-		value, exists := node.Props[property]
-		key, valid := membershipStatisticKey(value)
-		if !exists || !valid {
-			continue
-		}
-		population++
-		distinct[key] = struct{}{}
-	}
-	return population, len(distinct)
-}
-
-func relationshipMembershipStatistics(g *graph.Graph, typ, property string) (int, int) {
-	if g == nil {
-		return 0, 0
-	}
-	population := 0
-	distinct := map[string]struct{}{}
-	for _, id := range g.RelIDsByType(typ) {
-		relationship := g.Rel(id)
-		if relationship == nil {
-			continue
-		}
-		value, exists := relationship.Props[property]
-		key, valid := membershipStatisticKey(value)
-		if !exists || !valid {
-			continue
-		}
-		population++
-		distinct[key] = struct{}{}
-	}
-	return population, len(distinct)
-}
-
 func estimateNodeMembershipRows(g *graph.Graph, label, property string, predicate Expr, values []any, exactRows float64) float64 {
-	population, distinct := nodeMembershipStatistics(g, label, property)
-	return estimateIndexMembershipRows(population, distinct, predicate, values, exactRows)
+	indexed := indexedNodes(g, label).valuesOf(property)
+	return estimateIndexMembershipRows(indexed.population, indexed.distinct, predicate, values, exactRows)
 }
 
 func estimateRelationshipMembershipRows(g *graph.Graph, typ, property string, predicate Expr, values []any, exactRows float64) float64 {
-	population, distinct := relationshipMembershipStatistics(g, typ, property)
-	return estimateIndexMembershipRows(population, distinct, predicate, values, exactRows)
+	indexed := indexedRelationships(g, typ).valuesOf(property)
+	return estimateIndexMembershipRows(indexed.population, indexed.distinct, predicate, values, exactRows)
 }
 
 // estimateStaticVariableRelationshipPaths estimates bounded variable-length
@@ -12104,7 +11705,7 @@ func estimateStaticVariableRelationshipPaths(g *graph.Graph, pattern Pattern, bo
 	}
 	var relationshipCount float64
 	for typ := range types {
-		count := float64(len(g.RelIDsByType(typ)))
+		count := float64(g.RelCountByType(typ))
 		if count > 0 && count < 3 {
 			count = 3
 		}
@@ -12152,14 +11753,14 @@ func estimateVariablePathEndpointLabelSelectivity(g *graph.Graph, endpoint NodeE
 	seenTypes := make(map[string]bool, len(relationship.Types))
 	for _, typ := range relationship.Types {
 		if !seenTypes[typ] {
-			relationshipCount += float64(len(g.RelIDsByType(typ)))
+			relationshipCount += float64(g.RelCountByType(typ))
 			seenTypes[typ] = true
 		}
 	}
 	if relationshipCount <= 0 {
 		return 1
 	}
-	nodeCount := float64(estimateNodeLabelIntersection(g, endpoint.Labels))
+	nodeCount := float64(nodesWithLabels(g, endpoint.Labels))
 	return math.Max(0, math.Min(1, nodeCount/relationshipCount))
 }
 
@@ -12189,13 +11790,7 @@ func estimateSingleRelationshipRangePattern(g *graph.Graph, pattern Pattern, bou
 	if indexed {
 		index, prefix, found := g.IndexCatalog().FindRelationshipCompositeRangeIndex(typ, equalities, key)
 		if found && len(start.Labels) == 0 && len(target.Labels) == 0 {
-			compositeEstimate = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), g.RelIDsByType(typ), func(id uint64) graph.Properties {
-				rel := g.Rel(id)
-				if rel == nil {
-					return nil
-				}
-				return rel.Props
-			})
+			compositeEstimate = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), indexedRelationships(g, typ))
 			compositeEstimated = true
 		} else {
 			candidates = relationshipCompositeRangeCandidatesForPredicate(g, typ, key, predicate, value, equalities, ctx, nil)
@@ -12203,13 +11798,7 @@ func estimateSingleRelationshipRangePattern(g *graph.Graph, pattern Pattern, bou
 	} else {
 		typ, key, predicate, _, indexed = relationshipSchemaRangeIndexProbeForRow(g, ctx, nil, relationship, rangePredicates[relationship.Var])
 		if indexed {
-			singleRangeEstimate = estimateSinglePropertyRangeSeekRows(key, predicate, g.RelIDsByType(typ), func(id uint64) graph.Properties {
-				relationship := g.Rel(id)
-				if relationship == nil {
-					return nil
-				}
-				return relationship.Props
-			})
+			singleRangeEstimate = estimateSinglePropertyRangeSeekRows(key, predicate, indexedRelationships(g, typ))
 			singleRangeEstimated = true
 		}
 	}
@@ -12366,7 +11955,7 @@ func estimateQuantifiedExpansion(g *graph.Graph, quantified *QuantifiedPattern, 
 					continue
 				}
 				seenTypes[typ] = struct{}{}
-				relationshipCount += float64(len(g.RelIDsByType(typ)))
+				relationshipCount += float64(g.RelCountByType(typ))
 			}
 		}
 		// A path-level predicate is costed separately by the MATCH orderer;
@@ -12601,14 +12190,9 @@ func estimateStaticEndpointRelationshipCount(g *graph.Graph, relationship RelEle
 			return 0, false
 		}
 	}
-	types := make(map[string]struct{}, len(relationship.Types))
-	var count float64
-	for _, typ := range relationship.Types {
-		if _, exists := types[typ]; exists {
-			continue
-		}
-		types[typ] = struct{}{}
-		for _, id := range g.RelIDsByType(typ) {
+	read := func() float64 {
+		var count float64
+		for _, id := range relationshipTypeScanIDs(g, relationship.Types) {
 			rel := g.Rel(id)
 			if rel == nil {
 				continue
@@ -12635,8 +12219,12 @@ func estimateStaticEndpointRelationshipCount(g *graph.Graph, relationship RelEle
 				count++
 			}
 		}
+		return count
 	}
-	return count, true
+	if start.Where != nil || end.Where != nil {
+		return read(), true
+	}
+	return relationshipStatistic(g, relationship.Types, read, "endpoints", relationship.Dir, start.Labels, end.Labels, startProperties, endProperties, relationshipProperties), true
 }
 
 // staticEstimatePropertyValues resolves only literals and query parameters.
@@ -12934,7 +12522,7 @@ func estimateNodeCandidates(g *graph.Graph, node NodeElem, parameterSets ...Para
 		}
 		return float64(count)
 	}
-	count := estimateNodeLabelIntersection(g, node.Labels)
+	count := nodesWithLabels(g, node.Labels)
 	// Neo4j's COST planner uses a ten-row fallback for an existing label
 	// population when it has no more selective access-path statistics. It also
 	// uses that fallback for labels absent from the current token catalog: the
@@ -13351,7 +12939,7 @@ func estimateRelationshipTypeExpressionSelectivity(g *graph.Graph, pattern RelEl
 	}
 	var totalRows, matchingRows float64
 	for _, typ := range allowedTypes {
-		rows := float64(len(g.RelIDsByType(typ)))
+		rows := float64(g.RelCountByType(typ))
 		totalRows += rows
 		if relationshipTypeExpressionMatches(expression, typ) {
 			matchingRows += rows
@@ -19561,13 +19149,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 					} else if label, property, equalities, predicate, bound, seek := nodeSchemaCompositeRangeIndexProbeForRow(g, planningCtx, nil, node, c.IndexPredicates[node.Var], c.IndexMembershipPredicates[node.Var], c.RangeIndexPredicates[node.Var]); seek {
 						index, prefix, found := g.IndexCatalog().FindNodeCompositeRangeIndex(label, equalities, property)
 						if found {
-							spatialEstimate = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), g.NodesByLabel(label), func(id uint64) graph.Properties {
-								node := g.Node(id)
-								if node == nil {
-									return nil
-								}
-								return node.Props
-							})
+							spatialEstimate = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), indexedNodes(g, label))
 						} else {
 							spatialEstimate = float64(len(nodeCompositeRangeCandidatesForPredicate(g, label, property, predicate, bound, equalities, planningCtx, nil)))
 						}
@@ -19601,13 +19183,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 						if indexType == "TEXT" {
 							spatialEstimate = float64(len(g.NodeIDsByLabelPropText(label, property, predicate.Operator, value.(string))))
 						} else {
-							spatialEstimate = estimateSinglePropertyRangeSeekRows(property, predicate, g.NodesByLabel(label), func(id uint64) graph.Properties {
-								node := g.Node(id)
-								if node == nil {
-									return nil
-								}
-								return node.Props
-							})
+							spatialEstimate = estimateSinglePropertyRangeSeekRows(property, predicate, indexedNodes(g, label))
 						}
 						boundText := exprText(predicate.Value)
 						if indexType == "TEXT" {
@@ -19640,13 +19216,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 							index, prefix, found := g.IndexCatalog().FindRelationshipCompositeRangeIndex(typ, equalities, property)
 							relationshipEstimate := float64(len(relationshipCompositeRangeCandidatesForPredicate(g, typ, property, predicate, bound, equalities, planningCtx, nil)))
 							if found {
-								relationshipEstimate = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), g.RelIDsByType(typ), func(id uint64) graph.Properties {
-									rel := g.Rel(id)
-									if rel == nil {
-										return nil
-									}
-									return rel.Props
-								})
+								relationshipEstimate = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), indexedRelationships(g, typ))
 							}
 							if relationshipSeekIsCheaper(relationshipEstimate, spatialEstimate) {
 								spatialEstimate = relationshipEstimate
@@ -19691,14 +19261,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 							if isTextSearchOperator(predicate.Operator) {
 								indexType = "TEXT"
 							}
-							relationshipIDs := g.RelIDsByType(typ)
-							relationshipEstimate := estimateSinglePropertyRangeSeekRows(property, predicate, relationshipIDs, func(id uint64) graph.Properties {
-								relationship := g.Rel(id)
-								if relationship == nil {
-									return nil
-								}
-								return relationship.Props
-							})
+							relationshipEstimate := estimateSinglePropertyRangeSeekRows(property, predicate, indexedRelationships(g, typ))
 							if indexType == "TEXT" {
 								relationshipEstimate = float64(len(g.RelIDsByTypePropText(typ, property, predicate.Operator, value.(string))))
 							}

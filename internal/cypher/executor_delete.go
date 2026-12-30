@@ -110,12 +110,7 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 			return err
 		}
 		if c.Detach {
-			var detached int64
-			for _, relationship := range g.Rels() {
-				if relationship.Start == id || relationship.End == id {
-					detached++
-				}
-			}
+			detached := int64(len(g.Neighbors(id, graph.Either, "")))
 			RecordQueryProgress(ctx.params, "relationshipsDeleted", detached)
 		}
 		if err := g.DeleteNode(id, c.Detach); err != nil {

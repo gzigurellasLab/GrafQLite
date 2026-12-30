@@ -769,7 +769,7 @@ func optionalHashJoinSelectiveFirstRelationship(g *graph.Graph, pattern Pattern,
 	// Seed from the final relationship next to the bound hash-join side. Neo4j
 	// builds this independent branch right-to-left for both terminal and
 	// interior join anchors, then expands the remaining prefix toward the start.
-	relationshipCandidates := float64(len(g.RelIDsByType(secondRel.Types[0])))
+	relationshipCandidates := float64(g.RelCountByType(secondRel.Types[0]))
 	return relationshipCandidates > 0 && startCandidates > 0 && relationshipCandidates <= startCandidates
 }
 

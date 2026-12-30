@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -989,6 +990,10 @@ func TestInlinePredicatePlannerCostAccounting(t *testing.T) {
 	}
 }
 
+func elementsOf(ids []uint64, properties func(uint64) graph.Properties) indexedElements {
+	return indexedElements{graph: graph.New(), count: len(ids), ids: func() []uint64 { return ids }, properties: properties}
+}
+
 func TestEstimateCompositeRangeSeekRowsMatchesNeo4jStatisticsModel(t *testing.T) {
 	g := graph.New()
 	ids := make([]uint64, 0, 1010)
@@ -1019,40 +1024,37 @@ func TestEstimateCompositeRangeSeekRowsMatchesNeo4jStatisticsModel(t *testing.T)
 		return node.Props
 	}
 
-	onesided := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, ids, properties)
+	onesided := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, elementsOf(ids, properties))
 	if math.Abs(onesided-6.971320343559643) > 1e-12 {
 		t.Fatalf("one-sided composite estimate = %.15g, want 6.971320343559643", onesided)
 	}
-	twosided := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 2, ids, properties)
+	twosided := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 2, elementsOf(ids, properties))
 	if math.Abs(twosided-5.985660171779822) > 1e-12 {
 		t.Fatalf("two-sided composite estimate = %.15g, want 5.985660171779822", twosided)
 	}
-	if zeroBounds := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 0, ids, properties); math.Abs(zeroBounds-onesided) > 1e-12 {
+	if zeroBounds := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 0, elementsOf(ids, properties)); math.Abs(zeroBounds-onesided) > 1e-12 {
 		t.Fatalf("zero-bound count was not normalized to one: %.15g, want %.15g", zeroBounds, onesided)
 	}
-	if manyBounds := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 4, ids, properties); math.Abs(manyBounds-twosided) > 1e-12 {
+	if manyBounds := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 4, elementsOf(ids, properties)); math.Abs(manyBounds-twosided) > 1e-12 {
 		t.Fatalf("range-bound count exceeded Neo4j's two-bound cap: %.15g, want %.15g", manyBounds, twosided)
 	}
-	if missingIndexProperty := estimateCompositeRangeSeekRows(graph.PropertyIndex{Properties: []string{"score"}}, []string{"score"}, 1, ids, properties); missingIndexProperty != float64(len(ids)) {
+	if missingIndexProperty := estimateCompositeRangeSeekRows(graph.PropertyIndex{Properties: []string{"score"}}, []string{"score"}, 1, elementsOf(ids, properties)); missingIndexProperty != float64(len(ids)) {
 		t.Fatalf("single-property fallback estimate = %g, want entity population %d", missingIndexProperty, len(ids))
 	}
-	if legacySingleProperty := estimateCompositeRangeSeekRows(graph.PropertyIndex{Property: "score"}, []string{"score"}, 1, ids, properties); legacySingleProperty != float64(len(ids)) {
+	if legacySingleProperty := estimateCompositeRangeSeekRows(graph.PropertyIndex{Property: "score"}, []string{"score"}, 1, elementsOf(ids, properties)); legacySingleProperty != float64(len(ids)) {
 		t.Fatalf("legacy single-property fallback estimate = %g, want entity population %d", legacySingleProperty, len(ids))
 	}
-	if missingPrefix := estimateCompositeRangeSeekRows(index, nil, 1, ids, properties); missingPrefix != float64(len(ids)) {
+	if missingPrefix := estimateCompositeRangeSeekRows(index, nil, 1, elementsOf(ids, properties)); missingPrefix != float64(len(ids)) {
 		t.Fatalf("empty-prefix fallback estimate = %g, want entity population %d", missingPrefix, len(ids))
 	}
-	if missingReader := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, ids, nil); missingReader != float64(len(ids)) {
-		t.Fatalf("missing-property-reader fallback estimate = %g, want entity population %d", missingReader, len(ids))
-	}
-	if emptyPopulation := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, nil, properties); emptyPopulation != 0 {
+	if emptyPopulation := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, elementsOf(nil, properties)); emptyPopulation != 0 {
 		t.Fatalf("empty population estimate = %g, want zero", emptyPopulation)
 	}
-	if emptyIndexPopulation := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, []uint64{missing}, properties); emptyIndexPopulation != 0 {
+	if emptyIndexPopulation := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, elementsOf([]uint64{missing}, properties)); emptyIndexPopulation != 0 {
 		t.Fatalf("no fully indexed entities estimate = %g, want zero", emptyIndexPopulation)
 	}
 	emptyProperties := func(uint64) graph.Properties { return graph.Properties{} }
-	if emptyPropertyMaps := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, ids[:1], emptyProperties); emptyPropertyMaps != 0 {
+	if emptyPropertyMaps := estimateCompositeRangeSeekRows(index, []string{"tenant"}, 1, elementsOf(ids[:1], emptyProperties)); emptyPropertyMaps != 0 {
 		t.Fatalf("empty entity property map estimate = %g, want zero", emptyPropertyMaps)
 	}
 	if compositeRangeBoundCount(IndexRangePredicate{SecondOperator: "<="}) != 2 || compositeRangeBoundCount(IndexRangePredicate{}) != 1 {
@@ -1638,7 +1640,7 @@ func TestEstimateSinglePropertyRangeSeekRowsMatchesNeo4jStatisticsModel(t *testi
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			got := estimateSinglePropertyRangeSeekRows("value", test.predicate, ids, read)
+			got := estimateSinglePropertyRangeSeekRows("value", test.predicate, elementsOf(ids, read))
 			if math.Abs(got-test.want) > 1e-12 {
 				t.Fatalf("estimateSinglePropertyRangeSeekRows() = %.15g, want %.15g", got, test.want)
 			}
@@ -1650,22 +1652,19 @@ func TestEstimateSinglePropertyRangeSeekRowsMatchesNeo4jStatisticsModel(t *testi
 	partialProperties := map[uint64]graph.Properties{
 		1: {"value": int64(1)}, 2: {"value": int64(1)}, 3: {"value": int64(2)}, 4: {"value": nil},
 	}
-	partial := estimateSinglePropertyRangeSeekRows("value", IndexRangePredicate{Operator: ">="}, partialIDs, func(id uint64) graph.Properties {
+	partial := estimateSinglePropertyRangeSeekRows("value", IndexRangePredicate{Operator: ">="}, elementsOf(partialIDs, func(id uint64) graph.Properties {
 		return partialProperties[id]
-	})
+	}))
 	if math.Abs(partial-0.515) > 1e-12 {
 		t.Fatalf("estimate with null/missing index values = %.15g, want 0.515", partial)
 	}
-	if got := estimateSinglePropertyRangeSeekRows("value", IndexRangePredicate{}, nil, read); got != 0 {
+	if got := estimateSinglePropertyRangeSeekRows("value", IndexRangePredicate{}, elementsOf(nil, read)); got != 0 {
 		t.Fatalf("empty entity population estimate = %g, want zero", got)
 	}
-	if got := estimateSinglePropertyRangeSeekRows("value", IndexRangePredicate{}, ids, nil); got != float64(len(ids)) {
-		t.Fatalf("missing property reader fallback = %g, want %d", got, len(ids))
-	}
-	if got := estimateSinglePropertyRangeSeekRows("", IndexRangePredicate{}, ids, read); got != float64(len(ids)) {
+	if got := estimateSinglePropertyRangeSeekRows("", IndexRangePredicate{}, elementsOf(ids, read)); got != float64(len(ids)) {
 		t.Fatalf("missing property fallback = %g, want %d", got, len(ids))
 	}
-	missing := estimateSinglePropertyRangeSeekRows("missing", IndexRangePredicate{Operator: ">"}, ids, read)
+	missing := estimateSinglePropertyRangeSeekRows("missing", IndexRangePredicate{Operator: ">"}, elementsOf(ids, read))
 	if missing != 0 {
 		t.Fatalf("population with no indexed property values = %g, want zero", missing)
 	}
@@ -1701,7 +1700,7 @@ func TestEstimateSinglePropertyRangeSeekRowsMatchesNeo4jSmallPopulationProfile(t
 				{name: "strict lower", p: IndexRangePredicate{Operator: ">"}},
 				{name: "strict upper", p: IndexRangePredicate{Operator: "<"}},
 			} {
-				if got := estimateSinglePropertyRangeSeekRows("value", predicate.p, ids, read); math.Abs(got-test.strict) > 1e-12 {
+				if got := estimateSinglePropertyRangeSeekRows("value", predicate.p, elementsOf(ids, read)); math.Abs(got-test.strict) > 1e-12 {
 					t.Errorf("%s estimate = %.15g, want %.15g", predicate.name, got, test.strict)
 				}
 			}
@@ -1712,7 +1711,7 @@ func TestEstimateSinglePropertyRangeSeekRowsMatchesNeo4jSmallPopulationProfile(t
 				{name: "inclusive lower", p: IndexRangePredicate{Operator: ">="}},
 				{name: "inclusive upper", p: IndexRangePredicate{Operator: "<="}},
 			} {
-				if got := estimateSinglePropertyRangeSeekRows("value", predicate.p, ids, read); math.Abs(got-test.inclusive) > 1e-12 {
+				if got := estimateSinglePropertyRangeSeekRows("value", predicate.p, elementsOf(ids, read)); math.Abs(got-test.inclusive) > 1e-12 {
 					t.Errorf("%s estimate = %.15g, want %.15g", predicate.name, got, test.inclusive)
 				}
 			}
@@ -1722,12 +1721,12 @@ func TestEstimateSinglePropertyRangeSeekRowsMatchesNeo4jSmallPopulationProfile(t
 			}{
 				{name: "two strict bounds", p: IndexRangePredicate{Operator: ">", SecondOperator: "<"}},
 			} {
-				if got := estimateSinglePropertyRangeSeekRows("value", predicate.p, ids, read); math.Abs(got-test.strictTwoBound) > 1e-12 {
+				if got := estimateSinglePropertyRangeSeekRows("value", predicate.p, elementsOf(ids, read)); math.Abs(got-test.strictTwoBound) > 1e-12 {
 					t.Errorf("%s estimate = %.15g, want %.15g", predicate.name, got, test.strictTwoBound)
 				}
 			}
 			mixed := IndexRangePredicate{Operator: ">=", SecondOperator: "<"}
-			if got := estimateSinglePropertyRangeSeekRows("value", mixed, ids, read); math.Abs(got-test.inclusiveTwoBound) > 1e-12 {
+			if got := estimateSinglePropertyRangeSeekRows("value", mixed, elementsOf(ids, read)); math.Abs(got-test.inclusiveTwoBound) > 1e-12 {
 				t.Errorf("mixed inclusive two-bound estimate = %.15g, want %.15g", got, test.inclusiveTwoBound)
 			}
 		})
@@ -14263,12 +14262,6 @@ func TestRangeIndexMembershipEstimatesMatchNeo4jUniformIndexStatistics(t *testin
 }
 
 func TestMembershipStatisticsAndEstimateFallbacks(t *testing.T) {
-	if population, distinct := nodeMembershipStatistics(nil, "N", "value"); population != 0 || distinct != 0 {
-		t.Fatalf("nil graph node statistics = %d/%d", population, distinct)
-	}
-	if population, distinct := relationshipMembershipStatistics(nil, "R", "value"); population != 0 || distinct != 0 {
-		t.Fatalf("nil graph relationship statistics = %d/%d", population, distinct)
-	}
 	if _, ok := membershipStatisticKey(nil); ok {
 		t.Fatal("null must not contribute an indexed value statistic")
 	}
@@ -14315,20 +14308,20 @@ func TestMembershipStatisticsAndEstimateFallbacks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if population, distinct := nodeMembershipStatistics(g, "N", "value"); population != 2 || distinct != 1 {
-		t.Fatalf("node property stats = %d/%d, want 2/1", population, distinct)
+	if values := indexedNodes(g, "N").valuesOf("value"); values != (indexedValues{2, 1}) {
+		t.Fatalf("node property stats = %+v, want 2 and 1", values)
 	}
-	if population, distinct := relationshipMembershipStatistics(g, "R", "value"); population != 2 || distinct != 1 {
-		t.Fatalf("relationship property stats = %d/%d, want 2/1", population, distinct)
+	if values := indexedRelationships(g, "R").valuesOf("value"); values != (indexedValues{2, 1}) {
+		t.Fatalf("relationship property stats = %+v, want 2 and 1", values)
 	}
 	stale := graph.NewWithEngine(staleMembershipScanEngine{
 		StorageEngine: g.Engine(), nodeLabel: "N", nodeID: ^uint64(0), relType: "R", relID: ^uint64(0),
 	})
-	if population, distinct := nodeMembershipStatistics(stale, "N", "value"); population != 2 || distinct != 1 {
-		t.Fatalf("node stats with stale scan ID = %d/%d, want 2/1", population, distinct)
+	if values := indexedNodes(stale, "N").valuesOf("value"); values != (indexedValues{2, 1}) {
+		t.Fatalf("node stats with stale scan ID = %+v, want 2 and 1", values)
 	}
-	if population, distinct := relationshipMembershipStatistics(stale, "R", "value"); population != 2 || distinct != 1 {
-		t.Fatalf("relationship stats with stale scan ID = %d/%d, want 2/1", population, distinct)
+	if values := indexedRelationships(stale, "R").valuesOf("value"); values != (indexedValues{2, 1}) {
+		t.Fatalf("relationship stats with stale scan ID = %+v, want 2 and 1", values)
 	}
 }
 
@@ -18281,7 +18274,7 @@ func TestCostBasedOrderingUsesMultiLabelIntersection(t *testing.T) {
 		}
 	}
 
-	if got := estimateNodeLabelIntersection(g, []string{"A", "B"}); got != 1 {
+	if got := nodesWithLabels(g, []string{"A", "B"}); got != 1 {
 		t.Fatalf("A&B intersection = %d, want 1", got)
 	}
 	parsed := mustParseT(t, `MATCH (ab:A:B), (o:Other) RETURN ab, o`)
@@ -20706,7 +20699,7 @@ func TestBoundRelationshipTargetLabelScanCrossoverAndProfile(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			g, sources, targets := build(test.edges)
-			if got := preferBoundRelationshipTargetLabelScan(pattern, sources, targets, g); got != test.wantScan {
+			if got := preferScanOfTargets(pattern, sources, g, false, float64(len(sources))); got != test.wantScan {
 				t.Fatalf("target label scan decision = %t, want %t", got, test.wantScan)
 			}
 			if !test.wantScan {
@@ -21015,6 +21008,12 @@ func TestPlannerNodeScanLineageEdgeCases(t *testing.T) {
 	}
 }
 
+func preferScanOfTargets(pattern Pattern, sources []*graph.Node, g *graph.Graph, afterLimit bool, inputRows float64) bool {
+	return preferBoundRelationshipTargetLabelScanWithInputRows(pattern, len(sources), func(node *graph.Node) bool {
+		return slices.ContainsFunc(sources, func(source *graph.Node) bool { return source.ID == node.ID })
+	}, g, afterLimit, inputRows)
+}
+
 func TestBoundRelationshipTargetLabelScanEligibilityAndInputThresholds(t *testing.T) {
 	g := graph.New()
 	sourceID, err := g.AddNode([]string{"Companion"}, nil)
@@ -21025,48 +21024,52 @@ func TestBoundRelationshipTargetLabelScanEligibilityAndInputThresholds(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, target := g.Node(sourceID), g.Node(targetID)
+	source := g.Node(sourceID)
 	for range 700 {
 		if _, err := g.AddRel("R", sourceID, targetID, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
+	manyTargets := graph.Clone(g)
+	for range 10 {
+		if _, err := manyTargets.AddNode([]string{"Target"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pattern := mustParseT(t, `MATCH (b:Companion)-[:R]->(:Target) RETURN b`).Clauses[0].(MatchClause).Patterns[0]
-	decide := func(candidate Pattern, sources, targets []*graph.Node, graphValue *graph.Graph, afterLimit bool, inputRows float64) bool {
-		return preferBoundRelationshipTargetLabelScanWithInputRows(candidate, sources, targets, graphValue, afterLimit, inputRows)
+	decide := func(candidate Pattern, sources []*graph.Node, graphValue *graph.Graph, afterLimit bool, inputRows float64) bool {
+		return preferScanOfTargets(candidate, sources, graphValue, afterLimit, inputRows)
 	}
 	tests := []struct {
 		name       string
 		pattern    Pattern
 		sources    []*graph.Node
-		targets    []*graph.Node
 		graph      *graph.Graph
 		afterLimit bool
 		inputRows  float64
 		want       bool
 	}{
-		{name: "ordinary crossover uses ordinary boundary", pattern: pattern, sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1, want: true},
-		{name: "post-limit crossover uses measured higher boundary", pattern: pattern, sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, afterLimit: true, inputRows: 1},
-		{name: "correlated duplicate input raises crossover", pattern: pattern, sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 2},
-		{name: "empty source", pattern: pattern, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "nil source", pattern: pattern, sources: []*graph.Node{nil}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "empty target", pattern: pattern, sources: []*graph.Node{source}, graph: g, inputRows: 1},
-		{name: "too many target candidates", pattern: pattern, sources: []*graph.Node{source}, targets: append(append([]*graph.Node(nil), []*graph.Node{target}...), make([]*graph.Node, 10)...), graph: g, inputRows: 1},
-		{name: "nil graph", pattern: pattern, sources: []*graph.Node{source}, targets: []*graph.Node{target}, inputRows: 1},
-		{name: "malformed pattern shape", pattern: Pattern{}, sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "wrong element kinds", pattern: Pattern{Elements: []PatternElem{RelElem{}, NodeElem{}, NodeElem{}}}, sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "undirected relationship", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Dir = DirEither }), sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "variable-length relationship", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.VarLength = true }), sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "named relationship", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Var = "r" }), sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "relationship property predicate", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Props = map[string]Expr{"weight": LitExpr{Val: int64(1)}} }), sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "duplicate relationship type retains the threshold decision", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Types = []string{"R", "R"} }), sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1, want: true},
-		{name: "source with dynamic labels", pattern: withTargetScanNode(pattern, 0, func(node *NodeElem) { node.DynamicLabels = []Expr{LitExpr{Val: "Companion"}} }), sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "target without static labels", pattern: withTargetScanNode(pattern, 2, func(node *NodeElem) { node.Labels = nil }), sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
-		{name: "target with dynamic labels", pattern: withTargetScanNode(pattern, 2, func(node *NodeElem) { node.DynamicLabels = []Expr{LitExpr{Val: "Target"}} }), sources: []*graph.Node{source}, targets: []*graph.Node{target}, graph: g, inputRows: 1},
+		{name: "ordinary crossover uses ordinary boundary", pattern: pattern, sources: []*graph.Node{source}, graph: g, inputRows: 1, want: true},
+		{name: "post-limit crossover uses measured higher boundary", pattern: pattern, sources: []*graph.Node{source}, graph: g, afterLimit: true, inputRows: 1},
+		{name: "correlated duplicate input raises crossover", pattern: pattern, sources: []*graph.Node{source}, graph: g, inputRows: 2},
+		{name: "empty source", pattern: pattern, graph: g, inputRows: 1},
+		{name: "no node with the label of the target", pattern: withTargetScanNode(pattern, 2, func(node *NodeElem) { node.Labels = []string{"Missing"} }), sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "too many target candidates", pattern: pattern, sources: []*graph.Node{source}, graph: manyTargets, inputRows: 1},
+		{name: "nil graph", pattern: pattern, sources: []*graph.Node{source}, inputRows: 1},
+		{name: "malformed pattern shape", pattern: Pattern{}, sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "wrong element kinds", pattern: Pattern{Elements: []PatternElem{RelElem{}, NodeElem{}, NodeElem{}}}, sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "undirected relationship", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Dir = DirEither }), sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "variable-length relationship", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.VarLength = true }), sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "named relationship", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Var = "r" }), sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "relationship property predicate", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Props = map[string]Expr{"weight": LitExpr{Val: int64(1)}} }), sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "duplicate relationship type retains the threshold decision", pattern: withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Types = []string{"R", "R"} }), sources: []*graph.Node{source}, graph: g, inputRows: 1, want: true},
+		{name: "source with dynamic labels", pattern: withTargetScanNode(pattern, 0, func(node *NodeElem) { node.DynamicLabels = []Expr{LitExpr{Val: "Companion"}} }), sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "target without static labels", pattern: withTargetScanNode(pattern, 2, func(node *NodeElem) { node.Labels = nil }), sources: []*graph.Node{source}, graph: g, inputRows: 1},
+		{name: "target with dynamic labels", pattern: withTargetScanNode(pattern, 2, func(node *NodeElem) { node.DynamicLabels = []Expr{LitExpr{Val: "Target"}} }), sources: []*graph.Node{source}, graph: g, inputRows: 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := decide(test.pattern, test.sources, test.targets, test.graph, test.afterLimit, test.inputRows); got != test.want {
+			if got := decide(test.pattern, test.sources, test.graph, test.afterLimit, test.inputRows); got != test.want {
 				t.Fatalf("target-label scan decision = %t, want %t", got, test.want)
 			}
 		})
@@ -21080,11 +21083,11 @@ func TestBoundRelationshipTargetLabelScanEligibilityAndInputThresholds(t *testin
 		}
 	}
 	incomingPattern := withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Dir = DirIncoming })
-	if got := decide(incomingPattern, []*graph.Node{incomingGraph.Node(incomingSourceID)}, []*graph.Node{incomingGraph.Node(incomingTargetID)}, incomingGraph, false, 1); !got {
+	if got := decide(incomingPattern, []*graph.Node{incomingGraph.Node(incomingSourceID)}, incomingGraph, false, 1); !got {
 		t.Fatal("incoming bound-target relationship work did not cross the scan threshold")
 	}
 	duplicateTypes := withTargetScanRelationship(pattern, func(rel *RelElem) { rel.Types = []string{"R", "R"} })
-	if got := decide(duplicateTypes, []*graph.Node{source}, []*graph.Node{target}, g, false, 1); !got {
+	if got := decide(duplicateTypes, []*graph.Node{source}, g, false, 1); !got {
 		t.Fatal("duplicate relationship type names should count each relationship once and retain the post-limit scan decision")
 	}
 }
