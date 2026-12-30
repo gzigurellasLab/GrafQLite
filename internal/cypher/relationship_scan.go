@@ -74,10 +74,7 @@ func matchSingleRelationshipRangeIndexSeek(g *graph.Graph, ctx *EvalCtx, frames 
 			ids = g.RelIDsInRange(typ, key, propertyRange(ctx, frames[0].r, predicate, bound))
 		}
 	}
-	// Composite range probing can also select a text-index-backed access path
-	// for a prefix predicate. Regardless of which probe selected the index,
-	// use text postings for text operators and account their measured work.
-	if indexed && isTextSearchOperator(predicate.Operator) {
+	if indexed && predicate.TextIndex {
 		if needle, ok := bound.(string); ok {
 			ids, postingWork, _ = g.RelIDsByTypePropTextWithWork(typ, key, predicate.Operator, needle)
 		}
@@ -86,7 +83,7 @@ func matchSingleRelationshipRangeIndexSeek(g *graph.Graph, ctx *EvalCtx, frames 
 		return nil, false, nil
 	}
 	if order := ctx.rangeIndexOrder; len(frames) == 1 && order != nil && order.Variable == relationship.Var &&
-		order.EarlyStopAfter > 0 && relationship.Dir != DirEither && !isTextSearchOperator(predicate.Operator) {
+		order.EarlyStopAfter > 0 && relationship.Dir != DirEither && !predicate.TextIndex {
 		if order.Desc {
 			reverseIDs(ids)
 		}

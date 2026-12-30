@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -266,7 +267,7 @@ func OptimizeClausesWithPlanner(g *graph.Graph, clauses []Clause, planner string
 			match.IDPredicates = ids
 			match.IndexPredicates = extractIndexEqualityPredicates(match.Patterns, where)
 			match.IndexMembershipPredicates = extractIndexMembershipPredicates(match.Patterns, where)
-			match.RangeIndexPredicates = extractIndexRangePredicates(match.Patterns, where)
+			match.RangeIndexPredicates = match.rangePredicates(where)
 			for variable := range ids {
 				delete(match.IndexPredicates, variable)
 				delete(match.IndexMembershipPredicates, variable)
@@ -286,7 +287,7 @@ func OptimizeClausesWithPlanner(g *graph.Graph, clauses []Clause, planner string
 		}
 		equalities := extractIndexEqualityPredicates(match.Patterns, whereExpr)
 		memberships := extractIndexMembershipPredicates(match.Patterns, whereExpr)
-		ranges := extractIndexRangePredicates(match.Patterns, whereExpr)
+		ranges := match.rangePredicates(whereExpr)
 		spatials := extractSpatialIndexPredicates(match.Patterns, whereExpr)
 		for variable := range ids {
 			// An identifier finds the element without the index of a property.
@@ -1830,7 +1831,7 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 			}
 		}
 		projectedProperties := map[string]projectedIndexProperty{}
-		for property := range extractIndexRangePredicates(match.Patterns, where)[rangeVariable] {
+		for property := range match.rangePredicates(where)[rangeVariable] {
 			if domain := rangePredicateNumericDomain(match.Patterns, where, rangeVariable, property, params); domain != 0 {
 				projectedProperties[projectedPropertyDomainPrefix+property] = projectedIndexProperty{property: property, signDomain: domain}
 			}
@@ -1927,7 +1928,7 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 		if projectionIndex >= len(planned) {
 			continue
 		}
-		rangePredicates = extractIndexRangePredicates(match.Patterns, where)[rangeVariable]
+		rangePredicates = match.rangePredicates(where)[rangeVariable]
 		variable, properties, directions, ok := projectionOrderedPropertiesWithDirections(planned[projectionIndex], params)
 		if !ok {
 			variable, properties, directions, ok = projectionRangeDependentFunctionOrder(planned[projectionIndex], match.Patterns, where, rangeVariable, params)
@@ -2062,7 +2063,7 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 					projectionsGroupDirectlyByProperties(planned[index+1:projectionIndex+1], rangeVariable, properties, params)
 			}
 			_, _, predicate, _, usable := nodeSchemaRangeIndexProbeForRow(g, planningCtx, nil, node, rangePredicates)
-			simpleUsable = usable && !isTextSearchOperator(predicate.Operator) // a text index has no order
+			simpleUsable = usable && !predicate.TextIndex // a text index has no order
 			if simpleUsable {
 				_, _, equalitySeek := nodeSchemaIndexProbeForRow(g, planningCtx, nil, node, equalityPredicates)
 				simpleUsable = !equalitySeek // equality seeks precede single-property range seeks
@@ -2081,7 +2082,7 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 				compositeOrderUsable = found && indexOrderMatchesCompositeProperties(properties, index.Properties, len(prefix))
 			}
 			_, _, predicate, _, usable := relationshipSchemaRangeIndexProbeForRow(g, planningCtx, nil, relationship, rangePredicates)
-			simpleUsable = usable && !isTextSearchOperator(predicate.Operator) // a text index has no order
+			simpleUsable = usable && !predicate.TextIndex // a text index has no order
 			if simpleUsable {
 				_, _, equalitySeek := relationshipSchemaIndexProbeForRow(g, planningCtx, nil, relationship, equalityPredicates)
 				simpleUsable = !equalitySeek // equality seeks precede single-property range seeks
@@ -3439,7 +3440,7 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 			if match.Where != nil {
 				predicates = extractIndexEqualityPredicates(match.Patterns, match.Where)
 				memberships = extractIndexMembershipPredicates(match.Patterns, match.Where)
-				rangePredicates = extractIndexRangePredicates(match.Patterns, match.Where)
+				rangePredicates = match.rangePredicates(match.Where)
 			}
 			if match.Where != nil {
 				match.SpatialIndexPredicates = extractSpatialIndexPredicates(match.Patterns, match.Where)
@@ -4743,7 +4744,7 @@ func indexSeekCoversAtom(loweredDetails string, expression Expr, ctx *EvalCtx) b
 		}
 		return strings.Contains(loweredDetails, strings.ToLower(property.Key+" in "))
 	}
-	if binary.Op != "=" && binary.Op != "<" && binary.Op != "<=" && binary.Op != ">" && binary.Op != ">=" {
+	if binary.Op != "=" && binary.Op != "<" && binary.Op != "<=" && binary.Op != ">" && binary.Op != ">=" && !isTextSearchOperator(binary.Op) {
 		return false
 	}
 	valueTexts := func(value Expr) []string {
@@ -4793,7 +4794,7 @@ func indexSeekCoversAtom(loweredDetails string, expression Expr, ctx *EvalCtx) b
 	if property, ok := binary.L.(PropExpr); ok && contains(property, binary.Op, binary.R) {
 		return true
 	}
-	if property, ok := binary.R.(PropExpr); ok {
+	if property, ok := binary.R.(PropExpr); ok && !isTextSearchOperator(binary.Op) {
 		operator := map[string]string{"=": "=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}[binary.Op]
 		return contains(property, operator, binary.L)
 	}
@@ -11647,6 +11648,9 @@ func estimateSinglePropertyRangeSeekRows(property string, predicate IndexRangePr
 	if population == 0 || values.distinct == 0 {
 		return 0
 	}
+	if predicate.Operator == "STARTS WITH" {
+		return prefixSelectivity(predicate.Value) * float64(population)
+	}
 	bounds := compositeRangeBoundCount(predicate)
 	averageFrequency := float64(population) / float64(values.distinct)
 	estimate := (float64(population) - averageFrequency) * neo4jDefaultRangeSeekFactor / float64(bounds)
@@ -11659,6 +11663,23 @@ func estimateSinglePropertyRangeSeekRows(property string, predicate IndexRangePr
 		estimate /= float64(population)
 	}
 	return math.Min(float64(population), math.Max(0, estimate))
+}
+
+// prefixSelectivity returns the part of the values that Neo4j expects to start
+// with a text.
+func prefixSelectivity(prefix Expr) float64 {
+	if text, isText := prefix.(LitExpr); isText {
+		switch text.Val {
+		case "":
+			return 0.9
+		case nil:
+			return 0
+		}
+		if text, isText := text.Val.(string); isText && utf8.RuneCountInString(text) == 1 {
+			return 0.03
+		}
+	}
+	return 0.003
 }
 
 func isInclusiveRangeOperator(operator string) bool {
@@ -19264,22 +19285,18 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 						candidateDetails = fmt.Sprintf("%s:%s(%s) range index %s", node.Var, label, strings.Join(conditions, ", "), index.Name)
 					} else if label, property, predicate, value, seek := nodeSchemaRangeIndexProbeForRow(g, planningCtx, nil, node, c.RangeIndexPredicates[node.Var]); seek {
 						candidateOperator = "NodeIndexSeekByRange"
-						indexType := "RANGE"
-						if isTextSearchOperator(predicate.Operator) {
-							indexType = "TEXT"
-						}
-						if indexType == "TEXT" {
+						if predicate.TextIndex {
 							spatialEstimate = float64(len(g.NodeIDsByLabelPropText(label, property, predicate.Operator, value.(string))))
 						} else {
 							spatialEstimate = estimateSinglePropertyRangeSeekRows(property, predicate, indexedNodes(g, label))
 						}
 						boundText := exprText(predicate.Value)
-						if indexType == "TEXT" {
+						if isTextSearchOperator(predicate.Operator) {
 							boundText = fmt.Sprint(value)
 						}
-						candidateDetails = fmt.Sprintf("%s:%s(%s) range index local", node.Var, label, property+" "+predicate.Operator+" "+boundText)
+						candidateDetails = fmt.Sprintf("%s:%s(%s) range index local%s", node.Var, label, property+" "+predicate.Operator+" "+boundText, textIndexMark(predicate))
 						if predicate.SecondOperator != "" && predicate.SecondValue != nil {
-							candidateDetails = fmt.Sprintf("%s:%s(%s, %s %s %s) range index local", node.Var, label, property+" "+predicate.Operator+" "+boundText, property, predicate.SecondOperator, exprText(predicate.SecondValue))
+							candidateDetails = fmt.Sprintf("%s:%s(%s, %s %s %s) range index local%s", node.Var, label, property+" "+predicate.Operator+" "+boundText, property, predicate.SecondOperator, exprText(predicate.SecondValue), textIndexMark(predicate))
 						}
 					}
 					if len(candidateDetails) == 0 {
@@ -19352,23 +19369,19 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 							break
 						}
 						if typ, property, predicate, value, rangeSeek := relationshipSchemaRangeIndexProbeForRow(g, planningCtx, nil, relationship, c.RangeIndexPredicates[relationship.Var]); rangeSeek {
-							indexType := "RANGE"
-							if isTextSearchOperator(predicate.Operator) {
-								indexType = "TEXT"
-							}
 							relationshipEstimate := estimateSinglePropertyRangeSeekRows(property, predicate, indexedRelationships(g, typ))
-							if indexType == "TEXT" {
+							if predicate.TextIndex {
 								relationshipEstimate = float64(len(g.RelIDsByTypePropText(typ, property, predicate.Operator, value.(string))))
 							}
 							if cheaper(relationshipEstimate) {
 								candidateOperator = relationshipRangeSeekOperator(relationship.Dir)
 								boundText := exprText(predicate.Value)
-								if indexType == "TEXT" {
+								if isTextSearchOperator(predicate.Operator) {
 									boundText = fmt.Sprint(value)
 								}
-								candidateDetails = fmt.Sprintf("%s:%s(%s) range index local", relationship.Var, typ, property+" "+predicate.Operator+" "+boundText)
+								candidateDetails = fmt.Sprintf("%s:%s(%s) range index local%s", relationship.Var, typ, property+" "+predicate.Operator+" "+boundText, textIndexMark(predicate))
 								if predicate.SecondOperator != "" && predicate.SecondValue != nil {
-									candidateDetails = fmt.Sprintf("%s:%s(%s, %s %s %s) range index local", relationship.Var, typ, property+" "+predicate.Operator+" "+boundText, property, predicate.SecondOperator, exprText(predicate.SecondValue))
+									candidateDetails = fmt.Sprintf("%s:%s(%s, %s %s %s) range index local%s", relationship.Var, typ, property+" "+predicate.Operator+" "+boundText, property, predicate.SecondOperator, exprText(predicate.SecondValue), textIndexMark(predicate))
 								}
 								spatialEstimate = relationshipEstimate
 							}
@@ -19470,6 +19483,17 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 // is storage-local and is not part of Neo4j's operator details. Literal bounds
 // are rendered as deterministic auto-parameter names, while user parameters
 // and other expressions retain their source form.
+// textIndexDetails ends the details of a seek in a text index until
+// neoDisplayIndexDetails gives them their final form.
+const textIndexDetails = " range index local text"
+
+func textIndexMark(predicate IndexRangePredicate) string {
+	if predicate.TextIndex {
+		return " text"
+	}
+	return ""
+}
+
 func neoRangeIndexDetails(indexType, variable, element, property string, predicate IndexRangePredicate) string {
 	autoParameter := 0
 	formatBound := func(expression Expr) string {
@@ -19522,7 +19546,7 @@ func neoDisplayIndexDetails(query *Query, clauseIndex int, clause Clause, detail
 		return details
 	}
 	indexType := "RANGE"
-	if isTextSearchOperator(predicate.Operator) {
+	if strings.HasSuffix(details, textIndexDetails) {
 		indexType = "TEXT"
 	}
 	element := strings.Trim(details[separator+1:open], " `")

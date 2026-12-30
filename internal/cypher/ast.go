@@ -175,6 +175,7 @@ type IndexRangePredicate struct {
 	Value          Expr
 	SecondOperator string
 	SecondValue    Expr
+	TextIndex      bool // a text index finds the elements, or shall do so
 }
 
 type SpatialIndexPredicate struct {

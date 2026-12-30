@@ -2710,6 +2710,43 @@ func relationshipCompositeRangeCandidatesForPredicate(g *graph.Graph, typ, prope
 	})
 }
 
+// rangePredicates returns the conditions of a match that an ordered or a text
+// index can answer, for a condition in WHERE.
+func (c MatchClause) rangePredicates(where Expr) map[string]map[string]IndexRangePredicate {
+	predicates := extractIndexRangePredicates(c.Patterns, where)
+	for _, hint := range c.PlannerHints {
+		if hint.Kind != "INDEX" || hint.IndexType != "TEXT" {
+			continue
+		}
+		for _, property := range hint.Properties {
+			if predicate, found := predicates[hint.Variable][property]; found {
+				predicate.TextIndex = true
+				predicates[hint.Variable][property] = predicate
+			}
+		}
+	}
+	return predicates
+}
+
+// indexForRange chooses the index for a condition on a property. A range index
+// also finds the texts with a prefix, as they stand next to each other.
+func indexForRange(g *graph.Graph, entityType, token, property string, predicate *IndexRangePredicate) bool {
+	has := func(indexType string) bool {
+		_, found := g.IndexCatalog().FindPropertyIndexByHint(entityType, token, []string{property}, indexType)
+		return found
+	}
+	if !isTextSearchOperator(predicate.Operator) {
+		predicate.TextIndex = false
+		return has("RANGE")
+	}
+	if predicate.Operator == "STARTS WITH" && !(predicate.TextIndex && has("TEXT")) && has("RANGE") {
+		predicate.TextIndex = false
+		return true
+	}
+	predicate.TextIndex = true
+	return has("TEXT")
+}
+
 func isTextSearchOperator(operator string) bool {
 	return operator == "STARTS WITH" || operator == "ENDS WITH" || operator == "CONTAINS"
 }
@@ -2727,11 +2764,7 @@ func nodeSchemaRangeIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r row, ne Nod
 	sort.Strings(keys)
 	for _, key := range keys {
 		predicate := predicates[key]
-		indexType := "RANGE"
-		if isTextSearchOperator(predicate.Operator) {
-			indexType = "TEXT"
-		}
-		if _, ok := g.IndexCatalog().FindPropertyIndexByHint("NODE", ne.Labels[0], []string{key}, indexType); !ok {
+		if !indexForRange(g, "NODE", ne.Labels[0], key, &predicate) {
 			continue
 		}
 		value, err := evalIndexValue(r, ctx, predicate.Value)
@@ -2952,11 +2985,7 @@ func relationshipSchemaRangeIndexProbeForRow(g *graph.Graph, ctx *EvalCtx, r row
 	sort.Strings(keys)
 	for _, key := range keys {
 		predicate := predicates[key]
-		indexType := "RANGE"
-		if isTextSearchOperator(predicate.Operator) {
-			indexType = "TEXT"
-		}
-		if _, ok := g.IndexCatalog().FindPropertyIndexByHint("RELATIONSHIP", re.Types[0], []string{key}, indexType); !ok {
+		if !indexForRange(g, "RELATIONSHIP", re.Types[0], key, &predicate) {
 			continue
 		}
 		value, err := evalIndexValue(r, ctx, predicate.Value)
@@ -3260,9 +3289,10 @@ func extractIndexRangePredicates(patterns []Pattern, predicate Expr) map[string]
 				result[variable.Name] = map[string]IndexRangePredicate{}
 			}
 			predicate, already := result[variable.Name][prop.Key]
-			if !already {
+			if !already || op == "STARTS WITH" && predicate.Operator != op {
+				// A prefix finds fewer elements than other conditions.
 				result[variable.Name][prop.Key] = IndexRangePredicate{Operator: op, Value: value}
-			} else if predicate.SecondOperator == "" && (predicate.Operator[0] != op[0]) {
+			} else if predicate.SecondOperator == "" && predicate.Operator[0] != op[0] && !isTextSearchOperator(op) && !isTextSearchOperator(predicate.Operator) {
 				predicate.SecondOperator, predicate.SecondValue = op, value
 				result[variable.Name][prop.Key] = predicate
 			}
@@ -3501,7 +3531,7 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 				ids = g.NodeIDsByLabelProps(label, values)
 			} else if label, key, predicate, value, ok := nodeSchemaRangeIndexProbeForRow(g, ctx, fr.r, ne, ctx.rangeIndexPredicates[ne.Var]); ok {
 				indexProbed = true
-				if isTextSearchOperator(predicate.Operator) {
+				if predicate.TextIndex {
 					if text, ok := value.(string); ok {
 						var postingWork int64
 						var measured bool
@@ -3524,7 +3554,7 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 							return nil, err
 						}
 					}
-					if order.Desc && len(order.Properties) <= 1 && isTextSearchOperator(predicate.Operator) {
+					if order.Desc && len(order.Properties) <= 1 && predicate.TextIndex {
 						reverseIDs(ids)
 					}
 					if order.EarlyStopAfter > 0 && len(ids) > order.EarlyStopAfter {
@@ -4194,7 +4224,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			indexedRangeLookup = true
 			indexProbed = true
 			var ids []uint64
-			if isTextSearchOperator(predicate.Operator) {
+			if predicate.TextIndex {
 				if text, ok := value.(string); ok {
 					postingIDs, postingWork, measured := g.RelIDsByTypePropTextWithWork(typ, key, predicate.Operator, text)
 					ids = postingIDs

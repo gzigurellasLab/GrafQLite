@@ -231,7 +231,7 @@ func idsInRange(g *graph.Graph, ctx *EvalCtx, r row, node NodeElem) ([]uint64, b
 		return nil, false
 	}
 	label, key, predicate, value, found := nodeSchemaRangeIndexProbeForRow(g, ctx, r, node, ctx.rangeIndexPredicates[node.Var])
-	if !found || isTextSearchOperator(predicate.Operator) {
+	if !found || predicate.TextIndex {
 		return nil, false
 	}
 	return slices.Sorted(slices.Values(g.NodeIDsInRange(label, key, propertyRange(ctx, r, predicate, value)))), true
