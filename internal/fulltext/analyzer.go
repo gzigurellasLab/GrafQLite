@@ -20,16 +20,12 @@ type Token struct {
 // analyzer turns a text into terms.
 type analyzer struct {
 	split     func(string) []string
+	lower     func(string) string // nil for the usual lower case
 	keepCase  bool
 	fold      func(string) string // after the change to lower case
 	stopWords map[string]bool
+	spelling  func(string) string // the usual spelling of a word that is no stop word
 	stem      func(string) string
-}
-
-var languages = []string{
-	"arabic", "armenian", "basque", "brazilian", "bulgarian", "catalan", "cjk", "czech", "danish", "dutch",
-	"finnish", "galician", "greek", "hindi", "hungarian", "indonesian", "irish", "latvian", "lithuanian",
-	"norwegian", "persian", "portuguese", "romanian", "russian", "sorani", "swedish", "thai", "turkish",
 }
 
 var analyzers = func() map[string]analyzer {
@@ -45,16 +41,13 @@ var analyzers = func() map[string]analyzer {
 		"whitespace":             {split: splitJavaWhitespace, keepCase: true},
 		"unicode_whitespace":     {split: strings.Fields, keepCase: true},
 		"keyword":                {split: func(text string) []string { return []string{text} }, keepCase: true},
-		"german":                 {split: splitWords, stopWords: words(germanStopWords), stem: folded(germanLightStem)},
-		"french":                 {split: splitWords, stopWords: words(frenchStopWords), stem: folded(frenchLightStem)},
-		"italian":                {split: splitWords, stopWords: words(italianStopWords), stem: folded(italianLightStem)},
-		"spanish":                {split: splitWords, stopWords: words(spanishStopWords), stem: folded(spanishLightStem)},
 	}
 	for _, name := range []string{"url", "email", "url_or_email"} {
 		all[name] = analyzer{split: splitAddresses, stopWords: english}
 	}
-	for _, name := range languages {
-		all[name] = analyzer{split: splitWords}
+	for name, language := range languages {
+		language.split = splitWords
+		all[name] = language
 	}
 	return all
 }()
@@ -81,8 +74,11 @@ func IsAnalyzer(name string) bool {
 }
 
 // StopWords returns the words that an analyzer leaves out, in alphabetical
-// order.
+// order. Like Neo4j, it returns none for Dutch.
 func StopWords(name string) []string {
+	if name == "dutch" {
+		return nil
+	}
 	stopWords := analyzers[name].stopWords
 	list := make([]string, 0, len(stopWords))
 	for word := range stopWords {
@@ -110,8 +106,11 @@ func Analyze(name, text string) []Token {
 func (a analyzer) analyze(text string, position int) ([]Token, int) {
 	var tokens []Token
 	for _, word := range a.split(text) {
-		word = a.normalize(word) // the keyword of an empty text is a term too
+		word = a.changeCase(word) // the keyword of an empty text is a term too
 		if !a.stopWords[word] {
+			if a.spelling != nil {
+				word = a.spelling(word)
+			}
 			if a.stem != nil {
 				word = a.stem(word)
 			}
@@ -125,7 +124,20 @@ func (a analyzer) analyze(text string, position int) ([]Token, int) {
 // normalize does what the analyzer does with each character. The patterns of
 // a query are not analyzed further.
 func (a analyzer) normalize(text string) string {
-	if !a.keepCase {
+	text = a.changeCase(text)
+	if a.spelling != nil {
+		text = a.spelling(text)
+	}
+	return text
+}
+
+// changeCase changes the case of a text and removes what is no part of it.
+func (a analyzer) changeCase(text string) string {
+	switch {
+	case a.keepCase:
+	case a.lower != nil:
+		text = a.lower(text)
+	default:
 		text = strings.Map(unicode.ToLower, text)
 	}
 	if a.fold != nil {

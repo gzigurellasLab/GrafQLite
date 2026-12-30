@@ -6092,8 +6092,13 @@ analyzers `standard-no-stop-words`, `standard`, `standard-folding`, `english`,
 `classic`, `simple`, `stop`, `whitespace`, `unicode_whitespace`, `keyword`, `url`,
 `email` and `url_or_email`. As in Neo4j, each property has its own statistics, the
 analyzer of the index splits the texts, and the one of the call splits the query.
-The analyzers of other languages than English, French, German, Italian and
-Spanish split words, but do not find stems or leave out stop words yet.
+`TestStemsOfNeo4j` compares the stems of Danish, Dutch, Finnish, French, German,
+Hungarian, Irish, Italian, Norwegian, Romanian, Russian, Spanish, Swedish and
+Turkish words. The stop words and descriptions of all analyzers are those of
+Neo4j. The analyzers of the remaining languages leave out stop words, but do not
+find stems yet: Arabic, Armenian, Basque, Brazilian, Bulgarian, Catalan, CJK,
+Czech, Galician, Greek, Hindi, Indonesian, Latvian, Lithuanian, Persian,
+Portuguese, Sorani and Thai.
 
 Queries have the syntax of the classic parser of Lucene. `TestQueriesOfNeo4j`
 compares the results and the scores of 446 queries with those of Neo4j 5.26 and

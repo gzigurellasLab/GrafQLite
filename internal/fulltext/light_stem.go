@@ -7,11 +7,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// folded returns a stemmer that removes the accents of a word first.
-func folded(stem func(string) string) func(string) string {
-	return func(word string) string { return stem(foldAccents(word)) }
-}
-
 func foldAccents(word string) string {
 	word = norm.NFD.String(word)
 	var out strings.Builder
@@ -29,138 +24,199 @@ func foldAccents(word string) string {
 	return out.String()
 }
 
-func germanLightStem(word string) string {
-	if strings.HasSuffix(word, "ern") && len(word) > 5 {
-		return word[:len(word)-3]
-	}
-	if len(word) > 4 && strings.HasSuffix(word, "em") || len(word) > 4 && strings.HasSuffix(word, "en") || len(word) > 4 && strings.HasSuffix(word, "er") || len(word) > 4 && strings.HasSuffix(word, "es") {
-		return word[:len(word)-2]
-	}
-	if len(word) > 3 && strings.HasSuffix(word, "e") {
-		return word[:len(word)-1]
-	}
-	if len(word) > 3 && strings.HasSuffix(word, "s") && germanSTEnding(word[len(word)-2]) {
-		return word[:len(word)-1]
-	}
-	if len(word) > 5 && strings.HasSuffix(word, "est") {
-		return word[:len(word)-3]
-	}
-	if len(word) > 4 && (strings.HasSuffix(word, "er") || strings.HasSuffix(word, "en")) {
-		return word[:len(word)-2]
-	}
-	if len(word) > 4 && strings.HasSuffix(word, "st") && germanSTEnding(word[len(word)-3]) {
-		return word[:len(word)-2]
-	}
-	return word
+// The light stemmers follow the algorithms that Jacques Savoy published at the
+// University of Neuchâtel.
+
+// change is an ending of a word and what replaces it. The word must be longer
+// than the given length.
+type change struct {
+	longerThan int
+	from, to   string
 }
 
-func germanSTEnding(ch byte) bool {
-	return strings.ContainsRune("bdfghklmnt", rune(ch))
-}
-
-func frenchLightStem(word string) string {
-	if len(word) > 5 && strings.HasSuffix(word, "x") {
-		if len(word) > 4 && word[len(word)-3] == 'a' && word[len(word)-4] != 'e' {
-			word = word[:len(word)-2] + "l" + word[len(word)-1:]
+// changeEnding applies the first change that fits.
+func changeEnding(word []rune, changes []change) ([]rune, bool) {
+	for _, change := range changes {
+		if len(word) > change.longerThan && hasEnding(word, change.from) {
+			end := len(word) - len([]rune(change.from))
+			return append(word[:end:end], []rune(change.to)...), true
 		}
-		word = word[:len(word)-1]
 	}
-	if len(word) > 3 && strings.HasSuffix(word, "x") {
-		word = word[:len(word)-1]
-	}
-	if len(word) > 3 && strings.HasSuffix(word, "s") {
-		word = word[:len(word)-1]
-	}
-	if len(word) > 9 && strings.HasSuffix(word, "issement") {
-		word = word[:len(word)-6]
-		word = word[:len(word)-1] + "r"
-		return frenchLightNorm(word)
-	}
-	if len(word) > 8 && strings.HasSuffix(word, "issant") {
-		word = word[:len(word)-4]
-		word = word[:len(word)-1] + "r"
-		return frenchLightNorm(word)
-	}
-	if len(word) > 6 && strings.HasSuffix(word, "ement") {
-		word = word[:len(word)-4]
-		if len(word) > 3 && strings.HasSuffix(word, "ive") {
-			word = word[:len(word)-2] + "f"
+	return word, false
+}
+
+func hasEnding(word []rune, ending string) bool { return strings.HasSuffix(string(word), ending) }
+
+var plainVowels = strings.NewReplacer(
+	"à", "a", "á", "a", "â", "a", "ä", "a", "è", "e", "é", "e", "ê", "e", "ë", "e", "ì", "i", "í", "i", "î", "i", "ï", "i",
+	"ò", "o", "ó", "o", "ô", "o", "ö", "o", "ù", "u", "ú", "u", "û", "u", "ü", "u")
+
+// foldGerman writes the letters with an umlaut and the ß in the plain way. An
+// e after a, o or u is an umlaut too, except in ue after a vowel or a q.
+func foldGerman(word string) string {
+	var out []rune
+	const none, vowel, umlaut = 0, 1, 2
+	state := none
+	for _, r := range word {
+		switch r {
+		case 'a', 'o':
+			state = umlaut
+		case 'u':
+			if state == none {
+				state = umlaut
+			} else {
+				state = vowel
+			}
+		case 'e':
+			if state == umlaut {
+				state = vowel
+				continue
+			}
+			state = vowel
+		case 'i', 'q', 'y':
+			state = vowel
+		case 'ä', 'ö', 'ü':
+			r = map[rune]rune{'ä': 'a', 'ö': 'o', 'ü': 'u'}[r]
+			state = vowel
+		case 'ß':
+			out = append(out, 's')
+			r = 's'
+			state = none
+		default:
+			state = none
 		}
-		return frenchLightNorm(word)
+		out = append(out, r)
 	}
-	if len(word) > 8 && strings.HasSuffix(word, "ation") {
-		return frenchLightNorm(word[:len(word)-5])
-	}
-	if len(word) > 8 && strings.HasSuffix(word, "ition") {
-		return frenchLightNorm(word[:len(word)-5])
-	}
-	return frenchLightNorm(word)
+	return string(out)
 }
 
-func frenchLightNorm(word string) string {
-	if len(word) > 4 && strings.HasSuffix(word, "ie") {
-		word = word[:len(word)-2]
-	}
-	if len(word) > 4 && strings.HasSuffix(word, "r") {
-		word = word[:len(word)-1]
-	}
-	if len(word) > 4 && strings.HasSuffix(word, "e") {
-		word = word[:len(word)-1]
-	}
-	if len(word) > 4 && strings.HasSuffix(word, "e") {
-		word = word[:len(word)-1]
-	}
-	if len(word) > 5 && word[len(word)-1] == word[len(word)-2] {
-		word = word[:len(word)-1]
-	}
-	return word
+func germanLightStem(text string) string {
+	word := []rune(plainVowels.Replace(text))
+	word, _ = changeEnding(word, []change{
+		{5, "ern", ""}, {4, "em", ""}, {4, "en", ""}, {4, "er", ""}, {4, "es", ""}, {3, "e", ""},
+		{3, "bs", "b"}, {3, "ds", "d"}, {3, "fs", "f"}, {3, "gs", "g"}, {3, "hs", "h"}, {3, "ks", "k"}, {3, "ls", "l"},
+		{3, "ms", "m"}, {3, "ns", "n"}, {3, "ts", "t"},
+	})
+	word, _ = changeEnding(word, []change{
+		{5, "est", ""}, {4, "er", ""}, {4, "en", ""},
+		{4, "bst", "b"}, {4, "dst", "d"}, {4, "fst", "f"}, {4, "gst", "g"}, {4, "hst", "h"}, {4, "kst", "k"}, {4, "lst", "l"},
+		{4, "mst", "m"}, {4, "nst", "n"}, {4, "tst", "t"},
+	})
+	return string(word)
 }
 
-func italianLightStem(word string) string {
+func frenchLightStem(text string) string {
+	word := []rune(text)
+	if length := len(word); length > 5 && word[length-1] == 'x' {
+		if word[length-3] == 'a' && word[length-2] == 'u' && word[length-4] != 'e' {
+			word[length-2] = 'l'
+		}
+		word = word[:length-1]
+	}
+	word, _ = changeEnding(word, []change{{3, "x", ""}})
+	word, _ = changeEnding(word, []change{{3, "s", ""}})
+	word, done := changeEnding(word, []change{{9, "issement", "ir"}, {8, "issant", "ir"}})
+	if done {
+		return frenchLightNorm(string(word))
+	}
+	if word, done = changeEnding(word, []change{{6, "ement", "e"}}); done {
+		word, _ = changeEnding(word, []change{{3, "ive", "if"}})
+		return frenchLightNorm(string(word))
+	}
+	if word, done = changeEnding(word, []change{
+		{11, "ficatrice", "fier"}, {10, "ficateur", "fier"}, {9, "catrice", "quer"}, {8, "cateur", "quer"},
+		{8, "atrice", "er"}, {7, "ateur", "er"},
+	}); done {
+		return frenchLightNorm(string(word))
+	}
+	word, _ = changeEnding(word, []change{{6, "trice", "teur"}})
+	if word, done = changeEnding(word, []change{
+		{5, "ième", ""}, {7, "teuse", "ter"}, {6, "teur", "ter"}, {5, "euse", "eu"}, {8, "ère", "er"}, {7, "ive", "if"},
+		{4, "folle", "fou"}, {4, "molle", "mou"}, {9, "nnelle", "n"}, {9, "nnel", "n"},
+	}); done {
+		return frenchLightNorm(string(word))
+	}
+	word, _ = changeEnding(word, []change{{4, "ète", "et"}})
+	word, _ = changeEnding(word, []change{{8, "ique", ""}})
+	if word, done = changeEnding(word, []change{{8, "esse", "e"}, {7, "inage", "in"}}); done {
+		return frenchLightNorm(string(word))
+	}
+	if word, done = changeEnding(word, []change{{9, "isation", ""}}); done {
+		word, _ = changeEnding(word, []change{{5, "ual", "uel"}})
+		return frenchLightNorm(string(word))
+	}
+	word, _ = changeEnding(word, []change{{9, "isateur", ""}, {8, "ation", ""}, {8, "ition", ""}})
+	return frenchLightNorm(string(word))
+}
+
+var plainFrench = strings.NewReplacer("à", "a", "á", "a", "â", "a", "ô", "o", "è", "e", "é", "e", "ê", "e", "ù", "u", "û", "u",
+	"î", "i", "ç", "c")
+
+func frenchLightNorm(text string) string {
+	word := []rune(text)
+	if len(word) > 4 {
+		word = []rune(plainFrench.Replace(text))
+		single := word[:1]
+		for _, r := range word[1:] {
+			if r != single[len(single)-1] || !unicode.IsLetter(r) {
+				single = append(single, r)
+			}
+		}
+		word = single
+	}
+	word, _ = changeEnding(word, []change{{4, "ie", ""}})
+	if len(word) > 4 {
+		for _, ending := range []string{"r", "e", "e"} {
+			word, _ = changeEnding(word, []change{{0, ending, ""}})
+		}
+		if last := len(word) - 1; last > 0 && word[last] == word[last-1] && unicode.IsLetter(word[last]) {
+			word = word[:last]
+		}
+	}
+	return string(word)
+}
+
+func italianLightStem(text string) string {
+	word := []rune(text)
 	if len(word) < 6 {
-		return word
+		return text
 	}
-	switch word[len(word)-1] {
-	case 'e':
-		if word[len(word)-2] == 'i' || word[len(word)-2] == 'h' {
-			return word[:len(word)-2]
+	word, _ = changeEnding([]rune(plainVowels.Replace(text)), []change{
+		{0, "ie", ""}, {0, "he", ""}, {0, "e", ""}, {0, "hi", ""}, {0, "ii", ""}, {0, "i", ""}, {0, "ia", ""}, {0, "a", ""},
+		{0, "io", ""}, {0, "o", ""},
+	})
+	return string(word)
+}
+
+func spanishLightStem(text string) string {
+	word := []rune(text)
+	if len(word) < 5 {
+		return text
+	}
+	word, _ = changeEnding([]rune(plainVowels.Replace(text)), []change{
+		{0, "o", ""}, {0, "a", ""}, {0, "e", ""}, {0, "eses", "es"}, {0, "ces", "z"}, {0, "os", ""}, {0, "as", ""}, {0, "es", ""},
+	})
+	return string(word)
+}
+
+// withoutArticle returns a function that removes the short forms of words
+// before an apostrophe.
+func withoutArticle(list string) func(string) string {
+	articles := words(list)
+	return func(word string) string {
+		at := strings.IndexAny(word, "'’")
+		if at < 0 || !articles[word[:at]] {
+			return word
 		}
-		return word[:len(word)-1]
-	case 'i':
-		if word[len(word)-2] == 'h' || word[len(word)-2] == 'i' {
-			return word[:len(word)-2]
-		}
-		return word[:len(word)-1]
-	case 'a', 'o':
-		if word[len(word)-2] == 'i' {
-			return word[:len(word)-2]
-		}
-		return word[:len(word)-1]
-	default:
-		return word
+		_, size := firstRune(word[at:])
+		return word[at+size:]
 	}
 }
 
-func spanishLightStem(word string) string {
-	if len(word) < 5 {
-		return word
-	}
-	switch word[len(word)-1] {
-	case 'o', 'a', 'e':
-		return word[:len(word)-1]
-	case 's':
-		if strings.HasSuffix(word, "eses") {
-			return word[:len(word)-2]
-		}
-		if strings.HasSuffix(word, "ces") {
-			return word[:len(word)-3] + "z"
-		}
-		if word[len(word)-2] == 'o' || word[len(word)-2] == 'a' || word[len(word)-2] == 'e' {
-			return word[:len(word)-2]
-		}
-	}
-	return word
-}
+const (
+	frenchArticles  = `l m t qu n s j d c jusqu quoiqu lorsqu puisqu`
+	italianArticles = `c l all dall dell nell sull coll pell gl agl dagl degl negl sugl un m t s v d`
+)
 
 // likeASCII are characters without a decomposition that look like ASCII ones.
 var likeASCII = strings.NewReplacer(

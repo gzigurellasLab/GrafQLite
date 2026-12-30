@@ -86,7 +86,7 @@ func registerFulltextBuiltinsLocked() {
 				for _, word := range fulltext.StopWords(name) {
 					stopwords = append(stopwords, word)
 				}
-				rows = append(rows, []any{name, "Neo4j-compatible full-text analyzer", stopwords})
+				rows = append(rows, []any{name, fulltext.Description(name), stopwords})
 			}
 			return rows, nil
 		},
