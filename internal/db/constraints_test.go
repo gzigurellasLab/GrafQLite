@@ -2872,7 +2872,7 @@ func TestShowProceduresUsesLiveRegistry(t *testing.T) {
 			if row[2] != "WRITE" || row[7] != true || !argsOK || len(arguments) != 2 || !returnsOK || len(returns) != 6 {
 				t.Fatalf("reallocateNumberOfDatabases procedure metadata = %#v", row)
 			}
-			if arguments[0].(map[string]any)["name"] != "number" || arguments[0].(map[string]any)["type"] != "INTEGER" || arguments[1].(map[string]any)["name"] != "dryrun" || arguments[1].(map[string]any)["default"] != false {
+			if arguments[0].(map[string]any)["name"] != "number" || arguments[0].(map[string]any)["type"] != "INTEGER" || arguments[1].(map[string]any)["name"] != "dryrun" || arguments[1].(map[string]any)["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("reallocateNumberOfDatabases argument metadata = %#v", arguments)
 			}
 			foundReallocateNumberOfDatabases = true
@@ -2883,7 +2883,7 @@ func TestShowProceduresUsesLiveRegistry(t *testing.T) {
 			if row[2] != "WRITE" || row[7] != true || !argsOK || len(arguments) != 2 || !returnsOK || len(returns) != 6 {
 				t.Fatalf("reallocateDatabase procedure metadata = %#v", row)
 			}
-			if arguments[0].(map[string]any)["name"] != "database" || arguments[0].(map[string]any)["type"] != "STRING" || arguments[1].(map[string]any)["name"] != "dryrun" || arguments[1].(map[string]any)["default"] != false {
+			if arguments[0].(map[string]any)["name"] != "database" || arguments[0].(map[string]any)["type"] != "STRING" || arguments[1].(map[string]any)["name"] != "dryrun" || arguments[1].(map[string]any)["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("reallocateDatabase argument metadata = %#v", arguments)
 			}
 			foundReallocateDatabase = true
@@ -2894,7 +2894,7 @@ func TestShowProceduresUsesLiveRegistry(t *testing.T) {
 			if row[2] != "WRITE" || row[7] != true || !argsOK || len(arguments) != 3 || !returnsOK || len(returns) != 6 {
 				t.Fatalf("deallocateNumberOfDatabases procedure metadata = %#v", row)
 			}
-			if arguments[0].(map[string]any)["name"] != "server" || arguments[1].(map[string]any)["type"] != "INTEGER" || arguments[2].(map[string]any)["name"] != "dryrun" || arguments[2].(map[string]any)["default"] != false {
+			if arguments[0].(map[string]any)["name"] != "server" || arguments[1].(map[string]any)["type"] != "INTEGER" || arguments[2].(map[string]any)["name"] != "dryrun" || arguments[2].(map[string]any)["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("deallocateNumberOfDatabases argument metadata = %#v", arguments)
 			}
 			foundDeallocateNumberOfDatabases = true
@@ -2906,7 +2906,7 @@ func TestShowProceduresUsesLiveRegistry(t *testing.T) {
 				t.Fatalf("deallocateDatabaseFromServer procedure metadata = %#v", row)
 			}
 			optional := arguments[2].(map[string]any)
-			if optional["name"] != "dryrun" || optional["default"] != false {
+			if optional["name"] != "dryrun" || optional["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("deallocateDatabaseFromServer optional argument metadata = %#v", optional)
 			}
 			foundDeallocateDatabase = true
@@ -2921,7 +2921,7 @@ func TestShowProceduresUsesLiveRegistry(t *testing.T) {
 				t.Fatalf("deallocateDatabaseFromServers argument types = %#v", arguments)
 			}
 			optional := arguments[2].(map[string]any)
-			if optional["name"] != "dryrun" || optional["default"] != false {
+			if optional["name"] != "dryrun" || optional["default"] != "DefaultParameterValue{value=false, type=BOOLEAN}" {
 				t.Fatalf("deallocateDatabaseFromServers optional argument metadata = %#v", optional)
 			}
 			foundDeallocateDatabases = true

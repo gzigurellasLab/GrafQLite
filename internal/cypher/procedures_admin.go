@@ -330,7 +330,7 @@ func registerAdminBuiltinsLocked() {
 
 	routingTable := &Procedure{
 		Name:        "dbms.routing.getRoutingTable",
-		Description: "Returns Bolt endpoints for routing reads, writes, and future routing-table requests.",
+		Description: "Returns the advertised bolt capable endpoints for a given database, divided by each endpoint's capabilities. For example, an endpoint may serve read queries, write queries, and/or future `getRoutingTable` requests.",
 		Args: []ProcParam{
 			{Name: "context", Type: "MAP", Description: "Routing context, for example, routing policies."},
 			{Name: "database", Type: "STRING", Optional: true, Default: nil, HasDefault: true, Description: "The database to get a routing table for."},
@@ -339,7 +339,7 @@ func registerAdminBuiltinsLocked() {
 			{Name: "ttl", Type: "INTEGER", Description: "Time to live (in seconds) for the routing table."},
 			{Name: "servers", Type: "LIST<MAP>", Description: "Servers grouped by whether they are readers, writers, or routers."},
 		},
-		Mode: TxReadOnly, DisplayMode: "DBMS", Admin: true, BuiltIn: true,
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, BuiltIn: true,
 		Fn: func(_ *Tx, _ []any) ([][]any, error) {
 			return nil, fmt.Errorf("dbms.routing.getRoutingTable requires a DBMS routing context")
 		},
@@ -347,8 +347,8 @@ func registerAdminBuiltinsLocked() {
 	storeUnlocked(routingTable)
 	legacyRoutingTable := *routingTable
 	legacyRoutingTable.Name = "dbms.cluster.routing.getRoutingTable"
-	legacyRoutingTable.Description = "Deprecated alias for dbms.routing.getRoutingTable."
 	legacyRoutingTable.IsDeprecated = true
+	legacyRoutingTable.Options = map[string]any{"deprecated": true}
 	legacyRoutingTable.DeprecatedBy = "dbms.routing.getRoutingTable"
 	storeUnlocked(&legacyRoutingTable)
 
