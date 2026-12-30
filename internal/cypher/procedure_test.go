@@ -53,13 +53,11 @@ func TestCurrentUserProcedureRoleProjectionModes(t *testing.T) {
 
 func TestVectorQueryProceduresExposeDeprecationMetadata(t *testing.T) {
 	for _, name := range []string{"db.index.vector.queryNodes", "db.index.vector.queryRelationships"} {
-		deprecated, replacement, ok := ProcedureDeprecation(name)
-		if !ok || !deprecated || replacement != "SEARCH" {
-			t.Errorf("ProcedureDeprecation(%q) = %v, %q, %v; want true, SEARCH, true", name, deprecated, replacement, ok)
+		if procedure, ok := ProcedureForCypherVersion(name, "25"); !ok || !procedure.IsDeprecated || procedure.DeprecatedBy != "SEARCH" || procedure.Options["deprecated"] != true {
+			t.Errorf("%s in Cypher 25 = %#v, %v; want deprecated by SEARCH", name, procedure, ok)
 		}
-		options, ok := ProcedureOptions(name)
-		if !ok || options["deprecated"] != true {
-			t.Errorf("ProcedureOptions(%q) = %#v, %v; want deprecated=true", name, options, ok)
+		if procedure, ok := ProcedureForCypherVersion(name, "5"); !ok || procedure.IsDeprecated {
+			t.Errorf("%s in Cypher 5 = %#v, %v; want not deprecated", name, procedure, ok)
 		}
 	}
 }

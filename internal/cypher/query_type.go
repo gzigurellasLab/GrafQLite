@@ -65,7 +65,7 @@ func callsSchemaOrDBMSProcedure(query *Query) bool {
 	for _, clause := range query.Clauses {
 		switch value := clause.(type) {
 		case CallClause:
-			if mode, _ := ProcedureDisplayMode(value.Proc); mode == "DBMS" || mode == "SCHEMA" {
+			if procedure, ok := lookupProcedure(value.Proc); ok && (procedure.DisplayMode == "DBMS" || procedure.DisplayMode == "SCHEMA") {
 				return true
 			}
 		case UnionClause:

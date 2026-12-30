@@ -108,7 +108,7 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 		case "exists":
 			existsFunction = row[1] == "Predicate" && row[3] == "exists(input :: ANY) :: BOOLEAN" && row[10] == false && row[11] == nil
 		case "id":
-			idDeprecated = row[3] == "id(input :: NODE | RELATIONSHIP) :: INTEGER" && row[10] == true && row[11] == nil
+			idDeprecated = row[3] == "id(input :: NODE | RELATIONSHIP) :: INTEGER" && row[10] == true && row[11] == "elementId or consider using an application-generated id"
 		}
 	}
 	if !existsFunction {

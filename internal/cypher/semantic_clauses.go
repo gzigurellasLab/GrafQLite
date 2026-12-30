@@ -467,7 +467,7 @@ func analyzeClause(s *semScope, c Clause) error {
 			}
 		}
 	case CallClause:
-		if _, ok := procOutputs(v.Proc); !ok && !isBuiltinProcedure(v.Proc) {
+		if _, ok := lookupProcedureForVersion(v.Proc, s.cypherVersion); !ok {
 			return fmt.Errorf("cypher: procedure %q not found", v.Proc)
 		}
 		for _, a := range v.Args {

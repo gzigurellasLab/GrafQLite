@@ -77,11 +77,12 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		return d.showTable(functions, "FUNCTIONS", match[2], p)
 	}
 	if match := showProceduresRE.FindStringSubmatch(src); match != nil {
+		version, _ := p[cypher.CypherVersionParam].(string)
 		kind := "ALL"
 		if match[1] != "" {
 			kind = strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
 		}
-		return d.showTable(filterProcedureKind(d.showProcedures(), kind), "PROCEDURES", match[2], p)
+		return d.showTable(filterProcedureKind(showProcedures(version), kind), "PROCEDURES", match[2], p)
 	}
 	if match := showDatabasesRE.FindStringSubmatch(src); match != nil {
 		return d.showTable(d.showDatabases(), "", match[1], p)
