@@ -6,7 +6,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"math"
 	"math/big"
-	"time"
 )
 
 func arith(op string, a, b any) (any, error) {
@@ -24,8 +23,14 @@ func arith(op string, a, b any) (any, error) {
 				return sum, nil
 			}
 		}
-		if r, ok := temporalAddDuration(a, b, op == "-"); ok {
-			return r, nil
+		if _, ok := a.(DurationValue); ok && op == "+" {
+			a, b = b, a
+		}
+		if duration, ok := b.(DurationValue); ok && temporalTime(a) != nil {
+			if op == "-" {
+				duration = DurationValue{-duration.Months, -duration.Days, -duration.Seconds, -duration.Nanos}
+			}
+			return addToTemporal(a, duration)
 		}
 	}
 	// duration * number / duration / number.
@@ -179,70 +184,6 @@ func multiplyIntegers(a, b int64) (int64, bool) {
 	}
 	product := a * b
 	return product, product/b == a
-}
-
-// temporalAddDuration applies a duration to a temporal value (t + d / t - d),
-// or combines two durations. Returns ok=false when the operands are not a
-// temporal/duration pair.
-// addMonthsClamped adds whole months to t using Neo4j/Java semantics: the day of
-// month is clamped to the last valid day of the target month, so Jan 31 plus one
-// month yields Feb 29 (or Feb 28) rather than overflowing into March.
-func addMonthsClamped(t time.Time, months int) time.Time {
-	y, m, d := t.Date()
-	abs := y*12 + int(m-1) + months
-	if abs < 0 {
-		abs = 0 // defensive: keep within representable range
-	}
-	ny := abs / 12
-	nm := time.Month(abs%12) + 1
-	dim := daysInMonth(ny, nm)
-	if d > dim {
-		d = dim
-	}
-	return time.Date(ny, nm, d, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
-}
-
-func temporalAddDuration(a, b any, subtract bool) (any, bool) {
-	// temporal ± duration.
-	ta := temporalTime(a)
-	if ta == nil {
-		return nil, false
-	}
-	db, ok := b.(DurationValue)
-	if !ok {
-		return nil, false
-	}
-	t := *ta
-	if subtract {
-		db.Months = -db.Months
-		db.Days = -db.Days
-		db.Seconds = -db.Seconds
-		db.Nanos = -db.Nanos
-	}
-	if _, isDate := a.(DateValue); isDate {
-		// Neo4j DateValue.add: value.plusMonths(totalMonths()).plusDays(totalDays())
-		// where totalDays() = days + seconds/SECONDS_PER_DAY. The sub-day part
-		// (seconds within a day and nanos) is dropped.
-		t = addMonthsClamped(t, int(db.Months))
-		t = t.AddDate(0, 0, int(db.Days+db.Seconds/86400))
-	} else {
-		t = addMonthsClamped(t, int(db.Months))
-		t = t.AddDate(0, 0, int(db.Days))
-		t = t.Add(time.Duration(db.Seconds*1e9 + db.Nanos))
-	}
-	switch a.(type) {
-	case DateValue:
-		return DateValue{t: t}, true
-	case LocalDateTimeValue:
-		return LocalDateTimeValue{t: t}, true
-	case DateTimeValue:
-		return DateTimeValue{t: t}, true
-	case TimeValue:
-		return TimeValue{t: t}, true
-	case LocalTimeValue:
-		return LocalTimeValue{t: t}, true
-	}
-	return nil, false
 }
 
 // addDurations adds each part, or subtracts it.

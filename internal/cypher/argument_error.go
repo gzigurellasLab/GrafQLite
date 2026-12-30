@@ -24,3 +24,8 @@ func (e *TypeError) Error() string { return "cypher: " + e.message }
 func typeError(format string, arguments ...any) error {
 	return &TypeError{fmt.Sprintf(format, arguments...)}
 }
+
+// ArithmeticError marks a result that does not fit in its type.
+type ArithmeticError struct{ message string }
+
+func (e *ArithmeticError) Error() string { return "cypher: " + e.message }
