@@ -437,31 +437,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "format()") && strings.Contains(msg, "unquoted reserved character"):
 		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "vector.default_search_expansion_factor must be a finite number"):
-		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "indexprovider is not supported in cypher 25 point index options") ||
-		strings.Contains(msg, "invalid point index provider option"):
-		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "unsupported point index configuration key") ||
-		strings.Contains(msg, "point index configuration") && (strings.Contains(msg, "requires ") || strings.Contains(msg, "invalid coordinate")) ||
-		strings.Contains(msg, "point index minimum exceeds maximum") ||
-		strings.Contains(msg, "unsupported point index provider"):
-		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "'vector.") && strings.Contains(msg, "must be between") && strings.Contains(msg, "numeric value"):
-		return "Neo.ClientError.General.InvalidArguments"
-	case strings.Contains(msg, "unsupported vector similarity function"),
-		strings.Contains(msg, "unsupported vector quantization type"):
-		return "Neo.ClientError.General.InvalidArguments"
-	case strings.Contains(msg, "vector.dimensions must be an integer"),
-		strings.Contains(msg, "vector.hnsw.m must be an integer"),
-		strings.Contains(msg, "vector.hnsw.ef_construction must be an integer"),
-		strings.Contains(msg, "vector.default_search_expansion_factor must be a number"):
-		return "Neo.ClientError.General.InvalidArguments"
-	case strings.Contains(msg, "vector quantization type") && strings.Contains(msg, "conflicts with vector.quantization.enabled"):
-		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "unknown vector index configuration setting"),
-		strings.Contains(msg, "vector.quantization.enabled must be a boolean"):
-		return "Neo.ClientError.General.InvalidArguments"
 	case strings.Contains(msg, "type mismatch") && strings.Contains(msg, "expected node or relationship"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(strings.ToLower(msg), "type mismatch:"):
@@ -538,12 +513,8 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists"
 	case strings.Contains(msg, "constraint") && strings.Contains(msg, "does not exist"):
 		return "Neo.DatabaseError.Schema.ConstraintDropFailed"
-	case strings.Contains(msg, "index") && strings.Contains(msg, "already exists"):
-		return "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists"
 	case strings.Contains(msg, "no such index"):
 		return "Neo.ClientError.Schema.IndexNotFound"
-	case strings.Contains(msg, "index") && strings.Contains(msg, "does not exist"):
-		return "Neo.DatabaseError.Schema.IndexDropFailed"
 	case strings.Contains(msg, "unique constraint") || strings.Contains(msg, "constraint validation") || strings.Contains(msg, "constraint `") || strings.Contains(msg, "node key constraint"):
 		return "Neo.ClientError.Schema.ConstraintValidationFailed"
 	case strings.Contains(msg, "required the property") && strings.Contains(msg, "but was of type"):

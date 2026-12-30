@@ -140,24 +140,9 @@ func generatedConstraintName(constraint uniqueConstraint) string {
 }
 
 func (d *DB) schemaObjectCreateStatementByName(name string) string {
-	for _, index := range d.lookupIndexes {
-		if index.Name == name {
-			return schemaPropertyIndexCreateStatement(index)
-		}
-	}
-	for _, index := range d.indexes {
-		if index.Name == name {
-			return schemaPropertyIndexCreateStatement(index)
-		}
-	}
-	for _, index := range d.fulltext {
-		if index.Name == name {
-			return schemaFulltextIndexCreateStatement(index)
-		}
-	}
-	for _, index := range d.vector {
-		if index.Name == name {
-			return schemaVectorIndexCreateStatement(index)
+	for _, entry := range d.indexEntries() {
+		if entry.name == name && entry.owner == nil {
+			return entry.statement()
 		}
 	}
 	for _, constraint := range d.constraints {
@@ -177,42 +162,6 @@ func graphTypeConstraintCreateStatementByName(constraints []graphTypeConstraint,
 	return ""
 }
 
-func schemaPropertyIndexCreateStatement(index propertyIndex) string {
-	if strings.EqualFold(index.Type, "LOOKUP") {
-		entityType := strings.ToUpper(index.EntityType)
-		if entityType == "RELATIONSHIP" {
-			return "CREATE LOOKUP INDEX " + quoteCypherSchemaName(index.Name) + " IF NOT EXISTS FOR ()-[e]-() ON EACH type(e)"
-		}
-		return "CREATE LOOKUP INDEX " + quoteCypherSchemaName(index.Name) + " IF NOT EXISTS FOR (e) ON EACH labels(e)"
-	}
-	statement, err := topologyPropertyIndexStatement(index)
-	if err != nil {
-		return ""
-	}
-	if strings.EqualFold(index.Type, "POINT") && reflect.DeepEqual(index.IndexConfig, defaultPointIndexConfig()) {
-		if optionsAt := strings.Index(statement, " OPTIONS "); optionsAt >= 0 {
-			statement = statement[:optionsAt]
-		}
-	}
-	return statement
-}
-
-func schemaFulltextIndexCreateStatement(index graph.FulltextIndex) string {
-	statement, err := topologyFulltextIndexStatement(index)
-	if err != nil {
-		return ""
-	}
-	return statement
-}
-
-func schemaVectorIndexCreateStatement(index graph.VectorIndex) string {
-	statement, err := topologyVectorIndexStatement(index)
-	if err != nil {
-		return ""
-	}
-	return statement
-}
-
 func schemaConstraintCreateStatement(constraint uniqueConstraint) string {
 	statement, err := topologyConstraintStatement(constraint)
 	if err != nil {
@@ -227,7 +176,6 @@ var schemaNotificationQuotedOptionKeyRE = regexp.MustCompile("'([A-Za-z_][A-Za-z
 var schemaNotificationIntegerOptionRE = regexp.MustCompile(`(:\s*)([0-9]+)(\s*[,}])`)
 
 func schemaAlreadyExistsNotification(command, existing string) map[string]any {
-	existing = canonicalSchemaNotificationStatement(existing)
 	descriptionStatement := strings.TrimPrefix(existing, "CREATE ")
 	descriptionStatement = strings.Replace(descriptionStatement, " IF NOT EXISTS", "", 1)
 	if optionsAt := strings.Index(descriptionStatement, " OPTIONS "); optionsAt >= 0 {
@@ -466,188 +414,22 @@ func schemaTable(columns []string, rows [][]any) *cypher.Result {
 	return &cypher.Result{Columns: columns, Rows: rows, RawRows: rows}
 }
 
-func (d *DB) createIndex(idx propertyIndex) (string, error) {
-	if strings.EqualFold(idx.Type, "LOOKUP") {
-		return d.createLookupIndex(idx)
-	}
-	d.constraintsMu.Lock()
-	defer d.constraintsMu.Unlock()
-	if idx.EntityType == "" {
-		idx.EntityType = "NODE"
-	}
-	if strings.EqualFold(idx.Type, "POINT") {
-		idx.IndexConfig = effectivePointIndexConfig(idx.IndexConfig)
-	}
-	for _, existing := range d.indexes {
-		if samePropertyIndexSchema(existing, idx) {
-			if idx.IfNotExists {
-				return schemaPropertyIndexCreateStatement(existing), nil
-			}
-			return "", fmt.Errorf("index `%s` already exists", existing.Name)
-		}
-	}
-	if d.schemaObjectNameExists(idx.Name) {
-		if idx.IfNotExists {
-			return d.schemaObjectCreateStatementByName(idx.Name), nil
-		}
-		return "", fmt.Errorf("index `%s` already exists", idx.Name)
-	}
-	next := append(append([]propertyIndex(nil), d.indexes...), idx)
-	if err := persistIndexesTo(d.schemaStore, next); err != nil {
-		return "", err
-	}
-	d.indexes = next
-	d.catalog.SetPropertyIndexes(propertyIndexesForCatalog(next))
-	return "", nil
-}
-
-func (d *DB) createLookupIndex(idx propertyIndex) (string, error) {
-	d.constraintsMu.Lock()
-	defer d.constraintsMu.Unlock()
-	entityType := strings.ToUpper(strings.TrimSpace(idx.EntityType))
-	if entityType == "" {
-		entityType = "NODE"
-	}
-	if entityType != "NODE" && entityType != "RELATIONSHIP" {
-		return "", fmt.Errorf("invalid token lookup index entity type %q", idx.EntityType)
-	}
-	for _, existing := range d.lookupIndexes {
-		if strings.EqualFold(existing.EntityType, entityType) {
-			if idx.IfNotExists {
-				return schemaPropertyIndexCreateStatement(existing), nil
-			}
-			return "", fmt.Errorf("%s token lookup index `%s` already exists", strings.ToLower(entityType), existing.Name)
-		}
-	}
-	if idx.Name == "" {
-		id, err := randomServerID()
-		if err != nil {
-			return "", fmt.Errorf("generate token lookup index name: %w", err)
-		}
-		idx.Name = "gql_lookup_" + strings.ToLower(entityType) + "_" + strings.ReplaceAll(id, "-", "")[:8]
-	}
-	if d.schemaObjectNameExists(idx.Name) {
-		if idx.IfNotExists {
-			return d.schemaObjectCreateStatementByName(idx.Name), nil
-		}
-		return "", fmt.Errorf("index `%s` already exists", idx.Name)
-	}
-	idx.Type = "LOOKUP"
-	idx.EntityType = entityType
-	next := append(append([]propertyIndex(nil), d.lookupIndexes...), idx)
-	if err := persistSchemaListTo(d.schemaStore, lookupIndexesCatalogName, next); err != nil {
-		return "", err
-	}
-	d.lookupIndexes = next
-	return "", nil
-}
-
-func samePropertyIndexSchema(left, right propertyIndex) bool {
-	leftEntity, rightEntity := left.EntityType, right.EntityType
-	if leftEntity == "" {
-		leftEntity = "NODE"
-	}
-	if rightEntity == "" {
-		rightEntity = "NODE"
-	}
-	leftType, rightType := left.Type, right.Type
-	if leftType == "" {
-		leftType = "RANGE"
-	}
-	if rightType == "" {
-		rightType = "RANGE"
-	}
-	return leftEntity == rightEntity && leftType == rightType && left.Label == right.Label &&
-		left.RelationshipType == right.RelationshipType && left.Property == right.Property &&
-		reflect.DeepEqual(left.Properties, right.Properties) && reflect.DeepEqual(left.IndexConfig, right.IndexConfig)
-}
-
 // schemaObjectNameExists must be called with constraintsMu held. Neo4j index
 // names are unique across range, point, text, full-text, vector indexes, and
 // constraints, rather than independently within each catalog.
 func (d *DB) schemaObjectNameExists(name string) bool {
-	if d.schemaIndexNameExists(name) {
-		return true
-	}
-	for _, constraint := range d.constraints {
-		if constraint.Name == name {
-			return true
-		}
-	}
-	for _, constraint := range d.graphType.Constraints {
-		if constraint.Name == name {
-			return true
-		}
-	}
-	return false
+	return d.schemaIndexNameExists(name) || d.constraintNameExists(name)
+}
+
+func (d *DB) constraintNameExists(name string) bool {
+	return slices.ContainsFunc(d.constraints, func(constraint uniqueConstraint) bool { return constraint.Name == name }) ||
+		hasNamedGraphTypeConstraint(d.graphType.Constraints, name)
 }
 
 // schemaIndexNameExists must be called with constraintsMu held. Index names
 // share the same namespace as standalone and graph-type constraints.
 func (d *DB) schemaIndexNameExists(name string) bool {
-	for _, index := range d.lookupIndexes {
-		if index.Name == name {
-			return true
-		}
-	}
-	for _, index := range d.indexes {
-		if index.Name == name {
-			return true
-		}
-	}
-	for _, index := range d.fulltext {
-		if index.Name == name {
-			return true
-		}
-	}
-	for _, index := range d.vector {
-		if index.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func (d *DB) dropIndex(name string, ifExists bool) (bool, error) {
-	d.constraintsMu.Lock()
-	defer d.constraintsMu.Unlock()
-	lookupNext := make([]propertyIndex, 0, len(d.lookupIndexes))
-	lookupFound := false
-	for _, idx := range d.lookupIndexes {
-		if idx.Name == name {
-			lookupFound = true
-			continue
-		}
-		lookupNext = append(lookupNext, idx)
-	}
-	if lookupFound {
-		if err := persistSchemaListTo(d.schemaStore, lookupIndexesCatalogName, lookupNext); err != nil {
-			return false, err
-		}
-		d.lookupIndexes = lookupNext
-		return true, nil
-	}
-	next := make([]propertyIndex, 0, len(d.indexes))
-	found := false
-	for _, idx := range d.indexes {
-		if idx.Name == name {
-			found = true
-			continue
-		}
-		next = append(next, idx)
-	}
-	if !found {
-		if ifExists {
-			return false, nil
-		}
-		return false, fmt.Errorf("index `%s` does not exist", name)
-	}
-	if err := persistIndexesTo(d.schemaStore, next); err != nil {
-		return false, err
-	}
-	d.indexes = next
-	d.catalog.SetPropertyIndexes(propertyIndexesForCatalog(next))
-	return true, nil
+	return slices.ContainsFunc(d.indexEntries(), func(entry indexEntry) bool { return entry.name == name && entry.owner == nil })
 }
 
 func propertyIndexesForCatalog(indexes []propertyIndex) []graph.PropertyIndex {
@@ -709,118 +491,6 @@ func normalizeIndexConfig(source map[string]any) map[string]any {
 		}
 	}
 	return result
-}
-
-// dropAnyIndex implements Neo4j's generic DROP INDEX spelling.  The
-// type-specific forms remain available, but Neo4j accepts the generic form
-// for range, text, full-text, and vector indexes alike.
-func (d *DB) dropAnyIndex(name string, ifExists bool) (bool, error) {
-	d.constraintsMu.RLock()
-	fulltext := false
-	vector := false
-	for _, idx := range d.fulltext {
-		if idx.Name == name {
-			fulltext = true
-			break
-		}
-	}
-	if !fulltext {
-		for _, idx := range d.vector {
-			if idx.Name == name {
-				vector = true
-				break
-			}
-		}
-	}
-	d.constraintsMu.RUnlock()
-	if fulltext {
-		return d.dropFulltextIndex(name, ifExists)
-	}
-	if vector {
-		return d.dropVectorIndex(name, ifExists)
-	}
-	return d.dropIndex(name, ifExists)
-}
-
-func (d *DB) showIndexes() *cypher.Result {
-	d.constraintsMu.RLock()
-	defer d.constraintsMu.RUnlock()
-	columns := []string{"id", "name", "state", "populationPercent", "type", "entityType", "labelsOrTypes", "properties", "indexProvider", "owningConstraint", "lastRead", "readCount", "trackedSince", "options", "failureMessage", "createStatement"}
-	var rows [][]any
-	add := func(name, kind, entityType string, entities, properties []string, provider string, config map[string]any) []any {
-		if entityType == "" {
-			entityType = "NODE"
-		}
-		if config == nil {
-			config = map[string]any{}
-		}
-		var labelsOrTypes, propertyNames any
-		if kind != "LOOKUP" {
-			labelsOrTypes, propertyNames = anyStrings(entities), anyStrings(properties)
-		}
-		options := map[string]any{"indexConfig": config, "indexProvider": provider}
-		row := []any{
-			int64(len(rows)), name, "ONLINE", float64(100), kind, entityType, labelsOrTypes, propertyNames, provider,
-			nil, nil, nil, nil, options, "", showIndexCreateStatement(name, kind, entityType, entities, properties, config),
-		}
-		rows = append(rows, row)
-		return row
-	}
-	for _, idx := range d.indexes {
-		kind := idx.Type
-		if kind == "" {
-			kind = "RANGE"
-		}
-		entity := idx.Label
-		if idx.EntityType == "RELATIONSHIP" {
-			entity = idx.RelationshipType
-		}
-		properties := idx.Properties
-		if len(properties) == 0 {
-			properties = []string{idx.Property}
-		}
-		provider := map[string]string{"RANGE": "range-1.0", "TEXT": "text-2.0", "POINT": "point-1.0"}[kind]
-		add(idx.Name, kind, idx.EntityType, []string{entity}, properties, provider, cloneIndexConfig(idx.IndexConfig))
-	}
-	for _, idx := range d.fulltext {
-		analyzer := idx.Analyzer
-		if analyzer == "" {
-			analyzer = defaultFulltextAnalyzer
-		}
-		entities := idx.Labels
-		if idx.EntityType == "RELATIONSHIP" {
-			entities = idx.RelationshipTypes
-		}
-		add(idx.Name, "FULLTEXT", idx.EntityType, entities, idx.Properties, "fulltext-1.0", map[string]any{
-			"fulltext.analyzer": analyzer, "fulltext.eventually_consistent": idx.EventuallyConsistent,
-		})
-	}
-	for _, idx := range d.vector {
-		entities := idx.Labels
-		if len(entities) == 0 && idx.Label != "" {
-			entities = []string{idx.Label}
-		}
-		if idx.EntityType == "RELATIONSHIP" {
-			entities = idx.RelationshipTypes
-		}
-		properties := append([]string{idx.Property}, idx.FilterProperties...)
-		add(idx.Name, "VECTOR", idx.EntityType, entities, properties, "vector-2.0", showVectorIndexConfig(idx))
-	}
-	for _, idx := range d.lookupIndexes {
-		add(idx.Name, "LOOKUP", idx.EntityType, nil, nil, "token-lookup-1.0", nil)
-	}
-	// Neo4j also shows the range indexes that uniqueness and key constraints
-	// own. They are derived from the constraints and cannot be dropped alone.
-	for _, constraint := range d.constraints {
-		options := constraintShowOptions(constraint)
-		if options == nil {
-			continue
-		}
-		config, _ := options["indexConfig"].(map[string]any)
-		row := add(constraint.Name, "RANGE", constraint.EntityType, []string{constraint.Label}, constraintProperties(constraint), options["indexProvider"].(string), config)
-		row[9], row[15] = constraint.Name, showConstraintCreateStatement(constraint)
-	}
-	return schemaTable(columns, rows)
 }
 
 const (

@@ -41,7 +41,7 @@ func (d *DB) queryIndexCommand(query *cypher.Query, params cypher.Params) (*cyph
 		return nil, err
 	}
 	if command.Drop {
-		dropped, err := d.dropAnyIndex(command.Name, command.Conditional)
+		dropped, err := d.dropIndex(command.Name, command.Conditional)
 		recordSchemaChange(params, metric, dropped, err)
 		return schemaDropResult("INDEX", command.Name, dropped), err
 	}
@@ -52,7 +52,7 @@ func (d *DB) queryIndexCommand(query *cypher.Query, params cypher.Params) (*cyph
 	if err := checkRepeatedNames(command, version); err != nil {
 		return nil, err
 	}
-	existing, err := d.createCommandIndex(command, config)
+	existing, err := d.createCommandIndex(command, version, config)
 	recordSchemaChange(params, metric, existing == "", err)
 	result := &cypher.Result{}
 	if err == nil && existing != "" {
@@ -61,7 +61,7 @@ func (d *DB) queryIndexCommand(query *cypher.Query, params cypher.Params) (*cyph
 	return result, err
 }
 
-func (d *DB) createCommandIndex(command *cypher.SchemaCommand, config map[string]any) (existing string, err error) {
+func (d *DB) createCommandIndex(command *cypher.SchemaCommand, version string, config map[string]any) (existing string, err error) {
 	entityType := "NODE"
 	if command.Relationship {
 		entityType = "RELATIONSHIP"
@@ -73,11 +73,18 @@ func (d *DB) createCommandIndex(command *cypher.SchemaCommand, config map[string
 			return "", errors.New("the index has no generated name")
 		}
 	}
+	wanted := indexEntry{
+		name: name, kind: command.Kind, entityType: entityType, tokens: command.Tokens,
+		properties: command.Properties, filterProperties: command.FilterProperties,
+	}
+	d.constraintsMu.Lock()
+	defer d.constraintsMu.Unlock()
+	if existing, err := d.indexConflict(wanted, command.Conditional, tokenSeparator(version)); existing != "" || err != nil {
+		return existing, err
+	}
 	switch command.Kind {
 	case "FULLTEXT":
-		index := graph.FulltextIndex{
-			Name: name, Properties: command.Properties, EntityType: entityType, IfNotExists: command.Conditional,
-		}
+		index := graph.FulltextIndex{Name: name, Properties: command.Properties, EntityType: entityType}
 		index.Analyzer, _ = config["fulltext.analyzer"].(string)
 		index.EventuallyConsistent, _ = config["fulltext.eventually_consistent"].(bool)
 		if command.Relationship {
@@ -85,25 +92,27 @@ func (d *DB) createCommandIndex(command *cypher.SchemaCommand, config map[string
 		} else {
 			index.Labels, index.EntityType = command.Tokens, ""
 		}
-		return d.createFulltextIndex(index)
+		return "", d.addFulltextIndex(index)
 	case "VECTOR":
 		index := vectorIndexFromConfig(config)
-		index.Name, index.IfNotExists = name, command.Conditional
-		index.Property, index.FilterProperties = command.Properties[0], command.FilterProperties
+		index.Name, index.Property, index.FilterProperties = name, command.Properties[0], command.FilterProperties
 		if command.Relationship {
 			index.RelationshipTypes, index.EntityType = command.Tokens, entityType
 		} else {
 			index.Label, index.Labels = command.Tokens[0], command.Tokens
 		}
-		return d.createVectorIndex(index)
+		return "", d.addVectorIndex(index)
 	}
-	index := propertyIndex{Name: name, Type: command.Kind, EntityType: entityType, IfNotExists: command.Conditional}
+	index := propertyIndex{Name: name, Type: command.Kind, EntityType: entityType}
 	if len(config) != 0 {
 		index.IndexConfig = config
 	}
-	if len(command.Tokens) != 0 && command.Relationship {
+	if command.Kind == "LOOKUP" {
+		return "", d.setLookupIndexes(append(slices.Clone(d.lookupIndexes), index))
+	}
+	if command.Relationship {
 		index.RelationshipType = command.Tokens[0]
-	} else if len(command.Tokens) != 0 {
+	} else {
 		index.Label = command.Tokens[0]
 	}
 	if len(command.Properties) == 1 {
@@ -111,17 +120,16 @@ func (d *DB) createCommandIndex(command *cypher.SchemaCommand, config map[string
 	} else {
 		index.Properties = command.Properties
 	}
-	return d.createIndex(index)
+	if command.Kind == "POINT" {
+		index.IndexConfig = effectivePointIndexConfig(index.IndexConfig)
+	}
+	return "", d.setPropertyIndexes(append(slices.Clone(d.indexes), index))
 }
 
 // checkRepeatedNames rejects an index with the same label or property twice.
 func checkRepeatedNames(command *cypher.SchemaCommand, version string) error {
 	properties := append(slices.Clone(command.Properties), command.FilterProperties...)
-	separator := ":"
-	if version == "25" {
-		separator = "|"
-	}
-	schema := ":" + quoteSchemaNames(command.Tokens, separator) + " {" + quoteSchemaNames(properties, ", ") + "}"
+	schema := ":" + quoteSchemaNames(command.Tokens, tokenSeparator(version)) + " {" + quoteSchemaNames(properties, ", ") + "}"
 	if command.Relationship {
 		schema = "()-[" + schema + "]-()"
 	} else {
@@ -134,6 +142,14 @@ func checkRepeatedNames(command *cypher.SchemaCommand, version string) error {
 		return commandErrorf("Neo.ClientError.Schema.RepeatedPropertyInCompositeSchema", "Index on %s includes a property more than once.", schema)
 	}
 	return nil
+}
+
+// tokenSeparator stands between the labels of a schema in error messages.
+func tokenSeparator(version string) string {
+	if version == "25" {
+		return "|"
+	}
+	return ":"
 }
 
 func repeats(names []string) bool {
