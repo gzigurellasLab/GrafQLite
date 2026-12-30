@@ -49,20 +49,21 @@ const (
 	structBase     byte = 0xB0 // + field count (0..15), then a tag byte, then fields
 
 	// Bolt-level struct tags for graph / temporal / spatial values (value.go).
-	tagNode              byte = 'N' // NODE: [id:int, labels:list[string], props:map]
-	tagRelationship      byte = 'R' // RELATIONSHIP: [id:int, startNode:int, endNode:int, type:string, props:map]
-	tagPath              byte = 'P' // PATH: [nodes:list[node], rels:list[relationship]]
-	tagDate              byte = 'D' // DATE: [days:int]
-	tagTime              byte = 'T' // TIME (zoned): [nanosOfDay:int, offsetSeconds:int]
-	tagLocalTime         byte = 't' // LOCAL_TIME: [nanosOfDay:int]
-	tagLocalDateTime     byte = 'd' // LOCAL_DATETIME: [seconds:int, nanos:int]
-	tagZonedDateTime     byte = 'F' // ZONED_DATETIME (offset form): [localSeconds:int, nanos:int, offsetSeconds:int]
-	tagZonedDateTimeZone byte = 'f' // ZONED_DATETIME (zone-id form): [localSeconds:int, nanos:int, zone:string]
-	tagUTCDateTime       byte = 'I' // Bolt 5 UTC-patched offset form
-	tagUTCDateTimeZone   byte = 'i' // Bolt 5 UTC-patched named-zone form
-	tagDuration          byte = 'E' // DURATION: [months:int, days:int, seconds:int, nanos:int]
-	tagPoint2D           byte = 'X' // POINT: [pointType:int, coords:list[float], srid:int]
-	tagPoint3D           byte = 'Y' // POINT: [pointType:int, coords:list[float], srid:int]
+	tagNode                byte = 'N' // NODE: [id:int, labels:list[string], props:map]
+	tagRelationship        byte = 'R' // RELATIONSHIP: [id:int, startNode:int, endNode:int, type:string, props:map]
+	tagUnboundRelationship byte = 'r' // RELATIONSHIP in a path: [id:int, type:string, props:map]
+	tagPath                byte = 'P' // PATH: [nodes:list[node], rels:list[relationship]]
+	tagDate                byte = 'D' // DATE: [days:int]
+	tagTime                byte = 'T' // TIME (zoned): [nanosOfDay:int, offsetSeconds:int]
+	tagLocalTime           byte = 't' // LOCAL_TIME: [nanosOfDay:int]
+	tagLocalDateTime       byte = 'd' // LOCAL_DATETIME: [seconds:int, nanos:int]
+	tagZonedDateTime       byte = 'F' // ZONED_DATETIME (offset form): [localSeconds:int, nanos:int, offsetSeconds:int]
+	tagZonedDateTimeZone   byte = 'f' // ZONED_DATETIME (zone-id form): [localSeconds:int, nanos:int, zone:string]
+	tagUTCDateTime         byte = 'I' // Bolt 5 UTC-patched offset form
+	tagUTCDateTimeZone     byte = 'i' // Bolt 5 UTC-patched named-zone form
+	tagDuration            byte = 'E' // DURATION: [months:int, days:int, seconds:int, nanos:int]
+	tagPoint2D             byte = 'X' // POINT: [srid:int, x:float, y:float]
+	tagPoint3D             byte = 'Y' // POINT: [srid:int, x:float, y:float, z:float]
 )
 
 // errShort reports a truncated PackStream stream.
@@ -72,9 +73,6 @@ var errShort = errors.New("bolt: input is shorter than packstream structure")
 // not safe for concurrent use; each connection owns one.
 type Packer struct {
 	buf []byte
-	// utcDateTimes selects the DATETIME layout of Bolt 5, which counts seconds
-	// in UTC. Earlier versions count the seconds of the local clock.
-	utcDateTimes bool
 }
 
 func NewPacker() *Packer { return &Packer{buf: make([]byte, 0, 4096)} }

@@ -19,7 +19,7 @@ func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool
 	}
 	if !discard {
 		for _, row := range p.rows[p.off:end] {
-			s.sendRecord(w, row, p.major)
+			s.sendRecord(w, row, p.dialect)
 		}
 	}
 	p.off = end
@@ -76,12 +76,12 @@ func (s *Server) sendSuccessMap(w *bufio.Writer, m map[string]any) {
 }
 
 // sendRecord writes a RECORD message whose single field is the row's value list.
-func (s *Server) sendRecord(w *bufio.Writer, row []any, major byte) {
+func (s *Server) sendRecord(w *bufio.Writer, row []any, dialect bolt.Dialect) {
 	p := bolt.NewPacker()
 	p.PackStructStart(msgRecord, 1)
 	p.PackListStart(len(row))
 	for _, v := range row {
-		bolt.EncodeValueForVersion(p, v, major)
+		dialect.Encode(p, v)
 	}
 	s.flushMsg(w, p.Bytes())
 }

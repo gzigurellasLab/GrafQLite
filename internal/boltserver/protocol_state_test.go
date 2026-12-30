@@ -58,7 +58,7 @@ func (c *boltClient) ask(tag byte, fields ...any) boltAnswer {
 	packer := bolt.NewPacker()
 	packer.PackStructStart(tag, len(fields))
 	for _, field := range fields {
-		bolt.EncodeValueForVersion(packer, field, 5)
+		bolt.EncodeValue(packer, field)
 	}
 	writer := bufio.NewWriter(c.conn)
 	if err := bolt.WriteMessage(writer, packer.Bytes()); err != nil {

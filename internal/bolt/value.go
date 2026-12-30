@@ -2,228 +2,35 @@ package bolt
 
 import (
 	"fmt"
+	"maps"
+	"strconv"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-// NormalizeValue converts PackStream structs received as query parameters
-// into the engine's typed values. Neo4j drivers encode temporal and spatial
-// properties as Bolt structs; leaving them opaque would make an otherwise
-// valid SET/CREATE fail graph.ValidateValue.
-func NormalizeValue(v any) any {
-	switch x := v.(type) {
-	case *PackStruct:
-		return normalizeStruct(x)
-	case []any:
-		out := make([]any, len(x))
-		for i, item := range x {
-			out[i] = NormalizeValue(item)
-		}
-		return out
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for key, item := range x {
-			out[key] = NormalizeValue(item)
-		}
-		return out
-	default:
-		return v
-	}
+// Dialect is the layout of values that a connection negotiated.
+type Dialect struct {
+	// ElementIDs adds the element ids to nodes and relationships, from Bolt 5.
+	ElementIDs bool
+	// UTCDateTimes counts the seconds of a DATETIME in UTC, from Bolt 5 and in
+	// Bolt 4 with the patch "utc". Otherwise they are those of the local clock.
+	UTCDateTimes bool
 }
 
-func structInt(fields []any, index int) (int64, bool) {
-	if index < 0 || index >= len(fields) {
-		return 0, false
-	}
-	v, ok := fields[index].(int64)
-	return v, ok
+// DialectFor returns the layout of a major version of Bolt without patches.
+func DialectFor(major byte) Dialect {
+	return Dialect{ElementIDs: major >= 5, UTCDateTimes: major >= 5}
 }
 
-func normalizeStruct(s *PackStruct) any {
-	if s == nil {
-		return nil
-	}
-	for i, field := range s.Fields {
-		s.Fields[i] = NormalizeValue(field)
-	}
-	switch s.Tag {
-	case tagDate:
-		if days, ok := structInt(s.Fields, 0); ok {
-			return cypher.NewDateValue(time.Unix(days*86400, 0).UTC())
-		}
-	case tagTime:
-		if nanos, ok := structInt(s.Fields, 0); ok {
-			offset, _ := structInt(s.Fields, 1)
-			clock := time.Unix(0, nanos).UTC()
-			return cypher.NewTimeValue(cypher.WallClockIn(clock, time.FixedZone("", int(offset))))
-		}
-	case tagLocalTime:
-		if nanos, ok := structInt(s.Fields, 0); ok {
-			return cypher.NewLocalTimeValue(time.Unix(0, nanos).UTC())
-		}
-	case tagLocalDateTime:
-		if seconds, ok := structInt(s.Fields, 0); ok {
-			nanos, _ := structInt(s.Fields, 1)
-			return cypher.NewLocalDateTimeValue(time.Unix(seconds, nanos).UTC())
-		}
-	case tagZonedDateTime, tagUTCDateTime:
-		if seconds, ok := structInt(s.Fields, 0); ok {
-			nanos, _ := structInt(s.Fields, 1)
-			if offset, ok := structInt(s.Fields, 2); ok {
-				location := time.UTC
-				if offset != 0 {
-					location = time.FixedZone("", int(offset))
-				}
-				if s.Tag == tagZonedDateTime {
-					seconds -= offset
-				}
-				return cypher.NewDateTimeValue(time.Unix(seconds, nanos).In(location))
-			}
-			return cypher.NewDateTimeValue(time.Unix(seconds, nanos).UTC())
-		}
-	case tagZonedDateTimeZone, tagUTCDateTimeZone:
-		if len(s.Fields) >= 3 {
-			seconds, ok := structInt(s.Fields, 0)
-			if !ok {
-				break
-			}
-			nanos, _ := structInt(s.Fields, 1)
-			zone, _ := s.Fields[2].(string)
-			location, err := time.LoadLocation(zone)
-			if err != nil {
-				location = time.UTC
-			}
-			if s.Tag == tagZonedDateTimeZone {
-				return cypher.NewDateTimeValue(cypher.WallClockIn(time.Unix(seconds, nanos).UTC(), location))
-			}
-			return cypher.NewDateTimeValue(time.Unix(seconds, nanos).In(location))
-		}
-	case tagDuration:
-		months, mok := structInt(s.Fields, 0)
-		days, dok := structInt(s.Fields, 1)
-		seconds, sok := structInt(s.Fields, 2)
-		nanos, nok := structInt(s.Fields, 3)
-		if mok && dok && sok && nok {
-			return cypher.NewDurationValue(months, days, seconds, nanos)
-		}
-	case tagPoint2D:
-		if len(s.Fields) >= 2 {
-			// Neo4j's POINT2D wire layout is [srid, x, y]. The local
-			// encoder historically emits [pointType, [x, y], srid], so
-			// accept both layouts at the protocol boundary.
-			if len(s.Fields) >= 3 {
-				x, xok := numberFloat(s.Fields[1])
-				y, yok := numberFloat(s.Fields[2])
-				srid, sok := structInt(s.Fields, 0)
-				if xok && yok && sok {
-					return cypher.NewPointValueWithSRID(x, y, srid)
-				}
-			}
-			if coords, ok := s.Fields[1].([]any); ok && len(coords) >= 2 {
-				x, xok := numberFloat(coords[0])
-				y, yok := numberFloat(coords[1])
-				if xok && yok {
-					srid, _ := structInt(s.Fields, 2)
-					return cypher.NewPointValueWithSRID(x, y, srid)
-				}
-			}
-		}
-	case tagPoint3D:
-		if len(s.Fields) >= 4 {
-			srid, sok := structInt(s.Fields, 0)
-			x, xok := numberFloat(s.Fields[1])
-			y, yok := numberFloat(s.Fields[2])
-			z, zok := numberFloat(s.Fields[3])
-			if sok && xok && yok && zok {
-				return cypher.NewPoint3DValue(x, y, z, srid)
-			}
-		}
-	}
-	return s
-}
+// EncodeValue writes a value that is no entity and no DATETIME, whose layout is
+// the same in every version.
+func EncodeValue(p *Packer, v any) { DialectFor(5).Encode(p, v) }
 
-func numberFloat(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case int64:
-		return float64(n), true
-	default:
-		return 0, false
-	}
-}
-
-// encodeValue writes a single graphdb/Cypher value into p as the corresponding
-// PackStream structure, so that neo4j drivers decode it back to the matching type
-// (scalar, list, map, node, relationship, path, temporal or point).
-// EncodeValue is the exported entry point used by the Bolt server package to serialize a single value.
-func EncodeValue(p *Packer, v any) { encodeValue(p, v) }
-
-// EncodeValueForVersion uses the entity layout required by Bolt 4/5. Bolt 3
-// has three node fields and five relationship fields; newer versions append
-// the stable element id to each standalone entity.
-func EncodeValueForVersion(p *Packer, v any, major byte) {
-	p.utcDateTimes = major >= 5
-	if major < 4 {
-		encodeValue(p, v)
-		return
-	}
-	encodeValueVersion(p, v, major)
-}
-
-func encodeValueVersion(p *Packer, v any, major byte) {
-	switch x := v.(type) {
-	case *graph.Node:
-		encodeNodeVersion(p, x)
-	case *graph.Relationship:
-		encodeRelationshipVersion(p, x, major)
-	case cypher.PathValue:
-		encodePathVersion(p, x, major)
-	case []any:
-		p.PackListStart(len(x))
-		for _, item := range x {
-			encodeValueVersion(p, item, major)
-		}
-	case []string:
-		p.PackListStart(len(x))
-		for _, item := range x {
-			p.PackString(item)
-		}
-	case []int64:
-		p.PackListStart(len(x))
-		for _, item := range x {
-			p.PackInt(item)
-		}
-	case []float64:
-		p.PackListStart(len(x))
-		for _, item := range x {
-			p.PackFloat(item)
-		}
-	case graph.Float32List:
-		p.PackListStart(len(x))
-		for _, item := range x {
-			p.PackFloat(float64(item))
-		}
-	case graph.Vector:
-		coordinates := x.Coordinates()
-		p.PackListStart(len(coordinates))
-		for _, item := range coordinates {
-			encodeValueVersion(p, item, major)
-		}
-	case map[string]any:
-		p.PackMapStart(len(x))
-		for key, item := range x {
-			p.PackString(key)
-			encodeValueVersion(p, item, major)
-		}
-	default:
-		encodeValue(p, v)
-	}
-}
-
-func encodeValue(p *Packer, v any) {
+// Encode writes a Cypher value as the PackStream value that drivers read back
+// as the matching type.
+func (d Dialect) Encode(p *Packer, v any) {
 	switch x := v.(type) {
 	case nil:
 		p.PackNull()
@@ -231,6 +38,8 @@ func encodeValue(p *Packer, v any) {
 		p.PackBool(x)
 	case int64:
 		p.PackInt(x)
+	case int:
+		p.PackInt(int64(x))
 	case int32:
 		p.PackInt(int64(x))
 	case int16:
@@ -244,72 +53,46 @@ func encodeValue(p *Packer, v any) {
 	case string:
 		p.PackString(x)
 	case cypher.UUIDValue:
-		// Bolt/PackStream currently has no standardized UUID structure, so expose
-		// the canonical 8-4-4-4-12 representation at the protocol boundary.
-		p.PackString(x.String())
+		p.PackString(x.String()) // PackStream has no structure for it
 	case []byte:
 		p.PackBytes(x)
-	case *graph.Node:
-		encodeNode(p, x)
-	case *graph.Relationship:
-		encodeRelationship(p, x)
-	case cypher.PathValue:
-		encodePath(p, x)
 	case []any:
-		if encodeGraphValue(p, x) { // rendered path (or nested graph value) takes precedence over a plain list
-			return
-		}
-		p.PackListStart(len(x))
-		for _, el := range x {
-			encodeValue(p, el)
-		}
+		encodeList(d, p, x)
 	case []string:
-		p.PackListStart(len(x))
-		for _, el := range x {
-			p.PackString(el)
-		}
+		encodeList(d, p, x)
 	case []int64:
-		p.PackListStart(len(x))
-		for _, el := range x {
-			p.PackInt(el)
-		}
+		encodeList(d, p, x)
 	case []float64:
-		p.PackListStart(len(x))
-		for _, el := range x {
-			p.PackFloat(el)
-		}
+		encodeList(d, p, x)
 	case graph.Float32List:
-		p.PackListStart(len(x))
-		for _, el := range x {
-			p.PackFloat(float64(el))
-		}
+		encodeList(d, p, x)
 	case graph.Vector:
-		coordinates := x.Coordinates()
-		p.PackListStart(len(coordinates))
-		for _, el := range coordinates {
-			encodeValue(p, el)
-		}
+		encodeList(d, p, x.Coordinates())
 	case map[string]any:
-		if encodeGraphValue(p, x) { // rendered node/relationship takes precedence over a plain map
-			return
-		}
-		p.PackMapStart(len(x))
-		// Keys are packed in insertion order if possible; maps have no stable
-		// order in Go, but Neo4j only requires key/value pairs, not ordering.
-		for k, val := range x {
-			p.PackString(k)
-			encodeValue(p, val)
-		}
+		d.encodeMap(p, x)
+	case *graph.Node:
+		d.encodeNode(p, x)
+	case *graph.Relationship:
+		d.encodeRelationship(p, x)
+	case cypher.PathValue:
+		d.encodePath(p, x)
 	case cypher.DateValue:
-		encodeDate(p, x.Time())
+		p.PackStructStart(tagDate, 1)
+		p.PackInt(floorDiv(x.Time().UTC().Unix(), secondsPerDay))
 	case cypher.TimeValue:
-		encodeTime(p, x.Time())
+		_, offset := x.Time().Zone()
+		p.PackStructStart(tagTime, 2)
+		p.PackInt(nanoOfDay(x.Time()))
+		p.PackInt(int64(offset))
 	case cypher.LocalTimeValue:
-		encodeLocalTime(p, x.Time())
+		p.PackStructStart(tagLocalTime, 1)
+		p.PackInt(nanoOfDay(x.Time()))
 	case cypher.LocalDateTimeValue:
-		encodeLocalDateTime(p, x.Time())
+		p.PackStructStart(tagLocalDateTime, 2) // the clock is stored as UTC
+		p.PackInt(x.Time().Unix())
+		p.PackInt(int64(x.Time().Nanosecond()))
 	case cypher.DateTimeValue:
-		encodeZonedDateTime(p, x.Time())
+		d.encodeDateTime(p, x.Time())
 	case cypher.DurationValue:
 		p.PackStructStart(tagDuration, 4)
 		p.PackInt(x.Months)
@@ -319,76 +102,44 @@ func encodeValue(p *Packer, v any) {
 	case cypher.PointValue:
 		encodePoint(p, x)
 	default:
-		// Last-resort fallback: render as its canonical string so a value is never
-		// silently dropped. Known graphdb scalars are all handled above; this only
-		// guards against unexpected dynamic types.
-		p.PackString(toString(v))
+		p.PackString(fmt.Sprint(v))
 	}
 }
 
-func toString(v any) string {
-	if v == nil {
-		return ""
-	}
-	switch s := v.(type) {
-	case string:
-		return s
-	default:
-		return "<" + typeName(v) + ">"
+func encodeList[T any](d Dialect, p *Packer, items []T) {
+	p.PackListStart(len(items))
+	for _, item := range items {
+		d.Encode(p, item)
 	}
 }
 
-func typeName(v any) string {
-	type namer interface{ String() string }
-	if _, ok := v.(error); ok {
-		return "error"
-	}
-	if nm, ok := v.(namer); ok {
-		return nm.String()
-	}
-	switch v.(type) {
-	case int64:
-		return "int"
-	default:
-		return "value"
+func (d Dialect) encodeMap(p *Packer, m map[string]any) {
+	p.PackMapStart(len(m))
+	for key, value := range m {
+		p.PackString(key)
+		d.Encode(p, value)
 	}
 }
 
-// encodeNode emits STRUCT('N') [id:int, labels:list[string], props:map].
-func encodeNode(p *Packer, n *graph.Node) {
-	p.PackStructStart(tagNode, 3)
+func elementID(id uint64) string { return strconv.FormatInt(int64(id), 10) }
+
+func (d Dialect) encodeNode(p *Packer, n *graph.Node) {
+	fields := 3
+	if d.ElementIDs {
+		fields = 4
+	}
+	p.PackStructStart(tagNode, fields)
 	p.PackInt(int64(n.ID))
-	p.PackListStart(len(n.Labels))
-	for _, l := range n.Labels {
-		p.PackString(l)
+	encodeList(d, p, n.Labels)
+	d.encodeMap(p, n.Props)
+	if d.ElementIDs {
+		p.PackString(elementID(n.ID))
 	}
-	encodeProps(p, n.Props)
 }
 
-func encodeNodeVersion(p *Packer, n *graph.Node) {
-	p.PackStructStart(tagNode, 4)
-	p.PackInt(int64(n.ID))
-	p.PackListStart(len(n.Labels))
-	for _, l := range n.Labels {
-		p.PackString(l)
-	}
-	encodeProps(p, n.Props)
-	p.PackString(entityElementID(n.ID))
-}
-
-// encodeRelationship emits STRUCT('R') [id:int, startNode:int, endNode:int, type:string, props:map].
-func encodeRelationship(p *Packer, r *graph.Relationship) {
-	p.PackStructStart(tagRelationship, 5)
-	p.PackInt(int64(r.ID))
-	p.PackInt(int64(r.Start))
-	p.PackInt(int64(r.End))
-	p.PackString(r.Type)
-	encodeProps(p, r.Props)
-}
-
-func encodeRelationshipVersion(p *Packer, r *graph.Relationship, major byte) {
-	fields := 6
-	if major >= 5 {
+func (d Dialect) encodeRelationship(p *Packer, r *graph.Relationship) {
+	fields := 5
+	if d.ElementIDs {
 		fields = 8
 	}
 	p.PackStructStart(tagRelationship, fields)
@@ -396,229 +147,302 @@ func encodeRelationshipVersion(p *Packer, r *graph.Relationship, major byte) {
 	p.PackInt(int64(r.Start))
 	p.PackInt(int64(r.End))
 	p.PackString(r.Type)
-	encodeProps(p, r.Props)
-	p.PackString(entityElementID(r.ID))
-	if major >= 5 {
-		p.PackString(entityElementID(r.Start))
-		p.PackString(entityElementID(r.End))
+	d.encodeMap(p, r.Props)
+	if d.ElementIDs {
+		p.PackString(elementID(r.ID))
+		p.PackString(elementID(r.Start))
+		p.PackString(elementID(r.End))
 	}
 }
 
-func entityElementID(id uint64) string { return fmt.Sprintf("%d", int64(id)) }
-
-// encodePathVersion keeps the compact relationship entries required by the
-// Bolt PATH structure while using the negotiated standalone node layout.
-func encodePathVersion(p *Packer, path cypher.PathValue, major byte) {
-	if major < 4 {
-		encodePath(p, path)
-		return
-	}
+// encodePath writes the nodes and the relationships of a path once each, and
+// its steps. A step is the number of a relationship, which counts from 1 and
+// is negative against its direction, and the index of the node it leads to.
+func (d Dialect) encodePath(p *Packer, path cypher.PathValue) {
 	var nodes []*graph.Node
-	var rels []*graph.Relationship
-	for _, el := range path {
-		switch value := el.(type) {
+	var relationships []*graph.Relationship
+	nodeIndex, relationshipIndex := map[uint64]int{}, map[uint64]int{}
+	steps := []int64{}
+	current := uint64(0)
+	for _, element := range path {
+		switch element := element.(type) {
 		case *graph.Node:
-			nodes = append(nodes, value)
+			if _, seen := nodeIndex[element.ID]; !seen {
+				nodeIndex[element.ID] = len(nodes)
+				nodes = append(nodes, element)
+			}
+			if len(steps) != 0 {
+				steps = append(steps, int64(nodeIndex[element.ID]))
+			}
+			current = element.ID
 		case *graph.Relationship:
-			rels = append(rels, value)
-		}
-	}
-	nodeIdx := make(map[uint64]int, len(nodes))
-	for i, n := range nodes {
-		if _, ok := nodeIdx[n.ID]; !ok {
-			nodeIdx[n.ID] = i
-		}
-	}
-	relIdx := make(map[uint64]int, len(rels))
-	for i, r := range rels {
-		if _, ok := relIdx[r.ID]; !ok {
-			relIdx[r.ID] = i
+			if _, seen := relationshipIndex[element.ID]; !seen {
+				relationshipIndex[element.ID] = len(relationships)
+				relationships = append(relationships, element)
+			}
+			step := int64(relationshipIndex[element.ID]) + 1
+			if element.Start != current {
+				step = -step
+			}
+			steps = append(steps, step)
 		}
 	}
 	p.PackStructStart(tagPath, 3)
-	p.PackListStart(len(nodes))
-	for _, n := range nodes {
-		encodeNodeVersion(p, n)
-	}
-	p.PackListStart(len(rels))
-	for _, r := range rels {
-		if major >= 5 {
-			p.PackStructStart('r', 4)
-			p.PackInt(int64(r.ID))
-			p.PackString(r.Type)
-			encodeProps(p, r.Props)
-			p.PackString(fmt.Sprintf("%d", r.ID))
-		} else {
-			encodeRelNode(p, map[string]any{"id": int64(r.ID), "type": r.Type, "properties": r.Props})
+	encodeList(d, p, nodes)
+	p.PackListStart(len(relationships))
+	for _, r := range relationships {
+		fields := 3
+		if d.ElementIDs {
+			fields = 4
+		}
+		p.PackStructStart(tagUnboundRelationship, fields)
+		p.PackInt(int64(r.ID))
+		p.PackString(r.Type)
+		d.encodeMap(p, r.Props)
+		if d.ElementIDs {
+			p.PackString(elementID(r.ID))
 		}
 	}
-	steps := make([]int64, 0, len(rels)*2)
-	for i, r := range rels {
-		if i+1 >= len(nodes) {
-			break
-		}
-		idx := int64(relIdx[r.ID]) + 1
-		if r.Start != nodes[i].ID || r.End != nodes[i+1].ID {
-			idx = -idx
-		}
-		steps = append(steps, idx, int64(nodeIdx[nodes[i+1].ID]))
-	}
-	p.PackListStart(len(steps))
-	for _, step := range steps {
-		p.PackInt(step)
-	}
+	encodeList(d, p, steps)
 }
 
-// encodePath emits STRUCT('P') [nodes:list[node], rels:list[relationship], indexes:list<int]].
-// graphdb stores a path as an alternating list of nodes and relationships. The Bolt
-// form deduplicates nodes/relationships by identity and encodes the traversal with
-// signed relationship indices (positive = natural start->end direction).
-func encodePath(p *Packer, path cypher.PathValue) {
-	// Separate into ordered nodes and relationships: [n0, r0, n1, r1, ...].
-	var nodes []*graph.Node
-	var rels []*graph.Relationship
-	for i := 0; i < len(path); i++ {
-		switch el := path[i].(type) {
-		case *graph.Node:
-			nodes = append(nodes, el)
-		case *graph.Relationship:
-			rels = append(rels, el)
-		}
-	}
+const (
+	secondsPerDay = 86400
+	nanosPerDay   = secondsPerDay * int64(time.Second)
+	maxOffset     = 18 * 3600
+	// The dates of Neo4j have years from -999999999 to 999999999.
+	minEpochDay, maxEpochDay = -365243219162, 365241780471
+)
 
-	nodeIdx := make(map[uint64]int, len(nodes))
-	for i, n := range nodes {
-		if _, ok := nodeIdx[n.ID]; !ok {
-			nodeIdx[n.ID] = i
-		}
+func floorDiv(a, b int64) int64 {
+	quotient := a / b
+	if a%b < 0 {
+		quotient--
 	}
-	relIdx := make(map[uint64]int, len(rels))
-	for i, r := range rels {
-		if _, ok := relIdx[r.ID]; !ok {
-			relIdx[r.ID] = i
-		}
-	}
-
-	p.PackStructStart(tagPath, 3)
-	// nodes
-	p.PackListStart(len(nodes))
-	for _, n := range nodes {
-		encodeNode(p, n)
-	}
-	// rels
-	p.PackListStart(len(rels))
-	for _, r := range rels {
-		encodeRelationship(p, r)
-	}
-	// indexes: pairs [relni, nextNodeIndex] for each relationship in order.
-	if len(nodes) == 0 || len(rels) == 0 {
-		p.PackListStart(0) // a single node (or empty) path has no traversal steps
-		return
-	}
-	steps := make([]int64, 0, len(rels)*2)
-	for i, r := range rels {
-		cur := nodes[i].ID
-		next := nodes[i+1].ID
-		idx := int64(relIdx[r.ID]) + 1 // 1-based index into the rel list
-		if r.Start == cur && r.End == next {
-			steps = append(steps, idx) // natural direction: start->end
-		} else if r.End == cur && r.Start == next {
-			steps = append(steps, -idx) // reversed: end->start
-		} else {
-			// Defensive: fall back to natural direction.
-			steps = append(steps, idx)
-		}
-		steps = append(steps, int64(nodeIdx[next]))
-	}
-	p.PackListStart(len(steps))
-	for _, s := range steps {
-		p.PackInt(s)
-	}
+	return quotient
 }
 
-// encodeProps emits a property map. Node/relationship props are graph.Properties
-// (map[string]any); values may themselves be temporals/lists, so recurse via
-// encodeValue.
-func encodeProps(p *Packer, props graph.Properties) {
-	m := make(map[string]any, len(props))
-	for k, v := range props {
-		m[k] = v
-	}
-	p.PackMapStart(len(m))
-	for k, v := range m {
-		p.PackString(k)
-		encodeValue(p, v)
-	}
+func nanoOfDay(t time.Time) int64 {
+	hour, minute, second := t.Clock()
+	return int64(hour*3600+minute*60+second)*int64(time.Second) + int64(t.Nanosecond())
 }
 
-// --- Temporal encoders -------------------------------------------------------
-
-func encodeDate(p *Packer, t time.Time) {
-	days := int64(t.UTC().Unix()) / 86400
-	p.PackStructStart(tagDate, 1)
-	p.PackInt(days)
-}
-
-func encodeTime(p *Packer, t time.Time) {
-	nanosOfDay := int64(t.Hour()*3600+t.Minute()*60+t.Second())*int64(time.Second) + int64(t.Nanosecond())
-	_, off := t.Zone()
-	p.PackStructStart(tagTime, 2)
-	p.PackInt(nanosOfDay)
-	p.PackInt(int64(off))
-}
-
-func encodeLocalTime(p *Packer, t time.Time) {
-	nanosOfDay := int64(t.Hour()*3600+t.Minute()*60+t.Second())*int64(time.Second) + int64(t.Nanosecond())
-	p.PackStructStart(tagLocalTime, 1)
-	p.PackInt(nanosOfDay)
-}
-
-func encodeLocalDateTime(p *Packer, t time.Time) {
-	// graphdb stores localdatetimes anchored to UTC representing the wall clock.
-	sec := int64(t.UTC().Unix())
-	nano := int64(t.Nanosecond())
-	p.PackStructStart(tagLocalDateTime, 2)
-	p.PackInt(sec)
-	p.PackInt(nano)
-}
-
-func encodeZonedDateTime(p *Packer, t time.Time) {
+func (d Dialect) encodeDateTime(p *Packer, t time.Time) {
 	zone, offset := t.Zone()
 	seconds, offsetTag, zoneTag := t.Unix(), tagUTCDateTime, tagUTCDateTimeZone
-	if !p.utcDateTimes {
+	if !d.UTCDateTimes {
 		seconds, offsetTag, zoneTag = seconds+int64(offset), tagZonedDateTime, tagZonedDateTimeZone
 	}
-	location := t.Location()
-	if location != time.UTC && location.String() != "" && zone != "UTC" {
-		p.PackStructStart(zoneTag, 3)
-		p.PackInt(seconds)
-		p.PackInt(int64(t.Nanosecond()))
-		p.PackString(location.String())
-		return
+	name := t.Location().String()
+	named := t.Location() != time.UTC && name != "" && zone != "UTC"
+	tag := offsetTag
+	if named {
+		tag = zoneTag
 	}
-	p.PackStructStart(offsetTag, 3)
+	p.PackStructStart(tag, 3)
 	p.PackInt(seconds)
 	p.PackInt(int64(t.Nanosecond()))
-	p.PackInt(int64(offset))
+	if named {
+		p.PackString(name)
+	} else {
+		p.PackInt(int64(offset))
+	}
 }
 
-// encodePoint emits the official Bolt spatial layout: [srid, x, y] for 2D
-// (STRUCT X) and [srid, x, y, z] for 3D (STRUCT Y).
-func encodePoint(p *Packer, pt cypher.PointValue) {
-	srid := pt.SRID
+func encodePoint(p *Packer, point cypher.PointValue) {
+	srid := point.SRID
 	if srid == 0 {
 		srid = 7203
 	}
-	if pt.HasZ {
-		p.PackStructStart(tagPoint3D, 4)
-		p.PackInt(srid)
-		p.PackFloat(pt.X)
-		p.PackFloat(pt.Y)
-		p.PackFloat(pt.Z)
-		return
+	coordinates := []float64{point.X, point.Y}
+	tag := tagPoint2D
+	if point.HasZ {
+		tag, coordinates = tagPoint3D, append(coordinates, point.Z)
 	}
-	p.PackStructStart(tagPoint2D, 3)
+	p.PackStructStart(tag, 1+len(coordinates))
 	p.PackInt(srid)
-	p.PackFloat(pt.X)
-	p.PackFloat(pt.Y)
+	for _, coordinate := range coordinates {
+		p.PackFloat(coordinate)
+	}
+}
+
+// Decode turns the structures in a value that a client sent into Cypher
+// values. The errors have the text of Neo4j.
+func (d Dialect) Decode(v any) (any, error) {
+	switch x := v.(type) {
+	case *PackStruct:
+		return d.decodeStruct(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			value, err := d.Decode(item)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = value
+		}
+		return out, nil
+	case map[string]any:
+		out := maps.Clone(x)
+		for key, item := range x {
+			value, err := d.Decode(item)
+			if err != nil {
+				return nil, err
+			}
+			out[key] = value
+		}
+		return out, nil
+	default:
+		return v, nil
+	}
+}
+
+// structFields reads the fields of a structure in order. It keeps the first
+// error, after which the fields are zero.
+type structFields struct {
+	fields []any
+	err    error
+}
+
+func (s *structFields) next(want string) any {
+	if s.err != nil {
+		return nil
+	}
+	field := s.fields[0]
+	s.fields = s.fields[1:]
+	if got := packStreamType(field); got != want {
+		s.err = fmt.Errorf("Unexpected type: Expected %s but got %s", want, got)
+		return nil
+	}
+	return field
+}
+
+func (s *structFields) integer() int64 { n, _ := s.next("INT").(int64); return n }
+func (s *structFields) float() float64 { f, _ := s.next("FLOAT").(float64); return f }
+func (s *structFields) text() string   { t, _ := s.next("STRING").(string); return t }
+
+// check records an error if a value is outside its limits.
+func (s *structFields) check(name string, value, low, high int64) {
+	if s.err == nil && (value < low || value > high) {
+		s.err = fmt.Errorf("Invalid value for %s (valid values %d - %d): %d", name, low, high, value)
+	}
+}
+
+func packStreamType(v any) string {
+	switch v.(type) {
+	case nil:
+		return "NONE"
+	case bool:
+		return "BOOLEAN"
+	case int64:
+		return "INT"
+	case float64:
+		return "FLOAT"
+	case string:
+		return "STRING"
+	case []byte:
+		return "BYTES"
+	case []any:
+		return "LIST"
+	case map[string]any:
+		return "MAP"
+	default:
+		return "STRUCT"
+	}
+}
+
+func (d Dialect) decodeStruct(s *PackStruct) (any, error) {
+	size := map[byte]int{
+		tagDate: 1, tagTime: 2, tagLocalTime: 1, tagLocalDateTime: 2, tagDuration: 4, tagPoint2D: 3, tagPoint3D: 4,
+	}
+	if d.UTCDateTimes {
+		size[tagUTCDateTime], size[tagUTCDateTimeZone] = 3, 3
+	} else {
+		size[tagZonedDateTime], size[tagZonedDateTimeZone] = 3, 3
+	}
+	want, known := size[s.Tag]
+	if !known {
+		return nil, fmt.Errorf("Unexpected struct tag: 0x%02X", s.Tag)
+	}
+	if len(s.Fields) != want {
+		return nil, fmt.Errorf("Illegal struct size: Expected struct to be %d fields but got %d", want, len(s.Fields))
+	}
+	f := &structFields{fields: s.Fields}
+	value, err := decodeFields(s.Tag, f)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return value, err
+}
+
+func decodeFields(tag byte, f *structFields) (any, error) {
+	switch tag {
+	case tagDate:
+		day := f.integer()
+		f.check("EpochDay", day, minEpochDay, maxEpochDay)
+		return cypher.NewDateValue(time.Unix(day*secondsPerDay, 0).UTC()), nil
+	case tagTime:
+		nanos, offset := f.integer(), f.integer()
+		f.check("ZoneOffset", offset, -maxOffset, maxOffset)
+		clock := time.Unix(0, nanos-floorDiv(nanos, nanosPerDay)*nanosPerDay).UTC()
+		return cypher.NewTimeValue(cypher.WallClockIn(clock, offsetZone(offset))), nil
+	case tagLocalTime:
+		nanos := f.integer()
+		f.check("NanoOfDay", nanos, 0, nanosPerDay-1)
+		return cypher.NewLocalTimeValue(time.Unix(0, nanos).UTC()), nil
+	case tagLocalDateTime:
+		return cypher.NewLocalDateTimeValue(f.instant()), nil
+	case tagUTCDateTime, tagZonedDateTime:
+		t, offset := f.instant(), f.integer()
+		f.check("ZoneOffset", offset, -maxOffset, maxOffset)
+		if tag == tagZonedDateTime {
+			return cypher.NewDateTimeValue(cypher.WallClockIn(t, offsetZone(offset))), nil
+		}
+		return cypher.NewDateTimeValue(t.In(offsetZone(offset))), nil
+	case tagUTCDateTimeZone, tagZonedDateTimeZone:
+		t, name := f.instant(), f.text()
+		location, ok := cypher.ZoneByID(name)
+		if f.err != nil {
+			return nil, f.err
+		}
+		if !ok {
+			return nil, fmt.Errorf("Illegal value for field \"tz_id\": Illegal zone identifier: %q", name)
+		}
+		if tag == tagZonedDateTimeZone {
+			return cypher.NewDateTimeValue(cypher.WallClockIn(t, location)), nil
+		}
+		return cypher.NewDateTimeValue(t.In(location)), nil
+	case tagDuration:
+		months, days, seconds, nanos := f.integer(), f.integer(), f.integer(), f.integer()
+		carry := floorDiv(nanos, int64(time.Second))
+		return cypher.NewDurationValue(months, days, seconds+carry, nanos-carry*int64(time.Second)), nil
+	default:
+		srid := f.integer()
+		coordinates := make([]float64, len(f.fields))
+		for i := range coordinates {
+			coordinates[i] = f.float()
+		}
+		if f.err != nil {
+			return nil, f.err
+		}
+		point, err := cypher.PointFromSRID(srid, coordinates...)
+		if err != nil {
+			return nil, fmt.Errorf("Illegal value for field \"coords\": %w", err)
+		}
+		return point, nil
+	}
+}
+
+// instant reads seconds and nanoseconds since 1970.
+func (s *structFields) instant() time.Time {
+	seconds, nanos := s.integer(), s.integer()
+	s.check("EpochDay", floorDiv(seconds, secondsPerDay), minEpochDay, maxEpochDay)
+	return time.Unix(seconds, nanos).UTC()
+}
+
+func offsetZone(offset int64) *time.Location {
+	if offset == 0 {
+		return time.UTC
+	}
+	return time.FixedZone("", int(offset))
 }
