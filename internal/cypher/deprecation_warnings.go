@@ -27,7 +27,8 @@ func (p *parser) noteDeprecated(offset int, status func(version string) map[stri
 }
 
 // DeprecationWarnings returns a notification for each use of a deprecated
-// function, procedure or syntax. The version is that of a query that names none.
+// function, procedure or syntax, and for each procedure whose output will
+// change. The version is that of a query that names none.
 func DeprecationWarnings(query *Query, version string) []any {
 	if query == nil {
 		return nil
@@ -53,11 +54,15 @@ func DeprecationWarnings(query *Query, version string) []any {
 			"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
 			"_classification": "DEPRECATION", "_severity": "WARNING",
 		}
+		if status["neo4j_code"] == nil {
+			status["neo4j_code"] = "Neo.ClientNotification.Statement.FeatureDeprecationWarning"
+			status["title"] = "This feature is deprecated and will be removed in future versions."
+		} else {
+			record["_classification"] = "GENERIC"
+		}
 		if use.offset != wholeQuery {
 			record["_position"] = NotificationPosition(query.text, use.offset)
 		}
-		status["neo4j_code"] = "Neo.ClientNotification.Statement.FeatureDeprecationWarning"
-		status["title"] = "This feature is deprecated and will be removed in future versions."
 		status["diagnostic_record"] = record
 		warnings = append(warnings, status)
 	}
@@ -85,6 +90,16 @@ func removedStatus(old, description string) map[string]any {
 	}
 }
 
+func changedOutputStatus(procedure, warning string) map[string]any {
+	return map[string]any{
+		"gql_status": "01N62", "neo4j_code": "Neo.ClientNotification.Procedure.ProcedureWarning",
+		"title":       "The query used a procedure that generated a warning.",
+		"description": "The query used a procedure that generated a warning. (" + warning + ")",
+		"status_description": "warn: procedure or function execution warning. Execution of the procedure " +
+			procedure + "() generated the warning " + warning,
+	}
+}
+
 func deprecatedID(version string) map[string]any {
 	if version != "25" {
 		return removedStatus("id", "The query used a deprecated function: `id`.")
@@ -95,6 +110,9 @@ func deprecatedID(version string) map[string]any {
 
 func deprecatedProcedure(name string) func(string) map[string]any {
 	return func(version string) map[string]any {
+		if version != "25" && (name == "db.schema.nodeTypeProperties" || name == "db.schema.relTypeProperties") {
+			return changedOutputStatus(name, "The field `propertyTypes` will change output format in the next major version.")
+		}
 		procedure, found := ProcedureForCypherVersion(name, version)
 		if !found || !procedure.IsDeprecated {
 			return nil
