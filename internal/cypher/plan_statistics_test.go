@@ -172,6 +172,8 @@ func TestStartNodesDoNotChangeResults(t *testing.T) {
 			catalog.SetPropertyIndexes([]graph.PropertyIndex{
 				{Name: "a", EntityType: "NODE", Label: "A", Type: "RANGE", Property: "id"},
 				{Name: "b", EntityType: "NODE", Label: "B", Type: "RANGE", Property: "k"},
+				{Name: "n", EntityType: "RELATIONSHIP", RelationshipType: "N", Type: "RANGE", Property: "w"},
+				{Name: "m", EntityType: "RELATIONSHIP", RelationshipType: "M", Type: "RANGE", Property: "w"},
 			})
 			g.SetIndexCatalog(catalog)
 		}
@@ -179,10 +181,10 @@ func TestStartNodesDoNotChangeResults(t *testing.T) {
 	}
 	plain, indexed := build(false), build(true)
 	nodes := []string{"()", "(%s)", "(%s:A)", "(%s:A {id: 4})", "(%s:B {k: 1})", "(%s:A {id: 2})"}
-	relationships := []string{"-[%s:N]->", "<-[%s:N]-", "-[%s]-", "-[%s:M|N]->", "-[%s:N*1..2]->", "<-[%s*0..2]-"}
+	relationships := []string{"-[%s:N {w: 6}]->", "<-[%s:M {w: 7}]-", "-[%s:N]->", "<-[%s:N]-", "-[%s]-", "-[%s:M|N]->", "-[%s:N*1..2]->", "<-[%s*0..2]-"}
 	random := rand.New(rand.NewPCG(3, 4))
 	name := func(pattern, variable string) string { return strings.ReplaceAll(pattern, "%s", variable) }
-	for range 1500 {
+	for range 3000 {
 		var pattern strings.Builder
 		pattern.WriteString(name(nodes[random.IntN(len(nodes))], "a"))
 		returned := []string{"[x IN nodes(p) | id(x)] AS nodes", "[x IN relationships(p) | id(x)] AS relationships"}
@@ -205,10 +207,13 @@ func TestStartNodesDoNotChangeResults(t *testing.T) {
 		if strings.HasPrefix(text, "()") {
 			text = "(a" + text[1:]
 		}
-		prefix := []string{"MATCH p = ", "MATCH (b:A {id: 4}) MATCH p = ", "MATCH (z:B) OPTIONAL MATCH p = ", "UNWIND [2, 4] AS i MATCH (a:A {id: i}) MATCH p = "}[random.IntN(4)]
+		prefix := []string{"MATCH ", "MATCH p = ", "MATCH (b:A {id: 4}) MATCH p = ", "MATCH (z:B) OPTIONAL MATCH p = ", "UNWIND [2, 4] AS i MATCH (a:A {id: i}) MATCH p = "}[random.IntN(5)]
 		if strings.HasPrefix(prefix, "UNWIND") && strings.Contains(text, "(b") {
 			text = strings.ReplaceAll(text, "{k: 1}", "{k: i - 2}")
 			text += []string{"", " WHERE b.k = i - 2", " WHERE b.id = i", " WHERE b.k IN [i - 3, 0]", " WHERE b.k >= i - 3 AND b.id > i"}[random.IntN(5)]
+		}
+		if prefix == "MATCH " {
+			returned = append(returned[2:], "id(a) AS a")
 		}
 		query := prefix + text + " RETURN " + strings.Join(returned, ", ")
 		if random.IntN(3) == 0 {
@@ -350,6 +355,50 @@ func TestValuesOfEarlierClausesSeekInIndexes(t *testing.T) {
 			t.Errorf("%s = %s, want %s", query, got, want)
 		}
 		if engine.reads > 100 {
+			t.Errorf("%s reads %d elements", query, engine.reads)
+		}
+	}
+}
+
+// A match reads only the relationships that their index finds.
+func TestMatchesReadRelationshipsFromTheirIndex(t *testing.T) {
+	g, engine := ringGraph(t, 5000)
+	params := Params{"w": int64(5), "rows": []any{map[string]any{"w": int64(5)}, map[string]any{}}}
+	for query, want := range map[string]string{
+		"MATCH (a)-[r:N {w: 5}]->(b) RETURN a.id, b.id":                                                "[[5 6]]",
+		"MATCH (a)<-[r:N {w: $w}]-(b) RETURN a.id, b.id":                                               "[[6 5]]",
+		"MATCH (a)-[r:N {w: 5}]-(b) RETURN a.id, b.id":                                                 "[[5 6] [6 5]]",
+		"MATCH (a)-[:N {w: 5}]->(b) RETURN a.id, b.id":                                                 "[[5 6]]",
+		"MATCH ()-[r:N]->() WHERE r.w = 5 RETURN r.w":                                                  "[[5]]",
+		"MATCH ()-[r:N]->() WHERE r.w IN [5, 7, null, 5] RETURN r.w":                                   "[[5] [7]]",
+		"MATCH ()-[r:N]->() WHERE r.w = 5 OR r.w = 7 RETURN r.w":                                       "[[5] [7]]",
+		"MATCH ()-[r:N]->() WHERE r.w = null RETURN r.w":                                               "[]",
+		"MATCH ()-[r:N {w: null}]->() RETURN r.w":                                                      "[]",
+		"MATCH (a:A)-[r:N]->(b:B) WHERE r.w = 9 RETURN a.id, b.id":                                     "[[9 10]]",
+		"MATCH (a:B)-[r:N]->(b:B) WHERE r.w = 9 RETURN a.id, b.id":                                     "[]",
+		"MATCH (a:A)-[r:N]->(b {id: 6}) WHERE r.w = 5 RETURN a.id":                                     "[[5]]",
+		"MATCH p = ()-[r:N {w: 5}]->() RETURN [n IN nodes(p) | n.id]":                                  "[[[5 6]]]",
+		"UNWIND [5, 7] AS i MATCH ()-[r:N]->() WHERE r.w = i RETURN r.w":                               "[[5] [7]]",
+		"UNWIND $rows AS row MATCH ()-[r:N {w: row.w}]->() RETURN r.w":                                 "[[5]]",
+		"UNWIND [4997, 4998] AS i MATCH ()-[r:N]->() WHERE r.w > i RETURN r.w":                         "[[4998] [4999] [4999]]",
+		"MATCH ()-[r:N]->() WHERE r.w > 4997 RETURN r.w ORDER BY r.w DESC":                             "[[4999] [4998]]",
+		"OPTIONAL MATCH ()-[r:N {w: -1}]->() RETURN r.w":                                               "[[<nil>]]",
+		"MATCH (a:A {id: 5}) MATCH ()-[r:N]->(b) WHERE r.w = a.id + 1 RETURN b.id":                     "[[7]]",
+		"MATCH (a:A {group: 5})-[r:N {w: 5}]->(b) RETURN a.id":                                         "[[5]]",
+		"MATCH (a:A {id: 5})-[r:N {w: 5}]->(b) RETURN a.id":                                            "[[5]]",
+		"MATCH (a)-[r:N {w: 5}]->(b)-[:N]->(c) RETURN a.id, b.id, c.id":                                "[[5 6 7]]",
+		"MATCH (a)-[:N]->(b)-[r:N]->(c)-[:N]->(d) WHERE r.w = 5 RETURN a.id, b.id, c.id, d.id":         "[[4 5 6 7]]",
+		"MATCH (a)-[q]->(b)-[r]->(c) WHERE id(r) = 5 RETURN a.id, id(q), c.id":                         "[[4 4 6]]",
+		"MATCH (a)-[q]-(b)-[r]-(c) WHERE id(r) = 5 RETURN a.id, b.id, c.id ORDER BY a.id":              "[[4 5 6] [7 6 5]]",
+		"MATCH (a)-[q*1..2]->(b)-[r]->(c) WHERE id(r) = 5 RETURN a.id, [x IN q | id(x)] ORDER BY a.id": "[[3 [3 4]] [4 [4]]]",
+		"MATCH ()-[r:N {w: 5}]->(), ()-[q:N {w: 6}]->() RETURN r.w, q.w":                               "[[5 6]]",
+		"MATCH ()-[r:N {w: 5}]->(), ()-[q:N {w: 5}]->() RETURN r.w, q.w":                               "[]",
+	} {
+		engine.reads = 0
+		if got := fmt.Sprint(runP(t, g, query, params).Rows); got != want {
+			t.Errorf("%s = %s, want %s", query, got, want)
+		}
+		if engine.reads > 200 {
 			t.Errorf("%s reads %d elements", query, engine.reads)
 		}
 	}

@@ -1,12 +1,9 @@
 package cypher
 
 import (
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // IDPredicate is a predicate of WHERE that gives the identifiers of the nodes
@@ -242,86 +239,6 @@ func (ctx *EvalCtx) idsOf(variable string, r row) ([]uint64, bool) {
 		return nil, false
 	}
 	return predicate.ids(ctx, r)
-}
-
-// matchRelationshipByID matches a pattern with one relationship that WHERE
-// gives the identifiers of.
-func matchRelationshipByID(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, pattern Pattern) ([]matchFrame, bool, error) {
-	if len(ctx.idPredicates) == 0 || !seeksRelationshipByID(pattern) {
-		return nil, false, nil
-	}
-	start := pattern.Elements[0].(NodeElem)
-	relationship := pattern.Elements[1].(RelElem)
-	end := pattern.Elements[2].(NodeElem)
-	candidates := make([][]uint64, len(frames))
-	for i, frame := range frames {
-		for _, name := range matchBoundVars(nil, []Pattern{pattern}) {
-			if _, bound := frame.r[name]; bound {
-				return nil, false, nil
-			}
-		}
-		ids, known := ctx.idsOf(relationship.Var, frame.r)
-		if !known {
-			return nil, false, nil
-		}
-		candidates[i] = ids
-	}
-	var matched []matchFrame
-	for i, frame := range frames {
-		for _, id := range candidates[i] {
-			if err := ctx.checkCancelled(); err != nil {
-				return nil, true, err
-			}
-			rel := g.Rel(id)
-			ctx.recordDBHits(1)
-			if ctx.matchPatternHits != nil {
-				ctx.matchPatternHits.RelationshipIndexDBHits++
-			}
-			if rel == nil || !relMatches(rel, relationship, frame.r, ctx) {
-				continue
-			}
-			ends := [][2]uint64{{rel.Start, rel.End}}
-			if relationship.Dir == DirIncoming {
-				ends[0] = [2]uint64{rel.End, rel.Start}
-			} else if relationship.Dir == DirEither && rel.Start != rel.End {
-				ends = append(ends, [2]uint64{rel.End, rel.Start})
-			}
-			for _, nodes := range ends {
-				from, to := g.Node(nodes[0]), g.Node(nodes[1])
-				if from == nil || to == nil {
-					continue
-				}
-				bindings := maps.Clone(frame.r)
-				if bindings == nil {
-					bindings = row{}
-				}
-				bindings[relationship.Var] = rel
-				if start.Var != "" {
-					bindings[start.Var] = from
-				}
-				if end.Var != "" {
-					bindings[end.Var] = to
-				}
-				if !nodeMatches(from, start, bindings, ctx) || !nodeMatches(to, end, bindings, ctx) {
-					continue
-				}
-				matched = append(matched, matchFrame{r: bindings, path: append(slices.Clone(frame.path), from, rel, to)})
-				if ctx.matchPatternHits != nil {
-					ctx.matchPatternHits.RelationshipIndexRows++
-				}
-			}
-		}
-	}
-	return matched, true, nil
-}
-
-func seeksRelationshipByID(pattern Pattern) bool {
-	if len(pattern.Elements) != 3 || pattern.PathSelector != "" || pattern.Quantified != nil || pattern.Prefix != nil ||
-		!uniquePatternBindings(pattern) || elementsReferToOthers(pattern) {
-		return false
-	}
-	relationship, ok := pattern.Elements[1].(RelElem)
-	return ok && !relationship.VarLength
 }
 
 // valueKnownBefore tells whether an index can use a value: it is a constant, or

@@ -10510,9 +10510,9 @@ func TestProfileCountsEmptyIndexSeeksWithoutScanningLabels(t *testing.T) {
 		t.Fatalf("PROFILE relationship indexed miss rows=%#v err=%v", relationshipMiss, err)
 	}
 	relationshipSeek := findPlanOperatorByType(relationshipMiss.Profile, "RelationshipIndexSeek")
-	if relationshipSeek == nil || relationshipSeek["dbHits"] != int64(3) {
-		// The MATCH operator includes one label-token lookup, one start-node
-		// access, and one relationship index access even though its posting list is empty.
+	if relationshipSeek == nil || relationshipSeek["dbHits"] != int64(1) {
+		// The operator includes one relationship index access even though its
+		// posting list is empty.
 		t.Fatalf("empty relationship index seek should count its access: %#v", relationshipMiss.Profile)
 	}
 }

@@ -7523,7 +7523,8 @@ func describeDependentMatchPatterns(g *graph.Graph, params Params, match MatchCl
 		if patternIndex == 0 {
 			operator, details, identifiers := describePlanOp(g, single, params)
 			estimate := estimatePatternExpansionWithMembership(g, pattern, map[string]bool{}, params, match.IndexPredicates, match.RangeIndexPredicates, []map[string]map[string]SpatialIndexPredicate{match.SpatialIndexPredicates}, match.IndexMembershipPredicates)
-			if !isNodeAccessOperator(operator) {
+			relationshipSeek := isRelationshipIndexSeekOperator(operator) && len(pattern.Elements) == 3 && !quantified
+			if !isNodeAccessOperator(operator) && !relationshipSeek {
 				return nil
 			}
 			args := map[string]any{}
@@ -7534,7 +7535,9 @@ func describeDependentMatchPatterns(g *graph.Graph, params Params, match MatchCl
 				"operatorType": operator, "args": args, "identifiers": stringValues(identifiers),
 				"estimatedRows": estimate, "children": []any{},
 			}
-			if len(pattern.Elements) > 1 || quantified {
+			if relationshipSeek {
+				current["identifiers"] = stringValues(patternVars)
+			} else if len(pattern.Elements) > 1 || quantified {
 				current = describeFixedRelationshipPlan(g, params, single, operator, details, estimate, []any{}, profileInternal)
 				if current == nil {
 					return nil
@@ -19261,6 +19264,13 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 					if len(candidateDetails) == 0 {
 						candidateDetails = node.Var
 					}
+					nodeSeek := strings.HasPrefix(candidateOperator, "NodeIndexSeek")
+					cheaper := func(relationshipEstimate float64) bool {
+						if nodeSeek {
+							return relationshipEstimate < spatialEstimate
+						}
+						return relationshipSeekIsCheaper(relationshipEstimate, spatialEstimate)
+					}
 					for _, element := range pattern.Elements[1:] {
 						relationship, ok := element.(RelElem)
 						if !ok {
@@ -19268,7 +19278,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 						}
 						if candidates, spatialSeek := relationshipSchemaSpatialIndexCandidatesForRow(g, planningCtx, nil, relationship, c.SpatialIndexPredicates[relationship.Var]); spatialSeek {
 							relationshipEstimate := float64(len(candidates))
-							if relationshipSeekIsCheaper(relationshipEstimate, spatialEstimate) {
+							if cheaper(relationshipEstimate) {
 								index, _ := g.IndexCatalog().FindRelationshipPointIndex(relationship.Types[0], sortedSpatialKeys(c.SpatialIndexPredicates[relationship.Var])[0])
 								candidateOperator = relationshipRangeSeekOperator(relationship.Dir)
 								candidateDetails = fmt.Sprintf("%s:%s(%s) point index %s", relationship.Var, relationship.Types[0], strings.Join(sortedSpatialKeys(c.SpatialIndexPredicates[relationship.Var]), ", "), index.Name)
@@ -19282,7 +19292,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 							if found {
 								relationshipEstimate = estimateCompositeRangeSeekRows(index, prefix, compositeRangeBoundCount(predicate), indexedRelationships(g, typ))
 							}
-							if relationshipSeekIsCheaper(relationshipEstimate, spatialEstimate) {
+							if cheaper(relationshipEstimate) {
 								spatialEstimate = relationshipEstimate
 								candidateOperator = relationshipIndexSeekOperator(relationship.Dir)
 								evaluated, secondBound, hasSecondBound := evaluatedSecondRangeBound(planningCtx, nil, predicate)
@@ -19295,7 +19305,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 								return g.RelIDsByTypeProp(typ, property, value)
 							})
 							relationshipEstimate := estimateRelationshipMembershipRows(g, typ, property, c.IndexMembershipPredicates[relationship.Var][property], values, float64(len(relationshipCandidates)))
-							if relationshipSeekIsCheaper(relationshipEstimate, spatialEstimate) {
+							if cheaper(relationshipEstimate) {
 								candidateOperator = relationshipIndexSeekOperator(relationship.Dir)
 								candidateDetails = fmt.Sprintf("%s:%s(%s IN %v) range index %s", relationship.Var, typ, property, values, index.Name)
 								spatialEstimate = relationshipEstimate
@@ -19313,7 +19323,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 								conditions = append(conditions, fmt.Sprintf("%s = %v", property, values[property]))
 							}
 							relationshipEstimate := relationshipSeekRows(g, typ, values)
-							if relationshipSeekIsCheaper(relationshipEstimate, spatialEstimate) {
+							if cheaper(relationshipEstimate) {
 								candidateOperator = relationshipIndexSeekOperator(relationship.Dir)
 								candidateDetails = fmt.Sprintf("%s:%s(%s) range index %s", relationship.Var, typ, strings.Join(conditions, ", "), index.Name)
 								spatialEstimate = relationshipEstimate
@@ -19329,7 +19339,7 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 							if indexType == "TEXT" {
 								relationshipEstimate = float64(len(g.RelIDsByTypePropText(typ, property, predicate.Operator, value.(string))))
 							}
-							if relationshipSeekIsCheaper(relationshipEstimate, spatialEstimate) {
+							if cheaper(relationshipEstimate) {
 								candidateOperator = relationshipRangeSeekOperator(relationship.Dir)
 								boundText := exprText(predicate.Value)
 								if indexType == "TEXT" {

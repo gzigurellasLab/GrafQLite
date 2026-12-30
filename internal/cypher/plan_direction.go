@@ -20,7 +20,7 @@ func startAtSelectiveEnds(g *graph.Graph, ops []PlanOp, params Params) {
 		if !ok || match.RepeatableElements || match.Search != nil || len(match.PlannerHints) != 0 {
 			continue
 		}
-		ends := pathEnds{g, NewEvalCtx(g, params), match, planInputBindings(ops, index)}
+		ends := pathEnds{g, planningContext(g, params, match.Patterns), match, planInputBindings(ops, index)}
 		patterns := make([]Pattern, 0, len(match.Patterns))
 		for _, pattern := range match.Patterns {
 			if ends.better(pattern) {
@@ -29,6 +29,8 @@ func startAtSelectiveEnds(g *graph.Graph, ops []PlanOp, params Params) {
 				patterns = append(patterns, turned)
 			} else if inner, found := ends.inner(pattern); found {
 				patterns = append(patterns, Pattern{Elements: []PatternElem{pattern.Elements[inner]}}, withKnownNode(pattern, inner))
+			} else if inner, found := ends.relationship(pattern); found {
+				patterns = append(patterns, aroundRelationship(pattern, inner)...)
 			} else {
 				patterns = append(patterns, pattern)
 			}
@@ -91,6 +93,61 @@ func (p pathEnds) inner(pattern Pattern) (int, bool) {
 		}
 	}
 	return best, best != 0
+}
+
+// relationship returns the index of a relationship of a longer path that an
+// identifier or an index finds, if no index finds the first node.
+func (p pathEnds) relationship(pattern Pattern) (int, bool) {
+	if !plainPath(pattern) || len(pattern.Elements) < 5 || pattern.PathVar != "" || elementsReferToOthers(pattern) {
+		return 0, false
+	}
+	best, fewest := 0, math.Inf(1)
+	for i, element := range pattern.Elements {
+		switch element := element.(type) {
+		case NodeElem:
+			if _, selective := p.rows(element); element.Var == "" || selective {
+				return 0, false
+			}
+		case RelElem:
+			if p.bound[element.Var] {
+				return 0, false
+			}
+			if rows, found := p.relationshipRows(element); found && rows < fewest {
+				best, fewest = i, rows
+			}
+		}
+	}
+	return best, best != 0
+}
+
+func (p pathEnds) relationshipRows(relationship RelElem) (float64, bool) {
+	if relationship.VarLength {
+		return 0, false
+	}
+	if _, byID := p.match.IDPredicates[relationship.Var]; byID {
+		return 1, true
+	}
+	name, values, seek := relationshipSchemaIndexProbeForRow(p.g, p.ctx, nil, relationship, p.match.IndexPredicates[relationship.Var])
+	if !seek {
+		return 0, false
+	}
+	return relationshipSeekRows(p.g, name, values), true
+}
+
+// aroundRelationship splits a path into the relationship with its nodes, and
+// the parts before and after it, which start at these nodes.
+func aroundRelationship(pattern Pattern, index int) []Pattern {
+	first := Pattern{Elements: slices.Clone(pattern.Elements[index-1 : index+2])}
+	patterns := []Pattern{first}
+	if index > 1 {
+		before := reverseFixedPattern(withKnownNode(Pattern{Elements: pattern.Elements[:index]}, index-1))
+		before.Reversed = !pattern.Reversed
+		patterns = append(patterns, before)
+	}
+	if index+2 < len(pattern.Elements) {
+		patterns = append(patterns, withKnownNode(Pattern{Elements: pattern.Elements[index+1:]}, 0))
+	}
+	return patterns
 }
 
 // withKnownNode returns the pattern for a node that has a value already.
@@ -189,7 +246,11 @@ func (p pathEnds) rows(node NodeElem) (float64, bool) {
 	if _, property, members, _, seek := nodeSchemaMembershipIndexProbeForRow(p.g, p.ctx, nil, node, p.match.IndexMembershipPredicates[node.Var]); seek {
 		rows := 0
 		for _, member := range members {
-			rows += p.g.PropPointCount(label, property, member)
+			if isRowValue(member) {
+				rows++
+			} else {
+				rows += p.g.PropPointCount(label, property, member)
+			}
 		}
 		return float64(rows), true
 	}

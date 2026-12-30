@@ -1536,7 +1536,7 @@ func matchPatternElements(g *graph.Graph, ctx *EvalCtx, cur []matchFrame, pat Pa
 			} else if matched, rangeEligible, rangeErr := matchSingleRelationshipRangeIndexSeek(g, ctx, cur, pat); rangeEligible {
 				return matched, rangeErr
 			}
-		} else if matched, eligible, err := matchRelationshipByID(g, ctx, cur, pat); eligible {
+		} else if matched, eligible, err := matchFromRelationship(g, ctx, cur, pat); eligible {
 			return matched, err
 		} else if matched, eligible, err := matchSingleRelationshipRangeIndexSeek(g, ctx, cur, pat); eligible {
 			if err != nil {
