@@ -127,6 +127,13 @@ QUERIES = [
     # Schema commands without an effect.
     "CREATE INDEX nt_index IF NOT EXISTS FOR (n:NtA) ON (n.x)",
     "CREATE CONSTRAINT nt_unique IF NOT EXISTS FOR (n:NtC) REQUIRE n.x IS UNIQUE",
+    # Shortest paths without a limit, or of one relationship.
+    "MATCH p = shortestPath( (a:NtA {x:1}) -[ :NtR* ]->(b:NtA) ) WHERE a <> b RETURN count(p)",
+    "MATCH (a:NtA {x: 1}), (b:NtA {x: 2}) RETURN size(allShortestPaths((a)-[*]-(b))) AS n",
+    "MATCH (a:NtA {x: 1}) WHERE EXISTS { MATCH p = shortestPath((a)-[*]-(b:NtA {x: 2})) } RETURN a.x",
+    "MATCH p = shortestPath((a:NtA {x: 1})-[*1..]->(b:NtA {x: 2})) RETURN count(p)",
+    "MATCH p = AllShortestPaths( (a:NtA {x:1})<-[r:NtR|NtR]-(b:NtA) ) WHERE a.x < b.x RETURN count(p)",
+    "MATCH (a:NtA {x: 1}), (b:NtA {x: 2}) RETURN shortestPath((a)-->(b)) IS NULL AS n",
     # A hint for an index that does not exist.
     "MATCH (n:NtA) USING INDEX n:NtA(x, x) WHERE n.x = 1 RETURN n.x",
 ]

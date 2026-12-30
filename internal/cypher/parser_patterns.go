@@ -128,6 +128,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 		p.pos++
 	}
 	if function, ok := p.atShortestPath(); ok {
+		start := p.pos
 		p.pos += 2 // function name and wrapper opening parenthesis
 		inner, err := p.parsePattern()
 		if err != nil {
@@ -136,6 +137,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return Pattern{}, err
 		}
+		p.readShortestPath(start, inner)
 		inner.PathVar = pat.PathVar
 		return legacyShortestPath(function, inner)
 	}

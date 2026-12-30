@@ -38,6 +38,8 @@ type Query struct {
 	names []nameRead
 	// matches are the MATCH clauses with several patterns, by position.
 	matches map[int]matchRead
+	// unbounded are the patterns of shortestPath with [*], by position.
+	unbounded map[int][]token
 	// deprecations are the places that may use something deprecated.
 	deprecations map[int]deprecatedUse
 	// deprecatedByType is set if only the types tell what is deprecated.

@@ -23,6 +23,7 @@ type parser struct {
 	patterns                map[int]patternAttempt // by position, see tryPattern
 	names                   []nameRead
 	matches                 map[int]matchRead     // by position, see readMatch
+	unbounded               map[int][]token       // by position, see readShortestPath
 	deprecations            map[int]deprecatedUse // by position, see noteDeprecated
 	deprecatedByType        bool
 	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
@@ -44,13 +45,13 @@ func Parse(src string) (query *Query, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{toks: toks, src: src, matches: map[int]matchRead{}, deprecations: map[int]deprecatedUse{}}
+	p := &parser{toks: toks, src: src, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}}
 	query, err = p.parseQuery()
 	if err != nil {
 		return nil, err
 	}
 	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
-	query.deprecatedByType = p.deprecatedByType
+	query.unbounded, query.deprecatedByType = p.unbounded, p.deprecatedByType
 	if err := p.finishStatement(); err != nil {
 		return nil, err
 	}
