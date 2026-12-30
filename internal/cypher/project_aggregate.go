@@ -1,6 +1,9 @@
 package cypher
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // projectAggregate groups rows by non-aggregate items, feeds one accumulator state per group, and renders the grouped
 // values back into projection rows. The smaller helpers below keep each phase explicit without changing evaluation order.
@@ -11,11 +14,8 @@ func projectAggregate(ctx *EvalCtx, rows []row, proj Projection, cols []string) 
 		return nil, err
 	}
 	if len(order) == 0 {
-		if proj.GroupBySet && !proj.GroupByAll && len(proj.GroupBy) > 0 {
-			return nil, nil
-		}
-		if hasVariableGroupingKey(proj, aggCalls) {
-			return nil, nil
+		if hasGroupingKey(proj, aggCalls) {
+			return nil, nil // no rows, no groups
 		}
 		order = []string{""}
 		empty := &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}}
@@ -129,9 +129,14 @@ func evalAggregateArguments(ctx *EvalCtx, r row, expressions []Expr) ([]any, err
 	return args, nil
 }
 
-func hasVariableGroupingKey(proj Projection, aggCalls [][]*CallExpr) bool {
-	for i, item := range proj.Items {
-		if len(aggCalls[i]) == 0 && len(exprVars(item.Expr)) > 0 {
+// hasGroupingKey reports whether the projection groups its rows. A constant is
+// a grouping key as well. GROUP BY () asks for one group.
+func hasGroupingKey(proj Projection, aggCalls [][]*CallExpr) bool {
+	if proj.GroupBySet && !proj.GroupByAll {
+		return len(proj.GroupBy) > 0
+	}
+	for _, calls := range aggCalls {
+		if len(calls) == 0 {
 			return true
 		}
 	}
@@ -139,17 +144,11 @@ func hasVariableGroupingKey(proj Projection, aggCalls [][]*CallExpr) bool {
 }
 
 func renderAggregateGroups(ctx *EvalCtx, proj Projection, cols []string, aggCalls [][]*CallExpr, groups map[string]*groupState, order []string) ([]projRow, error) {
-	hasGroupingKey := false
-	for _, calls := range aggCalls {
-		if len(calls) == 0 {
-			hasGroupingKey = true
-			break
-		}
-	}
+	keepSource := slices.ContainsFunc(aggCalls, func(calls []*CallExpr) bool { return len(calls) == 0 })
 	out := make([]projRow, 0, len(order))
 	for _, key := range order {
 		state := groups[key]
-		values, src, err := renderAggregateRow(ctx, proj, cols, aggCalls, state, hasGroupingKey)
+		values, src, err := renderAggregateRow(ctx, proj, cols, aggCalls, state, keepSource)
 		if err != nil {
 			return nil, err
 		}
@@ -158,10 +157,10 @@ func renderAggregateGroups(ctx *EvalCtx, proj Projection, cols []string, aggCall
 	return out, nil
 }
 
-func renderAggregateRow(ctx *EvalCtx, proj Projection, cols []string, aggCalls [][]*CallExpr, state *groupState, hasGroupingKey bool) ([]any, row, error) {
+func renderAggregateRow(ctx *EvalCtx, proj Projection, cols []string, aggCalls [][]*CallExpr, state *groupState, keepSource bool) ([]any, row, error) {
 	values := make([]any, len(proj.Items))
 	src := make(row)
-	if hasGroupingKey && state.src != nil {
+	if keepSource && state.src != nil {
 		src = cloneRow(state.src)
 	}
 	for i, item := range proj.Items {
