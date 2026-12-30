@@ -60,7 +60,9 @@ func TestShowTransactionsListsOpenTransactions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Run("RETURN 1", nil); err != nil {
+	if result, err := tx.Run("RETURN 1", nil); err != nil {
+		t.Fatal(err)
+	} else if _, err := result.Consume(); err != nil {
 		t.Fatal(err)
 	}
 	started := expect("after a finished query", "")["startTime"].(string)
