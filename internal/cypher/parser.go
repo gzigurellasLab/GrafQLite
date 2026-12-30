@@ -26,6 +26,7 @@ type parser struct {
 	matches                 map[int]matchRead     // by position, see readMatch
 	unbounded               map[int][]token       // by position, see readShortestPath
 	deprecations            map[int]deprecatedUse // by position, see noteDeprecated
+	searches                map[int]searchRead    // by position
 	deprecatedByType        bool
 	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
@@ -46,7 +47,7 @@ func Parse(src string) (query *Query, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{toks: toks, src: src, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}}
+	p := &parser{toks: toks, src: src, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}}
 	query, err = p.parseQuery()
 	if err != nil {
 		return nil, err
@@ -57,7 +58,7 @@ func Parse(src string) (query *Query, err error) {
 	if err := p.finishStatement(); err != nil {
 		return nil, err
 	}
-	query.parameters = parameterNames(toks)
+	query.parameters, query.searches = parameterNames(toks), p.searches
 	return query, nil
 }
 
@@ -922,12 +923,17 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 			if c.Search != nil {
 				return nil, fmt.Errorf("cypher: MATCH may contain only one SEARCH subclause")
 			}
+			at := p.pos
 			p.pos++
 			search, searchErr := p.parseSearch()
 			if searchErr != nil {
 				return nil, searchErr
 			}
 			c.Search = &search
+			if p.searches != nil {
+				entity, _ := searchPatternBindingKind(c.Patterns, search.Binding)
+				p.searches[at] = searchRead{&search, entity}
+			}
 		case p.atKw("where"):
 			if c.Where != nil {
 				return nil, fmt.Errorf("cypher: MATCH may contain only one WHERE subclause")

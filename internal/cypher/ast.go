@@ -51,6 +51,8 @@ type Query struct {
 	deprecatedByType bool
 	// parameters are the names of the parameters, in their order.
 	parameters []string
+	// searches are the SEARCH subclauses by position.
+	searches map[int]searchRead
 
 	// Parsed for Neo4j/Cypher source compatibility. Planner names are validated
 	// against the embedded planner's supported modes; runtime remains metadata.

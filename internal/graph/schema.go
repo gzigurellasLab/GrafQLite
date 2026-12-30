@@ -84,6 +84,18 @@ func (c *IndexCatalog) SetPropertyIndexes(indexes []PropertyIndex) {
 	}
 }
 
+// PropertyIndexNamed returns the range, point or text index with this name.
+func (c *IndexCatalog) PropertyIndexNamed(name string) (PropertyIndex, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, index := range c.property {
+		if index.Name == name {
+			return index, true
+		}
+	}
+	return PropertyIndex{}, false
+}
+
 // FindPropertyIndexByHint resolves an index family/token/property tuple used
 // by a Cypher USING INDEX hint. Property order matters for composite indexes.
 func (c *IndexCatalog) FindPropertyIndexByHint(entityType, token string, properties []string, indexType string) (PropertyIndex, bool) {

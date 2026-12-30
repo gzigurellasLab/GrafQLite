@@ -6772,7 +6772,7 @@ func TestSearchSubclauseExecutesVectorAndFulltext(t *testing.T) {
 	}{
 		{name: "missing", want: "Expected parameter(s): index"},
 		{name: "non-string", params: Params{"index": int64(1)}, want: "SEARCH index parameter $index"},
-		{name: "empty", params: Params{"index": ""}, want: "SEARCH index parameter $index"},
+		{name: "empty", params: Params{"index": ""}, want: "The index '' does not exist"},
 	} {
 		t.Run("invalid index parameter "+tc.name, func(t *testing.T) {
 			if _, err := ExecParams(g, parameterized, tc.params); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -6900,7 +6900,7 @@ func TestSearchVectorFilterRejectsConflictingPredicates(t *testing.T) {
 		t.Run("valid "+predicate, func(t *testing.T) {
 			query := `CYPHER 25 MATCH (n:Doc) SEARCH n IN (VECTOR INDEX missing FOR [1.0, 0.0] WHERE ` + predicate + ` LIMIT 2) RETURN n`
 			_, err := Exec(graph.New(), mustParse(t, query))
-			if err == nil || !strings.Contains(err.Error(), `vector index "missing" does not exist`) {
+			if err == nil || !strings.Contains(err.Error(), "The index 'missing' does not exist") {
 				t.Fatalf("valid SEARCH predicates %q did not proceed to index lookup: %v", predicate, err)
 			}
 		})

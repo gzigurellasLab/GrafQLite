@@ -22,14 +22,7 @@ func execSearch(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, 
 	}
 	var vectorFilterProperties []string
 	if search.Kind == "VECTOR" && search.Where != nil {
-		catalog := g.IndexCatalog()
-		if catalog == nil {
-			return nil, fmt.Errorf("cypher: vector index %q does not exist", indexName)
-		}
-		index, ok := catalog.Vector(indexName)
-		if !ok {
-			return nil, fmt.Errorf("cypher: vector index %q does not exist", indexName)
-		}
+		index, _ := g.IndexCatalog().Vector(indexName)
 		vectorFilterProperties = index.FilterProperties
 		allowed := make(map[string]bool, len(index.FilterProperties))
 		for _, property := range index.FilterProperties {
@@ -377,8 +370,8 @@ func resolveSearchIndexName(search *SearchClause, params Params) (string, error)
 	}
 	value, ok := params[search.IndexNameParam]
 	name, isString := value.(string)
-	if !ok || !isString || name == "" {
-		return "", fmt.Errorf("cypher: SEARCH index parameter $%s must resolve to a non-empty string", search.IndexNameParam)
+	if !ok || !isString {
+		return "", fmt.Errorf("cypher: SEARCH index parameter $%s must resolve to a string", search.IndexNameParam)
 	}
 	return name, nil
 }
