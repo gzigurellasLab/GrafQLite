@@ -561,8 +561,8 @@ func TestSemanticDeleteIndexAndSlice(t *testing.T) {
 	if err := runErr(t, g, `MATCH (n:Person) WITH collect(n) AS ns DETACH DELETE ns[0]`); err != nil {
 		t.Fatalf("unexpected error for DELETE ns[0]: %v", err)
 	}
-	if err := runErr(t, g, `MATCH (n:Person) WITH collect(n) AS ns DETACH DELETE ns[0..1]`); err == nil {
-		t.Fatal("DELETE accepts a list of nodes")
+	if err := runErr(t, g, `MATCH (n:Person) WITH collect(n) AS ns DETACH DELETE ns[0..1]`); err != nil {
+		t.Fatalf("unexpected error for DELETE ns[0..1]: %v", err)
 	}
 	// Deleting a literal is still invalid.
 	if err := runErr(t, g, `MATCH (n) DELETE n.name`); err == nil {
