@@ -76,6 +76,17 @@ QUERIES = [
     "MATCH (n:NtA) WHERE (n)-[:NtR|NtR|:NtR]->() RETURN count(*)",
     "MATCH (n:NtA) CALL (n) { CALL db.create.setVectorProperty(n, 'gone', [1.0]) YIELD node RETURN 1 AS x } RETURN count(*)",
     "CYPHER planner=idp connectComponentsPlanner=greedy RETURN 1 AS x",
+    # Options of the CYPHER prefix.
+    "CYPHER runtime=interpreted RETURN 1 AS x",
+    "CYPHER runtime=parallel MATCH (n:NtA) RETURN count(n)",
+    "CYPHER replan=force CYPHER 5 updateStrategy=eager expressionEngine=interpreted RETURN 1 AS x",
+    "CYPHER runtime=missing RETURN 1 AS x",
+    "CYPHER missing=1.5 RETURN 1 AS x",
+    "CYPHER missing=value RETURN 1 AS x",
+    "CYPHER planner=dp planner=idp RETURN 1 AS x",
+    "CYPHER runtime=slotted operatorEngine=compiled RETURN 1 AS x",
+    "CYPHER 6 RETURN 1 AS x",
+    "CYPHER missing RETURN 1 AS x",
     # Cartesian products.
     "MATCH (n:NtA), (m:NtA) RETURN count(*)",
     "MATCH (n:NtA)\n  OPTIONAL MATCH (a), (b), (a)-->(c), () RETURN count(*)",

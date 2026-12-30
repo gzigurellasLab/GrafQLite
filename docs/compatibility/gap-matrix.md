@@ -7105,9 +7105,11 @@ package-wide planner coverage.
 
 Plan roots now also expose the Bolt driver arguments `planner`, `planner-impl`,
 `runtime`, `runtime-impl`, and `version`. The Community-compatible runtime is
-reported as `SLOTTED`; explicit requests for Enterprise-only `pipelined` or
-`parallel` runtimes (and the retired `interpreted` runtime) fail instead of
-silently running under another engine. `planner=dp` is reported as `DP`, while
+reported as `SLOTTED`, and an explicit request for `pipelined` as `PIPELINED`.
+A query with `runtime=parallel` runs as `SLOTTED` and reports it with the
+notification `01N40`; `interpreted` and `legacy` are other names of `SLOTTED`.
+The other options after `CYPHER` are checked as in Neo4j 5.26 and have no
+effect (`TestQueryOptionsAreThoseOfNeo4j`). `planner=dp` is reported as `DP`, while
 `cost`/`idp` use `IDP`; DP performs exhaustive join-order search without a
 pattern-count cutoff, while the normal cost/IDP search is exact through 16 and
 uses the bounded heuristic above that. `TestPlannerDPOptionExtendsExactJoinOrderSearch`

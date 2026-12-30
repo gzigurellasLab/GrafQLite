@@ -548,21 +548,6 @@ func TestBoundShortestPathSearchGuidesExpansionFromTarget(t *testing.T) {
 	}
 }
 
-func TestUnsupportedRuntimeIsNotSilentlyIgnored(t *testing.T) {
-	for _, runtime := range []string{"parallel", "interpreted"} {
-		query := mustParse(t, `CYPHER 5 runtime=`+runtime+` RETURN 1`)
-		if _, err := Exec(graph.New(), query); err == nil || !strings.Contains(err.Error(), `unsupported runtime "`+runtime+`"`) {
-			t.Errorf("runtime=%s was accepted or silently ignored: %v", runtime, err)
-		}
-	}
-	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 5 runtime=slotted RETURN 1`)); err != nil {
-		t.Fatalf("Community slotted runtime rejected: %v", err)
-	}
-	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 5 runtime=pipelined RETURN 1`)); err != nil {
-		t.Fatalf("pipelined runtime rejected: %v", err)
-	}
-}
-
 func TestCypher25QueryClausesRejectCypher5(t *testing.T) {
 	for _, clause := range []string{
 		`LET x = 1 RETURN x`,
@@ -956,16 +941,6 @@ func TestPlannerOptionsAreValidatedAtExecution(t *testing.T) {
 			t.Errorf("planner=%s result = %#v", planner, result.Rows)
 		}
 	}
-	for _, queryText := range []string{
-		`CYPHER 5 planner=rule RETURN 1`,
-		`CYPHER 5 planner=unknown RETURN 1`,
-		`EXPLAIN CYPHER 5 planner=rule MATCH (n) RETURN n`,
-	} {
-		query := mustParse(t, queryText)
-		if _, err := Exec(graph.New(), query); err == nil || !strings.Contains(err.Error(), "unsupported planner") {
-			t.Errorf("query %q error = %v, want unsupported planner", queryText, err)
-		}
-	}
 }
 
 func TestValidateQueryOptionsChecksNestedQueries(t *testing.T) {
@@ -987,12 +962,12 @@ func TestValidateQueryOptionsChecksNestedQueries(t *testing.T) {
 		{
 			name:  "unsupported top-level planner",
 			query: &Query{Options: map[string]string{"planner": "rule"}},
-			want:  "unsupported planner",
+			want:  "is not a valid option for planner",
 		},
 		{
 			name:  "unsupported runtime",
-			query: &Query{Options: map[string]string{"runtime": "parallel"}},
-			want:  "unsupported runtime",
+			query: &Query{Options: map[string]string{"runtime": "vectorized"}},
+			want:  "is not a valid option for runtime",
 		},
 		{
 			name: "union branches",
@@ -1000,17 +975,17 @@ func TestValidateQueryOptionsChecksNestedQueries(t *testing.T) {
 				UnionLeft: &Query{Options: map[string]string{"planner": "cost"}},
 				Union:     &Query{Options: map[string]string{"planner": "unknown"}},
 			},
-			want: "unsupported planner",
+			want: "is not a valid option for planner",
 		},
 		{
 			name:  "invalid left union branch",
 			query: &Query{UnionLeft: &Query{Options: map[string]string{"planner": "rule"}}},
-			want:  "unsupported planner",
+			want:  "is not a valid option for planner",
 		},
 		{
 			name:  "next query part",
-			query: &Query{NextQuery: &Query{Options: map[string]string{"runtime": "parallel"}}},
-			want:  "unsupported runtime",
+			query: &Query{NextQuery: &Query{Options: map[string]string{"runtime": "vectorized"}}},
+			want:  "is not a valid option for runtime",
 		},
 		{
 			name: "subquery clause",
