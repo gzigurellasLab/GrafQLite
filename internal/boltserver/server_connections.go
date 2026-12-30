@@ -319,9 +319,10 @@ func (s *Server) sessionDatabaseName(cs *connState) string {
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
 	netConn            net.Conn
-	database           string   // selected database for this connection; the embedded store is named "gql"
-	failed             bool     // a FAILURE was sent; messages are ignored until RESET
-	helloComplete      bool     // HELLO succeeded on this Bolt connection
+	database           string // selected database for this connection; the embedded store is named "gql"
+	failed             bool   // a FAILURE was sent; messages are ignored until RESET
+	helloComplete      bool   // HELLO succeeded on this Bolt connection
+	dialect            bolt.Dialect
 	principal          string   // authenticated principal, empty for unauthenticated compatibility servers
 	authPrincipal      string   // identity authenticated at HELLO, retained across Bolt impersonation
 	remoteBearerToken  string   // verified Bolt bearer credential, held only for this connection lifetime
@@ -371,7 +372,7 @@ type pendingResult struct {
 	rows    [][]any
 	summary map[string]any
 	off     int
-	major   byte // negotiated Bolt major version for entity encoding
+	dialect bolt.Dialect
 	// available is when the query finished and its rows became available.
 	available time.Time
 }

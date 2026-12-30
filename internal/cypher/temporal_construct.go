@@ -441,6 +441,17 @@ func temporalZone(value any) (*time.Location, error) {
 	return nil, syntaxError(fmt.Errorf("cypher: Invalid value for TimeZone: Text '%s' could not be parsed", name))
 }
 
+// ZoneByID returns the zone of an offset or of a name with the exact spelling
+// of the time zone database.
+func ZoneByID(name string) (*time.Location, bool) {
+	location, err := temporalZone(name)
+	if err != nil {
+		return nil, false
+	}
+	canonical, listed := zoneNames[strings.ToLower(name)]
+	return location, !listed || canonical == name
+}
+
 // zoneOffset parses ±hh:mm and ±hh:mm:ss, up to 18 hours.
 func zoneOffset(text string) (int, bool) {
 	if text == "" || text[0] != '+' && text[0] != '-' {

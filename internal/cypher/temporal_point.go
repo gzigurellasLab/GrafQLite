@@ -126,6 +126,23 @@ func pointFromCoordinates(coordinates map[string]float64, srid int64) (any, erro
 	return NewPointValueWithSRID(x, y, srid), nil
 }
 
+// PointFromSRID builds a point of a coordinate reference system from its x, y
+// and, in three dimensions, z.
+func PointFromSRID(srid int64, coordinates ...float64) (PointValue, error) {
+	if crsNames[srid] == "" {
+		return PointValue{}, argumentError("unknown coordinate reference system: %d", srid)
+	}
+	named := make(map[string]float64, len(coordinates))
+	for i, coordinate := range coordinates {
+		named[string("xyz"[i])] = coordinate
+	}
+	point, err := pointFromCoordinates(named, srid)
+	if err != nil {
+		return PointValue{}, err
+	}
+	return point.(PointValue), nil
+}
+
 func normalizeWGS84Longitude(longitude float64) float64 {
 	if longitude >= -180 && longitude <= 180 {
 		return longitude

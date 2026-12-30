@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,12 +30,18 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, chosen boltVersio
 		s.updateConnection(cs)
 	}
 	cs.helloComplete = true
-	s.sendSuccessMap(w, map[string]any{
+	answer := map[string]any{
 		"server":           neo4jServerAgent(s.version),
 		"server_version":   s.version,
 		"connection_id":    "graphdb",
 		"protocol_version": int(chosen.major)*100 + int(chosen.minor),
-	})
+	}
+	cs.dialect = bolt.DialectFor(chosen.major)
+	if patches, _ := auth["patch_bolt"].([]any); chosen.major == 4 && slices.Contains(patches, any("utc")) {
+		cs.dialect.UTCDateTimes = true
+		answer["patch_bolt"] = []any{"utc"}
+	}
+	s.sendSuccessMap(w, answer)
 	return true
 }
 
@@ -242,7 +249,12 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	query, _ := fieldAt(ps, 0).(string)
 	params := cypher.Params{}
 	if m, ok := fieldAt(ps, 1).(map[string]any); ok {
-		params = bolt.NormalizeValue(m).(map[string]any)
+		decoded, err := cs.dialect.Decode(m)
+		if err != nil {
+			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "Illegal value for field \"params\": "+err.Error())
+			return true
+		}
+		params = decoded.(map[string]any)
 	}
 	cs.setCurrentQuery(query, maps.Clone(params))
 	cs.queryID = fmt.Sprintf("query-%d", s.querySequence.Add(1))
@@ -451,7 +463,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	// terminal PULL SUCCESS rather than the RUN SUCCESS response.
 	rows := res.WireRows()
 	addStatuses(summary, chosen, statuses, len(res.Columns), len(rows), res.Plan != nil && res.Profile == nil)
-	result := &pendingResult{cols: res.Columns, rows: rows, summary: summary, major: chosen.major, available: time.Now()}
+	result := &pendingResult{cols: res.Columns, rows: rows, summary: summary, dialect: cs.dialect, available: time.Now()}
 	fields := make([]any, len(res.Columns))
 	for i, c := range res.Columns {
 		fields[i] = c

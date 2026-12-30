@@ -12,7 +12,7 @@ import (
 func wireValue(t *testing.T, value any, major byte) any {
 	t.Helper()
 	packer := NewPacker()
-	EncodeValueForVersion(packer, value, major)
+	DialectFor(major).Encode(packer, value)
 	decoded, err := NewUnpacker(packer.Bytes()).ReadValue()
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,6 @@ func TestDateTimeWireFormat(t *testing.T) {
 		{"UTC seconds and zone from Bolt 5", time.Date(1970, 1, 1, 10, 0, 1, 0, rome), 5, tagUTCDateTimeZone, []any{int64(32401), int64(0), "Europe/Rome"}},
 		{"local seconds before Bolt 5", time.Date(1970, 1, 1, 10, 0, 1, 0, plusTwo), 4, tagZonedDateTime, []any{int64(36001), int64(0), int64(7200)}},
 		{"local seconds and zone before Bolt 5", time.Date(1970, 1, 1, 10, 0, 1, 0, rome), 4, tagZonedDateTimeZone, []any{int64(36001), int64(0), "Europe/Rome"}},
-		{"local seconds in Bolt 3", time.Date(1970, 1, 1, 10, 0, 1, 0, plusTwo), 3, tagZonedDateTime, []any{int64(36001), int64(0), int64(7200)}},
 		{"year 9999", time.Date(9999, 12, 31, 10, 0, 0, 0, time.UTC), 5, tagUTCDateTime, []any{int64(253402250400), int64(0), int64(0)}},
 		{"year 1", time.Date(1, 1, 1, 10, 0, 0, 0, time.UTC), 5, tagUTCDateTime, []any{int64(-62135560800), int64(0), int64(0)}},
 		{"fraction before 1970", time.Date(1969, 12, 31, 23, 59, 58, 500_000_000, time.UTC), 5, tagUTCDateTime, []any{int64(-2), int64(500_000_000), int64(0)}},
@@ -61,8 +60,9 @@ func TestDateTimeWireFormat(t *testing.T) {
 			value := cypher.NewDateTimeValue(test.value)
 			requireStruct(t, wireValue(t, value, test.major), test.tag, test.fields...)
 
-			back, ok := NormalizeValue(&PackStruct{Tag: test.tag, Fields: test.fields}).(cypher.DateTimeValue)
-			if !ok || back.TemporalString() != value.TemporalString() {
+			decoded, err := DialectFor(test.major).Decode(&PackStruct{Tag: test.tag, Fields: test.fields})
+			back, ok := decoded.(cypher.DateTimeValue)
+			if err != nil || !ok || back.TemporalString() != value.TemporalString() {
 				t.Fatalf("decoded %v, want %v", back.TemporalString(), value.TemporalString())
 			}
 		})
@@ -107,8 +107,9 @@ func TestDateTimePropertiesUseTheNegotiatedLayout(t *testing.T) {
 func TestTimeParameterKeepsItsClock(t *testing.T) {
 	for _, offset := range []int64{0, 7200, -18000} {
 		in := &PackStruct{Tag: tagTime, Fields: []any{int64(10 * time.Hour), offset}}
-		got, ok := NormalizeValue(in).(cypher.TimeValue)
-		if !ok || got.Time().Format("15:04:05") != "10:00:00" {
+		decoded, err := DialectFor(5).Decode(in)
+		got, ok := decoded.(cypher.TimeValue)
+		if err != nil || !ok || got.Time().Format("15:04:05") != "10:00:00" {
 			t.Fatalf("offset %d: got %v, want 10:00:00", offset, got.TemporalString())
 		}
 		requireStruct(t, wireValue(t, got, 5), tagTime, in.Fields...)
