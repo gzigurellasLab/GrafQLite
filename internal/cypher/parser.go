@@ -425,6 +425,11 @@ func (p *parser) parseOneClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
+		for _, pattern := range patterns {
+			if pattern.PathVar != "" {
+				return nil, fmt.Errorf("cypher: Named patterns are not allowed in `INSERT`. Use `CREATE` instead or remove the name.")
+			}
+		}
 		return CreateClause{Patterns: patterns, Insert: true}, nil
 	case p.atKw("drop"):
 		return p.skipAdmin()
