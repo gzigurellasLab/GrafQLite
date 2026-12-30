@@ -940,7 +940,7 @@ func TestStatsGraphCountsExposeRelationshipEndpointLabelMarginals(t *testing.T) 
 func TestCallImplicitArgs(t *testing.T) {
 	g := graph.New()
 	registerMyProc(t)
-	res := runP(t, g, `CALL test.my.proc YIELD city RETURN city`, Params{"name": "Stefan", "id": int64(1)})
+	res := runP(t, g, `CALL test.my.proc YIELD city`, Params{"name": "Stefan", "id": int64(1)})
 	if got := col(res, 0); len(got) != 1 || got[0] != "Berlin" {
 		t.Fatalf("expected Berlin via implicit args, got %v", got)
 	}
@@ -1007,7 +1007,7 @@ func TestCallZeroOutputPassThrough(t *testing.T) {
 	g := fixture(t)
 	ResetProcedures()
 	RegisterProcedure(&ProcSpec{Name: "test.noop"}) // no args, no outputs
-	res := runP(t, g, `MATCH (n) CALL test.noop RETURN n.name AS name ORDER BY name`, nil)
+	res := runP(t, g, `MATCH (n) CALL test.noop() RETURN n.name AS name ORDER BY name`, nil)
 	if res.RowCount() == 0 {
 		t.Fatal("zero-output in-query call should preserve input rows")
 	}
@@ -1111,12 +1111,12 @@ func TestCallFloatLiteral(t *testing.T) {
 	if got := col(res, 0); len(got) != 1 {
 		t.Fatalf("expected float match, got %v", got)
 	}
-	// INTEGER param matched by a whole-number FLOAT literal (coercion).
+	// An INTEGER argument takes a whole FLOAT from a parameter, not from a literal.
 	RegisterProcedure(&ProcSpec{
 		Name: "test.i", Args: []ProcParam{{Name: "in", Type: "INTEGER"}},
 		Outs: []ProcOut{{Name: "out", Type: "INTEGER"}}, Rows: [][]any{{4, int64(5)}},
 	})
-	res = run(t, g, `CALL test.i(4.0) YIELD out RETURN out`)
+	res = runP(t, g, `CALL test.i($in) YIELD out RETURN out`, Params{"in": 4.0})
 	if got := col(res, 0); len(got) != 1 || got[0] != int64(5) {
 		t.Fatalf("expected whole-float to match integer param, got %v", got)
 	}

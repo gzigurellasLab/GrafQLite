@@ -472,15 +472,13 @@ func analyzeClause(s *semScope, c Clause) error {
 				return fmt.Errorf("cypher: aggregation function cannot be used in a CALL argument")
 			}
 		}
+		if err := checkProcedureArguments(s, v); err != nil {
+			return err
+		}
 		// An in-query call whose procedure produces output must explicitly YIELD the columns it exposes.
 		outs, _ := procOutputs(v.Proc)
 		if v.InQuery && len(outs) > 0 && len(v.Yields) == 0 && !v.YieldStar {
 			return fmt.Errorf("cypher: procedure %q produces output; an in-query call must YIELD it", v.Proc)
-		}
-
-		// YIELD * is only valid for standalone calls, not when chaining into further clauses.
-		if v.InQuery && v.YieldStar {
-			return fmt.Errorf("cypher: cannot use YIELD * in an in-query call to procedure %q", v.Proc)
 		}
 		names, ok := procOutputs(v.Proc)
 		if !ok && v.InQuery {
