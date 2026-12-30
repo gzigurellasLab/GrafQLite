@@ -259,6 +259,22 @@ func schemaAlreadyExistsNotification(command, existing string) map[string]any {
 	}
 }
 
+func schemaDoesNotExistNotification(kind, name string) map[string]any {
+	command := "DROP " + kind + " " + quoteCypherSchemaName(name) + " IF EXISTS"
+	return map[string]any{
+		"gql_status":  "00NA1",
+		"neo4j_code":  "Neo.ClientNotification.Schema.IndexOrConstraintDoesNotExist",
+		"title":       "`" + command + "` has no effect.",
+		"description": "`" + name + "` does not exist.",
+		"status_description": "note: successful completion - index or constraint does not exist. The command '" + command +
+			"' has no effect. The specified index or constraint `" + name + "` does not exist.",
+		"diagnostic_record": map[string]any{
+			"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+			"_classification": "SCHEMA", "_severity": "INFORMATION",
+		},
+	}
+}
+
 func canonicalSchemaNotificationStatement(statement string) string {
 	statement = schemaNotificationAliasRE.ReplaceAllString(statement, "e$1")
 	statement = schemaNotificationQuotedIdentifierRE.ReplaceAllString(statement, "$1")

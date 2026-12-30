@@ -97,6 +97,9 @@ QUERIES = [
     "EXPLAIN DROP INDEX $zz IF EXISTS",
     "RETURN $zz AS x, $yy AS y",
     "MATCH (n:NtMissing {v: $zz}) RETURN n",
+    # Schema commands without effect.
+    "DROP INDEX nt_missing IF EXISTS",
+    "DROP CONSTRAINT `nt missing` IF EXISTS",
     # Cartesian products.
     "MATCH (n:NtA), (m:NtA) RETURN count(*)",
     "MATCH (n:NtA)\n  OPTIONAL MATCH (a), (b), (a)-->(c), () RETURN count(*)",
