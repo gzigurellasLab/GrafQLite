@@ -545,6 +545,10 @@ func boltErrorCode(err error) string {
 	if errors.As(err, &typ) {
 		return "Neo.ClientError.Statement.TypeError"
 	}
+	var token *cypher.TokenNameError
+	if errors.As(err, &token) {
+		return "Neo.ClientError.Schema.TokenNameError"
+	}
 	var call *cypher.CallError
 	if errors.As(err, &call) {
 		return "Neo.ClientError.Procedure.ProcedureCallFailed"

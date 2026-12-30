@@ -107,6 +107,13 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		}
 	case MapCompExpr, MapExpr, MapProjectionExpr:
 		return "MAP"
+	case SubqueryExpr:
+		switch value.Kind {
+		case "exists":
+			return "BOOLEAN"
+		case "count":
+			return "INTEGER"
+		}
 	case CallExpr:
 		return staticFunctionReturnType(value.Name)
 	case BinExpr:
