@@ -239,7 +239,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		return true
 	}
 	query, _ := fieldAt(ps, 0).(string)
-	cs.currentQuery = query
+	cs.setCurrentQuery(query)
 	cs.queryID = fmt.Sprintf("query-%d", s.querySequence.Add(1))
 	cs.queryStarted = time.Now().UTC()
 	if implicitTransaction {
