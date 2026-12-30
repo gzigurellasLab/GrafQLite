@@ -793,6 +793,11 @@ def main() -> int:
                 failures += 1
             else:
                 print(f"PASS {name}: rows={len(gql_rows)}, {' > '.join(gql_tree)}")
+        # Neo4j samples indexes in the background, and can scan an index that it
+        # has not sampled. This call waits for the samples and clears the plans.
+        with neo.session(database=args.neo4j_database) as session:
+            session.run("CALL db.prepareForReplanning()").consume()
+        print("PASS Neo4j index statistics sampled before planner comparison")
         if args.profile_only:
             profile_cases = [
                 ("PROFILE label scan/projection", "MATCH (n:PlannerLabelA) RETURN n.id"),
@@ -876,12 +881,6 @@ def main() -> int:
                 return 1
             print("PROFILE LABEL COUNTER PARITY: PASS")
             return 0
-        # Index selectivity is sampled asynchronously after writes. Invalidate
-        # outdated samples explicitly before comparing estimates; replanning
-        # alone does not refresh index statistics.
-        with neo.session(database=args.neo4j_database) as session:
-            session.run("CALL db.resampleOutdatedIndexes()").consume()
-        print("PASS Neo4j index statistics resampled before planner comparison")
         for name, query, operator_type, expected in cases:
             neo_rows = seek_estimate(neo, args.neo4j_database, query, operator_type)
             gql_rows = seek_estimate(gql, args.gql_database, query, operator_type)
