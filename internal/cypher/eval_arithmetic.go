@@ -44,7 +44,7 @@ func arith(op string, a, b any) (any, error) {
 			}
 			if op == "+" {
 				if _, isMap := b.(map[string]any); isMap {
-					return nil, fmt.Errorf("cypher: Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime, DateTime, Vector or List<T> but was Map")
+					return nil, typeError("cannot add %s and %s", describe(a), describe(b))
 				}
 				if _, isList := b.([]any); !isList {
 					return as + neo4jStringify(b), nil
@@ -52,7 +52,7 @@ func arith(op string, a, b any) (any, error) {
 			}
 		} else if bs, bok := b.(string); bok && op == "+" {
 			if _, isMap := a.(map[string]any); isMap {
-				return nil, fmt.Errorf("cypher: Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime, DateTime, Vector or List<T> but was Map")
+				return nil, typeError("cannot add %s and %s", describe(a), describe(b))
 			}
 			if _, isList := a.([]any); !isList {
 				return neo4jStringify(a) + bs, nil
@@ -66,7 +66,7 @@ func arith(op string, a, b any) (any, error) {
 				return out, nil
 			}
 			if op == "||" {
-				return nil, fmt.Errorf("cypher: type mismatch for operator ||: expected two strings or lists")
+				return nil, typeError("type mismatch for operator ||: expected two strings or lists")
 			}
 			// list + scalar appends.
 			out := make([]any, 0, len(al)+1)
@@ -76,7 +76,7 @@ func arith(op string, a, b any) (any, error) {
 		}
 		if bl, bok := b.([]any); bok {
 			if op == "||" {
-				return nil, fmt.Errorf("cypher: type mismatch for operator ||: expected two strings or lists")
+				return nil, typeError("type mismatch for operator ||: expected two strings or lists")
 			}
 			// scalar + list prepends.
 			out := make([]any, 0, len(bl)+1)
@@ -85,20 +85,20 @@ func arith(op string, a, b any) (any, error) {
 			return out, nil
 		}
 		if op == "||" {
-			return nil, fmt.Errorf("cypher: type mismatch for operator ||: expected two strings or lists")
+			return nil, typeError("type mismatch for operator ||: expected two strings or lists")
 		}
 	}
 	if op == "+" {
 		if _, leftIsMap := a.(map[string]any); leftIsMap {
 			if _, rightIsMap := b.(map[string]any); rightIsMap {
-				return nil, fmt.Errorf("cypher: Type mismatch: expected List<T> but was Map")
+				return nil, typeError("Type mismatch: expected List<T> but was Map")
 			}
 		}
 	}
 	an, aok := toFloat(a)
 	bn, bok := toFloat(b)
 	if !aok || !bok {
-		return nil, fmt.Errorf("cypher: operator %s requires numeric operands, got %s and %s",
+		return nil, typeError("operator %s requires numeric operands, got %s and %s",
 			op, describe(a), describe(b))
 	}
 	if ai, aIsInt := a.(int64); aIsInt && op != "^" {

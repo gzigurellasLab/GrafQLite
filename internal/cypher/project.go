@@ -727,6 +727,11 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 		}
 		acc.values = vals
 	}
+	value, err := aggregateValues(call, acc)
+	return value, knownTypeError(err, call.Args...)
+}
+
+func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 	switch call.Name {
 	case "count":
 		return int64(len(acc.values)), nil
@@ -850,7 +855,7 @@ func aggregateDurationValues(values []any) (DurationValue, int, bool, error) {
 		duration, ok := value.(DurationValue)
 		if !ok {
 			if foundDuration {
-				return DurationValue{}, count, true, fmt.Errorf("cypher: aggregate requires values of one type, got %s", describe(value))
+				return DurationValue{}, count, true, typeError("aggregate requires values of one type, got %s", describe(value))
 			}
 			return DurationValue{}, 0, false, nil
 		}
@@ -881,7 +886,7 @@ func expandNumericTyped(values []any) ([]float64, bool, error) {
 	allIntegers := true
 	for _, v := range values {
 		if _, ok := v.([]any); ok {
-			return nil, false, fmt.Errorf("cypher: sum/avg require numeric values, got %s", describe(v))
+			return nil, false, typeError("sum/avg require numeric values, got %s", describe(v))
 		}
 		if integer, ok := v.(int64); ok {
 			out = append(out, float64(integer))
@@ -889,7 +894,7 @@ func expandNumericTyped(values []any) ([]float64, bool, error) {
 		}
 		f, ok := v.(float64)
 		if !ok {
-			return nil, false, fmt.Errorf("cypher: sum/avg require numeric values, got %s", describe(v))
+			return nil, false, typeError("sum/avg require numeric values, got %s", describe(v))
 		}
 		allIntegers = false
 		out = append(out, f)

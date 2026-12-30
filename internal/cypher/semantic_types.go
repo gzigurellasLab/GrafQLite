@@ -332,7 +332,7 @@ func checkArgTypes(s *semScope, c CallExpr) error {
 		}
 	case "size":
 		if kind == "path" || kind == "node" || kind == "rel" || kind == "map" || kind == "scalar" {
-			return fmt.Errorf("cypher: size() requires a list or string, not %s", kind)
+			return typeError("size() requires a list or string, not %s", kind)
 		}
 	case "cardinality":
 		if kind == "node" || kind == "rel" || kind == "string" || kind == "scalar" {

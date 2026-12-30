@@ -786,7 +786,8 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 				return nil, err
 			}
 		}
-		return indexValue(tv, iv)
+		value, err := indexValue(tv, iv)
+		return value, knownTypeError(err, v.Target, v.Index)
 	case SliceExpr:
 		return evalSlice(r, c, v)
 	case ListExpr:
@@ -876,11 +877,18 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case CaseExpr:
 		return evalCase(r, c, v)
 	case BinExpr:
-		return evalBin(r, c, v)
+		value, err := evalBin(r, c, v)
+		return value, knownTypeError(err, v.L, v.R)
 	case UnExpr:
-		return evalUnary(r, c, v)
+		value, err := evalUnary(r, c, v)
+		return value, knownTypeError(err, v.X)
 	case CallExpr:
-		return evalCall(r, c, v)
+		value, err := evalCall(r, c, v)
+		switch v.Name {
+		case "date", "datetime", "localdatetime", "time", "localtime", "duration":
+			return value, err // the wrong type is inside of the map
+		}
+		return value, knownTypeError(err, v.Args...)
 	case PredCallExpr:
 		return evalPredCall(r, c, v)
 	case ExistsExpr:
@@ -972,7 +980,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 			}
 			return true, nil
 		default:
-			return nil, fmt.Errorf("cypher: label check requires a node or relationship, got %s", describe(r[v.Var]))
+			return nil, typeError("label check requires a node or relationship, got %s", describe(r[v.Var]))
 		}
 	case TypePredicate:
 		value, err := evalExpr(r, c, v.Value)
@@ -1004,7 +1012,7 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 		}
 		b, ok := x.(bool)
 		if !ok {
-			return nil, fmt.Errorf("cypher: NOT requires a boolean, got %s", describe(x))
+			return nil, typeError("NOT requires a boolean, got %s", describe(x))
 		}
 		return !b, nil
 	case "+":
@@ -1075,7 +1083,7 @@ func evalReduce(r row, c *EvalCtx, re ReduceExpr) (any, error) {
 	}
 	lv, ok := list.([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: reduce() list operand is not a list: %s", describe(list))
+		return nil, typeError("reduce() list operand is not a list: %s", describe(list))
 	}
 	acc, err := evalExpr(r, c, re.Init)
 	if err != nil {
@@ -1106,7 +1114,7 @@ func evalAllReduce(r row, ctx *EvalCtx, ar AllReduceExpr) (any, error) {
 	}
 	items, ok := list.([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: allReduce() list operand is not a list: %s", describe(list))
+		return nil, typeError("allReduce() list operand is not a list: %s", describe(list))
 	}
 	acc, err := evalExpr(r, ctx, ar.Init)
 	if err != nil {
@@ -1250,7 +1258,7 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 			}
 			b, ok := when.(bool)
 			if !ok {
-				return nil, fmt.Errorf("cypher: CASE WHEN requires a boolean, got %s", describe(when))
+				return nil, knownTypeError(typeError("CASE WHEN requires a boolean, got %s", describe(when)), w.When)
 			}
 			if b {
 				return evalExpr(r, ctx, w.Then)
@@ -1324,7 +1332,7 @@ func evalSlice(r row, c *EvalCtx, v SliceExpr) (any, error) {
 	}
 	list, ok := tv.([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: slice target is not a list: %s", describe(tv))
+		return nil, typeError("slice target is not a list: %s", describe(tv))
 	}
 	lo, hi := 0, len(list)
 	if v.From != nil {
@@ -1337,7 +1345,7 @@ func evalSlice(r row, c *EvalCtx, v SliceExpr) (any, error) {
 		}
 		fi, ok := fv.(int64)
 		if !ok {
-			return nil, fmt.Errorf("cypher: slice lower bound must be an integer")
+			return nil, typeError("slice lower bound must be an integer")
 		}
 		lo = int(fi)
 	}
@@ -1351,7 +1359,7 @@ func evalSlice(r row, c *EvalCtx, v SliceExpr) (any, error) {
 		}
 		ti, ok := tvv.(int64)
 		if !ok {
-			return nil, fmt.Errorf("cypher: slice upper bound must be an integer")
+			return nil, typeError("slice upper bound must be an integer")
 		}
 		hi = int(ti)
 	}

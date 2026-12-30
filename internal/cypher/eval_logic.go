@@ -14,17 +14,17 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 	}
 	left, isLeftBoolean := l.(bool)
 	if l != nil && !isLeftBoolean {
-		return nil, fmt.Errorf("cypher: %s requires boolean operands, got %s", b.Op, describe(l))
+		return nil, typeError("%s requires boolean operands, got %s", b.Op, describe(l))
 	}
 	if b.Op == "AND" && isLeftBoolean && !left {
 		if staticallyKnownNonBoolean(b.R) {
-			return nil, fmt.Errorf("cypher: %s requires boolean operands", b.Op)
+			return nil, typeError("%s requires boolean operands", b.Op)
 		}
 		return false, nil
 	}
 	if b.Op == "OR" && isLeftBoolean && left {
 		if staticallyKnownNonBoolean(b.R) {
-			return nil, fmt.Errorf("cypher: %s requires boolean operands", b.Op)
+			return nil, typeError("%s requires boolean operands", b.Op)
 		}
 		return true, nil
 	}
@@ -33,7 +33,7 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 		return nil, err
 	}
 	if rv != nil && !isBool(rv) {
-		return nil, fmt.Errorf("cypher: %s requires boolean operands, got %s", b.Op, describe(rv))
+		return nil, typeError("%s requires boolean operands, got %s", b.Op, describe(rv))
 	}
 	lb := boolOf(l)
 	rb := boolOf(rv)
@@ -99,7 +99,7 @@ func boolVal(v any) (bool, error) {
 	if b, ok := v.(bool); ok {
 		return b, nil
 	}
-	return false, fmt.Errorf("cypher: expected boolean, got %s", describe(v))
+	return false, typeError("expected boolean, got %s", describe(v))
 }
 
 // valuesEqual compares two values, treating numeric types as equal when

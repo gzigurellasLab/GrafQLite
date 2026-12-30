@@ -57,7 +57,7 @@ func fnDurationInUnits(args []any, unit string) (any, error) {
 		return nil, nil // null propagates for the two-argument form
 	}
 	if a == nil || b == nil {
-		return nil, fmt.Errorf("cypher: duration.in%s() requires temporal values", unit)
+		return nil, &CallError{fmt.Sprintf("Invalid call signature for duration.in%s(): the arguments were %s, %s", unit, typeName(args[0]), typeName(args[1]))}
 	}
 	a, b = alignTimeDates(args[0], args[1], a, b)
 	a, b = alignZones(args, a, b)
@@ -241,7 +241,7 @@ func fnDurationBetween(args []any) (any, error) {
 	}
 	for _, v := range args {
 		if v != nil && temporalTime(v) == nil {
-			return nil, fmt.Errorf("cypher: duration.between() requires two temporal values, got %s and %s", describe(args[0]), describe(args[1]))
+			return nil, &CallError{fmt.Sprintf("Invalid call signature for duration.between(): the arguments were %s, %s", typeName(args[0]), typeName(args[1]))}
 		}
 	}
 	a := temporalTime(args[0])
@@ -365,7 +365,7 @@ func fnToXList(args []any, kind string) (any, error) {
 		ok = true
 	}
 	if !ok {
-		return nil, fmt.Errorf("cypher: to%sList() requires a list", kind)
+		return nil, typeError("to%sList() requires a list", kind)
 	}
 	out := make([]any, len(list))
 	for i, v := range list {
@@ -407,7 +407,7 @@ func asListArg(args []any) ([]any, error) {
 	}
 	l, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: expected a list, got %s", describe(args[0]))
+		return nil, typeError("expected a list, got %s", describe(args[0]))
 	}
 	return l, nil
 }
@@ -418,7 +418,7 @@ func asList(v any) ([]any, error) {
 	}
 	l, ok := v.([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: expected a list, got %s", describe(v))
+		return nil, typeError("expected a list, got %s", describe(v))
 	}
 	return l, nil
 }

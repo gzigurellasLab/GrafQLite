@@ -17,7 +17,7 @@ func fnLeftRight(args []any, name string) (any, error) {
 	s, ok1 := args[0].(string)
 	n, ok2 := args[1].(int64)
 	if !ok1 || !ok2 {
-		return nil, fmt.Errorf("cypher: %s() requires a string and integer", name)
+		return nil, typeError("%s() requires a string and integer", name)
 	}
 	if n < 0 {
 		return nil, argumentOutOfRange(name)
@@ -40,7 +40,7 @@ func num1(args []any, fn func(float64) float64) (any, error) {
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
-		return nil, fmt.Errorf("cypher: function requires a number, got %s", describe(args[0]))
+		return nil, typeError("function requires a number, got %s", describe(args[0]))
 	}
 	return fn(f), nil
 }
@@ -63,7 +63,7 @@ func fnSign(args []any) (any, error) {
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
-		return nil, fmt.Errorf("cypher: sign() requires a number")
+		return nil, typeError("sign() requires a number")
 	}
 	switch {
 	case f > 0:
@@ -86,7 +86,7 @@ func fnRound(args []any) (any, error) {
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
-		return nil, fmt.Errorf("cypher: round() requires a number")
+		return nil, typeError("round() requires a number")
 	}
 	if len(args) == 1 {
 		// round(value) follows the JVM Math.round contract used by Neo4j:
@@ -94,7 +94,10 @@ func fnRound(args []any) (any, error) {
 		return math.Floor(f + 0.5), nil
 	}
 	precisionValue, ok := toFloat(args[1])
-	if !ok || math.IsNaN(precisionValue) || math.IsInf(precisionValue, 0) {
+	if !ok {
+		return nil, typeError("round() precision must be a number, got %s", describe(args[1]))
+	}
+	if math.IsNaN(precisionValue) || math.IsInf(precisionValue, 0) {
 		return nil, fmt.Errorf("cypher: round() precision must be a finite number")
 	}
 	precision := math.Trunc(precisionValue)
@@ -154,7 +157,7 @@ func fnAtan2(args []any) (any, error) {
 	y, yok := toFloat(args[0])
 	x, xok := toFloat(args[1])
 	if !yok || !xok {
-		return nil, fmt.Errorf("cypher: atan2() requires numeric arguments")
+		return nil, typeError("atan2() requires numeric arguments")
 	}
 	return math.Atan2(y, x), nil
 }
@@ -168,7 +171,7 @@ func fnIsNaN(args []any) (any, error) {
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
-		return false, nil
+		return nil, typeError("isNaN() requires a number, got %s", describe(args[0]))
 	}
 	return math.IsNaN(f), nil
 }
@@ -186,14 +189,14 @@ func fnBTrim(args []any) (any, error) {
 	}
 	s, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: btrim() requires a string, got %s", describe(args[0]))
+		return nil, typeError("btrim() requires a string, got %s", describe(args[0]))
 	}
 	if len(args) == 1 {
 		return strings.TrimSpace(s), nil
 	}
 	cut, ok := args[1].(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: btrim() trim characters must be a string")
+		return nil, typeError("btrim() trim characters must be a string")
 	}
 	return strings.Trim(s, cut), nil
 }
@@ -208,7 +211,7 @@ func fnStringIndexOf(args []any) (any, error) {
 	s, ok1 := args[0].(string)
 	sub, ok2 := args[1].(string)
 	if !ok1 || !ok2 {
-		return nil, fmt.Errorf("cypher: stringindexof() requires strings")
+		return nil, typeError("stringindexof() requires strings")
 	}
 	idx := strings.Index(s, sub)
 	if idx < 0 {
@@ -230,7 +233,7 @@ func fnCypherStringIndexOf(args []any) (any, error) {
 	input, inputOK := args[0].(string)
 	value, valueOK := args[1].(string)
 	if !inputOK || !valueOK {
-		return nil, fmt.Errorf("cypher: string.indexOf() requires strings")
+		return nil, typeError("string.indexOf() requires strings")
 	}
 	index := strings.Index(input, value)
 	if index < 0 {
@@ -248,17 +251,17 @@ func fnCypherStringJoin(args []any) (any, error) {
 	}
 	items, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: string.join() requires a list of strings")
+		return nil, typeError("string.join() requires a list of strings")
 	}
 	delimiter, ok := args[1].(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: string.join() delimiter must be a string")
+		return nil, typeError("string.join() delimiter must be a string")
 	}
 	parts := make([]string, len(items))
 	for i, item := range items {
 		part, ok := item.(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: string.join() list items must be strings")
+			return nil, typeError("string.join() list items must be strings")
 		}
 		parts[i] = part
 	}
@@ -274,11 +277,11 @@ func fnStringJoin(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: stringjoin() requires a list")
+		return nil, typeError("stringjoin() requires a list")
 	}
 	delim, ok := args[1].(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: stringjoin() delimiter must be a string")
+		return nil, typeError("stringjoin() delimiter must be a string")
 	}
 	parts := make([]string, len(list))
 	for i := range list {
@@ -298,7 +301,7 @@ func fnStringRegexReplace(args []any) (any, error) {
 	pat, ok2 := args[1].(string)
 	rep, ok3 := args[2].(string)
 	if !ok1 || !ok2 || !ok3 {
-		return nil, fmt.Errorf("cypher: stringregexreplace() requires strings")
+		return nil, typeError("stringregexreplace() requires strings")
 	}
 	re, err := compileCypherRegex(pat)
 	if err != nil {

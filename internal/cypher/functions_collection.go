@@ -39,7 +39,7 @@ func fnCollFlatten(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: coll.flatten() requires a list")
+		return nil, typeError("coll.flatten() requires a list")
 	}
 	depth := int64(1)
 	if len(args) == 2 {
@@ -73,7 +73,7 @@ func fnCollIndexOf(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: collIndexOf() requires a list")
+		return nil, typeError("collIndexOf() requires a list")
 	}
 	for i, v := range list {
 		if valuesEqual(v, args[1]) {
@@ -92,7 +92,7 @@ func fnCypherCollIndexOf(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: coll.indexOf() requires a list")
+		return nil, typeError("coll.indexOf() requires a list")
 	}
 	for index, value := range list {
 		if valuesEqual(value, args[1]) {
@@ -111,11 +111,11 @@ func fnCollInsert(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: collInsert() requires a list")
+		return nil, typeError("collInsert() requires a list")
 	}
 	idx, ok := args[1].(int64)
 	if !ok {
-		return nil, fmt.Errorf("cypher: collInsert() index must be an integer")
+		return nil, typeError("collInsert() index must be an integer")
 	}
 	pos := int(idx)
 	out := make([]any, 0, len(list)+1)
@@ -139,7 +139,7 @@ func fnCypherCollInsert(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: coll.insert() requires a list")
+		return nil, typeError("coll.insert() requires a list")
 	}
 	index, ok := args[1].(int64)
 	if !ok || index < 0 || index > int64(len(list)) {
@@ -162,11 +162,11 @@ func fnCollRemove(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: collRemove() requires a list")
+		return nil, typeError("collRemove() requires a list")
 	}
 	idx, ok := args[1].(int64)
 	if !ok {
-		return nil, fmt.Errorf("cypher: collRemove() index must be an integer")
+		return nil, typeError("collRemove() index must be an integer")
 	}
 	pos := int(idx)
 	if pos < 0 {
@@ -190,7 +190,7 @@ func fnCypherCollRemove(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: coll.remove() requires a list")
+		return nil, typeError("coll.remove() requires a list")
 	}
 	index, ok := args[1].(int64)
 	if !ok || index < 0 || index >= int64(len(list)) {

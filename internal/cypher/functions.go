@@ -142,7 +142,7 @@ func evalListComp(r row, c *EvalCtx, lc ListCompExpr) (any, error) {
 	}
 	lv, ok := list.([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: IN operand of comprehension is not a list: %s", describe(list))
+		return nil, typeError("IN operand of comprehension is not a list: %s", describe(list))
 	}
 	out := make([]any, 0, len(lv))
 	for _, item := range lv {
@@ -186,7 +186,7 @@ func evalMapComp(r row, c *EvalCtx, mc MapCompExpr) (any, error) {
 	if mc.KeyVar == "" {
 		list, ok := source.([]any)
 		if !ok {
-			return nil, fmt.Errorf("cypher: IN operand of map comprehension is not a list: %s", describe(source))
+			return nil, typeError("IN operand of map comprehension is not a list: %s", describe(source))
 		}
 		bindings = make([]binding, len(list))
 		for i, item := range list {
@@ -291,7 +291,7 @@ func evalPredCall(r row, c *EvalCtx, pc PredCallExpr) (any, error) {
 	}
 	lv, ok := list.([]any)
 	if !ok {
-		return nil, fmt.Errorf("cypher: %s() IN operand is not a list", pc.Name)
+		return nil, typeError("%s() IN operand is not a list", pc.Name)
 	}
 	// Evaluate every predicate to a tri-state (true / false / null) so the
 	// quantifiers honour Cypher three-valued logic, e.g. all(x IN [null] WHERE x)
