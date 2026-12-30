@@ -30,7 +30,7 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		}
 	}
 	if isCypher25OnlyFunction(name) && !isCypher25Language(c) {
-		return nil, fmt.Errorf("cypher: %s is only available in Cypher 25", name+"()")
+		return nil, unknownBeforeCypher25(name)
 	}
 	if isAggregateFunction(name) {
 		if c.aggResolver != nil {
@@ -159,6 +159,7 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 func isCypher25OnlyFunction(name string) bool {
 	switch name {
 	case "cardinality", "db.namefromelementid", "coll.distinct", "coll.flatten", "coll.indexof", "coll.insert",
+		"coll.hasallof", "coll.hasanyof", "coll.hasnoneof", "coll.zip",
 		"coll.max", "coll.min", "coll.remove", "coll.sort", "ceiling", "collect_list",
 		"cosh", "coth", "format", "ln", "path_length", "percentile_cont", "percentile_disc", "sinh", "stdev_samp", "stdev_pop", "tanh",
 		"string.indexof", "string.join", "string.regexreplace", "local_datetime",

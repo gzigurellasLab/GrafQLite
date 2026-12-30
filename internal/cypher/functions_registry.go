@@ -185,6 +185,8 @@ func RegisteredFunctionsForCypherVersion(version string) []FunctionInfo {
 			functions[index].ArgumentDescription = []any{map[string]any{"name": "input", "type": "FLOAT", "description": "A value for which the natural logarithm will be returned.", "isDeprecated": false}}
 		case "ceiling":
 			functions[index].ArgumentDescription = []any{map[string]any{"name": "input", "type": "FLOAT", "description": "A value to be rounded to the nearest higher integer.", "isDeprecated": false}}
+		case "coalesce":
+			functions[index].Signature = "coalesce(input :: ANY ...) :: ANY"
 		case "coll.distinct":
 			functions[index].Description = "Returns the given list with all duplicate values removed."
 			functions[index].ArgumentDescription = []any{map[string]any{"name": "list", "type": "LIST<ANY>", "description": "A list to be deduplicated.", "isDeprecated": false}}
@@ -1151,6 +1153,18 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 	case "coll.indexof":
 		description = "Returns the first matching index, or -1 if the value is not present."
 		signature, returnDescription = "coll.indexOf(list :: LIST<ANY>, value :: ANY) :: INTEGER", "INTEGER"
+	case "coll.hasallof":
+		description = "Returns true if every element of `subset` is in `list`, false if any is missing, and null if the result cannot be determined."
+		signature, returnDescription = "coll.hasAllOf(list :: LIST<ANY>, subset :: LIST<ANY>) :: BOOLEAN", "BOOLEAN"
+	case "coll.hasanyof":
+		description = "Returns true if any element of `list1` is also in `list2`, false if none are, and null if the result cannot be determined."
+		signature, returnDescription = "coll.hasAnyOf(list1 :: LIST<ANY>, list2 :: LIST<ANY>) :: BOOLEAN", "BOOLEAN"
+	case "coll.hasnoneof":
+		description = "Returns true if no element of `list1` is in `list2`, false if any is, and null if the result cannot be determined."
+		signature, returnDescription = "coll.hasNoneOf(list1 :: LIST<ANY>, list2 :: LIST<ANY>) :: BOOLEAN", "BOOLEAN"
+	case "coll.zip":
+		description = "Returns the given lists zipped together."
+		signature, returnDescription = "coll.zip(list1 :: LIST<ANY>, list2 :: LIST<ANY> ...) :: LIST<ANY>", "LIST<ANY>"
 	case "coll.insert":
 		description = "Returns a list with a value inserted at the given index."
 		signature, returnDescription = "coll.insert(list :: LIST<ANY>, index :: INTEGER, value :: ANY) :: LIST<ANY>", "LIST<ANY>"
@@ -1407,6 +1421,26 @@ func functionArgumentMetadata(name string) []any {
 			{name: "list", typ: "LIST<ANY>", description: "List to search."},
 			{name: "value", typ: "ANY", description: "Value to find."},
 		}
+	case "coll.hasallof":
+		arguments = []argument{
+			{name: "list", typ: "LIST<ANY>", description: "The list to search for the elements of `subset`."},
+			{name: "subset", typ: "LIST<ANY>", description: "The elements that must all be present in `list`."},
+		}
+	case "coll.hasanyof":
+		arguments = []argument{
+			{name: "list1", typ: "LIST<ANY>", description: "The list to search for any element of `list2`."},
+			{name: "list2", typ: "LIST<ANY>", description: "The elements to search for in `list1`."},
+		}
+	case "coll.hasnoneof":
+		arguments = []argument{
+			{name: "list1", typ: "LIST<ANY>", description: "The list to search for any element of `list2`."},
+			{name: "list2", typ: "LIST<ANY>", description: "The elements to look for in `list1`."},
+		}
+	case "coll.zip":
+		arguments = []argument{
+			{name: "list1", typ: "LIST<ANY>", description: "A list to be zipped."},
+			{name: "list2", typ: "LIST<ANY>", description: "A list to be zipped."},
+		}
 	case "coll.insert":
 		arguments = []argument{
 			{name: "list", typ: "LIST<ANY>", description: "List receiving the inserted value."},
@@ -1460,6 +1494,12 @@ func addFunctionName(names map[string]bool, name string) {
 		name = "coll.indexOf"
 	case "coll.indexof":
 		name = "coll.indexOf"
+	case "coll.hasallof":
+		name = "coll.hasAllOf"
+	case "coll.hasanyof":
+		name = "coll.hasAnyOf"
+	case "coll.hasnoneof":
+		name = "coll.hasNoneOf"
 	case "collinsert":
 		name = "coll.insert"
 	case "collmax":

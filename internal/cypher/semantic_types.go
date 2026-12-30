@@ -243,6 +243,8 @@ func inferStaticCallType(scope *semScope, call CallExpr) string {
 			return staticElementType(argument)
 		}
 		return ""
+	case "coll.zip":
+		return "LIST<LIST<ANY>>"
 	case "tail", "reverse":
 		if isListType(argument) || argument == "STRING" {
 			return argument

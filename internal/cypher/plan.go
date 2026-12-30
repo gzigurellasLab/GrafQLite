@@ -3285,15 +3285,7 @@ func addPlanMetadata(plan map[string]any, query *Query, params Params) {
 	if strings.EqualFold(query.Options["planner"], "dp") {
 		plannerImpl = "DP"
 	}
-	version := query.CypherVersion
-	if version == "" && params != nil {
-		if configured, ok := params[CypherVersionParam].(string); ok {
-			version = configured
-		}
-	}
-	if version == "" {
-		version = "5"
-	}
+	version := cypherVersionOf(query, params)
 	args["planner"] = "COST"
 	args["planner-impl"] = plannerImpl
 	runtime := strings.ToUpper(effectiveQueryRuntime(query))

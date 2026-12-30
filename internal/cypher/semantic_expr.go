@@ -256,6 +256,9 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		return checkReduceTypes(inferStaticCypherType(s, v.Init), inferStaticCypherType(sub, v.Body))
 	case AllReduceExpr:
+		if !s.isCypher25() {
+			return unknownBeforeCypher25("allReduce")
+		}
 		if err := checkExpr(s, v.Init); err != nil {
 			return err
 		}
@@ -405,10 +408,17 @@ func labelExprContainsSubquery(expression LabelExpr) bool {
 	return expression.Right != nil && labelExprContainsSubquery(*expression.Right)
 }
 
+func unknownBeforeCypher25(function string) error {
+	return fmt.Errorf("cypher: unknown function %q(): it is only available in Cypher 25", function)
+}
+
 // checkCallExpr validates a function call expression: the name must be known, every argument must itself be valid, size() rejects bare patterns, aggregates may not embed rand(), and the argument types must match.
 func checkCallExpr(s *semScope, v CallExpr) error {
 	if !isKnownFunction(v.Name) {
 		return fmt.Errorf("cypher: unknown function %q()", v.Name)
+	}
+	if isCypher25OnlyFunction(v.Name) && !s.isCypher25() {
+		return unknownBeforeCypher25(v.Name)
 	}
 	if err := checkArgumentCount(s, v); err != nil {
 		return err
