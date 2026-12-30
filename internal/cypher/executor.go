@@ -719,6 +719,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		versionParams[key] = value
 	}
 	versionParams[CypherVersionParam] = version
+	versionParams[subqueryPlansParam] = newSubqueryPlans(q)
 	p = versionParams
 	if command := q.SchemaCommand(); command != nil {
 		if !q.Explain {

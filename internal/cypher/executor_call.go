@@ -192,7 +192,7 @@ func runSubqueryClauses(g *graph.Graph, clauses []Clause, p Params, scope row) (
 		result, _, err := runSubqueryUnion(g, union, p, scope)
 		return result, err
 	}
-	_, result, err = runClauses(g, clauses, p, []row{scope})
+	_, result, err = runClauses(g, planSubquery(g, clauses, p, scope), p, []row{scope})
 	if err == nil && endsInFinish(clauses) {
 		return nil, nil
 	}
@@ -212,7 +212,8 @@ func runSubqueryUnion(g *graph.Graph, union UnionClause, p Params, outer row) (*
 		if use, ok := part.Clauses[0].(UseClause); ok {
 			result, err = runUseSubquery(g, p, part, use, outer)
 		} else {
-			rows, result, err = runClauses(g, part.Clauses, paramsWithSubqueryImports(p, part.Scope), []row{subqueryInput(part, outer)})
+			input := subqueryInput(part, outer)
+			rows, result, err = runClauses(g, planSubquery(g, part.Clauses, p, input), paramsWithSubqueryImports(p, part.Scope), []row{input})
 			if endsInFinish(part.Clauses) {
 				result = nil
 			}
