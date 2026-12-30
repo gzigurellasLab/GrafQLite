@@ -195,13 +195,10 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 			if err != nil {
 				return res, err // failed write: nothing is logged or applied
 			}
-			if err := validateConstraints(next, d.constraints); err != nil {
-				return res, err
-			}
 			d.constraintsMu.RLock()
 			graphType := d.graphType
 			d.constraintsMu.RUnlock()
-			if err := validateGraphType(next, graphType); err != nil {
+			if err := validateWrite(before, next, d.constraints, graphType); err != nil {
 				return res, err
 			}
 			delta := storage.DiffGraphs(before, next)
@@ -255,10 +252,7 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 		if !write {
 			return nil
 		}
-		if err := validateConstraints(candidate, d.constraints); err != nil {
-			return err
-		}
-		if err := validateGraphType(candidate, graphType); err != nil {
+		if err := validateWrite(before, candidate, d.constraints, graphType); err != nil {
 			return err
 		}
 		delta := storage.DiffGraphs(before, candidate)
@@ -281,10 +275,7 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 			if err := storage.ApplyMutationsRebased(rebased, delta); err != nil {
 				return err
 			}
-			if err := validateConstraints(rebased, d.constraints); err != nil {
-				return err
-			}
-			if err := validateGraphType(rebased, graphType); err != nil {
+			if err := validateWrite(current, rebased, d.constraints, graphType); err != nil {
 				return err
 			}
 			rebasedDelta := storage.DiffGraphs(current, rebased)

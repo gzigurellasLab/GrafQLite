@@ -286,6 +286,19 @@ func (g *Graph) NodeIDsByLabelProp(label, key string, value any) []uint64 {
 	return g.e.NodeIDsByLabelProp(label, key, value)
 }
 
+// IDsWithProperties returns candidates for the elements with a label or a type
+// that have the same values as an element for all named properties. Only the
+// engine that knows the changed elements has them.
+func (g *Graph) IDsWithProperties(relationships bool, token string, names []string, properties Properties) []uint64 {
+	s := g.e.(*InMemoryStorage)
+	if relationships {
+		s.buildRelIndex()
+		return s.relIndex.withProperties(token, names, properties)
+	}
+	s.buildNodeIndex()
+	return s.nodeIndex.withProperties(token, names, properties)
+}
+
 // NodeIDsByLabelPropRange selects candidate node IDs through the secondary
 // property index for an orderable comparison. Callers must verify the complete
 // Cypher predicate against the matched entity.

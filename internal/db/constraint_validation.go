@@ -1,8 +1,6 @@
 package db
 
 import (
-	"cmp"
-	"encoding/binary"
 	"fmt"
 	"math"
 	"slices"
@@ -34,11 +32,57 @@ type violation struct {
 	missing    bool
 }
 
+// written has the elements of a graph that a write can have changed. The other
+// elements met all constraints before the write, and still do.
+type written struct {
+	graph *graph.Graph
+	nodes []*graph.Node
+	rels  []*graph.Relationship
+	// partly is set if there are other elements in the graph.
+	partly bool
+}
+
+func everythingIn(g *graph.Graph) written {
+	return written{graph: g, nodes: g.Nodes(), rels: g.Rels()}
+}
+
+func writtenBetween(before, after *graph.Graph) written {
+	nodes, rels, _, known := graph.ChangedElements(before, after)
+	if !known {
+		return everythingIn(after)
+	}
+	w := written{graph: after, partly: true}
+	for _, id := range nodes {
+		if node := after.Node(id); node != nil {
+			w.nodes = append(w.nodes, node)
+		}
+	}
+	for _, id := range rels {
+		if relationship := after.Rel(id); relationship != nil {
+			w.rels = append(w.rels, relationship)
+		}
+	}
+	return w
+}
+
+// validateWrite returns the error of a write that breaks a constraint or the
+// graph type.
+func validateWrite(before, after *graph.Graph, constraints []uniqueConstraint, graphType graphTypeCatalog) error {
+	if len(constraints) == 0 && graphType.empty() {
+		return nil
+	}
+	w := writtenBetween(before, after)
+	if err := validateConstraints(w, constraints); err != nil {
+		return err
+	}
+	return validateGraphType(w, graphType)
+}
+
 // validateConstraints returns the error of a write that breaks a constraint.
-func validateConstraints(g *graph.Graph, constraints []uniqueConstraint) error {
+func validateConstraints(w written, constraints []uniqueConstraint) error {
 	for _, constraint := range constraints {
 		// NaN is not equal to itself, so that a write can repeat it.
-		if found := constraint.violation(constraint.elements(g), false); found != nil {
+		if found := constraint.violation(w, false); found != nil {
 			message, status := found.report(false)
 			return commandErrorf(constraintViolated, "%s", message).with(status)
 		}
@@ -49,9 +93,7 @@ func validateConstraints(g *graph.Graph, constraints []uniqueConstraint) error {
 // validateNewConstraint returns the error of creating a constraint that the
 // graph breaks already.
 func validateNewConstraint(g *graph.Graph, constraint uniqueConstraint, version string) error {
-	elements := constraint.elements(g)
-	slices.SortFunc(elements, func(a, b constrained) int { return cmp.Compare(a.id, b.id) })
-	found := constraint.violation(elements, true)
+	found := constraint.violation(everythingIn(g), true)
 	if found == nil {
 		return nil
 	}
@@ -70,30 +112,74 @@ func (c uniqueConstraint) onRelationships() bool {
 	return normalizedConstraintEntity(c.EntityType) == "RELATIONSHIP" || strings.HasPrefix(c.Kind, "RELATIONSHIP_")
 }
 
-// elements returns what the constraint applies to, in no particular order.
-func (c uniqueConstraint) elements(g *graph.Graph) []constrained {
+// elements returns the written elements that the constraint applies to, in the
+// order of their IDs.
+func (c uniqueConstraint) elements(w written) []constrained {
 	var elements []constrained
 	if c.onRelationships() {
-		for _, relationship := range g.Rels() {
-			if !relationship.Deleted && relationship.Type == c.Label {
+		for _, relationship := range w.rels {
+			if relationship.Type == c.Label {
 				elements = append(elements, constrained{relationship.ID, relationship.Props})
 			}
 		}
 		return elements
 	}
-	for _, node := range g.Nodes() {
-		if !node.Deleted && slices.Contains(node.Labels, c.Label) {
+	for _, node := range w.nodes {
+		if slices.Contains(node.Labels, c.Label) {
 			elements = append(elements, constrained{node.ID, node.Props})
 		}
 	}
 	return elements
 }
 
-func (c uniqueConstraint) violation(elements []constrained, equalNaN bool) *violation {
+// duplicates finds elements with equal values.
+type duplicates struct {
+	written       written
+	relationships bool
+	token         string // the label or the type
+	properties    []string
+	equalNaN      bool
+	seen          map[string]constrained
+}
+
+// of returns another element with the values of this one. In a graph that is
+// not written as a whole, the property index finds it.
+func (d *duplicates) of(element constrained) (constrained, bool) {
+	key, comparable := uniqueKey(element.properties, d.properties, d.equalNaN)
+	if !comparable {
+		return constrained{}, false
+	}
+	if !d.written.partly {
+		other, exists := d.seen[key]
+		if d.seen == nil {
+			d.seen = map[string]constrained{}
+		}
+		d.seen[key] = element
+		return other, exists
+	}
+	g := d.written.graph
+	for _, id := range g.IDsWithProperties(d.relationships, d.token, d.properties, element.properties) {
+		if id == element.id {
+			continue
+		}
+		other := constrained{id: id}
+		if d.relationships {
+			other.properties = g.Rel(id).Props
+		} else {
+			other.properties = g.Node(id).Props
+		}
+		if otherKey, _ := uniqueKey(other.properties, d.properties, d.equalNaN); otherKey == key {
+			return other, true
+		}
+	}
+	return constrained{}, false
+}
+
+func (c uniqueConstraint) violation(w written, equalNaN bool) *violation {
 	kind, properties := c.commandKind(), constraintProperties(c)
 	required := kind == "KEY" || kind == "NOT NULL" || c.Required
-	seen := make(map[string]constrained)
-	for _, element := range elements {
+	equal := duplicates{written: w, relationships: c.onRelationships(), token: c.Label, properties: properties, equalNaN: equalNaN}
+	for _, element := range c.elements(w) {
 		incomplete := slices.ContainsFunc(properties, func(name string) bool { return element.properties[name] == nil })
 		if incomplete {
 			if required {
@@ -107,17 +193,12 @@ func (c uniqueConstraint) violation(elements []constrained, equalNaN bool) *viol
 				return &violation{constraint: c, element: element}
 			}
 		case "UNIQUE", "KEY":
-			key, comparable := uniqueKey(element.properties, properties, equalNaN)
-			if !comparable {
-				continue
-			}
-			if other, exists := seen[key]; exists {
+			if other, exists := equal.of(element); exists {
 				if element.id < other.id {
 					element, other = other, element
 				}
 				return &violation{constraint: c, element: element, equal: other}
 			}
-			seen[key] = element
 		}
 	}
 	return nil
@@ -188,27 +269,7 @@ func uniqueKey(properties graph.Properties, names []string, equalNaN bool) (key 
 		if number, float := value.(float64); value == nil || float && math.IsNaN(number) && !equalNaN {
 			return "", false
 		}
-		buf = appendComparable(buf, value)
+		buf = graph.AppendComparable(buf, value)
 	}
 	return string(buf), true
-}
-
-// appendComparable encodes a value like graph.AppendValue, but a float with the
-// value of an integer becomes that integer. Neo4j tells -0.0 from 0.
-func appendComparable(buf []byte, value any) []byte {
-	switch value := value.(type) {
-	case float64:
-		negativeZero := value == 0 && math.Signbit(value)
-		if value == math.Trunc(value) && value >= math.MinInt64 && value < math.MaxInt64 && !negativeZero {
-			return graph.AppendValue(buf, int64(value))
-		}
-	case []any:
-		// The type list keeps [1] apart from 1.
-		buf = append(graph.AppendValue(buf, []any{}), binary.BigEndian.AppendUint32(nil, uint32(len(value)))...)
-		for _, item := range value {
-			buf = appendComparable(buf, item)
-		}
-		return buf
-	}
-	return graph.AppendValue(buf, value)
 }

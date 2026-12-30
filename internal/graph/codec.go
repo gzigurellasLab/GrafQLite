@@ -121,6 +121,28 @@ func AppendValue(buf []byte, v any) []byte {
 	return buf
 }
 
+// AppendComparable encodes a value like AppendValue, but a float with the value
+// of an integer becomes that integer. Neo4j tells -0.0 from 0.
+func AppendComparable(buf []byte, value any) []byte { return appendComparable(buf, value, true) }
+
+func appendComparable(buf []byte, value any, signedZero bool) []byte {
+	switch value := value.(type) {
+	case float64:
+		negativeZero := signedZero && value == 0 && math.Signbit(value)
+		if value == math.Trunc(value) && value >= math.MinInt64 && value < math.MaxInt64 && !negativeZero {
+			return AppendValue(buf, int64(value))
+		}
+	case []any:
+		// The type list keeps [1] apart from 1.
+		buf = append(AppendValue(buf, []any{}), binary.BigEndian.AppendUint32(nil, uint32(len(value)))...)
+		for _, item := range value {
+			buf = appendComparable(buf, item, signedZero)
+		}
+		return buf
+	}
+	return AppendValue(buf, value)
+}
+
 // DecodeValue decodes one property value from buf. It returns the value and
 // the number of bytes consumed.
 func DecodeValue(buf []byte) (any, int, error) {
