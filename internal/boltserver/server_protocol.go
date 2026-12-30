@@ -12,9 +12,10 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
-// stream sends, or with discard skips, the next n records of a result. It
-// reports whether that was the last block, which carries the query summary.
-func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool) (finished bool) {
+// stream sends, or with discard skips, the next n records of a result. The last
+// block carries the query summary. It calls finish before that: a client that
+// has the summary can ask other connections about the query.
+func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool, finish func()) {
 	end := len(p.rows)
 	if n != allRecords && n < int64(end-p.off) {
 		end = p.off + int(n)
@@ -27,11 +28,11 @@ func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool
 	p.off = end
 	if p.off < len(p.rows) {
 		s.sendSuccessMap(w, map[string]any{"has_more": true})
-		return false
+		return
 	}
+	finish()
 	p.summary["t_last"] = time.Since(p.available).Milliseconds()
 	s.sendSuccessMap(w, p.summary)
-	return true
 }
 
 // negotiate picks a version from the four that a client offers in its order of

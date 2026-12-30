@@ -607,12 +607,12 @@ func (s *Server) dispatchStreaming(w *bufio.Writer, cs *connState, ps *bolt.Pack
 		s.sendFailure(w, cs, "Neo.ClientError.Request.InvalidFormat", fmt.Sprintf("No such statement: %d", qid))
 		return
 	}
-	if s.stream(w, result, n, ps.Tag == msgDiscardAll) {
+	s.stream(w, result, n, ps.Tag == msgDiscardAll, func() {
 		delete(cs.results, qid)
 		if cs.inTransaction() {
 			s.updateConnection(cs) // the query is not the current one any more
 		}
-	}
+	})
 }
 
 const (
