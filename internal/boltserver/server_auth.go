@@ -328,6 +328,14 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	if command, ok := db.SchemaCommandText(query); ok {
 		adminQuery = command
 	}
+	if parts := db.ShowUnionParts(adminQuery); parts != nil {
+		for _, part := range parts {
+			if err := s.authorizeQueryWithParams(cs, part, params); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if err := validateShowCurrentUserPipeline(adminQuery); err != nil {
 		return err
 	}
@@ -505,11 +513,8 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			// Parse that suffix below so graph privilege checks (especially DENY)
 			// apply to it as they do to a standalone Cypher query.
 			adminPrivilegeAuthorized = true
-			if tail := graphTypeAuthorizationTailOffset(adminQuery); tail >= 0 {
-				query = strings.TrimSpace(adminQuery[tail:])
-				adminPrivilegeAuthorized = false
-			} else if tail := showAdminAuthorizationTailOffset(adminQuery); tail >= 0 {
-				query = strings.TrimSpace(adminQuery[tail:])
+			if showQuery, ok := showContinuation(adminQuery); ok {
+				query = showQuery
 				adminPrivilegeAuthorized = false
 				showAdminContinuation = true
 			}
@@ -531,8 +536,8 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 				return s.databaseAccessDenied(cs, database)
 			}
 			adminPrivilegeAuthorized = true
-			if tail := showAdminAuthorizationTailOffset(adminQuery); tail >= 0 {
-				query = strings.TrimSpace(adminQuery[tail:])
+			if showQuery, ok := showContinuation(adminQuery); ok {
+				query = showQuery
 				adminPrivilegeAuthorized = false
 				showAdminContinuation = true
 			}
@@ -540,8 +545,8 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			// Current-user executable catalog views are self-service commands,
 			// but still flow through the continuation checks below.
 			adminPrivilegeAuthorized = true
-			if tail := showAdminAuthorizationTailOffset(adminQuery); tail >= 0 {
-				query = strings.TrimSpace(adminQuery[tail:])
+			if showQuery, ok := showContinuation(adminQuery); ok {
+				query = showQuery
 				adminPrivilegeAuthorized = false
 				showAdminContinuation = true
 			}
@@ -856,87 +861,34 @@ func queryHasMergeClause(query *cypher.Query) bool {
 		queryHasMergeClause(query.Union) || queryHasMergeClause(query.NextQuery)
 }
 
-func graphTypeAuthorizationTailOffset(query string) int {
-	upper := strings.ToUpper(query)
-	if !strings.HasPrefix(strings.TrimSpace(upper), "SHOW CURRENT GRAPH TYPE") {
-		return -1
+// showContinuation returns the query that a SHOW command runs on its table. It
+// needs the same privileges as any other query, its predicates included.
+func showContinuation(command string) (string, bool) {
+	if fields := strings.Fields(command); len(fields) == 0 || !strings.EqualFold(fields[0], "SHOW") {
+		return "", false
 	}
-	return authorizationTailOffsetAfterYield(query)
-}
-
-func showAdminAuthorizationTailOffset(query string) int {
-	upper := strings.ToUpper(strings.TrimSpace(query))
-	if !strings.HasPrefix(upper, "SHOW ") || !strings.Contains(upper, " YIELD ") {
-		return -1
-	}
-	return authorizationTailOffsetAfterYield(query)
+	return cypher.ShowQuery(command)
 }
 
 func validateShowCurrentUserPipeline(query string) error {
 	if !showCurrentUserPipeRE.MatchString(query) {
 		return nil
 	}
-	tail := authorizationTailOffsetAfterYield(query)
-	if tail < 0 {
+	continuation, ok := showContinuation(query)
+	if !ok {
 		return nil
 	}
-	suffix := strings.TrimSpace(query[tail:])
-	upper := strings.ToUpper(suffix)
-	if strings.HasPrefix(upper, "WHERE ") || strings.HasPrefix(upper, "RETURN ") {
-		return nil
+	parsed, err := cypher.Parse(continuation)
+	if err != nil {
+		return err
 	}
-	clause := strings.Fields(upper)
-	return fmt.Errorf("cypher: unexpected clause %s after SHOW CURRENT USER YIELD", clause[0])
-}
-
-func authorizationTailOffsetAfterYield(query string) int {
-	upper := strings.ToUpper(query)
-	yield := strings.Index(upper, " YIELD ")
-	if yield < 0 {
-		return -1
-	}
-	keywords := []string{"OPTIONAL MATCH", "OPTIONAL CALL", "DETACH DELETE", "LOAD CSV", "WITH", "UNWIND", "MATCH", "CALL", "CREATE", "INSERT", "MERGE", "SET", "REMOVE", "DELETE", "LET", "FOR", "FILTER", "NEXT", "FINISH", "USE", "SEARCH", "UNION", "RETURN"}
-	var quote byte
-	depth := 0
-	for i := yield + len(" YIELD "); i < len(query); i++ {
-		ch := query[i]
-		if quote != 0 {
-			if ch == quote {
-				if i+1 < len(query) && query[i+1] == quote {
-					i++
-					continue
-				}
-				quote = 0
-			}
-			continue
-		}
-		if ch == '\'' || ch == '"' || ch == '`' {
-			quote = ch
-			continue
-		}
-		switch ch {
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth > 0 {
-				depth--
-			}
-		}
-		if depth != 0 || (i > 0 && !strings.ContainsRune(" \t\r\n", rune(query[i-1]))) {
-			continue
-		}
-		for _, keyword := range keywords {
-			if !strings.HasPrefix(upper[i:], keyword) {
-				continue
-			}
-			end := i + len(keyword)
-			if end < len(query) && !strings.ContainsRune(" \t\r\n;", rune(query[end])) {
-				continue
-			}
-			return i
+	for _, clause := range parsed.Clauses[1:] {
+		if _, isReturn := clause.(cypher.ReturnClause); !isReturn {
+			name := strings.ToUpper(strings.TrimSuffix(reflect.TypeOf(clause).Name(), "Clause"))
+			return fmt.Errorf("cypher: unexpected clause %s after SHOW CURRENT USER YIELD", name)
 		}
 	}
-	return -1
+	return nil
 }
 
 func (s *Server) authorizeShowSettingsProcedureCalls(cs *connState, query string) error {

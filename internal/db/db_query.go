@@ -7,8 +7,7 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	"os"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
 )
 
@@ -329,466 +328,94 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 	return result, nil
 }
 
-// showAdminPipeline applies the read-only projection clauses commonly
-// used with Neo4j's SHOW table outputs. Keep this separate from the
-// Cypher parser: SHOW is an administrative table source, not a graph clause,
-// but its YIELD/WHERE/RETURN/ORDER BY tail still has observable semantics.
-func showAdminPipeline(src, prefix string, source *cypher.Result, queryParams ...cypher.Params) (*cypher.Result, bool, error) {
-	return showAdminPipelineWithExecutor(src, prefix, source, nil, queryParams...)
-}
-
-func showAdminPipelineWithExecutor(src, prefix string, source *cypher.Result, execute func(string, cypher.Params, []map[string]any, []string) (*cypher.Result, error), queryParams ...cypher.Params) (*cypher.Result, bool, error) {
-	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(src), ";"))
-	if len(text) < len(prefix) || !strings.EqualFold(text[:len(prefix)], prefix) {
-		return nil, false, nil
-	}
-	rest := strings.TrimSpace(text[len(prefix):])
-	if result, handled, err := showGeneralCypherPipelineWithExecutor(rest, source, execute, queryParams...); handled {
-		return result, true, err
-	}
-	returnAt := indexFold(rest, " RETURN ")
-	hasReturn := returnAt >= 0
-	yieldText := rest
-	returnText := ""
-	if hasReturn {
-		yieldText = strings.TrimSpace(rest[:returnAt])
-		returnText = strings.TrimSpace(rest[returnAt+len(" RETURN "):])
-	}
-	whereText := ""
-	if whereAt := indexFold(yieldText, " WHERE "); whereAt >= 0 {
-		whereText = strings.TrimSpace(yieldText[whereAt+len(" WHERE "):])
-		yieldText = strings.TrimSpace(yieldText[:whereAt])
-	}
-	yieldText, yieldOrder, yieldSkip, yieldLimit, err := parseShowPageOptions(yieldText)
-	if err != nil {
-		return nil, true, err
-	}
-	returnOrder, returnSkip, returnLimit := "", 0, -1
-	if hasReturn {
-		returnText, returnOrder, returnSkip, returnLimit, err = parseShowPageOptions(returnText)
-		if err != nil {
-			return nil, true, err
-		}
-	}
-
-	available := make(map[string]int, len(source.Columns))
-	for i, column := range source.Columns {
-		available[column] = i
-	}
-	selected, err := parseShowSelectors(yieldText, available)
-	if err != nil {
-		return nil, true, err
-	}
-	var whereQuery *cypher.Query
-	if whereText != "" {
-		whereQuery, err = cypher.Parse("WHERE " + whereText + " RETURN true AS __showMatch")
-		if err != nil {
-			return nil, true, err
-		}
-		variables := make([]string, 0, len(available)+len(selected))
-		for name := range available {
-			variables = append(variables, name)
-		}
-		for _, selector := range selected {
-			variables = append(variables, selector.alias)
-		}
-		if err := cypher.AnalyzeQueryWithInitialVariables(whereQuery, variables); err != nil {
-			return nil, true, err
-		}
-	}
-	rows := make([]map[string]any, 0, len(source.Rows))
-	whereParams := mergeShowQueryParams(queryParams)
-	for _, row := range source.Rows {
-		values := make(map[string]any, len(source.Columns))
-		for i, column := range source.Columns {
-			if i < len(row) {
-				values[column] = row[i]
-			}
-		}
-		projected := make(map[string]any, len(selected))
-		for _, selector := range selected {
-			projected[selector.alias] = values[selector.source]
-		}
-		if whereQuery != nil {
-			filterValues := make(map[string]any, len(values)+len(projected))
-			for name, value := range values {
-				filterValues[name] = value
-			}
-			for name, value := range projected {
-				filterValues[name] = value
-			}
-			filtered, err := cypher.ExecParamsFromRows(graph.New(), whereQuery, whereParams, []map[string]any{filterValues})
-			if err != nil {
-				return nil, true, err
-			}
-			if len(filtered.Rows) == 0 || len(filtered.Rows[0]) == 0 || filtered.Rows[0][0] != true {
-				continue
-			}
-		}
-		rows = append(rows, projected)
-	}
-	rows = pageShowRows(rows, yieldOrder, yieldSkip, yieldLimit)
-	returned := selected
-	if hasReturn {
-		selectedColumns := make(map[string]int, len(selected))
-		for i, selector := range selected {
-			selectedColumns[selector.alias] = i
-		}
-		returned, err = parseShowSelectors(returnText, selectedColumns)
-		if err != nil {
-			return nil, true, err
-		}
-	}
-	if hasReturn {
-		rows = pageShowRows(rows, returnOrder, returnSkip, returnLimit)
-	}
-	result := &cypher.Result{}
-	for _, selector := range returned {
-		result.Columns = append(result.Columns, selector.alias)
-	}
-	for _, row := range rows {
-		out := make([]any, len(returned))
-		for i, selector := range returned {
-			out[i] = row[selector.source]
-		}
-		result.Rows = append(result.Rows, out)
-		result.RawRows = append(result.RawRows, out)
-	}
-	return result, true, nil
-}
-
-func mergeShowQueryParams(queryParams []cypher.Params) cypher.Params {
-	merged := make(cypher.Params)
-	for _, params := range queryParams {
-		for key, value := range params {
-			merged[key] = value
-		}
-	}
-	return merged
-}
-
-// showGeneralCypherPipeline hands YIELD rows to the regular Cypher executor
-// when a modern SHOW command continues with another read-only pipeline clause
-// such as WITH, UNWIND, LET, FOR, or FILTER. Administration adapters remain
-// table sources; this path rejects graph access and updates because it has
-// neither a selected graph context nor their ordinary authorization hooks.
-// Procedure calls are allowed only when registry metadata marks them as
-// available on the system database and read-only, since execution uses a
-// disposable virtual-system graph.
-func showGeneralCypherPipeline(rest string, source *cypher.Result, queryParams ...cypher.Params) (*cypher.Result, bool, error) {
-	return showGeneralCypherPipelineWithExecutorMode(rest, source, nil, "", queryParams...)
-}
-
-// showGeneralCypherPipelineWithExecutor allows an owning DB adapter to hand a
-// SHOW YIELD continuation to its ordinary query path. This preserves the
-// selected graph, transaction, and commit semantics for general clauses.
-func showGeneralCypherPipelineWithExecutor(rest string, source *cypher.Result, execute func(string, cypher.Params, []map[string]any, []string) (*cypher.Result, error), queryParams ...cypher.Params) (*cypher.Result, bool, error) {
-	return showGeneralCypherPipelineWithExecutorMode(rest, source, execute, "", queryParams...)
-}
-
-// showGeneralCypherPipelineWithExecutorMode is the same table-source handoff,
-// with an optional EXPLAIN/PROFILE prefix applied to the continuation before
-// it reaches the ordinary Cypher executor.
-func showGeneralCypherPipelineWithExecutorMode(rest string, source *cypher.Result, execute func(string, cypher.Params, []map[string]any, []string) (*cypher.Result, error), mode string, queryParams ...cypher.Params) (*cypher.Result, bool, error) {
-	if source == nil {
-		return nil, false, nil
-	}
-	available := make(map[string]int, len(source.Columns))
-	for index, column := range source.Columns {
-		available[column] = index
-	}
-	markers := []string{"OPTIONAL CALL", "OPTIONAL MATCH", "WHERE", "MATCH", "WITH", "UNWIND", "LET", "FOR", "FILTER", "NEXT", "FINISH", "SEARCH", "CALL", "RETURN", "CREATE", "MERGE", "SET", "REMOVE", "DELETE", "INSERT", "USE", "OFFSET", "UNION"}
-	for position := 0; position < len(rest); position++ {
-		if !strings.ContainsRune(" \t\r\n", rune(rest[position])) {
-			continue
-		}
-		selectorsText := strings.TrimSpace(rest[:position])
-		if selectorsText == "" {
-			continue
-		}
-		selectors, err := parseShowSelectors(selectorsText, available)
-		if err != nil {
-			continue
-		}
-		tail := strings.TrimSpace(rest[position:])
-		upperTail := strings.ToUpper(tail)
-		marker := ""
-		for _, candidate := range markers {
-			if strings.HasPrefix(upperTail, candidate) && (len(tail) == len(candidate) || !isAdminWordByte(tail[len(candidate)])) {
-				marker = candidate
-				break
-			}
-		}
-		if marker == "" {
-			continue
-		}
-		if marker == "WHERE" && mode == "" {
-			parsed, parseErr := cypher.Parse("WITH * " + tail)
-			hasGeneralContinuation := false
-			if parseErr == nil {
-				for index, clause := range parsed.Clauses {
-					if index == 0 {
-						continue // the synthetic WITH carries the SHOW row scope
-					}
-					if _, isReturn := clause.(cypher.ReturnClause); !isReturn {
-						hasGeneralContinuation = true
-						break
-					}
-				}
-			}
-			if !hasGeneralContinuation {
-				continue // the ordinary SHOW YIELD WHERE/RETURN adapter handles this tail
-			}
-		}
-		queryText := "WITH * " + tail
-		if marker == "RETURN" {
-			// SHOW YIELD rows already define the input scope. A RETURN-only
-			// continuation must start from that scope directly: synthetic WITH *
-			// is not valid when the executor is seeded with external columns.
-			queryText = tail
-		}
-		queryText = showPipelineModePrefix(queryText, mode)
-		query, err := cypher.Parse(queryText)
-		if err != nil {
-			return nil, true, err
-		}
-		if query.Union != nil && execute == nil {
-			return nil, true, fmt.Errorf("cypher: UNION is not permitted after a SHOW YIELD pipeline")
-		}
-		for _, clause := range query.Clauses {
-			if call, ok := clause.(cypher.CallClause); ok {
-				_, worksOnSystem, _, _ := cypher.ProcedureMetadata(call.Proc)
-				if (call.Optional && execute == nil) || !worksOnSystem || !cypher.ProcedureIsReadOnly(call.Proc) {
-					return nil, true, fmt.Errorf("cypher: procedure CALL %s is not supported after SHOW YIELD", call.Proc)
-				}
-			}
-		}
-		if execute == nil {
-			for _, clause := range query.Clauses {
-				switch clause.(type) {
-				case cypher.WithClause, cypher.ReturnClause, cypher.UnwindClause,
-					cypher.LetClause, cypher.ForClause, cypher.FilterClause,
-					cypher.NextClause, cypher.FinishClause, cypher.WhereClause:
-				case cypher.CallClause:
-				default:
-					return nil, true, fmt.Errorf("cypher: clause %T is not supported after SHOW YIELD", clause)
-				}
-			}
-		}
-		input := make([]map[string]any, 0, len(source.Rows))
-		for _, row := range source.Rows {
-			projected := make(map[string]any, len(selectors))
-			for _, selector := range selectors {
-				if index := available[selector.source]; index < len(row) {
-					projected[selector.alias] = row[index]
-				} else {
-					projected[selector.alias] = nil
-				}
-			}
-			input = append(input, projected)
-		}
-		params := cypher.Params(nil)
-		if len(queryParams) != 0 {
-			params = queryParams[0]
-		}
-		declared := make([]string, len(selectors))
-		for index, selector := range selectors {
-			declared[index] = selector.alias
-		}
-		if execute != nil {
-			result, err := execute(queryText, params, input, declared)
-			return result, true, err
-		}
-		result, err := cypher.ExecParamsFromRowsWithInitialVariables(graph.New(), query, params, input, declared)
-		return result, true, err
-	}
-	return nil, false, nil
-}
-
-func showPipelineModePrefix(queryText, mode string) string {
-	if mode == "" {
-		return queryText
-	}
-	return mode + " " + queryText
-}
-
 func isAdminWordByte(value byte) bool {
 	return value == '_' || value >= '0' && value <= '9' || value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z'
 }
 
-// parseShowPageOptions accepts the optional ordering and pagination tail
-// available after a SHOW YIELD/RETURN projection. -1 means no LIMIT.
-func parseShowPageOptions(text string) (selectors, order string, skip, limit int, err error) {
-	limit = -1
-	text = strings.TrimSpace(text)
-	seen := map[string]bool{}
-	lastRank := 0
-	for {
-		position := firstShowOption(text)
-		if position < 0 {
-			if selectors == "" {
-				selectors = strings.TrimSpace(text)
-			}
-			break
-		}
-		if selectors == "" {
-			selectors = strings.TrimSpace(text[:position])
-		}
-		tail := strings.TrimSpace(text[position:])
-		name, width := "", 0
-		for _, option := range []string{"ORDER BY", "SKIP", "OFFSET", "LIMIT"} {
-			if strings.HasPrefix(strings.ToUpper(tail), option+" ") {
-				name, width = option, len(option)
-				break
-			}
-		}
-		if name == "" {
-			err = fmt.Errorf("cypher: invalid SHOW pagination option")
-			return
-		}
-		argument := strings.TrimSpace(tail[width:])
-		next := firstShowOption(argument)
-		if next >= 0 {
-			argument, text = strings.TrimSpace(argument[:next]), argument[next:]
-		} else {
-			text = ""
-		}
-		canonical := name
-		if canonical == "OFFSET" {
-			canonical = "SKIP"
-		}
-		if seen[canonical] {
-			return "", "", 0, -1, fmt.Errorf("cypher: duplicate SHOW %s option", canonical)
-		}
-		seen[canonical] = true
-		rank := map[string]int{"ORDER BY": 1, "SKIP": 2, "LIMIT": 3}[canonical]
-		if rank < lastRank {
-			return "", "", 0, -1, fmt.Errorf("cypher: SHOW %s must precede later pagination options", canonical)
-		}
-		lastRank = rank
-		switch name {
-		case "ORDER BY":
-			order = argument
-			if _, _, err = parseShowOrder(order); err != nil {
-				return
-			}
-		case "SKIP", "OFFSET", "LIMIT":
-			value, parseErr := strconv.Atoi(argument)
-			if parseErr != nil || value < 0 {
-				err = fmt.Errorf("cypher: SHOW %s requires a non-negative integer", name)
-				return
-			}
-			if canonical == "SKIP" {
-				skip = value
+// showExecutor runs the query of a SHOW command with its table as input rows.
+type showExecutor = func(string, cypher.Params, []map[string]any, []string) (*cypher.Result, error)
+
+// showYield runs the text after YIELD in a SHOW command as a query on the
+// rows of its table. Without an executor it has no graph to read or change.
+func showYield(text string, source *cypher.Result, execute showExecutor, mode string, queryParams ...cypher.Params) (*cypher.Result, error) {
+	queryText, columns, err := cypher.ShowYieldQuery(text, source.Columns)
+	if err != nil {
+		return nil, err
+	}
+	if mode != "" {
+		queryText = mode + " " + queryText
+	}
+	// Rows has durations and other values as text for display.
+	rows := source.Rows
+	if len(source.RawRows) == len(rows) {
+		rows = source.RawRows
+	}
+	input := make([]map[string]any, len(rows))
+	for index, row := range rows {
+		input[index] = make(map[string]any, len(columns))
+		for _, column := range columns {
+			if at := slices.Index(source.Columns, column); at < len(row) {
+				input[index][column] = row[at]
 			} else {
-				limit = value
+				input[index][column] = nil
 			}
 		}
-		if text == "" {
-			break
-		}
 	}
-	return
-}
-
-func firstShowOption(text string) int {
-	position := -1
-	for _, candidate := range []string{" ORDER BY ", " SKIP ", " OFFSET ", " LIMIT "} {
-		if at := indexFold(text, candidate); at >= 0 && (position < 0 || at < position) {
-			position = at
-		}
+	params := cypher.Params(nil)
+	if len(queryParams) != 0 {
+		params = queryParams[0]
 	}
-	return position
-}
-
-func pageShowRows(rows []map[string]any, orderText string, skip, limit int) []map[string]any {
-	if orderText != "" {
-		order, descending, _ := parseShowOrder(orderText)
-		sort.SliceStable(rows, func(i, j int) bool {
-			left, right := fmt.Sprint(rows[i][order]), fmt.Sprint(rows[j][order])
-			if descending {
-				return left > right
+	if execute != nil {
+		return execute(queryText, params, input, columns)
+	}
+	query, err := cypher.Parse(queryText)
+	if err != nil {
+		return nil, err
+	}
+	if query.Union != nil {
+		return nil, fmt.Errorf("cypher: UNION is not permitted after a SHOW YIELD pipeline")
+	}
+	for _, clause := range query.Clauses {
+		switch clause := clause.(type) {
+		case cypher.WithClause, cypher.ReturnClause, cypher.UnwindClause,
+			cypher.LetClause, cypher.ForClause, cypher.FilterClause,
+			cypher.NextClause, cypher.FinishClause, cypher.WhereClause:
+		case cypher.CallClause:
+			_, worksOnSystem, _, _ := cypher.ProcedureMetadata(clause.Proc)
+			if clause.Optional || !worksOnSystem || !cypher.ProcedureIsReadOnly(clause.Proc) {
+				return nil, fmt.Errorf("cypher: procedure CALL %s is not supported after SHOW YIELD", clause.Proc)
 			}
-			return left < right
-		})
+		default:
+			return nil, fmt.Errorf("cypher: clause %T is not supported after SHOW YIELD", clause)
+		}
 	}
-	if skip > len(rows) {
-		skip = len(rows)
-	}
-	rows = rows[skip:]
-	if limit >= 0 && limit < len(rows) {
-		rows = rows[:limit]
-	}
-	return rows
+	return cypher.ExecParamsFromRowsWithInitialVariables(graph.New(), query, params, input, columns)
 }
 
 // ShowAdminPipeline applies the same projection/filter/order semantics used
 // by the database's SHOW views to an administrative result owned by another
 // package, such as Bolt user administration.
 func ShowAdminPipeline(src, prefix string, source *cypher.Result, queryParams ...cypher.Params) (*cypher.Result, bool, error) {
-	return showAdminPipeline(src, prefix, source, queryParams...)
+	return ShowAdminPipelineWithExecutor(src, prefix, source, nil, queryParams...)
 }
 
 // ShowAdminPipelineWithExecutor continues a SHOW table source through the
 // owning database's normal Cypher executor. Bolt callers must authorize the
 // complete query before invoking this helper.
-func ShowAdminPipelineWithExecutor(src, prefix string, source *cypher.Result, execute func(string, cypher.Params, []map[string]any, []string) (*cypher.Result, error), queryParams ...cypher.Params) (*cypher.Result, bool, error) {
-	return showAdminPipelineWithExecutor(src, prefix, source, execute, queryParams...)
+func ShowAdminPipelineWithExecutor(src, prefix string, source *cypher.Result, execute showExecutor, queryParams ...cypher.Params) (*cypher.Result, bool, error) {
+	text := strings.TrimSpace(src)
+	if len(text) < len(prefix) || !strings.EqualFold(text[:len(prefix)], prefix) {
+		return nil, false, nil
+	}
+	result, err := showYield(text[len(prefix):], source, execute, "", queryParams...)
+	return result, true, err
 }
 
 // ShowAdminPipelineWithCypher continues an administrative table source using
 // this database's query executor, preserving its graph, transaction, and
 // commit semantics for general Cypher clauses.
 func (d *DB) ShowAdminPipelineWithCypher(src, prefix string, source *cypher.Result, queryParams ...cypher.Params) (*cypher.Result, bool, error) {
-	return ShowAdminPipelineWithExecutor(src, prefix, source, func(continuation string, values cypher.Params, rows []map[string]any, declared []string) (*cypher.Result, error) {
-		return d.queryParamsWithInitialVariables(continuation, values, rows, declared)
-	}, queryParams...)
-}
-
-type showSelector struct{ source, alias string }
-
-func parseShowSelectors(text string, available map[string]int) ([]showSelector, error) {
-	if strings.TrimSpace(text) == "*" {
-		if available == nil {
-			return nil, fmt.Errorf("cypher: SHOW PROCEDURES RETURN * requires YIELD columns")
-		}
-		out := make([]showSelector, 0, len(available))
-		for column := range available {
-			out = append(out, showSelector{source: column, alias: column})
-		}
-		sort.Slice(out, func(i, j int) bool { return available[out[i].source] < available[out[j].source] })
-		return out, nil
-	}
-	var out []showSelector
-	for _, item := range strings.Split(text, ",") {
-		fields := strings.Fields(strings.TrimSpace(item))
-		if len(fields) == 0 || len(fields) > 3 || (len(fields) == 3 && !strings.EqualFold(fields[1], "AS")) {
-			return nil, fmt.Errorf("cypher: invalid SHOW PROCEDURES selector %q", item)
-		}
-		selector := showSelector{source: fields[0], alias: fields[0]}
-		if len(fields) == 3 {
-			selector.alias = fields[2]
-		}
-		if available != nil {
-			if _, ok := available[selector.source]; !ok {
-				return nil, fmt.Errorf("cypher: unknown SHOW PROCEDURES column %q", selector.source)
-			}
-		}
-		out = append(out, selector)
-	}
-	return out, nil
-}
-
-func parseShowOrder(text string) (string, bool, error) {
-	fields := strings.Fields(strings.TrimSpace(text))
-	if len(fields) == 0 || len(fields) > 2 {
-		return "", false, fmt.Errorf("cypher: invalid SHOW PROCEDURES ORDER BY")
-	}
-	return fields[0], len(fields) == 2 && strings.EqualFold(fields[1], "DESC"), nil
-}
-
-func indexFold(text, needle string) int {
-	return strings.Index(strings.ToLower(text), strings.ToLower(needle))
+	return ShowAdminPipelineWithExecutor(src, prefix, source, d.queryParamsWithInitialVariables, queryParams...)
 }
 
 // Begin starts a read transaction, capturing an MVCC snapshot of the current committed state: an immutable

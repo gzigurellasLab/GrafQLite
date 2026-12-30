@@ -289,18 +289,6 @@ func TestAttachGraphTypeShowSourcePlanShapes(t *testing.T) {
 	}
 }
 
-func TestShowPipelineModePrefix(t *testing.T) {
-	for _, test := range []struct{ mode, want string }{
-		{"", "RETURN specification"},
-		{"EXPLAIN", "EXPLAIN RETURN specification"},
-		{"PROFILE", "PROFILE RETURN specification"},
-	} {
-		if got := showPipelineModePrefix("RETURN specification", test.mode); got != test.want {
-			t.Errorf("showPipelineModePrefix(%q) = %q, want %q", test.mode, got, test.want)
-		}
-	}
-}
-
 func TestGraphTypeGeneratedConstraintNamesMatchNeo4jSchemaNames(t *testing.T) {
 	path := t.TempDir()
 	d, err := Open(path)
@@ -963,32 +951,6 @@ func TestShowGraphTypeYieldContinuesThroughCypher25Clauses(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(result.Columns, []string{test.column}) || len(result.Rows) != 1 {
 			t.Errorf("graph-type SHOW continuation = %#v, err=%v; want one %s row", result, err, test.column)
 		}
-	}
-}
-
-func TestGraphTypeTopLevelWordOffsetRespectsBoundsAndQuotedText(t *testing.T) {
-	query := "YIELD `WHERE`, coalesce('WHERE', \"WHERE\", `escaped``WHERE`) WHERE value = 1 RETURN value"
-	actual := strings.LastIndex(query, "WHERE value")
-	for _, test := range []struct {
-		name       string
-		start, end int
-		want       int
-	}{
-		{name: "top-level after quoted and nested occurrences", start: 0, end: len(query), want: actual},
-		{name: "end bound excludes the top-level word", start: 0, end: actual, want: -1},
-		{name: "start bound skips an earlier occurrence", start: strings.Index(query, "coalesce"), end: len(query), want: actual},
-		{name: "negative start is clamped", start: -10, end: len(query), want: actual},
-		{name: "oversized end is clamped", start: 0, end: len(query) + 50, want: actual},
-		{name: "empty interval", start: len(query), end: len(query) + 1, want: -1},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := graphTypeTopLevelWordOffset(query, test.start, test.end, "WHERE"); got != test.want {
-				t.Fatalf("graphTypeTopLevelWordOffset() = %d, want %d", got, test.want)
-			}
-		})
-	}
-	if got := graphTypeTopLevelWordOffset(query, 0, len(query), ""); got != -1 {
-		t.Fatalf("empty search word offset = %d, want -1", got)
 	}
 }
 
@@ -4230,29 +4192,6 @@ func TestShowCurrentGraphTypeWhereWithoutYield(t *testing.T) {
 		if mode == "PROFILE " && (result.Profile == nil || result.RowCount() != 1) {
 			t.Fatalf("implicit SHOW WHERE with quoted YIELD = %#v", result)
 		}
-	}
-}
-
-func TestGraphTypeImplicitWhereOffsetLexicalCases(t *testing.T) {
-	tests := []struct {
-		name  string
-		query string
-		want  int
-	}{
-		{name: "default columns", query: `SHOW CURRENT GRAPH TYPE WHERE specification <> ''`, want: len("SHOW CURRENT GRAPH TYPE ")},
-		{name: "virtual graph columns", query: `SHOW CURRENT GRAPH TYPE AS GRAPH WHERE size(nodes) > 0`, want: len("SHOW CURRENT GRAPH TYPE AS GRAPH ")},
-		{name: "leading whitespace", query: `  SHOW CURRENT GRAPH TYPE WHERE specification <> ''`, want: len("  SHOW CURRENT GRAPH TYPE ")},
-		{name: "literal contains yield keyword", query: `SHOW CURRENT GRAPH TYPE WHERE specification CONTAINS ' YIELD '`, want: len("SHOW CURRENT GRAPH TYPE ")},
-		{name: "explicit yield", query: `SHOW CURRENT GRAPH TYPE YIELD specification WHERE specification <> ''`, want: -1},
-		{name: "missing where", query: `SHOW CURRENT GRAPH TYPE`, want: -1},
-		{name: "other command", query: `SHOW CONSTRAINTS WHERE name <> ''`, want: -1},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := graphTypeImplicitWhereOffset(tc.query); got != tc.want {
-				t.Fatalf("implicit WHERE offset = %d, want %d", got, tc.want)
-			}
-		})
 	}
 }
 
