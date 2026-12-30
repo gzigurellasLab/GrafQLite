@@ -261,6 +261,12 @@ func compareResult(op string, l, r any) (any, error) {
 		return nil, nil
 	}
 	eq := cmp == 0 && !isNanPair(l, r)
+	if eq && (op == "<" || op == ">") {
+		switch l.(type) {
+		case DurationValue, PointValue:
+			return nil, nil
+		}
+	}
 	switch op {
 	case "<":
 		return cmp < 0, nil
@@ -284,34 +290,34 @@ func isNanPair(a, b any) bool {
 	return ok && math.IsNaN(fb)
 }
 
-// typeRank returns the Neo4j orderability rank for a value (per the ValueGroup
-// CIP ordering; lower = ordered earlier). Null (NO_VALUE) ranks last.
+// typeRank returns the rank of the type in ORDER BY, as measured with Neo4j 5.26
+// (lower = ordered earlier). Null ranks last.
 func typeRank(v any) int {
 	switch v.(type) {
-	case DateTimeValue:
-		return 0 // ZONED_DATE_TIME
-	case LocalDateTimeValue:
-		return 1 // LOCAL_DATE_TIME
-	case DateValue:
-		return 2 // DATE
-	case TimeValue:
-		return 3 // ZONED_TIME
-	case LocalTimeValue:
-		return 4 // LOCAL_TIME
-	case DurationValue:
-		return 5 // DURATION
-	case PointValue:
-		return 6 // POINT (cartesian/geodetic)
 	case map[string]any:
-		return 7 // MAP
+		return 0 // MAP
 	case *graph.Node:
-		return 8 // NODE
+		return 1 // NODE
 	case *graph.Relationship:
-		return 9 // RELATIONSHIP
+		return 2 // RELATIONSHIP
 	case []any:
-		return 10 // LIST
+		return 3 // LIST
 	case PathValue:
-		return 11 // PATH
+		return 4 // PATH
+	case PointValue:
+		return 5 // POINT
+	case DateTimeValue:
+		return 6 // ZONED_DATE_TIME
+	case LocalDateTimeValue:
+		return 7 // LOCAL_DATE_TIME
+	case DateValue:
+		return 8 // DATE
+	case TimeValue:
+		return 9 // ZONED_TIME
+	case LocalTimeValue:
+		return 10 // LOCAL_TIME
+	case DurationValue:
+		return 11 // DURATION
 	case string:
 		return 12 // TEXT
 	case UUIDValue:
@@ -334,6 +340,9 @@ func compareTernary(a, b any) (int, error) {
 	if typeRank(a) != typeRank(b) {
 		return 0, fmt.Errorf("cypher: cannot compare %s and %s", describe(a), describe(b))
 	}
+	if isNanPair(a, b) {
+		return 0, nil // compareResult makes all relational operators false
+	}
 	cmp, defined := orderCompare(a, b)
 	if !defined {
 		// Undefined comparison (an incomparable or null list element, or NaN vs a number)
@@ -355,9 +364,16 @@ func orderCompare(a, b any) (int, bool) {
 		if _, ok := toFloat(b); !ok {
 			return 0, false
 		}
-		// NaN has no order: all relational operators are false.
-		order, _ := graph.CompareNumbers(a, b)
-		return order, true
+		return graph.CompareNumbers(a, b)
+	case DurationValue, PointValue:
+		// These can be equal, but none is less than another.
+		return 0, valuesEqual(a, b)
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok {
+			return 0, false
+		}
+		return compareMaps(x, y, orderCompare)
 	case []any:
 		y, ok := b.([]any)
 		if !ok {
@@ -413,8 +429,7 @@ func compareTotal(a, b any) (int, error) {
 // already confirmed their ranks match) and returns a total ordering: -1, 0, or 1.
 // It underpins ORDER BY and DISTINCT, so it must be deterministic for every value
 // type. NaN is ordered after all other numbers; nodes and relationships order by ID;
-// lists compare element-wise then by length; temporals and points delegate to
-// compareTemporal. An error is returned only when an operand pair cannot be compared.
+// lists compare element-wise then by length. An error is returned only when an operand pair cannot be compared.
 func compareSameGroup(a, b any) (int, error) {
 	switch va := a.(type) {
 	case int64, float64:
@@ -510,21 +525,24 @@ func compareSameGroup(a, b any) (int, error) {
 		default:
 			return 0, nil
 		}
+	case PathValue:
+		return compareTotal([]any(va), []any(b.(PathValue)))
+	case DurationValue:
+		return compareDurations(va, b.(DurationValue)), nil
+	case PointValue:
+		return comparePoints(va, b.(PointValue)), nil
+	case map[string]any:
+		var failed error
+		order, _ := compareMaps(va, b.(map[string]any), func(a, b any) (int, bool) {
+			order, err := compareTotal(a, b)
+			failed = err
+			return order, err == nil
+		})
+		return order, failed
 	default:
-		return compareTemporal(a, b)
-	}
-}
-
-// compareTemporal compares temporal/point values of the same type.
-func compareTemporal(a, b any) (int, error) {
-	if order, ok := compareTemporalOrder(a, b); ok {
+		order, _ := compareTemporalOrder(a, b)
 		return order, nil
 	}
-	// Same rank but not temporally comparable (e.g. two points).
-	if _, aok := a.(PointValue); aok {
-		return 0, fmt.Errorf("cypher: cannot compare points")
-	}
-	return 0, nil
 }
 
 func temporalTime(v any) *time.Time {
