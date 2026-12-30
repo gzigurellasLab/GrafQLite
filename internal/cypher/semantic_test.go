@@ -502,6 +502,7 @@ func TestSemanticAmbiguousAggregation(t *testing.T) {
 		`MATCH (me: Person)--(you: Person) RETURN me.age + count(you.age)`,
 		`MATCH (me: Person)--(you: Person) RETURN me.age + you.age, me.age + you.age + count(*)`,
 		`MATCH (me: Person)--(you: Person) WITH me.age + count(you.age) AS agg RETURN *`,
+		`MATCH (n) RETURN {a: n.age, b: collect(n.name)}`,
 	} {
 		if err := runErr(t, g, q); err == nil {
 			t.Fatalf("expected ambiguous-aggregation error for %q", q)
@@ -510,7 +511,6 @@ func TestSemanticAmbiguousAggregation(t *testing.T) {
 	// Valid aggregations must not be rejected.
 	for _, q := range []string{
 		`MATCH (n) RETURN n.age, count(*)`,
-		`MATCH (n) RETURN {a: n.age, b: collect(n.name)}`,
 		`MATCH (n) RETURN count(*) + 1`,
 	} {
 		if err := runErr(t, g, q); err != nil {

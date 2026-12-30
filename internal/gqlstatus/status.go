@@ -62,6 +62,7 @@ var conditions = map[string]condition{
 	"42I37": {syntax, "invalid use of RETURN *", "'RETURN *' is not allowed when there are no variables in scope."},
 	"42I43": {syntax, "invalid use of YIELD *", "'YIELD *' can only be used with a standalone procedure call."},
 	"42N08": {syntax, "no such procedure", "The procedure %s() was not found. Verify that the spelling is correct."},
+	"42I18": {syntax, "reference to non-grouping sub-expression", "The expression contains a non-grouping sub-expression %s. In an aggregating context only grouping sub-expressions and constants are allowed."},
 	"42I24": {syntax, "invalid use of aggregate function", "Aggregate expression '%s' is not allowed in this context."},
 	"42N23": {syntax, "invalid reference to aggregate expressions", "The aggregating function must be included in the %s clause for use in 'ORDER BY ...'."},
 	"42N25": {syntax, "missing YIELD", "Procedure call inside a query does not support naming results implicitly. Use YIELD instead. Available output columns are: %s."},

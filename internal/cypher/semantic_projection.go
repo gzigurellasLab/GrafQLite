@@ -134,17 +134,6 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 		next.vars[name] = value
 		next.imported[name] = value
 	}
-	// AmbiguousAggregationExpression: a non-group-key variable mixed with an
-	// aggregate inside a single computed (binary/unary) expression is invalid.
-	if p.GroupBySet && !p.GroupByAll {
-		if err := checkExplicitGroupingItems(p.Items, groupKeys); err != nil {
-			return err
-		}
-	} else {
-		if err := checkAmbiguousAggregation(p.Items); err != nil {
-			return err
-		}
-	}
 	for _, it := range p.Items {
 		// Pattern expressions are not allowed as projection items.
 		if _, ok := it.Expr.(PatternExpr); ok {
@@ -194,6 +183,9 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 			}
 			next.vars[name] = variable
 		}
+	}
+	if err := checkGrouping(s, p, groupKeys); err != nil {
+		return err
 	}
 	if p.Star {
 		for name, v := range s.vars {
@@ -253,80 +245,6 @@ func resolveProjectionGroupKeys(projection Projection) ([]Expr, error) {
 		keys = append(keys, key)
 	}
 	return keys, nil
-}
-
-func checkExplicitGroupingItems(items []ReturnItem, keys []Expr) error {
-	keySet := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		keySet[exprText(key)] = true
-	}
-	for _, item := range items {
-		if !hasAggregateNoSubquery(item.Expr) {
-			if !explicitGroupingExpressionCovered(item.Expr, keySet) {
-				return fmt.Errorf("cypher: projection expression %q is not a GROUP BY key", exprText(item.Expr))
-			}
-			continue
-		}
-		for _, component := range nonAggComponents(item.Expr) {
-			if !explicitGroupingExpressionCovered(component, keySet) {
-				return fmt.Errorf("cypher: expression %q is not a GROUP BY key", exprText(component))
-			}
-		}
-	}
-	return nil
-}
-
-func explicitGroupingExpressionCovered(expression Expr, keys map[string]bool) bool {
-	if len(exprVars(expression)) == 0 || keys[exprText(expression)] {
-		return true
-	}
-	switch value := expression.(type) {
-	case BinExpr:
-		return explicitGroupingExpressionCovered(value.L, keys) && explicitGroupingExpressionCovered(value.R, keys)
-	case UnExpr:
-		return explicitGroupingExpressionCovered(value.X, keys)
-	case CallExpr:
-		if isAggregateFunction(value.Name) {
-			return false
-		}
-		for _, argument := range value.Args {
-			if !explicitGroupingExpressionCovered(argument, keys) {
-				return false
-			}
-		}
-		return true
-	case ListExpr:
-		for _, element := range value.Elems {
-			if !explicitGroupingExpressionCovered(element, keys) {
-				return false
-			}
-		}
-		return true
-	case MapExpr:
-		for _, element := range value.Vals {
-			if !explicitGroupingExpressionCovered(element, keys) {
-				return false
-			}
-		}
-		return true
-	case CaseExpr:
-		if !explicitGroupingExpressionCovered(value.Operand, keys) || !explicitGroupingExpressionCovered(value.Else, keys) {
-			return false
-		}
-		for _, branch := range value.Whens {
-			if !explicitGroupingExpressionCovered(branch.When, keys) || !explicitGroupingExpressionCovered(branch.Then, keys) {
-				return false
-			}
-			for _, comparison := range branch.Comparisons {
-				if !explicitGroupingExpressionCovered(comparison.Value, keys) {
-					return false
-				}
-			}
-		}
-		return true
-	default:
-		return false
-	}
 }
 
 // checkExpr validates every variable reference in e is in scope, descending

@@ -28,6 +28,9 @@ type placedError struct {
 	name    string // the unknown name that the error is about
 	status  string // instead of 42001
 	about   Expr   // the expression that the error is about, see locateExpression
+	// fromStart is set if the error is at the start of the expression, and not at
+	// its operator.
+	fromStart bool
 }
 
 func (e *placedError) Error() string { return "cypher: " + e.message }

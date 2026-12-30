@@ -391,19 +391,6 @@ func TestRemainingCoverageBranches(t *testing.T) {
 		}
 	}
 
-	if !dataLeavesCovered(VarExpr{Name: "n"}, map[string]bool{exprText(VarExpr{Name: "n"}): true}) {
-		t.Fatal("known variable should be covered")
-	}
-	if dataLeavesCovered(PropExpr{Target: VarExpr{Name: "n"}, Key: "missing"}, map[string]bool{}) {
-		t.Fatal("unknown property should not be covered")
-	}
-	if dataLeavesCovered(LitExpr{Val: int64(1)}, map[string]bool{}) {
-		t.Fatal("literal should not provide a data leaf")
-	}
-	if dataLeavesCovered(CallExpr{Name: "count", Args: []Expr{VarExpr{Name: "n"}}}, map[string]bool{}) {
-		t.Fatal("aggregate arguments should not provide grouping leaves")
-	}
-
 	for _, src := range []string{
 		`RETURN EXISTS { (n:Person) }`,
 		`RETURN EXISTS { (n:Person) WHERE n.name = 'Alice' }`,

@@ -398,33 +398,6 @@ func TestAuthorizationConstantExpressionShapes(t *testing.T) {
 	}
 }
 
-func TestExplicitGroupingExpressionCoverageShapes(t *testing.T) {
-	keys := map[string]bool{"x": true, "(x + 1)": true}
-	for _, expression := range []Expr{
-		LitExpr{Val: int64(1)},
-		VarExpr{Name: "x"},
-		BinExpr{L: VarExpr{Name: "x"}, Op: "+", R: LitExpr{Val: int64(1)}},
-		UnExpr{Op: "-", X: VarExpr{Name: "x"}},
-		CallExpr{Name: "abs", Args: []Expr{VarExpr{Name: "x"}}},
-		ListExpr{Elems: []Expr{VarExpr{Name: "x"}}},
-		MapExpr{Keys: []string{"x"}, Vals: []Expr{VarExpr{Name: "x"}}},
-		CaseExpr{Operand: VarExpr{Name: "x"}, Whens: []CaseWhen{{When: LitExpr{Val: int64(1)}, Then: VarExpr{Name: "x"}}}, Else: VarExpr{Name: "x"}},
-	} {
-		if !explicitGroupingExpressionCovered(expression, keys) {
-			t.Errorf("explicitGroupingExpressionCovered(%s) = false", exprText(expression))
-		}
-	}
-	for _, expression := range []Expr{
-		VarExpr{Name: "y"},
-		CallExpr{Name: "count", Args: []Expr{VarExpr{Name: "x"}}},
-		MapProjectionExpr{Source: VarExpr{Name: "y"}},
-	} {
-		if explicitGroupingExpressionCovered(expression, keys) {
-			t.Errorf("explicitGroupingExpressionCovered(%s) = true", exprText(expression))
-		}
-	}
-}
-
 func TestTemporalStringAndVectorCoordinateAdapters(t *testing.T) {
 	values := []interface{ TemporalString() string }{
 		DateValue{}, DateTimeValue{}, LocalDateTimeValue{}, TimeValue{}, LocalTimeValue{}, DurationValue{}, PointValue{},
