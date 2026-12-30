@@ -412,6 +412,7 @@ type EvalCtx struct {
 	matchErr                  error
 	indexPredicates           map[string]map[string]Expr
 	indexMembershipPredicates map[string]map[string]Expr
+	idPredicates              map[string]IDPredicate
 	rangeIndexPredicates      map[string]map[string]IndexRangePredicate
 	rangeIndexOrder           *IndexOrder
 	orderedPathNodeIDs        []IndexOrderTieBreaker

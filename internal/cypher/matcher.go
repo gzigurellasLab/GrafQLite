@@ -1536,6 +1536,8 @@ func matchPatternElements(g *graph.Graph, ctx *EvalCtx, cur []matchFrame, pat Pa
 			} else if matched, rangeEligible, rangeErr := matchSingleRelationshipRangeIndexSeek(g, ctx, cur, pat); rangeEligible {
 				return matched, rangeErr
 			}
+		} else if matched, eligible, err := matchRelationshipByID(g, ctx, cur, pat); eligible {
+			return matched, err
 		} else if matched, eligible, err := matchSingleRelationshipRangeIndexSeek(g, ctx, cur, pat); eligible {
 			if err != nil {
 				return nil, err
@@ -3421,7 +3423,10 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 		modeledLabelProfileHits := false
 		var resolvedDynamicLabels []string
 		dynamicLabelsResolved := false
-		if plannerSchemaIndexAllowed(ctx, ne.Var) {
+		if known, exists := ctx.idsOf(ne.Var, fr.r); exists {
+			indexProbed, indexProbeReads = true, 0
+			ids = slices.DeleteFunc(known, func(id uint64) bool { return g.Node(id) == nil })
+		} else if plannerSchemaIndexAllowed(ctx, ne.Var) {
 			if candidates, indexed := nodeSchemaSpatialIndexCandidatesForRow(g, ctx, fr.r, ne, ctx.spatialIndexPredicates[ne.Var]); indexed {
 				indexProbed = true
 				ids = candidates

@@ -254,7 +254,18 @@ func OptimizeClausesWithPlanner(g *graph.Graph, clauses []Clause, planner string
 	copiedClauses := false
 	for index, clause := range clauses {
 		match, ok := clause.(MatchClause)
-		if !ok || match.Optional {
+		if !ok {
+			continue
+		}
+		ids := matchIDPredicates(clauses, index)
+		if match.Optional {
+			if len(ids) != 0 {
+				if !copiedClauses {
+					planningClauses, copiedClauses = slices.Clone(clauses), true
+				}
+				match.IDPredicates = ids
+				planningClauses[index] = match
+			}
 			continue
 		}
 		whereExpr := match.Where
@@ -270,8 +281,15 @@ func OptimizeClausesWithPlanner(g *graph.Graph, clauses []Clause, planner string
 		memberships := extractIndexMembershipPredicates(match.Patterns, whereExpr)
 		ranges := extractIndexRangePredicates(match.Patterns, whereExpr)
 		spatials := extractSpatialIndexPredicates(match.Patterns, whereExpr)
+		for variable := range ids {
+			// An identifier finds the element without the index of a property.
+			delete(equalities, variable)
+			delete(memberships, variable)
+			delete(ranges, variable)
+			delete(spatials, variable)
+		}
 		labelPatterns, pushedLabels := patternsWithPositiveLabelPredicates(match.Patterns, whereExpr)
-		if len(equalities) == 0 && len(memberships) == 0 && len(ranges) == 0 && len(spatials) == 0 && !pushedLabels {
+		if len(ids) == 0 && len(equalities) == 0 && len(memberships) == 0 && len(ranges) == 0 && len(spatials) == 0 && !pushedLabels {
 			continue
 		}
 		if !copiedClauses {
@@ -282,6 +300,7 @@ func OptimizeClausesWithPlanner(g *graph.Graph, clauses []Clause, planner string
 		match.IndexMembershipPredicates = memberships
 		match.RangeIndexPredicates = ranges
 		match.SpatialIndexPredicates = spatials
+		match.IDPredicates = ids
 		if pushedLabels {
 			match.Patterns = labelPatterns
 		}
@@ -3372,6 +3391,12 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 			}
 			if match.Where != nil {
 				match.SpatialIndexPredicates = extractSpatialIndexPredicates(match.Patterns, match.Where)
+			}
+			for variable := range match.IDPredicates {
+				delete(predicates, variable)
+				delete(memberships, variable)
+				delete(rangePredicates, variable)
+				delete(match.SpatialIndexPredicates, variable)
 			}
 			if len(predicates) > 0 || len(memberships) > 0 || len(rangePredicates) > 0 || len(match.SpatialIndexPredicates) > 0 {
 				indexedPatterns := patternsWithIndexPredicates(match.Patterns, predicates)
@@ -8591,7 +8616,8 @@ func describeFixedRelationshipPlanWithRelationshipScan(g *graph.Graph, params Pa
 		if forcedScan {
 			expressionsSupported = plannerRelationshipScanHintExpressionsSupported(relationship, pattern)
 		}
-		if relationshipScanCompatibleNode(start) && relationshipScanCompatibleNode(end) && !relationship.VarLength && expressionsSupported &&
+		_, startByID := match.IDPredicates[start.Var]
+		if !startByID && relationshipScanCompatibleNode(start) && relationshipScanCompatibleNode(end) && !relationship.VarLength && expressionsSupported &&
 			(forcedScan || len(relationship.Props) == 0 && relationship.Where == nil) &&
 			(relationship.Dir == DirOutgoing || relationship.Dir == DirIncoming || relationship.Dir == DirEither) {
 			types, eligible, noMatches := relationshipScanTypes(g, NewEvalCtx(g, params), relationship)

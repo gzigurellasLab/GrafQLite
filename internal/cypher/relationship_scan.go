@@ -323,6 +323,9 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 // supported node seek families in one predicate so specialized matchers use
 // the same access-path precedence as ordinary expansion.
 func nodeHasUsableIndexAccessForRow(g *graph.Graph, ctx *EvalCtx, r row, node NodeElem) bool {
+	if _, known := ctx.idsOf(node.Var, r); known {
+		return true
+	}
 	if _, indexed := nodeSchemaSpatialIndexCandidatesForRow(g, ctx, r, node, ctx.spatialIndexPredicates[node.Var]); indexed {
 		return true
 	}

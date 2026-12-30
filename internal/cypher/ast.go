@@ -142,6 +142,8 @@ type MatchClause struct {
 	OrderedOutputLimitProbeGroup     bool // inspect the full final relationship-input group before selecting the output bound
 	OrderedOutputLimitProbeReadAhead bool // account for the next pull after a streamed output cap, including end-of-stream detection
 	SpatialIndexPredicates           map[string]map[string]SpatialIndexPredicate
+	// IDPredicates give the identifiers of the elements of a variable.
+	IDPredicates map[string]IDPredicate
 }
 
 type IndexOrder struct {
