@@ -107,7 +107,7 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 	var out []row
 	for _, outer := range rows {
 		scope := subqueryInput(c, outer)
-		subqueryParams := paramsWithSubqueryImports(p, c.Scope)
+		subqueryParams := paramsWithSubqueryImports(p, c.importedNames(outer))
 		result, err := runSubqueryClauses(g, c.Clauses, subqueryParams, scope)
 		if err != nil {
 			return nil, err
@@ -207,7 +207,7 @@ func runSubqueryUnion(g *graph.Graph, union UnionClause, p Params, outer row) (*
 			result, err = runUseSubquery(g, p, part, use, outer)
 		} else {
 			input := subqueryInput(part, outer)
-			rows, result, err = runClauses(g, planSubquery(g, part.Clauses, p, input), paramsWithSubqueryImports(p, part.Scope), []row{input})
+			rows, result, err = runClauses(g, planSubquery(g, part.Clauses, p, input), paramsWithSubqueryImports(p, part.importedNames(outer)), []row{input})
 			if endsInFinish(part.Clauses) {
 				result = nil
 			}
@@ -299,7 +299,7 @@ func runUseSubquery(g *graph.Graph, p Params, c SubqueryClause, use UseClause, o
 	if err != nil {
 		return nil, err
 	}
-	subqueryParams := paramsWithSubqueryImports(p, c.Scope)
+	subqueryParams := paramsWithSubqueryImports(p, c.importedNames(outer))
 	var result *Result
 	if isCurrentDatabase(p, database, current) {
 		if subqueryParams, err = authorizeLocalUse(current, c, subqueryParams); err != nil {
@@ -1090,7 +1090,7 @@ func executeTransactionalBatch(g *graph.Graph, p Params, c SubqueryClause, batch
 	attempt := func() transactionOutcome {
 		RecordQueryProgress(p, "transactionsStarted", 1)
 		innerProgress := NewQueryProgress()
-		innerParams := paramsWithSubqueryImports(p, c.Scope)
+		innerParams := paramsWithSubqueryImports(p, c.importedNames(firstRow(batch.scopes)))
 		innerParams[QueryProgressParam] = innerProgress
 		base := graph.Clone(g)
 		if retryFromLatestSnapshot {
@@ -1141,7 +1141,7 @@ func executeRoutedTransactionalBatch(p Params, c SubqueryClause, batch transacti
 	for index, scope := range batch.scopes {
 		inputs[index] = map[string]any(scope)
 	}
-	subqueryParams := paramsWithSubqueryImports(p, c.Scope)
+	subqueryParams := paramsWithSubqueryImports(p, c.importedNames(firstRow(batch.scopes)))
 	rootCollector, _ := p[QueryStatusCollectorParam].(*QueryStatusCollector)
 	attempt := func() transactionOutcome {
 		RecordQueryProgress(p, "transactionsStarted", 1)
@@ -1468,7 +1468,7 @@ func execConcurrentTransactionalBatches(g *graph.Graph, p Params, c SubqueryClau
 					attempt := func() transactionOutcome {
 						RecordQueryProgress(p, "transactionsStarted", 1)
 						innerProgress := NewQueryProgress()
-						innerParams := paramsWithSubqueryImports(p, c.Scope)
+						innerParams := paramsWithSubqueryImports(p, c.importedNames(firstRow(batch.scopes)))
 						innerParams[QueryProgressParam] = innerProgress
 						commitMu.Lock()
 						base := graph.Clone(g)

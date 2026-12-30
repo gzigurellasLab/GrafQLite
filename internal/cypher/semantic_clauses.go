@@ -609,7 +609,7 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 		scope := cloneSemScope(s)
 		if expression {
 			scope = childSemScope(s)
-			scope.vars = cloneVars(s.vars)
+			scope.vars, scope.imported = cloneVars(s.vars), keptVariables(part.Clauses, s.vars)
 			if err := analyzeQuery(scope, &Query{Clauses: part.Clauses}, nil); err != nil {
 				return err
 			}

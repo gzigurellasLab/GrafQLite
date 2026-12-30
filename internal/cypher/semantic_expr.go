@@ -465,7 +465,7 @@ func checkSubqueryExpr(s *semScope, v SubqueryExpr) error {
 		return err
 	}
 	sub := childSemScope(s)
-	sub.vars = cloneVars(s.vars)
+	sub.vars, sub.imported = cloneVars(s.vars), keptVariables(v.Clauses, s.vars)
 	for _, c := range v.Clauses {
 		if err := analyzeClause(sub, c); err != nil {
 			return err

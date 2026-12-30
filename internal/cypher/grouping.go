@@ -70,6 +70,9 @@ func ungroupedVariables(s *semScope, expression Expr, keys map[string]bool) (nam
 		}
 		return keys[exprText(part)]
 	}, func(variable Expr, name string) {
+		if _, constant := s.imported[name]; constant {
+			return // the subquery runs for one value of it
+		}
 		if !s.has(name) || slices.Contains(names, name) {
 			return // a variable that a subquery declares
 		}

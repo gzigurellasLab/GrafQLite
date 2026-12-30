@@ -137,7 +137,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 			}
 			seen[column] = it.at
 		} else {
-			if _, imported := s.imported[name]; imported {
+			if _, imported := s.imported[name]; imported && !isReturn {
 				variable, isSameVariable := it.Expr.(VarExpr)
 				if !isSameVariable || variable.Name != name {
 					return fmt.Errorf("cypher: scope-clause variable %q cannot be redeclared", name)
