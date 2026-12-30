@@ -228,6 +228,7 @@ type CreateClause struct {
 	Insert   bool // Cypher 25 INSERT syntax, which has stricter label/type rules than CREATE.
 	// references are the variables of the clause in its own properties.
 	references []variableUse
+	written    writtenPattern
 }
 
 // MergeClause matches-or-creates a pattern, with optional ON MATCH / ON
@@ -237,6 +238,7 @@ type MergeClause struct {
 	OnMatch    []SetItem
 	OnCreate   []SetItem
 	references []variableUse // see CreateClause
+	written    writtenPattern
 }
 
 // SetItem is a SET update: property assignment, property-map merge, or label

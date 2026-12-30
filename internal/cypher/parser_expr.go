@@ -13,7 +13,10 @@ import (
 func (p *parser) parseExpr() (Expr, error) {
 	defer p.restoreDepth(p.depth)
 	p.deepen()
+	written := p.written
+	p.written = nil // an expression can have patterns that are only matched
 	e, err := p.parseOr()
+	p.written = written
 	if err == nil {
 		p.follow("an expression")
 	}
