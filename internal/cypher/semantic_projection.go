@@ -153,7 +153,14 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 				return fmt.Errorf("cypher: expression in WITH must be aliased (use AS)")
 			}
 		}
-		if name != "" {
+		if name == "" {
+			// The column of an expression has a name, but is not a variable.
+			column := colName(it)
+			if seen[column] {
+				return duplicateColumnError(column)
+			}
+			seen[column] = true
+		} else {
 			if _, imported := s.imported[name]; imported {
 				variable, isSameVariable := it.Expr.(VarExpr)
 				if !isSameVariable || variable.Name != name {
@@ -161,7 +168,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 				}
 			}
 			if seen[name] {
-				return fmt.Errorf("cypher: multiple result columns with the same name are not allowed (column %q)", name)
+				return duplicateColumnError(name)
 			}
 			seen[name] = true
 			variable := semVar{
@@ -311,4 +318,8 @@ func checkLiteralBound(expression Expr) error {
 	}
 	_, err = boundValue(value)
 	return err
+}
+
+func duplicateColumnError(name string) error {
+	return fmt.Errorf("cypher: multiple result columns with the same name are not allowed (column %q)", name)
 }

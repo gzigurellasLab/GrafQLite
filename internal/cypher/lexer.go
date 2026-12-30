@@ -58,6 +58,8 @@ type token struct {
 	text string
 	val  any
 	pos  int
+	// start and end delimit the token in the source.
+	start, end int
 }
 
 func (t token) String() string {
@@ -206,8 +208,12 @@ func lex(src string) ([]token, error) {
 			}
 			l.pos += 2
 		default:
+			start, first := l.pos, len(l.toks)
 			if err := l.lexToken(); err != nil {
 				return nil, err
+			}
+			for i := first; i < len(l.toks); i++ {
+				l.toks[i].start, l.toks[i].end = start, l.pos
 			}
 		}
 	}

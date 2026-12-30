@@ -334,6 +334,7 @@ type OrderItem struct {
 type ReturnItem struct {
 	Expr  Expr
 	Alias string
+	Text  string // the source of Expr, which names a column without an alias
 }
 
 func (MatchClause) isClause()    {}

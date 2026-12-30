@@ -860,9 +860,7 @@ func subqueryOutputNames(clauses []Clause) []string {
 		if ret, ok := clauses[i].(ReturnClause); ok {
 			names := make([]string, 0, len(ret.Items))
 			for _, item := range ret.Items {
-				if item.Alias != "" {
-					names = append(names, item.Alias)
-				} else if name := exprText(item.Expr); name != "" {
+				if name := colName(item); name != "" {
 					names = append(names, name)
 				}
 			}
