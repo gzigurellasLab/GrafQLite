@@ -22,9 +22,40 @@ func titleCypherType(typ string) string {
 		return "Boolean"
 	case "MAP":
 		return "Map"
-	default:
-		return typ
+	case "STRING":
+		return "String"
+	case "DURATION":
+		return "Duration"
+	case "POINT":
+		return "Point"
+	case "DATE":
+		return "Date"
+	case "LIST<ANY>":
+		return "List<T>"
 	}
+	if element, ok := strings.CutPrefix(typ, "LIST<"); ok && !hasStaticTypeUnion(typ) {
+		return "List<" + titleCypherType(strings.TrimSuffix(element, ">")) + ">"
+	}
+	return typ
+}
+
+// checkSignOperand rejects an operand that is known not to be a number. A plus
+// sign returns temporal values as they are.
+func checkSignOperand(scope *semScope, expression UnExpr) error {
+	sign, typ := expression.Op, inferStaticCypherType(scope, expression.X)
+	if entity := map[string]string{"node": "Node", "rel": "Relationship", "path": "Path"}[staticKind(scope, expression.X)]; entity != "" {
+		typ = entity
+	}
+	isList := strings.HasPrefix(typ, "LIST<")
+	switch {
+	case sign != "+" && sign != "-", !isList && hasStaticTypeUnion(typ):
+		return nil
+	case isList, typ == "STRING", typ == "BOOLEAN", typ == "MAP", typ == "POINT", typ == "Node", typ == "Relationship", typ == "Path":
+	case sign == "-" && (typ == "DURATION" || typ == "DATE" || typ == "TIME" || typ == "DATETIME"):
+	default:
+		return nil
+	}
+	return fmt.Errorf("cypher: Type mismatch: expected Float or Integer but was %s", titleCypherType(typ))
 }
 
 // inferStaticCypherType returns a deliberately conservative type for expression
