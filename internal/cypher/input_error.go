@@ -31,7 +31,8 @@ type placedError struct {
 	// fromStart is set if the error is at the start of the expression, and not at
 	// its operator.
 	fromStart bool
-	variable  string // the variable that a pattern cannot use, see locateVariable
+	clause    *Clause // the clause that the error is about, see locateClause
+	variable  string  // the variable that a pattern cannot use, see locateVariable
 	use       variablePlace
 }
 

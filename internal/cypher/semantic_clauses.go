@@ -29,6 +29,7 @@ func analyzeQueryForVersion(q *Query, names []string, version string) (err error
 		}
 		return analyzeQueryWithInitialVariables(query, names, version)
 	}
+	locateClause(err, q.text, func(query *Query) error { return analyzeQueryWithInitialVariables(query, names, version) })
 	if placed, ok := err.(*placedError); ok && placed.name != "" {
 		placed.locateName(q.text, check)
 	} else if ok && placed.variable != "" {

@@ -115,7 +115,6 @@ func TestParserErrorBranches(t *testing.T) {
 		`WITH`,
 		`OPTIONAL`,
 		`RETURN DISTINCT DISTINCT n`,
-		`MATCH (n) RETURN n RETURN n`,
 		`MATCH (n) RETURN [1,2][x`,
 		`MATCH (a)-[*-1..2]->(b) RETURN a`,
 		`MATCH (a)-[*1.5..2]->(b) RETURN a`,

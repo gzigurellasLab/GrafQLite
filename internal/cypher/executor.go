@@ -703,6 +703,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	}
 	if !strings.HasPrefix(strings.TrimSpace(version), "25") {
 		if err := checkReadsAfterWrites(q); err != nil {
+			locateClause(err, q.text, checkReadsAfterWrites)
 			return nil, syntaxError(err)
 		}
 	}

@@ -32,6 +32,7 @@ type parser struct {
 	dynamicReads            map[int]dynamicRead   // by position, see readDynamicProperties
 	deprecatedByType        bool
 	expressions             *[]expressionRead // see readExpression
+	clauseStarts            map[*Clause]int   // the token at which each starts, see locateClause
 	following               mayFollow         // see follow
 	commaPos                int               // where a list could have gone on
 	allowMultiPathSelectors bool              // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
@@ -65,7 +66,11 @@ func parseTokens(src string, toks []token) (*Query, error) {
 
 // readTokens parses a query, and adds its expressions to a list if it gets one.
 func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query, error) {
-	p := &parser{expressions: expressions, toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
+	return readClauses(src, toks, expressions, nil)
+}
+
+func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (*Query, error) {
+	p := &parser{expressions: expressions, clauseStarts: clauses, toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
 	query, err := p.parseQuery()
 	if err != nil {
 		return nil, err
@@ -471,26 +476,13 @@ func (p *parser) parseClauses() ([]Clause, error) {
 	var out []Clause
 	wholeQuery := p.wholeQuery
 	p.wholeQuery = false
-	sawReturn := false
+	var starts []int
 	for !p.atEOF() && !p.at(tSemi) && !p.atKw("union") && !p.at(tRParen) && !p.at(tRBrace) {
-		if len(out) != 0 {
-			if _, finished := out[len(out)-1].(FinishClause); finished {
-				return nil, fmt.Errorf("cypher: FINISH must be the last clause in a query part")
-			}
-			if _, returned := out[len(out)-1].(ReturnClause); returned && p.atKw("finish") {
-				return nil, fmt.Errorf("cypher: FINISH cannot follow RETURN")
-			}
-		}
 		t := p.peek()
 		if t.kind != tKeyword {
 			return nil, p.wrongClause(len(out) == 0, wholeQuery)
 		}
-		if strings.ToLower(t.text) == "return" {
-			if sawReturn {
-				return nil, fmt.Errorf("cypher: only one RETURN clause is allowed")
-			}
-			sawReturn = true
-		}
+		start := p.pos
 		var c Clause
 		var err error
 		if wholeQuery && onlyUse(out) && p.atSchemaCommand() {
@@ -511,7 +503,6 @@ func (p *parser) parseClauses() ([]Clause, error) {
 					return nil, fmt.Errorf("cypher: NEXT must follow a query part")
 				}
 			}
-			sawReturn = false
 		}
 		if hint, isHint := c.(plannerHintClause); isHint {
 			if len(out) == 0 {
@@ -545,6 +536,12 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			}
 		}
 		out = append(out, c)
+		starts = append(starts, start)
+	}
+	if p.clauseStarts != nil {
+		for i := range out {
+			p.clauseStarts[&out[i]] = starts[i]
+		}
 	}
 	if len(out) != 0 {
 		p.followClause()
@@ -1258,14 +1255,7 @@ func (p *parser) parseForeach() (Clause, error) {
 		return nil, err
 	}
 	if len(updates) == 0 {
-		return nil, fmt.Errorf("cypher: FOREACH needs an updating clause at %s", p.peek().String())
-	}
-	for _, update := range updates {
-		switch update.(type) {
-		case CreateClause, MergeClause, SetClause, RemoveClause, DeleteClause, ForeachClause:
-		default:
-			return nil, fmt.Errorf("cypher: only updating clauses can be used inside FOREACH")
-		}
+		return nil, p.wrongClause(true, false)
 	}
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err
