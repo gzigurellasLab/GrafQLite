@@ -1006,3 +1006,18 @@ func TestTruncateNeedsKnownUnitsAndIntegers(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateTakesFieldsFromEntities(t *testing.T) {
+	g := graph.New()
+	for query, want := range map[string]string{
+		"CREATE (n:Day {day: 5}) RETURN date.truncate('month', date('2020-02-03'), n) AS a":          "2020-02-05",
+		"CREATE (:Day)-[r:AT {day: 6}]->(:Day) RETURN date.truncate('month', date('2020-02-03'), r)": "2020-02-06",
+	} {
+		result, err := Exec(g, mustParse(t, query))
+		if err != nil {
+			t.Errorf("%s: %v", query, err)
+		} else if got := fmt.Sprint(result.RawRows[0][0]); got != want {
+			t.Errorf("%s: got %s, want %s", query, got, want)
+		}
+	}
+}
