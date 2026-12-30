@@ -1468,8 +1468,8 @@ func TestMergeUnionResultsValidatesAndMergesTypedRows(t *testing.T) {
 		right   *Result
 		message string
 	}{
-		{right: &Result{Columns: []string{"a", "b"}}, message: "same number"},
-		{right: &Result{Columns: []string{"other"}}, message: "same column names"},
+		{right: &Result{Columns: []string{"a", "b"}}, message: "same return column names"},
+		{right: &Result{Columns: []string{"other"}}, message: "same return column names"},
 	} {
 		if _, err := MergeUnionResults(&Result{Columns: []string{"value"}}, tc.right, false); err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Errorf("UNION mismatch error = %v, want %q", err, tc.message)

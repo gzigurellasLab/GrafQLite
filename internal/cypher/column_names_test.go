@@ -54,7 +54,7 @@ func TestColumnNamesMustBeUniqueAndEqualInUnion(t *testing.T) {
 	for query, want := range map[string]string{
 		"RETURN 1, 1":                     "result columns with the same name",
 		"RETURN 1 AS `1`, 1":              "result columns with the same name",
-		"RETURN 1+1 UNION RETURN 1 + 1":   "same column names",
+		"RETURN 1+1 UNION RETURN 1 + 1":   "same return column names",
 		"RETURN 1+1, 1 + 1":               "",
 		"WITH 1 AS a RETURN a, (a) + 0":   "",
 		"RETURN 1+1 UNION ALL RETURN 1+1": "",

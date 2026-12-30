@@ -236,6 +236,7 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 		if !p.atKw("union") {
 			return []Clause{UnionClause{Query: first, Scope: scope, HasScopeClause: hasScopeClause}}, nil
 		}
+		last.unionAt = p.sourceOffset(p.pos)
 		p.pos++
 		if p.atKw("all") {
 			p.pos++
