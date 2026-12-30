@@ -68,3 +68,17 @@ func TestPlansShowSeeksForValuesOfRows(t *testing.T) {
 		}
 	}
 }
+
+func TestPlansStartAtRelationshipsOfAnIndex(t *testing.T) {
+	g, _ := ringGraph(t, 1500)
+	for query, want := range map[string]string{
+		"MATCH (a)-[r:N {w: 5}]->(b) RETURN a":                   "DirectedRelationshipIndexSeek r:N(w = 5) range index weights",
+		"MATCH (a)-[q:N]->(b)-[r:N {w: 5}]->(c) RETURN a":        "Expand(All) (b)<-[q:N]-(a); DirectedRelationshipIndexSeek r:N(w = 5) range index weights",
+		"MATCH (a)-[q:N]->(b)-[r]->(c) WHERE id(r) = 5 RETURN a": "Expand(All) (b)<-[q:N]-(a); DirectedRelationshipByIdSeek (b)-[r]->(c) WHERE id(r) = 5",
+		"MATCH (a:A {id: 5})-[r:N {w: 5}]->(b) RETURN b":         "Expand(All) (a)-[r:N]->(b); NodeIndexSeek a:A(id = 5) range index ids",
+	} {
+		if got := planBelowResults(t, g, query); got != want {
+			t.Errorf("%s\n got %s\nwant %s", query, got, want)
+		}
+	}
+}

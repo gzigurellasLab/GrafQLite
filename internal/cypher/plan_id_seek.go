@@ -51,7 +51,7 @@ func collectIDSeeksOfClauses(clauses []Clause, seeks *[]idSeek) {
 							*seeks = append(*seeks, idSeek{variable: element.Var, predicate: predicate, node: element})
 						}
 					case RelElem:
-						if predicate, exists := predicates[element.Var]; exists && seeksRelationshipByID(pattern) {
+						if predicate, exists := predicates[element.Var]; exists && startsAtRelationship(pattern) {
 							*seeks = append(*seeks, idSeek{variable: element.Var, predicate: predicate, path: &pattern})
 						}
 					}
