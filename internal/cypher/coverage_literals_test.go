@@ -16,11 +16,11 @@ func TestHexOctalLiterals(t *testing.T) {
 	}{
 		{`RETURN 0x1`, int64(1)},
 		{`RETURN 0xff`, int64(255)},
-		{`RETURN 0XAB`, int64(171)},
+		{`RETURN 0xAB`, int64(171)},
 		{`RETURN -0x10`, int64(-16)},
 		{`RETURN 0x7fffffffffffffff`, int64(0x7fffffffffffffff)},
 		{`RETURN 0o17`, int64(15)},
-		{`RETURN 0O7`, int64(7)},
+		{`RETURN 0o7`, int64(7)},
 		{`RETURN -0o10`, int64(-8)},
 		{`RETURN 0o777`, int64(511)},
 	}
@@ -31,7 +31,7 @@ func TestHexOctalLiterals(t *testing.T) {
 		}
 	}
 	// Invalid hex/octal literals must error.
-	for _, q := range []string{`RETURN 0x`, `RETURN 0o`, `RETURN 0xG`} {
+	for _, q := range []string{`RETURN 0x`, `RETURN 0o`, `RETURN 0xG`, `RETURN 0XAB`, `RETURN 0O7`} {
 		if err := runErr(t, g, q); err == nil {
 			t.Fatalf("expected literal error for %q", q)
 		}

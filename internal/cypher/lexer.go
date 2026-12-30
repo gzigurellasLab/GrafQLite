@@ -58,6 +58,8 @@ type token struct {
 	text string
 	val  any
 	pos  int
+	// quoted marks a name in backticks.
+	quoted bool
 	// start and end delimit the token in the source.
 	start, end int
 }
@@ -283,9 +285,6 @@ func (l *lexer) lexToken() error {
 	if c == '.' && isDigit(l.peek(1)) {
 		return l.lexNumber()
 	}
-	if c == '-' && l.peek(1) == '.' && isDigit(l.peek(2)) {
-		return l.lexNumber()
-	}
 
 	switch c {
 	case '$':
@@ -385,7 +384,7 @@ func (l *lexer) lexToken() error {
 		return l.lexDelimIdent()
 	}
 
-	if isDigit(c) || (c == '-' && isDigit(l.peek(1))) {
+	if isDigit(c) {
 		return l.lexNumber()
 	}
 	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
@@ -410,6 +409,7 @@ func (l *lexer) lexDelimIdent() error {
 			} else {
 				l.pos++ // consume closing backtick
 				l.emit(tIdent, string(b), nil)
+				l.toks[len(l.toks)-1].quoted = true
 				return nil
 			}
 		} else {
@@ -561,124 +561,25 @@ func decodeInterpolatedLiteral(input string) string {
 
 func (l *lexer) lexNumber() error {
 	start := l.pos
-	neg := false
-	if l.src[l.pos] == '-' {
-		neg = true
-		l.pos++
-	}
-	// Hexadecimal (0x/0X) and octal (0o/0O) integer literals.
-	if l.pos+1 < len(l.src) && l.src[l.pos] == '0' {
-		nxt := l.src[l.pos+1]
-		if nxt == 'x' || nxt == 'X' {
-			l.pos += 2
-			hstart := l.pos
-			for l.pos < len(l.src) && isHex(l.src[l.pos]) {
-				l.pos++
-			}
-			if l.pos == hstart {
-				return fmt.Errorf("cypher: bad hexadecimal literal at byte %d", start)
-			}
-			v, err := strconv.ParseUint(l.src[hstart:l.pos], 16, 64)
-			if err != nil {
-				return fmt.Errorf("cypher: bad hexadecimal literal %q: %v", l.src[hstart:l.pos], err)
-			}
-			const lim uint64 = 1 << 63 // MaxInt64+1 == -MinInt64
-			if v > lim {
-				return fmt.Errorf("cypher: integer literal %s is too large", l.src[start:l.pos])
-			}
-			var val any
-			if v == lim {
-				val = int64OverflowMag // magnitude 2^63; valid only as -MinInt64
-			} else {
-				i := int64(v)
-				if neg {
-					i = -i
-				}
-				val = i
-			}
-			l.emit(tNumber, l.src[start:l.pos], val)
-			return nil
-		}
-		if nxt == 'o' || nxt == 'O' {
-			l.pos += 2
-			ostart := l.pos
-			for l.pos < len(l.src) && l.src[l.pos] >= '0' && l.src[l.pos] <= '7' {
-				l.pos++
-			}
-			if l.pos == ostart {
-				return fmt.Errorf("cypher: bad octal literal at byte %d", start)
-			}
-			v, err := strconv.ParseUint(l.src[ostart:l.pos], 8, 64)
-			if err != nil {
-				return fmt.Errorf("cypher: bad octal literal %q: %v", l.src[ostart:l.pos], err)
-			}
-			const lim uint64 = 1 << 63 // MaxInt64+1 == -MinInt64
-			if v > lim {
-				return fmt.Errorf("cypher: integer literal %s is too large", l.src[start:l.pos])
-			}
-			var val any
-			if v == lim {
-				val = int64OverflowMag // magnitude 2^63; valid only as -MinInt64
-			} else {
-				i := int64(v)
-				if neg {
-					i = -i
-				}
-				val = i
-			}
-			l.emit(tNumber, l.src[start:l.pos], val)
-			return nil
-		}
-	}
-	// Decimal integer part (may be empty for .5-style floats).
-	for l.pos < len(l.src) && isDigit(l.src[l.pos]) {
-		l.pos++
-	}
-	isFloat := false
-	if l.pos < len(l.src) && l.src[l.pos] == '.' && l.pos+1 < len(l.src) && isDigit(l.src[l.pos+1]) {
-		isFloat = true
-		l.pos++
-		for l.pos < len(l.src) && isDigit(l.src[l.pos]) {
-			l.pos++
-		}
-	}
-	// Exponent (e/E, optional sign) forces a float.
-	if l.pos < len(l.src) && (l.src[l.pos] == 'e' || l.src[l.pos] == 'E') {
-		ep := l.pos + 1
-		if ep < len(l.src) && (l.src[ep] == '+' || l.src[ep] == '-') {
-			ep++
-		}
-		if ep < len(l.src) && isDigit(l.src[ep]) {
-			isFloat = true
-			l.pos = ep
-			for l.pos < len(l.src) && isDigit(l.src[l.pos]) {
-				l.pos++
+	decimal := l.src[l.pos] != '0' || l.peek(1) != 'x' && l.peek(1) != 'X'
+	for l.pos < len(l.src) {
+		r, size := utf8.DecodeRuneInString(l.src[l.pos:])
+		if !isIdentPart(r) {
+			text := l.src[start:l.pos]
+			fraction := r == '.' && !strings.Contains(text, ".")
+			exponentSign := (r == '+' || r == '-') && strings.HasSuffix(strings.ToLower(text), "e")
+			if !decimal || !fraction && !exponentSign || !isDigit(l.peek(1)) {
+				break
 			}
 		}
+		l.pos += size
 	}
 	text := l.src[start:l.pos]
-	var val any
-	if isFloat {
-		f, err := strconv.ParseFloat(text, 64)
-		if err != nil {
-			return fmt.Errorf("cypher: bad number %q: %v", text, err)
-		}
-		val = f
-	} else {
-		i, err := strconv.ParseInt(text, 10, 64)
-		if err != nil {
-			// Only the exact magnitude 2^63 is recoverable (as -MinInt64); any
-			// other overflow is a genuine "integer is too large" error.
-			if text == "9223372036854775808" {
-				val = int64OverflowMag
-			} else {
-				return fmt.Errorf("cypher: integer literal %s is too large", text)
-			}
-		} else {
-			val = i
-		}
+	value, err := numberLiteral(text)
+	if err != nil {
+		return err
 	}
-	l.emit(tNumber, text, val)
+	l.emit(tNumber, text, value)
 	return nil
 }
 

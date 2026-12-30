@@ -762,6 +762,9 @@ func (p *parser) parsePrimary() (Expr, error) {
 			}
 			p.pos = start
 		}
+		if value, ok := namedNumber(name); ok && !t.quoted {
+			return LitExpr{Val: value}, nil
+		}
 		return VarExpr{Name: name}, nil
 	case tStar:
 		p.pos++
