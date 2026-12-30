@@ -1050,6 +1050,15 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 }
 
 func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
+	if sq.Kind != "collect" {
+		if count, known := storedRowCount(c.g, sq.Clauses, r, c.params); known {
+			c.recordDBHits(1)
+			if sq.Kind == "count" {
+				return count, nil
+			}
+			return count > 0, nil
+		}
+	}
 	var rows []row
 	var final *Result
 	var err error

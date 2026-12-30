@@ -717,6 +717,8 @@ func planInputBindings(ops []PlanOp, before int) map[string]bool {
 			for _, name := range clause.names {
 				bound[name] = true
 			}
+		case storedCount:
+			bound[clause.as] = true
 		case MatchClause:
 			for _, name := range matchBoundVars(nil, clause.Patterns) {
 				bound[name] = true
@@ -1709,7 +1711,9 @@ func optimizeQuery(g *graph.Graph, q *Query, parameterSets ...Params) *Query {
 	planned := optimizeQueryPart(g, q, parameterSets...)
 	for _, part := range []**Query{&planned.UnionLeft, &planned.Union, &planned.NextQuery} {
 		if *part != nil {
-			*part = optimizeQuery(g, *part, parameterSets...)
+			next := **part
+			next.continued = q.partContinues(*part)
+			*part = optimizeQuery(g, &next, parameterSets...)
 		}
 	}
 	return planned
@@ -1727,6 +1731,9 @@ func optimizeQueryPart(g *graph.Graph, q *Query, parameterSets ...Params) *Query
 	o := *q
 	o.Clauses = applyRangeIndexOrderHints(g, OptimizeClausesWithPlanner(g, q.Clauses, q.Options["planner"], params), params, effectiveQueryRuntime(q))
 	o.Clauses = mergeBoundNodeIntoFollowingRelationshipMatch(o.Clauses)
+	if !q.continued {
+		o.Clauses = useStoredCounts(o.Clauses, q.imported, params)
+	}
 	return &o
 }
 
@@ -3329,6 +3336,18 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 	if len(parameterSets) > 0 {
 		params = parameterSets[0]
 	}
+	if q != nil {
+		// Whether a part gets the rows of another one decides about its plan.
+		parts := *q
+		for _, part := range []**Query{&parts.UnionLeft, &parts.Union, &parts.NextQuery} {
+			if *part != nil {
+				copied := **part
+				copied.continued = q.partContinues(*part)
+				*part = &copied
+			}
+		}
+		q = &parts
+	}
 	if q != nil && q.NextQuery != nil {
 		base := *q
 		next := base.NextQuery
@@ -3343,9 +3362,6 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 		left := describeQueryPlanInternalContext(g, q.UnionLeft, profileInternal, subqueryProfile, params)
 		right := describeQueryPlanInternalContext(g, q.Union, profileInternal, subqueryProfile, params)
 		return unionPlanOperator(q, left, right)
-	}
-	if spec, ok := nodeCountStoreQueryForParams(q, params); ok {
-		return nodeCountStorePlan(q, spec)
 	}
 	var child map[string]any
 	estimate := float64(1)
@@ -3370,6 +3386,9 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 	plannedQuery.Clauses = applyRangeIndexOrderHints(g, optimizeClausesWithInput(g, q.Clauses, q.imported, q.Options["planner"], params), params, effectiveQueryRuntime(q))
 	plannedQuery.Clauses = mergeIndependentMatchClauses(plannedQuery.Clauses)
 	plannedQuery.Clauses = mergeBoundNodeIntoFollowingRelationshipMatch(plannedQuery.Clauses)
+	if !q.continued {
+		plannedQuery.Clauses = useStoredCounts(plannedQuery.Clauses, q.imported, params)
+	}
 	plan := BuildPlan(&plannedQuery)
 	for opIndex, op := range plan.Ops {
 		clause := op.Clause
@@ -19400,6 +19419,9 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 		operator = "RemoveLabelsOrProperties"
 	case DeleteClause:
 		operator = "Delete"
+	case storedCount:
+		operator, details = c.operator()
+		identifiers = []string{c.as}
 	case UnwindClause:
 		operator, identifiers = "Unwind", []string{c.As}
 	case ForClause:
@@ -19940,21 +19962,20 @@ func projectionDetails(projection Projection) string {
 	return strings.Join(details, ", ")
 }
 
-func variableRelationshipPlanDetails(start NodeElem, relationship RelElem, end NodeElem) string {
-	identifier := func(value string) string {
-		if value == "" {
-			return ""
+// planName returns a name as plans show it, in backticks only if it needs them.
+func planName(value string) string {
+	for index, char := range value {
+		if !(char == '_' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || index > 0 && char >= '0' && char <= '9') {
+			return cypherIdentifierText(value)
 		}
-		for index, char := range value {
-			if !(char == '_' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || index > 0 && char >= '0' && char <= '9') {
-				return cypherIdentifierText(value)
-			}
-		}
-		return value
 	}
+	return value
+}
+
+func variableRelationshipPlanDetails(start NodeElem, relationship RelElem, end NodeElem) string {
 	var detail strings.Builder
 	detail.WriteByte('(')
-	detail.WriteString(identifier(start.Var))
+	detail.WriteString(planName(start.Var))
 	detail.WriteString(")")
 	if relationship.Dir == DirIncoming {
 		detail.WriteString("<-")
@@ -19962,14 +19983,14 @@ func variableRelationshipPlanDetails(start NodeElem, relationship RelElem, end N
 		detail.WriteString("-")
 	}
 	detail.WriteByte('[')
-	detail.WriteString(identifier(relationship.Var))
+	detail.WriteString(planName(relationship.Var))
 	if len(relationship.Types) > 0 {
 		detail.WriteByte(':')
 		for index, typ := range relationship.Types {
 			if index > 0 {
 				detail.WriteByte('|')
 			}
-			detail.WriteString(identifier(typ))
+			detail.WriteString(planName(typ))
 		}
 	}
 	if relationship.VarLength {
@@ -19999,7 +20020,7 @@ func variableRelationshipPlanDetails(start NodeElem, relationship RelElem, end N
 		detail.WriteString("->")
 	}
 	detail.WriteByte('(')
-	detail.WriteString(identifier(end.Var))
+	detail.WriteString(planName(end.Var))
 	detail.WriteByte(')')
 	return detail.String()
 }

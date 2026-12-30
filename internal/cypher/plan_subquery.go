@@ -41,7 +41,8 @@ func planSubquery(g *graph.Graph, clauses []Clause, params Params, input row) []
 	if !exists || plan.catalog != g.IndexCatalog() {
 		planned := optimizeClausesWithInput(g, clauses, slices.Sorted(maps.Keys(input)), plans.planner, params)
 		planned = applyRangeIndexOrderHints(g, planned, params, plans.runtime)
-		plan = subqueryPlan{g.IndexCatalog(), mergeBoundNodeIntoFollowingRelationshipMatch(planned)}
+		planned = useStoredCounts(mergeBoundNodeIntoFollowingRelationshipMatch(planned), slices.Collect(maps.Keys(input)), params)
+		plan = subqueryPlan{g.IndexCatalog(), planned}
 		plans.plans[&clauses[0]] = plan
 	}
 	return plan.clauses

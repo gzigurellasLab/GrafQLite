@@ -32,8 +32,12 @@ func TestPlansShowSeeksByIdentifier(t *testing.T) {
 func planBelowResults(t *testing.T, g *graph.Graph, query string) string {
 	t.Helper()
 	result := runP(t, g, "EXPLAIN "+query, Params{"id": "5", "ids": []any{"5"}, "rows": []any{}})
+	return belowResults(result.Plan)
+}
+
+func belowResults(plan map[string]any) string {
 	var operators []string
-	for children := planChildren(result.Plan); len(children) == 1; children = planChildren(children[0]) {
+	for children := planChildren(plan); len(children) == 1; children = planChildren(children[0]) {
 		operator, _ := children[0]["operatorType"].(string)
 		operators = append(operators, strings.TrimSpace(operator+" "+planDetails(children[0])))
 	}
