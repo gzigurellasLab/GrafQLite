@@ -26,6 +26,8 @@ func temporalOutcome(t *testing.T, expression string) string {
 		return "SyntaxError"
 	case errors.As(err, &call):
 		return "ProcedureCallFailed"
+	case errors.As(err, new(*ArithmeticError)):
+		return "ArithmeticError"
 	case err != nil:
 		return err.Error()
 	}

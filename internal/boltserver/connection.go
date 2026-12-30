@@ -545,6 +545,9 @@ func boltErrorCode(err error) string {
 	if errors.As(err, &typ) {
 		return "Neo.ClientError.Statement.TypeError"
 	}
+	if errors.As(err, new(*cypher.ArithmeticError)) {
+		return "Neo.ClientError.Statement.ArithmeticError"
+	}
 	var token *cypher.TokenNameError
 	if errors.As(err, &token) {
 		return "Neo.ClientError.Schema.TokenNameError"
