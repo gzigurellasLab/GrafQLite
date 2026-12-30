@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -271,7 +272,8 @@ func checkExpr(s *semScope, e Expr) error {
 		if stepType == "NULL" {
 			stepType = ""
 		}
-		if initialType != "" && stepType != "" && initialType != stepType {
+		wrongType := func(typ string) bool { return !acceptsStaticType(initialType, typ) }
+		if initialType != "" && stepType != "" && slices.ContainsFunc(splitStaticCypherTypeUnion(stepType), wrongType) {
 			return fmt.Errorf("cypher: allReduce() reducer has type %s, but accumulator initial value has type %s", stepType, initialType)
 		}
 		return nil

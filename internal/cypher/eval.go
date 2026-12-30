@@ -1136,7 +1136,7 @@ func evalAllReduce(r row, ctx *EvalCtx, ar AllReduceExpr) (any, error) {
 		if nextType := allReduceAccumulatorType(next); nextType != "" {
 			if accumulatorType == "" {
 				accumulatorType = nextType
-			} else if nextType != accumulatorType {
+			} else if nextType != accumulatorType && (nextType != "INTEGER" || accumulatorType != "FLOAT") {
 				return nil, fmt.Errorf("cypher: allReduce() reducer returned %s, but accumulator type is %s", nextType, accumulatorType)
 			}
 		}
