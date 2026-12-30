@@ -159,7 +159,7 @@ func pointComponent(p PointValue, name string) (any, error) {
 	case "z", "height":
 		value, available = p.Z, p.HasZ && (key == "z" || geographic)
 	case "crs":
-		value = map[int64]string{7203: "cartesian", 9157: "cartesian-3d", 4326: "wgs-84", 4979: "wgs-84-3d"}[p.SRID]
+		value = crsNames[p.SRID]
 	case "srid":
 		value = p.SRID
 	default:

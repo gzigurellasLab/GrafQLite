@@ -117,11 +117,6 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 	case "btrim", "ltrim", "rtrim", "trim":
 		return fnCypherTrim(name, args)
 	case "tostring":
-		if len(args) == 1 && cypher25CompositeStringification(c) {
-			if _, isList := args[0].([]any); isList && labelPredicateValueType(args[0]) != "List<Any>" {
-				return nil, toStringListTypeMismatch(strings.ToUpper(labelPredicateValueType(args[0])))
-			}
-		}
 		if len(args) == 1 && !cypher25CompositeStringification(c) && isCompositeStringValue(args[0]) {
 			return nil, typeError("toString() cannot convert %s to STRING", describe(args[0]))
 		}

@@ -403,14 +403,6 @@ func checkArgTypes(s *semScope, c CallExpr) error {
 	if len(c.Args) == 0 {
 		return nil
 	}
-	if strings.EqualFold(c.Name, "toString") && s != nil && strings.HasPrefix(s.cypherVersion, "25") {
-		if typ := inferStaticCypherType(s, c.Args[0]); strings.HasPrefix(typ, "LIST<") && strings.HasSuffix(typ, ">") {
-			elementType := strings.TrimSuffix(strings.TrimPrefix(typ, "LIST<"), ">")
-			if elementType != "ANY" && !hasStaticTypeUnion(elementType) {
-				return toStringListTypeMismatch(typ)
-			}
-		}
-	}
 	if err := checkArgumentTypes(s, c); err != nil {
 		return err
 	}

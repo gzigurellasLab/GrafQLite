@@ -429,8 +429,8 @@ func TestTemporalConstructors(t *testing.T) {
 		{`RETURN toString(duration("P1DT2H3M4S"))`, "P1DT2H3M4S"},
 		{`RETURN toString(duration("P1Y"))`, "P1Y"},
 		{`RETURN toString(duration("PT0S"))`, "PT0S"},
-		{`RETURN toString(point({x:1, y:2}))`, "point({x: 1, y: 2})"},
-		{`RETURN toString(point({x:1.0, y:2.5}))`, "point({x: 1, y: 2.5})"},
+		{`RETURN toString(point({x:1, y:2}))`, "point({x: 1.0, y: 2.0, crs: 'cartesian'})"},
+		{`RETURN toString(point({x:1.0, y:2.5}))`, "point({x: 1.0, y: 2.5, crs: 'cartesian'})"},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)

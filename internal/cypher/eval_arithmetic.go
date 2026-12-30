@@ -23,7 +23,7 @@ func arith(op string, a, b any) (any, error) {
 				return sum, nil
 			}
 		}
-		if _, ok := a.(DurationValue); ok && op == "+" {
+		if _, ok := a.(DurationValue); ok && op == "+" && temporalTime(b) != nil {
 			a, b = b, a
 		}
 		if duration, ok := b.(DurationValue); ok && temporalTime(a) != nil {
