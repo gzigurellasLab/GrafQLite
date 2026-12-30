@@ -102,17 +102,25 @@ func possibleTypes(typ string) []string {
 
 // inferOperatorType returns the union of the types that an operation can have,
 // or "" when no combination of the types of its operands is accepted.
-func inferOperatorType(operator, left, right string) string {
+func inferOperatorType(scope *semScope, operator, left, right string) string {
 	var results []string
 	for _, l := range possibleTypes(left) {
 		for _, r := range possibleTypes(right) {
-			if typ := operatorResultType(operator, l, r); typ != "" && !slices.Contains(results, typ) {
+			typ := operatorResultType(operator, l, r)
+			if operator == "+" && l == "MAP" && r == "MAP" && scope.isCypher25() {
+				typ = "MAP"
+			}
+			if typ != "" && !slices.Contains(results, typ) {
 				results = append(results, typ)
 			}
 		}
 	}
 	slices.Sort(results)
 	return strings.Join(results, " | ")
+}
+
+func (s *semScope) isCypher25() bool {
+	return s != nil && strings.HasPrefix(s.cypherVersion, "25")
 }
 
 func isArithmetic(operator string) bool {
@@ -142,16 +150,16 @@ func checkArithmetic(s *semScope, expression BinExpr) (string, error) {
 		types[i] = inferStaticCypherType(s, operand)
 	}
 	operator, left, right := expression.Op, types[0], types[1]
-	if result := inferOperatorType(operator, left, right); result != "" {
+	if result := inferOperatorType(s, operator, left, right); result != "" {
 		return result, nil
 	}
-	if inferOperatorType(operator, left, "") == "" {
+	if inferOperatorType(s, operator, left, "") == "" {
 		return "", staticTypeMismatch(acceptedOperandTypes(func(typ string) bool {
-			return inferOperatorType(operator, typ, "") != ""
+			return inferOperatorType(s, operator, typ, "") != ""
 		}), left)
 	}
 	return "", staticTypeMismatch(acceptedOperandTypes(func(typ string) bool {
-		return inferOperatorType(operator, left, typ) != ""
+		return inferOperatorType(s, operator, left, typ) != ""
 	}), right)
 }
 

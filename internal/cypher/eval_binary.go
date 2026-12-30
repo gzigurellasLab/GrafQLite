@@ -47,6 +47,11 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 	case "=", "<>", "!=", "<", "<=", ">", ">=":
 		return compareResult(b.Op, l, rv)
 	case "+", "-", "*", "/", "%", "^":
+		if left, ok := l.(map[string]any); ok && b.Op == "+" && isCypher25Language(c) {
+			if right, ok := rv.(map[string]any); ok {
+				return mergeMaps(left, right), nil
+			}
+		}
 		return arith(b.Op, l, rv)
 	case "||":
 		result, concatErr := arith(b.Op, l, rv)

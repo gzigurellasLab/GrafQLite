@@ -26,7 +26,7 @@ func checkArgumentCount(s *semScope, call CallExpr) error {
 		functionArities.cypher25 = aritiesOf(RegisteredFunctionsForCypherVersion("25"))
 	})
 	arities := functionArities.cypher5
-	if strings.HasPrefix(s.cypherVersion, "25") {
+	if s.isCypher25() {
 		arities = functionArities.cypher25
 	}
 	arity, ok := arities[call.Name]

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"maps"
 	"math"
 	"math/big"
 )
@@ -135,6 +136,14 @@ func arith(op string, a, b any) (any, error) {
 		return nil, fmt.Errorf("cypher: unknown arithmetic operator %q", op)
 	}
 	return res, nil
+}
+
+// mergeMaps returns the entries of both maps. The right map wins.
+func mergeMaps(left, right map[string]any) map[string]any {
+	merged := make(map[string]any, len(left)+len(right))
+	maps.Copy(merged, left)
+	maps.Copy(merged, right)
+	return merged
 }
 
 // integerArith calculates with integers only, because a FLOAT is not exact
