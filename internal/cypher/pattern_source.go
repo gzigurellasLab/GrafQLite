@@ -25,6 +25,8 @@ type patternWriter struct {
 	tokens []token
 	pos    int
 	out    strings.Builder
+	// addLength writes the length 1 for a relationship that has none.
+	addLength bool
 }
 
 func (w *patternWriter) peek(ahead int) token {
@@ -138,6 +140,8 @@ func (w *patternWriter) relationship() string {
 	incoming := w.next().kind == tArrowL
 	if w.at(0, tLBracket) {
 		w.element(tRBracket)
+	} else if w.addLength {
+		w.out.WriteString("[*1..1]")
 	}
 	body, outgoing := w.out.String(), w.next().kind == tArrowR
 	w.out = before
@@ -172,6 +176,8 @@ func (w *patternWriter) element(end tokKind) {
 	}
 	if w.at(0, tStar) {
 		w.hops()
+	} else if w.addLength && end == tRBracket {
+		w.out.WriteString("*1..1")
 	}
 	if w.at(0, tLBrace) || w.at(0, tParam) {
 		space()

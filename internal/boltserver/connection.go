@@ -285,6 +285,7 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 	}
 	version, _ := params[cypher.CypherVersionParam].(string)
 	out := append(cypher.DeprecationWarnings(parsed, version), cypher.CartesianProductWarnings(parsed, version)...)
+	out = append(out, cypher.ShortestPathWarnings(parsed)...)
 	out = append(out, cypher.RuntimeWarnings(parsed)...)
 	out = append(out, cypher.MissingParameterWarnings(parsed, params)...)
 	database, _, err := s.databaseForQuery(cs, query, params)
