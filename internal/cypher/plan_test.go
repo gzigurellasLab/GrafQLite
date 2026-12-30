@@ -5898,35 +5898,6 @@ func TestExplainAndProfilePlanShortestPathSelectors(t *testing.T) {
 	}
 }
 
-func TestOptionalQuantifiedShortestPathKeepsSelectorInsideOptional(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(start:N {name: "A"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "X"}), (start)-[:R]->(target:N {name: "D"}), (start)-[:R]->(middle:N {name: "M"})-[:R]->(target)`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH p = SHORTEST 1 ((b:N)-[:R]->(m:N)){1,2} RETURN seed.name, length(p), m[0].name ORDER BY seed.name, m[0].name`
-	explained, err := Exec(g, mustParse(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	optional := findPlanOperatorByType(explained.Plan, "Optional")
-	if optional == nil || findPlanOperatorByType(optional, "StatefulShortestPath(All)") == nil ||
-		findPlanOperatorByType(optional, "Repeat(Trail)") == nil {
-		t.Fatalf("EXPLAIN did not place shortest-path selection inside the optional branch: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParse(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := [][]any{{"A", int64(1), "D"}, {"A", int64(1), "M"}, {"X", nil, nil}}
-	if !reflect.DeepEqual(profiled.Rows, want) {
-		t.Fatalf("optional shortest-path rows = %#v, want %#v", profiled.Rows, want)
-	}
-	optional = findPlanOperatorByType(profiled.Profile, "Optional")
-	if optional == nil || optional["rows"] != int64(3) || findPlanOperatorByType(optional, "StatefulShortestPath(All)") == nil {
-		t.Fatalf("PROFILE lost selector work or the null-extended row: %#v", profiled.Profile)
-	}
-}
-
 func TestUnboundRankedShortestPathPrunesLongAlternatives(t *testing.T) {
 	g := graph.New()
 	startID, err := g.AddNode([]string{"Start"}, graph.Properties{})
@@ -6379,28 +6350,6 @@ func TestExplainAndProfilePlanBoundQuantifiedRelationshipPattern(t *testing.T) {
 	}
 }
 
-func TestExplainAndProfileComposeQuantifiedPathWithDependentPattern(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParseT(t, `CREATE (:N {name: "A"})-[:R]->(:N {name: "B"})-[:S]->(:N {name: "C"})-[:S]->(:N {name: "D"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `MATCH (a:N {name: "A"})-[:R]->(b:N), ((b)-[:S]->(c:N)){1,2} RETURN a.name`
-	explained, err := Exec(g, mustParseT(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if findPlanOperatorByType(explained.Plan, "Repeat(Trail)") == nil || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil {
-		t.Fatalf("EXPLAIN did not correlate the quantified path to its incoming pattern: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParseT(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(profiled.Rows, [][]any{{"A"}, {"A"}}) || findPlanOperatorByType(profiled.Profile, "Repeat(Trail)") == nil || findPlanOperatorByType(profiled.Profile, "CartesianProduct") != nil {
-		t.Fatalf("PROFILE lost correlated quantified-path execution: rows=%#v plan=%#v", profiled.Rows, profiled.Profile)
-	}
-}
-
 func TestExplainAndProfilePlanQuantifiedRelationshipBetweenKnownEndpoints(t *testing.T) {
 	g := graph.New()
 	if _, err := Exec(g, mustParseT(t, `CREATE (a:N {name: "A"})-[:R]->(b:N {name: "B"}) CREATE (b)-[:S]->(c:N {name: "C"})-[:S]->(a)`)); err != nil {
@@ -6423,35 +6372,6 @@ func TestExplainAndProfilePlanQuantifiedRelationshipBetweenKnownEndpoints(t *tes
 	}
 	if into := findPlanOperatorByType(profiled.Profile, "VarLengthExpand(Into)"); into == nil || into["dbHits"].(int64) == 0 {
 		t.Fatalf("PROFILE omitted measured bounded path endpoint join: %#v", profiled.Profile)
-	}
-}
-
-func TestExplainAndProfileJoinsQuantifiedPatternsAtSharedEndNode(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (:N {name: "A"})-[:R]->(:N {name: "B"}), (:N {name: "D"})-[:T]->(:N {name: "B"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `MATCH (a:N)-[:R]->(b:N), ((d:N)-[:T]->(b:N)){1,2} RETURN a.name, d[0].name, size(b)`
-	explained, err := Exec(g, mustParse(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if repeats := findPlanOperatorsByType(explained.Plan, "Repeat(Trail)"); len(repeats) != 1 || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil {
-		t.Fatalf("EXPLAIN did not anchor the second quantified pattern at its shared end node: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParse(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := [][]any{{"A", "D", int64(1)}}; !reflect.DeepEqual(profiled.Rows, want) {
-		t.Fatalf("shared-end quantified pattern rows = %#v, want %#v", profiled.Rows, want)
-	}
-	repeats := findPlanOperatorsByType(profiled.Profile, "Repeat(Trail)")
-	if len(repeats) != 1 || findPlanOperatorByType(profiled.Profile, "CartesianProduct") != nil {
-		t.Fatalf("PROFILE did not preserve the shared-end quantified join: %#v", profiled.Profile)
-	}
-	if hits, ok := repeats[0]["dbHits"].(int64); !ok || hits == 0 {
-		t.Fatalf("PROFILE omitted quantified expansion work for the bound end node: %#v", repeats[0])
 	}
 }
 
@@ -6721,261 +6641,6 @@ func TestCorrelatedQPPGroupIndexAnchorProfilesUnfilteredExpansionBeforeFilter(t 
 	}
 }
 
-func TestExplainAndProfileJoinsQuantifiedPatternsAtSharedInteriorGroupVariable(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (b:N {name: "B"}) CREATE (a:N {name: "A"})-[:R]->(b)-[:S]->(c:N {name: "C"}) CREATE (d:N {name: "D"})-[:T]->(b)-[:U]->(e:N {name: "E"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `MATCH ((a:N)-[:R]->(b:N)-[:S]->(c:N)){1,2}, ((d:N)-[:T]->(b:N)-[:U]->(e:N)){1,2} RETURN a[0].name, b[0].name, c[0].name, d[0].name, e[0].name`
-	explained, err := Exec(g, mustParse(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if repeats := findPlanOperatorsByType(explained.Plan, "Repeat(Trail)"); len(repeats) != 2 || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil {
-		t.Fatalf("EXPLAIN did not correlate quantified paths through their shared interior group variable: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParse(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := [][]any{{"A", "B", "C", "D", "E"}}
-	if !reflect.DeepEqual(profiled.Rows, want) {
-		t.Fatalf("shared-interior quantified paths rows = %#v, want %#v", profiled.Rows, want)
-	}
-	if repeats := findPlanOperatorsByType(profiled.Profile, "Repeat(Trail)"); len(repeats) != 2 || findPlanOperatorByType(profiled.Profile, "CartesianProduct") != nil {
-		t.Fatalf("PROFILE did not preserve the correlated quantified join: %#v", profiled.Profile)
-	}
-}
-
-func TestOptionalQuantifiedPathCanAnchorAtBoundEndNode(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (:N {name: "A"})-[:R]->(:N {name: "B"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `MATCH (a:N)-[:R]->(b:N) OPTIONAL MATCH ((d:N)-[:MISSING]->(b:N)){1,2} RETURN a.name, b.name, d`
-	explained, err := Exec(g, mustParse(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if findPlanOperatorByType(explained.Plan, "Optional") == nil || findPlanOperatorByType(explained.Plan, "Repeat(Trail)") == nil || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil || findPlanOperatorByType(explained.Plan, "DirectedRelationshipTypeScan") == nil {
-		t.Fatalf("EXPLAIN did not keep the end-bound optional QPP correlated: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParse(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := [][]any{{"A", "B", nil}}; !reflect.DeepEqual(profiled.Rows, want) {
-		t.Fatalf("end-bound optional QPP rows = %#v, want %#v", profiled.Rows, want)
-	}
-	if optional := findPlanOperatorByType(profiled.Profile, "Optional"); optional == nil || optional["rows"] != int64(1) {
-		t.Fatalf("PROFILE lost the null-extended row from the end-bound QPP: %#v", profiled.Profile)
-	}
-}
-
-func TestOptionalQuantifiedPathsJoinAtMultipleSharedInteriorGroupVariablesWithNullExtension(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParseT(t, `CREATE (:Seed {name: "A"}), (:Seed {name: "X"}) CREATE (b:N {name: "B"}) CREATE (c:N {name: "C"}) CREATE (a:N {name: "A"})-[:R]->(b)-[:S]->(c)-[:V]->(d:N {name: "D"}) CREATE (x:N {name: "Y"})-[:T]->(b)-[:U]->(c)-[:W]->(y:N {name: "Z"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 MATCH (seed:Seed) OPTIONAL MATCH ((a:N WHERE a.name = seed.name)-[:R]->(b:N)-[:S]->(c:N)-[:V]->(d:N)){1}, ((x:N)-[:T]->(b:N)-[:U]->(c:N)-[:W]->(y:N)){1} RETURN seed.name, a[0].name, x[0].name ORDER BY seed.name`
-	explained, err := Exec(g, mustParseT(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if findPlanOperatorByType(explained.Plan, "Optional") == nil || len(findPlanOperatorsByType(explained.Plan, "Repeat(Trail)")) != 2 || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil {
-		t.Fatalf("EXPLAIN did not correlate the optional QPP through its bound interior group variable: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParseT(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := [][]any{{"A", "A", "Y"}, {"X", nil, nil}}
-	if !reflect.DeepEqual(profiled.Rows, want) {
-		t.Fatalf("optional shared-interior QPP rows = %#v, want %#v", profiled.Rows, want)
-	}
-	if optional := findPlanOperatorByType(profiled.Profile, "Optional"); optional == nil || optional["rows"] != int64(2) {
-		t.Fatalf("PROFILE lost optional match or null-extension rows: %#v", profiled.Profile)
-	}
-}
-
-func TestOptionalQuantifiedPathsCorrelateToInputAndSharedInteriorGroups(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (seed:Seed {name: "A", minimum: 1})-[:ANCHOR]->(b:N {name: "B"}), (other:Seed {name: "X", minimum: 5})-[:ANCHOR]->(bx:N {name: "BX"}), (b)-[:R]->(m:N {name: "M", value: 2})-[:S]->(z:N {name: "Z"}), (bx)-[:R]->(mx:N {name: "MX", value: 3})-[:S]->(zx:N {name: "ZX"}), (x:N {name: "Y"})-[:T]->(m)-[:U]->(z), (xx:N {name: "YX"})-[:T]->(mx)-[:U]->(zx)`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH ((b:N)-[:R]->(m:N WHERE m.value > seed.minimum)-[:S]->(z:N)){1}, ((x:N)-[:T]->(m:N)-[:U]->(z:N)){1} RETURN seed.name, m[0].name, x[0].name ORDER BY seed.name`
-	explained, err := Exec(g, mustParse(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if findPlanOperatorByType(explained.Plan, "Apply") == nil || findPlanOperatorByType(explained.Plan, "Optional") == nil ||
-		len(findPlanOperatorsByType(explained.Plan, "Repeat(Trail)")) != 2 || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil {
-		t.Fatalf("EXPLAIN did not correlate optional QPPs to the incoming row and shared groups: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParse(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := [][]any{{"A", "M", "Y"}, {"X", nil, nil}}
-	if !reflect.DeepEqual(profiled.Rows, want) {
-		t.Fatalf("input-correlated optional QPP rows = %#v, want %#v", profiled.Rows, want)
-	}
-	if optional := findPlanOperatorByType(profiled.Profile, "Optional"); optional == nil || optional["rows"] != int64(2) ||
-		len(findPlanOperatorsByType(profiled.Profile, "Repeat(Trail)")) != 2 || findPlanOperatorByType(profiled.Profile, "CartesianProduct") != nil {
-		t.Fatalf("PROFILE lost the optional QPP join or null extension: %#v", profiled.Profile)
-	}
-
-}
-
-func TestOptionalQuantifiedPathsJoinThreeBranchesAtSharedInteriorGroups(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParseT(t, `CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(b:N {name: "B"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "BX"}), (b)-[:R]->(m:N {name: "M"})-[:S]->(z:N {name: "Z"}), (x:N {name: "Y"})-[:T]->(m)-[:U]->(z), (y:N {name: "Q"})-[:V]->(m)-[:W]->(z)`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH ((b:N)-[:R]->(m:N)-[:S]->(z:N)){1}, ((x:N)-[:T]->(m:N)-[:U]->(z:N)){1}, ((y:N)-[:V]->(m:N)-[:W]->(z:N)){1} RETURN seed.name, m[0].name, x[0].name, y[0].name ORDER BY seed.name`
-	explained, err := Exec(g, mustParseT(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if findPlanOperatorByType(explained.Plan, "Apply") == nil || findPlanOperatorByType(explained.Plan, "Optional") == nil ||
-		len(findPlanOperatorsByType(explained.Plan, "Repeat(Trail)")) != 3 || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil {
-		t.Fatalf("EXPLAIN did not retain the three-branch optional QPP join: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParseT(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := [][]any{{"A", "M", "Y", "Q"}, {"X", nil, nil, nil}}
-	if !reflect.DeepEqual(profiled.Rows, want) {
-		t.Fatalf("three-branch optional QPP rows = %#v, want %#v", profiled.Rows, want)
-	}
-	if optional := findPlanOperatorByType(profiled.Profile, "Optional"); optional == nil || optional["rows"] != int64(2) ||
-		len(findPlanOperatorsByType(profiled.Profile, "Repeat(Trail)")) != 3 || findPlanOperatorByType(profiled.Profile, "CartesianProduct") != nil {
-		t.Fatalf("PROFILE lost an optional QPP branch or null-extension: %#v", profiled.Profile)
-	}
-}
-
-func TestOptionalCorrelatedQuantifiedPathSelectorStaysInsideOptional(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (:Seed {name: "A"}), (:Seed {name: "X"}) CREATE (a:N {name: "A"})-[:R]->(b:N {name: "B"})-[:S]->(c:N {name: "C"})-[:V]->(d:N {name: "D"}) CREATE (x:N {name: "X"})-[:T]->(b)-[:U]->(c)-[:W]->(y:N {name: "Y"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH (seed:Seed) OPTIONAL MATCH ((a:N WHERE a.name = seed.name)-[:R]->(b:N)-[:S]->(c:N)-[:V]->(d:N)){1}, q = SHORTEST 1 ((x:N)-[:T]->(b:N)-[:U]->(c:N)-[:W]->(y:N)){1} RETURN seed.name, a[0].name, x[0].name ORDER BY seed.name`
-	for _, prefix := range []string{"EXPLAIN ", "PROFILE "} {
-		result, err := Exec(g, mustParse(t, prefix+query))
-		if err != nil {
-			t.Fatalf("%s: %v", prefix, err)
-		}
-		optional := findPlanOperatorByType(result.Plan, "Optional")
-		if prefix == "PROFILE " {
-			optional = findPlanOperatorByType(result.Profile, "Optional")
-			if want := [][]any{{"A", "A", "X"}, {"X", nil, nil}}; !reflect.DeepEqual(result.Rows, want) {
-				t.Fatalf("optional correlated selector rows = %#v, want %#v", result.Rows, want)
-			}
-		}
-		selected := findPlanOperatorByType(optional, "StatefulShortestPath(All)")
-		if optional == nil || selected == nil || !strings.Contains(fmt.Sprint(selected["args"]), "SHORTEST 1") {
-			t.Fatalf("%s omitted or misplaced the correlated selector: %#v", prefix, result.Plan)
-		}
-	}
-}
-
-func TestOptionalCorrelatedQuantifiedSelectorWithFixedPrefix(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(b:N {name: "B"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "BX"}), (b)-[:R]->(a:N {name: "A1"})-[:S]->(m:N {name: "M"}), (x:N {name: "X"})-[:T]->(m)-[:U]->(y:N {name: "Y"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH p = SHORTEST 1 (b:N)-[:R]->(a:N) ((a:N)-[:S]->(m:N)){1}, q = SHORTEST 1 ((x:N)-[:T]->(m:N)-[:U]->(y:N)){1} RETURN seed.name, length(p), m[0].name, x[0].name ORDER BY seed.name`
-	for _, prefix := range []string{"EXPLAIN ", "PROFILE "} {
-		result, err := Exec(g, mustParse(t, prefix+query))
-		if err != nil {
-			t.Fatalf("%s: %v", prefix, err)
-		}
-		plan := result.Plan
-		if prefix == "PROFILE " {
-			plan = result.Profile
-			want := [][]any{{"A", int64(2), "M", "X"}, {"X", nil, nil, nil}}
-			if !reflect.DeepEqual(result.Rows, want) {
-				t.Fatalf("prefixed optional correlated selector rows = %#v, want %#v", result.Rows, want)
-			}
-		}
-		optional := findPlanOperatorByType(plan, "Optional")
-		if optional == nil || findPlanOperatorByType(optional, "Expand(All)") == nil ||
-			findPlanOperatorByType(optional, "Repeat(Trail)") == nil ||
-			len(findPlanOperatorsByType(optional, "StatefulShortestPath(All)")) != 2 ||
-			findPlanOperatorByType(optional, "CartesianProduct") != nil {
-			t.Fatalf("%s did not preserve prefix correlation and selection inside OPTIONAL: %#v", prefix, plan)
-		}
-	}
-}
-
-func TestOptionalCorrelatedMixedFixedAndQuantifiedSelectors(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParseT(t, `CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(b:N {name: "B"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "BX"}), (b)-[:R]->(a:N {name: "A1"})-[:S]->(m:N {name: "M"}), (x:N {name: "X"})-[:T]->(m)-[:U]->(y:N {name: "Y"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH (b:N)-[:R]->(a:N), p = SHORTEST 1 ((a:N)-[:S]->(m:N)){1}, q = SHORTEST 1 ((x:N)-[:T]->(m:N)-[:U]->(y:N)){1} RETURN seed.name, length(p), length(q), m[0].name, x[0].name ORDER BY seed.name`
-	for _, prefix := range []string{"EXPLAIN ", "PROFILE "} {
-		result, err := Exec(g, mustParseT(t, prefix+query))
-		if err != nil {
-			t.Fatalf("%s: %v", prefix, err)
-		}
-		plan := result.Plan
-		if prefix == "PROFILE " {
-			plan = result.Profile
-			want := [][]any{{"A", int64(1), int64(2), "M", "X"}, {"X", nil, nil, nil, nil}}
-			if !reflect.DeepEqual(result.Rows, want) {
-				t.Fatalf("mixed fixed/QPP optional selector rows = %#v, want %#v", result.Rows, want)
-			}
-		}
-		optional := findPlanOperatorByType(plan, "Optional")
-		if optional == nil || findPlanOperatorByType(optional, "Expand(All)") == nil ||
-			len(findPlanOperatorsByType(optional, "Repeat(Trail)")) != 2 ||
-			len(findPlanOperatorsByType(optional, "StatefulShortestPath(All)")) != 2 ||
-			findPlanOperatorByType(optional, "CartesianProduct") != nil {
-			t.Fatalf("%s did not keep the mixed correlated selectors under OPTIONAL: %#v", prefix, plan)
-		}
-	}
-}
-
-func TestOptionalCorrelatedQuantifiedSelectorSubpathPredicateAtInteriorGroup(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParseT(t, `CREATE (seed:Seed {name: "A"})-[:ANCHOR]->(b:N {name: "B"}), (:Seed {name: "X"})-[:ANCHOR]->(:N {name: "BX"}), (b)-[:R]->(a:N {name: "A1"})-[:S]->(m:N {name: "M"}), (x:N {name: "X"})-[:T]->(m)-[:U]->(y:N {name: "Y"})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH (seed:Seed)-[:ANCHOR]->(b:N) OPTIONAL MATCH (b:N)-[:R]->(a:N), p = SHORTEST 1 ((a:N)-[:S]->(m:N)){1}, q = SHORTEST 1 (candidate = ((x:N)-[:T]->(m:N)-[:U]->(y:N)){1} WHERE length(candidate) = 2) RETURN seed.name, length(p), length(q), m[0].name, x[0].name ORDER BY seed.name`
-	for _, prefix := range []string{"EXPLAIN ", "PROFILE "} {
-		result, err := Exec(g, mustParseT(t, prefix+query))
-		if err != nil {
-			t.Fatalf("%s: %v", prefix, err)
-		}
-		plan := result.Plan
-		if prefix == "PROFILE " {
-			plan = result.Profile
-			want := [][]any{{"A", int64(1), int64(2), "M", "X"}, {"X", nil, nil, nil, nil}}
-			if !reflect.DeepEqual(result.Rows, want) {
-				t.Fatalf("interior-group subpath-filter rows = %#v, want %#v", result.Rows, want)
-			}
-		}
-		optional := findPlanOperatorByType(plan, "Optional")
-		if optional == nil || len(findPlanOperatorsByType(optional, "Repeat(Trail)")) != 2 ||
-			len(findPlanOperatorsByType(optional, "StatefulShortestPath(All)")) != 2 ||
-			findPlanOperatorByType(optional, "CartesianProduct") != nil {
-			t.Fatalf("%s failed to retain subpath predicate before selection inside OPTIONAL: %#v", prefix, plan)
-		}
-		selectorPreFilter := false
-		for _, selector := range findPlanOperatorsByType(optional, "StatefulShortestPath(All)") {
-			if filter := findPlanOperatorByType(selector, "Filter"); filter != nil && strings.Contains(fmt.Sprint(filter["args"]), "length(candidate) = 2") {
-				selectorPreFilter = true
-				break
-			}
-		}
-		if !selectorPreFilter {
-			t.Fatalf("%s omitted the selector's pre-filter before shortest-path selection: %#v", prefix, optional)
-		}
-	}
-}
-
 func TestMultipleSelectedPathPatternsAreRejected(t *testing.T) {
 	for _, query := range []string{
 		`CYPHER 25 MATCH p = SHORTEST 1 (s:Start)-[:R]->+(t:Target), q = SHORTEST 1 (x:Source)-[:S]->+(y:End) RETURN p, q`,
@@ -7009,44 +6674,6 @@ func TestValidateSelectivePathPatternCount(t *testing.T) {
 				t.Fatalf("validateSelectivePathPatternCount() error = %v, wantErr %t", err, test.wantErr)
 			}
 		})
-	}
-}
-
-func TestOptionalEndBoundQuantifiedPathPreservesIterationPredicates(t *testing.T) {
-	g := graph.New()
-	if _, err := Exec(g, mustParse(t, `CREATE (:N {name: "A", value: 0})-[:R]->(:N {name: "B", value: 10}), (:N {name: "D", value: 2})-[:T {weight: 5}]->(:N {name: "B", value: 10})`)); err != nil {
-		t.Fatal(err)
-	}
-	query := `MATCH (a:N {name: "A"})-[:R]->(b:N) OPTIONAL MATCH ((d:N WHERE d.value > 0)-[r:T WHERE r.weight > d.value]->(b:N WHERE b.value > d.value)){1} RETURN a.name, size(b), d, r`
-	explained, err := Exec(g, mustParse(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	anchorScans := len(findPlanOperatorsByType(explained.Plan, "NodeByLabelScan")) + len(findPlanOperatorsByType(explained.Plan, "DirectedRelationshipTypeScan"))
-	if findPlanOperatorByType(explained.Plan, "Optional") == nil || findPlanOperatorByType(explained.Plan, "Repeat(Trail)") == nil || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil || anchorScans != 1 {
-		t.Fatalf("EXPLAIN lost end-bound QPP correlation: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParse(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(profiled.Rows) != 1 || !reflect.DeepEqual(profiled.Rows[0][:2], []any{"A", int64(1)}) {
-		t.Fatalf("end-bound optional QPP iteration predicates produced %#v", profiled.Rows)
-	}
-	nodes, nodeOK := profiled.Rows[0][2].([]any)
-	relationships, relationshipOK := profiled.Rows[0][3].([]any)
-	if !nodeOK || len(nodes) != 1 || !relationshipOK || len(relationships) != 1 {
-		t.Fatalf("end-bound QPP group variables = %#v", profiled.Rows[0][2:])
-	}
-	matchedNode, nodeOK := nodes[0].(map[string]any)
-	matchedRelationship, relationshipOK := relationships[0].(map[string]any)
-	nodeProperties, propertiesOK := matchedNode["properties"].(map[string]any)
-	relationshipProperties, relationshipPropertiesOK := matchedRelationship["properties"].(map[string]any)
-	if !nodeOK || !propertiesOK || nodeProperties["name"] != "D" || !relationshipOK || !relationshipPropertiesOK || relationshipProperties["weight"] != int64(5) {
-		t.Fatalf("end-bound QPP iteration bindings = %#v", profiled.Rows[0][2:])
-	}
-	if findPlanOperatorByType(profiled.Profile, "Optional") == nil || findPlanOperatorByType(profiled.Profile, "Repeat(Trail)") == nil {
-		t.Fatalf("PROFILE omitted end-bound optional QPP operators: %#v", profiled.Profile)
 	}
 }
 
@@ -8859,7 +8486,7 @@ func TestInitialOptionalMatchPlanRetainsNullExtendedInput(t *testing.T) {
 	if optional := findPlanOperatorByType(dependentOptionalProfile.Profile, "Optional"); optional == nil || optional["rows"] != int64(1) {
 		t.Fatalf("PROFILE omitted correlated optional null-extension: %#v", dependentOptionalProfile.Profile)
 	}
-	boundQuantifiedQuery := `MATCH (seed:Person {age: 20}) OPTIONAL MATCH ((seed)-[:KNOWS]->(b:Person)){2} RETURN seed, b`
+	boundQuantifiedQuery := `MATCH (seed:Person {age: 20}) OPTIONAL MATCH (seed)((a)-[:KNOWS]->(b:Person)){2} RETURN seed, b`
 	boundQuantifiedPlan, err := Exec(g, mustParseT(t, `EXPLAIN `+boundQuantifiedQuery))
 	if err != nil {
 		t.Fatal(err)
@@ -8874,7 +8501,7 @@ func TestInitialOptionalMatchPlanRetainsNullExtendedInput(t *testing.T) {
 	if optional := findPlanOperatorByType(boundQuantifiedProfile.Profile, "Optional"); optional == nil || optional["rows"] != int64(1) {
 		t.Fatalf("PROFILE omitted bound quantified Optional row: %#v", boundQuantifiedProfile.Profile)
 	}
-	boundPrefixQuantifiedQuery := `MATCH (seed:Person {age: 20}) OPTIONAL MATCH (seed)-[:KNOWS]->(b:Person) ((b)-[:WORKS_WITH]->(c:Person)){1} RETURN seed, b, c`
+	boundPrefixQuantifiedQuery := `MATCH (seed:Person {age: 20}) OPTIONAL MATCH (seed)-[:KNOWS]->(b:Person) ((x)-[:WORKS_WITH]->(c:Person)){1} RETURN seed, b, c`
 	boundPrefixQuantifiedPlan, err := Exec(g, mustParseT(t, `EXPLAIN `+boundPrefixQuantifiedQuery))
 	if err != nil {
 		t.Fatal(err)
@@ -8947,7 +8574,7 @@ func TestInitialOptionalMatchPlanRetainsNullExtendedInput(t *testing.T) {
 	if _, err := Exec(prefixGraph, mustParseT(t, `CREATE (:Person {name: "Ada"})-[:KNOWS]->(:Person {name: "Grace"})`)); err != nil {
 		t.Fatal(err)
 	}
-	prefixQuery := `OPTIONAL MATCH (a:Person)-[p:KNOWS]->(b:Person) ((b:Person)-[r:KNOWS]->(c:Person)){1} RETURN a, p, b, r, c`
+	prefixQuery := `OPTIONAL MATCH (a:Person)-[p:KNOWS]->(b:Person) ((x:Person)-[r:KNOWS]->(c:Person)){1} RETURN a, p, b, r, c`
 	prefixPlan, err := Exec(prefixGraph, mustParseT(t, `EXPLAIN `+prefixQuery))
 	if err != nil {
 		t.Fatal(err)
@@ -13597,54 +13224,6 @@ func TestRewritePlanReordersQuantifiedPrefixJoinWithFixedPath(t *testing.T) {
 	}
 }
 
-func TestRewritePlanReordersQuantifiedPathsBySharedGroupVariable(t *testing.T) {
-	g := graph.New()
-	for anchorIndex := 0; anchorIndex < 12; anchorIndex++ {
-		anchor, err := g.AddNode([]string{"QPPAnchor"}, graph.Properties{"id": int64(anchorIndex)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		rareEnd, err := g.AddNode([]string{"QPPRareEnd"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.AddRel("RARE", anchor, rareEnd, nil); err != nil {
-			t.Fatal(err)
-		}
-		for branch := 0; branch < 20; branch++ {
-			commonEnd, err := g.AddNode([]string{"QPPCommonEnd"}, graph.Properties{"id": int64(anchorIndex*20 + branch)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := g.AddRel("COMMON", anchor, commonEnd, nil); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	query := `MATCH ((x:QPPAnchor)-[:COMMON]->(a:QPPCommonEnd)){1,2}, ((x:QPPAnchor)-[r:RARE]->(b:QPPRareEnd)){1,2} RETURN x[0].id, a[0].id, b[0].id, size(r)`
-	planned := optimizeQuery(g, mustParseT(t, query))
-	patterns := planned.Clauses[0].(MatchClause).Patterns
-	if _, rareFirst := patternVars(patterns[0])["r"]; !rareFirst {
-		t.Fatalf("planner did not start with selective relationship-group QPP: %#v", patterns)
-	}
-	explained, err := Exec(g, mustParseT(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatal(err)
-	}
-	repeats := findPlanOperatorsByType(explained.Plan, "Repeat(Trail)")
-	if len(repeats) != 2 || findPlanOperatorByType(explained.Plan, "CartesianProduct") != nil {
-		t.Fatalf("EXPLAIN did not model the shared-group QPP join: %#v", explained.Plan)
-	}
-	firstDetails := repeats[len(repeats)-1]["args"].(map[string]any)["Details"].(string)
-	if !strings.Contains(firstDetails, "RARE") {
-		t.Fatalf("EXPLAIN did not place the selective QPP first: %#v", repeats)
-	}
-	profiled, err := Exec(g, mustParseT(t, `PROFILE `+query))
-	if err != nil || profiled.RowCount() != 240 {
-		t.Fatalf("reordered group-variable QPP join rows=%d err=%v", profiled.RowCount(), err)
-	}
-}
-
 func TestRewritePlanReordersSelectorQPPsOnUnboundSharedEndpoints(t *testing.T) {
 	g := graph.New()
 	for anchorIndex := 0; anchorIndex < 8; anchorIndex++ {
@@ -13850,114 +13429,6 @@ func TestRewritePlanReordersSelectorQPPsOnUnboundSharedEndpoints(t *testing.T) {
 	}
 }
 
-func TestExplainAndProfileJoinSelectorQuantifiedPathsAtSharedInteriorGroup(t *testing.T) {
-	g := graph.New()
-	for x := 0; x < 4; x++ {
-		if _, err := Exec(g, mustParseT(t, fmt.Sprintf(`CREATE (:SelectorJoinStart {id: %d})-[:COMMON_HEAD]->(:SelectorJoinShared {id: %d})-[:COMMON_TAIL]->(:SelectorJoinCommonEnd {id: %d})`, x*2, x, x*2))); err != nil {
-			t.Fatalf("create first common selector path for shared group %d: %v", x, err)
-		}
-		if _, err := Exec(g, mustParseT(t, fmt.Sprintf(`MATCH (x:SelectorJoinShared {id: %d}) CREATE (:SelectorJoinStart {id: %d})-[:RARE_HEAD]->(x)-[:RARE_TAIL]->(:SelectorJoinRareEnd {id: %d})`, x, x, x))); err != nil {
-			t.Fatalf("create rare selector path for shared group %d: %v", x, err)
-		}
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH p = ANY SHORTEST ((s:SelectorJoinStart)-[:COMMON_HEAD]->(x:SelectorJoinShared)-[:COMMON_TAIL]->(a:SelectorJoinCommonEnd)){1,2}, q = ANY SHORTEST ((t:SelectorJoinStart)-[:RARE_HEAD]->(x:SelectorJoinShared)-[:RARE_TAIL]->(b:SelectorJoinRareEnd)){1,2} RETURN size(x), size(s), size(t), a[0].id, b[0].id ORDER BY a[0].id`
-	explained, err := Exec(g, mustParseT(t, `EXPLAIN `+query))
-	if err != nil {
-		t.Fatalf("EXPLAIN selector QPP interior-group join: %v", err)
-	}
-	if join := findPlanOperatorByType(explained.Plan, "ValueHashJoin"); join == nil || join["args"].(map[string]any)["Details"] != "x" {
-		t.Fatalf("EXPLAIN did not join selectors on the shared interior group list: %#v", explained.Plan)
-	}
-	if repeats := findPlanOperatorsByType(explained.Plan, "Repeat(Trail)"); len(repeats) != 2 || len(findPlanOperatorsByType(explained.Plan, "StatefulShortestPath(All)")) != 2 {
-		t.Fatalf("EXPLAIN omitted selector/repeat operators from shared-group branches: %#v", explained.Plan)
-	}
-	profiled, err := Exec(g, mustParseT(t, `PROFILE `+query))
-	if err != nil {
-		t.Fatalf("PROFILE selector QPP interior-group join: %v", err)
-	}
-	want := make([][]any, 0, 4)
-	for x := int64(0); x < 4; x++ {
-		want = append(want, []any{int64(1), int64(1), int64(1), x * 2, x})
-	}
-	if !reflect.DeepEqual(profiled.Rows, want) {
-		t.Fatalf("shared interior-group selector rows = %#v, want %#v", profiled.Rows, want)
-	}
-	if findPlanOperatorByType(profiled.Profile, "ValueHashJoin") == nil || len(findPlanOperatorsByType(profiled.Profile, "StatefulShortestPath(All)")) != 2 {
-		t.Fatalf("PROFILE did not preserve the shared-group selector join: %#v", profiled.Profile)
-	}
-}
-
-func TestSelectorQPPGroupJoinPreservesDistinctEndpointPairs(t *testing.T) {
-	g := graph.New()
-	for _, setup := range []string{
-		`CREATE (:SelectorDupStart {id: 1})-[:DUP_COMMON_HEAD]->(:SelectorDupShared {id: 7})-[:DUP_COMMON_TAIL]->(:SelectorDupCommonEnd {id: 11})`,
-		`MATCH (x:SelectorDupShared {id: 7}) CREATE (:SelectorDupStart {id: 2})-[:DUP_COMMON_HEAD]->(x)-[:DUP_COMMON_TAIL]->(:SelectorDupCommonEnd {id: 12})`,
-		`MATCH (x:SelectorDupShared {id: 7}) CREATE (:SelectorDupStart {id: 3})-[:DUP_RARE_HEAD]->(x)-[:DUP_RARE_TAIL]->(:SelectorDupRareEnd {id: 21})`,
-	} {
-		if _, err := Exec(g, mustParseT(t, setup)); err != nil {
-			t.Fatalf("seed multiple endpoint paths for one group list: %v", err)
-		}
-	}
-	common := `CYPHER 25 gqlite_multi_path_selectors=true MATCH p = ANY SHORTEST ((s:SelectorDupStart)-[:DUP_COMMON_HEAD]->(x:SelectorDupShared)-[:DUP_COMMON_TAIL]->(a:SelectorDupCommonEnd)){1,2} RETURN s[0].id, x[0].id, a[0].id ORDER BY s[0].id`
-	joined := `CYPHER 25 gqlite_multi_path_selectors=true MATCH p = ANY SHORTEST ((s:SelectorDupStart)-[:DUP_COMMON_HEAD]->(x:SelectorDupShared)-[:DUP_COMMON_TAIL]->(a:SelectorDupCommonEnd)){1,2}, q = ANY SHORTEST ((t:SelectorDupStart)-[:DUP_RARE_HEAD]->(x:SelectorDupShared)-[:DUP_RARE_TAIL]->(b:SelectorDupRareEnd)){1,2} RETURN s[0].id, x[0].id, a[0].id, t[0].id, b[0].id ORDER BY s[0].id`
-	// Both starts and both ends connect through the same hub, so all four
-	// source-target pairs are distinct shortest-path partitions.
-	wantSingle := [][]any{
-		{int64(1), int64(7), int64(11)}, {int64(1), int64(7), int64(12)},
-		{int64(2), int64(7), int64(11)}, {int64(2), int64(7), int64(12)},
-	}
-	single, err := Exec(g, mustParseT(t, common))
-	if err != nil || !reflect.DeepEqual(single.Rows, wantSingle) {
-		t.Fatalf("one selector per distinct endpoint pair produced %#v err=%v; want %#v", single.Rows, err, wantSingle)
-	}
-	wantJoined := [][]any{
-		{int64(1), int64(7), int64(11), int64(3), int64(21)},
-		{int64(1), int64(7), int64(12), int64(3), int64(21)},
-		{int64(2), int64(7), int64(11), int64(3), int64(21)},
-		{int64(2), int64(7), int64(12), int64(3), int64(21)},
-	}
-	result, err := Exec(g, mustParseT(t, joined))
-	if err != nil || !reflect.DeepEqual(result.Rows, wantJoined) {
-		t.Fatalf("group-joined selectors duplicated endpoint paths: rows=%#v err=%v want=%#v plan=%#v", result.Rows, err, wantJoined, result.Profile)
-	}
-}
-
-func TestExplainAndProfileJoinThreeSelectorQPPsThroughGroupVariableChain(t *testing.T) {
-	g := graph.New()
-	for _, setup := range []string{
-		`CREATE (:SelectorChainStart {id: 1})-[:CHAIN_A]->(:SelectorChainX {id: 1})-[:CHAIN_B]->(:SelectorChainEndA {id: 1})`,
-		`MATCH (x:SelectorChainX {id: 1}) CREATE (:SelectorChainStartB {id: 2})-[:CHAIN_C]->(x)-[:CHAIN_D]->(:SelectorChainY {id: 1})-[:CHAIN_E]->(:SelectorChainEndB {id: 2})`,
-		`MATCH (y:SelectorChainY {id: 1}) CREATE (:SelectorChainStartC {id: 3})-[:CHAIN_F]->(y)-[:CHAIN_G]->(:SelectorChainEndC {id: 3})`,
-	} {
-		if _, err := Exec(g, mustParseT(t, setup)); err != nil {
-			t.Fatalf("seed selector chain: %v", err)
-		}
-	}
-	query := `CYPHER 25 gqlite_multi_path_selectors=true MATCH p = ANY SHORTEST ((s:SelectorChainStart)-[:CHAIN_A]->(x:SelectorChainX)-[:CHAIN_B]->(a:SelectorChainEndA)){1,2}, q = ANY SHORTEST ((t:SelectorChainStartB)-[:CHAIN_C]->(x:SelectorChainX)-[:CHAIN_D]->(y:SelectorChainY)-[:CHAIN_E]->(b:SelectorChainEndB)){1,2}, r = ANY SHORTEST ((u:SelectorChainStartC)-[:CHAIN_F]->(y:SelectorChainY)-[:CHAIN_G]->(c:SelectorChainEndC)){1,2} RETURN size(x), size(y), size(s), size(t), size(u), a[0].id, b[0].id, c[0].id`
-	for _, mode := range []string{"EXPLAIN", "PROFILE"} {
-		result, err := Exec(g, mustParseT(t, mode+" "+query))
-		if err != nil {
-			t.Fatalf("%s three-selector QPP chain: %v", mode, err)
-		}
-		root := result.Plan
-		if mode == "PROFILE" {
-			root = result.Profile
-			want := [][]any{{int64(1), int64(1), int64(1), int64(1), int64(1), int64(1), int64(2), int64(3)}}
-			if !reflect.DeepEqual(result.Rows, want) {
-				t.Fatalf("PROFILE three-selector QPP rows=%#v want=%#v", result.Rows, want)
-			}
-		}
-		if joins := findPlanOperatorsByType(root, "ValueHashJoin"); len(joins) != 2 {
-			t.Fatalf("%s did not expose both edges of the group-variable join tree: %#v", mode, root)
-		}
-		if repeats := findPlanOperatorsByType(root, "Repeat(Trail)"); len(repeats) != 3 ||
-			len(findPlanOperatorsByType(root, "StatefulShortestPath(All)")) != 3 ||
-			findPlanOperatorByType(root, "CartesianProduct") != nil {
-			t.Fatalf("%s omitted a selected branch or introduced a Cartesian product: %#v", mode, root)
-		}
-	}
-}
-
 func TestSimpleQuantifiedGroupKindsRejectsMalformedFraming(t *testing.T) {
 	base := Pattern{Quantified: &QuantifiedPattern{Pattern: Pattern{Elements: []PatternElem{
 		NodeElem{Var: "start"}, RelElem{Types: []string{"R"}}, NodeElem{Var: "end"},
@@ -14144,10 +13615,6 @@ func TestUnboundSelectorSuffixPlannerRejectsUnsupportedShapes(t *testing.T) {
 		{name: "group endpoint is not scalar", change: func(match *MatchClause) {
 			findBody(&match.Patterns[0]).Quantified.Pattern.Elements[0] = NodeElem{Var: "z", Labels: []string{"SelectorQPPStart"}}
 		}},
-		{name: "reverse expansion cannot bind group endpoint", change: func(match *MatchClause) {
-			last := len(findBody(&match.Patterns[0]).Quantified.Pattern.Elements) - 1
-			findBody(&match.Patterns[0]).Quantified.Pattern.Elements[last] = NodeElem{Var: "unboundGroupEndpoint"}
-		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -14326,181 +13793,6 @@ func TestRewritePlanReordersQuantifiedPathsBySharedFixedPrefixEndpoint(t *testin
 		if row[0] != int64(0) || row[1] != int64(1) || row[2] != int64(1) {
 			t.Fatalf("shared fixed-endpoint QPP returned unexpected bindings: %#v", row)
 		}
-	}
-}
-
-func TestRewritePlanReordersQuantifiedPathsWithInlinePredicatesAndProperties(t *testing.T) {
-	g := graph.New()
-	for anchorIndex := 0; anchorIndex < 8; anchorIndex++ {
-		anchor, err := g.AddNode([]string{"InlineJoinAnchor"}, graph.Properties{"id": int64(anchorIndex)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for branch := 0; branch < 12; branch++ {
-			end, err := g.AddNode([]string{"InlineJoinCommon"}, graph.Properties{"enabled": true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := g.AddRel("COMMON", anchor, end, graph.Properties{"weight": int64(branch) + 1}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		rareEnd, err := g.AddNode([]string{"InlineJoinRare"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.AddRel("RARE", anchor, rareEnd, graph.Properties{"active": true}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	queryText := `MATCH ((x:InlineJoinAnchor)-[:COMMON {weight: 1}]->(a:InlineJoinCommon) WHERE a.enabled = true){1,2}, ((x:InlineJoinAnchor)-[r:RARE WHERE r.active = true]->(b:InlineJoinRare)){1,2} RETURN x[0].id, a[0].enabled, size(r), b[0]`
-	query := mustParseT(t, queryText)
-	planned := optimizeQuery(g, query)
-	patterns := planned.Clauses[0].(MatchClause).Patterns
-	if _, rareFirst := patternVars(patterns[0])["r"]; !rareFirst {
-		t.Fatalf("planner did not reorder quantified paths with inline predicates and property maps: %#v", patterns)
-	}
-	result, err := Exec(g, query)
-	if err != nil || result.RowCount() != 8 {
-		t.Fatalf("inline-predicate quantified join rows=%d err=%v; want one row per anchor", result.RowCount(), err)
-	}
-	for _, row := range result.Rows {
-		if row[1] != true || row[2] != int64(1) {
-			t.Fatalf("inline quantified join projected unexpected matched values: %#v", row)
-		}
-	}
-
-	dependentText := `MATCH ((x:InlineJoinAnchor)-[:COMMON {weight: 1}]->(a:InlineJoinCommon) WHERE a.enabled = true){1,2}, ((x:InlineJoinAnchor)-[r:RARE WHERE r.active = a[0].enabled]->(b:InlineJoinRare)){1,2} RETURN x[0].id, a[0].enabled, size(r)`
-	dependent := optimizeQuery(g, mustParseT(t, dependentText)).Clauses[0].(MatchClause).Patterns
-	if _, commonFirst := patternVars(dependent[0])["a"]; !commonFirst {
-		t.Fatalf("planner moved a quantified pattern before the pattern whose group variable it reads: %#v", dependent)
-	}
-	dependentResult, err := Exec(g, mustParseT(t, dependentText))
-	if err != nil || dependentResult.RowCount() != 8 {
-		t.Fatalf("dependent inline quantified join rows=%d err=%v; want one match per anchor", dependentResult.RowCount(), err)
-	}
-}
-
-func TestRewritePlanOrdersConnectedQuantifiedGroupsWithFixedPrefixesAndSuffixes(t *testing.T) {
-	g := graph.New()
-	for index := 0; index < 100; index++ {
-		seedA, err := g.AddNode([]string{"PrefixSeedA"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		bridgeA, err := g.AddNode(nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.AddRel("PREFIX", seedA, bridgeA, nil); err != nil {
-			t.Fatal(err)
-		}
-		anchorA, err := g.AddNode([]string{"PrefixAnchor"}, graph.Properties{"id": int64(index)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.AddRel("ANCHOR", bridgeA, anchorA, nil); err != nil {
-			t.Fatal(err)
-		}
-		seedB, err := g.AddNode([]string{"PrefixSeedB"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		bridgeB, err := g.AddNode(nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.AddRel("PREFIX", seedB, bridgeB, nil); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.AddRel("ANCHOR", bridgeB, anchorA, nil); err != nil {
-			t.Fatal(err)
-		}
-		for branch := 0; branch < 10; branch++ {
-			common, err := g.AddNode([]string{"PrefixCommon"}, graph.Properties{"active": true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := g.AddRel("COMMON", anchorA, common, nil); err != nil {
-				t.Fatal(err)
-			}
-			terminal, err := g.AddNode([]string{"PrefixTerminal"}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := g.AddRel("NEXT", common, terminal, nil); err != nil {
-				t.Fatal(err)
-			}
-			tertiary, err := g.AddNode([]string{"PrefixTertiary"}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := g.AddRel("TERTIARY", common, tertiary, nil); err != nil {
-				t.Fatal(err)
-			}
-			tertiaryTerminal, err := g.AddNode([]string{"PrefixTerminal"}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := g.AddRel("NEXT", tertiary, tertiaryTerminal, nil); err != nil {
-				t.Fatal(err)
-			}
-		}
-		rare, err := g.AddNode([]string{"PrefixRare"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.AddRel("RARE", anchorA, rare, nil); err != nil {
-			t.Fatal(err)
-		}
-		terminal, err := g.AddNode([]string{"PrefixTerminal"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.AddRel("NEXT", rare, terminal, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	queryText := `MATCH (:PrefixSeedA)-[:PREFIX]->() (()-[:ANCHOR]->(x:PrefixAnchor)-[:COMMON]->(a:PrefixCommon)){1,2} (tailA:PrefixCommon)-[:NEXT]->(endA:PrefixTerminal), (:PrefixSeedB)-[:PREFIX]->() (()-[:ANCHOR]->(x:PrefixAnchor)-[r:RARE]->(b:PrefixRare)){1,2} (tailB:PrefixRare)-[:NEXT]->(endB:PrefixTerminal), ((a:PrefixCommon)-[:TERTIARY]->(c:PrefixTertiary)){1} (tailC:PrefixTertiary)-[:NEXT]->(endC:PrefixTerminal) WITH * RETURN x[0].id, a[0].active, size(r), endA, endB, endC`
-	query := mustParseT(t, queryText)
-	planned := optimizeQuery(g, query)
-	patterns := planned.Clauses[0].(MatchClause).Patterns
-	if _, rareFirst := patternVars(patterns[0])["r"]; !rareFirst {
-		t.Fatalf("planner did not reorder QPPs with independent fixed prefixes: %#v", patterns)
-	}
-	explained, err := Exec(g, mustParseT(t, "EXPLAIN "+queryText))
-	if err != nil {
-		t.Fatal(err)
-	}
-	single, err := Exec(g, mustParseT(t, `EXPLAIN MATCH (:PrefixSeedA)-[:PREFIX]->() (()-[:ANCHOR]->(x:PrefixAnchor)-[:COMMON]->(a:PrefixCommon)){1,2} (tailA:PrefixCommon)-[:NEXT]->(endA:PrefixTerminal) RETURN endA`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(findPlanOperatorsByType(explained.Plan, "Repeat(Trail)")) != 3 ||
-		len(findPlanOperatorsByType(explained.Plan, "Expand(All)")) < 5 ||
-		len(findPlanOperatorsByType(explained.Plan, "ValueHashJoin")) != 2 {
-		t.Fatalf("EXPLAIN omitted quantified branches, fixed suffixes, or group join: %#v", explained.Plan)
-	}
-	if len(findPlanOperatorsByType(single.Plan, "Repeat(Trail)")) != 1 ||
-		len(findPlanOperatorsByType(single.Plan, "Expand(All)")) < 2 {
-		t.Fatalf("EXPLAIN omitted fixed prefix/suffix expansions around one QPP: %#v", single.Plan)
-	}
-	result, err := Exec(g, query)
-	if err != nil || result.RowCount() != 1000 {
-		t.Fatalf("prefixed quantified join rows=%d err=%v; want ten common branches per anchor", result.RowCount(), err)
-	}
-	if !reflect.DeepEqual(result.Columns, []string{"x[0].id", "a[0].active", "size(r)", "endA", "endB", "endC"}) {
-		t.Fatalf("prefixed quantified join columns = %#v; want suffix-bound variables endA/endB", result.Columns)
-	}
-	for index, row := range result.Rows {
-		if len(row) != 6 || row[0] == nil || row[1] != true || row[2] != int64(1) || row[3] == nil || row[4] == nil || row[5] == nil {
-			t.Fatalf("prefixed quantified join row %d omitted or corrupted suffix bindings: %#v", index, row)
-		}
-	}
-	profiled, err := Exec(g, mustParseT(t, "PROFILE "+queryText))
-	if err != nil || profiled.RowCount() != 1000 || len(findPlanOperatorsByType(profiled.Profile, "ValueHashJoin")) != 2 ||
-		len(findPlanOperatorsByType(profiled.Profile, "Repeat(Trail)")) != 3 || len(findPlanOperatorsByType(profiled.Profile, "Expand(All)")) < 5 {
-		t.Fatalf("PROFILE did not retain both quantified branches and suffix expansions: rows=%d plan=%#v err=%v", profiled.RowCount(), profiled.Profile, err)
 	}
 }
 
@@ -19209,7 +18501,7 @@ func TestRangeIndexOrderSurvivesBoundMatchExpansion(t *testing.T) {
 		}
 	}
 
-	optionalQuantified := `CYPHER 25 MATCH (n:Person) WHERE n.age >= 20 LET age = n.age OPTIONAL MATCH p = SHORTEST 1 ((n)-[:R]->(m:Target)){1,2} RETURN age, length(p) ORDER BY age`
+	optionalQuantified := `CYPHER 25 MATCH (n:Person) WHERE n.age >= 20 LET age = n.age OPTIONAL MATCH p = SHORTEST 1 (n)((a)-[:R]->(m:Target)){1,2} RETURN age, length(p) ORDER BY age`
 	quantifiedWant := [][]any{{int64(20), int64(1)}, {int64(20), int64(1)}, {int64(25), nil}, {int64(30), int64(1)}, {int64(30), int64(1)}, {int64(40), int64(1)}, {int64(40), int64(1)}}
 	for _, prefix := range []string{"EXPLAIN ", "PROFILE ", ""} {
 		result, err := Exec(g, mustParseT(t, prefix+optionalQuantified))

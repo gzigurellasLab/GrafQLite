@@ -917,6 +917,14 @@ func analyzeMatch(s *semScope, m MatchClause) error {
 			return fmt.Errorf("cypher: explicit path modes cannot be used with variable-length relationships")
 		}
 	}
+	if err := checkQuantifiedVariables(s, m.Patterns); err != nil {
+		return err
+	}
+	for _, pattern := range m.Patterns {
+		if !hasOneNode(pattern) {
+			return fmt.Errorf("cypher: a path pattern in MATCH must have at least one node, but every part of this one can be repeated 0 times")
+		}
+	}
 	if err := analyzePatterns(s, m.Patterns, false); err != nil {
 		return err
 	}

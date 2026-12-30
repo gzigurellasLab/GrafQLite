@@ -136,6 +136,9 @@ func (p *parser) parsePattern() (Pattern, error) {
 		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return Pattern{}, err
 		}
+		if hasQuantifier(inner) {
+			return Pattern{}, fmt.Errorf("cypher: shortestPath and allShortestPaths cannot contain a quantified pattern, use SHORTEST")
+		}
 		inner.PathVar = pat.PathVar
 		inner.PathMode = pat.PathMode
 		inner.PathSelector = selector
@@ -1009,6 +1012,9 @@ func (p *parser) parseGeneralQuantifier() (int, int, error) {
 	}
 	if _, err := p.expect(tRBrace, "'}'"); err != nil {
 		return 0, 0, err
+	}
+	if max == 0 {
+		return 0, 0, fmt.Errorf("cypher: the upper bound of a quantifier must be greater than 0")
 	}
 	if max >= 0 && max < min {
 		return 0, 0, fmt.Errorf("cypher: quantifier upper bound is smaller than lower bound")

@@ -2149,6 +2149,7 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 	for i := 1; i < len(inner.Elements); i += 2 {
 		relElem := inner.Elements[i].(RelElem)
 		nodeElem := inner.Elements[i+1].(NodeElem)
+		repeatsNode := declaresNode(inner.Elements[:i], nodeElem.Var)
 		var next []quantifiedIterationFrame
 		inputRows := int64(len(frames))
 		var expansionHits, adjacencyReads int64
@@ -2196,6 +2197,9 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 					continue
 				}
 				nodeBindings := relBindings
+				if repeatsNode && !sameElement(nodeBindings[nodeElem.Var], node) {
+					continue
+				}
 				if nodeElem.Var != "" {
 					nodeBindings[nodeElem.Var] = node
 				}
@@ -2207,7 +2211,7 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 				if relElem.Var != "" {
 					ng[relElem.Var] = append(ng[relElem.Var], rel)
 				}
-				if nodeElem.Var != "" {
+				if nodeElem.Var != "" && !repeatsNode {
 					ng[nodeElem.Var] = append(ng[nodeElem.Var], node)
 				}
 				np := append(append([]any(nil), candidate.frame.path...), rel, node)
