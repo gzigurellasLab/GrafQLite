@@ -31,7 +31,7 @@ func fnTemporalClock(ctx *EvalCtx, name string, args []any) (any, error) {
 	case strings.HasSuffix(name, ".transaction"):
 		now = ctx.txNow
 	case strings.HasSuffix(name, ".realtime"):
-		now = time.Now()
+		now = time.Now().UTC()
 	}
 	if len(args) == 1 {
 		if args[0] == nil {
@@ -87,7 +87,7 @@ func fnDate(c *EvalCtx, args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: date() takes zero, one, or two arguments")
 	}
 	if len(args) == 0 {
-		return DateValue{t: c.now}, nil
+		return dateValue(c.now), nil
 	}
 	if len(args) == 2 {
 		if !isCypher25Language(c) {
@@ -161,14 +161,7 @@ func fnDateTime(c *EvalCtx, args []any) (any, error) {
 		}
 		return DateTimeValue{t: t}, nil
 	}
-	// Promote another temporal value.
-	if tv := temporalTime(args[0]); tv != nil {
-		return DateTimeValue{t: *tv}, nil
-	}
-	if d, ok := args[0].(DateValue); ok {
-		return DateTimeValue{t: time.Date(d.t.Year(), d.t.Month(), d.t.Day(), 0, 0, 0, 0, time.UTC)}, nil
-	}
-	return nil, fmt.Errorf("cypher: datetime() requires a string or map")
+	return temporalFrom("datetime", args[0])
 }
 
 // timezoneFromMap reads the "timezone" key ("+01:00" or "Z") into a fixed
@@ -217,7 +210,7 @@ func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 		return parseDateTimeWithPattern(input, pattern, true)
 	}
 	if len(args) == 0 {
-		return LocalDateTimeValue{t: c.now}, nil
+		return localDateTimeValue(c.now), nil
 	}
 	if s, ok := args[0].(string); ok {
 		if t, err := parseLocalDateTime(s); err == nil {
@@ -247,12 +240,9 @@ func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return LocalDateTimeValue{t: t}, nil
+		return localDateTimeValue(t), nil
 	}
-	if tv := temporalTime(args[0]); tv != nil {
-		return LocalDateTimeValue{t: *tv}, nil
-	}
-	return nil, fmt.Errorf("cypher: localdatetime() requires a string or map")
+	return temporalFrom("localdatetime", args[0])
 }
 
 // epochFromMap implements the epoch-based map constructors accepted by
@@ -391,10 +381,7 @@ func fnTime(c *EvalCtx, args []any) (any, error) {
 		}
 		return TimeValue{t: t}, nil
 	}
-	if tv := temporalTime(args[0]); tv != nil {
-		return TimeValue{t: *tv}, nil
-	}
-	return nil, fmt.Errorf("cypher: time() takes zero or one argument")
+	return temporalFrom("time", args[0])
 }
 
 func timeLocationOnStatementDate(components map[string]any, location *time.Location, statementNow time.Time) *time.Location {
@@ -444,7 +431,7 @@ func fnLocalTime(c *EvalCtx, args []any) (any, error) {
 		return parseTimeWithPattern(input, pattern, true)
 	}
 	if len(args) == 0 {
-		return LocalTimeValue{t: c.now}, nil
+		return localTimeValue(c.now), nil
 	}
 	if s, ok := args[0].(string); ok {
 		if t, ok := parseClockString(s, false); ok {
@@ -470,10 +457,7 @@ func fnLocalTime(c *EvalCtx, args []any) (any, error) {
 				t = applyTimeOverrides(m, *bt)
 			}
 		}
-		return LocalTimeValue{t: t}, nil
+		return localTimeValue(t), nil
 	}
-	if tv := temporalTime(args[0]); tv != nil {
-		return LocalTimeValue{t: *tv}, nil
-	}
-	return nil, fmt.Errorf("cypher: localtime() requires a string or map")
+	return temporalFrom("localtime", args[0])
 }
