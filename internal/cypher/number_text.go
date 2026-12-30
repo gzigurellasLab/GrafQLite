@@ -56,3 +56,6 @@ func parseFloat(text string) (float64, bool) {
 	number, err := strconv.ParseFloat(text, 64)
 	return number, err == nil || errors.Is(err, strconv.ErrRange)
 }
+
+// FormatFloat writes a number the way that toString does.
+func FormatFloat(value float64) string { return formatFloat(value) }

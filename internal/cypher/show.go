@@ -139,8 +139,8 @@ func quotedNames(names []string) string {
 var showDefaultColumns = map[string][]string{
 	"FUNCTIONS":    {"name", "category", "description"},
 	"PROCEDURES":   {"name", "description", "mode", "worksOnSystem"},
-	"INDEXES":      nil,
-	"CONSTRAINTS":  nil,
+	"INDEXES":      {"id", "name", "state", "populationPercent", "type", "entityType", "labelsOrTypes", "properties", "indexProvider", "owningConstraint", "lastRead", "readCount"},
+	"CONSTRAINTS":  {"id", "name", "type", "entityType", "labelsOrTypes", "properties", "ownedIndex", "propertyType"},
 	"TRANSACTIONS": {"database", "transactionId", "currentQueryId", "connectionId", "clientAddress", "username", "currentQuery", "startTime", "status", "elapsedTime"},
 	"SETTINGS":     {"name", "value", "isDynamic", "defaultValue", "description"},
 }
@@ -200,10 +200,7 @@ func CanonicalShowCommand(command string) string {
 		if p.atWord("yield") {
 			return head + " YIELD " + strings.TrimSpace(command[p.peek().end:])
 		}
-		columns := "*"
-		if defaults := showDefaultColumns[noun]; defaults != nil {
-			columns = quotedNames(defaults)
-		}
+		columns := quotedNames(showDefaultColumns[noun])
 		predicate := strings.TrimSuffix(strings.TrimSpace(command[p.peek().end:]), ";")
 		// In brackets, because no other clause can follow without YIELD.
 		return head + " YIELD " + columns + " WHERE (" + predicate + "\n)"
@@ -212,4 +209,10 @@ func CanonicalShowCommand(command string) string {
 		return head
 	}
 	return strings.TrimSpace(head + " " + strings.TrimSpace(command[start:]))
+}
+
+// ShowDefaultColumns returns the columns of a SHOW command without YIELD, for
+// a table such as INDEXES that has others too.
+func ShowDefaultColumns(noun string) []string {
+	return slices.Clone(showDefaultColumns[noun])
 }

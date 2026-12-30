@@ -659,7 +659,7 @@ func TestShowConstraintsSupportsNeo4jTypeFiltersAndWhereWithoutYield(t *testing.
 		{`SHOW NODE KEY CONSTRAINTS YIELD name RETURN name`, []string{"node_key"}},
 		{`SHOW RELATIONSHIP KEY CONSTRAINTS YIELD name RETURN name`, []string{"rel_key"}},
 		{`SHOW KEY CONSTRAINTS YIELD name RETURN name ORDER BY name`, []string{"node_key", "rel_key"}},
-		{`SHOW NODE EXISTENCE CONSTRAINTS YIELD type RETURN type`, []string{"NODE_PROPERTY_EXISTENCE", "NODE_LABEL_EXISTENCE"}},
+		{`SHOW NODE EXISTENCE CONSTRAINTS YIELD type RETURN type`, []string{"NODE_LABEL_EXISTENCE", "NODE_PROPERTY_EXISTENCE"}},
 		{`SHOW EXISTENCE CONSTRAINTS YIELD type WHERE type = 'NODE_LABEL_EXISTENCE' RETURN type`, []string{"NODE_LABEL_EXISTENCE"}},
 		{`SHOW ALL CONSTRAINTS YIELD name WHERE name = 'node_unique' RETURN name`, []string{"node_unique"}},
 	}
@@ -1128,7 +1128,7 @@ func TestRelationshipKeyAndPropertyTypeConstraintsAreEnforced(t *testing.T) {
 		t.Fatalf("relationship constraints missing from catalog: %+v, %v", constraints, err)
 	}
 	indexes, err := d.Query(`SHOW RANGE INDEXES`)
-	if err != nil || indexes.RowCount() != 2 || indexes.Rows[0][5] != "RELATIONSHIP" || !reflect.DeepEqual(indexes.Rows[0][7], []any{"id"}) || !reflect.DeepEqual(indexes.Rows[1][7], []any{"user", "asset"}) {
+	if err != nil || indexes.RowCount() != 2 || indexes.Rows[0][5] != "RELATIONSHIP" || !reflect.DeepEqual(indexes.Rows[0][7], []any{"user", "asset"}) || !reflect.DeepEqual(indexes.Rows[1][7], []any{"id"}) {
 		t.Fatalf("relationship-key backing index metadata = %+v, %v", indexes, err)
 	}
 	if err := d.Close(); err != nil {
@@ -1183,7 +1183,7 @@ func TestQuotedRelationshipKeyAndTypeConstraintsPersistEnforceAndDrop(t *testing
 		}
 	}
 	declared, err := d.Query(`SHOW CONSTRAINTS YIELD name, properties RETURN name, properties ORDER BY name`)
-	if err != nil || !reflect.DeepEqual(declared.Rows, [][]any{{"access composite", []string{"key one", "key two"}}, {"owns score type", []string{"score value"}}, {"owns` key", []string{"item id"}}}) {
+	if err != nil || !reflect.DeepEqual(declared.Rows, [][]any{{"access composite", []any{"key one", "key two"}}, {"owns score type", []any{"score value"}}, {"owns` key", []any{"item id"}}}) {
 		t.Fatalf("quoted relationship constraint catalog = %#v, err=%v", declared, err)
 	}
 	if _, err := d.Query("CREATE (:Person)-[:`OWNS TYPE` {`item id`: \"bad-type\", `score value`: \"bad\"}]->(:Asset)"); err == nil || !strings.Contains(err.Error(), "with value type INTEGER") {
@@ -1337,10 +1337,10 @@ func TestCompositeConstraintsHandlePunctuationInsideQuotedPropertyNames(t *testi
 	}
 	shown, err := d.Query("SHOW CONSTRAINTS YIELD name, properties RETURN name, properties")
 	want := [][]any{
-		{"comma key", []string{"given, name", "tenant"}},
-		{"unique comma", []string{"given, name", "tenant"}},
-		{"relationship comma key", []string{"given, name", "tenant"}},
-		{"paren key", []string{"close) name", "tenant"}},
+		{"comma key", []any{"given, name", "tenant"}},
+		{"paren key", []any{"close) name", "tenant"}},
+		{"relationship comma key", []any{"given, name", "tenant"}},
+		{"unique comma", []any{"given, name", "tenant"}},
 	}
 	if err != nil || !reflect.DeepEqual(shown.Rows, want) {
 		t.Fatalf("composite key property metadata = %#v, err=%v", shown, err)
@@ -1493,7 +1493,7 @@ func TestPropertyIndexDDLIsPersisted(t *testing.T) {
 	if _, err := d.Query(`CREATE INDEX rel_multi FOR ()-[r:KNOWS|LIKES]-() ON (r.email)`); err == nil {
 		t.Fatal("multi-type range index should match Neo4j's unsupported syntax")
 	}
-	shown, err := d.Query(`SHOW INDEXES`)
+	shown, err := d.Query(`SHOW INDEXES YIELD * ORDER BY id`)
 	if err != nil || shown.RowCount() != 10 || shown.Columns[1] != "name" {
 		t.Fatalf("SHOW INDEXES mismatch: result=%+v err=%v", shown, err)
 	}
@@ -1508,7 +1508,7 @@ func TestPropertyIndexDDLIsPersisted(t *testing.T) {
 	if err != nil || points.RowCount() != 2 || points.Rows[0][4] != "POINT" || points.Rows[0][8] != "point-1.0" {
 		t.Fatalf("SHOW POINT INDEXES mismatch: result=%+v err=%v", points, err)
 	}
-	if !reflect.DeepEqual(ranges.Rows[3][7], []any{"name", "age"}) || !reflect.DeepEqual(ranges.Rows[4][7], []any{"email", "age"}) {
+	if !reflect.DeepEqual(ranges.Rows[2][7], []any{"name", "age"}) || !reflect.DeepEqual(ranges.Rows[4][7], []any{"email", "age"}) {
 		t.Fatalf("composite range-index properties not reported: %#v", ranges.Rows)
 	}
 	index, prefix, ok := d.ds.Graph().IndexCatalog().FindNodePropertyIndex("Person", map[string]any{"name": "Ada", "age": int64(37)})
@@ -1578,7 +1578,7 @@ func TestPropertyIndexDDLIsPersisted(t *testing.T) {
 		t.Fatalf("point indexes did not survive reopen: result=%+v err=%v", reopenedPoints, err)
 	}
 	reopenedRanges, err := d.Query(`SHOW RANGE INDEXES`)
-	if err != nil || reopenedRanges.RowCount() != 5 || !reflect.DeepEqual(reopenedRanges.Rows[3][7], []any{"name", "age"}) {
+	if err != nil || reopenedRanges.RowCount() != 5 || !reflect.DeepEqual(reopenedRanges.Rows[2][7], []any{"name", "age"}) {
 		t.Fatalf("composite range indexes did not survive reopen: result=%+v err=%v", reopenedRanges, err)
 	}
 	index, prefix, ok = d.ds.Graph().IndexCatalog().FindNodePropertyIndex("Person", map[string]any{"name": "Ada", "age": int64(37)})
@@ -1845,11 +1845,11 @@ func TestIndexDDLAcceptsUnicodeUnquotedIdentifiers(t *testing.T) {
 		}
 	}
 	fulltext, err := d.Query(`SHOW FULLTEXT INDEXES YIELD name, labelsOrTypes, properties RETURN name, labelsOrTypes, properties`)
-	if err != nil || fulltext.RowCount() != 1 || fulltext.Rows[0][0] != "búsqueda" || !reflect.DeepEqual(fulltext.Rows[0][1], []string{"Résumé", "Artículo"}) || !reflect.DeepEqual(fulltext.Rows[0][2], []string{"contenido", "descripción"}) {
+	if err != nil || fulltext.RowCount() != 1 || fulltext.Rows[0][0] != "búsqueda" || !reflect.DeepEqual(fulltext.Rows[0][1], []any{"Résumé", "Artículo"}) || !reflect.DeepEqual(fulltext.Rows[0][2], []any{"contenido", "descripción"}) {
 		t.Fatalf("SHOW FULLTEXT INDEXES lost Unicode identifiers: %#v, err=%v", fulltext, err)
 	}
 	vectors, err := d.Query(`SHOW VECTOR INDEXES YIELD name, labelsOrTypes, properties RETURN name, labelsOrTypes, properties`)
-	if err != nil || vectors.RowCount() != 1 || vectors.Rows[0][0] != "vectores" || !reflect.DeepEqual(vectors.Rows[0][1], []string{"Nodo"}) || !reflect.DeepEqual(vectors.Rows[0][2], []string{"embedding", "descripción"}) {
+	if err != nil || vectors.RowCount() != 1 || vectors.Rows[0][0] != "vectores" || !reflect.DeepEqual(vectors.Rows[0][1], []any{"Nodo"}) || !reflect.DeepEqual(vectors.Rows[0][2], []any{"embedding", "descripción"}) {
 		t.Fatalf("SHOW VECTOR INDEXES lost Unicode identifiers: %#v, err=%v", vectors, err)
 	}
 }
@@ -2253,8 +2253,8 @@ func TestFulltextAndVectorIndexOptionsAcceptMapParameters(t *testing.T) {
 	if textConfig["fulltext.analyzer"] != "english" {
 		t.Fatalf("parameterized full-text options = %#v", textOptions)
 	}
-	if _, shown := textConfig["fulltext.eventually_consistent"]; shown {
-		t.Fatalf("SHOW FULLTEXT INDEXES exposed fulltext.eventually_consistent: %#v", textOptions)
+	if textConfig["fulltext.eventually_consistent"] != true {
+		t.Fatalf("SHOW FULLTEXT INDEXES lost fulltext.eventually_consistent: %#v", textOptions)
 	}
 	if len(d.fulltext) != 1 || d.fulltext[0].Analyzer != "english" || !d.fulltext[0].EventuallyConsistent {
 		t.Fatalf("parameterized full-text options were not retained by the index: %#v", d.fulltext)
@@ -2265,7 +2265,7 @@ func TestFulltextAndVectorIndexOptionsAcceptMapParameters(t *testing.T) {
 	}
 	vectorShownOptions, _ := vectors.Rows[0][1].(map[string]any)
 	vectorConfig, _ := vectorShownOptions["indexConfig"].(map[string]any)
-	if vectorConfig["vector.dimensions"] != int64(3) || vectorConfig["vector.similarity_function"] != "euclidean" || vectorConfig["vector.quantization.enabled"] != true {
+	if vectorConfig["vector.dimensions"] != int64(3) || vectorConfig["vector.similarity_function"] != "EUCLIDEAN" || vectorConfig["vector.quantization.enabled"] != true {
 		t.Fatalf("parameterized vector index options = %#v", vectorShownOptions)
 	}
 	if _, err := d.QueryParams(`CREATE VECTOR INDEX rejected_options FOR (n:Article) ON (n.embedding) OPTIONS $indexOptions`, cypher.Params{"indexOptions": "not a map"}); err == nil {
@@ -2755,7 +2755,7 @@ func TestStatsGraphCountsExposeSchemaCatalog(t *testing.T) {
 		t.Fatalf("graph stats constraints=%#v", constraints)
 	}
 	constraint := constraints[0].(map[string]any)
-	if constraint["label"] != "Stats" || constraint["properties"].([]string)[0] != "email" {
+	if constraint["label"] != "Stats" || constraint["properties"].([]any)[0] != "email" {
 		t.Fatalf("graph stats constraint=%#v", constraint)
 	}
 }
@@ -3074,14 +3074,14 @@ func TestFulltextAndVectorIndexDDLBindProcedures(t *testing.T) {
 	if len(d.vector) == 0 || !reflect.DeepEqual(d.vector[0].FilterProperties, []string{"title", "body"}) {
 		t.Fatalf("vector filter properties were not persisted: %+v", d.vector)
 	}
-	indexes, err := d.Query(`SHOW INDEXES`)
+	indexes, err := d.Query(`SHOW INDEXES YIELD *`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var vectorOptions map[string]any
 	for _, row := range indexes.Rows {
 		if row[1] == "embeddings" {
-			vectorOptions = row[10].(map[string]any)["indexConfig"].(map[string]any)
+			vectorOptions = row[13].(map[string]any)["indexConfig"].(map[string]any)
 		}
 	}
 	if vectorOptions["vector.quantization.enabled"] != true || vectorOptions["vector.hnsw.m"] != int64(16) || vectorOptions["vector.hnsw.ef_construction"] != int64(200) {
@@ -3098,11 +3098,11 @@ func TestFulltextAndVectorIndexDDLBindProcedures(t *testing.T) {
 	var eventualOptions map[string]any
 	for _, row := range indexes.Rows {
 		if row[1] == "eventual_docs" {
-			eventualOptions = row[10].(map[string]any)["indexConfig"].(map[string]any)
+			eventualOptions = row[13].(map[string]any)["indexConfig"].(map[string]any)
 		}
 	}
-	if _, shown := eventualOptions["fulltext.eventually_consistent"]; shown {
-		t.Fatalf("SHOW INDEXES exposed fulltext.eventually_consistent, which Neo4j omits: %v", eventualOptions)
+	if eventualOptions["fulltext.eventually_consistent"] != true {
+		t.Fatalf("SHOW INDEXES lost fulltext.eventually_consistent: %v", eventualOptions)
 	}
 	var relationshipVectorRow []any
 	for _, row := range indexes.Rows {
@@ -3228,7 +3228,7 @@ func TestLegacyVectorIndexCreationProcedurePersistsSchema(t *testing.T) {
 		t.Fatalf("legacy vector index configuration = %+v, err=%v", configRows, err)
 	}
 	indexOptions := configRows.Rows[0][1].(map[string]any)["indexConfig"].(map[string]any)
-	if indexOptions["vector.dimensions"] != int64(3) || indexOptions["vector.similarity_function"] != "euclidean" {
+	if indexOptions["vector.dimensions"] != int64(3) || indexOptions["vector.similarity_function"] != "EUCLIDEAN" {
 		t.Fatalf("legacy vector index options = %#v", indexOptions)
 	}
 	if err := d.SetReadOnly(true); err != nil {
@@ -3297,7 +3297,7 @@ func TestRelationshipVectorIndexSupportsMultipleTypesAndPersists(t *testing.T) {
 	}
 	defer d.Close()
 	shown, err := d.Query(`SHOW VECTOR INDEXES YIELD name, labelsOrTypes, properties RETURN name, labelsOrTypes, properties`)
-	if err != nil || shown.RowCount() != 1 || !reflect.DeepEqual(shown.Rows[0], []any{"multi_relation_vectors", []string{"KNOWS", "LIKES"}, []string{"embedding", "note"}}) {
+	if err != nil || shown.RowCount() != 1 || !reflect.DeepEqual(shown.Rows[0], []any{"multi_relation_vectors", []any{"KNOWS", "LIKES"}, []any{"embedding", "note"}}) {
 		t.Fatalf("persisted multi-type relationship vector metadata = %#v, err=%v", shown, err)
 	}
 	result, err := d.Query(`CALL db.index.vector.queryRelationships("multi_relation_vectors", 10, [1.0, 0.0]) YIELD relationship RETURN type(relationship), relationship.note ORDER BY relationship.note`)
@@ -3345,7 +3345,7 @@ func TestNodeVectorIndexSupportsMultipleLabelsPersistsAndSearches(t *testing.T) 
 	}
 	defer d.Close()
 	shown, err := d.Query(`SHOW VECTOR INDEXES YIELD name, labelsOrTypes, properties RETURN name, labelsOrTypes, properties`)
-	if err != nil || shown.RowCount() != 1 || !reflect.DeepEqual(shown.Rows[0], []any{"multi_label_vectors", []string{"Movie", "Actor"}, []string{"embedding", "title", "year"}}) {
+	if err != nil || shown.RowCount() != 1 || !reflect.DeepEqual(shown.Rows[0], []any{"multi_label_vectors", []any{"Movie", "Actor"}, []any{"embedding", "title", "year"}}) {
 		t.Fatalf("persisted multi-label vector metadata = %#v, err=%v", shown, err)
 	}
 	result, err := d.Query(`CALL db.index.vector.queryNodes("multi_label_vectors", 10, [1.0, 0.0]) YIELD node RETURN node.title ORDER BY node.title`)

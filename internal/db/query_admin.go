@@ -53,7 +53,7 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 	src = cypher.CanonicalShowCommand(src)
 	if match := showConstraintHeadRE.FindStringSubmatch(src); match != nil {
 		kind := strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
-		return d.showTable(filterShowConstraints(d.showConstraints(), kind), nil, match[2], p)
+		return d.showTable(filterShowConstraints(d.showConstraints(), kind), "CONSTRAINTS", match[2], p)
 	}
 	if invalidShowConstraintFilterRE.MatchString(src) {
 		return nil, true, fmt.Errorf("cypher: invalid SHOW CONSTRAINTS type filter")
@@ -63,7 +63,7 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		if match[1] != "" {
 			indexes = d.showIndexesByType(strings.ToUpper(match[1]))
 		}
-		return d.showTable(indexes, nil, match[2], p)
+		return d.showTable(indexes, "INDEXES", match[2], p)
 	}
 	if match := showFunctionsRE.FindStringSubmatch(src); match != nil {
 		functions := d.showFunctions(p)
@@ -73,17 +73,17 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		case "USER DEFINED":
 			functions = filterUserDefinedFunctions(functions)
 		}
-		return d.showTable(functions, []string{"name", "category", "description"}, match[2], p)
+		return d.showTable(functions, "FUNCTIONS", match[2], p)
 	}
 	if match := showProceduresRE.FindStringSubmatch(src); match != nil {
 		kind := "ALL"
 		if match[1] != "" {
 			kind = strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
 		}
-		return d.showTable(filterProcedureKind(d.showProcedures(), kind), nil, match[2], p)
+		return d.showTable(filterProcedureKind(d.showProcedures(), kind), "", match[2], p)
 	}
 	if match := showDatabasesRE.FindStringSubmatch(src); match != nil {
-		return d.showTable(d.showDatabases(), nil, match[1], p)
+		return d.showTable(d.showDatabases(), "", match[1], p)
 	}
 	if result, handled, err := d.queryShowTransactionsSelector(src, p); handled || err != nil {
 		return result, handled, err
@@ -93,7 +93,7 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		if strings.Trim(match[1], " \t\r\n;") == "" {
 			return defaultShowTransactions(transactions), true, nil
 		}
-		return d.showTable(transactions, nil, match[1], p)
+		return d.showTable(transactions, "", match[1], p)
 	}
 	return nil, false, nil
 }
@@ -106,11 +106,12 @@ var (
 	showTransactionsRE = regexp.MustCompile(`(?is)^SHOW\s+TRANSACTIONS\b(.*)$`)
 )
 
-// showTable returns the default columns of a table, or all of them when there
-// are none, or runs the query that begins with YIELD in the tail.
-func (d *DB) showTable(table *cypher.Result, defaults []string, tail string, params cypher.Params) (*cypher.Result, bool, error) {
+// showTable returns the default columns of the table with this name, or all
+// columns when it has no name, or runs the query that begins with YIELD in the tail.
+func (d *DB) showTable(table *cypher.Result, noun, tail string, params cypher.Params) (*cypher.Result, bool, error) {
 	tail = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(tail), ";"))
 	if tail == "" {
+		defaults := cypher.ShowDefaultColumns(noun)
 		if defaults == nil {
 			return table, true, nil
 		}
