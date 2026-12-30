@@ -441,6 +441,7 @@ type Pattern struct {
 	// Supported values are ANY, ANY_SHORTEST, SHORTEST, ALL_SHORTEST, and
 	// SHORTEST_GROUPS; PathSelectorCount carries the optional numeric argument.
 	PathSelector          string
+	ShortestPath          string // the function that wraps the pattern, such as shortestPath
 	PathSelectorCount     int
 	PathSelectorCountExpr Expr
 	SubpathVar            string // locally scoped path binding for a parenthesized path predicate

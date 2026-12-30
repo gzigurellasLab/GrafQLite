@@ -279,12 +279,12 @@ func analyzeClause(s *semScope, c Clause) error {
 	case MatchClause:
 		return analyzeMatch(s, v)
 	case CreateClause:
-		if err := checkWritePatterns(v.Patterns); err != nil {
+		if err := checkWritePatterns("CREATE", v.Patterns); err != nil {
 			return err
 		}
 		return analyzeCreate(s, v)
 	case MergeClause:
-		if err := checkWritePatterns([]Pattern{v.Pattern}); err != nil {
+		if err := checkWritePatterns("MERGE", []Pattern{v.Pattern}); err != nil {
 			return err
 		}
 		return analyzeMerge(s, v)
@@ -1671,8 +1671,11 @@ func layerAliases(base *semScope, nextVars map[string]semVar, includeBase bool) 
 
 // checkWritePatterns rejects pattern forms that only select existing data. The
 // write executors ignore them, so they must not reach execution.
-func checkWritePatterns(patterns []Pattern) error {
+func checkWritePatterns(clause string, patterns []Pattern) error {
 	for _, pattern := range patterns {
+		if pattern.ShortestPath != "" {
+			return fmt.Errorf("cypher: %s(...) cannot be used in a %s clause, but only in a MATCH clause.", pattern.ShortestPath, clause)
+		}
 		if pattern.PathSelector != "" {
 			return fmt.Errorf("cypher: path selectors are only allowed in MATCH, not in CREATE or MERGE")
 		}

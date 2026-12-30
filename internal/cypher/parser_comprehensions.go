@@ -92,7 +92,7 @@ func (p *parser) atGraphPattern() bool {
 	if p.at(tLParen) || p.atName(0) && p.peekN(1).kind == tEq {
 		return true
 	}
-	if _, ok := p.legacyShortestPathSelector(); ok {
+	if _, ok := p.atShortestPath(); ok {
 		return true
 	}
 	return slices.ContainsFunc([]string{

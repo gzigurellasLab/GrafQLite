@@ -483,7 +483,7 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "requires cypher 25"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "not supported"):
+	case strings.Contains(msg, "not supported") && !errors.As(err, new(*cypher.SyntaxError)):
 		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "tointeger() invalidargumentvalue"):
 		return "Neo.ClientError.Statement.TypeError"
@@ -574,7 +574,7 @@ func boltErrorCode(err error) string {
 		strings.Contains(msg, "partial or mismatched definition cannot be used to drop") ||
 		strings.Contains(msg, "graph type add cannot alter existing"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "expected") || strings.Contains(msg, "unexpected") || strings.Contains(msg, "malformed") || strings.Contains(msg, "invalid type predicate") || strings.Contains(msg, "inline where is not allowed in legacy variable-length relationships") || strings.Contains(msg, "unknown function") || strings.Contains(msg, "takes exactly") || strings.Contains(msg, "sum/avg require numeric values") || strings.Contains(msg, "unsupported index syntax") || strings.Contains(msg, "unsupported point index syntax") || strings.Contains(msg, "only single property point indexes are supported") || strings.Contains(msg, "unsupported constraint syntax") || strings.Contains(msg, "unsupported full-text index syntax") || strings.Contains(msg, "unsupported vector index syntax"):
+	case strings.Contains(msg, "expected") || strings.Contains(msg, "unexpected") || strings.Contains(msg, "malformed") || strings.Contains(msg, "invalid type predicate") || strings.Contains(msg, "unknown function") || strings.Contains(msg, "takes exactly") || strings.Contains(msg, "sum/avg require numeric values") || strings.Contains(msg, "unsupported index syntax") || strings.Contains(msg, "unsupported point index syntax") || strings.Contains(msg, "only single property point indexes are supported") || strings.Contains(msg, "unsupported constraint syntax") || strings.Contains(msg, "unsupported full-text index syntax") || strings.Contains(msg, "unsupported vector index syntax"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "batch size expression cannot reference variables"):
 		return "Neo.ClientError.Statement.SyntaxError"
