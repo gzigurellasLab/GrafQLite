@@ -1,0 +1,327 @@
+{"analyzer": "standard-no-stop-words", "text": "John's O'Neil", "terms": ["john's", "o'neil"]}
+{"analyzer": "standard-no-stop-words", "text": "foo-bar baz_qux _x_ __", "terms": ["_x_", "bar", "baz_qux", "foo"]}
+{"analyzer": "standard-no-stop-words", "text": "user@example.com", "terms": ["example.com", "user"]}
+{"analyzer": "standard-no-stop-words", "text": "http://x.org/a?b=1", "terms": ["1", "a", "b", "http", "x.org"]}
+{"analyzer": "standard-no-stop-words", "text": "C++ C# AT&T", "terms": ["at", "c", "t"]}
+{"analyzer": "standard-no-stop-words", "text": "a:b 12:30 x:1", "terms": ["1", "12", "30", "a:b", "x"]}
+{"analyzer": "standard-no-stop-words", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["1,000", "1.5", "1;2", "3", "4", "a", "a.b", "b", "x", "y"]}
+{"analyzer": "standard-no-stop-words", "text": "U.S.A. e.g. v1.2.3", "terms": ["e.g", "u.s.a", "v1.2.3"]}
+{"analyzer": "standard-no-stop-words", "text": "I’m don‘t", "terms": ["don‘t", "i’m"]}
+{"analyzer": "standard-no-stop-words", "text": "x1y2 12abc abc12", "terms": ["12abc", "abc12", "x1y2"]}
+{"analyzer": "standard-no-stop-words", "text": "naïve résumé", "terms": ["naïve", "résumé"]}
+{"analyzer": "standard-no-stop-words", "text": "éa", "terms": ["éa"]}
+{"analyzer": "standard-no-stop-words", "text": "日本語 テスト", "terms": ["テスト", "日", "本", "語"]}
+{"analyzer": "standard-no-stop-words", "text": "ひらがな カタカナ混在", "terms": ["が", "な", "ひ", "ら", "カタカナ", "在", "混"]}
+{"analyzer": "standard-no-stop-words", "text": "한국어 단어", "terms": ["단어", "한국어"]}
+{"analyzer": "standard-no-stop-words", "text": "ไทยแลนด์", "terms": ["ไทยแลนด์"]}
+{"analyzer": "standard-no-stop-words", "text": "привет мир", "terms": ["мир", "привет"]}
+{"analyzer": "standard-no-stop-words", "text": "שלום עולם", "terms": ["עולם", "שלום"]}
+{"analyzer": "standard-no-stop-words", "text": "😀 a😀b 👍🏽", "terms": ["a", "b", "👍🏽", "😀"]}
+{"analyzer": "standard-no-stop-words", "text": "½ ² Ⅷ ①", "terms": ["ⅷ"]}
+{"analyzer": "standard-no-stop-words", "text": "$5 €10 50%", "terms": ["10", "5", "50"]}
+{"analyzer": "standard-no-stop-words", "text": "AbC ÀÉ ß ẞ", "terms": ["abc", "ß", "àé"]}
+{"analyzer": "standard-no-stop-words", "text": "a­b a​b a‍b", "terms": ["a", "a­b", "a‍b", "b"]}
+{"analyzer": "standard-no-stop-words", "text": "tab\tnew\nline nbsp em", "terms": ["em", "line", "nbsp", "new", "tab"]}
+{"analyzer": "standard-no-stop-words", "text": "x/y\\z", "terms": ["x", "y", "z"]}
+{"analyzer": "standard-no-stop-words", "text": "\"q\" (p) [b]", "terms": ["b", "p", "q"]}
+{"analyzer": "standard-no-stop-words", "text": "a--b a...b", "terms": ["a", "b"]}
+{"analyzer": "standard-no-stop-words", "text": "a_b-c_d 1_2", "terms": ["1_2", "a_b", "c_d"]}
+{"analyzer": "standard-no-stop-words", "text": "IPhone's the", "terms": ["iphone's", "the"]}
+{"analyzer": "standard-no-stop-words", "text": "#tag @name", "terms": ["name", "tag"]}
+{"analyzer": "standard-no-stop-words", "text": "æ œ ø ﬁ Ａ１", "terms": ["æ", "ø", "œ", "ﬁ", "ａ１"]}
+{"analyzer": "classic", "text": "John's O'Neil", "terms": ["john", "o'neil"]}
+{"analyzer": "classic", "text": "foo-bar baz_qux _x_ __", "terms": ["bar", "baz", "foo", "qux", "x"]}
+{"analyzer": "classic", "text": "user@example.com", "terms": ["user@example.com"]}
+{"analyzer": "classic", "text": "http://x.org/a?b=1", "terms": ["1", "b", "http", "x.org"]}
+{"analyzer": "classic", "text": "C++ C# AT&T", "terms": ["at&t", "c"]}
+{"analyzer": "classic", "text": "a:b 12:30 x:1", "terms": ["1", "12", "30", "b", "x"]}
+{"analyzer": "classic", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["1", "1,000", "1.5", "2", "3.x", "a.b", "b", "y.4"]}
+{"analyzer": "classic", "text": "U.S.A. e.g. v1.2.3", "terms": ["v1.2.3"]}
+{"analyzer": "classic", "text": "I’m don‘t", "terms": ["don", "i", "m", "t"]}
+{"analyzer": "classic", "text": "x1y2 12abc abc12", "terms": ["12abc", "abc12", "x1y2"]}
+{"analyzer": "classic", "text": "naïve résumé", "terms": ["naïve", "résumé"]}
+{"analyzer": "classic", "text": "éa", "terms": ["e"]}
+{"analyzer": "classic", "text": "日本語 テスト", "terms": ["ス", "テ", "ト", "日", "本", "語"]}
+{"analyzer": "classic", "text": "ひらがな カタカナ混在", "terms": ["が", "な", "ひ", "ら", "カ", "タ", "ナ", "在", "混"]}
+{"analyzer": "classic", "text": "한국어 단어", "terms": ["단어", "한국어"]}
+{"analyzer": "classic", "text": "ไทยแลนด์", "terms": ["ไทยแลนด์"]}
+{"analyzer": "classic", "text": "привет мир", "terms": ["мир", "привет"]}
+{"analyzer": "classic", "text": "שלום עולם", "terms": ["עולם", "שלום"]}
+{"analyzer": "classic", "text": "😀 a😀b 👍🏽", "terms": ["b"]}
+{"analyzer": "classic", "text": "½ ² Ⅷ ①", "terms": []}
+{"analyzer": "classic", "text": "$5 €10 50%", "terms": ["10", "5", "50"]}
+{"analyzer": "classic", "text": "AbC ÀÉ ß ẞ", "terms": ["abc", "ß", "àé"]}
+{"analyzer": "classic", "text": "a­b a​b a‍b", "terms": ["b"]}
+{"analyzer": "classic", "text": "tab\tnew\nline nbsp em", "terms": ["em", "line", "nbsp", "new", "tab"]}
+{"analyzer": "classic", "text": "x/y\\z", "terms": ["x", "y", "z"]}
+{"analyzer": "classic", "text": "\"q\" (p) [b]", "terms": ["b", "p", "q"]}
+{"analyzer": "classic", "text": "a--b a...b", "terms": ["b"]}
+{"analyzer": "classic", "text": "a_b-c_d 1_2", "terms": ["1_2", "b", "c", "d"]}
+{"analyzer": "classic", "text": "IPhone's the", "terms": ["iphone"]}
+{"analyzer": "classic", "text": "#tag @name", "terms": ["name", "tag"]}
+{"analyzer": "classic", "text": "æ œ ø ﬁ Ａ１", "terms": ["æ", "ø", "œ", "ﬁ", "ａ１"]}
+{"analyzer": "simple", "text": "John's O'Neil", "terms": ["john", "neil", "o", "s"]}
+{"analyzer": "simple", "text": "foo-bar baz_qux _x_ __", "terms": ["bar", "baz", "foo", "qux", "x"]}
+{"analyzer": "simple", "text": "user@example.com", "terms": ["com", "example", "user"]}
+{"analyzer": "simple", "text": "http://x.org/a?b=1", "terms": ["a", "b", "http", "org", "x"]}
+{"analyzer": "simple", "text": "C++ C# AT&T", "terms": ["at", "c", "t"]}
+{"analyzer": "simple", "text": "a:b 12:30 x:1", "terms": ["a", "b", "x"]}
+{"analyzer": "simple", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["a", "b", "x", "y"]}
+{"analyzer": "simple", "text": "U.S.A. e.g. v1.2.3", "terms": ["a", "e", "g", "s", "u", "v"]}
+{"analyzer": "simple", "text": "I’m don‘t", "terms": ["don", "i", "m", "t"]}
+{"analyzer": "simple", "text": "x1y2 12abc abc12", "terms": ["abc", "x", "y"]}
+{"analyzer": "simple", "text": "naïve résumé", "terms": ["naïve", "résumé"]}
+{"analyzer": "simple", "text": "éa", "terms": ["a", "e"]}
+{"analyzer": "simple", "text": "日本語 テスト", "terms": ["テスト", "日本語"]}
+{"analyzer": "simple", "text": "ひらがな カタカナ混在", "terms": ["ひらがな", "カタカナ混在"]}
+{"analyzer": "simple", "text": "한국어 단어", "terms": ["단어", "한국어"]}
+{"analyzer": "simple", "text": "ไทยแลนด์", "terms": ["ไทยแลนด"]}
+{"analyzer": "simple", "text": "привет мир", "terms": ["мир", "привет"]}
+{"analyzer": "simple", "text": "שלום עולם", "terms": ["עולם", "שלום"]}
+{"analyzer": "simple", "text": "😀 a😀b 👍🏽", "terms": ["a", "b"]}
+{"analyzer": "simple", "text": "½ ² Ⅷ ①", "terms": []}
+{"analyzer": "simple", "text": "$5 €10 50%", "terms": []}
+{"analyzer": "simple", "text": "AbC ÀÉ ß ẞ", "terms": ["abc", "ß", "àé"]}
+{"analyzer": "simple", "text": "a­b a​b a‍b", "terms": ["a", "b"]}
+{"analyzer": "simple", "text": "tab\tnew\nline nbsp em", "terms": ["em", "line", "nbsp", "new", "tab"]}
+{"analyzer": "simple", "text": "x/y\\z", "terms": ["x", "y", "z"]}
+{"analyzer": "simple", "text": "\"q\" (p) [b]", "terms": ["b", "p", "q"]}
+{"analyzer": "simple", "text": "a--b a...b", "terms": ["a", "b"]}
+{"analyzer": "simple", "text": "a_b-c_d 1_2", "terms": ["a", "b", "c", "d"]}
+{"analyzer": "simple", "text": "IPhone's the", "terms": ["iphone", "s", "the"]}
+{"analyzer": "simple", "text": "#tag @name", "terms": ["name", "tag"]}
+{"analyzer": "simple", "text": "æ œ ø ﬁ Ａ１", "terms": ["æ", "ø", "œ", "ﬁ", "ａ"]}
+{"analyzer": "whitespace", "text": "John's O'Neil", "terms": ["John's", "O'Neil"]}
+{"analyzer": "whitespace", "text": "foo-bar baz_qux _x_ __", "terms": ["__", "_x_", "baz_qux", "foo-bar"]}
+{"analyzer": "whitespace", "text": "user@example.com", "terms": ["user@example.com"]}
+{"analyzer": "whitespace", "text": "http://x.org/a?b=1", "terms": ["http://x.org/a?b=1"]}
+{"analyzer": "whitespace", "text": "C++ C# AT&T", "terms": ["AT&T", "C#", "C++"]}
+{"analyzer": "whitespace", "text": "a:b 12:30 x:1", "terms": ["12:30", "a:b", "x:1"]}
+{"analyzer": "whitespace", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["1,000", "1.5", "1;2", "3.x", "a,b", "a.b", "y.4"]}
+{"analyzer": "whitespace", "text": "U.S.A. e.g. v1.2.3", "terms": ["U.S.A.", "e.g.", "v1.2.3"]}
+{"analyzer": "whitespace", "text": "I’m don‘t", "terms": ["I’m", "don‘t"]}
+{"analyzer": "whitespace", "text": "x1y2 12abc abc12", "terms": ["12abc", "abc12", "x1y2"]}
+{"analyzer": "whitespace", "text": "naïve résumé", "terms": ["naïve", "résumé"]}
+{"analyzer": "whitespace", "text": "éa", "terms": ["éa"]}
+{"analyzer": "whitespace", "text": "日本語 テスト", "terms": ["テスト", "日本語"]}
+{"analyzer": "whitespace", "text": "ひらがな カタカナ混在", "terms": ["ひらがな", "カタカナ混在"]}
+{"analyzer": "whitespace", "text": "한국어 단어", "terms": ["단어", "한국어"]}
+{"analyzer": "whitespace", "text": "ไทยแลนด์", "terms": ["ไทยแลนด์"]}
+{"analyzer": "whitespace", "text": "привет мир", "terms": ["мир", "привет"]}
+{"analyzer": "whitespace", "text": "שלום עולם", "terms": ["עולם", "שלום"]}
+{"analyzer": "whitespace", "text": "😀 a😀b 👍🏽", "terms": ["a😀b", "👍🏽", "😀"]}
+{"analyzer": "whitespace", "text": "½ ² Ⅷ ①", "terms": ["²", "½", "Ⅷ", "①"]}
+{"analyzer": "whitespace", "text": "$5 €10 50%", "terms": ["$5", "50%", "€10"]}
+{"analyzer": "whitespace", "text": "AbC ÀÉ ß ẞ", "terms": ["AbC", "ÀÉ", "ß", "ẞ"]}
+{"analyzer": "whitespace", "text": "a­b a​b a‍b", "terms": ["a­b", "a​b", "a‍b"]}
+{"analyzer": "whitespace", "text": "tab\tnew\nline nbsp em", "terms": ["em", "line nbsp", "new", "tab"]}
+{"analyzer": "whitespace", "text": "x/y\\z", "terms": ["x/y\\z"]}
+{"analyzer": "whitespace", "text": "\"q\" (p) [b]", "terms": ["\"q\"", "(p)", "[b]"]}
+{"analyzer": "whitespace", "text": "a--b a...b", "terms": ["a--b", "a...b"]}
+{"analyzer": "whitespace", "text": "a_b-c_d 1_2", "terms": ["1_2", "a_b-c_d"]}
+{"analyzer": "whitespace", "text": "IPhone's the", "terms": ["IPhone's", "the"]}
+{"analyzer": "whitespace", "text": "#tag @name", "terms": ["#tag", "@name"]}
+{"analyzer": "whitespace", "text": "æ œ ø ﬁ Ａ１", "terms": ["æ", "ø", "œ", "ﬁ", "Ａ１"]}
+{"analyzer": "unicode_whitespace", "text": "John's O'Neil", "terms": ["John's", "O'Neil"]}
+{"analyzer": "unicode_whitespace", "text": "foo-bar baz_qux _x_ __", "terms": ["__", "_x_", "baz_qux", "foo-bar"]}
+{"analyzer": "unicode_whitespace", "text": "user@example.com", "terms": ["user@example.com"]}
+{"analyzer": "unicode_whitespace", "text": "http://x.org/a?b=1", "terms": ["http://x.org/a?b=1"]}
+{"analyzer": "unicode_whitespace", "text": "C++ C# AT&T", "terms": ["AT&T", "C#", "C++"]}
+{"analyzer": "unicode_whitespace", "text": "a:b 12:30 x:1", "terms": ["12:30", "a:b", "x:1"]}
+{"analyzer": "unicode_whitespace", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["1,000", "1.5", "1;2", "3.x", "a,b", "a.b", "y.4"]}
+{"analyzer": "unicode_whitespace", "text": "U.S.A. e.g. v1.2.3", "terms": ["U.S.A.", "e.g.", "v1.2.3"]}
+{"analyzer": "unicode_whitespace", "text": "I’m don‘t", "terms": ["I’m", "don‘t"]}
+{"analyzer": "unicode_whitespace", "text": "x1y2 12abc abc12", "terms": ["12abc", "abc12", "x1y2"]}
+{"analyzer": "unicode_whitespace", "text": "naïve résumé", "terms": ["naïve", "résumé"]}
+{"analyzer": "unicode_whitespace", "text": "éa", "terms": ["éa"]}
+{"analyzer": "unicode_whitespace", "text": "日本語 テスト", "terms": ["テスト", "日本語"]}
+{"analyzer": "unicode_whitespace", "text": "ひらがな カタカナ混在", "terms": ["ひらがな", "カタカナ混在"]}
+{"analyzer": "unicode_whitespace", "text": "한국어 단어", "terms": ["단어", "한국어"]}
+{"analyzer": "unicode_whitespace", "text": "ไทยแลนด์", "terms": ["ไทยแลนด์"]}
+{"analyzer": "unicode_whitespace", "text": "привет мир", "terms": ["мир", "привет"]}
+{"analyzer": "unicode_whitespace", "text": "שלום עולם", "terms": ["עולם", "שלום"]}
+{"analyzer": "unicode_whitespace", "text": "😀 a😀b 👍🏽", "terms": ["a😀b", "👍🏽", "😀"]}
+{"analyzer": "unicode_whitespace", "text": "½ ² Ⅷ ①", "terms": ["²", "½", "Ⅷ", "①"]}
+{"analyzer": "unicode_whitespace", "text": "$5 €10 50%", "terms": ["$5", "50%", "€10"]}
+{"analyzer": "unicode_whitespace", "text": "AbC ÀÉ ß ẞ", "terms": ["AbC", "ÀÉ", "ß", "ẞ"]}
+{"analyzer": "unicode_whitespace", "text": "a­b a​b a‍b", "terms": ["a­b", "a​b", "a‍b"]}
+{"analyzer": "unicode_whitespace", "text": "tab\tnew\nline nbsp em", "terms": ["em", "line", "nbsp", "new", "tab"]}
+{"analyzer": "unicode_whitespace", "text": "x/y\\z", "terms": ["x/y\\z"]}
+{"analyzer": "unicode_whitespace", "text": "\"q\" (p) [b]", "terms": ["\"q\"", "(p)", "[b]"]}
+{"analyzer": "unicode_whitespace", "text": "a--b a...b", "terms": ["a--b", "a...b"]}
+{"analyzer": "unicode_whitespace", "text": "a_b-c_d 1_2", "terms": ["1_2", "a_b-c_d"]}
+{"analyzer": "unicode_whitespace", "text": "IPhone's the", "terms": ["IPhone's", "the"]}
+{"analyzer": "unicode_whitespace", "text": "#tag @name", "terms": ["#tag", "@name"]}
+{"analyzer": "unicode_whitespace", "text": "æ œ ø ﬁ Ａ１", "terms": ["æ", "ø", "œ", "ﬁ", "Ａ１"]}
+{"analyzer": "keyword", "text": "John's O'Neil", "terms": ["John's O'Neil"]}
+{"analyzer": "keyword", "text": "foo-bar baz_qux _x_ __", "terms": ["foo-bar baz_qux _x_ __"]}
+{"analyzer": "keyword", "text": "user@example.com", "terms": ["user@example.com"]}
+{"analyzer": "keyword", "text": "http://x.org/a?b=1", "terms": ["http://x.org/a?b=1"]}
+{"analyzer": "keyword", "text": "C++ C# AT&T", "terms": ["C++ C# AT&T"]}
+{"analyzer": "keyword", "text": "a:b 12:30 x:1", "terms": ["a:b 12:30 x:1"]}
+{"analyzer": "keyword", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["1,000 1.5 a,b a.b 1;2 3.x y.4"]}
+{"analyzer": "keyword", "text": "U.S.A. e.g. v1.2.3", "terms": ["U.S.A. e.g. v1.2.3"]}
+{"analyzer": "keyword", "text": "I’m don‘t", "terms": ["I’m don‘t"]}
+{"analyzer": "keyword", "text": "x1y2 12abc abc12", "terms": ["x1y2 12abc abc12"]}
+{"analyzer": "keyword", "text": "naïve résumé", "terms": ["naïve résumé"]}
+{"analyzer": "keyword", "text": "éa", "terms": ["éa"]}
+{"analyzer": "keyword", "text": "日本語 テスト", "terms": ["日本語 テスト"]}
+{"analyzer": "keyword", "text": "ひらがな カタカナ混在", "terms": ["ひらがな カタカナ混在"]}
+{"analyzer": "keyword", "text": "한국어 단어", "terms": ["한국어 단어"]}
+{"analyzer": "keyword", "text": "ไทยแลนด์", "terms": ["ไทยแลนด์"]}
+{"analyzer": "keyword", "text": "привет мир", "terms": ["привет мир"]}
+{"analyzer": "keyword", "text": "שלום עולם", "terms": ["שלום עולם"]}
+{"analyzer": "keyword", "text": "😀 a😀b 👍🏽", "terms": ["😀 a😀b 👍🏽"]}
+{"analyzer": "keyword", "text": "½ ² Ⅷ ①", "terms": ["½ ² Ⅷ ①"]}
+{"analyzer": "keyword", "text": "$5 €10 50%", "terms": ["$5 €10 50%"]}
+{"analyzer": "keyword", "text": "AbC ÀÉ ß ẞ", "terms": ["AbC ÀÉ ß ẞ"]}
+{"analyzer": "keyword", "text": "a­b a​b a‍b", "terms": ["a­b a​b a‍b"]}
+{"analyzer": "keyword", "text": "tab\tnew\nline nbsp em", "terms": ["tab\tnew\nline nbsp em"]}
+{"analyzer": "keyword", "text": "x/y\\z", "terms": ["x/y\\z"]}
+{"analyzer": "keyword", "text": "\"q\" (p) [b]", "terms": ["\"q\" (p) [b]"]}
+{"analyzer": "keyword", "text": "a--b a...b", "terms": ["a--b a...b"]}
+{"analyzer": "keyword", "text": "a_b-c_d 1_2", "terms": ["a_b-c_d 1_2"]}
+{"analyzer": "keyword", "text": "IPhone's the", "terms": ["IPhone's the"]}
+{"analyzer": "keyword", "text": "#tag @name", "terms": ["#tag @name"]}
+{"analyzer": "keyword", "text": "æ œ ø ﬁ Ａ１", "terms": ["æ œ ø ﬁ Ａ１"]}
+{"analyzer": "url_or_email", "text": "John's O'Neil", "terms": ["john's", "o'neil"]}
+{"analyzer": "url_or_email", "text": "foo-bar baz_qux _x_ __", "terms": ["_x_", "bar", "baz_qux", "foo"]}
+{"analyzer": "url_or_email", "text": "user@example.com", "terms": ["user@example.com"]}
+{"analyzer": "url_or_email", "text": "http://x.org/a?b=1", "terms": ["http://x.org/a?b=1"]}
+{"analyzer": "url_or_email", "text": "C++ C# AT&T", "terms": ["c", "t"]}
+{"analyzer": "url_or_email", "text": "a:b 12:30 x:1", "terms": ["1", "12", "30", "a:b", "x"]}
+{"analyzer": "url_or_email", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["1,000", "1.5", "1;2", "3", "4", "a.b", "b", "x", "y"]}
+{"analyzer": "url_or_email", "text": "U.S.A. e.g. v1.2.3", "terms": ["e.g", "u.s.a", "v1.2.3"]}
+{"analyzer": "url_or_email", "text": "I’m don‘t", "terms": ["don‘t", "i’m"]}
+{"analyzer": "url_or_email", "text": "x1y2 12abc abc12", "terms": ["12abc", "abc12", "x1y2"]}
+{"analyzer": "url_or_email", "text": "naïve résumé", "terms": ["naïve", "résumé"]}
+{"analyzer": "url_or_email", "text": "éa", "terms": ["éa"]}
+{"analyzer": "url_or_email", "text": "日本語 テスト", "terms": ["テスト", "日", "本", "語"]}
+{"analyzer": "url_or_email", "text": "ひらがな カタカナ混在", "terms": ["が", "な", "ひ", "ら", "カタカナ", "在", "混"]}
+{"analyzer": "url_or_email", "text": "한국어 단어", "terms": ["단어", "한국어"]}
+{"analyzer": "url_or_email", "text": "ไทยแลนด์", "terms": ["ไทยแลนด์"]}
+{"analyzer": "url_or_email", "text": "привет мир", "terms": ["мир", "привет"]}
+{"analyzer": "url_or_email", "text": "שלום עולם", "terms": ["עולם", "שלום"]}
+{"analyzer": "url_or_email", "text": "😀 a😀b 👍🏽", "terms": ["b", "👍🏽", "😀"]}
+{"analyzer": "url_or_email", "text": "½ ² Ⅷ ①", "terms": ["ⅷ"]}
+{"analyzer": "url_or_email", "text": "$5 €10 50%", "terms": ["10", "5", "50"]}
+{"analyzer": "url_or_email", "text": "AbC ÀÉ ß ẞ", "terms": ["abc", "ß", "àé"]}
+{"analyzer": "url_or_email", "text": "a­b a​b a‍b", "terms": ["a­b", "a‍b", "b"]}
+{"analyzer": "url_or_email", "text": "tab\tnew\nline nbsp em", "terms": ["em", "line", "nbsp", "new", "tab"]}
+{"analyzer": "url_or_email", "text": "x/y\\z", "terms": ["x", "y", "z"]}
+{"analyzer": "url_or_email", "text": "\"q\" (p) [b]", "terms": ["b", "p", "q"]}
+{"analyzer": "url_or_email", "text": "a--b a...b", "terms": ["b"]}
+{"analyzer": "url_or_email", "text": "a_b-c_d 1_2", "terms": ["1_2", "a_b", "c_d"]}
+{"analyzer": "url_or_email", "text": "IPhone's the", "terms": ["iphone's"]}
+{"analyzer": "url_or_email", "text": "#tag @name", "terms": ["name", "tag"]}
+{"analyzer": "url_or_email", "text": "æ œ ø ﬁ Ａ１", "terms": ["æ", "ø", "œ", "ﬁ", "ａ１"]}
+{"analyzer": "standard-folding", "text": "John's O'Neil", "terms": ["john's", "o'neil"]}
+{"analyzer": "standard-folding", "text": "foo-bar baz_qux _x_ __", "terms": ["_x_", "bar", "baz_qux", "foo"]}
+{"analyzer": "standard-folding", "text": "user@example.com", "terms": ["example.com", "user"]}
+{"analyzer": "standard-folding", "text": "http://x.org/a?b=1", "terms": ["1", "b", "http", "x.org"]}
+{"analyzer": "standard-folding", "text": "C++ C# AT&T", "terms": ["c", "t"]}
+{"analyzer": "standard-folding", "text": "a:b 12:30 x:1", "terms": ["1", "12", "30", "a:b", "x"]}
+{"analyzer": "standard-folding", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["1,000", "1.5", "1;2", "3", "4", "a.b", "b", "x", "y"]}
+{"analyzer": "standard-folding", "text": "U.S.A. e.g. v1.2.3", "terms": ["e.g", "u.s.a", "v1.2.3"]}
+{"analyzer": "standard-folding", "text": "I’m don‘t", "terms": []}
+{"analyzer": "standard-folding", "text": "x1y2 12abc abc12", "terms": ["12abc", "abc12", "x1y2"]}
+{"analyzer": "standard-folding", "text": "naïve résumé", "terms": []}
+{"analyzer": "standard-folding", "text": "éa", "terms": ["éa"]}
+{"analyzer": "standard-folding", "text": "日本語 テスト", "terms": ["テスト", "日", "本", "語"]}
+{"analyzer": "standard-folding", "text": "ひらがな カタカナ混在", "terms": ["が", "な", "ひ", "ら", "カタカナ", "在", "混"]}
+{"analyzer": "standard-folding", "text": "한국어 단어", "terms": ["단어", "한국어"]}
+{"analyzer": "standard-folding", "text": "ไทยแลนด์", "terms": ["ไทยแลนด์"]}
+{"analyzer": "standard-folding", "text": "привет мир", "terms": ["мир", "привет"]}
+{"analyzer": "standard-folding", "text": "שלום עולם", "terms": ["עולם", "שלום"]}
+{"analyzer": "standard-folding", "text": "😀 a😀b 👍🏽", "terms": ["b", "👍🏽", "😀"]}
+{"analyzer": "standard-folding", "text": "½ ² Ⅷ ①", "terms": ["ⅷ"]}
+{"analyzer": "standard-folding", "text": "$5 €10 50%", "terms": ["10", "5", "50"]}
+{"analyzer": "standard-folding", "text": "AbC ÀÉ ß ẞ", "terms": ["abc"]}
+{"analyzer": "standard-folding", "text": "a­b a​b a‍b", "terms": ["a­b", "a‍b", "b"]}
+{"analyzer": "standard-folding", "text": "tab\tnew\nline nbsp em", "terms": ["em", "line", "nbsp", "new", "tab"]}
+{"analyzer": "standard-folding", "text": "x/y\\z", "terms": ["x", "y", "z"]}
+{"analyzer": "standard-folding", "text": "\"q\" (p) [b]", "terms": ["b", "p", "q"]}
+{"analyzer": "standard-folding", "text": "a--b a...b", "terms": ["b"]}
+{"analyzer": "standard-folding", "text": "a_b-c_d 1_2", "terms": ["1_2", "a_b", "c_d"]}
+{"analyzer": "standard-folding", "text": "IPhone's the", "terms": ["iphone's"]}
+{"analyzer": "standard-folding", "text": "#tag @name", "terms": ["name", "tag"]}
+{"analyzer": "standard-folding", "text": "æ œ ø ﬁ Ａ１", "terms": []}
+{"analyzer": "english", "text": "John's O'Neil", "terms": ["john", "o'neil"]}
+{"analyzer": "english", "text": "foo-bar baz_qux _x_ __", "terms": ["_x_", "bar", "baz_qux", "foo"]}
+{"analyzer": "english", "text": "user@example.com", "terms": ["example.com", "user"]}
+{"analyzer": "english", "text": "http://x.org/a?b=1", "terms": ["1", "b", "http", "x.org"]}
+{"analyzer": "english", "text": "C++ C# AT&T", "terms": ["c", "t"]}
+{"analyzer": "english", "text": "a:b 12:30 x:1", "terms": ["1", "12", "30", "a:b", "x"]}
+{"analyzer": "english", "text": "1,000 1.5 a,b a.b 1;2 3.x y.4", "terms": ["1,000", "1.5", "1;2", "3", "4", "a.b", "b", "x", "y"]}
+{"analyzer": "english", "text": "U.S.A. e.g. v1.2.3", "terms": ["e.g", "u.s.a", "v1.2.3"]}
+{"analyzer": "english", "text": "I’m don‘t", "terms": ["don‘t", "i’m"]}
+{"analyzer": "english", "text": "x1y2 12abc abc12", "terms": ["12abc", "abc12", "x1y2"]}
+{"analyzer": "english", "text": "naïve résumé", "terms": ["naïv", "résumé"]}
+{"analyzer": "english", "text": "éa", "terms": ["éa"]}
+{"analyzer": "english", "text": "日本語 テスト", "terms": ["テスト", "日", "本", "語"]}
+{"analyzer": "english", "text": "ひらがな カタカナ混在", "terms": ["が", "な", "ひ", "ら", "カタカナ", "在", "混"]}
+{"analyzer": "english", "text": "한국어 단어", "terms": ["단어", "한국어"]}
+{"analyzer": "english", "text": "ไทยแลนด์", "terms": ["ไทยแลนด์"]}
+{"analyzer": "english", "text": "привет мир", "terms": ["мир", "привет"]}
+{"analyzer": "english", "text": "שלום עולם", "terms": ["עולם", "שלום"]}
+{"analyzer": "english", "text": "😀 a😀b 👍🏽", "terms": ["b", "👍🏽", "😀"]}
+{"analyzer": "english", "text": "½ ² Ⅷ ①", "terms": ["ⅷ"]}
+{"analyzer": "english", "text": "$5 €10 50%", "terms": ["10", "5", "50"]}
+{"analyzer": "english", "text": "AbC ÀÉ ß ẞ", "terms": ["abc", "ß", "àé"]}
+{"analyzer": "english", "text": "a­b a​b a‍b", "terms": ["a­b", "a‍b", "b"]}
+{"analyzer": "english", "text": "tab\tnew\nline nbsp em", "terms": ["em", "line", "nbsp", "new", "tab"]}
+{"analyzer": "english", "text": "x/y\\z", "terms": ["x", "y", "z"]}
+{"analyzer": "english", "text": "\"q\" (p) [b]", "terms": ["b", "p", "q"]}
+{"analyzer": "english", "text": "a--b a...b", "terms": ["b"]}
+{"analyzer": "english", "text": "a_b-c_d 1_2", "terms": ["1_2", "a_b", "c_d"]}
+{"analyzer": "english", "text": "IPhone's the", "terms": ["iphon"]}
+{"analyzer": "english", "text": "#tag @name", "terms": ["name", "tag"]}
+{"analyzer": "english", "text": "æ œ ø ﬁ Ａ１", "terms": ["æ", "ø", "œ", "ﬁ", "ａ１"]}
+{"analyzer": "url", "text": "mail a.b-c_d@ex-ample.co.uk now", "terms": ["a.b-c_d@ex-ample.co.uk", "mail", "now"]}
+{"analyzer": "url", "text": "see https://www.x.org:80/a/b?c=1#d, ok", "terms": ["https://www.x.org:80/a/b?c=1#d,", "ok", "see"]}
+{"analyzer": "url", "text": "x.org y.museum John.Smith a.b foo.zip", "terms": ["a.b", "foo.zip", "john.smith", "x.org", "y.museum"]}
+{"analyzer": "url", "text": "ftp://h.net/z file:///etc http://localhost/q", "terms": ["file:///etc", "ftp://h.net/z", "http://localhost/q"]}
+{"analyzer": "url", "text": "www.example.com/path.", "terms": ["www.example.com/path."]}
+{"analyzer": "url", "text": "me@localhost me@x", "terms": ["localhost", "me", "x"]}
+{"analyzer": "url", "text": "1.2.3.4 http://1.2.3.4/a", "terms": ["1.2.3.4", "http://1.2.3.4/a"]}
+{"analyzer": "url", "text": "The runners were happily running; generalizations relational flies dying", "terms": ["dying", "flies", "generalizations", "happily", "relational", "runners", "running", "were"]}
+{"analyzer": "email", "text": "mail a.b-c_d@ex-ample.co.uk now", "terms": ["a.b-c_d@ex-ample.co.uk", "mail", "now"]}
+{"analyzer": "email", "text": "see https://www.x.org:80/a/b?c=1#d, ok", "terms": ["https://www.x.org:80/a/b?c=1#d,", "ok", "see"]}
+{"analyzer": "email", "text": "x.org y.museum John.Smith a.b foo.zip", "terms": ["a.b", "foo.zip", "john.smith", "x.org", "y.museum"]}
+{"analyzer": "email", "text": "ftp://h.net/z file:///etc http://localhost/q", "terms": ["file:///etc", "ftp://h.net/z", "http://localhost/q"]}
+{"analyzer": "email", "text": "www.example.com/path.", "terms": ["www.example.com/path."]}
+{"analyzer": "email", "text": "me@localhost me@x", "terms": ["localhost", "me", "x"]}
+{"analyzer": "email", "text": "1.2.3.4 http://1.2.3.4/a", "terms": ["1.2.3.4", "http://1.2.3.4/a"]}
+{"analyzer": "email", "text": "The runners were happily running; generalizations relational flies dying", "terms": ["dying", "flies", "generalizations", "happily", "relational", "runners", "running", "were"]}
+{"analyzer": "stop", "text": "mail a.b-c_d@ex-ample.co.uk now", "terms": ["ample", "b", "c", "co", "d", "ex", "mail", "now", "uk"]}
+{"analyzer": "stop", "text": "see https://www.x.org:80/a/b?c=1#d, ok", "terms": ["b", "c", "d", "https", "ok", "org", "see", "www", "x"]}
+{"analyzer": "stop", "text": "x.org y.museum John.Smith a.b foo.zip", "terms": ["b", "foo", "john", "museum", "org", "smith", "x", "y", "zip"]}
+{"analyzer": "stop", "text": "ftp://h.net/z file:///etc http://localhost/q", "terms": ["etc", "file", "ftp", "h", "http", "localhost", "net", "q", "z"]}
+{"analyzer": "stop", "text": "www.example.com/path.", "terms": ["com", "example", "path", "www"]}
+{"analyzer": "stop", "text": "me@localhost me@x", "terms": ["localhost", "me", "x"]}
+{"analyzer": "stop", "text": "1.2.3.4 http://1.2.3.4/a", "terms": ["http"]}
+{"analyzer": "stop", "text": "The runners were happily running; generalizations relational flies dying", "terms": ["dying", "flies", "generalizations", "happily", "relational", "runners", "running", "were"]}
+{"analyzer": "english", "text": "mail a.b-c_d@ex-ample.co.uk now", "terms": ["a.b", "ample.co.uk", "c_d", "ex", "mail", "now"]}
+{"analyzer": "english", "text": "see https://www.x.org:80/a/b?c=1#d, ok", "terms": ["1", "80", "b", "c", "d", "http", "ok", "see", "www.x.org"]}
+{"analyzer": "english", "text": "x.org y.museum John.Smith a.b foo.zip", "terms": ["a.b", "foo.zip", "john.smith", "x.org", "y.museum"]}
+{"analyzer": "english", "text": "ftp://h.net/z file:///etc http://localhost/q", "terms": ["etc", "file", "ftp", "h.net", "http", "localhost", "q", "z"]}
+{"analyzer": "english", "text": "www.example.com/path.", "terms": ["path", "www.example.com"]}
+{"analyzer": "english", "text": "me@localhost me@x", "terms": ["localhost", "me", "x"]}
+{"analyzer": "english", "text": "1.2.3.4 http://1.2.3.4/a", "terms": ["1.2.3.4", "http"]}
+{"analyzer": "english", "text": "The runners were happily running; generalizations relational flies dying", "terms": ["dy", "fli", "gener", "relat", "run", "runner", "were"]}
+{"analyzer": "standard", "text": "mail a.b-c_d@ex-ample.co.uk now", "terms": ["a.b", "ample.co.uk", "c_d", "ex", "mail", "now"]}
+{"analyzer": "standard", "text": "see https://www.x.org:80/a/b?c=1#d, ok", "terms": ["1", "80", "b", "c", "d", "https", "ok", "see", "www.x.org"]}
+{"analyzer": "standard", "text": "x.org y.museum John.Smith a.b foo.zip", "terms": ["a.b", "foo.zip", "john.smith", "x.org", "y.museum"]}
+{"analyzer": "standard", "text": "ftp://h.net/z file:///etc http://localhost/q", "terms": ["etc", "file", "ftp", "h.net", "http", "localhost", "q", "z"]}
+{"analyzer": "standard", "text": "www.example.com/path.", "terms": ["path", "www.example.com"]}
+{"analyzer": "standard", "text": "me@localhost me@x", "terms": ["localhost", "me", "x"]}
+{"analyzer": "standard", "text": "1.2.3.4 http://1.2.3.4/a", "terms": ["1.2.3.4", "http"]}
+{"analyzer": "standard", "text": "The runners were happily running; generalizations relational flies dying", "terms": ["dying", "flies", "generalizations", "happily", "relational", "runners", "running", "were"]}
+{"analyzer": "classic", "text": "mail a.b-c_d@ex-ample.co.uk now", "terms": ["a.b-c_d@ex-ample.co.uk", "mail", "now"]}
+{"analyzer": "classic", "text": "see https://www.x.org:80/a/b?c=1#d, ok", "terms": ["1", "80/a", "b", "c", "d", "https", "ok", "see", "www.x.org"]}
+{"analyzer": "classic", "text": "x.org y.museum John.Smith a.b foo.zip", "terms": ["a.b", "foo.zip", "john.smith", "x.org", "y.museum"]}
+{"analyzer": "classic", "text": "ftp://h.net/z file:///etc http://localhost/q", "terms": ["etc", "file", "ftp", "h.net", "http", "localhost", "q", "z"]}
+{"analyzer": "classic", "text": "www.example.com/path.", "terms": ["path", "www.example.com"]}
+{"analyzer": "classic", "text": "me@localhost me@x", "terms": ["me@localhost", "me@x"]}
+{"analyzer": "classic", "text": "1.2.3.4 http://1.2.3.4/a", "terms": ["1.2.3.4", "1.2.3.4/a", "http"]}
+{"analyzer": "classic", "text": "The runners were happily running; generalizations relational flies dying", "terms": ["dying", "flies", "generalizations", "happily", "relational", "runners", "running", "were"]}

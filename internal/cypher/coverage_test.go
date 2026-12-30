@@ -330,7 +330,7 @@ func TestCompatibilityMetadataAndWireValueHelpers(t *testing.T) {
 
 }
 
-func TestCompatibilitySchemaAndFulltextHelpers(t *testing.T) {
+func TestCompatibilitySchemaHelpers(t *testing.T) {
 	g := fixture(t)
 	tx := newTx(g, TxReadOnly, Params{"__gql.databaseInfo": map[string]any{"name": "neo4j"}})
 	if value, ok := tx.ContextValue("__gql.databaseInfo"); !ok || value == nil {
@@ -361,25 +361,6 @@ func TestCompatibilitySchemaAndFulltextHelpers(t *testing.T) {
 	}
 	if schemaCategoryName("NODE", nil) != "<any-labels>" || schemaCategoryName("NODE", []string{"A", "B`C"}) != "NODE`A`:`B``C`" {
 		t.Fatal("schema category escaping mismatch")
-	}
-	terms := fulltextTerms("Graph, search!")
-	if fulltextMatchedTerms("Graph Search", "graph", terms, "keyword") != 0 || fulltextMatchedTerms("Graph Search", "graph", terms, "standard") != 2 || fulltextMatchedTerms("graphology", "graph", []string{"graph"}, "whitespace") != 0 {
-		t.Fatalf("fulltext matching mismatch: %#v", terms)
-	}
-	if got := fulltextTermsForAnalyzer("The running dogs", "english"); len(got) == 0 || fulltextTermsForAnalyzer("Graph  Search", "whitespace")[1] != "search" {
-		t.Fatalf("analyzer terms = %#v", got)
-	}
-	if len(fulltextStopWordsForAnalyzer("english")) == 0 || len(fulltextStopWordsForAnalyzer("german")) == 0 || fulltextStopWordsForAnalyzer("keyword") != nil {
-		t.Fatal("analyzer stopword catalog mismatch")
-	}
-	if text := fulltextTextForAnalyzer("The running dogs", "english"); text == "The running dogs" || fulltextTextForAnalyzer("Graph", "keyword") != "Graph" {
-		t.Fatalf("analyzer text = %q", text)
-	}
-	if text := fulltextPropertyText(map[string]any{"title": "Graph", "body": "Search", "count": int64(1)}, []string{"title", "body", "count"}); text != "Graph Search" {
-		t.Fatalf("property text = %q", text)
-	}
-	if start, end := fulltextWindow(10, 20, 2); start != 10 || end != 10 {
-		t.Fatalf("fulltext window = %d, %d", start, end)
 	}
 	SetQueryLogger(nil)
 	if QueryLogger() != nil {
@@ -506,11 +487,6 @@ func TestRemainingCoverageBranches(t *testing.T) {
 	gs.merge(&groupState{nonAgg: map[int]any{1: "new"}, aggs: map[int]*aggAccum{2: {rows: 2, values: []any{int64(2)}}, 3: {values: []any{"x"}}}, src: row{"n": n}})
 	if gs.nonAgg[1] != "old" || gs.aggs[2].rows != 3 || len(gs.aggs[2].values) != 2 || gs.aggs[3].rows != 1 || gs.src == nil {
 		t.Fatalf("group merge result = %#v", gs)
-	}
-	for _, word := range []string{"finissements", "agissant", "rapidement"} {
-		if frenchLightStem(word) == "" {
-			t.Fatalf("frenchLightStem(%q) is empty", word)
-		}
 	}
 	ResetProcedures()
 	showUser, ok := lookupProcedure("dbms.showCurrentUser")

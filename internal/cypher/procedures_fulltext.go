@@ -1,10 +1,6 @@
 package cypher
 
-import (
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	"sort"
-	"strings"
-)
+import "github.com/gzigurellasLab/GrafQLite/internal/fulltext"
 
 // registerFulltextBuiltinsLocked registers the full-text built-ins. Caller holds procMu.
 func registerFulltextBuiltinsLocked() {
@@ -40,101 +36,11 @@ func registerFulltextBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			read, err := readFulltextQuery(tx, "db.index.fulltext.queryNodes", "NODE", args)
+			query, err := readFulltextQuery(tx, "db.index.fulltext.queryNodes", "NODE", args)
 			if err != nil {
 				return nil, err
 			}
-			index, query, skip, limit, analyzer := read.index, read.text, read.skip, read.limit, read.analyzer
-			terms := fulltextTermsForAnalyzer(query, analyzer)
-			if len(terms) == 0 {
-				return nil, nil
-			}
-			type hit struct {
-				node  *graph.Node
-				text  string
-				score float64
-			}
-			hits := make([]hit, 0)
-			corpus := make([]string, 0)
-			for _, node := range tx.Nodes() {
-				if err := tx.CheckCancelled(); err != nil {
-					return nil, err
-				}
-				if !nodeHasAnyLabel(node, index.Labels) {
-					continue
-				}
-				text := ""
-				for _, property := range index.Properties {
-					value := node.Props[property]
-					if s, ok := value.(string); ok {
-						if analyzer == "keyword" {
-							text += " " + strings.TrimSpace(s)
-						} else {
-							text += " " + strings.ToLower(s)
-						}
-					}
-				}
-				if text == "" {
-					continue
-				}
-				corpus = append(corpus, text)
-				text = fulltextTextForAnalyzer(text, analyzer)
-				matched := 0
-				if analyzer == "keyword" {
-					if strings.EqualFold(strings.TrimSpace(text), strings.TrimSpace(query)) {
-						matched = len(terms)
-					}
-				} else if fulltextUsesWhitespaceMatching(analyzer) {
-					words := strings.Fields(text)
-					for _, term := range terms {
-						for _, word := range words {
-							if word == term {
-								matched++
-								break
-							}
-						}
-					}
-				} else if fulltextUsesTokenMatching(analyzer) {
-					words := fulltextTerms(text)
-					for _, term := range terms {
-						for _, word := range words {
-							if word == term {
-								matched++
-								break
-							}
-						}
-					}
-				} else {
-					for _, term := range terms {
-						if strings.Contains(text, term) {
-							matched++
-						}
-					}
-				}
-				if matched != 0 {
-					hits = append(hits, hit{node: node, text: text})
-				}
-			}
-			scores := make([]float64, len(hits))
-			for i, hit := range hits {
-				scores[i] = fulltextBM25Score(hit.text, terms, analyzer, corpus)
-			}
-			for i := range hits {
-				hits[i].score = scores[i]
-			}
-			sort.SliceStable(hits, func(i, j int) bool {
-				if hits[i].score != hits[j].score {
-					return hits[i].score > hits[j].score
-				}
-				return hits[i].node.ID < hits[j].node.ID
-			})
-			start, end := fulltextWindow(len(hits), skip, limit)
-			hits = hits[start:end]
-			out := make([][]any, len(hits))
-			for i, h := range hits {
-				out[i] = []any{h.node, h.score}
-			}
-			return out, nil
+			return query.nodes(tx)
 		},
 	})
 
@@ -154,59 +60,11 @@ func registerFulltextBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			read, err := readFulltextQuery(tx, "db.index.fulltext.queryRelationships", "RELATIONSHIP", args)
+			query, err := readFulltextQuery(tx, "db.index.fulltext.queryRelationships", "RELATIONSHIP", args)
 			if err != nil {
 				return nil, err
 			}
-			index, query, skip, limit, analyzer := read.index, read.text, read.skip, read.limit, read.analyzer
-			terms := fulltextTermsForAnalyzer(query, analyzer)
-			if len(terms) == 0 {
-				return nil, nil
-			}
-			type hit struct {
-				rel   *graph.Relationship
-				text  string
-				score float64
-			}
-			hits := make([]hit, 0)
-			corpus := make([]string, 0)
-			for _, rel := range tx.Rels() {
-				if err := tx.CheckCancelled(); err != nil {
-					return nil, err
-				}
-				if rel.Deleted || !containsString(index.RelationshipTypes, rel.Type) {
-					continue
-				}
-				text := fulltextPropertyText(rel.Props, index.Properties)
-				if text == "" {
-					continue
-				}
-				corpus = append(corpus, text)
-				matched := fulltextMatchedTerms(text, query, terms, analyzer)
-				if matched != 0 {
-					hits = append(hits, hit{rel: rel, text: text})
-				}
-			}
-			scores := make([]float64, len(hits))
-			for i, hit := range hits {
-				scores[i] = fulltextBM25Score(hit.text, terms, analyzer, corpus)
-			}
-			for i := range hits {
-				hits[i].score = scores[i]
-			}
-			sort.SliceStable(hits, func(i, j int) bool {
-				if hits[i].score != hits[j].score {
-					return hits[i].score > hits[j].score
-				}
-				return hits[i].rel.ID < hits[j].rel.ID
-			})
-			start, end := fulltextWindow(len(hits), skip, limit)
-			hits = hits[start:end]
-			out := make([][]any, len(hits))
-			for i, h := range hits {
-				out[i] = []any{h.rel, h.score}
-			}
-			return out, nil
+			return query.relationships(tx)
 		},
 	})
 
@@ -222,10 +80,10 @@ func registerFulltextBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			rows := make([][]any, 0, len(fulltextAnalyzerNames))
-			for _, name := range fulltextAnalyzerNames {
+			rows := [][]any{}
+			for _, name := range fulltext.AnalyzerNames() {
 				stopwords := make([]any, 0)
-				for _, word := range fulltextStopWordsForAnalyzer(name) {
+				for _, word := range fulltext.StopWords(name) {
 					stopwords = append(stopwords, word)
 				}
 				rows = append(rows, []any{name, "Neo4j-compatible full-text analyzer", stopwords})
