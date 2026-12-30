@@ -6086,6 +6086,15 @@ French, Italian, and Spanish analyzers. The runtime stays self-contained: the
 score formula, stopword-filtered field statistics, and quantized field-length
 norm are implemented locally.
 
+The package `internal/fulltext` has the analyzers and the scores. `TestTermsOfNeo4j`
+compares the terms with those in the index of Neo4j in 327 cases, for the
+analyzers `standard-no-stop-words`, `standard`, `standard-folding`, `english`,
+`classic`, `simple`, `stop`, `whitespace`, `unicode_whitespace`, `keyword`, `url`,
+`email` and `url_or_email`. As in Neo4j, each property has its own statistics, the
+analyzer of the index splits the texts, and the one of the call splits the query.
+The analyzers of other languages than English, French, German, Italian and
+Spanish split words, but do not find stems or leave out stop words yet.
+
 Neo4j 5.26 also exposes
 `db.index.fulltext.awaitEventuallyConsistentIndexRefresh()`. GrafQLite registers
 the same zero-argument procedure; because its full-text results are updated

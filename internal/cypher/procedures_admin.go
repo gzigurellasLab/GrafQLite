@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
 	"math"
 	"sort"
 	"strconv"
@@ -1220,7 +1221,7 @@ func checkConfigValue(name, value string) (bool, string) {
 	case "db.filewatcher.enabled", "dbms.security.auth_enabled", "server.bolt.enabled", "db.index.fulltext.eventually_consistent", "db.import.csv.legacy_quote_escaping":
 		valid = strings.EqualFold(value, "true") || strings.EqualFold(value, "false")
 	case "db.index.fulltext.default_analyzer":
-		valid = IsKnownFulltextAnalyzer(value)
+		valid = fulltext.IsAnalyzer(value)
 	case "server.bolt.connection_keep_alive":
 		_, err := time.ParseDuration(value)
 		valid = err == nil

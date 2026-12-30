@@ -3,26 +3,12 @@ package cypher
 import (
 	"fmt"
 	"runtime"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
-
-// fulltextAnalyzerNames is the stable analyzer-name surface exposed by
-// Neo4j's db.index.fulltext.listAvailableAnalyzers procedure.  gql keeps the
-// analyzer registry explicit so clients can negotiate the same DDL/query
-// vocabulary while the remaining Lucene gaps stay visible in the matrix.
-var fulltextAnalyzerNames = []string{
-	"arabic", "armenian", "basque", "brazilian", "bulgarian", "catalan", "cjk", "classic",
-	"czech", "danish", "dutch", "email", "english", "finnish", "french", "galician",
-	"german", "greek", "hindi", "hungarian", "indonesian", "irish", "italian", "keyword",
-	"latvian", "lithuanian", "norwegian", "persian", "portuguese", "romanian", "russian",
-	"simple", "sorani", "spanish", "standard", "standard-folding", "standard-no-stop-words",
-	"stop", "swedish", "thai", "turkish", "unicode_whitespace", "url", "url_or_email", "whitespace",
-}
 
 // dbmsConfigEntry is the stable, read-only configuration surface exposed by
 // dbms.listConfig.  gql does not have Neo4j's full server configuration
@@ -360,24 +346,6 @@ func ConfigurationSettingsResult(names []string) *Result {
 	sort.Slice(result.RawRows, func(i, j int) bool { return result.RawRows[i][0].(string) < result.RawRows[j][0].(string) })
 	return result
 }
-
-// IsKnownFulltextAnalyzer reports whether a full-text DDL or query analyzer
-// name is part of the Neo4j-compatible vocabulary. The empty string means the
-// server default and is therefore valid.
-func IsKnownFulltextAnalyzer(name string) bool {
-	if name == "" {
-		return true
-	}
-	for _, known := range fulltextAnalyzerNames {
-		if name == known {
-			return true
-		}
-	}
-	return false
-}
-
-// FulltextAnalyzers returns the names of the full-text analyzers.
-func FulltextAnalyzers() []string { return slices.Clone(fulltextAnalyzerNames) }
 
 func registerBuiltins() {
 	procMu.Lock()

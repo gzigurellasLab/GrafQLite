@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -76,12 +77,58 @@ func readFulltextQuery(tx *Tx, name, entity string, args []any) (fulltextQuery, 
 	return query, nil
 }
 
+// nodes returns the nodes that the query finds and their scores.
+func (q fulltextQuery) nodes(tx *Tx) ([][]any, error) {
+	return findTexts(tx, q, tx.Nodes(), func(node *graph.Node) (uint64, graph.Properties, bool) {
+		return node.ID, node.Props, !node.Deleted && nodeHasAnyLabel(node, q.index.Labels)
+	})
+}
+
+// relationships returns the relationships that the query finds and their
+// scores.
+func (q fulltextQuery) relationships(tx *Tx) ([][]any, error) {
+	return findTexts(tx, q, tx.Rels(), func(rel *graph.Relationship) (uint64, graph.Properties, bool) {
+		return rel.ID, rel.Props, !rel.Deleted && slices.Contains(q.index.RelationshipTypes, rel.Type)
+	})
+}
+
+// findTexts finds entities by the texts in their properties. The function
+// read returns the id and the properties of one, and whether it is indexed.
+func findTexts[E any](tx *Tx, query fulltextQuery, all []E, read func(E) (uint64, graph.Properties, bool)) ([][]any, error) {
+	id := func(entity E) uint64 {
+		id, _, _ := read(entity)
+		return id
+	}
+	all = slices.SortedFunc(slices.Values(all), func(a, b E) int { return cmp.Compare(id(a), id(b)) })
+	index := fulltext.NewIndex(query.index.Analyzer, query.index.Properties)
+	var indexed []E
+	for _, entity := range all {
+		if err := tx.CheckCancelled(); err != nil {
+			return nil, err
+		}
+		_, properties, included := read(entity)
+		if included && index.Add(func(name string) any { return properties[name] }) {
+			indexed = append(indexed, entity)
+		}
+	}
+	hits := index.Search(fulltext.AnyTerm(query.text, query.analyzer, query.index.Properties))
+	hits = hits[min(query.skip, len(hits)):]
+	if query.limit >= 0 {
+		hits = hits[:min(query.limit, len(hits))]
+	}
+	rows := make([][]any, len(hits))
+	for i, hit := range hits {
+		rows[i] = []any{indexed[hit.Document], hit.Score}
+	}
+	return rows, nil
+}
+
 func checkAnalyzer(name string) *IndexError {
-	if slices.Contains(fulltextAnalyzerNames, name) {
+	if fulltext.IsAnalyzer(name) {
 		return nil
 	}
 	return &IndexError{argumentErrorCode, "No such full-text analyzer: '" + name + "'.",
-		gqlstatus.New("22G03").Because("22N27", name, "analyzer name", strings.Join(FulltextAnalyzers(), ", "))}
+		gqlstatus.New("22G03").Because("22N27", name, "analyzer name", strings.Join(fulltext.AnalyzerNames(), ", "))}
 }
 
 func checkFulltextQuery(text string) (message string) {

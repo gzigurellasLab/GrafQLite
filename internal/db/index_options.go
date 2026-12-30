@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -263,9 +264,9 @@ func checkFulltextConfig(config map[string]any, wrongType error) error {
 	for _, name := range names {
 		switch name {
 		case "fulltext.analyzer":
-			if analyzer, text := config[name].(string); !text || analyzer == "" || !cypher.IsKnownFulltextAnalyzer(analyzer) {
+			if analyzer, text := config[name].(string); !text || !fulltext.IsAnalyzer(analyzer) {
 				return commandErrorf(argumentError, "No such full-text analyzer: '%v'.", config[name]).
-					with(gqlstatus.New("22G03").Because("22N27", fmt.Sprint(config[name]), "analyzer name", alternatives(cypher.FulltextAnalyzers())))
+					with(gqlstatus.New("22G03").Because("22N27", fmt.Sprint(config[name]), "analyzer name", alternatives(fulltext.AnalyzerNames())))
 			}
 		case "fulltext.eventually_consistent":
 			if _, boolean := config[name].(bool); !boolean {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -192,7 +193,7 @@ func (d *DB) setLookupIndexes(indexes []propertyIndex) error {
 }
 
 func (d *DB) addFulltextIndex(index graph.FulltextIndex) error {
-	if !cypher.IsKnownFulltextAnalyzer(index.Analyzer) {
+	if index.Analyzer != "" && !fulltext.IsAnalyzer(index.Analyzer) {
 		return fmt.Errorf("unsupported full-text analyzer %q", index.Analyzer)
 	}
 	next := append(slices.Clone(d.fulltext), index)
