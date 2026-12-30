@@ -386,6 +386,9 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 	if !isKnownFunction(v.Name) {
 		return fmt.Errorf("cypher: unknown function %q()", v.Name)
 	}
+	if err := checkArgumentCount(s, v); err != nil {
+		return err
+	}
 	for _, a := range v.Args {
 		if err := checkExpr(s, a); err != nil {
 			return err

@@ -1164,19 +1164,7 @@ func (p *parser) parseCall(name string) (Expr, error) {
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err
 	}
-	if err := validateDurationFunctionArity(lower, len(call.Args), p.cypherVersion); err != nil {
-		return nil, err
-	}
 	return call, nil
-}
-
-func validateDurationFunctionArity(name string, argumentCount int, cypherVersion string) error {
-	version := strings.ToUpper(strings.TrimSpace(cypherVersion))
-	version = strings.TrimSpace(strings.TrimPrefix(version, "CYPHER"))
-	if strings.EqualFold(name, "duration") && (argumentCount > 2 || (argumentCount == 2 && version != "25")) {
-		return fmt.Errorf("cypher: function call does not provide the required number of arguments: expected 1 got 2")
-	}
-	return nil
 }
 
 // parseTrimCall handles both the simple trim(input) spelling and Cypher's
