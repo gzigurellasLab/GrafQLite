@@ -33,7 +33,7 @@ func fnGraphPropertiesByName(ctx *EvalCtx, args []any) (any, error) {
 	}
 	name, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: graph.propertiesByName() requires a string")
+		return nil, typeError("graph.propertiesByName() requires a string")
 	}
 	for _, visible := range ctx.graphNames {
 		if visibleName, ok := visible.(string); ok && strings.EqualFold(visibleName, name) {
@@ -64,7 +64,7 @@ func fnPropertyExists(args []any) (any, error) {
 	case *graph.Relationship:
 		properties = element.Props
 	default:
-		return nil, fmt.Errorf("cypher: PROPERTY_EXISTS() requires a node or relationship, got %s", describe(args[0]))
+		return nil, typeError("PROPERTY_EXISTS() requires a node or relationship, got %s", describe(args[0]))
 	}
 	value, exists := properties[property]
 	return exists && value != nil, nil
@@ -92,7 +92,7 @@ func fnElementID(args []any) (any, error) {
 	case nil:
 		return nil, nil
 	}
-	return nil, fmt.Errorf("cypher: elementId() requires a node or relationship")
+	return nil, typeError("elementId() requires a node or relationship")
 }
 
 func fnElementIDWithContext(ctx *EvalCtx, args []any) (any, error) {
@@ -116,7 +116,7 @@ func fnDatabaseNameFromElementID(ctx *EvalCtx, args []any) (any, error) {
 	}
 	elementID, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: db.nameFromElementId() requires a string")
+		return nil, typeError("db.nameFromElementId() requires a string")
 	}
 	database, ok := databaseFromElementID(elementID)
 	if !ok {
@@ -167,7 +167,7 @@ func fnEndNode(c *EvalCtx, args []any) (any, error) {
 		if args[0] == nil {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("cypher: endNode() requires a relationship")
+		return nil, typeError("endNode() requires a relationship")
 	}
 	if rel.VirtualEnd != nil {
 		return rel.VirtualEnd, nil
@@ -184,7 +184,7 @@ func fnStartNode(c *EvalCtx, args []any) (any, error) {
 		if args[0] == nil {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("cypher: startNode() requires a relationship")
+		return nil, typeError("startNode() requires a relationship")
 	}
 	if rel.VirtualStart != nil {
 		return rel.VirtualStart, nil

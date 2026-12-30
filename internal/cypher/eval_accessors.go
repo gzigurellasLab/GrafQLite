@@ -27,7 +27,7 @@ func indexValue(target, idx any) (any, error) {
 	case []any:
 		i, ok := toInt64(idx)
 		if !ok {
-			return nil, fmt.Errorf("cypher: index must be an integer when indexing a list")
+			return nil, typeError("index must be an integer when indexing a list")
 		}
 		n := int(i)
 		if n < 0 {
@@ -40,7 +40,7 @@ func indexValue(target, idx any) (any, error) {
 	case map[string]any:
 		key, ok := idx.(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: map key must be a string")
+			return nil, typeError("map key must be a string")
 		}
 		return t[key], nil
 	case *graph.Node, *graph.Relationship:
@@ -48,20 +48,16 @@ func indexValue(target, idx any) (any, error) {
 		// property yields null (Neo4j behavior); a non-string key is an error.
 		key, ok := idx.(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: cannot index a value of type %s", describe(target))
+			return nil, typeError("cannot index a value of type %s", describe(target))
 		}
 		v, _ := propLookup(t, key)
 		return v, nil
-	case string:
-		// Cypher does not allow element access on strings (Neo4j: "expected
-		// List<T> but was String"); only lists and maps are indexable.
-		return nil, fmt.Errorf("cypher: expected List<T> but was String")
 	case DateValue, LocalDateTimeValue, DateTimeValue, TimeValue, LocalTimeValue, DurationValue:
 		if name, ok := idx.(string); ok {
 			return component(target, name)
 		}
 	}
-	return nil, fmt.Errorf("cypher: cannot index a value of type %s", describe(target))
+	return nil, typeError("cannot index a value of type %s", describe(target))
 }
 
 // isDeletedEntity reports whether el is a node or relationship that has been

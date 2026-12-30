@@ -230,6 +230,12 @@ func vectorSimilarityInputs(args []any, name string) ([]float32, []float32, erro
 	if args[0] == nil || args[1] == nil {
 		return nil, nil, nil
 	}
+	for _, argument := range args {
+		_, isList := argument.([]any)
+		if _, isVector := toFloat32Vec(argument); !isList && !isVector {
+			return nil, nil, typeError("%s() requires a list of numbers or a vector, got %s", name, describe(argument))
+		}
+	}
 	first, ok := toFloat32Vec(args[0])
 	if !ok || len(first) == 0 || !validVectorCoordinates(first) {
 		return nil, nil, fmt.Errorf("cypher: %s() requires a non-empty finite numeric list as its first argument", name)

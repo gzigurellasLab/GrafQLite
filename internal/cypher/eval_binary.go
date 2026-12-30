@@ -68,7 +68,7 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 		}
 		list, ok := rv.([]any)
 		if !ok {
-			return nil, fmt.Errorf("cypher: right operand of IN is not a list: %s", describe(rv))
+			return nil, typeError("right operand of IN is not a list: %s", describe(rv))
 		}
 		if len(list) == 0 {
 			// An empty list contains nothing; membership is false even for null.
@@ -571,7 +571,7 @@ func regexMatch(l, r any) (any, error) {
 	}
 	pat, ok := r.(string)
 	if !ok {
-		return nil, nil
+		return nil, typeError("a regular expression must be a string, got %s", describe(r))
 	}
 	re, err := compileCypherRegex(pat)
 	if err != nil {

@@ -39,7 +39,7 @@ func fnPoint(args []any) (any, error) {
 	case *graph.Relationship:
 		source = value.Props
 	default:
-		return nil, fmt.Errorf("cypher: point() requires a map")
+		return nil, typeError("point() requires a map")
 	}
 
 	coordinates := make(map[string]float64, len(source))
@@ -57,11 +57,11 @@ func fnPoint(args []any) (any, error) {
 			var crsName string
 			crsName, valid = value.(string)
 			if crs = pointCRSNames[strings.ToLower(crsName)]; valid && crs == 0 {
-				return nil, fmt.Errorf("cypher: unknown coordinate reference system: %s", crsName)
+				return nil, argumentError("unknown coordinate reference system: %s", crsName)
 			}
 		case "srid":
 			if srid, valid = value.(int64); valid && !pointCRSSupportsDimension(srid, false) && !pointCRSSupportsDimension(srid, true) {
-				return nil, fmt.Errorf("cypher: unknown coordinate reference system: %d", srid)
+				return nil, argumentError("unknown coordinate reference system: %d", srid)
 			}
 		}
 		if !valid {
@@ -69,7 +69,7 @@ func fnPoint(args []any) (any, error) {
 		}
 	}
 	if crs != 0 && srid != 0 {
-		return nil, fmt.Errorf("cypher: cannot create point with both crs and srid")
+		return nil, argumentError("cannot create point with both crs and srid")
 	}
 	return pointFromCoordinates(coordinates, crs+srid)
 }
@@ -86,10 +86,10 @@ func pointFromCoordinates(coordinates map[string]float64, srid int64) (any, erro
 		x, hasLongitude = coordinates["longitude"]
 		y, hasLatitude = coordinates["latitude"]
 		if !hasLongitude || !hasLatitude {
-			return nil, fmt.Errorf("cypher: a point must contain either 'x' and 'y' or 'latitude' and 'longitude'")
+			return nil, argumentError("a point must contain either 'x' and 'y' or 'latitude' and 'longitude'")
 		}
 		if srid == sridCartesian || srid == sridCartesian3D {
-			return nil, fmt.Errorf("cypher: cannot create point: a geographic point does not support SRID %d", srid)
+			return nil, argumentError("cannot create point: a geographic point does not support SRID %d", srid)
 		}
 		if !hasZ {
 			z, hasZ = coordinates["height"]
@@ -102,16 +102,16 @@ func pointFromCoordinates(coordinates map[string]float64, srid int64) (any, erro
 		}
 	}
 	if !pointCRSSupportsDimension(srid, hasZ) {
-		return nil, fmt.Errorf("cypher: cannot create point: SRID %d has another number of coordinates", srid)
+		return nil, argumentError("cannot create point: SRID %d has another number of coordinates", srid)
 	}
 	for _, coordinate := range []float64{x, y, z} {
 		if math.IsNaN(coordinate) || math.IsInf(coordinate, 0) {
-			return nil, fmt.Errorf("cypher: cannot create point with non-finite coordinate values")
+			return nil, argumentError("cannot create point with non-finite coordinate values")
 		}
 	}
 	if srid == sridWGS84 || srid == sridWGS843D {
 		if y < -90 || y > 90 {
-			return nil, fmt.Errorf("cypher: cannot create point: latitude %v is outside [-90, 90]", y)
+			return nil, argumentError("cannot create point: latitude %v is outside [-90, 90]", y)
 		}
 		x = normalizeWGS84Longitude(x)
 	}

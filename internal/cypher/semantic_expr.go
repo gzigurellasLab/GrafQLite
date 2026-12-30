@@ -163,14 +163,26 @@ func checkExpr(s *semScope, e Expr) error {
 				// ANY is an unresolved/heterogeneous static type (for example, a
 				// list containing booleans and nulls), not proof of a non-boolean
 				// operand. Runtime evaluation still rejects actual non-booleans.
-				if typ != "" && typ != "ANY" && typ != "BOOLEAN" && typ != "NULL" {
+				if typ != "" && typ != "ANY" && typ != "BOOLEAN" && typ != "NULL" && !strings.Contains(typ, " | ") {
 					return fmt.Errorf("cypher: %s requires boolean operands, got %s", v.Op, titleCypherType(typ))
 				}
 			}
 		}
+		if v.Op == "+" {
+			left, right := inferStaticCypherType(s, v.L), inferStaticCypherType(s, v.R)
+			if left == "MAP" && right == "MAP" {
+				return fmt.Errorf("cypher: Type mismatch: expected List<T> but was Map")
+			}
+			if left == "MAP" && right == "STRING" || left == "STRING" && right == "MAP" {
+				return fmt.Errorf("cypher: Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime, DateTime, Vector or List<T> but was Map")
+			}
+		}
 		if v.Op == "||" {
 			left, right := inferStaticCypherType(s, v.L), inferStaticCypherType(s, v.R)
-			if left != "" && right != "" && left != "NULL" && right != "NULL" {
+			unknown := func(typ string) bool {
+				return typ == "" || typ == "ANY" || typ == "NULL" || strings.Contains(typ, " | ")
+			}
+			if !unknown(left) && !unknown(right) {
 				bothStrings := left == "STRING" && right == "STRING"
 				bothLists := strings.HasPrefix(left, "LIST<") && strings.HasPrefix(right, "LIST<")
 				if !bothStrings && !bothLists {

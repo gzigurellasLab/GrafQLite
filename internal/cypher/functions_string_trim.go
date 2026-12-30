@@ -45,7 +45,7 @@ func fnCypherTrim(name string, args []any) (any, error) {
 	}
 	text, ok := input.(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: %s() requires a string, got %s", name, describe(input))
+		return nil, typeError("%s() requires a string, got %s", name, describe(input))
 	}
 	var cutset string
 	if hasCharacters {
@@ -54,7 +54,7 @@ func fnCypherTrim(name string, args []any) (any, error) {
 		}
 		cutset, ok = characters.(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: %s() trim characters must be a string, got %s", name, describe(characters))
+			return nil, typeError("%s() trim characters must be a string, got %s", name, describe(characters))
 		}
 	} else {
 		cutset = " \t\n\r\v\f"

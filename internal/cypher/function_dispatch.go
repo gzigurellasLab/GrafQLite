@@ -123,7 +123,7 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 			}
 		}
 		if len(args) == 1 && !cypher25CompositeStringification(c) && isCompositeStringValue(args[0]) {
-			return nil, fmt.Errorf("cypher: toString() cannot convert %s to STRING", describe(args[0]))
+			return nil, typeError("toString() cannot convert %s to STRING", describe(args[0]))
 		}
 		return fnToString(args)
 	case "tostringornull":
@@ -141,7 +141,7 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 			return nil, nil
 		}
 		if isCompositeStringValue(args[0]) {
-			return nil, fmt.Errorf("cypher: string interpolation cannot convert %s to STRING", describe(args[0]))
+			return nil, typeError("string interpolation cannot convert %s to STRING", describe(args[0]))
 		}
 		return neo4jStringify(args[0]), nil
 	case "date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate":
