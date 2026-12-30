@@ -2,7 +2,9 @@ package boltserver
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,117 +148,37 @@ type databaseManagerView interface {
 	IsCompositeDatabase(name string) bool
 }
 
-func (s *Server) applyDatabaseLifecycleStates(result *cypher.Result) *cypher.Result {
-	if result == nil {
-		return result
-	}
+func (s *Server) applyDatabaseLifecycleStates(statuses []db.DatabaseStatus) []db.DatabaseStatus {
 	s.lifecycleMu.Lock()
-	states := make(map[string]databaseLifecycleState, len(s.lifecycleStates))
-	for name, state := range s.lifecycleStates {
-		states[name] = state
-	}
+	states := maps.Clone(s.lifecycleStates)
 	s.lifecycleMu.Unlock()
-	if s.manager != nil {
-		for _, status := range s.manager.DatabaseLifecycleStatuses() {
-			if _, exists := states[status.Database]; exists {
-				continue
-			}
+	if states == nil {
+		states = map[string]databaseLifecycleState{}
+	}
+	for _, status := range s.manager.DatabaseLifecycleStatuses() {
+		if _, exists := states[status.Database]; !exists {
 			states[status.Database] = databaseLifecycleState{
 				jobID: status.JobID, databaseType: status.DatabaseType,
 				requested: status.Requested, state: status.State, message: status.Message,
 			}
 		}
 	}
-	if len(states) == 0 {
-		return result
-	}
-	out := *result
-	out.Columns = append([]string(nil), result.Columns...)
-	out.Rows = cloneAdminRows(result.Rows)
-	out.RawRows = cloneAdminRows(result.RawRows)
-	columns := make(map[string]int, len(out.Columns))
-	for index, column := range out.Columns {
-		columns[strings.ToLower(column)] = index
-	}
-	nameIndex, hasName := columns["name"]
-	requestedIndex, hasRequested := columns["requestedstatus"]
-	currentIndex, hasCurrent := columns["currentstatus"]
-	messageIndex, hasMessage := columns["statusmessage"]
-	if !hasName {
-		return &out
-	}
-	seen := make(map[string]bool, len(states))
-	for rowIndex, row := range out.Rows {
-		if nameIndex >= len(row) {
-			continue
-		}
-		name := fmt.Sprint(row[nameIndex])
-		state, ok := states[name]
-		if !ok {
-			continue
-		}
-		seen[name] = true
-		applyLifecycleStateToRow(row, state, requestedIndex, hasRequested, currentIndex, hasCurrent, messageIndex, hasMessage)
-		out.Rows[rowIndex] = row
-		if rowIndex < len(out.RawRows) {
-			out.RawRows[rowIndex] = append([]any(nil), row...)
+	for index := range statuses {
+		if state, ok := states[statuses[index].Name]; ok {
+			state.applyTo(&statuses[index])
+			delete(states, statuses[index].Name)
 		}
 	}
-	for name, state := range states {
-		if seen[name] {
-			continue
-		}
-		row := make([]any, len(out.Columns))
-		for field, index := range columns {
-			switch field {
-			case "name":
-				row[index] = name
-			case "type":
-				row[index] = state.databaseType
-			case "aliases":
-				row[index] = []any{}
-			case "access":
-				row[index] = "read-write"
-			case "role":
-				row[index] = "primary"
-			case "writer":
-				row[index] = false
-			case "default":
-				row[index] = false
-			case "options":
-				row[index] = map[string]any{}
-			case "defaultlanguage":
-				row[index] = "CYPHER 5"
-			}
-		}
-		applyLifecycleStateToRow(row, state, requestedIndex, hasRequested, currentIndex, hasCurrent, messageIndex, hasMessage)
-		out.Rows = append(out.Rows, row)
-		out.RawRows = append(out.RawRows, append([]any(nil), row...))
+	for _, name := range slices.Sorted(maps.Keys(states)) {
+		status := db.DatabaseStatus{Name: name, Type: states[name].databaseType, Role: "primary"}
+		states[name].applyTo(&status)
+		statuses = append(statuses, status)
 	}
-	return &out
+	return statuses
 }
 
-func applyLifecycleStateToRow(row []any, state databaseLifecycleState, requestedIndex int, hasRequested bool, currentIndex int, hasCurrent bool, messageIndex int, hasMessage bool) {
-	if hasRequested && requestedIndex < len(row) {
-		row[requestedIndex] = state.requested
-	}
-	if hasCurrent && currentIndex < len(row) {
-		row[currentIndex] = state.state
-	}
-	if hasMessage && messageIndex < len(row) {
-		row[messageIndex] = state.message
-	}
-}
-
-func cloneAdminRows(rows [][]any) [][]any {
-	if rows == nil {
-		return nil
-	}
-	out := make([][]any, len(rows))
-	for index, row := range rows {
-		out[index] = append([]any(nil), row...)
-	}
-	return out
+func (state databaseLifecycleState) applyTo(status *db.DatabaseStatus) {
+	status.RequestedStatus, status.CurrentStatus, status.StatusMessage = state.requested, state.state, state.message
 }
 
 type databaseLifecycleJob struct {

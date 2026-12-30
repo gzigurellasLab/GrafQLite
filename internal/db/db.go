@@ -113,6 +113,7 @@ type DB struct {
 	graphType      graphTypeCatalog
 	schemaStore    schemaStore
 	info           DatabaseInfo
+	started        time.Time
 	writeLocks     *entityWriteLocks
 	planCacheMu    sync.RWMutex
 	explainedPlans map[string]struct{}
@@ -211,7 +212,7 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
-	database := &DB{ds: ds, databaseName: "gql", constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: tokens, catalog: catalog, graphType: graphType, schemaStore: store, info: info, writeLocks: newEntityWriteLocks(), explainedPlans: make(map[string]struct{})}
+	database := &DB{ds: ds, databaseName: "gql", constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: tokens, catalog: catalog, graphType: graphType, schemaStore: store, info: info, started: time.Now(), writeLocks: newEntityWriteLocks(), explainedPlans: make(map[string]struct{})}
 	database.readOnly.Store(readOnly)
 	return database, nil
 }

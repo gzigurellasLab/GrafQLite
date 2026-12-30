@@ -2927,7 +2927,7 @@ Native single-file backup and restore now use unique sibling staging files and n
 | Directory-backed application schema migrations | `UNSUPPORTED` | The migration runner intentionally rejects non-`.gqlite` paths; no live directory-backed migration API is declared or gate-tested |
 | `inner_product` vector similarity | `EXTENSION` | `TestSearchVectorUsesRequestedMetric`, `TestSearchVectorUsesRequestedMetricAcrossCachedTopologies`, and `tests/differential/neo4j/python/vector_score_parity.py` capability probe; Neo4j Community rejection is reported as `KNOWN GAP`, while GrafQLite's native ranking remains locally tested |
 | Embedded Cypher subset | `PARTIAL` | Strict TCK and differential corpus; Cypher 25 `FILTER WHERE <condition>` and `FILTER <condition>`, standalone `ORDER BY`/`OFFSET`/`LIMIT`, explicit `RETURN ALL`/`WITH ALL`, non-detaching `NODETACH DELETE`, and Cypher 5.24+ `SET n[$key] = value` dynamic property-key writes have local and real-Bolt execution coverage (`TestModernQueryPrefixesAndClauses`, `TestCypher25StandaloneOrderAndPageClauses`, `TestCypher25ExplicitAllQuantifierPreservesDuplicates`, `TestBoltCypher25ClausesAreVersionGatedAndExecute`, `TestDynamicPropertyKeySetUpdatesAndRemovesNodeAndRelationshipProperties`, `TestAuthenticatedDynamicTokenAuthorization`); unsupported syntax remains explicitly listed |
-| Optional Bolt compatibility endpoint | `SUPPORTED` | `TestBoltAgainstSingleFileDatabase` exercises create/open/query/close/reopen over the official driver, confirms `SHOW DATABASES` reports only the bound `gql` file, rejects cross-database `USE`, rejects standard/composite database creation and replacement without an opt-in catalog, and verifies no catalog/sidecar entries were created; `TestBoltAuthentication`, `tests/differential/bolt/test_tls.sh`, Python/JavaScript driver interop, and the blocking differential CI jobs provide additional protocol evidence |
+| Optional Bolt compatibility endpoint | `SUPPORTED` | `TestBoltAgainstSingleFileDatabase` exercises create/open/query/close/reopen over the official driver, confirms `SHOW DATABASES` reports the bound `gql` file and `system`, rejects cross-database `USE`, rejects standard/composite database creation and replacement without an opt-in catalog, and verifies no catalog/sidecar entries were created; `TestBoltAuthentication`, `tests/differential/bolt/test_tls.sh`, Python/JavaScript driver interop, and the blocking differential CI jobs provide additional protocol evidence |
 | Bolt/TLS/auth credential durability | `PARTIAL` | `TestBoltAuthentication`, `TestAuthCatalogPersistenceFailureIsReturned`, `tests/differential/bolt/test_tls.sh`, `tests/gates/security/bolt_security_gate.sh`, and CLI non-loopback bind guard; credential catalog writes use temp-file fsync, atomic rename, and directory fsync; certificate rotation and broader deployment policy remain operational concerns |
 | Deterministic result/order semantics | `PARTIAL` | `operations/determinism-contract.md`; differential corpus, `TestRepeatedOrderedQueryResultsAreDeterministic` (4096 nested-list rows repeated 8 times and after reopen, plus four unordered scans), `TestDeterministicResultsCoverGraphAndTypedValues` (nodes, relationships, paths, temporal/spatial values, nested maps/lists and null), `TestInMemoryScansAndNeighborsAreDeterministic`, `TestMarshalMutationsIsDeterministicForPropertyMaps`, and deterministic storage tests; broader benchmark-scale coverage remains required |
 | Schema migrations | `PARTIAL` | Native `.gqlite` only: `MigrateSingleFileSchema` validates contiguous DDL-only migrations, creates a pre-migration backup, applies on a copy, checks graph invariants/integrity, and atomically replaces the source; `TestMigrateSingleFileSchemaAppliesDDLAndKeepsBackup`, `TestMigrateSingleFileSchemaFailureLeavesSourceUntouched`, `TestMigrateSingleFileSchemaRejectsDataWrites`; user-authored Cypher migration commands and directory-backed migrations remain unsupported (`TestUserSchemaMigrationCommandsRemainUnsupported`) |
@@ -4389,6 +4389,10 @@ target names (`TestShowAliasesRedactsTargetsBeforeYieldAndWhere`,
 `SHOW DATABASE[S] [name]` now supports the corresponding single-database
 selector and direct `WHERE` filtering before `YIELD`/`RETURN`, also verified
 through Bolt by the same two focused tests.
+`SHOW DATABASES` has the columns of Neo4j 5.26 in Cypher 5 and those of 2026.x
+in Cypher 25, lists `system` for every user, and takes the name from a quoted
+name or a parameter (`TestShowDatabasesListsSystem`, `TestParseShowDatabases`,
+`TestSystemDatabaseIsVisibleToEveryUser`).
 For authenticated callers, `SHOW DATABASES` now filters rows using effective
 `ACCESS` and database-management grants, honors explicit `DENY ACCESS`, and
 handles composite-management grants separately from standard-database grants.
@@ -6607,7 +6611,7 @@ covered through authenticated Bolt in
 `ALTER DATABASE ... SET DEFAULT LANGUAGE CYPHER {5|25}` now persists per-
 database settings, applies them to ordinary local and composite-database
 queries, preserves explicit per-query `CYPHER` overrides, and exposes the value
-through `SHOW DATABASES YIELD defaultLanguage`. Setting a database's language
+through `CYPHER 25 SHOW DATABASES YIELD defaultLanguage`. Setting a database's language
 requires `SET DATABASE DEFAULT LANGUAGE`; composite databases require
 `ALTER COMPOSITE DATABASE`. Coverage is in
 `TestManagerDefaultCypherLanguagePersistsAndCanBeOverriddenPerQuery` and

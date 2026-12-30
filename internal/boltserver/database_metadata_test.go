@@ -318,20 +318,17 @@ func TestCreateOrReplaceDatabaseReplacesCatalogAndValidatesBeforeDrop(t *testing
 	if err != nil || !reflect.DeepEqual(rows.Rows, [][]any{{int64(0)}}) {
 		t.Fatalf("replacement retained the old graph: %#v err=%v", rows, err)
 	}
-	metadata := manager.ShowDatabases()
 	found := false
-	for _, row := range metadata.Rows {
-		if row[0] != "replace_me" {
+	for _, status := range manager.DatabaseStatuses() {
+		if status.Name != "replace_me" {
 			continue
 		}
 		found = true
-		if row[len(row)-1] != "CYPHER 25" {
-			t.Fatalf("replacement default language = %#v", row[len(row)-1])
+		if status.DefaultLanguage != "CYPHER 25" {
+			t.Fatalf("replacement default language = %#v", status.DefaultLanguage)
 		}
-		for index, column := range metadata.Columns {
-			if column == "options" && !reflect.DeepEqual(row[index], map[string]any{"txLogEnrichment": "DIFF"}) {
-				t.Fatalf("replacement options = %#v", row[index])
-			}
+		if !reflect.DeepEqual(status.Options, map[string]any{"txLogEnrichment": "DIFF"}) {
+			t.Fatalf("replacement options = %#v", status.Options)
 		}
 	}
 	if !found {
@@ -443,9 +440,9 @@ func TestCreateDatabaseFromLocalSeedArchive(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rows.Rows, [][]any{{"archive"}}) {
 		t.Fatalf("seeded graph = %#v err=%v", rows, err)
 	}
-	for _, row := range manager.ShowDatabases().Rows {
-		if row[0] == "seeded" {
-			options := row[11].(map[string]any)
+	for _, status := range manager.DatabaseStatuses() {
+		if status.Name == "seeded" {
+			options := status.Options
 			if _, persisted := options["seedURI"]; persisted || options["txLogEnrichment"] != "FULL" {
 				t.Fatalf("seed options persisted incorrectly: %#v", options)
 			}
@@ -832,9 +829,9 @@ func TestShowDefaultDatabaseAndAuthorization(t *testing.T) {
 	if err != nil || !handled || result.RowCount() != 1 || result.Rows[0][0] != "gql" {
 		t.Fatalf("SHOW DEFAULT DATABASE = %#v handled=%v err=%v", result, handled, err)
 	}
-	projected, handled, err := server.executeAdminQuery(`SHOW DEFAULT DATABASE YIELD name, default RETURN name AS database, default`)
-	if err != nil || !handled || !reflect.DeepEqual(projected.Columns, []string{"database", "default"}) ||
-		!reflect.DeepEqual(projected.Rows, [][]any{{"gql", true}}) {
+	projected, handled, err := server.executeAdminQuery(`SHOW DEFAULT DATABASE YIELD name, role RETURN name AS database, role`)
+	if err != nil || !handled || !reflect.DeepEqual(projected.Columns, []string{"database", "role"}) ||
+		!reflect.DeepEqual(projected.Rows, [][]any{{"gql", "primary"}}) {
 		t.Fatalf("projected SHOW DEFAULT DATABASE = %#v handled=%v err=%v", projected, handled, err)
 	}
 
@@ -1219,14 +1216,16 @@ func TestPromoteReplicaDatabaseProcedureMovesPrimaryAfterCommit(t *testing.T) {
 	if err == nil {
 		t.Fatal("query failure after promotion call was not reported")
 	}
-	var initialPlacement []any
-	for _, row := range manager.ShowDatabases().Rows {
-		if row[0] == "promotetarget" {
-			initialPlacement = row
-			break
+	placement := func() db.DatabaseStatus {
+		for _, status := range manager.DatabaseStatuses() {
+			if status.Name == "promotetarget" {
+				return status
+			}
 		}
+		return db.DatabaseStatus{}
 	}
-	if len(initialPlacement) == 0 || initialPlacement[4] == secondaryAddress || initialPlacement[5] != "primary" {
+	initialPlacement := placement()
+	if initialPlacement.Address == secondaryAddress || initialPlacement.Role != "primary" {
 		t.Fatalf("failed query changed replica promotion placement: %#v", initialPlacement)
 	}
 	result, err := session.Run(`CALL dbms.promoteReplicaDatabase('promotetarget', {})`, nil)
@@ -1237,14 +1236,8 @@ func TestPromoteReplicaDatabaseProcedureMovesPrimaryAfterCommit(t *testing.T) {
 		t.Fatalf("promote replica procedure: %v", err)
 	}
 
-	var databaseRow []any
-	for _, row := range manager.ShowDatabases().Rows {
-		if row[0] == "promotetarget" {
-			databaseRow = row
-			break
-		}
-	}
-	if len(databaseRow) == 0 || databaseRow[4] != secondaryAddress || databaseRow[5] != "primary" {
+	databaseRow := placement()
+	if databaseRow.Address != secondaryAddress || databaseRow.Role != "primary" {
 		t.Fatalf("promoted database placement = %#v; want remote server %q as primary", databaseRow, secondaryAddress)
 	}
 	dataSession := driver.NewSession(neo4j.SessionConfig{DatabaseName: "promotetarget"})
@@ -2538,7 +2531,7 @@ func TestShowAliasForDatabaseSelectorsAndFilters(t *testing.T) {
 	if err != nil || !handled || database.RowCount() != 1 || database.Rows[0][0] != "analytics" {
 		t.Fatalf("named SHOW DATABASE = %#v handled=%v err=%v", database, handled, err)
 	}
-	databaseFilter, handled, err := server.executeAdminQuery(`SHOW DATABASES WHERE name = 'analytics' RETURN name`)
+	databaseFilter, handled, err := server.executeAdminQuery(`SHOW DATABASES YIELD name WHERE name = 'analytics' RETURN name`)
 	if err != nil || !handled || !reflect.DeepEqual(databaseFilter.Columns, []string{"name"}) ||
 		!reflect.DeepEqual(databaseFilter.Rows, [][]any{{"analytics"}}) {
 		t.Fatalf("filtered SHOW DATABASES = %#v handled=%v err=%v", databaseFilter, handled, err)
