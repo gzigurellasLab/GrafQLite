@@ -178,6 +178,14 @@ func (s *InMemoryStorage) NodeCountByLabel(label string) int {
 	return 0
 }
 
+// RelCountByType reports how many relationships have the type.
+func (s *InMemoryStorage) RelCountByType(typ string) int {
+	if ids := s.byType.trees[typ]; ids != nil {
+		return ids.Len()
+	}
+	return 0
+}
+
 // PropPointCount reports how many nodes carry label and have Props[key] == value, using the secondary index for an
 // O(1)-ish estimate. Exposed so query planning can rank candidate starting points by selectivity without a full scan.
 func (s *InMemoryStorage) PropPointCount(label, key string, value any) int {

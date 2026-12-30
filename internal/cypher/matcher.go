@@ -145,6 +145,9 @@ func matchFromBoundRelationshipTargetScan(g *graph.Graph, ctx *EvalCtx, rows []r
 		nodeHasUsableIndexAccessForRow(g, ctx, rows[0], start) {
 		return nil, false, nil
 	}
+	if !fewNodesWithLabels(g, end.Labels) {
+		return nil, false, nil
+	}
 	var sources []*graph.Node
 	var sourceRows []row
 	sourceScannedRows := int64(0)
@@ -199,7 +202,10 @@ func matchFromBoundRelationshipTargetScan(g *graph.Graph, ctx *EvalCtx, rows []r
 		// one PROFILE is describing. Keep the selected adjacency expansion instead.
 		return nil, false, nil
 	}
-	if !preferBoundRelationshipTargetLabelScanWithInputRows(pattern, sources, targets, g, ctx.boundedTargetLabelScanAfterLimit, float64(len(sourceRows))) {
+	if !preferBoundRelationshipTargetLabelScanWithInputRows(pattern, len(sources), func(node *graph.Node) bool {
+		_, source := seenSources[node.ID]
+		return source
+	}, g, ctx.boundedTargetLabelScanAfterLimit, float64(len(sourceRows))) {
 		return nil, false, nil
 	}
 	probeSource := sources[0]

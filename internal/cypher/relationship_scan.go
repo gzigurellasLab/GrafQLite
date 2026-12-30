@@ -206,7 +206,6 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 	if !forced && plannerSchemaIndexAllowed(ctx, start.Var) && nodeHasUsableIndexAccessForRow(g, ctx, probeRow, start) {
 		return nil, false, nil
 	}
-	ids := relationshipTypeScanIDs(g, types)
 	if ctx.matchPatternHits != nil {
 		ctx.matchPatternHits.TypeScanTokenHits += int64(len(types))
 	}
@@ -216,6 +215,7 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 	if ctx.matchPatternHits != nil {
 		ctx.matchPatternHits.RelationshipTypeSelfLoop = selfLoopVariable
 	}
+	ids := relationshipTypeScanIDs(g, types)
 	// Resolve the requested type tokens once per scan, not once per row.
 	recordRelationshipScanTypeTokenHits(ctx, len(types))
 	var matched []matchFrame
@@ -472,23 +472,16 @@ func relationshipTypeScanCostCompetitive(g *graph.Graph, pattern Pattern, types 
 	return true
 }
 
-// preferBoundRelationshipTargetLabelScan matches Neo4j's measured access-path
+// preferBoundRelationshipTargetLabelScanWithInputRows matches Neo4j's measured access-path
 // crossover for a bound source and a very selective, statically labelled end.
 // Below five complete PIPELINED batches, direct adjacency expansion is kept;
 // above that boundary, scanning the small endpoint set and probing each bound
-// pair avoids enumerating a high-fanout adjacency list.
-func preferBoundRelationshipTargetLabelScan(pattern Pattern, sourceNodes, targetNodes []*graph.Node, g *graph.Graph) bool {
-	return preferBoundRelationshipTargetLabelScanAtBound(pattern, sourceNodes, targetNodes, g, false)
-}
-
-func preferBoundRelationshipTargetLabelScanAtBound(pattern Pattern, sourceNodes, targetNodes []*graph.Node, g *graph.Graph, afterLimit bool) bool {
-	return preferBoundRelationshipTargetLabelScanWithInputRows(pattern, sourceNodes, targetNodes, g, afterLimit, float64(len(sourceNodes)))
-}
-
-func preferBoundRelationshipTargetLabelScanWithInputRows(pattern Pattern, sourceNodes, targetNodes []*graph.Node, g *graph.Graph, afterLimit bool, inputRows float64) bool {
+// pair avoids enumerating a high-fanout adjacency list. The number of sources
+// counts different nodes, for which isSource returns true.
+func preferBoundRelationshipTargetLabelScanWithInputRows(pattern Pattern, sources int, isSource func(*graph.Node) bool, g *graph.Graph, afterLimit bool, inputRows float64) bool {
 	if g == nil || len(pattern.Elements) != 3 || pattern.PathSelector != "" || pattern.PathVar != "" || pattern.PathMode != "" ||
 		pattern.Prefix != nil || pattern.Quantified != nil || pattern.Where != nil ||
-		len(sourceNodes) == 0 || len(targetNodes) == 0 || len(targetNodes) > 10 {
+		sources == 0 {
 		return false
 	}
 	start, startOK := pattern.Elements[0].(NodeElem)
@@ -500,46 +493,11 @@ func preferBoundRelationshipTargetLabelScanWithInputRows(pattern Pattern, source
 		len(end.Labels) == 0 || end.LabelExpr != nil || len(end.DynamicLabels) != 0 || end.Where != nil || len(end.Props) != 0 {
 		return false
 	}
-	sources := make(map[uint64]struct{}, len(sourceNodes))
-	for _, node := range sourceNodes {
-		if node != nil {
-			sources[node.ID] = struct{}{}
-		}
-	}
-	targets := make(map[uint64]struct{}, len(targetNodes))
-	for _, node := range targetNodes {
-		if node != nil && nodeMatchesStaticLabels(node, end.Labels) {
-			targets[node.ID] = struct{}{}
-		}
-	}
-	if len(sources) == 0 || len(targets) == 0 {
+	if !fewNodesWithLabels(g, end.Labels) {
 		return false
 	}
-	seen := make(map[uint64]struct{})
-	var matchingRows int64
-	for _, typ := range relationship.Types {
-		for _, id := range g.RelIDsByType(typ) {
-			if _, duplicate := seen[id]; duplicate {
-				continue
-			}
-			seen[id] = struct{}{}
-			rel := g.Rel(id)
-			if rel == nil {
-				continue
-			}
-			left, right := rel.Start, rel.End
-			if relationship.Dir == DirIncoming {
-				left, right = right, left
-			}
-			if _, source := sources[left]; source {
-				if _, target := targets[right]; target {
-					matchingRows++
-				}
-			}
-		}
-	}
 	minimumRows := int64(5 * neo4jPipelinedProfileBatchSize)
-	if afterLimit || inputRows > float64(len(sources)) {
+	if afterLimit || inputRows > float64(sources) {
 		// Neo4j keeps adjacency expansion through 720 relationships after a
 		// row-multiplying boundary (LIMIT or duplicate input), then switches to
 		// endpoint-pair probing. The extra input rows must not scale this
@@ -548,7 +506,35 @@ func preferBoundRelationshipTargetLabelScanWithInputRows(pattern Pattern, source
 		// two- and three-copy UNWIND inputs.
 		minimumRows = neo4jBoundTargetDuplicateInputCrossover
 	}
+	toSource := graph.Incoming
+	if relationship.Dir == DirIncoming {
+		toSource = graph.Outgoing
+	}
+	var matchingRows int64
+	for _, target := range g.NodesByLabel(rarestLabel(g, end.Labels)) {
+		if !nodeMatchesStaticLabels(g.Node(target), end.Labels) {
+			continue
+		}
+		for _, typ := range distinctRelationshipTypes(relationship.Types) {
+			for _, rel := range g.Neighbors(target, toSource, typ) {
+				source := rel.Start
+				if toSource == graph.Outgoing {
+					source = rel.End
+				}
+				if node := g.Node(source); node != nil && isSource(node) {
+					matchingRows++
+				}
+			}
+		}
+	}
 	return matchingRows > minimumRows
+}
+
+// fewNodesWithLabels tells whether a pattern end has so few nodes that a scan
+// of them can be better than an expansion.
+func fewNodesWithLabels(g *graph.Graph, labels []string) bool {
+	count := nodesWithLabels(g, labels)
+	return count > 0 && count <= 10
 }
 
 // staticLabelCandidateCount uses the graph's exact token counts only when a
@@ -560,35 +546,7 @@ func staticLabelCandidateCount(g *graph.Graph, node NodeElem) (float64, bool) {
 		len(node.Props) > 0 || node.Where != nil {
 		return 0, false
 	}
-	candidates := g.NodesByLabel(node.Labels[0])
-	if len(node.Labels) == 1 {
-		return float64(len(candidates)), true
-	}
-	count := 0
-	for _, id := range candidates {
-		candidate := g.Node(id)
-		if candidate == nil || candidate.Deleted {
-			continue
-		}
-		matches := true
-		for _, required := range node.Labels[1:] {
-			found := false
-			for _, actual := range candidate.Labels {
-				if actual == required {
-					found = true
-					break
-				}
-			}
-			if !found {
-				matches = false
-				break
-			}
-		}
-		if matches {
-			count++
-		}
-	}
-	return float64(count), true
+	return float64(nodesWithLabels(g, node.Labels)), true
 }
 
 func relationshipScanTypes(g *graph.Graph, ctx *EvalCtx, relationship RelElem) ([]string, bool, bool) {
@@ -681,16 +639,9 @@ func distinctRelationshipTypes(types []string) []string {
 }
 
 func relationshipTypeScanCardinality(g *graph.Graph, relationshipTypes []string, direction Direction) float64 {
-	count := 0
-	for _, id := range relationshipTypeScanIDs(g, relationshipTypes) {
-		relationship := g.Rel(id)
-		if relationship == nil {
-			continue
-		}
-		count++
-		if direction == DirEither && relationship.Start != relationship.End {
-			count++
-		}
+	count := relationshipsOfTypes(g, relationshipTypes)
+	if direction == DirEither {
+		count += count - selfRelationships(g, relationshipTypes, nil)
 	}
 	return float64(count)
 }
@@ -724,18 +675,7 @@ func relationshipSelfLoopScanCardinality(
 			labels = append(labels, label)
 		}
 	}
-	count := 0
-	for _, id := range relationshipTypeScanIDs(g, relationshipTypes) {
-		rel := g.Rel(id)
-		if rel == nil || rel.Start != rel.End {
-			continue
-		}
-		node := g.Node(rel.Start)
-		if node != nil && nodeMatchesStaticLabels(node, labels) {
-			count++
-		}
-	}
-	return float64(count), true
+	return float64(selfRelationships(g, relationshipTypes, labels)), true
 }
 
 func relationshipTypeScanEstimatedRows(g *graph.Graph, relationshipTypes []string, direction Direction) float64 {

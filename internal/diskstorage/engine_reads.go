@@ -217,6 +217,9 @@ func (e *DiskStorageEngine) Publish() {}
 // NodeCountByLabel counts nodes carrying label by streaming scan.
 func (e *DiskStorageEngine) NodeCountByLabel(label string) int { return len(e.ScanNodesByLabel(label)) }
 
+// RelCountByType counts the relationships of a type by streaming scan.
+func (e *DiskStorageEngine) RelCountByType(typ string) int { return len(e.ScanRelsByType(typ)) }
+
 // PropPointCount counts nodes carrying label with Props[key] == value by streaming scan and comparing decoded values.
 func (e *DiskStorageEngine) PropPointCount(label, key string, value any) int {
 	n := 0

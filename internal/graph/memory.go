@@ -37,6 +37,7 @@ type InMemoryStorage struct {
 	// origin identifies the published version that the changed elements of all
 	// storages with the same origin refer to.
 	origin *int
+	stats  *statistics
 
 	nodeIndex propertyIndex
 	relIndex  propertyIndex
@@ -72,6 +73,7 @@ func newInMemory() *InMemoryStorage {
 		changedVectors: &btree.Set[uint64]{},
 		ann:            newAnnCache(),
 		origin:         new(int),
+		stats:          &statistics{},
 		textIndexMu:    &sync.Mutex{},
 		spatialMu:      &sync.Mutex{},
 	}

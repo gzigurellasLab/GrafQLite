@@ -63,6 +63,7 @@ type StorageEngine interface {
 	RelIDsByTypePropRange(typ, key, operator string, value any) []uint64
 	Publish()
 	NodeCountByLabel(label string) int
+	RelCountByType(typ string) int
 	PropPointCount(label, key string, value any) int
 
 	// Begin starts an atomic write transaction over this engine (see StorageTxn).

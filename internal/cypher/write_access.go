@@ -55,10 +55,7 @@ func checkNodeDelete(p Params, g *graph.Graph, id uint64, detach bool) error {
 	if err := checkNodeWrite(p, "DELETE", node.Labels); err != nil || !detach {
 		return err
 	}
-	for _, relationship := range g.Rels() {
-		if relationship.Start != id && relationship.End != id {
-			continue
-		}
+	for _, relationship := range g.Neighbors(id, graph.Either, "") {
 		if err := checkRelWrite(p, "DELETE", relationship.Type); err != nil {
 			return err
 		}
