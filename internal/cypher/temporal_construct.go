@@ -67,9 +67,6 @@ func (f temporalFields) number(name string, fallback, low, high int64, descripti
 
 // newTemporalFields checks the names of the fields for one of the functions.
 func newTemporalFields(function string, m map[string]any) (temporalFields, error) {
-	if len(m) == 0 {
-		return nil, argumentError("At least one temporal unit must be specified.")
-	}
 	fields := make(temporalFields, len(m))
 	for key, value := range m {
 		name, known := temporalFieldNames[strings.ToLower(key)]
@@ -130,6 +127,9 @@ func (f temporalFields) checkSelection() error {
 // temporalFromMap makes the value of date({…}), datetime({…}) and so on: the
 // date and the time that the map selects, changed by its other fields.
 func temporalFromMap(c *EvalCtx, function string, m map[string]any) (any, error) {
+	if len(m) == 0 {
+		return nil, argumentError("At least one temporal unit must be specified.")
+	}
 	fields, err := newTemporalFields(function, m)
 	if err != nil {
 		return nil, err

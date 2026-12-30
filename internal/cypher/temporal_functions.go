@@ -142,33 +142,6 @@ func fnDateTime(c *EvalCtx, args []any) (any, error) {
 	return temporalFrom("datetime", args[0])
 }
 
-// timezoneFromMap reads the "timezone" key ("+01:00" or "Z") into a fixed
-// zone, returning ok=false when absent or unparseable.
-func timezoneFromMap(m map[string]any) (*time.Location, bool) {
-	tz, ok := m["timezone"]
-	if !ok {
-		return nil, false
-	}
-	s, ok := tz.(string)
-	if !ok {
-		return nil, false
-	}
-	if s == "Z" || s == "z" {
-		return time.UTC, true
-	}
-	// Fixed offset such as "+02:05" or "-02:05:07" (seconds optional).
-	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
-		if sec, ok := parseOffset(s); ok {
-			return time.FixedZone("", sec), true
-		}
-	}
-	// Named IANA zone, e.g. "Europe/Stockholm".
-	if loc, err := time.LoadLocation(s); err == nil {
-		return loc, true
-	}
-	return nil, false
-}
-
 func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 	if len(args) > 0 && args[0] == nil || len(args) > 1 && args[1] == nil {
 		return nil, nil
