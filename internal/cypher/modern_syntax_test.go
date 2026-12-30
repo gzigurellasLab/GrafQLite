@@ -6090,14 +6090,14 @@ func TestCharacterLengthAliasesInBothLanguages(t *testing.T) {
 
 func TestCypher25VectorMetricFunctionsAndCatalog(t *testing.T) {
 	result, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN
-		vector_dimension_count([1, 2, 3]),
-		vector_distance([1, 2, 3], [1, 2, 4], EUCLIDEAN),
-		vector_distance([1, 2, 3], [1, 2, 4], EUCLIDEAN_SQUARED),
-		vector_distance([1, 2, 3], [1, 2, 4], MANHATTAN),
-		vector_distance([1, 2, 3], [1, 2, 4], COSINE),
-		vector_distance([1, 2], [3, 4], DOT),
-		vector_distance([1, 2, 3], [1, 2, 4], HAMMING),
-		vector_norm([3, 4], EUCLIDEAN), vector_norm([3, 4], MANHATTAN)`))
+		vector_dimension_count(vector([1, 2, 3], 3, INTEGER64)),
+		vector_distance(vector([1, 2, 3], 3, INTEGER64), vector([1, 2, 4], 3, INTEGER64), EUCLIDEAN),
+		vector_distance(vector([1, 2, 3], 3, INTEGER64), vector([1, 2, 4], 3, INTEGER64), EUCLIDEAN_SQUARED),
+		vector_distance(vector([1, 2, 3], 3, INTEGER64), vector([1, 2, 4], 3, INTEGER64), MANHATTAN),
+		vector_distance(vector([1, 2, 3], 3, INTEGER64), vector([1, 2, 4], 3, INTEGER64), COSINE),
+		vector_distance(vector([1, 2], 2, INTEGER64), vector([3, 4], 2, INTEGER64), DOT),
+		vector_distance(vector([1, 2, 3], 3, INTEGER64), vector([1, 2, 4], 3, INTEGER64), HAMMING),
+		vector_norm(vector([3, 4], 2, INTEGER64), EUCLIDEAN), vector_norm(vector([3, 4], 2, INTEGER64), MANHATTAN)`))
 	if err != nil || len(result.Rows) != 1 {
 		t.Fatalf("vector metric functions failed: %#v, err=%v", result, err)
 	}
@@ -6109,15 +6109,15 @@ func TestCypher25VectorMetricFunctionsAndCatalog(t *testing.T) {
 	if !ok || cosine <= 0 || cosine >= 0.01 {
 		t.Fatalf("cosine vector distance = %#v", row[4])
 	}
-	nullResult, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN vector_distance(null, [1], COSINE), vector_norm(null, EUCLIDEAN), vector_dimension_count(null)`))
+	nullResult, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN vector_distance(null, vector([1], 1, INTEGER64), COSINE), vector_norm(null, EUCLIDEAN), vector_dimension_count(null)`))
 	if err != nil || !reflect.DeepEqual(nullResult.Rows, [][]any{{nil, nil, nil}}) {
 		t.Fatalf("vector null semantics = %#v, err=%v", nullResult.Rows, err)
 	}
 	for _, query := range []string{
-		`CYPHER 25 RETURN vector_distance([1], [1, 2], EUCLIDEAN)`,
-		`CYPHER 25 RETURN vector_distance([1], [1], JACCARD)`,
-		`CYPHER 25 RETURN vector_norm([1], COSINE)`,
-		`CYPHER 25 RETURN vector_dimension_count([1, "x"])`,
+		`CYPHER 25 RETURN vector_distance(vector([1], 1, INTEGER64), vector([1, 2], 2, INTEGER64), EUCLIDEAN)`,
+		`CYPHER 25 RETURN vector_distance(vector([1], 1, INTEGER64), vector([1], 1, INTEGER64), JACCARD)`,
+		`CYPHER 25 RETURN vector_norm(vector([1], 1, INTEGER64), COSINE)`,
+		`CYPHER 25 RETURN vector_dimension_count([1, 2])`,
 	} {
 		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil {
 			t.Errorf("invalid vector function call succeeded: %s", query)

@@ -30,6 +30,18 @@ func titleCypherType(typ string) string {
 		return "Point"
 	case "DATE":
 		return "Date"
+	case "TIME":
+		return "Time"
+	case "DATETIME":
+		return "DateTime"
+	case "NODE":
+		return "Node"
+	case "RELATIONSHIP":
+		return "Relationship"
+	case "PATH":
+		return "Path"
+	case "VECTOR":
+		return "Vector"
 	case "LIST<ANY>":
 		return "List<T>"
 	}
@@ -88,7 +100,11 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		}
 	case VarExpr:
 		if scope != nil {
-			return scope.vars[value.Name].cypherType
+			variable := scope.vars[value.Name]
+			if variable.cypherType != "" {
+				return variable.cypherType
+			}
+			return map[string]string{"node": "NODE", "rel": "RELATIONSHIP", "path": "PATH", "map": "MAP"}[variable.kind]
 		}
 	case ListExpr:
 		if len(value.Elems) == 0 {
@@ -317,11 +333,10 @@ func checkArgTypes(s *semScope, c CallExpr) error {
 			}
 		}
 	}
-	kind := staticKind(s, c.Args[0])
-	if kind == "" {
-		return nil
+	if err := checkArgumentTypes(s, c); err != nil {
+		return err
 	}
-	switch c.Name {
+	switch kind := staticKind(s, c.Args[0]); c.Name {
 	case "length":
 		if kind == "node" || kind == "rel" {
 			return fmt.Errorf("cypher: length() requires a path or string, not %s", kind)
