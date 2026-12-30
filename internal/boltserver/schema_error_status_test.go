@@ -76,6 +76,8 @@ func TestSchemaErrorStatuses(t *testing.T) {
 			"22NBG: Invalid vector coordinates. The vector coordinates must be finite, but are [1.0, 1.0E300]."},
 		{"CALL db.index.vector.queryRelationships('xv', 1, [1.0])", "52N16 error: procedure exception - invalid procedure argument list. Invalid arguments to procedure.",
 			"52N36: Invalid argument `xv` for `indexName` on procedure index.vector.queryRelationships(). The expected format of `indexName` is outlined in the an index on relationships API documentation."},
+		{"CALL db.index.fulltext.queryNodes('nope', 'x')", "52N37 error: procedure exception - procedure execution error. Execution of the procedure db.index.fulltext.queryNodes() failed.",
+			"52U00: Execution of the procedure db.index.fulltext.queryNodes() failed due to java.lang.IllegalArgumentException: There is no such fulltext schema index: nope."},
 	} {
 		err := runForError(t, driver, "gql", "CYPHER 25 "+test.query)
 		if err == nil {

@@ -25,7 +25,7 @@ type IndexError struct {
 
 func (e *IndexError) Error() string { return e.Message }
 
-// GQLStatus returns the status of the error.
+// GQLStatus returns the status of the error, or nil if it has none.
 func (e *IndexError) GQLStatus() *gqlstatus.Status { return e.status }
 
 // searchRead is a SEARCH as it is written.
