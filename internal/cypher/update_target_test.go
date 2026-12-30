@@ -18,7 +18,7 @@ func TestSetAndRemoveTargets(t *testing.T) {
 		"SET {b: {c: n}}.b.c.a = 1":                    "map[a:1 k:1]",
 		"SET startNode(r).a = 1, endNode(r)['b'] = 2":  "map[a:1 k:1]",
 		"SET null.a = 1":                               "map[k:1]",
-		"SET n.b.c = 1":                                "map[k:1]",
+		"SET n.b.c.d = 1":                              "map[k:1]",
 		"REMOVE n['k']":                                "map[]",
 		"REMOVE n['k' + '']":                           "map[]",
 		"REMOVE n['b']":                                "map[k:1]",

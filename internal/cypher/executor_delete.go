@@ -16,7 +16,7 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				continue
 			}
 			if it.RemoveProp {
-				key, err := updatedKey(ctx, r, "REMOVE", it.Key, it.DynamicKey)
+				key, err := updatedKey(ctx, r, it.Key, it.DynamicKey)
 				if err != nil {
 					return err
 				}
@@ -40,12 +40,12 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 					g.RemoveRelProp(t.ID, key)
 					ctx.recordDBHits(1)
 				default:
-					return fmt.Errorf("cypher: REMOVE property target must be a node or relationship, got %s", describe(tv))
+					return notAnEntity(tv)
 				}
 			} else {
 				n, ok := tv.(*graph.Node)
 				if !ok {
-					return fmt.Errorf("cypher: REMOVE label target must be a node, got %s", describe(tv))
+					return notANode(tv)
 				}
 				if err := checkNodeWrite(ctx.params, "REMOVE LABEL", n.Labels, it.Labels...); err != nil {
 					return err

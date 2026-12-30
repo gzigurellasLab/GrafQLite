@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -239,7 +240,11 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		return true
 	}
 	query, _ := fieldAt(ps, 0).(string)
-	cs.setCurrentQuery(query)
+	params := cypher.Params{}
+	if m, ok := fieldAt(ps, 1).(map[string]any); ok {
+		params = bolt.NormalizeValue(m).(map[string]any)
+	}
+	cs.setCurrentQuery(query, maps.Clone(params))
 	cs.queryID = fmt.Sprintf("query-%d", s.querySequence.Add(1))
 	cs.queryStarted = time.Now().UTC()
 	if implicitTransaction {
@@ -259,10 +264,6 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 		cs.txMetadata = map[string]any{}
 	}
 	s.updateConnection(cs)
-	params := cypher.Params{}
-	if m, ok := fieldAt(ps, 1).(map[string]any); ok {
-		params = bolt.NormalizeValue(m).(map[string]any)
-	}
 	if reloadTLS := s.configuredTLSReloader(); reloadTLS != nil {
 		params[cypher.DatabaseTLSReloadParam] = reloadTLS
 	}
@@ -334,6 +335,16 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, chosen boltVersion,
 	}
 	params["__gql.currentQuery"] = query
 	params["__gql.connections"] = s.visibleConnections(cs)
+	params[db.ActiveLockCountParam] = func(name, transactionID string) int64 {
+		database := s.db
+		if s.manager != nil {
+			database, _ = s.manager.Get(name)
+		}
+		if database == nil {
+			return 0
+		}
+		return int64(len(database.ListActiveLocks(transactionID)))
+	}
 	params["__gql.listTransactions"] = func() ([][]any, error) {
 		rows := make([][]any, 0)
 		for _, connection := range s.visibleConnections(cs) {

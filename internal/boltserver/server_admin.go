@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/url"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -3578,7 +3577,7 @@ func (s *Server) showFunctionsExecutable(requester *connState, query string, mat
 		result, handled, err := s.showPipelineWithSelectedDatabase(requester, query, prefix, filtered, nil)
 		return result, handled, err
 	}
-	return defaultShowView(filtered, "FUNCTIONS"), true, nil
+	return db.DefaultShowView(filtered, "FUNCTIONS"), true, nil
 }
 
 func (s *Server) filterExecutableUserFunctions(catalog *cypher.Result, roles []string, principal string) *cypher.Result {
@@ -3719,22 +3718,6 @@ func functionRolesAllow(value any, userRoles []string) bool {
 	return false
 }
 
-// defaultShowView keeps the columns that a SHOW command has without YIELD.
-func defaultShowView(catalog *cypher.Result, noun string) *cypher.Result {
-	result := &cypher.Result{Columns: cypher.ShowDefaultColumns(noun)}
-	for _, row := range catalog.Rows {
-		values := make([]any, len(result.Columns))
-		for i, column := range result.Columns {
-			if at := slices.Index(catalog.Columns, column); at >= 0 && at < len(row) {
-				values[i] = row[at]
-			}
-		}
-		result.Rows = append(result.Rows, values)
-		result.RawRows = append(result.RawRows, values)
-	}
-	return result
-}
-
 func (s *Server) showProceduresExecutable(requester *connState, query string, match []string) (*cypher.Result, bool, error) {
 	targetName := ""
 	if len(match) > 2 {
@@ -3789,7 +3772,7 @@ func (s *Server) showProceduresExecutable(requester *connState, query string, ma
 		result, handled, err := s.showPipelineWithSelectedDatabase(requester, query, prefix, filtered, nil)
 		return result, handled, err
 	}
-	return defaultShowView(filtered, "PROCEDURES"), true, nil
+	return db.DefaultShowView(filtered, "PROCEDURES"), true, nil
 }
 
 func filterExecutableProcedures(catalog *cypher.Result, roles []string, kind string, showRoles bool) *cypher.Result {
