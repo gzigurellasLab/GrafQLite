@@ -222,12 +222,12 @@ func (d *DB) commitSchema(schema *workingSchema) error {
 	}
 	// Other transactions can have committed data since the command ran.
 	if !reflect.DeepEqual(current.constraints, next.constraints) {
-		if err := validateConstraints(d.ds.Graph(), next.constraints); err != nil {
+		if err := validateConstraints(everythingIn(d.ds.Graph()), next.constraints); err != nil {
 			return err
 		}
 	}
 	if !reflect.DeepEqual(current.graphType, next.graphType) {
-		if err := validateGraphType(d.ds.Graph(), next.graphType); err != nil {
+		if err := validateGraphType(everythingIn(d.ds.Graph()), next.graphType); err != nil {
 			return err
 		}
 	}

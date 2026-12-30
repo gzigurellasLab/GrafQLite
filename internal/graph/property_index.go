@@ -48,9 +48,69 @@ func postingLess(a, b posting) bool {
 func newPosting(value any, id uint64) posting {
 	found := posting{family: propertyValueFamily(value), value: value, id: id}
 	if found.family == 0 {
-		found.encoded = string(valueKey(value))
+		found.encoded = string(appendComparable(nil, value, false))
 	}
 	return found
+}
+
+// sameValue returns whether the order has two postings next to each other.
+func (p posting) sameValue(other posting) bool {
+	p.id, other.id = 0, 0
+	return !postingLess(p, other) && !postingLess(other, p)
+}
+
+// seekable returns whether all values that can be equal to the bound have its
+// place in the order. Null in a list can be equal to any value.
+func seekable(bound any) bool {
+	switch bound := bound.(type) {
+	case bool, UUID, SpatialValue:
+		return true
+	case []any:
+		return !slices.ContainsFunc(bound, func(item any) bool {
+			switch item.(type) {
+			case bool, int64, float64, string:
+				return false
+			}
+			return true
+		})
+	}
+	return propertyValueFamily(bound) != 0
+}
+
+// withProperties returns the elements that have the same values as an element
+// for some of the named properties: all elements with the same values for all
+// of them, and perhaps others. It reads the properties in turn, so that one
+// with few elements limits the work.
+func (x *propertyIndex) withProperties(token string, names []string, properties Properties) []uint64 {
+	type cursor struct {
+		postings btree.IterG[posting]
+		start    posting
+		ids      []uint64
+	}
+	cursors := make([]*cursor, len(names))
+	for i, name := range names {
+		tree := x.trees[propertyKey{token, name}]
+		if tree == nil {
+			return nil
+		}
+		cursors[i] = &cursor{postings: tree.Iter(), start: newPosting(properties[name], 0)}
+		if !cursors[i].postings.Seek(cursors[i].start) {
+			return nil
+		}
+	}
+	for len(cursors) > 0 {
+		for _, c := range cursors {
+			entry := c.postings.Item()
+			if !entry.sameValue(c.start) {
+				return c.ids
+			}
+			c.ids = append(c.ids, entry.id)
+			if !c.postings.Next() {
+				return c.ids
+			}
+		}
+	}
+	return nil
 }
 
 func newPostings() *btree.BTreeG[posting] {
@@ -160,10 +220,10 @@ func (x *propertyIndex) equal(token, property string, bound any) []uint64 {
 		return nil
 	}
 	var ids []uint64
-	family := propertyValueFamily(bound)
-	if family != 0 {
-		tree.Ascend(posting{family: family, value: bound}, func(entry posting) bool {
-			if entry.family != family || !indexValuesEqual(entry.value, bound) {
+	if seekable(bound) {
+		start := newPosting(bound, 0)
+		tree.Ascend(start, func(entry posting) bool {
+			if !entry.sameValue(start) {
 				return false
 			}
 			ids = append(ids, entry.id)

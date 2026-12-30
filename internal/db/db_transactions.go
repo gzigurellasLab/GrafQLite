@@ -101,10 +101,7 @@ func (d *DB) commitWorkingWithAccessHeld(txn *WorkingTxn) error {
 	}
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
-	if err := validateConstraints(txn.Work, d.constraints); err != nil {
-		return err
-	}
-	if err := validateGraphType(txn.Work, d.graphType); err != nil {
+	if err := validateWrite(txn.Before, txn.Work, d.constraints, d.graphType); err != nil {
 		return err
 	}
 	return d.commitTxWithChangeCapture(txn.BaseLSN, txn.Before, txn.Work, mutations)

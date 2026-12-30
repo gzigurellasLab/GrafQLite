@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2137,7 +2138,7 @@ func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.
 			return &cypher.Result{}, true, fmt.Errorf("constraint %q already exists", constraint.Name)
 		}
 	}
-	if err := validateGraphType(d.ds.Graph(), next); err != nil {
+	if err := validateGraphType(everythingIn(d.ds.Graph()), next); err != nil {
 		return &cypher.Result{}, true, commandErrorf(constraintCreationFailed, "graph type schema creation failed: %v", err)
 	}
 	if constraintsChanged {
@@ -3251,8 +3252,16 @@ func dropGraphTypeText(specification string, drops []string) string {
 	return strings.Join(kept, ", ")
 }
 
-func validateGraphType(g *graph.Graph, catalog graphTypeCatalog) error {
-	for _, node := range g.Nodes() {
+func (c graphTypeCatalog) empty() bool {
+	return len(c.Nodes) == 0 && len(c.Relationships) == 0 && len(c.Constraints) == 0
+}
+
+func validateGraphType(w written, catalog graphTypeCatalog) error {
+	if catalog.empty() {
+		return nil
+	}
+	g := w.graph
+	for _, node := range w.nodes {
 		if node.Deleted {
 			continue
 		}
@@ -3270,7 +3279,7 @@ func validateGraphType(g *graph.Graph, catalog graphTypeCatalog) error {
 			}
 		}
 	}
-	for _, rel := range g.Rels() {
+	for _, rel := range withIncident(w) {
 		if rel.Deleted {
 			continue
 		}
@@ -3298,12 +3307,12 @@ func validateGraphType(g *graph.Graph, catalog graphTypeCatalog) error {
 		}
 	}
 	for _, element := range catalog.Nodes {
-		if err := validateGraphTypeUniqueness(g.Nodes(), "NODE", element.Name, element.Properties, catalog.Constraints); err != nil {
+		if err := validateGraphTypeUniqueness(w, false, element.Name, element.Properties, catalog.Constraints); err != nil {
 			return err
 		}
 	}
 	for _, element := range catalog.Relationships {
-		if err := validateRelationshipGraphTypeUniqueness(g.Rels(), element.Name, element.Properties, catalog.Constraints); err != nil {
+		if err := validateGraphTypeUniqueness(w, true, element.Name, element.Properties, catalog.Constraints); err != nil {
 			return err
 		}
 	}
@@ -3312,7 +3321,7 @@ func validateGraphType(g *graph.Graph, catalog graphTypeCatalog) error {
 		if len(constraint.Properties) == 1 && (declaration.Required || declaration.Type != "") {
 			declaration.Name = constraint.Properties[0]
 			if constraint.EntityType == "NODE" {
-				for _, node := range g.Nodes() {
+				for _, node := range w.nodes {
 					if node != nil && !node.Deleted && hasLabel(node.Labels, constraint.Element) {
 						if err := validateGraphTypeProperties("node", constraint.Element, node.ID, node.Props, []graphTypeProperty{declaration}); err != nil {
 							return err
@@ -3320,7 +3329,7 @@ func validateGraphType(g *graph.Graph, catalog graphTypeCatalog) error {
 					}
 				}
 			} else if constraint.EntityType == "RELATIONSHIP" {
-				for _, rel := range g.Rels() {
+				for _, rel := range w.rels {
 					if rel != nil && !rel.Deleted && rel.Type == constraint.Element {
 						if err := validateGraphTypeProperties("relationship", constraint.Element, rel.ID, rel.Props, []graphTypeProperty{declaration}); err != nil {
 							return err
@@ -3330,17 +3339,40 @@ func validateGraphType(g *graph.Graph, catalog graphTypeCatalog) error {
 			}
 		}
 		if constraint.EntityType == "NODE" && !hasGraphTypeElement(catalog.Nodes, constraint.Element) {
-			if err := validateGraphTypeUniqueness(g.Nodes(), "NODE", constraint.Element, nil, []graphTypeConstraint{constraint}); err != nil {
+			if err := validateGraphTypeUniqueness(w, false, constraint.Element, nil, []graphTypeConstraint{constraint}); err != nil {
 				return err
 			}
 		}
 		if constraint.EntityType == "RELATIONSHIP" && !hasGraphTypeElement(catalog.Relationships, constraint.Element) {
-			if err := validateRelationshipGraphTypeUniqueness(g.Rels(), constraint.Element, nil, []graphTypeConstraint{constraint}); err != nil {
+			if err := validateGraphTypeUniqueness(w, true, constraint.Element, nil, []graphTypeConstraint{constraint}); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// withIncident returns the written relationships and those of the written nodes,
+// whose labels they depend on.
+func withIncident(w written) []*graph.Relationship {
+	if !w.partly {
+		return w.rels
+	}
+	seen := map[uint64]bool{}
+	var found []*graph.Relationship
+	add := func(relationships []*graph.Relationship) {
+		for _, relationship := range relationships {
+			if !seen[relationship.ID] {
+				seen[relationship.ID] = true
+				found = append(found, relationship)
+			}
+		}
+	}
+	add(w.rels)
+	for _, node := range w.nodes {
+		add(w.graph.Neighbors(node.ID, graph.Either, ""))
+	}
+	return found
 }
 
 func hasGraphTypeElement(elements []graphTypeElement, name string) bool {
@@ -3352,58 +3384,17 @@ func hasGraphTypeElement(elements []graphTypeElement, name string) bool {
 	return false
 }
 
-func validateGraphTypeUniqueness(nodes []*graph.Node, entityType, label string, properties []graphTypeProperty, constraints []graphTypeConstraint) error {
-	for _, property := range properties {
-		if !property.Unique && !property.Key {
-			continue
-		}
-		key := property.Name
-		if err := validateNodeUniqueProperties(nodes, label, []string{key}, property.Key); err != nil {
-			return err
-		}
-	}
-	for _, constraint := range constraints {
-		if constraint.EntityType == entityType && constraint.Element == label && (constraint.Key || constraint.Unique) {
-			if err := validateNodeUniqueProperties(nodes, label, constraint.Properties, constraint.Key); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func validateNodeUniqueProperties(nodes []*graph.Node, label string, keys []string, required bool) error {
-	seen := map[string]uint64{}
-	for _, node := range nodes {
-		if node == nil || node.Deleted || !hasLabel(node.Labels, label) {
-			continue
-		}
-		value, complete := uniqueKey(node.Props, keys, true)
-		if !complete {
-			if required {
-				return fmt.Errorf("graph type violation: node :%s requires key properties %v", label, keys)
-			}
-			continue
-		}
-		if prior, ok := seen[value]; ok && prior != node.ID {
-			return fmt.Errorf("graph type violation: duplicate unique properties %v on node :%s", keys, label)
-		}
-		seen[value] = node.ID
-	}
-	return nil
-}
-
-func validateRelationshipGraphTypeUniqueness(rels []*graph.Relationship, typ string, properties []graphTypeProperty, constraints []graphTypeConstraint) error {
+func validateGraphTypeUniqueness(w written, relationships bool, token string, properties []graphTypeProperty, constraints []graphTypeConstraint) error {
 	for _, property := range properties {
 		if property.Unique || property.Key {
-			if err := validateRelUniqueProperties(rels, typ, []string{property.Name}, property.Key); err != nil {
+			if err := validateUniqueProperties(w, relationships, token, []string{property.Name}, property.Key); err != nil {
 				return err
 			}
 		}
 	}
 	for _, constraint := range constraints {
-		if constraint.EntityType == "RELATIONSHIP" && constraint.Element == typ && (constraint.Key || constraint.Unique) {
-			if err := validateRelUniqueProperties(rels, typ, constraint.Properties, constraint.Key); err != nil {
+		if (constraint.EntityType == "RELATIONSHIP") == relationships && constraint.Element == token && (constraint.Key || constraint.Unique) {
+			if err := validateUniqueProperties(w, relationships, token, constraint.Properties, constraint.Key); err != nil {
 				return err
 			}
 		}
@@ -3411,23 +3402,22 @@ func validateRelationshipGraphTypeUniqueness(rels []*graph.Relationship, typ str
 	return nil
 }
 
-func validateRelUniqueProperties(rels []*graph.Relationship, typ string, keys []string, required bool) error {
-	seen := map[string]uint64{}
-	for _, rel := range rels {
-		if rel == nil || rel.Deleted || rel.Type != typ {
-			continue
-		}
-		value, complete := uniqueKey(rel.Props, keys, true)
-		if !complete {
+func validateUniqueProperties(w written, relationships bool, token string, names []string, required bool) error {
+	entity, constraint := "node", uniqueConstraint{EntityType: "NODE", Label: token}
+	if relationships {
+		entity, constraint.EntityType = "relationship", "RELATIONSHIP"
+	}
+	equal := duplicates{written: w, relationships: relationships, token: token, properties: names, equalNaN: true}
+	for _, element := range constraint.elements(w) {
+		if slices.ContainsFunc(names, func(name string) bool { return element.properties[name] == nil }) {
 			if required {
-				return fmt.Errorf("graph type violation: relationship :%s requires key properties %v", typ, keys)
+				return fmt.Errorf("graph type violation: %s :%s requires key properties %v", entity, token, names)
 			}
 			continue
 		}
-		if prior, ok := seen[value]; ok && prior != rel.ID {
-			return fmt.Errorf("graph type violation: duplicate unique properties %v on relationship :%s", keys, typ)
+		if _, exists := equal.of(element); exists {
+			return fmt.Errorf("graph type violation: duplicate unique properties %v on %s :%s", names, entity, token)
 		}
-		seen[value] = rel.ID
 	}
 	return nil
 }
