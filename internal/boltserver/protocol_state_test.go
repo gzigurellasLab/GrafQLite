@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,14 @@ type boltAnswer struct {
 
 func dialBolt(t *testing.T, server *Server) *boltClient {
 	t.Helper()
+	client := connectBolt(t, server, 0)
+	client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1", "scheme": "none"})
+	return client
+}
+
+// connectBolt opens a connection with a minor version of Bolt 5.
+func connectBolt(t *testing.T, server *Server, minor byte) *boltClient {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -42,14 +51,13 @@ func dialBolt(t *testing.T, server *Server) *boltClient {
 	t.Cleanup(func() { conn.Close() })
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
 	client := &boltClient{t: t, conn: conn, reader: bufio.NewReader(conn)}
-	if _, err := conn.Write(append(append([]byte{}, handshakeMagic[:]...), 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); err != nil {
+	if _, err := conn.Write(append(append([]byte{}, handshakeMagic[:]...), 0, 0, minor, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	version := make([]byte, 4)
-	if _, err := client.reader.Read(version); err != nil || version[3] != 5 {
+	if _, err := client.reader.Read(version); err != nil || version[3] != 5 || version[2] != minor {
 		t.Fatalf("handshake version = %v, %v", version, err)
 	}
-	client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1", "scheme": "none"})
 	return client
 }
 
@@ -143,6 +151,8 @@ func TestMessageInTheWrongStateClosesTheConnection(t *testing.T) {
 		"begin in a transaction":       {begin, msgBegin, []any{map[string]any{}}, "IN_TRANSACTION"},
 		"run with an unread result":    {run, msgRun, []any{"RETURN 2", map[string]any{}, map[string]any{}}, "AUTO_COMMIT"},
 		"begin with an unread result":  {run, msgBegin, []any{map[string]any{}}, "AUTO_COMMIT"},
+		"second hello":                 {nil, msgHello, []any{map[string]any{}}, "READY"},
+		"route in a transaction":       {begin, msgRoute, []any{map[string]any{}, []any{}, map[string]any{}}, "IN_TRANSACTION"},
 		"commit with an unread result": {run, msgCommit, nil, "AUTO_COMMIT"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -159,6 +169,88 @@ func TestMessageInTheWrongStateClosesTheConnection(t *testing.T) {
 				t.Errorf("the connection is still open: %v", err)
 			}
 		})
+	}
+}
+
+// The answers are those of Neo4j 5.26.31.
+func TestLogoffChangesTheUser(t *testing.T) {
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	server := NewServerWithAuth(database, "graphdb 1.0", "neo4j", "password")
+	admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "gql"}
+	if _, _, err := server.executeAdminQueryWithParams(admin, "CREATE USER ada SET PASSWORD 'lovelace1' CHANGE NOT REQUIRED", nil); err != nil {
+		t.Fatal(err)
+	}
+	logon := func(user, password string) map[string]any {
+		return map[string]any{"scheme": "basic", "principal": user, "credentials": password}
+	}
+	open := func() *boltClient {
+		client := connectBolt(t, server, 7)
+		client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1"})
+		client.expect(msgSuccess, msgLogon, logon("neo4j", "password"))
+		return client
+	}
+	currentUser := func(client *boltClient) any {
+		client.run(msgSuccess, "SHOW CURRENT USER YIELD user")
+		return client.expect(msgSuccess, msgPullAll, map[string]any{"n": int64(-1)}).records[0][0]
+	}
+
+	client := open()
+	client.expect(msgSuccess, msgLogoff)
+	client.expect(msgSuccess, msgLogon, logon("ada", "lovelace1"))
+	if user := currentUser(client); user != "ada" {
+		t.Errorf("user after the second LOGON = %v", user)
+	}
+	for _, message := range [][]any{{msgRun, "RETURN 1", map[string]any{}, map[string]any{}}, {msgBegin, map[string]any{}}, {msgReset}, {msgLogoff}} {
+		client := open()
+		client.expect(msgSuccess, msgLogoff)
+		if answer := client.expect(msgFailure, message[0].(byte), message[1:]...); answer.meta["neo4j_code"] != "Neo.ClientError.Request.Invalid" {
+			t.Errorf("0x%02X after LOGOFF: %v", message[0], answer.meta)
+		}
+		if _, err := client.reader.ReadByte(); err != io.EOF {
+			t.Errorf("0x%02X after LOGOFF: the connection is still open: %v", message[0], err)
+		}
+	}
+	client = open()
+	client.expect(msgSuccess, msgLogoff)
+	if answer := client.expect(msgFailure, msgLogon, logon("neo4j", "wrong")); answer.meta["neo4j_code"] != "Neo.ClientError.Security.Unauthorized" {
+		t.Errorf("LOGON with a wrong password: %v", answer.meta)
+	}
+}
+
+func TestTelemetry(t *testing.T) {
+	client := connectBolt(t, newProtocolServer(t), 7)
+	client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1"})
+	client.expect(msgSuccess, msgLogon, map[string]any{"scheme": "none"})
+	client.expect(msgSuccess, msgTelemetry, int64(3))
+	client.expect(msgFailure, msgTelemetry, int64(4))
+	client.expect(msgSuccess, msgReset)
+	client.expect(msgFailure, msgTelemetry)
+	client.expect(msgSuccess, msgReset)
+	client.run(msgSuccess, "RETURN 1")
+
+	old := dialBolt(t, newProtocolServer(t)) // Bolt 5.0
+	if answer := old.ask(msgTelemetry, int64(0)); answer.tag != 0 {
+		t.Errorf("TELEMETRY in Bolt 5.0: %v; want a closed connection", answer)
+	}
+}
+
+func TestFailureLayout(t *testing.T) {
+	keys := func(client *boltClient) []string {
+		return slices.Sorted(maps.Keys(client.run(msgFailure, "RETURN").meta))
+	}
+	server := newProtocolServer(t)
+	if got := keys(dialBolt(t, server)); !slices.Equal(got, []string{"code", "message"}) {
+		t.Errorf("failure of Bolt 5.0 has %v", got)
+	}
+	client := connectBolt(t, server, 7)
+	client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1"})
+	client.expect(msgSuccess, msgLogon, map[string]any{"scheme": "none"})
+	if got := keys(client); !slices.Equal(got, []string{"description", "diagnostic_record", "gql_status", "message", "neo4j_code"}) {
+		t.Errorf("failure of Bolt 5.7 has %v", got)
 	}
 }
 

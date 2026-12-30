@@ -27,10 +27,10 @@ func notificationPosition(query string, at int) map[string]any {
 	}
 }
 
-// addStatuses adds a query's notifications to its summary. Bolt 5.7 replaced
+// addStatuses adds a query's notifications to its summary. Bolt 5.5 replaced
 // "notifications" with "statuses", which also has one entry for the outcome.
 func addStatuses(summary map[string]any, version boltVersion, statuses []any, columns, rows int, explained bool) {
-	if version.major < 5 || version.major == 5 && version.minor < 7 {
+	if version.before(boltVersion{5, 5}) {
 		if len(statuses) != 0 {
 			summary["notifications"] = notificationMetadata(statuses)
 		}
