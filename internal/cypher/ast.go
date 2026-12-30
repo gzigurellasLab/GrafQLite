@@ -34,6 +34,8 @@ type Query struct {
 	Source string
 	// imported are the outer variables of the body of a subquery.
 	imported []string
+	// continued is true if the query gets its input rows from another part.
+	continued bool
 	// text is the whole statement and names what it refers to in the database.
 	// The query that Parse returns has them, and not the parts of it.
 	text  string

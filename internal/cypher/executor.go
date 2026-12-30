@@ -756,25 +756,6 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		collectorParams[QueryStatusCollectorParam] = collector
 		p = collectorParams
 	}
-	if input == nil {
-		if spec, ok := nodeCountStoreQueryForParams(q, p); ok {
-			started := time.Now()
-			count := executeNodeCountStore(g, spec)
-			result := &Result{Columns: []string{spec.column}, Rows: [][]any{{count}}, RawRows: [][]any{{count}}}
-			if ownsCollector {
-				result.Statuses = append(result.Statuses, collector.Snapshot()...)
-			}
-			if q.Profile {
-				result.OperatorMeasurements = []OperatorMeasurement{
-					{Rows: 1, DBHits: 1},
-					{Rows: 1},
-				}
-				plan := describeQueryProfilePlan(g, q, p)
-				result.Profile = describeQueryProfileFromPlan(plan, q, result.OperatorMeasurements, 1, time.Since(started).Microseconds(), g)
-			}
-			return result, nil
-		}
-	}
 	// Streaming full-scan aggregate fast path: for a single unanchored relationship MATCH followed by a pure-aggregate
 	// RETURN (no group keys), stream every matching edge into one aggregate group instead of materializing all rows in
 	// memory. This keeps intermediate memory O(1) so a billion-edge scan stays feasible and avoids any temp-table blowup.

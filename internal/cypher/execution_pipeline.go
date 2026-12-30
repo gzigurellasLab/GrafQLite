@@ -237,6 +237,9 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 			err = execRemove(ctx, g, rows, c)
 		case DeleteClause:
 			err = execDelete(ctx, g, rows, c)
+		case storedCount:
+			rows = c.execute(g, ctx, rows)
+			ctx.boundCols = append(ctx.boundCols, c.as)
 		case UnwindClause:
 			rows, err = execUnwind(ctx, rows, c)
 			if err == nil && c.As != "" {
