@@ -8,6 +8,7 @@ import "strings"
 // Callers that make authorization decisions can use that distinction to fall
 // back to a conservative wildcard privilege instead of guessing a token.
 func EvaluateConstantExpression(expression Expr, params Params) (value any, constant bool, err error) {
+	defer recoverPanic(&err)
 	if !authorizationConstantExpr(expression) {
 		return nil, false, nil
 	}

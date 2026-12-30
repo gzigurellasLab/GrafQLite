@@ -15,18 +15,20 @@ type parser struct {
 	colonEndsLabels         bool // ":" does not join labels, as after IS and in relationship types
 	cypherVersion           string
 	selectivePathSelector   bool
+	depth                   int  // of the syntax tree, see deepen
 	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
-func Parse(src string) (*Query, error) {
+func Parse(src string) (query *Query, err error) {
+	defer func() { err = syntaxError(err) }()
+	defer recoverPanic(&err)
 	toks, err := lex(src)
 	if err != nil {
-		return nil, syntaxError(err)
+		return nil, err
 	}
 	p := &parser{toks: toks, src: src}
-	query, err := p.parseQuery()
-	return query, syntaxError(err)
+	return p.parseQuery()
 }
 
 func (p *parser) peek() token { return p.toks[p.pos] }
@@ -92,7 +94,7 @@ func (p *parser) parseDynamicExpr() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	dp := &parser{toks: toks, src: t.text}
+	dp := &parser{toks: toks, src: t.text, depth: p.depth}
 	e, err := dp.parseExpr()
 	if err != nil {
 		return nil, err
@@ -292,6 +294,8 @@ func (p *parser) isClauseStart() bool {
 }
 
 func (p *parser) parseClauses() ([]Clause, error) {
+	defer p.restoreDepth(p.depth)
+	p.deepen()
 	var out []Clause
 	sawReturn := false
 	for !p.atEOF() && !p.atKw("union") && !p.at(tRParen) && !p.at(tRBrace) {

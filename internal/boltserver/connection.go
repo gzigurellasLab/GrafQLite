@@ -533,6 +533,10 @@ func boltErrorCode(err error) string {
 	if errors.Is(err, db.ErrSchemaAfterWrite) || errors.Is(err, db.ErrWriteAfterSchema) {
 		return "Neo.ClientError.Transaction.ForbiddenDueToTransactionType"
 	}
+	var internal *cypher.InternalError
+	if errors.As(err, &internal) {
+		return "Neo.DatabaseError.General.UnknownError"
+	}
 	if errors.Is(err, storage.ErrConflict) {
 		return "Neo.TransientError.Transaction.Outdated" // drivers run the transaction again
 	}

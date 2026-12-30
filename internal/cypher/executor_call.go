@@ -213,12 +213,13 @@ func useInput(c SubqueryClause, outer, scope row) row {
 
 // runSubqueryClauses returns a nil result for a unit subquery, which keeps each
 // outer row. A subquery that ends in FINISH is one: it has no output table.
-func runSubqueryClauses(g *graph.Graph, clauses []Clause, p Params, scope row) (*Result, error) {
+func runSubqueryClauses(g *graph.Graph, clauses []Clause, p Params, scope row) (result *Result, err error) {
+	defer recoverPanic(&err) // may run in a goroutine of CALL { ... } IN CONCURRENT TRANSACTIONS
 	if union, ok := subqueryUnion(clauses); ok {
 		result, _, err := runSubqueryUnion(g, union, p, scope)
 		return result, err
 	}
-	_, result, err := runClauses(g, clauses, p, []row{scope})
+	_, result, err = runClauses(g, clauses, p, []row{scope})
 	if err == nil && endsInFinish(clauses) {
 		return nil, nil
 	}
@@ -1158,7 +1159,8 @@ func executeTransactionalBatch(g *graph.Graph, p Params, c SubqueryClause, batch
 	return retryTransactionBatch(attempt, c, retryDuration, p)
 }
 
-func executeRoutedTransactionalBatch(p Params, c SubqueryClause, batch transactionBatch, retryDuration time.Duration) transactionOutcome {
+func executeRoutedTransactionalBatch(p Params, c SubqueryClause, batch transactionBatch, retryDuration time.Duration) (outcome transactionOutcome) {
+	defer recoverPanic(&outcome.err)
 	router := p[TransactionSubqueryRouterParam].(TransactionSubqueryRouter)
 	if len(c.Clauses) == 0 {
 		return transactionOutcome{err: fmt.Errorf("cypher: routed transactional CALL is missing USE")}
@@ -1226,7 +1228,7 @@ func executeRoutedTransactionalBatch(p Params, c SubqueryClause, batch transacti
 		}
 		return transactionOutcome{started: true, rows: output, statuses: statuses}
 	}
-	outcome := retryTransactionBatch(attempt, c, retryDuration, p)
+	outcome = retryTransactionBatch(attempt, c, retryDuration, p)
 	if rootCollector != nil {
 		rootCollector.Add(outcome.statuses...)
 	}

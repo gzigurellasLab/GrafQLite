@@ -668,7 +668,8 @@ func ExecParamsFromRowsWithInitialVariables(g *graph.Graph, q *Query, p Params, 
 	return execParams(g, q, p, rows, names)
 }
 
-func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariables []string) (*Result, error) {
+func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariables []string) (result *Result, err error) {
+	defer recoverPanic(&err)
 	if err := AnalyzeQueryWithInitialVariables(q, initialVariables); err != nil {
 		return nil, err
 	}
