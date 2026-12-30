@@ -3017,68 +3017,6 @@ func showSettingsYieldOffset(query string, start int) int {
 	return -1
 }
 
-func (s *Server) executeRoutingTableProcedure(requester *connState, query, language string, call cypher.CallClause, params cypher.Params) (*cypher.Result, bool, error) {
-	legacy := strings.EqualFold(call.Proc, "dbms.cluster.routing.getRoutingTable")
-	if legacy && language == "25" {
-		return nil, true, fmt.Errorf("procedure dbms.cluster.routing.getRoutingTable is not available in Cypher 25; use dbms.routing.getRoutingTable")
-	}
-	if len(call.Args) < 1 || len(call.Args) > 2 {
-		return nil, true, fmt.Errorf("%s requires a routing context and optional database name", call.Proc)
-	}
-	values, err := evaluateTopologyProcedureArgs(call.Args, params)
-	if err != nil {
-		return nil, true, err
-	}
-	context, ok := values[0].(map[string]any)
-	if !ok {
-		return nil, true, fmt.Errorf("%s context argument must be a MAP", call.Proc)
-	}
-	clientAddress, _ := context["address"].(string)
-	databaseName := ""
-	if len(values) == 2 {
-		databaseName, ok = values[1].(string)
-		if !ok || strings.TrimSpace(databaseName) == "" {
-			return nil, true, fmt.Errorf("%s database argument must be a non-empty STRING", call.Proc)
-		}
-	}
-	if databaseName == "" && requester != nil {
-		databaseName = requester.database
-	}
-	if databaseName == "" && s.manager != nil {
-		databaseName = s.manager.DefaultName()
-	}
-	if databaseName == "" {
-		databaseName = "gql"
-	}
-	var ttl int64 = 300
-	var servers []map[string]any
-	if s.manager != nil {
-		ttl, servers, err = s.manager.RoutingTable(databaseName, clientAddress)
-		if err != nil {
-			return nil, true, err
-		}
-	} else {
-		if s.db == nil {
-			return nil, true, fmt.Errorf("routing requires a database server")
-		}
-		if clientAddress == "" {
-			return nil, true, fmt.Errorf("routing context must contain the connected server address")
-		}
-		addresses := []any{clientAddress}
-		if s.db.ReadOnly() {
-			servers = []map[string]any{{"role": "ROUTE", "addresses": addresses}, {"role": "READ", "addresses": addresses}, {"role": "WRITE", "addresses": []any{}}}
-		} else {
-			servers = []map[string]any{{"role": "ROUTE", "addresses": addresses}, {"role": "READ", "addresses": addresses}, {"role": "WRITE", "addresses": addresses}}
-		}
-	}
-	serverValues := make([]any, len(servers))
-	for index, server := range servers {
-		serverValues[index] = server
-	}
-	result := &cypher.Result{Columns: []string{"ttl", "servers"}, Rows: [][]any{{ttl, serverValues}}, RawRows: [][]any{{ttl, serverValues}}}
-	return topologyProcedureResult(query, call, result, nil)
-}
-
 func (s *Server) executeTopologyProcedure(requester *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
 	parsed, err := cypher.Parse(query)
 	if err != nil || parsed == nil || len(parsed.Clauses) < 1 || len(parsed.Clauses) > 2 {
@@ -3092,9 +3030,6 @@ func (s *Server) executeTopologyProcedure(requester *connState, query string, pa
 		if _, ok := parsed.Clauses[1].(cypher.ReturnClause); !ok {
 			return nil, false, nil
 		}
-	}
-	if strings.EqualFold(call.Proc, "dbms.routing.getRoutingTable") || strings.EqualFold(call.Proc, "dbms.cluster.routing.getRoutingTable") {
-		return s.executeRoutingTableProcedure(requester, query, parsed.CypherVersion, call, params)
 	}
 	switch strings.ToLower(call.Proc) {
 	case "dbms.setdefaultdatabase":

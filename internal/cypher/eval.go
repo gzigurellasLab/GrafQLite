@@ -195,6 +195,12 @@ type SchemaAuthorizer func(database, action string) error
 
 const SchemaAuthorizerParam = "__gql.schemaAuthorizer"
 
+// RoutingTable returns how long, in seconds, the routing table of a database is
+// valid, and its servers. An empty name is the database of the session.
+type RoutingTable func(context map[string]any, database string) (ttl int64, servers []any, err error)
+
+const RoutingTableParam = "__gql.routingTable"
+
 const LoadCSVAuthorizerParam = "__gql.loadCSVAuthorizer"
 
 // LoadCSVSourceCacheParam carries a query-scoped cache used only when a query
