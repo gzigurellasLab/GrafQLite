@@ -22,6 +22,7 @@ type propertyIndex struct {
 	searching *sync.Mutex
 	texts     sharedTrees[propertyKey, *textIndex]
 	points    sharedTrees[propertyKey, *pointIndex]
+	derived   map[string]*derivedIndex
 }
 
 type propertyKey struct{ token, property string }
@@ -130,7 +131,7 @@ func (x *propertyIndex) share() propertyIndex {
 	defer x.searching.Unlock()
 	return propertyIndex{
 		sharedTrees: x.sharedTrees.share(), built: x.built,
-		searching: &sync.Mutex{}, texts: x.texts.share(), points: x.points.share(),
+		searching: &sync.Mutex{}, texts: x.texts.share(), points: x.points.share(), derived: x.shareDerived(),
 	}
 }
 

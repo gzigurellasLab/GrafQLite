@@ -100,6 +100,7 @@ func (e *elements[T]) remove(id uint64) {
 // properties, or nil.
 func (s *InMemoryStorage) writableNode(id uint64) *Node {
 	s.published = false
+	s.nodeIndex.touch(id)
 	node := s.nodes.get(id, false)
 	if node != nil && !s.nodes.writable[id] {
 		node.Labels, node.Props = slices.Clone(node.Labels), maps.Clone(node.Props)
@@ -110,6 +111,7 @@ func (s *InMemoryStorage) writableNode(id uint64) *Node {
 
 func (s *InMemoryStorage) writableRel(id uint64) *Relationship {
 	s.published = false
+	s.relIndex.touch(id)
 	relationship := s.rels.get(id, false)
 	if relationship != nil && !s.rels.writable[id] {
 		relationship.Props = maps.Clone(relationship.Props)

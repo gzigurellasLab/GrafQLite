@@ -8,8 +8,8 @@ import (
 
 func indexOf(analyzer string, texts ...any) *Index {
 	x := NewIndex(analyzer, []string{"title"})
-	for _, text := range texts {
-		x.Add(func(string) any { return text })
+	for i, text := range texts {
+		x.Set(uint64(i), func(string) any { return text })
 	}
 	return x
 }
@@ -44,13 +44,13 @@ func TestScoresOfNeo4j(t *testing.T) {
 
 func TestEachFieldHasItsOwnScore(t *testing.T) {
 	x := NewIndex("", []string{"title", "body"})
-	for _, texts := range []map[string]any{
+	for i, texts := range []map[string]any{
 		{"title": "The Matrix", "body": "Welcome to the Real World"},
 		{"title": "matrix matrix matrix", "body": "matrix"},
 		{"body": "a real matrix"},
 		{"title": []any{"The", "Jacket"}, "body": int64(3)},
 	} {
-		x.Add(func(field string) any { return texts[field] })
+		x.Set(uint64(i), func(field string) any { return texts[field] })
 	}
 	both := x.Search(parsed(t, "matrix", "", "title", "body"))
 	title := x.Search(parsed(t, "matrix", "", "title"))
@@ -85,11 +85,11 @@ func TestAnEmptyKeywordCounts(t *testing.T) {
 func TestOnlyTextsAreIndexed(t *testing.T) {
 	x := NewIndex("", []string{"title"})
 	for _, value := range []any{nil, int64(1), []any{int64(1)}, []any{}} {
-		if x.Add(func(string) any { return value }) {
+		if x.Set(1, func(string) any { return value }); x.documents.Len() != 0 {
 			t.Errorf("%v is indexed", value)
 		}
 	}
-	if !x.Add(func(string) any { return []string{"a", "b"} }) {
+	if x.Set(1, func(string) any { return []string{"a", "b"} }); x.documents.Len() != 1 {
 		t.Error("a list of texts is not indexed")
 	}
 }

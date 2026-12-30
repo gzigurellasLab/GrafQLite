@@ -13,22 +13,23 @@ type Query interface {
 }
 
 // scores has the score of each document that a query finds.
-type scores map[int]float32
+type scores map[uint64]float32
 
 // termQuery finds the documents with a term in a field.
 type termQuery struct{ field, term string }
 
 func (q termQuery) find(x *Index, boost float32) scores {
 	c := x.column(q.field)
-	places := c.places[q.term]
-	return c.scoreTerm(places, boost*c.rarity(len(places)))
+	documents := c.documentsWith(q.term)
+	return c.scoreTerm(documents, boost*c.rarity(documents.Len()))
 }
 
-func (c *column) scoreTerm(places map[int][]int, weight float32) scores {
-	found := make(scores, len(places))
-	for document, positions := range places {
+func (c *column) scoreTerm(documents *termDocuments, weight float32) scores {
+	found := make(scores, documents.Len())
+	documents.Scan(func(document uint64, positions []int) bool {
 		found[document] = c.score(document, weight, float32(len(positions)))
-	}
+		return true
+	})
 	return found
 }
 
@@ -50,9 +51,9 @@ type clause struct {
 type combination []clause
 
 func (q combination) find(x *Index, boost float32) scores {
-	sums := map[int]float64{}
+	sums := map[uint64]float64{}
 	required := 0
-	matched := map[int]int{} // the count of required clauses
+	matched := map[uint64]int{} // the count of required clauses
 	for _, part := range q {
 		if part.occurs == mustNot {
 			continue
@@ -95,10 +96,11 @@ func (q boosted) find(x *Index, boost float32) scores { return q.query.find(x, b
 type allDocuments struct{}
 
 func (allDocuments) find(x *Index, boost float32) scores {
-	found := make(scores, x.documents)
-	for document := range x.documents {
+	found := make(scores, x.documents.Len())
+	x.documents.Scan(func(document uint64, _ map[string][]string) bool {
 		found[document] = boost
-	}
+		return true
+	})
 	return found
 }
 
@@ -111,13 +113,15 @@ type matchQuery struct {
 
 func (q matchQuery) find(x *Index, boost float32) scores {
 	found := scores{}
-	for term, places := range x.column(q.field).places {
+	x.column(q.field).places.Scan(func(term string, documents *termDocuments) bool {
 		if q.matches(term) {
-			for document := range places {
+			documents.Scan(func(document uint64, _ []int) bool {
 				found[document] = boost
-			}
+				return true
+			})
 		}
-	}
+		return true
+	})
 	return found
 }
 
@@ -138,26 +142,27 @@ func (q fuzzyQuery) find(x *Index, boost float32) scores {
 	var terms []similar
 	wanted := []rune(q.term)
 	c := x.column(q.field)
-	for term := range c.places {
+	c.places.Scan(func(term string, _ *termDocuments) bool {
 		runes := []rune(term)
 		distance := editDistance(wanted, runes, q.edits)
 		if distance > q.edits {
-			continue
+			return true
 		}
 		likeness := float32(1)
 		if distance > 0 {
 			likeness = max(0, 1-float32(distance)/float32(min(len(wanted), len(runes))))
 		}
 		terms = append(terms, similar{term, likeness})
-	}
+		return true
+	})
 	slices.SortFunc(terms, func(a, b similar) int {
 		return cmp.Or(cmp.Compare(b.boost, a.boost), cmp.Compare(a.term, b.term))
 	})
 	terms = terms[:min(len(terms), maxFuzzyTerms)]
-	sums := map[int]float64{}
+	sums := map[uint64]float64{}
 	for _, term := range terms {
-		places := c.places[term.term]
-		for document, score := range c.scoreTerm(places, boost*term.boost*c.rarity(len(places))) {
+		documents := c.documentsWith(term.term)
+		for document, score := range c.scoreTerm(documents, boost*term.boost*c.rarity(documents.Len())) {
 			sums[document] += float64(score)
 		}
 	}
@@ -213,27 +218,29 @@ type phraseQuery struct {
 func (q phraseQuery) find(x *Index, boost float32) scores {
 	c := x.column(q.field)
 	rarity := 0.0
-	for _, term := range q.terms {
-		rarity += float64(c.rarity(len(c.places[term.Text])))
+	documents := make([]*termDocuments, len(q.terms))
+	for i, term := range q.terms {
+		documents[i] = c.documentsWith(term.Text)
+		rarity += float64(c.rarity(documents[i].Len()))
 	}
 	weight := boost * float32(rarity)
 	found := scores{}
-documents:
-	for document := range c.places[q.terms[0].Text] {
+	documents[0].Scan(func(document uint64, _ []int) bool {
 		starts := make([][]int, len(q.terms)) // where the phrase starts if each term is in its place
 		for i, term := range q.terms {
-			places := c.places[term.Text][document]
-			if len(places) == 0 {
-				continue documents
+			positions, _ := documents[i].Get(document)
+			if len(positions) == 0 {
+				return true
 			}
-			for _, place := range places {
+			for _, place := range positions {
 				starts[i] = append(starts[i], place-term.Position)
 			}
 		}
 		if frequency := q.frequency(starts); frequency > 0 {
 			found[document] = c.score(document, weight, frequency)
 		}
-	}
+		return true
+	})
 	return found
 }
 
