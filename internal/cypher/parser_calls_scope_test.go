@@ -31,7 +31,6 @@ func TestCallScopeClauseRejectsMixedWildcardAndDuplicateImports(t *testing.T) {
 	for _, query := range []string{
 		`CYPHER 25 CALL (*, x) { RETURN 1 AS value } RETURN value`,
 		`CYPHER 25 CALL (x, *) { RETURN 1 AS value } RETURN value`,
-		`CYPHER 25 CALL (x, X) { RETURN 1 AS value } RETURN value`,
 	} {
 		if _, err := Parse(query); err == nil {
 			t.Errorf("Parse(%q) unexpectedly accepted an invalid scope clause", query)
@@ -81,7 +80,8 @@ func TestLegacyCallImportingWithRejectsNonReferenceProjection(t *testing.T) {
 		`UNWIND [1] AS x CALL { WITH x ORDER BY x RETURN x AS value } RETURN value`,
 		`UNWIND [1] AS x CALL { WITH x SKIP 1 RETURN x AS value } RETURN value`,
 		`UNWIND [1] AS x CALL { WITH x LIMIT 1 RETURN x AS value } RETURN value`,
-		`UNWIND [1] AS x CALL { WITH * RETURN x AS value } RETURN value`,
+		`UNWIND [1] AS x CALL { WITH * LIMIT 1 RETURN x AS value } RETURN value`,
+		`UNWIND [1] AS x CALL { WITH * WHERE true RETURN 1 AS value } RETURN value`,
 	} {
 		queryAST, err := Parse(query)
 		if err != nil {

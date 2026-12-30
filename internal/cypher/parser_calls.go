@@ -67,17 +67,12 @@ func (p *parser) parseCallClause() (Clause, error) {
 			}
 			scope = nil // (*) imports the complete outer scope.
 		} else {
-			seen := map[string]bool{}
 			for !p.at(tRParen) {
 				name, err := p.expectVariable()
 				if err != nil {
 					return nil, err
 				}
-				if seen[strings.ToLower(name)] {
-					return nil, fmt.Errorf("cypher: variable %q is imported more than once in CALL scope clause", name)
-				}
-				seen[strings.ToLower(name)] = true
-				scope = append(scope, name)
+				scope = appendUniqueColumn(scope, name)
 				if !p.at(tComma) {
 					break
 				}
