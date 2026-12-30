@@ -310,5 +310,8 @@ func checkPredicate(s *semScope, e Expr) error {
 			}
 		}
 	}
-	return checkExpr(s, e)
+	if err := checkExpr(s, e); err != nil {
+		return err
+	}
+	return checkBoolean(s, e)
 }

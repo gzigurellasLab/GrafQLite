@@ -183,3 +183,32 @@ func assertAcceptedTypes(t *testing.T, expression string, accepted []string) {
 		}
 	}
 }
+
+func TestBooleanTypesAreCheckedBeforeTheQueryRuns(t *testing.T) {
+	for _, expression := range []string{
+		`NOT @`, `@ AND true`, `true OR @`, `@ XOR null`,
+		`CASE WHEN @ THEN 1 END`, `CASE WHEN true THEN 1 WHEN @ THEN 2 END`,
+		`[x IN [1] WHERE @]`, `[x IN [1] WHERE @ | x]`, `[(n)-->(m) WHERE @ | 1]`,
+		`any(x IN [1] WHERE @)`, `all(x IN [1] WHERE @)`, `none(x IN [1] WHERE @)`, `single(x IN [1] WHERE @)`,
+		`EXISTS { MATCH (m) WHERE @ }`,
+	} {
+		assertAcceptedTypes(t, expression, []string{"Boolean", "Null", "Any"})
+	}
+}
+
+func TestConditionsMustBeBoolean(t *testing.T) {
+	for _, query := range []string{
+		`MATCH (n:Nope) WHERE 1 RETURN n`,
+		`MATCH (n:Nope) WHERE [n] RETURN n`,
+		`MATCH (n:Nope) WHERE n RETURN n`,
+		`MATCH (n:Nope) WITH n, 'a' AS text WHERE text RETURN n`,
+		`UNWIND [1, 2] AS x WITH x WHERE x RETURN x`,
+		`RETURN [x IN ['a'] WHERE x] AS list`,
+	} {
+		_, err := Exec(graph.New(), mustParse(t, query))
+		var syntax *SyntaxError
+		if !errors.As(err, &syntax) {
+			t.Errorf("%s: %v, want a syntax error", query, err)
+		}
+	}
+}
