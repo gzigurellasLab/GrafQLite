@@ -708,6 +708,9 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	if err := ValidateQueryOptions(q); err != nil {
 		return nil, err
 	}
+	if missing := missingParameters(q, version, p); len(missing) != 0 && !q.Explain {
+		return nil, &MissingParameterError{missing}
+	}
 	versionParams := make(Params, len(p)+1)
 	for key, value := range p {
 		versionParams[key] = value

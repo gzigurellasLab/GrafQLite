@@ -59,7 +59,7 @@ func TestProcedureArgumentsOfAWrongType(t *testing.T) {
 			t.Errorf("%s with %v: %v", test.query, test.params, err)
 		}
 	}
-	if err := runErr(t, graph.New(), `CALL db.awaitIndex`); err.Error() != "cypher: missing parameter $indexName" {
+	if err := runErr(t, graph.New(), `CALL db.awaitIndex`); err.Error() != "cypher: Expected parameter(s): indexName" {
 		t.Errorf("missing argument: %v", err)
 	}
 }

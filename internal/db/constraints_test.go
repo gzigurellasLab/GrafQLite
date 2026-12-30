@@ -697,7 +697,7 @@ func TestParameterizedDropConstraint(t *testing.T) {
 	if _, err := d.QueryParams(`DROP CONSTRAINT $constraint IF EXISTS`, map[string]any{"constraint": "missing"}); err != nil {
 		t.Fatalf("parameterized DROP CONSTRAINT IF EXISTS: %v", err)
 	}
-	if _, err := d.Query(`DROP CONSTRAINT $missing`); err == nil || !strings.Contains(err.Error(), "missing parameter") {
+	if _, err := d.Query(`DROP CONSTRAINT $missing`); err == nil || !strings.Contains(err.Error(), "Expected parameter(s): missing") {
 		t.Fatalf("missing constraint-name parameter error = %v", err)
 	}
 	if _, err := d.QueryParams(`DROP CONSTRAINT $constraint`, map[string]any{"constraint": 17}); err == nil || !strings.Contains(err.Error(), "non-empty string") {
