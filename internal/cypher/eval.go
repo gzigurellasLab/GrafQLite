@@ -1006,6 +1006,8 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 			return nil, fmt.Errorf("cypher: NOT requires a boolean, got %s", describe(x))
 		}
 		return !b, nil
+	case "+":
+		return x, nil
 	case "-":
 		if x == nil {
 			return nil, nil
@@ -1019,7 +1021,7 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 		case float64:
 			return -n, nil
 		}
-		return nil, fmt.Errorf("cypher: unary '-' requires a number, got %s", describe(x))
+		return nil, typeError("unary '-' requires a number, got %s", describe(x))
 	}
 	return nil, fmt.Errorf("cypher: unknown unary op %q", v.Op)
 }

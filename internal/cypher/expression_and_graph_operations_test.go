@@ -129,11 +129,6 @@ func TestPatternComprehensionVariants(t *testing.T) {
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{[]any{"Carol"}}) {
 		t.Fatalf("pattern comp where: %v", got)
 	}
-	// without result: returns paths
-	res = run(t, g, `MATCH (a {name:"Bob"}) RETURN [(a)-[:LIKES]->(b)]`)
-	if len(res.Rows) != 1 {
-		t.Fatalf("pattern comp no-result: %v", res.Rows)
-	}
 	// comprehension over non-list errors
 	if err := runErr(t, g, `MATCH (n) RETURN [x IN n | x]`); err == nil {
 		t.Fatal("expected non-list comprehension error")

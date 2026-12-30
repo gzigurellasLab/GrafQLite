@@ -6,26 +6,50 @@ import (
 	"strings"
 )
 
-// tryPatternPredicate detects a pattern predicate at the current '(' and
-// returns a PatternExpr when the parenthesized content is followed by a
-// relationship arrow. On no-match it returns ok=false without advancing.
-func (p *parser) tryPatternPredicate() (Expr, bool, error) {
-	start := p.pos
-	// parseNodePattern consumes the opening '(' itself.
-	if _, err := p.parseNodePattern(); err != nil {
-		p.pos = start
-		return nil, false, nil
+// patternAttempt is the result of reading a pattern at a position where an
+// expression can stand as well.
+type patternAttempt struct {
+	pattern Pattern
+	end     int // 0 without a pattern
+	// requiresCypher25 is true if the pattern uses syntax of Cypher 25.
+	requiresCypher25 bool
+}
+
+// tryPattern reads a pattern, if there is one. What starts like an arrow can
+// also be arithmetic: (x)-1, (x)<-(y). Without a pattern the position stays.
+// The attempts are kept, because nested ones would double the work at each level.
+func (p *parser) tryPattern() (Pattern, bool) {
+	before := *p
+	if p.patterns == nil {
+		p.patterns = map[int]patternAttempt{}
+		before.patterns = p.patterns
 	}
-	if p.at(tMinus) || p.at(tArrowL) {
-		p.pos = start
-		pat, err := p.parsePattern()
-		if err != nil {
-			return nil, false, err
+	attempt, known := p.patterns[p.pos]
+	if !known {
+		pattern, err := p.parsePattern()
+		if err == nil {
+			attempt = patternAttempt{pattern: pattern, end: p.pos, requiresCypher25: p.requiresCypher25}
 		}
-		return PatternExpr{Pattern: pat}, true, nil
+		p.patterns[before.pos] = attempt
 	}
-	p.pos = start
-	return nil, false, nil
+	*p = before
+	if attempt.end == 0 {
+		return Pattern{}, false
+	}
+	p.pos = attempt.end
+	p.requiresCypher25 = p.requiresCypher25 || attempt.requiresCypher25
+	return attempt.pattern, true
+}
+
+// tryPatternPredicate reads a pattern that is used as a condition.
+func (p *parser) tryPatternPredicate() (Expr, bool) {
+	start := p.pos
+	pattern, ok := p.tryPattern()
+	if !ok || len(pattern.Elements) < 2 || pattern.Quantified != nil || pattern.Prefix != nil || pattern.PathVar != "" {
+		p.pos = start
+		return nil, false
+	}
+	return PatternExpr{Pattern: pattern}, true
 }
 
 // parseSubquery parses EXISTS { clauses } / COUNT { clauses }. The '{' is
@@ -334,23 +358,12 @@ func (p *parser) parseListOrComp() (Expr, error) {
 	if _, err := p.expect(tLBracket, "'['"); err != nil {
 		return nil, err
 	}
-	// Named pattern comprehension: [ p = (pattern) ... ]
-	if p.at(tIdent) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
-		pathVar := p.next().text
-		p.pos++ // '='
-		pc, err := p.parsePatternComp()
-		if err != nil {
-			return nil, err
+	if p.at(tLParen) || p.at(tIdent) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
+		start := p.pos
+		if pattern, ok := p.tryPattern(); ok && (p.atKw("where") || p.at(tPipe)) {
+			return p.parsePatternComp(pattern)
 		}
-		if pce, ok := pc.(PatternCompExpr); ok {
-			pce.Pattern.PathVar = pathVar
-			return pce, nil
-		}
-		return pc, nil
-	}
-	// Pattern comprehension: [ (pattern) ... ]
-	if p.at(tLParen) {
-		return p.parsePatternComp()
+		p.pos = start
 	}
 	// List comprehension: [ x IN list ... ]
 	if p.at(tIdent) && p.peekN(1).kind == tKeyword && strings.ToLower(p.peekN(1).text) == "in" {
@@ -402,14 +415,10 @@ func (p *parser) parseListOrComp() (Expr, error) {
 	return ListExpr{Elems: elems}, nil
 }
 
-// parsePatternComp parses a pattern comprehension body; the opening '[' has
-// already been consumed and the parser is at '('. Result is optional.
-func (p *parser) parsePatternComp() (Expr, error) {
-	pat, err := p.parsePattern()
-	if err != nil {
-		return nil, err
-	}
-	pc := PatternCompExpr{Pattern: pat}
+// parsePatternComp parses the rest of a pattern comprehension after its pattern:
+// [(a)-->(b) WHERE b.x > 1 | b.x].
+func (p *parser) parsePatternComp(pattern Pattern) (Expr, error) {
+	pc := PatternCompExpr{Pattern: pattern}
 	if p.atKw("where") {
 		p.pos++
 		w, err := p.parseExpr()
@@ -418,14 +427,14 @@ func (p *parser) parsePatternComp() (Expr, error) {
 		}
 		pc.Where = w
 	}
-	if p.at(tPipe) {
-		p.pos++
-		r, err := p.parseExpr()
-		if err != nil {
-			return nil, err
-		}
-		pc.Result = r
+	if _, err := p.expect(tPipe, "'|'"); err != nil {
+		return nil, err
 	}
+	result, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	pc.Result = result
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
 		return nil, err
 	}
