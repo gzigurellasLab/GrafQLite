@@ -130,10 +130,12 @@ func collectPatternTokens(out *WriteSchemaTokens, pattern Pattern) {
 			appendDynamicExpressions(&out.DynamicLabelExpressions, &out.DynamicLabelOrType, e.DynamicLabels)
 			collectLabelExprTokens(out, e.LabelExpr)
 			appendMapKeys(out, e.Props)
+			out.DynamicPropertyKey = out.DynamicPropertyKey || e.PropsMap != nil
 		case RelElem:
 			appendUnique(&out.Types, e.Types...)
 			appendDynamicExpressions(&out.DynamicTypeExpressions, &out.DynamicLabelOrType, e.DynamicTypes)
 			appendMapKeys(out, e.Props)
+			out.DynamicPropertyKey = out.DynamicPropertyKey || e.PropsMap != nil
 		}
 	}
 }

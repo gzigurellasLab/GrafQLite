@@ -486,6 +486,12 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 			return e, err
 		}
 		e.Props = props
+	} else if p.at(tParam) && !p.insertMode {
+		props, err := p.parseParameterMap()
+		if err != nil {
+			return e, err
+		}
+		e.PropsMap = props
 	}
 	if p.atKw("where") {
 		p.pos++
@@ -888,6 +894,12 @@ func (p *parser) parseRelBody(e *RelElem) error {
 			return err
 		}
 		e.Props = props
+	} else if p.at(tParam) && !p.insertMode {
+		props, err := p.parseParameterMap()
+		if err != nil {
+			return err
+		}
+		e.PropsMap = props
 	}
 	if p.at(tStar) {
 		p.pos++
@@ -1004,7 +1016,19 @@ func (p *parser) parseGeneralQuantifier() (int, int, error) {
 	return min, max, nil
 }
 
+// parseParameterMap parses a parameter in the place of a property map.
+func (p *parser) parseParameterMap() (Expr, error) {
+	if !p.createMode {
+		return nil, fmt.Errorf("cypher: parameter maps can only be used in CREATE patterns, use a literal map instead, such as {id: $%s.id}", p.peek().text)
+	}
+	return ParamExpr{Name: p.next().text}, nil
+}
+
 func (p *parser) parsePropMap() (map[string]Expr, error) {
+	// The values can have patterns of their own, which are not created.
+	previousMode := p.createMode
+	p.createMode = false
+	defer func() { p.createMode = previousMode }()
 	if _, err := p.expect(tLBrace, "'{'"); err != nil {
 		return nil, err
 	}

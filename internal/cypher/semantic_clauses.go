@@ -1407,7 +1407,7 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 			}
 			// A node is a reference anchor (not a declaration) only when it is bare — no labels and no properties — sits in a multi-element
 			// pattern, and its variable is already defined; every other named or constrained node declares a new binding.
-			isAnchor := !single && len(e.Labels) == 0 && len(e.DynamicLabels) == 0 && e.LabelExpr == nil && e.Props == nil && e.Where == nil && defined
+			isAnchor := !single && len(e.Labels) == 0 && len(e.DynamicLabels) == 0 && e.LabelExpr == nil && e.Props == nil && e.PropsMap == nil && e.Where == nil && defined
 			if isAnchor {
 				delete(s.redeclarable, e.Var)
 				continue // reference anchor; nothing new bound

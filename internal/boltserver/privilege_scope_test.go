@@ -1159,6 +1159,9 @@ func TestCreatePatternPropertyRequirementsCoverStaticAndDynamicSelectors(t *test
 	}{
 		{"static node", `CREATE (n:Person {name: 'Ada'})`, nil, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "name"}},
 		{"static relationship", `CREATE ()-[r:KNOWS {since: 1}]->()`, nil, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "RELATIONSHIP", Element: "KNOWS", Property: "since"}},
+		{"node with a parameter map", `CREATE (n:Person $props)`, cypher.Params{"props": map[string]any{"name": "Ada"}}, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "name"}},
+		{"relationship with a parameter map", `CREATE ()-[r:KNOWS $props]->()`, cypher.Params{"props": map[string]any{"since": int64(1)}}, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "RELATIONSHIP", Element: "KNOWS", Property: "since"}},
+		{"unknown parameter map", `CREATE (n:Person $props)`, nil, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "*"}},
 		{"unlabeled node wildcard", `CREATE (n {name: 'Ada'})`, nil, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "*", Property: "name"}},
 		{"unresolved dynamic label expression", `CREATE (n:$(label) {name: 'Ada'})`, cypher.Params{"label": "Person"}, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "*", Property: "name"}},
 		{"unresolved dynamic label wildcard", `CREATE (n:$(label) {name: 'Ada'})`, nil, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "*", Property: "name"}},

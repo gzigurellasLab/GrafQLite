@@ -25,7 +25,10 @@ func execCreate(g *graph.Graph, rows []row, c CreateClause, p Params) ([]row, er
 }
 
 // evalProps evaluates a property expression map into stored properties, dropping null values — Neo4j CREATE omits a property whose value is null rather than storing it.
-func evalProps(r row, ctx *EvalCtx, m map[string]Expr) (graph.Properties, error) {
+func evalProps(r row, ctx *EvalCtx, m map[string]Expr, parameter Expr) (graph.Properties, error) {
+	if parameter != nil {
+		return parameterProps(r, ctx, parameter)
+	}
 	props := make(graph.Properties, len(m))
 	for k, e := range m {
 		v, err := evalExpr(r, ctx, e)
@@ -36,6 +39,28 @@ func evalProps(r row, ctx *EvalCtx, m map[string]Expr) (graph.Properties, error)
 			continue
 		}
 		props[k] = v
+	}
+	return props, nil
+}
+
+// parameterProps returns the properties of an element such as (n $props).
+func parameterProps(r row, ctx *EvalCtx, parameter Expr) (graph.Properties, error) {
+	value, err := evalExpr(r, ctx, parameter)
+	if err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return nil, typeError("cypher: Parameter provided for node creation is not a Map, instead got NO_VALUE")
+	}
+	values, ok := value.(map[string]any)
+	if !ok {
+		return nil, syntaxError(fmt.Errorf("cypher: Type mismatch for parameter '%s': expected Map, Node or Relationship but was %s", parameter.(ParamExpr).Name, labelPredicateValueType(value)))
+	}
+	props := make(graph.Properties, len(values))
+	for key, value := range values {
+		if value != nil {
+			props[key] = value
+		}
 	}
 	return props, nil
 }
@@ -84,7 +109,7 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 			}
 			typ = dynamic[0]
 		}
-		props, err := evalProps(r, ctx, re.Props)
+		props, err := evalProps(r, ctx, re.Props, re.PropsMap)
 		if err != nil {
 			return nil, err
 		}
@@ -124,13 +149,13 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 				n, _ = bound.(*graph.Node)
 				// Neo4j rejects re-specifying labels/props on an already-bound
 				// node in CREATE.
-				if n != nil && (len(ne.Labels) > 0 || len(ne.DynamicLabels) > 0 || len(ne.Props) > 0) {
+				if n != nil && (len(ne.Labels) > 0 || len(ne.DynamicLabels) > 0 || len(ne.Props) > 0 || ne.PropsMap != nil) {
 					return nil, fmt.Errorf("cypher: CREATE cannot set labels or properties on already-bound node %q", ne.Var)
 				}
 			}
 		}
 		if n == nil {
-			props, err := evalProps(r, ctx, ne.Props)
+			props, err := evalProps(r, ctx, ne.Props, ne.PropsMap)
 			if err != nil {
 				return nil, err
 			}
