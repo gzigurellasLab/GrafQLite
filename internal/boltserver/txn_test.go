@@ -689,6 +689,7 @@ func TestTransactionalSubqueryRetryThenFailPreservesCommittedPrefixOverBolt(t *t
 	defer session.Close()
 	query := `UNWIND [1, 2, 3] AS x CALL (x) {
 		CREATE (:RetryThenFailBolt {x: x})
+		WITH x
 		CALL test.transientOnSecondBatchForBoltFallback(x) YIELD value
 		RETURN value
 	} IN TRANSACTIONS OF 1 ROW ON ERROR RETRY FOR 0 SECONDS THEN FAIL RETURN x`

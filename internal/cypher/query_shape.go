@@ -137,3 +137,66 @@ func returnsStar(clauses []Clause) bool {
 	returned, ok := clauses[len(clauses)-1].(ReturnClause)
 	return ok && returned.Star
 }
+
+// checkReadsAfterWrites rejects a clause that reads right after one that
+// updates the graph. Cypher 5 needs WITH between them.
+func checkReadsAfterWrites(q *Query) error {
+	for ; q != nil; q = q.NextQuery {
+		if err := checkReadsAfterWrites(q.UnionLeft); err != nil {
+			return err
+		}
+		if err := checkClausesReadAfterWrite(q.Clauses); err != nil {
+			return err
+		}
+		if err := checkReadsAfterWrites(q.Union); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkClausesReadAfterWrite(clauses []Clause) error {
+	written := ""
+	for _, clause := range clauses {
+		read := ""
+		update := ""
+		switch value := clause.(type) {
+		case CreateClause:
+			update = "CREATE"
+		case MergeClause:
+			update = "MERGE"
+		case SetClause:
+			update = "SET"
+		case RemoveClause:
+			update = "REMOVE"
+		case DeleteClause:
+			update = "DELETE"
+		case ForeachClause:
+			update = "FOREACH"
+		case MatchClause:
+			read = "MATCH"
+		case UnwindClause:
+			read = "UNWIND"
+		case LoadCSVClause:
+			read = "LOAD CSV"
+		case CallClause:
+			read = "CALL"
+		case UseClause:
+			read = "USE"
+		case UnionClause:
+			if err := checkReadsAfterWrites(value.Query); err != nil {
+				return err
+			}
+		case SubqueryClause:
+			read = "CALL"
+			if err := checkClausesReadAfterWrite(value.Clauses); err != nil {
+				return err
+			}
+		}
+		if written != "" && read != "" {
+			return fmt.Errorf("cypher: WITH is required between %s and %s", written, read)
+		}
+		written = update
+	}
+	return nil
+}

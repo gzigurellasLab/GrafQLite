@@ -1412,6 +1412,7 @@ func TestBoltTransactionalSubqueryPersistsIndependentBatchesInSingleFile(t *test
 		retried, err := session.Run(`UNWIND [5] AS value
 			CALL (value) {
 				CREATE (:SingleFileRetryRecord {value: value})
+				WITH value
 				CALL test.singleFileTransientOnceForBolt(value) YIELD value AS confirmed
 				RETURN confirmed
 			} IN TRANSACTIONS OF 1 ROW ON ERROR RETRY FOR 0 SECONDS REPORT STATUS AS status
