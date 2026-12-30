@@ -320,7 +320,7 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 				p.pos++
 				entry.All = true
 			} else {
-				key, err := p.expectName("map projection property")
+				key, err := p.expectToken("map projection property")
 				if err != nil {
 					return nil, err
 				}

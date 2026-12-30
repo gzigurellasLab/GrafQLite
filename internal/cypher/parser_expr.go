@@ -577,7 +577,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 			e = LabeledExpr{Value: e, Expr: labelExpr}
 		case tDot:
 			p.pos++
-			k, err := p.expectName("property name")
+			k, err := p.expectToken("property name")
 			if err != nil {
 				return nil, err
 			}
@@ -626,6 +626,24 @@ func (p *parser) parsePostfix() (Expr, error) {
 	}
 }
 
+// checkNumericParameter checks a parameter name that starts with a digit. It
+// must be a decimal number, with letters after it or not. Cypher 25 also takes
+// zeros before the number.
+func (p *parser) checkNumericParameter(name string) error {
+	if !isDigit(name[0]) {
+		return nil
+	}
+	rest := strings.TrimLeft(name, "0123456789")
+	exponent := strings.TrimPrefix(strings.ToLower(rest), "e")
+	if strings.HasPrefix(name, "0x") || len(exponent) < len(rest) && exponent != "" && isDigit(exponent[0]) {
+		return fmt.Errorf("cypher: invalid parameter name $%s, expected an identifier or an integer", name)
+	}
+	if name[0] == '0' && len(name) > 1 {
+		p.requiresCypher25 = true
+	}
+	return nil
+}
+
 // atIsLabelPredicate reports whether IS starts a label predicate such as
 // `n IS Person`, and not IS NULL, IS TYPED or IS NORMALIZED.
 func (p *parser) atIsLabelPredicate() bool {
@@ -670,6 +688,11 @@ func (p *parser) parsePrimary() (Expr, error) {
 		return LitExpr{Val: t.val}, nil
 	case tParam:
 		p.pos++
+		if !t.quoted {
+			if err := p.checkNumericParameter(t.text); err != nil {
+				return nil, err
+			}
+		}
 		return ParamExpr{Name: t.text}, nil
 	case tKeyword:
 		switch strings.ToLower(t.text) {
@@ -1132,7 +1155,7 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		if _, err := p.expect(tComma, "','"); err != nil {
 			return nil, err
 		}
-		property, err := p.expectName("property name")
+		property, err := p.expectToken("property name")
 		if err != nil {
 			return nil, err
 		}

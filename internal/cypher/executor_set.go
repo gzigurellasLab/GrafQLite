@@ -41,9 +41,6 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 			return err
 		}
 		delta := assignments[i].delta
-		if !validTokenName(key) && assignments[i].value != nil {
-			return &TokenNameError{key}
-		}
 		if written[key] {
 			delta = nil // it replaces the value that was just written
 		}
@@ -58,6 +55,9 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 // setProp writes one property and keeps any node's vector in sync. The delta is
 // the number that the assignment adds to the property, or nil.
 func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta any) error {
+	if !validTokenName(key) && val != nil {
+		return &TokenNameError{key}
+	}
 	switch t := target.(type) {
 	case *graph.Node:
 		if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, key); err != nil {
@@ -144,6 +144,16 @@ func sameProperty(p PropExpr, target Expr, key string) bool {
 	return aok && bok && a.Name == b.Name
 }
 
+// checkPropertyNames checks the names of the properties that a map writes.
+func checkPropertyNames(values map[string]any) error {
+	for name, value := range values {
+		if value != nil && !validTokenName(name) {
+			return &TokenNameError{name}
+		}
+	}
+	return nil
+}
+
 // setAllPropsItem applies SET n = {map}: it replaces the whole property map of a node or relationship (a null value drops the key) and keeps any node's vector in sync. A null target is ignored (Neo4j behavior).
 func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	tv, err := evalExpr(r, ctx, it.Target)
@@ -159,6 +169,9 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	}
 	m, err := copiedProperties(val)
 	if err != nil {
+		return err
+	}
+	if err := checkPropertyNames(m); err != nil {
 		return err
 	}
 	cleaned := make(graph.Properties, len(m))
@@ -284,6 +297,9 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	}
 	m, err := copiedProperties(val)
 	if err != nil {
+		return err
+	}
+	if err := checkPropertyNames(m); err != nil {
 		return err
 	}
 	switch t := tv.(type) {

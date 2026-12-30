@@ -56,6 +56,9 @@ func parameterProps(r row, ctx *EvalCtx, parameter Expr) (graph.Properties, erro
 	if !ok {
 		return nil, syntaxError(fmt.Errorf("cypher: Type mismatch for parameter '%s': expected Map, Node or Relationship but was %s", parameter.(ParamExpr).Name, labelPredicateValueType(value)))
 	}
+	if err := checkPropertyNames(values); err != nil {
+		return nil, err
+	}
 	props := make(graph.Properties, len(values))
 	for key, value := range values {
 		if value != nil {

@@ -63,7 +63,7 @@ func StripComments(source string) (string, error) {
 				for i += 2; i+1 < len(bytes) && !(bytes[i] == '*' && bytes[i+1] == '/'); i++ {
 				}
 				if i+1 >= len(bytes) {
-					return string(output), fmt.Errorf("cypher: unterminated block comment at byte %d", start)
+					return string(output), syntaxError(fmt.Errorf("cypher: unterminated block comment at byte %d", start))
 				}
 				i++
 			default:

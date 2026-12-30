@@ -443,14 +443,14 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		}
 	} else if p.insertMode && p.at(tColon) {
 		p.pos++
-		label, err := p.expectName("INSERT label name")
+		label, err := p.expectToken("INSERT label name")
 		if err != nil {
 			return e, err
 		}
 		e.Labels = append(e.Labels, label)
 		for p.at(tAmp) {
 			p.pos++
-			label, err = p.expectName("INSERT label name after '&'")
+			label, err = p.expectToken("INSERT label name after '&'")
 			if err != nil {
 				return e, err
 			}
@@ -474,7 +474,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 			e.DynamicLabels = append(e.DynamicLabels, dynamic)
 			continue
 		}
-		lbl, err := p.expectName("label name")
+		lbl, err := p.expectToken("label name")
 		if err != nil {
 			return e, err
 		}
@@ -713,7 +713,7 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 		}
 		return LabelExpr{Op: "dynamic", Dynamic: expression, DynamicMode: mode}, nil
 	}
-	name, err := p.expectName("label expression")
+	name, err := p.expectToken("label expression")
 	if err != nil {
 		return LabelExpr{}, err
 	}
@@ -876,7 +876,7 @@ func (p *parser) parseRelBody(e *RelElem) error {
 		colon := p.at(tColon)
 		p.pos++
 		if p.insertMode {
-			typ, err := p.expectName("INSERT relationship type")
+			typ, err := p.expectToken("INSERT relationship type")
 			if err != nil {
 				return err
 			}
@@ -1034,7 +1034,7 @@ func (p *parser) parsePropMap() (map[string]Expr, error) {
 	}
 	m := map[string]Expr{}
 	for !p.at(tRBrace) {
-		kt, err := p.expectName("property key")
+		kt, err := p.expectToken("property key")
 		if err != nil {
 			return nil, err
 		}
