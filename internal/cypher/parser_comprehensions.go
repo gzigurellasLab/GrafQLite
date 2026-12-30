@@ -434,6 +434,8 @@ func (p *parser) parsePatternComp(pattern Pattern) (Expr, error) {
 		return nil, err
 	}
 	pc.Result = result
+	patterns, where := p.resolvePatternReferences([]Pattern{pattern}, pc.Where)
+	pc.Pattern, pc.Where = patterns[0], where
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
 		return nil, err
 	}

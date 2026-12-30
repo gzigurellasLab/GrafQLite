@@ -332,7 +332,7 @@ func inlinePredicateHasUnboundPatternVariable(bindings row, ctx *EvalCtx, expres
 	if ctx == nil || len(ctx.inlinePatternScopeVars) == 0 || expression == nil {
 		return false
 	}
-	for _, name := range exprVars(expression) {
+	for name := range referencedVariables(expression) {
 		if !ctx.inlinePatternScopeVars[name] {
 			continue
 		}
@@ -2048,7 +2048,7 @@ func quantifiedRepeat(g *graph.Graph, ctx *EvalCtx, fr matchFrame, current *grap
 		if pathVar != "" {
 			nr[pathVar] = PathValue(append([]any(nil), fr.path...))
 		}
-		*out = append(*out, matchFrame{r: nr, path: append([]any(nil), fr.path...)})
+		*out = append(*out, matchFrame{r: nr, path: append([]any(nil), fr.path...), deferredInlineWhere: fr.deferredInlineWhere})
 	}
 	if max >= 0 && depth >= max {
 		return nil
@@ -4508,6 +4508,9 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			if relationshipInlinePredicateIsDeferred(fr.r, ctx, re, rel) {
 				deferred = append(deferred, re.Where)
 			}
+			if nodeInlinePredicateIsDeferred(nr, ctx, next, on) {
+				deferred = append(deferred, next.Where)
+			}
 			inputOutputRows++
 			if ctx.matchOutputLimit <= 0 || len(out) < ctx.matchOutputLimit {
 				out = append(out, matchFrame{r: nr, path: path, deferredInlineWhere: deferred})
@@ -4839,7 +4842,11 @@ func expandVarLength(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.N
 				if next.Var != "" {
 					nr[next.Var] = cur.node
 				}
-				out = append(out, matchFrame{r: nr, path: pval})
+				deferred := append([]Expr(nil), fr.deferredInlineWhere...)
+				if nodeInlinePredicateIsDeferred(nr, ctx, next, cur.node) {
+					deferred = append(deferred, next.Where)
+				}
+				out = append(out, matchFrame{r: nr, path: pval, deferredInlineWhere: deferred})
 				if targetBound {
 					switch ctx.pathSelector {
 					case "ANY":
@@ -5032,7 +5039,7 @@ func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame
 			bindings[re.Var] = []any{}
 		}
 		bindings[next.Var] = target
-		return []matchFrame{{r: bindings, path: append(PathValue(nil), fr.path...)}}, true, nil
+		return []matchFrame{{r: bindings, path: append(PathValue(nil), fr.path...), deferredInlineWhere: fr.deferredInlineWhere}}, true, nil
 	}
 	// On very small graphs, building a reverse distance map can cost more than
 	// the ordinary bounded BFS that already stops after the requested kth path
@@ -5145,7 +5152,7 @@ func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame
 					bindings[re.Var] = relationships
 				}
 				bindings[next.Var] = target
-				out = append(out, matchFrame{r: bindings, path: path})
+				out = append(out, matchFrame{r: bindings, path: path, deferredInlineWhere: fr.deferredInlineWhere})
 				if stopAfterOne {
 					return out, true, nil
 				}
@@ -5166,7 +5173,7 @@ func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame
 				bindings[re.Var] = relationships
 			}
 			bindings[next.Var] = target
-			out = append(out, matchFrame{r: bindings, path: path})
+			out = append(out, matchFrame{r: bindings, path: path, deferredInlineWhere: fr.deferredInlineWhere})
 			switch ctx.pathSelector {
 			case "SHORTEST":
 				if len(out) >= ctx.pathSelectorCount {
@@ -5302,7 +5309,11 @@ func expandVarLengthFromList(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start 
 	if next.Var != "" {
 		nr[next.Var] = cur
 	}
-	out = append(out, matchFrame{r: nr, path: pval})
+	deferred := append([]Expr(nil), fr.deferredInlineWhere...)
+	if nodeInlinePredicateIsDeferred(nr, ctx, next, cur) {
+		deferred = append(deferred, next.Where)
+	}
+	out = append(out, matchFrame{r: nr, path: pval, deferredInlineWhere: deferred})
 	return out, nil
 }
 func relTypes(re RelElem) string {
