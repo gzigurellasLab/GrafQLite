@@ -3,6 +3,7 @@ package cypher
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"time"
 
@@ -311,13 +312,6 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 			cols = append(cols, colName(item))
 		}
 	}
-	sortKeys := cols
-	if !proj.Star {
-		sortKeys = make([]string, len(proj.Items))
-		for i, item := range proj.Items {
-			sortKeys[i] = colKey(item)
-		}
-	}
 
 	var out []projRow
 	var err error
@@ -382,7 +376,7 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 		if measureSortPropertyHits {
 			sortPropertyHitsBefore = ctx.dbHits.Load()
 		}
-		if err := sortProjected(ctx, out, proj.Order, sortKeys, topK); err != nil {
+		if err := sortProjected(ctx, out, proj, cols, topK); err != nil {
 			return nil, nil, err
 		}
 		if measureSortPropertyHits {
@@ -539,17 +533,9 @@ func (gs *groupState) merge(fresh *groupState) {
 // offset well clear of any realistic item count to avoid collisions.
 func nestKey(item, call int) int { return 1_000_000 + item*1000 + call }
 
-func sameCall(a, b CallExpr) bool {
-	if a.Name != b.Name || a.Star != b.Star || a.Distinct != b.Distinct || len(a.Args) != len(b.Args) {
-		return false
-	}
-	for i := range a.Args {
-		if exprText(a.Args[i]) != exprText(b.Args[i]) {
-			return false
-		}
-	}
-	return true
-}
+// sameCall compares the syntax trees. Their rendering is not enough: '1' and 1
+// look the same, and so do all pattern comprehensions and subqueries.
+func sameCall(a, b CallExpr) bool { return reflect.DeepEqual(a, b) }
 
 // collectAggregates returns all aggregate CallExpr nodes in e, in order.
 func collectAggregates(e Expr) []*CallExpr {
@@ -899,7 +885,8 @@ func hasAggregate(proj Projection) bool {
 
 // sortProjected orders projRows by the ORDER BY items, evaluating each key
 // against the row's source binding (falling back to projected columns).
-func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []string, topK int) error {
+func sortProjected(ctx *EvalCtx, out []projRow, proj Projection, cols []string, topK int) error {
+	order := proj.Order
 	sortStarted := time.Now()
 	// Pair each row with its precomputed sort keys so indices stay aligned
 	// during the sort.
@@ -920,7 +907,7 @@ func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []strin
 		restoreRow := ctx.profilePropertyRow(p.reads)
 		keys := make([]any, len(order.Items))
 		for j, oi := range order.Items {
-			v, err := evalOrderKey(effCtx, p.src, oi.Expr, cols, p.vals)
+			v, err := evalOrderKey(effCtx, p.src, oi.Expr, proj.Items, cols, p.vals)
 			if err != nil {
 				return err
 			}
@@ -1079,7 +1066,7 @@ func sortProjected(ctx *EvalCtx, out []projRow, order *OrderClause, cols []strin
 
 // evalOrderKey evaluates an ORDER BY expression, preferring a projected
 // column value when the expression is a bare variable naming one.
-func evalOrderKey(ctx *EvalCtx, src row, e Expr, cols []string, vals []any) (any, error) {
+func evalOrderKey(ctx *EvalCtx, src row, e Expr, items []ReturnItem, cols []string, vals []any) (any, error) {
 	// ORDER BY may reference either source variables or projected aliases.
 	// Merge them into a single row so arbitrary expressions resolve both.
 	m := cloneRow(src)
@@ -1087,14 +1074,12 @@ func evalOrderKey(ctx *EvalCtx, src row, e Expr, cols []string, vals []any) (any
 		// Projected aliases shadow any source variable of the same name.
 		m[c] = vals[i]
 	}
-	// If the ORDER BY expression is exactly a projected expression (by text),
-	// use the already-computed projected value (e.g. ORDER BY n.name matching
-	// RETURN n.name in a grouped query).
-	if et := exprText(e); et != "" {
-		for i, c := range cols {
-			if c == et {
-				return vals[i], nil
-			}
+	// If the ORDER BY expression is exactly a projected expression, use the
+	// already-computed projected value (e.g. ORDER BY n.name matching RETURN
+	// n.name in a grouped query).
+	for i, item := range items {
+		if item.Alias == "" && reflect.DeepEqual(item.Expr, e) {
+			return vals[i], nil
 		}
 	}
 	v, err := evalExpr(m, ctx, e)
