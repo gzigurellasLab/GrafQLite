@@ -24,6 +24,7 @@ func constraintOf(command *cypher.SchemaCommand) uniqueConstraint {
 		constraint.Properties = command.Properties
 	case "TYPED":
 		constraint.ValueType = command.PropertyType
+		constraint.Required = strings.HasSuffix(command.PropertyType, " NOT NULL")
 		fallthrough
 	default:
 		constraint.Property = command.Properties[0]

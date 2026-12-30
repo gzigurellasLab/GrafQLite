@@ -13,7 +13,7 @@ type SchemaCommand struct {
 	Drop       bool
 	Constraint bool
 	// Kind is the type of the index, such as RANGE, or what the constraint
-	// requires: UNIQUE, KEY, NOT NULL or TYPED. DROP does not name it.
+	// requires: UNIQUE, KEY, NOT NULL or TYPED. DROP need not name it.
 	Kind string
 	// PropertyType is the type of a TYPED constraint.
 	PropertyType string
@@ -223,15 +223,12 @@ func (p *parser) parseSchemaCommand() (Clause, error) {
 	err := p.readSchemaCommand(c)
 	versioned, ok := err.(*versionedError)
 	if err != nil && !ok {
-		if c.invalidInCypher5 == nil {
-			return nil, err
-		}
-		versioned = &versionedError{c.invalidInCypher5, err}
+		return nil, err
 	}
 	if err != nil {
 		// The analysis of the query knows the version and reports the error.
 		p.pos = len(p.toks) - 1
-		return &SchemaCommand{invalidInCypher5: cmp.Or(c.invalidInCypher5, versioned.cypher5), invalidInCypher25: versioned.cypher25}, nil
+		return &SchemaCommand{invalidInCypher5: versioned.cypher5, invalidInCypher25: versioned.cypher25}, nil
 	}
 	c.findProblems()
 	return c, nil
@@ -304,7 +301,6 @@ func (p *parser) parseCreateIndex(c *SchemaCommand, replace bool) error {
 		c.wrongKind("Only single property %s indexes are supported", strings.ToLower(c.Kind))
 	}
 	if c.Kind == "VECTOR" && p.wordAt(0, "with") {
-		c.rejectInCypher5(p.unexpected("'OPTIONS' or <EOF>"))
 		p.pos++
 		if c.FilterProperties, err = p.parsePropertyList(c, variable, tLBracket, tRBracket, "'['", "',' or ']'"); err != nil {
 			return err
@@ -333,6 +329,11 @@ func (p *parser) parseIfNotExists(c *SchemaCommand) error {
 }
 
 func (p *parser) parseDropIndex(c *SchemaCommand) error {
+	// The kind is an extension of GrafQLite.
+	if kind := strings.ToUpper(p.peek().text); indexKinds[kind] && kind != "BTREE" && p.wordAt(1, "index") {
+		c.Kind = kind
+		p.pos++
+	}
 	if !p.takeWords("index") {
 		return &versionedError{
 			p.unexpected("'ALIAS', 'COMPOSITE', 'CONSTRAINT', 'DATABASE', 'INDEX', 'ROLE', 'SERVER' or 'USER'"),
@@ -460,16 +461,8 @@ func (p *parser) parseSchemaTokens(c *SchemaCommand, closing string) error {
 			return p.unexpected(closing + " or '|'")
 		case !p.at(tPipe), c.Kind != "FULLTEXT" && c.Kind != "VECTOR":
 			return nil
-		case c.Kind == "VECTOR":
-			c.rejectInCypher5(p.unexpected(closing))
 		}
 		p.pos++
-	}
-}
-
-func (c *SchemaCommand) rejectInCypher5(err error) {
-	if c.invalidInCypher5 == nil {
-		c.invalidInCypher5 = err
 	}
 }
 
@@ -563,10 +556,12 @@ func (p *parser) parseSchemaOptions(c *SchemaCommand) (err error) {
 	if !p.at(tLBrace) {
 		return p.unexpected("a parameter or '{'")
 	}
-	if next := p.peekN(1); next.kind != tRBrace && !p.atName(1) {
+	if next := p.peekN(1).kind; next != tRBrace && next != tString && !p.atName(1) {
 		p.pos++
 		return p.unexpected("an identifier or '}'")
 	}
+	p.textKeys = true // an extension of GrafQLite
+	defer func() { p.textKeys = false }()
 	if c.Options, err = p.parseMapExpr(); err != nil {
 		return err
 	}

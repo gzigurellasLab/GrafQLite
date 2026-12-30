@@ -14,6 +14,7 @@ type parser struct {
 	createMode              bool // in the patterns of CREATE, where a parameter can have the properties
 	requiresCypher25        bool
 	stopAtColon             bool
+	textKeys                bool // a map can have texts as keys, as in {'a b': 1}
 	colonEndsLabels         bool // ":" does not join labels, as after IS and in relationship types
 	cypherVersion           string
 	selectivePathSelector   bool

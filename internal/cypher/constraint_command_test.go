@@ -54,7 +54,6 @@ func TestConstraintPropertyTypes(t *testing.T) {
 		return "Failed to create node property type constraint: Invalid property type `" + name + "`."
 	}
 	const (
-		cypher25Only  = "expected 'ARRAY', 'LIST', 'ANY', 'BOOL', 'BOOLEAN',"
 		notNullable   = " Lists cannot have nullable inner types."
 		closedUnion   = "Closed Dynamic Union Types can not be appended with `NOT NULL`, specify `NOT NULL` on all inner types instead."
 		allComponents = " Property type constraints for vectors need to define both coordinate type and dimension."
@@ -65,9 +64,9 @@ func TestConstraintPropertyTypes(t *testing.T) {
 		{"integer", "INTEGER", ""},
 		{"BOOL", "BOOLEAN", ""},
 		{"VARCHAR", "STRING", ""},
-		{"INTEGER64", cypher25Only, "INTEGER"},
-		{"FLOAT64", cypher25Only, "FLOAT"},
-		{"UUID", cypher25Only, "UUID"},
+		{"INTEGER64", "INTEGER", ""},
+		{"FLOAT64", "FLOAT", ""},
+		{"UUID", "UUID", ""},
 		{"Local  DateTime", "LOCAL DATETIME", ""},
 		{"ZONED", "Invalid input '': expected 'DATETIME' or 'TIME'", ""},
 		{"SIGNED INT", "Invalid input 'INT': expected 'INTEGER'", ""},
@@ -75,7 +74,8 @@ func TestConstraintPropertyTypes(t *testing.T) {
 		{"TIME WITH", "Invalid input '': expected 'TIMEZONE' or 'TIME ZONE'", ""},
 		{"TIME WITH TIMEZONE", "ZONED TIME", ""},
 		{"TIMESTAMP WITHOUT TIME ZONE", "LOCAL DATETIME", ""},
-		{"DATETIME", "Invalid input 'DATETIME': " + cypher25Only, "Invalid input 'DATETIME': expected 'ANY', 'ARRAY', 'BOOL',"},
+		{"DATETIME", "ZONED DATETIME", ""},
+		{"NOPE", "Invalid input 'NOPE': expected 'ARRAY', 'LIST', 'ANY', 'BOOL', 'BOOLEAN',", "Invalid input 'NOPE': expected 'ANY', 'ARRAY', 'BOOL',"},
 		{"`INTEGER`", "Invalid input '`INTEGER`': expected", ""},
 		{"INTEGER, STRING", "Invalid input ',': expected '!', 'ARRAY', 'LIST', 'NOT NULL', 'OPTIONS', '|' or <EOF>", ""},
 
@@ -85,20 +85,21 @@ func TestConstraintPropertyTypes(t *testing.T) {
 		{"ANY<INTEGER | STRING>", "STRING | INTEGER", ""},
 		{"ANY VALUE<INTEGER>", "INTEGER", ""},
 		{"INTEGER |", "Invalid input '|': expected '!',", ""},
-		{"BOOL | UUID", "Invalid input '|': expected '!',", "BOOLEAN | UUID"},
+		{"BOOL | UUID", "BOOLEAN | UUID", ""},
 		{"POINT | DURATION | ZONED DATETIME | LOCAL DATETIME | ZONED TIME | LOCAL TIME | DATE | FLOAT | INTEGER | STRING | BOOLEAN",
 			"BOOLEAN | STRING | INTEGER | FLOAT | DATE | LOCAL TIME | ZONED TIME | LOCAL DATETIME | ZONED DATETIME | DURATION | POINT", ""},
 		{"INTEGER | MAP", invalid("INTEGER | MAP"), ""},
 		{"INTEGER NOT NULL | STRING", invalid("STRING | INTEGER NOT NULL"), ""},
 		{"ANY<INTEGER | STRING> NOT NULL", closedUnion, ""},
 
-		{"INTEGER NOT NULL", invalid("INTEGER NOT NULL"), ""},
-		{"INTEGER!", invalid("INTEGER NOT NULL"), ""},
-		{"ANY", invalid("ANY"), ""},
+		{"INTEGER NOT NULL", "INTEGER NOT NULL", ""},
+		{"INTEGER!", "INTEGER NOT NULL", ""},
+		{"ANY", "ANY", ""},
+		{"ANY | STRING", invalid("STRING | ANY"), ""},
 		{"VERTEX", invalid("NODE"), ""},
 		{"ANY EDGE", invalid("RELATIONSHIP"), ""},
 		{"PATHS", invalid("PATH"), ""},
-		{"ANY PROPERTY VALUE", invalid("PROPERTY VALUE"), ""},
+		{"ANY PROPERTY VALUE", "ANY", ""},
 
 		{"LIST<INTEGER!>", "LIST<INTEGER NOT NULL>", ""},
 		{"ARRAY<INTEGER NOT NULL>", "LIST<INTEGER NOT NULL>", ""},
@@ -109,23 +110,23 @@ func TestConstraintPropertyTypes(t *testing.T) {
 		{"LIST<INTEGER>", invalid("LIST<INTEGER>") + notNullable, ""},
 		{"INTEGER | LIST<INTEGER>", invalid("INTEGER | LIST<INTEGER>") + notNullable, ""},
 		{"LIST<NODE NOT NULL>", invalid("LIST<NODE NOT NULL>"), ""},
-		{"LIST<INTEGER NOT NULL> NOT NULL", invalid("LIST<INTEGER NOT NULL> NOT NULL"), ""},
+		{"LIST<INTEGER NOT NULL> NOT NULL", "LIST<INTEGER NOT NULL> NOT NULL", ""},
 		{"LIST<LIST<INTEGER NOT NULL> NOT NULL>", invalid("LIST<LIST<INTEGER NOT NULL> NOT NULL>") + " Lists cannot have lists as an inner type.", ""},
 		{"LIST<INTEGER NOT NULL | STRING NOT NULL>", invalid("LIST<STRING NOT NULL | INTEGER NOT NULL>") + " Lists cannot have a union of types as an inner type.", ""},
 
-		{"VECTOR<INT>(3)", "Invalid input 'VECTOR': " + cypher25Only, "VECTOR<INTEGER NOT NULL>(3)"},
-		{"VECTOR<FLOAT32 NOT NULL>(4096)", cypher25Only, "VECTOR<FLOAT32 NOT NULL>(4096)"},
-		{"VECTOR(3, INT8)", cypher25Only, "VECTOR<INTEGER8 NOT NULL>(3)"},
-		{"VECTOR<FLOAT>(2) | LIST<STRING NOT NULL> | VECTOR<INT8>(10) | VECTOR<INT8>(9) | POINT", cypher25Only,
-			"POINT | VECTOR<INTEGER8 NOT NULL>(9) | VECTOR<INTEGER8 NOT NULL>(10) | VECTOR<FLOAT NOT NULL>(2) | LIST<STRING NOT NULL>"},
-		{"VECTOR", cypher25Only, invalid("VECTOR") + allComponents},
-		{"VECTOR(3)", cypher25Only, invalid("VECTOR(3)") + allComponents},
-		{"VECTOR<INTEGER>", cypher25Only, invalid("VECTOR<INTEGER NOT NULL>") + allComponents},
-		{"VECTOR<INTEGER>(0)", cypher25Only, invalid("VECTOR<INTEGER NOT NULL>(0)") + dimensions},
-		{"VECTOR<INTEGER>(-1)", cypher25Only, invalid("VECTOR<INTEGER NOT NULL>(-1)") + dimensions},
-		{"VECTOR<INTEGER>(4097)", cypher25Only, invalid("VECTOR<INTEGER NOT NULL>(4097)") + dimensions},
-		{"VECTOR<STRING>(3)", cypher25Only, "Invalid input '<': expected '!', '(', '<', 'ARRAY', 'LIST', 'NOT NULL', 'OPTIONS', '|' or <EOF>"},
-		{"LIST<VECTOR<INTEGER>(3)>", cypher25Only, invalid("LIST<VECTOR<INTEGER NOT NULL>(3)>") + " Lists cannot have a vector as an inner type."},
+		{"VECTOR<INT>(3)", "VECTOR<INTEGER NOT NULL>(3)", ""},
+		{"VECTOR<FLOAT32 NOT NULL>(4096)", "VECTOR<FLOAT32 NOT NULL>(4096)", ""},
+		{"VECTOR(3, INT8)", "VECTOR<INTEGER8 NOT NULL>(3)", ""},
+		{"VECTOR<FLOAT>(2) | LIST<STRING NOT NULL> | VECTOR<INT8>(10) | VECTOR<INT8>(9) | POINT",
+			"POINT | VECTOR<INTEGER8 NOT NULL>(9) | VECTOR<INTEGER8 NOT NULL>(10) | VECTOR<FLOAT NOT NULL>(2) | LIST<STRING NOT NULL>", ""},
+		{"VECTOR", invalid("VECTOR") + allComponents, ""},
+		{"VECTOR(3)", invalid("VECTOR(3)") + allComponents, ""},
+		{"VECTOR<INTEGER>", invalid("VECTOR<INTEGER NOT NULL>") + allComponents, ""},
+		{"VECTOR<INTEGER>(0)", invalid("VECTOR<INTEGER NOT NULL>(0)") + dimensions, ""},
+		{"VECTOR<INTEGER>(-1)", invalid("VECTOR<INTEGER NOT NULL>(-1)") + dimensions, ""},
+		{"VECTOR<INTEGER>(4097)", invalid("VECTOR<INTEGER NOT NULL>(4097)") + dimensions, ""},
+		{"VECTOR<STRING>(3)", "Invalid input '<': expected '!', '(', '<', 'ARRAY', 'LIST', 'NOT NULL', 'OPTIONS', '|' or <EOF>", ""},
+		{"LIST<VECTOR<INTEGER>(3)>", invalid("LIST<VECTOR<INTEGER NOT NULL>(3)>") + " Lists cannot have a vector as an inner type.", ""},
 	} {
 		for version, want := range map[string]string{"5": test.cypher5, "25": test.cypher25} {
 			if want == "" {

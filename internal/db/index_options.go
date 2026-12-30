@@ -353,6 +353,9 @@ func vectorIndexConfig(config map[string]any, failure string, invalid func(strin
 				return nil, expected("a String", "STRING")
 			}
 			// inner_product is an extension of GrafQLite.
+			if name == vectorSimilarity && strings.EqualFold(text, "l2") {
+				text = "euclidean" // another extension
+			}
 			known, supported := []string{"cosine", "euclidean", "inner_product"}, []string{"COSINE", "EUCLIDEAN"}
 			if name == vectorQuantization {
 				known, supported = []string{"binary", "none", "scalar"}, []string{"BINARY", "NONE", "SCALAR"}

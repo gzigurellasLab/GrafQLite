@@ -243,7 +243,7 @@ func (p *parser) parseMapExpr() (Expr, error) {
 	}
 	m := MapExpr{}
 	for !p.at(tRBrace) {
-		kt, err := p.expectName("key")
+		kt, err := p.takeMapKey()
 		if err != nil {
 			return nil, err
 		}
@@ -267,6 +267,13 @@ func (p *parser) parseMapExpr() (Expr, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+func (p *parser) takeMapKey() (string, error) {
+	if p.textKeys && p.at(tString) {
+		return p.next().val.(string), nil
+	}
+	return p.expectName("key")
 }
 
 func (p *parser) parseMapComp(keyVar, valueVar string) (Expr, error) {

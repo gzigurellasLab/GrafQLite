@@ -117,10 +117,8 @@ var typeNames = map[string]string{
 	"BOOL": "BOOLEAN", "BOOLEAN": "BOOLEAN", "VARCHAR": "STRING", "STRING": "STRING", "INT": "INTEGER", "INTEGER": "INTEGER",
 	"FLOAT": "FLOAT", "DATE": "DATE", "DURATION": "DURATION", "POINT": "POINT", "MAP": "MAP", "NODE": "NODE", "VERTEX": "NODE",
 	"RELATIONSHIP": "RELATIONSHIP", "EDGE": "RELATIONSHIP", "PATH": "PATH", "PATHS": "PATH", "NOTHING": "NOTHING", "NULL": "NULL",
-}
-
-var cypher25TypeNames = map[string]string{
 	"INT64": "INTEGER", "INTEGER64": "INTEGER", "FLOAT64": "FLOAT", "UUID": "UUID", "VECTOR": "VECTOR",
+	"DATETIME": "ZONED DATETIME", // an extension of GrafQLite
 }
 
 // The words that start a type of more than one word.
@@ -133,15 +131,15 @@ const (
 	afterListedType = "'!', '>', 'ARRAY', 'LIST', 'NOT NULL' or '|'"
 )
 
-// atType tells which versions have the type that starts at the offset.
-func (p *parser) atType(offset int) (cypher5, cypher25 bool) {
+// atType reports whether a type starts at the offset. As an extension, Cypher 5
+// has the types of Cypher 25 too.
+func (p *parser) atType(offset int) bool {
 	t := p.peekN(offset)
 	if t.kind != tIdent && t.kind != tKeyword || t.quoted {
-		return false, false
+		return false
 	}
 	word := strings.ToUpper(t.text)
-	cypher5 = typeNames[word] != "" || compoundTypes[word] && (word != "PROPERTY" || p.wordAt(offset+1, "value"))
-	return cypher5, cypher5 || cypher25TypeNames[word] != ""
+	return typeNames[word] != "" || compoundTypes[word] && (word != "PROPERTY" || p.wordAt(offset+1, "value"))
 }
 
 func (p *parser) unexpectedType() *versionedError {
@@ -153,18 +151,16 @@ func (p *parser) unexpectedType() *versionedError {
 
 // parsePropertyType reads the type of a constraint, with all its alternatives.
 // The expected text is for a token that can neither end nor continue the type.
-func (p *parser) parsePropertyType(c *SchemaCommand, expected string) ([]propertyType, error) {
+func (p *parser) parsePropertyType(expected string) ([]propertyType, error) {
 	depth := p.depth
 	defer p.restoreDepth(depth)
 	p.deepen()
 	var alternatives []propertyType
 	for {
-		if cypher5, cypher25 := p.atType(0); !cypher25 {
+		if !p.atType(0) {
 			return nil, p.unexpectedType()
-		} else if !cypher5 {
-			c.rejectInCypher5(p.unexpectedType().cypher5)
 		}
-		next, err := p.parseSingleType(c, expected)
+		next, err := p.parseSingleType(expected)
 		if err != nil {
 			return nil, err
 		}
@@ -172,10 +168,8 @@ func (p *parser) parsePropertyType(c *SchemaCommand, expected string) ([]propert
 		if !p.at(tPipe) {
 			return normalizeType(alternatives), nil
 		}
-		if cypher5, cypher25 := p.atType(1); !cypher25 {
+		if !p.atType(1) {
 			return nil, p.unexpected(expected)
-		} else if !cypher5 {
-			c.rejectInCypher5(p.unexpected(expected))
 		}
 		p.pos++
 	}
@@ -183,8 +177,8 @@ func (p *parser) parsePropertyType(c *SchemaCommand, expected string) ([]propert
 
 // parseSingleType reads a type without | outside of brackets. ANY<...> has
 // several alternatives nevertheless.
-func (p *parser) parseSingleType(c *SchemaCommand, expected string) ([]propertyType, error) {
-	alternatives, err := p.parseNamedType(c, expected)
+func (p *parser) parseSingleType(expected string) ([]propertyType, error) {
+	alternatives, err := p.parseNamedType(expected)
 	if err != nil {
 		return nil, err
 	}
@@ -210,12 +204,12 @@ func (p *parser) parseSingleType(c *SchemaCommand, expected string) ([]propertyT
 	}
 }
 
-func (p *parser) parseNamedType(c *SchemaCommand, expected string) ([]propertyType, error) {
+func (p *parser) parseNamedType(expected string) ([]propertyType, error) {
 	word := strings.ToUpper(p.next().text)
-	name := cmp.Or(typeNames[word], cypher25TypeNames[word])
+	name := typeNames[word]
 	switch word {
 	case "LIST", "ARRAY":
-		elements, err := p.parseTypeArgument(c)
+		elements, err := p.parseTypeArgument()
 		return []propertyType{{name: "LIST", elements: elements}}, err
 	case "VECTOR":
 		vector, err := p.parseVectorType(expected)
@@ -231,7 +225,7 @@ func (p *parser) parseNamedType(c *SchemaCommand, expected string) ([]propertyTy
 			name = "ANY"
 			p.takeWords("value")
 			if p.at(tLt) {
-				return p.parseTypeArgument(c)
+				return p.parseTypeArgument()
 			}
 		}
 	case "PROPERTY":
@@ -270,11 +264,11 @@ func (p *parser) parseNamedType(c *SchemaCommand, expected string) ([]propertyTy
 	return []propertyType{{name: name}}, nil
 }
 
-func (p *parser) parseTypeArgument(c *SchemaCommand) ([]propertyType, error) {
+func (p *parser) parseTypeArgument() ([]propertyType, error) {
 	if err := p.take(tLt, "'<'"); err != nil {
 		return nil, err
 	}
-	argument, err := p.parsePropertyType(c, afterListedType)
+	argument, err := p.parsePropertyType(afterListedType)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +327,7 @@ func (p *parser) takeCoordinateType() (name string, valid bool) {
 		word = strings.Replace(word, "INT", "INTEGER", 1)
 	case "INTEGER8", "INTEGER16", "INTEGER32", "FLOAT32":
 	default:
-		word = cmp.Or(typeNames[word], cypher25TypeNames[word])
+		word = typeNames[word]
 		if word != "INTEGER" && word != "FLOAT" {
 			return "", false
 		}
@@ -348,13 +342,30 @@ func (p *parser) takeCoordinateType() (name string, valid bool) {
 
 // takePropertyType reads the type and checks that a constraint can require it.
 func (p *parser) takePropertyType(c *SchemaCommand) error {
-	alternatives, err := p.parsePropertyType(c, afterType)
+	alternatives, err := p.parsePropertyType(afterType)
 	if err != nil {
 		return err
 	}
+	if len(alternatives) == 1 && alternatives[0].name == "PROPERTY VALUE" {
+		alternatives[0].name = "ANY"
+	}
 	c.PropertyType = typeText(alternatives)
-	if reason, invalid := invalidPropertyType(alternatives); invalid {
+	if reason, invalid := invalidPropertyType(withExtensions(alternatives)); invalid {
 		c.propertyType = fmt.Errorf("cypher: Failed to create %s: Invalid property type `%s`.%s", c.Subject("", true), c.PropertyType, reason)
 	}
 	return nil
+}
+
+// withExtensions leaves out what a constraint can require in GrafQLite only: a
+// single type with NOT NULL, which also requires the property, and ANY.
+func withExtensions(alternatives []propertyType) []propertyType {
+	if len(alternatives) != 1 {
+		return alternatives
+	}
+	single := alternatives[0]
+	single.notNull = false
+	if single.name == "ANY" {
+		return nil
+	}
+	return []propertyType{single}
 }
