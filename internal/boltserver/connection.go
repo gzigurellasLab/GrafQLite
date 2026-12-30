@@ -269,17 +269,20 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 	var out []any
 	parsed, parseErr := cypher.Parse(query)
 	if parseErr == nil && parsed != nil {
+		version := parsed.CypherVersion
+		if version == "" {
+			version, _ = params[cypher.CypherVersionParam].(string)
+		}
 		for _, clause := range parsed.Clauses {
 			call, ok := clause.(cypher.CallClause)
 			if !ok {
 				continue
 			}
-			deprecated, replacement, found := cypher.ProcedureDeprecation(call.Proc)
-			if !found || !deprecated {
+			procedure, found := cypher.ProcedureForCypherVersion(call.Proc, version)
+			if !found || !procedure.IsDeprecated {
 				continue
 			}
-			replacementName := fmt.Sprint(replacement)
-			description := fmt.Sprintf("The query used a deprecated procedure. ('%s' has been replaced by '%s')", call.Proc, replacementName)
+			description := fmt.Sprintf("The query used a deprecated procedure. ('%s' has been replaced by '%s')", call.Proc, procedure.DeprecatedBy)
 			at := strings.Index(strings.ToLower(query), strings.ToLower(call.Proc))
 			if at < 0 {
 				at = 0

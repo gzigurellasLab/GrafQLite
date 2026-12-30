@@ -3,7 +3,6 @@ package cypher
 import (
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,20 +18,6 @@ type ProcParam struct {
 	HasDefault   bool
 	Description  string
 	IsDeprecated bool
-}
-
-func procMinParamCount(name string) (int, bool) {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return 0, false
-	}
-	min := 0
-	for _, arg := range p.Args {
-		if !arg.Optional {
-			min++
-		}
-	}
-	return min, true
 }
 
 // ProcOut declares one output column of a procedure.
@@ -330,13 +315,8 @@ func procParamCount(name string) (int, bool) {
 	return len(p.Args), true
 }
 
-// ProcedureSignature returns the Neo4j-style textual signature for a visible
-// procedure, derived from the live registry.
-func ProcedureSignature(name string) (string, bool) {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return "", false
-	}
+// Signature returns the signature of a procedure as SHOW PROCEDURES writes it.
+func (p *Procedure) Signature() string {
 	args := make([]string, len(p.Args))
 	for i, arg := range p.Args {
 		typ := arg.Type
@@ -357,11 +337,11 @@ func ProcedureSignature(name string) (string, bool) {
 		}
 		outs[i] = out.Name + " :: " + typ
 	}
-	signature := name + "(" + strings.Join(args, ", ") + ")"
+	signature := p.Name + "(" + strings.Join(args, ", ") + ")"
 	if len(outs) > 0 {
 		signature += " :: (" + strings.Join(outs, ", ") + ")"
 	}
-	return signature, true
+	return signature
 }
 
 func procedureDefaultLiteral(value any) string {
@@ -377,65 +357,6 @@ func procedureDefaultLiteral(value any) string {
 		}
 	}
 	return fmt.Sprint(value)
-}
-
-// ProcedureArgumentDescription returns Neo4j-shaped argument metadata for
-// SHOW PROCEDURES. The result is built from the live registration entry.
-func ProcedureArgumentDescription(name string) ([]any, bool) {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return nil, false
-	}
-	result := make([]any, 0, len(p.Args))
-	for _, arg := range p.Args {
-		typ := arg.Type
-		if typ == "" {
-			typ = "ANY"
-		}
-		argument := map[string]any{
-			"name": arg.Name, "type": typ,
-			"isDeprecated": arg.IsDeprecated, "description": arg.Description,
-		}
-		if arg.HasDefault || arg.Default != nil {
-			argument["default"] = "DefaultParameterValue{value=" + procedureDefaultLiteral(arg.Default) + ", type=" + typ + "}"
-		}
-		result = append(result, argument)
-	}
-	return result, true
-}
-
-// ProcedureReturnDescription returns Neo4j-shaped output metadata for
-// SHOW PROCEDURES. The result is built from the live registration entry.
-func ProcedureReturnDescription(name string) ([]any, bool) {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return nil, false
-	}
-	result := make([]any, 0, len(p.Outs))
-	for _, output := range p.Outs {
-		typ := output.Type
-		if typ == "" {
-			typ = "ANY"
-		}
-		result = append(result, map[string]any{
-			"name": output.Name, "type": typ,
-			"isDeprecated": output.IsDeprecated, "description": output.Description,
-		})
-	}
-	return result, true
-}
-
-// ProcedureDeprecation exposes whether the procedure is deprecated and its
-// replacement, if one was registered.
-func ProcedureDeprecation(name string) (bool, any, bool) {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return false, nil, false
-	}
-	if p.DeprecatedBy == "" {
-		return p.IsDeprecated, nil, true
-	}
-	return p.IsDeprecated, p.DeprecatedBy, true
 }
 
 // ProcedureMetadata returns the administrative metadata exposed by SHOW
@@ -485,44 +406,6 @@ func ProcedureIsReadOnly(name string) bool {
 func ProcedureWritesSecrets(name string) bool {
 	p, ok := lookupProcedure(name)
 	return ok && p.WritesSecrets
-}
-
-// ProcedureDisplayMode returns a Neo4j SHOW PROCEDURES mode override when the
-// procedure is not represented by the graph transaction's READ/WRITE modes.
-func ProcedureDisplayMode(name string) (string, bool) {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return "", false
-	}
-	return p.DisplayMode, true
-}
-
-// ProcedureOptions returns a defensive copy of a procedure's configuration
-// metadata. The boolean reports whether the procedure was found.
-func ProcedureOptions(name string) (map[string]any, bool) {
-	p, ok := lookupProcedure(name)
-	if !ok {
-		return nil, false
-	}
-	options := make(map[string]any, len(p.Options))
-	for k, v := range p.Options {
-		options[k] = v
-	}
-	return options, true
-}
-
-// RegisteredProcedureNames returns the currently visible procedures in stable
-// order. It is used by administrative adapters without exposing the registry
-// map itself.
-func RegisteredProcedureNames() []string {
-	procMu.RLock()
-	defer procMu.RUnlock()
-	names := make([]string, 0, len(procs))
-	for name := range procs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // HasWriteProcedure reports whether a visible procedure may mutate its transaction.
@@ -691,4 +574,50 @@ func normalizeProcValue(v any) any {
 		return f
 	}
 	return v
+}
+
+// ArgumentDescription returns the arguments as SHOW PROCEDURES lists them.
+func (p *Procedure) ArgumentDescription() []any {
+	result := make([]any, 0, len(p.Args))
+	for _, arg := range p.Args {
+		typ := arg.Type
+		if typ == "" {
+			typ = "ANY"
+		}
+		argument := map[string]any{
+			"name": arg.Name, "type": typ,
+			"isDeprecated": arg.IsDeprecated, "description": arg.Description,
+		}
+		if arg.HasDefault || arg.Default != nil {
+			argument["default"] = "DefaultParameterValue{value=" + procedureDefaultLiteral(arg.Default) + ", type=" + typ + "}"
+		}
+		result = append(result, argument)
+	}
+	return result
+}
+
+// ReturnDescription returns the columns as SHOW PROCEDURES lists them.
+func (p *Procedure) ReturnDescription() []any {
+	result := make([]any, 0, len(p.Outs))
+	for _, output := range p.Outs {
+		typ := output.Type
+		if typ == "" {
+			typ = "ANY"
+		}
+		result = append(result, map[string]any{
+			"name": output.Name, "type": typ,
+			"isDeprecated": output.IsDeprecated, "description": output.Description,
+		})
+	}
+	return result
+}
+
+// ProcedureReturnDescription returns the columns of the named procedure as SHOW
+// PROCEDURES lists them.
+func ProcedureReturnDescription(name string) ([]any, bool) {
+	p, ok := lookupProcedure(name)
+	if !ok {
+		return nil, false
+	}
+	return p.ReturnDescription(), true
 }

@@ -88,9 +88,8 @@ func registerVectorBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:         "db.index.vector.queryNodes",
-		Description:  "Query the given node vector index.\nReturns requested number of nearest neighbors to the provided query vector,\nand their similarity score to that query vector, based on the configured similarity function for the index.\nThe similarity score is a value between [0, 1]; where 0 indicates least similar, 1 most similar.\n",
-		IsDeprecated: true, DeprecatedBy: "SEARCH", Options: map[string]any{"deprecated": true},
+		Name:        "db.index.vector.queryNodes",
+		Description: "Query the given node vector index.\nReturns requested number of nearest neighbors to the provided query vector,\nand their similarity score to that query vector, based on the configured similarity function for the index.\nThe similarity score is a value between [0, 1]; where 0 indicates least similar, 1 most similar.\n",
 		Args: []ProcParam{
 			{Name: "indexName", Type: "STRING", Description: "The name of the vector index."},
 			{Name: "numberOfNearestNeighbours", Type: "INTEGER", Description: "The size of the vector neighbourhood."},
@@ -208,9 +207,8 @@ func registerVectorBuiltinsLocked() {
 	})
 
 	storeUnlocked(&Procedure{
-		Name:         "db.index.vector.queryRelationships",
-		Description:  "Query the given relationship vector index.\nReturns requested number of nearest neighbors to the provided query vector,\nand their similarity score to that query vector, based on the configured similarity function for the index.\nThe similarity score is a value between [0, 1]; where 0 indicates least similar, 1 most similar.\n",
-		IsDeprecated: true, DeprecatedBy: "SEARCH", Options: map[string]any{"deprecated": true},
+		Name:        "db.index.vector.queryRelationships",
+		Description: "Query the given relationship vector index.\nReturns requested number of nearest neighbors to the provided query vector,\nand their similarity score to that query vector, based on the configured similarity function for the index.\nThe similarity score is a value between [0, 1]; where 0 indicates least similar, 1 most similar.\n",
 		Args: []ProcParam{
 			{Name: "indexName", Type: "STRING", Description: "The name of the vector index."},
 			{Name: "numberOfNearestNeighbours", Type: "INTEGER", Description: "The size of the vector neighbourhood."},

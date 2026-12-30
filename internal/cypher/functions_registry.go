@@ -179,6 +179,8 @@ func RegisteredFunctionsForCypherVersion(version string) []FunctionInfo {
 			functions[index].ArgumentDescription = []any{map[string]any{"name": "input", "type": "FLOAT", "description": "A value for which the natural logarithm will be returned.", "isDeprecated": false}}
 		case "ceiling":
 			functions[index].ArgumentDescription = []any{map[string]any{"name": "input", "type": "FLOAT", "description": "A value to be rounded to the nearest higher integer.", "isDeprecated": false}}
+		case "id":
+			functions[index].DeprecatedBy = "elementId or consider using an application-generated id"
 		case "coalesce":
 			functions[index].Signature = "coalesce(input :: ANY ...) :: ANY"
 		case "coll.distinct":

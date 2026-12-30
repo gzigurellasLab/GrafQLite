@@ -276,13 +276,7 @@ func TestCompatibilityMetadataAndWireValueHelpers(t *testing.T) {
 	if ProcedureIsAdmin("missing.procedure") || !ProcedureIsAdmin("dbms.listConfig") {
 		t.Fatal("procedure admin metadata mismatch")
 	}
-	if _, ok := ProcedureDisplayMode("db.ping"); !ok {
-		t.Fatal("db.ping display mode missing")
-	}
-	if _, ok := ProcedureOptions("db.ping"); !ok {
-		t.Fatal("db.ping options missing")
-	}
-	if names := RegisteredProcedureNames(); len(names) == 0 || !HasWriteProcedure("db.create.setNodeVectorProperty") {
+	if procedures := RegisteredProceduresForCypherVersion("5"); len(procedures) == 0 || !HasWriteProcedure("db.create.setNodeVectorProperty") {
 		t.Fatal("procedure registry metadata incomplete")
 	}
 

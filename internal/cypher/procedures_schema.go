@@ -29,7 +29,7 @@ func registerSchemaBuiltinsLocked() {
 
 	storeUnlocked(&Procedure{
 		Name:        "db.schema.visualization",
-		Description: "Visualizes the schema of the data based on the labels and relationship types present in the database.",
+		Description: schemaVisualizationDescription,
 		Outs: []ProcOut{
 			{Name: "nodes", Type: "LIST<NODE>", Description: "A list of virtual nodes representing each label in the database."},
 			{Name: "relationships", Type: "LIST<RELATIONSHIP>", Description: "A list of virtual relationships representing all combinations between start and end nodes in the database."},
@@ -270,7 +270,7 @@ func registerSchemaBuiltinsLocked() {
 	})
 	storeUnlocked(&Procedure{
 		Name:          "db.prepareForReplanning",
-		Description:   "Triggers an index resample and waits for its completion. If the wait time is 0, it skips waiting. After that, the procedure clears query caches. Once the process is complete, queries are planned using the latest database statistics.",
+		Description:   "Triggers an index resample and waits for it to complete, and after that clears query caches. After this procedure has finished queries will be planned using the latest database statistics.",
 		Args:          []ProcParam{{Name: "timeOutSeconds", Type: "INTEGER", Optional: true, Default: int64(300), Description: "The maximum time to wait in seconds."}},
 		Mode:          TxReadOnly,
 		WorksOnSystem: true,
@@ -373,3 +373,5 @@ func schemaTokenContains(value any, token string) bool {
 	}
 	return false
 }
+
+const schemaVisualizationDescription = "Visualizes the schema of the data based on available statistics. A new node is returned for each label. The properties represented on the node include: `name` (label name), `indexes` (list of indexes), and `constraints` (list of constraints). A relationship of a given type is returned for all possible combinations of start and end nodes. The properties represented on the relationship include: `name` (type name). Note that this may include additional relationships that do not exist in the data due to the information available in the count store. "

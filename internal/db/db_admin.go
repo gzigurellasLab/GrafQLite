@@ -191,30 +191,43 @@ func TransactionStartTime(connection map[string]any) any {
 	return connection["connectTime"]
 }
 
-func (d *DB) showProcedures() *cypher.Result {
-	cols := []string{"name", "description", "mode", "worksOnSystem", "signature", "argumentDescription", "returnDescription", "admin", "rolesExecution", "rolesBoostedExecution", "isDeprecated", "deprecatedBy", "option"}
-	res := &cypher.Result{Columns: cols}
-	for _, name := range cypher.RegisteredProcedureNames() {
-		mode := "READ"
-		if cypher.HasWriteProcedure(name) {
-			mode = "WRITE"
+func showProcedures(version string) *cypher.Result {
+	result := &cypher.Result{Columns: []string{"name", "description", "mode", "worksOnSystem", "signature", "argumentDescription", "returnDescription", "admin", "rolesExecution", "rolesBoostedExecution", "isDeprecated", "deprecatedBy", "option"}}
+	for _, procedure := range cypher.RegisteredProceduresForCypherVersion(version) {
+		mode := procedure.DisplayMode
+		if mode == "" {
+			mode = "READ"
+			if procedure.Mode == cypher.TxWrite {
+				mode = "WRITE"
+			}
 		}
-		if displayMode, ok := cypher.ProcedureDisplayMode(name); ok && displayMode != "" {
-			mode = displayMode
+		var deprecatedBy any
+		if procedure.DeprecatedBy != "" {
+			deprecatedBy = procedure.DeprecatedBy
 		}
-		description, worksOnSystem, _, admin := cypher.ProcedureMetadata(name)
-		options, _ := cypher.ProcedureOptions(name)
-		signature, _ := cypher.ProcedureSignature(name)
-		arguments, _ := cypher.ProcedureArgumentDescription(name)
-		returns, _ := cypher.ProcedureReturnDescription(name)
-		deprecated, deprecatedBy, _ := cypher.ProcedureDeprecation(name)
+		options := procedure.Options
+		if options == nil {
+			options = map[string]any{}
+		}
 		// Role restrictions are populated by the authenticated Bolt SHOW
 		// PROCEDURES EXECUTABLE handler only when the requester has SHOW ROLE.
-		row := []any{name, description, mode, worksOnSystem, signature, arguments, returns, admin, nil, nil, deprecated, deprecatedBy, options}
-		res.Rows = append(res.Rows, row)
-		res.RawRows = append(res.RawRows, row)
+		row := []any{
+			procedure.Name, procedure.Description, mode, procedure.WorksOnSystem, procedure.Signature(),
+			procedure.ArgumentDescription(), procedure.ReturnDescription(), procedure.Admin, nil, nil,
+			procedure.IsDeprecated, deprecatedBy, options,
+		}
+		result.Rows = append(result.Rows, row)
+		result.RawRows = append(result.RawRows, row)
 	}
-	return res
+	return result
+}
+
+// rolesColumn is null for a function that every role can run.
+func rolesColumn(roles []string) any {
+	if len(roles) == 0 {
+		return nil
+	}
+	return roles
 }
 
 func (d *DB) showFunctions(params cypher.Params) *cypher.Result {
@@ -225,7 +238,7 @@ func (d *DB) showFunctions(params cypher.Params) *cypher.Result {
 		row := []any{
 			function.Name, function.Category, function.Description, function.Signature,
 			function.IsBuiltIn, function.ArgumentDescription, function.ReturnDescription,
-			function.Aggregating, function.RolesExecution, function.RolesBoostedExecution,
+			function.Aggregating, rolesColumn(function.RolesExecution), rolesColumn(function.RolesBoostedExecution),
 			function.IsDeprecated, function.DeprecatedBy,
 		}
 		result.Rows = append(result.Rows, row)

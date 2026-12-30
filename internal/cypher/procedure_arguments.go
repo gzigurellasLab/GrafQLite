@@ -12,11 +12,16 @@ func (p ProcParam) acceptedType() string {
 // checkProcedureArguments checks the number and the static types of the
 // arguments of a procedure call.
 func checkProcedureArguments(s *semScope, call CallClause) error {
-	procedure, ok := lookupProcedure(call.Proc)
+	procedure, ok := lookupProcedureForVersion(call.Proc, s.cypherVersion)
 	if !ok || !call.ArgsProvided {
 		return nil
 	}
-	required, _ := procMinParamCount(call.Proc)
+	required := 0
+	for _, argument := range procedure.Args {
+		if !argument.Optional {
+			required++
+		}
+	}
 	if total := len(procedure.Args); len(call.Args) < required || len(call.Args) > total {
 		if required == total {
 			return fmt.Errorf("cypher: procedure %q expects %d argument(s), got %d", call.Proc, total, len(call.Args))
@@ -38,7 +43,7 @@ func checkProcedureArguments(s *semScope, call CallClause) error {
 // procedureArguments returns the values that a call passes to its procedure. A
 // call without parentheses takes them from the parameters of the query.
 func procedureArguments(input row, ctx *EvalCtx, call CallClause, params Params) ([]any, error) {
-	procedure, _ := lookupProcedure(call.Proc)
+	procedure, _ := lookupProcedureForVersion(call.Proc, ctx.cypherVersion)
 	if !call.ArgsProvided {
 		values := make([]any, len(procedure.Args))
 		for i, argument := range procedure.Args {

@@ -9,12 +9,11 @@ func TestProcedureMetadataLikeNeo4j(t *testing.T) {
 			t.Errorf("%s: works on system %v, admin %v", name, worksOnSystem, admin)
 		}
 	}
-	options, _ := ProcedureOptions("dbms.cluster.routing.getRoutingTable")
-	if options["deprecated"] != true {
-		t.Errorf("dbms.cluster.routing.getRoutingTable: options %v", options)
+	if procedure, _ := lookupProcedure("dbms.cluster.routing.getRoutingTable"); procedure.Options["deprecated"] != true {
+		t.Errorf("dbms.cluster.routing.getRoutingTable: options %v", procedure.Options)
 	}
-	if deprecated, by, _ := ProcedureDeprecation("db.create.setVectorProperty"); !deprecated || by != "db.create.setNodeVectorProperty" {
-		t.Errorf("db.create.setVectorProperty: deprecated %v by %v", deprecated, by)
+	if procedure, _ := lookupProcedure("db.create.setVectorProperty"); !procedure.IsDeprecated || procedure.DeprecatedBy != "db.create.setNodeVectorProperty" {
+		t.Errorf("db.create.setVectorProperty: deprecated %v by %v", procedure.IsDeprecated, procedure.DeprecatedBy)
 	}
 	for name, want := range map[string]string{
 		"db.awaitIndexes":              "DefaultParameterValue{value=300, type=INTEGER}",

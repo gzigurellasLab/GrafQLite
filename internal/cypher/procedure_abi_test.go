@@ -371,8 +371,7 @@ func TestProcedureShowMetadataIsDerivedFromRegistry(t *testing.T) {
 	if returned["name"] != "result" || returned["type"] != "INTEGER" || returned["description"] != "computed result" || returned["isDeprecated"] != false {
 		t.Fatalf("return description = %#v", returned)
 	}
-	deprecated, replacement, ok := ProcedureDeprecation("test.metadata")
-	if !ok || !deprecated || replacement != "test.replacement" {
-		t.Fatalf("deprecation metadata = %v, %#v, ok=%v", deprecated, replacement, ok)
+	if procedure, ok := ProcedureForCypherVersion("test.metadata", "5"); !ok || !procedure.IsDeprecated || procedure.DeprecatedBy != "test.replacement" {
+		t.Fatalf("deprecation metadata = %#v, ok=%v", procedure, ok)
 	}
 }
