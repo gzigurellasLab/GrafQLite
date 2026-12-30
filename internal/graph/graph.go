@@ -471,8 +471,8 @@ func (g *Graph) RelIDsByTypeProps(typ string, values map[string]any) []uint64 {
 	return result
 }
 
-// BuildIndex forces construction of the secondary index now so a published version is read-only thereafter.
-func (g *Graph) BuildIndex() { g.e.BuildIndex() }
+// Publish prepares the graph for concurrent readers. Elements that callers got before do not see later writes.
+func (g *Graph) Publish() { g.e.Publish() }
 
 // NodeCountByLabel reports how many nodes currently carry label (O(1) from the primary index).
 func (g *Graph) NodeCountByLabel(label string) int { return g.e.NodeCountByLabel(label) }
@@ -484,7 +484,8 @@ func (g *Graph) PropPointCount(label, key string, value any) int {
 
 // --- Package-level helpers -----------------------------------------------
 
-// Clone returns a deep copy of the graph backed by an independent clone of its engine.
+// Clone returns a graph with the same content that is independent of g. Elements that callers got from g before do not
+// see later writes to g.
 func Clone(g *Graph) *Graph {
 	out := &Graph{e: g.e.Clone(), catalog: g.catalog}
 	if len(g.propertyDeltas) > 0 {

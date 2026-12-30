@@ -1,0 +1,259 @@
+package graph
+
+import (
+	"cmp"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/tidwall/btree"
+)
+
+// propertyIndex finds the elements with a label or a type by the value of a
+// property. Once built, it follows each write.
+type propertyIndex struct {
+	sharedTrees[propertyKey, *btree.BTreeG[posting]]
+	built bool
+}
+
+type propertyKey struct{ token, property string }
+
+// posting is an element in the index. The order is that of the values, and that
+// of the IDs for equal values. Values without an order have the family 0, and
+// follow their encoding.
+type posting struct {
+	family  int
+	lowest  bool // stands before all values of the family, to seek
+	value   any
+	encoded string
+	id      uint64
+}
+
+func postingLess(a, b posting) bool {
+	if a.family != b.family {
+		return a.family < b.family
+	}
+	if a.lowest || b.lowest {
+		return a.lowest && !b.lowest
+	}
+	order := 0
+	if a.family == 0 {
+		order = strings.Compare(a.encoded, b.encoded)
+	} else {
+		order, _ = CompareIndexValues(a.value, b.value)
+	}
+	return cmp.Or(order, cmp.Compare(a.id, b.id)) < 0
+}
+
+func newPosting(value any, id uint64) posting {
+	found := posting{family: propertyValueFamily(value), value: value, id: id}
+	if found.family == 0 {
+		found.encoded = string(valueKey(value))
+	}
+	return found
+}
+
+func newPostings() *btree.BTreeG[posting] {
+	return btree.NewBTreeGOptions(postingLess, btree.Options{NoLocks: true})
+}
+
+func (x *propertyIndex) share() propertyIndex {
+	return propertyIndex{sharedTrees: x.sharedTrees.share(), built: x.built}
+}
+
+func (x *propertyIndex) add(tokens []string, property string, value any, id uint64) {
+	if !x.built || value == nil {
+		return
+	}
+	for _, token := range tokens {
+		x.writable(propertyKey{token, property}, newPostings).Set(newPosting(value, id))
+	}
+}
+
+func (x *propertyIndex) remove(tokens []string, property string, value any, id uint64) {
+	if !x.built || value == nil {
+		return
+	}
+	for _, token := range tokens {
+		key := propertyKey{token, property}
+		x.writable(key, newPostings).Delete(newPosting(value, id))
+		x.dropEmpty(key)
+	}
+}
+
+func (x *propertyIndex) addAll(tokens []string, properties Properties, id uint64) {
+	for property, value := range properties {
+		x.add(tokens, property, value, id)
+	}
+}
+
+func (x *propertyIndex) removeAll(tokens []string, properties Properties, id uint64) {
+	for property, value := range properties {
+		x.remove(tokens, property, value, id)
+	}
+}
+
+// build fills the index from the postings of all elements.
+func (x *propertyIndex) build(postings map[propertyKey][]posting) {
+	x.trees, x.own, x.built = make(map[propertyKey]*btree.BTreeG[posting], len(postings)), nil, true
+	for key, list := range postings {
+		slices.SortFunc(list, func(a, b posting) int {
+			switch {
+			case postingLess(a, b):
+				return -1
+			case postingLess(b, a):
+				return 1
+			}
+			return 0
+		})
+		tree := newPostings()
+		for _, entry := range list {
+			tree.Load(entry)
+		}
+		x.trees[key] = tree
+	}
+}
+
+func (s *InMemoryStorage) buildNodeIndex() {
+	if s.nodeIndex.built {
+		return
+	}
+	postings := map[propertyKey][]posting{}
+	s.nodes.tree.Scan(func(id uint64, node *Node) bool {
+		for property, value := range node.Props {
+			if value == nil {
+				continue
+			}
+			entry := newPosting(value, id)
+			for _, label := range node.Labels {
+				key := propertyKey{label, property}
+				postings[key] = append(postings[key], entry)
+			}
+		}
+		return true
+	})
+	s.nodeIndex.build(postings)
+}
+
+func (s *InMemoryStorage) buildRelIndex() {
+	if s.relIndex.built {
+		return
+	}
+	postings := map[propertyKey][]posting{}
+	s.rels.tree.Scan(func(id uint64, relationship *Relationship) bool {
+		for property, value := range relationship.Props {
+			if value != nil {
+				key := propertyKey{relationship.Type, property}
+				postings[key] = append(postings[key], newPosting(value, id))
+			}
+		}
+		return true
+	})
+	s.relIndex.build(postings)
+}
+
+// equal returns the elements whose value can be equal to the bound, in the order
+// of their IDs.
+func (x *propertyIndex) equal(token, property string, bound any) []uint64 {
+	tree := x.trees[propertyKey{token, property}]
+	if tree == nil {
+		return nil
+	}
+	var ids []uint64
+	family := propertyValueFamily(bound)
+	if family != 0 {
+		tree.Ascend(posting{family: family, value: bound}, func(entry posting) bool {
+			if entry.family != family || !indexValuesEqual(entry.value, bound) {
+				return false
+			}
+			ids = append(ids, entry.id)
+			return true
+		})
+		return ids
+	}
+	tree.Ascend(posting{lowest: true}, func(entry posting) bool {
+		if entry.family == 0 && indexValuesEqual(entry.value, bound) {
+			ids = append(ids, entry.id)
+		}
+		return entry.family == 0
+	})
+	slices.Sort(ids)
+	return ids
+}
+
+// inRange returns the elements whose value matches a comparison, in the order of
+// the values.
+func (x *propertyIndex) inRange(token, property, operator string, bound any) []uint64 {
+	tree, family := x.trees[propertyKey{token, property}], propertyValueFamily(bound)
+	if tree == nil || family == 0 {
+		return nil
+	}
+	text, isText := bound.(string)
+	if !isText && (strings.HasSuffix(operator, "WITH") || operator == "CONTAINS") {
+		return nil
+	}
+	start := posting{family: family, value: bound}
+	var matches func(posting) (match, more bool)
+	compared := func(entry posting) (match, more bool) {
+		order, _ := CompareIndexValues(entry.value, bound)
+		matching := IndexComparisonMatches(order, operator)
+		return matching, matching
+	}
+	switch operator {
+	case "<", "<=":
+		start, matches = posting{family: family, lowest: true}, compared
+	case ">":
+		start.id, matches = math.MaxUint64, compared
+	case ">=":
+		matches = compared
+	case "STARTS WITH":
+		matches = func(entry posting) (bool, bool) {
+			match := strings.HasPrefix(entry.value.(string), text)
+			return match, match
+		}
+	case "ENDS WITH":
+		start = posting{family: family, lowest: true}
+		matches = func(entry posting) (bool, bool) { return strings.HasSuffix(entry.value.(string), text), true }
+	case "CONTAINS":
+		start = posting{family: family, lowest: true}
+		matches = func(entry posting) (bool, bool) { return strings.Contains(entry.value.(string), text), true }
+	default:
+		return nil
+	}
+	var ids []uint64
+	tree.Ascend(start, func(entry posting) bool {
+		if entry.family != family {
+			return false
+		}
+		match, more := matches(entry)
+		if match {
+			ids = append(ids, entry.id)
+		}
+		return more
+	})
+	return ids
+}
+
+// NodeIDsByLabelProp returns the nodes with a label whose property can be equal
+// to the value. Callers must still verify any remaining constraints.
+func (s *InMemoryStorage) NodeIDsByLabelProp(label, key string, value any) []uint64 {
+	s.buildNodeIndex()
+	return s.nodeIndex.equal(label, key, value)
+}
+
+// NodeIDsByLabelPropRange returns candidates in ascending property-value order,
+// allowing a matching ORDER BY to consume the index order.
+func (s *InMemoryStorage) NodeIDsByLabelPropRange(label, key, operator string, bound any) []uint64 {
+	s.buildNodeIndex()
+	return s.nodeIndex.inRange(label, key, operator, bound)
+}
+
+func (s *InMemoryStorage) RelIDsByTypeProp(typ, key string, value any) []uint64 {
+	s.buildRelIndex()
+	return s.relIndex.equal(typ, key, value)
+}
+
+func (s *InMemoryStorage) RelIDsByTypePropRange(typ, key, operator string, bound any) []uint64 {
+	s.buildRelIndex()
+	return s.relIndex.inRange(typ, key, operator, bound)
+}

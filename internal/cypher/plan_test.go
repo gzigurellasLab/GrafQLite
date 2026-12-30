@@ -11375,7 +11375,7 @@ func TestPipelinedPartialTopOrdersNonIndexedSuffixWithinRangeGroups(t *testing.T
 	catalog := graph.NewIndexCatalog()
 	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "repeated_value", Label: "Repeated", Property: "value", Type: "RANGE"}})
 	g.SetIndexCatalog(catalog)
-	g.BuildIndex()
+	g.Publish()
 
 	queryText := `PROFILE CYPHER runtime=pipelined MATCH (n:Repeated) USING RANGE INDEX n:Repeated(value) ` +
 		`WHERE n.value >= 0 WITH n ORDER BY n.value, n.ordinal DESC LIMIT 2 RETURN n.ordinal`
@@ -11425,7 +11425,7 @@ func TestPipelinedPartialTopOrdersDirectReturnBeforeLimit(t *testing.T) {
 	catalog := graph.NewIndexCatalog()
 	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "repeated_value", Label: "Repeated", Property: "value", Type: "RANGE"}})
 	g.SetIndexCatalog(catalog)
-	g.BuildIndex()
+	g.Publish()
 
 	query := mustParseT(t, `PROFILE CYPHER runtime=pipelined MATCH (n:Repeated) USING RANGE INDEX n:Repeated(value) `+
 		`WHERE n.value >= 0 RETURN n.ordinal ORDER BY n.value, n.rank DESC LIMIT 2`)
@@ -23710,7 +23710,7 @@ func TestDenseBoundInteriorAnonymousEndpointProfileByRuntime(t *testing.T) {
 	catalog := graph.NewIndexCatalog()
 	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "dense_age", Label: "DensePerson", Property: "age", Type: "RANGE"}})
 	g.SetIndexCatalog(catalog)
-	g.BuildIndex()
+	g.Publish()
 	for _, runtime := range []struct {
 		name       string
 		wantFilter int64

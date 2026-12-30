@@ -762,7 +762,7 @@ func (s *DenseStorage) buildRangeRelIndex() {
 	s.rangeRelOrder = buildPropertyValueOrder(values)
 }
 
-func (s *DenseStorage) BuildIndex() {}
+func (s *DenseStorage) Publish() {}
 func (s *DenseStorage) PropPointCount(label, key string, value any) int {
 	return len(s.NodeIDsByLabelProp(label, key, value))
 }

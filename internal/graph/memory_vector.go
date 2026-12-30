@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
+
+	"github.com/tidwall/btree"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/vectordb"
 )
@@ -48,57 +51,38 @@ type VectorHit struct {
 }
 
 // annCache lazily builds and caches a vectordb.HNSW index over the engine's current vectors so repeated ANN searches
-// do not rebuild the graph. It is invalidated on any vector mutation (SetVector/DeleteVector) and rebuilt on demand.
+// do not rebuild the graph. A vector mutation (SetVector/DeleteVector) replaces the cache.
 type annCache struct {
 	mu      sync.Mutex
 	indexes map[annKey]*vectordb.Index
-	dim     int
-	stale   bool
 }
 
 func newAnnCache() *annCache {
-	return &annCache{indexes: make(map[annKey]*vectordb.Index), stale: true}
-}
-
-// invalidate marks the cached index dirty so the next search rebuilds it from the current vectors.
-func (c *annCache) invalidate() {
-	c.mu.Lock()
-	c.stale = true
-	c.indexes = make(map[annKey]*vectordb.Index)
-	c.mu.Unlock()
+	return &annCache{indexes: make(map[annKey]*vectordb.Index)}
 }
 
 // build returns a fresh HNSW index over vecs for metric, or reuses the cached one when still valid for the same
 // dimensionality. Each metric needs its own topology because HNSW neighbor selection depends on the distance function.
-func (c *annCache) build(vecs map[uint64][]float32, metric vectordb.Metric, m, efConstruction int) (*vectordb.Index, int) {
+func (c *annCache) build(vecs *btree.Map[uint64, []float32], metric vectordb.Metric, m, efConstruction int) (*vectordb.Index, int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	dim := 0
-	if len(vecs) > 0 {
-		for _, v := range vecs {
-			dim = len(v)
-			break
-		}
-	}
+	_, first, _ := vecs.Min()
+	dim := len(first)
 	key := annKey{metric: metric, m: m, efConstruction: efConstruction}
-	if !c.stale && c.indexes != nil && c.indexes[key] != nil && dim == c.dim {
+	if c.indexes[key] != nil {
 		return c.indexes[key], dim
 	}
 
 	store := vectordb.New("", dim) // empty on-disk store used purely as a vector resolver for the index build
-	for id, v := range vecs {
+	vecs.Scan(func(id uint64, v []float32) bool {
 		_ = store.Put(id, v)
-	}
+		return true
+	})
 	idx := vectordb.NewIndex(vectordb.Config{M: m, EfConstruction: efConstruction, Metric: metric}, store)
 	idx.Rebuild() // bulk lock-free build + connectivity repair
 
-	if c.indexes == nil {
-		c.indexes = make(map[annKey]*vectordb.Index)
-	}
 	c.indexes[key] = idx
-	c.dim = dim
-	c.stale = false
 	return idx, dim
 }
 
@@ -111,27 +95,30 @@ func (s *InMemoryStorage) SetVector(id uint64, v []float32) error {
 	if len(v) == 0 {
 		return ErrEmptyVector
 	}
-	if existing, ok := s.vectors[id]; !ok {
-		for _, other := range s.vectors {
-			if len(other) != len(v) {
-				return &ErrDimMismatch{Want: len(other), Got: len(v)}
-			}
-			break
-		}
-		s.vectors[id] = append([]float32(nil), v...)
-	} else if len(existing) != len(v) {
-		return &ErrDimMismatch{Want: len(existing), Got: len(v)}
-	} else {
-		copy(s.vectors[id], v)
+	existing, exists := s.vectors.Get(id)
+	if !exists {
+		_, existing, exists = s.vectors.Min()
 	}
-	s.ann.invalidate()
+	if exists && len(existing) != len(v) {
+		return &ErrDimMismatch{Want: len(existing), Got: len(v)}
+	}
+	s.published = false
+	s.vectors.Set(id, slices.Clone(v))
+	s.vectorChanged(id)
 	return nil
+}
+
+// vectorChanged leaves the search index to the versions that still have the
+// vectors that it was built from.
+func (s *InMemoryStorage) vectorChanged(id uint64) {
+	s.changedVectors.Insert(id)
+	s.ann = newAnnCache()
 }
 
 // GetVector returns the vector entity for node id and whether it is present. The returned slice is a copy; mutating it
 // does not affect stored state.
 func (s *InMemoryStorage) GetVector(id uint64) ([]float32, bool) {
-	v, ok := s.vectors[id]
+	v, ok := s.vectors.Get(id)
 	if !ok {
 		return nil, false
 	}
@@ -140,18 +127,19 @@ func (s *InMemoryStorage) GetVector(id uint64) ([]float32, bool) {
 
 // DeleteVector removes the vector entity for node id (no-op when absent).
 func (s *InMemoryStorage) DeleteVector(id uint64) {
-	if _, ok := s.vectors[id]; ok {
-		delete(s.vectors, id)
-		s.ann.invalidate()
+	if _, exists := s.vectors.Delete(id); exists {
+		s.published = false
+		s.vectorChanged(id)
 	}
 }
 
 // AllVectors returns a copy of every stored vector keyed by node ID. The returned map (and its slices) are copies.
 func (s *InMemoryStorage) AllVectors() map[uint64][]float32 {
-	out := make(map[uint64][]float32, len(s.vectors))
-	for id, v := range s.vectors {
-		out[id] = append([]float32(nil), v...)
-	}
+	out := make(map[uint64][]float32, s.vectors.Len())
+	s.vectors.Scan(func(id uint64, v []float32) bool {
+		out[id] = slices.Clone(v)
+		return true
+	})
 	return out
 }
 
@@ -170,8 +158,7 @@ func (s *InMemoryStorage) SearchVector(q []float32, opts VectorQuery) ([]VectorH
 	if metric == 0 {
 		metric = vectordb.Cosine
 	}
-	vecs := s.AllVectors()
-	idx, dim := s.ann.build(vecs, metric, opts.M, opts.EfConstruction)
+	idx, dim := s.ann.build(s.vectors, metric, opts.M, opts.EfConstruction)
 	res := idx.Search(q, k, opts.Ef)
 	hits := make([]VectorHit, 0, len(res))
 	for _, r := range res {

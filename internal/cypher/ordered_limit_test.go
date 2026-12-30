@@ -92,7 +92,7 @@ func TestAdaptiveOrderedLimitContinuesPastInsufficientFirstSource(t *testing.T) 
 	catalog := graph.NewIndexCatalog()
 	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "person_age", Label: "Person", Property: "age", Type: "RANGE"}})
 	g.SetIndexCatalog(catalog)
-	g.BuildIndex()
+	g.Publish()
 
 	query := mustParse(t, `PROFILE MATCH (a:Person) WHERE a.age >= 1
 		MATCH (a)-[:M]->(b) MATCH (b)-[:R]->(c:Target)
@@ -136,7 +136,7 @@ func TestAdaptiveOrderedLimitSlottedSeparatesOutputCapFromIteratorProbe(t *testi
 	catalog := graph.NewIndexCatalog()
 	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "person_age", Label: "Person", Property: "age", Type: "RANGE"}})
 	g.SetIndexCatalog(catalog)
-	g.BuildIndex()
+	g.Publish()
 
 	query := mustParse(t, `PROFILE CYPHER runtime=slotted MATCH (a:Person) WHERE a.age >= 1
 		MATCH (a)-[:M]->(b) MATCH (b)-[:R]->(c:Target)
@@ -192,7 +192,7 @@ func TestAdaptivePartialTopSlottedProbeIsMeasuredAtTerminalExpansion(t *testing.
 	catalog := graph.NewIndexCatalog()
 	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "person_age", Label: "Person", Property: "age", Type: "RANGE"}})
 	g.SetIndexCatalog(catalog)
-	g.BuildIndex()
+	g.Publish()
 
 	query := mustParse(t, `PROFILE CYPHER runtime=slotted MATCH (a:Person) WHERE a.age >= 1
 		MATCH (a)-[:M]->(b) MATCH (b)-[r:R]->(c:Target)
@@ -399,7 +399,7 @@ func TestAdaptiveOrderedLimitRecognizesLinearNodeIDPartialTopPrefix(t *testing.T
 	catalog := graph.NewIndexCatalog()
 	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "person_age", Label: "Person", Property: "age", Type: "RANGE"}})
 	g.SetIndexCatalog(catalog)
-	g.BuildIndex()
+	g.Publish()
 	query := mustParse(t, `MATCH (a:Person) WHERE a.age >= 20
 		MATCH (a)-[:M]->(b) MATCH (b)-[:R]->(c:Target) MATCH (c)-[:S]->(d:Sink)
 		WITH a,b,c,d ORDER BY a.age, id(a), id(b), id(c), id(d) LIMIT 2

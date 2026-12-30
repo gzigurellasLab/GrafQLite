@@ -127,7 +127,7 @@ func (s *InMemoryStorage) NodeIDsByLabelPropSpatialBox(label, property string, s
 	entries, built := s.spatialNodeIndex[key]
 	if !built {
 		for _, id := range s.AllNodeIDs() {
-			node := s.nodes[id]
+			node := s.GetNode(id)
 			if node == nil || node.Deleted {
 				continue
 			}
@@ -185,7 +185,7 @@ func (s *InMemoryStorage) RelIDsByTypePropSpatialBox(typ, property string, srid 
 	entries, built := s.spatialRelIndex[key]
 	if !built {
 		for _, id := range s.ScanRelsByType(typ) {
-			rel := s.rels[id]
+			rel := s.GetRel(id)
 			if rel != nil && !rel.Deleted {
 				entries = appendSpatialValue(entries, id, rel.Props[property])
 			}
