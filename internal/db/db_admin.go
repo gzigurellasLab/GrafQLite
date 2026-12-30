@@ -47,6 +47,9 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		return result
 	}
 	for _, connection := range connections {
+		if connection["idle"] == true {
+			continue
+		}
 		database, _ := connection["database"].(string)
 		if database == "" {
 			database = "gql"
@@ -56,7 +59,11 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		clientAddress, _ := connection["clientAddress"].(string)
 		currentQuery, _ := connection["currentQuery"].(string)
 		elapsed := time.Duration(0)
-		if started, ok := connection["queryStarted"].(time.Time); ok && !started.IsZero() {
+		started, ok := connection["transactionStarted"].(time.Time)
+		if !ok {
+			started, ok = connection["queryStarted"].(time.Time)
+		}
+		if ok && !started.IsZero() {
 			elapsed = time.Since(started)
 			if elapsed < 0 {
 				elapsed = 0
@@ -71,15 +78,19 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		if current, ok := connection["currentQueryProgress"].(map[string]any); ok {
 			progress = current
 		}
+		queryID := ""
+		if currentQuery != "" {
+			queryID = database + "-query-" + connectionID
+		}
 		row := []any{
 			database,
 			database + "-transaction-" + connectionID,
-			database + "-query-" + connectionID,
+			queryID,
 			connectionID,
 			clientAddress,
 			username,
 			currentQuery,
-			connection["connectTime"],
+			TransactionStartTime(connection),
 			"Running",
 			elapsedDuration,
 			metadata,
@@ -93,6 +104,15 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		result.RawRows = append(result.RawRows, row)
 	}
 	return result
+}
+
+// TransactionStartTime returns when the transaction of a connection started,
+// as text like in Neo4j.
+func TransactionStartTime(connection map[string]any) any {
+	if started, ok := connection["transactionStarted"].(time.Time); ok && !started.IsZero() {
+		return started.UTC().Format("2006-01-02T15:04:05.000Z")
+	}
+	return connection["connectTime"]
 }
 
 func defaultShowTransactions(result *cypher.Result) *cypher.Result {

@@ -148,7 +148,7 @@ func connectionMetadata(cs *connState) map[string]any {
 	for key, value := range cs.txMetadata {
 		metadata[key] = value
 	}
-	return map[string]any{
+	connection := map[string]any{
 		"database":             cs.database,
 		"connectionId":         cs.connectionID,
 		"connectTime":          cs.connectTime,
@@ -157,11 +157,16 @@ func connectionMetadata(cs *connState) map[string]any {
 		"userAgent":            cs.userAgent,
 		"serverAddress":        cs.serverAddress,
 		"clientAddress":        cs.clientAddress,
-		"currentQuery":         cs.currentQuery,
-		"queryStarted":         cs.queryStarted,
+		"currentQuery":         "",
+		"idle":                 !cs.running && !cs.inTransaction(),
+		"transactionStarted":   cs.transactionStarted,
 		"currentQueryProgress": cs.queryProgress,
 		"metaData":             metadata,
 	}
+	if cs.running || len(cs.results) != 0 {
+		connection["currentQuery"], connection["queryStarted"] = cs.currentQuery, cs.queryStarted
+	}
+	return connection
 }
 
 func (s *Server) listActiveLocksForQuery(requester *connState, database *db.DB, databaseName, queryID string) ([][]any, error) {
@@ -287,39 +292,41 @@ func (s *Server) sessionDatabaseName(cs *connState) string {
 
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
-	netConn           net.Conn
-	database          string    // selected database for this connection; the embedded store is named "gql"
-	failed            bool      // a FAILURE was sent; messages are ignored until RESET
-	helloComplete     bool      // HELLO succeeded on this Bolt connection
-	principal         string    // authenticated principal, empty for unauthenticated compatibility servers
-	authPrincipal     string    // identity authenticated at HELLO, retained across Bolt impersonation
-	remoteBearerToken string    // verified Bolt bearer credential, held only for this connection lifetime
-	roles             []string  // copied role names for the authenticated principal
-	authRoles         []string  // authenticated roles retained while acting as another user
-	impersonatedUser  string    // effective transaction principal selected via Bolt imp_user
-	connectionID      string    // stable identifier for this accepted Bolt connection
-	connectTime       string    // RFC3339 timestamp captured at accept time
-	connector         string    // protocol connector name
-	userAgent         string    // driver user agent announced in HELLO
-	requiresLogon     bool      // Bolt 5.1+ separates authentication into LOGON
-	logonComplete     bool      // LOGON succeeded on this Bolt connection
-	serverAddress     string    // listener address
-	clientAddress     string    // remote client address
-	currentQuery      string    // most recent RUN statement, for SHOW TRANSACTIONS introspection
-	queryStarted      time.Time // start of the most recent RUN statement
-	queryProgress     *cypher.QueryProgress
-	queryCancel       atomic.Pointer[queryCancellation]
-	txMetadata        map[string]any
-	txn               *db.WorkingTxn    // non-nil while inside BEGIN..COMMIT/ROLLBACK
-	adminTxn          *adminTransaction // non-nil on system, or after an administration command
-	usedGraph         bool              // the transaction executed a query on a graph
-	remoteTxn         db.RemoteTransaction
-	remoteTxCancel    atomic.Pointer[remoteTransactionHandle]
-	txOpen            atomic.Bool              // transaction lifecycle visible to the admin registry
-	terminated        atomic.Bool              // set by TERMINATE TRANSACTIONS until rollback/reset
-	results           map[int64]*pendingResult // results that are not fully read, by query ID
-	bookmark          bolt.Bookmark            // what the client knew when the current transaction began
-	queries           int64                    // queries run in this transaction; the last one has the ID queries-1
+	netConn            net.Conn
+	database           string    // selected database for this connection; the embedded store is named "gql"
+	failed             bool      // a FAILURE was sent; messages are ignored until RESET
+	helloComplete      bool      // HELLO succeeded on this Bolt connection
+	principal          string    // authenticated principal, empty for unauthenticated compatibility servers
+	authPrincipal      string    // identity authenticated at HELLO, retained across Bolt impersonation
+	remoteBearerToken  string    // verified Bolt bearer credential, held only for this connection lifetime
+	roles              []string  // copied role names for the authenticated principal
+	authRoles          []string  // authenticated roles retained while acting as another user
+	impersonatedUser   string    // effective transaction principal selected via Bolt imp_user
+	connectionID       string    // stable identifier for this accepted Bolt connection
+	connectTime        string    // RFC3339 timestamp captured at accept time
+	connector          string    // protocol connector name
+	userAgent          string    // driver user agent announced in HELLO
+	requiresLogon      bool      // Bolt 5.1+ separates authentication into LOGON
+	logonComplete      bool      // LOGON succeeded on this Bolt connection
+	serverAddress      string    // listener address
+	clientAddress      string    // remote client address
+	currentQuery       string    // most recent RUN statement, for SHOW TRANSACTIONS introspection
+	queryStarted       time.Time // start of the most recent RUN statement
+	running            bool      // the most recent RUN statement has not finished
+	transactionStarted time.Time // start of the most recent transaction
+	queryProgress      *cypher.QueryProgress
+	queryCancel        atomic.Pointer[queryCancellation]
+	txMetadata         map[string]any
+	txn                *db.WorkingTxn    // non-nil while inside BEGIN..COMMIT/ROLLBACK
+	adminTxn           *adminTransaction // non-nil on system, or after an administration command
+	usedGraph          bool              // the transaction executed a query on a graph
+	remoteTxn          db.RemoteTransaction
+	remoteTxCancel     atomic.Pointer[remoteTransactionHandle]
+	txOpen             atomic.Bool              // transaction lifecycle visible to the admin registry
+	terminated         atomic.Bool              // set by TERMINATE TRANSACTIONS until rollback/reset
+	results            map[int64]*pendingResult // results that are not fully read, by query ID
+	bookmark           bolt.Bookmark            // what the client knew when the current transaction began
+	queries            int64                    // queries run in this transaction; the last one has the ID queries-1
 }
 
 type remoteTransactionHandle struct{ transaction db.RemoteTransaction }
