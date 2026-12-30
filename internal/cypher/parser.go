@@ -32,7 +32,37 @@ func Parse(src string) (query *Query, err error) {
 		return nil, err
 	}
 	p := &parser{toks: toks, src: src}
-	return p.parseQuery()
+	query, err = p.parseQuery()
+	if err != nil {
+		return nil, err
+	}
+	if err := p.finishStatement(); err != nil {
+		return nil, err
+	}
+	return query, nil
+}
+
+// finishStatement accepts one semicolon after the statement, and nothing else.
+func (p *parser) finishStatement() error {
+	for statements := 1; ; statements++ {
+		semicolon := p.at(tSemi)
+		if semicolon {
+			p.pos++
+		}
+		switch {
+		case p.atEOF() && statements == 1:
+			return nil
+		case p.atEOF():
+			return fmt.Errorf("cypher: Expected exactly one statement per query but got: %d", statements)
+		case !semicolon || p.at(tSemi):
+			return fmt.Errorf("cypher: invalid input %s", p.peek().String())
+		}
+		// An error in a later statement is the more useful one to report.
+		p.cypherVersion = ""
+		if _, err := p.parseQuery(); err != nil {
+			return err
+		}
+	}
 }
 
 func (p *parser) peek() token { return p.toks[p.pos] }
@@ -302,7 +332,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 	p.deepen()
 	var out []Clause
 	sawReturn := false
-	for !p.atEOF() && !p.atKw("union") && !p.at(tRParen) && !p.at(tRBrace) {
+	for !p.atEOF() && !p.at(tSemi) && !p.atKw("union") && !p.at(tRParen) && !p.at(tRBrace) {
 		if len(out) != 0 {
 			if _, finished := out[len(out)-1].(FinishClause); finished {
 				return nil, fmt.Errorf("cypher: FINISH must be the last clause in a query part")
@@ -365,10 +395,6 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			}
 		}
 		out = append(out, c)
-		if p.at(tSemi) {
-			p.pos++
-			break
-		}
 	}
 	if len(out) != 0 {
 		if _, next := out[len(out)-1].(NextClause); next && !strings.EqualFold(p.cypherVersion, "5") {
