@@ -186,3 +186,42 @@ func TestErrorsOfUnknownNamesSayWhereTheyAre(t *testing.T) {
 		}
 	}
 }
+
+// The queries with CYPHER 25 have the positions of Neo4j 2026.11, the others
+// those of 5.26.
+func TestErrorsOfResultColumnsSayWhereTheyAre(t *testing.T) {
+	const (
+		same    = "Multiple result columns with the same name are not supported"
+		unnamed = "Expression in WITH must be aliased (use AS)"
+		star    = "RETURN * is not allowed when there are no variables in scope"
+	)
+	for _, tc := range []struct {
+		query, message, code string
+		offset               int
+	}{
+		{"RETURN 1 AS x, 3, 2 AS x", same, "42N38", 7},
+		{"RETURN 0 AS y, 1 AS x, 3, 2 AS x", same, "42N38", 15},
+		{"WITH 0 AS b, 1 AS a, 2 AS a RETURN a", same, "42N38", 13},
+		{"MATCH (n) RETURN 0 AS z, n, n", same, "42N38", 25},
+		{"CYPHER 25 RETURN 1, 1", same, "42N38", 20},
+		{"CYPHER 25 RETURN 0 AS y, 1 AS x, 3, 2 AS x", same, "42N38", 41},
+		{"MATCH (n) WITH n.a RETURN 1", unnamed, "42N21", 15},
+		{"MATCH (n) WITH DISTINCT *, 1 RETURN 1", unnamed, "42N21", 27},
+		{"MATCH (n) WITH 1 AS a, n.a + 1 RETURN 1", unnamed, "42N21", 23},
+		{"RETURN *", star, "42I37", 0},
+		{"MATCH () RETURN DISTINCT  *, 1 AS a", star, "42I37", 9},
+	} {
+		err := AnalyzeQuery(mustParse(t, tc.query))
+		if err == nil || err.Error() != "cypher: "+tc.message {
+			t.Errorf("%s: %v", tc.query, err)
+			continue
+		}
+		place, _ := ErrorPlace(err, tc.query)
+		if want := fmt.Sprintf("(line 1, column %d (offset: %d))", tc.offset+1, tc.offset); !strings.Contains(place, want) {
+			t.Errorf("%s: place %q, want %s", tc.query, place, want)
+		}
+		if status := gqlstatus.Of(err); status == nil || status.Cause == nil || status.Cause.Code != tc.code {
+			t.Errorf("%s: status %v, want the cause %s", tc.query, status, tc.code)
+		}
+	}
+}

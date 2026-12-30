@@ -21,8 +21,15 @@ func AnalyzeQueryWithInitialVariables(q *Query, names []string) error {
 func analyzeQueryForVersion(q *Query, names []string, version string) (err error) {
 	defer recoverPanic(&err)
 	err = analyzeQueryWithInitialVariables(q, names, version)
-	if unknown, ok := err.(*placedError); ok && unknown.name != "" {
-		unknown.locateName(q.text, func(tokens []token) error {
+	placed, ok := err.(*placedError)
+	switch {
+	case !ok:
+	case placed.name == "":
+		if placed.offset >= 0 {
+			placed.text = q.text
+		}
+	default:
+		placed.locateName(q.text, func(tokens []token) error {
 			query, err := parseTokens(q.text, tokens)
 			if err != nil {
 				return err
