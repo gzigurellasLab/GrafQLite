@@ -27,3 +27,27 @@ func TestAggregatesWithDifferentArgumentsStayApart(t *testing.T) {
 		}
 	}
 }
+
+// Without input there are no groups. Only an aggregation without a grouping
+// key returns a row, and a constant is a grouping key too.
+func TestGroupingWithoutInputReturnsNoRow(t *testing.T) {
+	for query, want := range map[string]int{
+		"MATCH (a:Nope) RETURN count(*)":                               1,
+		"MATCH (a:Nope) RETURN count(*) + 1, sum(a.x)":                 1,
+		"MATCH (a:Nope) RETURN a.x, count(*)":                          0,
+		"MATCH (a:Nope) RETURN count(*), 1":                            0,
+		"MATCH (a:Nope) RETURN DISTINCT null AS n, count(*)":           0,
+		"MATCH (a:Nope) RETURN $p AS p, count(*)":                      0,
+		"MATCH (a:Nope) RETURN COUNT { (a)-->() } AS c, count(*)":      0,
+		"MATCH (a:Nope) RETURN [(a)-->(b) | b] AS c, count(*)":         0,
+		"MATCH (a:Nope) WITH 1 AS c, count(*) AS n RETURN n":           0,
+		"CYPHER 25 MATCH (a:Nope) RETURN 1 AS c, count(*) GROUP BY ()": 1,
+	} {
+		result, err := ExecParams(graph.New(), mustParse(t, query), Params{"p": int64(1)})
+		if err != nil {
+			t.Errorf("%s: %v", query, err)
+		} else if len(result.Rows) != want {
+			t.Errorf("%s: got %v, want %d rows", query, result.Rows, want)
+		}
+	}
+}
