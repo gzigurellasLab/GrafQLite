@@ -134,6 +134,9 @@ QUERIES = [
     "MATCH p = shortestPath((a:NtA {x: 1})-[*1..]->(b:NtA {x: 2})) RETURN count(p)",
     "MATCH p = AllShortestPaths( (a:NtA {x:1})<-[r:NtR|NtR]-(b:NtA) ) WHERE a.x < b.x RETURN count(p)",
     "MATCH (a:NtA {x: 1}), (b:NtA {x: 2}) RETURN shortestPath((a)-->(b)) IS NULL AS n",
+    # Characters that Cypher 25 does not accept in names.
+    "WITH 1 AS a$b, 2 AS `c$d` RETURN a$b + `c$d` AS e\u00a3f$",
+    "MATCH (n:NtA) WHERE n.x$ IS NULL SET n = n RETURN count(*) AS a\u200db",
     # Procedures whose output will change.
     "CALL db.schema.nodeTypeProperties() YIELD nodeType RETURN count(*)",
     "MATCH (n) WITH count(n) AS c OPTIONAL CALL db.schema.relTypeProperties() YIELD relType RETURN count(*)",

@@ -167,6 +167,9 @@ func analyzeQuery(s *semScope, q *Query, unionInputs map[string]semVar) error {
 	if q != nil && q.CypherVersion != "" {
 		s.cypherVersion = q.CypherVersion
 	}
+	if s.cypherVersion == "25" && q.onlyInCypher5 != nil {
+		return q.onlyInCypher5
+	}
 	if q.UnionLeft != nil {
 		if err := analyzeQuery(s, q.UnionLeft, unionInputs); err != nil {
 			return err

@@ -40,6 +40,11 @@ type Query struct {
 	matches map[int]matchRead
 	// unbounded are the patterns of shortestPath with [*], by position.
 	unbounded map[int][]token
+	// deprecatedNames are the names that Cypher 25 accepts only in backticks.
+	deprecatedNames []deprecatedUse
+	// onlyInCypher5 is the error for Cypher 25, if the query is valid only in
+	// Cypher 5.
+	onlyInCypher5 error
 	// deprecations are the places that may use something deprecated.
 	deprecations map[int]deprecatedUse
 	// deprecatedByType is set if only the types tell what is deprecated.

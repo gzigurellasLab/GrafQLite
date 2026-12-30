@@ -36,14 +36,14 @@ func DeprecationWarnings(query *Query, version string) []any {
 	if query.CypherVersion != "" {
 		version = query.CypherVersion
 	}
-	uses := make([]deprecatedUse, 0, len(query.deprecations))
-	for _, use := range query.deprecations {
-		uses = append(uses, use)
+	uses := slices.Clone(query.deprecatedNames)
+	for _, key := range slices.Sorted(maps.Keys(query.deprecations)) {
+		uses = append(uses, query.deprecations[key])
 	}
 	if query.deprecatedByType {
 		uses = slices.AppendSeq(uses, maps.Values(deprecationsByType(query, version)))
 	}
-	slices.SortFunc(uses, func(a, b deprecatedUse) int { return cmp.Compare(a.offset, b.offset) })
+	slices.SortStableFunc(uses, func(a, b deprecatedUse) int { return cmp.Compare(a.offset, b.offset) })
 	var warnings []any
 	for _, use := range uses {
 		status := use.status(version)
