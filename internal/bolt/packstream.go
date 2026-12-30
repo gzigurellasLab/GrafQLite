@@ -56,8 +56,8 @@ const (
 	tagTime              byte = 'T' // TIME (zoned): [nanosOfDay:int, offsetSeconds:int]
 	tagLocalTime         byte = 't' // LOCAL_TIME: [nanosOfDay:int]
 	tagLocalDateTime     byte = 'd' // LOCAL_DATETIME: [seconds:int, nanos:int]
-	tagZonedDateTime     byte = 'F' // ZONED_DATETIME (offset form): [seconds:int, nanos:int, offsetSeconds:int]
-	tagZonedDateTimeZone byte = 'f' // ZONED_DATETIME (zone-id form): [seconds:int, nanos:int, zone:string]
+	tagZonedDateTime     byte = 'F' // ZONED_DATETIME (offset form): [localSeconds:int, nanos:int, offsetSeconds:int]
+	tagZonedDateTimeZone byte = 'f' // ZONED_DATETIME (zone-id form): [localSeconds:int, nanos:int, zone:string]
 	tagUTCDateTime       byte = 'I' // Bolt 5 UTC-patched offset form
 	tagUTCDateTimeZone   byte = 'i' // Bolt 5 UTC-patched named-zone form
 	tagDuration          byte = 'E' // DURATION: [months:int, days:int, seconds:int, nanos:int]
@@ -72,6 +72,9 @@ var errShort = errors.New("bolt: input is shorter than packstream structure")
 // not safe for concurrent use; each connection owns one.
 type Packer struct {
 	buf []byte
+	// utcDateTimes selects the DATETIME layout of Bolt 5, which counts seconds
+	// in UTC. Earlier versions count the seconds of the local clock.
+	utcDateTimes bool
 }
 
 func NewPacker() *Packer { return &Packer{buf: make([]byte, 0, 4096)} }
