@@ -520,7 +520,9 @@ func (l *lexer) lexString() error {
 		l.pos += sz
 	}
 	return &placedError{
-		place{offset: start}, "Failed to parse string literal. The query must contain an even number of non-escaped quotes.", "42I19", nil,
+		place:   place{offset: start},
+		message: "Failed to parse string literal. The query must contain an even number of non-escaped quotes.",
+		code:    "42I19",
 	}
 }
 

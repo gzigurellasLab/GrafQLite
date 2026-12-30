@@ -769,7 +769,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 			if c.isCreatedLater(v.Name) {
 				return nil, nil
 			}
-			return nil, fmt.Errorf("cypher: variable %q is not defined", v.Name)
+			return nil, undefinedVariable(v.Name)
 		}
 		return val, nil
 	case PropExpr:

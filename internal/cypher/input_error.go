@@ -25,6 +25,7 @@ type placedError struct {
 	message string
 	code    string
 	args    []any
+	name    string // the unknown name that the error is about
 }
 
 func (e *placedError) Error() string { return "cypher: " + e.message }
@@ -127,7 +128,10 @@ func (p *parser) unexpectedAt(offset int, input, expected string) error {
 
 func wrongInputAt(offset int, input, expected string) *placedError {
 	return &placedError{
-		place{offset: offset}, fmt.Sprintf("Invalid input '%s': expected %s", input, expected), "42I06", []any{input, expected},
+		place:   place{offset: offset},
+		message: fmt.Sprintf("Invalid input '%s': expected %s", input, expected),
+		code:    "42I06",
+		args:    []any{input, expected},
 	}
 }
 

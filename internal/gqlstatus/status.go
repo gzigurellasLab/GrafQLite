@@ -56,6 +56,8 @@ var conditions = map[string]condition{
 	"22NBG": {data, "invalid vector coordinates", "Invalid vector coordinates. The vector coordinates must be finite, but are %s."},
 	"22NCG": {data, "wrong index type", "Expected the index `%s` to be a %s index but was a %s index."},
 	"42001": {syntax, "invalid syntax", ""},
+	"42N48": {syntax, "no such function", "The function %s() was not found. Verify that the spelling is correct."},
+	"42N62": {syntax, "variable not defined", "Variable `%s` not defined."},
 	"42I19": {syntax, "invalid string literal", "Failed to parse string literal. The query must contain an even number of non-escaped quotes."},
 	"42I06": {syntax, "invalid input", "Invalid input '%s', expected: %s."},
 	"50N10": {processing, "index drop failed", "Unable to drop '%s'."},

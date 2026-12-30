@@ -86,7 +86,7 @@ func TestModernQueryPrefixesAndClauses(t *testing.T) {
 	if got, want := res.Rows, [][]any{{int64(4), int64(3)}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("parallel LET bindings = %#v, want %#v", got, want)
 	}
-	if _, err := Exec(g, mustParse(t, `CYPHER 25 LET seed = 2, doubled = seed * 2 RETURN doubled`)); err == nil || !strings.Contains(err.Error(), `variable "seed" not defined`) {
+	if _, err := Exec(g, mustParse(t, `CYPHER 25 LET seed = 2, doubled = seed * 2 RETURN doubled`)); err == nil || !strings.Contains(err.Error(), "Variable `seed` not defined") {
 		t.Fatalf("same-clause LET binding was visible to a sibling expression: %v", err)
 	}
 
@@ -7053,7 +7053,7 @@ func TestSearchExecutorValidationAndOptionalRows(t *testing.T) {
 		Binding: "n", Kind: "VECTOR", Query: VarExpr{Name: "undefined"},
 		Limit: LitExpr{Val: int64(1)},
 	}
-	if _, err := execSearch(g, ctx, []row{{"n": &graph.Node{ID: 1}}}, &invalidQuery, nil); err == nil || !strings.Contains(err.Error(), `variable "undefined" is not defined`) {
+	if _, err := execSearch(g, ctx, []row{{"n": &graph.Node{ID: 1}}}, &invalidQuery, nil); err == nil || !strings.Contains(err.Error(), "Variable `undefined` not defined") {
 		t.Fatalf("undefined SEARCH expression error = %v", err)
 	}
 	optional := SearchClause{Binding: "n", Kind: "VECTOR", Limit: LitExpr{Val: int64(1)}, ScoreAlias: "score"}
@@ -7090,7 +7090,7 @@ func TestSearchExecutorValidatesCorrelatedGroupsAndFilters(t *testing.T) {
 	}
 	rows[1]["skip"], rows[1]["limit"] = int64(0), int64(1)
 	search.Where = VarExpr{Name: "missing"}
-	if _, err := execSearch(g, ctx, rows[:1], search, nil); err == nil || !strings.Contains(err.Error(), `variable "missing" is not defined`) {
+	if _, err := execSearch(g, ctx, rows[:1], search, nil); err == nil || !strings.Contains(err.Error(), "Variable `missing` not defined") {
 		t.Fatalf("SEARCH filter evaluation error = %v", err)
 	}
 	search.Where = LitExpr{Val: "not a boolean"}

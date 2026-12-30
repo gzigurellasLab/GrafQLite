@@ -17,7 +17,7 @@ func TestFunctionsThatNeo4jDoesNotHave(t *testing.T) {
 		for _, version := range []string{"5", "25"} {
 			query := "CYPHER " + version + " UNWIND [] AS l RETURN " + name + "(l)"
 			_, err := Exec(fixture(t), mustParse(t, query))
-			if !errors.As(err, new(*SyntaxError)) || !strings.Contains(err.Error(), "unknown function") {
+			if !errors.As(err, new(*SyntaxError)) || !strings.Contains(err.Error(), "Unknown function") {
 				t.Errorf("%s: %v, want an unknown function", query, err)
 			}
 			if slices.ContainsFunc(RegisteredFunctionsForCypherVersion(version), func(f FunctionInfo) bool { return strings.EqualFold(f.Name, name) }) {

@@ -1048,7 +1048,7 @@ func TestBoltCypher25NamespacedStringFunctions(t *testing.T) {
 	if err == nil {
 		_, err = legacy.Consume()
 	}
-	if err == nil || !strings.Contains(err.Error(), "only available in Cypher 25") {
+	if err == nil || !strings.Contains(err.Error(), "Unknown function") {
 		t.Fatalf("Cypher 5 accepted the Cypher 25-only string.indexOf(): %v", err)
 	}
 }

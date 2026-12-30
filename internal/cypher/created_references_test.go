@@ -62,7 +62,7 @@ func TestForbiddenReferenceToWhatTheSameClauseCreates(t *testing.T) {
 		"CYPHER 25 CREATE (a), (b {x: COUNT { (a)--() }})":    same("a", "CREATE"),
 		"CYPHER 25 MERGE (a {x: 1})-[r:R]->(b {x: r.x})":      same("r", "MERGE"),
 		"CYPHER 25 MATCH (a) CREATE (a)-[:R]->(b), (c {x:b})": same("b", "CREATE"),
-		"CREATE (b {x: length(p)}), p = (a)":                  `variable "p" not defined`,
+		"CREATE (b {x: length(p)}), p = (a)":                  "Variable `p` not defined",
 	} {
 		_, err := Exec(graph.New(), mustParse(t, query))
 		if !errors.As(err, new(*SyntaxError)) || err.Error() != "cypher: "+want {

@@ -117,8 +117,8 @@ func TestShortestPathInExpressionsNeedsBoundNodes(t *testing.T) {
 	g := graph.New()
 	run(t, g, "CREATE (:S {k: 1})-[:R]->(:S {k: 3})")
 	for expression, want := range map[string]string{
-		"shortestPath((a)-[*]->(c))":               `variable "c" not defined`,
-		"shortestPath((a)-[r*]->(b))":              `variable "r" not defined`,
+		"shortestPath((a)-[*]->(c))":               "Variable `c` not defined",
+		"shortestPath((a)-[r*]->(b))":              "Variable `r` not defined",
 		"shortestPath((a)-[*]->())":                "A shortestPath(...) requires bound nodes when not part of a MATCH clause.",
 		"allShortestPaths((:S)-[*]->(b))":          "A allShortestPaths(...) requires bound nodes when not part of a MATCH clause.",
 		"shortestPath((a WHERE a.k = 1)-[*]->(b))": "Node pattern predicates are not allowed in an expression, but only in a MATCH clause or inside a pattern comprehension",

@@ -71,7 +71,7 @@ func TestNumberLiterals(t *testing.T) {
 		"9_223_372_036_854_775_808": "too large",
 		"0xFFFFFFFFFFFFFFFF":        "too large",
 		"1e400":                     "floating point number is too large",
-		"inf()":                     "unknown function",
+		"inf()":                     "Unknown function 'inf'",
 	} {
 		_, err := Parse("RETURN " + literal + " AS r")
 		if err == nil {

@@ -1,8 +1,11 @@
 package cypher
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // The messages are those of Neo4j 5.26, and of 2026.11 for Cypher 25.
@@ -129,6 +132,57 @@ func TestSyntaxErrorsShowTheLine(t *testing.T) {
 		place, _ := ErrorPlace(err, query)
 		if got := strings.TrimSpace(place); got != want {
 			t.Errorf("%q:\n got %q\nwant %q", query, got, want)
+		}
+	}
+}
+
+func TestErrorsOfUnknownNamesSayWhereTheyAre(t *testing.T) {
+	for _, tc := range []struct {
+		query, name string
+		offset      int
+	}{
+		{"MATCH (n) WITH n AS b RETURN n", "n", 29},
+		{"MATCH (n) RETURN m", "m", 17},
+		{"MATCH (n) WHERE m.x = 1 RETURN n", "m", 16},
+		{"MATCH (n) WHERE m:A RETURN n", "m", 16},
+		{"MATCH (n) RETURN n.a + `m x`.b", "m x", 23},
+		{"MATCH (n) CALL (m) { RETURN 1 AS z } RETURN n", "m", 16},
+		{"MATCH (n) CALL { WITH m RETURN 1 AS z } RETURN n", "m", 22},
+		{"MATCH (n) WITH n.a AS a ORDER BY m RETURN a", "m", 33},
+		{"MATCH (n) DELETE m", "m", 17},
+		{"MATCH (n) REMOVE m.x", "m", 17},
+		{"MATCH (n) SET m = {a: 1}", "m", 14},
+		{"MATCH (n) SET m:A", "m", 14},
+		{"MATCH (n) MERGE (a {x: m})", "m", 23},
+		{"MATCH (n) WHERE EXISTS { MATCH (n)-->(k) WHERE q.a = 1 } RETURN n", "q", 47},
+		{"RETURN [x IN [1] | x] + x", "x", 24},
+		{"RETURN reduce(s = 0, x IN [1] | s + y)", "y", 36},
+		{"UNWIND l AS x RETURN x", "l", 7},
+		{"MATCH (n) RETURN n{.a, m}", "m", 23},
+		{"MATCH (n) RETURN m.a AS a, count(q)", "m", 17},
+		{"MATCH (n) RETURN 1 UNION RETURN n AS `1`", "n", 32},
+		{"MATCH (n) RETURN foo(m)", "foo", 17},
+		{"RETURN a.b.c(1)", "a.b.c", 7},
+		{"RETURN Foo(1) + foo(2)", "Foo", 7},
+		{"RETURN toString(foo(1))", "foo", 16},
+		{"RETURN 1 AS foo ORDER BY foo(foo)", "foo", 25},
+	} {
+		err := AnalyzeQuery(mustParse(t, tc.query))
+		variable, function := fmt.Sprintf("Variable `%s` not defined", tc.name), fmt.Sprintf("Unknown function '%s'", tc.name)
+		if err == nil || err.Error() != "cypher: "+variable && err.Error() != "cypher: "+function {
+			t.Errorf("%s: %v", tc.query, err)
+			continue
+		}
+		place, _ := ErrorPlace(err, tc.query)
+		if want := fmt.Sprintf("(line 1, column %d (offset: %d))", tc.offset+1, tc.offset); !strings.Contains(place, want) {
+			t.Errorf("%s: place %q, want %s", tc.query, place, want)
+		}
+		code := "42N62"
+		if err.Error() == "cypher: "+function {
+			code = "42N48"
+		}
+		if status := gqlstatus.Of(err); status == nil || status.Cause == nil || status.Cause.Code != code {
+			t.Errorf("%s: status %v, want the cause %s", tc.query, status, code)
 		}
 	}
 }
