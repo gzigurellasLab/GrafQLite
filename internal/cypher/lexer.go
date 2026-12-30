@@ -192,11 +192,12 @@ func lex(src string) ([]token, error) {
 	l := &lexer{src: src}
 	for l.pos < len(l.src) {
 		c := l.src[l.pos]
+		r, size := utf8.DecodeRuneInString(l.src[l.pos:])
 		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
-			l.pos++
+		case isSpace(r):
+			l.pos += size
 		case c == '/' && l.peek(1) == '/':
-			for l.pos < len(l.src) && l.src[l.pos] != '\n' {
+			for l.pos < len(l.src) && l.src[l.pos] != '\n' && l.src[l.pos] != '\r' {
 				l.pos++
 			}
 		case c == '/' && l.peek(1) == '*':
@@ -611,12 +612,14 @@ func (l *lexer) lexIdent() error {
 
 func isDigit(b byte) bool { return b >= '0' && b <= '9' }
 
-func isIdentStart(r rune) bool {
-	otherIDStart := unicode.Properties["Other_ID_Start"]
-	return r == '_' || unicode.IsLetter(r) || (otherIDStart != nil && unicode.Is(otherIDStart, r))
+// isSpace, isIdentStart and isIdentPart follow Neo4j. A character that can
+// start a name must also be a part of names, or the lexer does not advance.
+func isSpace(r rune) bool {
+	return r >= '\t' && r <= '\r' || r >= 0x1c && r <= 0x1f || r == 0x85 || unicode.Is(unicode.Z, r)
 }
 
+func isIdentStart(r rune) bool { return unicode.In(r, unicode.L, unicode.Nl, unicode.Pc) }
+
 func isIdentPart(r rune) bool {
-	otherIDContinue := unicode.Properties["Other_ID_Continue"]
-	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || unicode.Is(unicode.Pc, r) || (otherIDContinue != nil && unicode.Is(otherIDContinue, r))
+	return isIdentStart(r) || unicode.In(r, unicode.Nd, unicode.Mn, unicode.Mc, unicode.Sc, unicode.Cf)
 }
