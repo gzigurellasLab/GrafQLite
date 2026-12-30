@@ -1685,7 +1685,7 @@ IDs. Bolt access requires an active matching connection and follows the
 existing `SHOW TRANSACTION` visibility rule (owner or explicitly privileged
 observer), covered by `TestListActiveLocksRequiresVisibleActiveTransaction`.
 `TestDatabaseListActiveLocksProcedureContext`,
-`TestListActiveLocksMapsQueryIDsToOnlyTheirTransaction`, and the Bolt
+`TestListActiveLocksOfOneTransaction`, and the Bolt
 `TestBoltDatabaseListLocksTracksExplicitTransaction` regression cover callback
 errors, query isolation, `SHOW TRANSACTIONS` correlation, and rollback cleanup.
 The signature is documented by Neo4j as Enterprise-only; this local behavior
