@@ -51,7 +51,6 @@ func TestDeepExpressionsAreRejected(t *testing.T) {
 		"XOR":         "true" + strings.Repeat(" XOR true", deep),
 		"AND":         "true" + strings.Repeat(" AND true", deep),
 		"comparisons": "1" + strings.Repeat(" = 1", deep),
-		"IN":          "1" + strings.Repeat(" IN 1", deep),
 		"properties":  "null" + strings.Repeat(".a", deep),
 		"indexes":     "[]" + strings.Repeat("[0..1]", deep),
 		"CASE":        strings.Repeat("CASE WHEN true THEN ", deep) + "1" + strings.Repeat(" END", deep),

@@ -34,7 +34,7 @@ const (
 	tAmp     // &
 	tBang    // !
 	tEq      // =
-	tNeq     // <> or !=
+	tNeq     // <>
 	tLt      // <
 	tLe      // <=
 	tGt      // >
@@ -278,9 +278,7 @@ func (l *lexer) lexToken() error {
 		l.pos += 2
 		return nil
 	case c == '!' && l.peek(1) == '=':
-		l.emit(tNeq, "", nil)
-		l.pos += 2
-		return nil
+		return fmt.Errorf("cypher: unknown operator != at byte %d, use <>", l.pos)
 	case c == '.' && l.peek(1) == '.':
 		l.emit(tDotDot, "", nil)
 		l.pos += 2
