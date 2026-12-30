@@ -1,7 +1,6 @@
 package db
 
 import (
-	"strconv"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -54,7 +53,7 @@ type WorkingTxn struct {
 func (d *DB) BeginWorking(transactionIDs ...string) *WorkingTxn {
 	snap, before := d.ds.Snapshot()
 	owner := newWriteLockOwner()
-	transactionID := d.databaseName + "-transaction-" + strconv.FormatUint(owner, 10)
+	transactionID := TransactionID(d.databaseName, "", owner)
 	if len(transactionIDs) > 0 && transactionIDs[0] != "" {
 		transactionID = transactionIDs[0]
 	}

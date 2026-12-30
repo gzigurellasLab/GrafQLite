@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"strings"
 	"time"
 )
@@ -9,20 +8,6 @@ import (
 func dateFromArg(a any) (any, error) {
 	if s, ok := a.(string); ok {
 		return parseDate(s)
-	}
-	// Extract the date portion from another temporal value.
-	if tv, ok := a.(interface{ timeOf() time.Time }); ok {
-		_ = tv
-	}
-	switch v := a.(type) {
-	case DateValue:
-		return v, nil
-	case LocalDateTimeValue:
-		t := v.t
-		return DateValue{t: time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)}, nil
-	case DateTimeValue:
-		t := v.t
-		return DateValue{t: time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())}, nil
 	}
 	if m, ok := a.(map[string]any); ok {
 		year, yok := intVal(m["year"])
@@ -68,7 +53,7 @@ func dateFromArg(a any) (any, error) {
 			return DateValue{t: time.Date(int(year), mo, d, 0, 0, 0, 0, time.UTC)}, nil
 		}
 	}
-	return nil, fmt.Errorf("cypher: invalid date argument")
+	return temporalFrom("date", a)
 }
 
 // isoWeekDate returns the date for an ISO week-date (year, week, dayOfWeek),
