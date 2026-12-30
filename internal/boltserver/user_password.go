@@ -93,16 +93,28 @@ func parseAlterUserOptionsForAuthorization(raw string) (userAlterations, error) 
 }
 
 func passwordParameter(token string, params cypher.Params) (string, error) {
-	name := unquoteAdminIdentifier(strings.TrimPrefix(token, "$"))
-	value, ok := params[name]
-	if !ok || value == nil || strings.HasPrefix(name, "__gql.") {
-		return "", &statementError{"Neo.ClientError.Statement.ParameterMissing", "Expected parameter(s): " + name}
+	name := strings.TrimPrefix(token, "$")
+	value, err := commandParameter(name, params)
+	if err != nil {
+		return "", err
 	}
 	password, ok := value.(string)
 	if !ok {
-		return "", &statementError{"Neo.ClientError.Statement.TypeError", fmt.Sprintf("Expected password parameter $%s to have type String", name)}
+		// The message must not contain the value.
+		valueType, _, _ := strings.Cut(describeValue(value), "(")
+		valueType, _, _ = strings.Cut(valueType, "{")
+		return "", &statementError{"Neo.ClientError.Statement.TypeError", fmt.Sprintf("Expected password parameter $%s to have type String but was %s", unquoteAdminIdentifier(name), valueType)}
 	}
 	return password, nil
+}
+
+func commandParameter(name string, params cypher.Params) (any, error) {
+	name = unquoteAdminIdentifier(name)
+	value, ok := params[name]
+	if !ok || value == nil || strings.HasPrefix(name, "__gql.") {
+		return nil, &statementError{"Neo.ClientError.Statement.ParameterMissing", "Expected parameter(s): " + name}
+	}
+	return value, nil
 }
 
 // parseCurrentUserPasswords reads "'old' TO 'new'". Each side is a string or a
