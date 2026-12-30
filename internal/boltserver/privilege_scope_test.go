@@ -2913,37 +2913,24 @@ func TestAdministrativeProcedureBoostRequiresRegisteredBoostedRole(t *testing.T)
 	}
 }
 
-func TestRoutingTableProcedureRequiresAdministrativeProcedurePrivilege(t *testing.T) {
-	server := &Server{rolePrivileges: map[string][]Privilege{"reader": {}}}
+func TestRoutingTableProcedureIsNotAdministrative(t *testing.T) {
 	requester := &connState{principal: "alice", roles: []string{"reader"}}
-	query, err := cypher.Parse(`CALL dbms.routing.getRoutingTable({address: 'localhost:7687'})`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := server.authorizeProcedureCalls(requester, query); err == nil {
-		t.Fatal("routing-table procedure ran without an administrative procedure privilege")
-	}
-	server.rolePrivileges["reader"] = []Privilege{{Effect: "GRANT", Scope: "DBMS", Action: "EXECUTE ADMIN PROCEDURES"}}
-	if err := server.authorizeProcedureCalls(requester, query); err != nil {
-		t.Fatalf("EXECUTE ADMIN PROCEDURES did not authorize routing table: %v", err)
-	}
-	server.rolePrivileges["reader"] = append(server.rolePrivileges["reader"], Privilege{Effect: "DENY", Scope: "DBMS", Action: "EXECUTE BOOSTED PROCEDURE dbms.routing.getRoutingTable"})
-	if err := server.authorizeProcedureCalls(requester, query); err == nil {
-		t.Fatal("DENY EXECUTE BOOSTED PROCEDURE did not override EXECUTE ADMIN PROCEDURES")
-	}
-	server.rolePrivileges["reader"] = []Privilege{{Effect: "GRANT", Scope: "DBMS", Action: "EXECUTE ADMIN PROCEDURES"}}
-	server.rolePrivileges["reader"] = append(server.rolePrivileges["reader"], Privilege{Effect: "DENY", Scope: "DBMS", Action: "EXECUTE ADMIN PROCEDURES"})
-	if err := server.authorizeProcedureCalls(requester, query); err == nil {
-		t.Fatal("DENY EXECUTE ADMIN PROCEDURES did not override the grant")
-	}
-
-	legacyQuery, err := cypher.Parse(`CALL dbms.cluster.routing.getRoutingTable({address: 'localhost:7687'})`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server.rolePrivileges["reader"] = []Privilege{{Effect: "GRANT", Scope: "DBMS", Action: "EXECUTE ADMIN PROCEDURES"}}
-	if err := server.authorizeProcedureCalls(requester, legacyQuery); err != nil {
-		t.Fatalf("administrative privilege did not authorize deprecated routing alias: %v", err)
+	for _, name := range []string{"dbms.routing.getRoutingTable", "dbms.cluster.routing.getRoutingTable"} {
+		query, err := cypher.Parse("CALL " + name + "({address: 'localhost:7687'})")
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant := Privilege{Effect: "GRANT", Scope: "DBMS", Action: "EXECUTE PROCEDURE " + name}
+		deny := Privilege{Effect: "DENY", Scope: "DBMS", Action: "EXECUTE PROCEDURE " + name}
+		for _, test := range []struct {
+			privileges []Privilege
+			allowed    bool
+		}{{nil, true}, {[]Privilege{grant}, true}, {[]Privilege{grant, deny}, false}} {
+			server := &Server{rolePrivileges: map[string][]Privilege{"reader": test.privileges}}
+			if err := server.authorizeProcedureCalls(requester, query); (err == nil) != test.allowed {
+				t.Errorf("%s with %v: got %v, allowed %v", name, test.privileges, err, test.allowed)
+			}
+		}
 	}
 }
 

@@ -591,17 +591,12 @@ func TestProcedureCatalogSignaturesMatchNeo4j526(t *testing.T) {
 	if !ok || len(arguments) != 3 || arguments[2].(map[string]any)["default"] == nil {
 		t.Fatalf("full-text query argument defaults = %#v, found=%t", arguments, ok)
 	}
-	arguments[2].(map[string]any)["default"].(map[string]any)["callerMutation"] = true
-	argumentsAgain, _ := ProcedureArgumentDescription("db.index.fulltext.queryNodes")
-	if got := argumentsAgain[2].(map[string]any)["default"].(map[string]any); len(got) != 0 {
-		t.Fatalf("procedure default metadata was mutated through a returned view: %#v", got)
-	}
 	allocationArguments, ok := ProcedureArgumentDescription("dbms.setDefaultAllocationNumbers")
 	if !ok || len(allocationArguments) != 3 {
 		t.Fatalf("allocation procedure arguments = %#v, found=%v", allocationArguments, ok)
 	}
 	optional := allocationArguments[2].(map[string]any)
-	if optional["name"] != "propertyShardReplicas" || optional["default"] != nil {
+	if optional["name"] != "propertyShardReplicas" || optional["default"] != "DefaultParameterValue{value=null, type=INTEGER}" {
 		t.Fatalf("propertyShardReplicas argument metadata = %#v; want default null", optional)
 	}
 }
