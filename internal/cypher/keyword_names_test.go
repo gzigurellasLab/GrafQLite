@@ -104,3 +104,19 @@ func TestKeywordsKeepTheirMeaning(t *testing.T) {
 		}
 	}
 }
+
+func TestDistinctStarAndProduct(t *testing.T) {
+	for query, want := range map[string]string{
+		"UNWIND [1, 1] AS a RETURN DISTINCT *":              "[[1]]",
+		"UNWIND [1, 1] AS a WITH DISTINCT * RETURN a":       "[[1]]",
+		"UNWIND [1, 1] AS a RETURN DISTINCT * ORDER BY a":   "[[1]]",
+		"UNWIND [1, 1] AS a RETURN DISTINCT *, a + 1 AS b":  "[[1 2]]",
+		"UNWIND [3, 3] AS distinct RETURN distinct * 2":     "[[6] [6]]",
+		"UNWIND [3, 3] AS distinct RETURN distinct * (1+1)": "[[6] [6]]",
+	} {
+		result, err := Exec(graph.New(), mustParse(t, query))
+		if err != nil || fmt.Sprint(result.Rows) != want {
+			t.Errorf("%s: got %v, %v, want %s", query, result, err, want)
+		}
+	}
+}

@@ -96,8 +96,11 @@ func (p *parser) endsOperand(offset int) bool {
 	token, next := p.peekN(offset), p.peekN(offset+1)
 	switch token.kind {
 	case tEOF, tSemi, tComma, tDot, tDotDot, tColon, tPipe, tRParen, tRBrace, tRBracket,
-		tEq, tNeq, tLt, tLe, tGt, tGe, tMatch, tStar, tSlash, tPercent, tPow, tConcat:
+		tEq, tNeq, tLt, tLe, tGt, tGe, tMatch, tSlash, tPercent, tPow, tConcat:
 		return true
+	case tStar:
+		// RETURN DISTINCT * has all columns, RETURN distinct * 2 a product.
+		return next.kind == tIdent || next.kind == tInt || next.kind == tFloat || next.kind == tParam || next.kind == tLParen
 	case tLBrace:
 		return next.kind == tDot // a map projection
 	case tKeyword:
