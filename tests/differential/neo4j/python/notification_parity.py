@@ -15,6 +15,8 @@ SETUP = [
     "CREATE (:NtA {x: 1})-[:NtR]->(:NtA {x: 2})",
     "CREATE INDEX nt_index FOR (n:NtA) ON (n.x)",
     "CREATE CONSTRAINT nt_unique FOR (n:NtC) REQUIRE n.x IS UNIQUE",
+    "CREATE (n:NtGone {gone: 1})-[:NtGone]->(n)",
+    "MATCH (n:NtGone) DETACH DELETE n",
 ]
 CLEANUP = [
     "MATCH (n:NtA) DETACH DELETE n",
@@ -37,6 +39,32 @@ QUERIES = [
     "MATCH (a)\n  -[:MissingBelow]->(b) RETURN a",
     "WITH 'è€𝄞' AS s MATCH (a)-[:Missing]->(b) RETURN s",
     "MATCH (n:NtA) WHERE EXISTS { (n)-[:Missing]->() } RETURN n.x",
+    "MATCH ()-[r]->() WHERE r:Missing RETURN r",
+    "MATCH ()-[r:`Missing T`|NtR*1..2]->() RETURN count(r)",
+    # Unknown label.
+    "MATCH (n:Missing) RETURN n",
+    "MATCH (n:NtA|Missing) RETURN count(n)",
+    "MATCH (n:NtA) WHERE n:Missing RETURN n",
+    "MATCH (n:NtA) RETURN count(n:Missing|Missing2)",
+    "RETURN EXISTS { (:Missing) } AS found",
+    "MATCH (n:$('Missing')) RETURN n",
+    "EXPLAIN MATCH (n:Missing) RETURN n",
+    # Unknown property.
+    "MATCH (n:NtA) RETURN count(n.missing)",
+    "MATCH (n:NtA {missing: 1}) RETURN n",
+    "MATCH (n:NtA) RETURN count(n['missing'])",
+    "MATCH (n:NtA) RETURN count(n {.x, .missing})",
+    "MATCH (n:NtA) WITH collect(n) AS c RETURN c[0].missing AS m",
+    "MATCH ()-[r:NtR]->() RETURN count(startNode(r).missing)",
+    "MATCH (n:NtA)\n  WHERE n.missing = 1\n  RETURN n:Missing",
+    "MATCH (n:NtA) RETURN count([(n)-[:Missing]->(m:Missing2) | m.missing])",
+    "UNWIND [{a: 1}] AS row RETURN row.missing",
+    # A query that writes can create the names.
+    "MATCH (n:Missing) SET n.x = 1",
+    "MATCH (n:Missing) DETACH DELETE n",
+    # The data and the schema had these names.
+    "MATCH (n:NtC) RETURN n.gone",
+    "MATCH (n:NtGone)-[:NtGone]->() RETURN n",
     # Deprecated syntax.
     "CALL { RETURN 1 AS x } RETURN x",
     "MATCH (n:NtA) CALL { WITH n RETURN 1 AS x } RETURN x",
@@ -46,6 +74,14 @@ QUERIES = [
     # A hint for an index that does not exist.
     "MATCH (n:NtA) USING INDEX n:NtA(x, x) WHERE n.x = 1 RETURN n.x",
 ]
+
+
+def in_order(summary):
+    """Sort the notifications of a summary, which Neo4j gives in any order."""
+    return {
+        key: value and sorted(value, key=lambda entry: json.dumps(entry, sort_keys=True))
+        for key, value in summary.items()
+    }
 
 
 def run_all(driver, queries):
@@ -62,7 +98,7 @@ def old_protocol(uri):
         if kind == "SUCCESS":
             kind, value = connection.ask(PULL, {"n": -1})[-1]
         if kind == "SUCCESS":
-            observed.append({key: value.get(key) for key in ("notifications", "statuses")})
+            observed.append(in_order({key: value.get(key) for key in ("notifications", "statuses")}))
         else:
             observed.append(value["code"])
             connection.ask(RESET)
@@ -76,7 +112,7 @@ def new_protocol(driver):
         for query in QUERIES:
             try:
                 metadata = session.run(query).consume().metadata
-                observed.append({key: metadata.get(key) for key in ("notifications", "statuses")})
+                observed.append(in_order({key: metadata.get(key) for key in ("notifications", "statuses")}))
             except Exception as error:
                 observed.append(getattr(error, "code", str(error)))
     return observed

@@ -439,6 +439,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
 		e.Var = p.next().text
 	}
+	names := len(p.names)
 	afterIs := p.atKw("is")
 	if afterIs {
 		if err := p.parseNodeIsLabels(&e); err != nil {
@@ -481,8 +482,10 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		if err != nil {
 			return e, err
 		}
+		p.readName(labelName, nil)
 		e.Labels = append(e.Labels, lbl)
 	}
+	p.decideNames(names, labelName, nil)
 	if p.at(tLBrace) {
 		props, err := p.parsePropMap()
 		if err != nil {
@@ -720,6 +723,7 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 	if err != nil {
 		return LabelExpr{}, err
 	}
+	p.readName(undecidedName, nil)
 	return LabelExpr{Op: "name", Name: name}, nil
 }
 
@@ -805,6 +809,8 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType bool, er
 	previous := p.colonEndsLabels
 	p.colonEndsLabels = true
 	defer func() { p.colonEndsLabels = previous }()
+	names := len(p.names)
+	defer func() { p.decideNames(names, relationshipTypeName, nil) }()
 	var alternatives []LabelExpr
 	for {
 		alternative, err := p.parseLabelAnd()
@@ -1044,6 +1050,7 @@ func (p *parser) parsePropMap() (map[string]Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		p.readName(propertyName, nil)
 		if _, err := p.expect(tColon, "':'"); err != nil {
 			return nil, err
 		}

@@ -17,6 +17,7 @@ type semScope struct {
 	cypherVersion string
 	// redeclarable holds the outer variables that a FOREACH body has not used.
 	redeclarable map[string]bool
+	owners       ownerTypes // see noteOwner
 }
 
 func newSemScope() *semScope {
@@ -28,7 +29,7 @@ func cloneSemScope(source *semScope) *semScope {
 	if source == nil {
 		return clone
 	}
-	clone.cypherVersion = source.cypherVersion
+	clone.cypherVersion, clone.owners = source.cypherVersion, source.owners
 	for name, value := range source.vars {
 		clone.vars[name] = value
 	}
@@ -41,7 +42,7 @@ func cloneSemScope(source *semScope) *semScope {
 func childSemScope(source *semScope) *semScope {
 	child := newSemScope()
 	if source != nil {
-		child.cypherVersion = source.cypherVersion
+		child.cypherVersion, child.owners = source.cypherVersion, source.owners
 	}
 	return child
 }

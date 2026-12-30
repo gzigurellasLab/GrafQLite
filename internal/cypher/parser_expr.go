@@ -272,20 +272,24 @@ func (p *parser) addIsNull(e Expr) (Expr, error) {
 		if p.atKw("labeled") {
 			p.requiresCypher25 = true
 			p.pos++
+			names := len(p.names)
 			labels, err := p.parseLabelOr()
 			if err != nil {
 				return nil, err
 			}
+			p.decideNames(names, labelOrTypeName, e)
 			return LabeledExpr{Value: e, Expr: labels, Not: neg}, nil
 		}
 		if neg && !p.atKw("null") {
 			// Cypher also accepts the shorter `value IS NOT labelExpression`
 			// spelling as a whole-expression negation of the label predicate.
 			p.requiresCypher25 = true
+			names := len(p.names)
 			labels, err := p.parseLabelOr()
 			if err != nil {
 				return nil, err
 			}
+			p.decideNames(names, labelOrTypeName, e)
 			return LabeledExpr{Value: e, Expr: labels, Not: true}, nil
 		}
 		if err := p.expectKw("null"); err != nil {
@@ -545,10 +549,12 @@ func (p *parser) parsePostfix() (Expr, error) {
 			if !p.atIsLabelPredicate() {
 				return e, nil
 			}
+			names := len(p.names)
 			labelExpr, err := p.parseIsLabels()
 			if err != nil {
 				return nil, err
 			}
+			p.decideNames(names, labelOrTypeName, e)
 			if labelExprIsDynamic(labelExpr) {
 				p.requiresCypher25 = true
 			}
@@ -567,10 +573,12 @@ func (p *parser) parsePostfix() (Expr, error) {
 			// label grammar so boolean, dynamic, and wildcard terms have the same
 			// semantics in MATCH and value expressions.
 			p.pos++ // consume ':'
+			names := len(p.names)
 			labelExpr, err := p.parseLabelOr()
 			if err != nil {
 				return nil, err
 			}
+			p.decideNames(names, labelOrTypeName, e)
 			// Cypher 5 has dynamic labels in patterns, not in predicates.
 			if labelExprIsDynamic(labelExpr) {
 				p.requiresCypher25 = true
@@ -582,6 +590,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
+			p.readName(propertyName, e)
 			e = PropExpr{Target: e, Key: k}
 		case tLBracket:
 			p.pos++
@@ -618,6 +627,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 					if _, err := p.expect(tRBracket, "']'"); err != nil {
 						return nil, err
 					}
+					p.readIndexName(e, idx)
 					e = IndexExpr{Target: e, Index: idx}
 				}
 			}

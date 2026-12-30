@@ -56,6 +56,7 @@ func (d *DB) SetChangeCaptureMode(mode string) error {
 }
 
 func (d *DB) commitTxWithChangeCapture(base uint64, before, after *graph.Graph, delta []storage.Mutation) error {
+	d.known.add(delta)
 	store, ok := d.ds.(*storage.SingleFileStore)
 	if !ok || store.ChangeCaptureMode() == "OFF" {
 		return d.ds.CommitTx(base, delta)

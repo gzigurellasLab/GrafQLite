@@ -26,6 +26,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.Target); err != nil {
 			return err
 		}
+		s.noteOwner(v.Target)
 		if typ := inferStaticCypherType(s, v.Target); staticallyCannotHaveProperties(typ) {
 			return fmt.Errorf("cypher: cannot access property %q on a value of type %s", v.Key, typ)
 		}
@@ -36,6 +37,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.Index); err != nil {
 			return err
 		}
+		s.noteOwner(v.Target)
 		return checkIndexTypes(s, v)
 	case SliceExpr:
 		if err := checkExpr(s, v.Target); err != nil {
@@ -75,6 +77,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.Source); err != nil {
 			return err
 		}
+		s.noteOwner(v.Source)
 		for _, entry := range v.Entries {
 			if err := checkExpr(s, entry.Expr); err != nil {
 				return err
@@ -294,6 +297,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkLabelPredicateOperand(s, v.Value); err != nil {
 			return err
 		}
+		s.noteOwner(v.Value)
 		return checkLabelExpr(s, v.Expr)
 	case SubqueryExpr:
 		return checkSubqueryExpr(s, v)
