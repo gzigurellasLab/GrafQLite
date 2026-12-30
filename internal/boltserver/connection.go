@@ -502,24 +502,12 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "invalid search vector where predicate combination"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "graph type schema creation failed") || strings.Contains(msg, "constraint validation during schema creation"):
-		return "Neo.DatabaseError.Schema.ConstraintCreationFailed"
-	case strings.Contains(msg, "property uniqueness constraint violated") ||
-		strings.Contains(msg, "must have the following properties") ||
-		strings.Contains(msg, "with value type") ||
-		strings.Contains(msg, "required the property") && strings.Contains(msg, "but was of type"):
-		return "Neo.ClientError.Schema.ConstraintValidationFailed"
 	case strings.Contains(msg, "constraint") && strings.Contains(msg, "already exists"):
 		return "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists"
 	case strings.Contains(msg, "constraint") && strings.Contains(msg, "does not exist"):
 		return "Neo.DatabaseError.Schema.ConstraintDropFailed"
 	case strings.Contains(msg, "no such index"):
 		return "Neo.ClientError.Schema.IndexNotFound"
-	case !errors.As(err, new(*cypher.SyntaxError)) &&
-		(strings.Contains(msg, "unique constraint") || strings.Contains(msg, "constraint validation") || strings.Contains(msg, "constraint `") || strings.Contains(msg, "node key constraint")):
-		return "Neo.ClientError.Schema.ConstraintValidationFailed"
-	case strings.Contains(msg, "required the property") && strings.Contains(msg, "but was of type"):
-		return "Neo.ClientError.Schema.ConstraintValidationFailed"
 	case strings.Contains(msg, "graph type violation"):
 		return "Neo.ClientError.Schema.ConstraintValidationFailed"
 	case strings.Contains(msg, "access on database") && strings.Contains(msg, "not allowed"):

@@ -5451,7 +5451,7 @@ func TestSingleFileConstraintCreationFailuresAreAtomicAcrossReopen(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := database.Query(tc.constraint); err == nil || !strings.Contains(err.Error(), "constraint validation during schema creation:") {
+			if _, err := database.Query(tc.constraint); err == nil || !strings.Contains(err.Error(), "Unable to create Constraint(") {
 				t.Fatalf("CREATE CONSTRAINT error = %v; want schema-creation validation failure", err)
 			}
 			after, err := database.Query(`SHOW CONSTRAINTS`)

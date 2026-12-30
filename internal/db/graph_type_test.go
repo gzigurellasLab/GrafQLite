@@ -1113,7 +1113,7 @@ func TestGraphTypeSetRestoresStandaloneConstraintsWhenPersistenceFails(t *testin
 		t.Fatal("SET succeeded despite graph type persistence failure")
 	}
 	d.schemaStore = store
-	if _, err := d.Query(`CREATE (:Legacy {name: "same"}), (:Legacy {name: "same"})`); err == nil || !strings.Contains(err.Error(), "constraint") {
+	if _, err := d.Query(`CREATE (:Legacy {name: "same"}), (:Legacy {name: "same"})`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("failed SET did not restore standalone constraint enforcement: %v", err)
 	}
 	shown, err := d.Query(`SHOW CURRENT GRAPH TYPE`)

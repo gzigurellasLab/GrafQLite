@@ -42,10 +42,15 @@ var conditions = map[string]condition{
 	"22N74": {data, "index conflicts with existing constraint", "Index conflicts with already existing index owned by constraint `%s`."},
 	"22N75": {data, "constraint contains duplicated tokens", "The constraint specified by '%s' includes a label, relationship type, or property key with name '%s' more than once."},
 	"22N76": {data, "index contains duplicated tokens", "The index specified by '%s' includes a label, relationship type, or property key with name '%s' more than once."},
+	"22N77": {data, "property presence verification failed", "%s"},
+	"22N78": {data, "property type verification failed", "%s"},
+	"22N79": {data, "property uniqueness constraint violated", "Property uniqueness constraint violated: %s."},
+	"22N80": {data, "index entry conflict", "Index entry conflict: %s."},
 	"22N81": {data, "expression type unsupported here", "Invalid input: %s is not supported in %s."},
 	"22NBC": {data, "index belongs to constraint", "Index belongs to constraint '%s'."},
 	"42001": {syntax, "invalid syntax", ""},
 	"50N10": {processing, "index drop failed", "Unable to drop '%s'."},
+	"50N11": {processing, "constraint creation failed", "Unable to create '%s'."},
 	"50N12": {processing, "constraint drop failed", "Unable to drop '%s'."},
 }
 
@@ -73,7 +78,7 @@ func (s *Status) Description() string {
 }
 
 func (s *Status) Classification() string {
-	if s.Code == "50N10" {
+	if s.Code == "50N10" || s.Code == "50N11" {
 		return "DATABASE_ERROR"
 	}
 	return "CLIENT_ERROR"

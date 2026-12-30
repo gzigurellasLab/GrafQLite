@@ -2138,7 +2138,7 @@ func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.
 		}
 	}
 	if err := validateGraphType(d.ds.Graph(), next); err != nil {
-		return &cypher.Result{}, true, fmt.Errorf("graph type schema creation failed: %w", err)
+		return &cypher.Result{}, true, commandErrorf(constraintCreationFailed, "graph type schema creation failed: %v", err)
 	}
 	if constraintsChanged {
 		if err := persistConstraintsTo(d.schemaStore, nextConstraints); err != nil {
@@ -3378,7 +3378,7 @@ func validateNodeUniqueProperties(nodes []*graph.Node, label string, keys []stri
 		if node == nil || node.Deleted || !hasLabel(node.Labels, label) {
 			continue
 		}
-		value, complete := graphTypeCompositeValue(node.Props, keys)
+		value, complete := uniqueKey(node.Props, keys, true)
 		if !complete {
 			if required {
 				return fmt.Errorf("graph type violation: node :%s requires key properties %v", label, keys)
@@ -3417,7 +3417,7 @@ func validateRelUniqueProperties(rels []*graph.Relationship, typ string, keys []
 		if rel == nil || rel.Deleted || rel.Type != typ {
 			continue
 		}
-		value, complete := graphTypeCompositeValue(rel.Props, keys)
+		value, complete := uniqueKey(rel.Props, keys, true)
 		if !complete {
 			if required {
 				return fmt.Errorf("graph type violation: relationship :%s requires key properties %v", typ, keys)
@@ -3432,18 +3432,6 @@ func validateRelUniqueProperties(rels []*graph.Relationship, typ string, keys []
 	return nil
 }
 
-func graphTypeCompositeValue(properties graph.Properties, keys []string) (string, bool) {
-	parts := make([]string, len(keys))
-	for i, key := range keys {
-		value, ok := properties[key]
-		if !ok || value == nil {
-			return "", false
-		}
-		parts[i] = fmt.Sprintf("%T:%#v", value, value)
-	}
-	return strings.Join(parts, "|"), true
-}
-
 func validateGraphTypeProperties(kind, element string, entityID uint64, props graph.Properties, declarations []graphTypeProperty) error {
 	for _, declaration := range declarations {
 		value, present := props[declaration.Name]
@@ -3451,14 +3439,14 @@ func validateGraphTypeProperties(kind, element string, entityID uint64, props gr
 			return fmt.Errorf("graph type violation: %s :%s requires property %q", kind, element, declaration.Name)
 		}
 		if present && value != nil && declaration.Type != "" && !graphTypeValueMatches(value, declaration.Type) {
-			entityName, selector := "Node", "label"
-			if kind == "relationship" {
-				entityName, selector = "Relationship", "type"
-			}
-			return fmt.Errorf(
-				"%s(%d) with %s `%s` required the property `%s` to be of type `%s`, but was of type `%s`.",
-				entityName, entityID, selector, element, declaration.Name, graphTypeNeo4jTypeName(declaration.Type), graphTypeRuntimeTypeName(value),
-			)
+			message, status := (&violation{
+				constraint: uniqueConstraint{
+					Kind: strings.ToUpper(kind) + "_PROPERTY_TYPE", EntityType: strings.ToUpper(kind),
+					Label: element, Property: declaration.Name, ValueType: declaration.Type,
+				},
+				element: constrained{entityID, props},
+			}).report(false)
+			return commandErrorf(constraintViolated, "%s", message).with(status)
 		}
 	}
 	return nil
