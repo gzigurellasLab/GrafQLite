@@ -457,6 +457,7 @@ type Pattern struct {
 	Quantified            *QuantifiedPattern
 	Prefix                *Pattern // linear pattern immediately before a quantified path group
 	Where                 Expr     // predicate on a parenthesized path pattern
+	Reversed              bool     // set by the planner: the query has the elements in the opposite order
 }
 
 // QuantifiedPattern represents a repeated parenthesized path pattern such as

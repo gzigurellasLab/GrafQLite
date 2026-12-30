@@ -27,6 +27,11 @@ func matchPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matc
 		ctx.inlinePatternScopeVars = patternVariablesInScope(pat)
 		defer func() { ctx.inlinePatternScopeVars = nil }()
 	}
+	if pat.Reversed {
+		pat.Reversed = false
+		frames, err := matchPattern(g, ctx, rows, pat)
+		return turnBack(frames, pat), err
+	}
 	if pat.PathSelector != "" {
 		plain := pat
 		plain.PathSelector = ""
@@ -1029,7 +1034,7 @@ func matchPathThroughBoundInteriorPair(g *graph.Graph, ctx *EvalCtx, input row, 
 // only from literals and parameters, but excludes predicates and computed
 // expressions whose scope or error order could change across path segments.
 func matchFromBoundInteriorFixedNode(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pattern) ([]matchFrame, bool, error) {
-	if len(rows) == 0 || pattern.PathVar != "" || pattern.PathMode != "" || pattern.PathSelector != "" ||
+	if len(rows) == 0 || pattern.PathMode != "" || pattern.PathSelector != "" ||
 		pattern.PathSelectorCount != 0 || pattern.PathSelectorCountExpr != nil || pattern.Prefix != nil ||
 		pattern.Quantified != nil || pattern.Where != nil || len(pattern.Elements) < 5 || len(pattern.Elements)%2 == 0 {
 		return nil, false, nil

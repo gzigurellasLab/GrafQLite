@@ -207,7 +207,6 @@ func TestFixedPathInteriorMatcherGuards(t *testing.T) {
 		name    string
 		pattern Pattern
 	}{
-		{"path variable", func() Pattern { p := clone(base); p.PathVar = "p"; return p }()},
 		{"path mode", func() Pattern { p := clone(base); p.PathMode = "TRAIL"; return p }()},
 		{"path selector", func() Pattern { p := clone(base); p.PathSelector = "SHORTEST"; return p }()},
 		{"path selector count", func() Pattern { p := clone(base); p.PathSelectorCount = 1; return p }()},

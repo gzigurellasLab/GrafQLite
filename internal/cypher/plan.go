@@ -301,6 +301,7 @@ func OptimizeClausesWithPlanner(g *graph.Graph, clauses []Clause, planner string
 		params = parameterSets[0]
 	}
 	reorderMatchPatternsWithLimit(plan, g, exactLimit, params)
+	startAtSelectiveEnds(g, plan.Ops, params)
 	return plan.Clauses()
 }
 
