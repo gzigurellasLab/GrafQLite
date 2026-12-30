@@ -706,6 +706,10 @@ func planInputBindings(ops []PlanOp, before int) map[string]bool {
 	bound := make(map[string]bool)
 	for index := 0; index < before && index < len(ops); index++ {
 		switch clause := ops[index].Clause.(type) {
+		case importedVariables:
+			for _, name := range clause.names {
+				bound[name] = true
+			}
 		case MatchClause:
 			for _, name := range matchBoundVars(nil, clause.Patterns) {
 				bound[name] = true
@@ -1692,11 +1696,22 @@ func sortedLiteralPropKeys(props map[string]Expr) []string {
 	return keys
 }
 
-// optimizeQuery returns a query whose main-branch clauses have passed through the planner. The UNION tail
-// (if any) is left for execOn to handle recursively, so union semantics are unaffected by this pass.
+// optimizeQuery returns a query whose clauses, also those of its UNION and NEXT
+// parts, have passed through the planner.
 func optimizeQuery(g *graph.Graph, q *Query, parameterSets ...Params) *Query {
+	planned := optimizeQueryPart(g, q, parameterSets...)
+	for _, part := range []**Query{&planned.UnionLeft, &planned.Union, &planned.NextQuery} {
+		if *part != nil {
+			*part = optimizeQuery(g, *part, parameterSets...)
+		}
+	}
+	return planned
+}
+
+func optimizeQueryPart(g *graph.Graph, q *Query, parameterSets ...Params) *Query {
 	if len(q.Clauses) == 0 {
-		return q
+		o := *q
+		return &o
 	}
 	params := Params(nil)
 	if len(parameterSets) > 0 {
@@ -3328,6 +3343,15 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 	var child map[string]any
 	estimate := float64(1)
 	bound := map[string]bool{}
+	if len(q.imported) != 0 {
+		child = map[string]any{
+			"operatorType": "Argument", "args": map[string]any{}, "identifiers": stringValues(q.imported),
+			"estimatedRows": estimate, "children": []any{},
+		}
+		for _, name := range q.imported {
+			bound[name] = true
+		}
+	}
 	boundNodeLabels := map[string][]string{}
 	rangeOrder := (*IndexOrder)(nil)
 	rangeOrderAnchor := ""
@@ -3336,7 +3360,7 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 	sortState := &sortPipelineState{}
 	slottedRuntime := effectiveQueryRuntime(q) == "slotted"
 	plannedQuery := *q
-	plannedQuery.Clauses = applyRangeIndexOrderHints(g, OptimizeClausesWithPlanner(g, q.Clauses, q.Options["planner"], params), params, effectiveQueryRuntime(q))
+	plannedQuery.Clauses = applyRangeIndexOrderHints(g, optimizeClausesWithInput(g, q.Clauses, q.imported, q.Options["planner"], params), params, effectiveQueryRuntime(q))
 	plannedQuery.Clauses = mergeIndependentMatchClauses(plannedQuery.Clauses)
 	plannedQuery.Clauses = mergeBoundNodeIntoFollowingRelationshipMatch(plannedQuery.Clauses)
 	plan := BuildPlan(&plannedQuery)
@@ -19712,7 +19736,7 @@ func describeSubqueryPlan(g *graph.Graph, parent *Query, subquery SubqueryClause
 	if parent != nil {
 		options = parent.Options
 	}
-	body := &Query{Clauses: subquery.Clauses, Options: options}
+	body := &Query{Clauses: subquery.Clauses, Options: options, imported: subqueryArgumentIdentifiers(subquery, outerIdentifiers)}
 	if union, ok := subqueryUnion(subquery.Clauses); ok {
 		withOptions := *union.Query
 		withOptions.Options = options

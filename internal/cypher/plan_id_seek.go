@@ -39,6 +39,8 @@ func collectIDSeeksOfClauses(clauses []Clause, seeks *[]idSeek) {
 		switch clause := clause.(type) {
 		case SubqueryClause:
 			collectIDSeeksOfClauses(clause.Clauses, seeks)
+		case UnionClause:
+			collectIDSeeks(clause.Query, seeks)
 		case MatchClause:
 			predicates := matchIDPredicates(clauses, i)
 			for _, pattern := range clause.Patterns {

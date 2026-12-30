@@ -1054,7 +1054,7 @@ func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
 	if union, ok := subqueryUnion(sq.Clauses); ok {
 		final, n, err = runSubqueryUnion(c.g, union, c.params, r)
 	} else {
-		rows, final, err = runClauses(c.g, sq.Clauses, c.params, []row{cloneRow(r)})
+		rows, final, err = runClauses(c.g, planSubquery(c.g, sq.Clauses, c.params, r), c.params, []row{cloneRow(r)})
 		n = len(rows)
 	}
 	if err != nil {

@@ -42,7 +42,7 @@ func execConditional(g *graph.Graph, ctx *EvalCtx, params Params, rows []row, co
 		var final *Result
 		var err error
 		if selected.Union == nil && selected.UnionLeft == nil {
-			branchRows, final, err = runClauses(g, selected.Clauses, params, []row{cloneRow(input)})
+			branchRows, final, err = runClauses(g, planSubquery(g, selected.Clauses, params, input), params, []row{cloneRow(input)})
 		} else {
 			final, err = execOnFrom(g, selected, params, []row{cloneRow(input)})
 		}

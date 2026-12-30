@@ -207,6 +207,11 @@ func TestStartNodesDoNotChangeResults(t *testing.T) {
 		}
 		prefix := []string{"MATCH p = ", "MATCH (b:A {id: 4}) MATCH p = ", "MATCH (z:B) OPTIONAL MATCH p = ", "UNWIND [2, 4] AS i MATCH (a:A {id: i}) MATCH p = "}[random.IntN(4)]
 		query := prefix + text + " RETURN " + strings.Join(returned, ", ")
+		if random.IntN(3) == 0 {
+			query = "CALL () { " + query + " } RETURN *"
+		} else if clauses, correlated := strings.CutPrefix(query, "UNWIND [2, 4] AS i "); correlated {
+			query = "UNWIND [2, 4] AS i CALL (i) { " + clauses + " } RETURN *"
+		}
 		if want, got := sortedRows(run(t, plain, query)), sortedRows(run(t, indexed, query)); !slices.Equal(want, got) {
 			t.Fatalf("%s\nreturns %d rows with indexes and %d without them:\n%v\n%v", query, len(got), len(want), got, want)
 		}
@@ -263,6 +268,43 @@ func TestIdentifiersFindElementsWithoutAScan(t *testing.T) {
 		"OPTIONAL MATCH (a) WHERE id(a) = 5 RETURN a.id":                                                   "[[5]]",
 		"OPTIONAL MATCH (a) WHERE id(a) = 99999 RETURN a.id":                                               "[[<nil>]]",
 		"MATCH (a) WHERE id(a) = 5 OPTIONAL MATCH (a)-[r]->(b) WHERE id(r) = 6 RETURN a.id, b.id":          "[[5 <nil>]]",
+	} {
+		runP(t, g, query, params)
+		engine.reads = 0
+		if got := fmt.Sprint(runP(t, g, query, params).Rows); got != want {
+			t.Errorf("%s = %s, want %s", query, got, want)
+		}
+		if engine.reads > 200 {
+			t.Errorf("%s reads %d elements", query, engine.reads)
+		}
+	}
+}
+
+// The clauses of a subquery use the same indexes as the ones outside of it.
+func TestSubqueriesDoNotReadTheWholeGraph(t *testing.T) {
+	g, engine := ringGraph(t, 5000)
+	params := Params{"id": int64(5)}
+	for query, want := range map[string]string{
+		"CALL () { MATCH (a:A) WHERE a.id = 5 RETURN a.id AS v } RETURN v":                                                                             "[[5]]",
+		"CALL { MATCH (a:A) WHERE a.id IN [5, 7] RETURN a.id AS v } RETURN v":                                                                          "[[5] [7]]",
+		"CALL { MATCH (a:A) WHERE a.id > 4997 RETURN a.id AS v ORDER BY v DESC LIMIT 1 } RETURN v":                                                     "[[4999]]",
+		"CALL { MATCH (a:A) WHERE a.id = $id RETURN a.id AS v UNION MATCH (a:A) WHERE a.id = 6 RETURN a.id AS v } RETURN v":                            "[[5] [6]]",
+		"UNWIND [5, 6] AS i CALL (i) { MATCH (a:A) WHERE id(a) = i RETURN a.id AS v } RETURN i, v":                                                     "[[5 5] [6 6]]",
+		"UNWIND [5, 6] AS i CALL (i) { MATCH (a:A {id: i}) MATCH (b)-[:N]->(a) RETURN b.id AS v } RETURN i, v":                                         "[[5 4] [6 5]]",
+		"UNWIND [5, 6] AS i CALL { WITH i MATCH (b)-[:N]->(a:A {id: i}) RETURN b.id AS v } RETURN i, v":                                                "[[5 4] [6 5]]",
+		"MATCH (a:A {id: 5}) CALL (a) { MATCH (b)-[:N]->(a) RETURN b.id AS v } RETURN v":                                                               "[[4]]",
+		"MATCH (a:A {id: 5}) CALL (*) { MATCH (b)-[:N]->(a) RETURN b.id AS v } RETURN v":                                                               "[[4]]",
+		"MATCH (a:A {id: 5}) CALL (a) { CALL (a) { MATCH (b) WHERE id(b) = a.id RETURN b.id AS w } RETURN w AS v } RETURN v":                           "[[5]]",
+		"MATCH (a:A {id: 5}) RETURN COUNT { MATCH (b) WHERE id(b) = a.id + 1 }":                                                                        "[[1]]",
+		"MATCH (a:A {id: 5}) RETURN EXISTS { MATCH (b:A) WHERE b.id = 6 }":                                                                             "[[true]]",
+		"MATCH (a:A {id: 5}) RETURN EXISTS { (b)-[:N]->(a) }":                                                                                          "[[true]]",
+		"MATCH (a:A {id: 5}) RETURN COLLECT { MATCH (b)-[:N]->(a) RETURN b.id }":                                                                       "[[[4]]]",
+		"MATCH (a:A {id: 5}) WHERE COUNT { (b)-->(a) } = 1 RETURN a.id":                                                                                "[[5]]",
+		"MATCH (a:A {id: 5}) RETURN a.id AS v UNION MATCH (b)-[:N]->(a:A {id: 5}) RETURN b.id AS v":                                                    "[[5] [4]]",
+		"CYPHER 25 MATCH (a:A {id: 5}) RETURN a NEXT MATCH (b)-[:N]->(a) RETURN b.id AS v":                                                             "[[4]]",
+		"CYPHER 25 UNWIND [5, 6] AS i CALL (i) { WHEN i = 5 THEN { MATCH (b)-[:N]->(a:A {id: i}) RETURN b.id AS v } ELSE { RETURN 0 AS v } } RETURN v": "[[4] [0]]",
+		"UNWIND [5, 6] AS i CALL (i) { MATCH (b)-[:N]->(a:A {id: i}) RETURN b.id AS v } IN TRANSACTIONS RETURN v":                                      "[[4] [5]]",
+		"OPTIONAL CALL () { MATCH (a:A) WHERE a.id = -1 RETURN a.id AS v } RETURN v":                                                                   "[[<nil>]]",
 	} {
 		runP(t, g, query, params)
 		engine.reads = 0

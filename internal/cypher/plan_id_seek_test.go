@@ -39,3 +39,16 @@ func planBelowResults(t *testing.T, g *graph.Graph, query string) string {
 	}
 	return strings.Join(operators, "; ")
 }
+
+func TestPlansOfSubqueriesStartAtOuterVariables(t *testing.T) {
+	g, _ := ringGraph(t, 1500)
+	plan := runP(t, g, "EXPLAIN MATCH (a:A {id: 5}) CALL (a) { MATCH (b)-[:N]->(a) RETURN b } RETURN b", nil).Plan
+	apply := planChildren(plan)[0]
+	subquery := planChildren(apply)[1]
+	if got := planDetails(subquery); subquery["operatorType"] != "Expand(All)" || got != "(a)<-[:N]-(b)" {
+		t.Errorf("subquery = %v %s", subquery["operatorType"], got)
+	}
+	if input := planChildren(subquery)[0]; input["operatorType"] != "Argument" {
+		t.Errorf("input of the subquery = %v", input["operatorType"])
+	}
+}
