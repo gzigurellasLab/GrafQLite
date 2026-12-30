@@ -16,6 +16,7 @@ func checkExpr(s *semScope, e Expr) error {
 			return fmt.Errorf("cypher: variable %q not defined", v.Name)
 		}
 		delete(s.redeclarable, v.Name)
+		return s.referCreated(v.Name)
 	case PropExpr:
 		if ve, ok := v.Target.(VarExpr); ok {
 			if sv, ok := s.vars[ve.Name]; ok && sv.kind == "path" {
@@ -128,7 +129,7 @@ func checkExpr(s *semScope, e Expr) error {
 	case PatternCompExpr:
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)
-		if err := analyzePattern(sub, v.Pattern, false, map[string]bool{}); err != nil {
+		if err := analyzePattern(sub, v.Pattern, nil, map[string]bool{}); err != nil {
 			return err
 		}
 		if v.Pattern.PathVar != "" {
@@ -240,6 +241,9 @@ func checkExpr(s *semScope, e Expr) error {
 		if !s.has(v.Var) {
 			return fmt.Errorf("cypher: variable %q not defined", v.Var)
 		}
+		if err := s.referCreated(v.Var); err != nil {
+			return err
+		}
 		return checkLabelPredicateOperand(s, VarExpr{Name: v.Var})
 	case TypePredicate:
 		return checkExpr(s, v.Value)
@@ -313,7 +317,7 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)
-		return analyzePattern(sub, v.Pattern, false, map[string]bool{})
+		return analyzePattern(sub, v.Pattern, nil, map[string]bool{})
 	case LitExpr, ParamExpr:
 	}
 	return nil

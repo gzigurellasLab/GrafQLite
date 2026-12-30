@@ -548,13 +548,14 @@ func (p *parser) parseOneClause() (Clause, error) {
 		p.pos++
 		previousMode := p.createMode
 		p.createMode = true
+		first := p.pos
 		patterns, err := p.parsePatterns()
 		p.createMode = previousMode
 		if err != nil {
 			return nil, err
 		}
 		foldWrittenLabels(patterns)
-		return CreateClause{Patterns: patterns}, nil
+		return CreateClause{Patterns: patterns, references: p.referencesTo(first, patterns...)}, nil
 	case p.atKw("insert"):
 		p.pos++
 		previousMode := p.insertMode
@@ -939,12 +940,13 @@ func validateSelectivePathPatternCount(patterns []Pattern, hasSelectiveSelector 
 }
 
 func (p *parser) parseMerge() (Clause, error) {
+	first := p.pos
 	pat, err := p.parsePattern()
 	if err != nil {
 		return nil, err
 	}
 	foldWrittenLabels([]Pattern{pat})
-	c := MergeClause{Pattern: pat}
+	c := MergeClause{Pattern: pat, references: p.referencesTo(first, pat)}
 	for p.atKw("on") {
 		p.pos++
 		var target *[]SetItem

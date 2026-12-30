@@ -928,7 +928,7 @@ func analyzeMatch(s *semScope, m MatchClause) error {
 			return fmt.Errorf("cypher: a path pattern in MATCH must have at least one node, but every part of this one can be repeated 0 times")
 		}
 	}
-	if err := analyzePatterns(s, m.Patterns, false); err != nil {
+	if err := analyzePatterns(s, m.Patterns); err != nil {
 		return err
 	}
 	if m.Search != nil {
@@ -1211,8 +1211,14 @@ func exprReferencesVariable(expr Expr, name string) bool {
 // a VariableAlreadyBound error.
 func analyzeCreate(s *semScope, c CreateClause) error {
 	s.redeclare(c.Patterns...)
-	for _, p := range c.Patterns {
-		if err := analyzePattern(s, p, true, map[string]bool{}); err != nil {
+	name := "CREATE"
+	if c.Insert {
+		name = "INSERT"
+	}
+	clause := s.startCreation(name, c.references, c.Patterns...)
+	for i, p := range c.Patterns {
+		clause.pattern = i
+		if err := analyzePattern(s, p, clause, map[string]bool{}); err != nil {
 			return err
 		}
 	}
@@ -1228,7 +1234,7 @@ func analyzeMerge(s *semScope, m MergeClause) error {
 		}
 	}
 	s.redeclare(m.Pattern)
-	if err := analyzePattern(s, m.Pattern, true, map[string]bool{}); err != nil {
+	if err := analyzePattern(s, m.Pattern, s.startCreation("MERGE", m.references, m.Pattern), map[string]bool{}); err != nil {
 		return err
 	}
 	for _, it := range append(append([]SetItem{}, m.OnMatch...), m.OnCreate...) {
@@ -1259,7 +1265,7 @@ func analyzeMerge(s *semScope, m MergeClause) error {
 }
 
 // analyzePatterns validates several patterns of one clause.
-func analyzePatterns(s *semScope, pats []Pattern, create bool) error {
+func analyzePatterns(s *semScope, pats []Pattern) error {
 	// Track rel vars across patterns in the same clause for uniqueness, and
 	// clause-local declarations for redeclaration checks (Create1[15]).
 	relVars := map[string]bool{}
@@ -1278,24 +1284,26 @@ func analyzePatterns(s *semScope, pats []Pattern, create bool) error {
 				}
 			}
 		}
-		if err := analyzePattern(s, p, create, declared); err != nil {
+		if err := analyzePattern(s, p, nil, declared); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func analyzePattern(s *semScope, p Pattern, create bool, declared map[string]bool) error {
-	return analyzePatternMode(s, p, create, declared, false)
+// analyzePattern takes the clause that creates the pattern, or nil for a match.
+func analyzePattern(s *semScope, p Pattern, clause *creation, declared map[string]bool) error {
+	return analyzePatternMode(s, p, clause, declared, false)
 }
 
-func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string]bool, quantifiedIteration bool) error {
+func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[string]bool, quantifiedIteration bool) error {
+	create := clause != nil
 	if p.Quantified != nil {
 		if create {
 			return fmt.Errorf("cypher: quantified paths are only valid in MATCH")
 		}
 		if p.Prefix != nil {
-			if err := analyzePattern(s, *p.Prefix, false, declared); err != nil {
+			if err := analyzePattern(s, *p.Prefix, nil, declared); err != nil {
 				return err
 			}
 		}
@@ -1303,7 +1311,7 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 			return err
 		}
 		outer := cloneVars(s.vars)
-		if err := analyzePatternMode(s, p.Quantified.Pattern, false, declared, true); err != nil {
+		if err := analyzePatternMode(s, p.Quantified.Pattern, nil, declared, true); err != nil {
 			return err
 		}
 		if p.Quantified.Where != nil {
@@ -1356,7 +1364,7 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 		if create {
 			return fmt.Errorf("cypher: quantified path continuations are only valid in MATCH")
 		}
-		if err := analyzePattern(s, *p.Prefix, false, declared); err != nil {
+		if err := analyzePattern(s, *p.Prefix, nil, declared); err != nil {
 			return err
 		}
 	}
@@ -1365,6 +1373,10 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 	// that containing path, including elements matched before this element.
 	outerVars := cloneVars(s.vars)
 	// Validate node/rel property expressions first (in current scope).
+	labels, values := s, s
+	if create {
+		labels, values = s.creationScope(clause, true), s.creationScope(clause, false)
+	}
 	for _, el := range p.Elements {
 		switch e := el.(type) {
 		case NodeElem:
@@ -1372,17 +1384,17 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 				return fmt.Errorf("cypher: inline node predicates are only valid in MATCH")
 			}
 			if e.LabelExpr != nil {
-				if err := checkLabelExpr(s, *e.LabelExpr); err != nil {
+				if err := checkLabelExpr(labels, *e.LabelExpr); err != nil {
 					return err
 				}
 			}
 			for _, v := range e.DynamicLabels {
-				if err := checkExpr(s, v); err != nil {
+				if err := checkExpr(labels, v); err != nil {
 					return err
 				}
 			}
 			for _, v := range e.Props {
-				if err := checkExpr(s, v); err != nil {
+				if err := checkExpr(values, v); err != nil {
 					return err
 				}
 			}
@@ -1394,18 +1406,18 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 				if create {
 					return fmt.Errorf("cypher: relationship type expressions are only valid in MATCH; CREATE and MERGE need one type")
 				}
-				if err := checkLabelExpr(s, expression); err != nil {
+				if err := checkLabelExpr(labels, expression); err != nil {
 					return err
 				}
 				e.DynamicTypes = nil
 			}
 			for _, v := range e.DynamicTypes {
-				if err := checkExpr(s, v); err != nil {
+				if err := checkExpr(labels, v); err != nil {
 					return err
 				}
 			}
 			for _, v := range e.Props {
-				if err := checkExpr(s, v); err != nil {
+				if err := checkExpr(values, v); err != nil {
 					return err
 				}
 			}
@@ -1436,6 +1448,11 @@ func analyzePatternMode(s *semScope, p Pattern, create bool, declared map[string
 				continue
 			}
 			defined := s.has(e.Var)
+			if defined && !create {
+				if err := s.referCreated(e.Var); err != nil {
+					return err
+				}
+			}
 			// A statically-known non-node cannot be used as a node (Neo4j
 			// VariableTypeConflict).
 			if defined {

@@ -102,6 +102,15 @@ QUERIES = [
     "MATCH (n:NtA) MERGE (m:NtMissing) ON CREATE SET m = n FOREACH (x IN [1] | SET m += n) DELETE m",
     "MATCH (n:NtA) CALL (n) { WITH n AS `m n` SET n = `m n` } RETURN count(n)",
     "MATCH (n:NtA)-[r]->() SET n = startNode(r)",
+    # References to what the same clause creates.
+    "CREATE (a:NtA {x: 1}), (b:NtA {x: a.x + a.y, y: a.z}), (c:NtA {x: a.x, y: b.x}) DELETE a, b, c",
+    "CREATE (b:NtA {x: a.x}), (a:NtA {x: 1}) DELETE a, b",
+    "CREATE p = (a:NtA), (b:NtA {x: length(p)}) DELETE a, b",
+    "CREATE (a:NtA {x: 1}), (b:NtA {x: [a IN [1] | a][0]}) DELETE a, b",
+    "CREATE (a:NtA {x: 1})-[:NtR]->(b:NtA {x: a.x}) DETACH DELETE a, b",
+    "CREATE (a:NtA {x: 1}), (b:NtA {x: a{.x}.x, y: a:NtA}) DELETE a, b",
+    "MATCH (a:NtA) CREATE (a)-[r:NtR]->(b:NtA {x: a.x}), (c:NtA {x: b.x}) DELETE r, b, c",
+    "MERGE (a:NtA {x: 9})-[r:NtR]->(b:NtA {x: a.x}) DETACH DELETE a, b",
     # Schema commands without effect.
     "DROP INDEX nt_missing IF EXISTS",
     "DROP CONSTRAINT `nt missing` IF EXISTS",
