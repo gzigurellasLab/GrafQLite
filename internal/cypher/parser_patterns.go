@@ -123,7 +123,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 	p.deepen()
 	var pat Pattern
 	// Optional path assignment: var = pattern
-	if p.at(tIdent) && p.peekN(1).kind == tEq {
+	if p.atName(0) && p.peekN(1).kind == tEq {
 		pat.PathVar = p.next().text
 		p.pos++
 	}

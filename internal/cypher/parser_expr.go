@@ -67,7 +67,7 @@ func (p *parser) parseAnd() (Expr, error) {
 }
 
 func (p *parser) parseNot() (Expr, error) {
-	if p.atKw("not") {
+	if p.atKw("not") && !p.endsOperand(1) {
 		p.pos++
 		p.deepen()
 		x, err := p.parseNot()
@@ -541,6 +541,11 @@ func (p *parser) parsePostfix() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, isVariable := e.(VarExpr); isVariable && p.at(tLBrace) && p.toks[p.pos-1].kind != tRParen {
+		if e, err = p.parseMapProjection(e); err != nil {
+			return nil, err
+		}
+	}
 	for i := 0; ; i++ {
 		if i > 0 {
 			p.deepen()
@@ -588,12 +593,6 @@ func (p *parser) parsePostfix() (Expr, error) {
 				return nil, err
 			}
 			e = PropExpr{Target: e, Key: k}
-		case tLBrace:
-			projection, err := p.parseMapProjection(e)
-			if err != nil {
-				return nil, err
-			}
-			e = projection
 		case tLBracket:
 			p.pos++
 			// slice or index
@@ -682,15 +681,6 @@ func (p *parser) parsePrimary() (Expr, error) {
 		return ParamExpr{Name: t.text}, nil
 	case tKeyword:
 		switch strings.ToLower(t.text) {
-		case "rows", "status":
-			// ROWS and STATUS are structural in transaction modifiers, but are
-			// valid variable names in ordinary expressions and projections.
-			p.pos++
-			return VarExpr{Name: t.text}, nil
-		case "end":
-			// END closes CASE expressions, but Neo4j also accepts it as a
-			// variable in ordinary expression positions (for example ORDER BY).
-			return p.parseEndKeyword(t), nil
 		case "true":
 			p.pos++
 			return LitExpr{Val: true}, nil
@@ -701,17 +691,20 @@ func (p *parser) parsePrimary() (Expr, error) {
 			p.pos++
 			return LitExpr{Val: nil}, nil
 		case "case":
-			p.pos++
-			return p.parseCase()
+			if p.whenAt(1) || p.whenAt(2) || !p.endsOperand(1) {
+				p.pos++
+				return p.parseCase()
+			}
 		case "exists":
 			// exists(pattern) predicate or EXISTS { subquery }.
-			p.pos++
-			if p.at(tLBrace) {
+			if p.peekN(1).kind == tLBrace && !p.endsOperand(1) {
+				p.pos++
 				return p.parseSubquery("exists")
 			}
-			if _, err := p.expect(tLParen, "'('"); err != nil {
-				return nil, err
+			if p.peekN(1).kind != tLParen {
+				break
 			}
+			p.pos += 2
 			arg, err := p.parseExpr()
 			if err != nil {
 				return nil, err
@@ -726,23 +719,6 @@ func (p *parser) parsePrimary() (Expr, error) {
 				return nil, fmt.Errorf("cypher: The property existence syntax `... exists(variable.property)` is no longer supported. Please use `variable.property IS NOT NULL` instead")
 			}
 			return nil, fmt.Errorf("cypher: Argument to exists(...) is not a pattern")
-		case "vector":
-			if p.peekN(1).kind == tLParen {
-				p.pos++
-				return p.parseCall("vector")
-			}
-			if p.peekN(1).kind == tDot {
-				p.pos++
-				qualifiedName := t.text
-				for p.at(tDot) && (p.peekN(1).kind == tIdent || p.peekN(1).kind == tKeyword) {
-					p.pos++
-					qualifiedName += "." + p.next().text
-					if p.at(tLParen) {
-						return p.parseCall(qualifiedName)
-					}
-				}
-				return nil, fmt.Errorf("cypher: unexpected %s in expression", t.text)
-			}
 		case "all", "any", "none", "single":
 			// These are keywords (UNION ALL) but also predicate functions.
 			name := strings.ToLower(t.text)
@@ -750,8 +726,8 @@ func (p *parser) parsePrimary() (Expr, error) {
 				p.pos++
 				return p.parsePredCall(name)
 			}
-			return nil, fmt.Errorf("cypher: unexpected %s in expression", name)
 		}
+		return p.parseNamed()
 	case tLBracket:
 		return p.parseListOrComp()
 	case tLParen:
@@ -771,42 +747,43 @@ func (p *parser) parsePrimary() (Expr, error) {
 	case tLBrace:
 		return p.parseMapExpr()
 	case tIdent:
-		name := p.next().text
-		if p.at(tLBrace) {
-			switch strings.ToLower(name) {
-			case "count", "collect":
-				return p.parseSubquery(strings.ToLower(name))
-			}
-		}
-		if p.at(tLParen) {
-			return p.parseCall(name)
-		}
-		// Namespaced functions may contain multiple segments, for example
-		// date.truncate(...) and vector.similarity.cosine(...). Leave the dot
-		// untouched when the sequence is a property access instead.
-		if p.at(tDot) {
-			start := p.pos
-			qualifiedName := name
-			for p.at(tDot) && (p.peekN(1).kind == tIdent || p.peekN(1).kind == tKeyword) {
-				p.pos++ // '.'
-				qualifiedName += "." + p.next().text
-				if p.at(tLParen) {
-					return p.parseCall(qualifiedName)
-				}
-			}
-			p.pos = start
-		}
-		if value, ok := namedNumber(name); ok && !t.quoted {
-			return LitExpr{Val: value}, nil
-		}
-		return VarExpr{Name: name}, nil
+		return p.parseNamed()
 	}
 	return nil, fmt.Errorf("cypher: unexpected %s in expression", t.String())
 }
 
-func (p *parser) parseEndKeyword(t token) Expr {
-	p.pos++
-	return VarExpr{Name: t.text}
+// parseNamed parses a variable, or a call of a function.
+func (p *parser) parseNamed() (Expr, error) {
+	t := p.next()
+	name := t.text
+	if p.at(tLBrace) {
+		switch strings.ToLower(name) {
+		case "count", "collect":
+			return p.parseSubquery(strings.ToLower(name))
+		}
+	}
+	if p.at(tLParen) {
+		return p.parseCall(name)
+	}
+	// Namespaced functions may contain multiple segments, for example
+	// date.truncate(...) and vector.similarity.cosine(...). Leave the dot
+	// untouched when the sequence is a property access instead.
+	if p.at(tDot) {
+		start := p.pos
+		qualifiedName := name
+		for p.at(tDot) && (p.peekN(1).kind == tIdent || p.peekN(1).kind == tKeyword) {
+			p.pos++ // '.'
+			qualifiedName += "." + p.next().text
+			if p.at(tLParen) {
+				return p.parseCall(qualifiedName)
+			}
+		}
+		p.pos = start
+	}
+	if value, ok := namedNumber(name); ok && !t.quoted {
+		return LitExpr{Val: value}, nil
+	}
+	return VarExpr{Name: name}, nil
 }
 
 func (p *parser) parseInterpolatedString(body string) (Expr, error) {
@@ -948,10 +925,16 @@ func interpolatedStringEnd(source string, start int, quote byte) (int, error) {
 	return 0, fmt.Errorf("cypher: unterminated nested interpolated string")
 }
 
+// whenAt reports whether WHEN is at the offset.
+func (p *parser) whenAt(offset int) bool {
+	token := p.peekN(offset)
+	return token.kind == tKeyword && strings.EqualFold(token.text, "when")
+}
+
 func (p *parser) parseCase() (Expr, error) {
 	c := CaseExpr{}
 	// Simple CASE has an operand; searched CASE does not.
-	if !p.atKw("when") {
+	if !p.whenAt(0) || p.whenAt(1) && !p.endsOperand(2) {
 		op, err := p.parseExpr()
 		if err != nil {
 			return nil, err
