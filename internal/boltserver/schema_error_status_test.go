@@ -16,6 +16,7 @@ func TestSchemaErrorStatuses(t *testing.T) {
 		"CREATE INDEX xi FOR (n:X) ON (n.a)",
 		"CREATE CONSTRAINT xc FOR (n:X) REQUIRE n.c IS UNIQUE",
 		"CREATE FULLTEXT INDEX xf FOR (n:XF) ON EACH [n.t]",
+		"CREATE VECTOR INDEX xv FOR (n:XV) ON (n.v) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 	} {
 		if err := runForErrorOrNil(t, driver, "gql", query); err != nil {
 			t.Fatal(err)
@@ -63,6 +64,18 @@ func TestSchemaErrorStatuses(t *testing.T) {
 		{"MATCH (n) SEARCH n IN (VECTOR INDEX nope FOR [1.0] LIMIT 1) RETURN n", "22N69 error: data exception - index does not exist. The index 'nope' does not exist.", ""},
 		{"MATCH (n) SEARCH n IN (VECTOR INDEX xi FOR [1.0] LIMIT 1) RETURN n", "22NCG error: data exception - wrong index type. Expected the index `xi` to be a vector index but was a range index.", ""},
 		{"MATCH ()-[r]->() SEARCH r IN (FULLTEXT INDEX xf FOR 'x' LIMIT 1) RETURN r", wrongType, "22N01: Expected the value `r` to be of type NODE, but was of type RELATIONSHIP."},
+		{"CALL db.index.vector.queryNodes('nope', 1, [1.0])", "22N69 error: data exception - index does not exist. The index 'nope' does not exist.",
+			"52N02: Execution of the procedure db.index.vector.queryNodes() failed due to a client error."},
+		{"CALL db.index.vector.queryNodes(null, 1, [1.0])", "52N37 error: procedure exception - procedure execution error. Execution of the procedure db.index.vector.queryNodes() failed.",
+			"22N06: Invalid input. 'indexName' needs to be specified."},
+		{"CALL db.index.vector.queryNodes('xv', 0, [1.0])", "52N37 error: procedure exception - procedure execution error. Execution of the procedure db.index.vector.queryNodes() failed.",
+			"22N38: Invalid argument to the function index.vector.queryNodes()."},
+		{"CALL db.index.vector.queryNodes('xv', 1, [1.0])", "52N37 error: procedure exception - procedure execution error. Execution of the procedure db.index.vector.queryNodes() failed.",
+			"51N65: Vector index `xv` has a configured dimensionality of 2, but the provided vector has a dimension 1."},
+		{"CALL db.index.vector.queryNodes('xv', 1, [1.0, 1e300])", "52N37 error: procedure exception - procedure execution error. Execution of the procedure db.index.vector.queryNodes() failed.",
+			"22NBG: Invalid vector coordinates. The vector coordinates must be finite, but are [1.0, 1.0E300]."},
+		{"CALL db.index.vector.queryRelationships('xv', 1, [1.0])", "52N16 error: procedure exception - invalid procedure argument list. Invalid arguments to procedure.",
+			"52N36: Invalid argument `xv` for `indexName` on procedure index.vector.queryRelationships(). The expected format of `indexName` is outlined in the an index on relationships API documentation."},
 	} {
 		err := runForError(t, driver, "gql", "CYPHER 25 "+test.query)
 		if err == nil {
@@ -81,9 +94,12 @@ func TestSchemaErrorStatuses(t *testing.T) {
 		if cause != test.cause {
 			t.Errorf("%s\n got the cause %s\nwant          %s", test.query, cause, test.cause)
 		}
-		classification := "CLIENT_ERROR"
-		if err.GqlStatus == "50N10" {
+		var classification any = "CLIENT_ERROR"
+		switch err.GqlStatus {
+		case "50N10":
 			classification = "DATABASE_ERROR"
+		case "52N37":
+			classification = nil
 		}
 		if got := err.GqlDiagnosticRecord["_classification"]; got != classification {
 			t.Errorf("%s has the classification %v", test.query, got)
