@@ -158,7 +158,7 @@ func TestListConversionsPreserveNullAndNullOutInvalidValues(t *testing.T) {
 	want := [][]any{{
 		[]any{int64(12), nil, nil, nil},
 		[]any{float64(2.5), nil, nil, nil},
-		[]any{true, nil, nil, nil, nil},
+		[]any{true, nil, nil, nil, true},
 	}}
 	if !reflect.DeepEqual(res.Rows, want) {
 		t.Fatalf("list conversions = %#v; want %#v", res.Rows, want)

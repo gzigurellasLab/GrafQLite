@@ -3,6 +3,7 @@ package cypher
 import (
 	crand "crypto/rand"
 	"fmt"
+	"math"
 	"math/big"
 	"sort"
 	"strconv"
@@ -398,6 +399,9 @@ func fnToInteger(args []any) (any, error) {
 		if v < -int64Limit {
 			return int64(-1 << 63), nil
 		}
+		if math.IsNaN(v) {
+			return int64(0), nil
+		}
 		return int64(v), nil
 	case bool:
 		if v {
@@ -447,13 +451,7 @@ func fnToFloat(args []any) (any, error) {
 	case int64:
 		return float64(v), nil
 	case string:
-		number, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-		if err == nil {
-			return number, nil
-		}
-		if numErr, ok := err.(*strconv.NumError); ok && numErr.Err == strconv.ErrRange {
-			// ParseFloat returns the correctly signed infinity on overflow and
-			// signed zero on underflow; Neo4j exposes those IEEE-754 results.
+		if number, ok := parseFloat(v); ok {
 			return number, nil
 		}
 		return nil, nil
@@ -471,12 +469,7 @@ func neo4jStringify(v any) string {
 	case int64:
 		return strconv.FormatInt(t, 10)
 	case float64:
-		s := strconv.FormatFloat(t, 'g', -1, 64)
-		// Neo4j always prints a decimal for whole floats (1.0, not 1).
-		if !strings.ContainsAny(s, ".eE") {
-			s += ".0"
-		}
-		return s
+		return formatFloat(t)
 	case bool:
 		return strconv.FormatBool(t)
 	case []any:

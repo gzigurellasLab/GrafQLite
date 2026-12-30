@@ -407,37 +407,11 @@ func fnToXList(args []any, kind string) (any, error) {
 func convertValue(v any, kind string) (any, error) {
 	switch kind {
 	case "boolean":
-		switch t := v.(type) {
-		case bool:
-			return t, nil
-		case string:
-			b, _ := fnToBoolean([]any{t})
-			return b, nil
-		case int64:
-			if t == 0 {
-				return false, nil
-			}
-			if t == 1 {
-				return true, nil
-			}
-		}
-		return nil, fmt.Errorf("cypher: cannot convert to boolean")
+		return fnToBoolean([]any{v})
 	case "float":
 		return fnToFloat([]any{v})
 	case "integer":
-		switch t := v.(type) {
-		case int64:
-			return t, nil
-		case float64:
-			return int64(t), nil
-		case string:
-			i, _ := fnToInteger([]any{t})
-			if i == nil {
-				return nil, fmt.Errorf("cypher: cannot convert to integer")
-			}
-			return i, nil
-		}
-		return nil, fmt.Errorf("cypher: cannot convert to integer")
+		return fnToInteger([]any{v})
 	case "string":
 		return neo4jStringify(v), nil
 	}
