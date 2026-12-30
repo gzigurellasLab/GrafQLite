@@ -416,6 +416,11 @@ func analyzeClause(s *semScope, c Clause) error {
 			if err := checkExpr(s, it.Target); err != nil {
 				return err
 			}
+			if it.DynamicKey != nil {
+				if err := checkExpr(s, it.DynamicKey); err != nil {
+					return err
+				}
+			}
 			for _, label := range it.DynamicLabels {
 				if err := checkExpr(s, label); err != nil {
 					return err

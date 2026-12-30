@@ -3,6 +3,7 @@ package db
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,6 +12,19 @@ import (
 var writeLockOwnerSequence atomic.Uint64
 
 func newWriteLockOwner() uint64 { return writeLockOwnerSequence.Add(1) }
+
+// NextTransactionNumber returns a number that no other transaction of this
+// process has.
+func NextTransactionNumber() uint64 { return newWriteLockOwner() }
+
+// TransactionID returns the ID of a transaction for administrators. Without a
+// transaction number, the connection identifies it.
+func TransactionID(database, connectionID string, number uint64) string {
+	if number != 0 {
+		connectionID = strconv.FormatUint(number, 10)
+	}
+	return database + "-transaction-" + connectionID
+}
 
 type entityWriteLocks struct {
 	mu             sync.Mutex

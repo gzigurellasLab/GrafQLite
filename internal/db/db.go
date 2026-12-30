@@ -475,24 +475,24 @@ func (d *DB) transactionID(params cypher.Params) string {
 		return transactionID
 	}
 	if connection, ok := params["__gql.connection"].(map[string]any); ok {
-		if connectionID, _ := connection["connectionId"].(string); connectionID != "" {
-			return d.databaseName + "-transaction-" + connectionID
+		connectionID, _ := connection["connectionId"].(string)
+		number, _ := connection["transactionNumber"].(uint64)
+		if connectionID != "" || number != 0 {
+			return TransactionID(d.databaseName, connectionID, number)
 		}
 	}
-	return d.databaseName + "-transaction-" + strconv.FormatUint(newWriteLockOwner(), 10)
+	return TransactionID(d.databaseName, "", NextTransactionNumber())
 }
 
 func (d *DB) listLocks() [][]any {
 	return d.listLocksForTransaction("")
 }
 
-func (d *DB) listActiveLocks(queryID string) [][]any {
-	prefix := d.databaseName + "-query-"
-	if !strings.HasPrefix(queryID, prefix) || len(queryID) == len(prefix) {
+// ListActiveLocks reports the entity locks that a transaction holds.
+func (d *DB) ListActiveLocks(transactionID string) [][]any {
+	if transactionID == "" {
 		return nil
 	}
-	connectionID := strings.TrimPrefix(queryID, prefix)
-	transactionID := d.databaseName + "-transaction-" + connectionID
 	locks := d.listLocksForTransaction(transactionID)
 	active := make([][]any, len(locks))
 	for index, lock := range locks {
@@ -533,10 +533,6 @@ func (d *DB) listLocksForTransaction(transactionID string) [][]any {
 // ListLocks returns a point-in-time view of locks currently held on this
 // database handle. It is primarily used by the Bolt procedure adapter.
 func (d *DB) ListLocks() [][]any { return d.listLocks() }
-
-// ListActiveLocks reports entity locks held by the transaction associated
-// with a query ID from this database's SHOW TRANSACTIONS view.
-func (d *DB) ListActiveLocks(queryID string) [][]any { return d.listActiveLocks(queryID) }
 
 // BackupArchive creates a deterministic single-file backup container.
 func (d *DB) BackupArchive(destination string) error {
