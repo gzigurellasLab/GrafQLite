@@ -71,6 +71,7 @@ var conditions = map[string]condition{
 	"42N38": {syntax, "duplicate return item name", "Return items must have unique names."},
 	"42N48": {syntax, "no such function", "The function %s() was not found. Verify that the spelling is correct."},
 	"42N62": {syntax, "variable not defined", "Variable `%s` not defined."},
+	"42I13": {syntax, "invalid number of procedure or function arguments", "The procedure or function call does not provide the required number of arguments; expected %d but got %d. The procedure or function %s() has the signature: %s."},
 	"42I19": {syntax, "invalid string literal", "Failed to parse string literal. The query must contain an even number of non-escaped quotes."},
 	"42I06": {syntax, "invalid input", "Invalid input '%s', expected: %s."},
 	"50N10": {processing, "index drop failed", "Unable to drop '%s'."},

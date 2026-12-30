@@ -570,7 +570,6 @@ func boltErrorCode(err error) string {
 		strings.Contains(msg, "quantified path must contain at least one relationship"),
 		strings.Contains(msg, "is only valid in return/with"),
 		strings.Contains(msg, "in require does not match for variable"),
-		strings.Contains(msg, "cypher: procedure ") && strings.Contains(msg, " argument(s), got "),
 		strings.Contains(msg, "() takes at least"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "limit/skip "):

@@ -1,8 +1,8 @@
 package cypher
 
 import (
-	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -11,6 +11,11 @@ import (
 type functionArity struct {
 	name     string // as SHOW FUNCTIONS spells it
 	min, max int
+	// For the errors: the signatures of all forms, the types of the arguments,
+	// and the description.
+	signatures  []string
+	types       []string
+	description string
 }
 
 var functionArities struct {
@@ -33,10 +38,8 @@ func checkArgumentCount(s *semScope, call CallExpr) error {
 	switch {
 	case !ok || call.Star:
 		return nil
-	case len(call.Args) < arity.min:
-		return fmt.Errorf("cypher: Insufficient parameters for function '%s'", arity.name)
-	case len(call.Args) > arity.max:
-		return fmt.Errorf("cypher: Too many parameters for function '%s'", arity.name)
+	case len(call.Args) < arity.min, len(call.Args) > arity.max:
+		return arity.wrongArgumentCount(call)
 	default:
 		return nil
 	}
@@ -49,7 +52,12 @@ func aritiesOf(functions []FunctionInfo) map[string]functionArity {
 			continue
 		}
 		key := strings.ToLower(function.Name)
-		arity := functionArity{name: function.Name, max: catalogArgumentCount(function.Signature)}
+		arity := functionArity{name: function.Name, max: catalogArgumentCount(function.Signature), signatures: []string{function.Signature}, description: function.Description}
+		for _, argument := range function.ArgumentDescription {
+			description, _ := argument.(map[string]any)
+			typ, _ := description["type"].(string)
+			arity.types = append(arity.types, typ)
+		}
 		arity.min = arity.max - strings.Count(function.Signature, " = ") // arguments with a default
 		switch key {
 		case "coalesce", "trim": // the parser checks trim(BOTH 'x' FROM input)
@@ -59,6 +67,7 @@ func aritiesOf(functions []FunctionInfo) map[string]functionArity {
 			arity.max = math.MaxInt
 		}
 		if other, exists := arities[key]; exists {
+			arity.signatures = append(slices.Clone(other.signatures), arity.signatures...)
 			arity.min = min(arity.min, other.min)
 			arity.max = max(arity.max, other.max)
 		}
