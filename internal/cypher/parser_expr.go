@@ -488,25 +488,52 @@ func (p *parser) parseExponent() (Expr, error) {
 	return left, nil
 }
 
+// parseUnary reads one sign and its operand. Only a number can have a sign of
+// its own after that, which has to be a minus: --1, +-1.
 func (p *parser) parseUnary() (Expr, error) {
-	if p.at(tMinus) || p.at(tArrowL) && p.halfArrow == p.pos+1 {
-		p.pos++
-		p.deepen()
-		// -9223372036854775808 (and hex/octal equivalents) is MinInt64; the
-		// magnitude 2^63 cannot be represented as a positive int64 literal, so
-		// fold it here rather than negating at evaluation time.
-		if t := p.peek(); t.kind == tNumber && t.val == int64OverflowMag {
-			p.pos++
-			// int64(...) forces the literal to be boxed as int64 (math.MinInt64 defaults to type int).
-			return LitExpr{Val: int64(math.MinInt64)}, nil
-		}
-		x, err := p.parseUnary()
-		if err != nil {
-			return nil, err
-		}
-		return UnExpr{Op: "-", X: x}, nil
+	minus := p.at(tMinus) || p.at(tArrowL) && p.halfArrow == p.pos+1
+	if !minus && !p.at(tPlus) {
+		return p.parsePostfix()
 	}
-	return p.parsePostfix()
+	p.pos++
+	p.deepen()
+	if p.at(tPlus) {
+		return nil, fmt.Errorf("cypher: invalid input '+': expected an expression")
+	}
+	if p.at(tMinus) {
+		p.pos++
+		if !p.at(tNumber) {
+			return nil, fmt.Errorf("cypher: invalid input %s: expected a number", p.peek().String())
+		}
+		operand, err := p.parseNegative()
+		if err != nil || !minus {
+			return operand, err
+		}
+		return UnExpr{Op: "-", X: operand}, nil
+	}
+	if minus {
+		return p.parseNegative()
+	}
+	operand, err := p.parsePostfix()
+	if err != nil {
+		return nil, err
+	}
+	return UnExpr{Op: "+", X: operand}, nil
+}
+
+// parseNegative reads the operand of a minus sign.
+func (p *parser) parseNegative() (Expr, error) {
+	// The magnitude 2^63 of the smallest integer is not an integer itself, so
+	// the sign has to be applied here.
+	if t := p.peek(); t.kind == tNumber && t.val == int64OverflowMag {
+		p.pos++
+		return LitExpr{Val: int64(math.MinInt64)}, nil
+	}
+	operand, err := p.parsePostfix()
+	if err != nil {
+		return nil, err
+	}
+	return UnExpr{Op: "-", X: operand}, nil
 }
 
 func (p *parser) parsePostfix() (Expr, error) {

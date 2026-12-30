@@ -200,7 +200,10 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		return nil
 	case UnExpr:
-		return checkExpr(s, v.X)
+		if err := checkExpr(s, v.X); err != nil {
+			return err
+		}
+		return checkSignOperand(s, v)
 	case CallExpr:
 		return checkCallExpr(s, v)
 	case ExistsExpr:

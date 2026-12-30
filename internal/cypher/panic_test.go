@@ -44,7 +44,6 @@ func TestDeepExpressionsAreRejected(t *testing.T) {
 		"maps":        strings.Repeat("{a: ", deep) + "1" + strings.Repeat("}", deep),
 		"calls":       strings.Repeat("abs(", deep) + "1" + strings.Repeat(")", deep),
 		"NOT":         strings.Repeat("NOT ", deep) + "true",
-		"minus":       strings.Repeat("-", deep) + "1",
 		"sum":         "1" + strings.Repeat(" + 1", deep),
 		"product":     "1" + strings.Repeat(" * 1", deep),
 		"power":       "1" + strings.Repeat(" ^ 1", deep),
