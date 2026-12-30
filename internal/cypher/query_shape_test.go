@@ -51,6 +51,33 @@ func TestQueriesNeedAValidEnd(t *testing.T) {
 	}
 }
 
+func TestReadingAfterWritingNeedsWithInCypher5(t *testing.T) {
+	for query, valid := range map[string]bool{
+		`CREATE (:N) MATCH (n) RETURN 1`:                        false,
+		`CREATE (:N) OPTIONAL MATCH (n) RETURN 1`:               false,
+		`CREATE (:N) UNWIND [1] AS x RETURN 1`:                  false,
+		`CREATE (:N) CALL { RETURN 1 AS x } RETURN 1`:           false,
+		`CREATE (:N) CALL db.labels() YIELD label RETURN 1`:     false,
+		`MERGE (:N) MATCH (n) RETURN 1`:                         false,
+		`MATCH (n) SET n.x = 1 MATCH (m) RETURN 1`:              false,
+		`MATCH (n) DELETE n MATCH (m) RETURN 1`:                 false,
+		`MATCH (n) REMOVE n.x MATCH (m) RETURN 1`:               false,
+		`FOREACH (x IN [1] | CREATE (:N)) MATCH (n) RETURN 1`:   false,
+		`CALL { CREATE (:N) MATCH (n) RETURN 1 AS x } RETURN x`: false,
+		`CREATE (:N) WITH 1 AS x MATCH (n) RETURN 1`:            true,
+		`CREATE (:N) LIMIT 1 RETURN 1`:                          true,
+		`CREATE (:N) CREATE (:M)`:                               true,
+		`CALL { CREATE (:N) } MATCH (n) RETURN 1`:               true,
+	} {
+		assertAcceptance(t, query, valid)
+		assertAcceptance(t, "CYPHER 25 "+query, true)
+		_, err := ExecParams(graph.New(), mustParse(t, query), Params{CypherVersionParam: "25"})
+		if err != nil {
+			t.Errorf("%s in a database with Cypher 25: %v", query, err)
+		}
+	}
+}
+
 func assertAcceptance(t *testing.T, query string, valid bool) {
 	t.Helper()
 	g := graph.New()
