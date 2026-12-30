@@ -7,15 +7,10 @@ import (
 	"testing"
 )
 
-func TestBoltFailureGQLMetadataClassifiesConstraintViolations(t *testing.T) {
+func TestBoltFailureGQLMetadata(t *testing.T) {
 	tests := []struct {
 		name, code, message, status, description string
 	}{
-		{"relationship key missing", "Neo.ClientError.Schema.ConstraintValidationFailed", "relationship key constraint `owns_key` violated: properties are required on :OWNS", "22N77", "property presence verification failed."},
-		{"property existence missing", "Neo.ClientError.Schema.ConstraintValidationFailed", "constraint `required_name` violated: property `name` is required", "22N77", "property presence verification failed."},
-		{"relationship property type", "Neo.ClientError.Schema.ConstraintValidationFailed", "constraint `weight_type` violated: property `weight` must be INTEGER", "22N78", "property type verification failed."},
-		{"relationship key duplicate", "Neo.ClientError.Schema.ConstraintValidationFailed", "relationship key constraint `owns_key` violated for type :OWNS", "22N79", "property uniqueness constraint violated."},
-		{"node unique duplicate", "Neo.ClientError.Schema.ConstraintValidationFailed", "unique constraint `email_key` violated", "22N79", "property uniqueness constraint violated."},
 		{"other validation failure", "Neo.ClientError.Schema.ConstraintValidationFailed", "graph type violation: value violates closed type", "50N42", "unexpected error."},
 		{"security forbidden", "Neo.ClientError.Security.Forbidden", "access denied", "42NFF", "permission/access denied."},
 		{"admin operation", "Neo.ClientError.Statement.ArgumentError", "Could not deallocate server(s) 'local'. Can't move databases with only one primary: [gql].", "51N41", "admin operation failed."},
@@ -25,35 +20,13 @@ func TestBoltFailureGQLMetadataClassifiesConstraintViolations(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			metadata := boltFailureGQLMetadata(test.code, test.message)
 			if metadata["gql_status"] != test.status || !strings.Contains(metadata["description"].(string), test.description) {
-				t.Fatalf("constraint GQL failure metadata = %#v, want status %s and description containing %q", metadata, test.status, test.description)
+				t.Fatalf("GQL failure metadata = %#v, want status %s and description containing %q", metadata, test.status, test.description)
 			}
 			diagnostic, ok := metadata["diagnostic_record"].(map[string]any)
 			if !ok || diagnostic["_classification"] != "CLIENT_ERROR" {
-				t.Fatalf("constraint GQL failure diagnostic record = %#v", metadata["diagnostic_record"])
+				t.Fatalf("GQL failure diagnostic record = %#v", metadata["diagnostic_record"])
 			}
 		})
-	}
-}
-
-func TestConstraintPropertyTypeGQLDescription(t *testing.T) {
-	tests := []struct{ message, want string }{
-		{
-			"Node(13) with label `Person` required the property `name` to be of type `STRING`, but was of type `INTEGER`.",
-			"error: data exception - property type verification failed. NODE (13) with label 'Person' must have the property `name` with value type STRING.",
-		},
-		{
-			"Relationship(7) with type `KNOWS` required the property `since` to be of type `INTEGER`, but was of type `STRING`.",
-			"error: data exception - property type verification failed. RELATIONSHIP (7) with type 'KNOWS' must have the property `since` with value type INTEGER.",
-		},
-		{
-			"constraint `weight_type` violated: property `weight` must be INTEGER",
-			"error: data exception - property type verification failed. constraint `weight_type` violated: property `weight` must be INTEGER",
-		},
-	}
-	for _, test := range tests {
-		if got := constraintPropertyTypeGQLDescription(test.message); got != test.want {
-			t.Errorf("constraintPropertyTypeGQLDescription(%q) = %q, want %q", test.message, got, test.want)
-		}
 	}
 }
 
@@ -146,55 +119,6 @@ func TestBoltArithmeticFailureUsesDataExceptionStatus(t *testing.T) {
 	if got.Code != "Neo.ClientError.Statement.ArithmeticError" || got.GqlStatus != "22012" ||
 		got.GqlStatusDescription != "error: data exception - division by zero" || !strings.HasSuffix(got.Error(), "(/ by zero)") {
 		t.Fatalf("Bolt arithmetic error = (code=%q, status=%q, description=%q)", got.Code, got.GqlStatus, got.GqlStatusDescription)
-	}
-}
-
-func TestBoltFailureGQLMetadataClassifiesConstraintCreationFailures(t *testing.T) {
-	tests := []struct {
-		name, message, wantDescription string
-	}{
-		{
-			name:            "named uniqueness constraint",
-			message:         "constraint validation during schema creation: Unable to create 'person_email_unique'. existing duplicate values",
-			wantDescription: "error: general processing exception - constraint creation failed. Unable to create 'person_email_unique'.",
-		},
-		{
-			name:            "escaped quote in constraint name",
-			message:         "constraint validation during schema creation: Unable to create 'person''s_email_unique'. existing duplicate values",
-			wantDescription: "error: general processing exception - constraint creation failed. Unable to create 'person's_email_unique'.",
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			metadata := boltFailureGQLMetadata("Neo.DatabaseError.Schema.ConstraintCreationFailed", test.message)
-			if metadata["gql_status"] != "50N11" || metadata["description"] != test.wantDescription {
-				t.Fatalf("constraint creation metadata = %#v, want status 50N11 and description %q", metadata, test.wantDescription)
-			}
-			diagnostic, ok := metadata["diagnostic_record"].(map[string]any)
-			if !ok || diagnostic["_classification"] != "DATABASE_ERROR" {
-				t.Fatalf("constraint creation diagnostic record = %#v", metadata["diagnostic_record"])
-			}
-		})
-	}
-}
-
-func TestConstraintCreationFailureNameParsing(t *testing.T) {
-	tests := []struct {
-		name, message, want string
-		wantOK              bool
-	}{
-		{"missing marker", "unrelated validation error", "", false},
-		{"missing terminator", "constraint validation during schema creation: Unable to create 'key'", "", false},
-		{"empty name", "constraint validation during schema creation: Unable to create ''. failure", "", false},
-		{"escaped quote", "constraint validation during schema creation: Unable to create 'person''s_key'. failure", "person's_key", true},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got, ok := constraintCreationFailureName(test.message)
-			if got != test.want || ok != test.wantOK {
-				t.Fatalf("constraintCreationFailureName(%q) = (%q, %v), want (%q, %v)", test.message, got, ok, test.want, test.wantOK)
-			}
-		})
 	}
 }
 

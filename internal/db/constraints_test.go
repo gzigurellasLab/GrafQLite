@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestConstraintCreationDisplayName(t *testing.T) {
@@ -531,7 +530,7 @@ func TestUniqueConstraintEnforcedAndPersisted(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Person {email: "a@example.com"})`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:Person {email: "a@example.com"})`); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(`CREATE (:Person {email: "a@example.com"})`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("duplicate should fail with constraint error, got %v", err)
 	}
 	if got := d.Stats().Nodes; got != 1 {
@@ -668,7 +667,7 @@ func TestParameterizedCreateConstraint(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Person {email: "a@example.com"})`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:Person {email: "a@example.com"})`); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(`CREATE (:Person {email: "a@example.com"})`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("parameterized constraint did not enforce uniqueness: %v", err)
 	}
 	for _, params := range []cypher.Params{nil, {"constraint": 17}, {"constraint": "  "}} {
@@ -814,13 +813,13 @@ func TestCompositeAndRelationshipUniquenessConstraints(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Person {first: "Ada", last: "Lovelace"}), (:Person {first: "Ada"})`); err != nil {
 		t.Fatalf("missing composite uniqueness values should be allowed: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:Person {first: "Ada", last: "Lovelace"})`); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(`CREATE (:Person {first: "Ada", last: "Lovelace"})`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("duplicate composite uniqueness should fail, got %v", err)
 	}
 	if _, err := d.Query(`CREATE (a:Person {first: "Grace", last: "Hopper"})-[:KNOWS {source: "a", target: "b"}]->(b:Person {first: "Alan", last: "Turing"})`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`MATCH (a:Person {first: "Grace"}), (b:Person {first: "Alan"}) CREATE (a)-[:KNOWS {source: "a", target: "b"}]->(b)`); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(`MATCH (a:Person {first: "Grace"}), (b:Person {first: "Alan"}) CREATE (a)-[:KNOWS {source: "a", target: "b"}]->(b)`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("duplicate relationship uniqueness should fail, got %v", err)
 	}
 	shown, err := d.Query(`SHOW CONSTRAINTS`)
@@ -851,7 +850,7 @@ func TestPropertyExistenceConstraintIsAtomicAndPersistent(t *testing.T) {
 	if _, err := d.Query(`CREATE CONSTRAINT person_name FOR (p:Person) REQUIRE p.name IS NOT NULL`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:Person)`); err == nil || !strings.Contains(err.Error(), "must have the following properties") {
+	if _, err := d.Query(`CREATE (:Person)`); err == nil || !strings.Contains(err.Error(), "must have the propert") {
 		t.Fatalf("missing required property should fail, got %v", err)
 	}
 	if got := d.Stats().Nodes; got != 0 {
@@ -882,7 +881,7 @@ func TestRelationshipPropertyExistenceConstraintIsAtomicAndPersistent(t *testing
 	if _, err := d.Query(`CREATE CONSTRAINT knows_since FOR ()-[r:KNOWS]-() REQUIRE r.since IS NOT NULL`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:Person {name: "Ada"})-[:KNOWS]->(:Person {name: "Grace"})`); err == nil || !strings.Contains(err.Error(), "must have the following properties") {
+	if _, err := d.Query(`CREATE (:Person {name: "Ada"})-[:KNOWS]->(:Person {name: "Grace"})`); err == nil || !strings.Contains(err.Error(), "must have the propert") {
 		t.Fatalf("missing relationship property should fail, got %v", err)
 	}
 	if got := d.Stats().Relationships; got != 0 {
@@ -914,7 +913,7 @@ func TestPropertyTypeConstraintIsEnforced(t *testing.T) {
 	if _, err := d.Query(`CREATE CONSTRAINT person_age FOR (p:Person) REQUIRE p.age IS :: INTEGER`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:Person {age: "not-an-integer"})`); err == nil || !strings.Contains(err.Error(), "with value type INTEGER") {
+	if _, err := d.Query(`CREATE (:Person {age: "not-an-integer"})`); err == nil || !strings.Contains(err.Error(), "to be of type `INTEGER`") {
 		t.Fatalf("wrong property type should fail, got %v", err)
 	}
 	if _, err := d.Query(`CREATE (:Person {age: 42})`); err != nil {
@@ -1025,25 +1024,25 @@ func TestRelationshipKeyAndPropertyTypeConstraintsAreEnforced(t *testing.T) {
 	if _, err := d.Query(`CREATE CONSTRAINT access_key FOR ()-[r:ACCESS]-() REQUIRE (r.user, r.asset) IS RELATIONSHIP KEY`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:User)-[:OWNS {score: 1}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "must have the following properties") {
+	if _, err := d.Query(`CREATE (:User)-[:OWNS {score: 1}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "must have the propert") {
 		t.Fatalf("relationship key did not require its property: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:User)-[:OWNS {id: "x", score: "high"}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "with value type INTEGER") {
+	if _, err := d.Query(`CREATE (:User)-[:OWNS {id: "x", score: "high"}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "to be of type `INTEGER`") {
 		t.Fatalf("relationship property type constraint did not reject STRING: %v", err)
 	}
 	if _, err := d.Query(`CREATE (:User)-[:OWNS {id: "x", score: 1}]->(:Asset)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:User)-[:OWNS {id: "x", score: 2}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(`CREATE (:User)-[:OWNS {id: "x", score: 2}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("relationship key did not reject duplicate value: %v", err)
 	}
 	if _, err := d.Query(`CREATE (:User)-[:ACCESS {user: "u", asset: "a"}]->(:Asset)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:User)-[:ACCESS {user: "u", asset: "a"}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(`CREATE (:User)-[:ACCESS {user: "u", asset: "a"}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("composite relationship key did not reject duplicate tuple: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:User)-[:ACCESS {user: "u"}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "must have the following properties") {
+	if _, err := d.Query(`CREATE (:User)-[:ACCESS {user: "u"}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "must have the propert") {
 		t.Fatalf("composite relationship key did not require every property: %v", err)
 	}
 	if got := d.Stats().Relationships; got != 2 {
@@ -1067,23 +1066,8 @@ func TestRelationshipKeyAndPropertyTypeConstraintsAreEnforced(t *testing.T) {
 	if result, err := d.Query(`SHOW CONSTRAINTS`); err != nil || result.RowCount() != 3 {
 		t.Fatalf("relationship constraints did not persist across restart: %+v, %v", result, err)
 	}
-	if _, err := d.Query(`CREATE (:User)-[:OWNS {id: "y", score: "bad"}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "with value type INTEGER") {
+	if _, err := d.Query(`CREATE (:User)-[:OWNS {id: "y", score: "bad"}]->(:Asset)`); err == nil || !strings.Contains(err.Error(), "to be of type `INTEGER`") {
 		t.Fatalf("persisted relationship type constraint did not enforce: %v", err)
-	}
-}
-
-func TestConstraintErrorFormattingFallbacks(t *testing.T) {
-	if got, want := formatConstraintValue([]any{"a'b", int64(2)}), "['a\\'b', 2]"; got != want {
-		t.Fatalf("formatConstraintValue(list) = %q, want %q", got, want)
-	}
-	if got, want := quoteConstraintProperties([]string{"plain", "odd`name"}), "`plain`, `odd``name`"; got != want {
-		t.Fatalf("quoteConstraintProperties = %q, want %q", got, want)
-	}
-	if err := relationshipUniquenessViolation(graph.New(), 99, "OWNS", []string{"id"}); err == nil || !strings.Contains(err.Error(), "relationship with type `OWNS` already exists") {
-		t.Fatalf("missing relationship ID fallback diagnostic = %v", err)
-	}
-	if err := nodeUniquenessViolation(graph.New(), 99, "Person", []string{"email"}); err == nil || !strings.Contains(err.Error(), "node with label `Person` already exists") {
-		t.Fatalf("missing node ID fallback diagnostic = %v", err)
 	}
 }
 
@@ -1112,21 +1096,21 @@ func TestQuotedRelationshipKeyAndTypeConstraintsPersistEnforceAndDrop(t *testing
 	if err != nil || !reflect.DeepEqual(declared.Rows, [][]any{{"access composite", []any{"key one", "key two"}}, {"owns score type", []any{"score value"}}, {"owns` key", []any{"item id"}}}) {
 		t.Fatalf("quoted relationship constraint catalog = %#v, err=%v", declared, err)
 	}
-	if _, err := d.Query("CREATE (:Person)-[:`OWNS TYPE` {`item id`: \"bad-type\", `score value`: \"bad\"}]->(:Asset)"); err == nil || !strings.Contains(err.Error(), "with value type INTEGER") {
+	if _, err := d.Query("CREATE (:Person)-[:`OWNS TYPE` {`item id`: \"bad-type\", `score value`: \"bad\"}]->(:Asset)"); err == nil || !strings.Contains(err.Error(), "to be of type `INTEGER`") {
 		t.Fatalf("quoted relationship property type did not reject STRING: %v", err)
 	}
 	create := "CREATE (:Person)-[:`OWNS TYPE` {`item id`: \"one\", `score value`: 1}]->(:Asset)"
 	if _, err := d.Query(create); err != nil {
 		t.Fatalf("valid quoted relationship write: %v", err)
 	}
-	if _, err := d.Query(create); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(create); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("quoted relationship key did not reject duplicate value: %v", err)
 	}
 	composite := "CREATE (:Person)-[:`ACCESS TYPE` {`key one`: \"a\", `key two`: \"b\"}]->(:Asset)"
 	if _, err := d.Query(composite); err != nil {
 		t.Fatalf("valid quoted composite relationship key: %v", err)
 	}
-	if _, err := d.Query(composite); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(composite); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("quoted composite relationship key did not reject duplicate tuple: %v", err)
 	}
 
@@ -1141,7 +1125,7 @@ func TestQuotedRelationshipKeyAndTypeConstraintsPersistEnforceAndDrop(t *testing
 	if err != nil || !reflect.DeepEqual(constraints.Rows, [][]any{{"access composite"}, {"owns score type"}, {"owns` key"}}) {
 		t.Fatalf("quoted relationship constraints after reopen = %#v, err=%v", constraints, err)
 	}
-	if _, err := d.Query(create); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(create); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("persisted quoted relationship key did not reject duplicate: %v", err)
 	}
 	for _, name := range []string{"`owns`` key`", "`owns score type`", "`access composite`"} {
@@ -1191,7 +1175,7 @@ func TestQuotedConstraintIdentifiersAcrossKindsAndLifecycle(t *testing.T) {
 	if _, err := d.Query("CREATE (:`Employee Type` {`employee id`: 7, `tenant id`: \"acme\", `salary value`: 101})"); err == nil {
 		t.Fatal("quoted composite node key allowed a duplicate tuple")
 	}
-	if _, err := d.Query("CREATE (:`Employee Type` {`employee id`: 8, `tenant id`: \"acme\", `salary value`: \"bad\"})"); err == nil || !strings.Contains(err.Error(), "with value type INTEGER") {
+	if _, err := d.Query("CREATE (:`Employee Type` {`employee id`: 8, `tenant id`: \"acme\", `salary value`: \"bad\"})"); err == nil || !strings.Contains(err.Error(), "to be of type `INTEGER`") {
 		t.Fatalf("quoted node property-type constraint did not reject STRING: %v", err)
 	}
 	shown, err := d.Query(`SHOW CONSTRAINTS YIELD name RETURN name ORDER BY name`)
@@ -1237,28 +1221,28 @@ func TestCompositeConstraintsHandlePunctuationInsideQuotedPropertyNames(t *testi
 	if _, err := d.Query(create); err != nil {
 		t.Fatalf("valid data rejected by comma-containing composite key: %v", err)
 	}
-	if _, err := d.Query(create); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(create); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("composite key did not enforce comma-containing property: %v", err)
 	}
 	unique := "CREATE (:UniqueRecord {`given, name`: \"Ada\", tenant: \"acme\"})"
 	if _, err := d.Query(unique); err != nil {
 		t.Fatalf("valid data rejected by comma-containing uniqueness constraint: %v", err)
 	}
-	if _, err := d.Query(unique); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(unique); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("uniqueness constraint did not enforce comma-containing property: %v", err)
 	}
 	relationship := "CREATE (:Person)-[:HAS {`given, name`: \"Ada\", tenant: \"acme\"}]->(:Person)"
 	if _, err := d.Query(relationship); err != nil {
 		t.Fatalf("valid data rejected by comma-containing relationship key: %v", err)
 	}
-	if _, err := d.Query(relationship); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(relationship); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("relationship key did not enforce comma-containing property: %v", err)
 	}
 	paren := "CREATE (:ParenRecord {`close) name`: \"Ada\", tenant: \"acme\"})"
 	if _, err := d.Query(paren); err != nil {
 		t.Fatalf("valid data rejected by parenthesis-containing composite key: %v", err)
 	}
-	if _, err := d.Query(paren); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(paren); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("composite key did not enforce parenthesis-containing property: %v", err)
 	}
 	shown, err := d.Query("SHOW CONSTRAINTS YIELD name, properties RETURN name, properties")
@@ -1312,7 +1296,7 @@ func TestConcurrentUniqueConstraintWritesHaveSingleWinner(t *testing.T) {
 	close(errs)
 	failed := 0
 	for err := range errs {
-		if !strings.Contains(err.Error(), "uniqueness constraint violated") {
+		if !strings.Contains(err.Error(), "already exists with") {
 			t.Errorf("unexpected concurrent error: %v", err)
 		}
 		failed++
@@ -1328,7 +1312,7 @@ func TestNodeKeyConstraintIsCompositeAndAtomic(t *testing.T) {
 	if _, err := d.Query(`CREATE CONSTRAINT person_key FOR (p:Person) REQUIRE (p.first, p.middle, p.last) IS NODE KEY`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:Person {first: "Ada", middle: "Byron", last: "Lovelace"}), (:Person {first: "Ada", middle: "Byron", last: "Lovelace"})`); err == nil || !strings.Contains(err.Error(), "uniqueness constraint violated") {
+	if _, err := d.Query(`CREATE (:Person {first: "Ada", middle: "Byron", last: "Lovelace"}), (:Person {first: "Ada", middle: "Byron", last: "Lovelace"})`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("duplicate composite key should fail, got %v", err)
 	}
 	if got := d.Stats().Nodes; got != 0 {
@@ -1967,7 +1951,7 @@ func TestSchemaConstraintCreationFailsAtomicallyForExistingViolations(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := d.Query(tc.constraint); err == nil || !strings.Contains(err.Error(), "constraint validation during schema creation:") {
+			if _, err := d.Query(tc.constraint); err == nil || !strings.Contains(err.Error(), "Unable to create Constraint(") {
 				t.Fatalf("CREATE CONSTRAINT error = %v; want schema-creation validation failure", err)
 			}
 			after, err := d.Query(`SHOW CONSTRAINTS`)

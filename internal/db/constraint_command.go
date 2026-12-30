@@ -85,32 +85,37 @@ func (d *DB) allConstraints() []uniqueConstraint {
 	return constraints
 }
 
-// describe writes the constraint with this position in the list as error
-// messages show it.
-func (d *DB) describeConstraint(c uniqueConstraint, position int, version string) string {
+// describe writes the constraint as error messages show it. The head and the
+// tail go around the type and the schema.
+func (c uniqueConstraint) describe(head, tail, version string) string {
 	entity, kind := normalizedConstraintEntity(c.EntityType), c.commandKind()
 	name := map[string]string{
 		"UNIQUE": " PROPERTY UNIQUENESS", "KEY": " KEY", "NOT NULL": " PROPERTY EXISTENCE", "TYPED": " PROPERTY TYPE",
 	}[kind]
-	name, dependence := entity+name, ""
+	name = entity + name
 	if version == "25" {
-		dependence = ", graphTypeDependence='INDEPENDENT'"
+		dependence := "INDEPENDENT"
 		if c.ownsIndex() {
-			dependence = ", graphTypeDependence='UNDESIGNATED'"
+			dependence = "UNDESIGNATED"
 		}
+		tail += ", graphTypeDependence='" + dependence + "'"
 	} else if kind == "UNIQUE" {
 		name = strings.TrimPrefix(strings.Replace(name, " PROPERTY", "", 1), "NODE ")
 	}
-	text := fmt.Sprintf("Constraint( id=%d, name='%s', type='%s', schema=%s", position, c.Name, name, c.schema())
+	if c.ValueType != "" {
+		tail += ", propertyType=" + c.ValueType
+	}
+	return fmt.Sprintf("Constraint( %stype='%s', schema=%s%s )", head, name, c.schema(), tail)
+}
+
+// describeConstraint describes the constraint with this position in the list.
+func (d *DB) describeConstraint(c uniqueConstraint, position int, version string) string {
+	ownedIndex := ""
 	if c.ownsIndex() {
 		index := slices.IndexFunc(d.indexEntries(), func(entry indexEntry) bool { return entry.owner != nil && entry.name == c.Name })
-		text += fmt.Sprintf(", ownedIndex=%d", index)
+		ownedIndex = fmt.Sprintf(", ownedIndex=%d", index)
 	}
-	text += dependence
-	if c.ValueType != "" {
-		text += ", propertyType=" + c.ValueType
-	}
-	return text + " )"
+	return c.describe(fmt.Sprintf("id=%d, name='%s', ", position, c.Name), ownedIndex, version)
 }
 
 // constraintConflict looks for what prevents the creation of a constraint. With
@@ -183,9 +188,8 @@ func (d *DB) createConstraint(command *cypher.SchemaCommand, version string) (ex
 	if err := validateGraphTypeConstraintBindings(d.graphType, next); err != nil {
 		return "", err
 	}
-	if err := validateConstraints(d.ds.Graph(), []uniqueConstraint{wanted}); err != nil {
-		name := strings.ReplaceAll(constraintCreationDisplayName(wanted), "'", "''")
-		return "", fmt.Errorf("constraint validation during schema creation: Unable to create '%s'. %w", name, err)
+	if err := validateNewConstraint(d.ds.Graph(), wanted, version); err != nil {
+		return "", err
 	}
 	return "", d.setConstraints(next)
 }
