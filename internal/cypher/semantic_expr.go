@@ -472,29 +472,3 @@ func checkSubqueryExpr(s *semScope, v SubqueryExpr) error {
 	}
 	return nil
 }
-
-// isDeletableExpr reports whether e is statically a node, relationship, path,
-// or a list of those (the only things DELETE accepts).
-func isDeletableExpr(s *semScope, e Expr) bool {
-	switch v := e.(type) {
-	case VarExpr:
-		return true // could be a node/rel/path/list at runtime; runtime validates
-	case ListExpr:
-		return true
-	case IndexExpr, SliceExpr:
-		return true // indexing into a list of nodes is a valid delete
-	case PropExpr:
-		// A property read on a statically-typed node or relationship yields a scalar
-		// (not deletable); on any other base (a map, an unknown value) it may yield an
-		// entity such as DELETE m.node, so defer the check to runtime.
-		switch staticKind(s, v.Target) {
-		case "node", "rel":
-			return false
-		default:
-			return true
-		}
-	case LitExpr, BinExpr, UnExpr, CallExpr:
-		return false // computational expressions are never deletable entities
-	}
-	return true
-}

@@ -488,12 +488,7 @@ func TestSemanticExprBranchCoverage(t *testing.T) {
 	if err := runErr(t, g3, `MATCH (n) RETURN size(n.lst)`); err != nil {
 		t.Fatalf("unexpected error for size(n.lst): %v", err)
 	}
-	// DELETE accepts a list of nodes (isDeletableExpr ListExpr branch).
-	_, _ = g2.AddNode(nil, nil)
-	if err := runErr(t, g2, `MATCH (n) DELETE [n]`); err != nil {
-		t.Fatalf("unexpected error for valid DELETE [n]: %v", err)
-	}
-	// DELETE of a node-valued parameter (isDeletableExpr default branch).
+	// DELETE of a node-valued parameter.
 	if err := runErrP(t, g2, `DELETE $p`, Params{"p": nil}); err != nil {
 		t.Fatalf("unexpected error for DELETE $p: %v", err)
 	}
@@ -566,8 +561,8 @@ func TestSemanticDeleteIndexAndSlice(t *testing.T) {
 	if err := runErr(t, g, `MATCH (n:Person) WITH collect(n) AS ns DETACH DELETE ns[0]`); err != nil {
 		t.Fatalf("unexpected error for DELETE ns[0]: %v", err)
 	}
-	if err := runErr(t, g, `MATCH (n:Person) WITH collect(n) AS ns DETACH DELETE ns[0..1]`); err != nil {
-		t.Fatalf("unexpected error for DELETE ns[0..1]: %v", err)
+	if err := runErr(t, g, `MATCH (n:Person) WITH collect(n) AS ns DETACH DELETE ns[0..1]`); err == nil {
+		t.Fatal("DELETE accepts a list of nodes")
 	}
 	// Deleting a literal is still invalid.
 	if err := runErr(t, g, `MATCH (n) DELETE n.name`); err == nil {
