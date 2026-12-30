@@ -28,6 +28,7 @@ func TestFunctionsWithNullAndUnusualArguments(t *testing.T) {
 		"point.distance('a', " + point + ")":                nil,
 		"point.distance(" + point + ", null)":               nil,
 		"point.withinBBox(1, " + point + ", " + point + ")": nil,
+
 		"ceil(3)":                   3.0,
 		"floor(3)":                  3.0,
 		"floor(-0.5)":               -1.0,
