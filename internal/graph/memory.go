@@ -41,13 +41,6 @@ type InMemoryStorage struct {
 
 	nodeIndex propertyIndex
 	relIndex  propertyIndex
-
-	textIndexMu      *sync.Mutex
-	textNodes        map[string]memoryTextPostings
-	textRels         map[string]memoryTextPostings
-	spatialMu        *sync.Mutex
-	spatialNodeIndex map[string][]spatialValueEntry
-	spatialRelIndex  map[string][]spatialValueEntry
 }
 
 // incidence is a relationship at one of its ends. A tree orders the
@@ -74,8 +67,8 @@ func newInMemory() *InMemoryStorage {
 		ann:            newAnnCache(),
 		origin:         new(int),
 		stats:          &statistics{},
-		textIndexMu:    &sync.Mutex{},
-		spatialMu:      &sync.Mutex{},
+		nodeIndex:      propertyIndex{searching: &sync.Mutex{}},
+		relIndex:       propertyIndex{searching: &sync.Mutex{}},
 	}
 }
 

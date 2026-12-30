@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/tidwall/btree"
 )
@@ -14,6 +15,13 @@ import (
 type propertyIndex struct {
 	sharedTrees[propertyKey, *btree.BTreeG[posting]]
 	built bool
+
+	// The indexes for texts and points of a property exist from the first search
+	// on. Then they follow each write too. Concurrent searches of a version use
+	// the lock to look for an index and to add one.
+	searching *sync.Mutex
+	texts     sharedTrees[propertyKey, *textIndex]
+	points    sharedTrees[propertyKey, *pointIndex]
 }
 
 type propertyKey struct{ token, property string }
@@ -118,26 +126,41 @@ func newPostings() *btree.BTreeG[posting] {
 }
 
 func (x *propertyIndex) share() propertyIndex {
-	return propertyIndex{sharedTrees: x.sharedTrees.share(), built: x.built}
+	x.searching.Lock()
+	defer x.searching.Unlock()
+	return propertyIndex{
+		sharedTrees: x.sharedTrees.share(), built: x.built,
+		searching: &sync.Mutex{}, texts: x.texts.share(), points: x.points.share(),
+	}
 }
+
+// publish makes the next write to any of the trees copy it first.
+func (x *propertyIndex) publish() { x.own, x.texts.own, x.points.own = nil, nil, nil }
 
 func (x *propertyIndex) add(tokens []string, property string, value any, id uint64) {
-	if !x.built || value == nil {
-		return
-	}
-	for _, token := range tokens {
-		x.writable(propertyKey{token, property}, newPostings).Set(newPosting(value, id))
-	}
-}
-
-func (x *propertyIndex) remove(tokens []string, property string, value any, id uint64) {
-	if !x.built || value == nil {
+	if value == nil {
 		return
 	}
 	for _, token := range tokens {
 		key := propertyKey{token, property}
-		x.writable(key, newPostings).Delete(newPosting(value, id))
-		x.dropEmpty(key)
+		if x.built {
+			x.writable(key, newPostings).Set(newPosting(value, id))
+		}
+		x.changeSearches(key, value, id, true)
+	}
+}
+
+func (x *propertyIndex) remove(tokens []string, property string, value any, id uint64) {
+	if value == nil {
+		return
+	}
+	for _, token := range tokens {
+		key := propertyKey{token, property}
+		if x.built {
+			x.writable(key, newPostings).Delete(newPosting(value, id))
+			x.dropEmpty(key)
+		}
+		x.changeSearches(key, value, id, false)
 	}
 }
 

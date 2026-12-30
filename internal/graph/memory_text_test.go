@@ -129,35 +129,30 @@ func TestMemoryTextPostingsInvalidateAfterEntityMutations(t *testing.T) {
 }
 
 func TestMemoryTextPostingConstructionAndIntersectionBranches(t *testing.T) {
-	postings := memoryTextPostings{}
-	addMemoryTextPostings(postings, "", 1)
-	addMemoryTextPostings(postings, "é", 2)
-	addMemoryTextPostings(postings, "ab", 3)
-	addMemoryTextPostings(postings, "aaaa", 4)
-	if !reflect.DeepEqual(postings["V"], []uint64{1, 2, 3, 4}) || !reflect.DeepEqual(postings["Cé"], []uint64{2}) || !reflect.DeepEqual(postings["Pab"], []uint64{3}) {
-		t.Fatalf("text postings = %#v", postings)
+	index := newTextIndex()
+	index.change("", 1, true)
+	index.change("é", 2, true)
+	index.change("ab", 3, true)
+	index.change("aaaa", 4, true)
+	for part, want := range map[string][]uint64{"V": {1, 2, 3, 4}, "Cé": {2}, "Pab": {3}} {
+		if ids, _ := index.parts.Get(part); !reflect.DeepEqual(ids.Keys(), want) {
+			t.Fatalf("elements with the part %q = %v, want %v", part, ids.Keys(), want)
+		}
 	}
-	if got, work := memoryTextPostingCandidates(postings, "CONTAINS", "missing"); len(got) != 0 || work <= 0 {
+	if got, work := index.find("CONTAINS", "missing"); len(got) != 0 || work <= 0 {
 		t.Fatalf("missing-gram candidates/work = %v/%d", got, work)
 	}
-	if got, work := memoryTextPostingCandidates(postings, "CONTAINS", ""); !reflect.DeepEqual(got, []uint64{1, 2, 3, 4}) || work != 5 {
+	if got, work := index.find("CONTAINS", ""); !reflect.DeepEqual(got, []uint64{1, 2, 3, 4}) || work != 5 {
 		t.Fatalf("empty-needle candidates/work = %v/%d", got, work)
 	}
-	if got, work := memoryTextPostingCandidates(postings, "UNSUPPORTED", ""); len(got) != 0 || work != 0 {
+	if got, work := index.find("UNSUPPORTED", ""); len(got) != 0 || work != 0 {
 		t.Fatalf("unsupported empty-needle candidates/work = %v/%d", got, work)
 	}
-	if got, work := memoryTextPostingCandidates(postings, "UNSUPPORTED", "needle"); len(got) != 0 || work != 0 {
+	if got, work := index.find("UNSUPPORTED", "needle"); len(got) != 0 || work != 0 {
 		t.Fatalf("unsupported non-empty-needle candidates/work = %v/%d", got, work)
 	}
-	if got, _ := memoryTextPostingCandidates(postings, "CONTAINS", "aaa"); !reflect.DeepEqual(got, []uint64{4}) {
+	if got, _ := index.find("CONTAINS", "aaa"); !reflect.DeepEqual(got, []uint64{4}) {
 		t.Fatalf("repeated gram candidates = %v, want [4]", got)
-	}
-
-	if got, comparisons := intersectSortedMemoryTextPostings([]uint64{1, 3, 5}, []uint64{2, 3, 6}); !reflect.DeepEqual(got, []uint64{3}) || comparisons != 4 {
-		t.Fatalf("sorted posting intersection = %v after %d comparisons", got, comparisons)
-	}
-	if got, comparisons := intersectSortedMemoryTextPostings(nil, []uint64{1}); len(got) != 0 || comparisons != 0 {
-		t.Fatalf("empty sorted posting intersection = %v after %d comparisons", got, comparisons)
 	}
 }
 

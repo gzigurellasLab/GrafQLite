@@ -117,38 +117,6 @@ func spatialBoxCandidates(entries []spatialValueEntry, srid int64, hasZ bool, mi
 	return ids
 }
 
-func (s *InMemoryStorage) NodeIDsByLabelPropSpatialBox(label, property string, srid int64, hasZ bool, minX, maxX, minY, maxY, minZ, maxZ float64) []uint64 {
-	s.spatialMu.Lock()
-	defer s.spatialMu.Unlock()
-	if s.spatialNodeIndex == nil {
-		s.spatialNodeIndex = map[string][]spatialValueEntry{}
-	}
-	key := spatialIndexKey(label, property)
-	entries, built := s.spatialNodeIndex[key]
-	if !built {
-		for _, id := range s.AllNodeIDs() {
-			node := s.GetNode(id)
-			if node == nil || node.Deleted {
-				continue
-			}
-			for _, nodeLabel := range node.Labels {
-				if nodeLabel == label {
-					entries = appendSpatialValue(entries, id, node.Props[property])
-					break
-				}
-			}
-		}
-		sort.Slice(entries, func(i, j int) bool {
-			if entries[i].x == entries[j].x {
-				return entries[i].id < entries[j].id
-			}
-			return entries[i].x < entries[j].x
-		})
-		s.spatialNodeIndex[key] = entries
-	}
-	return spatialBoxCandidates(entries, srid, hasZ, minX, maxX, minY, maxY, minZ, maxZ)
-}
-
 func (s *DenseStorage) NodeIDsByLabelPropSpatialBox(label, property string, srid int64, hasZ bool, minX, maxX, minY, maxY, minZ, maxZ float64) []uint64 {
 	s.spatialMu.Lock()
 	defer s.spatialMu.Unlock()
@@ -171,32 +139,6 @@ func (s *DenseStorage) NodeIDsByLabelPropSpatialBox(label, property string, srid
 			return entries[i].x < entries[j].x
 		})
 		s.spatialNodeIndex[key] = entries
-	}
-	return spatialBoxCandidates(entries, srid, hasZ, minX, maxX, minY, maxY, minZ, maxZ)
-}
-
-func (s *InMemoryStorage) RelIDsByTypePropSpatialBox(typ, property string, srid int64, hasZ bool, minX, maxX, minY, maxY, minZ, maxZ float64) []uint64 {
-	s.spatialMu.Lock()
-	defer s.spatialMu.Unlock()
-	if s.spatialRelIndex == nil {
-		s.spatialRelIndex = map[string][]spatialValueEntry{}
-	}
-	key := spatialIndexKey(typ, property)
-	entries, built := s.spatialRelIndex[key]
-	if !built {
-		for _, id := range s.ScanRelsByType(typ) {
-			rel := s.GetRel(id)
-			if rel != nil && !rel.Deleted {
-				entries = appendSpatialValue(entries, id, rel.Props[property])
-			}
-		}
-		sort.Slice(entries, func(i, j int) bool {
-			if entries[i].x == entries[j].x {
-				return entries[i].id < entries[j].id
-			}
-			return entries[i].x < entries[j].x
-		})
-		s.spatialRelIndex[key] = entries
 	}
 	return spatialBoxCandidates(entries, srid, hasZ, minX, maxX, minY, maxY, minZ, maxZ)
 }
