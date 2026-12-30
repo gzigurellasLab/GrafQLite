@@ -354,6 +354,7 @@ var ErrQueryTerminated = errors.New("cypher: query terminated")
 type EvalCtx struct {
 	g                                  *graph.Graph
 	params                             Params
+	creates                            []Pattern // of the CREATE or MERGE that runs, see isCreatedLater
 	entityAccessFilter                 EntityAccessFilter
 	entityPropertyAccessFilter         EntityPropertyAccessFilter
 	entityPropertyWriteTracker         *EntityPropertyWriteTracker
@@ -754,6 +755,9 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case VarExpr:
 		val, ok := r[v.Name]
 		if !ok {
+			if c.isCreatedLater(v.Name) {
+				return nil, nil
+			}
 			return nil, fmt.Errorf("cypher: variable %q is not defined", v.Name)
 		}
 		return val, nil

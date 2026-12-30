@@ -175,7 +175,7 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		return inferReduceType(scope, value)
 	case PatternCompExpr:
 		sub := cloneSemScope(scope)
-		if analyzePattern(sub, value.Pattern, false, map[string]bool{}) == nil {
+		if analyzePattern(sub, value.Pattern, nil, map[string]bool{}) == nil {
 			if typ := inferStaticCypherType(sub, value.Result); typ != "" && typ != "NULL" {
 				return "LIST<" + typ + ">"
 			}

@@ -1,12 +1,15 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
+
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func execCreate(g *graph.Graph, rows []row, c CreateClause, p Params) ([]row, error) {
 	ctx := NewEvalCtx(g, p)
+	ctx.creates = c.Patterns
 	var out []row
 	for _, r := range rows {
 		nr := cloneRow(r)
@@ -23,6 +26,8 @@ func execCreate(g *graph.Graph, rows []row, c CreateClause, p Params) ([]row, er
 	}
 	return out, nil
 }
+
+var errNullInMerge = errors.New("cypher: MERGE cannot use a null property value")
 
 // evalProps evaluates a property expression map into stored properties, dropping null values — Neo4j CREATE omits a property whose value is null rather than storing it.
 func evalProps(r row, ctx *EvalCtx, m map[string]Expr, parameter Expr) (graph.Properties, error) {
@@ -116,6 +121,9 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		if err != nil {
 			return nil, err
 		}
+		if mergeCreate && len(props) < len(re.Props) {
+			return nil, errNullInMerge
+		}
 		if err := checkCreate(ctx.params, "RELATIONSHIP", []string{typ}, props); err != nil {
 			return nil, err
 		}
@@ -161,6 +169,9 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 			props, err := evalProps(r, ctx, ne.Props, ne.PropsMap)
 			if err != nil {
 				return nil, err
+			}
+			if mergeCreate && len(props) < len(ne.Props) {
+				return nil, errNullInMerge
 			}
 			labels := append([]string(nil), ne.Labels...)
 			dynamic, err := evalDynamicLabels(r, ctx, ne.DynamicLabels)
@@ -216,10 +227,15 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 // CREATE updates apply accordingly.
 func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, error) {
 	ctx := NewEvalCtx(g, p)
+	ctx.creates = []Pattern{c.Pattern}
+	pattern, ownReferences := splitOwnReferences(c.Pattern)
 	var out []row
 	for _, r := range rows {
-		frames, err := matchPattern(g, ctx, []row{cloneRow(r)}, c.Pattern)
+		frames, err := matchPattern(g, ctx, []row{cloneRow(r)}, pattern)
 		if err != nil {
+			return nil, err
+		}
+		if frames, err = ctx.withProperties(frames, ownReferences); err != nil {
 			return nil, err
 		}
 		if len(frames) > 0 {
@@ -236,8 +252,9 @@ func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, erro
 			continue
 		}
 		nr := cloneRow(r)
-		// MERGE cannot match-or-create on a null property value.
-		for _, el := range c.Pattern.Elements {
+		// MERGE cannot match-or-create on a null property value. createPattern
+		// checks the values that refer to the pattern itself.
+		for _, el := range pattern.Elements {
 			var props map[string]Expr
 			if ne, ok := el.(NodeElem); ok {
 				props = ne.Props
@@ -250,7 +267,7 @@ func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, erro
 					return nil, err
 				}
 				if v == nil {
-					return nil, fmt.Errorf("cypher: MERGE cannot use a null property value")
+					return nil, errNullInMerge
 				}
 			}
 		}

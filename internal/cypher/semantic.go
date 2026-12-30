@@ -9,6 +9,7 @@ type semVar struct {
 	kind         string // "node", "rel", "value", "path", or "list"
 	groupElement string // "node" or "rel" when a list is a quantified-pattern group variable
 	cypherType   string // expression type when statically known
+	created      bool   // whether the clause that is checked creates it, see creation
 }
 
 type semScope struct {
@@ -20,6 +21,7 @@ type semScope struct {
 	owners       ownerTypes // see noteOwner
 	// deprecations has what the types show to be deprecated, if it is not nil.
 	deprecations map[int]deprecatedUse
+	creation     *creation // the clause whose properties are checked
 }
 
 func newSemScope() *semScope {
@@ -32,6 +34,7 @@ func cloneSemScope(source *semScope) *semScope {
 		return clone
 	}
 	clone.cypherVersion, clone.owners, clone.deprecations = source.cypherVersion, source.owners, source.deprecations
+	clone.creation = source.creation
 	for name, value := range source.vars {
 		clone.vars[name] = value
 	}
@@ -45,6 +48,7 @@ func childSemScope(source *semScope) *semScope {
 	child := newSemScope()
 	if source != nil {
 		child.cypherVersion, child.owners, child.deprecations = source.cypherVersion, source.owners, source.deprecations
+		child.creation = source.creation
 	}
 	return child
 }

@@ -208,14 +208,17 @@ type SearchClause struct {
 type CreateClause struct {
 	Patterns []Pattern
 	Insert   bool // Cypher 25 INSERT syntax, which has stricter label/type rules than CREATE.
+	// references are the variables of the clause in its own properties.
+	references []variableUse
 }
 
 // MergeClause matches-or-creates a pattern, with optional ON MATCH / ON
 // CREATE updates.
 type MergeClause struct {
-	Pattern  Pattern
-	OnMatch  []SetItem
-	OnCreate []SetItem
+	Pattern    Pattern
+	OnMatch    []SetItem
+	OnCreate   []SetItem
+	references []variableUse // see CreateClause
 }
 
 // SetItem is a SET update: property assignment, property-map merge, or label
