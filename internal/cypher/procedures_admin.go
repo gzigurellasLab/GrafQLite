@@ -340,8 +340,21 @@ func registerAdminBuiltinsLocked() {
 			{Name: "servers", Type: "LIST<MAP>", Description: "Servers grouped by whether they are readers, writers, or routers."},
 		},
 		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, BuiltIn: true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.routing.getRoutingTable requires a DBMS routing context")
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
+			table, ok := tx.params[RoutingTableParam].(RoutingTable)
+			if !ok {
+				return nil, fmt.Errorf("dbms.routing.getRoutingTable needs a server")
+			}
+			context, _ := args[0].(map[string]any)
+			database := ""
+			if len(args) > 1 {
+				database, _ = args[1].(string)
+			}
+			ttl, servers, err := table(context, database)
+			if err != nil {
+				return nil, err
+			}
+			return [][]any{{ttl, servers}}, nil
 		},
 	}
 	storeUnlocked(routingTable)

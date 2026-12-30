@@ -190,36 +190,12 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
 		return true
 	}
-	address, _ := context["address"].(string)
-	if strings.TrimSpace(address) == "" {
-		address = cs.serverAddress
+	ttl, servers, err := s.routingTable(cs, context, databaseName)
+	if err != nil {
+		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+		return true
 	}
-	var ttl int64 = 300
-	var servers []map[string]any
-	if s.manager != nil {
-		var err error
-		ttl, servers, err = s.manager.RoutingTable(databaseName, address)
-		if err != nil {
-			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
-			return true
-		}
-	} else {
-		if s.db == nil {
-			s.sendFailure(w, cs, "Neo.ClientError.Database.DatabaseNotFound", "database is unavailable")
-			return true
-		}
-		addresses := []any{address}
-		writers := addresses
-		if s.db.ReadOnly() {
-			writers = []any{}
-		}
-		servers = []map[string]any{{"role": "ROUTE", "addresses": addresses}, {"role": "READ", "addresses": addresses}, {"role": "WRITE", "addresses": writers}}
-	}
-	serverValues := make([]any, len(servers))
-	for index := range servers {
-		serverValues[index] = servers[index]
-	}
-	table := map[string]any{"ttl": ttl, "servers": serverValues}
+	table := map[string]any{"ttl": ttl, "servers": servers}
 	if namesDatabase {
 		table["db"] = databaseName
 	}
@@ -304,6 +280,9 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		params[cypher.DatabaseTLSReloadParam] = reloadTLS
 	}
 	params[cypher.TransactionMetadataParam] = cs.txMetadata
+	params[cypher.RoutingTableParam] = cypher.RoutingTable(func(context map[string]any, database string) (int64, []any, error) {
+		return s.routingTable(cs, context, database)
+	})
 	delete(params, cypher.RemoteBearerTokenParam)
 	if cs.remoteBearerToken != "" {
 		params[cypher.RemoteBearerTokenParam] = cs.remoteBearerToken

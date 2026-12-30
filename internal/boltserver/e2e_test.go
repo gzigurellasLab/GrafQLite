@@ -12963,7 +12963,7 @@ func TestBoltRoutingTableProcedureUsesManagedTopology(t *testing.T) {
 	if !ok || len(groups) != 3 {
 		t.Fatalf("routing groups = %#v", records[0].Values[1])
 	}
-	wantRoles := []string{"ROUTE", "READ", "WRITE"}
+	wantRoles := []string{"WRITE", "READ", "ROUTE"}
 	for index, role := range wantRoles {
 		group, ok := groups[index].(map[string]any)
 		if !ok || group["role"] != role {
@@ -12986,8 +12986,8 @@ func TestBoltRoutingTableProcedureUsesManagedTopology(t *testing.T) {
 	if err == nil {
 		_, err = result.Consume()
 	}
-	if err == nil {
-		t.Fatal("deprecated cluster routing procedure was accepted by Cypher 25")
+	if err != nil {
+		t.Fatalf("deprecated routing procedure in Cypher 25: %v", err)
 	}
 }
 
