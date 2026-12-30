@@ -34,12 +34,14 @@ func projectAggregate(ctx *EvalCtx, rows []row, proj Projection, cols []string) 
 	return renderAggregateGroups(ctx, proj, cols, aggCalls, groups, order)
 }
 
+// collectProjectionAggregates returns the aggregates of each item, and after
+// them those of ORDER BY and WHERE.
 func collectProjectionAggregates(proj Projection) [][]*CallExpr {
 	all := make([][]*CallExpr, len(proj.Items))
 	for i, item := range proj.Items {
 		all[i] = collectAggregates(item.Expr)
 	}
-	return all
+	return append(all, proj.aggregatesOfSubclauses()...)
 }
 
 func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls [][]*CallExpr) (map[string]*groupState, []string, error) {
@@ -72,6 +74,11 @@ func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls []
 				keyParts = append(keyParts, state.nonAgg[i])
 			}
 		}
+		for i := len(proj.Items); i < len(aggCalls); i++ {
+			if err := accumulateAggregateCalls(ctx, state, i, aggCalls[i], r); err != nil {
+				return nil, nil, err
+			}
+		}
 		restoreRow()
 		state.src = r
 		key := groupingKey(keyParts)
@@ -97,6 +104,10 @@ func accumulateProjectionItem(ctx *EvalCtx, state *groupState, item int, r row, 
 	if len(calls) == 1 && isTopLevelAggregate(expr) {
 		return accumulateAggregateCall(ctx, state, item, calls[0], r)
 	}
+	return accumulateAggregateCalls(ctx, state, item, calls, r)
+}
+
+func accumulateAggregateCalls(ctx *EvalCtx, state *groupState, item int, calls []*CallExpr, r row) error {
 	for callIndex, call := range calls {
 		key := nestKey(item, callIndex)
 		acc := state.aggs[key]
@@ -225,7 +236,7 @@ func aggregateContext(ctx *EvalCtx, proj Projection, aggCalls [][]*CallExpr, sta
 					continue
 				}
 				key := nestKey(i, callIndex)
-				if len(itemCalls) == 1 && isTopLevelAggregate(proj.Items[i].Expr) {
+				if len(itemCalls) == 1 && i < len(proj.Items) && isTopLevelAggregate(proj.Items[i].Expr) {
 					key = i
 				}
 				acc := state.aggs[key]

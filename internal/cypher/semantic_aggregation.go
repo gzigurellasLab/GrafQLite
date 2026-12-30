@@ -57,24 +57,6 @@ func hasPatternExpr(e Expr) bool {
 	return found
 }
 
-// orderNonAggParts returns the maximal aggregate-free sub-expressions of an
-// aggregate-bearing expression at arithmetic operand boundaries, used to validate
-// ORDER BY items that mix aggregates with other terms.
-func orderNonAggParts(e Expr) []Expr {
-	if !hasAggregateNoSubquery(e) {
-		return []Expr{e}
-	}
-	var out []Expr
-	switch v := e.(type) {
-	case BinExpr:
-		out = append(out, orderNonAggParts(v.L)...)
-		out = append(out, orderNonAggParts(v.R)...)
-	case UnExpr:
-		out = append(out, orderNonAggParts(v.X)...)
-	}
-	return out
-}
-
 // hasAggregateNoSubquery reports whether e contains an aggregate call,
 // ignoring any nested subquery (EXISTS/COUNT scopes have their own rules).
 func hasAggregateNoSubquery(e Expr) bool {

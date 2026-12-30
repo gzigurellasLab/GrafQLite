@@ -27,7 +27,7 @@ func (s *semScope) using(use aggregateUse, check func() error) error {
 func checkAggregate(s *semScope, call CallExpr) error {
 	switch s.aggregates {
 	case noAggregates:
-		return misplacedAggregate(call, fmt.Sprintf("Invalid use of aggregating function %s(...) in this context", registeredName(call.Name)))
+		return invalidAggregate(call)
 	case insideAggregate:
 		return misplacedAggregate(call, "Can't use aggregate functions inside of aggregate functions.")
 	}
@@ -37,6 +37,10 @@ func checkAggregate(s *semScope, call CallExpr) error {
 		}
 	}
 	return nil
+}
+
+func invalidAggregate(call CallExpr) error {
+	return misplacedAggregate(call, fmt.Sprintf("Invalid use of aggregating function %s(...) in this context", registeredName(call.Name)))
 }
 
 func misplacedAggregate(expression Expr, message string) error {
@@ -64,10 +68,7 @@ func checkOrderWithoutAggregates(s *semScope, p Projection, expression Expr, isR
 		return nil
 	}
 	if s.isCypher25() {
-		return misplacedAggregate(expression, fmt.Sprintf("Illegal aggregation expression(s) in order by: %s. If an aggregation expression is used in order by, "+
-			"it also needs to be a projection item on it's own. For example, in 'RETURN n.a, 1 + count(*) ORDER BY count(*) + 1' the aggregation expression 'count(*) + 1' "+
-			"is not a projection item on its own, but it could be rewritten to 'RETURN n.a, 1 + count(*) AS cnt ORDER BY 1 + count(*)'.",
-			misplacedAggregate(expression, "").(*placedError).args[0]))
+		return notProjected(expression)
 	}
 	clause := "WITH"
 	if isReturn {
@@ -76,10 +77,25 @@ func checkOrderWithoutAggregates(s *semScope, p Projection, expression Expr, isR
 	return errorAt(p.at, "42N23", []any{clause}, "Cannot use aggregation in ORDER BY if there are no aggregate expressions in the preceding "+clause)
 }
 
+// notProjected is the error about an expression with aggregates that has to be a
+// column of the projection.
+func notProjected(expression Expr) error {
+	return misplacedAggregate(expression, fmt.Sprintf("Illegal aggregation expression(s) in order by: %s. If an aggregation expression is used in order by, "+
+		"it also needs to be a projection item on it's own. For example, in 'RETURN n.a, 1 + count(*) ORDER BY count(*) + 1' the aggregation expression 'count(*) + 1' "+
+		"is not a projection item on its own, but it could be rewritten to 'RETURN n.a, 1 + count(*) AS cnt ORDER BY 1 + count(*)'.",
+		misplacedAggregate(expression, "").(*placedError).args[0]))
+}
+
 // firstAggregate returns the first aggregate in the expression, or nil.
-func firstAggregate(expression Expr) Expr {
+func firstAggregate(expression Expr) Expr { return firstAggregateOutside(expression, nil) }
+
+// firstAggregateOutside leaves out the columns, whose text is given.
+func firstAggregateOutside(expression Expr, columns map[string]bool) Expr {
 	var first Expr
 	walk(expression, func(x Expr) bool {
+		if len(columns) != 0 && columns[exprText(x)] {
+			return false
+		}
 		if call, ok := x.(CallExpr); ok && first == nil && isAggregateFunction(call.Name) {
 			first = call
 		}
