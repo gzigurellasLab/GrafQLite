@@ -111,10 +111,17 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 			}
 		}
 	}
-	if p.Star && isReturn && len(s.vars) == 0 {
+	if p.Star && isReturn && !s.hasOwnVariables() {
 		// RETURN * requires at least one variable in scope; WITH * with no
 		// variables is a legal row passthrough.
 		return fmt.Errorf("cypher: RETURN * is not allowed when there are no variables in scope")
+	}
+	if p.Star && len(p.Items) != 0 {
+		names := make([]string, 0, len(s.vars))
+		for name := range s.vars {
+			names = append(names, name)
+		}
+		p = withStarItems(p, names)
 	}
 	seen := map[string]bool{}
 	next := childSemScope(s)
@@ -206,6 +213,17 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 		s.vars = next.vars
 	}
 	return nil
+}
+
+// hasOwnVariables reports whether the scope has a variable that a CALL
+// subquery did not import with a scope clause.
+func (s *semScope) hasOwnVariables() bool {
+	for name := range s.vars {
+		if _, imported := s.imported[name]; !imported {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveProjectionGroupKeys(projection Projection) ([]Expr, error) {

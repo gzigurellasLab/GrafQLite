@@ -1103,7 +1103,11 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 	if p.at(tStar) {
 		p.pos++
 		proj.Star = true
-	} else {
+	}
+	if !proj.Star || p.at(tComma) {
+		if proj.Star {
+			p.pos++
+		}
 		for {
 			first := p.pos
 			e, err := p.parseExpr()

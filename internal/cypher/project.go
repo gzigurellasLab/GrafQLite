@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -260,13 +261,34 @@ func matchBoundVars(bound []string, pats []Pattern) []string {
 // names for an explicit list, or the incoming binding unchanged for *.
 func projectionOutCols(proj Projection, in []string) []string {
 	if proj.Star {
-		return in
+		if len(proj.Items) == 0 {
+			return in
+		}
+		proj = withStarItems(proj, in)
 	}
 	cols := make([]string, 0, len(proj.Items))
 	for _, it := range proj.Items {
 		cols = append(cols, colName(it))
 	}
 	return cols
+}
+
+// withStarItems replaces the star of a projection such as *, a AS b with one
+// item for each name that no other item has.
+func withStarItems(projection Projection, names []string) Projection {
+	written := make(map[string]bool, len(projection.Items))
+	for _, item := range projection.Items {
+		written[colName(item)] = true
+	}
+	items := make([]ReturnItem, 0, len(names)+len(projection.Items))
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		if !written[name] {
+			items = append(items, ReturnItem{Expr: VarExpr{Name: name}, Alias: name})
+		}
+	}
+	projection.Star = false
+	projection.Items = append(items, projection.Items...)
+	return projection
 }
 
 func projectionPlanIdentifiers(projection Projection, incoming []string) []string {
@@ -303,11 +325,15 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 		if len(cols) == 0 && ctx.boundCols != nil {
 			// No rows to observe (e.g. an aggregate over empty input); use the known
 			// binding schema so * still declares its columns.
-			cols = append([]string{}, ctx.boundCols...)
-		} else {
-			sort.Strings(cols)
+			cols = append(cols, ctx.boundCols...)
 		}
-	} else {
+		sort.Strings(cols)
+		if len(proj.Items) != 0 {
+			proj = withStarItems(proj, cols)
+			cols = cols[:0]
+		}
+	}
+	if !proj.Star {
 		for _, item := range proj.Items {
 			cols = append(cols, colName(item))
 		}
