@@ -6768,13 +6768,14 @@ func TestSearchSubclauseExecutesVectorAndFulltext(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		params Params
+		want   string
 	}{
-		{name: "missing"},
-		{name: "non-string", params: Params{"index": int64(1)}},
-		{name: "empty", params: Params{"index": ""}},
+		{name: "missing", want: "Expected parameter(s): index"},
+		{name: "non-string", params: Params{"index": int64(1)}, want: "SEARCH index parameter $index"},
+		{name: "empty", params: Params{"index": ""}, want: "SEARCH index parameter $index"},
 	} {
 		t.Run("invalid index parameter "+tc.name, func(t *testing.T) {
-			if _, err := ExecParams(g, parameterized, tc.params); err == nil || !strings.Contains(err.Error(), "SEARCH index parameter $index") {
+			if _, err := ExecParams(g, parameterized, tc.params); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("invalid index parameter error = %v", err)
 			}
 		})

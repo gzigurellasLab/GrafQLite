@@ -87,6 +87,16 @@ QUERIES = [
     "CYPHER runtime=slotted operatorEngine=compiled RETURN 1 AS x",
     "CYPHER 6 RETURN 1 AS x",
     "CYPHER missing RETURN 1 AS x",
+    # Parameters that the request does not have.
+    "EXPLAIN RETURN $zz AS x, $yy AS y, $aa AS z, $zz AS w",
+    "EXPLAIN MATCH (n:NtA {v: $zz}) SET n.v = $`a b` RETURN n LIMIT $yy",
+    "EXPLAIN CALL (*) { RETURN $zz AS a } RETURN a, $yy AS b",
+    "EXPLAIN RETURN $zz AS x UNION RETURN $yy AS x",
+    "EXPLAIN CALL db.index.fulltext.queryNodes",
+    "EXPLAIN SHOW INDEXES YIELD name WHERE name = $zz",
+    "EXPLAIN DROP INDEX $zz IF EXISTS",
+    "RETURN $zz AS x, $yy AS y",
+    "MATCH (n:NtMissing {v: $zz}) RETURN n",
     # Cartesian products.
     "MATCH (n:NtA), (m:NtA) RETURN count(*)",
     "MATCH (n:NtA)\n  OPTIONAL MATCH (a), (b), (a)-->(c), () RETURN count(*)",

@@ -286,6 +286,7 @@ func (s *Server) queryNotifications(cs *connState, query string, params cypher.P
 	version, _ := params[cypher.CypherVersionParam].(string)
 	out := append(cypher.DeprecationWarnings(parsed, version), cypher.CartesianProductWarnings(parsed, version)...)
 	out = append(out, cypher.RuntimeWarnings(parsed)...)
+	out = append(out, cypher.MissingParameterWarnings(parsed, params)...)
 	database, _, err := s.databaseForQuery(cs, query, params)
 	if err != nil || database == nil {
 		return out
@@ -370,6 +371,9 @@ func boltErrorCode(err error) string {
 	var typ *cypher.TypeError
 	if errors.As(err, &typ) {
 		return "Neo.ClientError.Statement.TypeError"
+	}
+	if errors.As(err, new(*cypher.MissingParameterError)) {
+		return "Neo.ClientError.Statement.ParameterMissing"
 	}
 	if errors.As(err, new(*cypher.ArithmeticError)) {
 		return "Neo.ClientError.Statement.ArithmeticError"
@@ -580,8 +584,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "semantic") || strings.Contains(msg, "cannot use"):
 		return "Neo.ClientError.Statement.SemanticError"
-	case strings.Contains(msg, "missing parameter $"):
-		return "Neo.ClientError.Statement.ParameterMissing"
 	case strings.Contains(msg, "cypher: procedure ") && strings.HasSuffix(msg, " not found"):
 		return "Neo.ClientError.Procedure.ProcedureNotFound"
 	case errors.As(err, new(*cypher.SyntaxError)),

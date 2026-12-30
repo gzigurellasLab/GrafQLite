@@ -616,7 +616,7 @@ func pointIndexOptionsArgument(literal, parameter string, params cypher.Params) 
 	}
 	value, exists := params[parameter]
 	if !exists {
-		return "", fmt.Errorf("cypher: missing parameter $%s", parameter)
+		return "", &cypher.MissingParameterError{Names: []string{parameter}}
 	}
 	options, ok := value.(map[string]any)
 	if !ok || options == nil {

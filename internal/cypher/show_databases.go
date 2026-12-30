@@ -92,7 +92,7 @@ func (c ShowDatabasesCommand) DatabaseName(params Params) (name string, named bo
 	}
 	value, ok := params[c.Parameter]
 	if !ok {
-		return "", true, fmt.Errorf("cypher: missing parameter $%s", c.Parameter)
+		return "", true, &MissingParameterError{[]string{c.Parameter}}
 	}
 	if name, ok = value.(string); !ok {
 		return "", true, typeError("Expected parameter $%s to have type String but was %s", c.Parameter, labelPredicateValueType(value))

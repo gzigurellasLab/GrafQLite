@@ -52,6 +52,7 @@ func Parse(src string) (query *Query, err error) {
 	if err := p.finishStatement(); err != nil {
 		return nil, err
 	}
+	query.parameters = parameterNames(toks)
 	return query, nil
 }
 

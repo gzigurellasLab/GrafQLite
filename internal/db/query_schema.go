@@ -85,7 +85,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		parameter := src[match[2]:match[3]]
 		value, ok := params[parameter]
 		if !ok {
-			return &cypher.Result{}, true, fmt.Errorf("cypher: missing parameter $%s", parameter)
+			return &cypher.Result{}, true, &cypher.MissingParameterError{Names: []string{parameter}}
 		}
 		name, ok := value.(string)
 		if !ok || strings.TrimSpace(name) == "" {
@@ -101,7 +101,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		parameter := src[match[2]:match[3]]
 		value, ok := params[parameter]
 		if !ok {
-			return &cypher.Result{}, true, fmt.Errorf("cypher: missing parameter $%s", parameter)
+			return &cypher.Result{}, true, &cypher.MissingParameterError{Names: []string{parameter}}
 		}
 		name, ok := value.(string)
 		if !ok || strings.TrimSpace(name) == "" {
@@ -154,7 +154,7 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		parameter := match[1]
 		value, ok := params[parameter]
 		if !ok {
-			return &cypher.Result{}, true, fmt.Errorf("cypher: missing parameter $%s", parameter)
+			return &cypher.Result{}, true, &cypher.MissingParameterError{Names: []string{parameter}}
 		}
 		name, ok := value.(string)
 		if !ok || strings.TrimSpace(name) == "" {
@@ -291,7 +291,7 @@ func expandSchemaOptionsParameters(source string, params cypher.Params) (string,
 		parameter := source[match[2]:match[3]]
 		value, exists := params[parameter]
 		if !exists {
-			return "", fmt.Errorf("cypher: missing parameter $%s", parameter)
+			return "", &cypher.MissingParameterError{Names: []string{parameter}}
 		}
 		literal, err := renderSchemaOptionMap(value)
 		if err != nil {
