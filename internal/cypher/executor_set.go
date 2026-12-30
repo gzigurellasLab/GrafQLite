@@ -2,6 +2,8 @@ package cypher
 
 import (
 	"fmt"
+	"reflect"
+
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -14,30 +16,52 @@ func execSet(ctx *EvalCtx, g *graph.Graph, rows []row, c SetClause) error {
 	return nil
 }
 
-// setPropItem applies a single SET prop = value assignment, deleting the property when the value is null and keeping any node's vector in sync.
-func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
-	tv, err := evalExpr(r, ctx, it.Target)
+// setPropItems applies consecutive assignments to properties of one target. All
+// values are computed before the first property changes, like in Neo4j; a null
+// value deletes the property.
+func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
+	target, err := evalExpr(r, ctx, items[0].Target)
 	if err != nil {
 		return err
 	}
-	if tv == nil {
+	if target == nil {
 		return nil // SET on a null target is ignored (Neo4j behavior).
 	}
-	key, err := updatedKey(ctx, r, "SET", it.Key, it.DynamicKey)
-	if err != nil {
-		return err
+	type assignment struct{ value, delta any }
+	assignments := make([]assignment, len(items))
+	for i, item := range items {
+		if assignments[i].value, err = evalExpr(r, ctx, item.Value); err != nil {
+			return err
+		}
+		assignments[i].delta, _ = additivePropertyDelta(r, ctx, item)
 	}
-	val, err := evalExpr(r, ctx, it.Value)
-	if err != nil {
-		return err
+	written := make(map[string]bool, len(items))
+	for i, item := range items {
+		key, err := updatedKey(ctx, r, "SET", item.Key, item.DynamicKey)
+		if err != nil {
+			return err
+		}
+		delta := assignments[i].delta
+		if written[key] {
+			delta = nil // it replaces the value that was just written
+		}
+		written[key] = true
+		if err := setProp(ctx, g, target, key, assignments[i].value, delta); err != nil {
+			return err
+		}
 	}
-	delta, additive := additivePropertyDelta(r, ctx, it)
-	switch t := tv.(type) {
+	return nil
+}
+
+// setProp writes one property and keeps any node's vector in sync. The delta is
+// the number that the assignment adds to the property, or nil.
+func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta any) error {
+	switch t := target.(type) {
 	case *graph.Node:
 		if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, key); err != nil {
 			return err
 		}
-		if additive {
+		if delta != nil {
 			g.RecordPropertyDelta("node", t.ID, key, delta)
 		} else {
 			g.ClearPropertyDelta("node", t.ID, key)
@@ -61,7 +85,7 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, key); err != nil {
 			return err
 		}
-		if additive {
+		if delta != nil {
 			g.RecordPropertyDelta("rel", t.ID, key, delta)
 		} else {
 			g.ClearPropertyDelta("rel", t.ID, key)
@@ -79,7 +103,7 @@ func setPropItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		}
 		ctx.recordDBHits(1)
 	default:
-		return fmt.Errorf("cypher: SET property target must be a node or relationship, got %s", describe(tv))
+		return fmt.Errorf("cypher: SET property target must be a node or relationship, got %s", describe(target))
 	}
 	return nil
 }
@@ -100,6 +124,7 @@ func updatedKey(ctx *EvalCtx, r row, clause, key string, dynamicKey Expr) (strin
 	return key, nil
 }
 
+// additivePropertyDelta returns the number that SET n.k = n.k + number adds.
 func additivePropertyDelta(r row, ctx *EvalCtx, it SetItem) (any, bool) {
 	b, ok := it.Value.(BinExpr)
 	if !ok || b.Op != "+" {
@@ -333,11 +358,16 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	}
 	return nil
 }
+
 func applySetItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
-	for _, it := range items {
+	for len(items) > 0 {
+		it, count := items[0], 1
 		switch it.Kind {
 		case SetProp:
-			if err := setPropItem(ctx, g, r, it); err != nil {
+			for count < len(items) && items[count].Kind == SetProp && reflect.DeepEqual(items[count].Target, it.Target) {
+				count++
+			}
+			if err := setPropItems(ctx, g, r, items[:count]); err != nil {
 				return err
 			}
 		case SetAllProps:
@@ -353,6 +383,7 @@ func applySetItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 				return err
 			}
 		}
+		items = items[count:]
 	}
 	return nil
 }
