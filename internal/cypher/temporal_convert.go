@@ -36,7 +36,7 @@ func atUTC(t time.Time) time.Time {
 func temporalFrom(function string, value any) (any, error) {
 	source := temporalTime(value)
 	if source == nil {
-		return nil, &CallError{fmt.Sprintf("Invalid call signature for %s(): the argument was %s", function, describe(value))}
+		return nil, &CallError{fmt.Sprintf("Invalid call signature for %s(): the argument was %s", function, typeName(value))}
 	}
 	needsDate := function != "time" && function != "localtime"
 	if needsDate && !hasDateComponents(value) {

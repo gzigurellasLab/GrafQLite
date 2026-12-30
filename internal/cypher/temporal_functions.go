@@ -2,7 +2,6 @@ package cypher
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 )
@@ -100,17 +99,13 @@ func fnDate(c *EvalCtx, args []any) (any, error) {
 		}
 		return parseDateWithPattern(input, pattern)
 	}
-	if m, ok := args[0].(map[string]any); ok {
-		if err := validateTemporalMap(m, "No such field", "year", "month", "day", "week", "dayOfWeek", "ordinalDay", "quarter", "dayOfQuarter", "date", "epochSeconds", "epochMillis"); err != nil {
-			return nil, err
-		}
-		for _, key := range []string{"epochSeconds", "epochMillis"} {
-			if _, exists := m[key]; exists {
-				return nil, fmt.Errorf("cypher: Not supported: %s", key)
-			}
-		}
+	switch input := args[0].(type) {
+	case string:
+		return parseDate(input)
+	case map[string]any:
+		return temporalFromMap(c, "date", input)
 	}
-	return dateFromArg(args[0])
+	return temporalFrom("date", args[0])
 }
 
 func fnDateTime(c *EvalCtx, args []any) (any, error) {
@@ -142,24 +137,7 @@ func fnDateTime(c *EvalCtx, args []any) (any, error) {
 		}
 	}
 	if m, ok := args[0].(map[string]any); ok {
-		if err := validateTemporalMap(m, "No such field", "year", "month", "day", "week", "dayOfWeek", "ordinalDay", "quarter", "dayOfQuarter", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone", "date", "datetime", "localdatetime", "time", "epochSeconds", "epochMillis"); err != nil {
-			return nil, err
-		}
-		loc := time.UTC
-		if lz, okk := timezoneFromMap(m); okk {
-			loc = lz
-		}
-		if t, okk, err := epochFromMap(m, loc); okk {
-			if err != nil {
-				return nil, err
-			}
-			return DateTimeValue{t: t}, nil
-		}
-		t, err := buildDateTimeFromMap(m, loc, true)
-		if err != nil {
-			return nil, err
-		}
-		return DateTimeValue{t: t}, nil
+		return temporalFromMap(c, "datetime", m)
 	}
 	return temporalFrom("datetime", args[0])
 }
@@ -222,99 +200,9 @@ func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: invalid local datetime %q", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
-		if err := validateTemporalMap(m, "No such field", "year", "month", "day", "week", "dayOfWeek", "ordinalDay", "quarter", "dayOfQuarter", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "date", "datetime", "localdatetime", "time", "epochSeconds", "epochMillis"); err != nil {
-			return nil, err
-		}
-		for _, key := range []string{"epochSeconds", "epochMillis"} {
-			if _, exists := m[key]; exists {
-				return nil, fmt.Errorf("cypher: Not supported: %s", key)
-			}
-		}
-		if t, okk, err := epochFromMap(m, time.UTC); okk {
-			if err != nil {
-				return nil, err
-			}
-			return LocalDateTimeValue{t: t.UTC()}, nil
-		}
-		t, err := buildDateTimeFromMap(m, time.UTC, false)
-		if err != nil {
-			return nil, err
-		}
-		return localDateTimeValue(t), nil
+		return temporalFromMap(c, "localdatetime", m)
 	}
 	return temporalFrom("localdatetime", args[0])
-}
-
-// epochFromMap implements the epoch-based map constructors accepted by
-// Neo4j's datetime/localdatetime functions. It returns ok=false when the map
-// has no epoch key, allowing ordinary component construction to continue.
-func epochFromMap(m map[string]any, loc *time.Location) (t time.Time, ok bool, err error) {
-	extraNanos := int64(0)
-	if value, ok := mapInt(m, "millisecond"); ok {
-		extraNanos += value * 1_000_000
-	}
-	if value, ok := mapInt(m, "microsecond"); ok {
-		extraNanos += value * 1_000
-	}
-	if value, ok := mapInt(m, "nanosecond"); ok {
-		extraNanos += value
-	}
-	key := ""
-	for _, candidate := range []string{"epochSeconds", "epochMillis"} {
-		if _, exists := m[candidate]; exists {
-			if key != "" {
-				return time.Time{}, true, fmt.Errorf("cypher: epochSeconds and epochMillis are mutually exclusive")
-			}
-			key = candidate
-		}
-	}
-	if key == "" {
-		return time.Time{}, false, nil
-	}
-	if integer, isInteger := m[key].(int64); isInteger {
-		if key == "epochMillis" {
-			seconds := integer / 1000
-			remainder := integer % 1000
-			if remainder < 0 {
-				seconds--
-				remainder += 1000
-			}
-			if loc == nil {
-				loc = time.UTC
-			}
-			return time.Unix(seconds, remainder*1_000_000+extraNanos).In(loc), true, nil
-		}
-		if loc == nil {
-			loc = time.UTC
-		}
-		return time.Unix(integer, extraNanos).In(loc), true, nil
-	}
-	if integer, isInteger := m[key].(int); isInteger {
-		return epochFromMap(map[string]any{key: int64(integer)}, loc)
-	}
-	value, ok := floatVal(m[key])
-	if !ok || math.IsNaN(value) || math.IsInf(value, 0) {
-		return time.Time{}, true, fmt.Errorf("cypher: %s must be numeric", key)
-	}
-	var seconds float64
-	if key == "epochMillis" {
-		seconds = value / 1000
-	} else {
-		seconds = value
-	}
-	whole := math.Floor(seconds)
-	nanos := int64(math.Round((seconds - whole) * 1e9))
-	if nanos >= 1_000_000_000 {
-		whole++
-		nanos -= 1_000_000_000
-	}
-	if whole < math.MinInt64 || whole > math.MaxInt64 {
-		return time.Time{}, true, fmt.Errorf("cypher: epoch value is out of range")
-	}
-	if loc == nil {
-		loc = time.UTC
-	}
-	return time.Unix(int64(whole), nanos+extraNanos).In(loc), true, nil
 }
 
 func fnTime(c *EvalCtx, args []any) (any, error) {
@@ -345,58 +233,9 @@ func fnTime(c *EvalCtx, args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: invalid time %q", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
-		if err := validateTemporalMap(m, "No such field", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone", "time", "epochSeconds", "epochMillis"); err != nil {
-			return nil, err
-		}
-		for _, key := range []string{"epochSeconds", "epochMillis"} {
-			if _, exists := m[key]; exists {
-				return nil, fmt.Errorf("cypher: Not supported: %s", key)
-			}
-		}
-		loc := time.UTC
-		if lz, okk := timezoneFromMap(m); okk {
-			loc = lz
-		}
-		loc = timeLocationOnStatementDate(m, loc, c.now)
-		t, err := timeFromComponentsLoc(m, loc)
-		if err != nil {
-			return nil, err
-		}
-		// {time: <temporal>} provides a base for overrides. A zoned base is
-		// converted to a new timezone (instant conversion); a local base is
-		// reinterpreted in the new timezone (wall clock).
-		if base, okk := m["time"]; okk {
-			if bt := temporalTime(base); bt != nil {
-				t = applyTimeOverrides(m, *bt)
-				if _, hasTZ := m["timezone"]; hasTZ {
-					if isZonedTemporal(base) {
-						t = t.In(loc)
-					} else {
-						t = reinterpretWallClock(t, loc)
-					}
-				} else {
-					t = t.In(t.Location())
-				}
-			}
-		}
-		return TimeValue{t: t}, nil
+		return temporalFromMap(c, "time", m)
 	}
 	return temporalFrom("time", args[0])
-}
-
-func timeLocationOnStatementDate(components map[string]any, location *time.Location, statementNow time.Time) *time.Location {
-	if _, hasTimezone := components["timezone"]; !hasTimezone {
-		return location
-	}
-	if location == nil {
-		location = time.UTC
-	}
-	// A zoned TIME has no date component, but an IANA timezone's offset is
-	// date-dependent. Resolve the offset against today's date in that zone, then
-	// keep only that fixed offset because a TIME value itself has no date.
-	localNow := statementNow.In(location)
-	_, offset := localNow.Zone()
-	return time.FixedZone("", offset)
 }
 
 // isZonedTemporal reports whether a temporal value carries a timezone, so that
@@ -440,24 +279,7 @@ func fnLocalTime(c *EvalCtx, args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: invalid localtime %q", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
-		for key := range m {
-			switch key {
-			case "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "time":
-			default:
-				return nil, fmt.Errorf("cypher: No such field: %s", key)
-			}
-		}
-		t, err := timeFromComponents(m)
-		if err != nil {
-			return nil, err
-		}
-		// {time: <temporal>} provides a base for overrides.
-		if base, okk := m["time"]; okk {
-			if bt := temporalTime(base); bt != nil {
-				t = applyTimeOverrides(m, *bt)
-			}
-		}
-		return localTimeValue(t), nil
+		return temporalFromMap(c, "localtime", m)
 	}
 	return temporalFrom("localtime", args[0])
 }

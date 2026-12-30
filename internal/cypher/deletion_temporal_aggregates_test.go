@@ -77,7 +77,7 @@ func TestCoverageTemporalEpoch(t *testing.T) {
 		`RETURN localtime({hour: 5, minute: 7}).minuteOfHour`,
 		`RETURN date('2021-01-05').dayOfWeek`,
 		`RETURN datetime({year: 2020, month: 2, day: 3}).monthOfQuarter`,
-		`RETURN time({second: 30}).millisecondOfSecond`,
+		`RETURN time({hour: 1, minute: 2, second: 30}).millisecondOfSecond`,
 		`RETURN localtime({hour: 1}).microsecondOfSecond`,
 	} {
 		if res := run(t, g, q); res.RowCount() != 1 {

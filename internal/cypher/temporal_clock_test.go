@@ -69,31 +69,6 @@ func TestTimeComponentTimezoneUsesCurrentStatementDate(t *testing.T) {
 	}
 }
 
-func TestTimeLocationOnStatementDateCoverage(t *testing.T) {
-	statementNow := time.Date(2024, time.July, 15, 12, 0, 0, 0, time.UTC)
-	location, err := time.LoadLocation("Europe/Stockholm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	noZone := map[string]any{"hour": int64(12)}
-	if got := timeLocationOnStatementDate(noZone, location, statementNow); got != location {
-		t.Fatalf("location without timezone changed to %q", got)
-	}
-	withBase := map[string]any{"hour": int64(12), "timezone": "Europe/Stockholm", "time": "base"}
-	if got := timeLocationOnStatementDate(withBase, location, statementNow); got == location {
-		t.Fatal("zoned TIME base did not resolve the target offset for the statement date")
-	}
-	withZone := map[string]any{"hour": int64(12), "timezone": "Europe/Stockholm"}
-	got := timeLocationOnStatementDate(withZone, location, statementNow)
-	_, offset := time.Date(2024, time.July, 15, 12, 0, 0, 0, got).Zone()
-	if offset != 2*60*60 || len(withZone) != 2 {
-		t.Fatalf("location with timezone has offset %d; original components %#v", offset, withZone)
-	}
-	if got := timeLocationOnStatementDate(withZone, nil, statementNow); got == nil {
-		t.Fatal("nil timezone location did not fall back to UTC")
-	}
-}
-
 func TestTimePatternLocalizedZoneNormalizesToUTC(t *testing.T) {
 	for _, test := range []struct {
 		name, input, pattern, want string
