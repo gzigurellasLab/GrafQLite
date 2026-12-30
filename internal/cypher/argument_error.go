@@ -15,3 +15,12 @@ func argumentError(format string, arguments ...any) error {
 func argumentOutOfRange(function string) error {
 	return argumentError("function argument to '%s()' is out of range", function)
 }
+
+// TypeError marks a value that has the wrong type, found while the query runs.
+type TypeError struct{ message string }
+
+func (e *TypeError) Error() string { return "cypher: " + e.message }
+
+func typeError(format string, arguments ...any) error {
+	return &TypeError{fmt.Sprintf(format, arguments...)}
+}

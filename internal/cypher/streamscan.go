@@ -58,16 +58,8 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 				}
 				continue
 			}
-			accs[i].rows++
-			if call.Star || len(call.Args) == 0 {
-				continue
-			}
-			av, err := evalExpr(r, ctx, call.Args[0])
-			if err != nil {
+			if err := accs[i].add(ctx, call, r); err != nil {
 				return err
-			}
-			if av != nil {
-				accs[i].values = append(accs[i].values, av)
 			}
 		}
 		return nil
