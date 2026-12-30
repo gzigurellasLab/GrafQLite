@@ -327,6 +327,9 @@ func OptimizeClausesWithPlanner(g *graph.Graph, clauses []Clause, planner string
 	if len(parameterSets) > 0 {
 		params = parameterSets[0]
 	}
+	if split, found := findShortestPathEnds(g, clauses, plan.Ops, params); found {
+		return OptimizeClausesWithPlanner(g, split, planner, parameterSets...)
+	}
 	reorderMatchPatternsWithLimit(plan, g, exactLimit, params)
 	startAtSelectiveEnds(g, plan.Ops, params)
 	return plan.Clauses()
