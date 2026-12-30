@@ -693,7 +693,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		}
 	}
 	if q.RequiresCypher25 && !strings.HasPrefix(strings.TrimSpace(version), "25") {
-		return nil, fmt.Errorf("cypher: this syntax requires Cypher 25")
+		return nil, syntaxError(fmt.Errorf("cypher: this syntax requires Cypher 25"))
 	}
 	if !strings.HasPrefix(strings.TrimSpace(version), "25") {
 		if err := checkReadsAfterWrites(q); err != nil {

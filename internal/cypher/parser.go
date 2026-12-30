@@ -144,6 +144,15 @@ func (p *parser) expectName(what string) (string, error) {
 	return "", fmt.Errorf("cypher: expected %s at %s, got %s", what, t.String(), tokName(t.kind))
 }
 
+// expectToken reads the name of a label, a relationship type or a property.
+func (p *parser) expectToken(what string) (string, error) {
+	name, err := p.expectName(what)
+	if err == nil && !validTokenName(name) {
+		return "", fmt.Errorf("cypher: %s", invalidTokenName("'"+name+"'"))
+	}
+	return name, err
+}
+
 // skipListComma moves past a comma in a list between brackets, which needs
 // another item after it.
 func (p *parser) skipListComma() error {
@@ -742,7 +751,7 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 	if _, err := p.expect(tColon, "':'"); err != nil {
 		return nil, err
 	}
-	if hint.Token, err = p.expectName("planner hint label or relationship type"); err != nil {
+	if hint.Token, err = p.expectToken("planner hint label or relationship type"); err != nil {
 		return nil, err
 	}
 	if hint.Kind == "INDEX" {
@@ -750,7 +759,7 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 			return nil, err
 		}
 		for {
-			property, err := p.expectName("planner hint property")
+			property, err := p.expectToken("planner hint property")
 			if err != nil {
 				return nil, err
 			}
@@ -1009,7 +1018,7 @@ func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, d
 	}
 	for {
 		p.pos++ // .
-		if key, err = p.expectName("property name"); err != nil || !p.at(tDot) {
+		if key, err = p.expectToken("property name"); err != nil || !p.at(tDot) {
 			return target, key, nil, err
 		}
 		target = PropExpr{Target: target, Key: key}
@@ -1058,7 +1067,7 @@ func (p *parser) parseLabelItem() (labels []string, dynamic []Expr, err error) {
 			}
 			dynamic = append(dynamic, expression)
 		} else {
-			label, err := p.expectName("label name")
+			label, err := p.expectToken("label name")
 			if err != nil {
 				return nil, nil, err
 			}
