@@ -60,13 +60,13 @@ func (p *parser) parseShortestPathExpr() (Expr, error) {
 }
 
 // checkBoundPattern rejects a pattern that introduces a variable.
-func checkBoundPattern(s *semScope, pattern Pattern) error {
+func checkBoundPattern(s *semScope, pattern Pattern, unknown func(name string) error) error {
 	for _, element := range pattern.Elements {
 		if node, ok := element.(NodeElem); ok && node.Var != "" && !s.has(node.Var) {
-			return undefinedVariable(node.Var)
+			return unknown(node.Var)
 		}
 		if relationship, ok := element.(RelElem); ok && relationship.Var != "" && !s.has(relationship.Var) {
-			return undefinedVariable(relationship.Var)
+			return unknown(relationship.Var)
 		}
 	}
 	return nil

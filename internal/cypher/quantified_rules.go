@@ -1,8 +1,6 @@
 package cypher
 
 import (
-	"fmt"
-
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -69,13 +67,8 @@ func checkQuantifiedVariables(s *semScope, patterns []Pattern) error {
 	for _, pattern := range patterns {
 		for _, part := range quantifiedVariables(pattern) {
 			for name := range part {
-				switch {
-				case s.has(name):
-					return fmt.Errorf("cypher: variable %q is already declared, a quantified path pattern cannot use it for a node or a relationship", name)
-				case quantified[name]:
-					return fmt.Errorf("cypher: variable %q occurs in several quantified path patterns, rename one", name)
-				case outside[name]:
-					return fmt.Errorf("cypher: variable %q occurs both inside and outside a quantified path pattern, rename one", name)
+				if s.has(name) || quantified[name] || outside[name] {
+					return wrongVariable(name, useInGroup)
 				}
 				quantified[name] = true
 			}

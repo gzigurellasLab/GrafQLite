@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -53,14 +52,4 @@ func procedureOutputTypes(name string) map[string]string {
 		}
 	}
 	return types
-}
-
-// checkPatternVariable rejects a variable that a pattern uses for an entity
-// when its value cannot be one.
-func checkPatternVariable(name, expected string, variable semVar) error {
-	typ := variableType(variable)
-	if acceptsStaticType(expected, typ) {
-		return nil
-	}
-	return syntaxError(fmt.Errorf("cypher: Type mismatch: %s defined with conflicting type %s (expected %s)", name, staticTypeNames(typ), staticTypeNames(expected)))
 }
