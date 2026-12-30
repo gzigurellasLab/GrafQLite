@@ -494,8 +494,8 @@ func TestTemporalExtraction(t *testing.T) {
 	cases := []struct{ q, want string }{
 		{`RETURN toString(localtime(datetime({year: 1984, hour: 12, minute: 31})))`, "12:31:00"},
 		{`RETURN toString(time(localdatetime({hour: 12, minute: 31, second: 14})))`, "12:31:14Z"},
-		{`RETURN toString(localdatetime(date('2020-05-06')))`, "2020-05-06T00:00:00"},
-		{`RETURN toString(datetime(date('2020-05-06')))`, "2020-05-06T00:00:00Z"},
+		{`RETURN toString(localdatetime({date: date('2020-05-06')}))`, "2020-05-06T00:00:00"},
+		{`RETURN toString(datetime({date: date('2020-05-06')}))`, "2020-05-06T00:00:00Z"},
 		{`RETURN toString(datetime(localdatetime('2020-05-06T12:30:00')))`, "2020-05-06T12:30:00Z"},
 		{`RETURN toString(date(localdatetime('2020-05-06T12:30:00')))`, "2020-05-06"},
 	}
