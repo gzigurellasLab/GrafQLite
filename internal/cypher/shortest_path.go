@@ -3,6 +3,7 @@ package cypher
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -191,4 +192,52 @@ func conjuncts(condition Expr) []Expr {
 		return nil
 	}
 	return []Expr{condition}
+}
+
+// shortestPathsToStart returns the shortest paths that lead back to the start
+// of the search. Each has a first relationship and then a shortest
+// path without it. A search that passes each node once does not find them.
+func shortestPathsToStart(g *graph.Graph, ctx *EvalCtx, frame matchFrame, start *graph.Node, relationship RelElem, end NodeElem, maxHops int) ([]matchFrame, error) {
+	if start == nil || !nodeMatches(start, end, frame.r, ctx) {
+		return nil, nil
+	}
+	var shortest []matchFrame
+	least := 0
+	candidates := g.Neighbors(start.ID, graph.Either, relationshipTypeForLookup(relationship, relTypeLookupForRow(ctx, frame.r, relationship)))
+	ctx.recordDBHits(int64(len(candidates)))
+	for _, first := range candidates {
+		if !ctx.repeatableElements && relUsed(frame.path, first.ID) || !orientationOk(first, start.ID, relationship.Dir) ||
+			!relMatches(first, relationship, frame.r, ctx) {
+			continue
+		}
+		other := first.End
+		if other == start.ID {
+			other = first.Start
+		}
+		node := g.Node(other)
+		if node == nil || node != start && maxHops == 1 {
+			continue
+		}
+		known := cloneRow(frame.r)
+		known[end.Var] = start
+		after := matchFrame{r: known, path: append(slices.Clone(frame.path), first, node), deferredInlineWhere: frame.deferredInlineWhere}
+		found, _, err := expandShortestPathToBoundTarget(g, ctx, after, node, relationship, end, 0, max(maxHops-1, -1))
+		if err != nil {
+			return nil, err
+		}
+		if len(found) == 0 || len(shortest) != 0 && len(found[0].path) > least {
+			continue
+		}
+		for i := range found {
+			if relationship.Var != "" {
+				rest, _ := found[i].r[relationship.Var].([]any)
+				found[i].r[relationship.Var] = append([]any{first}, rest...)
+			}
+		}
+		if len(shortest) != 0 && len(found[0].path) < least {
+			shortest = nil
+		}
+		shortest, least = append(shortest, found...), len(found[0].path)
+	}
+	return shortest, nil
 }
