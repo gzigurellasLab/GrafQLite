@@ -2061,7 +2061,8 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 					slices.Equal(properties, compositeIndex.Properties[:len(properties)]) &&
 					projectionsGroupDirectlyByProperties(planned[index+1:projectionIndex+1], rangeVariable, properties, params)
 			}
-			_, _, _, _, simpleUsable = nodeSchemaRangeIndexProbeForRow(g, planningCtx, nil, node, rangePredicates)
+			_, _, predicate, _, usable := nodeSchemaRangeIndexProbeForRow(g, planningCtx, nil, node, rangePredicates)
+			simpleUsable = usable && !isTextSearchOperator(predicate.Operator) // a text index has no order
 			if simpleUsable {
 				_, _, equalitySeek := nodeSchemaIndexProbeForRow(g, planningCtx, nil, node, equalityPredicates)
 				simpleUsable = !equalitySeek // equality seeks precede single-property range seeks
@@ -2079,7 +2080,8 @@ func applyRangeIndexOrderHints(g *graph.Graph, clauses []Clause, params Params, 
 				index, prefix, found := g.IndexCatalog().FindRelationshipCompositeRangeIndex(relationship.Types[0], prefixValues, property)
 				compositeOrderUsable = found && indexOrderMatchesCompositeProperties(properties, index.Properties, len(prefix))
 			}
-			_, _, _, _, simpleUsable = relationshipSchemaRangeIndexProbeForRow(g, planningCtx, nil, relationship, rangePredicates)
+			_, _, predicate, _, usable := relationshipSchemaRangeIndexProbeForRow(g, planningCtx, nil, relationship, rangePredicates)
+			simpleUsable = usable && !isTextSearchOperator(predicate.Operator) // a text index has no order
 			if simpleUsable {
 				_, _, equalitySeek := relationshipSchemaIndexProbeForRow(g, planningCtx, nil, relationship, equalityPredicates)
 				simpleUsable = !equalitySeek // equality seeks precede single-property range seeks
