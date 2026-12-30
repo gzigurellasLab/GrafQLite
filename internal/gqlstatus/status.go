@@ -48,6 +48,7 @@ var conditions = map[string]condition{
 	"22N80": {data, "index entry conflict", "Index entry conflict: %s."},
 	"22N81": {data, "expression type unsupported here", "Invalid input: %s is not supported in %s."},
 	"22NBC": {data, "index belongs to constraint", "Index belongs to constraint '%s'."},
+	"22NCG": {data, "wrong index type", "Expected the index `%s` to be a %s index but was a %s index."},
 	"42001": {syntax, "invalid syntax", ""},
 	"50N10": {processing, "index drop failed", "Unable to drop '%s'."},
 	"50N11": {processing, "constraint creation failed", "Unable to create '%s'."},

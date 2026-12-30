@@ -362,6 +362,10 @@ func boltErrorCode(err error) string {
 	if errors.As(err, &command) {
 		return command.Code
 	}
+	var index *cypher.IndexError
+	if errors.As(err, &index) {
+		return index.Code
+	}
 	if errors.Is(err, db.ErrSchemaAfterWrite) || errors.Is(err, db.ErrWriteAfterSchema) {
 		return "Neo.ClientError.Transaction.ForbiddenDueToTransactionType"
 	}

@@ -2097,6 +2097,9 @@ misreported as a clean full-catalog parity result.
 Cypher 25 `SEARCH` index-parameter update (2026-10-05): FULLTEXT search accepts
 `INDEX $index` and resolves the value against the currently executing graph's
 index catalog; missing, empty, and non-string parameters fail explicitly.
+A SEARCH on an index that is missing, has another type or indexes the other
+kind of entity fails before the query runs, also with `EXPLAIN`, as in Neo4j
+2026.11 (`TestIndexOfSearch`).
 VECTOR search rejects a parameterized index name with a syntax error, matching
 Neo4j's documented restriction. Focused tests cover parser success/error paths
 and execution for both index kinds. The SEARCH test selection reaches 95.5% of

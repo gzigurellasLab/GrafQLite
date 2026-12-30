@@ -15,6 +15,7 @@ func TestSchemaErrorStatuses(t *testing.T) {
 	for _, query := range []string{
 		"CREATE INDEX xi FOR (n:X) ON (n.a)",
 		"CREATE CONSTRAINT xc FOR (n:X) REQUIRE n.c IS UNIQUE",
+		"CREATE FULLTEXT INDEX xf FOR (n:XF) ON EACH [n.t]",
 	} {
 		if err := runForErrorOrNil(t, driver, "gql", query); err != nil {
 			t.Fatal(err)
@@ -59,6 +60,9 @@ func TestSchemaErrorStatuses(t *testing.T) {
 		{with("VECTOR", "`vector.quantization.type`: 'foo'"), invalid, "22N04: Invalid input 'FOO' for vector.quantization.type. Expected 'BINARY', 'NONE' or 'SCALAR'."},
 		{"CREATE FULLTEXT INDEX xn FOR (n:X) ON EACH [n.q] OPTIONS {indexConfig: {`fulltext.eventually_consistent`: 'foo'}}", wrongType, "22N01: Expected the value foo to be of type Boolean, but was of type String."},
 		{"CREATE CONSTRAINT xn FOR (n:X) REQUIRE n.q IS NOT NULL OPTIONS {indexConfig: {}}", "22N81 error: data exception - expression type unsupported here. Invalid input: 'OPTIONS' is not supported in node property existence constraints.", ""},
+		{"MATCH (n) SEARCH n IN (VECTOR INDEX nope FOR [1.0] LIMIT 1) RETURN n", "22N69 error: data exception - index does not exist. The index 'nope' does not exist.", ""},
+		{"MATCH (n) SEARCH n IN (VECTOR INDEX xi FOR [1.0] LIMIT 1) RETURN n", "22NCG error: data exception - wrong index type. Expected the index `xi` to be a vector index but was a range index.", ""},
+		{"MATCH ()-[r]->() SEARCH r IN (FULLTEXT INDEX xf FOR 'x' LIMIT 1) RETURN r", wrongType, "22N01: Expected the value `r` to be of type NODE, but was of type RELATIONSHIP."},
 	} {
 		err := runForError(t, driver, "gql", "CYPHER 25 "+test.query)
 		if err == nil {
