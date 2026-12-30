@@ -250,6 +250,9 @@ func fnTail(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: tail() takes exactly one argument")
 	}
+	if args[0] == nil {
+		return nil, nil
+	}
 	list, err := asList(args[0])
 	if err != nil {
 		return nil, err

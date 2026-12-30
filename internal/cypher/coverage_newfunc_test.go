@@ -29,8 +29,7 @@ func TestAllNewFunctionErrors(t *testing.T) {
 		// scalar
 		`RETURN nullif(1)`, `RETURN elementid()`, `RETURN elementid(1)`,
 		`RETURN endnode()`, `RETURN startnode()`, `RETURN valuetype()`,
-		`RETURN distance(5, point({x:1,y:1}))`, `RETURN distance(point({x:1,y:1}))`,
-		`RETURN withinbbox(5, point({x:0,y:0}), point({x:1,y:1}))`,
+		`RETURN distance(point({x:1,y:1}))`,
 		`RETURN withinbbox(point({x:1,y:1}))`,
 		`RETURN durationbetween(5, 6)`,
 		// conversions

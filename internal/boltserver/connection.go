@@ -537,6 +537,10 @@ func boltErrorCode(err error) string {
 	if errors.As(err, &internal) {
 		return "Neo.DatabaseError.General.UnknownError"
 	}
+	var argument *cypher.ArgumentError
+	if errors.As(err, &argument) {
+		return "Neo.ClientError.Statement.ArgumentError"
+	}
 	if errors.Is(err, storage.ErrConflict) {
 		return "Neo.TransientError.Transaction.Outdated" // drivers run the transaction again
 	}

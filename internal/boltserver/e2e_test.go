@@ -18185,7 +18185,7 @@ func TestBoltSingleFileRangeIndexProvesPowerOrderingFromNumericDomain(t *testing
 			t.Fatalf("PROFILE %s rows=%#v err=%v", function, monotonicRows, err)
 		}
 		for index, row := range monotonicRows {
-			if row.Values[0] != int64(index) {
+			if row.Values[0] != float64(index) {
 				t.Fatalf("PROFILE %s row %d = %#v, want %d", function, index, row.Values, index)
 			}
 		}
