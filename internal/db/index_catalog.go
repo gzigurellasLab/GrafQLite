@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -143,23 +144,25 @@ func (d *DB) indexConflict(wanted indexEntry, ifNotExists bool, separator string
 		return entries[named].statement(), nil
 	}
 	if d.constraintNameExists(wanted.name) {
-		return "", commandErrorf(constraintNameTaken, "There already exists a constraint called '%s'.", wanted.name)
+		return "", commandErrorf(constraintNameTaken, "There already exists a constraint called '%s'.", wanted.name).with(gqlstatus.New("22N67", wanted.name))
 	}
 	if named >= 0 {
 		entry := entries[named]
 		if entry.sameSchema(wanted) {
 			return "", commandErrorf(equivalentSchema, "An equivalent index already exists, 'Index( id=%d, name='%s', type='%s', schema=%s, indexProvider='%s' )'.",
-				named, entry.name, entry.kind, entry.schema(separator), entry.provider)
+				named, entry.name, entry.kind, entry.schema(separator), entry.provider).with(gqlstatus.New("22N70", entry.name))
 		}
-		return "", commandErrorf(indexNameTaken, "There already exists an index called '%s'.", wanted.name)
+		return "", commandErrorf(indexNameTaken, "There already exists an index called '%s'.", wanted.name).with(gqlstatus.New("22N71", wanted.name))
 	}
 	if similar < 0 {
 		return "", nil
 	}
-	if entries[similar].owner != nil {
-		return "", commandErrorf(constraintExists, "There is a uniqueness constraint on %s, so an index is already created that matches this.", wanted.schema(separator))
+	schema := wanted.schema("|")
+	if owner := entries[similar].owner; owner != nil {
+		return "", commandErrorf(constraintExists, "There is a uniqueness constraint on %s, so an index is already created that matches this.", wanted.schema(separator)).
+			with(gqlstatus.New("22N74", owner.Name).Because("22N70", schema))
 	}
-	return "", commandErrorf(indexExists, "There already exists an index %s.", wanted.schema(separator))
+	return "", commandErrorf(indexExists, "There already exists an index %s.", wanted.schema(separator)).with(gqlstatus.New("22N70", schema))
 }
 
 const (
@@ -221,10 +224,12 @@ func (d *DB) dropIndex(name string, ifExists bool) (bool, error) {
 		if ifExists {
 			return false, nil
 		}
-		return false, commandErrorf(indexDropFailed, "Unable to drop index called `%s`. There is no such index.", name)
+		return false, commandErrorf(indexDropFailed, "Unable to drop index called `%s`. There is no such index.", name).
+			with(gqlstatus.New("50N10", name).Because("22N69", name))
 	}
 	if entries[found].owner != nil {
-		return false, commandErrorf(indexDropFailed, "Unable to drop index: Index belongs to constraint: `%s`", name)
+		return false, commandErrorf(indexDropFailed, "Unable to drop index: Index belongs to constraint: `%s`", name).
+			with(gqlstatus.New("50N10", name).Because("22NBC", name))
 	}
 	var err error
 	hasName := func(index propertyIndex) bool { return index.Name == name }

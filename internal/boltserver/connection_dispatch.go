@@ -187,12 +187,12 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 	}
 	s.awaitPendingDatabases(databaseName)
 	if err := s.selectDatabase(cs, map[string]any{"db": databaseName}); err != nil {
-		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+		s.sendError(w, cs, err)
 		return true
 	}
 	ttl, servers, err := s.routingTable(cs, context, databaseName)
 	if err != nil {
-		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+		s.sendError(w, cs, err)
 		return true
 	}
 	table := map[string]any{"ttl": ttl, "servers": servers}
@@ -216,7 +216,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	if text, ok := fieldAt(ps, 0).(string); ok {
 		decoded, err := cypher.DecodeUnicodeEscapes(text)
 		if err != nil {
-			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+			s.sendError(w, cs, err)
 			return true
 		}
 		ps.Fields[0] = decoded
@@ -243,7 +243,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		err = s.checkBookmark(cs)
 	}
 	if err != nil {
-		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+		s.sendError(w, cs, err)
 		return true
 	}
 	query, _ := fieldAt(ps, 0).(string)
@@ -301,7 +301,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 			cs.txMetadata = nil
 			s.updateConnection(cs)
 		}
-		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+		s.sendError(w, cs, err)
 		return true
 	}
 	defer restoreDatabase()
@@ -311,7 +311,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 			cs.txMetadata = nil
 			s.updateConnection(cs)
 		}
-		s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+		s.sendError(w, cs, err)
 		return true
 	}
 	// Authorization may try the query on a snapshot. Those changes do not count.
@@ -442,7 +442,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	s.updateConnection(cs)
 	if qerr != nil {
-		s.sendFailure(w, cs, boltErrorCode(qerr), qerr.Error())
+		s.sendError(w, cs, qerr)
 		return true
 	}
 	// The summary names the session database, even when the query has a USE clause.
@@ -669,7 +669,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			if restoreIdentity != nil {
 				restoreIdentity()
 			}
-			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+			s.sendError(w, cs, err)
 			return true
 		}
 		if s.manager != nil && s.manager.IsRemoteAlias(cs.database) {
@@ -679,7 +679,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				if restoreIdentity != nil {
 					restoreIdentity()
 				}
-				s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+				s.sendError(w, cs, err)
 				return true
 			}
 			cs.remoteTxn = transaction
@@ -706,7 +706,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			if restoreIdentity != nil {
 				restoreIdentity()
 			}
-			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+			s.sendError(w, cs, err)
 			return true
 		}
 		cs.txn = d.BeginWorking(cs.transactionID())
@@ -747,7 +747,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
 			if err := transaction.Commit(); err != nil {
-				s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+				s.sendError(w, cs, err)
 				return true
 			}
 			if s.manager != nil {
@@ -770,7 +770,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
-			s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+			s.sendError(w, cs, err)
 			return true
 		}
 		if cs.txn == nil {
@@ -787,7 +787,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				cs.txMetadata = nil
 				s.clearBoltImpersonation(cs)
 				s.updateConnection(cs)
-				s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+				s.sendError(w, cs, err)
 				return true
 			}
 			if err := d.CommitWorking(cs.txn); err != nil {
@@ -796,7 +796,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				cs.txMetadata = nil
 				s.clearBoltImpersonation(cs)
 				s.updateConnection(cs)
-				s.sendFailure(w, cs, boltErrorCode(err), err.Error())
+				s.sendError(w, cs, err)
 				return true
 			}
 			cs.txn = nil

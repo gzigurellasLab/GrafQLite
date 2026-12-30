@@ -7,21 +7,33 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // CommandError is an error of a command with the code that Neo4j gives it.
-type CommandError struct{ Code, Message string }
+type CommandError struct {
+	Code, Message string
+	status        *gqlstatus.Status
+}
 
 func (e *CommandError) Error() string { return e.Message }
+
+// GQLStatus returns the status of the error, or nil if it has none.
+func (e *CommandError) GQLStatus() *gqlstatus.Status { return e.status }
+
+func (e *CommandError) with(status *gqlstatus.Status) *CommandError {
+	e.status = status
+	return e
+}
 
 const (
 	invalidArguments = "Neo.ClientError.General.InvalidArguments"
 	argumentError    = "Neo.ClientError.Statement.ArgumentError"
 )
 
-func commandErrorf(code, format string, args ...any) error {
-	return &CommandError{code, fmt.Sprintf(format, args...)}
+func commandErrorf(code, format string, args ...any) *CommandError {
+	return &CommandError{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
 // querySchemaCommand runs a query that creates or drops an index or a
@@ -144,15 +156,23 @@ func checkRepeatedNames(command *cypher.SchemaCommand, version string) error {
 	} else {
 		schema = "(" + schema + ")"
 	}
-	what := "Index"
+	what, status := "Index", "22N76"
 	if command.Constraint {
-		what = "Constraint"
+		what, status = "Constraint", "22N75"
 	}
-	if repeats(command.Tokens) {
-		return commandErrorf("Neo.ClientError.Schema.RepeatedLabelInSchema", "%s on %s includes a label more than once.", what, schema)
+	repeated := func(code, kind, name string) error {
+		entry := indexEntry{entityType: "NODE", tokens: command.Tokens, properties: properties}
+		if command.Relationship {
+			entry.entityType = "RELATIONSHIP"
+		}
+		return commandErrorf(code, "%s on %s includes a %s more than once.", what, schema, kind).
+			with(gqlstatus.New(status, entry.schema("|"), name))
 	}
-	if repeats(properties) {
-		return commandErrorf("Neo.ClientError.Schema.RepeatedPropertyInCompositeSchema", "%s on %s includes a property more than once.", what, schema)
+	if name, found := repeatedName(command.Tokens); found {
+		return repeated("Neo.ClientError.Schema.RepeatedLabelInSchema", "label", name)
+	}
+	if name, found := repeatedName(properties); found {
+		return repeated("Neo.ClientError.Schema.RepeatedPropertyInCompositeSchema", "property", name)
 	}
 	return nil
 }
@@ -165,9 +185,14 @@ func tokenSeparator(version string) string {
 	return ":"
 }
 
-func repeats(names []string) bool {
-	sorted := slices.Sorted(slices.Values(names))
-	return len(slices.Compact(sorted)) != len(names)
+// repeatedName returns the first name that is there a second time.
+func repeatedName(names []string) (string, bool) {
+	for i, name := range names {
+		if slices.Contains(names[:i], name) {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 func quoteSchemaNames(names []string, separator string) string {

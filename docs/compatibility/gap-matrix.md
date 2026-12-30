@@ -664,10 +664,8 @@ Neo4j Enterprise 2026.09.0 currently returns an internal `50N00` error for
 that malformed value, so GrafQLite does not imitate the upstream server fault.
 Neo4j diagnostic source positions are not compared by this probe, and this
 focused result does not establish parity for every vector-index option or
-error. `TestBoltVectorIndexOptionErrorMetadata` now locally exercises both
-quantization-conflict message variants and malformed/out-of-range numeric
-message normalization; the two focused normalizers each measure 100% statement
-coverage.
+error. `TestSchemaErrorStatuses` checks the GQL statuses and causes of errors in
+schema commands, which are those of Neo4j 2026.11 in both Cypher versions.
 
 Temporal pattern formatter differential refresh (2026-10-14): the live
 `cypher25_temporal_parity` corpus now checks the full supported date, weekday,
