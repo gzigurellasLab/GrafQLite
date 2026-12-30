@@ -101,54 +101,20 @@ func accumulateProjectionItem(ctx *EvalCtx, state *groupState, item int, r row, 
 		key := nestKey(item, callIndex)
 		acc := state.aggs[key]
 		if acc == nil {
-			acc = &aggAccum{rows: 1}
+			acc = &aggAccum{}
 			state.aggs[key] = acc
-		} else {
-			acc.rows++
 		}
-		if !call.Star && len(call.Args) > 0 {
-			if _, custom := lookupUserAggregateFunction(call.Name); custom {
-				args, err := evalAggregateArguments(ctx, r, call.Args)
-				if err != nil {
-					return err
-				}
-				acc.values = append(acc.values, args)
-				continue
-			}
-			value, err := evalExpr(r, ctx, call.Args[0])
-			if err != nil {
-				return err
-			}
-			if value != nil {
-				acc.values = append(acc.values, value)
-			}
+		if err := acc.add(ctx, call, r); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func accumulateAggregateCall(ctx *EvalCtx, state *groupState, item int, call *CallExpr, r row) error {
-	acc := &aggAccum{rows: 1}
-	if !call.Star && len(call.Args) > 0 {
-		if _, custom := lookupUserAggregateFunction(call.Name); custom {
-			args, err := evalAggregateArguments(ctx, r, call.Args)
-			if err != nil {
-				return err
-			}
-			acc.values = []any{args}
-			state.aggs[item] = acc
-			return nil
-		}
-		value, err := evalExpr(r, ctx, call.Args[0])
-		if err != nil {
-			return err
-		}
-		if value != nil {
-			acc.values = []any{value}
-		}
-	}
+	acc := &aggAccum{}
 	state.aggs[item] = acc
-	return nil
+	return acc.add(ctx, call, r)
 }
 
 func evalAggregateArguments(ctx *EvalCtx, r row, expressions []Expr) ([]any, error) {

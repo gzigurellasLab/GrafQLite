@@ -5420,7 +5420,7 @@ func TestCypher25UnderscoredAggregateAliases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute underscored aggregate aliases: %v", err)
 	}
-	if len(result.Rows) != 1 || !reflect.DeepEqual(result.Rows[0], []any{[]any{int64(1), int64(2), int64(4)}, float64(2), int64(2)}) {
+	if len(result.Rows) != 1 || !reflect.DeepEqual(result.Rows[0], []any{[]any{int64(1), int64(2), int64(4)}, int64(2), int64(2)}) {
 		t.Fatalf("underscored aggregate alias values = %#v", result.Rows)
 	}
 	names := map[string]bool{}

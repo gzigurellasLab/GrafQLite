@@ -512,6 +512,9 @@ func (gs *groupState) merge(fresh *groupState) {
 		} else {
 			e.rows += acc.rows
 		}
+		if len(e.values) == 0 {
+			e.percentile = acc.percentile
+		}
 		e.values = append(e.values, acc.values...)
 	}
 	for k, v := range fresh.nonAgg {
@@ -627,8 +630,36 @@ func walk(e Expr, fn func(Expr) bool) {
 
 // aggAccum accumulates values for one aggregate expression across a group.
 type aggAccum struct {
-	rows   int
-	values []any
+	rows       int
+	values     []any
+	percentile any // of a percentile function, from the row of the first value
+}
+
+// add folds the row r into the accumulator.
+func (acc *aggAccum) add(ctx *EvalCtx, call *CallExpr, r row) error {
+	acc.rows++
+	if call.Star || len(call.Args) == 0 {
+		return nil
+	}
+	if _, custom := lookupUserAggregateFunction(call.Name); custom {
+		args, err := evalAggregateArguments(ctx, r, call.Args)
+		if err != nil {
+			return err
+		}
+		acc.values = append(acc.values, args)
+		return nil
+	}
+	value, err := evalExpr(r, ctx, call.Args[0])
+	if err != nil || value == nil {
+		return err
+	}
+	if len(acc.values) == 0 && isPercentileFunction(call.Name) {
+		if acc.percentile, err = evalExpr(r, ctx, call.Args[1]); err != nil {
+			return err
+		}
+	}
+	acc.values = append(acc.values, value)
+	return nil
 }
 
 // computeAggregate reduces an accumulator for an aggregate call.
@@ -777,53 +808,14 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 		// stddev/stdev = sample (n-1), stddevp/stdevp = population (n).
 		denom := len(nums)
 		if call.Name == "stddev" || call.Name == "stdev" || call.Name == "stdev_samp" {
-			if denom <= 1 {
-				return nil, nil
-			}
-			denom--
+			denom = max(denom-1, 1)
 		}
 		return math.Sqrt(sumSq / float64(denom)), nil
 	case "percentilecont", "percentile_cont", "percentiledisc", "percentile_disc":
-		nums, _, err := expandNumericTyped(acc.values)
-		if err != nil {
+		if _, err := expandNumeric(acc.values); err != nil || len(acc.values) == 0 {
 			return nil, err
 		}
-		if len(nums) == 0 {
-			return nil, nil
-		}
-		// The percentile argument is the last aggregate argument.
-		pv, err := evalExpr(row{}, ctx, call.Args[len(call.Args)-1])
-		if err != nil {
-			return nil, err
-		}
-		p, _ := toFloat(pv)
-		if p < 0 || p > 1 {
-			return nil, fmt.Errorf("cypher: percentile must be between 0.0 and 1.0")
-		}
-		type percentileValue struct {
-			number float64
-			raw    any
-		}
-		ordered := make([]percentileValue, len(acc.values))
-		for i, value := range acc.values {
-			ordered[i] = percentileValue{number: nums[i], raw: value}
-		}
-		sort.SliceStable(ordered, func(i, j int) bool {
-			leftInt, leftIsInt := ordered[i].raw.(int64)
-			rightInt, rightIsInt := ordered[j].raw.(int64)
-			if leftIsInt && rightIsInt {
-				return leftInt < rightInt
-			}
-			return ordered[i].number < ordered[j].number
-		})
-		idx := p * float64(len(nums)-1)
-		lo := int(math.Floor(idx))
-		hi := int(math.Ceil(idx))
-		if call.Name == "percentiledisc" || call.Name == "percentile_disc" {
-			return ordered[lo].raw, nil
-		}
-		frac := idx - float64(lo)
-		return ordered[lo].number*(1-frac) + ordered[hi].number*frac, nil
+		return percentile(call, acc.values, acc.percentile)
 	}
 	return nil, fmt.Errorf("cypher: unknown aggregate %q()", call.Name)
 }
