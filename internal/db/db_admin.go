@@ -47,6 +47,9 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		return result
 	}
 	for _, connection := range connections {
+		if connection["idle"] == true {
+			continue
+		}
 		database, _ := connection["database"].(string)
 		if database == "" {
 			database = "gql"
@@ -56,7 +59,11 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		clientAddress, _ := connection["clientAddress"].(string)
 		currentQuery, _ := connection["currentQuery"].(string)
 		elapsed := time.Duration(0)
-		if started, ok := connection["queryStarted"].(time.Time); ok && !started.IsZero() {
+		started, ok := connection["transactionStarted"].(time.Time)
+		if !ok {
+			started, ok = connection["queryStarted"].(time.Time)
+		}
+		if ok && !started.IsZero() {
 			elapsed = time.Since(started)
 			if elapsed < 0 {
 				elapsed = 0
@@ -71,15 +78,19 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		if current, ok := connection["currentQueryProgress"].(map[string]any); ok {
 			progress = current
 		}
+		queryID := ""
+		if currentQuery != "" {
+			queryID = database + "-query-" + connectionID
+		}
 		row := []any{
 			database,
 			database + "-transaction-" + connectionID,
-			database + "-query-" + connectionID,
+			queryID,
 			connectionID,
 			clientAddress,
 			username,
 			currentQuery,
-			connection["connectTime"],
+			TransactionStartTime(connection),
 			"Running",
 			elapsedDuration,
 			metadata,
@@ -93,6 +104,15 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 		result.RawRows = append(result.RawRows, row)
 	}
 	return result
+}
+
+// TransactionStartTime returns when the transaction of a connection started,
+// as text like in Neo4j.
+func TransactionStartTime(connection map[string]any) any {
+	if started, ok := connection["transactionStarted"].(time.Time); ok && !started.IsZero() {
+		return started.UTC().Format("2006-01-02T15:04:05.000Z")
+	}
+	return connection["connectTime"]
 }
 
 func defaultShowTransactions(result *cypher.Result) *cypher.Result {
@@ -118,9 +138,7 @@ func defaultShowTransactions(result *cypher.Result) *cypher.Result {
 }
 
 func (d *DB) showProcedures() *cypher.Result {
-	// Keep the first four columns compatible with the original adapter while
-	// exposing the administrative metadata returned by Neo4j SHOW PROCEDURES.
-	cols := []string{"name", "signature", "description", "mode", "worksOnSystem", "worksOnSystemDatabase", "admin", "option", "rolesExecution", "rolesBoostedExecution", "argumentDescription", "returnDescription", "isDeprecated", "deprecatedBy"}
+	cols := []string{"name", "description", "mode", "worksOnSystem", "signature", "argumentDescription", "returnDescription", "admin", "rolesExecution", "rolesBoostedExecution", "isDeprecated", "deprecatedBy", "option"}
 	res := &cypher.Result{Columns: cols}
 	for _, name := range cypher.RegisteredProcedureNames() {
 		mode := "READ"
@@ -130,7 +148,7 @@ func (d *DB) showProcedures() *cypher.Result {
 		if displayMode, ok := cypher.ProcedureDisplayMode(name); ok && displayMode != "" {
 			mode = displayMode
 		}
-		description, worksOnSystem, worksOnSystemDatabase, admin := cypher.ProcedureMetadata(name)
+		description, worksOnSystem, _, admin := cypher.ProcedureMetadata(name)
 		options, _ := cypher.ProcedureOptions(name)
 		signature, _ := cypher.ProcedureSignature(name)
 		arguments, _ := cypher.ProcedureArgumentDescription(name)
@@ -138,7 +156,7 @@ func (d *DB) showProcedures() *cypher.Result {
 		deprecated, deprecatedBy, _ := cypher.ProcedureDeprecation(name)
 		// Role restrictions are populated by the authenticated Bolt SHOW
 		// PROCEDURES EXECUTABLE handler only when the requester has SHOW ROLE.
-		row := []any{name, signature, description, mode, worksOnSystem, worksOnSystemDatabase, admin, options, nil, nil, arguments, returns, deprecated, deprecatedBy}
+		row := []any{name, description, mode, worksOnSystem, signature, arguments, returns, admin, nil, nil, deprecated, deprecatedBy, options}
 		res.Rows = append(res.Rows, row)
 		res.RawRows = append(res.RawRows, row)
 	}

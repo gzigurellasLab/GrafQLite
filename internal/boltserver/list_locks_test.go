@@ -46,15 +46,14 @@ func TestBoltDatabaseListLocksTracksExplicitTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	created, err := tx.Run(`CREATE (n:LockListProbe) RETURN id(n) AS nodeId`, nil)
+	created, err := tx.Run(`CREATE (n:LockListProbe) WITH n UNWIND range(1, 2000) AS i RETURN id(n) AS nodeId`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	createdRecords, err := created.Collect()
-	if err != nil || len(createdRecords) != 1 {
-		t.Fatalf("create records=%#v err=%v", createdRecords, err)
+	if !created.Next() {
+		t.Fatal(created.Err())
 	}
-	nodeID, ok := createdRecords[0].Get("nodeId")
+	nodeID, ok := created.Record().Get("nodeId")
 	if !ok {
 		t.Fatal("create result lacks nodeId")
 	}
@@ -148,18 +147,17 @@ func TestBoltDatabaseListLocksTracksExplicitTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	relationshipQuery := `CREATE (a)-[r:LockListProbe]->(b) RETURN id(a) AS startId, id(b) AS endId, id(r) AS relationshipId`
+	relationshipQuery := `CREATE (a)-[r:LockListProbe]->(b) WITH * UNWIND range(1, 2000) AS i RETURN id(a) AS startId, id(b) AS endId, id(r) AS relationshipId`
 	createdRelationship, err := tx.Run(relationshipQuery, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	relationshipRecords, err := createdRelationship.Collect()
-	if err != nil || len(relationshipRecords) != 1 {
-		t.Fatalf("created relationship records=%#v err=%v", relationshipRecords, err)
+	if !createdRelationship.Next() {
+		t.Fatal(createdRelationship.Err())
 	}
-	startID, _ := relationshipRecords[0].Get("startId")
-	endID, _ := relationshipRecords[0].Get("endId")
-	relationshipID, _ := relationshipRecords[0].Get("relationshipId")
+	startID, _ := createdRelationship.Record().Get("startId")
+	endID, _ := createdRelationship.Record().Get("endId")
+	relationshipID, _ := createdRelationship.Record().Get("relationshipId")
 	transactions, err = observer.Run(`SHOW TRANSACTIONS YIELD transactionId, currentQuery WHERE currentQuery STARTS WITH 'CREATE (a)-[r:LockListProbe]' RETURN transactionId`, nil)
 	if err != nil {
 		t.Fatal(err)

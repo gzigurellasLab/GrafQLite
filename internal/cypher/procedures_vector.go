@@ -68,9 +68,9 @@ func registerVectorBuiltinsLocked() {
 		},
 	})
 	storeUnlocked(&Procedure{
-		Name:        "db.create.setVectorProperty",
-		Description: "Set a vector property on a given node in a more space efficient representation than Cypher's SET.",
-		Options:     map[string]any{"deprecated": true},
+		Name:         "db.create.setVectorProperty",
+		Description:  "Set a vector property on a given node in a more space efficient representation than Cypher's SET.",
+		IsDeprecated: true, DeprecatedBy: "db.create.setNodeVectorProperty", Options: map[string]any{"deprecated": true},
 		Args: []ProcParam{
 			{Name: "node", Type: "NODE", Description: "The node on which the new property will be stored."},
 			{Name: "key", Type: "STRING", Description: "The name of the new property."},
