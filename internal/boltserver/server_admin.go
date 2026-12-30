@@ -4319,7 +4319,7 @@ func (s *Server) changePrivilegeWithPattern(operation, actionSpec, scope, graphN
 		}
 		for _, role := range roles {
 			for _, privilege := range s.rolePrivileges[strings.ToLower(strings.TrimSpace(role))] {
-				matches := privilege.Action == normalized && privilege.Scope == scope && samePrivilegeGraph(privilege.Graph, graphName) && privilege.EntityKind == entityKind && samePrivilegeElementSet(scope, privilege.Elements, elements) && samePrivilegeElementSet(scope, privilege.Properties, properties) && sameNameSet(privilege.Users, users) && privilege.PredicateVariable == predicateVariable && privilege.Predicate == predicate && privilege.PatternProperties == patternProperties && sameEndpointPatterns(privilege, endpoints) && privilege.PathPattern == pathSelector.pattern && samePathBindings(privilege.PathBindings, pathSelector.bindings)
+				matches := privilege.Action == normalized && privilege.Scope == scope && samePrivilegeGraph(privilege.Graph, graphName) && privilege.EntityKind == entityKind && samePrivilegeElementSet(scope, privilege.Elements, elements) && samePrivilegeElementSet(scope, privilege.Properties, properties) && sameNames(privilege.Users, users) && privilege.PredicateVariable == predicateVariable && privilege.Predicate == predicate && privilege.PatternProperties == patternProperties && sameEndpointPatterns(privilege, endpoints) && privilege.PathPattern == pathSelector.pattern && samePathBindings(privilege.PathBindings, pathSelector.bindings)
 				if matches && privilege.Immutable {
 					return nil, true, fmt.Errorf("immutable privileges can only be revoked while authentication is disabled")
 				}
@@ -4332,7 +4332,7 @@ func (s *Server) changePrivilegeWithPattern(operation, actionSpec, scope, graphN
 		if strings.HasPrefix(operation, "REVOKE") {
 			filtered := s.rolePrivileges[role][:0]
 			for _, privilege := range s.rolePrivileges[role] {
-				remove := privilege.Action == normalized && privilege.Scope == scope && samePrivilegeGraph(privilege.Graph, graphName) && privilege.EntityKind == entityKind && samePrivilegeElementSet(scope, privilege.Elements, elements) && samePrivilegeElementSet(scope, privilege.Properties, properties) && sameNameSet(privilege.Users, users) && privilege.PredicateVariable == predicateVariable && privilege.Predicate == predicate && privilege.PatternProperties == patternProperties && sameEndpointPatterns(privilege, endpoints) && privilege.PathPattern == pathSelector.pattern && samePathBindings(privilege.PathBindings, pathSelector.bindings)
+				remove := privilege.Action == normalized && privilege.Scope == scope && samePrivilegeGraph(privilege.Graph, graphName) && privilege.EntityKind == entityKind && samePrivilegeElementSet(scope, privilege.Elements, elements) && samePrivilegeElementSet(scope, privilege.Properties, properties) && sameNames(privilege.Users, users) && privilege.PredicateVariable == predicateVariable && privilege.Predicate == predicate && privilege.PatternProperties == patternProperties && sameEndpointPatterns(privilege, endpoints) && privilege.PathPattern == pathSelector.pattern && samePathBindings(privilege.PathBindings, pathSelector.bindings)
 				if immutable {
 					remove = remove && privilege.Immutable
 				}
@@ -4629,6 +4629,11 @@ func samePrivilegeElementSet(scope string, a, b []string) bool {
 	if scope != "GRAPH" {
 		return sameNameSet(a, b)
 	}
+	return sameNames(a, b)
+}
+
+// sameNames compares names that are case-sensitive, such as those of users.
+func sameNames(a, b []string) bool {
 	left := make(map[string]struct{}, len(a))
 	for _, value := range a {
 		left[value] = struct{}{}
@@ -4649,7 +4654,7 @@ func samePrivilegeElementSet(scope string, a, b []string) bool {
 }
 
 func samePrivilege(a, b Privilege) bool {
-	return a.Effect == b.Effect && a.Immutable == b.Immutable && a.Action == b.Action && a.Scope == b.Scope && samePrivilegeGraph(a.Graph, b.Graph) && a.EntityKind == b.EntityKind && samePrivilegeElementSet(a.Scope, a.Elements, b.Elements) && samePrivilegeElementSet(a.Scope, a.Properties, b.Properties) && sameNameSet(a.Users, b.Users) && a.PredicateVariable == b.PredicateVariable && a.Predicate == b.Predicate && a.PatternProperties == b.PatternProperties && sameEndpointPatterns(a, privilegeEndpoints{StartVariable: b.StartVariable, StartLabels: b.StartLabels, EndVariable: b.EndVariable, EndLabels: b.EndLabels, Direction: b.PatternDirection}) && a.PathPattern == b.PathPattern && samePathBindings(a.PathBindings, b.PathBindings)
+	return a.Effect == b.Effect && a.Immutable == b.Immutable && a.Action == b.Action && a.Scope == b.Scope && samePrivilegeGraph(a.Graph, b.Graph) && a.EntityKind == b.EntityKind && samePrivilegeElementSet(a.Scope, a.Elements, b.Elements) && samePrivilegeElementSet(a.Scope, a.Properties, b.Properties) && sameNames(a.Users, b.Users) && a.PredicateVariable == b.PredicateVariable && a.Predicate == b.Predicate && a.PatternProperties == b.PatternProperties && sameEndpointPatterns(a, privilegeEndpoints{StartVariable: b.StartVariable, StartLabels: b.StartLabels, EndVariable: b.EndVariable, EndLabels: b.EndLabels, Direction: b.PatternDirection}) && a.PathPattern == b.PathPattern && samePathBindings(a.PathBindings, b.PathBindings)
 }
 
 func samePathBindings(a, b []PrivilegePathBinding) bool {
@@ -5221,7 +5226,7 @@ func (s *Server) showUserPrivileges(requester *connState, names, query string) (
 		return nil, fmt.Errorf("SHOW USER PRIVILEGES requires at least one user")
 	}
 	for index := range requested {
-		requested[index] = normalizeAdminUser(requested[index])
+		requested[index] = unquoteAdminIdentifier(requested[index])
 	}
 	commands := regexp.MustCompile(`(?is)\bAS\s+(?:REVOKE\s+)?COMMANDS?\b`).MatchString(query)
 	revoke := regexp.MustCompile(`(?is)\bAS\s+REVOKE\s+COMMANDS?\b`).MatchString(query)
@@ -5231,12 +5236,12 @@ func (s *Server) showUserPrivileges(requester *connState, names, query string) (
 	commandRows := make([]privilegeCommandViewRow, 0)
 	for _, name := range requested {
 		s.usersMu.RLock()
-		user, ok := s.users[strings.ToLower(name)]
+		user, ok := s.users[name]
 		s.usersMu.RUnlock()
 		if !ok {
 			return nil, fmt.Errorf("user %q does not exist", name)
 		}
-		if !strings.EqualFold(name, requester.principal) {
+		if name != requester.principal {
 			granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, requester.database, privilegeRequirement{Scope: "DBMS", Action: "SHOW USER"})
 			if denied || !granted {
 				return nil, fmt.Errorf("SHOW USER PRIVILEGES for another user requires SHOW USER")
@@ -6754,7 +6759,7 @@ func (s *Server) changeUserRoles(roleSpec, userSpec string, grant bool) (*cypher
 		roles[index] = strings.ToLower(roles[index])
 	}
 	for index := range users {
-		users[index] = normalizeAdminUser(users[index])
+		users[index] = unquoteAdminIdentifier(users[index])
 	}
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
@@ -7199,7 +7204,7 @@ func (s *Server) transactionPrivilegeAllows(requester *connState, database, user
 	}
 	// Neo4j lets users inspect and terminate their own transactions regardless
 	// of database/user selectors on administrative transaction privileges.
-	if strings.EqualFold(strings.TrimSpace(requester.principal), strings.TrimSpace(username)) {
+	if requester.principal == username {
 		return true
 	}
 	database = strings.TrimSpace(database)
@@ -7212,7 +7217,7 @@ func (s *Server) transactionPrivilegeAllows(requester *connState, database, user
 	if s.manager != nil {
 		homeGraph = s.manager.DefaultName()
 	}
-	if user, ok := s.users[strings.ToLower(requester.principal)]; ok && user.HomeDatabase != "" {
+	if user, ok := s.users[requester.principal]; ok && user.HomeDatabase != "" {
 		homeGraph = user.HomeDatabase
 	}
 	if s.manager != nil {
@@ -7239,7 +7244,7 @@ func (s *Server) transactionPrivilegeAllows(requester *connState, database, user
 			if privilege.Scope != "DATABASE" || !privilegeGraphCoversForHome(privilege.Graph, database, homeGraph) || !privilegeActionCovers(privilege.Action, action) {
 				continue
 			}
-			if len(privilege.Users) > 0 && !nameListCovers(privilege.Users, username) {
+			if len(privilege.Users) > 0 && !caseSensitiveListCovers(privilege.Users, username) {
 				continue
 			}
 			if privilege.Effect == "DENY" {

@@ -26,10 +26,10 @@ func userNames(params cypher.Params, names ...string) ([]string, error) {
 				return nil, &statementError{"Neo.ClientError.Statement.TypeError",
 					"Expected parameter $" + unquoteAdminIdentifier(parameter) + " to have type String but was " + describeValue(value)}
 			}
-			resolved[index] = strings.ToLower(name)
+			resolved[index] = name
 			continue
 		}
-		resolved[index] = normalizeAdminUser(name)
+		resolved[index] = unquoteAdminIdentifier(name)
 	}
 	return resolved, nil
 }
@@ -74,5 +74,5 @@ func validateNewUserName(name string) error {
 }
 
 func isOwnUser(requester *connState, name string) bool {
-	return requester != nil && strings.EqualFold(requester.principal, name)
+	return requester != nil && requester.principal == name
 }

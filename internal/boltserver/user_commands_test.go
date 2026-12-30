@@ -64,3 +64,47 @@ func TestUserCommandErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestUserNamesDifferInCase(t *testing.T) {
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	server := NewServerWithAuth(database, "graphdb 1.0", "neo4j", "password")
+	admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "system"}
+	params := cypher.Params{"u": "Ada", "tags": []any{"x"}}
+	for _, query := range []string{
+		"CREATE USER $u SET PASSWORD 'password1' CHANGE NOT REQUIRED",
+		"CREATE USER ada SET PASSWORD 'password2' CHANGE NOT REQUIRED",
+		"CREATE USER `Neo4j` SET PASSWORD 'password3'",
+		"DROP USER Neo4j",
+		"ALTER USER Ada SET HOME DATABASE gql",
+		"ALTER USER Ada SET TAGS $tags",
+		"CREATE ROLE poet",
+		"GRANT ROLE poet TO Ada",
+		"GRANT IMPERSONATE (Ada) ON DBMS TO poet",
+	} {
+		if _, handled, err := server.executeAdminQueryWithParams(admin, query, params); !handled || err != nil {
+			t.Fatalf("%s: handled %v, %v", query, handled, err)
+		}
+	}
+	for name, password := range map[string]string{"Ada": "password1", "ada": "password2"} {
+		if err := server.authenticateBolt(&connState{}, map[string]any{"scheme": "basic", "principal": name, "credentials": password}); err != nil {
+			t.Errorf("%s cannot log in: %v", name, err)
+		}
+	}
+	if upper, lower := server.users["Ada"], server.users["ada"]; upper.HomeDatabase != "gql" || len(upper.Tags) != 1 || len(upper.Roles) != 1 ||
+		lower.HomeDatabase != "" || len(lower.Tags) != 0 || len(lower.Roles) != 0 {
+		t.Errorf("Ada %+v, ada %+v", upper, lower)
+	}
+	for name, want := range map[string]bool{"Ada": true, "ada": false} {
+		granted, _ := server.rolePrivilegeFlagsForUser([]string{"poet"}, "x", "gql", privilegeRequirement{Scope: "DBMS", Action: "IMPERSONATE", Element: name})
+		if granted != want {
+			t.Errorf("IMPERSONATE (Ada) covers %s: %v", name, granted)
+		}
+	}
+	if server.transactionPrivilegeAllows(&connState{principal: "ada", database: "gql"}, "gql", "Ada", "SHOW TRANSACTION") {
+		t.Error("ada sees the transactions of Ada")
+	}
+}
