@@ -1591,8 +1591,8 @@ func checkLabelExpr(s *semScope, expr LabelExpr) error {
 	}
 }
 
-// layerAliases returns a fresh scope holding base.vars (when includeBase is set) plus any projected aliases not already present, so an
-// alias never shadows an incoming variable of the same name. ORDER BY and WHERE share this construction; they differ only in whether
+// layerAliases returns a fresh scope holding base.vars (when includeBase is set) plus the projected aliases, which shadow incoming
+// variables of the same name. ORDER BY and WHERE share this construction; they differ only in whether
 // the incoming variables remain visible.
 func layerAliases(base *semScope, nextVars map[string]semVar, includeBase bool) *semScope {
 	sc := childSemScope(base)
@@ -1602,9 +1602,7 @@ func layerAliases(base *semScope, nextVars map[string]semVar, includeBase bool) 
 		}
 	}
 	for n, v := range nextVars {
-		if _, exists := sc.vars[n]; !exists {
-			sc.vars[n] = v
-		}
+		sc.vars[n] = v
 	}
 	return sc
 }

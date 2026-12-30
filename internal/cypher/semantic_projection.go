@@ -10,6 +10,9 @@ func checkProjectionOrder(s *semScope, nextVars map[string]semVar, p Projection,
 	}
 	orderScope := layerAliases(s, nextVars, !p.GroupBySet && (!p.Distinct || !isReturn))
 	for _, it := range p.Order.Items {
+		if _, variable := it.Expr.(VarExpr); !variable && projectionContainsExpression(p, it.Expr) {
+			continue // already checked as a projected expression
+		}
 		if !projHasAgg && hasAggregateNoSubquery(it.Expr) {
 			return fmt.Errorf("cypher: aggregate functions in ORDER BY require aggregation in the projection")
 		}
@@ -50,7 +53,7 @@ func projectionContainsExpression(projection Projection, expression Expr) bool {
 }
 
 // checkProjectionWhere validates a WITH ... WHERE predicate. Both the incoming scope and the newly projected aliases are visible to
-// the predicate (Neo4j allows either), so it is checked against their union with no shadowing.
+// the predicate (Neo4j allows either), so it is checked against their union.
 func checkProjectionWhere(s *semScope, nextVars map[string]semVar, where Expr, grouped bool) error {
 	if where == nil {
 		return nil
