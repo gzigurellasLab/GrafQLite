@@ -8,6 +8,19 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
+// userDatabases describes every database but system, and names this server.
+func (s *Server) userDatabases() (statuses []db.DatabaseStatus, serverID string) {
+	switch {
+	case s.manager != nil:
+		return s.applyDatabaseLifecycleStates(s.manager.DatabaseStatuses()), s.manager.LocalServerID()
+	case s.db != nil:
+		status := s.db.Status()
+		status.ServerID = standaloneServerID(status.ID)
+		return []db.DatabaseStatus{status}, status.ServerID
+	}
+	return nil, ""
+}
+
 // databaseStatuses describes the databases that a user can see.
 func (s *Server) databaseStatuses(requester *connState) []db.DatabaseStatus {
 	home := ""
@@ -16,31 +29,22 @@ func (s *Server) databaseStatuses(requester *connState) []db.DatabaseStatus {
 		home = s.users[requester.principal].HomeDatabase
 		s.usersMu.RUnlock()
 	}
-	var statuses []db.DatabaseStatus
-	serverID := ""
-	switch {
-	case s.manager != nil:
-		statuses = s.applyDatabaseLifecycleStates(s.manager.DatabaseStatuses())
-		serverID = s.manager.LocalServerID()
-		if home == "" {
-			home = s.manager.DefaultName()
+	statuses, serverID := s.userDatabases()
+	if home == "" {
+		if index := slices.IndexFunc(statuses, func(status db.DatabaseStatus) bool { return status.Default }); index >= 0 {
+			home = statuses[index].Name
 		}
+	} else if s.manager != nil {
 		home = s.manager.CanonicalName(home)
-	case s.db != nil:
-		statuses = []db.DatabaseStatus{s.db.Status()}
-		serverID = standaloneServerID(statuses[0].ID)
-		statuses[0].ServerID = serverID
-		if home == "" {
-			home = statuses[0].Name
-		}
 	}
+	system := db.SystemDatabaseStatus(serverID, statuses)
 	if requester != nil && s.authEnabled() {
 		statuses = slices.DeleteFunc(statuses, func(status db.DatabaseStatus) bool {
 			return !s.databaseNameVisibleTo(requester, status.Name)
 		})
 	}
 	// Every user can see the system database.
-	statuses = append(statuses, db.SystemDatabaseStatus(serverID, statuses))
+	statuses = append(statuses, system)
 	slices.SortFunc(statuses, func(a, b db.DatabaseStatus) int { return strings.Compare(a.Name, b.Name) })
 	for index := range statuses {
 		status := &statuses[index]

@@ -17,9 +17,9 @@ var showUnionYieldRE = regexp.MustCompile(`(?is)\bYIELD\b`)
 var showUnionYieldStarRE = regexp.MustCompile(`(?is)\bYIELD\s+\*`)
 var quotedTransactionIDListRE = regexp.MustCompile(`(?is)^\s*(?:'(?:''|[^'])*'|"(?:""|[^"])*")(?:\s*,\s*(?:'(?:''|[^'])*'|"(?:""|[^"])*"))*\s*$`)
 
-// queryAdministration handles the SHOW table sources and their projections.
-// These commands are intentionally kept outside the Cypher execution path.
-func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, bool, error) {
+// showCommandText removes the comments of a command, and the version before a
+// SHOW command, which goes to the parameters.
+func showCommandText(src string, p cypher.Params) (string, cypher.Params) {
 	if stripped, err := cypher.StripComments(src); err == nil {
 		src = stripped
 	}
@@ -39,6 +39,13 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		p = versionParams
 		src = versionless
 	}
+	return src, p
+}
+
+// queryAdministration handles the SHOW table sources and their projections.
+// These commands are intentionally kept outside the Cypher execution path.
+func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, bool, error) {
+	src, p = showCommandText(src, p)
 	if parts, unionAll, found := splitShowUnion(src); found {
 		result, handled, err := d.queryShowUnion(parts, unionAll, p)
 		if handled || err != nil {
@@ -66,23 +73,8 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		}
 		return d.showTable(indexes, "INDEXES", match[2], p)
 	}
-	if match := showFunctionsRE.FindStringSubmatch(src); match != nil {
-		functions := d.showFunctions(p)
-		switch strings.ToUpper(strings.Join(strings.Fields(match[1]), " ")) {
-		case "BUILT IN":
-			functions = filterBuiltInFunctions(functions)
-		case "USER DEFINED":
-			functions = filterUserDefinedFunctions(functions)
-		}
-		return d.showTable(functions, "FUNCTIONS", match[2], p)
-	}
-	if match := showProceduresRE.FindStringSubmatch(src); match != nil {
-		version, _ := p[cypher.CypherVersionParam].(string)
-		kind := "ALL"
-		if match[1] != "" {
-			kind = strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
-		}
-		return d.showTable(filterProcedureKind(showProcedures(version), kind), "PROCEDURES", match[2], p)
+	if result, ok, err := showCatalog(src, p, d.queryParamsWithInitialVariables); ok || err != nil {
+		return result, ok, err
 	}
 	if command, ok, err := cypher.ParseShowDatabases(src); ok || err != nil {
 		if err != nil {
@@ -118,7 +110,39 @@ var (
 
 // showTable returns the default columns of the table with this name, or all
 // columns when it has no name, or runs the query that begins with YIELD in the tail.
+// ShowCatalog runs SHOW FUNCTIONS and SHOW PROCEDURES, which need no database.
+func ShowCatalog(src string, p cypher.Params) (*cypher.Result, bool, error) {
+	src, p = showCommandText(src, p)
+	return showCatalog(cypher.CanonicalShowCommand(src), p, nil)
+}
+
+func showCatalog(src string, p cypher.Params, execute showExecutor) (*cypher.Result, bool, error) {
+	if match := showFunctionsRE.FindStringSubmatch(src); match != nil {
+		functions := showFunctions(p)
+		switch strings.ToUpper(strings.Join(strings.Fields(match[1]), " ")) {
+		case "BUILT IN":
+			functions = filterBuiltInFunctions(functions)
+		case "USER DEFINED":
+			functions = filterUserDefinedFunctions(functions)
+		}
+		return showTable(functions, "FUNCTIONS", match[2], p, execute)
+	}
+	if match := showProceduresRE.FindStringSubmatch(src); match != nil {
+		version, _ := p[cypher.CypherVersionParam].(string)
+		kind := "ALL"
+		if match[1] != "" {
+			kind = strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
+		}
+		return showTable(filterProcedureKind(showProcedures(version), kind), "PROCEDURES", match[2], p, execute)
+	}
+	return nil, false, nil
+}
+
 func (d *DB) showTable(table *cypher.Result, noun, tail string, params cypher.Params) (*cypher.Result, bool, error) {
+	return showTable(table, noun, tail, params, d.queryParamsWithInitialVariables)
+}
+
+func showTable(table *cypher.Result, noun, tail string, params cypher.Params, execute showExecutor) (*cypher.Result, bool, error) {
 	tail = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(tail), ";"))
 	if tail == "" {
 		defaults := cypher.ShowDefaultColumns(noun)
@@ -131,7 +155,7 @@ func (d *DB) showTable(table *cypher.Result, noun, tail string, params cypher.Pa
 	if !strings.EqualFold(word, "YIELD") {
 		return nil, true, fmt.Errorf("cypher: SHOW expects YIELD or WHERE after the command, not %q", word)
 	}
-	result, err := showYield(tail[len(word):], table, d.queryParamsWithInitialVariables, "", params)
+	result, err := showYield(tail[len(word):], table, execute, "", params)
 	return result, true, err
 }
 

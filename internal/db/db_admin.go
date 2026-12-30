@@ -222,7 +222,7 @@ func rolesColumn(roles []string) any {
 	return roles
 }
 
-func (d *DB) showFunctions(params cypher.Params) *cypher.Result {
+func showFunctions(params cypher.Params) *cypher.Result {
 	columns := []string{"name", "category", "description", "signature", "isBuiltIn", "argumentDescription", "returnDescription", "aggregating", "rolesExecution", "rolesBoostedExecution", "isDeprecated", "deprecatedBy"}
 	result := &cypher.Result{Columns: columns}
 	version, _ := params[cypher.CypherVersionParam].(string)
