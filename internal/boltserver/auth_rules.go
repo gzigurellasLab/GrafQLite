@@ -630,26 +630,25 @@ func (s *Server) changeUsersTagsOperations(names []string, ifExists bool, operat
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
 	type userChange struct {
-		key  string
+		name string
 		user User
 	}
 	changes := make([]userChange, 0, len(names))
 	seen := make(map[string]bool, len(names))
 	for _, rawName := range names {
 		name := unquoteAdminIdentifier(rawName)
-		key := strings.ToLower(name)
-		if seen[key] {
+		if seen[name] {
 			continue
 		}
-		seen[key] = true
-		user, exists := s.users[key]
+		seen[name] = true
+		user, exists := s.users[name]
 		if !exists {
 			if ifExists {
 				continue
 			}
 			return nil, true, fmt.Errorf("user %q does not exist", name)
 		}
-		changes = append(changes, userChange{key: key, user: user})
+		changes = append(changes, userChange{name: name, user: user})
 	}
 	if len(changes) == 0 {
 		return &cypher.Result{}, true, nil
@@ -670,11 +669,11 @@ func (s *Server) changeUsersTagsOperations(names []string, ifExists bool, operat
 				return nil, true, fmt.Errorf("unsupported user tag operation %q", operation.kind)
 			}
 		}
-		s.users[change.key] = user
+		s.users[change.name] = user
 	}
 	if err := s.persistUsersLocked(); err != nil {
 		for _, change := range changes {
-			s.users[change.key] = change.user
+			s.users[change.name] = change.user
 		}
 		return nil, true, fmt.Errorf("persist user tags: %w", err)
 	}

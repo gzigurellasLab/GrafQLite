@@ -51,8 +51,8 @@ func TestGraphPrivilegeElementSelectorsAreCaseSensitive(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := elementNameListCovers(test.names, test.value); got != test.want {
-				t.Fatalf("elementNameListCovers(%v, %q) = %v, want %v", test.names, test.value, got, test.want)
+			if got := caseSensitiveListCovers(test.names, test.value); got != test.want {
+				t.Fatalf("caseSensitiveListCovers(%v, %q) = %v, want %v", test.names, test.value, got, test.want)
 			}
 		})
 	}
@@ -85,14 +85,18 @@ func TestSamePrivilegeElementSetUsesScopeSemantics(t *testing.T) {
 	}
 }
 
-func TestSamePrivilegeUserSelectorsUseCaseInsensitiveSets(t *testing.T) {
+func TestSamePrivilegeComparesUsersAsSets(t *testing.T) {
 	base := Privilege{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "SHOW TRANSACTIONS"}
 	duplicateUsers := base
-	duplicateUsers.Users = []string{"Alice", "alice"}
+	duplicateUsers.Users = []string{"Alice", "Alice"}
 	uniqueUser := base
-	uniqueUser.Users = []string{"ALICE"}
+	uniqueUser.Users = []string{"Alice"}
 	if !samePrivilege(duplicateUsers, uniqueUser) {
-		t.Fatal("duplicate case-insensitive user selectors should identify the same privilege")
+		t.Fatal("duplicate user selectors should identify the same privilege")
+	}
+	uniqueUser.Users = []string{"alice"}
+	if samePrivilege(duplicateUsers, uniqueUser) {
+		t.Fatal("user selectors that differ in case identify different users")
 	}
 	differentUser := base
 	differentUser.Users = []string{"Alice", "Bob"}
@@ -4331,7 +4335,7 @@ func TestImpersonatePrivilegeTargetsAndDenyOverride(t *testing.T) {
 	server := &Server{rolePrivileges: map[string][]Privilege{
 		"delegator": {
 			{Effect: "GRANT", Scope: "DBMS", Action: "IMPERSONATE", Users: []string{"*"}},
-			{Effect: "DENY", Scope: "DBMS", Action: "IMPERSONATE", Users: []string{"Blocked"}},
+			{Effect: "DENY", Scope: "DBMS", Action: "IMPERSONATE", Users: []string{"blocked"}},
 		},
 	}}
 	for _, test := range []struct {

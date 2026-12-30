@@ -123,10 +123,6 @@ func unquoteAdminIdentifier(value string) string {
 	return value
 }
 
-func normalizeAdminUser(value string) string {
-	return strings.ToLower(unquoteAdminIdentifier(value))
-}
-
 func unquoteAdminQualifiedIdentifier(value string) string {
 	var result strings.Builder
 	for index := 0; index < len(value); {
@@ -231,7 +227,7 @@ func (s *Server) hasGraphReadGrant(cs *connState, graphName string, requirements
 	if s.manager != nil {
 		homeGraph = s.manager.DefaultName()
 	}
-	if user, ok := s.users[strings.ToLower(cs.principal)]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
+	if user, ok := s.users[cs.principal]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
 		homeGraph = user.HomeDatabase
 	}
 	if s.manager != nil {
@@ -417,7 +413,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			if match := showUserPrivilegesRE.FindStringSubmatch(adminQuery); len(match) == 2 {
 				showingOtherUser := false
 				for _, name := range splitPrivilegeNames(match[1]) {
-					if !strings.EqualFold(normalizePrivilegeIdentifier(name), cs.principal) {
+					if normalizePrivilegeIdentifier(name) != cs.principal {
 						showingOtherUser = true
 						break
 					}
@@ -1397,7 +1393,7 @@ func privilegeEntityBindings(g *graph.Graph, entity any, variable, startVariable
 			return false
 		}
 		for _, label := range node.Labels {
-			if elementNameListCovers(wanted, label) {
+			if caseSensitiveListCovers(wanted, label) {
 				return true
 			}
 		}
@@ -1466,7 +1462,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 	if s.manager != nil {
 		homeGraph = s.manager.DefaultName()
 	}
-	if user, ok := s.users[strings.ToLower(cs.principal)]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
+	if user, ok := s.users[cs.principal]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
 		homeGraph = user.HomeDatabase
 	}
 	if s.manager != nil {
@@ -1545,7 +1541,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 			if len(candidate.elements) > 0 {
 				covers := false
 				for _, label := range labels {
-					if elementNameListCovers(candidate.elements, label) {
+					if caseSensitiveListCovers(candidate.elements, label) {
 						covers = true
 						break
 					}
@@ -1675,7 +1671,7 @@ func (s *Server) entityAccessFilter(cs *connState, graphName string, params cyph
 	if s.manager != nil {
 		homeGraph = s.manager.DefaultName()
 	}
-	if user, ok := s.users[strings.ToLower(cs.principal)]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
+	if user, ok := s.users[cs.principal]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
 		homeGraph = user.HomeDatabase
 	}
 	if s.manager != nil {
@@ -1762,7 +1758,7 @@ func (s *Server) entityAccessFilter(cs *connState, graphName string, params cyph
 			if len(rule.elements) > 0 {
 				covers := false
 				for _, label := range labels {
-					if elementNameListCovers(rule.elements, label) {
+					if caseSensitiveListCovers(rule.elements, label) {
 						covers = true
 						break
 					}
@@ -2267,7 +2263,7 @@ func (s *Server) hasEntityScopedTraversalDeny(cs *connState, graphName string, r
 	if s.manager != nil {
 		homeGraph = s.manager.DefaultName()
 	}
-	if user, ok := s.users[strings.ToLower(cs.principal)]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
+	if user, ok := s.users[cs.principal]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
 		homeGraph = user.HomeDatabase
 	}
 	if s.manager != nil {
@@ -5292,9 +5288,8 @@ func (s *Server) applyBoltImpersonation(cs *connState, metadata any) (func(), er
 	if !ok || strings.TrimSpace(target) == "" {
 		return nil, fmt.Errorf("Bolt imp_user must be a non-empty username")
 	}
-	target = normalizeAdminUser(target)
 	if cs.impersonatedUser != "" {
-		if strings.EqualFold(cs.impersonatedUser, target) {
+		if cs.impersonatedUser == target {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("cannot change impersonated user within a Bolt transaction")
@@ -5314,7 +5309,7 @@ func (s *Server) applyBoltImpersonation(cs *connState, metadata any) (func(), er
 		roles = append(roles[:0], authenticated.Roles...)
 		cs.authRoles = append(cs.authRoles[:0], authenticated.Roles...)
 	}
-	if strings.EqualFold(principal, target) {
+	if principal == target {
 		cs.principal = principal
 		cs.roles = roles
 		return func() {}, nil
@@ -5356,7 +5351,7 @@ func (s *Server) rolePrivilegeFlagsForUser(roles []string, principal, graphName 
 	if s.manager != nil {
 		homeGraph = s.manager.DefaultName()
 	}
-	if user, ok := s.users[strings.ToLower(principal)]; ok && user.HomeDatabase != "" {
+	if user, ok := s.users[principal]; ok && user.HomeDatabase != "" {
 		homeGraph = user.HomeDatabase
 	}
 	if s.manager != nil {
@@ -5393,7 +5388,7 @@ func (s *Server) rolePrivilegeFlagsForUser(roles []string, principal, graphName 
 			if !privilegeActionCoversForRequirement(privilege.Action, requirement) || !privilegeEntityCovers(privilege, requirement) {
 				continue
 			}
-			if strings.EqualFold(requirement.Action, "IMPERSONATE") && len(privilege.Users) > 0 && !nameListCovers(privilege.Users, requirement.Element) {
+			if strings.EqualFold(requirement.Action, "IMPERSONATE") && len(privilege.Users) > 0 && !caseSensitiveListCovers(privilege.Users, requirement.Element) {
 				continue
 			}
 			if privilege.Effect == "DENY" {
@@ -5607,7 +5602,7 @@ func privilegeEntityCovers(privilege Privilege, requirement privilegeRequirement
 		if privilege.Action == "SECRETS MANAGEMENT" {
 			return true
 		}
-		return elementNameListCovers(privilege.Properties, requirement.Element)
+		return caseSensitiveListCovers(privilege.Properties, requirement.Element)
 	}
 	if requirement.Action == "SHOW SETTING" {
 		if requirement.Element == "" || len(privilege.Elements) == 0 {
@@ -5625,24 +5620,24 @@ func privilegeEntityCovers(privilege Privilege, requirement privilegeRequirement
 			return false
 		}
 		if len(privilege.Properties) > 0 {
-			if !elementNameListCovers(privilege.Properties, requirement.Element) {
+			if !caseSensitiveListCovers(privilege.Properties, requirement.Element) {
 				return false
 			}
-			return len(privilege.Elements) == 0 || elementNameListCovers(privilege.Elements, requirement.TargetElement)
+			return len(privilege.Elements) == 0 || caseSensitiveListCovers(privilege.Elements, requirement.TargetElement)
 		}
 		// Preserve the earlier local syntax where the entity selector doubled
 		// as the label selector (e.g. SET LABEL ON GRAPH g NODES NewLabel).
-		return len(privilege.Elements) == 0 || elementNameListCovers(privilege.Elements, requirement.Element)
+		return len(privilege.Elements) == 0 || caseSensitiveListCovers(privilege.Elements, requirement.Element)
 	}
 	if privilege.EntityKind != "" && privilege.EntityKind != "ELEMENT" && !strings.EqualFold(privilege.EntityKind, requirement.EntityKind) {
 		return false
 	}
 	if len(privilege.Elements) > 0 {
-		if !elementNameListCovers(privilege.Elements, requirement.Element) {
+		if !caseSensitiveListCovers(privilege.Elements, requirement.Element) {
 			return false
 		}
 	}
-	if requirement.Property != "" && len(privilege.Properties) > 0 && !elementNameListCovers(privilege.Properties, requirement.Property) {
+	if requirement.Property != "" && len(privilege.Properties) > 0 && !caseSensitiveListCovers(privilege.Properties, requirement.Property) {
 		return false
 	}
 	return true
@@ -5660,10 +5655,9 @@ func nameListCovers(names []string, value string) bool {
 	return false
 }
 
-// Graph element selectors name case-sensitive Cypher labels, relationship
-// types, and property keys. Keep this separate from case-insensitive database,
-// user, and role name matching in nameListCovers.
-func elementNameListCovers(names []string, value string) bool {
+// caseSensitiveListCovers matches labels, relationship types, property keys and
+// users. The names of databases and roles ignore case.
+func caseSensitiveListCovers(names []string, value string) bool {
 	if value == "*" {
 		return len(names) == 1 && names[0] == "*"
 	}

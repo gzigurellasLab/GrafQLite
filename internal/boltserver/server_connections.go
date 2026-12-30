@@ -127,7 +127,7 @@ func (s *Server) killConnections(requester *connState, ids []string) ([][]any, e
 			rows = append(rows, []any{id, "n/a", "No connection found with this id"})
 			continue
 		}
-		if requester != nil && !strings.EqualFold(requester.principal, state.principal) &&
+		if requester != nil && requester.principal != state.principal &&
 			!s.transactionPrivilegeAllows(requester, state.database, state.principal, "TERMINATE TRANSACTION") {
 			return nil, fmt.Errorf("connection privilege does not cover user %q on database %q", state.principal, state.database)
 		}

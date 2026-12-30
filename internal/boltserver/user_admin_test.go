@@ -3658,8 +3658,8 @@ func TestQuotedUserAndRoleIdentifiersRoundTripThroughAdministration(t *testing.T
 	})
 	for _, query := range []string{
 		"CREATE ROLE `auditor team`",
-		"CREATE USER `Alice.Smith` SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
-		"GRANT ROLE `auditor team` TO `Alice.Smith`",
+		"CREATE USER `alice.smith` SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
+		"GRANT ROLE `auditor team` TO `alice.smith`",
 		"RENAME ROLE `auditor team` TO `audit reviewers`",
 	} {
 		if _, handled, err := server.executeAdminQuery(query); !handled || err != nil {
@@ -3710,7 +3710,7 @@ func TestQuotedUserAndRoleIdentifiersRoundTripThroughAdministration(t *testing.T
 	server.users["operator"] = User{Roles: []string{"limited"}}
 	server.rolePrivileges["limited"] = nil
 	operator := &connState{principal: "operator", roles: []string{"limited"}, database: "gql"}
-	statusQuery := "ALTER USER `ALICE.SMITH` SET STATUS SUSPENDED"
+	statusQuery := "ALTER USER `alice.smith` SET STATUS SUSPENDED"
 	if err := server.authorizeQuery(operator, statusQuery); err == nil {
 		t.Fatal("quoted ALTER USER bypassed SET USER STATUS authorization")
 	}
@@ -3718,23 +3718,23 @@ func TestQuotedUserAndRoleIdentifiersRoundTripThroughAdministration(t *testing.T
 	if err := server.authorizeQuery(operator, statusQuery); err != nil {
 		t.Fatalf("quoted ALTER USER rejected with SET USER STATUS grant: %v", err)
 	}
-	if _, handled, err := server.executeAdminQuery("ALTER USER `ALICE.SMITH` SET STATUS SUSPENDED"); !handled || err != nil {
+	if _, handled, err := server.executeAdminQuery("ALTER USER `alice.smith` SET STATUS SUSPENDED"); !handled || err != nil {
 		t.Fatalf("quoted ALTER USER: handled=%v err=%v", handled, err)
 	}
 	user, _ = server.lookupUser("alice.smith")
 	if !user.Suspended {
 		t.Fatal("quoted ALTER USER did not update the normalized user record")
 	}
-	if requirement, ok := adminPrivilegeRequirement("DROP USER `Alice.Smith`"); !ok || requirement.Action != "DROP USER" {
+	if requirement, ok := adminPrivilegeRequirement("DROP USER `alice.smith`"); !ok || requirement.Action != "DROP USER" {
 		t.Fatalf("quoted DROP USER privilege requirement = %#v, %v", requirement, ok)
 	}
-	if _, handled, err := server.executeAdminQuery("RENAME USER `Alice.Smith` TO `Alicia.Doe`"); !handled || err != nil {
+	if _, handled, err := server.executeAdminQuery("RENAME USER `alice.smith` TO `alicia.doe`"); !handled || err != nil {
 		t.Fatalf("quoted RENAME USER: handled=%v err=%v", handled, err)
 	}
 	if _, ok := server.lookupUser("alicia.doe"); !ok {
 		t.Fatal("quoted RENAME USER did not preserve the normalized record")
 	}
-	if _, handled, err := server.executeAdminQuery("DROP USER `Alicia.Doe`"); !handled || err != nil {
+	if _, handled, err := server.executeAdminQuery("DROP USER `alicia.doe`"); !handled || err != nil {
 		t.Fatalf("quoted DROP USER: handled=%v err=%v", handled, err)
 	}
 	if _, ok := server.lookupUser("alicia.doe"); ok {
