@@ -85,7 +85,7 @@ func (s *Server) connectionSnapshot() []map[string]any {
 	s.connectionsMu.RLock()
 	defer s.connectionsMu.RUnlock()
 	rows := make([]map[string]any, 0, len(s.connections))
-	for _, values := range s.connections {
+	for id, values := range s.connections {
 		copy := make(map[string]any, len(values))
 		for key, value := range values {
 			if key == "currentQueryProgress" {
@@ -94,6 +94,9 @@ func (s *Server) connectionSnapshot() []map[string]any {
 				}
 			}
 			copy[key] = value
+		}
+		if state := s.connectionStates[id]; state != nil {
+			copy["terminated"] = state.terminated.Load()
 		}
 		rows = append(rows, copy)
 	}
@@ -166,14 +169,14 @@ func connectionMetadata(cs *connState) map[string]any {
 	}
 	if cs.running || len(cs.results) != 0 {
 		connection["currentQuery"], connection["queryStarted"] = cs.currentQuery, cs.queryStarted
-		connection["currentQueryId"] = cs.queryID
+		connection["currentQueryId"], connection["parameters"] = cs.queryID, cs.currentParameters
 	}
 	return connection
 }
 
-// setCurrentQuery keeps the text of a query for the lists of transactions.
-func (cs *connState) setCurrentQuery(query string) {
-	cs.currentQuery, _ = cypher.HidePasswords(query, nil)
+// setCurrentQuery keeps a query and its parameters for the lists of transactions.
+func (cs *connState) setCurrentQuery(query string, parameters map[string]any) {
+	cs.currentQuery, cs.currentParameters = cypher.HidePasswords(query, parameters)
 }
 
 func (cs *connState) startTransaction() {
@@ -316,24 +319,25 @@ func (s *Server) sessionDatabaseName(cs *connState) string {
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
 	netConn            net.Conn
-	database           string        // selected database for this connection; the embedded store is named "gql"
-	failed             bool          // a FAILURE was sent; messages are ignored until RESET
-	helloComplete      bool          // HELLO succeeded on this Bolt connection
-	principal          string        // authenticated principal, empty for unauthenticated compatibility servers
-	authPrincipal      string        // identity authenticated at HELLO, retained across Bolt impersonation
-	remoteBearerToken  string        // verified Bolt bearer credential, held only for this connection lifetime
-	roles              []string      // copied role names for the authenticated principal
-	authRoles          []string      // authenticated roles retained while acting as another user
-	impersonatedUser   string        // effective transaction principal selected via Bolt imp_user
-	connectionID       string        // stable identifier for this accepted Bolt connection
-	connectTime        string        // RFC3339 timestamp captured at accept time
-	connector          string        // protocol connector name
-	userAgent          string        // driver user agent announced in HELLO
-	requiresLogon      bool          // Bolt 5.1+ separates authentication into LOGON
-	logonComplete      bool          // LOGON succeeded on this Bolt connection
-	serverAddress      string        // listener address
-	clientAddress      string        // remote client address
-	currentQuery       string        // most recent RUN statement, for SHOW TRANSACTIONS introspection
+	database           string   // selected database for this connection; the embedded store is named "gql"
+	failed             bool     // a FAILURE was sent; messages are ignored until RESET
+	helloComplete      bool     // HELLO succeeded on this Bolt connection
+	principal          string   // authenticated principal, empty for unauthenticated compatibility servers
+	authPrincipal      string   // identity authenticated at HELLO, retained across Bolt impersonation
+	remoteBearerToken  string   // verified Bolt bearer credential, held only for this connection lifetime
+	roles              []string // copied role names for the authenticated principal
+	authRoles          []string // authenticated roles retained while acting as another user
+	impersonatedUser   string   // effective transaction principal selected via Bolt imp_user
+	connectionID       string   // stable identifier for this accepted Bolt connection
+	connectTime        string   // RFC3339 timestamp captured at accept time
+	connector          string   // protocol connector name
+	userAgent          string   // driver user agent announced in HELLO
+	requiresLogon      bool     // Bolt 5.1+ separates authentication into LOGON
+	logonComplete      bool     // LOGON succeeded on this Bolt connection
+	serverAddress      string   // listener address
+	clientAddress      string   // remote client address
+	currentQuery       string   // most recent RUN statement, for SHOW TRANSACTIONS introspection
+	currentParameters  map[string]any
 	queryStarted       time.Time     // start of the most recent RUN statement
 	running            bool          // the most recent RUN statement has not finished
 	transactionStarted time.Time     // start of the most recent transaction

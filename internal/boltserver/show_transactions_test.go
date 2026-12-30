@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -137,8 +138,84 @@ func TestTransactionIDsAreUnique(t *testing.T) {
 
 func TestShowTransactionsHidesPasswords(t *testing.T) {
 	cs := &connState{running: true}
-	cs.setCurrentQuery("CREATE USER ann SET PASSWORD 'abc'")
+	cs.setCurrentQuery("CREATE USER ann SET PASSWORD 'abc'", nil)
 	if got := connectionMetadata(cs)["currentQuery"]; got != "CREATE USER ann SET PASSWORD ******" {
 		t.Errorf("got %v", got)
 	}
+	cs.setCurrentQuery("CREATE USER ann SET PASSWORD $p", map[string]any{"p": "abc"})
+	if got := connectionMetadata(cs)["parameters"]; !reflect.DeepEqual(got, map[string]any{"p": "******"}) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestShowTransactionsColumns(t *testing.T) {
+	uri, cleanup := startServer(t)
+	defer cleanup()
+	driver := newDriver(t, uri)
+	defer driver.Close()
+	peer := driver.NewSession(neo4j.SessionConfig{})
+	defer peer.Close()
+	tx, err := peer.BeginTransaction()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Close()
+	show := func(prefix string) *neo4j.Record {
+		t.Helper()
+		for _, record := range runQuery(t, driver, prefix+"SHOW TRANSACTIONS YIELD *", nil) {
+			if query := col(t, record, "currentQuery").(string); !strings.Contains(query, "SHOW") {
+				return record
+			}
+		}
+		t.Fatal("the transaction is not listed")
+		return nil
+	}
+	expect := func(record *neo4j.Record, values map[string]any) {
+		t.Helper()
+		for column, want := range values {
+			if got := col(t, record, column); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s is %#v, want %#v", column, got, want)
+			}
+		}
+	}
+
+	record := show("")
+	expect(record, map[string]any{
+		"outerTransactionId": "", "parameters": map[string]any{}, "planner": "", "runtime": "", "indexes": []any{},
+		"currentQueryStartTime": "", "protocol": "bolt", "currentQueryStatus": "", "statusDetails": "", "resourceInformation": map[string]any{},
+		"activeLockCount": int64(0), "currentQueryActiveLockCount": nil, "waitTime": neo4j.Duration{}, "currentQueryElapsedTime": nil,
+		"currentQueryWaitTime": nil, "currentQueryPageHits": nil, "pageHits": int64(0), "initializationStackTrace": "",
+	})
+	want := "database transactionId currentQueryId outerTransactionId connectionId clientAddress username metaData currentQuery parameters " +
+		"planner runtime indexes startTime currentQueryStartTime protocol requestUri status currentQueryStatus statusDetails " +
+		"resourceInformation activeLockCount currentQueryActiveLockCount elapsedTime cpuTime waitTime idleTime currentQueryElapsedTime " +
+		"currentQueryCpuTime currentQueryWaitTime currentQueryIdleTime currentQueryAllocatedBytes allocatedDirectBytes " +
+		"estimatedUsedHeapMemory pageHits pageFaults currentQueryPageHits currentQueryPageFaults initializationStackTrace"
+	if got := strings.Join(record.Keys, " "); got != want {
+		t.Errorf("columns\n got %s\nwant %s", got, want)
+	}
+
+	parameters := map[string]any{"p": map[string]any{"a": []any{int64(1), "x"}}}
+	if _, err := tx.Run("CREATE (n) WITH n UNWIND range(1, 2000) AS x RETURN x, $p", parameters); err != nil {
+		t.Fatal(err)
+	}
+	record = show("CYPHER 25 ")
+	expect(record, map[string]any{
+		"parameters": parameters, "planner": "idp", "runtime": "slotted", "currentQueryStatus": "running", "status": "Running",
+		"activeLockCount": int64(1), "currentQueryWaitTime": neo4j.Duration{}, "currentQueryPageHits": int64(0),
+	})
+	if got := strings.Join(record.Keys, " "); got != want+" currentQueryProgress" {
+		t.Errorf("Cypher 25 has the columns %s", got)
+	}
+	for _, column := range []string{"startTime", "currentQueryStartTime"} {
+		if _, ok := col(t, record, column).(time.Time); !ok {
+			t.Errorf("%s is %T in Cypher 25, want DATETIME", column, col(t, record, column))
+		}
+	}
+	if elapsed, ok := col(t, record, "currentQueryElapsedTime").(neo4j.Duration); !ok || elapsed.Nanos%1e6 != 0 {
+		t.Errorf("currentQueryElapsedTime is %v, want milliseconds", elapsed)
+	}
+
+	runQuery(t, driver, "TERMINATE TRANSACTION $id", map[string]any{"id": col(t, record, "transactionId")})
+	expect(show(""), map[string]any{"status": "Terminated with reason: Status.Code[Neo.ClientError.Transaction.Terminated]"})
 }
