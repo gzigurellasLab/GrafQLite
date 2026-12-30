@@ -3,6 +3,7 @@ package cypher
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 
@@ -289,5 +290,17 @@ func TestStreamScanCollectNoAliasing(t *testing.T) {
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	if !reflect.DeepEqual(ids, []int64{0, 1, 2}) {
 		t.Fatalf("collect(r) IDs: %v, want [0 1 2]", ids)
+	}
+}
+
+func TestReturnAllColumnsOfARelationshipMatch(t *testing.T) {
+	g := graph.New()
+	run(t, g, "CREATE (:A {id: 1})-[:N]->(:B {id: 2})-[:N]->(:B {id: 3})")
+	for _, query := range []string{"MATCH (a)-[r]->(b) RETURN *", "MATCH (b)<-[r:N]-(a) RETURN *", "MATCH (a)-[r:N]->(b:B) RETURN *"} {
+		result := run(t, g, query)
+		columns := slices.Sorted(slices.Values(result.Columns))
+		if len(result.Rows) != 2 || !slices.Equal(columns, []string{"a", "b", "r"}) {
+			t.Errorf("%s returns %d rows of %v, want 2 rows of a, b and r", query, len(result.Rows), result.Columns)
+		}
 	}
 }

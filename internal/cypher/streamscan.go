@@ -235,7 +235,7 @@ func detectStreamShape(q *Query) (rc ReturnClause, n0 NodeElem, re RelElem, n2 N
 	}
 	// Every projection item must be a single top-level aggregate -> one group, no keys.
 	projection := rc.Projection
-	if projection.Distinct || projection.GroupBySet || projection.GroupByAll || len(projection.GroupBy) != 0 || projection.Order != nil || projection.Skip != nil || projection.Limit != nil || projection.Where != nil || !isPureAggregate(projection) {
+	if projection.Distinct || projection.GroupBySet || projection.GroupByAll || len(projection.GroupBy) != 0 || projection.Order != nil || projection.Skip != nil || projection.Limit != nil || projection.Where != nil || projection.Star || !isPureAggregate(projection) {
 		return rc, n0, re, n2, dir, false
 	}
 	switch re.Dir {
