@@ -74,3 +74,22 @@ func TestDeprecatedSyntaxInCypher25(t *testing.T) {
 		t.Errorf("description %q, want %q", subquery["description"], want)
 	}
 }
+
+func TestProcedureOutputWarnings(t *testing.T) {
+	const warning = "warn: procedure or function execution warning. Execution of the procedure %s() generated the warning " +
+		"The field `propertyTypes` will change output format in the next major version."
+	nodes, relationships := fmt.Sprintf(warning, "db.schema.nodeTypeProperties"), fmt.Sprintf(warning, "db.schema.relTypeProperties")
+	for query, want := range map[string][]string{
+		"CALL db.schema.nodeTypeProperties()": {"01N62 0 " + nodes},
+		"CALL db.schema.relTypeProperties() YIELD relType CALL db.schema.nodeTypeProperties() YIELD nodeType RETURN 1": {"01N62 0 " + relationships, "01N62 49 " + nodes},
+		"CYPHER 25 CALL db.schema.nodeTypeProperties()":                                                                nil,
+	} {
+		if got := deprecationsIn(t, query, "5"); !slices.Equal(got, want) {
+			t.Errorf("%s\n got %q\nwant %q", query, got, want)
+		}
+	}
+	status := DeprecationWarnings(mustParse(t, "CALL db.schema.nodeTypeProperties()"), "5")[0].(map[string]any)
+	if status["neo4j_code"] != "Neo.ClientNotification.Procedure.ProcedureWarning" || status["diagnostic_record"].(map[string]any)["_classification"] != "GENERIC" {
+		t.Errorf("got %v", status)
+	}
+}
