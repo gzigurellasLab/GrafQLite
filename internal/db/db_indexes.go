@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -444,86 +446,65 @@ func (d *DB) dropConstraint(name string, ifExists bool) (bool, error) {
 func (d *DB) showConstraints() *cypher.Result {
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
-	cols := []string{"id", "name", "type", "entityType", "labelsOrTypes", "properties", "ownedIndex", "propertyType", "indexType", "options"}
-	graphTypeRows := graphTypeConstraintRows(d.graphType)
-	if len(d.graphType.Nodes)+len(d.graphType.Relationships)+len(d.graphType.Constraints) > 0 {
-		// These graph-type metadata columns are the modern SHOW CONSTRAINTS
-		// surface. Keep legacy databases without a graph type on their existing
-		// Community-compatible column set.
-		cols = append(cols, "enforcedLabel", "classification", "createStatement")
+	columns := []string{"id", "name", "type", "entityType", "labelsOrTypes", "properties", "ownedIndex", "propertyType", "options", "createStatement"}
+	graphTyped := len(d.graphType.Nodes)+len(d.graphType.Relationships)+len(d.graphType.Constraints) > 0
+	if graphTyped {
+		columns = slices.Insert(columns, 6, "enforcedLabel", "classification")
 	}
-	res := &cypher.Result{Columns: cols}
+	var rows [][]any
 	for i, c := range d.constraints {
-		typ := c.Kind
-		if typ == "" {
-			typ = "PROPERTY_UNIQUENESS"
+		kind := c.Kind
+		if normalizedConstraintKind(kind) == "NODE_UNIQUENESS" {
+			kind = "UNIQUENESS"
 		}
-		if typ == "NODE_UNIQUENESS" {
-			typ = "UNIQUENESS"
-		}
-		propertyType := any(nil)
+		row := []any{int64(i), c.Name, kind, normalizedConstraintEntity(c.EntityType), []any{c.Label}, anyStrings(constraintProperties(c)), nil, nil, nil, nil}
 		if c.ValueType != "" {
-			propertyType = c.ValueType
+			row[7] = c.ValueType
 		}
-		properties := c.Properties
-		if len(properties) == 0 {
-			properties = []string{c.Property}
+		if options := constraintShowOptions(c); options != nil {
+			row[6], row[8] = c.Name, options
 		}
-		entityType := c.EntityType
-		if entityType == "" {
-			entityType = "NODE"
+		row[9] = showConstraintCreateStatement(c)
+		if graphTyped {
+			row = slices.Insert(row, 6, any(nil), any(nil))
 		}
-		options := constraintShowOptions(c)
-		ownedIndex := any(nil)
-		if options != nil {
-			ownedIndex = c.Name
-			if c.Name == "" {
-				ownedIndex = nil
-			}
-		}
-		if options == nil {
-			options = map[string]any{}
-		}
-		row := []any{int64(i), c.Name, typ, entityType, []any{c.Label}, properties, ownedIndex, propertyType, "RANGE", options}
-		if len(cols) > 10 {
-			row = append(row, nil, nil, nil)
-		}
-		res.Rows = append(res.Rows, row)
-		res.RawRows = append(res.RawRows, row)
+		rows = append(rows, row)
 	}
-	for i, constraint := range graphTypeRows {
-		var propertyType, enforcedLabel, createStatement any
-		if constraint.propertyType != "" {
-			propertyType = constraint.propertyType
+	for i, c := range graphTypeConstraintRows(d.graphType) {
+		var properties, options any
+		if c.properties != nil {
+			properties = anyStrings(c.properties)
 		}
-		if constraint.enforcedLabel != "" {
-			enforcedLabel = constraint.enforcedLabel
+		if c.options != nil {
+			options = cloneGraphTypeOptions(c.options)
 		}
-		if constraint.createStatement != "" {
-			createStatement = constraint.createStatement
-		}
-		options := cloneGraphTypeOptions(constraint.options)
-		if options == nil {
-			options = map[string]any{}
-		}
-		var properties any
-		if constraint.properties != nil {
-			values := make([]any, len(constraint.properties))
-			for index, property := range constraint.properties {
-				values[index] = property
-			}
-			properties = values
-		}
-		row := []any{
-			int64(len(d.constraints) + i), constraint.name, constraint.kind,
-			constraint.entityType, []any{constraint.element}, properties, nil,
-			propertyType, nil, options, enforcedLabel,
-			constraint.classification, createStatement,
-		}
-		res.Rows = append(res.Rows, row)
-		res.RawRows = append(res.RawRows, row)
+		rows = append(rows, []any{
+			int64(len(d.constraints) + i), c.name, c.kind, c.entityType, []any{c.element}, properties,
+			nullIfEmpty(c.enforcedLabel), c.classification, nil, nullIfEmpty(c.propertyType), options, nullIfEmpty(c.createStatement),
+		})
 	}
-	return res
+	return schemaTable(columns, rows)
+}
+
+func nullIfEmpty(text string) any {
+	if text == "" {
+		return nil
+	}
+	return text
+}
+
+func anyStrings(texts []string) []any {
+	values := make([]any, len(texts))
+	for i, text := range texts {
+		values[i] = text
+	}
+	return values
+}
+
+// schemaTable orders the rows by the name in their second column.
+func schemaTable(columns []string, rows [][]any) *cypher.Result {
+	slices.SortStableFunc(rows, func(a, b []any) int { return strings.Compare(a[1].(string), b[1].(string)) })
+	return &cypher.Result{Columns: columns, Rows: rows, RawRows: rows}
 }
 
 func (d *DB) createIndex(idx propertyIndex) (string, error) {
@@ -805,139 +786,215 @@ func (d *DB) dropAnyIndex(name string, ifExists bool) (bool, error) {
 func (d *DB) showIndexes() *cypher.Result {
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
-	cols := []string{"id", "name", "state", "populationPercent", "type", "entityType", "labelsOrTypes", "properties", "indexProvider", "owningConstraint", "options", "failureMessage"}
-	res := &cypher.Result{Columns: cols}
-	for i, idx := range d.indexes {
-		entityType := idx.EntityType
+	columns := []string{"id", "name", "state", "populationPercent", "type", "entityType", "labelsOrTypes", "properties", "indexProvider", "owningConstraint", "lastRead", "readCount", "trackedSince", "options", "failureMessage", "createStatement"}
+	var rows [][]any
+	add := func(name, kind, entityType string, entities, properties []string, provider string, config map[string]any) []any {
 		if entityType == "" {
 			entityType = "NODE"
 		}
-		labelsOrTypes := []any{idx.Label}
-		if entityType == "RELATIONSHIP" {
-			labelsOrTypes = []any{idx.RelationshipType}
+		if config == nil {
+			config = map[string]any{}
 		}
-		indexType := idx.Type
-		if indexType == "" {
-			indexType = "RANGE"
+		var labelsOrTypes, propertyNames any
+		if kind != "LOOKUP" {
+			labelsOrTypes, propertyNames = anyStrings(entities), anyStrings(properties)
 		}
-		provider := "range-1.0"
-		if indexType == "TEXT" {
-			provider = "text-2.0"
-		} else if indexType == "POINT" {
-			provider = "point-1.0"
+		options := map[string]any{"indexConfig": config, "indexProvider": provider}
+		row := []any{
+			int64(len(rows)), name, "ONLINE", float64(100), kind, entityType, labelsOrTypes, propertyNames, provider,
+			nil, nil, nil, nil, options, "", showIndexCreateStatement(name, kind, entityType, entities, properties, config),
+		}
+		rows = append(rows, row)
+		return row
+	}
+	for _, idx := range d.indexes {
+		kind := idx.Type
+		if kind == "" {
+			kind = "RANGE"
+		}
+		entity := idx.Label
+		if idx.EntityType == "RELATIONSHIP" {
+			entity = idx.RelationshipType
 		}
 		properties := idx.Properties
 		if len(properties) == 0 {
 			properties = []string{idx.Property}
 		}
-		propertyValues := make([]any, len(properties))
-		for propertyIndex, property := range properties {
-			propertyValues[propertyIndex] = property
-		}
-		options := map[string]any{}
-		if len(idx.IndexConfig) > 0 {
-			options["indexConfig"] = cloneIndexConfig(idx.IndexConfig)
-		}
-		row := []any{int64(i), idx.Name, "ONLINE", float64(100), indexType, entityType, labelsOrTypes, propertyValues, provider, nil, options, nil}
-		res.Rows = append(res.Rows, row)
-		res.RawRows = append(res.RawRows, row)
+		provider := map[string]string{"RANGE": "range-1.0", "TEXT": "text-2.0", "POINT": "point-1.0"}[kind]
+		add(idx.Name, kind, idx.EntityType, []string{entity}, properties, provider, cloneIndexConfig(idx.IndexConfig))
 	}
-	for i, idx := range d.fulltext {
-		config := map[string]any{}
-		if idx.Analyzer != "" {
-			config["fulltext.analyzer"] = idx.Analyzer
+	for _, idx := range d.fulltext {
+		analyzer := idx.Analyzer
+		if analyzer == "" {
+			analyzer = defaultFulltextAnalyzer
 		}
-		// Neo4j accepts and applies this full-text index option, but the
-		// SHOW INDEXES catalog omits it even when true. Keep it in the durable
-		// index definition for execution and backup/restore; do not expose it in
-		// the SHOW projection.
-		entityType := idx.EntityType
-		if entityType == "" {
-			entityType = "NODE"
+		entities := idx.Labels
+		if idx.EntityType == "RELATIONSHIP" {
+			entities = idx.RelationshipTypes
 		}
-		labelsOrTypes := append([]string(nil), idx.Labels...)
-		if entityType == "RELATIONSHIP" {
-			labelsOrTypes = append([]string(nil), idx.RelationshipTypes...)
-		}
-		row := []any{int64(len(d.indexes) + i), idx.Name, "ONLINE", float64(100), "FULLTEXT", entityType, labelsOrTypes, append([]string(nil), idx.Properties...), "fulltext-1.0", nil, map[string]any{"indexConfig": config}, nil}
-		res.Rows = append(res.Rows, row)
-		res.RawRows = append(res.RawRows, row)
+		add(idx.Name, "FULLTEXT", idx.EntityType, entities, idx.Properties, "fulltext-1.0", map[string]any{
+			"fulltext.analyzer": analyzer, "fulltext.eventually_consistent": idx.EventuallyConsistent,
+		})
 	}
-	for i, idx := range d.vector {
-		config := map[string]any{}
-		if idx.Dimensions > 0 {
-			config["vector.dimensions"] = int64(idx.Dimensions)
+	for _, idx := range d.vector {
+		entities := idx.Labels
+		if len(entities) == 0 && idx.Label != "" {
+			entities = []string{idx.Label}
 		}
-		if idx.Similarity != "" && idx.Similarity != "cosine" {
-			config["vector.similarity_function"] = idx.Similarity
-		}
-		if idx.QuantizationEnabled != nil {
-			config["vector.quantization.enabled"] = *idx.QuantizationEnabled
-		}
-		if idx.QuantizationType != "" {
-			config["vector.quantization.type"] = strings.ToUpper(idx.QuantizationType)
-		}
-		if idx.DefaultSearchExpansionFactor > 0 {
-			config["vector.default_search_expansion_factor"] = idx.DefaultSearchExpansionFactor
-		}
-		if idx.HNSWM > 0 {
-			config["vector.hnsw.m"] = int64(idx.HNSWM)
-		}
-		if idx.HNSWEFConstruction > 0 {
-			config["vector.hnsw.ef_construction"] = int64(idx.HNSWEFConstruction)
-		}
-		entityType := idx.EntityType
-		if entityType == "" {
-			entityType = "NODE"
-		}
-		labelsOrTypes := append([]string(nil), idx.Labels...)
-		if len(labelsOrTypes) == 0 && idx.Label != "" {
-			labelsOrTypes = []string{idx.Label}
-		}
-		if entityType == "RELATIONSHIP" {
-			labelsOrTypes = append([]string(nil), idx.RelationshipTypes...)
+		if idx.EntityType == "RELATIONSHIP" {
+			entities = idx.RelationshipTypes
 		}
 		properties := append([]string{idx.Property}, idx.FilterProperties...)
-		row := []any{int64(len(d.indexes) + len(d.fulltext) + i), idx.Name, "ONLINE", float64(100), "VECTOR", entityType, labelsOrTypes, properties, "vector-1.0", nil, map[string]any{"indexConfig": config}, nil}
-		res.Rows = append(res.Rows, row)
-		res.RawRows = append(res.RawRows, row)
+		add(idx.Name, "VECTOR", idx.EntityType, entities, properties, "vector-2.0", showVectorIndexConfig(idx))
 	}
-	for i, idx := range d.lookupIndexes {
-		row := []any{int64(len(d.indexes) + len(d.fulltext) + len(d.vector) + i),
-			idx.Name, "ONLINE", float64(100), "LOOKUP", idx.EntityType, nil, nil,
-			"token-lookup-1.0", nil, map[string]any{}, nil}
-		res.Rows = append(res.Rows, row)
-		res.RawRows = append(res.RawRows, row)
+	for _, idx := range d.lookupIndexes {
+		add(idx.Name, "LOOKUP", idx.EntityType, nil, nil, "token-lookup-1.0", nil)
 	}
-	// Neo4j exposes the range indexes owned by uniqueness and node-key
-	// constraints in SHOW INDEXES as well. Keep these catalog rows derived from
-	// the persisted constraint catalog; they are not independently droppable.
-	for i, constraint := range d.constraints {
-		if constraint.Kind != "PROPERTY_UNIQUENESS" && constraint.Kind != "NODE_UNIQUENESS" && constraint.Kind != "RELATIONSHIP_UNIQUENESS" && constraint.Kind != "NODE_KEY" && constraint.Kind != "RELATIONSHIP_KEY" {
+	// Neo4j also shows the range indexes that uniqueness and key constraints
+	// own. They are derived from the constraints and cannot be dropped alone.
+	for _, constraint := range d.constraints {
+		options := constraintShowOptions(constraint)
+		if options == nil {
 			continue
 		}
-		entityType := constraint.EntityType
-		if entityType == "" {
-			entityType = "NODE"
-		}
-		properties := constraint.Properties
-		if len(properties) == 0 {
-			properties = []string{constraint.Property}
-		}
-		labelsOrTypes := []any{constraint.Label}
-		if entityType == "RELATIONSHIP" {
-			labelsOrTypes = []any{constraint.Label}
-		}
-		propertyValues := make([]any, len(properties))
-		for j, property := range properties {
-			propertyValues[j] = property
-		}
-		options := constraintBackingIndexConfig(constraint)
-		row := []any{int64(len(d.indexes) + len(d.fulltext) + len(d.vector) + len(d.lookupIndexes) + i), constraint.Name, "ONLINE", float64(100), "RANGE", entityType, labelsOrTypes, propertyValues, "range-1.0", constraint.Name, options, nil}
-		res.Rows = append(res.Rows, row)
-		res.RawRows = append(res.RawRows, row)
+		config, _ := options["indexConfig"].(map[string]any)
+		row := add(constraint.Name, "RANGE", constraint.EntityType, []string{constraint.Label}, constraintProperties(constraint), options["indexProvider"].(string), config)
+		row[9], row[15] = constraint.Name, showConstraintCreateStatement(constraint)
 	}
-	return res
+	return schemaTable(columns, rows)
+}
+
+const (
+	defaultFulltextAnalyzer         = "standard-no-stop-words"
+	defaultVectorHNSWM              = 16
+	defaultVectorHNSWEFConstruction = 100
+)
+
+func showVectorIndexConfig(idx graph.VectorIndex) map[string]any {
+	config := map[string]any{
+		"vector.similarity_function":  "COSINE",
+		"vector.hnsw.m":               int64(defaultVectorHNSWM),
+		"vector.hnsw.ef_construction": int64(defaultVectorHNSWEFConstruction),
+	}
+	if idx.Similarity != "" {
+		config["vector.similarity_function"] = strings.ToUpper(idx.Similarity)
+	}
+	if idx.HNSWM > 0 {
+		config["vector.hnsw.m"] = int64(idx.HNSWM)
+	}
+	if idx.HNSWEFConstruction > 0 {
+		config["vector.hnsw.ef_construction"] = int64(idx.HNSWEFConstruction)
+	}
+	if idx.Dimensions > 0 {
+		config["vector.dimensions"] = int64(idx.Dimensions)
+	}
+	if idx.DefaultSearchExpansionFactor > 0 {
+		config["vector.default_search_expansion_factor"] = idx.DefaultSearchExpansionFactor
+	}
+	if idx.QuantizationType != "" {
+		config["vector.quantization.type"] = strings.ToUpper(idx.QuantizationType)
+	}
+	if idx.QuantizationEnabled != nil {
+		config["vector.quantization.enabled"] = *idx.QuantizationEnabled
+	} else if idx.QuantizationType == "" {
+		config["vector.quantization.enabled"] = true
+	}
+	return config
+}
+
+// showIndexCreateStatement writes the command that creates an index in the
+// form that Neo4j shows: all names quoted and all settings listed.
+func showIndexCreateStatement(name, kind, entityType string, entities, properties []string, config map[string]any) string {
+	variable, tokens := "n", "labels"
+	if entityType == "RELATIONSHIP" {
+		variable, tokens = "r", "type"
+	}
+	head := "CREATE " + kind + " INDEX " + quoteCypherName(name) + " FOR " + showSchemaPattern(entityType, entities)
+	references := showPropertyReferences(variable, properties)
+	switch {
+	case kind == "LOOKUP":
+		return head + " ON EACH " + tokens + "(" + variable + ")"
+	case kind == "FULLTEXT":
+		head += " ON EACH [" + strings.Join(references, ", ") + "]"
+	case kind == "VECTOR" && len(references) > 1:
+		head += " ON (" + references[0] + ") WITH [" + strings.Join(references[1:], ", ") + "]"
+	default:
+		head += " ON (" + strings.Join(references, ", ") + ")"
+	}
+	if len(config) == 0 {
+		return head
+	}
+	settings := make([]string, 0, len(config))
+	for _, key := range slices.Sorted(maps.Keys(config)) {
+		settings = append(settings, quoteCypherName(key)+": "+showSettingLiteral(config[key]))
+	}
+	return head + " OPTIONS {indexConfig: {" + strings.Join(settings, ",") + "}}"
+}
+
+func showConstraintCreateStatement(c uniqueConstraint) string {
+	entityType, variable := normalizedConstraintEntity(c.EntityType), "n"
+	if entityType == "RELATIONSHIP" {
+		variable = "r"
+	}
+	requirement := ""
+	switch kind := normalizedConstraintKind(c.Kind); {
+	case strings.HasSuffix(kind, "_UNIQUENESS"):
+		requirement = "UNIQUE"
+	case strings.HasSuffix(kind, "_KEY"):
+		requirement = entityType + " KEY"
+	case strings.HasSuffix(kind, "_EXISTENCE"):
+		requirement = "NOT NULL"
+	default:
+		requirement = ":: " + c.ValueType
+	}
+	return "CREATE CONSTRAINT " + quoteCypherName(c.Name) + " FOR " + showSchemaPattern(entityType, []string{c.Label}) +
+		" REQUIRE (" + strings.Join(showPropertyReferences(variable, constraintProperties(c)), ", ") + ") IS " + requirement
+}
+
+func showSchemaPattern(entityType string, entities []string) string {
+	names := make([]string, len(entities))
+	for i, entity := range entities {
+		names[i] = quoteCypherName(entity)
+	}
+	tokens := strings.Join(names, "|")
+	if tokens != "" {
+		tokens = ":" + tokens
+	}
+	if entityType == "RELATIONSHIP" {
+		return "()-[r" + tokens + "]-()"
+	}
+	return "(n" + tokens + ")"
+}
+
+func showPropertyReferences(variable string, properties []string) []string {
+	references := make([]string, len(properties))
+	for i, property := range properties {
+		references[i] = variable + "." + quoteCypherName(property)
+	}
+	return references
+}
+
+func showSettingLiteral(value any) string {
+	switch value := value.(type) {
+	case string:
+		return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(value) + "'"
+	case float64:
+		return cypher.FormatFloat(value)
+	case []any:
+		parts := make([]string, len(value))
+		for i, item := range value {
+			parts[i] = showSettingLiteral(item)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case []float64:
+		parts := make([]string, len(value))
+		for i, item := range value {
+			parts[i] = showSettingLiteral(item)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	default:
+		return fmt.Sprint(value)
+	}
 }
 
 // IndexNames returns a sorted snapshot of every schema index name visible in

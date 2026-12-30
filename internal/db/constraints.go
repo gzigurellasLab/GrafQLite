@@ -989,6 +989,7 @@ func constraintStatement(src string) (uniqueConstraint, bool, error) {
 		if err := validateConstraintAliasBindings(src); err != nil {
 			return uniqueConstraint{}, true, err
 		}
+		src = constraintSinglePropertyRE.ReplaceAllString(src, "REQUIRE $1 ")
 	}
 	if m := createRelationshipKeyConstraintRE.FindStringSubmatch(src); m != nil {
 		properties := []string{}
@@ -1066,6 +1067,7 @@ func constraintStatement(src string) (uniqueConstraint, bool, error) {
 var (
 	constraintStatementPrefixRE = regexp.MustCompile(constraintCreatePrefix)
 	constraintRequireKeywordRE  = regexp.MustCompile(`(?is)\bREQUIRE\b`)
+	constraintSinglePropertyRE  = regexp.MustCompile(`(?is)\bREQUIRE\s*\(\s*(` + schemaIndexIdentifier + `\s*\.\s*` + schemaIndexIdentifier + `)\s*\)`)
 	constraintNodeBindingRE     = regexp.MustCompile(`(?is)\bFOR\s*\(\s*(` + schemaIndexIdentifier + `)\s*(?::|\bIS\b)\s*` + schemaIndexIdentifier)
 	constraintRelBindingRE      = regexp.MustCompile(`(?is)\bFOR\s*\(\s*\)\s*-\[\s*(` + schemaIndexIdentifier + `)\s*(?::|\bIS\b)\s*` + schemaIndexIdentifier)
 	constraintPropertyRefRE     = regexp.MustCompile(`(?is)(` + schemaIndexIdentifier + `)\s*\.\s*` + schemaIndexIdentifier)

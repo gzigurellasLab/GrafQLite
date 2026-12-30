@@ -1397,13 +1397,9 @@ Schema/index differential refresh (2026-10-14): `schema_parity.py` passes
 against Neo4j Enterprise 2026.09.0 with GrafQLite served from one standalone
 `.gqlite`, covering index/constraint catalog shape, accepted and rejected
 schema forms, notifications, and the configured point/vector/full-text cases.
-The oracle omits `fulltext.eventually_consistent` from `SHOW INDEXES` on this
-Enterprise release as well as on the Community versions already tested. A
-direct-Bolt mismatch found on 2026-10-15 is now fixed: GrafQLite continues to
-persist the setting and use it for the index, but omits it from the `SHOW`
-projection to match Neo4j. The regression verifies the durable setting after
-reopen while asserting the option is absent from `SHOW INDEXES`; the schema
-differential now treats any mismatch as a failure.
+Neo4j 5.26.31 shows `fulltext.eventually_consistent` in the options of
+`SHOW INDEXES`, and so does GrafQLite. `TestShowIndexesAndConstraintsLikeNeo4j`
+has the columns, the effective settings and the create statements.
 Constraint-creation error differential (2026-10-14):
 `TestRelationshipConstraintGQLErrorsMatchNeo4jEnterprise` compares schema
 creation failures and runtime violations over Bolt against Neo4j Enterprise

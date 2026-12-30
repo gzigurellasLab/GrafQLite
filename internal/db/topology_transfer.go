@@ -375,7 +375,7 @@ func snapshotRemoteSchema(alias remoteAlias, database string) (topologySchemaSna
 	schema := topologySchemaSnapshot{}
 	queryAlias := alias
 	queryAlias.Password = append([]byte(nil), alias.Password...)
-	constraints, err := queryAlias.query("SHOW CONSTRAINTS", nil)
+	constraints, err := queryAlias.query("SHOW CONSTRAINTS YIELD *", nil)
 	if err != nil {
 		return schema, fmt.Errorf("read schema constraints from remote database %q: %w", database, err)
 	}
@@ -449,7 +449,7 @@ func snapshotRemoteSchema(alias remoteAlias, database string) (topologySchemaSna
 			}
 			schema.fulltext = append(schema.fulltext, index)
 		case "VECTOR":
-			index := graph.VectorIndex{Name: name, EntityType: entityType, Property: properties[0]}
+			index := graph.VectorIndex{Name: name, EntityType: entityType, Property: properties[0], FilterProperties: properties[1:]}
 			if strings.EqualFold(entityType, "RELATIONSHIP") {
 				index.RelationshipTypes = entities
 			} else {
@@ -912,6 +912,9 @@ func topologySchemaStatements(schema topologySchemaSnapshot) ([]string, error) {
 	fulltext := append([]graph.FulltextIndex(nil), schema.fulltext...)
 	sort.Slice(fulltext, func(i, j int) bool { return fulltext[i].Name < fulltext[j].Name })
 	for _, index := range fulltext {
+		if index.Analyzer == defaultFulltextAnalyzer {
+			index.Analyzer = ""
+		}
 		statement, err := topologyFulltextIndexStatement(index)
 		if err != nil {
 			return nil, err
@@ -921,13 +924,29 @@ func topologySchemaStatements(schema topologySchemaSnapshot) ([]string, error) {
 	vector := append([]graph.VectorIndex(nil), schema.vector...)
 	sort.Slice(vector, func(i, j int) bool { return vector[i].Name < vector[j].Name })
 	for _, index := range vector {
-		statement, err := topologyVectorIndexStatement(index)
+		statement, err := topologyVectorIndexStatement(withoutDefaultVectorSettings(index))
 		if err != nil {
 			return nil, err
 		}
 		statements = append(statements, statement)
 	}
 	return statements, nil
+}
+
+// withoutDefaultVectorSettings makes an index from SHOW INDEXES, which lists
+// all settings, equal to one that was created without them.
+func withoutDefaultVectorSettings(index graph.VectorIndex) graph.VectorIndex {
+	if index.HNSWM == defaultVectorHNSWM {
+		index.HNSWM = 0
+	}
+	if index.HNSWEFConstruction == defaultVectorHNSWEFConstruction {
+		index.HNSWEFConstruction = 0
+	}
+	if index.QuantizationEnabled != nil && *index.QuantizationEnabled {
+		index.QuantizationEnabled = nil
+	}
+	index.Similarity = strings.ToLower(index.Similarity)
+	return index
 }
 
 func topologyConstraintIsGraphTypeSerializable(constraint uniqueConstraint) bool {
@@ -1125,10 +1144,10 @@ func topologyVectorIndexStatement(index graph.VectorIndex) (string, error) {
 		options["vector.quantization.type"] = index.QuantizationType
 	}
 	if index.HNSWM > 0 {
-		options["vector.hnsw_m"] = index.HNSWM
+		options["vector.hnsw.m"] = index.HNSWM
 	}
 	if index.HNSWEFConstruction > 0 {
-		options["vector.hnsw_ef_construction"] = index.HNSWEFConstruction
+		options["vector.hnsw.ef_construction"] = index.HNSWEFConstruction
 	}
 	if len(options) > 0 {
 		config, err := topologyCypherLiteral(options)
