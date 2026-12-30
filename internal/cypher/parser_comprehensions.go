@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -35,22 +36,13 @@ func (p *parser) parseSubquery(kind string) (Expr, error) {
 	}
 	var clauses []Clause
 	var err error
-	if p.at(tLParen) {
-		// A bare pattern body is an implicit MATCH: exists { (n)-->() }, with an
-		// optional trailing WHERE applied to that match.
-		pat, err := p.parsePattern()
-		if err != nil {
+	if kind != "collect" && p.atGraphPattern() {
+		// The body may leave out MATCH: EXISTS { (n)-->() WHERE ... }.
+		var match Clause
+		if match, err = p.parseMatch(false); err != nil {
 			return nil, err
 		}
-		mc := MatchClause{Patterns: []Pattern{pat}}
-		if p.atKw("where") {
-			p.pos++
-			mc.Where, err = p.parseExpr()
-			if err != nil {
-				return nil, err
-			}
-		}
-		clauses = []Clause{mc}
+		clauses = []Clause{match}
 	} else {
 		clauses, err = p.parseSubqueryBody(strings.ToUpper(kind), nil, true)
 		if err != nil {
@@ -67,6 +59,21 @@ func (p *parser) parseSubquery(kind string) (Expr, error) {
 		return nil, fmt.Errorf("cypher: %s subquery cannot end with FINISH", kind)
 	}
 	return SubqueryExpr{Kind: kind, Clauses: clauses}, nil
+}
+
+// atGraphPattern reports whether the pattern of a MATCH is next, and not a clause.
+func (p *parser) atGraphPattern() bool {
+	if p.at(tLParen) || p.at(tIdent) && p.peekN(1).kind == tEq {
+		return true
+	}
+	if _, ok := p.legacyShortestPathSelector(); ok {
+		return true
+	}
+	return slices.ContainsFunc([]string{
+		"any", "all", "shortest", // path selectors
+		"acyclic", "trail", "walk", // path modes
+		"different", "repeatable", // match modes
+	}, p.atKw)
 }
 
 // parseReduce parses reduce(acc = init, x IN list | expr). The opening '('
