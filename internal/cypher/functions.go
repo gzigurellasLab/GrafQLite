@@ -271,15 +271,11 @@ func evalPatternComp(r row, c *EvalCtx, pc PatternCompExpr) (any, error) {
 				continue
 			}
 		}
-		if pc.Result != nil {
-			v, err := evalExpr(fr.r, c, pc.Result)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, v)
-		} else {
-			out = append(out, PathValue(append([]any(nil), fr.path...)))
+		v, err := evalExpr(fr.r, c, pc.Result)
+		if err != nil {
+			return nil, err
 		}
+		out = append(out, v)
 	}
 	return out, nil
 }
