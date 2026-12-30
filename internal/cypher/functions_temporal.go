@@ -2,7 +2,6 @@ package cypher
 
 import (
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -184,30 +183,15 @@ func fnDateTimeFromEpoch(args []any) (any, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("cypher: fromepoch() takes two arguments")
 	}
-	if args[0] == nil || args[1] == nil {
-		return nil, nil
-	}
-	seconds, ok := toFloat(args[0])
-	if !ok {
-		return nil, fmt.Errorf("cypher: datetime.fromEpoch() seconds must be a number, got %s", describe(args[0]))
-	}
-	nanoseconds, ok := toFloat(args[1])
-	if !ok {
-		return nil, fmt.Errorf("cypher: datetime.fromEpoch() nanoseconds must be a number, got %s", describe(args[1]))
-	}
-	sec, nsec, err := splitEpochUnits(seconds, 1)
+	numbers, err := epochNumbers("datetime.fromepoch", args)
 	if err != nil {
-		return nil, fmt.Errorf("cypher: datetime.fromEpoch() seconds: %w", err)
+		return nil, err
 	}
-	adjustmentSeconds, adjustmentNanos, err := splitEpochUnits(nanoseconds, 1e9)
-	if err != nil {
-		return nil, fmt.Errorf("cypher: datetime.fromEpoch() nanoseconds: %w", err)
+	seconds, nanoseconds := numbers[0], numbers[1]
+	if nanoseconds < 0 || nanoseconds > 999_999_999 {
+		return nil, argumentError("Invalid nanosecond: %d", nanoseconds)
 	}
-	sec, ok = addInt64Checked(sec, adjustmentSeconds)
-	if !ok {
-		return nil, fmt.Errorf("cypher: datetime.fromEpoch() value is outside the supported range")
-	}
-	return DateTimeValue{t: time.Unix(sec, nsec+adjustmentNanos).UTC()}, nil
+	return epochDateTime(seconds, nanoseconds)
 }
 
 // fnDateTimeFromEpochMillis builds a UTC zoned date-time from epoch milliseconds:
@@ -216,42 +200,39 @@ func fnDateTimeFromEpochMillis(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: fromepochmillis() takes one argument")
 	}
-	if args[0] == nil {
-		return nil, nil
-	}
-	millis, ok := toFloat(args[0])
-	if !ok {
-		return nil, fmt.Errorf("cypher: datetime.fromEpochMillis() milliseconds must be a number, got %s", describe(args[0]))
-	}
-	sec, nsec, err := splitEpochUnits(millis, 1e3)
+	numbers, err := epochNumbers("datetime.fromepochmillis", args)
 	if err != nil {
-		return nil, fmt.Errorf("cypher: datetime.fromEpochMillis(): %w", err)
+		return nil, err
 	}
-	return DateTimeValue{t: time.Unix(sec, nsec).UTC()}, nil
+	return DateTimeValue{t: time.UnixMilli(numbers[0]).UTC()}, nil
 }
 
-// splitEpochUnits converts a finite count of units into whole seconds and a
-// sub-second nanosecond adjustment. Fractional values are truncated at the
-// nanosecond boundary, matching the precision of temporal instants.
-func splitEpochUnits(value, unitsPerSecond float64) (int64, int64, error) {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return 0, 0, fmt.Errorf("value must be finite")
+// epochNumbers returns the arguments, which must be INTEGER values. A FLOAT and
+// null have the error of a wrong call, and other types have a type error.
+func epochNumbers(function string, args []any) ([]int64, error) {
+	numbers := make([]int64, len(args))
+	for i, arg := range args {
+		switch arg := arg.(type) {
+		case int64:
+			numbers[i] = arg
+		case nil, float64:
+			return nil, &CallError{fmt.Sprintf("Invalid call signature for %s(): the argument was %s", function, typeName(arg))}
+		default:
+			return nil, typeError("Can't coerce `%s` to Number", typeName(arg))
+		}
 	}
-	seconds := math.Trunc(value / unitsPerSecond)
-	// float64(math.MaxInt64) rounds up to 2^63, so use explicit power-of-two bounds.
-	if seconds < -math.Ldexp(1, 63) || seconds >= math.Ldexp(1, 63) {
-		return 0, 0, fmt.Errorf("value is outside the supported range")
-	}
-	remainder := value - seconds*unitsPerSecond
-	nanos := math.Trunc(remainder * (1e9 / unitsPerSecond))
-	return int64(seconds), int64(nanos), nil
+	return numbers, nil
 }
 
-func addInt64Checked(a, b int64) (int64, bool) {
-	if b > 0 && a > math.MaxInt64-b || b < 0 && a < math.MinInt64-b {
-		return 0, false
+// epochDateTime returns an instant in UTC, if its year is one that a DATETIME
+// can have.
+func epochDateTime(seconds, nanoseconds int64) (any, error) {
+	first := time.Date(-maxTemporalYear, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	last := time.Date(maxTemporalYear, 12, 31, 23, 59, 59, 0, time.UTC).Unix()
+	if seconds < first || seconds > last {
+		return nil, argumentError("Instant exceeds minimum or maximum instant")
 	}
-	return a + b, true
+	return DateTimeValue{t: time.Unix(seconds, nanoseconds).UTC()}, nil
 }
 
 func fnDurationBetween(args []any) (any, error) {

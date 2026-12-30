@@ -340,10 +340,7 @@ func TestCompatibilityMetadataAndWireValueHelpers(t *testing.T) {
 			t.Fatalf("invalid additive property delta = %#v, %v", value, ok)
 		}
 	}
-	seconds, nanos, err := splitEpochUnits(float64(7.5), 1)
-	if err != nil || seconds != 7 || nanos != 500_000_000 {
-		t.Fatalf("epoch unit split = (%d, %d, %v)", seconds, nanos, err)
-	}
+
 }
 
 func TestCompatibilitySchemaAndFulltextHelpers(t *testing.T) {

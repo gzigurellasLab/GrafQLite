@@ -36,9 +36,13 @@ func fnTemporalClock(ctx *EvalCtx, name string, args []any) (any, error) {
 		if args[0] == nil {
 			return nil, nil
 		}
-		location, ok := timezoneFromValue(args[0])
+		zone, ok := args[0].(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: %s() timezone must be a valid timezone string", name)
+			return nil, &CallError{fmt.Sprintf("Invalid call signature for %s(): the argument was %s", name, typeName(args[0]))}
+		}
+		location, err := temporalZone(zone)
+		if err != nil {
+			return nil, err
 		}
 		now = now.In(location)
 	}
@@ -59,23 +63,6 @@ func fnTemporalClock(ctx *EvalCtx, name string, args []any) (any, error) {
 	default:
 		return nil, fmt.Errorf("cypher: unsupported temporal clock function %q", name)
 	}
-}
-
-func timezoneFromValue(value any) (*time.Location, bool) {
-	name, ok := value.(string)
-	if !ok {
-		return nil, false
-	}
-	if name == "Z" || strings.EqualFold(name, "UTC") {
-		return time.UTC, true
-	}
-	if len(name) > 0 && (name[0] == '+' || name[0] == '-') {
-		if offset, ok := parseOffset(name); ok {
-			return time.FixedZone("", offset), true
-		}
-	}
-	location, err := time.LoadLocation(name)
-	return location, err == nil
 }
 
 func fnDate(c *EvalCtx, args []any) (any, error) {
