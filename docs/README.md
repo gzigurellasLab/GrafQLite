@@ -416,6 +416,14 @@ these extensions, in Cypher 5 and Cypher 25:
 | `ANY` allows each type | `REQUIRE p.note IS :: ANY` |
 | Cypher 5 has what Cypher 25 added: `UUID`, `VECTOR`, and vector indexes with several labels or `WITH` | `REQUIRE p.id IS :: UUID` |
 
+Queries have these:
+
+| Extension | Example |
+| --- | --- |
+| `DELETE` takes a list of nodes, relationships and paths | `MATCH (n:Old) WITH collect(n) AS nodes DETACH DELETE nodes` |
+| `wgs84` and `wgs84-3d` are other names of `wgs-84` and `wgs-84-3d` | `point({x: 1, y: 2, crs: 'wgs84'})` |
+| The reference system of a point can come first | `point({cartesian: {x: 1, y: 2}})` |
+
 Single-property range indexes for nodes and relationships are also available
 through `CREATE INDEX` or the explicit Neo4j form `CREATE RANGE INDEX`, together
 with `SHOW INDEXES`, `SHOW RANGE INDEXES`, and `DROP INDEX`; they use the graph’s

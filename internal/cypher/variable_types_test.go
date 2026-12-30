@@ -48,17 +48,18 @@ func TestTypeOfVariableIsKnownBeforeTheQueryRuns(t *testing.T) {
 		`WITH r AS x MATCH ()-[x*]->() RETURN x AS a`:                                false,
 		`WITH [r] AS x MATCH ()-[x*]->() RETURN x AS a`:                              true,
 		`WITH [1] AS x MATCH ()-[x*]->() RETURN x AS a`:                              false,
-		`DELETE [n]`:                       false,
+		`DELETE [n]`:                       true, // an extension of GrafQLite
+		`DELETE [1]`:                       false,
 		`DELETE head([n])`:                 true,
 		`DELETE null`:                      true,
 		`DELETE coalesce(n, null)`:         true,
-		`WITH collect(n) AS x DELETE x`:    false,
+		`WITH collect(n) AS x DELETE x`:    true,
 		`WITH collect(n) AS x DELETE x[0]`: true,
 		`WITH {a: n} AS x DELETE x`:        false,
 		`WITH {a: n} AS x DELETE x.a`:      true,
 		`WITH 1 AS x DELETE x`:             false,
 		`WITH n.x AS x DELETE x`:           false,
-		`MATCH ()-[t*]->() DELETE t`:       false,
+		`MATCH ()-[t*]->() DELETE t`:       true,
 		`WITH p AS x DELETE x`:             true,
 	} {
 		query = "MATCH p = (n:Nope)-[r:NOPE]->() " + query

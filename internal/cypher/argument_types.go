@@ -78,7 +78,7 @@ func checkArgumentTypes(s *semScope, call CallExpr) error {
 // checkPointKeys rejects a literal map without the coordinates of a point.
 func checkPointKeys(point MapExpr) error {
 	has := func(key string) bool { return slices.Contains(point.Keys, key) }
-	if has("x") && has("y") || has("latitude") && has("longitude") {
+	if has("x") && has("y") || has("latitude") && has("longitude") || slices.ContainsFunc(point.Keys, isPointCRS) {
 		return nil
 	}
 	return syntaxError(fmt.Errorf("cypher: A map with keys '%s' is not describing a valid point: it must contain either 'x' and 'y' or 'latitude' and 'longitude'", strings.Join(point.Keys, "', '")))

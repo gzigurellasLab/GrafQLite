@@ -31,18 +31,6 @@ func TestPointCRSAndDimensions(t *testing.T) {
 	}
 }
 
-func TestNamedPointCRSMapsAreRejected(t *testing.T) {
-	for _, value := range []map[string]any{
-		{"cartesian": map[string]any{"x": float64(1), "y": float64(2)}},
-		{"wgs-84-3d": map[string]any{"longitude": float64(1), "latitude": float64(2), "height": float64(3)}},
-		{"x": float64(1), "y": float64(2), "crs": "mars-2000"},
-	} {
-		if got, err := fnPoint([]any{value}); err == nil {
-			t.Errorf("point(%v) = %v, want an error as in Neo4j", value, got)
-		}
-	}
-}
-
 func TestWGS84PointLongitudeWrappingAndLatitudeRange(t *testing.T) {
 	for _, test := range []struct {
 		name string

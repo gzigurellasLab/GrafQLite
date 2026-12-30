@@ -452,7 +452,11 @@ func analyzeClause(s *semScope, c Clause) error {
 			case HasLabelExpr, LabeledExpr:
 				return fmt.Errorf("cypher: invalid DELETE: cannot delete a label")
 			}
-			// DELETE requires a node, relationship, or path.
+			// DELETE requires a node, relationship, or path. As an extension, it
+			// takes a list of them.
+			if actual := inferStaticCypherType(s, e); isListType(actual) && acceptsStaticType("LIST<NODE | RELATIONSHIP | PATH>", actual) {
+				continue
+			}
 			if err := checkStaticType(s, e, "NODE", "RELATIONSHIP", "PATH"); err != nil {
 				return err
 			}

@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 
@@ -19,7 +20,10 @@ const (
 var pointCRSNames = map[string]int64{
 	"cartesian": sridCartesian, "cartesian-3d": sridCartesian3D,
 	"wgs-84": sridWGS84, "wgs-84-3d": sridWGS843D,
+	"wgs84": sridWGS84, "wgs84-3d": sridWGS843D, // extensions of GrafQLite
 }
+
+func isPointCRS(name string) bool { return pointCRSNames[strings.ToLower(name)] != 0 }
 
 var crsNames = map[int64]string{
 	sridCartesian: "cartesian", sridCartesian3D: "cartesian-3d",
@@ -45,6 +49,16 @@ func fnPoint(args []any) (any, error) {
 		source = value.Props
 	default:
 		return nil, typeError("point() requires a map")
+	}
+
+	// As an extension, {cartesian: {x: 1, y: 2}} names the system first.
+	if len(source) == 1 {
+		for name, value := range source {
+			if nested, ok := value.(map[string]any); ok && isPointCRS(name) {
+				source = maps.Clone(nested)
+				source["crs"] = name
+			}
+		}
 	}
 
 	coordinates := make(map[string]float64, len(source))

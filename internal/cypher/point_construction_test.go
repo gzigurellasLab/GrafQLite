@@ -54,12 +54,12 @@ func TestPointRejectsInvalidCoordinates(t *testing.T) {
 		"{}":                         "must contain either",
 		"{x: 1}":                     "must contain either",
 		"{x: 1, latitude: 2}":        "must contain either",
-		"{cartesian: {x: 1, y: 2}}":  "must contain either",
+		"{cartesian: {x: 1}}":        "must contain either",
 		"{x: 'a', y: 2}":             "point field x",
 		"{x: 1, y: 2, z: true}":      "point field z",
 		"{x: 1, y: 2, crs: 3}":       "point field crs",
 		"{x: 1, y: 2, srid: 7203.0}": "point field srid",
-		"{x: 1, y: 2, crs: 'wgs84'}": "unknown coordinate reference system",
+		"{x: 1, y: 2, crs: 'wgs85'}": "unknown coordinate reference system",
 		"{x: 1, y: 2, srid: 1}":      "unknown coordinate reference system",
 		"{x: 1, y: 2, crs: 'cartesian', srid: 7203}": "both crs and srid",
 		"{x: 1, y: 2, z: 3, crs: 'cartesian'}":       "cannot create point",
@@ -72,6 +72,24 @@ func TestPointRejectsInvalidCoordinates(t *testing.T) {
 		_, err := Exec(graph.New(), mustParse(t, "WITH "+source+" AS m RETURN point(m)"))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("point(%s): error %v, want %q", source, err, want)
+		}
+	}
+}
+
+// Neo4j rejects these forms, or ignores the name of the system.
+func TestPointExtensions(t *testing.T) {
+	g := fixture(t)
+	for source, want := range map[string]string{
+		"{cartesian: {x: 1, y: 2}}":                             "{x: 1, y: 2}",
+		"{`cartesian-3d`: {x: 1, y: 2, z: 3}}":                  "{x: 1, y: 2, z: 3}",
+		"{`wgs-84`: {longitude: 1, latitude: 2}}":               "{longitude: 1, latitude: 2}",
+		"{`wgs-84-3d`: {longitude: 1, latitude: 2, height: 3}}": "{longitude: 1, latitude: 2, height: 3}",
+		"{x: 1, y: 2, crs: 'WGS84'}":                            "{x: 1, y: 2, crs: 'wgs-84'}",
+		"{x: 1, y: 2, z: 3, crs: 'wgs84-3d'}":                   "{x: 1, y: 2, z: 3, crs: 'wgs-84-3d'}",
+		"{x: 1, y: 2, cartesian: {x: 5, y: 6}}":                 "{x: 1, y: 2}", // as in Neo4j
+	} {
+		if got := run(t, g, "RETURN point("+source+") = point("+want+")").Rows[0][0]; got != true {
+			t.Errorf("point(%s) is not point(%s)", source, want)
 		}
 	}
 }
