@@ -52,6 +52,7 @@ func Parse(src string) (query *Query, err error) {
 	}
 	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
 	query.unbounded, query.deprecatedByType = p.unbounded, p.deprecatedByType
+	query.deprecatedNames, query.onlyInCypher5 = checkNameCharacters(src, toks)
 	if err := p.finishStatement(); err != nil {
 		return nil, err
 	}
