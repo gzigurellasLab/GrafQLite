@@ -1823,28 +1823,6 @@ func sortMatchFramesByIndexOrder(frames []matchFrame, order *IndexOrder) error {
 	return nil
 }
 
-func orderedNodeIDPrefixForFrames(frames []matchFrame, order []IndexOrderTieBreaker) []IndexOrderTieBreaker {
-	if len(frames) == 0 {
-		return nil
-	}
-	var prefix []IndexOrderTieBreaker
-	for _, tieBreaker := range order {
-		available := true
-		for _, frame := range frames {
-			node, ok := frame.r[tieBreaker.Variable].(*graph.Node)
-			if !ok || node == nil {
-				available = false
-				break
-			}
-		}
-		if !available {
-			break
-		}
-		prefix = append(prefix, tieBreaker)
-	}
-	return prefix
-}
-
 func orderedEntityIDPrefixForFrames(frames []matchFrame, order []IndexOrderTieBreaker) []IndexOrderTieBreaker {
 	if len(frames) == 0 {
 		return nil
@@ -1924,28 +1902,15 @@ func matchQuantifiedPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Patter
 				}
 			} else {
 				startElem := q.Pattern.Elements[0].(NodeElem)
-				expectedGroups := quantifiedExpectedGroups(base.r, initialGroups)
-				if expected, boundAsGroup := expectedGroups[startElem.Var]; startElem.Var != "" && boundAsGroup {
-					startFrames = nil
-					if len(expected) > 0 {
-						if node, ok := expected[0].(*graph.Node); ok && node != nil {
-							startBindings := cloneRow(base.r)
-							startBindings[startElem.Var] = node
-							startFrames = []matchFrame{{r: startBindings, path: []any{node}}}
-						}
-					}
-				} else {
-					var err error
-					startFrames, err = matchPattern(g, ctx, []row{cloneRow(base.r)}, Pattern{
-						Elements: []PatternElem{startElem},
-					})
-					if err != nil {
-						return nil, err
-					}
-					startAlreadyMatched = true
+				var err error
+				startFrames, err = matchPattern(g, ctx, []row{cloneRow(base.r)}, Pattern{
+					Elements: []PatternElem{startElem},
+				})
+				if err != nil {
+					return nil, err
 				}
+				startAlreadyMatched = true
 			}
-			expectedGroups := quantifiedExpectedGroups(base.r, initialGroups)
 			for _, startFrame := range startFrames {
 				startRow := startFrame.r
 				startPath := startFrame.path
@@ -1964,7 +1929,7 @@ func matchQuantifiedPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Patter
 				if start.Deleted {
 					continue
 				}
-				if err := quantifiedRepeat(g, ctx, startFrame, start, q.Pattern, q.Where, q.Min, q.Max, 0, initialGroups, expectedGroups, pat.PathVar, startAlreadyMatched, &out); err != nil {
+				if err := quantifiedRepeat(g, ctx, startFrame, start, q.Pattern, q.Where, q.Min, q.Max, 0, initialGroups, pat.PathVar, startAlreadyMatched, &out); err != nil {
 					return nil, err
 				}
 			}
@@ -1990,57 +1955,11 @@ func quantifiedGroupNames(inner Pattern) map[string][]any {
 	return groups
 }
 
-func quantifiedExpectedGroups(bindings row, groups map[string][]any) map[string][]any {
-	var expected map[string][]any
-	for name := range groups {
-		values, ok := bindings[name].([]any)
-		if !ok {
-			continue
-		}
-		if expected == nil {
-			expected = make(map[string][]any)
-		}
-		expected[name] = append([]any(nil), values...)
-	}
-	return expected
-}
-
-func quantifiedGroupsMatchExpected(groups, expected map[string][]any, complete bool) bool {
-	for name, wanted := range expected {
-		got, exists := groups[name]
-		if !exists || len(got) > len(wanted) || complete && len(got) != len(wanted) {
-			return false
-		}
-		for index := range got {
-			if !sameQuantifiedGroupValue(got[index], wanted[index]) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func sameQuantifiedGroupValue(left, right any) bool {
-	switch leftValue := left.(type) {
-	case *graph.Node:
-		rightValue, ok := right.(*graph.Node)
-		return ok && leftValue != nil && rightValue != nil && leftValue.ID == rightValue.ID
-	case *graph.Relationship:
-		rightValue, ok := right.(*graph.Relationship)
-		return ok && leftValue != nil && rightValue != nil && leftValue.ID == rightValue.ID
-	default:
-		return valuesEqual(left, right)
-	}
-}
-
-func quantifiedRepeat(g *graph.Graph, ctx *EvalCtx, fr matchFrame, current *graph.Node, inner Pattern, where Expr, min, max, depth int, groups, expected map[string][]any, pathVar string, startAlreadyMatched bool, out *[]matchFrame) error {
+func quantifiedRepeat(g *graph.Graph, ctx *EvalCtx, fr matchFrame, current *graph.Node, inner Pattern, where Expr, min, max, depth int, groups map[string][]any, pathVar string, startAlreadyMatched bool, out *[]matchFrame) error {
 	if err := ctx.checkCancelled(); err != nil {
 		return err
 	}
-	if !quantifiedGroupsMatchExpected(groups, expected, false) {
-		return nil
-	}
-	if depth >= min && quantifiedGroupsMatchExpected(groups, expected, true) {
+	if depth >= min {
 		nr := cloneRow(fr.r)
 		for name, values := range groups {
 			nr[name] = append([]any(nil), values...)
@@ -2061,7 +1980,7 @@ func quantifiedRepeat(g *graph.Graph, ctx *EvalCtx, fr matchFrame, current *grap
 		if quantifiedAllReduceRejectsPrefix(ctx, next.frame.r, next.groups) {
 			continue
 		}
-		if err := quantifiedRepeat(g, ctx, next.frame, next.end, inner, where, min, max, depth+1, next.groups, expected, pathVar, false, out); err != nil {
+		if err := quantifiedRepeat(g, ctx, next.frame, next.end, inner, where, min, max, depth+1, next.groups, pathVar, false, out); err != nil {
 			return err
 		}
 	}

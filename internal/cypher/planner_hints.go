@@ -622,41 +622,8 @@ func plannerOptionalHashJoinQuantifiedPattern(match MatchClause, pattern Pattern
 				}
 			}
 		}
-		if hint.Kind == "JOIN" &&
-			plannerOptionalHashJoinGroupVariables(pattern, hint.JoinVars) {
-			return pattern, append([]string(nil), hint.JoinVars...), true
-		}
 	}
 	return Pattern{}, nil, false
-}
-
-func plannerOptionalHashJoinGroupVariable(pattern Pattern, variable string) bool {
-	return plannerOptionalHashJoinGroupVariables(pattern, []string{variable})
-}
-
-func plannerOptionalHashJoinGroupVariables(pattern Pattern, variables []string) bool {
-	if pattern.Quantified == nil || pattern.Prefix == nil || len(variables) == 0 ||
-		len(pattern.Prefix.Elements) == 0 || len(pattern.Prefix.Elements)%2 == 0 {
-		return false
-	}
-	anchor, ok := pattern.Prefix.Elements[0].(NodeElem)
-	if !ok || anchor.Var == "" {
-		return false
-	}
-	groups := make(map[string]bool)
-	for _, group := range quantifiedPatternGroups(pattern.Quantified.Pattern) {
-		if group.kind == "node" || group.kind == "rel" {
-			groups[group.name] = true
-		}
-	}
-	seen := make(map[string]bool, len(variables))
-	for _, variable := range variables {
-		if variable == "" || seen[variable] || !groups[variable] {
-			return false
-		}
-		seen[variable] = true
-	}
-	return true
 }
 
 func sameOptionalHashJoinSelectorExpression(left, right Expr) bool {

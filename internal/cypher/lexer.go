@@ -593,10 +593,6 @@ func (l *lexer) lexNumber() error {
 // positive occurrence is an overflow error.
 const int64OverflowMag = math.MinInt64
 
-func isHex(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
-}
-
 // identifier reads the characters of a name.
 func (l *lexer) identifier() string {
 	start := l.pos
