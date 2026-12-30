@@ -59,8 +59,11 @@ func checkArgumentTypes(s *semScope, call CallExpr) error {
 		return nil
 	}
 	for i, argument := range call.Args {
-		if i == len(types) {
-			break
+		if i >= len(types) {
+			if !strings.EqualFold(call.Name, "coll.zip") {
+				break
+			}
+			i = len(types) - 1 // takes any number of lists
 		}
 		if err := checkStaticType(s, argument, types[i]...); err != nil {
 			return err

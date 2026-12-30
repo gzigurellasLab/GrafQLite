@@ -13,12 +13,17 @@ func AnalyzeQuery(q *Query) error {
 
 // AnalyzeQueryWithInitialVariables runs semantic analysis for a query whose
 // first clause receives variables from a table-like source such as SHOW.
-func AnalyzeQueryWithInitialVariables(q *Query, names []string) (err error) {
-	defer recoverPanic(&err)
-	return syntaxError(analyzeQueryWithInitialVariables(q, names))
+func AnalyzeQueryWithInitialVariables(q *Query, names []string) error {
+	return analyzeQueryForVersion(q, names, "")
 }
 
-func analyzeQueryWithInitialVariables(q *Query, names []string) error {
+// analyzeQueryForVersion takes the Cypher version of a query that names none.
+func analyzeQueryForVersion(q *Query, names []string, version string) (err error) {
+	defer recoverPanic(&err)
+	return syntaxError(analyzeQueryWithInitialVariables(q, names, version))
+}
+
+func analyzeQueryWithInitialVariables(q *Query, names []string, version string) error {
 	// Database/admin statements are dispatched by the DBMS before regular
 	// semantic analysis. If one reaches this data-query path as a syntax-only
 	// NoopClause, accepting it would falsely report success without applying
@@ -38,9 +43,7 @@ func analyzeQueryWithInitialVariables(q *Query, names []string) error {
 		return err
 	}
 	scope := newSemScope()
-	if q != nil {
-		scope.cypherVersion = q.CypherVersion
-	}
+	scope.cypherVersion = version
 	unionInputs := make(map[string]semVar, len(names))
 	for _, name := range names {
 		value := semVar{kind: "value"}

@@ -36,6 +36,7 @@ var scalarFns = map[string]func([]any) (any, error){
 	"coalesce": fnCoalesce, "celldistinct": fnCollDistinct, "celldistinctalias": fnCollDistinct, "coll.distinct": fnCollDistinct,
 	"collflatten": fnCollFlatten, "coll.flatten": fnCollFlatten,
 	"collindexof": fnCollIndexOf, "coll.indexof": fnCypherCollIndexOf,
+	"coll.hasallof": fnCollHasAllOf, "coll.hasanyof": fnCollHasAnyOf, "coll.hasnoneof": fnCollHasNoneOf, "coll.zip": fnCollZip,
 	"collinsert": fnCollInsert, "coll.insert": fnCypherCollInsert,
 	"collmax": fnCollMax, "coll.max": fnCypherCollMax, "collmin": fnCollMin, "coll.min": fnCypherCollMin,
 	"collremove": fnCollRemove, "coll.remove": fnCypherCollRemove,

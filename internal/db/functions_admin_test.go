@@ -182,9 +182,10 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := [][]any{
-		{"coll.distinct", true}, {"coll.flatten", true}, {"coll.indexOf", true},
+		{"coll.distinct", true}, {"coll.flatten", true}, {"coll.hasAllOf", true},
+		{"coll.hasAnyOf", true}, {"coll.hasNoneOf", true}, {"coll.indexOf", true},
 		{"coll.insert", true}, {"coll.max", true}, {"coll.min", true},
-		{"coll.remove", true}, {"coll.sort", true},
+		{"coll.remove", true}, {"coll.sort", true}, {"coll.zip", true},
 	}
 	if !reflect.DeepEqual(projected.Rows, want) {
 		t.Fatalf("SHOW BUILT IN FUNCTIONS pipeline = %#v, want %#v", projected.Rows, want)

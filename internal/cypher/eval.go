@@ -1102,9 +1102,6 @@ func evalReduce(r row, c *EvalCtx, re ReduceExpr) (any, error) {
 }
 
 func evalAllReduce(r row, ctx *EvalCtx, ar AllReduceExpr) (any, error) {
-	if !isCypher25Language(ctx) {
-		return nil, fmt.Errorf("cypher: allReduce() is only available in Cypher 25")
-	}
 	list, err := evalExpr(r, ctx, ar.List)
 	if err != nil {
 		return nil, err

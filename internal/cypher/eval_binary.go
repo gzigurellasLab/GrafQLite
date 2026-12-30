@@ -75,34 +75,39 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 		if !ok {
 			return nil, typeError("right operand of IN is not a list: %s", describe(rv))
 		}
-		if len(list) == 0 {
-			// An empty list contains nothing; membership is false even for null.
-			return false, nil
-		}
-		if l == nil {
-			return nil, nil
-		}
-		seenNull := false
-		for _, item := range list {
-			eq, isNull := equalThreeWay(l, item)
-			if isNull {
-				seenNull = true
-				continue
-			}
-			if eq {
-				return true, nil
-			}
-		}
-		if seenNull {
-			return nil, nil
-		}
-		return false, nil
+		return listContains(list, l), nil
 	case "=~":
 		return regexMatch(l, rv)
 	case "STARTS WITH", "ENDS WITH", "CONTAINS":
 		return stringPred(b.Op, l, rv)
 	}
 	return nil, fmt.Errorf("cypher: unknown operator %q", b.Op)
+}
+
+// listContains is value IN list: true, false, or nil when a null in the list,
+// or in the value, leaves it open.
+func listContains(list []any, value any) any {
+	if len(list) == 0 {
+		return false
+	}
+	if value == nil {
+		return nil
+	}
+	seenNull := false
+	for _, item := range list {
+		eq, isNull := equalThreeWay(value, item)
+		if isNull {
+			seenNull = true
+			continue
+		}
+		if eq {
+			return true
+		}
+	}
+	if seenNull {
+		return nil
+	}
+	return false
 }
 
 func incompatibleConcatenationParameter(expression BinExpr) (ParamExpr, bool) {

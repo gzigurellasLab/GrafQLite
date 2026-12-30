@@ -668,9 +668,22 @@ func ExecParamsFromRowsWithInitialVariables(g *graph.Graph, q *Query, p Params, 
 	return execParams(g, q, p, rows, names)
 }
 
+// cypherVersionOf returns the version that the query names, or the default of
+// the database.
+func cypherVersionOf(q *Query, p Params) string {
+	if q.CypherVersion != "" {
+		return q.CypherVersion
+	}
+	if configured, ok := p[CypherVersionParam].(string); ok && configured != "" {
+		return configured
+	}
+	return "5"
+}
+
 func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariables []string) (result *Result, err error) {
 	defer recoverPanic(&err)
-	if err := AnalyzeQueryWithInitialVariables(q, initialVariables); err != nil {
+	version := cypherVersionOf(q, p)
+	if err := analyzeQueryForVersion(q, initialVariables, version); err != nil {
 		return nil, err
 	}
 	if err := validatePlannerIndexHints(g, q); err != nil {
@@ -682,14 +695,6 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		resolved, _ := p[ResolvedDatabaseParam].(string)
 		if resolved == "" {
 			return nil, fmt.Errorf("cypher: USE %q requires database-manager routing", database)
-		}
-	}
-	version := q.CypherVersion
-	if version == "" {
-		if configured, ok := p[CypherVersionParam].(string); ok {
-			version = configured
-		} else {
-			version = "5"
 		}
 	}
 	if q.RequiresCypher25 && !strings.HasPrefix(strings.TrimSpace(version), "25") {

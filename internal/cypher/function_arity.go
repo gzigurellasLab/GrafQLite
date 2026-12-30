@@ -55,6 +55,9 @@ func aritiesOf(functions []FunctionInfo) map[string]functionArity {
 		case "coalesce", "trim": // the parser checks trim(BOTH 'x' FROM input)
 			arity.max = math.MaxInt
 		}
+		if strings.Contains(function.Signature, " ...") {
+			arity.max = math.MaxInt
+		}
 		if other, exists := arities[key]; exists {
 			arity.min = min(arity.min, other.min)
 			arity.max = max(arity.max, other.max)

@@ -683,9 +683,6 @@ func (acc *aggAccum) add(ctx *EvalCtx, call *CallExpr, r row) error {
 
 // computeAggregate reduces an accumulator for an aggregate call.
 func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) {
-	if isCypher25OnlyFunction(call.Name) && !isCypher25Language(ctx) {
-		return nil, fmt.Errorf("cypher: %s is only available in Cypher 25", call.Name+"()")
-	}
 	if aggregate, exists := lookupUserAggregateFunction(call.Name); exists {
 		state := aggregate.initial()
 		for _, value := range acc.values {
