@@ -145,7 +145,7 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		}
 		return neo4jStringify(args[0]), nil
 	case "date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate":
-		return fnTruncate(args, name)
+		return truncateTemporal(c, strings.TrimSuffix(name, ".truncate"), args)
 	case "all", "any", "none", "single":
 		return nil, fmt.Errorf("cypher: %s() requires the IN ... WHERE form", name)
 	}

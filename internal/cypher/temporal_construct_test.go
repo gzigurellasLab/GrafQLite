@@ -2,7 +2,6 @@ package cypher
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -535,25 +534,8 @@ func TestTemporalValuesFromMaps(t *testing.T) {
 		{"datetime({year:2020, timezone:'Europe Rome'})", "SyntaxError"},
 		{"datetime('2020-01-01T10:00[UTC]')", "2020-01-01T10:00:00Z[UTC]"},
 	} {
-		result, err := Exec(graph.New(), mustParse(t, "RETURN "+test.expression))
-		var got string
-		var argument *ArgumentError
-		var wrongType *TypeError
-		var syntax *SyntaxError
-		switch {
-		case errors.As(err, &argument):
-			got = "ArgumentError"
-		case errors.As(err, &wrongType):
-			got = "TypeError"
-		case errors.As(err, &syntax):
-			got = "SyntaxError"
-		case err != nil:
-			got = err.Error()
-		default:
-			got = fmt.Sprint(result.RawRows[0][0])
-		}
-		if got != test.want {
-			t.Errorf("%s: got %s (%v), want %s", test.expression, got, err, test.want)
+		if got := temporalOutcome(t, test.expression); got != test.want {
+			t.Errorf("%s: got %s, want %s", test.expression, got, test.want)
 		}
 	}
 }

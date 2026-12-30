@@ -324,10 +324,9 @@ func TestDottedAndTruncate(t *testing.T) {
 		`RETURN tostring(date.truncate("month", date("2020-06-15")))`,
 		`RETURN tostring(date.truncate("quarter", date("2020-08-15")))`,
 		`RETURN tostring(date.truncate("week", date("2020-01-15")))`,
-		`RETURN tostring(date.truncate("hour", datetime("2020-01-15T10:30:45Z")))`,
-		`RETURN tostring(date.truncate("minute", datetime("2020-01-15T10:30:45Z")))`,
-		`RETURN tostring(date.truncate("second", datetime("2020-01-15T10:30:45Z")))`,
-		`RETURN date.truncate("day", null)`,
+		`RETURN tostring(localdatetime.truncate("hour", datetime("2020-01-15T10:30:45Z")))`,
+		`RETURN tostring(datetime.truncate("minute", datetime("2020-01-15T10:30:45Z")))`,
+		`RETURN tostring(time.truncate("second", datetime("2020-01-15T10:30:45Z")))`,
 	} {
 		res := run(t, g, q)
 		if res.RowCount() != 1 {
@@ -338,7 +337,8 @@ func TestDottedAndTruncate(t *testing.T) {
 	for _, q := range []string{
 		`RETURN date.truncate(5, date("2020-01-01"))`,
 		`RETURN date.truncate("day", 5)`,
-		`RETURN date.truncate("day")`,
+		`RETURN date.truncate("day", null)`,
+		`RETURN date.truncate("hour", datetime("2020-01-15T10:30:45Z"))`,
 		`RETURN date.truncate("day", date("2020-01-01"), date("2020-01-02"))`,
 	} {
 		if err := runErr(t, g, q); err == nil {
