@@ -2156,6 +2156,7 @@ func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.
 	}
 	d.graphType = next
 	d.constraints = nextConstraints
+	d.catalog.SetPropertyIndexes(propertyIndexesForCatalog(d.indexes, nextConstraints))
 	return &cypher.Result{}, true, nil
 }
 

@@ -728,7 +728,9 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	}
 	if q.Explain {
 		planned := optimizeQuery(g, q, p)
-		return &Result{Columns: queryOutputColumns(q), Plan: describeQueryPlan(g, planned, p), Statuses: missingHintedIndexStatuses(g, q)}, nil
+		plan := describeQueryPlan(g, planned, p)
+		nameUniqueIndexSeeks(plan, g.IndexCatalog())
+		return &Result{Columns: queryOutputColumns(q), Plan: plan, Statuses: missingHintedIndexStatuses(g, q)}, nil
 	}
 	if q.Profile {
 		profileParams := make(Params, len(p)+3)
@@ -826,6 +828,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	if q.Profile && res != nil {
 		res.Profile = describeQueryProfileFromPlan(profilePlan, planned, res.OperatorMeasurements, int64(res.RowCount()), time.Since(started).Microseconds(), target)
 		applyUnionProfileMeasurements(res.Profile, planned, res.unionProfile)
+		nameUniqueIndexSeeks(res.Profile, g.IndexCatalog())
 	}
 	if target != g {
 		graph.ReplaceInto(g, target)

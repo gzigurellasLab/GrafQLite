@@ -200,7 +200,7 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		return nil, err
 	}
 	catalog := graph.NewIndexCatalog()
-	catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes))
+	catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes, constraints))
 	for _, index := range fulltext {
 		catalog.PutFulltext(index)
 	}

@@ -53,6 +53,8 @@ type PropertyIndex struct {
 	Type             string
 	EntityType       string
 	IndexConfig      map[string]any
+	// Unique is set for the index of a uniqueness or key constraint.
+	Unique bool
 }
 
 // IndexCatalog is shared by graph snapshots. Its definitions are changed only
