@@ -12,6 +12,8 @@ func QueryType(source string, returnsColumns bool) string {
 		return commandType(source)
 	}
 	switch {
+	case query.SchemaCommand() != nil:
+		return "s"
 	case HasWrite(query) && returnsColumns:
 		return "rw"
 	case HasWrite(query):

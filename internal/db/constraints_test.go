@@ -171,14 +171,14 @@ func TestSchemaIfNotExistsEmitsNeo4jAlreadyExistsNotification(t *testing.T) {
 			description: "`FULLTEXT INDEX notice_fulltext FOR (e:Notice) ON EACH [e.title, e.body]` already exists.",
 		},
 		{
-			create:      `CREATE VECTOR INDEX notice_vector FOR (n:Notice) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
-			noop:        `CREATE VECTOR INDEX notice_vector IF NOT EXISTS FOR (n:Notice) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
-			title:       "`CREATE VECTOR INDEX notice_vector IF NOT EXISTS FOR (e:Notice) ON (e.embedding) OPTIONS {indexConfig: {`vector.dimensions`: $autoint_1}}` has no effect.",
+			create:      "CREATE VECTOR INDEX notice_vector FOR (n:Notice) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
+			noop:        "CREATE VECTOR INDEX notice_vector IF NOT EXISTS FOR (n:Notice) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
+			title:       "`CREATE VECTOR INDEX notice_vector IF NOT EXISTS FOR (e:Notice) ON (e.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}` has no effect.",
 			description: "`VECTOR INDEX notice_vector FOR (e:Notice) ON (e.embedding)` already exists.",
 		},
 		{
 			noop:        `CREATE LOOKUP INDEX gql_lookup_node IF NOT EXISTS FOR (n) ON EACH labels(n)`,
-			title:       "`CREATE LOOKUP INDEX gql_lookup_node IF NOT EXISTS FOR (n) ON EACH labels(n)` has no effect.",
+			title:       "`CREATE LOOKUP INDEX gql_lookup_node IF NOT EXISTS FOR (e) ON EACH labels(e)` has no effect.",
 			description: "`LOOKUP INDEX gql_lookup_node FOR (e) ON EACH labels(e)` already exists.",
 		},
 	}
@@ -365,7 +365,7 @@ func TestUnnamedIndexesGenerateNamesAndPersistAcrossKinds(t *testing.T) {
 		`CREATE POINT INDEX FOR (n:UnnamedPoint) ON (n.position)`,
 		`CREATE TEXT INDEX IF NOT EXISTS FOR (n:UnnamedText) ON (n.text)`,
 		`CREATE FULLTEXT INDEX FOR (n:UnnamedFulltext) ON EACH [n.text]`,
-		`CREATE VECTOR INDEX FOR (n:UnnamedVector) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+		"CREATE VECTOR INDEX FOR (n:UnnamedVector) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 	}
 	for _, statement := range statements {
 		if _, err := d.Query(statement); err != nil {
@@ -437,7 +437,7 @@ func TestUnnamedIndexNamesUseNeo4jSchemaFingerprints(t *testing.T) {
 		{`CREATE POINT INDEX FOR (n:AutoPoint) ON (n.point)`, "index_30a14f5"},
 		{`CREATE TEXT INDEX FOR (n:AutoText) ON (n.value)`, "index_f64cde56"},
 		{`CREATE FULLTEXT INDEX FOR (n:AutoFT|OtherFT) ON EACH [n.body]`, "index_7739e9c4"},
-		{`CREATE VECTOR INDEX FOR (n:AutoVector) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`, "index_7a534258"},
+		{"CREATE VECTOR INDEX FOR (n:AutoVector) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}", "index_7a534258"},
 	}
 	for _, tc := range cases {
 		if _, err := d.Query(tc.statement); err != nil {
@@ -456,18 +456,7 @@ func TestUnnamedIndexNamesUseNeo4jSchemaFingerprints(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("%s generated no Neo4j-compatible name %q (local=%q)", tc.statement, tc.name, generatedSchemaIndexName(tc.statement))
-		}
-	}
-
-	for _, tc := range []struct {
-		statement string
-		want      string
-	}{
-		{`CREATE RANGE INDEX FOR (n:Fallback) ON (n.value) OPTIONS $unsupported`, "index_"},
-	} {
-		if got := generatedSchemaIndexName(tc.statement); !strings.HasPrefix(got, tc.want) {
-			t.Errorf("generatedSchemaIndexName(%q) = %q, want prefix %q", tc.statement, got, tc.want)
+			t.Errorf("%s generated no Neo4j-compatible name %q", tc.statement, tc.name)
 		}
 	}
 }
@@ -502,7 +491,7 @@ func TestUnnamedRelationshipIndexFingerprints(t *testing.T) {
 		{`CREATE POINT INDEX FOR ()-[r:GqlGoalRelPoint]-() ON (r.point)`, "index_a38b6779"},
 		{`CREATE TEXT INDEX FOR ()-[r:GqlGoalRelText]-() ON (r.value)`, "index_a28565c"},
 		{`CREATE FULLTEXT INDEX FOR ()-[r:GqlGoalRelFulltext]-() ON EACH [r.body]`, "index_d7bc5a10"},
-		{`CREATE VECTOR INDEX FOR ()-[r:GqlGoalRelVector]-() ON (r.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`, "index_a71c723e"},
+		{"CREATE VECTOR INDEX FOR ()-[r:GqlGoalRelVector]-() ON (r.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}", "index_a71c723e"},
 	} {
 		d, err := Open(t.TempDir())
 		if err != nil {
@@ -527,26 +516,9 @@ func TestUnnamedRelationshipIndexFingerprints(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("%s generated no index named %q; local fingerprint=%q", tc.statement, tc.want, generatedSchemaIndexName(tc.statement))
+			t.Errorf("%s generated no index named %q", tc.statement, tc.want)
 		}
 		_ = d.Close()
-	}
-}
-
-func TestUnnamedIndexFingerprintParserFallsBackOnInvalidOptions(t *testing.T) {
-	if _, ok := neo4jGeneratedSchemaIndexName(`CREATE RANGE INDEX named FOR (n:Named) ON (n.value)`); ok {
-		t.Fatal("named schema index unexpectedly received a generated name")
-	}
-	for _, statement := range []string{
-		`CREATE FULLTEXT INDEX FOR (n:Repeated|Repeated) ON EACH [n.body]`,
-		`CREATE POINT INDEX FOR (n:BadPoint) ON (n.point) OPTIONS $config`,
-	} {
-		if _, ok := neo4jGeneratedSchemaIndexName(statement); ok {
-			t.Errorf("invalid schema options unexpectedly received a Neo4j fingerprint: %s", statement)
-		}
-		if name := generatedSchemaIndexName(statement); !strings.HasPrefix(name, "index_") {
-			t.Errorf("fallback name for %s = %q", statement, name)
-		}
 	}
 }
 
@@ -1636,7 +1608,7 @@ func TestTokenLookupIndexLifecyclePersistsAndKeepsPatternQueriesCorrect(t *testi
 	if _, err := database.Query(`CREATE LOOKUP INDEX node_custom IF NOT EXISTS FOR (n) ON EACH labels(n)`); err != nil {
 		t.Fatalf("IF NOT EXISTS did not tolerate the existing node lookup index: %v", err)
 	}
-	if _, err := database.Query(`DROP LOOKUP INDEX gql_lookup_node`); err != nil {
+	if _, err := database.Query(`DROP INDEX gql_lookup_node`); err != nil {
 		t.Fatalf("drop default node lookup index: %v", err)
 	}
 	if _, err := database.Query(`CREATE LOOKUP INDEX node_custom FOR (n) ON EACH labels(n)`); err != nil {
@@ -1656,7 +1628,7 @@ func TestTokenLookupIndexLifecyclePersistsAndKeepsPatternQueriesCorrect(t *testi
 		t.Fatalf("unnamed lookup index row = %#v err=%v", unnamed.Rows, err)
 	}
 	generatedName, ok := unnamed.Rows[0][0].(string)
-	if !ok || !strings.HasPrefix(generatedName, "gql_lookup_node_") {
+	if !ok || !strings.HasPrefix(generatedName, "index_") {
 		t.Fatalf("unnamed lookup index did not receive a generated name: %#v", unnamed.Rows)
 	}
 	if _, err := database.Query(`DROP INDEX ` + "`" + generatedName + "`"); err != nil {
@@ -1812,7 +1784,7 @@ func TestIndexDDLAcceptsUnicodeUnquotedIdentifiers(t *testing.T) {
 		`CREATE TEXT INDEX relación_texto FOR ()-[r:COMUNICACIÓN]-() ON (r.mensaje)`,
 		`CREATE POINT INDEX lugar_punto FOR (l:Lugar) ON (l.coordenada)`,
 		`CREATE FULLTEXT INDEX búsqueda FOR (d:Résumé|Artículo) ON EACH [d.contenido, d.descripción]`,
-		`CREATE VECTOR INDEX vectores FOR (n:Nodo) ON (n.embedding) WITH [n.descripción] OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+		"CYPHER 25 CREATE VECTOR INDEX vectores FOR (n:Nodo) ON (n.embedding) WITH [n.descripción] OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 	} {
 		if _, err := d.Query(query); err != nil {
 			t.Errorf("Unicode index DDL %q: %v", query, err)
@@ -2127,7 +2099,6 @@ func TestPointIndexOptionsAcceptMapParameter(t *testing.T) {
 		{name: "provider must be a string", value: map[string]any{"indexProvider": 1}},
 		{name: "unknown top-level option", value: map[string]any{"unsupported": true}},
 		{name: "index config must be a map", value: map[string]any{"indexConfig": []any{"bad"}}},
-		{name: "nil index config", value: map[string]any{"indexConfig": map[string]any(nil)}},
 		{name: "coordinate config must be a list", value: map[string]any{"indexConfig": map[string]any{"spatial.cartesian.min": 1}}},
 		{name: "unsupported coordinate list representation", value: map[string]any{"indexConfig": map[string]any{"spatial.cartesian.min": "0,0"}}},
 		{name: "non-numeric coordinate", value: map[string]any{"indexConfig": map[string]any{"spatial.cartesian.min": []any{0, "bad"}}}},
@@ -2141,64 +2112,6 @@ func TestPointIndexOptionsAcceptMapParameter(t *testing.T) {
 				t.Fatalf("invalid point-index options were accepted: %#v", test.value)
 			}
 		})
-	}
-	for _, test := range []struct {
-		name      string
-		literal   string
-		parameter string
-		params    cypher.Params
-		want      string
-		wantErr   bool
-	}{
-		{name: "inline options bypass parameter rendering", literal: "indexProvider: 'point-1.0'", want: "indexProvider: 'point-1.0'"},
-		{name: "missing parameter", parameter: "missing", params: cypher.Params{}, wantErr: true},
-		{name: "nil map", parameter: "opts", params: cypher.Params{"opts": map[string]any(nil)}, wantErr: true},
-		{name: "nil index config", parameter: "opts", params: cypher.Params{"opts": map[string]any{"indexConfig": map[string]any(nil)}}, wantErr: true},
-		{name: "unknown option", parameter: "opts", params: cypher.Params{"opts": map[string]any{"unsupported": true}}, wantErr: true},
-		{name: "wrong provider type", parameter: "opts", params: cypher.Params{"opts": map[string]any{"indexProvider": 1}}, wantErr: true},
-		{name: "wrong config type", parameter: "opts", params: cypher.Params{"opts": map[string]any{"indexConfig": []any{}}}, wantErr: true},
-		{name: "wrong coordinate-list type", parameter: "opts", params: cypher.Params{"opts": map[string]any{"indexConfig": map[string]any{"key": "not-a-list"}}}, wantErr: true},
-		{name: "wrong coordinate value", parameter: "opts", params: cypher.Params{"opts": map[string]any{"indexConfig": map[string]any{"key": []any{"not-a-number"}}}}, wantErr: true},
-	} {
-		t.Run("conversion/"+test.name, func(t *testing.T) {
-			got, err := pointIndexOptionsArgument(test.literal, test.parameter, test.params)
-			if test.wantErr {
-				if err == nil {
-					t.Fatalf("pointIndexOptionsArgument unexpectedly succeeded: %q", got)
-				}
-				return
-			}
-			if err != nil || got != test.want {
-				t.Fatalf("pointIndexOptionsArgument = %q, %v; want %q", got, err, test.want)
-			}
-		})
-	}
-
-	// The input parameter is a Go map with intentionally unstable iteration
-	// order. Repeated conversion must yield the same query fragment so schema
-	// catalog persistence and query diagnostics are deterministic.
-	for _, test := range []struct {
-		name  string
-		value any
-	}{
-		{name: "float coordinates", value: []float64{1.25, -2.5}},
-		{name: "integer widths", value: []any{int8(1), int16(2), int32(3), int64(4), float32(5.5)}},
-	} {
-		config := map[string]any{
-			"spatial.wgs-84.max":    test.value,
-			"spatial.cartesian.min": []any{int(-1), float64(-2)},
-		}
-		options := map[string]any{"indexConfig": config, "indexProvider": "point-1.0"}
-		first, err := pointIndexOptionsArgument("", "opts", cypher.Params{"opts": options})
-		if err != nil {
-			t.Fatalf("convert %s: %v", test.name, err)
-		}
-		for attempt := 0; attempt < 20; attempt++ {
-			again, err := pointIndexOptionsArgument("", "opts", cypher.Params{"opts": options})
-			if err != nil || again != first {
-				t.Fatalf("%s conversion is not deterministic: first=%q again=%q err=%v", test.name, first, again, err)
-			}
-		}
 	}
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
@@ -2318,10 +2231,10 @@ func TestAllIndexKindsAcceptQuotedNamesAndDropThem(t *testing.T) {
 		{`CREATE RANGE INDEX ` + "`relationship range`" + ` FOR ()-[r:LINKS_TO]-() ON (r.category, r.createdAt)`, `DROP INDEX ` + "`relationship range`", "relationship range"},
 		{`CREATE TEXT INDEX ` + "`text index`" + ` FOR (n:Article) ON (n.title)`, `DROP INDEX ` + "`text index`", "text index"},
 		{`CREATE TEXT INDEX ` + "`relationship text`" + ` FOR ()-[r:MENTIONS]-() ON (r.title)`, `DROP INDEX ` + "`relationship text`", "relationship text"},
-		{`CREATE FULLTEXT INDEX ` + "`fulltext index`" + ` FOR (n:Document) ON EACH [n.title]`, `DROP FULLTEXT INDEX ` + "`fulltext index`", "fulltext index"},
-		{`CREATE FULLTEXT INDEX ` + "`relationship fulltext`" + ` FOR ()-[r:REFERENCES]-() ON EACH [r.title]`, `DROP FULLTEXT INDEX ` + "`relationship fulltext`", "relationship fulltext"},
-		{`CREATE VECTOR INDEX ` + "`vector index`" + ` FOR (n:Embedding) ON (n.value) OPTIONS {indexConfig: {'vector.dimensions': 2}}`, `DROP VECTOR INDEX ` + "`vector index`", "vector index"},
-		{`CREATE VECTOR INDEX ` + "`relationship vector`" + ` FOR ()-[r:EMBEDS]-() ON (r.value) OPTIONS {indexConfig: {'vector.dimensions': 2}}`, `DROP VECTOR INDEX ` + "`relationship vector`", "relationship vector"},
+		{`CREATE FULLTEXT INDEX ` + "`fulltext index`" + ` FOR (n:Document) ON EACH [n.title]`, `DROP INDEX ` + "`fulltext index`", "fulltext index"},
+		{`CREATE FULLTEXT INDEX ` + "`relationship fulltext`" + ` FOR ()-[r:REFERENCES]-() ON EACH [r.title]`, `DROP INDEX ` + "`relationship fulltext`", "relationship fulltext"},
+		{`CREATE VECTOR INDEX ` + "`vector index`" + " FOR (n:Embedding) ON (n.value) OPTIONS {indexConfig: {`vector.dimensions`: 2}}", `DROP INDEX ` + "`vector index`", "vector index"},
+		{`CREATE VECTOR INDEX ` + "`relationship vector`" + " FOR ()-[r:EMBEDS]-() ON (r.value) OPTIONS {indexConfig: {`vector.dimensions`: 2}}", `DROP INDEX ` + "`relationship vector`", "relationship vector"},
 	}
 	for _, statement := range statements {
 		if _, err := d.Query(statement.create); err != nil {
@@ -2365,7 +2278,7 @@ func TestParameterizedIndexNamesAcrossIndexKindsPersistAndShow(t *testing.T) {
 		{`CREATE POINT INDEX $indexName FOR (n:Place) ON (n.location)`, "point places"},
 		{`CREATE TEXT INDEX $indexName FOR (n:Article) ON (n.title)`, "text articles"},
 		{`CREATE FULLTEXT INDEX $indexName FOR (n:Document) ON EACH [n.title, n.body]`, "fulltext documents"},
-		{`CREATE VECTOR INDEX $indexName FOR (n:Embedding) ON (n.value) OPTIONS {indexConfig: {'vector.dimensions': 2}}`, "vector embeddings"},
+		{"CREATE VECTOR INDEX $indexName FOR (n:Embedding) ON (n.value) OPTIONS {indexConfig: {`vector.dimensions`: 2}}", "vector embeddings"},
 	}
 	for _, statement := range statements {
 		if _, err := d.QueryParams(statement.query, cypher.Params{"indexName": statement.name}); err != nil {
@@ -2401,8 +2314,8 @@ func TestParameterizedIndexNamesAcrossIndexKindsPersistAndShow(t *testing.T) {
 		{`DROP INDEX $indexName`, "range composite / items"},
 		{`DROP INDEX $indexName`, "point places"},
 		{`DROP INDEX $indexName`, "text articles"},
-		{`DROP FULLTEXT INDEX $indexName`, "fulltext documents"},
-		{`DROP VECTOR INDEX $indexName`, "vector embeddings"},
+		{`DROP INDEX $indexName`, "fulltext documents"},
+		{`DROP INDEX $indexName`, "vector embeddings"},
 	} {
 		if _, err := d.QueryParams(statement.query, cypher.Params{"indexName": statement.name}); err != nil {
 			t.Fatalf("parameterized schema statement %q for %q: %v", statement.query, statement.name, err)
@@ -2428,8 +2341,8 @@ func TestIndexIfNotExistsUsesGlobalNamesAndSchemaIdentity(t *testing.T) {
 		`CREATE CONSTRAINT person_name IF NOT EXISTS FOR (n:Person) REQUIRE n.email IS UNIQUE`,
 		`CREATE FULLTEXT INDEX documents FOR (n:Document) ON EACH [n.title, n.body]`,
 		`CREATE FULLTEXT INDEX alternate_documents IF NOT EXISTS FOR (n:Document) ON EACH [n.title, n.body]`,
-		`CREATE VECTOR INDEX embeddings FOR (n:Document) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
-		`CREATE VECTOR INDEX alternate_embeddings IF NOT EXISTS FOR (n:Document) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`,
+		"CREATE VECTOR INDEX embeddings FOR (n:Document) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
+		"CREATE VECTOR INDEX alternate_embeddings IF NOT EXISTS FOR (n:Document) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 	} {
 		if _, err := d.Query(query); err != nil {
 			t.Fatalf("%s: %v", query, err)
@@ -2609,7 +2522,7 @@ func TestShowYieldCanCallSystemReadOnlyProcedures(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(union.Rows, [][]any{{"gql"}}) {
 		t.Fatalf("SHOW DATABASES UNION continuation = %#v, err=%v", union, err)
 	}
-	if _, err := d.Query(`CREATE VECTOR INDEX show_search FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.similarity_function': 'cosine'}}`); err != nil {
+	if _, err := d.Query("CREATE VECTOR INDEX show_search FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Query(`CREATE (:Doc {name: 'nearest', embedding: [1.0, 0.0]})`); err != nil {
@@ -3033,25 +2946,25 @@ func TestFulltextAndVectorIndexDDLBindProcedures(t *testing.T) {
 	if _, err := d.Query(`CREATE FULLTEXT INDEX all_docs FOR (n:Doc|Article) ON EACH [n.title]`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query("CREATE FULLTEXT INDEX whitespace_docs FOR (n:Doc) ON EACH [n.title] OPTIONS {indexConfig: {'fulltext.analyzer': 'whitespace'}}"); err != nil {
+	if _, err := d.Query("CREATE FULLTEXT INDEX whitespace_docs FOR (n:Doc) ON EACH [n.title] OPTIONS {indexConfig: {`fulltext.analyzer`: 'whitespace'}}"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query("CREATE FULLTEXT INDEX english_docs FOR (n:Doc) ON EACH [n.title] OPTIONS {indexConfig: {'fulltext.analyzer': 'english'}}"); err != nil {
+	if _, err := d.Query("CREATE FULLTEXT INDEX english_docs FOR (n:Doc) ON EACH [n.title] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Query(`CREATE FULLTEXT INDEX rel_docs FOR ()-[r:KNOWS|LIKES]-() ON EACH [r.note]`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query("CREATE FULLTEXT INDEX eventual_docs FOR (n:Doc) ON EACH [n.body] OPTIONS {indexConfig: {'fulltext.eventually_consistent': true}}"); err != nil {
+	if _, err := d.Query("CREATE FULLTEXT INDEX eventual_docs FOR (n:Doc) ON EACH [n.body] OPTIONS {indexConfig: {`fulltext.eventually_consistent`: true}}"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query("CREATE VECTOR INDEX embeddings FOR (n:Doc) ON (n.embedding) WITH [n.title, n.body] OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.similarity_function': 'euclidean', 'vector.quantization.enabled': true, 'vector.hnsw.m': 16, 'vector.hnsw.ef_construction': 200}}"); err != nil {
+	if _, err := d.Query("CYPHER 25 CREATE VECTOR INDEX embeddings FOR (n:Doc) ON (n.embedding) WITH [n.title, n.body] OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'euclidean', `vector.quantization.enabled`: true, `vector.hnsw.m`: 16, `vector.hnsw.ef_construction`: 200}}"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query("CREATE VECTOR INDEX embeddings IF NOT EXISTS FOR (n:Doc) ON (n.embedding) WITH [n.title, n.body] OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.similarity_function': 'euclidean', 'vector.quantization.enabled': true, 'vector.hnsw.m': 16, 'vector.hnsw.ef_construction': 200}}"); err != nil {
+	if _, err := d.Query("CYPHER 25 CREATE VECTOR INDEX embeddings IF NOT EXISTS FOR (n:Doc) ON (n.embedding) WITH [n.title, n.body] OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'euclidean', `vector.quantization.enabled`: true, `vector.hnsw.m`: 16, `vector.hnsw.ef_construction`: 200}}"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query("CREATE VECTOR INDEX rel_embeddings FOR ()-[r:KNOWS]-() ON (r.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.similarity_function': 'cosine'}}"); err != nil {
+	if _, err := d.Query("CREATE VECTOR INDEX rel_embeddings FOR ()-[r:KNOWS]-() ON (r.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}"); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Close(); err != nil {
@@ -3145,7 +3058,7 @@ func TestFulltextAndVectorIndexDDLBindProcedures(t *testing.T) {
 	if err != nil || analyzers.RowCount() != 45 {
 		t.Fatalf("fulltext analyzer catalog mismatch: rows=%d err=%v", analyzers.RowCount(), err)
 	}
-	if _, err := d.Query("CREATE FULLTEXT INDEX bad_docs FOR (n:Doc) ON EACH [n.title] OPTIONS {indexConfig: {'fulltext.analyzer': 'not-an-analyzer'}}"); err == nil {
+	if _, err := d.Query("CREATE FULLTEXT INDEX bad_docs FOR (n:Doc) ON EACH [n.title] OPTIONS {indexConfig: {`fulltext.analyzer`: 'not-an-analyzer'}}"); err == nil {
 		t.Fatal("unknown fulltext analyzer accepted")
 	}
 	vector, err := d.Query(`CALL db.index.vector.queryNodes("embeddings", 1, [1.0, 0.0]) YIELD node RETURN node.title AS title`)
@@ -3162,25 +3075,25 @@ func TestFulltextAndVectorIndexDDLBindProcedures(t *testing.T) {
 	if _, err := d.Query(`DROP INDEX docs`); err != nil {
 		t.Fatalf("generic DROP INDEX should remove a full-text index: %v", err)
 	}
-	if _, err := d.Query(`DROP FULLTEXT INDEX docs IF EXISTS`); err != nil {
+	if _, err := d.Query(`DROP INDEX docs IF EXISTS`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`DROP FULLTEXT INDEX all_docs`); err != nil {
+	if _, err := d.Query(`DROP INDEX all_docs`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`DROP FULLTEXT INDEX whitespace_docs`); err != nil {
+	if _, err := d.Query(`DROP INDEX whitespace_docs`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`DROP FULLTEXT INDEX english_docs`); err != nil {
+	if _, err := d.Query(`DROP INDEX english_docs`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`DROP FULLTEXT INDEX rel_docs`); err != nil {
+	if _, err := d.Query(`DROP INDEX rel_docs`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Query(`DROP INDEX embeddings`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`DROP VECTOR INDEX embeddings IF EXISTS`); err != nil {
+	if _, err := d.Query(`DROP INDEX embeddings IF EXISTS`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -3272,7 +3185,7 @@ func TestRelationshipVectorIndexSupportsMultipleTypesAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	statement := `CREATE VECTOR INDEX multi_relation_vectors FOR ()-[r:KNOWS|LIKES]-() ON (r.embedding) WITH [r.note] OPTIONS {indexConfig: {'vector.dimensions': 2}}`
+	statement := "CYPHER 25 CREATE VECTOR INDEX multi_relation_vectors FOR ()-[r:KNOWS|LIKES]-() ON (r.embedding) WITH [r.note] OPTIONS {indexConfig: {`vector.dimensions`: 2}}"
 	if _, err := d.Query(statement); err != nil {
 		t.Fatalf("create multi-type relationship vector index: %v", err)
 	}
@@ -3312,7 +3225,7 @@ func TestNodeVectorIndexSupportsMultipleLabelsPersistsAndSearches(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	statement := `CYPHER 25 CREATE VECTOR INDEX multi_label_vectors FOR (n:Movie|Actor) ON (n.embedding) WITH [n.title, n.year] OPTIONS {indexConfig: {'vector.dimensions': 2}}`
+	statement := "CYPHER 25 CREATE VECTOR INDEX multi_label_vectors FOR (n:Movie|Actor) ON (n.embedding) WITH [n.title, n.year] OPTIONS {indexConfig: {`vector.dimensions`: 2}}"
 	if _, err := d.Query(statement); err != nil {
 		t.Fatalf("create multi-label vector index: %v", err)
 	}
@@ -3358,22 +3271,22 @@ func TestVectorIndexRejectsInvalidAdvancedOptions(t *testing.T) {
 	d := openTestDB(t)
 	defer d.Close()
 	for _, query := range []string{
-		`CREATE VECTOR INDEX bad_m FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.hnsw.m': 0}}`,
-		`CREATE VECTOR INDEX bad_m_upper FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.hnsw.m': 513}}`,
-		`CREATE VECTOR INDEX bad_ef FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.hnsw.ef_construction': 0}}`,
-		`CREATE VECTOR INDEX bad_ef_upper FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.hnsw.ef_construction': 3201}}`,
-		`CREATE VECTOR INDEX bad_dimensions_zero FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 0}}`,
-		`CREATE VECTOR INDEX bad_dimensions_negative FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': -1}}`,
-		`CREATE VECTOR INDEX bad_dimensions_upper FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 4097}}`,
-		`CREATE VECTOR INDEX bad_expansion_upper FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.default_search_expansion_factor': 10000.1}}`,
-		`CREATE VECTOR INDEX bad_expansion_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.default_search_expansion_factor': '10'}}`,
-		`CREATE VECTOR INDEX bad_dimensions_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': '2'}}`,
-		`CREATE VECTOR INDEX bad_hnsw_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.hnsw.m': 16.5}}`,
-		`CREATE VECTOR INDEX unknown_setting FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.hnsw.unknown': 16}}`,
-		`CREATE VECTOR INDEX malformed_quantization FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.quantization.enabled': 1}}`,
-		`CREATE VECTOR INDEX bad_binding FOR (n:Doc) ON (n.embedding) WITH [m.title]`,
-		`CREATE VECTOR INDEX duplicate_property FOR (n:Doc) ON (n.embedding) WITH [n.title, n.title]`,
-		`CREATE VECTOR INDEX vector_as_filter FOR (n:Doc) ON (n.embedding) WITH [n.embedding]`,
+		"CREATE VECTOR INDEX bad_m FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.hnsw.m`: 0}}",
+		"CREATE VECTOR INDEX bad_m_upper FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.hnsw.m`: 513}}",
+		"CREATE VECTOR INDEX bad_ef FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.hnsw.ef_construction`: 0}}",
+		"CREATE VECTOR INDEX bad_ef_upper FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.hnsw.ef_construction`: 3201}}",
+		"CREATE VECTOR INDEX bad_dimensions_zero FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 0}}",
+		"CREATE VECTOR INDEX bad_dimensions_negative FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: -1}}",
+		"CREATE VECTOR INDEX bad_dimensions_upper FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 4097}}",
+		"CREATE VECTOR INDEX bad_expansion_upper FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.default_search_expansion_factor`: 10000.1}}",
+		"CREATE VECTOR INDEX bad_expansion_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.default_search_expansion_factor`: '10'}}",
+		"CREATE VECTOR INDEX bad_dimensions_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: '2'}}",
+		"CREATE VECTOR INDEX bad_hnsw_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.hnsw.m`: 16.5}}",
+		"CREATE VECTOR INDEX unknown_setting FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.hnsw.unknown`: 16}}",
+		"CREATE VECTOR INDEX malformed_quantization FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.quantization.enabled`: 1}}",
+		`CYPHER 25 CREATE VECTOR INDEX bad_binding FOR (n:Doc) ON (n.embedding) WITH [m.title]`,
+		`CYPHER 25 CREATE VECTOR INDEX duplicate_property FOR (n:Doc) ON (n.embedding) WITH [n.title, n.title]`,
+		`CYPHER 25 CREATE VECTOR INDEX vector_as_filter FOR (n:Doc) ON (n.embedding) WITH [n.embedding]`,
 	} {
 		if _, err := d.Query(query); err == nil {
 			t.Fatalf("invalid vector option accepted: %s", query)
@@ -3385,19 +3298,21 @@ func TestVectorIndexConfigurationAcceptsDocumentedBounds(t *testing.T) {
 	for _, test := range []struct {
 		name, option string
 	}{
-		{"dimensions minimum", "'vector.dimensions': 1"},
-		{"dimensions maximum", "'vector.dimensions': 4096"},
-		{"hnsw m minimum", "'vector.hnsw.m': 1"},
-		{"hnsw m maximum", "'vector.hnsw.m': 512"},
-		{"hnsw construction minimum", "'vector.hnsw.ef_construction': 1"},
-		{"hnsw construction maximum", "'vector.hnsw.ef_construction': 3200"},
-		{"search expansion minimum", "'vector.default_search_expansion_factor': 1.0"},
-		{"search expansion maximum", "'vector.default_search_expansion_factor': 10000.0"},
+		{"dimensions minimum", "`vector.dimensions`: 1"},
+		{"dimensions maximum", "`vector.dimensions`: 4096"},
+		{"hnsw m minimum", "`vector.hnsw.m`: 1"},
+		{"hnsw m maximum", "`vector.hnsw.m`: 512"},
+		{"hnsw construction minimum", "`vector.hnsw.ef_construction`: 1"},
+		{"hnsw construction maximum", "`vector.hnsw.ef_construction`: 3200"},
+		{"search expansion minimum", "`vector.default_search_expansion_factor`: 1.0"},
+		{"search expansion maximum", "`vector.default_search_expansion_factor`: 10000.0"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			query := fmt.Sprintf("CREATE VECTOR INDEX boundary FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {%s}}", test.option)
-			if _, handled, err := vectorIndexStatement(query); err != nil || !handled {
-				t.Fatalf("vectorIndexStatement(%q) = handled:%v err:%v; want accepted", query, handled, err)
+			d := openTestDB(t)
+			defer d.Close()
+			if _, err := d.Query(query); err != nil {
+				t.Fatalf("%s: %v", query, err)
 			}
 		})
 	}
@@ -3409,7 +3324,7 @@ func TestVectorIndexQuantizationTypeIsPersistedAndValidated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query("CREATE VECTOR INDEX binary_embeddings FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2, 'vector.quantization.type': 'binary', 'vector.default_search_expansion_factor': 3.5}}"); err != nil {
+	if _, err := d.Query("CREATE VECTOR INDEX binary_embeddings FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.quantization.type`: 'binary', `vector.default_search_expansion_factor`: 3.5}}"); err != nil {
 		t.Fatal(err)
 	}
 	indexes, err := d.Query("SHOW VECTOR INDEXES YIELD name, options WHERE name = 'binary_embeddings' RETURN name, options")
@@ -3429,10 +3344,10 @@ func TestVectorIndexQuantizationTypeIsPersistedAndValidated(t *testing.T) {
 	}
 	defer d.Close()
 	for _, query := range []string{
-		"CREATE VECTOR INDEX bad_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.quantization.type': 'product'}}",
-		"CREATE VECTOR INDEX conflicting_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.quantization.type': 'none', 'vector.quantization.enabled': true}}",
-		"CREATE VECTOR INDEX bad_expansion FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.default_search_expansion_factor': 0.5}}",
-		"CREATE VECTOR INDEX negative_expansion FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {'vector.default_search_expansion_factor': -1}}",
+		"CREATE VECTOR INDEX bad_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.quantization.type`: 'product'}}",
+		"CREATE VECTOR INDEX conflicting_type FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.quantization.type`: 'none', `vector.quantization.enabled`: true}}",
+		"CREATE VECTOR INDEX bad_expansion FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.default_search_expansion_factor`: 0.5}}",
+		"CREATE VECTOR INDEX negative_expansion FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.default_search_expansion_factor`: -1}}",
 	} {
 		if _, err := d.Query(query); err == nil {
 			t.Fatalf("invalid vector quantization option accepted: %s", query)

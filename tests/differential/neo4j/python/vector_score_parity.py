@@ -291,36 +291,35 @@ def probe_index_config(driver: Any, tag: str, option: str) -> bool:
 def probe_configuration_matrix(neo: Any, gql: Any) -> bool:
     """Compare acceptance at documented vector-index config boundaries."""
     cases = (
-        ("dimensions_min", "'vector.dimensions': 1", True),
-        ("dimensions_max", "'vector.dimensions': 4096", True),
-        ("dimensions_below_min", "'vector.dimensions': 0", False),
-        ("dimensions_above_max", "'vector.dimensions': 4097", False),
-        ("hnsw_m_min", "'vector.hnsw.m': 1", True),
-        ("hnsw_m_max", "'vector.hnsw.m': 512", True),
-        ("hnsw_m_below_min", "'vector.hnsw.m': 0", False),
-        ("hnsw_m_above_max", "'vector.hnsw.m': 513", False),
-        ("hnsw_ef_min", "'vector.hnsw.ef_construction': 1", True),
-        ("hnsw_ef_max", "'vector.hnsw.ef_construction': 3200", True),
-        ("hnsw_ef_below_min", "'vector.hnsw.ef_construction': 0", False),
-        ("hnsw_ef_above_max", "'vector.hnsw.ef_construction': 3201", False),
-        ("expansion_min", "'vector.default_search_expansion_factor': 1.0", True),
-        ("expansion_max", "'vector.default_search_expansion_factor': 10000.0", True),
-        ("expansion_below_min", "'vector.default_search_expansion_factor': 0.5", False),
-        ("expansion_above_max", "'vector.default_search_expansion_factor': 10001.0", False),
-        ("quantization_none", "'vector.quantization.type': 'none'", True),
-        ("quantization_scalar", "'vector.quantization.type': 'scalar'", True),
-        ("quantization_binary", "'vector.quantization.type': 'binary'", True),
-        ("quantization_unknown", "'vector.quantization.type': 'product'", False),
+        ("dimensions_min", "`vector.dimensions`: 1", True),
+        ("dimensions_max", "`vector.dimensions`: 4096", True),
+        ("dimensions_below_min", "`vector.dimensions`: 0", False),
+        ("dimensions_above_max", "`vector.dimensions`: 4097", False),
+        ("hnsw_m_min", "`vector.hnsw.m`: 1", True),
+        ("hnsw_m_max", "`vector.hnsw.m`: 512", True),
+        ("hnsw_m_below_min", "`vector.hnsw.m`: 0", False),
+        ("hnsw_m_above_max", "`vector.hnsw.m`: 513", False),
+        ("hnsw_ef_min", "`vector.hnsw.ef_construction`: 1", True),
+        ("hnsw_ef_max", "`vector.hnsw.ef_construction`: 3200", True),
+        ("hnsw_ef_below_min", "`vector.hnsw.ef_construction`: 0", False),
+        ("hnsw_ef_above_max", "`vector.hnsw.ef_construction`: 3201", False),
+        ("expansion_min", "`vector.default_search_expansion_factor`: 1.0", True),
+        ("expansion_max", "`vector.default_search_expansion_factor`: 10000.0", True),
+        ("expansion_below_min", "`vector.default_search_expansion_factor`: 0.5", False),
+        ("expansion_above_max", "`vector.default_search_expansion_factor`: 10001.0", False),
+        ("quantization_none", "`vector.quantization.type`: 'none'", True),
+        ("quantization_scalar", "`vector.quantization.type`: 'scalar'", True),
+        ("quantization_binary", "`vector.quantization.type`: 'binary'", True),
+        ("quantization_unknown", "`vector.quantization.type`: 'product'", False),
         (
             "quantization_conflict",
-            "'vector.quantization.type': 'none', 'vector.quantization.enabled': true",
+            "`vector.quantization.type`: 'none', `vector.quantization.enabled`: true",
             False,
         ),
     )
     mismatches = []
     for tag, option, expected in cases:
-        neo_option = option.replace("'vector.", "`vector.").replace("':", "`:")
-        neo_ok = probe_index_config(neo, f"{tag}_neo", neo_option)
+        neo_ok = probe_index_config(neo, f"{tag}_neo", option)
         gql_ok = probe_index_config(gql, f"{tag}_gql", option)
         # Some supported Community versions lack newer HNSW/quantization
         # settings; retain those as explicit capability differences. GrafQLite

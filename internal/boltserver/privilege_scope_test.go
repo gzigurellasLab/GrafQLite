@@ -2132,12 +2132,6 @@ func TestAdministrativePrivilegeRequirementsEnforceCommandScopes(t *testing.T) {
 		{"REALLOCATE DATABASES", "DBMS", "REALLOCATE DATABASE"},
 		{"DEALLOCATE DATABASES FROM SERVERS 'worker'", "DBMS", "DEALLOCATE DATABASE"},
 		{"DROP INDEX person_name", "DATABASE", "DROP INDEX"},
-		{"DROP RANGE INDEX person_age", "DATABASE", "DROP INDEX"},
-		{"DROP TEXT INDEX person_text", "DATABASE", "DROP INDEX"},
-		{"DROP POINT INDEX place_location", "DATABASE", "DROP INDEX"},
-		{"DROP LOOKUP INDEX lookup_node", "DATABASE", "DROP INDEX"},
-		{"DROP FULLTEXT INDEX person_search", "DATABASE", "DROP INDEX"},
-		{"DROP VECTOR INDEX person_embedding", "DATABASE", "DROP INDEX"},
 		{"DROP CONSTRAINT person_key", "DATABASE", "DROP CONSTRAINT"},
 	}
 

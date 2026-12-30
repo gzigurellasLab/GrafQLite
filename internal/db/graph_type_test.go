@@ -1913,10 +1913,10 @@ func TestGraphTypeNameManagementRequirementTracksExistingSchemaTokens(t *testing
 	if _, err := d.Query(`CREATE FULLTEXT INDEX indexed_text FOR (n:TextIndexed) ON EACH [n.content]`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE VECTOR INDEX indexed_vector FOR (n:VectorIndexed) ON (n.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`); err != nil {
+	if _, err := d.Query("CREATE VECTOR INDEX indexed_vector FOR (n:VectorIndexed) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE VECTOR INDEX indexed_relationship_vector FOR ()-[r:VectorRelated]-() ON (r.embedding) OPTIONS {indexConfig: {'vector.dimensions': 2}}`); err != nil {
+	if _, err := d.Query("CREATE VECTOR INDEX indexed_relationship_vector FOR ()-[r:VectorRelated]-() ON (r.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Query(`CREATE CONSTRAINT indexed_constraint_label FOR (n:ConstraintIndexed) REQUIRE n.id IS KEY`); err != nil {

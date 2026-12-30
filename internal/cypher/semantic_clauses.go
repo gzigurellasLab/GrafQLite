@@ -639,6 +639,11 @@ func analyzeClause(s *semScope, c Clause) error {
 		if v.ReportStatus != "" {
 			s.vars[v.ReportStatus] = semVar{kind: "map"}
 		}
+	case *SchemaCommand:
+		if err := v.check(s.cypherVersion); err != nil || v.Options == nil {
+			return err
+		}
+		return checkExpr(s, v.Options)
 	case NoopClause:
 	}
 	return nil

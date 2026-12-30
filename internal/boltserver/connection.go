@@ -358,6 +358,10 @@ func boltErrorCode(err error) string {
 	if errors.As(err, &statement) {
 		return statement.code
 	}
+	var command *db.CommandError
+	if errors.As(err, &command) {
+		return command.Code
+	}
 	if errors.Is(err, db.ErrSchemaAfterWrite) || errors.Is(err, db.ErrWriteAfterSchema) {
 		return "Neo.ClientError.Transaction.ForbiddenDueToTransactionType"
 	}

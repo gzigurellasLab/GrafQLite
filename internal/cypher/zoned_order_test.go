@@ -68,7 +68,9 @@ func TestZonedPropertiesOfTheSameInstantHaveAnOrder(t *testing.T) {
 			return fmt.Sprint(result.Rows)
 		}
 		if indexed {
-			run("CREATE INDEX zoned FOR (n:Zoned) ON (n.v)")
+			catalog := graph.NewIndexCatalog()
+			catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "zoned", Label: "Zoned", Property: "v", Type: "RANGE"}})
+			g.SetIndexCatalog(catalog)
 		}
 		for i, value := range zonedOrder["datetime"] {
 			run(fmt.Sprintf("CREATE (:Zoned {id: %d, v: datetime('%s')})", 9-i, value))

@@ -3171,10 +3171,7 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 		strings.HasPrefix(upper, "CREATE VECTOR INDEX") {
 		return privilegeRequirement{Scope: "DATABASE", Action: "CREATE INDEX", Element: "*"}, true
 	}
-	if strings.HasPrefix(upper, "DROP INDEX") || strings.HasPrefix(upper, "DROP RANGE INDEX") ||
-		strings.HasPrefix(upper, "DROP TEXT INDEX") || strings.HasPrefix(upper, "DROP POINT INDEX") ||
-		strings.HasPrefix(upper, "DROP LOOKUP INDEX") || strings.HasPrefix(upper, "DROP FULLTEXT INDEX") ||
-		strings.HasPrefix(upper, "DROP VECTOR INDEX") {
+	if strings.HasPrefix(upper, "DROP INDEX") {
 		return privilegeRequirement{Scope: "DATABASE", Action: "DROP INDEX", Element: "*"}, true
 	}
 	if strings.HasPrefix(upper, "CREATE CONSTRAINT") {

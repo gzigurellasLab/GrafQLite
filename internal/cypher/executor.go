@@ -717,6 +717,12 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	}
 	versionParams[CypherVersionParam] = version
 	p = versionParams
+	if command := q.SchemaCommand(); command != nil {
+		if !q.Explain {
+			return nil, fmt.Errorf("cypher: only a database can run a schema command")
+		}
+		return &Result{Plan: explainSchemaCommand(command, version)}, nil
+	}
 	if q.Explain {
 		planned := optimizeQuery(g, q, p)
 		return &Result{Columns: queryOutputColumns(q), Plan: describeQueryPlan(g, planned, p), Statuses: missingHintedIndexStatuses(g, q)}, nil

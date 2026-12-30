@@ -14,20 +14,9 @@ import (
 
 // querySchemaStatement handles schema and index administration before the
 // general Cypher parser is invoked.
-var dynamicIndexNameRE = regexp.MustCompile(`(?is)^\s*(?:CREATE\s+(?:(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR)\s+)?INDEX|DROP(?:\s+(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR))?\s+INDEX)\s+\$([A-Za-z_][A-Za-z0-9_]*)\b`)
-var unnamedIndexNamePositionRE = regexp.MustCompile(`(?is)^(\s*CREATE\s+(?:(?:RANGE|TEXT|POINT|FULLTEXT|VECTOR)\s+)?INDEX)(\s+)(?:IF\s+NOT\s+EXISTS\b|FOR\b)`)
 var schemaOptionsParameterRE = regexp.MustCompile(`(?is)\bOPTIONS\s+\$([\p{L}_][\p{L}\p{N}_]*)\b`)
 var createConstraintParameterRE = regexp.MustCompile(`(?is)^\s*CREATE\s+CONSTRAINT\s+\$([A-Za-z_][A-Za-z0-9_]*)\b`)
 var dropConstraintParameterRE = regexp.MustCompile(`(?is)^\s*DROP\s+CONSTRAINT\s+\$([A-Za-z_][A-Za-z0-9_]*)(\s+IF\s+EXISTS)?\s*;?\s*$`)
-
-func addGeneratedIndexName(source string) string {
-	match := unnamedIndexNamePositionRE.FindStringSubmatchIndex(source)
-	if match == nil {
-		return source
-	}
-	name := generatedSchemaIndexName(source)
-	return source[:match[3]] + " " + name + source[match[3]:]
-}
 
 func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Result, bool, error) {
 	// Schema statements are dispatched before the general parser so they can
@@ -42,7 +31,6 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		src = strings.TrimSpace(src)[len("PROFILE"):]
 	}
 	fields := strings.Fields(src)
-	queryVersion, _ := params[cypher.CypherVersionParam].(string)
 	if len(fields) > 0 {
 		mode := strings.ToUpper(fields[0])
 		if mode == "CYPHER" {
@@ -69,17 +57,16 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 			if err := cypher.ValidateQueryOptions(query); err != nil {
 				return &cypher.Result{}, true, err
 			}
-			if query.CypherVersion != "" {
-				queryVersion = query.CypherVersion
-			}
 		}
 	}
 	src = stripQueryExecutionPrefix(src)
+	if words := strings.Fields(src); len(words) < 2 || !strings.EqualFold(words[1], "CONSTRAINT") {
+		return nil, false, nil
+	}
 	src, err = expandSchemaOptionsParameters(src, params)
 	if err != nil {
 		return &cypher.Result{}, true, err
 	}
-	dynamicName := ""
 	dynamicConstraintName := ""
 	if match := createConstraintParameterRE.FindStringSubmatchIndex(src); match != nil {
 		parameter := src[match[2]:match[3]]
@@ -97,23 +84,6 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		// persist the supplied name on the resulting schema object.
 		src = src[:match[2]-1] + "gql_dynamic_constraint_name" + src[match[3]:]
 	}
-	if match := dynamicIndexNameRE.FindStringSubmatchIndex(src); match != nil {
-		parameter := src[match[2]:match[3]]
-		value, ok := params[parameter]
-		if !ok {
-			return &cypher.Result{}, true, &cypher.MissingParameterError{Names: []string{parameter}}
-		}
-		name, ok := value.(string)
-		if !ok || strings.TrimSpace(name) == "" {
-			return &cypher.Result{}, true, fmt.Errorf("cypher: index name parameter $%s must be a non-empty string", parameter)
-		}
-		dynamicName = name
-		// The schema statement parsers consume an identifier in this position.
-		// A fixed legal placeholder lets all index kinds retain their existing
-		// grammar while the persisted catalog receives the actual parameter value.
-		src = src[:match[2]-1] + "gql_dynamic_index_name" + src[match[3]:]
-	}
-	src = addGeneratedIndexName(src)
 	constraintSrc, constraintOptions := src, map[string]any(nil)
 	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(src)), "CREATE CONSTRAINT") {
 		var err error
@@ -184,99 +154,6 @@ func (d *DB) querySchemaStatement(src string, params cypher.Params) (*cypher.Res
 		dropped, err := d.dropConstraint(name, ifExists)
 		recordSchemaChange(params, "constraintsRemoved", dropped, err)
 		return schemaDropResult("CONSTRAINT", name, dropped), true, err
-	}
-	if idx, ok, err := indexStatementForCypherVersion(src, queryVersion, params); ok {
-		if err != nil {
-			return &cypher.Result{}, true, err
-		}
-		if err := d.authorizeSchemaChange(params, "CREATE INDEX"); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		if dynamicName != "" {
-			idx.Name = dynamicName
-		}
-		existing, err := d.createIndex(idx)
-		recordSchemaChange(params, "indexesAdded", existing == "", err)
-		return schemaNoopResult(src, existing), true, err
-	}
-	if idx, ok, err := fulltextIndexStatement(src); ok {
-		if err != nil {
-			return &cypher.Result{}, true, err
-		}
-		if err := d.authorizeSchemaChange(params, "CREATE INDEX"); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		if dynamicName != "" {
-			idx.Name = dynamicName
-		}
-		existing, err := d.createFulltextIndex(idx)
-		recordSchemaChange(params, "indexesAdded", existing == "", err)
-		return schemaNoopResult(src, existing), true, err
-	}
-	if idx, ok, err := vectorIndexStatement(src); ok {
-		if err != nil {
-			return &cypher.Result{}, true, err
-		}
-		if len(idx.Labels) > 1 && queryVersion != "25" {
-			return &cypher.Result{}, true, fmt.Errorf("multi-label vector indexes require CYPHER 25")
-		}
-		if err := d.authorizeSchemaChange(params, "CREATE INDEX"); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		if dynamicName != "" {
-			idx.Name = dynamicName
-		}
-		existing, err := d.createVectorIndex(idx)
-		recordSchemaChange(params, "indexesAdded", existing == "", err)
-		return schemaNoopResult(src, existing), true, err
-	}
-	if m := dropFulltextIndexRE.FindStringSubmatch(src); m != nil {
-		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		name := normalizeSchemaIdentifier(m[1])
-		if dynamicName != "" {
-			name = dynamicName
-		}
-		dropped, err := d.dropFulltextIndex(name, strings.TrimSpace(m[2]) != "")
-		recordSchemaChange(params, "indexesRemoved", dropped, err)
-		return schemaDropResult("INDEX", name, dropped), true, err
-	}
-	if m := dropVectorIndexRE.FindStringSubmatch(src); m != nil {
-		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		name := normalizeSchemaIdentifier(m[1])
-		if dynamicName != "" {
-			name = dynamicName
-		}
-		dropped, err := d.dropVectorIndex(name, strings.TrimSpace(m[2]) != "")
-		recordSchemaChange(params, "indexesRemoved", dropped, err)
-		return schemaDropResult("INDEX", name, dropped), true, err
-	}
-	if m := dropLookupIndexRE.FindStringSubmatch(src); m != nil {
-		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		name := normalizeSchemaIdentifier(m[1])
-		if dynamicName != "" {
-			name = dynamicName
-		}
-		dropped, err := d.dropIndex(name, strings.TrimSpace(m[2]) != "")
-		recordSchemaChange(params, "indexesRemoved", dropped, err)
-		return schemaDropResult("INDEX", name, dropped), true, err
-	}
-	if m := dropIndexRE.FindStringSubmatch(src); m != nil {
-		if err := d.authorizeSchemaChange(params, "DROP INDEX"); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		name := normalizeSchemaIdentifier(m[1])
-		if dynamicName != "" {
-			name = dynamicName
-		}
-		dropped, err := d.dropAnyIndex(name, strings.TrimSpace(m[2]) != "")
-		recordSchemaChange(params, "indexesRemoved", dropped, err)
-		return schemaDropResult("INDEX", name, dropped), true, err
 	}
 	return nil, false, nil
 }
@@ -468,7 +345,7 @@ func recordSchemaChange(params cypher.Params, metric string, changed bool, err e
 func schemaNoopResult(commandStatement, existingStatement string) *cypher.Result {
 	result := &cypher.Result{}
 	if commandStatement != "" && existingStatement != "" {
-		result.Statuses = append(result.Statuses, schemaAlreadyExistsNotification(commandStatement, existingStatement))
+		result.Statuses = append(result.Statuses, schemaAlreadyExistsNotification(canonicalSchemaNotificationStatement(commandStatement), existingStatement))
 	}
 	return result
 }
