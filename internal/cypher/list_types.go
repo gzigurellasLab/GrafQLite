@@ -21,18 +21,22 @@ func checkIndexTypes(s *semScope, expression IndexExpr) error {
 	case isList && acceptsStaticType("INTEGER", index), isMap && acceptsStaticType("STRING", index):
 		return nil
 	case isList && !isMap:
-		return syntaxError(fmt.Errorf("cypher: Type mismatch: list index must be given as Integer, but was %s", staticTypeNames(index)))
+		return s.indexMismatch(expression.Index, "list index", "INTEGER", index)
 	case isMap && !isList:
-		return syntaxError(fmt.Errorf("cypher: Type mismatch: property key must be given as String, but was %s", staticTypeNames(index)))
+		role := "map key"
+		if target != "MAP" {
+			role = "node or relationship property key"
+		}
+		return s.indexMismatch(expression.Index, role, "STRING", index)
 	case index == "STRING" && slices.Contains([]string{"DATE", "TIME", "DATETIME", "DURATION"}, target):
 		return nil // the component of a temporal value, as in Neo4j 5.26
 	}
-	return staticTypeMismatch([]string{"MAP", "NODE", "RELATIONSHIP", "LIST<ANY>"}, target)
+	return s.typeMismatch(expression.Target, roleOf(expression.Target), []string{"LIST<ANY>"}, target)
 }
 
 // checkReduceTypes rejects a reduce() whose expression has another type than
 // its accumulator.
-func checkReduceTypes(accumulator, expression string) error {
+func checkReduceTypes(s *semScope, body Expr, accumulator, expression string) error {
 	compatible := slices.ContainsFunc(possibleTypes(accumulator), func(initial string) bool {
 		return slices.ContainsFunc(possibleTypes(expression), func(typ string) bool {
 			switch {
@@ -49,7 +53,8 @@ func checkReduceTypes(accumulator, expression string) error {
 	if compatible {
 		return nil
 	}
-	return syntaxError(fmt.Errorf("cypher: Type mismatch: accumulator is %s but expression has type %s", staticTypeNames(accumulator), staticTypeNames(expression)))
+	message := fmt.Sprintf("Type mismatch: accumulator is %s but expression has type %s", s.actualType(accumulator, false), s.actualType(expression, false))
+	return s.wrongType(body, "accumulator", message, []string{accumulator}, expression)
 }
 
 // inferReduceType returns the type of a reduce(), which is known when its

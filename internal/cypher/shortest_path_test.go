@@ -125,7 +125,7 @@ func TestShortestPathInExpressionsNeedsBoundNodes(t *testing.T) {
 		"shortestPath((a)-->()-->(b))":             "requires a pattern containing a single relationship",
 		"shortestPath((a)-[*2..]->(b))":            "does not support a minimal length different from 0 or 1",
 		"shortestPath((a)-[*]->(a))":               "does not work when the start and end nodes are the same",
-		"size(shortestPath((a)-[*]->(b)))":         "Type mismatch: expected String, List<T> or Vector but was Path",
+		"size(shortestPath((a)-[*]->(b)))":         "Type mismatch: expected String or List<T> but was Path",
 		"NOT shortestPath((a)-[*]->(b))":           "Type mismatch: expected Boolean but was Path",
 	} {
 		query := "MATCH (a:S {k: 1}), (b:S {k: 3}) RETURN " + expression

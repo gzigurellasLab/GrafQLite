@@ -303,13 +303,6 @@ func checkPredicate(s *semScope, e Expr) error {
 	if hasAggregateNoSubquery(e) {
 		return fmt.Errorf("cypher: aggregate functions are not allowed in WHERE")
 	}
-	if ve, ok := e.(VarExpr); ok {
-		if sv, ok := s.vars[ve.Name]; ok {
-			if sv.kind == "node" || sv.kind == "rel" || sv.kind == "path" {
-				return fmt.Errorf("cypher: WHERE predicate must be a boolean, not a %s", sv.kind)
-			}
-		}
-	}
 	if err := checkExpr(s, e); err != nil {
 		return err
 	}

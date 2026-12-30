@@ -18,18 +18,12 @@ func checkExpr(s *semScope, e Expr) error {
 		delete(s.redeclarable, v.Name)
 		return s.referCreated(v.Name)
 	case PropExpr:
-		if ve, ok := v.Target.(VarExpr); ok {
-			if sv, ok := s.vars[ve.Name]; ok && sv.kind == "path" {
-				// A path has no properties; accessing .name on a path fails.
-				return fmt.Errorf("cypher: cannot access property on a path (variable %q)", ve.Name)
-			}
-		}
 		if err := checkExpr(s, v.Target); err != nil {
 			return err
 		}
 		s.noteOwner(v.Target)
-		if typ := inferStaticCypherType(s, v.Target); staticallyCannotHaveProperties(typ) {
-			return fmt.Errorf("cypher: cannot access property %q on a value of type %s", v.Key, typ)
+		if typ := inferStaticCypherType(s, v.Target); typ == "PATH" || staticallyCannotHaveProperties(typ) {
+			return s.typeMismatch(v.Target, roleOf(v.Target), propertyOwners, typ)
 		}
 	case IndexExpr:
 		if err := checkExpr(s, v.Target); err != nil {
@@ -79,6 +73,9 @@ func checkExpr(s *semScope, e Expr) error {
 			return err
 		}
 		s.noteOwner(v.Source)
+		if typ := inferStaticCypherType(s, v.Source); typ == "PATH" || staticallyCannotHaveProperties(typ) {
+			return s.typeMismatch(v.Source, roleOf(v.Source), []string{"MAP", "NODE", "RELATIONSHIP"}, typ)
+		}
 		for _, entry := range v.Entries {
 			if err := checkExpr(s, entry.Expr); err != nil {
 				return err
@@ -203,10 +200,10 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		switch v.Op {
 		case "AND", "OR", "XOR":
-			if err := checkBoolean(s, v.L); err != nil {
+			if err := checkBooleanRole(s, v.L, ""); err != nil {
 				return err
 			}
-			return checkBoolean(s, v.R)
+			return checkBooleanRole(s, v.R, "")
 		case "=~":
 			if err := checkStaticType(s, v.L, "STRING"); err != nil {
 				return err
@@ -221,7 +218,7 @@ func checkExpr(s *semScope, e Expr) error {
 			return err
 		}
 		if v.Op == "NOT" {
-			return checkBoolean(s, v.X)
+			return checkBooleanRole(s, v.X, "")
 		}
 		return checkSignOperand(s, v)
 	case CallExpr:
@@ -266,7 +263,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(sub, v.Body); err != nil {
 			return err
 		}
-		return checkReduceTypes(inferStaticCypherType(s, v.Init), inferStaticCypherType(sub, v.Body))
+		return checkReduceTypes(s, v.Body, inferStaticCypherType(s, v.Init), inferStaticCypherType(sub, v.Body))
 	case AllReduceExpr:
 		if !s.isCypher25() {
 			return unknownFunction("allReduce")
