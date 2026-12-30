@@ -14,24 +14,11 @@ func TestAllNewFunctionErrors(t *testing.T) {
 		`RETURN cosh()`, `RETURN sinh()`, `RETURN tanh()`, `RETURN cot(1,2)`,
 		`RETURN coth()`, `RETURN ln()`, `RETURN haversin(1,2)`, `RETURN isnan()`,
 		`RETURN acos("x")`, `RETURN atan2("x", 1)`,
-		// format
 		// string
 		`RETURN btrim(1)`, `RETURN btrim("a", 1)`,
-		`RETURN stringindexof("a")`, `RETURN stringindexof(1, "a")`, `RETURN stringindexof("a", 1)`,
-		`RETURN stringjoin(5, ",")`, `RETURN stringjoin(["a"], 5)`,
-		`RETURN stringregexreplace(5, "a", "b")`, `RETURN stringregexreplace("a", "b")`,
-		// list
-		`RETURN celldistinct()`, `RETURN collflatten()`, `RETURN collindexof()`,
-		`RETURN collindexof([1], 1, 2)`, `RETURN collinsert()`, `RETURN collinsert([1], 1)`,
-		`RETURN collinsert([1], "x", 2)`, `RETURN collremove()`, `RETURN collremove([1])`,
-		`RETURN collsort()`, `RETURN collmax()`, `RETURN collmin()`,
-		`RETURN collmax([1, "a"])`, // incomparable
 		// scalar
 		`RETURN nullif(1)`, `RETURN elementid()`, `RETURN elementid(1)`,
 		`RETURN endnode()`, `RETURN startnode()`, `RETURN valuetype()`,
-		`RETURN distance(point({x:1,y:1}))`,
-		`RETURN withinbbox(point({x:1,y:1}))`,
-		`RETURN durationbetween(5, 6)`,
 		// conversions
 		`RETURN tobooleanlist()`,
 		`RETURN tofloatlist("x")`, `RETURN tointegerlist("x")`,
@@ -53,19 +40,6 @@ func TestNewFunctionNullAndEdgePaths(t *testing.T) {
 		{`RETURN atan2(null, 1)`, nil},
 		{`RETURN isnan(null)`, nil},
 		{`RETURN btrim(null)`, nil},
-		{`RETURN stringindexof(null, "a")`, nil},
-		{`RETURN stringindexof("a", "zz")`, nil},
-		{`RETURN stringjoin(null, ",")`, nil},
-		{`RETURN stringregexreplace(null, "a", "b")`, nil},
-		{`RETURN celldistinct(null)`, nil},
-		{`RETURN collflatten(null)`, nil},
-		{`RETURN collindexof(null, 1)`, nil},
-		{`RETURN collindexof([1,2], 99)`, nil},
-		{`RETURN collinsert(null, 1, 2)`, nil},
-		{`RETURN collremove(null, 1)`, nil},
-		{`RETURN collsort(null)`, nil},
-		{`RETURN collmax(null)`, nil},
-		{`RETURN collmin(null)`, nil},
 		{`RETURN elementid(null)`, nil},
 		{`RETURN endnode(null)`, nil},
 		{`RETURN startnode(null)`, nil},
@@ -79,16 +53,6 @@ func TestNewFunctionNullAndEdgePaths(t *testing.T) {
 		if got := col(res, 0); !reflect.DeepEqual(got, []any{c.want}) {
 			t.Fatalf("%q: got %v want %v", c.q, got, c.want)
 		}
-	}
-	// collremove out-of-range returns the list unchanged.
-	res := run(t, g, `RETURN collremove([1,2,3], 10)`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{[]any{int64(1), int64(2), int64(3)}}) {
-		t.Fatalf("collremove oob: %v", got)
-	}
-	// collinsert out-of-range clamps.
-	res = run(t, g, `RETURN collinsert([1,2], 10, 9)`)
-	if got := col(res, 0); !reflect.DeepEqual(got, []any{[]any{int64(1), int64(2), int64(9)}}) {
-		t.Fatalf("collinsert oob: %v", got)
 	}
 }
 

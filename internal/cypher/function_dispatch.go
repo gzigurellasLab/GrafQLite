@@ -162,7 +162,7 @@ func isCypher25OnlyFunction(name string) bool {
 		"coll.hasallof", "coll.hasanyof", "coll.hasnoneof", "coll.zip",
 		"coll.max", "coll.min", "coll.remove", "coll.sort", "ceiling", "collect_list",
 		"cosh", "coth", "format", "ln", "path_length", "percentile_cont", "percentile_disc", "sinh", "stdev_samp", "stdev_pop", "tanh",
-		"string.indexof", "string.join", "string.regexreplace", "local_datetime",
+		"string.indexof", "string.join", "string.regexreplace", "local_datetime", "local_time", "zoned_time", "zoned_datetime", "duration_between", "property_exists",
 		"vector", "vector_dimension_count", "vector_norm", "vector_distance", "__stringinterpolate",
 		"abac.native.user_tags", "abac.oidc.user_attribute":
 		return true

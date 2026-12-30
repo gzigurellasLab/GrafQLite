@@ -1149,7 +1149,7 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		return p.parseTrimCall()
 	}
 	if lower == "property_exists" {
-		element, err := p.parseExpr()
+		element, err := p.expectName("variable")
 		if err != nil {
 			return nil, err
 		}
@@ -1163,7 +1163,7 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return nil, err
 		}
-		return CallExpr{Name: lower, Args: []Expr{element, LitExpr{Val: property}}}, nil
+		return CallExpr{Name: lower, Args: []Expr{VarExpr{Name: element}, LitExpr{Val: property}}}, nil
 	}
 	if lower == "reduce" {
 		return p.parseReduce()

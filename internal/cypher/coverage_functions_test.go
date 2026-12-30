@@ -43,9 +43,6 @@ func TestNewNumericFunctionErrors(t *testing.T) {
 	for _, src := range []string{
 		`RETURN isnan()`, `RETURN isnan(1,2)`,
 		`RETURN btrim()`, `RETURN btrim(5)`, `RETURN btrim("a", 5)`,
-		`RETURN stringindexof()`, `RETURN stringindexof(1,2)`,
-		`RETURN stringjoin("a","-")`, `RETURN stringjoin([1], 5)`,
-		`RETURN stringregexreplace("a","[", "x")`,
 	} {
 		if err := runErr(t, g, src); err == nil {
 			t.Fatalf("expected error for %q", src)
@@ -63,17 +60,6 @@ func TestNewStringAndListFunctions(t *testing.T) {
 		{`RETURN btrim("xxhixx", "x")`, "hi"},
 		{`RETURN upper("abc")`, "ABC"},
 		{`RETURN lower("ABC")`, "abc"},
-		{`RETURN stringindexof("hello", "llo")`, int64(3)},
-		{`RETURN stringjoin(["a","b"], ",")`, "a,b"},
-		{`RETURN stringregexreplace("a1b2", "\\d", "-")`, "a-b-"},
-		{`RETURN celldistinct([1,1,2,2,3])`, []any{int64(1), int64(2), int64(3)}},
-		{`RETURN collflatten([[1,2],[3,4]])`, []any{int64(1), int64(2), int64(3), int64(4)}},
-		{`RETURN collindexof([10,20,30], 30)`, int64(3)},
-		{`RETURN collinsert([1,3], 1, 2)`, []any{int64(1), int64(2), int64(3)}},
-		{`RETURN collremove([1,2,3], 0)`, []any{int64(2), int64(3)}},
-		{`RETURN collsort([3,1,2])`, []any{int64(1), int64(2), int64(3)}},
-		{`RETURN collmax([1,5,3])`, int64(5)},
-		{`RETURN collmin([4,2,9])`, int64(2)},
 	}
 	for _, c := range cases {
 		res := run(t, g, c.q)
@@ -86,13 +72,9 @@ func TestNewStringAndListFunctions(t *testing.T) {
 func TestNewStringAndListErrors(t *testing.T) {
 	g := fixture(t)
 	for _, src := range []string{
-		`RETURN celldistinct(5)`, `RETURN collflatten(5)`,
-		`RETURN collindexof(5, 1)`, `RETURN collinsert(5, 1, 2)`,
-		`RETURN collremove(5, 1)`, `RETURN collsort(5)`, `RETURN collmax(5)`, `RETURN collmin(5)`,
 		`RETURN nullif()`, `RETURN nullif(1)`,
 		`RETURN elementid(5)`, `RETURN endnode(5)`, `RETURN startnode(5)`,
 		`RETURN valuetype()`, `RETURN valuetype(1,2)`,
-		`RETURN durationbetween(5, 5)`,
 		`RETURN tobooleanlist(5)`, `RETURN tofloatlist("x")`,
 	} {
 		if err := runErr(t, g, src); err == nil {

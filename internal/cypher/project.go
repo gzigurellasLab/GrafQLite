@@ -805,7 +805,7 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 			}
 		}
 		return best, nil
-	case "stddev", "stddevp", "stdev", "stdevp", "stdev_samp", "stdev_pop":
+	case "stdev", "stdevp", "stdev_samp", "stdev_pop":
 		nums, err := expandNumeric(acc.values)
 		if err != nil {
 			return nil, err
@@ -823,9 +823,9 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 			d := f - mean
 			sumSq += d * d
 		}
-		// stddev/stdev = sample (n-1), stddevp/stdevp = population (n).
+		// stdev = sample (n-1), stdevp = population (n).
 		denom := len(nums)
-		if call.Name == "stddev" || call.Name == "stdev" || call.Name == "stdev_samp" {
+		if call.Name == "stdev" || call.Name == "stdev_samp" {
 			denom = max(denom-1, 1)
 		}
 		return math.Sqrt(sumSq / float64(denom)), nil

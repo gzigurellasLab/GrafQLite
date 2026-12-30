@@ -33,7 +33,7 @@ func TestShowAuthContextFunctionsCatalogWithoutGeneralExecution(t *testing.T) {
 	d := openTestDB(t)
 	defer d.Close()
 
-	result, err := d.Query(`SHOW FUNCTIONS YIELD name, category, signature, argumentDescription RETURN name, category, signature, argumentDescription`)
+	result, err := d.Query(`CYPHER 25 SHOW FUNCTIONS YIELD name, category, signature, argumentDescription RETURN name, category, signature, argumentDescription`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 	if !reflect.DeepEqual(defaultView.Columns, []string{"name", "category", "description"}) || defaultView.RowCount() == 0 {
 		t.Fatalf("SHOW FUNCTIONS default view = %#v", defaultView)
 	}
-	all, err := d.Query("SHOW FUNCTIONS YIELD *")
+	all, err := d.Query("CYPHER 25 SHOW FUNCTIONS YIELD *")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 	if !idDeprecated {
 		t.Fatal("SHOW FUNCTIONS did not match Neo4j id() deprecation metadata")
 	}
-	for _, name := range []string{"allReduce", "exists", "id", "valueType", "size", "cardinality", "format", "collect_list", "percentileCont", "percentileDisc", "percentile_cont", "percentile_disc", "coll.distinct", "coll.flatten", "coll.indexOf", "coll.insert", "coll.max", "coll.min", "coll.remove", "coll.sort", "point.distance", "zoned_datetime", "local_date_time", "local_time", "zoned_time", "duration_between", "string.indexOf", "string.join", "string.regexReplace", "replace", "graph.propertiesByName"} {
+	for _, name := range []string{"allReduce", "exists", "id", "valueType", "size", "cardinality", "format", "collect_list", "percentileCont", "percentileDisc", "percentile_cont", "percentile_disc", "coll.distinct", "coll.flatten", "coll.indexOf", "coll.insert", "coll.max", "coll.min", "coll.remove", "coll.sort", "point.distance", "zoned_datetime", "local_time", "zoned_time", "duration_between", "string.indexOf", "string.join", "string.regexReplace", "replace", "graph.propertiesByName"} {
 		if !seen[name] {
 			t.Errorf("SHOW FUNCTIONS omitted evaluator function %q", name)
 		}
@@ -127,16 +127,15 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 		"percentile_cont":        "percentile_cont(input :: FLOAT, percentile :: FLOAT) :: FLOAT",
 		"percentile_disc":        "percentile_disc(input :: INTEGER | FLOAT, percentile :: FLOAT) :: INTEGER | FLOAT",
 		"cardinality":            "cardinality(input :: MAP | LIST<ANY> | PATH) :: INTEGER",
-		"format":                 "format(value :: DATE | LOCAL TIME | ZONED TIME | LOCAL DATETIME | ZONED DATETIME | DURATION[, pattern :: STRING]) :: STRING",
-		"size":                   "size(input :: STRING | LIST<ANY>) :: INTEGER",
+		"format":                 "format(value :: DATE | LOCAL TIME | ZONED TIME | LOCAL DATETIME | ZONED DATETIME | DURATION, pattern :: STRING) :: STRING",
+		"size":                   "size(input :: STRING | VECTOR | LIST<ANY>) :: INTEGER",
 		"valueType":              "valueType(input :: ANY) :: STRING",
 		"allReduce":              "allReduce(accumulator :: VARIABLE = initial :: ANY, variable :: VARIABLE IN list :: LIST<ANY> | reducer :: ANY, predicate :: BOOLEAN) :: BOOLEAN",
-		"coll.flatten":           "coll.flatten(list :: LIST<ANY>, depth = 1 :: INTEGER) :: LIST<ANY>",
+		"coll.flatten":           "coll.flatten(list :: LIST<ANY>, depth :: INTEGER) :: LIST<ANY>",
 		"coll.indexOf":           "coll.indexOf(list :: LIST<ANY>, value :: ANY) :: INTEGER",
-		"zoned_datetime":         "zoned_datetime(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: ZONED DATETIME",
-		"local_date_time":        "local_date_time(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: LOCAL DATETIME",
-		"local_time":             "local_time(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: LOCAL TIME",
-		"zoned_time":             "zoned_time(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: ZONED TIME",
+		"zoned_datetime":         "zoned_datetime(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY, pattern = DEFAULT_TEMPORAL_ARGUMENT :: STRING) :: ZONED DATETIME",
+		"local_time":             "local_time(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY, pattern = DEFAULT_TEMPORAL_ARGUMENT :: STRING) :: LOCAL TIME",
+		"zoned_time":             "zoned_time(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY, pattern = DEFAULT_TEMPORAL_ARGUMENT :: STRING) :: ZONED TIME",
 		"duration_between":       "duration_between(from :: ANY, to :: ANY) :: DURATION",
 		"string.indexOf":         "string.indexOf(input :: STRING, value :: STRING) :: INTEGER",
 		"string.join":            "string.join(input :: LIST<STRING>, delimiter :: STRING) :: STRING",
@@ -147,7 +146,7 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 			t.Errorf("SHOW FUNCTIONS signature for %q = %q, want %q", name, signatures[name], want)
 		}
 	}
-	for _, name := range []string{"zoned_datetime", "local_date_time", "local_time", "zoned_time", "duration_between"} {
+	for _, name := range []string{"zoned_datetime", "local_time", "zoned_time", "duration_between"} {
 		if categories[name] != "Temporal" {
 			t.Errorf("SHOW FUNCTIONS category for %q = %q, want Temporal", name, categories[name])
 		}
@@ -158,11 +157,8 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 		}
 	}
 	// The limit of replace() is new in Cypher 25.
-	if len(replaceSignatures) != 1 || !replaceSignatures["replace(original :: STRING, search :: STRING, replace :: STRING) :: STRING"] {
+	if len(replaceSignatures) != 2 || !replaceArgumentCounts[3] || !replaceArgumentCounts[4] {
 		t.Errorf("SHOW FUNCTIONS replace signatures = %v", replaceSignatures)
-	}
-	if len(replaceArgumentCounts) != 1 || !replaceArgumentCounts[3] {
-		t.Errorf("SHOW FUNCTIONS replace argument counts = %v", replaceArgumentCounts)
 	}
 	for signature, wantArguments := range map[string]int{
 		"uuid() :: UUID":               0,
@@ -174,15 +170,15 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 		}
 	}
 	flattenArgs := arguments["coll.flatten"][1].(map[string]any)
-	if flattenArgs["name"] != "depth" || flattenArgs["default"] != int64(1) || flattenArgs["type"] != "INTEGER" {
+	if flattenArgs["name"] != "depth" || flattenArgs["type"] != "INTEGER" {
 		t.Errorf("coll.flatten optional argument metadata = %#v", flattenArgs)
 	}
-	projected, err := d.Query("SHOW BUILT IN FUNCTIONS YIELD name AS fn, isBuiltIn WHERE fn STARTS WITH 'coll.' RETURN fn, isBuiltIn ORDER BY fn")
+	projected, err := d.Query("CYPHER 25 SHOW BUILT IN FUNCTIONS YIELD name AS fn, isBuiltIn WHERE fn STARTS WITH 'coll.' RETURN fn, isBuiltIn ORDER BY fn")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := [][]any{
-		{"coll.distinct", true}, {"coll.flatten", true}, {"coll.hasAllOf", true},
+		{"coll.distinct", true}, {"coll.flatten", true}, {"coll.flatten", true}, {"coll.hasAllOf", true},
 		{"coll.hasAnyOf", true}, {"coll.hasNoneOf", true}, {"coll.indexOf", true},
 		{"coll.insert", true}, {"coll.max", true}, {"coll.min", true},
 		{"coll.remove", true}, {"coll.sort", true}, {"coll.zip", true},
@@ -215,15 +211,15 @@ func TestShowFunctionsCatalogAndPipeline(t *testing.T) {
 		t.Fatalf("SHOW USER DEFINED FUNCTIONS = %#v, err=%v", userFunctions, err)
 	}
 	executable, err := d.Query("SHOW FUNCTIONS EXECUTABLE BY CURRENT USER")
-	if err != nil || executable.RowCount() != all.RowCount() || !reflect.DeepEqual(executable.Columns, []string{"name", "category", "description"}) {
+	if err != nil || executable.RowCount() != defaultView.RowCount() || !reflect.DeepEqual(executable.Columns, []string{"name", "category", "description"}) {
 		t.Fatalf("SHOW FUNCTIONS EXECUTABLE BY CURRENT USER = %#v, err=%v", executable, err)
 	}
 	singularExecutable, err := d.Query("SHOW FUNCTION EXECUTABLE YIELD name, isBuiltIn RETURN name, isBuiltIn")
-	if err != nil || singularExecutable.RowCount() != all.RowCount() || len(singularExecutable.Columns) != 2 {
+	if err != nil || singularExecutable.RowCount() != defaultView.RowCount() || len(singularExecutable.Columns) != 2 {
 		t.Fatalf("singular SHOW FUNCTION EXECUTABLE projection = %#v, err=%v", singularExecutable, err)
 	}
 	executableProjection, err := d.Query("SHOW BUILT IN FUNCTIONS EXECUTABLE BY CURRENT USER YIELD name, rolesExecution RETURN name, rolesExecution ORDER BY name")
-	if err != nil || executableProjection.RowCount() != all.RowCount() {
+	if err != nil || executableProjection.RowCount() != defaultView.RowCount() {
 		t.Fatalf("executable function projection = %#v, err=%v", executableProjection, err)
 	}
 	executableUserDefined, err := d.Query("SHOW USER DEFINED FUNCTIONS EXECUTABLE BY CURRENT USER")

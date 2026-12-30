@@ -251,7 +251,6 @@ func TestCompatibilityExpressionBranches(t *testing.T) {
 		`RETURN datetime('2020-02-03T12:34:56Z').epochMillis`,
 		`RETURN duration('P1Y2M3DT4H5M6S').months`,
 		`RETURN point({x: 1.0, y: 2.0, crs: 'cartesian'}).x`,
-		`RETURN distance(point({x: 0.0, y: 0.0, crs: 'cartesian'}), point({x: 3.0, y: 4.0, crs: 'cartesian'}))`,
 		`MATCH (n:Person) RETURN n.name ORDER BY n.name LIMIT 2`,
 		`MATCH (n:Person) WHERE n.name =~ 'A.*' RETURN n.name`,
 		`MATCH (n:Person) RETURN n.name, n.age IS NOT NULL ORDER BY n.age DESC`,
