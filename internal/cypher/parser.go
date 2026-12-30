@@ -100,7 +100,7 @@ func (p *parser) endsOperand(offset int) bool {
 		return true
 	case tStar:
 		// RETURN DISTINCT * has all columns, RETURN distinct * 2 a product.
-		return next.kind == tIdent || next.kind == tInt || next.kind == tFloat || next.kind == tParam || next.kind == tLParen
+		return next.kind == tIdent || next.kind == tNumber || next.kind == tParam || next.kind == tLParen
 	case tLBrace:
 		return next.kind == tDot // a map projection
 	case tKeyword:
