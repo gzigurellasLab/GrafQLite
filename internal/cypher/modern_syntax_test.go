@@ -3896,16 +3896,19 @@ func TestTransactionalSubqueryBatchCommitAndErrorModes(t *testing.T) {
 		t.Fatalf("outer failure after committed transactional batch = %v with %d persisted node(s); want only the independently committed batch", err, g.NodeCount())
 	}
 
+	// The batch that fails starts only after one of the other two has ended. The
+	// remaining batch may have committed or not started when the failure stops
+	// the query, as in Neo4j.
 	g = graph.New()
-	_, err = Exec(g, mustParse(t, `UNWIND [1, 0] AS x CALL (x) { CREATE (:ConcurrentFailBatch {x: x}) RETURN 1 / x AS value } IN 2 CONCURRENT TRANSACTIONS OF 1 ROW RETURN value`))
-	if err == nil || !strings.Contains(err.Error(), "Transactions committed: 1") ||
-		g.NodeCountByLabel("ConcurrentFailBatch") != 1 {
-		t.Fatalf("concurrent batch failure = %v with nodes %#v; want one independently committed batch and one rolled-back failure", err, g.NodesByLabel("ConcurrentFailBatch"))
+	_, err = Exec(g, mustParse(t, `UNWIND [1, 2, 0] AS x CALL (x) { CREATE (:ConcurrentFailBatch {x: x}) RETURN 1 / x AS value } IN 2 CONCURRENT TRANSACTIONS OF 1 ROW RETURN value`))
+	nodes := g.NodesByLabel("ConcurrentFailBatch")
+	if err == nil || len(nodes) == 0 || !strings.Contains(err.Error(), fmt.Sprintf("Transactions committed: %d", len(nodes))) {
+		t.Fatalf("concurrent batch failure = %v with nodes %#v; want at least one independently committed batch", err, nodes)
 	}
-	if nodes := g.NodesByLabel("ConcurrentFailBatch"); len(nodes) != 1 {
-		t.Fatalf("concurrent failure committed %d batch nodes, want exactly the successful batch", len(nodes))
-	} else if node := g.Node(nodes[0]); node == nil || node.Props["x"] != int64(1) {
-		t.Fatalf("concurrent failure committed unexpected node %#v", node)
+	for _, id := range nodes {
+		if node := g.Node(id); node == nil || node.Props["x"] == int64(0) {
+			t.Fatalf("concurrent failure committed unexpected node %#v", node)
+		}
 	}
 
 	g = graph.New()
