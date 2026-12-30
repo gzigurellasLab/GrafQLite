@@ -11,8 +11,12 @@ func execCreate(g *graph.Graph, rows []row, c CreateClause, p Params) ([]row, er
 	for _, r := range rows {
 		nr := cloneRow(r)
 		for _, pat := range c.Patterns {
-			if _, err := createPattern(g, ctx, nr, pat, false); err != nil {
+			path, err := createPattern(g, ctx, nr, pat, false)
+			if err != nil {
 				return nil, err
+			}
+			if pat.PathVar != "" {
+				nr[pat.PathVar] = path
 			}
 		}
 		out = append(out, nr)
