@@ -339,6 +339,51 @@ func (g *Graph) NodeIDsByLabelPropRange(label, key, operator string, value any) 
 	return g.e.NodeIDsByLabelPropRange(label, key, operator, value)
 }
 
+// NodeIDsInRange returns the nodes with a label whose property is in a range,
+// in the order of the values. Callers must still verify the condition.
+func (g *Graph) NodeIDsInRange(label, key string, wanted PropertyRange) []uint64 {
+	if s, ok := g.e.(interface {
+		NodeIDsInRange(string, string, PropertyRange) []uint64
+	}); ok {
+		return s.NodeIDsInRange(label, key, wanted)
+	}
+	return wanted.find(func(operator string, bound any) []uint64 {
+		return g.e.NodeIDsByLabelPropRange(label, key, operator, bound)
+	})
+}
+
+// RelIDsInRange is NodeIDsInRange for the relationships of a type.
+func (g *Graph) RelIDsInRange(typ, key string, wanted PropertyRange) []uint64 {
+	if s, ok := g.e.(interface {
+		RelIDsInRange(string, string, PropertyRange) []uint64
+	}); ok {
+		return s.RelIDsInRange(typ, key, wanted)
+	}
+	return wanted.find(func(operator string, bound any) []uint64 {
+		return g.e.RelIDsByTypePropRange(typ, key, operator, bound)
+	})
+}
+
+// find applies the range with an engine that knows only single conditions.
+func (r PropertyRange) find(seek func(operator string, bound any) []uint64) []uint64 {
+	ids := seek(r.Operator, r.Bound)
+	if r.SecondOperator != "" {
+		allowed := map[uint64]bool{}
+		for _, id := range seek(r.SecondOperator, r.SecondBound) {
+			allowed[id] = true
+		}
+		ids = slices.DeleteFunc(slices.Clone(ids), func(id uint64) bool { return !allowed[id] })
+	}
+	if r.Descending {
+		ids = slices.Clone(ids)
+		slices.Reverse(ids)
+	}
+	if r.Count != 0 && len(ids) > r.Count {
+		ids = ids[:r.Count]
+	}
+	return ids
+}
+
 // NodeIDsByLabelPropText returns candidates from a text-specific posting
 // index when the storage engine provides one, otherwise from its generic
 // property postings. The matcher always rechecks the Cypher predicate.

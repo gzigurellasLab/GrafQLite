@@ -241,56 +241,108 @@ func (x *propertyIndex) equal(token, property string, bound any) []uint64 {
 	return ids
 }
 
-// inRange returns the elements whose value matches a comparison, in the order of
-// the values.
-func (x *propertyIndex) inRange(token, property, operator string, bound any) []uint64 {
-	tree, family := x.trees[propertyKey{token, property}], propertyValueFamily(bound)
+// PropertyRange is a condition on the value of a property that finds its
+// elements next to each other in the order of the values.
+type PropertyRange struct {
+	Operator       string // <, <=, >, >=, STARTS WITH, ENDS WITH or CONTAINS
+	Bound          any
+	SecondOperator string // a further condition, or ""
+	SecondBound    any
+	Descending     bool // from the highest value to the lowest
+	Count          int  // the most elements to return, or 0 for all
+}
+
+type rangeCondition struct {
+	operator string
+	bound    any
+}
+
+func (c rangeCondition) matches(value any) bool {
+	switch c.operator {
+	case "STARTS WITH", "ENDS WITH", "CONTAINS":
+		text, isText := value.(string)
+		part, _ := c.bound.(string)
+		switch c.operator {
+		case "STARTS WITH":
+			return isText && strings.HasPrefix(text, part)
+		case "ENDS WITH":
+			return isText && strings.HasSuffix(text, part)
+		}
+		return isText && strings.Contains(text, part)
+	}
+	order, comparable := CompareIndexValues(value, c.bound)
+	return comparable && IndexComparisonMatches(order, c.operator)
+}
+
+// isLower and isUpper tell whether no value below, or above, one that does not
+// match can match.
+func (c rangeCondition) isLower() bool { return strings.HasPrefix(c.operator, ">") }
+func (c rangeCondition) isUpper() bool { return strings.HasPrefix(c.operator, "<") }
+
+// inRange returns the elements whose value matches, in the order of the values.
+func (x *propertyIndex) inRange(token, property string, wanted PropertyRange) []uint64 {
+	conditions := []rangeCondition{{wanted.Operator, wanted.Bound}}
+	if wanted.SecondOperator != "" {
+		conditions = append(conditions, rangeCondition{wanted.SecondOperator, wanted.SecondBound})
+	}
+	tree, family := x.trees[propertyKey{token, property}], propertyValueFamily(wanted.Bound)
 	if tree == nil || family == 0 {
 		return nil
 	}
-	text, isText := bound.(string)
-	if !isText && (strings.HasSuffix(operator, "WITH") || operator == "CONTAINS") {
-		return nil
+	// The seek starts at the bound where the walk begins, and ends at the first
+	// value beyond the other one.
+	start := posting{family: family, lowest: true}
+	if wanted.Descending {
+		start = posting{family: family + 1, lowest: true}
 	}
-	start := posting{family: family, value: bound}
-	var matches func(posting) (match, more bool)
-	compared := func(entry posting) (match, more bool) {
-		order, _ := CompareIndexValues(entry.value, bound)
-		matching := IndexComparisonMatches(order, operator)
-		return matching, matching
-	}
-	switch operator {
-	case "<", "<=":
-		start, matches = posting{family: family, lowest: true}, compared
-	case ">":
-		start.id, matches = math.MaxUint64, compared
-	case ">=":
-		matches = compared
-	case "STARTS WITH":
-		matches = func(entry posting) (bool, bool) {
-			match := strings.HasPrefix(entry.value.(string), text)
-			return match, match
+	for _, condition := range conditions {
+		if propertyValueFamily(condition.bound) != family {
+			return nil
 		}
-	case "ENDS WITH":
-		start = posting{family: family, lowest: true}
-		matches = func(entry posting) (bool, bool) { return strings.HasSuffix(entry.value.(string), text), true }
-	case "CONTAINS":
-		start = posting{family: family, lowest: true}
-		matches = func(entry posting) (bool, bool) { return strings.Contains(entry.value.(string), text), true }
-	default:
-		return nil
+		if _, isText := condition.bound.(string); !isText && !condition.isLower() && !condition.isUpper() {
+			return nil
+		}
+		at := posting{family: family, value: condition.bound}
+		switch condition.operator {
+		case ">", "<=":
+			at.id = math.MaxUint64
+		}
+		switch {
+		case !wanted.Descending && (condition.isLower() || condition.operator == "STARTS WITH") && postingLess(start, at),
+			wanted.Descending && condition.isUpper() && postingLess(at, start):
+			start = at
+		}
 	}
 	var ids []uint64
-	tree.Ascend(start, func(entry posting) bool {
+	visit := func(entry posting) bool {
 		if entry.family != family {
-			return false
+			return entry.family > family && wanted.Descending
 		}
-		match, more := matches(entry)
-		if match {
-			ids = append(ids, entry.id)
+		for _, condition := range conditions {
+			if condition.matches(entry.value) {
+				continue
+			}
+			if _, comparable := CompareIndexValues(entry.value, condition.bound); !comparable {
+				return true // NaN has a place in the order, but no comparison.
+			}
+			beyond := condition.isUpper()
+			if wanted.Descending {
+				beyond = condition.isLower()
+			}
+			if condition.operator == "STARTS WITH" {
+				after, _ := CompareIndexValues(entry.value, condition.bound)
+				beyond = after > 0 != wanted.Descending
+			}
+			return !beyond
 		}
-		return more
-	})
+		ids = append(ids, entry.id)
+		return len(ids) != wanted.Count
+	}
+	if wanted.Descending {
+		tree.Descend(start, visit)
+	} else {
+		tree.Ascend(start, visit)
+	}
 	return ids
 }
 
@@ -305,7 +357,12 @@ func (s *InMemoryStorage) NodeIDsByLabelProp(label, key string, value any) []uin
 // allowing a matching ORDER BY to consume the index order.
 func (s *InMemoryStorage) NodeIDsByLabelPropRange(label, key, operator string, bound any) []uint64 {
 	s.buildNodeIndex()
-	return s.nodeIndex.inRange(label, key, operator, bound)
+	return s.nodeIndex.inRange(label, key, PropertyRange{Operator: operator, Bound: bound})
+}
+
+func (s *InMemoryStorage) NodeIDsInRange(label, key string, wanted PropertyRange) []uint64 {
+	s.buildNodeIndex()
+	return s.nodeIndex.inRange(label, key, wanted)
 }
 
 func (s *InMemoryStorage) RelIDsByTypeProp(typ, key string, value any) []uint64 {
@@ -315,5 +372,10 @@ func (s *InMemoryStorage) RelIDsByTypeProp(typ, key string, value any) []uint64 
 
 func (s *InMemoryStorage) RelIDsByTypePropRange(typ, key, operator string, bound any) []uint64 {
 	s.buildRelIndex()
-	return s.relIndex.inRange(typ, key, operator, bound)
+	return s.relIndex.inRange(typ, key, PropertyRange{Operator: operator, Bound: bound})
+}
+
+func (s *InMemoryStorage) RelIDsInRange(typ, key string, wanted PropertyRange) []uint64 {
+	s.buildRelIndex()
+	return s.relIndex.inRange(typ, key, wanted)
 }

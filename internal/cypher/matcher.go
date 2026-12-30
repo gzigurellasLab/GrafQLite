@@ -2531,21 +2531,30 @@ func intersectRangeAndEqualityCandidates(rangeIDs, equalityIDs []uint64) []uint6
 	return result
 }
 
-func intersectRangeCandidates(first, second []uint64) []uint64 {
-	if len(first) == 0 || len(second) == 0 {
-		return nil
-	}
-	allowed := make(map[uint64]struct{}, len(second))
-	for _, id := range second {
-		allowed[id] = struct{}{}
-	}
-	out := make([]uint64, 0, min(len(first), len(second)))
-	for _, id := range first {
-		if _, ok := allowed[id]; ok {
-			out = append(out, id)
+// propertyRange returns the range of a predicate, whose first bound has the
+// value already, for the values of a row.
+func propertyRange(ctx *EvalCtx, r row, predicate IndexRangePredicate, bound any) graph.PropertyRange {
+	wanted := graph.PropertyRange{Operator: predicate.Operator, Bound: bound}
+	if predicate.SecondOperator != "" {
+		if second, err := evalIndexValue(r, ctx, predicate.SecondValue); err == nil && second != nil {
+			if _, comparable := graph.CompareIndexValues(second, second); comparable {
+				wanted.SecondOperator, wanted.SecondBound = predicate.SecondOperator, second
+			}
 		}
 	}
-	return out
+	return wanted
+}
+
+// inOrder adds the order of a query to a range, and the number of elements that
+// it needs. With a further one a caller knows that there are more.
+func inOrder(wanted graph.PropertyRange, order *IndexOrder, variable, property string) graph.PropertyRange {
+	if order != nil && order.Variable == variable && order.Property == property && len(order.Properties) <= 1 {
+		wanted.Descending = order.Desc
+		if order.EarlyStopAfter > 0 {
+			wanted.Count = order.EarlyStopAfter + 1
+		}
+	}
+	return wanted
 }
 
 func evaluatedSecondRangeBound(ctx *EvalCtx, r row, predicate IndexRangePredicate) (IndexRangePredicate, any, bool) {
@@ -2687,42 +2696,18 @@ func intersectCompositePrefixCandidates(rangeIDs []uint64, prefix map[string]any
 	return candidates
 }
 
-func nodeCompositeRangeCandidates(g *graph.Graph, label, property, operator string, bound any, prefix map[string]any) []uint64 {
-	rangeIDs := g.NodeIDsByLabelPropRange(label, property, operator, bound)
+func nodeCompositeRangeCandidatesForPredicate(g *graph.Graph, label, property string, predicate IndexRangePredicate, bound any, prefix map[string]any, ctx *EvalCtx, r row) []uint64 {
+	rangeIDs := g.NodeIDsInRange(label, property, propertyRange(ctx, r, predicate, bound))
 	return intersectCompositePrefixCandidates(rangeIDs, prefix, func(values map[string]any) []uint64 {
 		return g.NodeIDsByLabelProps(label, values)
 	})
 }
 
-func nodeCompositeRangeCandidatesForPredicate(g *graph.Graph, label, property string, predicate IndexRangePredicate, bound any, prefix map[string]any, ctx *EvalCtx, r row) []uint64 {
-	ids := nodeCompositeRangeCandidates(g, label, property, predicate.Operator, bound, prefix)
-	if predicate.SecondOperator != "" {
-		if second, err := evalIndexValue(r, ctx, predicate.SecondValue); err == nil && second != nil {
-			if _, comparable := graph.CompareIndexValues(second, second); comparable {
-				ids = intersectRangeCandidates(ids, g.NodeIDsByLabelPropRange(label, property, predicate.SecondOperator, second))
-			}
-		}
-	}
-	return ids
-}
-
-func relationshipCompositeRangeCandidates(g *graph.Graph, typ, property, operator string, bound any, prefix map[string]any) []uint64 {
-	rangeIDs := g.RelIDsByTypePropRange(typ, property, operator, bound)
+func relationshipCompositeRangeCandidatesForPredicate(g *graph.Graph, typ, property string, predicate IndexRangePredicate, bound any, prefix map[string]any, ctx *EvalCtx, r row) []uint64 {
+	rangeIDs := g.RelIDsInRange(typ, property, propertyRange(ctx, r, predicate, bound))
 	return intersectCompositePrefixCandidates(rangeIDs, prefix, func(values map[string]any) []uint64 {
 		return g.RelIDsByTypeProps(typ, values)
 	})
-}
-
-func relationshipCompositeRangeCandidatesForPredicate(g *graph.Graph, typ, property string, predicate IndexRangePredicate, bound any, prefix map[string]any, ctx *EvalCtx, r row) []uint64 {
-	ids := relationshipCompositeRangeCandidates(g, typ, property, predicate.Operator, bound, prefix)
-	if predicate.SecondOperator != "" {
-		if second, err := evalIndexValue(r, ctx, predicate.SecondValue); err == nil && second != nil {
-			if _, comparable := graph.CompareIndexValues(second, second); comparable {
-				ids = intersectRangeCandidates(ids, g.RelIDsByTypePropRange(typ, property, predicate.SecondOperator, second))
-			}
-		}
-	}
-	return ids
 }
 
 func isTextSearchOperator(operator string) bool {
@@ -3525,12 +3510,7 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 						}
 					}
 				} else {
-					ids = g.NodeIDsByLabelPropRange(label, key, predicate.Operator, value)
-				}
-				if predicate.SecondOperator != "" {
-					if second, err := evalExpr(fr.r, ctx, predicate.SecondValue); err == nil && second != nil {
-						ids = intersectRangeCandidates(ids, g.NodeIDsByLabelPropRange(label, key, predicate.SecondOperator, second))
-					}
+					ids = g.NodeIDsInRange(label, key, inOrder(propertyRange(ctx, fr.r, predicate, value), ctx.rangeIndexOrder, ne.Var, key))
 				}
 				if order := ctx.rangeIndexOrder; order != nil && order.Variable == ne.Var && order.Property == key {
 					if len(order.Properties) > 1 {
@@ -3543,7 +3523,7 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 							return nil, err
 						}
 					}
-					if order.Desc && len(order.Properties) <= 1 {
+					if order.Desc && len(order.Properties) <= 1 && isTextSearchOperator(predicate.Operator) {
 						reverseIDs(ids)
 					}
 					if order.EarlyStopAfter > 0 && len(ids) > order.EarlyStopAfter {
@@ -4223,12 +4203,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 					}
 				}
 			} else {
-				ids = g.RelIDsByTypePropRange(typ, key, predicate.Operator, value)
-			}
-			if predicate.SecondOperator != "" {
-				if second, err := evalExpr(fr.r, ctx, predicate.SecondValue); err == nil && second != nil {
-					ids = intersectRangeCandidates(ids, g.RelIDsByTypePropRange(typ, key, predicate.SecondOperator, second))
-				}
+				ids = g.RelIDsInRange(typ, key, propertyRange(ctx, fr.r, predicate, value))
 			}
 			if order := ctx.rangeIndexOrder; order != nil && order.Variable == re.Var && order.Property == key {
 				if len(order.Properties) > 1 {

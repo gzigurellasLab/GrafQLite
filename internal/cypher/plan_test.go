@@ -17801,23 +17801,6 @@ func TestBoundedRangeIndexPredicateUsesBothSeekBounds(t *testing.T) {
 
 func TestRangeBoundHelpers(t *testing.T) {
 	for _, test := range []struct {
-		name  string
-		left  []uint64
-		right []uint64
-		want  []uint64
-	}{
-		{"intersection preserves index order", []uint64{3, 1, 2}, []uint64{2, 3}, []uint64{3, 2}},
-		{"empty lower candidates", nil, []uint64{2}, nil},
-		{"empty upper candidates", []uint64{2}, nil, nil},
-	} {
-		t.Run("intersection/"+test.name, func(t *testing.T) {
-			if got := intersectRangeCandidates(test.left, test.right); !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("intersectRangeCandidates(%v, %v) = %v, want %v", test.left, test.right, got, test.want)
-			}
-		})
-	}
-
-	for _, test := range []struct {
 		name       string
 		value      Expr
 		wantValue  any
