@@ -250,6 +250,9 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 				patternHitsBefore = ctx.dbHits.Load()
 			}
 		}
+		if err := checkShortestPathEnds(g, ctx, rows, pat, c.Where); err != nil {
+			return nil, err
+		}
 		ctx.repeatableElements = c.RepeatableElements
 		ctx.acyclic = pat.PathMode == "ACYCLIC"
 		if !c.Optional {
@@ -1039,6 +1042,9 @@ func optionalMatchPatternsRows(g *graph.Graph, ctx *EvalCtx, inputs []row, patte
 				if ctx.dbHits != nil {
 					hitsBefore = ctx.dbHits.Load()
 				}
+			}
+			if err := checkShortestPathEnds(g, ctx, framesToRows(frames), pattern, where); err != nil {
+				return nil, err
 			}
 			ctx.repeatableElements = repeatable
 			ctx.acyclic = pattern.PathMode == "ACYCLIC"
