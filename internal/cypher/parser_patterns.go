@@ -1046,11 +1046,12 @@ func (p *parser) parsePropMap() (map[string]Expr, error) {
 			return nil, err
 		}
 		m[kt] = val
-		if p.at(tComma) {
-			p.pos++
-			continue
+		if !p.at(tComma) {
+			break
 		}
-		break
+		if err := p.skipListComma(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := p.expect(tRBrace, "'}'"); err != nil {
 		return nil, err

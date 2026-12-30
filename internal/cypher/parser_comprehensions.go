@@ -254,11 +254,12 @@ func (p *parser) parseMapExpr() (Expr, error) {
 		}
 		m.Keys = append(m.Keys, kt)
 		m.Vals = append(m.Vals, val)
-		if p.at(tComma) {
-			p.pos++
-			continue
+		if !p.at(tComma) {
+			break
 		}
-		break
+		if err := p.skipListComma(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := p.expect(tRBrace, "'}'"); err != nil {
 		return nil, err
@@ -341,11 +342,12 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 			}
 		}
 		projection.Entries = append(projection.Entries, entry)
-		if p.at(tComma) {
-			p.pos++
-			continue
+		if !p.at(tComma) {
+			break
 		}
-		break
+		if err := p.skipListComma(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := p.expect(tRBrace, "'}'"); err != nil {
 		return nil, err
@@ -404,11 +406,12 @@ func (p *parser) parseListOrComp() (Expr, error) {
 			return nil, err
 		}
 		elems = append(elems, e)
-		if p.at(tComma) {
-			p.pos++
-			continue
+		if !p.at(tComma) {
+			break
 		}
-		break
+		if err := p.skipListComma(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
 		return nil, err
