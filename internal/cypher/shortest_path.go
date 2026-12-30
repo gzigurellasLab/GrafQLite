@@ -37,6 +37,69 @@ func legacyShortestPath(function string, pattern Pattern) (Pattern, error) {
 	return pattern, nil
 }
 
+// parseShortestPathExpr reads shortestPath(...) or allShortestPaths(...) as a
+// value. Neo4j ignores labels and properties of the nodes there.
+func (p *parser) parseShortestPathExpr() (Expr, error) {
+	pattern, err := p.parsePattern()
+	if err != nil {
+		return nil, err
+	}
+	for _, index := range []int{0, 2} {
+		node := pattern.Elements[index].(NodeElem)
+		if node.Where != nil {
+			return nil, fmt.Errorf("cypher: Node pattern predicates are not allowed in an expression, but only in a MATCH clause or inside a pattern comprehension")
+		}
+		if node.Var == "" {
+			return nil, fmt.Errorf("cypher: A %s(...) requires bound nodes when not part of a MATCH clause.", pattern.ShortestPath)
+		}
+		pattern.Elements[index] = NodeElem{Var: node.Var}
+	}
+	pattern.PathVar = p.unnamedVariable()
+	return PatternCompExpr{Pattern: pattern, Result: VarExpr{Name: pattern.PathVar}}, nil
+}
+
+// checkBoundPattern rejects a pattern that introduces a variable.
+func checkBoundPattern(s *semScope, pattern Pattern) error {
+	for _, element := range pattern.Elements {
+		if node, ok := element.(NodeElem); ok && node.Var != "" && !s.has(node.Var) {
+			return fmt.Errorf("cypher: variable %q not defined", node.Var)
+		}
+		if relationship, ok := element.(RelElem); ok && relationship.Var != "" && !s.has(relationship.Var) {
+			return fmt.Errorf("cypher: variable %q not defined", relationship.Var)
+		}
+	}
+	return nil
+}
+
+// evalShortestPath returns the paths between two nodes. shortestPath gives one
+// path or null, and allShortestPaths a list. Both give null for a null node.
+func evalShortestPath(r row, ctx *EvalCtx, expression PatternCompExpr) (any, error) {
+	pattern := expression.Pattern
+	start, _ := r[pattern.Elements[0].(NodeElem).Var].(*graph.Node)
+	end, _ := r[pattern.Elements[2].(NodeElem).Var].(*graph.Node)
+	if start == nil || end == nil {
+		return nil, nil
+	}
+	if start == end && pattern.Elements[1].(RelElem).MinHops != 0 {
+		return nil, errShortestPathToSameNode
+	}
+	frames, err := matchPattern(ctx.g, ctx, []row{r}, pattern)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]any, len(frames))
+	for index, frame := range frames {
+		paths[index] = PathValue(append([]any(nil), frame.path...))
+	}
+	switch {
+	case pattern.ShortestPath == "allShortestPaths":
+		return paths, nil
+	case len(paths) == 0:
+		return nil, nil
+	}
+	return paths[0], nil
+}
+
 var errShortestPathToSameNode = errors.New("cypher: The shortest path algorithm does not work when the start and end nodes are the same. " +
 	"This can happen if you perform a shortestPath search after a cartesian product that might have the same start and end nodes " +
 	"for some of the rows passed to shortestPath. If you want the path between two common nodes, use a variable length pattern, " +

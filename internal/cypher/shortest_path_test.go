@@ -84,3 +84,53 @@ func TestShortestPathToTheSameNode(t *testing.T) {
 		}
 	}
 }
+
+func TestShortestPathInExpressions(t *testing.T) {
+	g := graph.New()
+	run(t, g, "CREATE (a:S {k: 1})-[:R]->(:S {k: 2})-[:R]->(c:S {k: 3}), (a)-[:R]->(:S {k: 4})-[:R]->(c)")
+	for query, want := range map[string]any{
+		"RETURN length(shortestPath((a)-[:R*]->(b)))":                                       int64(2),
+		"RETURN size([p IN allShortestPaths((a)-[:R*]->(b)) WHERE length(p) = 2])":          int64(2),
+		"RETURN shortestPath((b)-[:R*]->(a))":                                               nil,
+		"RETURN size(allShortestPaths((b)-[:R*]->(a)))":                                     int64(0),
+		"RETURN length(shortestPath((b)<-[*]-(a:Other {k: 9})))":                            int64(2),
+		"RETURN length(shortestPath((a)-[*0..]->(a)))":                                      int64(0),
+		"RETURN shortestPath((a)-->(b)) IS NULL":                                            true,
+		"RETURN [x IN [a] | length(shortestPath((x)-[*]->(b)))][0]":                         int64(2),
+		"WITH a, b WHERE length(shortestPath((a)-[*]->(b))) = 2 RETURN count(*)":            int64(1),
+		"WITH a, b ORDER BY length(shortestPath((a)-[*]->(b))) RETURN count(*)":             int64(1),
+		"WITH a, null AS b RETURN shortestPath((a)-[*]->(b))":                               nil,
+		"WITH a, null AS b RETURN allShortestPaths((a)-[*]->(b))":                           nil,
+		"SET a.l = length(shortestPath((a)-[*]->(b))) RETURN a.l":                           int64(2),
+		"RETURN EXISTS { MATCH (c:S {k: 3}) WHERE length(shortestPath((a)-[*]->(c))) = 2 }": true,
+		"RETURN size(collect(shortestPath((a)-[*]->(b))))":                                  int64(1),
+		"RETURN valueType(shortestPath((a)-[*]->(b)))":                                      "PATH NOT NULL",
+	} {
+		query = "MATCH (a:S {k: 1}), (b:S {k: 3}) " + query
+		if got := run(t, g, query).Rows; !reflect.DeepEqual(got, [][]any{{want}}) {
+			t.Errorf("%s = %v, want %v", query, got, want)
+		}
+	}
+}
+
+func TestShortestPathInExpressionsNeedsBoundNodes(t *testing.T) {
+	g := graph.New()
+	run(t, g, "CREATE (:S {k: 1})-[:R]->(:S {k: 3})")
+	for expression, want := range map[string]string{
+		"shortestPath((a)-[*]->(c))":               `variable "c" not defined`,
+		"shortestPath((a)-[r*]->(b))":              `variable "r" not defined`,
+		"shortestPath((a)-[*]->())":                "A shortestPath(...) requires bound nodes when not part of a MATCH clause.",
+		"allShortestPaths((:S)-[*]->(b))":          "A allShortestPaths(...) requires bound nodes when not part of a MATCH clause.",
+		"shortestPath((a WHERE a.k = 1)-[*]->(b))": "Node pattern predicates are not allowed in an expression, but only in a MATCH clause or inside a pattern comprehension",
+		"shortestPath((a)-->()-->(b))":             "requires a pattern containing a single relationship",
+		"shortestPath((a)-[*2..]->(b))":            "does not support a minimal length different from 0 or 1",
+		"shortestPath((a)-[*]->(a))":               "does not work when the start and end nodes are the same",
+		"size(shortestPath((a)-[*]->(b)))":         "Type mismatch: expected String, List<T> or Vector but was Path",
+		"NOT shortestPath((a)-[*]->(b))":           "Type mismatch: expected Boolean but was Path",
+	} {
+		query := "MATCH (a:S {k: 1}), (b:S {k: 3}) RETURN " + expression
+		if err := runErr(t, g, query); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\n got %v\nwant %s", expression, err, want)
+		}
+	}
+}

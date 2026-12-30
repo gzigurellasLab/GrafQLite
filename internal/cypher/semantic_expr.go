@@ -127,6 +127,11 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		return checkExpr(sub, v.Value)
 	case PatternCompExpr:
+		if v.Pattern.ShortestPath != "" {
+			if err := checkBoundPattern(s, v.Pattern); err != nil {
+				return err
+			}
+		}
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)
 		if err := analyzePattern(sub, v.Pattern, nil, map[string]bool{}); err != nil {
@@ -307,13 +312,8 @@ func checkExpr(s *semScope, e Expr) error {
 		return checkSubqueryExpr(s, v)
 	case PatternExpr:
 		// A pattern predicate cannot introduce new (unbound) variables.
-		for _, el := range v.Pattern.Elements {
-			if ne, ok := el.(NodeElem); ok && ne.Var != "" && !s.has(ne.Var) {
-				return fmt.Errorf("cypher: variable %q not defined", ne.Var)
-			}
-			if re, ok := el.(RelElem); ok && re.Var != "" && !s.has(re.Var) {
-				return fmt.Errorf("cypher: variable %q not defined", re.Var)
-			}
+		if err := checkBoundPattern(s, v.Pattern); err != nil {
+			return err
 		}
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)

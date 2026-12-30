@@ -582,7 +582,9 @@ type MapCompExpr struct {
 	Value    Expr
 }
 
-// PatternCompExpr is a pattern comprehension: [(a)-[r]->(b) WHERE p | result]
+// PatternCompExpr is a pattern comprehension: [(a)-[r]->(b) WHERE p | result].
+// It is also shortestPath(...) and allShortestPaths(...) in an expression, with
+// the path as its result: see shortestPathExpr.
 type PatternCompExpr struct {
 	Pattern Pattern
 	Where   Expr
