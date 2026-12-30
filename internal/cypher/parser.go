@@ -432,6 +432,11 @@ func (p *parser) parseClauses() ([]Clause, error) {
 				continue
 			}
 		}
+		if _, isWhere := c.(WhereClause); isWhere {
+			if err := p.checkWherePosition(out); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, c)
 	}
 	if len(out) != 0 {
@@ -440,6 +445,20 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		}
 	}
 	return out, nil
+}
+
+// checkWherePosition rejects a WHERE that belongs to none of the clauses
+// before it. MATCH and WITH read their own WHERE, so only YIELD is left.
+func (p *parser) checkWherePosition(before []Clause) error {
+	if len(before) != 0 {
+		if call, ok := before[len(before)-1].(CallClause); ok && len(call.Yields) != 0 {
+			if len(before) == 1 && p.at(tEOF) {
+				return fmt.Errorf("cypher: a CALL that is the whole query cannot have WHERE: use WITH * WHERE ... RETURN *")
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("cypher: WHERE must follow MATCH, WITH or YIELD")
 }
 
 func (p *parser) parseOneClause() (Clause, error) {
@@ -1078,6 +1097,16 @@ func (p *parser) parseForeach() (Clause, error) {
 	updates, err := p.parseClauses()
 	if err != nil {
 		return nil, err
+	}
+	if len(updates) == 0 {
+		return nil, fmt.Errorf("cypher: FOREACH needs an updating clause at %s", p.peek().String())
+	}
+	for _, update := range updates {
+		switch update.(type) {
+		case CreateClause, MergeClause, SetClause, RemoveClause, DeleteClause, ForeachClause:
+		default:
+			return nil, fmt.Errorf("cypher: only updating clauses can be used inside FOREACH")
+		}
 	}
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err

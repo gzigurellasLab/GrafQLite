@@ -323,7 +323,7 @@ func TestPredCallEmptyList(t *testing.T) {
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{true}) {
 		t.Fatalf("all empty: %v", got)
 	}
-	res = run(t, g, `RETURN any(x IN [])`)
+	res = run(t, g, `RETURN any(x IN [] WHERE x)`)
 	if got := col(res, 0); !reflect.DeepEqual(got, []any{false}) {
 		t.Fatalf("any empty: %v", got)
 	}
