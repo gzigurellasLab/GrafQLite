@@ -780,6 +780,9 @@ func (p *parser) parsePrimary() (Expr, error) {
 
 // parseNamed parses a variable, or a call of a function.
 func (p *parser) parseNamed() (Expr, error) {
+	if _, ok := p.atShortestPath(); ok {
+		return p.parseShortestPathExpr()
+	}
 	t := p.next()
 	name := t.text
 	if p.at(tLBrace) {

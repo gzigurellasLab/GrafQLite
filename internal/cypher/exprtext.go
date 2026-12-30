@@ -89,6 +89,9 @@ func exprText(e Expr) string {
 		}
 		return s + " | " + exprText(v.Key) + ": " + exprText(v.Value) + "}"
 	case PatternCompExpr:
+		if v.Pattern.ShortestPath != "" {
+			return v.Pattern.ShortestPath + "(pattern)"
+		}
 		return "[pattern]"
 	case CaseExpr:
 		s := "CASE"
