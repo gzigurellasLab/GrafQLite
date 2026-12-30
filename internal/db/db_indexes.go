@@ -243,7 +243,9 @@ func (d *DB) schemaIndexNameExists(name string) bool {
 	return slices.ContainsFunc(d.indexEntries(), func(entry indexEntry) bool { return entry.name == name && entry.owner == nil })
 }
 
-func propertyIndexesForCatalog(indexes []propertyIndex) []graph.PropertyIndex {
+// propertyIndexesForCatalog returns the indexes that queries can use, with those
+// that belong to constraints.
+func propertyIndexesForCatalog(indexes []propertyIndex, constraints []uniqueConstraint) []graph.PropertyIndex {
 	var result []graph.PropertyIndex
 	for _, index := range indexes {
 		if strings.EqualFold(index.Type, "LOOKUP") {
@@ -254,6 +256,19 @@ func propertyIndexesForCatalog(indexes []propertyIndex) []graph.PropertyIndex {
 			Property: index.Property, Properties: append([]string(nil), index.Properties...),
 			Type: index.Type, EntityType: index.EntityType, IndexConfig: cloneIndexConfig(index.IndexConfig),
 		})
+	}
+	for _, constraint := range constraints {
+		if constraintShowOptions(constraint) == nil {
+			continue // the constraint has no index
+		}
+		index := graph.PropertyIndex{
+			Name: constraint.Name, EntityType: "NODE", Label: constraint.Label,
+			Properties: constraintProperties(constraint), Type: "RANGE", Unique: true,
+		}
+		if constraint.onRelationships() {
+			index.EntityType, index.Label, index.RelationshipType = "RELATIONSHIP", "", constraint.Label
+		}
+		result = append(result, index)
 	}
 	return result
 }

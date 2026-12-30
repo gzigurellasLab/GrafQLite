@@ -200,6 +200,7 @@ func (d *DB) setConstraints(constraints []uniqueConstraint) error {
 		return err
 	}
 	d.constraints = constraints
+	d.catalog.SetPropertyIndexes(propertyIndexesForCatalog(d.indexes, constraints))
 	return nil
 }
 

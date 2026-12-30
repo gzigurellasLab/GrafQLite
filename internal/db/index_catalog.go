@@ -180,7 +180,7 @@ func (d *DB) setPropertyIndexes(indexes []propertyIndex) error {
 		return err
 	}
 	d.indexes = indexes
-	d.catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes))
+	d.catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes, d.constraints))
 	return nil
 }
 

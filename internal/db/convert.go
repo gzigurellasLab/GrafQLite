@@ -157,7 +157,7 @@ func copyConversionSchema(source, target *DB) error {
 	target.tokens = tokens
 	target.graphType = graphType
 	target.catalog = graph.NewIndexCatalog()
-	target.catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes))
+	target.catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes, constraints))
 	for _, index := range fulltext {
 		target.catalog.PutFulltext(index)
 	}
