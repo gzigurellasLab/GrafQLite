@@ -500,37 +500,7 @@ func (l *lexer) lexString() error {
 			return nil
 		}
 		if c == '\\' && l.pos+1 < len(l.src) {
-			esc := l.src[l.pos+1]
-			switch esc {
-			case 'n':
-				sb.WriteByte('\n')
-			case 't':
-				sb.WriteByte('\t')
-			case 'r':
-				sb.WriteByte('\r')
-			case '\\':
-				sb.WriteByte('\\')
-			case '\'', '"':
-				sb.WriteByte(esc)
-			case 'u', 'U':
-				n := 4
-				if esc == 'U' {
-					n = 8
-				}
-				if l.pos+1+n >= len(l.src) {
-					return fmt.Errorf("cypher: invalid unicode escape in string")
-				}
-				hex := l.src[l.pos+2 : l.pos+2+n]
-				cp, err := strconv.ParseUint(hex, 16, 32)
-				if err != nil {
-					return fmt.Errorf("cypher: invalid unicode escape %q in string", "\\"+string(esc)+hex)
-				}
-				sb.WriteRune(rune(cp))
-				l.pos += 2 + n
-				continue
-			default:
-				sb.WriteByte(esc)
-			}
+			sb.WriteString(unescape(l.src[l.pos+1]))
 			l.pos += 2
 			continue
 		}
@@ -572,50 +542,21 @@ func (l *lexer) lexInterpolatedString(start int) error {
 	return fmt.Errorf("cypher: unterminated interpolated string starting at byte %d", start)
 }
 
-func decodeInterpolatedLiteral(input string) (string, error) {
+func decodeInterpolatedLiteral(input string) string {
 	var output strings.Builder
-	for position := 0; position < len(input); {
+	for position := 0; position < len(input); position++ {
 		if input[position] != '\\' || position+1 >= len(input) {
-			r, size := utf8.DecodeRuneInString(input[position:])
-			output.WriteRune(r)
-			position += size
+			output.WriteByte(input[position])
 			continue
 		}
-		escape := input[position+1]
-		switch escape {
-		case 'n':
-			output.WriteByte('\n')
-		case 't':
-			output.WriteByte('\t')
-		case 'b':
-			output.WriteByte('\b')
-		case 'f':
-			output.WriteByte('\f')
-		case 'r':
-			output.WriteByte('\r')
-		case '\\', '\'', '"':
+		position++
+		if escape := input[position]; escape == '{' || escape == '}' {
 			output.WriteByte(escape)
-		case 'u', 'U':
-			digits := 4
-			if escape == 'U' {
-				digits = 8
-			}
-			if position+2+digits > len(input) {
-				return "", fmt.Errorf("cypher: invalid unicode escape in interpolated string")
-			}
-			codepoint, err := strconv.ParseUint(input[position+2:position+2+digits], 16, 32)
-			if err != nil {
-				return "", fmt.Errorf("cypher: invalid unicode escape in interpolated string")
-			}
-			output.WriteRune(rune(codepoint))
-			position += 2 + digits
-			continue
-		default:
-			output.WriteByte(escape)
+		} else {
+			output.WriteString(unescape(escape))
 		}
-		position += 2
 	}
-	return output.String(), nil
+	return output.String()
 }
 
 func (l *lexer) lexNumber() error {

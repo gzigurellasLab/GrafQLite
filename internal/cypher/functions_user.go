@@ -435,6 +435,10 @@ func isAggregateFunction(name string) bool {
 // allowing Bolt authorization to inspect nested expression calls without
 // relying on a query-prefix regular expression.
 func UserDefinedFunctionsCalled(source string) ([]FunctionInfo, error) {
+	source, err := DecodeUnicodeEscapes(source)
+	if err != nil {
+		return nil, err
+	}
 	tokens, err := lex(source)
 	if err != nil {
 		return nil, err

@@ -410,4 +410,12 @@ func TestUserDefinedFunctionCallScannerIgnoresStringsCommentsAndProcedures(t *te
 	if len(functions) != 1 || functions[0].Name != "app.scanner" {
 		t.Fatalf("user-function scanner result = %#v", functions)
 	}
+
+	// An escape can end a string or spell a name.
+	for _, query := range []string{`RETURN 'a\u0027 + app.scanner(1) + 'b'`, `RETURN \u0061pp.scanner(1)`} {
+		functions, err := UserDefinedFunctionsCalled(query)
+		if err != nil || len(functions) != 1 || functions[0].Name != "app.scanner" {
+			t.Fatalf("%s: got %#v, %v", query, functions, err)
+		}
+	}
 }

@@ -778,17 +778,11 @@ func (p *parser) parseEndKeyword(t token) Expr {
 func (p *parser) parseInterpolatedString(body string) (Expr, error) {
 	parts := make([]Expr, 0, 4)
 	var literal strings.Builder
-	flushLiteral := func() error {
-		if literal.Len() == 0 {
-			return nil
+	flushLiteral := func() {
+		if literal.Len() != 0 {
+			parts = append(parts, LitExpr{Val: decodeInterpolatedLiteral(literal.String())})
+			literal.Reset()
 		}
-		decoded, err := decodeInterpolatedLiteral(literal.String())
-		if err != nil {
-			return err
-		}
-		parts = append(parts, LitExpr{Val: decoded})
-		literal.Reset()
-		return nil
 	}
 	for position := 0; position < len(body); {
 		if body[position] == '\\' && position+1 < len(body) && (body[position+1] == '{' || body[position+1] == '}') {
@@ -803,9 +797,7 @@ func (p *parser) parseInterpolatedString(body string) (Expr, error) {
 			position += size
 			continue
 		}
-		if err := flushLiteral(); err != nil {
-			return nil, err
-		}
+		flushLiteral()
 		end, err := interpolationExpressionEnd(body, position+1)
 		if err != nil {
 			return nil, err
@@ -829,9 +821,7 @@ func (p *parser) parseInterpolatedString(body string) (Expr, error) {
 		parts = append(parts, CallExpr{Name: "__stringinterpolate", Args: []Expr{expression}})
 		position = end + 1
 	}
-	if err := flushLiteral(); err != nil {
-		return nil, err
-	}
+	flushLiteral()
 	if len(parts) == 0 {
 		return LitExpr{Val: ""}, nil
 	}
