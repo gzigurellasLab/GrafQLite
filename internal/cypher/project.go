@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -155,13 +156,10 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 				filterDBHitsBefore = ctx.dbHits.Load()
 			}
 			// WITH ... WHERE may reference pre-projection variables too, so
-			// evaluate the predicate against a row merged with the source.
+			// evaluate the predicate against a row merged with the source. An
+			// alias hides a variable of the same name.
 			merged := cloneRow(p.src)
-			for k, v := range nr {
-				if _, exists := merged[k]; !exists {
-					merged[k] = v
-				}
-			}
+			maps.Copy(merged, nr)
 			previousFilterState := ctx.profileFilterEvaluation
 			ctx.profileFilterEvaluation = true
 			v, err := evalExpr(merged, ctx, proj.Where)
@@ -1106,9 +1104,9 @@ func evalOrderKey(ctx *EvalCtx, src row, e Expr, items []ReturnItem, cols []stri
 	}
 	// If the ORDER BY expression is exactly a projected expression, use the
 	// already-computed projected value (e.g. ORDER BY n.name matching RETURN
-	// n.name in a grouped query).
+	// n.name in a grouped query), even when an alias hides one of its variables.
 	for i, item := range items {
-		if item.Alias == "" && reflect.DeepEqual(item.Expr, e) {
+		if _, variable := e.(VarExpr); !variable && reflect.DeepEqual(item.Expr, e) {
 			return vals[i], nil
 		}
 	}
