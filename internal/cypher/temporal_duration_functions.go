@@ -34,16 +34,6 @@ func fnDuration(c *EvalCtx, args []any) (any, error) {
 	return nil, &CallError{"Invalid call signature for duration(): the argument was " + typeName(args[0])}
 }
 
-func floatVal(v any) (float64, bool) {
-	switch t := v.(type) {
-	case int64:
-		return float64(t), true
-	case float64:
-		return t, true
-	}
-	return 0, false
-}
-
 // WallClockIn returns the time that shows the same date and clock as t in loc.
 func WallClockIn(t time.Time, loc *time.Location) time.Time {
 	return reinterpretWallClock(t, loc)

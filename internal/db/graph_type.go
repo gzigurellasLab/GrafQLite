@@ -300,7 +300,6 @@ var (
 	graphTypeConstraintRE      = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*CONSTRAINT(?:\s+%s)?\s+FOR\s+(.+?)\s+REQUIRE\s+(.+?)\s*$`, graphTypeIdentifier))
 	graphTypeDropConstraintRE  = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*CONSTRAINT\s+(%s)\s*$`, graphTypeIdentifier))
 	graphTypeConstraintIdentRE = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*CONSTRAINT\s+(%s)(?:\s|$)`, graphTypeIdentifier))
-	graphTypePropertyRefRE     = regexp.MustCompile(fmt.Sprintf(`(?is)%s\.(%s)`, graphTypeIdentifier, graphTypeIdentifier))
 	graphTypePropertyAliasRE   = regexp.MustCompile(fmt.Sprintf(`(?is)(%s)\s*\.\s*(%s)`, graphTypeIdentifier, graphTypeIdentifier))
 	graphTypeBareIdentifierRE  = regexp.MustCompile(fmt.Sprintf(`(?is)^%s$`, graphTypeIdentifier))
 	graphTypeAliasPropertyRE   = regexp.MustCompile(fmt.Sprintf(`(?is)^%s\.(%s)$`, graphTypeIdentifier, graphTypeIdentifier))

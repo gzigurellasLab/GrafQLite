@@ -8181,22 +8181,6 @@ func allIndependentSingleNodePatterns(patterns []Pattern) bool {
 	return true
 }
 
-func independentSingleNodePatternOrder(g *graph.Graph, params Params, match MatchClause) []int {
-	order := make([]int, len(match.Patterns))
-	for index := range order {
-		order[index] = index
-	}
-	sort.SliceStable(order, func(left, right int) bool {
-		leftMatch, rightMatch := match, match
-		leftMatch.Patterns = []Pattern{match.Patterns[order[left]]}
-		rightMatch.Patterns = []Pattern{match.Patterns[order[right]]}
-		leftRows := estimatePatternExpansionWithMembership(g, leftMatch.Patterns[0], map[string]bool{}, params, match.IndexPredicates, match.RangeIndexPredicates, []map[string]map[string]SpatialIndexPredicate{match.SpatialIndexPredicates}, match.IndexMembershipPredicates)
-		rightRows := estimatePatternExpansionWithMembership(g, rightMatch.Patterns[0], map[string]bool{}, params, match.IndexPredicates, match.RangeIndexPredicates, []map[string]map[string]SpatialIndexPredicate{match.SpatialIndexPredicates}, match.IndexMembershipPredicates)
-		return leftRows < rightRows
-	})
-	return order
-}
-
 // describeQuantifiedGroupJoin exposes joins between complete, independently
 // expanded quantified patterns when shared bindings are compatible group
 // variables or scalar endpoints in their fixed framing. Prefixes and suffixes

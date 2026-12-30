@@ -264,15 +264,6 @@ func parseOffset(off string) (int, bool) {
 	return v, true
 }
 
-func isDigits(s string) bool {
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 // parseWideTemporal manually parses a date or local-datetime string whose year may be
 // signed and wider than four digits, which time.Parse cannot handle. Returns nil when s
 // does not match the expected shape so callers can fall back to their other parsers.

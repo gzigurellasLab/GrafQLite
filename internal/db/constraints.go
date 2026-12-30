@@ -82,11 +82,6 @@ var (
 	dropLookupIndexRE                             = regexp.MustCompile(`(?is)^\s*DROP\s+LOOKUP\s+INDEX\s+(` + schemaIndexIdentifier + `)(\s+IF\s+EXISTS)?\s*;?\s*$`)
 )
 
-func constraintCatalogPath(root string) string { return filepath.Join(root, "constraints.json") }
-func indexCatalogPath(root string) string      { return filepath.Join(root, "indexes.json") }
-func fulltextCatalogPath(root string) string   { return filepath.Join(root, "fulltext_indexes.json") }
-func vectorCatalogPath(root string) string     { return filepath.Join(root, "vector_indexes.json") }
-
 type schemaStore interface {
 	Load(name string) ([]byte, error)
 	Save(name string, data []byte) error
@@ -166,10 +161,6 @@ const (
 	fulltextCatalogName      = "fulltext_indexes.json"
 	vectorCatalogName        = "vector_indexes.json"
 )
-
-func loadConstraints(root string) ([]uniqueConstraint, error) {
-	return loadConstraintsFrom(fileSchemaStore{root: root})
-}
 
 func loadConstraintsFrom(store schemaStore) ([]uniqueConstraint, error) {
 	return loadSchemaListFrom[uniqueConstraint](store, constraintsCatalogName, "constraints")
@@ -836,16 +827,8 @@ func normalizeSchemaIdentifier(identifier string) string {
 	return identifier
 }
 
-func persistConstraints(root string, constraints []uniqueConstraint) error {
-	return persistConstraintsTo(fileSchemaStore{root: root}, constraints)
-}
-
 func persistConstraintsTo(store schemaStore, constraints []uniqueConstraint) error {
 	return persistSchemaListTo(store, constraintsCatalogName, constraints)
-}
-
-func loadIndexes(root string) ([]propertyIndex, error) {
-	return loadIndexesFrom(fileSchemaStore{root: root})
 }
 
 func loadIndexesFrom(store schemaStore) ([]propertyIndex, error) {
@@ -895,22 +878,12 @@ func loadLookupIndexesFrom(store schemaStore) ([]propertyIndex, error) {
 	return indexes, nil
 }
 
-func persistIndexes(root string, indexes []propertyIndex) error {
-	return persistIndexesTo(fileSchemaStore{root: root}, indexes)
-}
-
 func persistIndexesTo(store schemaStore, indexes []propertyIndex) error {
 	return persistSchemaListTo(store, indexesCatalogName, indexes)
 }
 
-func loadFulltextIndexes(root string) ([]graph.FulltextIndex, error) {
-	return loadFulltextIndexesFrom(fileSchemaStore{root: root})
-}
 func loadFulltextIndexesFrom(store schemaStore) ([]graph.FulltextIndex, error) {
 	return loadSchemaListFrom[graph.FulltextIndex](store, fulltextCatalogName, "full-text indexes")
-}
-func loadVectorIndexes(root string) ([]graph.VectorIndex, error) {
-	return loadVectorIndexesFrom(fileSchemaStore{root: root})
 }
 func loadVectorIndexesFrom(store schemaStore) ([]graph.VectorIndex, error) {
 	return loadSchemaListFrom[graph.VectorIndex](store, vectorCatalogName, "vector indexes")
@@ -923,22 +896,6 @@ type schemaCatalog[T any] struct {
 	Entries []T `json:"entries"`
 }
 
-func persistSchemaList[T any](path string, values []T) error {
-	b, err := marshalSchemaList(values)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
 func persistSchemaListTo[T any](store schemaStore, name string, values []T) error {
 	b, err := marshalSchemaList(values)
 	if err != nil {
@@ -949,10 +906,6 @@ func persistSchemaListTo[T any](store schemaStore, name string, values []T) erro
 
 func marshalSchemaList[T any](values []T) ([]byte, error) {
 	return json.MarshalIndent(schemaCatalog[T]{Version: schemaCatalogVersion, Entries: values}, "", "  ")
-}
-
-func loadSchemaList[T any](path, label string) ([]T, error) {
-	return loadSchemaListFrom[T](fileSchemaStore{root: filepath.Dir(path)}, filepath.Base(path), label)
 }
 
 func loadSchemaListFrom[T any](store schemaStore, name, label string) ([]T, error) {

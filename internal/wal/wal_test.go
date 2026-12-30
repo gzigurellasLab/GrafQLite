@@ -464,14 +464,6 @@ func TestWALCheckpointDelete(t *testing.T) {
 	}
 }
 
-func lsnList(frames []Frame) []uint64 {
-	out := make([]uint64, len(frames))
-	for i, f := range frames {
-		out[i] = f.LSN
-	}
-	return out
-}
-
 // parseSegLast returns the sequence of the last (highest) segment in an ordered list.
 func parseSegLast(names []string) (uint32, error) {
 	if len(names) == 0 {

@@ -113,10 +113,6 @@ func OpenDurableWithHooks(dir string, maxSegmentBytes int64, newEngine func() gr
 	return OpenDurableWithOptions(dir, maxSegmentBytes, newEngine, defaultLimits, hooks)
 }
 
-func openDurableWithHooks(dir string, maxSegmentBytes int64, newEngine func() graph.StorageEngine, limits Limits, hooks *wal.FaultHooks) (*DurableStore, error) {
-	return openDurableWithRecoveryHook(dir, maxSegmentBytes, newEngine, limits, hooks, nil)
-}
-
 // openDurableWithRecoveryHook is a test-only seam for process-crash tests. The
 // callback runs after each WAL frame has been replayed, before the recovered
 // state is published and the writer is reopened.

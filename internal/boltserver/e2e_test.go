@@ -4807,20 +4807,6 @@ func boltCountPlanOperators(plan interface {
 	return count
 }
 
-func boltCountProfileOperators(plan neo4j.ProfiledPlan, operator string) int {
-	count := 0
-	if plan == nil {
-		return count
-	}
-	if boltPlanOperatorMatchesExpected(plan.Operator(), operator) {
-		count++
-	}
-	for _, child := range plan.Children() {
-		count += boltCountProfileOperators(child, operator)
-	}
-	return count
-}
-
 func boltFindPlanOperator(plan neo4j.Plan, operator string) neo4j.Plan {
 	if plan == nil {
 		return nil
@@ -4864,10 +4850,6 @@ func boltPlanOperatorMatchesExpected(actual, expected string) bool {
 		return actual == "DirectedRelationshipIndexSeekByRange" || actual == "UndirectedRelationshipIndexSeekByRange"
 	}
 	return expected == "Repeat(Trail)" && actual == "Repeat(All, Trail)"
-}
-
-func boltIsRepeatTrailOperator(operator string) bool {
-	return boltPlanOperatorMatchesExpected(operator, "Repeat(Trail)")
 }
 
 func boltProfilePageCacheMetricsAreZero(plan neo4j.ProfiledPlan) bool {
@@ -7356,7 +7338,6 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(writer, removeLabel); err != nil {
 		t.Fatalf("REMOVE LABEL Existing with matching grant: %v", err)
 	}
-	const transactionalLabel = "TransactionalLabel"
 	if err := run(admin, "CALL db.createLabel('TransactionalLabel')"); err != nil {
 		t.Fatalf("seed transactional label token: %v", err)
 	}

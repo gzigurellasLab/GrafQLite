@@ -234,9 +234,6 @@ const maxDepth = 10_000
 
 func NewUnpacker(data []byte) *Unpacker { return &Unpacker{data: data} }
 
-// resetAt re-points the cursor within a buffer (same or new).
-func (u *Unpacker) resetAt(data []byte, pos int) { u.data, u.pos = data, pos }
-
 func (u *Unpacker) remaining() int { return len(u.data) - u.pos }
 
 func (u *Unpacker) need(n int) error {

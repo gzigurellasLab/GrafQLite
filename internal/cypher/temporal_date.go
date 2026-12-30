@@ -26,13 +26,3 @@ func isoYear(t time.Time) int64 {
 	}
 	return int64(t.Year())
 }
-
-func intVal(v any) (int64, bool) {
-	switch t := v.(type) {
-	case int64:
-		return t, true
-	case float64:
-		return int64(t), true
-	}
-	return 0, false
-}
