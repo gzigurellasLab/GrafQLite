@@ -3170,14 +3170,6 @@ func TestNodeVectorIndexSupportsMultipleLabelsPersistsAndSearches(t *testing.T) 
 		t.Fatalf("multi-label vector index catalog = %#v", d.vector)
 	}
 	for _, query := range []string{
-		`CREATE VECTOR INDEX implicit_cypher5 FOR (n:Movie|Actor) ON (n.embedding)`,
-		`CYPHER 5 CREATE VECTOR INDEX explicit_cypher5 FOR (n:Movie|Actor) ON (n.embedding)`,
-	} {
-		if _, err := d.Query(query); err == nil {
-			t.Errorf("multi-label vector index accepted outside Cypher 25: %s", query)
-		}
-	}
-	for _, query := range []string{
 		`CREATE (:Movie {embedding: [1.0, 0.0], title: "movie", year: 2020})`,
 		`CREATE (:Actor {embedding: [0.9, 0.1], title: "actor", year: 2021})`,
 		`CREATE (:Other {embedding: [1.0, 0.0], title: "excluded", year: 2022})`,

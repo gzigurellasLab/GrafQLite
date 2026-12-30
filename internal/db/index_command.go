@@ -46,7 +46,8 @@ func (d *DB) querySchemaCommand(query *cypher.Query, params cypher.Params) (*cyp
 	if command.Named && strings.TrimSpace(command.Name) == "" {
 		return nil, commandErrorf(argumentError, "Schema rule name cannot be the empty string or only contain whitespace.")
 	}
-	what, metric, drop := "INDEX", "indexes", d.dropIndex
+	what, metric := "INDEX", "indexes"
+	drop := func(name string, ifExists bool) (bool, error) { return d.dropIndex(command.Kind, name, ifExists) }
 	if command.Constraint {
 		what, metric, drop = "CONSTRAINT", "constraints", d.dropConstraint
 	}

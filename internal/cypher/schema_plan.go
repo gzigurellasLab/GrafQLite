@@ -15,7 +15,7 @@ func explainSchemaCommand(c *SchemaCommand, version string) map[string]any {
 	}
 	operator, details := "Create"+operator, c.definition(version)
 	if c.Drop {
-		operator, details = strings.Replace(operator, "Create", "Drop", 1), what+c.nameText()
+		operator, details = strings.Replace(operator, "Create", "Drop", 1), strings.TrimLeft(c.Kind+" "+what, " ")+c.nameText()
 		if c.Conditional {
 			details += " IF EXISTS"
 		}

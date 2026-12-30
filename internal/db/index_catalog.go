@@ -215,12 +215,13 @@ func (d *DB) addVectorIndex(index graph.VectorIndex) error {
 	return nil
 }
 
-// dropIndex drops an index of any kind and reports whether there was one.
-func (d *DB) dropIndex(name string, ifExists bool) (bool, error) {
+// dropIndex drops an index and reports whether there was one. Without a kind, the
+// index can have any.
+func (d *DB) dropIndex(kind, name string, ifExists bool) (bool, error) {
 	d.constraintsMu.Lock()
 	defer d.constraintsMu.Unlock()
 	entries := d.indexEntries()
-	found := slices.IndexFunc(entries, func(entry indexEntry) bool { return entry.name == name })
+	found := slices.IndexFunc(entries, func(entry indexEntry) bool { return entry.name == name && (kind == "" || entry.kind == kind) })
 	if found < 0 {
 		if ifExists {
 			return false, nil

@@ -49,7 +49,7 @@ func TestIndexOptionErrors(t *testing.T) {
 		{vector + "{`vector.dimensions`: 0}}", invalidArguments, "'vector.dimensions' must be between 1 and 4096 inclusively"},
 		{vector + "{`vector.dimensions`: 3.0}}", invalidArguments, "with specified index config 'vector.dimensions'. Expected an Integer."},
 		{vector + "{`vector.hnsw.m`: 513}}", invalidArguments, "'vector.hnsw.m' must be between 1 and 512 inclusively"},
-		{vector + "{`vector.similarity_function`: 'l2'}}", invalidArguments, "'L2' is an unsupported 'vector.similarity_function'. Supported: [COSINE, EUCLIDEAN]"},
+		{vector + "{`vector.similarity_function`: 'l3'}}", invalidArguments, "'L3' is an unsupported 'vector.similarity_function'. Supported: [COSINE, EUCLIDEAN]"},
 		{vector + "{`vector.quantization.enabled`: 1}}", invalidArguments, "'vector.quantization.enabled'. Expected a Boolean."},
 		{vector + "{`vector.quantization.enabled`: true, `vector.quantization.type`: 'none'}}", argumentError, "conflicts with"},
 		{vector + "{`vector.nope`: 1}}", invalidArguments, "'vector.nope' is an unrecognized setting. Supported: [vector.default_search_expansion_factor, vector.dimensions,"},

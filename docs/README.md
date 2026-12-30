@@ -402,6 +402,20 @@ uniqueness, composite node keys, and relationship-property uniqueness are also
 supported, for example `REQUIRE (p.first, p.last) IS UNIQUE` and
 `FOR ()-[r:KNOWS]-() REQUIRE r.email IS UNIQUE`.
 
+GrafQLite is a superset of Neo4j: what works in Neo4j works here, and some
+commands that Neo4j rejects work too. The index and constraint commands have
+these extensions, in Cypher 5 and Cypher 25:
+
+| Extension | Example |
+| --- | --- |
+| `DROP INDEX` can name the kind of the index | `DROP FULLTEXT INDEX i` |
+| The keys of `OPTIONS` can be texts | `{indexConfig: {'vector.dimensions': 2}}` |
+| The similarity functions `l2`, another name of `euclidean`, and `inner_product` | `{'vector.similarity_function': 'l2'}` |
+| A type can also require the property | `REQUIRE p.name IS :: STRING NOT NULL` |
+| `DATETIME` means `ZONED DATETIME` | `REQUIRE p.born IS :: DATETIME` |
+| `ANY` allows each type | `REQUIRE p.note IS :: ANY` |
+| Cypher 5 has what Cypher 25 added: `UUID`, `VECTOR`, and vector indexes with several labels or `WITH` | `REQUIRE p.id IS :: UUID` |
+
 Single-property range indexes for nodes and relationships are also available
 through `CREATE INDEX` or the explicit Neo4j form `CREATE RANGE INDEX`, together
 with `SHOW INDEXES`, `SHOW RANGE INDEXES`, and `DROP INDEX`; they use the graph’s
