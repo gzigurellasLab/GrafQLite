@@ -87,7 +87,7 @@ func (p *parser) parseSubquery(kind string) (Expr, error) {
 
 // atGraphPattern reports whether the pattern of a MATCH is next, and not a clause.
 func (p *parser) atGraphPattern() bool {
-	if p.at(tLParen) || p.at(tIdent) && p.peekN(1).kind == tEq {
+	if p.at(tLParen) || p.atName(0) && p.peekN(1).kind == tEq {
 		return true
 	}
 	if _, ok := p.legacyShortestPathSelector(); ok {
@@ -103,7 +103,7 @@ func (p *parser) atGraphPattern() bool {
 // parseReduce parses reduce(acc = init, x IN list | expr). The opening '('
 // has already been consumed.
 func (p *parser) parseReduce() (Expr, error) {
-	acc, err := p.expect(tIdent, "accumulator variable")
+	acc, err := p.expectName("accumulator variable")
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (p *parser) parseReduce() (Expr, error) {
 	if _, err := p.expect(tComma, "','"); err != nil {
 		return nil, err
 	}
-	lv, err := p.expect(tIdent, "list variable")
+	lv, err := p.expectName("list variable")
 	if err != nil {
 		return nil, err
 	}
@@ -138,12 +138,12 @@ func (p *parser) parseReduce() (Expr, error) {
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err
 	}
-	return ReduceExpr{AccVar: acc.text, Init: init, ListVar: lv.text, List: list, Body: body}, nil
+	return ReduceExpr{AccVar: acc, Init: init, ListVar: lv, List: list, Body: body}, nil
 }
 
 // parseAllReduce parses allReduce(acc = init, x IN list | step, predicate).
 func (p *parser) parseAllReduce() (Expr, error) {
-	acc, err := p.expect(tIdent, "accumulator variable")
+	acc, err := p.expectName("accumulator variable")
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func (p *parser) parseAllReduce() (Expr, error) {
 	if _, err := p.expect(tComma, "','"); err != nil {
 		return nil, err
 	}
-	stepVar, err := p.expect(tIdent, "step variable")
+	stepVar, err := p.expectName("step variable")
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (p *parser) parseAllReduce() (Expr, error) {
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err
 	}
-	return AllReduceExpr{AccVar: acc.text, Init: init, ListVar: stepVar.text, List: list, Step: step, Predicate: predicate}, nil
+	return AllReduceExpr{AccVar: acc, Init: init, ListVar: stepVar, List: list, Step: step, Predicate: predicate}, nil
 }
 
 // parsePredCall parses all/any/none/single(x IN list WHERE pred). The
@@ -194,7 +194,7 @@ func (p *parser) parsePredCall(name string) (Expr, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return nil, err
 	}
-	v, err := p.expect(tIdent, "variable name")
+	v, err := p.expectName("variable name")
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ func (p *parser) parsePredCall(name string) (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	pc := PredCallExpr{Name: name, Var: v.text, List: list}
+	pc := PredCallExpr{Name: name, Var: v, List: list}
 	if p.atKw("where") {
 		p.pos++
 		w, err := p.parseExpr()
@@ -227,10 +227,10 @@ func (p *parser) parseMapExpr() (Expr, error) {
 	// Cypher 25 map comprehensions have either a list source
 	// ({value IN list | key: value}) or a map source
 	// ({key: value IN map | key: value}).
-	if p.at(tIdent) && p.peekN(1).kind == tKeyword && strings.EqualFold(p.peekN(1).text, "in") {
+	if p.atName(0) && p.peekN(1).kind == tKeyword && strings.EqualFold(p.peekN(1).text, "in") {
 		return p.parseMapComp("", p.next().text)
 	}
-	if p.at(tIdent) && p.peekN(1).kind == tColon && p.peekN(2).kind == tIdent &&
+	if p.atName(0) && p.peekN(1).kind == tColon && p.atName(2) &&
 		p.peekN(3).kind == tKeyword && strings.EqualFold(p.peekN(3).text, "in") {
 		keyVar := p.next().text
 		p.pos++ // ':'
@@ -329,15 +329,14 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := p.expect(tColon, "':'"); err != nil {
-				return nil, err
-			}
-			value, err := p.parseExpr()
-			if err != nil {
-				return nil, err
-			}
 			entry.Key = key
-			entry.Expr = value
+			entry.Expr = VarExpr{Name: key}
+			if p.at(tColon) {
+				p.pos++
+				if entry.Expr, err = p.parseExpr(); err != nil {
+					return nil, err
+				}
+			}
 		}
 		projection.Entries = append(projection.Entries, entry)
 		if p.at(tComma) {
@@ -358,7 +357,7 @@ func (p *parser) parseListOrComp() (Expr, error) {
 	if _, err := p.expect(tLBracket, "'['"); err != nil {
 		return nil, err
 	}
-	if p.at(tLParen) || p.at(tIdent) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
+	if p.at(tLParen) || p.atName(0) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
 		start := p.pos
 		if pattern, ok := p.tryPattern(); ok && (p.atKw("where") || p.at(tPipe)) {
 			return p.parsePatternComp(pattern)
@@ -366,7 +365,7 @@ func (p *parser) parseListOrComp() (Expr, error) {
 		p.pos = start
 	}
 	// List comprehension: [ x IN list ... ]
-	if p.at(tIdent) && p.peekN(1).kind == tKeyword && strings.ToLower(p.peekN(1).text) == "in" {
+	if p.atName(0) && p.peekN(1).kind == tKeyword && strings.ToLower(p.peekN(1).text) == "in" {
 		v := p.next().text
 		p.pos++ // IN
 		in, err := p.parseExpr()
