@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"slices"
 )
 
 // Bolt messages are exchanged as "chunks": a 2-byte big-endian length prefix N,
@@ -17,30 +19,28 @@ var errShortChunk = errors.New("bolt: short read while reading chunk")
 
 const maxMessageSize = 8 << 20 // bound aggregate chunks before PackStream decoding
 
-// writeChunk writes one length-prefixed PackStream chunk to w, flushing so that
-// clients see each message as it completes (keeping per-message latency low).
-func WriteChunk(w *bufio.Writer, data []byte) error {
-	if len(data) > 0xFFFF {
-		return fmt.Errorf("bolt: chunk of %d bytes exceeds the 65535-byte limit", len(data))
+// WriteMessage writes payload as chunks of at most 65,535 bytes and the empty
+// chunk that ends the message, and flushes w.
+func WriteMessage(w *bufio.Writer, payload []byte) error {
+	for chunk := range slices.Chunk(payload, math.MaxUint16) {
+		if err := writeChunk(w, chunk); err != nil {
+			return err
+		}
 	}
-	var hdr [2]byte
-	binary.BigEndian.PutUint16(hdr[:], uint16(len(data)))
-	if _, err := w.Write(hdr[:]); err != nil {
-		return err
-	}
-	if _, err := w.Write(data); err != nil {
+	if err := writeChunk(w, nil); err != nil {
 		return err
 	}
 	return w.Flush()
 }
 
-// writeEmptyChunk writes the zero-length chunk that terminates a message.
-func WriteEmptyChunk(w *bufio.Writer) error {
-	var hdr [2]byte // both bytes are 0x00
-	if _, err := w.Write(hdr[:]); err != nil {
+func writeChunk(w *bufio.Writer, data []byte) error {
+	var header [2]byte
+	binary.BigEndian.PutUint16(header[:], uint16(len(data)))
+	if _, err := w.Write(header[:]); err != nil {
 		return err
 	}
-	return w.Flush()
+	_, err := w.Write(data)
+	return err
 }
 
 // readChunk reads one length-prefixed chunk from r. A zero-length chunk is returned

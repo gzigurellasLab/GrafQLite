@@ -9054,10 +9054,7 @@ func TestBoltRejectsNonStructMessage(t *testing.T) {
 	writer := bufio.NewWriter(clientConn)
 	packer := bolt.NewPacker()
 	packer.PackString("not-a-bolt-struct")
-	if err := bolt.WriteChunk(writer, packer.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	if err := bolt.WriteEmptyChunk(writer); err != nil {
+	if err := bolt.WriteMessage(writer, packer.Bytes()); err != nil {
 		t.Fatal(err)
 	}
 	message, err := bolt.ReadMessage(bufio.NewReader(clientConn))
@@ -9117,11 +9114,8 @@ func TestBoltWirePlanRetainsOrderedRelationshipApply(t *testing.T) {
 		for _, field := range fields {
 			bolt.EncodeValue(packer, field)
 		}
-		if err := bolt.WriteChunk(clientWriter, packer.Bytes()); err != nil {
+		if err := bolt.WriteMessage(clientWriter, packer.Bytes()); err != nil {
 			t.Fatalf("write Bolt message 0x%02x: %v", tag, err)
-		}
-		if err := bolt.WriteEmptyChunk(clientWriter); err != nil {
-			t.Fatalf("terminate Bolt message 0x%02x: %v", tag, err)
 		}
 		if err := clientWriter.Flush(); err != nil {
 			t.Fatalf("flush Bolt message 0x%02x: %v", tag, err)
@@ -17787,10 +17781,7 @@ func rawBoltSummary(t *testing.T, address, mode, query string) map[string]any {
 		for _, field := range fields {
 			bolt.EncodeValue(packer, field)
 		}
-		if err := bolt.WriteChunk(writer, packer.Bytes()); err != nil {
-			t.Fatal(err)
-		}
-		if err := bolt.WriteEmptyChunk(writer); err != nil {
+		if err := bolt.WriteMessage(writer, packer.Bytes()); err != nil {
 			t.Fatal(err)
 		}
 		if err := writer.Flush(); err != nil {
@@ -17814,10 +17805,7 @@ func rawBoltSummary(t *testing.T, address, mode, query string) map[string]any {
 	exchange(msgRun, mode+` `+query, map[string]any{}, map[string]any{"db": "gql"})
 	pull := bolt.NewPacker()
 	pull.PackStructStart(msgPullAll, 0)
-	if err := bolt.WriteChunk(writer, pull.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	if err := bolt.WriteEmptyChunk(writer); err != nil {
+	if err := bolt.WriteMessage(writer, pull.Bytes()); err != nil {
 		t.Fatal(err)
 	}
 	if err := writer.Flush(); err != nil {

@@ -340,13 +340,8 @@ func (s *Server) packMap(p *bolt.Packer, m map[string]any) {
 	}
 }
 
-// flushMsg writes payload as a single-message chunk sequence (payload + terminating empty chunk) and flushes so the client
-// observes it immediately.
+// flushMsg writes payload as one message. If that fails, the connection is
+// gone, and the next read reports it.
 func (s *Server) flushMsg(w *bufio.Writer, payload []byte) {
-	if err := bolt.WriteChunk(w, payload); err != nil {
-		return
-	}
-	if err := bolt.WriteEmptyChunk(w); err != nil {
-		return
-	}
+	_ = bolt.WriteMessage(w, payload)
 }
