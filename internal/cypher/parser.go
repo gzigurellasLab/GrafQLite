@@ -1064,11 +1064,12 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 		proj.Star = true
 	} else {
 		for {
+			first := p.pos
 			e, err := p.parseExpr()
 			if err != nil {
 				return proj, err
 			}
-			item := ReturnItem{Expr: e}
+			item := ReturnItem{Expr: e, Text: p.src[p.toks[first].start:p.toks[p.pos-1].end]}
 			if p.atKw("as") {
 				p.pos++
 				a, err := p.expectName("alias")

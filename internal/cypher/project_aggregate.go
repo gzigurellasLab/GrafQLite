@@ -209,7 +209,7 @@ func renderNestedAggregate(ctx *EvalCtx, proj Projection, aggCalls [][]*CallExpr
 		if len(aggCalls[i]) != 0 {
 			continue
 		}
-		base[colName(candidate)] = state.nonAgg[i]
+		base[colKey(candidate)] = state.nonAgg[i]
 		if variable, ok := candidate.Expr.(VarExpr); ok {
 			base[variable.Name] = state.nonAgg[i]
 		}

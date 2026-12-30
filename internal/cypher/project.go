@@ -311,6 +311,13 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 			cols = append(cols, colName(item))
 		}
 	}
+	sortKeys := cols
+	if !proj.Star {
+		sortKeys = make([]string, len(proj.Items))
+		for i, item := range proj.Items {
+			sortKeys[i] = colKey(item)
+		}
+	}
 
 	var out []projRow
 	var err error
@@ -375,7 +382,7 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 		if measureSortPropertyHits {
 			sortPropertyHitsBefore = ctx.dbHits.Load()
 		}
-		if err := sortProjected(ctx, out, proj.Order, cols, topK); err != nil {
+		if err := sortProjected(ctx, out, proj.Order, sortKeys, topK); err != nil {
 			return nil, nil, err
 		}
 		if measureSortPropertyHits {

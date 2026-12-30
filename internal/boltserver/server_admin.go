@@ -3495,7 +3495,7 @@ func topologyProcedureResult(query string, call cypher.CallClause, result *cyphe
 func evaluateTopologyProcedureArgs(expressions []cypher.Expr, params cypher.Params) ([]any, error) {
 	items := make([]cypher.ReturnItem, len(expressions))
 	for index, expression := range expressions {
-		items[index] = cypher.ReturnItem{Expr: expression}
+		items[index] = cypher.ReturnItem{Expr: expression, Alias: strconv.Itoa(index)}
 	}
 	query := &cypher.Query{Clauses: []cypher.Clause{
 		cypher.ReturnClause{Projection: cypher.Projection{Items: items}},

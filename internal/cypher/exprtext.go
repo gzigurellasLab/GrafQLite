@@ -5,16 +5,25 @@ import (
 	"strings"
 )
 
-// colName returns the column name for a RETURN/WITH item.
+// colName returns the column name for a RETURN/WITH item: its alias, the name
+// of a variable, or the expression as it is written in the query.
 func colName(item ReturnItem) string {
+	if _, variable := item.Expr.(VarExpr); item.Alias != "" || variable || item.Text == "" {
+		return colKey(item)
+	}
+	return item.Text
+}
+
+// colKey returns a name for a RETURN/WITH item that does not depend on how its
+// expression is spelled, so that other clauses can refer to it.
+func colKey(item ReturnItem) string {
 	if item.Alias != "" {
 		return item.Alias
 	}
 	return exprText(item.Expr)
 }
 
-// exprText renders an expression to a human-readable form used as a default
-// RETURN column name.
+// exprText renders an expression to a human-readable form.
 func exprText(e Expr) string {
 	switch v := e.(type) {
 	case LitExpr:
