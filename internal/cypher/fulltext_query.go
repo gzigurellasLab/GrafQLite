@@ -14,7 +14,7 @@ import (
 // fulltextQuery is the query of a full-text index by a procedure.
 type fulltextQuery struct {
 	index       graph.FulltextIndex
-	text        string
+	text        fulltext.Query
 	skip, limit int // a negative limit is none
 	analyzer    string
 }
@@ -67,13 +67,15 @@ func readFulltextQuery(tx *Tx, name, entity string, args []any) (fulltextQuery, 
 			query.analyzer = analyzer
 		}
 	}
-	query.text, given = args[1].(string)
+	text, given := args[1].(string)
 	if !given {
 		return fail(javaNullPointer + "'queryString' must not be null")
 	}
-	if message := checkFulltextQuery(query.text); message != "" {
-		return fail("java.lang.RuntimeException: " + message)
+	parsed, err := fulltext.Parse(text, query.analyzer, index.Properties)
+	if err != nil {
+		return fail("java.lang.RuntimeException: " + unreadableQuery(text))
 	}
+	query.text = parsed
 	return query, nil
 }
 
@@ -111,7 +113,7 @@ func findTexts[E any](tx *Tx, query fulltextQuery, all []E, read func(E) (uint64
 			indexed = append(indexed, entity)
 		}
 	}
-	hits := index.Search(fulltext.AnyTerm(query.text, query.analyzer, query.index.Properties))
+	hits := index.Search(query.text)
 	hits = hits[min(query.skip, len(hits)):]
 	if query.limit >= 0 {
 		hits = hits[:min(query.limit, len(hits))]
@@ -131,24 +133,22 @@ func checkAnalyzer(name string) *IndexError {
 		gqlstatus.New("22G03").Because("22N27", name, "analyzer name", strings.Join(fulltext.AnalyzerNames(), ", "))}
 }
 
-func checkFulltextQuery(text string) (message string) {
-	if strings.TrimSpace(text) == "" {
-		return "Could not parse the given fulltext search query: '" + text + "'."
-	}
-	return ""
+func unreadableQuery(text string) string {
+	return "Could not parse the given fulltext search query: '" + text + "'."
 }
 
 // checkFulltextSearch checks the query of a SEARCH and its options.
 func checkFulltextSearch(query, options any) error {
 	settings, _ := options.(map[string]any)
-	if analyzer, isText := settings["analyzer"].(string); isText {
+	analyzer, isText := settings["analyzer"].(string)
+	if isText {
 		if unknown := checkAnalyzer(analyzer); unknown != nil {
 			return unknown
 		}
 	}
 	if text, isText := query.(string); isText {
-		if message := checkFulltextQuery(text); message != "" {
-			return &IndexError{Code: argumentErrorCode, Message: message}
+		if _, err := fulltext.Parse(text, analyzer, nil); err != nil {
+			return &IndexError{Code: argumentErrorCode, Message: unreadableQuery(text)}
 		}
 	}
 	return nil

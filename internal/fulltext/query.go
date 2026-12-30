@@ -1,5 +1,11 @@
 package fulltext
 
+import (
+	"cmp"
+	"math"
+	"slices"
+)
+
 // Query finds documents of an index.
 type Query interface {
 	// find returns the scores of the documents it finds, multiplied by boost.
@@ -13,13 +19,13 @@ type scores map[int]float32
 type termQuery struct{ field, term string }
 
 func (q termQuery) find(x *Index, boost float32) scores {
-	found := scores{}
-	c := x.columns[q.field]
-	if c == nil {
-		return found
-	}
+	c := x.column(q.field)
 	places := c.places[q.term]
-	weight := boost * c.rarity(len(places))
+	return c.scoreTerm(places, boost*c.rarity(len(places)))
+}
+
+func (c *column) scoreTerm(places map[int][]int, weight float32) scores {
+	found := make(scores, len(places))
 	for document, positions := range places {
 		found[document] = c.score(document, weight, float32(len(positions)))
 	}
@@ -77,13 +83,256 @@ func (q combination) find(x *Index, boost float32) scores {
 	return found
 }
 
-// AnyTerm returns a query for the terms of a text in any of the fields.
-func AnyTerm(text, analyzer string, fields []string) Query {
-	var terms combination
-	for _, token := range Analyze(analyzer, text) {
-		for _, field := range fields {
-			terms = append(terms, clause{should, termQuery{field, token.Text}})
+// boosted multiplies the scores of a query.
+type boosted struct {
+	query Query
+	boost float32
+}
+
+func (q boosted) find(x *Index, boost float32) scores { return q.query.find(x, boost*q.boost) }
+
+// allDocuments finds every document.
+type allDocuments struct{}
+
+func (allDocuments) find(x *Index, boost float32) scores {
+	found := make(scores, x.documents)
+	for document := range x.documents {
+		found[document] = boost
+	}
+	return found
+}
+
+// matchQuery finds the documents with a term that matches. All have the same
+// score.
+type matchQuery struct {
+	field   string
+	matches func(term string) bool
+}
+
+func (q matchQuery) find(x *Index, boost float32) scores {
+	found := scores{}
+	for term, places := range x.column(q.field).places {
+		if q.matches(term) {
+			for document := range places {
+				found[document] = boost
+			}
 		}
 	}
-	return terms
+	return found
+}
+
+// maxFuzzyTerms is the count of the terms that a fuzzy query looks for.
+const maxFuzzyTerms = 50
+
+// fuzzyQuery finds the documents with a term that differs in some characters.
+type fuzzyQuery struct {
+	field, term string
+	edits       int
+}
+
+func (q fuzzyQuery) find(x *Index, boost float32) scores {
+	type similar struct {
+		term  string
+		boost float32
+	}
+	var terms []similar
+	wanted := []rune(q.term)
+	c := x.column(q.field)
+	for term := range c.places {
+		runes := []rune(term)
+		distance := editDistance(wanted, runes, q.edits)
+		if distance > q.edits {
+			continue
+		}
+		likeness := float32(1)
+		if distance > 0 {
+			likeness = max(0, 1-float32(distance)/float32(min(len(wanted), len(runes))))
+		}
+		terms = append(terms, similar{term, likeness})
+	}
+	slices.SortFunc(terms, func(a, b similar) int {
+		return cmp.Or(cmp.Compare(b.boost, a.boost), cmp.Compare(a.term, b.term))
+	})
+	terms = terms[:min(len(terms), maxFuzzyTerms)]
+	sums := map[int]float64{}
+	for _, term := range terms {
+		places := c.places[term.term]
+		for document, score := range c.scoreTerm(places, boost*term.boost*c.rarity(len(places))) {
+			sums[document] += float64(score)
+		}
+	}
+	found := make(scores, len(sums))
+	for document, sum := range sums {
+		found[document] = float32(sum)
+	}
+	return found
+}
+
+// editDistance counts the characters to insert, delete, replace or swap with
+// the next one to make a word of another. A distance over the limit is not
+// exact.
+func editDistance(a, b []rune, limit int) int {
+	if abs(len(a)-len(b)) > limit {
+		return limit + 1
+	}
+	before, last, row := make([]int, len(b)+1), make([]int, len(b)+1), make([]int, len(b)+1)
+	for j := range last {
+		last[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		row[0] = i
+		nearest := i
+		for j := 1; j <= len(b); j++ {
+			replace := last[j-1]
+			if a[i-1] != b[j-1] {
+				replace++
+			}
+			row[j] = min(replace, last[j]+1, row[j-1]+1)
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				row[j] = min(row[j], before[j-2]+1)
+			}
+			nearest = min(nearest, row[j])
+		}
+		if nearest > limit {
+			return limit + 1
+		}
+		before, last, row = last, row, before
+	}
+	return last[len(b)]
+}
+
+func abs(n int) int { return max(n, -n) }
+
+// phraseQuery finds the documents with terms in a given order.
+type phraseQuery struct {
+	field string
+	terms []Token
+	slop  int // how far the terms may be from their places
+}
+
+func (q phraseQuery) find(x *Index, boost float32) scores {
+	c := x.column(q.field)
+	rarity := 0.0
+	for _, term := range q.terms {
+		rarity += float64(c.rarity(len(c.places[term.Text])))
+	}
+	weight := boost * float32(rarity)
+	found := scores{}
+documents:
+	for document := range c.places[q.terms[0].Text] {
+		starts := make([][]int, len(q.terms)) // where the phrase starts if each term is in its place
+		for i, term := range q.terms {
+			places := c.places[term.Text][document]
+			if len(places) == 0 {
+				continue documents
+			}
+			for _, place := range places {
+				starts[i] = append(starts[i], place-term.Position)
+			}
+		}
+		if frequency := q.frequency(starts); frequency > 0 {
+			found[document] = c.score(document, weight, frequency)
+		}
+	}
+	return found
+}
+
+// frequency counts the occurrences of the phrase. One in which the terms are
+// further apart counts less.
+func (q phraseQuery) frequency(starts [][]int) float32 {
+	if q.slop == 0 {
+		count := 0
+	places:
+		for _, start := range starts[0] {
+			for _, others := range starts[1:] {
+				if _, found := slices.BinarySearch(others, start); !found {
+					continue places
+				}
+			}
+			count++
+		}
+		return float32(count)
+	}
+	return q.sloppyFrequency(starts)
+}
+
+// sloppyFrequency moves the term that is furthest behind until it has no more
+// places, and counts each time that the terms were near enough to each other.
+func (q phraseQuery) sloppyFrequency(starts [][]int) float32 {
+	at := make([]int, len(starts)) // the current place of each term
+	end := math.MinInt
+	start := func(i int) int { return starts[i][at[i]] }
+	advance := func(i int) bool {
+		if at[i]+1 == len(starts[i]) {
+			return false
+		}
+		at[i]++
+		end = max(end, start(i))
+		return true
+	}
+	// sharing returns another term of the phrase that is the same word at the
+	// same place, or -1.
+	sharing := func(i int) int {
+		for j := range starts {
+			if j != i && q.terms[j].Text == q.terms[i].Text &&
+				start(j)+q.terms[j].Position == start(i)+q.terms[i].Position {
+				return j
+			}
+		}
+		return -1
+	}
+	// separate moves the terms that share a place with one.
+	separate := func(i int) bool {
+		for j := sharing(i); j >= 0; j = sharing(i) {
+			if start(j) < start(i) || start(j) == start(i) && j < i {
+				i = j
+			}
+			if !advance(i) {
+				return false
+			}
+		}
+		return true
+	}
+	for i := range starts {
+		for _, before := range q.terms[:i] {
+			if before.Text == q.terms[i].Text && !advance(i) {
+				return 0
+			}
+		}
+		end = max(end, start(i))
+	}
+	// lowest returns the term that is furthest behind, and where the next is.
+	lowest := func() (first, next int) {
+		for i := range starts {
+			if start(i) < start(first) {
+				first = i
+			}
+		}
+		next = math.MaxInt
+		for i := range starts {
+			if i != first {
+				next = min(next, start(i))
+			}
+		}
+		return first, next
+	}
+	frequency := float32(0)
+	count := func(length int) {
+		if length <= q.slop {
+			frequency += 1 / (1 + float32(length))
+		}
+	}
+	first, next := lowest()
+	length := end - start(first)
+	for advance(first) && separate(first) {
+		if start(first) > next {
+			count(length)
+			first, next = lowest()
+			length = end - start(first)
+		} else {
+			length = min(length, end-start(first))
+		}
+	}
+	count(length)
+	return frequency
 }

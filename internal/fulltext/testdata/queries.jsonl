@@ -1,0 +1,446 @@
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "Matrix", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "MATRIX", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "the", "hits": {"a": 1.372356, "m": 1.012769, "f": 0.524018, "b": 0.451541, "c": 0.451541, "e": 0.353701}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "the matrix", "hits": {"n": 1.969184, "a": 1.896373, "h": 1.047743, "m": 1.012769, "b": 0.903082, "c": 0.903082, "f": 0.524018, "o": 0.396677, "e": 0.353701}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full metal jacket", "hits": {"f": 2.621456, "d": 2.267739, "e": 1.776363}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"full metal jacket\"", "hits": {"d": 2.267739}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"full jacket\"", "hits": {"e": 1.144703}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"full jacket\"~1", "hits": {"e": 1.144703, "d": 0.942839}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"full jacket\"~2", "hits": {"e": 1.144703, "d": 0.942839}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"jacket full\"~1", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"metal full\"~3", "hits": {"f": 1.158412, "d": 0.768031, "e": 0.550484}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"jacket metal\"~4", "hits": {"d": 0.695917}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full AND metal", "hits": {"f": 1.86137, "d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full && metal", "hits": {"f": 1.86137, "d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full OR metal", "hits": {"f": 1.86137, "d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full || metal", "hits": {"f": 1.86137, "d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full and metal", "hits": {"e": 2.075067, "f": 1.86137, "d": 1.61278, "m": 0.829194, "i": 0.755934, "l": 0.494041}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full NOT metal", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full !metal", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full -metal", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "+full metal", "hits": {"f": 1.86137, "d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "+full +jacket", "hits": {"f": 1.690771, "d": 1.461349, "e": 1.144703}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "NOT full", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "-full", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix AND NOT reloaded", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:matrix", "hits": {"n": 0.712918, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "body:matrix", "hits": {"n": 1.256266, "h": 1.047743}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:\"full metal\"", "hits": {"d": 1.61278}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:full AND body:world", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:(full metal)", "hits": {"d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:(+full +metal)", "hits": {"d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:(+full +metal) body:steel", "hits": {"d": 1.61278, "e": 1.263321, "o": 1.012769, "g": 0.848338}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "nope:matrix", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "Title:matrix", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matr*", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matr?x", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "m*x", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "*atrix", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "*", "hits": {"a": 2.0, "b": 2.0, "c": 2.0, "d": 2.0, "f": 2.0, "g": 2.0, "i": 2.0, "j": 2.0, "k": 2.0, "l": 2.0, "n": 2.0, "o": 2.0, "p": 2.0, "e": 1.0, "h": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "?atrix", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "*:*", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "h": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:*", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "MATR*", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "mat*x", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "mattrix~", "hits": {"n": 1.640987, "h": 0.873119, "a": 0.436681, "b": 0.376284, "c": 0.376284, "o": 0.330564}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "mattrix~1", "hits": {"n": 1.640987, "h": 0.873119, "a": 0.436681, "b": 0.376284, "c": 0.376284, "o": 0.330564}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~0", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "mattrix~0.5", "hits": {"n": 1.640987, "h": 0.873119, "a": 0.436681, "b": 0.376284, "c": 0.376284, "o": 0.330564}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "steel~", "hits": {"o": 3.079116, "g": 2.050962}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "steal~", "hits": {"o": 2.876563, "g": 2.242082, "f": 0.558411, "d": 0.483834, "a": 0.424169, "e": 0.378996, "h": 0.364921}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "stel~2", "hits": {"o": 2.696777, "g": 1.538222}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "stel~1", "hits": {"o": 2.696777, "g": 1.538222}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "world~", "hits": {"p": 2.106158, "a": 0.694569, "f": 0.597552}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[a TO m]", "hits": {"d": 2.0, "f": 2.0, "i": 2.0, "j": 2.0, "k": 2.0, "l": 2.0, "b": 1.0, "c": 1.0, "e": 1.0, "g": 1.0, "h": 1.0, "m": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:[jacket TO matrix]", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "l": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:{jacket TO matrix}", "hits": {"l": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:[jacket TO matrix}", "hits": {"d": 1.0, "e": 1.0, "f": 1.0, "l": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:[jacket TO *]", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "i": 1.0, "j": 1.0, "l": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:[* TO full]", "hits": {"d": 1.0, "e": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[1999 TO 2005]", "hits": {"i": 2.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/mat.*/", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/[mj].*x/", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:/st.*/", "hits": {"g": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^2", "hits": {"n": 3.938368, "h": 2.095487, "a": 1.048035, "b": 0.903082, "c": 0.903082, "o": 0.793354}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^2 real", "hits": {"n": 3.938368, "h": 2.82533, "a": 1.896373, "g": 1.202624, "b": 0.903082, "c": 0.903082, "o": 0.793354}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "(matrix real)^3", "hits": {"n": 5.907552, "h": 5.332759, "a": 4.117067, "g": 3.607872, "b": 1.354623, "c": 1.354623, "o": 1.19003}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"full metal\"^2", "hits": {"d": 3.22556}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^0.5 AND real", "hits": {"h": 1.253715, "a": 1.110347}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "(full AND metal) OR steel", "hits": {"g": 2.050962, "f": 1.86137, "d": 1.61278, "e": 1.263321, "o": 1.012769}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full AND metal OR steel", "hits": {"f": 1.86137, "d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full OR metal AND steel", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "steel OR full AND metal", "hits": {"f": 1.86137, "d": 1.61278, "e": 1.263321}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "+(full steel) -jacket", "hits": {"g": 2.050962, "o": 1.012769}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "foo-bar", "hits": {"k": 2.072579}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "foo\\-bar", "hits": {"k": 2.072579}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"foo-bar\"", "hits": {"k": 2.072579}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "baz_qux", "hits": {"k": 1.03629}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "user@example.com", "hits": {"k": 1.86137}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "example.com", "hits": {"k": 0.930685}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "x.org", "hits": {"k": 0.930685}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "AT&T", "hits": {"l": 1.538934}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "at t", "hits": {"l": 1.538934}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "c", "hits": {"l": 1.161403}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "C++", "hits": {"l": 1.161403}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "John's", "hits": {"l": 1.202624}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "john", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "O'Neil", "hits": {"l": 1.202624}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "caffè", "hits": {"j": 1.202624}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "caffe", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "muller", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "résumé", "hits": {"j": 1.081788}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "resume", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "wörld", "hits": {"p": 1.291467}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "world", "hits": {"p": 1.072984, "a": 0.694569, "f": 0.597552}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "WORLD", "hits": {"p": 1.072984, "a": 0.694569, "f": 0.597552}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "2001", "hits": {"i": 0.910376}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "1999", "hits": {"i": 1.177365}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "2001 1999", "hits": {"i": 2.087741}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"\"", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"the\"", "hits": {"a": 1.372356, "m": 1.012769, "f": 0.524018, "b": 0.451541, "c": 0.451541, "e": 0.353701}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"the matrix\"", "hits": {"a": 1.048035, "b": 0.903082, "c": 0.903082}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix the reloaded\"", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix reloaded\"", "hits": {"b": 1.487831}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "second", "hits": {"o": 0.910376}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "listed second", "hits": {"o": 1.820752}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"listed second\"", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix second\"", "hits": {"o": 1.307053}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix second\"~200", "hits": {"o": 1.307053}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\\(matrix\\)", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix\\*", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title\\:matrix", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "(", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": ")", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix)", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "(matrix", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix\"", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[a TO", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[a b]", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "AND", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "OR", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "NOT", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "AND matrix", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix AND", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix OR", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix AND AND real", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix NOT", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "+ matrix", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "- matrix", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix -", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": ":matrix", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "a:b:c", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "^2", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^a", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "~", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~~", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~a", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~3", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~1.5", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"full jacket\"~a", "hits": {"e": 1.144703}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"full jacket\"~1.5", "hits": {"e": 1.144703, "d": 0.942839}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\\", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix\\", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\\u006datrix", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/abc", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/(/", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "{", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "}", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "!", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "!matrix", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "&&", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix && real", "hits": {"h": 1.777586, "a": 1.372356}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix & real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix | real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix || ", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "<matrix>", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:>j", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:>=jacket", "hits": {"f": 0.760086, "d": 0.654959, "e": 0.513042}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:<jacket", "hits": {"f": 0.760086, "d": 0.654959, "e": 0.513042}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "=matrix", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix;real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix,real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "real   matrix", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "real\tmatrix", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"real matrix\" AND numbers", "hits": {"h": 2.390371}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "-the", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "+the matrix", "hits": {"a": 1.896373, "m": 1.012769, "b": 0.903082, "c": 0.903082, "f": 0.524018, "e": 0.353701}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "+the +matrix", "hits": {"a": 1.896373, "b": 0.903082, "c": 0.903082}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "the*", "hits": {"a": 2.0, "b": 1.0, "c": 1.0, "e": 1.0, "f": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "th?", "hits": {"a": 2.0, "b": 1.0, "c": 1.0, "e": 1.0, "f": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "of and", "hits": {"m": 1.521275, "e": 0.811745, "i": 0.755934, "j": 0.579716, "f": 0.498742, "h": 0.498742, "l": 0.494041}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix TO real", "hits": {"a": 2.454144, "n": 1.969184, "h": 1.777586, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "to", "hits": {"a": 1.081788}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "TO", "hits": {"a": 1.081788}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "matrix", "hits": {"n": 1.256266, "h": 1.047743}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "the matrix", "hits": {"n": 1.256266, "h": 1.047743, "m": 1.012769, "a": 0.848338}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "The Matrix", "hits": {"n": 1.256266, "h": 1.047743, "m": 1.012769, "a": 0.848338}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "\"The Matrix\"", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "full AND metal", "hits": {"f": 1.86137}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "matr*", "hits": {"h": 1.0, "n": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "MATR*", "hits": {"h": 1.0, "n": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "metal", "hits": {"f": 0.930685}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "steels", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "real*", "hits": {"a": 1.0, "h": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "foo-bar", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "\"has an end\"", "hits": {"c": 2.609788}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "\"a real matrix\"", "hits": {"h": 1.87953}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "\"matrix of numbers\"", "hits": {"h": 2.15927}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "mind", "hits": {"b": 1.291467}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "mattrix~", "hits": {"n": 1.046888, "h": 0.873119}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "title:full metal", "hits": {"f": 0.930685}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "The\\ Matrix", "hits": {"n": 1.256266, "h": 1.047743, "m": 1.012769, "a": 0.848338}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "c#", "hits": {"l": 1.161403}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "world", "hits": {"p": 1.072984, "a": 0.694569, "f": 0.597552}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "wörld", "hits": {"p": 1.291467}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "the", "hits": {"m": 1.012769, "a": 0.848338}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "caffe", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["body"], "query": "*:*", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "f": 1.0, "g": 1.0, "h": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "the matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "The Matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "\"The Matrix\"", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "full AND metal", "hits": {"f": 1.899039, "d": 1.485849, "e": 1.485849}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "matr*", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "MATR*", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "metal", "hits": {"f": 0.94952, "d": 0.742925, "e": 0.742925}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "steels", "hits": {}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "real*", "hits": {"a": 1.0, "g": 1.0, "h": 1.0}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "foo-bar", "hits": {"k": 1.909461}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "\"has an end\"", "hits": {"c": 1.899039}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "\"a real matrix\"", "hits": {"h": 1.47774}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "\"matrix of numbers\"", "hits": {"h": 1.68839}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "mind", "hits": {"b": 1.165866}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "mattrix~", "hits": {"n": 1.547641, "h": 0.871902, "a": 0.500473, "b": 0.409609, "c": 0.409609, "o": 0.300496}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "title:full metal", "hits": {"d": 1.485849, "e": 1.485849, "f": 0.94952}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "The\\ Matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "c#", "hits": {"l": 1.123212}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "world", "hits": {"p": 0.978344, "a": 0.736854, "f": 0.600118}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "wörld", "hits": {"p": 1.165866}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "the", "hits": {}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "caffe", "hits": {}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "*:*", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "h": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "matrix", "hits": {"n": 2.511981, "h": 1.022476, "o": 0.699906}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "the matrix", "hits": {"n": 2.511981, "h": 1.022476, "m": 0.992448, "a": 0.824763, "e": 0.800899, "o": 0.699906}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "The Matrix", "hits": {"a": 1.377855, "b": 1.184526, "c": 1.184526, "f": 0.62382}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "\"The Matrix\"", "hits": {"a": 1.377855, "b": 1.184526, "c": 1.184526}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "full AND metal", "hits": {"f": 1.799419}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "matr*", "hits": {"n": 2.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "MATR*", "hits": {}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "metal", "hits": {"f": 0.89971}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "steels", "hits": {}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "real*", "hits": {"h": 1.0}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "foo-bar", "hits": {"k": 1.193049}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "\"has an end\"", "hits": {"c": 2.517211}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "\"a real matrix\"", "hits": {"h": 2.087405}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "\"matrix of numbers\"", "hits": {"h": 2.087405}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "mind", "hits": {"b": 1.265556}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "mattrix~", "hits": {"n": 2.093318, "h": 0.852063, "o": 0.583255, "a": 0.50269, "b": 0.432157, "c": 0.432157}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "title:full metal", "hits": {"f": 0.89971, "e": 0.800899}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "The\\ Matrix", "hits": {"a": 1.377855, "b": 1.184526, "c": 1.184526, "f": 0.62382}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "c#", "hits": {}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "world", "hits": {"f": 0.89971}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "wörld", "hits": {"p": 1.265556}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "the", "hits": {"m": 0.992448, "a": 0.824763, "e": 0.800899}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "caffe", "hits": {}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "*:*", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "h": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "matrix", "hits": {"n": 1.075965}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "the matrix", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "The Matrix", "hits": {"a": 1.104198}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "\"The Matrix\"", "hits": {"a": 1.104198}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "full AND metal", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "matr*", "hits": {"n": 2.0, "h": 1.0}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "MATR*", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "metal", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "steels", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "real*", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "foo-bar", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "\"has an end\"", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "\"a real matrix\"", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "\"matrix of numbers\"", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "mind", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "mattrix~", "hits": {"n": 0.896638}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "title:full metal", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "The\\ Matrix", "hits": {"a": 1.104198}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "c#", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "world", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "wörld", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "the", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "caffe", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "*:*", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "h": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "the matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "The Matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "\"The Matrix\"", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "full AND metal", "hits": {"f": 1.899039, "d": 1.485849, "e": 1.485849}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "matr*", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "MATR*", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "metal", "hits": {"f": 0.94952, "d": 0.742925, "e": 0.742925}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "steels", "hits": {"g": 1.942504, "o": 0.90722}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "real*", "hits": {"a": 1.0, "g": 1.0, "h": 1.0}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "foo-bar", "hits": {"k": 1.909461}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "\"has an end\"", "hits": {"c": 1.899039}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "\"a real matrix\"", "hits": {"h": 1.47774}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "\"matrix of numbers\"", "hits": {"h": 1.68839}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "mind", "hits": {"b": 1.165866}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "mattrix~", "hits": {"n": 1.547641, "h": 0.871902, "a": 0.500473, "b": 0.409609, "c": 0.409609, "o": 0.300496}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "title:full metal", "hits": {"d": 1.485849, "e": 1.485849, "f": 0.94952}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "The\\ Matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "c#", "hits": {"l": 1.123212}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "world", "hits": {"p": 0.978344, "a": 0.736854, "f": 0.600118}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "wörld", "hits": {"p": 1.165866}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "the", "hits": {}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "caffe", "hits": {}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "*:*", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "h": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/matrix|steel/", "hits": {"g": 2.0, "n": 2.0, "o": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/m.{4}x/", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/m[^b]*x/", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/st(ee|ea)l/", "hits": {"g": 2.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/~(m.*)/", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/m.*&.*x/", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/\"matrix\"/", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/<1990-2005>/", "hits": {"i": 2.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/@/", "hits": {"a": 2.0, "b": 2.0, "c": 2.0, "d": 2.0, "f": 2.0, "g": 2.0, "i": 2.0, "j": 2.0, "k": 2.0, "l": 2.0, "n": 2.0, "o": 2.0, "p": 2.0, "e": 1.0, "h": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/#/", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/MATRIX/", "hits": {"n": 2.0, "a": 1.0, "b": 1.0, "c": 1.0, "h": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/\\d+/", "hits": {"i": 2.0, "k": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/\\w{2}/", "hits": {"a": 1.0, "c": 1.0, "d": 1.0, "f": 1.0, "g": 1.0, "h": 1.0, "j": 1.0, "l": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/a{,2}/", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/[/", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/a)/", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/*a/", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/m.*\\/x/", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "//", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/matrix/^2", "hits": {"n": 4.0, "a": 2.0, "b": 2.0, "c": 2.0, "h": 2.0, "o": 2.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "/matrix/ real", "hits": {"n": 2.0, "a": 1.848338, "h": 1.729843, "g": 1.202624, "b": 1.0, "c": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matr\\*x", "hits": {"l": 0.769467}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "mat\\?*", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matr*\"", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:\"full jacket\"~1^3", "hits": {"e": 3.434108, "d": 2.828518}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "((matrix))", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "()", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "(NOT full) matrix", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "(NOT full) AND matrix", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "*:* NOT matrix", "hits": {"d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "*:* -matrix", "hits": {"d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "a b AND c", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full metal AND jacket", "hits": {"f": 2.621456, "d": 2.267739, "e": 1.776363}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "full metal^2 jacket", "hits": {"f": 3.552141, "d": 3.074129, "e": 2.408024}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[\"a\" TO \"c\"]", "hits": {"i": 2.0, "k": 2.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "h": 1.0, "j": 1.0, "l": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[A TO C]", "hits": {"i": 2.0, "k": 2.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "h": 1.0, "j": 1.0, "l": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[a TO \"*\"]", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[* TO *]", "hits": {"a": 2.0, "b": 2.0, "c": 2.0, "d": 2.0, "f": 2.0, "g": 2.0, "i": 2.0, "j": 2.0, "k": 2.0, "l": 2.0, "n": 2.0, "o": 2.0, "p": 2.0, "e": 1.0, "h": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:[* TO *]", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "d": 1.0, "e": 1.0, "f": 1.0, "g": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "n": 1.0, "o": 1.0, "p": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~0.0", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "mtr~0.9", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "m~", "hits": {"a": 0.0, "c": 0.0, "d": 0.0, "f": 0.0, "g": 0.0, "h": 0.0, "i": 0.0, "j": 0.0, "k": 0.0, "l": 0.0, "m": 0.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "xx~", "hits": {"a": 0.0, "c": 0.0, "d": 0.0, "f": 0.0, "g": 0.0, "h": 0.0, "i": 0.0, "j": 0.0, "k": 0.0, "l": 0.0, "m": 0.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"metal metal\"", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix matrix\"", "hits": {"n": 1.245583}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix matrix\"~1", "hits": {"n": 1.245583}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix matrix\"~2", "hits": {"n": 1.245583}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"steel steal\"~3", "hits": {"o": 1.207146}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"world world\"", "hits": {"p": 1.658388}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix\"~2", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:\"matrix\"^3", "hits": {"n": 2.138755, "a": 1.572053, "b": 1.354623, "c": 1.354623, "o": 1.19003}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matr*^3", "hits": {"n": 6.0, "a": 3.0, "b": 3.0, "c": 3.0, "h": 3.0, "o": 3.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^0", "hits": {"a": 0.0, "b": 0.0, "c": 0.0, "h": 0.0, "n": 0.0, "o": 0.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^-1", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^ 2", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^2.", "hits": {"n": 3.938368, "h": 2.095487, "a": 1.048035, "b": 0.903082, "c": 0.903082, "o": 0.793354}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^2.5real", "hits": {"n": 4.92296, "h": 3.349201, "a": 2.158382, "g": 1.202624, "b": 1.128852, "c": 1.128852, "o": 0.991692}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix ^2", "hits": {"n": 3.938368, "h": 2.095487, "a": 1.048035, "b": 0.903082, "c": 0.903082, "o": 0.793354}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix ~", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title :matrix", "hits": {"n": 0.712918, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title: matrix", "hits": {"n": 0.712918, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:matrix:x", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title\\ x:matrix", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"title\":matrix", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:*atrix", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "n": 1.0, "o": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "*:matrix", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "*:matr*", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "***", "hits": {"a": 2.0, "b": 2.0, "c": 2.0, "d": 2.0, "f": 2.0, "g": 2.0, "i": 2.0, "j": 2.0, "k": 2.0, "l": 2.0, "n": 2.0, "o": 2.0, "p": 2.0, "e": 1.0, "h": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "*a*", "hits": {"a": 2.0, "c": 2.0, "d": 2.0, "f": 2.0, "g": 2.0, "i": 2.0, "j": 2.0, "k": 2.0, "n": 2.0, "o": 2.0, "b": 1.0, "e": 1.0, "h": 1.0, "l": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "a**", "hits": {"i": 2.0, "c": 1.0, "e": 1.0, "f": 1.0, "h": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "?", "hits": {"c": 1.0, "f": 1.0, "h": 1.0, "i": 1.0, "j": 1.0, "k": 1.0, "l": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "??", "hits": {"a": 1.0, "c": 1.0, "d": 1.0, "f": 1.0, "g": 1.0, "h": 1.0, "j": 1.0, "l": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\\u00", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\\uzzzz", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\\u00e", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\\a", "hits": {"i": 0.910376, "j": 0.488009, "f": 0.419844, "h": 0.419844, "k": 0.419844, "c": 0.392437}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"a\\\"b\"", "hits": {"k": 1.350529}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix\\", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[a TO m", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[a TO]", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[TO TO TO]", "hits": {"a": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[a TO b]~", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "[a TO m]^2", "hits": {"d": 4.0, "f": 4.0, "i": 4.0, "j": 4.0, "k": 4.0, "l": 4.0, "b": 2.0, "c": 2.0, "e": 2.0, "g": 2.0, "h": 2.0, "m": 2.0, "o": 2.0, "p": 2.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "{* TO b}", "hits": {"i": 2.0, "c": 1.0, "e": 1.0, "f": 1.0, "h": 1.0, "j": 1.0, "k": 1.0, "l": 1.0, "m": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix&&real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix||real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix AND!real", "hits": {"n": 1.969184, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix +-real", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix NOT -real", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix -+real", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "--real", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix-real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix+real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix !real", "hits": {"n": 1.969184, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix!real", "hits": {"n": 1.969184, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "! real", "hits": {"g": 1.202624, "a": 0.848338, "h": 0.729843}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix real AND", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "and AND the", "hits": {"m": 1.841963, "e": 1.165446}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "~0.5", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~0.5abc", "hits": {"n": 1.969184, "h": 1.047743, "a": 0.524018, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~2~", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix~^2", "hits": {"n": 3.938368, "h": 2.095487, "a": 1.048035, "b": 0.903082, "c": 0.903082, "o": 0.793354}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^2~", "hits": {"n": 3.938368, "h": 2.095487, "a": 1.048035, "b": 0.903082, "c": 0.903082, "o": 0.793354}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^2~1", "hits": {"n": 3.938368, "h": 2.095487, "a": 1.048035, "b": 0.903082, "c": 0.903082, "o": 0.793354}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix^2^3", "fails": true}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"full jacket\"^2~1", "hits": {"e": 2.289405, "d": 1.885679}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "matrix　real", "hits": {"n": 1.969184, "h": 1.777586, "a": 1.372356, "g": 1.202624, "b": 0.451541, "c": 0.451541, "o": 0.396677}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "the AND matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "+the +matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "\"has an end\"~1", "hits": {"c": 1.899039}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "\"has end\"", "hits": {}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "\"has end\"~1", "hits": {"c": 1.196148}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "matrix -the", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "(the) AND matrix", "hits": {"n": 1.85717, "h": 1.046283, "a": 0.600568, "b": 0.491531, "c": 0.491531, "o": 0.360595}}
+{"analyzer": "standard", "fields": ["title", "body"], "query": "the*", "hits": {}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "real* AND steels", "hits": {"g": 2.942504}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "courages", "hits": {"g": 1.04663}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "courages~", "hits": {"g": 0.697753}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "numbers", "hits": {"h": 0.94952}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "number*", "hits": {"h": 1.0}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "numbers*", "hits": {}}
+{"analyzer": "english", "fields": ["title", "body"], "query": "\"stronger steels\"~1", "hits": {"g": 1.204219}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "The Matrix Reloaded", "hits": {"b": 1.104198}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "The Matrix AND Reloaded", "hits": {}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "/The.*/", "hits": {"a": 1.0, "b": 1.0, "c": 1.0, "f": 1.0}}
+{"analyzer": "keyword", "fields": ["title", "body"], "query": "The\\ Mat*", "hits": {"a": 1.0, "b": 1.0, "c": 1.0}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "MATRIX~", "hits": {}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "Matrix", "hits": {"a": 0.754035, "b": 0.648235, "c": 0.648235}}
+{"analyzer": "whitespace", "fields": ["title", "body"], "query": "[A TO Z]", "hits": {"a": 2.0, "b": 2.0, "c": 2.0, "d": 2.0, "g": 2.0, "l": 2.0, "p": 2.0, "e": 1.0, "f": 1.0, "i": 1.0, "j": 1.0}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix matrix\"~5", "hits": {"n": 1.245583, "h": 0.51753}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:\"matrix matrix matrix\"", "hits": {"n": 1.354623}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "title:\"matrix matrix matrix\"~3", "hits": {"n": 1.354623}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"steel steal\"", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"steal steel stele\"~3", "hits": {"o": 3.595703}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"stele steal\"~3", "hits": {"o": 1.092961}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"stele steal\"~4", "hits": {"o": 1.092961}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"the full the\"~9", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"a a\"~9", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"a real a\"~9", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"end an\"~3", "hits": {"c": 0.768153}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"a has a\"~9", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"world world\"~2", "hits": {"p": 1.658388}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"world world wörld\"~5", "hits": {"p": 1.248223}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"matrix matrix matrix\"~9", "hits": {"n": 1.354623}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"wörld world\"~9", "hits": {"p": 2.120661}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"world wörld world\"~9", "hits": {"p": 1.545374}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"and and\"~20", "hits": {}}
+{"analyzer": "standard-no-stop-words", "fields": ["title", "body"], "query": "\"the matrix the\"~5", "hits": {}}
