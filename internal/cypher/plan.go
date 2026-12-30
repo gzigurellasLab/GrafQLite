@@ -5639,11 +5639,7 @@ func describeBoundOptionalDependentPatternPlan(g *graph.Graph, params Params, ma
 	for patternIndex, pattern := range match.Patterns {
 		if pattern.Quantified != nil {
 			var ok bool
-			if pattern.Prefix != nil {
-				current, known, ok = appendBoundQuantifiedPattern(g, params, current, pattern, match.Patterns[:patternIndex], known, match, profileInternal)
-			} else {
-				current, ok = appendDependentQuantifiedPattern(g, params, current, pattern, known, profileInternal)
-			}
+			current, known, ok = appendBoundQuantifiedPattern(g, params, current, pattern, match.Patterns[:patternIndex], known, match, profileInternal)
 			if !ok {
 				return nil
 			}
@@ -5753,8 +5749,10 @@ func describeBoundOptionalDependentPatternPlan(g *graph.Graph, params Params, ma
 	return current
 }
 
+// appendBoundQuantifiedPattern plans a quantified pattern whose prefix starts at
+// a node of the input.
 func appendBoundQuantifiedPattern(g *graph.Graph, params Params, current map[string]any, pattern Pattern, prior []Pattern, known map[string]bool, match MatchClause, profileInternal bool) (map[string]any, map[string]bool, bool) {
-	if pattern.Quantified == nil || pattern.Quantified.Pattern.Quantified != nil || !supportsInitialOptionalPattern(pattern) {
+	if pattern.Prefix == nil || pattern.Quantified == nil || pattern.Quantified.Pattern.Quantified != nil || !supportsInitialOptionalPattern(pattern) {
 		return nil, known, false
 	}
 	inputIdentifiers := planIdentifiers(current["identifiers"])
@@ -5762,44 +5760,28 @@ func appendBoundQuantifiedPattern(g *graph.Graph, params Params, current map[str
 	if len(inner.Elements) < 3 || len(inner.Elements)%2 == 0 || !fixedPatternSupportsInteriorJoin(inner) {
 		return nil, known, false
 	}
-	innerStart, startOK := inner.Elements[0].(NodeElem)
-	innerEnd, endOK := inner.Elements[len(inner.Elements)-1].(NodeElem)
-	if !startOK || !endOK {
+	prefix := *pattern.Prefix
+	prefixStart, ok := prefix.Elements[0].(NodeElem)
+	if !ok || prefixStart.Var == "" || !known[prefixStart.Var] {
 		return nil, known, false
 	}
-	startBound := innerStart.Var != "" && known[innerStart.Var]
-	endBound := innerEnd.Var != "" && known[innerEnd.Var]
-	if pattern.Prefix != nil {
-		prefix := *pattern.Prefix
-		prefixStart, ok := prefix.Elements[0].(NodeElem)
-		if !ok || prefixStart.Var == "" || !known[prefixStart.Var] {
+	if len(prefix.Elements) == 1 {
+		// The path starts at a node of the input, there is nothing to expand.
+		if len(prefixStart.Labels) != 0 || prefixStart.LabelExpr != nil || len(prefixStart.Props) != 0 || prefixStart.Where != nil {
 			return nil, known, false
 		}
-		if len(prefix.Elements) == 1 {
-			// The path starts at a node of the input, there is nothing to expand.
-			if len(prefixStart.Labels) != 0 || prefixStart.LabelExpr != nil || len(prefixStart.Props) != 0 || prefixStart.Where != nil {
-				return nil, known, false
-			}
-		} else {
-			if !fixedPatternSupportsInteriorJoin(prefix) {
-				return nil, known, false
-			}
-			var err error
-			current, err = appendDependentPatternExpansions(g, params, current, prefix, prior, known, match, profileInternal)
-			if err != nil {
-				return nil, known, false
-			}
+	} else {
+		if !fixedPatternSupportsInteriorJoin(prefix) {
+			return nil, known, false
 		}
-		for identifier := range patternVars(prefix) {
-			known[identifier] = true
+		var err error
+		current, err = appendDependentPatternExpansions(g, params, current, prefix, prior, known, match, profileInternal)
+		if err != nil {
+			return nil, known, false
 		}
 	}
-	if pattern.Prefix != nil {
-		// The quantified part continues from the last node of the prefix, also
-		// when that node has no name.
-		startBound = true
-	} else if !startBound && !endBound {
-		return nil, known, false
+	for identifier := range patternVars(prefix) {
+		known[identifier] = true
 	}
 	current = addInlinePatternPredicateFilters(current, []Pattern{inner}, profileInternal, params)
 	factor := estimateQuantifiedExpansion(g, pattern.Quantified, known, params)
@@ -5827,67 +5809,6 @@ func appendBoundQuantifiedPattern(g *graph.Graph, params Params, current map[str
 	return current, known, true
 }
 
-func appendDependentQuantifiedPattern(g *graph.Graph, params Params, current map[string]any, pattern Pattern, known map[string]bool, profileInternal bool) (map[string]any, bool) {
-	if pattern.Quantified == nil || pattern.Quantified.Pattern.Quantified != nil || pattern.Prefix != nil {
-		return nil, false
-	}
-	inputIdentifiers := planIdentifiers(current["identifiers"])
-	inner := pattern.Quantified.Pattern
-	if !fixedPatternSupportsInteriorJoin(inner) {
-		return nil, false
-	}
-	start, startOK := inner.Elements[0].(NodeElem)
-	end, endOK := inner.Elements[len(inner.Elements)-1].(NodeElem)
-	if !startOK || !endOK {
-		return nil, false
-	}
-	// A quantified path can be correlated from either endpoint. When only its
-	// end is bound, the runtime traverses the same relationship trail in the
-	// opposite direction; retaining the original AST here keeps group-variable
-	// names and inline predicate bindings intact in the plan details.
-	anchored := (start.Var != "" && known[start.Var]) || (end.Var != "" && known[end.Var])
-	if !anchored {
-		// Variables declared at interior node positions become group variables
-		// in a quantified path pattern. A prior pattern can bind that group
-		// variable, making this Repeat a correlated join even when neither path
-		// endpoint is shared. Without this check the planner falls back to a
-		// Cartesian product for otherwise connected quantified paths.
-		for index := 2; index < len(inner.Elements)-1; index += 2 {
-			node, ok := inner.Elements[index].(NodeElem)
-			if ok && node.Var != "" && known[node.Var] {
-				anchored = true
-				break
-			}
-		}
-	}
-	if !anchored {
-		return nil, false
-	}
-	current = addInlinePatternPredicateFilters(current, []Pattern{inner}, profileInternal, params)
-	factor := estimateQuantifiedExpansion(g, pattern.Quantified, known, params)
-	identifiers := planIdentifiers(current["identifiers"])
-	for identifier := range patternVars(pattern) {
-		identifiers = appendUniqueColumn(identifiers, identifier)
-	}
-	details, err := PatternText(pattern)
-	if err != nil {
-		return nil, false
-	}
-	current = map[string]any{
-		"operatorType": "Repeat(Trail)", "args": map[string]any{"Details": details},
-		"identifiers": stringValues(identifiers), "estimatedRows": planEstimatedRows(current) * factor,
-		"children": []any{current},
-	}
-	if pattern.Where != nil {
-		current = wrapInlinePatternFilters(current, []Expr{pattern.Where}, profileInternal, params)
-	}
-	current = wrapSelectedPathPlan(current, pattern, inputIdentifiers, profileInternal)
-	for identifier := range patternVars(pattern) {
-		known[identifier] = true
-	}
-	return current, true
-}
-
 // describeCorrelatedQuantifiedPatterns plans an OPTIONAL MATCH whose QPPs are
 // anchored by values from the incoming row or by group variables produced by
 // an earlier QPP. The caller wraps the returned Apply in Optional so failed
@@ -5913,11 +5834,7 @@ func describeCorrelatedQuantifiedPatterns(g *graph.Graph, params Params, match M
 			return nil
 		}
 		var ok bool
-		if pattern.Prefix != nil {
-			current, known, ok = appendBoundQuantifiedPattern(g, params, current, pattern, patterns[:index], known, match, profileInternal)
-		} else {
-			current, ok = appendDependentQuantifiedPattern(g, params, current, pattern, known, profileInternal)
-		}
+		current, known, ok = appendBoundQuantifiedPattern(g, params, current, pattern, patterns[:index], known, match, profileInternal)
 		if !ok {
 			return nil
 		}
@@ -6445,9 +6362,6 @@ func describeOptionalHashJoinHint(g *graph.Graph, params Params, match MatchClau
 		}
 	}
 	anchor, hasAnchor := plannerOptionalHashJoinAnchor(pattern, joinVariables[0])
-	if !hasAnchor && plannerOptionalHashJoinGroupVariables(pattern, joinVariables) && pattern.Prefix != nil && len(pattern.Prefix.Elements) > 0 {
-		anchor, hasAnchor = pattern.Prefix.Elements[0].(NodeElem)
-	}
 	if !hasAnchor {
 		return nil
 	}
@@ -7553,7 +7467,7 @@ func describeDependentMatchPatterns(g *graph.Graph, params Params, match MatchCl
 	dependent := false
 	for patternIndex, pattern := range match.Patterns {
 		quantified := pattern.Quantified != nil
-		if pattern.Prefix != nil || pattern.Where != nil {
+		if pattern.Prefix != nil && (!quantified || patternIndex == 0) || pattern.Where != nil {
 			return nil
 		}
 		if quantified {
@@ -7620,7 +7534,7 @@ func describeDependentMatchPatterns(g *graph.Graph, params Params, match MatchCl
 			current = wrapSelectedPathPlan(current, pattern, nil, profileInternal)
 		} else if quantified {
 			var ok bool
-			current, ok = appendDependentQuantifiedPattern(g, params, current, pattern, known, profileInternal)
+			current, known, ok = appendBoundQuantifiedPattern(g, params, current, pattern, match.Patterns[:patternIndex], known, match, profileInternal)
 			if !ok {
 				return nil
 			}

@@ -298,9 +298,6 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 			if joinPattern, joinVariables, forced := plannerOptionalHashJoinHints(c); forced && len(c.Patterns) == 1 && reflect.DeepEqual(pat, joinPattern) && rowsHaveBoundNodes(rows, joinVariables) {
 				forcedHashJoinPattern = true
 				rows, err = optionalHashJoinRowsOnVariables(g, ctx, rows, pat, joinVariables)
-			} else if joinPattern, joinVariables, forced := plannerOptionalHashJoinHints(c); forced && len(c.Patterns) == 1 && reflect.DeepEqual(pat, joinPattern) && plannerOptionalHashJoinGroupVariable(pat, joinVariables[0]) && rowsHaveBoundGroupVariables(rows, joinVariables) {
-				forcedHashJoinPattern = true
-				rows, err = optionalHashJoinRowsOnGroupVariables(g, ctx, rows, pat, joinVariables)
 			} else {
 				previousOptionalExpandProfile := ctx.optionalExpandAdjacencyProfile
 				ctx.optionalExpandAdjacencyProfile = patternHits != nil && optionalExpandAdjacencyProfileApplicable(rows, pat)
@@ -866,122 +863,6 @@ func hashJoinNodeTuple(bindings row, variables []string) (string, bool) {
 	return string(encoded), true
 }
 
-func hashJoinGroupTuple(bindings row, variables []string) (string, bool) {
-	encoded := make([]byte, 0)
-	var size [8]byte
-	for _, variable := range variables {
-		group, ok := bindings[variable].([]any)
-		if !ok || group == nil {
-			return "", false
-		}
-		binary.LittleEndian.PutUint64(size[:], uint64(len(group)))
-		encoded = append(encoded, size[:]...)
-		for _, element := range group {
-			switch value := element.(type) {
-			case *graph.Node:
-				if value == nil {
-					return "", false
-				}
-				encoded = append(encoded, 'N')
-				binary.LittleEndian.PutUint64(size[:], value.ID)
-			case *graph.Relationship:
-				if value == nil {
-					return "", false
-				}
-				encoded = append(encoded, 'R')
-				binary.LittleEndian.PutUint64(size[:], value.ID)
-			default:
-				return "", false
-			}
-			encoded = append(encoded, size[:]...)
-		}
-	}
-	return string(encoded), true
-}
-
-func rowsHaveBoundGroupVariables(rows []row, variables []string) bool {
-	if len(rows) == 0 || len(variables) == 0 {
-		return false
-	}
-	for _, bindings := range rows {
-		if _, ok := hashJoinGroupTuple(bindings, variables); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func optionalHashJoinRowsOnGroupVariables(g *graph.Graph, ctx *EvalCtx, inputs []row, pattern Pattern, joinVariables []string) ([]row, error) {
-	if g == nil || ctx == nil || !plannerOptionalHashJoinGroupVariables(pattern, joinVariables) {
-		return nil, fmt.Errorf("cypher: optional group hash join requires quantified group variables")
-	}
-	anchor := pattern.Prefix.Elements[0].(NodeElem)
-	if anchor.Var == "" {
-		return nil, fmt.Errorf("cypher: optional group hash join requires a named prefix node")
-	}
-	candidates := g.Nodes()
-	if len(anchor.Labels) > 0 {
-		ids := g.NodesByLabel(anchor.Labels[0])
-		candidates = make([]*graph.Node, 0, len(ids))
-		for _, id := range ids {
-			if candidate := g.Node(id); candidate != nil {
-				candidates = append(candidates, candidate)
-			}
-		}
-	}
-	byKey := make(map[string][]row)
-	previousScanVar := ctx.plannerHashJoinScanVar
-	ctx.plannerHashJoinScanVar = anchor.Var
-	defer func() { ctx.plannerHashJoinScanVar = previousScanVar }()
-	for _, candidate := range candidates {
-		frames, err := matchPattern(g, ctx, []row{{anchor.Var: candidate}}, pattern)
-		if err != nil {
-			return nil, err
-		}
-		if pattern.PathVar != "" {
-			for index := range frames {
-				frames[index].r[pattern.PathVar] = PathValue(append([]any(nil), frames[index].path...))
-			}
-		}
-		rememberMatchPatternRelationships(frames)
-		if ctx.matchPatternHits != nil {
-			ctx.matchPatternHits.MatchedRows += int64(len(frames))
-		}
-		for _, frame := range frames {
-			key, valid := hashJoinGroupTuple(frame.r, joinVariables)
-			if valid {
-				byKey[key] = append(byKey[key], frame.r)
-			}
-		}
-	}
-	var output []row
-	for _, input := range inputs {
-		key, valid := hashJoinGroupTuple(input, joinVariables)
-		var matches []row
-		if valid {
-			matches = byKey[key]
-		}
-		matched := false
-		for _, right := range matches {
-			merged, compatible := mergeHashJoinRows(input, right)
-			if !compatible {
-				continue
-			}
-			output = append(output, merged)
-			matched = true
-			if ctx.matchPatternHits != nil {
-				ctx.matchPatternHits.OptionalJoinMatchedRows++
-			}
-		}
-		if !matched {
-			nullExtended := cloneRow(input)
-			nullUnboundPatternVars(nullExtended, pattern)
-			output = append(output, nullExtended)
-		}
-	}
-	return output, nil
-}
-
 func rowsHaveBoundNode(rows []row, variable string) bool {
 	if len(rows) == 0 || variable == "" {
 		return false
@@ -1093,28 +974,6 @@ func sortMatchRowsByIndexOrder(rows []row, order *IndexOrder) error {
 		return false
 	})
 	return sortErr
-}
-
-func orderedNodeIDPrefixForRows(rows []row, order []IndexOrderTieBreaker) []IndexOrderTieBreaker {
-	if len(rows) == 0 {
-		return nil
-	}
-	var prefix []IndexOrderTieBreaker
-	for _, tieBreaker := range order {
-		available := true
-		for _, bindings := range rows {
-			node, ok := bindings[tieBreaker.Variable].(*graph.Node)
-			if !ok || node == nil {
-				available = false
-				break
-			}
-		}
-		if !available {
-			break
-		}
-		prefix = append(prefix, tieBreaker)
-	}
-	return prefix
 }
 
 func orderedEntityIDPrefixForRows(rows []row, order []IndexOrderTieBreaker) []IndexOrderTieBreaker {
