@@ -148,6 +148,8 @@ type Server struct {
 	connectionsMu              sync.RWMutex
 	connections                map[string]map[string]any
 	connectionStates           map[string]*connState
+	connectionSequence         atomic.Uint64
+	querySequence              atomic.Uint64
 	tlsReloadMu                sync.RWMutex
 	tlsReloader                func() error
 	lifecycleMu                sync.Mutex
