@@ -55,7 +55,7 @@ var functionArgumentTypes = sync.OnceValue(func() map[string][][]string {
 // the query runs, and which the function does not accept.
 func checkArgumentTypes(s *semScope, call CallExpr) error {
 	types := functionArgumentTypes()[strings.ToLower(call.Name)]
-	if strings.EqualFold(call.Name, "toString") && strings.HasPrefix(s.cypherVersion, "25") {
+	if strings.EqualFold(call.Name, "toString") && s.isCypher25() {
 		return nil
 	}
 	for i, argument := range call.Args {

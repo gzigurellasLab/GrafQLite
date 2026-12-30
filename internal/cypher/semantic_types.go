@@ -52,14 +52,16 @@ func titleCypherType(typ string) string {
 	return typ
 }
 
-// checkSignOperand rejects an operand that is known not to be a number. A plus
-// sign returns temporal values as they are.
+// checkSignOperand rejects an operand that is known not to be a number. In
+// Cypher 5 a plus sign returns temporal values as they are.
 func checkSignOperand(scope *semScope, expression UnExpr) error {
 	accepted := numberTypes
 	switch expression.Op {
 	case "-":
 	case "+":
-		accepted = append(append([]string{}, numberTypes...), "DURATION", "DATE", "TIME", "DATETIME")
+		if !scope.isCypher25() {
+			accepted = append(append([]string{}, numberTypes...), "DURATION", "DATE", "TIME", "DATETIME")
+		}
 	default:
 		return nil
 	}
@@ -141,7 +143,7 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		case "=", "<>", "!=", "<", "<=", ">", ">=", "IN", "AND", "OR", "XOR", "IS", "IS NOT", "IS NORMALIZED", "IS NOT NORMALIZED", "IS LABELED", "IS NOT LABELED", "STARTS WITH", "ENDS WITH", "CONTAINS", "=~", "IS NULL", "IS NOT NULL":
 			return "BOOLEAN"
 		}
-		return inferOperatorType(operator, inferStaticCypherType(scope, value.L), inferStaticCypherType(scope, value.R))
+		return inferOperatorType(scope, operator, inferStaticCypherType(scope, value.L), inferStaticCypherType(scope, value.R))
 	case UnExpr:
 		switch strings.ToUpper(value.Op) {
 		case "NOT":
