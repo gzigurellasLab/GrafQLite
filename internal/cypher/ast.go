@@ -632,9 +632,6 @@ type PredCallExpr struct {
 	Where Expr
 }
 
-// StarExpr is the '*' argument (RETURN *).
-type StarExpr struct{}
-
 // PatternExpr is a pattern used as a boolean predicate in WHERE: e.g.
 // (n)-[:TYPE]->(m) returns true when the pattern matches.
 type PatternExpr struct {
@@ -711,4 +708,3 @@ func (AllReduceExpr) isExpr()   {}
 func (LabeledExpr) isExpr()     {}
 func (SubqueryExpr) isExpr()    {}
 func (PatternExpr) isExpr()     {}
-func (StarExpr) isExpr()        {}

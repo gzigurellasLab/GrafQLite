@@ -30,8 +30,6 @@ func exprText(e Expr) string {
 		return fmt.Sprintf("%v", v.Val)
 	case ParamExpr:
 		return "$" + v.Name
-	case StarExpr:
-		return "*"
 	case VarExpr:
 		return v.Name
 	case PropExpr:
