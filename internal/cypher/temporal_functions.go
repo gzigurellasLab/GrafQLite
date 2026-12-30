@@ -101,7 +101,7 @@ func fnDate(c *EvalCtx, args []any) (any, error) {
 	}
 	switch input := args[0].(type) {
 	case string:
-		return parseDate(input)
+		return parseTemporalText("date", input)
 	case map[string]any:
 		return temporalFromMap(c, "date", input)
 	}
@@ -130,11 +130,7 @@ func fnDateTime(c *EvalCtx, args []any) (any, error) {
 		return DateTimeValue{t: c.now}, nil
 	}
 	if s, ok := args[0].(string); ok {
-		if t, err := parseDateTimeString(s); err == nil {
-			return DateTimeValue{t: t}, nil
-		} else {
-			return nil, err
-		}
+		return parseTemporalText("datetime", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
 		return temporalFromMap(c, "datetime", m)
@@ -164,13 +160,7 @@ func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 		return localDateTimeValue(c.now), nil
 	}
 	if s, ok := args[0].(string); ok {
-		if t, err := parseLocalDateTime(s); err == nil {
-			return t, nil
-		}
-		if t, ok := parseISODateTime(s); ok {
-			return LocalDateTimeValue{t: t}, nil
-		}
-		return nil, fmt.Errorf("cypher: invalid local datetime %q", s)
+		return parseTemporalText("localdatetime", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
 		return temporalFromMap(c, "localdatetime", m)
@@ -200,10 +190,7 @@ func fnTime(c *EvalCtx, args []any) (any, error) {
 		return TimeValue{t: c.now}, nil
 	}
 	if s, ok := args[0].(string); ok {
-		if t, ok := parseClockString(s, true); ok {
-			return TimeValue{t: t}, nil
-		}
-		return nil, fmt.Errorf("cypher: invalid time %q", s)
+		return parseTemporalText("time", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
 		return temporalFromMap(c, "time", m)
@@ -246,10 +233,7 @@ func fnLocalTime(c *EvalCtx, args []any) (any, error) {
 		return localTimeValue(c.now), nil
 	}
 	if s, ok := args[0].(string); ok {
-		if t, ok := parseClockString(s, false); ok {
-			return LocalTimeValue{t: t}, nil
-		}
-		return nil, fmt.Errorf("cypher: invalid localtime %q", s)
+		return parseTemporalText("localtime", s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
 		return temporalFromMap(c, "localtime", m)

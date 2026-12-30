@@ -43,14 +43,6 @@ func TestCoverageNodeRelOrdering(t *testing.T) {
 
 // TestCoverageTemporalParseVariants exercises remaining date/time string parse branches.
 func TestCoverageTemporalParseVariants(t *testing.T) {
-	for _, s := range []string{
-		"2021-3-5", "2021-03-05T9:05", "2021-03-05 10:20:30", "2021-03-05T10:20:30.987654321+02:00",
-		"2021-03-05T10:20:30Z", "-2021-03-05", "0000-00-00", "9999-12-31T23:59:59.999999999Z",
-	} {
-		if _, err := parseDateTimeString(s); err != nil {
-			continue
-		}
-	}
 	for _, s := range []string{"P1Y2M", "PT1H", "P0D", "PT-5S"} {
 		parseDuration(s)
 	}

@@ -37,17 +37,3 @@ func TestCoverageSemanticIndexSlice(t *testing.T) {
 		_, _ = Exec(g, qp)
 	}
 }
-
-// TestCoverageDateParseBranches exercises date/time string parsing across compact and
-// offset forms to reach the remaining parse branches.
-func TestCoverageDateParseBranches(t *testing.T) {
-	for _, s := range []string{
-		"20210305T102030", "2021-03", "2021", "2021W11", "2021-W11-4",
-		"2021-03-05T10:20:30+02:00", "2021-03-05T10:20:30-08:00",
-	} {
-		parseDate(s)
-		parseLocalDateTime(s)
-		parseClockString(s, false)
-		parseCompactClock(s, true)
-	}
-}

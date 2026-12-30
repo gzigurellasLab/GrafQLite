@@ -18,18 +18,6 @@ func TestCoverageDurationParseBranches(t *testing.T) {
 	}
 }
 
-// TestCoverageTemporalStringEdgeCases exercises datetime/date/time string parsing edge
-// branches (compact numbers, offsets, trailing junk).
-func TestCoverageTemporalStringEdgeCases(t *testing.T) {
-	inputs := []string{
-		"20210305", "2021-03-05T10:20", "2021-03-05t10:20:30z", "2021-13-40",
-		"2021-03-05T25:61:61", "2021-03-05X", "+2021-03-05", "2021-03-05T10:20:30.123456789012Z",
-	}
-	for _, s := range inputs {
-		parseDateTimeString(s) // result irrelevant; exercise branches
-	}
-}
-
 // TestCoverageParseClockEdgeCases exercises the clock parser's fractional and bounds
 // handling across more shapes.
 func TestCoverageParseClockEdgeCases(t *testing.T) {

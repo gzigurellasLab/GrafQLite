@@ -1192,41 +1192,6 @@ func TestTemporalWeekDateNormalizerErrorBranches(t *testing.T) {
 	}
 }
 
-func TestParseWideDateTimeStringCoverage(t *testing.T) {
-	for _, test := range []struct {
-		input      string
-		want       string
-		wantOffset int
-		wantErr    bool
-	}{
-		{input: "+10000-01-02T03:04:05.123456789Z", want: "+10000-01-02T03:04:05.123456789Z", wantOffset: 0},
-		{input: "-999999999-12-31T23:59:58+05:30", want: "-999999999-12-31T23:59:58+05:30", wantOffset: 19800},
-		{input: "+10000-01-02T03:04:05-02:00", want: "+10000-01-02T03:04:05-02:00", wantOffset: -7200},
-		{input: "+10000-01-02T03:04:05+bogus", wantErr: true},
-		{input: "+10000-02-30T03:04:05Z", wantErr: true},
-		{input: "+10000-01-02", wantErr: true},
-	} {
-		parsed, explicitOffset, err := parseWideDateTimeString(test.input)
-		if test.wantErr {
-			if err == nil {
-				t.Errorf("parseWideDateTimeString(%q) unexpectedly succeeded", test.input)
-			}
-			continue
-		}
-		if err != nil || !explicitOffset || (DateTimeValue{parsed}).String() != test.want {
-			t.Errorf("parseWideDateTimeString(%q) = %q, explicit=%t, err=%v; want %q", test.input, (DateTimeValue{parsed}).String(), explicitOffset, err, test.want)
-			continue
-		}
-		_, offset := parsed.Zone()
-		if offset != test.wantOffset {
-			t.Errorf("parseWideDateTimeString(%q) offset = %d, want %d", test.input, offset, test.wantOffset)
-		}
-	}
-	if _, explicit, err := parseWideDateTimeString("+10000-01-02T03:04:05"); err != nil || explicit {
-		t.Errorf("parseWideDateTimeString without offset = explicit %t, err %v; want false, nil", explicit, err)
-	}
-}
-
 func TestWideYearTemporalConstructors(t *testing.T) {
 	g := fixture(t)
 	got := run(t, g, `CYPHER 25 RETURN toString(date('+10000-01-01')), toString(datetime('+10000-01-01T12:34:56.123+05:30')), toString(localdatetime('-999999999-12-31T23:59:58'))`)

@@ -428,10 +428,11 @@ func TestDurationBetweenNow(t *testing.T) {
 }
 
 func TestDateTimeNamedZonePreservesCompactOffset(t *testing.T) {
-	value, err := parseDateTimeString("2015-07-21T21:40:32.142-04[America/New_York]")
+	parsed, err := parseTemporalText("datetime", "2015-07-21T21:40:32.142-04[America/New_York]")
 	if err != nil {
 		t.Fatalf("parse compact offset: %v", err)
 	}
+	value := parsed.(DateTimeValue).t
 	name, offset := value.Zone()
 	if value.Location().String() != "America/New_York" || offset != -4*60*60 {
 		t.Fatalf("location=%q zone=%q offset=%d, want America/New_York/-14400", value.Location(), name, offset)
