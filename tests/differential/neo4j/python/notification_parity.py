@@ -68,6 +68,16 @@ QUERIES = [
     # Deprecated syntax.
     "CALL { RETURN 1 AS x } RETURN x",
     "MATCH (n:NtA) CALL { WITH n RETURN 1 AS x } RETURN x",
+    # Cartesian products.
+    "MATCH (n:NtA), (m:NtA) RETURN count(*)",
+    "MATCH (n:NtA)\n  OPTIONAL MATCH (a), (b), (a)-->(c), () RETURN count(*)",
+    "MATCH (n:NtA) MATCH (m:NtA), (n) SET m.x = m.x",
+    "MATCH (n:NtA), (m:NtA), p = shortestPath((n)-[*..2]->(m)) WHERE n.x < m.x RETURN count(p)",
+    "RETURN COUNT { (a:NtA), (b:NtA) } AS pairs",
+    "MATCH (n:NtA) WHERE EXISTS { MATCH (a:NtA {x:n.x}), (b where b.x>1 and not b.x is null) } RETURN n.x",
+    "MATCH (n:NtA), p = (a)-[r:NtR|NtR*2]->(b {x: [1,-2], gone: \"it's\"}) RETURN count(p)",
+    "MATCH (n:NtA), (a)-->{,2}(b:!NtA&(NtC|%)) ((c)<-[q:NtR]-(d) WHERE c.x < d.x)+ RETURN count(*)",
+    "MATCH (n:NtA), (a:$('NtA')) WHERE n.x = a.x RETURN count(*)",
     # Schema commands without an effect.
     "CREATE INDEX nt_index IF NOT EXISTS FOR (n:NtA) ON (n.x)",
     "CREATE CONSTRAINT nt_unique IF NOT EXISTS FOR (n:NtC) REQUIRE n.x IS UNIQUE",

@@ -36,6 +36,8 @@ type Query struct {
 	// The query that Parse returns has them, and not the parts of it.
 	text  string
 	names []nameRead
+	// matches are the MATCH clauses with several patterns, by position.
+	matches map[int]matchRead
 
 	// Parsed for Neo4j/Cypher source compatibility. Planner names are validated
 	// against the embedded planner's supported modes; runtime remains metadata.

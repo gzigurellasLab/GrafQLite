@@ -21,7 +21,8 @@ type parser struct {
 	halfArrow               int                    // position after the arrow whose "<" is read, see skipComparison
 	patterns                map[int]patternAttempt // by position, see tryPattern
 	names                   []nameRead
-	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
+	matches                 map[int]matchRead // by position, see readMatch
+	allowMultiPathSelectors bool              // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
@@ -41,7 +42,7 @@ func Parse(src string) (query *Query, err error) {
 	if err != nil {
 		return nil, err
 	}
-	query.text, query.names = src, p.names
+	query.text, query.names, query.matches = src, p.names, p.matches
 	if err := p.finishStatement(); err != nil {
 		return nil, err
 	}
@@ -858,6 +859,7 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 	var err error
 	previousSelectiveSelector := p.selectivePathSelector
 	p.selectivePathSelector = false
+	start := p.pos
 	c.Patterns, err = p.parsePatterns()
 	hasSelectiveSelector := p.selectivePathSelector
 	p.selectivePathSelector = previousSelectiveSelector
@@ -874,6 +876,7 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 			}
 		}
 	}
+	p.readMatch(start, c.Patterns)
 	for p.atKw("search") || p.atKw("where") {
 		switch {
 		case p.atKw("search"):
