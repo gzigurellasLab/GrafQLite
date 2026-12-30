@@ -83,6 +83,37 @@ func (p *parser) atKw(kw string) bool {
 	return t.kind == tKeyword && strings.ToLower(t.text) == kw
 }
 
+// atName reports whether a name is at the offset. No keyword is reserved, so
+// each one can be a name.
+func (p *parser) atName(offset int) bool {
+	kind := p.peekN(offset).kind
+	return kind == tIdent || kind == tKeyword
+}
+
+// endsOperand reports whether the token at the offset can only follow an
+// operand. A keyword before it, such as NOT or DISTINCT, is a variable then.
+func (p *parser) endsOperand(offset int) bool {
+	token, next := p.peekN(offset), p.peekN(offset+1)
+	switch token.kind {
+	case tEOF, tSemi, tComma, tDot, tDotDot, tColon, tPipe, tRParen, tRBrace, tRBracket,
+		tEq, tNeq, tLt, tLe, tGt, tGe, tMatch, tStar, tSlash, tPercent, tPow, tConcat:
+		return true
+	case tLBrace:
+		return next.kind == tDot // a map projection
+	case tKeyword:
+		switch strings.ToLower(token.text) {
+		case "as":
+			// DISTINCT as AS x has a variable with the name as.
+			return p.atName(offset+1) && !(strings.EqualFold(next.text, "as") && p.atName(offset+2))
+		case "order":
+			return next.kind == tKeyword && strings.EqualFold(next.text, "by")
+		case "and", "or", "xor", "in", "is", "starts", "ends", "contains", "skip", "limit", "where", "when", "then", "else":
+			return !p.endsOperand(offset + 1)
+		}
+	}
+	return false
+}
+
 func (p *parser) atWord(word string) bool {
 	t := p.peek()
 	return (t.kind == tIdent || t.kind == tKeyword) && strings.EqualFold(t.text, word)
@@ -439,7 +470,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		return p.parseMatch(false)
 	case p.atKw("create"):
 		// CREATE INDEX/CONSTRAINT are accepted as no-ops (no real indexes).
-		if p.peekN(1).kind == tKeyword && (strings.ToLower(p.peekN(1).text) == "index" || strings.ToLower(p.peekN(1).text) == "constraint") {
+		if p.peekN(1).kind == tKeyword && p.peekN(2).kind != tEq && (strings.ToLower(p.peekN(1).text) == "index" || strings.ToLower(p.peekN(1).text) == "constraint") {
 			return p.skipAdmin()
 		}
 		p.pos++
@@ -563,11 +594,11 @@ func (p *parser) parseOneClause() (Clause, error) {
 		if err := p.expectKw("as"); err != nil {
 			return nil, err
 		}
-		v, err := p.expect(tIdent, "variable name")
+		v, err := p.expectName("variable name")
 		if err != nil {
 			return nil, err
 		}
-		return UnwindClause{Expr: e, As: v.text}, nil
+		return UnwindClause{Expr: e, As: v}, nil
 	case p.atKw("use"):
 		p.pos++
 		e, err := p.parseExpr()
@@ -764,13 +795,13 @@ func (p *parser) parseConditionalBody() (*Query, error) {
 
 func (p *parser) parseMatch(optional bool) (Clause, error) {
 	c := MatchClause{Optional: optional}
-	if p.atKw("repeatable") {
+	if p.atKw("repeatable") && !p.endsOperand(1) {
 		p.pos++
 		if err := p.expectKw("elements"); err != nil {
 			return nil, err
 		}
 		c.RepeatableElements = true
-	} else if p.atKw("different") {
+	} else if p.atKw("different") && !p.endsOperand(1) {
 		p.pos++
 		word, err := p.expectName("RELATIONSHIPS")
 		if err != nil {
@@ -913,7 +944,7 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		// label set on a variable already parsed? Not valid standalone; handled below.
 	}
 	// property assignment: parse a primary var, then '.', key, '=', value
-	if p.at(tIdent) && p.peekN(1).kind == tLBracket {
+	if p.atName(0) && p.peekN(1).kind == tLBracket {
 		v := p.next().text
 		p.pos++ // [
 		key, err := p.parseExpr()
@@ -932,7 +963,7 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		}
 		return SetItem{Kind: SetProp, Target: VarExpr{Name: v}, DynamicKey: key, Value: val}, nil
 	}
-	if p.at(tIdent) && p.peekN(1).kind == tDot {
+	if p.atName(0) && p.peekN(1).kind == tDot {
 		v := p.next().text
 		p.pos++ // .
 		k, err := p.expectName("property name")
@@ -949,7 +980,7 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		return SetItem{Kind: SetProp, Target: VarExpr{Name: v}, Key: k, Value: val}, nil
 	}
 	// label set or property-map set on a variable: SET n:Label OR SET n = {...}
-	if p.at(tIdent) {
+	if p.atName(0) {
 		v := p.next().text
 		if p.at(tPlus) && p.peekN(1).kind == tEq {
 			p.pos += 2 // +=
@@ -996,7 +1027,7 @@ func (p *parser) parseRemoveItems() ([]RemoveItem, error) {
 }
 
 func (p *parser) parseRemoveItem() (RemoveItem, error) {
-	if p.at(tIdent) {
+	if p.atName(0) {
 		v := p.next().text
 		if p.at(tDot) {
 			p.pos++
@@ -1063,7 +1094,7 @@ func (p *parser) parseForeach() (Clause, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return nil, err
 	}
-	v, err := p.expect(tIdent, "variable name")
+	v, err := p.expectName("variable name")
 	if err != nil {
 		return nil, err
 	}
@@ -1084,17 +1115,17 @@ func (p *parser) parseForeach() (Clause, error) {
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err
 	}
-	return ForeachClause{Var: v.text, List: list, Updates: updates}, nil
+	return ForeachClause{Var: v, List: list, Updates: updates}, nil
 }
 
 // parseProjection parses RETURN/WITH body: items, ORDER BY, SKIP, LIMIT.
 // For RETURN, WHERE is not allowed here.
 func (p *parser) parseProjection(with bool) (Projection, error) {
 	proj := Projection{}
-	if p.atKw("distinct") {
+	if p.atKw("distinct") && !p.endsOperand(1) {
 		p.pos++
 		proj.Distinct = true
-	} else if p.atKw("all") && !p.isPredicateAllCall() {
+	} else if p.atKw("all") && !p.isPredicateAllCall() && !p.endsOperand(1) {
 		// ALL is the explicit Cypher 25 set quantifier. Keep all(...) as the
 		// legacy predicate function when its argument starts with `x IN ...`.
 		p.pos++

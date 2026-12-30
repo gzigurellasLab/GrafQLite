@@ -97,7 +97,6 @@ func TestParserErrorBranches(t *testing.T) {
 		`MATCH (n) RETURN @`,
 		`MATCH (n) RETURN n ORDER n`,
 		`MATCH (n) RETURN n LIMIT 99999999999999999999`,
-		`MATCH (n) RETURN CASE`,
 		`MATCH (n) RETURN CASE WHEN 1 THEN 2`,
 		`CALL .labels()`,
 		`RETURN [1,2`,
