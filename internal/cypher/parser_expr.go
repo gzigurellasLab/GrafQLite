@@ -541,6 +541,11 @@ func (p *parser) parsePostfix() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, isVariable := e.(VarExpr); isVariable && p.at(tLBrace) && p.toks[p.pos-1].kind != tRParen {
+		if e, err = p.parseMapProjection(e); err != nil {
+			return nil, err
+		}
+	}
 	for i := 0; ; i++ {
 		if i > 0 {
 			p.deepen()
@@ -588,12 +593,6 @@ func (p *parser) parsePostfix() (Expr, error) {
 				return nil, err
 			}
 			e = PropExpr{Target: e, Key: k}
-		case tLBrace:
-			projection, err := p.parseMapProjection(e)
-			if err != nil {
-				return nil, err
-			}
-			e = projection
 		case tLBracket:
 			p.pos++
 			// slice or index

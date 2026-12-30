@@ -837,8 +837,11 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 					if err != nil {
 						return nil, err
 					}
+					// The other entries win, wherever the star is.
 					for key, value := range props {
-						out[key] = value
+						if _, written := out[key]; !written {
+							out[key] = value
+						}
 					}
 					continue
 				}

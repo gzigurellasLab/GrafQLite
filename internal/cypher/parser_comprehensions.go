@@ -329,15 +329,14 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := p.expect(tColon, "':'"); err != nil {
-				return nil, err
-			}
-			value, err := p.parseExpr()
-			if err != nil {
-				return nil, err
-			}
 			entry.Key = key
-			entry.Expr = value
+			entry.Expr = VarExpr{Name: key}
+			if p.at(tColon) {
+				p.pos++
+				if entry.Expr, err = p.parseExpr(); err != nil {
+					return nil, err
+				}
+			}
 		}
 		projection.Entries = append(projection.Entries, entry)
 		if p.at(tComma) {
