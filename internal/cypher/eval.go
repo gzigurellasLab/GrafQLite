@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"strings"
@@ -1066,7 +1067,15 @@ func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
 	if union, ok := subqueryUnion(sq.Clauses); ok {
 		final, n, err = runSubqueryUnion(c.g, union, c.params, r)
 	} else {
-		rows, final, err = runClauses(c.g, planSubquery(c.g, sq.Clauses, c.params, r), c.params, []row{cloneRow(r)})
+		params := c.params
+		if sq.Kind != "count" && sq.Kind != "collect" {
+			params = maps.Clone(params)
+			if params == nil {
+				params = Params{}
+			}
+			params[enoughRowsParam] = 1
+		}
+		rows, final, err = runClauses(c.g, planSubquery(c.g, sq.Clauses, c.params, r), params, []row{cloneRow(r)})
 		n = len(rows)
 	}
 	if err != nil {

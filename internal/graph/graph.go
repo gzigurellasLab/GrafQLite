@@ -6,6 +6,7 @@ package graph
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -176,6 +177,38 @@ func (g *Graph) SearchVector(q []float32, opts VectorQuery) ([]VectorHit, error)
 
 // NodesByLabel returns the IDs of all nodes carrying label.
 func (g *Graph) NodesByLabel(label string) []uint64 { return g.e.ScanNodesByLabel(label) }
+
+// NodeIDsFrom returns up to count IDs of nodes in order, beginning with from,
+// of a label or, if it is "", of all nodes.
+func (g *Graph) NodeIDsFrom(label string, from uint64, count int) []uint64 {
+	if s, ok := g.e.(interface {
+		NodeIDsFrom(string, uint64, int) []uint64
+	}); ok {
+		return s.NodeIDsFrom(label, from, count)
+	}
+	if label == "" {
+		return idsFrom(g.AllNodeIDs(), from, count)
+	}
+	return idsFrom(g.NodesByLabel(label), from, count)
+}
+
+// RelIDsFrom is NodeIDsFrom for the relationships of a type.
+func (g *Graph) RelIDsFrom(typ string, from uint64, count int) []uint64 {
+	if s, ok := g.e.(interface {
+		RelIDsFrom(string, uint64, int) []uint64
+	}); ok {
+		return s.RelIDsFrom(typ, from, count)
+	}
+	if typ == "" {
+		return idsFrom(g.AllRelIDs(), from, count)
+	}
+	return idsFrom(g.RelIDsByType(typ), from, count)
+}
+
+func idsFrom(ids []uint64, from uint64, count int) []uint64 {
+	at, _ := slices.BinarySearch(ids, from)
+	return ids[at:min(len(ids), at+count)]
+}
 
 // RelIDsByType returns the IDs of all relationships of type typ.
 func (g *Graph) RelIDsByType(typ string) []uint64 { return g.e.ScanRelsByType(typ) }

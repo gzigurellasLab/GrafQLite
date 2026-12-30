@@ -145,6 +145,47 @@ func (s *InMemoryStorage) ScanNodesByLabel(label string) []uint64 {
 // ScanRelsByType returns the IDs of all relationships of type typ, in order.
 func (s *InMemoryStorage) ScanRelsByType(typ string) []uint64 { return sortedIDs(s.byType.trees[typ]) }
 
+// NodeIDsFrom returns up to count IDs of nodes in order, beginning with from,
+// of a label or, if it is "", of all nodes.
+func (s *InMemoryStorage) NodeIDsFrom(label string, from uint64, count int) []uint64 {
+	if label == "" {
+		return keysFrom(s.nodes.tree, from, count)
+	}
+	return membersFrom(s.byLabel.trees[label], from, count)
+}
+
+// RelIDsFrom is NodeIDsFrom for the relationships of a type.
+func (s *InMemoryStorage) RelIDsFrom(typ string, from uint64, count int) []uint64 {
+	if typ == "" {
+		return keysFrom(s.rels.tree, from, count)
+	}
+	return membersFrom(s.byType.trees[typ], from, count)
+}
+
+func keysFrom[T any](tree *btree.Map[uint64, *T], from uint64, count int) []uint64 {
+	var ids []uint64
+	tree.Ascend(from, func(id uint64, _ *T) bool {
+		if len(ids) < count {
+			ids = append(ids, id)
+		}
+		return len(ids) < count
+	})
+	return ids
+}
+
+func membersFrom(tree *btree.Set[uint64], from uint64, count int) []uint64 {
+	var ids []uint64
+	if tree != nil {
+		tree.Ascend(from, func(id uint64) bool {
+			if len(ids) < count {
+				ids = append(ids, id)
+			}
+			return len(ids) < count
+		})
+	}
+	return ids
+}
+
 // AllNodeIDs returns the IDs of all nodes, in order.
 func (s *InMemoryStorage) AllNodeIDs() []uint64 { return s.nodes.tree.Keys() }
 

@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"maps"
 	"sync/atomic"
 	"time"
 
@@ -78,6 +79,14 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 		profileParams[profileSortTimeParam] = &atomic.Int64{}
 		p = profileParams
 	}
+	needed, _ := p[enoughRowsParam].(int)
+	boundColumns, _ := p[boundColumnsParam].(*[]string)
+	if needed != 0 || boundColumns != nil {
+		// They are for these clauses and not for the subqueries inside of them.
+		p = maps.Clone(p)
+		delete(p, enoughRowsParam)
+		delete(p, boundColumnsParam)
+	}
 	ctx := NewEvalCtx(g, p)
 	rows := startRows
 	var final *Result
@@ -109,7 +118,22 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 		}
 	}
 
+	done := 0
+	if !profileEnabled && !vsOK {
+		found, count, columns, err := firstRows(g, ctx, clauses, startRows, needed, p)
+		if err != nil {
+			qErr = err
+			return nil, nil, err
+		}
+		if count != 0 {
+			rows, done, ctx.boundCols = found, count, columns
+		}
+	}
+
 	for clauseIndex, clause := range clauses {
+		if clauseIndex < done {
+			continue
+		}
 		finishQuery := false
 		if match, ok := clause.(MatchClause); ok && !match.Optional && clauseIndex+1 < len(clauses) {
 			if where, isWhere := clauses[clauseIndex+1].(WhereClause); isWhere {
@@ -432,6 +456,9 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 	}
 	if collector, ok := p[profileSubqueryCollectorParam].(*subqueryProfileCollector); ok {
 		collector.add(operatorMeasurements)
+	}
+	if boundColumns != nil {
+		*boundColumns = ctx.boundCols
 	}
 	return rows, final, nil
 }
