@@ -406,9 +406,8 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		}
 	}
 	if strings.EqualFold(cs.database, "system") {
-		return nil, &statementError{
-			"Neo.ClientError.Statement.SemanticError",
-			"Not a recognised system command or procedure. This Cypher command can only be executed in a user database: " + query,
+		if result, handled, err := s.executeOnSystem(cs, query, params); handled {
+			return result, err
 		}
 	}
 	if cs.txn != nil {
