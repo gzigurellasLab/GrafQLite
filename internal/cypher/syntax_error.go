@@ -33,7 +33,9 @@ func knownTypeError(err error, operands ...Expr) error {
 
 func hasKnownType(expression Expr) bool {
 	switch e := expression.(type) {
-	case LitExpr, ParamExpr, ListExpr, MapExpr:
+	case LitExpr:
+		return e.Val != nil
+	case ParamExpr, ListExpr, MapExpr:
 		return true
 	case UnExpr:
 		return hasKnownType(e.X)
