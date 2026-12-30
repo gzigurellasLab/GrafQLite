@@ -171,6 +171,11 @@ func connectionMetadata(cs *connState) map[string]any {
 	return connection
 }
 
+// setCurrentQuery keeps the text of a query for the lists of transactions.
+func (cs *connState) setCurrentQuery(query string) {
+	cs.currentQuery, _ = cypher.HidePasswords(query, nil)
+}
+
 func (cs *connState) startTransaction() {
 	cs.transactionNumber.Store(db.NextTransactionNumber())
 	cs.transactionStarted = time.Now().UTC()
