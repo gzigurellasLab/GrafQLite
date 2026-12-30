@@ -88,10 +88,10 @@ func checkClauses(clauses []Clause) error {
 	for i, clause := range clauses {
 		if call, ok := clause.(CallClause); ok && !call.Standalone {
 			if call.YieldStar {
-				return fmt.Errorf("cypher: YIELD * is only valid in a standalone CALL")
+				return errorAt(call.at, "42I43", nil, "Cannot use `YIELD *` outside standalone call")
 			}
 			if !call.ArgsProvided {
-				return fmt.Errorf("cypher: the call of procedure %s needs parentheses inside a query", call.Proc)
+				return errorAt(call.at, "42N36", nil, "Procedure call is missing parentheses: "+call.Proc)
 			}
 		}
 		if _, ok := clause.(ReturnClause); ok && i != len(clauses)-1 {

@@ -31,6 +31,11 @@ type placedError struct {
 
 func (e *placedError) Error() string { return "cypher: " + e.message }
 
+// IsInputError reports whether an error is about the text of a query.
+func IsInputError(err error) bool {
+	return errors.As(err, new(*placedError))
+}
+
 func (e *placedError) GQLStatus() *gqlstatus.Status {
 	status := gqlstatus.New(cmp.Or(e.status, "42001")).Because(e.code, e.args...)
 	status.Position = e.position()

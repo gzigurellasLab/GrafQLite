@@ -282,3 +282,36 @@ func TestSubqueriesLimitRowsByImportedVariables(t *testing.T) {
 		t.Errorf("without rows: got %v (%v)", result, err)
 	}
 }
+
+func TestErrorsOfProcedureCallsSayWhatIsWrong(t *testing.T) {
+	const (
+		missing  = "There is no procedure with the name `a.nope` registered for this database instance. Please ensure you've spelled the procedure name correctly and that the procedure is properly deployed."
+		implicit = "Procedure call inside a query does not support naming results implicitly (name explicitly using `YIELD` instead)"
+	)
+	for _, tc := range []struct {
+		query, message, cause string
+		offset                int
+	}{
+		{"CALL a.nope()", missing, "42N08", -1},
+		{"CALL db.labels() YIELD label AS a, nope AS b RETURN 1", "Unknown procedure output: `nope`", "42N50", 35},
+		{"CALL db.labels() YIELD label, label RETURN 1", "Variable `label` already declared", "42N59", 30},
+		{"WITH 1 AS a CALL db.labels() YIELD label AS a RETURN a", "Variable `a` already declared", "42N59", 44},
+		{"MATCH (n) CALL db.labels RETURN 1", "Procedure call is missing parentheses: db.labels", "42N36", 10},
+		{"MATCH (n) CALL db.labels() RETURN 1", implicit, "42N25", 10},
+		{"CALL db.index.fulltext.queryNodes('a', 'b') YIELD x RETURN 1", "Unknown procedure output: `x`", "42N50", 50},
+		{"CALL db.labels() YIELD * RETURN label", "Cannot use `YIELD *` outside standalone call", "42I43", 0},
+	} {
+		err := AnalyzeQuery(mustParse(t, tc.query))
+		if err == nil || err.Error() != "cypher: "+tc.message {
+			t.Errorf("%s: %v", tc.query, err)
+			continue
+		}
+		place, _ := ErrorPlace(err, tc.query)
+		if want := fmt.Sprintf("(line 1, column %d (offset: %d))", tc.offset+1, tc.offset); tc.offset >= 0 && !strings.Contains(place, want) || tc.offset < 0 && place != "" {
+			t.Errorf("%s: place %q, want %s", tc.query, place, want)
+		}
+		if status := gqlstatus.Of(err); status == nil || status.Cause == nil || status.Cause.Code != tc.cause {
+			t.Errorf("%s: status %v, want the cause %s", tc.query, status, tc.cause)
+		}
+	}
+}

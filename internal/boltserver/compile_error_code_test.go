@@ -41,6 +41,7 @@ func TestCompileErrorCodesOverWire(t *testing.T) {
 		"CYPHER runtime=nope RETURN 1":                  "Neo.ClientError.Statement.ArgumentError",
 		"RETURN $missing":                               "Neo.ClientError.Statement.ParameterMissing",
 		"MERGE (a {k: $missing})":                       "Neo.ClientError.Statement.ParameterMissing",
+		"CALL db.labels() YIELD * RETURN 1":             "Neo.ClientError.Statement.SyntaxError",
 		"CALL nope()":                                   "Neo.ClientError.Procedure.ProcedureNotFound",
 		"CREATE (n {k: [[1]]})":                         "Neo.ClientError.Statement.TypeError",
 		"RETURN 1/0":                                    "Neo.ClientError.Statement.ArithmeticError",
