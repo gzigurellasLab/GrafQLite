@@ -31,10 +31,11 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 	}
 	cs.helloComplete = true
 	answer := map[string]any{
-		"server":           neo4jServerAgent(s.version),
-		"server_version":   s.version,
-		"connection_id":    "graphdb",
-		"protocol_version": int(cs.version.major)*100 + int(cs.version.minor),
+		"server":        neo4jServerAgent(s.version),
+		"connection_id": cs.connectionID,
+	}
+	if cs.namesHomeDatabase() {
+		answer["hints"] = map[string]any{"ssr.enabled": true}
 	}
 	cs.dialect = bolt.DialectFor(cs.version.major)
 	if patches, _ := auth["patch_bolt"].([]any); cs.version.major == 4 && slices.Contains(patches, any("utc")) {
@@ -43,6 +44,21 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 	}
 	s.sendSuccessMap(w, answer)
 	return true
+}
+
+// namesHomeDatabase reports whether the server tells a client which database it
+// used for a request that names none. Drivers then need no extra request.
+func (cs *connState) namesHomeDatabase() bool {
+	return !cs.version.before(boltVersion{5, 8})
+}
+
+// databaseNotice returns the metadata that names the database of a RUN or BEGIN.
+func (s *Server) databaseNotice(cs *connState, request any) map[string]any {
+	metadata := map[string]any{}
+	if _, named := databaseNameFromMetadata(request); !named && cs.namesHomeDatabase() {
+		metadata["db"] = s.sessionDatabaseName(cs)
+	}
+	return metadata
 }
 
 func (s *Server) dispatchLogon(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
@@ -140,16 +156,16 @@ func boltAuthErrorCode(err error) string {
 // request this metadata directly; the older CALL dbms.routing procedure is a
 // separate Cypher entry point over RUN/PULL.
 func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
-	if len(ps.Fields) < 1 || len(ps.Fields) > 3 {
-		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE requires routing context, bookmarks, and optional metadata")
-		return true
-	}
 	context, ok := ps.Fields[0].(map[string]any)
 	if !ok {
 		s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE routing context must be a dictionary")
 		return true
 	}
-	if len(ps.Fields) >= 3 && ps.Fields[2] != nil {
+	namesDatabase := !cs.version.before(boltVersion{4, 4})
+	if name, ok := ps.Fields[2].(string); ok && !namesDatabase {
+		ps.Fields[2] = map[string]any{"db": name}
+	}
+	if ps.Fields[2] != nil {
 		metadata, ok := ps.Fields[2].(map[string]any)
 		if !ok {
 			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "ROUTE metadata must be a dictionary")
@@ -203,7 +219,11 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 	for index := range servers {
 		serverValues[index] = servers[index]
 	}
-	s.sendSuccessMap(w, map[string]any{"rt": map[string]any{"ttl": ttl, "db": databaseName, "servers": serverValues}})
+	table := map[string]any{"ttl": ttl, "servers": serverValues}
+	if namesDatabase {
+		table["db"] = databaseName
+	}
+	s.sendSuccessMap(w, map[string]any{"rt": table})
 	return true
 }
 
@@ -452,6 +472,9 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		"type": cypher.QueryType(query, len(res.Columns) != 0),
 	}
 	if counts := cs.queryProgress.UpdateCounts(); counts != nil {
+		if cs.version.major < 5 {
+			delete(counts, "contains-updates")
+		}
 		summary["stats"] = counts
 	} else if res.SystemUpdates != 0 {
 		summary["stats"] = map[string]any{"system-updates": int64(res.SystemUpdates), "contains-system-updates": true}
@@ -472,7 +495,11 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	for i, c := range res.Columns {
 		fields[i] = c
 	}
-	meta := map[string]any{"fields": fields, "t_first": result.available.Sub(cs.queryStarted).Milliseconds()}
+	meta := map[string]any{}
+	if implicitTransaction {
+		meta = s.databaseNotice(cs, fieldAt(ps, 2))
+	}
+	meta["fields"], meta["t_first"] = fields, result.available.Sub(cs.queryStarted).Milliseconds()
 	if cs.results == nil {
 		cs.results = make(map[int64]*pendingResult)
 	}
@@ -615,11 +642,8 @@ const (
 )
 
 // streamingRequest reads how many records a PULL or DISCARD asks for, and from
-// which query. Bolt 3 messages have no fields and mean all records.
+// which query.
 func streamingRequest(ps *bolt.PackStruct) (n, qid int64, err error) {
-	if len(ps.Fields) == 0 {
-		return allRecords, lastQuery, nil
-	}
 	metadata, ok := ps.Fields[0].(map[string]any)
 	if !ok {
 		return 0, 0, fmt.Errorf(`Illegal value for field "meta": Expected a map`)
@@ -685,7 +709,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.terminated.Store(false)
 			cs.clearResults()
 			s.updateConnection(cs)
-			s.sendSuccessMap(w, map[string]any{})
+			s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 			return true
 		}
 		if strings.EqualFold(cs.database, "system") {
@@ -694,7 +718,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.terminated.Store(false)
 			cs.clearResults()
 			s.updateConnection(cs)
-			s.sendSuccessMap(w, map[string]any{})
+			s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 			return true
 		}
 		d, err := s.selectedDB(cs)
@@ -711,7 +735,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		cs.terminated.Store(false)
 		cs.clearResults()
 		s.updateConnection(cs)
-		s.sendSuccessMap(w, map[string]any{})
+		s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 
 	case msgCommit:
 		cs.clearResults() // a result cannot be read after its transaction

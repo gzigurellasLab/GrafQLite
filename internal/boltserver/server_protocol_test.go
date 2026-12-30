@@ -1,6 +1,8 @@
 package boltserver
 
 import (
+	"bufio"
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -241,21 +243,108 @@ func TestConstraintCreationFailureNameParsing(t *testing.T) {
 	}
 }
 
-func TestNegotiateBolt57AndLegacyBolt50(t *testing.T) {
-	server := &Server{}
-	tests := []struct {
-		name    string
-		offered []byte
-		want    boltVersion
+// The choices are those of Neo4j 5.26.31.
+func TestNegotiate(t *testing.T) {
+	none := boltVersion{}
+	for _, test := range []struct {
+		offers []byte
+		want   boltVersion
 	}{
-		{"newer minor accepts Bolt 5.7", []byte{0, 1, 8, 5}, boltVersion{major: 5, minor: 7}},
-		{"legacy client remains on Bolt 5.0", []byte{0, 0, 0, 5}, boltVersion{major: 5, minor: 0}},
+		{[]byte{0, 0, 4, 4}, boltVersion{4, 4}},
+		{[]byte{0, 0, 2, 4}, boltVersion{4, 2}},
+		{[]byte{0, 0, 0, 4}, boltVersion{4, 0}},
+		{[]byte{0, 0, 0, 3}, none},
+		{[]byte{0, 0, 9, 9}, none},
+		{[]byte{0, 0, 0, 0}, none},
+		{[]byte{0, 0, 8, 5}, boltVersion{5, 8}},
+		{[]byte{0, 8, 8, 5}, boltVersion{5, 8}},
+		{[]byte{0, 0, 5, 5}, none},
+		{[]byte{0, 1, 5, 5}, boltVersion{5, 4}},
+		{[]byte{0, 0, 9, 5}, none},
+		{[]byte{0, 3, 9, 5}, boltVersion{5, 8}},
+		{[]byte{0, 0, 0, 3, 0, 0, 0, 5}, boltVersion{5, 0}},
+		{[]byte{0, 0, 4, 4, 0, 0, 3, 5}, boltVersion{4, 4}},
+		{[]byte{0, 0, 1, 255, 0, 8, 8, 5}, manifestVersion},
+	} {
+		if got, ok := negotiate(test.offers); got != test.want || ok != (test.want != none) {
+			t.Errorf("negotiate(%v) = %v, %v; want %v", test.offers, got, ok, test.want)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := server.negotiate(tt.offered); got != tt.want {
-				t.Fatalf("negotiate(%v) = %#v, want %#v", tt.offered, got, tt.want)
-			}
-		})
+}
+
+func TestHandshakeWithManifest(t *testing.T) {
+	for _, test := range []struct {
+		choice []byte
+		want   boltVersion
+		ok     bool
+	}{
+		{[]byte{0, 0, 8, 5, 0}, boltVersion{5, 8}, true},
+		{[]byte{0, 0, 4, 4, 0}, boltVersion{4, 4}, true},
+		{[]byte{0, 0, 5, 5, 0}, boltVersion{5, 5}, false},
+		{[]byte{0, 0, 8, 5, 1}, boltVersion{5, 8}, false},
+	} {
+		request := append(append(handshakeMagic[:], 0, 0, 1, 255, 0, 8, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0), test.choice...)
+		var answer bytes.Buffer
+		got, ok := handshake(bytes.NewReader(request), bufio.NewWriter(&answer))
+		if got != test.want || ok != test.ok {
+			t.Errorf("choice %v: %v, %v; want %v, %v", test.choice, got, ok, test.want, test.ok)
+		}
+		want := []byte{0, 0, 1, 255, 3, 0, 4, 4, 4, 0, 4, 4, 5, 0, 2, 8, 5, 0}
+		if !bytes.Equal(answer.Bytes(), want) {
+			t.Errorf("answer %v; want %v", answer.Bytes(), want)
+		}
+	}
+	var answer bytes.Buffer
+	request := append(handshakeMagic[:], 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	if _, ok := handshake(bytes.NewReader(request), bufio.NewWriter(&answer)); ok || !bytes.Equal(answer.Bytes(), make([]byte, 4)) {
+		t.Errorf("Bolt 3: %v, answer %v; want no version", ok, answer.Bytes())
+	}
+}
+
+func TestRouteOfBolt43(t *testing.T) {
+	server := newProtocolServer(t)
+	for minor, database := range map[byte]any{3: "gql", 4: map[string]any{"db": "gql"}} {
+		client := connectBoltVersion(t, server, boltVersion{4, minor})
+		client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1", "scheme": "none"})
+		answer := client.expect(msgSuccess, msgRoute, map[string]any{}, []any{}, database)
+		if _, named := answer.meta["rt"].(map[string]any)["db"]; named != (minor == 4) {
+			t.Errorf("Bolt 4.%d: %v", minor, answer.meta)
+		}
+	}
+}
+
+// Version 4.3 of the Python driver fails if the counters contain this key.
+func TestCountersOfBolt4(t *testing.T) {
+	server := newProtocolServer(t)
+	for _, version := range []boltVersion{{4, 4}, {5, 0}} {
+		client := connectBoltVersion(t, server, version)
+		client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1", "scheme": "none"})
+		client.run(msgSuccess, "CREATE ()")
+		answer := client.expect(msgSuccess, msgPullAll, map[string]any{"n": int64(-1)})
+		if _, found := answer.meta["stats"].(map[string]any)["contains-updates"]; found != (version.major == 5) {
+			t.Errorf("Bolt %v: %v", version, answer.meta)
+		}
+	}
+}
+
+func TestServerNamesTheHomeDatabase(t *testing.T) {
+	server := newProtocolServer(t)
+	client := connectBolt(t, server, 8)
+	client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1"})
+	client.expect(msgSuccess, msgLogon, map[string]any{"scheme": "none"})
+	all, named := map[string]any{"n": int64(-1)}, map[string]any{"db": "gql"}
+	if answer := client.run(msgSuccess, "RETURN 1"); answer.meta["db"] != "gql" {
+		t.Errorf("RUN without a database: %v", answer.meta)
+	}
+	client.expect(msgSuccess, msgPullAll, all)
+	if answer := client.expect(msgSuccess, msgRun, "RETURN 1", map[string]any{}, named); answer.meta["db"] != nil {
+		t.Errorf("RUN with a database: %v", answer.meta)
+	}
+	client.expect(msgSuccess, msgPullAll, all)
+	if answer := client.expect(msgSuccess, msgBegin, map[string]any{}); answer.meta["db"] != "gql" {
+		t.Errorf("BEGIN without a database: %v", answer.meta)
+	}
+	if answer := client.run(msgSuccess, "RETURN 1"); answer.meta["db"] != nil {
+		t.Errorf("RUN in a transaction: %v", answer.meta)
 	}
 }
