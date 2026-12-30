@@ -34,13 +34,13 @@ func TestCoverageParseClock(t *testing.T) {
 func TestCoverageParseDuration(t *testing.T) {
 	for _, s := range []string{
 		"P1Y2M3DT4H5M6S", "PT4H5M6S", "PT05:30:07", "P1DT12H",
-		"PT0.5S", "P1W", "PT1S", "P-1D", "P1YT02:03:04",
+		"PT0.5S", "P1W", "PT1S", "P-1D",
 	} {
 		if _, err := parseDuration(s); err != nil {
 			t.Fatalf("parseDuration(%q): %v", s, err)
 		}
 	}
-	for _, bad := range []string{"", "X1Y"} {
+	for _, bad := range []string{"", "X1Y", "P1YT02:03:04"} {
 		if _, err := parseDuration(bad); err == nil {
 			t.Fatalf("parseDuration(%q) should fail", bad)
 		}

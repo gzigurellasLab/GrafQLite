@@ -8,11 +8,8 @@ import (
 )
 
 const (
-	avgNanosPerMonth = 2_629_746 * 1_000_000_000 // Neo4j DurationValue.AVG_NANOS_PER_MONTH
-	avgSecsPerMonth  = 2_629_746                 // same, in whole seconds (exact)
-	secsPerHour      = 3_600                     // whole seconds in an hour (exact)
-	secsPerDay       = 86_400                    // whole seconds in a day (exact)
-	secsPerWeek      = 7 * secsPerDay            // whole seconds in a week (exact)
+	avgSecsPerMonth = 2_629_746 // of a month in the Gregorian calendar, on average
+	secsPerDay      = 86_400
 )
 
 // DateValue is a calendar date (year, month, day).

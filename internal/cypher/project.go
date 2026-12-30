@@ -773,11 +773,8 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 			if count == 0 {
 				return nil, nil
 			}
-			average, ok := durationScale(duration, int64(count), true)
-			if !ok {
-				return nil, fmt.Errorf("cypher: cannot average duration values")
-			}
-			return average, nil
+			average, _, err := durationScale(duration, int64(count), true)
+			return average, err
 		}
 		nums, err := expandNumeric(acc.values)
 		if err != nil {
@@ -861,8 +858,10 @@ func aggregateDurationValues(values []any) (DurationValue, int, bool, error) {
 		if count == 0 {
 			total = duration
 		} else {
-			summed, _ := temporalAddDuration(total, duration, false)
-			total = summed.(DurationValue)
+			var err error
+			if total, err = addDurations(total, duration, false); err != nil {
+				return DurationValue{}, count, true, err
+			}
 		}
 		count++
 	}

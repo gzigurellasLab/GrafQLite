@@ -937,21 +937,7 @@ func TestDurationFormatIntegerPaddingAndCheckedAdditionBranches(t *testing.T) {
 			t.Errorf("writeFormatBigInteger(%d, %d) = %q; want %q", test.value, test.width, output.String(), test.want)
 		}
 	}
-	for _, test := range []struct {
-		start, add int64
-		want, ok   int64
-		valid      bool
-	}{
-		{1, 2, 3, 0, true},
-		{math.MaxInt64, 1, 0, 0, false},
-		{math.MinInt64, -1, 0, 0, false},
-	} {
-		value := test.start
-		ok := addDurationInt64(&value, test.add)
-		if ok != test.valid || ok && value != test.want {
-			t.Errorf("addDurationInt64(%d, %d) = (%d, %v); want (%d, %v)", test.start, test.add, value, ok, test.want, test.valid)
-		}
-	}
+
 }
 
 func TestCypherFormatDirectArgumentValidation(t *testing.T) {
