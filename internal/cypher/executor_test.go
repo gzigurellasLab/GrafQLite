@@ -183,7 +183,7 @@ func TestNullSemantics(t *testing.T) {
 func TestNoReturnEmptyResult(t *testing.T) {
 	g := fixture(t)
 	// A query without RETURN produces no rows, as in Neo4j.
-	res := run(t, g, `MATCH (n)`)
+	res := run(t, g, `MATCH (n) FINISH`)
 	if res.RowCount() != 0 || len(res.Columns) != 0 {
 		t.Fatalf("no-return: %+v", res)
 	}

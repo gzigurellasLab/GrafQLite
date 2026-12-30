@@ -34,6 +34,9 @@ func analyzeQueryWithInitialVariables(q *Query, names []string) error {
 	if err := checkUnionMixing(q); err != nil {
 		return err
 	}
+	if err := checkQueryParts(q); err != nil {
+		return err
+	}
 	scope := newSemScope()
 	if q != nil {
 		scope.cypherVersion = q.CypherVersion

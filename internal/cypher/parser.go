@@ -399,9 +399,8 @@ func (p *parser) parseClauses() ([]Clause, error) {
 					return nil, fmt.Errorf("cypher: NEXT must follow a query part that returns a table")
 				}
 				switch out[len(out)-1].(type) {
-				case ReturnClause, ConditionalClause:
-				default:
-					return nil, fmt.Errorf("cypher: NEXT must follow RETURN or a conditional query")
+				case NextClause:
+					return nil, fmt.Errorf("cypher: NEXT must follow a query part")
 				}
 			}
 			sawReturn = false
