@@ -59,7 +59,7 @@ func checkNestedParts(clause Clause) error {
 		return checkEachNested(value.Updates)
 	case SubqueryClause:
 		if union, ok := subqueryUnion(value.Clauses); ok {
-			if err := checkUnion(union.Query, false); err != nil {
+			if err := checkUnion(union.Query, true); err != nil {
 				return err
 			}
 			for _, part := range union.Parts() {

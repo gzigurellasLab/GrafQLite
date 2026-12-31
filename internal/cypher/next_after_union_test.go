@@ -50,3 +50,28 @@ func TestNextBetweenUnions(t *testing.T) {
 		}
 	}
 }
+
+func TestReturnStarInUnionOfSubquery(t *testing.T) {
+	g := graph.New()
+	run(t, g, "CREATE (a:A {id: 1})-[:R]->(:B {id: 2}), (a)<-[:R]-(:B {id: 3})")
+	for query, want := range map[string]string{
+		"UNWIND [10, 20] AS o CALL (o) { WITH 2 AS x RETURN * UNION WITH o + 1 AS x RETURN * } RETURN o, x":                "[[10 2] [10 11] [20 2] [20 21]]",
+		"UNWIND [10, 20] AS o CALL (o) { WITH 2 AS x RETURN *, 3 AS z UNION RETURN 1 AS z, o AS x } RETURN o, x, z":        "[[10 2 3] [10 10 1] [20 2 3] [20 20 1]]",
+		"MATCH (a:A) CALL (a) { MATCH (a)-->(b) RETURN * UNION MATCH (a)<--(b) RETURN b } RETURN a.id, b.id":               "[[1 2] [1 3]]",
+		"MATCH (a:A) RETURN COUNT { MATCH (a)-->(b) RETURN * UNION MATCH (b:B) RETURN * } AS c":                            "[[2]]",
+		"UNWIND [10] AS o RETURN COUNT { UNWIND [1, 2] AS o RETURN * UNION RETURN 1 AS o } AS c":                           "[[2]]",
+		"CYPHER 25 UNWIND [10] AS o CALL (o) { WITH 2 AS x RETURN * UNION RETURN 1 AS x NEXT RETURN x + o AS y } RETURN y": "[[12] [11]]",
+	} {
+		if got := fmt.Sprint(run(t, g, query).Rows); got != want {
+			t.Errorf("%s: %s, want %s", query, got, want)
+		}
+	}
+	for _, query := range []string{
+		"UNWIND [10] AS o CALL (o) { WITH 2 AS x RETURN * UNION RETURN 1 AS y } RETURN o",
+		"MATCH (a:A) RETURN COUNT { MATCH (a)-->(b) RETURN * UNION MATCH (c:B) RETURN * } AS c",
+	} {
+		if err := runErr(t, graph.New(), query); err == nil || !strings.Contains(err.Error(), "same return column names") {
+			t.Errorf("%s: %v", query, err)
+		}
+	}
+}
