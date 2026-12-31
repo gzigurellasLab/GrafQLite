@@ -883,6 +883,9 @@ func execOnFrom(g *graph.Graph, q *Query, p Params, input []row) (*Result, error
 			}
 			continuedInput = append(continuedInput, bindings)
 		}
+		if len(previous.Columns) == 0 {
+			continuedInput = []row{{}}
+		}
 		continued, err := execOnFrom(g, next, p, continuedInput)
 		if err != nil {
 			return nil, err

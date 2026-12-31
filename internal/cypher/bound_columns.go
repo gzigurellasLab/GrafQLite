@@ -89,3 +89,18 @@ func columnsOf(query *Query, columns []string) []string {
 	}
 	return nil
 }
+
+// returnsNoTable reports whether the clauses, a query up to NEXT, give no rows
+// to the query after it, which then starts with one row without variables.
+func returnsNoTable(clauses []Clause) bool {
+	if len(clauses) == 0 {
+		return false
+	}
+	switch last := clauses[len(clauses)-1].(type) {
+	case ReturnClause, CallClause:
+		return false
+	case ConditionalClause:
+		return len(queryColumns(last.Branches[0].Query)) == 0
+	}
+	return true
+}
