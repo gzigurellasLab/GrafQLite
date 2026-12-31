@@ -15,13 +15,13 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	left, isLeftBoolean := l.(bool)
-	if l != nil && !isLeftBoolean {
-		if literal, ok := booleanLiteral(b.R); ok && b.Op != "XOR" {
-			return besideLiteral(b.Op, literal, l), nil
-		}
-		return nil, notPredicate(l)
+	if literal, ok := booleanLiteral(b.R); ok && l != nil && !isBool(l) && (b.Op != "XOR" || !literal) {
+		return besideLiteral(b.Op, literal, l), nil
 	}
+	if l, err = condition(l); err != nil {
+		return nil, err
+	}
+	left, isLeftBoolean := l.(bool)
 	if b.Op == "AND" && isLeftBoolean && !left {
 		if staticallyKnownNonBoolean(b.R) {
 			return nil, notPredicateExpression(r, c, b.R)
@@ -38,11 +38,11 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if rv != nil && !isBool(rv) {
-		if literal, ok := booleanLiteral(b.L); ok && b.Op != "XOR" {
-			return besideLiteral(b.Op, literal, rv), nil
-		}
-		return nil, notPredicate(rv)
+	if literal, ok := booleanLiteral(b.L); ok && rv != nil && !isBool(rv) && (b.Op != "XOR" || !literal) {
+		return besideLiteral(b.Op, literal, rv), nil
+	}
+	if rv, err = condition(rv); err != nil {
+		return nil, err
 	}
 	lb := boolOf(l)
 	rb := boolOf(rv)
@@ -94,11 +94,23 @@ func booleanLiteral(e Expr) (value, ok bool) {
 	return value, ok
 }
 
-// besideLiteral is the result of AND or OR for a literal and a value that is not
-// a BOOLEAN. Neo4j leaves out the literal if it cannot change the result, and
+// condition returns the BOOLEAN or null that a value stands for in a condition. A
+// list is true if it has elements.
+func condition(value any) (any, error) {
+	switch value := value.(type) {
+	case nil, bool:
+		return value, nil
+	case []any:
+		return len(value) > 0, nil
+	}
+	return nil, notPredicate(value)
+}
+
+// besideLiteral is the result of AND, OR or XOR for a literal and a value that is
+// not a BOOLEAN. Neo4j leaves out the literal if it cannot change the result, and
 // then does not look at the type of the value.
 func besideLiteral(operator string, literal bool, value any) any {
-	if literal == (operator == "AND") {
+	if operator == "XOR" || literal == (operator == "AND") {
 		return value
 	}
 	return literal
@@ -126,15 +138,11 @@ func boolOf(v any) *bool {
 }
 
 // boolVal coerces an evaluated expression to a boolean for WHERE, treating
-// null as false and rejecting non-boolean non-null values.
+// null as false.
 func boolVal(v any) (bool, error) {
-	if v == nil {
-		return false, nil
-	}
-	if b, ok := v.(bool); ok {
-		return b, nil
-	}
-	return false, notPredicate(v)
+	value, err := condition(v)
+	holds, _ := value.(bool)
+	return holds, err
 }
 
 // valuesEqual compares two values, treating numeric types as equal when
