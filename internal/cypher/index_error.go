@@ -14,6 +14,7 @@ const (
 	argumentErrorCode    = "Neo.ClientError.Statement.ArgumentError"
 	invalidArgumentsCode = "Neo.ClientError.General.InvalidArguments"
 	indexNotFoundCode    = "Neo.ClientError.Schema.IndexNotFound"
+	propertyNotFoundCode = "Neo.ClientError.Statement.PropertyNotFound"
 	typeErrorCode        = "Neo.ClientError.Statement.TypeError"
 )
 
@@ -61,8 +62,32 @@ func checkSearchedIndexes(g *graph.Graph, query *Query, params Params) error {
 			status := gqlstatus.New("22G03").Because("22N01", fmt.Sprintf("`%s`", search.clause.Binding), entity, bound)
 			return &IndexError{typeErrorCode, status.Cause.Code + ": " + status.Cause.Message, status}
 		}
+		if err := checkFilteredProperties(g.IndexCatalog(), search.clause); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// checkFilteredProperties checks that the vector index has the properties that
+// the filter of a SEARCH compares.
+func checkFilteredProperties(catalog *graph.IndexCatalog, search *SearchClause) error {
+	if search.Where == nil {
+		return nil
+	}
+	var missing string
+	index, _ := catalog.Vector(search.IndexName)
+	walk(search.Where, func(expr Expr) bool {
+		if property, ok := searchProperty(expr, search.Binding); ok && missing == "" && !slices.Contains(index.FilterProperties, property) {
+			missing = property
+		}
+		return missing == ""
+	})
+	if missing == "" {
+		return nil
+	}
+	status := gqlstatus.New("22ND3", missing, index.Name)
+	return &IndexError{propertyNotFoundCode, status.Code + ": " + status.Message, status}
 }
 
 // indexKind returns the type of an index, in lower case, and the entities that

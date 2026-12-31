@@ -66,7 +66,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"Cypher 25-only syntax under Cypher 5", "cypher: this syntax requires Cypher 25", "Neo.ClientError.Statement.SyntaxError"},
 		{"parameterized vector SEARCH index", "cypher: vector SEARCH index name cannot be a parameter", "Neo.ClientError.Statement.SyntaxError"},
 		{"path mode with legacy variable-length relationship", "cypher: explicit path modes cannot be used with variable-length relationships", "Neo.ClientError.Statement.SyntaxError"},
-		{"incompatible vector SEARCH filters", "cypher: invalid SEARCH vector WHERE predicate combination", "Neo.ClientError.Statement.SyntaxError"},
 		{"aggregate list type mismatch", "cypher: sum/avg require numeric values, got list", "Neo.ClientError.Statement.SyntaxError"},
 		{"syntax", "cypher: unexpected keyword RETURN", "Neo.ClientError.Statement.SyntaxError"},
 		{"undefined variable", "cypher: variable n not defined", "Neo.ClientError.Statement.SyntaxError"},

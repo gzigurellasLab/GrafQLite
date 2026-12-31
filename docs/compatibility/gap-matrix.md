@@ -5558,7 +5558,7 @@ Repeated same-direction bounds and exact-value-plus-range combinations map to
 Neo4j's syntax-error code; bounded ranges, separate properties, and intersecting
 `IN` predicates are checked locally and against Enterprise 2026.08.1 over Bolt
 (`TestSearchVectorFilterRejectsConflictingPredicates`,
-`cypher25_syntax_parity.py`). The focused `TestSearchVectorFilterRejectsConflictingPredicates|TestValidVectorSearchFilterConstraintBranches`
+`cypher25_syntax_parity.py`). The focused `TestSearchVectorFilterRejectsConflictingPredicates|TestSearchFilterConstraintBranches`
 selection measures 96.7% statement coverage for `execSearch` and 100% for
 `validVectorSearchFilter` and `addSearchPropertyConstraint`.
 Transactional-subquery retry backoff now polls the cooperative cancellation

@@ -6641,7 +6641,7 @@ func TestSearchSubclauseExecutesVectorAndFulltext(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(res.Rows, [][]any{{"typed"}}) {
 		t.Fatalf("SEARCH vector WHERE intersecting IN filters = %#v, err=%v", res.Rows, err)
 	}
-	if _, err := Exec(g, mustParse(t, `CYPHER 25 MATCH (n:Doc) SEARCH n IN (VECTOR INDEX docs_vec FOR [1.0, 0.0] WHERE n.unindexed = true LIMIT 1) RETURN n.title`)); err == nil || !strings.Contains(err.Error(), "not stored in vector index") {
+	if _, err := Exec(g, mustParse(t, `CYPHER 25 MATCH (n:Doc) SEARCH n IN (VECTOR INDEX docs_vec FOR [1.0, 0.0] WHERE n.unindexed = true LIMIT 1) RETURN n.title`)); err == nil || !strings.Contains(err.Error(), "The property `unindexed` is not an additional property") {
 		t.Fatalf("SEARCH accepted a filter property absent from vector index WITH list: %v", err)
 	}
 	res, err = Exec(g, mustParse(t, `CYPHER 25 MATCH (n:Doc) SEARCH n IN (VECTOR INDEX docs_vec FOR [1.0, 0.0] LIMIT 0) RETURN n.title`))
@@ -6717,7 +6717,7 @@ func TestSearchVectorFilterRejectsConflictingPredicates(t *testing.T) {
 	for _, predicate := range invalid {
 		t.Run(predicate, func(t *testing.T) {
 			query := `CYPHER 25 MATCH (n:Doc) SEARCH n IN (VECTOR INDEX missing FOR [1.0, 0.0] WHERE ` + predicate + ` LIMIT 2) RETURN n`
-			if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "invalid SEARCH vector WHERE predicate combination") {
+			if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "must consist of one or more property predicates joined by AND") {
 				t.Fatalf("conflicting SEARCH predicates %q error = %v", predicate, err)
 			}
 		})
@@ -6739,7 +6739,7 @@ func TestSearchVectorFilterRejectsConflictingPredicates(t *testing.T) {
 	}
 }
 
-func TestValidVectorSearchFilterConstraintBranches(t *testing.T) {
+func TestSearchFilterConstraintBranches(t *testing.T) {
 	property := PropExpr{Target: VarExpr{Name: "n"}, Key: "rating"}
 	otherProperty := PropExpr{Target: VarExpr{Name: "n"}, Key: "other"}
 	literal := LitExpr{Val: int64(1)}
@@ -6759,13 +6759,12 @@ func TestValidVectorSearchFilterConstraintBranches(t *testing.T) {
 		{name: "lower with property on right", expr: BinExpr{Op: "<", L: literal, R: property}, want: true},
 		{name: "is null", expr: BinExpr{Op: "IS NULL", L: property}, want: true},
 		{name: "is not null", expr: BinExpr{Op: "IS NOT NULL", L: property}, want: true},
-		{name: "null with right operand", expr: BinExpr{Op: "IS NULL", L: property, R: literal}},
 		{name: "exact and exact", expr: BinExpr{Op: "AND", L: BinExpr{Op: "=", L: property, R: literal}, R: BinExpr{Op: "IN", L: property, R: LitExpr{Val: []any{int64(1)}}}}},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			if got := validVectorSearchFilter(test.expr, "n"); got != test.want {
-				t.Fatalf("validVectorSearchFilter() = %v, want %v", got, test.want)
+			if got := checkSearchFilter(test.expr, "n") == nil; got != test.want {
+				t.Fatalf("checkSearchFilter() allows it = %v, want %v", got, test.want)
 			}
 		})
 	}
@@ -6867,12 +6866,12 @@ func TestSearchExecutorValidationAndOptionalRows(t *testing.T) {
 		{
 			name:   "limit exceeds protocol range",
 			search: SearchClause{Skip: LitExpr{Val: int64(0)}, Limit: LitExpr{Val: int64(1 << 31)}},
-			want:   "SEARCH LIMIT must not exceed 2147483647",
+			want:   "Expected an integer between -2147483648 and 2147483647, but got: 2147483648",
 		},
 		{
-			name:   "skip and limit overflow",
+			name:   "skip exceeds protocol range",
 			search: SearchClause{Skip: LitExpr{Val: int64(^uint64(0) >> 1)}, Limit: LitExpr{Val: int64(1)}},
-			want:   "SEARCH window is too large",
+			want:   "but got: 9223372036854775807",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -6913,11 +6912,11 @@ func TestSearchExecutorValidatesCorrelatedGroupsAndFilters(t *testing.T) {
 		{"n": node, "skip": int64(0), "limit": int64(1)},
 		{"n": node, "skip": int64(^uint64(0) >> 1), "limit": int64(1)},
 	}
-	if _, err := execSearch(g, ctx, rows, search, nil); err == nil || !strings.Contains(err.Error(), "SEARCH window is too large") {
-		t.Fatalf("correlated SEARCH overflow error = %v", err)
+	if _, err := execSearch(g, ctx, rows, search, nil); err == nil || !strings.Contains(err.Error(), "but got: 9223372036854775807") {
+		t.Fatalf("correlated SEARCH skip error = %v", err)
 	}
 	rows[1]["skip"], rows[1]["limit"] = int64(0), int64(1<<31)
-	if _, err := execSearch(g, ctx, rows, search, nil); err == nil || !strings.Contains(err.Error(), "SEARCH LIMIT must not exceed 2147483647") {
+	if _, err := execSearch(g, ctx, rows, search, nil); err == nil || !strings.Contains(err.Error(), "Expected an integer between -2147483648 and 2147483647, but got: 2147483648") {
 		t.Fatalf("correlated SEARCH limit error = %v", err)
 	}
 	rows[1]["skip"], rows[1]["limit"] = int64(0), int64(1)

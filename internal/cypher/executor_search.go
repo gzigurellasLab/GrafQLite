@@ -2,9 +2,11 @@ package cypher
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"sort"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -24,35 +26,13 @@ func execSearch(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, 
 	if search.Kind == "VECTOR" && search.Where != nil {
 		index, _ := g.IndexCatalog().Vector(indexName)
 		vectorFilterProperties = index.FilterProperties
-		allowed := make(map[string]bool, len(index.FilterProperties))
-		for _, property := range index.FilterProperties {
-			allowed[property] = true
-		}
-		var missing string
-		walk(search.Where, func(expr Expr) bool {
-			if property, ok := searchProperty(expr, search.Binding); ok && !allowed[property] {
-				missing = property
-				return false
-			}
-			return true
-		})
-		if missing != "" {
-			return nil, fmt.Errorf("cypher: SEARCH filter property %q is not stored in vector index %q; add it to the index WITH property list", missing, indexName)
-		}
 	}
-	skip, err := searchBoundInt(ctx, rows, search.Skip, "SEARCH SKIP")
-	if err != nil {
+	if _, err := searchBoundInt(ctx, rows, search.Skip, "SKIP"); err != nil {
 		return nil, err
 	}
-	limit, err := searchBoundInt(ctx, rows, search.Limit, "SEARCH LIMIT")
+	limit, err := searchBoundInt(ctx, rows, search.Limit, "LIMIT")
 	if err != nil {
 		return nil, err
-	}
-	if limit > 1<<31-1 {
-		return nil, fmt.Errorf("cypher: SEARCH LIMIT must not exceed 2147483647")
-	}
-	if skip > int(^uint(0)>>1)-limit {
-		return nil, fmt.Errorf("cypher: SEARCH window is too large")
 	}
 	type rankedRow struct {
 		row   row
@@ -111,19 +91,13 @@ func execSearch(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, 
 				return nil, invalid
 			}
 		}
-		groupSkip, err := searchBoundInt(ctx, []row{r}, search.Skip, "SEARCH SKIP")
+		groupSkip, err := searchBoundInt(ctx, []row{r}, search.Skip, "SKIP")
 		if err != nil {
 			return nil, err
 		}
-		groupLimit, err := searchBoundInt(ctx, []row{r}, search.Limit, "SEARCH LIMIT")
+		groupLimit, err := searchBoundInt(ctx, []row{r}, search.Limit, "LIMIT")
 		if err != nil {
 			return nil, err
-		}
-		if groupLimit > 1<<31-1 {
-			return nil, fmt.Errorf("cypher: SEARCH LIMIT must not exceed 2147483647")
-		}
-		if groupSkip > int(^uint(0)>>1)-groupLimit {
-			return nil, fmt.Errorf("cypher: SEARCH window is too large")
 		}
 		k := searchCandidateLimit(g, entity, groupSkip, groupLimit)
 		args, resultKey, err := searchArgs(entity, search, indexName, query, k, ctx, r)
@@ -331,12 +305,12 @@ func searchCandidateLimit(g *graph.Graph, entity any, skip, limit int) int {
 	return count + skip + limit
 }
 
-func searchBoundInt(ctx *EvalCtx, rows []row, expr Expr, name string) (int, error) {
+func searchBoundInt(ctx *EvalCtx, rows []row, expr Expr, keyword string) (int, error) {
 	if expr == nil {
-		if name == "SEARCH SKIP" {
+		if keyword == "SKIP" {
 			return 0, nil
 		}
-		return 0, fmt.Errorf("cypher: %s is required", name)
+		return 0, fmt.Errorf("cypher: SEARCH %s is required", keyword)
 	}
 	var base row
 	if len(rows) > 0 {
@@ -346,11 +320,21 @@ func searchBoundInt(ctx *EvalCtx, rows []row, expr Expr, name string) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	i, ok := v.(int64)
-	if !ok || i < 0 || uint64(i) > uint64(^uint(0)>>1) {
-		return 0, fmt.Errorf("cypher: %s must evaluate to a non-negative integer", name)
+	switch value := v.(type) {
+	case nil:
+		return 0, wrongValueType(nil, "INTEGER or FLOAT", "Expected a numeric value but got: NO_VALUE")
+	case int64:
+		if value > math.MaxInt32 {
+			return 0, &statusError{
+				argumentError("Expected an integer between %d and %d, but got: %d", math.MinInt32, math.MaxInt32, value),
+				gqlstatus.New("22003", value).Because("22N03", keyword, "INTEGER NOT NULL", 0, math.MaxInt32, value),
+			}
+		}
+		if value >= 0 {
+			return int(value), nil
+		}
 	}
-	return int(i), nil
+	return 0, wrongNumberOfRows(v)
 }
 
 func searchArgs(entity any, search *SearchClause, indexName string, query any, k int, ctx *EvalCtx, r row) ([]any, string, error) {

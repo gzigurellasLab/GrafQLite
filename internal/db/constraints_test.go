@@ -2969,7 +2969,7 @@ func TestFulltextAndVectorIndexDDLBindProcedures(t *testing.T) {
 	if err != nil || filtered.RowCount() != 1 || filtered.Rows[0][0] != "Graph search" {
 		t.Fatalf("vector SEARCH WITH property filter failed: result=%+v err=%v", filtered, err)
 	}
-	if _, err := d.Query(`CYPHER 25 MATCH (n:Doc) SEARCH n IN (VECTOR INDEX embeddings FOR [1.0, 0.0] WHERE n.unindexed = true LIMIT 1) RETURN n.title`); err == nil || !strings.Contains(err.Error(), "not stored in vector index") {
+	if _, err := d.Query(`CYPHER 25 MATCH (n:Doc) SEARCH n IN (VECTOR INDEX embeddings FOR [1.0, 0.0] WHERE n.unindexed = true LIMIT 1) RETURN n.title`); err == nil || !strings.Contains(err.Error(), "is not an additional property") {
 		t.Fatalf("vector SEARCH accepted a filter property absent from the index: %v", err)
 	}
 	if _, err := d.Query(`CREATE (:Article {title: "Graph article"})`); err != nil {
