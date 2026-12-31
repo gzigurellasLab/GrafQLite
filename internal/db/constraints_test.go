@@ -2439,7 +2439,7 @@ func TestShowYieldCanCallSystemReadOnlyProcedures(t *testing.T) {
 	}
 
 	components, err := d.Query(`SHOW DATABASES YIELD name CALL dbms.components() YIELD name AS component, edition RETURN name, component, edition`)
-	want = [][]any{{"gql", "gql", "community"}}
+	want = [][]any{{"gql", "Neo4j Kernel", "community"}}
 	if err != nil || !reflect.DeepEqual(components.Rows, want) {
 		t.Fatalf("SHOW DATABASES with dbms.components() = %#v, err=%v; want %#v", components, err, want)
 	}
