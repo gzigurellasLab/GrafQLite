@@ -763,7 +763,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case ParamExpr:
 		val, ok := c.params[v.Name]
 		if !ok {
-			return nil, &MissingParameterError{[]string{v.Name}}
+			return nil, NewMissingParameterError(c.params, v.Name)
 		}
 		return val, nil
 	case VarExpr:

@@ -103,6 +103,7 @@ var conditions = map[string]condition{
 	"42N47": {syntax, "invalid use of UNION and CALL IN TRANSACTIONS", "'CALL { ... } IN TRANSACTIONS' is not supported in '... UNION ...'."},
 	"42N58": {syntax, "unsupported use of nesting", "Nested 'CALL { ... } IN TRANSACTIONS is not supported."},
 	"42N7A": {syntax, "disjoint by requires concurrent transactions", "'DISJOINT BY' can only be used in 'CALL { ... } IN CONCURRENT TRANSACTIONS'."},
+	"42N81": {syntax, "missing request parameter", "Expected %s, but got %s."},
 	"42N7C": {syntax, "subquery in disjoint by expression", "'DISJOINT BY' expressions must not contain subquery expressions."},
 	"42N31": {syntax, "specified number out of range", "Expected '%s' to be %s in the range %v to %v but found %v."},
 	"42N38": {syntax, "duplicate return item name", "Return items must have unique names."},

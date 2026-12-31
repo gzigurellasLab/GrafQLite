@@ -706,7 +706,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		return nil, err
 	}
 	if missing := missingParameters(q, version, p); len(missing) != 0 && !q.Explain {
-		return nil, &MissingParameterError{missing}
+		return nil, NewMissingParameterError(p, missing...)
 	}
 	if err := checkSearchedIndexes(g, q, p); err != nil {
 		return nil, err

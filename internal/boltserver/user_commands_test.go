@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -57,7 +58,7 @@ func TestUserCommandErrors(t *testing.T) {
 		_, handled, err := server.executeAdminQueryWithParams(admin, test.query, params)
 		code, message := "", ""
 		if err != nil {
-			code, message = boltErrorCode(err), err.Error()
+			code, message = boltErrorCode(err), strings.TrimPrefix(err.Error(), "cypher: ")
 		}
 		if !handled || code != test.code || message != test.message {
 			t.Errorf("%s: handled %v, %s %q; want %s %q", test.query, handled, code, message, test.code, test.message)
