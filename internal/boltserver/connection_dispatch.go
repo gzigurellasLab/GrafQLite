@@ -314,7 +314,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	defer restoreDatabase()
 	query = command
-	cancel := &queryCancellation{limit: cs.timeLimit.Load()}
+	cancel := &queryCancellation{limit: cs.timeLimit.Load(), inbox: cs.inbox}
 	cs.queryCancel.Store(cancel)
 	defer cs.queryCancel.Store(nil)
 	params["__gql.cancel"] = cancel

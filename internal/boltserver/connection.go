@@ -56,10 +56,13 @@ func (s *Server) serveConn(conn net.Conn) {
 	cs.version = version
 	s.registerConnection(cs)
 
+	cs.inbox = newInbox()
+	defer cs.inbox.close()
+	go cs.inbox.read(r)
 	loggedIn := false
 	for {
-		msg, err := bolt.ReadMessage(r)
-		if err != nil {
+		msg := cs.inbox.next()
+		if msg == nil {
 			return
 		}
 		u := bolt.NewUnpacker(msg)
@@ -150,7 +153,10 @@ func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, ps *bolt.PackSt
 	if !known || cs.version.before(message.since) {
 		return false
 	}
-	if cs.failed && ps.Tag != msgReset {
+	if ps.Tag == msgReset && cs.inbox != nil {
+		cs.inbox.interrupts.Add(-1)
+	}
+	if (cs.failed || cs.inbox.interrupted()) && ps.Tag != msgReset {
 		s.sendIgnored(w)
 		return true
 	}
