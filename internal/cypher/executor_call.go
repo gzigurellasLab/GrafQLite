@@ -96,7 +96,8 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 		if err != nil || len(rows) == 0 {
 			return nil, err
 		}
-		return calls.run(rows)
+		rows, err = calls.run(rows)
+		return calls.currentRows(rows), err
 	}
 	if len(c.Clauses) > 0 {
 		if use, ok := c.Clauses[0].(UseClause); ok {
@@ -164,6 +165,7 @@ func runSubqueryClauses(g *graph.Graph, clauses []Clause, p Params, scope row) (
 		result, _, err := runSubqueryUnion(g, union, p, scope)
 		return result, err
 	}
+	p = withParam(p, innerRowsParam, true)
 	_, result, err = runClauses(g, planSubquery(g, clauses, p, scope), p, []row{scope})
 	if err == nil && endsInFinish(clauses) {
 		return nil, nil
@@ -185,7 +187,9 @@ func runSubqueryUnion(g *graph.Graph, union UnionClause, p Params, outer row) (*
 			result, err = runUseSubquery(g, p, part, use, outer)
 		} else {
 			input := subqueryInput(part, outer)
-			rows, result, err = runClauses(g, planSubquery(g, part.Clauses, p, input), paramsWithSubqueryImports(p, part.importedNames(outer)), []row{input})
+			params := paramsWithSubqueryImports(p, part.importedNames(outer))
+			params[innerRowsParam] = true
+			rows, result, err = runClauses(g, planSubquery(g, part.Clauses, p, input), params, []row{input})
 			if endsInFinish(part.Clauses) {
 				result = nil
 			}
@@ -322,6 +326,7 @@ func refreshTransactionalValue(value any, current *graph.Graph) any {
 			if latest := current.Node(entity.ID); latest != nil {
 				return latest
 			}
+			return &graph.Node{ID: entity.ID} // an earlier transaction has deleted it
 		}
 		return entity
 	case *graph.Relationship:
@@ -329,6 +334,7 @@ func refreshTransactionalValue(value any, current *graph.Graph) any {
 			if latest := current.Rel(entity.ID); latest != nil {
 				return latest
 			}
+			return &graph.Relationship{ID: entity.ID, Start: entity.Start, End: entity.End, Type: entity.Type}
 		}
 		return entity
 	case PathValue:

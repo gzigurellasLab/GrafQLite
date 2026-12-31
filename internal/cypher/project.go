@@ -54,7 +54,7 @@ func project(ctx *EvalCtx, rows []row, proj Projection) (*Result, error) {
 }
 
 func sanitizeVisibleValue(ctx *EvalCtx, value any) (any, error) {
-	if ctx == nil || ctx.entityPropertyAccessFilter == nil {
+	if ctx == nil || ctx.entityPropertyAccessFilter == nil || ctx.innerRows {
 		return value, nil
 	}
 	switch v := value.(type) {
@@ -203,10 +203,7 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 }
 
 // projectRowsForNext projects a RETURN into the table consumed by the next
-// Cypher 25 query part. Unlike WITH, NEXT exposes only returned columns; unlike
-// the final-result projector, it preserves values in executable form. Apply
-// the same entity-property redaction as a visible RETURN before those values
-// become inputs to later clauses.
+// Cypher 25 query part. Unlike WITH, NEXT exposes only returned columns.
 func projectRowsForNext(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 	cols, out, err := projectCore(ctx, rows, proj)
 	if err != nil {
@@ -216,11 +213,7 @@ func projectRowsForNext(ctx *EvalCtx, rows []row, proj Projection) ([]row, error
 	for _, projected := range out {
 		next := make(row, len(cols))
 		for index, column := range cols {
-			value, err := sanitizeVisibleValue(ctx, projected.vals[index])
-			if err != nil {
-				return nil, err
-			}
-			next[column] = value
+			next[column] = projected.vals[index]
 		}
 		if projected.aggCtx == nil {
 			copyCSVPlace(next, projected.src)

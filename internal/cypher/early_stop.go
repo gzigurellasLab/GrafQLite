@@ -13,9 +13,20 @@ const (
 	// which runClauses replaces with those after them.
 	enoughRowsParam   = "__gql.enoughRows"
 	boundColumnsParam = "__gql.boundColumns"
+	// innerRowsParam says that other clauses of the same query take the rows.
+	innerRowsParam = "__gql.innerRows"
 	// largestBatch limits the rows that wait for a filter that few of them pass.
 	largestBatch = 4096
 )
+
+func withParam(params Params, name string, value any) Params {
+	params = maps.Clone(params)
+	if params == nil {
+		params = Params{}
+	}
+	params[name] = value
+	return params
+}
 
 // firstRows returns the rows that a LIMIT needs, the number of clauses that
 // they come from, and the names of their variables. It runs the clauses before

@@ -15,6 +15,7 @@ func execConditional(g *graph.Graph, ctx *EvalCtx, params Params, rows []row, co
 		return nil, nil
 	}
 	columns := queryColumns(conditional.Branches[0].Query)
+	params = withParam(params, innerRowsParam, true)
 	var output []row
 	for _, input := range rows {
 		var selected *Query
@@ -83,13 +84,16 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 	}
 	needed, _ := p[enoughRowsParam].(int)
 	boundColumns, _ := p[boundColumnsParam].(*[]string)
-	if needed != 0 || boundColumns != nil {
+	_, innerRows := p[innerRowsParam]
+	if needed != 0 || boundColumns != nil || innerRows {
 		// They are for these clauses and not for the subqueries inside of them.
 		p = maps.Clone(p)
 		delete(p, enoughRowsParam)
 		delete(p, boundColumnsParam)
+		delete(p, innerRowsParam)
 	}
 	ctx := NewEvalCtx(g, p)
+	ctx.innerRows = innerRows
 	if boundColumns != nil {
 		ctx.boundCols = *boundColumns
 	}

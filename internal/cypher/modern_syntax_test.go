@@ -3446,8 +3446,8 @@ func TestRefreshTransactionalScopeUsesCurrentEntitiesRecursively(t *testing.T) {
 		t.Fatalf("refresh mutated the stale outer snapshot: node=%#v rel=%#v", oldNode.Props, oldRel.Props)
 	}
 	missing := refreshTransactionalValue(oldNode, graph.New())
-	if missing != oldNode {
-		t.Fatalf("deleted entity binding changed unexpectedly: %#v", missing)
+	if want := (&graph.Node{ID: oldNode.ID}); !reflect.DeepEqual(missing, want) {
+		t.Fatalf("a deleted node is %#v, want %#v", missing, want)
 	}
 }
 

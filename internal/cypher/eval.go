@@ -451,6 +451,10 @@ type EvalCtx struct {
 	// boundCols holds the column names of the current pipeline stage's binding, so a
 	// RETURN/WITH * can still declare its output columns when there are zero rows.
 	boundCols []string
+	// innerRows is set if other clauses of the same query take the rows. They
+	// need the entities themselves, to see later changes, and not copies with
+	// the properties that the user may read.
+	innerRows bool
 	// moreRows has the other input rows of a projection that groups them. It is
 	// nil if the projection has all its rows.
 	moreRows *rowBlocks
@@ -1086,12 +1090,12 @@ func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
 		if usesKeptVariables(sq.Clauses) {
 			params = paramsWithSubqueryImports(params, slices.Collect(maps.Keys(keptVariables(sq.Clauses, r))))
 		}
-		if sq.Kind != "count" && sq.Kind != "collect" {
-			params = maps.Clone(params)
-			if params == nil {
-				params = Params{}
-			}
-			params[enoughRowsParam] = 1
+		switch sq.Kind {
+		case "collect":
+			params = withParam(params, innerRowsParam, true)
+		case "count":
+		default:
+			params = withParam(params, enoughRowsParam, 1)
 		}
 		rows, final, err = runClauses(c.g, planSubquery(c.g, sq.Clauses, c.params, r), params, []row{cloneRow(r)})
 		n = len(rows)

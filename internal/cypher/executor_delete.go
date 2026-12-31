@@ -11,7 +11,7 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 			if err != nil {
 				return err
 			}
-			if tv == nil || it.RemoveProp && isDeletedEntity(tv) {
+			if tv == nil || it.RemoveProp && ignoresProperties(g, tv) {
 				continue
 			}
 			if it.RemoveProp {
@@ -46,7 +46,7 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				if !ok {
 					return notANode(tv)
 				}
-				if err := checkNotDeleted(n); err != nil {
+				if err := checkNodeExists(g, n); err != nil {
 					return err
 				}
 				if err := checkNodeWrite(ctx.params, "REMOVE LABEL", n.Labels, it.Labels...); err != nil {

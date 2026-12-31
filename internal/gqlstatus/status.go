@@ -188,6 +188,7 @@ var conditions = map[string]condition{
 	"42I05": {syntax, "invalid FIELDTERMINATOR", "The FIELDTERMINATOR specified for LOAD CSV can only be one character wide."},
 	"42I06": {syntax, "invalid input", "Invalid input '%s', expected: %s."},
 	"42I07": {syntax, "invalid integer literal", "The given %s literal '%s' is invalid."},
+	"50N00": {processing, "internal error", "Internal exception raised %s: %s"},
 	"50N10": {processing, "index drop failed", "Unable to drop '%s'."},
 	"50N11": {processing, "constraint creation failed", "Unable to create '%s'."},
 	"50N12": {processing, "constraint drop failed", "Unable to drop '%s'."},
