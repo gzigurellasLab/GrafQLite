@@ -7,6 +7,8 @@
 package grafqlite
 
 import (
+	"context"
+
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
@@ -195,18 +197,15 @@ func (d *DB) Query(query string) (Result, error) {
 
 // QueryParams executes a Cypher statement with named query parameters.
 func (d *DB) QueryParams(query string, params Params) (Result, error) {
-	values, err := engineParams(params)
-	if err != nil {
-		return Result{}, err
-	}
-	result, err := d.inner.QueryParams(query, values)
-	if err != nil {
-		return Result{}, queryError(err, query)
-	}
-	return Result{
-		Columns: append([]string(nil), result.Columns...),
-		Rows:    rowsOf(result),
-	}, nil
+	return d.QueryContext(context.Background(), query, params)
+}
+
+// QueryContext is QueryParams for a query that stops when the context ends. It
+// then returns an Error that wraps the error of the context.
+func (d *DB) QueryContext(ctx context.Context, query string, params Params) (Result, error) {
+	return runQuery(ctx, query, params, func(params cypher.Params) (*cypher.Result, error) {
+		return d.inner.QueryParams(query, params)
+	})
 }
 
 // Stats returns a point-in-time summary of the graph.

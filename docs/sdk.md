@@ -80,6 +80,51 @@ if errors.As(err, &failure) {
 `Causes` has the more specific GQL statuses. `Retryable()` tells whether the
 same work can succeed if it runs again, as after a conflict with another write.
 
+## Transactions
+
+`Transaction` runs a function in a transaction and commits it. An error or a
+panic rolls the transaction back.
+
+```go
+err := database.Transaction(ctx, func(tx *grafqlite.Tx) error {
+	result, err := tx.QueryParams(`MATCH (a:Account {id: $id}) SET a.locked = true RETURN a.balance`, params)
+	if err != nil {
+		return err
+	}
+	if len(result.Rows) == 0 || result.Rows[0][0].(int64) < amount {
+		return errNotEnough
+	}
+	_, err = tx.QueryParams(`MATCH (a:Account {id: $id}) SET a.balance = a.balance - $amount`, params)
+	return err
+})
+```
+
+- After a deadlock with another transaction, `Transaction` runs the function
+  again. The function must therefore have no other effects.
+- `Begin`, `Commit` and `Rollback` give the same control without a function.
+  Call `defer tx.Rollback()` after `Begin`; it does nothing after a commit.
+- An error of a query ends the transaction, as in Neo4j.
+- Only the transaction sees its changes until the commit. Each of its queries
+  sees what others have committed until then.
+- A query that writes to a node or relationship locks it until the end of the
+  transaction. Queries of others that write to it wait. A query that only reads
+  locks nothing: before you compute a new value from one that you have read,
+  write to the node, as `SET a.locked = true` does above.
+- Do not call `database.Query` for the same data while a transaction is open in
+  the same goroutine: it would wait for itself.
+
+## Time limits
+
+`QueryContext` and `Begin` take a context. Its end stops a running query, also
+one that waits for a lock. The error has a code of Neo4j and wraps
+`context.DeadlineExceeded` or `context.Canceled`.
+
+```go
+ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+defer cancel()
+result, err := database.QueryContext(ctx, `MATCH (n) RETURN count(n)`, nil)
+```
+
 ## User-defined functions
 
 Applications can register process-local scalar and aggregating Cypher functions
