@@ -656,7 +656,7 @@ type CaseWhen struct {
 type CaseComparator struct {
 	Op                     string
 	Value                  Expr
-	Type                   string
+	Type                   *ValueType
 	Labeled                *LabelExpr
 	NormalizationForm      string
 	NormalizationPredicate bool
@@ -744,7 +744,7 @@ type HasLabelExpr struct {
 // TypePredicate implements x IS [NOT] :: TYPE.
 type TypePredicate struct {
 	Value Expr
-	Type  string
+	Type  *ValueType
 	Not   bool
 }
 

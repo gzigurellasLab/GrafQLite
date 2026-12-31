@@ -128,6 +128,7 @@ var compoundTypes = map[string]bool{
 
 const (
 	afterType       = "'!', 'ARRAY', 'LIST', 'NOT NULL', 'OPTIONS', '|' or <EOF>"
+	afterValueType  = "" // the caller has the error for the next token
 	afterListedType = "'!', '>', 'ARRAY', 'LIST', 'NOT NULL' or '|'"
 )
 
@@ -155,6 +156,7 @@ func (p *parser) parsePropertyType(expected string) ([]propertyType, error) {
 	depth := p.depth
 	defer p.restoreDepth(depth)
 	p.deepen()
+	start := p.sourceOffset(p.pos)
 	var alternatives []propertyType
 	for {
 		if !p.atType(0) {
@@ -165,14 +167,28 @@ func (p *parser) parsePropertyType(expected string) ([]propertyType, error) {
 			return nil, err
 		}
 		alternatives = append(alternatives, next...)
+		if p.inTypePredicate && mixesNullability(alternatives) {
+			return nil, errorAt(start, "42N63", nil, "All types in a Closed Dynamic Union must be nullable, or be appended with `NOT NULL`")
+		}
 		if !p.at(tPipe) {
 			return normalizeType(alternatives), nil
 		}
 		if !p.atType(1) {
+			if expected == afterValueType {
+				return normalizeType(alternatives), nil
+			}
 			return nil, p.unexpected(expected)
 		}
 		p.pos++
 	}
+}
+
+// mixesNullability reports whether some alternatives accept null and some do
+// not. NOTHING goes with both.
+func mixesNullability(alternatives []propertyType) bool {
+	accepting := func(t propertyType) bool { return !t.notNull && t.name != "NOTHING" }
+	return slices.ContainsFunc(alternatives, accepting) &&
+		slices.ContainsFunc(alternatives, func(t propertyType) bool { return t.notNull })
 }
 
 // parseSingleType reads a type without | outside of brackets. ANY<...> has
@@ -186,9 +202,12 @@ func (p *parser) parseSingleType(expected string) ([]propertyType, error) {
 		switch {
 		case p.at(tBang) || p.wordAt(0, "not") && p.wordAt(1, "null"):
 			if len(alternatives) > 1 {
-				return nil, errors.New("cypher: Closed Dynamic Union Types can not be appended with `NOT NULL`, specify `NOT NULL` on all inner types instead.")
+				return nil, errorAt(p.sourceOffset(p.pos), "42I33", nil, "Closed Dynamic Union Types can not be appended with `NOT NULL`, specify `NOT NULL` on all inner types instead.")
 			}
 			if alternatives[0].notNull {
+				if expected == afterValueType {
+					return alternatives, nil
+				}
 				return nil, p.unexpected(expected)
 			}
 			if !p.takeWords("not", "null") {
@@ -278,7 +297,24 @@ func (p *parser) parseTypeArgument() ([]propertyType, error) {
 // parseVectorType reads <coordinate>(dimension) or (dimension, coordinate)
 // after VECTOR. Each part can be missing.
 func (p *parser) parseVectorType(expected string) (propertyType, error) {
+	if expected == afterValueType {
+		start := p.pos
+		vector, err := p.parseVectorType(afterType)
+		var placed *placedError
+		if errors.As(err, &placed) && placed.code == "51N26" {
+			return vector, err
+		}
+		if err != nil { // the '<' or '(' is not part of the type
+			p.pos = start
+			return propertyType{name: "VECTOR"}, nil
+		}
+		return vector, nil
+	}
 	vector := propertyType{name: "VECTOR"}
+	if at := p.pos + 1; p.at(tLt) && (p.wordAt(1, "float16") || p.wordAt(1, "bfloat16")) {
+		const types = "FLOAT16 and BFLOAT16 coordinate types"
+		return vector, errorAt(p.sourceOffset(at), "51N26", []any{types, types}, "The "+types+" are not supported.")
+	}
 	invalid := p.unexpected("'!', '(', '<', " + strings.TrimPrefix(expected, "'!', "))
 	var valid bool
 	if p.at(tLt) {

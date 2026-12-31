@@ -137,7 +137,7 @@ func (h *hintedElement) readPredicate(predicate Expr, negated bool) {
 			h.readPredicate(value.X, !negated)
 		}
 	case TypePredicate:
-		if !value.Not && !negated && strings.HasSuffix(strings.ToUpper(value.Type), "NOT NULL") {
+		if !value.Not && !negated && value.Type.rejectsNull() {
 			h.readProperty(value.Value)
 		}
 	case CallExpr:

@@ -239,7 +239,7 @@ func (p *parser) parsePredicate() (Expr, error) {
 func (p *parser) addIsNull(e Expr) (Expr, error) {
 	if p.at(tColon) && p.peekN(1).kind == tColon {
 		p.pos += 2
-		typ, err := p.parseTypePredicateType()
+		typ, err := p.parseValueType()
 		if err != nil {
 			return nil, err
 		}
@@ -257,7 +257,7 @@ func (p *parser) addIsNull(e Expr) (Expr, error) {
 			if _, err := p.expect(tColon, "':'"); err != nil {
 				return nil, err
 			}
-			typ, err := p.parseTypePredicateType()
+			typ, err := p.parseValueType()
 			if err != nil {
 				return nil, err
 			}
@@ -265,7 +265,7 @@ func (p *parser) addIsNull(e Expr) (Expr, error) {
 		}
 		if (p.at(tIdent) || p.at(tKeyword)) && strings.EqualFold(p.peek().text, "typed") {
 			p.pos++
-			typ, err := p.parseTypePredicateType()
+			typ, err := p.parseValueType()
 			if err != nil {
 				return nil, err
 			}
@@ -329,118 +329,6 @@ func (p *parser) addIsNull(e Expr) (Expr, error) {
 		return BinExpr{Op: op, L: e, R: nil}, nil
 	}
 	return e, nil
-}
-
-// parseTypePredicateType reads Cypher's compound type syntax after `IS ::`,
-// `IS TYPED`, or the shorthand `::` form.
-// Type expressions contain names, unions, generic angle brackets, and the
-// optional VECTOR dimension tuple. Other tokens belong to the surrounding
-// boolean/comparison expression and are left for its parser.
-func (p *parser) parseTypePredicateType() (string, error) {
-	if !(p.at(tIdent) || p.at(tKeyword)) {
-		return "", fmt.Errorf("cypher: expected type name at %s", p.peek().String())
-	}
-	start := p.peek().pos - len(p.peek().text)
-	end := p.peek().pos
-	angleDepth, parenDepth := 0, 0
-	vectorType := false
-	for !p.atEOF() {
-		t := p.peek()
-		switch t.kind {
-		case tIdent, tKeyword:
-			word := strings.ToUpper(t.text)
-			if angleDepth == 0 && parenDepth == 0 {
-				switch word {
-				case "AND", "OR", "XOR", "IN", "IS", "AS", "THEN", "ELSE", "END",
-					"CONTAINS", "STARTS", "ENDS", "WHERE", "ORDER", "SKIP", "LIMIT",
-					"RETURN", "UNWIND", "MATCH", "CREATE", "SET", "REMOVE", "DELETE",
-					"UNION", "CALL", "NEXT", "FILTER", "FOR", "LET", "FINISH":
-					return p.typePredicateSource(start, end)
-				case "WITH", "WITHOUT":
-					if !p.isTemporalZoneContinuation(start) {
-						return p.typePredicateSource(start, end)
-					}
-				case "NOT":
-					next := p.peekN(1)
-					if !(next.kind == tKeyword || next.kind == tIdent) || !strings.EqualFold(next.text, "NULL") {
-						return p.typePredicateSource(start, end)
-					}
-				}
-			}
-			if word == "VECTOR" {
-				vectorType = true
-			}
-		case tLt:
-			angleDepth++
-		case tGt:
-			if angleDepth == 0 {
-				return p.typePredicateSource(start, end)
-			}
-			angleDepth--
-		case tPipe, tBang:
-		case tLParen:
-			if !vectorType {
-				return p.typePredicateSource(start, end)
-			}
-			parenDepth++
-		case tRParen:
-			if parenDepth == 0 {
-				return p.typePredicateSource(start, end)
-			}
-			parenDepth--
-		case tComma:
-			if parenDepth == 0 {
-				return p.typePredicateSource(start, end)
-			}
-		case tNumber:
-			if parenDepth == 0 {
-				return p.typePredicateSource(start, end)
-			}
-		default:
-			return p.typePredicateSource(start, end)
-		}
-		end = t.pos
-		if t.text == "" {
-			// Punctuation tokens are emitted before the lexer advances; word
-			// tokens, by contrast, retain their end offset.
-			end++
-		}
-		p.pos++
-	}
-	return p.typePredicateSource(start, end)
-}
-
-func (p *parser) isTemporalZoneContinuation(typeStart int) bool {
-	if typeStart < 0 || typeStart > len(p.src) {
-		return false
-	}
-	base := strings.ToUpper(strings.TrimSpace(p.src[typeStart : p.peek().pos-len(p.peek().text)]))
-	if base != "TIME" && base != "TIMESTAMP" {
-		return false
-	}
-	next, zone := p.peekN(1), p.peekN(2)
-	return (next.kind == tKeyword || next.kind == tIdent) && strings.EqualFold(next.text, "TIME") &&
-		(zone.kind == tKeyword || zone.kind == tIdent) && strings.EqualFold(zone.text, "ZONE")
-}
-
-func (p *parser) typePredicateSource(start, end int) (string, error) {
-	if end <= start {
-		return "", fmt.Errorf("cypher: expected type name at %s", p.peek().String())
-	}
-	if end > len(p.src) {
-		return "", fmt.Errorf("cypher: invalid type expression")
-	}
-	typeName := strings.TrimSpace(p.src[start:end])
-	if err := validateCypherPredicateType(typeName); err != nil {
-		return "", fmt.Errorf("cypher: invalid type predicate: %w", err)
-	}
-	// Explicit VECTOR types were introduced with Cypher 25 in Neo4j 2025.10.
-	// Keep them out of the Cypher 5 grammar even when the operand is an
-	// ordinary list (where execution would otherwise quietly return false).
-	if strings.Contains(strings.ToUpper(typeName), "VECTOR") {
-		p.requiresCypher25 = true
-	}
-	return typeName, nil
 }
 
 func (p *parser) parseAdditive() (Expr, error) {
@@ -1079,7 +967,7 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 		if _, err := p.expect(tColon, "':'"); err != nil {
 			return CaseComparator{}, err
 		}
-		typ, err := p.parseTypePredicateType()
+		typ, err := p.parseValueType()
 		if err != nil {
 			return CaseComparator{}, err
 		}
@@ -1111,7 +999,7 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 					comparison.Op = "IS NOT TYPED"
 				}
 				p.pos++
-				typ, err := p.parseTypePredicateType()
+				typ, err := p.parseValueType()
 				if err != nil {
 					return CaseComparator{}, err
 				}
@@ -1127,7 +1015,7 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 				if _, err := p.expect(tColon, "':'"); err != nil {
 					return CaseComparator{}, err
 				}
-				typ, err := p.parseTypePredicateType()
+				typ, err := p.parseValueType()
 				if err != nil {
 					return CaseComparator{}, err
 				}

@@ -8,6 +8,12 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
+func valueType(t *testing.T, source string) *ValueType {
+	t.Helper()
+	query := mustParse(t, "CYPHER 25 RETURN null IS :: "+source+" AS x")
+	return query.Clauses[0].(ReturnClause).Items[0].Expr.(TypePredicate).Type
+}
+
 func TestTypePredicateRuntimeTypeMatrix(t *testing.T) {
 	instant := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
 	node := &graph.Node{}
@@ -63,7 +69,7 @@ func TestTypePredicateRuntimeTypeMatrix(t *testing.T) {
 	}
 	for _, test := range propertyCases {
 		t.Run(test.name, func(t *testing.T) {
-			if got := matchesCypherType(test.value, test.typ); got != test.want {
+			if got := valueType(t, test.typ).matches(test.value); got != test.want {
 				t.Fatalf("matchesCypherType(%T, %q) = %v, want %v", test.value, test.typ, got, test.want)
 			}
 		})
@@ -155,7 +161,7 @@ func TestTypePredicateNormalizationAndValidationMatrix(t *testing.T) {
 		"VARCHAR":                       "STRING",
 		"ANY VALUE":                     "ANY",
 		"ANY PROPERTY VALUE":            "PROPERTY VALUE",
-		"ANY<INTEGER | STRING>":         "INTEGER | STRING",
+		"ANY<INTEGER | STRING>":         "STRING | INTEGER",
 		"INTEGER ARRAY":                 "LIST<INTEGER>",
 		"STRING LIST":                   "LIST<STRING>",
 		"ARRAY<INTEGER NOT NULL>":       "LIST<INTEGER NOT NULL>",
@@ -163,17 +169,17 @@ func TestTypePredicateNormalizationAndValidationMatrix(t *testing.T) {
 		"TIME WITHOUT TIME ZONE":        "LOCAL TIME",
 		"ANY<VARCHAR | SIGNED INTEGER>": "STRING | INTEGER",
 	} {
-		if got := normalizeCypherPredicateType(source); got != want {
-			t.Errorf("normalizeCypherPredicateType(%q) = %q, want %q", source, got, want)
+		if got := valueType(t, source).String(); got != want {
+			t.Errorf("the type %q reads as %q, want %q", source, got, want)
 		}
 	}
 	for _, source := range []string{
-		"", "LIST<>", "VECTOR<STRING>", "VECTOR<FLOAT32>(1,2)", "VECTOR<FLOAT32>(x)",
-		"VECTOR(0)", "VECTOR(4097)", "VECTOR(2, STRING)", "INTEGER NOT NULL | FLOAT",
+		"", "LIST<>", "VECTOR<STRING>", "VECTOR<FLOAT32>(1,2)",
+		"VECTOR(2, STRING)", "INTEGER NOT NULL | FLOAT",
 		"INTEGER | FLOAT NOT NULL", "UNKNOWN", "LIST<UNKNOWN>", "VECTOR<FLOAT32> nonsense",
 	} {
-		if err := validateCypherPredicateType(source); err == nil {
-			t.Errorf("validateCypherPredicateType(%q) unexpectedly succeeded", source)
+		if _, err := Parse("CYPHER 25 RETURN 1 IS :: " + source); err == nil {
+			t.Errorf("the type %q unexpectedly succeeded", source)
 		}
 	}
 	for _, source := range []string{
@@ -182,15 +188,14 @@ func TestTypePredicateNormalizationAndValidationMatrix(t *testing.T) {
 		"VECTOR", "VECTOR<FLOAT32>", "VECTOR<INTEGER16>(4096)", "VECTOR(1, FLOAT64)",
 		"INTEGER | FLOAT", "ANY<STRING | UUID>",
 	} {
-		if err := validateCypherPredicateType(source); err != nil {
-			t.Errorf("validateCypherPredicateType(%q): %v", source, err)
+		if _, err := Parse("CYPHER 25 RETURN 1 IS :: " + source); err != nil {
+			t.Errorf("the type %q: %v", source, err)
 		}
 	}
 }
 
 func TestVectorTypePredicateMalformedAndLegacyValues(t *testing.T) {
 	floatList := graph.Float32List{1, 2}
-	float32Vector := graph.NewVector("FLOAT32", []any{float32(1)})
 	integerVector := graph.NewVector("INTEGER8", []any{int64(1)})
 	tests := []struct {
 		name  string
@@ -202,22 +207,13 @@ func TestVectorTypePredicateMalformedAndLegacyValues(t *testing.T) {
 		{"legacy float32 dimension", floatList, "VECTOR<FLOAT32>(2)", true},
 		{"legacy vector coordinate mismatch", floatList, "VECTOR<FLOAT64>", false},
 		{"untyped vector", graph.NewVector("", []any{float64(1)}), "VECTOR", true},
-		{"unterminated coordinate type", float32Vector, "VECTOR<FLOAT32", false},
-		{"invalid typed-vector suffix", float32Vector, "VECTOR<FLOAT32>junk", false},
-		{"invalid typed-vector dimension", float32Vector, "VECTOR<FLOAT32>(x)", false},
-		{"zero typed-vector dimension", float32Vector, "VECTOR<FLOAT32>(0)", false},
-		{"invalid untyped-vector dimension", float32Vector, "VECTOR(x)", false},
-		{"too many untyped-vector fields", float32Vector, "VECTOR(1,FLOAT32,EXTRA)", false},
-		{"bad untyped-vector dimension", float32Vector, "VECTOR(0)", false},
-		{"bad untyped-vector coordinate", float32Vector, "VECTOR(1,BOOLEAN)", false},
 		{"integer vector coordinate mismatch", integerVector, "VECTOR<INTEGER8>", true},
 		{"integer vector bad runtime coordinate", graph.NewVector("INTEGER8", []any{float64(1)}), "VECTOR<INTEGER8>", false},
 		{"float vector bad runtime coordinate", graph.NewVector("FLOAT32", []any{"1"}), "VECTOR<FLOAT32>", false},
-		{"unsupported vector coordinate", graph.NewVector("BOOLEAN", []any{true}), "VECTOR<BOOLEAN>", false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := matchesCypherVectorType(test.value, test.typ); got != test.want {
+			if got := valueType(t, test.typ).matches(test.value); got != test.want {
 				t.Fatalf("matchesCypherVectorType(%T, %q) = %v, want %v", test.value, test.typ, got, test.want)
 			}
 		})

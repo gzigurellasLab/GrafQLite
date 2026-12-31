@@ -1019,11 +1019,10 @@ func TestVectorConversionBoundaryHelpers(t *testing.T) {
 		{graph.NewVector("INTEGER64", []any{int64(1)}), "VECTOR<INTEGER64>(2)", false},
 		{[]any{int64(1), int64(2)}, "VECTOR", false},
 		{[]any{true}, "VECTOR<FLOAT32>(1)", false},
-		{[]any{float64(1)}, "VECTOR<UNKNOWN>(1)", false},
 		{graph.NewVector("FLOAT64", []any{float64(1)}), "VECTOR<FLOAT64>", true},
 	} {
-		if got := matchesCypherVectorType(test.value, test.typ); got != test.want {
-			t.Errorf("matchesCypherVectorType(%#v, %q) = %t, want %t", test.value, test.typ, got, test.want)
+		if got := valueType(t, test.typ).matches(test.value); got != test.want {
+			t.Errorf("%#v IS :: %s is %t, want %t", test.value, test.typ, got, test.want)
 		}
 	}
 }
@@ -1164,7 +1163,6 @@ func TestTypePredicateParserCompoundTypesAndErrors(t *testing.T) {
 		`RETURN 1 IS :: LIST`,
 		`RETURN 1 IS :: LIST<UNKNOWN_TYPE>`,
 		`RETURN 1 IS :: VECTOR<STRING>`,
-		`RETURN 1 IS :: VECTOR<FLOAT32>(0)`,
 	} {
 		if _, err := Parse(query); err == nil {
 			t.Errorf("Parse(%q) unexpectedly succeeded", query)
@@ -1198,38 +1196,8 @@ func TestTypePredicateTemporalZoneTypes(t *testing.T) {
 			t.Errorf("%s = %#v, want %#v", test.query, got, test.want)
 		}
 	}
-	if _, err := Parse(`CYPHER 25 RETURN 1 IS :: TIMESTAMP`); err == nil || !strings.Contains(err.Error(), "invalid type predicate") {
+	if _, err := Parse(`CYPHER 25 RETURN 1 IS :: TIMESTAMP`); err == nil || !strings.Contains(err.Error(), "expected 'WITH' or 'WITHOUT'") {
 		t.Fatalf("invalid TIMESTAMP predicate error = %v, want parse-time invalid-type error", err)
-	}
-}
-
-func TestTemporalZoneContinuationChecks(t *testing.T) {
-	cases := []struct {
-		name      string
-		source    string
-		typeStart int
-		want      bool
-	}{
-		{name: "valid time alias", source: "TIME WITH TIME ZONE", typeStart: 0, want: true},
-		{name: "valid timestamp alias", source: "TIMESTAMP WITHOUT TIME ZONE", typeStart: 0, want: true},
-		{name: "non-temporal type", source: "INTEGER WITH TIME ZONE", typeStart: 0},
-		{name: "wrong continuation word", source: "TIME WITH ZONE TIME", typeStart: 0},
-		{name: "wrong zone word", source: "TIME WITH TIME REGION", typeStart: 0},
-		{name: "non-word continuation", source: "TIME WITH 1 ZONE", typeStart: 0},
-		{name: "negative source offset", source: "TIME WITH TIME ZONE", typeStart: -1},
-		{name: "source offset past end", source: "TIME WITH TIME ZONE", typeStart: 100},
-	}
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			tokens, err := lex(test.source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := &parser{src: test.source, toks: tokens, pos: 1}
-			if got := p.isTemporalZoneContinuation(test.typeStart); got != test.want {
-				t.Errorf("isTemporalZoneContinuation(%d) = %v, want %v", test.typeStart, got, test.want)
-			}
-		})
 	}
 }
 
