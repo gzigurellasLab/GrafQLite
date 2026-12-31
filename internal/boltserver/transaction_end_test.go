@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/bolt"
 )
 
 // endlessQuery takes minutes and little memory.
@@ -106,4 +108,50 @@ func TestUserTerminatesTransaction(t *testing.T) {
 	client.expect(msgSuccess, msgBegin, map[string]any{})
 	terminate("currentQuery = ''")
 	client.wantFailure(code, endedByUser, msgRun, "RETURN 1", map[string]any{}, map[string]any{})
+}
+
+func TestTimeoutWhileClientReadsRows(t *testing.T) {
+	const code = "Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration"
+	client := dialBolt(t, newProtocolServer(t))
+	timeout, none, two := map[string]any{"tx_timeout": int64(200)}, map[string]any{}, map[string]any{"n": int64(2)}
+
+	client.expect(msgSuccess, msgRun, "UNWIND range(1, 5) AS i RETURN i", none, timeout)
+	client.expect(msgSuccess, msgPullAll, two)
+	time.Sleep(300 * time.Millisecond)
+	client.wantFailure(code, endedByTimeout, msgPullAll, two)
+	client.expect(msgSuccess, msgReset)
+
+	client.expect(msgSuccess, msgBegin, timeout)
+	client.run(msgSuccess, "UNWIND range(1, 5) AS i CREATE (n) RETURN i")
+	client.expect(msgSuccess, msgPullAll, two)
+	time.Sleep(300 * time.Millisecond)
+	client.wantFailure(code, endedByTimeout, msgPullAll, two)
+	client.expect(msgSuccess, msgReset)
+
+	// These rows are already stored, so there is nothing to end.
+	client.expect(msgSuccess, msgRun, "UNWIND range(1, 5) AS i CREATE (n) RETURN i", none, timeout)
+	time.Sleep(300 * time.Millisecond)
+	client.expect(msgSuccess, msgPullAll, two)
+}
+
+func TestResetWhileRowsAreSent(t *testing.T) {
+	client := dialBolt(t, newProtocolServer(t))
+	client.run(msgSuccess, "UNWIND range(1, 300000) AS i RETURN i, 'some text to make the rows longer'")
+	client.send(msgPullAll, map[string]any{"n": int64(-1)})
+	client.send(msgReset)
+	rows := 0
+	for {
+		message, err := bolt.ReadMessage(client.reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message[1] == msgIgnored {
+			break
+		}
+		if message[1] != msgRecord {
+			t.Fatalf("got 0x%02X after %d rows, want IGNORED", message[1], rows)
+		}
+		rows++
+	}
+	client.wantAnswers(msgSuccess)
 }
