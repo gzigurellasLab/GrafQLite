@@ -673,7 +673,7 @@ func (p *parser) parsePrimary() (Expr, error) {
 		case "all", "any", "none", "single":
 			// These are keywords (UNION ALL) but also predicate functions.
 			name := strings.ToLower(t.text)
-			if p.peekN(1).kind == tLParen {
+			if p.atPredicateCall() {
 				p.pos++
 				return p.parsePredCall(name)
 			}

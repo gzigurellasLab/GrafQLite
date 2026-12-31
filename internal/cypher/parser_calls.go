@@ -156,6 +156,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 	}
 
 	c := CallClause{Proc: name, Args: args, ArgsProvided: argsProvided, at: p.sourceOffset(first)}
+	p.follow("'YIELD'")
 	if p.atKw("yield") {
 		if err := p.parseYield(&c); err != nil {
 			return nil, err

@@ -198,6 +198,7 @@ func (p *parser) parseAllReduce() (Expr, error) {
 // parsePredCall parses all/any/none/single(x IN list WHERE pred). The
 // opening '(' must be next in the stream.
 func (p *parser) parsePredCall(name string) (Expr, error) {
+	start := p.sourceOffset(p.pos - 1)
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return nil, err
 	}
@@ -213,15 +214,16 @@ func (p *parser) parsePredCall(name string) (Expr, error) {
 		return nil, err
 	}
 	pc := PredCallExpr{Name: name, Var: v, List: list}
-	if p.atKw("where") {
+	switch {
+	case p.atKw("where"):
 		p.pos++
-		w, err := p.parseExpr()
-		if err != nil {
+		if pc.Where, err = p.parseExpr(); err != nil {
 			return nil, err
 		}
-		pc.Where = w
-	} else {
-		return nil, fmt.Errorf("cypher: %s(...) requires a WHERE predicate", name)
+	case p.at(tPipe):
+		return nil, p.wrongInput("an expression")
+	case p.at(tRParen):
+		return nil, errorAt(start, "42N70", []any{name}, name+"(...) requires a WHERE predicate")
 	}
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 // parseSubquerySuffix reads IN TRANSACTIONS and its options, which can have any
 // order.
 func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
+	p.follow("'IN'")
 	if !p.atKw("in") {
 		return c, nil
 	}

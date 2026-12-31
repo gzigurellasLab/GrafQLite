@@ -176,6 +176,9 @@ func checkConclusion(clauses []Clause) error {
 		if last.yieldAt != 0 {
 			return unfinishedShow(clauses, last.yieldAt)
 		}
+		if last.page != "" {
+			name = last.page
+		}
 	case UseClause:
 		name = "USE GRAPH"
 	case WhereClause:

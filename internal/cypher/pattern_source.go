@@ -27,6 +27,15 @@ type patternWriter struct {
 	out    strings.Builder
 	// addLength writes the length 1 for a relationship that has none.
 	addLength bool
+	// neverRepeated writes {0} for each quantifier.
+	neverRepeated bool
+}
+
+// emptyPatternText writes a pattern of which every part is repeated 0 times.
+func emptyPatternText(source string, tokens []token) string {
+	w := &patternWriter{source: source, tokens: tokens, neverRepeated: true}
+	w.pattern()
+	return w.out.String()
 }
 
 func (w *patternWriter) peek(ahead int) token {
@@ -102,6 +111,13 @@ func (w *patternWriter) group() {
 }
 
 func (w *patternWriter) quantifier() {
+	if w.neverRepeated {
+		written := w.out.String()
+		defer func() {
+			w.out.Reset()
+			w.out.WriteString(written + "{0}")
+		}()
+	}
 	switch {
 	case w.at(0, tPlus), w.at(0, tStar):
 		w.write()
@@ -138,7 +154,9 @@ func (w *patternWriter) relationship() string {
 	before := w.out
 	w.out = strings.Builder{}
 	incoming := w.next().kind == tArrowL
-	if w.at(0, tLBracket) {
+	if w.at(0, tLBracket) && w.at(1, tRBracket) {
+		w.pos += 2
+	} else if w.at(0, tLBracket) {
 		w.element(tRBracket)
 	} else if w.addLength {
 		w.out.WriteString("[*1..1]")

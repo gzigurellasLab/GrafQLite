@@ -330,6 +330,7 @@ type ReturnClause struct {
 type WithClause struct {
 	Projection
 	yieldAt sourceOffset // of the YIELD that ORDER BY and others belong to, see parseShowClause
+	page    string       // the first word of a clause such as ORDER BY that has no WITH
 }
 
 // UnwindClause expands a list into one row per element.
@@ -504,6 +505,7 @@ type Pattern struct {
 	Prefix                *Pattern // linear pattern immediately before a quantified path group
 	Where                 Expr     // predicate on a parenthesized path pattern
 	Reversed              bool     // set by the planner: the query has the elements in the opposite order
+	mayBeEmpty            error    // for a MATCH, if every part can be repeated 0 times
 }
 
 // QuantifiedPattern represents a repeated parenthesized path pattern such as
