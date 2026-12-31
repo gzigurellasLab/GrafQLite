@@ -1,6 +1,10 @@
 package boltserver
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/errorcode"
+)
 
 func TestErrorMessagesDoNotNameAPackage(t *testing.T) {
 	address, _ := startServer(t)
@@ -22,7 +26,7 @@ func TestErrorMessagesDoNotNameAPackage(t *testing.T) {
 		"Expected: a value":                   "Expected: a value",
 		"graph: node 7 not found, cypher: no": "node 7 not found, cypher: no",
 	} {
-		if got := boltFailureMessage(message); got != want {
+		if got := errorcode.Message(message); got != want {
 			t.Errorf("message %q, want %q", got, want)
 		}
 	}
