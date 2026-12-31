@@ -36,7 +36,7 @@ func TestSyntaxErrorsShowTheQueryOfTheUser(t *testing.T) {
 		"RETURN 1 +": "Invalid input '': expected an expression (line 1, column 11 (offset: 10))\n\"RETURN 1 +\"\n           ^",
 		// The server reads parts of these in queries of its own.
 		"SHOW INDEXES YIELD name RETURN name +": "Invalid input '': expected an expression (line 1, column 38 (offset: 37))\n\"SHOW INDEXES YIELD name RETURN name +\"\n                                      ^",
-		"SHOW TRANSACTIONS 'a' +":               "Invalid input ')': expected an expression",
+		"SHOW TRANSACTIONS 'a' +":               "Invalid input '': expected an expression (line 1, column 24 (offset: 23))\n\"SHOW TRANSACTIONS 'a' +\"\n                        ^",
 	} {
 		if got := runForError(t, driver, "", query).Msg; got != want {
 			t.Errorf("%s: message %q, want %q", query, got, want)

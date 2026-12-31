@@ -2,20 +2,19 @@ package db
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 var showConstraintHeadRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|NODE(?:\s+PROPERTY)?\s+UNIQUE(?:NESS)?|REL(?:ATIONSHIP)?\s+(?:PROPERTY\s+)?UNIQUE(?:NESS)?|(?:PROPERTY\s+)?UNIQUE(?:NESS)?|NODE(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|REL(?:ATIONSHIP)?(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|(?:PROPERTY\s+)?EXIST(?:ENCE)?|NODE\s+PROPERTY\s+TYPE|REL(?:ATIONSHIP)?\s+PROPERTY\s+TYPE|PROPERTY\s+TYPE|NODE\s+KEY|REL(?:ATIONSHIP)?\s+KEY|KEY)\s+)?CONSTRAINTS?\b(.*)$`)
 var invalidShowConstraintFilterRE = regexp.MustCompile(`(?is)^\s*SHOW\s+.+\s+CONSTRAINTS?\b`)
 var showUnionYieldRE = regexp.MustCompile(`(?is)\bYIELD\b`)
 var showUnionYieldStarRE = regexp.MustCompile(`(?is)\bYIELD\s+\*`)
-var quotedTransactionIDListRE = regexp.MustCompile(`(?is)^\s*(?:'(?:''|[^'])*'|"(?:""|[^"])*")(?:\s*,\s*(?:'(?:''|[^'])*'|"(?:""|[^"])*"))*\s*$`)
 
 // showCommandText removes the comments of a command, and the version before a
 // SHOW command, which goes to the parameters.
@@ -97,12 +96,17 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		}
 		return d.showTable(DatabaseTable(statuses, command, version), command.Noun(), tail, p)
 	}
-	if result, handled, err := d.queryShowTransactionsSelector(src, p); handled || err != nil {
-		return result, handled, err
-	}
-	if match := showTransactionsRE.FindStringSubmatch(src); match != nil {
-		transactions := d.showTransactions(p)
-		return d.showTable(transactions, "TRANSACTIONS", match[1], p)
+	if showTransactionsRE.MatchString(src) {
+		names, tail, err := cypher.SelectedNames(src, p)
+		if err != nil {
+			return nil, true, err
+		}
+		shown := p
+		if names != nil {
+			shown = maps.Clone(p)
+			shown[SelectedTransactionsParam] = names
+		}
+		return d.showTable(d.showTransactions(shown), "TRANSACTIONS", tail, p)
 	}
 	return nil, false, nil
 }
@@ -111,7 +115,7 @@ var (
 	showIndexesRE      = regexp.MustCompile(`(?is)^SHOW\s+(?:(FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEXES\b(.*)$`)
 	showFunctionsRE    = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS\b(?:\s+EXECUTABLE\b(?:\s+BY\s+CURRENT\s+USER\b)?)?(.*)$`)
 	showProceduresRE   = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES\b(?:\s+EXECUTABLE\b(?:\s+BY\s+CURRENT\s+USER\b)?)?(.*)$`)
-	showTransactionsRE = regexp.MustCompile(`(?is)^SHOW\s+TRANSACTIONS\b(.*)$`)
+	showTransactionsRE = regexp.MustCompile(`(?is)^SHOW\s+TRANSACTIONS\b`)
 )
 
 // showTable returns the default columns of the table with this name, or all
@@ -180,181 +184,6 @@ func DefaultShowView(table *cypher.Result, noun string) *cypher.Result {
 		result.RawRows = append(result.RawRows, values)
 	}
 	return result
-}
-
-func (d *DB) queryShowTransactionsSelector(query string, params cypher.Params) (*cypher.Result, bool, error) {
-	ids, suffix, selected, err := ResolveShowTransactionSelector(query, params)
-	if err != nil || !selected {
-		return nil, selected, err
-	}
-	filtered := make(cypher.Params, len(params)+2)
-	for key, value := range params {
-		filtered[key] = value
-	}
-	filtered["__gql.transactionIDs"] = ids
-	filtered["__gql.transactionIDsSpecified"] = true
-	base := d.showTransactions(filtered)
-	if suffix == "" {
-		return DefaultShowView(base, "TRANSACTIONS"), true, nil
-	}
-	result, handled, err := ShowAdminPipelineWithExecutor("SHOW TRANSACTIONS "+suffix, "SHOW TRANSACTIONS YIELD ", base, d.queryParamsWithInitialVariables, params)
-	return result, handled, err
-}
-
-// ResolveShowTransactionSelector evaluates the optional transaction-ID
-// expression in a SHOW TRANSACTIONS command. It is exported for the Bolt
-// authorization adapter, which must apply ID selection before filtering rows
-// and projecting only fields the caller is allowed to see.
-func ResolveShowTransactionSelector(query string, params cypher.Params) (ids []string, suffix string, selected bool, err error) {
-	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-	if !strings.HasPrefix(strings.ToUpper(trimmed), "SHOW TRANSACTION") {
-		return nil, "", false, nil
-	}
-	headEnd := len("SHOW TRANSACTION")
-	if len(trimmed) > headEnd && (trimmed[headEnd] == 'S' || trimmed[headEnd] == 's') {
-		headEnd++
-	}
-	if headEnd < len(trimmed) && isAdminWordByte(trimmed[headEnd]) {
-		return nil, "", false, nil
-	}
-	rest := strings.TrimSpace(trimmed[headEnd:])
-	if rest == "" {
-		return nil, "", false, nil
-	}
-	cut := len(rest)
-	for _, keyword := range []string{"YIELD", "WHERE", "RETURN", "ORDER", "SKIP", "LIMIT"} {
-		if offset := adminTopLevelWordOffset(rest, keyword); offset >= 0 && offset < cut {
-			cut = offset
-		}
-	}
-	spec := strings.TrimSpace(rest[:cut])
-	suffix = strings.TrimSpace(rest[cut:])
-	if spec == "" {
-		return nil, suffix, false, nil
-	}
-	selectorExpression := spec
-	if strings.Contains(spec, ",") && quotedTransactionIDListRE.MatchString(spec) {
-		// Neo4j also accepts the legacy comma-separated quoted-ID form outside
-		// a list literal. Normalize it to the expression form for evaluation.
-		selectorExpression = "[" + spec + "]"
-	}
-	parsed, parseErr := cypher.Parse("RETURN (" + selectorExpression + ") AS __gql_transaction_selector")
-	if parseErr != nil {
-		return nil, "", true, parseErr
-	}
-	result, evalErr := cypher.ExecParams(graph.New(), parsed, params)
-	if evalErr != nil {
-		return nil, "", true, evalErr
-	}
-	if result == nil || len(result.Rows) == 0 || len(result.Rows[0]) == 0 {
-		return []string{}, suffix, true, nil
-	}
-	version, _ := params[cypher.CypherVersionParam].(string)
-	ignoreNull := strings.HasPrefix(strings.TrimSpace(version), "25")
-	ids, idErr := showTransactionIDsFromValue(result.Rows[0][0], ignoreNull)
-	if idErr != nil {
-		return nil, "", true, idErr
-	}
-	return ids, suffix, true, nil
-}
-
-func showTransactionIDsFromValue(value any, ignoreNull bool) ([]string, error) {
-	if value == nil {
-		if ignoreNull {
-			return []string{}, nil
-		}
-		return nil, fmt.Errorf("transaction IDs must be strings or a list of strings")
-	}
-	items, isList := value.([]any)
-	if !isList {
-		if stringItems, ok := value.([]string); ok {
-			items = make([]any, len(stringItems))
-			for index, item := range stringItems {
-				items[index] = item
-			}
-			isList = true
-		}
-	}
-	if !isList {
-		id, ok := value.(string)
-		if !ok || id == "" {
-			return nil, fmt.Errorf("transaction IDs must be strings")
-		}
-		return []string{id}, nil
-	}
-	ids := make([]string, 0, len(items))
-	for _, item := range items {
-		if item == nil && ignoreNull {
-			continue
-		}
-		id, ok := item.(string)
-		if !ok || id == "" {
-			return nil, fmt.Errorf("transaction IDs must be strings")
-		}
-		ids = append(ids, id)
-	}
-	return ids, nil
-}
-
-func adminTopLevelWordOffset(source, word string) int {
-	var quote byte
-	paren, bracket, brace := 0, 0, 0
-	for index := 0; index < len(source); index++ {
-		ch := source[index]
-		if quote != 0 {
-			if ch == quote {
-				if index+1 < len(source) && source[index+1] == quote {
-					index++
-				} else {
-					quote = 0
-				}
-			} else if ch == '\\' && quote != '`' && index+1 < len(source) {
-				index++
-			}
-			continue
-		}
-		if ch == '\'' || ch == '"' || ch == '`' {
-			quote = ch
-			continue
-		}
-		if ch == '/' && index+1 < len(source) && source[index+1] == '/' {
-			for index < len(source) && source[index] != '\n' {
-				index++
-			}
-			continue
-		}
-		if ch == '/' && index+1 < len(source) && source[index+1] == '*' {
-			index += 2
-			for index+1 < len(source) && !(source[index] == '*' && source[index+1] == '/') {
-				index++
-			}
-			index++
-			continue
-		}
-		switch ch {
-		case '(':
-			paren++
-		case ')':
-			paren--
-		case '[':
-			bracket++
-		case ']':
-			bracket--
-		case '{':
-			brace++
-		case '}':
-			brace--
-		}
-		if paren != 0 || bracket != 0 || brace != 0 || index+len(word) > len(source) || !strings.EqualFold(source[index:index+len(word)], word) {
-			continue
-		}
-		if index == 0 || isCypherSpace(source[index-1]) {
-			if index+len(word) == len(source) || isCypherSpace(source[index+len(word)]) {
-				return index
-			}
-		}
-	}
-	return -1
 }
 
 // ShowUnionParts returns the SHOW commands that a UNION combines, or nil for

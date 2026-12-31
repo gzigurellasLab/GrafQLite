@@ -2562,7 +2562,7 @@ func TestShowTransactionsFiltersByTransactionID(t *testing.T) {
 				"connectTime":  "2026-01-01T00:00:00Z",
 			},
 		},
-		"__gql.transactionIDs": []string{"gql-transaction-bolt-peer"},
+		SelectedTransactionsParam: []any{"gql-transaction-bolt-peer"},
 	}
 	res := d.showTransactions(params)
 	if res.RowCount() != 1 || res.Rows[0][1] != "gql-transaction-bolt-peer" {
