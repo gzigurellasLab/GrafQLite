@@ -183,7 +183,7 @@ func fnSplit(args []any) (any, error) {
 	var parts []string
 	switch delimiters := args[1].(type) {
 	case string:
-		parts = strings.Split(s, delimiters)
+		parts = splitText(s, []string{delimiters})
 	case []any:
 		values := make([]string, len(delimiters))
 		for index, delimiter := range delimiters {
@@ -193,9 +193,9 @@ func fnSplit(args []any) (any, error) {
 			}
 			values[index] = value
 		}
-		parts = splitStringByAny(s, values)
+		parts = splitText(s, values)
 	case []string:
-		parts = splitStringByAny(s, delimiters)
+		parts = splitText(s, delimiters)
 	default:
 		return nil, needsText(args[1])
 	}
@@ -206,35 +206,40 @@ func fnSplit(args []any) (any, error) {
 	return out, nil
 }
 
-func splitStringByAny(input string, delimiters []string) []string {
-	if len(delimiters) == 0 {
-		return []string{input}
+// splitText splits the text at each delimiter. Where several match, the first
+// in the list counts. An empty delimiter also splits the rest into characters
+// and leaves out the empty parts between the other delimiters.
+func splitText(input string, delimiters []string) []string {
+	characters := slices.Contains(delimiters, "")
+	if input == "" {
+		return []string{""}
 	}
-	if len(delimiters) == 1 && delimiters[0] == "" {
-		return strings.Split(input, "")
+	if characters && slices.Contains(delimiters, input) {
+		return []string{"", ""}
 	}
 	var parts []string
 	start := 0
-	for start <= len(input) {
-		matchAt, matchDelimiter := len(input)+1, ""
-		for _, delimiter := range delimiters {
-			if delimiter == "" {
-				continue
+	for at := 0; at < len(input); {
+		found := slices.IndexFunc(delimiters, func(delimiter string) bool {
+			return delimiter != "" && strings.HasPrefix(input[at:], delimiter)
+		})
+		_, size := utf8.DecodeRuneInString(input[at:])
+		switch {
+		case found >= 0:
+			if !characters {
+				parts = append(parts, input[start:at])
 			}
-			index := strings.Index(input[start:], delimiter)
-			if index < 0 {
-				continue
-			}
-			index += start
-			if index < matchAt || index == matchAt && len(delimiter) > len(matchDelimiter) {
-				matchAt, matchDelimiter = index, delimiter
-			}
+			at += len(delimiters[found])
+			start = at
+		case characters:
+			parts = append(parts, input[at:at+size])
+			at += size
+		default:
+			at += size
 		}
-		if matchAt > len(input) {
-			return append(parts, input[start:])
-		}
-		parts = append(parts, input[start:matchAt])
-		start = matchAt + len(matchDelimiter)
+	}
+	if !characters {
+		parts = append(parts, input[start:])
 	}
 	return parts
 }
