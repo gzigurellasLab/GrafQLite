@@ -677,12 +677,17 @@ func (p *parser) atIsBeforeLabels() bool {
 	return !strings.EqualFold(p.peekN(1).text, "is") || endsElement(2)
 }
 
-// parseIsLabels parses the label expression after IS, which cannot use ':'
-// between the labels.
+// parseIsLabels parses IS and a label expression.
 func (p *parser) parseIsLabels() (LabelExpr, error) {
 	if err := p.expectKw("is"); err != nil {
 		return LabelExpr{}, err
 	}
+	return p.parseLabelsAfterIs()
+}
+
+// parseLabelsAfterIs parses the label expression after IS, which cannot use ':'
+// between the labels.
+func (p *parser) parseLabelsAfterIs() (LabelExpr, error) {
 	previous := p.colonEndsLabels
 	p.colonEndsLabels = true
 	defer func() { p.colonEndsLabels = previous }()

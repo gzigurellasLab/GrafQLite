@@ -263,7 +263,18 @@ func (p *parser) addIsNull(e Expr) (Expr, error) {
 			}
 			return TypePredicate{Value: e, Type: typ, Not: neg}, nil
 		}
-		if (p.at(tIdent) || p.at(tKeyword)) && strings.EqualFold(p.peek().text, "typed") {
+		if neg && p.labelsAfterIs(0) {
+			// IS NOT and labels negates the whole label expression.
+			p.requiresCypher25 = true
+			names := len(p.names)
+			labels, err := p.parseLabelOr()
+			if err != nil {
+				return nil, err
+			}
+			p.decideNames(names, labelOrTypeName, e)
+			return LabeledExpr{Value: e, Expr: labels, Not: true}, nil
+		}
+		if p.atWord("typed") {
 			p.pos++
 			typ, err := p.parseValueType()
 			if err != nil {
@@ -306,18 +317,6 @@ func (p *parser) addIsNull(e Expr) (Expr, error) {
 			}
 			p.decideNames(names, labelOrTypeName, e)
 			return LabeledExpr{Value: e, Expr: labels, Not: neg}, nil
-		}
-		if neg && !p.atKw("null") {
-			// Cypher also accepts the shorter `value IS NOT labelExpression`
-			// spelling as a whole-expression negation of the label predicate.
-			p.requiresCypher25 = true
-			names := len(p.names)
-			labels, err := p.parseLabelOr()
-			if err != nil {
-				return nil, err
-			}
-			p.decideNames(names, labelOrTypeName, e)
-			return LabeledExpr{Value: e, Expr: labels, Not: true}, nil
 		}
 		if err := p.expectKw("null"); err != nil {
 			return nil, err
@@ -601,21 +600,26 @@ func (p *parser) checkNumericParameter(name string) error {
 // atIsLabelPredicate reports whether IS starts a label predicate such as
 // `n IS Person`, and not IS NULL, IS TYPED or IS NORMALIZED.
 func (p *parser) atIsLabelPredicate() bool {
-	if !p.atKw("is") {
-		return false
+	return p.atKw("is") && p.peekN(1).kind != tColon && p.labelsAfterIs(1)
+}
+
+// labelsAfterIs reports whether labels are at the offset, after IS or IS NOT.
+// A word such as TYPED is a label if what it needs does not follow.
+func (p *parser) labelsAfterIs(offset int) bool {
+	word, next := p.peekN(offset), p.peekN(offset+1)
+	if word.kind != tIdent && word.kind != tKeyword || word.quoted {
+		return true
 	}
-	switch next := p.peekN(1); next.kind {
-	case tColon:
-		return false
-	case tKeyword, tIdent:
-		switch strings.ToUpper(next.text) {
-		case "NULL", "NOT", "NORMALIZED", "LABELED":
-			return next.kind != tKeyword
-		case "TYPED":
-			return false
-		case "NFC", "NFD", "NFKC", "NFKD":
-			return !strings.EqualFold(p.peekN(2).text, "normalized")
-		}
+	inExpression := next.kind == tPipe && p.pos+offset+1 != p.resultAt || next.kind == tAmp
+	ends := inExpression || p.endsOperand(offset+1) && !(next.kind == tColon && p.peekN(offset+2).kind == tColon) &&
+		!(next.kind == tPercent && p.endsOperand(offset+2)) // IS NOT :: INTEGER and IS NOT %
+	switch strings.ToUpper(word.text) {
+	case "NULL", "NORMALIZED":
+		return p.cypherVersion == "25" && inExpression
+	case "NOT", "TYPED", "LABELED":
+		return p.cypherVersion == "25" && ends
+	case "NFC", "NFD", "NFKC", "NFKD":
+		return !p.wordAt(offset+1, "normalized")
 	}
 	return true
 }
@@ -905,8 +909,12 @@ func (p *parser) parseCase() (Expr, error) {
 		for {
 			comparison := CaseComparator{Op: "="}
 			var err error
+			names := len(p.names)
 			if c.Operand != nil && isExtendedCaseComparatorStart(p) {
 				comparison, err = p.parseCaseComparator()
+				if comparison.Labeled != nil {
+					p.decideNames(names, labelOrTypeName, c.Operand)
+				}
 			} else {
 				if c.Operand != nil {
 					p.follow(p.caseOperators()...)
@@ -959,15 +967,31 @@ func isExtendedCaseComparatorStart(p *parser) bool {
 	}
 	switch {
 	case p.at(tColon):
-		return true
+		return p.cypherVersion == "25" || p.peekN(1).kind == tColon
 	case p.atKw("starts"), p.atKw("ends"):
 		return p.wordAt(1, "with")
 	case p.atKw("is"):
-		return !p.isOperandBefore(1)
+		return !p.isVariableIs()
 	case p.atKw("in"), p.atKw("contains"):
 		return p.cypherVersion == "25" && !p.isOperandBefore(1)
 	}
 	return false
+}
+
+// isVariableIs reports whether IS is a variable in the WHEN of a CASE.
+func (p *parser) isVariableIs() bool {
+	next := p.peekN(1)
+	switch next.kind {
+	case tColon:
+		return p.peekN(2).kind != tColon
+	case tPlus, tMinus, tLBracket, tLBrace:
+		return true
+	case tPercent, tKeyword:
+		if p.cypherVersion == "25" && p.endsOperand(2) {
+			return false // a label expression
+		}
+	}
+	return p.isOperandBefore(1)
 }
 
 // isOperandBefore reports whether a word such as IN is a variable in the WHEN
@@ -1003,9 +1027,12 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 		p.skipComparison()
 	case tColon:
 		p.pos++
-		if _, err := p.expect(tColon, "':'"); err != nil {
-			return CaseComparator{}, err
+		if !p.at(tColon) {
+			p.requiresCypher25 = true
+			labels, err := p.parseLabelOr()
+			return CaseComparator{Op: "IS LABELED", Labeled: &labels}, err
 		}
+		p.pos++
 		typ, err := p.parseValueType()
 		if err != nil {
 			return CaseComparator{}, err
@@ -1022,11 +1049,20 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 			comparison.Op = strings.ToUpper(p.next().text)
 		} else if p.atKw("is") {
 			p.pos++
-			if p.atKw("not") {
+			if p.atKw("not") && !p.labelsAfterIs(0) {
 				comparison.Negated = true
 				p.pos++
 			}
 			switch {
+			case p.cypherVersion == "25" && !p.at(tColon) && p.labelsAfterIs(0):
+				p.requiresCypher25 = true
+				comparison.Op = "IS LABELED"
+				if comparison.Negated {
+					comparison.Op = "IS NOT LABELED"
+				}
+				labels, err := p.parseLabelsAfterIs()
+				comparison.Labeled = &labels
+				return comparison, err
 			case p.atKw("null"):
 				comparison.Op = "IS NULL"
 				if comparison.Negated {

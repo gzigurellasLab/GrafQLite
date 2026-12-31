@@ -4939,7 +4939,11 @@ func TestExtendedSimpleCaseComparatorEdges(t *testing.T) {
 		`CYPHER 25 RETURN CASE 1 WHEN STARTS 'x' THEN true ELSE false END`,
 		`CYPHER 25 RETURN CASE 1 WHEN < THEN true ELSE false END`,
 	} {
-		if _, err := Parse(invalid); err == nil {
+		query, err := Parse(invalid)
+		if err == nil {
+			_, err = Exec(g, query)
+		}
+		if err == nil {
 			t.Errorf("accepted malformed extended CASE comparator %q", invalid)
 		}
 	}
