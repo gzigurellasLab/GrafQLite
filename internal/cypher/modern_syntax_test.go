@@ -1109,18 +1109,6 @@ func TestCypher25NamespacedStringFunctions(t *testing.T) {
 }
 
 func TestRegexExpressionsUseNeo4jLookaroundAndCaptureSemantics(t *testing.T) {
-	translated, groups := translateJavaRegexGroups(`(?<word>foo)\k<word>`)
-	if translated != `(foo)\1` || groups["word"] != 1 {
-		t.Fatalf("Java named-group translation = %q, %#v", translated, groups)
-	}
-	compiled, err := compileCypherRegex(`(?<word>foo)\k<word>`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	matched, err := compiled.MatchString("foofoo")
-	if err != nil || !matched {
-		t.Fatalf("Java named backreference direct match = %t, %v", matched, err)
-	}
 	query := `CYPHER 25 RETURN 'neo4j' =~ 'neo(?<=neo)4j' AS lookbehind,
 		'foofoo' =~ '(?<word>foo)\\k<word>' AS namedBackreference,
 		'prefix-neo4j-suffix' =~ 'neo.*' AS rejectsPartialMatch,
