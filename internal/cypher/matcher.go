@@ -5596,13 +5596,17 @@ func relMatches(r *graph.Relationship, re RelElem, row row, ctx *EvalCtx) bool {
 	return relMatchesProperties(r, re, row, ctx)
 }
 
+// usedInMatch tells whether an earlier pattern of the MATCH has the
+// relationship in this row.
+func (c *EvalCtx) usedInMatch(r row, id uint64) bool {
+	used, _ := r[matchUsedRelationshipsBinding].(map[uint64]struct{})
+	_, exists := used[id]
+	return exists && !c.repeatableElements
+}
+
 func relMatchesTypeAndAccess(r *graph.Relationship, re RelElem, row row, ctx *EvalCtx) bool {
-	if !ctx.repeatableElements {
-		if used, ok := row[matchUsedRelationshipsBinding].(map[uint64]struct{}); ok {
-			if _, exists := used[r.ID]; exists {
-				return false
-			}
-		}
+	if ctx.usedInMatch(row, r.ID) {
+		return false
 	}
 	if re.Where != nil && re.Var != "" {
 		row = cloneRow(row)
