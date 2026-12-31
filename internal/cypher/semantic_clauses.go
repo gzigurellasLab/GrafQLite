@@ -534,10 +534,12 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 			return err
 		}
 		var names []string
-		last := part.Clauses[len(part.Clauses)-1]
-		if returned, ok := last.(ReturnClause); ok {
+		switch last := part.Clauses[len(part.Clauses)-1].(type) {
+		case ConditionalClause:
 			names = subqueryOutputNames(part.Clauses)
-			if returned.Star {
+		case ReturnClause:
+			names = subqueryOutputNames(part.Clauses)
+			if last.Star {
 				for name := range scope.vars {
 					if !s.has(name) && !isUnnamed(name) && !slices.Contains(names, name) {
 						names = append(names, name)

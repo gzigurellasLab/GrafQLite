@@ -472,7 +472,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 	if p.toks[start].kind != tLParen {
 		p.readExpression(start, start, e)
 	}
-	if _, isVariable := e.(VarExpr); isVariable && p.at(tLBrace) && p.toks[p.pos-1].kind != tRParen {
+	if _, isVariable := e.(VarExpr); isVariable && p.at(tLBrace) && p.toks[p.pos-1].kind != tRParen && start+1 != p.afterUse {
 		brace := p.pos
 		if e, err = p.parseMapProjection(e); err != nil {
 			return nil, err
