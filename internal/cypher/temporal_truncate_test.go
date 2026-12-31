@@ -855,7 +855,6 @@ func TestTruncateTemporalValues(t *testing.T) {
 		{"date.truncate('day', 5)", "ProcedureCallFailed"},
 		{"date.truncate('day', '2020-01-01')", "ProcedureCallFailed"},
 		{"date.truncate('day', duration('P1D'))", "ProcedureCallFailed"},
-		{"date.truncate('day')", "2026-12-30"},
 		{"date.truncate('day', null, null)", "ProcedureCallFailed"},
 		{"date.truncate('day', null, {a:1})", "ProcedureCallFailed"},
 		{"date.truncate('abc', null)", "ProcedureCallFailed"},
@@ -874,7 +873,6 @@ func TestTruncateTemporalValues(t *testing.T) {
 		{"localdatetime.truncate('day', 5)", "ProcedureCallFailed"},
 		{"localdatetime.truncate('day', '2020-01-01')", "ProcedureCallFailed"},
 		{"localdatetime.truncate('day', duration('P1D'))", "ProcedureCallFailed"},
-		{"localdatetime.truncate('day')", "2026-12-30T00:00:00"},
 		{"localdatetime.truncate('day', null, null)", "ProcedureCallFailed"},
 		{"localdatetime.truncate('day', null, {a:1})", "ProcedureCallFailed"},
 		{"localdatetime.truncate('abc', null)", "ProcedureCallFailed"},
@@ -1000,6 +998,7 @@ func TestTruncateNeedsKnownUnitsAndIntegers(t *testing.T) {
 		"datetime.truncate('day', date('2020-01-01'), {timezone: null})": "TypeError",
 		"date.truncate('day') = date()":                                  "true",
 		"date(datetime.truncate('day')) = date()":                        "true",
+		"localdatetime.truncate('day') = localdatetime({date: date()})":  "true",
 	} {
 		if got := temporalOutcome(t, expression); got != want {
 			t.Errorf("%s: got %s, want %s", expression, got, want)
