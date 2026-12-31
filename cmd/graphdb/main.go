@@ -20,7 +20,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -359,11 +358,7 @@ func cmdServe(args []string) {
 	memlimit.Start()
 	needAtLeastArgs(args, 1)
 	dbPath := args[0]
-	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile, err := parseServeOptions(args[1:])
-	if err != nil {
-		fatal(err)
-	}
-	webEnabled, webPort, webListen, err := parseWebOptions(args[1:])
+	options, err := parseServeOptions(args[1:])
 	if err != nil {
 		fatal(err)
 	}
@@ -373,8 +368,8 @@ func cmdServe(args []string) {
 	}
 	defer d.Close()
 	var srv *boltserver.Server
-	users := configuredUsers(user, password, readerUser, readerPassword, writerUser, writerPassword)
-	if err := validateServeSecurity(listen, users); err != nil {
+	users := options.users()
+	if err := validateServeSecurity(options.listen, users); err != nil {
 		fatal(err)
 	}
 	if len(users) != 0 {
@@ -382,26 +377,15 @@ func cmdServe(args []string) {
 	} else {
 		srv = boltserver.NewServer(d, "GrafQLite 1.0")
 	}
-	addr := net.JoinHostPort(listen, port)
-	var ln net.Listener
-	if certFile != "" {
-		tlsConfig, reloadTLS, err := newReloadableTLSConfig(certFile, keyFile)
-		if err != nil {
-			fatal(err)
-		}
-		srv.SetTLSReloader(reloadTLS)
-		ln, err = tls.Listen("tcp", addr, tlsConfig)
-	} else {
-		ln, err = net.Listen("tcp", addr)
-	}
+	ln, err := options.openListener(srv)
 	if err != nil {
 		fatal(err)
 	}
-	if webEnabled {
-		if err := validateWebSecurity(webListen); err != nil {
+	if options.web {
+		if err := validateWebSecurity(options.webListen); err != nil {
 			fatal(err)
 		}
-		webLn, err := net.Listen("tcp", net.JoinHostPort(webListen, webPort))
+		webLn, err := net.Listen("tcp", net.JoinHostPort(options.webListen, options.webPort))
 		if err != nil {
 			fatal(fmt.Errorf("start web UI: %w", err))
 		}
@@ -418,41 +402,6 @@ func cmdServe(args []string) {
 	if err := srv.Serve(ln); err != nil {
 		fatal(err)
 	}
-}
-
-func parseWebOptions(args []string) (enabled bool, port, listen string, err error) {
-	port, listen = "8080", "127.0.0.1"
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--web":
-			enabled = true
-		case "--web-port":
-			if i+1 >= len(args) {
-				return false, "", "", fmt.Errorf("missing value for --web-port")
-			}
-			enabled, port = true, args[i+1]
-			i++
-		case "--web-listen":
-			if i+1 >= len(args) {
-				return false, "", "", fmt.Errorf("missing value for --web-listen")
-			}
-			enabled, listen = true, args[i+1]
-			i++
-		case "--port", "-p", "--listen", "--user", "--password",
-			"--reader-user", "--reader-password", "--writer-user", "--writer-password",
-			"--tls-cert", "--tls-key":
-			if i+1 >= len(args) {
-				return false, "", "", fmt.Errorf("missing value for %s", args[i])
-			}
-			i++
-		default:
-			return false, "", "", fmt.Errorf("unknown flag %q", args[i])
-		}
-	}
-	if err := validatePort("--web-port", port); err != nil {
-		return false, "", "", err
-	}
-	return enabled, port, listen, nil
 }
 
 func validateWebSecurity(listen string) error {
@@ -472,7 +421,7 @@ func cmdServeRoot(args []string) {
 	memlimit.Start()
 	needAtLeastArgs(args, 1)
 	root := args[0]
-	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile, err := parseServeOptions(args[1:])
+	options, err := parseServeOptions(args[1:])
 	if err != nil {
 		fatal(err)
 	}
@@ -482,8 +431,8 @@ func cmdServeRoot(args []string) {
 	}
 	defer m.Close()
 	var srv *boltserver.Server
-	users := configuredUsers(user, password, readerUser, readerPassword, writerUser, writerPassword)
-	if err := validateServeSecurity(listen, users); err != nil {
+	users := options.users()
+	if err := validateServeSecurity(options.listen, users); err != nil {
 		fatal(err)
 	}
 	if len(users) != 0 {
@@ -491,18 +440,7 @@ func cmdServeRoot(args []string) {
 	} else {
 		srv = boltserver.NewServerWithManager(m, "GrafQLite 1.0")
 	}
-	addr := net.JoinHostPort(listen, port)
-	var ln net.Listener
-	if certFile != "" {
-		tlsConfig, reloadTLS, err := newReloadableTLSConfig(certFile, keyFile)
-		if err != nil {
-			fatal(err)
-		}
-		srv.SetTLSReloader(reloadTLS)
-		ln, err = tls.Listen("tcp", addr, tlsConfig)
-	} else {
-		ln, err = net.Listen("tcp", addr)
-	}
+	ln, err := options.openListener(srv)
 	if err != nil {
 		fatal(err)
 	}
@@ -510,146 +448,6 @@ func cmdServeRoot(args []string) {
 	if err := srv.Serve(ln); err != nil {
 		fatal(err)
 	}
-}
-
-func parseServeOptions(args []string) (port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile string, err error) {
-	port, listen = "7687", "127.0.0.1"
-	user, password = os.Getenv("GQL_BOLT_USERNAME"), os.Getenv("GQL_BOLT_PASSWORD")
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--port", "-p":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			port, i = value, next
-		case "--listen":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			listen, i = value, next
-		case "--user":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			user, i = value, next
-		case "--password":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			password, i = value, next
-		case "--reader-user":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			readerUser, i = value, next
-		case "--reader-password":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			readerPassword, i = value, next
-		case "--writer-user":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			writerUser, i = value, next
-		case "--writer-password":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			writerPassword, i = value, next
-		case "--tls-cert":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			certFile, i = value, next
-		case "--tls-key":
-			value, next, valueErr := requiredFlagValue(args, i)
-			if valueErr != nil {
-				return "", "", "", "", "", "", "", "", "", "", valueErr
-			}
-			keyFile, i = value, next
-		case "--web-port", "--web-listen":
-			// These belong to the optional HTTP listener. Consume their
-			// values here so the legacy Bolt options that follow remain
-			// order-independent; parseWebOptions validates them separately.
-			if i+1 >= len(args) {
-				return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("missing value for %s", args[i])
-			}
-			i++
-		case "--web":
-			// Parsed separately by parseWebOptions.
-		default:
-			return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("unknown flag %q", args[i])
-		}
-	}
-	if (user == "") != (password == "") {
-		return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("--user and --password must be supplied together")
-	}
-	if (readerUser == "") != (readerPassword == "") {
-		return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("--reader-user and --reader-password must be supplied together")
-	}
-	if (writerUser == "") != (writerPassword == "") {
-		return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("--writer-user and --writer-password must be supplied together")
-	}
-	if (certFile == "") != (keyFile == "") {
-		return "", "", "", "", "", "", "", "", "", "", fmt.Errorf("--tls-cert and --tls-key must be supplied together")
-	}
-	if err := validatePort("--port", port); err != nil {
-		return "", "", "", "", "", "", "", "", "", "", err
-	}
-	return port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile, nil
-}
-
-func requiredFlagValue(args []string, index int) (string, int, error) {
-	if index+1 >= len(args) {
-		return "", index, fmt.Errorf("missing value for %s", args[index])
-	}
-	return args[index+1], index + 1, nil
-}
-
-func validatePort(flag, value string) error {
-	port, err := strconv.Atoi(value)
-	if err != nil || port < 0 || port > 65535 {
-		return fmt.Errorf("%s must be an integer between 0 and 65535, got %q", flag, value)
-	}
-	return nil
-}
-
-func configuredUsers(user, password, readerUser, readerPassword, writerUser, writerPassword string) map[string]boltserver.User {
-	users := make(map[string]boltserver.User)
-	addConfiguredUser := func(name, pass, role string) {
-		if name == "" {
-			return
-		}
-		current, exists := users[name]
-		if !exists {
-			current.Password = pass
-		}
-		// A principal may be configured through more than one role flag. Keep
-		// the first password and compose capabilities instead of replacing the
-		// previously configured role.
-		for _, existingRole := range current.Roles {
-			if existingRole == role {
-				users[name] = current
-				return
-			}
-		}
-		current.Roles = append(current.Roles, role)
-		users[name] = current
-	}
-	addConfiguredUser(user, password, "admin")
-	addConfiguredUser(readerUser, readerPassword, "reader")
-	addConfiguredUser(writerUser, writerPassword, "writer")
-	return users
 }
 
 func validateServeSecurity(listen string, users map[string]boltserver.User) error {

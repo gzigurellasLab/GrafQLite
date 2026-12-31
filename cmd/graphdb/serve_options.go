@@ -1,0 +1,125 @@
+package main
+
+import (
+	"crypto/tls"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
+)
+
+// serveOptions are the flags of serve and serve-root.
+type serveOptions struct {
+	port, listen               string
+	user, password             string
+	readerUser, readerPassword string
+	writerUser, writerPassword string
+	certFile, keyFile          string
+	web                        bool
+	webPort, webListen         string
+}
+
+func parseServeOptions(args []string) (serveOptions, error) {
+	options := serveOptions{
+		port: "7687", listen: "127.0.0.1",
+		user: os.Getenv("GQL_BOLT_USERNAME"), password: os.Getenv("GQL_BOLT_PASSWORD"),
+		webPort: "8080", webListen: "127.0.0.1",
+	}
+	values := map[string]*string{
+		"--port": &options.port, "-p": &options.port, "--listen": &options.listen,
+		"--user": &options.user, "--password": &options.password,
+		"--reader-user": &options.readerUser, "--reader-password": &options.readerPassword,
+		"--writer-user": &options.writerUser, "--writer-password": &options.writerPassword,
+		"--tls-cert": &options.certFile, "--tls-key": &options.keyFile,
+		"--web-port": &options.webPort, "--web-listen": &options.webListen,
+	}
+	for i := 0; i < len(args); i++ {
+		flag := args[i]
+		if flag == "--web" {
+			options.web = true
+			continue
+		}
+		value, known := values[flag]
+		if !known {
+			return serveOptions{}, fmt.Errorf("unknown flag %q", flag)
+		}
+		if i++; i == len(args) {
+			return serveOptions{}, fmt.Errorf("missing value for %s", flag)
+		}
+		*value = args[i]
+		if flag == "--web-port" || flag == "--web-listen" {
+			options.web = true
+		}
+	}
+	return options, options.check()
+}
+
+func (o serveOptions) check() error {
+	for _, pair := range []struct{ first, firstValue, second, secondValue string }{
+		{"--user", o.user, "--password", o.password},
+		{"--reader-user", o.readerUser, "--reader-password", o.readerPassword},
+		{"--writer-user", o.writerUser, "--writer-password", o.writerPassword},
+		{"--tls-cert", o.certFile, "--tls-key", o.keyFile},
+	} {
+		if (pair.firstValue == "") != (pair.secondValue == "") {
+			return fmt.Errorf("%s and %s must be supplied together", pair.first, pair.second)
+		}
+	}
+	if err := validatePort("--port", o.port); err != nil {
+		return err
+	}
+	return validatePort("--web-port", o.webPort)
+}
+
+func validatePort(flag, value string) error {
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("%s must be an integer between 0 and 65535, got %q", flag, value)
+	}
+	return nil
+}
+
+// users returns the principals of the options with their roles.
+func (o serveOptions) users() map[string]boltserver.User {
+	users := make(map[string]boltserver.User)
+	addConfiguredUser := func(name, pass, role string) {
+		if name == "" {
+			return
+		}
+		current, exists := users[name]
+		if !exists {
+			current.Password = pass
+		}
+		// A principal may be configured through more than one role flag. Keep
+		// the first password and compose capabilities instead of replacing the
+		// previously configured role.
+		for _, existingRole := range current.Roles {
+			if existingRole == role {
+				users[name] = current
+				return
+			}
+		}
+		current.Roles = append(current.Roles, role)
+		users[name] = current
+	}
+	addConfiguredUser(o.user, o.password, "admin")
+	addConfiguredUser(o.readerUser, o.readerPassword, "reader")
+	addConfiguredUser(o.writerUser, o.writerPassword, "writer")
+	return users
+}
+
+// openListener opens the Bolt listener, with TLS if the options have a certificate.
+func (o serveOptions) openListener(srv *boltserver.Server) (net.Listener, error) {
+	address := net.JoinHostPort(o.listen, o.port)
+	if o.certFile == "" {
+		return net.Listen("tcp", address)
+	}
+	config, reload, err := newReloadableTLSConfig(o.certFile, o.keyFile)
+	if err != nil {
+		return nil, err
+	}
+	srv.SetTLSReloader(reload)
+	return tls.Listen("tcp", address, config)
+}
