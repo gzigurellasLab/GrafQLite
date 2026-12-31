@@ -204,11 +204,6 @@ func LockAcquisitionTimeout() time.Duration {
 	return 0
 }
 
-var statsState = struct {
-	sync.RWMutex
-	collecting bool
-}{collecting: false}
-
 func statsGraphCounts(tx *Tx) map[string]any {
 	type relationshipCounts struct {
 		total  int64

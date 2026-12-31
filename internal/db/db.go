@@ -98,28 +98,29 @@ const walSegmentBytes int64 = 1 << 20 // rotate WAL segments at ~1 MiB
 // WAL, then atomically publishes the new committed version — giving writers linearizability and readers
 // snapshot isolation.
 type DB struct {
-	ds             storeBackend
-	databaseName   string
-	accessMu       sync.RWMutex
-	readOnly       atomic.Bool
-	constraintsMu  sync.RWMutex
-	constraints    []uniqueConstraint
-	indexes        []propertyIndex
-	lookupIndexes  []propertyIndex
-	fulltext       []graph.FulltextIndex
-	vector         []graph.VectorIndex
-	tokens         *tokenCatalog
-	known          knownNames
-	catalog        *graph.IndexCatalog
-	graphType      graphTypeCatalog
-	migrations     appliedMigrations
-	schemaStore    schemaStore
-	info           DatabaseInfo
-	started        time.Time
-	commitMu       sync.Mutex // held during a commit, after constraintsMu
-	writeLocks     *writeLocks
-	planCacheMu    sync.RWMutex
-	explainedPlans map[string]struct{}
+	ds              storeBackend
+	databaseName    string
+	accessMu        sync.RWMutex
+	readOnly        atomic.Bool
+	constraintsMu   sync.RWMutex
+	constraints     []uniqueConstraint
+	indexes         []propertyIndex
+	lookupIndexes   []propertyIndex
+	fulltext        []graph.FulltextIndex
+	vector          []graph.VectorIndex
+	tokens          *tokenCatalog
+	known           knownNames
+	catalog         *graph.IndexCatalog
+	graphType       graphTypeCatalog
+	migrations      appliedMigrations
+	schemaStore     schemaStore
+	info            DatabaseInfo
+	started         time.Time
+	commitMu        sync.Mutex // held during a commit, after constraintsMu
+	writeLocks      *writeLocks
+	queryStatistics cypher.QueryStatistics // see db.stats.collect
+	planCacheMu     sync.RWMutex
+	explainedPlans  map[string]struct{}
 }
 
 // Open opens (or creates) the database rooted at path, backed by the default in-memory storage engine.

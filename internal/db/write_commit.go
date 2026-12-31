@@ -194,6 +194,11 @@ func CheckWorkingQuery(query *cypher.Query) error {
 // transaction has changed and what others have committed until now. It adds to
 // params what belongs to the transaction.
 func (d *DB) RunWorking(txn *WorkingTxn, query *cypher.Query, src string, params cypher.Params) (*cypher.Result, error) {
+	return d.collectStatistics(src, params, func() (*cypher.Result, error) { return d.runWorking(txn, query, src, params) })
+}
+
+func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params cypher.Params) (*cypher.Result, error) {
+	params[cypher.QueryStatisticsParam] = &d.queryStatistics
 	params[cypher.TransactionTimeParam] = txn.StartedAt
 	params[cypher.DatabaseTransactionIDParam] = txn.transactionID
 	params[cypher.CreateTokenParam] = d.CreateToken

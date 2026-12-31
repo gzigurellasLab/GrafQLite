@@ -775,7 +775,11 @@ func registerAdminBuiltinsLocked() {
 			case "META":
 				data = statsMeta(tx, nil)
 			case "QUERIES":
-				return nil, nil // none are collected
+				limit, err := statsOption(args, "maxInvocations", 100, "db.stats.retrieve")
+				if err != nil {
+					return nil, err
+				}
+				return tx.queryStatistics().rows(limit, nil), nil
 			}
 			return [][]any{{section, data}}, nil
 		},
@@ -791,13 +795,11 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			statsState.RLock()
+		Fn: func(tx *Tx, _ []any) ([][]any, error) {
 			status := "idle"
-			if statsState.collecting {
+			if tx.queryStatistics().Collecting() {
 				status = "collecting"
 			}
-			statsState.RUnlock()
 			return [][]any{{"QUERIES", status, map[string]any{}}}, nil
 		},
 	})
@@ -820,10 +822,15 @@ func registerAdminBuiltinsLocked() {
 			if token == "" {
 				return nil, &IndexError{invalidArgumentsCode, "Graph token must be a non-empty string", gqlstatus.New("52N37", "db.stats.retrieveAllAnonymized")}
 			}
-			return [][]any{
+			limit, err := statsOption(args, "maxInvocations", 100, "db.stats.retrieveAllAnonymized")
+			if err != nil {
+				return nil, err
+			}
+			names := newAnonymizer(tx)
+			return append([][]any{
 				{"META", statsMeta(tx, token)},
-				{"GRAPH COUNTS", newAnonymizer(tx).graphCounts(statsGraphCounts(tx))},
-			}, nil
+				{"GRAPH COUNTS", names.graphCounts(statsGraphCounts(tx))},
+			}, tx.queryStatistics().rows(limit, &names)...), nil
 		},
 	})
 	storeUnlocked(&Procedure{
@@ -841,17 +848,17 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, args []any) ([][]any, error) {
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
 			section, err := collectedStatsSection(args[0], "db.stats.collect")
 			if err != nil {
 				return nil, err
 			}
-			statsState.Lock()
-			already := statsState.collecting
-			statsState.collecting = true
-			statsState.Unlock()
+			limit, err := statsOption(args, "durationSeconds", 0, "db.stats.collect")
+			if err != nil {
+				return nil, err
+			}
 			message := "Collection started."
-			if already {
+			if !tx.queryStatistics().start(statsDuration(limit)) {
 				message = "Collection is already ongoing."
 			}
 			return [][]any{{section, true, message}}, nil
@@ -869,16 +876,12 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, args []any) ([][]any, error) {
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
 			section, err := collectedStatsSection(args[0], "db.stats.stop")
 			if err != nil {
 				return nil, err
 			}
-			statsState.Lock()
-			collecting := statsState.collecting
-			statsState.collecting = false
-			statsState.Unlock()
-			if !collecting {
+			if !tx.queryStatistics().stop() {
 				return [][]any{{section, true, "Collector is idle, no collection ongoing."}}, nil
 			}
 			return [][]any{{section, true, "Collection stopped."}}, nil
@@ -896,15 +899,12 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, args []any) ([][]any, error) {
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
 			section, err := collectedStatsSection(args[0], "db.stats.clear")
 			if err != nil {
 				return nil, err
 			}
-			statsState.RLock()
-			collecting := statsState.collecting
-			statsState.RUnlock()
-			if collecting {
+			if !tx.queryStatistics().clear() {
 				return [][]any{{section, false, "Collected data cannot be cleared while collecting."}}, nil
 			}
 			return [][]any{{section, true, "Data cleared."}}, nil
