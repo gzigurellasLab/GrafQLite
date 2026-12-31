@@ -17,16 +17,27 @@ complete usage text.
 | `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
 | `gql serve PATH` | Serve the database over Bolt |
 | `gql serve-root DIRECTORY` | Serve a catalog of named databases over Bolt |
-| `gql mcp PATH` | Serve MCP over stdio |
+| `gql mcp PATH` | Serve [MCP](integrations/mcp.md) over stdio |
+| `gql memory-mcp` | Serve [memory tools](integrations/mcp.md#memory-tools) over MCP, stored in a Bolt server |
+| `gql version` | Print the version, also `-v` and `--version` |
+| `gql help` | Print the usage, also `-h` and `--help` |
 
 `init`, `query`, `serve`, `serve-root` and `mcp` create a database that does not
 exist. `stats`, `check`, `backup` and `convert` fail then.
 
+After an error, a command prints it to the standard error and ends with the
+status 1, or 2 for a command that `gql` does not have.
+
 ## Querying
 
 `query` accepts one Cypher statement per invocation. Read statements are
-read-only; mutating statements are committed durably. Parameters can be passed
-as inline JSON or loaded from a file:
+read-only; mutating statements are committed durably. An option gives the
+parameters:
+
+| Option | Meaning |
+| --- | --- |
+| `--params JSON` | the parameters as a JSON object |
+| `--params-file FILE` | a file with this object |
 
 ```sh
 gql query ./people.gqlite \
@@ -66,6 +77,23 @@ In parameters, `1` is an `INTEGER`, and `1.0` and `1e3` are a `FLOAT`. Use
 
 Use a driver, Bolt, or MCP when you need a longer session or transaction
 workflow.
+
+## Options of serve and serve-root
+
+| Option | Meaning |
+| --- | --- |
+| `--listen ADDRESS` | the address for Bolt, `127.0.0.1` unless given |
+| `--port N`, `-p N` | the port for Bolt, 7687 unless given; 0 takes a free one |
+| `--user NAME`, `--password PASSWORD` | an administrator; also `GQL_BOLT_USERNAME` and `GQL_BOLT_PASSWORD` in the environment |
+| `--reader-user NAME`, `--reader-password PASSWORD` | a user who reads |
+| `--writer-user NAME`, `--writer-password PASSWORD` | a user who reads and writes |
+| `--tls-cert FILE`, `--tls-key FILE` | the certificate and the private key for TLS |
+| `--import-dir DIRECTORY` | the only directory with files for `LOAD CSV` |
+| `--web` | serve the web editor too, only with `serve` |
+| `--web-listen ADDRESS` | a loopback address for the editor, `127.0.0.1` unless given |
+| `--web-port N` | the port for the editor, 8080 unless given |
+
+[Serving databases](serving.md) has more about them.
 
 ## Storage paths and conversion
 

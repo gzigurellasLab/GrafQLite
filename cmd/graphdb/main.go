@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -80,46 +81,47 @@ func main() {
 		printUsage(os.Stdout)
 		return
 	}
-	switch os.Args[1] {
-	case "init":
-		cmdInit(os.Args[2:])
-	case "query":
-		cmdQuery(os.Args[2:])
-	case "stats":
-		cmdStats(os.Args[2:])
-	case "check":
-		cmdCheck(os.Args[2:])
-	case "backup":
-		cmdBackup(os.Args[2:])
-	case "restore":
-		cmdRestore(os.Args[2:])
-	case "convert":
-		cmdConvert(os.Args[2:])
-	case "mcp":
-		cmdMCP(os.Args[2:])
-	case "memory-mcp":
-		cmdMemoryMCP(os.Args[2:])
-	case "serve":
-		cmdServe(os.Args[2:])
-	case "serve-root":
-		cmdServeRoot(os.Args[2:])
-	case "help", "-h", "--help":
-		printUsage(os.Stdout)
-	case "version", "-v", "--version":
-		fmt.Printf("GrafQLite %s\n", buildVersion)
-	default:
+	run, known := commands[os.Args[1]]
+	if !known {
 		fmt.Fprintf(os.Stderr, "gql: unknown command %q\n", os.Args[1])
 		usage()
 	}
+	run(os.Args[2:])
 }
+
+// commands has the commands of gql. docs/cli.md describes them.
+var commands = map[string]func(args []string){
+	"init":       cmdInit,
+	"query":      cmdQuery,
+	"stats":      cmdStats,
+	"check":      cmdCheck,
+	"backup":     cmdBackup,
+	"restore":    cmdRestore,
+	"convert":    cmdConvert,
+	"mcp":        cmdMCP,
+	"memory-mcp": cmdMemoryMCP,
+	"serve":      cmdServe,
+	"serve-root": cmdServeRoot,
+	"help":       cmdHelp,
+	"-h":         cmdHelp,
+	"--help":     cmdHelp,
+	"version":    cmdVersion,
+	"-v":         cmdVersion,
+	"--version":  cmdVersion,
+}
+
+func cmdHelp([]string) { printUsage(os.Stdout) }
+
+func cmdVersion([]string) { fmt.Printf("GrafQLite %s\n", buildVersion) }
 
 func usage() {
 	printUsage(os.Stderr)
 	os.Exit(2)
 }
 
-func printUsage(w *os.File) {
-	fmt.Fprint(w, `usage:
+func printUsage(w io.Writer) { fmt.Fprint(w, usageText) }
+
+const usageText = `usage:
 	gql init  <file.db|file.gqlite>
 	gql query <file.db|file.gqlite> "<cypher>" [--params JSON | --params-file FILE]
 	gql stats <file.db|file.gqlite>
@@ -129,18 +131,17 @@ func printUsage(w *os.File) {
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
 	gql mcp   <file.db>
 	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)
-	gql serve <file.db> [--listen ADDR] [--port N] [--user USER --password PASS]
+	gql serve <file.db> [--listen ADDR] [--port N | -p N] [--user USER --password PASS]
 	                    [--reader-user USER --reader-password PASS]
 	                    [--writer-user USER --writer-password PASS]
 	                    [--tls-cert FILE --tls-key FILE] [--web]
 	                    [--web-listen ADDR --web-port N] [--import-dir DIR]
-	gql serve-root <directory> [--listen ADDR] [--port N] [--user USER --password PASS]
+	gql serve-root <directory> [--listen ADDR] [--port N | -p N] [--user USER --password PASS]
 	                         [--reader-user USER --reader-password PASS]
 	                         [--writer-user USER --writer-password PASS]
 	                         [--tls-cert FILE --tls-key FILE] [--import-dir DIR]
 	gql version
-`)
-}
+`
 
 func needExactArgs(args []string, n int) {
 	if len(args) != n {
@@ -422,6 +423,9 @@ func cmdServeRoot(args []string) {
 	options, err := parseServeOptions(args[1:])
 	if err != nil {
 		fatal(err)
+	}
+	if options.web {
+		fatal(errors.New("serve-root has no web editor; use gql serve for one database"))
 	}
 	if err := options.apply(); err != nil {
 		fatal(err)

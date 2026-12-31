@@ -19,6 +19,12 @@ archives, and persisted schema catalogs.
   the code differs from it. Write the file again with
   `UPDATE_GO_API=1 go test ./pkg/grafqlite -run TestPublicAPI`. From 1.0 onward,
   a change may only add lines, except in a major release.
+- Tests compare the other interfaces with their descriptions:
+  `TestCommandsAreDocumented` the commands and options with
+  [the CLI reference](../cli.md), `TestRunServesDatabaseOverStdio` and
+  `TestBoltMemoryStoresAndFindsMemories` the tools and arguments with
+  [MCP integration](../integrations/mcp.md), and `TestHTTPAPIIsDocumented` the
+  paths with [HTTP API](../http-api.md).
 - A name that a later major release removes is marked `Deprecated:` in a minor
   release first, with what to use in its place.
 - A compatibility claim is not implied by the product version alone. It must
