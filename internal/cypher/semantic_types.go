@@ -180,8 +180,7 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		case "allShortestPaths":
 			return "LIST<PATH>"
 		}
-		sub := cloneSemScope(scope)
-		if analyzePattern(sub, value.Pattern, nil, map[string]bool{}) == nil {
+		if sub, err := patternComprehensionScope(scope, value.Pattern); err == nil {
 			if typ := inferStaticCypherType(sub, value.Result); typ != "" && typ != "NULL" {
 				return "LIST<" + typ + ">"
 			}
