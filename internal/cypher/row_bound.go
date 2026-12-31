@@ -32,12 +32,15 @@ func (b rowBound) check(s *semScope) error {
 	}
 	constants := childSemScope(s)
 	constants.vars = s.imported
-	err := checkExpr(constants, b.Expr)
+	err := checkAggregating(constants, b.Expr) // variables come first
 	if unknown, ok := err.(*placedError); ok && unknown.code == "42N62" {
 		message := fmt.Sprintf("It is not allowed to refer to variables in %s, so that the value for %[1]s can be statically calculated.", b.keyword)
 		return &placedError{message: message, code: "42N28", args: []any{b.keyword}, name: unknown.name}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return checkExpr(constants, b.Expr)
 }
 
 func (b rowBound) checkValue(s *semScope, value any) error {

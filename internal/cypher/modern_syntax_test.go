@@ -5786,7 +5786,7 @@ func TestCypher25ExplicitGroupByAndEmptyGrouping(t *testing.T) {
 		{`CYPHER 25 UNWIND [1] AS prior RETURN prior + 1 AS projected, count(*) AS total GROUP BY ALL ORDER BY prior`, "inaccessible variable"},
 		{`CYPHER 25 WITH 1 AS prior RETURN prior AS prior, count(*) AS total GROUP BY prior ORDER BY prior + missing`, "not defined"},
 		{`WITH 1 AS value RETURN value ORDER BY missing`, "not defined"},
-		{`RETURN 1 AS value ORDER BY count(*)`, "require aggregation in the projection"},
+		{`RETURN 1 AS value ORDER BY count(*)`, "no aggregate expressions in the preceding RETURN"},
 		{`RETURN count(*) AS total ORDER BY count(*) + (1 + 2)`, "ambiguous aggregation expression"},
 	} {
 		if _, err := Exec(g, mustParse(t, tc.query)); err == nil || !strings.Contains(err.Error(), tc.want) {

@@ -297,12 +297,9 @@ func containsRand(e Expr) bool {
 	return found
 }
 
-// checkPredicate validates a WHERE expression: no aggregates, and the whole
+// checkPredicate validates a WHERE expression: the whole
 // expression must not be a statically-known non-boolean (e.g. a bare node).
 func checkPredicate(s *semScope, e Expr) error {
-	if hasAggregateNoSubquery(e) {
-		return fmt.Errorf("cypher: aggregate functions are not allowed in WHERE")
-	}
 	if err := checkExpr(s, e); err != nil {
 		return err
 	}

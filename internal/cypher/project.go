@@ -613,6 +613,19 @@ func walk(e Expr, fn func(Expr) bool) {
 		}
 	case ExistsExpr:
 		walk(v.Arg, fn)
+	case TypePredicate:
+		walk(v.Value, fn)
+	case LabeledExpr:
+		walk(v.Value, fn)
+	case ReduceExpr:
+		walk(v.Init, fn)
+		walk(v.List, fn)
+		walk(v.Body, fn)
+	case AllReduceExpr:
+		walk(v.Init, fn)
+		walk(v.List, fn)
+		walk(v.Step, fn)
+		walk(v.Predicate, fn)
 	case PredCallExpr:
 		walk(v.List, fn)
 		walk(v.Where, fn)

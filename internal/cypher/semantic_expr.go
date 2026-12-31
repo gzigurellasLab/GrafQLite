@@ -82,11 +82,6 @@ func checkExpr(s *semScope, e Expr) error {
 			}
 		}
 	case ListCompExpr:
-		// Aggregates may appear in the iterable (e.g. [x IN collect(p) | ...]) but
-		// not in the WHERE or result clauses.
-		if hasAggregateNoSubquery(v.Where) || hasAggregateNoSubquery(v.Result) {
-			return fmt.Errorf("cypher: aggregate functions are not allowed in list comprehensions")
-		}
 		if err := checkExpr(s, v.In); err != nil {
 			return err
 		}
@@ -104,9 +99,6 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		return checkExpr(sub, v.Result)
 	case MapCompExpr:
-		if hasAggregateNoSubquery(v.Where) || hasAggregateNoSubquery(v.Key) || hasAggregateNoSubquery(v.Value) {
-			return fmt.Errorf("cypher: aggregate functions are not allowed in map comprehensions")
-		}
 		if err := checkExpr(s, v.In); err != nil {
 			return err
 		}
@@ -424,10 +416,23 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 	if err := checkArgumentCount(s, v); err != nil {
 		return err
 	}
-	for _, a := range v.Args {
-		if err := checkExpr(s, a); err != nil {
+	use := s.aggregates
+	if isAggregateFunction(v.Name) {
+		if err := checkAggregate(s, v); err != nil {
 			return err
 		}
+		use = insideAggregate
+	}
+	err := s.using(use, func() error {
+		for _, a := range v.Args {
+			if err := checkExpr(s, a); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if aggregate, exists := lookupUserAggregateFunction(v.Name); exists {
 		if v.Star || len(v.Args) < aggregate.minArgs || aggregate.maxArgs >= 0 && len(v.Args) > aggregate.maxArgs {
@@ -439,13 +444,6 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 		for _, a := range v.Args {
 			if _, ok := a.(PatternExpr); ok {
 				return fmt.Errorf("cypher: size() does not accept a pattern argument")
-			}
-		}
-	}
-	if isAggregateFunction(v.Name) {
-		for _, a := range v.Args {
-			if containsRand(a) {
-				return fmt.Errorf("cypher: non-deterministic function rand() cannot be used inside an aggregate")
 			}
 		}
 	}
