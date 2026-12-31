@@ -11,6 +11,9 @@ import (
 
 const schemaMigrationsCatalogName = "schema-migrations.json"
 
+// EditorMetadataName is the metadata entry of the web editor.
+const EditorMetadataName = "manual.json"
+
 // SchemaMigration is an ordered, application-owned schema change. Statements
 // must be schema DDL; graph data writes are rejected by MigrateSingleFileSchema.
 type SchemaMigration struct {

@@ -116,56 +116,22 @@ func newConversionStage(destination string) (conversionStage, error) {
 }
 
 func copyConversionSchema(source, target *DB) error {
-	source.constraintsMu.RLock()
-	constraints := cloneConstraints(source.constraints)
-	indexes := clonePropertyIndexes(source.indexes)
-	fulltext := cloneFulltextIndexes(source.fulltext)
-	vector := cloneVectorIndexes(source.vector)
-	graphType := source.graphType
-	source.constraintsMu.RUnlock()
-
-	target.constraintsMu.Lock()
-	defer target.constraintsMu.Unlock()
-	if err := persistConstraintsTo(target.schemaStore, constraints); err != nil {
+	schema := source.schemaState()
+	if err := saveSchemaChanges(target.schemaStore, target.schemaState(), schema); err != nil {
 		return err
 	}
-	if err := persistIndexesTo(target.schemaStore, indexes); err != nil {
-		return err
-	}
-	if err := persistSchemaListTo(target.schemaStore, fulltextCatalogName, fulltext); err != nil {
-		return err
-	}
-	if err := persistSchemaListTo(target.schemaStore, vectorCatalogName, vector); err != nil {
-		return err
-	}
+	target.constraints, target.indexes, target.lookupIndexes = schema.constraints, schema.indexes, schema.lookupIndexes
+	target.fulltext, target.vector, target.graphType = schema.fulltext, schema.vector, schema.graphType
+	target.catalog.CopyFrom(source.catalog)
 	if err := target.tokens.replace(source.tokens.names()); err != nil {
 		return err
 	}
-	if err := persistGraphTypeTo(target.schemaStore, graphType); err != nil {
-		return err
-	}
-
-	target.constraints = constraints
-	target.indexes = indexes
-	target.fulltext = fulltext
-	target.vector = vector
-	target.graphType = graphType
-	target.catalog = graph.NewIndexCatalog()
-	target.catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes, constraints))
-	for _, index := range fulltext {
-		target.catalog.PutFulltext(index)
-	}
-	for _, index := range vector {
-		target.catalog.PutVector(index)
-	}
-	target.ds.Graph().SetIndexCatalog(target.catalog)
-
-	// Schema migration state is metadata rather than a schema catalog. Copy it
-	// when present so a converted database remains at the same migration level.
-	if data, ok, err := source.LoadMetadata(schemaMigrationsCatalogName); err != nil {
-		return err
-	} else if ok {
-		if err := target.schemaStore.Save(schemaMigrationsCatalogName, data); err != nil {
+	for _, name := range []string{schemaMigrationsCatalogName, EditorMetadataName} {
+		data, exists, err := source.LoadMetadata(name)
+		if err == nil && exists {
+			err = target.schemaStore.Save(name, data)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -202,49 +168,6 @@ func copyConversionGraph(source, target *DB) error {
 		return err
 	}
 	return nil
-}
-
-func cloneConstraints(values []uniqueConstraint) []uniqueConstraint {
-	result := make([]uniqueConstraint, len(values))
-	for i, value := range values {
-		result[i] = value
-		result[i].Properties = append([]string(nil), value.Properties...)
-	}
-	return result
-}
-
-func clonePropertyIndexes(values []propertyIndex) []propertyIndex {
-	result := append([]propertyIndex(nil), values...)
-	for i := range result {
-		result[i].Properties = append([]string(nil), values[i].Properties...)
-		result[i].IndexConfig = cloneIndexConfig(values[i].IndexConfig)
-	}
-	return result
-}
-
-func cloneFulltextIndexes(values []graph.FulltextIndex) []graph.FulltextIndex {
-	result := make([]graph.FulltextIndex, len(values))
-	for i, value := range values {
-		result[i] = value
-		result[i].Labels = append([]string(nil), value.Labels...)
-		result[i].RelationshipTypes = append([]string(nil), value.RelationshipTypes...)
-		result[i].Labels = append([]string(nil), value.Labels...)
-		result[i].Properties = append([]string(nil), value.Properties...)
-	}
-	return result
-}
-
-func cloneVectorIndexes(values []graph.VectorIndex) []graph.VectorIndex {
-	result := make([]graph.VectorIndex, len(values))
-	for i, value := range values {
-		result[i] = value
-		result[i].RelationshipTypes = append([]string(nil), value.RelationshipTypes...)
-		if value.QuantizationEnabled != nil {
-			enabled := *value.QuantizationEnabled
-			result[i].QuantizationEnabled = &enabled
-		}
-	}
-	return result
 }
 
 func cloneConversionProperties(properties graph.Properties) graph.Properties {
