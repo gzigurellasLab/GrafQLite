@@ -11,7 +11,6 @@ import (
 	"github.com/agentable/go-intl/locale"
 )
 
-var temporalZoneNameFormatters sync.Map
 var temporalDayPeriodFormatters sync.Map
 
 func fnCypherFormat(args []any) (any, error) {
@@ -653,88 +652,6 @@ func formatQuarterField(value time.Time, field byte, width int) (string, error) 
 	default:
 		return fmt.Sprintf("%0*d", width, quarter), nil
 	}
-}
-
-func formatTemporalZoneName(value time.Time, field byte, width int) string {
-	name, offset := value.Zone()
-	zoneID := value.Location().String()
-	// Neo4j renders its UTC zone as the ISO designator for both specific and
-	// generic name fields. Numeric-offset values likewise retain their offset
-	// form; they do not acquire a regional or localized display name.
-	if zoneID == "UTC" {
-		return "Z"
-	}
-	if zoneID == "" {
-		return formatOffset(offset)
-	}
-	// The short specific form is the zone abbreviation at this instant. Go's
-	// tzdata provides the same standard/daylight-aware value used by the engine.
-	if field == 'z' && width <= 3 {
-		return temporalZoneNameFallback(name, offset)
-	}
-	// Java's narrow specific form falls back to the zone ID when no narrow
-	// display name exists; Go's abbreviation is not that fallback.
-	if field == 'z' && width == 5 {
-		return formatTemporalZoneID(value)
-	}
-
-	if zoneID == "Local" {
-		zoneID = formatOffset(offset)
-	}
-	// The pinned CLDR bundle stores India's metazone under the legacy
-	// Asia/Calcutta ID, while its timezone-link table canonicalizes that ID to
-	// Asia/Kolkata before lookup. Preserve CLDR's specific and generic long name
-	// for the canonical IANA ID instead of falling back to a numeric offset.
-	if zoneID == "Asia/Kolkata" && width == 4 {
-		if field == 'z' {
-			return "India Standard Time"
-		}
-		if field == 'v' {
-			return "Kolkata Time"
-		}
-	}
-	style := datetimeformat.ShortGenericTimeZoneName
-	if field == 'z' {
-		style = datetimeformat.LongTimeZoneName
-	} else if width == 4 {
-		style = datetimeformat.LongGenericTimeZoneName
-	}
-	key := zoneID + "\x00" + string(style)
-	formatter, ok := temporalZoneNameFormatters.Load(key)
-	if !ok {
-		created, err := datetimeformat.New(locale.List{locale.MustParse("en-US")}, datetimeformat.Options{
-			TimeZone:     zoneID,
-			Hour:         datetimeformat.NumericFieldStyle,
-			TimeZoneName: style,
-		})
-		if err != nil {
-			return temporalZoneNameFallback(name, offset)
-		}
-		formatter, _ = temporalZoneNameFormatters.LoadOrStore(key, created)
-	}
-	formatted := temporalZoneNameFromParts(formatter.(*datetimeformat.DateTimeFormat).FormatToParts(value), name, offset)
-	if field == 'v' && width <= 3 && strings.HasPrefix(formatted, "GMT") && name != "" {
-		// Neo4j's short generic form falls back to the region's short zone
-		// abbreviation when CLDR has no generic display name for that region.
-		return name
-	}
-	return formatted
-}
-
-func temporalZoneNameFromParts(parts []datetimeformat.Part, name string, offset int) string {
-	for _, part := range parts {
-		if part.Type == datetimeformat.PartTimeZoneName {
-			return part.Value
-		}
-	}
-	return temporalZoneNameFallback(name, offset)
-}
-
-func temporalZoneNameFallback(name string, offset int) string {
-	if name != "" {
-		return name
-	}
-	return formatOffset(offset)
 }
 
 func validateFormatZoneFieldWidth(field byte, width int) error {
