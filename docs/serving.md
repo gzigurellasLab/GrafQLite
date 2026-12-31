@@ -36,6 +36,12 @@ graph exploration, search, pagination, Cypher queries, node and relationship
 editing, schema notes, and configurable layouts and themes. It has write
 access and is intentionally loopback-only by default.
 
+The editor has no login, so it refuses the requests that other web sites make
+in your browser, with the status 403: a request must name `localhost` or a
+loopback address as its host, and a change must come from the editor itself or
+from a program that is not a browser. A reverse proxy in front of the editor has
+to send `Host: localhost` and must have a login of its own.
+
 Query results are returned in bounded pages. The `/api/query` request accepts
 `offset` and `limit`; each response reports `totalRows`, `hasMore`,
 `truncated`, `canPage`, and the `serverLimit` (currently 1,000 rows per response). The
