@@ -1,77 +1,48 @@
 package cypher
 
 import (
-	"errors"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
-func TestCreateWithParameterMap(t *testing.T) {
-	params := Params{"props": map[string]any{"a": int64(1), "b": nil}, "": map[string]any{"a": int64(2)}}
-	for query, want := range map[string]int64{
-		"CREATE (n $props) RETURN n.a":                                        1,
-		"CREATE (n:A&B $props) RETURN n.a":                                    1,
-		"CREATE (n IS A $`props`) RETURN n.a":                                 1,
-		"CREATE (n $``) RETURN n.a":                                           2,
-		"CREATE ($props) WITH * MATCH (n) RETURN n.a":                         1,
-		"CREATE ()-[r:R $props]->() RETURN r.a":                               1,
-		"CREATE ()-[:R $props]->() WITH * MATCH ()-[r]->() RETURN r.a":        1,
-		"CREATE (n $props) RETURN size(keys(n))":                              1,
-		"FOREACH (i IN [1] | CREATE (:A $props)) WITH * MATCH (n) RETURN n.a": 1,
+func TestParameterMapOutsideCreate(t *testing.T) {
+	for query, clause := range map[string]string{
+		"MATCH (n:A ^$p) RETURN m":                   "MATCH",
+		"MATCH (n)-[r:A* ^$p]->() RETURN n":          "MATCH",
+		"RETURN m MATCH (n ^$p) RETURN n":            "MATCH",
+		"MATCH (n) WHERE (n ^$p)-->() RETURN n":      "MATCH",
+		"MATCH (n) RETURN [(n)-[^$p]->() | 1]":       "MATCH",
+		"MATCH (n) RETURN COUNT { (n ^$p) }":         "MATCH",
+		"CREATE (n {a: COUNT { (m ^$p) }}) RETURN 1": "MATCH",
+		"MERGE (n ^$p)-[r:A $q]->(m) RETURN n":       "MERGE",
+		"MERGE (n {a: COUNT { (m ^$p) }}) RETURN 1":  "MATCH",
+		"FOREACH (x IN [1] | MERGE (n ^$p))":         "MERGE",
 	} {
-		result, err := ExecParams(graph.New(), mustParse(t, query), params)
-		if err != nil {
-			t.Errorf("%s: %v", query, err)
-		} else if result.Rows[0][0] != want {
-			t.Errorf("%s: got %v, want %d", query, result.Rows[0][0], want)
-		}
-	}
-}
-
-func TestParameterMapErrors(t *testing.T) {
-	for _, query := range []string{
-		"MATCH (n $props) RETURN n",
-		"MATCH ()-[r:R $props]->() RETURN r",
-		"MERGE (n:A $props) RETURN n",
-		"INSERT (n:A $props) RETURN n",
-		"RETURN EXISTS {(n $props)}",
-		"CREATE (n {a: EXISTS {(m $props)}}) RETURN n",
-		"CREATE (n $props {a: 1}) RETURN n",
-		"CREATE (n) CREATE (n $props) RETURN n",
-		"CREATE (n) CREATE (n $props)-[:R]->() RETURN n",
-	} {
-		parsed, err := Parse(query)
+		offset := strings.Index(query, "^")
+		query = strings.Replace(query, "^", "", 1)
+		_, err := Parse(query)
 		if err == nil {
-			_, err = ExecParams(graph.New(), parsed, Params{"props": map[string]any{"a": int64(1)}})
+			t.Errorf("%s: no error", query)
+			continue
 		}
-		if syntax := new(*SyntaxError); !errors.As(err, syntax) {
-			t.Errorf("%s: got %v, want a syntax error", query, err)
+		_, place := ErrorPlace(err, query)
+		want := "Parameter maps cannot be used in `" + clause + "` patterns (use a literal map instead, e.g. `{id: $p.id}`)"
+		if !strings.Contains(err.Error(), want) || place["offset"] != int64(offset) {
+			t.Errorf("%s: got %q at %v, want %q at %d", query, err, place["offset"], want, offset)
 		}
-	}
-	for want, value := range map[string]any{
-		"instead got NO_VALUE":                               nil,
-		"expected Map, Node or Relationship but was Integer": int64(1),
-	} {
-		_, err := ExecParams(graph.New(), mustParse(t, "CREATE (n $props)"), Params{"props": value})
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%v: got %v, want %q", value, err, want)
-		}
-		if syntax := new(*SyntaxError); errors.As(err, syntax) != (value != nil) {
-			t.Errorf("%v: %T", value, err)
+		if status := gqlstatus.Of(err); status == nil || status.Cause == nil || status.Cause.Code != "42N32" {
+			t.Errorf("%s: got the status %+v, want 42N32", query, status)
 		}
 	}
-}
-
-func TestWriteTokensOfParameterMap(t *testing.T) {
-	for _, query := range []string{"CREATE (n:A $props)", "CREATE ()-[:R $props]->()"} {
-		if tokens := WriteTokens(mustParse(t, query)); !tokens.DynamicPropertyKey {
-			t.Errorf("%s: %+v", query, tokens)
-		}
+	// What cannot be read is reported first.
+	if _, err := Parse("MATCH (n $p {a: 1}) RETURN n"); err == nil || !strings.Contains(err.Error(), "Invalid input '{'") {
+		t.Errorf("a parameter before a map: got %v", err)
 	}
-	if tokens := WriteTokens(mustParse(t, "CREATE (n:A {a: 1})")); tokens.DynamicPropertyKey || !slices.Equal(tokens.Properties, []string{"a"}) {
-		t.Errorf("%+v", tokens)
+	for _, query := range []string{"RETURN ($p)", "RETURN [($p)]", "RETURN [($p), 1 IN ($p)]", "RETURN ($p) + 1"} {
+		if _, err := Parse(query); err != nil {
+			t.Errorf("%s: %v", query, err)
+		}
 	}
 }

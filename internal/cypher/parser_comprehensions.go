@@ -14,6 +14,7 @@ type patternAttempt struct {
 	// requiresCypher25 is true if the pattern uses syntax of Cypher 25.
 	requiresCypher25 bool
 	names            []nameRead
+	wrongMap         error
 }
 
 // tryPattern reads a pattern, if there is one. What starts like an arrow can
@@ -29,7 +30,7 @@ func (p *parser) tryPattern() (Pattern, bool) {
 	if !known {
 		pattern, err := p.parsePattern()
 		if err == nil {
-			attempt = patternAttempt{pattern: pattern, end: p.pos, requiresCypher25: p.requiresCypher25, names: slices.Clone(p.names[len(before.names):])}
+			attempt = patternAttempt{pattern: pattern, end: p.pos, requiresCypher25: p.requiresCypher25, names: slices.Clone(p.names[len(before.names):]), wrongMap: p.wrongParameterMap}
 		}
 		p.patterns[before.pos] = attempt
 	}
@@ -40,15 +41,18 @@ func (p *parser) tryPattern() (Pattern, bool) {
 	p.pos = attempt.end
 	p.names = append(p.names, attempt.names...)
 	p.requiresCypher25 = p.requiresCypher25 || attempt.requiresCypher25
+	if p.wrongParameterMap == nil {
+		p.wrongParameterMap = attempt.wrongMap
+	}
 	return attempt.pattern, true
 }
 
 // tryPatternPredicate reads a pattern that is used as a condition.
 func (p *parser) tryPatternPredicate() (Expr, bool) {
-	start, names := p.pos, len(p.names)
+	start, names, wrongMap := p.pos, len(p.names), p.wrongParameterMap
 	pattern, ok := p.tryPattern()
 	if !ok || len(pattern.Elements) < 2 || hasQuantifier(pattern) || pattern.PathVar != "" {
-		p.pos, p.names = start, p.names[:names]
+		p.pos, p.names, p.wrongParameterMap = start, p.names[:names], wrongMap
 		return nil, false
 	}
 	return PatternExpr{Pattern: pattern}, true
@@ -370,11 +374,11 @@ func (p *parser) parseListOrComp() (Expr, error) {
 		return nil, err
 	}
 	if p.at(tLParen) || p.atName(0) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
-		start, names := p.pos, len(p.names)
+		start, names, wrongMap := p.pos, len(p.names), p.wrongParameterMap
 		if pattern, ok := p.tryPattern(); ok && !hasQuantifier(pattern) && (p.atKw("where") || p.at(tPipe)) {
 			return p.parsePatternComp(pattern)
 		}
-		p.pos, p.names = start, p.names[:names]
+		p.pos, p.names, p.wrongParameterMap = start, p.names[:names], wrongMap
 	}
 	// List comprehension: [ x IN list ... ]
 	if p.atName(0) && p.peekN(1).kind == tKeyword && strings.ToLower(p.peekN(1).text) == "in" {

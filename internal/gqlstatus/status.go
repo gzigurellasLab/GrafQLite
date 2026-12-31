@@ -110,6 +110,7 @@ var conditions = map[string]condition{
 	"42N81": {syntax, "missing request parameter", "Expected %s, but got %s."},
 	"42N7C": {syntax, "subquery in disjoint by expression", "'DISJOINT BY' expressions must not contain subquery expressions."},
 	"42N31": {syntax, "specified number out of range", "Expected '%s' to be %s in the range %v to %v but found %v."},
+	"42N32": {syntax, "invalid use of parameter map", "Parameter maps cannot be used in '%s' patterns. Use a literal map instead."},
 	"42N38": {syntax, "duplicate return item name", "Return items must have unique names."},
 	"42N48": {syntax, "no such function", "The function %s() was not found. Verify that the spelling is correct."},
 	"42N62": {syntax, "variable not defined", "Variable `%s` not defined."},
