@@ -81,7 +81,14 @@ func ShowYieldQuery(text string, columns []string) (query string, used []string,
 				}
 				item += " AS " + quotedNames([]string{alias})
 			}
-			if slices.Contains(aliases, alias) {
+			if index := slices.Index(aliases, alias); index >= 0 {
+				if items[index] == item && p.at(tComma) {
+					p.pos++
+					continue
+				}
+				if items[index] == item {
+					break
+				}
 				return "", nil, fmt.Errorf("cypher: variable `%s` already declared", alias)
 			}
 			aliases, items = append(aliases, alias), append(items, item)
@@ -150,30 +157,24 @@ var showDefaultColumns = map[string][]string{
 
 var showQualifiers = strings.Fields("ALL BUILT IN USER DEFINED FULLTEXT LOOKUP POINT RANGE TEXT VECTOR NODE RELATIONSHIP REL PROPERTY UNIQUE UNIQUENESS EXIST EXISTENCE TYPE KEY")
 
-// CanonicalShowCommand writes a SHOW command in the one form that its handlers
-// know: SHOW ALL INDEX WHERE … is SHOW INDEXES YIELD * WHERE (…). It returns
-// other queries unchanged. The columns depend on the version of Cypher.
-func CanonicalShowCommand(command, version string) string {
-	toks, err := lex(command)
-	if err != nil {
-		return command
-	}
-	p := &parser{toks: toks, src: command}
+// readShowHead reads the start of a SHOW command. The head is its one form, such
+// as SHOW RANGE INDEXES, and the noun is INDEXES. It reports false for the
+// commands that have no table in showDefaultColumns.
+func (p *parser) readShowHead() (head, noun string, ok bool) {
 	if !p.atWord("show") {
-		return command
+		return "", "", false
 	}
 	p.pos++
 	if p.atWord("database") || p.atWord("databases") {
-		return command // see ParseShowDatabases
+		return "", "", false // see ParseShowDatabases
 	}
 	if p.atWord("all") {
 		p.pos++
 	}
 	var words []string
-	noun := ""
 	for noun == "" {
 		if !p.atName(0) || p.peek().quoted {
-			return command
+			return "", "", false
 		}
 		word := strings.ToUpper(p.next().text)
 		for _, plural := range []string{word, word + "S", word + "ES"} {
@@ -184,11 +185,26 @@ func CanonicalShowCommand(command, version string) string {
 		}
 		// SHOW USER index PRIVILEGES has a user with the name index.
 		if noun == "" && !slices.Contains(showQualifiers, word) || word == "USER" && !p.atWord("defined") {
-			return command
+			return "", "", false
 		}
 		words = append(words, word)
 	}
-	head := "SHOW " + strings.Join(words, " ")
+	return "SHOW " + strings.Join(words, " "), noun, true
+}
+
+// CanonicalShowCommand writes a SHOW command in the one form that its handlers
+// know: SHOW ALL INDEX WHERE … is SHOW INDEXES YIELD * WHERE (…). It returns
+// other queries unchanged. The columns depend on the version of Cypher.
+func CanonicalShowCommand(command, version string) string {
+	toks, err := lex(command)
+	if err != nil {
+		return command
+	}
+	p := &parser{toks: toks, src: command}
+	head, noun, ok := p.readShowHead()
+	if !ok {
+		return command
+	}
 	start, depth := p.peek().start, 0
 	for ; !p.at(tEOF); p.pos++ {
 		switch p.peek().kind {

@@ -494,8 +494,11 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		start := p.pos
 		var c Clause
 		var err error
+		var page Clause // ORDER BY and others after the columns of a SHOW command
 		if wholeQuery && onlyUse(out) && p.atSchemaCommand() {
 			c, err = p.parseSchemaCommand()
+		} else if p.atKw("show") && !(wholeQuery && onlyUse(out)) {
+			c, page, err = p.parseShowClause()
 		} else {
 			c, err = p.parseOneClause()
 		}
@@ -546,6 +549,13 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		}
 		out = append(out, c)
 		starts = append(starts, start)
+		if page != nil {
+			out = append(out, page)
+			starts = append(starts, start)
+		}
+	}
+	if !wholeQuery && len(out) != 0 && p.at(tRBrace) {
+		out, starts = p.completeLoneShow(out, starts)
 	}
 	if p.clauseStarts != nil {
 		for i := range out {

@@ -367,8 +367,13 @@ func analyzeClause(s *semScope, c Clause) error {
 			}
 		}
 	case CallClause:
-		if _, ok := lookupProcedureForVersion(v.Proc, s.cypherVersion); !ok {
+		if table, ok := lookupProcedureForVersion(v.Proc, s.cypherVersion); !ok || table == showCommandTables[v.Proc] && !v.IsShowCommand() {
 			return unknownProcedure(v.Proc)
+		}
+		if v.IsShowCommand() {
+			if err := checkShowClause(v, s.cypherVersion); err != nil {
+				return err
+			}
 		}
 		if err := s.using(withAggregates, func() error { return checkProcedureArguments(s, v) }); err != nil {
 			return err

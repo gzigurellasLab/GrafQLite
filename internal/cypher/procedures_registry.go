@@ -178,6 +178,9 @@ func lookupProcedure(name string) (*Procedure, bool) {
 	procMu.RLock()
 	defer procMu.RUnlock()
 	p, ok := procs[name]
+	if !ok {
+		p, ok = showCommandTables[name]
+	}
 	return p, ok
 }
 

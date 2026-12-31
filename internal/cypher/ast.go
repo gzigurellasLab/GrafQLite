@@ -317,6 +317,7 @@ type ReturnClause struct {
 // WithClause projects values and starts a new pipeline stage.
 type WithClause struct {
 	Projection
+	yieldAt sourceOffset // of the YIELD that ORDER BY and others belong to, see parseShowClause
 }
 
 // UnwindClause expands a list into one row per element.
@@ -432,9 +433,10 @@ type CallClause struct {
 	ArgsProvided bool // true when the query explicitly included parentheses, even for zero args
 	Yields       []YieldItem
 	YieldStar    bool
-	Standalone   bool // true when the call is the whole query.
-	InQuery      bool // true when another clause follows this call in the query.
-	Optional     bool // OPTIONAL CALL
+	Standalone   bool   // true when the call is the whole query.
+	InQuery      bool   // true when another clause follows this call in the query.
+	Optional     bool   // OPTIONAL CALL
+	command      string // a SHOW command, whose table is named by Proc
 	at           sourceOffset
 }
 
