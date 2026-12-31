@@ -3,6 +3,8 @@ package cypher
 import (
 	"fmt"
 	"math"
+	"math/big"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -88,24 +90,27 @@ func fnRound(args []any) (any, error) {
 	if !ok {
 		return nil, typeError("round() requires a number")
 	}
-	if len(args) == 1 {
-		// round(value) follows the JVM Math.round contract used by Neo4j:
-		// nearest integer, with ties toward positive infinity.
-		return math.Floor(f + 0.5), nil
+	precision := 0
+	if len(args) > 1 {
+		value, ok := toFloat(args[1])
+		switch {
+		case !ok:
+			return nil, typeError("round() precision must be a number, got %s", describe(args[1]))
+		case math.IsInf(value, 0):
+			return nil, fmt.Errorf("cypher: round() precision must be a finite number")
+		case !math.IsNaN(value):
+			precision = int(max(-maxPrecision, min(value, maxPrecision)))
+		}
 	}
-	precisionValue, ok := toFloat(args[1])
-	if !ok {
-		return nil, typeError("round() precision must be a number, got %s", describe(args[1]))
+	if len(args) < 3 && precision == 0 {
+		// The nearest integer, with ties toward positive infinity.
+		whole := math.Floor(f)
+		if f-whole >= 0.5 {
+			whole++
+		}
+		return whole + 0, nil // no negative zero
 	}
-	if math.IsNaN(precisionValue) || math.IsInf(precisionValue, 0) {
-		return nil, fmt.Errorf("cypher: round() precision must be a finite number")
-	}
-	precision := math.Trunc(precisionValue)
-	if precision < -308 || precision > 308 {
-		return nil, fmt.Errorf("cypher: round() precision is out of range")
-	}
-	// Neo4j's two-argument form rounds to the nearest value (ties away from
-	// zero); UP remains available when explicitly requested as the third arg.
+	// Ties go away from zero here, unless the third argument says otherwise.
 	mode := "HALF_UP"
 	if len(args) == 3 {
 		modeValue, ok := args[2].(string)
@@ -114,37 +119,59 @@ func fnRound(args []any) (any, error) {
 		}
 		mode = strings.ToUpper(strings.TrimSpace(modeValue))
 	}
-	scale := math.Pow(10, precision)
-	return roundToMode(f, scale, mode)
+	return roundDigits(f, precision, mode)
 }
 
-func roundToMode(value, scale float64, mode string) (float64, error) {
-	scaled := value * scale
-	var rounded float64
+// maxPrecision is more than the decimal places of each number.
+const maxPrecision = 400
+
+// roundDigits rounds the shortest decimal text of a number, as Neo4j does.
+// Arithmetic with powers of ten gives other results: 0.07 * 100 is more than 7.
+func roundDigits(value float64, precision int, mode string) (float64, error) {
+	negative := value < 0
+	var up func(rest int, odd bool) bool // rest compares the omitted digits with a half
 	switch mode {
 	case "UP":
-		rounded = math.Copysign(math.Ceil(math.Abs(scaled)), scaled)
+		up = func(int, bool) bool { return true }
 	case "DOWN":
-		rounded = math.Trunc(scaled)
+		up = func(int, bool) bool { return false }
 	case "CEILING":
-		rounded = math.Ceil(scaled)
+		up = func(int, bool) bool { return !negative }
 	case "FLOOR":
-		rounded = math.Floor(scaled)
+		up = func(int, bool) bool { return negative }
 	case "HALF_UP":
-		rounded = math.Round(scaled)
+		up = func(rest int, _ bool) bool { return rest >= 0 }
 	case "HALF_DOWN":
-		absolute := math.Abs(scaled)
-		whole, fraction := math.Modf(absolute)
-		if fraction > 0.5 {
-			whole++
-		}
-		rounded = math.Copysign(whole, scaled)
+		up = func(rest int, _ bool) bool { return rest > 0 }
 	case "HALF_EVEN":
-		rounded = math.RoundToEven(scaled)
+		up = func(rest int, odd bool) bool { return rest > 0 || rest == 0 && odd }
 	default:
 		return 0, fmt.Errorf("cypher: round() mode must be UP, DOWN, CEILING, FLOOR, HALF_UP, HALF_DOWN, or HALF_EVEN")
 	}
-	return rounded / scale, nil
+	if value == 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+		return value + 0, nil
+	}
+	mantissa, exponent, _ := strings.Cut(strconv.FormatFloat(math.Abs(value), 'e', -1, 64), "e")
+	digits := strings.Replace(mantissa, ".", "", 1)
+	power, _ := strconv.Atoi(exponent)
+	count := power + 1 + precision // of the digits that stay
+	if count >= len(digits) {
+		return value, nil
+	}
+	rest := -1
+	if count >= 0 {
+		rest = strings.Compare(digits[count:], "5")
+	}
+	kept := new(big.Int)
+	kept.SetString("0"+digits[:max(count, 0)], 10)
+	if up(rest, kept.Bit(0) == 1) {
+		kept.Add(kept, big.NewInt(1))
+	}
+	rounded, err := strconv.ParseFloat(kept.String()+"e"+strconv.Itoa(-precision), 64)
+	if negative && rounded != 0 {
+		rounded = -rounded
+	}
+	return rounded, err
 }
 
 func fnAtan2(args []any) (any, error) {
