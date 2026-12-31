@@ -19,6 +19,7 @@ import (
 // more useful to clients than silently omitting the procedure altogether.
 type dbmsConfigEntry struct {
 	name, description, value, validValues string
+	startup                               string // replaces value, see SetImportDirectory
 	dynamic, nullable                     bool
 }
 
@@ -41,6 +42,7 @@ var dbmsConfigEntries = []dbmsConfigEntry{
 	{name: "dbms.cypher.transactions.default_subquery_batch_strategy", description: "Default scheduling strategy for concurrent transactional subquery batches.", value: "DEFAULT", dynamic: true, validValues: "One of [DEFAULT, NONE, AUTO]."},
 	{name: "dbms.cypher.transactions.default_subquery_retry_timeout", description: "Default maximum duration for retrying transient transactional subquery failures.", value: "30s", dynamic: true, validValues: "A duration (valid units: ns, us, µs, ms, s, m, h, d)."},
 	{name: "db.import.csv.legacy_quote_escaping", description: "Whether LOAD CSV treats backslash-escaped quotes as quote escapes.", value: "true", validValues: "A boolean"},
+	{name: importDirectorySetting, description: "The root directory of file URLs and paths in LOAD CSV. Without it, LOAD CSV can read every file that the server can read.", nullable: true, validValues: "A path."},
 	{name: "dbms.security.auth_enabled", value: "true"},
 	{name: "server.bolt.enabled", value: "true", validValues: "A boolean"},
 	{name: "server.bolt.connection_keep_alive", value: "1m"},
@@ -102,7 +104,14 @@ func dbmsConfigValue(entry *dbmsConfigEntry) string {
 			return value
 		}
 	}
-	return entry.value
+	return entry.startupValue()
+}
+
+func (e *dbmsConfigEntry) startupValue() string {
+	if e.startup != "" {
+		return e.startup
+	}
+	return e.value
 }
 
 func setDBMSConfigValue(name, value string) error {
@@ -334,7 +343,7 @@ func dbmsConfigRows(search string) [][]any {
 			continue
 		}
 		activeValue := dbmsConfigValue(&entry)
-		rows = append(rows, []any{entry.name, entry.description, dbmsConfigOutputValue(&entry, activeValue), entry.dynamic, dbmsConfigOutputValue(&entry, entry.value), dbmsConfigOutputValue(&entry, entry.value), activeValue != entry.value, entry.validValues})
+		rows = append(rows, []any{entry.name, entry.description, dbmsConfigOutputValue(&entry, activeValue), entry.dynamic, dbmsConfigOutputValue(&entry, entry.value), dbmsConfigOutputValue(&entry, entry.startupValue()), activeValue != entry.value, entry.validValues})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i][0].(string) < rows[j][0].(string) })
 	return rows
@@ -366,7 +375,7 @@ func ConfigurationSettingsResult(names []string) *Result {
 			}
 		}
 		activeValue := dbmsConfigValue(&entry)
-		row := []any{entry.name, dbmsConfigOutputValue(&entry, activeValue), entry.dynamic, dbmsConfigOutputValue(&entry, entry.value), entry.description, dbmsConfigOutputValue(&entry, entry.value), activeValue != entry.value, entry.validValues, false}
+		row := []any{entry.name, dbmsConfigOutputValue(&entry, activeValue), entry.dynamic, dbmsConfigOutputValue(&entry, entry.value), entry.description, dbmsConfigOutputValue(&entry, entry.startupValue()), activeValue != entry.value, entry.validValues, false}
 		result.Rows = append(result.Rows, row)
 		result.RawRows = append(result.RawRows, row)
 	}

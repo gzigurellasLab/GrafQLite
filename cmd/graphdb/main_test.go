@@ -349,8 +349,8 @@ func TestParseServeOptions(t *testing.T) {
 	}
 	options, err := parseServeOptions([]string{
 		"-p", "9999", "--listen", "::1", "--user", "a", "--password", "b", "--reader-user", "c", "--reader-password", "d",
-		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2"})
-	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2"}); err != nil || options != want {
+		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2", "--import-dir", "i"})
+	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2", "i"}); err != nil || options != want {
 		t.Errorf("options = %+v, %v, want %+v", options, err, want)
 	}
 	if options, err := parseServeOptions([]string{"--web", "--port", "1"}); err != nil || !options.web || options.port != "1" {

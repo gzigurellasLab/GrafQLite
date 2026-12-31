@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 // serveOptions are the flags of serve and serve-root.
@@ -19,6 +20,7 @@ type serveOptions struct {
 	certFile, keyFile          string
 	web                        bool
 	webPort, webListen         string
+	importDirectory            string
 }
 
 func parseServeOptions(args []string) (serveOptions, error) {
@@ -34,6 +36,7 @@ func parseServeOptions(args []string) (serveOptions, error) {
 		"--writer-user": &options.writerUser, "--writer-password": &options.writerPassword,
 		"--tls-cert": &options.certFile, "--tls-key": &options.keyFile,
 		"--web-port": &options.webPort, "--web-listen": &options.webListen,
+		"--import-dir": &options.importDirectory,
 	}
 	for i := 0; i < len(args); i++ {
 		flag := args[i]
@@ -108,6 +111,14 @@ func (o serveOptions) users() map[string]boltserver.User {
 	addConfiguredUser(o.readerUser, o.readerPassword, "reader")
 	addConfiguredUser(o.writerUser, o.writerPassword, "writer")
 	return users
+}
+
+// apply sets what the options say about the whole process.
+func (o serveOptions) apply() error {
+	if o.importDirectory == "" {
+		return nil
+	}
+	return cypher.SetImportDirectory(o.importDirectory)
 }
 
 // openListener opens the Bolt listener, with TLS if the options have a certificate.

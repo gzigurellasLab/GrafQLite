@@ -73,6 +73,21 @@ currently requires a process restart.
 The web editor has write access and does not add authentication, so keep it on
 loopback or place it behind an appropriately secured network boundary.
 
+## Files for LOAD CSV
+
+Without further options, `LOAD CSV` can read every file that the server process
+can read, and any user who may run queries can use it. Give a directory to
+limit it, as with Neo4j's `server.directories.import`:
+
+```sh
+gql serve ./people.gqlite --import-dir ./import
+```
+
+`LOAD CSV FROM 'file:///people.csv'` then reads `./import/people.csv`, and no
+path with `..` leaves the directory. Links inside it are followed. Queries
+written for Neo4j, whose default configuration has such a directory, need no
+change. `http`, `https` and `ftp` sources are not affected.
+
 ## Database catalogs
 
 `serve-root` serves a directory of named databases:
