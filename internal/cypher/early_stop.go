@@ -31,12 +31,24 @@ func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, need
 		count++
 	}
 	enough := enoughRows(ctx, clauses[count:], input, needed)
-	if enough == nil {
+	grouped := enough == nil && count < len(clauses) && groupsItsRows(clauses[count])
+	if enough == nil && !grouped {
 		return nil, 0, nil, nil
 	}
 	blocks := newRowBlocks(g, ctx, clauses[:count], input, p)
 	if blocks == nil {
 		return nil, 0, nil, nil
+	}
+	if grouped {
+		// The clause that groups takes the other rows from the context, so that
+		// they are never all in memory.
+		ctx.moreRows = blocks
+		rows, err := blocks.block()
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		columns, err := blocks.columns()
+		return rows, count, columns, err
 	}
 	defer blocks.close()
 	var rows []row
@@ -73,6 +85,7 @@ type rowBlocks struct {
 	known  []string // names of the variables before the clauses
 	names  []string // and after them, once they ran
 	ran    bool
+	size   int // of the last block
 }
 
 // newRowBlocks returns nil if the first clause does not allow it.
@@ -125,6 +138,17 @@ func (b *rowBlocks) run(start []row) ([]row, error) {
 	return found, err
 }
 
+// block returns the next rows, and none at the end.
+func (b *rowBlocks) block() ([]row, error) {
+	for {
+		b.size = min(2*b.size+1, largestBatch)
+		rows, more, err := b.next(b.size)
+		if len(rows) != 0 || err != nil || !more {
+			return rows, err
+		}
+	}
+}
+
 // columns returns the names of the variables of the rows.
 func (b *rowBlocks) columns() ([]string, error) {
 	if !b.ran {
@@ -145,6 +169,16 @@ func passesRows(clause Clause) bool {
 		return !clause.InTransactions && !hasWriteClauses(clause.Clauses)
 	case WithClause:
 		return !clause.Distinct && clause.Order == nil && clause.Skip == nil && clause.Limit == nil && !groupsRows(clause.Projection)
+	}
+	return false
+}
+
+func groupsItsRows(clause Clause) bool {
+	switch clause := clause.(type) {
+	case ReturnClause:
+		return groupsRows(clause.Projection)
+	case WithClause:
+		return groupsRows(clause.Projection)
 	}
 	return false
 }

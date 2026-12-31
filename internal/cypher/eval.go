@@ -451,6 +451,9 @@ type EvalCtx struct {
 	// boundCols holds the column names of the current pipeline stage's binding, so a
 	// RETURN/WITH * can still declare its output columns when there are zero rows.
 	boundCols []string
+	// moreRows has the other input rows of a projection that groups them. It is
+	// nil if the projection has all its rows.
+	moreRows *rowBlocks
 	// callDepth tracks evalCall nesting depth; argScratch[d] is a reusable argument buffer at that depth, avoiding a fresh slice
 	// allocation on every function-call evaluation (a hot path). Buffers are indexed by depth so nested calls never alias one another.
 	callDepth  int

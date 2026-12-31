@@ -135,6 +135,9 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 	for clauseIndex, clause := range clauses {
 		if _, load := clause.(LoadCSVClause); !profileEnabled && !vsOK && (clauseIndex == 0 || load) && clauseIndex >= done {
 			found, count, columns, err := firstRows(g, ctx, clauses[clauseIndex:], rows, needed, p)
+			if ctx.moreRows != nil {
+				defer ctx.moreRows.close()
+			}
 			if err != nil {
 				qErr = err
 				return nil, nil, err
