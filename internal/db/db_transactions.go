@@ -99,12 +99,26 @@ func (d *DB) commitWorkingWithAccessHeld(txn *WorkingTxn) error {
 	if d.readOnly.Load() {
 		return errReadOnly
 	}
+	return d.commitValidated(txn.BaseLSN, txn.Before, txn.Work, mutations)
+}
+
+// commitValidated commits a write that keeps the constraints. They cannot
+// change between the validation and the commit. A query runs before it, without
+// constraintsMu: a second lock of the same query would wait for a schema
+// command that waits for the first one.
+func (d *DB) commitValidated(base uint64, before, after *graph.Graph, delta []storage.Mutation) error {
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
-	if err := validateWrite(txn.Before, txn.Work, d.constraints, d.graphType); err != nil {
+	if err := validateWrite(before, after, d.constraints, d.graphType); err != nil {
 		return err
 	}
-	return d.commitTxWithChangeCapture(txn.BaseLSN, txn.Before, txn.Work, mutations)
+	return d.commitTxWithChangeCapture(base, before, after, delta)
+}
+
+func (d *DB) validate(before, after *graph.Graph) error {
+	d.constraintsMu.RLock()
+	defer d.constraintsMu.RUnlock()
+	return validateWrite(before, after, d.constraints, d.graphType)
 }
 
 type IsolationLevel int

@@ -90,9 +90,8 @@ func encodeStoredCDCChange(database *DB, mode string, before, after *graph.Graph
 	return json.Marshal(change)
 }
 
+// cdcKeyConstraints lists the key constraints. The caller holds constraintsMu.
 func (d *DB) cdcKeyConstraints() []cdcKeyConstraint {
-	d.constraintsMu.RLock()
-	defer d.constraintsMu.RUnlock()
 	var result []cdcKeyConstraint
 	for _, constraint := range d.constraints {
 		if constraint.Kind != "NODE_KEY" && constraint.Kind != "RELATIONSHIP_KEY" {
