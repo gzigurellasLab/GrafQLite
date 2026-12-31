@@ -34,16 +34,30 @@ func checkClauseOrder(clauses []Clause) error {
 	if err := checkClauses(clauses); err != nil {
 		return err
 	}
+	if err := checkEachNested(clauses); err != nil {
+		return err
+	}
+	return checkConclusion(clauses)
+}
+
+func checkEachNested(clauses []Clause) error {
 	for _, clause := range clauses {
 		if err := checkNestedParts(clause); err != nil {
 			return err
 		}
 	}
-	return checkConclusion(clauses)
+	return nil
 }
 
 func checkNestedParts(clause Clause) error {
 	switch value := clause.(type) {
+	case ForeachClause:
+		for i := range value.Updates {
+			if name, updates := clauseName(value.Updates[i]); !updates {
+				return misplacedClause(&value.Updates[i], "42I01", []any{name}, "Invalid use of "+name+" inside FOREACH")
+			}
+		}
+		return checkEachNested(value.Updates)
 	case SubqueryClause:
 		if union, ok := subqueryUnion(value.Clauses); ok {
 			for _, part := range union.Parts() {
@@ -54,7 +68,10 @@ func checkNestedParts(clause Clause) error {
 			return nil
 		}
 		if len(value.Clauses) != 0 && isYield(value.Clauses[len(value.Clauses)-1]) {
-			return checkClauses(value.Clauses) // a subquery can end with YIELD
+			if err := checkClauses(value.Clauses); err != nil {
+				return err
+			}
+			return checkEachNested(value.Clauses) // a subquery can end with YIELD
 		}
 		return checkClauseOrder(value.Clauses)
 	case ConditionalClause:
@@ -94,9 +111,10 @@ func checkClauses(clauses []Clause) error {
 				return errorAt(call.at, "42N36", nil, "Procedure call is missing parentheses: "+call.Proc)
 			}
 		}
-		if _, ok := clause.(ReturnClause); ok && i != len(clauses)-1 {
+		name, _ := clauseName(clause)
+		if (name == "RETURN" || name == "FINISH") && i != len(clauses)-1 {
 			if _, next := clauses[i+1].(NextClause); !next {
-				return fmt.Errorf("cypher: RETURN can only be used at the end of the query")
+				return misplacedClause(&clauses[i], "42I38", []any{name}, name+" can only be used at the end of the query.")
 			}
 		}
 	}
@@ -109,43 +127,38 @@ func checkConclusion(clauses []Clause) error {
 	if len(clauses) == 0 {
 		return nil
 	}
-	name := ""
-	switch last := clauses[len(clauses)-1].(type) {
-	case MatchClause:
-		name = "MATCH"
-	case WithClause, WhereClause:
-		name = "WITH"
-	case UnwindClause:
-		name = "UNWIND"
-	case ForClause:
-		name = "FOR"
-	case LoadCSVClause:
-		name = "LOAD CSV"
-	case LetClause:
-		name = "LET"
-	case FilterClause:
-		name = "FILTER"
-	case UseClause:
-		name = "USE"
+	conclusion := &clauses[len(clauses)-1]
+	name, updates := clauseName(*conclusion)
+	if updates || name == "RETURN" || name == "FINISH" {
+		return nil
+	}
+	const wrong = "42N71"
+	switch last := (*conclusion).(type) {
 	case SubqueryClause:
-		if len(subqueryOutputNames(last.Clauses)) != 0 || returnsStar(last.Clauses) {
-			name = "CALL"
+		if len(subqueryOutputNames(last.Clauses)) == 0 && !returnsStar(last.Clauses) {
+			return nil
 		}
 	case CallClause:
 		if last.Standalone {
 			return nil
 		}
 		if isYield(last) {
-			return fmt.Errorf("cypher: a query cannot conclude with CALL together with YIELD")
+			return misplacedClause(conclusion, wrong, nil, "Query cannot conclude with CALL together with YIELD")
 		}
 		if outputs, _ := procOutputs(last.Proc); len(outputs) != 0 {
 			return fmt.Errorf("cypher: a CALL inside a query must name the results of %s with YIELD", last.Proc)
 		}
+		return nil
+	case UseClause:
+		name = "USE GRAPH"
+	case WhereClause:
+		name = "WITH"
 	}
 	if name == "" {
 		return nil
 	}
-	return fmt.Errorf("cypher: a query cannot conclude with %s: it must end with RETURN, FINISH, an updating clause, a CALL subquery without results or a procedure call without YIELD", name)
+	return misplacedClause(conclusion, wrong, nil, "Query cannot conclude with "+name+
+		" (must be a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call with no YIELD).")
 }
 
 func returnsStar(clauses []Clause) bool {
@@ -175,46 +188,99 @@ func checkReadsAfterWrites(q *Query) error {
 
 func checkClausesReadAfterWrite(clauses []Clause) error {
 	written := ""
-	for _, clause := range clauses {
-		read := ""
-		update := ""
+	for i, clause := range clauses {
+		name, updates := clauseName(clause)
 		switch value := clause.(type) {
-		case CreateClause:
-			update = "CREATE"
-		case MergeClause:
-			update = "MERGE"
-		case SetClause:
-			update = "SET"
-		case RemoveClause:
-			update = "REMOVE"
-		case DeleteClause:
-			update = "DELETE"
-		case ForeachClause:
-			update = "FOREACH"
-		case MatchClause:
-			read = "MATCH"
-		case UnwindClause:
-			read = "UNWIND"
-		case LoadCSVClause:
-			read = "LOAD CSV"
-		case CallClause:
-			read = "CALL"
-		case UseClause:
-			read = "USE"
 		case UnionClause:
 			if err := checkReadsAfterWrites(value.Query); err != nil {
 				return err
 			}
 		case SubqueryClause:
-			read = "CALL"
 			if err := checkClausesReadAfterWrite(value.Clauses); err != nil {
 				return err
 			}
 		}
-		if written != "" && read != "" {
-			return fmt.Errorf("cypher: WITH is required between %s and %s", written, read)
+		if written != "" && slices.Contains([]string{"MATCH", "UNWIND", "LOAD CSV", "CALL", "USE"}, name) {
+			return misplacedClause(&clauses[i], "42N24", []any{written, name}, "WITH is required between "+written+" and "+name)
 		}
-		written = update
+		if written = ""; updates {
+			written = name
+		}
 	}
 	return nil
+}
+
+// clauseName returns the name of a clause for errors, and if it updates the
+// graph.
+func clauseName(clause Clause) (name string, updates bool) {
+	switch clause := clause.(type) {
+	case CreateClause:
+		if clause.Insert {
+			return "INSERT", true
+		}
+		return "CREATE", true
+	case MergeClause:
+		return "MERGE", true
+	case SetClause:
+		return "SET", true
+	case RemoveClause:
+		return "REMOVE", true
+	case DeleteClause:
+		return "DELETE", true
+	case ForeachClause:
+		return "FOREACH", true
+	case MatchClause:
+		return "MATCH", false
+	case WithClause:
+		return "WITH", false
+	case UnwindClause:
+		return "UNWIND", false
+	case ForClause:
+		return "FOR", false
+	case LoadCSVClause:
+		return "LOAD CSV", false
+	case LetClause:
+		return "LET", false
+	case FilterClause:
+		return "FILTER", false
+	case UseClause:
+		return "USE", false
+	case CallClause, SubqueryClause:
+		return "CALL", false
+	case ReturnClause:
+		return "RETURN", false
+	case FinishClause:
+		return "FINISH", false
+	case WhereClause:
+		return "WHERE", false
+	}
+	return "", false
+}
+
+func misplacedClause(clause *Clause, code string, args []any, message string) error {
+	return &placedError{place: place{offset: -1}, clause: clause, code: code, args: args, message: message}
+}
+
+// locateClause finds where the clause is that an error is about. The syntax
+// tree has no positions. So this parses the query again, notes where each clause
+// starts, and checks it again.
+func locateClause(err error, src string, check func(*Query) error) {
+	placed, ok := err.(*placedError)
+	if !ok || placed.clause == nil {
+		return
+	}
+	tokens, err := lex(src)
+	if err != nil {
+		return
+	}
+	starts := map[*Clause]int{}
+	query, err := readClauses(src, tokens, nil, starts)
+	if err != nil {
+		return
+	}
+	if again, ok := check(query).(*placedError); ok {
+		if start, ok := starts[again.clause]; ok {
+			placed.text, placed.offset = src, tokens[start].start
+		}
+	}
 }

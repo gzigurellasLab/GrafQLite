@@ -901,7 +901,7 @@ func TestFinishTerminatesQueryPartWithoutResultOrLaterWrites(t *testing.T) {
 		`CYPHER 25 FINISH FINISH`,
 		`CYPHER 25 RETURN 1 FINISH`,
 	} {
-		if _, err := Parse(query); err == nil {
+		if _, err := Exec(g, mustParse(t, query)); err == nil {
 			t.Errorf("query after FINISH was accepted: %s", query)
 		}
 	}
@@ -918,10 +918,10 @@ func TestFinishTerminatesQueryPartWithoutResultOrLaterWrites(t *testing.T) {
 		t.Fatalf("Cypher 5 rejected FINISH: %v", err)
 	}
 
-	// The executor also treats FINISH as terminal if a caller bypasses Parse.
+	// The executor also rejects a clause after FINISH if a caller bypasses Parse.
 	manual := &Query{Clauses: []Clause{FinishClause{}, CreateClause{Patterns: []Pattern{{Elements: []PatternElem{NodeElem{Labels: []string{"AfterManualFinish"}}}}}}}}
-	if _, err := Exec(g, manual); err != nil {
-		t.Fatalf("execute manually constructed FINISH query: %v", err)
+	if _, err := Exec(g, manual); err == nil {
+		t.Fatal("a clause after a manually constructed FINISH was accepted")
 	}
 	absent, err := Exec(g, mustParse(t, `MATCH (n:AfterManualFinish) RETURN count(n)`))
 	if err != nil || !reflect.DeepEqual(absent.Rows, [][]any{{int64(0)}}) {
