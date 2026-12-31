@@ -96,8 +96,8 @@ func transactionRow(connection map[string]any, lockCount func(database, transact
 		startTime, elapsedTime = when(started), since(started)
 	}
 	status := "Running"
-	if connection["terminated"] == true {
-		status = "Terminated with reason: Status.Code[Neo.ClientError.Transaction.Terminated]"
+	if code := text("endedWith"); code != "" {
+		status = "Terminated with reason: Status.Code[" + code + "]"
 	}
 	locks := int64(0)
 	if lockCount != nil {

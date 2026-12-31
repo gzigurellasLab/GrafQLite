@@ -207,9 +207,11 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	if !cs.inTransaction() {
 		cs.clearResults()
 	}
-	if cs.terminated.Load() {
-		s.sendFailure(w, cs, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
-		return true
+	if cs.inTransaction() {
+		if err := cs.endedError(); err != nil {
+			s.sendError(w, cs, err)
+			return true
+		}
 	}
 	// Privilege checks read the text of a query, so they have to see it as the
 	// parser does.
@@ -224,6 +226,14 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	implicitTransaction := !cs.inTransaction()
 	if implicitTransaction && !s.receiveBookmarks(w, cs, fieldAt(ps, 2), `Illegal value for field "metadata": `) {
 		return true
+	}
+	if implicitTransaction {
+		timeout, ok := s.receiveOptions(w, cs, fieldAt(ps, 2))
+		if !ok {
+			return true
+		}
+		cs.startTimeLimit(timeout, nil)
+		defer cs.startTimeLimit(0, nil)
 	}
 	restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 2))
 	if err != nil {
@@ -270,9 +280,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		cs.queryProgress = nil
 		s.updateConnection(cs)
 	}()
-	if implicitTransaction {
-		cs.txMetadata = boltTransactionMetadata(fieldAt(ps, 2))
-	} else if cs.txMetadata == nil {
+	if cs.txMetadata == nil {
 		cs.txMetadata = map[string]any{}
 	}
 	s.updateConnection(cs)
@@ -431,7 +439,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		}
 		return rows, nil
 	}
-	cancel := &queryCancellation{}
+	cancel := &queryCancellation{limit: cs.timeLimit.Load()}
 	cs.queryCancel.Store(cancel)
 	params["__gql.cancel"] = cancel
 	res, qerr := s.executeQuery(cs, query, params)
@@ -442,7 +450,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	s.updateConnection(cs)
 	if qerr != nil {
-		s.sendError(w, cs, qerr)
+		s.sendError(w, cs, cs.whyEnded(qerr))
 		return true
 	}
 	// The summary names the session database, even when the query has a USE clause.
@@ -656,12 +664,15 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		if !s.receiveBookmarks(w, cs, fieldAt(ps, 0), "") {
 			return true
 		}
+		timeout, ok := s.receiveOptions(w, cs, fieldAt(ps, 0))
+		if !ok {
+			return true
+		}
 		restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 0))
 		if err != nil {
 			s.sendFailure(w, cs, "Neo.ClientError.Security.Forbidden", err.Error())
 			return true
 		}
-		cs.txMetadata = boltTransactionMetadata(fieldAt(ps, 0))
 		s.awaitPendingDatabases(s.requestedDatabase(cs, fieldAt(ps, 0)))
 		err = s.selectDatabase(cs, fieldAt(ps, 0))
 		if err == nil {
@@ -687,6 +698,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			}
 			cs.remoteTxn = transaction
 			cs.remoteTxCancel.Store(&remoteTransactionHandle{transaction: transaction})
+			cs.startTimeLimit(timeout, transaction.CancelQuery)
 			cs.txOpen.Store(true)
 			cs.terminated.Store(false)
 			cs.clearResults()
@@ -694,6 +706,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 			return true
 		}
+		cs.startTimeLimit(timeout, nil)
 		if strings.EqualFold(cs.database, "system") {
 			cs.adminTxn = &adminTransaction{}
 			cs.txOpen.Store(true)
@@ -721,7 +734,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 
 	case msgCommit:
 		cs.clearResults() // a result cannot be read after its transaction
-		if cs.terminated.Load() {
+		if ended := cs.endedError(); ended != nil {
 			if cs.remoteTxn != nil {
 				_ = cs.remoteTxn.Rollback()
 				cs.remoteTxn = nil
@@ -738,7 +751,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
-			s.sendFailure(w, cs, "Neo.ClientError.Transaction.Terminated", "The transaction has been terminated.")
+			s.sendError(w, cs, ended)
 			return true
 		}
 		if cs.remoteTxn != nil {

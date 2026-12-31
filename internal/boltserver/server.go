@@ -53,10 +53,6 @@ func (v boltVersion) before(other boltVersion) bool {
 	return v.major < other.major || v.major == other.major && v.minor < other.minor
 }
 
-type queryCancellation struct{ atomic.Bool }
-
-func (c *queryCancellation) IsCancelled() bool { return c.Load() }
-
 // User configures one Bolt principal. Admin users may run catalog and schema
 // administration; writer users may mutate graph data; reader users are limited
 // to read-only queries. A role implies all capabilities below it.

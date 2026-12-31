@@ -96,7 +96,7 @@ func (s *Server) connectionSnapshot() []map[string]any {
 			copy[key] = value
 		}
 		if state := s.connectionStates[id]; state != nil {
-			copy["terminated"] = state.terminated.Load()
+			copy["endedWith"], _ = state.endReason()
 		}
 		rows = append(rows, copy)
 	}
@@ -354,7 +354,8 @@ type connState struct {
 	usedGraph          bool              // the transaction executed a query on a graph
 	remoteTxn          db.RemoteTransaction
 	remoteTxCancel     atomic.Pointer[remoteTransactionHandle]
-	txOpen             atomic.Bool              // transaction lifecycle visible to the admin registry
+	txOpen             atomic.Bool // transaction lifecycle visible to the admin registry
+	timeLimit          atomic.Pointer[timeLimit]
 	terminated         atomic.Bool              // set by TERMINATE TRANSACTIONS until rollback/reset
 	results            map[int64]*pendingResult // results that are not fully read, by query ID
 	bookmark           bolt.Bookmark            // what the client knew when the current transaction began
