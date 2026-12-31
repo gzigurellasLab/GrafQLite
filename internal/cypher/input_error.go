@@ -160,6 +160,9 @@ func (p *parser) unexpected(expected string) error {
 	if t.kind == tArrowR {
 		input = "-" // for Neo4j, this is the first of two tokens
 	}
+	if t.kind == tPlus && p.peekN(1).kind == tEq && p.peekN(1).start == t.end {
+		input = "+=" // and this is one
+	}
 	return p.unexpectedAt(t.start, input, expected)
 }
 
@@ -196,6 +199,8 @@ func (p *parser) joinExpected(words []string) string {
 // expectedRank sorts descriptions before words, and numbers after them.
 func (p *parser) expectedRank(word string) int {
 	switch {
+	case word == "a variable name":
+		return -1
 	case word == "a parameter":
 		return 1
 	case word == "'FOREACH'" && p.cypherVersion != "25":

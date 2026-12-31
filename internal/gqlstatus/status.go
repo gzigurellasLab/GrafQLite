@@ -79,6 +79,8 @@ var conditions = map[string]condition{
 	"42N71": {syntax, "incomplete query", "A query must conclude with a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call without a YIELD clause."},
 	"42I04": {syntax, "invalid expression", "'%s' cannot be used in a %s clause."},
 	"42I14": {syntax, "invalid number of relationship types", "Exactly one relationship type must be specified for `%s`."},
+	"42I26": {syntax, "invalid DELETE", "'DELETE ...' does not support removing labels from a node. Use 'REMOVE ...' instead."},
+	"42I29": {syntax, "invalid use of IS", "The IS keyword cannot be used together with multiple labels in '%s'. Rewrite the expression as '%s'."},
 	"42I30": {syntax, "invalid use of label expressions", "Label expressions cannot be used in 'a %s clause'."},
 	"42I32": {syntax, "invalid use of node and relationship pattern predicate", "Node and relationship pattern predicates cannot be used in %s. They can only be used in a `MATCH` clause or inside a pattern comprehension."},
 	"42I35": {syntax, "invalid use of relationship type expression", "Relationship type expressions can only be used in 'MATCH ...'."},
