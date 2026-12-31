@@ -252,14 +252,12 @@ func compareResult(op string, l, r any) (any, error) {
 		return nil, nil // null comparison yields null
 	}
 	switch op {
-	case "=":
+	case "=", "<>", "!=":
 		eq, isNull := equalThreeWay(l, r)
 		if isNull {
 			return nil, nil
 		}
-		return eq, nil
-	case "<>", "!=":
-		return !valuesEqual(l, r), nil
+		return eq == (op == "="), nil
 	}
 	cmp, err := compareTernary(l, r)
 	if err != nil {
