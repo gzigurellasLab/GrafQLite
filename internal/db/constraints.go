@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // uniqueConstraint is the first persisted schema primitive. Keeping the catalog
@@ -47,46 +48,7 @@ func (s fileSchemaStore) Load(name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(s.root, name))
 }
 func (s fileSchemaStore) Save(name string, data []byte) error {
-	path := filepath.Join(s.root, name)
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	installed := false
-	defer func() {
-		if !installed {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	installed = true
-	dir, err := os.Open(s.root)
-	if err != nil {
-		return err
-	}
-	syncErr := dir.Sync()
-	closeErr := dir.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return nil
+	return storage.ReplaceFile(filepath.Join(s.root, name), data)
 }
 
 type singleFileSchemaStore struct {

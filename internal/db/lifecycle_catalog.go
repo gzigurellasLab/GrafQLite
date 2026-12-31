@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 const databaseLifecycleCatalogFile = "database-lifecycle.json"
@@ -93,7 +95,7 @@ func persistDatabaseLifecycleCatalog(path string, entries map[string]DatabaseLif
 	if err != nil {
 		return err
 	}
-	return persistCatalog(path, data)
+	return storage.ReplaceFile(path, data)
 }
 
 // SetDatabaseLifecycleStatus persists a queued/running lifecycle state before

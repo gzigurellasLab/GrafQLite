@@ -19,6 +19,7 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 const (
@@ -433,40 +434,5 @@ func (s *Server) persistUsersLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.usersPath + ".tmp"
-	installed := false
-	defer func() {
-		if !installed {
-			_ = os.Remove(tmp)
-		}
-	}()
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.usersPath); err != nil {
-		return err
-	}
-	installed = true
-	dir, err := os.Open(filepath.Dir(s.usersPath))
-	if err != nil {
-		return err
-	}
-	syncErr := dir.Sync()
-	closeErr := dir.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
+	return storage.ReplaceFile(s.usersPath, data)
 }
