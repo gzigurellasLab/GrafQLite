@@ -811,6 +811,9 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 		if len(nums) == 0 {
 			return nil, nil
 		}
+		if len(nums) == 1 {
+			return 0.0, nil // also for an infinite number
+		}
 		var mean float64
 		for _, f := range nums {
 			mean += f
