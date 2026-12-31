@@ -1044,8 +1044,8 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := validateSelectivePathPatternCount(c.Patterns, hasSelectiveSelector && !p.allowMultiPathSelectors); err != nil {
-		return nil, err
+	if hasSelectiveSelector && len(c.Patterns) > 1 && !p.allowMultiPathSelectors && !c.RepeatableElements {
+		return nil, fmt.Errorf("cypher: multiple path patterns cannot be used in the same clause with a selective path selector")
 	}
 	if c.RepeatableElements {
 		for _, pattern := range c.Patterns {
@@ -1093,13 +1093,6 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 	c.Patterns, c.Where = p.resolvePatternReferences(c.Patterns, c.Where)
 	p.readDynamicProperties(start, c.Patterns, c.Where)
 	return c, nil
-}
-
-func validateSelectivePathPatternCount(patterns []Pattern, hasSelectiveSelector bool) error {
-	if hasSelectiveSelector && len(patterns) > 1 {
-		return fmt.Errorf("cypher: multiple path patterns cannot be used in the same clause with a selective path selector")
-	}
-	return nil
 }
 
 func (p *parser) parseMerge() (Clause, error) {

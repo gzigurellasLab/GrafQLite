@@ -6655,24 +6655,16 @@ func TestMultipleSelectedPathPatternsAreRejected(t *testing.T) {
 	}
 }
 
-func TestValidateSelectivePathPatternCount(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		patterns []Pattern
-		selected bool
-		wantErr  bool
-	}{
-		{name: "single selected path", patterns: []Pattern{{}}, selected: true},
-		{name: "multiple unselected paths", patterns: []Pattern{{}, {}}, selected: false},
-		{name: "no paths", selected: true},
-		{name: "multiple paths with selector", patterns: []Pattern{{}, {}}, selected: true, wantErr: true},
+func TestSelectedPathBesideOtherPatternsWithRepeatableElements(t *testing.T) {
+	g := graph.New()
+	run(t, g, "CREATE (a:A {id: 1})-[:R]->(b:B {id: 2})-[:R]->(c:B {id: 3}), (a)-[:R]->(c)")
+	for query, want := range map[string]string{
+		"p = ANY SHORTEST (a:A)-->{1,2}(b), (b)-[r]-(c) RETURN b.id, c.id, length(p) ORDER BY b.id, c.id":                "[[2 1 1] [2 3 1] [3 1 1] [3 2 1]]",
+		"p = SHORTEST 1 (a:A)-->{1,2}(b), q = ALL SHORTEST (b)--{1,2}(b) RETURN b.id, length(p), count(q) ORDER BY b.id": "[[2 1 2] [3 1 2]]",
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := validateSelectivePathPatternCount(test.patterns, test.selected)
-			if (err != nil) != test.wantErr {
-				t.Fatalf("validateSelectivePathPatternCount() error = %v, wantErr %t", err, test.wantErr)
-			}
-		})
+		if got := fmt.Sprint(run(t, g, "CYPHER 25 MATCH REPEATABLE ELEMENTS "+query).Rows); got != want {
+			t.Errorf("%s: %s, want %s", query, got, want)
+		}
 	}
 }
 
