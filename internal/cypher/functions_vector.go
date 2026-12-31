@@ -20,13 +20,6 @@ func fnVector(args []any) (any, error) {
 	if args[0] == nil || args[1] == nil || args[2] == nil {
 		return nil, nil
 	}
-	dimension, ok := args[1].(int64)
-	if !ok {
-		return nil, wrongArgument(args[1], "INTEGER", "Invalid input for function '%s()': Expected an integer but got %s")
-	}
-	if dimension < 1 || dimension > maxVectorDimension {
-		return nil, wrongDimension(dimension)
-	}
 	name, _ := args[2].(string)
 	coordinateType := strings.ToUpper(name)
 	if !slices.Contains(vectorCoordinateNames, coordinateType) {
@@ -39,6 +32,13 @@ func fnVector(args []any) (any, error) {
 	vector, err := NewVector(coordinateType, values)
 	if err != nil {
 		return nil, err
+	}
+	dimension, ok := args[1].(int64)
+	if !ok {
+		return nil, wrongArgument(args[1], "INTEGER", "Invalid input for function '%s()': Expected an integer but got %s")
+	}
+	if dimension < 1 || dimension > maxVectorDimension {
+		return nil, wrongDimension(dimension)
 	}
 	if len(values) != int(dimension) {
 		expected, found := fmt.Sprintf("VECTOR<%s>(%d)", coordinateType, dimension), fmt.Sprintf("VECTOR<%s>(%d)", coordinateType, len(values))

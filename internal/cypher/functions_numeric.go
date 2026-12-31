@@ -92,6 +92,18 @@ func fnRound(args []any) (any, error) {
 			return nil, nil
 		}
 	}
+	// Ties go away from zero here, unless the third argument says otherwise.
+	mode := "HALF_UP"
+	if len(args) == 3 {
+		text, isText := args[2].(string)
+		if !isText {
+			return nil, wrongArgument(args[2], "STRING", "Expected a string value for `%s`, but got: %s.")
+		}
+		mode = strings.ToUpper(strings.TrimSpace(text))
+		if _, err := roundDigits(0, 0, mode); err != nil {
+			return nil, err
+		}
+	}
 	f, ok := toFloat(args[0])
 	if !ok {
 		return nil, needsNumber(args[0])
@@ -115,15 +127,6 @@ func fnRound(args []any) (any, error) {
 			whole++
 		}
 		return whole + 0, nil // no negative zero
-	}
-	// Ties go away from zero here, unless the third argument says otherwise.
-	mode := "HALF_UP"
-	if len(args) == 3 {
-		modeValue, ok := args[2].(string)
-		if !ok {
-			return nil, needsText(args[2])
-		}
-		mode = strings.ToUpper(strings.TrimSpace(modeValue))
 	}
 	return roundDigits(f, precision, mode)
 }

@@ -155,17 +155,21 @@ func fnSubstring(args []any) (any, error) {
 	if !ok {
 		return nil, needsText(args[0])
 	}
-	start, err := lengthArgument("start", args[1])
-	if err != nil {
-		return nil, err
-	}
 	runes := []rune(s)
-	length := int64(len(runes))
-	if len(args) == 3 {
-		if length, err = lengthArgument("length", args[2]); err != nil {
+	bounds := [2]int64{0, int64(len(runes))}
+	names := [2]string{"start", "length"}
+	for i, arg := range args[1:] {
+		var err error
+		if bounds[i], err = numberArgument(names[i], arg); err != nil {
 			return nil, err
 		}
 	}
+	for i, bound := range bounds {
+		if bound < 0 {
+			return nil, argumentOutsideRange(names[i], bound, math.MaxInt32)
+		}
+	}
+	start, length := bounds[0], bounds[1]
 	runes = runes[min(start, int64(len(runes))):]
 	return string(runes[:min(length, int64(len(runes)))]), nil
 }
