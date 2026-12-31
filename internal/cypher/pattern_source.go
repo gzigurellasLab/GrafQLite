@@ -82,9 +82,7 @@ func (w *patternWriter) pattern() {
 		w.write()
 		return
 	}
-	for w.atWord(0) || w.at(0, tNumber) || w.at(0, tParam) {
-		w.out.WriteString(strings.ToUpper(w.next().text) + " ")
-	}
+	w.selector()
 	for first := true; w.at(0, tLParen); first = false {
 		if !first {
 			w.out.WriteString(" ")
@@ -93,6 +91,44 @@ func (w *patternWriter) pattern() {
 			w.group()
 		} else {
 			w.path()
+		}
+	}
+}
+
+// selector writes a path selector and a path mode, with the count and the word
+// PATHS that a selector stands for: ANY SHORTEST is SHORTEST 1 PATHS.
+func (w *patternWriter) selector() {
+	var selector, mode, count, paths string
+	for ; w.atWord(0) || w.at(0, tNumber) || w.at(0, tParam); w.pos++ {
+		if !w.atWord(0) {
+			count = w.source[w.peek(0).start:w.peek(0).end]
+			continue
+		}
+		switch word := strings.ToUpper(w.peek(0).text); word {
+		case "ANY":
+			selector, count, paths = "ANY", "1", "PATHS"
+		case "ALL":
+			selector = "ALL"
+		case "SHORTEST":
+			paths = "PATHS"
+			if selector == "ALL" {
+				selector = "ALL SHORTEST"
+			} else {
+				selector, count = "SHORTEST", "1"
+			}
+		case "GROUP", "GROUPS":
+			paths = "PATH GROUPS"
+		case "PATH", "PATHS":
+		default:
+			mode = word
+		}
+	}
+	if selector == "ALL" { // the same as no selector
+		selector = ""
+	}
+	for _, word := range []string{selector, count, mode, paths} {
+		if word != "" {
+			w.out.WriteString(word + " ")
 		}
 	}
 }
