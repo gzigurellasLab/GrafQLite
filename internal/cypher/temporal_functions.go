@@ -79,10 +79,9 @@ func fnDate(c *EvalCtx, args []any) (any, error) {
 		if !isCypher25Language(c) {
 			return nil, fmt.Errorf("cypher: date(input, pattern) requires Cypher 25")
 		}
-		input, inputOK := args[0].(string)
-		pattern, patternOK := args[1].(string)
-		if !inputOK || !patternOK {
-			return nil, fmt.Errorf("cypher: date() with a pattern requires string input and pattern")
+		input, pattern, err := patternArguments(args)
+		if err != nil {
+			return nil, err
 		}
 		return temporalFromPattern("date", input, pattern)
 	}
@@ -106,10 +105,9 @@ func fnDateTime(c *EvalCtx, args []any) (any, error) {
 		if !isCypher25Language(c) {
 			return nil, fmt.Errorf("cypher: datetime(input, pattern) requires Cypher 25")
 		}
-		input, inputOK := args[0].(string)
-		pattern, patternOK := args[1].(string)
-		if !inputOK || !patternOK {
-			return nil, fmt.Errorf("cypher: datetime() with a pattern requires string input and pattern")
+		input, pattern, err := patternArguments(args)
+		if err != nil {
+			return nil, err
 		}
 		return temporalFromPattern("datetime", input, pattern)
 	}
@@ -136,10 +134,9 @@ func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 		if !isCypher25Language(c) {
 			return nil, fmt.Errorf("cypher: localdatetime(input, pattern) requires Cypher 25")
 		}
-		input, inputOK := args[0].(string)
-		pattern, patternOK := args[1].(string)
-		if !inputOK || !patternOK {
-			return nil, fmt.Errorf("cypher: localdatetime() with a pattern requires string input and pattern")
+		input, pattern, err := patternArguments(args)
+		if err != nil {
+			return nil, err
 		}
 		return temporalFromPattern("localdatetime", input, pattern)
 	}
@@ -166,10 +163,9 @@ func fnTime(c *EvalCtx, args []any) (any, error) {
 		if !isCypher25Language(c) {
 			return nil, fmt.Errorf("cypher: time(input, pattern) requires Cypher 25")
 		}
-		input, inputOK := args[0].(string)
-		pattern, patternOK := args[1].(string)
-		if !inputOK || !patternOK {
-			return nil, fmt.Errorf("cypher: time() with a pattern requires string input and pattern")
+		input, pattern, err := patternArguments(args)
+		if err != nil {
+			return nil, err
 		}
 		return temporalFromPattern("time", input, pattern)
 	}
@@ -209,10 +205,9 @@ func fnLocalTime(c *EvalCtx, args []any) (any, error) {
 		if !isCypher25Language(c) {
 			return nil, fmt.Errorf("cypher: localtime(input, pattern) requires Cypher 25")
 		}
-		input, inputOK := args[0].(string)
-		pattern, patternOK := args[1].(string)
-		if !inputOK || !patternOK {
-			return nil, fmt.Errorf("cypher: localtime() with a pattern requires string input and pattern")
+		input, pattern, err := patternArguments(args)
+		if err != nil {
+			return nil, err
 		}
 		return temporalFromPattern("localtime", input, pattern)
 	}
@@ -226,4 +221,17 @@ func fnLocalTime(c *EvalCtx, args []any) (any, error) {
 		return temporalFromMap(c, "localtime", m)
 	}
 	return temporalFrom("localtime", args[0])
+}
+
+// patternArguments returns the input and the pattern of a temporal function.
+func patternArguments(args []any) (string, string, error) {
+	pattern, isText := args[1].(string)
+	if !isText {
+		return "", "", cannotCoerce(args[1], "String")
+	}
+	input, isText := args[0].(string)
+	if !isText {
+		return "", "", errPatternNeedsText
+	}
+	return input, pattern, nil
 }

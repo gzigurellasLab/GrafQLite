@@ -19,13 +19,15 @@ func fnCypherFormat(args []any) (any, error) {
 		var ok bool
 		pattern, ok = args[1].(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: format() pattern must be a string")
+			return nil, needsText(args[1])
 		}
 	}
 	_, _, _, _, isInstant := formatInstant(args[0])
 	_, isDuration := args[0].(DurationValue)
 	if !isInstant && !isDuration {
-		return nil, fmt.Errorf("cypher: format() requires a temporal instant or duration, got %s", describe(args[0]))
+		return nil, wrongArgument(args[0], "DATE, LOCAL TIME, ZONED TIME, LOCAL DATETIME, ZONED DATETIME or DURATION",
+			"Invalid input for function '%s()': Expected to be Duration, Date, Time, LocalTime, LocalDateTime or DateTime%.0s, got: "+
+				strings.ReplaceAll(OptionValueText(args[0]), "%", "%%")+".")
 	}
 	if len(args) == 1 {
 		return neo4jStringify(args[0]), nil

@@ -39,11 +39,15 @@ func temporalFrom(function string, value any) (any, error) {
 	if source == nil {
 		return nil, errWrongCall
 	}
+	_, isDate := value.(DateValue)
+	if function == "datetime" && (isDate || !hasDateComponents(value)) {
+		return nil, unavailable("ZONED DATETIME", value, "Cannot select datetime from: %v", value)
+	}
 	needsDate := function != "time" && function != "localtime"
 	if needsDate && !hasDateComponents(value) {
 		return nil, noDate(value)
 	}
-	if _, isDate := value.(DateValue); isDate && function != "date" {
+	if isDate && function != "date" {
 		return nil, noTime(function, value)
 	}
 	switch function {

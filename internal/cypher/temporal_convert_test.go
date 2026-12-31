@@ -57,19 +57,19 @@ func TestTemporalConversionKeepsLocalValues(t *testing.T) {
 }
 
 func TestTemporalConversionWithoutTheNeededPart(t *testing.T) {
-	for expression, needed := range map[string]string{
-		"date(time('10:00Z'))":              "date",
-		"date(localtime('10:00'))":          "date",
-		"datetime(time('10:00Z'))":          "date",
-		"localdatetime(localtime('10:00'))": "date",
-		"datetime(date('2020-01-01'))":      "time",
-		"localdatetime(date('2020-01-01'))": "time",
-		"time(date('2020-01-01'))":          "time",
-		"localtime(date('2020-01-01'))":     "time",
+	for expression, message := range map[string]string{
+		"date(time('10:00Z'))":              "Cannot get the date of: ",
+		"date(localtime('10:00'))":          "Cannot get the date of: ",
+		"datetime(time('10:00Z'))":          "Cannot select datetime from: ",
+		"localdatetime(localtime('10:00'))": "Cannot get the date of: ",
+		"datetime(date('2020-01-01'))":      "Cannot select datetime from: ",
+		"localdatetime(date('2020-01-01'))": "Cannot get the time of: ",
+		"time(date('2020-01-01'))":          "Cannot get the time of: ",
+		"localtime(date('2020-01-01'))":     "Cannot get the time of: ",
 	} {
 		_, err := Exec(graph.New(), mustParse(t, "RETURN "+expression))
 		var wrongType *TypeError
-		if !errors.As(err, &wrongType) || !strings.Contains(err.Error(), "Cannot get the "+needed+" of") {
+		if !errors.As(err, &wrongType) || !strings.Contains(err.Error(), message) {
 			t.Errorf("%s: %v", expression, err)
 		}
 	}

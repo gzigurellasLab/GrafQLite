@@ -177,18 +177,18 @@ func fnDateTimeFromEpochMillis(args []any) (any, error) {
 // null have the error of a wrong call, and other types have a type error.
 func epochNumbers(args []any) ([]int64, error) {
 	numbers := make([]int64, len(args))
+	var err error
 	for i, arg := range args {
 		switch arg := arg.(type) {
 		case int64:
 			numbers[i] = arg
 		case nil, float64:
-			return nil, errWrongCall
+			err = errWrongCall
 		default:
-			text := ValueText(arg)
-			return nil, describeError(typeError("Can't coerce `%s` to Number", text), "22G03", "22N37", text, "Number")
+			return nil, cannotCoerce(arg, "Number")
 		}
 	}
-	return numbers, nil
+	return numbers, err
 }
 
 // epochDateTime returns an instant in UTC, if its year is one that a DATETIME
