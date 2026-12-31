@@ -74,7 +74,7 @@ func (p *parser) invalidLabel(name any, token int) error {
 	if p.readsTypes {
 		kind = RelationshipTypeToken
 	}
-	return invalidToken(name, kind, place{p.src, p.toks[token].start})
+	return invalidToken(name, kind, place{text: p.src, offset: p.toks[token].start})
 }
 
 // labelOperand reads the operand after an operator of a label expression. An

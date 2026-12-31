@@ -1152,6 +1152,7 @@ func (p *parser) parseCall(name string) (Expr, error) {
 	} else if !p.at(tRParen) {
 		for {
 			metricArgument := (lower == "vector_distance" && len(call.Args) == 2) || (lower == "vector_norm" && len(call.Args) == 1)
+			at := p.sourceOffset(p.pos)
 			coordinateTypeArgument := lower == "vector" && len(call.Args) == 2
 			var a Expr
 			var err error
@@ -1160,12 +1161,23 @@ func (p *parser) parseCall(name string) (Expr, error) {
 			} else if coordinateTypeArgument && (p.at(tIdent) || p.at(tKeyword)) {
 				a, err = p.parseCoordinateType()
 			} else if metricArgument && (p.at(tIdent) || p.at(tKeyword)) {
-				a = LitExpr{Val: strings.ToUpper(p.next().text)}
+				metric := strings.ToUpper(p.next().text)
+				if !slices.Contains(vectorMetrics[lower], metric) {
+					unknown := unknownMetric(lower, metric)
+					unknown.offset = int(at) - 1
+					return nil, unknown
+				}
+				a = LitExpr{Val: metric}
 			} else {
 				a, err = p.parseExpr()
 			}
 			if err != nil {
 				return nil, err
+			}
+			if lower == "vector" && len(call.Args) == 1 {
+				if err := checkDimension(at, a); err != nil {
+					return nil, err
+				}
 			}
 			call.Args = append(call.Args, a)
 			if p.at(tComma) {
@@ -1179,6 +1191,17 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		return nil, err
 	}
 	return call, nil
+}
+
+// checkDimension returns the error for a literal that is no dimension of a vector.
+func checkDimension(at sourceOffset, dimension Expr) error {
+	value, _ := constantValue(dimension)
+	number, isInteger := value.(int64)
+	if !isInteger || number >= 1 && number <= maxVectorDimension {
+		return nil
+	}
+	return errorAt(at, "42N31", []any{"dimension", "NUMBER", 1, maxVectorDimension, number},
+		fmt.Sprintf("Invalid input. '%d' is not a valid value. Must be a number in the range 1 to %d.", number, maxVectorDimension))
 }
 
 // parseNormalForm reads the second argument of normalize(), which is a keyword.

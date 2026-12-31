@@ -2,12 +2,14 @@ package cypher
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -18,54 +20,88 @@ func fnVector(args []any) (any, error) {
 	if args[0] == nil || args[1] == nil || args[2] == nil {
 		return nil, nil
 	}
-	dimension, ok := vectorDimension(args[1])
-	if !ok || dimension <= 0 || dimension > 4096 {
-		return nil, fmt.Errorf("cypher: vector() dimension must be an integer between 1 and 4096")
-	}
-	coordinateType, ok := args[2].(string)
+	dimension, ok := args[1].(int64)
 	if !ok {
-		return nil, fmt.Errorf("cypher: vector() coordinate type must be one of INTEGER64, INTEGER32, INTEGER16, INTEGER8, FLOAT64, or FLOAT32")
+		return nil, wrongArgument(args[1], "INTEGER", "Invalid input for function '%s()': Expected an integer but got %s")
 	}
-	coordinateType = strings.ToUpper(coordinateType)
-	allowed := map[string]bool{"INTEGER64": true, "INTEGER32": true, "INTEGER16": true, "INTEGER8": true, "FLOAT64": true, "FLOAT32": true}
-	if !allowed[coordinateType] {
-		return nil, fmt.Errorf("cypher: unsupported vector() coordinate type %q", coordinateType)
+	if dimension < 1 || dimension > maxVectorDimension {
+		return nil, wrongDimension(dimension)
+	}
+	name, _ := args[2].(string)
+	coordinateType := strings.ToUpper(name)
+	if !slices.Contains(vectorCoordinateNames, coordinateType) {
+		return nil, wrongArgument(args[2], "a coordinate type", "%s() has no coordinate type %s")
 	}
 	values, err := vectorInputValues(args[0])
 	if err != nil {
 		return nil, err
 	}
-	if len(values) != dimension {
-		return nil, fmt.Errorf("cypher: vector() dimension is %d, but input contains %d coordinates", dimension, len(values))
+	if len(values) == 0 {
+		return nil, &describedError{argumentError("22NBE: Invalid vector dimensions. The number of vector dimensions must be between 1 and %d, but is 0.", maxVectorDimension),
+			gqlstatus.New("22NBE", maxVectorDimension, 0)}
 	}
-	if coordinateType == "FLOAT32" {
-		coordinates := make([]any, dimension)
-		for index, value := range values {
-			number, ok := vectorNumber(value)
-			if !ok || math.IsNaN(number) || math.IsInf(number, 0) || math.Abs(number) > math.MaxFloat32 {
-				return nil, fmt.Errorf("cypher: vector() coordinate %d is not a finite FLOAT32", index)
-			}
-			coordinates[index] = float32(number)
+	coordinates, err := vectorCoordinatesOf(values, coordinateType)
+	if err != nil {
+		return nil, err
+	}
+	vector := graph.NewVector(coordinateType, coordinates)
+	if len(values) != int(dimension) {
+		expected, found := fmt.Sprintf("VECTOR<%s>(%d)", coordinateType, dimension), fmt.Sprintf("VECTOR<%s>(%d)", coordinateType, len(values))
+		return nil, describeError(typeError("Expected a %s, but got %s", expected, found), "22G03", "22N01", vectorText(vector), expected, found)
+	}
+	return vector, nil
+}
+
+const maxVectorDimension = 4096
+
+func wrongDimension(dimension int64) error {
+	return argumentMistake(func(function string) error {
+		return &describedError{argumentError("Function argument to '%s()' is out of range", function),
+			gqlstatus.New("22N38", function).Because("22N03", "dimension", "INTEGER", 1, maxVectorDimension, dimension)}
+	})
+}
+
+// vectorCoordinatesOf converts numbers to coordinates of a type.
+func vectorCoordinatesOf(values []any, coordinateType string) ([]any, error) {
+	coordinates, texts, finite := make([]any, len(values)), []string(nil), true
+	for i, value := range values {
+		number, ok := vectorNumber(value)
+		if !ok {
+			return nil, notACoordinate(value)
 		}
-		return graph.NewVector(coordinateType, coordinates), nil
-	}
-	coordinates := make([]any, dimension)
-	for index, value := range values {
 		if strings.HasPrefix(coordinateType, "INTEGER") {
-			integer, ok := vectorInteger(value, coordinateType)
-			if !ok {
-				return nil, fmt.Errorf("cypher: vector() coordinate %d overflows %s", index, coordinateType)
+			if coordinates[i], ok = vectorInteger(value, coordinateType); !ok {
+				return nil, &describedError{&ArithmeticError{"numeric value out of range"}, gqlstatus.New("22003", neo4jStringify(value)).Because("22N28", "vector()")}
 			}
-			coordinates[index] = integer
 			continue
 		}
-		number, ok := vectorNumber(value)
-		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
-			return nil, fmt.Errorf("cypher: vector() coordinate %d is not finite numeric data", index)
+		coordinates[i] = number
+		if coordinateType == "FLOAT32" {
+			coordinates[i], number = float32(number), float64(float32(number))
 		}
-		coordinates[index] = number
+		finite = finite && !math.IsNaN(number) && !math.IsInf(number, 0)
 	}
-	return graph.NewVector(coordinateType, coordinates), nil
+	if !finite {
+		for _, coordinate := range coordinates {
+			texts = append(texts, coordinateText(coordinate))
+		}
+		text := "[" + strings.Join(texts, ", ") + "]"
+		return nil, &describedError{argumentError("22NBG: Invalid vector coordinates. The vector coordinates must be finite, but are %s.", text), gqlstatus.New("22NBG", text)}
+	}
+	return coordinates, nil
+}
+
+func notACoordinate(value any) error {
+	return wrongArgument(value, "INTEGER or FLOAT", "Invalid input for function '%s()': Expected a NUMBER, got: %s")
+}
+
+// coordinateText writes a coordinate. A FLOAT32 has the shortest text of its 32
+// bits, and not of the value with 64.
+func coordinateText(coordinate any) string {
+	if number, isFloat32 := coordinate.(float32); isFloat32 {
+		coordinate, _ = strconv.ParseFloat(strconv.FormatFloat(float64(number), 'g', -1, 32), 64)
+	}
+	return neo4jStringify(coordinate)
 }
 
 // vectorText writes a vector as the call that makes it.
@@ -73,11 +109,7 @@ func vectorText(vector graph.Vector) string {
 	coordinates := vector.Coordinates()
 	texts := make([]string, len(coordinates))
 	for i, coordinate := range coordinates {
-		if number, isFloat32 := coordinate.(float32); isFloat32 {
-			// The shortest text of the 32 bits, and not of the value with 64.
-			coordinate, _ = strconv.ParseFloat(strconv.FormatFloat(float64(number), 'g', -1, 32), 64)
-		}
-		texts[i] = neo4jStringify(coordinate)
+		texts[i] = coordinateText(coordinate)
 	}
 	return fmt.Sprintf("vector([%s], %d, %s)", strings.Join(texts, ", "), len(texts), vector.CoordinateType())
 }
@@ -135,65 +167,114 @@ func vectorInteger(value any, coordinateType string) (int64, bool) {
 	return integer, true
 }
 
-func vectorDimension(value any) (int, bool) {
-	switch dimension := value.(type) {
-	case int64:
-		if dimension > int64(^uint(0)>>1) || dimension < -int64(^uint(0)>>1)-1 {
-			return 0, false
-		}
-		return int(dimension), true
-	case int:
-		return dimension, true
-	default:
-		return 0, false
-	}
-}
-
 func vectorInputValues(value any) ([]any, error) {
-	if vector, ok := value.(graph.Vector); ok {
-		return vector.Coordinates(), nil
+	switch value := value.(type) {
+	case graph.Vector:
+		return value.Coordinates(), nil
+	case string:
+		return vectorTextValues(value)
+	case []any:
+		return value, nil
 	}
-	if text, ok := value.(string); ok {
-		trimmed := strings.TrimSpace(text)
-		if len(trimmed) < 2 || trimmed[0] != '[' || trimmed[len(trimmed)-1] != ']' {
-			return nil, fmt.Errorf("cypher: vector() string input must be enclosed in square brackets")
-		}
-		body := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
-		if body == "" {
-			return nil, fmt.Errorf("cypher: vector() input cannot be empty")
-		}
-		parts := strings.Split(body, ",")
-		values := make([]any, len(parts))
-		for index, part := range parts {
-			part = strings.TrimSpace(part)
-			base := 10
-			if digits := strings.ToLower(strings.TrimPrefix(part, "-")); strings.HasPrefix(digits, "0x") || strings.HasPrefix(digits, "0o") {
-				base = 0 // the prefix gives it
-			}
-			if integer, err := strconv.ParseInt(part, base, 64); err == nil {
-				values[index] = integer
-				continue
-			}
-			number, err := strconv.ParseFloat(part, 64)
-			if err != nil {
-				return nil, fmt.Errorf("cypher: vector() invalid coordinate %d: %w", index, err)
-			}
-			values[index] = number
+	if floats, ok := toFloat32Vec(value); ok {
+		values := make([]any, len(floats))
+		for i, coordinate := range floats {
+			values[i] = coordinate
 		}
 		return values, nil
 	}
-	if _, ok := toFloat32Vec(value); !ok {
-		return nil, fmt.Errorf("cypher: vector() input must be a string or numeric list")
-	}
-	values, ok := value.([]any)
-	if !ok {
-		vector, _ := toFloat32Vec(value)
-		values = make([]any, len(vector))
-		for index, coordinate := range vector {
-			values[index] = coordinate
+	return nil, wrongArgument(value, "STRING or LIST<INTEGER | FLOAT>", "Invalid input for function '%s()': Expected a string or list but got %s")
+}
+
+// vectorTextValues reads a text such as "[1, 2.5]".
+func vectorTextValues(text string) ([]any, error) {
+	trimmed := strings.TrimSpace(text)
+	if body, ok := strings.CutPrefix(trimmed, "["); ok && strings.HasSuffix(body, "]") {
+		parts := strings.Split(strings.TrimSuffix(body, "]"), ",")
+		values := make([]any, len(parts))
+		for i, part := range parts {
+			if values[i], ok = vectorTextNumber(strings.TrimSpace(part)); !ok {
+				break
+			}
+		}
+		if ok {
+			return values, nil
 		}
 	}
+	values, err := parseVectorText(text)
+	var placed *placedError
+	if errors.As(err, &placed) {
+		placed.text, placed.elsewhere = text, true
+	}
+	return values, err
+}
+
+func vectorTextNumber(text string) (any, bool) {
+	base := 10
+	if digits := strings.ToLower(strings.TrimPrefix(text, "-")); strings.HasPrefix(digits, "0x") || strings.HasPrefix(digits, "0o") {
+		base = 0 // the prefix gives it
+	}
+	if integer, err := strconv.ParseInt(text, base, 64); err == nil {
+		return integer, true
+	}
+	number, err := strconv.ParseFloat(text, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return number, true // it is infinite
+	}
+	return number, err == nil && !math.IsNaN(number) && !math.IsInf(number, 0)
+}
+
+// parseVectorText reads the text as an expression, for what is no simple list of
+// numbers.
+func parseVectorText(text string) ([]any, error) {
+	tokens, err := lex(text)
+	if err != nil {
+		return nil, syntaxError(err)
+	}
+	p := newParser(text, tokens)
+	expression, err := p.parseExpr()
+	if err != nil {
+		return nil, syntaxError(err)
+	}
+	if next := p.peek(); next.kind != tEOF {
+		input := text[next.start:next.end]
+		return nil, syntaxError(&placedError{place: place{offset: next.start}, message: "Invalid input '" + input + "'", status: "42I06", args: []any{input, "nothing"}})
+	}
+	list, ok := expression.(ListExpr)
+	if !ok {
+		list = ListExpr{[]Expr{expression}}
+	}
+	values := make([]any, len(list.Elems))
+	for i, element := range list.Elems {
+		literal, isLiteral := constantValue(element)
+		if number, isNumber := vectorNumber(literal); !isLiteral {
+			return nil, argumentMistake(func(function string) error {
+				return &describedError{typeError("Invalid input for function '%s': Expected a NUMBER, got: %s", function, exprText(element)),
+					gqlstatus.New("22N38", function).Because("22N01", exprText(element), "INTEGER or FLOAT", "ANY")}
+			})
+		} else if !ok || !isNumber || math.IsNaN(number) || math.IsInf(number, 0) {
+			return nil, notACoordinate(literal)
+		}
+		values[i] = literal
+	}
 	return values, nil
+}
+
+// constantValue returns the value of a literal, which can have a minus.
+func constantValue(expression Expr) (any, bool) {
+	switch expression := expression.(type) {
+	case LitExpr:
+		return expression.Val, true
+	case UnExpr:
+		value, ok := constantValue(expression.X)
+		if number, isInteger := value.(int64); ok && isInteger && expression.Op == "-" {
+			return -number, true
+		}
+		if number, isFloat := value.(float64); ok && isFloat && expression.Op == "-" {
+			return -number, true
+		}
+	}
+	return nil, false
 }
 
 func vectorNumber(value any) (float64, bool) {
@@ -218,18 +299,31 @@ func fnVectorDimensionCount(args []any) (any, error) {
 	if args[0] == nil {
 		return nil, nil
 	}
-	vector, ok := toFloat32Vec(args[0])
-	if !ok || len(vector) == 0 {
-		return nil, fmt.Errorf("cypher: vector_dimension_count() requires a non-empty numeric vector")
-	}
-	if !validVectorCoordinates(vector) {
-		return nil, fmt.Errorf("cypher: vector_dimension_count() requires finite vector coordinates")
+	vector, ok := vectorFloats(args[0])
+	if !ok {
+		return nil, needsOther(args[0], "a VECTOR", "VECTOR")
 	}
 	return int64(len(vector)), nil
 }
 
+// vectorFloats returns the coordinates of a vector or of a list of numbers.
+// Those that are too large for 32 bits become infinite.
+func vectorFloats(value any) ([]float32, bool) {
+	vector, ok := value.(graph.Vector)
+	if !ok {
+		floats, ok := toFloat32Vec(value)
+		return floats, ok && len(floats) > 0
+	}
+	floats := make([]float32, 0, 8)
+	for _, coordinate := range vector.Coordinates() {
+		number, _ := vectorNumber(coordinate)
+		floats = append(floats, float32(number))
+	}
+	return floats, true
+}
+
 func fnVectorSimilarityCosine(args []any) (any, error) {
-	first, second, err := vectorSimilarityInputs(args, "vector.similarity.cosine")
+	first, second, err := vectorSimilarityInputs(args, true)
 	if err != nil || first == nil {
 		return nil, err
 	}
@@ -240,9 +334,6 @@ func fnVectorSimilarityCosine(args []any) (any, error) {
 		firstNorm += left * left
 		secondNorm += right * right
 	}
-	if firstNorm == 0 || secondNorm == 0 {
-		return nil, fmt.Errorf("cypher: vector.similarity.cosine() requires non-zero vectors")
-	}
 	denominator := float32(math.Sqrt(float64(firstNorm * secondNorm)))
 	score := (dot/denominator + 1) / 2
 	score = float32(math.Max(0, math.Min(1, float64(score))))
@@ -250,7 +341,7 @@ func fnVectorSimilarityCosine(args []any) (any, error) {
 }
 
 func fnVectorSimilarityEuclidean(args []any) (any, error) {
-	first, second, err := vectorSimilarityInputs(args, "vector.similarity.euclidean")
+	first, second, err := vectorSimilarityInputs(args, false)
 	if err != nil || first == nil {
 		return nil, err
 	}
@@ -262,31 +353,41 @@ func fnVectorSimilarityEuclidean(args []any) (any, error) {
 	return float64(float32(1 / (1 + squaredDistance))), nil
 }
 
-func vectorSimilarityInputs(args []any, name string) ([]float32, []float32, error) {
+// vectorSimilarityInputs returns the coordinates of both arguments, or nil if
+// one is null.
+func vectorSimilarityInputs(args []any, hasDirection bool) (first, second []float32, err error) {
 	if len(args) != 2 {
-		return nil, nil, fmt.Errorf("cypher: %s() takes two arguments", name)
+		return nil, nil, fmt.Errorf("cypher: vector similarity functions take two arguments")
 	}
 	if args[0] == nil || args[1] == nil {
 		return nil, nil, nil
 	}
-	for _, argument := range args {
-		_, isList := argument.([]any)
-		if _, isVector := toFloat32Vec(argument); !isList && !isVector {
-			return nil, nil, typeError("%s() requires a list of numbers or a vector, got %s", name, describe(argument))
+	vectors := make([][]float32, 2)
+	for i, name := range []string{"a", "b"} {
+		_, isList := args[i].([]any)
+		vector, ok := vectorFloats(args[i])
+		if !ok && !isList {
+			return nil, nil, wrongArgument(args[i], "LIST<INTEGER | FLOAT>", "%.0sExpected argument "+name+" to be a LIST<INTEGER | FLOAT>%.0s")
 		}
+		if !ok || !validVectorCoordinates(vector) || hasDirection && !slices.ContainsFunc(vector, func(coordinate float32) bool { return coordinate != 0 }) {
+			return nil, nil, wrongSimilarity("Argument " + name + " is not a valid vector for this similarity function.")
+		}
+		vectors[i] = vector
 	}
-	first, ok := toFloat32Vec(args[0])
-	if !ok || len(first) == 0 || !validVectorCoordinates(first) {
-		return nil, nil, fmt.Errorf("cypher: %s() requires a non-empty finite numeric list as its first argument", name)
+	if len(vectors[0]) != len(vectors[1]) {
+		return nil, nil, wrongSimilarity("The supplied vectors do not have the same number of dimensions.")
 	}
-	second, ok := toFloat32Vec(args[1])
-	if !ok || len(second) == 0 || !validVectorCoordinates(second) {
-		return nil, nil, fmt.Errorf("cypher: %s() requires a non-empty finite numeric list as its second argument", name)
-	}
-	if len(first) != len(second) {
-		return nil, nil, fmt.Errorf("cypher: %s() requires vectors of equal dimension, got %d and %d", name, len(first), len(second))
-	}
-	return first, second, nil
+	return vectors[0], vectors[1], nil
+}
+
+func wrongSimilarity(reason string) error {
+	return argumentMistake(func(function string) error {
+		return &describedError{argumentError("Invalid input for '%s()': %s", function, reason), gqlstatus.New("22N38", function)}
+	})
+}
+
+func needsVector(value any) error {
+	return wrongArgument(value, "VECTOR", "Expected a vector value for `%s`, but got: %s.")
 }
 
 func fnVectorDistance(args []any) (any, error) {
@@ -296,28 +397,35 @@ func fnVectorDistance(args []any) (any, error) {
 	if args[0] == nil || args[1] == nil || args[2] == nil {
 		return nil, nil
 	}
-	first, ok := toFloat32Vec(args[0])
-	if !ok || len(first) == 0 {
-		return nil, fmt.Errorf("cypher: vector_distance() requires non-empty numeric vectors")
+	first, ok := vectorFloats(args[0])
+	if !ok {
+		return nil, needsVector(args[0])
 	}
-	if !validVectorCoordinates(first) {
-		return nil, fmt.Errorf("cypher: vector_distance() requires finite vector coordinates")
-	}
-	second, ok := toFloat32Vec(args[1])
-	if !ok || len(second) == 0 {
-		return nil, fmt.Errorf("cypher: vector_distance() requires non-empty numeric vectors")
-	}
-	if !validVectorCoordinates(second) {
-		return nil, fmt.Errorf("cypher: vector_distance() requires finite vector coordinates")
+	second, ok := vectorFloats(args[1])
+	if !ok {
+		return nil, needsVector(args[1])
 	}
 	if len(first) != len(second) {
-		return nil, fmt.Errorf("cypher: vector_distance() requires vectors of equal dimension, got %d and %d", len(first), len(second))
+		dimensions := fmt.Sprintf("`vector1` of dimension %d and `vector2` of dimension %d", len(first), len(second))
+		return nil, &describedError{argumentError("The argument `vector1` and `vector2` in the `vector_distance()` function must be of the same dimension."),
+			gqlstatus.New("22N38", "vector_distance").Because("22N04", dimensions, "vector1 and vector2", "'vector arguments must be the same dimension'")}
 	}
 	metric, ok := args[2].(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: vector_distance() metric must be one of EUCLIDEAN, EUCLIDEAN_SQUARED, MANHATTAN, COSINE, DOT, or HAMMING")
+		return nil, unknownMetric("vector_distance", ValueText(args[2]))
 	}
 	return vectorDistanceByMetric(first, second, metric)
+}
+
+// vectorMetrics are the last arguments of the functions.
+var vectorMetrics = map[string][]string{
+	"vector_distance": {"EUCLIDEAN", "EUCLIDEAN_SQUARED", "MANHATTAN", "COSINE", "DOT", "HAMMING"},
+	"vector_norm":     {"EUCLIDEAN", "MANHATTAN"},
+}
+
+func unknownMetric(function, metric string) *placedError {
+	return &placedError{place: place{offset: -1}, code: "42I62", args: []any{metric},
+		message: "Invalid vector distance metric, expected " + joinWithOr(vectorMetrics[function])}
 }
 
 func fnVectorNorm(args []any) (any, error) {
@@ -327,16 +435,13 @@ func fnVectorNorm(args []any) (any, error) {
 	if args[0] == nil || args[1] == nil {
 		return nil, nil
 	}
-	vector, ok := toFloat32Vec(args[0])
-	if !ok || len(vector) == 0 {
-		return nil, fmt.Errorf("cypher: vector_norm() requires a non-empty numeric vector")
-	}
-	if !validVectorCoordinates(vector) {
-		return nil, fmt.Errorf("cypher: vector_norm() requires finite vector coordinates")
+	vector, ok := vectorFloats(args[0])
+	if !ok {
+		return nil, needsVector(args[0])
 	}
 	metric, ok := args[1].(string)
 	if !ok {
-		return nil, fmt.Errorf("cypher: vector_norm() metric must be EUCLIDEAN or MANHATTAN")
+		return nil, unknownMetric("vector_norm", ValueText(args[1]))
 	}
 	var total float32
 	switch strings.ToUpper(metric) {
@@ -351,7 +456,7 @@ func fnVectorNorm(args []any) (any, error) {
 		}
 		return float64(total), nil
 	default:
-		return nil, fmt.Errorf("cypher: unsupported vector_norm() metric %q", metric)
+		return nil, unknownMetric("vector_norm", metric)
 	}
 }
 
@@ -387,9 +492,6 @@ func vectorDistanceByMetric(first, second []float32, metric string) (any, error)
 			firstNorm += left * left
 			secondNorm += right * right
 		}
-		if firstNorm == 0 || secondNorm == 0 {
-			return nil, fmt.Errorf("cypher: cosine vector distance is undefined for a zero vector")
-		}
 		cosine := dot / (float32(math.Sqrt(float64(firstNorm))) * float32(math.Sqrt(float64(secondNorm))))
 		if cosine > 1 {
 			cosine = 1
@@ -408,7 +510,7 @@ func vectorDistanceByMetric(first, second []float32, metric string) (any, error)
 			}
 		}
 	default:
-		return nil, fmt.Errorf("cypher: unsupported vector_distance() metric %q", metric)
+		return nil, unknownMetric("vector_distance", metric)
 	}
 	return float64(total), nil
 }

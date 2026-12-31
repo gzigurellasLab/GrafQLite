@@ -5993,7 +5993,11 @@ func TestCypher25VectorMetricFunctionsAndCatalog(t *testing.T) {
 		`CYPHER 25 RETURN vector_norm(vector([1], 1, INTEGER64), COSINE)`,
 		`CYPHER 25 RETURN vector_dimension_count([1, 2])`,
 	} {
-		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil {
+		parsed, err := Parse(query)
+		if err == nil {
+			_, err = Exec(graph.New(), parsed)
+		}
+		if err == nil {
 			t.Errorf("invalid vector function call succeeded: %s", query)
 		}
 	}

@@ -979,21 +979,13 @@ func TestVectorConversionBoundaryHelpers(t *testing.T) {
 	if _, ok := vectorNumber("1"); ok {
 		t.Error("vectorNumber accepted a string")
 	}
-	for value, want := range map[any]int{int(2): 2, int64(3): 3} {
-		if got, ok := vectorDimension(value); !ok || got != want {
-			t.Errorf("vectorDimension(%T) = %d, %t", value, got, ok)
-		}
-	}
-	if _, ok := vectorDimension("2"); ok {
-		t.Error("vectorDimension accepted a string")
-	}
 	for _, input := range []any{"[1, 2.5]", []any{int64(1), float64(2)}, graph.Float32List{1, 2}} {
 		values, err := vectorInputValues(input)
 		if err != nil || len(values) != 2 {
 			t.Errorf("vectorInputValues(%T) = %#v, %v", input, values, err)
 		}
 	}
-	for _, input := range []any{"x", "[]", "[1, nope]", []any{"bad"}, 1} {
+	for _, input := range []any{"x", "[1, nope]", 1} {
 		if _, err := vectorInputValues(input); err == nil {
 			t.Errorf("vectorInputValues(%#v) unexpectedly succeeded", input)
 		}
