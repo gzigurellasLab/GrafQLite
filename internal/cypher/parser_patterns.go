@@ -128,26 +128,38 @@ func (p *parser) parsePattern() (Pattern, error) {
 		pat.PathVar = p.next().text
 		p.pos++
 	}
-	if function, ok := p.atShortestPath(); ok {
+	if function, ok := p.atShortestPathName(); ok {
 		start := p.pos
-		p.pos += 2 // function name and wrapper opening parenthesis
+		p.pos++
+		if !p.at(tLParen) {
+			return Pattern{}, p.wrongInput("'('")
+		}
+		p.pos++
+		if !p.at(tLParen) {
+			return Pattern{}, p.wrongInput("'('")
+		}
 		inner, err := p.parsePattern()
 		if err != nil {
 			return Pattern{}, err
 		}
-		if _, err := p.expect(tRParen, "')'"); err != nil {
-			return Pattern{}, err
+		if !p.at(tRParen) {
+			return Pattern{}, p.wrongInput("'('", "')'", "'-'", "'<'")
 		}
+		p.pos++
 		p.readShortestPath(start, inner)
 		p.written.wrongForm(p, start, function+"(...)")
 		inner.PathVar = pat.PathVar
-		return legacyShortestPath(function, inner)
+		return p.legacyShortestPath(function, start, inner)
 	}
 	if p.atKw("any") || p.atKw("shortest") || p.atKw("all") {
 		if err := p.parsePathSelector(&pat); err != nil {
 			return pat, err
 		}
 		p.written.wrongSelector(p, first, pat)
+		if function, ok := p.atShortestPath(); ok {
+			return pat, errorAt(p.sourceOffset(p.pos), "42I39", []any{function}, "Mixing shortestPath/allShortestPaths with path selectors (e.g. `ANY SHORTEST`), "+
+				"explicit match modes (e.g. `DIFFERENT RELATIONSHIPS`) or explicit path modes (e.g. `ACYCLIC`) is not allowed.")
+		}
 	}
 	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
 		pat.PathMode = strings.ToUpper(p.next().text)
@@ -248,7 +260,14 @@ func (p *parser) parsePattern() (Pattern, error) {
 
 // atShortestPath returns the name of the function that wraps the next pattern.
 func (p *parser) atShortestPath() (string, bool) {
-	if !(p.at(tIdent) || p.at(tKeyword)) || p.peekN(1).kind != tLParen || p.peekN(2).kind != tLParen {
+	if p.peekN(1).kind != tLParen || p.peekN(2).kind != tLParen {
+		return "", false
+	}
+	return p.atShortestPathName()
+}
+
+func (p *parser) atShortestPathName() (string, bool) {
+	if !p.at(tIdent) && !p.at(tKeyword) || p.peek().quoted {
 		return "", false
 	}
 	switch strings.ToLower(p.peek().text) {
@@ -1029,9 +1048,6 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 		}
 	}
 	if p.atKw("where") && !p.insertMode {
-		if e.VarLength {
-			return types, fmt.Errorf("cypher: Relationship pattern predicates are not supported for variable-length relationships.")
-		}
 		p.pos++
 		var err error
 		e.Where, err = p.parseExpr()

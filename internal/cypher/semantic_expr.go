@@ -124,7 +124,7 @@ func checkExpr(s *semScope, e Expr) error {
 	case PatternCompExpr:
 		s = s.withoutForgotten(v)
 		if v.Pattern.ShortestPath != "" {
-			if err := checkBoundPattern(s, v.Pattern, undefinedVariable); err != nil {
+			if err := checkShortestPathExpr(s, v.Pattern); err != nil {
 				return err
 			}
 		}
@@ -414,6 +414,9 @@ func labelExprContainsSubquery(expression LabelExpr) bool {
 
 // checkCallExpr validates a function call expression: the name must be known, every argument must itself be valid, size() rejects bare patterns, aggregates may not embed rand(), and the argument types must match.
 func checkCallExpr(s *semScope, v CallExpr) error {
+	if err := wrongShortestPathCall(v); err != nil {
+		return err
+	}
 	if !isKnownFunction(v.Name) {
 		return unknownFunction(v.Name)
 	}
