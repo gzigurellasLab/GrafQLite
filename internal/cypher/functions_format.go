@@ -505,70 +505,53 @@ func formatInstantField(value time.Time, field byte, width int, hasDate, hasTime
 		if field == 'V' {
 			return formatTemporalZoneID(value), nil
 		}
-		if field == 'O' {
-			if offset == 0 {
-				return "GMT", nil
-			}
-			if width == 1 {
-				sign := "+"
-				if offset < 0 {
-					sign, offset = "-", -offset
-				}
-				if offset%3600 == 0 {
-					return fmt.Sprintf("GMT%s%d", sign, offset/3600), nil
-				}
-				return fmt.Sprintf("GMT%s%d:%02d", sign, offset/3600, offset%3600/60), nil
-			}
-			return "GMT" + formatOffset(offset), nil
-		}
-		if field == 'Z' && width == 4 {
-			if offset == 0 {
-				return "GMT", nil
-			}
-			return "GMT" + formatOffset(offset), nil
-		}
-		if field == 'Z' && offset == 0 {
-			if width == 5 {
-				return "Z", nil
-			}
-			return "+0000", nil
-		}
-		if field == 'Z' && width >= 5 && offset != 0 {
-			// ISO-like extended offset for the five-letter form.
-			return formatOffset(offset), nil
-		}
-		if offset == 0 && field != 'x' {
-			return "Z", nil
-		}
-		sign := "+"
-		if offset < 0 {
-			sign = "-"
-			offset = -offset
-		}
-		hours, minutes := offset/3600, offset%3600/60
-		seconds := offset % 60
-		if seconds != 0 && width != 1 {
-			return fmt.Sprintf("%s%02d:%02d:%02d", sign, hours, minutes, seconds), nil
-		}
-		switch {
-		case field == 'X' && width == 1:
-			if minutes == 0 {
-				return fmt.Sprintf("%s%02d", sign, hours), nil
-			}
-			return fmt.Sprintf("%s%02d%02d", sign, hours, minutes), nil
-		case width == 1 && field == 'x':
-			if minutes == 0 {
-				return fmt.Sprintf("%s%02d", sign, hours), nil
-			}
-			return fmt.Sprintf("%s%02d%02d", sign, hours, minutes), nil
-		case width == 2 || field == 'Z' && width <= 3 || (field == 'X' || field == 'x') && width == 4:
-			return fmt.Sprintf("%s%02d%02d", sign, hours, minutes), nil
-		default:
-			return fmt.Sprintf("%s%02d:%02d", sign, hours, minutes), nil
-		}
+		return formatOffsetField(field, width, offset), nil
 	default:
 		return "", fmt.Errorf("cypher: format() pattern contains unsupported field %q", string(field))
 	}
+}
+
+// formatOffsetField writes an offset for the letters X, x, Z, and O.
+func formatOffsetField(field byte, width, offset int) string {
+	sign, rest := "+", offset
+	if offset < 0 {
+		sign, rest = "-", -offset
+	}
+	hours, minutes, seconds := rest/3600, rest%3600/60, rest%60
+	if field == 'O' || field == 'Z' && width == 4 {
+		switch {
+		case offset == 0:
+			return "GMT"
+		case width == 4:
+			return "GMT" + formatOffset(offset)
+		}
+		text := fmt.Sprintf("GMT%s%d", sign, hours)
+		if minutes != 0 || seconds != 0 {
+			text += fmt.Sprintf(":%02d", minutes)
+		}
+		if seconds != 0 {
+			text += fmt.Sprintf(":%02d", seconds)
+		}
+		return text
+	}
+	if width < 4 { // these widths do not write the seconds
+		seconds = 0
+	}
+	if hours == 0 && minutes == 0 && seconds == 0 {
+		return offsetPartOf(field, width).zero
+	}
+	separator := ""
+	if width == 5 || width == 3 && field != 'Z' {
+		separator = ":"
+	}
+	text := fmt.Sprintf("%s%02d", sign, hours)
+	if minutes != 0 || width > 1 || field == 'Z' {
+		text += fmt.Sprintf("%s%02d", separator, minutes)
+	}
+	if seconds != 0 {
+		text += fmt.Sprintf("%s%02d", separator, seconds)
+	}
+	return text
 }
 
 func formatInstantDayOfYear(value time.Time, width int) (string, error) {
