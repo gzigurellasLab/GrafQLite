@@ -2522,15 +2522,6 @@ func (s *Server) newSchemaTokenPrivilegeRequirements(cs *connState, q *cypher.Qu
 	if err != nil || selected == nil {
 		return nil
 	}
-	knownLabels, knownTypes, knownProperties := selected.SchemaTokens()
-	known := func(values []string, token string) bool {
-		for _, value := range values {
-			if value == token {
-				return true
-			}
-		}
-		return false
-	}
 	var requirements []privilegeRequirement
 	newPropertyNames := make(map[string]struct{})
 	unknownDynamicProperties := false
@@ -2544,7 +2535,7 @@ func (s *Server) newSchemaTokenPrivilegeRequirements(cs *connState, q *cypher.Qu
 	}
 	newLabelPrivilegeAdded := false
 	for _, label := range tokens.Labels {
-		if !known(knownLabels, label) {
+		if !selected.HasLabel(label) {
 			if !newLabelPrivilegeAdded {
 				appendRequirement(privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW LABEL"})
 				newLabelPrivilegeAdded = true
@@ -2573,13 +2564,13 @@ func (s *Server) newSchemaTokenPrivilegeRequirements(cs *connState, q *cypher.Qu
 		}
 	}
 	for _, typ := range tokens.Types {
-		if !known(knownTypes, typ) {
+		if !selected.HasRelationshipType(typ) {
 			requirements = append(requirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW TYPE"})
 			break
 		}
 	}
 	for _, property := range propertyNames {
-		if !known(knownProperties, property) {
+		if !selected.HasPropertyKey(property) {
 			newPropertyNames[property] = struct{}{}
 			appendRequirement(privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"})
 		}
@@ -2633,24 +2624,11 @@ func (s *Server) newDynamicPropertyTokens(cs *connState, q *cypher.Query, params
 	if _, err := cypher.ExecParams(after, q, params); err != nil {
 		return nil, false
 	}
-	_, _, beforeProperties := graphSchemaTokens(before)
-	_, _, afterProperties := graphSchemaTokens(after)
-	existing := make(map[string]struct{}, len(beforeProperties))
-	for _, property := range beforeProperties {
-		existing[property] = struct{}{}
+	database, ok := s.authorizationDatabase(cs, q, params)
+	if !ok {
+		return nil, false
 	}
-	if selected, ok := s.authorizationDatabase(cs, q, params); ok {
-		_, _, schemaProperties := selected.SchemaTokens()
-		for _, property := range schemaProperties {
-			existing[property] = struct{}{}
-		}
-	}
-	var added []string
-	for _, property := range afterProperties {
-		if _, exists := existing[property]; !exists {
-			added = append(added, property)
-		}
-	}
+	_, _, added := newSchemaTokens(database, before, after)
 	return added, true
 }
 
@@ -2860,71 +2838,60 @@ func (s *Server) authorizationDatabase(cs *connState, q *cypher.Query, params cy
 	return d, true
 }
 
+// dynamicWriteTokensChanged returns the names that a query wrote with the
+// action of the key.
 func dynamicWriteTokensChanged(key dynamicWritePrivilegeKey, before, after *graph.Graph) []string {
-	tokens := map[string]bool{}
+	names := map[string]bool{}
+	nodes, relationships := changedElements(before, after)
 	if key.kind == "NODE" {
-		beforeNodes := map[uint64]map[string]bool{}
-		for _, node := range before.Nodes() {
-			labels := map[string]bool{}
-			for _, label := range node.Labels {
-				labels[label] = true
-			}
-			beforeNodes[node.ID] = labels
-		}
-		for _, node := range after.Nodes() {
-			previous, existed := beforeNodes[node.ID]
-			for _, label := range node.Labels {
-				changed := false
-				switch key.action {
-				case "CREATE":
-					changed = !existed
-				case "SET LABEL":
-					changed = existed && !previous[label]
-				case "REMOVE LABEL":
-					changed = false
+		for _, id := range nodes {
+			old, current := before.Node(id), after.Node(id)
+			switch {
+			case current == nil:
+			case key.action == "CREATE" && old == nil:
+				for _, label := range current.Labels {
+					names[label] = true
 				}
-				if changed {
-					tokens[label] = true
-				}
-			}
-		}
-		if key.action == "REMOVE LABEL" {
-			for _, node := range before.Nodes() {
-				current := map[uint64]map[string]bool{}
-				for _, afterNode := range after.Nodes() {
-					if afterNode.ID == node.ID {
-						currentLabels := map[string]bool{}
-						for _, label := range afterNode.Labels {
-							currentLabels[label] = true
-						}
-						current[node.ID] = currentLabels
-						break
+			case key.action == "SET LABEL" && old != nil:
+				for _, label := range current.Labels {
+					if !slices.Contains(old.Labels, label) {
+						names[label] = true
 					}
 				}
-				for _, label := range node.Labels {
-					if current[node.ID] != nil && !current[node.ID][label] {
-						tokens[label] = true
+			case key.action == "REMOVE LABEL" && old != nil:
+				for _, label := range old.Labels {
+					if !slices.Contains(current.Labels, label) {
+						names[label] = true
 					}
 				}
 			}
 		}
 	} else if key.kind == "RELATIONSHIP" && key.action == "CREATE" {
-		beforeIDs := map[uint64]bool{}
-		for _, rel := range before.Rels() {
-			beforeIDs[rel.ID] = true
-		}
-		for _, rel := range after.Rels() {
-			if !beforeIDs[rel.ID] {
-				tokens[rel.Type] = true
+		for _, id := range relationships {
+			if created := after.Rel(id); created != nil && before.Rel(id) == nil {
+				names[created.Type] = true
 			}
 		}
 	}
-	result := make([]string, 0, len(tokens))
-	for token := range tokens {
-		result = append(result, token)
+	return slices.Sorted(maps.Keys(names))
+}
+
+// changedElements returns the IDs of the elements that can differ between two
+// versions of a graph.
+func changedElements(before, after *graph.Graph) (nodes, relationships []uint64) {
+	nodes, relationships, _, known := graph.ChangedElements(before, after)
+	if known {
+		return nodes, relationships
 	}
-	sort.Slice(result, func(i, j int) bool { return strings.ToLower(result[i]) < strings.ToLower(result[j]) })
-	return result
+	for _, version := range []*graph.Graph{before, after} {
+		for _, node := range version.Nodes() {
+			nodes = append(nodes, node.ID)
+		}
+		for _, relationship := range version.Rels() {
+			relationships = append(relationships, relationship.ID)
+		}
+	}
+	return nodes, relationships
 }
 
 type privilegeRequirement struct {
@@ -5677,53 +5644,31 @@ func (s *Server) authorizeEditorTokens(cs *connState, q *cypher.Query, source st
 	if err != nil {
 		return err
 	}
-	labels, types, properties := d.SchemaTokens()
-	known := func(values []string, want string) bool {
-		for _, value := range values {
-			if value == want {
-				return true
-			}
-		}
-		return false
-	}
 	tokens := cypher.WriteTokens(q)
 	if tokens.DynamicLabelOrType || tokens.DynamicPropertyKey || cypher.HasPreflightSafeWriteProcedure(q) {
 		if !safeDynamicTokenPreflight(q, source, params) {
 			return fmt.Errorf("editor role cannot preflight schema tokens in queries with unsafe procedures, cross-database or transactional subqueries, or unauthorized external sources")
 		}
-		preflight := d.GraphSnapshot()
+		before := d.GraphSnapshot()
+		preflight := graph.Clone(before)
 		if _, err := cypher.ExecParams(preflight, q, params); err != nil {
 			return fmt.Errorf("editor schema-token preflight failed: %w", err)
 		}
-		createdLabels, createdTypes, createdProperties := graphSchemaTokens(preflight)
-		for _, label := range createdLabels {
-			if !known(labels, label) {
-				return fmt.Errorf("editor role cannot create label %q; publisher role required", label)
-			}
-		}
-		for _, typ := range createdTypes {
-			if !known(types, typ) {
-				return fmt.Errorf("editor role cannot create relationship type %q; publisher role required", typ)
-			}
-		}
-		for _, property := range createdProperties {
-			if !known(properties, property) {
-				return fmt.Errorf("editor role cannot create property key %q; publisher role required", property)
-			}
-		}
+		labels, types, properties := newSchemaTokens(d, before, preflight)
+		tokens.Labels, tokens.Types, tokens.Properties = append(tokens.Labels, labels...), append(tokens.Types, types...), append(tokens.Properties, properties...)
 	}
 	for _, label := range tokens.Labels {
-		if !known(labels, label) {
+		if !d.HasLabel(label) {
 			return fmt.Errorf("editor role cannot create label %q; publisher role required", label)
 		}
 	}
 	for _, typ := range tokens.Types {
-		if !known(types, typ) {
+		if !d.HasRelationshipType(typ) {
 			return fmt.Errorf("editor role cannot create relationship type %q; publisher role required", typ)
 		}
 	}
 	for _, property := range tokens.Properties {
-		if !known(properties, property) {
+		if !d.HasPropertyKey(property) {
 			return fmt.Errorf("editor role cannot create property key %q; publisher role required", property)
 		}
 	}
@@ -5743,83 +5688,32 @@ func safeDynamicTokenPreflight(query *cypher.Query, source string, params cypher
 	return hasAuthorizer && hasCache && cypher.HasLoadCSV(query) && cypher.SafeForAuthorizationPreflightWithLoadCSV(query)
 }
 
-func graphSchemaTokens(g *graph.Graph) (labels, types, properties []string) {
+// newSchemaTokens returns the names in the elements that differ between two
+// versions of the graph, without those that the database already knows.
+func newSchemaTokens(database *db.DB, before, after *graph.Graph) (labels, types, properties []string) {
+	nodes, relationships := changedElements(before, after)
 	labelSet, typeSet, propertySet := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for _, node := range g.Nodes() {
-		for _, label := range node.Labels {
-			labelSet[label] = true
-		}
-		for property := range node.Props {
-			propertySet[property] = true
+	addProperties := func(names graph.Properties) {
+		for name := range names {
+			propertySet[name] = true
 		}
 	}
-	for _, rel := range g.Rels() {
-		typeSet[rel.Type] = true
-		for property := range rel.Props {
-			propertySet[property] = true
-		}
-	}
-	for label := range labelSet {
-		labels = append(labels, label)
-	}
-	for typ := range typeSet {
-		types = append(types, typ)
-	}
-	for property := range propertySet {
-		properties = append(properties, property)
-	}
-	sort.Strings(labels)
-	sort.Strings(types)
-	sort.Strings(properties)
-	return labels, types, properties
-}
-
-func dynamicTokenParam(expression cypher.Expr, params cypher.Params) (any, bool) {
-	variable, ok := expression.(cypher.VarExpr)
-	if !ok || params == nil {
-		return nil, false
-	}
-	value, ok := params[variable.Name]
-	return value, ok
-}
-
-func allKnownSchemaTokens(value any, knownTokens []string) bool {
-	known := func(token string) bool {
-		for _, candidate := range knownTokens {
-			if candidate == token {
-				return true
+	for _, id := range nodes {
+		if node := after.Node(id); node != nil {
+			for _, label := range node.Labels {
+				labelSet[label] = true
 			}
+			addProperties(node.Props)
 		}
-		return false
 	}
-	check := func(token any) bool {
-		name, ok := token.(string)
-		return ok && name != "" && known(name)
+	for _, id := range relationships {
+		if relationship := after.Rel(id); relationship != nil {
+			typeSet[relationship.Type] = true
+			addProperties(relationship.Props)
+		}
 	}
-	switch values := value.(type) {
-	case string:
-		return check(values)
-	case []string:
-		if len(values) == 0 {
-			return false
-		}
-		for _, token := range values {
-			if !check(token) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		if len(values) == 0 {
-			return false
-		}
-		for _, token := range values {
-			if !check(token) {
-				return false
-			}
-		}
-		return true
-	default:
-		return false
+	unknown := func(names map[string]bool, has func(string) bool) []string {
+		return slices.DeleteFunc(slices.Sorted(maps.Keys(names)), has)
 	}
+	return unknown(labelSet, database.HasLabel), unknown(typeSet, database.HasRelationshipType), unknown(propertySet, database.HasPropertyKey)
 }

@@ -142,36 +142,6 @@ func TestAuthorizationHelperEdgeCases(t *testing.T) {
 		}
 	}
 
-	params := cypher.Params{"label": "Person", "labels": []any{"Person", "Employee"}}
-	if value, ok := dynamicTokenParam(cypher.VarExpr{Name: "label"}, params); !ok || value != "Person" {
-		t.Errorf("dynamicTokenParam(variable) = %#v, %v", value, ok)
-	}
-	for _, expression := range []cypher.Expr{cypher.LitExpr{Val: "Person"}, cypher.VarExpr{Name: "missing"}} {
-		if value, ok := dynamicTokenParam(expression, params); ok || value != nil {
-			t.Errorf("dynamicTokenParam(%T) = %#v, %v", expression, value, ok)
-		}
-	}
-	if value, ok := dynamicTokenParam(cypher.VarExpr{Name: "label"}, nil); ok || value != nil {
-		t.Errorf("dynamicTokenParam(nil params) = %#v, %v", value, ok)
-	}
-
-	for _, tc := range []struct {
-		value any
-		want  bool
-	}{
-		{value: "Person", want: true},
-		{value: []string{"Person", "Employee"}, want: true},
-		{value: []any{"Person", "Employee"}, want: true},
-		{value: []string{}, want: false},
-		{value: []any{"Person", 42}, want: false},
-		{value: "Missing", want: false},
-		{value: 42, want: false},
-	} {
-		if got := allKnownSchemaTokens(tc.value, []string{"Person", "Employee"}); got != tc.want {
-			t.Errorf("allKnownSchemaTokens(%#v) = %v, want %v", tc.value, got, tc.want)
-		}
-	}
-
 	for _, tc := range []struct {
 		selector, database string
 		want               bool

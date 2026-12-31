@@ -2499,7 +2499,7 @@ func TestNewDynamicPropertyTokensPreflightIsolatedSnapshot(t *testing.T) {
 				t.Fatalf("parse query: %v", err)
 			}
 			got, resolved := server.newDynamicPropertyTokens(connection, parsed, test.params)
-			if resolved != test.resolved || !reflect.DeepEqual(got, test.want) {
+			if resolved != test.resolved || !slices.Equal(got, test.want) {
 				t.Fatalf("new dynamic property tokens = %#v, resolved=%v; want %#v, resolved=%v", got, resolved, test.want, test.resolved)
 			}
 		})
