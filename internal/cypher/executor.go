@@ -702,9 +702,6 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 			return nil, syntaxError(err)
 		}
 	}
-	if err := ValidateQueryOptions(q); err != nil {
-		return nil, err
-	}
 	if missing := missingParameters(q, version, p); len(missing) != 0 && !q.Explain {
 		return nil, NewMissingParameterError(p, missing...)
 	}

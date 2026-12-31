@@ -19,12 +19,12 @@ func TestSplitPrefix(t *testing.T) {
 			t.Errorf("%s: got %+v, %q, %v; want %+v, %q", query, prefix, rest, err, want.prefix, want.rest)
 		}
 	}
-	for query, want := range map[string]struct{ message, rest string }{
-		"CYPHER 6 SHOW USERS":           {"6 is not a valid option for cypher version. Valid options are: 5, 25", "CYPHER 6 SHOW USERS"},
-		"CYPHER foo=bar SHOW USERS":     {"Unsupported options: foo", "SHOW USERS"},
-		"CYPHER 25 CYPHER 5 SHOW USERS": {"Can't specify multiple conflicting values for cypher version", "CYPHER 25 CYPHER 5 SHOW USERS"},
+	for query, want := range map[string]string{
+		"CYPHER 6 SHOW USERS":           "6 is not a valid option for cypher version. Valid options are: 5, 25",
+		"CYPHER foo=bar SHOW USERS":     "Unsupported options: foo",
+		"CYPHER 25 CYPHER 5 SHOW USERS": "Can't specify multiple conflicting values for cypher version",
 	} {
-		if _, rest, err := SplitPrefix(query); err == nil || err.Error() != "cypher: "+want.message || rest != want.rest {
+		if _, rest, err := SplitPrefix(query); err == nil || err.Error() != "cypher: "+want || rest != query {
 			t.Errorf("%s: got %q, %v; want %q", query, rest, err, want)
 		}
 	}

@@ -22,7 +22,6 @@ func TestUserCommandsAfterQueryOptions(t *testing.T) {
 		{"CYPHER runtime = slotted RENAME USER ada TO eve", ""},
 		{"CYPHER 25 GRANT ROLE reader TO eve", ""},
 		{"CYPHER planner=cost SHOW USERS", ""},
-		{"CYPHER foo=bar DROP USER eve", "Unsupported options: foo"},
 		{"CYPHER 25 DROP USER eve", ""},
 		{"CYPHER 5 CYPHER 5 DROP USER bob", ""},
 		{"CYPHER 25 TERMINATE TRANSACTIONS 'x'", ""},

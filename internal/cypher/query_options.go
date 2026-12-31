@@ -2,9 +2,10 @@ package cypher
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // queryOption is an option of the CYPHER prefix. Neo4j accepts "default" as a
@@ -35,64 +36,60 @@ var queryOptions = []queryOption{
 // multiPathSelectorsOption is an option of GrafQLite, and has no counterpart in Neo4j.
 const multiPathSelectorsOption = "gqlite_multi_path_selectors"
 
-// ValidateQueryOptions checks the options of a query and of its parts.
-func ValidateQueryOptions(query *Query) error {
-	if query == nil {
-		return nil
-	}
-	if err := checkQueryOptions(query.Options, query.CypherVersion); err != nil {
-		return err
-	}
-	for _, part := range []*Query{query.UnionLeft, query.Union, query.NextQuery} {
-		if err := ValidateQueryOptions(part); err != nil {
-			return err
-		}
-	}
-	return nil
+// optionError is the error of an option, whose cause has a GQL status.
+func optionError(message, code string, arguments ...any) error {
+	return &statusError{argumentError("%s", message), gqlstatus.New("22000").Because(code, arguments...)}
 }
 
-func checkQueryOptions(options map[string]string, version string) error {
-	if len(options) == 0 {
-		return nil
-	}
-	unknown := maps.Clone(options)
-	delete(unknown, multiPathSelectorsOption)
+func unknownOptionValue(value, option string, valid []string) error {
+	message := fmt.Sprintf("%s is not a valid option for %s. Valid options are: %s", value, option, strings.Join(valid, ", "))
+	return optionError(message, "22N10", value, option, listOfColumns(valid, "'"))
+}
+
+func conflictingOptionValues(option string) error {
+	return optionError("Can't specify multiple conflicting values for "+option, "22N09", option)
+}
+
+// checkQueryOptions checks the options of a query, whose names are also in
+// their order.
+func checkQueryOptions(options map[string]string, names []string, version string) error {
 	for _, option := range queryOptions {
 		key := strings.ToLower(option.name)
 		value, given := options[key]
-		delete(unknown, key)
+		names = slices.DeleteFunc(names, func(name string) bool { return name == key })
 		valid := option.values
 		if version == "25" {
 			valid = append(slices.Clone(valid), option.added...)
 		}
-		if value = strings.ToLower(value); given && value != "default" && !slices.Contains(valid, value) {
-			return argumentError("%s is not a valid option for %s. Valid options are: %s", value, option.name, strings.Join(valid, ", "))
+		if given && value != "default" && !slices.Contains(valid, value) {
+			return unknownOptionValue(value, option.name, valid)
 		}
 	}
-	if len(unknown) != 0 {
-		return argumentError("Unsupported options: %s", strings.Join(slices.Sorted(maps.Keys(unknown)), ", "))
+	names = slices.DeleteFunc(names, func(name string) bool { return name == multiPathSelectorsOption })
+	if len(names) != 0 {
+		return optionError("Unsupported options: "+strings.Join(names, ", "), "22N07", "'"+strings.Join(names, "', '")+"'")
 	}
 	return checkRuntimeOptions(options)
 }
 
 // checkRuntimeOptions rejects the options that a runtime does not have.
 func checkRuntimeOptions(options map[string]string) error {
-	value := func(name string) string { return strings.ToLower(options[name]) }
-	runtime := value("runtime")
+	runtime := options["runtime"]
 	interpreted := runtime == "interpreted" || runtime == "legacy"
 	conflict := func(name, value string) error {
-		return argumentError("Cannot combine %s '%s' with RUNTIME '%s'", name, value, runtime)
+		message := fmt.Sprintf("Cannot combine %s '%s' with RUNTIME '%s'", name, value, runtime)
+		return optionError(message, "22N08", name, value, "RUNTIME", runtime)
 	}
-	if interpreted && value("expressionengine") == "compiled" {
+	if interpreted && options["expressionengine"] == "compiled" {
 		return conflict("EXPRESSION ENGINE", "compiled")
 	}
 	if !interpreted && runtime != "slotted" {
 		return nil
 	}
-	if value("operatorengine") == "compiled" {
+	if options["operatorengine"] == "compiled" {
 		return conflict("OPERATOR ENGINE", "compiled")
 	}
-	if fallback := value("interpretedpipesfallback"); fallback == "all" || fallback == "whitelisted_plans_only" {
+	if fallback := options["interpretedpipesfallback"]; fallback == "all" || fallback == "whitelisted_plans_only" {
 		return conflict("INTERPRETED PIPES FALLBACK", fallback)
 	}
 	return nil

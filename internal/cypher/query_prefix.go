@@ -8,9 +8,8 @@ type QueryPrefix struct {
 	Explain, Profile bool
 }
 
-// SplitPrefix separates the prefix of a query from its text. If the prefix has
-// a wrong option it returns the text with the error. If the prefix cannot be
-// read, it returns the whole query with the error.
+// SplitPrefix separates the prefix of a query from its text. If the prefix is
+// wrong, it returns the whole query with the error.
 func SplitPrefix(query string) (prefix QueryPrefix, text string, err error) {
 	if !hasPrefix(query) {
 		return prefix, query, nil
@@ -24,8 +23,7 @@ func SplitPrefix(query string) (prefix QueryPrefix, text string, err error) {
 	if err := p.parsePrefixes(q); err != nil {
 		return prefix, query, err
 	}
-	prefix = QueryPrefix{q.CypherVersion, q.Explain, q.Profile}
-	return prefix, query[p.peek().start:], checkQueryOptions(q.Options, q.CypherVersion)
+	return QueryPrefix{q.CypherVersion, q.Explain, q.Profile}, query[p.peek().start:], nil
 }
 
 // hasPrefix saves the reading of the whole text of most queries.

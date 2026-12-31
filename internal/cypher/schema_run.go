@@ -14,9 +14,6 @@ func PrepareSchemaCommand(query *Query, params Params) (*SchemaCommand, string, 
 	if err := analyzeQueryForVersion(query, nil, version); err != nil {
 		return nil, "", err
 	}
-	if err := ValidateQueryOptions(query); err != nil {
-		return nil, "", err
-	}
 	if missing := missingParameters(query, version, params); len(missing) != 0 {
 		return nil, "", NewMissingParameterError(params, missing...)
 	}

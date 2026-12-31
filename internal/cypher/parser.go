@@ -390,62 +390,59 @@ func tokenStart(t token) int {
 }
 
 // parsePrefixes reads EXPLAIN, PROFILE and CYPHER with its version and options.
-// ValidateQueryOptions checks the options before the query runs.
 func (p *parser) parsePrefixes(q *Query) error {
 	if err := p.parseExecutionMode(q); err != nil {
 		return err
 	}
+	var names []string
 	for p.atKw("cypher") {
 		p.pos++
-		if err := p.parseQueryOptions(q); err != nil {
+		given, err := p.parseQueryOptions(q)
+		if err != nil {
 			return err
 		}
+		names = append(names, given...)
 		if err := p.parseExecutionMode(q); err != nil {
 			return err
 		}
 	}
-	return nil
+	return checkQueryOptions(q.Options, names, q.CypherVersion)
 }
 
-func (p *parser) parseQueryOptions(q *Query) error {
+// parseQueryOptions reads the options after CYPHER and returns their names.
+func (p *parser) parseQueryOptions(q *Query) (names []string, err error) {
 	if p.at(tNumber) {
 		version := p.next().text
 		if version != "5" && version != "25" {
-			return argumentError("%s is not a valid option for cypher version. Valid options are: 5, 25", version)
+			return nil, unknownOptionValue(version, "cypher version", []string{"5", "25"})
 		}
 		if q.CypherVersion != "" && q.CypherVersion != version {
-			return argumentError("Can't specify multiple conflicting values for cypher version")
+			return nil, conflictingOptionValues("cypher version")
 		}
 		q.CypherVersion, p.cypherVersion = version, version
 	}
 	if q.Options == nil {
 		q.Options = map[string]string{}
 	}
-	for !p.atEOF() && !p.at(tSemi) && !p.isClauseStart() && !p.atExecutionMode() && !p.atKw("cypher") && p.peekN(1).kind == tEq {
-		option := p.peek()
-		name, err := p.expectName("an identifier")
-		if err != nil {
-			return err
+	for (p.at(tIdent) || p.at(tKeyword)) && !p.atKw("cypher") && p.peekN(1).kind == tEq {
+		option := p.next()
+		name := strings.ToLower(option.text)
+		p.pos++
+		if !p.at(tIdent) && !p.at(tKeyword) && !(p.at(tNumber) && p.cypherVersion == "25") {
+			return nil, p.wrongInput("an identifier")
 		}
-		// Without '=' it is not an option, but the start of a wrong clause.
-		if _, err := p.expect(tEq, "'='"); err != nil {
-			return err
+		value := strings.ToLower(p.next().text)
+		if earlier, given := q.Options[name]; given && earlier != value {
+			return nil, conflictingOptionValues(name)
 		}
-		value, err := p.expectName("an identifier")
-		if err != nil {
-			return err
-		}
-		key := strings.ToLower(name)
-		if earlier, given := q.Options[key]; given && !strings.EqualFold(earlier, value) {
-			return argumentError("Can't specify multiple conflicting values for %s", name)
-		}
-		q.Options[key] = value
+		q.Options[name] = value
+		names = append(names, name)
 		p.noteDeprecatedOption(option, value)
-		if key == multiPathSelectorsOption {
-			p.allowMultiPathSelectors = strings.EqualFold(value, "true")
+		if name == multiPathSelectorsOption {
+			p.allowMultiPathSelectors = value == "true"
 		}
 	}
-	return nil
+	return names, nil
 }
 
 func (p *parser) atExecutionMode() bool {
@@ -465,24 +462,6 @@ func (p *parser) parseExecutionMode(q *Query) error {
 		p.pos++
 	}
 	return nil
-}
-
-func (p *parser) isClauseStart() bool {
-	if p.at(tLBrace) {
-		return true
-	}
-	if p.peek().kind != tKeyword {
-		return false
-	}
-	switch strings.ToLower(p.peek().text) {
-	case "match", "optional", "create", "insert", "merge", "set", "remove", "delete", "detach",
-		"where", "return", "with", "unwind", "foreach", "using", "call", "use", "load", "let",
-		"for", "filter", "next", "finish", "nodetach", "order", "skip", "offset", "limit",
-		"union", "show", "drop", "when":
-		return true
-	default:
-		return false
-	}
 }
 
 func (p *parser) parseClauses() ([]Clause, error) {
