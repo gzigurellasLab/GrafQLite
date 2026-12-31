@@ -505,7 +505,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 			}
 			e = p.readExpression(start, at, LabeledExpr{Value: e, Expr: labelExpr})
 		case tColon:
-			if p.stopAtColon {
+			if p.pos == p.valueAt {
 				return e, nil
 			}
 			// `::` belongs to the type-predicate grammar handled by the outer

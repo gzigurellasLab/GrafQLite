@@ -17,11 +17,11 @@ type parser struct {
 	labelsOfIs        int   // the first of several labels after IS in SET or REMOVE
 	wrongParameterMap error // the first parameter with properties in a pattern that is not of CREATE
 	requiresCypher25  bool
-	stopAtColon       bool
 	textKeys          bool // a map can have texts as keys, as in {'a b': 1}
 	labelsOfElement   bool // reads the labels of an element of a pattern
 	colonEndsLabels   bool // ":" does not join labels, as after IS and in relationship types
 	resultAt          int  // the "|" before the result of a comprehension, see findResult
+	valueAt           int  // the ":" before the value of a map comprehension, see findValue
 	labelsAt          int  // the token after the one that an invalid label is reported at, if it is not 0
 	negated           int  // the token after a minus sign that is part of a number
 	readsTypes        bool // the names of labels are relationship types

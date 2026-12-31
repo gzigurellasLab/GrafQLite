@@ -243,7 +243,7 @@ func (p *parser) parseMapExpr() (Expr, error) {
 		return p.parseMapComp("", variableName(p.next()))
 	}
 	if p.atName(0) && p.peekN(1).kind == tColon && p.atName(2) &&
-		p.peekN(3).kind == tKeyword && strings.EqualFold(p.peekN(3).text, "in") {
+		p.peekN(3).kind == tKeyword && strings.EqualFold(p.peekN(3).text, "in") && p.isMapComprehension() {
 		keyVar := variableName(p.next())
 		p.pos++ // ':'
 		valueVar := variableName(p.next())
@@ -295,6 +295,7 @@ func (p *parser) parseMapComp(keyVar, valueVar string) (Expr, error) {
 	if err := p.expectKw("in"); err != nil {
 		return nil, err
 	}
+	defer p.findResult()()
 	in, err := p.parseExpr()
 	if err != nil {
 		return nil, err
@@ -306,19 +307,19 @@ func (p *parser) parseMapComp(keyVar, valueVar string) (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+	} else if !p.at(tPipe) {
+		return nil, p.wrongInput("an expression", "'WHERE'", "'|'")
 	}
 	if _, err := p.expect(tPipe, "'|'"); err != nil {
 		return nil, err
 	}
-	oldStopAtColon := p.stopAtColon
-	p.stopAtColon = true // the first top-level colon separates key from value
+	defer p.findValue()()
 	comp.Key, err = p.parseExpr()
-	p.stopAtColon = oldStopAtColon
 	if err != nil {
 		return nil, err
 	}
 	if _, err := p.expect(tColon, "':'"); err != nil {
-		return nil, fmt.Errorf("cypher: map comprehension output key: %w", err)
+		return nil, err
 	}
 	comp.Value, err = p.parseExpr()
 	if err != nil {
@@ -329,6 +330,68 @@ func (p *parser) parseMapComp(keyVar, valueVar string) (Expr, error) {
 	}
 	p.requiresCypher25 = true
 	return comp, nil
+}
+
+// isMapComprehension tells whether {k: v IN ... has a condition or a result, and
+// is not a map with the key k.
+func (p *parser) isMapComprehension() bool {
+	depth := 0
+	for i := p.pos; i < len(p.toks); i++ {
+		switch token := p.toks[i]; token.kind {
+		case tLParen, tLBracket, tLBrace:
+			depth++
+		case tRParen, tRBracket, tRBrace:
+			if depth--; depth < 0 {
+				return false
+			}
+		case tComma:
+			if depth == 0 {
+				return false
+			}
+		case tPipe:
+			if depth == 0 {
+				return true
+			}
+		case tKeyword:
+			if depth == 0 && strings.EqualFold(token.text, "where") && p.toks[i-1].kind != tDot {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// findValue finds the ":" between the key and the value of a map comprehension.
+// It returns a function that goes back to the comprehension around this one.
+func (p *parser) findValue() func() {
+	previous := p.valueAt
+	p.valueAt = 0
+	depth := 0
+	for i := p.pos; i < len(p.toks) && depth >= 0 && p.valueAt == 0; i++ {
+		switch token := p.toks[i]; token.kind {
+		case tLParen, tLBracket, tLBrace:
+			depth++
+		case tRParen, tRBracket, tRBrace:
+			depth--
+		case tKeyword:
+			if p.toks[i-1].kind == tDot {
+				continue
+			}
+			switch strings.ToLower(token.text) {
+			case "case":
+				depth++
+			case "end":
+				depth--
+			}
+		case tColon:
+			if p.toks[i+1].kind == tColon {
+				i++ // IS :: INTEGER
+			} else if depth == 0 {
+				p.valueAt = i
+			}
+		}
+	}
+	return func() { p.valueAt = previous }
 }
 
 func (p *parser) parseMapProjection(source Expr) (Expr, error) {
