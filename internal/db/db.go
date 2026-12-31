@@ -115,6 +115,7 @@ type DB struct {
 	schemaStore    schemaStore
 	info           DatabaseInfo
 	started        time.Time
+	commitMu       sync.Mutex // held during a commit, after constraintsMu
 	writeLocks     *writeLocks
 	planCacheMu    sync.RWMutex
 	explainedPlans map[string]struct{}

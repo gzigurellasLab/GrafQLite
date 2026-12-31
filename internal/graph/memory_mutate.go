@@ -1,17 +1,37 @@
 package graph
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"github.com/tidwall/btree"
 )
 
 // --- Writes --------------------------------------------------------------
 
+// reservedIDs has the next free IDs for all versions of a graph.
+type reservedIDs struct{ node, rel atomic.Uint64 }
+
+// reserveID returns an ID that no version of the graph has used, and that is
+// at least the next one of this version.
+func reserveID(next *atomic.Uint64, least uint64) uint64 {
+	for {
+		id := next.Load()
+		reserved := max(id, least)
+		if next.CompareAndSwap(id, reserved+1) {
+			return reserved
+		}
+	}
+}
+
 // AddNode inserts a node, assigning it a fresh ID. Labels are copied; callers may keep mutating their own copy.
 func (s *InMemoryStorage) AddNode(labels []string, props Properties) (uint64, error) {
-	id := s.nextNodeID
+	if err := cmp.Or(validateLabels(labels), validateProps(props)); err != nil {
+		return 0, err
+	}
+	id := reserveID(&s.reserved.node, s.nextNodeID)
 	return id, s.AdoptNode(id, labels, props)
 }
 
@@ -51,7 +71,7 @@ func (s *InMemoryStorage) unlistNode(node *Node) {
 // AddRel inserts a relationship of the given type between start and end, assigning a fresh ID. Endpoints need not
 // exist yet (dangling edges are permitted to keep storage simple); traversal surfaces them only when both exist.
 func (s *InMemoryStorage) AddRel(typ string, start, end uint64, props Properties) (uint64, error) {
-	id := s.nextRelID
+	id := reserveID(&s.reserved.rel, s.nextRelID)
 	return id, s.AdoptRel(id, typ, start, end, props)
 }
 

@@ -572,6 +572,33 @@ func HasLoadCSV(q *Query) bool {
 	return HasLoadCSV(q.UnionLeft) || HasLoadCSV(q.Union) || HasLoadCSV(q.NextQuery)
 }
 
+// HasMerge tells whether a query contains MERGE, whose result depends on what is
+// not in the graph.
+func HasMerge(q *Query) bool {
+	if q == nil {
+		return false
+	}
+	for _, clause := range q.Clauses {
+		switch value := clause.(type) {
+		case MergeClause:
+			return true
+		case UnionClause:
+			if HasMerge(value.Query) {
+				return true
+			}
+		case SubqueryClause:
+			if HasMerge(&Query{Clauses: value.Clauses}) {
+				return true
+			}
+		case ForeachClause:
+			if HasMerge(&Query{Clauses: value.Updates}) {
+				return true
+			}
+		}
+	}
+	return HasMerge(q.UnionLeft) || HasMerge(q.Union) || HasMerge(q.NextQuery)
+}
+
 func hasLoadCSVClauses(clauses []Clause) bool {
 	return HasLoadCSV(&Query{Clauses: clauses})
 }

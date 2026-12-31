@@ -112,6 +112,9 @@ func (s *InMemoryStorage) SetVector(id uint64, v []float32) error {
 // vectors that it was built from.
 func (s *InMemoryStorage) vectorChanged(id uint64) {
 	s.changedVectors.Insert(id)
+	if s.recentVectors != nil {
+		s.recentVectors.Insert(id)
+	}
 	s.ann = newAnnCache()
 }
 

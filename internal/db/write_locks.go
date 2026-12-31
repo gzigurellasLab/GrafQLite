@@ -3,6 +3,7 @@ package db
 import (
 	"cmp"
 	"fmt"
+	"hash/maphash"
 	"reflect"
 	"slices"
 	"strconv"
@@ -46,10 +47,12 @@ const (
 	nodeLock          lockKind = iota // the labels, the properties and the vector of a node
 	relationshipLock                  // the properties of a relationship
 	relationshipsLock                 // the relationships at a node: shared to add one, exclusive to delete the node
+	valueLock                         // values that a constraint allows only once, by their hash
+	labelsLock                        // the nodes with the labels of a node that MERGE creates, by their hash
 )
 
 func (k lockKey) String() string {
-	return [...]string{"NODE", "RELATIONSHIP", "NODE_RELATIONSHIPS"}[k.kind] + "(" + strconv.FormatUint(k.id, 10) + ")"
+	return [...]string{"NODE", "RELATIONSHIP", "NODE_RELATIONSHIPS", "UNIQUE_VALUES", "LABELS"}[k.kind] + "(" + strconv.FormatUint(k.id, 10) + ")"
 }
 
 type wantedLock struct {
@@ -116,10 +119,11 @@ type lockWait struct {
 }
 
 // acquire takes all of the locks together, when no other transaction holds one
-// of them. It returns a DeadlockError if a holder waits for this transaction.
-func (l *writeLocks) acquire(owner uint64, transactionID string, wanted []wantedLock, wait lockWait) error {
+// of them. It returns those that the transaction did not have before, and a
+// DeadlockError if a holder waits for this transaction.
+func (l *writeLocks) acquire(owner uint64, transactionID string, wanted []wantedLock, wait lockWait) (gained []wantedLock, err error) {
 	if len(wanted) == 0 {
-		return nil
+		return nil, nil
 	}
 	defer func() {
 		l.mu.Lock()
@@ -128,21 +132,21 @@ func (l *writeLocks) acquire(owner uint64, transactionID string, wanted []wanted
 	}()
 	start := time.Now()
 	for {
-		changed, err := l.tryAcquire(owner, transactionID, wanted)
+		gained, changed, err := l.tryAcquire(owner, transactionID, wanted)
 		if changed == nil {
-			return err
+			return gained, err
 		}
 		pause := 10 * time.Millisecond // between two calls of stop
 		if wait.timeout > 0 {
 			left := wait.timeout - time.Since(start)
 			if left <= 0 {
-				return &LockAcquisitionTimeoutError{Timeout: wait.timeout}
+				return nil, &LockAcquisitionTimeoutError{Timeout: wait.timeout}
 			}
 			pause = min(pause, left)
 		}
 		if wait.stop != nil {
 			if err := wait.stop(); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		timer := time.NewTimer(pause)
@@ -155,16 +159,16 @@ func (l *writeLocks) acquire(owner uint64, transactionID string, wanted []wanted
 }
 
 // tryAcquire returns a channel if the transaction has to wait.
-func (l *writeLocks) tryAcquire(owner uint64, transactionID string, wanted []wantedLock) (changed chan struct{}, err error) {
+func (l *writeLocks) tryAcquire(owner uint64, transactionID string, wanted []wantedLock) (gained []wantedLock, changed chan struct{}, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, want := range wanted {
 		if blockers := l.blockers(owner, want); len(blockers) != 0 {
 			l.waiting[owner] = wanted
 			if l.waitsFor(blockers, owner) {
-				return nil, &DeadlockError{want}
+				return nil, nil, &DeadlockError{want}
 			}
-			return l.changed, nil
+			return nil, l.changed, nil
 		}
 	}
 	if _, known := l.transactionIDs[owner]; !known {
@@ -180,9 +184,19 @@ func (l *writeLocks) tryAcquire(owner uint64, transactionID string, wanted []wan
 		if !holds {
 			l.held[owner] = append(l.held[owner], want.lockKey)
 		}
+		if !holds || !exclusive && !want.shared {
+			gained = append(gained, want)
+		}
 		holders[owner] = exclusive || !want.shared
 	}
-	return nil, nil
+	return gained, nil, nil
+}
+
+// idle tells whether no transaction has a lock.
+func (l *writeLocks) idle() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.holders) == 0
 }
 
 // release gives back all locks of a transaction.
@@ -227,12 +241,87 @@ func (l *writeLocks) list(transactionID string) [][]any {
 	return rows
 }
 
-// locksOf returns the locks that a transaction needs for the changes between
-// two versions of the graph.
-func locksOf(before, after *graph.Graph) []wantedLock {
+// lockRules tells what a write locks besides the elements that it changes.
+type lockRules struct {
+	unique []uniqueRule
+	merge  bool // the query contains MERGE
+	// labels lets only one query at a time create nodes with the same labels
+	// in a MERGE, although Neo4j needs a constraint for that.
+	labels bool
+}
+
+// uniqueRule names properties whose values only one element of a label or type
+// can have.
+type uniqueRule struct {
+	relationships bool
+	token         string
+	properties    []string
+	hash          uint64 // of the other fields
+}
+
+var lockHash = maphash.MakeSeed()
+
+func newUniqueRule(relationships bool, token string, properties []string) uniqueRule {
+	return uniqueRule{relationships, token, properties, maphash.String(lockHash, fmt.Sprintf("%t%q%q", relationships, token, properties))}
+}
+
+// uniqueRules returns the rules of the constraints and the graph type. The
+// caller holds constraintsMu.
+func (d *DB) uniqueRules() (rules []uniqueRule) {
+	for _, c := range d.constraints {
+		if kind := c.commandKind(); kind == "UNIQUE" || kind == "KEY" {
+			rules = append(rules, newUniqueRule(c.onRelationships(), c.Label, constraintProperties(c)))
+		}
+	}
+	for i, elements := range [][]graphTypeElement{d.graphType.Nodes, d.graphType.Relationships} {
+		for _, element := range elements {
+			for _, property := range element.Properties {
+				if property.Unique || property.Key {
+					rules = append(rules, newUniqueRule(i == 1, element.Name, []string{property.Name}))
+				}
+			}
+		}
+	}
+	for _, c := range d.graphType.Constraints {
+		if c.Unique || c.Key {
+			rules = append(rules, newUniqueRule(c.EntityType == "RELATIONSHIP", c.Element, c.Properties))
+		}
+	}
+	return rules
+}
+
+// lock returns the lock on the values of an element.
+func (r uniqueRule) lock(relationship bool, tokens []string, properties graph.Properties) (lockKey, bool) {
+	if relationship != r.relationships || !slices.Contains(tokens, r.token) {
+		return lockKey{}, false
+	}
+	key, complete := uniqueKey(properties, r.properties, true)
+	return lockKey{valueLock, r.hash ^ maphash.String(lockHash, key)}, complete
+}
+
+// locksOf returns the locks that a transaction needs for the writes between two
+// versions of the graph. A write that keeps the old value locks as well: it is a
+// way to lock an element before reading it.
+func locksOf(before, after *graph.Graph, rules lockRules) []wantedLock {
 	var wanted []wantedLock
 	want := func(kind lockKind, id uint64, shared bool) {
 		wanted = append(wanted, wantedLock{lockKey{kind, id}, shared})
+	}
+	// A write needs both the values that it gives up and those that it takes.
+	values := func(relationship bool, oldTokens []string, old graph.Properties, newTokens []string, new graph.Properties) {
+		for _, rule := range rules.unique {
+			was, had := rule.lock(relationship, oldTokens, old)
+			is, has := rule.lock(relationship, newTokens, new)
+			if had == has && was == is {
+				continue
+			}
+			if had {
+				want(valueLock, was.id, false)
+			}
+			if has {
+				want(valueLock, is.id, false)
+			}
+		}
 	}
 	nodes, relationships, vectors, known := graph.ChangedElements(before, after)
 	if !known {
@@ -242,19 +331,26 @@ func locksOf(before, after *graph.Graph) []wantedLock {
 	for _, id := range vectors {
 		want(nodeLock, id, false)
 	}
+	none := &graph.Node{}
 	for _, id := range nodes {
 		old, new := before.Node(id), after.Node(id)
-		if old == new || old != nil && new != nil && reflect.DeepEqual(old, new) {
+		if old == nil && new == nil || !known && sameElement(old, new) {
 			continue
 		}
 		want(nodeLock, id, false)
 		if new == nil {
 			want(relationshipsLock, id, false)
 		}
+		if old == nil && rules.labels {
+			labels := slices.Sorted(slices.Values(new.Labels))
+			want(labelsLock, maphash.String(lockHash, fmt.Sprintf("%q", labels)), false)
+		}
+		was, is := cmp.Or(old, none), cmp.Or(new, none)
+		values(false, was.Labels, was.Props, is.Labels, is.Props)
 	}
 	for _, id := range relationships {
 		old, new := before.Rel(id), after.Rel(id)
-		if old == new || old != nil && new != nil && reflect.DeepEqual(old, new) {
+		if old == nil && new == nil || !known && sameElement(old, new) {
 			continue
 		}
 		want(relationshipLock, id, false)
@@ -262,12 +358,26 @@ func locksOf(before, after *graph.Graph) []wantedLock {
 			ends := cmp.Or(old, new)
 			for _, end := range []uint64{ends.Start, ends.End} {
 				if before.Node(end) != nil {
-					want(relationshipsLock, end, true)
+					want(relationshipsLock, end, !rules.merge || old != nil)
 				}
 			}
 		}
+		if len(rules.unique) != 0 {
+			var was, is graph.Relationship
+			if old != nil {
+				was = *old
+			}
+			if new != nil {
+				is = *new
+			}
+			values(true, []string{was.Type}, was.Props, []string{is.Type}, is.Props)
+		}
 	}
 	return wanted
+}
+
+func sameElement[T any](a, b *T) bool {
+	return a == b || a != nil && b != nil && reflect.DeepEqual(a, b)
 }
 
 // waitForLocks returns the limits of a query that waits for locks: the setting
@@ -324,13 +434,3 @@ func (e *LockAcquisitionTimeoutError) Error() string {
 }
 
 func (*LockAcquisitionTimeoutError) IsRetriableTransient() bool { return true }
-
-// lockSnapshotChangedError asks a transactional subquery to rerun against a
-// fresh snapshot when a lock became available after the candidate was read.
-type lockSnapshotChangedError struct{}
-
-func (*lockSnapshotChangedError) Error() string {
-	return "transaction snapshot changed while waiting for a write lock"
-}
-
-func (*lockSnapshotChangedError) IsRetriableTransient() bool { return true }

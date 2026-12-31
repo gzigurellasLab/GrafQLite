@@ -21,10 +21,10 @@ func locks(shared bool, kind lockKind, ids ...uint64) []wantedLock {
 }
 
 func TestLocksOfChanges(t *testing.T) {
-	d := openTestDB(t)
-	mustQuery(t, d, `CREATE (a:N {i: 0})-[:R {i: 0}]->(b:N {i: 1})-[:R {i: 1}]->(c:N {i: 2})`)
 	for query, want := range map[string][]wantedLock{
-		`MATCH (n) SET n.i = n.i`:             nil,
+		`MATCH (n) RETURN n`:                  nil,
+		`MATCH (n) SET n.i = n.i`:             locks(false, nodeLock, 0, 1, 2),
+		`MATCH (n {i: 1}) REMOVE n.x`:         locks(false, nodeLock, 1),
 		`MATCH (n {i: 1}) SET n.x = 1`:        locks(false, nodeLock, 1),
 		`MATCH ()-[r {i: 1}]->() SET r.x = 1`: locks(false, relationshipLock, 1),
 		`CREATE (:N)`:                         locks(false, nodeLock, 3),
@@ -33,6 +33,8 @@ func TestLocksOfChanges(t *testing.T) {
 		`MATCH (n {i: 0}) DETACH DELETE n`: slices.Concat(locks(false, nodeLock, 0), locks(false, relationshipsLock, 0),
 			locks(false, relationshipLock, 0), locks(true, relationshipsLock, 0, 1)),
 	} {
+		d := openTestDB(t)
+		mustQuery(t, d, `CREATE (a:N {i: 0})-[:R {i: 0}]->(b:N {i: 1})-[:R {i: 1}]->(c:N {i: 2})`)
 		transaction := d.BeginWorking()
 		parsed, err := cypher.Parse(query)
 		if err != nil {
@@ -41,7 +43,7 @@ func TestLocksOfChanges(t *testing.T) {
 		if _, err := cypher.ExecParams(transaction.Work, parsed, nil); err != nil {
 			t.Fatal(err)
 		}
-		if got := locksOf(transaction.Before, transaction.Work); !slices.Equal(got, want) {
+		if got := locksOf(transaction.Before, transaction.Work, lockRules{}); !slices.Equal(got, want) {
 			t.Errorf("%s locks\n%v, want\n%v", query, got, want)
 		}
 	}
@@ -52,7 +54,7 @@ func TestWriteLocks(t *testing.T) {
 	short := lockWait{timeout: time.Millisecond}
 	take := func(owner uint64, wanted []wantedLock, free bool) {
 		t.Helper()
-		err := table.acquire(owner, "", wanted, short)
+		_, err := table.acquire(owner, "", wanted, short)
 		if timeout := new(LockAcquisitionTimeoutError); free != (err == nil) || !free && !errors.As(err, &timeout) {
 			t.Fatalf("transaction %d takes %v: %v, want free %v", owner, wanted, err, free)
 		}
@@ -84,13 +86,13 @@ func TestWriteLocks(t *testing.T) {
 
 func TestLockWaitEnds(t *testing.T) {
 	table := newWriteLocks()
-	_ = table.acquire(1, "", locks(false, nodeLock, 1), lockWait{})
+	_, _ = table.acquire(1, "", locks(false, nodeLock, 1), lockWait{})
 	stopped := errors.New("stopped")
-	if err := table.acquire(2, "", locks(false, nodeLock, 1), lockWait{stop: func() error { return stopped }}); err != stopped {
+	if _, err := table.acquire(2, "", locks(false, nodeLock, 1), lockWait{stop: func() error { return stopped }}); err != stopped {
 		t.Fatalf("stopped wait = %v", err)
 	}
 	done := make(chan error)
-	go func() { done <- table.acquire(2, "", locks(false, nodeLock, 1), lockWait{}) }()
+	go func() { _, err := table.acquire(2, "", locks(false, nodeLock, 1), lockWait{}); done <- err }()
 	time.Sleep(20 * time.Millisecond)
 	table.release(1)
 	if err := <-done; err != nil {
@@ -103,17 +105,17 @@ func TestLockWaitEnds(t *testing.T) {
 func TestDeadlockIsFound(t *testing.T) {
 	table := newWriteLocks()
 	for owner := uint64(1); owner <= 3; owner++ {
-		_ = table.acquire(owner, "", locks(false, nodeLock, owner), lockWait{})
+		_, _ = table.acquire(owner, "", locks(false, nodeLock, owner), lockWait{})
 	}
 	done := make(chan error, 2)
-	go func() { done <- table.acquire(1, "", locks(false, nodeLock, 2), lockWait{}) }()
-	go func() { done <- table.acquire(2, "", locks(false, nodeLock, 3), lockWait{}) }()
+	go func() { _, err := table.acquire(1, "", locks(false, nodeLock, 2), lockWait{}); done <- err }()
+	go func() { _, err := table.acquire(2, "", locks(false, nodeLock, 3), lockWait{}); done <- err }()
 	for waiting := 0; waiting != 2; time.Sleep(time.Millisecond) {
 		table.mu.Lock()
 		waiting = len(table.waiting)
 		table.mu.Unlock()
 	}
-	err := table.acquire(3, "", locks(false, nodeLock, 1), lockWait{})
+	_, err := table.acquire(3, "", locks(false, nodeLock, 1), lockWait{})
 	if deadlock := new(DeadlockError); !errors.As(err, &deadlock) || !deadlock.IsRetriableTransient() || deadlock.GQLStatus().Code != "50N05" ||
 		err.Error() != "The transaction can't acquire EXCLUSIVE NODE(1) because holders of that lock are waiting for the transaction." {
 		t.Fatalf("third transaction: %v", err)
@@ -136,7 +138,7 @@ func TestReadOnlyEndsWaitForLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = holder.Work.SetNodeProp(0, "x", int64(1))
-	if err := d.LockWorkingTxnWrites(holder, nil); err != nil {
+	if err := d.LockWorkingTxnWrites(holder); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error)
@@ -160,10 +162,6 @@ func TestWriteLockErrorsAreRetryableTransient(t *testing.T) {
 	}
 	if !timeout.IsRetriableTransient() {
 		t.Fatal("lock timeout is not classified transient")
-	}
-	snapshotChanged := &lockSnapshotChangedError{}
-	if snapshotChanged.Error() == "" || !snapshotChanged.IsRetriableTransient() {
-		t.Fatal("snapshot-changed error is not a retryable transient")
 	}
 }
 
@@ -190,12 +188,6 @@ func TestTransactionalBatchRetriesAgainstSnapshotAfterLockWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	if err := database.LockWorkingTxnWrites(nil, nil); err != nil {
-		t.Fatalf("nil working transaction lock request: %v", err)
-	}
-	if err := database.LockWorkingTxnWrites(&WorkingTxn{}, nil); err != nil {
-		t.Fatalf("unowned working transaction lock request: %v", err)
-	}
 	if _, err := database.Query(`CREATE (:LockRetry {value: 0})`); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +200,7 @@ func TestTransactionalBatchRetriesAgainstSnapshotAfterLockWait(t *testing.T) {
 	if _, err := cypher.ExecParams(holder.Work, query, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(holder, nil); err != nil {
+	if err := database.LockWorkingTxnWrites(holder); err != nil {
 		t.Fatal(err)
 	}
 
@@ -280,7 +272,7 @@ func TestSingleFileTransactionalBatchRetryPersistsAfterReopen(t *testing.T) {
 	if _, err := cypher.ExecParams(holder.Work, query, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(holder, nil); err != nil {
+	if err := database.LockWorkingTxnWrites(holder); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -359,7 +351,7 @@ func TestSingleFileConcurrentTransactionalBatchesRetryAfterLockWait(t *testing.T
 	if _, err := cypher.ExecParams(holder.Work, query, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(holder, nil); err != nil {
+	if err := database.LockWorkingTxnWrites(holder); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -435,7 +427,7 @@ func TestConcurrentTransactionalBatchRetriesAgainstSnapshotAfterLockWait(t *test
 	if _, err := cypher.ExecParams(holder.Work, query, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(holder, nil); err != nil {
+	if err := database.LockWorkingTxnWrites(holder); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)

@@ -289,3 +289,24 @@ func TestEqualityLookupFindsEqualValuesOfEachEncoding(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckpointGivesOnlyLaterChanges(t *testing.T) {
+	published := people(t, 5)
+	work := Clone(published)
+	_ = work.SetNodeProp(1, "x", int64(1))
+	start := work.Checkpoint()
+	copied := Clone(work)
+	_ = copied.SetNodeProp(1, "y", int64(1)) // again
+	_ = copied.SetNodeProp(2, "x", int64(1))
+	_ = copied.SetVector(3, []float32{1})
+	added, _ := copied.AddRel("R", 1, 2, nil)
+	ReplaceInto(work, copied)
+	nodes, rels, vectors, known := ChangedElements(start, work)
+	if !known || !slices.Equal(nodes, []uint64{1, 2}) || !slices.Equal(rels, []uint64{added}) || !slices.Equal(vectors, []uint64{3}) {
+		t.Errorf("since the checkpoint: %v, %v, %v, %v", nodes, rels, vectors, known)
+	}
+	_ = work.SetNodeProp(4, "x", int64(1))
+	if nodes, _, _, _ := ChangedElements(published, work); !slices.Equal(nodes, []uint64{1, 2, 4}) {
+		t.Errorf("since the published version: %v", nodes)
+	}
+}

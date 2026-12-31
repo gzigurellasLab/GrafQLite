@@ -22,7 +22,9 @@ type elements[T any] struct {
 	// changed has the elements that differ from the published version that this
 	// one comes from: also those that are gone.
 	changed *btree.Set[uint64]
-	writes  uint64 // in this version and in those before it
+	// recent has the elements written since the last Checkpoint, if there is one.
+	recent *btree.Set[uint64]
+	writes uint64 // in this version and in those before it
 }
 
 func newElements[T any]() elements[T] {
@@ -38,11 +40,18 @@ func (e *elements[T]) share() elements[T] {
 	if e.writable != nil {
 		e.writable = nil
 	}
-	return elements[T]{tree: e.tree.Copy(), changed: e.changed.Copy(), writes: e.writes}
+	return elements[T]{tree: e.tree.Copy(), changed: e.changed.Copy(), recent: copyIDs(e.recent), writes: e.writes}
+}
+
+func copyIDs(ids *btree.Set[uint64]) *btree.Set[uint64] {
+	if ids == nil {
+		return nil
+	}
+	return ids.Copy()
 }
 
 func (e *elements[T]) publish() {
-	e.handedOut, e.writable, e.changed = nil, nil, &btree.Set[uint64]{}
+	e.handedOut, e.writable, e.recent, e.changed = nil, nil, nil, &btree.Set[uint64]{}
 }
 
 func (e *elements[T]) get(id uint64, published bool) *T {
@@ -85,6 +94,9 @@ func (e *elements[T]) put(id uint64, element *T) {
 	e.handedOut[id], e.writable[id] = element, true
 	e.tree.Set(id, element)
 	e.changed.Insert(id)
+	if e.recent != nil {
+		e.recent.Insert(id)
+	}
 	e.writes++
 }
 
@@ -93,6 +105,9 @@ func (e *elements[T]) remove(id uint64) {
 	delete(e.writable, id)
 	e.tree.Delete(id)
 	e.changed.Insert(id)
+	if e.recent != nil {
+		e.recent.Insert(id)
+	}
 	e.writes++
 }
 
@@ -193,8 +208,11 @@ func (s *InMemoryStorage) Clone() StorageEngine {
 		typeOrder:      maps.Clone(s.typeOrder),
 		nextNodeID:     s.nextNodeID,
 		nextRelID:      s.nextRelID,
+		reserved:       s.reserved,
 		vectors:        s.vectors.Copy(),
 		changedVectors: s.changedVectors.Copy(),
+		recentVectors:  copyIDs(s.recentVectors),
+		mark:           s.mark,
 		ann:            s.ann,
 		origin:         s.origin,
 		stats:          s.stats,
@@ -216,8 +234,18 @@ func (s *InMemoryStorage) Publish() {
 	s.byLabel.own, s.byType.own = nil, nil
 	s.nodeIndex.publish()
 	s.relIndex.publish()
-	s.changedVectors = &btree.Set[uint64]{}
+	s.changedVectors, s.recentVectors, s.mark = &btree.Set[uint64]{}, nil, nil
 	s.origin, s.published = new(int), true
+}
+
+// Checkpoint returns a copy of the graph. ChangedElements between the copy and
+// the graph gives only what is written from now on.
+func (g *Graph) Checkpoint() *Graph {
+	if s, ok := g.e.(*InMemoryStorage); ok {
+		s.mark = new(int)
+		s.nodes.recent, s.rels.recent, s.recentVectors = newIDs(), newIDs(), newIDs()
+	}
+	return Clone(g)
 }
 
 // ChangedElements returns the IDs of the nodes, relationships and vectors that
@@ -233,6 +261,9 @@ func ChangedElements(before, after *Graph) (nodes, rels, vectors []uint64, known
 		all := slices.Concat(a.Keys(), b.Keys())
 		slices.Sort(all)
 		return slices.Compact(all)
+	}
+	if a.mark != nil && a.mark == b.mark {
+		return union(a.nodes.recent, b.nodes.recent), union(a.rels.recent, b.rels.recent), union(a.recentVectors, b.recentVectors), true
 	}
 	return union(a.nodes.changed, b.nodes.changed), union(a.rels.changed, b.rels.changed), union(a.changedVectors, b.changedVectors), true
 }
