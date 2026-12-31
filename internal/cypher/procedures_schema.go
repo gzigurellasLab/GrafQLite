@@ -129,8 +129,16 @@ func registerSchemaBuiltinsLocked() {
 		DisplayMode:   "DBMS",
 		WorksOnSystem: true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return [][]any{{"gql", []any{"0.1"}, "community"}}, nil
+		Fn: func(tx *Tx, _ []any) ([][]any, error) {
+			// Tools read here which features they can use. So these are the
+			// versions of Neo4j that each version of Cypher follows.
+			if schemaCypherVersion(tx) == "25" {
+				return [][]any{
+					{"Neo4j Kernel", []any{"2026.11.0"}, "community"},
+					{"Cypher", []any{"5", "25"}, ""},
+				}, nil
+			}
+			return [][]any{{"Neo4j Kernel", []any{"5.26.31"}, "community"}}, nil
 		},
 	})
 
