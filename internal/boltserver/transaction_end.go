@@ -45,9 +45,12 @@ func (cs *connState) startTimeLimit(timeout time.Duration, atEnd func()) {
 type queryCancellation struct {
 	atomic.Bool
 	limit *timeLimit
+	inbox *inbox
 }
 
-func (c *queryCancellation) IsCancelled() bool { return c.Load() || c.limit.passed() }
+func (c *queryCancellation) IsCancelled() bool {
+	return c.Load() || c.limit.passed() || c.inbox.interrupted()
+}
 
 const transactionEnded = "The transaction has been terminated. Retry your operation in a new transaction, and you should see a successful result. "
 

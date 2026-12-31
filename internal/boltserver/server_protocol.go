@@ -146,6 +146,10 @@ func (s *Server) sendError(w *bufio.Writer, cs *connState, err error) {
 
 func (s *Server) sendFailureWithStatus(w *bufio.Writer, cs *connState, code, message string, status *gqlstatus.Status) {
 	cs.failed = true
+	if cs.inbox.interrupted() {
+		s.sendIgnored(w)
+		return
+	}
 	message = boltFailureMessage(message)
 	m := map[string]any{"message": message, "code": code}
 	if !cs.version.before(boltVersion{5, 7}) { // which also renamed the code

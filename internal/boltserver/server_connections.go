@@ -348,6 +348,7 @@ type connState struct {
 	queryID            string        // unique ID of the most recent RUN statement
 	queryProgress      *cypher.QueryProgress
 	queryCancel        atomic.Pointer[queryCancellation]
+	inbox              *inbox
 	txMetadata         map[string]any
 	txn                *db.WorkingTxn    // non-nil while inside BEGIN..COMMIT/ROLLBACK
 	adminTxn           *adminTransaction // non-nil on system, or after an administration command
