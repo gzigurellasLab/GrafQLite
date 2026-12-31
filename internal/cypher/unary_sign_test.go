@@ -46,7 +46,7 @@ func TestUnarySigns(t *testing.T) {
 		"+'a'":             "Type mismatch: expected Float or Integer but was String",
 		"-'a'":             "Type mismatch: expected Float or Integer but was String",
 		"-n":               "Type mismatch: expected Float or Integer but was Node",
-		"-n.name":          "requires a number, got string",
+		"-n.name":          "Cannot subtract `String` from `Long`",
 		"-true":            "Type mismatch: expected Float or Integer but was Boolean",
 		"+[1]":             "Type mismatch: expected Float or Integer but was List<Integer>",
 		"-{a: 1}":          "Type mismatch: expected Float or Integer but was Map",

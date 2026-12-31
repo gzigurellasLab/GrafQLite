@@ -59,7 +59,7 @@ func arith(op string, a, b any) (any, error) {
 			}
 			if op == "+" {
 				if _, isMap := b.(map[string]any); isMap {
-					return nil, typeError("cannot add %s and %s", describe(a), describe(b))
+					return nil, wrongOperands(op, a, b)
 				}
 				if _, isList := b.([]any); !isList {
 					return as + neo4jStringify(b), nil
@@ -67,7 +67,7 @@ func arith(op string, a, b any) (any, error) {
 			}
 		} else if bs, bok := b.(string); bok && op == "+" {
 			if _, isMap := a.(map[string]any); isMap {
-				return nil, typeError("cannot add %s and %s", describe(a), describe(b))
+				return nil, wrongOperands(op, a, b)
 			}
 			if _, isList := a.([]any); !isList {
 				return neo4jStringify(a) + bs, nil
@@ -84,7 +84,7 @@ func arith(op string, a, b any) (any, error) {
 				return out, nil
 			}
 			if op == "||" {
-				return nil, typeError("type mismatch for operator ||: expected two strings or lists")
+				return nil, wrongOperands(op, a, b)
 			}
 			// list + scalar appends.
 			out := make([]any, 0, len(al)+1)
@@ -94,7 +94,7 @@ func arith(op string, a, b any) (any, error) {
 		}
 		if bl, bok := b.([]any); bok {
 			if op == "||" {
-				return nil, typeError("type mismatch for operator ||: expected two strings or lists")
+				return nil, wrongOperands(op, a, b)
 			}
 			// scalar + list prepends.
 			out := make([]any, 0, len(bl)+1)
@@ -103,7 +103,7 @@ func arith(op string, a, b any) (any, error) {
 			return out, nil
 		}
 		if op == "||" {
-			return nil, typeError("type mismatch for operator ||: expected two strings or lists")
+			return nil, wrongOperands(op, a, b)
 		}
 	}
 	if op == "+" {
@@ -116,8 +116,7 @@ func arith(op string, a, b any) (any, error) {
 	an, aok := toFloat(a)
 	bn, bok := toFloat(b)
 	if !aok || !bok {
-		return nil, typeError("operator %s requires numeric operands, got %s and %s",
-			op, describe(a), describe(b))
+		return nil, wrongOperands(op, a, b)
 	}
 	if ai, aIsInt := a.(int64); aIsInt && op != "^" {
 		if bi, bIsInt := b.(int64); bIsInt {
@@ -169,22 +168,21 @@ func integerArith(op string, a, b int64) (any, error) {
 		result, fits = multiplyIntegers(a, b)
 	case "/", "%":
 		if b == 0 {
-			return nil, fmt.Errorf("cypher: division by zero")
+			return nil, errDivisionByZero
 		}
 		if op == "/" {
-			return a / b, nil
+			result, fits = a/b, a != math.MinInt64 || b != -1
+			break
 		}
 		return a % b, nil
 	default:
 		return nil, fmt.Errorf("cypher: unknown arithmetic operator %q", op)
 	}
 	if !fits {
-		return nil, errIntegerOverflow
+		return nil, integerOverflow(a, op, b)
 	}
 	return result, nil
 }
-
-var errIntegerOverflow = errors.New("cypher: integer overflow")
 
 // addIntegers reports false if the sum does not fit an INTEGER.
 func addIntegers(a, b int64) (int64, bool) {
@@ -238,7 +236,7 @@ func durationScale(a, b any, divide bool) (any, bool, error) {
 	}
 	if factor, ok := b.(int64); ok {
 		if divide && factor == 0 {
-			return nil, true, fmt.Errorf("cypher: division by zero")
+			return nil, true, errDivisionByZero
 		}
 		if !divide {
 			var products [4]*big.Int

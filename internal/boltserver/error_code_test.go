@@ -16,7 +16,6 @@ func TestBoltErrorCode(t *testing.T) {
 		err  string
 		want string
 	}{
-		{"arithmetic", "cypher: division by zero", "Neo.ClientError.Statement.ArithmeticError"},
 		{"duration overflow", "cypher: invalid value for duration, will cause overflow", "Neo.ClientError.Statement.ArgumentError"},
 		{"auth rule CREATE OR REPLACE conflicts with IF NOT EXISTS", "CREATE OR REPLACE AUTH RULE cannot be combined with IF NOT EXISTS", "Neo.ClientError.Statement.SyntaxError"},
 		{"cannot deallocate with a single primary", `Could not deallocate server(s) 'local'. Can't move databases with only one primary: [gql].`, "Neo.ClientError.Statement.ArgumentError"},
@@ -54,7 +53,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"temporal missing field", "No such field: seconds", "Neo.ClientError.Statement.ArgumentError"},
 		{"unsupported temporal constructor", "cypher: Not supported: epochSeconds", "Neo.ClientError.Statement.TypeError"},
 		{"dynamic token type", "dynamic label must evaluate to a string or list", "Neo.ClientError.Statement.TypeError"},
-		{"integer overflow", "cypher: integer overflow", "Neo.ClientError.Statement.ArithmeticError"},
 		{"unsupported property value type", "unsupported property value type: channel", "Neo.ClientError.Statement.TypeError"},
 		{"heterogeneous property array", "list element 1: property arrays must contain values of the same type", "Neo.ClientError.Statement.TypeError"},
 		{"toInteger oversized string", "cypher: toInteger() InvalidArgumentValue: integer, 9223372036854775808, is too large", "Neo.ClientError.Statement.TypeError"},

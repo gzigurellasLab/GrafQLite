@@ -245,7 +245,7 @@ func TestNestedUseMaySelectOnlyTheResolvedDatabaseWithoutRouter(t *testing.T) {
 			name:      "subquery evaluation failure",
 			query:     `CYPHER 25 CALL { USE gql RETURN 1 / 0 AS value } RETURN value`,
 			params:    Params{ResolvedDatabaseParam: "gql"},
-			wantError: "division by zero",
+			wantError: "/ by zero",
 		},
 		{
 			name:   "optional same database",

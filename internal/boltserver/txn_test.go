@@ -506,7 +506,7 @@ func TestTransactionalSubqueryCommitsSuccessfulBatchesOverBolt(t *testing.T) {
 		_, concurrentFailureErr = concurrentFailureResult.Consume()
 	}
 	concurrentFailureSession.Close()
-	if concurrentFailureErr == nil || !strings.Contains(concurrentFailureErr.Error(), "division by zero") {
+	if concurrentFailureErr == nil || !strings.Contains(concurrentFailureErr.Error(), "by zero") {
 		t.Fatalf("failed concurrent Bolt transactional subquery error = %v; want division by zero", concurrentFailureErr)
 	}
 	concurrentCommitted := runQuery(t, drv, `MATCH (n:BoltConcurrentBatchFailure) RETURN n.value AS value`, nil)

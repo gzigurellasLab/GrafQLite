@@ -182,7 +182,7 @@ func TestEvalErrorBranches(t *testing.T) {
 		`RETURN -"x"`,
 		`MATCH (n) WHERE 5 RETURN n`,
 		`MATCH (n) WHERE n.age AND true RETURN n`,
-		`MATCH (n) WHERE n.name OR true RETURN n`,
+		`MATCH (n) WHERE n.name XOR true RETURN n`,
 		`MATCH (n) RETURN missing`,
 		`RETURN $missing`,
 	}

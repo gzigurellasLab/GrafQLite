@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 func fnLeftRight(args []any, name string) (any, error) {
@@ -50,6 +52,9 @@ func num1(args []any, fn func(float64) float64) (any, error) {
 func fnAbs(args []any) (any, error) {
 	if len(args) == 1 {
 		if n, isInt := args[0].(int64); isInt {
+			if n == math.MinInt64 {
+				return nil, &describedError{&ArithmeticError{"numeric value out of range"}, gqlstatus.New("22003", n).Because("22N28", "abs()")}
+			}
 			return max(n, -n), nil
 		}
 	}

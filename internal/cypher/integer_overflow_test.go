@@ -12,7 +12,7 @@ import (
 
 // The expected values come from Neo4j 5.26.
 func TestIntegerArithmeticIsExact(t *testing.T) {
-	const overflow = "error: cypher: integer overflow"
+	const overflow = "error: cypher: long overflow"
 	for expression, want := range map[string]string{
 		"$max + 1":                           overflow,
 		"$max - (-1)":                        overflow,
@@ -33,7 +33,7 @@ func TestIntegerArithmeticIsExact(t *testing.T) {
 		"$min * 1":                           "-9223372036854775808",
 		"0 * $min":                           "0",
 		"$max + $min":                        "-1",
-		"$min / -1":                          "-9223372036854775808",
+		"$min / -1":                          overflow,
 		"$min % -1":                          "0",
 		"-5 / 2":                             "-2",
 		"-5 % 3":                             "-2",

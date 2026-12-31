@@ -3933,7 +3933,7 @@ func TestSingleFileTransactionalSubqueryFailPreservesOnlyCommittedBatches(t *tes
 		t.Fatal(err)
 	}
 	query := `UNWIND [1, 0, 2] AS value CALL (value) { CREATE (:BatchFailure {value: value}) RETURN 1 / value AS quotient } IN TRANSACTIONS OF 1 ROW RETURN value`
-	if _, err := d.Query(query); err == nil || !strings.Contains(strings.ToLower(err.Error()), "division by zero") {
+	if _, err := d.Query(query); err == nil || !strings.Contains(strings.ToLower(err.Error()), "by zero") {
 		t.Fatalf("failing batch query error = %v, want division by zero", err)
 	}
 	if err := d.Close(); err != nil {

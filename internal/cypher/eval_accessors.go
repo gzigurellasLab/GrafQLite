@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"time"
 )
@@ -26,8 +25,10 @@ func indexValue(target, idx any) (any, error) {
 	switch t := target.(type) {
 	case []any:
 		i, ok := toInt64(idx)
-		if !ok {
-			return nil, typeError("index must be an integer when indexing a list")
+		if _, isName := idx.(string); isName {
+			return nil, notMap(target)
+		} else if !ok {
+			return nil, wrongValueType(idx, "INTEGER", "Cannot access a list using an non-integer number index, got %s", ValueText(idx))
 		}
 		n := int(i)
 		if n < 0 {
@@ -40,7 +41,7 @@ func indexValue(target, idx any) (any, error) {
 	case map[string]any:
 		key, ok := idx.(string)
 		if !ok {
-			return nil, typeError("map key must be a string")
+			return nil, wrongValueType(idx, "STRING", "Cannot access a map '%s' by key '%s'", ValueText(t), ValueText(idx))
 		}
 		return t[key], nil
 	case *graph.Node, *graph.Relationship:
@@ -48,7 +49,7 @@ func indexValue(target, idx any) (any, error) {
 		// property yields null (Neo4j behavior); a non-string key is an error.
 		key, ok := idx.(string)
 		if !ok {
-			return nil, typeError("cannot index a value of type %s", describe(target))
+			return nil, wrongValueType(idx, "STRING", "Cannot use a property key with non string name. It was %s", ValueText(idx))
 		}
 		v, _ := propLookup(t, key)
 		return v, nil
@@ -57,7 +58,11 @@ func indexValue(target, idx any) (any, error) {
 			return component(target, name)
 		}
 	}
-	return nil, typeError("cannot index a value of type %s", describe(target))
+	if _, ok := idx.(string); ok {
+		return nil, notMap(target)
+	}
+	return nil, wrongValueType(target, "LIST or MAP", "`%s` is not a collection or a map. Element access is only possible by performing a collection lookup "+
+		"using an integer index, or by performing a map lookup using a string key (found: %[1]s[%s])", ValueText(target), ValueText(idx))
 }
 
 // isDeletedEntity reports whether el is a node or relationship that has been
@@ -83,7 +88,7 @@ func propValue(el any, key string) (any, error) {
 	case DateValue, LocalDateTimeValue, DateTimeValue, TimeValue, LocalTimeValue, DurationValue, PointValue:
 		return component(el, key)
 	default:
-		return nil, fmt.Errorf("cypher: property access on %s is not supported", describe(el))
+		return nil, notMap(el)
 	}
 }
 
