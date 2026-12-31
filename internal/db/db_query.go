@@ -168,8 +168,6 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		if err := d.ensureWritable(); err != nil {
 			return &cypher.Result{}, err
 		}
-		d.constraintsMu.RLock()
-		defer d.constraintsMu.RUnlock()
 		// Multi-writer: execute on a private clone with no global lock held (writers run concurrently), then
 		// commit optimistically. On a write conflict we retry against a fresh snapshot; bounded so a livelock
 		// cannot spin forever.
@@ -193,17 +191,11 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 			if err != nil {
 				return res, err // failed write: nothing is logged or applied
 			}
-			d.constraintsMu.RLock()
-			graphType := d.graphType
-			d.constraintsMu.RUnlock()
-			if err := validateWrite(before, next, d.constraints, graphType); err != nil {
-				return res, err
-			}
 			delta := storage.DiffGraphs(before, next)
 			if len(delta) == 0 && os.Getenv("GDB_DBG_COMMIT") != "" {
 				fmt.Fprintf(os.Stderr, "EMPTY-DELTA write base=%d beforeNodes=%d nextNodes=%d\n", base, before.NodeCount(), next.NodeCount())
 			}
-			cerr := d.commitTxWithChangeCapture(base, before, next, delta)
+			cerr := d.commitValidated(base, before, next, delta)
 			if cerr == nil {
 				outerProgress.MergeCommittedData(progress)
 				return res, nil
@@ -237,20 +229,14 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 		if err := d.ensureWritable(); err != nil {
 			return &cypher.Result{}, err
 		}
-		d.constraintsMu.RLock()
-		defer d.constraintsMu.RUnlock()
 	}
 	_, baseline := d.ds.Snapshot()
 	next := graph.Clone(baseline)
-	graphType := d.graphType
-	if write {
-		graphType = d.graphType
-	}
 	commitCandidate := func(before, candidate *graph.Graph) error {
 		if !write {
 			return nil
 		}
-		if err := validateWrite(before, candidate, d.constraints, graphType); err != nil {
+		if err := d.validate(before, candidate); err != nil {
 			return err
 		}
 		delta := storage.DiffGraphs(before, candidate)
@@ -273,11 +259,7 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 			if err := storage.ApplyMutationsRebased(rebased, delta); err != nil {
 				return err
 			}
-			if err := validateWrite(current, rebased, d.constraints, graphType); err != nil {
-				return err
-			}
-			rebasedDelta := storage.DiffGraphs(current, rebased)
-			if err := d.commitTxWithChangeCapture(currentLSN, current, rebased, rebasedDelta); err != nil {
+			if err := d.commitValidated(currentLSN, current, rebased, storage.DiffGraphs(current, rebased)); err != nil {
 				if errors.Is(err, storage.ErrConflict) {
 					continue
 				}
