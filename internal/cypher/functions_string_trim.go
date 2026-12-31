@@ -6,6 +6,10 @@ import (
 	"unicode"
 )
 
+func trimFunction(name string) func([]any) (any, error) {
+	return func(args []any) (any, error) { return fnCypherTrim(name, args) }
+}
+
 func fnCypherTrim(name string, args []any) (any, error) {
 	direction := "BOTH"
 	var input any
@@ -48,7 +52,7 @@ func fnCypherTrim(name string, args []any) (any, error) {
 	}
 	text, ok := input.(string)
 	if !ok {
-		return nil, typeError("%s() requires a string, got %s", name, describe(input))
+		return nil, needsText(input)
 	}
 	var cutset string
 	if hasCharacters {
@@ -57,7 +61,7 @@ func fnCypherTrim(name string, args []any) (any, error) {
 		}
 		cutset, ok = characters.(string)
 		if !ok {
-			return nil, typeError("%s() trim characters must be a string, got %s", name, describe(characters))
+			return nil, needsText(characters)
 		}
 	} else {
 		cutset = " \t\n\r\v\f"

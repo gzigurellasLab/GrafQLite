@@ -2,7 +2,6 @@ package cypher
 
 import (
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
@@ -149,21 +148,10 @@ func classOf(value any) string {
 	return strings.TrimSuffix(valueTypeName(value), " NOT NULL")
 }
 
-// sliceBound reads the bound of a slice. A FLOAT loses its decimal places.
+// sliceBound reads the bound of a slice.
 func sliceBound(value any) (int, error) {
-	switch value := value.(type) {
-	case int64:
-		return int(value), nil
-	case float64:
-		switch {
-		case math.IsNaN(value):
-			return 0, nil
-		case value >= math.MaxInt64:
-			return math.MaxInt64, nil
-		case value <= math.MinInt64:
-			return math.MinInt64, nil
-		}
-		return int(value), nil
+	if number, ok := wholeNumber(value); ok {
+		return int(number), nil
 	}
 	return 0, wrongValueType(value, "INTEGER or FLOAT", "Expected a numeric value but got: %s", ValueText(value))
 }

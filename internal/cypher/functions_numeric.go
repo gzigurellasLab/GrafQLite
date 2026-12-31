@@ -18,13 +18,13 @@ func fnLeftRight(args []any, name string) (any, error) {
 	if args[0] == nil || args[1] == nil {
 		return nil, nil
 	}
-	s, ok1 := args[0].(string)
-	n, ok2 := args[1].(int64)
-	if !ok1 || !ok2 {
-		return nil, typeError("%s() requires a string and integer", name)
+	s, ok := args[0].(string)
+	if !ok {
+		return nil, needsText(args[0])
 	}
-	if n < 0 {
-		return nil, argumentOutOfRange(name)
+	n, err := lengthArgument("length", args[1])
+	if err != nil {
+		return nil, err
 	}
 	runes := []rune(s)
 	length := int64(len(runes))
@@ -44,7 +44,7 @@ func num1(args []any, fn func(float64) float64) (any, error) {
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
-		return nil, typeError("function requires a number, got %s", describe(args[0]))
+		return nil, needsNumber(args[0])
 	}
 	return fn(f), nil
 }
@@ -70,7 +70,7 @@ func fnSign(args []any) (any, error) {
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
-		return nil, typeError("sign() requires a number")
+		return nil, needsNumber(args[0])
 	}
 	switch {
 	case f > 0:
@@ -93,14 +93,14 @@ func fnRound(args []any) (any, error) {
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
-		return nil, typeError("round() requires a number")
+		return nil, needsNumber(args[0])
 	}
 	precision := 0
 	if len(args) > 1 {
 		value, ok := toFloat(args[1])
 		switch {
 		case !ok:
-			return nil, typeError("round() precision must be a number, got %s", describe(args[1]))
+			return nil, needsNumber(args[1])
 		case math.IsInf(value, 0):
 			return nil, fmt.Errorf("cypher: round() precision must be a finite number")
 		case !math.IsNaN(value):
@@ -120,12 +120,14 @@ func fnRound(args []any) (any, error) {
 	if len(args) == 3 {
 		modeValue, ok := args[2].(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: round() mode must be a string")
+			return nil, needsText(args[2])
 		}
 		mode = strings.ToUpper(strings.TrimSpace(modeValue))
 	}
 	return roundDigits(f, precision, mode)
 }
+
+const roundingModes = "Unknown rounding mode. Valid values are: CEILING, FLOOR, UP, DOWN, HALF_EVEN, HALF_UP, HALF_DOWN."
 
 // maxPrecision is more than the decimal places of each number.
 const maxPrecision = 400
@@ -151,7 +153,7 @@ func roundDigits(value float64, precision int, mode string) (float64, error) {
 	case "HALF_EVEN":
 		up = func(rest int, odd bool) bool { return rest > 0 || rest == 0 && odd }
 	default:
-		return 0, fmt.Errorf("cypher: round() mode must be UP, DOWN, CEILING, FLOOR, HALF_UP, HALF_DOWN, or HALF_EVEN")
+		return 0, describeError(argumentError(roundingModes), "22000", "22N26", roundingModes)
 	}
 	if value == 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 		return value + 0, nil
@@ -188,8 +190,11 @@ func fnAtan2(args []any) (any, error) {
 	}
 	y, yok := toFloat(args[0])
 	x, xok := toFloat(args[1])
-	if !yok || !xok {
-		return nil, typeError("atan2() requires numeric arguments")
+	if !yok {
+		return nil, needsNumber(args[0])
+	}
+	if !xok {
+		return nil, needsNumber(args[1])
 	}
 	return math.Atan2(y, x), nil
 }
@@ -203,34 +208,13 @@ func fnIsNaN(args []any) (any, error) {
 	}
 	f, ok := toFloat(args[0])
 	if !ok {
-		return nil, typeError("isNaN() requires a number, got %s", describe(args[0]))
+		return nil, needsNumber(args[0])
 	}
 	return math.IsNaN(f), nil
 }
 
 func fnFormat(args []any) (any, error) {
 	return fnCypherFormat(args)
-}
-
-func fnBTrim(args []any) (any, error) {
-	if len(args) < 1 || len(args) > 2 {
-		return nil, fmt.Errorf("cypher: btrim() takes one or two arguments")
-	}
-	if args[0] == nil {
-		return nil, nil
-	}
-	s, ok := args[0].(string)
-	if !ok {
-		return nil, typeError("btrim() requires a string, got %s", describe(args[0]))
-	}
-	if len(args) == 1 {
-		return strings.TrimSpace(s), nil
-	}
-	cut, ok := args[1].(string)
-	if !ok {
-		return nil, typeError("btrim() trim characters must be a string")
-	}
-	return strings.Trim(s, cut), nil
 }
 
 // fnCypherStringIndexOf implements the Cypher 25 namespaced function. Unlike
@@ -243,10 +227,13 @@ func fnCypherStringIndexOf(args []any) (any, error) {
 	if args[0] == nil || args[1] == nil {
 		return nil, nil
 	}
-	input, inputOK := args[0].(string)
-	value, valueOK := args[1].(string)
-	if !inputOK || !valueOK {
-		return nil, typeError("string.indexOf() requires strings")
+	input, ok := args[0].(string)
+	if !ok {
+		return nil, needsText(args[0])
+	}
+	value, ok := args[1].(string)
+	if !ok {
+		return nil, needsText(args[1])
 	}
 	index := strings.Index(input, value)
 	if index < 0 {
@@ -264,19 +251,22 @@ func fnCypherStringJoin(args []any) (any, error) {
 	}
 	items, ok := args[0].([]any)
 	if !ok {
-		return nil, typeError("string.join() requires a list of strings")
+		return nil, wrongArgument(args[0], "LIST<STRING>", "Invalid input for function '%s()': Expected %s to be a list")
 	}
 	delimiter, ok := args[1].(string)
 	if !ok {
-		return nil, typeError("string.join() delimiter must be a string")
+		return nil, needsText(args[1])
 	}
-	parts := make([]string, len(items))
-	for i, item := range items {
+	parts := make([]string, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
 		part, ok := item.(string)
 		if !ok {
-			return nil, typeError("string.join() list items must be strings")
+			return nil, needsText(item)
 		}
-		parts[i] = part
+		parts = append(parts, part)
 	}
 	return strings.Join(parts, delimiter), nil
 }
@@ -288,12 +278,15 @@ func fnStringRegexReplace(args []any) (any, error) {
 	if args[0] == nil || args[1] == nil || args[2] == nil {
 		return nil, nil
 	}
-	s, ok1 := args[0].(string)
-	pat, ok2 := args[1].(string)
-	rep, ok3 := args[2].(string)
-	if !ok1 || !ok2 || !ok3 {
-		return nil, typeError("stringregexreplace() requires strings")
+	var texts [3]string
+	for i, arg := range args {
+		text, ok := arg.(string)
+		if !ok {
+			return nil, needsText(arg)
+		}
+		texts[i] = text
 	}
+	s, pat, rep := texts[0], texts[1], texts[2]
 	re, err := compileCypherRegex(pat)
 	if err != nil {
 		return nil, fmt.Errorf("cypher: invalid regex %q", pat)

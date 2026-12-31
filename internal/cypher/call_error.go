@@ -30,14 +30,25 @@ var temporalFamilies = map[string]string{
 	"between": "Between", "inmonths": "Between", "indays": "Between", "inseconds": "Between",
 }
 
-// explainWrongCall replaces errWrongCall and returns every other error as it is.
+// explainWrongCall completes errors that need the call, and returns every other
+// error as it is.
 func explainWrongCall(err error, c *EvalCtx, name string, args []any) error {
-	if err != errWrongCall {
+	mistake, isMistake := err.(argumentMistake)
+	if !isMistake && err != errWrongCall {
 		return err
 	}
 	arity, ok := arityOf(name, isCypher25Language(c))
 	if !ok {
 		arity = functionArity{name: name}
+	}
+	if isMistake {
+		if name == "trim" && len(args) > 1 {
+			return mistake("btrim")
+		}
+		if other, ok := functionOfAlias[name]; ok {
+			return mistake(other)
+		}
+		return mistake(arity.name)
 	}
 	signature := strings.Join(arity.signatures, " or ")
 	texts := make([]string, len(args))

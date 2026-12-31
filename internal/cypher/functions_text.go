@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 	"golang.org/x/text/unicode/norm"
@@ -41,21 +42,24 @@ func fnRangeWithCancel(args []any, cancelled func() error) (any, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("cypher: range() takes two or three arguments")
 	}
-	if len(args) == 3 && args[2] == int64(0) {
-		return nil, argumentError("range() step cannot be zero")
-	}
-	start, ok1 := args[0].(int64)
-	end, ok2 := args[1].(int64)
-	if !ok1 || !ok2 {
-		return nil, typeError("range() bounds must be integers")
-	}
 	step := int64(1)
+	var err error
 	if len(args) == 3 {
-		s, ok := args[2].(int64)
-		if !ok {
-			return nil, typeError("range() step must be an integer")
+		if step, err = numberArgument("step", args[2]); err != nil {
+			return nil, err
 		}
-		step = s
+	}
+	if step == 0 {
+		return nil, &describedError{argumentError("Step argument to 'range()' cannot be zero"),
+			gqlstatus.New("22N38", "range").Because("22N03", "step", "INTEGER", 1, int64(math.MaxInt64), 0)}
+	}
+	start, err := numberArgument("start", args[0])
+	if err != nil {
+		return nil, err
+	}
+	end, err := numberArgument("end", args[1])
+	if err != nil {
+		return nil, err
 	}
 	var out []any
 	if count := rangeCount(start, end, step); count > 0 {
@@ -122,7 +126,7 @@ func fnIsEmpty(args []any) (any, error) {
 	case map[string]any:
 		return len(v) == 0, nil
 	}
-	return nil, typeError("isEmpty() requires a string, list, or map, got %s", describe(args[0]))
+	return nil, needsOther(args[0], "a List, Map, or String", listOfAny+", MAP or STRING")
 }
 
 func str1(args []any, fn func(string) string) (any, error) {
@@ -134,7 +138,7 @@ func str1(args []any, fn func(string) string) (any, error) {
 	}
 	s, ok := args[0].(string)
 	if !ok {
-		return nil, typeError("function requires a string, got %s", describe(args[0]))
+		return nil, needsText(args[0])
 	}
 	return fn(s), nil
 }
@@ -148,21 +152,18 @@ func fnSubstring(args []any) (any, error) {
 	}
 	s, ok := args[0].(string)
 	if !ok {
-		return nil, typeError("substring() requires a string, got %s", describe(args[0]))
+		return nil, needsText(args[0])
 	}
-	start, ok := args[1].(int64)
-	if !ok {
-		return nil, typeError("substring() start must be an integer")
+	start, err := lengthArgument("start", args[1])
+	if err != nil {
+		return nil, err
 	}
 	runes := []rune(s)
 	length := int64(len(runes))
 	if len(args) == 3 {
-		if length, ok = args[2].(int64); !ok {
-			return nil, typeError("substring() length must be an integer")
+		if length, err = lengthArgument("length", args[2]); err != nil {
+			return nil, err
 		}
-	}
-	if start < 0 || length < 0 {
-		return nil, argumentOutOfRange("substring")
 	}
 	runes = runes[min(start, int64(len(runes))):]
 	return string(runes[:min(length, int64(len(runes)))]), nil
@@ -177,7 +178,7 @@ func fnSplit(args []any) (any, error) {
 	}
 	s, ok1 := args[0].(string)
 	if !ok1 {
-		return nil, typeError("split() requires the original value to be a string")
+		return nil, needsText(args[0])
 	}
 	var parts []string
 	switch delimiters := args[1].(type) {
@@ -188,7 +189,7 @@ func fnSplit(args []any) (any, error) {
 		for index, delimiter := range delimiters {
 			value, ok := delimiter.(string)
 			if !ok {
-				return nil, typeError("split() delimiters must contain only strings")
+				return nil, needsText(delimiter)
 			}
 			values[index] = value
 		}
@@ -196,7 +197,7 @@ func fnSplit(args []any) (any, error) {
 	case []string:
 		parts = splitStringByAny(s, delimiters)
 	default:
-		return nil, typeError("split() delimiter must be a string or a list of strings")
+		return nil, needsText(args[1])
 	}
 	out := make([]any, len(parts))
 	for i := range parts {
@@ -247,21 +248,21 @@ func fnReplace(args []any) (any, error) {
 			return nil, nil
 		}
 	}
-	s, ok1 := args[0].(string)
-	old, ok2 := args[1].(string)
-	new, ok3 := args[2].(string)
-	if !ok1 || !ok2 || !ok3 {
-		return nil, typeError("replace() requires string arguments")
+	var texts [3]string
+	for i, arg := range args[:3] {
+		text, ok := arg.(string)
+		if !ok {
+			return nil, needsText(arg)
+		}
+		texts[i] = text
 	}
+	s, old, new := texts[0], texts[1], texts[2]
 	if len(args) == 3 {
 		return strings.ReplaceAll(s, old, new), nil
 	}
-	limit, ok := args[3].(int64)
-	if !ok {
-		return nil, typeError("replace() limit must be an integer")
-	}
-	if limit < 0 {
-		return nil, fmt.Errorf("cypher: replace() limit must not be negative")
+	limit, err := integerArgument("limit", args[3], math.MaxInt64)
+	if err != nil {
+		return nil, err
 	}
 	if limit == 0 {
 		return s, nil
@@ -306,7 +307,7 @@ func fnToStringList(args []any, allowComposite bool) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, typeError("toStringList() requires a list, got %s", describe(args[0]))
+		return nil, needsOther(args[0], "a List", listOfAny)
 	}
 	result := make([]any, len(list))
 	for i, value := range list {
@@ -378,7 +379,7 @@ func fnToBoolean(args []any) (any, error) {
 		// Neo4j's toBoolean accepts only Boolean, Integer and String; any
 		// other type (float, list, map, node, relationship, path, temporal)
 		// raises a runtime TypeError.
-		return nil, typeError("toBoolean() InvalidArgumentValue: expected Boolean, Integer or String but was %s", describe(args[0]))
+		return nil, needsOther(args[0], "a Boolean, Integer or String", "BOOLEAN, INTEGER or STRING")
 	}
 }
 
@@ -419,7 +420,7 @@ func fnToInteger(args []any) (any, error) {
 			return integer, nil
 		}
 		if numErr, ok := err.(*strconv.NumError); ok && numErr.Err == strconv.ErrRange {
-			return nil, fmt.Errorf("cypher: toInteger() InvalidArgumentValue: integer, %s, is too large", text)
+			return nil, tooLarge(text)
 		}
 		if strings.Trim(text, "0123456789+-.eE") == "" {
 			rational, ok := new(big.Rat).SetString(text)
@@ -429,7 +430,7 @@ func fnToInteger(args []any) (any, error) {
 			minInteger := new(big.Rat).SetInt64(-1 << 63)
 			maxInteger := new(big.Rat).SetInt64(1<<63 - 1)
 			if rational.Cmp(minInteger) < 0 || rational.Cmp(maxInteger) > 0 {
-				return nil, fmt.Errorf("cypher: toInteger() InvalidArgumentValue: integer, %s, is too large", text)
+				return nil, tooLarge(text)
 			}
 			integer := new(big.Int).Quo(rational.Num(), rational.Denom())
 			return integer.Int64(), nil
@@ -438,7 +439,7 @@ func fnToInteger(args []any) (any, error) {
 		// accepts hexadecimal floats and non-finite names that Neo4j maps to null.
 		return nil, nil
 	default:
-		return nil, typeError("toInteger() InvalidArgumentValue: cannot convert %s", describe(args[0]))
+		return nil, needsOther(args[0], "a String, Float, Integer or Boolean", "STRING, FLOAT, INTEGER or BOOLEAN")
 	}
 }
 
@@ -460,7 +461,7 @@ func fnToFloat(args []any) (any, error) {
 		}
 		return nil, nil
 	default:
-		return nil, typeError("toFloat() InvalidArgumentValue: cannot convert %s", describe(args[0]))
+		return nil, needsOther(args[0], "a String, Float or Integer", "STRING, FLOAT or INTEGER")
 	}
 }
 
@@ -595,7 +596,7 @@ func fnCharLength(args []any) (any, error) {
 	}
 	s, ok := args[0].(string)
 	if !ok {
-		return nil, typeError("char_length() requires a string, got %s", describe(args[0]))
+		return nil, needsOther(args[0], "a String", "STRING")
 	}
 	return int64(utf8.RuneCountInString(s)), nil
 }
@@ -620,7 +621,7 @@ func fnNormalize(args []any) (any, error) {
 	}
 	s, ok := args[0].(string)
 	if !ok {
-		return nil, typeError("normalize() requires a string, got %s", describe(args[0]))
+		return nil, needsText(args[0])
 	}
 	return form.String(s), nil
 }

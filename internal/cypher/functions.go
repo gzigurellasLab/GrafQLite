@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
-	"strings"
 )
 
 // PathValue is a concrete graph path: alternating *graph.Node and
@@ -42,7 +41,7 @@ var scalarFns = map[string]func([]any) (any, error){
 	"coll.remove": fnCypherCollRemove,
 	"coll.sort":   fnCollSort,
 	"nullif":      fnNullIf, "valuetype": fnValueType, "point.distance": fnDistance,
-	"point.withinbbox": fnWithinBBox, "isempty": fnIsEmpty, "btrim": fnBTrim,
+	"point.withinbbox": fnWithinBBox, "isempty": fnIsEmpty,
 	"string.indexof": fnCypherStringIndexOf, "string.join": fnCypherStringJoin, "string.regexreplace": fnStringRegexReplace,
 	"substring": fnSubstring, "split": fnSplit, "replace": fnReplace, "tostring": fnToString,
 	"tostringornull": fnToStringOrNull, "tointeger": fnToInteger, "tointegerornull": fnToIntegerOrNull,
@@ -53,9 +52,8 @@ var scalarFns = map[string]func([]any) (any, error){
 	"datetime.fromepoch": fnDateTimeFromEpoch, "datetime.fromepochmillis": fnDateTimeFromEpochMillis,
 	// String transforms via str1.
 	"toupper": s1(upperCase), "upper": s1(upperCase), "tolower": s1(lowerCase),
-	"lower": s1(lowerCase), "trim": s1(strings.TrimSpace),
-	"ltrim": s1(func(x string) string { return strings.TrimLeft(x, " \t\n") }),
-	"rtrim": s1(func(x string) string { return strings.TrimRight(x, " \t\n") }),
+	"lower": s1(lowerCase),
+	"trim":  trimFunction("trim"), "ltrim": trimFunction("ltrim"), "rtrim": trimFunction("rtrim"), "btrim": trimFunction("btrim"),
 	// Typed list builders.
 	"tobooleanlist": xlist("boolean"), "tofloatlist": xlist("float"), "tointegerlist": xlist("integer"),
 	"tostringlist": xlist("string"),

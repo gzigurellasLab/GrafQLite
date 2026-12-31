@@ -333,7 +333,11 @@ func fnToXList(args []any, kind string) (any, error) {
 		ok = true
 	}
 	if !ok {
-		return nil, typeError("to%sList() requires a list", kind)
+		words, types := "a List or Vector", listOfAny+" or VECTOR"
+		if kind == "boolean" {
+			words, types = "a List", listOfAny
+		}
+		return nil, needsOther(args[0], words, types)
 	}
 	out := make([]any, len(list))
 	for i, v := range list {
@@ -375,7 +379,7 @@ func asListArg(args []any) ([]any, error) {
 	}
 	l, ok := args[0].([]any)
 	if !ok {
-		return nil, typeError("expected a list, got %s", describe(args[0]))
+		return nil, needsList(args[0])
 	}
 	return l, nil
 }
@@ -386,7 +390,7 @@ func asList(v any) ([]any, error) {
 	}
 	l, ok := v.([]any)
 	if !ok {
-		return nil, typeError("expected a list, got %s", describe(v))
+		return nil, needsList(v)
 	}
 	return l, nil
 }

@@ -1183,10 +1183,11 @@ func (p *parser) parseCall(name string) (Expr, error) {
 
 // parseNormalForm reads the second argument of normalize(), which is a keyword.
 func (p *parser) parseNormalForm() (Expr, error) {
+	at := p.sourceOffset(p.pos)
 	word := p.next()
 	form := strings.ToUpper(word.text)
 	if word.kind != tIdent && word.kind != tKeyword || word.quoted || !slices.Contains(normalForms, form) || !p.at(tRParen) {
-		return nil, fmt.Errorf("cypher: invalid normal form, expected NFC, NFD, NFKC or NFKD")
+		return nil, errorAt(at, "42N49", []any{word.text}, "Invalid normal form, expected NFC, NFD, NFKC, NFKD")
 	}
 	return LitExpr{Val: form}, nil
 }

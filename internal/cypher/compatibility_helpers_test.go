@@ -38,17 +38,17 @@ func TestGraphNameHelpersAndBTrim(t *testing.T) {
 	if value, err := fnGraphPropertiesByName(ctx, []any{nil}); err != nil || value != nil {
 		t.Fatalf("graph.propertiesByName(null) = %#v, %v", value, err)
 	}
-	if got, err := fnBTrim([]any{" \t value \n"}); err != nil || got != "value" {
+	if got, err := fnCypherTrim("btrim", []any{" \t value \n"}); err != nil || got != "value" {
 		t.Errorf("btrim whitespace = %#v, %v", got, err)
 	}
-	if got, err := fnBTrim([]any{"xxvalueyy", "xy"}); err != nil || got != "value" {
+	if got, err := fnCypherTrim("btrim", []any{"xxvalueyy", "xy"}); err != nil || got != "value" {
 		t.Errorf("btrim custom chars = %#v, %v", got, err)
 	}
-	if got, err := fnBTrim([]any{nil}); err != nil || got != nil {
+	if got, err := fnCypherTrim("btrim", []any{nil}); err != nil || got != nil {
 		t.Errorf("btrim(null) = %#v, %v", got, err)
 	}
 	for _, args := range [][]any{{}, {"x", "a", "b"}, {3}, {"x", 2}} {
-		if _, err := fnBTrim(args); err == nil {
+		if _, err := fnCypherTrim("btrim", args); err == nil {
 			t.Errorf("btrim(%#v) unexpectedly succeeded", args)
 		}
 	}

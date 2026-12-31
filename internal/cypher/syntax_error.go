@@ -1,6 +1,10 @@
 package cypher
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
+)
 
 // SyntaxError marks an error that parsing or semantic analysis found, before
 // the query ran. The message is that of the wrapped error.
@@ -22,6 +26,9 @@ func knownTypeError(err error, operands ...Expr) error {
 	var wrongType *TypeError
 	if err == nil || !errors.As(err, &wrongType) {
 		return err
+	}
+	if status := gqlstatus.Of(err); status != nil && status.Code == "22003" {
+		return err // the type is right, but the number is too large
 	}
 	for _, operand := range operands {
 		if !hasKnownType(operand) {

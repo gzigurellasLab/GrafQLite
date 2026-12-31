@@ -471,8 +471,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "not supported") && !errors.As(err, new(*cypher.SyntaxError)):
 		return "Neo.ClientError.Statement.TypeError"
-	case strings.Contains(msg, "tointeger() invalidargumentvalue"):
-		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "dynamic label must evaluate") || strings.Contains(msg, "dynamic relationship type must evaluate") || strings.Contains(msg, "dynamic token must evaluate"):
 		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "cannot create point"), strings.Contains(msg, "a point must contain either"),

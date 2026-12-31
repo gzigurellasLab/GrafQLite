@@ -2,14 +2,14 @@ package cypher
 
 // listArguments returns the arguments of a function that takes only lists.
 // ok is false when one of them is null, which makes the result null.
-func listArguments(function string, args []any) (lists [][]any, ok bool, err error) {
+func listArguments(args []any) (lists [][]any, ok bool, err error) {
 	for _, arg := range args {
 		if arg == nil {
 			return nil, false, nil
 		}
 		list, isList := arg.([]any)
 		if !isList {
-			return nil, false, typeError("%s() requires lists, got %s", function, describe(arg))
+			return nil, false, needsList(arg)
 		}
 		lists = append(lists, list)
 	}
@@ -35,7 +35,7 @@ func searchList(list, values []any, decisive bool) any {
 }
 
 func fnCollHasAllOf(args []any) (any, error) {
-	lists, ok, err := listArguments("coll.hasAllOf", args)
+	lists, ok, err := listArguments(args)
 	if !ok {
 		return nil, err
 	}
@@ -43,7 +43,7 @@ func fnCollHasAllOf(args []any) (any, error) {
 }
 
 func fnCollHasAnyOf(args []any) (any, error) {
-	lists, ok, err := listArguments("coll.hasAnyOf", args)
+	lists, ok, err := listArguments(args)
 	if !ok {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func fnCollHasAnyOf(args []any) (any, error) {
 }
 
 func fnCollHasNoneOf(args []any) (any, error) {
-	lists, ok, err := listArguments("coll.hasNoneOf", args)
+	lists, ok, err := listArguments(args)
 	if !ok {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func fnCollHasNoneOf(args []any) (any, error) {
 // fnCollZip returns one list for each position. Shorter lists are filled with
 // nulls.
 func fnCollZip(args []any) (any, error) {
-	lists, ok, err := listArguments("coll.zip", args)
+	lists, ok, err := listArguments(args)
 	if !ok {
 		return nil, err
 	}
