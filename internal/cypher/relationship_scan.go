@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -569,38 +570,17 @@ func relationshipScanTypes(g *graph.Graph, ctx *EvalCtx, relationship RelElem) (
 	if !constant || err != nil {
 		return nil, false, false
 	}
-	dynamic := make([]string, 0, 1)
-	switch token := value.(type) {
-	case string:
-		if token == "" {
-			return nil, false, false
-		}
-		dynamic = append(dynamic, token)
-	case []string:
-		for _, name := range token {
-			if name == "" {
-				return nil, false, false
-			}
-			dynamic = append(dynamic, name)
-		}
-	case []any:
-		for _, item := range token {
-			name, ok := item.(string)
-			if !ok || name == "" {
-				return nil, false, false
-			}
-			dynamic = append(dynamic, name)
-		}
-	default:
+	dynamic, err := evalDynamicTypes(nil, ctx, []Expr{LitExpr{Val: value}})
+	if err != nil {
 		return nil, false, false
 	}
+	slices.Sort(dynamic)
+	dynamic = slices.Compact(dynamic)
+	// A relationship has all of no types, and never all of two.
 	if len(dynamic) != 1 {
-		// A dynamic relationship type list with zero or multiple values is an
-		// unsatisfiable relationship-type conjunction, not a query error.
-		return nil, true, true
+		return nil, true, len(dynamic) != 0
 	}
-	types = append(types, dynamic[0])
-	return types, true, false
+	return append(types, dynamic[0]), true, false
 }
 
 func relationshipTypeScanIDs(g *graph.Graph, relationshipTypes []string) []uint64 {

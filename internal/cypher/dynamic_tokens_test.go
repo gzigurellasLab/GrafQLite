@@ -571,8 +571,8 @@ func TestDynamicNodeLabelCandidateFallbacksAndStaticAnchor(t *testing.T) {
 	if !ok || !reflect.DeepEqual(candidates, []uint64{common}) {
 		t.Fatalf("rarest dynamic-label anchor = %v, supported=%t; want [%d]", candidates, ok, common)
 	}
-	if _, _, ok := dynamicNodeLabelCandidates(g, NewEvalCtx(g, Params{"labels": []any{}}), nil, NodeElem{DynamicLabels: node.DynamicLabels}); !ok {
-		t.Fatal("empty dynamic-label list was not recognized as a valid empty access")
+	if _, _, ok := dynamicNodeLabelCandidates(g, NewEvalCtx(g, Params{"labels": []any{}}), nil, NodeElem{DynamicLabels: node.DynamicLabels}); ok {
+		t.Fatal("an empty list of labels, which every node has, gave candidates")
 	}
 	if _, _, ok := dynamicNodeLabelCandidates(g, NewEvalCtx(g, Params{"labels": int64(1)}), nil, NodeElem{DynamicLabels: node.DynamicLabels}); ok {
 		t.Fatal("invalid dynamic-label value unexpectedly produced an indexed candidate set")

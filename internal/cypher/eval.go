@@ -959,7 +959,7 @@ func evalStored(r row, c *EvalCtx, e Expr) (any, error) {
 			return nil, nil
 		}
 		var labels []string
-		relationshipValue := false
+		kind := LabelToken
 		switch entity := value.(type) {
 		case *graph.Node:
 			labels = entity.Labels
@@ -967,18 +967,17 @@ func evalStored(r row, c *EvalCtx, e Expr) (any, error) {
 				c.recordDBHits(1)
 			}
 		case *graph.Relationship:
-			labels = []string{entity.Type}
-			relationshipValue = true
+			labels, kind = []string{entity.Type}, RelationshipTypeToken
 		default:
 			return nil, labelPredicateMismatchForExpr(value, v.Value)
 		}
 		previousRelationshipLabelDBHits := false
-		if c != nil && relationshipValue {
+		if c != nil && kind == RelationshipTypeToken {
 			previousRelationshipLabelDBHits = c.relationshipLabelDBHits
 			c.relationshipLabelDBHits = true
 		}
-		matched, err := evalLabelExpr(v.Expr, labels, r, c)
-		if c != nil && relationshipValue {
+		matched, err := evalLabelExpr(v.Expr, labels, kind, r, c)
+		if c != nil && kind == RelationshipTypeToken {
 			c.relationshipLabelDBHits = previousRelationshipLabelDBHits
 		}
 		if err != nil {
@@ -1275,17 +1274,18 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 			}
 			if w.Labeled != nil {
 				var labels []string
+				kind := LabelToken
 				switch entity := operand.(type) {
 				case *graph.Node:
 					labels = entity.Labels
 				case *graph.Relationship:
-					labels = []string{entity.Type}
+					labels, kind = []string{entity.Type}, RelationshipTypeToken
 				case nil:
 					continue
 				default:
 					return nil, labelPredicateMismatchForExpr(operand, c.Operand)
 				}
-				matched, err := evalLabelExpr(*w.Labeled, labels, r, ctx)
+				matched, err := evalLabelExpr(*w.Labeled, labels, kind, r, ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -1336,17 +1336,18 @@ func evalCaseComparator(operand any, operandExpr Expr, comparison CaseComparator
 		return !comparison.Type.matches(operand), nil
 	case "IS LABELED", "IS NOT LABELED":
 		var labels []string
+		kind := LabelToken
 		switch entity := operand.(type) {
 		case *graph.Node:
 			labels = entity.Labels
 		case *graph.Relationship:
-			labels = []string{entity.Type}
+			labels, kind = []string{entity.Type}, RelationshipTypeToken
 		case nil:
 			return false, nil
 		default:
 			return false, labelPredicateMismatchForExpr(operand, operandExpr)
 		}
-		matched, err := evalLabelExpr(*comparison.Labeled, labels, r, ctx)
+		matched, err := evalLabelExpr(*comparison.Labeled, labels, kind, r, ctx)
 		if err != nil {
 			return false, err
 		}

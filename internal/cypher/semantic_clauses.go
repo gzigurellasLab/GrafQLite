@@ -290,7 +290,7 @@ func analyzeClause(s *semScope, c Clause) error {
 				}
 			}
 			for _, label := range it.DynamicLabels {
-				if err := checkExpr(s, label); err != nil {
+				if err := checkTokenNames(s, label); err != nil {
 					return err
 				}
 			}
@@ -319,7 +319,7 @@ func analyzeClause(s *semScope, c Clause) error {
 				}
 			}
 			for _, label := range it.DynamicLabels {
-				if err := checkExpr(s, label); err != nil {
+				if err := checkTokenNames(s, label); err != nil {
 					return err
 				}
 			}
@@ -1008,7 +1008,7 @@ func analyzeMerge(s *semScope, m MergeClause) error {
 			}
 		} else {
 			for _, label := range it.DynamicLabels {
-				if err := checkExpr(s, label); err != nil {
+				if err := checkTokenNames(s, label); err != nil {
 					return err
 				}
 			}
@@ -1142,12 +1142,12 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 		switch e := el.(type) {
 		case NodeElem:
 			if e.LabelExpr != nil {
-				if err := checkLabelExpr(labels, *e.LabelExpr); err != nil {
+				if err := checkPatternLabels(labels, *e.LabelExpr, create); err != nil {
 					return err
 				}
 			}
 			for _, v := range e.DynamicLabels {
-				if err := checkExpr(labels, v); err != nil {
+				if err := checkPatternTokenNames(labels, v, create); err != nil {
 					return err
 				}
 			}
@@ -1163,13 +1163,13 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 			}
 		case RelElem:
 			if expression, ok := relTypeExpression(e); ok {
-				if err := checkLabelExpr(labels, expression); err != nil {
+				if err := checkPatternLabels(labels, expression, create); err != nil {
 					return err
 				}
 				e.DynamicTypes = nil
 			}
 			for _, v := range e.DynamicTypes {
-				if err := checkExpr(labels, v); err != nil {
+				if err := checkPatternTokenNames(labels, v, create); err != nil {
 					return err
 				}
 			}
@@ -1373,6 +1373,37 @@ func quantifiedPatternGroups(pattern Pattern) []quantifiedGroupVariable {
 		}
 	}
 	return groups
+}
+
+// checkPatternLabels checks a label expression in a pattern. In a predicate,
+// the types of the names are only checked when the query runs.
+func checkPatternLabels(s *semScope, expr LabelExpr, create bool) error {
+	for _, operand := range []*LabelExpr{expr.Left, expr.Right} {
+		if operand != nil {
+			if err := checkPatternLabels(s, *operand, create); err != nil {
+				return err
+			}
+		}
+	}
+	if expr.Op == "dynamic" {
+		return checkPatternTokenNames(s, expr.Dynamic, create)
+	}
+	return checkLabelExpr(s, expr)
+}
+
+func checkPatternTokenNames(s *semScope, names Expr, create bool) error {
+	if _, isParameter := names.(ParamExpr); isParameter && !create {
+		return nil // Neo4j checks it when the query runs
+	}
+	return checkTokenNames(s, names)
+}
+
+// checkTokenNames checks the expression in $(expression).
+func checkTokenNames(s *semScope, names Expr) error {
+	if err := checkExpr(s, names); err != nil {
+		return err
+	}
+	return checkStaticType(s, names, "STRING", "LIST<STRING>")
 }
 
 func checkLabelExpr(s *semScope, expr LabelExpr) error {
