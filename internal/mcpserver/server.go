@@ -11,6 +11,7 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/errorcode"
 )
 
 // Run opens the database at path and serves the MCP protocol over stdio
@@ -63,12 +64,12 @@ func handleRunCypher(d *db.DB) func(context.Context, mcp.CallToolRequest) (*mcp.
 		if raw, ok := req.GetArguments()["params"]; ok && raw != nil {
 			b, _ := json.Marshal(raw)
 			if params, err = cypher.ParamsFromJSON(b); err != nil {
-				return mcp.NewToolResultError("invalid 'params': must be an object of scalar values"), nil
+				return mcp.NewToolResultError("invalid 'params': " + err.Error()), nil
 			}
 		}
 		res, err := d.QueryParams(q, params)
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return mcp.NewToolResultError(errorcode.InQuery(err, q)), nil
 		}
 		payload, err := json.Marshal(map[string]any{"columns": res.JSONColumns(), "rows": res.JSONRows()})
 		if err != nil {

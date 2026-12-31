@@ -72,10 +72,17 @@ func TestRunCypherHandlerErrors(t *testing.T) {
 	if out == "" {
 		t.Fatal("expected error message")
 	}
-	// Invalid Cypher.
-	_, isErr = call(t, h, map[string]any{"query": `MATCH (n`})
-	if !isErr {
-		t.Fatal("expected error for invalid cypher")
+	for _, test := range []struct {
+		arguments map[string]any
+		want      string
+	}{
+		{map[string]any{"query": "RETURN 1 AS"}, "Invalid input '': expected an identifier (line 1, column 12 (offset: 11))\n\"RETURN 1 AS\"\n            ^"},
+		{map[string]any{"query": "RETURN 1/0"}, "/ by zero"},
+		{map[string]any{"query": "RETURN 1", "params": []any{1}}, "invalid 'params': the parameters must be a JSON object"},
+	} {
+		if out, isErr := call(t, h, test.arguments); !isErr || out != test.want {
+			t.Errorf("%v: %q", test.arguments, out)
+		}
 	}
 }
 

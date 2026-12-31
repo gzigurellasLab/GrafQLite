@@ -307,3 +307,10 @@ var packagePrefix = regexp.MustCompile(`^((bolt|cypher|databases|diskstorage|gra
 
 // Message returns the text of an error as Neo4j words it.
 func Message(text string) string { return packagePrefix.ReplaceAllString(text, "") }
+
+// InQuery returns the text of an error of a query, with its place in the query
+// if it is known.
+func InQuery(err error, query string) string {
+	place, _ := cypher.ErrorPlace(err, query)
+	return Message(err.Error()) + place
+}

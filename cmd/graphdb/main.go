@@ -16,6 +16,7 @@ package main
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/errorcode"
 	"github.com/gzigurellasLab/GrafQLite/internal/mcpserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 	"github.com/gzigurellasLab/GrafQLite/internal/webserver"
@@ -222,7 +224,7 @@ func cmdQuery(args []string) {
 	}
 	res, err := d.QueryParams(query, params)
 	if err != nil {
-		fatal(err)
+		fatal(errors.New(errorcode.InQuery(err, query)))
 	}
 	printResult(res)
 }

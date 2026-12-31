@@ -169,8 +169,7 @@ func writeError(w http.ResponseWriter, status int, err error) {
 // writeQueryError sends the error of a query, with the code that Neo4j has for
 // it and the place in the query.
 func writeQueryError(w http.ResponseWriter, query string, err error) {
-	place, _ := cypher.ErrorPlace(err, query)
-	writeJSON(w, http.StatusBadRequest, errorResponse{Error: errorcode.Message(err.Error()) + place, Code: errorcode.Of(err)})
+	writeJSON(w, http.StatusBadRequest, errorResponse{Error: errorcode.InQuery(err, query), Code: errorcode.Of(err)})
 }
 
 type errorResponse struct {
