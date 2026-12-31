@@ -388,6 +388,7 @@ func (p *parser) parseListOrComp() (Expr, error) {
 	if p.atName(0) && p.peekN(1).kind == tKeyword && strings.ToLower(p.peekN(1).text) == "in" {
 		v := variableName(p.next())
 		p.pos++ // IN
+		defer p.findResult()()
 		in, err := p.parseExpr()
 		if err != nil {
 			return nil, err
@@ -435,11 +436,46 @@ func (p *parser) parseListOrComp() (Expr, error) {
 	return ListExpr{Elems: elems}, nil
 }
 
+// findResult finds the "|" before the result of the comprehension that ends
+// at the next "]" without a "[". In [x IN l WHERE x:A|B | x.k] it is the last
+// one, unless what follows can only be labels. It returns a function that goes
+// back to the comprehension around this one.
+func (p *parser) findResult() func() {
+	previous := p.resultAt
+	p.resultAt = 0
+	depth, labels := 0, false
+	for i := p.pos; i < len(p.toks) && depth >= 0; i++ {
+		switch p.toks[i].kind {
+		case tLParen, tLBracket, tLBrace:
+			depth++
+		case tRParen, tRBracket, tRBrace:
+			depth--
+		case tPipe:
+			if depth == 0 {
+				next := p.toks[i+1].kind
+				labels = next == tBang || next == tPercent || next == tDynamic || next == tParam && p.toks[i+2].kind == tLParen
+				if !labels {
+					p.resultAt = i
+				}
+			}
+		case tAmp:
+			if depth == 0 && p.resultAt != 0 {
+				p.resultAt = 0
+			}
+		}
+	}
+	if labels {
+		p.resultAt = 0
+	}
+	return func() { p.resultAt = previous }
+}
+
 // parsePatternComp parses the rest of a pattern comprehension after its pattern:
 // [(a)-->(b) WHERE b.x > 1 | b.x].
 func (p *parser) parsePatternComp(pattern Pattern) (Expr, error) {
 	pc := PatternCompExpr{Pattern: pattern}
 	start := p.pos
+	defer p.findResult()()
 	if p.atKw("where") {
 		p.pos++
 		w, err := p.parseExpr()
