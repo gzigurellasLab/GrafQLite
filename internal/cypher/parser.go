@@ -12,6 +12,7 @@ type parser struct {
 	src                     string
 	insertMode              bool
 	written                 *writtenPattern // in the patterns of CREATE, INSERT and MERGE
+	labelsOfIs              int             // the first of several labels after IS in SET or REMOVE
 	wrongParameterMap       error           // the first parameter with properties in a pattern that is not of CREATE
 	requiresCypher25        bool
 	stopAtColon             bool
@@ -201,7 +202,11 @@ func (p *parser) expectName(what string) (string, error) {
 // expectLabel reads the name of a label or of a relationship type.
 func (p *parser) expectLabel() (string, error) {
 	expected := "an identifier"
-	if !p.insertMode {
+	switch {
+	case p.insertMode:
+	case p.labelsAt != 0:
+		p.follow("'$'")
+	default:
 		p.follow("'$'", "'%'", "'('")
 		expected = "a node label/relationship type name"
 	}
@@ -1045,18 +1050,24 @@ func (p *parser) parseMerge() (Clause, error) {
 }
 
 func (p *parser) parseSetItems() ([]SetItem, error) {
+	items := updatedItems{keyword: p.pos - 1}
 	var out []SetItem
 	for {
+		first := p.pos
+		if p.cypherVersion == "25" {
+			p.follow("a variable name")
+		}
 		item, err := p.parseSetItem()
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, item)
+		items.read(p, first)
 		if p.at(tComma) {
 			p.pos++
 			continue
 		}
-		return out, nil
+		return out, items.wrongLabels(p, "SET")
 	}
 }
 
@@ -1066,10 +1077,7 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		if err != nil {
 			return SetItem{}, err
 		}
-		p.follow("an expression")
-		if p.cypherVersion != "25" {
-			p.follow("'.'")
-		}
+		p.followProperty(dynamicKey)
 		if _, err := p.expect(tEq, "'='"); err != nil {
 			return SetItem{}, err
 		}
@@ -1144,7 +1152,7 @@ func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, d
 		}
 		return target, "", dynamicKey, err
 	case !p.at(tDot):
-		return nil, "", nil, fmt.Errorf("cypher: invalid %s target at %s", clause, p.peek().String())
+		return nil, "", nil, p.wrongUpdateTarget(clause, start)
 	}
 	for {
 		at := start
@@ -1152,6 +1160,9 @@ func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, d
 			at = p.pos
 		}
 		p.pos++ // .
+		if p.cypherVersion != "25" {
+			p.follow("an expression")
+		}
 		if key, err = p.expectProperty(); err != nil || !p.at(tDot) {
 			return target, key, nil, err
 		}
@@ -1160,30 +1171,37 @@ func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, d
 }
 
 func (p *parser) parseRemoveItems() ([]RemoveItem, error) {
+	items := updatedItems{keyword: p.pos - 1}
 	var out []RemoveItem
 	for {
+		first := p.pos
+		if p.cypherVersion == "25" {
+			p.follow("a variable name")
+		}
 		item, err := p.parseRemoveItem()
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, item)
+		items.read(p, first)
 		if p.at(tComma) {
 			p.pos++
 			continue
 		}
-		return out, nil
+		return out, items.wrongLabels(p, "REMOVE")
 	}
 }
 
 func (p *parser) parseRemoveItem() (RemoveItem, error) {
 	if !p.updatesVariable() {
 		target, key, dynamicKey, err := p.parseUpdatedProperty("REMOVE")
+		p.followProperty(dynamicKey)
 		return RemoveItem{RemoveProp: true, Target: target, Key: key, DynamicKey: dynamicKey}, err
 	}
 	target := VarExpr{Name: p.next().text}
 	p.readExpression(p.pos-1, p.pos-1, target)
 	if !p.at(tColon) && !p.atKw("is") {
-		return RemoveItem{}, fmt.Errorf("cypher: invalid REMOVE target at %s", p.peek().String())
+		return RemoveItem{}, p.wrongUpdateTarget("REMOVE", p.pos-1)
 	}
 	labels, dynamic, err := p.parseLabelItem()
 	return RemoveItem{Target: target, Labels: labels, DynamicLabels: dynamic}, err
@@ -1195,6 +1213,7 @@ func (p *parser) parseLabelItem() (labels []string, dynamic []Expr, err error) {
 	list := !p.atKw("is")
 	p.labelsAt = p.pos // SET and REMOVE place an invalid name at the variable
 	defer func() { p.labelsAt = 0 }()
+	first := p.pos + 1
 	for {
 		p.pos++ // ':' or IS
 		if p.at(tDynamic) {
@@ -1210,7 +1229,11 @@ func (p *parser) parseLabelItem() (labels []string, dynamic []Expr, err error) {
 			}
 			labels = append(labels, label)
 		}
-		if !list || !p.at(tColon) {
+		p.follow("':'")
+		if !p.at(tColon) {
+			if !list && len(labels)+len(dynamic) > 1 {
+				p.labelsOfIs = first
+			}
 			return labels, dynamic, nil
 		}
 	}

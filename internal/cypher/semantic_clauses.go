@@ -340,7 +340,10 @@ func analyzeClause(s *semScope, c Clause) error {
 			// Deleting a label expression is invalid.
 			switch e.(type) {
 			case HasLabelExpr, LabeledExpr:
-				return fmt.Errorf("cypher: invalid DELETE: cannot delete a label")
+				return &placedError{
+					place: place{offset: -1}, about: e, code: "42I26",
+					message: "DELETE doesn't support removing labels from a node. Try REMOVE.",
+				}
 			}
 			// DELETE requires a node, relationship, or path. As an extension, it
 			// takes a list of them.

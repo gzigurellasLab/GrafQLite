@@ -182,5 +182,8 @@ func (e *placedError) locateExpression(src string, check func([]token) error) {
 	if e.fromStart {
 		at = reads[found].start
 	}
+	if e.code == "42I26" { // at the colon or IS
+		at = labelTest(tokens, reads[found].start)
+	}
 	e.text, e.offset = src, tokens[at].start
 }
