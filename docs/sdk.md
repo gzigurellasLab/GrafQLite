@@ -60,6 +60,14 @@ for _, row := range result.Rows {
 
 `encoding/json` writes temporal values and points as Cypher shows them.
 
+`Changes` counts what the query has changed, like the counters of a Neo4j
+driver:
+
+```go
+result, err := database.Query("CREATE (:Person {name: 'Ada'})")
+fmt.Println(result.Changes.NodesCreated) // 1
+```
+
 ## Errors
 
 A query that fails returns an error of the type `*grafqlite.Error`. It has the
