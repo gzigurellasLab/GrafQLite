@@ -781,21 +781,7 @@ func (p *parser) parsePrimary() (Expr, error) {
 			if p.peekN(1).kind != tLParen {
 				break
 			}
-			p.pos += 2
-			arg, err := p.parseExpr()
-			if err != nil {
-				return nil, err
-			}
-			if _, err := p.expect(tRParen, "')'"); err != nil {
-				return nil, err
-			}
-			switch arg.(type) {
-			case PatternExpr:
-				return ExistsExpr{Arg: arg}, nil
-			case PropExpr:
-				return nil, fmt.Errorf("cypher: The property existence syntax `... exists(variable.property)` is no longer supported. Please use `variable.property IS NOT NULL` instead")
-			}
-			return nil, fmt.Errorf("cypher: Argument to exists(...) is not a pattern")
+			return p.parseExistsCall()
 		case "all", "any", "none", "single":
 			// These are keywords (UNION ALL) but also predicate functions.
 			name := strings.ToLower(t.text)
