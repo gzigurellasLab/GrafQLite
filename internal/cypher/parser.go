@@ -793,7 +793,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 // parsePlannerHint parses a complete USING hint and retains its target on the
 // preceding MATCH clause for validation and access-path selection.
 func (p *parser) parsePlannerHint() (Clause, error) {
-	hint := PlannerHint{}
+	hint := PlannerHint{at: p.sourceOffset(p.pos - 1)}
 	if p.atWord("range") || p.atWord("text") || p.atWord("point") {
 		hint.IndexType = strings.ToUpper(p.next().text)
 		if err := p.expectKw("index"); err != nil {
@@ -816,6 +816,7 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 				return nil, err
 			}
 			hint.JoinVars = append(hint.JoinVars, variable)
+			hint.joinVarsAt = append(hint.joinVarsAt, p.sourceOffset(p.pos-1))
 			if !p.at(tComma) {
 				break
 			}
@@ -834,6 +835,7 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 	if _, err := p.expect(tColon, "':'"); err != nil {
 		return nil, err
 	}
+	hint.variableAt = p.sourceOffset(p.pos - 2)
 	if hint.Token, err = p.expectLabel(); err != nil {
 		return nil, err
 	}

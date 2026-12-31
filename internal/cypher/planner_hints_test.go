@@ -11,10 +11,10 @@ import (
 )
 
 func TestPlannerIndexHintValidationPaths(t *testing.T) {
-	if err := validatePlannerIndexHints(nil, nil); err != nil {
+	if err := checkTextIndexHints(nil, nil); err != nil {
 		t.Fatalf("nil query validation = %v", err)
 	}
-	if err := validatePlannerIndexHints(nil, &Query{Clauses: []Clause{ReturnClause{}}}); err != nil {
+	if err := checkTextIndexHints(nil, &Query{Clauses: []Clause{ReturnClause{}}}); err != nil {
 		t.Fatalf("query without a MATCH hint validation = %v", err)
 	}
 
@@ -30,10 +30,10 @@ func TestPlannerIndexHintValidationPaths(t *testing.T) {
 	equality := BinExpr{Op: "=", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "name"}, R: LitExpr{Val: "Alice"}}
 	makeQuery := func(match MatchClause) *Query { return &Query{Clauses: []Clause{match}} }
 	valid := MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{hint}, Where: equality}
-	if err := validatePlannerIndexHints(graphWithCatalog, makeQuery(valid)); err != nil {
+	if err := checkTextIndexHints(graphWithCatalog, makeQuery(valid)); err != nil {
 		t.Fatalf("usable index hint validation = %v", err)
 	}
-	if err := validatePlannerIndexHints(graphWithCatalog, makeQuery(MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "JOIN", JoinVars: []string{"n"}}}})); err != nil {
+	if err := checkTextIndexHints(graphWithCatalog, makeQuery(MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "JOIN", JoinVars: []string{"n"}}}})); err != nil {
 		t.Fatalf("non-index hint validation = %v", err)
 	}
 	if statuses := missingHintedIndexStatuses(graphWithCatalog, makeQuery(valid)); len(statuses) != 0 {
@@ -41,97 +41,11 @@ func TestPlannerIndexHintValidationPaths(t *testing.T) {
 	}
 	// Neo4j 5.26 runs a query whose hinted index does not exist and warns.
 	for name, g := range map[string]*graph.Graph{"nil graph": nil, "graph without a schema catalog": graph.New()} {
-		if err := validatePlannerIndexHints(g, makeQuery(valid)); err != nil {
+		if err := checkTextIndexHints(g, makeQuery(valid)); err != nil {
 			t.Fatalf("missing-index hint validation with %s = %v", name, err)
 		}
 		if statuses := missingHintedIndexStatuses(g, makeQuery(valid)); len(statuses) != 1 {
 			t.Fatalf("missing-index hint statuses with %s = %#v, want one", name, statuses)
-		}
-	}
-	for _, test := range []struct {
-		name  string
-		match MatchClause
-	}{
-		{name: "unknown variable", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "missing", Token: "Person", Properties: []string{"name"}}}, Where: equality}},
-		{name: "unknown label", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "n", Token: "Other", Properties: []string{"name"}}}, Where: equality}},
-		{name: "missing index without a predicate on its property", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{{Kind: "INDEX", Variable: "n", Token: "Person", Properties: []string{"age"}}}, Where: equality}},
-		{name: "unconstrained property", match: MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{hint}}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if err := validatePlannerIndexHints(graphWithCatalog, makeQuery(test.match)); err == nil {
-				t.Fatal("invalid hint unexpectedly passed validation")
-			}
-		})
-	}
-
-	// The parser represents a hinted MATCH as a path that may be nested inside a
-	// quantified pattern. Both target lookup and property constraints recurse.
-	nested := Pattern{Prefix: &Pattern{Elements: []PatternElem{NodeElem{
-		Var: "n", Labels: []string{"Person"}, Props: map[string]Expr{"name": LitExpr{Val: "Alice"}},
-	}}}}
-	if entity, token, ok := plannerHintTarget([]Pattern{nested}, hint); !ok || entity != "NODE" || token != "Person" {
-		t.Fatalf("prefix planner-hint target = %q, %q, %v", entity, token, ok)
-	}
-	quantified := Pattern{Quantified: &QuantifiedPattern{Pattern: Pattern{Elements: []PatternElem{NodeElem{
-		Var: "n", Labels: []string{"Person"}, Props: map[string]Expr{"name": LitExpr{Val: "Alice"}},
-	}}}}}
-	if err := validatePlannerIndexHints(graphWithCatalog, makeQuery(MatchClause{Patterns: []Pattern{quantified}, PlannerHints: []PlannerHint{hint}})); err != nil {
-		t.Fatalf("quantified planner-hint validation = %v", err)
-	}
-	if _, _, found := plannerHintTarget([]Pattern{pattern}, PlannerHint{Variable: "missing", Token: "Person"}); found {
-		t.Fatal("nonexistent planner-hint target was found")
-	}
-	relationship := Pattern{Elements: []PatternElem{
-		NodeElem{Var: "a", Labels: []string{"Person"}},
-		RelElem{Var: "r", Types: []string{"KNOWS"}, Props: map[string]Expr{"since": LitExpr{Val: int64(2020)}}},
-		NodeElem{Var: "b", Labels: []string{"Person"}},
-	}}
-	relationshipHint := PlannerHint{Kind: "INDEX", Variable: "r", Token: "KNOWS", Properties: []string{"since"}}
-	if entity, token, found := plannerHintTarget([]Pattern{relationship}, relationshipHint); !found || entity != "RELATIONSHIP" || token != "KNOWS" {
-		t.Fatalf("relationship planner-hint target = %q, %q, %v", entity, token, found)
-	}
-	if err := validatePlannerIndexHints(graphWithCatalog, makeQuery(MatchClause{Patterns: []Pattern{relationship}, PlannerHints: []PlannerHint{relationshipHint}})); err != nil {
-		t.Fatalf("relationship property-map planner-hint validation = %v", err)
-	}
-	for _, nestedMismatch := range []Pattern{
-		{Prefix: &Pattern{Elements: []PatternElem{NodeElem{Var: "other", Labels: []string{"Person"}}}}},
-		{Quantified: &QuantifiedPattern{Pattern: Pattern{Elements: []PatternElem{NodeElem{Var: "other", Labels: []string{"Person"}}}}}},
-	} {
-		if _, _, found := plannerHintTarget([]Pattern{nestedMismatch}, hint); found {
-			t.Fatal("mismatched nested planner-hint target was found")
-		}
-	}
-
-	for name, predicate := range map[string]Expr{
-		"equality":   equality,
-		"membership": BinExpr{Op: "IN", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "name"}, R: ListExpr{Elems: []Expr{LitExpr{Val: "Alice"}}}},
-		"range":      BinExpr{Op: ">", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "name"}, R: LitExpr{Val: "A"}},
-		"spatial":    BinExpr{Op: "<", L: CallExpr{Name: "point.distance", Args: []Expr{PropExpr{Target: VarExpr{Name: "n"}, Key: "name"}, LitExpr{Val: "point"}}}, R: LitExpr{Val: 1}},
-	} {
-		if !plannerHintPropertyConstrained(MatchClause{Patterns: []Pattern{pattern}, Where: predicate}, "n", "name") {
-			t.Errorf("%s predicate did not cover hinted property", name)
-		}
-	}
-	if !plannerHintPropertyConstrained(MatchClause{Patterns: []Pattern{nested}}, "n", "name") {
-		t.Fatal("pattern property did not cover hinted property")
-	}
-	if plannerHintPropertyConstrained(MatchClause{Patterns: []Pattern{pattern}}, "n", "name") {
-		t.Fatal("unconstrained property was treated as seekable")
-	}
-
-	nestedQuery := makeQuery(valid)
-	if err := validatePlannerIndexHints(graphWithCatalog, &Query{UnionLeft: nestedQuery, Union: nestedQuery, NextQuery: nestedQuery}); err != nil {
-		t.Errorf("nested query planner hint: %v", err)
-	}
-	invalidNested := makeQuery(MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{hint}})
-	invalidNested.Clauses[0] = MatchClause{Patterns: []Pattern{pattern}, PlannerHints: []PlannerHint{PlannerHint{Kind: "INDEX", Variable: "absent", Token: "Person", Properties: []string{"name"}}}}
-	for _, outer := range []*Query{
-		{UnionLeft: invalidNested},
-		{Union: invalidNested},
-		{NextQuery: invalidNested},
-	} {
-		if err := validatePlannerIndexHints(graphWithCatalog, outer); err == nil {
-			t.Error("invalid nested planner hint unexpectedly passed validation")
 		}
 	}
 }
@@ -3072,7 +2986,7 @@ func TestRelationshipScanHintForcesSupportedSingleFileAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	match := parsed.Clauses[0].(MatchClause)
-	if err := validatePlannerIndexHints(g, parsed); err != nil {
+	if err := checkTextIndexHints(g, parsed); err != nil {
 		t.Fatalf("supported relationship scan hint validation: %v", err)
 	}
 	if variables := plannerRelationshipScanHintVariables(match); !variables["r"] {
@@ -3082,9 +2996,8 @@ func TestRelationshipScanHintForcesSupportedSingleFileAccess(t *testing.T) {
 		{Patterns: []Pattern{{Elements: []PatternElem{NodeElem{Var: "a"}, RelElem{Var: "r", Types: []string{"SCAN_REL"}, VarLength: true}, NodeElem{Var: "b"}}}}, PlannerHints: []PlannerHint{{Kind: "SCAN", Variable: "r", Token: "SCAN_REL"}}},
 		{Patterns: []Pattern{{Elements: []PatternElem{NodeElem{Var: "a"}, RelElem{Var: "r", Types: []string{"SCAN_REL"}, Props: map[string]Expr{"x": VarExpr{Name: "a"}}}, NodeElem{Var: "b"}}}}, PlannerHints: []PlannerHint{{Kind: "SCAN", Variable: "r", Token: "SCAN_REL"}}},
 	} {
-		query := &Query{Clauses: []Clause{match}}
-		if err := validatePlannerIndexHints(g, query); err == nil {
-			t.Errorf("unsupported relationship scan hint was accepted: %+v", match)
+		if variables := plannerRelationshipScanHintVariables(match); len(variables) != 0 {
+			t.Errorf("the relationship scan does not support %+v", match)
 		}
 	}
 }

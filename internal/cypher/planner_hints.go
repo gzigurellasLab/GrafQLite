@@ -4,15 +4,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-// validatePlannerIndexHints checks that an INDEX hint targets a pattern
-// variable and that the MATCH clause supplies predicates for its fields. The
-// ordinary matcher can then use the same index candidates as it would without
-// a hint. A hint that the query text can never satisfy is rejected; a hint for
-// an index the schema lacks is reported by missingHintedIndexStatuses instead.
-func validatePlannerIndexHints(g *graph.Graph, q *Query) error {
+// checkTextIndexHints finds hints for a TEXT index with predicates that such an
+// index cannot answer. See checkHints for the other errors of hints.
+func checkTextIndexHints(g *graph.Graph, q *Query) error {
 	if q == nil {
 		return nil
 	}
@@ -21,8 +19,7 @@ func validatePlannerIndexHints(g *graph.Graph, q *Query) error {
 		if !ok {
 			continue
 		}
-		// A planner hint may syntactically precede the WHERE that supplies its
-		// seek predicate, so account for the immediately following filter too.
+		// We also accept the predicate for the hint in a FILTER.
 		if match.Where == nil && clauseIndex+1 < len(q.Clauses) {
 			switch filter := q.Clauses[clauseIndex+1].(type) {
 			case WhereClause:
@@ -32,51 +29,33 @@ func validatePlannerIndexHints(g *graph.Graph, q *Query) error {
 			}
 		}
 		for _, hint := range match.PlannerHints {
-			if hint.Kind == "SCAN" {
-				entityType, _, found := plannerHintTarget(match.Patterns, hint)
-				if !found {
-					return fmt.Errorf("cypher: scan hint target %s:%s is not present in MATCH", hint.Variable, hint.Token)
-				}
-				if entityType == "RELATIONSHIP" && !plannerRelationshipScanHintUsable(match, hint) {
-					return fmt.Errorf("cypher: scan hint target %s:%s is not a supported relationship scan in MATCH", hint.Variable, hint.Token)
-				}
+			entityType := hintedEntityType(match, hint)
+			if hint.IndexType != "TEXT" || !hintedIndexExists(g, entityType, hint.Token, hint) ||
+				plannerHintHasTextPredicate(match, hint.Variable, hint.Properties) || plannerHintHasStringEquality(match, hint.Variable, hint.Properties) {
 				continue
 			}
-			if hint.Kind != "INDEX" {
-				continue
-			}
-			entityType, token, found := plannerHintTarget(match.Patterns, hint)
-			if !found {
-				return fmt.Errorf("cypher: index hint target %s:%s is not present in MATCH", hint.Variable, hint.Token)
-			}
-			// An absent index is not an error: missingHintedIndexStatuses reports
-			// it as a warning and the query runs without the hint, as in Neo4j.
-			if hint.IndexType == "TEXT" && hintedIndexExists(g, entityType, token, hint) &&
-				!plannerHintHasTextPredicate(match, hint.Variable, hint.Properties) &&
-				!plannerHintHasStringEquality(match, hint.Variable, hint.Properties) {
-				return fmt.Errorf("cypher: text index hint for %s:%s(%v) requires STARTS WITH, ENDS WITH, CONTAINS, or equality with a string", hint.Variable, hint.Token, hint.Properties)
-			}
-			for _, property := range hint.Properties {
-				if !plannerHintPropertyConstrained(match, hint.Variable, property) {
-					return fmt.Errorf("cypher: index hint for %s:%s(%s) cannot be used without a predicate on that property", hint.Variable, hint.Token, property)
-				}
+			return &statusError{
+				fmt.Errorf("cypher: Cannot use text index hint `%s` in this context: The hint specifies using a text index but the predicate found cannot be used by a text index. "+
+					"You could try to convert the compared value to string by calling `toString()` on it or by testing whether it is a string using `STARTS WITH`. "+
+					"For more information on when a text index is applicable, please consult the documentation on the use of text indexes.", hint.text()),
+				gqlstatus.New("42N76", hint.text()).Because("42N77", hint.text(), entityType, hint.Variable),
 			}
 		}
 	}
-	if q.UnionLeft != nil {
-		if err := validatePlannerIndexHints(g, q.UnionLeft); err != nil {
+	for _, nested := range []*Query{q.UnionLeft, q.Union, q.NextQuery} {
+		if err := checkTextIndexHints(g, nested); err != nil {
 			return err
 		}
-	}
-	if q.Union != nil {
-		if err := validatePlannerIndexHints(g, q.Union); err != nil {
-			return err
-		}
-	}
-	if q.NextQuery != nil {
-		return validatePlannerIndexHints(g, q.NextQuery)
 	}
 	return nil
+}
+
+// hintedEntityType returns NODE or RELATIONSHIP.
+func hintedEntityType(match MatchClause, hint PlannerHint) string {
+	if hintedElementIn(match, hint.Variable).relationship {
+		return "RELATIONSHIP"
+	}
+	return "NODE"
 }
 
 // hintedIndexExists reports whether the schema holds an index the hint can use.
@@ -131,9 +110,9 @@ func missingHintedIndexStatusesInClauses(g *graph.Graph, clauses []Clause) []any
 				if hint.Kind != "INDEX" {
 					continue
 				}
-				entityType, token, found := plannerHintTarget(value.Patterns, hint)
-				if found && !hintedIndexExists(g, entityType, token, hint) {
-					statuses = append(statuses, missingHintedIndexStatus(entityType, token, hint))
+				entityType := hintedEntityType(value, hint)
+				if !hintedIndexExists(g, entityType, hint.Token, hint) {
+					statuses = append(statuses, missingHintedIndexStatus(entityType, hint.Token, hint))
 				}
 			}
 		}
@@ -220,8 +199,7 @@ func plannerRelationshipScanHintVariables(match MatchClause) map[string]bool {
 		if hint.Kind != "SCAN" {
 			continue
 		}
-		entityType, _, found := plannerHintTarget(match.Patterns, hint)
-		if !found || entityType != "RELATIONSHIP" || !plannerRelationshipScanHintUsable(match, hint) {
+		if !plannerRelationshipScanHintUsable(match, hint) {
 			continue
 		}
 		if scanVariables == nil {
@@ -873,50 +851,6 @@ func fixedPathHashJoinAnchorIndex(pattern Pattern, variable string) int {
 		}
 	}
 	return -1
-}
-
-func plannerHintTarget(patterns []Pattern, hint PlannerHint) (entityType, token string, found bool) {
-	for _, pattern := range patterns {
-		for _, element := range pattern.Elements {
-			switch value := element.(type) {
-			case NodeElem:
-				if value.Var == hint.Variable && containsString(value.Labels, hint.Token) {
-					return "NODE", hint.Token, true
-				}
-			case RelElem:
-				if value.Var == hint.Variable && containsString(value.Types, hint.Token) {
-					return "RELATIONSHIP", hint.Token, true
-				}
-			}
-		}
-		if pattern.Prefix != nil {
-			if entityType, token, found := plannerHintTarget([]Pattern{*pattern.Prefix}, hint); found {
-				return entityType, token, true
-			}
-		}
-		if pattern.Quantified != nil {
-			if entityType, token, found := plannerHintTarget([]Pattern{pattern.Quantified.Pattern}, hint); found {
-				return entityType, token, true
-			}
-		}
-	}
-	return "", "", false
-}
-
-func plannerHintPropertyConstrained(match MatchClause, variable, property string) bool {
-	if equalities := extractIndexEqualityPredicates(match.Patterns, match.Where)[variable]; equalities[property] != nil {
-		return true
-	}
-	if memberships := extractIndexMembershipPredicates(match.Patterns, match.Where)[variable]; memberships[property] != nil {
-		return true
-	}
-	if ranges := extractIndexRangePredicates(match.Patterns, match.Where)[variable]; ranges[property].Operator != "" {
-		return true
-	}
-	if spatials := extractSpatialIndexPredicates(match.Patterns, match.Where)[variable]; spatials[property].Kind != "" {
-		return true
-	}
-	return patternPropertyValue(match.Patterns, variable, property) != nil
 }
 
 // patternPropertyValue returns the value that a pattern's property map requires

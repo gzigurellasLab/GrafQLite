@@ -201,6 +201,9 @@ type PlannerHint struct {
 	Token      string
 	Properties []string
 	JoinVars   []string
+	// Where the hint and its variables are.
+	at, variableAt sourceOffset
+	joinVarsAt     []sourceOffset
 }
 
 type plannerHintClause struct{ Hint PlannerHint }

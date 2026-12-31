@@ -88,6 +88,8 @@ var conditions = map[string]condition{
 	"42I55": {syntax, "invalid use of dynamic label or type", "Dynamic %s using `$any()` are not allowed in `%s`."},
 	"42I56": {syntax, "invalid relationship direction", "Only directed relationships are supported in `%s`."},
 	"42N29": {syntax, "unbound variables in pattern expression", "Pattern expressions are not allowed to introduce new variables: `%s`."},
+	"42N76": {syntax, "unfulfillable hints", "The hint(s) %s cannot be fulfilled."},
+	"42N77": {syntax, "missing hint predicate", "The hint %s cannot be fulfilled. The query does not contain a compatible predicate for %s on `%s`."},
 	"42N78": {syntax, "variable already bound", "Node `%s` has already been bound and cannot be modified by the %s clause."},
 	"42N07": {syntax, "variable shadowing", "The variable `%s` is shadowing a variable with the same name from the outer scope and needs to be renamed."},
 	"42N59": {syntax, "variable already defined", "Variable `%s` already declared."},
