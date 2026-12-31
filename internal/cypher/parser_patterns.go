@@ -469,6 +469,32 @@ func containsLegacyVariableLengthRelationship(pattern Pattern) bool {
 	return pattern.Prefix != nil && containsLegacyVariableLengthRelationship(*pattern.Prefix)
 }
 
+// assignedSubpath is the error for a name of a part of a path, as in
+// (p = (a)-->(b)), whose name is the token at.
+func (p *parser) assignedSubpath(at int) error {
+	p.pos++ // '='
+	if _, shortest := p.atShortestPathName(); !shortest && !p.at(tLParen) {
+		return p.wrongInput("'('", "'allShortestPaths'", "'shortestPath'")
+	}
+	if _, err := p.parsePattern(); err != nil {
+		return err
+	}
+	if p.atKw("where") {
+		p.pos++
+		if _, err := p.parseExpr(); err != nil {
+			return err
+		}
+	}
+	if !p.at(tRParen) {
+		return p.wrongInput("a graph pattern", "')'", "'WHERE'")
+	}
+	p.pos++
+	if p.at(tPlus) || p.at(tStar) || p.at(tLBrace) {
+		return errorAt(p.sourceOffset(at), "42N34", nil, "Assigning a path in a quantified path pattern is not yet supported.")
+	}
+	return errorAt(p.sourceOffset(at), "42N42", nil, "Sub-path assignment is currently not supported.")
+}
+
 func (p *parser) parseNodePattern() (NodeElem, error) {
 	e := NodeElem{}
 	if _, err := p.expect(tLParen, "'('"); err != nil {
@@ -477,11 +503,17 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	labels := labelsRead{}
 	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
 		e.Var = variableName(p.next())
+		if p.at(tEq) {
+			return e, p.assignedSubpath(p.pos - 1)
+		}
 		if p.insertMode {
 			p.follow("':'", "'IS'", "'{'")
 		} else {
 			p.follow("a graph pattern", "a parameter", "':'", "'IS'", "'WHERE'", "'{'")
 		}
+	}
+	if e.Var == "" && !p.insertMode {
+		p.follow("a graph pattern", "a parameter", "a variable name", "':'", "'IS'", "'WHERE'", "'{'")
 	}
 	names := len(p.names)
 	afterIs := p.atKw("is")
@@ -1020,6 +1052,8 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 				return types, err
 			}
 			e.MinHops = n
+		} else {
+			p.follow("an integer value")
 		}
 		if p.at(tDotDot) {
 			p.pos++
@@ -1030,11 +1064,14 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 				}
 				e.MaxHops = n
 			}
-		} else if e.MinHops >= 0 {
-			// [*2] means exactly 2 hops.
-			e.MaxHops = e.MinHops
+			if e.MaxHops < 0 {
+				p.follow("an integer value")
+			}
+		} else {
+			p.follow("'..'")
+			e.MaxHops = e.MinHops // [*2] means exactly 2 hops
 		}
-		p.follow("a parameter", "'WHERE'", "'{'", "an integer value")
+		p.follow("a parameter", "'WHERE'", "'{'")
 		// Properties may follow the var-length spec: [:T* {props}].
 		if p.at(tLBrace) {
 			props, err := p.parsePropMap()

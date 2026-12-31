@@ -416,6 +416,7 @@ func tokenStart(t token) int {
 
 // parsePrefixes reads EXPLAIN, PROFILE and CYPHER with its version and options.
 func (p *parser) parsePrefixes(q *Query) error {
+	start := p.pos
 	if err := p.parseExecutionMode(q); err != nil {
 		return err
 	}
@@ -431,7 +432,13 @@ func (p *parser) parsePrefixes(q *Query) error {
 			return err
 		}
 	}
-	return checkQueryOptions(q.Options, names, q.CypherVersion)
+	if err := checkQueryOptions(q.Options, names, q.CypherVersion); err != nil {
+		return err
+	}
+	if start == 0 && p.pos != 0 && p.atEOF() {
+		return errorAt(1, "42N45", nil, "Unexpected end of input: expected CYPHER, EXPLAIN, PROFILE or Query")
+	}
+	return nil
 }
 
 // parseQueryOptions reads the options after CYPHER and returns their names.
@@ -476,13 +483,13 @@ func (p *parser) atExecutionMode() bool {
 
 func (p *parser) parseExecutionMode(q *Query) error {
 	for p.atExecutionMode() {
-		if q.Explain || q.Profile {
-			return fmt.Errorf("cypher: EXPLAIN and PROFILE are mutually exclusive and may only appear once")
-		}
 		if p.atKw("explain") {
 			q.Explain = true
 		} else {
 			q.Profile = true
+		}
+		if q.Explain && q.Profile && p.peekN(1).kind != tEOF {
+			return conflictingOptionValues("execution mode")
 		}
 		p.plans = true
 		p.pos++
@@ -504,6 +511,15 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		}
 		if inBranch && len(out) != 0 && (p.atKw("when") || p.atKw("else") || p.atKw("next")) {
 			break
+		}
+		if p.atKw("using") {
+			afterMatch := false
+			if len(out) != 0 {
+				_, afterMatch = out[len(out)-1].(MatchClause)
+			}
+			if !afterMatch {
+				return nil, p.wrongClause(len(out) == 0, wholeQuery)
+			}
 		}
 		start := p.pos
 		var c Clause
@@ -531,13 +547,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			}
 		}
 		if hint, isHint := c.(plannerHintClause); isHint {
-			if len(out) == 0 {
-				return nil, fmt.Errorf("cypher: planner hint must follow a MATCH clause")
-			}
-			match, isMatch := out[len(out)-1].(MatchClause)
-			if !isMatch {
-				return nil, fmt.Errorf("cypher: planner hint must follow a MATCH clause")
-			}
+			match := out[len(out)-1].(MatchClause)
 			match.PlannerHints = append(match.PlannerHints, hint.Hint)
 			out[len(out)-1] = match
 			continue
@@ -836,8 +846,11 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 			return nil, err
 		}
 		hint.Kind = "INDEX"
+	} else if p.atWord("expand") {
+		return nil, &placedError{place: place{offset: int(hint.at) - 1}, status: "51N26", args: []any{"`USING EXPAND`", "Expand hints"},
+			message: "`USING EXPAND` is not available in this implementation of Cypher due to lack of support for Expand hints."}
 	} else if !p.atKw("index") && !p.atKw("scan") && !p.atKw("join") {
-		return nil, fmt.Errorf("cypher: expected INDEX, SCAN, or JOIN after USING")
+		return nil, p.wrongInput("'EXPAND'", "'INDEX'", "'POINT INDEX'", "'RANGE INDEX'", "'TEXT INDEX'", "'JOIN ON'", "'SCAN'")
 	} else {
 		hint.Kind = strings.ToUpper(p.peek().text)
 		p.pos++
