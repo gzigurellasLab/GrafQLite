@@ -111,6 +111,9 @@ func executeAlterDefaultLanguage(manager *db.Manager, query string) (*cypher.Res
 }
 
 func (s *Server) executeAdminQueryWithParams(requester *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
+	if cypher.IsCombinedShow(query) {
+		return nil, false, nil
+	}
 	var commentErr error
 	query, commentErr = cypher.StripComments(query)
 	if commentErr != nil {
@@ -1333,13 +1336,6 @@ func (s *Server) executeShowTerminateTransactions(requester *connState, query st
 			}
 		}
 	}
-	if strings.HasPrefix(strings.ToUpper(trimmed), "SHOW TRANSACTION") && findTopLevelTerminateTransactions(trimmed) < 0 {
-		firstShow := findTopLevelShowTransactions(trimmed)
-		secondShow := findTopLevelShowTransactionsFrom(trimmed, firstShow+len("SHOW"))
-		if firstShow == 0 && secondShow >= 0 {
-			return s.executeShowShowTransactions(requester, trimmed, params, secondShow)
-		}
-	}
 	if !strings.HasPrefix(strings.ToUpper(trimmed), "SHOW TRANSACTION") {
 		return nil, false, nil
 	}
@@ -2132,47 +2128,6 @@ func transactionCommandHeadEnd(query string, commandAt int) int {
 
 func quoteComposedTransactionColumns(columns []string) string {
 	return strings.Join(columns, ", ")
-}
-
-// executeShowShowTransactions evaluates the documented SHOW TRANSACTION[s]
-// chaining form over visibility-filtered tables. Variables yielded by the
-// first command remain in scope for the second command's YIELD continuation.
-func (s *Server) executeShowShowTransactions(requester *connState, query string, params cypher.Params, secondShowAt int) (*cypher.Result, bool, error) {
-	firstShowAt := findTopLevelShowTransactions(query)
-	firstYieldAt := findTopLevelWordFrom(query, "YIELD", firstShowAt+len("SHOW"))
-	if firstShowAt != 0 || firstYieldAt < 0 || firstYieldAt >= secondShowAt {
-		return nil, true, fmt.Errorf("composed SHOW TRANSACTIONS requires YIELD before each command")
-	}
-	firstHead := strings.TrimSpace(query[:firstYieldAt])
-	firstSuffix := strings.TrimSpace(query[firstYieldAt+len("YIELD") : secondShowAt])
-	firstCut := len(firstSuffix)
-	for _, modifier := range []string{"WHERE", "ORDER", "SKIP", "LIMIT"} {
-		if at := findTopLevelWord(firstSuffix, modifier); at >= 0 && at < firstCut {
-			firstCut = at
-		}
-	}
-	firstSelectors, err := parseComposedTransactionYield(strings.TrimSpace(firstSuffix[:firstCut]), nil)
-	if err != nil {
-		return nil, true, err
-	}
-	database, err := s.selectedDB(requester)
-	if err != nil {
-		return nil, true, err
-	}
-	firstBase, handled, err := s.showAuthorizedTransactions(requester, firstHead, params)
-	if err != nil || !handled {
-		return nil, true, err
-	}
-	firstAliases := make([]string, 0, len(firstSelectors))
-	for _, selector := range firstSelectors {
-		firstAliases = append(firstAliases, selector.alias)
-	}
-	firstPipeline := "SHOW TRANSACTIONS YIELD " + firstSuffix + " RETURN " + strings.Join(firstAliases, ", ")
-	firstRows, _, err := database.ShowAdminPipelineWithCypher(firstPipeline, "SHOW TRANSACTIONS YIELD ", firstBase, params)
-	if err != nil {
-		return nil, true, err
-	}
-	return s.executeShowTransactionsWithPriorRows(requester, firstRows, strings.TrimSpace(query[secondShowAt:]), params)
 }
 
 func (s *Server) executeShowTransactionsWithPriorRows(requester *connState, firstRows *cypher.Result, query string, params cypher.Params) (*cypher.Result, bool, error) {
@@ -3394,6 +3349,7 @@ func (s *Server) showFunctionsExecutable(requester *connState, query string, mat
 			}
 		}
 	} else {
+		targetName = unquoteAdminIdentifier(targetName)
 		targetPrincipal = targetName
 		user, exists := s.lookupUser(targetName)
 		if !exists {

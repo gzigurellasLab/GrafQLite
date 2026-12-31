@@ -45,6 +45,9 @@ func showCommandText(src string, p cypher.Params) (string, cypher.Params) {
 // queryAdministration handles the SHOW table sources and their projections.
 // These commands are intentionally kept outside the Cypher execution path.
 func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, bool, error) {
+	if cypher.IsCombinedShow(src) {
+		return nil, false, nil
+	}
 	src, p = showCommandText(src, p)
 	if parts, unionAll, found := splitShowUnion(src); found {
 		result, handled, err := d.queryShowUnion(parts, unionAll, p)

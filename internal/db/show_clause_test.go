@@ -24,6 +24,7 @@ func TestShowCommandAsAClause(t *testing.T) {
 		{"RETURN EXISTS { SHOW INDEXES YIELD name WHERE name = 'first' RETURN name } AS x", "[[true]]"},
 		{"RETURN COUNT { SHOW RANGE INDEXES YIELD name WHERE name <> 'first' } AS x", "[[2]]"},
 		{"CALL () { SHOW CONSTRAINTS } RETURN name", "[[only]]"},
+		{"WITH 1 AS x SHOW CONSTRAINTS YIELD * RETURN x, name", "[[1 only]]"},
 		{"CALL () { SHOW INDEXES WHERE name = 'first' } RETURN labelsOrTypes", "[[[A]]]"},
 		{"RETURN 1 AS x NEXT SHOW INDEXES YIELD name WHERE name = 'first' RETURN x, name", "[[1 first]]"},
 		{"WITH 1 AS x SHOW CONSTRAINTS YIELD name CREATE (n:Copy {name: name}) RETURN n.name", "[[only]]"},
@@ -45,7 +46,6 @@ func TestShowCommandAsAWrongClause(t *testing.T) {
 	for _, test := range []struct{ query, want string }{
 		{"WITH 1 AS x SHOW FUNCTIONS RETURN x", "When combining `SHOW FUNCTIONS` with other show and/or terminate commands, `YIELD` is mandatory."},
 		{"WITH 1 AS x SHOW RANGE INDEXES WHERE true RETURN x", "When combining `SHOW INDEXES` with other show and/or terminate commands, `YIELD` is mandatory."},
-		{"WITH 1 AS x SHOW FUNCTIONS YIELD * RETURN x", "When combining `SHOW FUNCTIONS` with other show and/or terminate commands, `YIELD *` isn't permitted."},
 		{"WITH 1 AS x SHOW FUNCTIONS YIELD foo RETURN foo", "Trying to YIELD non-existing column: `foo`"},
 		{"WITH 1 AS x SHOW FUNCTIONS YIELD name AS x RETURN x", "Variable `x` already declared"},
 		{"WITH 1 AS x SHOW FUNCTIONS YIELD name WHERE category = 'x' RETURN x", "Variable `category` not defined"},
@@ -58,5 +58,33 @@ func TestShowCommandAsAWrongClause(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: got %v, want %s", test.query, err, test.want)
 		}
+	}
+}
+
+func TestCombinedShowCommands(t *testing.T) {
+	d := openTestDB(t)
+	mustQuery(t, d, "CREATE INDEX first FOR (n:A) ON (n.k)")
+	mustQuery(t, d, "CREATE CONSTRAINT only FOR (n:C) REQUIRE n.k IS UNIQUE")
+	for _, test := range []struct{ query, want string }{
+		{"SHOW RANGE INDEXES YIELD name AS i SHOW CONSTRAINTS YIELD name AS c RETURN i, c ORDER BY i", "[[first only] [only only]]"},
+		{"SHOW RANGE INDEXES YIELD name ORDER BY name LIMIT 1 MATCH (n) RETURN name", "[]"},
+		{"SHOW RANGE INDEXES YIELD name FILTER name = 'first' RETURN name", "[[first]]"},
+		{"SHOW RANGE INDEXES YIELD name RETURN name ORDER BY name NEXT RETURN collect(name) AS all", "[[[first only]]]"},
+		{"SHOW CONSTRAINTS YIELD name RETURN name UNION ALL SHOW RANGE INDEXES YIELD name WHERE name = 'first' RETURN name", "[[only] [first]]"},
+		{"SHOW CONSTRAINTS YIELD name RETURN name UNION RETURN 'x' AS name", "[[only] [x]]"},
+		{"SHOW CONSTRAINTS YIELD name CREATE (n:Copy {name: name}) RETURN n.name", "[[only]]"},
+	} {
+		result, err := d.Query("CYPHER 25 " + test.query)
+		if err != nil {
+			t.Errorf("%s: %v", test.query, err)
+			continue
+		}
+		if got := fmt.Sprint(result.Rows); got != test.want {
+			t.Errorf("%s:\n got %s\nwant %s", test.query, got, test.want)
+		}
+	}
+	const unfinished = "When combining show and/or terminate commands, `RETURN` isn't optional."
+	if _, err := d.Query("CYPHER 25 SHOW CONSTRAINTS YIELD name SHOW FUNCTIONS YIELD name AS f"); err == nil || !strings.Contains(err.Error(), unfinished) {
+		t.Errorf("without RETURN: %v", err)
 	}
 }

@@ -2410,7 +2410,6 @@ func TestShowUnionSemanticsAndValidation(t *testing.T) {
 
 	for _, query := range []string{
 		`SHOW PROCEDURES RETURN name UNION SHOW FUNCTIONS YIELD name RETURN name`,
-		`SHOW PROCEDURES YIELD * RETURN name UNION SHOW FUNCTIONS YIELD name RETURN name`,
 		`SHOW PROCEDURES YIELD name AS procedure UNION SHOW FUNCTIONS YIELD name AS function`,
 	} {
 		if _, err := d.Query(query); err == nil {

@@ -1449,9 +1449,9 @@ func TestExecuteShowShowTransactionsCarriesYieldedVariables(t *testing.T) {
 		"SHOW TRANSACTIONS YIELD username AS newUser, transactionId AS txId " +
 		"WHERE newUser = originalUser AND txId <> originalTxId " +
 		"RETURN txId, newUser AS user"
-	result, handled, err := server.executeAdminQueryWithParams(requester, query, params)
-	if err != nil || !handled {
-		t.Fatalf("chained SHOW commands result=%#v handled=%t err=%v", result, handled, err)
+	result, err := server.executeQuery(requester, query, params)
+	if err != nil {
+		t.Fatalf("chained SHOW commands result=%#v err=%v", result, err)
 	}
 	if len(result.Rows) != 1 || result.Columns[0] != "txId" || result.Rows[0][0] != "gql-transaction-peer-b" || result.Rows[0][1] != "alice" {
 		t.Fatalf("chained SHOW commands did not preserve scope and visibility: columns=%v rows=%#v", result.Columns, result.Rows)
@@ -1464,46 +1464,28 @@ func TestExecuteShowShowTransactionsCarriesYieldedVariables(t *testing.T) {
 		"SHOW TRANSACTIONS YIELD username ORDER BY username ASC DESC SHOW TRANSACTIONS YIELD username RETURN username",
 		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTIONS",
 		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTION 'gql-transaction-peer-b' YIELD username RETURN username",
+		"SHOW TRANSACTION 'gql-transaction-peer-a' YIELD username AS user SHOW TRANSACTIONS",
 		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTIONS YIELD username",
 		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTIONS YIELD unknownColumn RETURN unknownColumn",
 		"SHOW TRANSACTIONS YIELD username AS newUser SHOW TRANSACTIONS YIELD username AS newUser RETURN newUser",
 	} {
-		secondShow := findTopLevelShowTransactionsFrom(invalid, len("SHOW"))
-		if _, handled, err := server.executeShowShowTransactions(requester, invalid, params, secondShow); !handled || err == nil {
-			t.Errorf("invalid chained SHOW command unexpectedly succeeded: handled=%t err=%v query=%q", handled, err, invalid)
+		if _, err := server.executeQuery(requester, invalid, params); err == nil {
+			t.Errorf("invalid chained SHOW command unexpectedly succeeded: %q", invalid)
 		}
 	}
 	reservedAlias := "SHOW TRANSACTION 'gql-transaction-peer-a' " +
 		"YIELD username AS __gql_second_show_username, transactionId AS originalTxId " +
 		"SHOW TRANSACTIONS YIELD transactionId AS txId WHERE txId = originalTxId " +
 		"RETURN __gql_second_show_username AS user, txId"
-	reservedResult, handled, err := server.executeAdminQueryWithParams(requester, reservedAlias, params)
-	if err != nil || !handled || len(reservedResult.Rows) != 1 || reservedResult.Rows[0][0] != "alice" {
-		t.Fatalf("reserved-name collision in chained SHOW: result=%#v handled=%t err=%v", reservedResult, handled, err)
+	reservedResult, err := server.executeQuery(requester, reservedAlias, params)
+	if err != nil || len(reservedResult.Rows) != 1 || reservedResult.Rows[0][0] != "alice" {
+		t.Fatalf("reserved-name collision in chained SHOW: result=%#v err=%v", reservedResult, err)
 	}
 	for id, state := range connections {
 		if state.terminated.Load() {
 			t.Fatalf("read-only chained SHOW terminated transaction %s", id)
 		}
 	}
-	if _, handled, err := server.executeAdminQueryWithParams(requester,
-		"SHOW TRANSACTION 'gql-transaction-peer-a' YIELD username AS user SHOW TRANSACTIONS", params); !handled || err == nil {
-		t.Fatalf("chained SHOW without explicit YIELD/RETURN should fail: handled=%t err=%v", handled, err)
-	}
-	missingDatabaseServer := &Server{}
-	missingDatabaseQuery := "SHOW TRANSACTIONS YIELD username SHOW TRANSACTIONS YIELD username RETURN username"
-	if _, handled, err := missingDatabaseServer.executeShowShowTransactions(requester, missingDatabaseQuery, params,
-		missingDatabaseQuerySecondShowAt(missingDatabaseQuery)); !handled || err == nil {
-		t.Fatalf("chained SHOW without a configured database should fail: handled=%t err=%v", handled, err)
-	}
-}
-
-func missingDatabaseQuerySecondShowAt(query string) int {
-	second := findTopLevelShowTransactions(query[1:])
-	if second < 0 {
-		return second
-	}
-	return second + 1
 }
 
 func TestExecuteShowTerminateShowTransactionsCarriesTerminationRows(t *testing.T) {

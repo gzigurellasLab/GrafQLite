@@ -4257,7 +4257,12 @@ func TestSupportedGraphPrivilegeEntityScopesCoverDeclaredResources(t *testing.T)
 }
 
 func TestShowSettingsCatalogSelectorsProjectionAndAuthorization(t *testing.T) {
-	server := &Server{}
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	server := &Server{db: database}
 	defaultResult, handled, err := server.executeAdminQuery("SHOW SETTINGS")
 	if err != nil || !handled {
 		t.Fatalf("SHOW SETTINGS: handled=%v err=%v", handled, err)
@@ -4293,18 +4298,18 @@ func TestShowSettingsCatalogSelectorsProjectionAndAuthorization(t *testing.T) {
 	if err != nil || !handled || filtered.RowCount() != 6 || !reflect.DeepEqual(filtered.Columns, []string{"name"}) {
 		t.Fatalf("filtered SHOW SETTINGS = %#v handled=%v err=%v", filtered, handled, err)
 	}
-	validated, handled, err := server.executeAdminQuery(`SHOW SETTINGS YIELD name, value WHERE name STARTS WITH 'db.checkpoint' CALL dbms.checkConfigValue(name, value) YIELD valid, message RETURN name, value, valid, message ORDER BY name`)
-	if err != nil || !handled || validated.RowCount() != 6 || !reflect.DeepEqual(validated.Columns, []string{"name", "value", "valid", "message"}) {
-		t.Fatalf("SHOW SETTINGS config-validation continuation = %#v handled=%v err=%v", validated, handled, err)
+	validated, err := server.executeQuery(&connState{database: "gql"}, `SHOW SETTINGS YIELD name, value WHERE name STARTS WITH 'db.checkpoint' CALL dbms.checkConfigValue(name, value) YIELD valid, message RETURN name, value, valid, message ORDER BY name`, nil)
+	if err != nil || validated.RowCount() != 6 || !reflect.DeepEqual(validated.Columns, []string{"name", "value", "valid", "message"}) {
+		t.Fatalf("SHOW SETTINGS config-validation continuation = %#v err=%v", validated, err)
 	}
 	for _, row := range validated.Rows {
 		if row[2] != true {
 			t.Errorf("current setting failed config validation: %#v", row)
 		}
 	}
-	emptyValidation, handled, err := server.executeAdminQuery(`SHOW SETTINGS YIELD name, value WHERE name = 'not-a-setting' CALL dbms.checkConfigValue(name, value) YIELD valid RETURN name, valid`)
-	if err != nil || !handled || emptyValidation.RowCount() != 0 {
-		t.Fatalf("empty SHOW SETTINGS validation input = %#v handled=%v err=%v", emptyValidation, handled, err)
+	emptyValidation, err := server.executeQuery(&connState{database: "gql"}, `SHOW SETTINGS YIELD name, value WHERE name = 'not-a-setting' CALL dbms.checkConfigValue(name, value) YIELD valid RETURN name, valid`, nil)
+	if err != nil || emptyValidation.RowCount() != 0 {
+		t.Fatalf("empty SHOW SETTINGS validation input = %#v err=%v", emptyValidation, err)
 	}
 	missing, handled, err := server.executeAdminQuery(`SHOW SETTINGS 'db.setting.that.does.not.exist'`)
 	if err != nil || !handled || missing.RowCount() != 0 {

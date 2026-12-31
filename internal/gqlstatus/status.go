@@ -62,7 +62,6 @@ var conditions = map[string]condition{
 	"22NB1": {data, "type mismatch", "Type mismatch: expected to be %s but was '%s'."},
 	"22N92": {data, "missing RETURN", "This query requires a RETURN clause."},
 	"22N93": {data, "missing YIELD", "A required YIELD clause is missing."},
-	"22N94": {data, "invalid YIELD *", "'YIELD *' is not supported in this context. Explicitly specify which columns to yield."},
 	"22NBC": {data, "index belongs to constraint", "Index belongs to constraint '%s'."},
 	"22NBG": {data, "invalid vector coordinates", "Invalid vector coordinates. The vector coordinates must be finite, but are %s."},
 	"22NCG": {data, "wrong index type", "Expected the index `%s` to be a %s index but was a %s index."},

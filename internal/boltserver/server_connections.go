@@ -397,6 +397,12 @@ func (s *Server) executeTransactionCommand(cs *connState, query string, params c
 }
 
 func (s *Server) executeQuery(cs *connState, query string, params cypher.Params) (*cypher.Result, error) {
+	if params == nil {
+		params = cypher.Params{}
+	}
+	params[cypher.ShowTableParam] = cypher.ShowTable(func(command string, params cypher.Params) (*cypher.Result, error) {
+		return s.showTableOf(cs, command, params)
+	})
 	if cs.remoteTxn == nil && cs.inTransaction() {
 		if res, handled, err := s.executeAdministrationInTransaction(cs, query, params); handled {
 			return res, err
