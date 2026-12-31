@@ -2284,8 +2284,7 @@ EXPLAIN/PROFILE (`TestOptionalJoinHintPreservesQuantifiedShortestPathSelection`)
 `TestSingleFileOptionalHashJoinPreservesQuantifiedShortestPathSelection`
 repeats the result/plan checks before and after reopening one `.gqlite` file.
 The focused planner-hint selection measures `plannerOptionalHashJoinHints` at
-98.5%, `plannerOptionalHashJoinQuantifiedPattern` at 100%,
-`sameOptionalHashJoinSelectorExpression` at 100%, and
+98.5%, `plannerOptionalHashJoinQuantifiedPattern` at 100%, and
 `describeOptionalHashJoinHint` at 96.1% statement coverage. This enables the
 outer selected-QPP case only; nested QPP selectors, group-variable hash keys,
 and correlated selectors remain outside the optimization. No manager/catalog

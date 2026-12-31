@@ -887,7 +887,6 @@ func TestOptionalJoinQuantifiedPrefixRejectsCorrelatedAndAmbiguousShapes(t *test
 			mutate: func(_ *MatchClause, pattern *Pattern) {
 				expression := VarExpr{Name: "outer"}
 				pattern.PathSelectorCountExpr = expression
-				pattern.Prefix.PathSelectorCountExpr = expression
 			},
 		},
 		{
@@ -1066,27 +1065,6 @@ func TestOptionalJoinHintPreservesQuantifiedShortestPathSelection(t *testing.T) 
 	result, err := ExecParams(g, mustParse(t, parameterized), Params{"k": int64(1)})
 	if err != nil || !reflect.DeepEqual(result.Rows, selectors[0].want) {
 		t.Fatalf("parameterized selected QPP optional JOIN rows=%#v err=%v, want %#v", result.Rows, err, selectors[0].want)
-	}
-}
-
-func TestSameOptionalHashJoinSelectorExpression(t *testing.T) {
-	tests := []struct {
-		name        string
-		left, right Expr
-		want        bool
-	}{
-		{name: "both absent", want: true},
-		{name: "left absent", right: LitExpr{Val: int64(1)}},
-		{name: "right absent", left: LitExpr{Val: int64(1)}},
-		{name: "same expression", left: BinExpr{L: LitExpr{Val: int64(1)}, Op: "+", R: LitExpr{Val: int64(1)}}, right: BinExpr{L: LitExpr{Val: int64(1)}, Op: "+", R: LitExpr{Val: int64(1)}}, want: true},
-		{name: "different expression", left: LitExpr{Val: int64(1)}, right: LitExpr{Val: int64(2)}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := sameOptionalHashJoinSelectorExpression(test.left, test.right); got != test.want {
-				t.Fatalf("sameOptionalHashJoinSelectorExpression(%#v, %#v)=%t, want %t", test.left, test.right, got, test.want)
-			}
-		})
 	}
 }
 

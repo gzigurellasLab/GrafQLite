@@ -38,3 +38,11 @@ func (p Pattern) repeatsNode() bool {
 	}
 	return false
 }
+
+// asPart returns the pattern as the beginning of a longer one. The name and
+// the selector belong to the whole path.
+func (p Pattern) asPart() Pattern {
+	p.PathVar = ""
+	p.PathSelector, p.PathSelectorCount, p.PathSelectorCountExpr = "", 0, nil
+	return p
+}
