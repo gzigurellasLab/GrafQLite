@@ -52,8 +52,8 @@ var scalarFns = map[string]func([]any) (any, error){
 	"atan2": fnAtan2, "sign": fnSign, "round": fnRound, "isnan": fnIsNaN, "format": fnFormat,
 	"datetime.fromepoch": fnDateTimeFromEpoch, "datetime.fromepochmillis": fnDateTimeFromEpochMillis,
 	// String transforms via str1.
-	"toupper": s1(strings.ToUpper), "upper": s1(strings.ToUpper), "tolower": s1(strings.ToLower),
-	"lower": s1(strings.ToLower), "trim": s1(strings.TrimSpace),
+	"toupper": s1(upperCase), "upper": s1(upperCase), "tolower": s1(lowerCase),
+	"lower": s1(lowerCase), "trim": s1(strings.TrimSpace),
 	"ltrim": s1(func(x string) string { return strings.TrimLeft(x, " \t\n") }),
 	"rtrim": s1(func(x string) string { return strings.TrimRight(x, " \t\n") }),
 	// Typed list builders.
