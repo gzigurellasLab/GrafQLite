@@ -261,7 +261,6 @@ func TestCompatibilityExpressionBranches(t *testing.T) {
 }
 
 func TestCompatibilityMetadataAndWireValueHelpers(t *testing.T) {
-	g := fixture(t)
 	ResetProcedures()
 	if signature, ok := ProcedureSignature("db.ping"); !ok || signature == "" {
 		t.Fatalf("db.ping signature = %q, %v", signature, ok)
@@ -303,30 +302,6 @@ func TestCompatibilityMetadataAndWireValueHelpers(t *testing.T) {
 	if typed.WireRows()[0][0] != int64(1) {
 		t.Fatal("WireRows did not prefer typed rows")
 	}
-	if !sameProperty(PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, VarExpr{Name: "n"}, "age") || sameProperty(PropExpr{Target: VarExpr{Name: "m"}, Key: "age"}, VarExpr{Name: "n"}, "age") {
-		t.Fatal("sameProperty identity mismatch")
-	}
-	item := SetItem{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "+", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, R: LitExpr{Val: int64(2)}}}
-	if value, ok := additivePropertyDelta(row{"n": g.Node(0)}, NewEvalCtx(g, nil), item); !ok || value != int64(2) {
-		t.Fatalf("additive property delta = %#v, %v", value, ok)
-	}
-	rightItem := item
-	rightItem.Value = BinExpr{Op: "+", L: LitExpr{Val: int64(3)}, R: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}}
-	if value, ok := additivePropertyDelta(row{"n": g.Node(0)}, NewEvalCtx(g, nil), rightItem); !ok || value != int64(3) {
-		t.Fatalf("right-hand additive property delta = %#v, %v", value, ok)
-	}
-	for _, invalid := range []SetItem{
-		{Target: VarExpr{Name: "n"}, Key: "age", Value: LitExpr{Val: int64(1)}},
-		{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "-", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, R: LitExpr{Val: int64(1)}}},
-		{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "+", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "other"}, R: LitExpr{Val: int64(1)}}},
-		{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "+", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, R: LitExpr{Val: "x"}}},
-		{Target: VarExpr{Name: "n"}, Key: "age", Value: BinExpr{Op: "+", L: PropExpr{Target: VarExpr{Name: "n"}, Key: "age"}, R: ParamExpr{Name: "missing"}}},
-	} {
-		if value, ok := additivePropertyDelta(row{"n": g.Node(0)}, NewEvalCtx(g, nil), invalid); ok || value != nil {
-			t.Fatalf("invalid additive property delta = %#v, %v", value, ok)
-		}
-	}
-
 }
 
 func TestCompatibilitySchemaHelpers(t *testing.T) {

@@ -31,13 +31,11 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 	if !isEntity(target) {
 		return notAnEntity(items[0].Target, target)
 	}
-	type assignment struct{ value, delta any }
-	assignments := make([]assignment, len(items))
+	values := make([]any, len(items))
 	for i, item := range items {
-		if assignments[i].value, err = evalStored(r, ctx, item.Value); err != nil {
+		if values[i], err = evalStored(r, ctx, item.Value); err != nil {
 			return err
 		}
-		assignments[i].delta, _ = additivePropertyDelta(r, ctx, item)
 	}
 	written := make(map[string]bool, len(items))
 	unchanged := false // the last assignment
@@ -46,13 +44,9 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 		if err != nil {
 			return err
 		}
-		delta := assignments[i].delta
-		if written[key] {
-			delta = nil // it replaces the value that was just written
-		}
 		written[key] = true
-		unchanged = assignments[i].value == nil && !hasProperty(target, key)
-		if err := setProp(ctx, g, target, key, assignments[i].value, delta); err != nil {
+		unchanged = values[i] == nil && !hasProperty(target, key)
+		if err := setProp(ctx, g, target, key, values[i]); err != nil {
 			return err
 		}
 	}
@@ -75,9 +69,8 @@ func hasProperty(entity any, key string) bool {
 	return exists
 }
 
-// setProp writes one property and keeps any node's vector in sync. The delta is
-// the number that the assignment adds to the property, or nil.
-func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta any) error {
+// setProp writes one property and keeps any node's vector in sync.
+func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val any) error {
 	if !validTokenName(key) && val != nil {
 		return &TokenNameError{key, PropertyToken}
 	}
@@ -88,11 +81,6 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta an
 	case *graph.Node:
 		if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, key); err != nil {
 			return err
-		}
-		if delta != nil {
-			g.RecordPropertyDelta("node", t.ID, key, delta)
-		} else {
-			g.ClearPropertyDelta("node", t.ID, key)
 		}
 		if val == nil {
 			g.RemoveNodeProp(t.ID, key) // SET prop = null deletes the property.
@@ -109,11 +97,6 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta an
 		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, key); err != nil {
 			return err
 		}
-		if delta != nil {
-			g.RecordPropertyDelta("rel", t.ID, key, delta)
-		} else {
-			g.ClearPropertyDelta("rel", t.ID, key)
-		}
 		if val == nil {
 			g.RemoveRelProp(t.ID, key)
 		} else if err := g.SetRelProp(t.ID, key, val); err != nil {
@@ -126,40 +109,6 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta an
 		return fmt.Errorf("cypher: %s has no properties", describe(target)) // the callers have checked it
 	}
 	return nil
-}
-
-// additivePropertyDelta returns the number that SET n.k = n.k + number adds.
-func additivePropertyDelta(r row, ctx *EvalCtx, it SetItem) (any, bool) {
-	b, ok := it.Value.(BinExpr)
-	if !ok || b.Op != "+" {
-		return nil, false
-	}
-	var other Expr
-	if p, ok := b.L.(PropExpr); ok && sameProperty(p, it.Target, it.Key) {
-		other = b.R
-	} else if p, ok := b.R.(PropExpr); ok && sameProperty(p, it.Target, it.Key) {
-		other = b.L
-	} else {
-		return nil, false
-	}
-	d, err := evalExpr(r, ctx, other)
-	if err != nil {
-		return nil, false
-	}
-	switch d.(type) {
-	case int64, int, float64, float32:
-		return d, true
-	}
-	return nil, false
-}
-
-func sameProperty(p PropExpr, target Expr, key string) bool {
-	if p.Key != key {
-		return false
-	}
-	a, aok := p.Target.(VarExpr)
-	b, bok := target.(VarExpr)
-	return aok && bok && a.Name == b.Name
 }
 
 // checkPropertyNames checks the names of the properties that a map writes.
