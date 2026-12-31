@@ -140,7 +140,7 @@ func evalShortestPath(r row, ctx *EvalCtx, expression PatternCompExpr) (any, err
 	if start == end && pattern.Elements[1].(RelElem).MinHops != 0 {
 		return nil, errShortestPathToSameNode
 	}
-	frames, err := matchPattern(ctx.g, ctx, []row{r}, pattern)
+	frames, err := matchInExpression(r, ctx, pattern)
 	if err != nil {
 		return nil, err
 	}

@@ -250,7 +250,7 @@ func evalPatternComp(r row, c *EvalCtx, pc PatternCompExpr) (any, error) {
 	if pc.Pattern.ShortestPath != "" {
 		return evalShortestPath(r, c, pc)
 	}
-	frames, err := matchPattern(c.g, c, []row{r}, pc.Pattern)
+	frames, err := matchInExpression(r, c, pc.Pattern)
 	if err != nil {
 		return nil, err
 	}

@@ -978,7 +978,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case SubqueryExpr:
 		return evalSubquery(r, c, v)
 	case PatternExpr:
-		frames, err := matchPattern(c.g, c, []row{c.forgotten.removeFrom(r, v)}, v.Pattern)
+		frames, err := matchInExpression(c.forgotten.removeFrom(r, v), c, v.Pattern)
 		if err != nil {
 			return nil, err
 		}
@@ -1072,7 +1072,7 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 }
 
 func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
-	r = c.forgotten.removeFrom(r, sq)
+	r = withoutMatchState(c.forgotten.removeFrom(r, sq))
 	if sq.Kind != "collect" {
 		if count, known := storedRowCount(c.g, sq.Clauses, r, c.params); known {
 			c.recordDBHits(1)

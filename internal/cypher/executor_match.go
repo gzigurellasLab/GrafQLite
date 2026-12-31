@@ -31,6 +31,23 @@ func rememberMatchPatternRelationships(frames []matchFrame) {
 	}
 }
 
+// matchInExpression matches a pattern inside an expression. The pattern may
+// use the relationships of the MATCH whose WHERE has the expression.
+func matchInExpression(r row, ctx *EvalCtx, pattern Pattern) ([]matchFrame, error) {
+	defer func(outer bool) { ctx.repeatableElements = outer }(ctx.repeatableElements)
+	ctx.repeatableElements = false
+	return matchPattern(ctx.g, ctx, []row{withoutMatchState(r)}, pattern)
+}
+
+func withoutMatchState(r row) row {
+	if _, ok := r[matchUsedRelationshipsBinding]; !ok {
+		return r
+	}
+	r = cloneRow(r)
+	delete(r, matchUsedRelationshipsBinding)
+	return r
+}
+
 func stripMatchRelationshipState(rows []row) []row {
 	for _, bindings := range rows {
 		delete(bindings, matchUsedRelationshipsBinding)
