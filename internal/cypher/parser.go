@@ -25,6 +25,7 @@ type parser struct {
 	cypherVersion         string
 	selectivePathSelector bool
 	combinesShow          bool // see leadingShowCombines
+	plans                 bool // EXPLAIN or PROFILE, for which a SHOW command alone is a clause
 	wholeQuery            bool // at the start, and not in a part of a query
 	// inBranch says that the next clauses are a branch of WHEN without braces,
 	// which ends at WHEN, ELSE or NEXT.
@@ -483,6 +484,7 @@ func (p *parser) parseExecutionMode(q *Query) error {
 		} else {
 			q.Profile = true
 		}
+		p.plans = true
 		p.pos++
 	}
 	return nil
@@ -509,7 +511,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		var page Clause // ORDER BY and others after the columns of a SHOW command
 		if wholeQuery && onlyUse(out) && p.atSchemaCommand() {
 			c, err = p.parseSchemaCommand()
-		} else if p.atKw("terminate") || p.atKw("show") && (!wholeQuery || !onlyUse(out) || p.leadingShowCombines()) {
+		} else if p.atKw("terminate") || p.atKw("show") && (!wholeQuery || p.plans || !onlyUse(out) || p.leadingShowCombines()) {
 			c, page, err = p.parseShowClause()
 		} else {
 			c, err = p.parseOneClause()
@@ -566,7 +568,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			starts = append(starts, start)
 		}
 	}
-	if len(out) != 0 && (inBranch || !wholeQuery && p.at(tRBrace) || wholeQuery && isLoneTerminate(out)) {
+	if len(out) != 0 && (inBranch || !wholeQuery && p.at(tRBrace) || wholeQuery && (p.plans || isLoneTerminate(out))) {
 		out, starts = p.completeLoneShow(out, starts)
 	}
 	setShownColumns(out)

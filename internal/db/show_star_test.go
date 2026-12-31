@@ -13,7 +13,9 @@ func TestShowColumnsOfReturnStar(t *testing.T) {
 		"UNWIND [1] AS z UNWIND [2] AS b SHOW FUNCTIONS YIELD name, category AS a RETURN * LIMIT 1":               {"b", "z", "name", "a"},
 		"UNWIND [1] AS z SHOW FUNCTIONS YIELD name, category ORDER BY name LIMIT 1 RETURN *":                      {"z", "name", "category"},
 		"SHOW FUNCTIONS YIELD name, category SHOW PROCEDURES YIELD mode, admin RETURN DISTINCT *, 1 AS b LIMIT 1": {"name", "category", "mode", "admin", "b"},
-		"UNWIND [1] AS z SHOW FUNCTIONS YIELD name, category WITH * LIMIT 1 RETURN *":                             {"category", "name", "z"},
+		"CALL { SHOW FUNCTIONS } RETURN *":                                            {"category", "description", "name"},
+		"CALL { SHOW FUNCTIONS WHERE name = 'abs' } RETURN *":                         {"category", "description", "name"},
+		"UNWIND [1] AS z SHOW FUNCTIONS YIELD name, category WITH * LIMIT 1 RETURN *": {"category", "name", "z"},
 	} {
 		result, err := d.Query("CYPHER 25 " + query)
 		if err != nil {

@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -33,6 +34,18 @@ func explainSchemaCommand(c *SchemaCommand, version string) map[string]any {
 	args["runtime"], args["runtime-impl"] = "SCHEMA", "SCHEMA"
 	args["version"] = "CYPHER " + version
 	return plan
+}
+
+// AdministrationPlan describes a command that the server runs, not the engine.
+func AdministrationPlan(version string) map[string]any {
+	return map[string]any{
+		"operatorType": "AdministrationCommand@system", "identifiers": []any{}, "children": []any{},
+		"args": map[string]any{
+			"planner": "ADMINISTRATION", "planner-impl": "ADMINISTRATION",
+			"runtime": "SYSTEM", "runtime-impl": "SYSTEM",
+			"version": "CYPHER " + cmp.Or(version, "5"),
+		},
+	}
 }
 
 func schemaOperator(name, details string) map[string]any {
