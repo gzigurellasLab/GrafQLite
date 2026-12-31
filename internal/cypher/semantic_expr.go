@@ -127,13 +127,9 @@ func checkExpr(s *semScope, e Expr) error {
 				return err
 			}
 		}
-		sub := childSemScope(s)
-		sub.vars = cloneVars(s.vars)
-		if err := analyzePattern(sub, v.Pattern, nil, map[string]bool{}); err != nil {
+		sub, err := patternComprehensionScope(s, v.Pattern)
+		if err != nil {
 			return err
-		}
-		if v.Pattern.PathVar != "" {
-			sub.vars[v.Pattern.PathVar] = semVar{kind: "path"}
 		}
 		if err := checkExpr(sub, v.Where); err != nil {
 			return err
@@ -525,4 +521,34 @@ func (v SubqueryExpr) checkBody() error {
 		}
 	}
 	return nil
+}
+
+// patternComprehensionScope returns the scope of WHERE and of the result of a
+// pattern comprehension. The path variable is known only there, and hides an
+// outer variable or a variable of the pattern with its name.
+func patternComprehensionScope(s *semScope, pattern Pattern) (*semScope, error) {
+	scope := childSemScope(s)
+	scope.vars = cloneVars(s.vars)
+	name := pattern.PathVar
+	if err := analyzePattern(scope, withoutPathVariable(pattern), nil, map[string]bool{}); err != nil {
+		return nil, err
+	}
+	if name != "" {
+		scope.vars[name] = semVar{kind: "path"}
+	}
+	return scope, nil
+}
+
+func withoutPathVariable(pattern Pattern) Pattern {
+	pattern.PathVar = ""
+	if pattern.Prefix != nil {
+		prefix := withoutPathVariable(*pattern.Prefix)
+		pattern.Prefix = &prefix
+	}
+	if pattern.Quantified != nil {
+		quantified := *pattern.Quantified
+		quantified.Pattern = withoutPathVariable(quantified.Pattern)
+		pattern.Quantified = &quantified
+	}
+	return pattern
 }
