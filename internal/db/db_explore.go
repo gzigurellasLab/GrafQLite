@@ -313,17 +313,16 @@ func (d *DB) SchemaTokens() (labels, types, properties []string) {
 			seenProperties[key] = struct{}{}
 		}
 	}
-	d.constraintsMu.RLock()
-	for _, value := range d.tokens.Labels {
+	tokens := d.tokens.names()
+	for _, value := range tokens.Labels {
 		seenLabels[value] = struct{}{}
 	}
-	for _, value := range d.tokens.RelationshipTypes {
+	for _, value := range tokens.RelationshipTypes {
 		seenTypes[value] = struct{}{}
 	}
-	for _, value := range d.tokens.Properties {
+	for _, value := range tokens.Properties {
 		seenProperties[value] = struct{}{}
 	}
-	d.constraintsMu.RUnlock()
 	for value := range seenLabels {
 		labels = append(labels, value)
 	}

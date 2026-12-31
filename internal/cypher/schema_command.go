@@ -195,10 +195,10 @@ func (p *parser) takeName(expected string) (string, error) {
 	return p.next().text, nil
 }
 
-func (p *parser) takeToken() (string, error) {
+func (p *parser) takeToken(kind TokenKind) (string, error) {
 	name, err := p.takeName("an identifier")
 	if err == nil && !validTokenName(name) {
-		err = &TokenNameError{name}
+		err = &TokenNameError{name, kind}
 	}
 	return name, err
 }
@@ -463,8 +463,12 @@ func (p *parser) takeDash(arrow tokKind) error {
 }
 
 func (p *parser) parseSchemaTokens(c *SchemaCommand, closing string) error {
+	kind := LabelToken
+	if c.Relationship {
+		kind = RelationshipTypeToken
+	}
 	for {
-		name, err := p.takeToken()
+		name, err := p.takeToken(kind)
 		if err != nil {
 			return err
 		}
@@ -523,7 +527,7 @@ func (p *parser) parseSchemaProperty(c *SchemaCommand, variable string) (string,
 	if name != variable && c.unknownVariable == nil {
 		c.unknownVariable = undefinedVariable(name)
 	}
-	return p.takeToken()
+	return p.takeToken(PropertyToken)
 }
 
 // parseLookupFunction reads EACH labels(n) or [EACH] type(r).

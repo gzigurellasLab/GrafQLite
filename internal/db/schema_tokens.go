@@ -3,8 +3,9 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
-	"strings"
+	"sync"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
@@ -63,74 +64,65 @@ func normalizedSchemaTokens(values []string) []string {
 	return result
 }
 
+// tokenCatalog keeps the names that db.createLabel and its siblings create. A
+// name stays when the transaction that created it rolls back, as in Neo4j. The
+// catalog has its own lock, because a query creates names while it runs.
+type tokenCatalog struct {
+	mu     sync.Mutex
+	store  schemaStore
+	tokens schemaTokens // its slices do not change
+}
+
+func (c *tokenCatalog) names() schemaTokens {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tokens
+}
+
+// replace saves the names of a catalog.
+func (c *tokenCatalog) replace(tokens schemaTokens) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := persistSchemaTokens(c.store, tokens); err != nil {
+		return err
+	}
+	c.tokens = tokens
+	return nil
+}
+
+func (c *tokenCatalog) add(kind cypher.TokenKind, name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next := c.tokens
+	names := &next.Properties
+	switch kind {
+	case cypher.LabelToken:
+		names = &next.Labels
+	case cypher.RelationshipTypeToken:
+		names = &next.RelationshipTypes
+	}
+	if slices.Contains(*names, name) {
+		return nil
+	}
+	*names = append(slices.Clone(*names), name)
+	if err := persistSchemaTokens(c.store, next); err != nil {
+		return err
+	}
+	c.tokens = next
+	return nil
+}
+
 func (d *DB) schemaTokenSnapshot() map[string]any {
-	d.constraintsMu.RLock()
-	defer d.constraintsMu.RUnlock()
+	tokens := d.tokens.names()
 	return map[string]any{
-		"labels":            append([]string(nil), d.tokens.Labels...),
-		"relationshipTypes": append([]string(nil), d.tokens.RelationshipTypes...),
-		"propertyKeys":      append([]string(nil), d.tokens.Properties...),
+		"labels": tokens.Labels, "relationshipTypes": tokens.RelationshipTypes, "propertyKeys": tokens.Properties,
 	}
 }
 
-func (d *DB) querySchemaTokenProcedure(src string, params cypher.Params) (*cypher.Result, bool, error) {
-	query, err := cypher.Parse(src)
-	if err != nil || query.Union != nil || len(query.Clauses) != 1 {
-		return nil, false, nil
-	}
-	call, ok := query.Clauses[0].(cypher.CallClause)
-	if !ok {
-		return nil, false, nil
-	}
-	field, valid := map[string]string{
-		"db.createlabel": "labels", "db.createproperty": "properties",
-		"db.createrelationshiptype": "relationshipTypes",
-	}[strings.ToLower(call.Proc)]
-	if !valid {
-		return nil, false, nil
-	}
-	if len(call.Args) != 1 || len(call.Yields) != 0 || call.YieldStar || call.InQuery {
-		return &cypher.Result{}, true, fmt.Errorf("%s expects one argument and does not return rows", call.Proc)
-	}
-	value, constant, err := cypher.EvaluateConstantExpression(call.Args[0], params)
-	if err != nil {
-		return &cypher.Result{}, true, err
-	}
-	if !constant {
-		return &cypher.Result{}, true, fmt.Errorf("%s argument must be a literal or parameter", call.Proc)
-	}
-	name, ok := value.(string)
-	if !ok || strings.TrimSpace(name) == "" {
-		return &cypher.Result{}, true, fmt.Errorf("%s token name must be a non-empty string", call.Proc)
-	}
+// CreateToken saves the name of a label, a relationship type or a property.
+func (d *DB) CreateToken(kind cypher.TokenKind, name string) error {
 	if err := d.ensureWritable(); err != nil {
-		return &cypher.Result{}, true, err
+		return err
 	}
-	d.constraintsMu.Lock()
-	defer d.constraintsMu.Unlock()
-	next := schemaTokens{
-		Labels:            append([]string(nil), d.tokens.Labels...),
-		RelationshipTypes: append([]string(nil), d.tokens.RelationshipTypes...),
-		Properties:        append([]string(nil), d.tokens.Properties...),
-	}
-	var values *[]string
-	switch field {
-	case "labels":
-		values = &next.Labels
-	case "relationshipTypes":
-		values = &next.RelationshipTypes
-	default:
-		values = &next.Properties
-	}
-	for _, existing := range *values {
-		if existing == name {
-			return &cypher.Result{}, true, nil
-		}
-	}
-	*values = append(*values, name)
-	if err := persistSchemaTokens(d.schemaStore, next); err != nil {
-		return &cypher.Result{}, true, err
-	}
-	d.tokens = next
-	return &cypher.Result{}, true, nil
+	return d.tokens.add(kind, name)
 }

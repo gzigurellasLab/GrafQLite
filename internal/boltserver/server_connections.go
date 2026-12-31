@@ -454,6 +454,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 			return nil, dbErr
 		}
 		params[cypher.DatabaseTransactionIDParam] = cs.transactionID()
+		params[cypher.CreateTokenParam] = database.CreateToken
 		params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return database.ListLocks(), nil }
 		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
 			return s.listActiveLocksForQuery(cs, database, cs.database, queryID)

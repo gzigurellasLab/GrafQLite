@@ -56,7 +56,7 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 // the number that the assignment adds to the property, or nil.
 func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta any) error {
 	if !validTokenName(key) && val != nil {
-		return &TokenNameError{key}
+		return &TokenNameError{key, PropertyToken}
 	}
 	switch t := target.(type) {
 	case *graph.Node:
@@ -148,7 +148,7 @@ func sameProperty(p PropExpr, target Expr, key string) bool {
 func checkPropertyNames(values map[string]any) error {
 	for name, value := range values {
 		if value != nil && !validTokenName(name) {
-			return &TokenNameError{name}
+			return &TokenNameError{name, PropertyToken}
 		}
 	}
 	return nil

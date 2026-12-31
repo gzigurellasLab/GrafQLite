@@ -7,22 +7,36 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
+// CreateTokenParam is the function of the database that saves the name of a
+// label, a relationship type or a property: func(TokenKind, string) error.
+const CreateTokenParam = "__gql.createToken"
+
 // registerSchemaBuiltinsLocked registers the schema and metadata built-ins. Caller holds procMu.
 func registerSchemaBuiltinsLocked() {
 	for _, definition := range []struct {
 		name, argument, description, argumentDescription string
+		kind                                             TokenKind
 	}{
-		{"db.createLabel", "newLabel", "Create a label", "Label name."},
-		{"db.createProperty", "newProperty", "Create a Property", "Property name."},
-		{"db.createRelationshipType", "newRelationshipType", "Create a RelationshipType", "Relationship type name."},
+		{"db.createLabel", "newLabel", "Create a label", "Label name.", LabelToken},
+		{"db.createProperty", "newProperty", "Create a Property", "Property name.", PropertyToken},
+		{"db.createRelationshipType", "newRelationshipType", "Create a RelationshipType", "Relationship type name.", RelationshipTypeToken},
 	} {
-		name := definition.name
 		storeUnlocked(&Procedure{
-			Name: name, Description: definition.description,
+			Name: definition.name, Description: definition.description,
 			Args: []ProcParam{{Name: definition.argument, Type: "STRING", Description: definition.argumentDescription}},
 			Mode: TxWrite, BuiltIn: true,
-			Fn: func(_ *Tx, _ []any) ([][]any, error) {
-				return nil, fmt.Errorf("%s must be invoked through a database query", name)
+			Fn: func(tx *Tx, args []any) ([][]any, error) {
+				name, ok := args[0].(string)
+				if args[0] != nil && !ok {
+					return nil, fmt.Errorf("%s expects a string", definition.name)
+				}
+				if !ok || !validTokenName(name) {
+					return nil, &TokenNameError{args[0], definition.kind}
+				}
+				if create, ok := tx.ContextValue(CreateTokenParam); ok {
+					return nil, create.(func(TokenKind, string) error)(definition.kind, name)
+				}
+				return nil, nil // a graph without a database keeps only the names that it uses
 			},
 		})
 	}

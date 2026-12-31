@@ -94,6 +94,7 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	params[cypher.DatabaseCheckpointParam] = func() error { return d.Checkpoint() }
 	transactionID := d.transactionID(params)
 	params[cypher.DatabaseTransactionIDParam] = transactionID
+	params[cypher.CreateTokenParam] = d.CreateToken
 	params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return d.listLocks(), nil }
 	if _, ok := params["__gql.databaseInfo"]; !ok {
 		params["__gql.databaseInfo"] = map[string]any{
@@ -123,9 +124,6 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	// attempts to route to another database.
 	p[cypher.ResolvedDatabaseParam] = d.databaseName
 	if inputRows == nil {
-		if result, handled, err := d.querySchemaTokenProcedure(src, p); handled {
-			return result, err
-		}
 		if result, handled, err := d.queryVectorIndexProcedure(src, p); handled {
 			return result, err
 		}

@@ -70,7 +70,8 @@ type schemaPart struct{ labels, types, properties []string }
 func (d *DB) schemaHas(matches func(schemaPart) bool) bool {
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
-	if matches(schemaPart{d.tokens.Labels, d.tokens.RelationshipTypes, d.tokens.Properties}) {
+	tokens := d.tokens.names()
+	if matches(schemaPart{tokens.Labels, tokens.RelationshipTypes, tokens.Properties}) {
 		return true
 	}
 	for _, constraint := range d.constraints {

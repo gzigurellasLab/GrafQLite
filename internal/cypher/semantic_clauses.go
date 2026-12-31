@@ -365,6 +365,9 @@ func analyzeClause(s *semScope, c Clause) error {
 					"For example:\n    MATCH (n:Person) WITH collect(n.name) AS names CALL proc(names) YIELD value RETURN value")
 			}
 		}
+		if outs, ok := procOutputs(v.Proc); ok && len(outs) == 0 && isYield(v) {
+			return errorAt(v.at, "42I42", nil, "Cannot yield value from void procedure.")
+		}
 		// An in-query call whose procedure produces output must explicitly YIELD the columns it exposes.
 		outs, _ := procOutputs(v.Proc)
 		if v.InQuery && len(outs) > 0 && len(v.Yields) == 0 && !v.YieldStar {

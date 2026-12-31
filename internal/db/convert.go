@@ -121,11 +121,6 @@ func copyConversionSchema(source, target *DB) error {
 	indexes := clonePropertyIndexes(source.indexes)
 	fulltext := cloneFulltextIndexes(source.fulltext)
 	vector := cloneVectorIndexes(source.vector)
-	tokens := schemaTokens{
-		Labels:            append([]string(nil), source.tokens.Labels...),
-		RelationshipTypes: append([]string(nil), source.tokens.RelationshipTypes...),
-		Properties:        append([]string(nil), source.tokens.Properties...),
-	}
 	graphType := source.graphType
 	source.constraintsMu.RUnlock()
 
@@ -143,7 +138,7 @@ func copyConversionSchema(source, target *DB) error {
 	if err := persistSchemaListTo(target.schemaStore, vectorCatalogName, vector); err != nil {
 		return err
 	}
-	if err := persistSchemaTokens(target.schemaStore, tokens); err != nil {
+	if err := target.tokens.replace(source.tokens.names()); err != nil {
 		return err
 	}
 	if err := persistGraphTypeTo(target.schemaStore, graphType); err != nil {
@@ -154,7 +149,6 @@ func copyConversionSchema(source, target *DB) error {
 	target.indexes = indexes
 	target.fulltext = fulltext
 	target.vector = vector
-	target.tokens = tokens
 	target.graphType = graphType
 	target.catalog = graph.NewIndexCatalog()
 	target.catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes, constraints))
