@@ -78,19 +78,28 @@ func checkNestedParts(clause Clause) error {
 		return checkClauseOrder(value.Clauses)
 	case ConditionalClause:
 		for _, branch := range value.Branches {
-			if err := checkUnions(branch.Query, true); err != nil {
-				return err
-			}
-			if err := checkQueryParts(branch.Query); err != nil {
+			if err := checkBranch(branch.Query); err != nil {
 				return err
 			}
 		}
-		if err := checkUnions(value.Else, true); err != nil {
-			return err
-		}
-		return checkQueryParts(value.Else)
+		return checkBranch(value.Else)
 	}
 	return nil
+}
+
+func checkBranch(branch *Query) error {
+	if branch != nil && branch.Union == nil && branch.NextQuery == nil && len(branch.Clauses) != 0 {
+		if last, ok := branch.Clauses[len(branch.Clauses)-1].(CallClause); ok && isYield(last) && !last.IsShowCommand() {
+			if err := checkClauses(branch.Clauses); err != nil {
+				return err
+			}
+			return checkEachNested(branch.Clauses) // a branch can end with YIELD
+		}
+	}
+	if err := checkUnions(branch, true); err != nil {
+		return err
+	}
+	return checkQueryParts(branch)
 }
 
 func isYield(clause Clause) bool {

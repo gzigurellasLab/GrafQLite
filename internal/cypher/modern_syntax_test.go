@@ -815,6 +815,16 @@ func TestCypher25ConditionalQueryChoosesFirstMatchingBranch(t *testing.T) {
 		{`CYPHER 25 WHEN true THEN { RETURN 5 AS value UNION ALL RETURN 6 AS value } ELSE { RETURN 0 AS value }`, [][]any{{int64(5)}, {int64(6)}}},
 		{`CYPHER 25 { WHEN true THEN RETURN 5 AS value } UNION ALL { WHEN true THEN RETURN 6 AS value }`, [][]any{{int64(5)}, {int64(6)}}},
 		{`CYPHER 25 WHEN null THEN { RETURN 1 AS value }`, nil},
+		{`CYPHER 25 WHEN true THEN UNWIND [1, 2] AS y RETURN y ELSE RETURN 3 AS y`, [][]any{{int64(1)}, {int64(2)}}},
+		{`CYPHER 25 WHEN true THEN MATCH (n) RETURN 1 AS y WHEN true THEN RETURN 2 AS y`, nil},
+		{`CYPHER 25 WHEN false THEN RETURN 1 AS x ELSE UNWIND [1, 2] AS y RETURN y AS x NEXT RETURN sum(x) AS s`, [][]any{{int64(3)}}},
+		{`CYPHER 25 WHEN true THEN LET y = CASE WHEN false THEN 1 ELSE 2 END RETURN y ELSE RETURN 3 AS y`, [][]any{{int64(2)}}},
+		{`CYPHER 25 RETURN COUNT { WHEN true THEN UNWIND [1, 2] AS y RETURN y ELSE RETURN 1 AS y } AS c`, [][]any{{int64(2)}}},
+		{`CYPHER 25 WHEN false THEN RETURN 1 AS x, 2 AS y ELSE RETURN 3 AS y, 4 AS x`, [][]any{{int64(4), int64(3)}}},
+		{`CYPHER 25 WHEN true THEN WITH 1 AS x RETURN * ELSE RETURN 2 AS x`, [][]any{{int64(1)}}},
+		{`CYPHER 25 WHEN true THEN { { RETURN 1 AS x } UNION { RETURN 2 AS x } } ELSE RETURN 1 AS x`, [][]any{{int64(1)}, {int64(2)}}},
+		{`CYPHER 25 WHEN true THEN CALL db.labels() YIELD label ELSE CALL db.labels() YIELD label`, nil},
+		{`CYPHER 25 RETURN 1 AS a NEXT WHEN a = 1 THEN WITH a RETURN a + 1 AS x ELSE RETURN a AS x`, [][]any{{int64(2)}}},
 	}
 	for _, test := range queries {
 		query := mustParse(t, test.query)
@@ -852,7 +862,7 @@ func TestCypher25ConditionalQueryChoosesFirstMatchingBranch(t *testing.T) {
 	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN COLLECT { WHEN true THEN { RETURN 1 AS a, 2 AS b } } AS values`)); err == nil || !strings.Contains(err.Error(), "a single return column") {
 		t.Fatalf("multi-column COLLECT subquery error = %v", err)
 	}
-	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 25 WHEN true THEN { RETURN 1 AS x } ELSE { RETURN 1 AS y }`)); err == nil || !strings.Contains(err.Error(), "same columns") {
+	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 25 WHEN true THEN { RETURN 1 AS x } ELSE { RETURN 1 AS y }`)); err == nil || !strings.Contains(err.Error(), "must have the same return column names") {
 		t.Fatalf("conditional branches with different columns error = %v", err)
 	}
 	writeGraph := graph.New()

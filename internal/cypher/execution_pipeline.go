@@ -3,6 +3,7 @@ package cypher
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -13,6 +14,7 @@ func execConditional(g *graph.Graph, ctx *EvalCtx, params Params, rows []row, co
 	if len(rows) == 0 {
 		return nil, nil
 	}
+	columns := queryColumns(conditional.Branches[0].Query)
 	var output []row
 	for _, input := range rows {
 		var selected *Query
@@ -54,7 +56,7 @@ func execConditional(g *graph.Graph, ctx *EvalCtx, params Params, rows []row, co
 			for _, valuesRow := range final.WireRows() {
 				out := make(row, len(final.Columns))
 				for index, column := range final.Columns {
-					if index < len(valuesRow) {
+					if index < len(valuesRow) && slices.Contains(columns, column) {
 						out[column] = valuesRow[index]
 					}
 				}
@@ -409,7 +411,7 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 
 	if final == nil && len(clauses) > 0 {
 		if conditional, ok := clauses[len(clauses)-1].(ConditionalClause); ok && len(conditional.Branches) > 0 {
-			columns := conditionalQueryOutputNames(conditional.Branches[0].Query)
+			columns := queryColumns(conditional.Branches[0].Query)
 			if len(columns) != 0 {
 				items := make([]ReturnItem, len(columns))
 				for index, column := range columns {

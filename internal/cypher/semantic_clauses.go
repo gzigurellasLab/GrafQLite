@@ -251,9 +251,8 @@ func analyzeClause(s *semScope, c Clause) error {
 	case UnionClause:
 		return analyzeSubqueryUnion(s, v, false)
 	case ConditionalClause:
-		var output []string
-		branches := append([]ConditionalBranch(nil), v.Branches...)
-		for _, branch := range branches {
+		output := queryColumns(v.Branches[0].Query)
+		for _, branch := range v.Branches {
 			if err := checkPredicate(s, branch.Condition); err != nil {
 				return err
 			}
@@ -261,11 +260,8 @@ func analyzeClause(s *semScope, c Clause) error {
 			if err := analyzeQuery(inner, branch.Query, nil); err != nil {
 				return err
 			}
-			names := conditionalQueryOutputNames(branch.Query)
-			if output == nil {
-				output = names
-			} else if !sameOutputNames(output, names) {
-				return fmt.Errorf("cypher: all conditional branches must return the same columns")
+			if err := checkBranchColumns(output, branch.Query, branch.at); err != nil {
+				return err
 			}
 		}
 		if v.Else != nil {
@@ -273,9 +269,8 @@ func analyzeClause(s *semScope, c Clause) error {
 			if err := analyzeQuery(inner, v.Else, nil); err != nil {
 				return err
 			}
-			names := conditionalQueryOutputNames(v.Else)
-			if !sameOutputNames(output, names) {
-				return fmt.Errorf("cypher: all conditional branches must return the same columns")
+			if err := checkBranchColumns(output, v.Else, v.elseAt); err != nil {
+				return err
 			}
 		}
 		s.vars = make(map[string]semVar, len(output))
@@ -615,16 +610,20 @@ func rejectInertAdminClauses(clauses []Clause) error {
 	return rejectInertAdminQuery(&Query{Clauses: clauses})
 }
 
-func sameOutputNames(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
+// checkBranchColumns compares the columns of a branch of WHEN with those of the
+// first one. Their order can differ.
+func checkBranchColumns(first []string, branch *Query, at branchPlace) error {
+	columns := queryColumns(branch)
+	switch {
+	case (len(first) == 0) != (len(columns) == 0):
+		return errorAt(at.query, "42N3A", nil, "42N3A: All conditional queries need to either return rows or update the graph.")
+	case len(first) != len(columns):
+		return errorAt(at.word, "42N3B", nil, "42N3B: All conditional queries must return the same number of columns.")
+	case !slices.Equal(slices.Sorted(slices.Values(first)), slices.Sorted(slices.Values(columns))):
+		return errorAt(at.word, "42N39", []any{"conditional queries"},
+			"42N39: All conditional queries must have the same return column names. Use `AS` to ensure columns have the same name.")
 	}
-	for i := range left {
-		if left[i] != right[i] {
-			return false
-		}
-	}
-	return true
+	return nil
 }
 
 func subqueryOutputNames(clauses []Clause) []string {
@@ -642,17 +641,10 @@ func subqueryOutputNames(clauses []Clause) []string {
 			return names
 		}
 		if conditional, ok := clauses[i].(ConditionalClause); ok && len(conditional.Branches) != 0 {
-			return conditionalQueryOutputNames(conditional.Branches[0].Query)
+			return queryColumns(conditional.Branches[0].Query)
 		}
 	}
 	return nil
-}
-
-func conditionalQueryOutputNames(query *Query) []string {
-	if query == nil {
-		return nil
-	}
-	return subqueryOutputNames(query.Clauses)
 }
 
 // analyzeMatch validates a MATCH clause: bind pattern vars (reuse = filter),

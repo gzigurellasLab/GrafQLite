@@ -41,7 +41,7 @@ func checkUnion(q *Query, continued bool) error {
 }
 
 func differentColumns(at sourceOffset) error {
-	return errorAt(at, "42N39", nil, "All sub queries in an UNION must have the same return column names")
+	return errorAt(at, "42N39", []any{"UNION subqueries"}, "All sub queries in an UNION must have the same return column names")
 }
 
 func returnsNothing(union *Query) bool {

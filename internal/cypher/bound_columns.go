@@ -37,7 +37,7 @@ func columnsAfter(columns []string, clause Clause) []string {
 		}
 		columns = appendUniqueColumn(columns, clause.ReportStatus)
 	case ConditionalClause:
-		return conditionalQueryOutputNames(clause.Branches[0].Query)
+		return queryColumns(clause.Branches[0].Query)
 	case ReturnClause:
 		return projectionOutCols(clause.Projection, columns)
 	case WithClause:
@@ -60,4 +60,22 @@ func subqueryColumns(clauses []Clause) []string {
 		columns = columnsAfter(columns, clause)
 	}
 	return columns
+}
+
+// queryColumns returns the columns of a branch of WHEN, none for one that
+// returns no rows.
+func queryColumns(query *Query) []string {
+	switch {
+	case query.NextQuery != nil:
+		return queryColumns(query.NextQuery)
+	case query.UnionLeft != nil:
+		return queryColumns(query.UnionLeft)
+	case len(query.Clauses) == 0:
+		return nil
+	}
+	switch query.Clauses[len(query.Clauses)-1].(type) {
+	case ReturnClause, ConditionalClause:
+		return subqueryColumns(query.Clauses)
+	}
+	return nil
 }
