@@ -1,0 +1,230 @@
+package cypher
+
+import (
+	"maps"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+)
+
+// An earlyCondition is a part of the WHERE of a MATCH that can drop rows before
+// all patterns are matched. The WHERE still checks the rows that remain.
+type earlyCondition struct {
+	expression Expr
+	variables  map[string]bool
+}
+
+// earlyConditions returns the parts of a WHERE that read only properties,
+// parameters and literals, so that a check more or less changes nothing.
+func earlyConditions(where Expr) []earlyCondition {
+	var conditions []earlyCondition
+	for _, part := range conjuncts(where) {
+		variables := map[string]bool{}
+		if readsOnlyProperties(part, variables) && len(variables) > 0 {
+			conditions = append(conditions, earlyCondition{part, variables})
+		}
+	}
+	return conditions
+}
+
+// readsOnlyProperties adds the variables of the expression.
+func readsOnlyProperties(expression Expr, variables map[string]bool) bool {
+	switch value := expression.(type) {
+	case LitExpr, ParamExpr:
+		return true
+	case VarExpr:
+		variables[value.Name] = true
+		return true
+	case PropExpr:
+		variable, ok := value.Target.(VarExpr)
+		return ok && readsOnlyProperties(variable, variables)
+	case HasLabelExpr:
+		variables[value.Var] = true
+		return true
+	case BinExpr:
+		return readsOnlyProperties(value.L, variables) && readsOnlyProperties(value.R, variables)
+	case UnExpr:
+		return readsOnlyProperties(value.X, variables)
+	case ListExpr:
+		for _, element := range value.Elems {
+			if !readsOnlyProperties(element, variables) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func (c earlyCondition) bound(r row) bool {
+	for name := range c.variables {
+		if _, bound := r[name]; !bound {
+			return false
+		}
+	}
+	return true
+}
+
+// allows reports whether the WHERE can accept the row. An error counts as
+// true: the WHERE reports it if it gets that far.
+func (c earlyCondition) allows(ctx *EvalCtx, r row) bool {
+	value, err := evalExpr(r, ctx, c.expression)
+	if err != nil {
+		return true
+	}
+	truth, err := boolVal(value)
+	return err != nil || truth
+}
+
+// filterEarly drops the rows that the WHERE cannot accept, by the conditions
+// whose variables have a value now and had none in the earlier row.
+func filterEarly(ctx *EvalCtx, conditions []earlyCondition, frames []matchFrame, earlier row) ([]matchFrame, error) {
+	if len(frames) == 0 {
+		return frames, nil
+	}
+	conditions = newlyBound(conditions, frames[0].r, earlier)
+	if len(conditions) == 0 {
+		return frames, nil
+	}
+	kept := frames[:0]
+	for _, frame := range frames {
+		if err := ctx.checkCancelled(); err != nil {
+			return nil, err
+		}
+		if allAllow(ctx, conditions, frame.r) {
+			kept = append(kept, frame)
+		}
+	}
+	return kept, nil
+}
+
+func newlyBound(conditions []earlyCondition, now, earlier row) []earlyCondition {
+	var found []earlyCondition
+	for _, condition := range conditions {
+		if condition.bound(now) && !condition.bound(earlier) {
+			found = append(found, condition)
+		}
+	}
+	return found
+}
+
+func allAllow(ctx *EvalCtx, conditions []earlyCondition, r row) bool {
+	for _, condition := range conditions {
+		if !condition.allows(ctx, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// joinIndependentNode matches a pattern of one new node once for all rows, and
+// combines the rows with the nodes by an equality of the WHERE if there is one.
+func joinIndependentNode(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pattern, conditions []earlyCondition) ([]matchFrame, bool, error) {
+	if len(rows) < 2 || pattern.PathVar != "" || pattern.PathMode != "" || pattern.PathSelector != "" ||
+		pattern.Prefix != nil || pattern.Quantified != nil || pattern.Where != nil || len(pattern.Elements) != 1 {
+		return nil, false, nil
+	}
+	node, ok := pattern.Elements[0].(NodeElem)
+	if !ok || node.Where != nil || len(node.DynamicLabels) != 0 || node.LabelExpr != nil && labelExprIsDynamic(*node.LabelExpr) ||
+		node.Var != "" && ctx.candidatesDependOnRow(node.Var) {
+		return nil, false, nil
+	}
+	for _, value := range node.Props {
+		if !authorizationConstantExpr(value) {
+			return nil, false, nil
+		}
+	}
+	for _, input := range rows {
+		if _, bound := input[node.Var]; bound {
+			return nil, false, nil
+		}
+	}
+	nodes, err := matchPattern(g, ctx, []row{{}}, pattern)
+	if err != nil {
+		return nil, true, err
+	}
+	if nodes, err = filterEarly(ctx, conditions, nodes, nil); err != nil || len(nodes) == 0 {
+		return nil, true, err
+	}
+	combined := cloneRow(rows[0])
+	maps.Copy(combined, nodes[0].r)
+	conditions = newlyBound(conditions, combined, rows[0])
+	conditions = newlyBound(conditions, combined, nodes[0].r)
+	partners := partnersByEquality(ctx, conditions, nodes, node.Var)
+	var frames []matchFrame // can be too many for the memory
+	checked := 0
+	for _, input := range rows {
+		for _, candidate := range partners(input) {
+			if checked++; checked%100 == 1 {
+				if err := ctx.checkCancelled(); err != nil {
+					return nil, true, err
+				}
+			}
+			merged := cloneRow(input)
+			maps.Copy(merged, candidate.r)
+			if allAllow(ctx, conditions, merged) {
+				frames = append(frames, matchFrame{r: merged, path: candidate.path})
+			}
+		}
+	}
+	return frames, true, nil
+}
+
+// partnersByEquality returns the function that finds the nodes for a row. It
+// uses a condition such as node.x = other.y if all values are numbers, strings
+// or booleans; otherwise every node can belong to every row.
+func partnersByEquality(ctx *EvalCtx, conditions []earlyCondition, nodes []matchFrame, variable string) func(row) []matchFrame {
+	all := func(row) []matchFrame { return nodes }
+	for _, condition := range conditions {
+		equality, ok := condition.expression.(BinExpr)
+		if !ok || equality.Op != "=" {
+			continue
+		}
+		own, other := equality.L, equality.R
+		if ownVariables := referencedVariables(own); !ownVariables[variable] {
+			own, other = other, own
+		}
+		if variables := referencedVariables(own); len(variables) != 1 || !variables[variable] || referencedVariables(other)[variable] {
+			continue
+		}
+		table := map[any][]matchFrame{}
+		simple := true
+		for _, node := range nodes {
+			key, ok := equalityKey(ctx, node.r, own)
+			if !ok {
+				simple = false
+				break
+			}
+			if key != nil {
+				table[key] = append(table[key], node)
+			}
+		}
+		if !simple {
+			continue
+		}
+		return func(input row) []matchFrame {
+			if key, ok := equalityKey(ctx, input, other); ok {
+				return table[key]
+			}
+			return nodes
+		}
+	}
+	return all
+}
+
+// equalityKey returns the same key for values that are equal, nil for null,
+// and false for a value of another kind or an error.
+func equalityKey(ctx *EvalCtx, r row, expression Expr) (key any, ok bool) {
+	value, err := evalExpr(r, ctx, expression)
+	if err != nil {
+		return nil, false
+	}
+	switch value := value.(type) {
+	case nil, bool, string, float64:
+		return value, true
+	case int64:
+		return float64(value), true
+	default:
+		return nil, false
+	}
+}
