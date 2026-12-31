@@ -3,6 +3,7 @@ package cypher
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
@@ -48,9 +49,21 @@ func shortMonth(text string) error {
 		"(e.g. 2015-02) and ordinal dates three digits (e.g. 2015-032).\n\"%s\"\n ^", text)), "22007", "22N35", text)
 }
 
+// unknownZone is the error for a name without a time zone. It shows where the
+// longest part at the start ends that is a zone.
 func unknownZone(name string) error {
-	return describeError(syntaxError(fmt.Errorf("cypher: Invalid value for TimeZone: Text '%[1]s' could not be parsed at index 0\n\"%[1]s\"\n ^", name)),
-		"22000", "22N11", name)
+	text, known := strings.ReplaceAll(name, " ", "_"), 0
+	for end := len(text) - 1; end > 0 && known == 0; end-- {
+		if knownZone(text[:end]) != nil {
+			known = end
+		}
+	}
+	problem := " at index 0"
+	if known != 0 {
+		problem = fmt.Sprintf(", unparsed text found at index %d", known)
+	}
+	return describeError(syntaxError(fmt.Errorf("cypher: Invalid value for TimeZone: Text '%s' could not be parsed%s\n\"%s\"\n%s^",
+		text, problem, text, strings.Repeat(" ", utf8.RuneCountInString(text[:known])+1))), "22000", "22N11", name)
 }
 
 // missingField is the error for a map without a field that the others need.
