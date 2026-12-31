@@ -169,6 +169,7 @@ var conditions = map[string]condition{
 	"50N11": {processing, "constraint creation failed", "Unable to create '%s'."},
 	"50N12": {processing, "constraint drop failed", "Unable to drop '%s'."},
 	"51N26": {"system configuration or operation exception", "not supported in this version", "%s is not available. This implementation of Cypher does not support %s."},
+	"51N72": {"system configuration or operation exception", "memory pool out of memory", "Failed to allocate memory in a memory pool."},
 	"51N65": {"system configuration or operation exception", "vector index dimensionality mismatch", "Vector index `%s` has a configured dimensionality of %d, but the provided vector has a dimension %d."},
 	"52N02": {procedure, "procedure execution client error", "Execution of the procedure %s() failed due to a client error."},
 	"52N16": {procedure, "invalid procedure argument list", "Invalid arguments to procedure."},

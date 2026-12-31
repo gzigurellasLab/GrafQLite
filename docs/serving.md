@@ -15,6 +15,14 @@ The server listens on `127.0.0.1:7687` by default. It exposes the
 Neo4j-oriented Bolt surface used by the official Python and JavaScript driver
 checks.
 
+## Memory
+
+A query that needs more memory than the machine has fails with
+`Neo.TransientError.General.MemoryPoolOutOfMemoryError`, and the server goes
+on. The limit is the memory of the machine or container, less a quarter of it
+or 4 GiB, whichever is smaller. Set `GOMEMLIMIT` (for example `GOMEMLIMIT=2GiB`)
+for a lower limit. On systems other than Linux only `GOMEMLIMIT` sets a limit.
+
 ## Web editor
 
 Start the database with the browser editor enabled:

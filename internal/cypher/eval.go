@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 )
 
 // row is one set of variable bindings, mapping variable names to values.
@@ -360,6 +361,7 @@ var ErrQueryTerminated = errors.New("cypher: query terminated")
 // EvalCtx carries state needed to evaluate expressions: the graph (for
 // pattern comprehension) and query parameters.
 type EvalCtx struct {
+	checks                             int // calls of checkCancelled
 	g                                  *graph.Graph
 	params                             Params
 	outer                              row // the variables that a subquery keeps, see keptVariables
@@ -732,11 +734,16 @@ func boolInt64(value bool) int64 {
 	return 0
 }
 
+// checkCancelled returns an error if the query must stop: the user has
+// cancelled it, or the memory is almost full.
 func (c *EvalCtx) checkCancelled() error {
 	if token, ok := c.params["__gql.cancel"].(Cancellation); ok && token.IsCancelled() {
 		return ErrQueryTerminated
 	}
-	return nil
+	if c.checks++; c.checks%16 != 0 {
+		return nil
+	}
+	return memlimit.Check()
 }
 
 // argBuf returns a reusable argument scratch slice at the given call depth, growing it only when needed. Callers fill every element

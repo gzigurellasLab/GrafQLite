@@ -28,6 +28,7 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/gzigurellasLab/GrafQLite/internal/mcpserver"
+	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 	"github.com/gzigurellasLab/GrafQLite/internal/webserver"
 )
 
@@ -355,6 +356,7 @@ func cmdMemoryMCP(args []string) {
 // cmdServe opens the database and serves it over the Bolt wire protocol on a TCP port,
 // compatible with standard neo4j drivers (e.g. bolt://localhost:<port>).
 func cmdServe(args []string) {
+	memlimit.Start()
 	needAtLeastArgs(args, 1)
 	dbPath := args[0]
 	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile, err := parseServeOptions(args[1:])
@@ -467,6 +469,7 @@ func validateWebSecurity(listen string) error {
 // Each immediate subdirectory is opened as a database; gql is created as the
 // default when absent. Network and authentication options mirror serve.
 func cmdServeRoot(args []string) {
+	memlimit.Start()
 	needAtLeastArgs(args, 1)
 	root := args[0]
 	port, listen, user, password, readerUser, readerPassword, writerUser, writerPassword, certFile, keyFile, err := parseServeOptions(args[1:])

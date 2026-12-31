@@ -12,6 +12,7 @@ import (
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
@@ -401,6 +402,9 @@ func boltErrorCode(err error) string {
 	var call *cypher.CallError
 	if errors.As(err, &call) {
 		return "Neo.ClientError.Procedure.ProcedureCallFailed"
+	}
+	if errors.As(err, new(*memlimit.Error)) {
+		return "Neo.TransientError.General.MemoryPoolOutOfMemoryError"
 	}
 	if errors.Is(err, storage.ErrConflict) {
 		return "Neo.TransientError.Transaction.Outdated" // drivers run the transaction again
