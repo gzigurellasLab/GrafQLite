@@ -1133,7 +1133,9 @@ func (p *parser) parseCall(name string) (Expr, error) {
 			var err error
 			if lower == "normalize" && len(call.Args) == 1 {
 				a, err = p.parseNormalForm()
-			} else if (metricArgument || coordinateTypeArgument) && (p.at(tIdent) || p.at(tKeyword)) {
+			} else if coordinateTypeArgument && (p.at(tIdent) || p.at(tKeyword)) {
+				a, err = p.parseCoordinateType()
+			} else if metricArgument && (p.at(tIdent) || p.at(tKeyword)) {
 				a = LitExpr{Val: strings.ToUpper(p.next().text)}
 			} else {
 				a, err = p.parseExpr()

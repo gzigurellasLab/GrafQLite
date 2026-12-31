@@ -66,6 +66,7 @@ var conditions = map[string]condition{
 	"42I28": {syntax, "invalid use of importing WITH", "Importing WITH can consist only of direct references to outside variables. '%s' is not allowed."},
 	"42I37": {syntax, "invalid use of RETURN *", "'RETURN *' is not allowed when there are no variables in scope."},
 	"42I43": {syntax, "invalid use of YIELD *", "'YIELD *' can only be used with a standalone procedure call."},
+	"42I53": {syntax, "unsupported coordinate type", "Unknown coordinate type: '%s'."},
 	"42N08": {syntax, "no such procedure", "The procedure %s() was not found. Verify that the spelling is correct."},
 	"42I18": {syntax, "reference to non-grouping sub-expression", "The expression contains a non-grouping sub-expression %s. In an aggregating context only grouping sub-expressions and constants are allowed."},
 	"42I24": {syntax, "invalid use of aggregate function", "Aggregate expression '%s' is not allowed in this context."},
