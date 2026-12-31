@@ -1,14 +1,15 @@
 package vectordb
 
 import (
-	"container/heap"
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -117,7 +118,7 @@ func (ix *Index) Add(id uint64, v []float32) {
 	nbrs := make([][]uint64, lv)
 	for l := 0; l < lv; l++ {
 		cands := ix.searchLayerLocked(ix.entryIDs(), v, l, ix.cfg.EfConstruction)
-		nbrs[l] = ix.selectNeighbors(v, filterByLevel(cands, ix.levels, l), ix.maxM(l))
+		nbrs[l] = nearest(filterByLevel(cands, ix.levels, l), ix.maxM(l))
 	}
 	ix.levels[nid] = lv
 	ix.neighbors[nid] = nbrs
@@ -201,92 +202,54 @@ func (ix *Index) Rebuild() {
 
 	cfg := ix.cfg.withDefaults()
 	ml := 1 / math.Log(float64(cfg.M))
-	getVec := func(id uint64) []float32 { v, _ := snap[id-1]; return v } // id is an internal node id (external entity id + 1)
-
-	levels := make(map[uint64]int, len(snap))
-	neighbors := make(map[uint64][][]uint64, len(snap))
-	entry, maxLevel := uint64(0), -1
+	extIDs := slices.Sorted(maps.Keys(snap))
+	build := newBuilder(cfg, extIDs, snap)
 
 	// Build from a deterministic pseudo-random insertion order rather than sorted or map order. Sequential-insertion HNSW quality is
 	// highly order-sensitive: sorted (id-clustered) order yields a weakly-connected graph and poor recall, while random order gives the
 	// well-connected topology HNSW expects. The seeded generator keeps the result reproducible for a given store (and independent of
-	// Go's per-process map iteration randomness). Internal node ids are offset by one so the absent sentinel (0) can never equal a real
-	// entity; `nids` is that randomised build order over internal node ids.
-	extIDs := make([]uint64, 0, len(snap))
-	for id := range snap {
-		extIDs = append(extIDs, id)
+	// Go's per-process map iteration randomness).
+	order := make([]uint64, len(extIDs))
+	for i := range order {
+		order[i] = uint64(i) + 1
 	}
-	sort.Slice(extIDs, func(i, j int) bool { return extIDs[i] < extIDs[j] })
-	nids := make([]uint64, len(extIDs))
-	for i, id := range extIDs {
-		nids[i] = id + 1
-	}
-	for i := len(nids) - 1; i > 0; i-- { // Fisher–Yates with the seeded generator → stable random build order
+	for i := len(order) - 1; i > 0; i-- { // Fisher–Yates with the seeded generator → stable random build order
 		j := ix.rng.IntN(i + 1)
-		nids[i], nids[j] = nids[j], nids[i]
+		order[i], order[j] = order[j], order[i]
 	}
-
-	// Bulk builds use the configured efConstruction as their candidate window (clamped to the store size). The search path — with its
-	// per-layer bounded descent — is what carries recall, so no extra build width is needed and Rebuild stays O(n·efConstruction).
-	bulkEf := cfg.EfConstruction
-	if bulkEf > len(snap) {
-		bulkEf = len(snap)
-	}
-
-	for _, nid := range nids {
-		v := snap[nid-1]
-		lv := int(math.Floor(-math.Log(posRand(ix.rng.Float64()))*ml)) + 1
+	for _, id := range order {
 		const capLevel = 32
-		if lv > capLevel {
-			lv = capLevel
-		}
-		nbrs := make([][]uint64, lv)
-		for l := 0; l < lv; l++ {
-			cands := searchLayerStatic(entry, maxLevel, v, l, bulkEf, func(id uint64, layer int) []uint64 { return neighborAt(neighbors, id, layer) }, getVec, cfg.Metric)
-			nbrs[l] = selectNeighborsBy(v, filterByLevel(cands, levels, l), ix.maxM(l), getVec, cfg.Metric)
-		}
-		levels[nid] = lv
-		neighbors[nid] = nbrs
-
-		// Back-links: make each selected neighbor point back at nid on their shared layers, pruning to capacity. Without these the
-		// build degenerates into an insertion-order DAG where later nodes are unreachable from the entry point.
-		for l := 0; l < lv; l++ {
-			for _, nb := range nbrs[l] {
-				if levels[nb] <= l || containsID(neighbors[nb][l], nid) {
-					continue
-				}
-				nbv := getVec(nb)
-				list := append(neighbors[nb][l], nid)
-				if len(list) > ix.maxM(l) {
-					scored := make([]idDist, len(list))
-					for i, x := range list {
-						scored[i] = idDist{id: x, d: Distance(cfg.Metric, nbv, getVec(x))}
-					}
-					list = selectNeighborsBy(nbv, scored, ix.maxM(l), getVec, cfg.Metric)
-				}
-				neighbors[nb][l] = list
-			}
-		}
-
-		if lv-1 > maxLevel {
-			maxLevel = lv - 1
-			entry = nid
-		}
+		build.insert(id, min(int(math.Floor(-math.Log(posRand(ix.rng.Float64()))*ml))+1, capLevel))
 	}
 
 	ix.cfg = cfg
 	ix.ml = ml
-	ix.levels = levels
-	ix.neighbors = neighbors
+	ix.levels = make(map[uint64]int, len(snap))
+	ix.neighbors = make(map[uint64][][]uint64, len(snap))
 	ix.tombstone = make(map[uint64]struct{})
-	ix.entry = entry
-	ix.maxLevel = maxLevel
-	ix.count = len(snap)
+	ix.entry, ix.maxLevel, ix.count = 0, build.maxLevel, len(snap)
+	// Internal node ids are offset by one so the absent sentinel (0) can never equal a real entity.
+	nodeID := func(id uint64) uint64 { return extIDs[id-1] + 1 }
+	if build.entry != 0 {
+		ix.entry = nodeID(build.entry)
+	}
+	for id, layers := range build.neighbors[1:] {
+		for _, list := range layers {
+			for i, neighbor := range list {
+				list[i] = nodeID(neighbor)
+			}
+		}
+		ix.levels[extIDs[id]+1], ix.neighbors[extIDs[id]+1] = len(layers), layers
+	}
+	for i, id := range order {
+		order[i] = nodeID(id)
+	}
 
 	// Defensive guarantee every vector is reachable by search (re-attach any node still orphaned after the build). With correct
-	// back-links this is a no-op; kept as a safety net for degenerate topologies. Reuses the `nids` slice built above (internal space).
-	ix.repairConnectivity(getVec, nids)
+	// back-links this is a no-op; kept as a safety net for degenerate topologies.
+	ix.repairConnectivity(func(id uint64) []float32 { return snap[id-1] }, order)
 }
+
 func (ix *Index) forwardReachable() map[uint64]bool {
 	reach := make(map[uint64]bool, ix.count)
 	if ix.entry == 0 {
@@ -423,26 +386,33 @@ func (ix *Index) entryIDs() []uint64 {
 	return []uint64{ix.entry}
 }
 
-// selectNeighbors picks up to m neighbors from cands ranked by distance to v (closest first). This is a practical subset of the
-// HNSW diversity heuristic: it keeps recall high while staying cheap.
-func (ix *Index) selectNeighbors(v []float32, cands []idDist, m int) []uint64 {
-	return selectNeighborsBy(v, cands, m, ix.storeVecLocked, ix.cfg.Metric)
-}
-
 // pruneLocked re-scores a raw neighbor-ID list against v and keeps the m closest, used to cap reverse-links at capacity.
 func (ix *Index) pruneLocked(v []float32, ids []uint64, m int) []uint64 {
 	scored := make([]idDist, len(ids))
 	for i, id := range ids {
 		scored[i] = idDist{id: id, d: Distance(ix.cfg.Metric, v, ix.storeVecLocked(id))}
 	}
-	return selectNeighborsBy(v, scored, m, ix.storeVecLocked, ix.cfg.Metric)
+	return nearest(scored, m)
 }
 
 // searchLayerLocked descends from the top layer to `level`, greedily following the closest node, then runs a bounded best-first
 // expansion at `level` with candidate width ef. It returns up to ef entities nearest-first (closest first). Callers hold ix.mu and
 // filter tombstones out of the result; entryIDs seeds the descent and must be non-empty.
 func (ix *Index) searchLayerLocked(entryIDs []uint64, query []float32, level int, ef int) []idDist {
-	return searchLayerStatic(ix.entry, ix.maxLevel, query, level, ef, func(id uint64, layer int) []uint64 { return neighborAt(ix.neighbors, id, layer) }, ix.storeVecLocked, ix.cfg.Metric)
+	seen := make(map[uint64]struct{}, ef*2)
+	search := layerSearch{
+		neighbors: func(id uint64, layer int) []uint64 { return neighborAt(ix.neighbors, id, layer) },
+		distance:  func(id uint64) float64 { return Distance(ix.cfg.Metric, query, ix.storeVecLocked(id)) },
+		forget:    func() { clear(seen) },
+		visit: func(id uint64) bool {
+			if _, ok := seen[id]; ok {
+				return false
+			}
+			seen[id] = struct{}{}
+			return true
+		},
+	}
+	return search.run(ix.entry, ix.maxLevel, level, ef)
 }
 
 // --------------------------------------------------------------------------- pure helpers (no index state; shared by Rebuild)
@@ -462,78 +432,16 @@ func neighborAt(neighbors map[uint64][][]uint64, id uint64, layer int) []uint64 
 	return nil
 }
 
-// searchLayerStatic is the stateless core of HNSW search. It descends from entry (the topmost node at maxLevel) down to `level`
-// and returns up to ef entities nearest-first, scoring with metric and resolving vectors via vec. neighbors(id) yields id's
-// adjacency list on the target layer for expansion during descent/expansion.
-func searchLayerStatic(entry uint64, maxLevel int, query []float32, level int, ef int, neighbors func(id uint64, layer int) []uint64, vec func(uint64) []float32, metric Metric) []idDist {
-	if entry == 0 || ef <= 0 {
-		return nil
+// nearest returns the up to m nearest nodes, the nearest first.
+func nearest(nodes []idDist, m int) []uint64 {
+	if len(nodes) > m {
+		nodes = append([]idDist(nil), nodes...)
+		sortByIDDistance(nodes)
+		nodes = nodes[:m]
 	}
-
-	// bestFirstOnLayer runs a bounded best-first search on one layer seeded from seedID and returns up to ef nearest hits (nearest first). It is the standard HNSW expansion: keep an ef-sized window of closest seen nodes, expanding the closest unexpanded node until no closer candidate remains.
-	bestFirstOnLayer := func(l int, seedID uint64) []idDist {
-		candidates := &minPQ{} // min-heap by distance: closest to expand next
-		results := &maxPQ{}    // max-heap by distance, bounded to ef: farthest on top for eviction
-		member := make(map[uint64]struct{}, ef*2)
-		push := func(id uint64, d float64) {
-			if _, seen := member[id]; seen {
-				return
-			}
-			member[id] = struct{}{}
-			heap.Push(candidates, idDist{id: id, d: d})
-			heap.Push(results, idDist{id: id, d: d})
-			if results.Len() > ef {
-				heap.Pop(results) // evict the farthest to keep the window at ef
-			}
-		}
-		push(seedID, Distance(metric, query, vec(seedID)))
-		for candidates.Len() > 0 {
-			c := heap.Pop(candidates).(idDist)
-			if results.Len() == ef && c.d >= results.Peek().d {
-				break // everything left is farther than our best-ef window: no closer candidate remains
-			}
-			nbrs := neighbors(c.id, l)
-			for _, nb := range nbrs {
-				push(nb, Distance(metric, query, vec(nb)))
-			}
-		}
-		out := make([]idDist, results.Len())
-		for i := range out {
-			out[i] = heap.Pop(results).(idDist) // pops farthest-first → reverse into nearest-first below
-		}
-		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-			out[i], out[j] = out[j], out[i]
-		}
-		return out
-	}
-
-	// Bounded descent through each layer above the target: on every upper layer keep an ef-window (not just a single greedy node) so search lands in the right region before the final expansion. A pure single-node greedy walk can strand search in a local minimum and cap recall; per-layer candidate windows are what give HNSW its accuracy at a given M/ef.
-	cur := entry
-	for l := maxLevel; l > level && cur != 0; l-- {
-		w := bestFirstOnLayer(l, cur)
-		if len(w) == 0 {
-			break
-		}
-		cur = w[0].id // closest on this layer becomes the entry into the next one down
-	}
-
-	return bestFirstOnLayer(level, cur)
-}
-
-// selectNeighborsBy picks up to m neighbor IDs from cands ranked by distance to v (closest first).
-func selectNeighborsBy(v []float32, cands []idDist, m int, vec func(uint64) []float32, metric Metric) []uint64 {
-	if len(cands) <= m {
-		out := make([]uint64, len(cands))
-		for i, cd := range cands {
-			out[i] = cd.id
-		}
-		return out
-	}
-	sorted := append([]idDist(nil), cands...)
-	sortByIDDistance(sorted)
-	out := make([]uint64, m)
-	for i := 0; i < m; i++ {
-		out[i] = sorted[i].id
+	out := make([]uint64, len(nodes))
+	for i, node := range nodes {
+		out[i] = node.id
 	}
 	return out
 }
@@ -563,33 +471,6 @@ func containsID(list []uint64, id uint64) bool {
 	}
 	return false
 }
-
-// --------------------------------------------------------------------------- priority queues (container/heap adapters)
-
-type idDist struct {
-	id uint64
-	d  float64
-}
-
-// minPQ is a binary min-heap over idDist with the closest element on top.
-type minPQ []idDist
-
-func (q minPQ) Len() int           { return len(q) }
-func (q minPQ) Less(i, j int) bool { return q[i].d < q[j].d }
-func (q minPQ) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
-func (q *minPQ) Push(x any)        { *q = append(*q, x.(idDist)) }
-func (q *minPQ) Pop() any          { old := *q; n := len(old); it := old[n-1]; *q = old[:n-1]; return it }
-func (q minPQ) Peek() idDist       { return q[0] }
-
-// maxPQ is a binary max-heap over idDist with the farthest element on top.
-type maxPQ []idDist
-
-func (q maxPQ) Len() int           { return len(q) }
-func (q maxPQ) Less(i, j int) bool { return q[i].d > q[j].d }
-func (q maxPQ) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
-func (q *maxPQ) Push(x any)        { *q = append(*q, x.(idDist)) }
-func (q *maxPQ) Pop() any          { old := *q; n := len(old); it := old[n-1]; *q = old[:n-1]; return it }
-func (q maxPQ) Peek() idDist       { return q[0] }
 
 // --------------------------------------------------------------------------- persistence (topology only)
 
