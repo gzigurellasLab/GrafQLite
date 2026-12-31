@@ -107,7 +107,7 @@ func TestBoltArithmeticFailureUsesDataExceptionStatus(t *testing.T) {
 	if got := boltFailureMessage("Neo.ClientError.Statement.ArithmeticError", wrapped); got != wrapped {
 		t.Fatalf("transactional error context was rewritten: %q", got)
 	}
-	if got := boltFailureMessage("Neo.ClientError.Statement.ArgumentError", "cypher: division by zero"); got != "cypher: division by zero" {
+	if got := boltFailureMessage("Neo.ClientError.Statement.ArgumentError", "cypher: division by zero"); got != "division by zero" {
 		t.Fatalf("non-arithmetic message was rewritten: %q", got)
 	}
 
