@@ -56,7 +56,6 @@ func TestDurationPatternFailuresAndCypherCall(t *testing.T) {
 	for _, test := range []struct {
 		input, pattern string
 	}{
-		{"1", ""},
 		{"1", "'unterminated"},
 		{"abc", "h"},
 		{"1", "h 'hours'"},
@@ -146,6 +145,46 @@ func TestDurationPatternCatalogSignature(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("duration() is missing from the Cypher %s catalog", test.version)
+		}
+	}
+}
+
+// The results are those of Neo4j 2026.11.
+func TestDurationPatternsWithOtherText(t *testing.T) {
+	for _, test := range []struct{ input, pattern, want string }{
+		{"P1D", "PdD", "P1D"},
+		{"PT1H", "PTHH", "PT1H"},
+		{"1h", "hh", "PT1H"},
+		{"1E", "dE", "P1D"},
+		{"1x2", "dxh", "P1DT2H"},
+		{"1é", "dé", "P1D"},
+		{"abc1", "abcd", "P1D"},
+		{"G", "G", "PT0S"},
+		{"1", "", "PT0S"},
+		{"1", "''d", "P1D"},
+		{"1y", "uy", "P1Y"},
+		{"1", "dD", "P1D"},
+		{"1 ", "d", "P1D"},
+		{"1:2:3.5", "h:m:s.SSS", "PT1H2M3.5S"},
+		{"1.05", "s.S", "PT1.05S"},
+		{"5", "nnn", "PT0.5S"},
+		{"1.1234567891", "s.S", "PT2.234567891S"},
+	} {
+		query := mustParse(t, "CYPHER 25 RETURN toString(duration($input, $pattern))")
+		result, err := ExecParams(graph.New(), query, map[string]any{"input": test.input, "pattern": test.pattern})
+		if err != nil {
+			t.Errorf("duration(%q, %q): %v", test.input, test.pattern, err)
+		} else if result.Rows[0][0] != test.want {
+			t.Errorf("duration(%q, %q) = %v, want %s", test.input, test.pattern, result.Rows[0][0], test.want)
+		}
+	}
+	for _, test := range []struct{ input, pattern string }{
+		{"2020", "j"}, {"1", "dx"}, {"1 day", "d day"}, {"1y2", "yd"}, {"", "d"},
+	} {
+		query := mustParse(t, "CYPHER 25 RETURN duration($input, $pattern)")
+		_, err := ExecParams(graph.New(), query, map[string]any{"input": test.input, "pattern": test.pattern})
+		if err == nil || !strings.Contains(err.Error(), "does not match input") {
+			t.Errorf("duration(%q, %q): %v", test.input, test.pattern, err)
 		}
 	}
 }
