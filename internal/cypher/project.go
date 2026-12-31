@@ -794,8 +794,16 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 			if count == 0 {
 				return nil, nil
 			}
-			average, _, err := durationScale(duration, int64(count), true)
-			return average, err
+			scaled, _, err := durationScale(duration, int64(count), true)
+			average, ok := scaled.(DurationValue)
+			if err != nil || !ok {
+				return scaled, err
+			}
+			if average.Seconds > 0 { // Neo4j leaves negative seconds as they are
+				average.Days += average.Seconds / secondsPerDay
+				average.Seconds %= secondsPerDay
+			}
+			return average, nil
 		}
 		nums, err := expandNumeric(call.Name, acc.values)
 		if err != nil {
@@ -804,11 +812,7 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 		if len(nums) == 0 {
 			return nil, nil
 		}
-		var sum float64
-		for _, f := range nums {
-			sum += f
-		}
-		return sum / float64(len(nums)), nil
+		return meanOf(nums), nil
 	case "min", "max":
 		if len(acc.values) == 0 {
 			return nil, nil
@@ -835,16 +839,7 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 		if len(nums) == 1 {
 			return 0.0, nil // also for an infinite number
 		}
-		var mean float64
-		for _, f := range nums {
-			mean += f
-		}
-		mean /= float64(len(nums))
-		var sumSq float64
-		for _, f := range nums {
-			d := f - mean
-			sumSq += d * d
-		}
+		sumSq := squaredDifferences(nums)
 		// stdev = sample (n-1), stdevp = population (n).
 		denom := len(nums)
 		if call.Name == "stdev" || call.Name == "stdev_samp" {
@@ -890,6 +885,37 @@ func aggregateDurationValues(function string, values []any) (DurationValue, int,
 		count++
 	}
 	return total, count, foundDuration, nil
+}
+
+// meanOf returns the mean of the numbers. It updates the mean with each number,
+// as Neo4j does, so the results have the same digits and the sum of large
+// numbers does not overflow.
+func meanOf(numbers []float64) float64 {
+	var mean float64
+	for i, number := range numbers {
+		count := float64(i + 1)
+		difference := number - mean
+		switch {
+		case math.IsInf(mean, 0):
+			mean += number
+		case math.IsInf(difference, 0) && !math.IsInf(number, 0):
+			mean += number/count - mean/count
+		default:
+			mean += float64(difference / count)
+		}
+	}
+	return mean
+}
+
+// squaredDifferences returns the sum of the squared differences from the mean.
+func squaredDifferences(numbers []float64) float64 {
+	var mean, squares float64
+	for i, number := range numbers {
+		difference := number - mean
+		mean += float64(difference / float64(i+1))
+		squares += float64(difference * (number - mean))
+	}
+	return squares
 }
 
 // expandNumeric converts the values of an aggregate to float64.
