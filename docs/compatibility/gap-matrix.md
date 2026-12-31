@@ -5463,11 +5463,14 @@ Cypher 25 `string.indexOf()`, `string.join()`, and
 signatures; `string.indexOf()` counts Unicode code points from zero and returns
 `-1` when no match exists (`TestCypher25NamespacedStringFunctions`,
 `TestShowFunctionsCatalogAndPipeline`).
-Cypher's `=~` now requires a full-string match, and `=~` plus
-`string.regexReplace()` accept Java-style lookaround and named capture groups,
-preserve Java opening-order numbering when named and numeric captures are
-mixed, and bound regex evaluation to one second to limit backtracking resource
-use (`TestRegexExpressionsUseNeo4jLookaroundAndCaptureSemantics`).
+`=~` and `string.regexReplace()` take the regular expressions of
+`java.util.regex`: its flags, classes with `&&`, possessive quantifiers, names in
+`\p{...}`, and its error messages (`internal/javaregex`). About 35,000 generated
+patterns, each with 97 to 126 texts, have the results of Neo4j 2026.11. A
+lookbehind without a longest length, such as `(?<=ab*)`, is an error in Neo4j and
+works here. A match stops after five seconds
+(`TestRegularExpressionsAreThoseOfJava`,
+`TestRegexExpressionsUseNeo4jLookaroundAndCaptureSemantics`).
 Cypher 25's `replace(original, search, replacement, limit)` applies at most
 `limit` substitutions from left to right, propagates null, rejects
 negative/non-integer limits, and exposes separate three- and four-argument

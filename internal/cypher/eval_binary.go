@@ -581,11 +581,11 @@ func regexMatch(l, r any) (any, error) {
 	if !ok {
 		return nil, typeError("a regular expression must be a string, got %s", describe(r))
 	}
-	re, err := compileCypherRegex(pat)
+	re, err := compileRegex(pat)
 	if err != nil {
-		return nil, fmt.Errorf("cypher: invalid regex %q: %v", pat, err)
+		return nil, err
 	}
-	return re.MatchString(s)
+	return re.MatchWhole(s)
 }
 
 func stringPred(op string, l, r any) (any, error) {

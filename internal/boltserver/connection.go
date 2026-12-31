@@ -389,6 +389,9 @@ func boltErrorCode(err error) string {
 	if errors.As(err, new(*cypher.MissingParameterError)) {
 		return "Neo.ClientError.Statement.ParameterMissing"
 	}
+	if errors.As(err, new(*cypher.SemanticError)) {
+		return "Neo.ClientError.Statement.SemanticError"
+	}
 	if errors.As(err, new(*cypher.ArithmeticError)) {
 		return "Neo.ClientError.Statement.ArithmeticError"
 	}

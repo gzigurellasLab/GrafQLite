@@ -287,13 +287,13 @@ func fnStringRegexReplace(args []any) (any, error) {
 		texts[i] = text
 	}
 	s, pat, rep := texts[0], texts[1], texts[2]
-	re, err := compileCypherRegex(pat)
+	re, err := compileRegex(pat)
 	if err != nil {
-		return nil, fmt.Errorf("cypher: invalid regex %q", pat)
+		return nil, err
 	}
-	result, err := re.Replace(s, rep)
+	result, err := re.ReplaceAll(s, rep)
 	if err != nil {
-		return nil, fmt.Errorf("cypher: regex replacement failed: %w", err)
+		return nil, regexError(err, "Invalid regex replacement: ", rep)
 	}
 	return result, nil
 }
