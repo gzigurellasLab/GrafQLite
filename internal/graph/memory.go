@@ -24,9 +24,13 @@ type InMemoryStorage struct {
 	byLabel sharedTrees[string, *btree.Set[uint64]]
 	byType  sharedTrees[string, *btree.Set[uint64]]
 
-	typeOrder  map[string]int
-	nextNodeID uint64
-	nextRelID  uint64
+	typeOrder map[string]int
+	// leaving has the deleted nodes that still have relationships. Without
+	// lateDeletes, such a node cannot be deleted.
+	leaving     map[uint64]bool
+	lateDeletes bool
+	nextNodeID  uint64
+	nextRelID   uint64
 
 	vectors        *btree.Map[uint64, []float32] // embeddings by node ID
 	changedVectors *btree.Set[uint64]
@@ -125,7 +129,7 @@ func (s *InMemoryStorage) GetNode(id uint64) *Node { return s.nodes.get(id, s.pu
 // GetRel returns the relationship with the given ID, or nil.
 func (s *InMemoryStorage) GetRel(id uint64) *Relationship { return s.rels.get(id, s.published) }
 
-func (s *InMemoryStorage) NodeCount() int     { return s.nodes.tree.Len() }
+func (s *InMemoryStorage) NodeCount() int     { return s.nodes.tree.Len() - len(s.leaving) }
 func (s *InMemoryStorage) RelCount() int      { return s.rels.tree.Len() }
 func (s *InMemoryStorage) NextNodeID() uint64 { return s.nextNodeID }
 func (s *InMemoryStorage) NextRelID() uint64  { return s.nextRelID }
@@ -142,7 +146,7 @@ func (s *InMemoryStorage) ScanRelsByType(typ string) []uint64 { return sortedIDs
 // of a label or, if it is "", of all nodes.
 func (s *InMemoryStorage) NodeIDsFrom(label string, from uint64, count int) []uint64 {
 	if label == "" {
-		return keysFrom(s.nodes.tree, from, count)
+		return keysFrom(s.nodes.tree, s.leaving, from, count)
 	}
 	return membersFrom(s.byLabel.trees[label], from, count)
 }
@@ -150,15 +154,15 @@ func (s *InMemoryStorage) NodeIDsFrom(label string, from uint64, count int) []ui
 // RelIDsFrom is NodeIDsFrom for the relationships of a type.
 func (s *InMemoryStorage) RelIDsFrom(typ string, from uint64, count int) []uint64 {
 	if typ == "" {
-		return keysFrom(s.rels.tree, from, count)
+		return keysFrom(s.rels.tree, nil, from, count)
 	}
 	return membersFrom(s.byType.trees[typ], from, count)
 }
 
-func keysFrom[T any](tree *btree.Map[uint64, *T], from uint64, count int) []uint64 {
+func keysFrom[T any](tree *btree.Map[uint64, *T], except map[uint64]bool, from uint64, count int) []uint64 {
 	var ids []uint64
 	tree.Ascend(from, func(id uint64, _ *T) bool {
-		if len(ids) < count {
+		if len(ids) < count && !except[id] {
 			ids = append(ids, id)
 		}
 		return len(ids) < count
@@ -180,13 +184,21 @@ func membersFrom(tree *btree.Set[uint64], from uint64, count int) []uint64 {
 }
 
 // AllNodeIDs returns the IDs of all nodes, in order.
-func (s *InMemoryStorage) AllNodeIDs() []uint64 { return s.nodes.tree.Keys() }
+func (s *InMemoryStorage) AllNodeIDs() []uint64 {
+	return keysFrom(s.nodes.tree, s.leaving, 0, s.NodeCount())
+}
 
 // AllRelIDs returns the IDs of all relationships, in order.
 func (s *InMemoryStorage) AllRelIDs() []uint64 { return s.rels.tree.Keys() }
 
 // Nodes returns all nodes in the order of their IDs.
-func (s *InMemoryStorage) Nodes() []*Node { return s.nodes.all(s.published) }
+func (s *InMemoryStorage) Nodes() []*Node {
+	nodes := s.nodes.all(s.published)
+	if len(s.leaving) > 0 {
+		nodes = slices.DeleteFunc(nodes, func(node *Node) bool { return node.Deleted })
+	}
+	return nodes
+}
 
 // Rels returns all relationships in the order of their IDs.
 func (s *InMemoryStorage) Rels() []*Relationship { return s.rels.all(s.published) }

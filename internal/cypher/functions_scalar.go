@@ -49,8 +49,8 @@ func fnLabels(args []any) (any, error) {
 	if !ok {
 		return nil, needsOther(args[0], "a Node", "NODE")
 	}
-	if n.Deleted {
-		return nil, fmt.Errorf("cypher: labels() cannot be used on a deleted node")
+	if err := checkNotDeleted(n); err != nil {
+		return nil, err
 	}
 	out := make([]any, len(n.Labels))
 	for i := range n.Labels {

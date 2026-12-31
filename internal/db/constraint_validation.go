@@ -66,8 +66,12 @@ func writtenBetween(before, after *graph.Graph) written {
 }
 
 // validateWrite returns the error of a write that breaks a constraint or the
-// graph type.
+// graph type, or leaves relationships without a node.
 func validateWrite(before, after *graph.Graph, constraints []uniqueConstraint, graphType graphTypeCatalog) error {
+	if id, found := after.NodeWithRelationships(); found {
+		return commandErrorf(constraintViolated, "Cannot delete node<%d>, because it still has relationships. "+
+			"To delete this node, you must first delete its relationships.", id).with(gqlstatus.New("G1001"))
+	}
 	if len(constraints) == 0 && graphType.empty() {
 		return nil
 	}

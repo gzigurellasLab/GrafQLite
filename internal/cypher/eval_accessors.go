@@ -65,18 +65,6 @@ func indexValue(target, idx any) (any, error) {
 		"using an integer index, or by performing a map lookup using a string key (found: %[1]s[%s])", ValueText(target), ValueText(idx))
 }
 
-// isDeletedEntity reports whether el is a node or relationship that has been
-// removed from the graph (access after deletion is an error in Neo4j).
-func isDeletedEntity(el any) bool {
-	switch v := el.(type) {
-	case *graph.Node:
-		return v.Deleted
-	case *graph.Relationship:
-		return v.Deleted
-	}
-	return false
-}
-
 func propValue(el any, key string) (any, error) {
 	if el == nil {
 		return nil, nil

@@ -222,7 +222,18 @@ func (s *InMemoryStorage) DeleteRel(id uint64) {
 	}
 	r.Deleted = true // held references now surface a deleted-entity error on access
 	s.unlistRel(r)
+	r.Props = nil
 	s.rels.remove(id)
+	for _, node := range []uint64{r.Start, r.End} {
+		if s.leaving[node] && !s.hasRelationships(node) {
+			s.nodes.remove(node)
+			delete(s.leaving, node)
+		}
+	}
+}
+
+func (s *InMemoryStorage) hasRelationships(node uint64) bool {
+	return hasIncident(s.out, node) || hasIncident(s.in, node)
 }
 
 func (s *InMemoryStorage) DeleteNode(id uint64, detach bool) error {
@@ -230,7 +241,12 @@ func (s *InMemoryStorage) DeleteNode(id uint64, detach bool) error {
 	if n == nil {
 		return fmt.Errorf("graph: cannot delete missing node %d", id)
 	}
-	if !detach && (hasIncident(s.out, id) || hasIncident(s.in, id)) {
+	if !detach && s.hasRelationships(id) {
+		if s.lateDeletes {
+			s.unlistDeleted(n)
+			s.leaving[id] = true
+			return nil
+		}
 		return fmt.Errorf("graph: node %d still has relationships; pass detach=true to remove them", id)
 	}
 	var attached []uint64
@@ -240,11 +256,36 @@ func (s *InMemoryStorage) DeleteNode(id uint64, detach bool) error {
 	for _, rel := range attached {
 		s.DeleteRel(rel)
 	}
-	n.Deleted = true // held references now surface a deleted-entity error on access
-	s.unlistNode(n)
+	s.unlistDeleted(n)
 	s.nodes.remove(id)
-	s.DeleteVector(id) // cascade: dropping a node also drops its vector entity
 	return nil
+}
+
+// unlistDeleted empties a deleted node, so that searches do not find it and
+// variables that hold it can tell.
+func (s *InMemoryStorage) unlistDeleted(n *Node) {
+	s.unlistNode(n)
+	n.Deleted, n.Labels, n.Props = true, nil, nil
+	s.DeleteVector(n.ID) // cascade: dropping a node also drops its vector entity
+}
+
+// AllowLateDeletes lets this version and its copies delete a node that still
+// has relationships. NodeWithRelationships finds those that kept them.
+func (s *InMemoryStorage) AllowLateDeletes() {
+	s.lateDeletes = true
+	if s.leaving == nil {
+		s.leaving = map[uint64]bool{}
+	}
+}
+
+// NodeWithRelationships returns a deleted node that still has relationships.
+func (s *InMemoryStorage) NodeWithRelationships() (id uint64, found bool) {
+	for node := range s.leaving {
+		if !found || node < id {
+			id, found = node, true
+		}
+	}
+	return id, found
 }
 
 // --- Property helpers ----------------------------------------------------

@@ -312,6 +312,23 @@ func (g *Graph) DeleteRel(id uint64) { g.e.DeleteRel(id) }
 // those relationships are removed first.
 func (g *Graph) DeleteNode(id uint64, detach bool) error { return g.e.DeleteNode(id, detach) }
 
+// AllowLateDeletes lets DeleteNode delete a node that still has relationships,
+// for a transaction that deletes them later. Whoever commits the graph has to
+// ask NodeWithRelationships. Only the engine in memory can do it.
+func (g *Graph) AllowLateDeletes() {
+	if s, ok := g.e.(*InMemoryStorage); ok {
+		s.AllowLateDeletes()
+	}
+}
+
+// NodeWithRelationships returns a deleted node that still has relationships.
+func (g *Graph) NodeWithRelationships() (id uint64, found bool) {
+	if s, ok := g.e.(*InMemoryStorage); ok {
+		return s.NodeWithRelationships()
+	}
+	return 0, false
+}
+
 // --- Legacy secondary-index / planning API (delegated) --------------------
 
 // NodeIDsByLabelProp returns the IDs of nodes carrying label with Props[key] == value using the secondary index.
