@@ -40,6 +40,7 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 		assignments[i].delta, _ = additivePropertyDelta(r, ctx, item)
 	}
 	written := make(map[string]bool, len(items))
+	unchanged := false // the last assignment
 	for i, item := range items {
 		key, err := updatedKey(ctx, r, item.Key, item.DynamicKey)
 		if err != nil {
@@ -50,11 +51,28 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 			delta = nil // it replaces the value that was just written
 		}
 		written[key] = true
+		unchanged = assignments[i].value == nil && !hasProperty(target, key)
 		if err := setProp(ctx, g, target, key, assignments[i].value, delta); err != nil {
 			return err
 		}
 	}
+	// Neo4j counts a null for a property that is not there only beside others.
+	if (len(items) > 1 || !unchanged) && !ignoresProperties(g, target) {
+		RecordQueryProgress(ctx.params, "propertiesSet", int64(len(written)))
+	}
 	return nil
+}
+
+func hasProperty(entity any, key string) bool {
+	var properties graph.Properties
+	switch v := entity.(type) {
+	case *graph.Node:
+		properties = v.Props
+	case *graph.Relationship:
+		properties = v.Props
+	}
+	_, exists := properties[key]
+	return exists
 }
 
 // setProp writes one property and keeps any node's vector in sync. The delta is
@@ -77,15 +95,11 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta an
 			g.ClearPropertyDelta("node", t.ID, key)
 		}
 		if val == nil {
-			if _, exists := t.Props[key]; exists {
-				RecordQueryProgress(ctx.params, "propertiesSet", 1)
-			}
 			g.RemoveNodeProp(t.ID, key) // SET prop = null deletes the property.
 		} else if err := g.SetNodeProp(t.ID, key, val); err != nil {
 			return err
 		} else {
 			ctx.recordEntityPropertyWrite("NODE", t, key)
-			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
 		ctx.recordDBHits(1)
 		if key == nodeVectorProp {
@@ -101,15 +115,11 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta an
 			g.ClearPropertyDelta("rel", t.ID, key)
 		}
 		if val == nil {
-			if _, exists := t.Props[key]; exists {
-				RecordQueryProgress(ctx.params, "propertiesSet", 1)
-			}
 			g.RemoveRelProp(t.ID, key)
 		} else if err := g.SetRelProp(t.ID, key, val); err != nil {
 			return err
 		} else {
 			ctx.recordEntityPropertyWrite("RELATIONSHIP", t, key)
-			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
 		ctx.recordDBHits(1)
 	default:
@@ -194,7 +204,7 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	}
 	switch t := tv.(type) {
 	case *graph.Node:
-		propertyChanges := propertyKeyUnionSize(t.Props, cleaned)
+		propertyChanges := propertyKeyUnionSize(t.Props, m)
 		if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, propertyNames(t.Props, cleaned)...); err != nil {
 			return err
 		}
@@ -207,7 +217,7 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		RecordQueryProgress(ctx.params, "propertiesSet", int64(propertyChanges))
 		syncNodeVector(g, t.ID) // SET = may add/drop the embedding property wholesale.
 	case *graph.Relationship:
-		propertyChanges := propertyKeyUnionSize(t.Props, cleaned)
+		propertyChanges := propertyKeyUnionSize(t.Props, m)
 		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, propertyNames(t.Props, cleaned)...); err != nil {
 			return err
 		}
@@ -319,6 +329,7 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if ignoresProperties(g, tv) {
 		return nil
 	}
+	RecordQueryProgress(ctx.params, "propertiesSet", int64(len(m)))
 	switch t := tv.(type) {
 	case *graph.Node:
 		if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, propertyNames(m)...); err != nil {
@@ -326,9 +337,6 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		}
 		for k, v := range m {
 			if v == nil {
-				if _, exists := t.Props[k]; exists {
-					RecordQueryProgress(ctx.params, "propertiesSet", 1)
-				}
 				g.RemoveNodeProp(t.ID, k)
 				continue
 			}
@@ -336,7 +344,6 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 				return err
 			}
 			ctx.recordEntityPropertyWrite("NODE", t, k)
-			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
 		syncNodeVector(g, t.ID) // SET += may add/update the embedding property.
 	case *graph.Relationship:
@@ -345,9 +352,6 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		}
 		for k, v := range m {
 			if v == nil {
-				if _, exists := t.Props[k]; exists {
-					RecordQueryProgress(ctx.params, "propertiesSet", 1)
-				}
 				g.RemoveRelProp(t.ID, k)
 				continue
 			}
@@ -355,7 +359,6 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 				return err
 			}
 			ctx.recordEntityPropertyWrite("RELATIONSHIP", t, k)
-			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
 	default:
 		return notAnEntity(it.Target, tv)
