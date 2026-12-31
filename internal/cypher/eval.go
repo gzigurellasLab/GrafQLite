@@ -1118,15 +1118,11 @@ func evalReduce(r row, c *EvalCtx, re ReduceExpr) (any, error) {
 	if list == nil {
 		return nil, nil
 	}
-	lv, ok := list.([]any)
-	if !ok {
-		return nil, typeError("reduce() list operand is not a list: %s", describe(list))
-	}
 	acc, err := evalExpr(r, c, re.Init)
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range lv {
+	for _, item := range itemsOf(list) {
 		sub := cloneRow(r)
 		sub[re.AccVar] = acc
 		sub[re.ListVar] = item
@@ -1146,17 +1142,13 @@ func evalAllReduce(r row, ctx *EvalCtx, ar AllReduceExpr) (any, error) {
 	if list == nil {
 		return nil, nil
 	}
-	items, ok := list.([]any)
-	if !ok {
-		return nil, typeError("allReduce() list operand is not a list: %s", describe(list))
-	}
 	acc, err := evalExpr(r, ctx, ar.Init)
 	if err != nil {
 		return nil, err
 	}
 	accumulatorType := allReduceAccumulatorType(acc)
 	unknown := false
-	for _, item := range items {
+	for _, item := range itemsOf(list) {
 		if err := ctx.checkCancelled(); err != nil {
 			return nil, err
 		}
@@ -1364,10 +1356,7 @@ func evalSlice(r row, c *EvalCtx, v SliceExpr) (any, error) {
 	if tv == nil {
 		return nil, nil
 	}
-	list, ok := tv.([]any)
-	if !ok {
-		return nil, typeError("slice target is not a list: %s", describe(tv))
-	}
+	list := itemsOf(tv)
 	lo, hi := 0, len(list)
 	if v.From != nil {
 		fv, err := evalExpr(r, c, v.From)

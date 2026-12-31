@@ -101,6 +101,13 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(s, v.In); err != nil {
 			return err
 		}
+		source := "LIST<ANY>"
+		if v.KeyVar != "" {
+			source = "MAP"
+		}
+		if err := checkStaticType(s, v.In, source); err != nil {
+			return err
+		}
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)
 		if v.KeyVar != "" {
@@ -263,6 +270,9 @@ func checkExpr(s *semScope, e Expr) error {
 			return err
 		}
 		if err := checkExpr(s, v.List); err != nil {
+			return err
+		}
+		if err := checkStaticType(s, v.List, "LIST<ANY>"); err != nil {
 			return err
 		}
 		initialType := inferStaticCypherType(s, v.Init)

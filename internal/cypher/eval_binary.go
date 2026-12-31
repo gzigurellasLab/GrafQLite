@@ -71,11 +71,7 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 		if rv == nil {
 			return nil, nil
 		}
-		list, ok := rv.([]any)
-		if !ok {
-			return nil, typeError("right operand of IN is not a list: %s", describe(rv))
-		}
-		return listContains(list, l), nil
+		return listContains(itemsOf(rv), l), nil
 	case "=~":
 		return regexMatch(l, rv)
 	case "STARTS WITH", "ENDS WITH", "CONTAINS":
