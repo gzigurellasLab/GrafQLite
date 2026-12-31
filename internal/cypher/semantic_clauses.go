@@ -1698,11 +1698,6 @@ func layerAliases(base *semScope, nextVars map[string]semVar, includeBase bool) 
 	return sc
 }
 
-// checkProjectionOrder validates each ORDER BY item of a projection. An aggregate in ORDER BY requires aggregation elsewhere in the
-// projection; when the projection aggregates, an order-by item mixing an aggregate with other terms may only add simple references
-// (anything more is ambiguous); and every item must type-check against the pre-distinct binding table. For a DISTINCT RETURN only the
-// projected aliases remain visible; otherwise incoming variables are still in scope too.
-
 // checkWritePatterns rejects pattern forms that only select existing data. The
 // write executors ignore them, so they must not reach execution.
 func checkWritePatterns(clause string, patterns []Pattern) error {

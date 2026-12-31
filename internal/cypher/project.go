@@ -162,8 +162,12 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 			maps.Copy(merged, nr)
 			previousFilterState := ctx.profileFilterEvaluation
 			ctx.profileFilterEvaluation = true
+			previousResolver := ctx.aggResolver
+			if p.aggCtx != nil {
+				ctx.aggResolver = p.aggCtx.aggResolver
+			}
 			v, err := evalExpr(merged, ctx, proj.Where)
-			ctx.profileFilterEvaluation = previousFilterState
+			ctx.profileFilterEvaluation, ctx.aggResolver = previousFilterState, previousResolver
 			if err != nil {
 				return nil, err
 			}
@@ -308,6 +312,9 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 	if proj.GroupBySet && !isCypher25Language(ctx) {
 		return nil, nil, fmt.Errorf("cypher: GROUP BY is only available in Cypher 25")
 	}
+	if proj.Distinct && !proj.GroupBySet && !hasAggregate(proj) && len(proj.aggregatesOfSubclauses()) > 0 {
+		proj.GroupBySet, proj.GroupByAll = true, true
+	}
 	// Determine columns.
 	var cols []string
 	if proj.Star {
@@ -328,7 +335,7 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 			cols = append(cols, ctx.boundCols...)
 		}
 		sort.Strings(cols)
-		if len(proj.Items) != 0 {
+		if len(proj.Items) != 0 || proj.GroupBySet {
 			proj = withStarItems(proj, cols)
 			cols = cols[:0]
 		}

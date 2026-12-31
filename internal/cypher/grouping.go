@@ -37,22 +37,8 @@ func checkGrouping(s *semScope, p Projection, groupKeys []Expr) error {
 
 // checkGrouped checks an expression of a projection that has aggregates.
 func checkGrouped(s *semScope, expression Expr, keys map[string]bool) error {
-	var names []string
-	var first Expr
-	visitVariables(expression, func(part Expr) bool {
-		if call, ok := part.(CallExpr); ok && isAggregateFunction(call.Name) {
-			return true
-		}
-		return keys[exprText(part)]
-	}, func(variable Expr, name string) {
-		if !s.has(name) || slices.Contains(names, name) {
-			return // a variable that a subquery declares
-		}
-		if names = append(names, name); first == nil {
-			first = variable
-		}
-	})
-	if first == nil {
+	names, first := ungroupedVariables(s, expression, keys)
+	if len(names) == 0 {
 		return nil
 	}
 	return &placedError{
@@ -73,4 +59,23 @@ func ownerOfProperty(expression Expr) (bool, string) {
 	}
 	variable, ok := expression.(VarExpr)
 	return ok, variable.Name
+}
+
+// ungroupedVariables returns the names of the variables that the expression
+// reads outside of aggregates and of the keys, and where it reads the first.
+func ungroupedVariables(s *semScope, expression Expr, keys map[string]bool) (names []string, first Expr) {
+	visitVariables(expression, func(part Expr) bool {
+		if call, ok := part.(CallExpr); ok && isAggregateFunction(call.Name) {
+			return true
+		}
+		return keys[exprText(part)]
+	}, func(variable Expr, name string) {
+		if !s.has(name) || slices.Contains(names, name) {
+			return // a variable that a subquery declares
+		}
+		if names = append(names, name); first == nil {
+			first = variable
+		}
+	})
+	return names, first
 }

@@ -130,12 +130,8 @@ func useStoredCounts(clauses []Clause, names []string, params Params) []Clause {
 		items[i].Expr = expression
 	}
 	projection.Items = items
-	if projection.Order != nil {
-		for _, item := range projection.Order.Items {
-			if len(collectAggregates(item.Expr)) != 0 {
-				return clauses
-			}
-		}
+	if len(projection.aggregatesOfSubclauses()) != 0 {
+		return clauses
 	}
 	projected = ReturnClause{projection}
 	if _, with := clauses[matches].(WithClause); with {

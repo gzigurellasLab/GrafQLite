@@ -4,37 +4,25 @@ import (
 	"fmt"
 )
 
-func checkProjectionOrder(s *semScope, nextVars map[string]semVar, p Projection, projHasAgg bool, isReturn bool) error {
+func checkProjectionOrder(s *semScope, nextVars map[string]semVar, p Projection, isReturn bool) error {
 	if p.Order == nil {
 		return nil
 	}
-	orderScope := layerAliases(s, nextVars, !p.GroupBySet && (!p.Distinct || !isReturn))
 	for _, it := range p.Order.Items {
 		if _, variable := it.Expr.(VarExpr); !variable && projectionContainsExpression(p, it.Expr) {
 			continue // already checked as a projected expression
 		}
-		if projHasAgg {
-			orderScope.aggregates = withAggregates
-		} else if err := checkOrderWithoutAggregates(s, p, it.Expr, isReturn); err != nil {
-			return err
-		}
-		if projHasAgg && hasAggregateNoSubquery(it.Expr) {
-			for _, part := range orderNonAggParts(it.Expr) {
-				switch part.(type) {
-				case LitExpr, ParamExpr, VarExpr, PropExpr:
-				default:
-					return fmt.Errorf("cypher: ambiguous aggregation expression in ORDER BY")
-				}
+		if !hasAggregate(p) && !(p.groups() && s.isCypher25()) {
+			if err := checkOrderWithoutAggregates(s, p, it.Expr, isReturn); err != nil {
+				return err
 			}
 		}
-		if err := checkProjectionScopeExpr(s, nextVars, orderScope, it.Expr, p.GroupBySet); err != nil {
-			// RETURN DISTINCT may order by the original expression when that exact
-			// expression is part of the DISTINCT projection, even if it was given
-			// an alias (or has no alias). Other pre-projection variables remain out
-			// of scope, as required by Neo4j's DISTINCT ordering rules.
-			if isReturn && p.Distinct && projectionContainsExpression(p, it.Expr) && checkExpr(s, it.Expr) == nil {
-				continue
+		if !s.isCypher25() { // allows only the aggregates that are columns
+			if aggregate := firstAggregateOutside(it.Expr, columnTexts(p)); aggregate != nil {
+				return notProjected(aggregate)
 			}
+		}
+		if err := checkSubclause(s, nextVars, p, it.Expr, isReturn); err != nil {
 			return err
 		}
 	}
@@ -54,37 +42,25 @@ func projectionContainsExpression(projection Projection, expression Expr) bool {
 	return false
 }
 
-// checkProjectionWhere validates a WITH ... WHERE predicate. Both the incoming scope and the newly projected aliases are visible to
-// the predicate (Neo4j allows either), so it is checked against their union.
-func checkProjectionWhere(s *semScope, nextVars map[string]semVar, where Expr, grouped bool) error {
-	if where == nil {
+// checkProjectionWhere validates the predicate of WITH ... WHERE.
+func checkProjectionWhere(s *semScope, nextVars map[string]semVar, p Projection) error {
+	if p.Where == nil {
 		return nil
 	}
-	whereScope := layerAliases(s, nextVars, !grouped)
-	if grouped {
-		if err := checkProjectionScopeExpr(s, nextVars, whereScope, where, true); err != nil {
+	if s.isCypher25() && !p.groups() {
+		if err := checkOrderWithoutAggregates(s, p, p.Where, false); err != nil {
 			return err
 		}
 	}
-	return checkPredicate(whereScope, where)
-}
-
-func checkProjectionScopeExpr(source *semScope, projected map[string]semVar, visible *semScope, expression Expr, grouped bool) error {
-	if err := checkExpr(visible, expression); err == nil {
-		return nil
-	} else if grouped {
-		for _, name := range exprVars(expression) {
-			if _, existedBeforeProjection := source.vars[name]; !existedBeforeProjection {
-				continue
-			}
-			if _, isProjected := projected[name]; !isProjected {
-				return fmt.Errorf("cypher: inaccessible variable %q after GROUP BY projection", name)
-			}
+	if !s.isCypher25() {
+		if aggregate := firstAggregateOutside(p.Where, columnTexts(p)); aggregate != nil {
+			return invalidAggregate(aggregate.(CallExpr))
 		}
-		return err
-	} else {
+	}
+	if err := checkSubclause(s, nextVars, p, p.Where, false); err != nil {
 		return err
 	}
+	return checkBoolean(layerAliases(s, nextVars, true), p.Where)
 }
 
 // analyzeProjection validates RETURN/WITH items and updates the scope.
@@ -96,9 +72,6 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 	}
 	groupKeys := []Expr(nil)
 	if p.GroupBySet {
-		if p.Star {
-			return fmt.Errorf("cypher: GROUP BY cannot be combined with *")
-		}
 		if p.GroupByAll && len(p.GroupBy) != 0 {
 			return fmt.Errorf("cypher: GROUP BY ALL cannot include explicit grouping keys")
 		}
@@ -121,10 +94,12 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 		// variables is a legal row passthrough.
 		return errorAt(p.at, "42I37", nil, "RETURN * is not allowed when there are no variables in scope")
 	}
-	if p.Star && len(p.Items) != 0 {
+	if p.Star && (len(p.Items) != 0 || p.groups()) {
 		names := make([]string, 0, len(s.vars))
 		for name := range s.vars {
-			names = append(names, name)
+			if !isUnnamed(name) {
+				names = append(names, name)
+			}
 		}
 		p = withStarItems(p, names)
 	}
@@ -194,16 +169,10 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 			}
 		}
 	}
-	projHasAgg := false
-	for _, it := range p.Items {
-		if hasAggregateNoSubquery(it.Expr) {
-			projHasAgg = true
-		}
-	}
-	if err := checkProjectionOrder(s, next.vars, p, projHasAgg, isReturn); err != nil {
+	if err := checkProjectionOrder(s, next.vars, p, isReturn); err != nil {
 		return err
 	}
-	if err := checkProjectionWhere(s, next.vars, p.Where, p.GroupBySet); err != nil {
+	if err := checkProjectionWhere(s, next.vars, p); err != nil {
 		return err
 	}
 	if !isReturn {

@@ -69,6 +69,8 @@ var conditions = map[string]condition{
 	"42N36": {syntax, "procedure call without parentheses", "Procedure call is missing parentheses."},
 	"42N50": {syntax, "procedure return column not defined", "The procedure return column '%s' is not defined for this procedure. Available output columns are: %s. Verify that the spelling is correct."},
 	"42N59": {syntax, "variable already defined", "Variable `%s` already declared."},
+	"42I79": {syntax, "invalid reference in aggregate expression", "Aggregation in subclause expression is not allowed to reference variables declared in the same clause: `%s`."},
+	"42N44": {syntax, "inaccessible variable", "It is not possible to access the variable `%s` declared before the %s clause when using %s."},
 	"42N21": {syntax, "unaliased return item", "Expression in %s must be aliased (use AS)."},
 	"42N28": {syntax, "patterns or variables not statically inferrable", "Only statically inferrable patterns and variables are allowed in '%s'."},
 	"42N31": {syntax, "specified number out of range", "Expected '%s' to be %s in the range %v to %v but found %v."},
