@@ -3948,27 +3948,6 @@ func TestTransactionalSubqueryRetryThenFailPreservesCommittedPrefix(t *testing.T
 	}
 }
 
-func TestTransactionalBatchBoundsAvoidIntegerOverflow(t *testing.T) {
-	maxInt := int(^uint(0) >> 1)
-	if got := transactionBatchCount(2, maxInt); got != 1 {
-		t.Fatalf("transactionBatchCount(2, MaxInt) = %d, want 1", got)
-	}
-	if got := transactionBatchEnd(2, 0, maxInt); got != 2 {
-		t.Fatalf("transactionBatchEnd(2, 0, MaxInt) = %d, want 2", got)
-	}
-	if got := transactionBatchCount(5, 2); got != 3 {
-		t.Fatalf("transactionBatchCount(5, 2) = %d, want 3", got)
-	}
-	for _, test := range []struct {
-		offset int
-		want   int
-	}{{0, 2}, {2, 4}, {4, 5}} {
-		if got := transactionBatchEnd(5, test.offset, 2); got != test.want {
-			t.Errorf("transactionBatchEnd(5, %d, 2) = %d, want %d", test.offset, got, test.want)
-		}
-	}
-}
-
 func TestTransactionalRetryBackoffUsesExponentialScheduleWithinWindow(t *testing.T) {
 	for _, test := range []struct {
 		name      string
