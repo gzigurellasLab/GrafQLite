@@ -11,7 +11,8 @@ type parser struct {
 	pos                     int
 	src                     string
 	insertMode              bool
-	createMode              bool // in the patterns of CREATE, where a parameter can have the properties
+	written                 *writtenPattern // in the patterns of CREATE, INSERT and MERGE
+	createMode              bool            // in the patterns of CREATE, where a parameter can have the properties
 	requiresCypher25        bool
 	stopAtColon             bool
 	textKeys                bool // a map can have texts as keys, as in {'a b': 1}
@@ -187,6 +188,9 @@ func (p *parser) expectName(what string) (string, error) {
 
 // expectLabel reads the name of a label or of a relationship type.
 func (p *parser) expectLabel() (string, error) {
+	if p.insertMode {
+		return p.expectToken("an identifier")
+	}
 	p.follow("'$'", "'%'", "'('")
 	return p.expectToken("a node label/relationship type name")
 }
@@ -604,18 +608,18 @@ func (p *parser) parseOneClause() (Clause, error) {
 		previousMode := p.createMode
 		p.createMode = true
 		first := p.pos
-		patterns, err := p.parsePatterns()
+		patterns, written, err := p.parseWritten("CREATE", p.parsePatterns)
 		p.createMode = previousMode
 		if err != nil {
 			return nil, err
 		}
 		foldWrittenLabels(patterns)
-		return CreateClause{Patterns: patterns, references: p.referencesTo(first, patterns...)}, nil
+		return CreateClause{Patterns: patterns, references: p.referencesTo(first, patterns...), written: written}, nil
 	case p.atKw("insert"):
 		p.pos++
 		previousMode := p.insertMode
 		p.insertMode = true
-		patterns, err := p.parsePatterns()
+		patterns, written, err := p.parseWritten("INSERT", p.parsePatterns)
 		p.insertMode = previousMode
 		if err != nil {
 			return nil, err
@@ -625,7 +629,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 				return nil, fmt.Errorf("cypher: Named patterns are not allowed in `INSERT`. Use `CREATE` instead or remove the name.")
 			}
 		}
-		return CreateClause{Patterns: patterns, Insert: true}, nil
+		return CreateClause{Patterns: patterns, Insert: true, written: written}, nil
 	case p.atKw("drop"):
 		return p.skipAdmin()
 	case p.atKw("show"):
@@ -1010,12 +1014,16 @@ func validateSelectivePathPatternCount(patterns []Pattern, hasSelectiveSelector 
 
 func (p *parser) parseMerge() (Clause, error) {
 	first := p.pos
-	pat, err := p.parsePattern()
+	patterns, written, err := p.parseWritten("MERGE", func() ([]Pattern, error) {
+		pattern, err := p.parsePattern()
+		return []Pattern{pattern}, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	foldWrittenLabels([]Pattern{pat})
-	c := MergeClause{Pattern: pat, references: p.referencesTo(first, pat)}
+	foldWrittenLabels(patterns)
+	pat := patterns[0]
+	c := MergeClause{Pattern: pat, references: p.referencesTo(first, pat), written: written}
 	for p.atKw("on") {
 		p.pos++
 		var target *[]SetItem

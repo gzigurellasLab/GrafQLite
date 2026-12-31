@@ -101,7 +101,7 @@ func TestCypher5RejectsSyntaxNeo4j526Rejects(t *testing.T) {
 		`MATCH (n:P) CREATE ANY SHORTEST (n)-[:K]->(:P)`,
 		`MERGE p = ALL SHORTEST (:P)-[:K]->(:P)`,
 	} {
-		if _, err := Exec(cypher5SyntaxGraph(t), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "path selectors") {
+		if _, err := Exec(cypher5SyntaxGraph(t), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "Path selectors") {
 			t.Errorf("%s error = %v", query, err)
 		}
 	}
@@ -134,7 +134,7 @@ func TestCreateAndMergeStoreLabelConjunctions(t *testing.T) {
 		`CYPHER 25 CREATE (:$any(['A']))`,
 	} {
 		g := graph.New()
-		if _, err := Exec(g, mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "label expressions") {
+		if _, err := Exec(g, mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "not allowed in") {
 			t.Errorf("%s error = %v", query, err)
 		}
 		if g.NodeCount() != 0 {

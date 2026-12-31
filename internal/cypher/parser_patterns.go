@@ -122,6 +122,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 	defer p.restoreDepth(p.depth)
 	p.deepen()
 	var pat Pattern
+	first := p.pos
 	// Optional path assignment: var = pattern
 	if p.atName(0) && p.peekN(1).kind == tEq {
 		pat.PathVar = p.next().text
@@ -138,6 +139,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 			return Pattern{}, err
 		}
 		p.readShortestPath(start, inner)
+		p.written.wrongForm(p, start, function+"(...)")
 		inner.PathVar = pat.PathVar
 		return legacyShortestPath(function, inner)
 	}
@@ -145,6 +147,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 		if err := p.parsePathSelector(&pat); err != nil {
 			return pat, err
 		}
+		p.written.wrongSelector(p, first, pat)
 	}
 	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
 		pat.PathMode = strings.ToUpper(p.next().text)
@@ -387,6 +390,7 @@ func (p *parser) parseFollowingQuantifiedPathPatterns(pattern Pattern) (Pattern,
 }
 
 func (p *parser) parseQuantifiedPattern(pathVar string) (Pattern, error) {
+	first := p.pos
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return Pattern{}, err
 	}
@@ -425,6 +429,7 @@ func (p *parser) parseQuantifiedPattern(pathVar string) (Pattern, error) {
 	if containsLegacyVariableLengthRelationship(inner) {
 		return Pattern{}, fmt.Errorf("cypher: variable-length relationships cannot be part of a quantified path pattern")
 	}
+	p.written.wrongQuantifier(p, first, p.src[p.toks[first].start:p.toks[p.pos-1].end])
 	return Pattern{PathVar: pathVar, Quantified: &QuantifiedPattern{Pattern: inner, Min: min, Max: max, Where: where}}, nil
 }
 
@@ -445,16 +450,23 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return e, err
 	}
+	labels := labelsRead{}
 	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
 		e.Var = p.next().text
-		p.follow("a graph pattern", "a parameter", "':'", "'IS'", "'WHERE'", "'{'")
+		if p.insertMode {
+			p.follow("':'", "'IS'", "'{'")
+		} else {
+			p.follow("a graph pattern", "a parameter", "':'", "'IS'", "'WHERE'", "'{'")
+		}
 	}
 	names := len(p.names)
 	afterIs := p.atKw("is")
 	if afterIs {
+		labels.start = p.pos + 1
 		if err := p.parseNodeIsLabels(&e); err != nil {
 			return e, err
 		}
+		labels.end = p.pos
 	} else if p.insertMode && p.at(tColon) {
 		p.pos++
 		label, err := p.expectLabel()
@@ -470,12 +482,21 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 			}
 			e.Labels = append(e.Labels, label)
 		}
+		if p.at(tColon) {
+			return e, &placedError{
+				place: place{p.src, p.peek().start}, code: "42I54", args: []any{"Colon `:` conjunction is", "conjunction with ampersand `&` instead"},
+				message: "Colon `:` conjunction is not allowed in INSERT. Use `CREATE` or conjunction with ampersand `&` instead.",
+			}
+		}
+		p.follow("'&'", "':'", "'{'")
 	} else if p.at(tColon) && p.labelExprAhead() {
 		p.pos++
+		labels.start = p.pos
 		labelExpr, err := p.parseLabelOr()
 		if err != nil {
 			return e, err
 		}
+		labels.end = p.pos
 		e.LabelExpr = &labelExpr
 	}
 	for !p.insertMode && !afterIs && p.at(tColon) {
@@ -509,7 +530,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		}
 		e.PropsMap = props
 	}
-	if p.atKw("where") {
+	if p.atKw("where") && !p.insertMode {
 		p.pos++
 		where, err := p.parseExpr()
 		if err != nil {
@@ -520,6 +541,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return e, err
 	}
+	p.written.node(p, e, labels)
 	return e, nil
 }
 
@@ -578,7 +600,7 @@ func (p *parser) parseNodeIsLabels(e *NodeElem) error {
 // foldWrittenLabels turns the label conjunctions that CREATE and MERGE accept,
 // such as :A&B and :$all(labels), into the plain and dynamic label lists that
 // the write executors apply, and :$all(types) in the same way. Any other label expression stays in place and is
-// rejected by checkWritePatterns.
+// rejected, see writtenPattern.
 func foldWrittenLabels(patterns []Pattern) {
 	for _, pattern := range patterns {
 		for index, element := range pattern.Elements {
@@ -738,35 +760,53 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 }
 
 func (p *parser) parseRelPattern() (RelElem, error) {
-	e := RelElem{}
+	first := p.pos
+	e, types, err := p.parseRelPart()
+	if err != nil {
+		return e, err
+	}
+	arrow := p.pos
+	e, err = p.parseRelationshipQuantifier(e)
+	if err == nil {
+		p.written.relationship(p, e, first, arrow, types)
+	}
+	return e, err
+}
+
+// parseRelPart parses a relationship without its quantifier.
+func (p *parser) parseRelPart() (e RelElem, types labelsRead, err error) {
 	t := p.peek()
+	if p.insertMode && p.peekN(1).kind != tLBracket && (t.kind == tArrowL || t.kind == tMinus) {
+		p.pos++
+		return e, types, p.wrongInput("'['")
+	}
 	switch t.kind {
 	case tArrowL: // <- [body] -  OR  <- [body] -> (bidirectional)
 		p.pos++
 		if p.at(tLBracket) {
-			if err := p.parseRelBody(&e); err != nil {
-				return e, err
+			if types, err = p.parseRelBody(&e); err != nil {
+				return e, types, err
 			}
 			if p.at(tArrowR) {
 				p.pos++
 				e.Dir = DirEither
-				return p.parseRelationshipQuantifier(e)
+				return e, types, nil
 			}
 		}
 		if p.at(tArrowR) { // <--> bidirectional, no body
 			p.pos++
 			e.Dir = DirEither
-			return p.parseRelationshipQuantifier(e)
+			return e, types, nil
 		}
 		if _, err := p.expect(tMinus, "'-'"); err != nil {
-			return e, err
+			return e, types, err
 		}
 		e.Dir = DirIncoming
 	case tMinus:
 		p.pos++
 		if p.at(tLBracket) {
-			if err := p.parseRelBody(&e); err != nil {
-				return e, err
+			if types, err = p.parseRelBody(&e); err != nil {
+				return e, types, err
 			}
 			if p.at(tArrowR) {
 				p.pos++
@@ -775,7 +815,7 @@ func (p *parser) parseRelPattern() (RelElem, error) {
 				p.pos++
 				e.Dir = DirEither
 			} else {
-				return e, p.wrongInput("'-'")
+				return e, types, p.wrongInput("'-'")
 			}
 		} else if p.at(tMinus) { // '--' undirected, no body
 			p.pos++
@@ -784,12 +824,12 @@ func (p *parser) parseRelPattern() (RelElem, error) {
 			p.pos++
 			e.Dir = DirOutgoing
 		} else {
-			return e, p.unexpected(p.relationshipStart())
+			return e, types, p.unexpected(p.relationshipStart())
 		}
 	default:
-		return e, p.wrongInput("'-'", "'<'")
+		return e, types, p.wrongInput("'-'", "'<'")
 	}
-	return p.parseRelationshipQuantifier(e)
+	return e, types, nil
 }
 
 // parseRelationshipQuantifier handles the modern suffix form, for example
@@ -892,45 +932,53 @@ func labelExprIsAlternatives(expression LabelExpr) bool {
 	return false
 }
 
-func (p *parser) parseRelBody(e *RelElem) error {
+func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 	colonBeforeType := false
 	if _, err := p.expect(tLBracket, "'['"); err != nil {
-		return err
+		return types, err
 	}
 	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
 		e.Var = p.next().text
-		p.follow("a parameter", "'*'", "':'", "'IS'", "'WHERE'", "'{'")
+		if !p.insertMode {
+			p.follow("a parameter", "'*'", "':'", "'IS'", "'WHERE'", "'{'")
+		} else if !p.at(tColon) && !p.atKw("is") {
+			return types, p.wrongInput("':'", "'IS'")
+		}
+	} else if p.insertMode && !p.at(tColon) && !p.atKw("is") {
+		return types, p.wrongInput("a variable name", "':'", "'IS'")
 	}
 	if p.at(tColon) || p.atKw("is") {
 		colon := p.at(tColon)
 		p.pos++
+		types.start = p.pos
 		if p.insertMode {
 			typ, err := p.expectLabel()
 			if err != nil {
-				return err
+				return types, err
 			}
 			e.Types = append(e.Types, typ)
+			p.follow("'{'")
 		} else {
-			var err error
 			if colonBeforeType, err = p.parseRelTypes(e, colon); err != nil {
-				return err
+				return types, err
 			}
 		}
+		types.end = p.pos
 	}
 	if p.at(tLBrace) {
 		props, err := p.parsePropMap()
 		if err != nil {
-			return err
+			return types, err
 		}
 		e.Props = props
 	} else if p.at(tParam) && !p.insertMode {
 		props, err := p.parseParameterMap()
 		if err != nil {
-			return err
+			return types, err
 		}
 		e.PropsMap = props
 	}
-	if p.at(tStar) {
+	if p.at(tStar) && !p.insertMode {
 		p.pos++
 		e.VarLength, e.LegacyVarLength = true, true
 		// [*], [*2], [*1..3], [*..3], [*1..]
@@ -938,7 +986,7 @@ func (p *parser) parseRelBody(e *RelElem) error {
 		if p.at(tNumber) {
 			n, err := p.parseIntVal()
 			if err != nil {
-				return err
+				return types, err
 			}
 			e.MinHops = n
 		}
@@ -947,7 +995,7 @@ func (p *parser) parseRelBody(e *RelElem) error {
 			if p.at(tNumber) {
 				n, err := p.parseIntVal()
 				if err != nil {
-					return err
+					return types, err
 				}
 				e.MaxHops = n
 			}
@@ -960,32 +1008,32 @@ func (p *parser) parseRelBody(e *RelElem) error {
 		if p.at(tLBrace) {
 			props, err := p.parsePropMap()
 			if err != nil {
-				return err
+				return types, err
 			}
 			e.Props = props
 		}
 	}
-	if p.atKw("where") {
+	if p.atKw("where") && !p.insertMode {
 		if e.VarLength {
-			return fmt.Errorf("cypher: Relationship pattern predicates are not supported for variable-length relationships.")
+			return types, fmt.Errorf("cypher: Relationship pattern predicates are not supported for variable-length relationships.")
 		}
 		p.pos++
 		var err error
 		e.Where, err = p.parseExpr()
 		if err != nil {
-			return err
+			return types, err
 		}
 	}
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
-		return err
+		return types, err
 	}
 	if colonBeforeType && (e.Var != "" || e.Props != nil || e.Where != nil || e.VarLength) {
-		return fmt.Errorf("cypher: write [:A|B] instead of [:A|:B] in a relationship with a variable, properties, a predicate or a variable length")
+		return types, fmt.Errorf("cypher: write [:A|B] instead of [:A|:B] in a relationship with a variable, properties, a predicate or a variable length")
 	}
 	if expression, ok := relTypeExpression(*e); ok && e.VarLength && !labelExprIsAlternatives(expression) {
-		return fmt.Errorf("cypher: a relationship type expression is not allowed in a variable-length relationship; use a quantified relationship")
+		return types, fmt.Errorf("cypher: a relationship type expression is not allowed in a variable-length relationship; use a quantified relationship")
 	}
-	return nil
+	return types, nil
 }
 
 func (p *parser) parseIntVal() (int, error) {

@@ -298,14 +298,8 @@ func analyzeClause(s *semScope, c Clause) error {
 	case MatchClause:
 		return analyzeMatch(s, v)
 	case CreateClause:
-		if err := checkWritePatterns("CREATE", v.Patterns); err != nil {
-			return err
-		}
 		return analyzeCreate(s, v)
 	case MergeClause:
-		if err := checkWritePatterns("MERGE", []Pattern{v.Pattern}); err != nil {
-			return err
-		}
 		return analyzeMerge(s, v)
 	case WhereClause:
 		return checkPredicate(s, v.Expr)
@@ -1246,6 +1240,9 @@ func exprReferencesVariable(expr Expr, name string) bool {
 // analyzeCreate validates a CREATE clause: re-binding an existing node/rel is
 // a VariableAlreadyBound error.
 func analyzeCreate(s *semScope, c CreateClause) error {
+	if c.written.form != nil {
+		return c.written.form
+	}
 	s.redeclare(c.Patterns...)
 	name := "CREATE"
 	if c.Insert {
@@ -1258,20 +1255,20 @@ func analyzeCreate(s *semScope, c CreateClause) error {
 			return err
 		}
 	}
-	return nil
+	return c.written.shape
 }
 
 // analyzeMerge validates a MERGE clause.
 func analyzeMerge(s *semScope, m MergeClause) error {
-	// MERGE requires exactly one relationship type.
-	for _, el := range m.Pattern.Elements {
-		if re, ok := el.(RelElem); ok && len(re.Types)+len(re.DynamicTypes) != 1 {
-			return fmt.Errorf("cypher: MERGE requires a single relationship type")
-		}
+	if m.written.form != nil {
+		return m.written.form
 	}
 	s.redeclare(m.Pattern)
 	if err := analyzePattern(s, m.Pattern, s.startCreation("MERGE", m.references, m.Pattern), map[string]bool{}); err != nil {
 		return err
+	}
+	if m.written.shape != nil {
+		return m.written.shape
 	}
 	for _, it := range append(append([]SetItem{}, m.OnMatch...), m.OnCreate...) {
 		if err := checkExpr(s, it.Target); err != nil {
@@ -1335,9 +1332,6 @@ func analyzePattern(s *semScope, p Pattern, clause *creation, declared map[strin
 func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[string]bool, quantifiedIteration bool) error {
 	create := clause != nil
 	if p.Quantified != nil {
-		if create {
-			return fmt.Errorf("cypher: quantified paths are only valid in MATCH")
-		}
 		if p.Prefix != nil {
 			if err := analyzePattern(s, *p.Prefix, nil, declared); err != nil {
 				return err
@@ -1377,9 +1371,6 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 		return fmt.Errorf("cypher: parenthesized path predicates are only valid in MATCH")
 	}
 	if p.SubpathVar != "" {
-		if create {
-			return fmt.Errorf("cypher: shortest-path predicates are only valid in MATCH")
-		}
 		if s.has(p.SubpathVar) || declared[p.SubpathVar] {
 			return wrongVariable(p.SubpathVar, lastUse)
 		}
@@ -1397,9 +1388,6 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 		}
 	}
 	if p.Prefix != nil {
-		if create {
-			return fmt.Errorf("cypher: quantified path continuations are only valid in MATCH")
-		}
 		if err := analyzePattern(s, *p.Prefix, nil, declared); err != nil {
 			return err
 		}
@@ -1416,9 +1404,6 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 	for _, el := range p.Elements {
 		switch e := el.(type) {
 		case NodeElem:
-			if create && e.Where != nil {
-				return fmt.Errorf("cypher: inline node predicates are only valid in MATCH")
-			}
 			if e.LabelExpr != nil {
 				if err := checkLabelExpr(labels, *e.LabelExpr); err != nil {
 					return err
@@ -1435,13 +1420,7 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 				}
 			}
 		case RelElem:
-			if create && e.Where != nil {
-				return fmt.Errorf("cypher: inline relationship predicates are only valid in MATCH")
-			}
 			if expression, ok := relTypeExpression(e); ok {
-				if create {
-					return fmt.Errorf("cypher: relationship type expressions are only valid in MATCH; CREATE and MERGE need one type")
-				}
 				if err := checkLabelExpr(labels, expression); err != nil {
 					return err
 				}
@@ -1686,25 +1665,6 @@ func layerAliases(base *semScope, nextVars map[string]semVar, includeBase bool) 
 		sc.vars[n] = v
 	}
 	return sc
-}
-
-// checkWritePatterns rejects pattern forms that only select existing data. The
-// write executors ignore them, so they must not reach execution.
-func checkWritePatterns(clause string, patterns []Pattern) error {
-	for _, pattern := range patterns {
-		if pattern.ShortestPath != "" {
-			return fmt.Errorf("cypher: %s(...) cannot be used in a %s clause, but only in a MATCH clause.", pattern.ShortestPath, clause)
-		}
-		if pattern.PathSelector != "" {
-			return fmt.Errorf("cypher: path selectors are only allowed in MATCH, not in CREATE or MERGE")
-		}
-		for _, element := range pattern.Elements {
-			if node, ok := element.(NodeElem); ok && node.LabelExpr != nil {
-				return fmt.Errorf("cypher: label expressions other than A&B and $all() are only allowed in MATCH, not in CREATE or MERGE")
-			}
-		}
-	}
-	return nil
 }
 
 // subqueryColumn returns the variable that a subquery gives under a name.
