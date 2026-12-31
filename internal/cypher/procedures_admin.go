@@ -773,7 +773,7 @@ func registerAdminBuiltinsLocked() {
 			case "TOKENS":
 				data = statsTokens(tx)
 			case "META":
-				data = map[string]any{"relationshipTypeCount": len(tx.Types()), "propertyKeyCount": len(statsTokens(tx)["propertyKeys"].([]string)), "labelCount": len(tx.Labels())}
+				data = statsMeta(tx, nil)
 			case "QUERIES":
 				return nil, nil // none are collected
 			}
@@ -820,16 +820,9 @@ func registerAdminBuiltinsLocked() {
 			if token == "" {
 				return nil, &IndexError{invalidArgumentsCode, "Graph token must be a non-empty string", gqlstatus.New("52N37", "db.stats.retrieveAllAnonymized")}
 			}
-			keys := statsTokens(tx)["propertyKeys"].([]string)
-			meta := map[string]any{
-				"graphToken":            token,
-				"relationshipTypeCount": len(tx.Types()),
-				"propertyKeyCount":      len(keys),
-				"labelCount":            len(tx.Labels()),
-			}
 			return [][]any{
-				{"META", meta},
-				{"GRAPH COUNTS", statsGraphCounts(tx)},
+				{"META", statsMeta(tx, token)},
+				{"GRAPH COUNTS", newAnonymizer(tx).graphCounts(statsGraphCounts(tx))},
 			}, nil
 		},
 	})
