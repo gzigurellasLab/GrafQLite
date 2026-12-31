@@ -21,6 +21,7 @@ import (
 	"syscall"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/wal"
 )
 
 const (
@@ -467,6 +468,9 @@ func readSingleFrames(f *os.File, size, start int64) ([]singleFrame, int64, erro
 		}
 		want := binary.BigEndian.Uint64(frame[len(frame)-singleFrameTrailer:])
 		if crc64.Checksum(frame[:len(frame)-singleFrameTrailer], singleFileCRC) != want {
+			if lost, err := wal.LostWrite(f, offset, singleFrameHeader, offset+frameLen, size); err != nil || lost {
+				return frames, offset, err
+			}
 			return nil, 0, fmt.Errorf("storage: single-file checksum mismatch at offset %d", offset)
 		}
 		frames = append(frames, singleFrame{
