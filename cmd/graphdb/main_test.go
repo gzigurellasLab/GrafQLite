@@ -253,7 +253,7 @@ func TestCLIUsesStandaloneGqliteFileWithoutManagedDatabaseCatalog(t *testing.T) 
 }
 
 func TestConfiguredUsers(t *testing.T) {
-	users := configuredUsers("admin", "admin-pass", "reader", "reader-pass", "writer", "writer-pass")
+	users := serveOptions{user: "admin", password: "admin-pass", readerUser: "reader", readerPassword: "reader-pass", writerUser: "writer", writerPassword: "writer-pass"}.users()
 	if len(users) != 3 {
 		t.Fatalf("configured users = %d, want 3", len(users))
 	}
@@ -274,7 +274,7 @@ func TestConfiguredUsers(t *testing.T) {
 }
 
 func TestConfiguredUsersComposeRolesForOnePrincipal(t *testing.T) {
-	users := configuredUsers("service", "service-pass", "service", "service-pass", "service", "service-pass")
+	users := serveOptions{user: "service", password: "service-pass", readerUser: "service", readerPassword: "service-pass", writerUser: "service", writerPassword: "service-pass"}.users()
 	got, ok := users["service"]
 	if !ok {
 		t.Fatal("composed principal is missing")
@@ -340,29 +340,43 @@ func TestSplitQueryArgs(t *testing.T) {
 	}
 }
 
-func TestParseWebOptions(t *testing.T) {
-	enabled, port, listen, err := parseWebOptions([]string{"--port", "7687", "--web", "--web-port", "9090", "--web-listen", "127.0.0.2"})
-	if err != nil {
-		t.Fatal(err)
+func TestParseServeOptions(t *testing.T) {
+	t.Setenv("GQL_BOLT_USERNAME", "someone")
+	t.Setenv("GQL_BOLT_PASSWORD", "secret")
+	defaults := serveOptions{port: "7687", listen: "127.0.0.1", user: "someone", password: "secret", webPort: "8080", webListen: "127.0.0.1"}
+	if options, err := parseServeOptions(nil); err != nil || options != defaults {
+		t.Errorf("defaults = %+v, %v", options, err)
 	}
-	if !enabled || port != "9090" || listen != "127.0.0.2" {
-		t.Fatalf("web options = enabled=%v port=%q listen=%q", enabled, port, listen)
+	options, err := parseServeOptions([]string{
+		"-p", "9999", "--listen", "::1", "--user", "a", "--password", "b", "--reader-user", "c", "--reader-password", "d",
+		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2"})
+	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2"}); err != nil || options != want {
+		t.Errorf("options = %+v, %v, want %+v", options, err, want)
 	}
+	if options, err := parseServeOptions([]string{"--web", "--port", "1"}); err != nil || !options.web || options.port != "1" {
+		t.Errorf("--web = %+v, %v", options, err)
+	}
+	for _, tc := range []struct {
+		args    []string
+		message string
+	}{
+		{[]string{"--unknown"}, `unknown flag "--unknown"`},
+		{[]string{"--port"}, "missing value for --port"},
+		{[]string{"--web-port"}, "missing value for --web-port"},
+		{[]string{"--port", "70000"}, `--port must be an integer between 0 and 65535, got "70000"`},
+		{[]string{"--web-port", "x"}, `--web-port must be an integer between 0 and 65535, got "x"`},
+		{[]string{"--password", ""}, "--user and --password must be supplied together"},
+		{[]string{"--reader-user", "a"}, "--reader-user and --reader-password must be supplied together"},
+		{[]string{"--writer-password", "a"}, "--writer-user and --writer-password must be supplied together"},
+		{[]string{"--tls-cert", "a"}, "--tls-cert and --tls-key must be supplied together"},
+	} {
+		if _, err := parseServeOptions(tc.args); err == nil || err.Error() != tc.message {
+			t.Errorf("%v: got %v, want %s", tc.args, err, tc.message)
+		}
+	}
+}
 
-	enabled, port, listen, err = parseWebOptions(nil)
-	if err != nil || enabled || port != "8080" || listen != "127.0.0.1" {
-		t.Fatalf("web defaults = enabled=%v port=%q listen=%q err=%v", enabled, port, listen, err)
-	}
-	if _, _, _, err = parseWebOptions([]string{"--web-port"}); err == nil {
-		t.Fatal("expected an error for a dangling --web-port flag")
-	}
-	boltPort, _, _, _, _, _, _, _, _, _, err := parseServeOptions([]string{"--web", "--web-port", "9090", "--port", "9999"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if boltPort != "9999" {
-		t.Fatalf("Bolt port after web flags = %q, want 9999", boltPort)
-	}
+func TestValidateWebSecurity(t *testing.T) {
 	for _, listen := range []string{"localhost", "127.0.0.2", "::1"} {
 		if err := validateWebSecurity(listen); err != nil {
 			t.Errorf("loopback web bind %q rejected: %v", listen, err)
@@ -370,16 +384,6 @@ func TestParseWebOptions(t *testing.T) {
 	}
 	if err := validateWebSecurity("0.0.0.0"); err == nil {
 		t.Error("expected non-loopback web bind to be rejected")
-	}
-
-	if _, _, _, _, _, _, _, _, _, _, err := parseServeOptions([]string{"--unknown"}); err == nil {
-		t.Error("expected unknown serve flag to be rejected")
-	}
-	if _, _, _, _, _, _, _, _, _, _, err := parseServeOptions([]string{"--port"}); err == nil {
-		t.Error("expected dangling serve flag to be rejected")
-	}
-	if _, _, _, _, _, _, _, _, _, _, err := parseServeOptions([]string{"--port", "70000"}); err == nil {
-		t.Error("expected out-of-range port to be rejected")
 	}
 }
 
