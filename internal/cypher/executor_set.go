@@ -62,7 +62,7 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta an
 	if !validTokenName(key) && val != nil {
 		return &TokenNameError{key, PropertyToken}
 	}
-	if isDeletedEntity(target) {
+	if ignoresProperties(g, target) {
 		return nil // as in Neo4j
 	}
 	switch t := target.(type) {
@@ -188,7 +188,7 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		}
 		cleaned[k] = v
 	}
-	if isDeletedEntity(tv) {
+	if ignoresProperties(g, tv) {
 		return nil
 	}
 	switch t := tv.(type) {
@@ -247,7 +247,7 @@ func addNodeLabelsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if !ok {
 		return notANode(tv)
 	}
-	if err := checkNotDeleted(n); err != nil {
+	if err := checkNodeExists(g, n); err != nil {
 		return err
 	}
 	addedLabels := int64(0)
@@ -315,7 +315,7 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if err := checkPropertyNames(m); err != nil {
 		return err
 	}
-	if isDeletedEntity(tv) {
+	if ignoresProperties(g, tv) {
 		return nil
 	}
 	switch t := tv.(type) {

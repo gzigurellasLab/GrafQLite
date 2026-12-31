@@ -115,6 +115,35 @@ func (t *transactionalSubquery) run(rows []row) ([]row, error) {
 	return out, nil
 }
 
+// currentRows replaces the entities of the rows with their versions after the
+// last transaction.
+func (t *transactionalSubquery) currentRows(rows []row) []row {
+	for _, r := range rows {
+		for name, value := range r {
+			if holdsEntity(value) {
+				r[name] = refreshTransactionalValue(value, t.g)
+			}
+		}
+	}
+	return rows
+}
+
+func holdsEntity(value any) bool {
+	switch value := value.(type) {
+	case *graph.Node, *graph.Relationship, PathValue:
+		return true
+	case []any:
+		return slices.ContainsFunc(value, holdsEntity)
+	case map[string]any:
+		for _, item := range value {
+			if holdsEntity(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // batches makes a transaction for each batchSize rows, and for each database
 // that a USE clause names in them.
 func (t *transactionalSubquery) batches(rows []row) ([]transactionBatch, error) {
