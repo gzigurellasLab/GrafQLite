@@ -41,6 +41,11 @@ func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, need
 	for count < len(clauses) && passesRows(clauses[count]) {
 		count++
 	}
+	if count < len(clauses) {
+		if call, ok := clauses[count].(SubqueryClause); ok && call.InTransactions {
+			return rowsOfTransactions(g, ctx, clauses, count, input, p)
+		}
+	}
 	enough := enoughRows(ctx, clauses[count:], input, needed)
 	grouped := enough == nil && count < len(clauses) && groupsItsRows(clauses[count])
 	if enough == nil && !grouped {
@@ -53,12 +58,7 @@ func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, need
 	if grouped {
 		// The clause that groups takes the other rows from the context, so that
 		// they are never all in memory.
-		ctx.moreRows = blocks
-		rows, err := blocks.block()
-		if err != nil {
-			return nil, 0, nil, err
-		}
-		columns, err := blocks.columns()
+		rows, columns, err := blocks.forGrouping(ctx)
 		return rows, count, columns, err
 	}
 	defer blocks.close()
@@ -147,6 +147,16 @@ func (b *rowBlocks) run(start []row) ([]row, error) {
 		}
 	}
 	return found, err
+}
+
+func (b *rowBlocks) forGrouping(ctx *EvalCtx) ([]row, []string, error) {
+	ctx.moreRows = b
+	rows, err := b.block()
+	if err != nil {
+		return nil, nil, err
+	}
+	columns, err := b.columns()
+	return rows, columns, err
 }
 
 // block returns the next rows, and none at the end.
