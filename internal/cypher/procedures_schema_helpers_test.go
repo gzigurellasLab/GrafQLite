@@ -30,7 +30,7 @@ func TestSchemaTypeNameUsesCypherPropertyTypes(t *testing.T) {
 		{"string list", []any{"a", "b"}, "LIST<STRING NOT NULL> NOT NULL"},
 		{"empty list", []any{}, "LIST<ANY NOT NULL> NOT NULL"},
 		{"float32 list", graph.Float32List{1, 2}, "LIST<FLOAT NOT NULL> NOT NULL"},
-		{"vector", graph.NewVector("FLOAT32", []any{float32(1), float32(2)}), "VECTOR<FLOAT32>(2) NOT NULL"},
+		{"vector", graph.NewVector("FLOAT32", []any{float32(1), float32(2)}), "VECTOR<FLOAT32 NOT NULL>(2) NOT NULL"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

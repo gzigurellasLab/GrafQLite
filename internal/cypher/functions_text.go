@@ -269,7 +269,7 @@ func fnToStringOrNull(args []any) (any, error) {
 	switch args[0].(type) {
 	case string, int64, float64, bool, []any, PathValue, map[string]any,
 		*graph.Node, *graph.Relationship, DateValue, DateTimeValue,
-		LocalDateTimeValue, TimeValue, LocalTimeValue, DurationValue, PointValue, UUIDValue:
+		LocalDateTimeValue, TimeValue, LocalTimeValue, DurationValue, PointValue, UUIDValue, graph.Vector:
 		return neo4jStringify(args[0]), nil
 	}
 	return nil, nil
@@ -460,6 +460,8 @@ func neo4jStringify(v any) string {
 			parts[i] = neo4jStringify(t[i])
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
+	case graph.Vector:
+		return vectorText(t)
 	case PathValue:
 		return neo4jStringifyPath(t)
 	case map[string]any:

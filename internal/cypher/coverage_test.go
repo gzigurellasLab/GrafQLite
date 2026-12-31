@@ -379,9 +379,9 @@ func TestRemainingCoverageBranches(t *testing.T) {
 		value any
 		want  int
 	}{
-		{map[string]any{}, 0}, {n, 1}, {r, 2}, {[]any{}, 3}, {PathValue{}, 4}, {PointValue{}, 5},
-		{DateTimeValue{}, 6}, {LocalDateTimeValue{}, 7}, {DateValue{}, 8}, {TimeValue{}, 9}, {LocalTimeValue{}, 10}, {DurationValue{}, 11},
-		{"text", 12}, {UUIDValue{}, 13}, {true, 14}, {int64(1), 15}, {float64(1), 15}, {nil, 16}, {struct{}{}, 17},
+		{map[string]any{}, 0}, {n, 1}, {r, 2}, {[]any{}, 3}, {PathValue{}, 4}, {graph.Vector{}, 5}, {PointValue{}, 6},
+		{DateTimeValue{}, 7}, {LocalDateTimeValue{}, 8}, {DateValue{}, 9}, {TimeValue{}, 10}, {LocalTimeValue{}, 11}, {DurationValue{}, 12},
+		{"text", 13}, {UUIDValue{}, 14}, {true, 15}, {int64(1), 16}, {float64(1), 16}, {nil, 17}, {struct{}{}, 18},
 	}
 	for _, test := range values {
 		value, want := test.value, test.want

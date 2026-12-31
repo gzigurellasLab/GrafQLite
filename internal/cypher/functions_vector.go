@@ -1,8 +1,10 @@
 package cypher
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,7 +54,7 @@ func fnVector(args []any) (any, error) {
 		if strings.HasPrefix(coordinateType, "INTEGER") {
 			integer, ok := vectorInteger(value, coordinateType)
 			if !ok {
-				return nil, fmt.Errorf("cypher: vector() coordinate %d is fractional or overflows %s", index, coordinateType)
+				return nil, fmt.Errorf("cypher: vector() coordinate %d overflows %s", index, coordinateType)
 			}
 			coordinates[index] = integer
 			continue
@@ -66,6 +68,39 @@ func fnVector(args []any) (any, error) {
 	return graph.NewVector(coordinateType, coordinates), nil
 }
 
+// vectorText writes a vector as the call that makes it.
+func vectorText(vector graph.Vector) string {
+	coordinates := vector.Coordinates()
+	texts := make([]string, len(coordinates))
+	for i, coordinate := range coordinates {
+		if number, isFloat32 := coordinate.(float32); isFloat32 {
+			// The shortest text of the 32 bits, and not of the value with 64.
+			coordinate, _ = strconv.ParseFloat(strconv.FormatFloat(float64(number), 'g', -1, 32), 64)
+		}
+		texts[i] = neo4jStringify(coordinate)
+	}
+	return fmt.Sprintf("vector([%s], %d, %s)", strings.Join(texts, ", "), len(texts), vector.CoordinateType())
+}
+
+// compareVectors orders vectors by coordinate type, dimension and coordinates.
+func compareVectors(a, b graph.Vector) int {
+	first, second := a.Coordinates(), b.Coordinates()
+	typeOrder := func(v graph.Vector) int { return slices.Index(vectorCoordinateNames, v.CoordinateType()) }
+	order := cmp.Or(cmp.Compare(typeOrder(a), typeOrder(b)), cmp.Compare(len(first), len(second)))
+	if order != 0 {
+		return order
+	}
+	return slices.CompareFunc(first, second, func(x, y any) int {
+		if left, isInteger := x.(int64); isInteger {
+			return cmp.Compare(left, y.(int64))
+		}
+		left, _ := vectorNumber(x)
+		right, _ := vectorNumber(y)
+		return cmp.Compare(left, right)
+	})
+}
+
+// vectorInteger converts a coordinate and cuts off its decimal places.
 func vectorInteger(value any, coordinateType string) (int64, bool) {
 	bits := map[string]int{"INTEGER8": 8, "INTEGER16": 16, "INTEGER32": 32, "INTEGER64": 64}[coordinateType]
 	if bits == 0 {
@@ -79,12 +114,12 @@ func vectorInteger(value any, coordinateType string) (int64, bool) {
 		integer = number
 	case float32:
 		f := float64(number)
-		if math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f || f < math.Ldexp(1, bits-1)*-1 || f >= math.Ldexp(1, bits-1) {
+		if math.IsNaN(f) || math.IsInf(f, 0) || f < math.Ldexp(1, bits-1)*-1 || f >= math.Ldexp(1, bits-1) {
 			return 0, false
 		}
 		integer = int64(number)
 	case float64:
-		if math.IsNaN(number) || math.IsInf(number, 0) || math.Trunc(number) != number || number < math.Ldexp(1, bits-1)*-1 || number >= math.Ldexp(1, bits-1) {
+		if math.IsNaN(number) || math.IsInf(number, 0) || number < math.Ldexp(1, bits-1)*-1 || number >= math.Ldexp(1, bits-1) {
 			return 0, false
 		}
 		integer = int64(number)
@@ -131,7 +166,11 @@ func vectorInputValues(value any) ([]any, error) {
 		values := make([]any, len(parts))
 		for index, part := range parts {
 			part = strings.TrimSpace(part)
-			if integer, err := strconv.ParseInt(part, 10, 64); err == nil {
+			base := 10
+			if digits := strings.ToLower(strings.TrimPrefix(part, "-")); strings.HasPrefix(digits, "0x") || strings.HasPrefix(digits, "0o") {
+				base = 0 // the prefix gives it
+			}
+			if integer, err := strconv.ParseInt(part, base, 64); err == nil {
 				values[index] = integer
 				continue
 			}
