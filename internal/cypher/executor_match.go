@@ -15,7 +15,12 @@ import (
 
 const matchUsedRelationshipsBinding = "\x00gqlite.matchUsedRelationships"
 
-func rememberMatchPatternRelationships(frames []matchFrame) {
+// rememberMatchPatternRelationships lets no later pattern of the MATCH use the
+// relationships of this one, except those of a shortestPath.
+func rememberMatchPatternRelationships(frames []matchFrame, pattern Pattern) {
+	if pattern.ShortestPath != "" {
+		return
+	}
 	for index := range frames {
 		used := make(map[uint64]struct{})
 		if previous, ok := frames[index].r[matchUsedRelationshipsBinding].(map[uint64]struct{}); ok {
@@ -336,7 +341,7 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 					frames[i].r[pat.PathVar] = PathValue(append([]any(nil), frames[i].path...))
 				}
 			}
-			rememberMatchPatternRelationships(frames)
+			rememberMatchPatternRelationships(frames, pat)
 			rows = make([]row, len(frames))
 			for i := range frames {
 				rows[i] = frames[i].r
@@ -721,7 +726,7 @@ func optionalHashJoinRowsOnVariables(g *graph.Graph, ctx *EvalCtx, inputs []row,
 				frames[index].r[pattern.PathVar] = PathValue(append([]any(nil), frames[index].path...))
 			}
 		}
-		rememberMatchPatternRelationships(frames)
+		rememberMatchPatternRelationships(frames, pattern)
 		if ctx.matchPatternHits != nil {
 			ctx.matchPatternHits.MatchedRows += int64(len(frames))
 		}
@@ -868,7 +873,7 @@ func optionalHashJoinRowsFromSelectiveFirstRelationship(g *graph.Graph, ctx *Eva
 		// the output rows of the independently built optional branch.
 		ctx.matchPatternHits.MatchedRows = previousMatchedRows + int64(len(complete))
 	}
-	rememberMatchPatternRelationships(complete)
+	rememberMatchPatternRelationships(complete, pattern)
 
 	byKey := make(map[string][]row)
 	for _, frame := range complete {
@@ -1112,7 +1117,7 @@ func optionalMatchPatternsRows(g *graph.Graph, ctx *EvalCtx, inputs []row, patte
 					matched[i].r[pattern.PathVar] = PathValue(append([]any(nil), matched[i].path...))
 				}
 			}
-			rememberMatchPatternRelationships(matched)
+			rememberMatchPatternRelationships(matched, pattern)
 			if ctx.matchPatternHits != nil {
 				measurement.MatchedRows += int64(len(matched))
 				if ctx.dbHits != nil {
@@ -1191,7 +1196,7 @@ func optionalSearchMatchRows(g *graph.Graph, ctx *EvalCtx, inputs []row, clause 
 					frames[i].r[pattern.PathVar] = PathValue(append([]any(nil), frames[i].path...))
 				}
 			}
-			rememberMatchPatternRelationships(frames)
+			rememberMatchPatternRelationships(frames, pattern)
 		}
 		matched := make([]row, len(frames))
 		for i := range frames {

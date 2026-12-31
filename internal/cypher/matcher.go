@@ -27,6 +27,10 @@ func matchPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matc
 		ctx.inlinePatternScopeVars = patternVariablesInScope(pat)
 		defer func() { ctx.inlinePatternScopeVars = nil }()
 	}
+	if ctx != nil {
+		defer func(outer bool) { ctx.sharesRelationships = outer }(ctx.sharesRelationships)
+		ctx.sharesRelationships = pat.ShortestPath != ""
+	}
 	if pat.Reversed {
 		pat.Reversed = false
 		frames, err := matchPattern(g, ctx, rows, pat)
@@ -5601,7 +5605,7 @@ func relMatches(r *graph.Relationship, re RelElem, row row, ctx *EvalCtx) bool {
 func (c *EvalCtx) usedInMatch(r row, id uint64) bool {
 	used, _ := r[matchUsedRelationshipsBinding].(map[uint64]struct{})
 	_, exists := used[id]
-	return exists && !c.repeatableElements
+	return exists && !c.repeatableElements && !c.sharesRelationships
 }
 
 func relMatchesTypeAndAccess(r *graph.Relationship, re RelElem, row row, ctx *EvalCtx) bool {
