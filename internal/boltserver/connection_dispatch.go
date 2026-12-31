@@ -450,6 +450,9 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		"db":   s.sessionDatabaseName(cs),
 		"type": cypher.QueryType(query, len(res.Columns) != 0),
 	}
+	if strings.EqualFold(s.sessionDatabaseName(cs), "system") {
+		summary["type"] = "s"
+	}
 	if counts := cs.queryProgress.UpdateCounts(); counts != nil {
 		if cs.version.major < 5 {
 			delete(counts, "contains-updates")

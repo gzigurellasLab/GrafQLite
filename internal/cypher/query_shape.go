@@ -52,7 +52,7 @@ func checkNestedParts(clause Clause) error {
 	switch value := clause.(type) {
 	case ForeachClause:
 		for i := range value.Updates {
-			if name, updates := clauseName(value.Updates[i]); !updates {
+			if name, updates := ClauseName(value.Updates[i]); !updates {
 				return misplacedClause(&value.Updates[i], "42I01", []any{name}, "Invalid use of "+name+" inside FOREACH")
 			}
 		}
@@ -128,7 +128,7 @@ func checkClauses(clauses []Clause) error {
 				return errorAt(call.at, "42N36", nil, "Procedure call is missing parentheses: "+call.Proc)
 			}
 		}
-		name, _ := clauseName(clause)
+		name, _ := ClauseName(clause)
 		if (name == "RETURN" || name == "FINISH") && i != len(clauses)-1 {
 			if _, next := clauses[i+1].(NextClause); !next {
 				return misplacedClause(&clauses[i], "42I38", []any{name}, name+" can only be used at the end of the query.")
@@ -145,7 +145,7 @@ func checkConclusion(clauses []Clause) error {
 		return nil
 	}
 	conclusion := &clauses[len(clauses)-1]
-	name, updates := clauseName(*conclusion)
+	name, updates := ClauseName(*conclusion)
 	if updates || name == "RETURN" || name == "FINISH" {
 		return nil
 	}
@@ -221,7 +221,7 @@ func checkReadsAfterWrites(q *Query) error {
 func checkClausesReadAfterWrite(clauses []Clause) error {
 	written := ""
 	for i, clause := range clauses {
-		name, updates := clauseName(clause)
+		name, updates := ClauseName(clause)
 		switch value := clause.(type) {
 		case UnionClause:
 			if err := checkReadsAfterWrites(value.Query); err != nil {
@@ -242,9 +242,9 @@ func checkClausesReadAfterWrite(clauses []Clause) error {
 	return nil
 }
 
-// clauseName returns the name of a clause for errors, and if it updates the
+// ClauseName returns the name of a clause for errors, and if it updates the
 // graph.
-func clauseName(clause Clause) (name string, updates bool) {
+func ClauseName(clause Clause) (name string, updates bool) {
 	switch clause := clause.(type) {
 	case CreateClause:
 		if clause.Insert {
@@ -290,6 +290,8 @@ func clauseName(clause Clause) (name string, updates bool) {
 		return "FINISH", false
 	case WhereClause:
 		return "WHERE", false
+	case NextClause:
+		return "NEXT", false
 	}
 	return "", false
 }
