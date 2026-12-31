@@ -354,10 +354,10 @@ func analyzeClause(s *semScope, c Clause) error {
 				return err
 			}
 			if _, exists := s.vars[item.Alias]; exists {
-				return fmt.Errorf("cypher: variable %q is already bound", item.Alias)
+				return alreadyDeclared(0, item.Alias)
 			}
 			if _, duplicate := bindings[item.Alias]; duplicate {
-				return fmt.Errorf("cypher: variable %q is already bound", item.Alias)
+				return alreadyDeclared(0, item.Alias)
 			}
 			bindings[item.Alias] = semVar{kind: "value", cypherType: inferStaticCypherType(s, item.Expr)}
 		}
@@ -486,7 +486,7 @@ func analyzeClause(s *semScope, c Clause) error {
 		}
 	case CallClause:
 		if _, ok := lookupProcedureForVersion(v.Proc, s.cypherVersion); !ok {
-			return fmt.Errorf("cypher: procedure %q not found", v.Proc)
+			return unknownProcedure(v.Proc)
 		}
 		for _, a := range v.Args {
 			if hasAggregateNoSubquery(a) {
@@ -499,11 +499,12 @@ func analyzeClause(s *semScope, c Clause) error {
 		// An in-query call whose procedure produces output must explicitly YIELD the columns it exposes.
 		outs, _ := procOutputs(v.Proc)
 		if v.InQuery && len(outs) > 0 && len(v.Yields) == 0 && !v.YieldStar {
-			return fmt.Errorf("cypher: procedure %q produces output; an in-query call must YIELD it", v.Proc)
+			return errorAt(v.at, "42N25", []any{listOfColumns(outs, "`")},
+				"Procedure call inside a query does not support naming results implicitly (name explicitly using `YIELD` instead)")
 		}
 		names, ok := procOutputs(v.Proc)
 		if !ok && v.InQuery {
-			return fmt.Errorf("cypher: procedure %q not found", v.Proc)
+			return unknownProcedure(v.Proc)
 		}
 		if len(names) == 0 {
 			names = callOutputs(v.Proc)
@@ -513,12 +514,9 @@ func analyzeClause(s *semScope, c Clause) error {
 		for _, y := range v.Yields {
 			nm := y.Col
 			if nm == "" || !containsStr(names, nm) {
-				return fmt.Errorf("cypher: procedure %q has no output column %q", v.Proc, y.Col)
+				return errorAt(y.at, "42N50", []any{y.Col, listOfColumns(names, "'")}, "Unknown procedure output: `"+y.Col+"`")
 			}
 			if y.Alias != "" {
-				if _, dup := s.vars[y.Alias]; dup && y.Alias != nm {
-					// alias shadowing a bound variable is rejected by checkCallSemantics.
-				}
 				exposed = append(exposed, y.Alias)
 				types[y.Alias] = types[nm]
 			} else {
@@ -529,9 +527,13 @@ func analyzeClause(s *semScope, c Clause) error {
 			// No explicit yield (or YIELD *): every declared output column is bound.
 			exposed = names
 		}
-		for _, n := range exposed {
+		for i, n := range exposed {
 			if _, bound := s.vars[n]; bound {
-				return fmt.Errorf("cypher: variable %q is already bound", n)
+				at := v.at
+				if i < len(v.Yields) {
+					at = v.Yields[i].variableAt
+				}
+				return alreadyDeclared(at, n)
 			}
 			s.vars[n] = semVar{kind: "value", cypherType: types[n]}
 		}
@@ -572,11 +574,11 @@ func analyzeClause(s *semScope, c Clause) error {
 				return fmt.Errorf("cypher: REPORT STATUS can only be used when errors continue or break")
 			}
 			if s.has(v.ReportStatus) {
-				return fmt.Errorf("cypher: variable %q is already bound", v.ReportStatus)
+				return alreadyDeclared(0, v.ReportStatus)
 			}
 			for _, output := range subqueryOutputNames(v.Clauses) {
 				if output == v.ReportStatus {
-					return fmt.Errorf("cypher: variable %q is already bound", v.ReportStatus)
+					return alreadyDeclared(0, v.ReportStatus)
 				}
 			}
 		}
@@ -640,7 +642,7 @@ func analyzeClause(s *semScope, c Clause) error {
 		}
 		for _, name := range subqueryOutputNames(v.Clauses) {
 			if _, bound := s.vars[name]; bound {
-				return fmt.Errorf("cypher: variable %q is already bound", name)
+				return alreadyDeclared(0, name)
 			}
 			s.vars[name] = subqueryColumn(inner, name)
 		}
@@ -990,7 +992,7 @@ func analyzeMatch(s *semScope, m MatchClause) error {
 		}
 		if m.Search.ScoreAlias != "" {
 			if s.has(m.Search.ScoreAlias) {
-				return fmt.Errorf("cypher: variable %q is already bound", m.Search.ScoreAlias)
+				return alreadyDeclared(0, m.Search.ScoreAlias)
 			}
 			s.vars[m.Search.ScoreAlias] = semVar{kind: "value", cypherType: "FLOAT"}
 		}

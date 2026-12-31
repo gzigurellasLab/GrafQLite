@@ -410,6 +410,8 @@ type NoopClause struct{}
 type YieldItem struct {
 	Col   string
 	Alias string
+	// Where the column and the variable are, which can be the same.
+	at, variableAt sourceOffset
 }
 
 // CallClause invokes a procedure (CALL proc(args) [YIELD ...]). A standalone call (no
@@ -424,6 +426,7 @@ type CallClause struct {
 	Standalone   bool // true when the call is the whole query.
 	InQuery      bool // true when another clause follows this call in the query.
 	Optional     bool // OPTIONAL CALL
+	at           sourceOffset
 }
 
 // SubqueryClause executes an inline CALL { ... } pipeline, preserving the

@@ -159,7 +159,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 		}
 	}
 
-	c := CallClause{Proc: name, Args: args, ArgsProvided: argsProvided}
+	c := CallClause{Proc: name, Args: args, ArgsProvided: argsProvided, at: p.sourceOffset(first)}
 	if p.atKw("yield") {
 		p.pos++
 		if p.at(tStar) {
@@ -173,12 +173,14 @@ func (p *parser) parseCallClause() (Clause, error) {
 			if err != nil {
 				return nil, err
 			}
-			item := YieldItem{Col: column}
+			at := p.sourceOffset(p.pos - 1)
+			item := YieldItem{Col: column, at: at, variableAt: at}
 			if p.atKw("as") {
 				p.pos++
 				if item.Alias, err = p.expectVariable(); err != nil {
 					return nil, err
 				}
+				item.variableAt = p.sourceOffset(p.pos - 1)
 			}
 			c.Yields = append(c.Yields, item)
 			if !p.at(tComma) {

@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -66,4 +67,31 @@ func qualifiedName(tokens []token, name string) int {
 		name = name[1:]
 	}
 	return 0
+}
+
+func unknownProcedure(name string) error {
+	return errorAt(0, "42N08", []any{name}, fmt.Sprintf("There is no procedure with the name `%s` registered for this database instance. "+
+		"Please ensure you've spelled the procedure name correctly and that the procedure is properly deployed.", name))
+}
+
+// IsUnknownProcedure reports whether an error says that a procedure does not
+// exist.
+func IsUnknownProcedure(err error) bool {
+	var placed *placedError
+	return errors.As(err, &placed) && placed.code == "42N08"
+}
+
+func alreadyDeclared(at sourceOffset, name string) error {
+	return errorAt(at, "42N59", []any{name}, fmt.Sprintf("Variable `%s` already declared", name))
+}
+
+func listOfColumns(names []string, quote string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = quote + name + quote
+	}
+	if last := len(quoted) - 1; last > 0 {
+		return strings.Join(quoted[:last], ", ") + " and " + quoted[last]
+	}
+	return strings.Join(quoted, "")
 }

@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -11,7 +10,7 @@ func TestProceduresOfEachCypherVersion(t *testing.T) {
 		`dbms.upgrade()`, `dbms.upgradeStatus()`, `db.index.vector.createNodeIndex('a', 'b', 'c', 1, 'cosine')`,
 	} {
 		_, err := Exec(fixture(t), mustParse(t, "CYPHER 25 EXPLAIN CALL "+call))
-		if err == nil || !strings.HasSuffix(err.Error(), " not found") {
+		if err == nil || !IsUnknownProcedure(err) {
 			t.Errorf("CYPHER 25 CALL %s: %v, want a procedure that is not found", call, err)
 		}
 		if _, err := Exec(fixture(t), mustParse(t, "EXPLAIN CALL "+call)); err != nil {

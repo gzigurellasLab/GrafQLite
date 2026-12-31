@@ -370,6 +370,9 @@ func boltErrorCode(err error) string {
 	if errors.Is(err, db.ErrSchemaAfterWrite) || errors.Is(err, db.ErrWriteAfterSchema) {
 		return "Neo.ClientError.Transaction.ForbiddenDueToTransactionType"
 	}
+	if cypher.IsUnknownProcedure(err) {
+		return "Neo.ClientError.Procedure.ProcedureNotFound"
+	}
 	var internal *cypher.InternalError
 	if errors.As(err, &internal) {
 		return "Neo.DatabaseError.General.UnknownError"
@@ -387,6 +390,9 @@ func boltErrorCode(err error) string {
 	}
 	if errors.As(err, new(*cypher.ArithmeticError)) {
 		return "Neo.ClientError.Statement.ArithmeticError"
+	}
+	if cypher.IsInputError(err) {
+		return "Neo.ClientError.Statement.SyntaxError"
 	}
 	var token *cypher.TokenNameError
 	if errors.As(err, &token) {
@@ -554,8 +560,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "semantic") || strings.Contains(msg, "cannot use"):
 		return "Neo.ClientError.Statement.SemanticError"
-	case strings.Contains(msg, "cypher: procedure ") && strings.HasSuffix(msg, " not found"):
-		return "Neo.ClientError.Procedure.ProcedureNotFound"
 	case errors.As(err, new(*cypher.SyntaxError)),
 		// The rest are errors of the query text that only its run finds.
 		strings.Contains(msg, "union queries must return"),
