@@ -112,3 +112,36 @@ func TestShowClauseAfterUse(t *testing.T) {
 		t.Errorf("indexes of this database: %q", got)
 	}
 }
+
+func TestCombinedShowCommandsNeedAllPrivileges(t *testing.T) {
+	d, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	connect := serveUsers(t, NewServerWithUsers(d, "gql", map[string]User{
+		"admin": {Password: "password", Roles: []string{"admin"}},
+		"guest": {Password: "password", Roles: []string{"guests"}},
+	}))
+	admin, guest := connect("admin"), connect("guest")
+	runQuery(t, admin, "CREATE ROLE guests", nil)
+	runQuery(t, admin, "GRANT ACCESS ON DATABASE gql TO guests", nil)
+	for _, query := range []string{
+		"SHOW FUNCTIONS YIELD name AS f SHOW INDEXES YIELD name RETURN f, name",
+		"SHOW FUNCTIONS YIELD name RETURN name UNION SHOW INDEXES YIELD name RETURN name",
+		"SHOW FUNCTIONS YIELD name CREATE (:Copy {name: name})",
+		"SHOW FUNCTIONS EXECUTABLE YIELD name CREATE (:Copy {name: name})",
+	} {
+		if got := runForError(t, guest, "gql", query); got.Code != "Neo.ClientError.Security.Forbidden" {
+			t.Errorf("%s: %v", query, got)
+		}
+		runQuery(t, admin, query, nil)
+	}
+	const settings = "SHOW SETTINGS 'server.bolt.enabled', 'db.checkpoint' YIELD name UNWIND [1] AS x RETURN name"
+	if got := runQuery(t, admin, settings, nil); len(got) != 2 {
+		t.Errorf("%s: %d rows, want 2", settings, len(got))
+	}
+	if got := runQuery(t, admin, "SHOW FUNCTIONS EXECUTABLE BY `guest` YIELD name RETURN name LIMIT 1", nil); len(got) != 1 {
+		t.Errorf("functions of a quoted user: %d rows, want 1", len(got))
+	}
+}

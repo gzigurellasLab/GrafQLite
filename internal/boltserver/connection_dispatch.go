@@ -349,9 +349,6 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		"clientAddress":     cs.clientAddress,
 	}
 	params["__gql.currentQuery"] = query
-	params[cypher.ShowTableParam] = cypher.ShowTable(func(command string, params cypher.Params) (*cypher.Result, error) {
-		return s.showTableOf(cs, command, params)
-	})
 	params["__gql.connections"] = s.visibleConnections(cs)
 	params[db.ActiveLockCountParam] = func(name, transactionID string) int64 {
 		database := s.db

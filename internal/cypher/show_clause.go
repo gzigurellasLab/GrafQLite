@@ -3,6 +3,7 @@ package cypher
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -49,6 +50,10 @@ func init() {
 // not a call of a procedure.
 func (c CallClause) IsShowCommand() bool { return c.command != "" }
 
+// ShowCommand returns the text of a SHOW command, without the names after it
+// and without YIELD.
+func (c CallClause) ShowCommand() string { return c.command }
+
 // parseShowClause parses a SHOW command among other clauses:
 // SHOW … YIELD columns [ORDER BY …] [SKIP …] [LIMIT …] [WHERE …]. The second
 // clause has what follows the columns. It is nil if nothing does.
@@ -66,14 +71,15 @@ func (p *parser) parseShowClause() (Clause, Clause, error) {
 		head += " EXECUTABLE"
 		if p.atWord("by") {
 			p.pos++
-			first, err := p.expectName("an identifier")
-			if err != nil {
+			user := p.peek()
+			if _, err := p.expectName("an identifier"); err != nil {
 				return nil, nil, err
 			}
-			head += " BY " + quotedNames([]string{first})
-			if strings.EqualFold(first, "current") && p.atWord("user") {
+			if strings.EqualFold(user.text, "current") && !user.quoted && p.atWord("user") {
 				p.pos++
-				head = strings.TrimSuffix(head, quotedNames([]string{first})) + "CURRENT USER"
+				head += " BY CURRENT USER"
+			} else {
+				head += " BY " + p.src[user.start:user.end]
 			}
 		}
 	}
@@ -92,6 +98,9 @@ func (p *parser) parseShowClause() (Clause, Clause, error) {
 		}
 	} else if !p.atKw("where") {
 		return show, nil, nil
+	}
+	if show.YieldStar { // Neo4j has it only in a SHOW command alone
+		show.Yields, show.YieldStar = p.allColumns(show), false
 	}
 	var items []YieldItem // a column can be named twice
 	for _, item := range show.Yields {
@@ -120,13 +129,20 @@ func (p *parser) parseShowClause() (Clause, Clause, error) {
 	return show, WithClause{Projection: page, yieldAt: show.at}, nil
 }
 
-// completeLoneShow gives a SHOW command that is a whole subquery what it can
-// leave out there: the columns, and RETURN. The start of each clause is in
-// starts.
-func (p *parser) completeLoneShow(clauses []Clause, starts []int) ([]Clause, []int) {
+func (p *parser) allColumns(show CallClause) []YieldItem {
+	var items []YieldItem
+	for _, column := range showColumns(show.Proc, p.cypherVersion) {
+		items = append(items, YieldItem{Col: column, at: show.at, variableAt: show.at})
+	}
+	return items
+}
+
+// isLoneShow reports whether the clauses are one SHOW command, with its own
+// ORDER BY and others, and RETURN or not.
+func isLoneShow(clauses []Clause) bool {
 	show, ok := clauses[0].(CallClause)
 	if !ok || !show.IsShowCommand() {
-		return clauses, starts
+		return false
 	}
 	rest := clauses[1:]
 	if len(rest) != 0 {
@@ -134,18 +150,66 @@ func (p *parser) completeLoneShow(clauses []Clause, starts []int) ([]Clause, []i
 			rest = rest[1:]
 		}
 	}
-	returns := false
 	if len(rest) != 0 {
-		_, returns = rest[0].(ReturnClause)
+		if _, ok := rest[0].(ReturnClause); ok {
+			rest = rest[1:]
+		}
 	}
-	if len(rest) > 1 || len(rest) == 1 && !returns {
+	return len(rest) == 0
+}
+
+// leadingShowCombines reports whether the SHOW command at the start of the
+// query is one of several clauses or parts. A SHOW command alone is a command
+// of the database, or of the server.
+func (p *parser) leadingShowCombines() bool {
+	if p.combinesShow {
+		return true
+	}
+	ahead := newParser(p.src, p.toks)
+	ahead.pos, ahead.cypherVersion, ahead.combinesShow = p.pos, p.cypherVersion, true
+	query, err := ahead.parseQuery()
+	return err == nil && len(query.Clauses) != 0 && (query.Union != nil || query.NextQuery != nil || !isLoneShow(query.Clauses)) &&
+		(ahead.atEOF() || ahead.at(tSemi))
+}
+
+// IsCombinedShow reports whether a query starts with a SHOW command that is one
+// of several clauses or parts. Such a query runs like any other one.
+func IsCombinedShow(query string) bool {
+	if !startsWithShowRE.MatchString(query) {
+		return false
+	}
+	parsed, err := Parse(query)
+	if err != nil {
+		return false
+	}
+	for parsed.UnionLeft != nil {
+		parsed = parsed.UnionLeft
+	}
+	clauses := parsed.Clauses
+	if len(clauses) != 0 && onlyUse(clauses[:1]) {
+		clauses = clauses[1:]
+	}
+	if len(clauses) == 0 {
+		return false
+	}
+	show, ok := clauses[0].(CallClause)
+	return ok && show.IsShowCommand()
+}
+
+// startsWithShowRE saves the parsing of most queries. It lets some others pass.
+var startsWithShowRE = regexp.MustCompile(`(?is)^(?:\s|/|CYPHER\b|EXPLAIN\b|PROFILE\b|USE\b|SHOW\b).*\bSHOW\b.*\bYIELD\b|^SHOW\b.*\bYIELD\b`)
+
+// completeLoneShow gives a SHOW command that is a whole subquery what it can
+// leave out there: the columns, and RETURN. The start of each clause is in
+// starts.
+func (p *parser) completeLoneShow(clauses []Clause, starts []int) ([]Clause, []int) {
+	if !isLoneShow(clauses) {
 		return clauses, starts
 	}
+	show := clauses[0].(CallClause)
+	_, returns := clauses[len(clauses)-1].(ReturnClause)
 	if len(show.Yields) == 0 {
-		for _, column := range showColumns(show.Proc, p.cypherVersion) {
-			show.Yields = append(show.Yields, YieldItem{Col: column, at: show.at, variableAt: show.at})
-		}
-		show.YieldStar = false
+		show.Yields = p.allColumns(show)
 		clauses[0] = show
 	}
 	if !returns {
@@ -165,7 +229,7 @@ func (p *parser) parseShowSelector() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			names = append(names, LitExpr{Val: name.text})
+			names = append(names, LitExpr{Val: name.val})
 			if !p.at(tComma) {
 				return ListExpr{Elems: names}, nil
 			}
@@ -210,13 +274,9 @@ func checkShowClause(show CallClause, version string) error {
 }
 
 func unnamedColumns(show CallClause) error {
-	message, status := "`YIELD` is mandatory.", "22N93"
-	if show.YieldStar {
-		message, status = "`YIELD *` isn't permitted.", "22N94"
-	}
 	return &placedError{
-		place: place{offset: int(show.at) - 1}, status: status,
-		message: "When combining `" + show.Proc + "` with other show and/or terminate commands, " + message,
+		place: place{offset: int(show.at) - 1}, status: "22N93",
+		message: "When combining `" + show.Proc + "` with other show and/or terminate commands, `YIELD` is mandatory.",
 	}
 }
 

@@ -329,7 +329,6 @@ func TestQueryAdministrationRecognizesShowSpellings(t *testing.T) {
 		"\nShow\n indexes YIELD name",
 		"SHOW DATABASES YIELD name",
 		"SHOW TRANSACTIONS",
-		"SHOW FUNCTIONS YIELD name RETURN name UNION SHOW PROCEDURES YIELD name RETURN name",
 	} {
 		if _, handled, err := database.queryAdministration(source, nil); !handled || err != nil {
 			t.Errorf("queryAdministration(%q) handled=%t err=%v, want handled", source, handled, err)

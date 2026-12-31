@@ -24,6 +24,7 @@ type parser struct {
 	readsTypes              bool // the names of labels are relationship types
 	cypherVersion           string
 	selectivePathSelector   bool
+	combinesShow            bool                   // see leadingShowCombines
 	wholeQuery              bool                   // at the start, and not in a part of a query
 	depth                   int                    // of the syntax tree, see deepen
 	unnamed                 int                    // see unnamedVariable
@@ -74,9 +75,14 @@ func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query
 	return readClauses(src, toks, expressions, nil)
 }
 
+func newParser(src string, toks []token) *parser {
+	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
+}
+
 func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
 	defer func() { placeIn(err, src) }()
-	p := &parser{expressions: expressions, clauseStarts: clauses, toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
+	p := newParser(src, toks)
+	p.expressions, p.clauseStarts = expressions, clauses
 	query, err := p.parseQuery()
 	if err != nil {
 		return nil, err
@@ -497,7 +503,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		var page Clause // ORDER BY and others after the columns of a SHOW command
 		if wholeQuery && onlyUse(out) && p.atSchemaCommand() {
 			c, err = p.parseSchemaCommand()
-		} else if p.atKw("show") && !(wholeQuery && onlyUse(out)) {
+		} else if p.atKw("show") && (!wholeQuery || !onlyUse(out) || p.leadingShowCombines()) {
 			c, page, err = p.parseShowClause()
 		} else {
 			c, err = p.parseOneClause()

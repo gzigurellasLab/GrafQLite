@@ -93,7 +93,9 @@ func NormalizeCommand(query string) (command, database string) {
 }
 
 // IsShowCommand reports whether a query is a SHOW command.
-func IsShowCommand(query string) bool { return showCommandRE.MatchString(commandText(query)) }
+func IsShowCommand(query string) bool {
+	return showCommandRE.MatchString(commandText(query)) && !cypher.IsCombinedShow(query)
+}
 
 // schemaState is the part of the schema that a transaction can change.
 type schemaState struct {

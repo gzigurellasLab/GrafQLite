@@ -101,8 +101,8 @@ var (
 	revokeRoleFromAuthRuleRE        = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	alterUsersTagsRE                = regexp.MustCompile(`(?is)^\s*ALTER\s+USERS\s+((?:` + userNamePattern + `)(?:\s*,\s*` + userNamePattern + `)*)(?:\s+(IF\s+EXISTS))?\s+((?:(?:SET|ADD|REMOVE)\s+TAGS?\b|REMOVE\s+ALL\s+TAGS?\b).*)\s*;?\s*$`)
 	alterUserTagsRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + userNamePattern + `)\s+((?:(?:SET|ADD|REMOVE)\s+TAGS?\b|REMOVE\s+ALL\s+TAGS?\b).*)\s*;?\s*$`)
-	showFunctionsExecutableRE       = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*))?(?:\s+YIELD\b.*)?\s*;?\s*$`)
-	showProceduresExecutableRE      = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*))?(?:\s+YIELD\b.*)?\s*;?\s*$`)
+	showFunctionsExecutableRE       = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
+	showProceduresExecutableRE      = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
 	showFunctionsRE                 = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
 	showProceduresRE                = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
 	adminQueryRE                    = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE|(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE|SUPPORTED\s+PRIVILEGES?|AUTH\s+RULES?|DEFAULT\s+DATABASE|DATABASES?|HOME\s+DATABASE|ALIAS(?:ES)?|FUNCTIONS?|PROCEDURES|TRANSACTIONS|CURRENT\s+USER|USERS|USER[S]?\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?PRIVILEGES?|ROLES|PRIVILEGES|SERVERS|SETTINGS?|INDEXES|(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR)\s+INDEXES|CONSTRAINTS|CURRENT\s+GRAPH\s+TYPE)|TERMINATE\s+TRANSACTIONS?|(?:START|STOP)\s+DATABASE|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:CREATE|ALTER|DROP|RENAME)\s+AUTH\s+RULE|RENAME\s+(?:ROLE|USER)|(?:DRYRUN\s+)?(?:REALLOCATE|DEALLOCATE)\s+DATABASE|ALTER\s+CURRENT\s+GRAPH\s+TYPE|CREATE\s+OR\s+REPLACE\s+(?:(?:IMMUTABLE\s+)?ROLE|(?:COMPOSITE\s+)?DATABASE|ALIAS|USER)|CREATE\s+IMMUTABLE\s+ROLE|(?:CREATE|DROP|ALTER)\s+(?:COMPOSITE\s+DATABASE|DATABASE|ALIAS|(?:RANGE|TEXT|POINT|LOOKUP)\s+INDEX|INDEX|CONSTRAINT|FULLTEXT\s+INDEX|VECTOR\s+INDEX|USER|ROLE)|ALTER\s+USERS\b|ALTER\s+USER\b|(?:GRANT|DENY|REVOKE)\s+)`)
@@ -318,6 +318,9 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	})
 	if command, ok := db.SchemaCommandText(query); ok {
 		adminQuery = command
+	}
+	if cypher.IsCombinedShow(query) {
+		adminQuery, showAdminContinuation = "", true // authorizeProcedureCalls checks each command
 	}
 	if parts := db.ShowUnionParts(adminQuery); parts != nil {
 		for _, part := range parts {
@@ -549,7 +552,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			adminPrivilegeAuthorized = true
 		}
 	}
-	if showFunctionsExecutableRE.MatchString(query) || showProceduresExecutableRE.MatchString(query) {
+	if adminQuery != "" && (showFunctionsExecutableRE.MatchString(query) || showProceduresExecutableRE.MatchString(query)) {
 		// These commands are dispatched to their catalogs after administrative
 		// authorization; they are not graph-reading Cypher queries.
 		return nil
@@ -1173,6 +1176,10 @@ func (s *Server) authorizeProcedureCalls(cs *connState, query *cypher.Query, que
 		boosts = make(map[string]bool)
 		queryParams[0][cypher.ProcedureBoostsParam] = boosts
 	}
+	use := ""
+	if name, selected, err := cypher.ResolveUseDatabase(query, params); err == nil && selected {
+		use = useDatabase(name)
+	}
 	var calls func(*cypher.Query) error
 	var clauses func([]cypher.Clause) error
 	clauses = func(items []cypher.Clause) error {
@@ -1180,7 +1187,10 @@ func (s *Server) authorizeProcedureCalls(cs *connState, query *cypher.Query, que
 			switch value := clause.(type) {
 			case cypher.CallClause:
 				if value.IsShowCommand() {
-					continue // it checks its own privileges, see showTableOf
+					if err := s.authorizeQueryWithParams(cs, use+value.ShowCommand()+" YIELD *", maps.Clone(params)); err != nil {
+						return err
+					}
+					continue
 				}
 				procedureName := strings.TrimSpace(value.Proc)
 				privilegeName := strings.ToLower(procedureName)
