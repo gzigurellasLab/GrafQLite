@@ -227,6 +227,9 @@ func DecodeValue(buf []byte) (any, int, error) {
 				return nil, 0, fmt.Errorf("graph: vector coordinate %d: %w", i, err)
 			}
 			pos += used
+			if number, ok := coordinate.(float64); ok && coordinateType == "FLOAT32" {
+				coordinate = float32(number) // as it was before it was stored
+			}
 			coordinates = append(coordinates, coordinate)
 		}
 		vector := NewVector(coordinateType, coordinates)
