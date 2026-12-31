@@ -138,7 +138,7 @@ func fnCypherCollExtreme(args []any, maximum bool) (any, error) {
 	}
 	best := list[0]
 	for _, candidate := range list[1:] {
-		cmp, err := compareCollectionExtrema(candidate, best)
+		cmp, err := compareTotal(candidate, best)
 		if err != nil {
 			return nil, err
 		}
@@ -147,32 +147,6 @@ func fnCypherCollExtreme(args []any, maximum bool) (any, error) {
 		}
 	}
 	return best, nil
-}
-
-func compareCollectionExtrema(left, right any) (int, error) {
-	// The modern coll.min/max family defines an order over mixed scalar values
-	// (boolean, string, then number), unlike relational predicates which reject
-	// cross-type comparison.
-	group := func(value any) int {
-		switch value.(type) {
-		case bool:
-			return 0
-		case string:
-			return 1
-		case int64, float64:
-			return 2
-		default:
-			return 3 + typeRank(value)
-		}
-	}
-	gl, gr := group(left), group(right)
-	if gl < gr {
-		return -1, nil
-	}
-	if gl > gr {
-		return 1, nil
-	}
-	return compareTotal(left, right)
 }
 
 func fnCollSort(args []any) (any, error) {

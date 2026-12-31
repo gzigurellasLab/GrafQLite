@@ -6132,7 +6132,7 @@ func TestCypher25NamespacedCollectionFunctions(t *testing.T) {
 		[]any{true, false, "a", int64(1)},
 		[]any{true, int64(1)},
 		[]any{"a", true, int64(1), int64(2)},
-		float64(5.4), true,
+		float64(5.4), "a",
 	}}
 	if !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("namespaced collection functions = %#v, want %#v", result.Rows, want)
