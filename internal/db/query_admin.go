@@ -27,15 +27,15 @@ func showCommandText(src string, p cypher.Params) (string, cypher.Params) {
 	// capture a per-query language prefix here as well. Neo4j exposes
 	// currentQueryProgress only under Cypher 25; managed databases may supply
 	// their default version through params when no explicit prefix is present.
-	fields := strings.Fields(strings.TrimSpace(src))
-	versionless := stripQueryExecutionPrefix(src)
-	if len(fields) >= 2 && strings.EqualFold(fields[0], "CYPHER") && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(versionless)), "SHOW ") {
-		version := fields[1]
+	prefix, versionless, err := cypher.SplitPrefix(src)
+	if err == nil && !prefix.Explain && versionless != src && showCommandRE.MatchString(versionless) {
 		versionParams := make(cypher.Params, len(p)+1)
 		for key, value := range p {
 			versionParams[key] = value
 		}
-		versionParams[cypher.CypherVersionParam] = version
+		if prefix.Version != "" {
+			versionParams[cypher.CypherVersionParam] = prefix.Version
+		}
 		p = versionParams
 		src = versionless
 	}

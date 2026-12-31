@@ -908,34 +908,12 @@ func queryMayChangeSchema(query string) bool {
 // before schema-change detection. Remote primaries receive the original text,
 // so checking only its first token misses DDL such as
 // `PROFILE CYPHER 25 CREATE INDEX ...` and leaves their secondaries stale.
+// It returns a query with a wrong option as it is.
 func stripQueryExecutionPrefix(query string) string {
-	query = strings.TrimSpace(query)
-	for query != "" {
-		fields := strings.Fields(query)
-		if len(fields) == 0 {
-			return ""
-		}
-		first := strings.ToUpper(fields[0])
-		consumed := 0
-		switch first {
-		case "EXPLAIN", "PROFILE":
-			consumed = 1
-		case "CYPHER":
-			if len(fields) < 2 {
-				return query
-			}
-			consumed = 2 // CYPHER and its language version
-			for consumed < len(fields) && strings.Contains(fields[consumed], "=") {
-				consumed++ // planner/runtime/timeout options
-			}
-		default:
-			return query
-		}
-		for _, field := range fields[:consumed] {
-			query = strings.TrimSpace(query[len(field):])
-		}
+	if _, text, err := cypher.SplitPrefix(query); err == nil {
+		query = text
 	}
-	return query
+	return strings.TrimSpace(query)
 }
 
 func (m *Manager) unionSelectsDifferentDatabases(selected string, query *cypher.Query, params cypher.Params) (bool, error) {

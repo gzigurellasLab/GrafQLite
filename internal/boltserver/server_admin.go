@@ -6,6 +6,7 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"maps"
 	"math/big"
 	"net"
 	"net/url"
@@ -115,6 +116,10 @@ func (s *Server) executeAdminQueryWithParams(requester *connState, query string,
 	if commentErr != nil {
 		return nil, true, commentErr
 	}
+	query, params, err := withoutPrefix(query, params)
+	if err != nil {
+		return nil, true, err
+	}
 	query = normalizeCreateDatabaseTopologyOptions(query)
 	version, _ := params[cypher.CypherVersionParam].(string)
 	query = cypher.CanonicalShowCommand(query, version)
@@ -133,6 +138,27 @@ func (s *Server) executeAdminQueryWithParams(requester *connState, query string,
 		return s.executeDatabaseLifecycleWithWait(requester, baseQuery, params, databaseWaitOption{mode: "NOWAIT"})
 	}
 	return s.executeAdminQueryCoreWithParams(requester, query, params)
+}
+
+// withoutPrefix removes the prefix of a command that the server executes, such
+// as CYPHER 25 SHOW USERS. The version goes to the parameters.
+func withoutPrefix(query string, params cypher.Params) (string, cypher.Params, error) {
+	prefix, command, err := cypher.SplitPrefix(query)
+	if prefix.Explain || command == query {
+		return query, params, nil
+	}
+	_, administration := administrationCommand(command)
+	if !administration && !graphShowCommandRE.MatchString(command) && !db.IsShowCommand(command) {
+		return query, params, nil
+	}
+	if prefix.Version != "" {
+		params = maps.Clone(params)
+		if params == nil {
+			params = cypher.Params{}
+		}
+		params[cypher.CypherVersionParam] = prefix.Version
+	}
+	return command, params, err
 }
 
 func (s *Server) showPipelineWithSelectedDatabase(requester *connState, query, prefix string, source *cypher.Result, params cypher.Params) (*cypher.Result, bool, error) {
@@ -211,19 +237,6 @@ func (s *Server) filterAliasTargetVisibility(requester *connState, source *cyphe
 }
 
 func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
-	versionless := adminCypherPrefixRE.ReplaceAllString(query, "")
-	if adminCypherPrefixRE.MatchString(query) && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(versionless)), "SHOW ") {
-		fields := strings.Fields(strings.TrimSpace(query))
-		if len(fields) >= 2 {
-			versionParams := make(cypher.Params, len(params)+1)
-			for key, value := range params {
-				versionParams[key] = value
-			}
-			versionParams[cypher.CypherVersionParam] = fields[1]
-			params = versionParams
-			query = strings.TrimSpace(versionless)
-		}
-	}
 	if procedure, ok := systemUpgradeProcedureCall(query); ok {
 		if requester == nil || !strings.EqualFold(requester.database, "system") {
 			return nil, true, fmt.Errorf("This is an administration command and it should be executed against the system database: %s", procedure)
