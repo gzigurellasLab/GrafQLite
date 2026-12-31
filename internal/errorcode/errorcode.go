@@ -237,6 +237,12 @@ func Status(code, message string) (status, description string) {
 	status = "50N42"
 	description = "error: general processing exception - unexpected error. Unexpected error has occurred. See debug log for details."
 	switch {
+	case code == "Neo.ClientError.Request.InvalidFormat" && strings.HasPrefix(message, "Illegal struct size"):
+		status = "08N11"
+		description = "error: connection exception - request error. The request is invalid and could not be processed by the server. See cause for further details."
+	case strings.HasPrefix(code, "Neo.ClientError.Request."):
+		status = "08N06"
+		description = "error: connection exception - protocol error. General network protocol error."
 	case code == "Neo.ClientError.Security.Forbidden":
 		status = "42NFF"
 		description = "error: syntax error or access rule violation - permission/access denied. Access denied, see the security logs for details."

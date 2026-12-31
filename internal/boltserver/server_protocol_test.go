@@ -216,3 +216,25 @@ func TestServerNamesTheHomeDatabase(t *testing.T) {
 		t.Errorf("RUN in a transaction: %v", answer.meta)
 	}
 }
+
+// The statuses are those of Neo4j 2026.11.
+func TestStatusOfMalformedRequests(t *testing.T) {
+	server := newProtocolServer(t)
+	for _, test := range []struct {
+		status  string
+		tag     byte
+		payload []any
+	}{
+		{"08N06", msgCommit, nil},
+		{"08N11", msgRun, []any{"RETURN 1"}},
+		{"08N06", msgBegin, []any{map[string]any{"tx_timeout": "a"}}},
+		{"08N06", msgBegin, []any{map[string]any{"bookmarks": int64(1)}}},
+	} {
+		client := connectBolt(t, server, 7)
+		client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1"})
+		client.expect(msgSuccess, msgLogon, map[string]any{"scheme": "none"})
+		if answer := client.expect(msgFailure, test.tag, test.payload...); answer.meta["gql_status"] != test.status {
+			t.Errorf("0x%02X %v: %v", test.tag, test.payload, answer.meta)
+		}
+	}
+}
