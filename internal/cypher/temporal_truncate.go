@@ -62,7 +62,7 @@ func truncateTemporal(c *EvalCtx, function string, args []any) (any, error) {
 		default:
 			continue
 		}
-		number, err := temporalFields{name: value}.number(name, 0, 0, 999, name)
+		number, err := temporalFields{name: value}.number(name, 0, 0, 999, strings.ToUpper(name[:1])+name[1:])
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +103,7 @@ func checkTruncation(function, unit string, value any) error {
 	needsClock := slices.Index(truncationUnits, unit) > slices.Index(truncationUnits, "day")
 	if function == "time" || function == "localtime" {
 		if isDate {
-			return typeError("Cannot get the time of: %v", value)
+			return noTime(function, value)
 		}
 		if !needsClock && unit != "day" {
 			return typeError("Unit is too large to be used for truncation")
@@ -111,10 +111,11 @@ func checkTruncation(function, unit string, value any) error {
 		return nil
 	}
 	if needsClock && function != "date" && (isDate || !hasDateComponents(value)) {
-		return typeError("Cannot truncate %v to %s with a time based unit.", value, function)
+		names := temporalNamesOf[function]
+		return unavailable(names.valueType, value, "Cannot truncate %v to %s with a time based unit.", value, names.words)
 	}
 	if !hasDateComponents(value) {
-		return typeError("Cannot get the date of: %v", value)
+		return noDate(value)
 	}
 	if needsClock && function == "date" {
 		return typeError("Unit too small for truncation: %s", unit)

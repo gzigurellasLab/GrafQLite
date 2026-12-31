@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // The forms of ISO 8601 that Neo4j reads. A year with a sign has one to nine
@@ -30,8 +32,12 @@ var temporalTextForms = map[string]*regexp.Regexp{
 	"localtime":     regexp.MustCompile(`^T?` + clockForm + `$`),
 }
 
+// yearWithDigit is the start of a date such as 2020-1.
+var yearWithDigit = regexp.MustCompile(`^((?:\d{4}|[+-]\d{1,9})-)(\d(?:T.*)?)$`)
+
 // temporalText is a text that has the form of a temporal value.
 type temporalText struct {
+	text         string
 	fields       temporalFields
 	offset, zone string
 }
@@ -40,9 +46,12 @@ func readTemporalText(function, text string) (temporalText, error) {
 	form := temporalTextForms[function]
 	match := form.FindStringSubmatch(text)
 	if match == nil {
-		return temporalText{}, syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a %s: %q", function, text))
+		if parts := yearWithDigit.FindStringSubmatch(text); parts != nil && form.MatchString(parts[1]+"0"+parts[2]) {
+			return temporalText{}, shortMonth(text)
+		}
+		return temporalText{}, unreadableTemporal(function, text)
 	}
-	read := temporalText{fields: temporalFields{}}
+	read := temporalText{text: text, fields: temporalFields{}}
 	for i, name := range form.SubexpNames() {
 		switch value := match[i]; {
 		case name == "" || value == "":
@@ -80,7 +89,7 @@ func (t temporalText) wallTime() (time.Time, error) {
 		}
 		date, err := t.fields.date(nil, false)
 		if err != nil {
-			return time.Time{}, textRangeError(err)
+			return time.Time{}, t.rangeError(err)
 		}
 		year, month, day = date.Date()
 	}
@@ -88,17 +97,17 @@ func (t temporalText) wallTime() (time.Time, error) {
 	if t.fields.has("hour") {
 		var err error
 		if hour, minute, second, nanosecond, err = t.fields.clock(nil); err != nil {
-			return time.Time{}, textRangeError(err)
+			return time.Time{}, t.rangeError(err)
 		}
 	}
 	return time.Date(year, month, day, hour, minute, second, nanosecond, time.UTC), nil
 }
 
-// textRangeError reports a value out of range in a text, a syntax error in Neo4j.
-func textRangeError(err error) error {
+// rangeError reports a value out of range in a text, a syntax error in Neo4j.
+func (t temporalText) rangeError(err error) error {
 	var argument *ArgumentError
 	if errors.As(err, &argument) {
-		return syntaxError(errors.New(argument.Error()))
+		return describeError(syntaxError(errors.New(argument.Error())), "22000", "22N11", t.text)
 	}
 	return err
 }
@@ -108,7 +117,7 @@ func textRangeError(err error) error {
 func (t temporalText) checkLongYear() error {
 	year, _ := t.fields.get("year").(int64)
 	if t.fields.get("week") == int64(53) && isoYear(isoWeekDate(year, 53, 1)) != year {
-		return argumentError("Year %d does not contain 53 weeks.", year)
+		return outOfRange(fmt.Sprintf("week of year %d", year), 1, 52, 53, "Year %d does not contain 53 weeks.", year)
 	}
 	quarter, _ := t.fields.get("quarter").(int64)
 	day, _ := t.fields.get("dayOfQuarter").(int64)
@@ -117,7 +126,8 @@ func (t temporalText) checkLongYear() error {
 	}
 	start := time.Date(int(year), time.Month(quarter*3-2), 1, 0, 0, 0, 0, time.UTC)
 	if last := int64(start.AddDate(0, 3, -1).YearDay() - start.YearDay() + 1); day > last {
-		return argumentError("Quarter %d of %d only has %d days.", quarter, year, last)
+		return outOfRange(fmt.Sprintf("Day of Quarter %d of year %d", quarter, year), 1, last, day,
+			"Quarter %d of %d only has %d days.", quarter, year, last)
 	}
 	return nil
 }
@@ -132,14 +142,24 @@ func (t temporalText) offsetZone() (*time.Location, error) {
 	}
 	digits := strings.ReplaceAll(t.offset[1:], ":", "") + "0000"
 	hours, minutes, seconds := decimalNumber(digits[:2]), decimalNumber(digits[2:4]), decimalNumber(digits[4:6])
-	offset := int(hours*3600 + minutes*60 + seconds)
-	if minutes > 59 || seconds > 59 || offset > 18*3600 {
-		return nil, argumentError("Zone offset not in valid range: -18:00 to +18:00: %s", t.offset)
-	}
+	sign := int64(1)
 	if t.offset[0] == '-' {
-		offset = -offset
+		sign = -1
 	}
-	return fixedZone(offset), nil
+	for _, part := range []struct {
+		name         string
+		value, limit int64
+	}{{"hours", hours, 18}, {"minutes", minutes, 59}, {"seconds", seconds, 59}} {
+		if part.value > part.limit {
+			return nil, wrongFieldValue("timezone", "Zone offset %s not in valid range: value %d is not in the range -%[3]d to %[3]d",
+				part.name, sign*part.value, part.limit)
+		}
+	}
+	offset := hours*3600 + minutes*60 + seconds
+	if offset > 18*3600 {
+		return nil, wrongFieldValue("timezone", "Zone offset not in valid range: -18:00 to +18:00")
+	}
+	return fixedZone(int(sign * offset)), nil
 }
 
 // parseTemporalText returns the value of a function such as date('2020-01-01').
@@ -149,10 +169,11 @@ func parseTemporalText(function, text string) (any, error) {
 		return nil, err
 	}
 	if strings.ContainsAny(read.zone, ": ") {
-		return nil, syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a %s: %q", function, text))
+		return nil, unreadableTemporal(function, text)
 	}
 	if function == "time" && read.zone != "" {
-		return nil, argumentError("Using a named time zone e.g. [UTC] is not valid for a time without a date. Instead, use a specific time zone string e.g. +00:00.")
+		return nil, describeError(argumentError("Using a named time zone e.g. [UTC] is not valid for a time without a date. "+
+			"Instead, use a specific time zone string e.g. +00:00."), "22007", "22N13")
 	}
 	wall, err := read.wallTime()
 	if err != nil {
@@ -174,7 +195,9 @@ func parseTemporalText(function, text string) (any, error) {
 		// the first or the second one.
 		instant := atOffset(wall, zone).In(named)
 		if !atUTC(instant).Equal(wall) {
-			return nil, argumentError("Timezone and offset do not match: %s", text)
+			status := gqlstatus.New("22003", read.offset).Because("22N04", read.offset, strings.TrimSuffix(fmt.Sprint(LocalDateTimeValue{t: wall}), ":00")+"["+read.zone+"]",
+				"'"+formatOffset(zoneSeconds(instant))+"'")
+			return nil, &describedError{argumentError("Timezone and offset do not match: %s", text), status}
 		}
 		return DateTimeValue{t: instant}, nil
 	}
