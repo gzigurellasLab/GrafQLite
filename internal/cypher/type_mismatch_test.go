@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -75,5 +76,23 @@ func TestErrorsOfTypesSayWhichValueIsWrong(t *testing.T) {
 		if status == nil || status.Cause == nil || status.Code+" "+status.Cause.Code != tc.codes || !strings.Contains(status.Cause.Description(), tc.status) {
 			t.Errorf("%s: status %+v, want %s with %s", tc.query, status, tc.codes, tc.status)
 		}
+	}
+}
+
+// Cypher 25 checks the argument of reverse() only when the query runs.
+func TestReverseOfAnotherType(t *testing.T) {
+	g := fixture(t)
+	for version, want := range map[string]string{
+		"CYPHER 5 ":  "Type mismatch: expected String or List<T> but was Integer",
+		"CYPHER 25 ": "Invalid input for function 'reverse()': Expected a string or a list",
+	} {
+		err := runErr(t, g, version+"RETURN reverse(1)")
+		var typeErr *TypeError
+		if !strings.Contains(err.Error(), want) || errors.As(err, &typeErr) != (version == "CYPHER 25 ") {
+			t.Errorf("%s: %T %v, want %s", version, err, err, want)
+		}
+	}
+	if rows := run(t, g, "CYPHER 25 MATCH (n) RETURN reverse(1) LIMIT 0").Rows; len(rows) != 0 {
+		t.Errorf("no row was asked for, but there are %d", len(rows))
 	}
 }
