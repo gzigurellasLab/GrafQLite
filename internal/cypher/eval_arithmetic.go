@@ -125,10 +125,7 @@ func arith(op string, a, b any) (any, error) {
 		// division by zero is an error (handled above for int64 operands).
 		res = an / bn
 	case "%":
-		if bn == 0 {
-			return nil, fmt.Errorf("cypher: division by zero")
-		}
-		res = math.Mod(an, bn)
+		res = math.Mod(an, bn) // NaN if bn is zero
 	case "^":
 		// Exponentiation always yields a float, matching Neo4j.
 		return math.Pow(an, bn), nil
@@ -239,7 +236,16 @@ func durationScale(a, b any, divide bool) (any, bool, error) {
 		}
 		return float64(part) * n
 	}
-	scaled, err := durationApproximate(scale(d.Months), scale(d.Days), scale(d.Seconds), scale(d.Nanos))
+	months, days, seconds, nanos := scale(d.Months), scale(d.Days), scale(d.Seconds), scale(d.Nanos)
+	for _, part := range []float64{months, days, seconds, nanos} {
+		if math.IsNaN(part) {
+			break // the parts that follow are zero
+		}
+		if math.Abs(part) >= math.MaxInt64 {
+			return nil, true, argumentError("Invalid value for duration, will cause overflow. Value was %s", formatFloat(part))
+		}
+	}
+	scaled, err := durationApproximate(months, days, seconds, nanos)
 	return scaled, true, err
 }
 
