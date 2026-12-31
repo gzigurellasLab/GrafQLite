@@ -17,6 +17,8 @@ type parser struct {
 	stopAtColon             bool
 	textKeys                bool // a map can have texts as keys, as in {'a b': 1}
 	colonEndsLabels         bool // ":" does not join labels, as after IS and in relationship types
+	labelsAt                int  // the token after the one that an invalid label is reported at, if it is not 0
+	readsTypes              bool // the names of labels are relationship types
 	cypherVersion           string
 	selectivePathSelector   bool
 	wholeQuery              bool                   // at the start, and not in a part of a query
@@ -193,11 +195,16 @@ func (p *parser) expectName(what string) (string, error) {
 
 // expectLabel reads the name of a label or of a relationship type.
 func (p *parser) expectLabel() (string, error) {
-	if p.insertMode {
-		return p.expectToken("an identifier")
+	expected := "an identifier"
+	if !p.insertMode {
+		p.follow("'$'", "'%'", "'('")
+		expected = "a node label/relationship type name"
 	}
-	p.follow("'$'", "'%'", "'('")
-	return p.expectToken("a node label/relationship type name")
+	name, err := p.expectName(expected)
+	if err == nil && !validTokenName(name) {
+		return "", p.invalidLabel(name, p.pos-1)
+	}
+	return name, err
 }
 
 // expectVariable reads the name of a variable.
@@ -208,11 +215,11 @@ func (p *parser) expectVariable() (string, error) {
 	return p.expectName("an identifier")
 }
 
-// expectToken reads the name of a label, a relationship type or a property.
-func (p *parser) expectToken(what string) (string, error) {
-	name, err := p.expectName(what)
+// expectProperty reads the name of a property.
+func (p *parser) expectProperty() (string, error) {
+	name, err := p.expectName("an identifier")
 	if err == nil && !validTokenName(name) {
-		return "", fmt.Errorf("cypher: %s", invalidTokenName("'"+name+"'"))
+		return "", invalidToken(name, PropertyToken, place{p.src, p.toks[p.pos-1].start})
 	}
 	return name, err
 }
@@ -258,7 +265,7 @@ func (p *parser) parseDynamicExpr() (Expr, error) {
 	if !dp.atEOF() {
 		return nil, fmt.Errorf("cypher: invalid dynamic token expression %q", t.text)
 	}
-	return e, nil
+	return e, p.checkConstantLabels(e, p.pos-1)
 }
 
 func (p *parser) parseQuery() (*Query, error) {
@@ -854,7 +861,7 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 			return nil, err
 		}
 		for {
-			property, err := p.expectToken("an identifier")
+			property, err := p.expectProperty()
 			if err != nil {
 				return nil, err
 			}
@@ -1162,7 +1169,7 @@ func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, d
 			at = p.pos
 		}
 		p.pos++ // .
-		if key, err = p.expectToken("an identifier"); err != nil || !p.at(tDot) {
+		if key, err = p.expectProperty(); err != nil || !p.at(tDot) {
 			return target, key, nil, err
 		}
 		target = p.readExpression(start, at, PropExpr{Target: target, Key: key})
@@ -1203,6 +1210,8 @@ func (p *parser) parseRemoveItem() (RemoveItem, error) {
 // label after IS, or a list of labels that each have a ':'.
 func (p *parser) parseLabelItem() (labels []string, dynamic []Expr, err error) {
 	list := !p.atKw("is")
+	p.labelsAt = p.pos // SET and REMOVE place an invalid name at the variable
+	defer func() { p.labelsAt = 0 }()
 	for {
 		p.pos++ // ':' or IS
 		if p.at(tDynamic) {

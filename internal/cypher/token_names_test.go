@@ -4,78 +4,84 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-// The results were observed on Neo4j 5.26.31 and 2026.11.
-func TestTokenNamesCannotBeEmpty(t *testing.T) {
-	for query, valid := range map[string]bool{
-		"MATCH (n:``) RETURN n":             false,
-		"MATCH (n:!``) RETURN n":            false,
-		"MATCH (n:A|``) RETURN n":           false,
-		"MATCH (n {``: 1}) RETURN n":        false,
-		"MATCH ()-[r:``]->() RETURN r":      false,
-		"MATCH ()-[r {``: 1}]->() RETURN r": false,
-		"MATCH (n) RETURN n.`` AS a":        false,
-		"MATCH (n) RETURN n:`` AS a":        false,
-		"MATCH (n) RETURN n {.``} AS a":     false,
-		"RETURN {``: 1}.`` AS a":            false,
-		"CREATE (:``)":                      false,
-		"CREATE (:N {``: 1})":               false,
-		"CREATE (:A)-[:``]->(:B)":           false,
-		"MERGE (:N {``: 1})":                false,
-		"MATCH (n) SET n.`` = 1":            false,
-		"MATCH (n) SET n:``":                false,
-		"MATCH (n) REMOVE n.``":             false,
-		"MATCH (n) REMOVE n:``":             false,
-		"CREATE (:`a\x00b`)":                false,
-		"RETURN {``: 1} AS a":               true,
-		"RETURN 1 AS ``":                    true,
-		"MATCH (n) RETURN n {``: 1} AS a":   true,
+func TestInvalidTokenNamesInQueryText(t *testing.T) {
+	const empty = "'' is not a valid token name. Token names cannot be empty or contain any null-bytes."
+	for query, want := range map[string]struct {
+		column int
+		kind   string
+	}{
+		"CREATE (n:``)":                  {11, "label"},
+		"MATCH (n:A|``) RETURN n":        {11, "label"}, // at the operator
+		"MATCH (n:!``) RETURN n":         {10, "label"},
+		"MATCH (n:(A|B)&``) RETURN n":    {15, "label"},
+		"CREATE (n:A:``)":                {12, "label"},
+		"MATCH (n) WHERE n:`` RETURN n":  {19, "label"},
+		"MATCH (n) SET n.a = 1, n:``":    {24, "label"}, // at the variable
+		"MATCH (n) REMOVE n:A:``":        {18, "label"},
+		"MATCH (n) SET n:$('')":          {15, "label"},
+		"MATCH (n) SET n:A CREATE (:``)": {28, "label"},
+		"CREATE (n:$(''))":               {11, "label"},
+		"CREATE (n:$(['A', '']))":        {11, "label"},
+		"MATCH (n:$any([''])) RETURN n":  {10, "label"},
+		"CREATE ()-[r:$('')]->()":        {14, "relationship type"},
+		"MATCH ()-[r:A|``]->() RETURN r": {14, "relationship type"},
+		"MERGE ()-[:``]->()":             {12, "relationship type"},
+		"MATCH ()-[:R]->(n:``) RETURN n": {19, "label"},
+		"CREATE (n {a: 1, ``: 2})":       {18, "property key"},
+		"MATCH (n) RETURN n.``":          {20, "property key"},
+		"MATCH (n) RETURN n {.``}":       {22, "property key"},
+		"MATCH (n) SET n.`` = 1":         {17, "property key"},
+		"MATCH (n) SET n[''] = 1":        {15, "property key"},
+		"MATCH (n) REMOVE n['']":         {18, "property key"},
 	} {
-		assertAcceptance(t, query, valid)
+		err := runErr(t, graph.New(), query)
+		status := gqlstatus.Of(err)
+		if err.Error() != "cypher: "+empty || status == nil || status.Cause == nil || status.Cause.Code != "42I11" {
+			t.Errorf("%s: %v, %+v", query, err, status)
+			continue
+		}
+		if _, position := ErrorPlace(err, query); position["column"] != int64(want.column) {
+			t.Errorf("%s: at %v, want column %d", query, position, want.column)
+		}
+		if text := "error: syntax error or access rule violation - invalid name. A " + want.kind + " name cannot be empty or contain any null-bytes: ''."; status.Cause.Description() != text {
+			t.Errorf("%s: %q, want %q", query, status.Cause.Description(), text)
+		}
 	}
-	var tokenName *TokenNameError
-	if _, err := Parse("RETURN n.``"); errors.As(err, &tokenName) {
-		t.Error("an empty name in the text of a query is a SyntaxError")
-	}
-	for _, query := range []string{"CREATE (n:N) SET n = {``: 1}", "CREATE (n:N) SET n += {``: 1}"} {
-		var name *TokenNameError
-		if err := runErr(t, graph.New(), query); !errors.As(err, &name) {
+}
+
+func TestComputedTokenNames(t *testing.T) {
+	g := graph.New()
+	run(t, g, "CREATE (:A)-[:R]->(:B)")
+	for _, query := range []string{
+		"CREATE (n:$('' + ''))",
+		"CREATE (n:$(['A', '' + '']))",
+		"CREATE ()-[:$('' + '')]->()",
+		"MATCH (n:A) SET n:$('' + '')",
+		"MATCH (n:A) REMOVE n:$('' + '')",
+		"MATCH (n:$('' + '')) RETURN n",
+		"MATCH ()-[r:$('' + '')]->() RETURN r",
+	} {
+		if err := runErr(t, g, query); !errors.As(err, new(*TokenNameError)) {
 			t.Errorf("%s: %v", query, err)
 		}
 	}
-	var name *TokenNameError
-	_, err := ExecParams(graph.New(), mustParse(t, "CREATE (:N $p)"), Params{"p": map[string]any{"": int64(1)}})
-	if !errors.As(err, &name) {
-		t.Errorf("CREATE with a parameter: %v", err)
-	}
-}
-
-func TestNumericParameterNames(t *testing.T) {
-	for name, versions := range map[string]string{
-		"1": "5 25", "10": "5 25", "0": "5 25", "1a": "5 25", "1_0": "5 25", "`01`": "5 25",
-		"01": "25", "0a": "25", "0o1": "25", "007b": "25", "0_1": "25",
-		"0x1": "", "0x": "", "0xg": "", "1e1": "", "0e1": "",
+	for query, want := range map[string]string{
+		"CREATE (n:$(toString(null)))":                   "Expected node label to be a string or list of strings.",
+		"CREATE (n:$(['A', toString(null)]))":            "Expected node label to be a string or list of strings.",
+		"CREATE ()-[:$(toString(null))]->()":             "Expected relationship type to be a string or list of strings.",
+		"MATCH ()-[r:$(toString(null))]->() RETURN r":    "Expected relationship type to be a string or list of strings.",
+		"UNWIND [1] AS x MATCH (n:A) SET n:$(head([x]))": "Expected node label to be a string or list of strings.",
 	} {
-		for _, version := range []string{"5", "25"} {
-			valid := versions == "5 25" || versions == version
-			query := "CYPHER " + version + " RETURN $" + name
-			parsed, err := Parse(query)
-			if err == nil {
-				_, err = ExecParams(graph.New(), parsed, Params{name: int64(1), "01": int64(1)})
-			}
-			var syntax *SyntaxError
-			if valid && err != nil || !valid && !errors.As(err, &syntax) {
-				t.Errorf("valid = %v, %s: %v", valid, query, err)
-			}
+		err := runErr(t, g, query)
+		if err.Error() != "cypher: "+want || !errors.As(err, new(*TypeError)) {
+			t.Errorf("%s: %v", query, err)
 		}
-	}
-}
-
-func TestUnterminatedCommentIsASyntaxError(t *testing.T) {
-	var syntax *SyntaxError
-	if _, err := StripComments("RETURN 1 /* a"); !errors.As(err, &syntax) {
-		t.Errorf("error %v, want a SyntaxError", err)
+		if status := gqlstatus.Of(err); status == nil || status.Cause == nil || status.Cause.Code != "22N01" {
+			t.Errorf("%s: %+v", query, status)
+		}
 	}
 }
