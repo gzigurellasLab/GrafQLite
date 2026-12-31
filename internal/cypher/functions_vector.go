@@ -322,22 +322,32 @@ func vectorFloats(value any) ([]float32, bool) {
 	return floats, true
 }
 
+// The similarities round as Neo4j does: products are added without rounding them
+// first, and the cosine normalizes both vectors before that.
 func fnVectorSimilarityCosine(args []any) (any, error) {
 	first, second, err := vectorSimilarityInputs(args, true)
 	if err != nil || first == nil {
 		return nil, err
 	}
-	var dot, firstNorm, secondNorm float32
-	for index, left := range first {
-		right := second[index]
-		dot += left * right
-		firstNorm += left * left
-		secondNorm += right * right
+	firstLength, secondLength := vectorLength(first), vectorLength(second)
+	var product float32
+	for i := range first {
+		product = addProduct(product, float32(first[i]/firstLength), float32(second[i]/secondLength))
 	}
-	denominator := float32(math.Sqrt(float64(firstNorm * secondNorm)))
-	score := (dot/denominator + 1) / 2
-	score = float32(math.Max(0, math.Min(1, float64(score))))
-	return float64(score), nil
+	return float64(min(1, max(0, (1+product)/2))), nil
+}
+
+func vectorLength(vector []float64) float64 {
+	var squares float64
+	for _, coordinate := range vector {
+		squares += coordinate * coordinate
+	}
+	return math.Sqrt(squares)
+}
+
+// addProduct returns sum + a*b, rounded once.
+func addProduct(sum, a, b float32) float32 {
+	return float32(float64(sum) + float64(a)*float64(b))
 }
 
 func fnVectorSimilarityEuclidean(args []any) (any, error) {
@@ -345,24 +355,24 @@ func fnVectorSimilarityEuclidean(args []any) (any, error) {
 	if err != nil || first == nil {
 		return nil, err
 	}
-	var squaredDistance float32
-	for index, left := range first {
-		delta := left - second[index]
-		squaredDistance += delta * delta
+	var squares float32
+	for i := range first {
+		difference := float32(first[i]) - float32(second[i])
+		squares = addProduct(squares, difference, difference)
 	}
-	return float64(float32(1 / (1 + squaredDistance))), nil
+	return float64(1 / (1 + squares)), nil
 }
 
 // vectorSimilarityInputs returns the coordinates of both arguments, or nil if
 // one is null.
-func vectorSimilarityInputs(args []any, hasDirection bool) (first, second []float32, err error) {
+func vectorSimilarityInputs(args []any, hasDirection bool) (first, second []float64, err error) {
 	if len(args) != 2 {
 		return nil, nil, fmt.Errorf("cypher: vector similarity functions take two arguments")
 	}
 	if args[0] == nil || args[1] == nil {
 		return nil, nil, nil
 	}
-	vectors := make([][]float32, 2)
+	vectors := make([][]float64, 2)
 	for i, name := range []string{"a", "b"} {
 		_, isList := args[i].([]any)
 		vector, ok := vectorFloats(args[i])
@@ -372,12 +382,31 @@ func vectorSimilarityInputs(args []any, hasDirection bool) (first, second []floa
 		if !ok || !validVectorCoordinates(vector) || hasDirection && !slices.ContainsFunc(vector, func(coordinate float32) bool { return coordinate != 0 }) {
 			return nil, nil, wrongSimilarity("Argument " + name + " is not a valid vector for this similarity function.")
 		}
-		vectors[i] = vector
+		vectors[i] = exactCoordinates(args[i], vector)
 	}
 	if len(vectors[0]) != len(vectors[1]) {
 		return nil, nil, wrongSimilarity("The supplied vectors do not have the same number of dimensions.")
 	}
 	return vectors[0], vectors[1], nil
+}
+
+// exactCoordinates returns the coordinates of a value with 64 bits, if it has them.
+func exactCoordinates(value any, floats []float32) []float64 {
+	var values []any
+	switch value := value.(type) {
+	case []any:
+		values = value
+	case graph.Vector:
+		values = value.Coordinates()
+	}
+	exact := make([]float64, len(floats))
+	for i, coordinate := range floats {
+		exact[i] = float64(coordinate)
+		if values != nil {
+			exact[i], _ = vectorNumber(values[i])
+		}
+	}
+	return exact
 }
 
 func wrongSimilarity(reason string) error {
@@ -447,7 +476,7 @@ func fnVectorNorm(args []any) (any, error) {
 	switch strings.ToUpper(metric) {
 	case "EUCLIDEAN":
 		for _, value := range vector {
-			total += value * value
+			total += float32(value * value)
 		}
 		return float64(float32(math.Sqrt(float64(total)))), nil
 	case "MANHATTAN":
@@ -469,13 +498,14 @@ func validVectorCoordinates(vector []float32) bool {
 	return true
 }
 
+// The conversions keep processors from adding a product without rounding it.
 func vectorDistanceByMetric(first, second []float32, metric string) (any, error) {
 	var total float32
 	switch strings.ToUpper(metric) {
 	case "EUCLIDEAN", "EUCLIDEAN_SQUARED":
 		for i, left := range first {
 			delta := left - second[i]
-			total += delta * delta
+			total += float32(delta * delta)
 		}
 		if strings.EqualFold(metric, "EUCLIDEAN") {
 			total = float32(math.Sqrt(float64(total)))
@@ -488,21 +518,16 @@ func vectorDistanceByMetric(first, second []float32, metric string) (any, error)
 		var dot, firstNorm, secondNorm float32
 		for i, left := range first {
 			right := second[i]
-			dot += left * right
-			firstNorm += left * left
-			secondNorm += right * right
+			dot += float32(left * right)
+			firstNorm += float32(left * left)
+			secondNorm += float32(right * right)
 		}
-		cosine := dot / (float32(math.Sqrt(float64(firstNorm))) * float32(math.Sqrt(float64(secondNorm))))
-		if cosine > 1 {
-			cosine = 1
-		} else if cosine < -1 {
-			cosine = -1
-		}
-		total = 1 - cosine
+		total = 1 - float32(float64(dot)/math.Sqrt(float64(firstNorm*secondNorm)))
 	case "DOT":
 		for i, left := range first {
-			total -= left * second[i]
+			total += float32(left * second[i])
 		}
+		total = -total // which is -0.0 for 0
 	case "HAMMING":
 		for i, left := range first {
 			if left != second[i] {
