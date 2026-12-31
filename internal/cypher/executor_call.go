@@ -105,6 +105,9 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 			return execUseSubquery(g, p, rows, c, use)
 		}
 	}
+	if union, ok := subqueryUnion(c.Clauses); ok && union.wholeTable {
+		return execUnionOfTable(g, p, rows, union)
+	}
 	var out []row
 	for _, outer := range rows {
 		scope := subqueryInput(c, outer)
@@ -220,6 +223,58 @@ func runSubqueryUnion(g *graph.Graph, union UnionClause, p Params, outer row) (*
 		count += merged.RowCount()
 	}
 	return merged, count, nil
+}
+
+// execUnionOfTable gives all rows to each part of a UNION and returns the rows
+// of the parts, with the variables that the subquery around it keeps.
+func execUnionOfTable(g *graph.Graph, p Params, rows []row, union UnionClause) ([]row, error) {
+	p = withParam(p, innerRowsParam, true)
+	kept := row{}
+	if imported, _ := p[subqueryImportedVariablesParam].([]string); len(rows) != 0 {
+		for _, name := range imported {
+			if value, ok := rows[0][name]; ok {
+				kept[name] = value
+			}
+		}
+	}
+	var out []row
+	var merged *Result
+	for _, part := range union.Parts() {
+		input := make([]row, len(rows))
+		for i := range rows {
+			input[i] = cloneRow(rows[i])
+		}
+		var partRows []row
+		var result *Result
+		var err error
+		if use, ok := part.Clauses[0].(UseClause); !ok {
+			partRows, result, err = runClauses(g, planSubquery(g, part.Clauses, p, firstRow(rows)), p, input)
+		} else if len(rows) == 1 {
+			result, err = runUseSubquery(g, p, part, use, input[0])
+		} else {
+			err = fmt.Errorf("cypher: USE in a UNION after NEXT is not supported in a subquery with several rows")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if endsInFinish(part.Clauses) {
+			continue
+		}
+		if result == nil {
+			out = append(out, partRows...)
+			continue
+		}
+		if merged == nil {
+			merged = &Result{Columns: result.Columns}
+		}
+		if merged, err = mergeUnion(merged, result, union.Query.UnionAll); err != nil {
+			return nil, err
+		}
+	}
+	if merged != nil {
+		out = append(out, subqueryRows(SubqueryClause{}, kept, merged)...)
+	}
+	return out, nil
 }
 
 func endsInFinish(clauses []Clause) bool {

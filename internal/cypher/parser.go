@@ -3,6 +3,7 @@ package cypher
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -378,25 +379,14 @@ func (p *parser) parseQuery() (*Query, error) {
 		// NEXT after a UNION applies to the combined table, not just the
 		// recursively parsed right-hand branch. Hoist that continuation onto
 		// the complete UNION node.
-		if q.Union != nil {
-			if q.Union.NextQuery != nil {
-				q.NextQuery = q.Union.NextQuery
-				q.Union.NextQuery = nil
-			} else if q.Union.Union == nil {
-				for index, clause := range q.Union.Clauses {
-					if _, ok := clause.(NextClause); !ok {
-						continue
-					}
-					q.NextQuery = &Query{
-						Clauses:          append([]Clause(nil), q.Union.Clauses[index+1:]...),
-						CypherVersion:    q.Union.CypherVersion,
-						RequiresCypher25: q.Union.RequiresCypher25,
-						Options:          q.Union.Options,
-					}
-					q.Union.Clauses = append([]Clause(nil), q.Union.Clauses[:index]...)
-					break
-				}
-			}
+		if next := slices.IndexFunc(right.Clauses, isNext); next >= 0 {
+			continuation := *right
+			continuation.Clauses = right.Clauses[next+1:]
+			q.NextQuery = &continuation
+			right.Clauses = right.Clauses[:next:next]
+			right.Union, right.UnionAll, right.NextQuery = nil, false, nil
+		} else {
+			q.NextQuery, right.NextQuery = right.NextQuery, nil
 		}
 	}
 	if len(q.Clauses) == 0 && q.UnionLeft == nil && q.Union == nil && q.NextQuery == nil {
@@ -839,9 +829,9 @@ func (p *parser) parseOneClause() (Clause, error) {
 		}
 		return FilterClause{Expr: e}, nil
 	case p.atKw("next"):
-		p.pos++
+		word := p.next()
 		p.requiresCypher25 = true
-		return NextClause{}, nil
+		return NextClause{start: tokenStart(word), end: word.pos}, nil
 	case p.atKw("finish"):
 		p.pos++
 		return FinishClause{}, nil

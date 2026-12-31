@@ -100,6 +100,9 @@ type UnionClause struct {
 	Query          *Query
 	Scope          []string
 	HasScopeClause bool
+	// wholeTable is set beside NEXT: each part gets all rows at once, and the
+	// result takes their place.
+	wholeTable bool
 }
 
 func (UnionClause) isClause() {}
@@ -108,7 +111,7 @@ func (UnionClause) isClause() {}
 func (u UnionClause) Parts() []SubqueryClause {
 	var parts []SubqueryClause
 	for q := u.Query; q != nil; q = q.Union {
-		parts = append(parts, SubqueryClause{Clauses: q.Clauses, Source: q.Source, Scope: u.Scope, HasScopeClause: u.HasScopeClause, unionAt: u.Query.unionAt})
+		parts = append(parts, SubqueryClause{Clauses: q.Clauses, Source: q.Source, Scope: u.Scope, HasScopeClause: u.HasScopeClause, unionAt: u.Query.unionAt, wholeTable: u.wholeTable})
 	}
 	return parts
 }
@@ -369,7 +372,9 @@ type ForClause struct {
 type FilterClause struct{ Expr Expr }
 
 // NextClause is a newer pipeline separator; the executor already has stages.
-type NextClause struct{}
+type NextClause struct {
+	start, end int // where NEXT is in the text
+}
 
 // FinishClause terminates a query without a result projection.
 type FinishClause struct{}
@@ -482,6 +487,7 @@ type SubqueryClause struct {
 	reportAt, disjointAt                         sourceOffset
 	batchSizeText, concurrencyText, retryForText string
 	unionAt                                      sourceOffset // of a part of a UNION
+	wholeTable                                   bool         // see UnionClause
 }
 
 // RemoveClause applies a list of REMOVE updates.
