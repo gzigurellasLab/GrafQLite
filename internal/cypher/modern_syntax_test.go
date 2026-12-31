@@ -7008,7 +7008,7 @@ func TestSearchExecutorValidatesCorrelatedGroupsAndFilters(t *testing.T) {
 		t.Fatalf("SEARCH filter evaluation error = %v", err)
 	}
 	search.Where = LitExpr{Val: "not a boolean"}
-	if _, err := execSearch(g, ctx, rows[:1], search, nil); err == nil || !strings.Contains(err.Error(), "expected boolean, got string") {
+	if _, err := execSearch(g, ctx, rows[:1], search, nil); err == nil || !strings.Contains(err.Error(), "treat that as a predicate") {
 		t.Fatalf("SEARCH filter type error = %v", err)
 	}
 	search.Where = nil

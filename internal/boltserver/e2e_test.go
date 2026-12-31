@@ -1405,7 +1405,7 @@ func TestBoltTransactionalSubqueryPersistsIndependentBatchesInSingleFile(t *test
 		if err == nil {
 			_, err = failed.Consume()
 		}
-		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "division by zero") {
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "by zero") {
 			t.Fatalf("single-file FAIL error = %v, want division by zero after retaining earlier commits", err)
 		}
 

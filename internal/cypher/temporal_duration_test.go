@@ -651,7 +651,7 @@ func TestDurations(t *testing.T) {
 	} {
 		got := temporalOutcome(t, test.expression)
 		for text, name := range map[string]string{
-			"integer overflow": "ArithmeticError", "division by zero": "ArithmeticError",
+			"long overflow": "ArithmeticError", "/ by zero": "ArithmeticError",
 			"will cause overflow": "ArgumentError",
 		} {
 			if strings.Contains(got, text) {

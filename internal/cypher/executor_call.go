@@ -1753,14 +1753,10 @@ func failedConcurrentTransactionRows(outcome transactionOutcome, outer []row, co
 }
 
 func transactionStatusErrorMessage(err error) string {
-	message := err.Error()
-	// Neo4j's REPORT STATUS surface uses the arithmetic runtime message, not
-	// the engine's prefixed diagnostic. Keep this status map protocol-compatible
-	// without changing the richer error returned for ordinary failed queries.
-	if strings.Contains(strings.ToLower(message), "division by zero") {
+	if errors.Is(err, errDivisionByZero) {
 		return "/ by zero"
 	}
-	return message
+	return err.Error()
 }
 
 func retryableSubqueryError(err error) bool {

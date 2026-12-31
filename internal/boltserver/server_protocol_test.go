@@ -96,21 +96,6 @@ func TestBoltTemporalPatternFailureUsesDataExceptionStatus(t *testing.T) {
 }
 
 func TestBoltArithmeticFailureUsesDataExceptionStatus(t *testing.T) {
-	metadata := boltFailureGQLMetadata("Neo.ClientError.Statement.ArithmeticError", "/ by zero")
-	if metadata["gql_status"] != "22012" || metadata["description"] != "error: data exception - division by zero" {
-		t.Fatalf("arithmetic failure metadata = %#v", metadata)
-	}
-	if got := boltFailureMessage("Neo.ClientError.Statement.ArithmeticError", "cypher: division by zero"); got != "/ by zero" {
-		t.Fatalf("Bolt arithmetic message = %q, want Neo4j's / by zero", got)
-	}
-	wrapped := "Transactions committed: 1: cypher: division by zero"
-	if got := boltFailureMessage("Neo.ClientError.Statement.ArithmeticError", wrapped); got != wrapped {
-		t.Fatalf("transactional error context was rewritten: %q", got)
-	}
-	if got := boltFailureMessage("Neo.ClientError.Statement.ArgumentError", "cypher: division by zero"); got != "division by zero" {
-		t.Fatalf("non-arithmetic message was rewritten: %q", got)
-	}
-
 	uri, cleanup := startServer(t)
 	defer cleanup()
 	driver := newDriver(t, uri)

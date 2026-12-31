@@ -1032,7 +1032,7 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 		}
 		b, ok := x.(bool)
 		if !ok {
-			return nil, typeError("NOT requires a boolean, got %s", describe(x))
+			return nil, notPredicate(x)
 		}
 		return !b, nil
 	case "+":
@@ -1044,13 +1044,13 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 		switch n := x.(type) {
 		case int64:
 			if n == math.MinInt64 {
-				return nil, errIntegerOverflow
+				return nil, integerOverflow(0, "-", n)
 			}
 			return -n, nil
 		case float64:
 			return -n, nil
 		}
-		return nil, typeError("unary '-' requires a number, got %s", describe(x))
+		return nil, wrongOperands("-", int64(0), x)
 	}
 	return nil, fmt.Errorf("cypher: unknown unary op %q", v.Op)
 }
@@ -1288,7 +1288,7 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 			}
 			b, ok := when.(bool)
 			if !ok {
-				return nil, knownTypeError(typeError("CASE WHEN requires a boolean, got %s", describe(when)), w.When)
+				return nil, knownTypeError(notPredicate(when), w.When)
 			}
 			if b {
 				return evalExpr(r, ctx, w.Then)
@@ -1370,11 +1370,9 @@ func evalSlice(r row, c *EvalCtx, v SliceExpr) (any, error) {
 		if fv == nil { // a null bound yields a null slice (Neo4j behavior)
 			return nil, nil
 		}
-		fi, ok := fv.(int64)
-		if !ok {
-			return nil, typeError("slice lower bound must be an integer")
+		if lo, err = sliceBound(fv); err != nil {
+			return nil, err
 		}
-		lo = int(fi)
 	}
 	if v.To != nil {
 		tvv, err := evalExpr(r, c, v.To)
@@ -1384,11 +1382,9 @@ func evalSlice(r row, c *EvalCtx, v SliceExpr) (any, error) {
 		if tvv == nil { // a null bound yields a null slice (Neo4j behavior)
 			return nil, nil
 		}
-		ti, ok := tvv.(int64)
-		if !ok {
-			return nil, typeError("slice upper bound must be an integer")
+		if hi, err = sliceBound(tvv); err != nil {
+			return nil, err
 		}
-		hi = int(ti)
 	}
 	lo = clampIndex(lo, len(list))
 	hi = clampIndex(hi, len(list))

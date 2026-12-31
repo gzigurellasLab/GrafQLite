@@ -146,7 +146,7 @@ func (s *Server) sendError(w *bufio.Writer, cs *connState, err error) {
 
 func (s *Server) sendFailureWithStatus(w *bufio.Writer, cs *connState, code, message string, status *gqlstatus.Status) {
 	cs.failed = true
-	message = boltFailureMessage(code, message)
+	message = boltFailureMessage(message)
 	m := map[string]any{"message": message, "code": code}
 	if !cs.version.before(boltVersion{5, 7}) { // which also renamed the code
 		if status != nil {
@@ -191,12 +191,8 @@ func diagnosticRecord(classification string) map[string]any {
 var packagePrefix = regexp.MustCompile(`^((bolt|cypher|databases|diskstorage|graph|manager|storage|vectordb|wal|wasm): )+`)
 
 // boltFailureMessage returns the message as Neo4j words it.
-func boltFailureMessage(code, message string) string {
-	message = packagePrefix.ReplaceAllString(message, "")
-	if code == "Neo.ClientError.Statement.ArithmeticError" && message == "division by zero" {
-		return "/ by zero"
-	}
-	return message
+func boltFailureMessage(message string) string {
+	return packagePrefix.ReplaceAllString(message, "")
 }
 
 // boltFailureGQLMetadata supplies the Bolt 5.7+ GQL failure envelope. Use
@@ -240,10 +236,6 @@ func boltFailureGQLMetadata(code, message string) map[string]any {
 			status = "42001"
 			description = "error: syntax error or access rule violation - invalid syntax"
 		}
-	case code == "Neo.ClientError.Statement.ArithmeticError" &&
-		(strings.Contains(strings.ToLower(message), "division by zero") || strings.Contains(strings.ToLower(message), "/ by zero")):
-		status = "22012"
-		description = "error: data exception - division by zero"
 	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(strings.ToLower(message), "invalid value for duration, will cause overflow"):
 		status = "22015"
 		description = "error: data exception - interval field overflow"

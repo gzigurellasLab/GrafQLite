@@ -14,17 +14,20 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 	}
 	left, isLeftBoolean := l.(bool)
 	if l != nil && !isLeftBoolean {
-		return nil, typeError("%s requires boolean operands, got %s", b.Op, describe(l))
+		if literal, ok := booleanLiteral(b.R); ok && b.Op != "XOR" {
+			return besideLiteral(b.Op, literal, l), nil
+		}
+		return nil, notPredicate(l)
 	}
 	if b.Op == "AND" && isLeftBoolean && !left {
 		if staticallyKnownNonBoolean(b.R) {
-			return nil, typeError("%s requires boolean operands", b.Op)
+			return nil, notPredicateExpression(r, c, b.R)
 		}
 		return false, nil
 	}
 	if b.Op == "OR" && isLeftBoolean && left {
 		if staticallyKnownNonBoolean(b.R) {
-			return nil, typeError("%s requires boolean operands", b.Op)
+			return nil, notPredicateExpression(r, c, b.R)
 		}
 		return true, nil
 	}
@@ -33,7 +36,10 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 		return nil, err
 	}
 	if rv != nil && !isBool(rv) {
-		return nil, typeError("%s requires boolean operands, got %s", b.Op, describe(rv))
+		if literal, ok := booleanLiteral(b.L); ok && b.Op != "XOR" {
+			return besideLiteral(b.Op, literal, rv), nil
+		}
+		return nil, notPredicate(rv)
 	}
 	lb := boolOf(l)
 	rb := boolOf(rv)
@@ -69,6 +75,32 @@ func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
 	return nil, fmt.Errorf("cypher: unknown logical op %q", b.Op)
 }
 
+// notPredicateExpression is the error for an expression that never gives a BOOLEAN.
+func notPredicateExpression(r row, c *EvalCtx, e Expr) error {
+	value, err := evalExpr(r, c, e)
+	if err != nil {
+		return err
+	}
+	return notPredicate(value)
+}
+
+func booleanLiteral(e Expr) (value, ok bool) {
+	if literal, isLiteral := e.(LitExpr); isLiteral {
+		value, ok = literal.Val.(bool)
+	}
+	return value, ok
+}
+
+// besideLiteral is the result of AND or OR for a literal and a value that is not
+// a BOOLEAN. Neo4j leaves out the literal if it cannot change the result, and
+// then does not look at the type of the value.
+func besideLiteral(operator string, literal bool, value any) any {
+	if literal == (operator == "AND") {
+		return value
+	}
+	return literal
+}
+
 func staticallyKnownNonBoolean(expression Expr) bool {
 	typ := inferStaticCypherType(nil, expression)
 	return !acceptsStaticType("BOOLEAN", typ)
@@ -99,7 +131,7 @@ func boolVal(v any) (bool, error) {
 	if b, ok := v.(bool); ok {
 		return b, nil
 	}
-	return false, typeError("expected boolean, got %s", describe(v))
+	return false, notPredicate(v)
 }
 
 // valuesEqual compares two values, treating numeric types as equal when

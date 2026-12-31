@@ -29,6 +29,7 @@ var conditions = map[string]condition{
 	"22000": {data, "", ""},
 	"22003": {data, "numeric value out of range", "The numeric value %v is outside the required range."},
 	"22007": {data, "invalid date, time, or datetime format", ""},
+	"22012": {data, "division by zero", ""},
 	"22G03": {data, "invalid value type", ""},
 	"22G05": {data, "invalid date, time, or datetime function field name", ""},
 	"22G08": {data, "invalid duration function field value", ""},
