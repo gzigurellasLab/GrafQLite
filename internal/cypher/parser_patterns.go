@@ -733,7 +733,7 @@ func (p *parser) parseLabelOr() (LabelExpr, error) {
 	if err != nil {
 		return LabelExpr{}, err
 	}
-	for p.at(tPipe) {
+	for p.at(tPipe) && p.pos != p.resultAt {
 		p.pos++
 		p.deepen()
 		right, err := p.labelOperand(p.parseLabelAnd)

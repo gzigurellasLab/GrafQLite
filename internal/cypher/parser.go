@@ -19,6 +19,7 @@ type parser struct {
 	stopAtColon           bool
 	textKeys              bool // a map can have texts as keys, as in {'a b': 1}
 	colonEndsLabels       bool // ":" does not join labels, as after IS and in relationship types
+	resultAt              int  // the "|" before the result of a comprehension, see findResult
 	labelsAt              int  // the token after the one that an invalid label is reported at, if it is not 0
 	negated               int  // the token after a minus sign that is part of a number
 	readsTypes            bool // the names of labels are relationship types
