@@ -116,10 +116,7 @@ func (s *Server) executeAdminQueryWithParams(requester *connState, query string,
 	if commentErr != nil {
 		return nil, true, commentErr
 	}
-	query, params, err := withoutPrefix(query, params)
-	if err != nil {
-		return nil, true, err
-	}
+	query, params = withoutPrefix(query, params)
 	query = normalizeCreateDatabaseTopologyOptions(query)
 	version, _ := params[cypher.CypherVersionParam].(string)
 	query = cypher.CanonicalShowCommand(query, version)
@@ -141,15 +138,16 @@ func (s *Server) executeAdminQueryWithParams(requester *connState, query string,
 }
 
 // withoutPrefix removes the prefix of a command that the server executes, such
-// as CYPHER 25 SHOW USERS. The version goes to the parameters.
-func withoutPrefix(query string, params cypher.Params) (string, cypher.Params, error) {
-	prefix, command, err := cypher.SplitPrefix(query)
+// as CYPHER 25 SHOW USERS. The version goes to the parameters. A wrong prefix
+// stays, because the parser reports it.
+func withoutPrefix(query string, params cypher.Params) (string, cypher.Params) {
+	prefix, command, _ := cypher.SplitPrefix(query)
 	if prefix.Explain || command == query {
-		return query, params, nil
+		return query, params
 	}
 	_, administration := administrationCommand(command)
 	if !administration && !graphShowCommandRE.MatchString(command) && !db.IsShowCommand(command) {
-		return query, params, nil
+		return query, params
 	}
 	if prefix.Version != "" {
 		params = maps.Clone(params)
@@ -158,7 +156,7 @@ func withoutPrefix(query string, params cypher.Params) (string, cypher.Params, e
 		}
 		params[cypher.CypherVersionParam] = prefix.Version
 	}
-	return command, params, err
+	return command, params
 }
 
 func (s *Server) showPipelineWithSelectedDatabase(requester *connState, query, prefix string, source *cypher.Result, params cypher.Params) (*cypher.Result, bool, error) {

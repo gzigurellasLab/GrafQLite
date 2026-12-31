@@ -12054,12 +12054,8 @@ specific 20-node compositions. A matching both-label composition was added to
 the Neo4j 5.26 CI sweep. This does not close planner parity for other label and
 relationship distributions or general cost-model/operator selection.
 
-Verification refresh (2026-10-15): `go test ./...` passes after adding direct
-recursive-option validation coverage and removing a no-op subquery traversal
-from `validatePlannerOptions` (subquery AST clauses do not carry their own
-`Query` options). The focused `TestValidateQueryOptionsChecksNestedQueries`
-reports 100% statement coverage for both `validatePlannerOptions` and its
-`ValidateQueryOptions` adapter; package-wide coverage remains separate
+Verification refresh (2026-10-15): `go test ./...` passes. The parser checks
+the options (`TestWrongQueryOptionStatus`); package-wide coverage is
 (`boltserver` 90.5%, `db` 75.7%, `cypher` 91.4%). The direct-Bolt
 `cypher25_temporal_parity` corpus also passes against Neo4j Enterprise
 2026.09.0 on 2026-10-15 using a temporary standalone `.gqlite` file. This is

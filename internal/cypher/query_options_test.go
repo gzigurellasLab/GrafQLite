@@ -2,8 +2,10 @@ package cypher
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -59,6 +61,9 @@ func TestQueryOptionsAreThoseOfNeo4j(t *testing.T) {
 			t.Errorf("CYPHER %s: got %v, want %s", prefix, err, want)
 		}
 	}
+	if _, err := Parse("CYPHER foo=1 RETURN 1"); !errors.As(err, new(*SyntaxError)) {
+		t.Errorf("CYPHER foo=1: got %v, want a syntax error", err)
+	}
 	if _, err := Parse("CYPHER foo RETURN 1"); !errors.As(err, new(*SyntaxError)) {
 		t.Errorf("CYPHER foo: got %v, want a syntax error", err)
 	}
@@ -78,6 +83,26 @@ func TestParallelRuntimeIsReportedAsUnsupported(t *testing.T) {
 	for _, query := range []string{"RETURN 1", "CYPHER runtime=slotted RETURN 1", "CYPHER runtime=pipelined RETURN 1", "CYPHER runtime=interpreted RETURN 1"} {
 		if warnings := RuntimeWarnings(mustParse(t, query)); len(warnings) != 0 {
 			t.Errorf("%s: got %v, want no warning", query, warnings)
+		}
+	}
+}
+
+func TestWrongQueryOptionStatus(t *testing.T) {
+	for query, want := range map[string]struct{ code, description string }{
+		"CYPHER 6 RETURN 1":                                       {"22N10", "specified '6' is not valid for option 'cypher version'. Valid options are: '5' and '25'."},
+		"CYPHER planner=Foo RETURN 1":                             {"22N10", "specified 'foo' is not valid for option 'planner'. Valid options are: 'cost', 'dp' and 'idp'."},
+		"CYPHER runtime= RETURN 1":                                {"22N10", "specified 'return' is not valid for option 'runtime'. Valid options are: 'interpreted', 'legacy', 'parallel', 'pipelined' and 'slotted'."},
+		"CYPHER Foo=bar CYPHER 5 baz=x RETURN 1":                  {"22N07", "Invalid pre-parser option(s): 'foo', 'baz'."},
+		"CYPHER foo=bar RETRN 1":                                  {"22N07", "Invalid pre-parser option(s): 'foo'."},
+		"CYPHER 25 runtime=slotted return=1 RETURN 1":             {"22N07", "Invalid pre-parser option(s): 'return'."},
+		"CYPHER 25 CYPHER 5 RETURN 1":                             {"22N09", "cannot specify multiple conflicting values for 'cypher version'."},
+		"CYPHER PLANNER=cost Planner=dp RETURN 1":                 {"22N09", "cannot specify multiple conflicting values for 'planner'."},
+		"CYPHER runtime=slotted operatorEngine=compiled RETURN 1": {"22N08", "cannot combine 'OPERATOR ENGINE: compiled' with 'RUNTIME: slotted'."},
+	} {
+		_, err := Parse(query)
+		status := gqlstatus.Of(err)
+		if !errors.As(err, new(*ArgumentError)) || status == nil || status.Code != "22000" || status.Cause.Code != want.code || !strings.HasSuffix(status.Cause.Description(), want.description) {
+			t.Errorf("%s: got %v, %+v; want %v", query, err, status, want)
 		}
 	}
 }

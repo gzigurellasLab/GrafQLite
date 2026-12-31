@@ -43,7 +43,7 @@ func administrationCommand(query string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	prefix, text, _ := cypher.SplitPrefix(text) // the execution reports a wrong option
+	prefix, text, _ := cypher.SplitPrefix(text) // the execution reports a wrong prefix
 	if prefix.Explain {
 		return "", false
 	}
