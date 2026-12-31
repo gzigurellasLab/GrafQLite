@@ -11,6 +11,10 @@ func undefinedVariable(name string) error {
 	return &placedError{message: fmt.Sprintf("Variable `%s` not defined", name), code: "42N62", args: []any{name}, name: name}
 }
 
+func undefinedVariableAt(at sourceOffset, name string) error {
+	return errorAt(at, "42N62", []any{name}, fmt.Sprintf("Variable `%s` not defined", name))
+}
+
 func unknownFunction(name string) error {
 	return &placedError{message: fmt.Sprintf("Unknown function '%s'", name), code: "42N48", args: []any{name}, name: name}
 }

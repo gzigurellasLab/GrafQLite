@@ -406,6 +406,7 @@ func (p *parser) takeCoordinateType() (name string, valid bool) {
 
 // takePropertyType reads the type and checks that a constraint can require it.
 func (p *parser) takePropertyType(c *SchemaCommand) error {
+	at := p.sourceOffset(p.pos)
 	alternatives, err := p.parsePropertyType(afterType)
 	if err != nil {
 		return err
@@ -415,7 +416,8 @@ func (p *parser) takePropertyType(c *SchemaCommand) error {
 	}
 	c.PropertyType = typeText(alternatives)
 	if reason, invalid := invalidPropertyType(withExtensions(alternatives)); invalid {
-		c.propertyType = fmt.Errorf("cypher: Failed to create %s: Invalid property type `%s`.%s", c.Subject("", true), c.PropertyType, reason)
+		c.propertyType = errorAt(at, "22N90", []any{c.PropertyType},
+			fmt.Sprintf("Failed to create %s: Invalid property type `%s`.%s", c.Subject("", true), c.PropertyType, reason))
 	}
 	return nil
 }
