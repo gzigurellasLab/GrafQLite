@@ -43,7 +43,11 @@ func administrationCommand(query string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	text = strings.TrimSpace(adminCypherPrefixRE.ReplaceAllString(text, ""))
+	prefix, text, _ := cypher.SplitPrefix(text) // the execution reports a wrong option
+	if prefix.Explain {
+		return "", false
+	}
+	text = strings.TrimSpace(text)
 	if _, schema := db.SchemaCommandText(text); schema || graphShowCommandRE.MatchString(text) ||
 		showIndexQueryRE.MatchString(text) || showConstraintQueryRE.MatchString(text) {
 		return "", false
