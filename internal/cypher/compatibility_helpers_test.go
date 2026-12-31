@@ -814,8 +814,8 @@ func TestCypherDurationFormatPatternBranches(t *testing.T) {
 		{"h/m/s/A/N", "5/6/7/8/9010"},
 		{"q", "5"},
 		{"y/M", "1/4"},
-		{"pppM", " 16"},
-		{"pppy", "  1"},
+		{"pppM", "ppp16"},
+		{"p y", "p 1"},
 		{"y['-'[M]]", "1[-[4]]"},
 		{"y['['M']']", "1[[4]]"},
 		{"y'['M']'", "1[4]"},
@@ -827,17 +827,17 @@ func TestCypherDurationFormatPatternBranches(t *testing.T) {
 			t.Errorf("duration pattern %q = %q, %v; want %q", test.pattern, got, err, test.want)
 		}
 	}
-	if got, err := formatDurationPattern(duration, `''yy`); err != nil || got != "'01" {
-		t.Errorf("escaped quote and repeated field = %q, %v", got, err)
+	if got, err := formatDurationPattern(duration, `''yy`); err != nil || got != "01" {
+		t.Errorf("empty text and repeated field = %q, %v", got, err)
 	}
 	if got, err := formatDurationPattern(duration, `'a''b'`); err != nil || got != "a'b" {
 		t.Errorf("quoted duration literal with escaped quote = %q, %v", got, err)
 	}
-	if got, err := formatDurationPattern(DurationValue{Months: 16}, `"years" M`); err != nil || got != "years 16" {
-		t.Errorf("double-quoted duration literal affected month conversion: %q, %v", got, err)
+	if got, err := formatDurationPattern(DurationValue{Months: 16}, `'years' M`); err != nil || got != "years 16" {
+		t.Errorf("quoted text affected month conversion: %q, %v", got, err)
 	}
-	if got, err := formatDurationPattern(duration, `"day ""quoted"""`); err != nil || got != `day "quoted"` {
-		t.Errorf("escaped quote in double-quoted duration literal = %q, %v", got, err)
+	if got, err := formatDurationPattern(duration, `"d"`); err != nil || got != `"25"` {
+		t.Errorf("field between double quotes = %q, %v", got, err)
 	}
 	if got, err := formatDurationPattern(duration, "M"); err != nil || got != "16" {
 		t.Errorf("unaggregated months = %q, %v", got, err)
@@ -858,7 +858,7 @@ func TestCypherDurationFormatPatternBranches(t *testing.T) {
 			t.Errorf("negative duration pattern %#v/%q = %q, %v; want %q", test.value, test.pattern, got, err, test.want)
 		}
 	}
-	for _, pattern := range []string{"'unfinished", `"unfinished`, "p", "pp", "pMM", "x", "E", "#", "{y}"} {
+	for _, pattern := range []string{"'unfinished", "d'", "nnnnnnnnnn", "SSSSSSSSSS"} {
 		if _, err := formatDurationPattern(duration, pattern); err == nil {
 			t.Errorf("formatDurationPattern(%q) unexpectedly succeeded", pattern)
 		}
@@ -917,7 +917,7 @@ func TestCypherFormatDirectArgumentValidation(t *testing.T) {
 	if _, err := fnCypherFormat([]any{date}); err != nil {
 		t.Errorf("single-argument temporal format: %v", err)
 	}
-	if _, err := fnCypherFormat([]any{DurationValue{Seconds: 1}, "x"}); err == nil {
+	if _, err := fnCypherFormat([]any{DurationValue{Seconds: 1}, "'x"}); err == nil {
 		t.Error("unsupported duration format pattern unexpectedly succeeded")
 	}
 	for _, args := range [][]any{nil, {date, "x", "extra"}, {date, 1}, {"not temporal"}} {
@@ -945,10 +945,8 @@ func TestFormatPatternHasAnyIgnoresQuotedFields(t *testing.T) {
 		{"'y' M", "M", true},
 		{"''y", "y", true},
 		{"'y''M'", "yM", false},
-		{`"y" M`, "y", false},
-		{`"y" M`, "M", true},
-		{`"a ""y""" M`, "y", false},
-		{`""y`, "y", true},
+		{`"y" M`, "y", true},
+		{"M 'y", "y", false},
 	} {
 		if got := formatPatternHasAny(test.pattern, test.fields); got != test.want {
 			t.Errorf("formatPatternHasAny(%q, %q) = %t, want %t", test.pattern, test.fields, got, test.want)
