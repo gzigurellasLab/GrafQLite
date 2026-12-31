@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"slices"
 )
 
@@ -60,6 +59,9 @@ func checkNestedParts(clause Clause) error {
 		return checkEachNested(value.Updates)
 	case SubqueryClause:
 		if union, ok := subqueryUnion(value.Clauses); ok {
+			if err := checkUnion(union.Query, false); err != nil {
+				return err
+			}
 			for _, part := range union.Parts() {
 				if err := checkNestedParts(part); err != nil {
 					return err
@@ -76,9 +78,15 @@ func checkNestedParts(clause Clause) error {
 		return checkClauseOrder(value.Clauses)
 	case ConditionalClause:
 		for _, branch := range value.Branches {
+			if err := checkUnions(branch.Query, true); err != nil {
+				return err
+			}
 			if err := checkQueryParts(branch.Query); err != nil {
 				return err
 			}
+		}
+		if err := checkUnions(value.Else, true); err != nil {
+			return err
 		}
 		return checkQueryParts(value.Else)
 	}
@@ -146,7 +154,7 @@ func checkConclusion(clauses []Clause) error {
 			return misplacedClause(conclusion, wrong, nil, "Query cannot conclude with CALL together with YIELD")
 		}
 		if outputs, _ := procOutputs(last.Proc); len(outputs) != 0 {
-			return fmt.Errorf("cypher: a CALL inside a query must name the results of %s with YIELD", last.Proc)
+			return unnamedResults(last, outputs)
 		}
 		return nil
 	case UseClause:
@@ -159,6 +167,11 @@ func checkConclusion(clauses []Clause) error {
 	}
 	return misplacedClause(conclusion, wrong, nil, "Query cannot conclude with "+name+
 		" (must be a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call with no YIELD).")
+}
+
+func unnamedResults(call CallClause, columns []string) error {
+	return errorAt(call.at, "42N25", []any{listOfColumns(columns, "`")},
+		"Procedure call inside a query does not support naming results implicitly (name explicitly using `YIELD` instead)")
 }
 
 func returnsStar(clauses []Clause) bool {

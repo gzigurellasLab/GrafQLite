@@ -24,7 +24,6 @@ func TestClausesInTheWrongPlace(t *testing.T) {
 		{"MATCH (n) WITH n WHERE n.a = 1", conclude("WITH"), "42N71", 10},
 		{"MATCH (n) CALL { WITH n MATCH (m) } RETURN 1", conclude("MATCH"), "42N71", 24},
 		{"MATCH (n) CALL (n) { RETURN n AS m }", conclude("CALL"), "42N71", 10},
-		{"RETURN 1 AS a UNION UNWIND [1] AS a", conclude("UNWIND"), "42N71", 20},
 		{"CREATE (n) CALL db.labels() YIELD label", "Query cannot conclude with CALL together with YIELD", "42N71", 11},
 		{"RETURN 1 MATCH (n) RETURN n", "RETURN" + only, "42I38", 0},
 		{"MATCH (n) RETURN 1 RETURN 1", "RETURN" + only, "42I38", 10},

@@ -28,6 +28,7 @@ type Query struct {
 	UnionLeft *Query
 	Union     *Query
 	UnionAll  bool
+	unionAt   sourceOffset // where UNION is
 	// Source retains this query part's original text without its trailing
 	// UNION operator. Database managers use it to route composite UNION parts
 	// independently while preserving expressions and query options verbatim.

@@ -464,6 +464,16 @@ func checkSubqueryExpr(s *semScope, v SubqueryExpr) error {
 		}
 	}
 	if union, ok := subqueryUnion(v.Clauses); ok {
+		if err := checkUnion(union.Query, false); err != nil {
+			return err
+		}
+		if v.Kind != "exists" && !union.Query.UnionAll && returnsNothing(union.Query) {
+			for part := union.Query; part != nil; part = part.Union {
+				if err := checkConclusion(part.Clauses); err != nil {
+					return err
+				}
+			}
+		}
 		if err := analyzeSubqueryUnion(s, union, true); err != nil {
 			return err
 		}

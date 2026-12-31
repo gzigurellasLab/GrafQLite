@@ -288,9 +288,13 @@ func (p *parser) parseQuery() (*Query, error) {
 		q = grouped
 		groupedLeft = true
 	} else {
+		wholeQuery := p.wholeQuery
 		clauses, err := p.parseClauses()
 		if err != nil {
 			return nil, err
+		}
+		if len(clauses) == 0 && p.atKw("union") {
+			return nil, p.wrongClause(true, wholeQuery)
 		}
 		q.Clauses = clauses
 		q.RequiresCypher25 = p.requiresCypher25
@@ -304,6 +308,7 @@ func (p *parser) parseQuery() (*Query, error) {
 		q.Source = strings.TrimSpace(p.src[start:end])
 	}
 	if p.atKw("union") {
+		unionAt := p.sourceOffset(p.pos)
 		p.pos++
 		all := false
 		if p.atKw("all") {
@@ -322,6 +327,7 @@ func (p *parser) parseQuery() (*Query, error) {
 				UnionLeft:        left,
 				Union:            right,
 				UnionAll:         all,
+				unionAt:          unionAt,
 				Source:           left.Source,
 				Explain:          left.Explain,
 				Profile:          left.Profile,
@@ -332,6 +338,7 @@ func (p *parser) parseQuery() (*Query, error) {
 		} else {
 			q.Union = right
 			q.UnionAll = all
+			q.unionAt = unionAt
 			q.RequiresCypher25 = q.RequiresCypher25 || right.RequiresCypher25
 		}
 		// NEXT after a UNION applies to the combined table, not just the

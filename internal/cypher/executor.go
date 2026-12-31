@@ -960,14 +960,14 @@ func execOnFrom(g *graph.Graph, q *Query, p Params, input []row) (*Result, error
 
 func mergeUnion(left, right *Result, all bool) (*Result, error) {
 	if len(left.Columns) != len(right.Columns) {
-		return nil, fmt.Errorf("cypher: UNION queries must return the same number of columns")
+		return nil, differentColumns(0)
 	}
 	if !slices.Equal(left.Columns, right.Columns) {
 		// The columns can have another order. The first part decides it.
 		positions := make([]int, len(left.Columns))
 		for i, column := range left.Columns {
 			if positions[i] = slices.Index(right.Columns, column); positions[i] < 0 {
-				return nil, fmt.Errorf("cypher: UNION queries must return the same column names")
+				return nil, differentColumns(0)
 			}
 		}
 		ordered := *right

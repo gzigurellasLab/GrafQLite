@@ -3,7 +3,6 @@ package cypher
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -53,7 +52,7 @@ func analyzeQueryWithInitialVariables(q *Query, names []string, version string) 
 	if err := validateTransactionalSubqueryPlacement(q); err != nil {
 		return err
 	}
-	if err := checkUnionMixing(q); err != nil {
+	if err := checkUnions(q, false); err != nil {
 		return err
 	}
 	if err := checkQueryParts(q); err != nil {
@@ -155,29 +154,6 @@ func validateTransactionalClauses(clauses []Clause, insideCall bool) error {
 		}
 	}
 	return nil
-}
-
-// checkUnionMixing rejects a chain that mixes UNION and UNION ALL.
-func checkUnionMixing(q *Query) error {
-	if q == nil {
-		return nil
-	}
-	seen := map[bool]bool{}
-	for cur := q; cur != nil; cur = cur.Union {
-		if cur.Union != nil {
-			seen[cur.UnionAll] = true
-		}
-	}
-	if seen[true] && seen[false] {
-		return fmt.Errorf("cypher: cannot mix UNION and UNION ALL in the same query")
-	}
-	if err := checkUnionMixing(q.UnionLeft); err != nil {
-		return err
-	}
-	if err := checkUnionMixing(q.Union); err != nil {
-		return err
-	}
-	return checkUnionMixing(q.NextQuery)
 }
 
 func analyzeQuery(s *semScope, q *Query, unionInputs map[string]semVar) error {
@@ -505,8 +481,7 @@ func analyzeClause(s *semScope, c Clause) error {
 		// An in-query call whose procedure produces output must explicitly YIELD the columns it exposes.
 		outs, _ := procOutputs(v.Proc)
 		if v.InQuery && len(outs) > 0 && len(v.Yields) == 0 && !v.YieldStar {
-			return errorAt(v.at, "42N25", []any{listOfColumns(outs, "`")},
-				"Procedure call inside a query does not support naming results implicitly (name explicitly using `YIELD` instead)")
+			return unnamedResults(v, outs)
 		}
 		names, ok := procOutputs(v.Proc)
 		if !ok && v.InQuery {
@@ -673,11 +648,10 @@ func analyzeClause(s *semScope, c Clause) error {
 }
 
 // analyzeSubqueryUnion analyzes each part of a UNION in a subquery with the
-// variables that it imports, and adds the common output to the scope. In an
-// expression, UNION ALL can combine parts without RETURN.
+// variables that it imports, and adds the common output to the scope.
 func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error {
-	if err := checkUnionMixing(union.Query); err != nil {
-		return err
+	if err := checkUnion(union.Query, false); err != nil {
+		return err // of a subquery in an expression, see checkNestedParts for others
 	}
 	var output []string
 	columns := map[string]semVar{}
@@ -703,14 +677,9 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 					}
 				}
 			}
-		} else if expression && !union.Query.UnionAll {
-			return fmt.Errorf("cypher: each part of UNION in a subquery expression must end with RETURN")
 		}
-		sort.Strings(names)
 		if i == 0 {
 			output = names
-		} else if !slices.Equal(output, names) {
-			return fmt.Errorf("cypher: all parts of a UNION must return the same column names")
 		}
 		for _, name := range names {
 			column := subqueryColumn(scope, name)
