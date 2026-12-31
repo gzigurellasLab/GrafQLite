@@ -522,6 +522,11 @@ func (p *parser) parseClauses() ([]Clause, error) {
 				return nil, p.wrongClause(len(out) == 0, wholeQuery)
 			}
 		}
+		if p.atKw("where") {
+			if err := p.checkWherePosition(out, wholeQuery); err != nil {
+				return nil, err
+			}
+		}
 		start := p.pos
 		var c Clause
 		var err error
@@ -559,17 +564,14 @@ func (p *parser) parseClauses() ([]Clause, error) {
 				// WHERE after the hint as part of that same MATCH; keep the
 				// predicate on the hinted match so index planning can consume it
 				// (and retain only any genuinely residual terms).
-				if match.Where != nil {
-					return nil, fmt.Errorf("cypher: MATCH cannot have multiple WHERE predicates")
-				}
 				match.Where = where.Expr
 				out[len(out)-1] = match
 				continue
 			}
 		}
 		if _, isWhere := c.(WhereClause); isWhere {
-			if err := p.checkWherePosition(out); err != nil {
-				return nil, err
+			if len(out) == 1 && p.at(tEOF) {
+				return nil, fmt.Errorf("cypher: a CALL that is the whole query cannot have WHERE: use WITH * WHERE ... RETURN *")
 			}
 		}
 		out = append(out, c)
@@ -598,17 +600,28 @@ func (p *parser) parseClauses() ([]Clause, error) {
 }
 
 // checkWherePosition rejects a WHERE that belongs to none of the clauses
-// before it. MATCH and WITH read their own WHERE, so only YIELD is left.
-func (p *parser) checkWherePosition(before []Clause) error {
-	if len(before) != 0 {
-		if call, ok := before[len(before)-1].(CallClause); ok && len(call.Yields) != 0 {
-			if len(before) == 1 && p.at(tEOF) {
-				return fmt.Errorf("cypher: a CALL that is the whole query cannot have WHERE: use WITH * WHERE ... RETURN *")
-			}
+// before it. MATCH and WITH read their own WHERE, so only YIELD and the hints
+// of a MATCH are left.
+func (p *parser) checkWherePosition(before []Clause, wholeQuery bool) error {
+	if len(before) == 0 {
+		return p.wrongClause(true, wholeQuery)
+	}
+	switch last := before[len(before)-1].(type) {
+	case CallClause:
+		if len(last.Yields) != 0 {
 			return nil
 		}
+	case MatchClause:
+		if last.Where != nil {
+			return p.wrongInput("an expression")
+		}
+		if len(last.PlannerHints) != 0 {
+			return nil
+		}
+	case FilterClause:
+		return p.wrongInput("an expression")
 	}
-	return fmt.Errorf("cypher: WHERE must follow MATCH, WITH or YIELD")
+	return p.wrongClause(false, false)
 }
 
 func (p *parser) parseOneClause() (Clause, error) {
@@ -653,6 +666,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 			return nil, err
 		}
 		foldWrittenLabels(patterns)
+		p.follow("a graph pattern")
 		return CreateClause{Patterns: patterns, references: p.referencesTo(first, patterns...), written: written}, nil
 	case p.atKw("insert"):
 		p.pos++
@@ -748,6 +762,10 @@ func (p *parser) parseOneClause() (Clause, error) {
 		}
 		return WithClause{Projection: proj}, nil
 	case p.atKw("order") || p.atKw("skip") || p.atKw("offset") || p.atKw("limit"):
+		first := strings.ToUpper(p.peek().text)
+		if first == "ORDER" {
+			first = "ORDER BY"
+		}
 		proj, err := p.parseStandaloneOrderPage()
 		if err != nil {
 			return nil, err
@@ -755,7 +773,11 @@ func (p *parser) parseOneClause() (Clause, error) {
 		// A star projection is scope-preserving and reuses the same stable
 		// ordering/pagination implementation as WITH * without requiring a
 		// synthetic variable list in the AST.
-		return WithClause{Projection: proj}, nil
+		page := WithClause{Projection: proj}
+		if p.cypherVersion == "25" {
+			page.page = first
+		}
+		return page, nil
 	case p.atKw("unwind"):
 		p.pos++
 		e, err := p.parseExpr()
@@ -1056,14 +1078,14 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 			}
 		case p.atKw("where"):
 			if c.Where != nil {
-				return nil, fmt.Errorf("cypher: MATCH may contain only one WHERE subclause")
+				return nil, p.wrongInput("an expression")
 			}
 			p.pos++
 			c.Where, err = p.parseExpr()
 			if err != nil {
 				return nil, err
 			}
-			if p.cypherVersion == "25" && c.Search == nil {
+			if p.cypherVersion == "25" && c.Search == nil && !p.atKw("where") {
 				p.follow("'SEARCH'")
 			}
 		}
@@ -1091,7 +1113,9 @@ func (p *parser) parseMerge() (Clause, error) {
 	}
 	foldWrittenLabels(patterns)
 	pat := patterns[0]
+	p.follow("a graph pattern")
 	c := MergeClause{Pattern: pat, references: p.referencesTo(first, pat), written: written}
+	p.follow("'ON'")
 	for p.atKw("on") {
 		p.pos++
 		var target *[]SetItem
@@ -1361,7 +1385,7 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 	if p.atKw("distinct") && !p.endsOperand(1) {
 		p.pos++
 		proj.Distinct = true
-	} else if p.atKw("all") && !p.isPredicateAllCall() && !p.endsOperand(1) {
+	} else if p.atKw("all") && !p.isPredicateAllCall() && !p.endsOperand(1) && (p.cypherVersion == "25" || p.peekN(1).kind != tLParen) {
 		// ALL is the explicit Cypher 25 set quantifier. Keep all(...) as the
 		// legacy predicate function when its argument starts with `x IN ...`.
 		p.pos++
@@ -1470,9 +1494,32 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 }
 
 func (p *parser) isPredicateAllCall() bool {
-	return p.atKw("all") && p.peekN(1).kind == tLParen &&
-		(p.peekN(2).kind == tIdent || p.peekN(2).kind == tKeyword) &&
+	return p.atKw("all") && p.atPredicateCall() && (p.cypherVersion != "25" || !p.closedWithoutWhere())
+}
+
+// atPredicateCall says that a call such as any(x IN list WHERE x) begins here.
+func (p *parser) atPredicateCall() bool {
+	return p.peekN(1).kind == tLParen && (p.peekN(2).kind == tIdent || p.peekN(2).kind == tKeyword) &&
 		strings.EqualFold(p.peekN(3).text, "in")
+}
+
+// closedWithoutWhere says that the parentheses after the next word have
+// neither WHERE nor "|", so that they can only hold an expression.
+func (p *parser) closedWithoutWhere() bool {
+	depth := 0
+	for i := p.pos + 1; i < len(p.toks); i++ {
+		switch t := p.toks[i]; {
+		case t.kind == tLParen || t.kind == tLBracket || t.kind == tLBrace:
+			depth++
+		case t.kind == tRParen || t.kind == tRBracket || t.kind == tRBrace:
+			if depth--; depth == 0 {
+				return true
+			}
+		case depth == 1 && (t.kind == tPipe || t.kind == tKeyword && strings.EqualFold(t.text, "where")):
+			return false
+		}
+	}
+	return false
 }
 
 // parseStandaloneOrderPage parses one ORDER BY, OFFSET/SKIP and LIMIT, each of
@@ -1574,6 +1621,9 @@ func (p *parser) parseLoadCSV() (Clause, error) {
 		return nil, err
 	}
 	c.asAt = p.sourceOffset(p.pos - 1)
+	if c.FieldTerminator == nil {
+		p.follow("'FIELDTERMINATOR'")
+	}
 	if c.FieldTerminator == nil && p.atKw("fieldterminator") {
 		p.pos++
 		c.terminatorAt = p.sourceOffset(p.pos)
@@ -1599,6 +1649,8 @@ func (p *parser) parseOrderBy() (OrderClause, error) {
 		if p.atKw("asc") || p.atKw("desc") || p.atKw("ascending") || p.atKw("descending") {
 			txt := strings.ToLower(p.next().text)
 			item.Desc = txt == "desc" || txt == "descending"
+		} else {
+			p.follow("'ASC'", "'ASCENDING'", "'DESC'", "'DESCENDING'")
 		}
 		c.Items = append(c.Items, item)
 		if p.at(tComma) {

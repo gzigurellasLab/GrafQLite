@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -198,6 +199,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 		return p.parseFollowingQuantifiedPathPatterns(inner)
 	}
 	if p.at(tLParen) && p.peekN(1).kind == tLParen {
+		start := p.pos
 		quantified, err := p.parseQuantifiedPattern(pat.PathVar)
 		quantified.PathMode = pat.PathMode
 		quantified.PathSelector = pat.PathSelector
@@ -206,7 +208,13 @@ func (p *parser) parsePattern() (Pattern, error) {
 		if err != nil {
 			return quantified, err
 		}
-		return p.parseFollowingQuantifiedPathPatterns(quantified)
+		pat, err = p.parseFollowingQuantifiedPathPatterns(quantified)
+		if err == nil && !hasOneNode(pat) {
+			pat.mayBeEmpty = errorAt(p.sourceOffset(start), "42N64", nil,
+				"A top-level path pattern in a `MATCH` clause must be written such that it always evaluates to at least one node pattern.\n"+
+					"In this case, `"+emptyPatternText(p.src, p.toks[start:p.pos])+"` would result in an empty pattern.")
+		}
+		return pat, err
 	}
 	if !p.at(tLParen) {
 		if pat.PathVar != "" {
@@ -1128,19 +1136,25 @@ func (p *parser) parseIntVal() (int, error) {
 // parseGeneralQuantifier parses {n}, {m,n}, {m,}, {,n}, and {,} into
 // inclusive minimum/maximum bounds. A maximum of -1 represents no upper bound.
 func (p *parser) parseGeneralQuantifier() (int, int, error) {
+	start := p.sourceOffset(p.pos)
 	if _, err := p.expect(tLBrace, "'{'"); err != nil {
 		return 0, 0, err
 	}
 	min, max := 0, -1
-	hasLower := false
+	zero := "quantifier upperbound for a path pattern"
 	if !p.at(tComma) {
+		if _, whole := p.peek().val.(int64); !p.at(tNumber) || !whole {
+			return 0, 0, p.wrongInput("','", "an integer value")
+		}
 		var err error
 		min, err = p.parseIntVal()
 		if err != nil {
 			return 0, 0, err
 		}
 		max = min
-		hasLower = true
+		if !p.at(tComma) {
+			zero = "quantifier for a path pattern"
+		}
 	}
 	if p.at(tComma) {
 		p.pos++
@@ -1152,17 +1166,16 @@ func (p *parser) parseGeneralQuantifier() (int, int, error) {
 				return 0, 0, err
 			}
 		}
-	} else if !hasLower {
-		return 0, 0, fmt.Errorf("cypher: quantifier requires a bound or comma")
 	}
 	if _, err := p.expect(tRBrace, "'}'"); err != nil {
 		return 0, 0, err
 	}
 	if max == 0 {
-		return 0, 0, fmt.Errorf("cypher: the upper bound of a quantifier must be greater than 0")
+		return 0, 0, errorAt(start, "42N31", []any{zero, "INTEGER", 1, math.MaxInt64, 0}, "A quantifier for a path pattern must not be limited by 0.")
 	}
 	if max >= 0 && max < min {
-		return 0, 0, fmt.Errorf("cypher: quantifier upper bound is smaller than lower bound")
+		return 0, 0, errorAt(start, "42I17", nil, fmt.Sprintf("A quantifier for a path pattern must not have a lower bound which exceeds its upper bound.\n"+
+			"In this case, the lower bound %d is greater than the upper bound %d.", min, max))
 	}
 	return min, max, nil
 }
