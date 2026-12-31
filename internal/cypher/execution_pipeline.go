@@ -72,7 +72,8 @@ func execConditional(g *graph.Graph, ctx *EvalCtx, params Params, rows []row, co
 
 // runClauses is the execution orchestrator. Clause-specific work remains in the existing exec* functions; this function
 // only chooses the stage, updates the binding schema, and records tracing information.
-func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]row, *Result, error) {
+func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ []row, _ *Result, failure error) {
+	p = paramsForCSVErrors(p, clauses, startRows)
 	profileEnabled, _ := p[profileMeasurementsParam].(bool)
 	if profileEnabled {
 		profileParams := make(Params, len(p)+1)
@@ -94,6 +95,9 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 	}
 	ctx := NewEvalCtx(g, p)
 	ctx.innerRows = innerRows
+	if ctx.current != nil {
+		defer func() { failure = ctx.current.withCSVPlace(failure) }()
+	}
 	if boundColumns != nil {
 		ctx.boundCols = *boundColumns
 	}
@@ -202,6 +206,7 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 		} else {
 			ctx.projectionStats = nil
 		}
+		ctx.startRow(nil)
 		switch c := clause.(type) {
 		case MatchClause:
 			ctx.boundedTargetLabelScanAfterLimit = previousWithLimit

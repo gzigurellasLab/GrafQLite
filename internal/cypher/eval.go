@@ -455,6 +455,7 @@ type EvalCtx struct {
 	// need the entities themselves, to see later changes, and not copies with
 	// the properties that the user may read.
 	innerRows bool
+	current   *currentRow // nil without LOAD CSV
 	// moreRows has the other input rows of a projection that groups them. It is
 	// nil if the projection has all its rows.
 	moreRows *rowBlocks
@@ -576,6 +577,7 @@ func NewEvalCtx(g *graph.Graph, p Params) *EvalCtx {
 	ctx.profileBoundRelationshipInputs, _ = p[profileBoundRelationshipInputsParam].(map[string]bool)
 	ctx.profileDependentMatchAfterWith, _ = p[profileDependentMatchAfterWithParam].(bool)
 	ctx.sortTimeMicros, _ = p[profileSortTimeParam].(*atomic.Int64)
+	ctx.current, _ = p[currentRowParam].(*currentRow)
 	ctx.orderedLimitGroupTracker, _ = p[orderedLimitGroupTrackerParam].(*orderedLimitGroupTracker)
 	return ctx
 }
@@ -769,6 +771,7 @@ func (c *EvalCtx) argBuf(depth int, n int) []any {
 
 // evalExpr evaluates e against bindings r and query params p.
 func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
+	c.startRow(r)
 	switch v := e.(type) {
 	case indexMembershipInExpr:
 		return evalExpr(r, c, v.expression)

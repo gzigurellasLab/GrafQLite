@@ -69,15 +69,14 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("cypher: %s() takes no arguments", name)
 		}
-		key := loadCSVFileRowKey
-		if name == "linenumber" {
-			key = loadCSVLineRowKey
-		}
-		value, ok := r[key]
-		if !ok {
+		place, ok := r[csvPlaceKey].(csvPlace)
+		switch {
+		case !ok:
 			return nil, nil
+		case name == "file":
+			return place.file.path, nil
 		}
-		return value, nil
+		return place.line, nil
 	}
 	if function, ok := lookupUserFunction(name); ok {
 		if len(args) < function.minArgs || function.maxArgs >= 0 && len(args) > function.maxArgs {

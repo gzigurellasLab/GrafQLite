@@ -11,6 +11,7 @@ func execCreate(g *graph.Graph, rows []row, c CreateClause, p Params) ([]row, er
 	ctx.creates = c.Patterns
 	var out []row
 	for _, r := range rows {
+		ctx.startRow(r)
 		nr := cloneRow(r)
 		for _, pat := range c.Patterns {
 			path, err := createPattern(g, ctx, nr, pat, false)
@@ -252,6 +253,7 @@ func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, erro
 	pattern, ownReferences := splitOwnReferences(c.Pattern)
 	var out []row
 	for _, r := range rows {
+		ctx.startRow(r)
 		frames, err := matchPattern(g, ctx, []row{cloneRow(r)}, pattern)
 		if err != nil {
 			return nil, err

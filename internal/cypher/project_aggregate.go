@@ -222,8 +222,17 @@ func renderAggregateRow(ctx *EvalCtx, proj Projection, cols []string, aggCalls [
 	return values, src, nil
 }
 
+// contextOfGroup returns a context for the values of a group, which come from
+// many rows.
+func contextOfGroup(ctx *EvalCtx) *EvalCtx {
+	ctx.startRow(nil)
+	group := NewEvalCtx(ctx.g, ctx.params)
+	group.current = nil
+	return group
+}
+
 func renderNestedAggregate(ctx *EvalCtx, proj Projection, aggCalls [][]*CallExpr, state *groupState, item int, calls []*CallExpr) (any, error) {
-	sub := NewEvalCtx(ctx.g, ctx.params)
+	sub := contextOfGroup(ctx)
 	sub.aggResolver = func(call CallExpr) (any, error) {
 		for callIndex, candidate := range calls {
 			if sameCall(*candidate, call) {
@@ -250,7 +259,7 @@ func renderNestedAggregate(ctx *EvalCtx, proj Projection, aggCalls [][]*CallExpr
 }
 
 func aggregateContext(ctx *EvalCtx, proj Projection, aggCalls [][]*CallExpr, state *groupState) *EvalCtx {
-	pctx := NewEvalCtx(ctx.g, ctx.params)
+	pctx := contextOfGroup(ctx)
 	pctx.aggResolver = func(call CallExpr) (any, error) {
 		for i, itemCalls := range aggCalls {
 			for callIndex, candidate := range itemCalls {

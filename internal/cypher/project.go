@@ -44,7 +44,7 @@ func project(ctx *EvalCtx, rows []row, proj Projection) (*Result, error) {
 			wire[i] = wireValue(value)
 		}
 		res.RawRows = append(res.RawRows, wire)
-		if _, read := p.src[loadCSVLineRowKey]; read && p.aggCtx == nil {
+		if _, read := p.src[csvPlaceKey]; read && p.aggCtx == nil {
 			place := row{}
 			copyCSVPlace(place, p.src)
 			res.csvPlaces = append(res.csvPlaces, place)

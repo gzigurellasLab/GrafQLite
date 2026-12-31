@@ -23,6 +23,7 @@ func execCall(g *graph.Graph, p Params, rows []row, c CallClause) ([]row, error)
 	ctx := NewEvalCtx(g, p)
 	var output, shown []row
 	for _, input := range rows {
+		ctx.startRow(input)
 		args, err := procedureArguments(input, ctx, c, p)
 		if err != nil {
 			return nil, err
@@ -1053,7 +1054,7 @@ func subqueryRows(c SubqueryClause, outer row, result *Result) []row {
 		for column, value := range columns[:min(len(columns), len(result.Columns))] {
 			rows[i][result.Columns[column]] = value
 		}
-		if _, known := outer[loadCSVLineRowKey]; i < len(result.csvPlaces) && (!known || c.importsVariables()) {
+		if _, known := outer[csvPlaceKey]; i < len(result.csvPlaces) && (!known || c.importsVariables()) {
 			copyCSVPlace(rows[i], result.csvPlaces[i])
 		}
 	}
@@ -1073,7 +1074,7 @@ func transactionStatusErrorMessage(err error) string {
 	if errors.Is(err, errDivisionByZero) {
 		return "/ by zero"
 	}
-	return err.Error()
+	return strings.TrimPrefix(err.Error(), "cypher: ")
 }
 
 func retryableSubqueryError(err error) bool {
