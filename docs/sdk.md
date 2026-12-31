@@ -28,6 +28,28 @@ The package deliberately exposes a small compatibility-oriented surface. Keep
 advanced engine and storage access behind the public API boundary unless the
 repository documents a stable contract.
 
+## Errors
+
+A query that fails returns an error of the type `*grafqlite.Error`. It has the
+code, the GQL status and the text that the Bolt server and Neo4j send:
+
+```go
+_, err := database.Query("RETURN 1,\n  n")
+
+var failure *grafqlite.Error
+if errors.As(err, &failure) {
+	fmt.Println(failure.Code)                 // Neo.ClientError.Statement.SyntaxError
+	fmt.Println(failure.GQLStatus)            // 42001
+	fmt.Println(failure.Message)              // Variable `n` not defined
+	fmt.Println(failure.Line, failure.Column) // 2 3
+}
+```
+
+`Causes` has the more specific GQL statuses. `Retryable()` tells whether the
+same work can succeed if it runs again, as after a conflict with another write.
+
+## User-defined functions
+
 Applications can register process-local scalar and aggregating Cypher functions
 for queries executed by any GrafQLite database handle in the same process.
 Registrations are not persisted with the database and must be installed during

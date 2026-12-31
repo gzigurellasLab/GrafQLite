@@ -145,7 +145,7 @@ func (d *DB) Query(query string) (Result, error) {
 func (d *DB) QueryParams(query string, params Params) (Result, error) {
 	result, err := d.inner.QueryParams(query, cypher.Params(params))
 	if err != nil {
-		return Result{}, err
+		return Result{}, queryError(err, query)
 	}
 	return Result{
 		Columns: append([]string(nil), result.Columns...),
