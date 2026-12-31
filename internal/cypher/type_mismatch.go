@@ -16,19 +16,24 @@ var propertyOwners = []string{"MAP", "NODE", "RELATIONSHIP", "POINT", "DURATION"
 // typeMismatch is the error about an expression of another type than it needs.
 // The role says what the expression is, or is empty for an operand.
 func (s *semScope) typeMismatch(expression Expr, role string, accepted []string, actual string) *placedError {
-	message := "Type mismatch: expected "
-	was := s.actualType(actual, false)
-	if parameter, ok := expression.(ParamExpr); ok {
-		message = "Type mismatch for parameter '" + parameter.Name + "': expected "
-		was = parameterTypeName(s.params[parameter.Name])
-	}
-	message += s.expectedTypes(accepted, false) + " but was " + was
+	subject, was := s.mismatch(expression, actual)
+	message := subject + ": expected " + s.expectedTypes(accepted, false) + " but was " + was
 	return s.wrongType(expression, role, message, accepted, actual)
+}
+
+// mismatch returns the start of an error about the type of an expression, and
+// the name of the type.
+func (s *semScope) mismatch(expression Expr, actual string) (string, string) {
+	if parameter, ok := expression.(ParamExpr); ok {
+		return "Type mismatch for parameter '" + parameter.Name + "'", parameterTypeName(s.params[parameter.Name])
+	}
+	return "Type mismatch", s.actualType(actual, false)
 }
 
 // indexMismatch is the error about an index or a key of the wrong type.
 func (s *semScope) indexMismatch(index Expr, role, accepted, actual string) error {
-	message := fmt.Sprintf("Type mismatch: %s must be given as %s, but was %s", role, titleCypherType(accepted), s.actualType(actual, false))
+	subject, was := s.mismatch(index, actual)
+	message := fmt.Sprintf("%s: %s must be given as %s, but was %s", subject, role, titleCypherType(accepted), was)
 	return s.wrongType(index, role, message, []string{accepted}, actual)
 }
 

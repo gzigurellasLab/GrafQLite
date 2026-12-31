@@ -130,15 +130,15 @@ func checkUpdatedProperty(s *semScope, updated Expr, key string, dynamicKey Expr
 			return invalidUpdatedProperty(updated, name)
 		}
 	}
-	typ := staticTypeName(s, dynamicKey)
-	if list && typ != "" && typ != "Integer" {
-		return s.indexMismatch(dynamicKey, "list index", "INTEGER", inferStaticCypherType(s, dynamicKey))
+	role, accepted := "node or relationship property key", "STRING"
+	if list {
+		role, accepted = "list index", "INTEGER"
+	}
+	if typ := inferStaticCypherType(s, dynamicKey); typ != "" && !acceptsStaticType(accepted, typ) {
+		return s.indexMismatch(dynamicKey, role, accepted, typ)
 	}
 	if list {
 		return checkEntityType(s, updated)
-	}
-	if typ != "" && typ != "String" {
-		return s.indexMismatch(dynamicKey, "node or relationship property key", "STRING", inferStaticCypherType(s, dynamicKey))
 	}
 	return nil
 }

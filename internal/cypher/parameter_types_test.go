@@ -46,6 +46,17 @@ func TestParameterTypes(t *testing.T) {
 		{"CREATE (:P $p)", nil, typed + "Parameter provided for node creation is not a Map, instead got NO_VALUE"},
 		{"RETURN 1 LIMIT $p", TimeValue{}, syntax + "Type mismatch for parameter 'p': expected Integer but was Time"},
 		{"RETURN toUpper($p)", math.NaN(), typed},
+		{"RETURN -$p", []any{"a"}, syntax + "Type mismatch for parameter 'p': expected Float or Integer but was List<String>"},
+		{"UNWIND $p AS x RETURN x AND true", []any{"a", "b"}, syntax + "Type mismatch: expected Boolean but was String (line 1, column 33 (offset: 32))"},
+		{"UNWIND $p AS x CREATE (:P {a: x.a})", []any{"a"}, syntax + "Type mismatch: " + properties + "String"},
+		{"UNWIND $p AS x RETURN x.a", []any{"a", int64(1)}, typed},
+		{"UNWIND $p AS x RETURN x.a", []any{}, ""},
+		{"MATCH (n) SET n[$p] = 1", map[string]any{}, syntax + "Type mismatch for parameter 'p': node or relationship property key must be given as String, but was Map, Node or Relationship"},
+		{"MATCH (n) REMOVE n[$p]", int64(1), syntax + "Type mismatch for parameter 'p': node or relationship property key must be given as String, but was Integer"},
+		{"RETURN 'a'[$p]", true, syntax + "Type mismatch: expected Map, Node or Relationship but was String"},
+		{"RETURN $p[$p]", true, syntax + "Type mismatch for parameter 'p': expected Map, Node, Relationship or List<T> but was Boolean"},
+		{"RETURN $p.a[$p]", map[string]any{"a": int64(1)}, typed + "`Long(1)` is not a collection or a map."},
+		{"RETURN [1][$p]", "a", syntax + "Type mismatch for parameter 'p': list index must be given as Integer, but was String"},
 	} {
 		_, err := ExecParams(g, mustParse(t, "CYPHER 25 "+test.query), Params{"p": test.value})
 		var syntaxErr *SyntaxError
