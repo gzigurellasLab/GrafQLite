@@ -262,7 +262,15 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 	previousRelationshipTypeScan := ctx.allowRelationshipTypeScan
 	ctx.allowRelationshipTypeScan = len(c.Patterns) == 1 || patternsAreIndependent(c.Patterns)
 	defer func() { ctx.allowRelationshipTypeScan = previousRelationshipTypeScan }()
+	var early []earlyCondition
+	if patternHits == nil && len(c.Patterns) > 1 { // PROFILE measures each step of its plan
+		early = earlyConditions(c.Where)
+	}
 	for _, pat := range c.Patterns {
+		var earlier row
+		if len(rows) > 0 {
+			earlier = rows[0]
+		}
 		patternMeasurement := MatchPatternHits{}
 		independentStaticNodeScan := false
 		forcedHashJoinPattern := false
@@ -296,12 +304,19 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 				}
 				handled = targetScanHandled
 				if !handled && matchErr == nil {
-					frames, handled, matchErr = matchIndependentStaticNodePattern(g, ctx, rows, pat)
+					if patternHits == nil {
+						frames, handled, matchErr = joinIndependentNode(g, ctx, rows, pat, early)
+					} else {
+						frames, handled, matchErr = matchIndependentStaticNodePattern(g, ctx, rows, pat)
+					}
 				}
 				independentStaticNodeScan = handled
 				if !handled && matchErr == nil {
 					frames, matchErr = matchPattern(g, ctx, rows, pat)
 				}
+			}
+			if matchErr == nil && !independentStaticNodeScan {
+				frames, matchErr = filterEarly(ctx, early, frames, earlier)
 			}
 			if matchErr != nil {
 				return nil, matchErr
