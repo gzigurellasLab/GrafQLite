@@ -9,6 +9,7 @@ import (
 
 func execSet(ctx *EvalCtx, g *graph.Graph, rows []row, c SetClause) error {
 	for _, r := range rows {
+		ctx.startRow(r)
 		if err := applySetItems(ctx, g, r, c.Items); err != nil {
 			return err
 		}

@@ -23,13 +23,16 @@ type csvRows struct {
 	reader    *csvReader // nil if no file is open
 	closeFile func()
 	source    string // as the query names it
-	path      string // for file()
+	file      *csvFile
 	headers   []any
 }
 
 // next returns the next rows: fewer than count only at the end.
 func (s *csvRows) next(count int) ([]row, error) {
 	var rows []row
+	if len(s.input) != 0 {
+		s.ctx.startRow(s.input[0])
+	}
 	for len(rows) < count && len(s.input) != 0 {
 		if s.reader == nil {
 			if err := s.open(); err != nil {
@@ -43,8 +46,11 @@ func (s *csvRows) next(count int) ([]row, error) {
 		}
 		record, err := s.read()
 		if err == io.EOF {
+			s.file.lastLine.Store(s.reader.records)
 			s.close()
-			s.input = s.input[1:]
+			if s.input = s.input[1:]; len(s.input) != 0 {
+				s.ctx.startRow(s.input[0])
+			}
 			continue
 		}
 		if err != nil {
@@ -60,8 +66,7 @@ func (s *csvRows) next(count int) ([]row, error) {
 		}
 		next := cloneRow(s.input[0])
 		next[s.clause.As] = value
-		next[loadCSVFileRowKey] = s.path
-		next[loadCSVLineRowKey] = s.reader.records
+		next[csvPlaceKey] = csvPlace{s.file, s.reader.records}
 		rows = append(rows, next)
 	}
 	return rows, nil
@@ -116,10 +121,10 @@ func (s *csvRows) open() error {
 	if err != nil {
 		return csvSourceError(name, err)
 	}
-	s.source, s.path = name, loadCSVSourceName(name)
+	s.source, s.file = name, &csvFile{path: loadCSVSourceName(name), name: csvNameInErrors(name)}
 	if isRemoteCSVSource(name) {
 		if cached := cache.path(name, access); cached != "" {
-			s.path = cached
+			s.file.path = cached
 		} else if reader, err = s.spool(reader); err != nil {
 			return err
 		}
@@ -136,7 +141,7 @@ func (s *csvRows) spool(source io.Reader) (io.Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.path = path
+	s.file.path = path
 	if cleanup, _ := s.ctx.params[queryResourceCleanupParam].(*queryResourceCleanup); cleanup != nil {
 		cleanup.add(remove)
 	} else {

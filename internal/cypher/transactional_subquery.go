@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
 	"runtime"
@@ -461,5 +462,10 @@ func transactionErrorWithCommittedBatches(err error, committed int) error {
 	if err == nil || strings.Contains(err.Error(), "Transactions committed:") {
 		return err
 	}
-	return fmt.Errorf("%w (Transactions committed: %d)", err, committed)
+	transactions := fmt.Sprintf("Transactions committed: %d", committed)
+	var failure *csvFailure
+	if errors.As(err, &failure) {
+		return &csvFailure{failure.err, failure.place + ", " + transactions}
+	}
+	return fmt.Errorf("%w (%s)", err, transactions)
 }
