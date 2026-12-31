@@ -1064,12 +1064,12 @@ func commitTransactionalBatch(g *graph.Graph, p Params, before, candidate *graph
 		// earlier batches already committed by another worker).
 		committedBefore = graph.Clone(g)
 	}
-	// A stale batch can conflict partway through its rebased delta (for
+	// A stale batch can conflict partway through its delta (for
 	// example, another transaction may have deleted an entity this batch
 	// updates). Stage the whole delta so an error cannot leak earlier writes
 	// into the shared graph.
 	staged := graph.Clone(g)
-	if err := storage.ApplyMutationsRebased(staged, storage.DiffGraphs(before, candidate)); err != nil {
+	if err := storage.ApplyMutations(staged, storage.DiffGraphs(before, candidate)); err != nil {
 		return err
 	}
 	graph.ReplaceInto(g, staged)
@@ -1095,7 +1095,7 @@ func (journal *localTransactionCommitJournal) commitTo(durable *graph.Graph) err
 	journal.mu.Lock()
 	defer journal.mu.Unlock()
 	for _, batch := range journal.batches {
-		if err := storage.ApplyMutationsRebased(durable, batch); err != nil {
+		if err := storage.ApplyMutations(durable, batch); err != nil {
 			return err
 		}
 	}

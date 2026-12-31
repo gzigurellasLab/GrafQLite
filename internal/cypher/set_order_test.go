@@ -48,23 +48,3 @@ func TestSetReadsValuesBeforeItWrites(t *testing.T) {
 		}
 	}
 }
-
-func TestRepeatedIncrementIsNoDelta(t *testing.T) {
-	for update, want := range map[string]int{
-		"SET n.k = n.k + 1":                1,
-		"SET n.k = n.k + 1, n.j = 1":       1,
-		"SET n.k = n.k + 1, n.k = n.k + 1": 0,
-		"SET n.k = 5, n.k = n.k + 1":       0,
-	} {
-		g := graph.New()
-		if _, err := Exec(g, mustParse(t, "CREATE (:A {k: 1})")); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Exec(g, mustParse(t, "MATCH (n:A) "+update)); err != nil {
-			t.Fatal(err)
-		}
-		if got := len(g.PropertyDeltas()); got != want {
-			t.Errorf("%s: %d deltas, want %d", update, got, want)
-		}
-	}
-}

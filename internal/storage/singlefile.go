@@ -51,8 +51,6 @@ type SingleFileStore struct {
 	unconfirmed               bool  // the file can have more than end bytes, of a refused record
 	g                         *graph.Graph
 	lsn                       uint64
-	entityVersion             map[uint64]uint64
-	entityStructuralVersion   map[uint64]uint64
 	maxBytes                  int64
 	maxMutationPayloadBytes   int64
 	metadata                  map[string][]byte
@@ -104,7 +102,7 @@ func OpenSingleFileWithOptions(path string, maxBytes, maxMutationPayloadBytes in
 	if err != nil {
 		return nil, err
 	}
-	s := &SingleFileStore{path: path, f: f, maxBytes: maxBytes, maxMutationPayloadBytes: maxMutationPayloadBytes, g: graph.New(), metadata: make(map[string][]byte), entityVersion: make(map[uint64]uint64), entityStructuralVersion: make(map[uint64]uint64)}
+	s := &SingleFileStore{path: path, f: f, maxBytes: maxBytes, maxMutationPayloadBytes: maxMutationPayloadBytes, g: graph.New(), metadata: make(map[string][]byte)}
 	if err := s.load(); err != nil {
 		_ = s.Close()
 		return nil, err
@@ -264,17 +262,6 @@ func (s *SingleFileStore) load() error {
 		}
 	}
 	s.g.Publish()
-	// A process cannot retain an open transaction across a close/reopen. Treat
-	// the recovered graph as the baseline version for all its existing entities;
-	// commits made after open then track precise per-entity conflicts in memory.
-	for _, node := range s.g.Nodes() {
-		s.entityVersion[node.ID] = s.lsn
-		s.entityStructuralVersion[node.ID] = s.lsn
-	}
-	for _, rel := range s.g.Rels() {
-		s.entityVersion[rel.ID] = s.lsn
-		s.entityStructuralVersion[rel.ID] = s.lsn
-	}
 	if version == singleFileVersionV1 || version == singleFileVersionV2 {
 		if err := s.checkpointLocked(); err != nil {
 			return fmt.Errorf("storage: migrate single-file v%d to v%d: %w", version, singleFileVersion, err)
@@ -628,19 +615,11 @@ func (s *SingleFileStore) commitLockedWithChanges(ms []Mutation, changes []byte)
 	if changes != nil {
 		s.changeBatches = append(s.changeBatches, ChangeBatch{LSN: s.lsn, Data: append([]byte(nil), changes...)})
 	}
-	for id := range mutationWriteSet(ms) {
-		s.entityVersion[id] = s.lsn
-	}
-	for id := range mutationStructuralSet(ms) {
-		s.entityStructuralVersion[id] = s.lsn
-	}
 	return nil
 }
 
-// CommitTx validates an optimistic transaction against per-entity versions,
-// rebases disjoint writes onto the latest graph, and durably publishes one
-// single-file record. Structural writes to an entity touched since base
-// conflict; property deltas can be merged in commit order.
+// CommitTx commits changes to the version base. It returns ErrConflict if that
+// is not the current version.
 func (s *SingleFileStore) CommitTx(base uint64, delta []Mutation) error {
 	return s.commitTx(base, delta, nil)
 }
@@ -664,52 +643,8 @@ func (s *SingleFileStore) commitTx(base uint64, delta []Mutation, changes []byte
 	if changes != nil && s.changeCaptureModeLocked() == "OFF" {
 		return fmt.Errorf("storage: change capture is disabled")
 	}
-	if base > s.lsn {
+	if base != s.lsn {
 		return ErrConflict
-	}
-	conflictSet := mutationConflictSet(delta)
-	current := s.g
-	drop := staleDeletedPropertyMutations(current, base, delta, s.entityStructuralVersion)
-	for id := range conflictSet {
-		if version, ok := s.entityStructuralVersion[id]; ok && version > base {
-			if drop[id] {
-				continue
-			}
-			return ErrConflict
-		}
-	}
-	if len(drop) > 0 {
-		filtered := make([]Mutation, 0, len(delta))
-		for _, mutation := range delta {
-			if drop[mutation.ID] && (mutation.Op == opSetProp || mutation.Op == opRemoveProp) {
-				continue
-			}
-			filtered = append(filtered, mutation)
-		}
-		delta = filtered
-		if len(delta) == 0 {
-			return nil
-		}
-	}
-	// Rebase created IDs and additive property values against the latest graph,
-	// exactly as the directory-backed store does before encoding its WAL frame.
-	next := graph.Clone(current)
-	delta = rebaseCreatedIDs(next, delta)
-	if err := ApplyMutations(next, delta); err != nil {
-		return fmt.Errorf("storage: apply transaction on base %d: %w", base, err)
-	}
-	for i := range delta {
-		if delta[i].Additive {
-			if delta[i].Entity == entityNode {
-				if node := next.Node(delta[i].ID); node != nil {
-					delta[i].Value = node.Props[delta[i].Key]
-				}
-			} else if rel := next.Rel(delta[i].ID); rel != nil {
-				delta[i].Value = rel.Props[delta[i].Key]
-			}
-		}
-		delta[i].Additive = false
-		delta[i].Delta = nil
 	}
 	return s.commitLockedWithChanges(delta, changes)
 }

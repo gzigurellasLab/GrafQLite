@@ -41,19 +41,17 @@ const (
 
 // Mutation describes a single graph change. Only the fields relevant to Op are meaningful.
 type Mutation struct {
-	Op       mutOp
-	Entity   entityKind // for prop/label/delete ops: which side of the property map or which entity kind
-	ID       uint64     // target node or relationship id
-	Labels   []string   // opCreateNode
-	Type     string     // opCreateRel
-	Start    uint64     // opCreateRel
-	End      uint64     // opCreateRel
-	Key      string     // prop/label key
-	Value    any        // opSetProp (encoded with the graph value codec)
-	Additive bool       // opSetProp: apply Delta to the latest numeric value when rebasing
-	Delta    any        // opSetProp additive amount (not persisted; WAL stores the final value)
-	Props    map[string]any
-	VecData  []float32 // opSetVector: the vector payload for the entity named by ID (a node id)
+	Op      mutOp
+	Entity  entityKind // for prop/label/delete ops: which side of the property map or which entity kind
+	ID      uint64     // target node or relationship id
+	Labels  []string   // opCreateNode
+	Type    string     // opCreateRel
+	Start   uint64     // opCreateRel
+	End     uint64     // opCreateRel
+	Key     string     // prop/label key
+	Value   any        // opSetProp (encoded with the graph value codec)
+	Props   map[string]any
+	VecData []float32 // opSetVector: the vector payload for the entity named by ID (a node id)
 }
 
 // MarshalMutations serializes a batch of mutations into the byte form stored in a WAL frame.
@@ -351,26 +349,10 @@ func ApplyMutation(g *graph.Graph, m Mutation) error {
 	case opCreateRel:
 		return g.AdoptRel(m.ID, m.Type, m.Start, m.End, m.Props)
 	case opSetProp:
-		value := m.Value
-		if m.Additive {
-			var current any
-			if m.Entity == entityNode {
-				if n := g.Node(m.ID); n != nil {
-					current = n.Props[m.Key]
-				}
-			} else if r := g.Rel(m.ID); r != nil {
-				current = r.Props[m.Key]
-			}
-			var err error
-			value, err = addNumeric(current, m.Delta)
-			if err != nil {
-				return err
-			}
-		}
 		if m.Entity == entityNode {
-			return g.SetNodeProp(m.ID, m.Key, value)
+			return g.SetNodeProp(m.ID, m.Key, m.Value)
 		}
-		return g.SetRelProp(m.ID, m.Key, value)
+		return g.SetRelProp(m.ID, m.Key, m.Value)
 	case opRemoveProp:
 		if m.Entity == entityNode {
 			g.RemoveNodeProp(m.ID, m.Key)
@@ -399,39 +381,6 @@ func ApplyMutation(g *graph.Graph, m Mutation) error {
 	}
 }
 
-func addNumeric(a, b any) (any, error) {
-	switch x := a.(type) {
-	case int64:
-		switch y := b.(type) {
-		case int64:
-			return x + y, nil
-		case int:
-			return x + int64(y), nil
-		case float64:
-			return float64(x) + y, nil
-		}
-	case int:
-		switch y := b.(type) {
-		case int64:
-			return int64(x) + y, nil
-		case int:
-			return x + y, nil
-		case float64:
-			return float64(x) + y, nil
-		}
-	case float64:
-		switch y := b.(type) {
-		case int64:
-			return x + float64(y), nil
-		case int:
-			return x + float64(y), nil
-		case float64:
-			return x + y, nil
-		}
-	}
-	return nil, fmt.Errorf("storage: additive property update requires numeric value")
-}
-
 // ApplyMutations applies a batch in order, stopping at the first error.
 func ApplyMutations(g *graph.Graph, ms []Mutation) error {
 	for i := range ms {
@@ -440,12 +389,4 @@ func ApplyMutations(g *graph.Graph, ms []Mutation) error {
 		}
 	}
 	return nil
-}
-
-// ApplyMutationsRebased applies a transaction's graph delta to a newer graph
-// image. Newly created entity IDs are remapped when another transaction has
-// already allocated them, including relationship endpoints and references in
-// the same mutation batch.
-func ApplyMutationsRebased(g *graph.Graph, ms []Mutation) error {
-	return ApplyMutations(g, rebaseCreatedIDs(g, ms))
 }

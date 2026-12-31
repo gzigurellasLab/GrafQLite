@@ -4537,7 +4537,7 @@ func TestConcurrentTransactionalSubqueryContinueRollsBackCommitFailure(t *testin
 		if commits.Add(1) == 1 {
 			return errors.New("injected concurrent commit failure")
 		}
-		if err := storage.ApplyMutationsRebased(durable, storage.DiffGraphs(before, candidate)); err != nil {
+		if err := storage.ApplyMutations(durable, storage.DiffGraphs(before, candidate)); err != nil {
 			return err
 		}
 		graph.ReplaceInto(candidate, durable)
