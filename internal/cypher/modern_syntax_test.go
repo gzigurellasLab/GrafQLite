@@ -6036,7 +6036,6 @@ func TestCypher25VectorMetricFunctionsAndCatalog(t *testing.T) {
 		`CYPHER 25 RETURN vector([1.5], 1, INTEGER8)`,
 		`CYPHER 25 RETURN vector([128], 1, INTEGER8)`,
 		`CYPHER 25 RETURN vector("1,2", 2, FLOAT32)`,
-		`CYPHER 25 RETURN vector([1], 1, FLOAT128)`,
 	} {
 		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil {
 			t.Errorf("invalid vector constructor succeeded: %s", query)

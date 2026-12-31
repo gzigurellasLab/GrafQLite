@@ -311,9 +311,10 @@ func (p *parser) parseVectorType(expected string) (propertyType, error) {
 		return vector, nil
 	}
 	vector := propertyType{name: "VECTOR"}
-	if at := p.pos + 1; p.at(tLt) && (p.wordAt(1, "float16") || p.wordAt(1, "bfloat16")) {
-		const types = "FLOAT16 and BFLOAT16 coordinate types"
-		return vector, errorAt(p.sourceOffset(at), "51N26", []any{types, types}, "The "+types+" are not supported.")
+	if p.at(tLt) {
+		if err := p.unsupportedCoordinateType(p.pos + 1); err != nil {
+			return vector, err
+		}
 	}
 	invalid := p.unexpected("'!', '(', '<', " + strings.TrimPrefix(expected, "'!', "))
 	var valid bool
@@ -348,6 +349,33 @@ func (p *parser) parseVectorType(expected string) (propertyType, error) {
 	}
 	p.pos++
 	return vector, nil
+}
+
+// unsupportedCoordinateType is the error for a type at the position that Neo4j
+// knows and does not support.
+func (p *parser) unsupportedCoordinateType(position int) error {
+	if word := strings.ToUpper(p.toks[position].text); word != "FLOAT16" && word != "BFLOAT16" {
+		return nil
+	}
+	const types = "FLOAT16 and BFLOAT16 coordinate types"
+	return errorAt(p.sourceOffset(position), "51N26", []any{types, types}, "The "+types+" are not supported.")
+}
+
+// parseCoordinateType reads the third argument of vector().
+func (p *parser) parseCoordinateType() (Expr, error) {
+	start := p.pos
+	if err := p.unsupportedCoordinateType(start); err != nil {
+		return nil, err
+	}
+	name, valid := p.takeCoordinateType()
+	if !valid || !p.at(tRParen) {
+		return nil, errorAt(p.sourceOffset(start), "42I53", []any{p.toks[start].text},
+			"Invalid vector inner type, expected INTEGER64, INTEGER32, INTEGER16, INTEGER8, FLOAT64, FLOAT32, FLOAT16 or BFLOAT16")
+	}
+	if name == "INTEGER" || name == "FLOAT" {
+		name += "64"
+	}
+	return LitExpr{Val: name}, nil
 }
 
 func (p *parser) takeCoordinateType() (name string, valid bool) {
