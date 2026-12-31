@@ -298,6 +298,7 @@ type Projection struct {
 	Skip       Expr
 	Limit      Expr
 	Where      Expr // WITH only
+	at         sourceOffset
 }
 
 // ReturnClause projects values and finishes the query pipeline.
@@ -367,9 +368,11 @@ type OrderItem struct {
 
 // ReturnItem is one projected expression with an optional alias.
 type ReturnItem struct {
-	Expr  Expr
-	Alias string
-	Text  string // the source of Expr, which names a column without an alias
+	Expr    Expr
+	Alias   string
+	Text    string // the source of Expr, which names a column without an alias
+	at      sourceOffset
+	aliasAt sourceOffset // where the alias is, or Expr if there is none
 }
 
 func (MatchClause) isClause()    {}

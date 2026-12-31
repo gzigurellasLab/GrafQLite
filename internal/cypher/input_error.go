@@ -37,6 +37,23 @@ func (e *placedError) GQLStatus() *gqlstatus.Status {
 	return status
 }
 
+// sourceOffset is a position in the text of a query, plus 1. It is 0 if the
+// position is not known.
+type sourceOffset int
+
+// sourceOffset returns where the token with the index starts.
+func (p *parser) sourceOffset(token int) sourceOffset {
+	if p.deprecations == nil { // this parser has only a part of the query
+		return 0
+	}
+	return sourceOffset(p.toks[token].start + 1)
+}
+
+// errorAt is an error that the analysis of a query finds at a position.
+func errorAt(at sourceOffset, code string, args []any, message string) error {
+	return &placedError{place: place{offset: int(at) - 1}, message: message, code: code, args: args}
+}
+
 func (p place) position() map[string]any {
 	if p.text == "" {
 		return nil // it is in a part of the query that is parsed on its own

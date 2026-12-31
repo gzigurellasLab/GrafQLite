@@ -1254,7 +1254,7 @@ func (p *parser) parseForeach() (Clause, error) {
 // parseProjection parses RETURN/WITH body: items, ORDER BY, SKIP, LIMIT.
 // For RETURN, WHERE is not allowed here.
 func (p *parser) parseProjection(with bool) (Projection, error) {
-	proj := Projection{}
+	proj := Projection{at: p.sourceOffset(p.pos - 1)}
 	if p.atKw("distinct") && !p.endsOperand(1) {
 		p.pos++
 		proj.Distinct = true
@@ -1285,14 +1285,15 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 				return proj, err
 			}
 			p.follow("'AS'")
-			item := ReturnItem{Expr: e, Text: p.src[p.toks[first].start:p.toks[p.pos-1].end]}
+			item := ReturnItem{Expr: e, Text: p.src[p.toks[first].start:p.toks[p.pos-1].end], at: p.sourceOffset(first)}
+			item.aliasAt = item.at
 			if p.atKw("as") {
 				p.pos++
 				a, err := p.expectVariable()
 				if err != nil {
 					return proj, err
 				}
-				item.Alias = a
+				item.Alias, item.aliasAt = a, p.sourceOffset(p.pos-1)
 			}
 			if p.cypherVersion == "25" {
 				p.follow("'GROUP BY'")

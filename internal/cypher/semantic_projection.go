@@ -118,7 +118,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 	if p.Star && isReturn && !s.hasOwnVariables() {
 		// RETURN * requires at least one variable in scope; WITH * with no
 		// variables is a legal row passthrough.
-		return fmt.Errorf("cypher: RETURN * is not allowed when there are no variables in scope")
+		return errorAt(p.at, "42I37", nil, "RETURN * is not allowed when there are no variables in scope")
 	}
 	if p.Star && len(p.Items) != 0 {
 		names := make([]string, 0, len(s.vars))
@@ -127,7 +127,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 		}
 		p = withStarItems(p, names)
 	}
-	seen := map[string]bool{}
+	seen := map[string]sourceOffset{} // the first item of each column
 	next := childSemScope(s)
 	for name, value := range s.imported {
 		next.vars[name] = value
@@ -161,16 +161,16 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 		if !isReturn {
 			// WITH items that are bare expressions need an alias.
 			if name == "" {
-				return fmt.Errorf("cypher: expression in WITH must be aliased (use AS)")
+				return errorAt(it.at, "42N21", []any{"WITH"}, "Expression in WITH must be aliased (use AS)")
 			}
 		}
 		if name == "" {
 			// The column of an expression has a name, but is not a variable.
 			column := colName(it)
-			if seen[column] {
-				return duplicateColumnError(column)
+			if first, ok := seen[column]; ok {
+				return duplicateColumnError(s, first, it.aliasAt)
 			}
-			seen[column] = true
+			seen[column] = it.at
 		} else {
 			if _, imported := s.imported[name]; imported {
 				variable, isSameVariable := it.Expr.(VarExpr)
@@ -178,10 +178,10 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 					return fmt.Errorf("cypher: scope-clause variable %q cannot be redeclared", name)
 				}
 			}
-			if seen[name] {
-				return duplicateColumnError(name)
+			if first, ok := seen[name]; ok {
+				return duplicateColumnError(s, first, it.aliasAt)
 			}
-			seen[name] = true
+			seen[name] = it.at
 			variable := semVar{
 				kind:       inferredKind(s, it.Expr),
 				cypherType: inferStaticCypherType(s, it.Expr),
@@ -349,6 +349,11 @@ func checkLiteralBound(expression Expr) error {
 	return nil
 }
 
-func duplicateColumnError(name string) error {
-	return fmt.Errorf("cypher: multiple result columns with the same name are not allowed (column %q)", name)
+// duplicateColumnError is about the first of two items in Cypher 5, and about
+// the name of the second in Cypher 25.
+func duplicateColumnError(s *semScope, first, secondName sourceOffset) error {
+	if s.isCypher25() {
+		first = secondName
+	}
+	return errorAt(first, "42N38", nil, "Multiple result columns with the same name are not supported")
 }
