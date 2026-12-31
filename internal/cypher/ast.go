@@ -78,12 +78,18 @@ type Clause interface{ isClause() }
 type ConditionalClause struct {
 	Branches []ConditionalBranch
 	Else     *Query
+	elseAt   branchPlace
 }
 
 type ConditionalBranch struct {
 	Condition Expr
 	Query     *Query
+	at        branchPlace
 }
+
+// branchPlace is where a branch starts, with WHEN or ELSE, and where its query
+// does.
+type branchPlace struct{ word, query sourceOffset }
 
 func (ConditionalClause) isClause() {}
 

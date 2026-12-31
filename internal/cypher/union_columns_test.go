@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -72,6 +73,28 @@ func TestUnionWithoutReturnInExists(t *testing.T) {
 		result, err := Exec(graph.New(), mustParse(t, query))
 		if err != nil || result.Rows[0][0] != want {
 			t.Errorf("%s: %v %v, want %v", query, result, err, want)
+		}
+	}
+}
+
+func TestConditionalBranchColumns(t *testing.T) {
+	const names, count, kind = "42N39: All conditional queries must have the same return column names. Use `AS` to ensure columns have the same name.",
+		"42N3B: All conditional queries must return the same number of columns.",
+		"42N3A: All conditional queries need to either return rows or update the graph."
+	for _, test := range []struct {
+		query, message string
+		offset         int
+	}{
+		{"CYPHER 25 WHEN true THEN RETURN 1 AS x ELSE RETURN 2 AS y", names, 39},
+		{"CYPHER 25 WHEN true THEN RETURN 1 AS x WHEN true THEN RETURN 1 AS z ELSE RETURN 2 AS y", names, 39},
+		{"CYPHER 25 WHEN true THEN WITH 1 AS x, 2 AS y RETURN * ELSE RETURN 1 AS x", count, 54},
+		{"CYPHER 25 WHEN true THEN RETURN 1 AS x ELSE MATCH (n) SET n.k = 1", kind, 44},
+		{"CYPHER 25 WHEN true THEN { RETURN 1 AS x } ELSE { UNWIND [1] AS y CREATE (n) }", kind, 48},
+	} {
+		err := AnalyzeQuery(mustParse(t, test.query))
+		var placed *placedError
+		if !errors.As(err, &placed) || placed.message != test.message || placed.offset != test.offset || placed.code != test.message[:5] {
+			t.Errorf("%s:\n got %#v\nwant %s at %d", test.query, err, test.message, test.offset)
 		}
 	}
 }

@@ -7,25 +7,28 @@ import (
 )
 
 type parser struct {
-	toks                    []token
-	pos                     int
-	src                     string
-	insertMode              bool
-	written                 *writtenPattern // in the patterns of CREATE, INSERT and MERGE
-	inTypePredicate         bool
-	labelsOfIs              int   // the first of several labels after IS in SET or REMOVE
-	wrongParameterMap       error // the first parameter with properties in a pattern that is not of CREATE
-	requiresCypher25        bool
-	stopAtColon             bool
-	textKeys                bool // a map can have texts as keys, as in {'a b': 1}
-	colonEndsLabels         bool // ":" does not join labels, as after IS and in relationship types
-	labelsAt                int  // the token after the one that an invalid label is reported at, if it is not 0
-	negated                 int  // the token after a minus sign that is part of a number
-	readsTypes              bool // the names of labels are relationship types
-	cypherVersion           string
-	selectivePathSelector   bool
-	combinesShow            bool                   // see leadingShowCombines
-	wholeQuery              bool                   // at the start, and not in a part of a query
+	toks                  []token
+	pos                   int
+	src                   string
+	insertMode            bool
+	written               *writtenPattern // in the patterns of CREATE, INSERT and MERGE
+	inTypePredicate       bool
+	labelsOfIs            int   // the first of several labels after IS in SET or REMOVE
+	wrongParameterMap     error // the first parameter with properties in a pattern that is not of CREATE
+	requiresCypher25      bool
+	stopAtColon           bool
+	textKeys              bool // a map can have texts as keys, as in {'a b': 1}
+	colonEndsLabels       bool // ":" does not join labels, as after IS and in relationship types
+	labelsAt              int  // the token after the one that an invalid label is reported at, if it is not 0
+	negated               int  // the token after a minus sign that is part of a number
+	readsTypes            bool // the names of labels are relationship types
+	cypherVersion         string
+	selectivePathSelector bool
+	combinesShow          bool // see leadingShowCombines
+	wholeQuery            bool // at the start, and not in a part of a query
+	// inBranch says that the next clauses are a branch of WHEN without braces,
+	// which ends at WHEN, ELSE or NEXT.
+	inBranch                bool
 	depth                   int                    // of the syntax tree, see deepen
 	unnamed                 int                    // see unnamedVariable
 	halfArrow               int                    // position after the arrow whose "<" is read, see skipComparison
@@ -489,13 +492,16 @@ func (p *parser) parseClauses() ([]Clause, error) {
 	defer p.restoreDepth(p.depth)
 	p.deepen()
 	var out []Clause
-	wholeQuery := p.wholeQuery
-	p.wholeQuery = false
+	wholeQuery, inBranch := p.wholeQuery, p.inBranch
+	p.wholeQuery, p.inBranch = false, false
 	var starts []int
 	for !p.atEOF() && !p.at(tSemi) && !p.atKw("union") && !p.at(tRParen) && !p.at(tRBrace) {
 		t := p.peek()
 		if t.kind != tKeyword {
 			return nil, p.wrongClause(len(out) == 0, wholeQuery)
+		}
+		if inBranch && len(out) != 0 && (p.atKw("when") || p.atKw("else") || p.atKw("next")) {
+			break
 		}
 		start := p.pos
 		var c Clause
@@ -560,7 +566,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			starts = append(starts, start)
 		}
 	}
-	if !wholeQuery && len(out) != 0 && p.at(tRBrace) {
+	if !wholeQuery && len(out) != 0 && (inBranch || p.at(tRBrace)) {
 		out, starts = p.completeLoneShow(out, starts)
 	}
 	if p.clauseStarts != nil {
@@ -892,6 +898,7 @@ func (p *parser) parseConditional() (Clause, error) {
 	p.requiresCypher25 = true
 	conditional := ConditionalClause{}
 	for p.atKw("when") {
+		at := branchPlace{word: p.sourceOffset(p.pos)}
 		p.pos++
 		condition, err := p.parseExpr()
 		if err != nil {
@@ -900,17 +907,20 @@ func (p *parser) parseConditional() (Clause, error) {
 		if err := p.expectKw("then"); err != nil {
 			return nil, err
 		}
+		at.query = p.sourceOffset(p.pos)
 		branchQuery, err := p.parseConditionalBody()
 		if err != nil {
 			return nil, err
 		}
-		conditional.Branches = append(conditional.Branches, ConditionalBranch{Condition: condition, Query: branchQuery})
+		conditional.Branches = append(conditional.Branches, ConditionalBranch{Condition: condition, Query: branchQuery, at: at})
 	}
 	if p.atKw("else") {
+		conditional.elseAt.word = p.sourceOffset(p.pos)
 		p.pos++
 		if p.atKw("then") {
 			p.pos++
 		}
+		conditional.elseAt.query = p.sourceOffset(p.pos)
 		elseQuery, err := p.parseConditionalBody()
 		if err != nil {
 			return nil, err
@@ -930,7 +940,7 @@ func (p *parser) parseConditionalBody() (*Query, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(query.Clauses) == 0 {
+		if len(query.Clauses) == 0 && query.UnionLeft == nil {
 			return nil, fmt.Errorf("cypher: conditional branch cannot be empty")
 		}
 		if _, err := p.expect(tRBrace, "'}'"); err != nil {
@@ -938,13 +948,22 @@ func (p *parser) parseConditionalBody() (*Query, error) {
 		}
 		return query, nil
 	}
-	// A single linear clause may appear directly after THEN or ELSE. Multi-
-	// clause branch bodies require braces so branch boundaries stay explicit.
-	clause, err := p.parseOneClause()
+	if p.atKw("when") { // Neo4j needs braces here
+		clause, err := p.parseConditional()
+		if err != nil {
+			return nil, err
+		}
+		return &Query{Clauses: []Clause{clause}, RequiresCypher25: true}, nil
+	}
+	p.inBranch = true
+	clauses, err := p.parseClauses()
 	if err != nil {
 		return nil, err
 	}
-	return &Query{Clauses: []Clause{clause}, RequiresCypher25: p.requiresCypher25}, nil
+	if len(clauses) == 0 {
+		return nil, p.wrongClause(true, false)
+	}
+	return &Query{Clauses: clauses, RequiresCypher25: p.requiresCypher25}, nil
 }
 
 // takeMatchMode moves past a match mode, such as REPEATABLE ELEMENTS or
