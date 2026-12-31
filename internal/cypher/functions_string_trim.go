@@ -15,6 +15,9 @@ func fnCypherTrim(name string, args []any) (any, error) {
 	if name == "trim" && len(args) == 4 {
 		input = args[0]
 		characters = args[1]
+		if args[2] == nil {
+			return nil, nil
+		}
 		var ok bool
 		direction, ok = args[2].(string)
 		if !ok {
@@ -73,6 +76,6 @@ func fnCypherTrim(name string, args []any) (any, error) {
 	case "BOTH":
 		return strings.TrimFunc(text, trim), nil
 	default:
-		return nil, fmt.Errorf("cypher: invalid trim specification %q", direction)
+		return nil, argumentError("Unknown trim specification. Valid values are: LEADING, TRAILING, BOTH.")
 	}
 }

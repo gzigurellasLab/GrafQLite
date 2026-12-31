@@ -1193,8 +1193,9 @@ func (p *parser) parseNormalForm() (Expr, error) {
 
 var normalForms = []string{"NFC", "NFD", "NFKC", "NFKD"}
 
-// parseTrimCall handles both the simple trim(input) spelling and Cypher's
-// grammar form trim([LEADING|TRAILING|BOTH] [characters] FROM input).
+// parseTrimCall handles the simple trim(input) spelling, Cypher's grammar form
+// trim([LEADING|TRAILING|BOTH] [characters] FROM input), and the same as
+// arguments: trim('BOTH', characters, input).
 func (p *parser) parseTrimCall() (Expr, error) {
 	if p.at(tRParen) {
 		p.pos++
@@ -1218,7 +1219,7 @@ func (p *parser) parseTrimCall() (Expr, error) {
 		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return nil, err
 		}
-		return normalizedTrimCall(input, nil, direction, false), nil
+		return normalizedTrimCall(input, nil, LitExpr{Val: direction}, false), nil
 	}
 	first, err := p.parseExpr()
 	if err != nil {
@@ -1233,25 +1234,41 @@ func (p *parser) parseTrimCall() (Expr, error) {
 		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return nil, err
 		}
-		return normalizedTrimCall(input, first, direction, true), nil
+		return normalizedTrimCall(input, first, LitExpr{Val: direction}, true), nil
 	}
 	if hasDirection {
 		return nil, fmt.Errorf("cypher: trim(%s ...) requires FROM", direction)
 	}
-	if p.at(tComma) {
-		return nil, fmt.Errorf("cypher: trim character syntax requires FROM")
+	args := []Expr{first}
+	for p.at(tComma) {
+		if err := p.skipListComma("an expression"); err != nil {
+			return nil, err
+		}
+		argument, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, argument)
 	}
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err
 	}
-	return CallExpr{Name: "trim", Args: []Expr{first}}, nil
+	switch len(args) { // trim(specification, [characters,] input)
+	case 1:
+		return CallExpr{Name: "trim", Args: args}, nil
+	case 2:
+		return normalizedTrimCall(args[1], nil, first, false), nil
+	case 3:
+		return normalizedTrimCall(args[2], args[1], first, true), nil
+	}
+	return nil, fmt.Errorf("cypher: Too many parameters for function 'trim'")
 }
 
-func normalizedTrimCall(input, characters Expr, direction string, hasCharacters bool) CallExpr {
+func normalizedTrimCall(input, characters, direction Expr, hasCharacters bool) CallExpr {
 	if characters == nil {
 		characters = LitExpr{Val: nil}
 	}
 	return CallExpr{Name: "trim", Args: []Expr{
-		input, characters, LitExpr{Val: direction}, LitExpr{Val: hasCharacters},
+		input, characters, direction, LitExpr{Val: hasCharacters},
 	}}
 }
