@@ -143,7 +143,7 @@ func checkConclusion(clauses []Clause) error {
 	const wrong = "42N71"
 	switch last := (*conclusion).(type) {
 	case SubqueryClause:
-		if len(subqueryOutputNames(last.Clauses)) == 0 && !returnsStar(last.Clauses) {
+		if last.ReportStatus == "" && len(subqueryOutputNames(last.Clauses)) == 0 && !returnsStar(last.Clauses) {
 			return nil
 		}
 	case CallClause:

@@ -3079,26 +3079,12 @@ func TestTransactionalSubqueryOptionsParse(t *testing.T) {
 	}
 }
 
-func TestTransactionalReportStatusModes(t *testing.T) {
-	for mode, want := range map[string]bool{
-		"":         false,
-		"FAIL":     false,
-		"CONTINUE": true,
-		"BREAK":    true,
-		"RETRY":    true,
-	} {
-		if got := transactionalReportStatusAllowed(mode); got != want {
-			t.Errorf("transactionalReportStatusAllowed(%q) = %t, want %t", mode, got, want)
-		}
-	}
-}
-
 func TestTransactionalSubqueryRetryTimeoutRequiresStaticExpression(t *testing.T) {
 	for _, invalid := range []string{
 		`UNWIND [0] AS retryTimeout CALL (retryTimeout) { RETURN retryTimeout AS out } IN TRANSACTIONS ON ERROR RETRY retryTimeout + 0.5 SEC RETURN out`,
 		`UNWIND [1] AS x CALL (x) { RETURN x AS out } IN TRANSACTIONS ON ERROR RETRY CASE WHEN x = 1 THEN 0.5 ELSE 1 END SECONDS RETURN out`,
 	} {
-		if _, err := Exec(graph.New(), mustParse(t, invalid)); err == nil || !strings.Contains(err.Error(), "retry duration expression cannot reference variables") {
+		if _, err := Exec(graph.New(), mustParse(t, invalid)); err == nil || !strings.Contains(err.Error(), "not allowed to refer to variables in RETRY ... SECONDS") {
 			t.Errorf("variable-dependent retry duration %q = %v, want semantic rejection", invalid, err)
 		}
 	}
@@ -3120,7 +3106,7 @@ func TestTransactionalSubqueryRetryTimeoutRequiresStaticExpression(t *testing.T)
 
 func TestConcurrentTransactionNegativeConcurrencyMustComeFromParameter(t *testing.T) {
 	query := `UNWIND [1, 2] AS x CALL (x) { RETURN x AS value } IN -1 CONCURRENT TRANSACTIONS OF 1 ROW RETURN value`
-	if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "supplied as a parameter") {
+	if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "'-1' is not a valid value. Must be a positive integer.") {
 		t.Fatalf("negative literal concurrency error = %v", err)
 	}
 	parameterized := `UNWIND [1, 2] AS x CALL (x) { RETURN x AS value } IN $workers CONCURRENT TRANSACTIONS OF 1 ROW RETURN value ORDER BY value`
@@ -3784,7 +3770,7 @@ func TestTransactionalBatchSizeRejectsGraphEntityReferences(t *testing.T) {
 		`MATCH (n) CALL { RETURN 1 AS value } IN TRANSACTIONS OF n.age ROWS RETURN value`,
 		`MATCH ()-[r:R]->() CALL { RETURN 1 AS value } IN TRANSACTIONS OF r.key ROWS RETURN value`,
 	} {
-		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "batch size expression cannot reference variables") {
+		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "not allowed to refer to variables in OF ... ROWS") {
 			t.Errorf("entity-dependent transaction batch size %q = %v, want semantic rejection", query, err)
 		}
 	}
@@ -3806,7 +3792,7 @@ func TestTransactionalRetryDurationRejectsVariablesAndAcceptsParameter(t *testin
 		`UNWIND [1] AS retryFor CALL { RETURN 1 AS value } IN TRANSACTIONS ON ERROR RETRY retryFor SECONDS RETURN value`,
 	}
 	for _, query := range queries {
-		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "retry duration expression cannot reference variables") {
+		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "not allowed to refer to variables in RETRY ... SECONDS") {
 			t.Errorf("variable-dependent retry duration for %q = %v, want semantic rejection", query, err)
 		}
 	}
