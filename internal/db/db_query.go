@@ -103,6 +103,9 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 			"creationDate": d.info.CreationDate,
 		}
 	}
+	if _, ok := params[cypher.ShowTableParam]; !ok {
+		params[cypher.ShowTableParam] = cypher.ShowTable(d.showTableOf)
+	}
 	if _, ok := params["__gql.schemaTokens"]; !ok {
 		params["__gql.schemaTokens"] = d.schemaTokenSnapshot()
 	}
@@ -213,6 +216,15 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	snap := d.Begin()
 	res, err := executeCypherRowsWithInitialVariables(snap.g, q, p, inputRows, initialVariables)
 	return res, err
+}
+
+// showTableOf returns the table of a SHOW command among other clauses.
+func (d *DB) showTableOf(command string, params cypher.Params) (*cypher.Result, error) {
+	result, handled, err := d.queryAdministration(command+" YIELD *", params)
+	if err == nil && !handled {
+		err = fmt.Errorf("cypher: %s is not supported here", command)
+	}
+	return result, err
 }
 
 func executeCypherRowsWithInitialVariables(g *graph.Graph, q *cypher.Query, p cypher.Params, inputRows []map[string]any, initialVariables []string) (*cypher.Result, error) {

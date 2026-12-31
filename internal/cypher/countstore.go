@@ -135,7 +135,7 @@ func useStoredCounts(clauses []Clause, names []string, params Params) []Clause {
 	}
 	projected = ReturnClause{projection}
 	if _, with := clauses[matches].(WithClause); with {
-		projected = WithClause{projection}
+		projected = WithClause{Projection: projection}
 	}
 	return append([]Clause{count, projected}, clauses[matches+1:]...)
 }

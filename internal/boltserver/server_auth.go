@@ -1179,6 +1179,9 @@ func (s *Server) authorizeProcedureCalls(cs *connState, query *cypher.Query, que
 		for _, clause := range items {
 			switch value := clause.(type) {
 			case cypher.CallClause:
+				if value.IsShowCommand() {
+					continue // it checks its own privileges, see showTableOf
+				}
 				procedureName := strings.TrimSpace(value.Proc)
 				privilegeName := strings.ToLower(procedureName)
 				executionRoles, boostedRoles, registered := cypher.ProcedureExecutionRoles(procedureName)

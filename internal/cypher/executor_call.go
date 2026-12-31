@@ -23,13 +23,22 @@ func execCall(g *graph.Graph, p Params, rows []row, c CallClause) ([]row, error)
 		return nil, nil
 	}
 	ctx := NewEvalCtx(g, p)
-	var output []row
+	var output, shown []row
 	for _, input := range rows {
 		args, err := procedureArguments(input, ctx, c, p)
 		if err != nil {
 			return nil, err
 		}
-		procRows, err := procInvoke(g, c.Proc, args, p)
+		var procRows []row
+		switch {
+		case !c.IsShowCommand():
+			procRows, err = procInvoke(g, c.Proc, args, p)
+		case len(args) != 0 || shown == nil:
+			shown, err = showRows(c, args, p, ctx.cypherVersion)
+			procRows = shown
+		default:
+			procRows = shown // the same table for each row
+		}
 		if err != nil {
 			return nil, err
 		}

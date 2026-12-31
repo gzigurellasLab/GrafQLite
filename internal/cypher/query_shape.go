@@ -111,7 +111,7 @@ func isOnlyClause(clauses []Clause) bool {
 // one CALL, a procedure call without parentheses or with YIELD *.
 func checkClauses(clauses []Clause) error {
 	for i, clause := range clauses {
-		if call, ok := clause.(CallClause); ok && !call.Standalone {
+		if call, ok := clause.(CallClause); ok && !call.Standalone && !call.IsShowCommand() {
 			if call.YieldStar {
 				return errorAt(call.at, "42I43", nil, "Cannot use `YIELD *` outside standalone call")
 			}
@@ -150,6 +150,12 @@ func checkConclusion(clauses []Clause) error {
 		if last.Standalone {
 			return nil
 		}
+		if last.IsShowCommand() && len(last.Yields) == 0 {
+			return unnamedColumns(last)
+		}
+		if last.IsShowCommand() {
+			return unfinishedShow(clauses, last.at)
+		}
 		if isYield(last) {
 			return misplacedClause(conclusion, wrong, nil, "Query cannot conclude with CALL together with YIELD")
 		}
@@ -157,6 +163,10 @@ func checkConclusion(clauses []Clause) error {
 			return unnamedResults(last, outputs)
 		}
 		return nil
+	case WithClause:
+		if last.yieldAt != 0 {
+			return unfinishedShow(clauses, last.yieldAt)
+		}
 	case UseClause:
 		name = "USE GRAPH"
 	case WhereClause:
@@ -258,7 +268,12 @@ func clauseName(clause Clause) (name string, updates bool) {
 		return "FILTER", false
 	case UseClause:
 		return "USE", false
-	case CallClause, SubqueryClause:
+	case CallClause:
+		if clause.IsShowCommand() {
+			return clause.Proc, false
+		}
+		return "CALL", false
+	case SubqueryClause:
 		return "CALL", false
 	case ReturnClause:
 		return "RETURN", false

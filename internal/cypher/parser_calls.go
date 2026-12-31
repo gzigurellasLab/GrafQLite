@@ -157,32 +157,8 @@ func (p *parser) parseCallClause() (Clause, error) {
 
 	c := CallClause{Proc: name, Args: args, ArgsProvided: argsProvided, at: p.sourceOffset(first)}
 	if p.atKw("yield") {
-		p.pos++
-		if p.at(tStar) {
-			p.pos++
-			c.YieldStar = true
-		} else {
-			p.follow("'*'")
-		}
-		for !c.YieldStar {
-			column, err := p.expectVariable()
-			if err != nil {
-				return nil, err
-			}
-			at := p.sourceOffset(p.pos - 1)
-			item := YieldItem{Col: column, at: at, variableAt: at}
-			if p.atKw("as") {
-				p.pos++
-				if item.Alias, err = p.expectVariable(); err != nil {
-					return nil, err
-				}
-				item.variableAt = p.sourceOffset(p.pos - 1)
-			}
-			c.Yields = append(c.Yields, item)
-			if !p.at(tComma) {
-				break
-			}
-			p.pos++
+		if err := p.parseYield(&c); err != nil {
+			return nil, err
 		}
 	}
 
@@ -200,6 +176,38 @@ func (p *parser) parseCallClause() (Clause, error) {
 	}
 	c.InQuery = follows
 	return c, nil
+}
+
+// parseYield parses YIELD and the columns after it.
+func (p *parser) parseYield(c *CallClause) error {
+	p.pos++
+	if p.at(tStar) {
+		p.pos++
+		c.YieldStar = true
+	} else {
+		p.follow("'*'")
+	}
+	for !c.YieldStar {
+		column, err := p.expectVariable()
+		if err != nil {
+			return err
+		}
+		at := p.sourceOffset(p.pos - 1)
+		item := YieldItem{Col: column, at: at, variableAt: at}
+		if p.atKw("as") {
+			p.pos++
+			if item.Alias, err = p.expectVariable(); err != nil {
+				return err
+			}
+			item.variableAt = p.sourceOffset(p.pos - 1)
+		}
+		c.Yields = append(c.Yields, item)
+		if !p.at(tComma) {
+			break
+		}
+		p.pos++
+	}
+	return nil
 }
 
 // parseSubqueryBody parses the clauses between the braces of a subquery.
