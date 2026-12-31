@@ -244,6 +244,7 @@ func matchBoundVars(bound []string, pats []Pattern) []string {
 			}
 			bound = matchBoundVars(bound, []Pattern{p.Quantified.Pattern})
 			add(p.PathVar)
+			add(p.SubpathVar)
 			continue
 		}
 		if p.Prefix != nil {
@@ -258,6 +259,7 @@ func matchBoundVars(bound []string, pats []Pattern) []string {
 			}
 		}
 		add(p.PathVar)
+		add(p.SubpathVar)
 	}
 	return bound
 }

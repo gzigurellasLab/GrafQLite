@@ -508,7 +508,7 @@ type Pattern struct {
 	ShortestPath          string // the function that wraps the pattern, such as shortestPath
 	PathSelectorCount     int
 	PathSelectorCountExpr Expr
-	SubpathVar            string // locally scoped path binding for a parenthesized path predicate
+	SubpathVar            string // the name in parentheses after a selector: ANY (p = (a)-->(b))
 	Quantified            *QuantifiedPattern
 	Prefix                *Pattern // linear pattern immediately before a quantified path group
 	Where                 Expr     // predicate on a parenthesized path pattern

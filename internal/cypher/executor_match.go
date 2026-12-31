@@ -76,11 +76,7 @@ func optionalMatchRows(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern, wh
 			return nil, err
 		}
 		recordOptionalVariableLengthMiss(ctx, frames, pat)
-		if pat.PathVar != "" {
-			for i := range frames {
-				frames[i].r[pat.PathVar] = PathValue(append([]any(nil), frames[i].path...))
-			}
-		}
+		pat.namePaths(frames)
 		if ctx.matchPatternHits != nil && ctx.matchPatternHits.MatchedRows == 0 {
 			ctx.matchPatternHits.MatchedRows += int64(len(frames))
 		}
@@ -122,9 +118,9 @@ func optionalMatchRows(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern, wh
 				}
 			}
 		}
-		if pat.PathVar != "" {
-			if _, bound := sub[pat.PathVar]; !bound {
-				sub[pat.PathVar] = nil
+		for _, name := range pat.pathNames() {
+			if _, bound := sub[name]; !bound {
+				sub[name] = nil
 			}
 		}
 		out = append(out, sub)
@@ -336,11 +332,7 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 			if matchErr != nil {
 				return nil, matchErr
 			}
-			if pat.PathVar != "" {
-				for i := range frames {
-					frames[i].r[pat.PathVar] = PathValue(append([]any(nil), frames[i].path...))
-				}
-			}
+			pat.namePaths(frames)
 			rememberMatchPatternRelationships(frames, pat)
 			rows = make([]row, len(frames))
 			for i := range frames {
@@ -721,11 +713,7 @@ func optionalHashJoinRowsOnVariables(g *graph.Graph, ctx *EvalCtx, inputs []row,
 		if err != nil {
 			return nil, err
 		}
-		if pattern.PathVar != "" {
-			for index := range frames {
-				frames[index].r[pattern.PathVar] = PathValue(append([]any(nil), frames[index].path...))
-			}
-		}
+		pattern.namePaths(frames)
 		rememberMatchPatternRelationships(frames, pattern)
 		if ctx.matchPatternHits != nil {
 			ctx.matchPatternHits.MatchedRows += int64(len(frames))
@@ -1112,11 +1100,7 @@ func optionalMatchPatternsRows(g *graph.Graph, ctx *EvalCtx, inputs []row, patte
 				ctx.matchPatternHits = nil
 				return nil, err
 			}
-			if pattern.PathVar != "" {
-				for i := range matched {
-					matched[i].r[pattern.PathVar] = PathValue(append([]any(nil), matched[i].path...))
-				}
-			}
+			pattern.namePaths(matched)
 			rememberMatchPatternRelationships(matched, pattern)
 			if ctx.matchPatternHits != nil {
 				measurement.MatchedRows += int64(len(matched))
@@ -1191,11 +1175,7 @@ func optionalSearchMatchRows(g *graph.Graph, ctx *EvalCtx, inputs []row, clause 
 			if err != nil {
 				return nil, err
 			}
-			if pattern.PathVar != "" {
-				for i := range frames {
-					frames[i].r[pattern.PathVar] = PathValue(append([]any(nil), frames[i].path...))
-				}
-			}
+			pattern.namePaths(frames)
 			rememberMatchPatternRelationships(frames, pattern)
 		}
 		matched := make([]row, len(frames))
@@ -1235,9 +1215,9 @@ func optionalSearchMatchRows(g *graph.Graph, ctx *EvalCtx, inputs []row, clause 
 					}
 				}
 			}
-			if pattern.PathVar != "" {
-				if _, alreadyBound := optional[pattern.PathVar]; !alreadyBound {
-					optional[pattern.PathVar] = nil
+			for _, name := range pattern.pathNames() {
+				if _, alreadyBound := optional[name]; !alreadyBound {
+					optional[name] = nil
 				}
 			}
 		}
@@ -1256,9 +1236,9 @@ func nullUnboundPatternVars(bindings row, pattern Pattern) {
 	if pattern.Quantified != nil {
 		nullUnboundPatternVars(bindings, pattern.Quantified.Pattern)
 	}
-	if pattern.PathVar != "" {
-		if _, bound := bindings[pattern.PathVar]; !bound {
-			bindings[pattern.PathVar] = nil
+	for _, name := range pattern.pathNames() {
+		if _, bound := bindings[name]; !bound {
+			bindings[name] = nil
 		}
 	}
 	for _, element := range pattern.Elements {

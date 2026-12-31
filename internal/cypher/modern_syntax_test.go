@@ -382,9 +382,6 @@ func TestShortestSelectorUsesSubpathPredicateBeforeSelection(t *testing.T) {
 	if shortestProfile == nil || shortestProfile["rows"] != int64(1) || !strings.Contains(fmt.Sprint(shortestProfile["args"]), "length(q) > 2") {
 		t.Fatalf("PROFILE shortest-path operator omitted output rows or subpath filter: %#v", profiled.Profile)
 	}
-	if _, err := Exec(g, mustParse(t, `CYPHER 25 MATCH SHORTEST 1 (q = (s:Start)-[:R]->+(t:End) WHERE length(q) > 2) RETURN q`)); err == nil {
-		t.Fatal("subpath variable escaped its parenthesized predicate scope")
-	}
 	if _, err := Exec(g, mustParse(t, `CYPHER 25 MATCH (q:Start) MATCH SHORTEST 1 (q = (s:Start)-[:R]->+(t:End)) RETURN 1`)); err == nil {
 		t.Fatal("subpath variable redeclared an existing query binding")
 	}

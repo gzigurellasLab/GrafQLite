@@ -1085,11 +1085,14 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 				s.vars[group.name] = variable
 			}
 		}
-		if p.PathVar != "" {
-			if s.has(p.PathVar) {
-				return s.wrongPathVariable(p.PathVar)
+		for _, name := range p.pathNames() {
+			if s.has(name) {
+				return s.wrongPathVariable(name)
 			}
-			s.vars[p.PathVar] = semVar{kind: "path"}
+			s.vars[name] = semVar{kind: "path"}
+		}
+		if p.Where != nil {
+			return checkPredicate(s, p.Where)
 		}
 		return nil
 	}
@@ -1269,11 +1272,11 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 			s.vars[e.Var] = variable
 		}
 	}
-	if p.PathVar != "" {
-		if s.has(p.PathVar) {
-			return s.wrongPathVariable(p.PathVar)
+	for _, name := range p.pathNames() {
+		if s.has(name) {
+			return s.wrongPathVariable(name)
 		}
-		s.vars[p.PathVar] = semVar{kind: "path"}
+		s.vars[name] = semVar{kind: "path"}
 	}
 	// Inline predicates are checked after bindings are analyzed. In a quantified
 	// path, each iteration exposes its local variables. In a regular path, expose
@@ -1315,13 +1318,7 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 		}
 	}
 	if p.Where != nil {
-		predicateScope := s
-		if p.SubpathVar != "" {
-			predicateScope = childSemScope(s)
-			predicateScope.vars = cloneVars(s.vars)
-			predicateScope.vars[p.SubpathVar] = semVar{kind: "path"}
-		}
-		if err := checkPredicate(predicateScope, p.Where); err != nil {
+		if err := checkPredicate(s, p.Where); err != nil {
 			return err
 		}
 	}
