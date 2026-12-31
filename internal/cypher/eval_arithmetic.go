@@ -31,7 +31,12 @@ func arith(op string, a, b any) (any, error) {
 			if op == "-" {
 				duration = DurationValue{-duration.Months, -duration.Days, -duration.Seconds, -duration.Nanos}
 			}
-			return addToTemporal(a, duration)
+			sum, err := addToTemporal(a, duration)
+			var unreachable *unreachableDate
+			if errors.As(err, &unreachable) {
+				return nil, unreachable.explained(a, op)
+			}
+			return sum, err
 		}
 	}
 	// duration * number / duration / number.
@@ -203,6 +208,13 @@ func addDurations(a, b DurationValue, subtract bool) (DurationValue, error) {
 		}
 		sums[i].Add(sums[i], big.NewInt(part[0]))
 	}
+	if !sums[2].IsInt64() {
+		verb, operator := "add", "+"
+		if subtract {
+			verb, operator = "subtract", "-"
+		}
+		return DurationValue{}, durationOverflow(operator, "Can not %s duration %v and %v without causing overflow.", verb, a, b)
+	}
 	return durationFromBigParts(sums[0], sums[1], sums[2], sums[3])
 }
 
@@ -226,6 +238,9 @@ func durationScale(a, b any, divide bool) (any, bool, error) {
 			for i, part := range []int64{d.Months, d.Days, d.Seconds, d.Nanos} {
 				products[i] = new(big.Int).Mul(big.NewInt(part), big.NewInt(factor))
 			}
+			if !products[2].IsInt64() {
+				return nil, true, durationOverflow("*", "Can not multiply duration %v with %s without causing overflow.", d, ValueText(factor))
+			}
 			product, err := durationFromBigParts(products[0], products[1], products[2], products[3])
 			return product, true, err
 		}
@@ -236,16 +251,11 @@ func durationScale(a, b any, divide bool) (any, bool, error) {
 		}
 		return float64(part) * n
 	}
-	months, days, seconds, nanos := scale(d.Months), scale(d.Days), scale(d.Seconds), scale(d.Nanos)
-	for _, part := range []float64{months, days, seconds, nanos} {
-		if math.IsNaN(part) {
-			break // the parts that follow are zero
-		}
-		if math.Abs(part) >= math.MaxInt64 {
-			return nil, true, argumentError("Invalid value for duration, will cause overflow. Value was %s", formatFloat(part))
-		}
+	operator := "*"
+	if divide {
+		operator = "/"
 	}
-	scaled, err := durationApproximate(months, days, seconds, nanos)
+	scaled, err := durationApproximate(operator, scale(d.Months), scale(d.Days), scale(d.Seconds), scale(d.Nanos))
 	return scaled, true, err
 }
 

@@ -140,18 +140,22 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		}
 		return neo4jStringify(args[0]), nil
 	case "date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate":
-		return truncateTemporal(c, strings.TrimSuffix(name, ".truncate"), args)
+		value, err := truncateTemporal(c, strings.TrimSuffix(name, ".truncate"), args)
+		return value, explainWrongCall(err, c, name, args)
 	case "all", "any", "none", "single":
 		return nil, fmt.Errorf("cypher: %s() requires the IN ... WHERE form", name)
 	}
 	if f, ok := ctxFns[name]; ok {
 		if isTemporalClockFunction(name) {
-			return fnTemporalClock(c, name, args)
+			value, err := fnTemporalClock(c, name, args)
+			return value, explainWrongCall(err, c, name, args)
 		}
-		return f(c, args)
+		value, err := f(c, args)
+		return value, explainWrongCall(err, c, name, args)
 	}
 	if f, ok := scalarFns[name]; ok {
-		return f(args)
+		value, err := f(args)
+		return value, explainWrongCall(err, c, name, args)
 	}
 	return nil, unknownFunction(name)
 }

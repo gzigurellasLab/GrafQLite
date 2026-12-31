@@ -24,7 +24,7 @@ func component(value any, name string) (any, error) {
 	default:
 		return dateOrTimeComponent(value, name)
 	}
-	return nil, typeError("No such field: %s", name)
+	return nil, noSuchComponent("DURATION", name)
 }
 
 var (
@@ -90,6 +90,24 @@ var (
 	}
 )
 
+// componentsInErrors are the names that errors give the components of a date or
+// a time.
+var componentsInErrors = map[string]string{
+	"year": "Year", "quarter": "QuarterOfYear", "month": "MonthOfYear", "week": "WeekOfWeekBasedYear", "weekyear": "WeekBasedYear",
+	"dayofquarter": "DayOfQuarter", "quarterday": "DayOfQuarter", "day": "DayOfMonth", "ordinalday": "DayOfYear",
+	"dayofweek": "DayOfWeek", "weekday": "DayOfWeek", "hour": "HourOfDay", "minute": "MinuteOfHour", "second": "SecondOfMinute",
+	"millisecond": "MilliOfSecond", "microsecond": "MicroOfSecond", "nanosecond": "NanoOfSecond",
+}
+
+func unsupportedComponent(key string) error {
+	name := componentsInErrors[key]
+	return describeError(typeError("Unsupported field: %s", name), "22000", "22N11", name)
+}
+
+func noSuchComponent(kind, name string) error {
+	return describeError(typeError("No such field: %s", name), "22G05", "22N15", name, kind)
+}
+
 func dayOfQuarter(t time.Time) int {
 	first := time.Date(t.Year(), (t.Month()-1)/3*3+1, 1, 0, 0, 0, 0, time.UTC)
 	return t.YearDay() - first.YearDay() + 1
@@ -116,33 +134,36 @@ func dateOrTimeComponent(value any, name string) (any, error) {
 	case LocalTimeValue:
 		t, hasTime = v.t, true
 	}
-	unsupported := typeError("Unsupported field: %s", name)
 	key := strings.ToLower(name)
 	if read, ok := dateComponents[key]; ok {
 		if !hasDate {
-			return nil, unsupported
+			return nil, unsupportedComponent(key)
 		}
 		return int64(read(t)), nil
 	}
 	if read, ok := timeComponents[key]; ok {
 		if !hasTime {
-			return nil, unsupported
+			return nil, unsupportedComponent(key)
 		}
 		return int64(read(t)), nil
 	}
 	if read, ok := zoneComponents[key]; ok {
 		if !hasZone {
-			return nil, unsupported
+			what := "offset"
+			if key == "timezone" && !hasTime {
+				what = "time zone"
+			}
+			return nil, unavailable("ZONED TIME/ZONED DATETIME", value, "Cannot get the %s of: %v", what, value)
 		}
 		return read(t), nil
 	}
 	if read, ok := epochComponents[key]; ok {
 		if !hasDate || !hasZone {
-			return nil, typeError("Epoch not supported.")
+			return nil, unavailable(name, value, "Epoch not supported.")
 		}
 		return read(t), nil
 	}
-	return nil, typeError("No such field: %s", name)
+	return nil, noSuchComponent("temporal", name)
 }
 
 // pointComponent has argument errors, where temporal values have type errors.

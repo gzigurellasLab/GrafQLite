@@ -57,7 +57,7 @@ func fnDurationInUnits(args []any, unit string) (any, error) {
 		return nil, nil // null propagates for the two-argument form
 	}
 	if a == nil || b == nil {
-		return nil, &CallError{fmt.Sprintf("Invalid call signature for duration.in%s(): the arguments were %s, %s", unit, typeName(args[0]), typeName(args[1]))}
+		return nil, errWrongCall
 	}
 	from, to := comparableTimes(args, *a, *b)
 	switch unit {
@@ -149,13 +149,13 @@ func fnDateTimeFromEpoch(args []any) (any, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("cypher: fromepoch() takes two arguments")
 	}
-	numbers, err := epochNumbers("datetime.fromepoch", args)
+	numbers, err := epochNumbers(args)
 	if err != nil {
 		return nil, err
 	}
 	seconds, nanoseconds := numbers[0], numbers[1]
 	if nanoseconds < 0 || nanoseconds > 999_999_999 {
-		return nil, argumentError("Invalid nanosecond: %d", nanoseconds)
+		return nil, outOfRange("Nanosecond", 0, 999_999_999, nanoseconds, "Invalid nanosecond: %d", nanoseconds)
 	}
 	return epochDateTime(seconds, nanoseconds)
 }
@@ -166,7 +166,7 @@ func fnDateTimeFromEpochMillis(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: fromepochmillis() takes one argument")
 	}
-	numbers, err := epochNumbers("datetime.fromepochmillis", args)
+	numbers, err := epochNumbers(args)
 	if err != nil {
 		return nil, err
 	}
@@ -175,16 +175,17 @@ func fnDateTimeFromEpochMillis(args []any) (any, error) {
 
 // epochNumbers returns the arguments, which must be INTEGER values. A FLOAT and
 // null have the error of a wrong call, and other types have a type error.
-func epochNumbers(function string, args []any) ([]int64, error) {
+func epochNumbers(args []any) ([]int64, error) {
 	numbers := make([]int64, len(args))
 	for i, arg := range args {
 		switch arg := arg.(type) {
 		case int64:
 			numbers[i] = arg
 		case nil, float64:
-			return nil, &CallError{fmt.Sprintf("Invalid call signature for %s(): the argument was %s", function, typeName(arg))}
+			return nil, errWrongCall
 		default:
-			return nil, typeError("Can't coerce `%s` to Number", typeName(arg))
+			text := ValueText(arg)
+			return nil, describeError(typeError("Can't coerce `%s` to Number", text), "22G03", "22N37", text, "Number")
 		}
 	}
 	return numbers, nil
@@ -210,7 +211,7 @@ func fnDurationBetween(args []any) (any, error) {
 	}
 	for _, v := range args {
 		if temporalTime(v) == nil {
-			return nil, &CallError{fmt.Sprintf("Invalid call signature for duration.between(): the arguments were %s, %s", typeName(args[0]), typeName(args[1]))}
+			return nil, errWrongCall
 		}
 	}
 	a := temporalTime(args[0])

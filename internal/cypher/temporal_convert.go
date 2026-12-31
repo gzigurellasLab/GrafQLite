@@ -1,15 +1,6 @@
 package cypher
 
-import (
-	"fmt"
-	"time"
-)
-
-// CallError marks a call with an argument of a type that the function does not
-// take, found while the query runs.
-type CallError struct{ message string }
-
-func (e *CallError) Error() string { return "cypher: " + e.message }
+import "time"
 
 // dateValue, localDateTimeValue and localTimeValue keep what a time shows in
 // its own zone. Local values are anchored to UTC.
@@ -39,7 +30,7 @@ func atOffset(t time.Time, zone *time.Location) time.Time {
 func temporalFrom(function string, value any) (any, error) {
 	source := temporalTime(value)
 	if source == nil {
-		return nil, &CallError{fmt.Sprintf("Invalid call signature for %s(): the argument was %s", function, typeName(value))}
+		return nil, errWrongCall
 	}
 	needsDate := function != "time" && function != "localtime"
 	if needsDate && !hasDateComponents(value) {

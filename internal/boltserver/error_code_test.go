@@ -55,7 +55,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"unsupported temporal constructor", "cypher: Not supported: epochSeconds", "Neo.ClientError.Statement.TypeError"},
 		{"dynamic token type", "dynamic label must evaluate to a string or list", "Neo.ClientError.Statement.TypeError"},
 		{"integer overflow", "cypher: integer overflow", "Neo.ClientError.Statement.ArithmeticError"},
-		{"duration unknown field", "cypher: Unknown field: foo", "Neo.DatabaseError.Statement.ExecutionFailed"},
 		{"unsupported property value type", "unsupported property value type: channel", "Neo.ClientError.Statement.TypeError"},
 		{"heterogeneous property array", "list element 1: property arrays must contain values of the same type", "Neo.ClientError.Statement.TypeError"},
 		{"toInteger oversized string", "cypher: toInteger() InvalidArgumentValue: integer, 9223372036854775808, is too large", "Neo.ClientError.Statement.TypeError"},
@@ -220,15 +219,15 @@ func TestBoltFailureGQLMetadataForSinglePrimaryDeallocation(t *testing.T) {
 	}
 }
 
-// Neo4j 5.x raises an internal error for an unknown duration() component, but a
-// client ArgumentError for the other temporal constructors.
+// An unknown unit of duration() is an error of the client like in Neo4j 2026.x.
+// Neo4j 5.26 has an internal error.
 func TestBoltTemporalUnknownFieldErrorCodesOverWire(t *testing.T) {
 	uri, cleanup := startServer(t)
 	defer cleanup()
 	drv := newDriver(t, uri)
 	defer drv.Close()
 	for _, tc := range []struct{ expression, want string }{
-		{"duration({days: 1, foo: 1})", "Neo.DatabaseError.Statement.ExecutionFailed"},
+		{"duration({days: 1, foo: 1})", "Neo.ClientError.Statement.ArgumentError"},
 		{"date({year: 2024, month: 2, day: 29, foo: 1})", "Neo.ClientError.Statement.ArgumentError"},
 		{"time({hour: 12, seconds: 14})", "Neo.ClientError.Statement.ArgumentError"},
 		{"localtime({hour: 12, seconds: 14})", "Neo.ClientError.Statement.ArgumentError"},

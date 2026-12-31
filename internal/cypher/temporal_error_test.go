@@ -15,7 +15,7 @@ func TestWrongDatesAndTimesAreExplained(t *testing.T) {
 		wrong    = "type"
 		syntax   = "syntax"
 	)
-	for _, tc := range []struct{ expression, kind, message, code, cause string }{
+	testExplainedErrors(t, []explainedError{
 		{"date('x')", syntax, "Text cannot be parsed to a Date\n\"x\"\n ^", "22007", "22N36 Cannot parse 'x' as a Date."},
 		{"localdatetime('2020-01-01T10Z')", syntax, "Text cannot be parsed to a LocalDateTime", "22007", "22N36 Cannot parse '2020-01-01T10Z' as a LocalDateTime."},
 		{"datetime('2020-1T10')", syntax, "Hint, year+month needs to have two digits", "22007", "22N35 Cannot parse '2020-1T10' as a DATE."},
@@ -46,21 +46,82 @@ func TestWrongDatesAndTimesAreExplained(t *testing.T) {
 		{"datetime({epochSeconds: 1, date: date()})", argument, "epochSeconds cannot be selected together with date or time.", "22007", "22N14 Cannot select both epochSeconds and date or time."},
 		{"datetime({epochMillis: 1, time: time()})", argument, "time cannot be selected together with datetime or epochSeconds or epochMillis.", "22007", "22N14 "},
 		{"datetime.truncate('hour', date('2020-01-01'))", wrong, "Cannot truncate 2020-01-01 to date time with a time based unit.", "22G05", "22N15 "},
-	} {
+	})
+}
+
+func TestWrongDurationsAndTemporalCallsAreExplained(t *testing.T) {
+	const (
+		argument   = "argument"
+		wrong      = "type"
+		syntax     = "syntax"
+		arithmetic = "arithmetic"
+		call       = "call"
+		overflow   = "22N28 The result of the operation 'duration()' has caused an overflow."
+	)
+	testExplainedErrors(t, []explainedError{
+		{"duration('P')", syntax, "Text cannot be parsed to a Duration\n\"P\"\n ^", "22007", "22N36 Cannot parse 'P' as a Duration."},
+		{"duration('PT1.1234567891S')", syntax, "Text cannot be parsed to a Duration\n\"PT1.1234567891S\"", "22007", "22N36 "},
+		{"duration('P2012-13-40')", argument, "months is out of range: 13", "22007", "22N03 Expected 'month' to be of type INTEGER and in the range 1 to 12 but found 13."},
+		{"duration('PT25:00')", argument, "hours out of range: 25", "22007", "22N03 Expected 'hours' to be of type INTEGER and in the range 0 to 24 but found 25."},
+		{"duration('-P99999999999999999999D')", argument, "Value was 99999999999999999999", "22015", overflow},
+		{"duration({weeks: 9223372036854775807})", argument, "Value was weeks=9223372036854775807, days=0", "22015", overflow},
+		{"duration({weeks: 1e19})", argument, "Value was 7.0E19", "22015", overflow},
+		{"duration({seconds: null})", argument, "At least one temporal unit must be specified.", "22007", "22N30 "},
+		{"duration({days: 1, foo: 1})", argument, "Unknown field: foo", "22G0I", ""},
+		{"duration({years: 'x'})", wrong, "Cannot assign years of a STRING.", "22G08", "22N40 Cannot assign 'years' of a STRING."},
+		{"duration('P1D') * 1e300", argument, "Value was 1.0E300", "22015", "22N28 The result of the operation '*' has caused an overflow."},
+		{"duration({seconds: 9223372036854775807}) + duration('PT1S')", argument, "Can not add duration PT2562047788015215H30M7S and PT1S without causing overflow.", "22015", "22N28 The result of the operation '+'"},
+		{"duration({seconds: 9223372036854689408}) * 2", argument, "Can not multiply duration PT2562047788015191H30M8S with Long(2) without causing overflow.", "22015", "22N28 The result of the operation '*'"},
+		{"date('2020-01-01') - duration({years: 9999999999})", arithmetic, "Invalid value for Year (valid values -999999999 - 999999999): -9999997979", "22003", "22N28 The result of the operation '-'"},
+		{"date('2020-01-01') + duration({days: 9999999999999})", arithmetic, "Invalid value for EpochDay (valid values -365243219162 - 365241780471): 10000000018261", "22003", "22N28 "},
+		{"date.truncate('hour', date('2020-01-01'))", wrong, "Unit too small for truncation: Hours", "22G05", "22N15 Cannot read the specified 'Hours' component from 2020-01-01."},
+		{"time.truncate('weekYear', time())", wrong, "Unit is too large to be used for truncation", "22000", "22N11 Invalid argument: cannot process 'WeekBasedYears'."},
+		{"date().hour", wrong, "Unsupported field: HourOfDay", "22000", "22N11 Invalid argument: cannot process 'HourOfDay'."},
+		{"date('2020-01-01').timezone", wrong, "Cannot get the time zone of: 2020-01-01", "22G05", "22N15 Cannot read the specified 'ZONED TIME/ZONED DATETIME' component from 2020-01-01."},
+		{"date('2020-01-01').epochSeconds", wrong, "Epoch not supported.", "22G05", "22N15 Cannot read the specified 'epochSeconds' component from 2020-01-01."},
+		{"duration('P1D').foo", wrong, "No such field: foo", "22G05", "22N15 Cannot read the specified 'foo' component from DURATION."},
+		{"datetime.fromepoch(1, -1)", argument, "Invalid nanosecond: -1", "22007", "22N03 "},
+		{"date(1)", call, "Invalid call signature for DateFunction: Provided input was [Long(1)]", "42001",
+			"42I51 The procedure or function date() must have the signature: date(input = DEFAULT_TEMPORAL_ARGUMENT :: ANY) :: DATE."},
+		{"duration.inDays(date('2020-01-01'), 'a')", call, `Invalid call signature for Between: Provided input was [2020-01-01, String("a")]`, "42001",
+			"42I51 The procedure or function duration.inDays() must have the signature: duration.inDays(from :: ANY, to :: ANY) :: DURATION."},
+		{"datetime.truncate('hour', 1)", call, `Invalid call signature for Truncate: Provided input was [String("hour"), Long(1), NO_VALUE]`, "42001", "42I51 "},
+		{"time.realtime(1.5)", call, "Invalid call signature for Now: Provided input was [Double(1.500000e+00)]", "42001", "42I51 "},
+	})
+}
+
+func TestWrongTemporalCallHasTheDefaultsOfItsVersion(t *testing.T) {
+	err := runErr(t, fixture(t), "CYPHER 25 RETURN date(1)")
+	want := `Invalid call signature for DateFunction: Provided input was [Long(1), String("DEFAULT_TEMPORAL_ARGUMENT")]`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %v, want %q", err, want)
+	}
+}
+
+// explainedError is an expression with the type and the text of its error, and
+// the status of GQL with its cause.
+type explainedError struct{ expression, kind, message, code, cause string }
+
+func testExplainedErrors(t *testing.T, cases []explainedError) {
+	t.Helper()
+	for _, tc := range cases {
 		err := runErr(t, fixture(t), "RETURN "+tc.expression)
 		if err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Errorf("%s: error %v, want %q", tc.expression, err, tc.message)
 			continue
 		}
 		kinds := map[string]bool{
-			argument: errors.As(err, new(*ArgumentError)), wrong: errors.As(err, new(*TypeError)), syntax: errors.As(err, new(*SyntaxError)),
+			"argument": errors.As(err, new(*ArgumentError)), "type": errors.As(err, new(*TypeError)), "syntax": errors.As(err, new(*SyntaxError)),
+			"arithmetic": errors.As(err, new(*ArithmeticError)), "call": errors.As(err, new(*CallError)),
 		}
 		if !kinds[tc.kind] {
 			t.Errorf("%s: %T is not a %s error", tc.expression, err, tc.kind)
 		}
 		status := gqlstatus.Of(err)
-		if status == nil || status.Code != tc.code || status.Cause == nil {
+		if status == nil || status.Code != tc.code || (status.Cause == nil) != (tc.cause == "") {
 			t.Errorf("%s: status %+v, want %s", tc.expression, status, tc.code)
+		} else if tc.cause == "" {
+			continue
 		} else if cause := status.Cause.Code + " " + status.Cause.Message; !strings.HasPrefix(cause, tc.cause) {
 			t.Errorf("%s: cause %q, want %q", tc.expression, cause, tc.cause)
 		}

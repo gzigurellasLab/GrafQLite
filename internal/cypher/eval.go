@@ -902,9 +902,8 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 		return value, knownTypeError(err, v.X)
 	case CallExpr:
 		value, err := evalCall(r, c, v)
-		switch v.Name {
-		case "date", "datetime", "localdatetime", "time", "localtime", "duration":
-			return value, err // the wrong type is inside of the map
+		if isTemporalFunction(v.Name) {
+			return value, err // the wrong type is inside of the map, or the error is about the value
 		}
 		return value, knownTypeError(err, v.Args...)
 	case PredCallExpr:

@@ -8,15 +8,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
-// durationUnits has the part of a duration that each unit belongs to, and how
-// many of the unit of that part it has: months, days, seconds, nanoseconds.
-var durationUnits = []struct {
+type durationUnit struct {
 	name   string
 	part   int
 	factor int64
-}{
+}
+
+// durationUnits has the part of a duration that each unit belongs to, and how
+// many of the unit of that part it has: months, days, seconds, nanoseconds.
+var durationUnits = []durationUnit{
 	{"years", 0, 12}, {"months", 0, 1},
 	{"weeks", 1, 7}, {"days", 1, 1},
 	{"hours", 2, 3600}, {"minutes", 2, 60}, {"seconds", 2, 1},
@@ -27,13 +31,16 @@ var durationUnits = []struct {
 // exact result. With a FLOAT amount, the fraction of a month or a day goes to
 // the smaller parts.
 func durationFromUnits(amounts map[string]any) (DurationValue, error) {
-	exact, fits := true, true
+	exact, overflow := true, ""
 	var whole [4]int64
 	var approximate [4]float64
 	add := func(part int, amount, factor int64) {
 		product, first := multiplyIntegers(amount, factor)
 		sum, second := addIntegers(whole[part], product)
-		whole[part], fits = sum, fits && first && second
+		whole[part] = sum
+		if overflow == "" && !(first && second) {
+			overflow = amountsOfPart(amounts, part)
+		}
 	}
 	for _, unit := range durationUnits {
 		switch amount := amounts[unit.name].(type) {
@@ -53,16 +60,28 @@ func durationFromUnits(amounts map[string]any) (DurationValue, error) {
 	}
 	switch {
 	case !exact:
-		return durationApproximate(approximate[0], approximate[1], approximate[2], approximate[3])
-	case !fits:
-		return DurationValue{}, argumentError("Invalid value for duration, will cause overflow.")
+		return durationApproximate("duration()", approximate[0], approximate[1], approximate[2], approximate[3])
+	case overflow != "":
+		return DurationValue{}, durationTextOverflow(overflow)
 	}
 	return checkedDuration(whole[0], whole[1], whole[2], whole[3])
 }
 
+// amountsOfPart lists the units of a part, such as weeks=1, days=0.
+func amountsOfPart(amounts map[string]any, part int) string {
+	var list []string
+	for _, unit := range durationUnits {
+		if unit.part == part {
+			amount, _ := amounts[unit.name].(int64)
+			list = append(list, fmt.Sprintf("%s=%d", unit.name, amount))
+		}
+	}
+	return strings.Join(list, ", ")
+}
+
 // durationApproximate moves the fraction of each part to the next one, with
-// the average length of a month.
-func durationApproximate(months, days, seconds, nanos float64) (DurationValue, error) {
+// the average length of a month. The operation is for the error.
+func durationApproximate(operation string, months, days, seconds, nanos float64) (DurationValue, error) {
 	const (
 		nanosPerSecond   = 1e9
 		nanosPerDay      = secsPerDay * nanosPerSecond
@@ -73,7 +92,7 @@ func durationApproximate(months, days, seconds, nanos float64) (DurationValue, e
 	for i := range parts {
 		value := parts[i]
 		if math.Abs(value) >= math.MaxInt64 {
-			return DurationValue{}, errIntegerOverflow
+			return DurationValue{}, durationOverflow(operation, "Invalid value for duration, will cause overflow. Value was %s", formatFloat(value))
 		}
 		// NaN gives zero in this part and in all smaller parts, like in Neo4j.
 		if !math.IsNaN(value) {
@@ -127,7 +146,7 @@ var (
 
 // parseDuration reads the forms P1Y2M3DT4H5M6.7S and P2012-02-02T14:37:21.
 func parseDuration(s string) (DurationValue, error) {
-	invalid := syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a Duration: %q", s))
+	invalid := unreadableTemporal("duration", s)
 	last := s[max(len(s)-1, 0):]
 	if last == "" || strings.ContainsAny(last, "PpTt") {
 		return DurationValue{}, invalid
@@ -143,7 +162,11 @@ func parseDuration(s string) (DurationValue, error) {
 			if fraction {
 				return DurationValue{}, invalid
 			}
-			fraction = strings.ContainsAny(text, ".,")
+			whole, decimals, _ := strings.Cut(strings.Replace(text, ",", ".", 1), ".")
+			fraction = whole != text
+			if len(decimals) > 9 && durationUnits[i].name == "seconds" {
+				return DurationValue{}, invalid
+			}
 			if err := addDurationAmount(amounts, durationUnits[i].name, match[1], text); err != nil {
 				return DurationValue{}, err
 			}
@@ -154,14 +177,17 @@ func parseDuration(s string) (DurationValue, error) {
 	if match == nil {
 		return DurationValue{}, invalid
 	}
-	limits := map[string]float64{"months": 12, "days": 31, "hours": 24, "minutes": 60, "seconds": 60}
+	limits := map[string]int64{"months": 12, "days": 31, "hours": 24, "minutes": 60, "seconds": 60}
 	for i, name := range durationLikeDate.SubexpNames() {
 		if i < 2 || match[i] == "" {
 			continue
 		}
-		number, _ := strconv.ParseFloat(strings.Replace(match[i], ",", ".", 1), 64)
-		if limit, ok := limits[name]; ok && math.Trunc(number) > limit {
-			return DurationValue{}, argumentError("%s is out of range: %s", name, match[i])
+		number := decimalNumber(match[i][:2])
+		if limit, ok := limits[name]; ok && number > limit {
+			if name == "months" || name == "days" {
+				return DurationValue{}, outOfRange(strings.TrimSuffix(name, "s"), 1, limit, number, "%s is out of range: %d", name, number)
+			}
+			return DurationValue{}, outOfRange(name, 0, limit, number, "%s out of range: %d", name, number)
 		}
 		if err := addDurationAmount(amounts, name, match[1], match[i]); err != nil {
 			return DurationValue{}, err
@@ -173,6 +199,7 @@ func parseDuration(s string) (DurationValue, error) {
 // addDurationAmount reads the amount of a unit. The decimals of the seconds are
 // nanoseconds, so that they are exact.
 func addDurationAmount(amounts map[string]any, unit, sign, text string) error {
+	written := text
 	if sign == "-" {
 		if rest, negative := strings.CutPrefix(text, "-"); negative {
 			text = rest
@@ -182,22 +209,17 @@ func addDurationAmount(amounts map[string]any, unit, sign, text string) error {
 	}
 	whole, fraction, hasFraction := strings.Cut(strings.Replace(text, ",", ".", 1), ".")
 	if hasFraction && unit != "seconds" {
-		amount, err := strconv.ParseFloat(whole+"."+fraction, 64)
-		if err != nil {
-			return errIntegerOverflow
-		}
-		amounts[unit] = amount
+		amount, _ := strconv.ParseFloat(whole+"."+fraction, 64)
+		amounts[unit] = amount // infinite if it is too large
 		return nil
 	}
 	amount, err := strconv.ParseInt(whole, 10, 64)
 	if err != nil {
-		return argumentError("Invalid value for duration, will cause overflow. Value was %s=%s", unit, whole)
+		written, _, _ = strings.Cut(strings.Replace(written, ",", ".", 1), ".")
+		return durationTextOverflow(written)
 	}
 	amounts[unit] = amount
 	if hasFraction {
-		if len(fraction) > 9 {
-			return syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a Duration: %q has more than nine decimals", text))
-		}
 		nanos := decimalNumber((fraction + "00000000")[:9])
 		if whole[0] == '-' {
 			nanos = -nanos
@@ -209,30 +231,32 @@ func addDurationAmount(amounts map[string]any, unit, sign, text string) error {
 
 // durationFromMap returns the value of duration({days: 1}).
 func durationFromMap(m map[string]any) (any, error) {
-	if len(m) == 0 {
-		return nil, argumentError("At least one temporal unit must be specified.")
-	}
 	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
+	for key, amount := range m {
+		if amount != nil {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, missingTemporalUnit()
 	}
 	// The names ignore the case. For {Days: 2, days: 1}, days is the last one.
 	slices.Sort(keys)
 	amounts := map[string]any{}
 	for _, key := range keys {
-		name := strings.ToLower(key)
-		known := false
-		for _, unit := range durationUnits {
-			known = known || unit.name == name
-		}
+		known := slices.ContainsFunc(durationUnits, func(unit durationUnit) bool { return strings.EqualFold(unit.name, key) })
 		if !known {
-			return nil, fmt.Errorf("cypher: Unknown field: %s", key)
+			return nil, &describedError{argumentError("Unknown field: %s", key), gqlstatus.New("22G0I", key)}
 		}
+	}
+	for _, key := range keys {
+		name := strings.ToLower(key)
 		switch m[key].(type) {
 		case int64, float64:
 			amounts[name] = m[key]
 		default:
-			return nil, typeError("%s must be a number value, but was %s", name, typeName(m[key]))
+			valueType := strings.ReplaceAll(valueTypeName(m[key]), " NOT NULL", "")
+			return nil, describeError(typeError("Cannot assign %s of a %s.", name, valueType), "22G08", "22N40", name, valueType)
 		}
 	}
 	return durationFromUnits(amounts)
