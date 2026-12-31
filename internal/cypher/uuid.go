@@ -71,6 +71,9 @@ func fnUUID(args []any) (any, error) {
 		}
 		return parseUUID(text)
 	case 2:
+		if args[0] == nil || args[1] == nil {
+			return nil, nil
+		}
 		most, mostOK := args[0].(int64)
 		least, leastOK := args[1].(int64)
 		if !mostOK || !leastOK {
