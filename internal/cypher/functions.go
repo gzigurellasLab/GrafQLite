@@ -72,11 +72,16 @@ var scalarFns = map[string]func([]any) (any, error){
 	"tan": n1(math.Tan), "acos": n1(neo4jAcos), "asin": n1(math.Asin),
 	"atan": n1(math.Atan), "cosh": n1(math.Cosh), "sinh": n1(math.Sinh),
 	"tanh": n1(math.Tanh), "ln": n1(math.Log),
-	"cot":      n1(func(f float64) float64 { return 1 / math.Tan(f) }),
-	"coth":     n1(func(f float64) float64 { return 1 / math.Tanh(f) }),
+	"cot": n1(func(f float64) float64 { return 1 / math.Tan(f) }),
+	"coth": n1(func(f float64) float64 {
+		if f == 0 {
+			return math.NaN() // it has no value there
+		}
+		return 1 / math.Tanh(f)
+	}),
 	"haversin": n1(func(f float64) float64 { return (1 - math.Cos(f)) / 2 }),
-	"degrees":  n1(func(f float64) float64 { return f * 180 / math.Pi }),
-	"radians":  n1(func(f float64) float64 { return f * math.Pi / 180 }),
+	"degrees":  n1(func(f float64) float64 { return f * (180 / math.Pi) }),
+	"radians":  n1(func(f float64) float64 { return f * (math.Pi / 180) }),
 	// Zero-argument constants and generators.
 	"randomuuid": func([]any) (any, error) { return randomUUID(), nil },
 	"file":       func([]any) (any, error) { return nil, fmt.Errorf("cypher: file() is only available inside LOAD CSV") },

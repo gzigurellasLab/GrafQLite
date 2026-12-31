@@ -3286,8 +3286,8 @@ func TestBoltRangeIndexOrderPlanAndProfile(t *testing.T) {
 			t.Fatalf("Bolt PROFILE aliased abs rows/order or plan for %q = %v / %#v", aliasQuery, aliasValues, aliasSummary.Profile())
 		}
 	}
-	degrees := func(value float64) float64 { return value * 180 / math.Pi }
-	radians := func(value float64) float64 { return value * math.Pi / 180 }
+	degrees := func(value float64) float64 { return value * (180 / math.Pi) }
+	radians := func(value float64) float64 { return value * (math.Pi / 180) }
 	for _, mathQuery := range []struct {
 		query string
 		want  [][]any
