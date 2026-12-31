@@ -90,6 +90,9 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 		delete(p, boundColumnsParam)
 	}
 	ctx := NewEvalCtx(g, p)
+	if boundColumns != nil {
+		ctx.boundCols = *boundColumns
+	}
 	if imported, _ := p[subqueryImportedVariablesParam].([]string); len(imported) > 0 && len(startRows) > 0 {
 		ctx.outer = make(row, len(imported))
 		for _, name := range imported {
@@ -129,18 +132,17 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 	}
 
 	done := 0
-	if !profileEnabled && !vsOK {
-		found, count, columns, err := firstRows(g, ctx, clauses, startRows, needed, p)
-		if err != nil {
-			qErr = err
-			return nil, nil, err
-		}
-		if count != 0 {
-			rows, done, ctx.boundCols = found, count, columns
-		}
-	}
-
 	for clauseIndex, clause := range clauses {
+		if _, load := clause.(LoadCSVClause); !profileEnabled && !vsOK && (clauseIndex == 0 || load) && clauseIndex >= done {
+			found, count, columns, err := firstRows(g, ctx, clauses[clauseIndex:], rows, needed, p)
+			if err != nil {
+				qErr = err
+				return nil, nil, err
+			}
+			if count != 0 {
+				rows, done, ctx.boundCols = found, clauseIndex+count, columns
+			}
+		}
 		if clauseIndex < done {
 			continue
 		}

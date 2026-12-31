@@ -19,8 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // The names of the values of file() and linenumber() in a row.
@@ -62,114 +60,6 @@ func execLet(ctx *EvalCtx, rows []row, c LetClause) ([]row, error) {
 			next[item.Alias] = values[index]
 		}
 		out = append(out, next)
-	}
-	return out, nil
-}
-
-func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	var out []row
-	for _, outer := range rows {
-		value, err := evalExpr(outer, ctx, c.URL)
-		if err != nil {
-			return nil, err
-		}
-		name, ok := value.(string)
-		if !ok {
-			return nil, wrongValueType(value, "STRING", "Expected the URL of LOAD CSV to be a String, but got: %s", ValueText(value))
-		}
-		access := LoadCSVAccess{}
-		if authorize, ok := ctx.params[LoadCSVAuthorizerParam].(LoadCSVAuthorizer); ok {
-			access, err = authorize(name)
-			if err != nil {
-				return nil, err
-			}
-		}
-		var reader io.Reader
-		var closeFn func()
-		cache, _ := ctx.params[LoadCSVSourceCacheParam].(*LoadCSVSourceCache)
-		if cache != nil {
-			reader, closeFn, err = cache.open(name, access, func() (io.Reader, func(), error) {
-				return openCSVSource(name, access)
-			})
-		} else {
-			reader, closeFn, err = openCSVSource(name, access)
-		}
-		if err != nil {
-			return nil, csvSourceError(name, err)
-		}
-		fileName := loadCSVSourceName(name)
-		if isRemoteCSVSource(name) {
-			if cachedPath := cache.path(name, access); cachedPath != "" {
-				fileName = cachedPath
-			} else {
-				var removeSpool func()
-				reader, fileName, closeFn, removeSpool, err = spoolRemoteCSVSource(reader, closeFn)
-				if err != nil {
-					return nil, err
-				}
-				if cleanup, _ := ctx.params[queryResourceCleanupParam].(*queryResourceCleanup); cleanup != nil {
-					cleanup.add(removeSpool)
-				} else {
-					closeSource := closeFn
-					closeFn = func() {
-						closeSource()
-						removeSpool()
-					}
-				}
-			}
-		}
-		comma := ','
-		if c.FieldTerminator != nil {
-			sep, err := evalExpr(outer, ctx, c.FieldTerminator)
-			if err != nil {
-				closeFn()
-				return nil, err
-			}
-			s, ok := sep.(string)
-			if !ok || len([]rune(s)) != 1 {
-				closeFn()
-				return nil, syntaxError(&describedError{errors.New("cypher: " + wideFieldTerminator), gqlstatus.New("42001").Because("42I05")})
-			}
-			comma = []rune(s)[0]
-		}
-		records := newCSVReader(reader, loadCSVSourceName(name), comma)
-		var headers []any
-		if c.WithHeaders {
-			headers, err = records.read()
-			if err == io.EOF {
-				closeFn()
-				continue
-			}
-			if err != nil {
-				closeFn()
-				return nil, csvSourceError(name, err)
-			}
-			RecordQueryProgress(ctx.params, "fileLinesRead", 1)
-		}
-		for {
-			record, err := records.read()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				closeFn()
-				return nil, csvSourceError(name, err)
-			}
-			var value any = record
-			if c.WithHeaders {
-				value = mapOfRecord(headers, record)
-			}
-			next := cloneRow(outer)
-			RecordQueryProgress(ctx.params, "fileLinesRead", 1)
-			next[c.As] = value
-			next[loadCSVFileRowKey] = fileName
-			next[loadCSVLineRowKey] = records.records
-			out = append(out, next)
-		}
-		closeFn()
 	}
 	return out, nil
 }
@@ -223,18 +113,6 @@ func spoolRemoteCSVSourceWith(reader io.Reader, closeSource func(), createTemp f
 		_ = os.Remove(file.Name())
 	}
 	return io.TeeReader(reader, file), path, closeFn, removeFn, nil
-}
-
-func mapOfRecord(headers, record []any) map[string]any {
-	values := make(map[string]any, len(headers))
-	for i, header := range headers {
-		name, _ := header.(string)
-		values[name] = nil
-		if i < len(record) {
-			values[name] = record[i]
-		}
-	}
-	return values
 }
 
 func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), error) {
