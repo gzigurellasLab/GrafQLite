@@ -62,6 +62,7 @@ func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, need
 	if blocks == nil {
 		return nil, 0, nil, nil
 	}
+	blocks.keepJoinedNodes()
 	if grouped {
 		// The clause that groups takes the other rows from the context, so that
 		// they are never all in memory.
@@ -115,6 +116,7 @@ func newRowBlocks(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, p
 	blocks.params = make(Params, len(p)+1)
 	maps.Copy(blocks.params, p)
 	blocks.params[boundColumnsParam], blocks.params[mostRowsParam] = &blocks.names, &blocks.most
+	clauses = separatePatterns(clauses)
 	if at := slices.IndexFunc(clauses, makesRows); at >= 0 {
 		return blocksOfMakers(ctx, blocks, clauses, at, input)
 	}
@@ -142,7 +144,8 @@ func newRowBlocks(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, p
 func makesRows(clause Clause) bool {
 	_, unwind := asUnwind(clause)
 	_, load := clause.(LoadCSVClause)
-	return unwind || load
+	match, _ := clause.(MatchClause)
+	return unwind || load || match.partOfMatch.follows
 }
 
 // blocksOfMakers returns the blocks of clauses with some that make rows, of
@@ -170,18 +173,39 @@ func blocksOfMakers(ctx *EvalCtx, blocks *rowBlocks, clauses []Clause, at int, i
 		blocks.maker = maker
 		if unwind, ok := asUnwind(maker); ok {
 			blocks.start = (&unwindRows{ctx: ctx, clause: unwind, input: rows}).next
+		} else if _, match := maker.(MatchClause); match {
+			blocks.start = (&passedRows{input: rows}).next
+			blocks.maker = nil
 		} else {
 			lines := &csvRows{ctx: ctx, clause: maker.(LoadCSVClause), input: rows}
 			closeBefore := blocks.close
 			blocks.start, blocks.close = lines.next, func() { lines.close(); closeBefore() }
 		}
+		own := clauses[at:]
+		if blocks.maker != nil {
+			own = own[1:]
+		}
 		clauses = clauses[at+1:]
 		if at = slices.IndexFunc(clauses, makesRows); at < 0 {
-			blocks.clauses = clauses
+			blocks.clauses = own
 			return blocks
 		}
-		blocks.clauses = clauses[:at]
+		blocks.clauses = own[:len(own)-len(clauses)+at]
 		blocks = blocks.with(blocks, nil)
+	}
+}
+
+// keepJoinedNodes lets the blocks share the nodes of a pattern without a
+// relationship. The graph must not change between the blocks.
+func (b *rowBlocks) keepJoinedNodes() {
+	for blocks := b; blocks != nil; blocks = blocks.before {
+		blocks.clauses = slices.Clone(blocks.clauses)
+		for i, clause := range blocks.clauses {
+			if match, ok := clause.(MatchClause); ok && len(match.Patterns) == 1 {
+				match.joined = &joinedNodes{}
+				blocks.clauses[i] = match
+			}
+		}
 	}
 }
 
@@ -207,7 +231,9 @@ func (b *rowBlocks) run(start []row) ([]row, error) {
 		if err != nil {
 			return nil, err
 		}
-		b.known = columnsAfter(slices.Clone(names), b.maker)
+		if b.known = slices.Clone(names); b.maker != nil {
+			b.known = columnsAfter(b.known, b.maker)
+		}
 	}
 	b.ran, b.names, b.most = true, slices.Clone(b.known), 0
 	found, _, err := runClauses(b.g, b.clauses, b.params, start)

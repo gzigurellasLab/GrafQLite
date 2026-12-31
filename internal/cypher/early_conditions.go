@@ -130,16 +130,22 @@ func allAllow(ctx *EvalCtx, conditions []earlyCondition, r row) bool {
 	return true
 }
 
+// joinedNodes are the nodes of a pattern, and those of them for a row.
+type joinedNodes struct {
+	found    bool
+	nodes    []matchFrame
+	partners func(*EvalCtx, row) []matchFrame
+}
+
 // joinIndependentNode matches a pattern of one new node once for all rows, and
 // combines the rows with the nodes by an equality of the WHERE if there is one.
-func joinIndependentNode(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pattern, conditions []earlyCondition) ([]matchFrame, bool, error) {
+func joinIndependentNode(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pattern, conditions []earlyCondition, kept *joinedNodes) ([]matchFrame, bool, error) {
 	if len(rows) < 2 || pattern.PathVar != "" || pattern.PathMode != "" || pattern.PathSelector != "" ||
 		pattern.Prefix != nil || pattern.Quantified != nil || pattern.Where != nil || len(pattern.Elements) != 1 {
 		return nil, false, nil
 	}
 	node, ok := pattern.Elements[0].(NodeElem)
-	if !ok || node.Where != nil || len(node.DynamicLabels) != 0 || node.LabelExpr != nil && labelExprIsDynamic(*node.LabelExpr) ||
-		node.Var != "" && ctx.candidatesDependOnRow(node.Var) {
+	if !ok || node.Where != nil || len(node.DynamicLabels) != 0 || node.LabelExpr != nil && labelExprIsDynamic(*node.LabelExpr) {
 		return nil, false, nil
 	}
 	for _, value := range node.Props {
@@ -152,22 +158,41 @@ func joinIndependentNode(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Patte
 			return nil, false, nil
 		}
 	}
-	nodes, err := matchPattern(g, ctx, []row{{}}, pattern)
-	if err != nil {
-		return nil, true, err
+	matchNodes := func() ([]matchFrame, error) { return matchPattern(g, ctx, []row{{}}, pattern) }
+	if node.Var != "" && ctx.candidatesDependOnRow(node.Var) {
+		if plannerSchemaIndexAllowed(ctx, node.Var) && nodeHasUsableIndexAccessForRow(g, ctx, rows[0], node) {
+			return nil, false, nil
+		}
+		matchNodes = func() ([]matchFrame, error) { return matchWithoutIndexes(g, ctx, pattern) }
 	}
-	if nodes, err = filterEarly(ctx, conditions, nodes, nil); err != nil || len(nodes) == 0 {
-		return nil, true, err
+	if kept == nil {
+		kept = &joinedNodes{}
+	}
+	if !kept.found {
+		nodes, err := matchNodes()
+		if err != nil {
+			return nil, true, err
+		}
+		if nodes, err = filterEarly(ctx, conditions, nodes, nil); err != nil {
+			return nil, true, err
+		}
+		kept.nodes, kept.found = nodes, true
+	}
+	nodes := kept.nodes
+	if len(nodes) == 0 {
+		return nil, true, nil
 	}
 	combined := cloneRow(rows[0])
 	maps.Copy(combined, nodes[0].r)
 	conditions = newlyBound(conditions, combined, rows[0])
 	conditions = newlyBound(conditions, combined, nodes[0].r)
-	partners := partnersByEquality(ctx, conditions, nodes, node.Var)
+	if kept.partners == nil {
+		kept.partners = partnersByEquality(ctx, conditions, nodes, node.Var)
+	}
 	var frames []matchFrame // can be too many for the memory
 	checked := 0
 	for _, input := range rows {
-		for _, candidate := range partners(input) {
+		for _, candidate := range kept.partners(ctx, input) {
 			if checked++; checked%100 == 1 {
 				if err := ctx.checkCancelled(); err != nil {
 					return nil, true, err
@@ -183,11 +208,22 @@ func joinIndependentNode(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Patte
 	return frames, true, nil
 }
 
+// matchWithoutIndexes matches a pattern of one node without the values of the
+// indexes, which need a row.
+func matchWithoutIndexes(g *graph.Graph, ctx *EvalCtx, pattern Pattern) ([]matchFrame, error) {
+	equal, member, inRange, spatial := ctx.indexPredicates, ctx.indexMembershipPredicates, ctx.rangeIndexPredicates, ctx.spatialIndexPredicates
+	defer func() {
+		ctx.indexPredicates, ctx.indexMembershipPredicates, ctx.rangeIndexPredicates, ctx.spatialIndexPredicates = equal, member, inRange, spatial
+	}()
+	ctx.indexPredicates, ctx.indexMembershipPredicates, ctx.rangeIndexPredicates, ctx.spatialIndexPredicates = nil, nil, nil, nil
+	return matchPattern(g, ctx, []row{{}}, pattern)
+}
+
 // partnersByEquality returns the function that finds the nodes for a row. It
 // uses a condition such as node.x = other.y if all values are numbers, strings
 // or booleans; otherwise every node can belong to every row.
-func partnersByEquality(ctx *EvalCtx, conditions []earlyCondition, nodes []matchFrame, variable string) func(row) []matchFrame {
-	all := func(row) []matchFrame { return nodes }
+func partnersByEquality(ctx *EvalCtx, conditions []earlyCondition, nodes []matchFrame, variable string) func(*EvalCtx, row) []matchFrame {
+	all := func(*EvalCtx, row) []matchFrame { return nodes }
 	for _, condition := range conditions {
 		equality, ok := condition.expression.(BinExpr)
 		if !ok || equality.Op != "=" {
@@ -215,7 +251,7 @@ func partnersByEquality(ctx *EvalCtx, conditions []earlyCondition, nodes []match
 		if !simple {
 			continue
 		}
-		return func(input row) []matchFrame {
+		return func(ctx *EvalCtx, input row) []matchFrame {
 			if key, ok := equalityKey(ctx, input, other); ok {
 				return table[key]
 			}

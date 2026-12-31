@@ -157,6 +157,11 @@ type MatchClause struct {
 	SpatialIndexPredicates           map[string]map[string]SpatialIndexPredicate
 	// IDPredicates give the identifiers of the elements of a variable.
 	IDPredicates map[string]IDPredicate
+	// partOfMatch says that other parts of the same MATCH come before or after
+	// this one, see separatePatterns.
+	partOfMatch matchPart
+	// joined keeps the nodes of the pattern between the blocks of rows.
+	joined *joinedNodes
 }
 
 type IndexOrder struct {

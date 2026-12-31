@@ -315,7 +315,7 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 				handled = targetScanHandled
 				if !handled && matchErr == nil {
 					if patternHits == nil {
-						frames, handled, matchErr = joinIndependentNode(g, ctx, rows, pat, early)
+						frames, handled, matchErr = joinIndependentNode(g, ctx, rows, pat, early, c.joined)
 					} else {
 						frames, handled, matchErr = matchIndependentStaticNodePattern(g, ctx, rows, pat)
 					}
@@ -412,6 +412,9 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 		if err := sortMatchRowsByIndexOrder(rows, c.RangeIndexOrder); err != nil {
 			return nil, err
 		}
+	}
+	if c.partOfMatch.moreFollow {
+		return rows, nil
 	}
 	return stripMatchRelationshipState(rows), nil
 }
