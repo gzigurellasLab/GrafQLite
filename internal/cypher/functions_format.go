@@ -863,6 +863,10 @@ func formatModifiedJulianDay(value time.Time, width int) string {
 
 func formatDurationPattern(value DurationValue, pattern string) (string, error) {
 	var output strings.Builder
+	if value.Nanos < 0 {
+		value.Seconds--
+		value.Nanos += 1e9
+	}
 	months, days, seconds := value.Months, value.Days, value.Seconds
 	hasYears := formatPatternHasAny(pattern, "yYu")
 	hasQuarters := formatPatternHasAny(pattern, "qQ")
@@ -883,47 +887,23 @@ func formatDurationPattern(value DurationValue, pattern string) (string, error) 
 	}
 	for index := 0; index < len(pattern); {
 		char := pattern[index]
-		if char == '\'' || char == '"' {
-			next, err := writeFormatQuotedLiteral(&output, pattern, index, char)
-			if err != nil {
-				return "", err
+		if char == '\'' {
+			literal, next, closed := quotedText(pattern, index)
+			if !closed {
+				return "", fmt.Errorf("cypher: format() pattern has an unterminated quoted literal")
 			}
+			output.WriteString(literal)
 			index = next
 			continue
 		}
-		if !isASCIIAlpha(char) {
-			if char == '#' || char == '{' || char == '}' {
-				return "", fmt.Errorf("cypher: format() duration pattern contains unquoted reserved character %q", char)
-			}
+		if !strings.ContainsRune("yYuqQMLwWdDhHkKmsSnNA", rune(char)) {
 			output.WriteByte(char)
 			index++
 			continue
 		}
-		padWidth := 0
-		if char == 'p' {
-			padEnd := index + 1
-			for padEnd < len(pattern) && pattern[padEnd] == 'p' {
-				padEnd++
-			}
-			if padEnd == len(pattern) || !isASCIIAlpha(pattern[padEnd]) || pattern[padEnd] == 'p' {
-				return "", fmt.Errorf("cypher: format() duration pad modifier must precede a field")
-			}
-			padWidth = padEnd - index
-			index = padEnd
-			char = pattern[index]
-		}
 		end := index + 1
 		for end < len(pattern) && pattern[end] == char {
 			end++
-		}
-		if padWidth > 0 && end-index > padWidth {
-			return "", fmt.Errorf("cypher: duration field %q exceeds pad width %d", pattern[index:end], padWidth)
-		}
-		if err := validateFormatNumericFieldWidth(char, end-index); err != nil {
-			return "", err
-		}
-		if err := validateFormatCalendarField(char, end-index); err != nil {
-			return "", err
 		}
 		var number int64
 		var largeNumber *big.Int
@@ -997,28 +977,39 @@ func formatDurationPattern(value DurationValue, pattern string) (string, error) 
 			largeNumber = new(big.Int).Mul(big.NewInt(remainingSeconds), big.NewInt(1_000))
 			largeNumber.Add(largeNumber, big.NewInt(value.Nanos/1_000_000))
 		case 'S':
+			if end-index > 9 {
+				return "", fmt.Errorf("cypher: unsupported format() duration fraction field %q", pattern[index:end])
+			}
 			scale := int64(1)
 			for digits := end - index; digits < 9; digits++ {
 				scale *= 10
 			}
 			number = value.Nanos / scale
-		default:
-			return "", fmt.Errorf("cypher: format() duration pattern contains unsupported field %q", string(char))
 		}
-		var formatted strings.Builder
 		if largeNumber == nil {
-			formatted.WriteString(formatPaddedInteger(fmt.Sprintf("%d", number), end-index))
-		} else {
-			writeFormatBigInteger(&formatted, largeNumber, end-index)
+			largeNumber = big.NewInt(number)
 		}
-		fieldValue := formatted.String()
-		if padWidth > len(fieldValue) {
-			output.WriteString(strings.Repeat(" ", padWidth-len(fieldValue)))
-		}
-		output.WriteString(fieldValue)
+		writeFormatBigInteger(&output, largeNumber, end-index)
 		index = end
 	}
 	return output.String(), nil
+}
+
+// quotedText reads the text between single quotes, in which two quotes are
+// one, and returns the position after it.
+func quotedText(pattern string, start int) (text string, next int, closed bool) {
+	for index := start + 1; index < len(pattern); index++ {
+		switch {
+		case pattern[index] != '\'':
+			text += pattern[index : index+1]
+		case index+1 < len(pattern) && pattern[index+1] == '\'':
+			text += "'"
+			index++
+		default:
+			return text, index + 1, true
+		}
+	}
+	return "", 0, false
 }
 
 func writeFormatBigInteger(output *strings.Builder, value *big.Int, width int) {
@@ -1032,29 +1023,17 @@ func formatPaddedInteger(text string, width int) string {
 	return text
 }
 
+// formatPatternHasAny reports whether one of the fields stands outside the
+// quoted text of a duration pattern.
 func formatPatternHasAny(pattern, fields string) bool {
-	var quote byte
 	for index := 0; index < len(pattern); index++ {
-		char := pattern[index]
-		if quote != 0 {
-			if char == quote {
-				if index+1 < len(pattern) && pattern[index+1] == quote {
-					index++
-					continue
-				}
-				quote = 0
+		if pattern[index] == '\'' {
+			_, next, closed := quotedText(pattern, index)
+			if !closed {
+				return false
 			}
-			continue
-		}
-		if char == '\'' || char == '"' {
-			if index+1 < len(pattern) && pattern[index+1] == char {
-				index++
-				continue
-			}
-			quote = char
-			continue
-		}
-		if strings.IndexByte(fields, char) >= 0 {
+			index = next - 1
+		} else if strings.IndexByte(fields, pattern[index]) >= 0 {
 			return true
 		}
 	}

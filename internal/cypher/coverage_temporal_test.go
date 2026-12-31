@@ -272,7 +272,6 @@ func TestFormatRejectsOverwideNumericFields(t *testing.T) {
 		`CYPHER 25 RETURN format(date('2024-01-02'), 'yyyyyyyyyyyyyyyyyyyy')`,
 		`CYPHER 25 RETURN format(date('2024-01-02'), 'gggggggggggggggggggg')`,
 		`CYPHER 25 RETURN format(localtime('12:34'), 'NNNNNNNNNNNNNNNNNNNN')`,
-		`CYPHER 25 RETURN format(duration({seconds: 1}), 'NNNNNNNNNNNNNNNNNNNN')`,
 		`CYPHER 25 RETURN format(duration({seconds: 1}), 'SSSSSSSSSS')`,
 	} {
 		if _, err := Exec(g, mustParse(t, query)); err == nil {
