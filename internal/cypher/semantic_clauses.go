@@ -31,6 +31,8 @@ func analyzeQueryForVersion(q *Query, names []string, version string) (err error
 	}
 	if placed, ok := err.(*placedError); ok && placed.name != "" {
 		placed.locateName(q.text, check)
+	} else if ok && placed.variable != "" {
+		placed.locateVariable(q.text, check)
 	} else if ok && placed.about != nil {
 		placed.locateExpression(q.text, check)
 	}
@@ -1365,7 +1367,7 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 		}
 		if p.PathVar != "" {
 			if s.has(p.PathVar) {
-				return fmt.Errorf("cypher: path variable %q already declared", p.PathVar)
+				return wrongVariable(p.PathVar, lastUse)
 			}
 			s.vars[p.PathVar] = semVar{kind: "path"}
 		}
@@ -1379,17 +1381,17 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 			return fmt.Errorf("cypher: shortest-path predicates are only valid in MATCH")
 		}
 		if s.has(p.SubpathVar) || declared[p.SubpathVar] {
-			return fmt.Errorf("cypher: path variable %q already declared", p.SubpathVar)
+			return wrongVariable(p.SubpathVar, lastUse)
 		}
 		for _, element := range p.Elements {
 			switch value := element.(type) {
 			case NodeElem:
 				if value.Var == p.SubpathVar {
-					return fmt.Errorf("cypher: path variable %q reused as a node", p.SubpathVar)
+					return wrongVariable(p.SubpathVar, useBefore)
 				}
 			case RelElem:
 				if value.Var == p.SubpathVar {
-					return fmt.Errorf("cypher: path variable %q reused as a relationship", p.SubpathVar)
+					return wrongVariable(p.SubpathVar, useBefore)
 				}
 			}
 		}
@@ -1466,10 +1468,10 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 		}
 		for _, el := range p.Elements {
 			if ne, ok := el.(NodeElem); ok && ne.Var == p.PathVar {
-				return fmt.Errorf("cypher: path variable %q reused as a node", p.PathVar)
+				return wrongVariable(p.PathVar, useBefore)
 			}
 			if re, ok := el.(RelElem); ok && re.Var == p.PathVar {
-				return fmt.Errorf("cypher: path variable %q reused as a relationship", p.PathVar)
+				return wrongVariable(p.PathVar, useBefore)
 			}
 		}
 	}
@@ -1490,37 +1492,24 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 			// A statically-known non-node cannot be used as a node (Neo4j
 			// VariableTypeConflict).
 			if defined {
-				variable := s.vars[e.Var]
-				switch k := variable.kind; k {
-				case "list":
-					if !quantifiedIteration || variable.groupElement != "node" {
-						return fmt.Errorf("cypher: variable %q is a %s, not a node", e.Var, k)
-					}
-				case "path", "rel", "map", "scalar":
-					return fmt.Errorf("cypher: variable %q is a %s, not a node", e.Var, k)
+				if create && (single || e.constrained()) {
+					return alreadyBound(e, single, clause)
 				}
-				if variable.kind != "list" {
-					if err := checkPatternVariable(e.Var, "NODE", variable); err != nil {
+				variable := s.vars[e.Var]
+				if inQuantified := quantifiedIteration && variable.groupElement == "node"; !(variable.kind == "list" && inQuantified) {
+					if err := s.checkPatternVariable(e.Var, "NODE", variable); err != nil {
 						return err
 					}
 				}
 			}
 			// A node is a reference anchor (not a declaration) only when it is bare — no labels and no properties — sits in a multi-element
 			// pattern, and its variable is already defined; every other named or constrained node declares a new binding.
-			isAnchor := !single && len(e.Labels) == 0 && len(e.DynamicLabels) == 0 && e.LabelExpr == nil && e.Props == nil && e.PropsMap == nil && e.Where == nil && defined
+			isAnchor := !single && defined && !e.constrained() && e.Where == nil
 			if isAnchor {
 				delete(s.redeclarable, e.Var)
 				continue // reference anchor; nothing new bound
 			}
-			// Clause-local redeclaration is always an error.
-			if declared[e.Var] {
-				return fmt.Errorf("cypher: variable %q already declared", e.Var)
-			}
 			if defined {
-				// In CREATE/MERGE a bound node cannot be re-declared.
-				if create {
-					return fmt.Errorf("cypher: variable %q already declared", e.Var)
-				}
 				continue // MATCH reuse is a filter.
 			}
 			if create {
@@ -1532,22 +1521,23 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 				continue
 			}
 			if declared[e.Var] {
-				return fmt.Errorf("cypher: variable %q already declared", e.Var)
+				return wrongVariable(e.Var, lastUse)
 			}
 			if s.has(e.Var) {
 				// A bound relationship cannot be re-bound in CREATE/MERGE.
 				if create {
-					return fmt.Errorf("cypher: variable %q already declared", e.Var)
+					return wrongVariable(e.Var, lastUse)
 				}
 				// A statically-known non-relationship cannot be used as a rel, except
 				// that a bound relationship list may drive a variable-length traversal
 				// or a relationship group list may equijoin another quantified path.
 				variable := s.vars[e.Var]
-				if variable.kind != "rel" && !(variable.kind == "list" && (e.VarLength || quantifiedIteration && variable.groupElement == "rel")) {
-					return fmt.Errorf("cypher: variable %q is a %s, not a relationship", e.Var, variable.kind)
-				}
-				if e.VarLength {
-					if err := checkPatternVariable(e.Var, "LIST<RELATIONSHIP>", variable); err != nil {
+				if !(quantifiedIteration && variable.kind == "list" && variable.groupElement == "rel") {
+					expected := "RELATIONSHIP"
+					if e.VarLength {
+						expected = "LIST<RELATIONSHIP>"
+					}
+					if err := s.checkPatternVariable(e.Var, expected, variable); err != nil {
 						return err
 					}
 				}
@@ -1565,7 +1555,7 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 	}
 	if p.PathVar != "" {
 		if s.has(p.PathVar) {
-			return fmt.Errorf("cypher: path variable %q already declared", p.PathVar)
+			return wrongVariable(p.PathVar, lastUse)
 		}
 		s.vars[p.PathVar] = semVar{kind: "path"}
 	}

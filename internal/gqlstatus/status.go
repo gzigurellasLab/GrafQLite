@@ -68,6 +68,8 @@ var conditions = map[string]condition{
 	"42N25": {syntax, "missing YIELD", "Procedure call inside a query does not support naming results implicitly. Use YIELD instead. Available output columns are: %s."},
 	"42N36": {syntax, "procedure call without parentheses", "Procedure call is missing parentheses."},
 	"42N50": {syntax, "procedure return column not defined", "The procedure return column '%s' is not defined for this procedure. Available output columns are: %s. Verify that the spelling is correct."},
+	"42N29": {syntax, "unsupported variable introduction in pattern expression", "Pattern expressions are not allowed to introduce new variables: `%s`."},
+	"42N78": {syntax, "invalid creation or modification of a bound node", "Node `%s` has already been bound and cannot be modified by the %s clause."},
 	"42N59": {syntax, "variable already defined", "Variable `%s` already declared."},
 	"42I79": {syntax, "invalid reference in aggregate expression", "Aggregation in subclause expression is not allowed to reference variables declared in the same clause: `%s`."},
 	"42N44": {syntax, "inaccessible variable", "It is not possible to access the variable `%s` declared before the %s clause when using %s."},

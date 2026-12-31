@@ -31,6 +31,8 @@ type placedError struct {
 	// fromStart is set if the error is at the start of the expression, and not at
 	// its operator.
 	fromStart bool
+	variable  string // the variable that a pattern cannot use, see locateVariable
+	use       variablePlace
 }
 
 func (e *placedError) Error() string { return "cypher: " + e.message }
