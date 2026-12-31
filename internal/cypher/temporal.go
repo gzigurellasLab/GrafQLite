@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 )
 
@@ -79,6 +80,36 @@ func compareTemporalOrder(left, right any) (int, bool) {
 		cmp.Compare(leftOffset, rightOffset),
 		cmp.Compare(zoneName(l), zoneName(r)),
 	), true
+}
+
+// temporalPredicate compares two temporal values of the same type. Of other
+// values, none is before or after another, and no two are the same.
+func temporalPredicate(operator string, left, right any) any {
+	if left == nil || right == nil {
+		return nil
+	}
+	operator, negated := strings.CutPrefix(strings.TrimPrefix(operator, "IS "), "NOT ")
+	order, comparable := compareTemporalOrder(left, right)
+	result := false
+	switch operator {
+	case "SAME REPRESENTATION":
+		result = comparable && order == 0
+	default:
+		if !comparable && operator != "SAME INSTANT" {
+			return nil
+		}
+		l, _ := comparableTime(left)
+		r, _ := comparableTime(right)
+		switch operator {
+		case "BEFORE":
+			result = l.Before(r)
+		case "AFTER":
+			result = l.After(r)
+		case "SAME INSTANT":
+			result = comparable && l.Equal(r)
+		}
+	}
+	return result != negated
 }
 
 // comparableTime returns only what belongs to the value. The stored time can

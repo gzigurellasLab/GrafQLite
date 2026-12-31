@@ -140,7 +140,8 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 	case BinExpr:
 		operator := strings.ToUpper(value.Op)
 		switch operator {
-		case "=", "<>", "!=", "<", "<=", ">", ">=", "IN", "AND", "OR", "XOR", "IS", "IS NOT", "IS NORMALIZED", "IS NOT NORMALIZED", "IS LABELED", "IS NOT LABELED", "STARTS WITH", "ENDS WITH", "CONTAINS", "=~", "IS NULL", "IS NOT NULL":
+		case "=", "<>", "!=", "<", "<=", ">", ">=", "IN", "AND", "OR", "XOR", "IS", "IS NOT", "IS NORMALIZED", "IS NOT NORMALIZED", "IS LABELED", "IS NOT LABELED", "STARTS WITH", "ENDS WITH", "CONTAINS", "=~", "IS NULL", "IS NOT NULL",
+			"IS BEFORE", "IS NOT BEFORE", "IS AFTER", "IS NOT AFTER", "IS SAME INSTANT", "IS NOT SAME INSTANT", "IS SAME REPRESENTATION", "IS NOT SAME REPRESENTATION":
 			return "BOOLEAN"
 		}
 		return inferOperatorType(scope, operator, inferStaticCypherType(scope, value.L), inferStaticCypherType(scope, value.R))
