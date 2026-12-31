@@ -26,7 +26,7 @@ func (e *placedError) locateName(src string, check func([]token) error) {
 	if err != nil {
 		return
 	}
-	const other = "\x00"
+	const other = "\x01"
 	tried := 0
 	for i, t := range tokens {
 		length := qualifiedName(tokens[i:], e.name)
@@ -54,7 +54,7 @@ func (e *placedError) locateName(src string, check func([]token) error) {
 // tokens start with it, or 0.
 func qualifiedName(tokens []token, name string) int {
 	for i := 0; i+1 < len(tokens); i += 2 {
-		text := tokens[i].text
+		text := variableName(tokens[i])
 		if tokens[i].kind != tIdent && tokens[i].kind != tKeyword || len(text) > len(name) || !strings.EqualFold(name[:len(text)], text) {
 			return 0
 		}

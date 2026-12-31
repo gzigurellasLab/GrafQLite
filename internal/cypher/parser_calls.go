@@ -70,7 +70,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 				if err != nil {
 					return nil, err
 				}
-				scope = appendUniqueColumn(scope, name)
+				scope = appendUniqueColumn(scope, variableName(token{kind: tIdent, text: name}))
 				if !p.at(tComma) {
 					break
 				}

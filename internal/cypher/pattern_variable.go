@@ -90,7 +90,7 @@ func (e *placedError) locateVariable(src string, check func([]token) error) {
 	}
 	var uses []int
 	for i, t := range tokens {
-		if (t.kind == tIdent || t.kind == tKeyword) && t.text == e.variable {
+		if (t.kind == tIdent || t.kind == tKeyword) && variableName(t) == e.variable {
 			uses = append(uses, i)
 		}
 	}
