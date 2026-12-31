@@ -291,8 +291,8 @@ func analyzeClause(s *semScope, c Clause) error {
 			if it.Kind != SetAddLabels {
 				// A pattern expression is not allowed on the right-hand side
 				// of a SET assignment.
-				if hasPatternExpr(it.Value) {
-					return fmt.Errorf("cypher: a pattern cannot be used on the right-hand side of SET")
+				if pattern := patternIn(it.Value); pattern != nil {
+					return patternAsValue(pattern)
 				}
 				if err := checkExpr(s, it.Value); err != nil {
 					return err

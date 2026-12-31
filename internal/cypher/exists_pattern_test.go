@@ -29,7 +29,7 @@ func TestExistsFunctionMatchesThePattern(t *testing.T) {
 func TestExistsFunctionAcceptsOnlyPatterns(t *testing.T) {
 	for query, want := range map[string]string{
 		`MATCH (n) WHERE exists(n.x) RETURN n`:    "Please use `variable.property IS NOT NULL` instead",
-		`MATCH (n) WHERE exists(n['x']) RETURN n`: "Argument to exists(...) is not a pattern",
+		`MATCH (n) WHERE exists(n['x']) RETURN n`: "Please use `variable.property IS NOT NULL` instead",
 		`MATCH (n) RETURN exists((n))`:            "Argument to exists(...) is not a pattern",
 		`RETURN exists(null)`:                     "Argument to exists(...) is not a pattern",
 	} {

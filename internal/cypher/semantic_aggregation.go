@@ -41,20 +41,21 @@ func exprChildren(e Expr, f func(Expr)) {
 	}
 }
 
-// hasPatternExpr reports whether e contains a pattern expression anywhere.
-func hasPatternExpr(e Expr) bool {
-	found := false
+// patternIn returns the first pattern in an expression that is used as a value.
+func patternIn(e Expr) (pattern Expr) {
 	walk(e, func(x Expr) bool {
 		switch x.(type) {
 		case ExistsExpr:
 			return false // exists(pattern) is an ordinary boolean
 		case PatternExpr:
-			found = true
+			if pattern == nil {
+				pattern = x
+			}
 			return false
 		}
 		return true
 	})
-	return found
+	return pattern
 }
 
 // hasAggregateNoSubquery reports whether e contains an aggregate call,

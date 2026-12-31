@@ -450,7 +450,7 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 	if v.Name == "size" {
 		for _, a := range v.Args {
 			if _, ok := a.(PatternExpr); ok {
-				return fmt.Errorf("cypher: size() does not accept a pattern argument")
+				return patternInSize(a)
 			}
 		}
 	}

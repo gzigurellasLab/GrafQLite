@@ -72,7 +72,8 @@ func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query
 	return readClauses(src, toks, expressions, nil)
 }
 
-func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (*Query, error) {
+func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
+	defer func() { placeIn(err, src) }()
 	p := &parser{expressions: expressions, clauseStarts: clauses, toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
 	query, err := p.parseQuery()
 	if err != nil {
@@ -85,7 +86,6 @@ func readClauses(src string, toks []token, expressions *[]expressionRead, clause
 		return nil, err
 	}
 	if p.wrongParameterMap != nil {
-		placeIn(p.wrongParameterMap, src)
 		return nil, p.wrongParameterMap
 	}
 	query.parameters, query.searches = parameterNames(toks), p.searches

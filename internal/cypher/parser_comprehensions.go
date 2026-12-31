@@ -55,7 +55,7 @@ func (p *parser) tryPatternPredicate() (Expr, bool) {
 		p.pos, p.names, p.wrongParameterMap = start, p.names[:names], wrongMap
 		return nil, false
 	}
-	return PatternExpr{Pattern: pattern}, true
+	return p.readExpression(start, start, PatternExpr{Pattern: pattern}), true
 }
 
 // parseSubquery parses EXISTS { clauses } / COUNT { clauses }. The '{' is
@@ -106,6 +106,7 @@ func (p *parser) atGraphPattern() bool {
 // parseReduce parses reduce(acc = init, x IN list | expr). The opening '('
 // has already been consumed.
 func (p *parser) parseReduce() (Expr, error) {
+	start := p.sourceOffset(p.pos - 2)
 	acc, err := p.expectVariable()
 	if err != nil {
 		return nil, err
@@ -130,6 +131,9 @@ func (p *parser) parseReduce() (Expr, error) {
 	list, err := p.parseExpr()
 	if err != nil {
 		return nil, err
+	}
+	if p.at(tRParen) {
+		return nil, errorAt(start, "42N41", nil, "reduce(...) requires '| expression' (an accumulation expression)")
 	}
 	if _, err := p.expect(tPipe, "'|'"); err != nil {
 		return nil, err

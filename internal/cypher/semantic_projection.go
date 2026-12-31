@@ -113,7 +113,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 	for _, it := range p.Items {
 		// Pattern expressions are not allowed as projection items.
 		if _, ok := it.Expr.(PatternExpr); ok {
-			return fmt.Errorf("cypher: a pattern cannot be used in a RETURN/WITH projection")
+			return patternAsValue(it.Expr)
 		}
 		if err := checkAggregating(s, it.Expr); err != nil {
 			return err
