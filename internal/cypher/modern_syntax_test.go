@@ -5714,7 +5714,7 @@ func TestFunctionCatalogIncludesExistsAndDeprecatesID(t *testing.T) {
 		t.Fatal("graph.propertiesByName() accepted a non-string name")
 	}
 	for _, query := range []string{`RETURN graph.byName('analytics')`, `RETURN graph.byElementId('gql1:YW5hbHl0aWNz:42')`} {
-		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "only supported in a USE clause") {
+		if _, err := Exec(graph.New(), mustParse(t, query)); err == nil || !strings.Contains(err.Error(), "is only allowed at the first position of a USE clause") {
 			t.Errorf("graph reference escaped the USE-only restriction: query=%q err=%v", query, err)
 		}
 	}

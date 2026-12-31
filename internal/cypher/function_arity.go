@@ -32,6 +32,8 @@ func checkArgumentCount(s *semScope, call CallExpr) error {
 		return nil
 	case len(call.Args) < arity.min, len(call.Args) > arity.max:
 		return arity.wrongArgumentCount(call)
+	case isGraphReference(call):
+		return &placedError{place: place{offset: -1}, about: call, code: "42N75", args: []any{arity.name}, message: "`" + arity.name + "` is only allowed at the first position of a USE clause."}
 	default:
 		return nil
 	}

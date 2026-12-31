@@ -3,6 +3,8 @@ package cypher
 import (
 	"slices"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // parseUse parses what follows USE: a graph, which GRAPH can precede and
@@ -58,6 +60,82 @@ func SplitUse(query string) (before string, use UseClause, after string, found b
 // Database returns the name of the graph.
 func (c UseClause) Database(params Params) (string, error) {
 	return resolveUseExpression(c.Graph, params)
+}
+
+func isGraphReference(call CallExpr) bool {
+	return strings.EqualFold(call.Name, "graph.byName") || strings.EqualFold(call.Name, "graph.byElementId")
+}
+
+func resolveUseExpression(expression Expr, params Params) (string, error) {
+	return resolveUseExpressionForRow(expression, params, nil)
+}
+
+// resolveUseExpressionForRow returns the name of the graph in a USE clause. In
+// a subquery it can come from a variable.
+func resolveUseExpressionForRow(expression Expr, params Params, bindings map[string]any) (string, error) {
+	switch graph := expression.(type) {
+	case VarExpr:
+		if value, exists := bindings[graph.Name]; exists {
+			return graphName(value)
+		}
+		return graph.Name, nil
+	case LitExpr:
+		return graphName(graph.Val)
+	case ParamExpr:
+		value, ok := params[graph.Name]
+		if !ok {
+			return "", NewMissingParameterError(params, graph.Name)
+		}
+		return graphName(value)
+	case PropExpr:
+		if path, ok := dottedName(graph); ok {
+			return path, nil
+		}
+	case CallExpr:
+		if isGraphReference(graph) {
+			return callGraphReference(graph, params, bindings)
+		}
+	}
+	return "", &placedError{place: place{offset: -1}, about: expression, code: "42N72", message: "Not the name of a graph: " + exprText(expression)}
+}
+
+func dottedName(expression Expr) (string, bool) {
+	switch name := expression.(type) {
+	case VarExpr:
+		return name.Name, true
+	case PropExpr:
+		target, ok := dottedName(name.Target)
+		return target + "." + name.Key, ok
+	}
+	return "", false
+}
+
+func callGraphReference(call CallExpr, params Params, bindings map[string]any) (string, error) {
+	if len(call.Args) != 1 {
+		arity, _ := arityOf(strings.ToLower(call.Name), true)
+		return "", arity.wrongArgumentCount(call)
+	}
+	value, err := evalExpr(row(bindings), NewEvalCtx(graph.New(), params), call.Args[0])
+	if err != nil {
+		return "", err
+	}
+	argument, err := graphName(value)
+	if err != nil || strings.EqualFold(call.Name, "graph.byName") {
+		return argument, err
+	}
+	name, ok := databaseFromElementID(argument)
+	if !ok {
+		return "", &GraphNotFoundError{Name: argument, isElementID: true}
+	}
+	return name, nil
+}
+
+func graphName(value any) (string, error) {
+	name, ok := value.(string)
+	if !ok {
+		return "", wrongValueType(value, "STRING", "The name of a graph must be a string, but was %s", literalText(value))
+	}
+	return name, nil
 }
 
 // checkUnionGraphs checks the USE of the later parts of a UNION, if the first

@@ -283,7 +283,7 @@ func TestNestedUseMaySelectOnlyTheResolvedDatabaseWithoutRouter(t *testing.T) {
 			name:      "invalid database parameter",
 			query:     `CYPHER 25 CALL { USE $database RETURN 1 AS value } RETURN value`,
 			params:    Params{ResolvedDatabaseParam: "neo4j", "database": int64(1)},
-			wantError: "USE parameter $database",
+			wantError: "The name of a graph must be a string, but was 1",
 		},
 		{
 			name:      "no pinned database",

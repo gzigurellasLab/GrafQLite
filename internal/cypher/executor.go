@@ -68,67 +68,6 @@ func ResolveUseDatabase(q *Query, params Params) (database string, selected bool
 	return database, selected, nil
 }
 
-func resolveUseExpression(expression Expr, params Params) (string, error) {
-	switch value := expression.(type) {
-	case VarExpr:
-		return value.Name, nil
-	case LitExpr:
-		name, ok := value.Val.(string)
-		if ok && strings.TrimSpace(name) != "" {
-			return name, nil
-		}
-	case ParamExpr:
-		name, ok := params[value.Name].(string)
-		if ok && strings.TrimSpace(name) != "" {
-			return name, nil
-		}
-		return "", fmt.Errorf("cypher: USE parameter $%s must resolve to a non-empty string", value.Name)
-	case PropExpr:
-		if namespace, ok := value.Target.(VarExpr); ok {
-			return namespace.Name + "." + value.Key, nil
-		}
-	case CallExpr:
-		if strings.EqualFold(value.Name, "graph.byName") || strings.EqualFold(value.Name, "graph.byElementId") {
-			return resolveUseExpressionForRow(expression, params, nil)
-		}
-	}
-	return "", fmt.Errorf("cypher: USE requires a database name or string parameter")
-}
-
-func resolveUseExpressionForRow(expression Expr, params Params, bindings map[string]any) (string, error) {
-	if call, ok := expression.(CallExpr); ok && (strings.EqualFold(call.Name, "graph.byName") || strings.EqualFold(call.Name, "graph.byElementId")) {
-		if len(call.Args) != 1 {
-			return "", fmt.Errorf("cypher: %s() in USE requires one argument", call.Name)
-		}
-		value, err := evalExpr(row(bindings), NewEvalCtx(graph.New(), params), call.Args[0])
-		if err != nil {
-			return "", err
-		}
-		input, ok := value.(string)
-		if !ok || strings.TrimSpace(input) == "" {
-			return "", fmt.Errorf("cypher: %s() in USE requires a non-empty string", call.Name)
-		}
-		if strings.EqualFold(call.Name, "graph.byName") {
-			return input, nil
-		}
-		name, ok := databaseFromElementID(input)
-		if !ok {
-			return "", fmt.Errorf("cypher: graph.byElementId() cannot resolve element id %q", input)
-		}
-		return name, nil
-	}
-	if variable, ok := expression.(VarExpr); ok && bindings != nil {
-		if value, exists := bindings[variable.Name]; exists {
-			name, ok := value.(string)
-			if !ok || strings.TrimSpace(name) == "" {
-				return "", fmt.Errorf("cypher: USE variable %q must resolve to a non-empty string", variable.Name)
-			}
-			return name, nil
-		}
-	}
-	return resolveUseExpression(expression, params)
-}
-
 type Result struct {
 	Columns              []string
 	Rows                 [][]any
