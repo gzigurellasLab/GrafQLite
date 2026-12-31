@@ -220,3 +220,26 @@ test('disables mutations and blocks write queries for a read-only database', asy
   await expect(page.locator('.status')).toHaveText('Read-only database: write queries are disabled.');
   expect(mutationRequests).toBe(0);
 });
+
+test('loads nothing from other servers', async ({ page, baseURL }) => {
+  const others = [];
+  const refused = [];
+  page.on('request', (request) => {
+    if (!request.url().startsWith(baseURL) && !/^(data|blob):/.test(request.url())) others.push(request.url());
+  });
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) refused.push(message.text());
+  });
+  await page.reload();
+  await expect(page.locator('.node-table')).toBeVisible();
+  await page.locator('.node-table tbody tr').first().click();
+  await expect(page.locator('.graph-node').first()).toBeVisible();
+  await page.locator('.locale-trigger').click();
+  const flags = page.locator('.locale-menu .locale-flag');
+  await expect(flags).toHaveCount(2);
+  for (const flag of await flags.all()) {
+    await expect.poll(() => flag.evaluate((image) => 'naturalWidth' in image && image.naturalWidth)).toBeGreaterThan(0);
+  }
+  expect(others).toEqual([]);
+  expect(refused).toEqual([]);
+});

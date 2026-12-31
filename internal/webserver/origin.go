@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// ownContent lets a page load only what this server sends, and pictures that
+// are a part of the page. React sets styles in the elements.
+const ownContent = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
 // localOnly refuses the requests that the pages of other sites make in the
 // browser of the user. The editor has no login, so such a page could otherwise
 // read and change the database:
@@ -18,6 +22,7 @@ func localOnly(editor http.Handler) http.Handler {
 	origins := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", ownContent)
 		if !isLoopback(r.Host) {
 			writeError(w, http.StatusForbidden, fmt.Errorf("the web editor answers only to localhost and loopback addresses, not to %q", r.Host))
 			return
