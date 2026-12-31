@@ -30,6 +30,9 @@ Therefore:
   for a last record in which a whole 4 KiB page, or the part of one that belongs
   to the record, reads as zeros: a loss of power can leave the new size of a file
   without its data.
+- A bad record counts as cut off only if no valid record follows it and it is not
+  a snapshot. Otherwise opening fails and does not change the file. Damage in the
+  length of the very last record looks like a write that was cut off.
 - CRC/magic corruption, malformed mutation payloads, invalid record kinds, and
   corruption in an older WAL segment fail closed.
 - Snapshot replacement is temporary-file write, file `fsync`, atomic rename,

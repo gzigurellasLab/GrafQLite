@@ -447,7 +447,7 @@ func readFramesRecoverable(f *os.File, allowTornTail bool) ([]Frame, int64, erro
 		remaining := size - cursor
 		if remaining < int64(header) {
 			if allowTornTail {
-				return out, cursor, nil
+				return out, cursor, cutOff(f, cursor, size)
 			}
 			return nil, cursor, fmt.Errorf("truncated header at offset %d", cursor)
 		}
@@ -464,14 +464,16 @@ func readFramesRecoverable(f *os.File, allowTornTail bool) ([]Frame, int64, erro
 			return LostWrite(f, cursor, int64(header), cursor+frameSize, size)
 		}
 		if !bytes.Equal(hdr[:len(magic)], magicBytes()) {
-			if lost, err := lost(); err != nil || lost {
-				return out, cursor, err
+			if lost, err := lost(); err != nil {
+				return nil, cursor, err
+			} else if lost {
+				return out, cursor, cutOff(f, cursor, size)
 			}
 			return nil, cursor, fmt.Errorf("invalid magic at offset %d", cursor)
 		}
 		if cursor+frameSize > size {
 			if allowTornTail {
-				return out, cursor, nil
+				return out, cursor, cutOff(f, cursor, size)
 			}
 			return nil, cursor, fmt.Errorf("truncated frame at offset %d", cursor)
 		}
@@ -483,8 +485,10 @@ func readFramesRecoverable(f *os.File, allowTornTail bool) ([]Frame, int64, erro
 		stored := binary.BigEndian.Uint32(body[frameSize-trailer:])
 		calculated := crc32.ChecksumIEEE(body[:frameSize-trailer])
 		if stored != calculated {
-			if lost, err := lost(); err != nil || lost {
-				return out, cursor, err
+			if lost, err := lost(); err != nil {
+				return nil, cursor, err
+			} else if lost {
+				return out, cursor, cutOff(f, cursor, size)
 			}
 			return nil, cursor, fmt.Errorf("checksum mismatch at offset %d", cursor)
 		}
@@ -495,6 +499,31 @@ func readFramesRecoverable(f *os.File, allowTornTail bool) ([]Frame, int64, erro
 		cursor += frameSize
 	}
 	return out, cursor, nil
+}
+
+// cutOff returns an error if a valid frame follows the bad one at offset.
+// Nothing is written behind a frame that is not confirmed, so the bad one is
+// then not a write that was cut off.
+func cutOff(f *os.File, offset, size int64) error {
+	rest := make([]byte, size-offset)
+	if _, err := f.ReadAt(rest, offset); err != nil {
+		return fmt.Errorf("read tail: %w", err)
+	}
+	for at := 1; ; at++ {
+		next := bytes.Index(rest[at:], magicBytes())
+		if next < 0 {
+			return nil
+		}
+		at += next
+		frame := rest[at:]
+		if len(frame) < header+trailer {
+			return nil
+		}
+		end := int64(header) + int64(binary.BigEndian.Uint32(frame[len(magic)+8:]))
+		if end+trailer <= int64(len(frame)) && crc32.ChecksumIEEE(frame[:end]) == binary.BigEndian.Uint32(frame[end:]) {
+			return fmt.Errorf("damaged frame at offset %d, before the valid one at %d", offset, offset+int64(at))
+		}
+	}
 }
 
 // endOfLastCompleteFrame returns the file offset just past the last complete valid frame.
