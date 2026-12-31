@@ -1527,6 +1527,9 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 			rules = append(rules, endpointRule)
 		}
 	}
+	if len(rules) == 0 && hasReadRole(cs) && !s.anyDenied("public") {
+		return nil, nil // the user reads everything
+	}
 	queryParams := make(cypher.Params, len(params))
 	for key, value := range params {
 		if key != cypher.EntityAccessFilterParam && key != cypher.EntityPropertyAccessFilterParam {
@@ -2687,19 +2690,19 @@ func deniedGraphReadIsPropertyMask(requirement privilegeRequirement) bool {
 	return strings.EqualFold(requirement.Scope, "GRAPH") && strings.EqualFold(requirement.Action, "READ")
 }
 
+// anyDenied reports whether a privilege of the roles denies something.
+func (s *Server) anyDenied(roles ...string) bool {
+	s.usersMu.RLock()
+	defer s.usersMu.RUnlock()
+	return slices.ContainsFunc(roles, func(role string) bool {
+		return slices.ContainsFunc(s.rolePrivileges[strings.ToLower(role)], func(privilege Privilege) bool { return privilege.Effect == "DENY" })
+	})
+}
+
 // writesAnything reports whether the user may write every label, type and
 // property, so that the names in a query do not matter.
 func (s *Server) writesAnything(cs *connState) bool {
-	s.usersMu.RLock()
-	defer s.usersMu.RUnlock()
-	for _, role := range append([]string{"public"}, cs.roles...) {
-		for _, privilege := range s.rolePrivileges[strings.ToLower(role)] {
-			if privilege.Effect == "DENY" {
-				return false
-			}
-		}
-	}
-	return slices.ContainsFunc(cs.roles, func(role string) bool {
+	return !s.anyDenied(append([]string{"public"}, cs.roles...)...) && slices.ContainsFunc(cs.roles, func(role string) bool {
 		role = strings.ToLower(role)
 		return role == "admin" || role == "architect" || role == "publisher"
 	})

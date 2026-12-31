@@ -58,3 +58,34 @@ func runQueryOn(t *testing.T, database *db.DB, query string) {
 		t.Fatal(err)
 	}
 }
+
+// A filter runs at each read of a property, so users that read everything must
+// not have one.
+func TestOnlyRestrictedUsersHavePropertyFilter(t *testing.T) {
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	server := NewServerWithUsers(database, "test", nil)
+	deny := Privilege{Effect: "DENY", Action: "READ", Scope: "GRAPH", Graph: "*", EntityKind: "NODE", Properties: []string{"secret"}}
+	for _, test := range []struct {
+		roles      []string
+		privileges map[string][]Privilege
+		filtered   bool
+	}{
+		{[]string{"reader"}, nil, false},
+		{[]string{"admin"}, nil, false},
+		{[]string{"publisher", "extra"}, map[string][]Privilege{"extra": {{Effect: "GRANT", Action: "WRITE", Scope: "GRAPH", Graph: "*"}}}, false},
+		{[]string{"reader", "extra"}, map[string][]Privilege{"extra": {deny}}, true},
+		{[]string{"reader"}, map[string][]Privilege{"public": {deny}}, true},
+		{nil, nil, true},
+		{[]string{"extra"}, nil, true},
+	} {
+		server.rolePrivileges = test.privileges
+		filter, err := server.entityPropertyAccessFilter(&connState{database: "gql", principal: "alice", roles: test.roles}, "gql", nil)
+		if err != nil || (filter != nil) != test.filtered {
+			t.Errorf("roles %v with %v: has a filter: %v, want %v; %v", test.roles, test.privileges, filter != nil, test.filtered, err)
+		}
+	}
+}
