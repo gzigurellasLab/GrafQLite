@@ -27,14 +27,32 @@ func checkProcedureArguments(s *semScope, call CallClause) error {
 	}
 	for i, argument := range call.Args {
 		accepted := procedure.Args[i].acceptedType()
-		if displayStaticType(accepted) == "" {
+		if displayStaticType(accepted) == "" || accepted == "INTEGER" && inferStaticCypherType(s, argument) == "FLOAT" && canBeInteger(s, argument) {
 			continue
 		}
-		if err := checkStaticType(s, argument, accepted); err != nil {
+		types := []string{accepted}
+		if accepted == "MAP" {
+			types = append(types, "NODE", "RELATIONSHIP")
+		}
+		if err := checkStaticType(s, argument, types...); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// canBeInteger reports whether a FLOAT expression can stand for an INTEGER
+// argument, which then loses its decimal places. Cypher 5 rejects only numbers
+// and arithmetic in the call itself.
+func canBeInteger(s *semScope, expression Expr) bool {
+	if strings.HasPrefix(s.cypherVersion, "25") {
+		return false
+	}
+	switch expression.(type) {
+	case LitExpr, UnExpr, BinExpr:
+		return false
+	}
+	return true
 }
 
 // procedureArguments returns the values that a call passes to its procedure. A
@@ -48,6 +66,8 @@ func procedureArguments(input row, ctx *EvalCtx, call CallClause, params Params)
 			switch {
 			case supplied && !procedureArgumentAccepts(argument, value):
 				return nil, coercionError(argument, value)
+			case supplied:
+				value = coerceArgument(argument, value)
 			case !supplied && !argument.Optional:
 				return nil, NewMissingParameterError(params, argument.Name)
 			case !supplied:
@@ -69,13 +89,23 @@ func procedureArguments(input row, ctx *EvalCtx, call CallClause, params Params)
 			}
 			return nil, coercionError(argument, value)
 		}
-		values[i] = value
+		values[i] = coerceArgument(procedure.Args[i], value)
 	}
 	return values, nil
 }
 
 func coercionError(argument ProcParam, value any) error {
-	return typeError("cannot convert a value of type %s to %s, the type of the argument %s", labelPredicateValueType(value), staticTypeNames(argument.acceptedType()), argument.Name)
+	text, want := ValueText(value), staticTypeNames(argument.acceptedType())
+	return describeError(typeError("Can't coerce `%s` to %s", text, want), "22G03", "22N37", text, want)
+}
+
+// coerceArgument returns the integer part of a FLOAT for an INTEGER argument, and other
+// values as they are.
+func coerceArgument(argument ProcParam, value any) any {
+	if number, ok := wholeNumber(value); ok && argument.acceptedType() == "INTEGER" {
+		return number
+	}
+	return value
 }
 
 func procedureArgumentAccepts(argument ProcParam, value any) bool {
@@ -85,7 +115,11 @@ func procedureArgumentAccepts(argument ProcParam, value any) bool {
 	ok := true
 	switch argument.acceptedType() {
 	case "INTEGER", "FLOAT", "NUMBER":
-		_, ok = asFloat(value)
+		switch value.(type) {
+		case int64, float64:
+		default:
+			ok = false
+		}
 	case "STRING":
 		_, ok = value.(string)
 	case "BOOLEAN":
