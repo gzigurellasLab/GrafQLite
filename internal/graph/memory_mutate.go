@@ -35,7 +35,6 @@ func (s *InMemoryStorage) AdoptNode(id uint64, labels []string, props Properties
 	}
 	s.nodeIndex.addAll(labels, node.Props, id)
 	s.nextNodeID = max(s.nextNodeID, id+1)
-	s.forgetNodeSearches()
 	return nil
 }
 
@@ -76,7 +75,6 @@ func (s *InMemoryStorage) AdoptRel(id uint64, typ string, start, end uint64, pro
 	s.byType.writable(typ, newIDs).Insert(id)
 	s.relIndex.addAll([]string{typ}, relationship.Props, id)
 	s.nextRelID = max(s.nextRelID, id+1)
-	s.forgetRelSearches()
 	return nil
 }
 
@@ -117,7 +115,6 @@ func (s *InMemoryStorage) SetNodeProp(id uint64, key string, val any) error {
 	s.nodeIndex.remove(n.Labels, key, n.Props[key], id)
 	n.Props[key] = val
 	s.nodeIndex.add(n.Labels, key, val, id)
-	s.forgetNodeSearches()
 	return nil
 }
 
@@ -125,7 +122,6 @@ func (s *InMemoryStorage) RemoveNodeProp(id uint64, key string) {
 	if n := s.writableNode(id); n != nil {
 		s.nodeIndex.remove(n.Labels, key, n.Props[key], id)
 		delete(n.Props, key)
-		s.forgetNodeSearches()
 	}
 }
 
@@ -142,7 +138,6 @@ func (s *InMemoryStorage) ReplaceNodeProps(id uint64, props Properties) error {
 		n.Props = Properties{}
 	}
 	s.nodeIndex.addAll(n.Labels, n.Props, id)
-	s.forgetNodeSearches()
 	return nil
 }
 
@@ -157,7 +152,6 @@ func (s *InMemoryStorage) AddNodeLabel(id uint64, label string) {
 	n.Labels = append(n.Labels, label)
 	s.byLabel.writable(label, newIDs).Insert(id)
 	s.nodeIndex.addAll([]string{label}, n.Props, id)
-	s.forgetNodeSearches()
 }
 
 func (s *InMemoryStorage) RemoveNodeLabel(id uint64, label string) {
@@ -169,7 +163,6 @@ func (s *InMemoryStorage) RemoveNodeLabel(id uint64, label string) {
 	s.byLabel.writable(label, newIDs).Delete(id)
 	s.byLabel.dropEmpty(label)
 	s.nodeIndex.removeAll([]string{label}, n.Props, id)
-	s.forgetNodeSearches()
 }
 
 // --- Relationship property mutators --------------------------------------
@@ -192,7 +185,6 @@ func (s *InMemoryStorage) SetRelProp(id uint64, key string, val any) error {
 	s.relIndex.remove([]string{r.Type}, key, r.Props[key], id)
 	r.Props[key] = val
 	s.relIndex.add([]string{r.Type}, key, val, id)
-	s.forgetRelSearches()
 	return nil
 }
 
@@ -200,7 +192,6 @@ func (s *InMemoryStorage) RemoveRelProp(id uint64, key string) {
 	if r := s.writableRel(id); r != nil {
 		s.relIndex.remove([]string{r.Type}, key, r.Props[key], id)
 		delete(r.Props, key)
-		s.forgetRelSearches()
 	}
 }
 
@@ -217,7 +208,6 @@ func (s *InMemoryStorage) ReplaceRelProps(id uint64, props Properties) error {
 		r.Props = Properties{}
 	}
 	s.relIndex.addAll([]string{r.Type}, r.Props, id)
-	s.forgetRelSearches()
 	return nil
 }
 
@@ -231,7 +221,6 @@ func (s *InMemoryStorage) DeleteRel(id uint64) {
 	r.Deleted = true // held references now surface a deleted-entity error on access
 	s.unlistRel(r)
 	s.rels.remove(id)
-	s.forgetRelSearches()
 }
 
 func (s *InMemoryStorage) DeleteNode(id uint64, detach bool) error {
@@ -253,7 +242,6 @@ func (s *InMemoryStorage) DeleteNode(id uint64, detach bool) error {
 	s.unlistNode(n)
 	s.nodes.remove(id)
 	s.DeleteVector(id) // cascade: dropping a node also drops its vector entity
-	s.forgetNodeSearches()
 	return nil
 }
 
@@ -314,9 +302,3 @@ func cloneProps(p Properties) Properties {
 	}
 	return cp
 }
-
-// forgetNodeSearches drops the text and point indexes, which the next search
-// builds again.
-func (s *InMemoryStorage) forgetNodeSearches() { s.textNodes, s.spatialNodeIndex = nil, nil }
-
-func (s *InMemoryStorage) forgetRelSearches() { s.textRels, s.spatialRelIndex = nil, nil }

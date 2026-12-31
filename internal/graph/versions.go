@@ -196,8 +196,6 @@ func (s *InMemoryStorage) Clone() StorageEngine {
 		stats:          s.stats,
 		nodeIndex:      s.nodeIndex.share(),
 		relIndex:       s.relIndex.share(),
-		textIndexMu:    &sync.Mutex{},
-		spatialMu:      &sync.Mutex{},
 	}
 }
 
@@ -211,7 +209,9 @@ func (s *InMemoryStorage) Publish() {
 	s.buildRelIndex()
 	s.nodes.publish()
 	s.rels.publish()
-	s.byLabel.own, s.byType.own, s.nodeIndex.own, s.relIndex.own = nil, nil, nil, nil
+	s.byLabel.own, s.byType.own = nil, nil
+	s.nodeIndex.publish()
+	s.relIndex.publish()
 	s.changedVectors = &btree.Set[uint64]{}
 	s.origin, s.published = new(int), true
 }
