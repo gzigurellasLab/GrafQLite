@@ -8658,7 +8658,7 @@ fields, escapes, unterminated sections, and duration component selection;
 `formatInstantPattern`, `formatDurationPattern`, `formatPatternHasAny`, and the
 shared literal scanner each reach 100% focused statement coverage. The
 single-file regression stores DATE and DURATION properties, then verifies the
-formats before and after close/reopen (`TestSingleFileFormatDoubleQuotedLiteralsSurviveReopen`).
+formats before and after close/reopen (`TestSingleFileFormatQuotedLiteralsSurviveReopen`).
 `cypher25_syntax_parity.py` now includes matching live-differential cases, but
 they have not been run against Neo4j in this increment; external parity remains
 unverified.

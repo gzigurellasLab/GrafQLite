@@ -4935,7 +4935,7 @@ func TestSingleFileRowBoundDynamicRelationshipTypeLookupSurvivesReopen(t *testin
 	assertLookup(reopened)
 }
 
-func TestSingleFileFormatDoubleQuotedLiteralsSurviveReopen(t *testing.T) {
+func TestSingleFileFormatQuotedLiteralsSurviveReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "format-double-quoted-literals.gqlite")
 	database, err := OpenSingleFile(path)
 	if err != nil {
@@ -4950,16 +4950,16 @@ func TestSingleFileFormatDoubleQuotedLiteralsSurviveReopen(t *testing.T) {
 	})`); err != nil {
 		t.Fatalf("create temporal values in standalone file: %v", err)
 	}
-	query := `CYPHER 25 MATCH (n:PatternFormatting) RETURN format(n.when, '"year" yyyy "month" MM'), format(n.span, "'years' M"), format(n.when, '"day ""quoted"""'), format(n.instant, "yyyy-MM-dd['T'HH:mm[:ss]]"), format(n.when, "yyyy-MM-dd['T'HH:mm]"), format(n.local_time, 'HH:mm[XXX]'), format(n.zoned_time, 'HH:mm[XXX]')`
+	query := `CYPHER 25 MATCH (n:PatternFormatting) RETURN format(n.when, "'year' yyyy 'month' MM"), format(n.span, "'years' M"), format(n.when, "'day ''quoted'''"), format(n.instant, "yyyy-MM-dd['T'HH:mm[:ss]]"), format(n.when, "yyyy-MM-dd['T'HH:mm]"), format(n.local_time, 'HH:mm[XXX]'), format(n.zoned_time, 'HH:mm[XXX]')`
 	assertFormats := func(db *DB) {
 		t.Helper()
 		result, err := db.Query(query)
 		if err != nil {
-			t.Fatalf("format double-quoted temporal literals on single file: %v", err)
+			t.Fatalf("format quoted temporal literals on single file: %v", err)
 		}
-		want := [][]any{{"year 2024 month 01", "years 16", `day "quoted"`, "2024-01-02T03:04:05", "2024-01-02", "03:04", "03:04Z"}}
+		want := [][]any{{"year 2024 month 01", "years 16", `day 'quoted'`, "2024-01-02T03:04:05", "2024-01-02", "03:04", "03:04Z"}}
 		if !reflect.DeepEqual(result.Rows, want) {
-			t.Fatalf("double-quoted temporal format rows = %#v, want %#v", result.Rows, want)
+			t.Fatalf("quoted temporal format rows = %#v, want %#v", result.Rows, want)
 		}
 	}
 	assertFormats(database)

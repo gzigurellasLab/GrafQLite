@@ -213,7 +213,6 @@ func TestFormatFunction(t *testing.T) {
 		`CYPHER 25 RETURN format(datetime('1986-11-18T06:04:45Z'), 'OOO')`,
 		`CYPHER 25 RETURN format(datetime('1986-11-18T06:04:45Z'), 'vv')`,
 		`CYPHER 25 RETURN format(datetime('1986-11-18T06:04:45Z'), 'XXXXXX')`,
-		`CYPHER 25 RETURN format(date('2024-01-02'), 'yyyy[MM')`,
 		`CYPHER 25 RETURN format(date('2024-01-02'), 'yyyy]MM')`,
 		`CYPHER 25 RETURN format(date('2024-01-02'), 'yyyy{MM}')`,
 		`CYPHER 25 RETURN format(date('2024-01-02'), 'yyyy#MM')`,
@@ -233,19 +232,14 @@ func TestFormatOptionalSectionEndHandlesQuotedAndNestedDelimiters(t *testing.T) 
 		start   int
 		want    int
 	}{
-		{`["]x"]tail`, 0, 5},
+		{`["]x"]tail`, 0, 2},
 		{`[''x]tail`, 0, 4},
 		{`['it''s [x]']tail`, 0, 12},
 		{`[[HH[:mm]]]tail`, 0, 10},
+		{"[HH", 0, 3},
 	} {
-		got, err := formatOptionalSectionEnd(test.pattern, test.start)
-		if err != nil || got != test.want {
-			t.Errorf("formatOptionalSectionEnd(%q, %d) = %d, %v; want %d", test.pattern, test.start, got, err, test.want)
-		}
-	}
-	for _, pattern := range []string{`[HH`, `['unterminated]`} {
-		if _, err := formatOptionalSectionEnd(pattern, 0); err == nil {
-			t.Errorf("formatOptionalSectionEnd(%q) unexpectedly succeeded", pattern)
+		if got := formatOptionalSectionEnd(test.pattern, test.start); got != test.want {
+			t.Errorf("formatOptionalSectionEnd(%q, %d) = %d; want %d", test.pattern, test.start, got, test.want)
 		}
 	}
 }

@@ -90,19 +90,20 @@ func formatInstantPatternValue(value time.Time, pattern string, hasDate, hasTime
 	var output strings.Builder
 	for index := 0; index < len(pattern); {
 		char := pattern[index]
-		if char == '\'' || char == '"' {
-			next, err := writeFormatQuotedLiteral(&output, pattern, index, char)
-			if err != nil {
-				return "", err
+		if char == '\'' {
+			literal, next, closed := quotedText(pattern, index)
+			if !closed {
+				return "", fmt.Errorf("cypher: format() pattern has an unterminated quoted literal")
 			}
+			if literal == "" {
+				literal = "'"
+			}
+			output.WriteString(literal)
 			index = next
 			continue
 		}
 		if char == '[' {
-			end, err := formatOptionalSectionEnd(pattern, index)
-			if err != nil {
-				return "", err
-			}
+			end := formatOptionalSectionEnd(pattern, index)
 			section, err := formatInstantPatternValue(value, pattern[index+1:end], hasDate, hasTime, hasZone)
 			if err != nil && !formatFieldUnavailableInValue(err) {
 				return "", err
@@ -110,7 +111,7 @@ func formatInstantPatternValue(value time.Time, pattern string, hasDate, hasTime
 			if err == nil {
 				output.WriteString(section)
 			}
-			index = end + 1
+			index = min(end+1, len(pattern))
 			continue
 		}
 		if char == ']' {
@@ -159,66 +160,31 @@ func formatInstantPatternValue(value time.Time, pattern string, hasDate, hasTime
 	return output.String(), nil
 }
 
-func formatOptionalSectionEnd(pattern string, start int) (int, error) {
+// formatOptionalSectionEnd returns the position of the bracket that closes the
+// section. A section without one ends with the pattern.
+func formatOptionalSectionEnd(pattern string, start int) int {
 	depth := 1
-	var quote byte
 	for index := start + 1; index < len(pattern); index++ {
-		char := pattern[index]
-		if quote != 0 {
-			if char == quote {
-				if index+1 < len(pattern) && pattern[index+1] == quote {
-					index++
-					continue
-				}
-				quote = 0
+		switch pattern[index] {
+		case '\'':
+			if _, next, closed := quotedText(pattern, index); closed {
+				index = next - 1
 			}
-			continue
-		}
-		if char == '\'' || char == '"' {
-			if index+1 < len(pattern) && pattern[index+1] == char {
-				index++
-				continue
-			}
-			quote = char
-			continue
-		}
-		switch char {
 		case '[':
 			depth++
 		case ']':
-			depth--
-			if depth == 0 {
-				return index, nil
+			if depth--; depth == 0 {
+				return index
 			}
 		}
 	}
-	return 0, fmt.Errorf("cypher: format() pattern has an unterminated optional section")
+	return len(pattern)
 }
 
 func formatFieldUnavailableInValue(err error) bool {
 	message := err.Error()
 	return strings.Contains(message, "is not available for this temporal value") ||
 		strings.Contains(message, "requires a zoned temporal value")
-}
-
-func writeFormatQuotedLiteral(output *strings.Builder, pattern string, index int, quote byte) (int, error) {
-	if index+1 < len(pattern) && pattern[index+1] == quote {
-		output.WriteByte(quote)
-		return index + 2, nil
-	}
-	for index++; index < len(pattern); {
-		if pattern[index] == quote {
-			if index+1 < len(pattern) && pattern[index+1] == quote {
-				output.WriteByte(quote)
-				index += 2
-				continue
-			}
-			return index + 1, nil
-		}
-		output.WriteByte(pattern[index])
-		index++
-	}
-	return 0, fmt.Errorf("cypher: format() pattern has an unterminated quoted literal")
 }
 
 func formatPaddedInstantField(value time.Time, field byte, fieldWidth, padWidth int, hasDate, hasTime, hasZone bool) (string, error) {
