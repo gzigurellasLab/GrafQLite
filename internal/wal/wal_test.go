@@ -471,3 +471,49 @@ func parseSegLast(names []string) (uint32, error) {
 	}
 	return parseSeq(names[len(names)-1])
 }
+
+// A file whose name is not stored in its directory is gone after a loss of
+// power, with everything in it. So the first frame of each file waits for that.
+func TestFrameWaitsForTheNameOfItsFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wal")
+	var synced []string
+	fail := false
+	l, err := OpenWithHooks(dir, 60, &FaultHooks{SyncDirectory: func(path string) error {
+		if fail {
+			return errors.New("injected")
+		}
+		synced = append(synced, filepath.Base(path))
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	appendFrame := func(lsn uint64, wantSynced int) {
+		t.Helper()
+		synced = nil
+		if err := l.Append(lsn, make([]byte, 20)); err != nil {
+			t.Fatal(err)
+		}
+		if len(synced) != wantSynced {
+			t.Errorf("frame %d: synced %v, want %d directories", lsn, synced, wantSynced)
+		}
+	}
+	fail = true
+	if err := l.Append(1, make([]byte, 20)); err == nil {
+		t.Fatal("a frame in a file without a stored name was confirmed")
+	}
+	fail = false
+	if frames, err := Recover(dir); err != nil || len(frames) != 0 {
+		t.Fatalf("the refused frame: %v, %v", frames, err)
+	}
+	appendFrame(1, 2) // the names of the file and of its directory
+	appendFrame(2, 2) // in a new file
+	if err := l.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	appendFrame(3, 0) // Reset has done it
+	if frames, err := Recover(dir); err != nil || len(frames) != 1 {
+		t.Fatalf("%v, %v", frames, err)
+	}
+}

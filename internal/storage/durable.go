@@ -117,7 +117,7 @@ func OpenDurableWithHooks(dir string, maxSegmentBytes int64, newEngine func() gr
 // callback runs after each WAL frame has been replayed, before the recovered
 // state is published and the writer is reopened.
 func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine func() graph.StorageEngine, limits Limits, hooks *wal.FaultHooks, afterFrame func(uint64)) (*DurableStore, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := ensureDirectoryDurable(dir, syncDirectory); err != nil {
 		return nil, fmt.Errorf("storage: create dir: %w", err)
 	}
 	lock, err := acquireStoreLock(dir)

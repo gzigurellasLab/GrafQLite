@@ -37,6 +37,8 @@ type FaultHooks struct {
 	BeforeSync   func(lsn uint64, frame []byte) error
 	BeforeRotate func(sequence uint32) error
 	BeforeOpen   func(sequence uint32) error
+	// SyncDirectory replaces the fsync of a directory.
+	SyncDirectory func(path string) error
 	// AfterRotate runs after the old segment is closed and the new segment is
 	// opened, but before the triggering frame is written. Tests use it to model
 	// a process crash in the rotation window.
@@ -51,6 +53,7 @@ type Log struct {
 	seq        uint32
 	f          *os.File
 	offset     int64
+	nameStored bool // the directories hold the name of f after a loss of power
 	hooks      *FaultHooks
 }
 
@@ -129,6 +132,7 @@ func (l *Log) openSegment(seq uint32) (*os.File, int64, error) {
 		f.Close() //nolint:errcheck
 		return nil, 0, err
 	}
+	l.nameStored = false
 	return f, info.Size(), nil
 }
 
@@ -171,7 +175,22 @@ func (l *Log) Append(lsn uint64, payload []byte) error {
 	if err := l.f.Sync(); err != nil {
 		return rollback(fmt.Errorf("wal: fsync frame %d: %w", lsn, err))
 	}
+	if !l.nameStored {
+		for _, dir := range []string{l.dir, filepath.Dir(l.dir)} {
+			if err := l.syncDirectory(dir); err != nil {
+				return rollback(err)
+			}
+		}
+		l.nameStored = true
+	}
 	return nil
+}
+
+func (l *Log) syncDirectory(path string) error {
+	if l.hooks != nil && l.hooks.SyncDirectory != nil {
+		return l.hooks.SyncDirectory(path)
+	}
+	return syncDirectory(path)
 }
 
 // rotate closes the current segment and starts a new one.
@@ -255,7 +274,11 @@ func (l *Log) Reset() error {
 		return err
 	}
 	l.f, l.offset = f, off
-	return syncDirectory(l.dir)
+	if err := l.syncDirectory(l.dir); err != nil {
+		return err
+	}
+	l.nameStored = true
+	return nil
 }
 
 func syncDirectory(path string) error {
