@@ -59,8 +59,8 @@ var (
 )
 
 // NormalizeCommand prepares a schema, SHOW or administration command. It removes
-// a USE clause, whose database it returns, and PROFILE where the command has no
-// profile. It returns every other query unchanged.
+// a USE clause, whose database it returns, and PROFILE before a schema command,
+// which has no profile. It returns every other query unchanged.
 func NormalizeCommand(query string) (command, database string) {
 	text, err := cypher.StripComments(query)
 	if err != nil {
@@ -86,7 +86,7 @@ func NormalizeCommand(query string) (command, database string) {
 	if !schemaCommandRE.MatchString(body) && !showCommandRE.MatchString(body) && !administrationRE.MatchString(body) {
 		return query, ""
 	}
-	if !graphTypeCommandRE.MatchString(body) { // the only commands with a profile
+	if schemaCommandRE.MatchString(body) && !graphTypeCommandRE.MatchString(body) {
 		prefix = profilePrefixRE.ReplaceAllString(prefix, "")
 	}
 	return prefix + body, database

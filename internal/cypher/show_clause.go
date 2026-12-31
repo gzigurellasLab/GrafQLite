@@ -142,7 +142,7 @@ func (p *parser) parseShowColumns(show CallClause) (Clause, Clause, error) {
 		return show, nil, nil
 	}
 	if show.YieldStar { // Neo4j has it only in a SHOW command alone
-		show.Yields, show.YieldStar = p.allColumns(show), false
+		show.Yields, show.YieldStar = yieldColumns(show, showColumns(show.Proc, p.cypherVersion)), false
 	}
 	var items []YieldItem // a column can be named twice
 	for _, item := range show.Yields {
@@ -171,9 +171,17 @@ func (p *parser) parseShowColumns(show CallClause) (Clause, Clause, error) {
 	return show, WithClause{Projection: page, yieldAt: show.at}, nil
 }
 
-func (p *parser) allColumns(show CallClause) []YieldItem {
+// defaultColumns returns the columns of a SHOW command without YIELD.
+func (p *parser) defaultColumns(show CallClause) []YieldItem {
+	if columns := ShowDefaultColumns(strings.TrimPrefix(show.Proc, "SHOW "), p.cypherVersion); len(columns) != 0 {
+		return yieldColumns(show, columns)
+	}
+	return yieldColumns(show, showColumns(show.Proc, p.cypherVersion))
+}
+
+func yieldColumns(show CallClause, columns []string) []YieldItem {
 	var items []YieldItem
-	for _, column := range showColumns(show.Proc, p.cypherVersion) {
+	for _, column := range columns {
 		items = append(items, YieldItem{Col: column, at: show.at, variableAt: show.at})
 	}
 	return items
@@ -251,7 +259,8 @@ func IsCombinedShow(query string) bool {
 }
 
 // startsWithShowRE saves the parsing of most queries. It lets some others pass.
-var startsWithShowRE = regexp.MustCompile(`(?is)^(?:\s|/|CYPHER\b|EXPLAIN\b|PROFILE\b|USE\b|SHOW\b).*\bSHOW\b.*\bYIELD\b|^SHOW\b.*\bYIELD\b`)
+// After PROFILE, one SHOW command alone is a clause too.
+var startsWithShowRE = regexp.MustCompile(`(?is)^(?:\s|/|CYPHER\b|EXPLAIN\b|PROFILE\b|USE\b|SHOW\b).*\bSHOW\b.*\bYIELD\b|\bPROFILE\b.*\bSHOW\b`)
 
 // setShownColumns gives RETURN * the columns of the SHOW commands just before
 // it. They come after the others, in the order of YIELD.
@@ -287,7 +296,7 @@ func (p *parser) completeLoneShow(clauses []Clause, starts []int) ([]Clause, []i
 	show := clauses[first].(CallClause)
 	_, returns := clauses[len(clauses)-1].(ReturnClause)
 	if len(show.Yields) == 0 {
-		show.Yields = p.allColumns(show)
+		show.Yields = p.defaultColumns(show)
 		clauses[first] = show
 	}
 	if !returns {
