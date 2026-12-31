@@ -95,13 +95,15 @@ func booleanLiteral(e Expr) (value, ok bool) {
 }
 
 // condition returns the BOOLEAN or null that a value stands for in a condition. A
-// list is true if it has elements.
+// list is true if it has elements, and a map always.
 func condition(value any) (any, error) {
 	switch value := value.(type) {
 	case nil, bool:
 		return value, nil
 	case []any:
 		return len(value) > 0, nil
+	case map[string]any:
+		return true, nil
 	}
 	return nil, notPredicate(value)
 }
