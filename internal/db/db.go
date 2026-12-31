@@ -305,7 +305,7 @@ func (d *DB) statsSchemaRowsForGraph(g *graph.Graph) ([]any, []any) {
 		indexRows = append(indexRows, entry)
 	}
 
-	constraints := d.showConstraints()
+	constraints := d.showConstraints("")
 	constraintRows := make([]any, 0, len(constraints.Rows))
 	for _, row := range constraints.Rows {
 		if len(row) < 6 {

@@ -306,7 +306,7 @@ func TestGraphTypeGeneratedConstraintNamesMatchNeo4jSchemaNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen graph-type catalog: %v", err)
 	}
-	shown, err := d.Query(`SHOW CONSTRAINTS YIELD *`)
+	shown, err := d.Query(`CYPHER 25 SHOW CONSTRAINTS YIELD *`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,17 +606,17 @@ func TestGraphTypeConstraintOptionsParsePersistAndShow(t *testing.T) {
 	if _, err := d.Query(query); err != nil {
 		t.Fatalf("set graph type with range constraint options: %v", err)
 	}
-	shown, err := d.Query(`SHOW CONSTRAINTS YIELD * WHERE name = 'person_id'`)
+	shown, err := d.Query(`CYPHER 5 SHOW CONSTRAINTS YIELD * WHERE name = 'person_id'`)
 	if err != nil || shown.RowCount() != 1 {
 		t.Fatalf("show graph type constraint with options: %#v, err=%v", shown, err)
 	}
-	options, ok := shown.Rows[0][10].(map[string]any)
+	options, ok := shown.Rows[0][8].(map[string]any)
 	if !ok || options["indexProvider"] != "range-1.0" {
-		t.Fatalf("constraint options = %#v, want range-1.0 provider", shown.Rows[0][10])
+		t.Fatalf("constraint options = %#v, want range-1.0 provider", shown.Rows[0][8])
 	}
-	statement, ok := shown.Rows[0][11].(string)
+	statement, ok := shown.Rows[0][9].(string)
 	if !ok || !strings.Contains(statement, `OPTIONS {indexProvider: "range-1.0"}`) {
-		t.Fatalf("constraint createStatement omitted options: %#v", shown.Rows[0][11])
+		t.Fatalf("constraint createStatement omitted options: %#v", shown.Rows[0][9])
 	}
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
@@ -626,8 +626,8 @@ func TestGraphTypeConstraintOptionsParsePersistAndShow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	shown, err = d.Query(`SHOW CONSTRAINTS YIELD * WHERE name = 'person_id'`)
-	if err != nil || shown.RowCount() != 1 || shown.Rows[0][10].(map[string]any)["indexProvider"] != "range-1.0" {
+	shown, err = d.Query(`CYPHER 5 SHOW CONSTRAINTS YIELD * WHERE name = 'person_id'`)
+	if err != nil || shown.RowCount() != 1 || shown.Rows[0][8].(map[string]any)["indexProvider"] != "range-1.0" {
 		t.Fatalf("persisted graph type options = %#v, err=%v", shown, err)
 	}
 	if _, err := d.QueryParams(`ALTER CURRENT GRAPH TYPE ADD { (city:City => {id :: INTEGER}) REQUIRE city.id IS KEY OPTIONS $constraintOptions }`, cypher.Params{
@@ -638,7 +638,7 @@ func TestGraphTypeConstraintOptionsParsePersistAndShow(t *testing.T) {
 	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE ADD { (config:Configured => {id :: INTEGER}) REQUIRE config.id IS KEY OPTIONS {indexConfig: {}} }`); err != nil {
 		t.Fatalf("graph type constraint with Enterprise indexConfig options: %v", err)
 	}
-	configured, err := d.Query(`SHOW CONSTRAINTS YIELD * WHERE 'Configured' IN labelsOrTypes AND type = 'NODE_KEY'`)
+	configured, err := d.Query(`CYPHER 25 SHOW CONSTRAINTS YIELD * WHERE 'Configured' IN labelsOrTypes AND type = 'NODE_KEY'`)
 	if err != nil || configured.RowCount() != 1 {
 		t.Fatalf("show constraint with Enterprise indexConfig options: %#v, err=%v", configured, err)
 	}
@@ -653,7 +653,7 @@ func TestGraphTypeConstraintOptionsParsePersistAndShow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configured, err = d.Query(`SHOW CONSTRAINTS YIELD * WHERE 'Configured' IN labelsOrTypes AND type = 'NODE_KEY'`)
+	configured, err = d.Query(`CYPHER 25 SHOW CONSTRAINTS YIELD * WHERE 'Configured' IN labelsOrTypes AND type = 'NODE_KEY'`)
 	if err != nil || configured.RowCount() != 1 {
 		t.Fatalf("show persisted indexConfig constraint after single-file reopen: %#v, err=%v", configured, err)
 	}
@@ -1346,7 +1346,7 @@ func TestShowConstraintsIncludesGraphTypeGeneratedConstraintsAndMetadata(t *test
 	if _, err := d.Query(specification); err != nil {
 		t.Fatalf("set graph type: %v", err)
 	}
-	result, err := d.Query(`SHOW CONSTRAINTS YIELD *`)
+	result, err := d.Query(`CYPHER 25 SHOW CONSTRAINTS YIELD *`)
 	if err != nil {
 		t.Fatalf("SHOW CONSTRAINTS: %v", err)
 	}
@@ -1404,7 +1404,7 @@ func TestShowConstraintsIncludesGraphTypeGeneratedConstraintsAndMetadata(t *test
 			t.Errorf("independent %s on %s has no executable createStatement", check.kind, check.element)
 		}
 	}
-	projected, err := d.Query(`SHOW CONSTRAINTS YIELD type, labelsOrTypes, classification WHERE classification = 'dependent' RETURN type, labelsOrTypes ORDER BY type`)
+	projected, err := d.Query(`CYPHER 25 SHOW CONSTRAINTS YIELD type, labelsOrTypes, classification WHERE classification = 'dependent' RETURN type, labelsOrTypes ORDER BY type`)
 	if err != nil || projected.RowCount() == 0 {
 		t.Fatalf("project graph-type constraints through SHOW pipeline: %#v err=%v", projected, err)
 	}
@@ -1776,7 +1776,7 @@ func TestGraphTypeCompositeRequirementKeepsCommaInsideQuotedProperty(t *testing.
 	if _, err := d.Query("CREATE (:Person:Entity {`given,name.part`: 'Ada', id: 1})"); err == nil {
 		t.Fatal("composite graph-type key did not reject a duplicate tuple")
 	}
-	constraints, err := d.Query(`SHOW CONSTRAINTS YIELD *`)
+	constraints, err := d.Query(`CYPHER 25 SHOW CONSTRAINTS YIELD *`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1831,7 +1831,7 @@ func TestShowConstraintsRelationshipKeyCreateStatementIsExecutable(t *testing.T)
 	if _, err := d.Query("ALTER CURRENT GRAPH TYPE SET { CONSTRAINT relation_key FOR ()-[r:`R Type`]-() REQUIRE (r.`external.id`, r.serial) IS RELATIONSHIP KEY }"); err != nil {
 		t.Fatalf("set relationship graph-type key: %v", err)
 	}
-	shown, err := d.Query("SHOW CONSTRAINTS YIELD *")
+	shown, err := d.Query("CYPHER 25 SHOW CONSTRAINTS YIELD *")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3394,7 +3394,7 @@ func TestGraphTypeDropGeneratedInlineAndRequireConstraintsByShownName(t *testing
 	}`); err != nil {
 		t.Fatalf("set graph type constraints: %v", err)
 	}
-	shown, err := d.Query(`SHOW CONSTRAINTS YIELD *`)
+	shown, err := d.Query(`CYPHER 25 SHOW CONSTRAINTS YIELD *`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3691,7 +3691,7 @@ func TestSingleFileGraphTypeRepeatedRequirementsKeepTheirOwnOptions(t *testing.T
 	if _, err := database.Query(query); err != nil {
 		t.Fatalf("set single-file graph type with separately optioned repeated requirements: %v", err)
 	}
-	constraints, err := database.Query(`SHOW CONSTRAINTS YIELD *`)
+	constraints, err := database.Query(`CYPHER 5 SHOW CONSTRAINTS YIELD *`)
 	if err != nil || constraints.RowCount() != 10 {
 		t.Fatalf("show repeated graph-type requirements and derived type constraints = %#v, err=%v", constraints, err)
 	}
@@ -3701,7 +3701,7 @@ func TestSingleFileGraphTypeRepeatedRequirementsKeepTheirOwnOptions(t *testing.T
 		if !strings.Contains(constraintType, "KEY") && !strings.Contains(constraintType, "UNIQUENESS") {
 			continue
 		}
-		options, ok := constraint[10].(map[string]any)
+		options, ok := constraint[8].(map[string]any)
 		if !ok || options["indexProvider"] != "range-1.0" {
 			t.Fatalf("constraint %q lost its own options: %#v", constraintType, constraint)
 		}

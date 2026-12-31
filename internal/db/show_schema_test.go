@@ -32,6 +32,9 @@ func TestShowIndexesAndConstraintsLikeNeo4j(t *testing.T) {
 		{"SHOW CONSTRAINTS", "id name type entityType labelsOrTypes properties ownedIndex propertyType"},
 		{"SHOW CONSTRAINTS WHERE true", "id name type entityType labelsOrTypes properties ownedIndex propertyType"},
 		{"SHOW CONSTRAINTS YIELD *", "id name type entityType labelsOrTypes properties ownedIndex propertyType options createStatement"},
+		{"CYPHER 25 SHOW CONSTRAINTS", "id name type entityType labelsOrTypes properties enforcedLabel ownedIndex propertyType"},
+		{"CYPHER 25 SHOW CONSTRAINTS WHERE true", "id name type entityType labelsOrTypes properties enforcedLabel ownedIndex propertyType"},
+		{"CYPHER 25 SHOW CONSTRAINTS YIELD *", "id name type entityType labelsOrTypes properties enforcedLabel classification ownedIndex propertyType options createStatement"},
 	} {
 		result, err := database.Query(test.query)
 		if err != nil {
@@ -126,5 +129,37 @@ func TestShowCreateStatementsRun(t *testing.T) {
 		if got, err := target.Query(query); err != nil || !reflect.DeepEqual(any(got.Rows), want) {
 			t.Errorf("%s:\n got %v, %v\nwant %v", query, got.Rows, err, want)
 		}
+	}
+}
+
+// The results are those of Neo4j 2026.11.
+func TestShowSchemaDependsOnTheCypherVersion(t *testing.T) {
+	d := openTestDB(t)
+	mustQuery(t, d, "CREATE CONSTRAINT n FOR (n:A) REQUIRE n.k IS UNIQUE")
+	mustQuery(t, d, "CREATE CONSTRAINT r FOR ()-[r:A]-() REQUIRE r.k IS UNIQUE")
+	mustQuery(t, d, "CREATE INDEX i FOR (n:A) ON (n.i)")
+	for query, want := range map[string]string{
+		"CYPHER 5 SHOW CONSTRAINTS YIELD name, type RETURN name, type":                           "[[n UNIQUENESS] [r RELATIONSHIP_UNIQUENESS]]",
+		"CYPHER 25 SHOW CONSTRAINTS YIELD name, type RETURN name, type":                          "[[n NODE_PROPERTY_UNIQUENESS] [r RELATIONSHIP_PROPERTY_UNIQUENESS]]",
+		"CYPHER 25 SHOW NODE PROPERTY UNIQUENESS CONSTRAINTS YIELD name, type RETURN name, type": "[[n NODE_PROPERTY_UNIQUENESS]]",
+		"CYPHER 25 SHOW REL UNIQUE CONSTRAINTS YIELD name RETURN name":                           "[[r]]",
+		"CYPHER 25 SHOW CONSTRAINTS YIELD name, type WHERE type = 'UNIQUENESS' RETURN name":      "[]",
+		"CYPHER 25 SHOW CONSTRAINTS YIELD enforcedLabel, classification RETURN *":                "[[<nil> undesignated] [<nil> undesignated]]",
+		"CYPHER 5 SHOW CONSTRAINTS YIELD name, options WHERE name = 'n' RETURN options":          "[[map[indexConfig:map[] indexProvider:range-1.0]]]",
+		"CYPHER 25 SHOW CONSTRAINTS YIELD name, options WHERE name = 'n' RETURN options":         "[[map[indexConfig:map[]]]]",
+		"CYPHER 5 SHOW INDEXES YIELD name, options WHERE name = 'i' RETURN options":              "[[map[indexConfig:map[] indexProvider:range-1.0]]]",
+		"CYPHER 25 SHOW INDEXES YIELD name, options WHERE name = 'i' RETURN options":             "[[map[indexConfig:map[]]]]",
+		"CYPHER 25 SHOW RANGE INDEXES YIELD name, options WHERE name = 'i' RETURN options":       "[[map[indexConfig:map[]]]]",
+		"CYPHER 25 SHOW INDEXES YIELD name, indexProvider WHERE name = 'i' RETURN indexProvider": "[[range-1.0]]",
+	} {
+		result, err := d.Query(query)
+		if err != nil {
+			t.Errorf("%s: %v", query, err)
+		} else if got := fmt.Sprint(result.Rows); got != want {
+			t.Errorf("%s: got %s, want %s", query, got, want)
+		}
+	}
+	if _, err := d.Query("CYPHER 5 SHOW CONSTRAINTS YIELD enforcedLabel"); err == nil {
+		t.Error("CYPHER 5 has the column enforcedLabel")
 	}
 }

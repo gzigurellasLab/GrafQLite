@@ -152,8 +152,8 @@ var showQualifiers = strings.Fields("ALL BUILT IN USER DEFINED FULLTEXT LOOKUP P
 
 // CanonicalShowCommand writes a SHOW command in the one form that its handlers
 // know: SHOW ALL INDEX WHERE … is SHOW INDEXES YIELD * WHERE (…). It returns
-// other queries unchanged.
-func CanonicalShowCommand(command string) string {
+// other queries unchanged. The columns depend on the version of Cypher.
+func CanonicalShowCommand(command, version string) string {
 	toks, err := lex(command)
 	if err != nil {
 		return command
@@ -206,7 +206,7 @@ func CanonicalShowCommand(command string) string {
 		if p.atWord("yield") {
 			return head + " YIELD " + strings.TrimSpace(command[p.peek().end:])
 		}
-		columns := quotedNames(showDefaultColumns[noun])
+		columns := quotedNames(ShowDefaultColumns(noun, version))
 		predicate := strings.TrimSuffix(strings.TrimSpace(command[p.peek().end:]), ";")
 		// In brackets, because no other clause can follow without YIELD.
 		return head + " YIELD " + columns + " WHERE (" + predicate + "\n)"
@@ -219,6 +219,10 @@ func CanonicalShowCommand(command string) string {
 
 // ShowDefaultColumns returns the columns of a SHOW command without YIELD, for
 // a table such as INDEXES that has others too.
-func ShowDefaultColumns(noun string) []string {
-	return slices.Clone(showDefaultColumns[noun])
+func ShowDefaultColumns(noun, version string) []string {
+	columns := slices.Clone(showDefaultColumns[noun])
+	if noun == "CONSTRAINTS" && version == "25" {
+		columns = slices.Insert(columns, slices.Index(columns, "ownedIndex"), "enforcedLabel")
+	}
+	return columns
 }

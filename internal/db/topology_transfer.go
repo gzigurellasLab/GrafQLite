@@ -367,13 +367,13 @@ func snapshotRemoteSchema(alias remoteAlias, database string) (topologySchemaSna
 	schema := topologySchemaSnapshot{}
 	queryAlias := alias
 	queryAlias.Password = append([]byte(nil), alias.Password...)
-	constraints, err := queryAlias.query("SHOW CONSTRAINTS YIELD *", nil)
+	constraints, err := queryAlias.query("CYPHER 25 SHOW CONSTRAINTS YIELD *", nil)
 	if err != nil {
 		return schema, fmt.Errorf("read schema constraints from remote database %q: %w", database, err)
 	}
 	constraintNames := make(map[string]bool)
 	for _, row := range constraints.Rows {
-		if classification := topologyResultColumn(constraints.Columns, row, "classification"); classification != nil {
+		if classification := topologyResultColumn(constraints.Columns, row, "classification"); classification != nil && classification != "undesignated" {
 			continue // graph-type constraints are represented by SHOW CURRENT GRAPH TYPE.
 		}
 		name, _ := topologyResultColumn(constraints.Columns, row, "name").(string)
@@ -477,7 +477,7 @@ func snapshotRemoteSchema(alias remoteAlias, database string) (topologySchemaSna
 
 func topologyConstraintKind(kind, entityType string) string {
 	kind = strings.ToUpper(strings.ReplaceAll(kind, " ", "_"))
-	if kind == "UNIQUENESS" {
+	if strings.HasSuffix(kind, "UNIQUENESS") {
 		if strings.EqualFold(entityType, "RELATIONSHIP") {
 			return "RELATIONSHIP_UNIQUENESS"
 		}
