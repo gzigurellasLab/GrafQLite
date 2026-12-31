@@ -59,3 +59,40 @@ func TestNegativeLengthsAndPositions(t *testing.T) {
 		}
 	}
 }
+
+// A null argument decides before the types of the others are checked.
+func TestNullBesideWrongArgument(t *testing.T) {
+	const values = "CYPHER 25 WITH [1, 'a', [], [1, 2]] AS l RETURN "
+	for expression, want := range map[string]any{
+		"btrim(l[0], null)":          nil,
+		"ltrim(null, l[0])":          nil,
+		"rtrim(l[0], null)":          nil,
+		"trim(BOTH null FROM l[0])":  nil,
+		"trim(BOTH l[0] FROM null)":  nil,
+		"coll.zip(l[0], null)":       nil,
+		"coll.hasAllOf(l[0], null)":  nil,
+		"coll.hasAnyOf(null, l[0])":  nil,
+		"coll.hasNoneOf(l[0], null)": nil,
+		"coll.remove(l[2], null)":    nil,
+		"l[3][l[1]..null]":           nil,
+		"split('', l[0])":            []any{""},
+		"split('', [l[0]])":          []any{""},
+		"split('', [null])":          []any{""},
+	} {
+		if got := run(t, graph.New(), values+expression+" AS a").Rows[0][0]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %v, want %v", expression, got, want)
+		}
+	}
+	for expression, want := range map[string]string{
+		"trim(BOTH l[0] FROM l[0])": "Expected a string value for `trim`, but got: Long(1); consider converting it to a string with toString().",
+		"trim(BOTH l[0] FROM 'a')":  "Expected a string value for `btrim`, but got: Long(1); consider converting it to a string with toString().",
+		"split('a', l[0])":          "Expected a string value for `split`, but got: Long(1); consider converting it to a string with toString().",
+		"coll.remove(l[2], l[1])":   "The argument `list` in the `coll.remove()` function must not be empty.",
+		"'a' =~ l[0]":               "Expected Long(1) to be a STRING",
+		"l[3][l[1]..1]":             "Expected a numeric value but got: String(\"a\")",
+	} {
+		if err := runErr(t, graph.New(), values+expression+" AS a"); err.Error() != "cypher: "+want {
+			t.Errorf("%s: %v, want %s", expression, err, want)
+		}
+	}
+}

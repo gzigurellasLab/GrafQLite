@@ -547,7 +547,7 @@ func regexMatch(l, r any) (any, error) {
 	}
 	pat, ok := r.(string)
 	if !ok {
-		return nil, typeError("a regular expression must be a string, got %s", describe(r))
+		return nil, wrongValueType(r, "STRING", "Expected %s to be a STRING", ValueText(r))
 	}
 	re, err := compileRegex(pat)
 	if err != nil {

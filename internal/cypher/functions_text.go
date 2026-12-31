@@ -181,6 +181,9 @@ func fnSplit(args []any) (any, error) {
 	if !ok1 {
 		return nil, needsText(args[0])
 	}
+	if s == "" { // no delimiter is looked for
+		return []any{""}, nil
+	}
 	var parts []string
 	switch delimiters := args[1].(type) {
 	case string:

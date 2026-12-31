@@ -6,80 +6,58 @@ import (
 	"unicode"
 )
 
+// trimsOf are the functions that do the work of trim() for each direction.
+var trimsOf = map[string]string{"BOTH": "btrim", "LEADING": "ltrim", "TRAILING": "rtrim"}
+
 func trimFunction(name string) func([]any) (any, error) {
 	return func(args []any) (any, error) { return fnCypherTrim(name, args) }
 }
 
+// fnCypherTrim is btrim, ltrim and rtrim of an input and optional characters. The
+// parser gives trim() the input, the characters, the direction, and whether
+// there are characters.
 func fnCypherTrim(name string, args []any) (any, error) {
-	direction := "BOTH"
-	var input any
-	var characters any
-	hasCharacters := false
-
+	var direction any = "BOTH"
 	if name == "trim" && len(args) == 4 {
-		input = args[0]
-		characters = args[1]
-		if args[2] == nil {
-			return nil, nil
-		}
-		var ok bool
-		direction, ok = args[2].(string)
-		if !ok {
-			return nil, fmt.Errorf("cypher: trim specification must be LEADING, TRAILING, or BOTH")
-		}
-		hasCharacters, ok = args[3].(bool)
-		if !ok {
-			return nil, fmt.Errorf("cypher: invalid trim expression")
-		}
-	} else {
-		if len(args) < 1 || len(args) > 2 {
-			return nil, fmt.Errorf("cypher: %s() takes one or two arguments", name)
-		}
-		input = args[0]
-		if len(args) == 2 {
-			characters = args[1]
-			hasCharacters = true
-		}
-		switch name {
-		case "ltrim":
-			direction = "LEADING"
-		case "rtrim":
-			direction = "TRAILING"
+		direction = args[2]
+		if hasCharacters, _ := args[3].(bool); hasCharacters {
+			args = args[:2]
+		} else {
+			args = args[:1]
 		}
 	}
-	if input == nil {
+	if len(args) < 1 || len(args) > 2 {
+		return nil, fmt.Errorf("cypher: %s() takes one or two arguments", name)
+	}
+	if args[0] == nil || direction == nil || len(args) == 2 && args[1] == nil {
 		return nil, nil
 	}
-	text, ok := input.(string)
-	if !ok {
-		return nil, needsText(input)
+	text, isText := args[0].(string)
+	if !isText {
+		return nil, needsText(args[0])
 	}
-	var cutset string
-	if hasCharacters {
-		if characters == nil {
-			return nil, nil
+	if name == "trim" {
+		specification, isText := direction.(string)
+		if !isText {
+			return nil, needsText(direction)
 		}
-		cutset, ok = characters.(string)
-		if !ok {
-			return nil, needsText(characters)
+		if name = trimsOf[strings.ToUpper(specification)]; name == "" {
+			return nil, argumentError("Unknown trim specification. Valid values are: LEADING, TRAILING, BOTH.")
 		}
-	} else {
-		cutset = " \t\n\r\v\f"
 	}
-	trim := func(r rune) bool {
-		if !hasCharacters {
-			return unicode.IsSpace(r)
+	remove := unicode.IsSpace
+	if len(args) == 2 {
+		characters, isText := args[1].(string)
+		if !isText {
+			return nil, needsText(args[1]).(argumentMistake)(name)
 		}
-		return strings.ContainsRune(cutset, r)
+		remove = func(r rune) bool { return strings.ContainsRune(characters, r) }
 	}
-	switch strings.ToUpper(direction) {
-	case "LEADING":
-		return strings.TrimLeftFunc(text, trim), nil
-	case "TRAILING":
-		return strings.TrimRightFunc(text, trim), nil
-	case "BOTH":
-		return strings.TrimFunc(text, trim), nil
-	default:
-		return nil, argumentError("Unknown trim specification. Valid values are: LEADING, TRAILING, BOTH.")
+	switch name {
+	case "ltrim":
+		return strings.TrimLeftFunc(text, remove), nil
+	case "rtrim":
+		return strings.TrimRightFunc(text, remove), nil
 	}
+	return strings.TrimFunc(text, remove), nil
 }
