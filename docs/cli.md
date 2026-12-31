@@ -43,6 +43,24 @@ gql query ./people.gqlite 'EXPLAIN MATCH (p:Person) RETURN p.name'
 gql query ./people.gqlite 'PROFILE MATCH (p:Person) RETURN p.name'
 ```
 
+### Values in JSON
+
+The command line, the MCP server and the web editor's HTTP API write the values
+that JSON has no type for in this way:
+
+| Cypher | JSON |
+| --- | --- |
+| `FLOAT` | a number with a decimal point or an exponent, or `"NaN"`, `"Infinity"`, `"-Infinity"` |
+| temporal value, `POINT` | the text that `toString()` gives |
+| `VECTOR` | `{"type": "FLOAT32", "coordinates": [1.0, 2.5]}` |
+| byte array | text in Base64 |
+| node | `{"id": 0, "labels": [], "properties": {}}` |
+| relationship | `{"id": 0, "type": "T", "start": 0, "end": 1, "properties": {}}` |
+| path | a list of its nodes and relationships |
+
+In parameters, `1` is an `INTEGER`, and `1.0` and `1e3` are a `FLOAT`. Use
+`date($text)` and similar functions for the other types.
+
 Use a driver, Bolt, or MCP when you need a longer session or transaction
 workflow.
 

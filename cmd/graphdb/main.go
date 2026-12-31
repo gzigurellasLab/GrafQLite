@@ -223,7 +223,7 @@ func cmdQuery(args []string) {
 	defer d.Close()
 	var params cypher.Params
 	if strings.TrimSpace(paramsJSON) != "" {
-		if err := json.Unmarshal([]byte(paramsJSON), &params); err != nil {
+		if params, err = cypher.ParamsFromJSON([]byte(paramsJSON)); err != nil {
 			fatal(fmt.Errorf("invalid --params JSON: %w", err))
 		}
 	}
@@ -328,7 +328,7 @@ func printResult(res *cypher.Result) {
 }
 
 func marshalQueryResult(res *cypher.Result) ([]byte, error) {
-	out := map[string]any{"columns": res.Columns, "rows": res.Rows}
+	out := map[string]any{"columns": res.JSONColumns(), "rows": res.JSONRows()}
 	if res.Plan != nil {
 		out["plan"] = res.Plan
 	}

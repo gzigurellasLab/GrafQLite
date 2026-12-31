@@ -40,38 +40,21 @@ func decodeJSON(r *http.Request, dst any) error {
 	return nil
 }
 
-func normalizeMap(values map[string]any) map[string]any {
-	if values == nil {
-		return map[string]any{}
-	}
-	out := make(map[string]any, len(values))
-	for key, value := range values {
-		out[key] = normalizeValue(value)
-	}
-	return out
+// properties are the properties or the parameters of a request.
+type properties map[string]any
+
+func (p *properties) UnmarshalJSON(text []byte) error {
+	values, err := cypher.ParamsFromJSON(text)
+	*p = properties(values)
+	return err
 }
 
-func normalizeValue(value any) any {
-	switch value := value.(type) {
-	case json.Number:
-		if integer, err := strconv.ParseInt(string(value), 10, 64); err == nil {
-			return integer
-		}
-		if decimal, err := strconv.ParseFloat(string(value), 64); err == nil {
-			return decimal
-		}
-		return string(value)
-	case map[string]any:
-		return normalizeMap(value)
-	case []any:
-		out := make([]any, len(value))
-		for index, item := range value {
-			out[index] = normalizeValue(item)
-		}
-		return out
-	default:
-		return value
+// values returns the properties, which are not nil without any.
+func (p properties) values() map[string]any {
+	if p == nil {
+		return map[string]any{}
 	}
+	return p
 }
 
 func validateLabels(labels []string) error {
@@ -149,7 +132,7 @@ func asUint64(value any) (uint64, bool) {
 func idText(id uint64) string { return strconv.FormatUint(id, 10) }
 
 func stringList(value any) []string {
-	var out []string
+	out := []string{}
 	switch values := value.(type) {
 	case []any:
 		for _, value := range values {
@@ -164,16 +147,18 @@ func stringList(value any) []string {
 }
 
 func propertyMap(value any) map[string]any {
-	if props, ok := value.(map[string]any); ok && props != nil {
-		return props
-	}
-	return map[string]any{}
+	props, _ := value.(map[string]any)
+	return cypher.JSONMap(props)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
+	text, err := json.Marshal(value)
+	if err != nil {
+		status, text = http.StatusInternalServerError, []byte(`{"error":"the result cannot be written as JSON"}`)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	_, _ = w.Write(append(text, '\n'))
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {

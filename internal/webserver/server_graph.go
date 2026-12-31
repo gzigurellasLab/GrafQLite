@@ -53,7 +53,7 @@ func newGraphCollector(database *db.DB) *graphCollector {
 func (c *graphCollector) add(value any) {
 	switch value := value.(type) {
 	case *graph.Node:
-		c.nodes[value.ID] = nodeResponse{ID: idText(value.ID), Labels: append([]string(nil), value.Labels...), Properties: propertyMap(value.Props)}
+		c.nodes[value.ID] = nodeResponse{ID: idText(value.ID), Labels: append([]string{}, value.Labels...), Properties: propertyMap(value.Props)}
 	case *graph.Relationship:
 		c.rels[value.ID] = relResponse{ID: idText(value.ID), Type: value.Type, Start: idText(value.Start), End: idText(value.End), Properties: propertyMap(value.Props)}
 		for _, id := range []uint64{value.Start, value.End} {

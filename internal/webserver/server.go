@@ -36,15 +36,15 @@ type relResponse struct {
 }
 
 type nodeRequest struct {
-	Labels     []string       `json:"labels"`
-	Properties map[string]any `json:"properties"`
+	Labels     []string   `json:"labels"`
+	Properties properties `json:"properties"`
 }
 
 type relationshipRequest struct {
-	Start      any            `json:"start"`
-	End        any            `json:"end"`
-	Type       string         `json:"type"`
-	Properties map[string]any `json:"properties"`
+	Start      any        `json:"start"`
+	End        any        `json:"end"`
+	Type       string     `json:"type"`
+	Properties properties `json:"properties"`
 }
 
 type overviewResponse struct {
@@ -61,10 +61,10 @@ type schemaItem struct {
 }
 
 type queryRequest struct {
-	Query  string         `json:"query"`
-	Params map[string]any `json:"params"`
-	Offset int            `json:"offset"`
-	Limit  int            `json:"limit"`
+	Query  string     `json:"query"`
+	Params properties `json:"params"`
+	Offset int        `json:"offset"`
+	Limit  int        `json:"limit"`
 }
 
 type queryResponse struct {
