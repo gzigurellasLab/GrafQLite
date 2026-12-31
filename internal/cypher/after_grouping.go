@@ -52,6 +52,7 @@ func checkSubclause(s *semScope, columns map[string]semVar, p Projection, expres
 		return err
 	}
 	before := childSemScope(s)
+	before.imported = s.imported
 	for name, variable := range s.vars {
 		if _, isColumn := columns[name]; !isColumn {
 			before.vars[name] = variable

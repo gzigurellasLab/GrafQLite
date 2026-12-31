@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -490,14 +491,8 @@ const subqueryImportedVariablesParam = "__gql.subqueryImportedVariables"
 // visible across WITH projections inside this one CALL subquery.
 func paramsWithSubqueryImports(params Params, imported []string) Params {
 	copyParams := make(Params, len(params)+1)
-	for key, value := range params {
-		copyParams[key] = value
-	}
-	if imported != nil {
-		copyParams[subqueryImportedVariablesParam] = append([]string(nil), imported...)
-	} else {
-		copyParams[subqueryImportedVariablesParam] = []string(nil)
-	}
+	maps.Copy(copyParams, params)
+	copyParams[subqueryImportedVariablesParam] = slices.Clone(imported)
 	return copyParams
 }
 

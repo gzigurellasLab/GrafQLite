@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -361,6 +362,7 @@ var ErrQueryTerminated = errors.New("cypher: query terminated")
 type EvalCtx struct {
 	g                                  *graph.Graph
 	params                             Params
+	outer                              row       // the variables that a subquery keeps, see keptVariables
 	creates                            []Pattern // of the CREATE or MERGE that runs, see isCreatedLater
 	entityAccessFilter                 EntityAccessFilter
 	entityPropertyAccessFilter         EntityPropertyAccessFilter
@@ -1068,6 +1070,9 @@ func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
 		final, n, err = runSubqueryUnion(c.g, union, c.params, r)
 	} else {
 		params := c.params
+		if usesKeptVariables(sq.Clauses) {
+			params = paramsWithSubqueryImports(params, slices.Collect(maps.Keys(keptVariables(sq.Clauses, r))))
+		}
 		if sq.Kind != "count" && sq.Kind != "collect" {
 			params = maps.Clone(params)
 			if params == nil {

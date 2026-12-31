@@ -88,6 +88,14 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 		delete(p, boundColumnsParam)
 	}
 	ctx := NewEvalCtx(g, p)
+	if imported, _ := p[subqueryImportedVariablesParam].([]string); len(imported) > 0 && len(startRows) > 0 {
+		ctx.outer = make(row, len(imported))
+		for _, name := range imported {
+			if value, exists := startRows[0][name]; exists {
+				ctx.outer[name] = value
+			}
+		}
+	}
 	rows := startRows
 	var final *Result
 	var operatorMeasurements []OperatorMeasurement
@@ -302,6 +310,9 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 				if _, continues := clauses[clauseIndex+1].(NextClause); continues {
 					rows, err = projectRowsForNext(ctx, rows, c.Projection)
 					if err == nil {
+						for _, output := range rows {
+							maps.Copy(output, ctx.outer)
+						}
 						relationshipProducedVariables = projectRelationshipProducedVariables(c.Projection, relationshipProducedVariables)
 					}
 				} else {
@@ -318,20 +329,15 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 			rows, err = projectRows(ctx, inputRows, c.Projection)
 			if err == nil {
 				relationshipProducedVariables = projectRelationshipProducedVariables(c.Projection, relationshipProducedVariables)
-				if imported, ok := p[subqueryImportedVariablesParam].([]string); ok && len(imported) > 0 && len(inputRows) > 0 {
-					for _, output := range rows {
-						for _, name := range imported {
-							if value, exists := inputRows[0][name]; exists {
-								output[name] = value
-							}
-						}
-					}
+				for _, output := range rows {
+					maps.Copy(output, ctx.outer)
 				}
 			}
 		}
 		ctx.boundCols = columnsAfter(ctx.boundCols, clause)
 		_, previousClauseWasWith = clause.(WithClause)
-		if imported, ok := p[subqueryImportedVariablesParam].([]string); ok && previousClauseWasWith {
+		_, returned := clause.(ReturnClause)
+		if imported, ok := p[subqueryImportedVariablesParam].([]string); ok && (previousClauseWasWith || returned) {
 			for _, name := range imported {
 				ctx.boundCols = appendUniqueColumn(ctx.boundCols, name)
 			}

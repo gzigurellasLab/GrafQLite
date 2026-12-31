@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -18,7 +19,7 @@ func projectAggregate(ctx *EvalCtx, rows []row, proj Projection, cols []string) 
 			return nil, nil // no rows, no groups
 		}
 		order = []string{""}
-		empty := &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}}
+		empty := &groupState{src: ctx.outer, nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}}
 		for index, item := range proj.Items {
 			if len(aggCalls[index]) != 0 || len(exprVars(item.Expr)) != 0 {
 				continue
@@ -170,7 +171,10 @@ func renderAggregateGroups(ctx *EvalCtx, proj Projection, cols []string, aggCall
 
 func renderAggregateRow(ctx *EvalCtx, proj Projection, cols []string, aggCalls [][]*CallExpr, state *groupState, keepSource bool) ([]any, row, error) {
 	values := make([]any, len(proj.Items))
-	src := make(row)
+	src := maps.Clone(ctx.outer)
+	if src == nil {
+		src = make(row)
+	}
 	if keepSource && state.src != nil {
 		src = cloneRow(state.src)
 	}
