@@ -188,6 +188,8 @@ func (s *InMemoryStorage) Clone() StorageEngine {
 		in:             s.in.Copy(),
 		byLabel:        s.byLabel.share(),
 		byType:         s.byType.share(),
+		lateDeletes:    s.lateDeletes,
+		leaving:        maps.Clone(s.leaving),
 		typeOrder:      maps.Clone(s.typeOrder),
 		nextNodeID:     s.nextNodeID,
 		nextRelID:      s.nextRelID,

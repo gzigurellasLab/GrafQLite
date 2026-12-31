@@ -190,6 +190,7 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 			// writer re-allocate an ID another commit just created and pass conflict detection (a lost update).
 			base, before := d.ds.Snapshot()
 			next := graph.Clone(before)
+			next.AllowLateDeletes()
 			res, err := executeCypherRowsWithInitialVariables(next, q, p, inputRows, initialVariables)
 			if err != nil {
 				return res, err // failed write: nothing is logged or applied
@@ -244,6 +245,7 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 	}
 	_, baseline := d.ds.Snapshot()
 	next := graph.Clone(baseline)
+	next.AllowLateDeletes()
 	commitCandidate := func(before, candidate *graph.Graph) error {
 		if !write {
 			return nil

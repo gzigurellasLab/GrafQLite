@@ -392,6 +392,9 @@ func boltErrorCode(err error) string {
 	if errors.As(err, new(*cypher.SemanticError)) {
 		return "Neo.ClientError.Statement.SemanticError"
 	}
+	if errors.As(err, new(*cypher.DeletedEntityError)) {
+		return "Neo.ClientError.Statement.EntityNotFound"
+	}
 	if errors.As(err, new(*cypher.ArithmeticError)) {
 		return "Neo.ClientError.Statement.ArithmeticError"
 	}

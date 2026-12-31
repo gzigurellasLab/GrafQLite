@@ -11,7 +11,7 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 			if err != nil {
 				return err
 			}
-			if tv == nil {
+			if tv == nil || it.RemoveProp && isDeletedEntity(tv) {
 				continue
 			}
 			if it.RemoveProp {
@@ -45,6 +45,9 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				n, ok := tv.(*graph.Node)
 				if !ok {
 					return notANode(tv)
+				}
+				if err := checkNotDeleted(n); err != nil {
+					return err
 				}
 				if err := checkNodeWrite(ctx.params, "REMOVE LABEL", n.Labels, it.Labels...); err != nil {
 					return err
@@ -99,6 +102,9 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 		}
 	}
 	for id := range relSet {
+		if g.Rel(id) == nil {
+			continue
+		}
 		if err := checkRelDelete(ctx.params, g, id); err != nil {
 			return err
 		}
@@ -107,6 +113,9 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 		RecordQueryProgress(ctx.params, "relationshipsDeleted", 1)
 	}
 	for id := range nodeSet {
+		if node := g.Node(id); node == nil || node.Deleted && !c.Detach {
+			continue
+		}
 		if err := checkNodeDelete(ctx.params, g, id, c.Detach); err != nil {
 			return err
 		}

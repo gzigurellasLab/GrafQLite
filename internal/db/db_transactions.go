@@ -57,7 +57,9 @@ func (d *DB) BeginWorking(transactionIDs ...string) *WorkingTxn {
 	if len(transactionIDs) > 0 && transactionIDs[0] != "" {
 		transactionID = transactionIDs[0]
 	}
-	return &WorkingTxn{Before: before, Work: graph.Clone(before), BaseLSN: snap, StartedAt: time.Now(), lockOwner: owner, transactionID: transactionID}
+	work := graph.Clone(before)
+	work.AllowLateDeletes()
+	return &WorkingTxn{Before: before, Work: work, BaseLSN: snap, StartedAt: time.Now(), lockOwner: owner, transactionID: transactionID}
 }
 
 // CommitWorking atomically publishes the mutations observed between txn.Before and txn.Work by diffing them and committing

@@ -23,9 +23,13 @@ const (
 	syntax     = "syntax error or access rule violation"
 	processing = "general processing exception"
 	procedure  = "procedure exception"
+	dependent  = "dependent object error"
+	invalidTx  = "invalid transaction state"
 )
 
 var conditions = map[string]condition{
+	"G1001": {dependent, "edges still exist", ""},
+	"25N13": {invalidTx, "cannot access entity after removal", "A %s was accessed after being deleted in this transaction. Verify the transaction statements."},
 	"22000": {data, "", ""},
 	"22003": {data, "numeric value out of range", "The numeric value %v is outside the required range."},
 	"22007": {data, "invalid date, time, or datetime format", ""},

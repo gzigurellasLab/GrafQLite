@@ -161,6 +161,9 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 					rel := pat.Elements[max(i-1, 1)].(RelElem)
 					return nil, missingNode(rel.Var, ne.Var, bound)
 				}
+				if err := checkNotDeleted(n); n != nil && err != nil {
+					return nil, err
+				}
 				// Neo4j rejects re-specifying labels/props on an already-bound
 				// node in CREATE.
 				if n != nil && (len(ne.Labels) > 0 || len(ne.DynamicLabels) > 0 || len(ne.Props) > 0 || ne.PropsMap != nil) {

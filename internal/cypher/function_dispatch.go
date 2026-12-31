@@ -3,6 +3,8 @@ package cypher
 import (
 	"fmt"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // evalCall is the narrow dispatcher for scalar and context-dependent functions. The concrete implementations remain
@@ -103,6 +105,11 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		return function.call(arguments)
 	}
 	if (name == "keys" || name == "properties") && len(args) == 1 {
+		if relationship, ok := args[0].(*graph.Relationship); ok {
+			if err := checkNotDeleted(relationship); err != nil {
+				return nil, err
+			}
+		}
 		if _, ok := graphEntityProperties(args[0]); ok {
 			props, err := visibleEntityProperties(c, args[0])
 			if err != nil {

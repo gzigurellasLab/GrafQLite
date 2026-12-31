@@ -787,8 +787,8 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if isDeletedEntity(tv) {
-			return nil, fmt.Errorf("cypher: cannot access property of a deleted entity")
+		if err := checkNotDeleted(tv); err != nil {
+			return nil, err
 		}
 		visible, err := propertyVisible(c, tv, v.Key)
 		if err != nil || !visible {
@@ -806,6 +806,9 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 			return nil, err
 		}
 		if key, ok := iv.(string); ok {
+			if err := checkNotDeleted(tv); err != nil {
+				return nil, err
+			}
 			visible, err := propertyVisible(c, tv, key)
 			if err != nil || !visible {
 				return nil, err
