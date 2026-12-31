@@ -1,7 +1,7 @@
 package cypher
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -213,6 +213,7 @@ func (p *parser) parseYield(c *CallClause) error {
 
 // parseSubqueryBody parses the clauses between the braces of a subquery.
 func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause bool) ([]Clause, error) {
+	at := p.sourceOffset(p.pos)
 	start := tokenStart(p.peek())
 	clauses, err := p.parseClauses()
 	if err != nil {
@@ -227,20 +228,34 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 	if !p.atKw("union") {
 		return clauses, nil
 	}
+	if err := p.checkNextInSubquery(at, clauses, hasScopeClause); err != nil {
+		return nil, err
+	}
+	// NEXT before a UNION gives its rows to each part, and NEXT after a UNION
+	// gets the rows of all parts.
+	var done []Clause
 	first := &Query{}
-	for last := first; ; {
-		for _, clause := range clauses {
-			if _, next := clause.(NextClause); next {
-				return nil, fmt.Errorf("cypher: NEXT cannot be combined with UNION in a subquery")
+	last := first
+	startUnion := func(clauses []Clause) {
+		first = &Query{Clauses: clauses}
+		last = first
+		for i := len(clauses) - 1; i >= 0; i-- {
+			if next, ok := clauses[i].(NextClause); ok {
+				done = append(done, clauses[:i+1]...)
+				first.Clauses, start = clauses[i+1:], next.end
+				break
 			}
 		}
-		last.Clauses = clauses
-		if end := tokenStart(p.peek()); start >= 0 && start <= end && end <= len(p.src) {
-			last.Source = strings.TrimSpace(p.src[start:end])
+	}
+	startUnion(clauses)
+	source := func(end int) string {
+		if start >= 0 && start <= end && end <= len(p.src) {
+			return strings.TrimSpace(p.src[start:end])
 		}
-		if !p.atKw("union") {
-			return []Clause{UnionClause{Query: first, Scope: scope, HasScopeClause: hasScopeClause}}, nil
-		}
+		return ""
+	}
+	for p.atKw("union") {
+		last.Source = source(tokenStart(p.peek()))
 		last.unionAt = p.sourceOffset(p.pos)
 		p.pos++
 		if p.atKw("all") {
@@ -256,9 +271,58 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 		if len(clauses) == 0 {
 			return nil, p.wrongClause(true, false)
 		}
-		last.Union = &Query{}
+		if err := p.checkNextInSubquery(at, clauses, hasScopeClause); err != nil {
+			return nil, err
+		}
+		last.Union = &Query{Clauses: clauses}
 		last = last.Union
+		if i := slices.IndexFunc(clauses, isNext); i >= 0 {
+			next := clauses[i].(NextClause)
+			last.Clauses, last.Source = clauses[:i:i], source(next.start)
+			done = append(append(done, unionOfTable(first)...), next)
+			start = next.end
+			if !p.atKw("union") {
+				return append(done, clauses[i+1:]...), nil
+			}
+			startUnion(clauses[i+1:])
+		}
 	}
+	last.Source = source(tokenStart(p.peek()))
+	if len(done) != 0 {
+		return append(done, unionOfTable(first)...), nil
+	}
+	return []Clause{UnionClause{Query: first, Scope: scope, HasScopeClause: hasScopeClause}}, nil
+}
+
+func isNext(clause Clause) bool {
+	_, next := clause.(NextClause)
+	return next
+}
+
+// checkNextInSubquery rejects NEXT beside UNION in CALL { }.
+func (p *parser) checkNextInSubquery(at sourceOffset, clauses []Clause, hasScopeClause bool) error {
+	if hasScopeClause || !slices.ContainsFunc(clauses, isNext) {
+		return nil
+	}
+	const message = "Not possible to enclose NEXT in 'CALL { ... }'. Use 'CALL () { ... }' instead."
+	return errorAt(at, "42N3C", nil, "42N3C: "+message)
+}
+
+// unionOfTable returns the clauses for a UNION beside NEXT in a subquery.
+func unionOfTable(union *Query) []Clause {
+	body := []Clause{UnionClause{Query: union, HasScopeClause: true, wholeTable: true}}
+	clauses := []Clause{SubqueryClause{Clauses: body, HasScopeClause: true, unionAt: union.unionAt}}
+	if returnsStar(union.Clauses) {
+		return append(clauses, ReturnClause{Projection{Star: true}})
+	}
+	var items []ReturnItem
+	for _, name := range subqueryOutputNames(union.Clauses) {
+		items = append(items, ReturnItem{Expr: VarExpr{Name: name}, Alias: name})
+	}
+	if len(items) == 0 {
+		return clauses
+	}
+	return append(clauses, ReturnClause{Projection{Items: items}})
 }
 
 func (p *parser) subquerySource(open, close token) string {

@@ -1,0 +1,52 @@
+package cypher
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+)
+
+func TestNextAfterUnionInSubquery(t *testing.T) {
+	const two = "UNWIND [10, 20] AS o "
+	for query, want := range map[string]string{
+		"CALL () { RETURN 1 AS x UNION RETURN 2 AS x NEXT RETURN x + 1 AS y } RETURN y":                                                          "[[2] [3]]",
+		two + "CALL (o) { RETURN o AS x UNION RETURN 2 AS x NEXT RETURN x + o AS y } RETURN o, y":                                                "[[10 20] [10 12] [20 40] [20 22]]",
+		two + "CALL (*) { RETURN o AS x UNION ALL RETURN 2 AS x NEXT RETURN x + o AS y UNION RETURN o AS y } RETURN o, y":                        "[[10 20] [10 12] [10 10] [20 40] [20 22] [20 20]]",
+		two + "CALL (o) { RETURN o AS x NEXT RETURN x AS y UNION RETURN 5 AS y NEXT RETURN sum(y) AS z } RETURN o, z":                            "[[10 15] [20 25]]",
+		two + "CALL (o) { UNWIND [1, 2] AS x RETURN x NEXT RETURN sum(x) AS y UNION RETURN count(*) AS y NEXT RETURN sum(y) + o AS z } RETURN z": "[[15] [25]]",
+		two + "CALL (o) { RETURN 1 AS x UNION RETURN 2 AS x NEXT WHEN x = 1 THEN RETURN o AS y ELSE RETURN x AS y } RETURN o, y":                 "[[10 10] [10 2] [20 20] [20 2]]",
+		two + "RETURN COUNT { RETURN o AS x UNION RETURN 10 AS x NEXT UNWIND [x, 1] AS y RETURN y } AS c":                                        "[[2] [4]]",
+		two + "RETURN EXISTS { RETURN o AS x UNION RETURN 10 AS x NEXT FILTER x > 15 RETURN x } AS c":                                            "[[false] [true]]",
+		"RETURN COLLECT { RETURN 1 AS x NEXT RETURN 2 AS x UNION RETURN 3 AS x NEXT RETURN x + 1 AS x UNION RETURN 9 AS x } AS c":                "[[[3 4 9]]]",
+		"CALL () { CREATE (n {id: 1}) RETURN n UNION CREATE (n {id: 2}) RETURN n NEXT SET n.v = 3 } MATCH (n) RETURN n.id, n.v":                  "[[1 3] [2 3]]",
+		"CALL () { UNWIND [] AS x RETURN x UNION UNWIND [] AS x RETURN x NEXT RETURN count(*) AS c UNION RETURN 7 AS c } RETURN c":               "[[0]]",
+	} {
+		if got := fmt.Sprint(run(t, graph.New(), "CYPHER 25 "+query).Rows); got != want {
+			t.Errorf("%s: %s, want %s", query, got, want)
+		}
+	}
+	for query, want := range map[string]string{
+		"CALL { RETURN 1 AS x UNION RETURN 2 AS x NEXT RETURN x } RETURN x":                                       "Not possible to enclose NEXT in 'CALL { ... }'. Use 'CALL () { ... }' instead.",
+		"CALL () { RETURN 1 AS x UNION RETURN 2 AS y NEXT RETURN 1 AS x } RETURN x":                               "same return column names",
+		"CALL () { RETURN 1 AS x UNION RETURN 2 AS x NEXT RETURN q } RETURN 1":                                    "Variable `q` not defined",
+		"CALL () { RETURN 1 AS x, 2 AS q UNION RETURN 2 AS x, 3 AS q NEXT RETURN x NEXT RETURN q AS y } RETURN y": "Variable `q` not defined",
+	} {
+		if err := runErr(t, graph.New(), "CYPHER 25 "+query); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %s", query, err, want)
+		}
+	}
+}
+
+func TestNextBetweenUnions(t *testing.T) {
+	for query, want := range map[string]string{
+		"RETURN 1 AS x UNION RETURN 2 AS x NEXT RETURN x * 10 AS x UNION RETURN 5 AS x":                                                "[[10] [20] [5]]",
+		"RETURN 1 AS x UNION RETURN 2 AS x NEXT RETURN x * 10 AS x UNION RETURN 5 AS x NEXT RETURN x + 1 AS y UNION ALL RETURN x AS y": "[[11] [21] [6] [10] [20] [5]]",
+		"RETURN 1 AS x NEXT RETURN x + 1 AS x UNION RETURN 9 AS x NEXT RETURN x * 2 AS x UNION RETURN x AS x":                          "[[4] [18] [2] [9]]",
+	} {
+		if got := fmt.Sprint(run(t, graph.New(), "CYPHER 25 "+query).Rows); got != want {
+			t.Errorf("%s: %s, want %s", query, got, want)
+		}
+	}
+}

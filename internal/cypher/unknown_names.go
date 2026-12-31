@@ -112,7 +112,7 @@ func (s *semScope) checkNew(at sourceOffset, name string) error {
 // checkSubqueryColumn checks that the outer rows do not have a column that a
 // CALL subquery returns.
 func (s *semScope) checkSubqueryColumn(subquery SubqueryClause, name string) error {
-	if !s.has(name) {
+	if subquery.wholeTable || !s.has(name) {
 		return nil
 	}
 	at := subquery.unionAt

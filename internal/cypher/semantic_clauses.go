@@ -161,7 +161,7 @@ func analyzeQuery(s *semScope, q *Query, unionInputs map[string]semVar) error {
 				nextScope.vars[name] = semVar{kind: "value"}
 			}
 		}
-		if err := analyzeQuery(nextScope, q.NextQuery, nil); err != nil {
+		if err := analyzeQuery(nextScope, q.NextQuery, cloneVars(nextScope.vars)); err != nil {
 			return err
 		}
 	}
@@ -434,9 +434,9 @@ func analyzeClause(s *semScope, c Clause) error {
 		// the subquery's final RETURN exposes them.
 		inner := childSemScope(s)
 		if v.HasScopeClause && v.Scope == nil {
-			for name, value := range s.vars {
-				inner.vars[name] = value
-				inner.imported[name] = value
+			inner.vars, inner.imported = cloneVars(s.vars), cloneVars(s.vars)
+			if v.wholeTable {
+				inner.imported = cloneVars(s.imported)
 			}
 		} else if v.HasScopeClause {
 			for _, name := range v.Scope {
