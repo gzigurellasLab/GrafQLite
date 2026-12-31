@@ -28,6 +28,7 @@ type parser struct {
 	unbounded               map[int][]token       // by position, see readShortestPath
 	deprecations            map[int]deprecatedUse // by position, see noteDeprecated
 	searches                map[int]searchRead    // by position
+	dynamicReads            map[int]dynamicRead   // by position, see readDynamicProperties
 	deprecatedByType        bool
 	allowMultiPathSelectors bool // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
@@ -48,13 +49,13 @@ func Parse(src string) (query *Query, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{toks: toks, src: src, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}}
+	p := &parser{toks: toks, src: src, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
 	query, err = p.parseQuery()
 	if err != nil {
 		return nil, err
 	}
 	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
-	query.unbounded, query.deprecatedByType = p.unbounded, p.deprecatedByType
+	query.unbounded, query.deprecatedByType, query.dynamicReads = p.unbounded, p.deprecatedByType, p.dynamicReads
 	query.deprecatedNames, query.onlyInCypher5 = checkNameCharacters(src, toks)
 	if err := p.finishStatement(); err != nil {
 		return nil, err
@@ -947,6 +948,7 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 		}
 	}
 	c.Patterns, c.Where = p.resolvePatternReferences(c.Patterns, c.Where)
+	p.readDynamicProperties(start, c.Patterns, c.Where)
 	return c, nil
 }
 

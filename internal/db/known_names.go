@@ -98,3 +98,6 @@ func (d *DB) schemaHas(matches func(schemaPart) bool) bool {
 		return matches(names)
 	})
 }
+
+// IndexCatalog returns the indexes of the database.
+func (d *DB) IndexCatalog() *graph.IndexCatalog { return d.catalog }

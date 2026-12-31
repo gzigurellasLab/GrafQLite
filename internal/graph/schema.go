@@ -98,6 +98,21 @@ func (c *IndexCatalog) PropertyIndexNamed(name string) (PropertyIndex, bool) {
 	return PropertyIndex{}, false
 }
 
+// PropertyIndexesOf returns the range, point and text indexes of a label, or of
+// a relationship type if entityType is RELATIONSHIP.
+func (c *IndexCatalog) PropertyIndexesOf(entityType, token string) []PropertyIndex {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var found []PropertyIndex
+	for _, index := range c.property {
+		relationship := index.EntityType == "RELATIONSHIP"
+		if relationship == (entityType == "RELATIONSHIP") && (relationship && index.RelationshipType == token || !relationship && index.Label == token) {
+			found = append(found, index)
+		}
+	}
+	return found
+}
+
 // FindPropertyIndexByHint resolves an index family/token/property tuple used
 // by a Cypher USING INDEX hint. Property order matters for composite indexes.
 func (c *IndexCatalog) FindPropertyIndexByHint(entityType, token string, properties []string, indexType string) (PropertyIndex, bool) {
