@@ -219,6 +219,8 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 		scanFrames = frames[:1]
 	}
 	for _, frame := range scanFrames {
+		// Each output row has its own relationships of the earlier patterns.
+		probe := withoutMatchState(frame.r)
 		for _, id := range ids {
 			if err := ctx.checkCancelled(); err != nil {
 				return nil, true, err
@@ -231,7 +233,7 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 			if rel == nil {
 				continue
 			}
-			if !relMatchesTypeAndAccess(rel, relationship, frame.r, ctx) {
+			if !relMatchesTypeAndAccess(rel, relationship, probe, ctx) {
 				continue
 			}
 			orientations := [][2]uint64{{rel.Start, rel.End}}
@@ -277,6 +279,9 @@ func matchSingleRelationshipTypeScan(g *graph.Graph, ctx *EvalCtx, frames []matc
 				}
 				accepted := false
 				for _, outputFrame := range outputFrames {
+					if ctx.usedInMatch(outputFrame.r, rel.ID) {
+						continue
+					}
 					bindings := cloneRow(outputFrame.r)
 					compatible := true
 					for name, value := range patternBindings {
