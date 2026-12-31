@@ -5,9 +5,11 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
-const percentileRule = "is not a valid argument, must be a number in the range 0.0 to 1.0"
+const percentileRule = "Invalid input '%s' is not a valid argument, must be a number in the range 0.0 to 1.0"
 
 func isPercentileFunction(name string) bool {
 	switch name {
@@ -32,7 +34,9 @@ func checkPercentileLiteral(call CallExpr) error {
 		return nil
 	}
 	if number, isNumber := toFloat(literal.Val); literal.Val == nil || isNumber && (number > 1 || sign == "-" && number != 0) {
-		return fmt.Errorf("cypher: invalid input '%s%s' %s", sign, strings.ToUpper(neo4jStringify(literal.Val)), percentileRule)
+		found := sign + strings.ToUpper(neo4jStringify(literal.Val))
+		return &placedError{about: call.Args[1], fromStart: true, message: fmt.Sprintf(percentileRule, found),
+			code: "42N31", args: []any{"percentile range", "FLOAT", "0.0", "1.0", found}}
 	}
 	return nil
 }
@@ -41,10 +45,14 @@ func checkPercentileLiteral(call CallExpr) error {
 func percentile(call *CallExpr, numbers []any, position any) (any, error) {
 	p, ok := toFloat(position)
 	if !ok && position != nil {
-		return nil, typeError("the percentile must be a number, got %s", describe(position))
+		return nil, describeError(typeError("Can't coerce `%s` to Number", ValueText(position)), "22G03", "22N37", ValueText(position), "Number")
 	}
 	if position == nil || !(p >= 0 && p <= 1) {
-		return nil, argumentError("invalid input '%s' %s", neo4jStringify(position), percentileRule)
+		found := "null"
+		if position != nil {
+			found = formatFloat(p)
+		}
+		return nil, &describedError{argumentError(percentileRule, found), gqlstatus.New("22003", found).Because("22N03", "percentage", "FLOAT", 0, 1, found)}
 	}
 	sorted := slices.Clone(numbers)
 	slices.SortStableFunc(sorted, func(a, b any) int {

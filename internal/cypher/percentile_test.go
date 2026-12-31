@@ -57,15 +57,15 @@ func TestInvalidPercentiles(t *testing.T) {
 			if err == nil {
 				err = AnalyzeQuery(q)
 			}
-			if want := "cypher: invalid input '" + strings.ToUpper(literal) + "' " + rule; err == nil || err.Error() != want {
+			if want := "cypher: Invalid input '" + strings.ToUpper(literal) + "' " + rule; err == nil || err.Error() != want {
 				t.Errorf("literal %s of %s: error %v, want %q", literal, list, err, want)
 			}
 		}
 	}
-	for text, value := range map[string]any{"1.5": 1.5, "-1": int64(-1), "null": nil, "NaN": math.NaN()} {
+	for text, value := range map[string]any{"1.5": 1.5, "-1.0": int64(-1), "null": nil, "NaN": math.NaN()} {
 		_, err := ExecParams(graph.New(), mustParse(t, "UNWIND [1] AS x RETURN percentileCont(x, $p) AS a"), Params{"p": value})
 		var argument *ArgumentError
-		if want := "cypher: invalid input '" + text + "' " + rule; !errors.As(err, &argument) || err.Error() != want {
+		if want := "cypher: Invalid input '" + text + "' " + rule; !errors.As(err, &argument) || err.Error() != want {
 			t.Errorf("parameter %s: error %v, want ArgumentError %q", text, err, want)
 		}
 	}

@@ -751,12 +751,12 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 		copy(out, acc.values)
 		return out, nil
 	case "sum":
-		if duration, _, isDuration, err := aggregateDurationValues(acc.values); err != nil {
+		if duration, _, isDuration, err := aggregateDurationValues(call.Name, acc.values); err != nil {
 			return nil, err
 		} else if isDuration {
 			return duration, nil
 		}
-		nums, allIntegers, err := expandNumericTyped(acc.values)
+		nums, allIntegers, err := expandNumericTyped(call.Name, acc.values)
 		if err != nil {
 			return nil, err
 		}
@@ -783,7 +783,7 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 		}
 		return sum, nil
 	case "avg":
-		if duration, count, isDuration, err := aggregateDurationValues(acc.values); err != nil {
+		if duration, count, isDuration, err := aggregateDurationValues(call.Name, acc.values); err != nil {
 			return nil, err
 		} else if isDuration {
 			if count == 0 {
@@ -792,7 +792,7 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 			average, _, err := durationScale(duration, int64(count), true)
 			return average, err
 		}
-		nums, err := expandNumeric(acc.values)
+		nums, err := expandNumeric(call.Name, acc.values)
 		if err != nil {
 			return nil, err
 		}
@@ -820,7 +820,7 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 		}
 		return best, nil
 	case "stdev", "stdevp", "stdev_samp", "stdev_pop":
-		nums, err := expandNumeric(acc.values)
+		nums, err := expandNumeric(call.Name, acc.values)
 		if err != nil {
 			return nil, err
 		}
@@ -847,7 +847,7 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 		}
 		return math.Sqrt(sumSq / float64(denom)), nil
 	case "percentilecont", "percentile_cont", "percentiledisc", "percentile_disc":
-		if _, err := expandNumeric(acc.values); err != nil || len(acc.values) == 0 {
+		if _, err := expandNumeric(call.Name, acc.values); err != nil || len(acc.values) == 0 {
 			return nil, err
 		}
 		return percentile(call, acc.values, acc.percentile)
@@ -859,7 +859,7 @@ func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 // sums each duration with Cypher's temporal arithmetic, and reports its count
 // for avg(). A non-duration first value leaves numeric handling to the caller;
 // mixing numeric values and durations is rejected.
-func aggregateDurationValues(values []any) (DurationValue, int, bool, error) {
+func aggregateDurationValues(function string, values []any) (DurationValue, int, bool, error) {
 	var total DurationValue
 	count, foundDuration := 0, false
 	for _, value := range values {
@@ -869,7 +869,7 @@ func aggregateDurationValues(values []any) (DurationValue, int, bool, error) {
 		duration, ok := value.(DurationValue)
 		if !ok {
 			if foundDuration {
-				return DurationValue{}, count, true, typeError("aggregate requires values of one type, got %s", describe(value))
+				return DurationValue{}, count, true, notSummable(function, value, true)
 			}
 			return DurationValue{}, 0, false, nil
 		}
@@ -887,28 +887,23 @@ func aggregateDurationValues(values []any) (DurationValue, int, bool, error) {
 	return total, count, foundDuration, nil
 }
 
-// expandNumeric converts scalar numeric aggregate arguments to float64.
-// Neo4j rejects list-valued arguments to sum()/avg() instead of flattening
-// them, so list values are reported as a type error here.
-func expandNumeric(values []any) ([]float64, error) {
-	nums, _, err := expandNumericTyped(values)
+// expandNumeric converts the values of an aggregate to float64.
+func expandNumeric(function string, values []any) ([]float64, error) {
+	nums, _, err := expandNumericTyped(function, values)
 	return nums, err
 }
 
-func expandNumericTyped(values []any) ([]float64, bool, error) {
+func expandNumericTyped(function string, values []any) ([]float64, bool, error) {
 	var out []float64
 	allIntegers := true
 	for _, v := range values {
-		if _, ok := v.([]any); ok {
-			return nil, false, typeError("sum/avg require numeric values, got %s", describe(v))
-		}
 		if integer, ok := v.(int64); ok {
 			out = append(out, float64(integer))
 			continue
 		}
 		f, ok := v.(float64)
 		if !ok {
-			return nil, false, typeError("sum/avg require numeric values, got %s", describe(v))
+			return nil, false, notSummable(function, v, false)
 		}
 		allIntegers = false
 		out = append(out, f)
