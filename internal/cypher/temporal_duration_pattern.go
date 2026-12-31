@@ -2,29 +2,28 @@ package cypher
 
 import (
 	"fmt"
-	"math"
 	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const durationPatternNumber = `([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))`
 const maxDurationPatternLength = 4096
 
-type durationPatternField struct {
-	kind  byte
-	width int
-}
+// durationPatternFraction are the digits of a second after the point.
+const durationPatternFraction = `([+-]?[0-9]+)`
 
 func parseDurationWithPattern(input, pattern string) (DurationValue, error) {
+	mismatch := syntaxError(&patternError{input, pattern, "DURATION"})
 	matcher, fields, err := compileDurationPattern(pattern)
 	if err != nil {
-		return DurationValue{}, err
+		return DurationValue{}, mismatch
 	}
 	parts := matcher.FindStringSubmatch(input)
 	if parts == nil {
-		return DurationValue{}, fmt.Errorf("cypher: duration pattern %q does not match input %q", pattern, input)
+		return DurationValue{}, mismatch
 	}
 	if value, exact, err := parseIntegralDurationPattern(fields, parts[1:]); exact || err != nil {
 		return value, err
@@ -33,9 +32,9 @@ func parseDurationWithPattern(input, pattern string) (DurationValue, error) {
 	for index, field := range fields {
 		value, err := strconv.ParseFloat(parts[index+1], 64)
 		if err != nil {
-			return DurationValue{}, fmt.Errorf("cypher: duration pattern field %q is outside the supported range", string(field.kind))
+			return DurationValue{}, durationTextOverflow(parts[index+1])
 		}
-		switch field.kind {
+		switch field {
 		case 'y', 'Y', 'u':
 			months += value * 12
 		case 'q', 'Q':
@@ -53,7 +52,8 @@ func parseDurationWithPattern(input, pattern string) (DurationValue, error) {
 		case 's':
 			seconds += value
 		case 'n', 'S':
-			seconds += value / math.Pow10(field.width)
+			fraction, _ := strconv.ParseFloat(fractionNanoseconds(parts[index+1]), 64)
+			nanos += fraction
 		case 'N':
 			nanos += value
 		case 'A':
@@ -66,24 +66,23 @@ func parseDurationWithPattern(input, pattern string) (DurationValue, error) {
 // parseIntegralDurationPattern keeps whole-valued duration components exact.
 // Converting through float64 loses low bits above 2^53 even though Neo4j's
 // duration fields are signed 64-bit integers.
-func parseIntegralDurationPattern(fields []durationPatternField, values []string) (DurationValue, bool, error) {
+func parseIntegralDurationPattern(fields []byte, values []string) (DurationValue, bool, error) {
 	months, days, seconds, nanos := new(big.Int), new(big.Int), new(big.Int), new(big.Int)
 	for index, field := range fields {
-		if field.kind == 'n' || field.kind == 'S' {
-			// These fields are fractional seconds; retain the established decimal
-			// conversion path until their exact rounding contract is modeled.
-			return DurationValue{}, false, nil
+		text := values[index]
+		if field == 'n' || field == 'S' {
+			text = fractionNanoseconds(text)
 		}
-		value, ok := new(big.Rat).SetString(values[index])
+		value, ok := new(big.Rat).SetString(text)
 		if !ok {
-			return DurationValue{}, false, fmt.Errorf("cypher: duration pattern field %q is outside the supported range", string(field.kind))
+			return DurationValue{}, false, durationTextOverflow(text)
 		}
 		if !value.IsInt() {
 			return DurationValue{}, false, nil
 		}
 		component := new(big.Int).Set(value.Num())
 		var target *big.Int
-		switch field.kind {
+		switch field {
 		case 'y', 'Y', 'u':
 			target = months
 			component.Mul(component, big.NewInt(12))
@@ -105,7 +104,7 @@ func parseIntegralDurationPattern(fields []durationPatternField, values []string
 			component.Mul(component, big.NewInt(60))
 		case 's':
 			target = seconds
-		case 'N':
+		case 'N', 'n', 'S':
 			target = nanos
 		case 'A':
 			target = nanos
@@ -144,25 +143,50 @@ func durationFromBigParts(months, days, seconds, nanos *big.Int) (DurationValue,
 	}, nil
 }
 
+func durationTextOverflow(text string) error {
+	return argumentError("Invalid value for duration, will cause overflow. Value was %s", text)
+}
+
+// fractionNanoseconds turns the digits after the point of a second into
+// nanoseconds.
+func fractionNanoseconds(digits string) string {
+	missing := 9 - len(strings.TrimLeft(digits, "+-"))
+	return digits + strings.Repeat("0", max(0, missing))
+}
+
 func durationOverflowError(months, days, seconds, nanos *big.Int) error {
 	return argumentError("Invalid value for duration, will cause overflow. Value was months=%s, days=%s, seconds=%s, nanos=%s", months, days, seconds, nanos)
 }
 
-func compileDurationPattern(pattern string) (*regexp.Regexp, []durationPatternField, error) {
-	if pattern == "" {
-		return nil, nil, fmt.Errorf("cypher: duration pattern must not be empty")
+// durationPatternUnit returns all letters with the unit of letter, or an empty
+// text if letter has no unit.
+func durationPatternUnit(letter byte) string {
+	for _, unit := range []string{"yYu", "qQ", "ML", "wW", "dD", "hHkK", "m", "s", "nS", "N", "A"} {
+		if strings.IndexByte(unit, letter) >= 0 {
+			return unit
+		}
 	}
+	return ""
+}
+
+// compileDurationPattern returns an expression with a group for each field, and
+// the letters of the fields.
+func compileDurationPattern(pattern string) (*regexp.Regexp, []byte, error) {
 	if len(pattern) > maxDurationPatternLength {
 		return nil, nil, fmt.Errorf("cypher: duration pattern exceeds %d bytes", maxDurationPatternLength)
 	}
 	var expression strings.Builder
-	fields := make([]durationPatternField, 0, len(pattern)/2)
+	fields := make([]byte, 0, len(pattern)/2)
 	expression.WriteByte('^')
 	for index := 0; index < len(pattern); {
 		char := pattern[index]
 		if char == '\'' {
 			if index+1 < len(pattern) && pattern[index+1] == '\'' {
-				expression.WriteString(regexp.QuoteMeta("'"))
+				expression.WriteByte('\'')
+				if index == 0 {
+					// Neo4j does not need the quote at the start.
+					expression.WriteByte('?')
+				}
 				index += 2
 				continue
 			}
@@ -194,27 +218,30 @@ func compileDurationPattern(pattern string) (*regexp.Regexp, []durationPatternFi
 			}
 			continue
 		}
-		if !isASCIIAlpha(char) {
-			expression.WriteString(regexp.QuoteMeta(string(char)))
-			index++
+		unit := durationPatternUnit(char)
+		if unit == "" {
+			_, size := utf8.DecodeRuneInString(pattern[index:])
+			expression.WriteString(regexp.QuoteMeta(pattern[index : index+size]))
+			index += size
 			continue
 		}
-		if !strings.ContainsRune("yYuqQMLwWdDhHkKmsSnNA", rune(char)) {
-			return nil, nil, fmt.Errorf("cypher: unsupported duration pattern field %q", string(char))
-		}
-		width := 1
-		for index+1 < len(pattern) && pattern[index+1] == char {
-			width++
+		// All letters of a unit, such as dD, are one field.
+		for index < len(pattern) && strings.IndexByte(unit, pattern[index]) >= 0 {
 			index++
 		}
-		fields = append(fields, durationPatternField{kind: char, width: width})
-		expression.WriteString(durationPatternNumber)
-		index++
+		fields = append(fields, char)
+		if char == 'S' || char == 'n' {
+			expression.WriteString(durationPatternFraction)
+		} else {
+			expression.WriteString(durationPatternNumber)
+		}
 	}
+	// Neo4j ignores one more character at the end.
 	if len(fields) == 0 {
-		return nil, nil, fmt.Errorf("cypher: duration pattern must contain a duration field")
+		expression.WriteString(`(?s:.?)$`)
+	} else {
+		expression.WriteString(`(?s:[^0-9]?)$`)
 	}
-	expression.WriteByte('$')
 	// All variable literal text has been escaped and each field expands to the
 	// fixed numeric fragment above, so the generated expression is valid.
 	return regexp.MustCompile(expression.String()), fields, nil
