@@ -16,6 +16,9 @@ import (
 // Of returns the code of an error. Errors without a type are recognized by
 // their text.
 func Of(err error) string {
+	if errors.As(err, new(*cypher.ProcedureError)) {
+		return "Neo.ClientError.Procedure.ProcedureCallFailed"
+	}
 	var command *db.CommandError
 	if errors.As(err, &command) {
 		return command.Code

@@ -228,3 +228,33 @@ UDF execution is therefore not implemented by this API.
 For the full product and persistence contracts, see the
 [developer guide](README.md) and the [compatibility gap
 matrix](compatibility/gap-matrix.md).
+
+## User-defined procedures
+
+A procedure returns rows and can run queries in the transaction of the query
+that calls it:
+
+```go
+err := grafqlite.RegisterProcedure(grafqlite.Procedure{
+	Name: "app.friendsOf", Description: "Finds the friends of a person.",
+	Arguments: []grafqlite.ProcedureArgument{{Name: "name", Type: "STRING"}},
+	Results:   []grafqlite.ProcedureResult{{Name: "friend", Type: "NODE"}},
+}, func(call *grafqlite.ProcedureCall, args []any) ([][]any, error) {
+	result, err := call.Query("MATCH (:Person {name: $name})-[:KNOWS]-(f) RETURN DISTINCT f",
+		grafqlite.Params{"name": args[0]})
+	return result.Rows, err
+})
+
+result, err := database.Query("CALL app.friendsOf('Ada') YIELD friend RETURN friend.name")
+```
+
+- The types are those of `IS ::` in Cypher. The arguments and the rows are
+  checked against them. A `FLOAT` argument also takes an integer.
+- A procedure that changes the graph needs `Writes: true`. Its changes are
+  stored or dropped together with those of the calling query.
+- An error of the procedure, or of a query that it runs, fails the calling query.
+  The error wraps yours, so `errors.Is` finds it.
+- A query that conflicts with another transaction runs again, and so do its
+  procedures: they must have no effects outside the database.
+- `call.Context()` ends when the calling query has to stop.
+- Schema commands and `CALL { } IN TRANSACTIONS` are not possible in a procedure.

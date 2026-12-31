@@ -147,7 +147,7 @@ func runQuery(ctx context.Context, database *db.DB, query string, params Params,
 		values["__gql.cancel"] = contextEnd{ctx}
 	}
 	result, err := run(values)
-	if errors.Is(err, cypher.ErrQueryTerminated) && ctx.Err() != nil {
+	if ctx.Err() != nil && (errors.Is(err, cypher.ErrQueryTerminated) || errors.Is(err, ctx.Err())) {
 		return Result{}, endedError(ctx)
 	}
 	if err != nil {
