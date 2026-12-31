@@ -314,6 +314,10 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	defer restoreDatabase()
 	query = command
+	cancel := &queryCancellation{limit: cs.timeLimit.Load()}
+	cs.queryCancel.Store(cancel)
+	defer cs.queryCancel.Store(nil)
+	params["__gql.cancel"] = cancel
 	if err := s.authorizeQueryWithParams(cs, query, params); err != nil {
 		if implicitTransaction {
 			cs.txMetadata = nil
@@ -439,11 +443,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		}
 		return rows, nil
 	}
-	cancel := &queryCancellation{limit: cs.timeLimit.Load()}
-	cs.queryCancel.Store(cancel)
-	params["__gql.cancel"] = cancel
 	res, qerr := s.executeQuery(cs, query, params)
-	cs.queryCancel.Store(nil)
 	restoreDatabase()
 	if implicitTransaction {
 		cs.txMetadata = nil

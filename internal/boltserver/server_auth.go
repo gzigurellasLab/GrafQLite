@@ -2648,6 +2648,9 @@ func (s *Server) newSchemaTokenPrivilegeRequirements(cs *connState, q *cypher.Qu
 // If the query cannot be safely preflighted, callers fail closed by requiring
 // the database-level token privilege.
 func (s *Server) newDynamicPropertyTokens(cs *connState, q *cypher.Query, params cypher.Params) ([]string, bool) {
+	if s.writesAnything(cs) {
+		return nil, true
+	}
 	if !cypher.SafeForAuthorizationPreflight(q) {
 		return nil, false
 	}
@@ -2684,6 +2687,24 @@ func deniedGraphReadIsPropertyMask(requirement privilegeRequirement) bool {
 	return strings.EqualFold(requirement.Scope, "GRAPH") && strings.EqualFold(requirement.Action, "READ")
 }
 
+// writesAnything reports whether the user may write every label, type and
+// property, so that the names in a query do not matter.
+func (s *Server) writesAnything(cs *connState) bool {
+	s.usersMu.RLock()
+	defer s.usersMu.RUnlock()
+	for _, role := range append([]string{"public"}, cs.roles...) {
+		for _, privilege := range s.rolePrivileges[strings.ToLower(role)] {
+			if privilege.Effect == "DENY" {
+				return false
+			}
+		}
+	}
+	return slices.ContainsFunc(cs.roles, func(role string) bool {
+		role = strings.ToLower(role)
+		return role == "admin" || role == "architect" || role == "publisher"
+	})
+}
+
 type dynamicWritePrivilegeKey struct {
 	action string
 	kind   string
@@ -2699,7 +2720,8 @@ func (s *Server) resolveDynamicWritePrivilegeRequirements(cs *connState, q *cyph
 		return requirements, false
 	}
 	uses := dynamicWritePrivilegeUses(q)
-	if len(uses) == 0 {
+	maps.DeleteFunc(uses, func(_ dynamicWritePrivilegeKey, use dynamicWritePrivilegeUse) bool { return !use.dynamic || use.broad })
+	if len(uses) == 0 || s.writesAnything(cs) {
 		return requirements, false
 	}
 	preflight, ok := s.authorizationGraphSnapshot(cs, q, params)
@@ -2712,10 +2734,7 @@ func (s *Server) resolveDynamicWritePrivilegeRequirements(cs *connState, q *cyph
 		return requirements, false
 	}
 	refinements := map[dynamicWritePrivilegeKey][]string{}
-	for key, use := range uses {
-		if !use.dynamic || use.broad {
-			continue
-		}
+	for key := range uses {
 		tokens := dynamicWriteTokensChanged(key, before, after)
 		if len(tokens) > 0 {
 			refinements[key] = tokens
