@@ -1563,7 +1563,20 @@ func matchPatternElements(g *graph.Graph, ctx *EvalCtx, cur []matchFrame, pat Pa
 			startIndex = len(pat.Elements)
 		}
 	}
+	early := ctx.early
+	if len(cur) > 0 {
+		early = newlyBound(early, nil, cur[0].r)
+	}
 	for i := startIndex; i < len(pat.Elements); i++ {
+		if i > 0 && len(early) > 0 && len(cur) > 0 {
+			var err error
+			if cur, early, err = filterStep(ctx, early, cur); err != nil {
+				return nil, err
+			}
+		}
+		if ctx.mostRows != nil {
+			*ctx.mostRows = max(*ctx.mostRows, len(cur))
+		}
 		switch e := pat.Elements[i].(type) {
 		case NodeElem:
 			inputRows := int64(len(cur))

@@ -45,3 +45,23 @@ func TestEarlyConditionsKeepTheRowsOfTheWhere(t *testing.T) {
 		}
 	}
 }
+
+// The paths would be 8,000,000 without the conditions.
+func TestConditionsDropUnfinishedPaths(t *testing.T) {
+	g := graph.New()
+	run(t, g, "UNWIND range(0, 999) AS i CREATE (:N {k: i})")
+	run(t, g, "MATCH (a:N), (b:N) WHERE b.k - a.k IN range(1, 20) CREATE (a)-[:R]->(b)")
+	for query, want := range map[string]int64{
+		"MATCH (a:N)-[:R]->(b)-[:R]->(c)-[:R]->(d) WHERE a.k < 2 RETURN count(*)":                 16000,
+		"MATCH (a:N)-[:R]->(b)-[:R]->(c)-[:R]->(d) WHERE b.k = 1 RETURN count(*)":                 400,
+		"MATCH (a:N) MATCH (a)-[:R]->(b)-[:R]->(c)-[:R]->(d) WHERE a.k < 2 RETURN count(*)":       16000,
+		"MATCH (a:N)-[:R]->(b), (b)-[:R]->(c)-[:R]->(d) WHERE b.k = 1 RETURN count(*)":            400,
+		"MATCH (b:N) WHERE b.k = 1 AND EXISTS { (x)-[:R]->(b) } AND (b)-[:R]->() RETURN count(*)": 1,
+		"MATCH (a:N WHERE EXISTS { (a)-[:R]->(b) }), (b:N) WHERE b.k = 1 RETURN count(*)":         999,
+		"MATCH p = ANY SHORTEST (a:N)-[:R]->+(b:N) WHERE a.k = 1 AND b.k = 50 RETURN length(p)":   3,
+	} {
+		if got := run(t, g, "CYPHER 25 "+query).Rows[0][0]; got != want {
+			t.Errorf("%s: got %v, want %d", query, got, want)
+		}
+	}
+}

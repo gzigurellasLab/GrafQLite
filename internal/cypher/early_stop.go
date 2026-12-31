@@ -15,10 +15,15 @@ const (
 	boundColumnsParam = "__gql.boundColumns"
 	// innerRowsParam says that other clauses of the same query take the rows.
 	innerRowsParam = "__gql.innerRows"
+	// mostRowsParam has the place for the most rows of a step of a MATCH.
+	mostRowsParam = "__gql.mostRows"
 	// largestBatch limits the rows that wait for a filter that few of them pass.
 	largestBatch = 4096
 	// firstUnwindBlock is large enough for most lists.
-	firstUnwindBlock = 255
+	firstUnwindBlock = 15
+	// mostStepRows limits the size of the blocks whose start rows find many
+	// others.
+	mostStepRows = 16 * largestBatch
 )
 
 func withParam(params Params, name string, value any) Params {
@@ -101,6 +106,7 @@ type rowBlocks struct {
 	names  []string   // and after them, once they ran
 	ran    bool
 	size   int // of the last block
+	most   int // rows at once for the last block
 }
 
 // newRowBlocks returns nil if the first clause does not allow it.
@@ -108,7 +114,7 @@ func newRowBlocks(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, p
 	blocks := &rowBlocks{g: g, close: func() {}, known: ctx.boundCols}
 	blocks.params = make(Params, len(p)+1)
 	maps.Copy(blocks.params, p)
-	blocks.params[boundColumnsParam] = &blocks.names
+	blocks.params[boundColumnsParam], blocks.params[mostRowsParam] = &blocks.names, &blocks.most
 	if at := slices.IndexFunc(clauses, makesRows); at >= 0 {
 		return blocksOfMakers(ctx, blocks, clauses, at, input)
 	}
@@ -181,7 +187,7 @@ func blocksOfMakers(ctx *EvalCtx, blocks *rowBlocks, clauses []Clause, at int, i
 
 func (b *rowBlocks) with(before *rowBlocks, clauses []Clause) *rowBlocks {
 	next := &rowBlocks{g: b.g, close: func() {}, params: maps.Clone(b.params), before: before, clauses: clauses}
-	next.params[boundColumnsParam] = &next.names
+	next.params[boundColumnsParam], next.params[mostRowsParam] = &next.names, &next.most
 	return next
 }
 
@@ -203,7 +209,7 @@ func (b *rowBlocks) run(start []row) ([]row, error) {
 		}
 		b.known = columnsAfter(slices.Clone(names), b.maker)
 	}
-	b.ran, b.names = true, slices.Clone(b.known)
+	b.ran, b.names, b.most = true, slices.Clone(b.known), 0
 	found, _, err := runClauses(b.g, b.clauses, b.params, start)
 	for _, r := range found {
 		for _, name := range b.hidden {
@@ -233,8 +239,8 @@ func (b *rowBlocks) block() ([]row, error) {
 	for {
 		b.size = min(2*b.size+1, largestBatch)
 		rows, more, err := b.next(b.size)
-		if len(rows) > 4*largestBatch {
-			b.size = b.size * largestBatch / len(rows)
+		if most := max(b.most, len(rows)); most > mostStepRows/2 {
+			b.size = int(float64(b.size) * mostStepRows / float64(2*most))
 		}
 		if len(rows) != 0 || err != nil || !more {
 			return rows, err

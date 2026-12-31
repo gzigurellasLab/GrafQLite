@@ -364,7 +364,9 @@ type EvalCtx struct {
 	checks                             int // calls of checkCancelled
 	g                                  *graph.Graph
 	params                             Params
-	outer                              row // the variables that a subquery keeps, see keptVariables
+	early                              []earlyCondition // of the MATCH that runs
+	mostRows                           *int             // the most rows of a step of a MATCH, for rowBlocks
+	outer                              row              // the variables that a subquery keeps, see keptVariables
 	forgotten                          forgottenVariables
 	creates                            []Pattern // of the CREATE or MERGE that runs, see isCreatedLater
 	entityAccessFilter                 EntityAccessFilter
@@ -555,6 +557,7 @@ func NewEvalCtx(g *graph.Graph, p Params) *EvalCtx {
 	if transactionTime, ok := p[TransactionTimeParam].(time.Time); ok {
 		ctx.txNow = transactionTime.UTC()
 	}
+	ctx.mostRows, _ = p[mostRowsParam].(*int)
 	ctx.entityAccessFilter, _ = p[EntityAccessFilterParam].(EntityAccessFilter)
 	ctx.entityPropertyAccessFilter, _ = p[EntityPropertyAccessFilterParam].(EntityPropertyAccessFilter)
 	ctx.entityPropertyWriteTracker, _ = p[EntityPropertyWriteTrackerParam].(*EntityPropertyWriteTracker)

@@ -98,10 +98,23 @@ func filterEarly(ctx *EvalCtx, conditions []earlyCondition, frames []matchFrame,
 	return kept, nil
 }
 
+// filterStep drops the rows of an unfinished pattern, and returns the conditions
+// that need the variables of later elements.
+func filterStep(ctx *EvalCtx, conditions []earlyCondition, frames []matchFrame) ([]matchFrame, []earlyCondition, error) {
+	later := newlyBound(conditions, nil, frames[0].r)
+	if len(later) == len(conditions) {
+		return frames, later, nil
+	}
+	frames, err := filterEarly(ctx, conditions, frames, nil)
+	return frames, later, err
+}
+
+// newlyBound returns the conditions that have all variables in one row, or in
+// any case if it is nil, and not in the earlier row.
 func newlyBound(conditions []earlyCondition, now, earlier row) []earlyCondition {
 	var found []earlyCondition
 	for _, condition := range conditions {
-		if condition.bound(now) && !condition.bound(earlier) {
+		if (now == nil || condition.bound(now)) && !condition.bound(earlier) {
 			found = append(found, condition)
 		}
 	}

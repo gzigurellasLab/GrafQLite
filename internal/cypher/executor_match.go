@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -34,8 +35,8 @@ func rememberMatchPatternRelationships(frames []matchFrame) {
 // matchInExpression matches a pattern inside an expression. The pattern may
 // use the relationships of the MATCH whose WHERE has the expression.
 func matchInExpression(r row, ctx *EvalCtx, pattern Pattern) ([]matchFrame, error) {
-	defer func(outer bool) { ctx.repeatableElements = outer }(ctx.repeatableElements)
-	ctx.repeatableElements = false
+	defer func(outer bool, early []earlyCondition) { ctx.repeatableElements, ctx.early = outer, early }(ctx.repeatableElements, ctx.early)
+	ctx.repeatableElements, ctx.early = false, nil
 	return matchPattern(ctx.g, ctx, []row{withoutMatchState(r)}, pattern)
 }
 
@@ -263,10 +264,19 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 	ctx.allowRelationshipTypeScan = len(c.Patterns) == 1 || patternsAreIndependent(c.Patterns)
 	defer func() { ctx.allowRelationshipTypeScan = previousRelationshipTypeScan }()
 	var early []earlyCondition
-	if patternHits == nil && len(c.Patterns) > 1 { // PROFILE measures each step of its plan
+	if patternHits == nil && !c.Optional { // PROFILE measures each step of its plan
 		early = earlyConditions(c.Where)
+		if len(rows) > 0 {
+			bound := newlyBound(early, rows[0], nil)
+			rows = slices.DeleteFunc(slices.Clone(rows), func(r row) bool { return !allAllow(ctx, bound, r) })
+		}
 	}
-	for _, pat := range c.Patterns {
+	defer func() { ctx.early = nil }()
+	for patternIndex, pat := range c.Patterns {
+		ctx.early = nil
+		if pat.PathSelector == "" && pat.Quantified == nil && pat.Prefix == nil {
+			ctx.early = early
+		}
 		var earlier row
 		if len(rows) > 0 {
 			earlier = rows[0]
@@ -315,7 +325,7 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 					frames, matchErr = matchPattern(g, ctx, rows, pat)
 				}
 			}
-			if matchErr == nil && !independentStaticNodeScan {
+			if matchErr == nil && !independentStaticNodeScan && patternIndex < len(c.Patterns)-1 {
 				frames, matchErr = filterEarly(ctx, early, frames, earlier)
 			}
 			if matchErr != nil {
