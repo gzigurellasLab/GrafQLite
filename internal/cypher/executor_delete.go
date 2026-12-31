@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -94,7 +93,9 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 			if err != nil {
 				return err
 			}
-			collectDeletables(v, nodeSet, relSet)
+			if err := collectDeletables(v, nodeSet, relSet); err != nil {
+				return err
+			}
 		}
 	}
 	for id := range relSet {
@@ -124,59 +125,25 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 
 // collectDeletables flattens a deletion target into the sets of nodes and
 // relationships to remove without mutating the graph.
-func collectDeletables(v any, nodeSet map[uint64]bool, relSet map[uint64]bool) {
+func collectDeletables(v any, nodeSet map[uint64]bool, relSet map[uint64]bool) error {
 	switch t := v.(type) {
+	case nil:
 	case *graph.Node:
 		nodeSet[t.ID] = true
 	case *graph.Relationship:
 		relSet[t.ID] = true
 	case []any:
 		for _, e := range t {
-			collectDeletables(e, nodeSet, relSet)
-		}
-	case PathValue:
-		for _, e := range t {
-			switch el := e.(type) {
-			case *graph.Node:
-				nodeSet[el.ID] = true
-			case *graph.Relationship:
-				relSet[el.ID] = true
-			}
-		}
-	}
-}
-
-func deleteValue(g *graph.Graph, v any, detach bool) error {
-	if v == nil {
-		return nil
-	}
-	switch t := v.(type) {
-	case *graph.Node:
-		return g.DeleteNode(t.ID, detach)
-	case *graph.Relationship:
-		g.DeleteRel(t.ID)
-		return nil
-	case []any:
-		for _, e := range t {
-			if err := deleteValue(g, e, detach); err != nil {
+			if err := collectDeletables(e, nodeSet, relSet); err != nil {
 				return err
 			}
 		}
-		return nil
 	case PathValue:
-		for i := 0; i < len(t); i++ {
-			switch e := t[i].(type) {
-			case *graph.Node:
-				if err := g.DeleteNode(e.ID, detach); err != nil {
-					return err
-				}
-			case *graph.Relationship:
-				g.DeleteRel(e.ID)
-			}
-		}
-		return nil
+		return collectDeletables([]any(t), nodeSet, relSet)
+	default:
+		return wrongValueType(v, "NODE, RELATIONSHIP or PATH", "Expected a Node, Relationship or Path, but got %s", ValueText(v))
 	}
-	return fmt.Errorf("cypher: DELETE target must be a node or relationship, got %s", describe(v))
+	return nil
 }
 
 // execCall runs a built-in procedure, producing one row per output value.

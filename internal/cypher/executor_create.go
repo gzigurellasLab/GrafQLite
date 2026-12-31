@@ -149,7 +149,7 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 }
 func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate bool) (PathValue, error) {
 	nodes := make([]*graph.Node, 0, (len(pat.Elements)+1)/2)
-	for _, e := range pat.Elements {
+	for i, e := range pat.Elements {
 		ne, ok := e.(NodeElem)
 		if !ok {
 			continue
@@ -157,7 +157,10 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 		var n *graph.Node
 		if ne.Var != "" {
 			if bound, ok := r[ne.Var]; ok {
-				n, _ = bound.(*graph.Node)
+				if n, ok = bound.(*graph.Node); !ok && len(pat.Elements) > 1 {
+					rel := pat.Elements[max(i-1, 1)].(RelElem)
+					return nil, missingNode(rel.Var, ne.Var, bound)
+				}
 				// Neo4j rejects re-specifying labels/props on an already-bound
 				// node in CREATE.
 				if n != nil && (len(ne.Labels) > 0 || len(ne.DynamicLabels) > 0 || len(ne.Props) > 0 || ne.PropsMap != nil) {
@@ -221,6 +224,18 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 		}
 	}
 	return path, nil
+}
+
+// missingNode is the error for a relationship to a variable without a node.
+func missingNode(relationship, node string, value any) error {
+	if value != nil {
+		return wrongValueType(value, "NODE", "Expected to find a node at `%s` but found %s instead", node, ValueText(value))
+	}
+	if relationship != "" {
+		relationship = " `" + relationship + "`"
+	}
+	return describeError(argumentError("Failed to create relationship%s, node `%s` is missing", relationship, node),
+		"22G03", "22N01", "NULL", "NODE", "NULL")
 }
 
 // execMerge matches the pattern; on no match it creates it. ON MATCH / ON
