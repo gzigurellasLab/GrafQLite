@@ -17,6 +17,8 @@ const (
 	innerRowsParam = "__gql.innerRows"
 	// largestBatch limits the rows that wait for a filter that few of them pass.
 	largestBatch = 4096
+	// firstUnwindBlock is large enough for most lists.
+	firstUnwindBlock = 255
 )
 
 func withParam(params Params, name string, value any) Params {
@@ -92,9 +94,11 @@ type rowBlocks struct {
 	// start returns up to count start rows, and none at the end.
 	start  func(count int) ([]row, error)
 	close  func()
-	hidden []string // names of the start rows that the query does not have
-	known  []string // names of the variables before the clauses
-	names  []string // and after them, once they ran
+	hidden []string   // names of the start rows that the query does not have
+	before *rowBlocks // makes the input of the start rows, if not nil
+	maker  Clause     // makes the start rows, if not nil
+	known  []string   // names of the variables before the clauses
+	names  []string   // and after them, once they ran
 	ran    bool
 	size   int // of the last block
 }
@@ -105,6 +109,9 @@ func newRowBlocks(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, p
 	blocks.params = make(Params, len(p)+1)
 	maps.Copy(blocks.params, p)
 	blocks.params[boundColumnsParam] = &blocks.names
+	if at := slices.IndexFunc(clauses, makesRows); at >= 0 {
+		return blocksOfMakers(ctx, blocks, clauses, at, input)
+	}
 	switch first := clauses[0].(type) {
 	case MatchClause:
 		if _, filtered := p[EntityAccessFilterParam]; filtered || len(input) != 1 {
@@ -118,14 +125,64 @@ func newRowBlocks(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, p
 		blocks.clauses = append([]Clause{first}, clauses[1:]...)
 		blocks.start = func(count int) ([]row, error) { return starts.next(count), nil }
 		blocks.hidden = starts.hidden
-	case LoadCSVClause:
-		lines := &csvRows{ctx: ctx, clause: first, input: input}
-		blocks.known = columnsAfter(blocks.known, first)
-		blocks.clauses, blocks.start, blocks.close = clauses[1:], lines.next, lines.close
 	default:
 		return nil
 	}
 	return blocks
+}
+
+// makesRows tells whether a clause can make many rows of one, which then need
+// blocks of their own.
+func makesRows(clause Clause) bool {
+	_, unwind := asUnwind(clause)
+	_, load := clause.(LoadCSVClause)
+	return unwind || load
+}
+
+// blocksOfMakers returns the blocks of clauses with some that make rows, of
+// which the first is at the given place.
+func blocksOfMakers(ctx *EvalCtx, blocks *rowBlocks, clauses []Clause, at int, input []row) *rowBlocks {
+	if at > 0 {
+		before := newRowBlocks(blocks.g, ctx, clauses[:at], input, blocks.params)
+		if before == nil {
+			before = blocks.with(nil, clauses[:at])
+			before.known = ctx.boundCols
+			rows := onlyOnce(input)
+			before.start = func(int) ([]row, error) { return rows() }
+		}
+		blocks.before = before
+	}
+	for {
+		maker := clauses[at]
+		rows := onlyOnce(input)
+		if blocks.before != nil {
+			rows = blocks.before.block
+			blocks.close = blocks.before.close
+		} else {
+			blocks.known = columnsAfter(blocks.known, maker)
+		}
+		blocks.maker = maker
+		if unwind, ok := asUnwind(maker); ok {
+			blocks.start = (&unwindRows{ctx: ctx, clause: unwind, input: rows}).next
+		} else {
+			lines := &csvRows{ctx: ctx, clause: maker.(LoadCSVClause), input: rows}
+			closeBefore := blocks.close
+			blocks.start, blocks.close = lines.next, func() { lines.close(); closeBefore() }
+		}
+		clauses = clauses[at+1:]
+		if at = slices.IndexFunc(clauses, makesRows); at < 0 {
+			blocks.clauses = clauses
+			return blocks
+		}
+		blocks.clauses = clauses[:at]
+		blocks = blocks.with(blocks, nil)
+	}
+}
+
+func (b *rowBlocks) with(before *rowBlocks, clauses []Clause) *rowBlocks {
+	next := &rowBlocks{g: b.g, close: func() {}, params: maps.Clone(b.params), before: before, clauses: clauses}
+	next.params[boundColumnsParam] = &next.names
+	return next
 }
 
 // next returns the rows for the next start rows, and false if there are none.
@@ -139,6 +196,13 @@ func (b *rowBlocks) next(count int) ([]row, bool, error) {
 }
 
 func (b *rowBlocks) run(start []row) ([]row, error) {
+	if b.before != nil && b.known == nil {
+		names, err := b.before.columns()
+		if err != nil {
+			return nil, err
+		}
+		b.known = columnsAfter(slices.Clone(names), b.maker)
+	}
 	b.ran, b.names = true, slices.Clone(b.known)
 	found, _, err := runClauses(b.g, b.clauses, b.params, start)
 	for _, r := range found {
@@ -150,6 +214,11 @@ func (b *rowBlocks) run(start []row) ([]row, error) {
 }
 
 func (b *rowBlocks) forGrouping(ctx *EvalCtx) ([]row, []string, error) {
+	for blocks := b; blocks != nil; blocks = blocks.before {
+		if _, unwind := asUnwind(blocks.maker); unwind {
+			blocks.size = firstUnwindBlock
+		}
+	}
 	ctx.moreRows = b
 	rows, err := b.block()
 	if err != nil {
@@ -164,6 +233,9 @@ func (b *rowBlocks) block() ([]row, error) {
 	for {
 		b.size = min(2*b.size+1, largestBatch)
 		rows, more, err := b.next(b.size)
+		if len(rows) > 4*largestBatch {
+			b.size = b.size * largestBatch / len(rows)
+		}
 		if len(rows) != 0 || err != nil || !more {
 			return rows, err
 		}

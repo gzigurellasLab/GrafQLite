@@ -141,7 +141,7 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 
 	done := 0
 	for clauseIndex, clause := range clauses {
-		if _, load := clause.(LoadCSVClause); !profileEnabled && !vsOK && (clauseIndex == 0 || load) && clauseIndex >= done {
+		if !profileEnabled && !vsOK && (clauseIndex == 0 || makesRows(clause)) && clauseIndex >= done {
 			found, count, columns, err := firstRows(g, ctx, clauses[clauseIndex:], rows, needed, p)
 			if ctx.moreRows != nil {
 				defer ctx.moreRows.close()
@@ -283,7 +283,8 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 		case UnwindClause:
 			rows, err = execUnwind(ctx, rows, c)
 		case ForClause:
-			rows, err = execUnwind(ctx, rows, UnwindClause{Expr: c.List, As: c.Var})
+			unwind, _ := asUnwind(c)
+			rows, err = execUnwind(ctx, rows, unwind)
 		case LoadCSVClause:
 			rows, err = execLoadCSV(ctx, rows, c)
 		case LetClause:
