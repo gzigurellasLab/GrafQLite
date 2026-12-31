@@ -4623,6 +4623,13 @@ func expandVarLength(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.N
 			return frames, err
 		}
 	}
+	if ctx.pathSelectorGraphShortest && re.Dir == DirEither && minH > 0 && !ctx.acyclic {
+		// The search below does not go back to the start.
+		var err error
+		if out, err = shortestPathsToStart(g, ctx, fr, start, re, next, maxH); err != nil {
+			return nil, err
+		}
+	}
 	dynamicTypeAnchor := relTypeLookupForRow(ctx, fr.r, re)
 	// BFS. Neo4j variable-length traversal never reuses a relationship
 	// (which bounds the search and terminates on cycles while still allowing
@@ -4648,7 +4655,7 @@ func expandVarLength(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.N
 	shortestNodeDepth := map[uint64]int{}
 	queuedShortestNodeDepth := map[[2]uint64]bool{}
 	if ctx.pathSelectorGraphShortest {
-		if minH == 0 {
+		if minH == 0 || re.Dir == DirEither {
 			shortestNodeDepth[start.ID] = 0
 		}
 		if ctx.pathSelectorDeduplicateShortest {
@@ -4678,7 +4685,7 @@ func expandVarLength(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.N
 			if shortest, seen := shortestNodeDepth[cur.node.ID]; seen && h > shortest {
 				continue
 			}
-			if _, seen := shortestNodeDepth[cur.node.ID]; !seen {
+			if _, seen := shortestNodeDepth[cur.node.ID]; !seen && h > 0 {
 				shortestNodeDepth[cur.node.ID] = h
 			}
 		}
@@ -4906,6 +4913,10 @@ func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame
 	target, ok := fr.r[next.Var].(*graph.Node)
 	if !ok || target == nil || start == nil {
 		return nil, false, nil
+	}
+	if start.ID == target.ID && minH > 0 && ctx.pathSelectorCount == 1 && !ctx.acyclic {
+		frames, err := shortestPathsToStart(g, ctx, fr, start, re, next, maxH)
+		return frames, true, err
 	}
 	if start.ID == target.ID && (minH > 0 || ctx.pathSelectorCount > 1) {
 		// A non-empty cycle may be the shortest admissible route back to the
