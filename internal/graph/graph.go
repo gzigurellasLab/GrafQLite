@@ -364,6 +364,30 @@ func (g *Graph) RelIDsInRange(typ, key string, wanted PropertyRange) []uint64 {
 	})
 }
 
+// DerivedNodeIndex returns an index that the caller makes from the nodes. The
+// graph keeps it, also for its later versions, and calls update to bring it up
+// to date: with the IDs of the nodes that changed since, which can be gone, or
+// with nil and the IDs of all nodes. An index must not change once the graph
+// has it, so update returns another one.
+func (g *Graph) DerivedNodeIndex(name string, update func(index any, changed []uint64) (any, error)) (any, error) {
+	if s, ok := g.e.(interface {
+		DerivedNodeIndex(string, func(any, []uint64) (any, error)) (any, error)
+	}); ok {
+		return s.DerivedNodeIndex(name, update)
+	}
+	return update(nil, g.AllNodeIDs())
+}
+
+// DerivedRelIndex is DerivedNodeIndex for relationships.
+func (g *Graph) DerivedRelIndex(name string, update func(index any, changed []uint64) (any, error)) (any, error) {
+	if s, ok := g.e.(interface {
+		DerivedRelIndex(string, func(any, []uint64) (any, error)) (any, error)
+	}); ok {
+		return s.DerivedRelIndex(name, update)
+	}
+	return update(nil, g.AllRelIDs())
+}
+
 // find applies the range with an engine that knows only single conditions.
 func (r PropertyRange) find(seek func(operator string, bound any) []uint64) []uint64 {
 	ids := seek(r.Operator, r.Bound)

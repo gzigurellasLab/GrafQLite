@@ -48,15 +48,12 @@ func TestQueriesOfNeo4j(t *testing.T) {
 			continue
 		}
 		x := NewIndex(observed.Analyzer, observed.Fields)
-		var names []string
-		for _, document := range all {
-			if x.Add(func(field string) any { return document[field] }) {
-				names = append(names, document["name"].(string))
-			}
+		for i, document := range all {
+			x.Set(uint64(i), func(field string) any { return document[field] })
 		}
 		got := map[string]float64{}
 		for _, hit := range x.Search(query) {
-			got[names[hit.Document]] = hit.Score
+			got[all[hit.Document]["name"].(string)] = hit.Score
 		}
 		same := len(got) == len(observed.Hits)
 		for name, score := range observed.Hits {

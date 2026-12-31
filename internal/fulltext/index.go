@@ -5,27 +5,33 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"sync"
+
+	"github.com/tidwall/btree"
 )
 
 // Index has the terms of the texts of some documents.
 type Index struct {
 	analyzer  analyzer
 	fields    []string
-	documents int
+	documents btree.Map[uint64, map[string][]string] // the texts of the fields of each
 	columns   map[string]*column
 }
 
 // column has the terms of a field.
 type column struct {
-	documents int                      // that have a term
-	lengths   []int                    // the count of terms of each document
-	terms     int                      // of all documents
-	places    map[string]map[int][]int // the positions of a term in each document
+	lengths btree.Map[uint64, int] // the count of terms of each document that has any
+	terms   int                    // of all documents
+	places  btree.Map[string, *termDocuments]
 }
+
+// termDocuments has the positions of a term in each document. A copy of a column also
+// copies the places, when it writes to them.
+type termDocuments = btree.Map[uint64, []int]
 
 // Hit is a document that a query finds.
 type Hit struct {
-	Document int
+	Document uint64
 	Score    float64
 }
 
@@ -34,28 +40,50 @@ type Hit struct {
 func NewIndex(analyzer string, fields []string) *Index {
 	x := &Index{analyzer: analyzerNamed(analyzer), fields: fields, columns: map[string]*column{}}
 	for _, field := range fields {
-		x.columns[field] = &column{places: map[string]map[int][]int{}}
+		x.columns[field] = &column{}
 	}
 	return x
 }
 
-// Add adds a document with the texts of its fields, and tells if it has any.
-// The documents have the numbers 0, 1, 2 and so on. A value that is no text
-// and no list of texts is not indexed.
-func (x *Index) Add(value func(field string) any) bool {
-	indexed := false
+// changing is held for a change to an index with a copy, which marks the parts
+// that both have. Reading needs no lock.
+var changing sync.Mutex
+
+// With returns a copy with changes. The index stays as it is, and others can
+// read it in the meantime.
+func (x *Index) With(change func(*Index) error) (*Index, error) {
+	changing.Lock()
+	defer changing.Unlock()
+	next := &Index{analyzer: x.analyzer, fields: x.fields, documents: *x.documents.Copy(), columns: map[string]*column{}}
+	for field, c := range x.columns {
+		next.columns[field] = &column{lengths: *c.lengths.Copy(), terms: c.terms, places: *c.places.Copy()}
+	}
+	return next, change(next)
+}
+
+// Set gives a document the texts of its fields, in place of those it had. A
+// value that is no text and no list of texts is not indexed. The index does not
+// have documents without any.
+func (x *Index) Set(document uint64, value func(field string) any) {
+	x.Remove(document)
+	indexed := map[string][]string{}
 	for _, field := range x.fields {
-		texts := textsOf(value(field))
-		if len(texts) == 0 {
-			continue
+		if texts := textsOf(value(field)); len(texts) != 0 {
+			indexed[field] = texts
+			x.columns[field].add(document, x.analyzer, texts)
 		}
-		indexed = true
-		x.columns[field].add(x.documents, x.analyzer, texts)
 	}
-	if indexed {
-		x.documents++
+	if len(indexed) != 0 {
+		x.documents.Set(document, indexed)
 	}
-	return indexed
+}
+
+// Remove takes a document out of the index.
+func (x *Index) Remove(document uint64) {
+	indexed, _ := x.documents.Delete(document)
+	for field, texts := range indexed {
+		x.columns[field].remove(document, x.analyzer, texts)
+	}
 }
 
 func textsOf(value any) []string {
@@ -78,30 +106,56 @@ func textsOf(value any) []string {
 	return nil
 }
 
-func (c *column) add(document int, a analyzer, texts []string) {
-	length, position := 0, 0
+// placesOf returns the positions of the terms of some texts, and their count.
+func placesOf(a analyzer, texts []string) (found map[string][]int, length int) {
+	found = map[string][]int{}
+	position := 0
 	for _, text := range texts {
 		var tokens []Token
 		tokens, position = a.analyze(text, position)
 		length += len(tokens)
 		for _, token := range tokens {
-			places := c.places[token.Text]
-			if places == nil {
-				places = map[int][]int{}
-				c.places[token.Text] = places
-			}
-			places[document] = append(places[document], token.Position)
+			found[token.Text] = append(found[token.Text], token.Position)
 		}
 	}
-	if length == 0 {
-		return
+	return found, length
+}
+
+func (c *column) add(document uint64, a analyzer, texts []string) {
+	found, length := placesOf(a, texts)
+	for term, positions := range found {
+		documents, exists := c.places.GetMut(term)
+		if !exists {
+			documents = &termDocuments{}
+			c.places.Set(term, documents)
+		}
+		documents.Set(document, positions)
 	}
-	for len(c.lengths) <= document {
-		c.lengths = append(c.lengths, 0)
+	if length != 0 {
+		c.lengths.Set(document, length)
+		c.terms += length
 	}
-	c.lengths[document] = length
-	c.documents++
-	c.terms += length
+}
+
+func (c *column) remove(document uint64, a analyzer, texts []string) {
+	found, length := placesOf(a, texts)
+	for term := range found {
+		if documents, exists := c.places.GetMut(term); exists {
+			if documents.Delete(document); documents.Len() == 0 {
+				c.places.Delete(term)
+			}
+		}
+	}
+	c.lengths.Delete(document)
+	c.terms -= length
+}
+
+// documentsWith returns the positions of a term in each document that has it.
+func (c *column) documentsWith(term string) *termDocuments {
+	if documents, exists := c.places.Get(term); exists {
+		return documents
+	}
+	return &termDocuments{}
 }
 
 // column returns the terms of a field. An unknown field has none.
@@ -127,16 +181,17 @@ func (x *Index) Search(query Query) []Hit {
 
 // rarity is the inverse document frequency of a term.
 func (c *column) rarity(documents int) float32 {
-	return float32(math.Log(1 + (float64(c.documents)-float64(documents)+0.5)/(float64(documents)+0.5)))
+	return float32(math.Log(1 + (float64(c.lengths.Len())-float64(documents)+0.5)/(float64(documents)+0.5)))
 }
 
 // score is the BM25 score of a document in which a term with a weight occurs
 // so many times. It is calculated with 32 bits, like in Neo4j, so that the
 // digits are the same.
-func (c *column) score(document int, weight, frequency float32) float32 {
+func (c *column) score(document uint64, weight, frequency float32) float32 {
 	const k1, b float32 = 1.2, 0.75
-	average := float32(float64(c.terms) / float64(c.documents))
-	length := float32(storedLength(c.lengths[document]))
+	average := float32(float64(c.terms) / float64(c.lengths.Len()))
+	terms, _ := c.lengths.Get(document)
+	length := float32(storedLength(terms))
 	inverse := 1 / (k1 * ((1 - b) + b*length/average))
 	return weight - weight/(1+frequency*inverse)
 }

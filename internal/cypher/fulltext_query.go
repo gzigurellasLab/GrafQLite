@@ -81,46 +81,67 @@ func readFulltextQuery(tx *Tx, name, entity string, args []any) (fulltextQuery, 
 
 // nodes returns the nodes that the query finds and their scores.
 func (q fulltextQuery) nodes(tx *Tx) ([][]any, error) {
-	return findTexts(tx, q, tx.Nodes(), func(node *graph.Node) (uint64, graph.Properties, bool) {
-		return node.ID, node.Props, !node.Deleted && nodeHasAnyLabel(node, q.index.Labels)
+	return findTexts(tx, q, tx.g.DerivedNodeIndex, func(id uint64) (any, graph.Properties, bool) {
+		node := tx.Node(id)
+		if node == nil || node.Deleted || !nodeHasAnyLabel(node, q.index.Labels) {
+			return nil, nil, false
+		}
+		return node, node.Props, true
 	})
 }
 
 // relationships returns the relationships that the query finds and their
 // scores.
 func (q fulltextQuery) relationships(tx *Tx) ([][]any, error) {
-	return findTexts(tx, q, tx.Rels(), func(rel *graph.Relationship) (uint64, graph.Properties, bool) {
-		return rel.ID, rel.Props, !rel.Deleted && slices.Contains(q.index.RelationshipTypes, rel.Type)
+	return findTexts(tx, q, tx.g.DerivedRelIndex, func(id uint64) (any, graph.Properties, bool) {
+		rel := tx.Rel(id)
+		if rel == nil || rel.Deleted || !slices.Contains(q.index.RelationshipTypes, rel.Type) {
+			return nil, nil, false
+		}
+		return rel, rel.Props, true
 	})
 }
 
+// deriveIndex keeps an index of the graph up to date and returns it.
+type deriveIndex func(name string, update func(index any, changed []uint64) (any, error)) (any, error)
+
 // findTexts finds entities by the texts in their properties. The function
-// read returns the id and the properties of one, and whether it is indexed.
-func findTexts[E any](tx *Tx, query fulltextQuery, all []E, read func(E) (uint64, graph.Properties, bool)) ([][]any, error) {
-	id := func(entity E) uint64 {
-		id, _, _ := read(entity)
-		return id
-	}
-	all = slices.SortedFunc(slices.Values(all), func(a, b E) int { return cmp.Compare(id(a), id(b)) })
-	index := fulltext.NewIndex(query.index.Analyzer, query.index.Properties)
-	var indexed []E
-	for _, entity := range all {
-		if err := tx.CheckCancelled(); err != nil {
-			return nil, err
+// read returns an entity and its properties, and whether it is indexed.
+func findTexts(tx *Tx, query fulltextQuery, derive deriveIndex, read func(id uint64) (any, graph.Properties, bool)) ([][]any, error) {
+	of := query.index
+	name := fmt.Sprintf("fulltext %q %q %q %q", of.Analyzer, of.Labels, of.RelationshipTypes, of.Properties)
+	kept, err := derive(name, func(known any, changed []uint64) (any, error) {
+		change := func(index *fulltext.Index) error {
+			for _, id := range changed {
+				if err := tx.CheckCancelled(); err != nil {
+					return err
+				}
+				if _, properties, indexed := read(id); indexed {
+					index.Set(id, func(name string) any { return properties[name] })
+				} else {
+					index.Remove(id)
+				}
+			}
+			return nil
 		}
-		_, properties, included := read(entity)
-		if included && index.Add(func(name string) any { return properties[name] }) {
-			indexed = append(indexed, entity)
+		if known, _ := known.(*fulltext.Index); known != nil {
+			return known.With(change)
 		}
+		index := fulltext.NewIndex(of.Analyzer, of.Properties)
+		return index, change(index)
+	})
+	if err != nil {
+		return nil, err
 	}
-	hits := index.Search(query.text)
+	hits := kept.(*fulltext.Index).Search(query.text)
 	hits = hits[min(query.skip, len(hits)):]
 	if query.limit >= 0 {
 		hits = hits[:min(query.limit, len(hits))]
 	}
 	rows := make([][]any, len(hits))
 	for i, hit := range hits {
-		rows[i] = []any{indexed[hit.Document], hit.Score}
+		entity, _, _ := read(hit.Document)
+		rows[i] = []any{entity, hit.Score}
 	}
 	return rows, nil
 }

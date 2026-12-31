@@ -25,6 +25,7 @@ func (s *InMemoryStorage) AdoptNode(id uint64, labels []string, props Properties
 		return err
 	}
 	s.published = false
+	s.nodeIndex.touch(id)
 	if replaced, exists := s.nodes.tree.Get(id); exists {
 		s.unlistNode(replaced)
 	}
@@ -64,6 +65,7 @@ func (s *InMemoryStorage) AdoptRel(id uint64, typ string, start, end uint64, pro
 		return err
 	}
 	s.published = false
+	s.relIndex.touch(id)
 	if replaced, exists := s.rels.tree.Get(id); exists {
 		s.unlistRel(replaced)
 	}
