@@ -31,6 +31,9 @@ func matchPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matc
 		defer func(outer bool) { ctx.sharesRelationships = outer }(ctx.sharesRelationships)
 		ctx.sharesRelationships = pat.ShortestPath != ""
 	}
+	if pat.PathMode == "ACYCLIC" && pat.repeatsNode() {
+		return nil, nil
+	}
 	if pat.Reversed {
 		pat.Reversed = false
 		frames, err := matchPattern(g, ctx, rows, pat)
