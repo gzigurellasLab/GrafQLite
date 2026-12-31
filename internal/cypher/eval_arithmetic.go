@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 	"maps"
 	"math"
 	"math/big"
@@ -51,6 +52,9 @@ func arith(op string, a, b any) (any, error) {
 	if op == "+" || op == "||" {
 		if as, aok := a.(string); aok {
 			if bs, bok := b.(string); bok {
+				if err := memlimit.Reserve(uint64(len(as)) + uint64(len(bs))); err != nil {
+					return nil, err
+				}
 				return as + bs, nil
 			}
 			if op == "+" {
@@ -71,6 +75,9 @@ func arith(op string, a, b any) (any, error) {
 		}
 		if al, aok := a.([]any); aok {
 			if bl, bok := b.([]any); bok {
+				if err := memlimit.Reserve(16 * (uint64(len(al)) + uint64(len(bl)))); err != nil {
+					return nil, err
+				}
 				out := make([]any, 0, len(al)+len(bl))
 				out = append(out, al...)
 				out = append(out, bl...)

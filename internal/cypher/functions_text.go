@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -57,6 +58,13 @@ func fnRangeWithCancel(args []any, cancelled func() error) (any, error) {
 		step = s
 	}
 	var out []any
+	if count := rangeCount(start, end, step); count > 0 {
+		const size = 24 // the value and its number
+		if err := memlimit.Reserve(min(count, math.MaxUint64/size) * size); err != nil {
+			return nil, err
+		}
+		out = make([]any, 0, count)
+	}
 	for i := start; step > 0 && i <= end || step < 0 && i >= end; {
 		if cancelled != nil && len(out)%1024 == 0 {
 			if err := cancelled(); err != nil {
@@ -71,6 +79,20 @@ func fnRangeWithCancel(args []any, cancelled func() error) (any, error) {
 		i = next
 	}
 	return out, nil
+}
+
+// rangeCount is the number of values from start to end, at most 2^64 - 1.
+func rangeCount(start, end, step int64) uint64 {
+	var distance, stride uint64
+	switch {
+	case step > 0 && start <= end:
+		distance, stride = uint64(end)-uint64(start), uint64(step)
+	case step < 0 && start >= end:
+		distance, stride = uint64(start)-uint64(end), -uint64(step)
+	default:
+		return 0
+	}
+	return max(distance/stride, distance/stride+1)
 }
 
 func fnCoalesce(args []any) (any, error) {
