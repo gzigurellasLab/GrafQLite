@@ -236,6 +236,18 @@ type versionedError struct{ cypher5, cypher25 error }
 
 func (e *versionedError) Error() string { return e.cypher5.Error() }
 
+// inVersion chooses the text for the version of the query.
+func (p *parser) inVersion(err error) error {
+	versioned, ok := err.(*versionedError)
+	switch {
+	case !ok:
+		return err
+	case p.cypherVersion == "25":
+		return versioned.cypher25
+	}
+	return versioned.cypher5
+}
+
 func (p *parser) parseSchemaCommand() (Clause, error) {
 	c := &SchemaCommand{Drop: p.atKw("drop")}
 	c.places.command = p.sourceOffset(p.pos)

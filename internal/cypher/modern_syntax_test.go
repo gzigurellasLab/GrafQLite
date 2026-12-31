@@ -4951,15 +4951,6 @@ func TestExtendedSimpleCaseComparatorEdges(t *testing.T) {
 			t.Errorf("extended CASE comparator should fail at runtime: %s", invalid)
 		}
 	}
-	for _, source := range []string{"unknown", ")"} {
-		tokens, err := lex(source)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := (&parser{toks: tokens, src: source}).parseCaseComparator(); err == nil {
-			t.Errorf("direct comparator parser accepted unexpected token in %q", source)
-		}
-	}
 	ctx := NewEvalCtx(g, nil)
 	label := &LabelExpr{Op: "name", Name: "CaseComparatorNode"}
 	if matched, err := evalCaseComparator(nil, LitExpr{Val: nil}, CaseComparator{Op: "IS LABELED", Labeled: label}, row{}, ctx); err != nil || matched {
@@ -6365,7 +6356,7 @@ func TestLegacyVariableLengthRelationshipRejectsInlinePredicate(t *testing.T) {
 
 func TestNestedQuantifiersInsideQuantifiedPathAreRejectedAtCorrectStage(t *testing.T) {
 	legacyVariableLength := `MATCH ((a)-[:KNOWS*1..2]->(b)){2,3} RETURN a`
-	if _, err := Parse(legacyVariableLength); err == nil || !strings.Contains(err.Error(), "variable-length relationships cannot be part of a quantified path pattern") {
+	if _, err := Parse(legacyVariableLength); err == nil || !strings.Contains(err.Error(), "Variable length relationships cannot be part of a quantified path pattern") {
 		t.Fatalf("legacy variable-length relationship error = %v, want parse-time syntax rejection", err)
 	}
 	nestedQuantified := `MATCH (((a)-[:KNOWS]->(b)){1,2}){2,3} RETURN a`

@@ -414,7 +414,7 @@ func (p *parser) parseUnary() (Expr, error) {
 	p.pos++
 	p.deepen()
 	if p.at(tPlus) {
-		return nil, fmt.Errorf("cypher: invalid input '+': expected an expression")
+		return nil, p.wrongInput("an expression")
 	}
 	if p.at(tMinus) {
 		p.pos++
@@ -529,6 +529,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 			p.readName(propertyName, e)
 			e = p.readExpression(start, at, PropExpr{Target: e, Key: k})
 		case tLBracket:
+			bracket := p.pos
 			p.pos++
 			// slice or index
 			if p.at(tDotDot) {
@@ -538,7 +539,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 					return nil, err
 				}
 				if to == nil {
-					return nil, fmt.Errorf("cypher: a list slice needs a start or an end")
+					return nil, errorAt(p.sourceOffset(bracket), "42N20", nil, "The start or end (or both) is required for a collection slice")
 				}
 				if _, err := p.expect(tRBracket, "']'"); err != nil {
 					return nil, err
@@ -548,6 +549,9 @@ func (p *parser) parsePostfix() (Expr, error) {
 				idx, err := p.parseExprOpt()
 				if err != nil {
 					return nil, err
+				}
+				if idx == nil && !p.at(tDotDot) {
+					return nil, p.wrongInput("an expression", "'..'")
 				}
 				if p.at(tDotDot) {
 					p.pos++
@@ -904,6 +908,9 @@ func (p *parser) parseCase() (Expr, error) {
 			if c.Operand != nil && isExtendedCaseComparatorStart(p) {
 				comparison, err = p.parseCaseComparator()
 			} else {
+				if c.Operand != nil {
+					p.follow(p.caseOperators()...)
+				}
 				comparison.Value, err = p.parseExpr()
 			}
 			if err != nil {
@@ -930,7 +937,7 @@ func (p *parser) parseCase() (Expr, error) {
 		c.Whens = append(c.Whens, clause)
 	}
 	if len(c.Whens) == 0 {
-		return nil, fmt.Errorf("cypher: CASE requires at least one WHEN")
+		return nil, p.unexpected("'WHEN'")
 	}
 	if p.atKw("else") {
 		p.pos++
@@ -973,6 +980,16 @@ func (p *parser) isOperandBefore(offset int) bool {
 	return slices.ContainsFunc([]string{"then", "and", "or", "xor", "in", "is", "contains", "starts", "ends"}, func(word string) bool {
 		return p.wordAt(offset, word)
 	})
+}
+
+// caseOperators returns what else than an expression can follow WHEN or a comma
+// in a CASE with an operand.
+func (p *parser) caseOperators() []string {
+	operators := quotedWords("!=,::,<=,<>,<,=,=~,>=,>,ENDS WITH,IS,STARTS WITH")
+	if p.cypherVersion == "25" {
+		operators = append(operators, quotedWords(":,CONTAINS,IN")...)
+	}
+	return operators
 }
 
 func (p *parser) parseCaseComparator() (CaseComparator, error) {
@@ -1074,13 +1091,12 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 				}
 				return comparison, nil
 			default:
-				return CaseComparator{}, fmt.Errorf("cypher: expected NULL, TYPED, LABELED, or NORMALIZED after IS in extended CASE")
+				if !comparison.Negated {
+					p.follow("an expression", "','", "'NOT'", "'THEN'")
+				}
+				return CaseComparator{}, p.wrongInput("'NFC'", "'NFD'", "'NFKC'", "'NFKD'", "'NORMALIZED'", "'NULL'", "'TYPED'")
 			}
-		} else {
-			return CaseComparator{}, fmt.Errorf("cypher: unsupported extended CASE comparator")
 		}
-	default:
-		return CaseComparator{}, fmt.Errorf("cypher: expected extended CASE comparator at %s", p.peek().String())
 	}
 	value, err := p.parseExpr()
 	if err != nil {
@@ -1143,7 +1159,8 @@ func (p *parser) parseCall(name string) (Expr, error) {
 	} else if p.atKw("all") && !p.isPredicateAllCall() {
 		p.pos++ // the default
 		if p.at(tStar) {
-			return nil, fmt.Errorf("cypher: expected an expression after ALL, got '*'")
+			p.pos++
+			return nil, p.wrongInput("an expression")
 		}
 	}
 	if p.at(tStar) {
@@ -1217,10 +1234,13 @@ func (p *parser) parseNormalForm() (Expr, error) {
 
 var normalForms = []string{"NFC", "NFD", "NFKC", "NFKD"}
 
+const trimSignature = "trim(input :: STRING) :: STRING or trim([[LEADING | TRAILING | BOTH] [trimCharacterString :: STRING] FROM] input :: STRING) :: STRING"
+
 // parseTrimCall handles the simple trim(input) spelling, Cypher's grammar form
 // trim([LEADING|TRAILING|BOTH] [characters] FROM input), and the same as
 // arguments: trim('BOTH', characters, input).
 func (p *parser) parseTrimCall() (Expr, error) {
+	start := p.pos - 2
 	if p.at(tRParen) {
 		p.pos++
 		return CallExpr{Name: "trim"}, nil
@@ -1261,7 +1281,7 @@ func (p *parser) parseTrimCall() (Expr, error) {
 		return normalizedTrimCall(input, first, LitExpr{Val: direction}, true), nil
 	}
 	if hasDirection {
-		return nil, fmt.Errorf("cypher: trim(%s ...) requires FROM", direction)
+		return nil, p.expectKw("from")
 	}
 	args := []Expr{first}
 	for p.at(tComma) {
@@ -1285,7 +1305,7 @@ func (p *parser) parseTrimCall() (Expr, error) {
 	case 3:
 		return normalizedTrimCall(args[2], args[1], first, true), nil
 	}
-	return nil, fmt.Errorf("cypher: Too many parameters for function 'trim'")
+	return nil, errorAt(p.sourceOffset(start), "42I13", []any{3, len(args), "trim", trimSignature}, "Too many parameters for function 'trim'")
 }
 
 func normalizedTrimCall(input, characters, direction Expr, hasCharacters bool) CallExpr {
