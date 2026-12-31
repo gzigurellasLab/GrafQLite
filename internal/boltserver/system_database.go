@@ -17,7 +17,7 @@ import (
 // on the system database. That database has no graph, so it takes only the call
 // of a procedure that works there, and a query that names another database.
 func (s *Server) executeOnSystem(cs *connState, query string, params cypher.Params) (result *cypher.Result, handled bool, err error) {
-	if db.IsDatabaseCommand(query) && !cypher.IsCombinedShow(query) {
+	if db.IsDatabaseCommand(query) && !cypher.IsCombinedShow(query) && !isShowClause(query) {
 		result, handled, err := db.ShowCatalog(query, params)
 		if !handled && err == nil {
 			err = notForSystem(query)
@@ -61,6 +61,7 @@ func (s *Server) executeOnSystem(cs *connState, query string, params cypher.Para
 	if params == nil {
 		params = cypher.Params{}
 	}
+	params[cypher.ResolvedDatabaseParam] = system.Name
 	params["__gql.databaseInfo"] = map[string]any{
 		"id": system.ID, "name": system.Name, "creationDate": system.Created.Format(time.RFC3339Nano),
 	}

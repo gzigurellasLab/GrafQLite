@@ -57,3 +57,17 @@ func SplitUse(query string) (before string, use UseClause, after string, found b
 func (c UseClause) Database(params Params) (string, error) {
 	return resolveUseExpression(c.Graph, params)
 }
+
+// followsUseSystem reports whether the clauses start with USE system in Cypher 25. A
+// SHOW command after it is a clause, also SHOW DATABASES and SHOW CURRENT USER.
+func (p *parser) followsUseSystem(clauses []Clause) bool {
+	if len(clauses) == 0 || !strings.EqualFold(p.cypherVersion, "25") {
+		return false
+	}
+	use, ok := clauses[0].(UseClause)
+	if !ok {
+		return false
+	}
+	name, ok := use.Graph.(VarExpr)
+	return ok && strings.EqualFold(name.Name, "system")
+}

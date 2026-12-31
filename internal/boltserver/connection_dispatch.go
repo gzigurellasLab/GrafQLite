@@ -182,7 +182,7 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 	}
 	databaseName := s.requestedDatabase(cs, fieldAt(ps, 2))
 	if s.authEnabled() && !s.databaseNameVisibleTo(cs, databaseName) {
-		s.sendFailure(w, cs, "Neo.ClientError.Database.DatabaseNotFound", fmt.Sprintf("database %q does not exist", databaseName))
+		s.sendError(w, cs, &cypher.GraphNotFoundError{Name: databaseName})
 		return true
 	}
 	s.awaitPendingDatabases(databaseName)

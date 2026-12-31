@@ -198,7 +198,7 @@ func selectDatabase(cs *connState, metadata any) error {
 		return nil
 	}
 	if !cypher.IsDefaultDatabaseName(name) {
-		return fmt.Errorf("database %q does not exist", name)
+		return &cypher.GraphNotFoundError{Name: name}
 	}
 	cs.database = cypher.DefaultDatabaseName
 	return nil
@@ -443,6 +443,9 @@ func boltErrorCode(err error) string {
 		return "Neo.TransientError.Transaction.Outdated" // drivers run the transaction again
 	}
 	msg := strings.ToLower(err.Error())
+	if errors.As(err, new(*cypher.GraphNotFoundError)) && !strings.Contains(msg, "recreate") {
+		return "Neo.ClientError.Database.DatabaseNotFound"
+	}
 	switch {
 	case strings.Contains(msg, "dbms.recreatedatabase"), strings.Contains(msg, "could not recreate database"), strings.Contains(msg, "failed to recreate the specified database"):
 		return "Neo.ClientError.Procedure.ProcedureCallFailed"

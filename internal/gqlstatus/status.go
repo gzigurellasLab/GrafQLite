@@ -167,6 +167,8 @@ var conditions = map[string]condition{
 	"22N90": {data, "property type unsupported in constraint", "%s is not supported in property type constraints."},
 	"42N14": {syntax, "invalid use of command", "%s cannot be used together with '%s'."},
 	"42N16": {syntax, "unsupported index or constraint", "Only single %s are supported."},
+	"42N00": {syntax, "graph reference not found", "A graph reference with the name `%s` was not found. Verify that the spelling is correct."},
+	"42NA5": {syntax, "accessing multiple graphs only supported on composite databases", "Accessing multiple graphs in the same query is only supported on composite databases. Connect to a composite database with the desired constituents."},
 	"42N17": {syntax, "unsupported request", "'%s' is not allowed on the system database."},
 	"42NA9": {syntax, "system database rules", "The system database supports a restricted set of Cypher clauses. The supported clauses include procedure calls (if the procedure is allowed), a subset of show and terminate commands, and combinations of the two. 'YIELD' and 'RETURN' are also permitted when combined with procedure calls, show, or terminate commands."},
 	"42N3A": {syntax, "incompatible conditional query", "All conditional queries need to either return rows or update the graph."},

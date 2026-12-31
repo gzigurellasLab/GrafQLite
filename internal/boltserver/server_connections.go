@@ -271,7 +271,7 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 		// database. Leave the session database selected here; Manager.QueryParams
 		// performs branch-level routing after authorization. Other USE errors
 		// (invalid parameters, malformed placement, etc.) remain fatal.
-		if q.Union == nil || !strings.Contains(err.Error(), "UNION branches must select the same database") {
+		if q.Union == nil || !cypher.UsesSeveralGraphs(err) {
 			return nil, "", err
 		}
 		name, hasUse = cs.database, false
@@ -294,7 +294,7 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 		return database, canonical, err
 	}
 	if hasUse && !cypher.IsDefaultDatabaseName(name) {
-		return nil, "", fmt.Errorf("database %q does not exist", name)
+		return nil, "", &cypher.GraphNotFoundError{Name: name}
 	}
 	if hasUse {
 		name = cypher.DefaultDatabaseName
@@ -448,7 +448,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 			}
 			if !strings.EqualFold(name, current) {
 				if known := s.manager != nil && (s.manager.HasDatabase(name) || s.manager.IsRemoteAlias(name)); !known {
-					return nil, fmt.Errorf("database %q does not exist", name)
+					return nil, &cypher.GraphNotFoundError{Name: name}
 				}
 				return nil, fmt.Errorf("cannot switch databases inside an explicit transaction")
 			}

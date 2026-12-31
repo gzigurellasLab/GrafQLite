@@ -112,7 +112,7 @@ func TestDatabaseAccessDeniedDistinguishesKnownFromUnknown(t *testing.T) {
 	}
 
 	unknownErr := server.databaseAccessDenied(requester, "missing")
-	wantUnknown := `database "missing" does not exist or access is denied`
+	wantUnknown := "Graph not found: missing"
 	if unknownErr == nil || unknownErr.Error() != wantUnknown || boltErrorCode(unknownErr) != "Neo.ClientError.Database.DatabaseNotFound" {
 		t.Fatalf("unknown database error = %v (%v), want %q / DatabaseNotFound", unknownErr, boltErrorCode(unknownErr), wantUnknown)
 	}

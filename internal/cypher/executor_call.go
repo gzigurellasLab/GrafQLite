@@ -356,7 +356,7 @@ func runUseSubquery(g *graph.Graph, p Params, c SubqueryClause, use UseClause, o
 			result = nil
 		}
 	} else {
-		err = fmt.Errorf("database %q does not exist", database)
+		err = notInSubquery(database)
 	}
 	if err != nil {
 		return nil, err
@@ -393,7 +393,7 @@ func validateLocalUseTarget(params Params, use UseClause, scope row, current str
 		return err
 	}
 	if !isCurrentDatabase(params, database, current) {
-		return fmt.Errorf("database %q does not exist", database)
+		return notInSubquery(database)
 	}
 	return nil
 }

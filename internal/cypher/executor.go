@@ -48,7 +48,7 @@ func ResolveUseDatabase(q *Query, params Params) (database string, selected bool
 			return "", false, err
 		}
 		if selected && otherSelected && !strings.EqualFold(database, other) {
-			return "", false, fmt.Errorf("cypher: UNION branches must select the same database")
+			return "", false, severalGraphs(other)
 		}
 		if !selected && otherSelected {
 			database, selected = other, true

@@ -545,7 +545,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		var page Clause // ORDER BY and others after the columns of a SHOW command
 		if wholeQuery && onlyUse(out) && p.atSchemaCommand() {
 			c, err = p.parseSchemaCommand()
-		} else if p.atKw("terminate") || p.atKw("show") && (!wholeQuery || p.plans || !onlyUse(out) || p.leadingShowCombines()) {
+		} else if p.atKw("terminate") || p.atKw("show") && (!wholeQuery || p.plans || !onlyUse(out) || p.followsUseSystem(out) || p.leadingShowCombines()) {
 			c, page, err = p.parseShowClause()
 		} else {
 			c, err = p.parseOneClause()
@@ -590,7 +590,7 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			starts = append(starts, start)
 		}
 	}
-	if len(out) != 0 && (inBranch || !wholeQuery && p.at(tRBrace) || wholeQuery && (p.plans || isLoneTerminate(out))) {
+	if len(out) != 0 && (inBranch || !wholeQuery && p.at(tRBrace) || wholeQuery && (p.plans || p.followsUseSystem(out) || isLoneTerminate(out))) {
 		out, starts = p.completeLoneShow(out, starts)
 	}
 	setShownColumns(out)

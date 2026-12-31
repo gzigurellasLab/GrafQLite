@@ -432,6 +432,7 @@ func (m *Manager) Get(name string) (*DB, error) {
 	if strings.TrimSpace(name) == "" {
 		name = m.defaultName
 	}
+	requested := name
 	name = m.resolveNameLocked(name)
 	d := m.dbs[name]
 	offline := m.offline[name]
@@ -440,7 +441,7 @@ func (m *Manager) Get(name string) (*DB, error) {
 		return nil, fmt.Errorf("database %q is stopped", name)
 	}
 	if d == nil {
-		return nil, fmt.Errorf("database %q does not exist", name)
+		return nil, &cypher.GraphNotFoundError{Name: requested}
 	}
 	return d, nil
 }

@@ -269,7 +269,7 @@ func TestNestedUseMaySelectOnlyTheResolvedDatabaseWithoutRouter(t *testing.T) {
 			name:      "transactional different database",
 			query:     `CYPHER 25 UNWIND [1] AS n CALL (n) { USE other RETURN n AS value } IN TRANSACTIONS OF 1 ROW RETURN value`,
 			params:    Params{ResolvedDatabaseParam: "neo4j"},
-			wantError: `database "other" does not exist`,
+			wantError: "Database other not found",
 		},
 		{
 			name:      "transactional without pinned database",
@@ -280,7 +280,7 @@ func TestNestedUseMaySelectOnlyTheResolvedDatabaseWithoutRouter(t *testing.T) {
 			name:      "different database",
 			query:     `CYPHER 25 CALL { USE other RETURN 1 AS value } RETURN value`,
 			params:    Params{ResolvedDatabaseParam: "neo4j"},
-			wantError: `database "other" does not exist`,
+			wantError: "Database other not found",
 		},
 		{
 			name:      "invalid database parameter",

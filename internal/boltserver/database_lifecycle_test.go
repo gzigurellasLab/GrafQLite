@@ -530,7 +530,7 @@ func TestBoltStatementsFollowPendingDatabaseOperations(t *testing.T) {
 		{name: "transaction", operation: "CREATE DATABASE d_tx", status: "creating", run: begin, database: "d_tx", query: "RETURN 1"},
 		{name: "use", operation: "CREATE DATABASE `d-use`", status: "creating", run: run, database: "neo4j", query: "USE `d-use` RETURN 1"},
 		{name: "use parameter", operation: "CREATE DATABASE d_param", status: "creating", run: run, database: "neo4j", query: "USE graph.byName($name) RETURN 1", params: map[string]any{"name": "d_param"}},
-		{name: "drop", setup: []string{"CREATE DATABASE d_drop WAIT"}, operation: "DROP DATABASE d_drop", status: "dropping", run: run, database: "d_drop", query: "CREATE ()", wantErr: "does not exist"},
+		{name: "drop", setup: []string{"CREATE DATABASE d_drop WAIT"}, operation: "DROP DATABASE d_drop", status: "dropping", run: run, database: "d_drop", query: "CREATE ()", wantErr: "Graph not found: d_drop"},
 		{name: "start", setup: []string{"CREATE DATABASE d_start WAIT", "STOP DATABASE d_start WAIT"}, operation: "START DATABASE d_start", status: "starting", run: run, database: "d_start", query: "RETURN 1"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
