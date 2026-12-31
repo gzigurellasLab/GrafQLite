@@ -126,9 +126,9 @@ type AuthRule struct {
 	Roles     []string `json:"roles,omitempty"`
 }
 
-// supportedVersions are the Bolt versions of Neo4j 5.26. Each entry covers the
-// minor versions from one to another. Bolt 5.5 was never released.
-var supportedVersions = []struct{ major, from, to byte }{{4, 0, 4}, {5, 0, 4}, {5, 6, 8}}
+// supportedVersions are the Bolt versions of Neo4j 5.26 and 2026.x. Each entry
+// covers the minor versions from one to another. Bolt 5.5 was never released.
+var supportedVersions = []struct{ major, from, to byte }{{4, 0, 4}, {5, 0, 4}, {5, 6, 8}, {6, 0, 1}}
 
 // manifestVersion is what a client offers to ask for the supported versions.
 var manifestVersion = boltVersion{255, 1}

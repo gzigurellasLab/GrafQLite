@@ -15,6 +15,12 @@ The server listens on `127.0.0.1:7687` by default. It exposes the
 Neo4j-oriented Bolt surface used by the official Python and JavaScript driver
 checks.
 
+The server speaks the Bolt versions 4.0 to 4.4, 5.0 to 5.4, 5.6 to 5.8, 6.0 and
+6.1, so drivers for Neo4j 4, 5 and 2025 or later can connect. Drivers of version
+6 send and receive a `VECTOR` as their own vector type, and with Bolt 6.1 a
+`UUID` too. An older driver receives the coordinates of a vector as a list, and a
+`UUID` as a text.
+
 ## Memory
 
 A query that needs more memory than the machine has fails with

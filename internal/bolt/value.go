@@ -17,16 +17,19 @@ type Dialect struct {
 	// UTCDateTimes counts the seconds of a DATETIME in UTC, from Bolt 5 and in
 	// Bolt 4 with the patch "utc". Otherwise they are those of the local clock.
 	UTCDateTimes bool
+	// Vectors writes a VECTOR as a structure, from Bolt 6, and not as a list.
+	Vectors bool
+	// UUIDs writes a UUID as a type of its own, from Bolt 6.1, and not as a text.
+	UUIDs bool
 }
 
-// DialectFor returns the layout of a major version of Bolt without patches.
-func DialectFor(major byte) Dialect {
-	return Dialect{ElementIDs: major >= 5, UTCDateTimes: major >= 5}
+// DialectFor returns the layout of a version of Bolt without patches.
+func DialectFor(major, minor byte) Dialect {
+	return Dialect{ElementIDs: major >= 5, UTCDateTimes: major >= 5, Vectors: major >= 6, UUIDs: major > 6 || major == 6 && minor >= 1}
 }
 
-// EncodeValue writes a value that is no entity and no DATETIME, whose layout is
-// the same in every version.
-func EncodeValue(p *Packer, v any) { DialectFor(5).Encode(p, v) }
+// EncodeValue writes a value whose layout is the same in every version.
+func EncodeValue(p *Packer, v any) { DialectFor(5, 0).Encode(p, v) }
 
 // Encode writes a Cypher value as the PackStream value that drivers read back
 // as the matching type.
@@ -53,7 +56,11 @@ func (d Dialect) Encode(p *Packer, v any) {
 	case string:
 		p.PackString(x)
 	case cypher.UUIDValue:
-		p.PackString(x.String()) // PackStream has no structure for it
+		if d.UUIDs {
+			p.PackUUID(x)
+		} else {
+			p.PackString(x.String())
+		}
 	case []byte:
 		p.PackBytes(x)
 	case []any:
@@ -69,7 +76,11 @@ func (d Dialect) Encode(p *Packer, v any) {
 	case graph.ByteArray:
 		p.PackBytes(x)
 	case graph.Vector:
-		encodeList(d, p, x.Coordinates())
+		if d.Vectors {
+			encodeVector(p, x)
+		} else {
+			encodeList(d, p, x.Coordinates())
+		}
 	case map[string]any:
 		d.encodeMap(p, x)
 	case *graph.Node:
@@ -276,6 +287,11 @@ func (d Dialect) Decode(v any) (any, error) {
 		return d.decodeStruct(x)
 	case []byte:
 		return graph.ByteArray(x), nil
+	case cypher.UUIDValue:
+		if !d.UUIDs {
+			return nil, fmt.Errorf("a UUID needs Bolt 6.1")
+		}
+		return x, nil
 	case []any:
 		out := make([]any, len(x))
 		for i, item := range x {
@@ -324,6 +340,7 @@ func (s *structFields) next(want string) any {
 func (s *structFields) integer() int64 { n, _ := s.next("INT").(int64); return n }
 func (s *structFields) float() float64 { f, _ := s.next("FLOAT").(float64); return f }
 func (s *structFields) text() string   { t, _ := s.next("STRING").(string); return t }
+func (s *structFields) bytes() []byte  { b, _ := s.next("BYTES").([]byte); return b }
 
 // check records an error if a value is outside its limits.
 func (s *structFields) check(name string, value, low, high int64) {
@@ -363,6 +380,9 @@ func (d Dialect) decodeStruct(s *PackStruct) (any, error) {
 		size[tagUTCDateTime], size[tagUTCDateTimeZone] = 3, 3
 	} else {
 		size[tagZonedDateTime], size[tagZonedDateTimeZone] = 3, 3
+	}
+	if d.Vectors {
+		size[tagVector] = 2
 	}
 	want, known := size[s.Tag]
 	if !known {
@@ -416,6 +436,8 @@ func decodeFields(tag byte, f *structFields) (any, error) {
 			return cypher.NewDateTimeValue(cypher.WallClockIn(t, location)), nil
 		}
 		return cypher.NewDateTimeValue(t.In(location)), nil
+	case tagVector:
+		return decodeVector(f)
 	case tagDuration:
 		months, days, seconds, nanos := f.integer(), f.integer(), f.integer(), f.integer()
 		carry := floorDiv(nanos, int64(time.Second))

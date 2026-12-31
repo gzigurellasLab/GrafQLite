@@ -34,7 +34,7 @@ func TestDecodeTemporalAndSpatialParameters(t *testing.T) {
 			if test.in.Tag == tagZonedDateTime || test.in.Tag == tagZonedDateTimeZone {
 				major = 4
 			}
-			got, err := DialectFor(major).Decode(test.in)
+			got, err := DialectFor(major, 0).Decode(test.in)
 			if err != nil || fmt.Sprintf("%T %v", got, got) != fmt.Sprintf("%T %v", test.want, test.want) {
 				t.Fatalf("got %#v (%T), want %#v (%T)", got, got, test.want, test.want)
 			}
@@ -43,7 +43,7 @@ func TestDecodeTemporalAndSpatialParameters(t *testing.T) {
 }
 
 func TestDecodeNestedValues(t *testing.T) {
-	got, err := DialectFor(5).Decode(map[string]any{
+	got, err := DialectFor(5, 0).Decode(map[string]any{
 		"when":  &PackStruct{Tag: tagDate, Fields: []any{int64(0)}},
 		"items": []any{&PackStruct{Tag: tagDuration, Fields: []any{int64(0), int64(1), int64(0), int64(0)}}},
 	})
@@ -76,7 +76,7 @@ func TestDecodeRejectsInvalidStructures(t *testing.T) {
 		{PackStruct{Tag: tagUTCDateTimeZone, Fields: []any{int64(0), int64(0), "europe/rome"}}, `Illegal value for field "tz_id": Illegal zone identifier: "europe/rome"`},
 		{PackStruct{Tag: tagPoint2D, Fields: []any{int64(7203), int64(1), int64(2)}}, `Unexpected type: Expected FLOAT but got INT`},
 	} {
-		value, err := DialectFor(5).Decode([]any{map[string]any{"a": &test.value}})
+		value, err := DialectFor(5, 0).Decode([]any{map[string]any{"a": &test.value}})
 		if err == nil || err.Error() != test.want {
 			t.Errorf("%c %v: %v, %v; want %s", test.value.Tag, test.value.Fields, value, err, test.want)
 		}
@@ -87,7 +87,7 @@ func TestDecodeRejectsInvalidStructures(t *testing.T) {
 		{Tag: tagPoint2D, Fields: []any{int64(4326), 1.0, 200.0}},
 		{Tag: tagPoint3D, Fields: []any{int64(7203), 1.0, 2.0, 3.0}},
 	} {
-		if value, err := DialectFor(5).Decode(point); err == nil {
+		if value, err := DialectFor(5, 0).Decode(point); err == nil {
 			t.Errorf("%v: got %v, want an error", point.Fields, value)
 		}
 	}

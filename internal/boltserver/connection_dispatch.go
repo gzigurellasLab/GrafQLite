@@ -3,6 +3,7 @@ package boltserver
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -37,7 +38,7 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 	if cs.namesHomeDatabase() {
 		answer["hints"] = map[string]any{"ssr.enabled": true}
 	}
-	cs.dialect = bolt.DialectFor(cs.version.major)
+	cs.dialect = bolt.DialectFor(cs.version.major, cs.version.minor)
 	if patches, _ := auth["patch_bolt"].([]any); cs.version.major == 4 && slices.Contains(patches, any("utc")) {
 		cs.dialect.UTCDateTimes = true
 		answer["patch_bolt"] = []any{"utc"}
@@ -266,6 +267,10 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	params := cypher.Params{}
 	if m, ok := fieldAt(ps, 1).(map[string]any); ok {
 		decoded, err := cs.dialect.Decode(m)
+		if errors.As(err, new(*cypher.ArgumentError)) { // of a vector
+			s.sendError(w, cs, err)
+			return true
+		}
 		if err != nil {
 			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "Illegal value for field \"params\": "+err.Error())
 			return true

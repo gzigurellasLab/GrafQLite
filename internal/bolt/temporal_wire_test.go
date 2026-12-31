@@ -12,7 +12,7 @@ import (
 func wireValue(t *testing.T, value any, major byte) any {
 	t.Helper()
 	packer := NewPacker()
-	DialectFor(major).Encode(packer, value)
+	DialectFor(major, 0).Encode(packer, value)
 	decoded, err := NewUnpacker(packer.Bytes()).ReadValue()
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestDateTimeWireFormat(t *testing.T) {
 			value := cypher.NewDateTimeValue(test.value)
 			requireStruct(t, wireValue(t, value, test.major), test.tag, test.fields...)
 
-			decoded, err := DialectFor(test.major).Decode(&PackStruct{Tag: test.tag, Fields: test.fields})
+			decoded, err := DialectFor(test.major, 0).Decode(&PackStruct{Tag: test.tag, Fields: test.fields})
 			back, ok := decoded.(cypher.DateTimeValue)
 			if err != nil || !ok || back.TemporalString() != value.TemporalString() {
 				t.Fatalf("decoded %v, want %v", back.TemporalString(), value.TemporalString())
@@ -107,7 +107,7 @@ func TestDateTimePropertiesUseTheNegotiatedLayout(t *testing.T) {
 func TestTimeParameterKeepsItsClock(t *testing.T) {
 	for _, offset := range []int64{0, 7200, -18000} {
 		in := &PackStruct{Tag: tagTime, Fields: []any{int64(10 * time.Hour), offset}}
-		decoded, err := DialectFor(5).Decode(in)
+		decoded, err := DialectFor(5, 0).Decode(in)
 		got, ok := decoded.(cypher.TimeValue)
 		if err != nil || !ok || got.Time().Format("15:04:05") != "10:00:00" {
 			t.Fatalf("offset %d: got %v, want 10:00:00", offset, got.TemporalString())
