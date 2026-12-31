@@ -63,6 +63,19 @@ func (cs *connState) endedError() error {
 	return db.NewCommandError(code, transactionEnded+reason+" ", gqlstatus.New("25N14", reason))
 }
 
+// whyRowsEnd returns why the client gets no more rows of a result, or nil if it
+// gets them. The rows of a query outside a transaction that wrote are stored
+// already, so its time has no end.
+func (cs *connState) whyRowsEnd(result *pendingResult) error {
+	if cs.inbox.interrupted() {
+		return cypher.ErrQueryTerminated
+	}
+	if cs.inTransaction() || result.summary["type"] == "r" {
+		return cs.endedError()
+	}
+	return nil
+}
+
 func (cs *connState) endReason() (code, reason string) {
 	switch {
 	case cs.terminated.Load():

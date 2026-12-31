@@ -19,7 +19,7 @@ const manyRows = " WITH 1 AS one UNWIND range(1, 2000) AS row RETURN row"
 func TestQueryEndsBeforeItsSummary(t *testing.T) {
 	var sent bytes.Buffer
 	finished := false
-	new(Server).stream(bufio.NewWriter(&sent), &pendingResult{summary: map[string]any{}}, allRecords, false, func() {
+	new(Server).stream(bufio.NewWriter(&sent), &pendingResult{summary: map[string]any{}}, allRecords, false, func() error { return nil }, func() {
 		if finished = true; sent.Len() != 0 {
 			t.Error("the client has the summary before the query ends")
 		}

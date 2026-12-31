@@ -232,8 +232,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		if !ok {
 			return true
 		}
-		cs.startTimeLimit(timeout, nil)
-		defer cs.startTimeLimit(0, nil)
+		cs.startTimeLimit(timeout, nil) // also while the client reads the rows
 	}
 	restoreIdentity, err := s.applyBoltImpersonation(cs, fieldAt(ps, 2))
 	if err != nil {
@@ -618,12 +617,15 @@ func (s *Server) dispatchStreaming(w *bufio.Writer, cs *connState, ps *bolt.Pack
 		s.sendFailure(w, cs, "Neo.ClientError.Request.InvalidFormat", fmt.Sprintf("No such statement: %d", qid))
 		return
 	}
-	s.stream(w, result, n, ps.Tag == msgDiscardAll, func() {
+	err = s.stream(w, result, n, ps.Tag == msgDiscardAll, func() error { return cs.whyRowsEnd(result) }, func() {
 		delete(cs.results, qid)
 		if cs.inTransaction() {
 			s.updateConnection(cs) // the query is not the current one any more
 		}
 	})
+	if err != nil {
+		s.sendError(w, cs, err)
+	}
 }
 
 const (
