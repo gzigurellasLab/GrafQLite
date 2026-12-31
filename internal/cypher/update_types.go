@@ -50,28 +50,23 @@ func displayStaticType(typ string) string {
 	return ""
 }
 
-func typeMismatch(expected, actual string) error {
-	return syntaxError(fmt.Errorf("cypher: Type mismatch: expected %s but was %s", expected, actual))
-}
-
 // checkSetTypes rejects SET items whose target or value has a wrong static type.
 func checkSetTypes(s *semScope, item SetItem) error {
-	target := staticTypeName(s, item.Target)
 	switch item.Kind {
 	case SetProp:
-		if err := checkUpdatedProperty(s, target, item.Key, item.DynamicKey); err != nil {
+		if err := checkUpdatedProperty(s, item.Target, item.Key, item.DynamicKey); err != nil {
 			return err
 		}
 		if property, ok := item.Target.(PropExpr); ok {
 			if owner := staticTypeName(s, property.Target); owner == "Node" || owner == "Relationship" {
-				return typeMismatch("Node or Relationship", "a property value")
+				return s.typeMismatch(item.Target, "", entityTypes, typeOfProperty)
 			}
 		}
-		return checkEntityType(target)
+		return checkEntityType(s, item.Target)
 	case SetAddLabels:
-		return checkNodeType(target)
+		return checkNodeType(s, item.Target)
 	default:
-		if err := checkEntityType(target); err != nil {
+		if err := checkEntityType(s, item.Target); err != nil {
 			return err
 		}
 		switch value := staticTypeName(s, item.Value); value {
@@ -79,53 +74,59 @@ func checkSetTypes(s *semScope, item SetItem) error {
 			return nil
 		case "Node", "Relationship":
 			if s.isCypher25() {
-				return typeMismatch("Map", value)
+				return updateMismatch(s, item.Value, "MAP")
 			}
 			s.noteCopiedEntity(item)
 			return nil
 		default:
-			return typeMismatch("Map, Node or Relationship", value)
+			return updateMismatch(s, item.Value, "MAP", "NODE", "RELATIONSHIP")
 		}
 	}
 }
 
+var entityTypes = []string{"NODE", "RELATIONSHIP"}
+
+func updateMismatch(s *semScope, expression Expr, accepted ...string) error {
+	return s.typeMismatch(expression, roleOf(expression), accepted, inferStaticCypherType(s, expression))
+}
+
 // checkRemoveTypes rejects REMOVE items whose target has a wrong static type.
 func checkRemoveTypes(s *semScope, item RemoveItem) error {
-	target := staticTypeName(s, item.Target)
 	if !item.RemoveProp {
-		return checkNodeType(target)
+		return checkNodeType(s, item.Target)
 	}
-	if err := checkUpdatedProperty(s, target, item.Key, item.DynamicKey); err != nil {
+	if err := checkUpdatedProperty(s, item.Target, item.Key, item.DynamicKey); err != nil {
 		return err
 	}
-	if item.DynamicKey != nil && target == "Map" {
-		return checkEntityType(target)
+	if item.DynamicKey != nil && staticTypeName(s, item.Target) == "Map" {
+		return checkEntityType(s, item.Target)
 	}
 	return nil // Neo4j finds a map or a date in REMOVE n.a when the query runs
 }
 
-func checkEntityType(target string) error {
-	switch target {
+func checkEntityType(s *semScope, target Expr) error {
+	switch staticTypeName(s, target) {
 	case "", "Node", "Relationship":
 		return nil
 	}
-	return typeMismatch("Node or Relationship", target)
+	return updateMismatch(s, target, entityTypes...)
 }
 
-func checkNodeType(target string) error {
-	if target == "" || target == "Node" {
+func checkNodeType(s *semScope, target Expr) error {
+	if typ := staticTypeName(s, target); typ == "" || typ == "Node" {
 		return nil
 	}
-	return typeMismatch("Node", target)
+	return updateMismatch(s, target, "NODE")
 }
 
 // checkUpdatedProperty checks that the target has properties, and their name.
-func checkUpdatedProperty(s *semScope, target, key string, dynamicKey Expr) error {
+func checkUpdatedProperty(s *semScope, updated Expr, key string, dynamicKey Expr) error {
+	target := staticTypeName(s, updated)
 	list := strings.HasPrefix(target, "List<")
 	simple := target == "Boolean" || target == "Integer" || target == "Float" || target == "String" || target == "Path"
 	if dynamicKey == nil {
 		if list || simple {
-			return typeMismatch("Map, Node, Relationship, Point, Duration, Date, Time, LocalTime, LocalDateTime or DateTime", target)
+			return updateMismatch(s, updated, propertyOwners...)
 		}
 		if !validTokenName(key) {
 			return syntaxError(fmt.Errorf("cypher: %s", invalidTokenName("'"+key+"'")))
@@ -133,7 +134,7 @@ func checkUpdatedProperty(s *semScope, target, key string, dynamicKey Expr) erro
 		return nil
 	}
 	if simple {
-		return typeMismatch("Map, Node or Relationship", target)
+		return updateMismatch(s, updated, "MAP", "NODE", "RELATIONSHIP")
 	}
 	if literal, ok := dynamicKey.(LitExpr); ok && !list {
 		if literal.Val == nil {
@@ -145,13 +146,13 @@ func checkUpdatedProperty(s *semScope, target, key string, dynamicKey Expr) erro
 	}
 	typ := staticTypeName(s, dynamicKey)
 	if list && typ != "" && typ != "Integer" {
-		return syntaxError(fmt.Errorf("cypher: Type mismatch: list index must be given as Integer, but was %s", typ))
+		return s.indexMismatch(dynamicKey, "list index", "INTEGER", inferStaticCypherType(s, dynamicKey))
 	}
 	if list {
-		return checkEntityType(target)
+		return checkEntityType(s, updated)
 	}
 	if typ != "" && typ != "String" {
-		return syntaxError(fmt.Errorf("cypher: Type mismatch: node or relationship property key must be given as String, but was %s", typ))
+		return s.indexMismatch(dynamicKey, "node or relationship property key", "STRING", inferStaticCypherType(s, dynamicKey))
 	}
 	return nil
 }

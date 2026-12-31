@@ -35,6 +35,7 @@ var conditions = map[string]condition{
 	"22N05": {data, "input failed validation", "Invalid input '%v' for %s."},
 	"22N06": {data, "required input missing", "Invalid input. '%s' needs to be specified."},
 	"22N27": {data, "invalid entity type", "Invalid input '%s' for %s. Expected to be %s."},
+	"22N37": {data, "invalid coercion", "Cannot coerce %s to %s."},
 	"22N38": {data, "invalid function argument", "Invalid argument to the function %s()."},
 	"22N64": {data, "constraint does not exist", "The constraint '%s' does not exist."},
 	"22N65": {data, "equivalent constraint already exists", "An equivalent constraint already exists: '%s'"},

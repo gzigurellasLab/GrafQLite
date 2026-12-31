@@ -48,8 +48,7 @@ func (b rowBound) checkValue(s *semScope, value any) error {
 		}
 	case nil, float64, string, bool:
 	default:
-		actual := staticTypeNames(inferStaticCypherType(s, b.Expr))
-		return errorAt(b.at, "22NB1", []any{"Integer", actual}, "Type mismatch: expected Integer but was "+actual)
+		return s.typeMismatch(b.Expr, "", []string{"INTEGER"}, inferStaticCypherType(s, b.Expr))
 	}
 	integer := "INTEGER"
 	if s.isCypher25() {

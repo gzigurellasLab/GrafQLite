@@ -71,7 +71,7 @@ func checkSignOperand(scope *semScope, expression UnExpr) error {
 			return nil
 		}
 	}
-	return staticTypeMismatch(numberTypes, actual)
+	return scope.typeMismatch(expression.X, "", numberTypes, actual)
 }
 
 // inferStaticCypherType returns a deliberately conservative type for expression
@@ -457,7 +457,7 @@ func checkLabelPredicateOperand(s *semScope, e Expr) error {
 		return nil
 	}
 	if variable, ok := e.(VarExpr); ok && s.vars[variable.Name].kind == "list" {
-		return staticTypeMismatch([]string{"NODE", "RELATIONSHIP"}, "LIST<ANY>")
+		return s.typeMismatch(e, roleOf(e), []string{"NODE", "RELATIONSHIP"}, "LIST<ANY>")
 	}
 	return checkStaticType(s, e, "NODE", "RELATIONSHIP")
 }

@@ -10,7 +10,7 @@ func TestErrorMessagesDoNotNameAPackage(t *testing.T) {
 		"MATCH (n) RETURN m": "Variable `m` not defined (line 1, column 18 (offset: 17))\n\"MATCH (n) RETURN m\"\n                  ^",
 		"RETURN $x":          "Expected parameter(s): x",
 		"RETURN 1/0":         "/ by zero",
-		"RETURN [1][true]":   "Type mismatch: list index must be given as Integer, but was Boolean",
+		"RETURN [1][true]":   "Type mismatch: list index must be given as Integer, but was Boolean (line 1, column 12 (offset: 11))\n\"RETURN [1][true]\"\n            ^",
 	} {
 		if got := runForError(t, driver, "", query).Msg; got != want {
 			t.Errorf("%s: message %q, want %q", query, got, want)

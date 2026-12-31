@@ -21,76 +21,85 @@ func (p *parser) parseExpr() (Expr, error) {
 }
 
 func (p *parser) parseOr() (Expr, error) {
+	start := p.pos
 	left, err := p.parseXor()
 	if err != nil {
 		return nil, err
 	}
 	for p.atKw("or") {
 		p.deepen()
+		operator := p.pos
 		p.pos++
 		right, err := p.parseXor()
 		if err != nil {
 			return nil, err
 		}
-		left = BinExpr{Op: "OR", L: left, R: right}
+		left = p.readExpression(start, operator, BinExpr{Op: "OR", L: left, R: right})
 	}
 	return left, nil
 }
 
 func (p *parser) parseXor() (Expr, error) {
+	start := p.pos
 	left, err := p.parseAnd()
 	if err != nil {
 		return nil, err
 	}
 	for p.atKw("xor") {
 		p.deepen()
+		operator := p.pos
 		p.pos++
 		right, err := p.parseAnd()
 		if err != nil {
 			return nil, err
 		}
-		left = BinExpr{Op: "XOR", L: left, R: right}
+		left = p.readExpression(start, operator, BinExpr{Op: "XOR", L: left, R: right})
 	}
 	return left, nil
 }
 
 func (p *parser) parseAnd() (Expr, error) {
+	start := p.pos
 	left, err := p.parseNot()
 	if err != nil {
 		return nil, err
 	}
 	for p.atKw("and") {
 		p.deepen()
+		operator := p.pos
 		p.pos++
 		right, err := p.parseNot()
 		if err != nil {
 			return nil, err
 		}
-		left = BinExpr{Op: "AND", L: left, R: right}
+		left = p.readExpression(start, operator, BinExpr{Op: "AND", L: left, R: right})
 	}
 	return left, nil
 }
 
 func (p *parser) parseNot() (Expr, error) {
 	if p.atKw("not") && !p.endsOperand(1) {
+		start := p.pos
 		p.pos++
 		p.deepen()
 		x, err := p.parseNot()
 		if err != nil {
 			return nil, err
 		}
-		return UnExpr{Op: "NOT", X: x}, nil
+		return p.readExpression(start, start, UnExpr{Op: "NOT", X: x}), nil
 	}
 	return p.parseComparison()
 }
 
 func (p *parser) parseComparison() (Expr, error) {
+	start := p.pos
 	left, err := p.parsePredicate()
 	if err != nil {
 		return nil, err
 	}
 	// Chained comparison operators (a < b = c <> d) evaluate as the AND of each
 	// consecutive pair sharing the middle operand; anchor tracks that shared operand.
+	operator := p.pos
 	var anchor Expr // non-nil when a chain is active (previous op was chainable)
 	for {
 		op, isCmp := comparisonOp(p.peek())
@@ -98,10 +107,14 @@ func (p *parser) parseComparison() (Expr, error) {
 			break
 		}
 		p.deepen()
+		last := p.pos
 		p.skipComparison()
 		right, err := p.parsePredicate()
 		if err != nil {
 			return nil, err
+		}
+		if anchor == nil {
+			operator = last
 		}
 		if chainable(op) && anchor != nil {
 			// Continue the chain: AND on (anchor op right), sharing anchor.
@@ -109,6 +122,7 @@ func (p *parser) parseComparison() (Expr, error) {
 		} else {
 			left = BinExpr{Op: op, L: left, R: right}
 		}
+		p.readExpression(start, operator, left)
 		if chainable(op) {
 			anchor = right // becomes the shared middle for the next link
 		} else {
@@ -189,13 +203,19 @@ func chainable(op string) bool {
 // x IN list, x STARTS WITH y, x =~ y, x IS NULL, x IS :: type. A predicate about
 // the result of another one needs parentheses.
 func (p *parser) parsePredicate() (Expr, error) {
+	start := p.pos
 	left, err := p.parseAdditive()
 	if err != nil {
 		return nil, err
 	}
+	operator := p.pos
 	op, ok := predicateOp(p.peek())
 	if !ok {
-		return p.addIsNull(left)
+		predicate, err := p.addIsNull(left)
+		if err == nil && p.pos > operator {
+			p.readExpression(start, operator, predicate)
+		}
+		return predicate, err
 	}
 	p.deepen()
 	p.pos++
@@ -208,7 +228,7 @@ func (p *parser) parsePredicate() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return BinExpr{Op: op, L: left, R: right}, nil
+	return p.readExpression(start, operator, BinExpr{Op: op, L: left, R: right}), nil
 }
 
 // addIsNull applies a trailing IS [NOT] NULL to an operand. It binds tighter
@@ -421,12 +441,14 @@ func (p *parser) typePredicateSource(start, end int) (string, error) {
 }
 
 func (p *parser) parseAdditive() (Expr, error) {
+	start := p.pos
 	left, err := p.parseMultiplicative()
 	if err != nil {
 		return nil, err
 	}
 	for p.at(tPlus) || p.at(tMinus) || p.at(tConcat) {
 		p.deepen()
+		operator := p.pos
 		op := "+"
 		if p.at(tMinus) {
 			op = "-"
@@ -438,18 +460,20 @@ func (p *parser) parseAdditive() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = BinExpr{Op: op, L: left, R: right}
+		left = p.readExpression(start, operator, BinExpr{Op: op, L: left, R: right})
 	}
 	return left, nil
 }
 
 func (p *parser) parseMultiplicative() (Expr, error) {
+	start := p.pos
 	left, err := p.parseExponent()
 	if err != nil {
 		return nil, err
 	}
 	for p.at(tStar) || p.at(tSlash) || p.at(tPercent) {
 		p.deepen()
+		operator := p.pos
 		op := "*"
 		if p.at(tSlash) {
 			op = "/"
@@ -461,7 +485,7 @@ func (p *parser) parseMultiplicative() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = BinExpr{Op: op, L: left, R: right}
+		left = p.readExpression(start, operator, BinExpr{Op: op, L: left, R: right})
 	}
 	return left, nil
 }
@@ -470,18 +494,20 @@ func (p *parser) parseMultiplicative() (Expr, error) {
 // multiplicative operators and looser than unary minus (so -3 ^ 2 is (-3)^2),
 // and is left-associative like Neo4j's exponentiation.
 func (p *parser) parseExponent() (Expr, error) {
+	start := p.pos
 	left, err := p.parseUnary()
 	if err != nil {
 		return nil, err
 	}
 	for p.at(tPow) {
 		p.deepen()
+		operator := p.pos
 		p.pos++
 		right, err := p.parseUnary()
 		if err != nil {
 			return nil, err
 		}
-		left = BinExpr{Op: "^", L: left, R: right}
+		left = p.readExpression(start, operator, BinExpr{Op: "^", L: left, R: right})
 	}
 	return left, nil
 }
@@ -493,6 +519,7 @@ func (p *parser) parseUnary() (Expr, error) {
 	if !minus && !p.at(tPlus) {
 		return p.parsePostfix()
 	}
+	start := p.pos
 	p.pos++
 	p.deepen()
 	if p.at(tPlus) {
@@ -507,7 +534,7 @@ func (p *parser) parseUnary() (Expr, error) {
 		if err != nil || !minus {
 			return operand, err
 		}
-		return UnExpr{Op: "-", X: operand}, nil
+		return p.readExpression(start, start, UnExpr{Op: "-", X: operand}), nil
 	}
 	if minus {
 		return p.parseNegative()
@@ -516,37 +543,50 @@ func (p *parser) parseUnary() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return UnExpr{Op: "+", X: operand}, nil
+	return p.readExpression(start, start, UnExpr{Op: "+", X: operand}), nil
 }
 
 // parseNegative reads the operand of a minus sign.
 func (p *parser) parseNegative() (Expr, error) {
+	start := p.pos - 1
 	// The magnitude 2^63 of the smallest integer is not an integer itself, so
 	// the sign has to be applied here.
 	if t := p.peek(); t.kind == tNumber && t.val == int64OverflowMag {
 		p.pos++
-		return LitExpr{Val: int64(math.MinInt64)}, nil
+		return p.readExpression(start, start, LitExpr{Val: int64(math.MinInt64)}), nil
 	}
 	operand, err := p.parsePostfix()
 	if err != nil {
 		return nil, err
 	}
-	return UnExpr{Op: "-", X: operand}, nil
+	return p.readExpression(start, start, UnExpr{Op: "-", X: operand}), nil
 }
 
 func (p *parser) parsePostfix() (Expr, error) {
+	start := p.pos
 	e, err := p.parsePrimary()
 	if err != nil {
 		return nil, err
 	}
+	if p.toks[start].kind != tLParen {
+		p.readExpression(start, start, e)
+	}
 	if _, isVariable := e.(VarExpr); isVariable && p.at(tLBrace) && p.toks[p.pos-1].kind != tRParen {
+		brace := p.pos
 		if e, err = p.parseMapProjection(e); err != nil {
 			return nil, err
 		}
+		p.readExpression(start, brace, e)
 	}
 	for i := 0; ; i++ {
 		if i > 0 {
 			p.deepen()
+		}
+		// An error is at the start of a property or a label predicate, and at the
+		// index of a list. In Cypher 25, it is at the dot, colon, or bracket.
+		at, index := start, p.pos
+		if p.cypherVersion == "25" {
+			at = p.pos
 		}
 		switch p.peek().kind {
 		case tKeyword:
@@ -562,7 +602,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 			if labelExprIsDynamic(labelExpr) {
 				p.requiresCypher25 = true
 			}
-			e = LabeledExpr{Value: e, Expr: labelExpr}
+			e = p.readExpression(start, at, LabeledExpr{Value: e, Expr: labelExpr})
 		case tColon:
 			if p.stopAtColon {
 				return e, nil
@@ -587,7 +627,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 			if labelExprIsDynamic(labelExpr) {
 				p.requiresCypher25 = true
 			}
-			e = LabeledExpr{Value: e, Expr: labelExpr}
+			e = p.readExpression(start, at, LabeledExpr{Value: e, Expr: labelExpr})
 		case tDot:
 			p.pos++
 			k, err := p.expectToken("an identifier")
@@ -595,7 +635,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 				return nil, err
 			}
 			p.readName(propertyName, e)
-			e = PropExpr{Target: e, Key: k}
+			e = p.readExpression(start, at, PropExpr{Target: e, Key: k})
 		case tLBracket:
 			p.pos++
 			// slice or index
@@ -611,7 +651,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 				if _, err := p.expect(tRBracket, "']'"); err != nil {
 					return nil, err
 				}
-				e = SliceExpr{Target: e, To: to}
+				e = p.readExpression(start, index, SliceExpr{Target: e, To: to})
 			} else {
 				idx, err := p.parseExprOpt()
 				if err != nil {
@@ -626,13 +666,16 @@ func (p *parser) parsePostfix() (Expr, error) {
 					if _, err := p.expect(tRBracket, "']'"); err != nil {
 						return nil, err
 					}
-					e = SliceExpr{Target: e, From: idx, To: to}
+					e = p.readExpression(start, index, SliceExpr{Target: e, From: idx, To: to})
 				} else {
 					if _, err := p.expect(tRBracket, "']'"); err != nil {
 						return nil, err
 					}
 					p.readIndexName(e, idx)
-					e = IndexExpr{Target: e, Index: idx}
+					if p.cypherVersion != "25" {
+						index++
+					}
+					e = p.readExpression(start, index, IndexExpr{Target: e, Index: idx})
 				}
 			}
 		default:

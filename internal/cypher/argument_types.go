@@ -44,11 +44,25 @@ var functionArgumentTypes = sync.OnceValue(func() map[string][][]string {
 	}
 	// Neo4j accepts more than these functions document.
 	types["point.distance"] = nil
+	types["isempty"] = [][]string{{"MAP", "NODE", "RELATIONSHIP", "STRING", "LIST<ANY>"}}
+	types["point"] = [][]string{{"MAP", "NODE", "RELATIONSHIP"}}
 	types["point.withinbbox"] = nil
 	types["tointeger"] = [][]string{{"BOOLEAN", "STRING", "INTEGER", "FLOAT", "LIST<ANY>"}}
 	types["trim"] = [][]string{{"STRING"}, {"STRING"}, {"STRING"}}
 	types["tostring"] = [][]string{{"BOOLEAN", "FLOAT", "INTEGER", "POINT", "STRING", "DURATION", "DATE", "TIME", "DATETIME"}}
 	return types
+})
+
+// functionNames returns the names of the built-in functions as Neo4j writes
+// them, by their names in lower case.
+var functionNames = sync.OnceValue(func() map[string]string {
+	names := map[string]string{}
+	for _, version := range []string{"5", "25"} {
+		for _, function := range RegisteredFunctionsForCypherVersion(version) {
+			names[strings.ToLower(function.Name)] = function.Name
+		}
+	}
+	return names
 })
 
 // checkArgumentTypes rejects a call with an argument whose type is known before
@@ -65,7 +79,19 @@ func checkArgumentTypes(s *semScope, call CallExpr) error {
 			}
 			i = len(types) - 1 // takes any number of lists
 		}
-		if err := checkStaticType(s, argument, types[i]...); err != nil {
+		role := fmt.Sprintf("argument at index %d of function %s()", i, functionNames()[strings.ToLower(call.Name)])
+		switch strings.ToLower(call.Name) {
+		case "head", "last", "tail", "reverse":
+			role = "" // Neo4j takes these for operators
+		case "date", "time", "localtime", "datetime", "localdatetime", "duration",
+			"date.truncate", "time.truncate", "localtime.truncate", "datetime.truncate", "localdatetime.truncate":
+			role = roleOf(argument)
+		case "trim":
+			if len(call.Args) == 1 {
+				role = "argument at index 1 of function trim()"
+			}
+		}
+		if err := checkRole(s, argument, role, types[i]...); err != nil {
 			return err
 		}
 	}
@@ -86,11 +112,15 @@ func checkPointKeys(point MapExpr) error {
 
 // checkStaticType rejects an expression with a known type that is not accepted.
 func checkStaticType(s *semScope, expression Expr, accepted ...string) error {
+	return checkRole(s, expression, roleOf(expression), accepted...)
+}
+
+func checkRole(s *semScope, expression Expr, role string, accepted ...string) error {
 	actual := inferStaticCypherType(s, expression)
 	if actual == "" || slices.ContainsFunc(accepted, func(typ string) bool { return acceptsStaticType(typ, actual) }) {
 		return nil
 	}
-	return staticTypeMismatch(accepted, actual)
+	return s.typeMismatch(expression, role, accepted, actual)
 }
 
 // acceptsStaticType reports whether a value of the actual type, or of one of
@@ -115,6 +145,10 @@ func acceptsStaticType(accepted, actual string) bool {
 
 // checkBoolean rejects an expression that is known not to be a boolean.
 func checkBoolean(s *semScope, expression Expr) error {
+	return checkBooleanRole(s, expression, roleOf(expression))
+}
+
+func checkBooleanRole(s *semScope, expression Expr, role string) error {
 	if expression == nil {
 		return nil
 	}
@@ -123,7 +157,10 @@ func checkBoolean(s *semScope, expression Expr) error {
 		if slices.ContainsFunc(types, func(typ string) bool { return !isListType(typ) }) {
 			return nil
 		}
-		return syntaxError(fmt.Errorf("cypher: Coercion of list to boolean is not allowed. Please use `NOT isEmpty(...)` instead."))
+		return &placedError{
+			place: place{offset: -1}, about: expression, code: "22N37", args: []any{"LIST", "BOOLEAN"},
+			message: "Coercion of list to boolean is not allowed. Please use `NOT isEmpty(...)` instead.",
+		}
 	}
-	return checkStaticType(s, expression, "BOOLEAN")
+	return checkRole(s, expression, role, "BOOLEAN")
 }

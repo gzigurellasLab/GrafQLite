@@ -30,9 +30,10 @@ type parser struct {
 	searches                map[int]searchRead    // by position
 	dynamicReads            map[int]dynamicRead   // by position, see readDynamicProperties
 	deprecatedByType        bool
-	following               mayFollow // see follow
-	commaPos                int       // where a list could have gone on
-	allowMultiPathSelectors bool      // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
+	expressions             *[]expressionRead // see readExpression
+	following               mayFollow         // see follow
+	commaPos                int               // where a list could have gone on
+	allowMultiPathSelectors bool              // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
@@ -58,7 +59,12 @@ func Parse(src string) (query *Query, err error) {
 }
 
 func parseTokens(src string, toks []token) (*Query, error) {
-	p := &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
+	return readTokens(src, toks, nil)
+}
+
+// readTokens parses a query, and adds its expressions to a list if it gets one.
+func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query, error) {
+	p := &parser{expressions: expressions, toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
 	query, err := p.parseQuery()
 	if err != nil {
 		return nil, err
@@ -1068,6 +1074,7 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		return SetItem{Kind: SetProp, Target: target, Key: key, DynamicKey: dynamicKey, Value: value}, err
 	}
 	target := VarExpr{Name: p.next().text}
+	p.readExpression(p.pos-1, p.pos-1, target)
 	switch {
 	case p.at(tPlus): // +=
 		p.pos += 2
@@ -1119,8 +1126,10 @@ func (p *parser) updatesVariable() bool {
 // parseUpdatedProperty parses the property that SET or REMOVE changes: names
 // after an expression, as in n.a and (n).a.b, or one computed name, as in n['a'].
 func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, dynamicKey Expr, err error) {
+	start := p.pos
 	if (p.peekN(1).kind == tDot || p.peekN(1).kind == tLBracket) && p.atName(0) && !p.atWord("null") {
 		target = VarExpr{Name: p.next().text} // also a name such as case
+		p.readExpression(p.pos-1, p.pos-1, target)
 	} else if target, err = p.parsePrimary(); err != nil {
 		return nil, "", nil, err
 	}
@@ -1135,11 +1144,15 @@ func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, d
 		return nil, "", nil, fmt.Errorf("cypher: invalid %s target at %s", clause, p.peek().String())
 	}
 	for {
+		at := start
+		if p.cypherVersion == "25" {
+			at = p.pos
+		}
 		p.pos++ // .
 		if key, err = p.expectToken("an identifier"); err != nil || !p.at(tDot) {
 			return target, key, nil, err
 		}
-		target = PropExpr{Target: target, Key: key}
+		target = p.readExpression(start, at, PropExpr{Target: target, Key: key})
 	}
 }
 
@@ -1165,6 +1178,7 @@ func (p *parser) parseRemoveItem() (RemoveItem, error) {
 		return RemoveItem{RemoveProp: true, Target: target, Key: key, DynamicKey: dynamicKey}, err
 	}
 	target := VarExpr{Name: p.next().text}
+	p.readExpression(p.pos-1, p.pos-1, target)
 	if !p.at(tColon) && !p.atKw("is") {
 		return RemoveItem{}, fmt.Errorf("cypher: invalid REMOVE target at %s", p.peek().String())
 	}

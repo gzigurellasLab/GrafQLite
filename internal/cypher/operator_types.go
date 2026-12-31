@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -154,16 +153,19 @@ func checkArithmetic(s *semScope, expression BinExpr) (string, error) {
 		return result, nil
 	}
 	if inferOperatorType(s, operator, left, "") == "" {
-		return "", staticTypeMismatch(acceptedOperandTypes(func(typ string) bool {
+		return "", s.typeMismatch(expression.L, "", acceptedOperandTypes(operator, func(typ string) bool {
 			return inferOperatorType(s, operator, typ, "") != ""
 		}), left)
 	}
-	return "", staticTypeMismatch(acceptedOperandTypes(func(typ string) bool {
+	return "", s.typeMismatch(expression.R, "", acceptedOperandTypes(operator, func(typ string) bool {
 		return inferOperatorType(s, operator, left, typ) != ""
 	}), right)
 }
 
-func acceptedOperandTypes(accepted func(string) bool) []string {
+func acceptedOperandTypes(operator string, accepted func(string) bool) []string {
+	if operator == "^" {
+		return []string{"FLOAT"}
+	}
 	var types []string
 	for _, typ := range allTypes {
 		if accepted(typ) {
@@ -171,10 +173,6 @@ func acceptedOperandTypes(accepted func(string) bool) []string {
 		}
 	}
 	return types
-}
-
-func staticTypeMismatch(accepted []string, actual string) error {
-	return syntaxError(fmt.Errorf("cypher: Type mismatch: expected %s but was %s", joinedTypeNames(accepted), staticTypeNames(actual)))
 }
 
 func staticTypeNames(typ string) string {
@@ -186,9 +184,5 @@ func joinedTypeNames(types []string) string {
 	for i, typ := range types {
 		names[i] = titleCypherType(typ)
 	}
-	if len(names) == 1 {
-		return names[0]
-	}
-	last := len(names) - 1
-	return strings.Join(names[:last], ", ") + " or " + names[last]
+	return joinWithOr(names)
 }

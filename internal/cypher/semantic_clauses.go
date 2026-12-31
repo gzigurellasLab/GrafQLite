@@ -22,14 +22,17 @@ func analyzeQueryForVersion(q *Query, names []string, version string) (err error
 	defer recoverPanic(&err)
 	err = analyzeQueryWithInitialVariables(q, names, version)
 	placeIn(err, q.text)
-	if unknown, ok := err.(*placedError); ok && unknown.name != "" {
-		unknown.locateName(q.text, func(tokens []token) error {
-			query, err := parseTokens(q.text, tokens)
-			if err != nil {
-				return err
-			}
-			return analyzeQueryWithInitialVariables(query, names, version)
-		})
+	check := func(tokens []token) error {
+		query, err := parseTokens(q.text, tokens)
+		if err != nil {
+			return err
+		}
+		return analyzeQueryWithInitialVariables(query, names, version)
+	}
+	if placed, ok := err.(*placedError); ok && placed.name != "" {
+		placed.locateName(q.text, check)
+	} else if ok && placed.about != nil {
+		placed.locateExpression(q.text, check)
 	}
 	return syntaxError(err)
 }
@@ -323,15 +326,15 @@ func analyzeClause(s *semScope, c Clause) error {
 		if err := checkExpr(s, v.URL); err != nil {
 			return err
 		}
-		if typ := inferStaticCypherType(s, v.URL); !acceptsStaticType("STRING", typ) {
-			return fmt.Errorf("cypher: Type mismatch: expected String but was %s", typ)
+		if err := checkStaticType(s, v.URL, "STRING"); err != nil {
+			return err
 		}
 		if err := checkExpr(s, v.FieldTerminator); err != nil {
 			return err
 		}
 		if v.FieldTerminator != nil {
-			if typ := inferStaticCypherType(s, v.FieldTerminator); !acceptsStaticType("STRING", typ) {
-				return fmt.Errorf("cypher: Type mismatch: expected String but was %s", typ)
+			if err := checkStaticType(s, v.FieldTerminator, "STRING"); err != nil {
+				return err
 			}
 			if literal, ok := v.FieldTerminator.(LitExpr); ok {
 				if delimiter, ok := literal.Val.(string); ok && len([]rune(delimiter)) != 1 {

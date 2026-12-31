@@ -39,7 +39,7 @@ func TestUpdatesWithWrongTypes(t *testing.T) {
 		"UNWIND [1, 'a'] AS n REMOVE n['a']":       "ArgumentError should have been a node or a relationship",
 		"UNWIND [1, 'a'] AS n SET n += {a: 1}":     "ArgumentError should have been a node or a relationship",
 		"UNWIND [1, 'a'] AS n SET n = {a: 1}":      "ArgumentError should have been a node or a relationship",
-		"MATCH (n:A) SET n.k.b = 1":                "SyntaxError expected Node or Relationship but was a property value",
+		"MATCH (n:A) SET n.k.b = 1":                "SyntaxError expected Node or Relationship but was Boolean, Float, Integer, Number",
 		"MATCH (n:A) REMOVE n.k.b":                 "ArgumentError should have been a node or a relationship",
 		"WITH 1 AS n SET n += {a: 1}":              "SyntaxError expected Node or Relationship but was Integer",
 		"WITH 1 AS n SET n = {a: 1}":               "SyntaxError expected Node or Relationship but was Integer",
