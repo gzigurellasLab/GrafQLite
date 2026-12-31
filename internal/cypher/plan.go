@@ -20095,27 +20095,9 @@ func queryOutputColumns(q *Query) []string {
 	}
 	var bound []string
 	for _, clause := range q.Clauses {
-		switch value := clause.(type) {
-		case MatchClause:
-			bound = matchBoundVars(bound, value.Patterns)
-		case CreateClause:
-			bound = matchBoundVars(bound, value.Patterns)
-		case UnwindClause:
-			bound = appendUniqueColumn(bound, value.As)
-		case ForClause:
-			bound = appendUniqueColumn(bound, value.Var)
-		case LetClause:
-			for _, item := range value.Items {
-				bound = appendUniqueColumn(bound, item.Alias)
-			}
-		case WithClause:
-			bound = projectionOutCols(value.Projection, bound)
-		case ReturnClause:
-			return projectionOutCols(value.Projection, bound)
-		case ConditionalClause:
-			if len(value.Branches) > 0 {
-				bound = append(bound, conditionalQueryOutputNames(value.Branches[0].Query)...)
-			}
+		bound = columnsAfter(bound, clause)
+		if _, returned := clause.(ReturnClause); returned {
+			return bound
 		}
 	}
 	return nil

@@ -233,7 +233,6 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 			}
 			rows, err, vsUsed = executeMatchStage(g, rows, c, matchParams, vsPlan, vsOK, vsUsed, vsFiltered)
 			if err == nil {
-				ctx.boundCols = matchBoundVars(ctx.boundCols, c.Patterns)
 				for _, pattern := range c.Patterns {
 					for elementIndex := 1; elementIndex+1 < len(pattern.Elements); elementIndex += 2 {
 						node, ok := pattern.Elements[elementIndex+1].(NodeElem)
@@ -242,17 +241,11 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 						}
 					}
 				}
-				if c.Search != nil && c.Search.ScoreAlias != "" {
-					ctx.boundCols = append(ctx.boundCols, c.Search.ScoreAlias)
-				}
 			}
 		case WhereClause:
 			rows, err = execWhere(ctx, rows, c.Expr)
 		case CreateClause:
 			rows, err = execCreate(g, rows, c, p)
-			if err == nil {
-				ctx.boundCols = matchBoundVars(ctx.boundCols, c.Patterns)
-			}
 		case MergeClause:
 			rows, err = execMerge(g, rows, c, p)
 		case SetClause:
@@ -263,29 +256,14 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 			err = execDelete(ctx, g, rows, c)
 		case storedCount:
 			rows = c.execute(g, ctx, rows)
-			ctx.boundCols = append(ctx.boundCols, c.as)
 		case UnwindClause:
 			rows, err = execUnwind(ctx, rows, c)
-			if err == nil && c.As != "" {
-				ctx.boundCols = append(ctx.boundCols, c.As)
-			}
 		case ForClause:
 			rows, err = execUnwind(ctx, rows, UnwindClause{Expr: c.List, As: c.Var})
-			if err == nil {
-				ctx.boundCols = append(ctx.boundCols, c.Var)
-			}
 		case LoadCSVClause:
 			rows, err = execLoadCSV(ctx, rows, c)
-			if err == nil {
-				ctx.boundCols = append(ctx.boundCols, c.As)
-			}
 		case LetClause:
 			rows, err = execLet(ctx, rows, c)
-			if err == nil {
-				for _, item := range c.Items {
-					ctx.boundCols = append(ctx.boundCols, item.Alias)
-				}
-			}
 		case FilterClause:
 			rows, err = execWhere(ctx, rows, c.Expr)
 		case UseClause, NextClause:
@@ -319,15 +297,11 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 			}
 		case ConditionalClause:
 			rows, err = execConditional(g, ctx, p, rows, c)
-			if err == nil {
-				ctx.boundCols = conditionalQueryOutputNames(c.Branches[0].Query)
-			}
 		case ReturnClause:
 			if clauseIndex+1 < len(clauses) {
 				if _, continues := clauses[clauseIndex+1].(NextClause); continues {
 					rows, err = projectRowsForNext(ctx, rows, c.Projection)
 					if err == nil {
-						ctx.boundCols = projectionOutCols(c.Projection, ctx.boundCols)
 						relationshipProducedVariables = projectRelationshipProducedVariables(c.Projection, relationshipProducedVariables)
 					}
 				} else {
@@ -353,24 +327,15 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 						}
 					}
 				}
-				ctx.boundCols = projectionOutCols(c.Projection, ctx.boundCols)
-				if imported, ok := p[subqueryImportedVariablesParam].([]string); ok {
-					for _, name := range imported {
-						found := false
-						for _, bound := range ctx.boundCols {
-							if bound == name {
-								found = true
-								break
-							}
-						}
-						if !found {
-							ctx.boundCols = append(ctx.boundCols, name)
-						}
-					}
-				}
 			}
 		}
+		ctx.boundCols = columnsAfter(ctx.boundCols, clause)
 		_, previousClauseWasWith = clause.(WithClause)
+		if imported, ok := p[subqueryImportedVariablesParam].([]string); ok && previousClauseWasWith {
+			for _, name := range imported {
+				ctx.boundCols = appendUniqueColumn(ctx.boundCols, name)
+			}
+		}
 		if err != nil {
 			qErr = err
 			return nil, nil, err
