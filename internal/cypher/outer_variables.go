@@ -55,7 +55,16 @@ func (c SubqueryClause) importedNames(outer row) []string {
 	if c.Scope != nil { // it is nil for CALL (*)
 		maps.DeleteFunc(kept, func(name string, _ any) bool { return !slices.Contains(c.Scope, name) })
 	}
+	maps.DeleteFunc(kept, func(name string, _ any) bool { return isUnnamed(name) })
 	return slices.Collect(maps.Keys(kept))
+}
+
+func (c SubqueryClause) importsVariables() bool {
+	if c.HasScopeClause {
+		return c.Scope == nil || len(c.Scope) != 0
+	}
+	with, _ := firstWith(c.Clauses)
+	return with.Star || len(with.Items) != 0
 }
 
 // usesKeptVariables reports whether a clause ends the scope of variables, so

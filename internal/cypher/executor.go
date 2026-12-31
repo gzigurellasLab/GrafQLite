@@ -142,6 +142,7 @@ type Result struct {
 	// system catalog. Role, privilege, and database commands do not set it yet.
 	SystemUpdates int
 	unionProfile  *unionProfileMeasurement
+	csvPlaces     []row // of each row that comes from LOAD CSV, for file() and linenumber()
 }
 
 type unionProfileMeasurement struct {
