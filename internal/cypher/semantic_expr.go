@@ -122,6 +122,7 @@ func checkExpr(s *semScope, e Expr) error {
 		}
 		return checkExpr(sub, v.Value)
 	case PatternCompExpr:
+		s = s.withoutForgotten(v)
 		if v.Pattern.ShortestPath != "" {
 			if err := checkBoundPattern(s, v.Pattern, undefinedVariable); err != nil {
 				return err
@@ -303,8 +304,9 @@ func checkExpr(s *semScope, e Expr) error {
 		s.noteOwner(v.Value)
 		return checkLabelExpr(s, v.Expr)
 	case SubqueryExpr:
-		return checkSubqueryExpr(s, v)
+		return checkSubqueryExpr(s.withoutForgotten(v), v)
 	case PatternExpr:
+		s = s.withoutForgotten(v)
 		// A pattern predicate cannot introduce new (unbound) variables.
 		if err := checkBoundPattern(s, v.Pattern, newInPatternExpression); err != nil {
 			return err

@@ -23,6 +23,7 @@ type semScope struct {
 	deprecations map[int]deprecatedUse
 	creation     *creation // the clause whose properties are checked
 	aggregates   aggregateUse
+	forgotten    forgottenVariables
 }
 
 func newSemScope() *semScope {
@@ -35,7 +36,7 @@ func cloneSemScope(source *semScope) *semScope {
 		return clone
 	}
 	clone.cypherVersion, clone.owners, clone.deprecations = source.cypherVersion, source.owners, source.deprecations
-	clone.creation = source.creation
+	clone.creation, clone.forgotten = source.creation, source.forgotten
 	for name, value := range source.vars {
 		clone.vars[name] = value
 	}
@@ -49,7 +50,7 @@ func childSemScope(source *semScope) *semScope {
 	child := newSemScope()
 	if source != nil {
 		child.cypherVersion, child.owners, child.deprecations = source.cypherVersion, source.owners, source.deprecations
-		child.creation = source.creation
+		child.creation, child.forgotten = source.creation, source.forgotten
 	}
 	return child
 }

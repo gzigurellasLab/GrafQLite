@@ -31,6 +31,9 @@ type variableVisitor struct {
 	skip     func(Expr) bool
 	visit    func(Expr, string)
 	declared map[string]bool
+	// enter is called for each pattern and subquery, if it is not nil, in place
+	// of visiting its parts.
+	enter func(part Expr, declared map[string]bool)
 }
 
 func (v variableVisitor) expressions(expressions ...Expr) {
@@ -123,6 +126,10 @@ func (v variableVisitor) parts(expression Expr) {
 	case LabeledExpr:
 		v.expressions(e.Value)
 	case PatternExpr, PatternCompExpr, SubqueryExpr:
+		if v.enter != nil {
+			v.enter(expression, v.declared)
+			return
+		}
 		v.syntax(reflect.ValueOf(expression))
 	}
 }

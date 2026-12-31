@@ -362,7 +362,8 @@ var ErrQueryTerminated = errors.New("cypher: query terminated")
 type EvalCtx struct {
 	g                                  *graph.Graph
 	params                             Params
-	outer                              row       // the variables that a subquery keeps, see keptVariables
+	outer                              row // the variables that a subquery keeps, see keptVariables
+	forgotten                          forgottenVariables
 	creates                            []Pattern // of the CREATE or MERGE that runs, see isCreatedLater
 	entityAccessFilter                 EntityAccessFilter
 	entityPropertyAccessFilter         EntityPropertyAccessFilter
@@ -955,7 +956,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case SubqueryExpr:
 		return evalSubquery(r, c, v)
 	case PatternExpr:
-		frames, err := matchPattern(c.g, c, []row{r}, v.Pattern)
+		frames, err := matchPattern(c.g, c, []row{c.forgotten.removeFrom(r, v)}, v.Pattern)
 		if err != nil {
 			return nil, err
 		}
@@ -1053,6 +1054,7 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 }
 
 func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
+	r = c.forgotten.removeFrom(r, sq)
 	if sq.Kind != "collect" {
 		if count, known := storedRowCount(c.g, sq.Clauses, r, c.params); known {
 			c.recordDBHits(1)

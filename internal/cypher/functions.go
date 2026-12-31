@@ -243,6 +243,7 @@ func evalMapComp(r row, c *EvalCtx, mc MapCompExpr) (any, error) {
 
 // evalPatternComp evaluates a pattern comprehension.
 func evalPatternComp(r row, c *EvalCtx, pc PatternCompExpr) (any, error) {
+	r = c.forgotten.removeFrom(r, pc)
 	if pc.Pattern.ShortestPath != "" {
 		return evalShortestPath(r, c, pc)
 	}
