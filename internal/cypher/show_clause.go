@@ -16,8 +16,10 @@ const ShowTableParam = "__gql.showTable"
 // the user of a query can see.
 type ShowTable func(command string, params Params) (*Result, error)
 
-// showSelectorParam has the value of the expression after SHOW SETTINGS and
-// SHOW TRANSACTIONS, for each row of the query.
+const terminateTransactions = "TERMINATE TRANSACTIONS"
+
+// showSelectorParam has the value of the expression after SHOW SETTINGS,
+// SHOW TRANSACTIONS and TERMINATE TRANSACTIONS, for each row of the query.
 const showSelectorParam = "__gql_show_selector"
 
 // showCommandTables has the tables that a SHOW command in the middle of a query
@@ -27,37 +29,46 @@ var showCommandTables = map[string]*Procedure{}
 
 func init() {
 	for name, columns := range map[string]string{
-		"SHOW INDEXES":      "id INTEGER, name STRING, state STRING, populationPercent FLOAT, type STRING, entityType STRING, labelsOrTypes LIST<STRING>, properties LIST<STRING>, indexProvider STRING, owningConstraint STRING, lastRead ZONED DATETIME, readCount INTEGER, trackedSince ZONED DATETIME, options MAP, failureMessage STRING, createStatement STRING",
-		"SHOW CONSTRAINTS":  "id INTEGER, name STRING, type STRING, entityType STRING, labelsOrTypes LIST<STRING>, properties LIST<STRING>, enforcedLabel STRING, classification STRING, ownedIndex STRING, propertyType STRING, options MAP, createStatement STRING",
-		"SHOW FUNCTIONS":    "name STRING, category STRING, description STRING, signature STRING, isBuiltIn BOOLEAN, argumentDescription LIST<MAP>, returnDescription STRING, aggregating BOOLEAN, rolesExecution LIST<STRING>, rolesBoostedExecution LIST<STRING>, isDeprecated BOOLEAN, deprecatedBy STRING",
-		"SHOW PROCEDURES":   "name STRING, description STRING, mode STRING, worksOnSystem BOOLEAN, signature STRING, argumentDescription LIST<MAP>, returnDescription LIST<MAP>, admin BOOLEAN, rolesExecution LIST<STRING>, rolesBoostedExecution LIST<STRING>, isDeprecated BOOLEAN, deprecatedBy STRING, option MAP",
-		"SHOW SETTINGS":     "name STRING, value STRING, isDynamic BOOLEAN, defaultValue STRING, description STRING, startupValue STRING, isExplicitlySet BOOLEAN, validValues STRING, isDeprecated BOOLEAN",
-		"SHOW TRANSACTIONS": "database STRING, transactionId STRING, currentQueryId STRING, outerTransactionId STRING, connectionId STRING, clientAddress STRING, username STRING, metaData MAP, currentQuery STRING, parameters MAP, planner STRING, runtime STRING, indexes LIST<MAP>, startTime STRING, currentQueryStartTime STRING, protocol STRING, requestUri STRING, status STRING, currentQueryStatus STRING, statusDetails STRING, resourceInformation MAP, activeLockCount INTEGER, currentQueryActiveLockCount INTEGER, elapsedTime DURATION, cpuTime DURATION, waitTime DURATION, idleTime DURATION, currentQueryElapsedTime DURATION, currentQueryCpuTime DURATION, currentQueryWaitTime DURATION, currentQueryIdleTime DURATION, currentQueryAllocatedBytes INTEGER, allocatedDirectBytes INTEGER, estimatedUsedHeapMemory INTEGER, pageHits INTEGER, pageFaults INTEGER, currentQueryPageHits INTEGER, currentQueryPageFaults INTEGER, initializationStackTrace STRING, currentQueryProgress MAP",
+		"SHOW INDEXES":        "id INTEGER, name STRING, state STRING, populationPercent FLOAT, type STRING, entityType STRING, labelsOrTypes LIST<STRING>, properties LIST<STRING>, indexProvider STRING, owningConstraint STRING, lastRead ZONED DATETIME, readCount INTEGER, trackedSince ZONED DATETIME, options MAP, failureMessage STRING, createStatement STRING",
+		"SHOW CONSTRAINTS":    "id INTEGER, name STRING, type STRING, entityType STRING, labelsOrTypes LIST<STRING>, properties LIST<STRING>, enforcedLabel STRING, classification STRING, ownedIndex STRING, propertyType STRING, options MAP, createStatement STRING",
+		"SHOW FUNCTIONS":      "name STRING, category STRING, description STRING, signature STRING, isBuiltIn BOOLEAN, argumentDescription LIST<MAP>, returnDescription STRING, aggregating BOOLEAN, rolesExecution LIST<STRING>, rolesBoostedExecution LIST<STRING>, isDeprecated BOOLEAN, deprecatedBy STRING",
+		"SHOW PROCEDURES":     "name STRING, description STRING, mode STRING, worksOnSystem BOOLEAN, signature STRING, argumentDescription LIST<MAP>, returnDescription LIST<MAP>, admin BOOLEAN, rolesExecution LIST<STRING>, rolesBoostedExecution LIST<STRING>, isDeprecated BOOLEAN, deprecatedBy STRING, option MAP",
+		"SHOW SETTINGS":       "name STRING, value STRING, isDynamic BOOLEAN, defaultValue STRING, description STRING, startupValue STRING, isExplicitlySet BOOLEAN, validValues STRING, isDeprecated BOOLEAN",
+		"SHOW TRANSACTIONS":   "database STRING, transactionId STRING, currentQueryId STRING, outerTransactionId STRING, connectionId STRING, clientAddress STRING, username STRING, metaData MAP, currentQuery STRING, parameters MAP, planner STRING, runtime STRING, indexes LIST<MAP>, startTime STRING, currentQueryStartTime STRING, protocol STRING, requestUri STRING, status STRING, currentQueryStatus STRING, statusDetails STRING, resourceInformation MAP, activeLockCount INTEGER, currentQueryActiveLockCount INTEGER, elapsedTime DURATION, cpuTime DURATION, waitTime DURATION, idleTime DURATION, currentQueryElapsedTime DURATION, currentQueryCpuTime DURATION, currentQueryWaitTime DURATION, currentQueryIdleTime DURATION, currentQueryAllocatedBytes INTEGER, allocatedDirectBytes INTEGER, estimatedUsedHeapMemory INTEGER, pageHits INTEGER, pageFaults INTEGER, currentQueryPageHits INTEGER, currentQueryPageFaults INTEGER, initializationStackTrace STRING, currentQueryProgress MAP",
+		terminateTransactions: "transactionId STRING, username STRING, message STRING",
 	} {
-		table := &Procedure{Name: name, DisplayMode: "DBMS", BuiltIn: true, engineOwned: true, WorksOnSystem: true}
+		table := &Procedure{Name: name, DisplayMode: "DBMS", BuiltIn: true, engineOwned: true,
+			WorksOnSystem: name != "SHOW INDEXES" && name != "SHOW CONSTRAINTS"}
 		for _, column := range strings.Split(columns, ", ") {
 			column, columnType, _ := strings.Cut(column, " ")
 			table.Outs = append(table.Outs, ProcOut{Name: column, Type: columnType})
 		}
-		if name == "SHOW SETTINGS" || name == "SHOW TRANSACTIONS" {
+		if name == "SHOW SETTINGS" || strings.HasSuffix(name, " TRANSACTIONS") {
 			table.Args = []ProcParam{{Name: "names", Type: "ANY", Optional: true}}
 		}
 		showCommandTables[name] = table
 	}
 }
 
-// IsShowCommand reports whether the clause is a SHOW command in a query, and
-// not a call of a procedure.
+// IsShowCommand reports whether the clause is a SHOW command in a query or
+// TERMINATE TRANSACTIONS, and not a call of a procedure.
 func (c CallClause) IsShowCommand() bool { return c.command != "" }
 
 // ShowCommand returns the text of a SHOW command, without the names after it
 // and without YIELD.
 func (c CallClause) ShowCommand() string { return c.command }
 
+// BelongsToShow reports whether the clause has what follows YIELD in a SHOW
+// command, such as ORDER BY and WHERE.
+func (c WithClause) BelongsToShow() bool { return c.yieldAt != 0 }
+
 // parseShowClause parses a SHOW command among other clauses:
 // SHOW … YIELD columns [ORDER BY …] [SKIP …] [LIMIT …] [WHERE …]. The second
 // clause has what follows the columns. It is nil if nothing does.
 func (p *parser) parseShowClause() (Clause, Clause, error) {
+	if p.atKw("terminate") {
+		return p.parseTerminate()
+	}
 	start := p.pos
 	head, noun, ok := p.readShowHead()
 	name := "SHOW " + noun
@@ -91,6 +102,37 @@ func (p *parser) parseShowClause() (Clause, Clause, error) {
 		}
 		show.Args = []Expr{selector}
 	}
+	return p.parseShowColumns(show)
+}
+
+// parseTerminate parses TERMINATE TRANSACTIONS … YIELD …, which has the form of
+// a SHOW command and needs the transactions.
+func (p *parser) parseTerminate() (Clause, Clause, error) {
+	terminate := CallClause{Proc: terminateTransactions, command: terminateTransactions, ArgsProvided: true, InQuery: true, at: p.sourceOffset(p.pos)}
+	p.pos++
+	noun := p.peek().text
+	if !p.atWord("transaction") && !p.atWord("transactions") {
+		return nil, nil, p.wrongInput("'TRANSACTION'", "'TRANSACTIONS'")
+	}
+	p.pos++
+	if p.atEOF() || p.at(tSemi) {
+		return nil, nil, p.unexpected("a string or an expression")
+	}
+	transactions, err := p.parseShowSelector()
+	if err != nil {
+		return nil, nil, err
+	}
+	terminate.Args = []Expr{transactions}
+	if p.atKw("where") {
+		command := "TERMINATE " + strings.ToUpper(noun)
+		return nil, nil, errorAt(p.sourceOffset(p.pos), "42N84", []any{command},
+			"`WHERE` is not allowed by itself, please use `"+command+" ... YIELD ... WHERE ...` instead")
+	}
+	return p.parseShowColumns(terminate)
+}
+
+// parseShowColumns parses what follows a SHOW command: YIELD and the rest.
+func (p *parser) parseShowColumns(show CallClause) (Clause, Clause, error) {
 	if p.atKw("yield") {
 		show.at = p.sourceOffset(p.pos)
 		if err := p.parseYield(&show); err != nil {
@@ -140,6 +182,10 @@ func (p *parser) allColumns(show CallClause) []YieldItem {
 // isLoneShow reports whether the clauses are one SHOW command, with its own
 // ORDER BY and others, and RETURN or not.
 func isLoneShow(clauses []Clause) bool {
+	clauses = withoutUse(clauses)
+	if len(clauses) == 0 {
+		return false
+	}
 	show, ok := clauses[0].(CallClause)
 	if !ok || !show.IsShowCommand() {
 		return false
@@ -156,6 +202,17 @@ func isLoneShow(clauses []Clause) bool {
 		}
 	}
 	return len(rest) == 0
+}
+
+func withoutUse(clauses []Clause) []Clause {
+	if len(clauses) != 0 && onlyUse(clauses[:1]) {
+		return clauses[1:]
+	}
+	return clauses
+}
+
+func isLoneTerminate(clauses []Clause) bool {
+	return isLoneShow(clauses) && withoutUse(clauses)[0].(CallClause).Proc == terminateTransactions
 }
 
 // leadingShowCombines reports whether the SHOW command at the start of the
@@ -185,10 +242,7 @@ func IsCombinedShow(query string) bool {
 	for parsed.UnionLeft != nil {
 		parsed = parsed.UnionLeft
 	}
-	clauses := parsed.Clauses
-	if len(clauses) != 0 && onlyUse(clauses[:1]) {
-		clauses = clauses[1:]
-	}
+	clauses := withoutUse(parsed.Clauses)
 	if len(clauses) == 0 {
 		return false
 	}
@@ -199,18 +253,42 @@ func IsCombinedShow(query string) bool {
 // startsWithShowRE saves the parsing of most queries. It lets some others pass.
 var startsWithShowRE = regexp.MustCompile(`(?is)^(?:\s|/|CYPHER\b|EXPLAIN\b|PROFILE\b|USE\b|SHOW\b).*\bSHOW\b.*\bYIELD\b|^SHOW\b.*\bYIELD\b`)
 
-// completeLoneShow gives a SHOW command that is a whole subquery what it can
-// leave out there: the columns, and RETURN. The start of each clause is in
-// starts.
+// setShownColumns gives RETURN * the columns of the SHOW commands just before
+// it. They come after the others, in the order of YIELD.
+func setShownColumns(clauses []Clause) {
+	if !returnsStar(clauses) {
+		return
+	}
+	last := len(clauses) - 1
+	var shown []string
+	for i := last - 1; i >= 0; i-- {
+		if page, ok := clauses[i].(WithClause); ok && page.BelongsToShow() {
+			continue
+		}
+		show, ok := clauses[i].(CallClause)
+		if !ok || !show.IsShowCommand() {
+			break
+		}
+		shown = append(columnsAfter(nil, show), shown...)
+	}
+	returned := clauses[last].(ReturnClause)
+	returned.shown = shown
+	clauses[last] = returned
+}
+
+// completeLoneShow gives a SHOW command that is a whole subquery, or
+// TERMINATE TRANSACTIONS that is a whole query, what it can leave out there:
+// the columns, and RETURN. The start of each clause is in starts.
 func (p *parser) completeLoneShow(clauses []Clause, starts []int) ([]Clause, []int) {
 	if !isLoneShow(clauses) {
 		return clauses, starts
 	}
-	show := clauses[0].(CallClause)
+	first := len(clauses) - len(withoutUse(clauses))
+	show := clauses[first].(CallClause)
 	_, returns := clauses[len(clauses)-1].(ReturnClause)
 	if len(show.Yields) == 0 {
 		show.Yields = p.allColumns(show)
-		clauses[0] = show
+		clauses[first] = show
 	}
 	if !returns {
 		clauses = append(clauses, ReturnClause{Projection{Star: true, at: show.at}})
@@ -219,8 +297,8 @@ func (p *parser) completeLoneShow(clauses []Clause, starts []int) ([]Clause, []i
 	return clauses, starts
 }
 
-// parseShowSelector parses the names after SHOW SETTINGS or SHOW TRANSACTIONS:
-// an expression, or texts with a comma between them.
+// parseShowSelector parses the names after SHOW SETTINGS, SHOW TRANSACTIONS and
+// TERMINATE TRANSACTIONS: an expression, or texts with a comma between them.
 func (p *parser) parseShowSelector() (Expr, error) {
 	if p.at(tString) && p.peekN(1).kind == tComma {
 		var names []Expr

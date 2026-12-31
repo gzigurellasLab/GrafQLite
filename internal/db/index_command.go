@@ -22,6 +22,11 @@ func (e *CommandError) Error() string { return e.Message }
 // GQLStatus returns the status of the error, or nil if it has none.
 func (e *CommandError) GQLStatus() *gqlstatus.Status { return e.status }
 
+// NewCommandError returns an error with the status that describes it.
+func NewCommandError(code, message string, status *gqlstatus.Status) *CommandError {
+	return &CommandError{Code: code, Message: message, status: status}
+}
+
 func (e *CommandError) with(status *gqlstatus.Status) *CommandError {
 	e.status = status
 	return e

@@ -40,23 +40,31 @@ func (s *Server) executeOnSystem(cs *connState, query string, params cypher.Para
 	if version == "" {
 		version, _ = params[cypher.CypherVersionParam].(string)
 	}
-	calls := 0
+	calls, shows, others := 0, 0, 0
 	for _, clause := range parsed.Clauses {
 		switch clause := clause.(type) {
 		case cypher.UseClause, cypher.ReturnClause:
 		case cypher.CallClause:
-			calls++
+			if clause.IsShowCommand() {
+				shows++
+			} else {
+				calls++
+			}
 			if procedure, known := cypher.ProcedureForCypherVersion(clause.Proc, version); known && !procedure.WorksOnSystem {
 				return nil, true, notForSystem(query)
 			}
+		case cypher.WithClause:
+			if !clause.BelongsToShow() {
+				others++
+			}
 		default:
-			calls = -len(parsed.Clauses)
+			others++
 		}
 	}
 	switch {
-	case calls == 0:
+	case calls+shows+others == 0:
 		return nil, true, notForSystem(query)
-	case calls != 1 || parsed.Union != nil || parsed.NextQuery != nil:
+	case others != 0 || calls > 1 || calls != 0 && shows != 0 || parsed.Union != nil || parsed.NextQuery != nil:
 		return nil, true, &statementError{
 			"Neo.ClientError.Statement.SemanticError",
 			"The system database supports a restricted set of Cypher clauses. The supported clause structure for procedure calls is: CALL, YIELD, RETURN.",

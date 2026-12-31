@@ -2650,9 +2650,9 @@ func TestTerminateTransactionsMarksExplicitBoltTransaction(t *testing.T) {
 	peer.txOpen.Store(true)
 	s.registerConnection(peer)
 
-	res, handled, err := s.executeAdminQueryFor(nil, "TERMINATE TRANSACTION 'gql-transaction-bolt-peer'")
-	if err != nil || !handled {
-		t.Fatalf("TERMINATE TRANSACTION handled=%v err=%v", handled, err)
+	res, err := s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'gql-transaction-bolt-peer'", nil)
+	if err != nil {
+		t.Fatalf("TERMINATE TRANSACTION err=%v", err)
 	}
 	if res.RowCount() != 1 || res.Columns[0] != "transactionId" || res.Rows[0][2] != "Transaction terminated." {
 		t.Fatalf("termination result = %#v", res)
@@ -2660,16 +2660,16 @@ func TestTerminateTransactionsMarksExplicitBoltTransaction(t *testing.T) {
 	if !peer.terminated.Load() {
 		t.Fatal("termination did not mark the peer transaction")
 	}
-	if _, _, err := s.executeAdminQueryFor(nil, "TERMINATE TRANSACTION 'gql-transaction-missing'"); err != nil {
+	if _, err := s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'gql-transaction-missing'", nil); err != nil {
 		t.Fatalf("missing transaction should return a result row: %v", err)
 	}
 	peer.terminated.Store(false)
 	peer.txOpen.Store(true)
-	res, handled, err = s.executeAdminQueryWithParams(nil, "TERMINATE TRANSACTIONS $ids", cypher.Params{
+	res, err = s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTIONS $ids", cypher.Params{
 		"ids": []any{"gql-transaction-bolt-peer"},
 	})
-	if err != nil || !handled || res.Rows[0][2] != "Transaction terminated." {
-		t.Fatalf("parameterized termination handled=%v result=%#v err=%v", handled, res, err)
+	if err != nil || res.Rows[0][2] != "Transaction terminated." {
+		t.Fatalf("parameterized termination result=%#v err=%v", res, err)
 	}
 }
 
@@ -2691,9 +2691,9 @@ func TestTerminateTransactionDenialIsIndistinguishableFromMissingID(t *testing.T
 	s.registerConnection(peer)
 	requester := &connState{database: "gql", principal: "observer", roles: []string{"reader"}}
 
-	denied, handled, err := s.executeAdminQueryFor(requester, "TERMINATE TRANSACTION 'gql-transaction-bolt-peer'")
-	if err != nil || !handled || denied.RowCount() != 1 {
-		t.Fatalf("denied termination handled=%v result=%#v err=%v", handled, denied, err)
+	denied, err := s.executeQuery(requester, "TERMINATE TRANSACTION 'gql-transaction-bolt-peer'", nil)
+	if err != nil || denied.RowCount() != 1 {
+		t.Fatalf("denied termination result=%#v err=%v", denied, err)
 	}
 	if denied.Rows[0][1] != nil || denied.Rows[0][2] != "Transaction not found." {
 		t.Fatalf("denied termination revealed the target: %#v", denied.Rows[0])
@@ -2702,12 +2702,12 @@ func TestTerminateTransactionDenialIsIndistinguishableFromMissingID(t *testing.T
 		t.Fatal("denied termination changed the target transaction")
 	}
 
-	missing, handled, err := s.executeAdminQueryFor(requester, "TERMINATE TRANSACTION 'gql-transaction-missing'")
-	if err != nil || !handled || missing.RowCount() != 1 || missing.Rows[0][1] != denied.Rows[0][1] || missing.Rows[0][2] != denied.Rows[0][2] {
+	missing, err := s.executeQuery(requester, "TERMINATE TRANSACTION 'gql-transaction-missing'", nil)
+	if err != nil || missing.RowCount() != 1 || missing.Rows[0][1] != denied.Rows[0][1] || missing.Rows[0][2] != denied.Rows[0][2] {
 		t.Fatalf("unauthorized and missing transaction responses differ: denied=%#v missing=%#v err=%v", denied, missing, err)
 	}
-	if _, handled, err := s.executeAdminQueryWithParams(requester, "TERMINATE TRANSACTION $id", nil); err == nil || !handled {
-		t.Fatalf("missing transaction-id parameter handled=%v err=%v", handled, err)
+	if _, err := s.executeQuery(requester, "TERMINATE TRANSACTION $id", nil); err == nil {
+		t.Fatalf("missing transaction-id parameter err=%v", err)
 	}
 }
 
@@ -2723,9 +2723,9 @@ func TestTerminateTransactionsCancelsActiveLocalRemoteAndSelf(t *testing.T) {
 	localCancel := &queryCancellation{}
 	local.queryCancel.Store(localCancel)
 	s.registerConnection(local)
-	localResult, handled, err := s.executeAdminQueryFor(nil, "TERMINATE TRANSACTION 'gql-transaction-local-query'")
-	if err != nil || !handled || localResult.Rows[0][2] != "Transaction terminated." || !localCancel.Load() {
-		t.Fatalf("local running-query termination result=%#v handled=%v err=%v", localResult, handled, err)
+	localResult, err := s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'gql-transaction-local-query'", nil)
+	if err != nil || localResult.Rows[0][2] != "Transaction terminated." || !localCancel.Load() {
+		t.Fatalf("local running-query termination result=%#v err=%v", localResult, err)
 	}
 
 	remote := &killRemoteTransaction{}
@@ -2733,15 +2733,15 @@ func TestTerminateTransactionsCancelsActiveLocalRemoteAndSelf(t *testing.T) {
 	remoteState.txOpen.Store(true)
 	remoteState.remoteTxCancel.Store(&remoteTransactionHandle{transaction: remote})
 	s.registerConnection(remoteState)
-	remoteResult, handled, err := s.executeAdminQueryFor(nil, "TERMINATE TRANSACTION 'gql-transaction-remote-query'")
-	if err != nil || !handled || remoteResult.Rows[0][2] != "Transaction terminated." || !remote.cancelled.Load() {
-		t.Fatalf("remote transaction termination result=%#v handled=%v err=%v", remoteResult, handled, err)
+	remoteResult, err := s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'gql-transaction-remote-query'", nil)
+	if err != nil || remoteResult.Rows[0][2] != "Transaction terminated." || !remote.cancelled.Load() {
+		t.Fatalf("remote transaction termination result=%#v err=%v", remoteResult, err)
 	}
 
 	self := &connState{database: "gql", connectionID: "self-query", principal: "carol"}
 	s.registerConnection(self)
-	selfResult, handled, err := s.executeAdminQueryFor(self, "TERMINATE TRANSACTION 'gql-transaction-self-query'")
-	if err != nil || !handled || selfResult.Rows[0][1] != "carol" || selfResult.Rows[0][2] != "Transaction not found." {
-		t.Fatalf("self-missing transaction result=%#v handled=%v err=%v", selfResult, handled, err)
+	selfResult, err := s.executeQuery(self, "TERMINATE TRANSACTION 'gql-transaction-self-query'", nil)
+	if err != nil || selfResult.Rows[0][1] != "carol" || selfResult.Rows[0][2] != "Transaction not found." {
+		t.Fatalf("self-missing transaction result=%#v err=%v", selfResult, err)
 	}
 }

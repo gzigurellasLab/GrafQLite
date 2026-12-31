@@ -16,7 +16,7 @@ func (p *parser) skipAdmin() (Clause, error) {
 		"create": true, "merge": true, "set": true, "remove": true,
 		"delete": true, "detach": true, "with": true, "unwind": true,
 		"foreach": true, "call": true, "union": true, "order": true,
-		"limit": true, "skip": true, "yield": true, "drop": true, "show": true,
+		"limit": true, "skip": true, "yield": true, "drop": true, "show": true, "terminate": true,
 	}
 	parenDepth, braceDepth, bracketDepth := 0, 0, 0
 	for !p.atEOF() && !p.at(tSemi) {

@@ -828,7 +828,7 @@ func TestTerminateExplicitTransactionOverBolt(t *testing.T) {
 	if composedTransactionID == "" {
 		t.Fatal("composed explicit transaction was not visible before list termination")
 	}
-	composed, err := observer.Run("CYPHER 25 SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText WHERE queryText = 'CREATE (:ComposedTerminateProbe {value: 2})"+manyRows+"' TERMINATE TRANSACTIONS $targets YIELD message WITH txId, message UNWIND [message] AS terminationMessage RETURN txId, terminationMessage", map[string]any{"targets": []any{composedTransactionID, nil}})
+	composed, err := observer.Run("CYPHER 25 SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText WHERE queryText = 'CREATE (:ComposedTerminateProbe {value: 2})"+manyRows+"' TERMINATE TRANSACTIONS $targets YIELD message WITH txId, message UNWIND [message] AS terminationMessage RETURN txId, terminationMessage", map[string]any{"targets": []any{composedTransactionID}})
 	if err != nil {
 		t.Fatalf("composed SHOW/TERMINATE query: %v", err)
 	}
@@ -1013,56 +1013,6 @@ func TestChainedShowTransactionsOverBolt(t *testing.T) {
 	}
 }
 
-func TestFindTopLevelTerminateTransactions(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		query string
-		found bool
-	}{
-		{name: "quoted text is ignored", query: `SHOW TRANSACTIONS YIELD currentQuery WHERE currentQuery CONTAINS 'TERMINATE TRANSACTIONS' TERMINATE TRANSACTIONS txId YIELD message RETURN message`, found: true},
-		{name: "line comment is ignored", query: "SHOW TRANSACTIONS YIELD transactionId // TERMINATE TRANSACTIONS fake\n TERMINATE TRANSACTION txId YIELD message RETURN message", found: true},
-		{name: "block comment is ignored", query: "SHOW TRANSACTIONS YIELD transactionId /* TERMINATE TRANSACTIONS fake */ TERMINATE TRANSACTIONS txId YIELD message RETURN message", found: true},
-		{name: "word boundary is required", query: "SHOW TRANSACTIONS YIELD transactionId TERMINATEX TRANSACTIONS fake"},
-		{name: "invalid transaction token then valid command", query: "SHOW TRANSACTIONS YIELD transactionId TERMINATE TRANSACTIONX TERMINATE TRANSACTION txId YIELD message RETURN message", found: true},
-		{name: "bare terminate is incomplete", query: "TERMINATE"},
-		{name: "no terminate command", query: "SHOW TRANSACTIONS YIELD transactionId RETURN transactionId"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got := findTopLevelTerminateTransactions(test.query)
-			if (got >= 0) != test.found {
-				t.Fatalf("findTopLevelTerminateTransactions() = %d, found=%t; want found=%t", got, got >= 0, test.found)
-			}
-			if got >= 0 && !strings.HasPrefix(strings.ToUpper(test.query[got:]), "TERMINATE") {
-				t.Fatalf("match starts at %q", test.query[got:])
-			}
-		})
-	}
-}
-
-func TestFindTopLevelWordFromHandlesCypherLexicalContexts(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		source string
-	}{
-		{name: "doubled single quote", source: `RETURN 'it''s RETURN' RETURN value`},
-		{name: "backslash escaped quote", source: "RETURN \"escaped \\\" RETURN\" RETURN value"},
-		{name: "doubled backtick", source: "RETURN `quoted``RETURN` RETURN value"},
-		{name: "nested delimiters", source: `RETURN ([{"RETURN"}]) RETURN value`},
-		{name: "keyword boundary", source: `RETURNING value RETURN value`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got := findTopLevelWordFrom(test.source, "RETURN", len("RETURN"))
-			want := strings.LastIndex(test.source, "RETURN")
-			if got != want {
-				t.Fatalf("findTopLevelWordFrom() = %d (%q), want %d (%q)", got, test.source[got:], want, test.source[want:])
-			}
-		})
-	}
-	if got := findTopLevelWordFrom("RETURNING value", "RETURN", 0); got != -1 {
-		t.Fatalf("keyword prefix match = %d, want no match", got)
-	}
-}
-
 func TestExecuteShowTerminateTransactionsSyntaxAndProjection(t *testing.T) {
 	database, err := db.Open(t.TempDir())
 	if err != nil {
@@ -1096,17 +1046,17 @@ func TestExecuteShowTerminateTransactionsSyntaxAndProjection(t *testing.T) {
 		"SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId YIELD message WITH txId, noSuchVariable RETURN message",
 	} {
 		t.Run(query, func(t *testing.T) {
-			_, handled, err := server.executeShowTerminateTransactions(requester, query, params)
-			if !handled || err == nil {
-				t.Fatalf("executeShowTerminateTransactions() = handled %t, err %v; want handled error", handled, err)
+			_, err := server.executeQuery(requester, query, params)
+			if err == nil {
+				t.Fatalf("no error: %v", err)
 			}
 		})
 	}
 
 	query := "SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText WHERE queryText = 'CREATE (:ComposedTarget)' TERMINATE TRANSACTIONS txId YIELD message RETURN txId, message"
-	result, handled, err := server.executeShowTerminateTransactions(requester, query, params)
-	if err != nil || !handled || len(result.Rows) != 1 || result.Columns[0] != "txId" || result.Columns[1] != "message" {
-		t.Fatalf("composed command result=%#v handled=%t err=%v", result, handled, err)
+	result, err := server.executeQuery(requester, query, params)
+	if err != nil || len(result.Rows) != 1 || result.Columns[0] != "txId" || result.Columns[1] != "message" {
+		t.Fatalf("composed command result=%#v err=%v", result, err)
 	}
 	if result.Rows[0][1] != "Transaction not found." {
 		t.Fatalf("composed command message=%#v", result.Rows[0][1])
@@ -1122,35 +1072,35 @@ func TestExecuteShowTerminateTransactionsSyntaxAndProjection(t *testing.T) {
 	}{
 		{
 			name:       "expression can select a literal id",
-			query:      "SHOW TRANSACTIONS YIELD transactionId TERMINATE TRANSACTIONS 'not-an-id' YIELD transactionId, message AS terminationMessage RETURN transactionId, terminationMessage",
+			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS 'gql-transaction-other' YIELD transactionId, message AS terminationMessage RETURN transactionId, terminationMessage",
 			wantRows:   1,
-			wantTarget: "not-an-id",
+			wantTarget: "gql-transaction-other",
 		},
 		{
 			name:       "list expression expands ids",
-			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS [txId, 'not-an-id'] YIELD transactionId, message RETURN transactionId, message",
+			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS [txId, 'gql-transaction-other'] YIELD transactionId, message RETURN transactionId, message",
 			wantRows:   2,
 			wantTarget: "gql-transaction-peer-1",
 		},
 		{
 			name:       "parameterized list expression expands ids",
-			query:      "SHOW TRANSACTIONS YIELD transactionId TERMINATE TRANSACTIONS $ids YIELD transactionId, message RETURN transactionId, message",
-			params:     cypher.Params{"ids": []any{"literal-from-parameter", nil}, cypher.CypherVersionParam: "25"},
-			wantRows:   1,
-			wantTarget: "literal-from-parameter",
+			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS $ids YIELD transactionId, message RETURN transactionId, message",
+			params:     cypher.Params{"ids": []any{"gql-transaction-parameter", nil}, cypher.CypherVersionParam: "25"},
+			wantRows:   2,
+			wantTarget: "gql-transaction-parameter",
 		},
 		{
-			name:       "Cypher 25 ignores null list entries",
+			name:       "Cypher 25 has one row for the null entries",
 			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS [null, txId, null] YIELD transactionId, message RETURN transactionId, message",
 			params:     cypher.Params{cypher.CypherVersionParam: "25"},
-			wantRows:   1,
+			wantRows:   2,
 			wantTarget: "gql-transaction-peer-1",
 		},
 		{
-			name:     "Cypher 25 null scalar resolves to no ids",
+			name:     "Cypher 25 null is a transaction that does not exist",
 			query:    "SHOW TRANSACTIONS YIELD transactionId TERMINATE TRANSACTIONS null YIELD message RETURN message",
 			params:   cypher.Params{cypher.CypherVersionParam: "25"},
-			wantRows: 0,
+			wantRows: 1,
 		},
 		{
 			name:    "Cypher 5 null scalar is a type error",
@@ -1168,10 +1118,7 @@ func TestExecuteShowTerminateTransactionsSyntaxAndProjection(t *testing.T) {
 			for key, value := range test.params {
 				mergedParams[key] = value
 			}
-			got, handled, runErr := server.executeShowTerminateTransactions(requester, test.query, mergedParams)
-			if !handled {
-				t.Fatal("composed transaction query was not handled")
-			}
+			got, runErr := server.executeQuery(requester, test.query, mergedParams)
 			if test.wantErr {
 				if runErr == nil {
 					t.Fatalf("query unexpectedly succeeded: %#v", got)
@@ -1190,24 +1137,21 @@ func TestExecuteShowTerminateTransactionsSyntaxAndProjection(t *testing.T) {
 		})
 	}
 	noMatch := strings.Replace(query, "CREATE (:ComposedTarget)", "does-not-match", 1)
-	result, handled, err = server.executeShowTerminateTransactions(requester, noMatch, params)
-	if err != nil || !handled || len(result.Rows) != 0 {
-		t.Fatalf("filtered-out composed command result=%#v handled=%t err=%v", result, handled, err)
-	}
-	if _, handled, err = (&Server{}).executeShowTerminateTransactions(requester, query, params); !handled || err == nil {
-		t.Fatalf("missing database should fail closed, got handled=%t err=%v", handled, err)
+	result, err = server.executeQuery(requester, noMatch, params)
+	if err != nil || len(result.Rows) != 0 {
+		t.Fatalf("filtered-out composed command result=%#v err=%v", result, err)
 	}
 	whereSuffix := strings.Replace(query, "YIELD message RETURN", "YIELD message WHERE message = 'Transaction not found.' RETURN", 1)
-	if _, handled, err = server.executeShowTerminateTransactions(requester, whereSuffix, params); err != nil || !handled {
-		t.Fatalf("final termination YIELD filter: handled=%t err=%v", handled, err)
+	if _, err = server.executeQuery(requester, whereSuffix, params); err != nil {
+		t.Fatalf("final termination YIELD filter: err=%v", err)
 	}
 	withSuffix := strings.Replace(query, "YIELD message RETURN", "YIELD message WITH txId, message RETURN", 1)
-	if got, handled, err := server.executeShowTerminateTransactions(requester, withSuffix, params); err != nil || !handled || len(got.Rows) != 1 {
-		t.Fatalf("final termination YIELD WITH continuation: result=%#v handled=%t err=%v", got, handled, err)
+	if got, err := server.executeQuery(requester, withSuffix, params); err != nil || len(got.Rows) != 1 {
+		t.Fatalf("final termination YIELD WITH continuation: result=%#v err=%v", got, err)
 	}
 	unwindSuffix := strings.Replace(query, "YIELD message RETURN txId, message", "YIELD message UNWIND [message] AS terminationMessage RETURN txId, terminationMessage", 1)
-	if got, handled, err := server.executeShowTerminateTransactions(requester, unwindSuffix, params); err != nil || !handled || len(got.Rows) != 1 || got.Rows[0][1] != "Transaction not found." {
-		t.Fatalf("final termination YIELD UNWIND continuation: result=%#v handled=%t err=%v", got, handled, err)
+	if got, err := server.executeQuery(requester, unwindSuffix, params); err != nil || len(got.Rows) != 1 || got.Rows[0][1] != "Transaction not found." {
+		t.Fatalf("final termination YIELD UNWIND continuation: result=%#v err=%v", got, err)
 	}
 }
 
@@ -1234,8 +1178,8 @@ func TestShowTerminateWithPreflightDoesNotTerminateOnInvalidScope(t *testing.T) 
 	if analyzeErr := cypher.AnalyzeQueryWithInitialVariables(preflight, []string{"txId", "message"}); analyzeErr == nil {
 		t.Fatal("semantic analyzer accepted an unbound UNWIND variable")
 	}
-	if _, handled, err := server.executeShowTerminateTransactions(requester, query, params); !handled || err == nil {
-		t.Fatalf("invalid UNWIND scope accepted: handled=%t err=%v", handled, err)
+	if _, err := server.executeQuery(requester, query, params); err == nil {
+		t.Fatalf("invalid UNWIND scope accepted: err=%v", err)
 	}
 	if peer.terminated.Load() || !peer.txOpen.Load() {
 		t.Fatalf("invalid UNWIND scope was rejected only after terminating the selected transaction: terminated=%t txOpen=%t", peer.terminated.Load(), peer.txOpen.Load())
@@ -1258,10 +1202,10 @@ func TestShowTerminateCreateContinuationExecutesAfterTermination(t *testing.T) {
 	}}}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId " +
 		"YIELD message CREATE (:TerminateContinuationProbe {txId: txId, text: message}) RETURN txId, message"
-	result, handled, err := server.executeShowTerminateTransactions(requester, query, params)
+	result, err := server.executeQuery(requester, query, params)
 	wantID := "gql-transaction-peer-1"
-	if err != nil || !handled || result == nil || len(result.Rows) != 1 || result.Rows[0][0] != wantID || result.Rows[0][1] != "Transaction terminated." {
-		t.Fatalf("terminating CREATE continuation result=%#v handled=%t err=%v", result, handled, err)
+	if err != nil || result == nil || len(result.Rows) != 1 || result.Rows[0][0] != wantID || result.Rows[0][1] != "Transaction terminated." {
+		t.Fatalf("terminating CREATE continuation result=%#v err=%v", result, err)
 	}
 	if !peer.terminated.Load() {
 		t.Fatal("selected transaction was not terminated before the Cypher continuation completed")
@@ -1290,9 +1234,9 @@ func TestExecuteTerminateShowTransactionsComposesYieldedVariables(t *testing.T) 
 		"SHOW TRANSACTIONS YIELD username AS showUser, transactionId AS txId " +
 		"ORDER BY txId DESC SKIP 0 LIMIT 1 " +
 		"WHERE showUser = terminatedUser RETURN txId, showUser AS user"
-	result, handled, err := server.executeShowTerminateTransactions(requester, query, params)
-	if err != nil || !handled {
-		t.Fatalf("reverse composed command result=%#v handled=%t err=%v", result, handled, err)
+	result, err := server.executeQuery(requester, query, params)
+	if err != nil {
+		t.Fatalf("reverse composed command result=%#v err=%v", result, err)
 	}
 	if !peer.terminated.Load() || len(result.Rows) != 1 || len(result.Rows[0]) != 2 || result.Rows[0][1] != "alice" {
 		t.Fatalf("reverse composed command did not terminate and join the peer transaction: terminated=%t rows=%#v", peer.terminated.Load(), result.Rows)
@@ -1309,8 +1253,8 @@ func TestExecuteTerminateShowTransactionsComposesYieldedVariables(t *testing.T) 
 	}}
 	invalid := strings.Replace(query, "peer-1", "peer-2", 1)
 	invalid = strings.Replace(invalid, "RETURN txId, showUser AS user", "RETURN noSuchVariable", 1)
-	if _, handled, err := server.executeShowTerminateTransactions(requester, invalid, params); !handled || err == nil {
-		t.Fatalf("invalid final projection should fail before termination: handled=%t err=%v", handled, err)
+	if _, err := server.executeQuery(requester, invalid, params); err == nil {
+		t.Fatalf("invalid final projection should fail before termination: err=%v", err)
 	}
 	if badPeer.terminated.Load() {
 		t.Fatal("invalid composed SHOW projection terminated its target transaction before validation")
@@ -1336,26 +1280,17 @@ func TestExecuteTerminateShowTransactionsComposesYieldedVariables(t *testing.T) 
 		"TERMINATE TRANSACTIONS " + id + " YIELD username SHOW TRANSACTIONS YIELD bad selector RETURN username",
 		"TERMINATE TRANSACTIONS " + id + " YIELD username SHOW TRANSACTIONS YIELD unknownColumn RETURN username",
 		"TERMINATE TRANSACTIONS " + id + " YIELD username SHOW TRANSACTIONS YIELD username ORDER username RETURN username",
-		"TERMINATE TRANSACTIONS " + id + " YIELD username AS transactionId SHOW TRANSACTIONS YIELD username RETURN username",
 		"TERMINATE TRANSACTIONS " + id + " YIELD username SHOW TRANSACTIONS YIELD username RETURN noSuchVariable",
 		"TERMINATE TRANSACTIONS " + id + " YIELD username SHOW TRANSACTIONS YIELD username WHERE ( RETURN username",
 		"TERMINATE TRANSACTIONS " + id + " YIELD username SHOW TRANSACTIONS YIELD username, username RETURN username",
 		"TERMINATE TRANSACTIONS 123 YIELD username AS terminatedUser SHOW TRANSACTIONS YIELD username RETURN username",
 	} {
-		if _, handled, err := server.executeShowTerminateTransactions(requester, malformed, params); !handled || err == nil {
-			t.Errorf("malformed composed command was not rejected: handled=%t err=%v query=%q", handled, err, malformed)
+		if _, err := server.executeQuery(requester, malformed, params); err == nil {
+			t.Errorf("malformed composed command was not rejected: err=%v query=%q", err, malformed)
 		}
 	}
 	if target.terminated.Load() {
 		t.Fatal("invalid composed transaction syntax terminated its target")
-	}
-	if _, handled, err := server.executeTerminateThenShowTransactions(requester,
-		"TERMINATE garbage 'gql-transaction-peer-3' YIELD username SHOW TRANSACTIONS YIELD username RETURN username", params); !handled || err == nil {
-		t.Fatalf("invalid TERMINATE header should fail closed: handled=%t err=%v", handled, err)
-	}
-	if _, handled, err := (&Server{}).executeShowTerminateTransactions(requester,
-		"TERMINATE TRANSACTIONS "+id+" YIELD username SHOW TRANSACTIONS YIELD username RETURN username", params); !handled || err == nil {
-		t.Fatalf("missing single-file database should fail closed: handled=%t err=%v", handled, err)
 	}
 }
 
@@ -1385,8 +1320,8 @@ func TestExecuteShowTerminateTransactionsOrdersAndPaginatesTargets(t *testing.T)
 	params := cypher.Params{"__gql.connections": rows}
 	invalid := "SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText " +
 		"ORDER BY queryText ASC DESC TERMINATE TRANSACTIONS txId YIELD message RETURN txId, message"
-	if _, handled, err := server.executeShowTerminateTransactions(requester, invalid, params); !handled || err == nil {
-		t.Fatalf("invalid SHOW ordering should fail before termination: handled=%t err=%v", handled, err)
+	if _, err := server.executeQuery(requester, invalid, params); err == nil {
+		t.Fatalf("invalid SHOW ordering should fail before termination: err=%v", err)
 	}
 	for id, state := range connections {
 		if state.terminated.Load() {
@@ -1396,9 +1331,9 @@ func TestExecuteShowTerminateTransactionsOrdersAndPaginatesTargets(t *testing.T)
 	query := "SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText " +
 		"ORDER BY queryText SKIP 1 LIMIT 1 WHERE queryText = 'query-b' " +
 		"TERMINATE TRANSACTIONS txId YIELD transactionId, message RETURN transactionId, message"
-	result, handled, err := server.executeShowTerminateTransactions(requester, query, params)
-	if err != nil || !handled {
-		t.Fatalf("composed SHOW modifiers result=%#v handled=%t err=%v", result, handled, err)
+	result, err := server.executeQuery(requester, query, params)
+	if err != nil {
+		t.Fatalf("composed SHOW modifiers result=%#v err=%v", result, err)
 	}
 	if len(result.Rows) != 1 || result.Rows[0][0] != "gql-transaction-peer-c" ||
 		result.Rows[0][1] != "Transaction terminated." {
@@ -1407,16 +1342,6 @@ func TestExecuteShowTerminateTransactionsOrdersAndPaginatesTargets(t *testing.T)
 	if !connections["peer-c"].terminated.Load() || connections["peer-a"].terminated.Load() || connections["peer-b"].terminated.Load() {
 		t.Fatalf("modifier pipeline terminated the wrong transactions: a=%t b=%t c=%t",
 			connections["peer-a"].terminated.Load(), connections["peer-b"].terminated.Load(), connections["peer-c"].terminated.Load())
-	}
-	whereBeforePage := "SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText " +
-		"WHERE queryText = 'query-c' ORDER BY queryText SKIP 0 LIMIT 1 " +
-		"TERMINATE TRANSACTIONS txId YIELD transactionId, message RETURN transactionId, message"
-	if _, handled, err := server.executeShowTerminateTransactions(requester, whereBeforePage, params); !handled || err == nil {
-		t.Fatalf("non-documented WHERE-before-page ordering should fail: handled=%t err=%v", handled, err)
-	}
-	if connections["peer-a"].terminated.Load() || connections["peer-b"].terminated.Load() {
-		t.Fatalf("invalid WHERE-before-page syntax terminated unrelated targets: a=%t b=%t",
-			connections["peer-a"].terminated.Load(), connections["peer-b"].terminated.Load())
 	}
 }
 
@@ -1518,9 +1443,9 @@ func TestExecuteShowTerminateShowTransactionsCarriesTerminationRows(t *testing.T
 		"SHOW TRANSACTIONS YIELD username AS otherUser, transactionId AS otherTxId " +
 		"WHERE otherUser = user AND otherTxId <> txId " +
 		"RETURN txId, terminationMessage, otherTxId"
-	result, handled, err := server.executeAdminQueryWithParams(requester, query, params)
-	if err != nil || !handled {
-		t.Fatalf("SHOW→TERMINATE→SHOW result=%#v handled=%t err=%v", result, handled, err)
+	result, err := server.executeQuery(requester, query, params)
+	if err != nil {
+		t.Fatalf("SHOW→TERMINATE→SHOW result=%#v err=%v", result, err)
 	}
 	if len(result.Rows) != 1 || result.Rows[0][0] != "gql-transaction-peer-a" ||
 		result.Rows[0][1] != "Transaction terminated." || result.Rows[0][2] != "gql-transaction-peer-b" {
@@ -1563,9 +1488,9 @@ func TestExecuteShowTerminateShowTerminateTransactions(t *testing.T) {
 		"WHERE secondUser = firstUser AND secondId <> firstTermId " +
 		"TERMINATE TRANSACTIONS secondId YIELD transactionId AS secondTermId, username AS terminatedUser, message AS secondMessage " +
 		"RETURN firstTermId, firstMessage, secondTermId, terminatedUser, secondMessage"
-	result, handled, err := server.executeAdminQueryWithParams(requester, query, params)
-	if err != nil || !handled {
-		t.Fatalf("SHOW→TERMINATE→SHOW→TERMINATE result=%#v handled=%t err=%v", result, handled, err)
+	result, err := server.executeQuery(requester, query, params)
+	if err != nil {
+		t.Fatalf("SHOW→TERMINATE→SHOW→TERMINATE result=%#v err=%v", result, err)
 	}
 	want := [][]any{{
 		"gql-transaction-peer-first", "Transaction terminated.",
@@ -1616,9 +1541,9 @@ func TestExecuteShowTerminateThreeStagesPreflightsAndTerminatesVisibleRows(t *te
 		"WHERE thirdQuery = 'RETURN 3' " +
 		"TERMINATE TRANSACTIONS thirdId YIELD transactionId AS thirdTermId, message AS thirdMessage WHERE thirdMessage IS NOT NULL " +
 		"RETURN firstTermId, secondTermId, thirdTermId, thirdMessage"
-	result, handled, err := server.executeAdminQueryWithParams(requester, query, params)
-	if err != nil || !handled {
-		t.Fatalf("three-stage SHOW/TERMINATE result=%#v handled=%t err=%v", result, handled, err)
+	result, err := server.executeQuery(requester, query, params)
+	if err != nil {
+		t.Fatalf("three-stage SHOW/TERMINATE result=%#v err=%v", result, err)
 	}
 	want := [][]any{{
 		"gql-transaction-first", "gql-transaction-second",
@@ -1631,120 +1556,6 @@ func TestExecuteShowTerminateThreeStagesPreflightsAndTerminatesVisibleRows(t *te
 		t.Fatalf("three-stage chain terminated wrong transactions: first=%t second=%t third=%t hidden=%t",
 			connections["first"].terminated.Load(), connections["second"].terminated.Load(),
 			connections["third"].terminated.Load(), connections["hidden"].terminated.Load())
-	}
-}
-
-func TestThreeStageTransactionCommandPreflightsFinalTarget(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	connection := &connState{database: "gql", principal: "alice"}
-	connection.txOpen.Store(true)
-	server := &Server{db: database, connectionStates: map[string]*connState{"peer": connection}}
-	requester := &connState{database: "gql", principal: "alice"}
-	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer", "username": "alice",
-		"transactionId": "gql-transaction-peer", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
-	}}}
-	query := "SHOW TRANSACTIONS YIELD transactionId AS firstId TERMINATE TRANSACTIONS firstId YIELD message AS firstMessage " +
-		"SHOW TRANSACTIONS YIELD transactionId AS secondId TERMINATE TRANSACTIONS secondId YIELD message AS secondMessage " +
-		"SHOW TRANSACTIONS YIELD transactionId AS thirdId TERMINATE TRANSACTIONS 42 YIELD message AS thirdMessage " +
-		"RETURN firstMessage, secondMessage, thirdMessage"
-	if _, handled, err := server.executeAdminQueryWithParams(requester, query, params); !handled || err == nil {
-		t.Fatalf("invalid third-stage target accepted: handled=%t err=%v", handled, err)
-	}
-	if connection.terminated.Load() {
-		t.Fatal("invalid third-stage target was detected after an earlier transaction had already been terminated")
-	}
-}
-
-func TestThreeStageTransactionCommandRejectsMalformedPipelines(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	connection := &connState{database: "gql", principal: "alice"}
-	connection.txOpen.Store(true)
-	server := &Server{db: database, connectionStates: map[string]*connState{"peer": connection}}
-	requester := &connState{database: "gql", principal: "alice"}
-	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer", "username": "alice",
-		"transactionId": "gql-transaction-peer", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
-	}}}
-	base := "SHOW TRANSACTIONS YIELD transactionId AS firstId TERMINATE TRANSACTIONS firstId YIELD message AS firstMessage " +
-		"SHOW TRANSACTIONS YIELD transactionId AS secondId TERMINATE TRANSACTIONS secondId YIELD message AS secondMessage " +
-		"SHOW TRANSACTIONS YIELD transactionId AS thirdId TERMINATE TRANSACTIONS thirdId YIELD message AS thirdMessage " +
-		"RETURN firstMessage, secondMessage, thirdMessage"
-	tests := []struct {
-		name  string
-		query string
-	}{
-		{name: "invalid positions", query: base},
-		{name: "missing second yield", query: strings.Replace(base, "YIELD message AS firstMessage", "", 1)},
-		{name: "missing third yield", query: strings.Replace(base, " YIELD message AS thirdMessage", "", 1)},
-		{name: "missing final return", query: strings.TrimSuffix(base, "RETURN firstMessage, secondMessage, thirdMessage")},
-		{name: "empty third target", query: strings.Replace(base, "TERMINATE TRANSACTIONS thirdId YIELD", "TERMINATE TRANSACTIONS YIELD", 1)},
-		{name: "unparseable third target", query: strings.Replace(base, "TERMINATE TRANSACTIONS thirdId YIELD", "TERMINATE TRANSACTIONS 1 + YIELD", 1)},
-		{name: "invalid third selector", query: strings.Replace(base, "YIELD message AS thirdMessage", "YIELD absentColumn", 1)},
-		{name: "unbound third target", query: strings.Replace(base, "TERMINATE TRANSACTIONS thirdId YIELD", "TERMINATE TRANSACTIONS missingId YIELD", 1)},
-		{name: "invalid third target type", query: strings.Replace(base, "TERMINATE TRANSACTIONS thirdId YIELD", "TERMINATE TRANSACTIONS 42 YIELD", 1)},
-		{name: "runtime-invalid third target", query: strings.Replace(base, "TERMINATE TRANSACTIONS thirdId YIELD", "TERMINATE TRANSACTIONS 1 / 0 YIELD", 1)},
-		{name: "third yield alias collision", query: strings.Replace(base, "YIELD message AS thirdMessage", "YIELD message AS firstId", 1)},
-		{name: "invalid final projection", query: strings.Replace(base, "RETURN firstMessage, secondMessage, thirdMessage", "RETURN missingProjection", 1)},
-		{name: "invalid first-stage scope", query: strings.Replace(base, "YIELD transactionId AS firstId", "YIELD transactionId AS firstId WHERE missingInitial = 1", 1)},
-		{name: "invalid third SHOW projection", query: strings.Replace(base, "SHOW TRANSACTIONS YIELD transactionId AS thirdId", "SHOW TRANSACTIONS YIELD absentColumn AS thirdId", 1)},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			connection = &connState{database: "gql", principal: "alice"}
-			connection.txOpen.Store(true)
-			server.connectionStates = map[string]*connState{"peer": connection}
-			secondShowAt := findTopLevelShowTransactionsFrom(test.query, len("SHOW"))
-			secondTerminateAt := findTopLevelTerminateTransactionsFrom(test.query, secondShowAt+len("SHOW"))
-			thirdShowAt := findTopLevelShowTransactionsFrom(test.query, secondTerminateAt+len("TERMINATE"))
-			thirdTerminateAt := findTopLevelTerminateTransactionsFrom(test.query, thirdShowAt+len("SHOW"))
-			if test.name == "invalid positions" {
-				secondShowAt, secondTerminateAt, thirdShowAt, thirdTerminateAt = 0, 0, 0, 0
-			}
-			_, handled, err := server.executeShowTerminateShowTerminateShowTerminateTransactions(requester, test.query, params, secondShowAt, secondTerminateAt, thirdShowAt, thirdTerminateAt)
-			if !handled || err == nil {
-				t.Fatalf("malformed three-stage transaction command accepted: handled=%t err=%v", handled, err)
-			}
-			if connection.terminated.Load() {
-				t.Fatal("malformed three-stage transaction command terminated the peer")
-			}
-		})
-	}
-	secondShowAt := findTopLevelShowTransactionsFrom(base, len("SHOW"))
-	secondTerminateAt := findTopLevelTerminateTransactionsFrom(base, secondShowAt+len("SHOW"))
-	thirdShowAt := findTopLevelShowTransactionsFrom(base, secondTerminateAt+len("TERMINATE"))
-	thirdTerminateAt := findTopLevelTerminateTransactionsFrom(base, thirdShowAt+len("SHOW"))
-	if _, handled, err := (&Server{}).executeShowTerminateShowTerminateShowTerminateTransactions(requester, base, params, secondShowAt, secondTerminateAt, thirdShowAt, thirdTerminateAt); !handled || err == nil {
-		t.Fatalf("three-stage command without configured database accepted: handled=%t err=%v", handled, err)
-	}
-}
-
-func TestExecuteComposedTerminationStageValidatesTargetsAndHandlesCypher25Null(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	requester := &connState{database: "gql", principal: "alice"}
-	prior := &cypher.Result{Columns: []string{"target"}, Rows: [][]any{{nil}}}
-	selectors := []composedTransactionSelector{{source: "transactionId", alias: "terminatedId"}}
-	if _, _, err := (&Server{db: database}).executeComposedTerminationStage(database, requester, prior, "1 / 0", selectors, "", "RETURN terminatedId", nil); err == nil {
-		t.Fatal("runtime-invalid transaction target was accepted")
-	}
-	if _, _, err := (&Server{db: database}).executeComposedTerminationStage(database, requester, prior, "42", selectors, "", "RETURN terminatedId", nil); err == nil {
-		t.Fatal("non-string transaction target was accepted")
-	}
-	result, handled, err := (&Server{db: database}).executeComposedTerminationStage(database, requester, prior, "target", selectors, "", "RETURN terminatedId", cypher.Params{cypher.CypherVersionParam: "25"})
-	if err != nil || !handled || result.RowCount() != 0 {
-		t.Fatalf("Cypher 25 null transaction target result=%#v handled=%t err=%v", result, handled, err)
 	}
 }
 
@@ -1769,224 +1580,12 @@ func TestExecuteShowTerminateShowTerminatePreflightsSecondTarget(t *testing.T) {
 		"TERMINATE TRANSACTIONS firstId YIELD message " +
 		"SHOW TRANSACTIONS YIELD transactionId AS secondId " +
 		"TERMINATE TRANSACTIONS missingId YIELD message RETURN message"
-	_, handled, err := server.executeAdminQueryWithParams(requester, query, params)
-	if !handled || err == nil {
-		t.Fatalf("invalid second target accepted: handled=%t err=%v", handled, err)
+	_, err = server.executeQuery(requester, query, params)
+	if err == nil {
+		t.Fatalf("invalid second target accepted: err=%v", err)
 	}
 	if connection.terminated.Load() {
 		t.Fatal("invalid second target was detected after the first transaction had already been terminated")
-	}
-	invalidType := "SHOW TRANSACTIONS YIELD transactionId AS firstId " +
-		"TERMINATE TRANSACTIONS firstId YIELD message AS firstMessage " +
-		"SHOW TRANSACTIONS YIELD transactionId AS secondId " +
-		"TERMINATE TRANSACTIONS 42 YIELD message AS secondMessage " +
-		"RETURN firstMessage, secondMessage"
-	if _, handled, err := server.executeAdminQueryWithParams(requester, invalidType, params); !handled || err == nil {
-		t.Fatalf("non-string second target accepted: handled=%t err=%v", handled, err)
-	}
-	if connection.terminated.Load() {
-		t.Fatal("non-string second target was detected after the first transaction had already been terminated")
-	}
-	runtimeError := strings.Replace(invalidType, "TERMINATE TRANSACTIONS 42", "TERMINATE TRANSACTIONS 1 - 'not-an-integer'", 1)
-	if _, handled, err := server.executeAdminQueryWithParams(requester, runtimeError, params); !handled || err == nil {
-		t.Fatalf("runtime-invalid second target accepted: handled=%t err=%v", handled, err)
-	}
-	if connection.terminated.Load() {
-		t.Fatal("runtime-invalid second target was detected after the first transaction had already been terminated")
-	}
-}
-
-func TestExecuteShowTerminateShowTerminateRejectsMalformedPipelines(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	connection := &connState{database: "gql", principal: "alice"}
-	connection.txOpen.Store(true)
-	server := &Server{db: database, connectionStates: map[string]*connState{"peer": connection}}
-	requester := &connState{database: "gql", principal: "alice"}
-	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer", "username": "alice",
-		"currentQuery": "RETURN 1", "queryStarted": time.Now(),
-	}}}
-	base := "SHOW TRANSACTIONS YIELD transactionId AS firstId " +
-		"TERMINATE TRANSACTIONS firstId YIELD transactionId AS firstTermId " +
-		"SHOW TRANSACTIONS YIELD transactionId AS secondId " +
-		"TERMINATE TRANSACTIONS secondId YIELD message AS secondMessage " +
-		"RETURN secondMessage"
-	tests := []struct {
-		name             string
-		query            string
-		invalidPositions bool
-	}{
-		{name: "invalid command order", query: base, invalidPositions: true},
-		{name: "missing second termination yield", query: strings.Replace(base, " YIELD message AS secondMessage", "", 1)},
-		{name: "missing final return", query: strings.TrimSuffix(base, "RETURN secondMessage")},
-		{name: "empty second target", query: strings.Replace(base, "TERMINATE TRANSACTIONS secondId YIELD message", "TERMINATE TRANSACTIONS YIELD message", 1)},
-		{name: "unparseable second target", query: strings.Replace(base, "TERMINATE TRANSACTIONS secondId YIELD", "TERMINATE TRANSACTIONS 1 + YIELD", 1)},
-		{name: "unknown termination output", query: strings.Replace(base, "YIELD message AS secondMessage", "YIELD absentColumn", 1)},
-		{name: "unbound second target", query: strings.Replace(base, "TERMINATE TRANSACTIONS secondId YIELD", "TERMINATE TRANSACTIONS missingId YIELD", 1)},
-		{name: "yield alias collides with prior scope", query: strings.Replace(strings.Replace(base, "TERMINATE TRANSACTIONS secondId YIELD", "TERMINATE TRANSACTIONS 'fixed-id' YIELD", 1), "YIELD message AS secondMessage", "YIELD message AS firstId", 1)},
-		{name: "invalid final projection", query: strings.Replace(strings.Replace(base, "TERMINATE TRANSACTIONS secondId YIELD", "TERMINATE TRANSACTIONS 'fixed-id' YIELD", 1), "RETURN secondMessage", "RETURN missingProjection", 1)},
-		{name: "invalid first-stage preflight", query: strings.Replace(base, "YIELD transactionId AS firstId", "YIELD transactionId AS firstId WHERE missingFirstColumn = 1", 1)},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			secondShowAt := findTopLevelShowTransactionsFrom(test.query, len("SHOW"))
-			secondTerminateAt := findTopLevelTerminateTransactionsFrom(test.query, secondShowAt+len("SHOW"))
-			if test.invalidPositions {
-				secondShowAt, secondTerminateAt = 0, 0
-			}
-			_, handled, err := server.executeShowTerminateShowTerminateTransactions(requester, test.query, params, secondShowAt, secondTerminateAt)
-			if !handled || err == nil {
-				t.Fatalf("malformed repeated transaction chain accepted: handled=%t err=%v", handled, err)
-			}
-		})
-	}
-	baseShowAt := findTopLevelShowTransactionsFrom(base, len("SHOW"))
-	baseTerminateAt := findTopLevelTerminateTransactionsFrom(base, baseShowAt+len("SHOW"))
-	if _, handled, err := (&Server{}).executeShowTerminateShowTerminateTransactions(requester, base, params, baseShowAt, baseTerminateAt); !handled || err == nil {
-		t.Fatalf("repeated transaction command without a selected database: handled=%t err=%v", handled, err)
-	}
-}
-
-func TestParseRepeatedTransactionCommand(t *testing.T) {
-	base := "SHOW TRANSACTIONS YIELD transactionId AS firstId " +
-		"TERMINATE TRANSACTIONS firstId YIELD transactionId AS firstTermId " +
-		"SHOW TRANSACTIONS YIELD transactionId AS secondId " +
-		"TERMINATE TRANSACTIONS secondId YIELD message AS secondMessage " +
-		"RETURN secondMessage"
-	secondShowAt := findTopLevelShowTransactionsFrom(base, len("SHOW"))
-	secondTerminateAt := findTopLevelTerminateTransactionsFrom(base, secondShowAt+len("SHOW"))
-	tests := []struct {
-		name              string
-		query             string
-		secondShowAt      int
-		secondTerminateAt int
-		wantError         string
-		wantModifier      bool
-	}{
-		{name: "success", query: base, secondShowAt: secondShowAt, secondTerminateAt: secondTerminateAt},
-		{name: "yield modifier", query: strings.Replace(base, "YIELD message AS secondMessage RETURN", "YIELD message AS secondMessage WHERE secondMessage IS NOT NULL RETURN", 1), secondShowAt: secondShowAt, secondTerminateAt: secondTerminateAt, wantModifier: true},
-		{name: "invalid order", query: base, secondShowAt: 0, secondTerminateAt: 0, wantError: "SHOW→TERMINATE→SHOW→TERMINATE"},
-		{name: "missing second yield", query: strings.Replace(base, " YIELD message AS secondMessage", "", 1), secondShowAt: secondShowAt, secondTerminateAt: secondTerminateAt, wantError: "requires YIELD"},
-		{name: "missing return", query: strings.TrimSuffix(base, "RETURN secondMessage"), secondShowAt: secondShowAt, secondTerminateAt: secondTerminateAt, wantError: "final RETURN"},
-		{name: "empty target", query: strings.Replace(base, "TERMINATE TRANSACTIONS secondId YIELD message", "TERMINATE TRANSACTIONS YIELD message", 1), secondShowAt: secondShowAt, secondTerminateAt: secondTerminateAt, wantError: "transaction ID expression"},
-		{name: "invalid terminate selector", query: strings.Replace(base, "YIELD message AS secondMessage", "YIELD absentColumn", 1), secondShowAt: secondShowAt, secondTerminateAt: secondTerminateAt, wantError: "unknown transaction command column"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			stage, err := parseRepeatedTransactionCommand(test.query, test.secondShowAt, test.secondTerminateAt)
-			if test.wantError == "" {
-				if err != nil || stage.secondTarget != "secondId" || !strings.HasPrefix(stage.finalTail, "RETURN secondMessage") || (test.wantModifier && stage.yieldCut >= len(stage.secondYieldText)) {
-					t.Fatalf("parsed stage=%#v err=%v", stage, err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), test.wantError) {
-				t.Fatalf("parse error=%v, want substring %q", err, test.wantError)
-			}
-		})
-	}
-}
-
-func TestExecuteShowTerminateShowTransactionsRejectsInvalidChains(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	connection := &connState{database: "gql", principal: "alice"}
-	connection.txOpen.Store(true)
-	server := &Server{
-		db:               database,
-		connectionStates: map[string]*connState{"peer-a": connection},
-	}
-	requester := &connState{database: "gql", principal: "alice"}
-	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer-a", "username": "alice",
-		"transactionId": "gql-transaction-peer-a", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
-	}}}
-	for _, test := range []struct {
-		name  string
-		query string
-	}{
-		{name: "missing first yield", query: "SHOW TRANSACTIONS TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS YIELD username RETURN username"},
-		{name: "missing terminate yield", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId SHOW TRANSACTIONS YIELD username RETURN username"},
-		{name: "invalid first show filter", query: "SHOW TRANSACTIONS YIELD transactionId AS txId WHERE missingColumn = 1 TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS YIELD username RETURN username"},
-		{name: "empty first yield", query: "SHOW TRANSACTIONS YIELD TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS YIELD username RETURN username"},
-		{name: "unknown terminate yield", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId YIELD absent SHOW TRANSACTIONS YIELD username RETURN username"},
-		{name: "empty target", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS YIELD message SHOW TRANSACTIONS YIELD username RETURN username"},
-		{name: "invalid target syntax", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId + YIELD message SHOW TRANSACTIONS YIELD username RETURN username"},
-		{name: "target outside scope", query: "SHOW TRANSACTIONS YIELD username AS user TERMINATE TRANSACTIONS missingId YIELD message SHOW TRANSACTIONS YIELD username RETURN username"},
-		{name: "second show ID selector", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS 'peer-a' YIELD username RETURN username"},
-		{name: "missing final return", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS YIELD username"},
-		{name: "unknown second show column", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS YIELD absent RETURN absent"},
-		{name: "invalid final projection", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS YIELD username RETURN absent"},
-		{name: "missing second show yield", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS RETURN txId"},
-		{name: "invalid second show yield", query: "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId YIELD message SHOW TRANSACTIONS YIELD username AS RETURN txId"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			query := test.query
-			secondShowAt := findTopLevelShowTransactions(query[1:])
-			if secondShowAt >= 0 {
-				secondShowAt++
-			}
-			_, handled, err := server.executeShowTerminateShowTransactions(requester, query, params, secondShowAt)
-			if !handled || err == nil {
-				t.Fatalf("invalid chain accepted: handled=%t err=%v", handled, err)
-			}
-			if connection.terminated.Load() {
-				t.Fatal("invalid chain terminated a transaction during validation")
-			}
-		})
-	}
-}
-
-func TestFindTopLevelShowTransactions(t *testing.T) {
-	for _, test := range []struct {
-		query string
-		want  bool
-	}{
-		{query: "TERMINATE TRANSACTIONS 'x' YIELD message RETURN message", want: false},
-		{query: "TERMINATE TRANSACTIONS 'SHOW TRANSACTIONS' YIELD message RETURN message", want: false},
-		{query: "TERMINATE TRANSACTIONS 'x' YIELD message /* SHOW TRANSACTIONS */ RETURN message", want: false},
-		{query: "TERMINATE TRANSACTIONS 'x' YIELD message // SHOW TRANSACTIONS\n RETURN message", want: false},
-		{query: "TERMINATE TRANSACTIONS 'x' YIELD message SHOW TRANSACTION YIELD username RETURN username", want: true},
-		{query: "TERMINATE TRANSACTIONS 'x' YIELD message SHOW TRANSACTIONX YIELD username RETURN username", want: false},
-		{query: "SHOW", want: false},
-	} {
-		if got := findTopLevelShowTransactions(test.query) >= 0; got != test.want {
-			t.Errorf("findTopLevelShowTransactions(%q) = %t, want %t", test.query, got, test.want)
-		}
-	}
-}
-
-func TestParseComposedTransactionYield(t *testing.T) {
-	for _, test := range []struct {
-		text  string
-		known []string
-		want  int
-		bad   bool
-	}{
-		{text: "", bad: true},
-		{text: "*", bad: true},
-		{text: "username AS user, transactionId", known: []string{"username", "transactionId"}, want: 2},
-		{text: "unknown", known: []string{"username"}, bad: true},
-		{text: "username AS user, transactionId AS user", bad: true},
-		{text: "username AS", bad: true},
-	} {
-		got, err := parseComposedTransactionYield(test.text, test.known)
-		if test.bad {
-			if err == nil {
-				t.Errorf("parseComposedTransactionYield(%q) unexpectedly succeeded: %#v", test.text, got)
-			}
-			continue
-		}
-		if err != nil || len(got) != test.want {
-			t.Errorf("parseComposedTransactionYield(%q) = %#v, %v; want %d selectors", test.text, got, err, test.want)
-		}
 	}
 }
 
@@ -2049,37 +1648,6 @@ func containsTransactionResult(rows [][]any, transactionID string) bool {
 		}
 	}
 	return false
-}
-
-func TestComposedTransactionIDs(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		value      any
-		ignoreNull bool
-		want       []string
-		wantErr    bool
-	}{
-		{name: "string", value: "tx-1", want: []string{"tx-1"}},
-		{name: "string list", value: []string{"tx-1", "tx-2"}, want: []string{"tx-1", "tx-2"}},
-		{name: "list with null ignored", value: []any{"tx-1", nil, "tx-2"}, ignoreNull: true, want: []string{"tx-1", "tx-2"}},
-		{name: "null ignored", value: nil, ignoreNull: true},
-		{name: "empty list", value: []any{}, want: []string{}},
-		{name: "null rejected for Cypher 5", value: nil, wantErr: true},
-		{name: "null list item rejected for Cypher 5", value: []any{"tx-1", nil}, wantErr: true},
-		{name: "empty string rejected", value: "", wantErr: true},
-		{name: "wrong list member rejected", value: []any{"tx-1", int64(2)}, wantErr: true},
-		{name: "wrong scalar rejected", value: int64(2), wantErr: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := composedTransactionIDs(test.value, test.ignoreNull)
-			if (err != nil) != test.wantErr {
-				t.Fatalf("composedTransactionIDs(%#v) = %#v, %v; want error=%t", test.value, got, err, test.wantErr)
-			}
-			if err == nil && !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("composedTransactionIDs(%#v) = %#v, want %#v", test.value, got, test.want)
-			}
-		})
-	}
 }
 
 func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {

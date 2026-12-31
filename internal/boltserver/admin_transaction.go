@@ -11,7 +11,7 @@ import (
 
 var (
 	// These commands read a graph or the running server, not the system database.
-	graphShowCommandRE = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?(?:FUNCTIONS?|PROCEDURES?|TRANSACTIONS?|SETTINGS?)\b|SHOW\s+CURRENT\s+GRAPH\s+TYPE\b|TERMINATE\b)`)
+	graphShowCommandRE = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?(?:FUNCTIONS?|PROCEDURES?|TRANSACTIONS?|SETTINGS?)\b|SHOW\s+CURRENT\s+GRAPH\s+TYPE\b)`)
 	databaseCommandRE  = regexp.MustCompile(`(?is)^\s*(?:(?:START|STOP)\s+DATABASE|(?:DRYRUN\s+)?(?:REALLOCATE|DEALLOCATE)|(?:CREATE|ALTER|DROP|ENABLE|RENAME)\s+(?:OR\s+REPLACE\s+)?(?:COMPOSITE\s+)?(?:DATABASE|ALIAS|SERVER))\b`)
 )
 

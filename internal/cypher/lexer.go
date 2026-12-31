@@ -166,7 +166,7 @@ var keywords = map[string]bool{
 	"is": true, "case": true, "when": true, "then": true, "else": true,
 	"end": true, "union": true, "all": true, "using": true, "index": true,
 	"scan": true, "call": true, "yield": true, "exists": true,
-	"drop": true, "show": true, "constraint": true, "constraints": true, "indexes": true,
+	"drop": true, "show": true, "terminate": true, "constraint": true, "constraints": true, "indexes": true,
 	"for": true, "if": true,
 	"any": true, "none": true, "single": true, "join": true, "disjoint": true, "auto": true,
 	"shortest": true, "groups": true,
