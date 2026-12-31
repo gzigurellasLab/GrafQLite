@@ -42,6 +42,34 @@ func (v Vector) CoordinateType() string { return v.coordinateType }
 
 func (v Vector) Coordinates() []any { return append([]any(nil), v.coordinates...) }
 
+// UnstorableError is the error for a value that no property can have.
+type UnstorableError struct {
+	// Value is the wrong value, or the list if it has nulls or lists.
+	Value  any
+	Reason UnstorableReason
+}
+
+type UnstorableReason int
+
+const (
+	UnsupportedType UnstorableReason = iota
+	MixedList
+	NullInList
+	NestedList
+)
+
+func (e *UnstorableError) Error() string {
+	switch e.Reason {
+	case MixedList:
+		return fmt.Sprintf("graph: a list with a value of type %T can only have values of that type", e.Value)
+	case NullInList:
+		return "graph: a list with null values cannot be stored"
+	case NestedList:
+		return "graph: a list of lists cannot be stored"
+	}
+	return fmt.Sprintf("graph: a value of type %T cannot be stored", e.Value)
+}
+
 // ValidateValue reports whether v is a storable graph property value. Lists
 // stored as properties must be flat, non-null, and homogeneous; integer and
 // floating-point elements share Neo4j's numeric-list representation. Anything
@@ -63,28 +91,25 @@ func ValidateValue(v any) error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("graph: unsupported property value type %T", v)
+		return &UnstorableError{v, UnsupportedType}
 	}
 }
 
 func validateStorablePropertyList(values []any) error {
 	listType := ""
-	for index, value := range values {
+	for _, value := range values {
 		if value == nil {
-			return fmt.Errorf("list element %d: collections containing null values cannot be stored in properties", index)
+			return &UnstorableError{values, NullInList}
 		}
 		if _, nested := value.([]any); nested {
-			return fmt.Errorf("list element %d: collections containing collections cannot be stored in properties", index)
-		}
-		if _, vector := value.(Vector); vector {
-			return fmt.Errorf("list element %d: lists containing VECTOR values cannot be stored in properties", index)
-		}
-		if _, vector := value.(Float32List); vector {
-			return fmt.Errorf("list element %d: lists containing vector values cannot be stored in properties", index)
+			return &UnstorableError{values, NestedList}
 		}
 		elementType, numeric, ok := propertyListElementType(value)
 		if !ok {
-			return fmt.Errorf("list element %d: unsupported property value type %T", index, value)
+			if listType != "" {
+				return &UnstorableError{value, MixedList}
+			}
+			return &UnstorableError{value, UnsupportedType}
 		}
 		if numeric {
 			elementType = "NUMBER"
@@ -94,7 +119,7 @@ func validateStorablePropertyList(values []any) error {
 			continue
 		}
 		if elementType != listType {
-			return fmt.Errorf("list element %d: property arrays must contain values of the same type", index)
+			return &UnstorableError{value, MixedList}
 		}
 	}
 	return nil

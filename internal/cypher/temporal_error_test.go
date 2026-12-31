@@ -117,6 +117,7 @@ func testExplainedErrors(t *testing.T, cases []explainedError) {
 		kinds := map[string]bool{
 			"argument": errors.As(err, new(*ArgumentError)), "type": errors.As(err, new(*TypeError)), "syntax": errors.As(err, new(*SyntaxError)),
 			"arithmetic": errors.As(err, new(*ArithmeticError)), "call": errors.As(err, new(*CallError)),
+			"semantic": errors.As(err, new(*SemanticError)),
 		}
 		if !kinds[tc.kind] {
 			t.Errorf("%s: %T is not a %s error", tc.expression, err, tc.kind)
