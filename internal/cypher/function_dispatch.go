@@ -62,6 +62,9 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if v != nil && name == "coalesce" {
+			return v, nil
+		}
 		args[i] = v
 	}
 	switch name {
