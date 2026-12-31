@@ -195,7 +195,7 @@ func TestCLIUsesStandaloneGqliteFileWithoutManagedDatabaseCatalog(t *testing.T) 
 	directory := t.TempDir()
 	path := filepath.Join(directory, "standalone.gqlite")
 
-	database, err := openCLI(path)
+	database, err := db.Open(path)
 	if err != nil {
 		t.Fatalf("open standalone file through CLI path: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestCLIUsesStandaloneGqliteFileWithoutManagedDatabaseCatalog(t *testing.T) 
 		t.Fatalf("ordinary CLI file workflow created or exposed a managed catalog: stat err=%v", err)
 	}
 
-	reopened, err := openCLI(path)
+	reopened, err := db.Open(path)
 	if err != nil {
 		t.Fatalf("reopen standalone file through CLI path: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestCLIUsesStandaloneGqliteFileWithoutManagedDatabaseCatalog(t *testing.T) 
 	if err := db.RestoreSingleFile(backupPath, restoredPath); err != nil {
 		t.Fatalf("restore standalone file backup: %v", err)
 	}
-	restored, err := openCLI(restoredPath)
+	restored, err := db.Open(restoredPath)
 	if err != nil {
 		t.Fatalf("open restored standalone file through CLI path: %v", err)
 	}

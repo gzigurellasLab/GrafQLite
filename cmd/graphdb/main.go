@@ -140,13 +140,6 @@ func printUsage(w *os.File) {
 `)
 }
 
-func openCLI(path string) (*db.DB, error) {
-	if strings.HasSuffix(path, ".gqlite") {
-		return db.OpenSingleFile(path)
-	}
-	return db.Open(path)
-}
-
 func needExactArgs(args []string, n int) {
 	if len(args) != n {
 		fatal(fmt.Errorf("expected %d argument(s), got %d", n, len(args)))
@@ -161,7 +154,7 @@ func needAtLeastArgs(args []string, n int) {
 
 func cmdInit(args []string) {
 	needExactArgs(args, 1)
-	d, err := openCLI(args[0])
+	d, err := db.Open(args[0])
 	if err != nil {
 		fatal(err)
 	}
@@ -216,7 +209,7 @@ func cmdQuery(args []string) {
 	if err != nil {
 		fatal(err)
 	}
-	d, err := openCLI(args[0])
+	d, err := db.Open(args[0])
 	if err != nil {
 		fatal(err)
 	}
@@ -236,7 +229,7 @@ func cmdQuery(args []string) {
 
 func cmdStats(args []string) {
 	needExactArgs(args, 1)
-	d, err := openCLI(args[0])
+	d, err := db.OpenExisting(args[0])
 	if err != nil {
 		fatal(err)
 	}
@@ -248,7 +241,7 @@ func cmdStats(args []string) {
 
 func cmdCheck(args []string) {
 	needExactArgs(args, 1)
-	d, err := openCLI(args[0])
+	d, err := db.OpenExisting(args[0])
 	if err != nil {
 		fatal(err)
 	}
@@ -264,7 +257,7 @@ func cmdBackup(args []string) {
 	if !strings.HasSuffix(args[1], ".gqlb") && strings.HasSuffix(args[0], ".gqlite") != strings.HasSuffix(args[1], ".gqlite") {
 		fatal(fmt.Errorf("backup cannot change storage format; use a matching destination suffix or a .gqlb archive"))
 	}
-	d, err := openCLI(args[0])
+	d, err := db.OpenExisting(args[0])
 	if err != nil {
 		fatal(err)
 	}
@@ -282,7 +275,7 @@ func cmdBackup(args []string) {
 		fmt.Printf("backup OK: %s\n", args[1])
 		return
 	}
-	copy, err := openCLI(args[1])
+	copy, err := db.Open(args[1])
 	if err != nil {
 		fatal(fmt.Errorf("validate backup: %w", err))
 	}
@@ -365,7 +358,7 @@ func cmdServe(args []string) {
 	if err := options.apply(); err != nil {
 		fatal(err)
 	}
-	d, err := openCLI(dbPath)
+	d, err := db.Open(dbPath)
 	if err != nil {
 		fatal(err)
 	}
