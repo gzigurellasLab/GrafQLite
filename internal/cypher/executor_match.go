@@ -160,9 +160,14 @@ func matchIndependentStaticNodePattern(g *graph.Graph, ctx *EvalCtx, rows []row,
 	if err != nil {
 		return nil, true, err
 	}
-	frames := make([]matchFrame, 0, len(rows)*len(matched))
+	var frames []matchFrame // can be too many for the memory
 	for _, input := range rows {
 		for _, candidate := range matched {
+			if len(frames)%100 == 0 {
+				if err := ctx.checkCancelled(); err != nil {
+					return nil, true, err
+				}
+			}
 			merged := cloneRow(input)
 			for name, value := range candidate.r {
 				merged[name] = value
