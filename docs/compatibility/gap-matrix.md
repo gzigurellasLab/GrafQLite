@@ -8504,7 +8504,7 @@ optional multi-database catalog.
 
 Cypher 25 `PROPERTY VALUE` predicate/storage alignment (2026-10-04):
 `matchesCypherPropertyValue` previously recursively accepted heterogeneous,
-nested, null-containing lists, and lists of vectors even though none can be
+nested and null-containing lists even though none can be
 stored as graph properties. It now delegates to `graph.ValidateValue`, so
 `IS :: PROPERTY VALUE` uses the same flat/homogeneous/non-null list rules as
 actual graph writes; nullable `null`, empty lists, homogeneous numeric lists,

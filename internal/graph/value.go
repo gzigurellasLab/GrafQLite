@@ -72,8 +72,8 @@ func (e *UnstorableError) Error() string {
 
 // ValidateValue reports whether v is a storable graph property value. Lists
 // stored as properties must be flat, non-null, and homogeneous; integer and
-// floating-point elements share Neo4j's numeric-list representation. Anything
-// else — including nested lists, vectors inside lists, maps, or other struct
+// floating-point elements share Neo4j's numeric-list representation, and
+// vectors of any type and size go together. Anything else — including nested lists, maps, or other struct
 // types — is rejected so storage remains compatible and decodable.
 func ValidateValue(v any) error {
 	switch value := v.(type) {
@@ -103,6 +103,11 @@ func validateStorablePropertyList(values []any) error {
 		}
 		if _, nested := value.([]any); nested {
 			return &UnstorableError{values, NestedList}
+		}
+		if vector, ok := value.(Vector); ok {
+			if err := validateVector(vector); err != nil {
+				return err
+			}
 		}
 		elementType, numeric, ok := propertyListElementType(value)
 		if !ok {
@@ -139,6 +144,8 @@ func propertyListElementType(value any) (elementType string, numeric, ok bool) {
 		return fmt.Sprintf("TEMPORAL:%T", value), false, true
 	case UUID:
 		return fmt.Sprintf("UUID:%T", value), false, true
+	case Vector:
+		return "VECTOR", false, true
 	default:
 		return "", false, false
 	}

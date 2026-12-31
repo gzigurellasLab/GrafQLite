@@ -62,6 +62,11 @@ func cypherPredicateInteger(value any) (int64, bool) {
 func matchesCypherPropertyValue(value any) bool {
 	// Keep the Cypher predicate identical to the value rules enforced by graph
 	// storage: property lists must be flat, non-null, and homogeneous.
+	if list, ok := value.([]any); ok && len(list) > 0 {
+		if _, ok := list[0].(graph.Vector); ok {
+			return false // such a list can be stored, but Neo4j says no here
+		}
+	}
 	return graph.ValidateValue(value) == nil
 }
 
