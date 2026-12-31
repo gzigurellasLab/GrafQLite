@@ -803,11 +803,11 @@ func (p *parser) parseOneClause() (Clause, error) {
 		return UnwindClause{Expr: e, As: v, asAt: p.sourceOffset(p.pos - 1)}, nil
 	case p.atKw("use"):
 		p.pos++
-		e, err := p.parseExpr()
+		use, err := p.parseUse()
 		if err != nil {
 			return nil, err
 		}
-		return UseClause{Graph: e}, nil
+		return use, nil
 	case p.atKw("load"):
 		return p.parseLoadCSV()
 	case p.atKw("let"):

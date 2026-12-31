@@ -346,100 +346,13 @@ func remoteQueryLanguage(query, language string) string {
 	return query
 }
 
-// stripRemoteUseClause removes a leading graph-selection clause after the
-// manager has already resolved it to a remote alias. A scanner is used instead
-// of a regular expression because graph.byName() accepts a string expression,
-// which can contain nested function calls and quoted parentheses.
+// stripRemoteUseClause removes a leading USE clause after the manager has
+// resolved it to a remote alias. It keeps a CYPHER prefix with its options.
 func stripRemoteUseClause(query string) string {
-	match := remoteUseHeadRE.FindStringSubmatchIndex(query)
-	if match == nil {
-		return query
+	if before, _, after, found := cypher.SplitUse(query); found {
+		return before + after
 	}
-	// Preserve any leading CYPHER prefix (and its options), while removing USE.
-	prefixEnd := match[3]
-	targetStart := match[1]
-	targetEnd, ok := remoteUseTargetEnd(query, targetStart)
-	if !ok {
-		return query
-	}
-	for targetEnd < len(query) && (query[targetEnd] == ' ' || query[targetEnd] == '\t' || query[targetEnd] == '\r' || query[targetEnd] == '\n') {
-		targetEnd++
-	}
-	return query[:prefixEnd] + query[targetEnd:]
-}
-
-func remoteUseTargetEnd(query string, start int) (int, bool) {
-	depth := 0
-	var quote byte
-	for index := start; index < len(query); index++ {
-		char := query[index]
-		if quote != 0 {
-			if char == quote {
-				if index+1 < len(query) && query[index+1] == quote {
-					index++ // escaped quote/backtick
-					continue
-				}
-				quote = 0
-			}
-			continue
-		}
-		if char == '/' && index+1 < len(query) && query[index+1] == '*' {
-			depth := 1
-			index += 2
-			for index < len(query) && depth > 0 {
-				if index+1 < len(query) && query[index] == '/' && query[index+1] == '*' {
-					depth++
-					index += 2
-					continue
-				}
-				if index+1 < len(query) && query[index] == '*' && query[index+1] == '/' {
-					depth--
-					index += 2
-					continue
-				}
-				index++
-			}
-			if depth != 0 {
-				return 0, false
-			}
-			index--
-			continue
-		}
-		if char == '/' && index+1 < len(query) && query[index+1] == '/' {
-			for index < len(query) && query[index] != '\n' {
-				index++
-			}
-			index--
-			continue
-		}
-		switch char {
-		case '\'', '"', '`':
-			quote = char
-		case '(':
-			depth++
-		case ')':
-			if depth == 0 {
-				return 0, false
-			}
-			depth--
-		case ' ', '\t', '\r', '\n':
-			if depth != 0 {
-				continue
-			}
-			// Permit whitespace between a function name and its opening
-			// parenthesis; otherwise this is the separator before the query.
-			next := index
-			for next < len(query) && (query[next] == ' ' || query[next] == '\t' || query[next] == '\r' || query[next] == '\n') {
-				next++
-			}
-			if next < len(query) && query[next] == '(' && strings.Contains(query[start:index], ".") {
-				index = next - 1
-				continue
-			}
-			return index, index > start
-		}
-	}
-	return 0, false
+	return query
 }
 
 func validateRemoteAlias(alias, database, uri string) error {
@@ -1196,8 +1109,6 @@ func normalizeRemoteMap(values map[string]any) map[string]any {
 	}
 	return out
 }
-
-var remoteUseHeadRE = regexp.MustCompile(`(?is)^\s*((?:CYPHER\s+(?:5|25)(?:\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*[A-Za-z0-9_.-]+)*\s+)?)(?:USE)\s+`)
 
 func nullableString(value string) any {
 	if value == "" {

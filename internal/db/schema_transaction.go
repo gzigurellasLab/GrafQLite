@@ -53,7 +53,6 @@ func SchemaCommandText(query string) (string, bool) {
 }
 
 var (
-	useCommandRE       = regexp.MustCompile("(?is)^USE\\s+((?:`(?:[^`]|``)+`|[\\p{L}_][\\p{L}\\p{N}_.-]*)(?:\\s*\\.\\s*`(?:[^`]|``)+`)*)\\s*(\\s.+)$")
 	graphTypeCommandRE = regexp.MustCompile(`(?i)^(?:SHOW|ALTER)\s+CURRENT\s+GRAPH\s+TYPE\b`)
 	profilePrefixRE    = regexp.MustCompile(`(?i)\bPROFILE\s+`)
 )
@@ -72,16 +71,12 @@ func NormalizeCommand(query string) (command, database string) {
 	}
 	body := stripQueryExecutionPrefix(text)
 	prefix := text[:len(text)-len(body)]
-	if match := useCommandRE.FindStringSubmatch(body); match != nil {
-		parsed, err := cypher.Parse("USE " + match[1] + " RETURN 1")
+	if _, use, after, found := cypher.SplitUse(body); found {
+		name, err := use.Database(nil)
 		if err != nil {
 			return query, ""
 		}
-		name, _, err := cypher.ResolveUseDatabase(parsed, nil)
-		if err != nil {
-			return query, ""
-		}
-		body, database = strings.TrimSpace(match[2]), name
+		body, database = after, name
 	}
 	if !schemaCommandRE.MatchString(body) && !showCommandRE.MatchString(body) && !administrationRE.MatchString(body) {
 		return query, ""
