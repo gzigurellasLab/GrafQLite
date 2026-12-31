@@ -84,7 +84,7 @@ func fnDate(c *EvalCtx, args []any) (any, error) {
 		if !inputOK || !patternOK {
 			return nil, fmt.Errorf("cypher: date() with a pattern requires string input and pattern")
 		}
-		return parseDateWithPattern(input, pattern)
+		return temporalFromPattern("date", input, pattern)
 	}
 	switch input := args[0].(type) {
 	case string:
@@ -111,7 +111,7 @@ func fnDateTime(c *EvalCtx, args []any) (any, error) {
 		if !inputOK || !patternOK {
 			return nil, fmt.Errorf("cypher: datetime() with a pattern requires string input and pattern")
 		}
-		return parseDateTimeWithPattern(input, pattern, false)
+		return temporalFromPattern("datetime", input, pattern)
 	}
 	if len(args) == 0 {
 		return DateTimeValue{t: c.now}, nil
@@ -141,7 +141,7 @@ func fnLocalDateTime(c *EvalCtx, args []any) (any, error) {
 		if !inputOK || !patternOK {
 			return nil, fmt.Errorf("cypher: localdatetime() with a pattern requires string input and pattern")
 		}
-		return parseDateTimeWithPattern(input, pattern, true)
+		return temporalFromPattern("localdatetime", input, pattern)
 	}
 	if len(args) == 0 {
 		return localDateTimeValue(c.now), nil
@@ -171,7 +171,7 @@ func fnTime(c *EvalCtx, args []any) (any, error) {
 		if !inputOK || !patternOK {
 			return nil, fmt.Errorf("cypher: time() with a pattern requires string input and pattern")
 		}
-		return parseTimeWithPattern(input, pattern, false)
+		return temporalFromPattern("time", input, pattern)
 	}
 	if len(args) == 0 {
 		return TimeValue{t: c.now}, nil
@@ -214,7 +214,7 @@ func fnLocalTime(c *EvalCtx, args []any) (any, error) {
 		if !inputOK || !patternOK {
 			return nil, fmt.Errorf("cypher: localtime() with a pattern requires string input and pattern")
 		}
-		return parseTimeWithPattern(input, pattern, true)
+		return temporalFromPattern("localtime", input, pattern)
 	}
 	if len(args) == 0 {
 		return localTimeValue(c.now), nil

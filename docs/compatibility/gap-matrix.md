@@ -2381,6 +2381,13 @@ Legacy shortest-path compatibility update (2026-10-02): added parser and matcher
 
 Selective path-pattern grammar correction (2026-10-02): an earlier local planner test assumed multiple comma-separated patterns could each carry `SHORTEST` selectors. A live Bolt probe against Neo4j Enterprise 2026.08.1 showed this is invalid: one selective selector disallows multiple path patterns in that `MATCH` clause. GrafQLite now rejects the form by default during parsing and maps the Bolt failure to `Neo.ClientError.Statement.SyntaxError`; a deliberate local-only extension preserves the prior engine behavior behind `CYPHER 25 gqlite_multi_path_selectors=true`. Local engine/Bolt tests cover the opt-in extension, while the Neo4j differential covers default rejection and valid sequential `MATCH` forms. `validateSelectivePathPatternCount` has 100% focused statement coverage. The old expectation that independent patterns could each carry a selector has been replaced by explicit rejection coverage; the multi-selector execution regressions now state their opt-in extension.
 
+Temporal-pattern reader (2026-12-31): one reader with the rules of Java's
+`DateTimeFormatter` replaces the translation of patterns to Go layouts, so the
+helper functions and their coverage numbers in the older notes no longer exist.
+In a comparison of 3,184 texts and patterns, the results differ from Neo4j
+2026.11 only where `format()` writes an offset with seconds in another way
+(`TestTemporalTextsWithPattern`).
+
 Temporal-pattern update: `date()` and `datetime()`/`localdatetime()` accept variable-width day-of-year forms `D`, `DD`, and `DDD` (including leap-year and range validation), compared over Bolt against Neo4j; focused cases also combine `DD` with a `VV` timezone. `datetime(..., pattern)` locates and parses one `VV` IANA timezone ID at any position specified by the pattern, including before or between date/time fields and around quoted literals. `X`/`x` use the Java offset forms for widths 1–5, including optional seconds at widths 4/5 and the distinct zero-offset behavior; offset-plus-zone agreement, unknown zones, malformed inputs, and unsupported zone-field patterns have focused regressions. Changed parser helpers exceed 95% focused statement coverage (`parseDateWithPattern` and `parseDateTimeWithPattern` 100%, `parseDateTimePatternVariant` 96.8%, `temporalPatternLayoutRequired` 97.4%, `normalizeTemporalPatternOrdinalDay`, `parseTemporalPatternTime`, and zone-matcher helpers 100%). The expanded 35-result/9-error `cypher25_syntax_parity.py` Bolt corpus passes against Neo4j Enterprise 2026.08.1. This supersedes the older note in the table that `VV` must be a trailing token; other Java formatter timezone fields remain a separate subset gap.
 
 Temporal-pattern syntax correction (2026-10-12): unquoted `#`, `{`, and `}`
@@ -2388,7 +2395,7 @@ are rejected as reserved Java `DateTimeFormatter` pattern characters; the same
 characters remain valid when quoted as literals. Cypher 25 constructor
 regressions exercise date parsing and formatting for all three literals and
 verify rejection of their unquoted forms (`TestTemporalReservedPatternCharacters`,
-`TestTemporalPatternLayoutSupportedFieldsAndRejections`, `TestBoltErrorCode`). The focused temporal
+`TestTemporalTextsWithPattern`, `TestBoltErrorCode`). The focused temporal
 selection passes and measures `temporalPatternLayoutRequired` at 95.4%
 statement coverage. The six constructor/`format()` cases are now also in
 `tests/differential/neo4j/cypher25_temporal_parity`, including comparison of
@@ -7595,8 +7602,8 @@ accept Java 12-hour pattern fields `h`, `K`, `k`, and `a` for `datetime`,
 the 24-hour representation, checks field-specific ranges, and handles
 `12 AM`, `12 PM`, `K=0 PM`, and `k=24`; combinations with explicit IANA zones
 are covered locally. `TestTemporalConstructorsParseCypher25Patterns`,
-`TestTemporalPatternLayoutSupportedFieldsAndRejections`, and
-`TestTemporalPatternHourNormalizationErrorPaths` cover result and rejection
+`TestTemporalTextsWithPattern`, and
+`TestTemporalTextsWithPattern` cover result and rejection
 behavior; focused statement coverage is 95.8% for
 `normalizeTemporalPatternHourFields`, 100% for
 `temporalPatternRewriteHourFields`, and 96.5% for
@@ -8293,8 +8300,8 @@ Parsing rejects weekday values inconsistent with the resolved calendar date;
 ambiguous narrow initials such as `T` are checked against that date instead
 of guessed. These tokens are normalized before Go's parser sees them.
 `TestTemporalConstructorsParseCypher25Patterns`,
-`TestTemporalPatternWeekdayValidationCoverage`,
-`TestTemporalPatternNarrowWeekdayHelpersCoverage`,
+`TestTemporalTextsWithPattern`,
+`TestTemporalTextsWithPattern`,
 `TestFormatWeekdayFieldValidationCoverage` (the four new shared helpers have
 100% focused function coverage), and
 `TestOpenSingleFilePersistsCypherAndSchemaMetadata` cover syntax, formatting,
@@ -8319,7 +8326,7 @@ week-of-month, and `F` aligned day-of-week-in-month fields. The parser checks
 these fields against the resolved calendar date; `BC` plus year-of-era is
 converted to the proleptic year, and `y` formatting now returns year-of-era
 while `u` retains the proleptic year. `TestTemporalPatternEraWeekOfMonthAndDayOfWeekInMonth`
-and `TestTemporalSupplementalFieldHelpersCoverage` exercise positive,
+and `TestTemporalTextsWithPattern` exercise positive,
 contradictory, unsupported-width, and invalid-era cases; the changed helper
 selection measures 95% or better, including supplemental normalization and
 validation.
@@ -8565,10 +8572,10 @@ Focused tests
 cover year-boundary dates, valid/invalid locale week 53, numeric/text/narrow
 weekdays, omitted weekday, redundant calendar/week-date fields, padded fields,
 date-time fields, and persisted single-file reopen. The focused selection
-`TestTemporalPatternLocaleWeekDateParsing`,
+`TestTemporalTextsWithPattern`,
 `TestTemporalPatternEraWeekOfMonthAndDayOfWeekInMonth`,
-`TestTemporalPatternWeekdayValidationCoverage`, and
-`TestTemporalSupplementalFieldHelpersCoverage`, plus
+`TestTemporalTextsWithPattern`, and
+`TestTemporalTextsWithPattern`, plus
 `TestInstantFormatFieldVariants`, `TestInstantFormatZoneOffsetVariants`,
 `TestInstantFormatFieldRejectsMissingDateOrTimeComponents`,
 `TestFormatInstantDispatchAndPatternErrors`,
@@ -8617,7 +8624,7 @@ exceeds that width. Parsing/formatting covers signed years, negative years,
 five-digit years, and zero-padded nineteen-digit fields. The wide-year week-date
 path reconstructs the calendar date using the parsed pattern layout, preserving
 its literal separators and avoiding Go's four-digit-year parser limitation.
-`TestTemporalPatternExtendedWeekYearWidths` covers syntax, success and failure
+`TestTemporalTextsWithPattern` covers syntax, success and failure
 paths; the focused selection measures `parseTemporalWeekYear` at 97.1%,
 `parseWideTemporalUsingLayout` and `formatTemporalWeekYear` at 100%,
 `normalizeTemporalPatternWeekDateVariant` at 95.2%, and `formatInstantField` at

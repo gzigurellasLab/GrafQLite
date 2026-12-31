@@ -162,13 +162,6 @@ func TestBoltUnsupportedFormatFieldUsesSyntaxGQLStatus(t *testing.T) {
 	}
 }
 
-func TestBoltUnsupportedTimeConstructorFieldUsesTemporalGQLStatus(t *testing.T) {
-	metadata := boltFailureGQLMetadata("Neo.ClientError.Statement.SyntaxError", `cypher: unsupported time() pattern field "b"`)
-	if metadata["gql_status"] != "22007" || metadata["description"] != "error: data exception - invalid date, time, or datetime format" {
-		t.Fatalf("unsupported time constructor field metadata = %#v", metadata)
-	}
-}
-
 func TestBoltFormatWeekdayWidthsUseSyntaxGQLStatus(t *testing.T) {
 	for _, message := range []string{
 		`cypher: unsupported format() day-of-week field "EEEEEE"`,

@@ -3,7 +3,6 @@ package cypher
 import (
 	"fmt"
 	"math/big"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +13,6 @@ import (
 
 var temporalZoneNameFormatters sync.Map
 var temporalDayPeriodFormatters sync.Map
-var temporalDayPeriodLabelSets sync.Map
 
 func fnCypherFormat(args []any) (any, error) {
 	if len(args) < 1 || len(args) > 2 {
@@ -612,32 +610,6 @@ func formatInstantYear(year int, field byte, width int) (string, error) {
 
 func formatFlexibleDayPeriod(value time.Time, width int) (string, error) {
 	return formatFlexibleDayPeriodWithFactory(value, width, newFlexibleDayPeriodFormatter)
-}
-
-func flexibleDayPeriodLabels(width int) ([]string, error) {
-	if cached, ok := temporalDayPeriodLabelSets.Load(width); ok {
-		return cached.([]string), nil
-	}
-	labels := make(map[string]struct{})
-	for hour := 0; hour < 24; hour++ {
-		label, err := formatFlexibleDayPeriod(time.Date(2000, time.January, 1, hour, 0, 0, 0, time.UTC), width)
-		if err != nil {
-			return nil, err
-		}
-		labels[label] = struct{}{}
-	}
-	ordered := make([]string, 0, len(labels))
-	for label := range labels {
-		ordered = append(ordered, label)
-	}
-	sort.Slice(ordered, func(i, j int) bool {
-		if len(ordered[i]) != len(ordered[j]) {
-			return len(ordered[i]) > len(ordered[j])
-		}
-		return ordered[i] < ordered[j]
-	})
-	actual, _ := temporalDayPeriodLabelSets.LoadOrStore(width, ordered)
-	return actual.([]string), nil
 }
 
 func formatFlexibleDayPeriodWithFactory(value time.Time, width int, formatterFactory func(int, string) (*datetimeformat.DateTimeFormat, error)) (string, error) {

@@ -10,21 +10,6 @@ import (
 	"strings"
 )
 
-// isWideYearString reports whether the leading year field of a temporal string has
-// more than four digits or an explicit sign, indicating Go's time.Parse would lose clock precision.
-func isWideYearString(s string) bool {
-	i := 0
-	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
-		i = 1
-	}
-	n := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		n++
-		i++
-	}
-	return n > 4 && i < len(s) && s[i] == '-'
-}
-
 // durationUnits has the part of a duration that each unit belongs to, and how
 // many of the unit of that part it has: months, days, seconds, nanoseconds.
 var durationUnits = []struct {

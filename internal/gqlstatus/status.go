@@ -28,6 +28,7 @@ const (
 var conditions = map[string]condition{
 	"22000": {data, "", ""},
 	"22003": {data, "numeric value out of range", "The numeric value %v is outside the required range."},
+	"22007": {data, "invalid date, time, or datetime format", ""},
 	"22G03": {data, "invalid value type", ""},
 	"22N01": {data, "invalid type", "Expected the value %v to be of type %s, but was of type %s."},
 	"22N03": {data, "specified numeric value out of range", "Expected '%s' to be of type %s and in the range %v to %v but found %v."},
@@ -74,6 +75,7 @@ var conditions = map[string]condition{
 	"42N25": {syntax, "missing YIELD", "Procedure call inside a query does not support naming results implicitly. Use YIELD instead. Available output columns are: %s."},
 	"42N36": {syntax, "procedure call without parentheses", "Procedure call is missing parentheses."},
 	"42N50": {syntax, "procedure return column not defined", "The procedure return column '%s' is not defined for this procedure. Available output columns are: %s. Verify that the spelling is correct."},
+	"42I68": {syntax, "mismatched pattern", "Pattern, `'%s'`, does not match input, `'%s'`. Verify that the pattern is valid for constructing `%s`."},
 	"42I01": {syntax, "invalid FOREACH", "Invalid use of %s inside 'FOREACH'."},
 	"42I38": {syntax, "invalid position of clause", "'%s...' can only be used at the end of a query or subquery."},
 	"42N24": {syntax, "missing WITH", "A WITH clause is required between '%s' and '%s'."},
