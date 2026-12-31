@@ -77,8 +77,17 @@ func errorAt(at sourceOffset, code string, args []any, message string) error {
 // query found.
 func placeIn(err error, query string) {
 	var placed *placedError
-	if errors.As(err, &placed) && placed.name == "" && placed.text == "" && placed.offset >= 0 {
+	if !errors.As(err, &placed) {
+		return
+	}
+	if placed.name == "" && placed.text == "" && placed.offset >= 0 {
 		placed.text = query
+	}
+	placed.message = writtenName(placed.message)
+	for i, arg := range placed.args {
+		if text, isText := arg.(string); isText {
+			placed.args[i] = writtenName(text)
+		}
 	}
 }
 

@@ -220,10 +220,15 @@ func (p *parser) expectLabel() (string, error) {
 
 // expectVariable reads the name of a variable.
 func (p *parser) expectVariable() (string, error) {
+	expected := "an identifier"
 	if p.cypherVersion == "25" {
-		return p.expectName("a variable name")
+		expected = "a variable name"
 	}
-	return p.expectName("an identifier")
+	name, err := p.expectName(expected)
+	if err != nil {
+		return "", err
+	}
+	return variableName(token{kind: tIdent, text: name}), nil
 }
 
 // expectProperty reads the name of a property.
@@ -1085,7 +1090,7 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		value, err := p.parseExpr()
 		return SetItem{Kind: SetProp, Target: target, Key: key, DynamicKey: dynamicKey, Value: value}, err
 	}
-	target := VarExpr{Name: p.next().text}
+	target := VarExpr{Name: variableName(p.next())}
 	p.readExpression(p.pos-1, p.pos-1, target)
 	switch {
 	case p.at(tPlus): // +=
@@ -1140,7 +1145,7 @@ func (p *parser) updatesVariable() bool {
 func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, dynamicKey Expr, err error) {
 	start := p.pos
 	if (p.peekN(1).kind == tDot || p.peekN(1).kind == tLBracket) && p.atName(0) && !p.atWord("null") {
-		target = VarExpr{Name: p.next().text} // also a name such as case
+		target = VarExpr{Name: variableName(p.next())} // also a name such as case
 		p.readExpression(p.pos-1, p.pos-1, target)
 	} else if target, err = p.parsePrimary(); err != nil {
 		return nil, "", nil, err
@@ -1199,7 +1204,7 @@ func (p *parser) parseRemoveItem() (RemoveItem, error) {
 		p.followProperty(dynamicKey)
 		return RemoveItem{RemoveProp: true, Target: target, Key: key, DynamicKey: dynamicKey}, err
 	}
-	target := VarExpr{Name: p.next().text}
+	target := VarExpr{Name: variableName(p.next())}
 	p.readExpression(p.pos-1, p.pos-1, target)
 	if !p.at(tColon) && !p.atKw("is") {
 		return RemoveItem{}, p.wrongUpdateTarget("REMOVE", p.pos-1)
