@@ -178,5 +178,9 @@ func (e *placedError) locateExpression(src string, check func([]token) error) {
 			}))
 		}
 	}
-	e.text, e.offset = src, tokens[reads[found].at].start
+	at := reads[found].at
+	if e.fromStart {
+		at = reads[found].start
+	}
+	e.text, e.offset = src, tokens[at].start
 }
