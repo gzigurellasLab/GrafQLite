@@ -1924,7 +1924,6 @@ func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.
 	action, body := strings.ToUpper(m[1]), strings.TrimSpace(m[2])
 	next := cloneGraphType(d.graphType)
 	nextConstraints := append([]uniqueConstraint(nil), d.constraints...)
-	constraintsChanged := false
 	switch action {
 	case "SET":
 		parsed, err := parseGraphTypeSpecification(body, params)
@@ -1938,7 +1937,6 @@ func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.
 		// SET replaces the database's current graph type and constraints as one
 		// schema definition. Standalone constraints therefore cannot remain in
 		// the independent constraint catalog after the replacement.
-		constraintsChanged = len(nextConstraints) != 0
 		nextConstraints = nil
 	case "ADD":
 		added, err := parseGraphTypeSpecification(body, params)
@@ -2072,7 +2070,6 @@ func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.
 						return &cypher.Result{}, true, fmt.Errorf("constraint %q does not exist", named[1])
 					}
 					nextConstraints = kept
-					constraintsChanged = true
 				}
 				continue
 			}
@@ -2141,17 +2138,10 @@ func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.
 	if err := validateGraphType(everythingIn(d.ds.Graph()), next); err != nil {
 		return &cypher.Result{}, true, commandErrorf(constraintCreationFailed, "graph type schema creation failed: %v", err)
 	}
-	if constraintsChanged {
-		if err := persistConstraintsTo(d.schemaStore, nextConstraints); err != nil {
-			return &cypher.Result{}, true, err
-		}
-	}
-	if err := persistGraphTypeTo(d.schemaStore, next); err != nil {
-		if constraintsChanged {
-			if rollbackErr := persistConstraintsTo(d.schemaStore, d.constraints); rollbackErr != nil {
-				return &cypher.Result{}, true, fmt.Errorf("persist graph type: %v; restore constraints: %w", err, rollbackErr)
-			}
-		}
+	schema := d.schemaState()
+	changed := schema
+	changed.constraints, changed.graphType = nextConstraints, next
+	if err := saveSchemaChanges(d.schemaStore, schema, changed); err != nil {
 		return &cypher.Result{}, true, err
 	}
 	d.graphType = next

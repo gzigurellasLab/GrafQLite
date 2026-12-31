@@ -123,6 +123,7 @@ func (b workingBackend) CommitTx(uint64, []storage.Mutation) error {
 type unsavedSchemaStore struct{ schemaStore }
 
 func (unsavedSchemaStore) Save(string, []byte) error { return nil }
+func (unsavedSchemaStore) Remove(string) error       { return nil }
 
 // workingSchema is a transaction's private schema.
 type workingSchema struct {
@@ -237,37 +238,24 @@ func (d *DB) commitSchema(schema *workingSchema) error {
 	return nil
 }
 
-// saveSchemaChanges saves the catalogs that differ. If one fails, it restores
-// those that it already saved.
+// saveSchemaChanges saves the catalogs that differ, all or none.
 func saveSchemaChanges(store schemaStore, current, next schemaState) error {
-	catalogs := []struct {
-		changed bool
-		save    func(schemaState) error
-	}{
-		{!reflect.DeepEqual(current.constraints, next.constraints), func(s schemaState) error { return persistConstraintsTo(store, s.constraints) }},
-		{!reflect.DeepEqual(current.indexes, next.indexes), func(s schemaState) error { return persistIndexesTo(store, s.indexes) }},
-		{!reflect.DeepEqual(current.lookupIndexes, next.lookupIndexes), func(s schemaState) error {
-			return persistSchemaListTo(store, lookupIndexesCatalogName, s.lookupIndexes)
-		}},
-		{!reflect.DeepEqual(current.fulltext, next.fulltext), func(s schemaState) error { return persistSchemaListTo(store, fulltextCatalogName, s.fulltext) }},
-		{!reflect.DeepEqual(current.vector, next.vector), func(s schemaState) error { return persistSchemaListTo(store, vectorCatalogName, s.vector) }},
-		{!reflect.DeepEqual(current.graphType, next.graphType), func(s schemaState) error { return persistGraphTypeTo(store, s.graphType) }},
-	}
-	for index, catalog := range catalogs {
-		if !catalog.changed {
-			continue
-		}
-		err := catalog.save(next)
-		if err == nil {
-			continue
-		}
-		for _, saved := range catalogs[:index] {
-			if saved.changed {
-				if restoreErr := saved.save(current); restoreErr != nil {
-					return fmt.Errorf("save the schema: %v; restore the previous schema: %w", err, restoreErr)
-				}
+	err := saveTogether(store, func(store schemaStore) error {
+		var failed error
+		save := func(current, next any, persist func() error) {
+			if failed == nil && !reflect.DeepEqual(current, next) {
+				failed = persist()
 			}
 		}
+		save(current.constraints, next.constraints, func() error { return persistConstraintsTo(store, next.constraints) })
+		save(current.indexes, next.indexes, func() error { return persistIndexesTo(store, next.indexes) })
+		save(current.lookupIndexes, next.lookupIndexes, func() error { return persistSchemaListTo(store, lookupIndexesCatalogName, next.lookupIndexes) })
+		save(current.fulltext, next.fulltext, func() error { return persistSchemaListTo(store, fulltextCatalogName, next.fulltext) })
+		save(current.vector, next.vector, func() error { return persistSchemaListTo(store, vectorCatalogName, next.vector) })
+		save(current.graphType, next.graphType, func() error { return persistGraphTypeTo(store, next.graphType) })
+		return failed
+	})
+	if err != nil {
 		return fmt.Errorf("save the schema: %w", err)
 	}
 	return nil

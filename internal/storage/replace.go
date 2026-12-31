@@ -38,6 +38,19 @@ func replaceFile(path string, data []byte, syncDirectory func(*os.File) error) e
 	return nil
 }
 
+// RemoveFile removes a file for good, if it exists.
+func RemoveFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	directory, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer directory.Close() //nolint:errcheck
+	return directory.Sync()
+}
+
 func installFile(path string, data []byte) (err error) {
 	temporary := path + ".tmp"
 	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)

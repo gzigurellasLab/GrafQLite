@@ -160,6 +160,10 @@ func OpenSingleFile(path string) (*DB, error) {
 }
 
 func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
+	if err := finishSaving(store); err != nil {
+		_ = ds.Close()
+		return nil, err
+	}
 	constraints, err := loadConstraintsFrom(store)
 	if err != nil {
 		_ = ds.Close()

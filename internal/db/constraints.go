@@ -40,6 +40,7 @@ type propertyIndex struct {
 type schemaStore interface {
 	Load(name string) ([]byte, error)
 	Save(name string, data []byte) error
+	Remove(name string) error // also if it does not exist
 }
 
 type fileSchemaStore struct{ root string }
@@ -51,6 +52,10 @@ func (s fileSchemaStore) Save(name string, data []byte) error {
 	return storage.ReplaceFile(filepath.Join(s.root, name), data)
 }
 
+func (s fileSchemaStore) Remove(name string) error {
+	return storage.RemoveFile(filepath.Join(s.root, name))
+}
+
 type singleFileSchemaStore struct {
 	store interface {
 		Metadata(string) ([]byte, bool)
@@ -60,7 +65,7 @@ type singleFileSchemaStore struct {
 
 func (s singleFileSchemaStore) Load(name string) ([]byte, error) {
 	data, ok := s.store.Metadata(name)
-	if !ok {
+	if !ok || len(data) == 0 {
 		return nil, os.ErrNotExist
 	}
 	return data, nil
@@ -68,6 +73,11 @@ func (s singleFileSchemaStore) Load(name string) ([]byte, error) {
 
 func (s singleFileSchemaStore) Save(name string, data []byte) error {
 	return s.store.PutMetadata(name, data)
+}
+
+// Remove leaves an empty value, which Load takes as none.
+func (s singleFileSchemaStore) Remove(name string) error {
+	return s.store.PutMetadata(name, nil)
 }
 
 const (
