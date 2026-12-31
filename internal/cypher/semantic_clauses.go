@@ -110,9 +110,20 @@ func analyzeQuery(s *semScope, q *Query, unionInputs map[string]semVar) error {
 		}
 	}
 	var nextUnionInputs map[string]semVar
-	for _, c := range q.Clauses {
+	for i, c := range q.Clauses {
 		if err := analyzeClause(s, c); err != nil {
 			return err
+		}
+		if match, ok := c.(MatchClause); ok && len(match.PlannerHints) != 0 {
+			// We also accept the predicate for the hint in a FILTER.
+			if match.Where == nil && i+1 < len(q.Clauses) {
+				if filter, ok := q.Clauses[i+1].(FilterClause); ok {
+					match.Where = filter.Expr
+				}
+			}
+			if err := checkHints(s, match); err != nil {
+				return err
+			}
 		}
 		if _, next := c.(NextClause); next {
 			nextUnionInputs = make(map[string]semVar, len(s.vars))

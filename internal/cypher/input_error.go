@@ -22,12 +22,13 @@ func (p place) errorPlace() place { return p }
 // with a cause that has the code and the arguments.
 type placedError struct {
 	place
-	message string
-	code    string
-	args    []any
-	name    string // the unknown name that the error is about
-	status  string // instead of 42001, or the whole status if there is no code
-	about   Expr   // the expression that the error is about, see locateExpression
+	message    string
+	code       string
+	args       []any
+	name       string // the unknown name that the error is about
+	status     string // instead of 42001, or the whole status if there is no code
+	statusArgs []any
+	about      Expr // the expression that the error is about, see locateExpression
 	// fromStart is set if the error is at the start of the expression, and not at
 	// its operator.
 	fromStart bool
@@ -49,7 +50,7 @@ func (e *placedError) GQLStatus() *gqlstatus.Status {
 		status.Position = e.position()
 		return status
 	}
-	status := gqlstatus.New(cmp.Or(e.status, "42001")).Because(e.code, e.args...)
+	status := gqlstatus.New(cmp.Or(e.status, "42001"), e.statusArgs...).Because(e.code, e.args...)
 	status.Position = e.position()
 	status.Cause.Position = status.Position
 	return status
