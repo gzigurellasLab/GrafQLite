@@ -59,50 +59,19 @@ func fnDurationInUnits(args []any, unit string) (any, error) {
 	if a == nil || b == nil {
 		return nil, &CallError{fmt.Sprintf("Invalid call signature for duration.in%s(): the arguments were %s, %s", unit, typeName(args[0]), typeName(args[1]))}
 	}
-	a, b = alignTimeDates(args[0], args[1], a, b)
-	a, b = alignZones(args, a, b)
-	// Total elapsed whole seconds computed via absolute day counts so spans far
-	// beyond time.Duration's range (e.g. +/-999999999 years) do not overflow. Read
-	// the components in UTC: after alignment both instants are comparable and a
-	// location-relative Date()/Clock() would miscount across zone/DST boundaries.
-	au, bu := a.UTC(), b.UTC()
-	ay, amo, ad := au.Date()
-	by, bmo, bd := bu.Date()
-	dayDelta := absoluteDays(by, bmo, bd) - absoluteDays(ay, amo, ad)
-	clka := clockSeconds(&au)
-	clkb := clockSeconds(&bu)
-	totalSecs := dayDelta*86400 + (clkb - clka)
-	fracNanos := int64(bu.Nanosecond()) - int64(au.Nanosecond())
-	// Times have no date component, so calendar units are zero for them.
-	hasDate := hasDateComponents(args[0]) && hasDateComponents(args[1])
+	from, to := comparableTimes(args, *a, *b)
 	switch unit {
 	case "months":
-		if !hasDate {
-			return DurationValue{}, nil
-		}
-		// Months between, reusing duration.between's alignment and sign handling.
-		dv, err := fnDurationBetween(args)
-		if err != nil {
-			return nil, err
-		}
-		if d, okk := dv.(DurationValue); okk {
-			return DurationValue{Months: d.Months}, nil
-		}
-		return DurationValue{}, nil
+		months, _ := monthsBetween(from, to)
+		return DurationValue{Months: months}, nil
 	case "days":
-		if !hasDate {
+		if !hasDateComponents(args[0]) && !hasDateComponents(args[1]) {
 			return DurationValue{}, nil
 		}
-		// Whole days between (calendar-aware); truncate toward zero to match Neo4j.
-		days := totalSecs / 86400
+		days, _ := daysBetween(from, to)
 		return DurationValue{Days: days}, nil
-	default: // seconds and sub-units (large-safe)
-		dv := DurationValue{Seconds: totalSecs, Nanos: fracNanos}
-		if dv.Nanos < 0 {
-			dv.Nanos += 1_000_000_000
-			dv.Seconds--
-		}
-		return dv, nil
+	default:
+		return elapsed(from, to), nil
 	}
 }
 
@@ -138,8 +107,6 @@ func isZoned(v any) bool {
 	return false
 }
 
-// wallClock rebuilds a time as if its wall-clock components were in UTC
-// (ignoring any zone offset).
 // hasDateComponents reports whether a temporal value carries a date part
 // (as opposed to a bare time-of-day).
 func hasDateComponents(v any) bool {
@@ -156,8 +123,7 @@ func hasDateComponents(v any) bool {
 // operand's location (capturing any DST shift); otherwise wall clocks.
 func alignZones(args []any, a, b *time.Time) (*time.Time, *time.Time) {
 	if isZoned(args[0]) && isZoned(args[1]) {
-		na, nb := a.UTC(), b.UTC()
-		return &na, &nb
+		return a, b
 	}
 	if isZoned(args[0]) != isZoned(args[1]) {
 		var loc *time.Location
@@ -249,98 +215,99 @@ func fnDurationBetween(args []any) (any, error) {
 	}
 	a := temporalTime(args[0])
 	b := temporalTime(args[1])
-	// Use calendar units (years/months/days) for all between computations, but
-	// keep a pure sub-second difference fractional (e.g. PT-0.001S), and a pure
-	// time difference when both operands share the same calendar date.
-	a, b = alignTimeDates(args[0], args[1], a, b)
-	a, b = alignZones(args, a, b)
-	d := b.Sub(*a)
-	neg := d < 0
-	if neg {
-		d = -d
+	from, to := comparableTimes(args, *a, *b)
+	if !hasDateComponents(args[0]) || !hasDateComponents(args[1]) {
+		return elapsed(from, to), nil
 	}
-	if d < time.Second {
-		totalNanos := d.Nanoseconds()
-		sec := totalNanos / 1e9
-		nanos := totalNanos % 1e9
-		if neg {
-			sec = -sec
-			nanos = -nanos
-		}
-		return DurationValue{Seconds: sec, Nanos: nanos}, nil
-	}
-	ay, am, ad := a.Date()
-	by, bm, bd := b.Date()
-	if ay == by && am == bm && ad == bd {
-		// Same date: represent as pure seconds (no day/month borrowing).
-		sec := int64(d / time.Second)
-		nanos := int64(d % time.Second)
-		if neg {
-			sec = -sec
-			nanos = -nanos
-		}
-		return DurationValue{Seconds: sec, Nanos: nanos}, nil
-	}
-	// Normalize the positive difference, then negate all components when the
-	// direction is reversed (Neo4j keeps the positive shape and flips signs).
-	pa, pb := *a, *b
-	if neg {
-		pa, pb = pb, pa
-	}
-	c := calendarDuration(pa, pb)
-	if neg {
-		c.Months = -c.Months
-		c.Days = -c.Days
-		c.Seconds = -c.Seconds
-		c.Nanos = -c.Nanos
-		// Keep the fractional part in [0, 1e9): -86399.9s -> -86400s + 0.1s.
-		for c.Nanos < 0 {
-			c.Nanos += 1000000000
-			c.Seconds--
-		}
-	}
-	return c, nil
+	months, from := monthsBetween(from, to)
+	days, from := daysBetween(from, to)
+	between := elapsed(from, to)
+	between.Months, between.Days = months, days
+	return between, nil
 }
 
-// calendarDuration computes the duration between two instants in calendar
-// units (years, months, days, then clock components), like Neo4j.
-func calendarDuration(a, b time.Time) DurationValue {
-	y1, m1, d1 := a.Date()
-	y2, m2, d2 := b.Date()
-	years := y2 - y1
-	months := int(m2) - int(m1)
-	days := int(d2 - d1)
-	// Normalize days into months (borrowing from the previous month).
-	for days < 0 {
+// comparableTimes gives the two values of a duration function a common date
+// and time zone.
+func comparableTimes(args []any, a, b time.Time) (time.Time, time.Time) {
+	from, to := alignTimeDates(args[0], args[1], &a, &b)
+	from, to = alignZones(args, from, to)
+	return *from, to.In(from.Location())
+}
+
+// monthsBetween returns the whole months from one time to the other, and the
+// first time moved by them.
+func monthsBetween(from, to time.Time) (int64, time.Time) {
+	start, end := wallClock(from), wallClock(to)
+	year, month, day := lastWholeDay(start, end).Date()
+	firstYear, firstMonth, firstDay := start.Date()
+	months := (int64(year)-int64(firstYear))*12 + int64(month) - int64(firstMonth)
+	switch {
+	case months > 0 && day < firstDay:
 		months--
-		days += daysInMonth(y1+years+1, m1)
+	case months < 0 && day > firstDay:
+		months++
 	}
-	for months < 0 {
-		months += 12
-		years--
+	if months == 0 {
+		return 0, from
 	}
-	h1, mi1, s1 := a.Clock()
-	h2, mi2, s2 := b.Clock()
-	secs := (h2-h1)*3600 + (mi2-mi1)*60 + (s2 - s1)
-	nanos := b.Nanosecond() - a.Nanosecond()
-	for nanos < 0 {
-		nanos += 1000000000
-		secs--
+	first := time.Date(firstYear, firstMonth+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
+	firstDay = min(firstDay, daysInMonth(first.Year(), first.Month()))
+	hour, minute, second := start.Clock()
+	return months, moveWallClock(from, time.Date(first.Year(), first.Month(), firstDay, hour, minute, second, start.Nanosecond(), time.UTC))
+}
+
+// daysBetween returns the whole days of the calendar from one time to the
+// other, and the first time moved by them.
+func daysBetween(from, to time.Time) (int64, time.Time) {
+	start, end := wallClock(from), wallClock(to)
+	last := lastWholeDay(start, end)
+	days := absoluteDays(last.Date()) - absoluteDays(start.Date())
+	if days == 0 {
+		return 0, from
 	}
-	for secs < 0 {
-		secs += 86400
-		days--
+	return days, moveWallClock(from, start.AddDate(0, 0, int(days)))
+}
+
+// lastWholeDay moves the end by a day toward the start, if the time of day
+// says that the last day between them is not complete.
+func lastWholeDay(start, end time.Time) time.Time {
+	timeOfDay := func(t time.Time) int64 { return clockSeconds(&t)*1e9 + int64(t.Nanosecond()) }
+	startDay, endDay := absoluteDays(start.Date()), absoluteDays(end.Date())
+	switch {
+	case endDay > startDay && timeOfDay(end) < timeOfDay(start):
+		return end.AddDate(0, 0, -1)
+	case endDay < startDay && timeOfDay(end) > timeOfDay(start):
+		return end.AddDate(0, 0, 1)
 	}
-	// Re-normalize days after clock borrows.
-	for days < 0 {
-		months--
-		days += daysInMonth(y1+years+1, m1)
+	return end
+}
+
+// wallClock returns what the clock and the calendar show, as a time in UTC.
+func wallClock(t time.Time) time.Time {
+	year, month, day := t.Date()
+	hour, minute, second := t.Clock()
+	return time.Date(year, month, day, hour, minute, second, t.Nanosecond(), time.UTC)
+}
+
+// moveWallClock sets what the clock and the calendar show. The offset stays the
+// same if the time zone has it then.
+func moveWallClock(t, wall time.Time) time.Time {
+	_, offset := t.Zone()
+	moved := wall.Add(-time.Duration(offset) * time.Second).In(t.Location())
+	if wallClock(moved).Equal(wall) {
+		return moved
 	}
-	for months < 0 {
-		months += 12
-		years--
+	return reinterpretWallClock(wall, t.Location())
+}
+
+// elapsed returns the exact time from one instant to the other.
+func elapsed(from, to time.Time) DurationValue {
+	duration := DurationValue{Seconds: to.Unix() - from.Unix(), Nanos: int64(to.Nanosecond() - from.Nanosecond())}
+	if duration.Nanos < 0 {
+		duration.Nanos += 1e9
+		duration.Seconds--
 	}
-	return DurationValue{Months: int64(years*12 + months), Days: int64(days), Seconds: int64(secs), Nanos: int64(nanos)}
+	return duration
 }
 
 func daysInMonth(year int, m time.Month) int {
