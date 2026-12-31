@@ -547,6 +547,7 @@ func (gs *groupState) merge(fresh *groupState) {
 		if len(e.values) == 0 {
 			e.percentile = acc.percentile
 		}
+		e.counted += acc.counted
 		e.values = append(e.values, acc.values...)
 	}
 	for k, v := range fresh.nonAgg {
@@ -668,6 +669,7 @@ func walk(e Expr, fn func(Expr) bool) {
 // aggAccum accumulates values for one aggregate expression across a group.
 type aggAccum struct {
 	rows       int
+	counted    int // values of a count() that it does not have to keep
 	values     []any
 	percentile any // of a percentile function, from the row of the first value
 }
@@ -689,6 +691,10 @@ func (acc *aggAccum) add(ctx *EvalCtx, call *CallExpr, r row) error {
 	value, err := evalExpr(r, ctx, call.Args[0])
 	if err != nil || value == nil {
 		return err
+	}
+	if call.Name == "count" && !call.Distinct {
+		acc.counted++
+		return nil
 	}
 	if len(acc.values) == 0 && isPercentileFunction(call.Name) {
 		if acc.percentile, err = evalExpr(r, ctx, call.Args[1]); err != nil {
@@ -749,7 +755,7 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
 	switch call.Name {
 	case "count":
-		return int64(len(acc.values)), nil
+		return int64(acc.counted + len(acc.values)), nil
 	case "collect", "collectlist", "collect_list":
 		out := make([]any, len(acc.values))
 		copy(out, acc.values)

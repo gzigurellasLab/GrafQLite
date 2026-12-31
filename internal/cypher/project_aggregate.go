@@ -10,10 +10,25 @@ import (
 // values back into projection rows. The smaller helpers below keep each phase explicit without changing evaluation order.
 func projectAggregate(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]projRow, error) {
 	aggCalls := collectProjectionAggregates(proj)
-	groups, order, err := buildAggregateGroups(ctx, rows, proj, aggCalls)
-	if err != nil {
-		return nil, err
+	groups := &rowGroups{states: map[string]*groupState{}}
+	more := ctx.moreRows
+	ctx.moreRows = nil
+	for {
+		if err := groups.add(ctx, rows, proj, aggCalls); err != nil {
+			return nil, err
+		}
+		if more == nil {
+			break
+		}
+		var err error
+		if rows, err = more.block(); err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 {
+			break
+		}
 	}
+	order := groups.order
 	if len(order) == 0 {
 		if hasGroupingKey(proj, aggCalls) {
 			return nil, nil // no rows, no groups
@@ -30,9 +45,9 @@ func projectAggregate(ctx *EvalCtx, rows []row, proj Projection, cols []string) 
 			}
 			empty.nonAgg[index] = value
 		}
-		groups[""] = empty
+		groups.states[""] = empty
 	}
-	return renderAggregateGroups(ctx, proj, cols, aggCalls, groups, order)
+	return renderAggregateGroups(ctx, proj, cols, aggCalls, groups.states, order)
 }
 
 // collectProjectionAggregates returns the aggregates of each item, and after
@@ -45,15 +60,18 @@ func collectProjectionAggregates(proj Projection) [][]*CallExpr {
 	return append(all, proj.aggregatesOfSubclauses()...)
 }
 
-func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls [][]*CallExpr) (map[string]*groupState, []string, error) {
-	groups := map[string]*groupState{}
-	order := []string{}
+type rowGroups struct {
+	states map[string]*groupState
+	order  []string // the keys, in the order of their first rows
+}
+
+func (g *rowGroups) add(ctx *EvalCtx, rows []row, proj Projection, aggCalls [][]*CallExpr) error {
 	var explicitKeys []Expr
 	if proj.GroupBySet && !proj.GroupByAll {
 		var err error
 		explicitKeys, err = resolveProjectionGroupKeys(proj)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 	}
 	for _, r := range rows {
@@ -63,13 +81,13 @@ func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls []
 		for _, expression := range explicitKeys {
 			value, err := evalExpr(r, ctx, expression)
 			if err != nil {
-				return nil, nil, err
+				return err
 			}
 			keyParts = append(keyParts, value)
 		}
 		for i := range proj.Items {
 			if err := accumulateProjectionItem(ctx, state, i, r, proj.Items[i].Expr, aggCalls[i]); err != nil {
-				return nil, nil, err
+				return err
 			}
 			if len(aggCalls[i]) == 0 && (!proj.GroupBySet || proj.GroupByAll) {
 				keyParts = append(keyParts, state.nonAgg[i])
@@ -77,20 +95,20 @@ func buildAggregateGroups(ctx *EvalCtx, rows []row, proj Projection, aggCalls []
 		}
 		for i := len(proj.Items); i < len(aggCalls); i++ {
 			if err := accumulateAggregateCalls(ctx, state, i, aggCalls[i], r); err != nil {
-				return nil, nil, err
+				return err
 			}
 		}
 		restoreRow()
 		state.src = r
 		key := groupingKey(keyParts)
-		if existing, ok := groups[key]; ok {
+		if existing, ok := g.states[key]; ok {
 			existing.merge(state)
 		} else {
-			groups[key] = state
-			order = append(order, key)
+			g.states[key] = state
+			g.order = append(g.order, key)
 		}
 	}
-	return groups, order, nil
+	return nil
 }
 
 func accumulateProjectionItem(ctx *EvalCtx, state *groupState, item int, r row, expr Expr, calls []*CallExpr) error {
