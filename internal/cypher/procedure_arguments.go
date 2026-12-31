@@ -23,10 +23,7 @@ func checkProcedureArguments(s *semScope, call CallClause) error {
 		}
 	}
 	if total := len(procedure.Args); len(call.Args) < required || len(call.Args) > total {
-		if required == total {
-			return fmt.Errorf("cypher: procedure %q expects %d argument(s), got %d", call.Proc, total, len(call.Args))
-		}
-		return fmt.Errorf("cypher: procedure %q expects between %d and %d argument(s), got %d", call.Proc, required, total, len(call.Args))
+		return wrongProcedureArguments(procedure, call, required)
 	}
 	for i, argument := range call.Args {
 		accepted := procedure.Args[i].acceptedType()

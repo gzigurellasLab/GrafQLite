@@ -317,6 +317,10 @@ func procParamCount(name string) (int, bool) {
 
 // Signature returns the signature of a procedure as SHOW PROCEDURES writes it.
 func (p *Procedure) Signature() string {
+	return p.signature(" = ", procedureDefaultLiteral, " :: (", ")")
+}
+
+func (p *Procedure) signature(equals string, literal func(any) string, beforeColumns, afterColumns string) string {
 	args := make([]string, len(p.Args))
 	for i, arg := range p.Args {
 		typ := arg.Type
@@ -325,7 +329,7 @@ func (p *Procedure) Signature() string {
 		}
 		name := arg.Name
 		if arg.HasDefault || arg.Default != nil {
-			name += " = " + procedureDefaultLiteral(arg.Default)
+			name += equals + literal(arg.Default)
 		}
 		args[i] = name + " :: " + typ
 	}
@@ -339,7 +343,7 @@ func (p *Procedure) Signature() string {
 	}
 	signature := p.Name + "(" + strings.Join(args, ", ") + ")"
 	if len(outs) > 0 {
-		signature += " :: (" + strings.Join(outs, ", ") + ")"
+		signature += beforeColumns + strings.Join(outs, ", ") + afterColumns
 	}
 	return signature
 }
