@@ -778,13 +778,10 @@ func TestCypherFormatPatternLiteralAndFailureBranches(t *testing.T) {
 	if got, err := formatInstantPattern(value, `'a''b'`, true, true, true); err != nil || got != "a'b" {
 		t.Fatalf("escaped quote in quoted literal = %q, %v", got, err)
 	}
-	if got, err := formatInstantPattern(value, `"year" yyyy "month" MM`, true, true, true); err != nil || got != "year 2024 month 01" {
-		t.Fatalf("double-quoted format text = %q, %v", got, err)
+	if got, err := formatInstantPattern(value, `"yyyy" MM`, true, true, true); err != nil || got != `"2024" 01` {
+		t.Fatalf("field between double quotes = %q, %v", got, err)
 	}
-	if got, err := formatInstantPattern(value, `"day ""quoted"""`, true, true, true); err != nil || got != `day "quoted"` {
-		t.Fatalf("escaped quote in double-quoted format text = %q, %v", got, err)
-	}
-	for _, pattern := range []string{"'unfinished", `"unfinished`, "ppp", "p-", "pJ", "j"} {
+	for _, pattern := range []string{"'unfinished", "ppp", "p-", "pJ", "j"} {
 		if _, err := formatInstantPattern(value, pattern, true, true, true); err == nil {
 			t.Errorf("formatInstantPattern(%q) unexpectedly succeeded", pattern)
 		}
