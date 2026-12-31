@@ -24,6 +24,7 @@ func TestValidateStorablePropertyLists(t *testing.T) {
 		[]any{true, false},
 		[]any{testTemporalValue("2026-10-02"), testTemporalValue("2026-10-03")},
 		[]any{testUUIDValue{}, testUUIDValue{}},
+		[]any{NewVector("FLOAT32", []any{float64(1)}), NewVector("INTEGER8", []any{int64(1), int64(2)})},
 	} {
 		if err := ValidateValue(value); err != nil {
 			t.Errorf("valid storable property list %#v rejected: %v", value, err)
@@ -36,7 +37,8 @@ func TestValidateStorablePropertyLists(t *testing.T) {
 		{name: "heterogeneous scalar types", value: []any{int64(1), "two"}},
 		{name: "null element", value: []any{int64(1), nil}},
 		{name: "nested collection", value: []any{[]any{int64(1)}}},
-		{name: "vector element", value: []any{NewVector("FLOAT32", []any{float64(1)})}},
+		{name: "vector after number", value: []any{int64(1), NewVector("FLOAT32", []any{float64(1)})}},
+		{name: "invalid vector element", value: []any{NewVector("FLOAT32", nil)}},
 		{name: "float32 vector element", value: []any{Float32List{1}}},
 		{name: "unsupported element", value: []any{struct{}{}}},
 	} {
