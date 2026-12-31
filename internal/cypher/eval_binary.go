@@ -61,13 +61,7 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 		}
 		return arith(b.Op, l, rv)
 	case "||":
-		result, concatErr := arith(b.Op, l, rv)
-		if concatErr != nil {
-			if parameter, ok := incompatibleConcatenationParameter(b); ok {
-				return nil, fmt.Errorf("cypher: type mismatch for parameter %q: expected String or List<T> but was %s", parameter.Name, neo4jCypherTypeName(parameterValue(b, l, rv)))
-			}
-		}
-		return result, concatErr
+		return arith(b.Op, l, rv)
 	case "<->":
 		d, derr := vectorDistance(l, rv)
 		if derr != nil {
@@ -114,44 +108,6 @@ func listContains(list []any, value any) any {
 		return nil
 	}
 	return false
-}
-
-func incompatibleConcatenationParameter(expression BinExpr) (ParamExpr, bool) {
-	if parameter, ok := expression.L.(ParamExpr); ok {
-		return parameter, true
-	}
-	if parameter, ok := expression.R.(ParamExpr); ok {
-		return parameter, true
-	}
-	return ParamExpr{}, false
-}
-
-func parameterValue(expression BinExpr, left, right any) any {
-	if _, ok := expression.L.(ParamExpr); ok {
-		return left
-	}
-	return right
-}
-
-func neo4jCypherTypeName(value any) string {
-	switch value.(type) {
-	case nil:
-		return "Null"
-	case bool:
-		return "Boolean"
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return "Integer"
-	case float32, float64:
-		return "Float"
-	case string:
-		return "String"
-	case []any:
-		return "List<T>"
-	case map[string]any:
-		return "Map"
-	default:
-		return describe(value)
-	}
 }
 
 func evalNormalizedPredicate(value any, form string, negated bool) (any, error) {

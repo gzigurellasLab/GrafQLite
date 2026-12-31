@@ -104,7 +104,7 @@ func numberOfRows(ctx *EvalCtx, rows []row, b rowBound) (int, error) {
 	case float64:
 	default:
 		if parameter, ok := b.Expr.(ParamExpr); ok {
-			actual := labelPredicateValueType(value)
+			actual := parameterTypeName(value)
 			return 0, syntaxError(&placedError{
 				place: place{offset: int(b.at) - 1}, message: fmt.Sprintf("Type mismatch for parameter '%s': expected Integer but was %s", parameter.Name, actual),
 				status: "22G03", code: "22N27", args: []any{actual, " parameter: " + parameter.Name, "Integer"},

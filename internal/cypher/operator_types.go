@@ -157,9 +157,11 @@ func checkArithmetic(s *semScope, expression BinExpr) (string, error) {
 			return inferOperatorType(s, operator, typ, "") != ""
 		}), left)
 	}
-	return "", s.typeMismatch(expression.R, "", acceptedOperandTypes(operator, func(typ string) bool {
+	mismatch := s.typeMismatch(expression.R, "", acceptedOperandTypes(operator, func(typ string) bool {
 		return inferOperatorType(s, operator, left, typ) != ""
 	}), right)
+	mismatch.last = true // also if both operands are equal
+	return "", mismatch
 }
 
 func acceptedOperandTypes(operator string, accepted func(string) bool) []string {

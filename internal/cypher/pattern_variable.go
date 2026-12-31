@@ -71,7 +71,7 @@ func (s *semScope) checkPatternVariable(name, expected string, variable semVar) 
 		typ, actual = "LIST<ANY>", "List<T>"
 	}
 	message := fmt.Sprintf("Type mismatch: %s defined with conflicting type %s (expected %s)", name, actual, titleCypherType(expected))
-	err := s.wrongType(nil, name, message, []string{expected}, typ).(*placedError)
+	err := s.wrongType(nil, name, message, []string{expected}, typ)
 	err.variable = name
 	if hasStaticTypeUnion(typ) {
 		err.args[0] = "ANY"

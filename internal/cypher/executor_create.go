@@ -55,12 +55,9 @@ func parameterProps(r row, ctx *EvalCtx, parameter Expr) (graph.Properties, erro
 	if err != nil {
 		return nil, err
 	}
-	if value == nil {
-		return nil, typeError("cypher: Parameter provided for node creation is not a Map, instead got NO_VALUE")
-	}
 	values, ok := value.(map[string]any)
 	if !ok {
-		return nil, syntaxError(fmt.Errorf("cypher: Type mismatch for parameter '%s': expected Map, Node or Relationship but was %s", parameter.(ParamExpr).Name, labelPredicateValueType(value)))
+		return nil, wrongValueType(value, "MAP", "Parameter provided for node creation is not a Map, instead got %s", literalText(value))
 	}
 	if err := checkPropertyNames(values); err != nil {
 		return nil, err

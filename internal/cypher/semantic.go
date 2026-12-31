@@ -16,6 +16,7 @@ type semScope struct {
 	vars          map[string]semVar
 	imported      map[string]semVar // scope-clause variables are global within their CALL subquery
 	cypherVersion string
+	params        Params // whose types are known, see parameterType
 	// redeclarable holds the outer variables that a FOREACH body has not used.
 	redeclarable map[string]bool
 	owners       ownerTypes // see noteOwner
@@ -35,6 +36,7 @@ func cloneSemScope(source *semScope) *semScope {
 	if source == nil {
 		return clone
 	}
+	clone.params = source.params
 	clone.cypherVersion, clone.owners, clone.deprecations = source.cypherVersion, source.owners, source.deprecations
 	clone.creation, clone.forgotten = source.creation, source.forgotten
 	for name, value := range source.vars {
@@ -49,6 +51,7 @@ func cloneSemScope(source *semScope) *semScope {
 func childSemScope(source *semScope) *semScope {
 	child := newSemScope()
 	if source != nil {
+		child.params = source.params
 		child.cypherVersion, child.owners, child.deprecations = source.cypherVersion, source.owners, source.deprecations
 		child.creation, child.forgotten = source.creation, source.forgotten
 	}

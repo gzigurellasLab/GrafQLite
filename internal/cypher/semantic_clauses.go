@@ -14,22 +14,22 @@ func AnalyzeQuery(q *Query) error {
 // AnalyzeQueryWithInitialVariables runs semantic analysis for a query whose
 // first clause receives variables from a table-like source such as SHOW.
 func AnalyzeQueryWithInitialVariables(q *Query, names []string) error {
-	return analyzeQueryForVersion(q, names, "")
+	return analyzeQueryForVersion(q, names, "", nil)
 }
 
 // analyzeQueryForVersion takes the Cypher version of a query that names none.
-func analyzeQueryForVersion(q *Query, names []string, version string) (err error) {
+func analyzeQueryForVersion(q *Query, names []string, version string, params Params) (err error) {
 	defer recoverPanic(&err)
-	err = analyzeQueryWithInitialVariables(q, names, version)
+	err = analyzeQueryWithInitialVariables(q, names, version, params)
 	placeIn(err, q.text)
 	check := func(tokens []token) error {
 		query, err := parseTokens(q.text, tokens)
 		if err != nil {
 			return err
 		}
-		return analyzeQueryWithInitialVariables(query, names, version)
+		return analyzeQueryWithInitialVariables(query, names, version, params)
 	}
-	locateClause(err, q.text, func(query *Query) error { return analyzeQueryWithInitialVariables(query, names, version) })
+	locateClause(err, q.text, func(query *Query) error { return analyzeQueryWithInitialVariables(query, names, version, params) })
 	if placed, ok := err.(*placedError); ok && placed.name != "" {
 		placed.locateName(q.text, check)
 	} else if ok && placed.variable != "" {
@@ -40,7 +40,7 @@ func analyzeQueryForVersion(q *Query, names []string, version string) (err error
 	return syntaxError(err)
 }
 
-func analyzeQueryWithInitialVariables(q *Query, names []string, version string) error {
+func analyzeQueryWithInitialVariables(q *Query, names []string, version string, params Params) error {
 	// Database/admin statements are dispatched by the DBMS before regular
 	// semantic analysis. If one reaches this data-query path as a syntax-only
 	// NoopClause, accepting it would falsely report success without applying
@@ -60,7 +60,7 @@ func analyzeQueryWithInitialVariables(q *Query, names []string, version string) 
 		return err
 	}
 	scope := newSemScope()
-	scope.cypherVersion = version
+	scope.cypherVersion, scope.params = version, params
 	unionInputs := make(map[string]semVar, len(names))
 	for _, name := range names {
 		value := semVar{kind: "value"}
@@ -1156,6 +1156,11 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 					return err
 				}
 			}
+			if e.PropsMap != nil {
+				if err := checkStaticType(values, e.PropsMap, "MAP", "NODE", "RELATIONSHIP"); err != nil {
+					return err
+				}
+			}
 		case RelElem:
 			if expression, ok := relTypeExpression(e); ok {
 				if err := checkLabelExpr(labels, expression); err != nil {
@@ -1170,6 +1175,11 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 			}
 			for _, v := range e.Props {
 				if err := checkExpr(values, v); err != nil {
+					return err
+				}
+			}
+			if e.PropsMap != nil {
+				if err := checkStaticType(values, e.PropsMap, "MAP", "NODE", "RELATIONSHIP"); err != nil {
 					return err
 				}
 			}

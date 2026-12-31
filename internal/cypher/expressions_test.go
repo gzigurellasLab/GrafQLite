@@ -98,8 +98,8 @@ func TestGQLConcatenationOperatorRequiresLikeOperands(t *testing.T) {
 			t.Errorf("%s error = %v; want operand-type error", query, err)
 		}
 	}
-	if _, err := ExecParams(g, mustParse(t, `RETURN $value || [2]`), Params{"value": int64(1)}); err == nil || !strings.Contains(err.Error(), "type mismatch for parameter") {
-		t.Errorf("parameterized GQL concatenation error = %v; want runtime operand-type error", err)
+	if _, err := ExecParams(g, mustParse(t, `RETURN $value || [2]`), Params{"value": int64(1)}); err == nil || !strings.Contains(err.Error(), "Type mismatch for parameter 'value': expected String or List<T> but was Integer") {
+		t.Errorf("parameterized GQL concatenation error = %v; want operand-type error", err)
 	}
 	for _, tc := range []struct {
 		query string

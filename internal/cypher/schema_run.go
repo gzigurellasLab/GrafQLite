@@ -15,7 +15,7 @@ import (
 // returns the command with its name from the parameters, and the version.
 func PrepareSchemaCommand(query *Query, params Params) (*SchemaCommand, string, error) {
 	version := cypherVersionOf(query, params)
-	if err := analyzeQueryForVersion(query, nil, version); err != nil {
+	if err := analyzeQueryForVersion(query, nil, version, params); err != nil {
 		return nil, "", err
 	}
 	if missing := missingParameters(query, version, params); len(missing) != 0 {

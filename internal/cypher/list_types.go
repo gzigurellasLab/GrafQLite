@@ -13,6 +13,10 @@ func checkIndexTypes(s *semScope, expression IndexExpr) error {
 	if target == "NULL" {
 		return nil
 	}
+	_, isParameter := expression.Target.(ParamExpr)
+	if isParameter && index == "STRING" {
+		return checkStaticType(s, expression.Target, propertyOwners...)
+	}
 	if _, nested := expression.Target.(IndexExpr); nested && target == typeOfProperty {
 		target = "" // n['a']['b'] is valid in Neo4j, but not n.a['b']
 	}
@@ -24,14 +28,18 @@ func checkIndexTypes(s *semScope, expression IndexExpr) error {
 		return s.indexMismatch(expression.Index, "list index", "INTEGER", index)
 	case isMap && !isList:
 		role := "map key"
-		if target != "MAP" {
+		if target != "MAP" && !isParameter {
 			role = "node or relationship property key"
 		}
 		return s.indexMismatch(expression.Index, role, "STRING", index)
 	case index == "STRING" && slices.Contains([]string{"DATE", "TIME", "DATETIME", "DURATION"}, target):
 		return nil // the component of a temporal value, as in Neo4j 5.26
 	}
-	return s.typeMismatch(expression.Target, roleOf(expression.Target), []string{"LIST<ANY>"}, target)
+	accepted := []string{"LIST<ANY>"}
+	if index == "STRING" {
+		accepted = []string{"MAP", "NODE", "RELATIONSHIP"}
+	}
+	return s.typeMismatch(expression.Target, roleOf(expression.Target), accepted, target)
 }
 
 // checkReduceTypes rejects a reduce() whose expression has another type than
