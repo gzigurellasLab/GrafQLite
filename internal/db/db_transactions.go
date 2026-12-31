@@ -72,14 +72,14 @@ func (d *DB) CommitWorking(txn *WorkingTxn) error {
 	return d.commitWorkingWithAccessHeld(txn)
 }
 
-func (d *DB) LockWorkingTxnWrites(txn *WorkingTxn) error {
+// LockWorkingTxnWrites locks what the transaction has changed. params are those
+// of the query that waits.
+func (d *DB) LockWorkingTxnWrites(txn *WorkingTxn, params cypher.Params) error {
 	if txn == nil || txn.lockOwner == 0 {
 		return nil
 	}
-	mutations := storage.DiffGraphs(txn.Before, txn.Work)
-	d.known.add(mutations)
-	_, err := d.writeLocks.acquireForTransaction(txn.lockOwner, storage.MutationLockKeys(mutations), cypher.LockAcquisitionTimeout(), txn.transactionID)
-	return err
+	d.known.add(storage.DiffGraphs(txn.Before, txn.Work))
+	return d.writeLocks.acquire(txn.lockOwner, txn.transactionID, locksOf(txn.Before, txn.Work), waitForLocks(params))
 }
 
 func (d *DB) ReleaseWorkingTxnLocks(txn *WorkingTxn) {

@@ -74,6 +74,9 @@ func Of(err error) string {
 	if errors.As(err, new(*memlimit.Error)) {
 		return "Neo.TransientError.General.MemoryPoolOutOfMemoryError"
 	}
+	if errors.As(err, new(*db.DeadlockError)) {
+		return "Neo.TransientError.Transaction.DeadlockDetected"
+	}
 	if errors.Is(err, storage.ErrConflict) {
 		return "Neo.TransientError.Transaction.Outdated" // drivers run the transaction again
 	}

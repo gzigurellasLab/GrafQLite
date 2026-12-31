@@ -305,8 +305,8 @@ func TestDynamicLockAcquisitionTimeoutConfiguration(t *testing.T) {
 	if valid, _ := checkConfigValue(name, "-1s"); valid {
 		t.Fatal("negative lock timeout passed config validation")
 	}
-	if got := LockAcquisitionTimeout(); got != 30*time.Second {
-		t.Fatalf("default lock timeout = %s, want 30s", got)
+	if got := LockAcquisitionTimeout(); got != 0 {
+		t.Fatalf("default lock timeout = %s, want none", got)
 	}
 	if err := setDBMSConfigValue(name, "125ms"); err != nil {
 		t.Fatal(err)
@@ -316,15 +316,15 @@ func TestDynamicLockAcquisitionTimeoutConfiguration(t *testing.T) {
 	}
 	g := graph.New()
 	listed := run(t, g, `CALL dbms.listConfig('db.lock.acquisition.timeout') YIELD name, value, dynamic, defaultValue, explicitlySet RETURN name, value, dynamic, defaultValue, explicitlySet`)
-	want := [][]any{{name, "125ms", true, "30s", true}}
+	want := [][]any{{name, "125ms", true, "0s", true}}
 	if !reflect.DeepEqual(listed.Rows, want) {
 		t.Fatalf("listed lock timeout = %#v, want %#v", listed.Rows, want)
 	}
 	dbmsDynamicConfig.Lock()
 	dbmsDynamicConfig.values[strings.ToLower(name)] = "not-a-duration"
 	dbmsDynamicConfig.Unlock()
-	if got := LockAcquisitionTimeout(); got != 30*time.Second {
-		t.Fatalf("invalid active lock timeout fallback = %s, want 30s", got)
+	if got := LockAcquisitionTimeout(); got != 0 {
+		t.Fatalf("invalid active lock timeout fallback = %s, want none", got)
 	}
 }
 

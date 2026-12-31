@@ -30,7 +30,7 @@ var dbmsConfigEntries = []dbmsConfigEntry{
 	{name: "db.checkpoint.interval.volume", value: "250.00MiB", validValues: "A byte size"},
 	{name: "db.checkpoint.iops.limit", value: "600", dynamic: true, validValues: "An integer."},
 	{name: "db.checkpoint.throughput.limit", description: "Maximum write throughput for background checkpoints; GrafQLite currently performs explicit file checkpoints only.", dynamic: true, nullable: true, validValues: "A byte size (minimum 8.00KiB), or null to use the IOPS limit."},
-	{name: "db.lock.acquisition.timeout", description: "Maximum time to wait for conflicting entity write locks.", value: "30s", dynamic: true, validValues: "A duration (valid units: ns, us, µs, ms, s, m, h, d)."},
+	{name: "db.lock.acquisition.timeout", description: "Maximum time to wait for conflicting entity write locks. 0 means no limit.", value: "0s", dynamic: true, validValues: "A duration (valid units: ns, us, µs, ms, s, m, h, d)."},
 	{name: "db.filewatcher.enabled", value: "true", validValues: "A boolean"},
 	{name: "db.index.fulltext.default_analyzer", value: "standard-no-stop-words"},
 	{name: "db.index.fulltext.eventually_consistent", value: "false"},
@@ -170,7 +170,7 @@ func defaultSubqueryRetryTimeout() time.Duration {
 			break
 		}
 	}
-	return 30 * time.Second
+	return 0
 }
 
 func defaultSubqueryBatchStrategy() string {
@@ -188,7 +188,8 @@ func defaultSubqueryBatchStrategy() string {
 	return "NONE"
 }
 
-// LockAcquisitionTimeout returns the active timeout for entity write locks.
+// LockAcquisitionTimeout returns the active timeout for entity write locks, or 0
+// if there is none.
 func LockAcquisitionTimeout() time.Duration {
 	for index := range dbmsConfigEntries {
 		entry := &dbmsConfigEntries[index]
@@ -200,7 +201,7 @@ func LockAcquisitionTimeout() time.Duration {
 			break
 		}
 	}
-	return 30 * time.Second
+	return 0
 }
 
 var statsState = struct {

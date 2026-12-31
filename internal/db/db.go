@@ -115,7 +115,7 @@ type DB struct {
 	schemaStore    schemaStore
 	info           DatabaseInfo
 	started        time.Time
-	writeLocks     *entityWriteLocks
+	writeLocks     *writeLocks
 	planCacheMu    sync.RWMutex
 	explainedPlans map[string]struct{}
 }
@@ -213,7 +213,7 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
-	database := &DB{ds: ds, databaseName: cypher.DefaultDatabaseName, constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: &tokenCatalog{store: store, tokens: tokens}, catalog: catalog, graphType: graphType, schemaStore: store, info: info, started: time.Now(), writeLocks: newEntityWriteLocks(), explainedPlans: make(map[string]struct{})}
+	database := &DB{ds: ds, databaseName: cypher.DefaultDatabaseName, constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: &tokenCatalog{store: store, tokens: tokens}, catalog: catalog, graphType: graphType, schemaStore: store, info: info, started: time.Now(), writeLocks: newWriteLocks(), explainedPlans: make(map[string]struct{})}
 	database.readOnly.Store(readOnly)
 	return database, nil
 }
@@ -471,55 +471,21 @@ func (d *DB) transactionID(params cypher.Params) string {
 	return TransactionID(d.databaseName, "", NextTransactionNumber())
 }
 
-func (d *DB) listLocks() [][]any {
-	return d.listLocksForTransaction("")
-}
-
 // ListActiveLocks reports the entity locks that a transaction holds.
 func (d *DB) ListActiveLocks(transactionID string) [][]any {
 	if transactionID == "" {
 		return nil
 	}
-	locks := d.listLocksForTransaction(transactionID)
-	active := make([][]any, len(locks))
-	for index, lock := range locks {
-		active[index] = append([]any(nil), lock[:3]...)
+	locks := d.writeLocks.list(transactionID)
+	for i, lock := range locks {
+		locks[i] = lock[:3]
 	}
-	return active
-}
-
-func (d *DB) listLocksForTransaction(transactionID string) [][]any {
-	snapshots := d.writeLocks.snapshot()
-	rows := make([][]any, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		if transactionID != "" && snapshot.transactionID != transactionID {
-			continue
-		}
-		resourceKind, resourceID, ok := strings.Cut(snapshot.key, ":")
-		if !ok {
-			continue
-		}
-		id, err := strconv.ParseUint(resourceID, 10, 64)
-		if err != nil {
-			continue
-		}
-		resourceType := ""
-		switch resourceKind {
-		case "0":
-			resourceType = "NODE"
-		case "1":
-			resourceType = "RELATIONSHIP"
-		default:
-			continue
-		}
-		rows = append(rows, []any{"EXCLUSIVE", resourceType, int64(id), snapshot.transactionID})
-	}
-	return rows
+	return locks
 }
 
 // ListLocks returns a point-in-time view of locks currently held on this
 // database handle. It is primarily used by the Bolt procedure adapter.
-func (d *DB) ListLocks() [][]any { return d.listLocks() }
+func (d *DB) ListLocks() [][]any { return d.writeLocks.list("") }
 
 // BackupArchive creates a deterministic single-file backup container.
 func (d *DB) BackupArchive(destination string) error {

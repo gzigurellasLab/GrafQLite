@@ -1,12 +1,10 @@
 package db
 
 import (
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
@@ -30,7 +28,7 @@ func TestSingleFileListLocksReportsCurrentEntityLocks(t *testing.T) {
 
 	const transactionID = "neo4j-transaction-lock-list-test"
 	owner := newWriteLockOwner()
-	if _, err := database.writeLocks.acquireForTransaction(owner, []string{fmt.Sprintf("0:%d", nodeID)}, time.Second, transactionID); err != nil {
+	if err := database.writeLocks.acquire(owner, transactionID, locks(false, nodeLock, uint64(nodeID)), lockWait{}); err != nil {
 		t.Fatal(err)
 	}
 	want := [][]any{{"EXCLUSIVE", "NODE", nodeID, transactionID}}
@@ -46,26 +44,6 @@ func TestSingleFileListLocksReportsCurrentEntityLocks(t *testing.T) {
 	listed, err = database.Query(`CALL db.listLocks() YIELD mode, resourceType, resourceId, transactionId RETURN mode, resourceType, resourceId, transactionId`)
 	if err != nil || len(listed.Rows) != 0 {
 		t.Fatalf("db.listLocks after release rows = %#v, err=%v; want no locks", listed.Rows, err)
-	}
-}
-
-func TestListLocksFiltersMalformedAndUnsupportedResources(t *testing.T) {
-	database, err := OpenSingleFile(filepath.Join(t.TempDir(), "lock-keys.gqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-
-	const transactionID = "neo4j-transaction-mixed-locks"
-	owner := newWriteLockOwner()
-	keys := []string{"malformed", "0:not-a-number", "9:11", "1:23"}
-	if _, err := database.writeLocks.acquireForTransaction(owner, keys, time.Second, transactionID); err != nil {
-		t.Fatal(err)
-	}
-	defer database.writeLocks.release(owner)
-	want := [][]any{{"EXCLUSIVE", "RELATIONSHIP", int64(23), transactionID}}
-	if got := database.listLocks(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("filtered lock rows = %#v, want %#v", got, want)
 	}
 }
 
@@ -95,11 +73,11 @@ func TestListActiveLocksOfOneTransaction(t *testing.T) {
 	defer database.Close()
 
 	ownerOne, ownerTwo := newWriteLockOwner(), newWriteLockOwner()
-	if _, err := database.writeLocks.acquireForTransaction(ownerOne, []string{"0:7"}, time.Second, "neo4j-transaction-one"); err != nil {
+	if err := database.writeLocks.acquire(ownerOne, "neo4j-transaction-one", locks(false, nodeLock, 7), lockWait{}); err != nil {
 		t.Fatal(err)
 	}
 	defer database.writeLocks.release(ownerOne)
-	if _, err := database.writeLocks.acquireForTransaction(ownerTwo, []string{"1:9"}, time.Second, "neo4j-transaction-two"); err != nil {
+	if err := database.writeLocks.acquire(ownerTwo, "neo4j-transaction-two", locks(false, relationshipLock, 9), lockWait{}); err != nil {
 		t.Fatal(err)
 	}
 	defer database.writeLocks.release(ownerTwo)
