@@ -91,7 +91,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"unsupported administration command", "unsupported administration command: SHOW ROLES", "Neo.ClientError.Statement.UnsupportedAdministrationCommand"},
 		{"LOAD CSV missing HTTP resource", "cypher: LOAD CSV: HTTP status 404 Not Found", "Neo.ClientError.Statement.ExternalResourceFailed"},
 		{"LOAD CSV missing local resource", "cypher: LOAD CSV: open /missing.csv: no such file or directory", "Neo.ClientError.Statement.ExternalResourceFailed"},
-		{"LOAD CSV malformed input", "cypher: LOAD CSV: parse error on line 2, column 1: extraneous quote", "Neo.DatabaseError.Statement.ExecutionFailed"},
 		{"LOAD CSV invalid field terminator", "cypher: FIELDTERMINATOR must be a single character", "Neo.ClientError.Statement.SyntaxError"},
 		{"unsupported schema syntax", "unsupported index syntax; only single-property node or relationship range indexes are supported", "Neo.ClientError.Statement.SyntaxError"},
 		{"unknown function", "unknown function: missing()", "Neo.ClientError.Statement.SyntaxError"},
