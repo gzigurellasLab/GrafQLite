@@ -30,6 +30,10 @@ func arith(op string, a, b any) (any, error) {
 			a, b = b, a
 		}
 		if duration, ok := b.(DurationValue); ok && temporalTime(a) != nil {
+			if _, isDate := a.(DateValue); isDate && duration.Nanos < 0 {
+				// 24 hours without 5 milliseconds are not a day.
+				duration.Seconds, duration.Nanos = duration.Seconds-1, 0
+			}
 			if op == "-" {
 				duration = DurationValue{-duration.Months, -duration.Days, -duration.Seconds, -duration.Nanos}
 			}

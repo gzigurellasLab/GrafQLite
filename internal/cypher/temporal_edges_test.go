@@ -25,3 +25,21 @@ func TestTemporalValuesAtTheEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestDateIgnoresAnIncompleteDay(t *testing.T) {
+	g := fixture(t)
+	for sum, want := range map[string]string{
+		"- duration({hours: 24, milliseconds: -5})":           "1969-12-29",
+		"+ duration({hours: 24, milliseconds: -5})":           "1969-12-29",
+		"- duration({weeks: 1, hours: 24, milliseconds: -5})": "1969-12-22",
+		"+ duration({hours: -24, milliseconds: 5})":           "1969-12-28",
+		"- duration({hours: -24, milliseconds: 5})":           "1969-12-30",
+		"+ duration({hours: 24})":                             "1969-12-30",
+		"- duration({seconds: 1})":                            "1969-12-29",
+		"+ duration({hours: -23})":                            "1969-12-29",
+	} {
+		if got := run(t, g, "RETURN toString(date('1969-12-29') "+sum+")").Rows[0][0]; got != want {
+			t.Errorf("%s gives %v, want %s", sum, got, want)
+		}
+	}
+}
