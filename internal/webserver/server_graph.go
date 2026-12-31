@@ -102,6 +102,15 @@ func queryInt(r *http.Request, key string, fallback, max int) int {
 	return n
 }
 
+func (s *Server) graph(w http.ResponseWriter, _ *http.Request) {
+	value, err := s.snapshot()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, value)
+}
+
 func (s *Server) snapshot() (graphResponse, error) {
 	out := graphResponse{
 		Nodes:         make([]nodeResponse, 0),

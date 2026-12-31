@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"net/http"
-	"strings"
 )
 
 //go:embed static/*
@@ -14,7 +13,13 @@ var staticFiles embed.FS
 type Server struct{ db *db.DB }
 
 // NewHandler returns the web editor of a database for a loopback address.
-func NewHandler(database *db.DB) http.Handler { return localOnly(&Server{db: database}) }
+func NewHandler(database *db.DB) http.Handler {
+	server, mux := &Server{db: database}, http.NewServeMux()
+	for pattern, serve := range routes {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { serve(server, w, r) })
+	}
+	return localOnly(mux)
+}
 
 type graphResponse struct {
 	Nodes         []nodeResponse `json:"nodes"`
@@ -120,116 +125,36 @@ const (
 	maxQueryRows         = 1000
 )
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case r.URL.Path == "/":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.serveAsset(w, "index.html", "text/html; charset=utf-8")
-	case r.URL.Path == "/app.js":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.serveAsset(w, "app.js", "text/javascript; charset=utf-8")
-	case r.URL.Path == "/app.css":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.serveAsset(w, "app.css", "text/css; charset=utf-8")
-	case r.URL.Path == "/layout.worker.js":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.serveAsset(w, "layout.worker.js", "text/javascript; charset=utf-8")
-	case r.URL.Path == "/brand/grafqlite-logo-light.png":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.serveAsset(w, "brand/grafqlite-logo-light.png", "image/png")
-	case r.URL.Path == "/brand/grafqlite-logo-dark.png":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.serveAsset(w, "brand/grafqlite-logo-dark.png", "image/png")
-	case r.URL.Path == "/brand/grafqlite-logo-transparent.png":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.serveAsset(w, "brand/grafqlite-logo-transparent.png", "image/png")
-	case r.URL.Path == "/brand/grafqlite-mark.png":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.serveAsset(w, "brand/grafqlite-mark.png", "image/png")
-	case r.URL.Path == "/api/graph":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		value, err := s.snapshot()
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, value)
-	case r.URL.Path == "/api/overview":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.overview(w)
-	case r.URL.Path == "/api/schema":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.schema(w)
-	case r.URL.Path == "/api/manual":
-		s.manual(w, r)
-	case r.URL.Path == "/api/explore":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.explore(w, r)
-	case r.URL.Path == "/api/connected":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.connected(w, r)
-	case r.URL.Path == "/api/neighbors":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w)
-			return
-		}
-		s.neighbors(w, r)
-	case r.URL.Path == "/api/query":
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w)
-			return
-		}
-		s.query(w, r)
-	case r.URL.Path == "/api/nodes":
-		s.createNode(w, r)
-	case strings.HasPrefix(r.URL.Path, "/api/nodes/"):
-		s.handleNode(w, r)
-	case r.URL.Path == "/api/relationships":
-		s.createRelationship(w, r)
-	case strings.HasPrefix(r.URL.Path, "/api/relationships/"):
-		s.handleRelationship(w, r)
-	default:
-		http.NotFound(w, r)
-	}
+// routes has what the editor serves. docs/http-api.md describes those of /api.
+var routes = map[string]func(*Server, http.ResponseWriter, *http.Request){
+	"GET /{$}":                                  asset("index.html", "text/html; charset=utf-8"),
+	"GET /app.js":                               asset("app.js", "text/javascript; charset=utf-8"),
+	"GET /app.css":                              asset("app.css", "text/css; charset=utf-8"),
+	"GET /layout.worker.js":                     asset("layout.worker.js", "text/javascript; charset=utf-8"),
+	"GET /brand/grafqlite-logo-light.png":       asset("brand/grafqlite-logo-light.png", "image/png"),
+	"GET /brand/grafqlite-logo-dark.png":        asset("brand/grafqlite-logo-dark.png", "image/png"),
+	"GET /brand/grafqlite-logo-transparent.png": asset("brand/grafqlite-logo-transparent.png", "image/png"),
+	"GET /brand/grafqlite-mark.png":             asset("brand/grafqlite-mark.png", "image/png"),
+
+	"POST /api/query":                (*Server).query,
+	"GET /api/overview":              (*Server).overview,
+	"GET /api/schema":                (*Server).schema,
+	"GET /api/manual":                (*Server).readManual,
+	"PUT /api/manual":                (*Server).saveManual,
+	"GET /api/graph":                 (*Server).graph,
+	"GET /api/explore":               (*Server).explore,
+	"GET /api/connected":             (*Server).connected,
+	"GET /api/neighbors":             (*Server).neighbors,
+	"POST /api/nodes":                (*Server).createNode,
+	"PATCH /api/nodes/{id}":          (*Server).updateNode,
+	"DELETE /api/nodes/{id}":         (*Server).deleteNode,
+	"POST /api/relationships":        (*Server).createRelationship,
+	"PATCH /api/relationships/{id}":  (*Server).updateRelationship,
+	"DELETE /api/relationships/{id}": (*Server).deleteRelationship,
+}
+
+func asset(name, contentType string) func(*Server, http.ResponseWriter, *http.Request) {
+	return func(s *Server, w http.ResponseWriter, _ *http.Request) { s.serveAsset(w, name, contentType) }
 }
 
 func (s *Server) serveAsset(w http.ResponseWriter, name, contentType string) {
