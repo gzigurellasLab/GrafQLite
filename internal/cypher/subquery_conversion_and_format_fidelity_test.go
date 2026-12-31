@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentable/go-intl/datetimeformat"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -364,20 +363,6 @@ func TestFormatTemporalZoneNameFallbacks(t *testing.T) {
 	local := time.Date(2024, time.January, 2, 12, 0, 0, 0, time.Local)
 	if got := formatTemporalZoneName(local, 'v', 1); got == "" {
 		t.Fatal("local-zone fallback returned an empty display name")
-	}
-	for _, test := range []struct {
-		parts  []datetimeformat.Part
-		name   string
-		offset int
-		want   string
-	}{
-		{parts: []datetimeformat.Part{{Type: datetimeformat.PartTimeZoneName, Value: "Pacific Time"}}, name: "PST", offset: -8 * 60 * 60, want: "Pacific Time"},
-		{parts: []datetimeformat.Part{{Type: datetimeformat.PartLiteral, Value: "12"}}, name: "PST", offset: -8 * 60 * 60, want: "PST"},
-		{parts: []datetimeformat.Part{{Type: datetimeformat.PartLiteral, Value: "12"}}, offset: -8 * 60 * 60, want: "-08:00"},
-	} {
-		if got := temporalZoneNameFromParts(test.parts, test.name, test.offset); got != test.want {
-			t.Errorf("temporalZoneNameFromParts() = %q, want %q", got, test.want)
-		}
 	}
 }
 

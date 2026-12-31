@@ -1,13 +1,9 @@
 package cypher
 
 import (
-	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	gointl "github.com/agentable/go-intl"
 )
 
 // temporalPartList collects the parts of a pattern or of an optional section.
@@ -333,24 +329,26 @@ var mainZones = strings.Fields(`Africa/Abidjan Africa/Johannesburg Africa/Lagos 
 	Asia/Dubai Asia/Jerusalem Asia/Kolkata Asia/Seoul Asia/Shanghai Asia/Singapore Asia/Tokyo Australia/Sydney
 	Europe/Bucharest Europe/Moscow Europe/Paris Pacific/Auckland Pacific/Honolulu`)
 
-// zoneIDsByName adds to ids the names of all zones in winter and in summer. The
-// width is 3 for short names and 4 for long ones.
+// zoneIDsByName adds to ids the names of all zones. The width is 3 for short
+// names and 4 for long ones.
 func zoneIDsByName(width int, ids map[string]string) map[string]string {
-	zones := gointl.SupportedTimeZones()
-	sort.Strings(zones)
-	for _, id := range append(slices.Clone(mainZones), zones...) {
-		zone, err := time.LoadLocation(id)
-		if err != nil {
-			continue
+	add := func(id string, names zoneDisplayNames) {
+		all := []string{names.short, names.summerShort, names.genericShort}
+		if width == 4 {
+			all = []string{names.long, names.summerLong, names.genericLong}
 		}
-		for _, letter := range []byte("zv") {
-			for _, month := range []time.Month{time.January, time.July} {
-				name := formatTemporalZoneName(time.Date(2020, month, 15, 12, 0, 0, 0, zone), letter, max(1, width/4*4))
-				if _, found := ids[name]; !found && name[0] != '+' && name[0] != '-' {
-					ids[name] = id
-				}
+		for _, name := range all {
+			if _, found := ids[name]; !found && name != "" {
+				ids[name] = id
 			}
 		}
+	}
+	for _, id := range mainZones {
+		names, _ := displayNamesOfZone(id)
+		add(id, names)
+	}
+	for _, zone := range zoneDisplayNameList() {
+		add(zone.id, zone.zoneDisplayNames)
 	}
 	return ids
 }
