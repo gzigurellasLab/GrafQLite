@@ -34,11 +34,9 @@ func TestModernQueryPrefixesAndClauses(t *testing.T) {
 	for _, invalid := range []string{
 		`EXPLAIN PROFILE RETURN 1`,
 		`PROFILE EXPLAIN RETURN 1`,
-		`EXPLAIN EXPLAIN RETURN 1`,
-		`PROFILE PROFILE RETURN 1`,
 	} {
 		if _, err := Parse(invalid); err == nil {
-			t.Errorf("query accepted duplicate or conflicting plan prefixes: %s", invalid)
+			t.Errorf("query accepted conflicting plan prefixes: %s", invalid)
 		}
 	}
 

@@ -96,7 +96,7 @@ func numberOfRows(ctx *EvalCtx, rows []row, b rowBound) (int, error) {
 	}
 	switch value := value.(type) {
 	case nil:
-		return 0, typeError("%s: expected an integer, but got null", b.keyword)
+		return 0, wrongValueType(nil, "INTEGER or FLOAT", "Expected a numeric value for %s, but got null", b.keyword)
 	case int64:
 		if value >= 0 {
 			return int(value), nil
