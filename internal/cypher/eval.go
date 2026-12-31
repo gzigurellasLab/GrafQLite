@@ -1005,17 +1005,13 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		matched := valueMatchesCypherType(value, v.Type)
+		matched := v.Type.matches(value)
 		if v.Not {
 			matched = !matched
 		}
 		return matched, nil
 	}
 	return nil, fmt.Errorf("cypher: unknown expression type %T", e)
-}
-
-func valueMatchesCypherType(value any, typ string) bool {
-	return matchesCypherType(value, typ)
 }
 
 func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
@@ -1306,9 +1302,9 @@ func evalCaseComparator(operand any, operandExpr Expr, comparison CaseComparator
 	case "IS NOT NULL":
 		return operand != nil, nil
 	case "IS TYPED":
-		return matchesCypherType(operand, comparison.Type), nil
+		return comparison.Type.matches(operand), nil
 	case "IS NOT TYPED":
-		return !matchesCypherType(operand, comparison.Type), nil
+		return !comparison.Type.matches(operand), nil
 	case "IS LABELED", "IS NOT LABELED":
 		var labels []string
 		switch entity := operand.(type) {

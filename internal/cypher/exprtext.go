@@ -178,7 +178,7 @@ func exprText(e Expr) string {
 		if v.Not {
 			not = " NOT"
 		}
-		return "(" + exprText(v.Value) + " IS" + not + " :: " + v.Type + ")"
+		return "(" + exprText(v.Value) + " IS" + not + " :: " + v.Type.String() + ")"
 	case LabeledExpr:
 		not := ""
 		if v.Not {
@@ -202,7 +202,7 @@ func caseComparatorText(comparison CaseComparator) string {
 	case "IS NULL", "IS NOT NULL":
 		return comparison.Op
 	case "IS TYPED", "IS NOT TYPED":
-		return comparison.Op + " " + comparison.Type
+		return comparison.Op + " " + comparison.Type.String()
 	case "IS LABELED", "IS NOT LABELED":
 		return comparison.Op + " " + labelExprText(*comparison.Labeled)
 	case "IS NORMALIZED", "IS NOT NORMALIZED":

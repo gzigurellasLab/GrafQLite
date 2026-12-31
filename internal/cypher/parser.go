@@ -12,8 +12,9 @@ type parser struct {
 	src                     string
 	insertMode              bool
 	written                 *writtenPattern // in the patterns of CREATE, INSERT and MERGE
-	labelsOfIs              int             // the first of several labels after IS in SET or REMOVE
-	wrongParameterMap       error           // the first parameter with properties in a pattern that is not of CREATE
+	inTypePredicate         bool
+	labelsOfIs              int   // the first of several labels after IS in SET or REMOVE
+	wrongParameterMap       error // the first parameter with properties in a pattern that is not of CREATE
 	requiresCypher25        bool
 	stopAtColon             bool
 	textKeys                bool // a map can have texts as keys, as in {'a b': 1}

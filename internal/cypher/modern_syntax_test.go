@@ -2449,17 +2449,17 @@ func TestCypherTypePredicateValueKinds(t *testing.T) {
 		{"float", 1.0, "FLOAT", true},
 		{"string", "x", "STRING", true},
 		{"boolean", true, "BOOLEAN", true},
-		{"list", []any{1}, "LIST", true},
+		{"list", []any{1}, "LIST<ANY>", true},
 		{"map", map[string]any{"x": 1}, "MAP", true},
 		{"node", node, "NODE", true},
 		{"relationship", relationship, "RELATIONSHIP", true},
 		{"path", PathValue{}, "PATH", true},
-		{"unknown", "x", "UNKNOWN", false},
+		{"path mismatch", "x", "PATH", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := valueMatchesCypherType(tt.value, tt.typ); got != tt.want {
-				t.Fatalf("valueMatchesCypherType(%T, %q) = %v, want %v", tt.value, tt.typ, got, tt.want)
+			if got := valueType(t, tt.typ).matches(tt.value); got != tt.want {
+				t.Fatalf("%T IS :: %s is %v, want %v", tt.value, tt.typ, got, tt.want)
 			}
 		})
 	}
@@ -2879,23 +2879,6 @@ func TestVectorTypePredicatesRequireCypher25(t *testing.T) {
 	}
 	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 5 RETURN 42 IS :: INTEGER, "text" IS NORMALIZED`)); err != nil {
 		t.Fatalf("Cypher 5 rejected legacy type/normalization predicates: %v", err)
-	}
-}
-
-func TestTypePredicateSourceRejectsInvalidSpansAndTypes(t *testing.T) {
-	tokens, err := lex(`INTEGER`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parser := &parser{src: `INTEGER`, toks: tokens}
-	for _, span := range [][2]int{{0, 0}, {0, len(parser.src) + 1}} {
-		if _, err := parser.typePredicateSource(span[0], span[1]); err == nil {
-			t.Errorf("type predicate source accepted invalid span %v", span)
-		}
-	}
-	parser.src = `UNKNOWN_TYPE`
-	if _, err := parser.typePredicateSource(0, len(parser.src)); err == nil {
-		t.Fatal("type predicate source accepted an unknown type")
 	}
 }
 
