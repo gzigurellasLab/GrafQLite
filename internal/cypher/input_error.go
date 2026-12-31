@@ -200,7 +200,7 @@ func wrongInputAt(offset int, input, expected string) *placedError {
 func (p *parser) joinExpected(words []string) string {
 	words = slices.Clone(words)
 	slices.SortFunc(words, func(a, b string) int {
-		return cmp.Or(cmp.Compare(p.expectedRank(a), p.expectedRank(b)), cmp.Compare(sortedWord(a), sortedWord(b)), cmp.Compare(a, b))
+		return cmp.Or(cmp.Compare(p.expectedRank(a), p.expectedRank(b)), cmp.Compare(sortedWord(a), sortedWord(b)), cmp.Compare(strings.Count(a, " "), strings.Count(b, " ")), cmp.Compare(a, b))
 	})
 	words = slices.Compact(words)
 	last := len(words) - 1

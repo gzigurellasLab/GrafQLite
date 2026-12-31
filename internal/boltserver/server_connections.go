@@ -477,6 +477,10 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		}
 		if !q.Explain {
 			if cypher.IsCommandPlaceholder(q) {
+				version, _ := params[cypher.CypherVersionParam].(string)
+				if err := cypher.ShowCommandError(query, version); err != nil {
+					return nil, err
+				}
 				return nil, fmt.Errorf("this command is not supported in an explicit transaction")
 			}
 			if cypher.HasWrite(q) {

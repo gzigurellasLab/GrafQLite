@@ -1578,7 +1578,7 @@ func (s *Server) showSettings(requester *connState, trimmed string, params cyphe
 	if rest != "" {
 		projected, handled, err := s.showPipelineWithSelectedDatabase(requester, "SHOW SETTINGS "+rest, "SHOW SETTINGS YIELD ", result, params)
 		if !handled {
-			return nil, true, fmt.Errorf("invalid SHOW SETTINGS YIELD clause")
+			return nil, true, db.ShowError(trimmed, params)
 		}
 		return projected, true, err
 	}
