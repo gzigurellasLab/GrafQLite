@@ -85,6 +85,46 @@ func alreadyDeclared(at sourceOffset, name string) error {
 	return errorAt(at, "42N59", []any{name}, fmt.Sprintf("Variable `%s` already declared", name))
 }
 
+// declareAgain is the error about a new variable with the name of a variable
+// that the scope clause of the subquery imports.
+func (s *semScope) declareAgain(at sourceOffset, name string) error {
+	if _, imported := s.imported[name]; !imported {
+		return nil
+	}
+	return errorAt(at, "42N07", []any{name}, fmt.Sprintf("The variable `%s` is shadowing a variable with the same name from the outer scope and needs to be renamed", name))
+}
+
+// checkNew checks that the rows do not have a variable yet.
+func (s *semScope) checkNew(at sourceOffset, name string) error {
+	if !s.has(name) {
+		return nil
+	}
+	if err := s.declareAgain(at, name); err != nil {
+		return err
+	}
+	return alreadyDeclared(at, name)
+}
+
+// checkSubqueryColumn checks that the outer rows do not have a column that a
+// CALL subquery returns.
+func (s *semScope) checkSubqueryColumn(subquery SubqueryClause, name string) error {
+	if !s.has(name) {
+		return nil
+	}
+	at := subquery.unionAt
+	if returned, ok := subquery.Clauses[len(subquery.Clauses)-1].(ReturnClause); ok && at == 0 {
+		for _, item := range returned.Items {
+			if colName(item) == name {
+				at = item.aliasAt
+			}
+		}
+	}
+	if err := s.declareAgain(at, name); err != nil {
+		return err
+	}
+	return errorAt(at, "42N07", []any{name}, fmt.Sprintf("Variable `%s` already declared in outer scope", name))
+}
+
 func listOfColumns(names []string, quote string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {

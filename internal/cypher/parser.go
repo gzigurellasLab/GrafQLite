@@ -734,7 +734,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
-		return UnwindClause{Expr: e, As: v}, nil
+		return UnwindClause{Expr: e, As: v, asAt: p.sourceOffset(p.pos - 1)}, nil
 	case p.atKw("use"):
 		p.pos++
 		e, err := p.parseExpr()
@@ -759,6 +759,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
+		at := p.sourceOffset(p.pos - 1)
 		if err := p.expectKw("in"); err != nil {
 			return nil, err
 		}
@@ -766,7 +767,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ForClause{Var: v, List: e}, nil
+		return ForClause{Var: v, varAt: at, List: e}, nil
 	case p.atKw("filter"):
 		p.pos++
 		p.requiresCypher25 = true
@@ -1434,6 +1435,7 @@ func (p *parser) parseLetItems() ([]ReturnItem, error) {
 		if err != nil {
 			return nil, err
 		}
+		at := p.sourceOffset(p.pos - 1)
 		if _, err := p.expect(tEq, "'='"); err != nil {
 			return nil, err
 		}
@@ -1441,7 +1443,7 @@ func (p *parser) parseLetItems() ([]ReturnItem, error) {
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, ReturnItem{Expr: e, Alias: name})
+		items = append(items, ReturnItem{Expr: e, Alias: name, aliasAt: at})
 		if !p.at(tComma) {
 			return items, nil
 		}
@@ -1487,6 +1489,7 @@ func (p *parser) parseLoadCSV() (Clause, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.asAt = p.sourceOffset(p.pos - 1)
 	if c.FieldTerminator == nil && p.atKw("fieldterminator") {
 		p.pos++
 		c.FieldTerminator, err = p.parseExpr()

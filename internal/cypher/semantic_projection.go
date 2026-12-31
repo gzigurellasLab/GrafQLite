@@ -104,6 +104,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 		p = withStarItems(p, names)
 	}
 	seen := map[string]sourceOffset{} // the first item of each column
+	var redeclared error              // reported after other errors of the items
 	next := childSemScope(s)
 	for name, value := range s.imported {
 		next.vars[name] = value
@@ -137,11 +138,8 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 			}
 			seen[column] = it.at
 		} else {
-			if _, imported := s.imported[name]; imported && !isReturn {
-				variable, isSameVariable := it.Expr.(VarExpr)
-				if !isSameVariable || variable.Name != name {
-					return fmt.Errorf("cypher: scope-clause variable %q cannot be redeclared", name)
-				}
+			if variable, ok := it.Expr.(VarExpr); redeclared == nil && !isReturn && (!ok || variable.Name != name) {
+				redeclared = s.declareAgain(it.aliasAt, name)
 			}
 			if first, ok := seen[name]; ok {
 				return duplicateColumnError(s, first, it.aliasAt)
@@ -158,6 +156,9 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 			}
 			next.vars[name] = variable
 		}
+	}
+	if redeclared != nil {
+		return redeclared
 	}
 	if err := checkGrouping(s, p, groupKeys); err != nil {
 		return err

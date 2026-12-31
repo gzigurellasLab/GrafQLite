@@ -235,8 +235,8 @@ func analyzeClause(s *semScope, c Clause) error {
 		if err := checkExpr(s, v.Expr); err != nil {
 			return err
 		}
-		if _, imported := s.imported[v.As]; imported {
-			return fmt.Errorf("cypher: scope-clause variable %q cannot be redeclared", v.As)
+		if err := s.declareAgain(v.asAt, v.As); err != nil {
+			return err
 		}
 		s.vars[v.As] = semVar{kind: "value", cypherType: iteratedType(s, v.Expr)}
 	case UseClause:
@@ -262,8 +262,8 @@ func analyzeClause(s *semScope, c Clause) error {
 				}
 			}
 		}
-		if _, imported := s.imported[v.As]; imported {
-			return fmt.Errorf("cypher: scope-clause variable %q cannot be redeclared", v.As)
+		if err := s.declareAgain(v.asAt, v.As); err != nil {
+			return err
 		}
 		csvType := "LIST<STRING>"
 		if v.WithHeaders {
@@ -276,11 +276,11 @@ func analyzeClause(s *semScope, c Clause) error {
 			if err := checkExpr(s, item.Expr); err != nil {
 				return err
 			}
-			if _, exists := s.vars[item.Alias]; exists {
-				return alreadyDeclared(0, item.Alias)
+			if err := s.checkNew(item.aliasAt, item.Alias); err != nil {
+				return err
 			}
 			if _, duplicate := bindings[item.Alias]; duplicate {
-				return alreadyDeclared(0, item.Alias)
+				return duplicateColumnError(s, item.aliasAt, item.aliasAt)
 			}
 			bindings[item.Alias] = semVar{kind: "value", cypherType: inferStaticCypherType(s, item.Expr)}
 		}
@@ -291,8 +291,8 @@ func analyzeClause(s *semScope, c Clause) error {
 		if err := checkExpr(s, v.List); err != nil {
 			return err
 		}
-		if _, imported := s.imported[v.Var]; imported {
-			return fmt.Errorf("cypher: scope-clause variable %q cannot be redeclared", v.Var)
+		if err := s.declareAgain(v.varAt, v.Var); err != nil {
+			return err
 		}
 		s.vars[v.Var] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.List)}
 	case FilterClause:
@@ -456,12 +456,12 @@ func analyzeClause(s *semScope, c Clause) error {
 			exposed = names
 		}
 		for i, n := range exposed {
-			if _, bound := s.vars[n]; bound {
-				at := v.at
-				if i < len(v.Yields) {
-					at = v.Yields[i].variableAt
-				}
-				return alreadyDeclared(at, n)
+			at := v.at
+			if i < len(v.Yields) {
+				at = v.Yields[i].variableAt
+			}
+			if err := s.checkNew(at, n); err != nil {
+				return err
 			}
 			s.vars[n] = semVar{kind: "value", cypherType: types[n]}
 		}
@@ -501,12 +501,12 @@ func analyzeClause(s *semScope, c Clause) error {
 			if effectiveMode == "FAIL" && !transactionalReportStatusAllowed(v.OnError) {
 				return fmt.Errorf("cypher: REPORT STATUS can only be used when errors continue or break")
 			}
-			if s.has(v.ReportStatus) {
-				return alreadyDeclared(0, v.ReportStatus)
+			if err := s.checkNew(v.reportStatusAt, v.ReportStatus); err != nil {
+				return err
 			}
 			for _, output := range subqueryOutputNames(v.Clauses) {
 				if output == v.ReportStatus {
-					return alreadyDeclared(0, v.ReportStatus)
+					return alreadyDeclared(v.reportStatusAt, v.ReportStatus)
 				}
 			}
 		}
@@ -546,7 +546,7 @@ func analyzeClause(s *semScope, c Clause) error {
 				inner.imported[name] = value
 			}
 		} else if with, ok := importingWith(v.Clauses, s.vars); ok {
-			if err := checkImportingWith(with); err != nil {
+			if err := checkImportingWith(v.Clauses); err != nil {
 				return err
 			}
 			// Legacy CALL { ... } imports outer variables only through an
@@ -572,8 +572,8 @@ func analyzeClause(s *semScope, c Clause) error {
 			return err
 		}
 		for _, name := range subqueryOutputNames(v.Clauses) {
-			if _, bound := s.vars[name]; bound {
-				return alreadyDeclared(0, name)
+			if err := s.checkSubqueryColumn(v, name); err != nil {
+				return err
 			}
 			s.vars[name] = subqueryColumn(inner, name)
 		}
@@ -1281,7 +1281,7 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 		}
 		if p.PathVar != "" {
 			if s.has(p.PathVar) {
-				return wrongVariable(p.PathVar, lastUse)
+				return s.wrongPathVariable(p.PathVar)
 			}
 			s.vars[p.PathVar] = semVar{kind: "path"}
 		}
@@ -1292,7 +1292,7 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 	}
 	if p.SubpathVar != "" {
 		if s.has(p.SubpathVar) || declared[p.SubpathVar] {
-			return wrongVariable(p.SubpathVar, lastUse)
+			return s.wrongPathVariable(p.SubpathVar)
 		}
 		for _, element := range p.Elements {
 			switch value := element.(type) {
@@ -1454,7 +1454,7 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 	}
 	if p.PathVar != "" {
 		if s.has(p.PathVar) {
-			return wrongVariable(p.PathVar, lastUse)
+			return s.wrongPathVariable(p.PathVar)
 		}
 		s.vars[p.PathVar] = semVar{kind: "path"}
 	}

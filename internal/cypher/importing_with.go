@@ -1,23 +1,32 @@
 package cypher
 
 import (
-	"fmt"
 	"slices"
+	"strings"
 )
 
 // firstWith returns the WITH at the start of a subquery, after USE or not. In
 // a CALL without a scope clause it imports variables.
 func firstWith(clauses []Clause) (WithClause, bool) {
-	if len(clauses) > 0 {
-		if _, use := clauses[0].(UseClause); use {
-			clauses = clauses[1:]
+	if at := firstWithAt(clauses); at >= 0 {
+		return clauses[at].(WithClause), true
+	}
+	return WithClause{}, false
+}
+
+func firstWithAt(clauses []Clause) int {
+	for i, clause := range clauses[:min(2, len(clauses))] {
+		switch clause.(type) {
+		case WithClause:
+			return i
+		case UseClause:
+			if i == 0 {
+				continue
+			}
 		}
+		break
 	}
-	if len(clauses) == 0 {
-		return WithClause{}, false
-	}
-	with, ok := clauses[0].(WithClause)
-	return with, ok
+	return -1
 }
 
 // importingWith returns the WITH that imports variables, which is one with a
@@ -27,36 +36,39 @@ func importingWith(clauses []Clause, outer map[string]semVar) (WithClause, bool)
 	if !ok || with.Star {
 		return with, ok
 	}
-	return with, slices.ContainsFunc(with.expressions(), func(expression Expr) bool {
-		return slices.ContainsFunc(exprVars(expression), func(name string) bool {
+	return with, slices.ContainsFunc(with.Items, func(item ReturnItem) bool {
+		return slices.ContainsFunc(exprVars(item.Expr), func(name string) bool {
 			_, exists := outer[name]
 			return exists
 		})
 	})
 }
 
-// expressions returns the expressions of a projection and of its subclauses.
-func (p Projection) expressions() []Expr {
-	expressions := []Expr{p.Skip, p.Limit, p.Where}
-	for _, item := range p.Items {
-		expressions = append(expressions, item.Expr)
-	}
-	if p.Order != nil {
-		for _, item := range p.Order.Items {
-			expressions = append(expressions, item.Expr)
-		}
-	}
-	return expressions
-}
-
-func checkImportingWith(with WithClause) error {
-	p := with.Projection
-	if p.Distinct || p.Where != nil || p.Order != nil || p.Skip != nil || p.Limit != nil {
-		return fmt.Errorf("cypher: importing WITH in a CALL subquery can contain only direct variable references")
+// checkImportingWith checks the importing WITH at the start of a subquery.
+func checkImportingWith(clauses []Clause) error {
+	at := firstWithAt(clauses)
+	p := clauses[at].(WithClause).Projection
+	wrong := func(what, message string) error {
+		return misplacedClause(&clauses[at], "42I28", []any{what}, "Importing WITH should consist only of simple references to outside variables. "+message)
 	}
 	for _, item := range p.Items {
 		if variable, ok := item.Expr.(VarExpr); !ok || item.Alias != "" && item.Alias != variable.Name {
-			return fmt.Errorf("cypher: importing WITH in a CALL subquery can contain only direct variable references")
+			what := exprText(item.Expr)
+			if _, ok := item.Expr.(BinExpr); ok {
+				what = strings.TrimSuffix(strings.TrimPrefix(what, "("), ")")
+			}
+			if item.Alias != "" {
+				what += " AS " + item.Alias
+			}
+			return wrong(what, "Aliasing or expressions are not supported.")
+		}
+	}
+	for _, subclause := range []struct {
+		name string
+		used bool
+	}{{"DISTINCT", p.Distinct}, {"ORDER BY", p.Order != nil}, {"WHERE", p.Where != nil}, {"SKIP", p.Skip != nil}, {"LIMIT", p.Limit != nil}} {
+		if subclause.used {
+			return wrong(subclause.name, subclause.name+" is not allowed.")
 		}
 	}
 	return nil
