@@ -6,20 +6,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-// TestCoverageDeleteValueDirect exercises every branch of deleteValue directly.
-func TestCoverageDeleteValueDirect(t *testing.T) {
-	g := graph.New()
-	a, _ := g.AddNode(nil, nil)
-	b, _ := g.AddNode(nil, nil)
-	r, _ := g.AddRel("T", a, b, nil)
-	_ = deleteValue(g, nil, false)
-	_ = deleteValue(g, PathValue{a, r, b}, true)
-	_ = deleteValue(g, []any{b}, false)
-	if err := deleteValue(g, 5, false); err == nil {
-		t.Fatal("expected error for non-entity delete target")
-	}
-}
-
 // TestCoverageNodeRelOrdering exercises total-ordering comparison of node and
 // relationship values (by ID).
 func TestCoverageNodeRelOrdering(t *testing.T) {

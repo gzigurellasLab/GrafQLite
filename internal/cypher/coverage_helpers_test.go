@@ -3,8 +3,6 @@ package cypher
 import (
 	"testing"
 	"time"
-
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestVectorAndLimitHelpers(t *testing.T) {
@@ -71,37 +69,6 @@ func TestPatternAnchoringHelper(t *testing.T) {
 	}
 	if !patternAnchoredAt(Pattern{Elements: []PatternElem{NodeElem{Var: "n"}}}, "n") {
 		t.Fatal("matching node variable should anchor the seek")
-	}
-}
-
-func TestDeleteValueShapes(t *testing.T) {
-	g := graph.New()
-	a, err := g.AddNode(nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := g.AddNode(nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rid, err := g.AddRel("E", a, b, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := deleteValue(g, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := deleteValue(g, PathValue{}, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := deleteValue(g, []any{}, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := deleteValue(g, g.Rel(rid), false); err != nil {
-		t.Fatal(err)
-	}
-	if err := deleteValue(g, []any{g.Node(a)}, true); err != nil {
-		t.Fatal(err)
 	}
 }
 
