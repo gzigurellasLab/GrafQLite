@@ -2,11 +2,13 @@ package cypher
 
 import (
 	"fmt"
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	"github.com/gzigurellasLab/GrafQLite/internal/vectordb"
 	"math"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/vectordb"
 )
 
 // --- built-in procedures ----------------------------------------------------------
@@ -127,37 +129,46 @@ func maximumInnerProductScore(dot float32) float64 {
 	return float64(dot + 1)
 }
 
-func setVectorPropertyProcedure(tx *Tx, args []any, node bool, procedure string) ([][]any, error) {
-	if len(args) != 3 {
-		return nil, fmt.Errorf("%s: expected entity, property name and vector", procedure)
-	}
-	property, ok := args[1].(string)
-	if !ok || strings.TrimSpace(property) == "" {
-		return nil, fmt.Errorf("%s: property name must be a non-empty string", procedure)
-	}
-	vector, ok := toFloat32Vec(args[2])
-	if !ok || len(vector) == 0 {
-		return nil, fmt.Errorf("%s: vector must be a non-empty numeric list", procedure)
-	}
-	stored := graph.Float32List(vector)
-	if node {
-		entity, valid := args[0].(*graph.Node)
-		if !valid || entity == nil || entity.Deleted {
-			return nil, fmt.Errorf("%s: first argument must be a live node", procedure)
+// setVectorPropertyProcedure checks the arguments in the order of Neo4j.
+func setVectorPropertyProcedure(tx *Tx, args []any, entity, procedure string) ([][]any, error) {
+	call := callOfIndexProcedure(procedure, tx)
+	for i, argument := range []string{entity, "key", "vector"} {
+		if args[i] == nil {
+			return nil, call.exception(javaNullPointer + "'" + argument + "' must not be null")
 		}
-		if err := tx.SetNodeProp(entity.ID, property, stored); err != nil {
-			return nil, fmt.Errorf("%s: %w", procedure, err)
+	}
+	coordinates, isList := queriedCoordinates(args[2])
+	if !isList {
+		return nil, call.exception(javaIllegalArgument + "'vector' must be a non-null numerical array")
+	}
+	vector, finite := toFloat32Vec(args[2])
+	infinite := slices.ContainsFunc(vector, func(number float32) bool { return math.IsInf(float64(number), 0) || math.IsNaN(float64(number)) })
+	if !finite || infinite || len(vector) == 0 {
+		return nil, call.notFinite("Vector must only contain finite values", coordinates)
+	}
+	property := args[1].(string)
+	if !validTokenName(property) {
+		return nil, call.exception("org.neo4j.internal.kernel.api.exceptions.schema.IllegalTokenNameException: " + invalidTokenName("'"+property+"'"))
+	}
+	unknown := func(id uint64) error {
+		return call.exception(fmt.Sprintf("org.neo4j.internal.kernel.api.exceptions.EntityNotFoundException: Unable to load %s %d.", strings.ToUpper(entity), id))
+	}
+	var err error
+	switch entity := args[0].(type) {
+	case *graph.Node:
+		if entity.Deleted {
+			return nil, unknown(entity.ID)
 		}
-		if property == nodeVectorProp {
+		if err = tx.SetNodeProp(entity.ID, property, graph.Float32List(vector)); err == nil && property == nodeVectorProp {
 			syncNodeVector(tx.g, entity.ID)
 		}
-		return nil, nil
+	case *graph.Relationship:
+		if entity.Deleted {
+			return nil, unknown(entity.ID)
+		}
+		err = tx.SetRelProp(entity.ID, property, graph.Float32List(vector))
 	}
-	entity, valid := args[0].(*graph.Relationship)
-	if !valid || entity == nil || entity.Deleted {
-		return nil, fmt.Errorf("%s: first argument must be a live relationship", procedure)
-	}
-	if err := tx.SetRelProp(entity.ID, property, stored); err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", procedure, err)
 	}
 	return nil, nil

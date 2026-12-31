@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
@@ -42,6 +43,30 @@ func (p indexProcedure) fail(exception string, later *IndexError) error {
 		return &IndexError{later.Code, later.Message, status}
 	}
 	return &IndexError{"Neo.ClientError.Procedure.ProcedureCallFailed", "Failed to invoke procedure `" + p.name + "`: Caused by: " + exception, status}
+}
+
+// exception returns an error that all versions show as an exception.
+func (p indexProcedure) exception(text string) error { return p.fail(text, &IndexError{}) }
+
+// notFinite returns the error for a vector with other values than numbers.
+func (p indexProcedure) notFinite(message string, coordinates []any) error {
+	text := ValueText(coordinates)
+	return p.fail(javaIllegalArgument+message+". Provided: SequenceValueVectorCandidate[sequence="+text+"]",
+		&IndexError{argumentErrorCode, message + ". Provided: " + text, gqlstatus.New("22NBG", OptionValueText(coordinates))})
+}
+
+// findIndex returns an error if the database has no index with the name.
+func findIndex(tx *Tx, name any, procedure string) error {
+	names, _ := tx.ContextValue("__gql.indexNames")
+	indexes, _ := names.([]string)
+	if name, _ := name.(string); slices.Contains(indexes, name) {
+		return nil
+	}
+	text := "null"
+	if name != nil {
+		text = name.(string)
+	}
+	return &IndexError{indexNotFoundCode, "No such index '" + text + "'", gqlstatus.New("22N69", text).Because("52N02", procedure)}
 }
 
 // vectorQuery is the query of a vector index by a procedure.

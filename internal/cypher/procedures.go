@@ -3,11 +3,14 @@ package cypher
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // dbmsConfigEntry is the stable, read-only configuration surface exposed by
@@ -293,9 +296,34 @@ func statsTokens(tx *Tx) map[string]any {
 	return map[string]any{"relationshipTypes": tx.Types(), "propertyKeys": propertyKeys, "labels": tx.Labels()}
 }
 
-func statsSection(section string) (string, bool) {
-	section = strings.ToUpper(strings.TrimSpace(section))
-	return section, section == "GRAPH COUNTS" || section == "TOKENS" || section == "QUERIES" || section == "META"
+// statsSection returns the name of a section of statistics as Neo4j writes it.
+func statsSection(section any, procedure string) (string, error) {
+	text, given := section.(string)
+	if !given {
+		return "", indexProcedure{name: procedure}.exception(javaNullPointer + "'section' must not be null")
+	}
+	name := strings.ToUpper(strings.TrimSpace(text))
+	if !slices.Contains([]string{"GRAPH COUNTS", "TOKENS", "QUERIES", "META"}, name) {
+		return "", unknownStatsSection(text, procedure)
+	}
+	return name, nil
+}
+
+// collectedStatsSection is statsSection for the procedures that take only
+// QUERIES.
+func collectedStatsSection(section any, procedure string) (string, error) {
+	name, err := statsSection(section, procedure)
+	switch {
+	case err != nil || name == "QUERIES":
+		return name, err
+	case name == "META":
+		return "", unknownStatsSection(name, procedure)
+	}
+	return "", &IndexError{invalidArgumentsCode, "Section '" + name + "' does not have to be explicitly collected, it can always be directly retrieved.", gqlstatus.New("52N37", procedure)}
+}
+
+func unknownStatsSection(name, procedure string) error {
+	return &IndexError{invalidArgumentsCode, "Unknown section '" + name + "', known sections are [GRAPH COUNTS, TOKENS, QUERIES]", gqlstatus.New("52N37", procedure)}
 }
 
 func dbmsConfigRows(search string) [][]any {

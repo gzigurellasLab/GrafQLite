@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // explainSchemaCommand describes a schema command that EXPLAIN does not run.
@@ -188,6 +190,10 @@ func OptionValueText(value any) string {
 			entries = append(entries, key+": "+OptionValueText(v[key]))
 		}
 		return "{" + strings.Join(entries, ", ") + "}"
+	case *graph.Node:
+		return fmt.Sprintf("(%d)", v.ID)
+	case *graph.Relationship:
+		return fmt.Sprintf("-[%d]-", v.ID)
 	default:
 		return fmt.Sprint(v)
 	}

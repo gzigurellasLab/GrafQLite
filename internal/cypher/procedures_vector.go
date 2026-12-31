@@ -48,7 +48,7 @@ func registerVectorBuiltinsLocked() {
 		PreflightSafe: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			return setVectorPropertyProcedure(tx, args, true, "db.create.setNodeVectorProperty")
+			return setVectorPropertyProcedure(tx, args, "node", "db.create.setNodeVectorProperty")
 		},
 	})
 	storeUnlocked(&Procedure{
@@ -63,7 +63,7 @@ func registerVectorBuiltinsLocked() {
 		PreflightSafe: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			return setVectorPropertyProcedure(tx, args, false, "db.create.setRelationshipVectorProperty")
+			return setVectorPropertyProcedure(tx, args, "relationship", "db.create.setRelationshipVectorProperty")
 		},
 	})
 	storeUnlocked(&Procedure{
@@ -80,7 +80,7 @@ func registerVectorBuiltinsLocked() {
 		PreflightSafe: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			if _, err := setVectorPropertyProcedure(tx, args, true, "db.create.setVectorProperty"); err != nil {
+			if _, err := setVectorPropertyProcedure(tx, args, "node", "db.create.setVectorProperty"); err != nil {
 				return nil, err
 			}
 			return [][]any{{tx.Node(args[0].(*graph.Node).ID)}}, nil

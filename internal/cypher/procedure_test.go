@@ -449,9 +449,6 @@ func TestOperationalBuiltinsAndExplicitEmptyArgs(t *testing.T) {
 	if _, err := ExecParams(g, mustParse(t, `CALL db.awaitIndexes()`), nil); err != nil {
 		t.Fatalf("db.awaitIndexes() = %v", err)
 	}
-	if _, err := ExecParams(g, mustParse(t, `CALL db.awaitIndex('missing', 0)`), nil); err != nil {
-		t.Fatalf("db.awaitIndex() = %v", err)
-	}
 	config := run(t, g, `CALL dbms.listConfig('db.checkpoint') YIELD name, value, dynamic RETURN name, value, dynamic ORDER BY name`)
 	if config.RowCount() != 6 || config.Rows[0][0] != "db.checkpoint" || config.Rows[0][1] != "PERIODIC" {
 		t.Fatalf("dbms.listConfig() = %v, want six checkpoint configuration rows", config.Rows)
