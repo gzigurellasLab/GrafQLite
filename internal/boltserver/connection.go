@@ -552,10 +552,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "expected") || strings.Contains(msg, "unexpected") || strings.Contains(msg, "malformed") || strings.Contains(msg, "invalid type predicate") || strings.Contains(msg, "unknown function") || strings.Contains(msg, "takes exactly") || strings.Contains(msg, "sum/avg require numeric values") || strings.Contains(msg, "unsupported index syntax") || strings.Contains(msg, "unsupported point index syntax") || strings.Contains(msg, "only single property point indexes are supported") || strings.Contains(msg, "unsupported constraint syntax") || strings.Contains(msg, "unsupported full-text index syntax") || strings.Contains(msg, "unsupported vector index syntax"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "batch size expression cannot reference variables"):
-		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "retry duration expression cannot reference variables"):
-		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "not defined"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "semantic") || strings.Contains(msg, "cannot use"):

@@ -368,37 +368,37 @@ func validateLocalTransactionalUseTargets(params Params, c SubqueryClause, rows 
 }
 
 func execTransactionalSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row, error) {
-	if len(rows) == 0 {
-		return nil, nil
-	}
 	ctx := NewEvalCtx(g, p)
 	batchSize := 1000
 	retryDuration := defaultSubqueryRetryTimeout()
 	if c.BatchSize != nil {
-		value, err := evalExpr(rows[0], ctx, c.BatchSize)
+		value, err := evalExpr(row{}, ctx, c.BatchSize)
 		if err != nil {
 			return nil, err
 		}
 		n, ok := value.(int64)
 		if !ok || n <= 0 || uint64(n) > uint64(int(^uint(0)>>1)) {
-			return nil, fmt.Errorf("cypher: transaction batch size must be a positive integer")
+			return nil, wrongOptionValue("OF ... ROWS", value, 1, " Must be a positive integer.")
 		}
 		batchSize = int(n)
 	}
 	if c.OnError == "RETRY" && c.RetryFor != nil {
-		value, err := evalExpr(rows[0], ctx, c.RetryFor)
+		value, err := evalExpr(row{}, ctx, c.RetryFor)
 		if err != nil {
 			return nil, err
 		}
 		seconds, ok := numericFloat(value)
 		if !ok {
-			return nil, fmt.Errorf("cypher: retry duration must be a non-negative number of seconds")
+			return nil, wrongOptionValue("FOR ... SECONDS", value, 0, "")
 		}
 		var valid bool
 		retryDuration, valid = subqueryRetryDuration(seconds)
 		if !valid {
-			return nil, fmt.Errorf("cypher: retry duration must be a non-negative number of seconds")
+			return nil, wrongOptionValue("FOR ... SECONDS", value, 0, "")
 		}
+	}
+	if len(rows) == 0 {
+		return nil, nil
 	}
 
 	columns := subqueryOutputNames(c.Clauses)
@@ -1397,15 +1397,12 @@ func transactionConcurrencyLimit(g *graph.Graph, p Params, c SubqueryClause, bat
 			return 0, err
 		}
 		n, ok := value.(int64)
-		if !ok || n == 0 {
-			return 0, fmt.Errorf("cypher: transaction concurrency must be a non-zero integer")
+		if !ok {
+			return 0, wrongOptionValue("IN ... CONCURRENT", value, 1, " Must be a positive integer.")
 		}
-		if n < 0 {
-			if _, parameterized := c.Concurrency.(ParamExpr); !parameterized {
-				return 0, fmt.Errorf("cypher: negative transaction concurrency must be supplied as a parameter")
-			}
+		if n <= 0 {
 			// Avoid negating MinInt64, which overflows. Neo4j interprets a
-			// negative parameter as available CPUs minus its absolute value,
+			// calculated value that is not positive as available CPUs minus its absolute value,
 			// with a floor of one worker.
 			magnitude := uint64(-(n + 1)) + 1
 			if magnitude >= uint64(concurrency) {

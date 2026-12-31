@@ -5153,8 +5153,7 @@ fallback: successful batches report `started=true, committed=true`, while a
 retry-window failure still uses the default terminal `FAIL` behavior. Direct
 engine and Bolt regressions cover successful reporting, and an injected
 transient commit failure confirms the batch can retry and then report its
-commit; the focused mode-gate test gives `transactionalReportStatusAllowed`
-100% statement coverage (`TestTransactionalReportStatusModes`,
+commit (`TestTransactionOptionsInAnyOrder`,
 `TestTransactionalSubqueryRetryReportsStatusWithoutFallback`,
 `TestBoltTransactionalSubqueryCommitsIndependentBatches`). The new
 `transaction_retry_report_status_parity.py` compares successful Bolt rows on

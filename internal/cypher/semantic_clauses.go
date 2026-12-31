@@ -50,7 +50,7 @@ func analyzeQueryWithInitialVariables(q *Query, names []string, version string) 
 			return err
 		}
 	}
-	if err := validateTransactionalSubqueryPlacement(q); err != nil {
+	if err := checkTransactionPlaces(q); err != nil {
 		return err
 	}
 	if err := checkUnions(q, false); err != nil {
@@ -95,66 +95,6 @@ func topLevelAdministrativeNoop(q *Query) bool {
 		return false
 	}
 	return first == "CREATE" || first == "DROP" || first == "SHOW"
-}
-
-// validateTransactionalSubqueryPlacement enforces the query-context
-// restrictions of CALL { ... } IN TRANSACTIONS before execution. Inner
-// transactions cannot be nested, placed in a UNION branch, or started after
-// a write in the surrounding non-transactional query.
-func validateTransactionalSubqueryPlacement(q *Query) error {
-	if q == nil || !HasTransactionalSubquery(q) {
-		return nil
-	}
-	if q.UnionLeft != nil {
-		if err := validateTransactionalSubqueryPlacement(q.UnionLeft); err != nil {
-			return err
-		}
-	}
-	if q.Union != nil {
-		return fmt.Errorf("cypher: CALL { ... } IN TRANSACTIONS is not supported in UNION")
-	}
-	if err := validateTransactionalClauses(q.Clauses, false); err != nil {
-		return err
-	}
-	return validateTransactionalSubqueryPlacement(q.NextQuery)
-}
-
-func validateTransactionalClauses(clauses []Clause, insideCall bool) error {
-	writeSeen := false
-	for _, clause := range clauses {
-		if union, ok := clause.(UnionClause); ok {
-			for _, part := range union.Parts() {
-				if err := validateTransactionalClauses(part.Clauses, true); err != nil {
-					return err
-				}
-			}
-		}
-		subquery, isSubquery := clause.(SubqueryClause)
-		if isSubquery {
-			if subquery.InTransactions {
-				if insideCall {
-					return fmt.Errorf("cypher: nested CALL { ... } IN TRANSACTIONS is not supported")
-				}
-				if writeSeen {
-					return fmt.Errorf("cypher: CALL { ... } IN TRANSACTIONS cannot follow a write clause")
-				}
-			}
-			if err := validateTransactionalClauses(subquery.Clauses, true); err != nil {
-				return err
-			}
-			// Writes in an ordinary CALL are part of the outer transaction and
-			// prohibit a later independent transactional subquery. Writes in an
-			// IN TRANSACTIONS subquery are already independently committed.
-			if !subquery.InTransactions && hasWriteClauses(subquery.Clauses) {
-				writeSeen = true
-			}
-			continue
-		}
-		if hasWriteClauses([]Clause{clause}) {
-			writeSeen = true
-		}
-	}
-	return nil
 }
 
 func analyzeQuery(s *semScope, q *Query, unionInputs map[string]semVar) error {
@@ -469,63 +409,8 @@ func analyzeClause(s *semScope, c Clause) error {
 		if err := rejectInertAdminQuery(&Query{Clauses: v.Clauses}); err != nil {
 			return err
 		}
-		if err := checkExpr(s, v.BatchSize); err != nil {
+		if err := s.checkTransactionOptions(v); err != nil {
 			return err
-		}
-		if transactionalBatchSizeReferencesVariable(s, v.BatchSize) {
-			return fmt.Errorf("cypher: transaction batch size expression cannot reference variables")
-		}
-		if err := checkExpr(s, v.Concurrency); err != nil {
-			return err
-		}
-		if err := checkExpr(s, v.RetryFor); err != nil {
-			return err
-		}
-		if v.OnError == "RETRY" && transactionalBatchSizeReferencesVariable(s, v.RetryFor) {
-			return fmt.Errorf("cypher: retry duration expression cannot reference variables")
-		}
-		if v.DisjointMode != "" && !v.Concurrent {
-			return fmt.Errorf("cypher: DISJOINT BY requires concurrent transactions")
-		}
-		if v.ReportStatus != "" {
-			effectiveMode := v.OnError
-			if effectiveMode == "" {
-				effectiveMode = "FAIL"
-			}
-			if effectiveMode == "RETRY" {
-				effectiveMode = v.RetryThen
-				if effectiveMode == "" {
-					effectiveMode = "FAIL"
-				}
-			}
-			if effectiveMode == "FAIL" && !transactionalReportStatusAllowed(v.OnError) {
-				return fmt.Errorf("cypher: REPORT STATUS can only be used when errors continue or break")
-			}
-			if err := s.checkNew(v.reportStatusAt, v.ReportStatus); err != nil {
-				return err
-			}
-			for _, output := range subqueryOutputNames(v.Clauses) {
-				if output == v.ReportStatus {
-					return alreadyDeclared(v.reportStatusAt, v.ReportStatus)
-				}
-			}
-		}
-		if union, ok := subqueryUnion(v.Clauses); ok {
-			if len(v.DisjointBy) > 0 {
-				return fmt.Errorf("cypher: DISJOINT BY cannot be combined with UNION in the subquery")
-			}
-			for _, part := range union.Parts() {
-				if _, use := part.Clauses[0].(UseClause); use && v.InTransactions {
-					return fmt.Errorf("cypher: USE in a UNION part cannot be combined with IN TRANSACTIONS")
-				}
-			}
-			if err := analyzeSubqueryUnion(s, union, false); err != nil {
-				return err
-			}
-			if v.ReportStatus != "" {
-				s.vars[v.ReportStatus] = semVar{kind: "map"}
-			}
-			break
 		}
 		// The subquery can read the current scope (including variables imported
 		// with WITH); analyze it against a copy so its bindings do not leak until
@@ -562,11 +447,25 @@ func analyzeClause(s *semScope, c Clause) error {
 		}
 		for _, expression := range v.DisjointBy {
 			if expressionContainsSubquery(expression) {
-				return fmt.Errorf("cypher: DISJOINT BY expressions cannot contain subqueries")
+				return &placedError{place: place{offset: -1}, about: expression, code: "42N7C", message: "DISJOINT BY expressions must not contain subquery expressions"}
 			}
 			if err := checkExpr(inner, expression); err != nil {
 				return err
 			}
+		}
+		if union, ok := subqueryUnion(v.Clauses); ok {
+			for _, part := range union.Parts() {
+				if _, use := part.Clauses[0].(UseClause); use && v.InTransactions {
+					return fmt.Errorf("cypher: USE in a UNION part cannot be combined with IN TRANSACTIONS")
+				}
+			}
+			if err := analyzeSubqueryUnion(s, union, false); err != nil {
+				return err
+			}
+			if v.ReportStatus != "" {
+				s.vars[v.ReportStatus] = semVar{kind: "map"}
+			}
+			break
 		}
 		if err := analyzeQuery(inner, &Query{Clauses: v.Clauses}, nil); err != nil {
 			return err
@@ -647,122 +546,6 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 	return nil
 }
 
-// transactionalBatchSizeReferencesVariable enforces Neo4j's static-evaluation
-// restriction on OF <expression>: the batch size cannot reference query
-// variables. Track comprehension/reducer locals so their bound names are not
-// mistaken for references to the surrounding query scope.
-func transactionalBatchSizeReferencesVariable(scope *semScope, expression Expr) bool {
-	var visit func(Expr, map[string]bool) bool
-	visit = func(expression Expr, shadowed map[string]bool) bool {
-		if expression == nil {
-			return false
-		}
-		uses := func(values ...Expr) bool {
-			for _, value := range values {
-				if visit(value, shadowed) {
-					return true
-				}
-			}
-			return false
-		}
-		bind := func(names ...string) map[string]bool {
-			locals := make(map[string]bool, len(shadowed)+len(names))
-			for name, local := range shadowed {
-				locals[name] = local
-			}
-			for _, name := range names {
-				if name != "" {
-					locals[name] = true
-				}
-			}
-			return locals
-		}
-		switch value := expression.(type) {
-		case VarExpr:
-			return !shadowed[value.Name] && scope != nil && scope.has(value.Name)
-		case ListCompExpr:
-			if visit(value.In, shadowed) {
-				return true
-			}
-			locals := bind(value.Var)
-			return usesWith(locals, visit, value.Where, value.Result)
-		case MapCompExpr:
-			if visit(value.In, shadowed) {
-				return true
-			}
-			locals := bind(value.KeyVar, value.ValueVar)
-			return usesWith(locals, visit, value.Where, value.Key, value.Value)
-		case PredCallExpr:
-			if visit(value.List, shadowed) {
-				return true
-			}
-			return visit(value.Where, bind(value.Var))
-		case ReduceExpr:
-			if uses(value.Init, value.List) {
-				return true
-			}
-			return visit(value.Body, bind(value.AccVar, value.ListVar))
-		case AllReduceExpr:
-			if uses(value.Init, value.List) {
-				return true
-			}
-			return usesWith(bind(value.AccVar, value.ListVar), visit, value.Step, value.Predicate)
-		case PatternExpr, PatternCompExpr, SubqueryExpr:
-			// These expression forms execute graph-pattern/subquery work and
-			// therefore cannot provide a graph-independent batch-size value.
-			return true
-		case ExistsExpr:
-			return true
-		case CallExpr:
-			for _, argument := range value.Args {
-				if visit(argument, shadowed) {
-					return true
-				}
-			}
-			return false
-		case CaseExpr:
-			if visit(value.Operand, shadowed) {
-				return true
-			}
-			for _, branch := range value.Whens {
-				if visit(branch.When, shadowed) || visit(branch.Then, shadowed) {
-					return true
-				}
-				for _, comparator := range branch.Comparisons {
-					if visit(comparator.Value, shadowed) {
-						return true
-					}
-				}
-			}
-			return visit(value.Else, shadowed)
-		case LabeledExpr:
-			return visit(value.Value, shadowed)
-		case HasLabelExpr:
-			return visit(VarExpr{Name: value.Var}, shadowed)
-		case TypePredicate:
-			return visit(value.Value, shadowed)
-		default:
-			found := false
-			exprChildren(expression, func(child Expr) {
-				if !found && visit(child, shadowed) {
-					found = true
-				}
-			})
-			return found
-		}
-	}
-	return visit(expression, map[string]bool{})
-}
-
-func usesWith(shadowed map[string]bool, visit func(Expr, map[string]bool) bool, expressions ...Expr) bool {
-	for _, expression := range expressions {
-		if visit(expression, shadowed) {
-			return true
-		}
-	}
-	return false
-}
-
 // rejectInertAdminQuery prevents syntax-only admin clauses from silently
 // succeeding in a data query. Top-level schema/admin statements are dispatched
 // by the DBMS; nested or mixed statements have no such dispatcher.
@@ -808,15 +591,6 @@ func rejectInertAdminQuery(q *Query) error {
 
 func rejectInertAdminClauses(clauses []Clause) error {
 	return rejectInertAdminQuery(&Query{Clauses: clauses})
-}
-
-func transactionalReportStatusAllowed(mode string) bool {
-	switch mode {
-	case "CONTINUE", "BREAK", "RETRY":
-		return true
-	default:
-		return false
-	}
 }
 
 func sameOutputNames(left, right []string) bool {

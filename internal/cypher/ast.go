@@ -459,7 +459,10 @@ type SubqueryClause struct {
 	RetryThen      string // fallback mode for RETRY
 	ReportStatus   string
 	reportStatusAt sourceOffset
-	unionAt        sourceOffset // of a part of a UNION
+	// Where the options are, and the text of their values.
+	reportAt, disjointAt                         sourceOffset
+	batchSizeText, concurrencyText, retryForText string
+	unionAt                                      sourceOffset // of a part of a UNION
 }
 
 // RemoveClause applies a list of REMOVE updates.
