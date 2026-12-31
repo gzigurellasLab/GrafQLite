@@ -50,11 +50,15 @@ func checkIndexTypes(s *semScope, expression IndexExpr) error {
 }
 
 // checkReduceTypes rejects a reduce() whose expression has another type than
-// its accumulator.
-func checkReduceTypes(s *semScope, body Expr, accumulator, expression string) error {
+// its accumulator. The scope inside has the variables of the reduce(), and the
+// error calls its expression by the given name.
+func checkReduceTypes(s, inside *semScope, reduce ReduceExpr, name string) error {
+	accumulator, expression := inferStaticCypherType(s, reduce.Init), inferStaticCypherType(inside, reduce.Body)
 	compatible := slices.ContainsFunc(possibleTypes(accumulator), func(initial string) bool {
 		return slices.ContainsFunc(possibleTypes(expression), func(typ string) bool {
 			switch {
+			case name == "reduction" && initial == "INTEGER" && typ == "FLOAT":
+				return false // only allReduce() is strict here
 			case typ == initial, slices.Contains(numberTypes, initial) && slices.Contains(numberTypes, typ):
 				return true
 			case isListType(initial):
@@ -68,8 +72,12 @@ func checkReduceTypes(s *semScope, body Expr, accumulator, expression string) er
 	if compatible {
 		return nil
 	}
-	message := fmt.Sprintf("Type mismatch: accumulator is %s but expression has type %s", s.actualType(accumulator, false), s.actualType(expression, false))
-	return s.wrongType(body, "accumulator", message, []string{accumulator}, expression)
+	initial := s.actualType(accumulator, false)
+	if list, ok := reduce.Init.(ListExpr); ok && len(list.Elems) == 0 {
+		initial = "List<T>"
+	}
+	message := fmt.Sprintf("Type mismatch: accumulator is %s but %s has type %s", initial, name, s.actualType(expression, false))
+	return s.wrongType(reduce.Body, "accumulator", message, []string{accumulator}, expression)
 }
 
 // inferReduceType returns the type of a reduce(), which is known when its
