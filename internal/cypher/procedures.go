@@ -328,12 +328,12 @@ func ConfigurationSettingsResult(names []string) *Result {
 	filterNames := names != nil
 	wanted := make(map[string]struct{}, len(names))
 	for _, name := range names {
-		wanted[strings.ToLower(name)] = struct{}{}
+		wanted[name] = struct{}{}
 	}
 	result := &Result{Columns: columns}
 	for _, entry := range dbmsConfigEntries {
 		if filterNames {
-			if _, ok := wanted[strings.ToLower(entry.name)]; !ok {
+			if _, ok := wanted[entry.name]; !ok {
 				continue
 			}
 		}

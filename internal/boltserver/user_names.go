@@ -1,9 +1,6 @@
 package boltserver
 
 import (
-	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -24,7 +21,7 @@ func userNames(params cypher.Params, names ...string) ([]string, error) {
 			}
 			if name, ok = value.(string); !ok {
 				return nil, &statementError{"Neo.ClientError.Statement.TypeError",
-					"Expected parameter $" + unquoteAdminIdentifier(parameter) + " to have type String but was " + describeValue(value)}
+					"Expected parameter $" + unquoteAdminIdentifier(parameter) + " to have type String but was " + cypher.ValueText(value)}
 			}
 			resolved[index] = name
 			continue
@@ -32,33 +29,6 @@ func userNames(params cypher.Params, names ...string) ([]string, error) {
 		resolved[index] = unquoteAdminIdentifier(name)
 	}
 	return resolved, nil
-}
-
-// describeValue shows the type and content of a value as Neo4j does.
-func describeValue(value any) string {
-	switch value := value.(type) {
-	case string:
-		return `String("` + value + `")`
-	case int64:
-		return fmt.Sprintf("Long(%d)", value)
-	case float64:
-		return fmt.Sprintf("Double(%e)", value)
-	case bool:
-		return fmt.Sprintf("Boolean('%t')", value)
-	case []any:
-		items := make([]string, len(value))
-		for index, item := range value {
-			items[index] = describeValue(item)
-		}
-		return "List{" + strings.Join(items, ", ") + "}"
-	case map[string]any:
-		entries := make([]string, 0, len(value))
-		for _, key := range slices.Sorted(maps.Keys(value)) {
-			entries = append(entries, key+" -> "+describeValue(value[key]))
-		}
-		return "Map{" + strings.Join(entries, ", ") + "}"
-	}
-	return fmt.Sprint(value)
 }
 
 func validateNewUserName(name string) error {

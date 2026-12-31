@@ -101,7 +101,7 @@ func passwordParameter(token string, params cypher.Params) (string, error) {
 	password, ok := value.(string)
 	if !ok {
 		// The message must not contain the value.
-		valueType, _, _ := strings.Cut(describeValue(value), "(")
+		valueType, _, _ := strings.Cut(cypher.ValueText(value), "(")
 		valueType, _, _ = strings.Cut(valueType, "{")
 		return "", &statementError{"Neo.ClientError.Statement.TypeError", fmt.Sprintf("Expected password parameter $%s to have type String but was %s", unquoteAdminIdentifier(name), valueType)}
 	}

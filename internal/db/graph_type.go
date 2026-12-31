@@ -2298,8 +2298,6 @@ func skipGraphTypeConstraintTrivia(source string, index int) int {
 	return index
 }
 
-func isCypherSpace(ch byte) bool { return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' }
-
 func validateGraphTypeConstraintNames(catalog graphTypeCatalog, constraints []uniqueConstraint) error {
 	for _, graphConstraint := range catalog.Constraints {
 		if graphConstraint.Name == "" {

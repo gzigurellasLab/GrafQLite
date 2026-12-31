@@ -303,7 +303,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	}
 	trimmed := strings.TrimSpace(strings.TrimSuffix(query, ";"))
 	if showSettingsRE.MatchString(trimmed) {
-		return s.showSettings(requester, query, trimmed, params)
+		return s.showSettings(requester, trimmed, params)
 	}
 	if result, handled, err := s.executeTopologyProcedure(requester, trimmed, params); handled {
 		return result, true, err
@@ -2822,39 +2822,14 @@ func aliasISO8601DurationNanos(value string) (int64, error) {
 	return whole.Int64(), nil
 }
 
-func (s *Server) showSettings(requester *connState, query, trimmed string, params cypher.Params) (*cypher.Result, bool, error) {
-	commandEnd := len("SHOW SETTINGS")
-	upper := strings.ToUpper(trimmed)
-	if strings.HasPrefix(upper, "SHOW SETTING") && !strings.HasPrefix(upper, "SHOW SETTINGS") {
-		commandEnd = len("SHOW SETTING")
-	}
-	remainder := strings.TrimSpace(trimmed[commandEnd:])
-	yieldAt := showSettingsYieldOffset(trimmed, commandEnd)
-	selectorText := remainder
-	if yieldAt >= 0 {
-		selectorText = strings.TrimSpace(trimmed[commandEnd:yieldAt])
+func (s *Server) showSettings(requester *connState, trimmed string, params cypher.Params) (*cypher.Result, bool, error) {
+	selected, rest, err := cypher.SelectedNames(trimmed, params)
+	if err != nil {
+		return nil, true, err
 	}
 	var names []string
-	if selectorText != "" {
-		names = make([]string, 0)
-		for _, expression := range splitShowSettingsSelectors(selectorText) {
-			parsed, err := cypher.Parse("RETURN " + expression)
-			if err != nil {
-				return nil, true, fmt.Errorf("invalid SHOW SETTINGS selector: %w", err)
-			}
-			selected, err := cypher.ExecParams(graph.New(), parsed, params)
-			if err != nil {
-				return nil, true, fmt.Errorf("invalid SHOW SETTINGS selector: %w", err)
-			}
-			if selected.RowCount() != 1 || len(selected.Rows[0]) == 0 {
-				return nil, true, fmt.Errorf("SHOW SETTINGS selector must resolve to a string or list of strings")
-			}
-			resolved, err := showSettingNames(selected.Rows[0][0])
-			if err != nil {
-				return nil, true, err
-			}
-			names = append(names, resolved...)
-		}
+	if selected != nil {
+		names = selectedTexts(selected)
 	}
 	result := cypher.ConfigurationSettingsResult(names)
 	if requester != nil && s.authEnabled() {
@@ -2872,9 +2847,8 @@ func (s *Server) showSettings(requester *connState, query, trimmed string, param
 		}
 		result = visible
 	}
-	if yieldAt >= 0 {
-		prefix := strings.TrimSpace(trimmed[:yieldAt]) + " YIELD "
-		projected, handled, err := s.showPipelineWithSelectedDatabase(requester, query, prefix, result, params)
+	if rest != "" {
+		projected, handled, err := s.showPipelineWithSelectedDatabase(requester, "SHOW SETTINGS "+rest, "SHOW SETTINGS YIELD ", result, params)
 		if !handled {
 			return nil, true, fmt.Errorf("invalid SHOW SETTINGS YIELD clause")
 		}
@@ -2891,97 +2865,6 @@ func (s *Server) showSettings(requester *connState, query, trimmed string, param
 		defaultResult.RawRows = append(defaultResult.RawRows, projected)
 	}
 	return defaultResult, true, nil
-}
-
-func showSettingNames(value any) ([]string, error) {
-	switch value := value.(type) {
-	case string:
-		return []string{value}, nil
-	case []string:
-		return append(make([]string, 0, len(value)), value...), nil
-	case []any:
-		names := make([]string, 0, len(value))
-		for _, item := range value {
-			name, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("SHOW SETTINGS selector list must contain only strings")
-			}
-			names = append(names, name)
-		}
-		return names, nil
-	default:
-		return nil, fmt.Errorf("SHOW SETTINGS selector must resolve to a string or list of strings")
-	}
-}
-
-func splitShowSettingsSelectors(text string) []string {
-	var selectors []string
-	start, depth := 0, 0
-	var quote byte
-	for index := 0; index < len(text); index++ {
-		char := text[index]
-		if quote != 0 {
-			if char == quote {
-				if index+1 < len(text) && text[index+1] == quote {
-					index++
-				} else {
-					quote = 0
-				}
-			}
-			continue
-		}
-		switch char {
-		case '\'', '"', '`':
-			quote = char
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				selectors = append(selectors, strings.TrimSpace(text[start:index]))
-				start = index + 1
-			}
-		}
-	}
-	selectors = append(selectors, strings.TrimSpace(text[start:]))
-	return selectors
-}
-
-func showSettingsYieldOffset(query string, start int) int {
-	depth := 0
-	var quote byte
-	for index := start; index < len(query); index++ {
-		char := query[index]
-		if quote != 0 {
-			if char == quote {
-				if index+1 < len(query) && query[index+1] == quote {
-					index++
-				} else {
-					quote = 0
-				}
-			}
-			continue
-		}
-		switch char {
-		case '\'', '"', '`':
-			quote = char
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth > 0 {
-				depth--
-			}
-		}
-		if depth == 0 && index+5 <= len(query) && strings.EqualFold(query[index:index+5], "YIELD") &&
-			(index == 0 || query[index-1] == ' ' || query[index-1] == '\t' || query[index-1] == '\n') &&
-			(index+5 == len(query) || query[index+5] == ' ' || query[index+5] == '\t' || query[index+5] == '\n') {
-			return index
-		}
-	}
-	return -1
 }
 
 func (s *Server) executeTopologyProcedure(requester *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
@@ -7033,18 +6916,15 @@ func (s *Server) showAuthorizedTransactions(requester *connState, query string, 
 	if err != nil {
 		return nil, true, err
 	}
-	ids, suffix, hasSelector, err := db.ResolveShowTransactionSelector(query, params)
+	names, suffix, err := cypher.SelectedNames(query, params)
 	if err != nil {
 		return nil, true, err
 	}
+	hasSelector := names != nil
 	baseParams := params
 	if hasSelector {
-		baseParams = make(cypher.Params, len(params)+2)
-		for key, value := range params {
-			baseParams[key] = value
-		}
-		baseParams["__gql.transactionIDs"] = ids
-		baseParams["__gql.transactionIDsSpecified"] = true
+		baseParams = maps.Clone(params)
+		baseParams[db.SelectedTransactionsParam] = names
 	}
 	baseQuery := "SHOW TRANSACTIONS YIELD *"
 	if strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(query, ";")), "SHOW TRANSACTIONS") && !hasSelector {
@@ -7198,4 +7078,15 @@ func transactionIDs(spec string, params cypher.Params) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+// selectedTexts returns the names without null.
+func selectedTexts(names []any) []string {
+	texts := []string{}
+	for _, name := range names {
+		if text, ok := name.(string); ok {
+			texts = append(texts, text)
+		}
+	}
+	return texts
 }

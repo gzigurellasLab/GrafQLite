@@ -2,7 +2,9 @@ package cypher
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -110,7 +112,11 @@ func ValueText(value any) string {
 		}
 		return "List{" + strings.Join(items, ", ") + "}"
 	case map[string]any:
-		return "Map" + OptionValueText(v)
+		entries := make([]string, 0, len(v))
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			entries = append(entries, key+" -> "+ValueText(v[key]))
+		}
+		return "Map{" + strings.Join(entries, ", ") + "}"
 	default:
 		return fmt.Sprint(v)
 	}

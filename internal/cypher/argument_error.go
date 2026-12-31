@@ -1,6 +1,10 @@
 package cypher
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
+)
 
 // ArgumentError marks an argument that has the correct type, but a value that
 // the function does not accept.
@@ -17,12 +21,17 @@ func argumentOutOfRange(function string) error {
 }
 
 // TypeError marks a value that has the wrong type, found while the query runs.
-type TypeError struct{ message string }
+type TypeError struct {
+	message string
+	status  *gqlstatus.Status
+}
+
+func (e *TypeError) GQLStatus() *gqlstatus.Status { return e.status }
 
 func (e *TypeError) Error() string { return "cypher: " + e.message }
 
 func typeError(format string, arguments ...any) error {
-	return &TypeError{fmt.Sprintf(format, arguments...)}
+	return &TypeError{message: fmt.Sprintf(format, arguments...)}
 }
 
 // ArithmeticError marks a result that does not fit in its type.

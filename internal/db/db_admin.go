@@ -11,6 +11,9 @@ import (
 // given the name of its database and its ID.
 const ActiveLockCountParam = "__gql.activeLockCount"
 
+// SelectedTransactionsParam has the IDs after SHOW TRANSACTIONS, as a []any.
+const SelectedTransactionsParam = "__gql.selectedTransactions"
+
 func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 	version, _ := params[cypher.CypherVersionParam].(string)
 	cypher25 := strings.HasPrefix(strings.TrimSpace(version), "25")
@@ -24,8 +27,7 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 			connections = []map[string]any{connection}
 		}
 	}
-	wanted, _ := params["__gql.transactionIDs"].([]string)
-	onlyWanted, _ := params["__gql.transactionIDsSpecified"].(bool)
+	wanted, onlyWanted := params[SelectedTransactionsParam].([]any)
 	lockCount, _ := params[ActiveLockCountParam].(func(database, transactionID string) int64)
 	for _, connection := range connections {
 		if connection["idle"] == true {
@@ -39,7 +41,7 @@ func (d *DB) showTransactions(params cypher.Params) *cypher.Result {
 				id = column.value.(string)
 			}
 		}
-		if (onlyWanted || len(wanted) != 0) && !slices.Contains(wanted, id) {
+		if onlyWanted && !slices.Contains(wanted, any(id)) {
 			continue
 		}
 		result.Rows = append(result.Rows, row)
