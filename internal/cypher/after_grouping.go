@@ -47,10 +47,6 @@ func checkSubclause(s *semScope, columns map[string]semVar, p Projection, expres
 		return checkExpr(scope, expression)
 	}
 	keys := columnTexts(p)
-	scope.aggregates = withAggregates
-	if err := checkExpr(scope, expression); err != nil {
-		return err
-	}
 	before := childSemScope(s)
 	before.imported = s.imported
 	for name, variable := range s.vars {
@@ -58,12 +54,33 @@ func checkSubclause(s *semScope, columns map[string]semVar, p Projection, expres
 			before.vars[name] = variable
 		}
 	}
+	var ended []string
+	for name := range before.vars {
+		if _, imported := s.imported[name]; !imported {
+			ended = append(ended, name)
+		}
+	}
+	forgotten := forgottenVariables{}
+	forgotten.add(expression, keys, ended)
+	scope.aggregates, scope.forgotten = withAggregates, forgotten
+	if err := checkExpr(scope, expression); err != nil {
+		if unknown, ok := err.(*placedError); ok && unknown.code == "42N62" && before.has(unknown.name) {
+			return s.notAccessible(unknown.name, unknown.place, nil, isReturn)
+		}
+		return err
+	}
+	for text := range forgotten {
+		keys[text] = true // their variables are not those from before
+	}
 	if hasAggregateNoSubquery(expression) {
 		if err := checkAggregatesOfSubclause(s, columns, p, expression, keys); err != nil {
 			return err
 		}
 		if !s.isCypher25() {
 			keys = keysBesideAggregates(p)
+			for text := range forgotten {
+				keys[text] = true
+			}
 		}
 		return checkGrouped(before, expression, keys)
 	}
@@ -71,6 +88,12 @@ func checkSubclause(s *semScope, columns map[string]semVar, p Projection, expres
 	if len(names) == 0 {
 		return nil
 	}
+	return s.notAccessible(names[0], place{offset: -1}, variable, isReturn)
+}
+
+// notAccessible is the error for a variable that a projection that groups has
+// ended. It is at the expression, or at the name if the expression is nil.
+func (s *semScope) notAccessible(name string, at place, expression Expr, isReturn bool) error {
 	clause, using := "WITH", "`DISTINCT` or an aggregation"
 	if isReturn {
 		clause = "RETURN"
@@ -78,11 +101,15 @@ func checkSubclause(s *semScope, columns map[string]semVar, p Projection, expres
 	if s.isCypher25() {
 		using = "`DISTINCT`, an aggregation, or a `GROUP BY` clause"
 	}
-	return &placedError{
-		place: place{offset: -1}, about: variable, fromStart: true,
-		message: "In a WITH/RETURN with DISTINCT or an aggregation, it is not possible to access variables declared before the WITH/RETURN: " + names[0],
-		code:    "42N44", args: []any{names[0], clause, using},
+	err := &placedError{
+		place: at, about: expression, fromStart: expression != nil,
+		message: "In a WITH/RETURN with DISTINCT or an aggregation, it is not possible to access variables declared before the WITH/RETURN: " + name,
+		code:    "42N44", args: []any{name, clause, using},
 	}
+	if expression == nil {
+		err.name = name
+	}
+	return err
 }
 
 // keysBesideAggregates returns the columns that an expression with aggregates

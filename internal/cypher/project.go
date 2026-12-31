@@ -136,6 +136,10 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 	if err != nil {
 		return nil, err
 	}
+	var forgotten forgottenVariables
+	if proj.Where != nil && len(out) > 0 {
+		forgotten = forgottenAtRunTime(ctx, out[0].src, proj, cols, proj.Where)
+	}
 	var result []row
 	for _, p := range out {
 		nr := make(row, len(cols))
@@ -166,7 +170,9 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 			if p.aggCtx != nil {
 				ctx.aggResolver = p.aggCtx.aggResolver
 			}
+			ctx.forgotten = forgotten
 			v, err := evalExpr(merged, ctx, proj.Where)
+			ctx.forgotten = nil
 			ctx.profileFilterEvaluation, ctx.aggResolver = previousFilterState, previousResolver
 			if err != nil {
 				return nil, err
@@ -914,6 +920,10 @@ func sortProjected(ctx *EvalCtx, out []projRow, proj Projection, cols []string, 
 		keys    []any
 		ordinal int
 	}
+	var forgotten forgottenVariables
+	if len(out) > 0 {
+		forgotten = forgottenAtRunTime(ctx, out[0].src, proj, cols, order.expressions()...)
+	}
 	rows := make([]sortable, len(out))
 	for i, p := range out {
 		effCtx := ctx
@@ -926,7 +936,9 @@ func sortProjected(ctx *EvalCtx, out []projRow, proj Projection, cols []string, 
 		restoreRow := ctx.profilePropertyRow(p.reads)
 		keys := make([]any, len(order.Items))
 		for j, oi := range order.Items {
+			effCtx.forgotten = forgotten
 			v, err := evalOrderKey(effCtx, p.src, oi.Expr, proj.Items, cols, p.vals)
+			effCtx.forgotten = nil
 			if err != nil {
 				return err
 			}
