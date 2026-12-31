@@ -10,15 +10,16 @@ import (
 	"strings"
 )
 
-func (s *Server) nodeLabels(id uint64) ([]string, error) {
-	res, err := s.db.QueryParams("MATCH (n) WHERE id(n) = $id RETURN labels(n) AS labels", cypher.Params{"id": int64(id)})
+func (s *Server) node(id uint64) (labels []string, props map[string]any, err error) {
+	res, err := s.db.QueryParams("MATCH (n) WHERE id(n) = $id RETURN labels(n) AS labels, properties(n) AS properties", cypher.Params{"id": int64(id)})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(res.Rows) == 0 {
-		return nil, fmt.Errorf("node %d not found", id)
+		return nil, nil, fmt.Errorf("node %d not found", id)
 	}
-	return stringList(res.Rows[0][0]), nil
+	props, _ = res.WireRows()[0][1].(map[string]any)
+	return stringList(res.Rows[0][0]), props, nil
 }
 
 func resultID(res *cypher.Result) uint64 {
