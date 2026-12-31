@@ -313,6 +313,7 @@ type Projection struct {
 	at         sourceOffset
 	skipAt     sourceOffset
 	limitAt    sourceOffset
+	shown      []string // columns of the SHOW commands before RETURN *
 }
 
 // ReturnClause projects values and finishes the query pipeline.

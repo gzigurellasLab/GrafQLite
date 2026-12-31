@@ -116,6 +116,7 @@ var conditions = map[string]condition{
 	"42N39": {syntax, "incompatible return column names", "All %s must have the same return column names. Use `AS` to ensure columns have the same name."},
 	"42N3A": {syntax, "incompatible conditional query", "All conditional queries need to either return rows or update the graph."},
 	"42N3B": {syntax, "incompatible number of return columns", "All conditional queries must return the same number of columns."},
+	"42N84": {syntax, "TERMINATE TRANSACTION misses YIELD clause", "WHERE clause without YIELD clause. Use '%s ... YIELD ... WHERE ...'."},
 	"42N44": {syntax, "inaccessible variable", "It is not possible to access the variable `%s` declared before the %s clause when using %s."},
 	"42N21": {syntax, "unaliased return item", "Expression in %s must be aliased (use AS)."},
 	"42N28": {syntax, "patterns or variables not statically inferrable", "Only statically inferrable patterns and variables are allowed in '%s'."},

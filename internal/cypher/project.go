@@ -281,6 +281,22 @@ func projectionOutCols(proj Projection, in []string) []string {
 	return cols
 }
 
+// starColumns returns the names in the order that * gives them.
+func (p Projection) starColumns(names []string) []string {
+	var columns, shown []string
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		if !slices.Contains(p.shown, name) {
+			columns = append(columns, name)
+		}
+	}
+	for _, name := range p.shown {
+		if slices.Contains(names, name) {
+			shown = append(shown, name)
+		}
+	}
+	return append(columns, shown...)
+}
+
 // withStarItems replaces the star of a projection such as *, a AS b with one
 // item for each name that no other item has.
 func withStarItems(projection Projection, names []string) Projection {
@@ -289,7 +305,7 @@ func withStarItems(projection Projection, names []string) Projection {
 		written[colName(item)] = true
 	}
 	items := make([]ReturnItem, 0, len(names)+len(projection.Items))
-	for _, name := range slices.Sorted(slices.Values(names)) {
+	for _, name := range projection.starColumns(names) {
 		if !written[name] {
 			items = append(items, ReturnItem{Expr: VarExpr{Name: name}, Alias: name})
 		}
@@ -340,7 +356,7 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 			// binding schema so * still declares its columns.
 			cols = append(cols, ctx.boundCols...)
 		}
-		sort.Strings(cols)
+		cols = proj.starColumns(cols)
 		if len(proj.Items) != 0 || proj.GroupBySet {
 			proj = withStarItems(proj, cols)
 			cols = cols[:0]

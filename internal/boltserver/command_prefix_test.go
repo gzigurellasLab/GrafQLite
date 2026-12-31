@@ -24,7 +24,6 @@ func TestUserCommandsAfterQueryOptions(t *testing.T) {
 		{"CYPHER planner=cost SHOW USERS", ""},
 		{"CYPHER 25 DROP USER eve", ""},
 		{"CYPHER 5 CYPHER 5 DROP USER bob", ""},
-		{"CYPHER 25 TERMINATE TRANSACTIONS 'x'", ""},
 	} {
 		if err := server.authorizeQuery(admin, test.query); err != nil {
 			t.Errorf("%s: not authorized: %v", test.query, err)

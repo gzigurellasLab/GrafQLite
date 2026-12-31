@@ -105,13 +105,12 @@ var (
 	showProceduresExecutableRE      = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
 	showFunctionsRE                 = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
 	showProceduresRE                = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
-	adminQueryRE                    = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE|(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE|SUPPORTED\s+PRIVILEGES?|AUTH\s+RULES?|DEFAULT\s+DATABASE|DATABASES?|HOME\s+DATABASE|ALIAS(?:ES)?|FUNCTIONS?|PROCEDURES|TRANSACTIONS|CURRENT\s+USER|USERS|USER[S]?\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?PRIVILEGES?|ROLES|PRIVILEGES|SERVERS|SETTINGS?|INDEXES|(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR)\s+INDEXES|CONSTRAINTS|CURRENT\s+GRAPH\s+TYPE)|TERMINATE\s+TRANSACTIONS?|(?:START|STOP)\s+DATABASE|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:CREATE|ALTER|DROP|RENAME)\s+AUTH\s+RULE|RENAME\s+(?:ROLE|USER)|(?:DRYRUN\s+)?(?:REALLOCATE|DEALLOCATE)\s+DATABASE|ALTER\s+CURRENT\s+GRAPH\s+TYPE|CREATE\s+OR\s+REPLACE\s+(?:(?:IMMUTABLE\s+)?ROLE|(?:COMPOSITE\s+)?DATABASE|ALIAS|USER)|CREATE\s+IMMUTABLE\s+ROLE|(?:CREATE|DROP|ALTER)\s+(?:COMPOSITE\s+DATABASE|DATABASE|ALIAS|(?:RANGE|TEXT|POINT|LOOKUP)\s+INDEX|INDEX|CONSTRAINT|FULLTEXT\s+INDEX|VECTOR\s+INDEX|USER|ROLE)|ALTER\s+USERS\b|ALTER\s+USER\b|(?:GRANT|DENY|REVOKE)\s+)`)
+	adminQueryRE                    = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE|(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE|SUPPORTED\s+PRIVILEGES?|AUTH\s+RULES?|DEFAULT\s+DATABASE|DATABASES?|HOME\s+DATABASE|ALIAS(?:ES)?|FUNCTIONS?|PROCEDURES|TRANSACTIONS|CURRENT\s+USER|USERS|USER[S]?\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?PRIVILEGES?|ROLES|PRIVILEGES|SERVERS|SETTINGS?|INDEXES|(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR)\s+INDEXES|CONSTRAINTS|CURRENT\s+GRAPH\s+TYPE)|(?:START|STOP)\s+DATABASE|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:CREATE|ALTER|DROP|RENAME)\s+AUTH\s+RULE|RENAME\s+(?:ROLE|USER)|(?:DRYRUN\s+)?(?:REALLOCATE|DEALLOCATE)\s+DATABASE|ALTER\s+CURRENT\s+GRAPH\s+TYPE|CREATE\s+OR\s+REPLACE\s+(?:(?:IMMUTABLE\s+)?ROLE|(?:COMPOSITE\s+)?DATABASE|ALIAS|USER)|CREATE\s+IMMUTABLE\s+ROLE|(?:CREATE|DROP|ALTER)\s+(?:COMPOSITE\s+DATABASE|DATABASE|ALIAS|(?:RANGE|TEXT|POINT|LOOKUP)\s+INDEX|INDEX|CONSTRAINT|FULLTEXT\s+INDEX|VECTOR\s+INDEX|USER|ROLE)|ALTER\s+USERS\b|ALTER\s+USER\b|(?:GRANT|DENY|REVOKE)\s+)`)
 	showIndexQueryRE                = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEX(?:ES)?\b`)
 	showConstraintQueryRE           = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|NODE(?:\s+PROPERTY)?\s+UNIQUE(?:NESS)?|REL(?:ATIONSHIP)?\s+(?:PROPERTY\s+)?UNIQUE(?:NESS)?|(?:PROPERTY\s+)?UNIQUE(?:NESS)?|NODE(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|REL(?:ATIONSHIP)?(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|(?:PROPERTY\s+)?EXIST(?:ENCE)?|NODE\s+PROPERTY\s+TYPE|REL(?:ATIONSHIP)?\s+PROPERTY\s+TYPE|PROPERTY\s+TYPE|NODE\s+KEY|REL(?:ATIONSHIP)?\s+KEY|KEY)\s+)?CONSTRAINTS?\b`)
 	unsupportedTopologyRE           = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+SERVERS|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:REALLOCATE|DEALLOCATE)\s+DATABASE)\b`)
 	showServerSingularRE            = regexp.MustCompile(`(?is)^(\s*SHOW\s+)SERVER(\s|;|$)`)
 	showServersWhereRE              = regexp.MustCompile(`(?is)^\s*SHOW\s+SERVERS\s+WHERE\s+(.+?)\s*;?\s*$`)
-	terminateTransactionsRE         = regexp.MustCompile(`(?is)^\s*TERMINATE\s+TRANSACTIONS?\s+(.+?)\s*;?\s*$`)
 )
 
 func unquoteAdminIdentifier(value string) string {
@@ -431,11 +430,6 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 					// requiring either SHOW PRIVILEGE or SHOW USER.
 					requirements = nil
 				}
-			}
-			if strings.HasPrefix(upper, "TERMINATE TRANSACTION") {
-				// Authorization is checked per resolved target below, because a
-				// transaction may belong to another database/user than this session.
-				requirements = nil
 			}
 			if showSettingsRE.MatchString(adminQuery) {
 				// Setting globs are enforced on each SHOW SETTINGS result row so
@@ -1186,6 +1180,9 @@ func (s *Server) authorizeProcedureCalls(cs *connState, query *cypher.Query, que
 		for _, clause := range items {
 			switch value := clause.(type) {
 			case cypher.CallClause:
+				if value.ShowCommand() == "TERMINATE TRANSACTIONS" {
+					continue // terminateTransactions checks each of them
+				}
 				if value.IsShowCommand() {
 					if err := s.authorizeQueryWithParams(cs, use+value.ShowCommand()+" YIELD *", maps.Clone(params)); err != nil {
 						return err
@@ -3084,9 +3081,6 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	}
 	if strings.HasPrefix(upper, "SHOW TRANSACTIONS") {
 		return privilegeRequirement{Scope: "DATABASE", Action: "SHOW TRANSACTION", Element: "*"}, true
-	}
-	if strings.HasPrefix(upper, "TERMINATE TRANSACTION") {
-		return privilegeRequirement{Scope: "DATABASE", Action: "TERMINATE TRANSACTION", Element: "*"}, true
 	}
 	if strings.HasPrefix(upper, "SHOW SERVERS") {
 		return privilegeRequirement{Scope: "DBMS", Action: "SHOW SERVERS"}, true
