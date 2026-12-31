@@ -1,8 +1,10 @@
 package cypher
 
 import (
-	"fmt"
+	"cmp"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -45,6 +47,12 @@ func (f temporalFields) first(names []string) string {
 
 func (f temporalFields) get(name string) any { return f[strings.ToLower(name)] }
 
+// variableLimits are the highest values of the units that do not always have
+// the same length.
+var variableLimits = map[string]string{
+	"WeekOfWeekBasedYear": "52/53", "DayOfYear": "365/366", "DayOfQuarter": "90/92", "DayOfMonth": "28/31",
+}
+
 // number returns the value of a field in its range, the smallest one for null,
 // and the fallback when the map does not have the field.
 func (f temporalFields) number(name string, fallback, low, high int64, description string) (int, error) {
@@ -57,10 +65,14 @@ func (f temporalFields) number(name string, fallback, low, high int64, descripti
 	}
 	number, ok := value.(int64)
 	if !ok {
-		return 0, typeError("%s must be an integer value, but was %s", name, typeName(value))
+		return 0, wrongFieldType(name, value)
 	}
 	if number < low || number > high {
-		return 0, argumentError("Invalid value for %s (valid values %d - %d): %d", description, low, high, number)
+		if slices.Contains(subsecondFields, name) {
+			return 0, outOfRange(description, low, high, number, "Invalid value for %s: %d", description, number)
+		}
+		highest := cmp.Or(variableLimits[description], strconv.FormatInt(high, 10))
+		return 0, wrongFieldValue(name, "Invalid value for %s (valid values %d - %s): %d", description, low, highest, number)
 	}
 	return int(number), nil
 }
@@ -68,15 +80,15 @@ func (f temporalFields) number(name string, fallback, low, high int64, descripti
 // newTemporalFields checks the names of the fields for one of the functions.
 func newTemporalFields(function string, m map[string]any) (temporalFields, error) {
 	fields := make(temporalFields, len(m))
-	for key, value := range m {
+	for _, key := range slices.Sorted(maps.Keys(m)) {
 		name, known := temporalFieldNames[strings.ToLower(key)]
 		if !known {
-			return nil, argumentError("No such field: %s", key)
+			return nil, missingField(key, "No such field: %s", key)
 		}
 		if fields.has(name) {
-			return nil, argumentError("cannot re-assign %s", name)
+			return nil, missingField(name, "cannot re-assign %s", name)
 		}
-		fields[strings.ToLower(name)] = value
+		fields[strings.ToLower(name)] = m[key]
 	}
 	unsupported := map[string][]string{
 		"date":          slices.Concat(timeFields, epochFields, []string{"time", "datetime"}),
@@ -84,41 +96,43 @@ func newTemporalFields(function string, m map[string]any) (temporalFields, error
 		"localdatetime": epochFields,
 	}
 	unsupported["localtime"] = unsupported["time"]
+	target := temporalNamesOf[function].valueType
 	if name := fields.first(unsupported[function]); name != "" {
-		return nil, typeError("Not supported: %s", name)
+		return nil, unassignable(name, target, "Not supported: %s", name)
 	}
 	zoned := function == "datetime" || function == "time"
 	if fields.has("timezone") && !zoned && len(fields) > 1 {
-		return nil, typeError("Cannot assign time zone if also assigning other fields.")
+		return nil, unassignable("timezone", target, "Cannot assign time zone if also assigning other fields.")
 	}
 	return fields, fields.checkSelection()
 }
 
 // checkSelection rejects fields that give the date or the time twice.
 func (f temporalFields) checkSelection() error {
-	if f.has("datetime") && f.has("date", "time") {
-		return argumentError("datetime cannot be selected together with date or time.")
+	epoch := f.first(epochFields)
+	switch {
+	case f.has("epochSeconds") && f.has("epochMillis"):
+		return selectedTogether("epochMillis", "epochSeconds")
+	case f.has("time") && (epoch != "" || f.has("datetime")):
+		return selectedTogether("time", "datetime or epochSeconds or epochMillis")
+	case epoch != "" && f.has("datetime"):
+		return selectedTogether(epoch, "datetime")
+	case epoch != "" && f.has("date"):
+		return selectedTogether(epoch, "date or time")
+	case f.has("datetime") && f.has("date"):
+		return selectedTogether("datetime", "date or time")
 	}
-	if epoch := f.first(epochFields); epoch != "" {
-		if f.has("epochSeconds") && f.has("epochMillis") {
-			return argumentError("epochMillis cannot be selected together with epochSeconds.")
-		}
-		if other := f.first([]string{"datetime", "date", "time"}); other != "" {
-			return argumentError("%s cannot be selected together with %s.", epoch, other)
-		}
-	}
-	groups := []struct {
-		name   string
-		fields []string
-	}{{"calendar", calendarFields}, {"week", weekFields}, {"quarter", quarterFields}, {"ordinal", ordinalFields}}
 	used := ""
-	for _, group := range groups {
-		switch name := f.first(group.fields); {
-		case name == "":
+	for _, field := range []struct{ name, kind string }{
+		{"week", "week"}, {"dayOfWeek", "week"}, {"month", "calendar"}, {"ordinalDay", "ordinal"},
+		{"dayOfQuarter", "quarter"}, {"day", "calendar"}, {"quarter", "quarter"},
+	} {
+		switch {
+		case !f.has(field.name) || used == field.kind:
 		case used != "":
-			return typeError("Cannot assign %s to %s date.", name, used)
+			return unassignable(field.name, used+" date", "Cannot assign %s to %s date.", field.name, used)
 		default:
-			used = group.name
+			used = field.kind
 		}
 	}
 	return nil
@@ -128,7 +142,7 @@ func (f temporalFields) checkSelection() error {
 // date and the time that the map selects, changed by its other fields.
 func temporalFromMap(c *EvalCtx, function string, m map[string]any) (any, error) {
 	if len(m) == 0 {
-		return nil, argumentError("At least one temporal unit must be specified.")
+		return nil, missingTemporalUnit()
 	}
 	fields, err := newTemporalFields(function, m)
 	if err != nil {
@@ -167,7 +181,7 @@ func temporalFromMap(c *EvalCtx, function string, m map[string]any) (any, error)
 			return nil, err
 		}
 	} else if function == "time" || function == "localtime" {
-		return nil, argumentError("hour must be specified")
+		return nil, missingField("hour", "hour must be specified")
 	}
 
 	// A selected value with an offset keeps it, unless the map has a zone. The
@@ -222,7 +236,7 @@ func (f temporalFields) selected(function string, zone *time.Location) (*time.Ti
 	if epoch := f.first(epochFields); epoch != "" {
 		number, ok := f.get(epoch).(int64)
 		if !ok {
-			return nil, nil, argumentError("Cannot construct date time from: %s", typeName(f.get(epoch)))
+			return nil, nil, unselectable("datetime", f.get(epoch))
 		}
 		if zone == nil {
 			zone = time.UTC
@@ -246,10 +260,14 @@ func (f temporalFields) selected(function string, zone *time.Location) (*time.Ti
 	if f.has(dateKey) {
 		value := f.get(dateKey)
 		if date = temporalTime(value); date == nil {
-			return nil, nil, argumentError("Cannot construct date from: %s", typeName(value))
+			wanted := "date"
+			if dateKey == "datetime" {
+				wanted = function
+			}
+			return nil, nil, unselectable(wanted, value)
 		}
 		if !hasDateComponents(value) {
-			return nil, nil, typeError("Cannot get the date of: %v", value)
+			return nil, nil, noDate(value)
 		}
 	}
 	if !f.has(timeKey) {
@@ -258,10 +276,14 @@ func (f temporalFields) selected(function string, zone *time.Location) (*time.Ti
 	value := f.get(timeKey)
 	clock := temporalTime(value)
 	if clock == nil {
-		return nil, nil, argumentError("Cannot construct time from: %s", typeName(value))
+		wanted := "time"
+		if strings.HasPrefix(function, "local") {
+			wanted = "localtime"
+		}
+		return nil, nil, unselectable(wanted, value)
 	}
 	if _, isDate := value.(DateValue); isDate {
-		return nil, nil, typeError("Cannot get the time of: %v", value)
+		return nil, nil, noTime(function, value)
 	}
 	selected := &selectedClock{Time: *clock}
 	if isZonedTemporal(value) {
@@ -282,18 +304,18 @@ func (f temporalFields) date(selected *time.Time, complete bool) (time.Time, err
 	fail := func(err error) (time.Time, error) { return time.Time{}, err }
 	if selected == nil {
 		if !f.has("year") {
-			return fail(argumentError("year must be specified"))
+			return fail(missingField("year", "year must be specified"))
 		}
 		for _, pair := range [][]string{calendarFields, weekFields, quarterFields} {
 			if f.has(pair[1]) && !f.has(pair[0]) {
-				return fail(argumentError("%s cannot be specified without %s", pair[1], pair[0]))
+				return fail(missingField(pair[1], "%s cannot be specified without %s", pair[1], pair[0]))
 			}
 			if complete && f.has(pair[0]) && !f.has(pair[1]) {
-				return fail(argumentError("%s must be specified", pair[1]))
+				return fail(missingField(pair[1], "%s must be specified", pair[1]))
 			}
 		}
 		if complete && !f.has("month", "week", "quarter", "ordinalDay") {
-			return fail(argumentError("month must be specified"))
+			return fail(missingField("month", "month must be specified"))
 		}
 	}
 	base := time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -321,7 +343,7 @@ func (f temporalFields) date(selected *time.Time, complete bool) (time.Time, err
 		day, err := f.number("ordinalDay", 0, 1, 366, "DayOfYear")
 		date := time.Date(year, 1, day, 0, 0, 0, 0, time.UTC)
 		if err == nil && date.Year() != year {
-			err = argumentError("Invalid date 'DayOfYear 366' as '%d' is not a leap year", year)
+			err = wrongFieldValue("ordinalDay", "Invalid date 'DayOfYear 366' as '%d' is not a leap year", year)
 		}
 		return date, err
 	}
@@ -350,7 +372,10 @@ func (f temporalFields) date(selected *time.Time, complete bool) (time.Time, err
 	}
 	day, err := f.number("day", 0, 1, 31, "DayOfMonth")
 	if err == nil && day > daysInMonth(year, time.Month(month)) {
-		err = argumentError("Invalid date '%s %d'", strings.ToUpper(time.Month(month).String()), day)
+		err = wrongFieldValue("day", "Invalid date '%s %d'", strings.ToUpper(time.Month(month).String()), day)
+		if month == 2 && day == 29 {
+			err = wrongFieldValue("day", "Invalid date 'February 29' as '%d' is not a leap year", year)
+		}
 	}
 	return time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC), err
 }
@@ -369,11 +394,13 @@ func (f temporalFields) clock(selected *selectedClock) (hour, minute, second, na
 		subsecond := f.has(subsecondFields...)
 		switch {
 		case !f.has("hour"):
-			err = argumentError("hour must be specified")
+			err = missingField("hour", "hour must be specified")
 		case f.has("second") && !f.has("minute"):
-			err = argumentError("second cannot be specified without minute")
+			err = missingField("second", "second cannot be specified without minute")
+		case subsecond && !f.has("minute"):
+			err = missingField("subsecond", "subsecond cannot be specified without minute")
 		case subsecond && !f.has("second"):
-			err = argumentError("subsecond cannot be specified without second")
+			err = missingField("subsecond", "subsecond cannot be specified without second")
 		}
 		if err != nil {
 			return 0, 0, 0, 0, err
@@ -421,7 +448,7 @@ func (f temporalFields) subsecond(selected int) (int, error) {
 func temporalZone(value any) (*time.Location, error) {
 	name, ok := value.(string)
 	if !ok {
-		return nil, typeError("timezone must be a string value, but was %s", typeName(value))
+		return nil, wrongFieldType("timezone", value)
 	}
 	if name == "Z" || name == "z" {
 		return time.UTC, nil
@@ -438,7 +465,7 @@ func temporalZone(value any) (*time.Location, error) {
 	if canonical, ok := zoneNames[strings.ToLower(name)]; ok {
 		return loadTemporalPatternLocation(canonical)
 	}
-	return nil, syntaxError(fmt.Errorf("cypher: Invalid value for TimeZone: Text '%s' could not be parsed", name))
+	return nil, unknownZone(name)
 }
 
 // ZoneByID returns the zone of an offset or of a name with the exact spelling

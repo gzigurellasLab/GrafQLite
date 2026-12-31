@@ -43,10 +43,10 @@ func temporalFrom(function string, value any) (any, error) {
 	}
 	needsDate := function != "time" && function != "localtime"
 	if needsDate && !hasDateComponents(value) {
-		return nil, typeError("Cannot get the date of: %v", value)
+		return nil, noDate(value)
 	}
 	if _, isDate := value.(DateValue); isDate && function != "date" {
-		return nil, typeError("Cannot get the time of: %v", value)
+		return nil, noTime(function, value)
 	}
 	switch function {
 	case "date":

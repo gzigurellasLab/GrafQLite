@@ -196,7 +196,7 @@ func epochDateTime(seconds, nanoseconds int64) (any, error) {
 	first := time.Date(-maxTemporalYear, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	last := time.Date(maxTemporalYear, 12, 31, 23, 59, 59, 0, time.UTC).Unix()
 	if seconds < first || seconds > last {
-		return nil, argumentError("Instant exceeds minimum or maximum instant")
+		return nil, wrongFieldValue("epochSeconds", "Instant exceeds minimum or maximum instant")
 	}
 	return DateTimeValue{t: time.Unix(seconds, nanoseconds).UTC()}, nil
 }
