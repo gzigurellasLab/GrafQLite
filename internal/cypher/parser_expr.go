@@ -950,7 +950,29 @@ func isExtendedCaseComparatorStart(p *parser) bool {
 	if p.at(tEq) || p.at(tNeq) || p.at(tLt) || p.at(tArrowL) || p.at(tLe) || p.at(tGt) || p.at(tGe) || p.at(tMatch) {
 		return true
 	}
-	return p.at(tColon) || p.atKw("is") || p.atKw("starts") || p.atKw("ends")
+	switch {
+	case p.at(tColon):
+		return true
+	case p.atKw("starts"), p.atKw("ends"):
+		return p.wordAt(1, "with")
+	case p.atKw("is"):
+		return !p.isOperandBefore(1)
+	case p.atKw("in"), p.atKw("contains"):
+		return p.cypherVersion == "25" && !p.isOperandBefore(1)
+	}
+	return false
+}
+
+// isOperandBefore reports whether a word such as IN is a variable in the WHEN
+// of a CASE, since the token after it cannot start an expression.
+func (p *parser) isOperandBefore(offset int) bool {
+	switch p.peekN(offset).kind {
+	case tComma, tDot, tStar, tSlash, tPercent, tPow, tConcat, tEq, tNeq, tLt, tArrowL, tLe, tGt, tGe, tMatch:
+		return true
+	}
+	return slices.ContainsFunc([]string{"then", "and", "or", "xor", "in", "is", "contains", "starts", "ends"}, func(word string) bool {
+		return p.wordAt(offset, word)
+	})
 }
 
 func (p *parser) parseCaseComparator() (CaseComparator, error) {
@@ -979,6 +1001,8 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 			if err := p.expectKw("with"); err != nil {
 				return CaseComparator{}, err
 			}
+		} else if p.atKw("in") || p.atKw("contains") {
+			comparison.Op = strings.ToUpper(p.next().text)
 		} else if p.atKw("is") {
 			p.pos++
 			if p.atKw("not") {
