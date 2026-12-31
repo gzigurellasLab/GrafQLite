@@ -1485,8 +1485,8 @@ func TestBoltCypher25ValueTypeReportsNormalizedTypes(t *testing.T) {
 	want := []any{
 		"INTEGER NOT NULL", "LIST<DATE NOT NULL> NOT NULL", "LIST<INTEGER> NOT NULL", "LIST<NOTHING> NOT NULL",
 		"LIST<LIST<BOOLEAN NOT NULL> NOT NULL | LIST<INTEGER NOT NULL> NOT NULL> NOT NULL",
-		"LIST<VECTOR<INTEGER8>(2) NOT NULL | VECTOR<FLOAT32>(2) NOT NULL> NOT NULL",
-		"LIST<VECTOR<INTEGER8>(2) NOT NULL | VECTOR<FLOAT32>(2) NOT NULL> NOT NULL",
+		"LIST<VECTOR<INTEGER8 NOT NULL>(2) NOT NULL | VECTOR<FLOAT32 NOT NULL>(2) NOT NULL> NOT NULL",
+		"LIST<VECTOR<INTEGER8 NOT NULL>(2) NOT NULL | VECTOR<FLOAT32 NOT NULL>(2) NOT NULL> NOT NULL",
 	}
 	if err != nil || len(records) != 1 || !reflect.DeepEqual(records[0].Values, want) {
 		t.Fatalf("Cypher 25 valueType Bolt result = %#v, want %#v, err=%v", records, want, err)

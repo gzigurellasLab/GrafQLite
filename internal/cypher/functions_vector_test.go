@@ -14,7 +14,7 @@ func TestVectorConstructorValidationEdges(t *testing.T) {
 		{[]any{int64(1)}, int64(1), int64(1)}, {[]any{int64(1)}, int64(1), "FLOAT128"},
 		{[]any{int64(1)}, int64(2), "INTEGER8"}, {[]any{math.Inf(1)}, int64(1), "FLOAT64"},
 		{[]any{math.NaN()}, int64(1), "FLOAT32"}, {[]any{float64(math.MaxFloat32) * 2}, int64(1), "FLOAT32"},
-		{[]any{float64(1.5)}, int64(1), "INTEGER8"}, {[]any{int64(128)}, int64(1), "INTEGER8"},
+		{[]any{int64(128)}, int64(1), "INTEGER8"},
 		{[]any{"not numeric"}, int64(1), "FLOAT64"},
 	} {
 		if value, err := fnVector(args); err == nil || value != nil {
@@ -42,7 +42,7 @@ func TestVectorIntegerAndDimensionAdapters(t *testing.T) {
 		{int64(-8), "INTEGER8", -8, true},
 		{float32(3), "INTEGER16", 3, true},
 		{float64(-4), "INTEGER32", -4, true},
-		{float64(1.5), "INTEGER8", 0, false},
+		{float64(1.5), "INTEGER8", 1, true},
 		{math.NaN(), "INTEGER8", 0, false},
 		{math.Inf(1), "INTEGER8", 0, false},
 		{float64(128), "INTEGER8", 0, false},

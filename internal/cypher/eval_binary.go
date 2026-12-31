@@ -310,32 +310,34 @@ func typeRank(v any) int {
 		return 3 // LIST
 	case PathValue:
 		return 4 // PATH
+	case graph.Vector:
+		return 5 // VECTOR
 	case PointValue:
-		return 5 // POINT
+		return 6 // POINT
 	case DateTimeValue:
-		return 6 // ZONED_DATE_TIME
+		return 7 // ZONED_DATE_TIME
 	case LocalDateTimeValue:
-		return 7 // LOCAL_DATE_TIME
+		return 8 // LOCAL_DATE_TIME
 	case DateValue:
-		return 8 // DATE
+		return 9 // DATE
 	case TimeValue:
-		return 9 // ZONED_TIME
+		return 10 // ZONED_TIME
 	case LocalTimeValue:
-		return 10 // LOCAL_TIME
+		return 11 // LOCAL_TIME
 	case DurationValue:
-		return 11 // DURATION
+		return 12 // DURATION
 	case string:
-		return 12 // TEXT
+		return 13 // TEXT
 	case UUIDValue:
-		return 13 // UUID
+		return 14 // UUID
 	case bool:
-		return 14 // BOOLEAN
+		return 15 // BOOLEAN
 	case int64, float64:
-		return 15 // NUMBER (INTEGER/FLOAT)
+		return 16 // NUMBER (INTEGER/FLOAT)
 	case nil:
-		return 16 // NULL (last)
+		return 17 // NULL (last)
 	default:
-		return 17
+		return 18
 	}
 }
 
@@ -371,7 +373,7 @@ func orderCompare(a, b any) (int, bool) {
 			return 0, false
 		}
 		return graph.CompareNumbers(a, b)
-	case DurationValue, PointValue:
+	case DurationValue, PointValue, graph.Vector:
 		// These can be equal, but none is less than another.
 		return 0, valuesEqual(a, b)
 	case map[string]any:
@@ -499,6 +501,8 @@ func compareSameGroup(a, b any) (int, error) {
 		}
 	case nil:
 		return 0, nil
+	case graph.Vector:
+		return compareVectors(va, b.(graph.Vector)), nil
 	case UUIDValue:
 		bv, ok := b.(UUIDValue)
 		if !ok {

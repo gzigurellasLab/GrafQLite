@@ -2,7 +2,6 @@ package cypher
 
 import (
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -43,7 +42,7 @@ func schemaTypeName(value any) string {
 	case graph.Float32List:
 		return "LIST<FLOAT NOT NULL> NOT NULL"
 	case graph.Vector:
-		return "VECTOR<" + v.CoordinateType() + ">(" + strconv.Itoa(len(v.Coordinates())) + ") NOT NULL"
+		return valueTypeName(v)
 	case []any:
 		if len(v) == 0 {
 			return "LIST<ANY NOT NULL> NOT NULL"

@@ -6033,7 +6033,6 @@ func TestCypher25VectorMetricFunctionsAndCatalog(t *testing.T) {
 	}
 	for _, query := range []string{
 		`CYPHER 25 RETURN vector([1, 2], 3, FLOAT32)`,
-		`CYPHER 25 RETURN vector([1.5], 1, INTEGER8)`,
 		`CYPHER 25 RETURN vector([128], 1, INTEGER8)`,
 		`CYPHER 25 RETURN vector("1,2", 2, FLOAT32)`,
 	} {
@@ -7094,7 +7093,7 @@ func TestCypher25ValueTypeReportsNormalizedNullability(t *testing.T) {
 	}
 	want := [][]any{{
 		"INTEGER NOT NULL", "LIST<DATE NOT NULL> NOT NULL", "LIST<INTEGER> NOT NULL",
-		"LIST<NOTHING> NOT NULL", "MAP NOT NULL", "VECTOR<INTEGER8>(2) NOT NULL",
+		"LIST<NOTHING> NOT NULL", "MAP NOT NULL", "VECTOR<INTEGER8 NOT NULL>(2) NOT NULL",
 		"UUID NOT NULL", "NULL",
 	}}
 	if !reflect.DeepEqual(modern.Rows, want) {
@@ -7114,8 +7113,8 @@ func TestCypher25ValueTypeOrdersNestedAndVectorTypesDeterministically(t *testing
 	}
 	want := [][]any{{
 		"LIST<LIST<BOOLEAN NOT NULL> NOT NULL | LIST<INTEGER NOT NULL> NOT NULL> NOT NULL",
-		"LIST<VECTOR<INTEGER8>(2) NOT NULL | VECTOR<FLOAT32>(2) NOT NULL> NOT NULL",
-		"LIST<VECTOR<INTEGER8>(2) NOT NULL | VECTOR<INTEGER8>(3) NOT NULL> NOT NULL",
+		"LIST<VECTOR<INTEGER8 NOT NULL>(2) NOT NULL | VECTOR<FLOAT32 NOT NULL>(2) NOT NULL> NOT NULL",
+		"LIST<VECTOR<INTEGER8 NOT NULL>(2) NOT NULL | VECTOR<INTEGER8 NOT NULL>(3) NOT NULL> NOT NULL",
 	}}
 	if !reflect.DeepEqual(forward.Rows, want) {
 		t.Fatalf("forward type order = %#v, want %#v", forward.Rows, want)

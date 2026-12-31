@@ -39,7 +39,7 @@ func (t cypherType) String() string {
 	case "NOTHING", "NULL":
 		return name
 	case "VECTOR":
-		name = fmt.Sprintf("VECTOR<%s>(%d)", t.coordinateType, t.dimension)
+		name = fmt.Sprintf("VECTOR<%s NOT NULL>(%d)", strings.TrimSuffix(t.coordinateType, "64"), t.dimension)
 	case "LIST":
 		elements := make([]string, len(t.elements))
 		for i, element := range t.elements {
