@@ -8,7 +8,6 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/base64"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -1494,39 +1493,6 @@ func findDBMSConfigEntry(t *testing.T, name string) *dbmsConfigEntry {
 	return nil
 }
 
-func TestLegacyCSVQuoteEscapingReaderStreamsDelimitedRecords(t *testing.T) {
-	input := "\"The \\\"Symbol\\\"\"§\"A \"\"quoted\"\" value\"§C:\\temp\r\nline§\"last\""
-	want := "\"The \"\"Symbol\"\"\"§\"A \"\"quoted\"\" value\"§C:\\temp\r\nline§\"last\""
-	reader := newLegacyCSVQuoteEscapingReader(strings.NewReader(input), '§')
-	if count, err := reader.Read(nil); count != 0 || err != nil {
-		t.Fatalf("zero-length reader call = %d, %v", count, err)
-	}
-	var got strings.Builder
-	buffer := make([]byte, 1)
-	for {
-		count, err := reader.Read(buffer)
-		got.Write(buffer[:count])
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got.String() != want {
-		t.Fatalf("transformed CSV = %q, want %q", got.String(), want)
-	}
-	parsed := csv.NewReader(strings.NewReader(got.String()))
-	parsed.Comma = '§'
-	parsed.FieldsPerRecord = -1
-	if record, err := parsed.Read(); err != nil || !reflect.DeepEqual(record, []string{`The "Symbol"`, `A "quoted" value`, `C:\temp`}) {
-		t.Fatalf("parsed transformed CSV record = %#v err=%v", record, err)
-	}
-	if record, err := parsed.Read(); err != nil || !reflect.DeepEqual(record, []string{"line", "last"}) {
-		t.Fatalf("parsed following CSV record = %#v err=%v", record, err)
-	}
-}
-
 type failingCSVReader struct {
 	remaining []byte
 }
@@ -1538,15 +1504,6 @@ func (r *failingCSVReader) Read(destination []byte) (int, error) {
 	count := copy(destination, r.remaining)
 	r.remaining = r.remaining[count:]
 	return count, nil
-}
-
-func TestLegacyCSVQuoteEscapingReaderPropagatesSourceErrors(t *testing.T) {
-	for _, input := range []string{`"cell\`, `"cell"`} {
-		reader := newLegacyCSVQuoteEscapingReader(&failingCSVReader{remaining: []byte(input)}, ',')
-		if _, err := io.ReadAll(reader); err == nil || !strings.Contains(err.Error(), "CSV source read failed") {
-			t.Fatalf("read error for %q = %v", input, err)
-		}
-	}
 }
 
 func TestLoadCSVParserRejectsMalformedClauses(t *testing.T) {

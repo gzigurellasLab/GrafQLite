@@ -2,12 +2,10 @@ package cypher
 
 import (
 	"archive/zip"
-	"bufio"
 	"compress/gzip"
 	"compress/zlib"
 	"context"
 	"crypto/tls"
-	"encoding/csv"
 	"fmt"
 	"io"
 	"net"
@@ -27,95 +25,6 @@ const (
 	loadCSVLineRowKey = "\x00gql.loadCsvLine"
 )
 
-type legacyCSVQuoteEscapingReader struct {
-	reader       *bufio.Reader
-	delimiter    rune
-	inQuotedCell bool
-	fieldStart   bool
-	pending      []byte
-}
-
-func newLegacyCSVQuoteEscapingReader(source io.Reader, delimiter rune) *legacyCSVQuoteEscapingReader {
-	return &legacyCSVQuoteEscapingReader{
-		reader:     bufio.NewReader(source),
-		delimiter:  delimiter,
-		fieldStart: true,
-	}
-}
-
-func (r *legacyCSVQuoteEscapingReader) Read(destination []byte) (int, error) {
-	if len(destination) == 0 {
-		return 0, nil
-	}
-	written := 0
-	for written < len(destination) {
-		if len(r.pending) > 0 {
-			count := copy(destination[written:], r.pending)
-			r.pending = r.pending[count:]
-			written += count
-			continue
-		}
-		unit, err := r.nextUnit()
-		if err != nil {
-			if written > 0 {
-				return written, nil
-			}
-			return 0, err
-		}
-		r.pending = unit
-	}
-	return written, nil
-}
-
-func (r *legacyCSVQuoteEscapingReader) nextUnit() ([]byte, error) {
-	current, _, err := r.reader.ReadRune()
-	if err != nil {
-		return nil, err
-	}
-	if r.inQuotedCell && current == '\\' {
-		next, _, nextErr := r.reader.ReadRune()
-		if nextErr == nil {
-			if next == '"' {
-				// encoding/csv recognizes doubled quotes inside a quoted field.
-				return []byte{'"', '"'}, nil
-			}
-			// UnreadRune is guaranteed immediately after a successful ReadRune.
-			_ = r.reader.UnreadRune()
-		}
-		if nextErr != nil && nextErr != io.EOF {
-			return nil, nextErr
-		}
-		return []byte{'\\'}, nil
-	}
-	if current == '"' {
-		if r.inQuotedCell {
-			next, _, nextErr := r.reader.ReadRune()
-			if nextErr == nil && next == '"' {
-				return []byte{'"', '"'}, nil
-			}
-			if nextErr == nil {
-				// UnreadRune is guaranteed immediately after a successful ReadRune.
-				_ = r.reader.UnreadRune()
-			} else if nextErr != io.EOF {
-				return nil, nextErr
-			}
-			r.inQuotedCell = false
-		} else if r.fieldStart {
-			r.inQuotedCell = true
-			r.fieldStart = false
-		}
-		return []byte{'"'}, nil
-	}
-	if !r.inQuotedCell {
-		if current == r.delimiter || current == '\n' || current == '\r' {
-			r.fieldStart = true
-		} else {
-			r.fieldStart = false
-		}
-	}
-	return []byte(string(current)), nil
-}
-
 func legacyCSVQuoteEscapingEnabled() bool {
 	for index := range dbmsConfigEntries {
 		entry := &dbmsConfigEntries[index]
@@ -124,13 +33,6 @@ func legacyCSVQuoteEscapingEnabled() bool {
 		}
 	}
 	return true
-}
-
-func configureCSVQuoteEscapingReader(reader io.Reader, delimiter rune) io.Reader {
-	if legacyCSVQuoteEscapingEnabled() {
-		return newLegacyCSVQuoteEscapingReader(reader, delimiter)
-	}
-	return reader
 }
 
 func execLet(ctx *EvalCtx, rows []row, c LetClause) ([]row, error) {
@@ -222,50 +124,38 @@ func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
 			}
 			comma = []rune(s)[0]
 		}
-		reader = configureCSVQuoteEscapingReader(reader, comma)
-		csvr := csv.NewReader(reader)
-		csvr.FieldsPerRecord = -1
-		csvr.Comma = comma
-		var headers []string
+		records := newCSVReader(reader, loadCSVSourceName(name), comma)
+		var headers []any
 		if c.WithHeaders {
-			headers, err = csvr.Read()
+			headers, err = records.read()
 			if err == io.EOF {
 				closeFn()
 				continue
 			}
 			if err != nil {
 				closeFn()
-				return nil, fmt.Errorf("cypher: LOAD CSV: %w", err)
+				return nil, err
 			}
 			RecordQueryProgress(ctx.params, "fileLinesRead", 1)
 		}
 		for {
-			record, readErr := csvr.Read()
-			if readErr == io.EOF {
+			record, err := records.read()
+			if err == io.EOF {
 				break
 			}
-			if readErr != nil {
+			if err != nil {
 				closeFn()
-				return nil, fmt.Errorf("cypher: LOAD CSV: %w", readErr)
+				return nil, err
 			}
-			lineNumber, _ := csvr.FieldPos(0)
-			var value any = stringsToAny(record)
+			var value any = record
 			if c.WithHeaders {
-				m := make(map[string]any, len(headers))
-				for i, header := range headers {
-					if i < len(record) {
-						m[header] = csvFieldValue(record[i])
-					} else {
-						m[header] = nil
-					}
-				}
-				value = m
+				value = mapOfRecord(headers, record)
 			}
 			next := cloneRow(outer)
 			RecordQueryProgress(ctx.params, "fileLinesRead", 1)
 			next[c.As] = value
 			next[loadCSVFileRowKey] = fileName
-			next[loadCSVLineRowKey] = int64(lineNumber)
+			next[loadCSVLineRowKey] = records.records
 			out = append(out, next)
 		}
 		closeFn()
@@ -324,19 +214,16 @@ func spoolRemoteCSVSourceWith(reader io.Reader, closeSource func(), createTemp f
 	return io.TeeReader(reader, file), path, closeFn, removeFn, nil
 }
 
-func stringsToAny(values []string) []any {
-	out := make([]any, len(values))
-	for i, value := range values {
-		out[i] = csvFieldValue(value)
+func mapOfRecord(headers, record []any) map[string]any {
+	values := make(map[string]any, len(headers))
+	for i, header := range headers {
+		name, _ := header.(string)
+		values[name] = nil
+		if i < len(record) {
+			values[name] = record[i]
+		}
 	}
-	return out
-}
-
-func csvFieldValue(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
+	return values
 }
 
 func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), error) {

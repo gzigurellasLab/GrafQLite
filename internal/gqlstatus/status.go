@@ -93,6 +93,8 @@ var conditions = map[string]condition{
 	"22NB1": {data, "type mismatch", "Type mismatch: expected to be %s but was '%s'."},
 	"22N92": {data, "missing RETURN", "This query requires a RETURN clause."},
 	"22N93": {data, "missing YIELD", "A required YIELD clause is missing."},
+	"22NAC": {data, "characters after quote in CSV field", "%s"},
+	"22NAD": {data, "missing end quote in CSV field", "%s"},
 	"22NBC": {data, "index belongs to constraint", "Index belongs to constraint '%s'."},
 	"22NBE": {data, "invalid vector dimensions", "Invalid vector dimensions. The number of vector dimensions must be between 1 and %v, but is %v."},
 	"22NBG": {data, "invalid vector coordinates", "Invalid vector coordinates. The vector coordinates must be finite, but are %s."},
