@@ -10,7 +10,7 @@ import (
 // Neo4j 5.26.31 and 2026.11 do not know these names.
 func TestFunctionsThatNeo4jDoesNotHave(t *testing.T) {
 	names := strings.Fields(`collDistinct collFlatten collIndexOf collInsert collMax collMin collRemove collSort
-		cellDistinct cellDistinctAlias stringIndexOf stringJoin stringRegexReplace withinBBox distance durationBetween
+		cellDistinct cellDistinctAlias stringIndexOf stringJoin stringRegexReplace withinBBox durationBetween
 		zonedDateTime zonedTime local_date_time stdDev stdDevP date.fromClock datetime.fromClock localdatetime.fromClock
 		localtime.fromClock time.fromClock duration.transaction duration.statement date.year date.dayOfWeek`)
 	for _, name := range names {

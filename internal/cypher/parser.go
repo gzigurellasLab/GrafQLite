@@ -527,6 +527,9 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			if len(out) != 0 {
 				_, afterMatch = out[len(out)-1].(MatchClause)
 			}
+			if len(out) == 0 && wholeQuery && p.cypherVersion != "25" {
+				return nil, p.periodicCommit()
+			}
 			if !afterMatch {
 				return nil, p.wrongClause(len(out) == 0, wholeQuery)
 			}
@@ -873,7 +876,9 @@ func (p *parser) parseOneClause() (Clause, error) {
 // preceding MATCH clause for validation and access-path selection.
 func (p *parser) parsePlannerHint() (Clause, error) {
 	hint := PlannerHint{at: p.sourceOffset(p.pos - 1)}
-	if p.atWord("range") || p.atWord("text") || p.atWord("point") {
+	typeAt := p.pos
+	btree := p.atWord("btree") && p.cypherVersion != "25"
+	if btree || p.atWord("range") || p.atWord("text") || p.atWord("point") {
 		hint.IndexType = strings.ToUpper(p.next().text)
 		if err := p.expectKw("index"); err != nil {
 			return nil, err
@@ -939,6 +944,9 @@ func (p *parser) parsePlannerHint() (Clause, error) {
 		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return nil, err
 		}
+	}
+	if btree {
+		return nil, p.removedSyntax(typeAt, "Index type BTREE is no longer supported for USING index hint. Use TEXT, RANGE or POINT instead.")
 	}
 	return plannerHintClause{Hint: hint}, nil
 }

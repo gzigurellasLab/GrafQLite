@@ -16,6 +16,9 @@ func undefinedVariableAt(at sourceOffset, name string) error {
 }
 
 func unknownFunction(name string) error {
+	if strings.EqualFold(name, "distance") {
+		return &placedError{message: "'distance' has been replaced by 'point.distance'", code: "42N48", args: []any{"distance"}, name: name}
+	}
 	return &placedError{message: fmt.Sprintf("Unknown function '%s'", name), code: "42N48", args: []any{name}, name: name}
 }
 
