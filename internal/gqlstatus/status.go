@@ -124,6 +124,7 @@ var conditions = map[string]condition{
 	"42N70": {syntax, "function without required WHERE clause", "The function %s() requires a WHERE clause."},
 	"42I17": {syntax, "invalid quantifier", "A quantifier must not have a lower bound greater than the upper bound."},
 	"42N71": {syntax, "incomplete query", "A query must conclude with a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call without a YIELD clause."},
+	"42N73": {syntax, "invalid placement of USE clause", "The USE clause must be the first clause of a query or an operand to '... UNION ...' . In a CALL sub-query, it can also be the second clause if the first clause is an importing WITH."},
 	"42I04": {syntax, "invalid expression", "'%s' cannot be used in a %s clause."},
 	"42I14": {syntax, "invalid number of relationship types", "Exactly one relationship type must be specified for `%s`."},
 	"42I26": {syntax, "invalid DELETE", "'DELETE ...' does not support removing labels from a node. Use 'REMOVE ...' instead."},

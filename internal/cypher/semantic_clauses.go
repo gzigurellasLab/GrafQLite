@@ -280,7 +280,9 @@ func analyzeClause(s *semScope, c Clause) error {
 			delete(s.imported, name)
 		}
 		maps.Copy(s.vars, s.imported)
-	case NextClause, FinishClause:
+	case NextClause:
+		return checkGraphAfterNext(s.params, v)
+	case FinishClause:
 		// No semantic work.
 	case SetClause:
 		for _, it := range v.Items {

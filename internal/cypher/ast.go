@@ -351,7 +351,10 @@ type UnwindClause struct {
 // UseClause selects a graph/database. A standalone DB handle validates and
 // consumes the clause locally; db.Manager and Bolt route it to the selected
 // database or composite constituent.
-type UseClause struct{ Graph Expr }
+type UseClause struct {
+	Graph Expr
+	at    sourceOffset // of USE
+}
 
 // LoadCSVClause streams CSV records into the pipeline.
 type LoadCSVClause struct {
@@ -378,7 +381,8 @@ type FilterClause struct{ Expr Expr }
 
 // NextClause is a newer pipeline separator; the executor already has stages.
 type NextClause struct {
-	start, end int // where NEXT is in the text
+	start, end int  // where NEXT is in the text
+	use        Expr // the graph of a USE after it
 }
 
 // FinishClause terminates a query without a result projection.

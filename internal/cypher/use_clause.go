@@ -8,6 +8,7 @@ import (
 // parseUse parses what follows USE: a graph, which GRAPH can precede and
 // parentheses can enclose.
 func (p *parser) parseUse() (UseClause, error) {
+	at := p.sourceOffset(p.pos - 1)
 	if p.atWord("graph") && !p.peek().quoted && p.graphFollows(1) {
 		p.pos++
 	}
@@ -18,7 +19,7 @@ func (p *parser) parseUse() (UseClause, error) {
 	}
 	p.afterUse = p.pos + 1
 	graph, err := p.parsePostfix()
-	return UseClause{Graph: graph}, err
+	return UseClause{Graph: graph, at: at}, err
 }
 
 // graphFollows reports whether the token at the offset starts the name of a
@@ -57,6 +58,49 @@ func SplitUse(query string) (before string, use UseClause, after string, found b
 // Database returns the name of the graph.
 func (c UseClause) Database(params Params) (string, error) {
 	return resolveUseExpression(c.Graph, params)
+}
+
+// checkUnionGraphs checks the USE of the later parts of a UNION, if the first
+// part has none and so runs on the database of the query.
+func checkUnionGraphs(q *Query, params Params) error {
+	current, _ := params[ResolvedDatabaseParam].(string)
+	if _, selected := firstUse(q); selected || current == "" {
+		return nil
+	}
+	for part := q.Union; part != nil; part = part.Union {
+		if use, selected := firstUse(part); selected {
+			if err := validateLocalUseTarget(params, use, nil, current); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func firstUse(q *Query) (UseClause, bool) {
+	if len(q.Clauses) == 0 {
+		return UseClause{}, false
+	}
+	use, ok := q.Clauses[0].(UseClause)
+	return use, ok
+}
+
+func misplacedUse(use UseClause) error {
+	return errorAt(use.at, "42N73", nil, "USE clause must be either the first clause in a (sub-)query or preceded by an importing WITH clause in a sub-query.")
+}
+
+// checkGraphAfterNext checks that the USE after a NEXT names the database that
+// the query runs on: what follows is a part of the same transaction.
+func checkGraphAfterNext(params Params, next NextClause) error {
+	current, _ := params[ResolvedDatabaseParam].(string)
+	if next.use == nil || current == "" {
+		return nil
+	}
+	name, err := resolveUseExpression(next.use, params)
+	if err != nil || isCurrentDatabase(params, name, current) {
+		return err
+	}
+	return notInSubquery(name)
 }
 
 // followsUseSystem reports whether the clauses start with USE system in Cypher 25. A

@@ -273,8 +273,16 @@ func execUnionOfTable(g *graph.Graph, p Params, rows []row, union UnionClause) (
 		var partRows []row
 		var result *Result
 		var err error
-		if use, ok := part.Clauses[0].(UseClause); !ok {
-			partRows, result, err = runClauses(g, planSubquery(g, part.Clauses, p, firstRow(rows)), p, input)
+		use, routed := part.Clauses[0].(UseClause)
+		partParams := p
+		if current, _ := p[ResolvedDatabaseParam].(string); routed && current != "" && validateLocalUseTarget(p, use, nil, current) == nil {
+			if partParams, err = authorizeLocalUse(current, part, p); err != nil {
+				return nil, err
+			}
+			part.Clauses, routed = part.Clauses[1:], false
+		}
+		if !routed {
+			partRows, result, err = runClauses(g, planSubquery(g, part.Clauses, partParams, firstRow(rows)), partParams, input)
 		} else if len(rows) == 1 {
 			result, err = runUseSubquery(g, p, part, use, input[0])
 		} else {
