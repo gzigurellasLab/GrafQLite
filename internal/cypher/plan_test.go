@@ -17397,8 +17397,8 @@ func TestDisconnectedRelationshipScanPreservesRangeIndexOrderByInputRow(t *testi
 }
 
 func TestRangeIndexOrderSupportsMonotonicComputedProjections(t *testing.T) {
-	degrees := func(value float64) float64 { return value * 180 / math.Pi }
-	radians := func(value float64) float64 { return value * math.Pi / 180 }
+	degrees := func(value float64) float64 { return value * (180 / math.Pi) }
+	radians := func(value float64) float64 { return value * (math.Pi / 180) }
 	g := graph.New()
 	for _, age := range []int64{-4, 2, 7, 11} {
 		if _, err := g.AddNode([]string{"Person"}, graph.Properties{"age": age}); err != nil {
