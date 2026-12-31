@@ -727,7 +727,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.sendError(w, cs, err)
 			return true
 		}
-		cs.txn = d.BeginWorking(cs.transactionID())
+		cs.txn, cs.txnDatabase = d.BeginWorking(cs.transactionID()), cs.database
 		cs.txOpen.Store(true)
 		cs.terminated.Store(false)
 		cs.clearResults()
@@ -742,12 +742,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 				cs.remoteTxn = nil
 				cs.remoteTxCancel.Store(nil)
 			}
-			if cs.txn != nil {
-				if d, err := s.selectedDB(cs); err == nil {
-					d.ReleaseWorkingTxnLocks(cs.txn)
-				}
-			}
-			cs.txn = nil
+			s.releaseGraph(cs)
 			cs.closeTransaction()
 			cs.terminated.Store(false)
 			cs.txMetadata = nil
@@ -778,12 +773,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			return true
 		}
 		if err := s.commitAdministration(cs); err != nil {
-			if cs.txn != nil {
-				if d, dbErr := s.selectedDB(cs); dbErr == nil {
-					d.ReleaseWorkingTxnLocks(cs.txn)
-				}
-			}
-			cs.txn = nil
+			s.releaseGraph(cs)
 			cs.closeTransaction()
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
@@ -798,7 +788,8 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.updateConnection(cs)
 		}
 		if cs.txn != nil {
-			d, err := s.selectedDB(cs)
+			name := cs.txnDatabase
+			d, err := s.databaseNamed(name)
 			if err != nil {
 				cs.txn = nil
 				cs.closeTransaction()
@@ -823,7 +814,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
 			if s.manager != nil {
-				if err := s.manager.SyncSecondaryReplicas(cs.database); err != nil {
+				if err := s.manager.SyncSecondaryReplicas(name); err != nil {
 					s.sendFailure(w, cs, boltErrorCode(err), fmt.Sprintf("primary transaction committed but secondary replication failed: %v", err))
 					return true
 				}
@@ -839,12 +830,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.remoteTxn = nil
 			cs.remoteTxCancel.Store(nil)
 		}
-		if cs.txn != nil {
-			if d, err := s.selectedDB(cs); err == nil {
-				d.ReleaseWorkingTxnLocks(cs.txn)
-			}
-		}
-		cs.txn = nil
+		s.releaseGraph(cs)
 		cs.closeTransaction()
 		cs.terminated.Store(false)
 		cs.txMetadata = nil
@@ -860,12 +846,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.remoteTxn = nil
 			cs.remoteTxCancel.Store(nil)
 		}
-		if cs.txn != nil {
-			if d, err := s.selectedDB(cs); err == nil {
-				d.ReleaseWorkingTxnLocks(cs.txn)
-			}
-		}
-		cs.txn = nil
+		s.releaseGraph(cs)
 		cs.closeTransaction()
 		cs.terminated.Store(false)
 		cs.txMetadata = nil

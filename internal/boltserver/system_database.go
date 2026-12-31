@@ -1,7 +1,6 @@
 package boltserver
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -40,7 +39,7 @@ func (s *Server) executeOnSystem(cs *connState, query string, params cypher.Para
 	}
 	if named && !strings.EqualFold(name, "system") {
 		if cs.inTransaction() {
-			return nil, true, fmt.Errorf("cannot switch databases inside an explicit transaction")
+			return nil, true, errOtherDatabase
 		}
 		return nil, false, nil
 	}

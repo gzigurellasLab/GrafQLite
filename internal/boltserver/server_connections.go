@@ -227,9 +227,11 @@ func (s *Server) Serve(l net.Listener) error {
 	}
 }
 
-func (s *Server) selectedDB(cs *connState) (*db.DB, error) {
+func (s *Server) selectedDB(cs *connState) (*db.DB, error) { return s.databaseNamed(cs.database) }
+
+func (s *Server) databaseNamed(name string) (*db.DB, error) {
 	if s.manager != nil {
-		return s.manager.Get(cs.database)
+		return s.manager.Get(name)
 	}
 	if s.db == nil {
 		return nil, fmt.Errorf("database is not configured")
@@ -351,6 +353,7 @@ type connState struct {
 	inbox              *inbox
 	txMetadata         map[string]any
 	txn                *db.WorkingTxn    // non-nil while inside BEGIN..COMMIT/ROLLBACK
+	txnDatabase        string            // the database of txn; a transaction on system can have one
 	adminTxn           *adminTransaction // non-nil on system, or after an administration command
 	usedGraph          bool              // the transaction executed a query on a graph
 	remoteTxn          db.RemoteTransaction
@@ -450,7 +453,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 				if known := s.manager != nil && (s.manager.HasDatabase(name) || s.manager.IsRemoteAlias(name)); !known {
 					return nil, &cypher.GraphNotFoundError{Name: name}
 				}
-				return nil, fmt.Errorf("cannot switch databases inside an explicit transaction")
+				return nil, errOtherDatabase
 			}
 		}
 		// ExecParams applies writes back into the working copy in place (via ReplaceInto), so successive statements see
@@ -515,7 +518,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 			return nil, err
 		}
 		if hasUse && !strings.EqualFold(name, cs.database) {
-			return nil, fmt.Errorf("cannot switch databases inside an explicit transaction")
+			return nil, errOtherDatabase
 		}
 		return cs.remoteTxn.Query(query, params)
 	}
