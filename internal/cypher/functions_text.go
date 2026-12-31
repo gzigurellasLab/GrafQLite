@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
@@ -500,7 +501,7 @@ func neo4jStringify(v any) string {
 		sort.Strings(keys)
 		parts := make([]string, len(keys))
 		for i, k := range keys {
-			parts[i] = k + ": " + neo4jStringify(t[k])
+			parts[i] = neo4jQuoteIdentifier(k) + ": " + neo4jStringify(t[k])
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	case *graph.Node:
@@ -529,18 +530,12 @@ func neo4jStringify(v any) string {
 }
 
 func neo4jQuoteIdentifier(identifier string) string {
-	if identifier != "" {
-		valid := true
-		for i, r := range identifier {
-			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || (i > 0 && r >= '0' && r <= '9') {
-				continue
-			}
-			valid = false
-			break
-		}
-		if valid {
-			return identifier
-		}
+	isPlain := identifier != ""
+	for i, r := range identifier {
+		isPlain = isPlain && (unicode.IsLetter(r) || r == '_' || i > 0 && unicode.IsDigit(r))
+	}
+	if isPlain {
+		return identifier
 	}
 	return "`" + strings.ReplaceAll(identifier, "`", "``") + "`"
 }
