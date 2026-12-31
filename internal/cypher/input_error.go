@@ -26,7 +26,7 @@ type placedError struct {
 	code    string
 	args    []any
 	name    string // the unknown name that the error is about
-	status  string // instead of 42001
+	status  string // instead of 42001, or the whole status if there is no code
 	about   Expr   // the expression that the error is about, see locateExpression
 	// fromStart is set if the error is at the start of the expression, and not at
 	// its operator.
@@ -44,6 +44,11 @@ func IsInputError(err error) bool {
 }
 
 func (e *placedError) GQLStatus() *gqlstatus.Status {
+	if e.code == "" {
+		status := gqlstatus.New(e.status, e.args...)
+		status.Position = e.position()
+		return status
+	}
 	status := gqlstatus.New(cmp.Or(e.status, "42001")).Because(e.code, e.args...)
 	status.Position = e.position()
 	status.Cause.Position = status.Position

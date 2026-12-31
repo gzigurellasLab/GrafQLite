@@ -111,6 +111,7 @@ var conditions = map[string]condition{
 	"42I13": {syntax, "invalid number of procedure or function arguments", "The procedure or function call does not provide the required number of arguments; expected %d but got %d. The procedure or function %s() has the signature: %s."},
 	"42I19": {syntax, "invalid string literal", "Failed to parse string literal. The query must contain an even number of non-escaped quotes."},
 	"42I06": {syntax, "invalid input", "Invalid input '%s', expected: %s."},
+	"42I07": {syntax, "invalid integer literal", "The given %s literal '%s' is invalid."},
 	"50N10": {processing, "index drop failed", "Unable to drop '%s'."},
 	"50N11": {processing, "constraint creation failed", "Unable to create '%s'."},
 	"50N12": {processing, "constraint drop failed", "Unable to drop '%s'."},

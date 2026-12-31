@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -79,6 +80,45 @@ func TestNumberLiterals(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v, want %q", literal, err, want)
+		}
+	}
+}
+
+func TestWrongNumbersHaveAPlace(t *testing.T) {
+	const invalid = "invalid literal number"
+	for _, test := range []struct {
+		query, message, code string
+		column               int64
+	}{
+		{"RETURN 1, 0x", invalid, "42I07 The given hex integer literal '0x' is invalid.", 11},
+		{"RETURN 1a", invalid, "42I07 The given decimal integer literal '1a' is invalid.", 8},
+		{"RETURN 1.5a", invalid, "42I07 The given decimal double literal '1.5a' is invalid.", 8},
+		{"RETURN 2 * - 1a", invalid, "42I07 The given decimal integer literal '-1a' is invalid.", 12},
+		{"RETURN 09", invalid, "42I07 The given octal integer literal '09' is invalid.", 8},
+		{"RETURN -07", "The octal integer literal syntax `-07` is no longer supported, please use `-0o7` instead", "42I07 The given octal integer literal '-07' is invalid.", 8},
+		{"CYPHER 25 RETURN 1 + 07", "Invalid input '07': expected an expression", "42I06 Invalid input '07', expected: an expression.", 22},
+		{"CYPHER 25 RETURN 0xZ", invalid, "42I07 The given hex integer literal '0xZ' is invalid.", 18},
+		{"RETURN 1 LIMIT 9223372036854775808", "integer is too large", "22003 The numeric value 9223372036854775808 is outside the required range.", 16},
+		{"RETURN -9223372036854775809", "integer is too large", "22003 The numeric value -9223372036854775809 is outside the required range.", 8},
+		{"RETURN 0777777777777777777777777", "integer is too large", "22003 The numeric value 0777777777777777777777777 is outside the required range.", 8},
+		{"RETURN 1e999", "floating point number is too large", "22003 The numeric value 1e999 is outside the required range.", 8},
+		{"MATCH ()-[*1..99999999999999999999]->() RETURN 1", "integer is too large", "22003 The numeric value 99999999999999999999 is outside the required range.", 15},
+	} {
+		_, err := Parse(test.query)
+		if err == nil || err.Error() != "cypher: "+test.message {
+			t.Errorf("%s: %v, want %q", test.query, err, test.message)
+			continue
+		}
+		status := gqlstatus.Of(err)
+		if status.Cause != nil {
+			status = status.Cause
+		}
+		code, description, _ := strings.Cut(test.code, " ")
+		if status.Code != code || !strings.HasSuffix(status.Description(), ". "+description) {
+			t.Errorf("%s: %s %q, want %s", test.query, status.Code, status.Description(), test.code)
+		}
+		if _, position := ErrorPlace(err, test.query); position["column"] != test.column {
+			t.Errorf("%s: at %v, want column %d", test.query, position, test.column)
 		}
 	}
 }

@@ -558,6 +558,7 @@ func (p *parser) parseNegative() (Expr, error) {
 		p.pos++
 		return p.readExpression(start, start, LitExpr{Val: int64(math.MinInt64)}), nil
 	}
+	p.negated = p.pos
 	operand, err := p.parsePostfix()
 	if err != nil {
 		return nil, err
@@ -742,10 +743,10 @@ func (p *parser) parsePrimary() (Expr, error) {
 		p.pos++
 		return p.parseInterpolatedString(t.text)
 	case tString, tNumber:
-		p.pos++
-		if t.val == int64OverflowMag {
-			return nil, fmt.Errorf("cypher: integer literal %s is too large", t.text)
+		if err := p.checkNumber("an expression"); err != nil {
+			return nil, err
 		}
+		p.pos++
 		return LitExpr{Val: t.val}, nil
 	case tParam:
 		p.pos++

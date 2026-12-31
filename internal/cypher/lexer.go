@@ -590,11 +590,7 @@ func (l *lexer) lexNumber() error {
 		l.pos += size
 	}
 	text := l.src[start:l.pos]
-	value, err := numberLiteral(text)
-	if err != nil {
-		return err
-	}
-	l.emit(tNumber, text, value)
+	l.emit(tNumber, text, numberLiteral(text))
 	return nil
 }
 
