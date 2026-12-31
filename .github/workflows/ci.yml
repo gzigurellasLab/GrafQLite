@@ -708,7 +708,7 @@ jobs:
           python3 tests/differential/neo4j/python/database_selection_parity.py \
             --neo4j bolt://127.0.0.1:7687 \
             --gql bolt://127.0.0.1:7688 \
-            --neo4j-database neo4j --gql-database gql \
+            --neo4j-database neo4j --gql-database neo4j \
             --user neo4j --password password
       - name: Verify database lifecycle and alias parity
         run: |

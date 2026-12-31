@@ -105,7 +105,7 @@ func executeAlterDefaultLanguage(manager *db.Manager, query string) (*cypher.Res
 		return nil, true, fmt.Errorf("database administration requires a catalog server")
 	}
 	databaseName := unquoteAdminIdentifier(match[1])
-	if match[2] != "" && !manager.HasDatabase(databaseName) {
+	if match[2] != "" && !manager.Exists(databaseName) {
 		return &cypher.Result{}, true, nil
 	}
 	return &cypher.Result{}, true, manager.SetDefaultLanguage(databaseName, "CYPHER "+match[3])
@@ -742,7 +742,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			if err := s.manager.DropComposite(name, true); err != nil {
 				return nil, true, err
 			}
-		} else if s.manager.HasDatabase(name) {
+		} else if s.manager.Exists(name) {
 			if err := s.manager.Drop(name); err != nil {
 				return nil, true, err
 			}
@@ -763,7 +763,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			return nil, true, fmt.Errorf("database administration requires a catalog server")
 		}
 		name := normalizePrivilegeIdentifier(m[1])
-		alreadyExists := s.manager.IsCompositeDatabase(name) || s.manager.HasDatabase(name)
+		alreadyExists := s.manager.IsCompositeDatabase(name) || s.manager.Exists(name)
 		err := s.manager.CreateComposite(name)
 		if err != nil && m[2] != "" && strings.Contains(err.Error(), "already exists") {
 			err = nil
@@ -826,7 +826,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		} else if m[4] == "" {
 			_, _, secondaryCount, _, _, _ = s.manager.TopologyGraphConfig()
 		}
-		alreadyExists := s.manager.HasDatabase(name)
+		alreadyExists := s.manager.Exists(name)
 		var err error
 		if seedURI != "" && !alreadyExists {
 			err = s.manager.CreateFromArchive(name, seedURI)
@@ -902,7 +902,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			if err := s.manager.DropComposite(name, true); err != nil {
 				return nil, true, err
 			}
-		} else if s.manager.HasDatabase(name) {
+		} else if s.manager.Exists(name) {
 			if err := s.manager.DropWithAliasCascade(name, true); err != nil {
 				return nil, true, err
 			}
@@ -1082,7 +1082,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		if s.manager == nil {
 			return nil, true, fmt.Errorf("database administration requires a catalog server")
 		}
-		if regexp.MustCompile(`(?is)\bIF\s+EXISTS\b`).MatchString(query) && !s.manager.HasDatabase(unquoteAdminIdentifier(m[1])) {
+		if regexp.MustCompile(`(?is)\bIF\s+EXISTS\b`).MatchString(query) && !s.manager.Exists(unquoteAdminIdentifier(m[1])) {
 			return &cypher.Result{}, true, nil
 		}
 		readOnly := strings.EqualFold(strings.ReplaceAll(m[2], " ", ""), "READONLY")
@@ -1093,7 +1093,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			return nil, true, fmt.Errorf("database topology requires a catalog server")
 		}
 		name := unquoteAdminIdentifier(m[1])
-		if m[2] != "" && !s.manager.HasDatabase(name) {
+		if m[2] != "" && !s.manager.Exists(name) {
 			return &cypher.Result{}, true, nil
 		}
 		primaries, err := strconv.Atoi(m[3])
@@ -1117,7 +1117,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			return nil, true, fmt.Errorf("database administration requires a catalog server")
 		}
 		name := unquoteAdminIdentifier(m[1])
-		if m[2] != "" && !s.manager.HasDatabase(name) {
+		if m[2] != "" && !s.manager.Exists(name) {
 			return &cypher.Result{}, true, nil
 		}
 		value := m[4]
@@ -1133,7 +1133,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			return nil, true, fmt.Errorf("database administration requires a catalog server")
 		}
 		name := unquoteAdminIdentifier(m[1])
-		if m[2] != "" && !s.manager.HasDatabase(name) {
+		if m[2] != "" && !s.manager.Exists(name) {
 			return &cypher.Result{}, true, nil
 		}
 		return &cypher.Result{}, true, s.manager.RemoveDatabaseOption(name, m[3])
@@ -1279,7 +1279,7 @@ func standaloneServersWithDetails(server *Server, requester *connState) *cypher.
 	if requester != nil && requester.serverAddress != "" {
 		address = requester.serverAddress
 	}
-	const database = "gql"
+	const database = cypher.DefaultDatabaseName
 	hosting := []any{database}
 	row := []any{
 		serverID, serverID, address, nil, nil, "Enabled", "Available",
@@ -1976,7 +1976,7 @@ func (s *Server) showFunctionsExecutable(requester *connState, query string, mat
 		}
 		database = selected
 	} else if database == nil && s.manager != nil {
-		selected, err := s.manager.Get("gql")
+		selected, err := s.manager.Get("")
 		if err != nil {
 			return nil, true, err
 		}
@@ -2175,7 +2175,7 @@ func (s *Server) showProceduresExecutable(requester *connState, query string, ma
 		}
 		database = selected
 	} else if database == nil && s.manager != nil {
-		selected, err := s.manager.Get("gql")
+		selected, err := s.manager.Get("")
 		if err != nil {
 			return nil, true, err
 		}
@@ -2669,6 +2669,8 @@ func (s *Server) changePrivilegeWithPattern(operation, actionSpec, scope, graphN
 						graphNames[index] = s.manager.CanonicalName(selector)
 					}
 				}
+			} else {
+				graphNames = currentDefaultName(graphNames)
 			}
 			sort.Slice(graphNames, func(i, j int) bool {
 				left, right := strings.ToLower(graphNames[i]), strings.ToLower(graphNames[j])
@@ -4984,7 +4986,7 @@ func (s *Server) alterUserOptions(name string, ifExists bool, changes userAltera
 	if changes.homeDatabase != nil && *changes.homeDatabase != "" {
 		home := *changes.homeDatabase
 		if s.manager == nil {
-			if !strings.EqualFold(home, "gql") {
+			if !cypher.IsDefaultDatabaseName(home) {
 				return nil, true, fmt.Errorf("database %q does not exist", home)
 			}
 		} else if _, err := s.manager.Get(home); err != nil {
@@ -5117,7 +5119,7 @@ func applyUserAuthChanges(user *User, changes userAlterations) {
 func (s *Server) createUser(replace bool, name string, ifNotExists bool, password string, changeRequired *bool, suspended bool, home string, tags []string, providers []UserAuthProvider) (*cypher.Result, bool, error) {
 	if home != "" {
 		if s.manager == nil {
-			if !strings.EqualFold(home, "gql") {
+			if !cypher.IsDefaultDatabaseName(home) {
 				return nil, true, fmt.Errorf("database %q does not exist", home)
 			}
 		} else if _, err := s.manager.Get(home); err != nil {
@@ -5732,19 +5734,12 @@ func (s *Server) transactionPrivilegeAllows(requester *connState, database, user
 	}
 	database = strings.TrimSpace(database)
 	if database == "" {
-		database = "gql"
+		database = cypher.DefaultDatabaseName
 	}
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
-	homeGraph := "gql"
+	homeGraph := s.homeGraphLocked(requester.principal)
 	if s.manager != nil {
-		homeGraph = s.manager.DefaultName()
-	}
-	if user, ok := s.users[requester.principal]; ok && user.HomeDatabase != "" {
-		homeGraph = user.HomeDatabase
-	}
-	if s.manager != nil {
-		homeGraph = s.manager.CanonicalName(homeGraph)
 		database = s.manager.CanonicalName(database)
 	}
 	var granted, denied bool

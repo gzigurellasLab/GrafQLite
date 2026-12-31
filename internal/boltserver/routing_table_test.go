@@ -14,7 +14,7 @@ func TestRoutingTableProcedure(t *testing.T) {
 	for kind, server := range showDatabaseServers(t) {
 		client := connectBolt(t, server, 0)
 		client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1", "scheme": "basic", "principal": "neo4j", "credentials": "password"})
-		for _, database := range []string{"gql", "system"} {
+		for _, database := range []string{"neo4j", "system"} {
 			for query, want := range map[string]string{
 				"CALL dbms.routing.getRoutingTable({}) YIELD servers":                            own,
 				"CALL dbms.routing.getRoutingTable(null) YIELD servers":                          own,

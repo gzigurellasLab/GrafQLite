@@ -61,7 +61,7 @@ func TestBoltAgainstSingleFileDatabase(t *testing.T) {
 	go srv.Serve(ln)
 	uri := fmt.Sprintf("bolt://127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port)
 	drv := newDriver(t, uri)
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	if _, err := session.Run("CREATE (:SingleFile {ok: true})", nil); err != nil {
 		t.Fatalf("single-file Bolt write: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestBoltAgainstSingleFileDatabase(t *testing.T) {
 	if err != nil || len(records) != 1 || records[0].Values[0] != true {
 		t.Fatalf("single-file Bolt result=%#v err=%v", records, err)
 	}
-	nestedUse, err := session.Run(`CYPHER 5 CALL { USE $database RETURN 11 AS value } RETURN value`, map[string]any{"database": "gql"})
+	nestedUse, err := session.Run(`CYPHER 5 CALL { USE $database RETURN 11 AS value } RETURN value`, map[string]any{"database": "neo4j"})
 	if err != nil {
 		t.Fatalf("single-file nested USE over Bolt: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestBoltAgainstSingleFileDatabase(t *testing.T) {
 	if err != nil || nestedUseRecord.Values[0] != int64(11) {
 		t.Fatalf("single-file nested USE Bolt result=%#v err=%v", nestedUseRecord, err)
 	}
-	currentUse, err := session.Run(`USE gql RETURN 12 AS value`, nil)
+	currentUse, err := session.Run(`USE neo4j RETURN 12 AS value`, nil)
 	if err != nil {
 		t.Fatalf("single-file USE of its current database over Bolt: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestBoltAgainstSingleFileDatabase(t *testing.T) {
 		t.Fatalf("single-file USE of another database error=%v, want DatabaseNotFound", err)
 	}
 	nestedBatch, err := session.Run(`CYPHER 5 UNWIND [1, 2] AS value
-		CALL { USE gql CREATE (:SingleFileNestedUse {value: 1}) RETURN 9 AS written }
+		CALL { USE neo4j CREATE (:SingleFileNestedUse {value: 1}) RETURN 9 AS written }
 		IN TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status
 		RETURN written, status.committed ORDER BY written`, nil)
 	if err != nil {
@@ -165,8 +165,8 @@ func TestBoltAgainstSingleFileDatabase(t *testing.T) {
 		t.Fatalf("single-file SHOW DATABASES: %v", err)
 	}
 	catalogRecords, err := catalog.Collect()
-	if err != nil || len(catalogRecords) != 2 || catalogRecords[0].Values[0] != "gql" || catalogRecords[1].Values[0] != "system" {
-		t.Fatalf("single-file database catalog = %#v, err=%v; want gql and system", catalogRecords, err)
+	if err != nil || len(catalogRecords) != 2 || catalogRecords[0].Values[0] != "neo4j" || catalogRecords[1].Values[0] != "system" {
+		t.Fatalf("single-file database catalog = %#v, err=%v; want neo4j and system", catalogRecords, err)
 	}
 	useResult, err := session.Run("USE another RETURN 1", nil)
 	if err == nil {
@@ -234,7 +234,7 @@ func TestBoltDBMSListPoolsUsesStandaloneRuntimeMetrics(t *testing.T) {
 	}()
 
 	driver := newDriver(t, "bolt://"+listener.Addr().String())
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run("CALL dbms.listPools()", nil)
 	if err != nil {
@@ -565,7 +565,7 @@ func TestBoltExecutesCypher25PatternPredicatesAndRelationshipQuantifiers(t *test
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	seed, err := session.Run(`CREATE (:Person {name: "A", age: 17})-[:KNOWS {since: 2010}]->(:Person {name: "B", age: 25})-[:KNOWS {since: 2020}]->(:Person {name: "C", age: 31})`, nil)
@@ -637,7 +637,7 @@ func TestBoltCypher25ExtendedSimpleCaseComparators(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	query := `RETURN
@@ -693,7 +693,7 @@ func TestBoltCypher25FormatZoneNames(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`CYPHER 25 RETURN
@@ -716,7 +716,7 @@ func TestBoltCypher25FormatSubdayFields(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`CYPHER 25 RETURN
@@ -738,7 +738,7 @@ func TestBoltExecutesInsertInBothLanguages(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	query := `CYPHER 25 INSERT (a:Person&Actor {name: 'Tom'})-[r:KNOWS]->(b:Person {name: 'Ada'}) RETURN a.name, labels(a), type(r), b.name`
@@ -789,7 +789,7 @@ func TestBoltExecutesCypher25ShortestPathSelectors(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`CREATE (s:Start {name: 'S'}), (m:Mid), (d:Target {name: 'D'}), (e:Target {name: 'E'}), (s)-[:R]->(d), (s)-[:R]->(d), (s)-[:R]->(m), (m)-[:R]->(d), (s)-[:R]->(e), (m)-[:R]->(e)`, nil)
 	if err != nil {
@@ -960,7 +960,7 @@ func TestBoltCypher25ConcatenationOperatorSemantics(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`CYPHER 25 RETURN "neo" || "4j", [1, 2] || [3]`, nil)
@@ -993,7 +993,7 @@ func TestBoltCypher25MapComprehensions(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`CYPHER 25 RETURN
@@ -1025,7 +1025,7 @@ func TestBoltCypher25NamespacedStringFunctions(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`CYPHER 25 RETURN
@@ -1071,7 +1071,7 @@ func TestBoltCypher25StringInterpolationOnSingleFile(t *testing.T) {
 	}()
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	if _, err := session.Run(`CYPHER 25 CREATE (:Interpolation {name: 'Mia', age: 23})`, nil); err != nil {
 		t.Fatalf("create single-file interpolation fixture over Bolt: %v", err)
@@ -1092,7 +1092,7 @@ func TestBoltTransactionalSubqueryCommitsIndependentBatches(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`UNWIND [1, 0, 2] AS value
@@ -1179,7 +1179,7 @@ func TestBoltTransactionalSubqueryPublishesCommittedBatchToConcurrentReader(t *t
 		records []*neo4j.Record
 		err     error
 	}
-	writer := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql", AccessMode: neo4j.AccessModeWrite})
+	writer := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j", AccessMode: neo4j.AccessModeWrite})
 	defer writer.Close()
 	finished := make(chan queryOutcome, 1)
 	go func() {
@@ -1205,7 +1205,7 @@ func TestBoltTransactionalSubqueryPublishesCommittedBatchToConcurrentReader(t *t
 		t.Fatal("timed out waiting for the second Bolt batch to pause")
 	}
 
-	reader := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql", AccessMode: neo4j.AccessModeRead})
+	reader := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j", AccessMode: neo4j.AccessModeRead})
 	result, err := reader.Run(`MATCH (n:BoltVisibleBatch) RETURN n.value ORDER BY n.value`, nil)
 	if err != nil {
 		_ = reader.Close()
@@ -1261,7 +1261,7 @@ func TestBoltTransactionalSubqueryPersistsIndependentBatchesInSingleFile(t *test
 		go server.Serve(listener)
 		driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 		defer driver.Close()
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		defer session.Close()
 
 		if _, err := session.Run(`CREATE (:BoltDisjointEndpoint {key: 'shared'}), (:BoltDisjointEndpoint {key: 'other'})`, nil); err != nil {
@@ -1470,7 +1470,7 @@ func TestBoltCypher25ValueTypeReportsNormalizedTypes(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`CYPHER 25 RETURN
@@ -1509,7 +1509,7 @@ func TestBoltCypher25VectorTypePredicateIsVersionGatedOnSingleFile(t *testing.T)
 	go server.Serve(listener)
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close() //nolint:errcheck
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close() //nolint:errcheck
 
 	result, err := session.Run(`CYPHER 25 RETURN [1, 2, 3] IS :: VECTOR AS isVector`, nil)
@@ -1531,7 +1531,7 @@ func TestBoltExecutesAllReduceOverQuantifiedPathGroupVariable(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	if _, err := session.Run(`CREATE (:Start {name: "S"})-[:LEADS]->(:Person {name: "A", age: 10})-[:KNOWS]->(:Person {name: "B", age: 20})-[:KNOWS]->(:Person {name: "C", age: 30})`, nil); err != nil {
 		t.Fatalf("seed quantified path: %v", err)
@@ -1671,7 +1671,7 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run(`EXPLAIN CREATE (:ExplainOnly) RETURN 1 AS value`, nil)
 	if err != nil {
@@ -2011,7 +2011,7 @@ func TestBoltPlanExposesFilterAndSortAboveProjection(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`CREATE (:PlanShape {age: 37}), (:PlanShape {age: 17})`, nil)
 	if err != nil {
@@ -2072,7 +2072,7 @@ func TestBoltExplainAndProfileEstimateInlineRelationshipPredicates(t *testing.T)
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	seed, err := session.Run(`CREATE (a:Station)-[:KNOWS {weight: 1}]->(b:Station), (a)-[:KNOWS {weight: 7}]->(b), (a)-[:KNOWS {weight: 12}]->(b)`, nil)
@@ -2122,7 +2122,7 @@ func TestBoltUndirectedRelationshipTypeScanPreservesRowsAndProfile(t *testing.T)
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	seed, err := session.Run(`CREATE (a:Station {name: 'A'})-[:KNOWS]->(b:Station {name: 'B'}), (b)-[:KNOWS]->(b), (c:Station {name: 'C'})-[:LIKES]->(:Station {name: 'D'}), (:Station {name: 'E'})-[:OTHER]->(:Station {name: 'F'})`, nil)
@@ -2235,7 +2235,7 @@ func TestBoltProfileReordersSharedVariableJoinsAndKeepsExpressionDependencies(t 
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for index := 0; index < 12; index++ {
@@ -2574,7 +2574,7 @@ func TestBoltProfileExecutesSelectorQPPsWithPreboundSharedAnchor(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`UNWIND range(0, 7) AS i CREATE (x:SelectorQPPAnchor {id: i})-[:COMMON_PREFIX]->(:Bridge)-[:COMMON]->(:SelectorQPPCommonEnd), (x)-[:RARE_PREFIX]->(:Bridge)-[:RARE]->(:SelectorQPPRareEnd)`, nil)
 	if err != nil {
@@ -2669,7 +2669,7 @@ func TestBoltProfileReordersQuantifiedPathsBySharedFixedPrefixEndpoint(t *testin
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`UNWIND range(0, 39) AS i CREATE (root:FixedQPPJoinRoot {id: i})-[:PREFIX]->(:Bridge)-[:ANCHOR]->(x) WITH root, x UNWIND range(0, 7) AS j CREATE (x)-[:COMMON]->(:Common)`, nil)
 	if err != nil {
@@ -2731,7 +2731,7 @@ func TestBoltCypher25QuantifiedRelationshipDirections(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`CREATE (:QuantifierNode {name: 'A'})-[:QUANTIFIER_REL]->(:QuantifierNode {name: 'B'})-[:QUANTIFIER_REL]->(:QuantifierNode {name: 'C'})`, nil)
 	if err != nil {
@@ -2811,7 +2811,7 @@ func TestBoltSingleFileCypher25QuantifiedRelationshipsSurviveReopen(t *testing.T
 		go server.Serve(listener)
 		uri := fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
 		driver := newDriver(t, uri)
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		if seed {
 			result, err := session.Run(`CREATE (:QuantifierNode {name: 'A', age: 30})-[:QUANTIFIER_REL]->(:QuantifierNode {name: 'B', age: 19})-[:QUANTIFIER_REL]->(:QuantifierNode {name: 'C', age: 40})`, nil)
 			if err != nil {
@@ -2880,7 +2880,7 @@ func TestBoltProfileAttributesTransactionalSubqueryMetricsToInnerOperator(t *tes
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`PROFILE CYPHER 25 UNWIND [1, 2] AS x CALL (x) { CREATE (:ProfileBatch {value: x}) RETURN x AS value } IN TRANSACTIONS OF 1 ROW RETURN value`, nil)
@@ -2914,7 +2914,7 @@ func TestBoltPlanRetainsResidualFilterAfterIndexSeek(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, query := range []string{
 		`CREATE (:IndexedFilter {id: 1, age: 25}), (:IndexedFilter {id: 2, age: 17})`,
@@ -2973,7 +2973,7 @@ func TestBoltRangeIndexOrderPlanAndProfile(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, query := range []string{
@@ -4099,7 +4099,7 @@ func TestBoltThreeAnchorRangeAndBoundExpansionProfileCounters(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	setup := []string{
@@ -4200,7 +4200,7 @@ func TestBoltOptionalMatchPlannerKeepsBoundInputAndNullExtension(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`CREATE (:Person {name: "Ada"})-[:KNOWS {since: 2010}]->(:Person {name: "Max"}), (:Person {name: "Lin"})`, nil)
 	if err != nil {
@@ -4640,7 +4640,7 @@ func TestBoltSingleFileDisconnectedOptionalQuantifiedPlanComposition(t *testing.
 	address := listener.Addr().String()
 	driver := newDriver(t, fmt.Sprintf("bolt://%s", address))
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, test := range []struct {
@@ -4910,7 +4910,7 @@ func TestBoltPropertyTypeConstraintsEnforceAndShowNormalizedTypes(t *testing.T) 
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, query := range []string{
@@ -4970,7 +4970,7 @@ func TestBoltGraphTypeDDLShowAndEnforcement(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seedConstraint, err := session.Run(`CREATE CONSTRAINT bolt_old_name FOR (n:BoltOld) REQUIRE n.name IS UNIQUE`, nil)
 	if err != nil {
@@ -5266,7 +5266,7 @@ func TestBoltRelationshipKeyAndPropertyTypeConstraints(t *testing.T) {
 			database: database,
 			listener: listener,
 			driver:   driver,
-			session:  driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"}),
+			session:  driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"}),
 		}
 	}
 	stop := func(runtime *boltRuntime) {
@@ -5439,7 +5439,7 @@ func TestBoltExplainProfileGraphTypeDDLOnSingleFile(t *testing.T) {
 	}
 	go server.Serve(listener)
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	t.Cleanup(func() {
 		_ = session.Close()
 		_ = driver.Close()
@@ -5551,15 +5551,15 @@ func TestBoltGraphTypeContinuationEnforcesGraphPrivileges(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = driver.Close(context.Background()) })
-		session := driver.NewSession(context.Background(), neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(context.Background(), neo4j.SessionConfig{DatabaseName: "neo4j"})
 		t.Cleanup(func() { _ = session.Close(context.Background()) })
 		return driver, session
 	}
 	_, admin := connect("admin", "admin-secret")
 	for _, query := range []string{
 		`CREATE ROLE graph_type_viewer`,
-		`GRANT SHOW CONSTRAINT ON DATABASE gql TO graph_type_viewer`,
-		`DENY CREATE ON GRAPH gql NODES * TO graph_type_viewer`,
+		`GRANT SHOW CONSTRAINT ON DATABASE neo4j TO graph_type_viewer`,
+		`DENY CREATE ON GRAPH neo4j NODES * TO graph_type_viewer`,
 		`ALTER CURRENT GRAPH TYPE SET { (:Protected => {name :: STRING}) }`,
 		`CREATE (:ProtectedSearch {embedding: [1.0, 0.0]})`,
 		"CREATE VECTOR INDEX protected_search FOR (n:ProtectedSearch) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
@@ -5638,7 +5638,7 @@ func TestBoltGraphTypeDDLRequiresConstraintAndNamePrivileges(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = driver.Close(context.Background()) })
-		session := driver.NewSession(context.Background(), neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(context.Background(), neo4j.SessionConfig{DatabaseName: "neo4j"})
 		t.Cleanup(func() { _ = session.Close(context.Background()) })
 		return driver, session
 	}
@@ -5678,38 +5678,38 @@ func TestBoltGraphTypeDDLRequiresConstraintAndNamePrivileges(t *testing.T) {
 	const deniedAdd = `CYPHER 25 ALTER CURRENT GRAPH TYPE ADD { (:Denied => {property :: STRING}) }`
 
 	runOperator(existingTokens, false)
-	runAdmin(`GRANT CREATE CONSTRAINT ON DATABASE gql TO graph_type_operator`)
+	runAdmin(`GRANT CREATE CONSTRAINT ON DATABASE neo4j TO graph_type_operator`)
 	runOperator(existingTokens, true) // Adding constraints requires CREATE, not DROP.
 	runOperator(clearType, false)     // Replacing existing constraints requires DROP.
-	runAdmin(`GRANT DROP CONSTRAINT ON DATABASE gql TO graph_type_operator`)
+	runAdmin(`GRANT DROP CONSTRAINT ON DATABASE neo4j TO graph_type_operator`)
 	runOperator(clearType, true)
 	runOperator(existingTokens, true)
 	runOperator(newTokenSet, false)
 	runOperator(addNewType, false)
-	runAdmin(`GRANT NAME MANAGEMENT ON DATABASE gql TO graph_type_operator`)
+	runAdmin(`GRANT NAME MANAGEMENT ON DATABASE neo4j TO graph_type_operator`)
 	runOperator(newTokenSet, true)
 	runOperator(addNewType, true)
 	runOperator(alterType, true)
-	runAdmin(`REVOKE GRANT DROP CONSTRAINT ON DATABASE gql FROM graph_type_operator`)
+	runAdmin(`REVOKE GRANT DROP CONSTRAINT ON DATABASE neo4j FROM graph_type_operator`)
 	runOperator(`CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Added => {created :: STRING, changed :: INTEGER, extra :: STRING}) }`, true)
 	runOperator(`CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Added => {created :: STRING, extra :: STRING}) }`, false)
 	runOperator(dropType, false) // DROP must not be authorized by CREATE CONSTRAINT alone.
-	runAdmin(`GRANT DROP CONSTRAINT ON DATABASE gql TO graph_type_operator`)
+	runAdmin(`GRANT DROP CONSTRAINT ON DATABASE neo4j TO graph_type_operator`)
 	runOperator(dropType, true)
-	runAdmin(`DENY CREATE CONSTRAINT ON DATABASE gql TO graph_type_operator`)
+	runAdmin(`DENY CREATE CONSTRAINT ON DATABASE neo4j TO graph_type_operator`)
 	runOperator(deniedAdd, false)
-	runAdmin(`REVOKE DENY CREATE CONSTRAINT ON DATABASE gql FROM graph_type_operator`)
+	runAdmin(`REVOKE DENY CREATE CONSTRAINT ON DATABASE neo4j FROM graph_type_operator`)
 	runOperator(deniedAdd, true)
 
 	const createStandardUnique = `CREATE CONSTRAINT standard_unique_privilege FOR (n:StandardUniquePrivilege) REQUIRE n.email IS UNIQUE`
-	runAdmin(`REVOKE GRANT CREATE CONSTRAINT ON DATABASE gql FROM graph_type_operator`)
-	runAdmin(`REVOKE GRANT DROP CONSTRAINT ON DATABASE gql FROM graph_type_operator`)
+	runAdmin(`REVOKE GRANT CREATE CONSTRAINT ON DATABASE neo4j FROM graph_type_operator`)
+	runAdmin(`REVOKE GRANT DROP CONSTRAINT ON DATABASE neo4j FROM graph_type_operator`)
 	runOperator(createStandardUnique, false)
-	runAdmin(`GRANT CREATE CONSTRAINT ON DATABASE gql TO graph_type_operator`)
+	runAdmin(`GRANT CREATE CONSTRAINT ON DATABASE neo4j TO graph_type_operator`)
 	runOperator(createStandardUnique, true)
-	runAdmin(`REVOKE GRANT CREATE CONSTRAINT ON DATABASE gql FROM graph_type_operator`)
+	runAdmin(`REVOKE GRANT CREATE CONSTRAINT ON DATABASE neo4j FROM graph_type_operator`)
 	runOperator(`DROP CONSTRAINT standard_unique_privilege`, false)
-	runAdmin(`GRANT DROP CONSTRAINT ON DATABASE gql TO graph_type_operator`)
+	runAdmin(`GRANT DROP CONSTRAINT ON DATABASE neo4j TO graph_type_operator`)
 	runOperator(`DROP CONSTRAINT standard_unique_privilege`, true)
 }
 
@@ -5738,7 +5738,7 @@ func TestBoltConstraintFamiliesRequireCreateAndDropPrivileges(t *testing.T) {
 			t.Fatalf("connect Bolt driver as %s: %v", username, err)
 		}
 		t.Cleanup(func() { _ = driver.Close() })
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		t.Cleanup(func() { _ = session.Close() })
 		return session
 	}
@@ -5783,34 +5783,34 @@ func TestBoltConstraintFamiliesRequireCreateAndDropPrivileges(t *testing.T) {
 		t.Logf("checking %s constraint", constraint.name)
 		drop := "DROP CONSTRAINT privilege_" + constraint.name
 		runOperator(constraint.create, false)
-		runAdmin(`GRANT CREATE CONSTRAINT ON DATABASE gql TO constraint_operator`)
-		runAdmin(`DENY CREATE CONSTRAINT ON DATABASE gql TO constraint_operator`)
+		runAdmin(`GRANT CREATE CONSTRAINT ON DATABASE neo4j TO constraint_operator`)
+		runAdmin(`DENY CREATE CONSTRAINT ON DATABASE neo4j TO constraint_operator`)
 		runOperator(constraint.create, false)
-		runAdmin(`REVOKE DENY CREATE CONSTRAINT ON DATABASE gql FROM constraint_operator`)
+		runAdmin(`REVOKE DENY CREATE CONSTRAINT ON DATABASE neo4j FROM constraint_operator`)
 		runOperator(constraint.create, true)
-		runAdmin(`REVOKE GRANT CREATE CONSTRAINT ON DATABASE gql FROM constraint_operator`)
+		runAdmin(`REVOKE GRANT CREATE CONSTRAINT ON DATABASE neo4j FROM constraint_operator`)
 		runOperator(drop, false)
-		runAdmin(`GRANT DROP CONSTRAINT ON DATABASE gql TO constraint_operator`)
-		runAdmin(`DENY DROP CONSTRAINT ON DATABASE gql TO constraint_operator`)
+		runAdmin(`GRANT DROP CONSTRAINT ON DATABASE neo4j TO constraint_operator`)
+		runAdmin(`DENY DROP CONSTRAINT ON DATABASE neo4j TO constraint_operator`)
 		runOperator(drop, false)
-		runAdmin(`REVOKE DENY DROP CONSTRAINT ON DATABASE gql FROM constraint_operator`)
+		runAdmin(`REVOKE DENY DROP CONSTRAINT ON DATABASE neo4j FROM constraint_operator`)
 		runOperator(drop, true)
-		runAdmin(`REVOKE GRANT DROP CONSTRAINT ON DATABASE gql FROM constraint_operator`)
+		runAdmin(`REVOKE GRANT DROP CONSTRAINT ON DATABASE neo4j FROM constraint_operator`)
 	}
-	runAdmin(`GRANT ALL DATABASE PRIVILEGES ON DATABASE gql TO constraint_operator`)
-	runAdmin(`DENY CREATE CONSTRAINT ON DATABASE gql TO constraint_operator`)
+	runAdmin(`GRANT ALL DATABASE PRIVILEGES ON DATABASE neo4j TO constraint_operator`)
+	runAdmin(`DENY CREATE CONSTRAINT ON DATABASE neo4j TO constraint_operator`)
 	runOperator(constraints[0].create, false)
-	runAdmin(`REVOKE DENY CREATE CONSTRAINT ON DATABASE gql FROM constraint_operator`)
+	runAdmin(`REVOKE DENY CREATE CONSTRAINT ON DATABASE neo4j FROM constraint_operator`)
 	for _, constraint := range constraints {
 		runOperator(constraint.create, true)
 	}
-	runAdmin(`DENY DROP CONSTRAINT ON DATABASE gql TO constraint_operator`)
+	runAdmin(`DENY DROP CONSTRAINT ON DATABASE neo4j TO constraint_operator`)
 	runOperator("DROP CONSTRAINT privilege_node_unique", false)
-	runAdmin(`REVOKE DENY DROP CONSTRAINT ON DATABASE gql FROM constraint_operator`)
+	runAdmin(`REVOKE DENY DROP CONSTRAINT ON DATABASE neo4j FROM constraint_operator`)
 	for _, constraint := range constraints {
 		runOperator("DROP CONSTRAINT privilege_"+constraint.name, true)
 	}
-	runAdmin(`REVOKE GRANT ALL DATABASE PRIVILEGES ON DATABASE gql FROM constraint_operator`)
+	runAdmin(`REVOKE GRANT ALL DATABASE PRIVILEGES ON DATABASE neo4j FROM constraint_operator`)
 }
 
 func TestBoltTrimFunctionsSupportNeo4jSyntax(t *testing.T) {
@@ -5818,7 +5818,7 @@ func TestBoltTrimFunctionsSupportNeo4jSyntax(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run(`RETURN btrim('xxyyhelloxyxy', 'xy'), ltrim('xxyyhelloxyxy', 'xy'), rtrim('xxyyhelloxyxy', 'xy'), trim(LEADING 'xy' FROM 'xxyyhelloxyxy'), trim(TRAILING 'xy' FROM 'xxyyhelloxyxy'), trim(' hello ')`, nil)
 	if err != nil {
@@ -5857,7 +5857,7 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminDriver.Close()
-	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer adminSession.Close()
 	defer func() {
 		for _, setting := range []string{"dbms.cypher.transactions.default_subquery_retry_timeout", "dbms.cypher.transactions.default_subquery_batch_strategy"} {
@@ -5875,7 +5875,7 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer viewerDriver.Close()
-	viewerSession := viewerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	viewerSession := viewerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer viewerSession.Close()
 	createRole, err := adminSession.Run("CREATE ROLE viewer", nil)
 	if err != nil {
@@ -5913,7 +5913,7 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 		}
 		rows, consumeErr := result.Collect()
 		if consumeErr != nil || len(rows) != 2 {
-			t.Fatalf("comment-prefixed %q returned %d rows, err=%v; want gql and system", query, len(rows), consumeErr)
+			t.Fatalf("comment-prefixed %q returned %d rows, err=%v; want neo4j and system", query, len(rows), consumeErr)
 		}
 	}
 	denyShowDatabase, err := adminSession.Run("DENY SHOW DATABASE ON DBMS TO viewer", nil)
@@ -6081,7 +6081,7 @@ func TestBoltShowUsersAsCommandsCredentialsPrivilegeAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin":  {Password: "admin-secret", Roles: []string{"admin"}},
 		"viewer": {Password: "viewer-secret", Roles: []string{"viewer"}},
 	})
@@ -6102,7 +6102,7 @@ func TestBoltShowUsersAsCommandsCredentialsPrivilegeAndReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = driver.Close() })
-		return driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		return driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	}
 	admin := connect("admin", "admin-secret")
 	defer admin.Close()
@@ -6190,12 +6190,12 @@ func TestBoltUnfilteredPatternPrivilegeSelectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, statement := range []string{
 		"CREATE ROLE pattern_reader",
-		"GRANT MATCH ON GRAPH gql FOR (n:Person) TO pattern_reader",
-		"GRANT TRAVERSE ON GRAPH gql FOR ()-[r:KNOWS]-() TO pattern_reader",
+		"GRANT MATCH ON GRAPH neo4j FOR (n:Person) TO pattern_reader",
+		"GRANT TRAVERSE ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO pattern_reader",
 		"GRANT MATCH ON HOME GRAPH FOR (n:Person) TO pattern_reader",
 	} {
 		result, err := session.Run(statement, nil)
@@ -6212,9 +6212,9 @@ func TestBoltUnfilteredPatternPrivilegeSelectors(t *testing.T) {
 	}
 	rows, err := result.Collect()
 	want := [][]any{
-		{"GRANT MATCH ON GRAPH gql NODE Person TO pattern_reader"},
+		{"GRANT MATCH ON GRAPH neo4j NODE Person TO pattern_reader"},
 		{"GRANT MATCH ON HOME GRAPH NODE Person TO pattern_reader"},
-		{"GRANT TRAVERSE ON GRAPH gql RELATIONSHIP KNOWS TO pattern_reader"},
+		{"GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIP KNOWS TO pattern_reader"},
 	}
 	if err != nil || len(rows) != len(want) {
 		t.Fatalf("Bolt SHOW ROLE rows=%#v err=%v", rows, err)
@@ -6235,7 +6235,7 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 		_ = database.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -6262,7 +6262,7 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	run := func(session neo4j.Session, query string) error {
 		result, err := session.Run(query, nil)
@@ -6275,10 +6275,10 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 		"CREATE ROLE scoped_reader",
 		"CREATE USER scoped_alice SET PASSWORD 'alice-secret' CHANGE NOT REQUIRED",
 		"GRANT ROLE scoped_reader TO scoped_alice",
-		"GRANT ACCESS ON DATABASE gql TO scoped_reader",
+		"GRANT ACCESS ON DATABASE neo4j TO scoped_reader",
 		"GRANT TRAVERSE ON GRAPH another_database NODES Person TO scoped_reader",
-		"GRANT TRAVERSE ON GRAPH gql NODES Other TO scoped_reader",
-		"GRANT READ {email} ON GRAPH gql NODES Person TO scoped_reader",
+		"GRANT TRAVERSE ON GRAPH neo4j NODES Other TO scoped_reader",
+		"GRANT READ {email} ON GRAPH neo4j NODES Person TO scoped_reader",
 	} {
 		if err := run(admin, query); err != nil {
 			t.Fatalf("admin %q: %v", query, err)
@@ -6286,7 +6286,7 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 	}
 	readerDriver := open("scoped_alice", "alice-secret")
 	defer readerDriver.Close()
-	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer reader.Close()
 	const query = "MATCH (n:Person {email: 'ada@example.test'}) RETURN n.name AS name"
 	expectNoRows := func(stage string) {
@@ -6323,7 +6323,7 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 		}
 	}
 	expectNoRows("wrong node-label traversal selector")
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql NODES Person TO scoped_reader"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j NODES Person TO scoped_reader"); err != nil {
 		t.Fatalf("grant matching node-label selector: %v", err)
 	}
 	expectMaskedNull("wrong property selector")
@@ -6331,11 +6331,11 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 		t.Fatalf("grant property selector on unrelated graph: %v", err)
 	}
 	expectMaskedNull("wrong graph-name selector")
-	if err := run(admin, "GRANT READ {name} ON GRAPH gql NODES Person TO scoped_reader"); err != nil {
+	if err := run(admin, "GRANT READ {name} ON GRAPH neo4j NODES Person TO scoped_reader"); err != nil {
 		t.Fatalf("grant matching property selector: %v", err)
 	}
 	expectAda("matching label and property selectors")
-	if err := run(admin, "DENY READ {name} ON GRAPH gql NODES Person TO scoped_reader"); err != nil {
+	if err := run(admin, "DENY READ {name} ON GRAPH neo4j NODES Person TO scoped_reader"); err != nil {
 		t.Fatalf("deny matching property selector: %v", err)
 	}
 	expectMaskedNull("DENY masks the exact property")
@@ -6430,11 +6430,11 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 			t.Errorf("map projection row %d = %#v; want %#v", i, projectedRows[i].Values[0], want)
 		}
 	}
-	if err := run(admin, "REVOKE DENY READ {name} ON GRAPH gql NODES Person FROM scoped_reader"); err != nil {
+	if err := run(admin, "REVOKE DENY READ {name} ON GRAPH neo4j NODES Person FROM scoped_reader"); err != nil {
 		t.Fatalf("revoke matching property DENY: %v", err)
 	}
 	expectAda("query after property DENY revoke")
-	if err := run(admin, "REVOKE GRANT READ {name} ON GRAPH gql NODES Person FROM scoped_reader"); err != nil {
+	if err := run(admin, "REVOKE GRANT READ {name} ON GRAPH neo4j NODES Person FROM scoped_reader"); err != nil {
 		t.Fatalf("revoke matching property grant: %v", err)
 	}
 	expectMaskedNull("query after property grant revoke")
@@ -6473,27 +6473,27 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 			t.Fatalf("%s relationship query result = %#v err=%v; want masked null", stage, record, err)
 		}
 	}
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql FOR ()-[r:LIKES]-() TO scoped_reader"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j FOR ()-[r:LIKES]-() TO scoped_reader"); err != nil {
 		t.Fatalf("grant wrong relationship-type selector: %v", err)
 	}
-	if err := run(admin, "GRANT READ {since} ON GRAPH gql FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
+	if err := run(admin, "GRANT READ {since} ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
 		t.Fatalf("grant relationship property selector: %v", err)
 	}
 	expectRelationshipNoRows("wrong relationship-type selector")
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
 		t.Fatalf("grant matching relationship-type selector: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT READ {since} ON GRAPH gql FOR ()-[r:KNOWS]-() FROM scoped_reader"); err != nil {
+	if err := run(admin, "REVOKE GRANT READ {since} ON GRAPH neo4j FOR ()-[r:KNOWS]-() FROM scoped_reader"); err != nil {
 		t.Fatalf("revoke relationship property selector: %v", err)
 	}
-	if err := run(admin, "GRANT READ {secret} ON GRAPH gql FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
+	if err := run(admin, "GRANT READ {secret} ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
 		t.Fatalf("grant wrong relationship-property selector: %v", err)
 	}
 	expectRelationshipNull("wrong relationship-property selector")
-	if err := run(admin, "GRANT READ {since} ON GRAPH gql FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
+	if err := run(admin, "GRANT READ {since} ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
 		t.Fatalf("re-grant matching relationship property selector: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT READ {secret} ON GRAPH gql FOR ()-[r:KNOWS]-() FROM scoped_reader"); err != nil {
+	if err := run(admin, "REVOKE GRANT READ {secret} ON GRAPH neo4j FOR ()-[r:KNOWS]-() FROM scoped_reader"); err != nil {
 		t.Fatalf("revoke wrong relationship property selector: %v", err)
 	}
 	expectRelationship("matching relationship type and property selectors")
@@ -6526,11 +6526,11 @@ func TestBoltGraphPropertyPrivilegesEnforceExactSelectors(t *testing.T) {
 	}) {
 		t.Fatalf("nested relationship properties() = %#v err=%v; denied secret must stay absent", nestedRelationshipRow, err)
 	}
-	if err := run(admin, "DENY READ {since} ON GRAPH gql FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
+	if err := run(admin, "DENY READ {since} ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO scoped_reader"); err != nil {
 		t.Fatalf("deny matching relationship property selector: %v", err)
 	}
 	expectRelationshipNull("DENY masks the relationship property")
-	if err := run(admin, "REVOKE DENY READ {since} ON GRAPH gql FOR ()-[r:KNOWS]-() FROM scoped_reader"); err != nil {
+	if err := run(admin, "REVOKE DENY READ {since} ON GRAPH neo4j FOR ()-[r:KNOWS]-() FROM scoped_reader"); err != nil {
 		t.Fatalf("revoke relationship property DENY: %v", err)
 	}
 	expectRelationship("relationship query after DENY revoke")
@@ -6545,7 +6545,7 @@ func TestBoltConditionalTraversalDenyOverridesGrant(t *testing.T) {
 		_ = database.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -6572,15 +6572,15 @@ func TestBoltConditionalTraversalDenyOverridesGrant(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{
 		"CREATE ROLE conditional_reader",
 		"CREATE USER conditional_alice SET PASSWORD 'alice-secret' CHANGE NOT REQUIRED",
 		"GRANT ROLE conditional_reader TO conditional_alice",
-		"GRANT ACCESS ON DATABASE gql TO conditional_reader",
-		"GRANT TRAVERSE ON GRAPH gql FOR (n:ConditionalNode) WHERE n.classification = 'public' TO conditional_reader",
-		"GRANT READ {name} ON GRAPH gql NODES ConditionalNode TO conditional_reader",
+		"GRANT ACCESS ON DATABASE neo4j TO conditional_reader",
+		"GRANT TRAVERSE ON GRAPH neo4j FOR (n:ConditionalNode) WHERE n.classification = 'public' TO conditional_reader",
+		"GRANT READ {name} ON GRAPH neo4j NODES ConditionalNode TO conditional_reader",
 	} {
 		result, err := admin.Run(query, nil)
 		if err == nil {
@@ -6592,7 +6592,7 @@ func TestBoltConditionalTraversalDenyOverridesGrant(t *testing.T) {
 	}
 	readerDriver := open("conditional_alice", "alice-secret")
 	defer readerDriver.Close()
-	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer reader.Close()
 	readNames := func(stage string, expected []any) {
 		t.Helper()
@@ -6613,14 +6613,14 @@ func TestBoltConditionalTraversalDenyOverridesGrant(t *testing.T) {
 		}
 	}
 	readNames("conditional GRANT", []any{"Ada"})
-	deny := "DENY TRAVERSE ON GRAPH gql FOR (n:ConditionalNode) WHERE n.classification = 'public' TO conditional_reader"
+	deny := "DENY TRAVERSE ON GRAPH neo4j FOR (n:ConditionalNode) WHERE n.classification = 'public' TO conditional_reader"
 	if result, err := admin.Run(deny, nil); err != nil {
 		t.Fatalf("deny conditional traversal: %v", err)
 	} else if _, err := result.Consume(); err != nil {
 		t.Fatalf("consume conditional traversal DENY: %v", err)
 	}
 	readNames("DENY overrides conditional GRANT", nil)
-	revoke := "REVOKE DENY TRAVERSE ON GRAPH gql FOR (n:ConditionalNode) WHERE n.classification = 'public' FROM conditional_reader"
+	revoke := "REVOKE DENY TRAVERSE ON GRAPH neo4j FOR (n:ConditionalNode) WHERE n.classification = 'public' FROM conditional_reader"
 	if result, err := admin.Run(revoke, nil); err != nil {
 		t.Fatalf("revoke conditional traversal DENY: %v", err)
 	} else if _, err := result.Consume(); err != nil {
@@ -6638,7 +6638,7 @@ func TestBoltGraphTraversalPrivilegeSelectorsAreCaseSensitive(t *testing.T) {
 		_ = database.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -6665,15 +6665,15 @@ func TestBoltGraphTraversalPrivilegeSelectorsAreCaseSensitive(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, statement := range []string{
 		"CREATE ROLE case_reader",
 		"CREATE USER case_alice SET PASSWORD 'alice-secret' CHANGE NOT REQUIRED",
 		"GRANT ROLE case_reader TO case_alice",
-		"GRANT ACCESS ON DATABASE gql TO case_reader",
-		"GRANT TRAVERSE ON GRAPH gql NODES CaseLabel TO case_reader",
-		"GRANT TRAVERSE ON GRAPH gql RELATIONSHIPS Knows TO case_reader",
+		"GRANT ACCESS ON DATABASE neo4j TO case_reader",
+		"GRANT TRAVERSE ON GRAPH neo4j NODES CaseLabel TO case_reader",
+		"GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIPS Knows TO case_reader",
 	} {
 		result, err := admin.Run(statement, nil)
 		if err == nil {
@@ -6685,7 +6685,7 @@ func TestBoltGraphTraversalPrivilegeSelectorsAreCaseSensitive(t *testing.T) {
 	}
 	readerDriver := open("case_alice", "alice-secret")
 	defer readerDriver.Close()
-	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer reader.Close()
 	for _, test := range []struct {
 		query string
@@ -6716,15 +6716,15 @@ func TestBoltGraphPrivilegeSelectorsAreCaseSensitiveOnSingleFile(t *testing.T) {
 		_ = database.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"alice": {Password: "alice-secret", Roles: []string{"case_reader"}},
 	})
 	server.rolePrivileges["case_reader"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}, Properties: []string{"since"}},
+		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}, Properties: []string{"since"}},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -6745,7 +6745,7 @@ func TestBoltGraphPrivilegeSelectorsAreCaseSensitiveOnSingleFile(t *testing.T) {
 	if err := driver.VerifyConnectivity(); err != nil {
 		t.Fatalf("connect restricted reader: %v", err)
 	}
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, query := range []string{
@@ -6812,7 +6812,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 		_ = database.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -6839,7 +6839,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	run := func(session neo4j.Session, query string) error {
 		result, err := session.Run(query, nil)
@@ -6859,9 +6859,9 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 		"CREATE ROLE property_writer",
 		"CREATE USER property_alice SET PASSWORD 'alice-secret' CHANGE NOT REQUIRED",
 		"GRANT ROLE property_writer TO property_alice",
-		"GRANT ACCESS ON DATABASE gql TO property_writer",
-		"GRANT TRAVERSE ON GRAPH gql NODES Person TO property_writer",
-		"GRANT SET PROPERTY {email} ON GRAPH gql NODES Person TO property_writer",
+		"GRANT ACCESS ON DATABASE neo4j TO property_writer",
+		"GRANT TRAVERSE ON GRAPH neo4j NODES Person TO property_writer",
+		"GRANT SET PROPERTY {email} ON GRAPH neo4j NODES Person TO property_writer",
 	} {
 		if err := run(admin, query); err != nil {
 			t.Fatalf("admin %q: %v", query, err)
@@ -6872,7 +6872,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 	writerDriver := open("property_alice", "alice-secret")
 	defer writerDriver.Close()
-	writer := writerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	writer := writerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer writer.Close()
 	expectForbidden := func(stage, query string) {
 		t.Helper()
@@ -6908,27 +6908,27 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 		t.Fatalf("case-distinct label selector result=%#v err=%v, want zero visible rows", caseDistinctRecord, err)
 	}
 	expectForbidden("case-distinct property key must not inherit SET PROPERTY", `MATCH (n:Person) SET n.Email = 'case-distinct@example.test'`)
-	if err := run(admin, "GRANT SET PROPERTY {Email} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {Email} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant case-distinct Email property: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT SET PROPERTY {email} ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT SET PROPERTY {email} ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke only lower-case email property grant: %v", err)
 	}
 	if err := run(writer, `MATCH (n:Person) SET n.Email = 'case-distinct@example.test'`); err != nil {
 		t.Fatalf("case-distinct Email write after revoking email grant: %v", err)
 	}
 	expectForbidden("case-distinct revoke must preserve only the exact Email grant", `MATCH (n:Person) SET n.email = 'lower-case-denied@example.test'`)
-	if err := run(admin, "GRANT SET PROPERTY {email} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {email} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("restore lower-case email property grant: %v", err)
 	}
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql NODES person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j NODES person TO property_writer"); err != nil {
 		t.Fatalf("grant traversal for lower-case node write check: %v", err)
 	}
 	expectForbidden("case-distinct node label must not inherit SET PROPERTY", `MATCH (n:person) SET n.email = 'changed@example.test'`)
-	if err := run(admin, "GRANT SET PROPERTY {since} ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {since} ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("grant relationship SET PROPERTY for case check: %v", err)
 	}
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql RELATIONSHIPS knows TO property_writer"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIPS knows TO property_writer"); err != nil {
 		t.Fatalf("grant traversal for lower-case relationship write check: %v", err)
 	}
 	expectForbidden("case-distinct relationship type must not inherit SET PROPERTY", `MATCH ()-[r:knows]->() SET r.since = 2022`)
@@ -6955,17 +6955,17 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := countInsertedEmail("insert-denied@example.test"); count != 0 {
 		t.Fatalf("denied INSERT created %d nodes, want 0", count)
 	}
-	if err := run(admin, "GRANT CREATE ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE for Cypher 25 INSERT: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT SET PROPERTY {email} ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT SET PROPERTY {email} ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke SET PROPERTY for Cypher 25 INSERT: %v", err)
 	}
 	expectForbidden("Cypher 25 INSERT requires SET PROPERTY for mapped keys", insertPerson("insert-property-denied@example.test"))
 	if count := countInsertedEmail("insert-property-denied@example.test"); count != 0 {
 		t.Fatalf("INSERT without SET PROPERTY created %d nodes, want 0", count)
 	}
-	if err := run(admin, "GRANT SET PROPERTY {email} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {email} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("restore SET PROPERTY for Cypher 25 INSERT: %v", err)
 	}
 	if err := run(writer, insertPerson("insert-granted@example.test")); err != nil {
@@ -6974,14 +6974,14 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := countInsertedEmail("insert-granted@example.test"); count != 1 {
 		t.Fatalf("granted INSERT created %d nodes, want 1", count)
 	}
-	if err := run(admin, "DENY CREATE ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY CREATE ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("deny CREATE for Cypher 25 INSERT: %v", err)
 	}
 	expectForbidden("DENY CREATE blocks Cypher 25 INSERT", insertPerson("insert-denied-by-deny@example.test"))
 	if count := countInsertedEmail("insert-denied-by-deny@example.test"); count != 0 {
 		t.Fatalf("denied INSERT created %d nodes, want 0", count)
 	}
-	if err := run(admin, "REVOKE DENY CREATE ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY CREATE ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE denial for Cypher 25 INSERT: %v", err)
 	}
 	if err := run(writer, insertPerson("insert-after-revoke@example.test")); err != nil {
@@ -6990,7 +6990,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := countInsertedEmail("insert-after-revoke@example.test"); count != 1 {
 		t.Fatalf("INSERT after DENY revoke created %d nodes, want 1", count)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke INSERT CREATE fixture grant: %v", err)
 	}
 	if err := run(admin, `MATCH (n:Person) WHERE n.email IN [
@@ -7022,7 +7022,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || persistedWriteRow.Values[0] != "same-query@example.test" {
 		t.Fatalf("unreadable same-query RETURN prevented the authorized write: row=%#v err=%v", persistedWriteRow, err)
 	}
-	if err := run(admin, "DENY READ {email} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY READ {email} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("DENY READ email: %v", err)
 	}
 	deniedReadWrite, err := writer.Run("MATCH (n:Person) SET n.email = 'masked-write@example.test' RETURN n.email", nil)
@@ -7033,7 +7033,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || len(deniedReadRows) != 1 || deniedReadRows[0].Values[0] != "masked-write@example.test" {
 		t.Fatalf("DENY READ hid the writer's own same-query value: rows=%#v err=%v", deniedReadRows, err)
 	}
-	if err := run(admin, "REVOKE DENY READ {email} ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY READ {email} ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("REVOKE DENY READ email: %v", err)
 	}
 	if err := run(admin, "MATCH (n:Person) SET n.email = 'same-query@example.test'"); err != nil {
@@ -7068,11 +7068,11 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	const mappedNewProperty = "mappedSetNewPropertyToken"
 	newPropertyMap := map[string]any{"props": map[string]any{mappedNewProperty: "mapped-value"}}
 	expectForbiddenWithParams("SET += new property key requires SET PROPERTY", mergeProperties, newPropertyMap)
-	if err := run(admin, "GRANT SET PROPERTY {"+mappedNewProperty+"} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {"+mappedNewProperty+"} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant SET PROPERTY for mapped new token: %v", err)
 	}
 	expectForbiddenWithParams("SET += new property key also requires CREATE NEW PROPERTY NAME", mergeProperties, newPropertyMap)
-	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE NEW PROPERTY NAME for SET += map: %v", err)
 	}
 	expectForbiddenWithParams("exact SET PROPERTY selector does not apply before the mapped token exists", mergeProperties, newPropertyMap)
@@ -7082,20 +7082,20 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := runWithParams(writer, mergeProperties, newPropertyMap); err != nil {
 		t.Fatalf("SET += new property key with graph and database grants: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE NEW PROPERTY NAME ON DATABASE gql FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE NEW PROPERTY NAME after SET += map test: %v", err)
 	}
 	const dynamicNewProperty = "dynamicSetNewPropertyToken"
 	expectForbiddenWithParams("dynamic SET new key requires SET PROPERTY", setDynamicProperty, map[string]any{
 		"property": dynamicNewProperty, "value": "dynamic-value",
 	})
-	if err := run(admin, "GRANT SET PROPERTY {"+dynamicNewProperty+"} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {"+dynamicNewProperty+"} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant SET PROPERTY for dynamic new token: %v", err)
 	}
 	expectForbiddenWithParams("dynamic SET new key also requires CREATE NEW PROPERTY NAME", setDynamicProperty, map[string]any{
 		"property": dynamicNewProperty, "value": "dynamic-value",
 	})
-	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE NEW PROPERTY NAME for dynamic SET: %v", err)
 	}
 	expectForbiddenWithParams("exact SET PROPERTY selector does not apply before the dynamic token exists", setDynamicProperty, map[string]any{
@@ -7109,17 +7109,17 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}); err != nil {
 		t.Fatalf("dynamic SET new key with graph and database grants: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE NEW PROPERTY NAME ON DATABASE gql FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE NEW PROPERTY NAME after dynamic SET test: %v", err)
 	}
 	expectForbidden("SET PROPERTY outside the granted property selector", setName)
-	if err := run(admin, "GRANT SET PROPERTY {name} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {name} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant SET PROPERTY name: %v", err)
 	}
 	if err := run(writer, setName); err != nil {
 		t.Fatalf("SET PROPERTY name with matching grant: %v", err)
 	}
-	if err := run(admin, "DENY SET PROPERTY {name} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY SET PROPERTY {name} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("deny SET PROPERTY name: %v", err)
 	}
 	expectForbidden("DENY SET PROPERTY overrides matching grant", "MATCH (n:Person) SET n.name = 'Blocked' RETURN count(n) AS changed")
@@ -7133,7 +7133,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || nameRecord.Values[0] != "Grace" {
 		t.Fatalf("DENY SET PROPERTY mutated the node: record=%#v err=%v", nameRecord, err)
 	}
-	if err := run(admin, "REVOKE DENY SET PROPERTY {name} ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY SET PROPERTY {name} ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke SET PROPERTY name denial: %v", err)
 	}
 	if err := run(writer, setName); err != nil {
@@ -7146,7 +7146,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(admin, "MATCH (n:Person) SET n.email = 'before-denied-remove'"); err != nil {
 		t.Fatalf("restore email before DENY regression: %v", err)
 	}
-	if err := run(admin, "DENY SET PROPERTY {email} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY SET PROPERTY {email} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("deny SET PROPERTY email: %v", err)
 	}
 	expectForbidden("DENY SET PROPERTY blocks REMOVE PROPERTY", removeEmail)
@@ -7158,7 +7158,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || emailRecord.Values[0] != "before-denied-remove" {
 		t.Fatalf("DENY SET PROPERTY mutated the email: record=%#v err=%v", emailRecord, err)
 	}
-	if err := run(admin, "REVOKE DENY SET PROPERTY {email} ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY SET PROPERTY {email} ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke SET PROPERTY email denial: %v", err)
 	}
 	if err := run(writer, removeEmail); err != nil {
@@ -7175,65 +7175,65 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 
 	const createPerson = "CREATE (:Person)"
 	expectForbidden("CREATE without CREATE grant", createPerson)
-	if err := run(admin, "GRANT CREATE ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE Person: %v", err)
 	}
-	if err := run(admin, "DENY CREATE ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY CREATE ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("deny CREATE Person: %v", err)
 	}
 	expectForbidden("DENY CREATE overrides matching grant", createPerson)
-	if err := run(admin, "REVOKE DENY CREATE ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY CREATE ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE Person denial: %v", err)
 	}
 	if err := run(writer, createPerson); err != nil {
 		t.Fatalf("CREATE Person after DENY revoke: %v", err)
 	}
 	const freshScopedLabel = "CREATE (:FreshScopedToken)"
-	if err := run(admin, "GRANT CREATE NEW NODE LABEL ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW NODE LABEL ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE NEW NODE LABEL for fresh scoped token: %v", err)
 	}
-	if err := run(admin, "GRANT CREATE ON GRAPH gql NODES FreshScopedToken TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j NODES FreshScopedToken TO property_writer"); err != nil {
 		t.Fatalf("grant label-scoped CREATE for fresh token: %v", err)
 	}
 	expectForbidden("fresh token requires wildcard CREATE in addition to scoped CREATE", freshScopedLabel)
-	if err := run(admin, "GRANT CREATE ON GRAPH gql NODES * TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j NODES * TO property_writer"); err != nil {
 		t.Fatalf("grant wildcard CREATE for fresh token: %v", err)
 	}
 	if err := run(writer, freshScopedLabel); err != nil {
 		t.Fatalf("CREATE fresh token with wildcard graph and database grants: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH gql NODES * FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH neo4j NODES * FROM property_writer"); err != nil {
 		t.Fatalf("revoke wildcard CREATE after fresh-token test: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE NEW NODE LABEL ON DATABASE gql FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE NEW NODE LABEL ON DATABASE neo4j FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE NEW NODE LABEL after fresh-token test: %v", err)
 	}
 	const createNewLabel = "CREATE (n:NewTokenLabel) RETURN count(n) AS created"
-	if err := run(admin, "GRANT CREATE ON GRAPH gql NODES * TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j NODES * TO property_writer"); err != nil {
 		t.Fatalf("grant wildcard CREATE for new label: %v", err)
 	}
 	expectForbidden("new label token requires a database privilege", createNewLabel)
-	if err := run(admin, "GRANT CREATE NEW NODE LABEL ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW NODE LABEL ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE NEW NODE LABEL: %v", err)
 	}
 	if err := run(writer, createNewLabel); err != nil {
 		t.Fatalf("CREATE with graph and new-label privileges: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH gql NODES * FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH neo4j NODES * FROM property_writer"); err != nil {
 		t.Fatalf("revoke wildcard CREATE before transactional token test: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE NEW NODE LABEL ON DATABASE gql FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE NEW NODE LABEL ON DATABASE neo4j FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE NEW NODE LABEL before transactional token test: %v", err)
 	}
 	const transactionalNewLabel = `UNWIND [1, 2] AS item CALL (item) {
 		CREATE (:TransactionalNewLabel) RETURN item AS created
 	} IN TRANSACTIONS OF 1 ROW RETURN created ORDER BY created`
 	expectForbidden("transactional CREATE new label requires graph CREATE", transactionalNewLabel)
-	if err := run(admin, "GRANT CREATE ON GRAPH gql NODES * TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j NODES * TO property_writer"); err != nil {
 		t.Fatalf("grant transactional CREATE on a new label: %v", err)
 	}
 	expectForbidden("transactional CREATE new label still requires its database token grant", transactionalNewLabel)
-	if err := run(admin, "GRANT CREATE NEW NODE LABEL ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW NODE LABEL ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("regrant CREATE NEW NODE LABEL for transactional test: %v", err)
 	}
 	if err := run(writer, transactionalNewLabel); err != nil {
@@ -7247,7 +7247,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || transactionalNewLabelRecord.Values[0] != int64(2) {
 		t.Fatalf("transactional new-label node count = %#v, err=%v; want 2", transactionalNewLabelRecord, err)
 	}
-	if err := run(admin, "DENY CREATE ON GRAPH gql NODES TransactionalNewLabel TO property_writer"); err != nil {
+	if err := run(admin, "DENY CREATE ON GRAPH neo4j NODES TransactionalNewLabel TO property_writer"); err != nil {
 		t.Fatalf("deny transactional CREATE on the new label: %v", err)
 	}
 	expectForbidden("DENY CREATE blocks transactional new-label batches", transactionalNewLabel)
@@ -7259,7 +7259,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || transactionalNewLabelRecord.Values[0] != int64(2) {
 		t.Fatalf("denied transactional CREATE changed new-label node count: %#v, err=%v", transactionalNewLabelRecord, err)
 	}
-	if err := run(admin, "REVOKE DENY CREATE ON GRAPH gql NODES TransactionalNewLabel FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY CREATE ON GRAPH neo4j NODES TransactionalNewLabel FROM property_writer"); err != nil {
 		t.Fatalf("revoke transactional new-label CREATE denial: %v", err)
 	}
 	if err := run(writer, transactionalNewLabel); err != nil {
@@ -7267,11 +7267,11 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 	const createWithNewProperty = "CREATE (n:Person {NewPropertyToken: 'x'}) RETURN count(n) AS created"
 	expectForbidden("CREATE property map requires SET PROPERTY", createWithNewProperty)
-	if err := run(admin, "GRANT SET PROPERTY {NewPropertyToken} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {NewPropertyToken} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant SET PROPERTY for a new property token: %v", err)
 	}
 	expectForbidden("new property token requires a database privilege", createWithNewProperty)
-	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE NEW PROPERTY NAME: %v", err)
 	}
 	expectForbidden("exact SET PROPERTY selector does not apply before its property token exists", createWithNewProperty)
@@ -7282,7 +7282,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 		t.Fatalf("CREATE with graph, property, and new-property privileges: %v", err)
 	}
 	const wildcardNewProperty = "CREATE (n:Person {WildcardNewPropertyToken: 'x'}) RETURN count(n) AS created"
-	if err := run(admin, "GRANT SET PROPERTY {*} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {*} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant wildcard SET PROPERTY for a new property token: %v", err)
 	}
 	if err := run(writer, wildcardNewProperty); err != nil {
@@ -7294,19 +7294,19 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(admin, "MATCH (n:Person {WildcardNewPropertyToken: 'x'}) DELETE n"); err != nil {
 		t.Fatalf("cleanup wildcard new-property token regression node: %v", err)
 	}
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql NODES Disposable TO property_writer"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j NODES Disposable TO property_writer"); err != nil {
 		t.Fatalf("grant TRAVERSE Disposable: %v", err)
 	}
 	const deleteDisposable = "MATCH (n:Disposable) DELETE n"
 	expectForbidden("DELETE without DELETE grant", deleteDisposable)
-	if err := run(admin, "GRANT DELETE ON GRAPH gql NODES Disposable TO property_writer"); err != nil {
+	if err := run(admin, "GRANT DELETE ON GRAPH neo4j NODES Disposable TO property_writer"); err != nil {
 		t.Fatalf("grant DELETE Disposable: %v", err)
 	}
-	if err := run(admin, "DENY DELETE ON GRAPH gql NODES Disposable TO property_writer"); err != nil {
+	if err := run(admin, "DENY DELETE ON GRAPH neo4j NODES Disposable TO property_writer"); err != nil {
 		t.Fatalf("deny DELETE Disposable: %v", err)
 	}
 	expectForbidden("DENY DELETE overrides matching grant", deleteDisposable)
-	if err := run(admin, "REVOKE DENY DELETE ON GRAPH gql NODES Disposable FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY DELETE ON GRAPH neo4j NODES Disposable FROM property_writer"); err != nil {
 		t.Fatalf("revoke DELETE Disposable denial: %v", err)
 	}
 	if err := run(writer, deleteDisposable); err != nil {
@@ -7316,11 +7316,11 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(admin, "CALL db.createLabel('Existing')"); err != nil {
 		t.Fatalf("seed SET LABEL token before checking its exact selector: %v", err)
 	}
-	if err := run(admin, "GRANT SET LABEL OTHERLABEL ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET LABEL OTHERLABEL ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant SET LABEL for another label: %v", err)
 	}
 	expectForbidden("SET LABEL outside the granted label selector", setLabel)
-	if err := run(admin, "GRANT SET LABEL Existing ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET LABEL Existing ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant SET LABEL Existing: %v", err)
 	}
 	if err := run(admin, "MATCH (n:Person) SET n:existing REMOVE n:existing"); err != nil {
@@ -7332,7 +7332,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 	const removeLabel = "MATCH (n:Person) REMOVE n:Existing RETURN count(n) AS changed"
 	expectForbidden("REMOVE LABEL without its own action grant", removeLabel)
-	if err := run(admin, "GRANT REMOVE LABEL Existing ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT REMOVE LABEL Existing ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant REMOVE LABEL Existing: %v", err)
 	}
 	if err := run(writer, removeLabel); err != nil {
@@ -7341,10 +7341,10 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(admin, "CALL db.createLabel('TransactionalLabel')"); err != nil {
 		t.Fatalf("seed transactional label token: %v", err)
 	}
-	if err := run(admin, "GRANT READ {name} ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT READ {name} ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant read for transactional label selector: %v", err)
 	}
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql NODES TransactionalLabel TO property_writer"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j NODES TransactionalLabel TO property_writer"); err != nil {
 		t.Fatalf("grant traverse for transactional label selector: %v", err)
 	}
 	const transactionalSetLabel = `UNWIND [1] AS item CALL (item) {
@@ -7370,7 +7370,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readTransactionalLabelCount(); count != 0 {
 		t.Fatalf("denied transactional SET LABEL changed %d nodes", count)
 	}
-	if err := run(admin, "GRANT SET LABEL TransactionalLabel ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET LABEL TransactionalLabel ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant transactional SET LABEL: %v", err)
 	}
 	if err := run(writer, transactionalSetLabel); err != nil {
@@ -7379,7 +7379,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readTransactionalLabelCount(); count != 1 {
 		t.Fatalf("granted transactional SET LABEL changed %d nodes; want 1", count)
 	}
-	if err := run(admin, "DENY SET LABEL TransactionalLabel ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY SET LABEL TransactionalLabel ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("deny transactional SET LABEL: %v", err)
 	}
 	if err := run(admin, "MATCH (n:Person) REMOVE n:TransactionalLabel"); err != nil {
@@ -7389,7 +7389,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readTransactionalLabelCount(); count != 0 {
 		t.Fatalf("denied transactional SET LABEL mutated %d nodes", count)
 	}
-	if err := run(admin, "REVOKE DENY SET LABEL TransactionalLabel ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY SET LABEL TransactionalLabel ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke transactional SET LABEL denial: %v", err)
 	}
 	if err := run(writer, transactionalSetLabel); err != nil {
@@ -7405,7 +7405,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readTransactionalLabelCount(); count != 1 {
 		t.Fatalf("denied transactional REMOVE LABEL changed %d nodes; want 1", count)
 	}
-	if err := run(admin, "GRANT REMOVE LABEL TransactionalLabel ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "GRANT REMOVE LABEL TransactionalLabel ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("grant transactional REMOVE LABEL: %v", err)
 	}
 	if err := run(writer, transactionalRemoveLabel); err != nil {
@@ -7417,14 +7417,14 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(admin, "MATCH (n:Person {name: 'Grace'}) SET n:TransactionalLabel"); err != nil {
 		t.Fatalf("restore transactional label before DENY check: %v", err)
 	}
-	if err := run(admin, "DENY REMOVE LABEL TransactionalLabel ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY REMOVE LABEL TransactionalLabel ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("deny transactional REMOVE LABEL: %v", err)
 	}
 	expectForbidden("DENY REMOVE LABEL blocks transactional batches", transactionalRemoveLabel)
 	if count := readTransactionalLabelCount(); count != 1 {
 		t.Fatalf("denied transactional REMOVE LABEL changed %d nodes; want 1", count)
 	}
-	if err := run(admin, "REVOKE DENY REMOVE LABEL TransactionalLabel ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY REMOVE LABEL TransactionalLabel ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke transactional REMOVE LABEL denial: %v", err)
 	}
 	if err := run(writer, transactionalRemoveLabel); err != nil {
@@ -7452,20 +7452,20 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 
 	const setRelationshipSince = "MATCH (a:Person)-[r:KNOWS]->(a) SET r.since = 2021 RETURN count(r) AS changed"
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql RELATIONSHIPS LIKES TO property_writer"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIPS LIKES TO property_writer"); err != nil {
 		t.Fatalf("grant TRAVERSE for another relationship type: %v", err)
 	}
-	if err := run(admin, "GRANT SET PROPERTY {since} ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {since} ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("grant SET PROPERTY for KNOWS.since: %v", err)
 	}
 	expectForbidden("relationship write with wrong TRAVERSE type", setRelationshipSince)
-	if err := run(admin, "GRANT TRAVERSE ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer"); err != nil {
+	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("grant TRAVERSE KNOWS: %v", err)
 	}
 	if err := run(writer, setRelationshipSince); err != nil {
 		t.Fatalf("SET KNOWS.since with matching relationship grants: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT TRAVERSE ON GRAPH gql RELATIONSHIPS knows FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIPS knows FROM property_writer"); err != nil {
 		t.Fatalf("revoke case-distinct relationship traversal: %v", err)
 	}
 	if err := run(writer, setRelationshipSince); err != nil {
@@ -7482,7 +7482,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 	const setRelationshipSecret = "MATCH (a:Person)-[r:KNOWS]->(a) SET r.secret = 'changed' RETURN count(r) AS changed"
 	expectForbidden("relationship SET PROPERTY outside the granted property selector", setRelationshipSecret)
-	if err := run(admin, "GRANT SET PROPERTY {secret} ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {secret} ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("grant SET PROPERTY KNOWS.secret: %v", err)
 	}
 	if err := run(writer, setRelationshipSecret); err != nil {
@@ -7495,7 +7495,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(admin, "MATCH (:Person)-[r:KNOWS]->(:Person) SET r.secret = 'before-denied-remove'"); err != nil {
 		t.Fatalf("restore relationship secret before DENY regression: %v", err)
 	}
-	if err := run(admin, "DENY SET PROPERTY {secret} ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer"); err != nil {
+	if err := run(admin, "DENY SET PROPERTY {secret} ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("deny SET PROPERTY KNOWS.secret: %v", err)
 	}
 	expectForbidden("DENY SET PROPERTY blocks relationship REMOVE PROPERTY", removeRelationshipSecret)
@@ -7507,7 +7507,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || secretRecord.Values[0] != "before-denied-remove" {
 		t.Fatalf("DENY SET PROPERTY mutated the relationship secret: record=%#v err=%v", secretRecord, err)
 	}
-	if err := run(admin, "REVOKE DENY SET PROPERTY {secret} ON GRAPH gql RELATIONSHIPS KNOWS FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY SET PROPERTY {secret} ON GRAPH neo4j RELATIONSHIPS KNOWS FROM property_writer"); err != nil {
 		t.Fatalf("revoke SET PROPERTY KNOWS.secret denial: %v", err)
 	}
 	if err := run(writer, removeRelationshipSecret); err != nil {
@@ -7527,26 +7527,26 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 	const createLikes = "MATCH (n:Person) CREATE (n)-[:LIKES]->(n)"
 	expectForbidden("relationship CREATE without CREATE grant", createLikes)
-	if err := run(admin, "GRANT CREATE ON GRAPH gql RELATIONSHIPS LIKES TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j RELATIONSHIPS LIKES TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE LIKES: %v", err)
 	}
 	expectForbidden("new relationship type requires a database privilege", createLikes)
-	if err := run(admin, "GRANT CREATE NEW RELATIONSHIP TYPE ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW RELATIONSHIP TYPE ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE NEW RELATIONSHIP TYPE: %v", err)
 	}
 	if err := run(writer, createLikes); err != nil {
 		t.Fatalf("CREATE LIKES with graph and new-type privileges: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE NEW PROPERTY NAME ON DATABASE gql FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j FROM property_writer"); err != nil {
 		t.Fatalf("revoke property-token privilege before relationship CREATE test: %v", err)
 	}
 	const createLikesWithNewProperty = "MATCH (n:Person) CREATE (n)-[r:LIKES {NewRelationshipProperty: 'x'}]->(n) RETURN count(r) AS created"
 	expectForbidden("relationship CREATE property map requires SET PROPERTY", createLikesWithNewProperty)
-	if err := run(admin, "GRANT SET PROPERTY {*} ON GRAPH gql RELATIONSHIPS LIKES TO property_writer"); err != nil {
+	if err := run(admin, "GRANT SET PROPERTY {*} ON GRAPH neo4j RELATIONSHIPS LIKES TO property_writer"); err != nil {
 		t.Fatalf("grant SET PROPERTY for LIKES relationship map: %v", err)
 	}
 	expectForbidden("new relationship property token requires a database privilege", createLikesWithNewProperty)
-	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("grant new relationship property token: %v", err)
 	}
 	if err := run(writer, createLikesWithNewProperty); err != nil {
@@ -7557,14 +7557,14 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 	const mergeWithNewProperty = "MERGE (n:Person {MergePropertyToken: 'merge'}) RETURN count(n) AS merged"
 	for _, grant := range []string{
-		"GRANT READ {MergePropertyToken} ON GRAPH gql NODES Person TO property_writer",
-		"GRANT SET PROPERTY {MergePropertyToken} ON GRAPH gql NODES Person TO property_writer",
+		"GRANT READ {MergePropertyToken} ON GRAPH neo4j NODES Person TO property_writer",
+		"GRANT SET PROPERTY {MergePropertyToken} ON GRAPH neo4j NODES Person TO property_writer",
 	} {
 		if err := run(admin, grant); err != nil {
 			t.Fatalf("grant MERGE property selector (%s): %v", grant, err)
 		}
 	}
-	if err := run(admin, "REVOKE GRANT CREATE NEW PROPERTY NAME ON DATABASE gql FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j FROM property_writer"); err != nil {
 		t.Fatalf("revoke new-property token privilege before MERGE: %v", err)
 	}
 	expectForbidden("MERGE property map requires new-property token privilege", mergeWithNewProperty)
@@ -7576,7 +7576,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || mergeBeforeRecord.Values[0] != int64(0) {
 		t.Fatalf("denied MERGE left data behind: row=%#v err=%v", mergeBeforeRecord, err)
 	}
-	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE gql TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j TO property_writer"); err != nil {
 		t.Fatalf("grant new-property token privilege for MERGE: %v", err)
 	}
 	if err := run(writer, mergeWithNewProperty); err != nil {
@@ -7590,8 +7590,8 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	} IN TRANSACTIONS OF 1 ROW RETURN email ORDER BY email`
 	expectForbidden("transactional MERGE requires READ and CREATE privileges", transactionalMerge)
 	for _, grant := range []string{
-		"GRANT READ {email} ON GRAPH gql NODES Person TO property_writer",
-		"GRANT CREATE ON GRAPH gql NODES Person TO property_writer",
+		"GRANT READ {email} ON GRAPH neo4j NODES Person TO property_writer",
+		"GRANT CREATE ON GRAPH neo4j NODES Person TO property_writer",
 	} {
 		if err := run(admin, grant); err != nil {
 			t.Fatalf("grant transactional MERGE privilege (%s): %v", grant, err)
@@ -7623,7 +7623,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	const deniedTransactionalMerge = `UNWIND ['tx-denied-1', 'tx-denied-2'] AS item CALL (item) {
 		MERGE (n:Person {email: item}) RETURN n.email AS email
 	} IN TRANSACTIONS OF 1 ROW RETURN email ORDER BY email`
-	if err := run(admin, "DENY CREATE ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY CREATE ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("deny transactional MERGE CREATE: %v", err)
 	}
 	expectForbidden("DENY CREATE blocks transactional MERGE batches", deniedTransactionalMerge)
@@ -7638,7 +7638,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || deniedRecord.Values[0] != int64(0) {
 		t.Fatalf("denied transactional MERGE left rows: record=%#v err=%v", deniedRecord, err)
 	}
-	if err := run(admin, "REVOKE DENY CREATE ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY CREATE ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke transactional MERGE CREATE denial: %v", err)
 	}
 	if err := run(writer, deniedTransactionalMerge); err != nil {
@@ -7656,8 +7656,8 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 		t.Fatalf("transactional MERGE after revoke created unexpected rows: record=%#v err=%v", deniedRecord, err)
 	}
 	for _, grant := range []string{
-		"GRANT READ {name} ON GRAPH gql NODES Person TO property_writer",
-		"GRANT READ {since} ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer",
+		"GRANT READ {name} ON GRAPH neo4j NODES Person TO property_writer",
+		"GRANT READ {since} ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer",
 	} {
 		if err := run(admin, grant); err != nil {
 			t.Fatalf("grant relationship MERGE match access (%s): %v", grant, err)
@@ -7674,7 +7674,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	const mergeKnows2027 = `MATCH (n:Person {name: 'Grace'})
 		MERGE (n)-[r:KNOWS {since: 2027}]->(n) RETURN r.since AS since`
 	expectForbidden("relationship MERGE requires CREATE on the relationship type", mergeKnows2027)
-	if err := run(admin, "GRANT CREATE ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE KNOWS for relationship MERGE: %v", err)
 	}
 	mergeResult, err := writer.Run(mergeKnows2027, nil)
@@ -7714,7 +7714,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readMergedKnowsCount(); count != 1 {
 		t.Fatalf("scoped relationship MERGE created %d target edges, want 1", count)
 	}
-	if err := run(admin, "DENY SET PROPERTY {since} ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer"); err != nil {
+	if err := run(admin, "DENY SET PROPERTY {since} ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("deny SET PROPERTY KNOWS.since for relationship MERGE: %v", err)
 	}
 	const mergeKnows2028 = `MATCH (n:Person {name: 'Grace'})
@@ -7723,7 +7723,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readMergedKnowsCount(); count != 1 {
 		t.Fatalf("denied relationship property MERGE changed target edge count to %d, want 1", count)
 	}
-	if err := run(admin, "REVOKE DENY SET PROPERTY {since} ON GRAPH gql RELATIONSHIPS KNOWS FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY SET PROPERTY {since} ON GRAPH neo4j RELATIONSHIPS KNOWS FROM property_writer"); err != nil {
 		t.Fatalf("revoke SET PROPERTY KNOWS.since denial: %v", err)
 	}
 	if err := run(writer, mergeKnows2028); err != nil {
@@ -7732,7 +7732,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readMergedKnowsCount(); count != 2 {
 		t.Fatalf("relationship MERGE after property-deny revoke created %d target edges, want 2", count)
 	}
-	if err := run(admin, "DENY CREATE ON GRAPH gql RELATIONSHIPS KNOWS TO property_writer"); err != nil {
+	if err := run(admin, "DENY CREATE ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("deny CREATE KNOWS for relationship MERGE: %v", err)
 	}
 	const mergeKnows2029 = `MATCH (n:Person {name: 'Grace'})
@@ -7741,7 +7741,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readMergedKnowsCount(); count != 2 {
 		t.Fatalf("denied relationship CREATE MERGE changed target edge count to %d, want 2", count)
 	}
-	if err := run(admin, "REVOKE DENY CREATE ON GRAPH gql RELATIONSHIPS KNOWS FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY CREATE ON GRAPH neo4j RELATIONSHIPS KNOWS FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE KNOWS denial: %v", err)
 	}
 	if err := run(writer, mergeKnows2029); err != nil {
@@ -7750,13 +7750,13 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := readMergedKnowsCount(); count != 3 {
 		t.Fatalf("relationship MERGE after revoke created %d target edges, want 3; all KNOWS since values=%#v", count, readAllKnowsSince())
 	}
-	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH gql RELATIONSHIPS KNOWS FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH neo4j RELATIONSHIPS KNOWS FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE KNOWS after relationship MERGE regressions: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH gql NODES * FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE ON GRAPH neo4j NODES * FROM property_writer"); err != nil {
 		t.Fatalf("revoke wildcard CREATE before conditional authorization: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE NEW NODE LABEL ON DATABASE gql FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE NEW NODE LABEL ON DATABASE neo4j FROM property_writer"); err != nil {
 		t.Fatalf("revoke CREATE NEW NODE LABEL before conditional authorization: %v", err)
 	}
 	const unselectedFunctionCall = `CYPHER 25 WHEN true THEN {
@@ -7818,7 +7818,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := countPersonNodes(); count != personCountBeforeConditional+1 {
 		t.Fatalf("selected conditional write created %d Person nodes, want 1", count-personCountBeforeConditional)
 	}
-	if err := run(admin, "GRANT CREATE ON GRAPH gql NODES Disposable TO property_writer"); err != nil {
+	if err := run(admin, "GRANT CREATE ON GRAPH neo4j NODES Disposable TO property_writer"); err != nil {
 		t.Fatalf("grant CREATE Disposable for conditional write: %v", err)
 	}
 	if err := run(writer, conditionalWrite); err != nil {
@@ -7827,7 +7827,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := countPersonNodes(); count != personCountBeforeConditional+2 {
 		t.Fatalf("conditional writes before and after granting the unselected ELSE branch created %d Person nodes, want 2", count-personCountBeforeConditional)
 	}
-	if err := run(admin, "DENY CREATE ON GRAPH gql NODES Disposable TO property_writer"); err != nil {
+	if err := run(admin, "DENY CREATE ON GRAPH neo4j NODES Disposable TO property_writer"); err != nil {
 		t.Fatalf("deny unselected Disposable conditional branch: %v", err)
 	}
 	personCountBeforeConditional = countPersonNodes()
@@ -7837,7 +7837,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := countPersonNodes(); count != personCountBeforeConditional+1 {
 		t.Fatalf("conditional THEN arm created %d Person nodes under unselected ELSE DENY, want 1", count-personCountBeforeConditional)
 	}
-	if err := run(admin, "REVOKE DENY CREATE ON GRAPH gql NODES Disposable FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY CREATE ON GRAPH neo4j NODES Disposable FROM property_writer"); err != nil {
 		t.Fatalf("revoke unselected conditional branch denial: %v", err)
 	}
 	const conditionalElseWrite = `CYPHER 25 WHEN false THEN {
@@ -7868,7 +7868,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := disposableCount(); count != disposableCountBeforeConditional+1 {
 		t.Fatalf("selected ELSE branch created %d Disposable nodes, want 1", count-disposableCountBeforeConditional)
 	}
-	if err := run(admin, "DENY CREATE ON GRAPH gql NODES Person TO property_writer"); err != nil {
+	if err := run(admin, "DENY CREATE ON GRAPH neo4j NODES Person TO property_writer"); err != nil {
 		t.Fatalf("deny unselected Person conditional branch: %v", err)
 	}
 	disposableCountBeforeConditional = disposableCount()
@@ -7878,7 +7878,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if count := disposableCount(); count != disposableCountBeforeConditional+1 {
 		t.Fatalf("conditional ELSE arm created %d Disposable nodes under unselected THEN DENY, want 1", count-disposableCountBeforeConditional)
 	}
-	if err := run(admin, "REVOKE DENY CREATE ON GRAPH gql NODES Person FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY CREATE ON GRAPH neo4j NODES Person FROM property_writer"); err != nil {
 		t.Fatalf("revoke unselected THEN branch denial: %v", err)
 	}
 	const createDynamicRelationship = "MATCH (n:Person) CREATE (n)-[r:$(toUpper($type))]->(n) RETURN count(r) AS changed"
@@ -7888,7 +7888,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	}
 	const deleteLikes = "MATCH (n:Person)-[r:LIKES]->(n) DELETE r"
 	expectForbidden("relationship DELETE without DELETE grant", deleteLikes)
-	if err := run(admin, "GRANT DELETE ON GRAPH gql RELATIONSHIPS LIKES TO property_writer"); err != nil {
+	if err := run(admin, "GRANT DELETE ON GRAPH neo4j RELATIONSHIPS LIKES TO property_writer"); err != nil {
 		t.Fatalf("grant DELETE LIKES: %v", err)
 	}
 	if err := run(writer, deleteLikes); err != nil {
@@ -7898,8 +7898,8 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 		t.Fatalf("seed single-file transactional DELETE fixture: %v", err)
 	}
 	for _, grant := range []string{
-		"GRANT TRAVERSE ON GRAPH gql NODES TransactionalDelete TO property_writer",
-		"GRANT READ {batchKey} ON GRAPH gql NODES TransactionalDelete TO property_writer",
+		"GRANT TRAVERSE ON GRAPH neo4j NODES TransactionalDelete TO property_writer",
+		"GRANT READ {batchKey} ON GRAPH neo4j NODES TransactionalDelete TO property_writer",
 	} {
 		if err := run(admin, grant); err != nil {
 			t.Fatalf("grant transactional DELETE match access (%s): %v", grant, err)
@@ -7909,7 +7909,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 		MATCH (n:TransactionalDelete {batchKey: item}) DELETE n RETURN item AS batchKey
 	} IN TRANSACTIONS OF 1 ROW RETURN batchKey ORDER BY batchKey`
 	expectForbidden("transactional DELETE without graph grant", transactionalDelete)
-	if err := run(admin, "GRANT DELETE ON GRAPH gql NODES TransactionalDelete TO property_writer"); err != nil {
+	if err := run(admin, "GRANT DELETE ON GRAPH neo4j NODES TransactionalDelete TO property_writer"); err != nil {
 		t.Fatalf("grant transactional DELETE: %v", err)
 	}
 	if err := run(writer, transactionalDelete); err != nil {
@@ -7918,7 +7918,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(admin, "CREATE (:TransactionalDelete {batchKey: 1}), (:TransactionalDelete {batchKey: 2})"); err != nil {
 		t.Fatalf("restore single-file transactional DELETE fixture: %v", err)
 	}
-	if err := run(admin, "DENY DELETE ON GRAPH gql NODES TransactionalDelete TO property_writer"); err != nil {
+	if err := run(admin, "DENY DELETE ON GRAPH neo4j NODES TransactionalDelete TO property_writer"); err != nil {
 		t.Fatalf("deny transactional DELETE: %v", err)
 	}
 	expectForbidden("DENY blocks single-file transactional DELETE", transactionalDelete)
@@ -7930,7 +7930,7 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err != nil || remainingDeleteRecord.Values[0] != int64(2) {
 		t.Fatalf("DENY partially deleted the single-file fixture: record=%#v err=%v", remainingDeleteRecord, err)
 	}
-	if err := run(admin, "REVOKE DENY DELETE ON GRAPH gql NODES TransactionalDelete FROM property_writer"); err != nil {
+	if err := run(admin, "REVOKE DENY DELETE ON GRAPH neo4j NODES TransactionalDelete FROM property_writer"); err != nil {
 		t.Fatalf("revoke transactional DELETE denial: %v", err)
 	}
 	if err := run(writer, transactionalDelete); err != nil {
@@ -7947,7 +7947,7 @@ func TestBoltABACListMembershipSkipsMissingAndScalarProperties(t *testing.T) {
 		_ = database.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -7966,13 +7966,13 @@ func TestBoltABACListMembershipSkipsMissingAndScalarProperties(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, statement := range []string{
 		"CREATE ROLE region_reader",
 		"CREATE USER region_alice SET PASSWORD 'alice-secret' CHANGE NOT REQUIRED",
 		"GRANT ROLE region_reader TO region_alice",
-		"GRANT MATCH ON GRAPH gql FOR (n:NonEURegion) WHERE NOT 'EU' IN n.regions TO region_reader",
+		"GRANT MATCH ON GRAPH neo4j FOR (n:NonEURegion) WHERE NOT 'EU' IN n.regions TO region_reader",
 	} {
 		result, err := admin.Run(statement, nil)
 		if err != nil {
@@ -7987,7 +7987,7 @@ func TestBoltABACListMembershipSkipsMissingAndScalarProperties(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer readerDriver.Close()
-	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer reader.Close()
 	result, err := reader.Run("MATCH (n:NonEURegion) RETURN n.name ORDER BY n.name", nil)
 	if err != nil {
@@ -8008,7 +8008,7 @@ func TestBoltSingleHopPathPrivilegeSelectorPreservesStringLiterals(t *testing.T)
 		_ = database.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -8027,13 +8027,13 @@ func TestBoltSingleHopPathPrivilegeSelectorPreservesStringLiterals(t *testing.T)
 		t.Fatal(err)
 	}
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, statement := range []string{
 		"CREATE ROLE single_hop_reader",
 		"CREATE USER path_alice SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
 		"GRANT ROLE single_hop_reader TO path_alice",
-		"GRANT MATCH ON GRAPH gql FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) TO single_hop_reader",
+		"GRANT MATCH ON GRAPH neo4j FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) TO single_hop_reader",
 	} {
 		result, err := admin.Run(statement, nil)
 		if err != nil {
@@ -8048,7 +8048,7 @@ func TestBoltSingleHopPathPrivilegeSelectorPreservesStringLiterals(t *testing.T)
 		t.Fatal(err)
 	}
 	defer userDriver.Close()
-	userSession := userDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	userSession := userDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer userSession.Close()
 	result, err := userSession.Run(`MATCH (a:Person)-[r:KNOWS]->(b:Company) RETURN a.name, r.since, b.region ORDER BY r.since`, nil)
 	if err != nil {
@@ -8070,7 +8070,7 @@ func TestBoltConjunctiveLabelPrivilegeSelectorFiltersRows(t *testing.T) {
 		_ = database.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -8090,13 +8090,13 @@ func TestBoltConjunctiveLabelPrivilegeSelectorFiltersRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminDriver.Close()
-	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer adminSession.Close()
 	for _, command := range []string{
 		"CREATE ROLE analyst",
 		"CREATE USER alice SET PASSWORD 'secret-password' CHANGE NOT REQUIRED",
-		"GRANT MATCH ON GRAPH gql FOR (n:Person&Employee&!Contractor) TO analyst",
-		"DENY MATCH ON GRAPH gql FOR (n:Person&Employee&!Contractor {active: false}) TO analyst",
+		"GRANT MATCH ON GRAPH neo4j FOR (n:Person&Employee&!Contractor) TO analyst",
+		"DENY MATCH ON GRAPH neo4j FOR (n:Person&Employee&!Contractor {active: false}) TO analyst",
 		"GRANT ROLE analyst TO alice",
 	} {
 		result, err := adminSession.Run(command, nil)
@@ -8113,7 +8113,7 @@ func TestBoltConjunctiveLabelPrivilegeSelectorFiltersRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer aliceDriver.Close()
-	aliceSession := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	aliceSession := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer aliceSession.Close()
 	result, err := aliceSession.Run(`MATCH (n:Person) RETURN n.name ORDER BY n.name`, nil)
 	if err != nil {
@@ -8156,9 +8156,9 @@ func TestBoltUserMetadataManagementPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer managerDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
-	manager := managerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	manager := managerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer manager.Close()
 
 	for _, query := range []string{
@@ -8274,13 +8274,13 @@ func TestManagerBoltAlterUserTagsUseMetadataPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminDriver.Close()
-	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer adminSession.Close()
 	for _, query := range []string{
 		"CREATE ROLE tag_editor",
 		"CREATE USER tag_operator SET PASSWORD 'operator-secret' CHANGE NOT REQUIRED",
 		"CREATE USER tag_target SET PASSWORD 'target-secret' CHANGE NOT REQUIRED",
-		"GRANT ACCESS ON DATABASE gql TO tag_editor",
+		"GRANT ACCESS ON DATABASE neo4j TO tag_editor",
 		"GRANT ROLE tag_editor TO tag_operator",
 		"GRANT SET USER METADATA ON DBMS TO tag_editor",
 	} {
@@ -8297,7 +8297,7 @@ func TestManagerBoltAlterUserTagsUseMetadataPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer operatorDriver.Close()
-	operatorSession := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	operatorSession := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer operatorSession.Close()
 	alterTags := "ALTER USER `tag_target` ADD TAGS ['finance']"
 	result, err := operatorSession.Run(alterTags, nil)
@@ -8357,7 +8357,7 @@ func TestBoltWildcardLabelPredicates(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`CREATE (:A:B), (:A), (), ()-[:R]->()`, nil)
 	if err != nil {
@@ -8421,7 +8421,7 @@ func TestBoltCypherModernPatternPredicatesAndQuantifiers(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	seed, err := session.Run(`CREATE (:Person:Employee {name: "A", age: 17})-[:KNOWS {since: 2010}]->(:Person {name: "B", age: 25})-[:KNOWS {since: 2020}]->(:Person {name: "C", age: 31})`, nil)
@@ -8503,7 +8503,7 @@ func TestBoltGraphTypeCommandsRequireCypher25AndHonorPrefix(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`CYPHER 5 ALTER CURRENT GRAPH TYPE SET { (:Person => {name :: STRING}) }`, nil)
@@ -8534,7 +8534,7 @@ func TestBoltCypher25ClausesAreVersionGatedAndExecute(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	cases := []struct {
@@ -8609,7 +8609,7 @@ func TestBoltCypher25NextPreservesPropertyAuthorizationAcrossEntityAlias(t *test
 	if _, err := database.Query(`CREATE (:Pet {name: "Milo", secret: "pet-classified"})`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"reader": {Password: "reader-secret", Roles: []string{"reader"}},
 	})
 	server.rolePrivileges["reader"] = append(server.rolePrivileges["reader"], Privilege{
@@ -8627,7 +8627,7 @@ func TestBoltCypher25NextPreservesPropertyAuthorizationAcrossEntityAlias(t *test
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	allowed, err := session.Run(`CYPHER 25 MATCH (p:Person) RETURN p AS author NEXT RETURN author.name AS name`, nil)
 	if err != nil {
@@ -8694,7 +8694,7 @@ func newDriver(t *testing.T, uri string) neo4j.Driver {
 	if err := drv.VerifyConnectivity(); err != nil {
 		t.Fatalf("connect (handshake/HELLO failed): %v", err)
 	}
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	result, err := session.Run("RETURN 1", nil)
 	if err != nil {
 		t.Fatalf("server info probe: %v", err)
@@ -8717,7 +8717,7 @@ func startAuthServer(t *testing.T) (string, func()) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	srv := NewServerWithAuth(d, "graphdb 1.0", "gql", "secret")
+	srv := NewServerWithAuth(d, "graphdb 1.0", "neo4j", "secret")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		d.Close()
@@ -8740,7 +8740,7 @@ func TestSingleFileBoltAccessDenyReturnsForbidden(t *testing.T) {
 		"alice": {Password: "secret", Roles: []string{"analyst"}},
 	})
 	server.rolePrivileges["analyst"] = []Privilege{{
-		Effect: "DENY", Scope: "DATABASE", Action: "ACCESS", Graph: "gql",
+		Effect: "DENY", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j",
 	}}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -8754,14 +8754,14 @@ func TestSingleFileBoltAccessDenyReturnsForbidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = driver.Close() })
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	t.Cleanup(func() { _ = session.Close() })
 	result, err := session.Run("RETURN 1", nil)
 	if err == nil {
 		_, err = result.Consume()
 	}
 	neoErr, ok := err.(*neo4j.Neo4jError)
-	wantMessage := "ACCESS on database 'gql' is not allowed for user 'alice' with roles [PUBLIC, analyst]."
+	wantMessage := "ACCESS on database 'neo4j' is not allowed for user 'alice' with roles [PUBLIC, analyst]."
 	if !ok || neoErr.Code != "Neo.ClientError.Security.Forbidden" || !strings.Contains(err.Error(), wantMessage) {
 		t.Fatalf("single-file ACCESS denial = %T/%v, want Security.Forbidden and %q", err, err, wantMessage)
 	}
@@ -8787,7 +8787,7 @@ func TestStandaloneSchedulerProceduresExecuteOverBoltWithAdminGrant(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = driver.Close() })
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	t.Cleanup(func() { _ = session.Close() })
 
 	denied, err := session.Run("CALL dbms.scheduler.groups()", nil)
@@ -8818,7 +8818,7 @@ func TestBoltAuthentication(t *testing.T) {
 	uri, cleanup := startAuthServer(t)
 	defer cleanup()
 
-	bad, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "wrong", ""))
+	bad, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "wrong", ""))
 	if err != nil {
 		t.Fatalf("new bad-auth driver: %v", err)
 	}
@@ -8834,7 +8834,7 @@ func TestBoltAuthentication(t *testing.T) {
 	}
 	_ = bad.Close()
 
-	good, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	good, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatalf("new good-auth driver: %v", err)
 	}
@@ -8953,7 +8953,7 @@ func TestBoltWirePlanRetainsOrderedRelationshipApply(t *testing.T) {
 		t.Fatal("HELLO did not succeed")
 	}
 	query := `EXPLAIN MATCH (n:BoltWireOrder) WHERE n.age >= 1 MATCH (m:BoltWirePlace)-[:BOLT_WIRE_IN]->(r:BoltWireRegion) RETURN n.age AS age ORDER BY age`
-	exchange(msgRun, query, map[string]any{}, map[string]any{"db": "gql"})
+	exchange(msgRun, query, map[string]any{}, map[string]any{"db": "neo4j"})
 	response := exchange(msgPullAll, map[string]any{"n": int64(-1)})
 	metadata, ok := fieldAt(response, 0).(map[string]any)
 	if !ok {
@@ -9008,12 +9008,12 @@ func TestBoltWirePlanRetainsOrderedRelationshipApply(t *testing.T) {
 func TestAuthenticatedStandaloneShowDatabases(t *testing.T) {
 	uri, cleanup := startAuthServer(t)
 	defer cleanup()
-	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatalf("new driver: %v", err)
 	}
 	defer drv.Close()
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run("SHOW DATABASES", nil)
 	if err != nil {
@@ -9023,8 +9023,8 @@ func TestAuthenticatedStandaloneShowDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SHOW DATABASES consume failed: %v", err)
 	}
-	if len(records) != 2 || records[0].Values[0] != "gql" || records[1].Values[0] != "system" {
-		t.Fatalf("SHOW DATABASES = %#v, want gql and system", records)
+	if len(records) != 2 || records[0].Values[0] != "neo4j" || records[1].Values[0] != "system" {
+		t.Fatalf("SHOW DATABASES = %#v, want neo4j and system", records)
 	}
 }
 
@@ -9057,7 +9057,7 @@ func TestDatabaseNameFromElementIDOverBoltHonorsDatabaseVisibility(t *testing.T)
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	query := "CYPHER 25 RETURN db.nameFromElementId($id) AS name"
 	readName := func() any {
@@ -9107,7 +9107,7 @@ func TestCypherUseRoutesQueryOverBoltWithoutChangingSessionDatabase(t *testing.T
 		t.Fatalf("create Alice Bolt driver: %v", err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	if _, err := session.Run("CREATE (:BoltDefaultOnly)", nil); err != nil {
@@ -9146,12 +9146,12 @@ func TestShowProceduresCatalogUsesDatabaseAccessOverBolt(t *testing.T) {
 		"alice":     {Password: "secret", Roles: []string{"catalog_reader"}},
 		"no_access": {Password: "secret", Roles: []string{"catalog_denied"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	for _, command := range []string{
 		"CREATE ROLE catalog_reader",
 		"CREATE ROLE catalog_denied",
-		"GRANT ACCESS ON DATABASE gql TO catalog_reader",
-		"DENY ACCESS ON DATABASE gql TO catalog_denied",
+		"GRANT ACCESS ON DATABASE neo4j TO catalog_reader",
+		"DENY ACCESS ON DATABASE neo4j TO catalog_denied",
 	} {
 		if _, handled, err := srv.executeAdminQueryWithParams(admin, command, nil); err != nil || !handled {
 			t.Fatalf("admin command %q: handled=%v err=%v", command, handled, err)
@@ -9172,7 +9172,7 @@ func TestShowProceduresCatalogUsesDatabaseAccessOverBolt(t *testing.T) {
 		return driver
 	}
 	readerDriver := newDriver("alice")
-	readerSession := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	readerSession := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	for _, kind := range []string{"PROCEDURES", "FUNCTIONS"} {
 		result, err := readerSession.Run("SHOW "+kind+" YIELD name RETURN count(name) AS n", nil)
 		if err != nil {
@@ -9187,7 +9187,7 @@ func TestShowProceduresCatalogUsesDatabaseAccessOverBolt(t *testing.T) {
 	_ = readerDriver.Close()
 
 	deniedDriver := newDriver("no_access")
-	deniedSession := deniedDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	deniedSession := deniedDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	for _, kind := range []string{"PROCEDURES", "FUNCTIONS"} {
 		denied, runErr := deniedSession.Run("SHOW "+kind, nil)
 		if runErr == nil {
@@ -9211,7 +9211,7 @@ func TestShowFunctionsExecutableByUserOverBolt(t *testing.T) {
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 		"alice": {Password: "secret", Roles: []string{"analyst"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	if _, handled, err := srv.executeAdminQueryWithParams(admin, "CREATE ROLE analyst", nil); err != nil || !handled {
 		t.Fatalf("create analyst role: handled=%v err=%v", handled, err)
 	}
@@ -9231,7 +9231,7 @@ func TestShowFunctionsExecutableByUserOverBolt(t *testing.T) {
 	}
 	query := "SHOW FUNCTIONS EXECUTABLE BY alice YIELD name, rolesExecution RETURN name, rolesExecution"
 	deniedDriver := newAliceDriver()
-	deniedSession := deniedDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	deniedSession := deniedDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	currentFunctions, err := deniedSession.Run("SHOW FUNCTIONS EXECUTABLE BY CURRENT USER YIELD name", nil)
 	if err != nil {
 		t.Fatalf("current-user function listing should not require SHOW USER: %v", err)
@@ -9278,7 +9278,7 @@ func TestShowFunctionsExecutableByUserOverBolt(t *testing.T) {
 		t.Fatal("named-user function listing succeeded without SHOW USER")
 	}
 	deniedProcedureDriver := newAliceDriver()
-	deniedProcedureSession := deniedProcedureDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	deniedProcedureSession := deniedProcedureDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	deniedProcedures, err := deniedProcedureSession.Run("SHOW PROCEDURES EXECUTABLE BY alice YIELD name", nil)
 	if err == nil {
 		_, err = deniedProcedures.Consume()
@@ -9293,7 +9293,7 @@ func TestShowFunctionsExecutableByUserOverBolt(t *testing.T) {
 	}
 	driver := newAliceDriver()
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run(query, nil)
 	if err != nil {
@@ -9323,7 +9323,7 @@ func TestCreateOrReplaceAuthRuleAuthorizationOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin":  {Password: "admin-secret", Roles: []string{"admin"}},
 		"editor": {Password: "editor-secret", Roles: []string{"rule_editor"}},
 	})
@@ -9344,7 +9344,7 @@ func TestCreateOrReplaceAuthRuleAuthorizationOverBolt(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{
 		"CREATE ROLE rule_editor",
@@ -9361,7 +9361,7 @@ func TestCreateOrReplaceAuthRuleAuthorizationOverBolt(t *testing.T) {
 	}
 	editorDriver := open("editor", "editor-secret")
 	defer editorDriver.Close()
-	editor := editorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	editor := editorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer editor.Close()
 	query := "CREATE OR REPLACE AUTH RULE finance SET CONDITION false SET ENABLED true"
 	denied, err := editor.Run(query, nil)
@@ -9445,7 +9445,7 @@ func TestNativeAuthRulesOverBolt(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer adminSession.Close()
 	setup := []struct {
 		query  string
@@ -9582,7 +9582,7 @@ func TestNativeAuthRulesOverBolt(t *testing.T) {
 
 	inspectorDriver := open("bob", "bob-secret")
 	defer inspectorDriver.Close()
-	inspectorSession := inspectorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	inspectorSession := inspectorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer inspectorSession.Close()
 	unauthorizedAssignments, err := inspectorSession.Run("SHOW ROLES WITH AUTH RULES", nil)
 	if err == nil {
@@ -9617,7 +9617,7 @@ func TestNativeAuthRulesOverBolt(t *testing.T) {
 	for _, credentials := range [][2]string{{"alice", "alice-secret"}, {"bob", "bob-secret"}, {"carol", "carol-secret"}} {
 		username, password := credentials[0], credentials[1]
 		driver := open(username, password)
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		result, err := session.Run("SHOW INDEXES", nil)
 		if username == "alice" || username == "carol" {
 			if err != nil {
@@ -9673,7 +9673,7 @@ func TestNativeAuthRuleTagChangesRefreshRolesOnOpenBoltSession(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer adminSession.Close()
 	for _, query := range []string{
 		"CREATE AUTH RULE finance SET CONDITION 'finance' IN abac.native.user_tags()",
@@ -9691,7 +9691,7 @@ func TestNativeAuthRuleTagChangesRefreshRolesOnOpenBoltSession(t *testing.T) {
 
 	aliceDriver := open("alice", "alice-secret")
 	defer aliceDriver.Close()
-	aliceSession := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	aliceSession := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer aliceSession.Close()
 	runAlice := func(wantSuccess bool, phase string) {
 		t.Helper()
@@ -9732,7 +9732,7 @@ func TestShowIndexGeneralCypherPipelineOverBolt(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	if result, err := session.Run(`CREATE RANGE INDEX person_name FOR (n:Person) ON (n.name)`, nil); err != nil {
@@ -9809,7 +9809,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{"CREATE ROLE file_loader", "CREATE ROLE cidr_loader"} {
 		result, err := admin.Run(query, nil)
@@ -9823,7 +9823,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 
 	fileDriver := open("fileloader", "file-secret")
 	defer fileDriver.Close()
-	fileSession := fileDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	fileSession := fileDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer fileSession.Close()
 	query := "LOAD CSV WITH HEADERS FROM $source AS row RETURN row.name AS name"
 	assertLoad := func(session neo4j.Session, source string, wantError bool) {
@@ -9917,7 +9917,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 
 	cidrDriver := open("cidrloader", "cidr-secret")
 	defer cidrDriver.Close()
-	cidrSession := cidrDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	cidrSession := cidrDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer cidrSession.Close()
 	assertLoad(cidrSession, file.URL, true)
 	grantCIDR, err := admin.Run("GRANT LOAD ON CIDR '127.0.0.1/32' TO cidr_loader", nil)
@@ -10001,7 +10001,7 @@ func TestAuthenticatedDynamicTokenAuthorization(t *testing.T) {
 	if err := drv.VerifyConnectivity(); err != nil {
 		t.Fatal(err)
 	}
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	if _, err := session.Run(
 		"WITH $label AS label, $typ AS typ CREATE (a:$(label))-[:$(typ)]->(b:$(label))",
@@ -10050,7 +10050,7 @@ func TestAuthenticatedDynamicTokenAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer publisherDriver.Close()
-	publisherSession := publisherDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	publisherSession := publisherDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer publisherSession.Close()
 	if _, err := publisherSession.Run(`MATCH (n:Existing) SET n[$key] = $value`, map[string]any{"key": "newDynamicKey", "value": "publisher"}); err != nil {
 		t.Fatalf("publisher could not introduce a dynamic property key: %v", err)
@@ -10095,7 +10095,7 @@ func TestBoltLoadCSVAuthorizationPreflightReusesAuthorizedBytes(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	seed, err := admin.Run(`CREATE (:KnownCSVLabel)`, nil)
 	if err != nil {
@@ -10107,7 +10107,7 @@ func TestBoltLoadCSVAuthorizationPreflightReusesAuthorizedBytes(t *testing.T) {
 
 	editorDriver := open("csv-editor", "editor-secret")
 	defer editorDriver.Close()
-	editor := editorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	editor := editorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer editor.Close()
 	result, err := editor.Run(`LOAD CSV WITH HEADERS FROM $source AS row CREATE (n:$(row.label)) RETURN labels(n), file()`, map[string]any{"source": csvServer.URL + "/labels.csv"})
 	if err != nil {
@@ -10138,17 +10138,17 @@ func TestDynamicTokenScopedPrivilegesOverBolt(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Existing)`); err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServerWithUsers(d, "gql", map[string]User{
+	srv := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 		"alice": {Password: "secret", Roles: []string{"analyst"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	for _, statement := range []string{
 		"CREATE ROLE analyst",
-		"GRANT TRAVERSE ON GRAPH gql NODES Existing TO analyst",
-		"GRANT SET LABEL ON GRAPH gql NODES OTHER TO analyst",
-		"GRANT CREATE ON GRAPH gql NODES * TO analyst",
-		"GRANT CREATE ON GRAPH gql RELATIONSHIPS KNOWS TO analyst",
+		"GRANT TRAVERSE ON GRAPH neo4j NODES Existing TO analyst",
+		"GRANT SET LABEL ON GRAPH neo4j NODES OTHER TO analyst",
+		"GRANT CREATE ON GRAPH neo4j NODES * TO analyst",
+		"GRANT CREATE ON GRAPH neo4j RELATIONSHIPS KNOWS TO analyst",
 	} {
 		if _, handled, err := srv.executeAdminQueryWithParams(admin, statement, nil); err != nil || !handled {
 			t.Fatalf("admin statement %q handled=%v err=%v", statement, handled, err)
@@ -10166,7 +10166,7 @@ func TestDynamicTokenScopedPrivilegesOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	allowed, err := session.Run(`MATCH (n:Existing) SET n:$(toUpper($label))`, map[string]any{"label": "other"})
@@ -10201,15 +10201,15 @@ func TestMergeCompoundPrivilegeEnforcementOverBolt(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Person {name: 'seed', email: 'seed@example.test'})`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(d, "gql", map[string]User{
+	server := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin":  {Password: "admin-secret", Roles: []string{"admin"}},
 		"writer": {Password: "writer-secret", Roles: []string{"merge_writer"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	for _, statement := range []string{
 		"CREATE ROLE merge_writer",
-		"GRANT MERGE {*} ON GRAPH gql NODES Person TO merge_writer",
-		"DENY SET PROPERTY {email} ON GRAPH gql NODES Person TO merge_writer",
+		"GRANT MERGE {*} ON GRAPH neo4j NODES Person TO merge_writer",
+		"DENY SET PROPERTY {email} ON GRAPH neo4j NODES Person TO merge_writer",
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, statement, nil); err != nil || !handled {
 			t.Fatalf("admin statement %q handled=%v err=%v", statement, handled, err)
@@ -10227,7 +10227,7 @@ func TestMergeCompoundPrivilegeEnforcementOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, query := range []string{
@@ -10287,7 +10287,7 @@ func TestManagedRemoteAllocationRoutesQueriesAndTransactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := manager.EnableServer(workerID, map[string]any{
-		"modeConstraint": "PRIMARY", "allowedDatabases": []any{"gql"},
+		"modeConstraint": "PRIMARY", "allowedDatabases": []any{"neo4j"},
 		"username": "worker", "password": "secret",
 	}); err != nil {
 		t.Fatal(err)
@@ -10299,13 +10299,13 @@ func TestManagedRemoteAllocationRoutesQueriesAndTransactions(t *testing.T) {
 	for _, row := range manager.ShowServers().Rows {
 		hosting, _ := row[5].([]any)
 		for _, database := range hosting {
-			if database == "gql" {
+			if database == "neo4j" {
 				gqlHost = row[1].(string)
 			}
 		}
 	}
 	if gqlHost != "worker" {
-		t.Fatalf("gql allocation host = %q, want worker; servers=%#v", gqlHost, manager.ShowServers().Rows)
+		t.Fatalf("neo4j allocation host = %q, want worker; servers=%#v", gqlHost, manager.ShowServers().Rows)
 	}
 	catalogBytes, err := os.ReadFile(filepath.Join(managerRoot, "topology.json"))
 	if err != nil {
@@ -10324,7 +10324,7 @@ func TestManagedRemoteAllocationRoutesQueriesAndTransactions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !manager.IsRemoteAlias("gql") {
+	if !manager.IsRemoteAlias("neo4j") {
 		t.Fatal("remote allocation was not exposed to the transaction router")
 	}
 	frontend := NewServerWithManager(manager, "allocation frontend")
@@ -10339,7 +10339,7 @@ func TestManagedRemoteAllocationRoutesQueriesAndTransactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run(`CREATE (:ManagedAllocation {kind: 'autocommit'})`, nil)
 	if err != nil {
@@ -10348,11 +10348,11 @@ func TestManagedRemoteAllocationRoutesQueriesAndTransactions(t *testing.T) {
 	if _, err := result.Consume(); err != nil {
 		t.Fatalf("consume query through remote allocation: %v", err)
 	}
-	remoteRows, err := remoteManager.QueryParams("gql", `MATCH (n:ManagedAllocation) RETURN n.kind`, nil)
+	remoteRows, err := remoteManager.QueryParams("neo4j", `MATCH (n:ManagedAllocation) RETURN n.kind`, nil)
 	if err != nil || !reflect.DeepEqual(remoteRows.Rows, [][]any{{"autocommit"}}) {
 		t.Fatalf("remote allocated database rows=%#v err=%v", remoteRows, err)
 	}
-	localRows, err := manager.Get("gql")
+	localRows, err := manager.Get("neo4j")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -10372,7 +10372,7 @@ func TestManagedRemoteAllocationRoutesQueriesAndTransactions(t *testing.T) {
 	if err := transaction.Commit(); err != nil {
 		t.Fatalf("commit remote allocation transaction: %v", err)
 	}
-	remoteRows, err = remoteManager.QueryParams("gql", `MATCH (n:ManagedAllocation) RETURN n.kind ORDER BY n.kind`, nil)
+	remoteRows, err = remoteManager.QueryParams("neo4j", `MATCH (n:ManagedAllocation) RETURN n.kind ORDER BY n.kind`, nil)
 	if err != nil || !reflect.DeepEqual(remoteRows.Rows, [][]any{{"autocommit"}, {"transaction"}}) {
 		t.Fatalf("remote allocated transaction rows=%#v err=%v", remoteRows, err)
 	}
@@ -10574,7 +10574,7 @@ func TestReallocationPersistsCompletedMovesBeforeLaterFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := manager.EnableServer(workerID, map[string]any{
-		"modeConstraint": "PRIMARY", "allowedDatabases": []any{"analytics", "gql", "zebra"},
+		"modeConstraint": "PRIMARY", "allowedDatabases": []any{"analytics", "neo4j", "zebra"},
 		"username": "worker", "password": "secret",
 	}); err != nil {
 		t.Fatal(err)
@@ -10582,7 +10582,7 @@ func TestReallocationPersistsCompletedMovesBeforeLaterFailure(t *testing.T) {
 	if _, err := manager.ReallocateDatabases(false); err == nil || !strings.Contains(err.Error(), "target database is not empty") {
 		t.Fatalf("reallocation with occupied final target error = %v", err)
 	}
-	if manager.IsRemoteAlias("analytics") == false || manager.IsRemoteAlias("gql") == false || manager.IsRemoteAlias("zebra") {
+	if manager.IsRemoteAlias("analytics") == false || manager.IsRemoteAlias("neo4j") == false || manager.IsRemoteAlias("zebra") {
 		t.Fatalf("completed and pending placements after partial failure = %#v", manager.ShowServers().Rows)
 	}
 	rows, err := remoteManager.QueryParams("analytics", `MATCH (n:SourceData) RETURN n.database`, nil)
@@ -10614,7 +10614,7 @@ func TestReallocationPersistsCompletedMovesBeforeLaterFailure(t *testing.T) {
 func TestAuthenticatedCurrentUserProcedure(t *testing.T) {
 	uri, cleanup := startAuthServer(t)
 	defer cleanup()
-	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatalf("new driver: %v", err)
 	}
@@ -10622,7 +10622,7 @@ func TestAuthenticatedCurrentUserProcedure(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	defer drv.Close()
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run("CALL dbms.showCurrentUser()", nil)
 	if err != nil {
@@ -10632,8 +10632,8 @@ func TestAuthenticatedCurrentUserProcedure(t *testing.T) {
 	if err != nil || len(records) != 1 {
 		t.Fatalf("dbms.showCurrentUser records=%#v err=%v", records, err)
 	}
-	if records[0].Values[0] != "gql" {
-		t.Fatalf("current username=%#v, want gql", records[0].Values[0])
+	if records[0].Values[0] != "neo4j" {
+		t.Fatalf("current username=%#v, want neo4j", records[0].Values[0])
 	}
 	if got, want := records[0].Values[1], []any{"admin", "PUBLIC"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("current roles=%#v, want %#v", got, want)
@@ -10660,7 +10660,7 @@ func TestManagerCurrentUserProcedureIncludesEnterpriseRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = driver.Close() })
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	t.Cleanup(func() { _ = session.Close() })
 	result, err := session.Run("CALL dbms.showCurrentUser()", nil)
 	if err != nil {
@@ -10680,7 +10680,7 @@ func TestBoltSessionRecoversAfterFailure(t *testing.T) {
 	defer cleanup()
 	drv := newDriver(t, uri)
 	defer drv.Close()
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	failed, err := session.Run("RETURN duration.inYears(date('2020-01-01'), date('2021-01-01')) AS invalid", nil)
@@ -10712,7 +10712,7 @@ func TestShowCurrentUserRolesAndSuspendedRequireUserMetadataPrivilegeOverBolt(t 
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 		"alice": {Password: "alice-secret", Roles: []string{"reader"}},
 	})
@@ -10736,7 +10736,7 @@ func TestShowCurrentUserRolesAndSuspendedRequireUserMetadataPrivilegeOverBolt(t 
 				t.Fatal(err)
 			}
 			defer driver.Close()
-			session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+			session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 			defer session.Close()
 			result, err := session.Run("SHOW CURRENT USER", nil)
 			if err != nil {
@@ -10762,7 +10762,7 @@ func TestShowCurrentUserDoesNotRequireShowUserPrivilegeOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 		"alice": {Password: "alice-secret", Roles: []string{"reader"}, Tags: []string{"team-a"}},
 	})
@@ -10778,7 +10778,7 @@ func TestShowCurrentUserDoesNotRequireShowUserPrivilegeOverBolt(t *testing.T) {
 		t.Fatalf("create Alice Bolt driver: %v", err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	current, err := session.Run("SHOW CURRENT USER YIELD user RETURN user", nil)
 	if err != nil {
@@ -10816,7 +10816,7 @@ func TestShowCurrentUserDoesNotRequireShowUserPrivilegeOverBolt(t *testing.T) {
 		t.Fatalf("create admin Bolt driver: %v", err)
 	}
 	defer adminDriver.Close()
-	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer adminSession.Close()
 	grant, err := adminSession.Run("GRANT SHOW USER METADATA ON DBMS TO reader", nil)
 	if err != nil {
@@ -10883,12 +10883,12 @@ func TestShowCurrentUserDoesNotRequireShowUserPrivilegeOverBolt(t *testing.T) {
 func TestAuthenticatedShowCurrentUser(t *testing.T) {
 	uri, cleanup := startAuthServer(t)
 	defer cleanup()
-	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatalf("new driver: %v", err)
 	}
 	defer drv.Close()
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run("SHOW CURRENT USER", nil)
 	if err != nil {
@@ -10898,18 +10898,18 @@ func TestAuthenticatedShowCurrentUser(t *testing.T) {
 	if err != nil || len(records) != 1 {
 		t.Fatalf("SHOW CURRENT USER records=%#v err=%v", records, err)
 	}
-	if got := records[0].Values[0]; got != "gql" {
-		t.Fatalf("SHOW CURRENT USER username=%#v, want gql", got)
+	if got := records[0].Values[0]; got != "neo4j" {
+		t.Fatalf("SHOW CURRENT USER username=%#v, want neo4j", got)
 	}
 	if len(records[0].Values) != 5 || !reflect.DeepEqual(records[0].Values[1], []any{"admin", "PUBLIC"}) || records[0].Values[3] != false || records[0].Values[4] != nil {
 		t.Fatalf("SHOW CURRENT USER row=%#v, want Enterprise role/status metadata and null home", records[0].Values)
 	}
-	filtered, err := session.Run("SHOW CURRENT USER WHERE user = 'gql'", nil)
+	filtered, err := session.Run("SHOW CURRENT USER WHERE user = 'neo4j'", nil)
 	if err != nil {
 		t.Fatalf("filtered SHOW CURRENT USER rejected: %v", err)
 	}
 	filteredRecords, err := filtered.Collect()
-	if err != nil || len(filteredRecords) != 1 || filteredRecords[0].Values[0] != "gql" {
+	if err != nil || len(filteredRecords) != 1 || filteredRecords[0].Values[0] != "neo4j" {
 		t.Fatalf("filtered SHOW CURRENT USER records=%#v err=%v", filteredRecords, err)
 	}
 	filteredOut, err := session.Run("SHOW CURRENT USER WHERE user = 'nobody'", nil)
@@ -10925,12 +10925,12 @@ func TestAuthenticatedShowCurrentUser(t *testing.T) {
 func TestAuthenticatedShowRolesAndPrivilegesWhereFilters(t *testing.T) {
 	uri, cleanup := startAuthServer(t)
 	defer cleanup()
-	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatalf("new driver: %v", err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, test := range []struct {
@@ -10964,40 +10964,40 @@ func TestAuthenticatedShowRolesAndPrivilegesWhereFilters(t *testing.T) {
 func TestAuthenticatedShowUsersYieldProjection(t *testing.T) {
 	uri, cleanup := startAuthServer(t)
 	defer cleanup()
-	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatalf("new driver: %v", err)
 	}
 	defer drv.Close()
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run("SHOW USERS YIELD user RETURN user ORDER BY user", nil)
 	if err != nil {
 		t.Fatalf("SHOW USERS projection rejected: %v", err)
 	}
 	records, err := result.Collect()
-	if err != nil || len(records) != 1 || records[0].Values[0] != "gql" {
+	if err != nil || len(records) != 1 || records[0].Values[0] != "neo4j" {
 		t.Fatalf("SHOW USERS projection records=%#v err=%v", records, err)
 	}
 	for _, query := range []string{
-		`SHOW USERS WHERE user = 'gql'`,
-		`SHOW USERS WITH AUTH WHERE user = 'gql'`,
+		`SHOW USERS WHERE user = 'neo4j'`,
+		`SHOW USERS WITH AUTH WHERE user = 'neo4j'`,
 	} {
 		filtered, err := session.Run(query, nil)
 		if err != nil {
 			t.Fatalf("Bolt %q: %v", query, err)
 		}
 		filteredRecords, err := filtered.Collect()
-		if err != nil || len(filteredRecords) != 1 || filteredRecords[0].Values[0] != "gql" {
+		if err != nil || len(filteredRecords) != 1 || filteredRecords[0].Values[0] != "neo4j" {
 			t.Fatalf("Bolt %q rows=%#v err=%v", query, filteredRecords, err)
 		}
 	}
-	commands, err := session.Run(`SHOW USERS AS COMMANDS WHERE command CONTAINS 'gql'`, nil)
+	commands, err := session.Run(`SHOW USERS AS COMMANDS WHERE command CONTAINS 'neo4j'`, nil)
 	if err != nil {
 		t.Fatalf("Bolt filtered SHOW USERS AS COMMANDS: %v", err)
 	}
 	commandRecords, err := commands.Collect()
-	if err != nil || len(commandRecords) != 1 || !strings.Contains(fmt.Sprint(commandRecords[0].Values[0]), "gql") {
+	if err != nil || len(commandRecords) != 1 || !strings.Contains(fmt.Sprint(commandRecords[0].Values[0]), "neo4j") {
 		t.Fatalf("Bolt filtered SHOW USERS AS COMMANDS records=%#v err=%v", commandRecords, err)
 	}
 }
@@ -11035,9 +11035,9 @@ func TestRoleChangesApplyToExistingBoltSession(t *testing.T) {
 	if err := alice.VerifyConnectivity(); err != nil {
 		t.Fatal(err)
 	}
-	adminSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer adminSession.Close()
-	aliceSession := alice.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	aliceSession := alice.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer aliceSession.Close()
 	if result, err := aliceSession.Run("MATCH (n) RETURN n", nil); err == nil {
 		if _, consumeErr := result.Consume(); consumeErr == nil {
@@ -11072,7 +11072,7 @@ func TestBoltPluralTransactionPrivilegeActionAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	srv := NewServerWithUsers(database, "gql", map[string]User{
+	srv := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 		"alice": {Password: "secret", Roles: []string{"reader"}},
 	})
@@ -11088,11 +11088,11 @@ func TestBoltPluralTransactionPrivilegeActionAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, grant := range []string{
-		"GRANT SHOW TRANSACTIONS (alice) ON DATABASE gql TO reader",
-		"GRANT TERMINATE TRANSACTIONS (alice) ON DATABASE gql TO reader",
+		"GRANT SHOW TRANSACTIONS (alice) ON DATABASE neo4j TO reader",
+		"GRANT TERMINATE TRANSACTIONS (alice) ON DATABASE neo4j TO reader",
 	} {
 		result, err := session.Run(grant, nil)
 		if err != nil {
@@ -11117,8 +11117,8 @@ func TestBoltPluralTransactionPrivilegeActionAliases(t *testing.T) {
 		}
 	}
 	for _, test := range []struct{ want string }{
-		{"GRANT SHOW TRANSACTION (alice) ON DATABASE gql TO reader"},
-		{"GRANT TERMINATE TRANSACTION (alice) ON DATABASE gql TO reader"},
+		{"GRANT SHOW TRANSACTION (alice) ON DATABASE neo4j TO reader"},
+		{"GRANT TERMINATE TRANSACTION (alice) ON DATABASE neo4j TO reader"},
 	} {
 		if !commands[test.want] {
 			t.Errorf("SHOW ROLE omitted canonical command %q; got %v", test.want, commands)
@@ -11132,7 +11132,7 @@ func TestBoltShowPipelineAndUnion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	srv := NewServerWithUsers(database, "gql", map[string]User{
+	srv := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -11147,14 +11147,14 @@ func TestBoltShowPipelineAndUnion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
-	result, err := session.Run(`SHOW DATABASES YIELD name WHERE name = 'gql' CALL db.ping() YIELD success RETURN name, success`, nil)
+	result, err := session.Run(`SHOW DATABASES YIELD name WHERE name = 'neo4j' CALL db.ping() YIELD success RETURN name, success`, nil)
 	if err != nil {
 		t.Fatalf("Bolt SHOW DATABASES procedure continuation: %v", err)
 	}
 	rows, err := result.Collect()
-	want := [][]any{{"gql", true}}
+	want := [][]any{{"neo4j", true}}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -11200,7 +11200,7 @@ func TestIndexMaintenanceProceduresOverBolt(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	created, err := session.Run("CREATE RANGE INDEX resample_probe FOR (n:ResampleProbe) ON (n.key)", nil)
@@ -11325,7 +11325,7 @@ func TestSystemUpgradeProceduresOverBolt(t *testing.T) {
 		t.Fatalf("upgradeStatus YIELD record=%#v err=%v", record, err)
 	}
 
-	defaultSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	defaultSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	wrongDatabase, err := defaultSession.Run("CALL dbms.upgradeStatus()", nil)
 	if err == nil {
 		_, err = wrongDatabase.Consume()
@@ -11377,7 +11377,7 @@ func TestTopologyGraphConfigProceduresOverBolt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show topology config over Bolt: %v", err)
 	}
-	if record, err := show.Single(); err != nil || !reflect.DeepEqual(record.Values, []any{"EQUAL_NUMBERS", int64(1), int64(0), "gql", false, int64(1)}) {
+	if record, err := show.Single(); err != nil || !reflect.DeepEqual(record.Values, []any{"EQUAL_NUMBERS", int64(1), int64(0), "neo4j", false, int64(1)}) {
 		t.Fatalf("initial topology config record=%#v err=%v", record, err)
 	}
 	set, err := system.Run(`CALL dbms.setDefaultAllocationNumbers(1, 0, 1)`, nil)
@@ -11416,7 +11416,7 @@ func TestSchemaIfNotExistsNotificationOverBolt(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, tc := range []struct {
@@ -11584,7 +11584,7 @@ func TestSchemaIfNotExistsNotificationsMatchNeo4jEnterprise(t *testing.T) {
 		}
 	}
 	defer cleanupSchemas(neoDriver, "neo4j")
-	defer cleanupSchemas(localDriver, "gql")
+	defer cleanupSchemas(localDriver, "neo4j")
 	run := func(driver neo4j.Driver, database, query string) (notificationSnapshot, error) {
 		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: database})
 		defer session.Close()
@@ -11626,7 +11626,7 @@ func TestSchemaIfNotExistsNotificationsMatchNeo4jEnterprise(t *testing.T) {
 		for _, endpoint := range []struct {
 			name, database string
 			driver         neo4j.Driver
-		}{{"neo4j", "neo4j", neoDriver}, {"gql", "gql", localDriver}} {
+		}{{"neo4j", "neo4j", neoDriver}, {"neo4j", "neo4j", localDriver}} {
 			session := endpoint.driver.NewSession(neo4j.SessionConfig{DatabaseName: endpoint.database})
 			result, err := session.Run(create, nil)
 			if err == nil {
@@ -11641,7 +11641,7 @@ func TestSchemaIfNotExistsNotificationsMatchNeo4jEnterprise(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Neo4j notification for %q: %v", noop, err)
 		}
-		localNotification, err := run(localDriver, "gql", noop)
+		localNotification, err := run(localDriver, "neo4j", noop)
 		if err != nil {
 			t.Fatalf("GrafQLite notification for %q: %v", noop, err)
 		}
@@ -11695,7 +11695,7 @@ func TestSystemUpgradeProceduresOnStandaloneBoltServer(t *testing.T) {
 			t.Fatal("ordinary graph query was executed against the standalone server's system catalog")
 		}
 	}
-	defaultSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	defaultSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer defaultSession.Close()
 	if result, err := defaultSession.Run("CALL dbms.upgradeStatus()", nil); err == nil {
 		_, err = result.Consume()
@@ -11718,7 +11718,7 @@ func TestSystemUpgradeProceduresOnStandaloneBoltServer(t *testing.T) {
 func TestListConnectionsReportsCurrentBoltSession(t *testing.T) {
 	uri, cleanup := startAuthServer(t)
 	defer cleanup()
-	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	drv, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatalf("new driver: %v", err)
 	}
@@ -11726,7 +11726,7 @@ func TestListConnectionsReportsCurrentBoltSession(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	defer drv.Close()
-	peer, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	peer, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatalf("new peer driver: %v", err)
 	}
@@ -11734,7 +11734,7 @@ func TestListConnectionsReportsCurrentBoltSession(t *testing.T) {
 	if err := peer.VerifyConnectivity(); err != nil {
 		t.Fatalf("peer connect: %v", err)
 	}
-	peerSession := peer.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	peerSession := peer.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer peerSession.Close()
 	peerResult, err := peerSession.Run("RETURN 1", nil)
 	if err != nil {
@@ -11743,7 +11743,7 @@ func TestListConnectionsReportsCurrentBoltSession(t *testing.T) {
 	if _, err := peerResult.Consume(); err != nil {
 		t.Fatalf("peer session result: %v", err)
 	}
-	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run("CALL dbms.listConnections()", nil)
 	if err != nil {
@@ -11753,7 +11753,7 @@ func TestListConnectionsReportsCurrentBoltSession(t *testing.T) {
 	if err != nil || len(records) < 2 || len(records[0].Values) != 7 {
 		t.Fatalf("dbms.listConnections records=%#v err=%v", records, err)
 	}
-	if records[0].Values[3] != "gql" || records[0].Values[2] != "bolt" {
+	if records[0].Values[3] != "neo4j" || records[0].Values[2] != "bolt" {
 		t.Fatalf("connection metadata=%#v", records[0].Values)
 	}
 	if records[0].Values[4] == "" {
@@ -11772,8 +11772,8 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 		"monitor": {Password: "monitor-secret", Roles: []string{"monitor"}},
 	})
 	server.rolePrivileges["monitor"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "SHOW TRANSACTION", Users: []string{"peer"}},
-		{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "TERMINATE TRANSACTION", Users: []string{"peer"}},
+		{Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "SHOW TRANSACTION", Users: []string{"peer"}},
+		{Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "TERMINATE TRANSACTION", Users: []string{"peer"}},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -11800,7 +11800,7 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 
 	peerDriver := newAuthDriver("peer", "peer-secret")
 	defer peerDriver.Close()
-	peer := peerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	peer := peerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer peer.Close()
 	tx, err := peer.BeginTransaction()
 	if err != nil {
@@ -11836,7 +11836,7 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 
 	adminDriver := newAuthDriver("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	adminProbe, err := admin.Run("RETURN 1", nil)
 	if err != nil {
@@ -11859,7 +11859,7 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 	}
 	monitorDriver := newAuthDriver("monitor", "monitor-secret")
 	defer monitorDriver.Close()
-	monitor := monitorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	monitor := monitorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer monitor.Close()
 	listed, err := monitor.Run("CALL dbms.listTransactions() YIELD username RETURN username", nil)
 	if err != nil {
@@ -11905,7 +11905,7 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 	}
 	readerDriver := newAuthDriver("peer", "peer-secret")
 	defer readerDriver.Close()
-	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	reader := readerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer reader.Close()
 	denied, err := reader.Run("CALL dbms.killConnection($id)", map[string]any{"id": adminID})
 	if err == nil {
@@ -11941,7 +11941,7 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 		t.Fatalf("killed transaction left data behind: rows=%#v err=%v", countRows, err)
 	}
 
-	legacyPeer := peerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	legacyPeer := peerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer legacyPeer.Close()
 	legacyTx, err := legacyPeer.BeginTransaction()
 	if err != nil {
@@ -11999,7 +11999,7 @@ func TestBoltKillConnectionTerminatesPeerAndRollsBackTransaction(t *testing.T) {
 		t.Fatalf("legacy-terminated transaction left data behind: rows=%#v err=%v", legacyCountRows, err)
 	}
 
-	pluralPeer := peerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	pluralPeer := peerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer pluralPeer.Close()
 	pluralTx, err := pluralPeer.BeginTransaction()
 	if err != nil {
@@ -12139,7 +12139,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 
 	reader := open("reader", "reader-pass")
 	defer reader.Close()
-	readSession := reader.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	readSession := reader.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	if result, err := readSession.Run("RETURN 1 AS value", nil); err != nil {
 		t.Fatalf("reader read rejected: %v", err)
 	} else if _, err := result.Consume(); err != nil {
@@ -12164,7 +12164,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 
 	writer := open("writer", "writer-pass")
 	defer writer.Close()
-	writerSession := writer.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	writerSession := writer.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	if _, err := writerSession.Run("CREATE (:WriterAllowed)", nil); err != nil {
 		t.Fatalf("writer mutation rejected: %v", err)
 	}
@@ -12244,7 +12244,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 
 	admin := open("admin", "admin-pass")
 	defer admin.Close()
-	adminSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	if _, err := adminSession.Run("SHOW DATABASES", nil); err != nil {
 		t.Fatalf("admin query rejected: %v", err)
 	}
@@ -12282,7 +12282,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 			t.Fatalf("consume PUBLIC execute deny %q: %v", query, err)
 		}
 	}
-	publicDenied := writer.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	publicDenied := writer.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	for _, query := range []string{"CALL dbms.info()", "RETURN app.boltEcho('denied')"} {
 		result, queryErr := publicDenied.Run(query, nil)
 		if queryErr == nil {
@@ -12320,7 +12320,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 		}
 	}
 	adminSession.Close()
-	writerSession = writer.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	writerSession = writer.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	udfResult, err = writerSession.Run("RETURN app.boltEcho('allowed') AS value", nil)
 	if err != nil {
 		t.Fatalf("granted user function rejected over Bolt: %v", err)
@@ -12345,7 +12345,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 	if err != nil || len(metadataRecords) != 1 || metadataRecords[0].Values[0] != nil {
 		t.Fatalf("boosted role metadata without SHOW ROLE = %#v err=%v", metadataRecords, err)
 	}
-	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	showRoleGrant, err := adminSession.Run("GRANT SHOW ROLE ON DBMS TO writer", nil)
 	if err != nil {
 		t.Fatalf("grant SHOW ROLE for function metadata: %v", err)
@@ -12373,7 +12373,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 	if err == nil {
 		t.Fatal("procedure ran with EXECUTE PROCEDURE but without EXECUTE BOOSTED PROCEDURE")
 	}
-	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	result, err = adminSession.Run("GRANT EXECUTE BOOSTED PROCEDURES dbms.listConfig, dbms.components ON DBMS TO writer", nil)
 	if err != nil {
 		t.Fatalf("grant EXECUTE BOOSTED PROCEDURE: %v", err)
@@ -12398,7 +12398,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 	writerSession.Close()
 	operator := open("operator", "operator-pass")
 	defer operator.Close()
-	operatorSession := operator.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	operatorSession := operator.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	result, err = operatorSession.Run("CALL dbms.listConfig()", nil)
 	if err != nil {
 		t.Fatalf("admin procedure rejected with EXECUTE ADMIN PROCEDURES: %v", err)
@@ -12423,7 +12423,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 	if _, err := result.Consume(); err != nil {
 		t.Fatalf("consume clear auth cache with EXECUTE ADMIN PROCEDURES: %v", err)
 	}
-	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	deniedShowServers, err := operatorSession.Run(`SHOW SERVERS`, nil)
 	if err == nil {
 		_, err = deniedShowServers.Consume()
@@ -12534,7 +12534,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 	if _, err := result.Consume(); err != nil {
 		t.Fatalf("consume automatic free-server lifecycle setting: %v", err)
 	}
-	result, err = adminSession.Run(`CREATE SERVER 'automatic-bolt' OPTIONS {address: 'http://localhost:7691', modeConstraint: 'PRIMARY', allowedDatabases: ['gql'], tags: ['zone-bolt']}`, nil)
+	result, err = adminSession.Run(`CREATE SERVER 'automatic-bolt' OPTIONS {address: 'http://localhost:7691', modeConstraint: 'PRIMARY', allowedDatabases: ['neo4j'], tags: ['zone-bolt']}`, nil)
 	if err != nil {
 		t.Fatalf("create automatically enabled server over Bolt: %v", err)
 	}
@@ -12546,7 +12546,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 		t.Fatalf("SHOW automatically enabled server: %v", err)
 	}
 	automaticRows, err := automaticState.Collect()
-	if err != nil || len(automaticRows) != 1 || automaticRows[0].Values[0] != "Enabled" || automaticRows[0].Values[1] != "PRIMARY" || !reflect.DeepEqual(automaticRows[0].Values[2], []any{"gql"}) || !reflect.DeepEqual(automaticRows[0].Values[3], []any{"zone-bolt"}) {
+	if err != nil || len(automaticRows) != 1 || automaticRows[0].Values[0] != "Enabled" || automaticRows[0].Values[1] != "PRIMARY" || !reflect.DeepEqual(automaticRows[0].Values[2], []any{"neo4j"}) || !reflect.DeepEqual(automaticRows[0].Values[3], []any{"zone-bolt"}) {
 		t.Fatalf("automatic server state over Bolt = %#v err=%v", automaticRows, err)
 	}
 	result, err = operatorSession.Run(`CALL dbms.cluster.setAutomaticallyEnableFreeServers(false)`, nil)
@@ -12587,7 +12587,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 			t.Fatalf("consume %q: %v", query, err)
 		}
 	}
-	singleReallocation, err := operatorSession.Run(`CALL dbms.cluster.reallocateDatabase('gql', true)`, nil)
+	singleReallocation, err := operatorSession.Run(`CALL dbms.cluster.reallocateDatabase('neo4j', true)`, nil)
 	if err != nil {
 		t.Fatalf("single-database reallocation dry run over Bolt: %v", err)
 	}
@@ -12612,20 +12612,20 @@ func TestBoltRoleAuthorization(t *testing.T) {
 	sourceState := ""
 	for _, row := range m.ShowServers().Rows {
 		for _, hosted := range row[5].([]any) {
-			if hosted == "gql" {
+			if hosted == "neo4j" {
 				sourceServer, sourceState = row[1].(string), row[3].(string)
 			}
 		}
 	}
 	if sourceServer == "" {
-		t.Fatalf("no server hosts gql after reallocation: %#v", m.ShowServers().Rows)
+		t.Fatalf("no server hosts neo4j after reallocation: %#v", m.ShowServers().Rows)
 	}
 	dryRunResult, err := operatorSession.Run(`CALL dbms.cluster.deallocateNumberOfDatabases($server, 1, true)`, map[string]any{"server": sourceServer})
 	if err != nil {
 		t.Fatalf("deallocateNumberOfDatabases dry run over Bolt: %v", err)
 	}
 	dryRunRows, err := dryRunResult.Collect()
-	if err != nil || len(dryRunRows) != 1 || dryRunRows[0].Values[0] != "gql" || dryRunRows[0].Values[1] != sourceServer {
+	if err != nil || len(dryRunRows) != 1 || dryRunRows[0].Values[0] != "neo4j" || dryRunRows[0].Values[1] != sourceServer {
 		t.Fatalf("deallocateNumberOfDatabases dry-run rows=%#v err=%v", dryRunRows, err)
 	}
 	moveResult, err := operatorSession.Run(`CALL dbms.cluster.deallocateNumberOfDatabases($server, 1)`, map[string]any{"server": sourceServer})
@@ -12633,7 +12633,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 		t.Fatalf("deallocateNumberOfDatabases commit over Bolt: %v", err)
 	}
 	moveRows, err := moveResult.Collect()
-	if err != nil || len(moveRows) != 1 || moveRows[0].Values[0] != "gql" {
+	if err != nil || len(moveRows) != 1 || moveRows[0].Values[0] != "neo4j" {
 		t.Fatalf("deallocateNumberOfDatabases commit rows=%#v err=%v", moveRows, err)
 	}
 	for _, row := range m.ShowServers().Rows {
@@ -12643,41 +12643,41 @@ func TestBoltRoleAuthorization(t *testing.T) {
 	}
 	// This fixture exercises a second local-to-remote move. Clear the old
 	// remote copy first so it models a fresh destination, not a divergent copy.
-	remoteCopy, err := remoteManager.Get("gql")
+	remoteCopy, err := remoteManager.Get("neo4j")
 	if err != nil {
 		t.Fatalf("open remote test copy before preparing second move: %v", err)
 	}
 	if err := remoteCopy.SetReadOnly(false); err != nil {
 		t.Fatalf("make remote test copy writable before preparing second move: %v", err)
 	}
-	if _, err := remoteManager.QueryParams("gql", `MATCH (n) DETACH DELETE n`, nil); err != nil {
+	if _, err := remoteManager.QueryParams("neo4j", `MATCH (n) DETACH DELETE n`, nil); err != nil {
 		t.Fatalf("clear remote test copy before multi-server move: %v", err)
 	}
 	multiSource := ""
 	for _, row := range m.ShowServers().Rows {
 		for _, hosted := range row[5].([]any) {
-			if hosted == "gql" {
+			if hosted == "neo4j" {
 				multiSource = row[1].(string)
 			}
 		}
 	}
 	if multiSource == "" {
-		t.Fatalf("no server hosts gql before multi-server deallocation: %#v", m.ShowServers().Rows)
+		t.Fatalf("no server hosts neo4j before multi-server deallocation: %#v", m.ShowServers().Rows)
 	}
-	multiDryRun, err := operatorSession.Run(`CALL dbms.cluster.deallocateDatabaseFromServers($servers, 'gql', true)`, map[string]any{"servers": []any{multiSource}})
+	multiDryRun, err := operatorSession.Run(`CALL dbms.cluster.deallocateDatabaseFromServers($servers, 'neo4j', true)`, map[string]any{"servers": []any{multiSource}})
 	if err != nil {
 		t.Fatalf("deallocateDatabaseFromServers dry run over Bolt: %v", err)
 	}
 	multiDryRunRows, err := multiDryRun.Collect()
-	if err != nil || len(multiDryRunRows) != 1 || multiDryRunRows[0].Values[0] != "gql" || multiDryRunRows[0].Values[1] != multiSource {
+	if err != nil || len(multiDryRunRows) != 1 || multiDryRunRows[0].Values[0] != "neo4j" || multiDryRunRows[0].Values[1] != multiSource {
 		t.Fatalf("deallocateDatabaseFromServers dry-run rows=%#v err=%v", multiDryRunRows, err)
 	}
-	multiMove, err := operatorSession.Run(`CALL dbms.cluster.deallocateDatabaseFromServers($servers, 'gql')`, map[string]any{"servers": []any{multiSource}})
+	multiMove, err := operatorSession.Run(`CALL dbms.cluster.deallocateDatabaseFromServers($servers, 'neo4j')`, map[string]any{"servers": []any{multiSource}})
 	if err != nil {
 		t.Fatalf("deallocateDatabaseFromServers commit over Bolt: %v", err)
 	}
 	multiMoveRows, err := multiMove.Collect()
-	if err != nil || len(multiMoveRows) != 1 || multiMoveRows[0].Values[0] != "gql" {
+	if err != nil || len(multiMoveRows) != 1 || multiMoveRows[0].Values[0] != "neo4j" {
 		t.Fatalf("deallocateDatabaseFromServers commit rows=%#v err=%v", multiMoveRows, err)
 	}
 	for _, row := range m.ShowServers().Rows {
@@ -12780,12 +12780,12 @@ func TestBoltBoostedUserFunctionReadsOnlyPassedEntityProperties(t *testing.T) {
 	}
 	admin := open("admin", "admin-pass")
 	defer admin.Close()
-	adminSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	for _, query := range []string{
 		`CREATE (:Document {secret: 'classified'})`,
 		`CREATE ROLE limited_reader`,
 		`CREATE ROLE boosted_reader`,
-		`GRANT TRAVERSE ON GRAPH gql NODES Document TO limited_reader`,
+		`GRANT TRAVERSE ON GRAPH neo4j NODES Document TO limited_reader`,
 		`GRANT EXECUTE USER DEFINED FUNCTION app.* ON DBMS TO limited_reader`,
 		`GRANT EXECUTE PROCEDURE app.boostedRoleProcedure ON DBMS TO limited_reader`,
 		`GRANT EXECUTE BOOSTED PROCEDURE app.boostedRoleProcedure ON DBMS TO limited_reader`,
@@ -12803,7 +12803,7 @@ func TestBoltBoostedUserFunctionReadsOnlyPassedEntityProperties(t *testing.T) {
 	adminSession.Close()
 	limited := open("limited", "limited-pass")
 	defer limited.Close()
-	session := limited.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := limited.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	read := func(want any) {
 		t.Helper()
@@ -12862,7 +12862,7 @@ func TestBoltBoostedUserFunctionReadsOnlyPassedEntityProperties(t *testing.T) {
 	if calls := procedureCalls.Load(); calls != 0 {
 		t.Fatalf("procedure callback ran %d times before boosted-role authorization", calls)
 	}
-	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	grant, err := adminSession.Run(`GRANT EXECUTE BOOSTED USER DEFINED FUNCTION app.*PassedSecret ON DBMS TO limited_reader`, nil)
 	if err != nil {
 		t.Fatalf("grant boosted UDF execution: %v", err)
@@ -12872,7 +12872,7 @@ func TestBoltBoostedUserFunctionReadsOnlyPassedEntityProperties(t *testing.T) {
 	}
 	adminSession.Close()
 	read(nil)
-	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	assignBoostedRole, err := adminSession.Run(`GRANT ROLE boosted_reader TO limited`, nil)
 	if err != nil {
 		t.Fatalf("grant boosted execution role: %v", err)
@@ -12883,7 +12883,7 @@ func TestBoltBoostedUserFunctionReadsOnlyPassedEntityProperties(t *testing.T) {
 	adminSession.Close()
 	read("classified")
 	readLegacy("classified")
-	database, err := manager.Get("gql")
+	database, err := manager.Get("neo4j")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -12899,7 +12899,7 @@ func TestBoltBoostedUserFunctionReadsOnlyPassedEntityProperties(t *testing.T) {
 	if calls := procedureCalls.Load(); calls != 1 {
 		t.Fatalf("procedure callback ran %d times after authorization, want 1", calls)
 	}
-	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	deny, err := adminSession.Run(`DENY EXECUTE BOOSTED USER DEFINED FUNCTION app.readPassedSecret ON DBMS TO limited_reader`, nil)
 	if err != nil {
 		t.Fatalf("deny boosted UDF execution: %v", err)
@@ -12917,7 +12917,7 @@ func TestBoltBoostedUserFunctionReadsOnlyPassedEntityProperties(t *testing.T) {
 	adminSession.Close()
 	read(nil)
 	readLegacy(nil)
-	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession = admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	denyProcedureBoost, err := adminSession.Run(`DENY EXECUTE BOOSTED PROCEDURE app.contextualRoleProcedure ON DBMS TO limited_reader`, nil)
 	if err != nil {
 		t.Fatalf("deny contextual procedure boost: %v", err)
@@ -12949,9 +12949,9 @@ func TestBoltRoutingTableProcedureUsesManagedTopology(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
-	result, err := session.Run(`CALL dbms.routing.getRoutingTable({address: $address}, $database) YIELD ttl, servers RETURN ttl, servers`, map[string]any{"address": address, "database": "gql"})
+	result, err := session.Run(`CALL dbms.routing.getRoutingTable({address: $address}, $database) YIELD ttl, servers RETURN ttl, servers`, map[string]any{"address": address, "database": "neo4j"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -13262,7 +13262,7 @@ func TestShowPointIndexPrivilegeOverBolt(t *testing.T) {
 		_ = d.Close()
 		t.Fatal(err)
 	}
-	srv := NewServerWithUsers(d, "gql", map[string]User{
+	srv := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin":   {Password: "admin-pass", Roles: []string{"admin"}},
 		"auditor": {Password: "auditor-pass", Roles: []string{"index_auditor"}},
 	})
@@ -13287,11 +13287,11 @@ func TestShowPointIndexPrivilegeOverBolt(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-pass")
 	defer adminDriver.Close()
-	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer adminSession.Close()
 	for _, query := range []string{
 		"CREATE ROLE index_auditor",
-		"GRANT SHOW INDEX ON DATABASE gql TO index_auditor",
+		"GRANT SHOW INDEX ON DATABASE neo4j TO index_auditor",
 		"GRANT SHOW DATABASE ON DBMS TO index_auditor",
 		"GRANT SHOW ROLE ON DBMS TO index_auditor",
 		"GRANT SHOW PRIVILEGE ON DBMS TO index_auditor",
@@ -13306,7 +13306,7 @@ func TestShowPointIndexPrivilegeOverBolt(t *testing.T) {
 	}
 	auditorDriver := open("auditor", "auditor-pass")
 	defer auditorDriver.Close()
-	session := auditorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := auditorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run("SHOW POINT INDEXES YIELD name RETURN name", nil)
 	if err != nil {
@@ -13330,15 +13330,15 @@ func TestShowPointIndexPrivilegeOverBolt(t *testing.T) {
 	if err == nil {
 		t.Fatal("administrative SHOW continuation wrote without graph CREATE privilege")
 	}
-	if result, err := adminSession.Run("GRANT CREATE ON GRAPH gql NODES * TO index_auditor", nil); err != nil {
+	if result, err := adminSession.Run("GRANT CREATE ON GRAPH neo4j NODES * TO index_auditor", nil); err != nil {
 		t.Fatalf("grant graph CREATE: %v", err)
 	} else if _, err := result.Consume(); err != nil {
 		t.Fatalf("consume graph CREATE grant: %v", err)
 	}
 	for _, grant := range []string{
-		"GRANT CREATE NEW NODE LABEL ON DATABASE gql TO index_auditor",
-		"GRANT CREATE NEW PROPERTY NAME ON DATABASE gql TO index_auditor",
-		"GRANT SET PROPERTY {*} ON GRAPH gql TO index_auditor",
+		"GRANT CREATE NEW NODE LABEL ON DATABASE neo4j TO index_auditor",
+		"GRANT CREATE NEW PROPERTY NAME ON DATABASE neo4j TO index_auditor",
+		"GRANT SET PROPERTY {*} ON GRAPH neo4j TO index_auditor",
 	} {
 		if result, err := adminSession.Run(grant, nil); err != nil {
 			t.Fatalf("grant schema token privilege %q: %v", grant, err)
@@ -13374,7 +13374,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServerWithUsers(d, "gql", map[string]User{
+	srv := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin":    {Password: "admin-pass", Roles: []string{"admin"}},
 		"operator": {Password: "operator-pass", Roles: []string{"index_operator"}},
 	})
@@ -13399,11 +13399,11 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	}
 	adminDriver := open("admin", "admin-pass")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{
 		"CREATE ROLE index_operator",
-		"GRANT ACCESS ON DATABASE gql TO index_operator",
+		"GRANT ACCESS ON DATABASE neo4j TO index_operator",
 	} {
 		if result, err := admin.Run(query, nil); err != nil {
 			t.Fatalf("admin %q: %v", query, err)
@@ -13413,7 +13413,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	}
 	operatorDriver := open("operator", "operator-pass")
 	defer operatorDriver.Close()
-	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer operator.Close()
 	run := func(session neo4j.Session, query string) error {
 		result, err := session.Run(query, nil)
@@ -13436,7 +13436,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	if err := run(operator, createUnnamedPoint); err == nil {
 		t.Fatal("CREATE POINT INDEX succeeded with CREATE INDEX scoped to another database")
 	}
-	if err := run(admin, "GRANT CREATE INDEX ON DATABASE gql TO index_operator"); err != nil {
+	if err := run(admin, "GRANT CREATE INDEX ON DATABASE neo4j TO index_operator"); err != nil {
 		t.Fatalf("grant CREATE INDEX: %v", err)
 	}
 	if err := run(operator, createPoint); err != nil {
@@ -13445,13 +13445,13 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	if err := run(operator, createUnnamedPoint); err != nil {
 		t.Fatalf("unnamed CREATE POINT INDEX rejected with CREATE INDEX grant: %v", err)
 	}
-	if err := run(admin, "REVOKE GRANT CREATE INDEX ON DATABASE gql FROM index_operator"); err != nil {
+	if err := run(admin, "REVOKE GRANT CREATE INDEX ON DATABASE neo4j FROM index_operator"); err != nil {
 		t.Fatalf("revoke CREATE INDEX: %v", err)
 	}
 	if err := run(operator, "CREATE RANGE INDEX FOR (n:RevokedIndex) ON (n.value)"); err == nil {
 		t.Fatal("CREATE RANGE INDEX succeeded after CREATE INDEX was revoked")
 	}
-	if err := run(admin, "GRANT CREATE INDEX ON DATABASE gql TO index_operator"); err != nil {
+	if err := run(admin, "GRANT CREATE INDEX ON DATABASE neo4j TO index_operator"); err != nil {
 		t.Fatalf("re-grant CREATE INDEX: %v", err)
 	}
 	pointOptions := map[string]any{
@@ -13471,7 +13471,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	if _, err := parameterizedPoint.Consume(); err != nil {
 		t.Fatalf("consume parameterized CREATE POINT INDEX over Bolt: %v", err)
 	}
-	if err := run(admin, "GRANT SHOW INDEXES ON DATABASE gql TO index_operator"); err != nil {
+	if err := run(admin, "GRANT SHOW INDEXES ON DATABASE neo4j TO index_operator"); err != nil {
 		t.Fatalf("grant SHOW INDEXES: %v", err)
 	}
 	shownPoint, err := operator.Run(
@@ -13495,7 +13495,7 @@ func TestBoltTypedIndexDDLRequiresIndexPrivileges(t *testing.T) {
 	if err := run(operator, dropPoint); err == nil {
 		t.Fatal("DROP INDEX succeeded without DROP INDEX")
 	}
-	if err := run(admin, "GRANT DROP INDEX ON DATABASE gql TO index_operator"); err != nil {
+	if err := run(admin, "GRANT DROP INDEX ON DATABASE neo4j TO index_operator"); err != nil {
 		t.Fatalf("grant DROP INDEX: %v", err)
 	}
 	if err := run(operator, "CYPHER 25 "+dropPoint); err != nil {
@@ -13520,7 +13520,7 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin":    {Password: "admin-pass", Roles: []string{"admin"}},
 		"operator": {Password: "operator-pass", Roles: []string{"schema_operator"}},
 	})
@@ -13545,11 +13545,11 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 	}
 	adminDriver := open("admin", "admin-pass")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, statement := range []string{
 		"CREATE ROLE schema_operator",
-		"GRANT ACCESS ON DATABASE gql TO schema_operator",
+		"GRANT ACCESS ON DATABASE neo4j TO schema_operator",
 	} {
 		result, err := admin.Run(statement, nil)
 		if err != nil {
@@ -13561,7 +13561,7 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 	}
 	operatorDriver := open("operator", "operator-pass")
 	defer operatorDriver.Close()
-	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer operator.Close()
 	run := func(session neo4j.Session, statement string) error {
 		t.Helper()
@@ -13596,7 +13596,7 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 			t.Fatalf("%s without CREATE INDEX returned %v", statement, err)
 		}
 	}
-	grantCreate, err := admin.Run("GRANT CREATE INDEX ON DATABASE gql TO schema_operator", nil)
+	grantCreate, err := admin.Run("GRANT CREATE INDEX ON DATABASE neo4j TO schema_operator", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -13609,7 +13609,7 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 		}
 	}
 	for _, statement := range []string{
-		"DENY CREATE INDEX ON DATABASE gql TO schema_operator",
+		"DENY CREATE INDEX ON DATABASE neo4j TO schema_operator",
 	} {
 		result, err := admin.Run(statement, nil)
 		if err != nil {
@@ -13623,8 +13623,8 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 		t.Fatalf("CREATE INDEX ignored DENY: %v", err)
 	}
 	for _, statement := range []string{
-		"REVOKE DENY CREATE INDEX ON DATABASE gql FROM schema_operator",
-		"REVOKE GRANT CREATE INDEX ON DATABASE gql FROM schema_operator",
+		"REVOKE DENY CREATE INDEX ON DATABASE neo4j FROM schema_operator",
+		"REVOKE GRANT CREATE INDEX ON DATABASE neo4j FROM schema_operator",
 	} {
 		result, err := admin.Run(statement, nil)
 		if err != nil {
@@ -13644,14 +13644,14 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 			t.Fatalf("%s without DROP INDEX returned %v", statement, err)
 		}
 	}
-	grantDrop, err := admin.Run("GRANT DROP INDEX ON DATABASE gql TO schema_operator", nil)
+	grantDrop, err := admin.Run("GRANT DROP INDEX ON DATABASE neo4j TO schema_operator", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := grantDrop.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	denyDrop, err := admin.Run("DENY DROP INDEX ON DATABASE gql TO schema_operator", nil)
+	denyDrop, err := admin.Run("DENY DROP INDEX ON DATABASE neo4j TO schema_operator", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -13661,7 +13661,7 @@ func TestBoltNodeAndRelationshipIndexFamiliesEnforceCreateDropPrivileges(t *test
 	if err := run(operator, dropStatements[0]); !hasNeo4jCode(err, "Neo.ClientError.Security.Forbidden") {
 		t.Fatalf("%s ignored DENY DROP INDEX: %v", dropStatements[0], err)
 	}
-	revokeDenyDrop, err := admin.Run("REVOKE DENY DROP INDEX ON DATABASE gql FROM schema_operator", nil)
+	revokeDenyDrop, err := admin.Run("REVOKE DENY DROP INDEX ON DATABASE neo4j FROM schema_operator", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -13707,7 +13707,7 @@ func TestShowUserPrivilegesOverBolt(t *testing.T) {
 	}
 	admin := open("admin", "admin-pass")
 	defer admin.Close()
-	adminSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	allPrivileges, err := adminSession.Run("SHOW ALL PRIVILEGES YIELD role, action RETURN role, action", nil)
 	if err != nil {
 		t.Fatalf("SHOW ALL PRIVILEGES over Bolt: %v", err)
@@ -13763,10 +13763,10 @@ func TestShowUserPrivilegesOverBolt(t *testing.T) {
 	}
 	alice := open("alice", "alice-pass")
 	defer alice.Close()
-	aliceSession := alice.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	aliceSession := alice.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	bob := open("bob", "bob-pass")
 	defer bob.Close()
-	bobSession := bob.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	bobSession := bob.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	deniedAllPrivileges, err := bobSession.Run("SHOW ALL PRIVILEGES", nil)
 	if err == nil {
 		_, err = deniedAllPrivileges.Consume()
@@ -13801,7 +13801,7 @@ func TestShowUserPrivilegesOverBolt(t *testing.T) {
 	}
 	carol := open("carol", "carol-pass")
 	defer carol.Close()
-	carolSession := carol.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	carolSession := carol.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer carolSession.Close()
 	for _, query := range []string{"SHOW USER PRIVILEGES", "SHOW USER carol PRIVILEGES"} {
 		result, err := carolSession.Run(query, nil)
@@ -13870,15 +13870,15 @@ func TestBoltAcceptsExplicitGqlDatabase(t *testing.T) {
 	defer cleanup()
 	drv := newDriver(t, uri)
 	defer drv.Close()
-	sess := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	sess := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer sess.Close()
 	res, err := sess.Run(`RETURN 1 AS value`, nil)
 	if err != nil {
-		t.Fatalf("explicit gql database rejected: %v", err)
+		t.Fatalf("explicit neo4j database rejected: %v", err)
 	}
 	records, err := res.Collect()
 	if err != nil || len(records) != 1 {
-		t.Fatalf("explicit gql result = %d records, err=%v", len(records), err)
+		t.Fatalf("explicit neo4j result = %d records, err=%v", len(records), err)
 	}
 	assertVal(t, col(t, records[0], "value"), int64(1))
 }
@@ -13906,7 +13906,7 @@ func TestBoltRoutesNamedDatabases(t *testing.T) {
 		name string
 		want int64
 	}{
-		{"gql", 1}, {"analytics", 2},
+		{"neo4j", 1}, {"analytics", 2},
 	} {
 		sess := drv.NewSession(neo4j.SessionConfig{DatabaseName: tc.name})
 		res, err := sess.Run("CREATE (n:Probe {value: $value}) RETURN n.value AS value", map[string]any{"value": tc.want})
@@ -13924,7 +13924,7 @@ func TestBoltRoutesNamedDatabases(t *testing.T) {
 		name string
 		want int64
 	}{
-		{"gql", 1}, {"analytics", 1},
+		{"neo4j", 1}, {"analytics", 1},
 	} {
 		sess := drv.NewSession(neo4j.SessionConfig{DatabaseName: tc.name})
 		res, err := sess.Run("MATCH (n:Probe) RETURN count(n) AS count", nil)
@@ -13960,7 +13960,7 @@ func TestRemoteAliasExecutesAndPersistsEncryptedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	sourceServer := NewServerWithManager(sourceManager, "source")
-	create := fmt.Sprintf("CREATE ALIAS remote FOR DATABASE gql AT '%s' USER remote_user PASSWORD 'remote-secret' DRIVER {ssl_enforced: false, connection_timeout: duration({seconds: 10}), connection_pool_max_size: 8} DEFAULT LANGUAGE CYPHER 25", remoteURI)
+	create := fmt.Sprintf("CREATE ALIAS remote FOR DATABASE neo4j AT '%s' USER remote_user PASSWORD 'remote-secret' DRIVER {ssl_enforced: false, connection_timeout: duration({seconds: 10}), connection_pool_max_size: 8} DEFAULT LANGUAGE CYPHER 25", remoteURI)
 	if createRemoteAliasRE.FindStringSubmatch(create) == nil {
 		t.Fatalf("remote alias statement did not match parser: %s", create)
 	}
@@ -13975,7 +13975,7 @@ func TestRemoteAliasExecutesAndPersistsEncryptedCredentials(t *testing.T) {
 	if err != nil || explicitLanguage.RowCount() != 1 || explicitLanguage.Rows[0][0] != int64(42) {
 		t.Fatalf("explicit CYPHER prefix plus remote USE failed: %#v err=%v", explicitLanguage, err)
 	}
-	compositeCreate := fmt.Sprintf("CREATE ALIAS federated.remote FOR DATABASE gql AT '%s' USER remote_user PASSWORD 'remote-secret' DRIVER {ssl_enforced: false} PROPERTIES {region: 'west', priority: 4}", remoteURI)
+	compositeCreate := fmt.Sprintf("CREATE ALIAS federated.remote FOR DATABASE neo4j AT '%s' USER remote_user PASSWORD 'remote-secret' DRIVER {ssl_enforced: false} PROPERTIES {region: 'west', priority: 4}", remoteURI)
 	if _, handled, err := sourceServer.executeAdminQuery(compositeCreate); err != nil || !handled {
 		t.Fatalf("CREATE remote composite constituent handled=%v err=%v", handled, err)
 	}
@@ -14034,7 +14034,7 @@ func TestRemoteAliasExecutesAndPersistsEncryptedCredentials(t *testing.T) {
 	if err := remoteTx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	defaultSession := sourceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	defaultSession := sourceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer defaultSession.Close()
 	graphMetadata, err := defaultSession.Run(`USE federated RETURN graph.propertiesByName("federated.remote")`, nil)
 	if err != nil {
@@ -14277,7 +14277,7 @@ func TestRemoteAliasForwardsGqlStatusesOverBolt(t *testing.T) {
 	}
 	defer remoteManager.Close()
 	remoteServer := NewServerWithManager(remoteManager, "remote")
-	if got := remoteServer.queryNotifications(&connState{database: "gql"}, `MATCH ()-[:NOT_PRESENT]->() RETURN count(*) AS count`, nil); len(got) != 1 {
+	if got := remoteServer.queryNotifications(&connState{database: "neo4j"}, `MATCH ()-[:NOT_PRESENT]->() RETURN count(*) AS count`, nil); len(got) != 1 {
 		t.Fatalf("locally generated missing-type notifications = %#v", got)
 	}
 	remoteListener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -14288,7 +14288,7 @@ func TestRemoteAliasForwardsGqlStatusesOverBolt(t *testing.T) {
 	defer remoteListener.Close()
 	remoteURI := fmt.Sprintf("bolt://127.0.0.1:%d", remoteListener.Addr().(*net.TCPAddr).Port)
 	directDriver := newDriver(t, remoteURI)
-	directSession := directDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	directSession := directDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	directResult, err := directSession.Run(`MATCH ()-[:NOT_PRESENT]->() RETURN count(*) AS count`, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -14305,13 +14305,13 @@ func TestRemoteAliasForwardsGqlStatusesOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sourceManager.Close()
-	if err := sourceManager.CreateRemoteAliasWithOptions("remote", "gql", remoteURI, "", "", map[string]any{"ssl_enforced": false}, "", nil); err != nil {
+	if err := sourceManager.CreateRemoteAliasWithOptions("remote", "neo4j", remoteURI, "", "", map[string]any{"ssl_enforced": false}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := sourceManager.CreateComposite("federated"); err != nil {
 		t.Fatal(err)
 	}
-	if err := sourceManager.CreateRemoteAliasWithOptions("federated.remote", "gql", remoteURI, "", "", map[string]any{"ssl_enforced": false}, "", nil); err != nil {
+	if err := sourceManager.CreateRemoteAliasWithOptions("federated.remote", "neo4j", remoteURI, "", "", map[string]any{"ssl_enforced": false}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	const nestedPattern = `MATCH ()-[:NOT_PRESENT_NESTED]->() RETURN count(*) AS count`
@@ -14340,7 +14340,7 @@ func TestRemoteAliasForwardsGqlStatusesOverBolt(t *testing.T) {
 	defer sourceListener.Close()
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", sourceListener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`USE remote MATCH ()-[:NOT_PRESENT]->() RETURN count(*) AS count`, nil)
@@ -14386,7 +14386,7 @@ func TestRemoteAliasForwardsGqlStatusesOverBolt(t *testing.T) {
 		t.Fatalf("PROFILE nested remote CALL Bolt status count = %d, statuses=%#v; want exactly one", count, profiledNestedSummary.GqlStatusObjects())
 	}
 	transactionalCall := `CYPHER 25 USE federated UNWIND [1, 2] AS batch CALL (batch) { USE federated.remote MATCH ()-[:NOT_PRESENT_TX_BATCH]->() RETURN count(*) AS matched } IN TRANSACTIONS OF 1 ROW RETURN matched`
-	transactionalCallResult, err := sourceManager.QueryParams("gql", transactionalCall, nil)
+	transactionalCallResult, err := sourceManager.QueryParams("neo4j", transactionalCall, nil)
 	if err != nil {
 		t.Fatalf("remote transactional CALL query: %v", err)
 	}
@@ -14799,7 +14799,7 @@ func TestBoltDatabaseLifecycleCommands(t *testing.T) {
 	defer ln.Close()
 	drv := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port))
 	defer drv.Close()
-	sess := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	sess := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	if _, err := sess.Run("CREATE DATABASE reporting WAIT", nil); err != nil {
 		sess.Close()
 		t.Fatal(err)
@@ -15013,7 +15013,7 @@ func TestBoltSetDefaultDatabaseProcedureOverWire(t *testing.T) {
 	if err := analytics.Close(); err != nil {
 		t.Fatal(err)
 	}
-	stopped, err := system.Run(`STOP DATABASE gql WAIT`, nil)
+	stopped, err := system.Run(`STOP DATABASE neo4j WAIT`, nil)
 	if err != nil {
 		t.Fatalf("Bolt STOP DATABASE: %v", err)
 	}
@@ -15063,9 +15063,9 @@ func TestBoltDefaultNowaitLifecycleFailureAppearsInShowDatabases(t *testing.T) {
 	defer listener.Close()
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
-	create, err := session.Run("CREATE DATABASE gql", nil)
+	create, err := session.Run("CREATE DATABASE neo4j", nil)
 	if err != nil {
 		t.Fatalf("default-NOWAIT CREATE DATABASE returned before reporting async error: %v", err)
 	}
@@ -15075,7 +15075,7 @@ func TestBoltDefaultNowaitLifecycleFailureAppearsInShowDatabases(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	var lifecycleMessage string
 	for time.Now().Before(deadline) {
-		result, runErr := session.Run(`SHOW DATABASES YIELD name, currentStatus, statusMessage WHERE name = 'gql' RETURN currentStatus, statusMessage`, nil)
+		result, runErr := session.Run(`SHOW DATABASES YIELD name, currentStatus, statusMessage WHERE name = 'neo4j' RETURN currentStatus, statusMessage`, nil)
 		if runErr != nil {
 			t.Fatal(runErr)
 		}
@@ -15117,7 +15117,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{
 		"CREATE DATABASE reporting",
@@ -15136,7 +15136,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer operatorDriver.Close()
-	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	visible, err := operator.Run("SHOW DATABASES YIELD name ORDER BY name", nil)
 	if err != nil {
 		operator.Close()
@@ -15151,7 +15151,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 	for _, record := range visibleRecords {
 		visibleNames = append(visibleNames, record.Values[0].(string))
 	}
-	if want := []string{"gql", "reporting", "system"}; !reflect.DeepEqual(visibleNames, want) {
+	if want := []string{"neo4j", "reporting", "system"}; !reflect.DeepEqual(visibleNames, want) {
 		operator.Close()
 		t.Fatalf("SHOW DATABASES visible names = %v, want only %v (hide secret)", visibleNames, want)
 	}
@@ -15173,7 +15173,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 	for _, record := range visibleRecords {
 		visibleNames = append(visibleNames, record.Values[0].(string))
 	}
-	if want := []string{"gql", "reporting", "secret", "system"}; !reflect.DeepEqual(visibleNames, want) {
+	if want := []string{"neo4j", "reporting", "secret", "system"}; !reflect.DeepEqual(visibleNames, want) {
 		operator.Close()
 		t.Fatalf("SHOW DATABASES visibility after DBMS SET DATABASE DEFAULT LANGUAGE grant = %v, want %v", visibleNames, want)
 	}
@@ -15228,7 +15228,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 	for _, record := range visibleRecords {
 		visibleNames = append(visibleNames, record.Values[0].(string))
 	}
-	if want := []string{"gql", "reporting", "secret", "system"}; !reflect.DeepEqual(visibleNames, want) {
+	if want := []string{"neo4j", "reporting", "secret", "system"}; !reflect.DeepEqual(visibleNames, want) {
 		operator.Close()
 		t.Fatalf("unrelated DBMS DENY hid metadata despite CREATE DATABASE grant: got %v, want %v", visibleNames, want)
 	}
@@ -15249,7 +15249,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 			t.Fatalf("admin %q: %v", query, err)
 		}
 	}
-	deniedSession := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	deniedSession := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	deniedResult, err := deniedSession.Run("ALTER DATABASE reporting SET ACCESS READ ONLY", nil)
 	if err == nil {
 		_, err = deniedResult.Consume()
@@ -15263,7 +15263,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 			t.Fatalf("prepare scoped lifecycle check with %q: %v", query, err)
 		}
 	}
-	lifecycleSession := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	lifecycleSession := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer lifecycleSession.Close()
 	startResult, err := lifecycleSession.Run("START DATABASE reporting WAIT", nil)
 	if err == nil {
@@ -15339,7 +15339,7 @@ func TestBoltTopologyDDLPrivilegesEnforceExactActionsAndDeny(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = driver.Close() })
-		return driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		return driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	}
 	admin := open("admin", "admin-pass")
 	operator := open("operator", "operator-pass")
@@ -15433,7 +15433,7 @@ func TestBoltOIDCClaimAuthRuleAppliesRolesPerTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 		"alice": {Password: "alice-secret", OIDCClaims: map[string]any{"department": "finance"}},
 		"bob":   {Password: "bob-secret", OIDCClaims: map[string]any{"department": "sales"}},
@@ -15465,11 +15465,11 @@ func TestBoltOIDCClaimAuthRuleAppliesRolesPerTransaction(t *testing.T) {
 	defer adminDriver.Close()
 	defer aliceDriver.Close()
 	defer bobDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
-	alice := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	alice := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer alice.Close()
-	bob := bobDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	bob := bobDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer bob.Close()
 	for _, query := range []string{
 		`CREATE (:ClaimProtected {value: 42})`,
@@ -15523,7 +15523,7 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	createWithOptions, err := admin.Run(`CREATE DATABASE cdc_create_options SET TOPOLOGY 1 PRIMARY 0 SECONDARIES OPTIONS {txLogEnrichment: "DIFF"} WAIT`, nil)
 	if err != nil {
@@ -15553,8 +15553,8 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	for _, query := range []string{
 		"CREATE ROLE language_manager",
 		"CREATE ROLE database_modifier",
-		"GRANT SET DATABASE DEFAULT LANGUAGE ON DATABASE gql TO language_manager",
-		"GRANT ALTER DATABASE ON DATABASE gql TO database_modifier",
+		"GRANT SET DATABASE DEFAULT LANGUAGE ON DATABASE neo4j TO language_manager",
+		"GRANT ALTER DATABASE ON DATABASE neo4j TO database_modifier",
 	} {
 		result, err := admin.Run(query, nil)
 		if err != nil {
@@ -15570,7 +15570,7 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	}
 	defer operatorDriver.Close()
 	query := `RETURN allReduce(acc = 0, value IN [1, 2] | acc + value, true) AS result`
-	before := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	before := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	failed, err := before.Run(query, nil)
 	if err == nil {
 		_, err = failed.Consume()
@@ -15579,8 +15579,8 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if err == nil {
 		t.Fatal("operator ran allReduce under the default CYPHER 5 language")
 	}
-	change := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	result, err := change.Run("ALTER DATABASE `gql` SET DEFAULT LANGUAGE CYPHER 25", nil)
+	change := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
+	result, err := change.Run("ALTER DATABASE `neo4j` SET DEFAULT LANGUAGE CYPHER 25", nil)
 	if err == nil {
 		_, err = result.Consume()
 	}
@@ -15588,8 +15588,8 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorized default-language change failed: %v", err)
 	}
-	change = operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	result, err = change.Run(`ALTER DATABASE gql SET OPTION txLogEnrichment "FULL" WAIT`, nil)
+	change = operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
+	result, err = change.Run(`ALTER DATABASE neo4j SET OPTION txLogEnrichment "FULL" WAIT`, nil)
 	if err == nil {
 		_, err = result.Consume()
 	}
@@ -15597,8 +15597,8 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorized database option change failed: %v", err)
 	}
-	change = operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	result, err = change.Run(`ALTER DATABASE gql SET TOPOLOGY 1 PRIMARY 0 SECONDARIES NOWAIT`, nil)
+	change = operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
+	result, err = change.Run(`ALTER DATABASE neo4j SET TOPOLOGY 1 PRIMARY 0 SECONDARIES NOWAIT`, nil)
 	if err == nil {
 		_, err = result.Consume()
 	}
@@ -15606,7 +15606,7 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorized database topology change failed: %v", err)
 	}
-	shown, err := admin.Run(`CYPHER 25 SHOW DATABASES YIELD name, defaultLanguage WHERE name = 'gql' RETURN defaultLanguage`, nil)
+	shown, err := admin.Run(`CYPHER 25 SHOW DATABASES YIELD name, defaultLanguage WHERE name = 'neo4j' RETURN defaultLanguage`, nil)
 	if err != nil {
 		t.Fatalf("SHOW DATABASES did not expose the configured default language: %v", err)
 	}
@@ -15614,7 +15614,7 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if err != nil || len(shownRecords) != 1 || col(t, shownRecords[0], "defaultLanguage") != "CYPHER 25" {
 		t.Fatalf("SHOW DATABASES defaultLanguage = %#v, err=%v", shownRecords, err)
 	}
-	shown, err = admin.Run(`SHOW DATABASES YIELD name, options WHERE name = 'gql' RETURN options`, nil)
+	shown, err = admin.Run(`SHOW DATABASES YIELD name, options WHERE name = 'neo4j' RETURN options`, nil)
 	if err != nil {
 		t.Fatalf("SHOW DATABASES did not expose configured database options: %v", err)
 	}
@@ -15630,8 +15630,8 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer observerDriver.Close()
-	observer := observerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	denied, err := observer.Run(`ALTER DATABASE gql SET OPTION txLogEnrichment 'OFF'`, nil)
+	observer := observerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
+	denied, err := observer.Run(`ALTER DATABASE neo4j SET OPTION txLogEnrichment 'OFF'`, nil)
 	if err == nil {
 		_, err = denied.Consume()
 	}
@@ -15639,8 +15639,8 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if neoErr, ok := err.(*neo4j.Neo4jError); !ok || neoErr.Code != "Neo.ClientError.Security.Forbidden" {
 		t.Fatalf("database option alteration without privilege returned %v, want Security.Forbidden", err)
 	}
-	observer = observerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	denied, err = observer.Run(`ALTER DATABASE gql SET TOPOLOGY 1 PRIMARY 0 SECONDARIES`, nil)
+	observer = observerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
+	denied, err = observer.Run(`ALTER DATABASE neo4j SET TOPOLOGY 1 PRIMARY 0 SECONDARIES`, nil)
 	if err == nil {
 		_, err = denied.Consume()
 	}
@@ -15648,8 +15648,8 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if neoErr, ok := err.(*neo4j.Neo4jError); !ok || neoErr.Code != "Neo.ClientError.Security.Forbidden" {
 		t.Fatalf("database topology alteration without ALTER DATABASE privilege returned %v, want Security.Forbidden", err)
 	}
-	change = operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
-	result, err = change.Run(`ALTER DATABASE gql REMOVE OPTION txLogEnrichment NOWAIT`, nil)
+	change = operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
+	result, err = change.Run(`ALTER DATABASE neo4j REMOVE OPTION txLogEnrichment NOWAIT`, nil)
 	if err == nil {
 		_, err = result.Consume()
 	}
@@ -15657,7 +15657,7 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorized database option removal failed: %v", err)
 	}
-	shown, err = admin.Run(`SHOW DATABASES YIELD name, options WHERE name = 'gql' RETURN options`, nil)
+	shown, err = admin.Run(`SHOW DATABASES YIELD name, options WHERE name = 'neo4j' RETURN options`, nil)
 	if err != nil {
 		t.Fatalf("SHOW DATABASES after removing database option: %v", err)
 	}
@@ -15668,7 +15668,7 @@ func TestBoltSetDatabaseDefaultLanguageAuthorizationAndExecution(t *testing.T) {
 	if options, ok := col(t, shownRecords[0], "options").(map[string]any); !ok || len(options) != 0 {
 		t.Fatalf("removed database option remains visible: %#v", col(t, shownRecords[0], "options"))
 	}
-	after := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	after := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	result, err = after.Run(query, nil)
 	if err != nil {
 		after.Close()
@@ -15687,7 +15687,7 @@ func TestCreateOrReplaceUserRequiresDropPrivilegeOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	server := NewServerWithUsers(d, "gql", map[string]User{
+	server := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin":    {Password: "admin-secret", Roles: []string{"admin"}},
 		"operator": {Password: "operator-secret", Roles: []string{"user_creator"}},
 		"target":   {Password: "old-secret", Roles: []string{"reader"}},
@@ -15709,7 +15709,7 @@ func TestCreateOrReplaceUserRequiresDropPrivilegeOverBolt(t *testing.T) {
 	}
 	adminDriver := newDriver("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{
 		"CREATE ROLE user_creator IF NOT EXISTS",
@@ -15725,7 +15725,7 @@ func TestCreateOrReplaceUserRequiresDropPrivilegeOverBolt(t *testing.T) {
 	}
 	operatorDriver := newDriver("operator", "operator-secret")
 	defer operatorDriver.Close()
-	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer operator.Close()
 	query := "CREATE OR REPLACE USER target SET PASSWORD 'new-secret'"
 	denied, err := operator.Run(query, nil)
@@ -15781,7 +15781,7 @@ func TestRenameUserPrivilegePersistsAndUpdatesLiveBoltSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{
 		"CREATE ROLE user_renamer",
@@ -15800,7 +15800,7 @@ func TestRenameUserPrivilegePersistsAndUpdatesLiveBoltSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer renamerDriver.Close()
-	renamer := renamerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	renamer := renamerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer renamer.Close()
 	result, err := renamer.Run("RENAME USER renamer TO renamed", nil)
 	if err != nil {
@@ -15866,7 +15866,7 @@ func TestCombinedAlterUserRunsOverBoltWithGranularPrivileges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin":    {Password: "admin-secret", Roles: []string{"admin"}},
 		"operator": {Password: "operator-secret", Roles: []string{"account_operator"}},
 		"target":   {Password: "old-secret", Roles: []string{"reader"}, Suspended: true, PasswordChangeRequired: true},
@@ -15888,7 +15888,7 @@ func TestCombinedAlterUserRunsOverBoltWithGranularPrivileges(t *testing.T) {
 	}
 	adminDriver := newDriver("admin", "admin-secret")
 	defer adminDriver.Close()
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{
 		"CREATE ROLE account_operator",
@@ -15906,9 +15906,9 @@ func TestCombinedAlterUserRunsOverBoltWithGranularPrivileges(t *testing.T) {
 
 	operatorDriver := newDriver("operator", "operator-secret")
 	defer operatorDriver.Close()
-	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	operator := operatorDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer operator.Close()
-	withoutHomePrivilege := "ALTER USER target SET PASSWORD 'new-secret' CHANGE NOT REQUIRED SET STATUS ACTIVE SET HOME DATABASE gql"
+	withoutHomePrivilege := "ALTER USER target SET PASSWORD 'new-secret' CHANGE NOT REQUIRED SET STATUS ACTIVE SET HOME DATABASE neo4j"
 	denied, err := operator.Run(withoutHomePrivilege, nil)
 	if err == nil {
 		_, err = denied.Consume()
@@ -15927,7 +15927,7 @@ func TestCombinedAlterUserRunsOverBoltWithGranularPrivileges(t *testing.T) {
 	if _, err := grantHome.Consume(); err != nil {
 		t.Fatalf("consume home-database grant: %v", err)
 	}
-	combined := "ALTER USER target SET PASSWORD 'new-secret' CHANGE NOT REQUIRED SET STATUS ACTIVE SET HOME DATABASE gql"
+	combined := "ALTER USER target SET PASSWORD 'new-secret' CHANGE NOT REQUIRED SET STATUS ACTIVE SET HOME DATABASE neo4j"
 	result, err := operator.Run(combined, nil)
 	if err != nil {
 		t.Fatalf("combined ALTER USER Bolt RUN: %v", err)
@@ -15965,7 +15965,7 @@ func TestCombinedAlterUserRunsOverBoltWithGranularPrivileges(t *testing.T) {
 			break
 		}
 	}
-	if targetRow == nil || col(t, targetRow, "passwordChangeRequired") != false || col(t, targetRow, "home") != "gql" {
+	if targetRow == nil || col(t, targetRow, "passwordChangeRequired") != false || col(t, targetRow, "home") != "neo4j" {
 		t.Fatalf("SHOW USERS target after combined ALTER USER = %#v", targetRow)
 	}
 	updated, ok := server.lookupUser("target")
@@ -15983,7 +15983,7 @@ func TestCombinedAlterUserRunsOverBoltWithGranularPrivileges(t *testing.T) {
 		t.Fatal("old password still authenticated after combined ALTER USER")
 	}
 	oldCredentials.Close()
-	authCombined := "ALTER USER target SET AUTH 'native' { SET PASSWORD 'auth-secret' SET PASSWORD CHANGE NOT REQUIRED } SET STATUS ACTIVE SET HOME DATABASE gql"
+	authCombined := "ALTER USER target SET AUTH 'native' { SET PASSWORD 'auth-secret' SET PASSWORD CHANGE NOT REQUIRED } SET STATUS ACTIVE SET HOME DATABASE neo4j"
 	denied, err = operator.Run(authCombined, nil)
 	if err == nil {
 		_, err = denied.Consume()
@@ -16045,7 +16045,7 @@ func TestBoltUseClauseRoutesQueryOverWireWithoutChangingSession(t *testing.T) {
 	uri := fmt.Sprintf("bolt://127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port)
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, query := range []string{
 		`CREATE ALIAS federated.reports FOR DATABASE analytics PROPERTIES {number: 7, tags: ["A"]}`,
@@ -16172,14 +16172,14 @@ func TestBoltShowHomeDatabaseWhereFiltersRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, test := range []struct {
 		query string
 		want  string
 	}{
-		{query: `SHOW HOME DATABASE WHERE name = 'gql'`, want: "gql"},
+		{query: `SHOW HOME DATABASE WHERE name = 'neo4j'`, want: "neo4j"},
 		{query: `SHOW HOME DATABASE WHERE name = 'missing'`},
 	} {
 		result, err := session.Run(test.query, nil)
@@ -16255,7 +16255,7 @@ func TestBoltSearchIndexSelectionOnStandaloneFile(t *testing.T) {
 	}
 	check := func(driver neo4j.Driver) {
 		t.Helper()
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		defer session.Close()
 		for _, test := range []struct {
 			name, query, index string
@@ -16310,13 +16310,13 @@ func TestProcedureYieldEntityWriteOverBoltOnSingleFile(t *testing.T) {
 	if _, err := database.Query(`CALL db.index.fulltext.awaitEventuallyConsistentIndexRefresh()`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"alice": {Password: "secret", Roles: []string{"writer", "procedure_writer"}},
 	})
 	server.rolePrivileges["procedure_writer"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
+		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
 		{Effect: "GRANT", Scope: "DBMS", Action: "EXECUTE PROCEDURE db.index.fulltext.queryNodes"},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "NODE", Elements: []string{"*"}, Properties: []string{"reviewed"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"*"}, Properties: []string{"reviewed"}},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -16329,7 +16329,7 @@ func TestProcedureYieldEntityWriteOverBoltOnSingleFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	query := `CALL db.index.fulltext.queryNodes('docs', 'security') YIELD node AS hit SET hit.reviewed = true RETURN hit.reviewed`
 	result, err := session.Run(query, nil)
 	if err != nil {
@@ -16658,7 +16658,7 @@ func TestBoltShowAliasForDatabaseSelectorsAndFilters(t *testing.T) {
 	uri := fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, query := range []string{
 		`CREATE DATABASE analytics`,
@@ -16746,7 +16746,7 @@ func TestBoltShowAliasesRedactsDatabaseTargetsWithoutAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = driver.Close() })
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	t.Cleanup(func() { _ = session.Close() })
 	result, err := session.Run(`SHOW ALIASES YIELD name, database ORDER BY name`, nil)
 	if err != nil {
@@ -16797,7 +16797,7 @@ func TestBoltDatabaseAccessPrivilegeGuardsUSEAndSessionQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = driver.Close() })
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	t.Cleanup(func() { _ = session.Close() })
 	if _, err := session.Run(`USE analytics RETURN 1`, nil); err == nil {
 		t.Fatal("Bolt USE bypassed DENY ACCESS")
@@ -16935,7 +16935,7 @@ func TestBoltPluralDatabaseAccessPrivilegeRoutesOnlySelectedDatabases(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = adminDriver.Close() })
-	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := adminDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	t.Cleanup(func() { _ = admin.Close() })
 	for _, command := range []string{
 		"CREATE ROLE analyst",
@@ -16956,7 +16956,7 @@ func TestBoltPluralDatabaseAccessPrivilegeRoutesOnlySelectedDatabases(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = aliceDriver.Close() })
-	alice := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	alice := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	t.Cleanup(func() { _ = alice.Close() })
 	for _, name := range []string{"analytics", "archive"} {
 		result, err := alice.Run("USE `"+name+"` MATCH (n:DatabaseScopeProbe) RETURN n.name", nil)
@@ -17019,7 +17019,7 @@ func TestBoltUseClauseRoutesAcrossManagedDatabases(t *testing.T) {
 	defer listener.Close()
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, query := range []string{
@@ -17058,7 +17058,7 @@ func TestBoltShowTransactionsReturnsCurrentQueryProgress(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	if _, err := session.Run(`CYPHER 5 SHOW TRANSACTIONS YIELD currentQueryProgress RETURN currentQueryProgress`, nil); err == nil {
 		t.Fatal("Cypher 5 exposed Cypher-25-only currentQueryProgress")
@@ -17100,7 +17100,7 @@ func TestBoltCreateOrReplaceAliasSwitchesDatabaseRouting(t *testing.T) {
 	uri := fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	admin := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	admin := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer admin.Close()
 	for _, query := range []string{
 		`CREATE DATABASE analytics`,
@@ -17138,7 +17138,7 @@ func TestBoltCyclicFixedPathPlansRepeatedEndpointAsExpandInto(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`CREATE (a:N {name: "A"})-[:R]->(b:N {name: "B"}) CREATE (b)-[:S]->(a)`, nil)
 	if err != nil {
@@ -17183,7 +17183,7 @@ func TestBoltBoundQuantifiedRelationshipPatternUsesCorrelatedPlan(t *testing.T) 
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	seed, err := session.Run(`CREATE (:N {name: "A"})-[:R]->(:N {name: "B"})-[:S]->(:N {name: "C"})-[:S]->(:N {name: "D"})`, nil)
 	if err != nil {
@@ -17329,7 +17329,7 @@ func TestBoltExplainProfileCorrelatedQPPUsesCartesianProduct(t *testing.T) {
 	})
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	if _, err := session.Run(`CREATE (:Person:PlannerAnchor {name: "a"})-[:KNOWS]->(:Person {name: "b"})-[:KNOWS]->(:Person {name: "c"})`, nil); err != nil {
@@ -17412,7 +17412,7 @@ func rawBoltSummary(t *testing.T, address, mode, query string) map[string]any {
 		return response
 	}
 	exchange(msgHello, map[string]any{"scheme": "none", "user_agent": "raw-plan-debug"})
-	exchange(msgRun, mode+` `+query, map[string]any{}, map[string]any{"db": "gql"})
+	exchange(msgRun, mode+` `+query, map[string]any{}, map[string]any{"db": "neo4j"})
 	pull := bolt.NewPacker()
 	pull.PackStructStart(msgPullAll, 1)
 	bolt.EncodeValue(pull, map[string]any{"n": int64(-1)})
@@ -17557,7 +17557,7 @@ func TestBoltProfileReordersPrefixedQPPWithFixedEndpointJoin(t *testing.T) {
 	uri := fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	created, err := session.Run(`CREATE (anchor:QuantifiedFixedAnchor {name: "anchor"})-[:STEP]->(end:QuantifiedFixedEnd {name: "end"}), (rare:QuantifiedFixedRare {name: "rare"})-[:PREFIX]->(anchor) WITH anchor UNWIND range(0, 11) AS i CREATE (broad:QuantifiedFixedBroad {idx: i})-[:LINK]->(anchor)`, nil)
 	if err != nil {
@@ -17625,7 +17625,7 @@ func TestBoltSingleFileRangeIndexProvesPowerOrderingFromNumericDomain(t *testing
 	})
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	seed, err := session.Run(`UNWIND range(-3, 3) AS value CREATE (:PowerOrder {value: value})`, nil)
@@ -17728,7 +17728,7 @@ func TestBoltHomeGraphPrivilegeSelectorPersistsOnStandaloneFile(t *testing.T) {
 	}
 	start := func(database *db.DB) (*Server, net.Listener, string) {
 		t.Helper()
-		server := NewServerWithUsers(database, "gql", map[string]User{
+		server := NewServerWithUsers(database, "neo4j", map[string]User{
 			"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 		})
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -17752,7 +17752,7 @@ func TestBoltHomeGraphPrivilegeSelectorPersistsOnStandaloneFile(t *testing.T) {
 	}
 	queryRows := func(driver neo4j.Driver, query string) [][]any {
 		t.Helper()
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		defer session.Close() //nolint:errcheck
 		result, err := session.Run(query, nil)
 		if err != nil {
@@ -17769,7 +17769,7 @@ func TestBoltHomeGraphPrivilegeSelectorPersistsOnStandaloneFile(t *testing.T) {
 		return rows
 	}
 	runAdmin := func(driver neo4j.Driver, query string) error {
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		defer session.Close() //nolint:errcheck
 		result, err := session.Run(query, nil)
 		if err != nil {
@@ -17792,7 +17792,7 @@ func TestBoltHomeGraphPrivilegeSelectorPersistsOnStandaloneFile(t *testing.T) {
 		"GRANT ROLE home_reader TO home_alice",
 		"GRANT MATCH ON HOME GRAPH FOR (n:HomeScoped) TO home_reader",
 	} {
-		session := admin.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := admin.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		result, err := session.Run(statement, nil)
 		if err == nil {
 			_, err = result.Consume()
@@ -17817,7 +17817,7 @@ func TestBoltHomeGraphPrivilegeSelectorPersistsOnStandaloneFile(t *testing.T) {
 	}
 	assertQueryDenied := func(driver neo4j.Driver, query string) {
 		t.Helper()
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		defer session.Close() //nolint:errcheck
 		result, err := session.Run(query, nil)
 		if err == nil {
@@ -17878,8 +17878,8 @@ func TestBoltShowPipelineDefersUserFunctionPrivilegeUntilEvaluation(t *testing.T
 	})
 	server.rolePrivileges["public"] = nil // remove PUBLIC's default UDF execution grant
 	server.rolePrivileges["show_filter_reader"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "ACCESS"},
-		{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "SHOW INDEX"},
+		{Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "ACCESS"},
+		{Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "SHOW INDEX"},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -17895,7 +17895,7 @@ func TestBoltShowPipelineDefersUserFunctionPrivilegeUntilEvaluation(t *testing.T
 	if err := driver.VerifyConnectivity(); err != nil {
 		t.Fatal(err)
 	}
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	query := `SHOW INDEXES YIELD name WHERE app.boltShowFilterAuthorizationProbe(name) RETURN name`
 	result, err := session.Run(query, nil)

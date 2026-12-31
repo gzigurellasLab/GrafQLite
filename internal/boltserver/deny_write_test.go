@@ -49,7 +49,7 @@ func TestDenyProtectsWrittenElements(t *testing.T) {
 		}
 		server := NewServerWithAuth(database, "test", "neo4j", "password")
 		run := func(role, query string) error {
-			cs := &connState{principal: "user", roles: []string{role}, database: "gql"}
+			cs := &connState{principal: "user", roles: []string{role}, database: "neo4j"}
 			if role == "admin" {
 				cs.principal = "neo4j"
 			}

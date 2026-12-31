@@ -80,7 +80,7 @@ func (q *databaseRecreateQueue) schedule(name string) error {
 }
 
 // OpenManager opens legacy database directories and native single-file stores
-// below root, then ensures that the default gql database exists.
+// below root, then ensures that the default database exists.
 func OpenManager(root string) (*Manager, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, fmt.Errorf("database manager root must not be empty")
@@ -137,7 +137,7 @@ func OpenManager(root string) (*Manager, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	defaultName := "gql"
+	var defaultName string
 	if data, err := os.ReadFile(filepath.Join(root, "default-database.json")); err == nil {
 		var catalog struct {
 			Version  int    `json:"version"`
@@ -239,6 +239,11 @@ func OpenManager(root string) (*Manager, error) {
 			return nil, fmt.Errorf("database %q exists in both legacy location %q and native single-file location %q", name, previous, filepath.Join(nativeDirectory, entry.Name()))
 		}
 		known[name] = filepath.Join(nativeDirectory, entry.Name())
+	}
+	if m.defaultName == "" {
+		if m.defaultName, err = firstDatabaseName(root, known, offline); err != nil {
+			return nil, err
+		}
 	}
 	for name, path := range known {
 		if m.offline[name] {
@@ -368,6 +373,27 @@ func (m *Manager) DefaultName() string {
 	return m.defaultName
 }
 
+// firstDatabaseName names the default database of a root that does not record
+// one. Version 0.1 recorded only a changed name, and its first name was "gql".
+func firstDatabaseName(root string, known map[string]string, offline map[string]bool) (string, error) {
+	const former = "gql"
+	if known[former] != "" || offline[former] {
+		return former, nil
+	}
+	return cypher.DefaultDatabaseName, persistDefaultName(root, cypher.DefaultDatabaseName)
+}
+
+func persistDefaultName(root, name string) error {
+	catalog, err := json.Marshal(struct {
+		Version  int    `json:"version"`
+		Database string `json:"database"`
+	}{Version: 1, Database: name})
+	if err != nil {
+		return err
+	}
+	return persistCatalog(filepath.Join(root, "default-database.json"), catalog)
+}
+
 // SetDefaultDatabase changes the default after its previous target is stopped.
 // The catalog is persisted before the in-memory selection is changed.
 func (m *Manager) SetDefaultDatabase(name string) (string, error) {
@@ -392,14 +418,7 @@ func (m *Manager) SetDefaultDatabase(name string) (string, error) {
 		}
 		return "", fmt.Errorf("database %q does not exist", name)
 	}
-	catalog, err := json.Marshal(struct {
-		Version  int    `json:"version"`
-		Database string `json:"database"`
-	}{Version: 1, Database: name})
-	if err != nil {
-		return "", err
-	}
-	if err := persistCatalog(filepath.Join(m.root, "default-database.json"), catalog); err != nil {
+	if err := persistDefaultName(m.root, name); err != nil {
 		return "", err
 	}
 	m.defaultName = name
@@ -495,6 +514,11 @@ func (m *Manager) CanonicalName(name string) string {
 
 func (m *Manager) resolveNameLocked(name string) string {
 	name = m.foldNameLocked(name)
+	// The first database is "neo4j", or "gql" when version 0.1 created it. Each
+	// name selects it as long as no other database has that name.
+	if cypher.IsDefaultDatabaseName(name) && cypher.IsDefaultDatabaseName(m.defaultName) && !m.knownNameLocked(name) {
+		return m.defaultName
+	}
 	if _, remote := m.remoteAliases[name]; remote {
 		return name
 	}
@@ -1219,9 +1243,19 @@ func (m *Manager) persistDatabaseOptionsLocked(options map[string]map[string]any
 // HasDatabase reports whether name resolves to an existing standard or
 // composite database, including a stopped standard database.
 func (m *Manager) HasDatabase(name string) bool {
-	name = m.CanonicalName(name)
+	return m.Exists(m.CanonicalName(name))
+}
+
+// Exists reports whether a database or an alias of one has the name. HasDatabase
+// also accepts the other name of the default database.
+func (m *Manager) Exists(name string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	name = m.foldNameLocked(name)
+	return m.knownNameLocked(name) && m.hasDatabaseLocked(m.resolveNameLocked(name))
+}
+
+func (m *Manager) hasDatabaseLocked(name string) bool {
 	return m.dbs[name] != nil || m.offline[name] || m.composites[name]
 }
 

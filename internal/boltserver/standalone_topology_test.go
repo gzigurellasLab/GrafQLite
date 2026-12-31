@@ -26,7 +26,7 @@ func TestStandaloneTopologyCommandsFailClosedOverBolt(t *testing.T) {
 	}
 	go func() { _ = server.Serve(listener) }()
 	driver := newDriver(t, fmt.Sprintf("bolt://%s", listener.Addr()))
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 
 	for _, query := range []string{
 		`CREATE SERVER 'remote' ADDRESS 'localhost:7687'`,
@@ -38,7 +38,7 @@ func TestStandaloneTopologyCommandsFailClosedOverBolt(t *testing.T) {
 		`DEALLOCATE DATABASES FROM SERVER 'remote'`,
 		`CREATE DATABASE analytics`,
 		`START DATABASE analytics`,
-		`STOP DATABASE gql`,
+		`STOP DATABASE neo4j`,
 	} {
 		result, runErr := session.Run(query, nil)
 		if runErr == nil && result != nil {

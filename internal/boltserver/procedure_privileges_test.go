@@ -26,7 +26,7 @@ func TestWriteProceduresNeedWritePrivileges(t *testing.T) {
 	}
 	server := NewServerWithAuth(database, "test", "neo4j", "password")
 	run := func(role, query string) error {
-		cs := &connState{principal: "user", roles: []string{role}, database: "gql"}
+		cs := &connState{principal: "user", roles: []string{role}, database: "neo4j"}
 		if role == "admin" {
 			cs.principal = "neo4j"
 		}
@@ -52,7 +52,7 @@ func TestWriteProceduresNeedWritePrivileges(t *testing.T) {
 		setAny    = "MATCH (n:T) CALL db.create.setVectorProperty(n, 'v', [1.0]) YIELD node RETURN node"
 		setRel    = "MATCH ()-[r:R]->() CALL db.create.setRelationshipVectorProperty(r, 'v', [1.0])"
 		setNested = "MATCH (n:T) CALL (n) { CALL db.create.setNodeVectorProperty(n, 'v', [1.0]) } RETURN n"
-		setUse    = "CALL { USE gql MATCH (n:T) CALL db.create.setNodeVectorProperty(n, 'v', [1.0]) } RETURN 1"
+		setUse    = "CALL { USE neo4j MATCH (n:T) CALL db.create.setNodeVectorProperty(n, 'v', [1.0]) } RETURN 1"
 		custom    = "MATCH (n:T) CALL test.write() RETURN n"
 		label     = "CALL db.createLabel('L%s')"
 		known     = "CALL db.createLabel('T')"

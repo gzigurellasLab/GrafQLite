@@ -248,7 +248,7 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 	if !startsWithUse {
 		name := cs.database
 		if strings.TrimSpace(name) == "" {
-			name = "gql"
+			name = cypher.DefaultDatabaseName
 		}
 		if s.manager != nil {
 			if s.manager.IsRemoteAlias(name) {
@@ -280,7 +280,7 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 		name = cs.database
 	}
 	if strings.TrimSpace(name) == "" {
-		name = "gql"
+		name = cypher.DefaultDatabaseName
 	}
 	if s.manager != nil {
 		if s.manager.IsRemoteAlias(name) {
@@ -293,11 +293,11 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 		database, err := s.manager.Get(name)
 		return database, canonical, err
 	}
-	if hasUse && !strings.EqualFold(name, "gql") {
+	if hasUse && !cypher.IsDefaultDatabaseName(name) {
 		return nil, "", fmt.Errorf("database %q does not exist", name)
 	}
 	if hasUse {
-		name = "gql"
+		name = cypher.DefaultDatabaseName
 	}
 	database, err := s.selectedDB(cs)
 	return database, name, err
@@ -308,7 +308,7 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 func (s *Server) sessionDatabaseName(cs *connState) string {
 	name := cs.database
 	if strings.TrimSpace(name) == "" {
-		name = "gql"
+		name = cypher.DefaultDatabaseName
 	}
 	if s.manager != nil && !s.manager.IsRemoteAlias(name) {
 		name = s.manager.CanonicalName(name)
@@ -319,7 +319,7 @@ func (s *Server) sessionDatabaseName(cs *connState) string {
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
 	netConn            net.Conn
-	database           string // selected database for this connection; the embedded store is named "gql"
+	database           string // selected database for this connection; the embedded store is named "neo4j"
 	failed             bool   // a FAILURE was sent; messages are ignored until RESET
 	helloComplete      bool   // HELLO succeeded on this Bolt connection
 	statement          string // text of the last RUN

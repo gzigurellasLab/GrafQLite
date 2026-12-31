@@ -86,7 +86,7 @@ func TestSamePrivilegeElementSetUsesScopeSemantics(t *testing.T) {
 }
 
 func TestSamePrivilegeComparesUsersAsSets(t *testing.T) {
-	base := Privilege{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "SHOW TRANSACTIONS"}
+	base := Privilege{Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "SHOW TRANSACTIONS"}
 	duplicateUsers := base
 	duplicateUsers.Users = []string{"Alice", "Alice"}
 	uniqueUser := base
@@ -151,13 +151,13 @@ func TestDeniedReadAllowsOnlySameQueryOwnPropertyWrite(t *testing.T) {
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"deny_reader"}}},
 		rolePrivileges: map[string][]Privilege{"deny_reader": {{
-			Effect: "DENY", Scope: "GRAPH", Graph: "gql", Action: "READ",
+			Effect: "DENY", Scope: "GRAPH", Graph: "neo4j", Action: "READ",
 			EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"email"},
 		}}},
 	}
 	requester := &connState{principal: "alice", roles: []string{"deny_reader"}}
 	tracker := cypher.NewEntityPropertyWriteTracker()
-	filter, err := server.entityPropertyAccessFilter(requester, "gql", cypher.Params{cypher.EntityPropertyWriteTrackerParam: tracker})
+	filter, err := server.entityPropertyAccessFilter(requester, "neo4j", cypher.Params{cypher.EntityPropertyWriteTrackerParam: tracker})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,15 +313,15 @@ func TestProcedureYieldEntityOutputsRetainGraphPrivilegeKinds(t *testing.T) {
 	if _, err := database.Query(`CREATE (:Doc {reviewed: false})`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{"alice": {Password: "secret", Roles: []string{"procedure_writer"}}})
+	server := NewServerWithUsers(database, "neo4j", map[string]User{"alice": {Password: "secret", Roles: []string{"procedure_writer"}}})
 	server.rolePrivileges["procedure_writer"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
+		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
 		{Effect: "GRANT", Scope: "DBMS", Action: "EXECUTE PROCEDURE db.index.fulltext.queryNodes"},
 		{Effect: "GRANT", Scope: "DBMS", Action: "EXECUTE PROCEDURE db.index.fulltext.queryRelationships"},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "NODE", Elements: []string{"*"}, Properties: []string{"reviewed"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"*"}, Properties: []string{"reviewed"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"*"}, Properties: []string{"reviewed"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"*"}, Properties: []string{"reviewed"}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"procedure_writer"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"procedure_writer"}, database: "neo4j"}
 	for _, test := range tests {
 		parsed, _ := cypher.Parse(test.query)
 		requirements := queryPrivilegeRequirements(parsed, test.query, nil)
@@ -382,13 +382,13 @@ func TestEntityProvenanceSurvivesValuePreservingAliases(t *testing.T) {
 	if _, err := database.Query(`CREATE (:Person {name: 'seed'}), (:Person {name: 'other'})`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{"alice": {Password: "secret", Roles: []string{"writer", "person_writer"}}})
+	server := NewServerWithUsers(database, "neo4j", map[string]User{"alice": {Password: "secret", Roles: []string{"writer", "person_writer"}}})
 	server.rolePrivileges["person_writer"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}},
+		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"writer", "person_writer"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"writer", "person_writer"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, singleKind); err != nil {
 		t.Fatalf("scoped Person grant rejected coalesce alias: %v", err)
 	}
@@ -700,16 +700,16 @@ func TestCypher25EntityAliasesRetainGraphPrivilegeSelectors(t *testing.T) {
 	if _, err := database.Query(`CREATE (:Person)-[:KNOWS {since: 2020}]->(:Person)`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{"alice": {Password: "secret", Roles: []string{"person_writer"}}})
+	server := NewServerWithUsers(database, "neo4j", map[string]User{"alice": {Password: "secret", Roles: []string{"person_writer"}}})
 	server.rolePrivileges["person_writer"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"*"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}, Properties: []string{"since"}},
+		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"*"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}, Properties: []string{"since"}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"person_writer"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"person_writer"}, database: "neo4j"}
 	for _, test := range queries {
 		if err := server.authorizeQuery(requester, test.text); err != nil {
 			t.Errorf("specific graph property grant rejected entity alias query %q: %v", test.text, err)
@@ -959,18 +959,18 @@ func TestInlinePatternPredicatesRequirePropertyReadPrivileges(t *testing.T) {
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"pattern_reader"}}},
 		rolePrivileges: map[string][]Privilege{"pattern_reader": {
-			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"*"}},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}},
+			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"*"}},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"pattern_reader"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"pattern_reader"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("scoped traversal should let property filtering mask inline pattern reads: %v", err)
 	}
 	server.rolePrivileges["pattern_reader"] = append(server.rolePrivileges["pattern_reader"],
-		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"age"}},
-		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}, Properties: []string{"since"}},
+		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"age"}},
+		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}, Properties: []string{"since"}},
 	)
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("inline pattern predicate rejected after all READ grants: %v", err)
@@ -1024,10 +1024,10 @@ func TestWriteWithUnreadablePatternPropertyUsesRuntimeMask(t *testing.T) {
 		}
 	}
 	server := &Server{rolePrivileges: map[string][]Privilege{"writer": {
-		{Effect: "GRANT", Scope: "GRAPH", Graph: "gql", Action: "TRAVERSE", EntityKind: "NODE", Elements: []string{"Person"}},
-		{Effect: "GRANT", Scope: "GRAPH", Graph: "gql", Action: "SET PROPERTY", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"status"}},
+		{Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "TRAVERSE", EntityKind: "NODE", Elements: []string{"Person"}},
+		{Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "SET PROPERTY", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"status"}},
 	}}}
-	allowed, explicit := server.privilegeDecision(&connState{principal: "alice", roles: []string{"writer"}, database: "gql"}, parsed, queryText, cypher.Params{"runId": "test"})
+	allowed, explicit := server.privilegeDecision(&connState{principal: "alice", roles: []string{"writer"}, database: "neo4j"}, parsed, queryText, cypher.Params{"runId": "test"})
 	if !queryHasWriteOutsideRoutedSubqueries(parsed) || queryHasMergeClause(parsed) {
 		t.Fatalf("fixture query classification: writes=%v merge=%v", queryHasWriteOutsideRoutedSubqueries(parsed), queryHasMergeClause(parsed))
 	}
@@ -1227,7 +1227,7 @@ func TestNewSchemaTokenPrivilegeRequirementsIgnoreUnavailableDatabase(t *testing
 		t.Fatal(err)
 	}
 	server := &Server{}
-	got := server.newSchemaTokenPrivilegeRequirements(&connState{database: "gql"}, query, nil, "gql", queryPrivilegeRequirements(query, "", nil))
+	got := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, query, nil, "neo4j", queryPrivilegeRequirements(query, "", nil))
 	if len(got) != 0 {
 		t.Fatalf("schema-token requirements without an opened database = %#v, want none", got)
 	}
@@ -1247,7 +1247,7 @@ func TestNewNodeLabelTokenRequiresWildcardGraphCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := server.newSchemaTokenPrivilegeRequirements(&connState{database: "gql"}, query, nil, "gql", queryPrivilegeRequirements(query, "", nil))
+	got := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, query, nil, "neo4j", queryPrivilegeRequirements(query, "", nil))
 	want := []privilegeRequirement{
 		{Scope: "DATABASE", Action: "CREATE NEW LABEL"},
 		{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "*"},
@@ -1261,7 +1261,7 @@ func TestNewNodeLabelTokenRequiresWildcardGraphCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	known := server.newSchemaTokenPrivilegeRequirements(&connState{database: "gql"}, knownQuery, nil, "gql", queryPrivilegeRequirements(knownQuery, "", nil))
+	known := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, knownQuery, nil, "neo4j", queryPrivilegeRequirements(knownQuery, "", nil))
 	if len(known) != 0 {
 		t.Fatalf("known node label unexpectedly requires new-token privileges: %#v", known)
 	}
@@ -1270,7 +1270,7 @@ func TestNewNodeLabelTokenRequiresWildcardGraphCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	setGraphRequirements := queryPrivilegeRequirements(setQuery, "", nil)
-	setRequirements := server.newSchemaTokenPrivilegeRequirements(&connState{database: "gql"}, setQuery, nil, "gql", setGraphRequirements)
+	setRequirements := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, setQuery, nil, "neo4j", setGraphRequirements)
 	if !slices.Contains(setRequirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW LABEL"}) {
 		t.Fatalf("fresh SET LABEL omitted database token requirement: %#v", setRequirements)
 	}
@@ -1286,7 +1286,7 @@ func TestNewNodeLabelTokenRequiresWildcardGraphCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mixed := server.newSchemaTokenPrivilegeRequirements(&connState{database: "gql"}, mixedQuery, nil, "gql", queryPrivilegeRequirements(mixedQuery, "", nil))
+	mixed := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, mixedQuery, nil, "neo4j", queryPrivilegeRequirements(mixedQuery, "", nil))
 	if !slices.Contains(mixed, privilegeRequirement{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "*"}) {
 		t.Fatalf("later fresh CREATE label was missed after a SET LABEL token: %#v", mixed)
 	}
@@ -1294,7 +1294,7 @@ func TestNewNodeLabelTokenRequiresWildcardGraphCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	several := server.newSchemaTokenPrivilegeRequirements(&connState{database: "gql"}, severalQuery, nil, "gql", queryPrivilegeRequirements(severalQuery, "", nil))
+	several := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, severalQuery, nil, "neo4j", queryPrivilegeRequirements(severalQuery, "", nil))
 	wildcardCreate := privilegeRequirement{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "*"}
 	wildcardCreateCount := 0
 	for _, requirement := range several {
@@ -1317,13 +1317,13 @@ func TestUnknownPropertyTokenDoesNotUseExactGraphPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &Server{db: database}
-	connection := &connState{database: "gql"}
+	connection := &connState{database: "neo4j"}
 	query, err := cypher.Parse(`MATCH (n:Person) SET n.freshProperty = 'value'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	graphRequirements := queryPrivilegeRequirements(query, "", nil)
-	got := server.newSchemaTokenPrivilegeRequirements(connection, query, nil, "gql", graphRequirements)
+	got := server.newSchemaTokenPrivilegeRequirements(connection, query, nil, "neo4j", graphRequirements)
 	if !slices.Contains(got, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"}) {
 		t.Fatalf("unknown property token omitted database name privilege: %#v", got)
 	}
@@ -1337,7 +1337,7 @@ func TestUnknownPropertyTokenDoesNotUseExactGraphPrivilege(t *testing.T) {
 	}
 	mapParams := cypher.Params{"props": map[string]any{"freshMapProperty": "value"}}
 	mapRequirements := queryPrivilegeRequirements(mapQuery, "", mapParams)
-	mapTokenRequirements := server.newSchemaTokenPrivilegeRequirements(connection, mapQuery, mapParams, "gql", mapRequirements)
+	mapTokenRequirements := server.newSchemaTokenPrivilegeRequirements(connection, mapQuery, mapParams, "neo4j", mapRequirements)
 	if !slices.Contains(mapRequirements, wildcardSet) || !slices.Contains(mapTokenRequirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"}) {
 		t.Fatalf("unknown SET += parameter key requirements = graph %#v, schema %#v", mapRequirements, mapTokenRequirements)
 	}
@@ -1345,7 +1345,7 @@ func TestUnknownPropertyTokenDoesNotUseExactGraphPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	mapRequirements = queryPrivilegeRequirements(mapQuery, "", mapParams)
-	mapTokenRequirements = server.newSchemaTokenPrivilegeRequirements(connection, mapQuery, mapParams, "gql", mapRequirements)
+	mapTokenRequirements = server.newSchemaTokenPrivilegeRequirements(connection, mapQuery, mapParams, "neo4j", mapRequirements)
 	if !slices.Contains(mapRequirements, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "freshMapProperty"}) {
 		t.Fatalf("pre-created SET += parameter key did not retain its exact selector: %#v", mapRequirements)
 	}
@@ -1356,7 +1356,7 @@ func TestUnknownPropertyTokenDoesNotUseExactGraphPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	graphRequirements = queryPrivilegeRequirements(query, "", nil)
-	got = server.newSchemaTokenPrivilegeRequirements(connection, query, nil, "gql", graphRequirements)
+	got = server.newSchemaTokenPrivilegeRequirements(connection, query, nil, "neo4j", graphRequirements)
 	exactSet := privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "freshProperty"}
 	if !slices.Contains(graphRequirements, exactSet) {
 		t.Fatalf("existing property token did not restore exact selector authorization: %#v", graphRequirements)
@@ -1386,22 +1386,22 @@ func TestConditionalQueryAuthorizationCoversSelectedBranch(t *testing.T) {
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"conditional_writer"}}},
 		rolePrivileges: map[string][]Privilege{"conditional_writer": {
-			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "CREATE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Secret"}},
+			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "CREATE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Secret"}},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"conditional_writer"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"conditional_writer"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("selected conditional branch rejected despite its grant: %v", err)
 	}
 	server.rolePrivileges["conditional_writer"] = append(server.rolePrivileges["conditional_writer"],
-		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "CREATE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Other"}},
+		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "CREATE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Other"}},
 	)
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("conditional write rejected after granting its unselected branch: %v", err)
 	}
 	server.rolePrivileges["conditional_writer"] = append(server.rolePrivileges["conditional_writer"],
-		Privilege{Effect: "DENY", Scope: "GRAPH", Action: "CREATE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Other"}},
+		Privilege{Effect: "DENY", Scope: "GRAPH", Action: "CREATE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Other"}},
 	)
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("DENY on an unselected conditional branch blocked the selected branch: %v", err)
@@ -1472,15 +1472,15 @@ func TestExpressionSubqueryAuthorizationRequiresTraversal(t *testing.T) {
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"existence_reader"}}},
 		rolePrivileges: map[string][]Privilege{"existence_reader": {
-			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
+			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"existence_reader"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"existence_reader"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, queryText); err == nil {
 		t.Fatal("EXISTS subquery inspected an ungranted node label")
 	}
 	server.rolePrivileges["existence_reader"] = append(server.rolePrivileges["existence_reader"],
-		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Secret"}},
+		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Secret"}},
 	)
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("EXISTS subquery rejected after TRAVERSE grant: %v", err)
@@ -1515,17 +1515,17 @@ func TestPatternExpressionBindingsApplyPropertyMasksToFollowingMatch(t *testing.
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"scope_reader"}}},
 		rolePrivileges: map[string][]Privilege{"scope_reader": {
-			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Secret", "Public"}},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Public"}, Properties: []string{"private"}},
+			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Secret", "Public"}},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Public"}, Properties: []string{"private"}},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"scope_reader"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"scope_reader"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("scoped traversal should let the evaluator mask the unreadable Secret property: %v", err)
 	}
 	server.rolePrivileges["scope_reader"] = append(server.rolePrivileges["scope_reader"],
-		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Secret"}, Properties: []string{"private"}},
+		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Secret"}, Properties: []string{"private"}},
 	)
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("pattern comprehension rejected after both scoped READ grants: %v", err)
@@ -1541,13 +1541,13 @@ func TestPatternExpressionBindingScopeAuthorizationOverBolt(t *testing.T) {
 		_ = store.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(store, "gql", map[string]User{
+	server := NewServerWithUsers(store, "neo4j", map[string]User{
 		"alice": {Password: "alice-secret", Roles: []string{"scope_reader"}},
 	})
 	server.rolePrivileges["scope_reader"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Secret", "Public"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Public"}, Properties: []string{"private"}},
+		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Secret", "Public"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Public"}, Properties: []string{"private"}},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -1565,7 +1565,7 @@ func TestPatternExpressionBindingScopeAuthorizationOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	query := `CYPHER 25 WITH [(y:Secret WHERE y.private = 'probe') | y] AS ys MATCH (y:Public) RETURN y.private`
 	result, runErr := session.Run(query, nil)
@@ -1591,17 +1591,17 @@ func TestExtendedSimpleCaseComparatorMasksUnreadableProperty(t *testing.T) {
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"case_reader"}}},
 		rolePrivileges: map[string][]Privilege{"case_reader": {
-			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"age"}},
+			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"age"}},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"case_reader"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"case_reader"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("CASE comparator should evaluate with n.secret masked: %v", err)
 	}
 	server.rolePrivileges["case_reader"] = append(server.rolePrivileges["case_reader"],
-		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"secret"}},
+		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"secret"}},
 	)
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("CASE comparator read remained denied after granting n.secret: %v", err)
@@ -1617,13 +1617,13 @@ func TestExtendedSimpleCaseComparatorPropertyReadAuthorizationOverBolt(t *testin
 		_ = store.Close()
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(store, "gql", map[string]User{
+	server := NewServerWithUsers(store, "neo4j", map[string]User{
 		"alice": {Password: "alice-secret", Roles: []string{"case_reader"}},
 	})
 	server.rolePrivileges["case_reader"] = []Privilege{
-		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}},
-		{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"age"}},
+		{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}},
+		{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"age"}},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -1641,7 +1641,7 @@ func TestExtendedSimpleCaseComparatorPropertyReadAuthorizationOverBolt(t *testin
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	query := `CYPHER 25 MATCH (n:Person) RETURN CASE n.age WHEN < n.secret THEN "young" ELSE "old" END`
 	result, runErr := session.Run(query, nil)
@@ -1678,18 +1678,18 @@ func TestPrivilegeRequirementsFilterUngrantableGroupedUnionBranches(t *testing.T
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"limited_reader"}}},
 		rolePrivileges: map[string][]Privilege{"limited_reader": {
-			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Public"}},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Other"}},
+			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Public"}},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Other"}},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"limited_reader"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"limited_reader"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("scoped traversals should let row filters suppress ungranted UNION branches: %v", err)
 	}
 	var missing []string
 	for _, requirement := range requirements {
-		granted, denied := server.rolePrivilegeFlagsForUser([]string{"limited_reader"}, "alice", "gql", requirement)
+		granted, denied := server.rolePrivilegeFlagsForUser([]string{"limited_reader"}, "alice", "neo4j", requirement)
 		if denied || !granted {
 			missing = append(missing, requirement.Element)
 		}
@@ -1698,7 +1698,7 @@ func TestPrivilegeRequirementsFilterUngrantableGroupedUnionBranches(t *testing.T
 		t.Fatalf("missing grouped-branch privileges = %#v, want both nested labels; requirements=%#v", missing, requirements)
 	}
 	server.rolePrivileges["limited_reader"] = append(server.rolePrivileges["limited_reader"],
-		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Secret", "DeepSecret"}})
+		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Secret", "DeepSecret"}})
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("grouped UNION rejected after every branch was granted: %v", err)
 	}
@@ -1728,18 +1728,18 @@ func TestNextAfterUnionPreservesPropertyReadPrivilegesForEntityAliases(t *testin
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"entity_reader"}}},
 		rolePrivileges: map[string][]Privilege{"entity_reader": {
-			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Public", "Secret"}},
+			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Public", "Secret"}},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"entity_reader"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"entity_reader"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("NEXT after UNION should defer scoped reads to property masking: %v", err)
 	}
 	server.rolePrivileges["entity_reader"] = append(server.rolePrivileges["entity_reader"],
-		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Public", "Secret"}, Properties: []string{"private"}})
+		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Public", "Secret"}, Properties: []string{"private"}})
 	server.rolePrivileges["entity_reader"] = append(server.rolePrivileges["entity_reader"],
-		Privilege{Effect: "DENY", Scope: "GRAPH", Action: "READ", Graph: "gql", EntityKind: "NODE", Elements: []string{"Secret"}, Properties: []string{"private"}})
+		Privilege{Effect: "DENY", Scope: "GRAPH", Action: "READ", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Secret"}, Properties: []string{"private"}})
 	if err := server.authorizeQuery(requester, queryText); err != nil {
 		t.Fatalf("DENY READ on one UNION branch should mask that property, not reject the query: %v", err)
 	}
@@ -1777,16 +1777,16 @@ func TestNextAfterUnionRequiresWritePrivilegesForEveryEntityAliasType(t *testing
 	server := &Server{
 		users: map[string]User{"alice": {Roles: []string{"entity_writer"}}},
 		rolePrivileges: map[string][]Privilege{"entity_writer": {
-			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"},
-			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "gql", EntityKind: "NODE", Elements: []string{"Public", "Secret"}},
+			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
+			{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Public", "Secret"}},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"entity_writer"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"entity_writer"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, queryText); err == nil {
 		t.Fatal("UNION NEXT property write bypassed SET PROPERTY requirements")
 	}
 	server.rolePrivileges["entity_writer"] = append(server.rolePrivileges["entity_writer"], Privilege{
-		Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "NODE",
+		Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "neo4j", EntityKind: "NODE",
 		Elements: []string{"Public", "Secret"}, Properties: []string{"private"},
 	})
 	if err := server.authorizeQuery(requester, queryText); err != nil {
@@ -1797,20 +1797,20 @@ func TestNextAfterUnionRequiresWritePrivilegesForEveryEntityAliasType(t *testing
 		if requirement.Action != "SET PROPERTY" {
 			continue
 		}
-		granted, denied := server.rolePrivilegeFlagsForUser([]string{"entity_writer"}, "alice", "gql", requirement)
+		granted, denied := server.rolePrivilegeFlagsForUser([]string{"entity_writer"}, "alice", "neo4j", requirement)
 		if granted || denied {
 			t.Fatalf("TRAVERSE-only role unexpectedly satisfied %s on %s.%s", requirement.Action, requirement.Element, requirement.Property)
 		}
 	}
 	server.rolePrivileges["entity_writer"] = append(server.rolePrivileges["entity_writer"], Privilege{
-		Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "gql", EntityKind: "NODE",
+		Effect: "GRANT", Scope: "GRAPH", Action: "SET PROPERTY", Graph: "neo4j", EntityKind: "NODE",
 		Elements: []string{"Public", "Secret"}, Properties: []string{"private"},
 	})
 	for _, requirement := range requirements {
 		if requirement.Action != "SET PROPERTY" {
 			continue
 		}
-		granted, denied := server.rolePrivilegeFlagsForUser([]string{"entity_writer"}, "alice", "gql", requirement)
+		granted, denied := server.rolePrivilegeFlagsForUser([]string{"entity_writer"}, "alice", "neo4j", requirement)
 		if !granted || denied {
 			t.Fatalf("specific grant did not satisfy %s on %s.%s; requirements=%#v", requirement.Action, requirement.Element, requirement.Property, requirements)
 		}
@@ -1824,20 +1824,20 @@ func TestGraphPrivilegePatternSelectorsRejectWriteActions(t *testing.T) {
 	}
 	admin := &connState{principal: "root", roles: []string{"admin"}}
 	for _, query := range []string{
-		"GRANT CREATE ON GRAPH gql FOR (n:Person) TO reader",
-		"DENY DELETE ON GRAPH gql FOR (n:Person) TO reader",
-		"GRANT MERGE ON GRAPH gql FOR (n:Person) TO reader",
-		"GRANT SET LABEL Person ON GRAPH gql FOR (n:Person) TO reader",
-		"GRANT SET PROPERTY {name} ON GRAPH gql FOR (n:Person) TO reader",
-		"GRANT REMOVE LABEL Person ON GRAPH gql FOR (n:Person) TO reader",
-		"GRANT REMOVE PROPERTY {name} ON GRAPH gql FOR (n:Person) TO reader",
-		"GRANT WRITE ON GRAPH gql FOR (n:Person) TO reader",
-		"GRANT CREATE ON GRAPH gql FOR ()-[r:KNOWS]->() TO reader",
-		"GRANT DELETE ON GRAPH gql FOR ()-[r:KNOWS]-() TO reader",
-		"GRANT WRITE ON GRAPH gql NODES Person TO reader",
-		"GRANT ALL GRAPH PRIVILEGES ON GRAPH gql ELEMENTS * TO reader",
-		"GRANT TRAVERSE {name} ON GRAPH gql TO reader",
-		"GRANT CREATE {name} ON GRAPH gql TO reader",
+		"GRANT CREATE ON GRAPH neo4j FOR (n:Person) TO reader",
+		"DENY DELETE ON GRAPH neo4j FOR (n:Person) TO reader",
+		"GRANT MERGE ON GRAPH neo4j FOR (n:Person) TO reader",
+		"GRANT SET LABEL Person ON GRAPH neo4j FOR (n:Person) TO reader",
+		"GRANT SET PROPERTY {name} ON GRAPH neo4j FOR (n:Person) TO reader",
+		"GRANT REMOVE LABEL Person ON GRAPH neo4j FOR (n:Person) TO reader",
+		"GRANT REMOVE PROPERTY {name} ON GRAPH neo4j FOR (n:Person) TO reader",
+		"GRANT WRITE ON GRAPH neo4j FOR (n:Person) TO reader",
+		"GRANT CREATE ON GRAPH neo4j FOR ()-[r:KNOWS]->() TO reader",
+		"GRANT DELETE ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO reader",
+		"GRANT WRITE ON GRAPH neo4j NODES Person TO reader",
+		"GRANT ALL GRAPH PRIVILEGES ON GRAPH neo4j ELEMENTS * TO reader",
+		"GRANT TRAVERSE {name} ON GRAPH neo4j TO reader",
+		"GRANT CREATE {name} ON GRAPH neo4j TO reader",
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, query, nil); err == nil || !handled {
 			t.Errorf("write privilege accepted an unsupported FOR pattern selector %q: handled=%v err=%v", query, handled, err)
@@ -1848,12 +1848,12 @@ func TestGraphPrivilegePatternSelectorsRejectWriteActions(t *testing.T) {
 	}
 
 	for _, query := range []string{
-		"GRANT MATCH ON GRAPH gql FOR (n:Person) TO reader",
-		"GRANT TRAVERSE ON GRAPH gql FOR ()-[r:KNOWS]->() TO reader",
-		"GRANT CREATE ON GRAPH gql NODES Person TO reader",
-		"GRANT READ {name} ON GRAPH gql NODES Person TO reader",
-		"GRANT SET LABEL Person ON GRAPH gql TO reader",
-		"GRANT REMOVE LABEL Private ON GRAPH gql TO reader",
+		"GRANT MATCH ON GRAPH neo4j FOR (n:Person) TO reader",
+		"GRANT TRAVERSE ON GRAPH neo4j FOR ()-[r:KNOWS]->() TO reader",
+		"GRANT CREATE ON GRAPH neo4j NODES Person TO reader",
+		"GRANT READ {name} ON GRAPH neo4j NODES Person TO reader",
+		"GRANT SET LABEL Person ON GRAPH neo4j TO reader",
+		"GRANT REMOVE LABEL Private ON GRAPH neo4j TO reader",
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, query, nil); err != nil || !handled {
 			t.Errorf("read privilege rejected a valid FOR pattern selector %q: handled=%v err=%v", query, handled, err)
@@ -1863,7 +1863,7 @@ func TestGraphPrivilegePatternSelectorsRejectWriteActions(t *testing.T) {
 		{Scope: "GRAPH", Action: "SET LABEL", EntityKind: "NODE", Element: "Person"},
 		{Scope: "GRAPH", Action: "REMOVE LABEL", EntityKind: "NODE", Element: "Private"},
 	} {
-		if granted, denied := server.rolePrivilegeFlagsForUser([]string{"reader"}, "alice", "gql", required); !granted || denied {
+		if granted, denied := server.rolePrivilegeFlagsForUser([]string{"reader"}, "alice", "neo4j", required); !granted || denied {
 			t.Errorf("canonical label privilege did not enforce for %#v: granted=%v denied=%v", required, granted, denied)
 		}
 	}
@@ -1871,7 +1871,7 @@ func TestGraphPrivilegePatternSelectorsRejectWriteActions(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("show canonical label privilege commands: handled=%v err=%v", handled, err)
 	}
-	for _, want := range []string{"GRANT SET LABEL Person ON GRAPH gql TO reader", "GRANT REMOVE LABEL Private ON GRAPH gql TO reader"} {
+	for _, want := range []string{"GRANT SET LABEL Person ON GRAPH neo4j TO reader", "GRANT REMOVE LABEL Private ON GRAPH neo4j TO reader"} {
 		found := false
 		for _, row := range shown.Rows {
 			found = found || len(row) > 0 && row[0] == want
@@ -2145,7 +2145,7 @@ func TestAdministrativePrivilegeRequirementsEnforceCommandScopes(t *testing.T) {
 				users:          map[string]User{"alice": {Roles: []string{"operator"}}},
 				rolePrivileges: map[string][]Privilege{"operator": {}},
 			}
-			database := "gql"
+			database := "neo4j"
 			if strings.Contains(test.query, "DATABASE analytics") {
 				database = "analytics"
 			}
@@ -2192,15 +2192,15 @@ func TestAdministrativeAuthorizationCannotBeBypassedWithCypherComments(t *testin
 				users:          map[string]User{"alice": {Roles: []string{"viewer"}}},
 				rolePrivileges: map[string][]Privilege{"viewer": {}},
 			}
-			requester := &connState{principal: "alice", roles: []string{"viewer"}, database: "gql"}
+			requester := &connState{principal: "alice", roles: []string{"viewer"}, database: "neo4j"}
 			if err := server.authorizeQuery(requester, test.query); err == nil || !strings.Contains(err.Error(), "administrative query requires privilege") {
 				t.Fatalf("comment-prefixed admin command authorization error = %v; want missing %s/%s privilege", err, test.scope, test.action)
 			}
-			server.rolePrivileges["viewer"] = []Privilege{{Effect: "GRANT", Scope: test.scope, Graph: "gql", Action: test.action}}
+			server.rolePrivileges["viewer"] = []Privilege{{Effect: "GRANT", Scope: test.scope, Graph: "neo4j", Action: test.action}}
 			if err := server.authorizeQuery(requester, test.query); err != nil {
 				t.Fatalf("matching comment-prefixed %s/%s grant rejected: %v", test.scope, test.action, err)
 			}
-			server.rolePrivileges["viewer"] = append(server.rolePrivileges["viewer"], Privilege{Effect: "DENY", Scope: test.scope, Graph: "gql", Action: test.action})
+			server.rolePrivileges["viewer"] = append(server.rolePrivileges["viewer"], Privilege{Effect: "DENY", Scope: test.scope, Graph: "neo4j", Action: test.action})
 			if err := server.authorizeQuery(requester, test.query); err == nil {
 				t.Fatal("DENY failed to override the matching comment-prefixed admin grant")
 			}
@@ -2304,7 +2304,7 @@ func TestAdministrativePrivilegeAdditionalCommandsEnforceMappedAction(t *testing
 			if !ok {
 				t.Fatalf("adminPrivilegeRequirement(%q) returned false", test.query)
 			}
-			database := "gql"
+			database := "neo4j"
 			if strings.Contains(test.query, "DATABASE analytics") || strings.Contains(test.query, "DATABASE TARGET analytics") {
 				database = "analytics"
 			}
@@ -2453,8 +2453,8 @@ func TestNewDynamicPropertyTokensPreflightIsolatedSnapshot(t *testing.T) {
 	if _, err := database.Query(`CREATE (:Person {existing: 'value'})`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{"admin": {Roles: []string{"admin"}}})
-	connection := &connState{principal: "admin", database: "gql"}
+	server := NewServerWithUsers(database, "neo4j", map[string]User{"admin": {Roles: []string{"admin"}}})
+	connection := &connState{principal: "admin", database: "neo4j"}
 	tests := []struct {
 		name     string
 		query    string
@@ -2527,7 +2527,7 @@ func TestRemoveAuthRequiresSetAuthPrivilege(t *testing.T) {
 			{Effect: "GRANT", Scope: "DBMS", Action: "ALTER USER"},
 		}},
 	}
-	requester := &connState{principal: "operator", roles: []string{"operator"}, database: "gql"}
+	requester := &connState{principal: "operator", roles: []string{"operator"}, database: "neo4j"}
 	if got, ok := adminPrivilegeRequirement(query); !ok || got.Action != "SET AUTH" {
 		t.Fatalf("REMOVE AUTH requirement = %#v, %v; want SET AUTH", got, ok)
 	}
@@ -2571,7 +2571,7 @@ func TestGraphPropertyPrivilegesPersistAcrossServerRestartAndRevoke(t *testing.T
 		if !ok {
 			t.Fatal("persisted property_reader user is missing")
 		}
-		granted, denied := server.rolePrivilegeFlagsForUser(user.Roles, "property_reader", "gql",
+		granted, denied := server.rolePrivilegeFlagsForUser(user.Roles, "property_reader", "neo4j",
 			privilegeRequirement{Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "Person", Property: "name"})
 		return granted && !denied
 	}
@@ -2585,10 +2585,10 @@ func TestGraphPropertyPrivilegesPersistAcrossServerRestartAndRevoke(t *testing.T
 		"CREATE ROLE property_reader",
 		"CREATE USER property_reader SET PASSWORD 'reader-secret' CHANGE NOT REQUIRED",
 		"GRANT ROLE property_reader TO property_reader",
-		"GRANT ACCESS ON DATABASE gql TO property_reader",
-		"GRANT TRAVERSE ON GRAPH gql NODES Person TO property_reader",
-		"GRANT READ {name} ON GRAPH gql NODES Person TO property_reader",
-		"DENY READ {secret} ON GRAPH gql NODES Person TO property_reader",
+		"GRANT ACCESS ON DATABASE neo4j TO property_reader",
+		"GRANT TRAVERSE ON GRAPH neo4j NODES Person TO property_reader",
+		"GRANT READ {name} ON GRAPH neo4j NODES Person TO property_reader",
+		"DENY READ {secret} ON GRAPH neo4j NODES Person TO property_reader",
 	} {
 		adminQuery(server, query)
 	}
@@ -2596,7 +2596,7 @@ func TestGraphPropertyPrivilegesPersistAcrossServerRestartAndRevoke(t *testing.T
 		t.Fatal("matching graph/property grant was not effective before restart")
 	}
 	user := server.users["property_reader"]
-	requester := &connState{principal: "property_reader", roles: user.Roles, database: "gql"}
+	requester := &connState{principal: "property_reader", roles: user.Roles, database: "neo4j"}
 	if err := server.authorizeQuery(requester, "MATCH (n:Person) RETURN n.secret"); err != nil {
 		t.Fatalf("DENY READ should mask the property rather than reject the query: %v", err)
 	}
@@ -2610,11 +2610,11 @@ func TestGraphPropertyPrivilegesPersistAcrossServerRestartAndRevoke(t *testing.T
 		t.Fatal("persisted graph/property GRANT was not effective after restart")
 	}
 	user = server.users["property_reader"]
-	requester = &connState{principal: "property_reader", roles: user.Roles, database: "gql"}
+	requester = &connState{principal: "property_reader", roles: user.Roles, database: "neo4j"}
 	if err := server.authorizeQuery(requester, "MATCH (n:Person) RETURN n.secret"); err != nil {
 		t.Fatalf("persisted DENY READ should mask the property after restart: %v", err)
 	}
-	adminQuery(server, "REVOKE GRANT READ {name} ON GRAPH gql NODES Person FROM property_reader")
+	adminQuery(server, "REVOKE GRANT READ {name} ON GRAPH neo4j NODES Person FROM property_reader")
 	if queryAllowed(server) {
 		t.Fatal("revoked graph/property GRANT remained effective")
 	}
@@ -2731,7 +2731,7 @@ func TestDatabaseAndGraphPrivilegesResolveLocalAliases(t *testing.T) {
 	if granted, denied := server.rolePrivilegeFlagsForUser([]string{"alias_scoped"}, "admin", "analytics", start); !granted || denied {
 		t.Fatalf("alias START grant did not resolve to analytics: granted=%v denied=%v", granted, denied)
 	}
-	if granted, denied := server.rolePrivilegeFlagsForUser([]string{"alias_scoped"}, "admin", "gql", start); granted || denied {
+	if granted, denied := server.rolePrivilegeFlagsForUser([]string{"alias_scoped"}, "admin", "neo4j", start); granted || denied {
 		t.Fatalf("alias START grant leaked to gql: granted=%v denied=%v", granted, denied)
 	}
 	traverse := privilegeRequirement{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "Person"}
@@ -3018,7 +3018,7 @@ func TestWriteSecretsPrivilegeIsGrantableAndEnforcedAsDBMSAction(t *testing.T) {
 		t.Fatal("ALL DBMS PRIVILEGES did not include WRITE SECRETS")
 	}
 	for _, scope := range []string{"DATABASE", "GRAPH"} {
-		if _, handled, err := server.changePrivilege("GRANT", "WRITE SECRETS", scope, "gql", "", "", "secret_writer"); !handled || err == nil {
+		if _, handled, err := server.changePrivilege("GRANT", "WRITE SECRETS", scope, "neo4j", "", "", "secret_writer"); !handled || err == nil {
 			t.Errorf("WRITE SECRETS was accepted at %s scope: handled=%v err=%v", scope, handled, err)
 		}
 	}
@@ -3100,7 +3100,7 @@ func TestSecretPrivilegeSelectorAndManagementHierarchy(t *testing.T) {
 		t.Fatalf("specific secret DENY must override aggregate grant: %v/%v", granted, denied)
 	}
 	for _, action := range []string{"READ SECRETS", "SHOW SECRETS", "SECRETS MANAGEMENT"} {
-		if _, handled, err := server.changePrivilege("GRANT", action, "DATABASE", "gql", "", "", "vault_manager"); !handled || err == nil {
+		if _, handled, err := server.changePrivilege("GRANT", action, "DATABASE", "neo4j", "", "", "vault_manager"); !handled || err == nil {
 			t.Errorf("%s was accepted at DATABASE scope: handled=%v err=%v", action, handled, err)
 		}
 	}
@@ -3118,18 +3118,18 @@ func TestListTransactionsProcedureDefersToPerTransactionAuthorization(t *testing
 		users:          map[string]User{"alice": {Roles: []string{"monitor"}}},
 		rolePrivileges: map[string][]Privilege{"monitor": {}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"monitor"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"monitor"}, database: "neo4j"}
 	if err := server.authorizeProcedureCalls(requester, query); err != nil {
 		t.Fatalf("listTransactions without transaction privilege was rejected before owner filtering: %v", err)
 	}
 	server.rolePrivileges["monitor"] = append(server.rolePrivileges["monitor"], Privilege{
-		Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "SHOW TRANSACTION", Users: []string{"bob"},
+		Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "SHOW TRANSACTION", Users: []string{"bob"},
 	})
 	if err := server.authorizeProcedureCalls(requester, query); err != nil {
 		t.Fatalf("listTransactions with a SHOW TRANSACTION grant scoped to another user: %v", err)
 	}
 	server.rolePrivileges["monitor"] = append(server.rolePrivileges["monitor"], Privilege{
-		Effect: "DENY", Scope: "DATABASE", Graph: "gql", Action: "SHOW TRANSACTION",
+		Effect: "DENY", Scope: "DATABASE", Graph: "neo4j", Action: "SHOW TRANSACTION",
 	})
 	if err := server.authorizeProcedureCalls(requester, query); err != nil {
 		t.Fatalf("listTransactions DENY should be enforced per row, not as a procedure preflight: %v", err)
@@ -3151,7 +3151,7 @@ func TestDeprecatedKillProceduresDeferToPerTransactionAuthorization(t *testing.T
 		users:          map[string]User{"alice": {Roles: []string{"monitor"}}},
 		rolePrivileges: map[string][]Privilege{"monitor": {}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"monitor"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"monitor"}, database: "neo4j"}
 	for _, name := range []string{"dbms.killTransaction", "dbms.killTransactions", "dbms.killQuery", "dbms.killQueries"} {
 		query, err := cypher.Parse("CALL " + name + "(\"missing\")")
 		if err != nil {
@@ -3162,7 +3162,7 @@ func TestDeprecatedKillProceduresDeferToPerTransactionAuthorization(t *testing.T
 		}
 	}
 	server.rolePrivileges["monitor"] = append(server.rolePrivileges["monitor"], Privilege{
-		Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "TERMINATE TRANSACTION", Users: []string{"bob"},
+		Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "TERMINATE TRANSACTION", Users: []string{"bob"},
 	})
 	for _, name := range []string{"dbms.killTransaction", "dbms.killTransactions", "dbms.killQuery", "dbms.killQueries"} {
 		query, _ := cypher.Parse("CALL " + name + "(\"missing\")")
@@ -3171,7 +3171,7 @@ func TestDeprecatedKillProceduresDeferToPerTransactionAuthorization(t *testing.T
 		}
 	}
 	server.rolePrivileges["monitor"] = append(server.rolePrivileges["monitor"], Privilege{
-		Effect: "DENY", Scope: "DATABASE", Graph: "gql", Action: "TERMINATE TRANSACTION",
+		Effect: "DENY", Scope: "DATABASE", Graph: "neo4j", Action: "TERMINATE TRANSACTION",
 	})
 	query, _ := cypher.Parse("CALL dbms.killTransaction(\"missing\")")
 	if err := server.authorizeProcedureCalls(requester, query); err != nil {
@@ -3249,13 +3249,13 @@ func TestShowYieldFilterRequiresUserFunctionPrivilege(t *testing.T) {
 	if _, err := database.Query(`CREATE RANGE INDEX person_name FOR (n:Person) ON (n.name)`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"root":  {Password: "secret", Roles: []string{"admin"}},
 		"alice": {Password: "secret", Roles: []string{"index_viewer"}},
 	})
 	server.rolePrivileges["public"] = nil
-	server.rolePrivileges["index_viewer"] = []Privilege{{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "SHOW INDEX"}}
-	alice := &connState{principal: "alice", roles: []string{"index_viewer"}, database: "gql"}
+	server.rolePrivileges["index_viewer"] = []Privilege{{Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "SHOW INDEX"}}
+	alice := &connState{principal: "alice", roles: []string{"index_viewer"}, database: "neo4j"}
 	query := `SHOW INDEXES YIELD name WHERE test.adminShowFilter(name) RETURN name`
 	functions, err := cypher.UserDefinedFunctionsCalled(query)
 	if err != nil || len(functions) != 1 || functions[0].Name != functionName {
@@ -3439,7 +3439,7 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 			rolePrivileges: map[string][]Privilege{"schema_writer": {}},
 		}
 		admin := &connState{principal: "admin", roles: []string{"admin"}}
-		query := "GRANT " + test.spelling + " ON DATABASE gql TO schema_writer"
+		query := "GRANT " + test.spelling + " ON DATABASE neo4j TO schema_writer"
 		if _, handled, err := server.executeAdminQueryWithParams(admin, query, nil); err != nil || !handled {
 			t.Fatalf("%s was not accepted: handled=%v err=%v", query, handled, err)
 		}
@@ -3447,7 +3447,7 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 		if len(privileges) != 1 || privileges[0].Action != test.canonical || !privilegeActionCovers("NAME MANAGEMENT", privileges[0].Action) {
 			t.Fatalf("GRANT %s stored privilege %#v; expected canonical action %q covered by NAME MANAGEMENT", test.spelling, privileges, test.canonical)
 		}
-		granted, denied := server.rolePrivilegeFlagsFor([]string{"schema_writer"}, "gql", privilegeRequirement{Scope: "DATABASE", Action: test.canonical})
+		granted, denied := server.rolePrivilegeFlagsFor([]string{"schema_writer"}, "neo4j", privilegeRequirement{Scope: "DATABASE", Action: test.canonical})
 		if !granted || denied {
 			t.Fatalf("GRANT %s was not enforced for its canonical action: granted=%v denied=%v", test.spelling, granted, denied)
 		}
@@ -3466,22 +3466,22 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 		privilege Privilege
 		contains  string
 	}{
-		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "gql", EntityKind: "NODE", Elements: []string{"Person"}}, "ON GRAPH gql NODE Person"},
-		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "gql", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}}, "ON GRAPH gql RELATIONSHIP KNOWS"},
-		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "gql", EntityKind: "ELEMENT", Elements: []string{"Person"}}, "ON GRAPH gql ELEMENT Person"},
-		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "gql", Properties: []string{"emailAddress"}}, "{emailAddress}"},
+		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}}, "ON GRAPH neo4j NODE Person"},
+		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}}, "ON GRAPH neo4j RELATIONSHIP KNOWS"},
+		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "neo4j", EntityKind: "ELEMENT", Elements: []string{"Person"}}, "ON GRAPH neo4j ELEMENT Person"},
+		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", Properties: []string{"emailAddress"}}, "{emailAddress}"},
 		{Privilege{Effect: "DENY", Action: "SHOW TRANSACTION", Scope: "DATABASE", Graph: "HOME", Users: []string{"Alice"}}, "ON HOME DATABASE"},
 		{Privilege{Effect: "GRANT", Action: "SHOW USER", Scope: "DBMS"}, "ON DBMS"},
 		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "HOME"}, "ON HOME GRAPH"},
 		{Privilege{Effect: "GRANT", Action: "CREATE DATABASE", Scope: "DATABASE", Graph: "analytics"}, "ON DATABASE analytics"},
-		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "gql", EntityKind: "UNKNOWN"}, "ON GRAPH gql"},
+		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", EntityKind: "UNKNOWN"}, "ON GRAPH neo4j"},
 	} {
 		if rendered := privilegeCommand("reader", tc.privilege); !strings.Contains(rendered, tc.contains) {
 			t.Errorf("privilegeCommand = %q, want substring %q", rendered, tc.contains)
 		}
 	}
 	roundTrip := privilegeCommand("reader", Privilege{
-		Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "gql",
+		Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j",
 		Properties: []string{"e`mail", "given name"}, Users: []string{"al`ice"},
 	})
 	for _, expected := range []string{"{`e``mail`, `given name`}", "(`al``ice`)"} {
@@ -3603,12 +3603,12 @@ func TestPartiallyQuotedPrivilegeGlobsAreParsedAndEnforced(t *testing.T) {
 func TestShowPrivilegesShapesAndRoleFilters(t *testing.T) {
 	s := &Server{rolePrivileges: map[string][]Privilege{
 		"reader": {
-			{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "gql"},
+			{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j"},
 			{Effect: "DENY", Action: "TRAVERSE", Scope: "GRAPH", Graph: "zeta"},
 			{Effect: "GRANT", Action: "READ", Scope: "DATABASE", Graph: "analytics"},
 			{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "alpha"},
 		},
-		"writer": {{Effect: "DENY", Action: "CREATE", Scope: "GRAPH", Graph: "gql"}},
+		"writer": {{Effect: "DENY", Action: "CREATE", Scope: "GRAPH", Graph: "neo4j"}},
 		"empty":  {},
 	}}
 	all := s.showPrivileges("", false)
@@ -3635,13 +3635,13 @@ func TestNeo4jPrivilegeViewMapsDeniedPropertySubgraphAndMissingUser(t *testing.T
 	}
 	source := &cypher.Result{
 		Columns: []string{"role", "action", "scope", "graph", "entityKind", "elements", "properties", "users", "effect", "predicate", "patternProperties", "pathPattern", "immutable"},
-		Rows:    [][]any{{"public", "READ", "GRAPH", "gql", "NODE", []string{"Person"}, []string{"name"}, []string{"alice"}, "DENY", "n.active = true", "{active: true}", "(n:Person)", true}},
+		Rows:    [][]any{{"public", "READ", "GRAPH", "neo4j", "NODE", []string{"Person"}, []string{"name"}, []string{"alice"}, "DENY", "n.active = true", "{active: true}", "(n:Person)", true}},
 	}
 	result := neo4jPrivilegeView(source, true)
 	if len(result.Columns) != 8 || len(result.Rows) != 1 {
 		t.Fatalf("mapped privilege view = %#v", result)
 	}
-	want := []any{"DENIED", "match", "subgraph", "gql", "PATTERN((n:Person))", "PUBLIC", true, nil}
+	want := []any{"DENIED", "match", "subgraph", "neo4j", "PATTERN((n:Person))", "PUBLIC", true, nil}
 	if !reflect.DeepEqual(result.Rows[0], want) {
 		t.Fatalf("mapped privilege row = %#v, want %#v", result.Rows[0], want)
 	}
@@ -3810,7 +3810,7 @@ func TestShowSupportedPrivilegesAndProjection(t *testing.T) {
 		users:          map[string]User{"alice": {Roles: []string{"viewer"}}},
 		rolePrivileges: map[string][]Privilege{"viewer": {}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"viewer"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"viewer"}, database: "neo4j"}
 	if err := secured.authorizeQuery(requester, "SHOW SUPPORTED PRIVILEGES WHERE target = 'dbms'"); err == nil {
 		t.Fatal("SHOW SUPPORTED PRIVILEGES bypassed SHOW PRIVILEGE authorization")
 	}
@@ -4000,11 +4000,11 @@ func TestAggregatePrivilegeDomainsCoverSupportedPrivilegeCatalog(t *testing.T) {
 func TestRolePrivilegeFlagsForUserExplicitPublicAndDefaultGraphScope(t *testing.T) {
 	server := &Server{
 		rolePrivileges: map[string][]Privilege{
-			"public": {{Effect: "GRANT", Scope: "GRAPH", Graph: "gql", Action: "TRAVERSE"}},
+			"public": {{Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "TRAVERSE"}},
 		},
 	}
 	granted, denied := server.rolePrivilegeFlagsForUser(
-		[]string{"PUBLIC"}, "", "gql",
+		[]string{"PUBLIC"}, "", "neo4j",
 		privilegeRequirement{Action: "TRAVERSE", Element: "Person", EntityKind: "NODE"},
 	)
 	if !granted || denied {
@@ -4012,10 +4012,10 @@ func TestRolePrivilegeFlagsForUserExplicitPublicAndDefaultGraphScope(t *testing.
 	}
 
 	server.rolePrivileges["public"] = []Privilege{{
-		Effect: "DENY", Scope: "GRAPH", Graph: "gql", Action: "TRAVERSE",
+		Effect: "DENY", Scope: "GRAPH", Graph: "neo4j", Action: "TRAVERSE",
 	}}
 	granted, denied = server.rolePrivilegeFlagsForUser(
-		[]string{"public"}, "", "gql",
+		[]string{"public"}, "", "neo4j",
 		privilegeRequirement{Action: "TRAVERSE", Element: "Person", EntityKind: "NODE"},
 	)
 	if granted || !denied {
@@ -4147,7 +4147,7 @@ func TestSupportedPrivilegeCatalogGrantAndDenyEffectsMatchDeclaredScopes(t *test
 		}
 
 		privilege := Privilege{
-			Effect: "GRANT", Scope: requirement.Scope, Action: normalizePrivilegeAction(action), Graph: "gql",
+			Effect: "GRANT", Scope: requirement.Scope, Action: normalizePrivilegeAction(action), Graph: "neo4j",
 		}
 		if qualifier == "property" {
 			privilege.Elements, privilege.Properties = []string{"*"}, []string{"*"}
@@ -4167,13 +4167,13 @@ func TestSupportedPrivilegeCatalogGrantAndDenyEffectsMatchDeclaredScopes(t *test
 			privilege.Action = "EXECUTE BOOSTED USER DEFINED FUNCTION app.*"
 		}
 		server := &Server{rolePrivileges: map[string][]Privilege{"catalog": {privilege}}}
-		granted, denied := server.rolePrivilegeFlagsForUser([]string{"catalog"}, "", "gql", requirement)
+		granted, denied := server.rolePrivilegeFlagsForUser([]string{"catalog"}, "", "neo4j", requirement)
 		if !granted || denied {
 			t.Errorf("catalog GRANT %q ON %s did not authorize its declared requirement %#v: granted=%t denied=%t", action, target, requirement, granted, denied)
 		}
 		privilege.Effect = "DENY"
 		server.rolePrivileges["catalog"] = []Privilege{privilege}
-		granted, denied = server.rolePrivilegeFlagsForUser([]string{"catalog"}, "", "gql", requirement)
+		granted, denied = server.rolePrivilegeFlagsForUser([]string{"catalog"}, "", "neo4j", requirement)
 		if !denied {
 			t.Errorf("catalog DENY %q ON %s did not deny its declared requirement %#v: granted=%t denied=%t", action, target, requirement, granted, denied)
 		}
@@ -4219,7 +4219,7 @@ func TestSupportedGraphPrivilegeEntityScopesCoverDeclaredResources(t *testing.T)
 						property = "name"
 					}
 					privilege := Privilege{
-						Effect: "GRANT", Scope: "GRAPH", Graph: "gql", Action: action,
+						Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: action,
 						EntityKind: selectorKind, Elements: []string{"*"},
 					}
 					if qualifier == "property" {
@@ -4230,12 +4230,12 @@ func TestSupportedGraphPrivilegeEntityScopesCoverDeclaredResources(t *testing.T)
 						Scope: "GRAPH", Action: action, EntityKind: entityKind,
 						Element: element, Property: property,
 					}
-					if granted, denied := server.rolePrivilegeFlagsForUser([]string{"catalog"}, "alice", "gql", requirement); !granted || denied {
+					if granted, denied := server.rolePrivilegeFlagsForUser([]string{"catalog"}, "alice", "neo4j", requirement); !granted || denied {
 						t.Fatalf("declared %s selector failed to grant %#v: granted=%v denied=%v", scope, requirement, granted, denied)
 					}
 					privilege.Effect = "DENY"
 					server.rolePrivileges["catalog"] = []Privilege{privilege}
-					if granted, denied := server.rolePrivilegeFlagsForUser([]string{"catalog"}, "alice", "gql", requirement); !denied {
+					if granted, denied := server.rolePrivilegeFlagsForUser([]string{"catalog"}, "alice", "neo4j", requirement); !denied {
 						t.Fatalf("declared %s selector failed to deny %#v: granted=%v denied=%v", scope, requirement, granted, denied)
 					}
 					if selectorKind != "ELEMENT" {
@@ -4245,7 +4245,7 @@ func TestSupportedGraphPrivilegeEntityScopesCoverDeclaredResources(t *testing.T)
 						}
 						wrongKind := requirement
 						wrongKind.EntityKind = opposite
-						if granted, denied := server.rolePrivilegeFlagsForUser([]string{"catalog"}, "alice", "gql", wrongKind); granted || denied {
+						if granted, denied := server.rolePrivilegeFlagsForUser([]string{"catalog"}, "alice", "neo4j", wrongKind); granted || denied {
 							t.Fatalf("%s selector crossed into %s resource %#v: granted=%v denied=%v", scope, opposite, wrongKind, granted, denied)
 						}
 					}
@@ -4297,7 +4297,7 @@ func TestShowSettingsCatalogSelectorsProjectionAndAuthorization(t *testing.T) {
 	if err != nil || !handled || filtered.RowCount() != 6 || !reflect.DeepEqual(filtered.Columns, []string{"name"}) {
 		t.Fatalf("filtered SHOW SETTINGS = %#v handled=%v err=%v", filtered, handled, err)
 	}
-	validated, err := server.executeQuery(&connState{database: "gql"}, `SHOW SETTINGS YIELD name, value WHERE name STARTS WITH 'db.checkpoint' CALL dbms.checkConfigValue(name, value) YIELD valid, message RETURN name, value, valid, message ORDER BY name`, nil)
+	validated, err := server.executeQuery(&connState{database: "neo4j"}, `SHOW SETTINGS YIELD name, value WHERE name STARTS WITH 'db.checkpoint' CALL dbms.checkConfigValue(name, value) YIELD valid, message RETURN name, value, valid, message ORDER BY name`, nil)
 	if err != nil || validated.RowCount() != 6 || !reflect.DeepEqual(validated.Columns, []string{"name", "value", "valid", "message"}) {
 		t.Fatalf("SHOW SETTINGS config-validation continuation = %#v err=%v", validated, err)
 	}
@@ -4306,7 +4306,7 @@ func TestShowSettingsCatalogSelectorsProjectionAndAuthorization(t *testing.T) {
 			t.Errorf("current setting failed config validation: %#v", row)
 		}
 	}
-	emptyValidation, err := server.executeQuery(&connState{database: "gql"}, `SHOW SETTINGS YIELD name, value WHERE name = 'not-a-setting' CALL dbms.checkConfigValue(name, value) YIELD valid RETURN name, valid`, nil)
+	emptyValidation, err := server.executeQuery(&connState{database: "neo4j"}, `SHOW SETTINGS YIELD name, value WHERE name = 'not-a-setting' CALL dbms.checkConfigValue(name, value) YIELD valid RETURN name, valid`, nil)
 	if err != nil || emptyValidation.RowCount() != 0 {
 		t.Fatalf("empty SHOW SETTINGS validation input = %#v err=%v", emptyValidation, err)
 	}
@@ -4319,7 +4319,7 @@ func TestShowSettingsCatalogSelectorsProjectionAndAuthorization(t *testing.T) {
 		users:          map[string]User{"alice": {Roles: []string{"viewer"}}},
 		rolePrivileges: map[string][]Privilege{"viewer": {}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"viewer"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"viewer"}, database: "neo4j"}
 	if err := secured.authorizeQuery(requester, "SHOW SETTINGS"); err == nil {
 		t.Fatal("SHOW SETTINGS bypassed SHOW SETTING authorization")
 	}
@@ -4488,11 +4488,11 @@ func TestAggregatePrivilegesDoNotCrossSecurityDomains(t *testing.T) {
 		},
 		rolePrivileges: map[string][]Privilege{
 			"dbms_only":  {{Effect: "GRANT", Scope: "DBMS", Action: "ALL DBMS PRIVILEGES"}},
-			"graph_only": {{Effect: "GRANT", Scope: "GRAPH", Graph: "gql", Action: "ALL GRAPH PRIVILEGES"}},
+			"graph_only": {{Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "ALL GRAPH PRIVILEGES"}},
 		},
 	}
-	dbmsUser := &connState{principal: "admin", roles: []string{"dbms_only"}, database: "gql"}
-	graphUser := &connState{principal: "app", roles: []string{"graph_only"}, database: "gql"}
+	dbmsUser := &connState{principal: "admin", roles: []string{"dbms_only"}, database: "neo4j"}
+	graphUser := &connState{principal: "app", roles: []string{"graph_only"}, database: "neo4j"}
 
 	if err := server.authorizeQuery(dbmsUser, `SHOW DATABASES`); err != nil {
 		t.Fatalf("ALL DBMS PRIVILEGES did not authorize SHOW DATABASES: %v", err)
@@ -4500,8 +4500,8 @@ func TestAggregatePrivilegesDoNotCrossSecurityDomains(t *testing.T) {
 	for _, query := range []string{
 		`MATCH (n:Existing) RETURN n.value`,
 		`CREATE (:Existing)`,
-		`START DATABASE gql`,
-		`STOP DATABASE gql`,
+		`START DATABASE neo4j`,
+		`STOP DATABASE neo4j`,
 	} {
 		if err := server.authorizeQuery(dbmsUser, query); err == nil {
 			t.Errorf("ALL DBMS PRIVILEGES authorized graph query %q", query)
@@ -4510,7 +4510,7 @@ func TestAggregatePrivilegesDoNotCrossSecurityDomains(t *testing.T) {
 	if err := server.authorizeQuery(graphUser, `MATCH (n:Existing) RETURN n.value`); err != nil {
 		t.Fatalf("ALL GRAPH PRIVILEGES did not authorize graph read: %v", err)
 	}
-	for _, query := range []string{`SHOW DATABASES`, `START DATABASE gql`, `STOP DATABASE gql`} {
+	for _, query := range []string{`SHOW DATABASES`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
 		if err := server.authorizeQuery(graphUser, query); err == nil {
 			t.Errorf("ALL GRAPH PRIVILEGES authorized non-graph command %q", query)
 		}
@@ -4526,12 +4526,12 @@ func TestBoltAggregatePrivilegesStayWithinTheirDomains(t *testing.T) {
 	if _, err := database.Query(`CREATE (:Existing {value: 1})`); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"dbms-only":  {Password: "secret", Roles: []string{"dbms_only"}},
 		"graph-only": {Password: "secret", Roles: []string{"graph_only"}},
 	})
 	server.rolePrivileges["dbms_only"] = []Privilege{{Effect: "GRANT", Scope: "DBMS", Action: "ALL DBMS PRIVILEGES"}}
-	server.rolePrivileges["graph_only"] = []Privilege{{Effect: "GRANT", Scope: "GRAPH", Graph: "gql", Action: "ALL GRAPH PRIVILEGES"}}
+	server.rolePrivileges["graph_only"] = []Privilege{{Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "ALL GRAPH PRIVILEGES"}}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -4549,7 +4549,7 @@ func TestBoltAggregatePrivilegesStayWithinTheirDomains(t *testing.T) {
 		if err := driver.VerifyConnectivity(); err != nil {
 			t.Fatalf("verify %s Bolt driver: %v", username, err)
 		}
-		return driver, driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		return driver, driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	}
 	consume := func(session neo4j.Session, query string) error {
 		t.Helper()
@@ -4564,7 +4564,7 @@ func TestBoltAggregatePrivilegesStayWithinTheirDomains(t *testing.T) {
 	if err := consume(dbmsSession, `SHOW DATABASES`); err != nil {
 		t.Fatalf("DBMS aggregate rejected SHOW DATABASES over Bolt: %v", err)
 	}
-	for _, query := range []string{`MATCH (n:Existing) RETURN n.value`, `CREATE (:Existing)`, `START DATABASE gql`, `STOP DATABASE gql`} {
+	for _, query := range []string{`MATCH (n:Existing) RETURN n.value`, `CREATE (:Existing)`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
 		err := consume(dbmsSession, query)
 		neoErr, ok := err.(*neo4j.Neo4jError)
 		if !ok || neoErr.Code != "Neo.ClientError.Security.Forbidden" {
@@ -4576,7 +4576,7 @@ func TestBoltAggregatePrivilegesStayWithinTheirDomains(t *testing.T) {
 	if err := consume(graphSession, `MATCH (n:Existing) RETURN n.value`); err != nil {
 		t.Fatalf("graph aggregate rejected graph read over Bolt: %v", err)
 	}
-	for _, query := range []string{`SHOW DATABASES`, `START DATABASE gql`, `STOP DATABASE gql`} {
+	for _, query := range []string{`SHOW DATABASES`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
 		err = consume(graphSession, query)
 		neoErr, ok := err.(*neo4j.Neo4jError)
 		if !ok || neoErr.Code != "Neo.ClientError.Security.Forbidden" {
@@ -4590,10 +4590,10 @@ func TestAliasManagementPrivilegeScopeDistinguishesLocalAndRemote(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.CreateRemoteAlias("remote", "gql", "bolt+s://127.0.0.1:7687", "service", "secret"); err != nil {
+	if err := manager.CreateRemoteAlias("remote", "neo4j", "bolt+s://127.0.0.1:7687", "service", "secret"); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.CreateAlias("local", "gql"); err != nil {
+	if err := manager.CreateAlias("local", "neo4j"); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -4602,14 +4602,14 @@ func TestAliasManagementPrivilegeScopeDistinguishesLocalAndRemote(t *testing.T) 
 		replace      bool
 		replaceLocal bool
 	}{
-		{name: "create local", query: "CREATE ALIAS local FOR DATABASE gql"},
-		{name: "create remote", query: "CREATE ALIAS another FOR DATABASE gql AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", remote: true},
-		{name: "replace local", query: "CREATE OR REPLACE ALIAS local FOR DATABASE gql", replace: true, replaceLocal: true},
-		{name: "replace remote", query: "CREATE OR REPLACE ALIAS remote FOR DATABASE gql AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", remote: true, replace: true},
-		{name: "replace local with remote", query: "CREATE OR REPLACE ALIAS local FOR DATABASE gql AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", remote: true, replace: true, replaceLocal: true},
-		{name: "replace local with remote using OIDC", query: "CREATE OR REPLACE ALIAS local FOR DATABASE gql AT 'bolt+s://127.0.0.1:7687' OIDC CREDENTIAL FORWARDING", remote: true, replace: true, replaceLocal: true},
-		{name: "alter local", query: "ALTER ALIAS local SET DATABASE TARGET gql"},
-		{name: "alter remote", query: "ALTER ALIAS remote SET DATABASE TARGET gql", remote: true},
+		{name: "create local", query: "CREATE ALIAS local FOR DATABASE neo4j"},
+		{name: "create remote", query: "CREATE ALIAS another FOR DATABASE neo4j AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", remote: true},
+		{name: "replace local", query: "CREATE OR REPLACE ALIAS local FOR DATABASE neo4j", replace: true, replaceLocal: true},
+		{name: "replace remote", query: "CREATE OR REPLACE ALIAS remote FOR DATABASE neo4j AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", remote: true, replace: true},
+		{name: "replace local with remote", query: "CREATE OR REPLACE ALIAS local FOR DATABASE neo4j AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", remote: true, replace: true, replaceLocal: true},
+		{name: "replace local with remote using OIDC", query: "CREATE OR REPLACE ALIAS local FOR DATABASE neo4j AT 'bolt+s://127.0.0.1:7687' OIDC CREDENTIAL FORWARDING", remote: true, replace: true, replaceLocal: true},
+		{name: "alter local", query: "ALTER ALIAS local SET DATABASE TARGET neo4j"},
+		{name: "alter remote", query: "ALTER ALIAS remote SET DATABASE TARGET neo4j", remote: true},
 		{name: "drop local", query: "DROP ALIAS local"},
 		{name: "drop remote", query: "DROP ALIAS remote", remote: true},
 	}
@@ -4653,10 +4653,10 @@ func TestAliasAuthorizationUsesAliasKindThroughAdminPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.CreateAlias("local", "gql"); err != nil {
+	if err := manager.CreateAlias("local", "neo4j"); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.CreateRemoteAlias("remote", "gql", "bolt+s://127.0.0.1:7687", "service", "secret"); err != nil {
+	if err := manager.CreateRemoteAlias("remote", "neo4j", "bolt+s://127.0.0.1:7687", "service", "secret"); err != nil {
 		t.Fatal(err)
 	}
 	server := &Server{
@@ -4680,18 +4680,18 @@ func TestAliasAuthorizationUsesAliasKindThroughAdminPath(t *testing.T) {
 		name, query, principal string
 		wantAllowed            bool
 	}{
-		{name: "database management denied for local create", query: "CREATE ALIAS another FOR DATABASE gql", principal: "db_manager"},
-		{name: "alias management permits local create", query: "CREATE ALIAS another FOR DATABASE gql", principal: "alias_manager", wantAllowed: true},
-		{name: "specific grant permits local create", query: "CREATE ALIAS another FOR DATABASE gql", principal: "local_creator", wantAllowed: true},
-		{name: "database management permits remote create", query: "CREATE ALIAS another FOR DATABASE gql AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", principal: "db_manager", wantAllowed: true},
-		{name: "explicit deny overrides remote create aggregate", query: "CREATE ALIAS another FOR DATABASE gql AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", principal: "db_manager_denied"},
-		{name: "database management denied for local alter", query: "ALTER ALIAS local SET DATABASE TARGET gql", principal: "db_manager"},
-		{name: "database management permits remote alter", query: "ALTER ALIAS remote SET DATABASE TARGET gql", principal: "db_manager", wantAllowed: true},
+		{name: "database management denied for local create", query: "CREATE ALIAS another FOR DATABASE neo4j", principal: "db_manager"},
+		{name: "alias management permits local create", query: "CREATE ALIAS another FOR DATABASE neo4j", principal: "alias_manager", wantAllowed: true},
+		{name: "specific grant permits local create", query: "CREATE ALIAS another FOR DATABASE neo4j", principal: "local_creator", wantAllowed: true},
+		{name: "database management permits remote create", query: "CREATE ALIAS another FOR DATABASE neo4j AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", principal: "db_manager", wantAllowed: true},
+		{name: "explicit deny overrides remote create aggregate", query: "CREATE ALIAS another FOR DATABASE neo4j AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", principal: "db_manager_denied"},
+		{name: "database management denied for local alter", query: "ALTER ALIAS local SET DATABASE TARGET neo4j", principal: "db_manager"},
+		{name: "database management permits remote alter", query: "ALTER ALIAS remote SET DATABASE TARGET neo4j", principal: "db_manager", wantAllowed: true},
 		{name: "database management denied for local drop", query: "DROP ALIAS local", principal: "db_manager"},
 		{name: "database management permits remote drop", query: "DROP ALIAS remote", principal: "db_manager", wantAllowed: true},
 		{name: "explicit deny overrides remote drop aggregate", query: "DROP ALIAS remote", principal: "db_manager_drop_denied"},
-		{name: "remote replacement of local requires alias management", query: "CREATE OR REPLACE ALIAS local FOR DATABASE gql AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", principal: "db_manager"},
-		{name: "remote replacement of remote accepts database management", query: "CREATE OR REPLACE ALIAS remote FOR DATABASE gql AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", principal: "db_manager", wantAllowed: true},
+		{name: "remote replacement of local requires alias management", query: "CREATE OR REPLACE ALIAS local FOR DATABASE neo4j AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", principal: "db_manager"},
+		{name: "remote replacement of remote accepts database management", query: "CREATE OR REPLACE ALIAS remote FOR DATABASE neo4j AT 'bolt+s://127.0.0.1:7687' USER service PASSWORD 'secret'", principal: "db_manager", wantAllowed: true},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -4722,7 +4722,7 @@ func TestSetPropertyPrivilegeCoversRemoveProperty(t *testing.T) {
 func TestMergePrivilegeInheritanceAndDenyRejection(t *testing.T) {
 	server := &Server{
 		rolePrivileges: map[string][]Privilege{"merge_writer": {{
-			Effect: "GRANT", Scope: "GRAPH", Graph: "gql", Action: "MERGE",
+			Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "MERGE",
 			EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"},
 		}}},
 	}
@@ -4739,7 +4739,7 @@ func TestMergePrivilegeInheritanceAndDenyRejection(t *testing.T) {
 		{privilegeRequirement{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "Company"}, false},
 	}
 	for _, check := range checks {
-		granted, denied := server.rolePrivilegeFlagsFor([]string{"merge_writer"}, "gql", check.requirement)
+		granted, denied := server.rolePrivilegeFlagsFor([]string{"merge_writer"}, "neo4j", check.requirement)
 		if granted != check.want || denied {
 			t.Errorf("MERGE privilege for %#v = granted:%v denied:%v; want granted:%v denied:false", check.requirement, granted, denied, check.want)
 		}
@@ -4761,7 +4761,7 @@ func TestMergePrivilegeInheritanceAndDenyRejection(t *testing.T) {
 	if len(wantRequirements) != 0 {
 		t.Errorf("MERGE requirements missing component/property checks: %#v; got %#v", wantRequirements, requirements)
 	}
-	if _, handled, err := server.changePrivilege("DENY", "MERGE {*} ", "GRAPH", "gql", "", "", "merge_writer"); !handled || err == nil {
+	if _, handled, err := server.changePrivilege("DENY", "MERGE {*} ", "GRAPH", "neo4j", "", "", "merge_writer"); !handled || err == nil {
 		t.Fatalf("DENY MERGE handled=%v err=%v; want explicit rejection", handled, err)
 	}
 }
@@ -4780,7 +4780,7 @@ func TestPrivilegeActionsRejectInvalidScopes(t *testing.T) {
 		{"EXECUTE PROCEDURE dbms.listConfig", "DATABASE"},
 		{"LOAD", "DBMS"},
 	} {
-		_, handled, err := server.changePrivilege("GRANT", test.action, test.scope, "gql", "", "", "reader")
+		_, handled, err := server.changePrivilege("GRANT", test.action, test.scope, "neo4j", "", "", "reader")
 		if !handled || err == nil {
 			t.Errorf("GRANT %s ON %s handled=%v err=%v; want invalid-scope rejection", test.action, test.scope, handled, err)
 		}
@@ -4795,7 +4795,7 @@ func TestPrivilegeActionsRejectInvalidScopes(t *testing.T) {
 		{"ALTER DATABASE", "DBMS"},
 		{"EXECUTE PROCEDURE dbms.listConfig", "DBMS"},
 	} {
-		_, handled, err := server.changePrivilege("GRANT", test.action, test.scope, "gql", "", "", "reader")
+		_, handled, err := server.changePrivilege("GRANT", test.action, test.scope, "neo4j", "", "", "reader")
 		if !handled || err != nil {
 			t.Errorf("GRANT %s ON %s handled=%v err=%v; want valid scope", test.action, test.scope, handled, err)
 		}
@@ -4845,11 +4845,11 @@ func TestGraphTypeAuthorizationRequiresNameManagementOnlyForNewTokens(t *testing
 		db:    database,
 		users: map[string]User{"alice": {Roles: []string{"schema_operator"}}},
 		rolePrivileges: map[string][]Privilege{"schema_operator": {
-			{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "CREATE CONSTRAINT"},
-			{Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "DROP CONSTRAINT"},
+			{Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "CREATE CONSTRAINT"},
+			{Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "DROP CONSTRAINT"},
 		}},
 	}
-	connection := &connState{principal: "alice", roles: []string{"schema_operator"}, database: "gql"}
+	connection := &connState{principal: "alice", roles: []string{"schema_operator"}, database: "neo4j"}
 	existingTokens := `ALTER CURRENT GRAPH TYPE SET { (:Person => {name :: STRING}), (:Person)-[:KNOWS => {since :: INTEGER}]->(:Person) }`
 	if err := server.authorizeQuery(connection, existingTokens); err != nil {
 		t.Fatalf("known-token graph type required NAME MANAGEMENT: %v", err)
@@ -4859,7 +4859,7 @@ func TestGraphTypeAuthorizationRequiresNameManagementOnlyForNewTokens(t *testing
 		t.Fatalf("graph type introducing a label without NAME MANAGEMENT error = %v", err)
 	}
 	server.rolePrivileges["schema_operator"] = append(server.rolePrivileges["schema_operator"], Privilege{
-		Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "NAME MANAGEMENT",
+		Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "NAME MANAGEMENT",
 	})
 	if err := server.authorizeQuery(connection, newToken); err != nil {
 		t.Fatalf("NAME MANAGEMENT grant did not authorize the new graph-type label: %v", err)

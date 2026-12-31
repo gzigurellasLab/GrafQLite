@@ -16,8 +16,8 @@ func TestSchemaCommandsNeedAPrivilegeInEverySpelling(t *testing.T) {
 	}
 	defer database.Close()
 	server := NewServerWithAuth(database, "test", "neo4j", "password")
-	admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "gql"}
-	reader := &connState{principal: "lowpriv", database: "gql"}
+	admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "neo4j"}
+	reader := &connState{principal: "lowpriv", database: "neo4j"}
 	run := func(cs *connState, query string) (*cypher.Result, error) {
 		params := cypher.Params{}
 		if err := server.authorizeQueryWithParams(cs, query, params); err != nil {

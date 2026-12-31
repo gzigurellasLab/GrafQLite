@@ -13,7 +13,7 @@ func TestBoltFailureGQLMetadata(t *testing.T) {
 	}{
 		{"other validation failure", "Neo.ClientError.Schema.ConstraintValidationFailed", "graph type violation: value violates closed type", "50N42", "unexpected error."},
 		{"security forbidden", "Neo.ClientError.Security.Forbidden", "access denied", "42NFF", "permission/access denied."},
-		{"admin operation", "Neo.ClientError.Statement.ArgumentError", "Could not deallocate server(s) 'local'. Can't move databases with only one primary: [gql].", "51N41", "admin operation failed."},
+		{"admin operation", "Neo.ClientError.Statement.ArgumentError", "Could not deallocate server(s) 'local'. Can't move databases with only one primary: [neo4j].", "51N41", "admin operation failed."},
 		{"duration field overflow", "Neo.ClientError.Statement.ArgumentError", "cypher: invalid value for duration, will cause overflow", "22015", "interval field overflow"},
 	}
 	for _, test := range tests {
@@ -44,7 +44,7 @@ func TestBoltSyntaxErrorUsesNeo4jGQLStatus(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	got := runForError(t, driver, "gql", "RETURN )")
+	got := runForError(t, driver, "neo4j", "RETURN )")
 	if got.Code != "Neo.ClientError.Statement.SyntaxError" || got.GqlStatus != "42001" ||
 		got.GqlStatusDescription != "error: syntax error or access rule violation - invalid syntax" {
 		t.Fatalf("Bolt syntax error = (code=%q, status=%q, description=%q)", got.Code, got.GqlStatus, got.GqlStatusDescription)
@@ -100,7 +100,7 @@ func TestBoltArithmeticFailureUsesDataExceptionStatus(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	got := runForError(t, driver, "gql", "RETURN 1 / 0")
+	got := runForError(t, driver, "neo4j", "RETURN 1 / 0")
 	if got.Code != "Neo.ClientError.Statement.ArithmeticError" || got.GqlStatus != "22012" ||
 		got.GqlStatusDescription != "error: data exception - division by zero" || !strings.HasSuffix(got.Error(), "(/ by zero)") {
 		t.Fatalf("Bolt arithmetic error = (code=%q, status=%q, description=%q)", got.Code, got.GqlStatus, got.GqlStatusDescription)
@@ -167,7 +167,7 @@ func TestHandshakeWithManifest(t *testing.T) {
 
 func TestRouteOfBolt43(t *testing.T) {
 	server := newProtocolServer(t)
-	for minor, database := range map[byte]any{3: "gql", 4: map[string]any{"db": "gql"}} {
+	for minor, database := range map[byte]any{3: "neo4j", 4: map[string]any{"db": "neo4j"}} {
 		client := connectBoltVersion(t, server, boltVersion{4, minor})
 		client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1", "scheme": "none"})
 		answer := client.expect(msgSuccess, msgRoute, map[string]any{}, []any{}, database)
@@ -196,8 +196,8 @@ func TestServerNamesTheHomeDatabase(t *testing.T) {
 	client := connectBolt(t, server, 8)
 	client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1"})
 	client.expect(msgSuccess, msgLogon, map[string]any{"scheme": "none"})
-	all, named := map[string]any{"n": int64(-1)}, map[string]any{"db": "gql"}
-	if answer := client.run(msgSuccess, "RETURN 1"); answer.meta["db"] != "gql" {
+	all, named := map[string]any{"n": int64(-1)}, map[string]any{"db": "neo4j"}
+	if answer := client.run(msgSuccess, "RETURN 1"); answer.meta["db"] != "neo4j" {
 		t.Errorf("RUN without a database: %v", answer.meta)
 	}
 	client.expect(msgSuccess, msgPullAll, all)
@@ -205,7 +205,7 @@ func TestServerNamesTheHomeDatabase(t *testing.T) {
 		t.Errorf("RUN with a database: %v", answer.meta)
 	}
 	client.expect(msgSuccess, msgPullAll, all)
-	if answer := client.expect(msgSuccess, msgBegin, map[string]any{}); answer.meta["db"] != "gql" {
+	if answer := client.expect(msgSuccess, msgBegin, map[string]any{}); answer.meta["db"] != "neo4j" {
 		t.Errorf("BEGIN without a database: %v", answer.meta)
 	}
 	if answer := client.run(msgSuccess, "RETURN 1"); answer.meta["db"] != nil {

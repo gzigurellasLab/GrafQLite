@@ -533,7 +533,7 @@ transaction. Users may terminate their own connections, while terminating
 another user's connection requires the matching `TERMINATE TRANSACTION`
 privilege. A multi-database Bolt catalog is available with
 `gql serve-root <directory>`; each managed database is an independent native
-`.gqlite` file under the root's hidden `.databases/` directory, and `gql` is
+`.gqlite` file under the root's hidden `.databases/` directory, and `neo4j` is
 created as the default. Existing directory-backed databases remain readable in
 place for compatibility. `CREATE DATABASE name` and `DROP DATABASE name` are
 available on the catalog server; dropped files or legacy directories are moved

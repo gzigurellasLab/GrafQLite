@@ -221,15 +221,8 @@ func (s *Server) hasGraphReadGrant(cs *connState, graphName string, requirements
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
 
-	homeGraph := "gql"
+	homeGraph := s.homeGraphLocked(cs.principal)
 	if s.manager != nil {
-		homeGraph = s.manager.DefaultName()
-	}
-	if user, ok := s.users[cs.principal]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
-		homeGraph = user.HomeDatabase
-	}
-	if s.manager != nil {
-		homeGraph = s.manager.CanonicalName(homeGraph)
 		graphName = s.manager.CanonicalName(graphName)
 	}
 
@@ -471,7 +464,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 					database = req.Element
 				}
 				if database == "" {
-					database = "gql"
+					database = cypher.DefaultDatabaseName
 				}
 				granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database, req)
 				if req.Scope == "DATABASE" && databaseManagementPrivilegeCanBeDBMSScoped(req.Action) {
@@ -514,7 +507,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			// is dispatched by the administrative query adapter.
 			database := strings.TrimSpace(cs.database)
 			if database == "" {
-				database = "gql"
+				database = cypher.DefaultDatabaseName
 			}
 			if s.manager != nil {
 				database = s.manager.CanonicalName(database)
@@ -578,7 +571,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	if !adminPrivilegeAuthorized && !(showAdminContinuation && len(queryPrivilegeRequirements(parsed, query, params)) == 0) {
 		database := strings.TrimSpace(cs.database)
 		if database == "" {
-			database = "gql"
+			database = cypher.DefaultDatabaseName
 		}
 		if useDatabase, selected, useErr := cypher.ResolveUseDatabase(parsed, params); useErr != nil {
 			return useErr
@@ -614,7 +607,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		delete(params, cypher.WriteAccessFilterParam)
 		graphName := strings.TrimSpace(cs.database)
 		if graphName == "" {
-			graphName = "gql"
+			graphName = cypher.DefaultDatabaseName
 		}
 		if useName, selected, err := cypher.ResolveUseDatabase(parsed, params); err == nil && selected {
 			graphName = useName
@@ -650,7 +643,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	} else if len(queryPrivilegeRequirements(parsed, query, params)) > 0 && !hasReadRole(cs) && !explicit && !adminPrivilegeAuthorized {
 		graphName := strings.TrimSpace(cs.database)
 		if graphName == "" {
-			graphName = "gql"
+			graphName = cypher.DefaultDatabaseName
 		}
 		if useName, selected, useErr := cypher.ResolveUseDatabase(parsed, params); useErr == nil && selected {
 			graphName = useName
@@ -1070,7 +1063,7 @@ func (s *Server) databaseNameVisibleTo(cs *connState, database string) bool {
 }
 
 func (s *Server) databaseAccessDenied(cs *connState, database string) error {
-	exists := strings.EqualFold(strings.TrimSpace(database), "gql") && s.db != nil
+	exists := cypher.IsDefaultDatabaseName(strings.TrimSpace(database)) && s.db != nil
 	if s.manager != nil {
 		exists = s.manager.HasDatabase(database) || s.manager.IsRemoteAlias(database)
 	}
@@ -1468,16 +1461,7 @@ func privilegeEndpointNodeBindings(g *graph.Graph, entity any, variable, startVa
 func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, params cypher.Params) (cypher.EntityPropertyAccessFilter, error) {
 	writeTracker, _ := params[cypher.EntityPropertyWriteTrackerParam].(*cypher.EntityPropertyWriteTracker)
 	s.usersMu.RLock()
-	homeGraph := "gql"
-	if s.manager != nil {
-		homeGraph = s.manager.DefaultName()
-	}
-	if user, ok := s.users[cs.principal]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
-		homeGraph = user.HomeDatabase
-	}
-	if s.manager != nil {
-		homeGraph = s.manager.CanonicalName(homeGraph)
-	}
+	homeGraph := s.homeGraphLocked(cs.principal)
 	var privileges []Privilege
 	for _, role := range cs.roles {
 		privileges = append(privileges, s.rolePrivileges[strings.ToLower(role)]...)
@@ -1680,16 +1664,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 
 func (s *Server) entityAccessFilter(cs *connState, graphName string, params cypher.Params) (cypher.EntityAccessFilter, error) {
 	s.usersMu.RLock()
-	homeGraph := "gql"
-	if s.manager != nil {
-		homeGraph = s.manager.DefaultName()
-	}
-	if user, ok := s.users[cs.principal]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
-		homeGraph = user.HomeDatabase
-	}
-	if s.manager != nil {
-		homeGraph = s.manager.CanonicalName(homeGraph)
-	}
+	homeGraph := s.homeGraphLocked(cs.principal)
 	var privileges []Privilege
 	for _, role := range cs.roles {
 		privileges = append(privileges, s.rolePrivileges[strings.ToLower(role)]...)
@@ -2210,7 +2185,7 @@ func graphTypeAdminPrivilegeRequirements(query string, needsNameManagement, need
 func (s *Server) privilegeDecision(cs *connState, q *cypher.Query, query string, params cypher.Params) (bool, bool) {
 	graphName := strings.TrimSpace(cs.database)
 	if graphName == "" {
-		graphName = "gql"
+		graphName = cypher.DefaultDatabaseName
 	}
 	if useName, selected, err := cypher.ResolveUseDatabase(q, params); err == nil && selected {
 		graphName = useName
@@ -2272,15 +2247,8 @@ func (s *Server) hasEntityScopedTraversalDeny(cs *connState, graphName string, r
 	}
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
-	homeGraph := "gql"
+	homeGraph := s.homeGraphLocked(cs.principal)
 	if s.manager != nil {
-		homeGraph = s.manager.DefaultName()
-	}
-	if user, ok := s.users[cs.principal]; ok && strings.TrimSpace(user.HomeDatabase) != "" {
-		homeGraph = user.HomeDatabase
-	}
-	if s.manager != nil {
-		homeGraph = s.manager.CanonicalName(homeGraph)
 		graphName = s.manager.CanonicalName(graphName)
 	}
 	roles := append([]string(nil), cs.roles...)
@@ -2882,7 +2850,7 @@ func (s *Server) authorizationDatabase(cs *connState, q *cypher.Query, params cy
 				return nil, false
 			}
 			d, err = s.manager.Get(useName)
-		} else if !strings.EqualFold(useName, "gql") {
+		} else if !cypher.IsDefaultDatabaseName(useName) {
 			return nil, false
 		}
 	}
@@ -5373,15 +5341,8 @@ func (s *Server) clearBoltImpersonation(cs *connState) {
 func (s *Server) rolePrivilegeFlagsForUser(roles []string, principal, graphName string, requirement privilegeRequirement) (bool, bool) {
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
-	homeGraph := "gql"
+	homeGraph := s.homeGraphLocked(principal)
 	if s.manager != nil {
-		homeGraph = s.manager.DefaultName()
-	}
-	if user, ok := s.users[principal]; ok && user.HomeDatabase != "" {
-		homeGraph = user.HomeDatabase
-	}
-	if s.manager != nil {
-		homeGraph = s.manager.CanonicalName(homeGraph)
 		graphName = s.manager.CanonicalName(graphName)
 	}
 	var granted, denied bool
@@ -5439,7 +5400,7 @@ func (s *Server) rolePrivilegeFlagsForUser(roles []string, principal, graphName 
 }
 
 func privilegeGraphCovers(selector, graphName string) bool {
-	return privilegeGraphCoversForHome(selector, graphName, "gql")
+	return privilegeGraphCoversForHome(selector, graphName, cypher.DefaultDatabaseName)
 }
 
 func privilegeGraphCoversForHome(selector, graphName, homeGraph string) bool {
@@ -5709,7 +5670,7 @@ func (s *Server) authorizeEditorTokens(cs *connState, q *cypher.Query, source st
 	if useName, selected, resolveErr := cypher.ResolveUseDatabase(q, params); resolveErr == nil && selected {
 		if s.manager != nil {
 			d, err = s.manager.Get(useName)
-		} else if !strings.EqualFold(useName, "gql") {
+		} else if !cypher.IsDefaultDatabaseName(useName) {
 			return fmt.Errorf("database %q does not exist", useName)
 		}
 	}

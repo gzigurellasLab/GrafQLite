@@ -100,7 +100,7 @@ func TestRelationshipConstraintGQLErrorsMatchNeo4jEnterprise(t *testing.T) {
 		}
 	}
 	defer cleanup(neoDriver, "neo4j")
-	defer cleanup(localDriver, "gql")
+	defer cleanup(localDriver, "neo4j")
 
 	run := func(driver neo4j.Driver, dbName, query string) error {
 		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: dbName})
@@ -116,7 +116,7 @@ func TestRelationshipConstraintGQLErrorsMatchNeo4jEnterprise(t *testing.T) {
 		for _, endpoint := range []struct {
 			name, database string
 			driver         neo4j.Driver
-		}{{"Neo4j", "neo4j", neoDriver}, {"GrafQLite single-file", "gql", localDriver}} {
+		}{{"Neo4j", "neo4j", neoDriver}, {"GrafQLite single-file", "neo4j", localDriver}} {
 			if err := run(endpoint.driver, endpoint.database, query); err != nil {
 				t.Fatalf("create %s parity constraint %d: %v", endpoint.name, index, err)
 			}
@@ -136,7 +136,7 @@ func TestRelationshipConstraintGQLErrorsMatchNeo4jEnterprise(t *testing.T) {
 		for _, endpoint := range []struct {
 			database string
 			driver   neo4j.Driver
-		}{{"neo4j", neoDriver}, {"gql", localDriver}} {
+		}{{"neo4j", neoDriver}, {"neo4j", localDriver}} {
 			if err := run(endpoint.driver, endpoint.database, query); err != nil {
 				t.Fatalf("seed %s: %v", endpoint.database, err)
 			}
@@ -159,7 +159,7 @@ func TestRelationshipConstraintGQLErrorsMatchNeo4jEnterprise(t *testing.T) {
 	}
 	for _, test := range failures {
 		neoErr := runForError(t, neoDriver, "neo4j", test.query)
-		localErr := runForError(t, localDriver, "gql", test.query)
+		localErr := runForError(t, localDriver, "neo4j", test.query)
 		if neoErr.Code != localErr.Code || neoErr.GqlStatus != localErr.GqlStatus {
 			t.Errorf("%s error code/status: Neo4j=(%s,%s: %v) GrafQLite=(%s,%s: %v)", test.name, neoErr.Code, neoErr.GqlStatus, neoErr, localErr.Code, localErr.GqlStatus, localErr)
 		}
@@ -180,7 +180,7 @@ func TestRelationshipConstraintGQLErrorsMatchNeo4jEnterprise(t *testing.T) {
 	}
 	for _, test := range creationFailures {
 		neoErr := runForError(t, neoDriver, "neo4j", test.query)
-		localErr := runForError(t, localDriver, "gql", test.query)
+		localErr := runForError(t, localDriver, "neo4j", test.query)
 		if neoErr.Code != localErr.Code || neoErr.GqlStatus != localErr.GqlStatus {
 			t.Errorf("%s error code/status: Neo4j=(%s,%s) GrafQLite=(%s,%s)", test.name, neoErr.Code, neoErr.GqlStatus, localErr.Code, localErr.GqlStatus)
 		}
@@ -208,7 +208,7 @@ func TestRelationshipConstraintGQLErrorsMatchNeo4jEnterprise(t *testing.T) {
 	}
 	for _, test := range vectorConfigurationFailures {
 		neoErr := runForError(t, neoDriver, "neo4j", test.query)
-		localErr := runForErrorOrNil(t, localDriver, "gql", test.query)
+		localErr := runForErrorOrNil(t, localDriver, "neo4j", test.query)
 		if localErr == nil {
 			t.Errorf("%s was rejected by Neo4j (%s, %s) but unexpectedly succeeded locally", test.name, neoErr.Code, neoErr.GqlStatus)
 			continue

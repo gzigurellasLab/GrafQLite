@@ -18,12 +18,12 @@ import (
 func TestDeprecatedListTransactionsProcedureUsesAuthorizedBoltSnapshot(t *testing.T) {
 	uri, cleanup := startAuthServer(t)
 	defer cleanup()
-	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	result, err := session.Run(`CALL dbms.listTransactions() YIELD transactionId, currentQuery, database RETURN transactionId, currentQuery, database`, nil)
@@ -34,9 +34,9 @@ func TestDeprecatedListTransactionsProcedureUsesAuthorizedBoltSnapshot(t *testin
 	if err != nil || len(records) != 1 {
 		t.Fatalf("dbms.listTransactions records=%#v err=%v; want current Bolt transaction", records, err)
 	}
-	if got := records[0].Values; len(got) != 3 || !strings.Contains(fmt.Sprint(got[0]), "gql-transaction-") ||
-		!strings.Contains(fmt.Sprint(got[1]), "dbms.listTransactions") || got[2] != "gql" {
-		t.Fatalf("dbms.listTransactions row=%#v; want transaction id, current query, and gql database", got)
+	if got := records[0].Values; len(got) != 3 || !strings.Contains(fmt.Sprint(got[0]), "neo4j-transaction-") ||
+		!strings.Contains(fmt.Sprint(got[1]), "dbms.listTransactions") || got[2] != "neo4j" {
+		t.Fatalf("dbms.listTransactions row=%#v; want transaction id, current query, and neo4j database", got)
 	}
 }
 
@@ -64,7 +64,7 @@ func TestDeprecatedKillTransactionAndQueryAliasesOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, test := range []struct {
 		query string
@@ -72,8 +72,8 @@ func TestDeprecatedKillTransactionAndQueryAliasesOverBolt(t *testing.T) {
 		param map[string]any
 		id    string
 	}{
-		{query: "CALL dbms.killTransaction($id)", yield: "transactionId", param: map[string]any{"id": "gql-transaction-missing"}, id: "gql-transaction-missing"},
-		{query: "CALL dbms.killTransactions($ids)", yield: "transactionId", param: map[string]any{"ids": []string{"gql-transaction-missing"}}, id: "gql-transaction-missing"},
+		{query: "CALL dbms.killTransaction($id)", yield: "transactionId", param: map[string]any{"id": "neo4j-transaction-missing"}, id: "neo4j-transaction-missing"},
+		{query: "CALL dbms.killTransactions($ids)", yield: "transactionId", param: map[string]any{"ids": []string{"neo4j-transaction-missing"}}, id: "neo4j-transaction-missing"},
 		{query: "CALL dbms.killQuery($id)", yield: "queryId", param: map[string]any{"id": "query-missing"}, id: "query-missing"},
 		{query: "CALL dbms.killQueries($ids)", yield: "queryId", param: map[string]any{"ids": []string{"query-missing"}}, id: "query-missing"},
 	} {
@@ -153,16 +153,16 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 		"viewer":   {Password: "viewer-secret", Roles: []string{"viewer_read"}},
 		"other":    {Password: "other-secret", Roles: []string{"viewer_read"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	for _, statement := range []string{
 		"CREATE ROLE impersonator",
 		"CREATE ROLE user_manager",
 		"CREATE ROLE viewer_read",
 		"GRANT IMPERSONATE (viewer) ON DBMS TO impersonator",
 		"GRANT USER MANAGEMENT ON DBMS TO user_manager",
-		"GRANT ACCESS ON DATABASE gql TO viewer_read",
-		"GRANT TRAVERSE ON GRAPH gql NODES * TO viewer_read",
-		"GRANT READ {name} ON GRAPH gql NODES * TO viewer_read",
+		"GRANT ACCESS ON DATABASE neo4j TO viewer_read",
+		"GRANT TRAVERSE ON GRAPH neo4j NODES * TO viewer_read",
+		"GRANT READ {name} ON GRAPH neo4j NODES * TO viewer_read",
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, statement, nil); err != nil || !handled {
 			t.Fatalf("admin setup %q: handled=%v err=%v", statement, handled, err)
@@ -187,7 +187,7 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	delegated := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql", ImpersonatedUser: "viewer"})
+	delegated := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j", ImpersonatedUser: "viewer"})
 	result, err := delegated.Run("SHOW CURRENT USER YIELD user RETURN user", nil)
 	if err != nil {
 		t.Fatalf("RUN as impersonated user: %v", err)
@@ -222,7 +222,7 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 	if err := delegated.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ordinary := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	ordinary := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer ordinary.Close()
 	result, err = ordinary.Run("SHOW CURRENT USER YIELD user RETURN user", nil)
 	if err != nil {
@@ -239,7 +239,7 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 	if err == nil {
 		t.Fatal("authenticated user inherited graph privileges from the impersonated target")
 	}
-	denied := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql", ImpersonatedUser: "outsider"})
+	denied := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j", ImpersonatedUser: "outsider"})
 	deniedResult, deniedErr := denied.Run("RETURN 1", nil)
 	if deniedErr == nil {
 		_, deniedErr = deniedResult.Consume()
@@ -249,7 +249,7 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 		t.Fatal("impersonation of a user outside the granted selector unexpectedly succeeded")
 	}
 
-	knownButUnlisted := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql", ImpersonatedUser: "other"})
+	knownButUnlisted := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j", ImpersonatedUser: "other"})
 	knownButUnlistedResult, knownButUnlistedErr := knownButUnlisted.Run("RETURN 1", nil)
 	if knownButUnlistedErr == nil {
 		_, knownButUnlistedErr = knownButUnlistedResult.Consume()
@@ -264,7 +264,7 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer managerDriver.Close()
-	managerAdmin := managerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	managerAdmin := managerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	managerUsers, err := managerAdmin.Run("SHOW USERS YIELD user WHERE user = 'viewer' RETURN user", nil)
 	if err != nil {
 		_ = managerAdmin.Close()
@@ -275,7 +275,7 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 	if err != nil || len(managerUsersRecords) != 1 || managerUsersRecords[0].Values[0] != "viewer" {
 		t.Fatalf("USER MANAGEMENT positive control rows=%#v err=%v", managerUsersRecords, err)
 	}
-	managerSession := managerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql", ImpersonatedUser: "viewer"})
+	managerSession := managerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j", ImpersonatedUser: "viewer"})
 	managerResult, managerErr := managerSession.Run("RETURN 1", nil)
 	if managerErr == nil {
 		_, managerErr = managerResult.Consume()
@@ -287,7 +287,7 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 	if _, handled, err := server.executeAdminQueryWithParams(admin, "GRANT IMPERSONATE (viewer) ON DBMS TO user_manager", nil); err != nil || !handled {
 		t.Fatalf("grant explicit IMPERSONATE: handled=%v err=%v", handled, err)
 	}
-	managerSession = managerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql", ImpersonatedUser: "viewer"})
+	managerSession = managerDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j", ImpersonatedUser: "viewer"})
 	managerResult, managerErr = managerSession.Run("SHOW CURRENT USER YIELD user RETURN user", nil)
 	if managerErr != nil {
 		t.Fatalf("explicit IMPERSONATE grant did not authorize Bolt impersonation: %v", managerErr)
@@ -304,9 +304,9 @@ func TestBoltTransactionMetadataLifecycleAndShow(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	owner := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	owner := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer owner.Close()
-	observer := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	observer := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer observer.Close()
 
 	initial := map[string]any{"application": "driver", "sequence": int64(1)}
@@ -486,7 +486,7 @@ func TestTransactionalSubqueryCommitsSuccessfulBatchesOverBolt(t *testing.T) {
 		t.Fatalf("persisted successful batches = %#v; want values [1, 2]", persisted)
 	}
 
-	failureSession := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	failureSession := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	failureResult, failureErr := failureSession.Run(`UNWIND [1, 0] AS x CALL (x) { CREATE (:BoltCommittedBeforeFailure {value: x}) RETURN 1 / x AS quotient } IN TRANSACTIONS OF 1 ROW RETURN quotient`, nil)
 	if failureErr == nil {
 		_, failureErr = failureResult.Consume()
@@ -500,7 +500,7 @@ func TestTransactionalSubqueryCommitsSuccessfulBatchesOverBolt(t *testing.T) {
 		t.Fatalf("Bolt failed subquery did not preserve its earlier independent commit: %#v", committedBeforeFailure)
 	}
 
-	concurrentFailureSession := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	concurrentFailureSession := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	concurrentFailureResult, concurrentFailureErr := concurrentFailureSession.Run(`UNWIND [1, 0] AS x CALL (x) { CREATE (:BoltConcurrentBatchFailure {value: x}) RETURN 1 / x AS quotient } IN 2 CONCURRENT TRANSACTIONS OF 1 ROW RETURN quotient`, nil)
 	if concurrentFailureErr == nil {
 		_, concurrentFailureErr = concurrentFailureResult.Consume()
@@ -514,7 +514,7 @@ func TestTransactionalSubqueryCommitsSuccessfulBatchesOverBolt(t *testing.T) {
 		t.Fatalf("Bolt concurrent failure commit boundary = %#v; want at most the successful value 1 and no failed value 0", concurrentCommitted)
 	}
 
-	outerFailureSession := drv.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	outerFailureSession := drv.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	outerFailureResult, outerFailureErr := outerFailureSession.Run(`UNWIND [1] AS x CALL (x) { CREATE (:BoltBatchBeforeOuterFailure {value: x}) } IN TRANSACTIONS OF 1 ROW CREATE (:BoltOuterWriteMustRollback) RETURN 1 / 0`, nil)
 	if outerFailureErr == nil {
 		_, outerFailureErr = outerFailureResult.Consume()
@@ -685,7 +685,7 @@ func TestTransactionalSubqueryRetryThenFailPreservesCommittedPrefixOverBolt(t *t
 		},
 	})
 
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	query := `UNWIND [1, 2, 3] AS x CALL (x) {
 		CREATE (:RetryThenFailBolt {x: x})
@@ -1020,9 +1020,9 @@ func TestExecuteShowTerminateTransactionsSyntaxAndProjection(t *testing.T) {
 	}
 	defer database.Close()
 	server := &Server{db: database}
-	requester := &connState{database: "gql"}
+	requester := &connState{database: "neo4j"}
 	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer-1", "username": "alice",
+		"database": "neo4j", "connectionId": "peer-1", "username": "alice",
 		"currentQuery": "CREATE (:ComposedTarget)", "queryStarted": time.Now(),
 	}}}
 	for _, query := range []string{
@@ -1072,29 +1072,29 @@ func TestExecuteShowTerminateTransactionsSyntaxAndProjection(t *testing.T) {
 	}{
 		{
 			name:       "expression can select a literal id",
-			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS 'gql-transaction-other' YIELD transactionId, message AS terminationMessage RETURN transactionId, terminationMessage",
+			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS 'neo4j-transaction-other' YIELD transactionId, message AS terminationMessage RETURN transactionId, terminationMessage",
 			wantRows:   1,
-			wantTarget: "gql-transaction-other",
+			wantTarget: "neo4j-transaction-other",
 		},
 		{
 			name:       "list expression expands ids",
-			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS [txId, 'gql-transaction-other'] YIELD transactionId, message RETURN transactionId, message",
+			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS [txId, 'neo4j-transaction-other'] YIELD transactionId, message RETURN transactionId, message",
 			wantRows:   2,
-			wantTarget: "gql-transaction-peer-1",
+			wantTarget: "neo4j-transaction-peer-1",
 		},
 		{
 			name:       "parameterized list expression expands ids",
 			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS $ids YIELD transactionId, message RETURN transactionId, message",
-			params:     cypher.Params{"ids": []any{"gql-transaction-parameter", nil}, cypher.CypherVersionParam: "25"},
+			params:     cypher.Params{"ids": []any{"neo4j-transaction-parameter", nil}, cypher.CypherVersionParam: "25"},
 			wantRows:   2,
-			wantTarget: "gql-transaction-parameter",
+			wantTarget: "neo4j-transaction-parameter",
 		},
 		{
 			name:       "Cypher 25 has one row for the null entries",
 			query:      "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS [null, txId, null] YIELD transactionId, message RETURN transactionId, message",
 			params:     cypher.Params{cypher.CypherVersionParam: "25"},
 			wantRows:   2,
-			wantTarget: "gql-transaction-peer-1",
+			wantTarget: "neo4j-transaction-peer-1",
 		},
 		{
 			name:     "Cypher 25 null is a transaction that does not exist",
@@ -1161,13 +1161,13 @@ func TestShowTerminateWithPreflightDoesNotTerminateOnInvalidScope(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer database.Close()
-	peer := &connState{database: "gql", principal: "alice"}
+	peer := &connState{database: "neo4j", principal: "alice"}
 	peer.txOpen.Store(true)
 	server := &Server{db: database, connectionStates: map[string]*connState{"peer-1": peer}}
-	requester := &connState{database: "gql", principal: "alice"}
+	requester := &connState{database: "neo4j", principal: "alice"}
 	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer-1", "username": "alice",
-		"transactionId": "gql-transaction-peer", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
+		"database": "neo4j", "connectionId": "peer-1", "username": "alice",
+		"transactionId": "neo4j-transaction-peer", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
 	}}}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId " +
 		"YIELD message UNWIND [missingVariable] AS value RETURN value"
@@ -1192,18 +1192,18 @@ func TestShowTerminateCreateContinuationExecutesAfterTermination(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	peer := &connState{database: "gql", principal: "alice"}
+	peer := &connState{database: "neo4j", principal: "alice"}
 	peer.txOpen.Store(true)
 	server := &Server{db: database, connectionStates: map[string]*connState{"peer-1": peer}}
-	requester := &connState{database: "gql", principal: "alice"}
+	requester := &connState{database: "neo4j", principal: "alice"}
 	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer-1", "username": "alice",
-		"transactionId": "gql-transaction-peer", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
+		"database": "neo4j", "connectionId": "peer-1", "username": "alice",
+		"transactionId": "neo4j-transaction-peer", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
 	}}}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS txId TERMINATE TRANSACTIONS txId " +
 		"YIELD message CREATE (:TerminateContinuationProbe {txId: txId, text: message}) RETURN txId, message"
 	result, err := server.executeQuery(requester, query, params)
-	wantID := "gql-transaction-peer-1"
+	wantID := "neo4j-transaction-peer-1"
 	if err != nil || result == nil || len(result.Rows) != 1 || result.Rows[0][0] != wantID || result.Rows[0][1] != "Transaction terminated." {
 		t.Fatalf("terminating CREATE continuation result=%#v err=%v", result, err)
 	}
@@ -1222,15 +1222,15 @@ func TestExecuteTerminateShowTransactionsComposesYieldedVariables(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer database.Close()
-	peer := &connState{database: "gql", principal: "alice"}
+	peer := &connState{database: "neo4j", principal: "alice"}
 	peer.txOpen.Store(true)
 	server := &Server{db: database, connectionStates: map[string]*connState{"peer-1": peer}}
-	requester := &connState{database: "gql"}
+	requester := &connState{database: "neo4j"}
 	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer-1", "username": "alice",
+		"database": "neo4j", "connectionId": "peer-1", "username": "alice",
 		"currentQuery": "CREATE (:ComposedReverseProbe)", "queryStarted": time.Now(),
 	}}}
-	query := "TERMINATE TRANSACTIONS 'gql-transaction-peer-1' YIELD username AS terminatedUser " +
+	query := "TERMINATE TRANSACTIONS 'neo4j-transaction-peer-1' YIELD username AS terminatedUser " +
 		"SHOW TRANSACTIONS YIELD username AS showUser, transactionId AS txId " +
 		"ORDER BY txId DESC SKIP 0 LIMIT 1 " +
 		"WHERE showUser = terminatedUser RETURN txId, showUser AS user"
@@ -1244,11 +1244,11 @@ func TestExecuteTerminateShowTransactionsComposesYieldedVariables(t *testing.T) 
 	if result.Columns[0] != "txId" || result.Columns[1] != "user" {
 		t.Fatalf("reverse composed command columns=%v, want [txId user]", result.Columns)
 	}
-	badPeer := &connState{database: "gql", principal: "alice"}
+	badPeer := &connState{database: "neo4j", principal: "alice"}
 	badPeer.txOpen.Store(true)
 	server.connectionStates["peer-2"] = badPeer
 	params["__gql.connections"] = []map[string]any{{
-		"database": "gql", "connectionId": "peer-2", "username": "alice",
+		"database": "neo4j", "connectionId": "peer-2", "username": "alice",
 		"currentQuery": "CREATE (:ComposedReverseProbe)", "queryStarted": time.Now(),
 	}}
 	invalid := strings.Replace(query, "peer-1", "peer-2", 1)
@@ -1260,14 +1260,14 @@ func TestExecuteTerminateShowTransactionsComposesYieldedVariables(t *testing.T) 
 		t.Fatal("invalid composed SHOW projection terminated its target transaction before validation")
 	}
 
-	target := &connState{database: "gql", principal: "alice"}
+	target := &connState{database: "neo4j", principal: "alice"}
 	target.txOpen.Store(true)
 	server.connectionStates["peer-3"] = target
 	params["__gql.connections"] = []map[string]any{{
-		"database": "gql", "connectionId": "peer-3", "username": "alice",
+		"database": "neo4j", "connectionId": "peer-3", "username": "alice",
 		"currentQuery": "CREATE (:ComposedReverseProbe)", "queryStarted": time.Now(),
 	}}
-	id := "'gql-transaction-peer-3'"
+	id := "'neo4j-transaction-peer-3'"
 	for _, malformed := range []string{
 		"TERMINATE TRANSACTIONS YIELD username SHOW TRANSACTIONS YIELD username RETURN username",
 		"TERMINATE TRANSACTIONS " + id + " SHOW TRANSACTIONS YIELD username RETURN username",
@@ -1307,16 +1307,16 @@ func TestExecuteShowTerminateTransactionsOrdersAndPaginatesTargets(t *testing.T)
 		{"peer-b", "query-a"},
 		{"peer-c", "query-b"},
 	} {
-		state := &connState{database: "gql", principal: "alice"}
+		state := &connState{database: "neo4j", principal: "alice"}
 		state.txOpen.Store(true)
 		connections[item.id] = state
 		rows = append(rows, map[string]any{
-			"database": "gql", "connectionId": item.id, "username": "alice",
+			"database": "neo4j", "connectionId": item.id, "username": "alice",
 			"currentQuery": item.query, "queryStarted": time.Now(),
 		})
 	}
 	server := &Server{db: database, connectionStates: connections}
-	requester := &connState{database: "gql", principal: "admin", roles: []string{"admin"}}
+	requester := &connState{database: "neo4j", principal: "admin", roles: []string{"admin"}}
 	params := cypher.Params{"__gql.connections": rows}
 	invalid := "SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText " +
 		"ORDER BY queryText ASC DESC TERMINATE TRANSACTIONS txId YIELD message RETURN txId, message"
@@ -1335,7 +1335,7 @@ func TestExecuteShowTerminateTransactionsOrdersAndPaginatesTargets(t *testing.T)
 	if err != nil {
 		t.Fatalf("composed SHOW modifiers result=%#v err=%v", result, err)
 	}
-	if len(result.Rows) != 1 || result.Rows[0][0] != "gql-transaction-peer-c" ||
+	if len(result.Rows) != 1 || result.Rows[0][0] != "neo4j-transaction-peer-c" ||
 		result.Rows[0][1] != "Transaction terminated." {
 		t.Fatalf("ORDER BY/SKIP/LIMIT/WHERE selected unexpected targets: %#v", result.Rows)
 	}
@@ -1358,18 +1358,18 @@ func TestExecuteShowShowTransactionsCarriesYieldedVariables(t *testing.T) {
 		{"peer-b", "alice"},
 		{"peer-c", "bob"},
 	} {
-		state := &connState{database: "gql", principal: item.user}
+		state := &connState{database: "neo4j", principal: item.user}
 		state.txOpen.Store(true)
 		connections[item.id] = state
 		rows = append(rows, map[string]any{
-			"database": "gql", "connectionId": item.id, "username": item.user,
+			"database": "neo4j", "connectionId": item.id, "username": item.user,
 			"currentQuery": "RETURN '" + item.id + "'", "queryStarted": time.Now(),
 		})
 	}
 	server := &Server{db: database, connectionStates: connections}
-	requester := &connState{database: "gql", principal: "alice"}
+	requester := &connState{database: "neo4j", principal: "alice"}
 	params := cypher.Params{"__gql.connections": rows}
-	query := "SHOW TRANSACTION 'gql-transaction-peer-a' " +
+	query := "SHOW TRANSACTION 'neo4j-transaction-peer-a' " +
 		"YIELD username AS originalUser, transactionId AS originalTxId ORDER BY originalTxId DESC " +
 		"SHOW TRANSACTIONS YIELD username AS newUser, transactionId AS txId " +
 		"WHERE newUser = originalUser AND txId <> originalTxId " +
@@ -1378,7 +1378,7 @@ func TestExecuteShowShowTransactionsCarriesYieldedVariables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("chained SHOW commands result=%#v err=%v", result, err)
 	}
-	if len(result.Rows) != 1 || result.Columns[0] != "txId" || result.Rows[0][0] != "gql-transaction-peer-b" || result.Rows[0][1] != "alice" {
+	if len(result.Rows) != 1 || result.Columns[0] != "txId" || result.Rows[0][0] != "neo4j-transaction-peer-b" || result.Rows[0][1] != "alice" {
 		t.Fatalf("chained SHOW commands did not preserve scope and visibility: columns=%v rows=%#v", result.Columns, result.Rows)
 	}
 	for _, invalid := range []string{
@@ -1388,8 +1388,8 @@ func TestExecuteShowShowTransactionsCarriesYieldedVariables(t *testing.T) {
 		"SHOW TRANSACTIONS YIELD * SHOW TRANSACTIONS YIELD username RETURN username",
 		"SHOW TRANSACTIONS YIELD username ORDER BY username ASC DESC SHOW TRANSACTIONS YIELD username RETURN username",
 		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTIONS",
-		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTION 'gql-transaction-peer-b' YIELD username RETURN username",
-		"SHOW TRANSACTION 'gql-transaction-peer-a' YIELD username AS user SHOW TRANSACTIONS",
+		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTION 'neo4j-transaction-peer-b' YIELD username RETURN username",
+		"SHOW TRANSACTION 'neo4j-transaction-peer-a' YIELD username AS user SHOW TRANSACTIONS",
 		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTIONS YIELD username",
 		"SHOW TRANSACTIONS YIELD username SHOW TRANSACTIONS YIELD unknownColumn RETURN unknownColumn",
 		"SHOW TRANSACTIONS YIELD username AS newUser SHOW TRANSACTIONS YIELD username AS newUser RETURN newUser",
@@ -1398,7 +1398,7 @@ func TestExecuteShowShowTransactionsCarriesYieldedVariables(t *testing.T) {
 			t.Errorf("invalid chained SHOW command unexpectedly succeeded: %q", invalid)
 		}
 	}
-	reservedAlias := "SHOW TRANSACTION 'gql-transaction-peer-a' " +
+	reservedAlias := "SHOW TRANSACTION 'neo4j-transaction-peer-a' " +
 		"YIELD username AS __gql_second_show_username, transactionId AS originalTxId " +
 		"SHOW TRANSACTIONS YIELD transactionId AS txId WHERE txId = originalTxId " +
 		"RETURN __gql_second_show_username AS user, txId"
@@ -1426,16 +1426,16 @@ func TestExecuteShowTerminateShowTransactionsCarriesTerminationRows(t *testing.T
 		{"peer-b", "alice", "CREATE (:ChainProbeB)"},
 		{"peer-c", "bob", "CREATE (:ChainProbeC)"},
 	} {
-		state := &connState{database: "gql", principal: item.user}
+		state := &connState{database: "neo4j", principal: item.user}
 		state.txOpen.Store(true)
 		connections[item.id] = state
 		rows = append(rows, map[string]any{
-			"database": "gql", "connectionId": item.id, "username": item.user,
+			"database": "neo4j", "connectionId": item.id, "username": item.user,
 			"currentQuery": item.query, "queryStarted": time.Now(),
 		})
 	}
 	server := &Server{db: database, connectionStates: connections}
-	requester := &connState{database: "gql", principal: "alice"}
+	requester := &connState{database: "neo4j", principal: "alice"}
 	params := cypher.Params{"__gql.connections": rows}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS txId, currentQuery AS queryText, username AS user " +
 		"WHERE queryText = 'CREATE (:ChainProbeA)' " +
@@ -1447,8 +1447,8 @@ func TestExecuteShowTerminateShowTransactionsCarriesTerminationRows(t *testing.T
 	if err != nil {
 		t.Fatalf("SHOW→TERMINATE→SHOW result=%#v err=%v", result, err)
 	}
-	if len(result.Rows) != 1 || result.Rows[0][0] != "gql-transaction-peer-a" ||
-		result.Rows[0][1] != "Transaction terminated." || result.Rows[0][2] != "gql-transaction-peer-b" {
+	if len(result.Rows) != 1 || result.Rows[0][0] != "neo4j-transaction-peer-a" ||
+		result.Rows[0][1] != "Transaction terminated." || result.Rows[0][2] != "neo4j-transaction-peer-b" {
 		t.Fatalf("SHOW→TERMINATE→SHOW rows=%#v; expected the other visible Alice transaction", result.Rows)
 	}
 	if !connections["peer-a"].terminated.Load() || connections["peer-b"].terminated.Load() || connections["peer-c"].terminated.Load() {
@@ -1470,19 +1470,19 @@ func TestExecuteShowTerminateShowTerminateTransactions(t *testing.T) {
 		{"peer-second", "alice", "CREATE (:RepeatedTermination {step: 2})"},
 		{"peer-hidden", "bob", "CREATE (:RepeatedTermination {step: 3})"},
 	} {
-		state := &connState{database: "gql", principal: item.user}
+		state := &connState{database: "neo4j", principal: item.user}
 		state.txOpen.Store(true)
 		connections[item.id] = state
 		rows = append(rows, map[string]any{
-			"database": "gql", "connectionId": item.id, "username": item.user,
+			"database": "neo4j", "connectionId": item.id, "username": item.user,
 			"currentQuery": item.query, "queryStarted": time.Now(),
 		})
 	}
 	server := &Server{db: database, connectionStates: connections}
-	requester := &connState{database: "gql", principal: "alice"}
+	requester := &connState{database: "neo4j", principal: "alice"}
 	params := cypher.Params{"__gql.connections": rows}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS firstId, username AS firstUser " +
-		"WHERE firstId = 'gql-transaction-peer-first' " +
+		"WHERE firstId = 'neo4j-transaction-peer-first' " +
 		"TERMINATE TRANSACTIONS firstId YIELD transactionId AS firstTermId, message AS firstMessage " +
 		"SHOW TRANSACTIONS YIELD transactionId AS secondId, username AS secondUser " +
 		"WHERE secondUser = firstUser AND secondId <> firstTermId " +
@@ -1493,8 +1493,8 @@ func TestExecuteShowTerminateShowTerminateTransactions(t *testing.T) {
 		t.Fatalf("SHOW→TERMINATE→SHOW→TERMINATE result=%#v err=%v", result, err)
 	}
 	want := [][]any{{
-		"gql-transaction-peer-first", "Transaction terminated.",
-		"gql-transaction-peer-second", "alice", "Transaction terminated.",
+		"neo4j-transaction-peer-first", "Transaction terminated.",
+		"neo4j-transaction-peer-second", "alice", "Transaction terminated.",
 	}}
 	if !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("repeated transaction command rows=%#v, want %#v", result.Rows, want)
@@ -1519,17 +1519,17 @@ func TestExecuteShowTerminateThreeStagesPreflightsAndTerminatesVisibleRows(t *te
 		{"third", "alice", "RETURN 3"},
 		{"hidden", "bob", "RETURN 4"},
 	} {
-		state := &connState{database: "gql", principal: item.user}
+		state := &connState{database: "neo4j", principal: item.user}
 		state.txOpen.Store(true)
 		connections[item.id] = state
 		rows = append(rows, map[string]any{
-			"database": "gql", "connectionId": item.id, "username": item.user,
-			"transactionId": "gql-transaction-peer-" + item.id,
+			"database": "neo4j", "connectionId": item.id, "username": item.user,
+			"transactionId": "neo4j-transaction-peer-" + item.id,
 			"currentQuery":  item.query, "queryStarted": time.Now(),
 		})
 	}
 	server := &Server{db: database, connectionStates: connections}
-	requester := &connState{database: "gql", principal: "alice"}
+	requester := &connState{database: "neo4j", principal: "alice"}
 	params := cypher.Params{"__gql.connections": rows}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS firstId, currentQuery AS firstQuery " +
 		"WHERE firstQuery = 'RETURN 1' " +
@@ -1546,8 +1546,8 @@ func TestExecuteShowTerminateThreeStagesPreflightsAndTerminatesVisibleRows(t *te
 		t.Fatalf("three-stage SHOW/TERMINATE result=%#v err=%v", result, err)
 	}
 	want := [][]any{{
-		"gql-transaction-first", "gql-transaction-second",
-		"gql-transaction-third", "Transaction terminated.",
+		"neo4j-transaction-first", "neo4j-transaction-second",
+		"neo4j-transaction-third", "Transaction terminated.",
 	}}
 	if !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("three-stage transaction command rows=%#v, want %#v", result.Rows, want)
@@ -1565,16 +1565,16 @@ func TestExecuteShowTerminateShowTerminatePreflightsSecondTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	connection := &connState{database: "gql", principal: "alice"}
+	connection := &connState{database: "neo4j", principal: "alice"}
 	connection.txOpen.Store(true)
 	server := &Server{
 		db:               database,
 		connectionStates: map[string]*connState{"peer-a": connection},
 	}
-	requester := &connState{database: "gql", principal: "alice"}
+	requester := &connState{database: "neo4j", principal: "alice"}
 	params := cypher.Params{"__gql.connections": []map[string]any{{
-		"database": "gql", "connectionId": "peer-a", "username": "alice",
-		"transactionId": "gql-transaction-peer-a", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
+		"database": "neo4j", "connectionId": "peer-a", "username": "alice",
+		"transactionId": "neo4j-transaction-peer-a", "currentQuery": "RETURN 1", "queryStarted": time.Now(),
 	}}}
 	query := "SHOW TRANSACTIONS YIELD transactionId AS firstId " +
 		"TERMINATE TRANSACTIONS firstId YIELD message " +
@@ -1599,19 +1599,19 @@ func TestShowAuthorizedTransactionsEvaluatesSelectorBeforeProjection(t *testing.
 		db:    database,
 		users: map[string]User{"alice": {}},
 		rolePrivileges: map[string][]Privilege{"limited": {{
-			Effect: "DENY", Scope: "DATABASE", Action: "SHOW TRANSACTION", Graph: "gql", Users: []string{"bob"},
+			Effect: "DENY", Scope: "DATABASE", Action: "SHOW TRANSACTION", Graph: "neo4j", Users: []string{"bob"},
 		}}},
 	}
-	requester := &connState{database: "gql", principal: "alice", roles: []string{"limited"}}
+	requester := &connState{database: "neo4j", principal: "alice", roles: []string{"limited"}}
 	params := cypher.Params{
 		"__gql.connections": []map[string]any{
-			{"database": "gql", "connectionId": "peer-1", "username": "alice", "currentQuery": "RETURN 1", "queryStarted": time.Now(), "connectTime": time.Now()},
-			{"database": "gql", "connectionId": "peer-2", "username": "bob", "currentQuery": "RETURN 2", "queryStarted": time.Now(), "connectTime": time.Now()},
+			{"database": "neo4j", "connectionId": "peer-1", "username": "alice", "currentQuery": "RETURN 1", "queryStarted": time.Now(), "connectTime": time.Now()},
+			{"database": "neo4j", "connectionId": "peer-2", "username": "bob", "currentQuery": "RETURN 2", "queryStarted": time.Now(), "connectTime": time.Now()},
 		},
-		"ids": []any{"gql-transaction-peer-1", "gql-transaction-peer-2"},
+		"ids": []any{"neo4j-transaction-peer-1", "neo4j-transaction-peer-2"},
 	}
 	result, handled, err := server.showAuthorizedTransactions(requester, "SHOW TRANSACTIONS $ids", params)
-	if err != nil || !handled || len(result.Rows) != 1 || result.Rows[0][1] != "gql-transaction-peer-1" {
+	if err != nil || !handled || len(result.Rows) != 1 || result.Rows[0][1] != "neo4j-transaction-peer-1" {
 		t.Fatalf("authorized transaction selector = %#v handled=%t err=%v", result, handled, err)
 	}
 	projected, handled, err := server.showAuthorizedTransactions(requester, "SHOW TRANSACTIONS $ids YIELD transactionId, username RETURN transactionId, username", params)
@@ -1660,7 +1660,7 @@ func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {
 		"bob":   {Password: "bob-secret", Roles: []string{"tx_user"}},
 	})
 	server.rolePrivileges["tx_user"] = []Privilege{{
-		Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "ACCESS",
+		Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "ACCESS",
 	}}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -1687,9 +1687,9 @@ func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {
 
 	aliceDriver := newDriver("alice", "alice-secret")
 	defer aliceDriver.Close()
-	aliceOwner := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	aliceOwner := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer aliceOwner.Close()
-	aliceObserver := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	aliceObserver := aliceDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer aliceObserver.Close()
 	aliceTx, err := aliceOwner.BeginTransaction()
 	if err != nil {
@@ -1703,9 +1703,9 @@ func TestUsersCanInspectAndTerminateTheirOwnTransactionsOverBolt(t *testing.T) {
 
 	bobDriver := newDriver("bob", "bob-secret")
 	defer bobDriver.Close()
-	bobOwner := bobDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	bobOwner := bobDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer bobOwner.Close()
-	bobObserver := bobDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	bobObserver := bobDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer bobObserver.Close()
 	bobTx, err := bobOwner.BeginTransaction()
 	if err != nil {

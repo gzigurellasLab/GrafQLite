@@ -28,7 +28,7 @@ func TestSingleFileListLocksReportsCurrentEntityLocks(t *testing.T) {
 		t.Fatalf("node ID has type %T, want int64", created.Rows[0][0])
 	}
 
-	const transactionID = "gql-transaction-lock-list-test"
+	const transactionID = "neo4j-transaction-lock-list-test"
 	owner := newWriteLockOwner()
 	if _, err := database.writeLocks.acquireForTransaction(owner, []string{fmt.Sprintf("0:%d", nodeID)}, time.Second, transactionID); err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestListLocksFiltersMalformedAndUnsupportedResources(t *testing.T) {
 	}
 	defer database.Close()
 
-	const transactionID = "gql-transaction-mixed-locks"
+	const transactionID = "neo4j-transaction-mixed-locks"
 	owner := newWriteLockOwner()
 	keys := []string{"malformed", "0:not-a-number", "9:11", "1:23"}
 	if _, err := database.writeLocks.acquireForTransaction(owner, keys, time.Second, transactionID); err != nil {
@@ -76,13 +76,13 @@ func TestDatabaseTransactionIDUsesReservedContextAndBoltConnection(t *testing.T)
 	}
 	defer database.Close()
 
-	if got := database.transactionID(cypher.Params{"__gql.connection": map[string]any{"connectionId": "bolt-7"}}); got != "gql-transaction-bolt-7" {
+	if got := database.transactionID(cypher.Params{"__gql.connection": map[string]any{"connectionId": "bolt-7"}}); got != "neo4j-transaction-bolt-7" {
 		t.Fatalf("Bolt transaction ID = %q", got)
 	}
-	if got := database.transactionID(cypher.Params{"__gql.databaseTransactionId": "gql-transaction-explicit"}); got != "gql-transaction-explicit" {
+	if got := database.transactionID(cypher.Params{"__gql.databaseTransactionId": "neo4j-transaction-explicit"}); got != "neo4j-transaction-explicit" {
 		t.Fatalf("reserved transaction ID = %q", got)
 	}
-	if got := database.transactionID(nil); !strings.HasPrefix(got, "gql-transaction-") {
+	if got := database.transactionID(nil); !strings.HasPrefix(got, "neo4j-transaction-") {
 		t.Fatalf("fallback transaction ID = %q", got)
 	}
 }
@@ -95,26 +95,26 @@ func TestListActiveLocksOfOneTransaction(t *testing.T) {
 	defer database.Close()
 
 	ownerOne, ownerTwo := newWriteLockOwner(), newWriteLockOwner()
-	if _, err := database.writeLocks.acquireForTransaction(ownerOne, []string{"0:7"}, time.Second, "gql-transaction-one"); err != nil {
+	if _, err := database.writeLocks.acquireForTransaction(ownerOne, []string{"0:7"}, time.Second, "neo4j-transaction-one"); err != nil {
 		t.Fatal(err)
 	}
 	defer database.writeLocks.release(ownerOne)
-	if _, err := database.writeLocks.acquireForTransaction(ownerTwo, []string{"1:9"}, time.Second, "gql-transaction-two"); err != nil {
+	if _, err := database.writeLocks.acquireForTransaction(ownerTwo, []string{"1:9"}, time.Second, "neo4j-transaction-two"); err != nil {
 		t.Fatal(err)
 	}
 	defer database.writeLocks.release(ownerTwo)
 
 	want := [][]any{{"EXCLUSIVE", "NODE", int64(7)}}
-	if got := database.ListActiveLocks("gql-transaction-one"); !reflect.DeepEqual(got, want) {
+	if got := database.ListActiveLocks("neo4j-transaction-one"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("query-specific lock rows = %#v, want %#v", got, want)
 	}
-	for _, transactionID := range []string{"other-transaction-one", "gql-transaction-", ""} {
+	for _, transactionID := range []string{"other-transaction-one", "neo4j-transaction-", ""} {
 		if got := database.ListActiveLocks(transactionID); len(got) != 0 {
 			t.Errorf("listActiveLocks(%q) = %#v, want no locks", transactionID, got)
 		}
 	}
 	wantSecond := [][]any{{"EXCLUSIVE", "RELATIONSHIP", int64(9)}}
-	if got := database.ListActiveLocks("gql-transaction-two"); !reflect.DeepEqual(got, wantSecond) {
+	if got := database.ListActiveLocks("neo4j-transaction-two"); !reflect.DeepEqual(got, wantSecond) {
 		t.Errorf("second query active locks = %#v, want %#v", got, wantSecond)
 	}
 }

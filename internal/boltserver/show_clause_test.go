@@ -39,19 +39,19 @@ func TestShowClauseNeedsThePrivilegeOfTheCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	connect := serveUsers(t, NewServerWithUsers(d, "gql", map[string]User{
+	connect := serveUsers(t, NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin": {Password: "password", Roles: []string{"admin"}},
 		"guest": {Password: "password", Roles: []string{"guests"}},
 	}))
 	admin, guest := connect("admin"), connect("guest")
 	runQuery(t, admin, "CREATE ROLE guests", nil)
-	runQuery(t, admin, "GRANT ACCESS ON DATABASE gql TO guests", nil)
+	runQuery(t, admin, "GRANT ACCESS ON DATABASE neo4j TO guests", nil)
 
 	const query = "CYPHER 25 UNWIND [1] AS x SHOW RANGE INDEXES YIELD name RETURN name"
-	if got := runForError(t, guest, "gql", query); got.Code != "Neo.ClientError.Security.Forbidden" {
+	if got := runForError(t, guest, "neo4j", query); got.Code != "Neo.ClientError.Security.Forbidden" {
 		t.Errorf("without the privilege: %v", got)
 	}
-	runQuery(t, admin, "GRANT SHOW INDEX ON DATABASE gql TO guests", nil)
+	runQuery(t, admin, "GRANT SHOW INDEX ON DATABASE neo4j TO guests", nil)
 	if got := runQuery(t, guest, query, nil); len(got) != 1 || got[0].Values[0] != "place" {
 		t.Errorf("with the privilege: %v", got)
 	}
@@ -95,7 +95,7 @@ func TestShowClauseAfterUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	driver := serveUsers(t, NewServerWithManager(manager, "gql"))("neo4j")
+	driver := serveUsers(t, NewServerWithManager(manager, "neo4j"))("neo4j")
 	run := func(query string) string {
 		var names []string
 		for _, record := range runQuery(t, driver, query, nil) {
@@ -119,20 +119,20 @@ func TestCombinedShowCommandsNeedAllPrivileges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	connect := serveUsers(t, NewServerWithUsers(d, "gql", map[string]User{
+	connect := serveUsers(t, NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin": {Password: "password", Roles: []string{"admin"}},
 		"guest": {Password: "password", Roles: []string{"guests"}},
 	}))
 	admin, guest := connect("admin"), connect("guest")
 	runQuery(t, admin, "CREATE ROLE guests", nil)
-	runQuery(t, admin, "GRANT ACCESS ON DATABASE gql TO guests", nil)
+	runQuery(t, admin, "GRANT ACCESS ON DATABASE neo4j TO guests", nil)
 	for _, query := range []string{
 		"SHOW FUNCTIONS YIELD name AS f SHOW INDEXES YIELD name RETURN f, name",
 		"SHOW FUNCTIONS YIELD name RETURN name UNION SHOW INDEXES YIELD name RETURN name",
 		"SHOW FUNCTIONS YIELD name CREATE (:Copy {name: name})",
 		"SHOW FUNCTIONS EXECUTABLE YIELD name CREATE (:Copy {name: name})",
 	} {
-		if got := runForError(t, guest, "gql", query); got.Code != "Neo.ClientError.Security.Forbidden" {
+		if got := runForError(t, guest, "neo4j", query); got.Code != "Neo.ClientError.Security.Forbidden" {
 			t.Errorf("%s: %v", query, got)
 		}
 		runQuery(t, admin, query, nil)

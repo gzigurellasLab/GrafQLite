@@ -194,7 +194,7 @@ func startBolt(t *testing.T) string {
 
 func TestBoltMemoryStoresAndFindsMemories(t *testing.T) {
 	uri := startBolt(t)
-	client := startStdio(t, func() error { return RunBoltMemory(uri, "gql", "neo4j", "password") })
+	client := startStdio(t, func() error { return RunBoltMemory(uri, "neo4j", "neo4j", "password") })
 
 	if names := client.toolNames(); names != "memory_search,memory_stats,memory_store" {
 		t.Fatalf("tools = %s", names)
@@ -255,10 +255,10 @@ func TestBoltMemoryStoresAndFindsMemories(t *testing.T) {
 
 func TestBoltMemoryRequiresConnectionSettings(t *testing.T) {
 	for _, test := range []struct{ uri, database, username, password, want string }{
-		{"", "gql", "neo4j", "password", "GQL_BOLT_URI"},
+		{"", "neo4j", "neo4j", "password", "GQL_BOLT_URI"},
 		{"bolt://127.0.0.1:1", " ", "neo4j", "password", "GQL_DATABASE"},
-		{"bolt://127.0.0.1:1", "gql", "neo4j", "", "GQL_PASSWORD"},
-		{"invalid://127.0.0.1", "gql", "neo4j", "password", "create GrafQLite Bolt client"},
+		{"bolt://127.0.0.1:1", "neo4j", "neo4j", "", "GQL_PASSWORD"},
+		{"invalid://127.0.0.1", "neo4j", "neo4j", "password", "create GrafQLite Bolt client"},
 	} {
 		err := RunBoltMemory(test.uri, test.database, test.username, test.password)
 		if err == nil || !strings.Contains(err.Error(), test.want) {

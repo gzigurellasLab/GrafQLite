@@ -22,7 +22,7 @@ func TestConnectionProceduresNeedPrivileges(t *testing.T) {
 	})
 	users := map[string]*connState{}
 	for name, role := range map[string]string{"neo4j": "admin", "ann": "reader", "bob": "reader"} {
-		users[name] = &connState{principal: name, roles: []string{role}, database: "gql", connectionID: "bolt-" + name}
+		users[name] = &connState{principal: name, roles: []string{role}, database: "neo4j", connectionID: "bolt-" + name}
 		server.registerConnection(users[name])
 	}
 	list := func(user string) string {

@@ -2881,15 +2881,15 @@ func TestSingleFileNestedUseRoutesToCurrentFileWithoutCatalog(t *testing.T) {
 		params cypher.Params
 		want   int64
 	}{
-		{query: `CALL { USE gql RETURN 7 AS value } RETURN value`, want: 7},
-		{query: `CALL { USE $database RETURN 8 AS value } RETURN value`, params: cypher.Params{"database": "gql"}, want: 8},
+		{query: `CALL { USE neo4j RETURN 7 AS value } RETURN value`, want: 7},
+		{query: `CALL { USE $database RETURN 8 AS value } RETURN value`, params: cypher.Params{"database": "neo4j"}, want: 8},
 	} {
 		result, err := database.QueryParams(test.query, test.params)
 		if err != nil || result == nil || !reflect.DeepEqual(result.Rows, [][]any{{test.want}}) {
 			t.Fatalf("nested USE of current single-file database for %q = %#v, err=%v; want [[%d]]", test.query, result, err, test.want)
 		}
 	}
-	optional, err := database.Query(`CYPHER 25 OPTIONAL CALL { USE gql MATCH (n:MissingNestedUse) RETURN n AS value } RETURN value`)
+	optional, err := database.Query(`CYPHER 25 OPTIONAL CALL { USE neo4j MATCH (n:MissingNestedUse) RETURN n AS value } RETURN value`)
 	if err != nil || optional == nil || !reflect.DeepEqual(optional.Rows, [][]any{{nil}}) {
 		t.Fatalf("optional nested USE of current single-file database = %#v, err=%v; want [[nil]]", optional, err)
 	}
@@ -2897,7 +2897,7 @@ func TestSingleFileNestedUseRoutesToCurrentFileWithoutCatalog(t *testing.T) {
 		t.Fatal("nested USE silently routed a different database to the current file")
 	}
 
-	committed, err := database.Query(`CYPHER 25 UNWIND [1, 2, 3] AS value CALL (value) { USE gql CREATE (:NestedUseBatch {value: value}) RETURN value AS written } IN TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status RETURN written, status.committed ORDER BY written`)
+	committed, err := database.Query(`CYPHER 25 UNWIND [1, 2, 3] AS value CALL (value) { USE neo4j CREATE (:NestedUseBatch {value: value}) RETURN value AS written } IN TRANSACTIONS OF 1 ROW ON ERROR CONTINUE REPORT STATUS AS status RETURN written, status.committed ORDER BY written`)
 	want := [][]any{{int64(1), true}, {int64(2), true}, {int64(3), true}}
 	if err != nil || committed == nil || !reflect.DeepEqual(committed.Rows, want) {
 		t.Fatalf("single-file nested USE transaction rows = %#v, err=%v; want %#v", committed, err, want)

@@ -18,7 +18,7 @@ func TestSchemaErrorStatuses(t *testing.T) {
 		"CREATE FULLTEXT INDEX xf FOR (n:XF) ON EACH [n.t]",
 		"CREATE VECTOR INDEX xv FOR (n:XV) ON (n.v) OPTIONS {indexConfig: {`vector.dimensions`: 2}}",
 	} {
-		if err := runForErrorOrNil(t, driver, "gql", query); err != nil {
+		if err := runForErrorOrNil(t, driver, "neo4j", query); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -79,7 +79,7 @@ func TestSchemaErrorStatuses(t *testing.T) {
 		{"CALL db.index.fulltext.queryNodes('nope', 'x')", "52N37 error: procedure exception - procedure execution error. Execution of the procedure db.index.fulltext.queryNodes() failed.",
 			"52U00: Execution of the procedure db.index.fulltext.queryNodes() failed due to java.lang.IllegalArgumentException: There is no such fulltext schema index: nope."},
 	} {
-		err := runForError(t, driver, "gql", "CYPHER 25 "+test.query)
+		err := runForError(t, driver, "neo4j", "CYPHER 25 "+test.query)
 		if err == nil {
 			continue
 		}

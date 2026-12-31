@@ -10,7 +10,7 @@ import (
 
 func TestDatabaseListLocksProcedureContext(t *testing.T) {
 	query := mustParse(t, `CALL db.listLocks() YIELD mode, resourceType, resourceId, transactionId RETURN mode, resourceType, resourceId, transactionId`)
-	want := [][]any{{"EXCLUSIVE", "NODE", int64(17), "gql-transaction-writer"}}
+	want := [][]any{{"EXCLUSIVE", "NODE", int64(17), "neo4j-transaction-writer"}}
 	tests := []struct {
 		name    string
 		params  Params

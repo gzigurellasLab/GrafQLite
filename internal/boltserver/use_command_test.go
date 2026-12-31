@@ -22,9 +22,9 @@ func TestUseBeforeSchemaCommands(t *testing.T) {
 	var user, role string
 	run := func(query string, transaction bool) string {
 		t.Helper()
-		cs := &connState{principal: user, roles: []string{role}, database: "gql", helloComplete: true}
+		cs := &connState{principal: user, roles: []string{role}, database: "neo4j", helloComplete: true}
 		if transaction {
-			database, err := manager.Get("gql")
+			database, err := manager.Get("neo4j")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -40,7 +40,7 @@ func TestUseBeforeSchemaCommands(t *testing.T) {
 			}
 			restore()
 		}
-		if cs.database != "gql" {
+		if cs.database != "neo4j" {
 			t.Errorf("%s: the session moved to %s", query, cs.database)
 		}
 		if err != nil {
@@ -65,7 +65,7 @@ func TestUseBeforeSchemaCommands(t *testing.T) {
 		{"PROFILE USE other CREATE CONSTRAINT c FOR (n:T) REQUIRE n.a IS UNIQUE", "[]", false},
 		{"USE other SHOW CONSTRAINTS YIELD name", "[[c]]", false},
 		{"PROFILE " + names, "[]", false},
-		{"USE gql CREATE INDEX i FOR (n:T) ON (n.a)", "[]", true},
+		{"USE neo4j CREATE INDEX i FOR (n:T) ON (n.a)", "[]", true},
 		{"PROFILE " + names, "[]", true},
 		{"USE nope CREATE INDEX i FOR (n:T) ON (n.a)", "Neo.ClientError.Database.DatabaseNotFound", false},
 		{"USE nope CREATE INDEX i FOR (n:T) ON (n.a)", "Neo.ClientError.Database.DatabaseNotFound", true},
@@ -74,9 +74,9 @@ func TestUseBeforeSchemaCommands(t *testing.T) {
 		{"USE other CREATE USER x SET PASSWORD 'password12'", "Neo.ClientError.Statement.SyntaxError", false},
 		{"CREATE ROLE one", "[]", false},
 		{"GRANT ACCESS ON DATABASE * TO one", "[]", false},
-		{"GRANT INDEX MANAGEMENT ON DATABASE gql TO one", "[]", false},
+		{"GRANT INDEX MANAGEMENT ON DATABASE neo4j TO one", "[]", false},
 		{"CREATE ROLE none", "[]", false},
-		{"GRANT ACCESS ON DATABASE gql TO none", "[]", false},
+		{"GRANT ACCESS ON DATABASE neo4j TO none", "[]", false},
 		{"GRANT INDEX MANAGEMENT ON DATABASE * TO none", "[]", false},
 	} {
 		if got := run(step.query, step.transaction); got != step.want {
@@ -84,7 +84,7 @@ func TestUseBeforeSchemaCommands(t *testing.T) {
 		}
 	}
 	user, role = "someone", "one"
-	if got := run("USE gql CREATE INDEX allowed FOR (n:T) ON (n.b)", false); got != "[]" {
+	if got := run("USE neo4j CREATE INDEX allowed FOR (n:T) ON (n.b)", false); got != "[]" {
 		t.Errorf("an allowed index: %s", got)
 	}
 	for _, role = range []string{"one", "none"} {
@@ -99,7 +99,7 @@ func TestUseBeforeSchemaCommands(t *testing.T) {
 		t.Errorf("a denied index exists: %s", got)
 	}
 	for query, want := range map[string]string{"USE other SHOW CONSTRAINTS YIELD name": "[[c]]", "PROFILE USE other SHOW CONSTRAINTS YIELD name": "[[c]]"} {
-		if result, err := manager.QueryParams("gql", query, nil); err != nil || fmt.Sprint(result.Rows) != want {
+		if result, err := manager.QueryParams("neo4j", query, nil); err != nil || fmt.Sprint(result.Rows) != want {
 			t.Errorf("manager: %s: %v %v", query, result, err)
 		}
 	}

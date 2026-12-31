@@ -23,20 +23,14 @@ func (s *Server) userDatabases() (statuses []db.DatabaseStatus, serverID string)
 
 // databaseStatuses describes the databases that a user can see.
 func (s *Server) databaseStatuses(requester *connState) []db.DatabaseStatus {
-	home := ""
-	if requester != nil && requester.principal != "" {
-		s.usersMu.RLock()
-		home = s.users[requester.principal].HomeDatabase
-		s.usersMu.RUnlock()
+	principal := ""
+	if requester != nil {
+		principal = requester.principal
 	}
+	s.usersMu.RLock()
+	home := s.homeGraphLocked(principal)
+	s.usersMu.RUnlock()
 	statuses, serverID := s.userDatabases()
-	if home == "" {
-		if index := slices.IndexFunc(statuses, func(status db.DatabaseStatus) bool { return status.Default }); index >= 0 {
-			home = statuses[index].Name
-		}
-	} else if s.manager != nil {
-		home = s.manager.CanonicalName(home)
-	}
 	system := db.SystemDatabaseStatus(serverID, statuses)
 	if requester != nil && s.authEnabled() {
 		statuses = slices.DeleteFunc(statuses, func(status db.DatabaseStatus) bool {

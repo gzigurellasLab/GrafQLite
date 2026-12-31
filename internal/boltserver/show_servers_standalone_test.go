@@ -27,14 +27,14 @@ func TestStandaloneSingleFileShowServers(t *testing.T) {
 	server := NewServer(database, "GrafQLite 1.0")
 	go func() { _ = server.Serve(listener) }()
 	driver := newDriver(t, fmt.Sprintf("bolt://%s", listener.Addr()))
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 
 	rows, err := session.Run("SHOW SERVERS", nil)
 	if err != nil {
 		t.Fatalf("SHOW SERVERS: %v", err)
 	}
 	defaultRows, err := rows.Collect()
-	wantDefault := [][]any{{serverID, listener.Addr().String(), "Enabled", "Available", []any{"gql"}}}
+	wantDefault := [][]any{{serverID, listener.Addr().String(), "Enabled", "Available", []any{"neo4j"}}}
 	if err != nil || len(defaultRows) != 1 || !reflect.DeepEqual(defaultRows[0].Values, wantDefault[0]) {
 		t.Fatalf("SHOW SERVERS rows=%#v err=%v; want %#v", defaultRows, err, wantDefault)
 	}
@@ -56,8 +56,8 @@ func TestStandaloneSingleFileShowServers(t *testing.T) {
 		t.Fatalf("SHOW SERVERS YIELD * columns=%#v err=%v", detailColumns, err)
 	}
 	if got := detailRows[0].Values; got[0] != serverID || got[1] != serverID || got[2] != listener.Addr().String() ||
-		got[5] != "Enabled" || got[6] != "Available" || !reflect.DeepEqual(got[7], []any{"gql"}) ||
-		!reflect.DeepEqual(got[8], []any{"gql"}) || got[12] != "NONE" {
+		got[5] != "Enabled" || got[6] != "Available" || !reflect.DeepEqual(got[7], []any{"neo4j"}) ||
+		!reflect.DeepEqual(got[8], []any{"neo4j"}) || got[12] != "NONE" {
 		t.Fatalf("SHOW SERVERS YIELD * row=%#v", got)
 	}
 

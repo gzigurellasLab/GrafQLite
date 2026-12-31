@@ -62,7 +62,7 @@ func TestShowTransactionsFiltersIDsAndBuildsStableRows(t *testing.T) {
 		}},
 		cypher.CypherVersionParam: "25",
 	})
-	if len(stringList.Columns) != 40 || value(stringList, "database") != "gql" || value(stringList, "username") != "" ||
+	if len(stringList.Columns) != 40 || value(stringList, "database") != "neo4j" || value(stringList, "username") != "" ||
 		value(stringList, "currentQueryProgress").(map[string]any)["nodesCreated"] != int64(2) ||
 		value(stringList, "elapsedTime").(cypher.DurationValue).Seconds != 0 {
 		t.Fatalf("connection-list SHOW TRANSACTIONS result = %#v", stringList)

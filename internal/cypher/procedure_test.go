@@ -355,7 +355,7 @@ func TestSafeForAuthorizationPreflightClassifiesSideEffects(t *testing.T) {
 	}{
 		{`CALL db.labels() YIELD label RETURN label`, true},
 		{`CALL { MATCH (n) RETURN n } RETURN n`, true},
-		{`USE gql CALL db.labels() YIELD label RETURN label`, true},
+		{`USE neo4j CALL db.labels() YIELD label RETURN label`, true},
 		{`CALL db.createNode('Person', 'Alice')`, true},
 		{`CALL db.create.setNodeVectorProperty(null, 'embedding', [])`, true},
 		{`CALL db.create.setRelationshipVectorProperty(null, 'embedding', [])`, true},

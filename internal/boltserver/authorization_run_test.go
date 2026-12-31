@@ -37,7 +37,7 @@ func TestAuthorizationRunsFewQueries(t *testing.T) {
 		for user, restricted := range map[string]bool{"alice": false, "bob": true} {
 			roles := server.users[user].Roles
 			cancellation := &countedCancellation{}
-			err := server.authorizeQueryWithParams(&connState{database: "gql", principal: user, roles: roles}, query, cypher.Params{"__gql.cancel": cancellation})
+			err := server.authorizeQueryWithParams(&connState{database: "neo4j", principal: user, roles: roles}, query, cypher.Params{"__gql.cancel": cancellation})
 			if err != nil {
 				t.Errorf("%s: %v", query, err)
 			}
@@ -46,7 +46,7 @@ func TestAuthorizationRunsFewQueries(t *testing.T) {
 			}
 		}
 	}
-	bob := &connState{database: "gql", principal: "bob", roles: server.users["bob"].Roles}
+	bob := &connState{database: "neo4j", principal: "bob", roles: server.users["bob"].Roles}
 	if err := server.authorizeQueryWithParams(bob, "WITH 'Secret' AS name CREATE (:$(name))", nil); err == nil {
 		t.Error("a denied label was accepted")
 	}
@@ -83,7 +83,7 @@ func TestOnlyRestrictedUsersHavePropertyFilter(t *testing.T) {
 		{[]string{"extra"}, nil, true},
 	} {
 		server.rolePrivileges = test.privileges
-		filter, err := server.entityPropertyAccessFilter(&connState{database: "gql", principal: "alice", roles: test.roles}, "gql", nil)
+		filter, err := server.entityPropertyAccessFilter(&connState{database: "neo4j", principal: "alice", roles: test.roles}, "neo4j", nil)
 		if err != nil || (filter != nil) != test.filtered {
 			t.Errorf("roles %v with %v: has a filter: %v, want %v; %v", test.roles, test.privileges, filter != nil, test.filtered, err)
 		}

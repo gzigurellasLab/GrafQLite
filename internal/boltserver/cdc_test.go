@@ -32,7 +32,7 @@ func TestSingleFileCDCTranslateIDOverBolt(t *testing.T) {
 	})
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	baselineResult, err := session.Run("CALL db.cdc.current() YIELD id RETURN id", nil)

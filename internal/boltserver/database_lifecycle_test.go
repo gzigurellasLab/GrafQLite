@@ -51,7 +51,7 @@ func TestRecreateDatabaseProcedureRequiresBothDatabasePrivileges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	server := NewServerWithManager(manager, "gql")
+	server := NewServerWithManager(manager, "neo4j")
 	query, err := cypher.Parse(`CALL dbms.recreateDatabase('analytics', {clearData: true})`)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestBoltRecreateDatabaseProcedureAuthorizationAndDeferredExecution(t *testi
 		if err != nil {
 			t.Fatal(err)
 		}
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		return driver, session
 	}
 	assertValue := func(wantRecords int) {
@@ -249,7 +249,7 @@ func TestDatabaseSettingNowaitIsVisibleOnReturn(t *testing.T) {
 	server := NewServerWithManager(manager, "graphdb test")
 	setting := func(field string) any {
 		t.Helper()
-		shown, _, err := server.executeAdminQuery("CYPHER 25 SHOW DATABASES YIELD name, " + field + " WHERE name = 'gql' RETURN " + field)
+		shown, _, err := server.executeAdminQuery("CYPHER 25 SHOW DATABASES YIELD name, " + field + " WHERE name = 'neo4j' RETURN " + field)
 		if err != nil || len(shown.Rows) != 1 {
 			t.Fatalf("SHOW DATABASES %s = %#v, err=%v", field, shown, err)
 		}
@@ -274,10 +274,10 @@ func TestDatabaseSettingNowaitIsVisibleOnReturn(t *testing.T) {
 	for _, test := range []struct {
 		query, field, want string
 	}{
-		{`ALTER DATABASE gql SET OPTION txLogEnrichment "FULL" NOWAIT`, "options", "map[txLogEnrichment:FULL]"},
-		{`ALTER DATABASE gql REMOVE OPTION txLogEnrichment NOWAIT`, "options", "map[]"},
-		{`ALTER DATABASE gql SET OPTION txLogEnrichment "DIFF"`, "options", "map[txLogEnrichment:DIFF]"},
-		{`ALTER DATABASE gql SET DEFAULT LANGUAGE CYPHER 25 NOWAIT`, "defaultLanguage", "CYPHER 25"},
+		{`ALTER DATABASE neo4j SET OPTION txLogEnrichment "FULL" NOWAIT`, "options", "map[txLogEnrichment:FULL]"},
+		{`ALTER DATABASE neo4j REMOVE OPTION txLogEnrichment NOWAIT`, "options", "map[]"},
+		{`ALTER DATABASE neo4j SET OPTION txLogEnrichment "DIFF"`, "options", "map[txLogEnrichment:DIFF]"},
+		{`ALTER DATABASE neo4j SET DEFAULT LANGUAGE CYPHER 25 NOWAIT`, "defaultLanguage", "CYPHER 25"},
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(requester, test.query, nil); err != nil || !handled {
 			t.Fatalf("%s: handled=%v err=%v", test.query, handled, err)
@@ -297,14 +297,14 @@ func TestDatabaseSettingNowaitFollowsEarlierJobsForSameDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	if err := manager.CreateAlias("gql_alias", "gql"); err != nil {
+	if err := manager.CreateAlias("gql_alias", "neo4j"); err != nil {
 		t.Fatal(err)
 	}
 	server := NewServerWithManager(manager, "graphdb test")
 	release := make(chan struct{})
-	earlier, err := server.enqueueDatabaseLifecycle("gql", "standard", "online", "updating", func() (*cypher.Result, bool, error) {
+	earlier, err := server.enqueueDatabaseLifecycle("neo4j", "standard", "online", "updating", func() (*cypher.Result, bool, error) {
 		<-release
-		return &cypher.Result{}, true, manager.SetDatabaseOption("gql", "txLogEnrichment", "FULL")
+		return &cypher.Result{}, true, manager.SetDatabaseOption("neo4j", "txLogEnrichment", "FULL")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -328,7 +328,7 @@ func TestDatabaseSettingNowaitFollowsEarlierJobsForSameDatabase(t *testing.T) {
 	if err := <-removed; err != nil {
 		t.Fatal(err)
 	}
-	shown, _, err := server.executeAdminQuery("SHOW DATABASES YIELD name, options WHERE name = 'gql' RETURN options")
+	shown, _, err := server.executeAdminQuery("SHOW DATABASES YIELD name, options WHERE name = 'neo4j' RETURN options")
 	if err != nil || len(shown.Rows) != 1 || fmt.Sprint(shown.Rows[0][0]) != "map[]" {
 		t.Fatalf("options after queued removal = %#v, err=%v", shown, err)
 	}
@@ -524,18 +524,18 @@ func TestBoltStatementsFollowPendingDatabaseOperations(t *testing.T) {
 		params          map[string]any
 		wantErr         string
 	}{
-		{name: "alias", operation: "CREATE DATABASE d_alias", status: "creating", run: run, database: "gql", query: "CREATE ALIAS a_alias FOR DATABASE d_alias"},
-		{name: "constituent", setup: []string{"CREATE DATABASE d_part WAIT"}, operation: "CREATE COMPOSITE DATABASE d_whole", status: "creating", run: run, database: "gql", query: "CREATE ALIAS d_whole.part FOR DATABASE d_part"},
+		{name: "alias", operation: "CREATE DATABASE d_alias", status: "creating", run: run, database: "neo4j", query: "CREATE ALIAS a_alias FOR DATABASE d_alias"},
+		{name: "constituent", setup: []string{"CREATE DATABASE d_part WAIT"}, operation: "CREATE COMPOSITE DATABASE d_whole", status: "creating", run: run, database: "neo4j", query: "CREATE ALIAS d_whole.part FOR DATABASE d_part"},
 		{name: "session", operation: "CREATE DATABASE d_session NOWAIT", status: "creating", run: run, database: "d_session", query: "RETURN 1"},
 		{name: "transaction", operation: "CREATE DATABASE d_tx", status: "creating", run: begin, database: "d_tx", query: "RETURN 1"},
-		{name: "use", operation: "CREATE DATABASE `d-use`", status: "creating", run: run, database: "gql", query: "USE `d-use` RETURN 1"},
-		{name: "use parameter", operation: "CREATE DATABASE d_param", status: "creating", run: run, database: "gql", query: "USE graph.byName($name) RETURN 1", params: map[string]any{"name": "d_param"}},
+		{name: "use", operation: "CREATE DATABASE `d-use`", status: "creating", run: run, database: "neo4j", query: "USE `d-use` RETURN 1"},
+		{name: "use parameter", operation: "CREATE DATABASE d_param", status: "creating", run: run, database: "neo4j", query: "USE graph.byName($name) RETURN 1", params: map[string]any{"name": "d_param"}},
 		{name: "drop", setup: []string{"CREATE DATABASE d_drop WAIT"}, operation: "DROP DATABASE d_drop", status: "dropping", run: run, database: "d_drop", query: "CREATE ()", wantErr: "does not exist"},
 		{name: "start", setup: []string{"CREATE DATABASE d_start WAIT", "STOP DATABASE d_start WAIT"}, operation: "START DATABASE d_start", status: "starting", run: run, database: "d_start", query: "RETURN 1"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, query := range test.setup {
-				if _, err := run("gql", query, nil); err != nil {
+				if _, err := run("neo4j", query, nil); err != nil {
 					t.Fatalf("%s: %v", query, err)
 				}
 			}
@@ -554,7 +554,7 @@ func TestBoltStatementsFollowPendingDatabaseOperations(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := run("gql", test.operation, nil); err != nil {
+			if _, err := run("neo4j", test.operation, nil); err != nil {
 				t.Fatalf("%s: %v", test.operation, err)
 			}
 			finished := make(chan error, 1)
@@ -564,11 +564,11 @@ func TestBoltStatementsFollowPendingDatabaseOperations(t *testing.T) {
 			}()
 			// The operation itself stays asynchronous and observable, and
 			// unrelated work is not held up.
-			shown, err := run("gql", "SHOW DATABASES YIELD name, currentStatus WHERE currentStatus = $status RETURN name", map[string]any{"status": test.status})
+			shown, err := run("neo4j", "SHOW DATABASES YIELD name, currentStatus WHERE currentStatus = $status RETURN name", map[string]any{"status": test.status})
 			if err != nil || len(shown) != 1 {
 				t.Fatalf("pending %s databases = %#v, err=%v", test.status, shown, err)
 			}
-			if _, err := run("gql", "RETURN 1", nil); err != nil {
+			if _, err := run("neo4j", "RETURN 1", nil); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -604,7 +604,7 @@ func TestBoltWritesFollowPendingAccessChange(t *testing.T) {
 	driver := newDriver(t, fmt.Sprintf("bolt://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port))
 	defer driver.Close()
 	run := func(query string) error {
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 		defer session.Close()
 		result, err := session.Run(query, nil)
 		if err == nil {
@@ -613,13 +613,13 @@ func TestBoltWritesFollowPendingAccessChange(t *testing.T) {
 		return err
 	}
 	release := make(chan struct{})
-	if _, err := server.enqueueDatabaseLifecycle("gql", "standard", "online", "updating", func() (*cypher.Result, bool, error) {
+	if _, err := server.enqueueDatabaseLifecycle("neo4j", "standard", "online", "updating", func() (*cypher.Result, bool, error) {
 		<-release
 		return &cypher.Result{}, true, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := run("ALTER DATABASE gql SET ACCESS READ ONLY NOWAIT"); err != nil {
+	if err := run("ALTER DATABASE neo4j SET ACCESS READ ONLY NOWAIT"); err != nil {
 		close(release)
 		t.Fatal(err)
 	}

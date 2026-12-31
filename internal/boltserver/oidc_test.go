@@ -76,7 +76,7 @@ func TestBoltOIDCBearerAuthenticationUsesVerifiedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 	})
 	server.authRules = map[string]AuthRule{
@@ -172,7 +172,7 @@ func TestConfigureOIDCProviderDiscoversIssuer(t *testing.T) {
 	}
 	discovery := newOIDCTestIssuer(t, key)
 	defer discovery.Close()
-	server := NewServer(nil, "gql")
+	server := NewServer(nil, "neo4j")
 	ctx := oidc.ClientContext(context.Background(), discovery.Client())
 	if err := server.ConfigureOIDCProvider(ctx, "oidc", discovery.URL, "grafqlite"); err != nil {
 		t.Fatalf("configure OIDC issuer by discovery: %v", err)
@@ -193,7 +193,7 @@ func TestOIDCBearerRejectsAmbiguousProviderMatch(t *testing.T) {
 	discovery := newOIDCTestIssuer(t, key)
 	defer discovery.Close()
 	ctx := oidc.ClientContext(context.Background(), discovery.Client())
-	server := NewServer(nil, "gql")
+	server := NewServer(nil, "neo4j")
 	for _, name := range []string{"oidc", "duplicate"} {
 		if err := server.ConfigureOIDCProvider(ctx, name, discovery.URL, "shared-client"); err != nil {
 			t.Fatalf("configure issuer %q: %v", name, err)
@@ -226,7 +226,7 @@ func TestBoltOIDCSelectsBetweenConfiguredIssuers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{"admin": {Password: "admin-secret", Roles: []string{"admin"}}})
+	server := NewServerWithUsers(database, "neo4j", map[string]User{"admin": {Password: "admin-secret", Roles: []string{"admin"}}})
 	providerContext := oidc.ClientContext(context.Background(), firstIssuer.Client())
 	if err := server.ConfigureOIDCProvider(providerContext, "oidc", firstIssuer.URL, "first-client"); err != nil {
 		t.Fatal(err)
@@ -281,7 +281,7 @@ func TestBoltOIDCSelectsBetweenConfiguredIssuers(t *testing.T) {
 			if err := driver.VerifyConnectivity(); err != nil {
 				t.Fatalf("authenticate with issuer %q: %v", test.name, err)
 			}
-			session := driver.NewSession(boltneo4j.SessionConfig{DatabaseName: "gql"})
+			session := driver.NewSession(boltneo4j.SessionConfig{DatabaseName: "neo4j"})
 			defer session.Close()
 			result, err := session.Run(`SHOW CURRENT USER`, nil)
 			if err != nil {
@@ -351,13 +351,13 @@ func TestBoltOIDCBearerForwardsToCredentiallessRemoteAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sourceAdminDriver.Close()
-	sourceAdminSession := sourceAdminDriver.NewSession(boltneo4j.SessionConfig{DatabaseName: "gql"})
+	sourceAdminSession := sourceAdminDriver.NewSession(boltneo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer sourceAdminSession.Close()
-	query := fmt.Sprintf("CREATE ALIAS remote FOR DATABASE gql AT '%s' OIDC CREDENTIAL FORWARDING DRIVER {ssl_enforced: false}", remoteURI)
+	query := fmt.Sprintf("CREATE ALIAS remote FOR DATABASE neo4j AT '%s' OIDC CREDENTIAL FORWARDING DRIVER {ssl_enforced: false}", remoteURI)
 	if _, err := sourceAdminSession.Run(query, nil); err != nil {
 		t.Fatalf("create OIDC-forwarding remote alias over Bolt: %v", err)
 	}
-	query = fmt.Sprintf("CREATE OR REPLACE ALIAS remote FOR DATABASE gql AT '%s' OIDC CREDENTIAL FORWARDING DRIVER {ssl_enforced: false}", remoteURI)
+	query = fmt.Sprintf("CREATE OR REPLACE ALIAS remote FOR DATABASE neo4j AT '%s' OIDC CREDENTIAL FORWARDING DRIVER {ssl_enforced: false}", remoteURI)
 	if _, err := sourceAdminSession.Run(query, nil); err != nil {
 		t.Fatalf("replace OIDC-forwarding remote alias over Bolt: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestBoltOIDCBearerForwardsToCredentiallessRemoteAlias(t *testing.T) {
 		t.Fatalf("rollback remote OIDC transaction: %v", err)
 	}
 
-	defaultSession := driver.NewSession(boltneo4j.SessionConfig{DatabaseName: "gql"})
+	defaultSession := driver.NewSession(boltneo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer defaultSession.Close()
 	batched, err := defaultSession.Run(`UNWIND [1, 2] AS item CALL (item) { USE remote CALL dbms.showCurrentUser() YIELD username RETURN username AS username } IN TRANSACTIONS OF 1 ROW RETURN item, username ORDER BY item`, nil)
 	if err != nil {

@@ -16,9 +16,9 @@ import (
 )
 
 func TestDatabaseMetadataSelection(t *testing.T) {
-	cs := &connState{database: "gql"}
-	if err := selectDatabase(cs, map[string]any{"db": "gql"}); err != nil {
-		t.Fatalf("gql database rejected: %v", err)
+	cs := &connState{database: "neo4j"}
+	if err := selectDatabase(cs, map[string]any{"db": "neo4j"}); err != nil {
+		t.Fatalf("neo4j database rejected: %v", err)
 	}
 	if err := selectDatabase(cs, map[string]any{"db": "missing"}); err == nil {
 		t.Fatal("unknown database accepted")
@@ -36,16 +36,16 @@ func TestTopologyGraphConfigProceduresPersistAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithManager(manager, "gql")
+	server := NewServerWithManager(manager, "neo4j")
 	requester := &connState{database: "system"}
 
 	initial, handled, err := server.executeAdminQueryFor(requester,
 		`CALL dbms.showTopologyGraphConfig() YIELD allocator, defaultPrimariesCount, defaultSecondariesCount, defaultDatabase, autoEnableFreeServers, propertyShardReplicas RETURN allocator, defaultPrimariesCount, defaultSecondariesCount, defaultDatabase, autoEnableFreeServers, propertyShardReplicas`)
-	wantInitial := [][]any{{"EQUAL_NUMBERS", int64(1), int64(0), "gql", false, int64(1)}}
+	wantInitial := [][]any{{"EQUAL_NUMBERS", int64(1), int64(0), "neo4j", false, int64(1)}}
 	if err != nil || !handled || !reflect.DeepEqual(initial.Rows, wantInitial) {
 		t.Fatalf("initial topology graph config = %#v, handled=%v err=%v; want %#v", initial, handled, err, wantInitial)
 	}
-	if _, handled, err := server.executeAdminQueryFor(&connState{database: "gql"}, `CALL dbms.setDefaultAllocationNumbers(1, 2)`); !handled || err == nil || !strings.Contains(err.Error(), "system database") {
+	if _, handled, err := server.executeAdminQueryFor(&connState{database: "neo4j"}, `CALL dbms.setDefaultAllocationNumbers(1, 2)`); !handled || err == nil || !strings.Contains(err.Error(), "system database") {
 		t.Fatalf("setting topology defaults outside system: handled=%v err=%v", handled, err)
 	}
 	if _, handled, err := server.executeAdminQueryFor(requester, `CALL dbms.setDefaultAllocationNumbers(2, 0)`); !handled || err == nil || !strings.Contains(err.Error(), "supports one primary") {
@@ -92,7 +92,7 @@ func TestConnectionSnapshotTracksSelectedDatabase(t *testing.T) {
 	if _, handled, err := s.executeAdminQuery("CREATE DATABASE analytics"); err != nil || !handled {
 		t.Fatalf("CREATE DATABASE handled=%v err=%v", handled, err)
 	}
-	cs := &connState{database: "gql", connectionID: "bolt-test"}
+	cs := &connState{database: "neo4j", connectionID: "bolt-test"}
 	s.registerConnection(cs)
 	if err := s.selectDatabase(cs, map[string]any{"db": "analytics"}); err != nil {
 		t.Fatal(err)
@@ -347,8 +347,8 @@ func TestCreateOrReplaceDatabaseReplacesCatalogAndValidatesBeforeDrop(t *testing
 	if _, err := manager.QueryParams("replace_me", `LET value = 1 RETURN value`, nil); err == nil {
 		t.Fatal("replacement without DEFAULT LANGUAGE retained the old Cypher 25 setting")
 	}
-	if _, handled, err := server.executeAdminQuery(`CREATE OR REPLACE DATABASE gql`); !handled || err == nil || !manager.HasDatabase("gql") {
-		t.Fatalf("replacing the default database should fail without removing it: handled=%v exists=%v err=%v", handled, manager.HasDatabase("gql"), err)
+	if _, handled, err := server.executeAdminQuery(`CREATE OR REPLACE DATABASE neo4j`); !handled || err == nil || !manager.HasDatabase("neo4j") {
+		t.Fatalf("replacing the default database should fail without removing it: handled=%v exists=%v err=%v", handled, manager.HasDatabase("neo4j"), err)
 	}
 	if requirement, ok := adminPrivilegeRequirement(`CREATE OR REPLACE DATABASE replace_me`); !ok || requirement.Action != "CREATE DATABASE" {
 		t.Fatalf("CREATE OR REPLACE authorization requirement = %#v, %v", requirement, ok)
@@ -365,7 +365,7 @@ func TestCreateOrReplaceAliasRoutesPersistsAndRequiresDropPrivilege(t *testing.T
 		"operator": {Password: "secret", Roles: []string{"alias_operator"}},
 	})
 	server.rolePrivileges["alias_operator"] = []Privilege{{Effect: "GRANT", Scope: "DBMS", Action: "CREATE ALIAS"}}
-	operator := &connState{principal: "operator", roles: []string{"alias_operator"}, database: "gql"}
+	operator := &connState{principal: "operator", roles: []string{"alias_operator"}, database: "neo4j"}
 	query := `CREATE OR REPLACE ALIAS reports FOR DATABASE reporting`
 	if err := server.authorizeQuery(operator, query); err == nil {
 		t.Fatal("CREATE OR REPLACE ALIAS succeeded without DROP ALIAS")
@@ -385,7 +385,7 @@ func TestCreateOrReplaceAliasRoutesPersistsAndRequiresDropPrivilege(t *testing.T
 			t.Fatalf("%s: handled=%v err=%v", statement, handled, err)
 		}
 	}
-	if _, err := manager.QueryParams("gql", `USE reports CREATE (:AliasReplacement)`, nil); err != nil {
+	if _, err := manager.QueryParams("neo4j", `USE reports CREATE (:AliasReplacement)`, nil); err != nil {
 		t.Fatalf("replacement alias did not route to reporting: %v", err)
 	}
 	rows, err := manager.QueryParams("reporting", `MATCH (n:AliasReplacement) RETURN count(n)`, nil)
@@ -414,10 +414,10 @@ func TestCreateDatabaseFromLocalSeedArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sourceManager.Close()
-	if _, err := sourceManager.QueryParams("gql", `CREATE (:Seeded {source: 'archive'})`, nil); err != nil {
+	if _, err := sourceManager.QueryParams("neo4j", `CREATE (:Seeded {source: 'archive'})`, nil); err != nil {
 		t.Fatalf("seed archive source graph: %v", err)
 	}
-	source, err := sourceManager.Get("gql")
+	source, err := sourceManager.Get("neo4j")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +479,7 @@ func TestCreateOrReplaceCompositeDatabaseAndCrossTypeReplacement(t *testing.T) {
 	if !manager.IsCompositeDatabase("switchable") {
 		t.Fatal("standard database was not replaced by a composite database")
 	}
-	if err := manager.CreateCompositeAlias("switchable.constituent", "gql"); err != nil {
+	if err := manager.CreateCompositeAlias("switchable.constituent", "neo4j"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := manager.QueryParams("switchable", `LET marker = 25 RETURN marker`, nil); err != nil {
@@ -567,11 +567,11 @@ func TestCompositeDatabaseCreationAcceptsEscapedQuotedNames(t *testing.T) {
 			{Effect: "GRANT", Scope: "DBMS", Action: "DROP COMPOSITE DATABASE"},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"catalog-admin"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"catalog-admin"}, database: "neo4j"}
 	if err := secured.authorizeQuery(requester, "CREATE OR REPLACE COMPOSITE DATABASE `sales``west`"); err != nil {
 		t.Fatalf("quoted composite replacement was not authorized by matching catalog grants: %v", err)
 	}
-	if err := manager.CreateCompositeAlias(databaseName+".constituent", "gql"); err != nil {
+	if err := manager.CreateCompositeAlias(databaseName+".constituent", "neo4j"); err != nil {
 		t.Fatal(err)
 	}
 	dropQuery := "DROP COMPOSITE DATABASE `sales``west` CASCADE ALIASES"
@@ -617,7 +617,7 @@ func TestStandardDatabaseCreationAcceptsEscapedQuotedNames(t *testing.T) {
 			{Effect: "GRANT", Scope: "DATABASE", Action: "SET DATABASE DEFAULT LANGUAGE", Graph: "*"},
 		}},
 	}
-	if err := languageServer.authorizeQuery(&connState{principal: "alice", roles: []string{"language-manager"}, database: "gql"}, changeLanguage); err != nil {
+	if err := languageServer.authorizeQuery(&connState{principal: "alice", roles: []string{"language-manager"}, database: "neo4j"}, changeLanguage); err != nil {
 		t.Fatalf("quoted database-scoped default-language grant rejected: %v", err)
 	}
 	if _, handled, err := server.executeAdminQuery(changeLanguage); !handled || err != nil {
@@ -641,7 +641,7 @@ func TestStandardDatabaseCreationAcceptsEscapedQuotedNames(t *testing.T) {
 			{Effect: "GRANT", Scope: "DBMS", Action: "CREATE DATABASE"},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"catalog-admin"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"catalog-admin"}, database: "neo4j"}
 	query := "CREATE OR REPLACE DATABASE `regional``north`"
 	if err := secured.authorizeQuery(requester, query); err == nil {
 		t.Fatal("quoted database replacement succeeded without DROP DATABASE privilege")
@@ -663,7 +663,7 @@ func TestExecuteAlterDefaultLanguageCoversTargetsAndErrorPaths(t *testing.T) {
 	if result, handled, err := executeAlterDefaultLanguage(nil, "RETURN 1"); result != nil || handled || err != nil {
 		t.Fatalf("unrelated query result=%#v handled=%v err=%v", result, handled, err)
 	}
-	if result, handled, err := executeAlterDefaultLanguage(nil, "ALTER DATABASE gql SET DEFAULT LANGUAGE CYPHER 25"); result != nil || !handled || err == nil {
+	if result, handled, err := executeAlterDefaultLanguage(nil, "ALTER DATABASE neo4j SET DEFAULT LANGUAGE CYPHER 25"); result != nil || !handled || err == nil {
 		t.Fatalf("missing catalog result=%#v handled=%v err=%v", result, handled, err)
 	}
 
@@ -693,7 +693,7 @@ func TestAlterAliasSyntaxRoutesAndPersists(t *testing.T) {
 	}
 	defer manager.Close()
 	server := NewServerWithManager(manager, "test")
-	for _, query := range []string{"CREATE DATABASE analytics", "CREATE ALIAS reports FOR DATABASE gql PROPERTIES {tag: 'local'}", "CREATE COMPOSITE DATABASE federated", "CREATE ALIAS federated.reports FOR DATABASE gql PROPERTIES {version: 1}", "CREATE ALIAS remote FOR DATABASE gql AT 'bolt://127.0.0.1:7687' USER alice PASSWORD 'old-secret' DRIVER {ssl_enforced: false, connection_timeout: duration({seconds: 4}), connection_pool_max_size: 5} DEFAULT LANGUAGE CYPHER 25"} {
+	for _, query := range []string{"CREATE DATABASE analytics", "CREATE ALIAS reports FOR DATABASE neo4j PROPERTIES {tag: 'local'}", "CREATE COMPOSITE DATABASE federated", "CREATE ALIAS federated.reports FOR DATABASE neo4j PROPERTIES {version: 1}", "CREATE ALIAS remote FOR DATABASE neo4j AT 'bolt://127.0.0.1:7687' USER alice PASSWORD 'old-secret' DRIVER {ssl_enforced: false, connection_timeout: duration({seconds: 4}), connection_pool_max_size: 5} DEFAULT LANGUAGE CYPHER 25"} {
 		if _, handled, err := server.executeAdminQuery(query); err != nil || !handled {
 			t.Fatalf("%s handled=%v err=%v", query, handled, err)
 		}
@@ -702,7 +702,7 @@ func TestAlterAliasSyntaxRoutesAndPersists(t *testing.T) {
 		"ALTER ALIAS reports SET DATABASE TARGET analytics",
 		"ALTER ALIAS reports SET DATABASE PROPERTIES {tag: 'updated'}",
 		"ALTER ALIAS federated.reports SET DATABASE TARGET analytics PROPERTIES {version: 2}",
-		"ALTER ALIAS remote SET DATABASE TARGET gql AT 'bolt://127.0.0.1:17687' USER bob PASSWORD 'new-secret' DRIVER {ssl_enforced: false, connection_timeout: duration({minutes: 1}), logging_level: 'warn'} DEFAULT LANGUAGE CYPHER 5 PROPERTIES {region: 'west'}",
+		"ALTER ALIAS remote SET DATABASE TARGET neo4j AT 'bolt://127.0.0.1:17687' USER bob PASSWORD 'new-secret' DRIVER {ssl_enforced: false, connection_timeout: duration({minutes: 1}), logging_level: 'warn'} DEFAULT LANGUAGE CYPHER 5 PROPERTIES {region: 'west'}",
 	} {
 		if alterAliasRE.FindStringSubmatch(query) == nil {
 			t.Fatalf("ALTER ALIAS parser did not match %q", query)
@@ -761,7 +761,7 @@ func TestQuotedAliasIdentifiersRoundTripThroughAdministration(t *testing.T) {
 	server := NewServerWithManager(manager, "test")
 	for _, query := range []string{
 		"CREATE ALIAS `monthly``report` FOR DATABASE `sales``west`",
-		"CREATE ALIAS `federated data`.`north``report` FOR DATABASE `gql`",
+		"CREATE ALIAS `federated data`.`north``report` FOR DATABASE `neo4j`",
 		"CREATE ALIAS `remoteArchive` FOR DATABASE `remote target` AT 'bolt+s://127.0.0.1:7687' USER `serviceAccount` PASSWORD 'example-secret'",
 	} {
 		if _, handled, err := server.executeAdminQuery(query); !handled || err != nil {
@@ -770,7 +770,7 @@ func TestQuotedAliasIdentifiersRoundTripThroughAdministration(t *testing.T) {
 	}
 	wantAliases := map[string]string{
 		"monthly`report":              "sales`west",
-		"federated data.north`report": "gql",
+		"federated data.north`report": "neo4j",
 		"remotearchive":               "remote target",
 	}
 	for _, row := range manager.ShowAliases().Rows {
@@ -788,9 +788,9 @@ func TestQuotedAliasIdentifiersRoundTripThroughAdministration(t *testing.T) {
 	}
 	for query, expected := range map[string][2]string{
 		"CREATE ALIAS `monthly``report` FOR DATABASE `sales``west`":                                                                              {"CREATE ALIAS", "sales`west"},
-		"CREATE ALIAS `federated data`.`north``report` FOR DATABASE `gql`":                                                                       {"CREATE ALIAS", "gql"},
+		"CREATE ALIAS `federated data`.`north``report` FOR DATABASE `neo4j`":                                                                     {"CREATE ALIAS", "neo4j"},
 		"CREATE ALIAS `remoteArchive` FOR DATABASE `remote target` AT 'bolt+s://127.0.0.1:7687' USER `serviceAccount` PASSWORD 'example-secret'": {"CREATE ALIAS", "remote target"},
-		"ALTER ALIAS `monthly``report` SET DATABASE TARGET `gql`":                                                                                {"ALTER ALIAS", "monthly`report"},
+		"ALTER ALIAS `monthly``report` SET DATABASE TARGET `neo4j`":                                                                              {"ALTER ALIAS", "monthly`report"},
 		"DROP ALIAS `monthly``report` FOR DATABASE":                                                                                              {"DROP ALIAS", "monthly`report"},
 	} {
 		requirement, ok := adminPrivilegeRequirement(query)
@@ -798,7 +798,7 @@ func TestQuotedAliasIdentifiersRoundTripThroughAdministration(t *testing.T) {
 			t.Errorf("privilege requirement for %s = %#v, %v", query, requirement, ok)
 		}
 	}
-	if _, handled, err := server.executeAdminQuery("ALTER ALIAS `monthly``report` SET DATABASE TARGET `gql`"); !handled || err != nil {
+	if _, handled, err := server.executeAdminQuery("ALTER ALIAS `monthly``report` SET DATABASE TARGET `neo4j`"); !handled || err != nil {
 		t.Fatalf("quoted ALTER ALIAS: handled=%v err=%v", handled, err)
 	}
 	if _, handled, err := server.executeAdminQuery("DROP ALIAS `monthly``report` FOR DATABASE"); !handled || err != nil {
@@ -826,17 +826,17 @@ func TestShowDefaultDatabaseAndAuthorization(t *testing.T) {
 		t.Fatalf("CREATE DATABASE handled=%v err=%v", handled, err)
 	}
 	result, handled, err := server.executeAdminQuery(`SHOW DEFAULT DATABASE`)
-	if err != nil || !handled || result.RowCount() != 1 || result.Rows[0][0] != "gql" {
+	if err != nil || !handled || result.RowCount() != 1 || result.Rows[0][0] != "neo4j" {
 		t.Fatalf("SHOW DEFAULT DATABASE = %#v handled=%v err=%v", result, handled, err)
 	}
 	projected, handled, err := server.executeAdminQuery(`SHOW DEFAULT DATABASE YIELD name, role RETURN name AS database, role`)
 	if err != nil || !handled || !reflect.DeepEqual(projected.Columns, []string{"database", "role"}) ||
-		!reflect.DeepEqual(projected.Rows, [][]any{{"gql", "primary"}}) {
+		!reflect.DeepEqual(projected.Rows, [][]any{{"neo4j", "primary"}}) {
 		t.Fatalf("projected SHOW DEFAULT DATABASE = %#v handled=%v err=%v", projected, handled, err)
 	}
 
 	secured := NewServerWithManagerUsers(manager, "test", map[string]User{"alice": {Roles: []string{"catalog-reader"}}})
-	requester := &connState{principal: "alice", roles: []string{"catalog-reader"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"catalog-reader"}, database: "neo4j"}
 	if err := secured.authorizeQuery(requester, `SHOW DEFAULT DATABASE`); err == nil {
 		t.Fatal("SHOW DEFAULT DATABASE bypassed SHOW DATABASE privilege authorization")
 	}
@@ -860,7 +860,7 @@ func TestSetDefaultDatabaseProcedureRequiresSystemAndPersists(t *testing.T) {
 	if _, handled, err := server.executeAdminQuery(`CREATE DATABASE analytics`); err != nil || !handled {
 		t.Fatalf("CREATE DATABASE handled=%v err=%v", handled, err)
 	}
-	if _, handled, err := server.executeAdminQuery(`STOP DATABASE gql`); err != nil || !handled {
+	if _, handled, err := server.executeAdminQuery(`STOP DATABASE neo4j`); err != nil || !handled {
 		t.Fatalf("STOP DATABASE handled=%v err=%v", handled, err)
 	}
 	requester := &connState{database: "system"}
@@ -873,7 +873,7 @@ func TestSetDefaultDatabaseProcedureRequiresSystemAndPersists(t *testing.T) {
 	if err != nil || !handled || show.RowCount() != 1 || show.Rows[0][0] != "analytics" {
 		t.Fatalf("SHOW DEFAULT DATABASE = %#v handled=%v err=%v", show, handled, err)
 	}
-	if _, handled, err := server.executeAdminQueryFor(&connState{database: "gql"}, `CALL dbms.setDefaultDatabase('analytics')`); !handled || err == nil || !strings.Contains(err.Error(), "system database") {
+	if _, handled, err := server.executeAdminQueryFor(&connState{database: "neo4j"}, `CALL dbms.setDefaultDatabase('analytics')`); !handled || err == nil || !strings.Contains(err.Error(), "system database") {
 		t.Fatalf("non-system set default handled=%v err=%v", handled, err)
 	}
 	secured := NewServerWithManagerUsers(manager, "test", map[string]User{
@@ -1207,7 +1207,7 @@ func TestPromoteReplicaDatabaseProcedureMovesPrimaryAfterCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	failed, err := session.Run(`CALL dbms.promoteReplicaDatabase('promotetarget', {}) WITH 1 / 0 AS failure RETURN failure`, nil)
 	if err == nil {
@@ -1572,7 +1572,7 @@ func TestAllocatedDatabaseStartStopControlsManagedRemotePrimary(t *testing.T) {
 	primaryAddress := fmt.Sprintf("bolt://127.0.0.1:%d", primaryListener.Addr().(*net.TCPAddr).Port)
 	primaryDriver := newDriver(t, primaryAddress)
 	defer primaryDriver.Close()
-	adminSession := primaryDriver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	adminSession := primaryDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	adminResult, err := adminSession.Run(`ALTER DATABASE analytics SET DEFAULT LANGUAGE CYPHER 25 WAIT`, nil)
 	if err != nil {
 		t.Fatalf("set remote primary default language over Bolt: %v", err)
@@ -2303,7 +2303,7 @@ func TestDeallocateLocalServerMovesAllDatabasesToManagedServer(t *testing.T) {
 	if err := manager.Create("analytics"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.QueryParams("gql", `CREATE (:DefaultMove {value: 1})`, nil); err != nil {
+	if _, err := manager.QueryParams("neo4j", `CREATE (:DefaultMove {value: 1})`, nil); err != nil {
 		t.Fatalf("seed default database: %v", err)
 	}
 	if _, err := manager.QueryParams("analytics", `CREATE (:AnalyticsMove {value: 2})`, nil); err != nil {
@@ -2390,7 +2390,7 @@ func TestDeallocateLocalServerMovesAllDatabasesToManagedServer(t *testing.T) {
 	localAddress := fmt.Sprintf("bolt://127.0.0.1:%d", localListener.Addr().(*net.TCPAddr).Port)
 	driver := newDriver(t, localAddress)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	moved, err := session.Run(`DEALLOCATE DATABASES FROM SERVER '`+localID+`'`, nil)
 	if err != nil {
@@ -2407,7 +2407,7 @@ func TestDeallocateLocalServerMovesAllDatabasesToManagedServer(t *testing.T) {
 				t.Fatalf("local server after deallocation = %#v", row)
 			}
 		case workerID:
-			if row[3] != "Enabled" || !reflect.DeepEqual(row[5], []any{"analytics", "gql"}) {
+			if row[3] != "Enabled" || !reflect.DeepEqual(row[5], []any{"analytics", "neo4j"}) {
 				t.Fatalf("worker after local deallocation = %#v", row)
 			}
 		case secondaryID:
@@ -2458,7 +2458,7 @@ func TestDeallocateLocalServerMovesAllDatabasesToManagedServer(t *testing.T) {
 		if row[0] == localID && (row[3] != "Deallocated" || !reflect.DeepEqual(row[5], []any{})) {
 			t.Fatalf("local server after restart = %#v", row)
 		}
-		if row[0] == workerID && !reflect.DeepEqual(row[5], []any{"analytics", "gql"}) {
+		if row[0] == workerID && !reflect.DeepEqual(row[5], []any{"analytics", "neo4j"}) {
 			t.Fatalf("worker placements after restart = %#v", row)
 		}
 	}
@@ -2466,7 +2466,7 @@ func TestDeallocateLocalServerMovesAllDatabasesToManagedServer(t *testing.T) {
 		query string
 		want  [][]any
 	}{
-		"gql":       {`MATCH (n:DefaultMove) RETURN n.value`, [][]any{{int64(1)}}},
+		"neo4j":     {`MATCH (n:DefaultMove) RETURN n.value`, [][]any{{int64(1)}}},
 		"analytics": {`MATCH (n:AnalyticsMove) RETURN n.value`, [][]any{{int64(2)}}},
 	} {
 		result, err := manager.QueryParams(database, test.query, nil)
@@ -2519,7 +2519,7 @@ func TestShowAliasForDatabaseSelectorsAndFilters(t *testing.T) {
 		users:          map[string]User{"alice": {Roles: []string{"catalog-reader"}}},
 		rolePrivileges: map[string][]Privilege{"catalog-reader": {}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"catalog-reader"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"catalog-reader"}, database: "neo4j"}
 	if err := secured.authorizeQuery(requester, `SHOW ALIAS primary FOR DATABASE`); err == nil {
 		t.Fatal("singular SHOW ALIAS bypassed SHOW ALIAS privilege authorization")
 	}
@@ -2560,7 +2560,7 @@ func TestCompositeDatabaseAdministrationAndQueryRouting(t *testing.T) {
 	if aliases.RowCount() != 1 || aliases.Rows[0][0] != "federated.reports" || aliases.Rows[0][1] != "analytics" {
 		t.Fatalf("SHOW ALIASES = %#v", aliases.Rows)
 	}
-	cs := &connState{database: "gql"}
+	cs := &connState{database: "neo4j"}
 	graphProperties, err := server.executeQuery(cs, `USE federated RETURN graph.propertiesByName("federated.reports")`, nil)
 	if err != nil || graphProperties.RowCount() != 1 || !reflect.DeepEqual(graphProperties.Rows[0][0], map[string]any{"number": int64(7), "tags": []any{"A", "B"}}) {
 		t.Fatalf("graph.propertiesByName query = %#v err=%v", graphProperties, err)
@@ -2591,7 +2591,7 @@ func TestCypherUseRoutesBoltQueryWithoutChangingSessionDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewServerWithManager(m, "test")
-	cs := &connState{database: "gql"}
+	cs := &connState{database: "neo4j"}
 	if _, err := s.executeQuery(cs, `CREATE (:DefaultOnly)`, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -2615,10 +2615,10 @@ func TestCypherUseRoutesBoltQueryWithoutChangingSessionDatabase(t *testing.T) {
 			t.Fatalf("execute %q = %#v, %v; want %d", tc.query, res, err, tc.want)
 		}
 	}
-	if cs.database != "gql" {
+	if cs.database != "neo4j" {
 		t.Fatalf("query-scoped USE changed the Bolt session database to %q", cs.database)
 	}
-	cs.txn = mdbWorking(t, m, "gql")
+	cs.txn = mdbWorking(t, m, "neo4j")
 	if _, err := s.executeQuery(cs, `USE analytics RETURN 1`, nil); err == nil {
 		t.Fatal("cross-database USE was accepted inside an explicit transaction")
 	}
@@ -2642,7 +2642,7 @@ func TestTerminateTransactionsMarksExplicitBoltTransaction(t *testing.T) {
 	defer d.Close()
 	s := NewServer(d, "test")
 	peer := &connState{
-		database:     "gql",
+		database:     "neo4j",
 		connectionID: "bolt-peer",
 		principal:    "alice",
 		txn:          d.BeginWorking(),
@@ -2650,7 +2650,7 @@ func TestTerminateTransactionsMarksExplicitBoltTransaction(t *testing.T) {
 	peer.txOpen.Store(true)
 	s.registerConnection(peer)
 
-	res, err := s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'gql-transaction-bolt-peer'", nil)
+	res, err := s.executeQuery(&connState{database: "neo4j", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'neo4j-transaction-bolt-peer'", nil)
 	if err != nil {
 		t.Fatalf("TERMINATE TRANSACTION err=%v", err)
 	}
@@ -2660,13 +2660,13 @@ func TestTerminateTransactionsMarksExplicitBoltTransaction(t *testing.T) {
 	if !peer.terminated.Load() {
 		t.Fatal("termination did not mark the peer transaction")
 	}
-	if _, err := s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'gql-transaction-missing'", nil); err != nil {
+	if _, err := s.executeQuery(&connState{database: "neo4j", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'neo4j-transaction-missing'", nil); err != nil {
 		t.Fatalf("missing transaction should return a result row: %v", err)
 	}
 	peer.terminated.Store(false)
 	peer.txOpen.Store(true)
-	res, err = s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTIONS $ids", cypher.Params{
-		"ids": []any{"gql-transaction-bolt-peer"},
+	res, err = s.executeQuery(&connState{database: "neo4j", roles: []string{"admin"}}, "TERMINATE TRANSACTIONS $ids", cypher.Params{
+		"ids": []any{"neo4j-transaction-bolt-peer"},
 	})
 	if err != nil || res.Rows[0][2] != "Transaction terminated." {
 		t.Fatalf("parameterized termination result=%#v err=%v", res, err)
@@ -2684,14 +2684,14 @@ func TestTerminateTransactionDenialIsIndistinguishableFromMissingID(t *testing.T
 	s.rolePrivileges = make(map[string][]Privilege)
 	s.users["observer"] = User{Roles: []string{"reader"}}
 	s.rolePrivileges["reader"] = []Privilege{{
-		Effect: "DENY", Scope: "DATABASE", Graph: "gql", Action: "TERMINATE TRANSACTION", Users: []string{"alice"},
+		Effect: "DENY", Scope: "DATABASE", Graph: "neo4j", Action: "TERMINATE TRANSACTION", Users: []string{"alice"},
 	}}
-	peer := &connState{database: "gql", connectionID: "bolt-peer", principal: "alice"}
+	peer := &connState{database: "neo4j", connectionID: "bolt-peer", principal: "alice"}
 	peer.txOpen.Store(true)
 	s.registerConnection(peer)
-	requester := &connState{database: "gql", principal: "observer", roles: []string{"reader"}}
+	requester := &connState{database: "neo4j", principal: "observer", roles: []string{"reader"}}
 
-	denied, err := s.executeQuery(requester, "TERMINATE TRANSACTION 'gql-transaction-bolt-peer'", nil)
+	denied, err := s.executeQuery(requester, "TERMINATE TRANSACTION 'neo4j-transaction-bolt-peer'", nil)
 	if err != nil || denied.RowCount() != 1 {
 		t.Fatalf("denied termination result=%#v err=%v", denied, err)
 	}
@@ -2702,7 +2702,7 @@ func TestTerminateTransactionDenialIsIndistinguishableFromMissingID(t *testing.T
 		t.Fatal("denied termination changed the target transaction")
 	}
 
-	missing, err := s.executeQuery(requester, "TERMINATE TRANSACTION 'gql-transaction-missing'", nil)
+	missing, err := s.executeQuery(requester, "TERMINATE TRANSACTION 'neo4j-transaction-missing'", nil)
 	if err != nil || missing.RowCount() != 1 || missing.Rows[0][1] != denied.Rows[0][1] || missing.Rows[0][2] != denied.Rows[0][2] {
 		t.Fatalf("unauthorized and missing transaction responses differ: denied=%#v missing=%#v err=%v", denied, missing, err)
 	}
@@ -2719,28 +2719,28 @@ func TestTerminateTransactionsCancelsActiveLocalRemoteAndSelf(t *testing.T) {
 	defer d.Close()
 	s := NewServer(d, "test")
 
-	local := &connState{database: "gql", connectionID: "local-query", principal: "alice"}
+	local := &connState{database: "neo4j", connectionID: "local-query", principal: "alice"}
 	localCancel := &queryCancellation{}
 	local.queryCancel.Store(localCancel)
 	s.registerConnection(local)
-	localResult, err := s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'gql-transaction-local-query'", nil)
+	localResult, err := s.executeQuery(&connState{database: "neo4j", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'neo4j-transaction-local-query'", nil)
 	if err != nil || localResult.Rows[0][2] != "Transaction terminated." || !localCancel.Load() {
 		t.Fatalf("local running-query termination result=%#v err=%v", localResult, err)
 	}
 
 	remote := &killRemoteTransaction{}
-	remoteState := &connState{database: "gql", connectionID: "remote-query", principal: "bob"}
+	remoteState := &connState{database: "neo4j", connectionID: "remote-query", principal: "bob"}
 	remoteState.txOpen.Store(true)
 	remoteState.remoteTxCancel.Store(&remoteTransactionHandle{transaction: remote})
 	s.registerConnection(remoteState)
-	remoteResult, err := s.executeQuery(&connState{database: "gql", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'gql-transaction-remote-query'", nil)
+	remoteResult, err := s.executeQuery(&connState{database: "neo4j", roles: []string{"admin"}}, "TERMINATE TRANSACTION 'neo4j-transaction-remote-query'", nil)
 	if err != nil || remoteResult.Rows[0][2] != "Transaction terminated." || !remote.cancelled.Load() {
 		t.Fatalf("remote transaction termination result=%#v err=%v", remoteResult, err)
 	}
 
-	self := &connState{database: "gql", connectionID: "self-query", principal: "carol"}
+	self := &connState{database: "neo4j", connectionID: "self-query", principal: "carol"}
 	s.registerConnection(self)
-	selfResult, err := s.executeQuery(self, "TERMINATE TRANSACTION 'gql-transaction-self-query'", nil)
+	selfResult, err := s.executeQuery(self, "TERMINATE TRANSACTION 'neo4j-transaction-self-query'", nil)
 	if err != nil || selfResult.Rows[0][1] != "carol" || selfResult.Rows[0][2] != "Transaction not found." {
 		t.Fatalf("self-missing transaction result=%#v err=%v", selfResult, err)
 	}

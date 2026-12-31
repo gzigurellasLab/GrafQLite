@@ -37,9 +37,9 @@ func TestBoltDatabaseListLocksTracksExplicitTransaction(t *testing.T) {
 	}
 	defer driver.Close()
 
-	writer := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	writer := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer writer.Close()
-	observer := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	observer := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer observer.Close()
 	tx, err := writer.BeginTransaction()
 	if err != nil {
@@ -200,12 +200,12 @@ func TestListActiveLocksRequiresVisibleActiveTransaction(t *testing.T) {
 		"bob":   {Password: "bob-secret", Roles: []string{"inspector"}},
 	})
 	server.rolePrivileges["inspector"] = []Privilege{{
-		Effect: "GRANT", Scope: "DATABASE", Graph: "gql", Action: "SHOW TRANSACTION",
+		Effect: "GRANT", Scope: "DATABASE", Graph: "neo4j", Action: "SHOW TRANSACTION",
 	}}
 
-	writer := &connState{connectionID: "writer-1", database: "gql", principal: "alice", roles: []string{"reader"}, running: true, queryID: "query-1"}
+	writer := &connState{connectionID: "writer-1", database: "neo4j", principal: "alice", roles: []string{"reader"}, running: true, queryID: "query-1"}
 	server.updateConnection(writer)
-	txn := database.BeginWorking("gql-transaction-writer-1")
+	txn := database.BeginWorking("neo4j-transaction-writer-1")
 	if _, err := txn.Work.AddNode([]string{"ActiveLockVisibilityProbe"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -214,20 +214,20 @@ func TestListActiveLocksRequiresVisibleActiveTransaction(t *testing.T) {
 	}
 	defer database.ReleaseWorkingTxnLocks(txn)
 
-	rows, err := server.listActiveLocksForQuery(&connState{database: "gql", principal: "alice", roles: []string{"reader"}}, database, "gql", "query-1")
+	rows, err := server.listActiveLocksForQuery(&connState{database: "neo4j", principal: "alice", roles: []string{"reader"}}, database, "neo4j", "query-1")
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("owner active lock rows=%#v err=%v; want one", rows, err)
 	}
-	rows, err = server.listActiveLocksForQuery(&connState{database: "gql", principal: "bob", roles: []string{"inspector"}}, database, "gql", "query-1")
+	rows, err = server.listActiveLocksForQuery(&connState{database: "neo4j", principal: "bob", roles: []string{"inspector"}}, database, "neo4j", "query-1")
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("privileged observer lock rows=%#v err=%v; want one", rows, err)
 	}
-	rows, err = server.listActiveLocksForQuery(&connState{database: "gql", principal: "bob", roles: []string{"reader"}}, database, "gql", "query-1")
+	rows, err = server.listActiveLocksForQuery(&connState{database: "neo4j", principal: "bob", roles: []string{"reader"}}, database, "neo4j", "query-1")
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("unprivileged observer lock rows=%#v err=%v; want none", rows, err)
 	}
 	for _, queryID := range []string{"query-2", ""} {
-		rows, err := server.listActiveLocksForQuery(&connState{database: "gql", principal: "bob", roles: []string{"inspector"}}, database, "gql", queryID)
+		rows, err := server.listActiveLocksForQuery(&connState{database: "neo4j", principal: "bob", roles: []string{"inspector"}}, database, "neo4j", queryID)
 		if err != nil || len(rows) != 0 {
 			t.Errorf("active locks for %q = %#v err=%v; want none", queryID, rows, err)
 		}
