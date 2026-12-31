@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -33,27 +34,14 @@ func execCall(g *graph.Graph, p Params, rows []row, c CallClause) ([]row, error)
 			return nil, err
 		}
 		if len(c.Yields) > 0 {
-			target := map[string]string{}
-			included := map[string]bool{}
-			for _, yielded := range c.Yields {
-				name := yielded.Col
-				if yielded.Alias != "" {
-					name = yielded.Alias
+			projected := make([]row, len(procRows))
+			for i, procRow := range procRows {
+				projected[i] = row{}
+				for _, yielded := range c.Yields {
+					projected[i][cmp.Or(yielded.Alias, yielded.Col)] = procRow[yielded.Col]
 				}
-				target[yielded.Col] = name
-				included[yielded.Col] = true
 			}
-			filtered := make([]row, 0, len(procRows))
-			for _, procRow := range procRows {
-				projected := row{}
-				for column, value := range procRow {
-					if included[column] {
-						projected[target[column]] = value
-					}
-				}
-				filtered = append(filtered, projected)
-			}
-			procRows = filtered
+			procRows = projected
 		}
 		if c.Optional && len(procRows) == 0 {
 			// OPTIONAL CALL preserves this input row and null-extends the
