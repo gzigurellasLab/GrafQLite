@@ -362,6 +362,7 @@ var ErrQueryTerminated = errors.New("cypher: query terminated")
 // pattern comprehension) and query parameters.
 type EvalCtx struct {
 	checks                             int // calls of checkCancelled
+	evaluations                        int // calls of evalExpr
 	g                                  *graph.Graph
 	params                             Params
 	early                              []earlyCondition // of the MATCH that runs
@@ -775,6 +776,14 @@ func (c *EvalCtx) argBuf(depth int, n int) []any {
 // evalExpr evaluates e against bindings r and query params p.
 func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	c.startRow(r)
+	if c != nil {
+		// Each clause evaluates something for each row, so this stops them all.
+		if c.evaluations++; c.evaluations%1024 == 0 {
+			if err := c.checkCancelled(); err != nil {
+				return nil, err
+			}
+		}
+	}
 	switch v := e.(type) {
 	case indexMembershipInExpr:
 		return evalExpr(r, c, v.expression)
