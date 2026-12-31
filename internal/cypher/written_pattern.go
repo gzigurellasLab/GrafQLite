@@ -73,7 +73,7 @@ func (w *writtenPattern) wrongSelector(p *parser, first int, pattern Pattern) {
 
 func (w *writtenPattern) wrongPredicate(kind string, predicate Expr) {
 	w.wrong(&placedError{
-		place: place{offset: -1}, about: predicate, code: "42I32", args: []any{w.clause},
+		place: place{offset: -1}, about: predicate, code: "42I32", args: []any{"a " + w.clause + " clause"},
 		message: fmt.Sprintf("%s pattern predicates are not allowed in a %s clause, but only in a MATCH clause or inside a pattern comprehension", kind, w.clause),
 	})
 }

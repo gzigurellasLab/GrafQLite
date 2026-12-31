@@ -1018,6 +1018,9 @@ func analyzePatterns(s *semScope, pats []Pattern) error {
 			if re, ok := el.(RelElem); ok {
 				if re.Var != "" {
 					if seen[re.Var] || relVars[re.Var] {
+						if p.ShortestPath != "" {
+							return boundInShortestPath(re.Var, p.ShortestPath)
+						}
 						return fmt.Errorf("cypher: variable %q already bound (relationship reused)", re.Var)
 					}
 					seen[re.Var] = true
@@ -1108,6 +1111,14 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 	labels, values := s, s
 	if create {
 		labels, values = s.creationScope(clause, true), s.creationScope(clause, false)
+	}
+	for _, el := range p.Elements {
+		if relationship, ok := el.(RelElem); ok && relationship.LegacyVarLength && relationship.Where != nil {
+			return &placedError{
+				place: place{offset: -1}, about: relationship.Where, code: "42N37",
+				message: "Relationship pattern predicates are not supported for variable-length relationships.",
+			}
+		}
 	}
 	for _, el := range p.Elements {
 		switch e := el.(type) {
@@ -1225,6 +1236,9 @@ func analyzePatternMode(s *semScope, p Pattern, clause *creation, declared map[s
 						expected = "LIST<RELATIONSHIP>"
 					}
 					if err := s.checkPatternVariable(e.Var, expected, variable); err != nil {
+						if p.ShortestPath != "" && variable.kind == "rel" {
+							return boundInShortestPath(e.Var, p.ShortestPath)
+						}
 						return err
 					}
 				}

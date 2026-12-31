@@ -6428,10 +6428,16 @@ func TestInlinePatternPredicatesAndQuantifiedRelationships(t *testing.T) {
 
 func TestLegacyVariableLengthRelationshipRejectsInlinePredicate(t *testing.T) {
 	for _, query := range []string{
+		"MATCH (a) RETURN [(a)-[r* WHERE r.since > 2010]->(b) | 1]",
+		"MATCH (a) WHERE EXISTS { (a)-[r* WHERE r.since > 2010]->(b) } RETURN a",
 		`MATCH (a)-[r:KNOWS* WHERE r.since > 2010]->(b) RETURN a`,
 		`CYPHER 25 MATCH (a)-[r:KNOWS*1..3 WHERE r.since > 2010]->(b) RETURN a`,
 	} {
-		if _, err := Parse(query); err == nil {
+		parsed, err := Parse(query)
+		if err == nil {
+			err = AnalyzeQuery(parsed)
+		}
+		if err == nil {
 			t.Errorf("legacy variable-length relationship accepted inline WHERE: %s", query)
 		}
 	}

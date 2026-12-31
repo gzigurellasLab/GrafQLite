@@ -4,27 +4,43 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // legacyShortestPath gives the pattern inside shortestPath(...) or
-// allShortestPaths(...) its path selector, or rejects it as Neo4j does.
-func legacyShortestPath(function string, pattern Pattern) (Pattern, error) {
+// allShortestPaths(...) its path selector, or rejects it as Neo4j does. The
+// function is at the position start.
+func (p *parser) legacyShortestPath(function string, start int, pattern Pattern) (Pattern, error) {
+	fail := func(at int, code, format string) error {
+		return errorAt(p.sourceOffset(at), code, []any{function}, fmt.Sprintf(format, function))
+	}
+	afterNode := start + 3 // the start of the relationship
+	for depth := 1; depth > 0; afterNode++ {
+		switch p.toks[afterNode].kind {
+		case tLParen:
+			depth++
+		case tRParen:
+			depth--
+		}
+	}
 	if hasQuantifier(pattern) {
-		return Pattern{}, fmt.Errorf("cypher: %s(...) contains quantified pattern. This is currently not supported.", function)
+		return Pattern{}, fail(afterNode, "42I23", "%s(...) contains quantified pattern. This is currently not supported.")
 	}
 	if len(pattern.Elements) != 3 {
-		return Pattern{}, fmt.Errorf("cypher: %s(...) requires a pattern containing a single relationship", function)
+		return Pattern{}, fail(start, "42N40", "%s(...) requires a pattern containing a single relationship")
 	}
 	relationship := pattern.Elements[1].(RelElem)
 	switch {
 	case relationship.VarLength && relationship.MinHops > 1:
-		return Pattern{}, fmt.Errorf("cypher: %s(...) does not support a minimal length different from 0 or 1", function)
-	case relationship.Where != nil:
-		return Pattern{}, fmt.Errorf("cypher: Relationship pattern predicates are not supported for variable-length relationships.")
+		at := afterNode
+		for p.toks[at].kind != tStar {
+			at++
+		}
+		return Pattern{}, fail(at+1, "42I08", "%s(...) does not support a minimal length different from 0 or 1")
 	case len(relationship.Props) > 0 || relationship.PropsMap != nil:
-		return Pattern{}, fmt.Errorf("cypher: %s(...) contains properties. This is currently not supported.", function)
+		return Pattern{}, fail(start, "42N56", "%s(...) contains properties. This is currently not supported.")
 	}
 	if !relationship.VarLength { // its variable is a list all the same
 		relationship.VarLength, relationship.LegacyVarLength = true, true
@@ -41,22 +57,62 @@ func legacyShortestPath(function string, pattern Pattern) (Pattern, error) {
 // parseShortestPathExpr reads shortestPath(...) or allShortestPaths(...) as a
 // value. Neo4j ignores labels and properties of the nodes there.
 func (p *parser) parseShortestPathExpr() (Expr, error) {
+	start := p.sourceOffset(p.pos)
 	pattern, err := p.parsePattern()
 	if err != nil {
 		return nil, err
 	}
 	for _, index := range []int{0, 2} {
 		node := pattern.Elements[index].(NodeElem)
-		if node.Where != nil {
-			return nil, fmt.Errorf("cypher: Node pattern predicates are not allowed in an expression, but only in a MATCH clause or inside a pattern comprehension")
-		}
 		if node.Var == "" {
-			return nil, fmt.Errorf("cypher: A %s(...) requires bound nodes when not part of a MATCH clause.", pattern.ShortestPath)
+			return nil, errorAt(start, "42N65", []any{pattern.ShortestPath}, fmt.Sprintf("A %s(...) requires bound nodes when not part of a MATCH clause.", pattern.ShortestPath))
 		}
-		pattern.Elements[index] = NodeElem{Var: node.Var}
+		pattern.Elements[index] = NodeElem{Var: node.Var, Where: node.Where}
 	}
 	pattern.PathVar = p.unnamedVariable()
 	return PatternCompExpr{Pattern: pattern, Result: VarExpr{Name: pattern.PathVar}}, nil
+}
+
+// checkShortestPathExpr rejects what Neo4j does not allow in a shortest path
+// that is a value.
+func checkShortestPathExpr(s *semScope, pattern Pattern) error {
+	for _, element := range pattern.Elements {
+		if node, ok := element.(NodeElem); ok && node.Where != nil {
+			return &placedError{
+				place: place{offset: -1}, about: node.Where, code: "42I32", args: []any{"an expression"},
+				message: "Node pattern predicates are not allowed in an expression, but only in a MATCH clause or inside a pattern comprehension",
+			}
+		}
+	}
+	return checkBoundPattern(s, pattern, undefinedVariable)
+}
+
+// wrongShortestPathCall is the error about a call of shortestPath or
+// allShortestPaths without a pattern. It is nil for other functions.
+func wrongShortestPathCall(call CallExpr) error {
+	arity := functionArity{name: "shortestPath", min: 1, max: 1, signatures: []string{"shortestPath(pathPattern :: PATH) :: PATH"}}
+	if strings.EqualFold(call.Name, "allShortestPaths") {
+		arity.name, arity.signatures = "allShortestPaths", []string{"allShortestPaths(pathPattern :: PATH) :: LIST<PATH>"}
+	}
+	switch {
+	case !strings.EqualFold(call.Name, arity.name):
+		return nil
+	case len(call.Args) != 1:
+		return arity.wrongArgumentCount(call)
+	}
+	return &placedError{
+		place: place{offset: -1}, about: call, status: "22G03", code: "22N27", args: []any{"argument", arity.name, "pattern"},
+		message: fmt.Sprintf("%s(...) can only be used with a path pattern as its argument, e.g. %s((a)-[*]->(b)).", arity.name, arity.name),
+	}
+}
+
+// boundInShortestPath is the error about a relationship that the query has
+// before the shortest path that names it.
+func boundInShortestPath(relationship, function string) error {
+	return &placedError{
+		place: place{offset: -1}, variable: relationship, use: relationshipStart, code: "42N66", args: []any{function},
+		message: fmt.Sprintf("Bound relationships not allowed in %s(...)", function),
+	}
 }
 
 // checkBoundPattern rejects a pattern that introduces a variable.

@@ -9,9 +9,10 @@ import (
 type variablePlace int
 
 const (
-	lastUse    variablePlace = iota // the use that makes the query wrong
-	useBefore                       // the one before it: p in p = (p)
-	useInGroup                      // the start of the quantified pattern, if it is in one
+	lastUse           variablePlace = iota // the use that makes the query wrong
+	useBefore                              // the one before it: p in p = (p)
+	useInGroup                             // the start of the quantified pattern, if it is in one
+	relationshipStart                      // the start of the relationship that has it
 )
 
 // wrongVariable is the error about a variable that a pattern declares, though
@@ -109,6 +110,9 @@ func (e *placedError) locateVariable(src string, check func([]token) error) {
 			i--
 		}
 		at := uses[i]
+		if e.use == relationshipStart {
+			at -= 2 // -[r
+		}
 		if e.use == useInGroup {
 			if element := opening(tokens, at); element > 0 {
 				if group := opening(tokens, element); group >= 0 {
