@@ -19,9 +19,7 @@ const (
 		`-?(?P<ordinalDay>\d{3}))?)`
 	clockForm = `(?:(?P<hour>\d{1,2})(?::(?P<minute>\d{1,2})(?::(?P<second>\d{1,2})(?:[.,](?P<fraction>\d{1,9}))?)?)?|` +
 		`(?P<hour>\d{2})(?P<minute>\d{2})(?:(?P<second>\d{2})(?:[.,](?P<fraction>\d{1,9}))?)?)`
-	// Neo4j has no seconds in the offset of a text. Old zones have them, so
-	// they are in stored values.
-	zoneForm = `(?P<offset>Z|[+-]\d{2}(?::?\d{2})?|[+-]\d{2}:\d{2}:\d{2})?(?:\[(?P<zone>[^\[\]]+)\])?`
+	zoneForm = `(?P<offset>Z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)?(?:\[(?P<zone>[^\[\]]+)\])?`
 )
 
 var temporalTextForms = map[string]*regexp.Regexp{
@@ -150,7 +148,7 @@ func parseTemporalText(function, text string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if strings.Count(read.offset, ":") == 2 || strings.ContainsAny(read.zone, ": ") {
+	if strings.ContainsAny(read.zone, ": ") {
 		return nil, syntaxError(fmt.Errorf("cypher: Text cannot be parsed to a %s: %q", function, text))
 	}
 	if function == "time" && read.zone != "" {
