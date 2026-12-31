@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	argumentErrorCode = "Neo.ClientError.Statement.ArgumentError"
-	indexNotFoundCode = "Neo.ClientError.Schema.IndexNotFound"
-	typeErrorCode     = "Neo.ClientError.Statement.TypeError"
+	argumentErrorCode    = "Neo.ClientError.Statement.ArgumentError"
+	invalidArgumentsCode = "Neo.ClientError.General.InvalidArguments"
+	indexNotFoundCode    = "Neo.ClientError.Schema.IndexNotFound"
+	typeErrorCode        = "Neo.ClientError.Statement.TypeError"
 )
 
 // IndexError is an error of a query on an index, with the code that Neo4j

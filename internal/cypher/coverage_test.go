@@ -489,7 +489,7 @@ func TestRemainingCoverageBranches(t *testing.T) {
 	if !ok {
 		t.Fatal("db.stats.retrieveAllAnonymized is not registered")
 	}
-	if rows, err := stats.Fn(newTx(g, TxReadOnly, nil), []any{"token"}); err != nil || len(rows) != 4 {
+	if rows, err := stats.Fn(newTx(g, TxReadOnly, nil), []any{"token"}); err != nil || len(rows) != 2 {
 		t.Fatalf("anonymized stats = %#v, %v", rows, err)
 	}
 }

@@ -2,12 +2,14 @@ package cypher
 
 import (
 	"fmt"
-	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // DatabaseCheckpointParam is an adapter-owned callback installed by the DB
@@ -760,9 +762,9 @@ func registerAdminBuiltinsLocked() {
 		Admin:         true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			section, ok := statsSection(args[0].(string))
-			if !ok {
-				return nil, fmt.Errorf("Unknown section %q", args[0])
+			section, err := statsSection(args[0], "db.stats.retrieve")
+			if err != nil {
+				return nil, err
 			}
 			var data map[string]any
 			switch section {
@@ -773,7 +775,7 @@ func registerAdminBuiltinsLocked() {
 			case "META":
 				data = map[string]any{"relationshipTypeCount": len(tx.Types()), "propertyKeyCount": len(statsTokens(tx)["propertyKeys"].([]string)), "labelCount": len(tx.Labels())}
 			case "QUERIES":
-				data = map[string]any{}
+				return nil, nil // none are collected
 			}
 			return [][]any{{section, data}}, nil
 		},
@@ -814,7 +816,10 @@ func registerAdminBuiltinsLocked() {
 		Admin:         true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			token := args[0].(string)
+			token, _ := args[0].(string)
+			if token == "" {
+				return nil, &IndexError{invalidArgumentsCode, "Graph token must be a non-empty string", gqlstatus.New("52N37", "db.stats.retrieveAllAnonymized")}
+			}
 			keys := statsTokens(tx)["propertyKeys"].([]string)
 			meta := map[string]any{
 				"graphToken":            token,
@@ -825,8 +830,6 @@ func registerAdminBuiltinsLocked() {
 			return [][]any{
 				{"META", meta},
 				{"GRAPH COUNTS", statsGraphCounts(tx)},
-				{"TOKENS", statsTokens(tx)},
-				{"QUERIES", map[string]any{}},
 			}, nil
 		},
 	})
@@ -846,9 +849,9 @@ func registerAdminBuiltinsLocked() {
 		Admin:         true,
 		BuiltIn:       true,
 		Fn: func(_ *Tx, args []any) ([][]any, error) {
-			section, ok := statsSection(args[0].(string))
-			if !ok || section != "QUERIES" {
-				return nil, fmt.Errorf("Unknown section %q", args[0])
+			section, err := collectedStatsSection(args[0], "db.stats.collect")
+			if err != nil {
+				return nil, err
 			}
 			statsState.Lock()
 			already := statsState.collecting
@@ -874,13 +877,17 @@ func registerAdminBuiltinsLocked() {
 		Admin:         true,
 		BuiltIn:       true,
 		Fn: func(_ *Tx, args []any) ([][]any, error) {
-			section, ok := statsSection(args[0].(string))
-			if !ok || section != "QUERIES" {
-				return nil, fmt.Errorf("Unknown section %q", args[0])
+			section, err := collectedStatsSection(args[0], "db.stats.stop")
+			if err != nil {
+				return nil, err
 			}
 			statsState.Lock()
+			collecting := statsState.collecting
 			statsState.collecting = false
 			statsState.Unlock()
+			if !collecting {
+				return [][]any{{section, true, "Collector is idle, no collection ongoing."}}, nil
+			}
 			return [][]any{{section, true, "Collection stopped."}}, nil
 		},
 	})
@@ -897,9 +904,9 @@ func registerAdminBuiltinsLocked() {
 		Admin:         true,
 		BuiltIn:       true,
 		Fn: func(_ *Tx, args []any) ([][]any, error) {
-			section, ok := statsSection(args[0].(string))
-			if !ok || section != "QUERIES" {
-				return nil, fmt.Errorf("Unknown section %q", args[0])
+			section, err := collectedStatsSection(args[0], "db.stats.clear")
+			if err != nil {
+				return nil, err
 			}
 			statsState.RLock()
 			collecting := statsState.collecting
@@ -958,7 +965,9 @@ func registerAdminBuiltinsLocked() {
 		Mode:          TxReadOnly,
 		WorksOnSystem: true,
 		BuiltIn:       true,
-		Fn:            func(_ *Tx, _ []any) ([][]any, error) { return nil, nil },
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
+			return nil, findIndex(tx, args[0], "db.awaitIndexByName")
+		},
 	})
 	storeUnlocked(&Procedure{
 		Name:          "db.awaitIndexes",

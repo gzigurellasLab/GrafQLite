@@ -250,28 +250,8 @@ func registerSchemaBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			indexName, ok := args[0].(string)
-			if !ok {
-				return nil, fmt.Errorf("db.resampleIndex: indexName must be a string")
-			}
-			availableValue, ok := tx.ContextValue("__gql.indexNames")
-			if !ok {
-				return nil, fmt.Errorf("db.resampleIndex requires a database schema context")
-			}
-			available, ok := availableValue.([]string)
-			if !ok {
-				return nil, fmt.Errorf("db.resampleIndex requires a database schema context")
-			}
-			for _, candidate := range available {
-				if candidate == indexName {
-					// GrafQLite maintains its index postings and schema statistics
-					// synchronously, so there is no background resampling job to
-					// enqueue. The procedure therefore succeeds with Neo4j's empty
-					// result shape once the requested index is present.
-					return nil, nil
-				}
-			}
-			return nil, fmt.Errorf("Neo.ClientError.Schema.IndexNotFound: No such index %q", indexName)
+			// The statistics of indexes are always current.
+			return nil, findIndex(tx, args[0], "db.resampleIndex")
 		},
 	})
 	storeUnlocked(&Procedure{

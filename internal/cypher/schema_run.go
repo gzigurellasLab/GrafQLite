@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // PrepareSchemaCommand checks a query that consists of a schema command. It
@@ -117,6 +119,10 @@ func ValueText(value any) string {
 			entries = append(entries, key+" -> "+ValueText(v[key]))
 		}
 		return "Map{" + strings.Join(entries, ", ") + "}"
+	case *graph.Node:
+		return fmt.Sprintf("(%d)", v.ID)
+	case *graph.Relationship:
+		return fmt.Sprintf("-[%d]-", v.ID)
 	default:
 		return fmt.Sprint(v)
 	}
