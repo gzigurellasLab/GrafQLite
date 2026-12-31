@@ -79,6 +79,9 @@ func vectorCoordinatesOf(values []any, coordinateType string) ([]any, error) {
 		}
 		if strings.HasPrefix(coordinateType, "INTEGER") {
 			if coordinates[i], ok = vectorInteger(value, coordinateType); !ok {
+				if integer, isNumber := wholeNumber(value); isNumber && coordinateType != "INTEGER64" {
+					value = integer // Neo4j names the number without its decimal places
+				}
 				return nil, &describedError{&ArithmeticError{"numeric value out of range"}, gqlstatus.New("22003", neo4jStringify(value)).Because("22N28", "vector()")}
 			}
 			continue
@@ -140,37 +143,25 @@ func compareVectors(a, b graph.Vector) int {
 	})
 }
 
-// vectorInteger converts a coordinate and cuts off its decimal places.
+// vectorInteger converts a coordinate and cuts off its decimal places. NaN
+// becomes 0, as in Neo4j.
 func vectorInteger(value any, coordinateType string) (int64, bool) {
 	bits := map[string]int{"INTEGER8": 8, "INTEGER16": 16, "INTEGER32": 32, "INTEGER64": 64}[coordinateType]
-	if bits == 0 {
-		return 0, false
-	}
-	var integer int64
 	switch number := value.(type) {
 	case int:
-		integer = int64(number)
-	case int64:
-		integer = number
+		value = int64(number)
 	case float32:
-		f := float64(number)
-		if math.IsNaN(f) || math.IsInf(f, 0) || f < math.Ldexp(1, bits-1)*-1 || f >= math.Ldexp(1, bits-1) {
-			return 0, false
-		}
-		integer = int64(number)
-	case float64:
-		if math.IsNaN(number) || math.IsInf(number, 0) || number < math.Ldexp(1, bits-1)*-1 || number >= math.Ldexp(1, bits-1) {
-			return 0, false
-		}
-		integer = int64(number)
-	default:
+		value = float64(number)
+	}
+	integer, ok := wholeNumber(value)
+	if !ok || bits == 0 {
 		return 0, false
 	}
-	if bits < 64 {
-		limit := int64(1) << (bits - 1)
-		if integer < -limit || integer >= limit {
-			return 0, false
-		}
+	if float, isFloat := value.(float64); isFloat && math.Abs(float) > 1<<63 {
+		return 0, false
+	}
+	if limit := int64(math.MaxInt64) >> (64 - bits); integer > limit || integer < -limit-1 {
+		return 0, false
 	}
 	return integer, true
 }

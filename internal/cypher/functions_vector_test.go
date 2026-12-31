@@ -43,7 +43,7 @@ func TestVectorIntegerAdapter(t *testing.T) {
 		{float32(3), "INTEGER16", 3, true},
 		{float64(-4), "INTEGER32", -4, true},
 		{float64(1.5), "INTEGER8", 1, true},
-		{math.NaN(), "INTEGER8", 0, false},
+		{math.NaN(), "INTEGER8", 0, true},
 		{math.Inf(1), "INTEGER8", 0, false},
 		{float64(128), "INTEGER8", 0, false},
 		{"7", "INTEGER8", 0, false},

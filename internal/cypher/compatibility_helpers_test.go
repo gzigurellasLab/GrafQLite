@@ -898,7 +898,7 @@ func TestVectorConversionBoundaryHelpers(t *testing.T) {
 		{int64(128), "INTEGER8", 0, false},
 		{float64(4), "INTEGER16", 4, true},
 		{float64(4.5), "INTEGER16", 4, true},
-		{float64(math.NaN()), "INTEGER16", 0, false},
+		{float64(math.NaN()), "INTEGER16", 0, true},
 		{int64(1), "UNKNOWN", 0, false},
 	} {
 		got, ok := vectorInteger(test.value, test.typ)
