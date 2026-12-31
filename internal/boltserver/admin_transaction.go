@@ -47,7 +47,7 @@ func administrationCommand(query string) (string, bool) {
 	if prefix.Explain {
 		return "", false
 	}
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(cypher.CanonicalShowCommand(text, ""))
 	if _, schema := db.SchemaCommandText(text); schema || graphShowCommandRE.MatchString(text) ||
 		showIndexQueryRE.MatchString(text) || showConstraintQueryRE.MatchString(text) {
 		return "", false

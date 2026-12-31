@@ -192,6 +192,23 @@ func (p *parser) readShowHead() (head, noun string, ok bool) {
 	return "SHOW " + strings.Join(words, " "), noun, true
 }
 
+// namesAllUsers reports whether the command starts with SHOW USER and not with
+// the name of a user after it, as SHOW USER ada PRIVILEGES does.
+func (p *parser) namesAllUsers() bool {
+	user := p.peekN(1)
+	if user.quoted || !strings.EqualFold(user.text, "user") {
+		return false
+	}
+	after := p.peekN(2)
+	if after.kind == tEOF || after.kind == tSemi {
+		return true
+	}
+	next := p.peekN(3)
+	return !after.quoted && slices.ContainsFunc([]string{"yield", "where", "with", "as"}, func(word string) bool {
+		return strings.EqualFold(after.text, word)
+	}) && !strings.EqualFold(next.text, "privilege") && !strings.EqualFold(next.text, "privileges") && next.kind != tComma
+}
+
 // CanonicalShowCommand writes a SHOW command in the one form that its handlers
 // know: SHOW ALL INDEX WHERE … is SHOW INDEXES YIELD * WHERE (…). It returns
 // other queries unchanged. The columns depend on the version of Cypher.
@@ -201,6 +218,9 @@ func CanonicalShowCommand(command, version string) string {
 		return command
 	}
 	p := &parser{toks: toks, src: command}
+	if p.atWord("show") && p.namesAllUsers() {
+		return "SHOW USERS" + command[toks[1].end:]
+	}
 	head, noun, ok := p.readShowHead()
 	if !ok {
 		return command
