@@ -3361,7 +3361,7 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 		return sequentialQueryPartOperator(
 			describeQueryPlanInternalContext(g, &base, profileInternal, subqueryProfile, params),
 			describeQueryPlanInternalContext(g, next, profileInternal, subqueryProfile, params),
-			queryOutputColumns(next),
+			queryColumns(next),
 		)
 	}
 	if q != nil && q.UnionLeft != nil {
@@ -4671,7 +4671,7 @@ func unionPlanOperator(q *Query, left, right map[string]any) map[string]any {
 	return map[string]any{
 		"operatorType": name,
 		"args":         map[string]any{},
-		"identifiers":  stringValues(queryOutputColumns(q)),
+		"identifiers":  stringValues(queryColumns(q)),
 		"estimatedRows": planEstimatedRows(left) +
 			planEstimatedRows(right),
 		"children": []any{left, right},
@@ -13596,7 +13596,7 @@ func describeQueryProfilePlan(g *graph.Graph, q *Query, params Params) map[strin
 		base := *q
 		next := base.NextQuery
 		base.NextQuery = nil
-		plan = sequentialQueryPartOperator(describeQueryProfilePlan(g, &base, params), describeQueryProfilePlan(g, next, params), queryOutputColumns(next))
+		plan = sequentialQueryPartOperator(describeQueryProfilePlan(g, &base, params), describeQueryProfilePlan(g, next, params), queryColumns(next))
 	} else if q != nil && q.UnionLeft != nil {
 		left := describeQueryProfilePlan(g, q.UnionLeft, params)
 		right := describeQueryProfilePlan(g, q.Union, params)
@@ -20058,26 +20058,6 @@ func stringValues(values []string) []any {
 		out[i] = value
 	}
 	return out
-}
-
-func queryOutputColumns(q *Query) []string {
-	if q == nil {
-		return nil
-	}
-	if q.NextQuery != nil {
-		return queryOutputColumns(q.NextQuery)
-	}
-	if q.UnionLeft != nil {
-		return queryOutputColumns(q.UnionLeft)
-	}
-	var bound []string
-	for _, clause := range q.Clauses {
-		bound = columnsAfter(bound, clause)
-		if _, returned := clause.(ReturnClause); returned {
-			return bound
-		}
-	}
-	return nil
 }
 
 func appendUniqueColumn(columns []string, name string) []string {

@@ -44,10 +44,20 @@ func TestNextBetweenUnions(t *testing.T) {
 		"RETURN 1 AS x UNION RETURN 2 AS x NEXT RETURN x * 10 AS x UNION RETURN 5 AS x":                                                "[[10] [20] [5]]",
 		"RETURN 1 AS x UNION RETURN 2 AS x NEXT RETURN x * 10 AS x UNION RETURN 5 AS x NEXT RETURN x + 1 AS y UNION ALL RETURN x AS y": "[[11] [21] [6] [10] [20] [5]]",
 		"RETURN 1 AS x NEXT RETURN x + 1 AS x UNION RETURN 9 AS x NEXT RETURN x * 2 AS x UNION RETURN x AS x":                          "[[4] [18] [2] [9]]",
+		"RETURN 5 AS x NEXT RETURN x AS a UNION RETURN 2 AS a NEXT RETURN * ORDER BY a":                                                "[[2] [5]]",
+		"RETURN 5 AS x NEXT RETURN x AS a, 1 AS b UNION RETURN 2 AS a, x AS b NEXT RETURN sum(a) AS a, sum(b) AS b":                    "[[7 6]]",
+		"RETURN 1 AS a NEXT RETURN 2 AS b UNION RETURN 3 AS b NEXT RETURN 4 AS c UNION RETURN b AS c":                                  "[[4] [2] [3]]",
 	} {
 		if got := fmt.Sprint(run(t, graph.New(), "CYPHER 25 "+query).Rows); got != want {
 			t.Errorf("%s: %s, want %s", query, got, want)
 		}
+	}
+}
+
+func TestVariablesThatNextHidesBesideUnion(t *testing.T) {
+	const query = "CYPHER 25 RETURN 5 AS x NEXT RETURN x AS a UNION RETURN 2 AS a NEXT RETURN x"
+	if err := runErr(t, graph.New(), query); err == nil || !strings.Contains(err.Error(), "Variable `x` not defined") {
+		t.Errorf("%v", err)
 	}
 }
 

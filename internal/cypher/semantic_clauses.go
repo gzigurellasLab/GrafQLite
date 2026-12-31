@@ -154,7 +154,7 @@ func analyzeQuery(s *semScope, q *Query, unionInputs map[string]semVar) error {
 		nextScope := childSemScope(s)
 		base := *q
 		base.NextQuery = nil
-		for _, name := range queryOutputColumns(&base) {
+		for _, name := range queryColumns(&base) {
 			if value, exists := s.vars[name]; exists {
 				nextScope.vars[name] = value
 			} else {
