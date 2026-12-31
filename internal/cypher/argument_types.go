@@ -107,7 +107,13 @@ func checkPointKeys(point MapExpr) error {
 	if has("x") && has("y") || has("latitude") && has("longitude") || slices.ContainsFunc(point.Keys, isPointCRS) {
 		return nil
 	}
-	return syntaxError(fmt.Errorf("cypher: A map with keys '%s' is not describing a valid point: it must contain either 'x' and 'y' or 'latitude' and 'longitude'", strings.Join(point.Keys, "', '")))
+	keys := make([]string, len(point.Keys))
+	for i, key := range point.Keys {
+		keys[i] = "'" + key + "'"
+	}
+	return &placedError{about: point, fromStart: true, code: "42I16", args: []any{listOfColumns(keys, "")},
+		message: fmt.Sprintf("A map with keys %s is not describing a valid point, a point is described either by using cartesian coordinates e.g. {x: 2.3, y: 4.5, crs: 'cartesian'} "+
+			"or using geographic coordinates e.g. {latitude: 12.78, longitude: 56.7, crs: 'WGS-84'}.", strings.Join(keys, ", "))}
 }
 
 // checkStaticType rejects an expression with a known type that is not accepted.

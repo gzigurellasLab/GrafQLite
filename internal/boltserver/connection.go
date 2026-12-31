@@ -476,11 +476,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "dynamic label must evaluate") || strings.Contains(msg, "dynamic relationship type must evaluate") || strings.Contains(msg, "dynamic token must evaluate"):
 		return "Neo.ClientError.Statement.TypeError"
-	case strings.Contains(msg, "cannot create point"), strings.Contains(msg, "a point must contain either"),
-		strings.Contains(msg, "to point field"), strings.Contains(msg, "unknown coordinate reference system"):
-		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "srid") && strings.Contains(msg, "does not support"):
-		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "unsupported property value type"):
 		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "property arrays must contain values of the same type"):
