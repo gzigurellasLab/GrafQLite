@@ -175,7 +175,7 @@ func loadCSVSourceName(source string) string {
 	if err == nil && parsed.Scheme == "file" {
 		path = parsed.Path
 	}
-	absolute, err := filepath.Abs(path)
+	absolute, err := filepath.Abs(importPath(path))
 	if err != nil {
 		return filepath.Clean(path)
 	}
@@ -309,7 +309,7 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 		}
 		path = parsed.Path
 	}
-	return openLocalCSVSource(path)
+	return openLocalCSVSource(importPath(path))
 }
 
 func openRemoteCSVBody(source string, response *http.Response) (io.Reader, func(), error) {

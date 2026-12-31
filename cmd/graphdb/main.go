@@ -131,11 +131,11 @@ func printUsage(w *os.File) {
 	                    [--reader-user USER --reader-password PASS]
 	                    [--writer-user USER --writer-password PASS]
 	                    [--tls-cert FILE --tls-key FILE] [--web]
-	                    [--web-listen ADDR --web-port N]
+	                    [--web-listen ADDR --web-port N] [--import-dir DIR]
 	gql serve-root <directory> [--listen ADDR] [--port N] [--user USER --password PASS]
 	                         [--reader-user USER --reader-password PASS]
 	                         [--writer-user USER --writer-password PASS]
-	                         [--tls-cert FILE --tls-key FILE]
+	                         [--tls-cert FILE --tls-key FILE] [--import-dir DIR]
 	gql version
 `)
 }
@@ -362,6 +362,9 @@ func cmdServe(args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	if err := options.apply(); err != nil {
+		fatal(err)
+	}
 	d, err := openCLI(dbPath)
 	if err != nil {
 		fatal(err)
@@ -423,6 +426,9 @@ func cmdServeRoot(args []string) {
 	root := args[0]
 	options, err := parseServeOptions(args[1:])
 	if err != nil {
+		fatal(err)
+	}
+	if err := options.apply(); err != nil {
 		fatal(err)
 	}
 	m, err := db.OpenManager(root)
