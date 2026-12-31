@@ -67,7 +67,8 @@ gql serve ./people.gqlite --listen 0.0.0.0 \
 Separate read and write principals can be configured with
 `--reader-user`/`--reader-password` and
 `--writer-user`/`--writer-password`. The configured `--user` remains the
-administrator. TLS requires version 1.2 or newer; certificate rotation
+administrator. After three wrong passwords in a row, a user cannot log in for
+five seconds, as in Neo4j. TLS requires version 1.2 or newer; certificate rotation
 currently requires a process restart.
 
 The web editor has write access and does not add authentication, so keep it on

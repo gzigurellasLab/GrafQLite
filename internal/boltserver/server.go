@@ -143,6 +143,7 @@ type Server struct {
 	version        string // advertised to clients in the HELLO response
 	users          map[string]User
 	usersMu        sync.RWMutex
+	logins         loginLimit
 	usersPath      string
 	rolePrivileges map[string][]Privilege
 	immutableRoles map[string]bool
