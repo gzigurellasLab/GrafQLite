@@ -26,12 +26,13 @@ type placedError struct {
 	code    string
 	args    []any
 	name    string // the unknown name that the error is about
+	status  string // instead of 42001
 }
 
 func (e *placedError) Error() string { return "cypher: " + e.message }
 
 func (e *placedError) GQLStatus() *gqlstatus.Status {
-	status := gqlstatus.New("42001").Because(e.code, e.args...)
+	status := gqlstatus.New(cmp.Or(e.status, "42001")).Because(e.code, e.args...)
 	status.Position = e.position()
 	status.Cause.Position = status.Position
 	return status
@@ -52,6 +53,15 @@ func (p *parser) sourceOffset(token int) sourceOffset {
 // errorAt is an error that the analysis of a query finds at a position.
 func errorAt(at sourceOffset, code string, args []any, message string) error {
 	return &placedError{place: place{offset: int(at) - 1}, message: message, code: code, args: args}
+}
+
+// placeIn completes the place of an error that the analysis or the run of a
+// query found.
+func placeIn(err error, query string) {
+	var placed *placedError
+	if errors.As(err, &placed) && placed.name == "" && placed.text == "" && placed.offset >= 0 {
+		placed.text = query
+	}
 }
 
 func (p place) position() map[string]any {

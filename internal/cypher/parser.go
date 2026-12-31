@@ -1343,19 +1343,21 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 	// optional LIMIT follows that slot (not vice versa).
 	if p.atKw("skip") || p.atKw("offset") {
 		p.pos++
+		at := p.sourceOffset(p.pos)
 		e, err := p.parseExpr()
 		if err != nil {
 			return proj, err
 		}
-		proj.Skip = e
+		proj.Skip, proj.skipAt = e, at
 	}
 	if p.atKw("limit") {
 		p.pos++
+		at := p.sourceOffset(p.pos)
 		e, err := p.parseExpr()
 		if err != nil {
 			return proj, err
 		}
-		proj.Limit = e
+		proj.Limit, proj.limitAt = e, at
 	}
 	// After WITH, another ORDER BY, SKIP or LIMIT is a clause of its own.
 	if !with && (p.atKw("order") || p.atKw("skip") || p.atKw("offset") || p.atKw("limit")) {
@@ -1384,19 +1386,21 @@ func (p *parser) parseStandaloneOrderPage() (Projection, error) {
 	}
 	if p.atKw("skip") || p.atKw("offset") {
 		p.pos++
+		at := p.sourceOffset(p.pos)
 		expression, err := p.parseExpr()
 		if err != nil {
 			return proj, err
 		}
-		proj.Skip = expression
+		proj.Skip, proj.skipAt = expression, at
 	}
 	if p.atKw("limit") {
 		p.pos++
+		at := p.sourceOffset(p.pos)
 		expression, err := p.parseExpr()
 		if err != nil {
 			return proj, err
 		}
-		proj.Limit = expression
+		proj.Limit, proj.limitAt = expression, at
 	}
 	if proj.Order == nil && proj.Skip == nil && proj.Limit == nil {
 		return proj, fmt.Errorf("cypher: expected ORDER BY, OFFSET, SKIP, or LIMIT")
