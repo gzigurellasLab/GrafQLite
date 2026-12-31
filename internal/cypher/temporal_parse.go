@@ -117,19 +117,6 @@ func absUint64(n int64) uint64 {
 	return uint64(n)
 }
 
-// withZoneName reinterprets a parsed time in a named zone if provided.
-func datetimeHasExplicitOffset(s string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(s))
-	if strings.HasSuffix(upper, "Z") {
-		return true
-	}
-	if marker := strings.IndexAny(upper, "T "); marker >= 0 {
-		clock := upper[marker+1:]
-		return strings.ContainsAny(clock, "+-")
-	}
-	return false
-}
-
 func withZoneName(t time.Time, name string, explicitOffset bool) (time.Time, error) {
 	if name == "" {
 		if explicitOffset {
@@ -262,58 +249,6 @@ func parseOffset(off string) (int, bool) {
 		v = -v
 	}
 	return v, true
-}
-
-// parseWideTemporal manually parses a date or local-datetime string whose year may be
-// signed and wider than four digits, which time.Parse cannot handle. Returns nil when s
-// does not match the expected shape so callers can fall back to their other parsers.
-func parseWideTemporal(s string) *time.Time {
-	i := 0
-	neg := false
-	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
-		neg = s[0] == '-'
-		i = 1
-	}
-	j := i
-	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
-		j++
-	}
-	if j == i || (j-i) > 9 {
-		return nil
-	}
-	year, err := strconv.Atoi(s[i:j])
-	if err != nil {
-		return nil
-	}
-	if neg {
-		year = -year
-	}
-	rest := s[j:]
-	if len(rest) < 6 || rest[0] != '-' || rest[3] != '-' {
-		return nil
-	}
-	mo, err1 := strconv.Atoi(rest[1:3])
-	day, err2 := strconv.Atoi(rest[4:6])
-	if err1 != nil || err2 != nil || mo < 1 || mo > 12 || day < 1 || day > 31 {
-		return nil
-	}
-	hh, mi, sec, nano := 0, 0, 0, 0
-	if len(rest) >= 8 && rest[6] == 'T' {
-		var ok bool
-		hh, mi, sec, nano, ok = parseClock(rest[7:])
-		if !ok {
-			return nil
-		}
-	} else if len(rest) > 7 {
-		return nil // trailing characters we do not understand
-	}
-	// Construct directly with all components: adding a clock duration to a large
-	// base time truncates the seconds at extreme years in Go's wall-clock encoding.
-	t := time.Date(year, time.Month(mo), day, hh, mi, sec, nano, time.UTC)
-	if t.Year() != year || t.Month() != time.Month(mo) || t.Day() != day {
-		return nil
-	}
-	return &t
 }
 
 // parseClock parses a "HH:MM", "HH:MM:SS" or "HH:MM:SS.frac" clock string.

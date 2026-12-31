@@ -227,9 +227,6 @@ func boltFailureGQLMetadata(code, message string) map[string]any {
 		strings.Contains(strings.ToLower(message), "but was list<"):
 		status = "22G03"
 		description = "error: data exception - invalid value type"
-	case code == "Neo.ClientError.Statement.SyntaxError" && strings.Contains(strings.ToLower(message), `unsupported time() pattern field "b"`):
-		status = "22007"
-		description = "error: data exception - invalid date, time, or datetime format"
 	case code == "Neo.ClientError.Statement.SyntaxError":
 		messageLower := strings.ToLower(message)
 		if strings.Contains(messageLower, "cannot parse date ") ||
