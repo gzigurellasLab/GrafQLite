@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1944,30 +1945,30 @@ func isImmutablePrivilegeCommand(query string) bool {
 	return strings.HasPrefix(upper, "GRANT IMMUTABLE ") || strings.HasPrefix(upper, "DENY IMMUTABLE ") || strings.HasPrefix(upper, "REVOKE IMMUTABLE ") || strings.HasPrefix(upper, "REVOKE GRANT IMMUTABLE ") || strings.HasPrefix(upper, "REVOKE DENY IMMUTABLE ")
 }
 
-func (s *Server) showFunctionsExecutable(requester *connState, query string, match []string) (*cypher.Result, bool, error) {
-	targetName := ""
+// userOfExecutable returns the user in the BY part of SHOW FUNCTIONS and SHOW
+// PROCEDURES EXECUTABLE, and the roles of the user. A name without a user has
+// only the role of everyone, as in Neo4j.
+func (s *Server) userOfExecutable(requester *connState, match []string) (name string, roles []string) {
 	if len(match) > 2 {
-		targetName = strings.TrimSpace(match[2])
+		name = strings.TrimSpace(match[2])
 	}
-	var targetRoles []string
-	targetPrincipal := ""
-	if targetName == "" || strings.EqualFold(targetName, "CURRENT USER") {
-		if requester != nil {
-			targetPrincipal = requester.principal
-			targetRoles = append([]string(nil), requester.roles...)
-			if user, exists := s.lookupUser(requester.principal); exists {
-				targetRoles = user.Roles
-			}
-		}
+	if name != "" && !strings.EqualFold(name, "CURRENT USER") {
+		name = unquoteAdminIdentifier(name)
+	} else if requester == nil {
+		return "", nil
 	} else {
-		targetName = unquoteAdminIdentifier(targetName)
-		targetPrincipal = targetName
-		user, exists := s.lookupUser(targetName)
-		if !exists {
-			return nil, true, fmt.Errorf("user %q does not exist", targetName)
-		}
-		targetRoles = user.Roles
+		name, roles = requester.principal, slices.Clone(requester.roles)
 	}
+	if user, exists := s.lookupUser(name); exists {
+		return name, user.Roles
+	} else if roles == nil {
+		roles = []string{"PUBLIC"}
+	}
+	return name, roles
+}
+
+func (s *Server) showFunctionsExecutable(requester *connState, query string, match []string) (*cypher.Result, bool, error) {
+	targetPrincipal, targetRoles := s.userOfExecutable(requester, match)
 	database := s.db
 	if requester != nil {
 		selected, err := s.selectedDB(requester)
@@ -2148,25 +2149,7 @@ func functionRolesAllow(value any, userRoles []string) bool {
 }
 
 func (s *Server) showProceduresExecutable(requester *connState, query string, match []string) (*cypher.Result, bool, error) {
-	targetName := ""
-	if len(match) > 2 {
-		targetName = strings.TrimSpace(match[2])
-	}
-	var targetRoles []string
-	if targetName == "" || strings.EqualFold(targetName, "CURRENT USER") {
-		if requester != nil {
-			targetRoles = append([]string(nil), requester.roles...)
-			if user, exists := s.lookupUser(requester.principal); exists {
-				targetRoles = user.Roles
-			}
-		}
-	} else {
-		user, exists := s.lookupUser(targetName)
-		if !exists {
-			return nil, true, fmt.Errorf("user %q does not exist", targetName)
-		}
-		targetRoles = user.Roles
-	}
+	_, targetRoles := s.userOfExecutable(requester, match)
 	database := s.db
 	if requester != nil {
 		selected, err := s.selectedDB(requester)

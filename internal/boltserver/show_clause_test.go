@@ -144,4 +144,7 @@ func TestCombinedShowCommandsNeedAllPrivileges(t *testing.T) {
 	if got := runQuery(t, admin, "SHOW FUNCTIONS EXECUTABLE BY `guest` YIELD name RETURN name LIMIT 1", nil); len(got) != 1 {
 		t.Errorf("functions of a quoted user: %d rows, want 1", len(got))
 	}
+	if got := runQuery(t, admin, "SHOW PROCEDURES EXECUTABLE BY `guest` YIELD name RETURN name LIMIT 1", nil); len(got) != 1 {
+		t.Errorf("procedures of a quoted user: %d rows, want 1", len(got))
+	}
 }
