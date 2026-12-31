@@ -253,10 +253,7 @@ func fnTail(args []any) (any, error) {
 	if args[0] == nil {
 		return nil, nil
 	}
-	list, err := asList(args[0])
-	if err != nil {
-		return nil, err
-	}
+	list := itemsOf(args[0])
 	if len(list) <= 1 {
 		return []any{}, nil
 	}

@@ -1810,6 +1810,18 @@ func numericFloat(value any) (float64, bool) {
 	}
 }
 
+// itemsOf returns the values that a clause goes through: the elements of a list,
+// nothing for null, and any other value by itself.
+func itemsOf(value any) []any {
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []any:
+		return value
+	}
+	return []any{value}
+}
+
 func execUnwind(ctx *EvalCtx, rows []row, c UnwindClause) ([]row, error) {
 	var out []row
 	for _, r := range rows {
@@ -1817,14 +1829,7 @@ func execUnwind(ctx *EvalCtx, rows []row, c UnwindClause) ([]row, error) {
 		if err != nil {
 			return nil, err
 		}
-		if v == nil {
-			continue
-		}
-		list, ok := v.([]any)
-		if !ok {
-			return nil, fmt.Errorf("cypher: UNWIND requires a list, got %s", describe(v))
-		}
-		for _, item := range list {
+		for _, item := range itemsOf(v) {
 			sub := cloneRow(r)
 			sub[c.As] = item
 			out = append(out, sub)
@@ -1868,14 +1873,7 @@ func execForeach(ctx *EvalCtx, g *graph.Graph, rows []row, c ForeachClause) erro
 		if err != nil {
 			return err
 		}
-		if v == nil {
-			continue
-		}
-		list, ok := v.([]any)
-		if !ok {
-			return fmt.Errorf("cypher: FOREACH requires a list, got %s", describe(v))
-		}
-		for _, item := range list {
+		for _, item := range itemsOf(v) {
 			sub := cloneRow(r)
 			sub[c.Var] = item
 			body := []row{sub}
