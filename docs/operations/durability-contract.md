@@ -75,5 +75,9 @@ checkpoint and WAL rotation, torn tails, corruption, invalid payloads,
 concurrent readers/writers, native single-file recovery, backups, restores,
 and persistent size limits. The blocking `tests/gates/durability/host_tmpfs_gate.sh`
 also fills an isolated real `tmpfs` and verifies ENOSPC handling plus
-post-failure integrity. The remaining `PARTIAL` classification is for a
-hardware/kernel `fsync` failure, which is not portable to CI.
+post-failure integrity. The blocking
+`tests/gates/durability/kernel_failures_gate.sh` uses `strace` on Linux: it lets
+each `fsync`, write, rename, truncation and opening of a file fail, and it
+replays the system calls of a run up to each one, with the data that `fsync` had
+not confirmed present, missing, or present in part. Confirmed changes must be
+there, refused ones must not, and the database must open and accept writes.
