@@ -4,13 +4,39 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // TokenNameError marks a computed label or property name that is not valid.
-type TokenNameError struct{ name string }
+type TokenNameError struct {
+	name any // a string or nil
+	kind TokenKind
+}
 
-func (e *TokenNameError) Error() string { return "cypher: " + invalidTokenName("'"+e.name+"'") }
+// TokenKind tells what a name is for.
+type TokenKind string
+
+const (
+	LabelToken            TokenKind = "label"
+	RelationshipTypeToken TokenKind = "relationship type"
+	PropertyToken         TokenKind = "property key"
+)
+
+func (e *TokenNameError) Error() string {
+	if e.name == nil {
+		return "cypher: " + invalidTokenName("Null")
+	}
+	return "cypher: " + invalidTokenName(fmt.Sprintf("'%s'", e.name))
+}
+
+func (e *TokenNameError) GQLStatus() *gqlstatus.Status {
+	name := e.name
+	if name == nil {
+		name = "Null"
+	}
+	return gqlstatus.New("42001").Because("42I11", string(e.kind), name)
+}
 
 func invalidTokenName(name string) string {
 	return name + " is not a valid token name. Token names cannot be empty or contain any null-bytes."

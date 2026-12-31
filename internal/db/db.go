@@ -108,7 +108,7 @@ type DB struct {
 	lookupIndexes  []propertyIndex
 	fulltext       []graph.FulltextIndex
 	vector         []graph.VectorIndex
-	tokens         schemaTokens
+	tokens         *tokenCatalog
 	known          knownNames
 	catalog        *graph.IndexCatalog
 	graphType      graphTypeCatalog
@@ -213,7 +213,7 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
-	database := &DB{ds: ds, databaseName: "gql", constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: tokens, catalog: catalog, graphType: graphType, schemaStore: store, info: info, started: time.Now(), writeLocks: newEntityWriteLocks(), explainedPlans: make(map[string]struct{})}
+	database := &DB{ds: ds, databaseName: "gql", constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: &tokenCatalog{store: store, tokens: tokens}, catalog: catalog, graphType: graphType, schemaStore: store, info: info, started: time.Now(), writeLocks: newEntityWriteLocks(), explainedPlans: make(map[string]struct{})}
 	database.readOnly.Store(readOnly)
 	return database, nil
 }

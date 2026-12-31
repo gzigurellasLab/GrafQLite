@@ -96,6 +96,8 @@ var conditions = map[string]condition{
 	"42N21": {syntax, "unaliased return item", "Expression in %s must be aliased (use AS)."},
 	"42N28": {syntax, "patterns or variables not statically inferrable", "Only statically inferrable patterns and variables are allowed in '%s'."},
 	"42N19": {syntax, "duplicate clause", "Duplicate `%s` clause."},
+	"42I11": {syntax, "invalid name", "A %s name cannot be empty or contain any null-bytes: '%s'."},
+	"42I42": {syntax, "invalid use of YIELD", "Cannot use YIELD on a call to a void procedure."},
 	"42I25": {syntax, "invalid use of CALL IN TRANSACTIONS", "'CALL { ... } IN TRANSACTIONS' is not supported after a write clause."},
 	"42I36": {syntax, "invalid use of REPORT STATUS", "'REPORT STATUS' can only be used when specifying 'ON ERROR CONTINUE' or 'ON ERROR BREAK'."},
 	"42N47": {syntax, "invalid use of UNION and CALL IN TRANSACTIONS", "'CALL { ... } IN TRANSACTIONS' is not supported in '... UNION ...'."},
