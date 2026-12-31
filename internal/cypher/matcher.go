@@ -254,7 +254,7 @@ func matchFromBoundRelationshipTargetScan(g *graph.Graph, ctx *EvalCtx, rows []r
 		source uint64
 		target uint64
 	}
-	probedPairs := make(map[endpointPair][]*graph.Relationship, len(sources)*len(targets))
+	probedPairs := make(map[endpointPair][]*graph.Relationship)
 	for _, input := range sourceRows {
 		source := input[start.Var].(*graph.Node)
 		for _, target := range targets {

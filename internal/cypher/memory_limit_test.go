@@ -36,3 +36,22 @@ func TestQueryThatNeedsTooMuchMemoryFails(t *testing.T) {
 		t.Errorf("a small query after that: got %v", got)
 	}
 }
+
+// The rows must not get their memory before the check of the limit: one large
+// allocation can end the server.
+func TestPatternsWithoutRelationshipReserveNoMemory(t *testing.T) {
+	g := fixture(t)
+	run(t, g, "UNWIND range(1, 400) AS i CREATE (:Many)")
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	defer memlimit.SetForTest(before.HeapAlloc + 200<<20)()
+	var limit *memlimit.Error
+	if err := runErr(t, g, "MATCH (a:Many), (b:Many), (c:Many) RETURN a, b, c"); !errors.As(err, &limit) {
+		t.Errorf("error %v, want the memory limit", err)
+	}
+	runtime.ReadMemStats(&after)
+	if allocated := (after.TotalAlloc - before.TotalAlloc) >> 20; allocated > 2000 {
+		t.Errorf("the query allocated %d MiB", allocated)
+	}
+}
