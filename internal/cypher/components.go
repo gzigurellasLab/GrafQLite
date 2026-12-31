@@ -3,6 +3,8 @@ package cypher
 import (
 	"strings"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // component returns a field of a temporal value or a point, such as date.year,
@@ -184,10 +186,15 @@ func pointComponent(p PointValue, name string) (any, error) {
 	case "srid":
 		value = p.SRID
 	default:
-		return nil, argumentError("No such field: %s", name)
+		return nil, &describedError{argumentError("No such field: %s", name), gqlstatus.New("22N11", name).
+			Because("22N04", name, "coordinate", "'x', 'y', 'z', 'longitude', 'latitude', 'height', 'crs' or 'srid'")}
 	}
 	if !available {
-		return nil, argumentError("Field: %s is not available on point: %s", key, neo4jStringify(p))
+		kind := "point"
+		if !geographic && key != "z" {
+			kind = "cartesian point"
+		}
+		return nil, wrongPoint("22N58", []any{key, "POINT"}, "Field: %s is not available on %s: %s", key, kind, neo4jStringify(p))
 	}
 	return value, nil
 }

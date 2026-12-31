@@ -48,7 +48,7 @@ func fnPoint(args []any) (any, error) {
 	case *graph.Relationship:
 		source = value.Props
 	default:
-		return nil, typeError("point() requires a map")
+		return nil, wrongArgument(value, "MAP", "Invalid input for function '%s()': Expected a map but got %s")
 	}
 
 	// As an extension, {cartesian: {x: 1, y: 2}} names the system first.
@@ -61,36 +61,57 @@ func fnPoint(args []any) (any, error) {
 		}
 	}
 
-	coordinates := make(map[string]float64, len(source))
-	var crs, srid int64
+	fields := make(map[string]any, len(source))
 	for name, value := range source {
 		if value == nil {
 			return nil, nil
 		}
-		name = strings.ToLower(name)
-		valid := true
-		switch name {
-		case "x", "y", "z", "longitude", "latitude", "height":
-			coordinates[name], valid = toFloat(value)
-		case "crs":
-			var crsName string
-			crsName, valid = value.(string)
-			if crs = pointCRSNames[strings.ToLower(crsName)]; valid && crs == 0 {
-				return nil, argumentError("unknown coordinate reference system: %s", crsName)
-			}
-		case "srid":
-			if srid, valid = value.(int64); valid && !pointCRSSupportsDimension(srid, false) && !pointCRSSupportsDimension(srid, true) {
-				return nil, argumentError("unknown coordinate reference system: %d", srid)
+		fields[strings.ToLower(name)] = value
+	}
+
+	crs, hasCRS := fields["crs"]
+	crsName, ok := crs.(string)
+	if hasCRS && !ok {
+		return nil, wrongPointField("crs", crs, "STRING")
+	}
+	coordinates := make(map[string]float64, len(fields))
+	for _, name := range []string{"x", "y", "z", "latitude", "longitude", "height"} {
+		if value, ok := fields[name]; ok {
+			if coordinates[name], ok = toFloat(value); !ok {
+				return nil, wrongPointField(name, value, "FLOAT or INTEGER")
 			}
 		}
-		if !valid {
-			return nil, fmt.Errorf("cypher: cannot assign %s to point field %s", describe(value), name)
+	}
+	code, hasSRID := fields["srid"]
+	srid, ok := code.(int64)
+	switch {
+	case hasSRID && !ok:
+		return nil, wrongPointField("srid", code, "INTEGER")
+	case hasSRID && hasCRS:
+		return nil, wrongPoint("22N22", nil, "Cannot specify both CRS and SRID")
+	case hasSRID && crsNames[srid] == "":
+		return nil, unknownCRS(fmt.Sprintf("code=%d", srid))
+	case hasCRS:
+		if srid = pointCRSNames[strings.ToLower(crsName)]; srid == 0 {
+			return nil, unknownCRS(crsName)
 		}
 	}
-	if crs != 0 && srid != 0 {
-		return nil, argumentError("cannot create point with both crs and srid")
-	}
-	return pointFromCoordinates(coordinates, crs+srid)
+	return pointFromCoordinates(coordinates, srid)
+}
+
+// wrongPoint is the error for a point that cannot exist. The code and its
+// arguments are those of the cause.
+func wrongPoint(code string, causeArgs []any, format string, args ...any) error {
+	return describeError(argumentError(format, args...), "22000", code, causeArgs...)
+}
+
+func wrongPointField(name string, value any, expected string) error {
+	return describeError(argumentError("Cannot assign %s to field %s", ValueText(value), name),
+		"22G03", "22N27", literalText(value), "coordinate "+name, expected)
+}
+
+func unknownCRS(name string) error {
+	return wrongPoint("22N21", []any{name}, "Unknown coordinate reference system: %s", name)
 }
 
 // pointFromCoordinates builds a point from numbers with lower-case names. An
@@ -105,10 +126,11 @@ func pointFromCoordinates(coordinates map[string]float64, srid int64) (any, erro
 		x, hasLongitude = coordinates["longitude"]
 		y, hasLatitude = coordinates["latitude"]
 		if !hasLongitude || !hasLatitude {
-			return nil, argumentError("a point must contain either 'x' and 'y' or 'latitude' and 'longitude'")
+			return nil, wrongPoint("22N19", nil, "A point must contain either 'x' and 'y' or 'latitude' and 'longitude'")
 		}
 		if srid == sridCartesian || srid == sridCartesian3D {
-			return nil, argumentError("cannot create point: a geographic point does not support SRID %d", srid)
+			return nil, wrongPoint("22N21", []any{crsNames[srid]}, "Geographic points does not support coordinate reference system: %s."+
+				"This is set either in the csv header or the actual data column", crsNames[srid])
 		}
 		if !hasZ {
 			z, hasZ = coordinates["height"]
@@ -120,17 +142,23 @@ func pointFromCoordinates(coordinates map[string]float64, srid int64) (any, erro
 			srid = defaultSRID3D
 		}
 	}
-	if !pointCRSSupportsDimension(srid, hasZ) {
-		return nil, argumentError("cannot create point: SRID %d has another number of coordinates", srid)
+	values := []any{x, y}
+	if hasZ {
+		values = append(values, z)
 	}
+	if dimensions := crsDimensions(srid); dimensions != len(values) {
+		return nil, wrongPoint("22N20", []any{dimensions, len(values), len(values)}, "Cannot create point with %dD coordinate reference system and %d coordinates. "+
+			"Please consider using equivalent %dD coordinate reference system", dimensions, len(values), len(values))
+	}
+	shown := OptionValueText(values)
 	for _, coordinate := range []float64{x, y, z} {
 		if math.IsNaN(coordinate) || math.IsInf(coordinate, 0) {
-			return nil, argumentError("cannot create point with non-finite coordinate values")
+			return nil, wrongPoint("22N24", []any{shown}, "Cannot create a point with non-finite coordinate values: %s", shown)
 		}
 	}
 	if srid == sridWGS84 || srid == sridWGS843D {
 		if y < -90 || y > 90 {
-			return nil, argumentError("cannot create point: latitude %v is outside [-90, 90]", y)
+			return nil, wrongPoint("22N23", []any{shown}, "Cannot create WGS84 point with invalid coordinate: %s. Valid range for Y coordinate is [-90, 90].", shown)
 		}
 		x = normalizeWGS84Longitude(x)
 	}
@@ -144,7 +172,7 @@ func pointFromCoordinates(coordinates map[string]float64, srid int64) (any, erro
 // and, in three dimensions, z.
 func PointFromSRID(srid int64, coordinates ...float64) (PointValue, error) {
 	if crsNames[srid] == "" {
-		return PointValue{}, argumentError("unknown coordinate reference system: %d", srid)
+		return PointValue{}, unknownCRS(fmt.Sprintf("code=%d", srid))
 	}
 	named := make(map[string]float64, len(coordinates))
 	for i, coordinate := range coordinates {
@@ -170,16 +198,10 @@ func normalizeWGS84Longitude(longitude float64) float64 {
 	return longitude
 }
 
-// pointCRSSupportsDimension covers Neo4j's built-in Cartesian and WGS-84
-// coordinate reference systems. Unknown SRIDs are rejected rather than
-// silently creating values that cannot be compared or indexed consistently.
-func pointCRSSupportsDimension(srid int64, threeD bool) bool {
-	switch srid {
-	case sridCartesian, sridWGS84:
-		return !threeD
-	case sridCartesian3D, sridWGS843D:
-		return threeD
-	default:
-		return false
+// crsDimensions returns the number of coordinates of a known SRID.
+func crsDimensions(srid int64) int {
+	if srid == sridCartesian3D || srid == sridWGS843D {
+		return 3
 	}
+	return 2
 }
