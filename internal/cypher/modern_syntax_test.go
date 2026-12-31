@@ -1727,20 +1727,20 @@ func TestOpenFTPCSVSourceRejectsInvalidProtocolStates(t *testing.T) {
 		emptyPath   bool
 	}{
 		{name: "missing host", want: "missing host"},
-		{name: "invalid port", want: "invalid LOAD CSV FTP port"},
-		{name: "default port and pinned address", host: "127.0.0.1", want: "connect to LOAD CSV FTP server"},
-		{name: "default port after resolution", host: "127.0.0.1", resolve: true, want: "connect to LOAD CSV FTP server"},
+		{name: "invalid port", want: "invalid FTP port"},
+		{name: "default port and pinned address", host: "127.0.0.1", want: "connect to FTP server"},
+		{name: "default port after resolution", host: "127.0.0.1", resolve: true, want: "connect to FTP server"},
 		{name: "greeting rejected", greeting: "500 no FTP here", want: "greeting failed"},
 		{name: "FTP USER command fails", replies: map[string]string{"USER": "CLOSE"}, want: "FTP USER failed"},
 		{name: "FTP PASS command fails", replies: map[string]string{"PASS": "CLOSE"}, want: "FTP PASS failed"},
 		{name: "login rejected", replies: map[string]string{"USER": "530 denied"}, want: "login rejected"},
 		{name: "binary mode rejected", replies: map[string]string{"TYPE": "500 unsupported"}, want: "binary mode failed"},
 		{name: "passive mode rejected", replies: map[string]string{"EPSV": "500 no EPSV", "PASV": "500 no PASV"}, want: "passive mode failed"},
-		{name: "passive data port unreachable", replies: map[string]string{"EPSV": "229 Entering Extended Passive Mode (|||1|)"}, want: "connect to LOAD CSV FTP data port"},
+		{name: "passive data port unreachable", replies: map[string]string{"EPSV": "229 Entering Extended Passive Mode (|||1|)"}, want: "connect to FTP data port"},
 		{name: "retrieve rejected", replies: map[string]string{"RETR": "550 missing file"}, want: "RETR failed"},
 		{name: "empty path defaults to slash", replies: map[string]string{"RETR": "550 missing file"}, want: "RETR failed", emptyPath: true},
-		{name: "unsafe credentials", want: "invalid CR/LF or NUL in LOAD CSV FTP credentials", credentials: true},
-		{name: "unsafe path", replies: map[string]string{"RETR": "550 unused"}, want: "invalid CR/LF or NUL in LOAD CSV FTP path", path: "/bad\nRETR /other"},
+		{name: "unsafe credentials", want: "invalid CR/LF or NUL in FTP credentials", credentials: true},
+		{name: "unsafe path", replies: map[string]string{"RETR": "550 unused"}, want: "invalid CR/LF or NUL in FTP path", path: "/bad\nRETR /other"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -2053,7 +2053,7 @@ func TestOpenRemoteCSVBodyCompressionModes(t *testing.T) {
 		{name: "gzip already decoded", source: "https://example.invalid/people.csv.gz", uncompressed: true, body: plain},
 		{name: "deflate", source: "https://example.invalid/people.csv", encoding: "deflate", body: deflateBytes.Bytes()},
 		{name: "deflate suffix", source: "https://example.invalid/people.csv.deflate", body: deflateBytes.Bytes()},
-		{name: "invalid source URL", source: "://", body: plain, wantErr: "invalid LOAD CSV URL"},
+		{name: "invalid source URL", source: "://", body: plain, wantErr: "invalid URL"},
 		{name: "remote zip unsupported", source: "https://example.invalid/people.zip", body: plain, wantErr: "cannot load ZIP"},
 		{name: "unknown encoding", source: "https://example.invalid/people.csv", encoding: "br", body: plain, wantErr: "unsupported remote content encoding"},
 		{name: "invalid gzip", source: "https://example.invalid/people.csv.gz", body: []byte("not gzip"), wantErr: "open remote gzip source"},
@@ -2235,7 +2235,7 @@ func TestLoadCSVReadsLocalGzipAndSingleFileZipArchives(t *testing.T) {
 
 func TestLoadCSVRejectsRemoteHostInFileURL(t *testing.T) {
 	_, err := ExecParams(graph.New(), mustParse(t, `LOAD CSV FROM $source AS row RETURN row`), Params{"source": "file://example.invalid/etc/passwd"})
-	if err == nil || !strings.Contains(err.Error(), "must not specify a remote host") {
+	if err == nil || !strings.Contains(err.Error(), "may not contain an authority section") {
 		t.Fatalf("LOAD CSV file URL with remote host error = %v", err)
 	}
 }

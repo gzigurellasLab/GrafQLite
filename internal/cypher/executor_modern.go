@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 const (
@@ -66,8 +69,8 @@ func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
 			return nil, err
 		}
 		name, ok := value.(string)
-		if !ok || name == "" {
-			return nil, fmt.Errorf("cypher: LOAD CSV URL must evaluate to a non-empty string")
+		if !ok {
+			return nil, wrongValueType(value, "STRING", "Expected the URL of LOAD CSV to be a String, but got: %s", ValueText(value))
 		}
 		access := LoadCSVAccess{}
 		if authorize, ok := ctx.params[LoadCSVAuthorizerParam].(LoadCSVAuthorizer); ok {
@@ -87,7 +90,7 @@ func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
 			reader, closeFn, err = openCSVSource(name, access)
 		}
 		if err != nil {
-			return nil, err
+			return nil, csvSourceError(name, err)
 		}
 		fileName := loadCSVSourceName(name)
 		if isRemoteCSVSource(name) {
@@ -120,7 +123,7 @@ func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
 			s, ok := sep.(string)
 			if !ok || len([]rune(s)) != 1 {
 				closeFn()
-				return nil, fmt.Errorf("cypher: FIELDTERMINATOR must be a single character")
+				return nil, syntaxError(&describedError{errors.New("cypher: " + wideFieldTerminator), gqlstatus.New("42001").Because("42I05")})
 			}
 			comma = []rune(s)[0]
 		}
@@ -134,7 +137,7 @@ func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
 			}
 			if err != nil {
 				closeFn()
-				return nil, err
+				return nil, csvSourceError(name, err)
 			}
 			RecordQueryProgress(ctx.params, "fileLinesRead", 1)
 		}
@@ -145,7 +148,7 @@ func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
 			}
 			if err != nil {
 				closeFn()
-				return nil, err
+				return nil, csvSourceError(name, err)
 			}
 			var value any = record
 			if c.WithHeaders {
@@ -229,7 +232,7 @@ func mapOfRecord(headers, record []any) map[string]any {
 func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), error) {
 	if parsed, err := url.Parse(source); err == nil && strings.EqualFold(parsed.Scheme, "ftp") {
 		if strings.EqualFold(filepath.Ext(parsed.Path), ".zip") {
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV cannot load ZIP archives from remote URLs")
+			return nil, func() {}, fmt.Errorf("cannot load ZIP archives from remote URLs")
 		}
 		body, err := openFTPCSVSource(parsed, access)
 		if err != nil {
@@ -265,7 +268,7 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 				Transport: transport,
 				CheckRedirect: func(request *http.Request, via []*http.Request) error {
 					if len(via) > 0 && !strings.EqualFold(request.URL.Hostname(), via[0].URL.Hostname()) {
-						return fmt.Errorf("cypher: LOAD CSV CIDR authorization does not allow cross-host redirects")
+						return fmt.Errorf("CIDR authorization does not allow cross-host redirects")
 					}
 					return nil
 				},
@@ -273,16 +276,16 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 		}
 		request, err := http.NewRequest(http.MethodGet, source, nil)
 		if err != nil {
-			return nil, func() {}, fmt.Errorf("cypher: invalid LOAD CSV URL: %w", err)
+			return nil, func() {}, fmt.Errorf("invalid URL: %w", err)
 		}
 		request.Header.Set("Accept-Encoding", "gzip, deflate")
 		resp, err := client.Do(request)
 		if err != nil {
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: %w", err)
+			return nil, func() {}, err
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			resp.Body.Close()
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: HTTP status %s", resp.Status)
+			return nil, func() {}, fmt.Errorf("HTTP status %s", resp.Status)
 		}
 		reader, closeReader, err := openRemoteCSVBody(source, resp)
 		if err != nil {
@@ -300,13 +303,9 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 		}, nil
 	}
 	path := source
-	if strings.HasPrefix(path, "file://") {
-		parsed, err := url.Parse(path)
-		if err != nil {
-			return nil, func() {}, fmt.Errorf("cypher: invalid LOAD CSV URL: %w", err)
-		}
+	if parsed, err := url.Parse(path); err == nil && parsed.Scheme == "file" && parsed.Opaque == "" {
 		if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV file URL must not specify a remote host")
+			return nil, func() {}, errors.New("the URL has a remote host")
 		}
 		path = parsed.Path
 	}
@@ -316,10 +315,10 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 func openRemoteCSVBody(source string, response *http.Response) (io.Reader, func(), error) {
 	parsed, err := url.Parse(source)
 	if err != nil {
-		return nil, func() {}, fmt.Errorf("cypher: invalid LOAD CSV URL: %w", err)
+		return nil, func() {}, fmt.Errorf("invalid URL: %w", err)
 	}
 	if strings.EqualFold(filepath.Ext(parsed.Path), ".zip") {
-		return nil, func() {}, fmt.Errorf("cypher: LOAD CSV cannot load ZIP archives from remote URLs")
+		return nil, func() {}, fmt.Errorf("cannot load ZIP archives from remote URLs")
 	}
 	encoding := strings.ToLower(strings.TrimSpace(response.Header.Get("Content-Encoding")))
 	if response.Uncompressed {
@@ -340,7 +339,7 @@ func openRemoteCSVBody(source string, response *http.Response) (io.Reader, func(
 	case "gzip":
 		reader, err := gzip.NewReader(response.Body)
 		if err != nil {
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: open remote gzip source: %w", err)
+			return nil, func() {}, fmt.Errorf("open remote gzip source: %w", err)
 		}
 		return reader, func() {
 			_ = reader.Close()
@@ -349,14 +348,14 @@ func openRemoteCSVBody(source string, response *http.Response) (io.Reader, func(
 	case "deflate":
 		reader, err := zlib.NewReader(response.Body)
 		if err != nil {
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: open remote deflate source: %w", err)
+			return nil, func() {}, fmt.Errorf("open remote deflate source: %w", err)
 		}
 		return reader, func() {
 			_ = reader.Close()
 			_ = response.Body.Close()
 		}, nil
 	default:
-		return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: unsupported remote content encoding %q", encoding)
+		return nil, func() {}, fmt.Errorf("unsupported remote content encoding %q", encoding)
 	}
 }
 
@@ -388,14 +387,14 @@ func (s *ftpCSVDataSource) Close() error {
 func openFTPCSVSource(parsed *url.URL, access LoadCSVAccess) (io.ReadCloser, error) {
 	host := parsed.Hostname()
 	if host == "" {
-		return nil, fmt.Errorf("cypher: invalid LOAD CSV FTP URL: missing host")
+		return nil, fmt.Errorf("invalid FTP URL: missing host")
 	}
 	port := parsed.Port()
 	if port == "" {
 		port = "21"
 	}
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-		return nil, fmt.Errorf("cypher: invalid LOAD CSV FTP port %q", port)
+		return nil, fmt.Errorf("invalid FTP port %q", port)
 	}
 
 	connectIP := access.ResolvedIP
@@ -404,10 +403,10 @@ func openFTPCSVSource(parsed *url.URL, access LoadCSVAccess) (io.ReadCloser, err
 		addresses, err := net.DefaultResolver.LookupIPAddr(resolveCtx, host)
 		cancel()
 		if err != nil {
-			return nil, fmt.Errorf("cypher: resolve LOAD CSV FTP host: %w", err)
+			return nil, fmt.Errorf("resolve FTP host: %w", err)
 		}
 		if len(addresses) == 0 {
-			return nil, fmt.Errorf("cypher: resolve LOAD CSV FTP host: no addresses")
+			return nil, fmt.Errorf("resolve FTP host: no addresses")
 		}
 		connectIP = addresses[0].IP.String()
 	}
@@ -415,7 +414,7 @@ func openFTPCSVSource(parsed *url.URL, access LoadCSVAccess) (io.ReadCloser, err
 	dialer := net.Dialer{Timeout: 10 * time.Second}
 	controlNet, err := dialer.Dial("tcp", net.JoinHostPort(connectIP, port))
 	if err != nil {
-		return nil, fmt.Errorf("cypher: connect to LOAD CSV FTP server: %w", err)
+		return nil, fmt.Errorf("connect to FTP server: %w", err)
 	}
 	control := textproto.NewConn(controlNet)
 	closeControl := func() {
@@ -424,7 +423,7 @@ func openFTPCSVSource(parsed *url.URL, access LoadCSVAccess) (io.ReadCloser, err
 	}
 	if code, message, err := control.ReadResponse(-1); err != nil || code != 220 {
 		closeControl()
-		return nil, fmt.Errorf("cypher: LOAD CSV FTP greeting failed: code %d: %s (%v)", code, message, err)
+		return nil, fmt.Errorf("FTP greeting failed: code %d: %s (%v)", code, message, err)
 	}
 
 	user, password := "anonymous", "anonymous@"
@@ -438,27 +437,27 @@ func openFTPCSVSource(parsed *url.URL, access LoadCSVAccess) (io.ReadCloser, err
 	}
 	if !safeFTPCommandArgument(user) || !safeFTPCommandArgument(password) {
 		closeControl()
-		return nil, fmt.Errorf("cypher: invalid CR/LF or NUL in LOAD CSV FTP credentials")
+		return nil, fmt.Errorf("invalid CR/LF or NUL in FTP credentials")
 	}
 	code, message, err := ftpCommand(control, "USER %s", user)
 	if err != nil {
 		closeControl()
-		return nil, fmt.Errorf("cypher: LOAD CSV FTP USER failed: %w", err)
+		return nil, fmt.Errorf("FTP USER failed: %w", err)
 	}
 	if code == 331 {
 		code, message, err = ftpCommand(control, "PASS %s", password)
 		if err != nil {
 			closeControl()
-			return nil, fmt.Errorf("cypher: LOAD CSV FTP PASS failed: %w", err)
+			return nil, fmt.Errorf("FTP PASS failed: %w", err)
 		}
 	}
 	if code != 230 && code != 202 {
 		closeControl()
-		return nil, fmt.Errorf("cypher: LOAD CSV FTP login rejected: code %d: %s", code, message)
+		return nil, fmt.Errorf("FTP login rejected: code %d: %s", code, message)
 	}
 	if code, message, err = ftpCommand(control, "TYPE I"); err != nil || code != 200 {
 		closeControl()
-		return nil, fmt.Errorf("cypher: LOAD CSV FTP binary mode failed: code %d: %s (%v)", code, message, err)
+		return nil, fmt.Errorf("FTP binary mode failed: code %d: %s (%v)", code, message, err)
 	}
 
 	dataPort, err := ftpPassivePort(control)
@@ -469,7 +468,7 @@ func openFTPCSVSource(parsed *url.URL, access LoadCSVAccess) (io.ReadCloser, err
 	dataConn, err := dialer.Dial("tcp", net.JoinHostPort(connectIP, strconv.Itoa(dataPort)))
 	if err != nil {
 		closeControl()
-		return nil, fmt.Errorf("cypher: connect to LOAD CSV FTP data port: %w", err)
+		return nil, fmt.Errorf("connect to FTP data port: %w", err)
 	}
 	remotePath := parsed.Path
 	if remotePath == "" {
@@ -478,13 +477,13 @@ func openFTPCSVSource(parsed *url.URL, access LoadCSVAccess) (io.ReadCloser, err
 	if !safeFTPCommandArgument(remotePath) {
 		_ = dataConn.Close()
 		closeControl()
-		return nil, fmt.Errorf("cypher: invalid CR/LF or NUL in LOAD CSV FTP path")
+		return nil, fmt.Errorf("invalid CR/LF or NUL in FTP path")
 	}
 	code, message, err = ftpCommand(control, "RETR %s", remotePath)
 	if err != nil || code != 125 && code != 150 {
 		_ = dataConn.Close()
 		closeControl()
-		return nil, fmt.Errorf("cypher: LOAD CSV FTP RETR failed: code %d: %s (%v)", code, message, err)
+		return nil, fmt.Errorf("FTP RETR failed: code %d: %s (%v)", code, message, err)
 	}
 	return &ftpCSVDataSource{data: dataConn, control: control, controlNet: controlNet}, nil
 }
@@ -513,28 +512,28 @@ func ftpPassivePort(control *textproto.Conn) (int, error) {
 				}
 			}
 		}
-		return 0, fmt.Errorf("cypher: invalid LOAD CSV FTP EPSV response %q", message)
+		return 0, fmt.Errorf("invalid FTP EPSV response %q", message)
 	}
 	code, message, err = ftpCommand(control, "PASV")
 	if err != nil || code != 227 {
-		return 0, fmt.Errorf("cypher: LOAD CSV FTP passive mode failed: code %d: %s (%v)", code, message, err)
+		return 0, fmt.Errorf("FTP passive mode failed: code %d: %s (%v)", code, message, err)
 	}
 	start, end := strings.LastIndex(message, "("), strings.LastIndex(message, ")")
 	if start < 0 || end <= start {
-		return 0, fmt.Errorf("cypher: invalid LOAD CSV FTP PASV response %q", message)
+		return 0, fmt.Errorf("invalid FTP PASV response %q", message)
 	}
 	parts := strings.Split(message[start+1:end], ",")
 	if len(parts) != 6 {
-		return 0, fmt.Errorf("cypher: invalid LOAD CSV FTP PASV response %q", message)
+		return 0, fmt.Errorf("invalid FTP PASV response %q", message)
 	}
 	hi, hiErr := strconv.Atoi(strings.TrimSpace(parts[4]))
 	lo, loErr := strconv.Atoi(strings.TrimSpace(parts[5]))
 	if hiErr != nil || loErr != nil || hi < 0 || hi > 255 || lo < 0 || lo > 255 {
-		return 0, fmt.Errorf("cypher: invalid LOAD CSV FTP PASV port in %q", message)
+		return 0, fmt.Errorf("invalid FTP PASV port in %q", message)
 	}
 	port := hi*256 + lo
 	if port == 0 {
-		return 0, fmt.Errorf("cypher: invalid LOAD CSV FTP PASV port in %q", message)
+		return 0, fmt.Errorf("invalid FTP PASV port in %q", message)
 	}
 	return port, nil
 }
@@ -546,14 +545,14 @@ func safeFTPCommandArgument(value string) bool {
 func openLocalCSVSource(path string) (io.Reader, func(), error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: %w", err)
+		return nil, func() {}, err
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".gz":
 		reader, err := gzip.NewReader(f)
 		if err != nil {
 			_ = f.Close()
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: open gzip source: %w", err)
+			return nil, func() {}, fmt.Errorf("open gzip source: %w", err)
 		}
 		return reader, func() {
 			_ = reader.Close()
@@ -563,7 +562,7 @@ func openLocalCSVSource(path string) (io.Reader, func(), error) {
 		_ = f.Close()
 		archive, err := zip.OpenReader(path)
 		if err != nil {
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: open ZIP source: %w", err)
+			return nil, func() {}, fmt.Errorf("open ZIP source: %w", err)
 		}
 		var csvFile *zip.File
 		for _, entry := range archive.File {
@@ -572,18 +571,18 @@ func openLocalCSVSource(path string) (io.Reader, func(), error) {
 			}
 			if csvFile != nil {
 				_ = archive.Close()
-				return nil, func() {}, fmt.Errorf("cypher: LOAD CSV ZIP source must contain exactly one file")
+				return nil, func() {}, fmt.Errorf("ZIP source must contain exactly one file")
 			}
 			csvFile = entry
 		}
 		if csvFile == nil {
 			_ = archive.Close()
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV ZIP source must contain exactly one file")
+			return nil, func() {}, fmt.Errorf("ZIP source must contain exactly one file")
 		}
 		reader, err := csvFile.Open()
 		if err != nil {
 			_ = archive.Close()
-			return nil, func() {}, fmt.Errorf("cypher: LOAD CSV: open ZIP entry: %w", err)
+			return nil, func() {}, fmt.Errorf("open ZIP entry: %w", err)
 		}
 		return reader, func() {
 			_ = reader.Close()

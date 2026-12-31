@@ -1546,6 +1546,7 @@ func (p *parser) parseLoadCSV() (Clause, error) {
 	c.URL = url
 	if p.atKw("fieldterminator") {
 		p.pos++
+		c.terminatorAt = p.sourceOffset(p.pos)
 		c.FieldTerminator, err = p.parseExpr()
 		if err != nil {
 			return nil, err
@@ -1561,6 +1562,7 @@ func (p *parser) parseLoadCSV() (Clause, error) {
 	c.asAt = p.sourceOffset(p.pos - 1)
 	if c.FieldTerminator == nil && p.atKw("fieldterminator") {
 		p.pos++
+		c.terminatorAt = p.sourceOffset(p.pos)
 		c.FieldTerminator, err = p.parseExpr()
 		if err != nil {
 			return nil, err

@@ -209,7 +209,7 @@ func analyzeClause(s *semScope, c Clause) error {
 			}
 			if literal, ok := v.FieldTerminator.(LitExpr); ok {
 				if delimiter, ok := literal.Val.(string); ok && len([]rune(delimiter)) != 1 {
-					return fmt.Errorf("cypher: FIELDTERMINATOR must be a single character")
+					return errWideFieldTerminator(v.terminatorAt)
 				}
 			}
 		}

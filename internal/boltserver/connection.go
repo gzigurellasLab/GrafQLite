@@ -401,6 +401,9 @@ func boltErrorCode(err error) string {
 	if cypher.IsInputError(err) {
 		return "Neo.ClientError.Statement.SyntaxError"
 	}
+	if errors.As(err, new(*cypher.CSVSourceError)) {
+		return "Neo.ClientError.Statement.ExternalResourceFailed"
+	}
 	if errors.As(err, new(*cypher.CSVError)) {
 		return "Neo.DatabaseError.Statement.ExecutionFailed"
 	}
@@ -420,10 +423,6 @@ func boltErrorCode(err error) string {
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(msg, "load csv") && (strings.Contains(msg, "http status") || strings.Contains(msg, "open ")):
-		return "Neo.ClientError.Statement.ExternalResourceFailed"
-	case strings.Contains(msg, "fieldterminator"):
-		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "dbms.recreatedatabase"), strings.Contains(msg, "could not recreate database"), strings.Contains(msg, "failed to recreate the specified database"):
 		return "Neo.ClientError.Procedure.ProcedureCallFailed"
 	case strings.Contains(msg, "configured timeout") && strings.Contains(msg, "locks"):

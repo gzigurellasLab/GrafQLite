@@ -346,6 +346,7 @@ type LoadCSVClause struct {
 	FieldTerminator Expr
 	As              string
 	asAt            sourceOffset
+	terminatorAt    sourceOffset
 }
 
 // LetClause binds expressions while preserving the incoming row.
