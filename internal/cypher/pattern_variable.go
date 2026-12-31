@@ -22,6 +22,16 @@ func wrongVariable(name string, use variablePlace) error {
 	return err
 }
 
+// wrongPathVariable is the error about a path that has the name of an existing
+// variable.
+func (s *semScope) wrongPathVariable(name string) error {
+	if err, ok := s.declareAgain(0, name).(*placedError); ok {
+		err.variable = name
+		return err
+	}
+	return wrongVariable(name, lastUse)
+}
+
 // alreadyBound is the error about a node of CREATE or MERGE that has an
 // existing variable and is more than a reference.
 func alreadyBound(node NodeElem, single bool, clause *creation) error {

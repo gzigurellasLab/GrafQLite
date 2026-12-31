@@ -102,7 +102,7 @@ func (UnionClause) isClause() {}
 func (u UnionClause) Parts() []SubqueryClause {
 	var parts []SubqueryClause
 	for q := u.Query; q != nil; q = q.Union {
-		parts = append(parts, SubqueryClause{Clauses: q.Clauses, Source: q.Source, Scope: u.Scope, HasScopeClause: u.HasScopeClause})
+		parts = append(parts, SubqueryClause{Clauses: q.Clauses, Source: q.Source, Scope: u.Scope, HasScopeClause: u.HasScopeClause, unionAt: u.Query.unionAt})
 	}
 	return parts
 }
@@ -320,6 +320,7 @@ type WithClause struct {
 type UnwindClause struct {
 	Expr Expr
 	As   string
+	asAt sourceOffset
 }
 
 // UseClause selects a graph/database. A standalone DB handle validates and
@@ -333,6 +334,7 @@ type LoadCSVClause struct {
 	WithHeaders     bool
 	FieldTerminator Expr
 	As              string
+	asAt            sourceOffset
 }
 
 // LetClause binds expressions while preserving the incoming row.
@@ -340,8 +342,9 @@ type LetClause struct{ Items []ReturnItem }
 
 // ForClause is the newer spelling of UNWIND.
 type ForClause struct {
-	Var  string
-	List Expr
+	Var   string
+	varAt sourceOffset
+	List  Expr
 }
 
 // FilterClause is the newer spelling of a row predicate.
@@ -455,6 +458,8 @@ type SubqueryClause struct {
 	RetryFor       Expr
 	RetryThen      string // fallback mode for RETRY
 	ReportStatus   string
+	reportStatusAt sourceOffset
+	unionAt        sourceOffset // of a part of a UNION
 }
 
 // RemoveClause applies a list of REMOVE updates.

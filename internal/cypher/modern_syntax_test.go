@@ -3004,7 +3004,7 @@ func TestScopedSubqueryImportsRemainVisibleAfterWith(t *testing.T) {
 	}
 
 	_, err = Exec(graph.New(), mustParse(t, `CYPHER 25 UNWIND [2] AS x CALL (x) { WITH 99 AS x RETURN x } RETURN x`))
-	if err == nil || !strings.Contains(err.Error(), `scope-clause variable "x" cannot be redeclared`) {
+	if err == nil || !strings.Contains(err.Error(), "The variable `x` is shadowing a variable with the same name from the outer scope") {
 		t.Fatalf("expected imported-variable redeclaration error, got %v", err)
 	}
 }

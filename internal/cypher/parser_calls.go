@@ -62,13 +62,11 @@ func (p *parser) parseCallClause() (Clause, error) {
 		p.pos++
 		if p.at(tStar) {
 			p.pos++
-			if !p.at(tRParen) {
-				return nil, fmt.Errorf("cypher: '*' must be the only entry in a CALL scope clause")
-			}
 			scope = nil // (*) imports the complete outer scope.
 		} else {
-			for !p.at(tRParen) {
-				name, err := p.expectVariable()
+			p.follow("')'", "'*'")
+			for expected := "a variable name"; !p.at(tRParen); {
+				name, err := p.expectName(expected)
 				if err != nil {
 					return nil, err
 				}
@@ -76,7 +74,10 @@ func (p *parser) parseCallClause() (Clause, error) {
 				if !p.at(tComma) {
 					break
 				}
-				if err := p.skipListComma("an identifier"); err != nil {
+				if p.cypherVersion != "25" {
+					expected = "an identifier"
+				}
+				if err := p.skipListComma(expected); err != nil {
 					return nil, err
 				}
 			}
@@ -352,7 +353,7 @@ func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
 			if err != nil {
 				return nil, err
 			}
-			c.ReportStatus = name
+			c.ReportStatus, c.reportStatusAt = name, p.sourceOffset(p.pos-1)
 			continue
 		}
 		if sawOnError {
