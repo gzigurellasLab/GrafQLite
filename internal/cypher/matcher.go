@@ -1957,6 +1957,10 @@ func matchQuantifiedPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Patter
 			}
 		}
 	}
+	if first := q.Pattern.Elements[0].(NodeElem); pat.Prefix == nil && q.Min == 0 && (first.constrained() || first.Where != nil) {
+		// Repeated 0 times, the pattern starts at any node.
+		pat.Prefix = &Pattern{Elements: []PatternElem{NodeElem{}}}
+	}
 	var out []matchFrame
 	for _, r := range rows {
 		initialGroups := quantifiedGroupNames(q.Pattern)
