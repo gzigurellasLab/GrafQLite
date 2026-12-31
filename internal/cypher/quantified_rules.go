@@ -1,6 +1,8 @@
 package cypher
 
 import (
+	"slices"
+
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -81,6 +83,15 @@ func checkQuantifiedVariables(s *semScope, patterns []Pattern) error {
 func hasOneNode(pattern Pattern) bool {
 	return len(pattern.Elements) != 0 || pattern.Quantified != nil && pattern.Quantified.Min > 0 ||
 		pattern.Prefix != nil && hasOneNode(*pattern.Prefix)
+}
+
+// declaresRelationship reports whether one of the elements is a relationship
+// with the variable.
+func declaresRelationship(elements []PatternElem, variable string) bool {
+	return variable != "" && slices.ContainsFunc(elements, func(element PatternElem) bool {
+		relationship, ok := element.(RelElem)
+		return ok && relationship.Var == variable
+	})
 }
 
 func declaresNode(elements []PatternElem, name string) bool {

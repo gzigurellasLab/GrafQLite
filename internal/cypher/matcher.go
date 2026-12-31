@@ -39,8 +39,15 @@ func findPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]match
 		defer func() { ctx.inlinePatternScopeVars = nil }()
 	}
 	if ctx != nil {
-		defer func(outer bool) { ctx.sharesRelationships = outer }(ctx.sharesRelationships)
-		ctx.sharesRelationships = pat.ShortestPath != ""
+		defer func(shares, repeatable bool) {
+			ctx.sharesRelationships, ctx.repeatableElements = shares, repeatable
+		}(ctx.sharesRelationships, ctx.repeatableElements)
+		if pat.PathMode == "TRAIL" && (ctx.repeatableElements || ctx.sharesRelationships) {
+			// The path may not repeat a relationship, but another path may.
+			ctx.sharesRelationships, ctx.repeatableElements = true, false
+		} else {
+			ctx.sharesRelationships = pat.ShortestPath != ""
+		}
 	}
 	if pat.Reversed {
 		pat.Reversed = false
@@ -2121,6 +2128,7 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 		relElem := inner.Elements[i].(RelElem)
 		nodeElem := inner.Elements[i+1].(NodeElem)
 		repeatsNode := declaresNode(inner.Elements[:i], nodeElem.Var)
+		repeatsRelationship := declaresRelationship(inner.Elements[:i], relElem.Var)
 		var next []quantifiedIterationFrame
 		inputRows := int64(len(frames))
 		var expansionHits, adjacencyReads int64
@@ -2144,6 +2152,11 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 			for _, rel := range relCandidates {
 				if (!ctx.repeatableElements && relUsed(candidate.frame.path, rel.ID)) || !orientationOk(rel, candidate.end.ID, relElem.Dir) {
 					continue
+				}
+				if repeatsRelationship {
+					if first := candidate.frame.r[relElem.Var].(*graph.Relationship); first.ID != rel.ID {
+						continue
+					}
 				}
 				relBindings := cloneRow(candidate.frame.r)
 				if relElem.Var != "" {
@@ -2179,7 +2192,7 @@ func quantifiedIteration(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *gra
 				}
 				nr := cloneRow(nodeBindings)
 				ng := cloneQuantifiedGroups(candidate.groups)
-				if relElem.Var != "" {
+				if relElem.Var != "" && !repeatsRelationship {
 					ng[relElem.Var] = append(ng[relElem.Var], rel)
 				}
 				if nodeElem.Var != "" && !repeatsNode {
