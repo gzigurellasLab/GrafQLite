@@ -254,7 +254,7 @@ func TestFailureLayout(t *testing.T) {
 	client := connectBolt(t, server, 7)
 	client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1"})
 	client.expect(msgSuccess, msgLogon, map[string]any{"scheme": "none"})
-	if got := keys(client); !slices.Equal(got, []string{"description", "diagnostic_record", "gql_status", "message", "neo4j_code"}) {
+	if got := keys(client); !slices.Equal(got, []string{"cause", "description", "diagnostic_record", "gql_status", "message", "neo4j_code"}) {
 		t.Errorf("failure of Bolt 5.7 has %v", got)
 	}
 }

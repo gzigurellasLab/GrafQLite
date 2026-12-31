@@ -11,7 +11,8 @@ import (
 type tokKind int
 
 const (
-	tEOF tokKind = iota
+	tEOF     tokKind = iota
+	tInvalid         // a character that starts no token
 	tIdent
 	tKeyword
 	tString
@@ -205,7 +206,7 @@ func lex(src string) ([]token, error) {
 			l.toks[i].start, l.toks[i].end = start, l.pos
 		}
 	}
-	l.toks = append(l.toks, token{kind: tEOF, pos: l.pos})
+	l.toks = append(l.toks, token{kind: tEOF, pos: l.pos, start: l.pos, end: l.pos})
 	return l.toks, nil
 }
 
@@ -395,17 +396,20 @@ func (l *lexer) lexToken() error {
 	if isDigit(c) {
 		return l.lexNumber()
 	}
-	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
+	r, size := utf8.DecodeRuneInString(l.src[l.pos:])
 	if isIdentStart(r) {
 		return l.lexIdent()
 	}
-	return fmt.Errorf("cypher: unexpected character %q at byte %d", string(rune(c)), start)
+	l.pos += size
+	l.emit(tInvalid, l.src[start:l.pos], nil)
+	return nil
 }
 
 // lexDelimIdent reads a backtick-delimited identifier. The content is used
 // verbatim as the name and is always treated as an identifier (never a
 // keyword), so reserved words such as `null` may be used as field names.
 func (l *lexer) lexDelimIdent() error {
+	start := l.pos
 	l.pos++ // consume opening backtick
 	var b []byte
 	for l.pos < len(l.src) {
@@ -425,7 +429,9 @@ func (l *lexer) lexDelimIdent() error {
 			l.pos++
 		}
 	}
-	return fmt.Errorf("cypher: unterminated delimited identifier")
+	l.pos = start + 1
+	l.emit(tInvalid, "`", nil)
+	return nil
 }
 
 func (l *lexer) emit(k tokKind, text string, val any) {
@@ -485,8 +491,8 @@ func (l *lexer) lexParam(start int) error {
 		l.toks[len(l.toks)-1].kind = tParam
 		return nil
 	}
-	if r, _ := utf8.DecodeRuneInString(l.src[l.pos:]); !isIdentStart(r) && !isDigit(l.peek(0)) {
-		return fmt.Errorf("cypher: expected parameter name after '$' at byte %d", start)
+	if r, size := utf8.DecodeRuneInString(l.src[l.pos:]); !isIdentStart(r) && !isDigit(l.peek(0)) {
+		return wrongInputAt(l.pos, l.src[l.pos:l.pos+size], "an identifier or an integer value")
 	}
 	l.emit(tParam, l.identifier(), nil)
 	return nil
@@ -513,7 +519,9 @@ func (l *lexer) lexString() error {
 		sb.WriteRune(r)
 		l.pos += sz
 	}
-	return fmt.Errorf("cypher: unterminated string starting at byte %d", start)
+	return &placedError{
+		place{offset: start}, "Failed to parse string literal. The query must contain an even number of non-escaped quotes.", "42I19", nil,
+	}
 }
 
 // lexInterpolatedString keeps the literal body raw so the expression parser

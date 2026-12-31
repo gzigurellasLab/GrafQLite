@@ -219,7 +219,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 			s.sendError(w, cs, err)
 			return true
 		}
-		ps.Fields[0] = decoded
+		ps.Fields[0], cs.statement = decoded, decoded
 	}
 	implicitTransaction := !cs.inTransaction()
 	if implicitTransaction && !s.receiveBookmarks(w, cs, fieldAt(ps, 2), `Illegal value for field "metadata": `) {

@@ -58,12 +58,12 @@ func ParseShowDatabases(command string) (result ShowDatabasesCommand, ok bool, e
 		if p.at(tParam) {
 			result.Parameter = p.next().text
 		} else {
-			if result.Name, err = p.expectName("database name"); err != nil {
+			if result.Name, err = p.expectName("an identifier"); err != nil {
 				return result, true, syntaxError(err)
 			}
 			for p.at(tDot) {
 				p.pos++
-				part, err := p.expectName("database name")
+				part, err := p.expectName("an identifier")
 				if err != nil {
 					return result, true, syntaxError(err)
 				}

@@ -180,15 +180,6 @@ func (p *parser) takeWords(words ...string) bool {
 }
 
 // unexpected is the error for the next token, with what could stand there.
-func (p *parser) unexpected(expected string) error {
-	t := p.peek()
-	text := ""
-	if t.kind != tEOF {
-		text = p.src[t.start:t.end]
-	}
-	return fmt.Errorf("cypher: Invalid input '%s': expected %s", text, expected)
-}
-
 func (p *parser) take(kind tokKind, expected string) error {
 	if !p.at(kind) {
 		return p.unexpected(expected)

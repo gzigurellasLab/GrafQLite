@@ -69,7 +69,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 		} else {
 			seen := map[string]bool{}
 			for !p.at(tRParen) {
-				name, err := p.expectName("CALL scope variable")
+				name, err := p.expectVariable()
 				if err != nil {
 					return nil, err
 				}
@@ -81,7 +81,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 				if !p.at(tComma) {
 					break
 				}
-				if err := p.skipListComma(); err != nil {
+				if err := p.skipListComma("an identifier"); err != nil {
 					return nil, err
 				}
 			}
@@ -120,14 +120,15 @@ func (p *parser) parseCallClause() (Clause, error) {
 		p.noteDeprecated(p.toks[first].start, deprecatedSubquery(clauses, optional))
 		return p.parseSubquerySuffix(SubqueryClause{Clauses: clauses, Source: p.subquerySource(open, close)})
 	}
-	namePart, err := p.expectName("procedure name")
+	p.follow("'('", "'{'")
+	namePart, err := p.expectName("an identifier")
 	if err != nil {
 		return nil, err
 	}
 	name := namePart
 	for p.at(tDot) {
 		p.pos++
-		suffix, err := p.expectName(".suffix")
+		suffix, err := p.expectName("an identifier")
 		if err != nil {
 			return nil, err
 		}
@@ -149,11 +150,11 @@ func (p *parser) parseCallClause() (Clause, error) {
 			if !p.at(tComma) {
 				break
 			}
-			if err := p.skipListComma(); err != nil {
+			if err := p.skipListComma("an expression"); err != nil {
 				return nil, err
 			}
 		}
-		if _, err := p.expect(tRParen, ")"); err != nil {
+		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return nil, err
 		}
 	}
@@ -164,16 +165,18 @@ func (p *parser) parseCallClause() (Clause, error) {
 		if p.at(tStar) {
 			p.pos++
 			c.YieldStar = true
+		} else {
+			p.follow("'*'")
 		}
 		for !c.YieldStar {
-			column, err := p.expectName("YIELD column name")
+			column, err := p.expectVariable()
 			if err != nil {
 				return nil, err
 			}
 			item := YieldItem{Col: column}
 			if p.atKw("as") {
 				p.pos++
-				if item.Alias, err = p.expectName("yield alias"); err != nil {
+				if item.Alias, err = p.expectVariable(); err != nil {
 					return nil, err
 				}
 			}
@@ -209,7 +212,10 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 		return nil, err
 	}
 	if len(clauses) == 0 {
-		return nil, fmt.Errorf("cypher: empty %s subquery", kind)
+		if p.cypherVersion == "25" {
+			p.follow("'WHEN'")
+		}
+		return nil, p.wrongClause(true, false)
 	}
 	if !p.atKw("union") {
 		return clauses, nil
@@ -240,7 +246,7 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 			return nil, err
 		}
 		if len(clauses) == 0 {
-			return nil, fmt.Errorf("cypher: empty UNION part in a %s subquery", kind)
+			return nil, p.wrongClause(true, false)
 		}
 		last.Union = &Query{}
 		last = last.Union
@@ -285,7 +291,7 @@ func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
 			return nil, err
 		}
 		c.BatchSize = e
-		word, err := p.expectName("ROW or ROWS")
+		word, err := p.expectName("'ROW' or 'ROWS'")
 		if err != nil {
 			return nil, err
 		}
@@ -344,7 +350,7 @@ func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
 			if err := p.expectKw("as"); err != nil {
 				return nil, err
 			}
-			name, err := p.expectName("status variable")
+			name, err := p.expectVariable()
 			if err != nil {
 				return nil, err
 			}
@@ -359,7 +365,7 @@ func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
 		if err := p.expectKw("error"); err != nil {
 			return nil, err
 		}
-		mode, err := p.expectName("error mode")
+		mode, err := p.expectName("'BREAK', 'CONTINUE', 'FAIL' or 'RETRY'")
 		if err != nil {
 			return nil, err
 		}
@@ -381,7 +387,7 @@ func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
 				if err != nil {
 					return nil, err
 				}
-				unit, err := p.expectName("retry duration unit")
+				unit, err := p.expectName("an identifier")
 				if err != nil {
 					return nil, err
 				}
@@ -392,7 +398,7 @@ func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
 			}
 			if p.atKw("then") {
 				p.pos++
-				fallback, err := p.expectName("retry fallback mode")
+				fallback, err := p.expectName("'BREAK', 'CONTINUE' or 'FAIL'")
 				if err != nil {
 					return nil, err
 				}

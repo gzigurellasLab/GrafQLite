@@ -105,7 +105,7 @@ func (p *parser) atGraphPattern() bool {
 // parseReduce parses reduce(acc = init, x IN list | expr). The opening '('
 // has already been consumed.
 func (p *parser) parseReduce() (Expr, error) {
-	acc, err := p.expectName("accumulator variable")
+	acc, err := p.expectVariable()
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func (p *parser) parseReduce() (Expr, error) {
 	if _, err := p.expect(tComma, "','"); err != nil {
 		return nil, err
 	}
-	lv, err := p.expectName("list variable")
+	lv, err := p.expectVariable()
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (p *parser) parseReduce() (Expr, error) {
 
 // parseAllReduce parses allReduce(acc = init, x IN list | step, predicate).
 func (p *parser) parseAllReduce() (Expr, error) {
-	acc, err := p.expectName("accumulator variable")
+	acc, err := p.expectVariable()
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func (p *parser) parseAllReduce() (Expr, error) {
 	if _, err := p.expect(tComma, "','"); err != nil {
 		return nil, err
 	}
-	stepVar, err := p.expectName("step variable")
+	stepVar, err := p.expectVariable()
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func (p *parser) parsePredCall(name string) (Expr, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return nil, err
 	}
-	v, err := p.expectName("variable name")
+	v, err := p.expectVariable()
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +242,7 @@ func (p *parser) parseMapExpr() (Expr, error) {
 		return p.parseMapComp(keyVar, valueVar)
 	}
 	m := MapExpr{}
+	p.follow("'}'")
 	for !p.at(tRBrace) {
 		kt, err := p.takeMapKey()
 		if err != nil {
@@ -259,7 +260,7 @@ func (p *parser) parseMapExpr() (Expr, error) {
 		if !p.at(tComma) {
 			break
 		}
-		if err := p.skipListComma(); err != nil {
+		if err := p.skipListComma("an identifier"); err != nil {
 			return nil, err
 		}
 	}
@@ -273,7 +274,7 @@ func (p *parser) takeMapKey() (string, error) {
 	if p.textKeys && p.at(tString) {
 		return p.next().val.(string), nil
 	}
-	return p.expectName("key")
+	return p.expectName("an identifier")
 }
 
 func (p *parser) parseMapComp(keyVar, valueVar string) (Expr, error) {
@@ -329,7 +330,7 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 				p.pos++
 				entry.All = true
 			} else {
-				key, err := p.expectToken("map projection property")
+				key, err := p.expectToken("an identifier")
 				if err != nil {
 					return nil, err
 				}
@@ -338,7 +339,7 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 				p.readName(propertyName, source)
 			}
 		} else {
-			key, err := p.expectName("map projection key")
+			key, err := p.expectName("an identifier")
 			if err != nil {
 				return nil, err
 			}
@@ -355,7 +356,7 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 		if !p.at(tComma) {
 			break
 		}
-		if err := p.skipListComma(); err != nil {
+		if err := p.skipListComma("an identifier"); err != nil {
 			return nil, err
 		}
 	}
@@ -419,7 +420,7 @@ func (p *parser) parseListOrComp() (Expr, error) {
 		if !p.at(tComma) {
 			break
 		}
-		if err := p.skipListComma(); err != nil {
+		if err := p.skipListComma("an expression"); err != nil {
 			return nil, err
 		}
 	}
