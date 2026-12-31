@@ -1,10 +1,8 @@
-package cypher
+package exactmath
 
 import (
 	"math"
 	"testing"
-
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func TestNeo4jAcosMatchesJavaFdlibmResults(t *testing.T) {
@@ -24,22 +22,13 @@ func TestNeo4jAcosMatchesJavaFdlibmResults(t *testing.T) {
 		{input: 1, want: 0},
 	}
 	for _, test := range tests {
-		if got := neo4jAcos(test.input); got != test.want {
-			t.Errorf("neo4jAcos(%0.17g) = %.17g (%016x), want %.17g (%016x)", test.input, got, math.Float64bits(got), test.want, math.Float64bits(test.want))
+		if got := Acos(test.input); got != test.want {
+			t.Errorf("Acos(%0.17g) = %.17g (%016x), want %.17g (%016x)", test.input, got, math.Float64bits(got), test.want, math.Float64bits(test.want))
 		}
 	}
 	for _, input := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -1.01, 1.01} {
-		if got := neo4jAcos(input); !math.IsNaN(got) {
-			t.Errorf("neo4jAcos(%v) = %v, want NaN", input, got)
+		if got := Acos(input); !math.IsNaN(got) {
+			t.Errorf("Acos(%v) = %v, want NaN", input, got)
 		}
-	}
-
-	query, err := Parse(`RETURN acos(0.5)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := Exec(graph.New(), query)
-	if err != nil || len(result.Rows) != 1 || result.Rows[0][0] != 1.0471975511965979 {
-		t.Fatalf("Cypher acos(0.5) = %#v, err=%v; want Neo4j-compatible 1.0471975511965979", result, err)
 	}
 }

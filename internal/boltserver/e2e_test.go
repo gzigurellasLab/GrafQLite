@@ -24,6 +24,7 @@ import (
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/exactmath"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -3293,13 +3294,13 @@ func TestBoltRangeIndexOrderPlanAndProfile(t *testing.T) {
 		want  [][]any
 	}{
 		{`MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN sqrt(n.age) AS value ORDER BY value`, [][]any{{math.Sqrt(1)}, {math.Sqrt(1)}, {math.Sqrt(2)}, {math.Sqrt(2)}, {math.Sqrt(3)}, {math.Sqrt(3)}, {math.Sqrt(4)}}},
-		{`CYPHER 25 MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN cosh(n.age) AS value ORDER BY value`, [][]any{{math.Cosh(1)}, {math.Cosh(1)}, {math.Cosh(2)}, {math.Cosh(2)}, {math.Cosh(3)}, {math.Cosh(3)}, {math.Cosh(4)}}},
-		{`MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN atan(n.age) AS value ORDER BY value`, [][]any{{math.Atan(1)}, {math.Atan(1)}, {math.Atan(2)}, {math.Atan(2)}, {math.Atan(3)}, {math.Atan(3)}, {math.Atan(4)}}},
+		{`CYPHER 25 MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN cosh(n.age) AS value ORDER BY value`, [][]any{{exactmath.Cosh(1)}, {exactmath.Cosh(1)}, {exactmath.Cosh(2)}, {exactmath.Cosh(2)}, {exactmath.Cosh(3)}, {exactmath.Cosh(3)}, {exactmath.Cosh(4)}}},
+		{`MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN atan(n.age) AS value ORDER BY value`, [][]any{{exactmath.Atan(1)}, {exactmath.Atan(1)}, {exactmath.Atan(2)}, {exactmath.Atan(2)}, {exactmath.Atan(3)}, {exactmath.Atan(3)}, {exactmath.Atan(4)}}},
 		{`MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN degrees(n.age) AS value ORDER BY value`, [][]any{{degrees(1)}, {degrees(1)}, {degrees(2)}, {degrees(2)}, {degrees(3)}, {degrees(3)}, {degrees(4)}}},
 		{`MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN radians(n.age) AS value ORDER BY value`, [][]any{{radians(1)}, {radians(1)}, {radians(2)}, {radians(2)}, {radians(3)}, {radians(3)}, {radians(4)}}},
-		{`CYPHER 25 MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN sinh(n.age) AS value ORDER BY value`, [][]any{{math.Sinh(1)}, {math.Sinh(1)}, {math.Sinh(2)}, {math.Sinh(2)}, {math.Sinh(3)}, {math.Sinh(3)}, {math.Sinh(4)}}},
-		{`CYPHER 25 MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN tanh(n.age) AS value ORDER BY value`, [][]any{{math.Tanh(1)}, {math.Tanh(1)}, {math.Tanh(2)}, {math.Tanh(2)}, {math.Tanh(3)}, {math.Tanh(3)}, {math.Tanh(4)}}},
-		{`MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN exp(n.age) AS value ORDER BY value`, [][]any{{math.Exp(1)}, {math.Exp(1)}, {math.Exp(2)}, {math.Exp(2)}, {math.Exp(3)}, {math.Exp(3)}, {math.Exp(4)}}},
+		{`CYPHER 25 MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN sinh(n.age) AS value ORDER BY value`, [][]any{{exactmath.Sinh(1)}, {exactmath.Sinh(1)}, {exactmath.Sinh(2)}, {exactmath.Sinh(2)}, {exactmath.Sinh(3)}, {exactmath.Sinh(3)}, {exactmath.Sinh(4)}}},
+		{`CYPHER 25 MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN tanh(n.age) AS value ORDER BY value`, [][]any{{exactmath.Tanh(1)}, {exactmath.Tanh(1)}, {exactmath.Tanh(2)}, {exactmath.Tanh(2)}, {exactmath.Tanh(3)}, {exactmath.Tanh(3)}, {exactmath.Tanh(4)}}},
+		{`MATCH (n:BoltOrderExpand) WHERE n.age >= 1 RETURN exp(n.age) AS value ORDER BY value`, [][]any{{exactmath.Exp(1)}, {exactmath.Exp(1)}, {exactmath.Exp(2)}, {exactmath.Exp(2)}, {exactmath.Exp(3)}, {exactmath.Exp(3)}, {exactmath.Exp(4)}}},
 	} {
 		mathProfile, err := session.Run(`PROFILE `+mathQuery.query, nil)
 		if err != nil {
@@ -3324,8 +3325,8 @@ func TestBoltRangeIndexOrderPlanAndProfile(t *testing.T) {
 		name, function string
 		want           []float64
 	}{
-		{"asin", "asin", []float64{math.Asin(-1), math.Asin(0), math.Asin(1)}},
-		{"acos", "acos", []float64{math.Acos(1), math.Acos(0), math.Acos(-1)}},
+		{"asin", "asin", []float64{exactmath.Asin(-1), exactmath.Asin(0), exactmath.Asin(1)}},
+		{"acos", "acos", []float64{exactmath.Acos(1), exactmath.Acos(0), exactmath.Acos(-1)}},
 	} {
 		query := `MATCH (n:BoltTrig) WHERE n.value >= -1 AND n.value <= 1 RETURN ` + trig.function + `(n.value) AS value ORDER BY value`
 		explained, err := session.Run(`EXPLAIN `+query, nil)
@@ -3380,9 +3381,9 @@ func TestBoltRangeIndexOrderPlanAndProfile(t *testing.T) {
 		query string
 		want  []float64
 	}{
-		{`MATCH (n:BoltTrig) WHERE n.value >= 0 RETURN log(n.value) AS value ORDER BY value`, []float64{math.Inf(-1), math.Log(1), math.Log(2)}},
-		{`MATCH (n:BoltTrig) WHERE n.value >= 0 RETURN log10(n.value) AS value ORDER BY value`, []float64{math.Inf(-1), math.Log10(1), math.Log10(2)}},
-		{`CYPHER 25 MATCH (n:BoltTrig) WHERE n.value >= 0 RETURN ln(n.value) AS value ORDER BY value`, []float64{math.Inf(-1), math.Log(1), math.Log(2)}},
+		{`MATCH (n:BoltTrig) WHERE n.value >= 0 RETURN log(n.value) AS value ORDER BY value`, []float64{math.Inf(-1), exactmath.Log(1), exactmath.Log(2)}},
+		{`MATCH (n:BoltTrig) WHERE n.value >= 0 RETURN log10(n.value) AS value ORDER BY value`, []float64{math.Inf(-1), exactmath.Log10(1), exactmath.Log10(2)}},
+		{`CYPHER 25 MATCH (n:BoltTrig) WHERE n.value >= 0 RETURN ln(n.value) AS value ORDER BY value`, []float64{math.Inf(-1), exactmath.Log(1), exactmath.Log(2)}},
 	} {
 		profiled, err := session.Run(`PROFILE `+logCase.query, nil)
 		if err != nil {

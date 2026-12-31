@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/diskstorage"
+	"github.com/gzigurellasLab/GrafQLite/internal/exactmath"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -17423,14 +17424,14 @@ func TestRangeIndexOrderSupportsMonotonicComputedProjections(t *testing.T) {
 		{"absolute-value-through-let", `CYPHER 25 MATCH (n:Person) WHERE n.age >= 2 LET value = abs(n.age) RETURN value ORDER BY value`, [][]any{{int64(2)}, {int64(7)}, {int64(11)}}},
 		{"sqrt-non-negative-domain", `MATCH (n:Person) WHERE n.age >= 2 RETURN sqrt(n.age) AS value ORDER BY value`, [][]any{{math.Sqrt(2)}, {math.Sqrt(7)}, {math.Sqrt(11)}}},
 		{"sqrt-through-with", `MATCH (n:Person) WHERE n.age >= 2 WITH sqrt(n.age) AS value RETURN value ORDER BY value`, [][]any{{math.Sqrt(2)}, {math.Sqrt(7)}, {math.Sqrt(11)}}},
-		{"cosh-non-negative-domain", `CYPHER 25 MATCH (n:Person) WHERE n.age >= 2 RETURN cosh(n.age) AS value ORDER BY value`, [][]any{{math.Cosh(2)}, {math.Cosh(7)}, {math.Cosh(11)}}},
-		{"cosh-through-let", `CYPHER 25 MATCH (n:Person) WHERE n.age >= 2 LET value = cosh(n.age) RETURN value ORDER BY value`, [][]any{{math.Cosh(2)}, {math.Cosh(7)}, {math.Cosh(11)}}},
-		{"atan-global-monotonic", `MATCH (n:Person) WHERE n.age >= -4 RETURN atan(n.age) AS value ORDER BY value`, [][]any{{math.Atan(-4)}, {math.Atan(2)}, {math.Atan(7)}, {math.Atan(11)}}},
+		{"cosh-non-negative-domain", `CYPHER 25 MATCH (n:Person) WHERE n.age >= 2 RETURN cosh(n.age) AS value ORDER BY value`, [][]any{{exactmath.Cosh(2)}, {exactmath.Cosh(7)}, {exactmath.Cosh(11)}}},
+		{"cosh-through-let", `CYPHER 25 MATCH (n:Person) WHERE n.age >= 2 LET value = cosh(n.age) RETURN value ORDER BY value`, [][]any{{exactmath.Cosh(2)}, {exactmath.Cosh(7)}, {exactmath.Cosh(11)}}},
+		{"atan-global-monotonic", `MATCH (n:Person) WHERE n.age >= -4 RETURN atan(n.age) AS value ORDER BY value`, [][]any{{exactmath.Atan(-4)}, {exactmath.Atan(2)}, {exactmath.Atan(7)}, {exactmath.Atan(11)}}},
 		{"degrees-global-monotonic", `MATCH (n:Person) WHERE n.age >= -4 RETURN degrees(n.age) AS value ORDER BY value`, [][]any{{degrees(-4)}, {degrees(2)}, {degrees(7)}, {degrees(11)}}},
 		{"radians-global-monotonic", `MATCH (n:Person) WHERE n.age >= -4 RETURN radians(n.age) AS value ORDER BY value`, [][]any{{radians(-4)}, {radians(2)}, {radians(7)}, {radians(11)}}},
-		{"sinh-global-monotonic", `CYPHER 25 MATCH (n:Person) WHERE n.age >= -4 RETURN sinh(n.age) AS value ORDER BY value`, [][]any{{math.Sinh(-4)}, {math.Sinh(2)}, {math.Sinh(7)}, {math.Sinh(11)}}},
-		{"tanh-global-monotonic", `CYPHER 25 MATCH (n:Person) WHERE n.age >= -4 WITH n.age AS age WITH tanh(age) AS value RETURN value ORDER BY value`, [][]any{{math.Tanh(-4)}, {math.Tanh(2)}, {math.Tanh(7)}, {math.Tanh(11)}}},
-		{"exp-global-monotonic", `MATCH (n:Person) WHERE n.age >= -4 RETURN exp(n.age) AS value ORDER BY value`, [][]any{{math.Exp(-4)}, {math.Exp(2)}, {math.Exp(7)}, {math.Exp(11)}}},
+		{"sinh-global-monotonic", `CYPHER 25 MATCH (n:Person) WHERE n.age >= -4 RETURN sinh(n.age) AS value ORDER BY value`, [][]any{{exactmath.Sinh(-4)}, {exactmath.Sinh(2)}, {exactmath.Sinh(7)}, {exactmath.Sinh(11)}}},
+		{"tanh-global-monotonic", `CYPHER 25 MATCH (n:Person) WHERE n.age >= -4 WITH n.age AS age WITH tanh(age) AS value RETURN value ORDER BY value`, [][]any{{exactmath.Tanh(-4)}, {exactmath.Tanh(2)}, {exactmath.Tanh(7)}, {exactmath.Tanh(11)}}},
+		{"exp-global-monotonic", `MATCH (n:Person) WHERE n.age >= -4 RETURN exp(n.age) AS value ORDER BY value`, [][]any{{exactmath.Exp(-4)}, {exactmath.Exp(2)}, {exactmath.Exp(7)}, {exactmath.Exp(11)}}},
 		{"absolute-value-non-positive-domain", `MATCH (n:Person) WHERE n.age <= -4 RETURN abs(n.age) AS value ORDER BY value`, [][]any{{int64(4)}}},
 	}
 	for _, test := range cases {
@@ -17547,7 +17548,7 @@ func TestRangeIndexOrderSupportsMonotonicComputedProjections(t *testing.T) {
 		if prefix != "" && countPlanOperators(plan, "Sort") != 0 {
 			t.Errorf("%s retained Sort for cosh over a proven non-positive domain: %#v", prefix, plan)
 		}
-		if prefix != "EXPLAIN " && !reflect.DeepEqual(result.Rows, [][]any{{math.Cosh(2)}, {math.Cosh(7)}}) {
+		if prefix != "EXPLAIN " && !reflect.DeepEqual(result.Rows, [][]any{{exactmath.Cosh(2)}, {exactmath.Cosh(7)}}) {
 			t.Errorf("%s rows = %#v, want ascending cosh values for -2,-7", prefix, result.Rows)
 		}
 	}
@@ -17584,8 +17585,8 @@ func TestRangeIndexOrderProvesTrigonometricFunctionDomains(t *testing.T) {
 		name, expression string
 		want             [][]any
 	}{
-		{"asin", "asin(n.value)", [][]any{{math.Asin(-1)}, {math.Asin(0)}, {math.Asin(1)}}},
-		{"acos", "acos(n.value)", [][]any{{math.Acos(1)}, {math.Acos(0)}, {math.Acos(-1)}}},
+		{"asin", "asin(n.value)", [][]any{{exactmath.Asin(-1)}, {exactmath.Asin(0)}, {exactmath.Asin(1)}}},
+		{"acos", "acos(n.value)", [][]any{{exactmath.Acos(1)}, {exactmath.Acos(0)}, {exactmath.Acos(-1)}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			query := `MATCH (n:Trig) WHERE n.value >= -1 AND n.value <= 1 RETURN ` + test.expression + ` AS value ORDER BY value`
@@ -17614,12 +17615,12 @@ func TestRangeIndexOrderProvesTrigonometricFunctionDomains(t *testing.T) {
 		{
 			name:  "strictly positive input",
 			query: `CYPHER 25 MATCH (n:Trig) WHERE n.value > 0 RETURN coth(n.value) AS value ORDER BY value`,
-			want:  [][]any{{1 / math.Tanh(2)}, {1 / math.Tanh(1)}},
+			want:  [][]any{{exactmath.Coth(2)}, {exactmath.Coth(1)}},
 		},
 		{
 			name:  "strictly negative input",
 			query: `CYPHER 25 MATCH (n:Trig) WHERE n.value < 0 RETURN coth(n.value) AS value ORDER BY value`,
-			want:  [][]any{{1 / math.Tanh(-1)}, {1 / math.Tanh(-2)}},
+			want:  [][]any{{exactmath.Coth(-1)}, {exactmath.Coth(-2)}},
 		},
 	} {
 		t.Run("coth/"+test.name, func(t *testing.T) {
@@ -17677,9 +17678,9 @@ func TestRangeIndexOrderProvesTrigonometricFunctionDomains(t *testing.T) {
 		query string
 		want  [][]any
 	}{
-		{`MATCH (n:Trig) WHERE n.value >= 0 RETURN log(n.value) AS value ORDER BY value`, [][]any{{math.Inf(-1)}, {math.Log(1)}, {math.Log(2)}}},
-		{`MATCH (n:Trig) WHERE n.value >= 0 RETURN log10(n.value) AS value ORDER BY value`, [][]any{{math.Inf(-1)}, {math.Log10(1)}, {math.Log10(2)}}},
-		{`CYPHER 25 MATCH (n:Trig) WHERE n.value >= 0 RETURN ln(n.value) AS value ORDER BY value`, [][]any{{math.Inf(-1)}, {math.Log(1)}, {math.Log(2)}}},
+		{`MATCH (n:Trig) WHERE n.value >= 0 RETURN log(n.value) AS value ORDER BY value`, [][]any{{math.Inf(-1)}, {exactmath.Log(1)}, {exactmath.Log(2)}}},
+		{`MATCH (n:Trig) WHERE n.value >= 0 RETURN log10(n.value) AS value ORDER BY value`, [][]any{{math.Inf(-1)}, {exactmath.Log10(1)}, {exactmath.Log10(2)}}},
+		{`CYPHER 25 MATCH (n:Trig) WHERE n.value >= 0 RETURN ln(n.value) AS value ORDER BY value`, [][]any{{math.Inf(-1)}, {exactmath.Log(1)}, {exactmath.Log(2)}}},
 	} {
 		for _, prefix := range []string{"EXPLAIN ", "PROFILE ", ""} {
 			result, err := Exec(g, mustParseT(t, prefix+test.query))
@@ -17881,8 +17882,8 @@ func TestRangeIndexOrderRetainsNeo4jSortForInverseTrig(t *testing.T) {
 		query string
 		want  [][]any
 	}{
-		{"asin direct", `MATCH (n:UnitValue) WHERE n.value >= -1 AND n.value <= 1 RETURN asin(n.value) AS value ORDER BY value`, [][]any{{math.Asin(-1)}, {math.Asin(-0.5)}, {0.0}, {math.Asin(0.5)}, {math.Asin(1)}}},
-		{"asin through with", `MATCH (n:UnitValue) WHERE n.value >= -1 AND n.value <= 1 WITH asin(n.value) AS value RETURN value ORDER BY value`, [][]any{{math.Asin(-1)}, {math.Asin(-0.5)}, {0.0}, {math.Asin(0.5)}, {math.Asin(1)}}},
+		{"asin direct", `MATCH (n:UnitValue) WHERE n.value >= -1 AND n.value <= 1 RETURN asin(n.value) AS value ORDER BY value`, [][]any{{exactmath.Asin(-1)}, {exactmath.Asin(-0.5)}, {0.0}, {exactmath.Asin(0.5)}, {exactmath.Asin(1)}}},
+		{"asin through with", `MATCH (n:UnitValue) WHERE n.value >= -1 AND n.value <= 1 WITH asin(n.value) AS value RETURN value ORDER BY value`, [][]any{{exactmath.Asin(-1)}, {exactmath.Asin(-0.5)}, {0.0}, {exactmath.Asin(0.5)}, {exactmath.Asin(1)}}},
 		{"acos reverse", `MATCH (n:UnitValue) WHERE n.value >= -1 AND n.value <= 1 RETURN acos(n.value) AS value ORDER BY value DESC`, [][]any{{math.Pi}, {2.0943951023931957}, {math.Pi / 2}, {1.0471975511965979}, {0.0}}},
 		{"acos reverse through let", `CYPHER 25 MATCH (n:UnitValue) WHERE n.value >= -1 AND n.value <= 1 LET value = acos(n.value) RETURN value ORDER BY value DESC`, [][]any{{math.Pi}, {2.0943951023931957}, {math.Pi / 2}, {1.0471975511965979}, {0.0}}},
 	}

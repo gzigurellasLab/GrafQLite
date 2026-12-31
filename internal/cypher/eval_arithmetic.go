@@ -3,6 +3,7 @@ package cypher
 import (
 	"errors"
 	"fmt"
+	"github.com/gzigurellasLab/GrafQLite/internal/exactmath"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 	"maps"
@@ -139,7 +140,7 @@ func arith(op string, a, b any) (any, error) {
 		res = math.Mod(an, bn) // NaN if bn is zero
 	case "^":
 		// Exponentiation always yields a float, matching Neo4j.
-		return math.Pow(an, bn), nil
+		return exactmath.Pow(an, bn), nil
 	default:
 		return nil, fmt.Errorf("cypher: unknown arithmetic operator %q", op)
 	}

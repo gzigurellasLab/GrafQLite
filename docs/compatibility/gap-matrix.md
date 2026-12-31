@@ -8934,7 +8934,7 @@ exact `PROFILE` result comparison to fail (`1.0471975511965979` in Neo4j versus
 `1.0471975511965976` locally). GrafQLite now uses the fdlibm inverse-cosine
 reduction used by Java's `StrictMath`; focused regressions cover boundary,
 invalid-domain and parsed-Cypher behavior, and report 100% statement coverage
-for `neo4jAcos`. Re-running the complete planner/cardinality/PROFILE differential
+for `exactmath.Acos`. Re-running the complete planner/cardinality/PROFILE differential
 gate passes, including the optional multi-interior-anchor per-operator PROFILE
 rows and `dbHits` comparison against Neo4j Enterprise 2026.09.0. This closes
 that scalar result defect and the separately measured PROFILE shape only, not
