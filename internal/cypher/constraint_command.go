@@ -1,12 +1,11 @@
 package cypher
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 )
 
-const oldConstraintSyntax = "cypher: Invalid constraint syntax, "
+const oldConstraintSyntax = "Invalid constraint syntax, "
 
 // unexpectedIn is the error for the next token where Cypher 5 allows a keyword
 // of the old syntax that Cypher 25 does not have.
@@ -17,8 +16,9 @@ func (p *parser) unexpectedIn(cypher5, cypher25 string) error {
 func (p *parser) parseCreateConstraint(c *SchemaCommand, replace bool) (err error) {
 	p.pos++ // CONSTRAINT
 	if p.wordAt(0, "on") && p.peekN(1).kind == tLParen {
+		at := p.sourceOffset(p.pos)
 		p.pos++
-		return p.parseOldConstraint(p.unexpected("'IF NOT EXISTS' or 'FOR'"))
+		return p.parseOldConstraint(at, p.unexpected("'IF NOT EXISTS' or 'FOR'"))
 	}
 	if !p.atName(0) && !p.at(tParam) {
 		const expected = "a graph pattern, a parameter, an identifier, 'IF NOT EXISTS'"
@@ -36,8 +36,9 @@ func (p *parser) parseCreateConstraint(c *SchemaCommand, replace bool) (err erro
 	}
 	if p.wordAt(0, "on") {
 		invalid := p.unexpected(expected25)
+		at := p.sourceOffset(p.pos)
 		p.pos++
-		return p.parseOldConstraint(invalid)
+		return p.parseOldConstraint(at, invalid)
 	}
 	if !p.takeWords("for") {
 		return p.unexpectedIn(expected5, expected25)
@@ -47,7 +48,7 @@ func (p *parser) parseCreateConstraint(c *SchemaCommand, replace bool) (err erro
 	}
 	if p.wordAt(0, "assert") {
 		return &versionedError{
-			errors.New(oldConstraintSyntax + "FOR should not be used in combination with ASSERT. Replace ASSERT with REQUIRE."),
+			oldSyntax(p.sourceOffset(p.pos), oldConstraintSyntax+"FOR should not be used in combination with ASSERT. Replace ASSERT with REQUIRE."),
 			p.unexpected("'REQUIRE'"),
 		}
 	}
@@ -100,7 +101,7 @@ func (p *parser) parseRequirement(c *SchemaCommand) error {
 		}
 		c.Kind = strings.ToUpper(p.next().text)
 		if c.Relationship != (entity == "RELATIONSHIP") {
-			c.wrongKind("'IS %s %s' does not allow %s patterns", entity, c.Kind, other)
+			c.wrongKind(wrongPattern(c, entity+" "+c.Kind, other))
 		}
 		return nil
 	default:
@@ -112,9 +113,21 @@ func (p *parser) parseRequirement(c *SchemaCommand) error {
 		}
 	}
 	if len(c.Properties) > 1 && (c.Kind == "TYPED" || c.Kind == "NOT NULL") {
-		c.wrongKind("Constraint type 'IS %s' does not allow multiple properties", c.Kind)
+		c.wrongKind(errorAt(c.places.secondDot, "42N16", []any{"property 'IS " + c.Kind + "' constraints"},
+			"Constraint type 'IS "+c.Kind+"' does not allow multiple properties"))
 	}
 	return nil
+}
+
+// wrongPattern is the error for a constraint of nodes on relationships, or the
+// reverse. The entity is that of the pattern.
+func wrongPattern(c *SchemaCommand, kind, entity string) error {
+	valid := "node"
+	if entity == valid {
+		valid = "relationship"
+	}
+	return errorAt(c.places.pattern, "22N04", []any{entity + " pattern", "IS " + kind, "'" + valid + " patterns'"},
+		fmt.Sprintf("'IS %s' does not allow %s patterns", kind, entity))
 }
 
 func (p *parser) takeTypeColons() bool {
@@ -127,7 +140,7 @@ func (p *parser) takeTypeColons() bool {
 
 // parseOldConstraint reads what follows ON to tell how to write it now. The
 // other error is that of Cypher 25, which does not know the syntax at all.
-func (p *parser) parseOldConstraint(cypher25 error) error {
+func (p *parser) parseOldConstraint(at sourceOffset, cypher25 error) error {
 	message := "ON should not be used in combination with REQUIRE. Replace ON with FOR."
 	if _, err := p.parseSchemaPattern(&SchemaCommand{}); err != nil {
 		return &versionedError{err, cypher25}
@@ -140,7 +153,7 @@ func (p *parser) parseOldConstraint(cypher25 error) error {
 	} else if !p.wordAt(0, "require") {
 		return &versionedError{p.unexpected("'ASSERT' or 'REQUIRE'"), cypher25}
 	}
-	return &versionedError{errors.New(oldConstraintSyntax + message), cypher25}
+	return &versionedError{oldSyntax(at, oldConstraintSyntax+message), cypher25}
 }
 
 func (p *parser) atExists() bool { return p.wordAt(0, "exists") && p.peekN(1).kind == tLParen }
@@ -159,6 +172,7 @@ func (p *parser) parseDropConstraint(c *SchemaCommand) error {
 
 // oldConstraintDrop is the error for DROP CONSTRAINT ON.
 func (p *parser) oldConstraintDrop() error {
+	at := p.sourceOffset(p.pos - 2)
 	c := &SchemaCommand{}
 	variable, err := p.parseSchemaPattern(c)
 	if err != nil {
@@ -181,7 +195,7 @@ func (p *parser) oldConstraintDrop() error {
 		}
 		switch {
 		case p.takeWords("not", "null"):
-			return errors.New("cypher: Unsupported drop constraint command: Please delete the constraint by name instead")
+			return oldSyntax(at, "Unsupported drop constraint command: Please delete the constraint by name instead")
 		case p.takeWords("unique"):
 			kind = "Uniqueness"
 		case p.takeWords("node", "key"):
@@ -190,8 +204,8 @@ func (p *parser) oldConstraintDrop() error {
 			return p.unexpected("'NODE KEY', 'NOT NULL' or 'UNIQUE'")
 		}
 		if c.Relationship {
-			return fmt.Errorf("cypher: 'IS NODE %s' does not allow relationship patterns", map[string]string{"Uniqueness": "UNIQUE", "Node key": "KEY"}[kind])
+			return wrongPattern(c, map[string]string{"Uniqueness": "NODE UNIQUE", "Node key": "NODE KEY"}[kind], "relationship")
 		}
 	}
-	return fmt.Errorf("cypher: %s constraints cannot be dropped by schema, please drop by name instead: DROP CONSTRAINT constraint_name. The constraint name can be found using SHOW CONSTRAINTS.", kind)
+	return oldSyntax(at, kind+" constraints cannot be dropped by schema, please drop by name instead: DROP CONSTRAINT constraint_name. The constraint name can be found using SHOW CONSTRAINTS.")
 }
