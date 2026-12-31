@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "name": "person_name",
+      "label": "Person",
+      "property": "name",
+      "kind": "PROPERTY_UNIQUENESS"
+    },
+    {
+      "name": "doc_title",
+      "label": "Doc",
+      "property": "title",
+      "kind": "NODE_PROPERTY_EXISTENCE"
+    },
+    {
+      "name": "doc_type",
+      "label": "Doc",
+      "property": "title",
+      "kind": "NODE_PROPERTY_TYPE",
+      "valueType": "STRING"
+    },
+    {
+      "name": "person_key",
+      "label": "Admin",
+      "property": "",
+      "properties": [
+        "name",
+        "age"
+      ],
+      "kind": "NODE_KEY"
+    }
+  ]
+}

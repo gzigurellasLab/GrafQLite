@@ -27,6 +27,12 @@ archives, and persisted schema catalogs.
 - Readers may automatically migrate a known older format only after validating
   the complete input and publishing the replacement atomically with fsync.
 - A newer or unknown format is rejected without modifying the source file.
+- Databases of every released version stay readable. After a release, write its
+  files with the released binary into `internal/db/testdata/<version>` (the
+  queries are in `0.1.1/setup.cypher`) and `internal/boltserver/testdata/<version>`,
+  and add the version to `TestDatabasesOfReleasedVersions` and
+  `TestServerDirectoryOfReleasedVersion`. Never replace the files of an older
+  version.
 - The `.gqlb` archive follows the normative `operations/backup-format.md`
   specification and has an independent version marker and checksum manifest.
   Restore validates the marker, paths, file count, and every checksum before

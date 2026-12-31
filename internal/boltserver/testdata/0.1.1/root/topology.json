@@ -1,0 +1,22 @@
+{
+  "servers": [
+    {
+      "serverId": "4813494d-137e-5631-bba3-01d5acab6e7b",
+      "name": "local",
+      "state": "Enabled",
+      "health": "Available",
+      "modeConstraint": "NONE",
+      "local": true
+    }
+  ],
+  "allocations": {
+    "gql": "4813494d-137e-5631-bba3-01d5acab6e7b",
+    "movies": "4813494d-137e-5631-bba3-01d5acab6e7b"
+  },
+  "accessModes": {
+    "gql": false
+  },
+  "defaultPrimariesCount": 1,
+  "propertyShardReplicas": 1,
+  "allocator": "EQUAL_NUMBERS"
+}
