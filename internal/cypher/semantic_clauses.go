@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -211,60 +212,6 @@ func analyzeQuery(s *semScope, q *Query, unionInputs map[string]semVar) error {
 		}
 		if err := analyzeQuery(nextScope, q.NextQuery, nil); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-func legacySubqueryImportingWith(clauses []Clause, outer map[string]semVar) (WithClause, bool) {
-	first := 0
-	if len(clauses) > 0 {
-		if _, isUse := clauses[0].(UseClause); isUse {
-			first++
-		}
-	}
-	if first >= len(clauses) {
-		return WithClause{}, false
-	}
-	with, ok := clauses[first].(WithClause)
-	if !ok {
-		return WithClause{}, false
-	}
-	projection := with.Projection
-	if projection.Star && len(projection.Items) != 0 {
-		return with, true
-	}
-	expressions := make([]Expr, 0, len(projection.Items)+4)
-	for _, item := range projection.Items {
-		expressions = append(expressions, item.Expr)
-	}
-	if projection.Where != nil {
-		expressions = append(expressions, projection.Where)
-	}
-	if projection.Order != nil {
-		for _, item := range projection.Order.Items {
-			expressions = append(expressions, item.Expr)
-		}
-	}
-	expressions = append(expressions, projection.Skip, projection.Limit)
-	for _, expression := range expressions {
-		for _, name := range exprVars(expression) {
-			if _, exists := outer[name]; exists {
-				return with, true
-			}
-		}
-	}
-	return WithClause{}, false
-}
-
-func validateLegacyImportingWith(with WithClause) error {
-	p := with.Projection
-	if p.Star || p.Distinct || p.Where != nil || p.Order != nil || p.Skip != nil || p.Limit != nil {
-		return fmt.Errorf("cypher: importing WITH in a CALL subquery can contain only direct variable references")
-	}
-	for _, item := range p.Items {
-		if _, ok := item.Expr.(VarExpr); !ok || item.Alias != "" {
-			return fmt.Errorf("cypher: importing WITH in a CALL subquery can contain only direct variable references")
 		}
 	}
 	return nil
@@ -598,14 +545,17 @@ func analyzeClause(s *semScope, c Clause) error {
 				inner.vars[name] = value
 				inner.imported[name] = value
 			}
-		} else if importingWith, ok := legacySubqueryImportingWith(v.Clauses, s.vars); ok {
-			if err := validateLegacyImportingWith(importingWith); err != nil {
+		} else if with, ok := importingWith(v.Clauses, s.vars); ok {
+			if err := checkImportingWith(with); err != nil {
 				return err
 			}
 			// Legacy CALL { ... } imports outer variables only through an
 			// importing WITH at the beginning of the subquery (optionally after
 			// USE). Do not treat the absence of a scope clause as CALL (*).
-			for _, item := range importingWith.Items {
+			if with.Star {
+				maps.Copy(inner.vars, s.vars)
+			}
+			for _, item := range with.Items {
 				variable := item.Expr.(VarExpr) // validated above as a direct reference
 				inner.vars[variable.Name] = s.vars[variable.Name]
 			}

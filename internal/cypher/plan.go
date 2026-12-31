@@ -19855,19 +19855,7 @@ func subqueryArgumentIdentifiers(subquery SubqueryClause, outerIdentifiers []str
 		}
 		return identifiers
 	}
-	first := 0
-	if len(subquery.Clauses) > 0 {
-		if _, isUse := subquery.Clauses[0].(UseClause); isUse {
-			first++
-		}
-	}
-	if first >= len(subquery.Clauses) {
-		return nil
-	}
-	with, ok := subquery.Clauses[first].(WithClause)
-	if !ok {
-		return nil
-	}
+	with, _ := firstWith(subquery.Clauses)
 	if with.Star {
 		return append([]string(nil), outerIdentifiers...)
 	}

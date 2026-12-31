@@ -152,18 +152,12 @@ func subqueryInput(c SubqueryClause, outer row) row {
 		if c.HasScopeClause { // CALL (*)
 			return cloneRow(outer)
 		}
-		clauses := c.Clauses
-		if len(clauses) > 0 {
-			if _, use := clauses[0].(UseClause); use {
-				clauses = clauses[1:]
-			}
+		with, _ := firstWith(c.Clauses)
+		if with.Star {
+			return cloneRow(outer)
 		}
-		if len(clauses) > 0 {
-			if with, ok := clauses[0].(WithClause); ok {
-				for _, item := range with.Items {
-					names = append(names, exprVars(item.Expr)...)
-				}
-			}
+		for _, item := range with.Items {
+			names = append(names, exprVars(item.Expr)...)
 		}
 	}
 	scope := row{}
