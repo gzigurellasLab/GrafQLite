@@ -71,7 +71,7 @@ func (p posting) sameValue(other posting) bool {
 // seekable returns whether all values that can be equal to the bound have its
 // place in the order. Null in a list can be equal to any value.
 func seekable(bound any) bool {
-	switch bound := bound.(type) {
+	switch bound := Expand(bound).(type) {
 	case bool, UUID, SpatialValue:
 		return true
 	case []any:

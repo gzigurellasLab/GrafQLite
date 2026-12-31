@@ -59,7 +59,7 @@ func procedureArguments(input row, ctx *EvalCtx, call CallClause, params Params)
 	}
 	values := make([]any, len(call.Args))
 	for i, expression := range call.Args {
-		value, err := evalExpr(input, ctx, expression)
+		value, err := evalStored(input, ctx, expression)
 		if err != nil {
 			return nil, err
 		}

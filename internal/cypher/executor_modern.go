@@ -36,7 +36,7 @@ func execLet(ctx *EvalCtx, rows []row, c LetClause) ([]row, error) {
 	for _, in := range rows {
 		values := make([]any, len(c.Items))
 		for index, item := range c.Items {
-			value, err := evalExpr(in, ctx, item.Expr)
+			value, err := evalStored(in, ctx, item.Expr)
 			if err != nil {
 				return nil, err
 			}

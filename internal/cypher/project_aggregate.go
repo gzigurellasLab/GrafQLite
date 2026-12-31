@@ -39,7 +39,7 @@ func projectAggregate(ctx *EvalCtx, rows []row, proj Projection, cols []string) 
 			if len(aggCalls[index]) != 0 || len(exprVars(item.Expr)) != 0 {
 				continue
 			}
-			value, err := evalExpr(nil, ctx, item.Expr)
+			value, err := evalStored(nil, ctx, item.Expr)
 			if err != nil {
 				return nil, err
 			}
@@ -79,7 +79,7 @@ func (g *rowGroups) add(ctx *EvalCtx, rows []row, proj Projection, aggCalls [][]
 		restoreRow := ctx.profilePropertyRow(state.reads)
 		var keyParts []any
 		for _, expression := range explicitKeys {
-			value, err := evalExpr(r, ctx, expression)
+			value, err := evalStored(r, ctx, expression)
 			if err != nil {
 				return err
 			}
@@ -113,7 +113,7 @@ func (g *rowGroups) add(ctx *EvalCtx, rows []row, proj Projection, aggCalls [][]
 
 func accumulateProjectionItem(ctx *EvalCtx, state *groupState, item int, r row, expr Expr, calls []*CallExpr) error {
 	if len(calls) == 0 {
-		value, err := evalExpr(r, ctx, expr)
+		value, err := evalStored(r, ctx, expr)
 		if err != nil {
 			return err
 		}
@@ -150,7 +150,7 @@ func accumulateAggregateCall(ctx *EvalCtx, state *groupState, item int, call *Ca
 func evalAggregateArguments(ctx *EvalCtx, r row, expressions []Expr) ([]any, error) {
 	args := make([]any, len(expressions))
 	for index, expression := range expressions {
-		value, err := evalExpr(r, ctx, expression)
+		value, err := evalStored(r, ctx, expression)
 		if err != nil {
 			return nil, err
 		}
@@ -255,7 +255,7 @@ func renderNestedAggregate(ctx *EvalCtx, proj Projection, aggCalls [][]*CallExpr
 			base[variable.Name] = state.nonAgg[i]
 		}
 	}
-	return evalExpr(base, sub, proj.Items[item].Expr)
+	return evalStored(base, sub, proj.Items[item].Expr)
 }
 
 func aggregateContext(ctx *EvalCtx, proj Projection, aggCalls [][]*CallExpr, state *groupState) *EvalCtx {

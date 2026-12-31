@@ -65,6 +65,7 @@ func TestValuesAsParametersAndResults(t *testing.T) {
 		{"a", "STRING NOT NULL", "a", nil},
 		{true, "BOOLEAN NOT NULL", "true", nil},
 		{[]int{1, 2}, "LIST<INTEGER NOT NULL> NOT NULL", "", []any{int64(1), int64(2)}},
+		{[]byte{1, 255}, "LIST<INTEGER NOT NULL> NOT NULL", "", nil},
 		{[]string{"a"}, "LIST<STRING NOT NULL> NOT NULL", "", []any{"a"}},
 		{map[string]int{"a": 1}, "MAP NOT NULL", "", map[string]any{"a": int64(1)}},
 		{(*int)(nil), "NULL", "", nil},

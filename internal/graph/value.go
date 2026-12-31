@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -23,6 +24,49 @@ type UUID interface {
 // It is encoded as a numeric property list over Bolt while retaining its
 // element width for schema introspection and persistence.
 type Float32List []float32
+
+// ByteArray is a list of bytes that a driver sent. Queries see it as a list of
+// the integers from -128 to 127, as Neo4j does, and the driver gets it back as
+// bytes.
+type ByteArray []byte
+
+// Elements returns the list that queries see.
+func (l Float32List) Elements() []any {
+	out := make([]any, len(l))
+	for i, item := range l {
+		out[i] = float64(item)
+	}
+	return out
+}
+
+// Elements returns the list that queries see.
+func (b ByteArray) Elements() []any {
+	out := make([]any, len(b))
+	for i, item := range b {
+		out[i] = int64(int8(item))
+	}
+	return out
+}
+
+// String returns the list that queries see.
+func (b ByteArray) String() string {
+	return strings.ReplaceAll(fmt.Sprint(b.Elements()), " ", ", ")
+}
+
+// MarshalJSON writes the list that queries see.
+func (b ByteArray) MarshalJSON() ([]byte, error) { return json.Marshal(b.Elements()) }
+
+// Expand returns the list of a Float32List or a ByteArray, and any other value
+// as it is.
+func Expand(value any) any {
+	switch value := value.(type) {
+	case Float32List:
+		return value.Elements()
+	case ByteArray:
+		return value.Elements()
+	}
+	return value
+}
 
 // Vector keeps a vector property's declared coordinate type alongside its
 // coordinates. Unlike a Cypher list, the value remains distinguishable after
@@ -83,7 +127,7 @@ func ValidateValue(v any) error {
 		return nil
 	case []any:
 		return validateStorablePropertyList(value)
-	case Float32List:
+	case Float32List, ByteArray:
 		return nil
 	case Vector:
 		if err := validateVector(value); err != nil {
@@ -101,7 +145,7 @@ func validateStorablePropertyList(values []any) error {
 		if value == nil {
 			return &UnstorableError{values, NullInList}
 		}
-		if _, nested := value.([]any); nested {
+		if _, nested := Expand(value).([]any); nested {
 			return &UnstorableError{values, NestedList}
 		}
 		if vector, ok := value.(Vector); ok {

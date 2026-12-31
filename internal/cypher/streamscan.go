@@ -49,7 +49,7 @@ func streamFullScanAggregate(g *graph.Graph, q *Query, p Params) (*Result, bool,
 					plainCnt[i]++ // count(*)
 					continue
 				}
-				av, err := evalExpr(r, ctx, call.Args[0])
+				av, err := evalStored(r, ctx, call.Args[0])
 				if err != nil {
 					return err
 				}

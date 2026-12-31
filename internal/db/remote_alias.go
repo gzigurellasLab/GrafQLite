@@ -1020,6 +1020,8 @@ func normalizeRemoteParam(value any) any {
 			return dbtype.Point3D{X: value.X, Y: value.Y, Z: value.Z, SpatialRefId: uint32(value.SRID)}
 		}
 		return dbtype.Point2D{X: value.X, Y: value.Y, SpatialRefId: uint32(value.SRID)}
+	case graph.ByteArray:
+		return []byte(value)
 	case graph.Float32List:
 		coordinates := make([]float64, len(value))
 		for index, coordinate := range value {
@@ -1081,6 +1083,8 @@ func normalizeRemoteValue(value any) any {
 		return normalizeRemoteMap(value)
 	case time.Time:
 		return cypher.NewDateTimeValue(value)
+	case []byte:
+		return graph.ByteArray(value)
 	case dbtype.Date:
 		return cypher.NewDateValue(time.Time(value))
 	case dbtype.LocalDateTime:

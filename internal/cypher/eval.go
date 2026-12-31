@@ -777,7 +777,15 @@ func (c *EvalCtx) argBuf(depth int, n int) []any {
 }
 
 // evalExpr evaluates e against bindings r and query params p.
+// It returns a stored list of numbers as the list that queries see.
 func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
+	value, err := evalStored(r, c, e)
+	return graph.Expand(value), err
+}
+
+// evalStored is evalExpr for a value that is only passed on: it keeps a
+// ByteArray and a Float32List as they are.
+func evalStored(r row, c *EvalCtx, e Expr) (any, error) {
 	c.startRow(r)
 	if c != nil {
 		// Each clause evaluates something for each row, so this stops them all.
@@ -789,7 +797,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	}
 	switch v := e.(type) {
 	case indexMembershipInExpr:
-		return evalExpr(r, c, v.expression)
+		return evalStored(r, c, v.expression)
 	case LitExpr:
 		return v.Val, nil
 	case ParamExpr:
@@ -846,7 +854,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case ListExpr:
 		out := make([]any, len(v.Elems))
 		for i := range v.Elems {
-			val, err := evalExpr(r, c, v.Elems[i])
+			val, err := evalStored(r, c, v.Elems[i])
 			if err != nil {
 				return nil, err
 			}
@@ -856,7 +864,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 	case MapExpr:
 		out := make(map[string]any, len(v.Keys))
 		for i := range v.Keys {
-			val, err := evalExpr(r, c, v.Vals[i])
+			val, err := evalStored(r, c, v.Vals[i])
 			if err != nil {
 				return nil, err
 			}
@@ -913,7 +921,7 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 					out[entry.Key] = value
 					continue
 				}
-				value, err := evalExpr(r, c, entry.Expr)
+				value, err := evalStored(r, c, entry.Expr)
 				if err != nil {
 					return nil, err
 				}
@@ -1264,7 +1272,7 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 					}
 				}
 				if matched {
-					return evalExpr(r, ctx, w.Then)
+					return evalStored(r, ctx, w.Then)
 				}
 				continue
 			}
@@ -1274,7 +1282,7 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 					return nil, err
 				}
 				if matched, ok := result.(bool); ok && matched {
-					return evalExpr(r, ctx, w.Then)
+					return evalStored(r, ctx, w.Then)
 				}
 				continue
 			}
@@ -1298,7 +1306,7 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 					matched = !matched
 				}
 				if matched {
-					return evalExpr(r, ctx, w.Then)
+					return evalStored(r, ctx, w.Then)
 				}
 				continue
 			}
@@ -1310,7 +1318,7 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 		if c.Operand != nil {
 			// simple CASE: equality with the operand.
 			if equal, unknown := equalThreeWay(operand, when); equal && !unknown {
-				return evalExpr(r, ctx, w.Then)
+				return evalStored(r, ctx, w.Then)
 			}
 		} else {
 			// Searched CASE: WHEN must be a boolean.
@@ -1322,12 +1330,12 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 				return nil, knownTypeError(notPredicate(when), w.When)
 			}
 			if b {
-				return evalExpr(r, ctx, w.Then)
+				return evalStored(r, ctx, w.Then)
 			}
 		}
 	}
 	if c.Else != nil {
-		return evalExpr(r, ctx, c.Else)
+		return evalStored(r, ctx, c.Else)
 	}
 	return nil, nil
 }

@@ -68,6 +68,7 @@ func IndexValuesMayEqual(left, right any) bool {
 }
 
 func indexValuesMayEqual(left, right any, topLevel bool) bool {
+	left, right = Expand(left), Expand(right)
 	if left == nil || right == nil {
 		if topLevel {
 			return left == nil && right == nil

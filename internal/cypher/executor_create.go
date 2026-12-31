@@ -37,7 +37,7 @@ func evalProps(r row, ctx *EvalCtx, m map[string]Expr, parameter Expr) (graph.Pr
 	}
 	props := make(graph.Properties, len(m))
 	for k, e := range m {
-		v, err := evalExpr(r, ctx, e)
+		v, err := evalStored(r, ctx, e)
 		if err != nil {
 			return nil, err
 		}

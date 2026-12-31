@@ -25,7 +25,7 @@ func groupingKey(values []any) string {
 }
 
 func appendGroupingKey(key []byte, value any) []byte {
-	switch value := value.(type) {
+	switch value := graph.Expand(value).(type) {
 	case nil:
 		return append(key, 'N')
 	case bool:
