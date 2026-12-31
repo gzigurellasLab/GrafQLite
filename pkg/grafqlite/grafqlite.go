@@ -11,10 +11,16 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-// Params contains named values referenced by $parameters in a query.
+// Params contains named values referenced by $parameters in a query. A value can
+// be nil, a boolean, a number, a string, a time.Time, a time.Duration, one of
+// the types of this package except Node, Relationship and Path, or a list, a
+// map with strings as keys, or a pointer of them.
 type Params map[string]any
 
-// Result is the stable public representation of a query result.
+// Result is the result of a query. The values in its rows are nil, bool, int64,
+// float64, string, []any, map[string]any, time.Time, or a type of this package:
+// Node, Relationship, Path, Date, Time, LocalTime, LocalDateTime, Duration,
+// Point or Vector.
 type Result struct {
 	Columns []string
 	Rows    [][]any
@@ -45,17 +51,44 @@ type UserFunction struct {
 }
 
 // RegisterUserFunction registers a scalar function for all GrafQLite queries
-// in the current process. The implementation receives evaluated arguments.
+// in the current process. The implementation receives evaluated arguments, with
+// the types that Result has, and returns a value that Params can have.
 func RegisterUserFunction(function UserFunction, implementation func([]any) (any, error)) error {
 	return cypher.RegisterUserFunctionWithRoles(function.Name, function.Description, function.Signature,
 		function.ReturnDescription, function.MinArgs, function.MaxArgs,
-		function.RolesExecution, function.RolesBoostedExecution, implementation)
+		function.RolesExecution, function.RolesBoostedExecution, func(args []any) (any, error) {
+			value, err := implementation(listOf(args))
+			if err != nil {
+				return nil, err
+			}
+			return toEngine(value)
+		})
 }
 
 // UserFunctionContext is the restricted execution context provided to a
 // contextual scalar UDF. Graph entities are opaque; read their properties only
 // through Property or Properties so Bolt authorization filters are respected.
-type UserFunctionContext = cypher.UserFunctionContext
+type UserFunctionContext struct{ inner cypher.UserFunctionContext }
+
+// IsBoosted reports whether the caller has both EXECUTE and EXECUTE BOOSTED
+// privileges for this function. Embedded callers always receive false.
+func (c UserFunctionContext) IsBoosted() bool { return c.inner.IsBoosted() }
+
+// Property reads a property from a node or relationship passed as an argument.
+// Missing entities and properties return (nil, false, nil).
+func (c UserFunctionContext) Property(entity any, property string) (any, bool, error) {
+	value, found, err := c.inner.Property(entity, property)
+	return fromEngine(value), found, err
+}
+
+// Properties returns a copy of the visible properties of an entity.
+func (c UserFunctionContext) Properties(entity any) (map[string]any, error) {
+	properties, err := c.inner.Properties(entity)
+	if properties == nil || err != nil {
+		return nil, err
+	}
+	return propertiesOf(properties), nil
+}
 
 // UserFunctionEntity is an opaque node or relationship argument to a
 // contextual scalar UDF.
@@ -68,7 +101,13 @@ type UserFunctionEntity = cypher.UserFunctionEntity
 func RegisterContextualUserFunction(function UserFunction, implementation func(UserFunctionContext, []any) (any, error)) error {
 	return cypher.RegisterContextualUserFunction(function.Name, function.Description, function.Signature,
 		function.ReturnDescription, function.MinArgs, function.MaxArgs,
-		function.RolesExecution, function.RolesBoostedExecution, implementation)
+		function.RolesExecution, function.RolesBoostedExecution, func(ctx cypher.UserFunctionContext, args []any) (any, error) {
+			value, err := implementation(UserFunctionContext{ctx}, listOf(args))
+			if err != nil {
+				return nil, err
+			}
+			return toEngine(value)
+		})
 }
 
 // UnregisterUserFunction removes a process-local user-defined function.
@@ -96,10 +135,23 @@ type UserAggregateFunction struct {
 // RegisterUserAggregateFunction registers a process-local aggregate for all
 // GrafQLite queries in this process.
 func RegisterUserAggregateFunction(function UserAggregateFunction) error {
+	step, result := function.Step, function.Result
+	if step != nil {
+		step = func(state any, args []any) (any, error) { return function.Step(state, listOf(args)) }
+	}
+	if result != nil {
+		result = func(state any) (any, error) {
+			value, err := function.Result(state)
+			if err != nil {
+				return nil, err
+			}
+			return toEngine(value)
+		}
+	}
 	return cypher.RegisterUserAggregateFunction(function.Name, function.Description, function.Signature,
 		function.ReturnDescription, function.MinArgs, function.MaxArgs,
 		function.RolesExecution, function.RolesBoostedExecution,
-		function.Initialize, function.Step, function.Result)
+		function.Initialize, step, result)
 }
 
 // UnregisterUserAggregateFunction removes a process-local user aggregate.
@@ -143,13 +195,17 @@ func (d *DB) Query(query string) (Result, error) {
 
 // QueryParams executes a Cypher statement with named query parameters.
 func (d *DB) QueryParams(query string, params Params) (Result, error) {
-	result, err := d.inner.QueryParams(query, cypher.Params(params))
+	values, err := engineParams(params)
+	if err != nil {
+		return Result{}, err
+	}
+	result, err := d.inner.QueryParams(query, values)
 	if err != nil {
 		return Result{}, queryError(err, query)
 	}
 	return Result{
 		Columns: append([]string(nil), result.Columns...),
-		Rows:    cloneRows(result.Rows),
+		Rows:    rowsOf(result),
 	}, nil
 }
 
@@ -193,13 +249,17 @@ func Convert(source, destination string) error {
 	return db.Convert(source, destination)
 }
 
-func cloneRows(rows [][]any) [][]any {
+func rowsOf(result *cypher.Result) [][]any {
+	rows := result.RawRows
+	if len(rows) == 0 {
+		rows = result.Rows
+	}
 	if rows == nil {
 		return nil
 	}
 	out := make([][]any, len(rows))
 	for i, row := range rows {
-		out[i] = append([]any(nil), row...)
+		out[i] = listOf(row)
 	}
 	return out
 }

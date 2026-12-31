@@ -28,6 +28,37 @@ The package deliberately exposes a small compatibility-oriented surface. Keep
 advanced engine and storage access behind the public API boundary unless the
 repository documents a stable contract.
 
+## Values
+
+The rows of a result and the arguments of user-defined functions have these
+types:
+
+| Cypher | Go |
+| --- | --- |
+| `null`, `BOOLEAN`, `INTEGER`, `FLOAT`, `STRING` | `nil`, `bool`, `int64`, `float64`, `string` |
+| `LIST`, `MAP` | `[]any`, `map[string]any` |
+| `NODE`, `RELATIONSHIP`, `PATH` | `Node`, `Relationship`, `Path` |
+| `ZONED DATETIME` | `time.Time` |
+| `DATE`, `ZONED TIME`, `LOCAL TIME`, `LOCAL DATETIME` | `Date`, `Time`, `LocalTime`, `LocalDateTime` |
+| `DURATION`, `POINT`, `VECTOR` | `Duration`, `Point`, `Vector` |
+
+Parameters take the same types, except nodes, relationships and paths. They
+also take the other number types of Go, `time.Duration`, and pointers, lists
+and maps of any of these types:
+
+```go
+result, err := database.QueryParams(
+	"MATCH (p:Person) WHERE p.born < $day AND p.city IN $cities RETURN p",
+	grafqlite.Params{"day": grafqlite.DateOf(1990, 1, 1), "cities": []string{"Rome", "Milan"}},
+)
+for _, row := range result.Rows {
+	person := row[0].(grafqlite.Node)
+	fmt.Println(person.Labels, person.Properties["name"])
+}
+```
+
+`encoding/json` writes temporal values and points as Cypher shows them.
+
 ## Errors
 
 A query that fails returns an error of the type `*grafqlite.Error`. It has the

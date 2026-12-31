@@ -203,7 +203,7 @@ func TestPublicUserDefinedFunction(t *testing.T) {
 		t.Fatalf("user-defined function result = %#v", result.Rows)
 	}
 	catalog, err := database.Query(`SHOW USER DEFINED FUNCTIONS YIELD name, rolesExecution, rolesBoostedExecution WHERE name = "public.concatSuffix"`)
-	if err != nil || len(catalog.Rows) != 1 || !reflect.DeepEqual(catalog.Rows[0][1], []string{"reader"}) || !reflect.DeepEqual(catalog.Rows[0][2], []string{"publisher"}) {
+	if err != nil || len(catalog.Rows) != 1 || !reflect.DeepEqual(catalog.Rows[0][1], []any{"reader"}) || !reflect.DeepEqual(catalog.Rows[0][2], []any{"publisher"}) {
 		t.Fatalf("public function role metadata = %#v err=%v", catalog.Rows, err)
 	}
 }
