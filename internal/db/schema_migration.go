@@ -2,11 +2,12 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"sort"
-	"strings"
+	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 const schemaMigrationsCatalogName = "schema-migrations.json"
@@ -14,214 +15,151 @@ const schemaMigrationsCatalogName = "schema-migrations.json"
 // EditorMetadataName is the metadata entry of the web editor.
 const EditorMetadataName = "manual.json"
 
-// SchemaMigration is an ordered, application-owned schema change. Statements
-// must be schema DDL; graph data writes are rejected by MigrateSingleFileSchema.
+// SchemaMigration is a step in the history of a schema that belongs to an
+// application. The versions count from 1.
 type SchemaMigration struct {
 	Version    uint64
 	Name       string
-	Statements []string
+	Statements []string // schema commands, such as CREATE INDEX
 }
 
-type schemaMigrationState struct {
+// appliedMigrations are the names of the migrations of a database. The first
+// one has version 1.
+type appliedMigrations struct {
 	Version uint64   `json:"version"`
 	Applied []string `json:"applied,omitempty"`
 }
 
-// SchemaVersion reports the highest application schema migration applied to d.
-// A database without the migration catalog is at version zero.
-func (d *DB) SchemaVersion() (uint64, error) {
-	state, err := loadSchemaMigrationState(d.schemaStore)
-	if err != nil {
-		return 0, err
-	}
-	return state.Version, nil
-}
-
-// MigrateSingleFileSchema applies ordered schema-only migrations to a native
-// .gqlite database. The source must not be open by another process. A complete
-// validated backup is written first; changes are applied to a copied database,
-// then the new file replaces the source atomically. On any validation or DDL
-// error the source remains untouched and the backup remains available.
-func MigrateSingleFileSchema(path, backupPath string, migrations []SchemaMigration) error {
-	if !strings.HasSuffix(path, ".gqlite") {
-		return fmt.Errorf("schema migration requires a native .gqlite database")
-	}
-	if len(migrations) == 0 {
-		return nil
-	}
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return err
-	}
-	backupPath, err = filepath.Abs(backupPath)
-	if err != nil {
-		return err
-	}
-	if path == backupPath {
-		return fmt.Errorf("schema migration backup must differ from source")
-	}
-	if _, err := os.Stat(backupPath); err == nil {
-		return fmt.Errorf("schema migration backup already exists: %s", backupPath)
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-
-	source, err := OpenSingleFile(path)
-	if err != nil {
-		return err
-	}
-	current, err := source.SchemaVersion()
-	if err != nil {
-		_ = source.Close()
-		return err
-	}
-	if err := validateSchemaMigrations(current, migrations); err != nil {
-		_ = source.Close()
-		return err
-	}
-	if err := source.Backup(backupPath); err != nil {
-		_ = source.Close()
-		return fmt.Errorf("create pre-migration backup: %w", err)
-	}
-	tmp := path + ".schema-migration.tmp"
-	_ = os.Remove(tmp)
-	if err := source.Backup(tmp); err != nil {
-		_ = source.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("create migration working copy: %w", err)
-	}
-	if err := source.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-
-	working, err := OpenSingleFile(tmp)
-	if err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("open migration working copy: %w", err)
-	}
-	state := schemaMigrationState{Version: current}
-	if loaded, loadErr := loadSchemaMigrationState(working.schemaStore); loadErr != nil {
-		_ = working.Close()
-		_ = os.Remove(tmp)
-		return loadErr
-	} else {
-		state = loaded
-	}
-	for _, migration := range migrations {
-		before := working.Stats()
-		for _, statement := range migration.Statements {
-			if _, err := working.Query(statement); err != nil {
-				_ = working.Close()
-				_ = os.Remove(tmp)
-				return fmt.Errorf("schema migration %d (%s): %w", migration.Version, migration.Name, err)
-			}
-		}
-		after := working.Stats()
-		if before.Nodes != after.Nodes || before.Relationships != after.Relationships {
-			_ = working.Close()
-			_ = os.Remove(tmp)
-			return fmt.Errorf("schema migration %d (%s) changed graph data", migration.Version, migration.Name)
-		}
-		state.Version = migration.Version
-		state.Applied = append(state.Applied, migration.Name)
-	}
-	if err := persistSchemaMigrationState(working.schemaStore, state); err != nil {
-		_ = working.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("persist schema migration state: %w", err)
-	}
-	if err := working.CheckIntegrity(); err != nil {
-		_ = working.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("validate migrated database: %w", err)
-	}
-	if err := working.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("install migrated database: %w", err)
-	}
-	if err := syncSchemaMigrationDirectory(filepath.Dir(path)); err != nil {
-		return fmt.Errorf("fsync migrated database directory: %w", err)
-	}
-	return nil
-}
-
-func validateSchemaMigrations(current uint64, migrations []SchemaMigration) error {
-	seen := make(map[uint64]struct{}, len(migrations))
-	want := current + 1
-	for _, migration := range migrations {
-		if migration.Version != want {
-			return fmt.Errorf("schema migration versions must be contiguous: got %d, want %d", migration.Version, want)
-		}
-		if migration.Name == "" || len(migration.Statements) == 0 {
-			return fmt.Errorf("schema migration %d must have a name and statements", migration.Version)
-		}
-		if _, ok := seen[migration.Version]; ok {
-			return fmt.Errorf("duplicate schema migration version %d", migration.Version)
-		}
-		seen[migration.Version] = struct{}{}
-		for _, statement := range migration.Statements {
-			if !isSchemaDDL(statement) {
-				return fmt.Errorf("schema migration %d contains non-DDL statement: %s", migration.Version, statement)
-			}
-		}
-		want++
-	}
-	return nil
-}
-
-func isSchemaDDL(statement string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(statement))
-	for _, prefix := range []string{
-		"CREATE CONSTRAINT ", "DROP CONSTRAINT ",
-		"CREATE INDEX ", "CREATE RANGE INDEX ", "CREATE TEXT INDEX ",
-		"CREATE FULLTEXT INDEX ", "CREATE VECTOR INDEX ",
-		"DROP INDEX ", "DROP FULLTEXT INDEX ", "DROP VECTOR INDEX ",
-	} {
-		if strings.HasPrefix(upper, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func loadSchemaMigrationState(store schemaStore) (schemaMigrationState, error) {
+func loadAppliedMigrationsFrom(store schemaStore) (applied appliedMigrations, err error) {
 	data, err := store.Load(schemaMigrationsCatalogName)
-	if os.IsNotExist(err) {
-		return schemaMigrationState{}, nil
+	if errors.Is(err, os.ErrNotExist) {
+		return applied, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &applied)
+	}
+	if err == nil && applied.Version != uint64(len(applied.Applied)) {
+		err = fmt.Errorf("version %d has %d names", applied.Version, len(applied.Applied))
 	}
 	if err != nil {
-		return schemaMigrationState{}, err
+		return applied, fmt.Errorf("load the schema migrations: %w", err)
 	}
-	var state schemaMigrationState
-	if err := json.Unmarshal(data, &state); err != nil {
-		return schemaMigrationState{}, fmt.Errorf("load schema migration state: %w", err)
-	}
-	return state, nil
+	return applied, nil
 }
 
-func persistSchemaMigrationState(store schemaStore, state schemaMigrationState) error {
-	sort.Strings(state.Applied)
-	data, err := json.MarshalIndent(state, "", "  ")
+func persistAppliedMigrationsTo(store schemaStore, applied appliedMigrations) error {
+	data, err := json.MarshalIndent(applied, "", "  ")
 	if err != nil {
 		return err
 	}
 	return store.Save(schemaMigrationsCatalogName, data)
 }
 
-func syncSchemaMigrationDirectory(path string) error {
-	dir, err := os.Open(path)
+// SchemaVersion returns the version of the last migration of MigrateSchema, or
+// 0.
+func (d *DB) SchemaVersion() (uint64, error) {
+	d.constraintsMu.RLock()
+	defer d.constraintsMu.RUnlock()
+	return d.migrations.Version, nil
+}
+
+// MigrateSingleFileSchema makes a backup of a .gqlite file that is not open and
+// then applies migrations to the file.
+func MigrateSingleFileSchema(path, backupPath string, migrations []SchemaMigration) (err error) {
+	if err := checkMigrations(migrations); err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	d, err := OpenSingleFile(path)
 	if err != nil {
 		return err
 	}
-	syncErr := dir.Sync()
-	closeErr := dir.Close()
-	if syncErr != nil {
-		return syncErr
+	defer func() { err = errors.Join(err, d.Close()) }()
+	if err := d.Backup(backupPath); err != nil {
+		return fmt.Errorf("create the backup before the migration: %w", err)
 	}
-	return closeErr
+	return d.MigrateSchema(migrations)
+}
+
+// MigrateSchema applies the migrations that the database does not have yet, in
+// one transaction: after an error it has the schema from before. The migrations
+// that it has already need the same names.
+func (d *DB) MigrateSchema(migrations []SchemaMigration) error {
+	if err := checkMigrations(migrations); err != nil {
+		return err
+	}
+	for {
+		err := d.migrateSchema(migrations)
+		if !errors.Is(err, storage.ErrConflict) {
+			return err
+		}
+		time.Sleep(time.Millisecond) // another command changed the schema
+	}
+}
+
+func checkMigrations(migrations []SchemaMigration) error {
+	for i, migration := range migrations {
+		if migration.Version == 0 {
+			return errors.New("schema migration 0: the versions begin with 1")
+		}
+		if i != 0 && migration.Version != migrations[i-1].Version+1 {
+			return fmt.Errorf("schema migration %d follows %d", migration.Version, migrations[i-1].Version)
+		}
+		if migration.Name == "" || len(migration.Statements) == 0 {
+			return fmt.Errorf("schema migration %d needs a name and statements", migration.Version)
+		}
+		for number, statement := range migration.Statements {
+			if !schemaCommandRE.MatchString(commandText(statement)) {
+				return &MigrationError{migration, number, errors.New("it is not a schema command")}
+			}
+		}
+	}
+	return nil
+}
+
+// MigrationError is the error of a statement of a migration.
+type MigrationError struct {
+	Migration SchemaMigration
+	Statement int // its index
+	Err       error
+}
+
+func (e *MigrationError) Error() string { return e.In(e.Err).Error() }
+func (e *MigrationError) Unwrap() error { return e.Err }
+
+// In returns an error in place of Err with the text of the migration.
+func (e *MigrationError) In(err error) error {
+	return fmt.Errorf("schema migration %d (%s): statement %d: %w", e.Migration.Version, e.Migration.Name, e.Statement+1, err)
+}
+
+func (d *DB) migrateSchema(migrations []SchemaMigration) error {
+	txn := d.BeginWorking()
+	defer d.ReleaseWorkingTxnLocks(txn)
+	txn.schema = d.newWorkingSchema(txn)
+	applied := &txn.schema.view.migrations
+	for _, migration := range migrations {
+		if migration.Version <= applied.Version {
+			if name := applied.Applied[migration.Version-1]; name != migration.Name {
+				return fmt.Errorf("schema migration %d (%s) was applied as %q", migration.Version, migration.Name, name)
+			}
+			continue
+		}
+		if migration.Version != applied.Version+1 {
+			return fmt.Errorf("schema migration %d follows %d, the version of the database", migration.Version, applied.Version)
+		}
+		for number, statement := range migration.Statements {
+			if _, err := d.QueryWorkingCommand(txn, statement, nil); err != nil {
+				return &MigrationError{migration, number, err}
+			}
+		}
+		// The list belongs to the committed schema too.
+		applied.Applied = append(applied.Applied[:len(applied.Applied):len(applied.Applied)], migration.Name)
+		applied.Version = migration.Version
+	}
+	if applied.Version == txn.schema.base.migrations.Version {
+		return nil
+	}
+	return d.CommitWorking(txn)
 }

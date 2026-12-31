@@ -49,17 +49,12 @@ archives, and persisted schema catalogs.
 - A failed migration must leave the original source valid and unchanged, or
   leave only a recoverable temporary file that is ignored and removed on the
   next open.
-- Native `.gqlite` files expose an offline application migration runner through
-  `db.MigrateSingleFileSchema`. It accepts contiguous, schema-DDL-only
-  migrations, writes a pre-migration backup, applies them to a copy, checks
-  graph counts and integrity, records the applied version in the file, and
-  atomically replaces the source. The original remains untouched when
-  validation or application fails. The runner requires an unused source file
-  and is currently not available for directory-backed databases.
-- User-authored Cypher migration commands remain outside the compatibility
-  contract. Generic data writes, arbitrary procedures, and rollback of an
-  already-installed replacement are rejected or must be handled by restoring
-  the validated pre-migration backup.
+- `grafqlite.DB.MigrateSchema` applies the schema migrations of an application
+  to a database of either format. It accepts schema commands with contiguous
+  versions, applies the new ones in one transaction and saves the version with
+  the schema. After an error or a crash the database has the schema from before.
+- Neo4j has no migration commands in Cypher, and GrafQLite adds none. Tools for
+  Neo4j that run Cypher over Bolt manage their own versions.
 - No release may silently reinterpret an unsupported version or claim rollback
   semantics that its tests do not prove.
 

@@ -120,22 +120,16 @@ func copyConversionSchema(source, target *DB) error {
 	if err := saveSchemaChanges(target.schemaStore, target.schemaState(), schema); err != nil {
 		return err
 	}
-	target.constraints, target.indexes, target.lookupIndexes = schema.constraints, schema.indexes, schema.lookupIndexes
-	target.fulltext, target.vector, target.graphType = schema.fulltext, schema.vector, schema.graphType
+	target.setSchema(schema)
 	target.catalog.CopyFrom(source.catalog)
 	if err := target.tokens.replace(source.tokens.names()); err != nil {
 		return err
 	}
-	for _, name := range []string{schemaMigrationsCatalogName, EditorMetadataName} {
-		data, exists, err := source.LoadMetadata(name)
-		if err == nil && exists {
-			err = target.schemaStore.Save(name, data)
-		}
-		if err != nil {
-			return err
-		}
+	data, exists, err := source.LoadMetadata(EditorMetadataName)
+	if err == nil && exists {
+		err = target.schemaStore.Save(EditorMetadataName, data)
 	}
-	return nil
+	return err
 }
 
 func copyConversionGraph(source, target *DB) error {

@@ -100,11 +100,18 @@ type schemaState struct {
 	fulltext      []graph.FulltextIndex
 	vector        []graph.VectorIndex
 	graphType     graphTypeCatalog
+	migrations    appliedMigrations
 }
 
 // schemaState reads the schema. The caller holds constraintsMu.
 func (d *DB) schemaState() schemaState {
-	return schemaState{d.constraints, d.indexes, d.lookupIndexes, d.fulltext, d.vector, d.graphType}
+	return schemaState{d.constraints, d.indexes, d.lookupIndexes, d.fulltext, d.vector, d.graphType, d.migrations}
+}
+
+// setSchema replaces the schema. The caller holds constraintsMu.
+func (d *DB) setSchema(s schemaState) {
+	d.constraints, d.indexes, d.lookupIndexes = s.constraints, s.indexes, s.lookupIndexes
+	d.fulltext, d.vector, d.graphType, d.migrations = s.fulltext, s.vector, s.graphType, s.migrations
 }
 
 // workingBackend shows a transaction's working copy as the committed graph.
@@ -138,7 +145,7 @@ func (d *DB) newWorkingSchema(txn *WorkingTxn) *workingSchema {
 	view := &DB{
 		ds: workingBackend{d.ds, txn}, databaseName: d.databaseName, tokens: d.tokens,
 		constraints: base.constraints, indexes: base.indexes, lookupIndexes: base.lookupIndexes,
-		fulltext: base.fulltext, vector: base.vector, graphType: base.graphType,
+		fulltext: base.fulltext, vector: base.vector, graphType: base.graphType, migrations: base.migrations,
 		catalog: graph.NewIndexCatalog(), schemaStore: unsavedSchemaStore{d.schemaStore},
 		info: d.info, writeLocks: d.writeLocks, explainedPlans: make(map[string]struct{}),
 	}
@@ -232,8 +239,7 @@ func (d *DB) commitSchema(schema *workingSchema) error {
 	if err := saveSchemaChanges(d.schemaStore, current, next); err != nil {
 		return err
 	}
-	d.constraints, d.indexes, d.lookupIndexes = next.constraints, next.indexes, next.lookupIndexes
-	d.fulltext, d.vector, d.graphType = next.fulltext, next.vector, next.graphType
+	d.setSchema(next)
 	d.catalog.CopyFrom(schema.view.catalog)
 	return nil
 }
@@ -253,6 +259,7 @@ func saveSchemaChanges(store schemaStore, current, next schemaState) error {
 		save(current.fulltext, next.fulltext, func() error { return persistSchemaListTo(store, fulltextCatalogName, next.fulltext) })
 		save(current.vector, next.vector, func() error { return persistSchemaListTo(store, vectorCatalogName, next.vector) })
 		save(current.graphType, next.graphType, func() error { return persistGraphTypeTo(store, next.graphType) })
+		save(current.migrations, next.migrations, func() error { return persistAppliedMigrationsTo(store, next.migrations) })
 		return failed
 	})
 	if err != nil {
