@@ -59,7 +59,16 @@ func findPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]match
 		plain.PathSelector = ""
 		plain.PathSelectorCount = 0
 		plain.PathSelectorCountExpr = nil
+		hidden := plain.nameEndOfRelationshipList()
+		pat.Elements = plain.Elements
 		var selected []matchFrame
+		if hidden {
+			defer func() {
+				for _, frame := range selected {
+					delete(frame.r, hiddenEnd)
+				}
+			}()
+		}
 		for _, input := range rows {
 			count := pat.PathSelectorCount
 			if pat.PathSelectorCountExpr != nil {
@@ -72,6 +81,16 @@ func findPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]match
 					return nil, fmt.Errorf("cypher: SHORTEST count must evaluate to a positive integer")
 				}
 				count = int(integer)
+			}
+			// The search that follows is as good for a single relationship list.
+			// It is the better one for many ends, for which it searches only once.
+			list := ctx.searchesRelationshipList(g, pat, input, count)
+			if found, known, err := selectPaths(g, ctx, input, plain, pat.PathSelector, count, list); known || err != nil {
+				if err != nil {
+					return nil, err
+				}
+				selected = append(selected, selectPathFrames(found, pat.PathSelector, count)...)
+				continue
 			}
 			previousSelector, previousCount := ctx.pathSelector, ctx.pathSelectorCount
 			previousBoundTarget, previousGraphShortest := ctx.pathSelectorBoundTarget, ctx.pathSelectorGraphShortest
@@ -1223,7 +1242,7 @@ func expandRankedShortestToUnboundTargets(g *graph.Graph, ctx *EvalCtx, fr match
 	}
 	// On compact graphs a single general traversal is cheaper than building
 	// the endpoint set and running a reverse guide for each endpoint.
-	if g.NodeCount() < 16 {
+	if g.NodeCount() < compactGraph {
 		return nil, false, nil
 	}
 	if start == nil || !nodeMatches(start, NodeElem{}, fr.r, ctx) {
@@ -4996,7 +5015,7 @@ func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame
 	// the ordinary bounded BFS that already stops after the requested kth path
 	// or length group. Keep that cheaper path for ranked selectors; the guide is
 	// intended to avoid large dead-end regions, not add work to tiny graphs.
-	if ctx.pathSelectorCount > 1 && g.NodeCount() < 16 {
+	if ctx.pathSelectorCount > 1 && g.NodeCount() < compactGraph {
 		return nil, false, nil
 	}
 	types := relationshipTypeForLookup(re, relTypeLookupForRow(ctx, fr.r, re))
