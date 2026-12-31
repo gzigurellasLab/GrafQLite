@@ -42,20 +42,16 @@ func execConditional(g *graph.Graph, ctx *EvalCtx, params Params, rows []row, co
 		if selected == nil {
 			continue
 		}
-		var branchRows []row
-		var final *Result
-		var err error
-		if selected.Union == nil && selected.UnionLeft == nil {
-			branchRows, final, err = runClauses(g, planSubquery(g, selected.Clauses, params, input), params, []row{cloneRow(input)})
-		} else {
-			final, err = execOnFrom(g, selected, params, []row{cloneRow(input)})
-		}
+		names := SubqueryClause{Clauses: selected.Clauses, HasScopeClause: true}.importedNames(input)
+		params := paramsWithSubqueryImports(params, names)
+		branchRows, final, err := runClauses(g, planSubquery(g, selected.Clauses, params, input), params, []row{cloneRow(input)})
 		if err != nil {
 			return nil, err
 		}
 		if final != nil {
 			for _, valuesRow := range final.WireRows() {
-				out := make(row, len(final.Columns))
+				out := make(row, len(final.Columns)+len(ctx.outer))
+				maps.Copy(out, ctx.outer)
 				for index, column := range final.Columns {
 					if index < len(valuesRow) && slices.Contains(columns, column) {
 						out[column] = valuesRow[index]

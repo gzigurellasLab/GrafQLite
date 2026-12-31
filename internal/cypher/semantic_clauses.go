@@ -256,8 +256,7 @@ func analyzeClause(s *semScope, c Clause) error {
 			if err := checkPredicate(s, branch.Condition); err != nil {
 				return err
 			}
-			inner := cloneSemScope(s)
-			if err := analyzeQuery(inner, branch.Query, nil); err != nil {
+			if err := analyzeQuery(branchScope(s, branch.Query), branch.Query, nil); err != nil {
 				return err
 			}
 			if err := checkBranchColumns(output, branch.Query, branch.at); err != nil {
@@ -265,8 +264,7 @@ func analyzeClause(s *semScope, c Clause) error {
 			}
 		}
 		if v.Else != nil {
-			inner := cloneSemScope(s)
-			if err := analyzeQuery(inner, v.Else, nil); err != nil {
+			if err := analyzeQuery(branchScope(s, v.Else), v.Else, nil); err != nil {
 				return err
 			}
 			if err := checkBranchColumns(output, v.Else, v.elseAt); err != nil {
@@ -276,7 +274,9 @@ func analyzeClause(s *semScope, c Clause) error {
 		s.vars = make(map[string]semVar, len(output))
 		for _, name := range output {
 			s.vars[name] = semVar{kind: "value"}
+			delete(s.imported, name)
 		}
+		maps.Copy(s.vars, s.imported)
 	case NextClause, FinishClause:
 		// No semantic work.
 	case SetClause:
@@ -625,6 +625,14 @@ func rejectInertAdminQuery(q *Query) error {
 
 func rejectInertAdminClauses(clauses []Clause) error {
 	return rejectInertAdminQuery(&Query{Clauses: clauses})
+}
+
+// branchScope is the scope of a branch of WHEN. All of its clauses see the outer
+// variables, as in a CALL (*) subquery.
+func branchScope(s *semScope, branch *Query) *semScope {
+	scope := cloneSemScope(s)
+	scope.imported = keptVariables(branch.Clauses, s.vars)
+	return scope
 }
 
 // checkBranchColumns compares the columns of a branch of WHEN with those of the

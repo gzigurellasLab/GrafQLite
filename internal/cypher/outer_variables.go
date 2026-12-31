@@ -37,6 +37,12 @@ func keptVariables[V any](clauses []Clause, outer map[string]V) map[string]V {
 			hide(clause.Items)
 		case WithClause:
 			hide(clause.Items)
+		case ConditionalClause:
+			if i < len(clauses)-1 {
+				for _, name := range queryColumns(clause.Branches[0].Query) {
+					delete(kept, name)
+				}
+			}
 		case CallClause:
 			for _, item := range clause.Yields {
 				delete(kept, cmp.Or(item.Alias, item.Col))
