@@ -245,7 +245,7 @@ func (p *parser) expectVariable() (string, error) {
 func (p *parser) expectProperty() (string, error) {
 	name, err := p.expectName("an identifier")
 	if err == nil && !validTokenName(name) {
-		return "", invalidToken(name, PropertyToken, place{p.src, p.toks[p.pos-1].start})
+		return "", invalidToken(name, PropertyToken, place{text: p.src, offset: p.toks[p.pos-1].start})
 	}
 	return name, err
 }

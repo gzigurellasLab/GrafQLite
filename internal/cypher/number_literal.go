@@ -96,7 +96,7 @@ func (p *parser) checkNumber(expected ...string) error {
 		text, at = "-"+text, p.toks[p.pos-1].start
 		wrong.message = strings.ReplaceAll(wrong.message, " `", " `-")
 	}
-	err := &placedError{place: place{p.src, at}, message: wrong.message, status: "22003", args: []any{text}}
+	err := &placedError{place: place{text: p.src, offset: at}, message: wrong.message, status: "22003", args: []any{text}}
 	if wrong.format != "" {
 		err.status, err.code, err.args = "", "42I07", []any{wrong.format, text}
 	}

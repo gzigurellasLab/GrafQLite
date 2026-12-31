@@ -508,7 +508,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		}
 		if p.at(tColon) {
 			return e, &placedError{
-				place: place{p.src, p.peek().start}, code: "42I54", args: []any{"Colon `:` conjunction is", "conjunction with ampersand `&` instead"},
+				place: place{text: p.src, offset: p.peek().start}, code: "42I54", args: []any{"Colon `:` conjunction is", "conjunction with ampersand `&` instead"},
 				message: "Colon `:` conjunction is not allowed in INSERT. Use `CREATE` or conjunction with ampersand `&` instead.",
 			}
 		}

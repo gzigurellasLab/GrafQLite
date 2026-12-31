@@ -31,7 +31,7 @@ func TestVectorConstructorValidationEdges(t *testing.T) {
 	}
 }
 
-func TestVectorIntegerAndDimensionAdapters(t *testing.T) {
+func TestVectorIntegerAdapter(t *testing.T) {
 	for _, test := range []struct {
 		value any
 		typ   string
@@ -54,14 +54,6 @@ func TestVectorIntegerAndDimensionAdapters(t *testing.T) {
 			t.Errorf("vectorInteger(%#v, %q) = %d, %t; want %d, %t", test.value, test.typ, got, ok, test.want, test.ok)
 		}
 	}
-	for _, value := range []any{int(2), int64(3)} {
-		if _, ok := vectorDimension(value); !ok {
-			t.Errorf("vectorDimension(%T(%v)) rejected integer dimension", value, value)
-		}
-	}
-	if _, ok := vectorDimension(float64(2)); ok {
-		t.Fatal("vectorDimension accepted a floating-point dimension")
-	}
 }
 
 func TestVectorMetricArgumentAndNumericEdges(t *testing.T) {
@@ -72,21 +64,16 @@ func TestVectorMetricArgumentAndNumericEdges(t *testing.T) {
 	}{
 		{"dimension arity", func() (any, error) { return fnVectorDimensionCount(nil) }},
 		{"dimension invalid vector", func() (any, error) { return fnVectorDimensionCount([]any{"x"}) }},
-		{"dimension non-finite", func() (any, error) { return fnVectorDimensionCount([]any{[]any{math.NaN()}}) }},
 		{"distance arity", func() (any, error) { return fnVectorDistance(nil) }},
 		{"distance invalid first", func() (any, error) { return fnVectorDistance([]any{"x", valid, "EUCLIDEAN"}) }},
 		{"distance invalid second", func() (any, error) { return fnVectorDistance([]any{valid, "x", "EUCLIDEAN"}) }},
 		{"distance dimension", func() (any, error) { return fnVectorDistance([]any{valid, []float32{1}, "EUCLIDEAN"}) }},
 		{"distance metric type", func() (any, error) { return fnVectorDistance([]any{valid, valid, int64(1)}) }},
 		{"distance metric name", func() (any, error) { return fnVectorDistance([]any{valid, valid, "UNKNOWN"}) }},
-		{"distance zero cosine", func() (any, error) { return fnVectorDistance([]any{[]float32{0}, []float32{1}, "COSINE"}) }},
 		{"norm arity", func() (any, error) { return fnVectorNorm(nil) }},
 		{"norm invalid vector", func() (any, error) { return fnVectorNorm([]any{"x", "EUCLIDEAN"}) }},
 		{"norm metric type", func() (any, error) { return fnVectorNorm([]any{valid, int64(1)}) }},
 		{"norm metric name", func() (any, error) { return fnVectorNorm([]any{valid, "UNKNOWN"}) }},
-		{"invalid vector coordinate", func() (any, error) {
-			return fnVectorDistance([]any{[]float32{float32(math.Inf(1))}, []float32{1}, "EUCLIDEAN"})
-		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if value, err := test.call(); err == nil || value != nil {

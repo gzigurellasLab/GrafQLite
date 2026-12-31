@@ -14,6 +14,8 @@ import (
 type place struct {
 	text   string
 	offset int
+	// elsewhere is set if the text is not from the query, but from a value.
+	elsewhere bool
 }
 
 func (p place) errorPlace() place { return p }
@@ -125,7 +127,7 @@ func ErrorPlace(err error, statement string) (text string, position map[string]a
 // in returns the place in a statement. The text of the place can be another
 // query that has the end of the statement, as for the RETURN after SHOW.
 func (p place) in(statement string) (place, bool) {
-	if p.text == statement {
+	if p.elsewhere || p.text == statement {
 		return p, p.text != ""
 	}
 	common := 0
@@ -133,7 +135,7 @@ func (p place) in(statement string) (place, bool) {
 		common++
 	}
 	after := len(p.text) - p.offset
-	return place{statement, len(statement) - after}, after <= common && common >= len("WHERE")
+	return place{text: statement, offset: len(statement) - after}, after <= common && common >= len("WHERE")
 }
 
 // mayFollow is what can stand at a position besides what the parser expects

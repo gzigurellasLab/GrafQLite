@@ -52,7 +52,7 @@ func (p *parser) parseSubquerySuffix(c SubqueryClause) (Clause, error) {
 		}
 		at := p.sourceOffset(p.pos)
 		if seen[name] {
-			return nil, &placedError{place: place{p.src, p.peek().start}, code: "42N19", args: []any{name}, message: "Duplicated " + name + " parameters"}
+			return nil, &placedError{place: place{text: p.src, offset: p.peek().start}, code: "42N19", args: []any{name}, message: "Duplicated " + name + " parameters"}
 		}
 		seen[name] = true
 		switch name {

@@ -915,6 +915,9 @@ func evalExpr(r row, c *EvalCtx, e Expr) (any, error) {
 		if isTemporalFunction(v.Name) {
 			return value, err // the wrong type is inside of the map, or the error is about the value
 		}
+		if v.Name == "vector" {
+			return value, err // the values in it are only known when the query runs
+		}
 		return value, knownTypeError(err, v.Args...)
 	case PredCallExpr:
 		return evalPredCall(r, c, v)
