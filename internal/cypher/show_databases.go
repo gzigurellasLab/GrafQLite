@@ -29,6 +29,30 @@ func ParseShowDatabases(command string) (result ShowDatabasesCommand, ok bool, e
 		return result, false, nil
 	}
 	p := &parser{toks: toks, src: command}
+	atEnd := func(offset int) bool {
+		kind := p.peekN(offset).kind
+		return kind == tEOF || kind == tSemi && p.peekN(offset+1).kind == tEOF
+	}
+	if result, ok, err = p.readShowDatabases(atEnd); !ok || err != nil {
+		return result, ok, err
+	}
+	rest := strings.TrimSuffix(strings.TrimSpace(command[p.peek().end:]), ";")
+	switch {
+	case atEnd(0):
+	case p.atWord("yield"):
+		result.Yield = rest
+	case p.atWord("where"):
+		// In brackets, because no other clause can follow without YIELD.
+		result.Yield = quotedNames(showDefaultColumns[result.Noun()]) + " WHERE (" + rest + "\n)"
+	default:
+		return result, true, syntaxError(fmt.Errorf("cypher: invalid input %q: expected WHERE or YIELD", p.peek().text))
+	}
+	return result, true, nil
+}
+
+// readShowDatabases reads a SHOW DATABASE command up to YIELD or WHERE. The
+// function reports whether the command ends at a token after the next one.
+func (p *parser) readShowDatabases(atEnd func(offset int) bool) (result ShowDatabasesCommand, ok bool, err error) {
 	if !p.atWord("show") {
 		return result, false, nil
 	}
@@ -47,10 +71,6 @@ func ParseShowDatabases(command string) (result ShowDatabasesCommand, ok bool, e
 		return result, true, syntaxError(fmt.Errorf("cypher: invalid input %q: expected DATABASE", p.peek().text))
 	}
 	p.pos++
-	atEnd := func(offset int) bool {
-		kind := p.peekN(offset).kind
-		return kind == tEOF || kind == tSemi && p.peekN(offset+1).kind == tEOF
-	}
 	// YIELD and WHERE are names when nothing follows them, or another YIELD.
 	atTail := (p.atWord("yield") || p.atWord("where")) && !p.peek().quoted && !atEnd(1) &&
 		!(p.atName(1) && !p.peekN(1).quoted && strings.EqualFold(p.peekN(1).text, "yield") && !atEnd(2))
@@ -70,17 +90,6 @@ func ParseShowDatabases(command string) (result ShowDatabasesCommand, ok bool, e
 				result.Name += "." + part
 			}
 		}
-	}
-	rest := strings.TrimSuffix(strings.TrimSpace(command[p.peek().end:]), ";")
-	switch {
-	case atEnd(0):
-	case p.atWord("yield"):
-		result.Yield = rest
-	case p.atWord("where"):
-		// In brackets, because no other clause can follow without YIELD.
-		result.Yield = quotedNames(showDefaultColumns[result.Noun()]) + " WHERE (" + rest + "\n)"
-	default:
-		return result, true, syntaxError(fmt.Errorf("cypher: invalid input %q: expected WHERE or YIELD", p.peek().text))
 	}
 	return result, true, nil
 }

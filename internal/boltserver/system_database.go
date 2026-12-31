@@ -15,7 +15,7 @@ import (
 // on the system database. That database has no graph, so it takes only the call
 // of a procedure that works there, and a query that names another database.
 func (s *Server) executeOnSystem(cs *connState, query string, params cypher.Params) (result *cypher.Result, handled bool, err error) {
-	if db.IsDatabaseCommand(query) {
+	if db.IsDatabaseCommand(query) && !cypher.IsCombinedShow(query) {
 		result, handled, err := db.ShowCatalog(query, params)
 		if !handled && err == nil {
 			err = notForSystem(query)

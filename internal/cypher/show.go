@@ -150,6 +150,7 @@ var showDefaultColumns = map[string][]string{
 	"CONSTRAINTS":  {"id", "name", "type", "entityType", "labelsOrTypes", "properties", "ownedIndex", "propertyType"},
 	"TRANSACTIONS": {"database", "transactionId", "currentQueryId", "connectionId", "clientAddress", "username", "currentQuery", "startTime", "status", "elapsedTime"},
 	"DATABASES":    {"name", "type", "aliases", "access", "address", "role", "writer", "requestedStatus", "currentStatus", "statusMessage", "default", "home", "constituents"},
+	"CURRENT USER": {"user", "roles", "passwordChangeRequired", "suspended", "home"},
 	// SHOW DEFAULT DATABASE and SHOW HOME DATABASE
 	"SCOPED DATABASE": {"name", "type", "aliases", "access", "address", "role", "writer", "requestedStatus", "currentStatus", "statusMessage", "constituents"},
 	"SETTINGS":        {"name", "value", "isDynamic", "defaultValue", "description"},

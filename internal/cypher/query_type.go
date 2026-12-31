@@ -1,6 +1,9 @@
 package cypher
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // QueryType classifies a query the way Neo4j does in the Bolt "type" summary
 // field: "r" reads, "w" writes and returns nothing, "rw" writes and returns
@@ -68,6 +71,9 @@ func callsSchemaOrDBMSProcedure(query *Query) bool {
 		switch value := clause.(type) {
 		case CallClause:
 			if value.IsShowCommand() {
+				if slices.Contains([]string{"SHOW DATABASES", "SHOW DEFAULT DATABASE", "SHOW HOME DATABASE", "SHOW CURRENT USER"}, value.Proc) {
+					return true
+				}
 				continue
 			}
 			if procedure, ok := lookupProcedure(value.Proc); ok && (procedure.DisplayMode == "DBMS" || procedure.DisplayMode == "SCHEMA") {

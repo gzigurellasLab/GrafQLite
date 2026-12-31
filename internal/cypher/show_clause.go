@@ -28,14 +28,20 @@ const showSelectorParam = "__gql_show_selector"
 var showCommandTables = map[string]*Procedure{}
 
 func init() {
+	const status = "name STRING, type STRING, aliases LIST<STRING>, access STRING, databaseID STRING, serverID STRING, address STRING, role STRING, writer BOOLEAN, requestedStatus STRING, currentStatus STRING, statusMessage STRING, "
+	const copies = "currentPrimariesCount INTEGER, currentSecondariesCount INTEGER, currentPropertyShardReplicas INTEGER, requestedPrimariesCount INTEGER, requestedSecondariesCount INTEGER, requestedPropertyShardReplicas INTEGER, creationTime ZONED DATETIME, lastStartTime ZONED DATETIME, lastStopTime ZONED DATETIME, store STRING, lastCommittedTxn INTEGER, replicationLag INTEGER, shardTxnLag INTEGER, constituents LIST<STRING>, graphShards LIST<STRING>, propertyShards LIST<STRING>, defaultLanguage STRING, options MAP"
 	for name, columns := range map[string]string{
-		"SHOW INDEXES":        "id INTEGER, name STRING, state STRING, populationPercent FLOAT, type STRING, entityType STRING, labelsOrTypes LIST<STRING>, properties LIST<STRING>, indexProvider STRING, owningConstraint STRING, lastRead ZONED DATETIME, readCount INTEGER, trackedSince ZONED DATETIME, options MAP, failureMessage STRING, createStatement STRING",
-		"SHOW CONSTRAINTS":    "id INTEGER, name STRING, type STRING, entityType STRING, labelsOrTypes LIST<STRING>, properties LIST<STRING>, enforcedLabel STRING, classification STRING, ownedIndex STRING, propertyType STRING, options MAP, createStatement STRING",
-		"SHOW FUNCTIONS":      "name STRING, category STRING, description STRING, signature STRING, isBuiltIn BOOLEAN, argumentDescription LIST<MAP>, returnDescription STRING, aggregating BOOLEAN, rolesExecution LIST<STRING>, rolesBoostedExecution LIST<STRING>, isDeprecated BOOLEAN, deprecatedBy STRING",
-		"SHOW PROCEDURES":     "name STRING, description STRING, mode STRING, worksOnSystem BOOLEAN, signature STRING, argumentDescription LIST<MAP>, returnDescription LIST<MAP>, admin BOOLEAN, rolesExecution LIST<STRING>, rolesBoostedExecution LIST<STRING>, isDeprecated BOOLEAN, deprecatedBy STRING, option MAP",
-		"SHOW SETTINGS":       "name STRING, value STRING, isDynamic BOOLEAN, defaultValue STRING, description STRING, startupValue STRING, isExplicitlySet BOOLEAN, validValues STRING, isDeprecated BOOLEAN",
-		"SHOW TRANSACTIONS":   "database STRING, transactionId STRING, currentQueryId STRING, outerTransactionId STRING, connectionId STRING, clientAddress STRING, username STRING, metaData MAP, currentQuery STRING, parameters MAP, planner STRING, runtime STRING, indexes LIST<MAP>, startTime STRING, currentQueryStartTime STRING, protocol STRING, requestUri STRING, status STRING, currentQueryStatus STRING, statusDetails STRING, resourceInformation MAP, activeLockCount INTEGER, currentQueryActiveLockCount INTEGER, elapsedTime DURATION, cpuTime DURATION, waitTime DURATION, idleTime DURATION, currentQueryElapsedTime DURATION, currentQueryCpuTime DURATION, currentQueryWaitTime DURATION, currentQueryIdleTime DURATION, currentQueryAllocatedBytes INTEGER, allocatedDirectBytes INTEGER, estimatedUsedHeapMemory INTEGER, pageHits INTEGER, pageFaults INTEGER, currentQueryPageHits INTEGER, currentQueryPageFaults INTEGER, initializationStackTrace STRING, currentQueryProgress MAP",
-		terminateTransactions: "transactionId STRING, username STRING, message STRING",
+		"SHOW DATABASES":        status + "default BOOLEAN, home BOOLEAN, " + copies,
+		"SHOW DEFAULT DATABASE": status + copies,
+		"SHOW HOME DATABASE":    status + copies,
+		"SHOW CURRENT USER":     "user STRING, roles LIST<STRING>, passwordChangeRequired BOOLEAN, suspended BOOLEAN, home STRING, tags LIST<STRING>",
+		"SHOW INDEXES":          "id INTEGER, name STRING, state STRING, populationPercent FLOAT, type STRING, entityType STRING, labelsOrTypes LIST<STRING>, properties LIST<STRING>, indexProvider STRING, owningConstraint STRING, lastRead ZONED DATETIME, readCount INTEGER, trackedSince ZONED DATETIME, options MAP, failureMessage STRING, createStatement STRING",
+		"SHOW CONSTRAINTS":      "id INTEGER, name STRING, type STRING, entityType STRING, labelsOrTypes LIST<STRING>, properties LIST<STRING>, enforcedLabel STRING, classification STRING, ownedIndex STRING, propertyType STRING, options MAP, createStatement STRING",
+		"SHOW FUNCTIONS":        "name STRING, category STRING, description STRING, signature STRING, isBuiltIn BOOLEAN, argumentDescription LIST<MAP>, returnDescription STRING, aggregating BOOLEAN, rolesExecution LIST<STRING>, rolesBoostedExecution LIST<STRING>, isDeprecated BOOLEAN, deprecatedBy STRING",
+		"SHOW PROCEDURES":       "name STRING, description STRING, mode STRING, worksOnSystem BOOLEAN, signature STRING, argumentDescription LIST<MAP>, returnDescription LIST<MAP>, admin BOOLEAN, rolesExecution LIST<STRING>, rolesBoostedExecution LIST<STRING>, isDeprecated BOOLEAN, deprecatedBy STRING, option MAP",
+		"SHOW SETTINGS":         "name STRING, value STRING, isDynamic BOOLEAN, defaultValue STRING, description STRING, startupValue STRING, isExplicitlySet BOOLEAN, validValues STRING, isDeprecated BOOLEAN",
+		"SHOW TRANSACTIONS":     "database STRING, transactionId STRING, currentQueryId STRING, outerTransactionId STRING, connectionId STRING, clientAddress STRING, username STRING, metaData MAP, currentQuery STRING, parameters MAP, planner STRING, runtime STRING, indexes LIST<MAP>, startTime STRING, currentQueryStartTime STRING, protocol STRING, requestUri STRING, status STRING, currentQueryStatus STRING, statusDetails STRING, resourceInformation MAP, activeLockCount INTEGER, currentQueryActiveLockCount INTEGER, elapsedTime DURATION, cpuTime DURATION, waitTime DURATION, idleTime DURATION, currentQueryElapsedTime DURATION, currentQueryCpuTime DURATION, currentQueryWaitTime DURATION, currentQueryIdleTime DURATION, currentQueryAllocatedBytes INTEGER, allocatedDirectBytes INTEGER, estimatedUsedHeapMemory INTEGER, pageHits INTEGER, pageFaults INTEGER, currentQueryPageHits INTEGER, currentQueryPageFaults INTEGER, initializationStackTrace STRING, currentQueryProgress MAP",
+		terminateTransactions:   "transactionId STRING, username STRING, message STRING",
 	} {
 		table := &Procedure{Name: name, DisplayMode: "DBMS", BuiltIn: true, engineOwned: true,
 			WorksOnSystem: name != "SHOW INDEXES" && name != "SHOW CONSTRAINTS"}
@@ -70,8 +76,15 @@ func (p *parser) parseShowClause() (Clause, Clause, error) {
 		return p.parseTerminate()
 	}
 	start := p.pos
+	head, name, err := p.showDatabaseOrUser()
+	if err != nil {
+		return nil, nil, err
+	}
+	if name != "" {
+		return p.parseShowColumns(CallClause{Proc: name, command: head, ArgsProvided: true, InQuery: true, at: p.sourceOffset(start)})
+	}
 	head, noun, ok := p.readShowHead()
-	name := "SHOW " + noun
+	name = "SHOW " + noun
 	if _, combines := showCommandTables[name]; !ok || !combines {
 		p.pos = start
 		clause, err := p.skipAdmin()
@@ -103,6 +116,30 @@ func (p *parser) parseShowClause() (Clause, Clause, error) {
 		show.Args = []Expr{selector}
 	}
 	return p.parseShowColumns(show)
+}
+
+// showDatabaseOrUser reads the start of SHOW DATABASES and SHOW CURRENT USER, up
+// to YIELD. It returns its text and the name of its table, or no name and stays
+// where it is.
+func (p *parser) showDatabaseOrUser() (head, table string, err error) {
+	start := p.pos
+	if p.atWord("show") && p.peekN(1).text != "" && strings.EqualFold(p.peekN(1).text, "current") && strings.EqualFold(p.peekN(2).text, "user") {
+		p.pos += 3
+		return "SHOW CURRENT USER", "SHOW CURRENT USER", nil
+	}
+	command, ok, err := p.readShowDatabases(func(offset int) bool {
+		kind := p.peekN(offset).kind
+		return kind == tEOF || kind == tSemi || kind == tRBrace
+	})
+	if !ok || err != nil {
+		p.pos = start
+		return "", "", err
+	}
+	table = "SHOW DATABASES"
+	if command.Scope != "" {
+		table = "SHOW " + command.Scope + " DATABASE"
+	}
+	return p.src[p.toks[start].start:p.toks[p.pos-1].end], table, nil
 }
 
 // parseTerminate parses TERMINATE TRANSACTIONS … YIELD …, which has the form of
@@ -173,7 +210,11 @@ func (p *parser) parseShowColumns(show CallClause) (Clause, Clause, error) {
 
 // defaultColumns returns the columns of a SHOW command without YIELD.
 func (p *parser) defaultColumns(show CallClause) []YieldItem {
-	if columns := ShowDefaultColumns(strings.TrimPrefix(show.Proc, "SHOW "), p.cypherVersion); len(columns) != 0 {
+	noun := strings.TrimPrefix(show.Proc, "SHOW ")
+	if strings.HasSuffix(noun, " DATABASE") {
+		noun = "SCOPED DATABASE"
+	}
+	if columns := ShowDefaultColumns(noun, p.cypherVersion); len(columns) != 0 {
 		return yieldColumns(show, columns)
 	}
 	return yieldColumns(show, showColumns(show.Proc, p.cypherVersion))
@@ -367,10 +408,15 @@ func unnamedColumns(show CallClause) error {
 	}
 }
 
+var showColumnsOfCypher25 = []string{
+	"enforcedLabel", "classification", "currentQueryProgress",
+	"currentPropertyShardReplicas", "requestedPropertyShardReplicas", "shardTxnLag", "graphShards", "propertyShards", "defaultLanguage",
+}
+
 func showColumns(name, version string) []string {
 	var columns []string
 	for _, column := range showCommandTables[name].Outs {
-		if version != "25" && slices.Contains([]string{"enforcedLabel", "classification", "currentQueryProgress"}, column.Name) {
+		if version != "25" && slices.Contains(showColumnsOfCypher25, column.Name) {
 			continue
 		}
 		columns = append(columns, column.Name)
