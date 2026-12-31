@@ -1,6 +1,8 @@
 package boltserver
 
 import (
+	"bufio"
+	"bytes"
 	"reflect"
 	"regexp"
 	"strings"
@@ -13,6 +15,19 @@ import (
 // manyRows completes a query so that its result does not fit in one batch: the
 // query stays the current one of its transaction.
 const manyRows = " WITH 1 AS one UNWIND range(1, 2000) AS row RETURN row"
+
+func TestQueryEndsBeforeItsSummary(t *testing.T) {
+	var sent bytes.Buffer
+	finished := false
+	new(Server).stream(bufio.NewWriter(&sent), &pendingResult{summary: map[string]any{}}, allRecords, false, func() {
+		if finished = true; sent.Len() != 0 {
+			t.Error("the client has the summary before the query ends")
+		}
+	})
+	if !finished || sent.Len() == 0 {
+		t.Errorf("finished: %v, sent: %d bytes", finished, sent.Len())
+	}
+}
 
 func TestShowTransactionsListsOpenTransactions(t *testing.T) {
 	uri, cleanup := startServer(t)
