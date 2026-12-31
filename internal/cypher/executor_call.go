@@ -109,31 +109,7 @@ func execSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause) ([]row
 		if err != nil {
 			return nil, err
 		}
-		if result == nil {
-			out = append(out, cloneRow(outer))
-			continue
-		}
-		values := result.RawRows
-		if len(values) == 0 {
-			values = result.Rows
-		}
-		if len(values) == 0 && c.Optional {
-			nullOuter := cloneRow(outer)
-			for _, name := range result.Columns {
-				nullOuter[name] = nil
-			}
-			out = append(out, nullOuter)
-			continue
-		}
-		for _, projected := range values {
-			next := cloneRow(outer)
-			for i, name := range result.Columns {
-				if i < len(projected) {
-					next[name] = projected[i]
-				}
-			}
-			out = append(out, next)
-		}
+		out = append(out, subqueryRows(c, outer, result)...)
 	}
 	return out, nil
 }
@@ -162,6 +138,9 @@ func subqueryInput(c SubqueryClause, outer row) row {
 		if value, ok := outer[name]; ok {
 			scope[name] = value
 		}
+	}
+	if c.importsVariables() {
+		copyCSVPlace(scope, outer)
 	}
 	return scope
 }
@@ -254,31 +233,7 @@ func execUseSubquery(g *graph.Graph, p Params, rows []row, c SubqueryClause, use
 		if err != nil {
 			return nil, err
 		}
-		if result == nil {
-			out = append(out, cloneRow(outer))
-			continue
-		}
-		values := result.RawRows
-		if len(values) == 0 {
-			values = result.Rows
-		}
-		if len(values) == 0 && c.Optional {
-			next := cloneRow(outer)
-			for _, name := range result.Columns {
-				next[name] = nil
-			}
-			out = append(out, next)
-			continue
-		}
-		for _, valuesRow := range values {
-			next := cloneRow(outer)
-			for i, name := range result.Columns {
-				if i < len(valuesRow) {
-					next[name] = valuesRow[i]
-				}
-			}
-			out = append(out, next)
-		}
+		out = append(out, subqueryRows(c, outer, result)...)
 	}
 	return out, nil
 }
@@ -1105,8 +1060,7 @@ func executeTransactionalBatch(g *graph.Graph, p Params, c SubqueryClause, batch
 				RecordQueryProgress(p, "transactionsRolledBack", 1)
 				return transactionOutcome{started: true, err: err}
 			}
-			outer := []row{batch.outer[i]}
-			batchRows = append(batchRows, transactionalBatchRows(outer, result, c.Optional)...)
+			batchRows = append(batchRows, subqueryRows(c, batch.outer[i], result)...)
 		}
 		if err := commitTransactionalBatch(g, p, base, working); err != nil {
 			RecordQueryProgress(p, "transactionsRolledBack", 1)
@@ -1476,7 +1430,7 @@ func execConcurrentTransactionalBatches(g *graph.Graph, p Params, c SubqueryClau
 								RecordQueryProgress(p, "transactionsRolledBack", 1)
 								return transactionOutcome{started: true, err: err}
 							}
-							batchRows = append(batchRows, transactionalBatchRows([]row{batch.outer[i]}, result, c.Optional)...)
+							batchRows = append(batchRows, subqueryRows(c, batch.outer[i], result)...)
 						}
 						commitMu.Lock()
 						err := commitTransactionalBatch(g, p, base, working)
@@ -1645,46 +1599,30 @@ func transactionErrorWithCommittedBatches(err error, committed int) error {
 	return fmt.Errorf("%w (Transactions committed: %d)", err, committed)
 }
 
-func transactionalBatchRows(outer []row, result *Result, optional bool) []row {
+// subqueryRows returns an outer row with the columns of each row of a subquery.
+// A unit subquery, without a result, keeps the outer row.
+func subqueryRows(c SubqueryClause, outer row, result *Result) []row {
 	if result == nil {
-		out := make([]row, 0, len(outer))
-		for _, value := range outer {
-			out = append(out, cloneRow(value))
-		}
-		return out
+		return []row{cloneRow(outer)}
 	}
-	var values [][]any
-	if result.RawRows != nil {
-		values = result.RawRows
-	} else {
+	values := result.RawRows
+	if len(values) == 0 {
 		values = result.Rows
 	}
-	if len(values) == 0 && optional {
-		out := make([]row, 0, len(outer))
-		for _, original := range outer {
-			value := cloneRow(original)
-			for _, name := range result.Columns {
-				value[name] = nil
-			}
-			out = append(out, value)
-		}
-		return out
+	if len(values) == 0 && c.Optional {
+		values = [][]any{make([]any, len(result.Columns))}
 	}
-	out := make([]row, 0, len(values))
-	for _, valuesRow := range values {
-		var original row
-		if len(outer) > 0 {
-			original = outer[0]
+	rows := make([]row, len(values))
+	for i, columns := range values {
+		rows[i] = cloneRow(outer)
+		for column, value := range columns[:min(len(columns), len(result.Columns))] {
+			rows[i][result.Columns[column]] = value
 		}
-		value := cloneRow(original)
-		for i, name := range result.Columns {
-			if i < len(valuesRow) {
-				value[name] = valuesRow[i]
-			}
+		if _, known := outer[loadCSVLineRowKey]; i < len(result.csvPlaces) && (!known || c.importsVariables()) {
+			copyCSVPlace(rows[i], result.csvPlaces[i])
 		}
-		out = append(out, value)
 	}
-	return out
+	return rows
 }
 
 func failedTransactionRows(outer []row, columns []string, statusName string, started bool, transactionNumber int, cause error) []row {

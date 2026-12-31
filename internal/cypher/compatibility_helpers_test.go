@@ -1021,23 +1021,6 @@ func TestTransactionAndSearchHelperEdges(t *testing.T) {
 		canonicalDisjointValue(relationship) != "relationship:2" || canonicalDisjointValue((*graph.Relationship)(nil)) != (*graph.Relationship)(nil) || canonicalDisjointValue("x") != "x" {
 		t.Fatal("canonicalDisjointValue did not preserve entity identity semantics")
 	}
-	outer := []row{{"input": int64(1)}, {"input": int64(2)}}
-	if rows := transactionalBatchRows(outer, nil, false); len(rows) != 2 || rows[0]["input"] != int64(1) {
-		t.Fatalf("transactionalBatchRows(nil) = %#v", rows)
-	}
-	optional := transactionalBatchRows(outer, &Result{Columns: []string{"value"}}, true)
-	if len(optional) != 2 || optional[0]["value"] != nil {
-		t.Fatalf("optional transactionalBatchRows = %#v", optional)
-	}
-	projected := transactionalBatchRows(outer, &Result{Columns: []string{"value", "missing"}, Rows: [][]any{{"ok"}}}, false)
-	if len(projected) != 1 || projected[0]["value"] != "ok" || projected[0]["missing"] != nil {
-		t.Fatalf("projected transactionalBatchRows = %#v", projected)
-	}
-	raw := transactionalBatchRows(outer, &Result{Columns: []string{"value"}, Rows: [][]any{{"rendered"}}, RawRows: [][]any{{"wire"}}}, false)
-	if raw[0]["value"] != "wire" {
-		t.Fatalf("transactionalBatchRows did not preserve raw values: %#v", raw)
-	}
-
 	for _, entity := range []any{node, relationship} {
 		if _, ok := searchEntityKey(entity); !ok {
 			t.Errorf("searchEntityKey(%T) rejected entity", entity)

@@ -44,6 +44,11 @@ func project(ctx *EvalCtx, rows []row, proj Projection) (*Result, error) {
 			wire[i] = wireValue(value)
 		}
 		res.RawRows = append(res.RawRows, wire)
+		if _, read := p.src[loadCSVLineRowKey]; read && p.aggCtx == nil {
+			place := row{}
+			copyCSVPlace(place, p.src)
+			res.csvPlaces = append(res.csvPlaces, place)
+		}
 	}
 	return res, nil
 }
@@ -146,12 +151,8 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 		for i, c := range cols {
 			nr[c] = p.vals[i]
 		}
-		// LOAD CSV metadata is expression context, not a user-visible binding;
-		// carry it across WITH without adding columns to the query scope.
-		for _, key := range []string{loadCSVFileRowKey, loadCSVLineRowKey} {
-			if value, exists := p.src[key]; exists {
-				nr[key] = value
-			}
+		if p.aggCtx == nil {
+			copyCSVPlace(nr, p.src)
 		}
 		if proj.Where != nil {
 			filterStart := time.Now()
@@ -220,6 +221,9 @@ func projectRowsForNext(ctx *EvalCtx, rows []row, proj Projection) ([]row, error
 				return nil, err
 			}
 			next[column] = value
+		}
+		if projected.aggCtx == nil {
+			copyCSVPlace(next, projected.src)
 		}
 		result = append(result, next)
 	}

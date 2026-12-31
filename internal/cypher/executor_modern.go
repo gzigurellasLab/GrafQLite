@@ -23,10 +23,18 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
+// The names of the values of file() and linenumber() in a row.
 const (
-	loadCSVFileRowKey = "\x00gql.loadCsvFile"
-	loadCSVLineRowKey = "\x00gql.loadCsvLine"
+	loadCSVFileRowKey = unnamedPrefix + "csvFile"
+	loadCSVLineRowKey = unnamedPrefix + "csvLine"
 )
+
+// copyCSVPlace keeps the line of LOAD CSV that a row comes from.
+func copyCSVPlace(to, from row) {
+	if line, ok := from[loadCSVLineRowKey]; ok {
+		to[loadCSVFileRowKey], to[loadCSVLineRowKey] = from[loadCSVFileRowKey], line
+	}
+}
 
 func legacyCSVQuoteEscapingEnabled() bool {
 	for index := range dbmsConfigEntries {
