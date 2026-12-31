@@ -68,8 +68,12 @@ Separate read and write principals can be configured with
 `--reader-user`/`--reader-password` and
 `--writer-user`/`--writer-password`. The configured `--user` remains the
 administrator. After three wrong passwords in a row, a user cannot log in for
-five seconds, as in Neo4j. TLS requires version 1.2 or newer; certificate rotation
-currently requires a process restart.
+five seconds, as in Neo4j. TLS requires version 1.2 or newer.
+
+To replace the certificate without a restart, write the new files over the old
+ones and run `CALL dbms.security.reloadTLS()` as administrator. New connections
+use the new certificate. If the files are not valid, the call fails and the
+server keeps the old certificate.
 
 The web editor has write access and does not add authentication, so keep it on
 loopback or place it behind an appropriately secured network boundary.
