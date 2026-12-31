@@ -1133,22 +1133,6 @@ func itemsOf(value any) []any {
 	return []any{value}
 }
 
-func execUnwind(ctx *EvalCtx, rows []row, c UnwindClause) ([]row, error) {
-	var out []row
-	for _, r := range rows {
-		v, err := evalExpr(r, ctx, c.Expr)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range itemsOf(v) {
-			sub := cloneRow(r)
-			sub[c.As] = item
-			out = append(out, sub)
-		}
-	}
-	return out, nil
-}
-
 // foreachStep is a part of a FOREACH body. It starts with a clause that declares
 // outer variables again, so the outer values must not reach it.
 type foreachStep struct {

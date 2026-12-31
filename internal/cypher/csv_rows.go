@@ -9,7 +9,7 @@ import (
 )
 
 func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
-	source := &csvRows{ctx: ctx, clause: c, input: rows}
+	source := &csvRows{ctx: ctx, clause: c, input: onlyOnce(rows)}
 	defer source.close()
 	return source.next(math.MaxInt)
 }
@@ -18,7 +18,9 @@ func execLoadCSV(ctx *EvalCtx, rows []row, c LoadCSVClause) ([]row, error) {
 type csvRows struct {
 	ctx    *EvalCtx
 	clause LoadCSVClause
-	input  []row // the first is that of the open file
+	// input returns the next input rows, and none at the end.
+	input   func() ([]row, error)
+	waiting []row // the first is that of the open file
 
 	reader    *csvReader // nil if no file is open
 	closeFile func()
@@ -30,10 +32,17 @@ type csvRows struct {
 // next returns the next rows: fewer than count only at the end.
 func (s *csvRows) next(count int) ([]row, error) {
 	var rows []row
-	if len(s.input) != 0 {
-		s.ctx.startRow(s.input[0])
+	if len(s.waiting) != 0 {
+		s.ctx.startRow(s.waiting[0])
 	}
-	for len(rows) < count && len(s.input) != 0 {
+	for len(rows) < count {
+		if len(s.waiting) == 0 {
+			var err error
+			if s.waiting, err = s.input(); err != nil || len(s.waiting) == 0 {
+				return rows, err
+			}
+			s.ctx.startRow(s.waiting[0])
+		}
 		if s.reader == nil {
 			if err := s.open(); err != nil {
 				return nil, err
@@ -48,8 +57,8 @@ func (s *csvRows) next(count int) ([]row, error) {
 		if err == io.EOF {
 			s.file.lastLine.Store(s.reader.records)
 			s.close()
-			if s.input = s.input[1:]; len(s.input) != 0 {
-				s.ctx.startRow(s.input[0])
+			if s.waiting = s.waiting[1:]; len(s.waiting) != 0 {
+				s.ctx.startRow(s.waiting[0])
 			}
 			continue
 		}
@@ -64,7 +73,7 @@ func (s *csvRows) next(count int) ([]row, error) {
 			}
 			value = mapOfRecord(s.headers, record)
 		}
-		next := cloneRow(s.input[0])
+		next := cloneRow(s.waiting[0])
 		next[s.clause.As] = value
 		next[csvPlaceKey] = csvPlace{s.file, s.reader.records}
 		rows = append(rows, next)
@@ -92,7 +101,7 @@ func (s *csvRows) close() {
 }
 
 func (s *csvRows) open() error {
-	value, err := evalExpr(s.input[0], s.ctx, s.clause.URL)
+	value, err := evalExpr(s.waiting[0], s.ctx, s.clause.URL)
 	if err != nil {
 		return err
 	}
@@ -157,7 +166,7 @@ func (s *csvRows) delimiter() (rune, error) {
 	if s.clause.FieldTerminator == nil {
 		return ',', nil
 	}
-	value, err := evalExpr(s.input[0], s.ctx, s.clause.FieldTerminator)
+	value, err := evalExpr(s.waiting[0], s.ctx, s.clause.FieldTerminator)
 	if err != nil {
 		return 0, err
 	}
