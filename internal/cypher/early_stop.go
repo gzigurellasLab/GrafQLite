@@ -9,7 +9,8 @@ import (
 
 const (
 	// enoughRowsParam has the number of rows that the caller of runClauses
-	// needs, and boundColumnsParam a place for the names of their variables.
+	// needs, and boundColumnsParam the names of the variables before the clauses,
+	// which runClauses replaces with those after them.
 	enoughRowsParam   = "__gql.enoughRows"
 	boundColumnsParam = "__gql.boundColumns"
 	// largestBatch limits the rows that wait for a filter that few of them pass.
@@ -18,14 +19,11 @@ const (
 
 // firstRows returns the rows that a LIMIT needs, the number of clauses that
 // they come from, and the names of their variables. It runs the clauses before
-// the LIMIT for more and more start elements of the first match until there are
-// enough rows. It returns 0 clauses if the query does not allow this.
+// the LIMIT for more and more start elements of the first match, or lines of a
+// CSV file, until there are enough rows. It returns 0 clauses if the query does
+// not allow this.
 func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, needed int, p Params) ([]row, int, []string, error) {
-	if len(input) != 1 || len(clauses) == 0 || g == nil {
-		return nil, 0, nil, nil
-	}
-	first, ok := clauses[0].(MatchClause)
-	if _, filtered := p[EntityAccessFilterParam]; filtered || !ok {
+	if len(clauses) == 0 || g == nil {
 		return nil, 0, nil, nil
 	}
 	count := 1
@@ -36,16 +34,11 @@ func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, need
 	if enough == nil {
 		return nil, 0, nil, nil
 	}
-	starts := newStartElements(g, first, input[0], p)
-	if starts == nil {
+	blocks := newRowBlocks(g, ctx, clauses[:count], input, p)
+	if blocks == nil {
 		return nil, 0, nil, nil
 	}
-	first.Patterns = append([]Pattern{starts.pattern}, first.Patterns[1:]...)
-	prefix := append([]Clause{first}, clauses[1:count]...)
-	var columns []string
-	params := make(Params, len(p)+1)
-	maps.Copy(params, p)
-	params[boundColumnsParam] = &columns
+	defer blocks.close()
 	var rows []row
 	for size := 1; ; size = min(2*size, largestBatch) {
 		if done, err := enough(rows); done || err != nil {
@@ -54,36 +47,99 @@ func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, need
 			}
 			break
 		}
-		batch := starts.next(size)
-		if len(batch) == 0 && size > 1 {
-			break
-		}
-		found, _, err := runClauses(g, prefix, params, batch)
+		found, more, err := blocks.next(size)
 		if err != nil {
 			return nil, 0, nil, err
 		}
+		if !more {
+			break
+		}
 		rows = append(rows, found...)
 	}
-	for _, r := range rows {
-		for _, name := range starts.hidden {
+	columns, err := blocks.columns()
+	return rows, count, columns, err
+}
+
+// rowBlocks runs clauses that pass their rows, see passesRows, for some rows of
+// the first clause after the other.
+type rowBlocks struct {
+	g       *graph.Graph
+	clauses []Clause // after those that make the start rows
+	params  Params
+	// start returns up to count start rows, and none at the end.
+	start  func(count int) ([]row, error)
+	close  func()
+	hidden []string // names of the start rows that the query does not have
+	known  []string // names of the variables before the clauses
+	names  []string // and after them, once they ran
+	ran    bool
+}
+
+// newRowBlocks returns nil if the first clause does not allow it.
+func newRowBlocks(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, p Params) *rowBlocks {
+	blocks := &rowBlocks{g: g, close: func() {}, known: ctx.boundCols}
+	blocks.params = make(Params, len(p)+1)
+	maps.Copy(blocks.params, p)
+	blocks.params[boundColumnsParam] = &blocks.names
+	switch first := clauses[0].(type) {
+	case MatchClause:
+		if _, filtered := p[EntityAccessFilterParam]; filtered || len(input) != 1 {
+			return nil
+		}
+		starts := newStartElements(g, first, input[0], p)
+		if starts == nil {
+			return nil
+		}
+		first.Patterns = append([]Pattern{starts.pattern}, first.Patterns[1:]...)
+		blocks.clauses = append([]Clause{first}, clauses[1:]...)
+		blocks.start = func(count int) ([]row, error) { return starts.next(count), nil }
+		blocks.hidden = starts.hidden
+	case LoadCSVClause:
+		lines := &csvRows{ctx: ctx, clause: first, input: input}
+		blocks.known = columnsAfter(blocks.known, first)
+		blocks.clauses, blocks.start, blocks.close = clauses[1:], lines.next, lines.close
+	default:
+		return nil
+	}
+	return blocks
+}
+
+// next returns the rows for the next start rows, and false if there are none.
+func (b *rowBlocks) next(count int) ([]row, bool, error) {
+	batch, err := b.start(count)
+	if err != nil || len(batch) == 0 {
+		return nil, false, err
+	}
+	found, err := b.run(batch)
+	return found, true, err
+}
+
+func (b *rowBlocks) run(start []row) ([]row, error) {
+	b.ran, b.names = true, slices.Clone(b.known)
+	found, _, err := runClauses(b.g, b.clauses, b.params, start)
+	for _, r := range found {
+		for _, name := range b.hidden {
 			delete(r, name)
 		}
 	}
-	if columns == nil {
-		// Without a batch, for LIMIT 0, the match runs for no row.
-		if _, _, err := runClauses(g, prefix, params, nil); err != nil {
-			return nil, 0, nil, err
+	return found, err
+}
+
+// columns returns the names of the variables of the rows.
+func (b *rowBlocks) columns() ([]string, error) {
+	if !b.ran {
+		if _, err := b.run(nil); err != nil {
+			return nil, err
 		}
 	}
-	columns = slices.DeleteFunc(columns, func(name string) bool { return slices.Contains(starts.hidden, name) })
-	return rows, count, columns, nil
+	return slices.DeleteFunc(b.names, func(name string) bool { return slices.Contains(b.hidden, name) }), nil
 }
 
 // passesRows tells whether a clause makes its rows from one input row after
 // the other and does not write.
 func passesRows(clause Clause) bool {
 	switch clause := clause.(type) {
-	case MatchClause, WhereClause, FilterClause, UnwindClause, ForClause, LetClause:
+	case MatchClause, WhereClause, FilterClause, UnwindClause, ForClause, LetClause, LoadCSVClause:
 		return true
 	case SubqueryClause:
 		return !clause.InTransactions && !hasWriteClauses(clause.Clauses)
