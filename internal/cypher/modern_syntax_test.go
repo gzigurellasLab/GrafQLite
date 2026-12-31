@@ -849,7 +849,7 @@ func TestCypher25ConditionalQueryChoosesFirstMatchingBranch(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{true, int64(1), []any{int64(7)}}}) {
 		t.Fatalf("conditional subquery expressions = %#v, err=%v", result, err)
 	}
-	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN COLLECT { WHEN true THEN { RETURN 1 AS a, 2 AS b } } AS values`)); err == nil || !strings.Contains(err.Error(), "exactly one column") {
+	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 25 RETURN COLLECT { WHEN true THEN { RETURN 1 AS a, 2 AS b } } AS values`)); err == nil || !strings.Contains(err.Error(), "a single return column") {
 		t.Fatalf("multi-column COLLECT subquery error = %v", err)
 	}
 	if _, err := Exec(graph.New(), mustParse(t, `CYPHER 25 WHEN true THEN { RETURN 1 AS x } ELSE { RETURN 1 AS y }`)); err == nil || !strings.Contains(err.Error(), "same columns") {
