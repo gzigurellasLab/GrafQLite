@@ -81,8 +81,6 @@ type queryResponse struct {
 	Mutated     bool          `json:"mutated"`
 }
 
-const manualMetadataName = "manual.json"
-
 type manualDocument struct {
 	Version       int                        `json:"version"`
 	Labels        map[string]manualLabelDoc  `json:"labels"`

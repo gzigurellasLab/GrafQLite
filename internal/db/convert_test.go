@@ -17,7 +17,11 @@ func TestConvertPreservesGraphSchemaAndAccessAcrossFormats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := source.SaveMetadata(EditorMetadataName, []byte(`{"notes":1}`)); err != nil {
+		t.Fatal(err)
+	}
 	for _, query := range []string{
+		"DROP INDEX " + source.lookupIndexes[0].Name,
 		`CREATE (a:Person {name: "Alice"}), (b:Person {name: "Bob"}), (a)-[:KNOWS]->(b)`,
 		`CREATE INDEX person_name FOR (n:Person) ON (n.name)`,
 		`CREATE FULLTEXT INDEX person_search FOR (n:Person) ON EACH [n.name]`,
@@ -142,6 +146,12 @@ func assertConvertedDatabase(t *testing.T, converted *DB) {
 	}
 	if len(converted.indexes) != 1 || len(converted.fulltext) != 1 || len(converted.vector) != 1 {
 		t.Fatalf("converted schema indexes = range:%d fulltext:%d vector:%d", len(converted.indexes), len(converted.fulltext), len(converted.vector))
+	}
+	if len(converted.lookupIndexes) != 1 || converted.lookupIndexes[0].EntityType != "RELATIONSHIP" {
+		t.Errorf("a dropped token lookup index is back: %+v", converted.lookupIndexes)
+	}
+	if notes, found, err := converted.LoadMetadata(EditorMetadataName); err != nil || !found || string(notes) != `{"notes":1}` {
+		t.Errorf("metadata of the editor: %s, %v, %v", notes, found, err)
 	}
 	labels, types, properties := converted.SchemaTokens()
 	if !containsString(labels, "UnusedLabel") || !containsString(types, "UNUSED_TYPE") || !containsString(properties, "unusedProperty") {

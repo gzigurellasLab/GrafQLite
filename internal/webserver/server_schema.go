@@ -3,8 +3,10 @@ package webserver
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"net/http"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 func (s *Server) overview(w http.ResponseWriter) {
@@ -28,7 +30,7 @@ func defaultManualDocument() manualDocument {
 }
 
 func (s *Server) loadManual() (manualDocument, error) {
-	data, found, err := s.db.LoadMetadata(manualMetadataName)
+	data, found, err := s.db.LoadMetadata(db.EditorMetadataName)
 	if err != nil {
 		return manualDocument{}, err
 	}
@@ -89,7 +91,7 @@ func (s *Server) manual(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		if err := s.db.SaveMetadata(manualMetadataName, data); err != nil {
+		if err := s.db.SaveMetadata(db.EditorMetadataName, data); err != nil {
 			status := http.StatusInternalServerError
 			if s.db.ReadOnly() {
 				status = http.StatusConflict
