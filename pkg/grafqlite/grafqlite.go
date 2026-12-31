@@ -27,6 +27,7 @@ type Result struct {
 	Columns []string
 	Rows    [][]any
 	Changes Changes
+	Plan    *Plan // only for EXPLAIN and PROFILE
 
 	source *source // nil if there was no query
 }
