@@ -49,7 +49,7 @@ func procedureArguments(input row, ctx *EvalCtx, call CallClause, params Params)
 			case supplied && !procedureArgumentAccepts(argument, value):
 				return nil, coercionError(argument, value)
 			case !supplied && !argument.Optional:
-				return nil, &MissingParameterError{[]string{argument.Name}}
+				return nil, NewMissingParameterError(params, argument.Name)
 			case !supplied:
 				value = argument.Default
 			}

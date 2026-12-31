@@ -112,7 +112,7 @@ func commandParameter(name string, params cypher.Params) (any, error) {
 	name = unquoteAdminIdentifier(name)
 	value, ok := params[name]
 	if !ok || value == nil || strings.HasPrefix(name, "__gql.") {
-		return nil, &statementError{"Neo.ClientError.Statement.ParameterMissing", "Expected parameter(s): " + name}
+		return nil, cypher.NewMissingParameterError(params, name)
 	}
 	return value, nil
 }

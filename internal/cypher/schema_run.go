@@ -18,7 +18,7 @@ func PrepareSchemaCommand(query *Query, params Params) (*SchemaCommand, string, 
 		return nil, "", err
 	}
 	if missing := missingParameters(query, version, params); len(missing) != 0 {
-		return nil, "", &MissingParameterError{missing}
+		return nil, "", NewMissingParameterError(params, missing...)
 	}
 	command := *query.SchemaCommand()
 	if command.NameParameter != "" {

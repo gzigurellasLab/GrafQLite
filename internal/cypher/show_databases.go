@@ -92,7 +92,7 @@ func (c ShowDatabasesCommand) DatabaseName(params Params) (name string, named bo
 	}
 	value, ok := params[c.Parameter]
 	if !ok {
-		return "", true, &MissingParameterError{[]string{c.Parameter}}
+		return "", true, NewMissingParameterError(params, c.Parameter)
 	}
 	if name, ok = value.(string); !ok {
 		return "", true, typeError("Expected parameter $%s to have type String but was %s", c.Parameter, labelPredicateValueType(value))
