@@ -519,11 +519,8 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		}
 		e.Props = props
 	} else if p.at(tParam) && !p.insertMode {
-		props, err := p.parseParameterMap()
-		if err != nil {
-			return e, err
-		}
-		e.PropsMap = props
+		e.PropsMap = p.parseParameterMap()
+		p.follow("'WHERE'")
 	}
 	if p.atKw("where") && !p.insertMode {
 		p.pos++
@@ -992,11 +989,7 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 		}
 		e.Props = props
 	} else if p.at(tParam) && !p.insertMode {
-		props, err := p.parseParameterMap()
-		if err != nil {
-			return types, err
-		}
-		e.PropsMap = props
+		e.PropsMap = p.parseParameterMap()
 	}
 	if p.at(tStar) && !p.insertMode {
 		p.pos++
@@ -1031,6 +1024,8 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 				return types, err
 			}
 			e.Props = props
+		} else if p.at(tParam) && !p.insertMode {
+			e.PropsMap = p.parseParameterMap()
 		}
 	}
 	if p.atKw("where") && !p.insertMode {
@@ -1121,18 +1116,21 @@ func (p *parser) parseGeneralQuantifier() (int, int, error) {
 }
 
 // parseParameterMap parses a parameter in the place of a property map.
-func (p *parser) parseParameterMap() (Expr, error) {
-	if !p.createMode {
-		return nil, fmt.Errorf("cypher: parameter maps can only be used in CREATE patterns, use a literal map instead, such as {id: $%s.id}", p.peek().text)
+func (p *parser) parseParameterMap() Expr {
+	clause := "MATCH"
+	if p.written != nil {
+		clause = p.written.clause
 	}
-	return ParamExpr{Name: p.next().text}, nil
+	at := p.sourceOffset(p.pos)
+	name := p.next().text
+	if clause != "CREATE" && p.wrongParameterMap == nil {
+		message := fmt.Sprintf("Parameter maps cannot be used in `%s` patterns (use a literal map instead, e.g. `{id: $%s.id}`)", clause, name)
+		p.wrongParameterMap = errorAt(at, "42N32", []any{clause}, message)
+	}
+	return ParamExpr{Name: name}
 }
 
 func (p *parser) parsePropMap() (map[string]Expr, error) {
-	// The values can have patterns of their own, which are not created.
-	previousMode := p.createMode
-	p.createMode = false
-	defer func() { p.createMode = previousMode }()
 	if _, err := p.expect(tLBrace, "'{'"); err != nil {
 		return nil, err
 	}

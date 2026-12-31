@@ -12,7 +12,7 @@ type parser struct {
 	src                     string
 	insertMode              bool
 	written                 *writtenPattern // in the patterns of CREATE, INSERT and MERGE
-	createMode              bool            // in the patterns of CREATE, where a parameter can have the properties
+	wrongParameterMap       error           // the first parameter with properties in a pattern that is not of CREATE
 	requiresCypher25        bool
 	stopAtColon             bool
 	textKeys                bool // a map can have texts as keys, as in {'a b': 1}
@@ -83,6 +83,10 @@ func readClauses(src string, toks []token, expressions *[]expressionRead, clause
 	query.deprecatedNames, query.onlyInCypher5 = checkNameCharacters(src, toks)
 	if err := p.finishStatement(); err != nil {
 		return nil, err
+	}
+	if p.wrongParameterMap != nil {
+		placeIn(p.wrongParameterMap, src)
+		return nil, p.wrongParameterMap
 	}
 	query.parameters, query.searches = parameterNames(toks), p.searches
 	return query, nil
@@ -596,11 +600,8 @@ func (p *parser) parseOneClause() (Clause, error) {
 			return nil, p.unexpected("a graph pattern")
 		}
 		p.pos++
-		previousMode := p.createMode
-		p.createMode = true
 		first := p.pos
 		patterns, written, err := p.parseWritten("CREATE", p.parsePatterns)
-		p.createMode = previousMode
 		if err != nil {
 			return nil, err
 		}
