@@ -143,12 +143,13 @@ func checkUpdatedProperty(s *semScope, updated Expr, key string, dynamicKey Expr
 	return nil
 }
 
-func notAnEntity(value any) error {
-	return argumentError("The updated expression should have been a node or a relationship, but got %s", describe(value))
+func notAnEntity(target Expr, value any) error {
+	err := argumentError("The expression `%s` should have been a node or a relationship, but got %s", exprText(target), ValueText(value))
+	return describeError(err, "22G03", "22N27", ValueText(value), "`"+exprText(target)+"`", "NODE or RELATIONSHIP")
 }
 
 func notANode(value any) error {
-	return typeError("Expected a node to change its labels, but got %s", describe(value))
+	return wrongValueType(value, "NODE", "Expected %s to be a NODE", ValueText(value))
 }
 
 // updatedKey returns the name of the property that SET or REMOVE changes.
@@ -162,7 +163,7 @@ func updatedKey(ctx *EvalCtx, r row, key string, dynamicKey Expr) (string, error
 	}
 	key, ok := value.(string)
 	if !ok {
-		return "", typeError("Expected a STRING as property name, but got %s", describe(value))
+		return "", wrongValueType(value, "STRING", "Expected %s to be a STRING", ValueText(value))
 	}
 	return key, nil
 }
@@ -178,5 +179,5 @@ func copiedProperties(value any) (map[string]any, error) {
 	case *graph.Relationship:
 		return map[string]any(v.Props), nil
 	}
-	return nil, typeError("Expected a map, a node or a relationship, but got %s", describe(value))
+	return nil, wrongValueType(value, "MAP", "Expected a map, but it was: %s", ValueText(value))
 }

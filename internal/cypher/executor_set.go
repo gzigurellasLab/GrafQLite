@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -25,6 +26,9 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 	}
 	if target == nil {
 		return nil // SET on a null target is ignored (Neo4j behavior).
+	}
+	if !isEntity(target) {
+		return notAnEntity(items[0].Target, target)
 	}
 	type assignment struct{ value, delta any }
 	assignments := make([]assignment, len(items))
@@ -108,7 +112,7 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val, delta an
 		}
 		ctx.recordDBHits(1)
 	default:
-		return notAnEntity(target)
+		return fmt.Errorf("cypher: %s has no properties", describe(target)) // the callers have checked it
 	}
 	return nil
 }
@@ -214,7 +218,7 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		}
 		RecordQueryProgress(ctx.params, "propertiesSet", int64(propertyChanges))
 	default:
-		return notAnEntity(tv)
+		return notAnEntity(it.Target, tv)
 	}
 	return nil
 }
@@ -353,7 +357,7 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 			RecordQueryProgress(ctx.params, "propertiesSet", 1)
 		}
 	default:
-		return notAnEntity(tv)
+		return notAnEntity(it.Target, tv)
 	}
 	return nil
 }

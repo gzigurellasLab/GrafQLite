@@ -39,7 +39,7 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 					g.RemoveRelProp(t.ID, key)
 					ctx.recordDBHits(1)
 				default:
-					return notAnEntity(tv)
+					return notAnEntity(it.Target, tv)
 				}
 			} else {
 				n, ok := tv.(*graph.Node)

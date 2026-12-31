@@ -24,6 +24,8 @@ func wrongValueType(value any, expected, format string, args ...any) error {
 // literalText writes a value as the causes of errors show it.
 func literalText(value any) string {
 	switch value := value.(type) {
+	case nil:
+		return "NO_VALUE"
 	case string:
 		return "'" + value + "'"
 	case []any, map[string]any:

@@ -345,6 +345,7 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) ([]
 			}
 		}
 		if err != nil {
+			err = explainUnstorable(err)
 			qErr = err
 			return nil, nil, err
 		}

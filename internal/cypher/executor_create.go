@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -26,8 +25,6 @@ func execCreate(g *graph.Graph, rows []row, c CreateClause, p Params) ([]row, er
 	}
 	return out, nil
 }
-
-var errNullInMerge = errors.New("cypher: MERGE cannot use a null property value")
 
 // evalProps evaluates a property expression map into stored properties, dropping null values — Neo4j CREATE omits a property whose value is null rather than storing it.
 func evalProps(r row, ctx *EvalCtx, m map[string]Expr, parameter Expr) (graph.Properties, error) {
@@ -77,7 +74,7 @@ func parameterProps(r row, ctx *EvalCtx, parameter Expr) (graph.Properties, erro
 func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes []*graph.Node, mergeCreate bool) ([]*graph.Relationship, error) {
 	leftIdx := 0
 	var rels []*graph.Relationship
-	for _, e := range pat.Elements {
+	for at, e := range pat.Elements {
 		re, ok := e.(RelElem)
 		if !ok {
 			continue
@@ -121,8 +118,10 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		if err != nil {
 			return nil, err
 		}
-		if mergeCreate && len(props) < len(re.Props) {
-			return nil, errNullInMerge
+		if mergeCreate {
+			if err := checkMergedProperties(pat, at, re.Props, props); err != nil {
+				return nil, err
+			}
 		}
 		if err := checkCreate(ctx.params, "RELATIONSHIP", []string{typ}, props); err != nil {
 			return nil, err
@@ -176,8 +175,10 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 			if err != nil {
 				return nil, err
 			}
-			if mergeCreate && len(props) < len(ne.Props) {
-				return nil, errNullInMerge
+			if mergeCreate {
+				if err := checkMergedProperties(pat, i, ne.Props, props); err != nil {
+					return nil, err
+				}
 			}
 			labels := append([]string(nil), ne.Labels...)
 			dynamic, err := evalDynamicLabels(r, ctx, ne.DynamicLabels)
@@ -272,22 +273,8 @@ func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, erro
 		nr := cloneRow(r)
 		// MERGE cannot match-or-create on a null property value. createPattern
 		// checks the values that refer to the pattern itself.
-		for _, el := range pattern.Elements {
-			var props map[string]Expr
-			if ne, ok := el.(NodeElem); ok {
-				props = ne.Props
-			} else if re, ok := el.(RelElem); ok {
-				props = re.Props
-			}
-			for _, e := range props {
-				v, err := evalExpr(nr, ctx, e)
-				if err != nil {
-					return nil, err
-				}
-				if v == nil {
-					return nil, errNullInMerge
-				}
-			}
+		if err := checkNoNullInMerge(nr, ctx, pattern); err != nil {
+			return nil, err
 		}
 		path, err := createPattern(g, ctx, nr, c.Pattern, true)
 		if err != nil {

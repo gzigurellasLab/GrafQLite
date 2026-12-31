@@ -67,6 +67,8 @@ var conditions = map[string]condition{
 	"22N35": {data, "invalid date format", "Cannot parse '%s' as a DATE. Calendar dates need to be specified using the format 'YYYY-MM', while ordinal dates need to be specified using the format 'YYYY-DDD'."},
 	"22N36": {data, "invalid temporal format", "Cannot parse '%s' as a %s."},
 	"22N40": {data, "non-assignable temporal component", "Cannot assign '%s' of a %s."},
+	"22N31": {data, "invalid properties in merge pattern", "The %s property `%s` in '%s' is invalid. 'MERGE' cannot be used with a graph element property value that is null."},
+	"22N39": {data, "unsupported property value type", "Value %s cannot be stored in properties."},
 	"22N27": {data, "invalid entity type", "Invalid input '%s' for %s. Expected to be %s."},
 	"22N37": {data, "invalid coercion", "Cannot coerce %s to %s."},
 	"22N34": {data, "invalid use of non-deterministic function", "Cannot use non-deterministic function inside an aggregate function."},

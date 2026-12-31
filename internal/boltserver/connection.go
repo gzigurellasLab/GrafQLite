@@ -479,10 +479,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "dynamic label must evaluate") || strings.Contains(msg, "dynamic relationship type must evaluate") || strings.Contains(msg, "dynamic token must evaluate"):
 		return "Neo.ClientError.Statement.TypeError"
-	case strings.Contains(msg, "unsupported property value type"):
-		return "Neo.ClientError.Statement.TypeError"
-	case strings.Contains(msg, "property arrays must contain values of the same type"):
-		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "unsupported graph type property type") ||
 		strings.Contains(msg, "unsupported graph type constraint type") ||
 		strings.Contains(msg, "failed to create graph type constraint: invalid property type"):
@@ -564,8 +560,6 @@ func boltErrorCode(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "limit/skip "):
 		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "cannot be stored in properties"):
-		return "Neo.ClientError.Statement.TypeError"
 	default:
 		return "Neo.ClientError.Statement.ExecutionFailed"
 	}
