@@ -66,7 +66,11 @@ func RunBoltMemory(uri, database, username, password string) error {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		return memoryJSONResult(map[string]any{"memories": result.Records})
+		memories := make([]map[string]any, len(result.Records))
+		for i, record := range result.Records {
+			memories[i] = record.AsMap()
+		}
+		return memoryJSONResult(map[string]any{"memories": memories})
 	})
 	s.AddTool(mcp.NewTool("memory_store",
 		mcp.WithDescription("Save a concise, durable, shareable fact or decision. Do not store credentials, secrets, or full conversation transcripts."),
@@ -99,8 +103,8 @@ func RunBoltMemory(uri, database, username, password string) error {
 		}
 		for i, tag := range tags {
 			tags[i] = strings.TrimSpace(tag)
-			if len(tags[i]) > 100 {
-				tags[i] = tags[i][:100]
+			if characters := []rune(tags[i]); len(characters) > 100 {
+				tags[i] = string(characters[:100])
 			}
 		}
 		projectID, issueID := req.GetString("project_id", ""), req.GetString("issue_id", "")
