@@ -327,7 +327,7 @@ func (p *parser) parseMapProjection(source Expr) (Expr, error) {
 				p.pos++
 				entry.All = true
 			} else {
-				key, err := p.expectToken("an identifier")
+				key, err := p.expectProperty()
 				if err != nil {
 					return nil, err
 				}

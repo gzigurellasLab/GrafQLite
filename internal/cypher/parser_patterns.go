@@ -501,20 +501,9 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	}
 	for !p.insertMode && !afterIs && p.at(tColon) {
 		p.pos++
-		if p.at(tDynamic) {
-			dynamic, err := p.parseDynamicExpr()
-			if err != nil {
-				return e, err
-			}
-			e.DynamicLabels = append(e.DynamicLabels, dynamic)
-			continue
-		}
-		lbl, err := p.expectLabel()
-		if err != nil {
+		if err := p.parseNodeLabel(&e); err != nil {
 			return e, err
 		}
-		p.readName(labelName, nil)
-		e.Labels = append(e.Labels, lbl)
 	}
 	p.decideNames(names, labelName, nil)
 	if p.at(tLBrace) {
@@ -543,6 +532,26 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	}
 	p.written.node(p, e, labels)
 	return e, nil
+}
+
+// parseNodeLabel parses one of the labels that each have a ':'.
+func (p *parser) parseNodeLabel(e *NodeElem) error {
+	if len(e.Labels)+len(e.DynamicLabels) > 0 {
+		p.labelsAt = p.pos // at the ':', as in labelOperand
+		defer func() { p.labelsAt = 0 }()
+	}
+	if p.at(tDynamic) {
+		dynamic, err := p.parseDynamicExpr()
+		e.DynamicLabels = append(e.DynamicLabels, dynamic)
+		return err
+	}
+	label, err := p.expectLabel()
+	if err != nil {
+		return err
+	}
+	p.readName(labelName, nil)
+	e.Labels = append(e.Labels, label)
+	return nil
 }
 
 // atIsBeforeLabels reports whether IS starts the labels of an element without a
@@ -674,7 +683,7 @@ func (p *parser) parseLabelOr() (LabelExpr, error) {
 	for p.at(tPipe) {
 		p.pos++
 		p.deepen()
-		right, err := p.parseLabelAnd()
+		right, err := p.labelOperand(p.parseLabelAnd)
 		if err != nil {
 			return LabelExpr{}, err
 		}
@@ -692,7 +701,7 @@ func (p *parser) parseLabelAnd() (LabelExpr, error) {
 	for p.at(tAmp) || p.at(tColon) && !p.colonEndsLabels {
 		p.pos++
 		p.deepen()
-		right, err := p.parseLabelUnary()
+		right, err := p.labelOperand(p.parseLabelUnary)
 		if err != nil {
 			return LabelExpr{}, err
 		}
@@ -717,7 +726,7 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 	if p.at(tBang) {
 		p.pos++
 		p.deepen()
-		inner, err := p.parseLabelUnary()
+		inner, err := p.labelOperand(p.parseLabelUnary)
 		if err != nil {
 			return LabelExpr{}, err
 		}
@@ -735,6 +744,7 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 		return LabelExpr{Op: "dynamic", Dynamic: e}, nil
 	}
 	if p.at(tParam) && p.peekN(1).kind == tLParen {
+		at := p.pos
 		mode := strings.ToLower(p.next().text)
 		switch mode {
 		case "any", "all":
@@ -749,7 +759,7 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 		if _, err := p.expect(tRParen, "')'"); err != nil {
 			return LabelExpr{}, err
 		}
-		return LabelExpr{Op: "dynamic", Dynamic: expression, DynamicMode: mode}, nil
+		return LabelExpr{Op: "dynamic", Dynamic: expression, DynamicMode: mode}, p.checkConstantLabels(expression, at)
 	}
 	name, err := p.expectLabel()
 	if err != nil {
@@ -857,15 +867,16 @@ func (p *parser) parseRelationshipQuantifier(e RelElem) (RelElem, error) {
 // after a colon, and colonBeforeType reports that the pattern uses it.
 func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType bool, err error) {
 	previous := p.colonEndsLabels
-	p.colonEndsLabels = true
-	defer func() { p.colonEndsLabels = previous }()
+	p.colonEndsLabels, p.readsTypes = true, true
+	defer func() { p.colonEndsLabels, p.readsTypes = previous, false }()
 	names := len(p.names)
 	defer func() { p.decideNames(names, relationshipTypeName, nil) }()
 	var alternatives []LabelExpr
 	var written typeAlternatives
 	separator := ""
+	read := p.parseLabelAnd
 	for {
-		alternative, err := p.parseLabelAnd()
+		alternative, err := read()
 		if err != nil {
 			return false, err
 		}
@@ -876,6 +887,7 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType bool, er
 		}
 		separator = "|"
 		p.pos++
+		read = func() (LabelExpr, error) { return p.labelOperand(p.parseLabelAnd) }
 		if colon && p.at(tColon) {
 			written.offset = p.toks[p.pos-1].start
 			separator = "|:"
@@ -952,7 +964,9 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 		p.pos++
 		types.start = p.pos
 		if p.insertMode {
+			p.readsTypes = true
 			typ, err := p.expectLabel()
+			p.readsTypes = false
 			if err != nil {
 				return types, err
 			}
@@ -1115,7 +1129,7 @@ func (p *parser) parsePropMap() (map[string]Expr, error) {
 	}
 	m := map[string]Expr{}
 	for !p.at(tRBrace) {
-		kt, err := p.expectToken("an identifier")
+		kt, err := p.expectProperty()
 		if err != nil {
 			return nil, err
 		}

@@ -5249,7 +5249,7 @@ func relTypeLookupForRow(ctx *EvalCtx, bindings row, relationship RelElem) strin
 			return ""
 		}
 	}
-	types, err := evalDynamicTokens(bindings, ctx, relationship.DynamicTypes)
+	types, err := evalDynamicTypes(bindings, ctx, relationship.DynamicTypes)
 	if err != nil || len(types) != 1 || types[0] == "" {
 		return ""
 	}
@@ -5608,7 +5608,7 @@ func relMatchesTypeAndAccess(r *graph.Relationship, re RelElem, row row, ctx *Ev
 		dynamic = []string{r.Type}
 	} else {
 		var err error
-		if dynamic, err = evalDynamicTokens(row, ctx, re.DynamicTypes); err != nil {
+		if dynamic, err = evalDynamicTypes(row, ctx, re.DynamicTypes); err != nil {
 			ctx.recordMatchError(err)
 			return false
 		}
@@ -5682,76 +5682,6 @@ func relMatchesProperties(r *graph.Relationship, re RelElem, row row, ctx *EvalC
 		}
 	}
 	return true
-}
-
-func evalDynamicTokens(r row, ctx *EvalCtx, exprs []Expr) ([]string, error) {
-	values := make([]string, 0, len(exprs))
-	for _, expr := range exprs {
-		value, err := evalExpr(r, ctx, expr)
-		if err != nil {
-			return nil, err
-		}
-		switch token := value.(type) {
-		case string:
-			if token == "" {
-				return nil, fmt.Errorf("cypher: dynamic token must evaluate to a non-empty string")
-			}
-			values = append(values, token)
-		case []any:
-			for _, item := range token {
-				name, ok := item.(string)
-				if !ok || name == "" {
-					return nil, fmt.Errorf("cypher: dynamic relationship type must evaluate to strings")
-				}
-				values = append(values, name)
-			}
-		case []string:
-			for _, name := range token {
-				if name == "" {
-					return nil, fmt.Errorf("cypher: dynamic relationship type must evaluate to strings")
-				}
-				values = append(values, name)
-			}
-		default:
-			return nil, fmt.Errorf("cypher: dynamic relationship type must evaluate to a string or list of strings")
-		}
-	}
-	return values, nil
-}
-
-func evalDynamicLabels(r row, ctx *EvalCtx, exprs []Expr) ([]string, error) {
-	labels := make([]string, 0, len(exprs))
-	for _, expr := range exprs {
-		value, err := evalExpr(r, ctx, expr)
-		if err != nil {
-			return nil, err
-		}
-		switch values := value.(type) {
-		case string:
-			if values == "" {
-				return nil, fmt.Errorf("cypher: dynamic label must evaluate to a non-empty string")
-			}
-			labels = append(labels, values)
-		case []any:
-			for _, item := range values {
-				label, ok := item.(string)
-				if !ok || label == "" {
-					return nil, fmt.Errorf("cypher: dynamic label must evaluate to strings")
-				}
-				labels = append(labels, label)
-			}
-		case []string:
-			for _, label := range values {
-				if label == "" {
-					return nil, fmt.Errorf("cypher: dynamic label must evaluate to strings")
-				}
-				labels = append(labels, label)
-			}
-		default:
-			return nil, fmt.Errorf("cypher: dynamic label must evaluate to a string or list of strings")
-		}
-	}
-	return labels, nil
 }
 
 func cloneRow(r row) row {

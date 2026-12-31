@@ -633,7 +633,7 @@ func (p *parser) parsePostfix() (Expr, error) {
 			e = p.readExpression(start, at, LabeledExpr{Value: e, Expr: labelExpr})
 		case tDot:
 			p.pos++
-			k, err := p.expectToken("an identifier")
+			k, err := p.expectProperty()
 			if err != nil {
 				return nil, err
 			}
@@ -1222,7 +1222,7 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		if _, err := p.expect(tComma, "','"); err != nil {
 			return nil, err
 		}
-		property, err := p.expectToken("an identifier")
+		property, err := p.expectProperty()
 		if err != nil {
 			return nil, err
 		}

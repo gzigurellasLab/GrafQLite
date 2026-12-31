@@ -1,50 +1,10 @@
 package cypher
 
 import (
-	"fmt"
 	"strings"
 
-	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
-
-// TokenNameError marks a computed label or property name that is not valid.
-type TokenNameError struct {
-	name any // a string or nil
-	kind TokenKind
-}
-
-// TokenKind tells what a name is for.
-type TokenKind string
-
-const (
-	LabelToken            TokenKind = "label"
-	RelationshipTypeToken TokenKind = "relationship type"
-	PropertyToken         TokenKind = "property key"
-)
-
-func (e *TokenNameError) Error() string {
-	if e.name == nil {
-		return "cypher: " + invalidTokenName("Null")
-	}
-	return "cypher: " + invalidTokenName(fmt.Sprintf("'%s'", e.name))
-}
-
-func (e *TokenNameError) GQLStatus() *gqlstatus.Status {
-	name := e.name
-	if name == nil {
-		name = "Null"
-	}
-	return gqlstatus.New("42001").Because("42I11", string(e.kind), name)
-}
-
-func invalidTokenName(name string) string {
-	return name + " is not a valid token name. Token names cannot be empty or contain any null-bytes."
-}
-
-func validTokenName(name string) bool {
-	return name != "" && !strings.ContainsRune(name, 0)
-}
 
 // staticTypeName returns the type of an expression as Neo4j writes it, or ""
 // when it is null, unknown or one of several types.
@@ -155,7 +115,7 @@ func checkUpdatedProperty(s *semScope, updated Expr, key string, dynamicKey Expr
 			return updateMismatch(s, updated, propertyOwners...)
 		}
 		if !validTokenName(key) {
-			return syntaxError(fmt.Errorf("cypher: %s", invalidTokenName("'"+key+"'")))
+			return invalidUpdatedProperty(updated, key)
 		}
 		return nil
 	}
@@ -164,10 +124,10 @@ func checkUpdatedProperty(s *semScope, updated Expr, key string, dynamicKey Expr
 	}
 	if literal, ok := dynamicKey.(LitExpr); ok && !list {
 		if literal.Val == nil {
-			return syntaxError(fmt.Errorf("cypher: %s", invalidTokenName("Null")))
+			return invalidUpdatedProperty(updated, nil)
 		}
 		if name, ok := literal.Val.(string); ok && !validTokenName(name) {
-			return syntaxError(fmt.Errorf("cypher: %s", invalidTokenName("'"+name+"'")))
+			return invalidUpdatedProperty(updated, name)
 		}
 	}
 	typ := staticTypeName(s, dynamicKey)

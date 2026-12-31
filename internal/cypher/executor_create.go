@@ -108,7 +108,7 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		if len(re.Types) > 0 {
 			typ = re.Types[0]
 		} else {
-			dynamic, err := evalDynamicTokens(r, ctx, re.DynamicTypes)
+			dynamic, err := evalDynamicTypes(r, ctx, re.DynamicTypes)
 			if err != nil {
 				return nil, err
 			}
