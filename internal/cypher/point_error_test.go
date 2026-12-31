@@ -31,3 +31,15 @@ func TestWrongPointsAreExplained(t *testing.T) {
 		{"point({x: 1, y: 2}).latitude", argument, "Field: latitude is not available on cartesian point: point({x: 1.0, y: 2.0, crs: 'cartesian'})", "22000", "22N58 "},
 	})
 }
+
+func TestPointComponentByIndex(t *testing.T) {
+	g := fixture(t)
+	const point = "UNWIND [{p: point({x: 1, y: 2})}] AS m RETURN "
+	row := run(t, g, point+"m.p['x'] AS x, m.p['crs'] AS crs").Rows[0]
+	if row[0] != 1.0 || row[1] != "cartesian" {
+		t.Errorf("m.p['x'] and m.p['crs'] = %v, want 1.0 and cartesian", row)
+	}
+	testExplainedErrors(t, []explainedError{
+		{"CYPHER 25 " + point + "m.p['z']", "argument", "Field: z is not available on point: point({x: 1.0, y: 2.0, crs: 'cartesian'})", "22000", "22N58 Cannot read the specified 'z' component from POINT."},
+	})
+}

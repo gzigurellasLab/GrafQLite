@@ -53,7 +53,7 @@ func indexValue(target, idx any) (any, error) {
 		}
 		v, _ := propLookup(t, key)
 		return v, nil
-	case DateValue, LocalDateTimeValue, DateTimeValue, TimeValue, LocalTimeValue, DurationValue:
+	case DateValue, LocalDateTimeValue, DateTimeValue, TimeValue, LocalTimeValue, DurationValue, PointValue:
 		if name, ok := idx.(string); ok {
 			return component(target, name)
 		}
