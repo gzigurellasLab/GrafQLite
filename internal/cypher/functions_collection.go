@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"math"
 	"sort"
 )
 
@@ -39,14 +40,13 @@ func fnCollFlatten(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, typeError("coll.flatten() requires a list")
+		return nil, needsList(args[0])
 	}
 	depth := int64(1)
 	if len(args) == 2 {
-		var valid bool
-		depth, valid = args[1].(int64)
-		if !valid || depth < 0 {
-			return nil, fmt.Errorf("cypher: coll.flatten() depth must be a non-negative integer")
+		var err error
+		if depth, err = integerArgument("depth", args[1], math.MaxInt32); err != nil {
+			return nil, err
 		}
 	}
 	return flattenCollectionDepth(list, depth), nil
@@ -73,7 +73,7 @@ func fnCypherCollIndexOf(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, typeError("coll.indexOf() requires a list")
+		return nil, needsList(args[0])
 	}
 	for index, value := range list {
 		if valuesEqual(value, args[1]) {
@@ -92,11 +92,11 @@ func fnCypherCollInsert(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, typeError("coll.insert() requires a list")
+		return nil, needsList(args[0])
 	}
-	index, ok := args[1].(int64)
-	if !ok || index < 0 || index > int64(len(list)) {
-		return nil, fmt.Errorf("cypher: coll.insert() index must be between 0 and list size")
+	index, err := integerArgument("index", args[1], int64(len(list)))
+	if err != nil {
+		return nil, err
 	}
 	position := int(index)
 	result := make([]any, 0, len(list)+1)
@@ -115,11 +115,11 @@ func fnCypherCollRemove(args []any) (any, error) {
 	}
 	list, ok := args[0].([]any)
 	if !ok {
-		return nil, typeError("coll.remove() requires a list")
+		return nil, needsList(args[0])
 	}
-	index, ok := args[1].(int64)
-	if !ok || index < 0 || index >= int64(len(list)) {
-		return nil, fmt.Errorf("cypher: coll.remove() index must identify an element in the list")
+	index, err := integerArgument("index", args[1], int64(len(list))-1)
+	if err != nil {
+		return nil, err
 	}
 	position := int(index)
 	result := make([]any, 0, len(list)-1)

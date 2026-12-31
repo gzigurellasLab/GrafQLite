@@ -92,7 +92,7 @@ func fnElementID(args []any) (any, error) {
 	case nil:
 		return nil, nil
 	}
-	return nil, typeError("elementId() requires a node or relationship")
+	return nil, needsEntity(args[0])
 }
 
 func fnElementIDWithContext(ctx *EvalCtx, args []any) (any, error) {
@@ -167,7 +167,7 @@ func fnEndNode(c *EvalCtx, args []any) (any, error) {
 		if args[0] == nil {
 			return nil, nil
 		}
-		return nil, typeError("endNode() requires a relationship")
+		return nil, needsRelationship(args[0])
 	}
 	if rel.VirtualEnd != nil {
 		return rel.VirtualEnd, nil
@@ -184,7 +184,7 @@ func fnStartNode(c *EvalCtx, args []any) (any, error) {
 		if args[0] == nil {
 			return nil, nil
 		}
-		return nil, typeError("startNode() requires a relationship")
+		return nil, needsRelationship(args[0])
 	}
 	if rel.VirtualStart != nil {
 		return rel.VirtualStart, nil

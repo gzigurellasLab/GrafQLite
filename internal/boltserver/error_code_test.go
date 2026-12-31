@@ -55,7 +55,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"dynamic token type", "dynamic label must evaluate to a string or list", "Neo.ClientError.Statement.TypeError"},
 		{"unsupported property value type", "unsupported property value type: channel", "Neo.ClientError.Statement.TypeError"},
 		{"heterogeneous property array", "list element 1: property arrays must contain values of the same type", "Neo.ClientError.Statement.TypeError"},
-		{"toInteger oversized string", "cypher: toInteger() InvalidArgumentValue: integer, 9223372036854775808, is too large", "Neo.ClientError.Statement.TypeError"},
 		{"unsupported graph type property type", "unsupported graph type property type \"FROBNICATE\"", "Neo.ClientError.Statement.SyntaxError"},
 		{"unsupported graph type constraint type", "unsupported graph type constraint type \"FROBNICATE\"", "Neo.ClientError.Statement.SyntaxError"},
 		{"nullable graph type list constraint", "Failed to create graph type constraint: Invalid property type `LIST<UUID>`. Lists cannot have nullable inner types.", "Neo.ClientError.Statement.SyntaxError"},

@@ -20,7 +20,7 @@ func fnID(args []any) (any, error) {
 	case nil:
 		return nil, nil
 	}
-	return nil, typeError("id() requires a node or relationship, got %s", describe(args[0]))
+	return nil, needsEntity(args[0])
 }
 
 func fnType(args []any) (any, error) {
@@ -32,7 +32,7 @@ func fnType(args []any) (any, error) {
 	}
 	rel, ok := args[0].(*graph.Relationship)
 	if !ok {
-		return nil, typeError("type() requires a relationship, got %s", describe(args[0]))
+		return nil, needsOther(args[0], "a Relationship", "RELATIONSHIP")
 	}
 	// A relationship's type is immutable metadata and survives deletion.
 	return rel.Type, nil
@@ -47,7 +47,7 @@ func fnLabels(args []any) (any, error) {
 	}
 	n, ok := args[0].(*graph.Node)
 	if !ok {
-		return nil, typeError("labels() requires a node, got %s", describe(args[0]))
+		return nil, needsOther(args[0], "a Node", "NODE")
 	}
 	if n.Deleted {
 		return nil, fmt.Errorf("cypher: labels() cannot be used on a deleted node")
@@ -80,7 +80,7 @@ func fnKeys(args []any) (any, error) {
 	case nil:
 		return nil, nil
 	default:
-		return nil, typeError("keys() requires a node, relationship, or map, got %s", describe(args[0]))
+		return nil, needsProperties(args[0])
 	}
 	sort.Strings(keys)
 	out := make([]any, len(keys))
@@ -112,7 +112,7 @@ func fnProperties(args []any) (any, error) {
 	case nil:
 		return nil, nil
 	}
-	return nil, typeError("properties() requires a node, relationship, or map, got %s", describe(args[0]))
+	return nil, needsProperties(args[0])
 }
 
 func fnNodes(args []any) (any, error) {
@@ -124,7 +124,7 @@ func fnNodes(args []any) (any, error) {
 	}
 	p, ok := args[0].(PathValue)
 	if !ok {
-		return nil, typeError("nodes() requires a path, got %s", describe(args[0]))
+		return nil, needsPath(args[0])
 	}
 	out := make([]any, 0, len(p)/2)
 	for i := 0; i < len(p); i += 2 {
@@ -142,7 +142,7 @@ func fnRelationships(args []any) (any, error) {
 	}
 	p, ok := args[0].(PathValue)
 	if !ok {
-		return nil, typeError("relationships() requires a path, got %s", describe(args[0]))
+		return nil, needsPath(args[0])
 	}
 	out := make([]any, 0, len(p)/2)
 	for i := 1; i < len(p); i += 2 {
@@ -162,7 +162,7 @@ func fnLength(args []any) (any, error) {
 	case PathValue:
 		return int64(len(v) / 2), nil
 	}
-	return nil, typeError("length() requires a path, got %s", describe(args[0]))
+	return nil, needsOther(args[0], "a Path", "PATH")
 }
 
 func fnPathLength(args []any) (any, error) {
@@ -174,7 +174,7 @@ func fnPathLength(args []any) (any, error) {
 	}
 	path, ok := args[0].(PathValue)
 	if !ok {
-		return nil, typeError("path_length() requires a path, got %s", describe(args[0]))
+		return nil, needsOther(args[0], "a Path", "PATH")
 	}
 	return int64(len(path) / 2), nil
 }
@@ -196,7 +196,7 @@ func fnSize(args []any) (any, error) {
 	case string:
 		return int64(utf8.RuneCountInString(v)), nil
 	}
-	return nil, typeError("size() requires a list, vector, or string, got %s", describe(args[0]))
+	return nil, needsOther(args[0], "a String, Vector or List", "STRING, VECTOR or "+listOfAny)
 }
 
 func fnCardinality(args []any) (any, error) {
@@ -214,7 +214,7 @@ func fnCardinality(args []any) (any, error) {
 	case PathValue:
 		return int64(len(value)), nil
 	default:
-		return nil, typeError("cardinality() requires a list, map, or path, got %s", describe(args[0]))
+		return nil, needsOther(args[0], "a Map, List or Path", "MAP, "+listOfAny+" or PATH")
 	}
 }
 
@@ -274,9 +274,10 @@ func fnReverse(args []any) (any, error) {
 		}
 		return string(runes), nil
 	}
-	list, err := asList(args[0])
-	if err != nil {
-		return nil, err
+	list, ok := args[0].([]any)
+	if !ok {
+		return nil, wrongArgument(args[0], "STRING or "+listOfAny, "Invalid input for function '%s()': Expected a string or a list; "+
+			"consider converting the value to a string with toString() or creating a list.%.0s")
 	}
 	out := make([]any, len(list))
 	for i := range list {

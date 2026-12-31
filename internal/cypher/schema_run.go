@@ -123,6 +123,16 @@ func ValueText(value any) string {
 		return fmt.Sprintf("(%d)", v.ID)
 	case *graph.Relationship:
 		return fmt.Sprintf("-[%d]-", v.ID)
+	case PathValue:
+		var text strings.Builder
+		text.WriteString("Path{")
+		for i, entity := range v {
+			if i > 0 {
+				text.WriteByte('-')
+			}
+			text.WriteString(strings.Trim(ValueText(entity), "-"))
+		}
+		return text.String() + "}"
 	default:
 		return fmt.Sprint(v)
 	}

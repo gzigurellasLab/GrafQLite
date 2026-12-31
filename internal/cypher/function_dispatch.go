@@ -111,11 +111,14 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 			args[0] = props
 		}
 	}
+	value, err := callBuiltIn(c, name, args)
+	return value, explainWrongCall(err, c, name, args)
+}
+
+func callBuiltIn(c *EvalCtx, name string, args []any) (any, error) {
 	switch name {
 	case "timestamp":
 		return c.now.UnixMilli(), nil
-	case "btrim", "ltrim", "rtrim", "trim":
-		return fnCypherTrim(name, args)
 	case "tostring":
 		if len(args) == 1 && !cypher25CompositeStringification(c) && isCompositeStringValue(args[0]) {
 			return nil, typeError("toString() cannot convert %s to STRING", describe(args[0]))
@@ -140,22 +143,18 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		}
 		return neo4jStringify(args[0]), nil
 	case "date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate":
-		value, err := truncateTemporal(c, strings.TrimSuffix(name, ".truncate"), args)
-		return value, explainWrongCall(err, c, name, args)
+		return truncateTemporal(c, strings.TrimSuffix(name, ".truncate"), args)
 	case "all", "any", "none", "single":
 		return nil, fmt.Errorf("cypher: %s() requires the IN ... WHERE form", name)
 	}
 	if f, ok := ctxFns[name]; ok {
 		if isTemporalClockFunction(name) {
-			value, err := fnTemporalClock(c, name, args)
-			return value, explainWrongCall(err, c, name, args)
+			return fnTemporalClock(c, name, args)
 		}
-		value, err := f(c, args)
-		return value, explainWrongCall(err, c, name, args)
+		return f(c, args)
 	}
 	if f, ok := scalarFns[name]; ok {
-		value, err := f(args)
-		return value, explainWrongCall(err, c, name, args)
+		return f(args)
 	}
 	return nil, unknownFunction(name)
 }

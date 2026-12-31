@@ -105,7 +105,11 @@ type explainedError struct{ expression, kind, message, code, cause string }
 func testExplainedErrors(t *testing.T, cases []explainedError) {
 	t.Helper()
 	for _, tc := range cases {
-		err := runErr(t, fixture(t), "RETURN "+tc.expression)
+		query := tc.expression
+		if !strings.HasPrefix(query, "CYPHER") {
+			query = "RETURN " + query
+		}
+		err := runErr(t, fixture(t), query)
 		if err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Errorf("%s: error %v, want %q", tc.expression, err, tc.message)
 			continue

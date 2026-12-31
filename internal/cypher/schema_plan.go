@@ -191,9 +191,25 @@ func OptionValueText(value any) string {
 		}
 		return "{" + strings.Join(entries, ", ") + "}"
 	case *graph.Node:
-		return fmt.Sprintf("(%d)", v.ID)
+		return fmt.Sprintf("(id=%d)", v.ID)
 	case *graph.Relationship:
-		return fmt.Sprintf("-[%d]-", v.ID)
+		return fmt.Sprintf("-[id=%d]-", v.ID)
+	case PathValue:
+		var text strings.Builder
+		for i, entity := range v {
+			relationship, ok := entity.(*graph.Relationship)
+			if !ok {
+				text.WriteString(OptionValueText(entity))
+				continue
+			}
+			arrow := OptionValueText(relationship)
+			if from, ok := v[i-1].(*graph.Node); ok && from.ID == relationship.Start {
+				text.WriteString(arrow + ">")
+			} else {
+				text.WriteString("<" + arrow)
+			}
+		}
+		return text.String()
 	default:
 		return fmt.Sprint(v)
 	}

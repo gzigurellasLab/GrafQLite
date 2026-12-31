@@ -54,7 +54,7 @@ func TestNegativeLengthsAndPositions(t *testing.T) {
 	} {
 		_, err := Exec(graph.New(), mustParse(t, "RETURN "+expression+" AS x"))
 		var argument *ArgumentError
-		if want := "cypher: function argument to '" + function + "()' is out of range"; !errors.As(err, &argument) || err.Error() != want {
+		if want := "cypher: Function argument to '" + function + "()' is out of range"; !errors.As(err, &argument) || err.Error() != want {
 			t.Errorf("%s: error %v, want ArgumentError %q", expression, err, want)
 		}
 	}

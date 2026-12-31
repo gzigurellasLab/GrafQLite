@@ -16,10 +16,6 @@ func argumentError(format string, arguments ...any) error {
 	return &ArgumentError{fmt.Sprintf(format, arguments...)}
 }
 
-func argumentOutOfRange(function string) error {
-	return argumentError("function argument to '%s()' is out of range", function)
-}
-
 // TypeError marks a value that has the wrong type, found while the query runs.
 type TypeError struct {
 	message string
