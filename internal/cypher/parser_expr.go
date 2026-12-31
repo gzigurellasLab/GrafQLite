@@ -1240,6 +1240,9 @@ func (p *parser) parseCall(name string) (Expr, error) {
 		}
 	}
 	if p.at(tStar) {
+		if lower != "count" {
+			return nil, p.wrongInput("an expression", "')'", "'ALL'", "'DISTINCT'")
+		}
 		p.pos++
 		call.Star = true
 	} else if !p.at(tRParen) {

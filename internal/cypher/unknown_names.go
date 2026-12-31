@@ -19,6 +19,13 @@ func unknownFunction(name string) error {
 	return &placedError{message: fmt.Sprintf("Unknown function '%s'", name), code: "42N48", args: []any{name}, name: name}
 }
 
+// distinctInFunction is the error about DISTINCT in the call of a function that
+// is no aggregate.
+func distinctInFunction(name string) error {
+	last := name[strings.LastIndexByte(name, '.')+1:]
+	return &placedError{message: fmt.Sprintf("Invalid use of DISTINCT with function '%s'", last), code: "42I27", args: []any{last}, name: name}
+}
+
 // maxLocatedNames limits how often locateName checks a query again.
 const maxLocatedNames = 100
 
@@ -43,12 +50,20 @@ func (e *placedError) locateName(src string, check func([]token) error) {
 		renamed := slices.Clone(tokens)
 		renamed[i].text = other + t.text
 		found, ok := check(renamed).(*placedError)
-		if !ok || found.code != e.code || !strings.HasPrefix(found.name, other) {
+		// In Cypher 25, the other name makes a wrong call one of an unknown function.
+		sameError := ok && (found.code == e.code || e.code == "42I27" && found.code == "42N48")
+		if !sameError || !strings.HasPrefix(found.name, other) {
 			continue
 		}
 		e.text, e.offset = src, t.start
-		if e.code == "42N48" { // functions are known by names in lower case
-			located := unknownFunction(src[t.start:tokens[i+length-1].end]).(*placedError)
+		// Functions are known by names in lower case.
+		written := src[t.start:tokens[i+length-1].end]
+		switch e.code {
+		case "42N48":
+			located := unknownFunction(written).(*placedError)
+			e.message, e.args = located.message, located.args
+		case "42I27":
+			located := distinctInFunction(written).(*placedError)
 			e.message, e.args = located.message, located.args
 		}
 	}

@@ -40,9 +40,6 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		}
 		return nil, fmt.Errorf("cypher: aggregate function %s() is only valid in RETURN/WITH", name)
 	}
-	if call.Star || call.Distinct {
-		return nil, fmt.Errorf("cypher: %s() does not accept * or DISTINCT", name)
-	}
 	if name == "exists" {
 		if len(call.Args) != 1 {
 			return nil, fmt.Errorf("cypher: exists() takes exactly one argument")
