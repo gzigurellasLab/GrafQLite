@@ -72,7 +72,7 @@ func TestIndexConflicts(t *testing.T) {
 		"CREATE LOOKUP INDEX new IF NOT EXISTS FOR ()-[r]-() ON EACH type(r)":         "`LOOKUP INDEX gql_lookup_relationship FOR ()-[e]-() ON EACH type(e)` already exists.",
 	} {
 		result, err := d.Query(query)
-		if err != nil || len(result.Statuses) != 1 {
+		if err != nil || len(result.Statuses) == 0 {
 			t.Errorf("%s: %+v, %v", query, result, err)
 			continue
 		}

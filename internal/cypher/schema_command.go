@@ -220,6 +220,7 @@ func (e *versionedError) Error() string { return e.cypher5.Error() }
 
 func (p *parser) parseSchemaCommand() (Clause, error) {
 	c := &SchemaCommand{Drop: p.atKw("drop")}
+	start := p.peek().start
 	err := p.readSchemaCommand(c)
 	versioned, ok := err.(*versionedError)
 	if err != nil && !ok {
@@ -231,7 +232,28 @@ func (p *parser) parseSchemaCommand() (Clause, error) {
 		return &SchemaCommand{invalidInCypher5: versioned.cypher5, invalidInCypher25: versioned.cypher25}, nil
 	}
 	c.findProblems()
+	if c.Kind == "TEXT" && c.hasOldTextProvider() {
+		p.noteDeprecated(start, oldTextProvider)
+	}
 	return c, nil
+}
+
+// hasOldTextProvider reports whether the options name text-1.0. Neo4j does not
+// look at parameters for it.
+func (c *SchemaCommand) hasOldTextProvider() bool {
+	options, _ := c.Options.(MapExpr)
+	for i, name := range options.Keys {
+		if literal, ok := options.Vals[i].(LitExpr); ok && strings.EqualFold(name, "indexProvider") {
+			provider, _ := literal.Val.(string)
+			return strings.EqualFold(provider, "text-1.0")
+		}
+	}
+	return false
+}
+
+func oldTextProvider(string) map[string]any {
+	return replacedStatus("text-1.0", "text-2.0", "The `text-1.0` provider for text indexes is deprecated and will be removed in a future version. "+
+		"Please use `text-2.0` instead.")
 }
 
 func (p *parser) readSchemaCommand(c *SchemaCommand) error {

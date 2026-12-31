@@ -23,23 +23,23 @@ var indexProviders = map[string][]string{
 }
 
 // indexConfig evaluates the options of a command and returns the settings of
-// the index that it creates.
-func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Params) (map[string]any, error) {
+// the index that it creates, and whether they name a provider.
+func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Params) (config map[string]any, provider bool, err error) {
 	if command.Options == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	value, constant, err := cypher.EvaluateConstantExpression(command.Options, params)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !constant {
-		return nil, commandErrorf(invalidArguments, "The options of a schema command must be literals or parameters.")
+		return nil, false, commandErrorf(invalidArguments, "The options of a schema command must be literals or parameters.")
 	}
 	subject := command.Subject(version, false)
 	failure := "Could not create " + subject + " with "
 	options, isMap := value.(map[string]any)
 	if !isMap || options == nil {
-		return nil, commandErrorf(invalidArguments, "%soptions '%s'. Expected a map value.", failure, cypher.ValueText(value)).
+		return nil, false, commandErrorf(invalidArguments, "%soptions '%s'. Expected a map value.", failure, cypher.ValueText(value)).
 			with(wrongOptionType(value, "'OPTIONS'", "MAP"))
 	}
 	for _, name := range slices.Sorted(maps.Keys(options)) {
@@ -49,7 +49,7 @@ func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Pa
 			if version == "25" {
 				expected = expected[1:]
 			}
-			return nil, commandErrorf(invalidArguments, "%s", message).with(invalidOption(name, "'OPTIONS'", expected))
+			return nil, false, commandErrorf(invalidArguments, "%s", message).with(invalidOption(name, "'OPTIONS'", expected))
 		}
 	}
 	kind := command.Kind
@@ -59,35 +59,35 @@ func indexConfig(command *cypher.SchemaCommand, version string, params cypher.Pa
 	case "NOT NULL", "TYPED":
 		if len(options) != 0 {
 			_, constraint, _ := strings.Cut(subject, " ")
-			return nil, commandErrorf(invalidArguments, "Could not create %s: %ss have no valid options values.", subject, constraint).
+			return nil, false, commandErrorf(invalidArguments, "Could not create %s: %ss have no valid options values.", subject, constraint).
 				with(gqlstatus.New("22N81", "'OPTIONS'", command.Subject("25", false)+"s"))
 		}
 	}
-	var config map[string]any
 	for _, name := range slices.Sorted(maps.Keys(options)) {
 		value := options[name]
 		if value == nil {
 			continue
 		}
 		if strings.EqualFold(name, "indexProvider") {
-			provider, text := value.(string)
+			name, text := value.(string)
 			providers := indexProviders[kind]
 			if !text {
-				return nil, commandErrorf(invalidArguments, "%sspecified index provider '%s'. Expected String value.", failure, cypher.ValueText(value)).
+				return nil, false, commandErrorf(invalidArguments, "%sspecified index provider '%s'. Expected String value.", failure, cypher.ValueText(value)).
 					with(wrongOptionType(value, "'indexProvider'", "STRING"))
 			}
-			if !slices.ContainsFunc(providers, func(known string) bool { return strings.EqualFold(known, provider) }) {
-				return nil, commandErrorf(invalidArguments, "%sspecified index provider '%s'.\n%sThe available index providers for the given type: ['%s'].",
-					failure, provider, otherIndexHint(provider), strings.Join(providers, "', '")).
-					with(invalidOption(provider, "index provider", providers))
+			if !slices.ContainsFunc(providers, func(known string) bool { return strings.EqualFold(known, name) }) {
+				return nil, false, commandErrorf(invalidArguments, "%sspecified index provider '%s'.\n%sThe available index providers for the given type: ['%s'].",
+					failure, name, otherIndexHint(name), strings.Join(providers, "', '")).
+					with(invalidOption(name, "index provider", providers))
 			}
+			provider = true
 			continue
 		}
 		if config, err = checkIndexConfig(kind, command.Constraint, failure, value); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return config, nil
+	return config, provider, nil
 }
 
 // otherIndexHint says how to create the index that a provider is for.

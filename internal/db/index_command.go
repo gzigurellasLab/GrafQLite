@@ -62,7 +62,7 @@ func (d *DB) querySchemaCommand(query *cypher.Query, params cypher.Params) (*cyp
 	if err := d.authorizeSchemaChange(params, "CREATE "+what); err != nil {
 		return nil, err
 	}
-	config, err := indexConfig(command, version, params)
+	config, provider, err := indexConfig(command, version, params)
 	if err != nil {
 		return nil, err
 	}
@@ -77,8 +77,14 @@ func (d *DB) querySchemaCommand(query *cypher.Query, params cypher.Params) (*cyp
 	}
 	recordSchemaChange(params, metric+"Added", existing == "", err)
 	result := &cypher.Result{}
+	if provider {
+		result.Statuses = append(result.Statuses, providerNotification())
+	}
 	if err == nil && existing != "" {
 		result.Statuses = append(result.Statuses, schemaAlreadyExistsNotification(command.Statement(version), existing))
+	}
+	if version == "25" && command.Kind == "VECTOR" && config[vectorDimensions] == nil {
+		result.Statuses = append(result.Statuses, dimensionsNotification())
 	}
 	return result, err
 }
