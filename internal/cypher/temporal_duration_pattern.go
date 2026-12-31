@@ -60,7 +60,7 @@ func parseDurationWithPattern(input, pattern string) (DurationValue, error) {
 			nanos += value * 1_000_000
 		}
 	}
-	return durationApproximate(months, days, seconds, nanos)
+	return durationApproximate("duration()", months, days, seconds, nanos)
 }
 
 // parseIntegralDurationPattern keeps whole-valued duration components exact.
@@ -143,8 +143,12 @@ func durationFromBigParts(months, days, seconds, nanos *big.Int) (DurationValue,
 	}, nil
 }
 
+func durationOverflow(operation, format string, args ...any) error {
+	return describeError(argumentError(format, args...), "22015", "22N28", operation)
+}
+
 func durationTextOverflow(text string) error {
-	return argumentError("Invalid value for duration, will cause overflow. Value was %s", text)
+	return durationOverflow("duration()", "Invalid value for duration, will cause overflow. Value was %s", text)
 }
 
 // fractionNanoseconds turns the digits after the point of a second into
@@ -155,7 +159,7 @@ func fractionNanoseconds(digits string) string {
 }
 
 func durationOverflowError(months, days, seconds, nanos *big.Int) error {
-	return argumentError("Invalid value for duration, will cause overflow. Value was months=%s, days=%s, seconds=%s, nanos=%s", months, days, seconds, nanos)
+	return durationOverflow("duration()", "Invalid value for duration, will cause overflow. Value was months=%s, days=%s, seconds=%s, nanos=%s", months, days, seconds, nanos)
 }
 
 // durationPatternUnit returns all letters with the unit of letter, or an empty

@@ -30,6 +30,9 @@ class Case:
     # them is Enterprise-only, while GrafQLite implements it. They are left out
     # of the comparison on Community only; see mask_enterprise_columns.
     enterprise_columns: tuple[str, ...] = ()
+    # Neo4j 5.x reports some errors of the user as an internal database error.
+    # This is the code of 2026.x and GrafQLite for such an error.
+    client_error: str = ""
 
 
 CASES = (
@@ -123,7 +126,7 @@ CASES = (
     Case("temporal-time-unknown-field", "RETURN time({hour: 12, seconds: 14}) AS invalid", {}),
     Case("temporal-datetime-unknown-field", "RETURN datetime({year: 2024, month: 2, day: 29, foo: 1}) AS invalid", {}),
     Case("temporal-localdatetime-unknown-field", "RETURN localdatetime({year: 2024, month: 2, day: 29, foo: 1}) AS invalid", {}),
-    Case("temporal-duration-unknown-field", "RETURN duration({days: 1, foo: 1}) AS invalid", {}),
+    Case("temporal-duration-unknown-field", "RETURN duration({days: 1, foo: 1}) AS invalid", {}, client_error="Neo.ClientError.Statement.ArgumentError"),
     Case("temporal-date-epoch-unsupported", "RETURN date({epochMillis: 0}) AS invalid", {}),
     Case("temporal-time-epoch-unsupported", "RETURN time({epochSeconds: 1}) AS invalid", {}),
     Case("temporal-epoch-microseconds", "RETURN datetime({epochSeconds: 0, microsecond: 12}) AS value", {}),
@@ -434,6 +437,8 @@ def main() -> int:
                 equal = bool(left["error"]) == bool(right["error"])
                 if equal and left["error"] and right["error"]:
                     left_code, right_code = left["error"]["code"], right["error"]["code"]
+                    if case.client_error and neo4j_version < (2025, 0) and left_code == "Neo.DatabaseError.Statement.ExecutionFailed":
+                        left_code = case.client_error
                     equal = (left_code == right_code if left_code and right_code
                              else left["error"]["class"] == right["error"]["class"])
                     equal = equal and left["delta"] == right["delta"] and left["state"] == right["state"]

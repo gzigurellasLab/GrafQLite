@@ -498,10 +498,3 @@ func zoneOffset(text string) (int, bool) {
 	}
 	return offset, true
 }
-
-func typeName(value any) string {
-	if value == nil {
-		return "null"
-	}
-	return labelPredicateValueType(value)
-}

@@ -31,7 +31,7 @@ func fnDuration(c *EvalCtx, args []any) (any, error) {
 	if m, ok := args[0].(map[string]any); ok {
 		return durationFromMap(m)
 	}
-	return nil, &CallError{"Invalid call signature for duration(): the argument was " + typeName(args[0])}
+	return nil, errWrongCall
 }
 
 // WallClockIn returns the time that shows the same date and clock as t in loc.

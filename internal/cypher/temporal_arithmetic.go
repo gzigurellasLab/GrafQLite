@@ -2,7 +2,10 @@ package cypher
 
 import (
 	"fmt"
+	"math/big"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 const secondsPerDay = 86400
@@ -46,11 +49,11 @@ func addDuration(t time.Time, d DurationValue) (time.Time, error) {
 	}
 	// The days are checked alone, because all seconds of an INTEGER could be
 	// too much for the clock.
-	if _, err := temporalDay(floorDivInt64(t.Unix(), secondsPerDay) + d.Seconds/secondsPerDay); err != nil {
+	if _, err := temporalDay(floorDivInt64(t.Unix(), secondsPerDay)+d.Seconds/secondsPerDay, d.Seconds, "Seconds"); err != nil {
 		return time.Time{}, err
 	}
 	result := time.Unix(t.Unix()+d.Seconds, int64(t.Nanosecond())+d.Nanos).In(t.Location())
-	_, err := temporalDay(floorDivInt64(atUTC(result).Unix(), secondsPerDay))
+	_, err := temporalDay(floorDivInt64(atUTC(result).Unix(), secondsPerDay), d.Seconds, "Seconds")
 	return result, err
 }
 
@@ -59,10 +62,12 @@ func addDuration(t time.Time, d DurationValue) (time.Time, error) {
 func addMonthsAndDays(t time.Time, months, days int64) (time.Time, error) {
 	year, month, day := t.Date()
 	if months != 0 {
+		moved := months
 		months, years := int64(month)-1+months%12, int64(year)+months/12
 		years += floorDivInt64(months, 12)
 		if years < -maxTemporalYear || years > maxTemporalYear {
-			return time.Time{}, &ArithmeticError{fmt.Sprintf("the year %d is not between -999999999 and 999999999", years)}
+			return time.Time{}, &unreachableDate{
+				fmt.Sprintf("Invalid value for Year (valid values -999999999 - 999999999): %d", years), moved, "Months"}
 		}
 		year, month = int(years), time.Month(floorMod(months, 12))+1
 		day = min(day, daysInMonth(year, month))
@@ -72,7 +77,7 @@ func addMonthsAndDays(t time.Time, months, days int64) (time.Time, error) {
 	if (days > 0 && last < first) || (days < 0 && last > first) {
 		last = days
 	}
-	last, err := temporalDay(last)
+	last, err := temporalDay(last, days, "Days")
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -89,9 +94,30 @@ func addMonthsAndDays(t time.Time, months, days int64) (time.Time, error) {
 	return neo4jWallClockDate(year, month, day, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location()), nil
 }
 
-func temporalDay(day int64) (int64, error) {
+// unreachableDate is the error for an amount that moves a date too far.
+type unreachableDate struct {
+	message string
+	amount  int64
+	unit    string
+}
+
+func (e *unreachableDate) Error() string { return "cypher: " + e.message }
+
+// explained returns the error of the operator + or - with the first value.
+func (e *unreachableDate) explained(value any, operator string) error {
+	amount := big.NewInt(e.amount)
+	if operator == "-" {
+		amount.Neg(amount)
+	}
+	sum := fmt.Sprintf("%v %s %v %s", value, operator, amount, e.unit)
+	return &describedError{&ArithmeticError{e.message}, gqlstatus.New("22003", sum).Because("22N28", operator)}
+}
+
+// temporalDay checks the day that a date has after an amount of the unit.
+func temporalDay(day, amount int64, unit string) (int64, error) {
 	if day < firstTemporalDay || day > lastTemporalDay {
-		return 0, &ArithmeticError{fmt.Sprintf("the day %d is not between the years -999999999 and 999999999", day)}
+		return 0, &unreachableDate{
+			fmt.Sprintf("Invalid value for EpochDay (valid values %d - %d): %d", firstTemporalDay, lastTemporalDay, day), amount, unit}
 	}
 	return day, nil
 }

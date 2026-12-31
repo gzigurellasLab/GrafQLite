@@ -38,7 +38,7 @@ func fnTemporalClock(ctx *EvalCtx, name string, args []any) (any, error) {
 		}
 		zone, ok := args[0].(string)
 		if !ok {
-			return nil, &CallError{fmt.Sprintf("Invalid call signature for %s(): the argument was %s", name, typeName(args[0]))}
+			return nil, errWrongCall
 		}
 		location, err := temporalZone(zone)
 		if err != nil {

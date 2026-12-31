@@ -26,15 +26,7 @@ var functionArities struct {
 // checkArgumentCount reports a call of a built-in function with too few or too
 // many arguments. SHOW FUNCTIONS has the signatures.
 func checkArgumentCount(s *semScope, call CallExpr) error {
-	functionArities.once.Do(func() {
-		functionArities.cypher5 = aritiesOf(RegisteredFunctionsForCypherVersion("5"))
-		functionArities.cypher25 = aritiesOf(RegisteredFunctionsForCypherVersion("25"))
-	})
-	arities := functionArities.cypher5
-	if s.isCypher25() {
-		arities = functionArities.cypher25
-	}
-	arity, ok := arities[call.Name]
+	arity, ok := arityOf(call.Name, s.isCypher25())
 	switch {
 	case !ok || call.Star:
 		return nil
@@ -43,6 +35,20 @@ func checkArgumentCount(s *semScope, call CallExpr) error {
 	default:
 		return nil
 	}
+}
+
+// arityOf finds a built-in function by its name in small letters.
+func arityOf(name string, cypher25 bool) (functionArity, bool) {
+	functionArities.once.Do(func() {
+		functionArities.cypher5 = aritiesOf(RegisteredFunctionsForCypherVersion("5"))
+		functionArities.cypher25 = aritiesOf(RegisteredFunctionsForCypherVersion("25"))
+	})
+	arities := functionArities.cypher5
+	if cypher25 {
+		arities = functionArities.cypher25
+	}
+	arity, ok := arities[name]
+	return arity, ok
 }
 
 func aritiesOf(functions []FunctionInfo) map[string]functionArity {

@@ -13,6 +13,12 @@ var truncationUnits = []string{
 	"hour", "minute", "second", "millisecond", "microsecond",
 }
 
+// truncationUnitsInErrors are the names that errors give these units.
+var truncationUnitsInErrors = []string{
+	"Millennia", "Centuries", "Decades", "Years", "WeekBasedYears", "QuarterYears", "Months", "Weeks", "Days",
+	"Hours", "Minutes", "Seconds", "Millis", "Micros",
+}
+
 // truncateTemporal is date.truncate(unit, value, fields) and the same function
 // of the other types. The fields replace those of the truncated value.
 func truncateTemporal(c *EvalCtx, function string, args []any) (any, error) {
@@ -32,11 +38,7 @@ func truncateTemporal(c *EvalCtx, function string, args []any) (any, error) {
 	}
 	source := temporalTime(args[1])
 	if !isText || !isMap || source == nil {
-		types := make([]string, len(args))
-		for i, arg := range args {
-			types[i] = typeName(arg)
-		}
-		return nil, &CallError{"Invalid call signature for " + function + ".truncate(): the arguments were " + strings.Join(types, ", ")}
+		return nil, errWrongCall
 	}
 	if !slices.Contains(truncationUnits, unit) {
 		return nil, argumentError("Unsupported unit: %s", unit)
@@ -100,13 +102,15 @@ func truncateTemporal(c *EvalCtx, function string, args []any) (any, error) {
 // checkTruncation reports a unit or a value that does not fit the result.
 func checkTruncation(function, unit string, value any) error {
 	_, isDate := value.(DateValue)
-	needsClock := slices.Index(truncationUnits, unit) > slices.Index(truncationUnits, "day")
+	index := slices.Index(truncationUnits, unit)
+	name := truncationUnitsInErrors[index]
+	needsClock := index > slices.Index(truncationUnits, "day")
 	if function == "time" || function == "localtime" {
 		if isDate {
 			return noTime(function, value)
 		}
 		if !needsClock && unit != "day" {
-			return typeError("Unit is too large to be used for truncation")
+			return describeError(typeError("Unit is too large to be used for truncation"), "22000", "22N11", name)
 		}
 		return nil
 	}
@@ -118,7 +122,7 @@ func checkTruncation(function, unit string, value any) error {
 		return noDate(value)
 	}
 	if needsClock && function == "date" {
-		return typeError("Unit too small for truncation: %s", unit)
+		return unavailable(name, value, "Unit too small for truncation: %s", name)
 	}
 	return nil
 }
