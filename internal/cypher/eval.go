@@ -438,6 +438,9 @@ type EvalCtx struct {
 	// repeatableElements disables relationship-reuse rejection for the current
 	// MATCH clause when Cypher 25's REPEATABLE ELEMENTS mode is selected.
 	repeatableElements bool
+	// sharesRelationships says that the pattern may use the relationships of
+	// the other patterns of the MATCH, as shortestPath does.
+	sharesRelationships bool
 	// acyclic restricts each currently-expanded path to distinct nodes.
 	acyclic bool
 	// pathSelector carries the enclosing path-level search mode into a bounded
