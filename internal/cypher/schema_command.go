@@ -521,7 +521,7 @@ func (p *parser) parseSchemaProperty(c *SchemaCommand, variable string) (string,
 		return "", err
 	}
 	if name != variable && c.unknownVariable == nil {
-		c.unknownVariable = fmt.Errorf("cypher: Variable `%s` not defined", name)
+		c.unknownVariable = undefinedVariable(name)
 	}
 	return p.takeToken()
 }
@@ -553,7 +553,7 @@ func (p *parser) parseLookupFunction(c *SchemaCommand, variable string) error {
 		return fmt.Errorf("cypher: Failed to create %s lookup index: Function '%s' is not allowed, valid function is '%s'.", entity, function, valid)
 	}
 	if argument != variable {
-		return fmt.Errorf("cypher: Variable `%s` not defined", argument)
+		return undefinedVariable(argument)
 	}
 	return nil
 }

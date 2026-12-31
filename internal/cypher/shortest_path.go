@@ -63,10 +63,10 @@ func (p *parser) parseShortestPathExpr() (Expr, error) {
 func checkBoundPattern(s *semScope, pattern Pattern) error {
 	for _, element := range pattern.Elements {
 		if node, ok := element.(NodeElem); ok && node.Var != "" && !s.has(node.Var) {
-			return fmt.Errorf("cypher: variable %q not defined", node.Var)
+			return undefinedVariable(node.Var)
 		}
 		if relationship, ok := element.(RelElem); ok && relationship.Var != "" && !s.has(relationship.Var) {
-			return fmt.Errorf("cypher: variable %q not defined", relationship.Var)
+			return undefinedVariable(relationship.Var)
 		}
 	}
 	return nil

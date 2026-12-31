@@ -30,7 +30,7 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 		}
 	}
 	if isCypher25OnlyFunction(name) && !isCypher25Language(c) {
-		return nil, unknownBeforeCypher25(name)
+		return nil, unknownFunction(name)
 	}
 	if isAggregateFunction(name) {
 		if c.aggResolver != nil {
@@ -153,7 +153,7 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 	if f, ok := scalarFns[name]; ok {
 		return f(args)
 	}
-	return nil, fmt.Errorf("cypher: unknown function %q()", name)
+	return nil, unknownFunction(name)
 }
 
 func isCypher25OnlyFunction(name string) bool {

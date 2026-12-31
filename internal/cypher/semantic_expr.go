@@ -13,7 +13,7 @@ func checkExpr(s *semScope, e Expr) error {
 	switch v := e.(type) {
 	case VarExpr:
 		if !s.has(v.Name) {
-			return fmt.Errorf("cypher: variable %q not defined", v.Name)
+			return undefinedVariable(v.Name)
 		}
 		delete(s.redeclarable, v.Name)
 		return s.referCreated(v.Name)
@@ -244,7 +244,7 @@ func checkExpr(s *semScope, e Expr) error {
 		return checkBoolean(sub, v.Where)
 	case HasLabelExpr:
 		if !s.has(v.Var) {
-			return fmt.Errorf("cypher: variable %q not defined", v.Var)
+			return undefinedVariable(v.Var)
 		}
 		if err := s.referCreated(v.Var); err != nil {
 			return err
@@ -269,7 +269,7 @@ func checkExpr(s *semScope, e Expr) error {
 		return checkReduceTypes(inferStaticCypherType(s, v.Init), inferStaticCypherType(sub, v.Body))
 	case AllReduceExpr:
 		if !s.isCypher25() {
-			return unknownBeforeCypher25("allReduce")
+			return unknownFunction("allReduce")
 		}
 		if err := checkExpr(s, v.Init); err != nil {
 			return err
@@ -416,17 +416,13 @@ func labelExprContainsSubquery(expression LabelExpr) bool {
 	return expression.Right != nil && labelExprContainsSubquery(*expression.Right)
 }
 
-func unknownBeforeCypher25(function string) error {
-	return fmt.Errorf("cypher: unknown function %q(): it is only available in Cypher 25", function)
-}
-
 // checkCallExpr validates a function call expression: the name must be known, every argument must itself be valid, size() rejects bare patterns, aggregates may not embed rand(), and the argument types must match.
 func checkCallExpr(s *semScope, v CallExpr) error {
 	if !isKnownFunction(v.Name) {
-		return fmt.Errorf("cypher: unknown function %q()", v.Name)
+		return unknownFunction(v.Name)
 	}
 	if isCypher25OnlyFunction(v.Name) && !s.isCypher25() {
-		return unknownBeforeCypher25(v.Name)
+		return unknownFunction(v.Name)
 	}
 	if err := checkArgumentCount(s, v); err != nil {
 		return err

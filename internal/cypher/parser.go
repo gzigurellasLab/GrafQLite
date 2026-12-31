@@ -54,8 +54,12 @@ func Parse(src string) (query *Query, err error) {
 		}
 		return nil, err
 	}
+	return parseTokens(src, toks)
+}
+
+func parseTokens(src string, toks []token) (*Query, error) {
 	p := &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
-	query, err = p.parseQuery()
+	query, err := p.parseQuery()
 	if err != nil {
 		return nil, err
 	}

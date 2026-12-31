@@ -112,7 +112,7 @@ func TestIndexCommandErrors(t *testing.T) {
 		{"CREATE VECTOR INDEX i FOR (n:A|B) ON (n.a)", "-", ""},
 		{"CREATE VECTOR INDEX i FOR (n:A) ON (n.a) WITH [n.b]", "-", ""},
 		{"CREATE VECTOR INDEX i FOR (n:A) ON (n.a) WITH [m.b]", "Variable `m` not defined", ""},
-		{"CREATE INDEX i FOR (n:A) ON (n.a) OPTIONS {indexConfig: {a: n}}", `variable "n" not defined`, ""},
+		{"CREATE INDEX i FOR (n:A) ON (n.a) OPTIONS {indexConfig: {a: n}}", "Variable `n` not defined", ""},
 		{"CREATE INDEX i FOR (n:A) ON ()", "Invalid input ')': expected an identifier", "Invalid input ')': expected a variable name"},
 		{"DROP BTREE INDEX i", "'INDEX', 'ROLE', 'SERVER' or 'USER'", "'INDEX', 'ROLE', 'AUTH RULE', 'SECRET', 'SERVER' or 'USER'"},
 		{"DROP INDEX i j", "Invalid input 'j': expected 'IF EXISTS' or <EOF>", ""},

@@ -20,7 +20,17 @@ func AnalyzeQueryWithInitialVariables(q *Query, names []string) error {
 // analyzeQueryForVersion takes the Cypher version of a query that names none.
 func analyzeQueryForVersion(q *Query, names []string, version string) (err error) {
 	defer recoverPanic(&err)
-	return syntaxError(analyzeQueryWithInitialVariables(q, names, version))
+	err = analyzeQueryWithInitialVariables(q, names, version)
+	if unknown, ok := err.(*placedError); ok && unknown.name != "" {
+		unknown.locateName(q.text, func(tokens []token) error {
+			query, err := parseTokens(q.text, tokens)
+			if err != nil {
+				return err
+			}
+			return analyzeQueryWithInitialVariables(query, names, version)
+		})
+	}
+	return syntaxError(err)
 }
 
 func analyzeQueryWithInitialVariables(q *Query, names []string, version string) error {
@@ -599,7 +609,7 @@ func analyzeClause(s *semScope, c Clause) error {
 			for _, name := range v.Scope {
 				value, ok := s.vars[name]
 				if !ok {
-					return fmt.Errorf("cypher: variable %q is not defined", name)
+					return undefinedVariable(name)
 				}
 				inner.vars[name] = value
 				inner.imported[name] = value
