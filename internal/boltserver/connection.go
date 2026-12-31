@@ -293,23 +293,13 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 }
 
 // queryNotifications returns the notifications that follow from the text of a
-// query: what is deprecated in it, and the names that the database lacks.
+// query.
 func (s *Server) queryNotifications(cs *connState, query string, params cypher.Params) []any {
-	parsed, err := cypher.Parse(query)
-	if err != nil {
-		return nil
-	}
-	version, _ := params[cypher.CypherVersionParam].(string)
-	out := append(cypher.DeprecationWarnings(parsed, version), cypher.CartesianProductWarnings(parsed, version)...)
-	out = append(out, cypher.ShortestPathWarnings(parsed)...)
-	out = append(out, cypher.RuntimeWarnings(parsed)...)
-	out = append(out, cypher.MissingParameterWarnings(parsed, params)...)
 	database, _, err := s.databaseForQuery(cs, query, params)
-	if err != nil || database == nil {
-		return out
+	if err != nil {
+		database = nil
 	}
-	out = append(out, cypher.UnknownNameWarnings(parsed, version, database)...)
-	return append(out, cypher.DynamicPropertyWarnings(parsed, database.IndexCatalog())...)
+	return database.Notifications(query, params)
 }
 
 func notificationMetadata(statuses []any) []any {
