@@ -800,6 +800,9 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	}
 	started := time.Now()
 	res, err := execOnFrom(target, planned, p, input)
+	if err == nil {
+		err = checkTransactionSubqueryCancellation(p) // before the changes become visible
+	}
 	if err != nil {
 		if localBatchJournal != nil {
 			if commitErr := localBatchJournal.commitTo(g); commitErr != nil {

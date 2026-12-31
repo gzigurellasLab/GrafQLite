@@ -34,6 +34,7 @@ func (cs *connState) inTransaction() bool {
 func (cs *connState) closeTransaction() {
 	cs.adminTxn, cs.usedGraph = nil, false
 	cs.txOpen.Store(false)
+	cs.startTimeLimit(0, nil)
 }
 
 // administrationCommand returns the text of a command that Neo4j executes on

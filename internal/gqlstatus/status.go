@@ -30,6 +30,7 @@ const (
 var conditions = map[string]condition{
 	"G1001": {dependent, "edges still exist", ""},
 	"25N13": {invalidTx, "cannot access entity after removal", "A %s was accessed after being deleted in this transaction. Verify the transaction statements."},
+	"25N14": {invalidTx, "transaction termination client error", "The transaction has been terminated. Retry your operation in a new transaction, and you should see a successful result. Reason: %s"},
 	"22000": {data, "", ""},
 	"22003": {data, "numeric value out of range", "The numeric value %v is outside the required range."},
 	"22007": {data, "invalid date, time, or datetime format", ""},
