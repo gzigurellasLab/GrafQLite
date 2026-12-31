@@ -275,6 +275,9 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 			pattern.PathSelectorCount = 1
 		} else {
 			if p.at(tNumber) {
+				if err := p.checkNumber("an integer value"); err != nil {
+					return err
+				}
 				pattern.PathSelector = "ANY"
 				count, ok := p.peek().val.(int64)
 				if !ok || count < 1 || count > int64(^uint(0)>>1) {
@@ -310,6 +313,9 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 			}
 			pattern.PathSelectorCountExpr = count
 		} else if p.at(tNumber) {
+			if err := p.checkNumber("an integer value"); err != nil {
+				return err
+			}
 			count, ok := p.peek().val.(int64)
 			if !ok || count < 1 || count > int64(^uint(0)>>1) {
 				return fmt.Errorf("cypher: SHORTEST count must be a positive integer")
@@ -1054,6 +1060,9 @@ func (p *parser) parseIntVal() (int, error) {
 	t := p.peek()
 	if t.kind != tNumber {
 		return 0, fmt.Errorf("cypher: expected integer at %s", t.String())
+	}
+	if err := p.checkNumber("an integer value"); err != nil {
+		return 0, err
 	}
 	i, ok := t.val.(int64)
 	if !ok {
