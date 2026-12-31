@@ -931,25 +931,35 @@ func (p *parser) parseConditionalBody() (*Query, error) {
 	return &Query{Clauses: []Clause{clause}, RequiresCypher25: p.requiresCypher25}, nil
 }
 
+// takeMatchMode moves past a match mode, such as REPEATABLE ELEMENTS or
+// REPEATABLE ELEMENT BINDINGS.
+func (p *parser) takeMatchMode(element string) error {
+	p.pos++
+	if p.takeWords(element + "s") {
+		return nil
+	}
+	if !p.takeWords(element) {
+		word := strings.ToUpper(element)
+		return p.wrongInput("a graph pattern", "'"+word+"'", "'"+word+"S'")
+	}
+	if p.peekN(1).kind != tEq { // else it is the name of a path
+		p.takeWords("bindings")
+	}
+	return nil
+}
+
 func (p *parser) parseMatch(optional bool) (Clause, error) {
 	c := MatchClause{Optional: optional}
+	var err error
 	if p.atKw("repeatable") && !p.endsOperand(1) {
-		p.pos++
-		if err := p.expectKw("elements"); err != nil {
-			return nil, err
-		}
+		err = p.takeMatchMode("element")
 		c.RepeatableElements = true
 	} else if p.atKw("different") && !p.endsOperand(1) {
-		p.pos++
-		word, err := p.expectName("'RELATIONSHIPS'")
-		if err != nil {
-			return nil, err
-		}
-		if !strings.EqualFold(word, "relationships") {
-			return nil, fmt.Errorf("cypher: expected %q at %s", "relationships", p.peek().String())
-		}
+		err = p.takeMatchMode("relationship")
 	}
-	var err error
+	if err != nil {
+		return nil, err
+	}
 	previousSelectiveSelector := p.selectivePathSelector
 	p.selectivePathSelector = false
 	start := p.pos

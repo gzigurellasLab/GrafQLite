@@ -163,6 +163,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 	}
 	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
 		pat.PathMode = strings.ToUpper(p.next().text)
+		_ = p.takeWords("path") || p.takeWords("paths")
 	}
 	// A selective path search may wrap a subpath declaration and a predicate,
 	// e.g. SHORTEST 1 (p = (a)-[:R]->+(b) WHERE length(p) > 3). The predicate
@@ -347,9 +348,7 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 		p.requiresCypher25 = true
 		pattern.PathMode = strings.ToUpper(p.next().text)
 	}
-	if (p.at(tIdent) || p.at(tKeyword)) && (strings.EqualFold(p.peek().text, "path") || strings.EqualFold(p.peek().text, "paths")) {
-		p.pos++
-	}
+	_ = p.takeWords("path") || p.takeWords("paths")
 	if pattern.PathSelector == "SHORTEST" && (p.at(tIdent) || p.at(tKeyword)) && (strings.EqualFold(p.peek().text, "group") || strings.EqualFold(p.peek().text, "groups")) {
 		p.pos++
 		pattern.PathSelector = "SHORTEST_GROUPS"
