@@ -239,16 +239,16 @@ func fnDurationBetween(args []any) (any, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("cypher: duration.between() requires two arguments")
 	}
+	if args[0] == nil || args[1] == nil {
+		return nil, nil
+	}
 	for _, v := range args {
-		if v != nil && temporalTime(v) == nil {
+		if temporalTime(v) == nil {
 			return nil, &CallError{fmt.Sprintf("Invalid call signature for duration.between(): the arguments were %s, %s", typeName(args[0]), typeName(args[1]))}
 		}
 	}
 	a := temporalTime(args[0])
 	b := temporalTime(args[1])
-	if a == nil || b == nil {
-		return nil, nil // at least one operand is null -> propagate null
-	}
 	// Use calendar units (years/months/days) for all between computations, but
 	// keep a pure sub-second difference fractional (e.g. PT-0.001S), and a pure
 	// time difference when both operands share the same calendar date.
