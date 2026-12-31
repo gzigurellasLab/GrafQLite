@@ -8,6 +8,9 @@ import (
 )
 
 func evalLogical(r row, c *EvalCtx, b BinExpr) (any, error) {
+	if literal, ok := booleanLiteral(b.R); ok && b.Op != "XOR" && literal == (b.Op == "OR") {
+		return literal, nil // whatever the other side is, even an error
+	}
 	l, err := evalExpr(r, c, b.L)
 	if err != nil {
 		return nil, err

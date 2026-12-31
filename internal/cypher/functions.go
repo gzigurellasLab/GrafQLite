@@ -319,6 +319,9 @@ func evalPredCall(r row, c *EvalCtx, pc PredCallExpr) (any, error) {
 		} else {
 			falseCount++
 		}
+		if pc.Name == "all" && !b || b && (pc.Name == "any" || pc.Name == "none") || pc.Name == "single" && trueCount == 2 {
+			break // the other elements change nothing, even if they are wrong
+		}
 	}
 	switch pc.Name {
 	case "all": // true iff no false; null iff some null and rest true
