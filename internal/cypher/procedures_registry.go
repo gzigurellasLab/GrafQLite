@@ -426,6 +426,16 @@ func ProcedureWritesGraph(name string) bool {
 	return ok && p.Mode == TxWrite && !p.Admin && !p.WritesSecrets && p.DisplayMode != "DBMS" && p.DisplayMode != "SCHEMA"
 }
 
+// OnlyCreatesName reports whether a procedure creates the name of a label, a
+// type or a property and nothing else.
+func OnlyCreatesName(name string) bool {
+	switch strings.ToLower(name) {
+	case "db.createlabel", "db.createproperty", "db.createrelationshiptype":
+		return true
+	}
+	return false
+}
+
 // procInvoke executes a registered procedure: it builds the transaction handle for its mode,
 // calls its body with the evaluated arguments, and converts the resulting value rows into
 // named output rows keyed by the declared Outs.

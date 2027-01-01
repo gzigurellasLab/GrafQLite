@@ -132,6 +132,11 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 			return nil, err
 		}
 		created := g.Rel(id)
+		if mergeCreate {
+			if err := checkMergeSees(ctx, g, "RELATIONSHIP", created, []string{typ}, props); err != nil {
+				return nil, err
+			}
+		}
 		for key := range props {
 			ctx.recordEntityPropertyWrite("RELATIONSHIP", created, key)
 		}
@@ -197,6 +202,11 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 				return nil, err
 			}
 			created := g.Node(id)
+			if mergeCreate {
+				if err := checkMergeSees(ctx, g, "NODE", created, labels, props); err != nil {
+					return nil, err
+				}
+			}
 			for key := range props {
 				ctx.recordEntityPropertyWrite("NODE", created, key)
 			}
