@@ -232,7 +232,7 @@ var generalSettings = []setting{
 	{name: sameEndsSetting, value: "true", valid: aBoolean, used: true,
 		description: "Whether shortestPath() fails if both ends are the same node. Otherwise it finds no path."},
 	{name: hintErrorsSetting, value: "false", valid: aBoolean, used: true,
-		description: "Whether a query fails if it has a hint for an index that does not exist, instead of giving a notification."},
+		description: "Whether a query fails if it has a hint for an index that does not exist or for a join that is not possible, instead of giving a notification."},
 	{name: "dbms.cypher.infer_schema_parts", value: "OFF", valid: oneOf("MOST_SELECTIVE_LABEL", "OFF"),
 		description: "Whether estimates use labels that the query does not name. GrafQLite never does."},
 	{name: lenientCreateSetting, value: "false", valid: aBoolean, used: true,
