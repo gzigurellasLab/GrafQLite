@@ -29,11 +29,8 @@ func Convert(source, destination string) error {
 	if sourcePath == destinationPath {
 		return fmt.Errorf("conversion source and destination must be different")
 	}
-	if _, err := os.Stat(sourcePath); err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("conversion source does not exist: %s", source)
-		}
-		return fmt.Errorf("stat conversion source: %w", err)
+	if err := checkExists(source); err != nil {
+		return err
 	}
 	if _, err := os.Lstat(destinationPath); err == nil {
 		return fmt.Errorf("conversion destination already exists: %s", destination)

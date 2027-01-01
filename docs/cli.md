@@ -19,6 +19,9 @@ complete usage text.
 | `gql serve-root DIRECTORY` | Serve a catalog of named databases over Bolt |
 | `gql mcp PATH` | Serve MCP over stdio |
 
+`init`, `query`, `serve`, `serve-root` and `mcp` create a database that does not
+exist. `stats`, `check`, `backup` and `convert` fail then.
+
 ## Querying
 
 `query` accepts one Cypher statement per invocation. Read statements are
