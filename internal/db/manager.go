@@ -156,7 +156,7 @@ func OpenManager(root string) (*Manager, error) {
 		if err := json.Unmarshal(data, &catalog); err != nil {
 			return nil, fmt.Errorf("load default database catalog: %w", err)
 		}
-		if catalog.Version != 1 || validateDatabaseName(catalog.Database) != nil {
+		if catalog.Version != 1 || validateAliasName(catalog.Database) != nil {
 			return nil, fmt.Errorf("invalid default database catalog")
 		}
 		defaultName, defaultAbsent = catalog.Database, catalog.Absent
@@ -409,35 +409,28 @@ func persistDefaultName(root, name string, absent bool) error {
 	return storage.ReplaceFile(filepath.Join(root, "default-database.json"), catalog)
 }
 
-// SetDefaultDatabase changes the default after its previous target is stopped.
-// The catalog is persisted before the in-memory selection is changed.
+// SetDefaultDatabase changes the default database. The name can be an alias, or
+// the name of a database that does not exist yet.
 func (m *Manager) SetDefaultDatabase(name string) (string, error) {
 	name = m.FoldName(name)
-	if err := validateDatabaseName(name); err != nil {
+	if err := validateAliasName(name); err != nil {
 		return "", err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if name == m.defaultName {
+	switch {
+	case name == m.defaultName:
 		return "Default database is already " + name, nil
+	case name == "system":
+		return "", fmt.Errorf("The system database cannot be the default database.")
+	case m.composites[name]:
+		return "", fmt.Errorf("The composite database '%s' cannot be the default database.", name)
 	}
-	if m.dbs[m.defaultName] != nil {
-		return "", fmt.Errorf("current default database %q must be stopped before changing it", m.defaultName)
-	}
-	if m.offline[m.defaultName] == false && m.dbs[m.defaultName] == nil {
-		return "", fmt.Errorf("current default database %q does not exist", m.defaultName)
-	}
-	if m.dbs[name] == nil {
-		if m.offline[name] {
-			return "", stoppedDatabase(name)
-		}
-		return "", fmt.Errorf("database %q does not exist", name)
-	}
-	if err := persistDefaultName(m.root, name, false); err != nil {
+	isDatabase := m.dbs[name] != nil || m.offline[name]
+	if err := persistDefaultName(m.root, name, !isDatabase); err != nil {
 		return "", err
 	}
 	m.defaultName = name
-	delete(m.offline, name)
 	return "Default database changed to " + name, nil
 }
 

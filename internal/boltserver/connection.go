@@ -234,7 +234,7 @@ func (s *Server) homeGraphLocked(principal string) string {
 	home := strings.TrimSpace(s.users[principal].HomeDatabase)
 	switch {
 	case s.manager != nil && home == "":
-		return s.manager.DefaultName()
+		return s.manager.CanonicalName(s.manager.DefaultName())
 	case s.manager != nil:
 		return s.manager.CanonicalName(home)
 	case home == "" || cypher.IsDefaultDatabaseName(home):

@@ -626,7 +626,7 @@ func TestManagerSeedArchiveRestoresIntoNativeSingleFile(t *testing.T) {
 	}
 }
 
-func TestManagerSetDefaultDatabasePersistsAndRequiresStoppedCurrentDefault(t *testing.T) {
+func TestManagerSetDefaultDatabase(t *testing.T) {
 	root := t.TempDir()
 	manager, err := OpenManager(root)
 	if err != nil {
@@ -634,15 +634,6 @@ func TestManagerSetDefaultDatabasePersistsAndRequiresStoppedCurrentDefault(t *te
 	}
 	if err := manager.Create("analytics"); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := manager.SetDefaultDatabase("analytics"); err == nil {
-		t.Fatal("changing a running default database succeeded")
-	}
-	if err := manager.Stop("neo4j"); err != nil {
-		t.Fatalf("stop current default: %v", err)
-	}
-	if _, err := manager.SetDefaultDatabase("missing"); err == nil {
-		t.Fatal("missing database became the default")
 	}
 	if message, err := manager.SetDefaultDatabase("analytics"); err != nil || !strings.Contains(message, "analytics") {
 		t.Fatalf("set default result=%q err=%v", message, err)
@@ -675,8 +666,8 @@ func TestManagerSetDefaultDatabasePersistsAndRequiresStoppedCurrentDefault(t *te
 	if _, err := manager.Get(""); err != nil {
 		t.Fatalf("empty database selection did not route to persisted default: %v", err)
 	}
-	if _, err := manager.Get("neo4j"); err == nil {
-		t.Fatal("stopped previous default unexpectedly reopened")
+	if _, err := manager.Get("neo4j"); err != nil {
+		t.Fatalf("the previous default database does not run: %v", err)
 	}
 }
 
@@ -2664,8 +2655,8 @@ func TestManagerDefaultAllocationNumbersPersistAndValidate(t *testing.T) {
 	if err := manager.SetDefaultAllocationNumbers(1, 3, &propertyShards); err != nil {
 		t.Fatalf("set file-backed allocation defaults: %v", err)
 	}
-	if _, err := manager.SetDefaultDatabase("missing"); err == nil {
-		t.Fatal("setting default database unexpectedly succeeded for missing DB")
+	if _, err := manager.SetDefaultDatabase("system"); err == nil {
+		t.Fatal("the system database became the default")
 	}
 	if err := manager.Close(); err != nil {
 		t.Fatal(err)
