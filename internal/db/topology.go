@@ -535,8 +535,7 @@ func (m *Manager) RoutingTable(name, clientAddress string) (int64, []map[string]
 		m.mu.RUnlock()
 		return 0, nil, fmt.Errorf("database %q is unavailable", name)
 	}
-	database := m.dbs[name]
-	if database == nil {
+	if m.dbs[name] == nil {
 		m.mu.RUnlock()
 		return 0, nil, fmt.Errorf("database %q does not exist or has no local topology", name)
 	}
@@ -564,9 +563,6 @@ func (m *Manager) RoutingTable(name, clientAddress string) (int64, []map[string]
 		}
 	}()
 	replicaIDs := append([]string(nil), m.topology.Replicas[name]...)
-	// The local database may be only a fenced stale copy while the routed
-	// primary is remote. Its access mode must not suppress the remote writer.
-	readOnly := byID[primaryID].Local && database.ReadOnly()
 	m.mu.RUnlock()
 	endpoint := func(id string) string {
 		server, ok := byID[id]
@@ -593,10 +589,6 @@ func (m *Manager) RoutingTable(name, clientAddress string) (int64, []map[string]
 	if primaryAddress == "" {
 		return 0, nil, fmt.Errorf("database %q has no available enabled Bolt endpoint", name)
 	}
-	writer := []string(nil)
-	if !readOnly {
-		writer = []string{primaryAddress}
-	}
 	readers := make([]string, 0)
 	routers := []string{primaryAddress}
 	for _, replicaID := range replicaIDs {
@@ -613,7 +605,9 @@ func (m *Manager) RoutingTable(name, clientAddress string) (int64, []map[string]
 	return 300, []map[string]any{
 		{"role": "ROUTE", "addresses": uniqueSortedAddresses(routers)},
 		{"role": "READ", "addresses": uniqueSortedAddresses(readers)},
-		{"role": "WRITE", "addresses": uniqueSortedAddresses(writer)},
+		// A read-only database has one too: sessions of a driver ask for a writer
+		// unless they say that they only read.
+		{"role": "WRITE", "addresses": []any{primaryAddress}},
 	}, nil
 }
 
