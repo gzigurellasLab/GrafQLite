@@ -5,10 +5,12 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/cluster"
@@ -143,6 +145,25 @@ func serveRelays(srv *boltserver.Server, options *serveOptions) error {
 	go func() {
 		if err := srv.ServeRelays(listener); err != nil {
 			fmt.Fprintln(os.Stderr, "gql: transactions of other servers:", err)
+		}
+	}()
+	return nil
+}
+
+// serveStatus answers HTTP requests about the cluster, unless the settings
+// forbid it.
+func serveStatus(srv *boltserver.Server) error {
+	if enabled, _ := cypher.SettingAtStartup(cypher.HTTPSetting); !strings.EqualFold(enabled, "true") {
+		return nil
+	}
+	listener, err := net.Listen("tcp", address(cypher.HTTPListenSetting, cypher.DefaultListenSetting, "7474"))
+	if err != nil {
+		return fmt.Errorf("requests about the cluster (see the settings %s and %s): %w", cypher.HTTPSetting, cypher.HTTPListenSetting, err)
+	}
+	status := &http.Server{Handler: srv.ClusterStatusHandler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := status.Serve(listener); err != nil {
+			fmt.Fprintln(os.Stderr, "gql: requests about the cluster:", err)
 		}
 	}()
 	return nil

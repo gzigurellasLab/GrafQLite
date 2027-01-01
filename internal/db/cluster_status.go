@@ -32,6 +32,8 @@ type ClusterView interface {
 	// and tells whether this server has seen it in time. It returns what the
 	// servers that answer say, by their IDs.
 	Confirm(id string, timeout time.Duration) (confirmed bool, members map[string]MemberStatus)
+	// Member describes a copy on this server for the one who watches the cluster.
+	Member(id string) (RaftMember, bool)
 	// PauseCopy stops and continues the changes of a secondary on this server.
 	PauseCopy(id string, pause bool) error
 	// CheckConnection tries a port of another server, and Connections returns
@@ -63,6 +65,51 @@ type CopyState struct {
 	Info    DatabaseInfo `json:"info"`
 	Started time.Time    `json:"started,omitzero"`
 	Failure string       `json:"failure,omitempty"`
+}
+
+// RaftMember is a copy on this server as a member of its group. Servers are
+// named by their IDs.
+type RaftMember struct {
+	Applied           uint64
+	Voters            []string // that answer
+	Leader            string   // "" if there is none
+	Primary, Votes    bool
+	Healthy           bool
+	SinceLeader       time.Duration // the last message
+	HeardLeader       bool          // SinceLeader is known
+	CommandsPerSecond float64
+}
+
+// HostedDatabase is a database with a copy on this server.
+type HostedDatabase struct {
+	Name, ID string
+	Member   RaftMember
+}
+
+// HostedDatabases returns the databases of a cluster that this server has, in
+// the order of their names.
+func (m *Manager) HostedDatabases() []HostedDatabase {
+	if m.cluster == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ids := map[string]string{"system": CatalogCopy}
+	for name, database := range m.topology.Databases {
+		if !m.offline[name] {
+			ids[name] = database.ID
+		}
+	}
+	var hosted []HostedDatabase
+	for _, name := range slices.Sorted(maps.Keys(ids)) {
+		if member, here := m.cluster.raftMember(ids[name]); here {
+			if name == "system" && m.topology.System != nil {
+				ids[name] = m.topology.System.ID
+			}
+			hosted = append(hosted, HostedDatabase{Name: name, ID: ids[name], Member: member})
+		}
+	}
+	return hosted
 }
 
 // CopyState describes an open copy.

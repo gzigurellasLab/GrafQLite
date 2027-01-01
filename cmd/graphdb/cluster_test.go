@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -30,7 +31,7 @@ func TestMain(m *testing.M) {
 type testProcess struct {
 	t       *testing.T
 	root    string
-	ports   [4]string // Bolt, cluster, Raft, and routing
+	ports   [5]string // Bolt, cluster, Raft, routing, and HTTP
 	args    []string
 	command *exec.Cmd
 	output  bytes.Buffer
@@ -66,6 +67,7 @@ func newTestProcesses(t *testing.T, count int, settings ...string) []*testProces
 			"server.cluster.raft.advertised_address=:" + process.ports[2],
 			"server.routing.listen_address=:" + process.ports[3],
 			"server.routing.advertised_address=:" + process.ports[3],
+			"server.http.listen_address=:" + process.ports[4],
 		}, settings...) {
 			process.args = append(process.args, "--setting", setting)
 		}
@@ -160,6 +162,14 @@ func TestServeRootFormsACluster(t *testing.T) {
 		server.waitFor("neo4j", count, int64(1))
 	}
 	servers[0].waitFor("system", `SHOW SERVERS YIELD tags RETURN DISTINCT tags[0] + ' ' + tags[1]`, "local test")
+
+	available := "http://localhost:" + servers[0].ports[4] + "/db/neo4j/cluster/available"
+	if answer, err := http.Get(available); err != nil || answer.StatusCode != http.StatusUnauthorized {
+		t.Errorf("without a user: %v, %v", answer, err)
+	}
+	if answer, err := http.Get(strings.Replace(available, "//", "//neo4j:secret-of-all@", 1)); err != nil || answer.StatusCode != http.StatusOK {
+		t.Errorf("available: %v, %v", answer, err)
+	}
 
 	// The process that takes the writes dies. The others need both votes.
 	servers[0].waitFor("system", `SHOW DATABASE neo4j YIELD currentStatus RETURN currentStatus`, "online", "online", "online")

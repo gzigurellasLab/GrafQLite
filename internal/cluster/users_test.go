@@ -15,6 +15,7 @@ import (
 // password0 for the first server, password1 for the second, and so on.
 func (s *testServers) serveBolt() {
 	s.ports, s.relays = make([]net.Listener, len(s.nodes)), make([]net.Listener, len(s.nodes))
+	s.servers = make([]*boltserver.Server, len(s.nodes))
 	s.prepare = func(i int, node *Node) {
 		server := boltserver.NewServerWithManagerAndAuth(node.Manager(), "test", "neo4j", "password"+string(rune('0'+i)))
 		if s.withoutUsers {
@@ -31,7 +32,7 @@ func (s *testServers) serveBolt() {
 		server.RelayTo(nil, 5*time.Second)
 		go func() { _ = server.Serve(listener) }()
 		go func() { _ = server.ServeRelays(relays) }()
-		s.relays[i] = relays
+		s.relays[i], s.servers[i] = relays, server
 		s.ports[i] = listener
 	}
 	for i := range s.addresses {

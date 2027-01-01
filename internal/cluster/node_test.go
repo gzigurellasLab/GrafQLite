@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
 )
 
 // testServers are servers that can be stopped and started again.
 type testServers struct {
+	servers      []*boltserver.Server
 	balanced     bool // leaders move
 	t            *testing.T
 	roots        []string

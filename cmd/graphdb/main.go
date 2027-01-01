@@ -474,6 +474,9 @@ func cmdServeRoot(args []string) {
 		if err := serveRelays(srv, &options); err != nil {
 			fatal(err)
 		}
+		if err := serveStatus(srv); err != nil {
+			fatal(err)
+		}
 		node.Start()
 	}
 	fmt.Printf("Bolt server listening on %s (database root: %s)\n", ln.Addr(), m.Root())
