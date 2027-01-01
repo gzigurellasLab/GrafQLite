@@ -172,6 +172,8 @@ var conditions = map[string]condition{
 	"22N90": {data, "property type unsupported in constraint", "%s is not supported in property type constraints."},
 	"42N14": {syntax, "invalid use of command", "%s cannot be used together with '%s'."},
 	"42N16": {syntax, "unsupported index or constraint", "Only single %s are supported."},
+	"42N11": {syntax, "graph reference already exists", "A graph reference with the name `%s` already exists."},
+	"42N51": {syntax, "invalid parameter", "Invalid parameter $`%s`."},
 	"42N00": {syntax, "graph reference not found", "A graph reference with the name `%s` was not found. Verify that the spelling is correct."},
 	"42NA5": {syntax, "accessing multiple graphs only supported on composite databases", "Accessing multiple graphs in the same query is only supported on composite databases. Connect to a composite database with the desired constituents."},
 	"42N17": {syntax, "unsupported request", "'%s' is not allowed on the system database."},

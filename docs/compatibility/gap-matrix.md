@@ -5892,9 +5892,13 @@ database/graph selectors as sets for deduplication and revoke, and rejects mixin
 `*` with named selectors (`TestPrivilegeMutationValidationDeduplicationAndRollback`). Database `START`/`STOP` survives restart and is backed by the manager's
 offline catalog. Database lifecycle DDL now accepts `WAIT`, `WAIT n` with
 optional second units, and `NOWAIT` for create/drop standard and composite
-databases, start/stop, and supported ALTER DATABASE changes. Bolt lifecycle
+databases, start/stop, and supported ALTER DATABASE changes. A command whose
+database is missing or exists already fails at once with the code, status and
+text of Neo4j (`TestErrorsOfDatabaseCommands`,
+`TestDatabaseCommandsAfterPendingOnes`). Bolt lifecycle
 commands without a suffix and explicit `NOWAIT` are enqueued asynchronously
-in request order; `WAIT` (300 seconds by default) waits for the operation and
+in request order. When no other command is waiting, they return after at most one
+second, with the error if they failed by then; `WAIT` (300 seconds by default) waits for the operation and
 returns a per-server status row, while timeout returns `Pending` and leaves the
 operation running. Default-language and database-option changes are catalog
 settings: even with `NOWAIT` they are committed, and visible to every session,
@@ -5909,7 +5913,7 @@ it. Statements on other databases and `SHOW DATABASES` do not wait
 (`TestBoltStatementsFollowPendingDatabaseOperations`,
 `TestBoltWritesFollowPendingAccessChange`). `STOP` and `SET TOPOLOGY` stay fully
 asynchronous. `SHOW DATABASES` overlays queued lifecycle states and keeps
-the final asynchronous failure in `statusMessage` until a later lifecycle
+a failure that no client received in `statusMessage` until a later lifecycle
 request replaces it. The lifecycle outcome catalog is durable: failures remain
 visible after restart, while jobs interrupted mid-flight are restored as failed
 with an interruption message (`TestDatabaseLifecycleNowaitErrorRemainsVisibleInShowDatabases`,

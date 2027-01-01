@@ -70,6 +70,7 @@ type databaseLifecycleJob struct {
 	databaseType string
 	requested    string
 	state        string
+	queued       bool // behind another job
 	done         chan struct{}
 	result       *cypher.Result
 	err          error
@@ -131,6 +132,16 @@ func (s *Server) enqueueDatabaseJob(database, databaseType, requested, state str
 	if !setting {
 		previous = append(previous, s.lifecycleTail)
 		s.lifecycleTail = job.done
+	}
+	for _, done := range previous {
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		default:
+			job.queued = true
+		}
 	}
 	if s.lifecycleDatabaseTails == nil {
 		s.lifecycleDatabaseTails = make(map[string]<-chan struct{})
@@ -282,15 +293,28 @@ func (s *Server) executeDatabaseCommand(requester *connState, command *databaseC
 	if command.Wait == nil && !command.NoWait && !fromClient {
 		return &cypher.Result{}, s.changeDatabase(requester, command)
 	}
+	if done, err := command.check(s.expectedKindOfName); err != nil {
+		return nil, err
+	} else if done {
+		if command.Wait == nil {
+			return &cypher.Result{}, nil
+		}
+		ready := make(chan struct{})
+		go func() {
+			s.awaitPendingDatabases(command.name)
+			close(ready)
+		}()
+		return databaseLifecycleWaitResult(requester, endsInTime(ready, *command.Wait)), nil
+	}
 	// The verified bearer is connection-scoped. Capture it before returning
 	// from NOWAIT rather than retaining a mutable connection state pointer.
 	var jobRequester *connState
 	if requester != nil {
 		jobRequester = &connState{remoteBearerToken: requester.remoteBearerToken}
 	}
-	databaseType := "standard"
-	if command.Composite || s.manager.IsCompositeDatabase(command.name) {
-		databaseType = "composite"
+	databaseType := standardDatabase
+	if command.Composite || command.Verb != "CREATE" && s.expectedKindOfName(command.name) == compositeDatabase {
+		databaseType = compositeDatabase
 	}
 	requested, state := databaseJobStates(command.DatabaseCommand)
 	setting := changesOnlySettings(command.DatabaseCommand)
@@ -299,7 +323,7 @@ func (s *Server) executeDatabaseCommand(requester *connState, command *databaseC
 	access := command.Access != ""
 	awaited := access || changesDatabaseAvailability(state)
 	ordered := !setting && (!access || command.HasTopology())
-	job, err := s.enqueueDatabaseJob(command.name, databaseType, requested, state, !ordered, awaited, func() (*cypher.Result, bool, error) {
+	job, err := s.enqueueDatabaseJob(command.name, string(databaseType), requested, state, !ordered, awaited, func() (*cypher.Result, bool, error) {
 		return &cypher.Result{}, true, s.changeDatabase(jobRequester, command)
 	})
 	if err != nil {
@@ -308,36 +332,63 @@ func (s *Server) executeDatabaseCommand(requester *connState, command *databaseC
 	if command.Wait == nil {
 		if setting {
 			<-job.done
-			if job.err != nil {
-				return nil, job.err
+		} else if !job.queued {
+			// Most commands end at once, and nobody would see a later error.
+			select {
+			case <-job.done:
+			case <-time.After(time.Second):
+				return &cypher.Result{}, nil
 			}
+		} else {
+			return &cypher.Result{}, nil
 		}
-		return &cypher.Result{}, nil
+		return &cypher.Result{}, s.jobError(job)
 	}
-	if *command.Wait == 0 {
+	if !endsInTime(job.done, *command.Wait) {
+		return databaseLifecycleWaitResult(requester, false), nil
+	}
+	if err := s.jobError(job); err != nil {
+		return nil, err
+	}
+	return databaseLifecycleWaitResult(requester, true), nil
+}
+
+// endsInTime waits for the end of a job, but no longer than the time limit in
+// seconds.
+func endsInTime(done <-chan struct{}, seconds int64) bool {
+	if seconds == 0 {
 		select {
-		case <-job.done:
-			return completedDatabaseJob(requester, job)
+		case <-done:
+			return true
 		default:
-			return databaseLifecycleWaitResult(requester, false), nil
+			return false
 		}
 	}
-	limit := time.Duration(min(*command.Wait, int64(math.MaxInt64/time.Second))) * time.Second
-	timer := time.NewTimer(limit)
+	timer := time.NewTimer(time.Duration(min(seconds, int64(math.MaxInt64/time.Second))) * time.Second)
 	defer timer.Stop()
 	select {
-	case <-job.done:
-		return completedDatabaseJob(requester, job)
+	case <-done:
+		return true
 	case <-timer.C:
-		return databaseLifecycleWaitResult(requester, false), nil
+		return false
 	}
 }
 
-func completedDatabaseJob(requester *connState, job *databaseLifecycleJob) (*cypher.Result, error) {
-	if job.err != nil {
-		return nil, job.err
+// jobError returns the error of a command that has ended. SHOW DATABASES shows
+// only the errors that no client got.
+func (s *Server) jobError(job *databaseLifecycleJob) error {
+	if job.err == nil {
+		return nil
 	}
-	return databaseLifecycleWaitResult(requester, true), nil
+	s.lifecycleMu.Lock()
+	if s.lifecycleStates[job.database].jobID == job.id {
+		delete(s.lifecycleStates, job.database)
+	}
+	s.lifecycleMu.Unlock()
+	if err := s.manager.FinishDatabaseLifecycleStatus(job.database, job.id, ""); err != nil {
+		return fmt.Errorf("%w; %v", job.err, err)
+	}
+	return job.err
 }
 
 func databaseLifecycleWaitResult(requester *connState, success bool) *cypher.Result {

@@ -308,16 +308,13 @@ func TestDatabaseLifecycleNowaitErrorRemainsVisibleInShowDatabases(t *testing.T)
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	if err := manager.Create("existing"); err != nil {
-		t.Fatal(err)
-	}
 	server := NewServerWithManager(manager, "graphdb test")
 	release := make(chan struct{})
 	server.enqueueDatabaseLifecycle("", "", "", "", func() (*cypher.Result, bool, error) {
 		<-release
 		return &cypher.Result{}, true, nil
 	})
-	result, handled, err := server.executeAdminQuery("CREATE DATABASE existing NOWAIT")
+	result, handled, err := server.executeAdminQuery("CREATE DATABASE broken OPTIONS {seedURI: '/no/such/file'} NOWAIT")
 	if err != nil || !handled || result == nil {
 		t.Fatalf("CREATE DATABASE NOWAIT returned result=%#v handled=%v err=%v", result, handled, err)
 	}
@@ -325,7 +322,7 @@ func TestDatabaseLifecycleNowaitErrorRemainsVisibleInShowDatabases(t *testing.T)
 	if err != nil || !handled {
 		t.Fatalf("SHOW DATABASES while job is queued: handled=%v err=%v", handled, err)
 	}
-	if row := lifecycleDatabaseRow(t, pending, "existing"); row[8] != "creating" || row[9] != "lifecycle operation is queued or running" {
+	if row := lifecycleDatabaseRow(t, pending, "broken"); row[8] != "creating" || row[9] != "lifecycle operation is queued or running" {
 		t.Fatalf("queued lifecycle status = %#v", row)
 	}
 	close(release)
@@ -341,8 +338,8 @@ func TestDatabaseLifecycleNowaitErrorRemainsVisibleInShowDatabases(t *testing.T)
 	if err != nil || !handled {
 		t.Fatalf("SHOW DATABASES after failed job: handled=%v err=%v", handled, err)
 	}
-	row := lifecycleDatabaseRow(t, failed, "existing")
-	if row[8] != "failed" || !strings.Contains(row[9].(string), "already exists") {
+	row := lifecycleDatabaseRow(t, failed, "broken")
+	if row[8] != "failed" || !strings.Contains(row[9].(string), "no such file") {
 		t.Fatalf("failed lifecycle error was not exposed in SHOW DATABASES: %#v", row)
 	}
 }
@@ -353,13 +350,16 @@ func TestDatabaseLifecycleFailureSurvivesManagerAndServerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Create("existing"); err != nil {
-		t.Fatal(err)
-	}
 	server := NewServerWithManager(manager, "graphdb test")
-	if _, handled, err := server.executeAdminQuery("CREATE DATABASE existing NOWAIT"); err != nil || !handled {
-		t.Fatalf("CREATE DATABASE existing NOWAIT: handled=%v err=%v", handled, err)
+	release := make(chan struct{})
+	server.enqueueDatabaseLifecycle("", "", "", "", func() (*cypher.Result, bool, error) {
+		<-release
+		return &cypher.Result{}, true, nil
+	})
+	if _, handled, err := server.executeAdminQuery("CREATE DATABASE broken OPTIONS {seedURI: '/no/such/file'} NOWAIT"); err != nil || !handled {
+		t.Fatalf("CREATE DATABASE NOWAIT: handled=%v err=%v", handled, err)
 	}
+	close(release)
 	server.lifecycleMu.Lock()
 	last := server.lifecycleTail
 	server.lifecycleMu.Unlock()
@@ -382,8 +382,8 @@ func TestDatabaseLifecycleFailureSurvivesManagerAndServerRestart(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("SHOW DATABASES after restart: handled=%v err=%v", handled, err)
 	}
-	row := lifecycleDatabaseRow(t, result, "existing")
-	if row[8] != "failed" || !strings.Contains(row[9].(string), "already exists") {
+	row := lifecycleDatabaseRow(t, result, "broken")
+	if row[8] != "failed" || !strings.Contains(row[9].(string), "no such file") {
 		t.Fatalf("persisted lifecycle failure not visible after restart: %#v", row)
 	}
 }

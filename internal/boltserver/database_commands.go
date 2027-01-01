@@ -99,17 +99,17 @@ func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error 
 	if s.manager == nil {
 		return fmt.Errorf("database administration requires a catalog server")
 	}
+	if c.Verb != "CREATE" && !s.manager.Exists(c.name) && s.manager.HasDatabase(c.name) {
+		c.name = s.manager.CanonicalName(c.name) // the other name of the default database
+	}
+	if done, err := c.check(s.kindOfName); done || err != nil {
+		return err
+	}
 	switch c.Verb {
 	case "CREATE":
-		if c.Conditional && s.manager.Exists(c.name) {
-			return nil
-		}
 		return s.createDatabase(c)
 	case "DROP":
-		if c.Conditional && !s.manager.Exists(c.name) {
-			return nil
-		}
-		if c.Composite {
+		if s.manager.IsCompositeDatabase(c.name) {
 			return s.manager.DropComposite(c.name, c.Cascade)
 		}
 		return s.manager.DropWithOptions(c.name, c.Cascade, c.Data)
@@ -117,9 +117,6 @@ func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error 
 		return s.manager.Start(c.name, requesterBearerToken(requester))
 	case "STOP":
 		return s.manager.Stop(c.name, requesterBearerToken(requester))
-	}
-	if c.Conditional && !s.manager.Exists(c.name) {
-		return nil
 	}
 	return s.alterDatabase(c)
 }
