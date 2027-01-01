@@ -11,8 +11,8 @@ import (
 // grouped by domain in functions.go; keeping dispatch separate makes call evaluation easy to inspect independently.
 func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 	name := call.Name
-	if strings.EqualFold(name, "abac.native.user_tags") || strings.EqualFold(name, "abac.plugin.user_tags") || strings.EqualFold(name, "abac.oidc.user_attribute") {
-		return nil, fmt.Errorf("cypher: %s() is only available in authentication-rule conditions", name)
+	if readsUserAttributes(name) {
+		return userAttribute(r, c, call)
 	}
 	boostedUserFunction := userFunctionBoosted(c, name)
 	_, userFunction := lookupUserFunction(name)

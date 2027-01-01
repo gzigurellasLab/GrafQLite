@@ -6002,7 +6002,8 @@ graphs, roles, users and CIDR ranges (`TestParsePrivilegeCommand`,
 `TestPrivilegeCommandsWithParameters`); a `REVOKE` about a role or
 a database that does not exist is a notification in Cypher 5 and an error in
 Cypher 25 (`TestErrorsOfPrivilegeCommands`). Commands on auth rules are read by
-the parser too (`TestParseAuthRuleCommand`, `TestErrorsOfAuthRuleCommands`).
+the parser too (`TestParseAuthRuleCommand`, `TestErrorsOfAuthRuleCommands`), and their
+conditions are checked as expressions (`TestCheckAuthRuleCondition`).
 
 `dbms.cluster.uncordonServer(server)` now provides the deprecated Cypher 5
 procedure path for returning a cordoned server to `Enabled`, retaining its

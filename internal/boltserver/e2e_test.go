@@ -9510,7 +9510,7 @@ func TestNativeAuthRulesOverBolt(t *testing.T) {
 	if err != nil || ruleAfterAlterRecord.Values[0] != "true AND 1" {
 		t.Fatalf("ALTER AUTH RULE did not store deferred condition: record=%#v err=%v", ruleAfterAlterRecord, err)
 	}
-	if authRuleMatchesContext(AuthRule{Condition: "true AND 1", Enabled: true}, nil, nil) {
+	if authRuleMatches(AuthRule{Condition: "true AND 1", Enabled: true}, nil) {
 		t.Fatal("non-boolean auth-rule condition did not fail closed")
 	}
 	invalidRuleDrop, err := adminSession.Run("DROP AUTH RULE invalid_boolean", nil)

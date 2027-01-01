@@ -23,7 +23,11 @@ func (s *Server) changeAuthRules(command *cypher.AuthRuleCommand, params cypher.
 		return nil, err
 	}
 	if command.Condition != "" {
-		if err := validateAuthRuleCondition(command.Condition); err != nil {
+		condition, err := cypher.ParseAuthRuleCondition(command.Condition)
+		if err == nil {
+			err = condition.Check()
+		}
+		if err != nil {
 			return nil, err
 		}
 	}

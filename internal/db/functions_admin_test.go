@@ -59,7 +59,7 @@ func TestShowAuthContextFunctionsCatalogWithoutGeneralExecution(t *testing.T) {
 		`CYPHER 25 RETURN abac.plugin.user_tags()`,
 		`CYPHER 25 RETURN abac.oidc.user_attribute('department')`,
 	} {
-		if _, err := d.Query(query); err == nil || !strings.Contains(err.Error(), "only available in authentication-rule conditions") {
+		if _, err := d.Query(query); err == nil || !strings.Contains(err.Error(), "Unknown function") {
 			t.Errorf("security-only function query %q error = %v", query, err)
 		}
 	}
