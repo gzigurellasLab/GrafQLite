@@ -96,6 +96,10 @@ workflow.
 
 [Serving databases](serving.md) has more about them.
 
+`serve-root` starts although a database cannot be opened, for example because
+its file is damaged. It prints the reason, and `SHOW DATABASES` has it in
+`currentStatus` and `statusMessage`. `START DATABASE` tries again.
+
 ## Storage paths and conversion
 
 The database path suffix selects the storage format when it is opened:
