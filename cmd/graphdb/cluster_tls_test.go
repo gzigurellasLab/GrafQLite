@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -213,10 +214,30 @@ func TestEncryptedCluster(t *testing.T) {
 	authority := newTestAuthority(t)
 	servers := newTestProcesses(t, 3, "initial.dbms.default_primaries_count=3", "dbms.ssl.policy.cluster.enabled=true",
 		"dbms.routing.default_router=SERVER", "dbms.routing.client_side.enforce_for_domains=*.0.0.1")
+	var directoryOfFirst string
 	for i, server := range servers {
-		server.args = append(server.args, "--setting", "dbms.ssl.policy.cluster.base_directory="+authority.directory(int64(i+1), "localhost"))
+		directory := authority.directory(int64(i+1), "localhost")
+		server.args = append(server.args, "--setting", "dbms.ssl.policy.cluster.base_directory="+directory)
+		if i == 0 {
+			directoryOfFirst = directory
+			server.args = append(server.args, "--setting", "server.http.enabled=false", "--setting", "server.https.enabled=true",
+				"--setting", "server.https.listen_address=:"+server.ports[4], "--setting", "server.https.advertised_address=:"+server.ports[4],
+				"--setting", "dbms.ssl.policy.https.enabled=true", "--setting", "dbms.ssl.policy.https.base_directory="+directory)
+		}
 		server.start()
 	}
+	checkHTTPS(t, servers[0], authority, 1)
+	// A new certificate for the same directory.
+	if err := os.CopyFS(filepath.Join(directoryOfFirst, "new"), os.DirFS(authority.directory(10, "localhost"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"private.key", "public.crt"} {
+		if err := os.Rename(filepath.Join(directoryOfFirst, "new", name), filepath.Join(directoryOfFirst, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	servers[0].run("bolt", "system", `CALL dbms.security.reloadTLS()`)
+	checkHTTPS(t, servers[0], authority, 10)
 	servers[0].run("neo4j", "neo4j", `CREATE (:Movie)`)
 	for _, server := range servers {
 		server.waitFor("neo4j", `MATCH (m:Movie) RETURN count(m)`, int64(1))
@@ -265,7 +286,7 @@ func TestEncryptedCluster(t *testing.T) {
 		_ = driver.Close(ctx)
 	}
 	// Nobody without a certificate gets an answer.
-	for _, port := range servers[0].ports[1:] {
+	for _, port := range servers[0].ports[1:4] { // those for other servers
 		connection, err := tls.Dial("tcp", "localhost:"+port, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec // a client that does not care
 		if err != nil {
 			continue
@@ -276,4 +297,31 @@ func TestEncryptedCluster(t *testing.T) {
 		}
 		_ = connection.Close()
 	}
+}
+
+// checkHTTPS asks a server over HTTPS. The number is that of its certificate.
+func checkHTTPS(t *testing.T, server *testProcess, authority *testAuthority, serial int64) {
+	t.Helper()
+	address := "localhost:" + server.ports[4]
+	server.waitFor("system", `SHOW SERVERS YIELD httpAddress, httpsAddress WHERE httpAddress IS NULL RETURN httpsAddress`, address)
+	roots := x509.NewCertPool()
+	roots.AddCert(authority.certificate)
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
+	request, err := http.NewRequest(http.MethodGet, "https://"+address+"/db/system/cluster/available", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.SetBasicAuth("neo4j", "secret-of-all")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Errorf("the server answers %s", response.Status)
+	}
+	if got := response.TLS.PeerCertificates[0].SerialNumber; got.Int64() != serial {
+		t.Errorf("the server has certificate %v, want %d", got, serial)
+	}
+	client.CloseIdleConnections()
 }

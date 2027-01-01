@@ -25,12 +25,15 @@ type clusterPolicy struct {
 	clientAuth                         string // REQUIRE, OPTIONAL, or NONE
 	verifyHost, trustAll               bool
 	versions, ciphers                  []string
+	forClients                         bool // no server uses it to connect to another one
 }
 
-// clusterPolicyOfSettings returns nil if the connections are not encrypted.
-func clusterPolicyOfSettings() *clusterPolicy {
+// clusterPolicyOfSettings returns the policy for a kind of connections, such as
+// cluster, or nil if they are not encrypted.
+func clusterPolicyOfSettings(kind string) *clusterPolicy {
+	prefix := cypher.PolicySettings(kind)
 	text := func(name string) string {
-		value, _ := cypher.SettingAtStartup(cypher.ClusterPolicySettings + name)
+		value, _ := cypher.SettingAtStartup(prefix + name)
 		return value
 	}
 	isTrue := func(name string) bool { return strings.EqualFold(text(name), "true") }
@@ -38,11 +41,12 @@ func clusterPolicyOfSettings() *clusterPolicy {
 		return nil
 	}
 	return &clusterPolicy{
-		directory: text("base_directory"), privateKey: text("private_key"), certificate: text("public_certificate"),
+		forClients: kind != "cluster",
+		directory:  text("base_directory"), privateKey: text("private_key"), certificate: text("public_certificate"),
 		trusted: text("trusted_dir"), revoked: text("revoked_dir"), clientAuth: strings.ToUpper(text("client_auth")),
 		verifyHost: isTrue("verify_hostname"), trustAll: isTrue("trust_all"),
-		versions: cypher.SettingList(cypher.ClusterPolicySettings + "tls_versions"),
-		ciphers:  cypher.SettingList(cypher.ClusterPolicySettings + "ciphers"),
+		versions: cypher.SettingList(prefix + "tls_versions"),
+		ciphers:  cypher.SettingList(prefix + "ciphers"),
 	}
 }
 
@@ -80,6 +84,9 @@ func (p clusterPolicy) open() (*tls.Config, func() error, error) {
 		if p.clientAuth == "REQUIRE" {
 			config.ClientAuth = tls.RequireAnyClientCert
 		}
+		return config, reload, nil
+	}
+	if _, err := os.Stat(p.path(p.trusted)); p.forClients && p.clientAuth != "REQUIRE" && errors.Is(err, os.ErrNotExist) {
 		return config, reload, nil
 	}
 	roots, err := readTrusted(p.path(p.trusted))

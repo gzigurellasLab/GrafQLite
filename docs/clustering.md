@@ -170,8 +170,13 @@ and a password, unless `dbms.security.cluster_status_auth_enabled=false`:
 | `/db/films/cluster/available` | every server with a copy |
 
 The other servers answer 404. `/db/films/cluster/status` and
-`/dbms/cluster/status` return the state of the copies as JSON. The answers are
-not encrypted.
+`/dbms/cluster/status` return the state of the copies as JSON.
+
+With `server.https.enabled=true`, a server answers the same requests on port 7473
+with HTTPS. It needs `dbms.ssl.policy.https.enabled=true`, and a key and a
+certificate in `dbms.ssl.policy.https.base_directory`, as
+[above](#encrypt-the-connections). Then `server.http.enabled=false` switches off
+the answers without encryption.
 
 ```cypher
 CALL dbms.cluster.statusCheck(['films']);       // can the database take writes?
@@ -272,17 +277,6 @@ which says from which servers clients read.
 | `server.bolt.advertised_address` | `:7687` | the address at which clients find the server in a cluster |
 | `server.default_listen_address` | `localhost` | the host in the addresses at which the server waits, if they name none. 0.0.0.0 stands for all networks of the machine |
 | `server.default_advertised_address` | `localhost` | the host in the addresses that the server tells others, if they name none |
-| `dbms.ssl.policy.cluster.enabled` | `false` | whether the servers of a cluster encrypt their connections, and show each other their certificates |
-| `dbms.ssl.policy.cluster.base_directory` | `certificates/cluster` | the directory of the files that the other settings of the policy name |
-| `dbms.ssl.policy.cluster.private_key` | `private.key` | the file with the private key of the server, without a password |
-| `dbms.ssl.policy.cluster.public_certificate` | `public.crt` | the file with the certificate of the server |
-| `dbms.ssl.policy.cluster.trusted_dir` | `trusted` | the directory of the certificates that the server trusts. Who has a key for one of them, or for one that they signed, can read and change all databases |
-| `dbms.ssl.policy.cluster.revoked_dir` | `revoked` | the directory of lists of revoked certificates. It need not exist |
-| `dbms.ssl.policy.cluster.client_auth` | `REQUIRE` | whether a server that connects to this one must show its certificate. With another value than REQUIRE, everybody can connect |
-| `dbms.ssl.policy.cluster.verify_hostname` | `true` | whether the certificate of another server must have its name |
-| `dbms.ssl.policy.cluster.trust_all` | `false` | whether the server accepts every certificate. Only for finding problems |
-| `dbms.ssl.policy.cluster.tls_versions` | `TLSv1.2,TLSv1.3` | the versions of TLS that the server uses |
-| `dbms.ssl.policy.cluster.ciphers` |  | the cipher suites for TLSv1.2. Without a value, and for TLSv1.3, all safe ones |
 | `dbms.kubernetes.address` | `kubernetes.default.svc:443` | the address of the API of Kubernetes |
 | `dbms.kubernetes.ca_crt` | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | the file with the certificate of the authority of the API of Kubernetes |
 | `dbms.kubernetes.token` | `/var/run/secrets/kubernetes.io/serviceaccount/token` | the file with the token for the API of Kubernetes. Its account needs the permission to list services |
@@ -292,6 +286,10 @@ which says from which servers clients read.
 | `dbms.kubernetes.discovery.service_port_name` | `transaction` | the name of the cluster port in the services |
 | `server.http.enabled` | `true` | whether a server of a cluster answers HTTP requests about the cluster, such as those of load balancers |
 | `server.http.listen_address` | `:7474` | the address at which a server of a cluster waits for HTTP requests |
+| `server.http.advertised_address` | `:7474` | the address for HTTP requests that SHOW SERVERS has |
+| `server.https.enabled` | `false` | whether a server of a cluster answers the same requests over HTTPS |
+| `server.https.listen_address` | `:7473` | the address at which a server of a cluster waits for HTTPS requests |
+| `server.https.advertised_address` | `:7473` | the address for HTTPS requests that SHOW SERVERS has |
 | `dbms.security.cluster_status_auth_enabled` | `true` | whether the HTTP requests about a cluster need a user and a password |
 | `db.cluster.backup.pull_interval` | `1m` | how often a replica of a database in another cluster looks for newer archives in its folder |
 | `db.cluster.catchup.pull_interval` | `1s` | how often a replica of a database in another cluster asks for changes |
@@ -304,6 +302,28 @@ which says from which servers clients read.
 | `initial.server.mode_constraint` | `NONE` | whether the server only gets primaries or only secondaries, from when it joins a cluster |
 | `initial.server.allowed_databases` |  | the only databases that the server gets, from when it joins a cluster. Names can have the wildcards * and ? |
 | `initial.server.denied_databases` |  | the databases that the server does not get, from when it joins a cluster. Names can have the wildcards * and ? |
+| `dbms.ssl.policy.cluster.enabled` | `false` | whether the servers of a cluster encrypt their connections, and show each other their certificates |
+| `dbms.ssl.policy.cluster.base_directory` | `certificates/cluster` | the directory of the files that the other settings of the policy name |
+| `dbms.ssl.policy.cluster.private_key` | `private.key` | the file with the private key of the server, without a password |
+| `dbms.ssl.policy.cluster.public_certificate` | `public.crt` | the file with the certificate of the server |
+| `dbms.ssl.policy.cluster.trusted_dir` | `trusted` | the directory of the certificates that the server trusts. Who has a key for one of them, or for one that they signed, can read and change all databases |
+| `dbms.ssl.policy.cluster.revoked_dir` | `revoked` | the directory of lists of revoked certificates. It need not exist |
+| `dbms.ssl.policy.cluster.client_auth` | `REQUIRE` | whether a server that connects to this one must show its certificate. With another value than REQUIRE, everybody can connect |
+| `dbms.ssl.policy.cluster.verify_hostname` | `true` | whether the certificate of another server must have its name |
+| `dbms.ssl.policy.cluster.trust_all` | `false` | whether the server accepts every certificate. Only for finding problems |
+| `dbms.ssl.policy.cluster.tls_versions` | `TLSv1.2,TLSv1.3` | the versions of TLS that the server uses |
+| `dbms.ssl.policy.cluster.ciphers` |  | the cipher suites for TLSv1.2. Without a value, and for TLSv1.3, all safe ones |
+| `dbms.ssl.policy.https.enabled` | `false` | whether the server has a certificate for HTTPS. server.https.enabled needs it |
+| `dbms.ssl.policy.https.base_directory` | `certificates/https` | the directory of the files that the other settings of the policy name |
+| `dbms.ssl.policy.https.private_key` | `private.key` | the file with the private key of the server, without a password |
+| `dbms.ssl.policy.https.public_certificate` | `public.crt` | the file with the certificate of the server |
+| `dbms.ssl.policy.https.trusted_dir` | `trusted` | the directory of the certificates that the server trusts when clients show theirs. It need not exist unless they have to |
+| `dbms.ssl.policy.https.revoked_dir` | `revoked` | the directory of lists of revoked certificates. It need not exist |
+| `dbms.ssl.policy.https.client_auth` | `OPTIONAL` | whether clients must show a certificate, in addition to their user and password |
+| `dbms.ssl.policy.https.verify_hostname` | `true` | whether the certificate of another server must have its name |
+| `dbms.ssl.policy.https.trust_all` | `false` | whether the server accepts every certificate. Only for finding problems |
+| `dbms.ssl.policy.https.tls_versions` | `TLSv1.2,TLSv1.3` | the versions of TLS that the server uses |
+| `dbms.ssl.policy.https.ciphers` |  | the cipher suites for TLSv1.2. Without a value, and for TLSv1.3, all safe ones |
 | `dbms.routing.default_router` | `CLIENT` | who finds the server for a query in a cluster: the driver of a client, or the server that the client has chosen |
 | `dbms.routing.client_side.enforce_for_domains` |  | the names of the server, separated by commas, for which the driver finds the server for a query even if dbms.routing.default_router is SERVER. A * stands for any characters |
 | `dbms.routing.load_balancing.shuffle_enabled` | `true` | whether each routing table of a cluster has its servers in another order |

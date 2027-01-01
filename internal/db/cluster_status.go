@@ -387,7 +387,7 @@ func (m *Manager) showClusterServersLocked() *cypher.Result {
 			health, hosting = "Unavailable", nil
 		}
 		row := []any{
-			server.ID, server.Name, nullableString(server.Address), nil, nil, m.serverStateLocked(server), health, anyValues(hosting), anyValues(requested),
+			server.ID, server.Name, nullableString(server.Address), nullableString(server.HTTPAddress), nullableString(server.HTTPSAddress), m.serverStateLocked(server), health, anyValues(hosting), anyValues(requested),
 			anyValues(server.Tags), anyValues(server.AllowedDatabases), anyValues(server.DeniedDatabases), server.ModeConstraint, nullableString(server.Version),
 		}
 		result.Rows = append(result.Rows, row)

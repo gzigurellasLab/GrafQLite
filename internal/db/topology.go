@@ -51,6 +51,10 @@ type ManagedServer struct {
 	RaftAddress    string `json:"raftAddress,omitempty"`
 	RoutingAddress string `json:"routingAddress,omitempty"`
 	Version        string `json:"version,omitempty"`
+
+	// Where load balancers ask it about the cluster.
+	HTTPAddress  string `json:"httpAddress,omitempty"`
+	HTTPSAddress string `json:"httpsAddress,omitempty"`
 }
 
 type topologyCatalog struct {
