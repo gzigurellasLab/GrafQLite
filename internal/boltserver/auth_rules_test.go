@@ -184,25 +184,6 @@ func TestFindAuthRuleEnabledClauseSkipsNestedAndAdjacentDecoys(t *testing.T) {
 
 func TestAuthRuleParsingAndEvaluationEdgeCases(t *testing.T) {
 	for _, tc := range []struct {
-		expression string
-		want       []string
-		wantErr    bool
-	}{
-		{expression: "'finance'", want: []string{"finance"}},
-		{expression: "['finance', 'finance', 'audit']", want: []string{"finance", "audit"}},
-		{expression: "$tags", want: []string{"finance", "audit"}},
-		{expression: "1", wantErr: true},
-		{expression: "['finance', 1]", wantErr: true},
-		{expression: "unknown(", wantErr: true},
-	} {
-		params := cypher.Params{"tags": []any{"finance", "audit"}}
-		got, err := evaluateUserTags(tc.expression, params)
-		if (err != nil) != tc.wantErr || (!tc.wantErr && !reflect.DeepEqual(got, tc.want)) {
-			t.Errorf("evaluateUserTags(%q) = %#v, %v; want %#v, err=%v", tc.expression, got, err, tc.want, tc.wantErr)
-		}
-	}
-
-	for _, tc := range []struct {
 		input string
 		want  bool
 	}{
@@ -248,13 +229,6 @@ func TestAuthRuleParsingAndEvaluationEdgeCases(t *testing.T) {
 	quoted := "\"escaped\\\" quote\" + 'doubled''quote' + `escaped``identifier`"
 	if got := replaceCypherCallsOutsideLiterals(quoted+" isEmpty(x)", regexp.MustCompile(`(?i)isEmpty\s*\([^)]*\)`), func(string) string { return "replacement" }); !strings.Contains(got, "replacement") || strings.Contains(got, `"replacement"`) {
 		t.Errorf("replaceCypherCallsOutsideLiterals corrupted literals or skipped call: %q", got)
-	}
-
-	if ops, err := parseUserTagOperations("REMOVE ALL TAGS; SET TAGS ['finance']"); err == nil || ops != nil {
-		t.Fatalf("REMOVE ALL TAGS with a value accepted subsequent operation: %#v, %v", ops, err)
-	}
-	if next := findNextUserTagOperation(`['REMOVE TAGS', "ADD TAG x"] ADD TAGS ['audit']`, 0); next < 0 {
-		t.Fatal("tag operation scanner did not find the operation after quoted decoys")
 	}
 }
 
@@ -544,11 +518,6 @@ func TestUserTagMutationVariantsPersist(t *testing.T) {
 	if !user.Suspended || !reflect.DeepEqual(user.Tags, []string{"combined"}) {
 		t.Fatalf("combined status and tag update = suspended:%v tags:%#v", user.Suspended, user.Tags)
 	}
-	combined, err := parseAlterUserOptions("REMOVE TAGS 'combined' ADD TAGS coalesce($tags, []) SET STATUS ACTIVE", nil)
-	if err != nil || len(combined.tagOperations) != 2 || combined.tagOperations[0].expression != "'combined'" || combined.tagOperations[1].expression != "coalesce($tags, [])" || combined.suspended == nil {
-		cleaned, operations, extractErr := extractAlterUserTagOperations("REMOVE TAGS 'combined' ADD TAGS coalesce($tags, []) SET STATUS ACTIVE")
-		t.Fatalf("parse combined ALTER USER options = %#v err=%v; extracted=%q ops=%#v extractErr=%v", combined, err, cleaned, operations, extractErr)
-	}
 	run("ALTER USER alice REMOVE TAGS 'combined' ADD TAGS coalesce($tags, []) SET STATUS ACTIVE", cypher.Params{"tags": []any{"from-parameter"}})
 	user, _ = server.lookupUser("alice")
 	if user.Suspended || !reflect.DeepEqual(user.Tags, []string{"from-parameter"}) {
@@ -655,21 +624,6 @@ func TestCombinedAlterUserTagsRequireMetadataAndStatusPrivileges(t *testing.T) {
 	server.rolePrivileges["tag_editor"] = append(server.rolePrivileges["tag_editor"], Privilege{Effect: "DENY", Scope: "DBMS", Action: "SET USER METADATA"})
 	if err := server.authorizeQuery(requester, query); err == nil {
 		t.Fatal("DENY SET USER METADATA did not block combined update")
-	}
-}
-
-func TestParseUserTagOperationsPreservesNestedAndQuotedText(t *testing.T) {
-	operations, err := parseUserTagOperations(`SET TAGS ['ADD TAGS', toLower('REMOVE TAGS')] ADD TAGS coalesce($tags, []) REMOVE ALL TAGS`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(operations) != 3 || operations[0].kind != "SET" || operations[1].kind != "ADD" || operations[2].kind != "REMOVE ALL" || operations[0].expression != `['ADD TAGS', toLower('REMOVE TAGS')]` || operations[1].expression != `coalesce($tags, [])` {
-		t.Fatalf("parsed operations = %#v", operations)
-	}
-	for _, invalid := range []string{"SET TAGS", "SET TAGS ['x'] ADD TAGS", "REMOVE ALL TAGS 'x'"} {
-		if _, err := parseUserTagOperations(invalid); err == nil {
-			t.Errorf("invalid operations parsed: %q", invalid)
-		}
 	}
 }
 
@@ -817,35 +771,23 @@ func TestUserTagsInvalidInputAndPersistenceRollback(t *testing.T) {
 		users:     map[string]User{"alice": {Tags: []string{"finance"}}},
 		usersPath: filepath.Join(t.TempDir(), "missing", "auth.json"),
 	}
-	for _, expression := range []string{"", "42", "['finance', 1]", "unsupported(value)"} {
-		if _, _, err := server.changeUserTags("alice", "SET", expression, nil); err == nil {
-			t.Errorf("invalid user tag expression accepted: %q", expression)
+	change := func(query string) error {
+		_, _, err := server.executeAdminQueryWithParams(&connState{principal: "admin"}, query, nil)
+		return err
+	}
+	for _, tags := range []string{"", "42", "''", "['finance', 1]", "['']", "unsupported(value)", "unknown("} {
+		if err := change("ALTER USER alice SET TAGS " + tags); err == nil {
+			t.Errorf("invalid user tags accepted: %q", tags)
 		}
 	}
-	if _, _, err := server.changeUserTags("alice", "SET", "'new'", nil); err == nil {
+	if err := change("ALTER USER alice SET TAGS 'new'"); err == nil {
 		t.Fatal("user-tag persistence failure was ignored")
 	}
 	if !reflect.DeepEqual(server.users["alice"].Tags, []string{"finance"}) {
 		t.Fatalf("failed SET TAGS changed in-memory tags: %#v", server.users["alice"].Tags)
 	}
-	if _, _, err := server.changeUserTags("missing", "REMOVE ALL", "", nil); err == nil {
-		t.Fatal("SET TAGS accepted an unknown user")
-	}
-	if _, _, err := server.changeUserTags("alice", "UNSUPPORTED", "'new'", nil); err == nil {
-		t.Fatal("unknown user-tag operation was accepted")
-	}
-	for _, value := range []any{nil, 1, []any{"ok", 2}} {
-		if _, err := userTagValues(value); err == nil {
-			t.Errorf("non-string tag value accepted: %#v", value)
-		}
-	}
-	for _, value := range []any{"one", []string{"one", "two"}, []any{"one", "one"}} {
-		if _, err := userTagValues(value); err != nil {
-			t.Errorf("valid user tag value rejected: %#v: %v", value, err)
-		}
-	}
-	if got := removeStrings([]string{"one"}, []string{"one"}); got != nil {
-		t.Fatalf("removing all individual tags should return nil, got %#v", got)
+	if err := change("ALTER USER missing REMOVE ALL TAGS"); err == nil {
+		t.Fatal("REMOVE ALL TAGS accepted an unknown user")
 	}
 }
 

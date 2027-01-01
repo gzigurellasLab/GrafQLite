@@ -60,12 +60,10 @@ func administrationCommand(query string) (string, bool) {
 	if command, err := cypher.ParseShowAccess(text); command != nil || err != nil {
 		return text, true
 	}
-	for _, re := range []*regexp.Regexp{adminQueryRE, alterCurrentUserRE} {
-		if re.MatchString(text) {
-			return text, true
-		}
+	if command, err := cypher.ParseUserCommand(text); command != nil || err != nil {
+		return text, true
 	}
-	return "", false
+	return text, adminQueryRE.MatchString(text)
 }
 
 func transactionTypeError(next, previous string) error {

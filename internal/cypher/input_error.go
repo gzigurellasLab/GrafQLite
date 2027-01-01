@@ -219,6 +219,8 @@ func (p *parser) expectedRank(word string) int {
 		return -1
 	case word == "a parameter":
 		return 1
+	case word == "a string", word == "an identifier":
+		return 2
 	case word == "'FOREACH'" && p.cypherVersion != "25":
 		return 2
 	case strings.HasPrefix(word, "'"):

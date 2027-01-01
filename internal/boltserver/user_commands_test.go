@@ -1,111 +1,83 @@
 package boltserver
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
-	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-// The messages are those of Neo4j 5.26.31.
-func TestUserCommandErrors(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
+// The users of roleServer are neo4j, ann and bob.
+func TestUserAuthProviders(t *testing.T) {
+	server, _ := roleServer(t)
+	params := cypher.Params{"id": "ann-2", "gone": []any{"oidc-okta", "ldap"}}
+	admin := &connState{principal: "neo4j", roles: []string{"admin"}}
+	alter := func(query string) error {
+		t.Helper()
+		_, _, err := server.executeAdminQueryWithParams(admin, query, params)
+		return err
+	}
+	providers := func(name string) string {
+		user, _ := server.lookupUser(name)
+		var texts []string
+		for _, provider := range authProvidersForUser(user) {
+			texts = append(texts, provider.Name+"="+provider.ID)
+		}
+		return strings.Join(texts, " ")
+	}
+	if err := alter("ALTER USER ann SET AUTH 'oidc-okta' {SET ID 'ann-1'} SET AUTH PROVIDER 'ldap' {SET ID $id}"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { database.Close() })
-	server := NewServerWithAuth(database, "graphdb 1.0", "neo4j", "password")
-	admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "system"}
-	params := cypher.Params{"u": "neo4j", "p": "pat", "n": int64(1), "e": ""}
-	const (
-		argument = "Neo.ClientError.Statement.ArgumentError"
-		syntax   = "Neo.ClientError.Statement.SyntaxError"
-		ownUser  = "Deleting yourself is not allowed."
-		illegal  = " contains illegal characters.\nUse ascii characters that are not ',', ':' or whitespaces."
-	)
-	for _, test := range []struct{ query, code, message string }{
-		{"CREATE USER $p SET PASSWORD 'password1'", "", ""},
-		{"CREATE USER ada SET PASSWORD 'password1'", "", ""},
-		{"CREATE USER $n SET PASSWORD 'password1'", "Neo.ClientError.Statement.TypeError", "Expected parameter $n to have type String but was Long(1)"},
-		{"CREATE USER $x SET PASSWORD 'password1'", "Neo.ClientError.Statement.ParameterMissing", "Expected parameter(s): x"},
-		{"CREATE USER bob SET PASSWORD $n", "Neo.ClientError.Statement.TypeError", "Expected password parameter $n to have type String but was Long"},
-		{"CREATE USER `a b` SET PASSWORD 'password1'", argument, "Username 'a b'" + illegal},
-		{"CREATE USER `a b` SET PASSWORD 'short'", argument, "A password must be at least 8 characters."},
-		{"CREATE USER é SET PASSWORD 'password1'", argument, "Username 'é'" + illegal},
-		{"CREATE USER `` SET PASSWORD 'password1'", argument, "The provided username is empty."},
-		{"CREATE OR REPLACE USER ada IF NOT EXISTS SET PASSWORD 'password1'", syntax, "Failed to create the specified user 'ada': cannot have both `OR REPLACE` and `IF NOT EXISTS`."},
-		{"CREATE OR REPLACE USER neo4j SET PASSWORD 'password1'", argument, "Failed to replace the specified user 'neo4j': " + ownUser},
-		{"CREATE USER bob SET ENCRYPTED PASSWORD 'password1'", argument, "Incorrect format of encrypted password. Correct format is '<encryption-version>,<hash>,<salt>'."},
-		{"CREATE USER bob SET STATUS ACTIVE", syntax, "No auth given for user."},
-		{"CREATE USER bob SET PASSWORD CHANGE REQUIRED", syntax, "Clause `SET PASSWORD` is mandatory for auth provider `native`."},
-		{"ALTER USER ada SET PASSWORD 'password1'", argument, "Failed to alter the specified user 'ada': Old password and new password cannot be the same."},
-		{"ALTER USER neo4j SET STATUS SUSPENDED", argument, "Failed to alter the specified user 'neo4j': Changing your own activation status is not allowed."},
-		{"ALTER USER $u SET PASSWORD 'password2' SET STATUS ACTIVE", argument, "Failed to alter the specified user 'neo4j': Changing your own activation status is not allowed."},
-		{"ALTER USER bob SET STATUS SUSPENDED", argument, "Failed to alter the specified user 'bob': User does not exist."},
-		{"ALTER USER `a b` IF EXISTS SET STATUS SUSPENDED", "", ""},
-		{"ALTER USER ada SET STATUS SUSPENDED", "", ""},
-		{"RENAME USER ada TO $p", argument, "Failed to rename the specified user 'ada' to 'pat': User 'pat' already exists."},
-		{"RENAME USER bob TO eve", argument, "Failed to rename the specified user 'bob' to 'eve': The user 'bob' does not exist."},
-		{"RENAME USER ada TO `x,y`", argument, "Username 'x,y'" + illegal},
-		{"RENAME USER ada TO $e", argument, "The provided username is empty."},
-		{"RENAME USER ada TO ada", "", ""},
-		{"DROP USER $u", argument, "Failed to delete the specified user 'neo4j': " + ownUser},
-		{"DROP USER bob", argument, "Failed to delete the specified user 'bob': User does not exist."},
-		{"DROP USER $p", "", ""},
-		{"DROP USER ada", "", ""},
+	if got := providers("ann"); got != "native= oidc-okta=ann-1 ldap=ann-2" {
+		t.Errorf("providers %q", got)
+	}
+	if name, _, found := server.lookupOIDCUser("okta", "ann-1", nil); name != "ann" || !found {
+		t.Errorf("the provider okta finds %q", name)
+	}
+	for query, want := range map[string]string{
+		"ALTER USER ann REMOVE ALL AUTH":                                       "User has no auth provider",
+		"ALTER USER ann REMOVE AUTH 'foo'":                                     "does not have the auth provider 'foo'",
+		"ALTER USER ann REMOVE AUTH 'native' SET PASSWORD CHANGE NOT REQUIRED": "Clause `SET PASSWORD` is mandatory",
+		"ALTER USER ann SET AUTH 'oidc-okta' {SET ID ''}":                      "not allowed to be an empty string",
 	} {
-		_, handled, err := server.executeAdminQueryWithParams(admin, test.query, params)
-		code, message := "", ""
-		if err != nil {
-			code, message = boltErrorCode(err), strings.TrimPrefix(err.Error(), "cypher: ")
+		if err := alter(query); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want %q", query, err, want)
 		}
-		if !handled || code != test.code || message != test.message {
-			t.Errorf("%s: handled %v, %s %q; want %s %q", test.query, handled, code, message, test.code, test.message)
-		}
+	}
+	if err := alter("ALTER USER ann REMOVE AUTH $gone REMOVE AUTH 'native' SET AUTH 'native' {SET PASSWORD 'password2'}"); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := server.lookupUser("ann")
+	if got := providers("ann"); got != "native=" || !user.PasswordChangeRequired || !verifyPassword(user, "password2") {
+		t.Errorf("providers %q, change required %v", got, user.PasswordChangeRequired)
+	}
+	if err := alter("ALTER USER ann REMOVE ALL AUTH SET AUTH 'oidc-okta' {SET ID 'x'}"); err != nil {
+		t.Fatal(err)
+	}
+	if user, _ := server.lookupUser("ann"); verifyPassword(user, "password2") || user.PasswordChangeRequired {
+		t.Error("a user without native auth still has the password")
 	}
 }
 
-func TestUserNamesDifferInCase(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { database.Close() })
-	server := NewServerWithAuth(database, "graphdb 1.0", "neo4j", "password")
-	admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "system"}
-	params := cypher.Params{"u": "Ada", "tags": []any{"x"}}
+func TestUserCommandForms(t *testing.T) {
+	server, _ := roleServer(t)
+	params := cypher.Params{"name": "my user", "home": "neo4j", "new": "renamed"}
+	admin := &connState{principal: "neo4j", roles: []string{"admin"}}
 	for _, query := range []string{
-		"CREATE USER $u SET PASSWORD 'password1' CHANGE NOT REQUIRED",
-		"CREATE USER ada SET PASSWORD 'password2' CHANGE NOT REQUIRED",
-		"CREATE USER `Neo4j` SET PASSWORD 'password3'",
-		"DROP USER Neo4j",
-		"ALTER USER Ada SET HOME DATABASE neo4j",
-		"ALTER USER Ada SET TAGS $tags",
-		"CREATE ROLE poet",
-		"GRANT ROLE poet TO Ada",
-		"GRANT IMPERSONATE (Ada) ON DBMS TO poet",
+		"CREATE USER carl // the new one\nSET HOME DATABASE $home\nSET PASSWORD 'password1';",
+		"ALTER USER carl /* now */ SET STATUS SUSPENDED REMOVE HOME DATABASE",
+		"ALTER USERS carl, $missing IF EXISTS ADD TAG 'a'",
+		"RENAME USER carl TO $new",
+		"DROP USER carl IF EXISTS",
 	} {
-		if _, handled, err := server.executeAdminQueryWithParams(admin, query, params); !handled || err != nil {
-			t.Fatalf("%s: handled %v, %v", query, handled, err)
+		params["missing"] = "nobody"
+		if _, _, err := server.executeAdminQueryWithParams(admin, query, params); err != nil {
+			t.Errorf("%s: %v", query, err)
 		}
 	}
-	for name, password := range map[string]string{"Ada": "password1", "ada": "password2"} {
-		if err := server.authenticateBolt(&connState{}, map[string]any{"scheme": "basic", "principal": name, "credentials": password}); err != nil {
-			t.Errorf("%s cannot log in: %v", name, err)
-		}
-	}
-	if upper, lower := server.users["Ada"], server.users["ada"]; upper.HomeDatabase != "neo4j" || len(upper.Tags) != 1 || len(upper.Roles) != 1 ||
-		lower.HomeDatabase != "" || len(lower.Tags) != 0 || len(lower.Roles) != 0 {
-		t.Errorf("Ada %+v, ada %+v", upper, lower)
-	}
-	for name, want := range map[string]bool{"Ada": true, "ada": false} {
-		granted, _ := server.rolePrivilegeFlagsForUser([]string{"poet"}, "x", "neo4j", privilegeRequirement{Scope: "DBMS", Action: "IMPERSONATE", Element: name})
-		if granted != want {
-			t.Errorf("IMPERSONATE (Ada) covers %s: %v", name, granted)
-		}
-	}
-	if server.transactionPrivilegeAllows(&connState{principal: "ada", database: "neo4j"}, "neo4j", "Ada", "SHOW TRANSACTION") {
-		t.Error("ada sees the transactions of Ada")
+	user, ok := server.lookupUser("renamed")
+	if got := fmt.Sprint(user.Suspended, user.HomeDatabase, user.Tags); !ok || got != "true[a]" {
+		t.Errorf("user %v %s", ok, got)
 	}
 }

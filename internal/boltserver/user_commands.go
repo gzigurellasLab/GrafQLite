@@ -1,0 +1,344 @@
+package boltserver
+
+import (
+	"encoding/hex"
+	"fmt"
+	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+)
+
+// userCommandRequirements returns the privileges that a command on users needs.
+// Changing the own password needs none.
+func userCommandRequirements(command *cypher.UserCommand) []privilegeRequirement {
+	var requirements []privilegeRequirement
+	require := func(needed bool, action string) {
+		if needed {
+			requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: action})
+		}
+	}
+	hasPassword := command.Password != nil || command.ChangeRequired != nil
+	single := command.Verb == "ALTER" && !command.Several
+	require(command.Verb == "CREATE", "CREATE USER")
+	require(command.Verb == "DROP" || command.Replace, "DROP USER")
+	require(command.Verb == "RENAME", "RENAME USER")
+	require(command.Several, "ALTER USER")
+	require(single && hasPassword && !command.NativeAuth, "SET PASSWORDS")
+	require(single && (command.NativeAuth || len(command.Auth) > 0 || command.RemovesAuth()), "SET AUTH")
+	require(single && command.Suspended != nil, "SET USER STATUS")
+	require(single && (command.HomeDatabase != nil || command.RemoveHome), "SET USER HOME DATABASE")
+	require(len(command.Tags) > 0, "SET USER METADATA")
+	return requirements
+}
+
+// newPassword is a password that a command sets, or its hash.
+type newPassword struct{ text, hash, salt string }
+
+// check applies Neo4j's password policy. A password given in encrypted form
+// cannot be checked.
+func (p *newPassword) check() error {
+	if p.hash != "" {
+		return nil
+	}
+	return validateNewPassword(p.text)
+}
+
+func (p *newPassword) setOn(user *User) {
+	user.Password, user.PasswordHash, user.PasswordSalt = "", p.hash, p.salt
+	if p.hash == "" {
+		user.PasswordHash, user.PasswordSalt = hashPassword(p.text)
+	}
+}
+
+// encryptedPassword reads '<encryption-version>,<hash>,<salt>'.
+func encryptedPassword(text string) (*newPassword, error) {
+	parts := strings.Split(text, ",")
+	if len(parts) == 3 && parts[0] == "gql2" && len(parts[1]) == 64 && len(parts[2]) == 32 {
+		_, hashErr := hex.DecodeString(parts[1])
+		_, saltErr := hex.DecodeString(parts[2])
+		if hashErr == nil && saltErr == nil {
+			return &newPassword{hash: parts[1], salt: parts[2]}, nil
+		}
+	}
+	return nil, argumentError("Incorrect format of encrypted password. Correct format is '<encryption-version>,<hash>,<salt>'.")
+}
+
+// userTagChange is one change of the tags of a user.
+type userTagChange struct {
+	verb string
+	tags []string
+}
+
+func (c userTagChange) of(tags []string) []string {
+	switch c.verb {
+	case "ADD":
+		return appendUniqueStrings(append([]string(nil), tags...), c.tags...)
+	case "REMOVE":
+		return removeStrings(tags, c.tags)
+	}
+	return append([]string(nil), c.tags...) // none for REMOVE ALL
+}
+
+// userChange is a command on users with the values of its parameters.
+type userChange struct {
+	*cypher.UserCommand
+	password   *newPassword
+	home       string
+	removeAuth []string
+	auth       []UserAuthProvider
+	tags       []userTagChange
+}
+
+func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Params) (*userChange, error) {
+	change := &userChange{UserCommand: command}
+	if command.Password != nil {
+		text, err := command.Password.Value(params)
+		if err != nil {
+			return nil, err
+		}
+		change.password = &newPassword{text: text}
+		if command.Encrypted {
+			if change.password, err = encryptedPassword(text); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, clause := range command.Auth {
+		id, err := clause.ID.Value(params)
+		if err != nil {
+			return nil, err
+		}
+		if id == "" {
+			return nil, argumentError("Invalid input. ID is not allowed to be an empty string.")
+		}
+		change.auth = append(change.auth, UserAuthProvider{Name: clause.Provider, ID: id})
+	}
+	removed, err := command.RemovedAuth(params)
+	if err != nil {
+		return nil, err
+	}
+	for _, value := range removed {
+		names, err := namesIn(value)
+		if err != nil || len(names) == 0 {
+			return nil, argumentError("Expected a non-empty String, non-empty List of non-empty Strings, or Parameter.")
+		}
+		change.removeAuth = append(change.removeAuth, names...)
+	}
+	for _, clause := range command.Tags {
+		value, err := clause.Values(params)
+		if err != nil {
+			return nil, err
+		}
+		tags, err := namesIn(value)
+		if err != nil {
+			return nil, err
+		}
+		change.tags = append(change.tags, userTagChange{clause.Verb, tags})
+	}
+	if command.HomeDatabase == nil {
+		return change, nil
+	}
+	if change.home, err = command.HomeDatabase.Value(params); err != nil {
+		return nil, err
+	}
+	if s.manager != nil {
+		_, err = s.manager.Get(change.home)
+	} else if !cypher.IsDefaultDatabaseName(change.home) {
+		err = fmt.Errorf("database %q does not exist", change.home)
+	}
+	return change, err
+}
+
+// namesIn returns the different texts of a text or a list. None is empty.
+func namesIn(value any) ([]string, error) {
+	values, isList := value.([]any)
+	if text, isText := value.(string); isText {
+		values, isList = []any{text}, true
+	}
+	var names []string
+	for _, value := range values {
+		name, isText := value.(string)
+		if !isText || name == "" {
+			isList = false
+			break
+		}
+		names = appendUniqueStrings(names, name)
+	}
+	if !isList {
+		return nil, argumentError("Expected a non-empty String, List of non-empty Strings, or Parameter.")
+	}
+	return names, nil
+}
+
+// applyTo changes the user, who has these auth providers so far.
+func (c *userChange) applyTo(name string, user *User, providers []UserAuthProvider) error {
+	for _, provider := range c.removeAuth {
+		if !containsAuthProvider(providers, provider) {
+			return argumentError("Failed to alter the specified user '%s': The user does not have the auth provider '%s'.", name, provider)
+		}
+	}
+	providers = removeUserAuthProviders(providers, c.removeAuth, c.RemoveAllAuth)
+	isNew := !containsAuthProvider(providers, "native")
+	if c.password != nil {
+		if err := c.password.check(); err != nil {
+			return err
+		}
+		if !isNew && verifyPassword(*user, c.password.text) {
+			return argumentError("Failed to alter the specified user '%s': Old password and new password cannot be the same.", name)
+		}
+		c.password.setOn(user)
+		providers = upsertUserAuthProvider(providers, UserAuthProvider{Name: "native"})
+	}
+	if c.ChangeRequired != nil {
+		if isNew && c.password == nil {
+			return userSyntaxError("Clause `SET PASSWORD` is mandatory for auth provider `native`.")
+		}
+		user.PasswordChangeRequired = *c.ChangeRequired
+	} else if isNew && c.password != nil {
+		user.PasswordChangeRequired = true
+	}
+	for _, provider := range c.auth {
+		providers = upsertUserAuthProvider(providers, provider)
+	}
+	if len(providers) == 0 {
+		return argumentError("Failed to alter the specified user '%s': User has no auth provider. Add at least one auth provider for the user or consider suspending them.", name)
+	}
+	if !containsAuthProvider(providers, "native") {
+		user.Password, user.PasswordHash, user.PasswordSalt, user.PasswordChangeRequired = "", "", "", false
+	}
+	setUserAuthProviders(user, providers)
+	if c.Suspended != nil {
+		user.Suspended = *c.Suspended
+	}
+	if c.RemoveHome || c.HomeDatabase != nil {
+		user.HomeDatabase = c.home
+	}
+	for _, change := range c.tags {
+		user.Tags = change.of(user.Tags)
+	}
+	return nil
+}
+
+// changeUsers executes a command on users.
+func (s *Server) changeUsers(requester *connState, command *cypher.UserCommand, params cypher.Params) (*cypher.Result, error) {
+	if command.Verb == "ALTER CURRENT" {
+		oldPassword, err := command.OldPassword.Value(params)
+		if err != nil {
+			return nil, err
+		}
+		newPassword, err := command.Password.Value(params)
+		if err != nil {
+			return nil, err
+		}
+		return s.alterCurrentUser(requester, oldPassword, newPassword)
+	}
+	names, err := namesOf(command.Names, params)
+	if err != nil {
+		return nil, err
+	}
+	name := names[0]
+	switch command.Verb {
+	case "DROP":
+		if isOwnUser(requester, name) {
+			return nil, argumentError("Failed to delete the specified user '%s': Deleting yourself is not allowed.", name)
+		}
+		return s.dropUser(name, command.Conditional)
+	case "RENAME":
+		newName, err := command.NewName.Value(params)
+		if err != nil {
+			return nil, err
+		}
+		return s.renameUser(name, newName, command.Conditional)
+	}
+	change, err := s.readUserChange(command, params)
+	if err != nil {
+		return nil, err
+	}
+	if command.Verb == "CREATE" {
+		if command.Replace && isOwnUser(requester, name) {
+			return nil, argumentError("Failed to replace the specified user '%s': Deleting yourself is not allowed.", name)
+		}
+		return s.createUser(name, change)
+	}
+	if command.Suspended != nil && isOwnUser(requester, name) {
+		return nil, argumentError("Failed to alter the specified user '%s': Changing your own activation status is not allowed.", name)
+	}
+	return s.alterUsers(names, change)
+}
+
+func (s *Server) createUser(name string, change *userChange) (*cypher.Result, error) {
+	s.usersMu.Lock()
+	defer s.usersMu.Unlock()
+	_, exists := s.users[name]
+	if exists && change.Conditional {
+		return &cypher.Result{}, nil
+	}
+	if change.password != nil {
+		if err := change.password.check(); err != nil {
+			return nil, err
+		}
+	}
+	if err := validateNewUserName(name); err != nil {
+		return nil, err
+	}
+	if exists && !change.Replace {
+		return nil, argumentError("Failed to create the specified user '%s': User already exists.", name)
+	}
+	user := User{}
+	if err := change.applyTo(name, &user, nil); err != nil {
+		return nil, err
+	}
+	if err := s.storeUsersLocked(map[string]User{name: user}); err != nil {
+		return nil, err
+	}
+	updates := 1
+	if exists {
+		updates = 2 // Neo4j counts the replaced user as well
+	}
+	return &cypher.Result{SystemUpdates: updates}, nil
+}
+
+// alterUsers changes all of the users, or none of them after an error.
+func (s *Server) alterUsers(names []string, change *userChange) (*cypher.Result, error) {
+	s.usersMu.Lock()
+	defer s.usersMu.Unlock()
+	changed := map[string]User{}
+	for _, name := range names {
+		user, exists := s.users[name]
+		if !exists {
+			if change.Conditional {
+				continue
+			}
+			if change.password != nil {
+				if err := change.password.check(); err != nil {
+					return nil, err
+				}
+			}
+			return nil, argumentError("Failed to alter the specified user '%s': User does not exist.", name)
+		}
+		if err := change.applyTo(name, &user, authProvidersForUser(user)); err != nil {
+			return nil, err
+		}
+		changed[name] = user
+	}
+	if len(changed) == 0 {
+		return &cypher.Result{}, nil
+	}
+	return &cypher.Result{SystemUpdates: len(changed)}, s.storeUsersLocked(changed)
+}
+
+// storeUsersLocked stores new and changed users. The caller holds usersMu.
+func (s *Server) storeUsersLocked(changed map[string]User) error {
+	before := copyUsers(s.users)
+	if s.users == nil {
+		s.users = map[string]User{}
+	}
+	for name, user := range changed {
+		s.users[name] = user
+	}
+	if err := s.persistUsersLocked(); err != nil {
+		s.users = before
+		return fmt.Errorf("persist user catalog: %w", err)
+	}
+	return nil
+}
