@@ -59,3 +59,12 @@ func TestLoadCSVFromS3(t *testing.T) {
 		}
 	}
 }
+
+// The settings decide which host has the objects of Azure.
+func TestAddressOfCSVInAzure(t *testing.T) {
+	startWith(t, azureSuffixSetting+"=blob.example")
+	address, err := CloudAddress("azb://music/bands/2026/artists.csv")
+	if err != nil || address.String() != "https://music.blob.example/bands/2026/artists.csv" {
+		t.Errorf("address %v, %v", address, err)
+	}
+}

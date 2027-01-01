@@ -21,7 +21,7 @@ import (
 func TestAddressOfAnObjectInGoogleCloud(t *testing.T) {
 	withoutCredentials(t)
 	address := func() string {
-		request, err := NewRequest(context.Background(), "gs://my_bands/2026/artists of rock.csv")
+		request, err := NewRequest(context.Background(), "gs://my_bands/2026/artists of rock.csv", Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestWhereTokensOfGoogleComeFrom(t *testing.T) {
 	check := func(what, want, wantError string) {
 		t.Helper()
 		forgetCredentials()
-		request, err := NewRequest(context.Background(), "gs://bands/artists.csv")
+		request, err := NewRequest(context.Background(), "gs://bands/artists.csv", Options{})
 		if err != nil {
 			if wantError == "" || !strings.Contains(err.Error(), wantError) || strings.Contains(err.Error(), "secret") {
 				t.Errorf("%s: %v, want %q", what, err, wantError)
@@ -121,7 +121,7 @@ func TestWhereTokensOfGoogleComeFrom(t *testing.T) {
 	check("nothing", "", "")
 	t.Setenv("GCE_METADATA_HOST", strings.TrimPrefix(service.URL, "http://"))
 	check("machine", "Bearer machine", "")
-	if _, err := NewRequest(context.Background(), "gs://bands/artists.csv"); err != nil || asked != 1 {
+	if _, err := NewRequest(context.Background(), "gs://bands/artists.csv", Options{}); err != nil || asked != 1 {
 		t.Errorf("asked %d times for a token that lasts, %v", asked, err)
 	}
 

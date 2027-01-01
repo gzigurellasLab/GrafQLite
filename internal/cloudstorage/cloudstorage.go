@@ -16,10 +16,11 @@ import (
 // IsURI tells whether a URI names an object of cloud storage.
 func IsURI(uri string) bool {
 	scheme, _, _ := strings.Cut(uri, "://")
-	return slices.Contains([]string{"s3", "gs"}, strings.ToLower(scheme))
+	return slices.Contains([]string{"s3", "gs", "azb"}, strings.ToLower(scheme))
 }
 
-// object is what a URI such as s3://bucket/folder/name names.
+// object is what a URI such as s3://bucket/folder/name names. At Azure, the
+// bucket is an account, and the key begins with the name of a container.
 type object struct{ scheme, bucket, key string }
 
 // Check says what is wrong with a URI, if anything is.
@@ -38,11 +39,20 @@ func parse(uri string) (object, error) {
 	case parsed.User != nil:
 		return object{}, errors.New("no user is allowed")
 	case parsed.Hostname() == "":
+		if strings.EqualFold(parsed.Scheme, "azb") {
+			return object{}, errors.New("no account")
+		}
 		return object{}, errors.New("no bucket")
 	case parsed.Port() != "":
 		return object{}, errors.New("no port is allowed")
 	case parsed.RawQuery != "" || parsed.ForceQuery:
 		return object{}, errors.New("no query is allowed, write ? as %3F")
+	case strings.EqualFold(parsed.Scheme, "azb"):
+		if container, blob, _ := strings.Cut(strings.TrimPrefix(parsed.Path, "/"), "/"); container == "" {
+			return object{}, errors.New("no container")
+		} else if blob == "" {
+			return object{}, errors.New("no object")
+		}
 	case parsed.Path == "" || parsed.Path == "/":
 		return object{}, errors.New("no object")
 	}
@@ -50,13 +60,16 @@ func parse(uri string) (object, error) {
 }
 
 // Address returns the web address of an object, without asking for it.
-func Address(uri string) (*url.URL, error) {
+func Address(uri string, options Options) (*url.URL, error) {
 	named, err := parse(uri)
 	if err != nil {
 		return nil, err
 	}
-	if named.scheme == "gs" {
+	switch named.scheme {
+	case "gs":
 		return googleAddress(named)
+	case "azb":
+		return azureAddress(named, options)
 	}
 	profile := loadAWSProfile()
 	return s3Address(named, profile, profile.region())
@@ -68,11 +81,14 @@ type Options struct {
 	// OtherRegions also reads buckets of Amazon S3 in another region than the
 	// configured one.
 	OtherRegions bool
+	// AzureSuffix ends the host names of accounts at Azure. It is empty for the
+	// public cloud, as is AzureAuthority, the address that gives tokens.
+	AzureSuffix, AzureAuthority string
 }
 
 // Get asks for an object. The caller closes the body of the response.
 func Get(ctx context.Context, uri string, options Options) (*http.Response, error) {
-	request, err := NewRequest(ctx, uri)
+	request, err := NewRequest(ctx, uri, options)
 	if err != nil {
 		return nil, err
 	}
@@ -108,13 +124,16 @@ func Get(ctx context.Context, uri string, options Options) (*http.Response, erro
 
 // NewRequest returns the request that reads an object, with the credentials
 // that the server has for it. Without any it asks for a public object.
-func NewRequest(ctx context.Context, uri string) (*http.Request, error) {
+func NewRequest(ctx context.Context, uri string, options Options) (*http.Request, error) {
 	named, err := parse(uri)
 	if err != nil {
 		return nil, err
 	}
-	if named.scheme == "gs" {
+	switch named.scheme {
+	case "gs":
 		return newGoogleRequest(ctx, named)
+	case "azb":
+		return newAzureRequest(ctx, named, options)
 	}
 	return newS3Request(ctx, named, "")
 }

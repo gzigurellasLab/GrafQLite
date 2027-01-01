@@ -123,6 +123,14 @@ the credentials come from the JSON file that `GOOGLE_APPLICATION_CREDENTIALS`
 names, from `gcloud auth application-default login`, or from the service account
 of the machine at Google that runs the server.
 
+`azb://account/container/folder/people.csv` names a blob of Azure. The
+credentials are, in this order:
+
+1. the application of `AZURE_TENANT_ID` and `AZURE_CLIENT_ID`, with
+   `AZURE_CLIENT_SECRET` or `AZURE_FEDERATED_TOKEN_FILE`
+2. the identity of the machine or the container at Azure that runs the server
+3. the login of the Azure command line, `az login`
+
 **Every user who may load data can read what the credentials can read.** Give
 the server credentials only for the files to import, or take the privilege away
 from those who do not need it: `REVOKE LOAD ON ALL DATA FROM PUBLIC`. The
@@ -166,6 +174,8 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `dbms.security.auth_minimum_password_length` | `8` | the characters that a new password needs |
 | `db.index.fulltext.default_analyzer` | `standard-no-stop-words` | the analyzer of new full-text indexes that name none |
 | `db.import.csv.legacy_quote_escaping` | `true` | whether a backslash escapes a quote in the files of `LOAD CSV` |
+| `dbms.integrations.cloud_storage.azb.blob_endpoint_suffix` | `blob.core.windows.net` | how the host names of the storage of Azure end |
+| `dbms.integrations.cloud_storage.azb.authority_endpoint` | | the address that gives tokens for Azure, if it is not the public one |
 | `dbms.integrations.cloud_storage.s3.cross_region_access_enabled` | `false` | whether `LOAD CSV` also reads buckets of Amazon S3 in another region than the configured one |
 | `db.query.default_language` | `CYPHER_5` | the same as `--default-language` |
 | `server.directories.import` | | the same as `--import-dir` |

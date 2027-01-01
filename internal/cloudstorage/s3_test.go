@@ -22,12 +22,17 @@ func withoutCredentials(t *testing.T) {
 	} {
 		t.Setenv(name, "")
 	}
-	for _, name := range []string{"GOOGLE_APPLICATION_CREDENTIALS", "STORAGE_EMULATOR_HOST"} {
+	for _, name := range []string{
+		"GOOGLE_APPLICATION_CREDENTIALS", "STORAGE_EMULATOR_HOST",
+		"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_CLIENT_SECRET", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_AUTHORITY_HOST", "IDENTITY_HEADER",
+	} {
 		t.Setenv(name, "")
 	}
 	missing := filepath.Join(t.TempDir(), "missing")
 	t.Setenv("CLOUDSDK_CONFIG", missing)
 	t.Setenv("GCE_METADATA_HOST", "none")
+	t.Setenv("IDENTITY_ENDPOINT", "http://127.0.0.1:1")
+	t.Setenv("PATH", missing) // without the az tool
 	t.Setenv("AWS_CONFIG_FILE", missing)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", missing)
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -39,6 +44,7 @@ func withoutCredentials(t *testing.T) {
 func forgetCredentials() {
 	awsRole.forget()
 	googleTokens.forget()
+	azureTokens.forget()
 }
 
 // The signature is the one of the example "GET Object" in the documentation
@@ -74,7 +80,7 @@ func TestAddressOfAnObjectInS3(t *testing.T) {
 		withoutCredentials(t)
 		t.Setenv("AWS_REGION", test.region)
 		t.Setenv("AWS_ENDPOINT_URL_S3", test.endpoint)
-		request, err := NewRequest(context.Background(), test.uri)
+		request, err := NewRequest(context.Background(), test.uri, Options{})
 		if err != nil {
 			t.Errorf("%s: %v", test.uri, err)
 			continue
@@ -100,7 +106,7 @@ func TestWrongAddresses(t *testing.T) {
 		"s3://bands/c.csv?x":  "no query",
 		"http://bands/c.csv":  "unknown protocol",
 	} {
-		if _, err := NewRequest(context.Background(), uri); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := NewRequest(context.Background(), uri, Options{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", uri, err, want)
 		}
 	}
@@ -109,7 +115,7 @@ func TestWrongAddresses(t *testing.T) {
 // keyUsed returns the access key that signs a request, and its token.
 func keyUsed(t *testing.T) (key, region, token string) {
 	t.Helper()
-	request, err := NewRequest(context.Background(), "s3://bands/artists.csv")
+	request, err := NewRequest(context.Background(), "s3://bands/artists.csv", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
