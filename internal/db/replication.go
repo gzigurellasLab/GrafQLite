@@ -16,11 +16,16 @@ var ErrNotLeader = commandErrorf("Neo.ClientError.Cluster.NotALeader",
 	"No write operations are allowed directly on this database. Connect to the leader directly or enable server-side routing by setting `dbms.routing.enabled=true`.").
 	with(gqlstatus.New("08N07"))
 
-// errLeaderChanged is the error of a transaction whose locks another leader did
+// ErrLeaderChanged is the error of a transaction whose locks another leader did
 // not know.
-var errLeaderChanged = commandErrorf("Neo.TransientError.Transaction.LeaderSwitch",
+var ErrLeaderChanged = commandErrorf("Neo.TransientError.Transaction.LeaderSwitch",
 	"Failed to write to the database due to a cluster leader change. Retrying your request at a later time may succeed.").
 	with(gqlstatus.New("51N34"))
+
+// ErrNotConfirmed is the error of a write that most of the other servers did not
+// confirm in time. They can still do so later.
+var ErrNotConfirmed = commandErrorf("Neo.TransientError.Cluster.ReplicationFailure",
+	"This member failed to replicate transaction, try again.").with(gqlstatus.New("51N33"))
 
 // changedElsewhere tells whether another copy has changed the graph since the
 // given version.
