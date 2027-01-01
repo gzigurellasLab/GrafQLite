@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cloudstorage"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -608,6 +609,9 @@ func (s *Server) authorizeLoadCSVSource(cs *connState, source string) (cypher.Lo
 
 	var addresses []net.IP
 	parsed, parseErr := url.Parse(source)
+	if cloudstorage.IsURI(source) {
+		parsed, parseErr = cloudstorage.Address(source)
+	}
 	if parseErr == nil && (strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https") || strings.EqualFold(parsed.Scheme, "ftp")) && parsed.Hostname() != "" {
 		if ip := net.ParseIP(parsed.Hostname()); ip != nil {
 			addresses = []net.IP{ip}

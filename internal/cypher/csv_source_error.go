@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cloudstorage"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 )
@@ -66,6 +67,12 @@ func invalidCSVSource(source string) string {
 		if problem := invalidURLCharacter(source); problem != "" {
 			return fmt.Sprintf("Invalid URL '%s': %s", source, problem)
 		}
+	}
+	if cloudstorage.IsURI(source) {
+		if err := cloudstorage.Check(source); err != nil {
+			return fmt.Sprintf("Invalid URL '%s': %v", source, err)
+		}
+		return ""
 	}
 	parsed, err := url.Parse(source)
 	if err != nil || len(parsed.Scheme) < 2 { // a path, also C:\ of Windows

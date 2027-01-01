@@ -54,6 +54,7 @@ const (
 	transactionLogSetting   = "db.logs.query.transaction.enabled"
 	transactionLogThreshold = "db.logs.query.transaction.threshold"
 	queryLogHidesErrors     = "db.logs.query.obfuscate_errors"
+	otherRegionsSetting     = "dbms.integrations.cloud_storage.s3.cross_region_access_enabled"
 	retryTimeoutSetting     = "dbms.cypher.transactions.default_subquery_retry_timeout"
 	durationText            = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
 	byteSizeText            = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
@@ -190,6 +191,8 @@ var settings = []setting{
 		description: "How long CALL { ... } IN TRANSACTIONS ON ERROR RETRY tries a batch again if the query gives no time."},
 	{name: authEnabledSetting, value: "true", valid: aBoolean,
 		description: "Whether clients must log in."},
+	{name: otherRegionsSetting, value: "false", valid: aBoolean, used: true,
+		description: "Whether LOAD CSV also reads buckets of Amazon S3 in another region than the configured one."},
 	{name: lockTimeSetting, value: "5s", valid: aDuration("0s", 0), used: true,
 		description: "How long a user cannot log in after too many wrong passwords in a row."},
 	{name: maxFailedSetting, value: "3", valid: anInteger("0", 0), used: true,
