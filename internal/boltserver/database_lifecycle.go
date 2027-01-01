@@ -327,6 +327,7 @@ func (s *Server) executeDatabaseCommand(requester *connState, command *databaseC
 	access := command.Access != ""
 	awaited := access || changesDatabaseAvailability(state)
 	ordered := !setting && (!access || command.HasTopology())
+	capture := command.Verb == "ALTER" && len(command.options)+len(command.Removed) != 0 // the only option is about it
 	job, err := s.enqueueDatabaseJob(command.name, string(databaseType), requested, state, !ordered, awaited, func() (*cypher.Result, bool, error) {
 		return &cypher.Result{}, true, s.changeDatabase(jobRequester, command)
 	})
@@ -354,7 +355,7 @@ func (s *Server) executeDatabaseCommand(requester *connState, command *databaseC
 	if err := s.jobError(job); err != nil {
 		return nil, err
 	}
-	if s.manager.InCluster() && databaseType == standardDatabase && !setting && (!access || command.HasTopology()) {
+	if s.manager.InCluster() && databaseType == standardDatabase && (ordered || capture) {
 		return s.awaitServers(*command.Wait, started, before, s.manager.CopiesOf(command.name)), nil
 	}
 	return databaseLifecycleWaitResult(requester, true), nil
