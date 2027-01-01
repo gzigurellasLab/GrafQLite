@@ -696,6 +696,7 @@ func analyzeMatch(s *semScope, m MatchClause) error {
 		return err
 	}
 	if m.Search != nil {
+		s.noteShadowingIndexName(m.Search)
 		if err := analyzeSearch(s, m); err != nil {
 			return err
 		}

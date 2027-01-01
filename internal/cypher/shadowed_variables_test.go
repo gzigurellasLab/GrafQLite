@@ -53,3 +53,34 @@ func TestShadowedVariablesOfSubqueries(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexNameOfVariable(t *testing.T) {
+	const search = " MATCH (m) SEARCH m IN (VECTOR INDEX i FOR [1.0] LIMIT 5) "
+	for query, want := range map[string]string{
+		"WITH 1 AS i" + search + "RETURN m":                                      "`i` in the VECTOR INDEX clause",
+		"WITH 1 AS i CALL (*) {" + search + "RETURN m } RETURN m":                "`i` in the VECTOR INDEX clause",
+		"WITH 1 AS i RETURN EXISTS {" + search + "} AS found":                    "`i` in the VECTOR INDEX clause",
+		"MATCH (i) SEARCH i IN (FULLTEXT INDEX i FOR 'a' LIMIT 5) RETURN 1 AS x": "`i` in the FULLTEXT INDEX clause",
+		"WITH 1 AS i CALL () {" + search + "RETURN m } RETURN m":                 "",
+		"WITH 1 AS I" + search + "RETURN m":                                      "",
+		search + "RETURN m":                                                      "",
+		"MATCH (m) SEARCH m IN (FULLTEXT INDEX $i FOR 'a' LIMIT 5) RETURN m":     "",
+	} {
+		got := ""
+		for _, warning := range DeprecationWarnings(mustParse(t, "CYPHER 25 "+query), "25") {
+			status := warning.(map[string]any)
+			if status["gql_status"] != "03N63" {
+				continue
+			}
+			text, _, _ := strings.Cut(strings.TrimPrefix(status["status_description"].(string), "info: identifier shadowing variable. The identifier "), " has the same")
+			got += text
+			position := status["diagnostic_record"].(map[string]any)["_position"].(map[string]any)
+			if at := int64(strings.Index("CYPHER 25 "+query, "INDEX i") + len("INDEX ")); position["offset"] != at {
+				t.Errorf("%s: position %v, want offset %d", query, position, at)
+			}
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", query, got, want)
+		}
+	}
+}

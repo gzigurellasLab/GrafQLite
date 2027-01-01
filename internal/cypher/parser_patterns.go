@@ -34,10 +34,12 @@ func (p *parser) parseSearch() (SearchClause, error) {
 		}
 		c.IndexNameParam = p.next().text
 	} else {
+		c.nameAt = p.sourceOffset(p.pos)
 		c.IndexName, err = p.expectName("an identifier")
 		if err != nil {
 			return c, err
 		}
+		p.deprecatedByType = true
 	}
 	if err := p.expectKw("for"); err != nil {
 		return c, err
