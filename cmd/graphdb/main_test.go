@@ -356,7 +356,7 @@ func TestParseServeOptions(t *testing.T) {
 		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2", "--import-dir", "i", "--default-language", "25",
 		"--setting", "db.transaction.timeout=1s", "--setting", "db.checkpoint=PERIODIC"})
 	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2", "i", "25",
-		[]string{"db.transaction.timeout=1s", "db.checkpoint=PERIODIC"}}); err != nil || !reflect.DeepEqual(options, want) {
+		[]string{"db.transaction.timeout=1s", "db.checkpoint=PERIODIC"}, nil}); err != nil || !reflect.DeepEqual(options, want) {
 		t.Errorf("options = %+v, %v, want %+v", options, err, want)
 	}
 	if options, err := parseServeOptions([]string{"--web", "--port", "1"}); err != nil || !options.web || options.port != "1" {

@@ -28,6 +28,9 @@ const (
 	InitialModeSetting             = "initial.server.mode_constraint"
 	InitialAllowedDatabasesSetting = "initial.server.allowed_databases"
 	InitialDeniedDatabasesSetting  = "initial.server.denied_databases"
+	// ClusterPolicySettings is how the names of the settings begin that encrypt
+	// the connections between the servers of a cluster.
+	ClusterPolicySettings = "dbms.ssl.policy.cluster."
 )
 
 var (
@@ -75,6 +78,28 @@ var clusterSettings = []setting{
 		description: "The host in the addresses at which the server waits, if they name none. 0.0.0.0 stands for all networks of the machine."},
 	{name: DefaultAdvertisedSetting, value: "localhost", valid: aHostname, used: true,
 		description: "The host in the addresses that the server tells others, if they name none."},
+	{name: ClusterPolicySettings + "enabled", value: "false", valid: aBoolean, used: true,
+		description: "Whether the servers of a cluster encrypt their connections, and show each other their certificates."},
+	{name: ClusterPolicySettings + "base_directory", value: "certificates/cluster", valid: aPath, used: true,
+		description: "The directory of the files that the other settings of the policy name."},
+	{name: ClusterPolicySettings + "private_key", value: "private.key", valid: aPath, used: true,
+		description: "The file with the private key of the server, without a password."},
+	{name: ClusterPolicySettings + "public_certificate", value: "public.crt", valid: aPath, used: true,
+		description: "The file with the certificate of the server."},
+	{name: ClusterPolicySettings + "trusted_dir", value: "trusted", valid: aPath, used: true,
+		description: "The directory of the certificates that the server trusts. Who has a key for one of them, or for one that they signed, can read and change all databases."},
+	{name: ClusterPolicySettings + "revoked_dir", value: "revoked", valid: aPath, used: true,
+		description: "The directory of lists of revoked certificates. It need not exist."},
+	{name: ClusterPolicySettings + "client_auth", value: "REQUIRE", valid: oneOf("NONE", "OPTIONAL", "REQUIRE"), used: true,
+		description: "Whether a server that connects to this one must show its certificate. With another value than REQUIRE, everybody can connect."},
+	{name: ClusterPolicySettings + "verify_hostname", value: "true", valid: aBoolean, used: true,
+		description: "Whether the certificate of another server must have its name."},
+	{name: ClusterPolicySettings + "trust_all", value: "false", valid: aBoolean, used: true,
+		description: "Whether the server accepts every certificate. Only for finding problems."},
+	{name: ClusterPolicySettings + "tls_versions", value: "TLSv1.2,TLSv1.3", valid: someTexts, used: true,
+		description: "The versions of TLS that the server uses."},
+	{name: ClusterPolicySettings + "ciphers", valid: someTexts, used: true,
+		description: "The cipher suites for TLSv1.2. Without a value, and for TLSv1.3, all safe ones."},
 	{name: InitialPrimariesSetting, value: "1", valid: anIntegerBetween(1, 11), used: true,
 		description: "The number of primaries, in a new cluster, of a database whose creation does not say it."},
 	{name: InitialSecondariesSetting, value: "0", valid: anIntegerBetween(0, 20), used: true,

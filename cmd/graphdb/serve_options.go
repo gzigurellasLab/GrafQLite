@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -23,7 +24,8 @@ type serveOptions struct {
 	webPort, webListen         string
 	importDirectory            string
 	defaultLanguage            string
-	settings                   []string // NAME=VALUE
+	settings                   []string       // NAME=VALUE
+	reloads                    []func() error // for dbms.security.reloadTLS()
 }
 
 func parseServeOptions(args []string) (serveOptions, error) {
@@ -153,6 +155,15 @@ func (o *serveOptions) apply() error {
 	return cypher.SetImportDirectory(o.importDirectory)
 }
 
+// reload reads the files with certificates again.
+func (o serveOptions) reload() error {
+	var errs []error
+	for _, reload := range o.reloads {
+		errs = append(errs, reload())
+	}
+	return errors.Join(errs...)
+}
+
 // openListener opens the Bolt listener, with TLS if the options have a
 // certificate, and the query log.
 func (o serveOptions) openListener(srv *boltserver.Server) (net.Listener, error) {
@@ -163,12 +174,16 @@ func (o serveOptions) openListener(srv *boltserver.Server) (net.Listener, error)
 	}
 	address := net.JoinHostPort(o.listen, o.port)
 	if o.certFile == "" {
+		if len(o.reloads) != 0 {
+			srv.SetTLSReloader(o.reload)
+		}
 		return net.Listen("tcp", address)
 	}
 	config, reload, err := newReloadableTLSConfig(o.certFile, o.keyFile)
 	if err != nil {
 		return nil, err
 	}
-	srv.SetTLSReloader(reload)
+	o.reloads = append(o.reloads, reload)
+	srv.SetTLSReloader(o.reload)
 	return tls.Listen("tcp", address, config)
 }
