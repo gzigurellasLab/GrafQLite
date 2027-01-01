@@ -47,6 +47,8 @@ type parser struct {
 	unmatchable             map[int]LabelExpr            // by position, see readTypeExpression
 	variables               map[int]string               // by position, see readVariable
 	optionals               map[int]deprecatedUse        // by position, see noteOptional
+	conditions              *[]conditionRead             // the parts of a WHERE, if not nil
+	exhaustive              map[int][]string             // by position, see parseWhereOfShortestPath
 	deprecatedByType        bool
 	expressions             *[]expressionRead // see readExpression
 	afterUse                int               // the position after the first token of a graph, which has no map projection
@@ -94,7 +96,7 @@ func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query
 }
 
 func newParser(src string, toks []token) *parser {
-	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}, variables: map[int]string{}, optionals: map[int]deprecatedUse{}}
+	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}, variables: map[int]string{}, optionals: map[int]deprecatedUse{}, exhaustive: map[int][]string{}}
 }
 
 func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
@@ -110,6 +112,7 @@ func readClauses(src string, toks []token, expressions *[]expressionRead, clause
 	}
 	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
 	query.optionals = p.optionals
+	query.exhaustive = p.exhaustive
 	query.unbounded, query.deprecatedByType, query.dynamicReads = p.unbounded, p.deprecatedByType, p.dynamicReads
 	query.repeated, query.unmatchable = p.repeated, p.unmatchable
 	query.deprecatedNames, query.onlyInCypher5 = checkNameCharacters(src, toks)
@@ -1226,7 +1229,7 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 				return nil, p.wrongInput("an expression")
 			}
 			p.pos++
-			c.Where, err = p.parseExpr()
+			c.Where, err = p.parseWhereOfShortestPath(c.Patterns)
 			if err != nil {
 				return nil, err
 			}

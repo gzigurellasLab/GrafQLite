@@ -42,9 +42,10 @@ type Query struct {
 	text  string
 	names []nameRead
 	// matches are the MATCH clauses with several patterns, by position.
-	matches   map[int]matchRead
-	firstUses map[string]int        // of a part of a UNION, see parser.firstUses
-	optionals map[int]deprecatedUse // by position, see parser.noteOptional
+	matches    map[int]matchRead
+	firstUses  map[string]int        // of a part of a UNION, see parser.firstUses
+	optionals  map[int]deprecatedUse // by position, see parser.noteOptional
+	exhaustive map[int][]string      // by position, see parser.parseWhereOfShortestPath
 	// unmatchable are the type expressions that no relationship has, by position.
 	unmatchable map[int]LabelExpr
 	// unbounded are the patterns of shortestPath with [*], by position.
@@ -521,7 +522,8 @@ type Pattern struct {
 	// Supported values are ANY, ANY_SHORTEST, SHORTEST, ALL_SHORTEST, and
 	// SHORTEST_GROUPS; PathSelectorCount carries the optional numeric argument.
 	PathSelector          string
-	ShortestPath          string // the function that wraps the pattern, such as shortestPath
+	ShortestPath          string       // the function that wraps the pattern, such as shortestPath
+	functionAt            sourceOffset // of ShortestPath
 	PathSelectorCount     int
 	PathSelectorCountExpr Expr
 	SubpathVar            string // the name in parentheses after a selector: ANY (p = (a)-->(b))

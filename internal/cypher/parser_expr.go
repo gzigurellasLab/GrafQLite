@@ -63,7 +63,7 @@ func (p *parser) parseXor() (Expr, error) {
 
 func (p *parser) parseAnd() (Expr, error) {
 	start := p.pos
-	left, err := p.parseNot()
+	left, err := p.parseCondition()
 	if err != nil {
 		return nil, err
 	}
@@ -71,11 +71,12 @@ func (p *parser) parseAnd() (Expr, error) {
 		p.deepen()
 		operator := p.pos
 		p.pos++
-		right, err := p.parseNot()
+		right, err := p.parseCondition()
 		if err != nil {
 			return nil, err
 		}
 		left = p.readExpression(start, operator, BinExpr{Op: "AND", L: left, R: right})
+		p.readCondition(start, left, true)
 	}
 	return left, nil
 }

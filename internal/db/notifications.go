@@ -13,6 +13,7 @@ func (d *DB) Notifications(query string, params cypher.Params) []any {
 	version, _ := params[cypher.CypherVersionParam].(string)
 	out := append(cypher.DeprecationWarnings(parsed, version), cypher.CartesianProductWarnings(parsed, version)...)
 	out = append(out, cypher.ShortestPathWarnings(parsed)...)
+	out = append(out, cypher.ExhaustiveShortestPathWarnings(parsed)...)
 	out = append(out, cypher.UnmatchableTypeWarnings(parsed)...)
 	out = append(out, cypher.RepeatedRelationshipWarnings(parsed)...)
 	out = append(out, cypher.RuntimeWarnings(parsed)...)
