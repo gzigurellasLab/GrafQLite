@@ -111,12 +111,8 @@ func (p *parser) parseNewRole(c *RoleCommand) (err error) {
 		return err
 	}
 	if c.Conditional && c.Replace {
-		name := c.Names[0].text
-		if parameter := c.Names[0].parameter; parameter != "" {
-			name = "$" + parameter
-		}
 		return errorAt(p.sourceOffset(0), "42N14", []any{"OR REPLACE", "IF NOT EXISTS"},
-			"Failed to create the specified role '"+name+"': cannot have both `OR REPLACE` and `IF NOT EXISTS`.")
+			"Failed to create the specified role '"+c.Names[0].written()+"': cannot have both `OR REPLACE` and `IF NOT EXISTS`.")
 	}
 	isCopy, err := p.takePhrase("AS", "COPY", "OF")
 	if err != nil {
