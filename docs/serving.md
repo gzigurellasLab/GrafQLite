@@ -89,6 +89,8 @@ curl http://localhost:7474/db/neo4j/query/v2 -u neo4j:secret-password \
 Users, privileges, and limits are those of Bolt. All of the manual works:
 transactions over several requests, JSON with types, and results line by line.
 `GET /` returns the addresses of the server without a login.
+Older clients can use the [HTTP API](https://neo4j.com/docs/http-api/current/) at
+`/db/neo4j/tx`, which Neo4j has deprecated.
 
 - `server.http.listen_address` sets another address, and
   `server.http.enabled=false` switches HTTP off. If another program has port

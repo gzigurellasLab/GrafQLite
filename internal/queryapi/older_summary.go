@@ -44,14 +44,16 @@ func appendOlderPlan(text []byte, operator map[string]any, value appendValue) ([
 	arguments, _ := operator["args"].(map[string]any)
 	identifiers, _ := operator["identifiers"].([]any)
 	children, _ := operator["children"].([]any)
-	text = appendText(append(text, `{"operatorType":`...), textOf(operator["operatorType"]))
+	if text, err = value(append(text, `{"operatorType":`...), operator["operatorType"]); err != nil {
+		return text, err
+	}
 	for _, name := range slices.Sorted(maps.Keys(arguments)) {
 		text = append(appendText(append(text, ','), name), ':')
 		if text, err = value(text, arguments[name]); err != nil {
 			return text, err
 		}
 	}
-	text, _ = appendList(append(text, `,"identifiers":`...), identifiers, plain)
+	text, _ = appendList(append(text, `,"identifiers":`...), identifiers, value)
 	text, err = appendList(append(text, `,"children":`...), children, func(text []byte, child any) ([]byte, error) {
 		operator, _ := child.(map[string]any)
 		return appendOlderPlan(text, operator, value)

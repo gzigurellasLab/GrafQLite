@@ -6,12 +6,12 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 )
 
-// olderAnswer writes an object with the results of some statements. It sends
-// the rows as they come, so an error can come after some of them.
+// olderAnswer writes the results of some statements. It sends the rows as they
+// come, so an error can come after some of them.
 type olderAnswer struct {
+	layout        olderLayout
 	out           *stream
 	text          []byte // not yet in out
 	results       int
@@ -19,11 +19,11 @@ type olderAnswer struct {
 	notifications []byte // each with a comma after it
 }
 
-func startOlderAnswer(w http.ResponseWriter, status int, contentType string) *olderAnswer {
-	w.Header().Set("Content-Type", contentType)
+func startOlderAnswer(w http.ResponseWriter, status int, form olderForm) *olderAnswer {
+	w.Header().Set("Content-Type", form.contentType)
 	w.WriteHeader(status)
 	out := &stream{out: bufio.NewWriterSize(w, 32*1024), control: http.NewResponseController(w)}
-	return &olderAnswer{out: out, text: []byte(`{"results":[`)}
+	return &olderAnswer{layout: form.layout, out: out, text: form.layout.start(nil)}
 }
 
 func (o *olderAnswer) flush() error {
@@ -54,14 +54,15 @@ func (o *olderAnswer) run(s *session, statement olderStatement, options map[stri
 	if err != nil {
 		return nil, err
 	}
-	o.startResult(fields)
+	o.text = o.layout.header(o.text, o.results == 0, fields)
+	o.results, o.rows = o.results+1, 0
 	summary, err := o.copyRows(s, statement, options)
-	o.text = append(o.text, ']')
-	if err == nil {
-		o.notifications = appendOlderNotifications(o.notifications, summary["statuses"])
-		o.text, err = appendOlderSummary(o.text, summary, statement.counted, olderValue)
+	if err != nil {
+		o.text = o.layout.failed(o.text)
+		return nil, err
 	}
-	o.text = append(o.text, '}')
+	o.notifications = appendOlderNotifications(o.notifications, summary["statuses"])
+	o.text, err = o.layout.summary(o.text, summary, statement.counted)
 	return summary, err
 }
 
@@ -102,22 +103,10 @@ func nodesAround(s *session, rows [][]any, options map[string]any) (map[string]n
 	return s.nodesWith(slices.Compact(missing), options)
 }
 
-func (o *olderAnswer) startResult(fields []any) {
-	if o.results > 0 {
-		o.text = append(o.text, ',')
-	}
-	o.results, o.rows = o.results+1, 0
-	o.text, _ = appendList(append(o.text, `{"columns":`...), fields, plain)
-	o.text = append(o.text, `,"data":[`...)
-}
-
 func (o *olderAnswer) addRows(rows [][]any, contents []string, nodes map[string]node) error {
 	for _, row := range rows {
 		before := len(o.text)
-		if o.rows > 0 {
-			o.text = append(o.text, ',')
-		}
-		text, err := appendOlderRow(o.text, row, contents, nodes)
+		text, err := o.layout.row(o.text, o.rows == 0, row, contents, nodes)
 		if err != nil {
 			o.text = o.text[:before]
 			return err
@@ -131,45 +120,13 @@ func (o *olderAnswer) addRows(rows [][]any, contents []string, nodes map[string]
 	return nil
 }
 
-func appendOlderRow(text []byte, row []any, contents []string, nodes map[string]node) ([]byte, error) {
-	var err error
-	separator := byte('{')
-	for _, content := range contents {
-		text = append(text, separator)
-		separator = ','
-		if content == "graph" {
-			graph := graphOf(row)
-			for _, id := range graph.missing() {
-				if n, found := nodes[id]; found {
-					graph.add(n)
-				}
-			}
-			text, err = graph.append(append(text, `"graph":`...), olderValue)
-		} else {
-			text, err = appendList(append(text, `"row":`...), row, olderValue)
-			text = append(append(append(text, `,"meta":[`...), strings.Join(metaOf(row), ",")...), ']')
-		}
-		if err != nil {
-			return text, err
-		}
-	}
-	return append(text, '}'), nil
-}
-
 // deprecation is what each answer of Neo4j says about this API.
 const deprecation = `{"code":"Neo.ClientNotification.Request.FeatureDeprecationWarning","severity":"WARNING",` +
 	`"title":"This feature is deprecated and will be removed in future versions.","description":"HTTP API is deprecated. It is replaced by Query API."}`
 
 // finish ends the answer with an error, which can be nil, and with other fields.
 func (o *olderAnswer) finish(err error, last []byte) {
-	o.text = append(append(o.text, `],"notifications":[`...), o.notifications...)
-	o.text = append(o.text, deprecation+`],"errors":`...)
-	if err != nil {
-		o.text = appendErrors(o.text, err)
-	} else {
-		o.text = append(o.text, "[]"...)
-	}
-	o.text = append(append(o.text, last...), '}')
+	o.text = o.layout.finish(o.text, o.notifications, err, last)
 	_ = o.flush()
 	o.out.close()
 }

@@ -13,22 +13,22 @@ import (
 // The HTTP API before the Query API: a request has a list of statements, and
 // errors have the status 200. Neo4j still has it, but it is deprecated.
 
-// olderRequest is a request with the type of content that its client wants.
+// olderRequest is a request with the form that its client wants.
 type olderRequest struct {
 	*http.Request
-	session     *session
-	contentType string
-	body        []byte
+	session *session
+	form    olderForm
+	body    []byte
 }
 
 // older checks a request and reads it.
 func older(do func(http.ResponseWriter, olderRequest)) func(http.ResponseWriter, request) {
 	return func(w http.ResponseWriter, r request) {
-		contentType, ok := olderType(r.Header.Values("Accept"))
+		form, ok := olderFormOf(r.Header.Values("Accept"))
 		if !ok {
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(http.StatusNotAcceptable)
-			_, _ = io.WriteString(w, "Unsupported media type - The supported type is application/json")
+			_, _ = io.WriteString(w, "Unsupported media type - Supported types are application/json and application/vnd.neo4j.jolt")
 			return
 		}
 		if sent, ok := formOf(r.Header.Get("Content-Type")); (!ok || sent.contentType != jsonType) && (r.Header.Get("Content-Type") != "" || r.ContentLength != 0) {
@@ -39,34 +39,51 @@ func older(do func(http.ResponseWriter, olderRequest)) func(http.ResponseWriter,
 		if err != nil {
 			return // the client is gone
 		}
-		do(w, olderRequest{r.Request, r.session, contentType, body})
+		do(w, olderRequest{r.Request, r.session, form, body})
 	}
 }
 
-// olderType returns the type of the answer for the Accept headers.
-func olderType(headers []string) (string, bool) {
+// olderForm is a way to write an answer.
+type olderForm struct {
+	contentType string
+	layout      olderLayout
+}
+
+// olderFormOf returns the form that the Accept headers prefer.
+func olderFormOf(headers []string) (olderForm, bool) {
 	if strings.TrimSpace(strings.Join(headers, "")) == "" {
-		return jsonType, true
+		return olderForm{jsonType, olderObject{}}, true
 	}
 	for _, choice := range choicesOf(headers) {
 		switch choice.name {
 		case "*/*", "application/*":
-			return jsonType, true
+			return olderForm{jsonType, olderObject{}}, true
 		case jsonType:
-			if charset := choice.parameters["charset"]; charset != "" {
-				return jsonType + ";charset=" + strings.ToLower(charset), true
-			}
-			return jsonType, true
+			return olderForm{choice.contentType(), olderObject{}}, true
+		}
+		if layout, known := joltOf(choice); known {
+			return olderForm{choice.contentType(), layout}, true
 		}
 	}
-	return "", false
+	return olderForm{}, false
+}
+
+// contentType returns the type with its parameters.
+func (c choice) contentType() string {
+	text := c.name
+	for _, name := range []string{"strict", "charset"} {
+		if value := c.parameters[name]; value != "" {
+			text += ";" + name + "=" + strings.ToLower(value)
+		}
+	}
+	return text
 }
 
 // commitOlder runs statements in a transaction of their own.
 func (a *api) commitOlder(w http.ResponseWriter, r olderRequest) {
 	options, wrong := olderOptions(r.Request)
 	err := beginOlder(r.session, options)
-	out := startOlderAnswer(w, olderStatus(err, http.StatusOK), r.contentType)
+	out := startOlderAnswer(w, olderStatus(err, http.StatusOK), r.form)
 	if err == nil {
 		err = wrong
 	}
