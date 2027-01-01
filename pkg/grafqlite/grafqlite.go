@@ -26,6 +26,7 @@ type Params map[string]any
 type Result struct {
 	Columns []string
 	Rows    [][]any
+	Changes Changes
 }
 
 // Stats is a point-in-time summary of database contents.

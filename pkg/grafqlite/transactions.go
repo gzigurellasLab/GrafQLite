@@ -141,6 +141,8 @@ func runQuery(ctx context.Context, query string, params Params, run func(cypher.
 	if err != nil {
 		return Result{}, err
 	}
+	progress := cypher.NewQueryProgress()
+	values[cypher.QueryProgressParam] = progress
 	if ctx.Done() != nil {
 		values["__gql.cancel"] = contextEnd{ctx}
 	}
@@ -151,7 +153,7 @@ func runQuery(ctx context.Context, query string, params Params, run func(cypher.
 	if err != nil {
 		return Result{}, queryError(err, query)
 	}
-	return Result{Columns: append([]string(nil), result.Columns...), Rows: rowsOf(result)}, nil
+	return Result{Columns: append([]string(nil), result.Columns...), Rows: rowsOf(result), Changes: changesOf(progress)}, nil
 }
 
 func endedError(ctx context.Context) error {
