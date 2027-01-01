@@ -1,12 +1,9 @@
 package db
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -152,7 +149,12 @@ func (d *DB) CDCCurrentID() (string, error) {
 		return "", err
 	}
 	lsn, _ := store.Snapshot()
-	return encodeCDCCursor(d.Info().ID, store.ChangeCaptureEpoch(), lsn), nil
+	return d.cursorAfter(store, lsn), nil
+}
+
+// cursorAfter writes the cursor after a whole transaction.
+func (d *DB) cursorAfter(store *storage.SingleFileStore, lsn uint64) string {
+	return changeCursor{d.Info().ID, store.ChangeCaptureEpoch(), lsn, wholeTransaction}.String()
 }
 
 func (d *DB) CDCCurrentCommitTime() (time.Time, bool, error) {
@@ -185,7 +187,7 @@ func (d *DB) CDCEarliestID() (string, error) {
 	if batches := store.ChangeBatchesAfter(0); len(batches) > 0 {
 		earliest = batches[0].LSN - 1
 	}
-	return encodeCDCCursor(d.Info().ID, store.ChangeCaptureEpoch(), earliest), nil
+	return d.cursorAfter(store, earliest), nil
 }
 
 // CDCTranslateID rebinds a well-formed cursor from another database or CDC
@@ -197,46 +199,16 @@ func (d *DB) CDCTranslateID(from string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, _, lsn, err := decodeAnyCDCCursor(from)
+	cursor, err := parseChangeCursor(from)
 	if err != nil {
 		return "", err
 	}
 	current, _ := store.Snapshot()
-	if lsn > current {
+	if cursor.lsn > current {
 		return "", fmt.Errorf("change identifier is ahead of the current database cursor")
 	}
-	return encodeCDCCursor(d.Info().ID, store.ChangeCaptureEpoch(), lsn), nil
-}
-
-func encodeCDCCursor(databaseID, epoch string, lsn uint64) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(databaseID + ":" + epoch + ":" + strconv.FormatUint(lsn, 10)))
-}
-
-func decodeCDCCursor(cursor, databaseID, epoch string) (uint64, error) {
-	decodedDatabaseID, decodedEpoch, lsn, err := decodeAnyCDCCursor(cursor)
-	if err != nil {
-		return 0, err
-	}
-	if decodedDatabaseID != databaseID || decodedEpoch != epoch {
-		return 0, fmt.Errorf("change identifier does not belong to this database")
-	}
-	return lsn, nil
-}
-
-func decodeAnyCDCCursor(cursor string) (string, string, uint64, error) {
-	decoded, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return "", "", 0, fmt.Errorf("invalid change identifier")
-	}
-	parts := strings.Split(string(decoded), ":")
-	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
-		return "", "", 0, fmt.Errorf("invalid change identifier")
-	}
-	lsn, err := strconv.ParseUint(parts[2], 10, 64)
-	if err != nil {
-		return "", "", 0, fmt.Errorf("invalid change identifier")
-	}
-	return parts[0], parts[1], lsn, nil
+	cursor.database, cursor.epoch = d.Info().ID, store.ChangeCaptureEpoch()
+	return cursor.String(), nil
 }
 
 func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
@@ -245,13 +217,17 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 		return nil, err
 	}
 	current, _ := store.Snapshot()
-	fromLSN := current
+	start := changeCursor{d.Info().ID, store.ChangeCaptureEpoch(), current, wholeTransaction}
 	if from != "" {
-		fromLSN, err = decodeCDCCursor(from, d.Info().ID, store.ChangeCaptureEpoch())
+		cursor, err := parseChangeCursor(from)
 		if err != nil {
 			return nil, err
 		}
-		if fromLSN > current {
+		if cursor.database != start.database || cursor.epoch != start.epoch {
+			return nil, fmt.Errorf("change identifier does not belong to this database")
+		}
+		start = cursor
+		if start.lsn > current {
 			return nil, fmt.Errorf("change identifier is ahead of the current database cursor")
 		}
 	}
@@ -260,7 +236,7 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 		return nil, err
 	}
 	var rows [][]any
-	for _, batch := range store.ChangeBatchesAfter(fromLSN) {
+	for _, batch := range store.ChangeBatchesAfter(max(start.lsn, 1) - 1) {
 		var change storedCDCChange
 		if err := json.Unmarshal(batch.Data, &change); err != nil {
 			return nil, fmt.Errorf("decode change batch %d: %w", batch.LSN, err)
@@ -280,12 +256,16 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 			"captureMode":  change.Mode,
 			"txCommitTime": change.CommitTime,
 		}
-		id := encodeCDCCursor(d.Info().ID, store.ChangeCaptureEpoch(), batch.LSN)
-		for sequence, event := range events {
+		for index, event := range events {
+			sequence := int64(index)
+			if start.includes(batch.LSN, sequence) {
+				continue
+			}
 			if len(parsedSelectors) > 0 && !cdcEventMatchesAny(event, parsedSelectors) {
 				continue
 			}
-			rows = append(rows, []any{id, int64(batch.LSN), int64(sequence), metadata, event})
+			id := changeCursor{start.database, start.epoch, batch.LSN, sequence}.String()
+			rows = append(rows, []any{id, int64(batch.LSN), sequence, metadata, event})
 		}
 	}
 	return rows, nil

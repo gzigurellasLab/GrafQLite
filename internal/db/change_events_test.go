@@ -143,3 +143,38 @@ func TestKeysOfChangeEvents(t *testing.T) {
 		t.Errorf("keys of a relationship without constraint: %#v", got)
 	}
 }
+
+// A program that reads some events of a transaction goes on with the next one.
+func TestChangesResumeAfterEachEvent(t *testing.T) {
+	d := capturing(t, "FULL")
+	from, err := d.CDCCurrentID()
+	must(t, err)
+	mustQuery(t, d, `UNWIND range(1, 3) AS i CREATE (:A {i: i})`)
+	mustQuery(t, d, `CREATE (:A {i: 4})`)
+	const next = `CALL db.cdc.query($from) YIELD id, txId, seq, event RETURN id, event.state.after.properties.i, seq LIMIT 1`
+	var got []any
+	ids := map[any]bool{}
+	for range 4 {
+		result, err := d.QueryParams(next, map[string]any{"from": from})
+		must(t, err)
+		if len(result.Rows) != 1 {
+			t.Fatalf("no event after %v", got)
+		}
+		from = result.Rows[0][0].(string)
+		ids[from] = true
+		got = append(got, result.Rows[0][1])
+	}
+	if want := []any{int64(1), int64(2), int64(3), int64(4)}; !reflect.DeepEqual(got, want) || len(ids) != 4 {
+		t.Errorf("events %v with %d identifiers, want %v", got, len(ids), want)
+	}
+	rows, err := d.CDCQuery(from, nil)
+	must(t, err)
+	if len(rows) != 0 {
+		t.Errorf("events after the last one: %v", rows)
+	}
+	translated, err := d.CDCTranslateID(from)
+	must(t, err)
+	if translated != from {
+		t.Errorf("translated %s, want %s", translated, from)
+	}
+}
