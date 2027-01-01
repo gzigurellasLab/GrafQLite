@@ -280,11 +280,6 @@ func TestAdminRoleHonorsExplicitDenyPrivileges(t *testing.T) {
 		deny, query, revoke string
 	}{
 		{
-			deny:   "DENY TRAVERSE ON GRAPH neo4j NODES * TO admin",
-			query:  "MATCH (n) RETURN n",
-			revoke: "REVOKE DENY TRAVERSE ON GRAPH neo4j NODES * FROM admin",
-		},
-		{
 			deny:   "DENY EXECUTE PROCEDURE db.labels ON DBMS TO admin",
 			query:  "CALL db.labels() YIELD label RETURN label",
 			revoke: "REVOKE DENY EXECUTE PROCEDURE db.labels ON DBMS FROM admin",
@@ -307,6 +302,11 @@ func TestAdminRoleHonorsExplicitDenyPrivileges(t *testing.T) {
 			}
 		})
 	}
+	if _, err := d.Query("CREATE ()"); err != nil {
+		t.Fatal(err)
+	}
+	mutate("DENY TRAVERSE ON GRAPH neo4j NODES * TO admin")
+	wantNothing(t, s, root, "MATCH (n) RETURN n")
 	mutate("DENY LOAD ON ALL DATA TO admin")
 	if _, err := s.authorizeLoadCSVSource(root, "file:///tmp/input.csv"); err == nil {
 		t.Fatal("admin bypassed explicit LOAD deny")

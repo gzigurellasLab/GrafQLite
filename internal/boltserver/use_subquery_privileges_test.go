@@ -94,7 +94,7 @@ func TestUseSubqueriesNeedPrivileges(t *testing.T) {
 						t.Errorf("reader cannot read: %v, %v", result, err)
 					}
 				}
-				if result, err := run("outsider", read); err == nil {
+				if result, err := run("outsider", read); err == nil && fmt.Sprint(result.Rows) != "[[0]]" {
 					t.Errorf("a role without read access got %v", result.Rows)
 				}
 				if result, err := run("noSecrets", read); err == nil && fmt.Sprint(result.Rows) != "[[1]]" {

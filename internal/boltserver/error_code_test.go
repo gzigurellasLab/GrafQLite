@@ -65,7 +65,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"index-no-such-index", "no such index: person_name", "Neo.ClientError.Schema.IndexNotFound"},
 		{"database not found", "database does not exist: analytics", "Neo.ClientError.Database.DatabaseNotFound"},
 		{"database ACCESS denied", "ACCESS on database 'analytics' is not allowed for user 'alice' with roles [PUBLIC, analyst]", "Neo.ClientError.Security.Forbidden"},
-		{"read without reader role", "read query requires reader role", "Neo.ClientError.Security.Forbidden"},
 		{"editor token privilege", "editor role cannot create label \"New\"; publisher role required", "Neo.ClientError.Security.Forbidden"},
 		{"password change required", "password change required", "Neo.ClientError.Security.Forbidden"},
 		{"user suspended", "user is suspended", "Neo.ClientError.Security.Forbidden"},

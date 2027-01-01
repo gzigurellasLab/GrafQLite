@@ -56,12 +56,16 @@ func TestBuiltInRoleCanBeRecreated(t *testing.T) {
 	if got := fmt.Sprint(run("SHOW USERS YIELD user, roles WHERE user = 'ann'")); got != "[ann [PUBLIC]]" {
 		t.Errorf("user with a dropped role: %s", got)
 	}
-	runForError(t, serveUsers(t, server)("ann"), "", names)
+	if got := run("ann> " + names); len(got) != 0 {
+		t.Errorf("without the role: %s", got)
+	}
 	runForError(t, serveUsers(t, server)("neo4j"), "", "GRANT ROLE reader TO ann")
 
 	run("CREATE ROLE reader")
 	run("GRANT ROLE reader TO ann")
-	runForError(t, serveUsers(t, server)("ann"), "", names)
+	if got := run("ann> " + names); len(got) != 0 {
+		t.Errorf("a new role without privileges: %s", got)
+	}
 	for _, command := range []string{
 		"GRANT ACCESS ON DATABASE * TO reader", "GRANT MATCH {*} ON GRAPH * TO reader",
 		"GRANT SHOW CONSTRAINT ON DATABASE * TO reader", "GRANT SHOW INDEX ON DATABASE * TO reader",
@@ -96,7 +100,9 @@ func TestPrivilegesOfBuiltInRoleCanBeRevoked(t *testing.T) {
 		t.Errorf("copy: %s", got)
 	}
 	run("REVOKE MATCH {*} ON GRAPH * FROM reader")
-	runForError(t, serveUsers(t, server)("ann"), "", "MATCH (p:Person) RETURN p.name")
+	if got := run("ann> MATCH (p:Person) RETURN p.name"); len(got) != 0 {
+		t.Errorf("without the privilege: %s", got)
+	}
 }
 
 func TestAdminRoleCanBeReplaced(t *testing.T) {

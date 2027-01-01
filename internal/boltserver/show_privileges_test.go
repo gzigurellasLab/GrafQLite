@@ -21,6 +21,9 @@ func TestShowCommandsNeedPrivilegesForTheirQuery(t *testing.T) {
 		}
 	}
 	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
+	if _, err := database.Query("CREATE (:Secret {name: 'x'})"); err != nil {
+		t.Fatal(err)
+	}
 	for _, table := range []string{"SHOW FUNCTIONS ", "SHOW PROCEDURES ", "SHOW FUNCTIONS EXECUTABLE "} {
 		for _, tail := range []string{
 			"YIELD name",
@@ -32,20 +35,23 @@ func TestShowCommandsNeedPrivilegesForTheirQuery(t *testing.T) {
 			}
 		}
 		for _, tail := range []string{
-			"YIELD name MATCH (n) RETURN n",
-			"YIELD name RETURN COUNT { MATCH (:Secret) }",
-			"YIELD name WHERE EXISTS { MATCH (:Secret) }",
-			"YIELD name WHERE EXISTS { MATCH (:Secret) } RETURN name",
-			"YIELD name WHERE EXISTS { MATCH (:Secret) } WITH name RETURN name",
-			"YIELD name ORDER BY COUNT { MATCH (:Secret) } RETURN name",
-			"WHERE EXISTS { MATCH (:Secret) }",
-			"YIELD name RETURN name UNION SHOW FUNCTIONS YIELD name WHERE EXISTS { MATCH (:Secret) } RETURN name",
+			"YIELD name CREATE (:Secret)",
 			"YIELD name RETURN name UNION SHOW INDEXES YIELD name RETURN name",
-			"YIELD name RETURN name UNION MATCH (n) RETURN n.name AS name",
 		} {
 			if err := server.authorizeQuery(alice, table+tail); err == nil {
 				t.Errorf("%s%s: allowed without the privilege", table, tail)
 			}
+		}
+		for _, tail := range []string{
+			"YIELD name MATCH (n) RETURN n",
+			"YIELD name WITH name WHERE COUNT { MATCH (:Secret) } > 0 RETURN name",
+			"YIELD name WHERE EXISTS { MATCH (:Secret) }",
+			"YIELD name WHERE EXISTS { MATCH (:Secret) } RETURN name",
+			"YIELD name WHERE EXISTS { MATCH (:Secret) } WITH name RETURN name",
+			"WHERE EXISTS { MATCH (:Secret) }",
+			"YIELD name WHERE EXISTS { MATCH (:Secret) } RETURN name UNION MATCH (n) RETURN n.name AS name",
+		} {
+			wantNothing(t, server, alice, table+tail)
 		}
 	}
 }

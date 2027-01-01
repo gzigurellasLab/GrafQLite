@@ -73,58 +73,6 @@ func (s *Server) hasRole(cs *connState, wanted string) bool {
 	return false
 }
 
-func (s *Server) hasReadRole(cs *connState) bool {
-	return s.hasRole(cs, "reader") || s.hasRole(cs, "writer")
-}
-
-// hasGraphReadGrant reports whether the principal has any positive graph-read
-// capability on the selected graph. Scoped traversal grants intentionally
-// count here: entityAccessFilter and entityPropertyAccessFilter enforce their
-// selectors per candidate, so a query outside a grant's label/type scope must
-// return no visible entities rather than fail before those filters run.
-func (s *Server) hasGraphReadGrant(cs *connState, graphName string) bool {
-	if cs == nil {
-		return false
-	}
-	s.usersMu.RLock()
-	defer s.usersMu.RUnlock()
-
-	homeGraph := s.homeGraphLocked(cs.principal)
-	if s.manager != nil {
-		graphName = s.manager.CanonicalName(graphName)
-	}
-
-	roles := append([]string(nil), cs.roles...)
-	publicIncluded := false
-	for _, role := range roles {
-		if isPublicRole(role) {
-			publicIncluded = true
-			break
-		}
-	}
-	if !publicIncluded {
-		roles = append(roles, "public")
-	}
-	for _, role := range roles {
-		for _, privilege := range s.privilegesOf(role) {
-			if privilege.Scope != "GRAPH" || privilege.Effect != "GRANT" ||
-				!privilegeGraphCoversForHome(privilege.Graph, graphName, homeGraph) {
-				continue
-			}
-			if privilege.Effect != "GRANT" || !privilegeActionCovers(privilege.Action, "TRAVERSE") {
-				continue
-			}
-			if privilegeHasEntityAccessScope(privilege) {
-				// A scoped TRAVERSE grant is enough to enter the query pipeline.
-				// Entity and property filters then hide nonmatching rows and mask
-				// unreadable values, including values used by predicates.
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func (s *Server) authorizeQuery(cs *connState, query string) error {
 	return s.authorizeQueryWithParams(cs, query, nil)
 }
@@ -434,20 +382,6 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		if !s.hasRole(cs, "writer") && !explicit && !isStandaloneServerManagementCall(parsed) && !needsNoGraph(cs, parsed, params) {
 			return fmt.Errorf("write query requires writer role")
 		}
-	} else if len(queryPrivilegeRequirements(parsed, query, params)) > 0 && !s.hasReadRole(cs) && !explicit && !adminPrivilegeAuthorized {
-		graphName := strings.TrimSpace(cs.database)
-		if graphName == "" {
-			graphName = cypher.DefaultDatabaseName
-		}
-		if useName, selected, useErr := cypher.ResolveUseDatabase(parsed, params); useErr == nil && selected {
-			graphName = useName
-		}
-		if s.manager != nil {
-			graphName = s.manager.CanonicalName(graphName)
-		}
-		if !s.hasGraphReadGrant(cs, graphName) {
-			return fmt.Errorf("read query requires reader role")
-		}
 	}
 	if cypher.HasWrite(parsed) && s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
 		if err := s.authorizeEditorTokens(cs, parsed, query, params); err != nil {
@@ -515,9 +449,6 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 			if !s.hasRole(cs, "writer") && !s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
 				return nil, fmt.Errorf("write query requires writer role")
 			}
-		} else if !explicit && !s.hasReadRole(cs) && !s.hasGraphReadGrant(cs, database) &&
-			len(queryPrivilegeRequirements(query, source, routedParams)) > 0 {
-			return nil, fmt.Errorf("read query requires reader role")
 		}
 		if cypher.HasWrite(query) && s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
 			if err := s.authorizeEditorTokensOn(database, query, source, routedParams); err != nil {
@@ -605,47 +536,6 @@ func queryHasWriteOutsideRoutedSubqueries(query *cypher.Query) bool {
 	return queryHasWriteOutsideRoutedSubqueries(query.UnionLeft) ||
 		queryHasWriteOutsideRoutedSubqueries(query.Union) ||
 		queryHasWriteOutsideRoutedSubqueries(query.NextQuery)
-}
-
-func queryHasMergeClause(query *cypher.Query) bool {
-	if query == nil {
-		return false
-	}
-	var clausesHaveMerge func([]cypher.Clause) bool
-	clausesHaveMerge = func(clauses []cypher.Clause) bool {
-		for _, clause := range clauses {
-			switch value := clause.(type) {
-			case cypher.MergeClause:
-				return true
-			case cypher.UnionClause:
-				for _, part := range value.Parts() {
-					if clausesHaveMerge([]cypher.Clause{part}) {
-						return true
-					}
-				}
-			case cypher.SubqueryClause:
-				if clausesHaveMerge(value.Clauses) {
-					return true
-				}
-			case cypher.ForeachClause:
-				if clausesHaveMerge(value.Updates) {
-					return true
-				}
-			case cypher.ConditionalClause:
-				for _, branch := range value.Branches {
-					if queryHasMergeClause(branch.Query) {
-						return true
-					}
-				}
-				if queryHasMergeClause(value.Else) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return clausesHaveMerge(query.Clauses) || queryHasMergeClause(query.UnionLeft) ||
-		queryHasMergeClause(query.Union) || queryHasMergeClause(query.NextQuery)
 }
 
 // showContinuation returns the query that a SHOW command runs on its table. It
@@ -1020,24 +910,6 @@ func (s *Server) authorizeProcedureCalls(cs *connState, query *cypher.Query, que
 	return calls(query)
 }
 
-type entityAccessRule struct {
-	effect            string
-	kind              string
-	elements          []string
-	variable          string
-	startVariable     string
-	startLabels       []string
-	endVariable       string
-	endLabels         []string
-	direction         string
-	endpointNode      bool
-	pathQuery         *cypher.Query
-	pathBindings      []PrivilegePathBinding
-	boundValues       map[string]any
-	predicate         *cypher.Query
-	patternProperties *cypher.Query
-}
-
 func compilePrivilegePath(privilege Privilege) (*cypher.Query, error) {
 	if privilege.PathPattern == "" {
 		return nil, nil
@@ -1194,405 +1066,6 @@ func privilegeEndpointNodeBindings(g *graph.Graph, entity any, variable, startVa
 		}
 	}
 	return nil, false
-}
-
-func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, params cypher.Params) (cypher.EntityPropertyAccessFilter, error) {
-	writeTracker, _ := params[cypher.EntityPropertyWriteTrackerParam].(*cypher.EntityPropertyWriteTracker)
-	s.usersMu.RLock()
-	homeGraph := s.homeGraphLocked(cs.principal)
-	var privileges []Privilege
-	for _, role := range cs.roles {
-		privileges = append(privileges, s.rolePrivileges[roleKey(role)]...)
-	}
-	tags := s.ruleTagsLocked(cs.principal)
-	s.usersMu.RUnlock()
-	readsAll := s.hasReadRole(cs)
-	type rule struct {
-		effect, kind, variable                string
-		startVariable, endVariable, direction string
-		elements, properties                  []string
-		startLabels, endLabels                []string
-		endpointNode                          bool
-		pathQuery                             *cypher.Query
-		pathBindings                          []PrivilegePathBinding
-		boundValues                           map[string]any
-		predicate, patternProperties          *cypher.Query
-	}
-	rules := make([]rule, 0)
-	for _, privilege := range privileges {
-		if privilege.Scope != "GRAPH" || !privilegeGraphCoversForHome(privilege.Graph, graphName, homeGraph) || !privilegeActionCovers(privilege.Action, "READ") {
-			continue
-		}
-		privilege = privilege.ruleFor(tags)
-		var pred, pattern *cypher.Query
-		var err error
-		if privilege.Predicate != "" {
-			pred, err = cypher.Parse("RETURN (" + privilege.Predicate + ") AS __gql_allowed")
-			if err != nil {
-				return nil, fmt.Errorf("invalid stored privilege predicate: %w", err)
-			}
-		}
-		if privilege.PatternProperties != "" {
-			pattern, err = cypher.Parse("RETURN {" + privilege.PatternProperties + "} AS __gql_properties")
-			if err != nil {
-				return nil, fmt.Errorf("invalid stored privilege pattern properties: %w", err)
-			}
-		}
-		pathQuery, err := compilePrivilegePath(privilege)
-		if err != nil {
-			return nil, err
-		}
-		compiled := rule{effect: privilege.Effect, kind: privilege.EntityKind, variable: privilege.PredicateVariable, startVariable: privilege.StartVariable, endVariable: privilege.EndVariable, direction: privilege.PatternDirection, elements: append([]string(nil), privilege.Elements...), properties: append([]string(nil), privilege.Properties...), startLabels: append([]string(nil), privilege.StartLabels...), endLabels: append([]string(nil), privilege.EndLabels...), pathQuery: pathQuery, pathBindings: append([]PrivilegePathBinding(nil), privilege.PathBindings...), predicate: pred, patternProperties: pattern}
-		rules = append(rules, compiled)
-		if privilege.EntityKind == "RELATIONSHIP" && (privilege.StartVariable != "" || privilege.EndVariable != "" || len(privilege.StartLabels) > 0 || len(privilege.EndLabels) > 0) {
-			endpointRule := compiled
-			endpointRule.kind = "NODE"
-			endpointRule.elements = nil
-			endpointRule.endpointNode = true
-			rules = append(rules, endpointRule)
-		}
-	}
-	if len(rules) == 0 && readsAll && !s.anyDenied("public") {
-		return nil, nil // the user reads everything
-	}
-	queryParams := make(cypher.Params, len(params))
-	for key, value := range params {
-		if key != cypher.EntityAccessFilterParam && key != cypher.EntityPropertyAccessFilterParam {
-			queryParams[key] = value
-		}
-	}
-	queryParams[cypher.CypherVersionParam] = "25" // of the rules, not of the query
-	return func(kind string, entity any, property string, g *graph.Graph) (bool, error) {
-		var labels []string
-		switch v := entity.(type) {
-		case *graph.Node:
-			labels = v.Labels
-		case *graph.Relationship:
-			labels = []string{v.Type}
-		default:
-			return true, nil
-		}
-		relevant := make([]rule, 0)
-		for _, candidate := range rules {
-			if candidate.kind != "" && candidate.kind != "ELEMENT" && !strings.EqualFold(candidate.kind, kind) {
-				continue
-			}
-			if len(candidate.elements) > 0 {
-				covers := false
-				for _, label := range labels {
-					if caseSensitiveListCovers(candidate.elements, label) {
-						covers = true
-						break
-					}
-				}
-				if !covers {
-					continue
-				}
-			}
-			if len(candidate.properties) > 0 {
-				covers := false
-				for _, name := range candidate.properties {
-					if name == "*" || name == property {
-						covers = true
-						break
-					}
-				}
-				if !covers {
-					continue
-				}
-			}
-			if candidate.pathQuery != nil {
-				binding, matches, err := privilegePathEntityBindings(g, entity, candidate.pathQuery, candidate.pathBindings, candidate.predicate, queryParams)
-				if err != nil {
-					return false, err
-				}
-				if !matches {
-					continue
-				}
-				candidate.boundValues = binding
-			} else if candidate.endpointNode {
-				binding, matchesEndpoints := privilegeEndpointNodeBindings(g, entity, candidate.variable, candidate.startVariable, candidate.startLabels, candidate.endVariable, candidate.endLabels, candidate.direction)
-				if !matchesEndpoints {
-					continue
-				}
-				candidate.boundValues = binding
-			} else {
-				_, matchesEndpoints := privilegeEntityBindings(g, entity, candidate.variable, candidate.startVariable, candidate.startLabels, candidate.endVariable, candidate.endLabels, candidate.direction)
-				if !matchesEndpoints {
-					continue
-				}
-			}
-			relevant = append(relevant, candidate)
-		}
-		if len(relevant) == 0 {
-			if len(rules) > 0 {
-				return readsAll || writeTracker.WasWritten(kind, entity, property), nil
-			}
-			granted, denied := false, false
-			for _, element := range labels {
-				allow, deny := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, graphName, privilegeRequirement{
-					Scope: "GRAPH", Action: "READ", EntityKind: kind, Element: element, Property: property,
-				})
-				granted = granted || allow
-				denied = denied || deny
-			}
-			if denied {
-				return false, nil
-			}
-			return granted || readsAll || writeTracker.WasWritten(kind, entity, property), nil
-		}
-		matchedGrant := false
-		for _, candidate := range relevant {
-			binding := candidate.boundValues
-			if binding == nil {
-				binding, _ = privilegeEntityBindings(g, entity, candidate.variable, candidate.startVariable, candidate.startLabels, candidate.endVariable, candidate.endLabels, candidate.direction)
-			}
-			if candidate.patternProperties != nil {
-				result, err := cypher.ExecParamsFromRows(g, candidate.patternProperties, queryParams, []map[string]any{binding})
-				if err != nil {
-					return false, err
-				}
-				if len(result.Rows) == 0 || len(result.Rows[0]) == 0 {
-					continue
-				}
-				want, ok := result.Rows[0][0].(map[string]any)
-				actual := entityPropertyMap(entity)
-				if !ok || actual == nil {
-					continue
-				}
-				equal := true
-				for key, value := range want {
-					have, exists := actual[key]
-					if !exists || !reflect.DeepEqual(have, value) {
-						equal = false
-						break
-					}
-				}
-				if !equal {
-					continue
-				}
-			}
-			if candidate.predicate != nil {
-				if !privilegePredicateListMembershipApplies(candidate.predicate, binding) {
-					continue
-				}
-				result, err := cypher.ExecParamsFromRows(g, candidate.predicate, queryParams, []map[string]any{binding})
-				if err != nil {
-					return false, err
-				}
-				if len(result.Rows) == 0 || len(result.Rows[0]) == 0 {
-					continue
-				}
-				allowed, _ := result.Rows[0][0].(bool)
-				if !allowed {
-					continue
-				}
-			}
-			if candidate.effect == "DENY" {
-				// Neo4j permits an entity's own property write to be returned from
-				// the same query even when READ is explicitly denied. The query-local
-				// tracker is updated only after the write, so earlier reads remain
-				// masked by this DENY.
-				if !writeTracker.WasWritten(kind, entity, property) {
-					return false, nil
-				}
-				continue
-			}
-			matchedGrant = true
-		}
-		return readsAll || matchedGrant || writeTracker.WasWritten(kind, entity, property), nil
-	}, nil
-}
-
-func (s *Server) entityAccessFilter(cs *connState, graphName string, params cypher.Params) (cypher.EntityAccessFilter, error) {
-	s.usersMu.RLock()
-	homeGraph := s.homeGraphLocked(cs.principal)
-	var privileges []Privilege
-	for _, role := range cs.roles {
-		privileges = append(privileges, s.rolePrivileges[roleKey(role)]...)
-	}
-	tags := s.ruleTagsLocked(cs.principal)
-	s.usersMu.RUnlock()
-	readsAll := s.hasReadRole(cs)
-
-	rules := make([]entityAccessRule, 0)
-	var unconditionalTraversalGrants []Privilege
-	for _, privilege := range privileges {
-		if privilege.Scope == "GRAPH" && privilege.Effect == "GRANT" && !privilegeHasEntityAccessScope(privilege) && privilegeActionCovers(privilege.Action, "TRAVERSE") && privilegeGraphCoversForHome(privilege.Graph, graphName, homeGraph) {
-			unconditionalTraversalGrants = append(unconditionalTraversalGrants, privilege)
-		}
-		if privilege.Scope != "GRAPH" || !privilegeHasEntityAccessScope(privilege) || !privilegeGraphCoversForHome(privilege.Graph, graphName, homeGraph) {
-			continue
-		}
-		if !privilegeActionCovers(privilege.Action, "TRAVERSE") {
-			continue
-		}
-		privilege = privilege.ruleFor(tags)
-		var compiledPredicate, compiledProperties *cypher.Query
-		var err error
-		if privilege.Predicate != "" {
-			compiledPredicate, err = cypher.Parse("RETURN (" + privilege.Predicate + ") AS __gql_allowed")
-			if err != nil {
-				return nil, fmt.Errorf("invalid stored privilege predicate: %w", err)
-			}
-		}
-		if privilege.PatternProperties != "" {
-			compiledProperties, err = cypher.Parse("RETURN {" + privilege.PatternProperties + "} AS __gql_properties")
-			if err != nil {
-				return nil, fmt.Errorf("invalid stored privilege pattern properties: %w", err)
-			}
-		}
-		pathQuery, err := compilePrivilegePath(privilege)
-		if err != nil {
-			return nil, err
-		}
-		compiled := entityAccessRule{
-			effect: privilege.Effect, kind: privilege.EntityKind,
-			elements: append([]string(nil), privilege.Elements...),
-			variable: privilege.PredicateVariable, startVariable: privilege.StartVariable,
-			startLabels: append([]string(nil), privilege.StartLabels...), endVariable: privilege.EndVariable,
-			endLabels: append([]string(nil), privilege.EndLabels...), direction: privilege.PatternDirection,
-			pathQuery: pathQuery, pathBindings: append([]PrivilegePathBinding(nil), privilege.PathBindings...),
-			predicate: compiledPredicate, patternProperties: compiledProperties,
-		}
-		rules = append(rules, compiled)
-		if privilege.EntityKind == "RELATIONSHIP" && (privilege.StartVariable != "" || privilege.EndVariable != "" || len(privilege.StartLabels) > 0 || len(privilege.EndLabels) > 0) {
-			endpointRule := compiled
-			endpointRule.kind = "NODE"
-			endpointRule.elements = nil
-			endpointRule.endpointNode = true
-			rules = append(rules, endpointRule)
-		}
-	}
-	if len(rules) == 0 {
-		return nil, nil
-	}
-	queryParams := make(cypher.Params, len(params))
-	for key, value := range params {
-		if key != cypher.EntityAccessFilterParam && key != cypher.EntityPropertyAccessFilterParam {
-			queryParams[key] = value
-		}
-	}
-	queryParams[cypher.CypherVersionParam] = "25" // of the rules, not of the query
-	return func(kind string, entity any, g *graph.Graph) (bool, error) {
-		var labels []string
-		switch value := entity.(type) {
-		case *graph.Node:
-			labels = value.Labels
-		case *graph.Relationship:
-			labels = []string{value.Type}
-		default:
-			return true, nil
-		}
-		matchedRules := make([]entityAccessRule, 0, len(rules))
-		for _, rule := range rules {
-			if rule.kind != "" && rule.kind != "ELEMENT" && !strings.EqualFold(rule.kind, kind) {
-				continue
-			}
-			if len(rule.elements) > 0 {
-				covers := false
-				for _, label := range labels {
-					if caseSensitiveListCovers(rule.elements, label) {
-						covers = true
-						break
-					}
-				}
-				if !covers {
-					continue
-				}
-			}
-			if rule.pathQuery != nil {
-				binding, matches, err := privilegePathEntityBindings(g, entity, rule.pathQuery, rule.pathBindings, rule.predicate, queryParams)
-				if err != nil {
-					return false, err
-				}
-				if !matches {
-					continue
-				}
-				rule.boundValues = binding
-			} else if rule.endpointNode {
-				binding, matches := privilegeEndpointNodeBindings(g, entity, rule.variable, rule.startVariable, rule.startLabels, rule.endVariable, rule.endLabels, rule.direction)
-				if !matches {
-					continue
-				}
-				rule.boundValues = binding
-			} else if _, matches := privilegeEntityBindings(g, entity, rule.variable, rule.startVariable, rule.startLabels, rule.endVariable, rule.endLabels, rule.direction); !matches {
-				continue
-			}
-			matchedRules = append(matchedRules, rule)
-		}
-		if len(matchedRules) == 0 {
-			unconditionallyGranted := false
-			for range unconditionalTraversalGrants {
-				unconditionallyGranted = true
-				break
-			}
-			return readsAll || unconditionallyGranted, nil
-		}
-		grantRules, grantMatched := readsAll, readsAll
-		for _, rule := range matchedRules {
-			if rule.effect == "GRANT" {
-				grantRules = true
-			}
-			bindings := rule.boundValues
-			if bindings == nil {
-				bindings, _ = privilegeEntityBindings(g, entity, rule.variable, rule.startVariable, rule.startLabels, rule.endVariable, rule.endLabels, rule.direction)
-			}
-			if rule.patternProperties != nil {
-				result, err := cypher.ExecParamsFromRows(g, rule.patternProperties, queryParams, []map[string]any{bindings})
-				if err != nil {
-					return false, fmt.Errorf("evaluate privilege pattern properties: %w", err)
-				}
-				if len(result.Rows) == 0 || len(result.Rows[0]) == 0 {
-					continue
-				}
-				expected, ok := result.Rows[0][0].(map[string]any)
-				actual := entityPropertyMap(entity)
-				if !ok || len(expected) == 0 || actual == nil {
-					continue
-				}
-				matches := true
-				for key, want := range expected {
-					have, exists := actual[key]
-					if !exists || !reflect.DeepEqual(have, want) {
-						matches = false
-						break
-					}
-				}
-				if !matches {
-					continue
-				}
-			}
-			if rule.predicate != nil {
-				if !privilegePredicateListMembershipApplies(rule.predicate, bindings) {
-					continue
-				}
-				result, err := cypher.ExecParamsFromRows(g, rule.predicate, queryParams, []map[string]any{bindings})
-				if err != nil {
-					return false, fmt.Errorf("evaluate privilege predicate: %w", err)
-				}
-				if len(result.Rows) == 0 || len(result.Rows[0]) == 0 {
-					continue
-				}
-				matched, _ := result.Rows[0][0].(bool)
-				if !matched {
-					continue
-				}
-			}
-			if rule.effect == "DENY" {
-				return false, nil
-			}
-			grantMatched = true
-		}
-		if grantRules && !grantMatched {
-			return false, nil
-		}
-		return true, nil
-	}, nil
-}
-
-func privilegeHasEntityAccessScope(privilege Privilege) bool {
-	return privilege.hasScopedGraphSelector() || privilege.EntityKind != "" || len(privilege.Elements) > 0 || len(privilege.Properties) > 0
 }
 
 func entityPropertyMap(entity any) map[string]any {
@@ -1957,295 +1430,27 @@ func (s *Server) privilegeDecisionOn(cs *connState, graphName string, q *cypher.
 		requirements = refined
 	}
 	requirements = append(requirements, s.newSchemaTokenPrivilegeRequirements(cs, q, params, graphName, requirements)...)
-	postWriteReadRequirements := sameQueryPostWriteReadRequirements(q, query, params)
 	if len(requirements) == 0 {
 		return true, false
 	}
 	allExplicit := true
 	for _, requirement := range requirements {
+		if requirement.isRead() && !requirement.ofMerge {
+			continue // the user does not see what is not readable, see accessRules
+		}
 		granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, graphName, requirement)
 		if denied {
-			// Neo4j's DENY READ masks the selected property to null; it does not
-			// reject the whole query. entityPropertyAccessFilter applies the
-			// denial at evaluation/projection time. Other DENY actions, especially
-			// TRAVERSE, still reject the query or filter out matching entities.
-			if deniedGraphReadIsPropertyMask(requirement) {
-				continue
-			}
-			// An entity-scoped TRAVERSE DENY filters rows only when the user
-			// otherwise has positive access for this query. Without a matching
-			// grant, preserve the normal whole-query denial.
-			if requirement.Scope == "GRAPH" && granted && s.hasEntityScopedTraversalDeny(cs, graphName, requirement) {
-				continue
-			}
 			return false, true
 		}
 		if !granted {
-			// A property explicitly written earlier in this same query is
-			// observable to its writer, but an unreadable value used before the
-			// write (for example as a MERGE key) remains protected.
-			if _, sameQueryWriteRead := postWriteReadRequirements[requirement]; sameQueryWriteRead {
-				continue
-			}
-			if requirement.Action == "READ" && queryHasWriteOutsideRoutedSubqueries(q) && !queryHasMergeClause(q) {
-				// Explicit graph writes may be attempted through a MATCH that
-				// references a property the caller cannot read. The execution-time
-				// property filter masks that value, so the entity cannot match (and
-				// therefore cannot be modified using the hidden value).
-				continue
-			}
 			allExplicit = false
 		}
 	}
 	return true, allExplicit
 }
 
-func (s *Server) hasEntityScopedTraversalDeny(cs *connState, graphName string, requirement privilegeRequirement) bool {
-	if cs == nil {
-		return false
-	}
-	s.usersMu.RLock()
-	defer s.usersMu.RUnlock()
-	homeGraph := s.homeGraphLocked(cs.principal)
-	if s.manager != nil {
-		graphName = s.manager.CanonicalName(graphName)
-	}
-	roles := append([]string(nil), cs.roles...)
-	publicIncluded := false
-	for _, role := range roles {
-		if isPublicRole(role) {
-			publicIncluded = true
-			break
-		}
-	}
-	if !publicIncluded {
-		roles = append(roles, "public")
-	}
-	for _, role := range roles {
-		for _, privilege := range s.privilegesOf(role) {
-			if privilege.Scope == "GRAPH" && privilege.Effect == "DENY" &&
-				strings.EqualFold(privilege.Action, "TRAVERSE") && privilegeHasEntityAccessScope(privilege) &&
-				len(privilege.Elements) > 0 && !nameListCovers(privilege.Elements, "*") &&
-				privilegeGraphCoversForHome(privilege.Graph, graphName, homeGraph) && privilegeEntityCovers(privilege, requirement) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-type queryEntityPropertyRef struct {
-	variable string
-	property string
-}
-
-// sameQueryPostWriteReadRequirements identifies property reads in later query
-// stages that refer to the same variable/property written by an earlier SET or
-// CREATE. It deliberately does not treat MERGE's match key, a SET RHS, or a
-// different variable's property as a read-after-write.
-func sameQueryPostWriteReadRequirements(query *cypher.Query, source string, params cypher.Params) map[privilegeRequirement]struct{} {
-	result := make(map[privilegeRequirement]struct{})
-	if query == nil || !cypher.HasWrite(query) {
-		return result
-	}
-	var requirements []privilegeRequirement
-	for _, requirement := range queryPrivilegeRequirements(query, source, params) {
-		if requirement.Scope == "GRAPH" {
-			requirements = append(requirements, requirement)
-		}
-	}
-	written := make(map[string]map[string]struct{})
-	addWrite := func(variable, property string) {
-		if variable == "" || property == "" {
-			return
-		}
-		if written[variable] == nil {
-			written[variable] = make(map[string]struct{})
-		}
-		written[variable][property] = struct{}{}
-	}
-	writeMap := func(variable string, expression cypher.Expr) {
-		if mapping, ok := expression.(cypher.MapExpr); ok {
-			for _, key := range mapping.Keys {
-				addWrite(variable, key)
-			}
-		}
-	}
-	collectProperties := func(expression cypher.Expr) []queryEntityPropertyRef {
-		var refs []queryEntityPropertyRef
-		var visit func(cypher.Expr)
-		visit = func(current cypher.Expr) {
-			if current == nil {
-				return
-			}
-			switch value := current.(type) {
-			case cypher.PropExpr:
-				if variable, ok := value.Target.(cypher.VarExpr); ok {
-					refs = append(refs, queryEntityPropertyRef{variable: variable.Name, property: value.Key})
-				}
-				visit(value.Target)
-			case cypher.BinExpr:
-				visit(value.L)
-				visit(value.R)
-			case cypher.UnExpr:
-				visit(value.X)
-			case cypher.CallExpr:
-				for _, argument := range value.Args {
-					visit(argument)
-				}
-			case cypher.IndexExpr:
-				visit(value.Target)
-				visit(value.Index)
-			case cypher.SliceExpr:
-				visit(value.Target)
-				visit(value.From)
-				visit(value.To)
-			case cypher.ListExpr:
-				for _, item := range value.Elems {
-					visit(item)
-				}
-			case cypher.MapExpr:
-				for _, item := range value.Vals {
-					visit(item)
-				}
-			case cypher.MapProjectionExpr:
-				visit(value.Source)
-				for _, entry := range value.Entries {
-					visit(entry.Expr)
-				}
-			case cypher.ListCompExpr:
-				visit(value.In)
-				visit(value.Where)
-				visit(value.Result)
-			case cypher.MapCompExpr:
-				visit(value.In)
-				visit(value.Where)
-				visit(value.Key)
-				visit(value.Value)
-			case cypher.CaseExpr:
-				visit(value.Operand)
-				for _, branch := range value.Whens {
-					visit(branch.When)
-					for _, comparison := range branch.Comparisons {
-						visit(comparison.Value)
-						for _, dynamic := range labelExprDynamicExpressions(comparison.Labeled) {
-							visit(dynamic)
-						}
-					}
-					visit(branch.Then)
-				}
-				visit(value.Else)
-			case cypher.PredCallExpr:
-				visit(value.List)
-				visit(value.Where)
-			case cypher.TypePredicate:
-				visit(value.Value)
-			}
-		}
-		visit(expression)
-		return refs
-	}
-	markEligibleReads := func(expressions ...cypher.Expr) {
-		for _, expression := range expressions {
-			for _, ref := range collectProperties(expression) {
-				if _, wasWritten := written[ref.variable][ref.property]; !wasWritten {
-					continue
-				}
-				for _, read := range requirements {
-					if read.Action != "READ" || read.Property != ref.property {
-						continue
-					}
-					for _, write := range requirements {
-						if write.Action == "SET PROPERTY" && write.Property == ref.property &&
-							write.EntityKind == read.EntityKind && write.Element == read.Element &&
-							write.TargetElement == read.TargetElement {
-							result[read] = struct{}{}
-							break
-						}
-					}
-				}
-			}
-		}
-	}
-	markProjection := func(projection cypher.Projection) {
-		for _, item := range projection.Items {
-			markEligibleReads(item.Expr)
-		}
-		if projection.Order != nil {
-			for _, item := range projection.Order.Items {
-				markEligibleReads(item.Expr)
-			}
-		}
-		markEligibleReads(projection.Skip, projection.Limit, projection.Where)
-	}
-	for _, clause := range query.Clauses {
-		switch value := clause.(type) {
-		case cypher.SetClause:
-			for _, item := range value.Items {
-				if item.Kind == cypher.SetProp || item.Kind == cypher.SetAllProps || item.Kind == cypher.SetMergeProps {
-					markEligibleReads(item.Value)
-				}
-			}
-			for _, item := range value.Items {
-				variable, ok := item.Target.(cypher.VarExpr)
-				if !ok {
-					continue
-				}
-				switch item.Kind {
-				case cypher.SetProp:
-					if item.DynamicKey == nil {
-						addWrite(variable.Name, item.Key)
-					}
-				case cypher.SetAllProps, cypher.SetMergeProps:
-					writeMap(variable.Name, item.Value)
-				}
-			}
-		case cypher.CreateClause:
-			for _, pattern := range value.Patterns {
-				for _, element := range pattern.Elements {
-					switch typed := element.(type) {
-					case cypher.NodeElem:
-						for property := range typed.Props {
-							addWrite(typed.Var, property)
-						}
-					case cypher.RelElem:
-						for property := range typed.Props {
-							addWrite(typed.Var, property)
-						}
-					}
-				}
-			}
-		case cypher.WithClause:
-			markProjection(value.Projection)
-			carried := make(map[string]map[string]struct{})
-			if value.Star {
-				for variable, properties := range written {
-					carried[variable] = properties
-				}
-			}
-			for _, item := range value.Items {
-				source, ok := item.Expr.(cypher.VarExpr)
-				if !ok {
-					continue
-				}
-				output := item.Alias
-				if output == "" {
-					output = source.Name
-				}
-				if properties := written[source.Name]; properties != nil {
-					carried[output] = properties
-				}
-			}
-			written = carried
-		case cypher.ReturnClause:
-			markProjection(value.Projection)
-		case cypher.WhereClause:
-			markEligibleReads(value.Expr)
-		case cypher.UnwindClause:
-			markEligibleReads(value.Expr)
-		}
-	}
-	return result
+func (r privilegeRequirement) isRead() bool {
+	return r.Scope == "GRAPH" && (r.Action == "TRAVERSE" || r.Action == "READ")
 }
 
 func (s *Server) newSchemaTokenPrivilegeRequirements(cs *connState, q *cypher.Query, params cypher.Params, database string, graphRequirements []privilegeRequirement) []privilegeRequirement {
@@ -2383,10 +1588,6 @@ func (s *Server) newDynamicPropertyTokens(cs *connState, q *cypher.Query, params
 	}
 	_, _, added := newSchemaTokens(database, before, after)
 	return added, true
-}
-
-func deniedGraphReadIsPropertyMask(requirement privilegeRequirement) bool {
-	return strings.EqualFold(requirement.Scope, "GRAPH") && strings.EqualFold(requirement.Action, "READ")
 }
 
 // anyDenied reports whether a privilege of the roles denies something.
@@ -2661,6 +1862,7 @@ func changedElements(before, after *graph.Graph) (nodes, relationships []uint64)
 type privilegeRequirement struct {
 	Scope, Action, EntityKind, Element, Property, TargetElement string
 	localAliasManagementOnly                                    bool
+	ofMerge                                                     bool // MERGE decides by what it reads if it writes
 }
 
 // restrictLocalAliasManagementInheritance keeps DATABASE MANAGEMENT from
@@ -2912,11 +2114,12 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 			}
 		}
 	}
+	merging := false
 	add := func(action, kind, element, property string) {
 		if len(element) == 0 {
 			element = "*"
 		}
-		req := privilegeRequirement{Scope: "GRAPH", Action: action, EntityKind: kind, Element: element, Property: property}
+		req := privilegeRequirement{Scope: "GRAPH", Action: action, EntityKind: kind, Element: element, Property: property, ofMerge: merging}
 		for _, old := range requirements {
 			if old == req {
 				return
@@ -3265,7 +2468,9 @@ func queryPrivilegeRequirementsInternal(q *cypher.Query, source string, params c
 				// MERGE requires the compound privilege's component capabilities.
 				// Keeping them as separate requirements both permits equivalent
 				// combinations of grants and preserves property/entity restrictions.
+				merging = true
 				pattern(c.Pattern, "TRAVERSE")
+				merging = false
 				pattern(c.Pattern, "CREATE")
 				bindPathEntityLists(c.Pattern)
 				for _, requirement := range createPatternPropertyRequirements(c.Pattern, params) {

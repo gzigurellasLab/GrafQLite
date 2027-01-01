@@ -5583,18 +5583,18 @@ func TestBoltGraphTypeContinuationEnforcesGraphPrivileges(t *testing.T) {
 		t.Fatalf("consume graph type read: %v", err)
 	}
 	graphRead, err := limited.Run(context.Background(), `SHOW CURRENT GRAPH TYPE YIELD specification MATCH (n:Protected) RETURN n`, nil)
-	if err == nil {
-		_, err = graphRead.Consume(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err == nil {
-		t.Fatal("SHOW CONSTRAINT privilege implicitly authorized a graph read continuation")
+	if rows, err := graphRead.Collect(context.Background()); err != nil || len(rows) != 0 {
+		t.Fatalf("a user who may not read the graph got %v, %v", rows, err)
 	}
 	search, err := limited.Run(context.Background(), `CYPHER 25 SHOW CURRENT GRAPH TYPE YIELD specification MATCH (n:ProtectedSearch) SEARCH n IN (VECTOR INDEX protected_search FOR [1.0, 0.0] LIMIT 1) RETURN n`, nil)
-	if err == nil {
-		_, err = search.Consume(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err == nil {
-		t.Fatal("SHOW CONSTRAINT privilege implicitly authorized a SEARCH continuation")
+	if rows, err := search.Collect(context.Background()); err != nil || len(rows) != 0 {
+		t.Fatalf("a user who may not read the graph found %v, %v", rows, err)
 	}
 	write, err := limited.Run(context.Background(), `CYPHER 25 SHOW CURRENT GRAPH TYPE YIELD specification CREATE (:ProtectedWrite) RETURN specification`, nil)
 	if err == nil {
@@ -7460,7 +7460,14 @@ func TestBoltGraphWritePrivilegesEnforceActionAndPropertySelectors(t *testing.T)
 	if err := run(admin, "GRANT SET PROPERTY {since} ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("grant SET PROPERTY for KNOWS.since: %v", err)
 	}
-	expectForbidden("relationship write with wrong TRAVERSE type", setRelationshipSince)
+	if err := run(writer, setRelationshipSince); err != nil {
+		t.Fatalf("SET on relationships that the user does not see: %v", err)
+	}
+	if result, err := admin.Run("MATCH ()-[r:KNOWS]->() WHERE r.since = 2021 RETURN r", nil); err != nil {
+		t.Fatal(err)
+	} else if rows, err := result.Collect(); err != nil || len(rows) != 0 {
+		t.Fatalf("SET changed relationships that the user does not see: %v, %v", rows, err)
+	}
 	if err := run(admin, "GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIPS KNOWS TO property_writer"); err != nil {
 		t.Fatalf("grant TRAVERSE KNOWS: %v", err)
 	}
@@ -9253,13 +9260,9 @@ func TestShowFunctionsExecutableByUserOverBolt(t *testing.T) {
 	// The self-catalog exemption applies only to the SHOW source. A YIELD
 	// continuation is ordinary Cypher and must still enforce graph privileges.
 	for _, query := range []string{
-		"SHOW FUNCTIONS EXECUTABLE BY CURRENT USER YIELD name MATCH (n) RETURN n",
 		"SHOW FUNCTIONS EXECUTABLE BY CURRENT USER YIELD name CREATE (:ExecutableCatalogPrivilegeBypass)",
-		"SHOW PROCEDURES EXECUTABLE BY CURRENT USER YIELD name MATCH (n) RETURN n",
 		"SHOW PROCEDURES EXECUTABLE BY CURRENT USER YIELD name CREATE (:ExecutableCatalogPrivilegeBypass)",
-		"SHOW FUNCTIONS EXECUTABLE YIELD name MATCH (n) RETURN n",
 		"SHOW FUNCTIONS EXECUTABLE YIELD name CREATE (:ExecutableCatalogPrivilegeBypass)",
-		"SHOW PROCEDURES EXECUTABLE YIELD name MATCH (n) RETURN n",
 		"SHOW PROCEDURES EXECUTABLE YIELD name CREATE (:ExecutableCatalogPrivilegeBypass)",
 	} {
 		result, queryErr := deniedSession.Run(query, nil)
@@ -11041,10 +11044,10 @@ func TestRoleChangesApplyToExistingBoltSession(t *testing.T) {
 	defer adminSession.Close()
 	aliceSession := alice.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer aliceSession.Close()
-	if result, err := aliceSession.Run("MATCH (n) RETURN n", nil); err == nil {
-		if _, consumeErr := result.Consume(); consumeErr == nil {
-			t.Fatal("PUBLIC-only session unexpectedly matched graph data")
-		}
+	if result, err := aliceSession.Run("MATCH (n) RETURN n", nil); err != nil {
+		t.Fatal(err)
+	} else if rows, err := result.Collect(); err != nil || len(rows) != 0 {
+		t.Fatalf("PUBLIC-only session got %v, %v", rows, err)
 	}
 	if result, err := adminSession.Run("GRANT ROLE reader TO alice", nil); err != nil {
 		t.Fatal(err)
@@ -11061,10 +11064,10 @@ func TestRoleChangesApplyToExistingBoltSession(t *testing.T) {
 	} else if _, err := result.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := aliceSession.Run("MATCH (n) RETURN n", nil); err == nil {
-		if _, consumeErr := result.Consume(); consumeErr == nil {
-			t.Fatal("revoked reader role still permits graph reads on existing session")
-		}
+	if result, err := aliceSession.Run("MATCH (n) RETURN n", nil); err != nil {
+		t.Fatal(err)
+	} else if rows, err := result.Collect(); err != nil || len(rows) != 0 {
+		t.Fatalf("after the role was revoked: got %v, %v", rows, err)
 	}
 }
 
@@ -15481,11 +15484,11 @@ func TestBoltOIDCClaimAuthRuleAppliesRolesPerTransaction(t *testing.T) {
 		t.Fatalf("finance claim query result = %#v, err=%v", record, err)
 	}
 	result, err = bob.Run(`MATCH (n:ClaimProtected) RETURN n.value AS value`, nil)
-	if err == nil {
-		_, err = result.Consume()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if neoErr, ok := err.(*neo4j.Neo4jError); !ok || neoErr.Code != "Neo.ClientError.Security.Forbidden" {
-		t.Fatalf("non-finance claim authorization error = %v, want Security.Forbidden", err)
+	if rows, err := result.Collect(); err != nil || len(rows) != 0 {
+		t.Fatalf("a user without the claim got %v, %v", rows, err)
 	}
 }
 
@@ -16820,11 +16823,15 @@ func TestBoltDatabaseAccessPrivilegeGuardsUSEAndSessionQueries(t *testing.T) {
 	if err != nil || routedRecord.Values[0] != int64(2) {
 		t.Fatalf("CALL subquery result = %#v err=%v", routedRecord, err)
 	}
-	if _, err := session.Run(`CALL { USE analytics MATCH (n:Secret) RETURN n.value AS value } RETURN value`, nil); err == nil {
-		t.Fatal("CALL subquery did not enforce target-database DENY READ")
-	}
-	if _, err := session.Run(`UNWIND [1] AS item CALL (item) { USE analytics MATCH (n:Secret) RETURN n.value AS value } IN TRANSACTIONS OF 1 ROW RETURN value`, nil); err == nil {
-		t.Fatal("transactional CALL subquery did not enforce target-database DENY READ")
+	for _, query := range []string{
+		`CALL { USE analytics MATCH (n:Secret) RETURN n.value AS value } RETURN value`,
+		`UNWIND [1] AS item CALL (item) { USE analytics MATCH (n:Secret) RETURN n.value AS value } IN TRANSACTIONS OF 1 ROW RETURN value`,
+	} {
+		if result, err := session.Run(query, nil); err != nil {
+			t.Fatal(err)
+		} else if rows, err := result.Collect(); err != nil || len(rows) != 0 {
+			t.Fatalf("%s: without privileges got %v, %v", query, rows, err)
+		}
 	}
 	if _, err := session.Run(`CALL { USE analytics CREATE (:Created) RETURN 1 AS value } RETURN value`, nil); err == nil {
 		t.Fatal("CALL subquery did not enforce target-database DENY CREATE")
@@ -17804,19 +17811,13 @@ func TestBoltHomeGraphPrivilegeSelectorPersistsOnStandaloneFile(t *testing.T) {
 	if err := runAdmin(admin, "DENY MATCH ON HOME GRAPH FOR (n:HomeScoped) TO home_reader"); err != nil {
 		t.Fatalf("deny HOME GRAPH selector: %v", err)
 	}
-	assertQueryDenied := func(driver neo4j.Driver, query string) {
+	wantDenied := func(driver neo4j.Driver) {
 		t.Helper()
-		session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
-		defer session.Close() //nolint:errcheck
-		result, err := session.Run(query, nil)
-		if err == nil {
-			_, err = result.Consume()
-		}
-		if err == nil {
-			t.Fatalf("explicitly denied query %q unexpectedly succeeded", query)
+		if rows := queryRows(driver, `MATCH (n:HomeScoped) RETURN n.name`); len(rows) != 0 {
+			t.Fatalf("denied nodes: %v", rows)
 		}
 	}
-	assertQueryDenied(alice, `MATCH (n:HomeScoped) RETURN n.name`)
+	wantDenied(alice)
 	_ = alice.Close()
 	_ = admin.Close()
 	_ = listener.Close()
@@ -17832,7 +17833,7 @@ func TestBoltHomeGraphPrivilegeSelectorPersistsOnStandaloneFile(t *testing.T) {
 	defer admin.Close()
 	alice = openDriver(uri, "home_alice", "alice-secret")
 	defer alice.Close()
-	assertQueryDenied(alice, `MATCH (n:HomeScoped) RETURN n.name`)
+	wantDenied(alice)
 	if err := runAdmin(admin, "REVOKE DENY MATCH ON HOME GRAPH FOR (n:HomeScoped) FROM home_reader"); err != nil {
 		t.Fatalf("revoke HOME GRAPH selector deny: %v", err)
 	}
