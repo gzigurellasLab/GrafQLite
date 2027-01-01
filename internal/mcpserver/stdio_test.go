@@ -6,6 +6,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,30 +135,70 @@ func (c *stdioClient) mustCallTool(name string, arguments map[string]any) string
 	return text
 }
 
-func (c *stdioClient) toolNames() string {
+// tools returns the tools with their arguments as docs/integrations/mcp.md
+// describes them.
+func (c *stdioClient) tools() []string {
 	c.t.Helper()
 	var result struct {
 		Tools []struct {
-			Name string `json:"name"`
+			Name        string `json:"name"`
+			InputSchema struct {
+				Properties map[string]struct {
+					Type string `json:"type"`
+				} `json:"properties"`
+				Required []string `json:"required"`
+			} `json:"inputSchema"`
 		} `json:"tools"`
 	}
 	if err := json.Unmarshal(c.request("tools/list", map[string]any{}), &result); err != nil {
 		c.t.Fatal(err)
 	}
-	names := make([]string, len(result.Tools))
-	for i, tool := range result.Tools {
-		names[i] = tool.Name
+	var tools []string
+	for _, tool := range result.Tools {
+		tools = append(tools, tool.Name)
+		for name, property := range tool.InputSchema.Properties {
+			kind := property.Type
+			if slices.Contains(tool.InputSchema.Required, name) {
+				kind += ", required"
+			}
+			tools = append(tools, tool.Name+" "+name+": "+kind)
+		}
 	}
-	return strings.Join(names, ",")
+	slices.Sort(tools)
+	return tools
+}
+
+// checkDocumented compares the tools with a section of docs/integrations/mcp.md:
+// they are stable from 1.0.
+func (c *stdioClient) checkDocumented(section string) {
+	c.t.Helper()
+	manual, err := os.ReadFile("../../docs/integrations/mcp.md")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	_, text, _ := strings.Cut(string(manual), "\n## "+section+"\n")
+	text, _, _ = strings.Cut(text, "\n## ")
+	var documented []string
+	tool := ""
+	for _, line := range regexp.MustCompile("(?m)^(?:### `(.*)`|\\| `(.*?)` \\| (.*?) \\|.*)$").FindAllStringSubmatch(text, -1) {
+		if line[1] != "" {
+			tool = line[1]
+			documented = append(documented, tool)
+		} else if tool != "" {
+			documented = append(documented, tool+" "+line[2]+": "+line[3])
+		}
+	}
+	slices.Sort(documented)
+	if tools := c.tools(); !slices.Equal(tools, documented) {
+		c.t.Errorf("tools: %q\ndocumented: %q", tools, documented)
+	}
 }
 
 func TestRunServesDatabaseOverStdio(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "memory.gqlite")
 	client := startStdio(t, func() error { return Run(path) })
 
-	if names := client.toolNames(); names != "graph_stats,run_cypher" {
-		t.Fatalf("tools = %s", names)
-	}
+	client.checkDocumented("Tools")
 	client.mustCallTool("run_cypher", map[string]any{
 		"query": "CREATE (:Person {name: $name})", "params": map[string]any{"name": "Ada"},
 	})
@@ -196,9 +238,7 @@ func TestBoltMemoryStoresAndFindsMemories(t *testing.T) {
 	uri := startBolt(t)
 	client := startStdio(t, func() error { return RunBoltMemory(uri, "neo4j", "neo4j", "password") })
 
-	if names := client.toolNames(); names != "memory_search,memory_stats,memory_store" {
-		t.Fatalf("tools = %s", names)
-	}
+	client.checkDocumented("Memory tools")
 	decision := map[string]any{"content": " Use MCP for agents ", "kind": "decision", "project_id": "p1", "tags": []string{" mcp "}}
 	first := client.mustCallTool("memory_store", decision)
 	if second := client.mustCallTool("memory_store", decision); second != first {

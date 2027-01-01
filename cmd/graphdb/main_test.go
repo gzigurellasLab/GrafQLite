@@ -8,9 +8,12 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -401,5 +404,32 @@ func TestValidateServeSecurity(t *testing.T) {
 		if err := validateServeSecurity(listen, users); err != nil {
 			t.Errorf("authenticated bind %q rejected: %v", listen, err)
 		}
+	}
+}
+
+// TestCommandsAreDocumented compares the commands and flags with docs/cli.md and
+// with the usage text: they are stable from 1.0.
+func TestCommandsAreDocumented(t *testing.T) {
+	manual, err := os.ReadFile("../../docs/cli.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := slices.Collect(maps.Keys(commands))
+	for _, flag := range append(slices.Collect(maps.Keys(new(serveOptions).flags())), "--web", "--params", "--params-file") {
+		names = append(names, flag)
+		if !regexp.MustCompile(`[ \[]` + flag + `[ \]]`).MatchString(usageText) {
+			t.Errorf("the usage has no %s", flag)
+		}
+	}
+	var documented []string
+	for _, row := range regexp.MustCompile("(?m)^\\| `(gql|-).*$").FindAllString(string(manual), -1) {
+		for _, code := range regexp.MustCompile("`(?:gql ([^ `]+)|(-[^ `]+))").FindAllStringSubmatch(row, -1) {
+			documented = append(documented, code[1]+code[2])
+		}
+	}
+	slices.Sort(names)
+	slices.Sort(documented)
+	if !slices.Equal(names, documented) {
+		t.Errorf("gql has %q\ndocs/cli.md has %q", names, documented)
 	}
 }

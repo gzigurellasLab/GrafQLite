@@ -29,15 +29,7 @@ func parseServeOptions(args []string) (serveOptions, error) {
 		user: os.Getenv("GQL_BOLT_USERNAME"), password: os.Getenv("GQL_BOLT_PASSWORD"),
 		webPort: "8080", webListen: "127.0.0.1",
 	}
-	values := map[string]*string{
-		"--port": &options.port, "-p": &options.port, "--listen": &options.listen,
-		"--user": &options.user, "--password": &options.password,
-		"--reader-user": &options.readerUser, "--reader-password": &options.readerPassword,
-		"--writer-user": &options.writerUser, "--writer-password": &options.writerPassword,
-		"--tls-cert": &options.certFile, "--tls-key": &options.keyFile,
-		"--web-port": &options.webPort, "--web-listen": &options.webListen,
-		"--import-dir": &options.importDirectory,
-	}
+	values := options.flags()
 	for i := 0; i < len(args); i++ {
 		flag := args[i]
 		if flag == "--web" {
@@ -57,6 +49,19 @@ func parseServeOptions(args []string) (serveOptions, error) {
 		}
 	}
 	return options, options.check()
+}
+
+// flags returns the flags with a value. docs/cli.md describes them.
+func (o *serveOptions) flags() map[string]*string {
+	return map[string]*string{
+		"--port": &o.port, "-p": &o.port, "--listen": &o.listen,
+		"--user": &o.user, "--password": &o.password,
+		"--reader-user": &o.readerUser, "--reader-password": &o.readerPassword,
+		"--writer-user": &o.writerUser, "--writer-password": &o.writerPassword,
+		"--tls-cert": &o.certFile, "--tls-key": &o.keyFile,
+		"--web-port": &o.webPort, "--web-listen": &o.webListen,
+		"--import-dir": &o.importDirectory,
+	}
 }
 
 func (o serveOptions) check() error {
