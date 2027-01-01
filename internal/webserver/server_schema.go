@@ -9,7 +9,7 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-func (s *Server) overview(w http.ResponseWriter) {
+func (s *Server) overview(w http.ResponseWriter, _ *http.Request) {
 	stats := s.db.Stats()
 	out := overviewResponse{
 		Nodes: stats.Nodes, Relationships: stats.Relationships,
@@ -53,7 +53,7 @@ func (s *Server) loadManual() (manualDocument, error) {
 	return manual, nil
 }
 
-func (s *Server) schema(w http.ResponseWriter) {
+func (s *Server) schema(w http.ResponseWriter, _ *http.Request) {
 	manual, err := s.loadManual()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -62,47 +62,44 @@ func (s *Server) schema(w http.ResponseWriter) {
 	writeJSON(w, http.StatusOK, schemaResponse{Observed: s.db.ObservedSchema(), Manual: manual})
 }
 
-func (s *Server) manual(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		manual, err := s.loadManual()
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, manual)
-	case http.MethodPut:
-		var manual manualDocument
-		if err := decodeJSON(r, &manual); err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
-		if manual.Version == 0 {
-			manual.Version = 1
-		}
-		if manual.Labels == nil {
-			manual.Labels = map[string]manualLabelDoc{}
-		}
-		if manual.Relationships == nil {
-			manual.Relationships = map[string]manualEntityDoc{}
-		}
-		data, err := json.MarshalIndent(manual, "", "  ")
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
-		if err := s.db.SaveMetadata(db.EditorMetadataName, data); err != nil {
-			status := http.StatusInternalServerError
-			if s.db.ReadOnly() {
-				status = http.StatusConflict
-			}
-			writeError(w, status, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, manual)
-	default:
-		methodNotAllowed(w)
+func (s *Server) readManual(w http.ResponseWriter, _ *http.Request) {
+	manual, err := s.loadManual()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
 	}
+	writeJSON(w, http.StatusOK, manual)
+}
+
+func (s *Server) saveManual(w http.ResponseWriter, r *http.Request) {
+	var manual manualDocument
+	if err := decodeJSON(r, &manual); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if manual.Version == 0 {
+		manual.Version = 1
+	}
+	if manual.Labels == nil {
+		manual.Labels = map[string]manualLabelDoc{}
+	}
+	if manual.Relationships == nil {
+		manual.Relationships = map[string]manualEntityDoc{}
+	}
+	data, err := json.MarshalIndent(manual, "", "  ")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.db.SaveMetadata(db.EditorMetadataName, data); err != nil {
+		status := http.StatusInternalServerError
+		if s.db.ReadOnly() {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, manual)
 }
 
 func (s *Server) schemaCount(kind, name string) int {

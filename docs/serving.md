@@ -42,12 +42,11 @@ loopback address as its host, and a change must come from the editor itself or
 from a program that is not a browser. A reverse proxy in front of the editor has
 to send `Host: localhost` and must have a login of its own.
 
-Query results are returned in bounded pages. The `/api/query` request accepts
-`offset` and `limit`; each response reports `totalRows`, `hasMore`,
-`truncated`, `canPage`, and the `serverLimit` (currently 1,000 rows per response). The
-editor's **Load more** action requests the next page, and exports include the
-rows loaded so far. Graph rendering has separate visible-node and
-relationship caps so a large result cannot make the browser unresponsive.
+The editor loads results in pages of at most 1,000 rows. **Load more** requests
+the next page, and exports include the rows loaded so far. Graph rendering has
+separate visible-node and relationship caps so a large result cannot make the
+browser unresponsive. [HTTP API](http-api.md) describes the requests that the
+editor uses, for programs of your own.
 
 Use `--web-port` or `--web-listen` to change the HTTP endpoint. The editor
 source lives in `webapp/` and its bundled assets are embedded in the Go binary.

@@ -27,7 +27,7 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 	}
 	parsed, err := cypher.Parse(request.Query)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		writeQueryError(w, request.Query, err)
 		return
 	}
 	if s.db.ReadOnly() && cypher.HasWrite(parsed) {
@@ -37,7 +37,7 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	res, err := s.db.QueryParams(request.Query, cypher.Params(request.Params.values()))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		writeQueryError(w, request.Query, err)
 		return
 	}
 	allRows := res.JSONRows()

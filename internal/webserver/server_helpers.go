@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/errorcode"
 	"net/http"
 	"sort"
 	"strconv"
-	"strings"
 )
 
 func (s *Server) node(id uint64) (labels []string, props map[string]any, err error) {
@@ -103,8 +103,8 @@ func labelDiff(oldLabels, newLabels []string) (remove, add []string) {
 	return remove, add
 }
 
-func pathID(path, prefix string) (uint64, error) {
-	id, err := strconv.ParseUint(strings.TrimPrefix(path, prefix), 10, 64)
+func pathID(r *http.Request) (uint64, error) {
+	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("invalid element id: %w", err)
 	}
@@ -163,7 +163,17 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	writeJSON(w, status, errorResponse{Error: errorcode.Message(err.Error())})
 }
 
-func methodNotAllowed(w http.ResponseWriter) { w.WriteHeader(http.StatusMethodNotAllowed) }
+// writeQueryError sends the error of a query, with the code that Neo4j has for
+// it and the place in the query.
+func writeQueryError(w http.ResponseWriter, query string, err error) {
+	place, _ := cypher.ErrorPlace(err, query)
+	writeJSON(w, http.StatusBadRequest, errorResponse{Error: errorcode.Message(err.Error()) + place, Code: errorcode.Of(err)})
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
+}
