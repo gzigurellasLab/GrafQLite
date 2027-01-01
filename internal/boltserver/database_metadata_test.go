@@ -704,9 +704,6 @@ func TestAlterAliasSyntaxRoutesAndPersists(t *testing.T) {
 		"ALTER ALIAS federated.reports SET DATABASE TARGET analytics PROPERTIES {version: 2}",
 		"ALTER ALIAS remote SET DATABASE TARGET neo4j AT 'bolt://127.0.0.1:17687' USER bob PASSWORD 'new-secret' DRIVER {ssl_enforced: false, connection_timeout: duration({minutes: 1}), logging_level: 'warn'} DEFAULT LANGUAGE CYPHER 5 PROPERTIES {region: 'west'}",
 	} {
-		if alterAliasRE.FindStringSubmatch(query) == nil {
-			t.Fatalf("ALTER ALIAS parser did not match %q", query)
-		}
 		if _, handled, err := server.executeAdminQuery(query); err != nil || !handled {
 			t.Fatalf("%s handled=%v err=%v", query, handled, err)
 		}
@@ -739,7 +736,7 @@ func TestAlterAliasSyntaxRoutesAndPersists(t *testing.T) {
 		}
 	}
 	if _, handled, err := server.executeAdminQuery("ALTER ALIAS reports IF EXISTS SET DATABASE TARGET missing"); err == nil || !handled {
-		t.Fatalf("IF EXISTS incorrectly suppressed target-database validation error: handled=%v err=%v match=%v", handled, err, alterAliasRE.FindStringSubmatch("ALTER ALIAS reports IF EXISTS SET DATABASE TARGET missing"))
+		t.Fatalf("IF EXISTS incorrectly suppressed target-database validation error: handled=%v err=%v", handled, err)
 	}
 	if _, handled, err := server.executeAdminQuery("ALTER ALIAS absent IF EXISTS SET DATABASE TARGET analytics"); err != nil || !handled {
 		t.Fatalf("ALTER ALIAS IF EXISTS missing alias handled=%v err=%v", handled, err)

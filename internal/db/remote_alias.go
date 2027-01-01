@@ -668,6 +668,17 @@ func runRemoteDatabaseAdminCommand(alias remoteAlias, command string, bearerToke
 	return err
 }
 
+// IsAlias reports whether there is a local or remote alias with the name.
+func (m *Manager) IsAlias(name string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	name = m.foldNameLocked(name)
+	_, local := m.aliases[name]
+	_, constituent := m.compositeAliases[name]
+	_, remote := m.remoteAliases[name]
+	return local || constituent || remote
+}
+
 // IsRemoteAlias reports whether name selects a remote database alias.
 func (m *Manager) IsRemoteAlias(name string) bool {
 	name = m.FoldName(name)

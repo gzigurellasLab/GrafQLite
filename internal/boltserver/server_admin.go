@@ -969,119 +969,14 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		}
 		return &cypher.Result{}, true, s.manager.Stop(unquoteAdminIdentifier(m[1]), requesterBearerToken(requester))
 	}
-	if m := createOIDCRemoteAliasRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return &cypher.Result{}, true, fmt.Errorf("database administration requires a catalog server")
+	if command, err := cypher.ParseAliasCommand(query); command != nil || err != nil {
+		if err == nil {
+			err = s.executeAliasCommand(command, params)
 		}
-		uri := unquoteAdminString(m[3])
-		if uri == "" {
-			uri = unquoteAdminString(m[4])
-		}
-		driver, language, properties, err := parseAliasAdminTail(m[5])
 		if err != nil {
 			return nil, true, err
 		}
-		alias := unquoteAdminQualifiedIdentifier(m[1])
-		database := unquoteAdminIdentifier(m[2])
-		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "CREATE OR REPLACE ALIAS ") {
-			return &cypher.Result{}, true, s.manager.CreateOrReplaceRemoteAliasWithOptions(alias, database, uri, "", "", driver, language, properties)
-		}
-		return &cypher.Result{}, true, s.manager.CreateRemoteAliasWithOptions(alias, database, uri, "", "", driver, language, properties)
-	}
-	if m := createRemoteAliasRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return &cypher.Result{}, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		uri := unquoteAdminString(m[3])
-		if uri == "" {
-			uri = unquoteAdminString(m[4])
-		}
-		driver, language, properties, err := parseAliasAdminTail(m[7])
-		if err != nil {
-			return nil, true, err
-		}
-		alias := unquoteAdminQualifiedIdentifier(m[1])
-		database := unquoteAdminIdentifier(m[2])
-		username := unquoteAdminIdentifier(m[5])
-		password := unquoteAdminString(m[6])
-		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "CREATE OR REPLACE ALIAS ") {
-			return &cypher.Result{}, true, s.manager.CreateOrReplaceRemoteAliasWithOptions(alias, database, uri, username, password, driver, language, properties)
-		}
-		return &cypher.Result{}, true, s.manager.CreateRemoteAliasWithOptions(alias, database, uri, username, password, driver, language, properties)
-	}
-	if m := createAliasRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		properties, err := parseAliasProperties(m[3])
-		if err != nil {
-			return nil, true, err
-		}
-		aliasName := unquoteAdminQualifiedIdentifier(m[1])
-		databaseName := unquoteAdminIdentifier(m[2])
-		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "CREATE OR REPLACE ALIAS ") {
-			return &cypher.Result{}, true, s.manager.CreateOrReplaceAliasWithProperties(aliasName, databaseName, properties)
-		}
-		if isQualifiedAdminIdentifier(m[1]) {
-			return &cypher.Result{}, true, s.manager.CreateCompositeAliasWithProperties(aliasName, databaseName, properties)
-		}
-		return &cypher.Result{}, true, s.manager.CreateAliasWithProperties(aliasName, databaseName, properties)
-	}
-	if m := alterAliasRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		var target, uri, username *string
-		var password *[]byte
-		if m[3] != "" {
-			value := unquoteAdminIdentifier(m[3])
-			target = &value
-		}
-		uriValue := unquoteAdminString(m[4])
-		if uriValue == "" {
-			uriValue = unquoteAdminString(m[5])
-		}
-		if m[4] != "" || m[5] != "" {
-			uri = &uriValue
-		}
-		if m[6] != "" {
-			value := unquoteAdminIdentifier(m[6])
-			username = &value
-		}
-		if m[7] != "" {
-			value := []byte(unquoteAdminString(m[7]))
-			password = &value
-		}
-		driverValue, languageValue, propertiesValue, err := parseAliasAdminTail(m[8])
-		if err != nil {
-			return nil, true, err
-		}
-		var properties, driver *map[string]any
-		if driverValue != nil {
-			driver = &driverValue
-		}
-		var language *string
-		if languageValue != "" {
-			language = &languageValue
-		}
-		if propertiesValue != nil {
-			properties = &propertiesValue
-		}
-		err = s.manager.AlterAlias(unquoteAdminQualifiedIdentifier(m[1]), target, uri, username, password, properties, driver, language)
-		if err != nil && m[2] != "" && strings.Contains(err.Error(), "database alias") && strings.Contains(err.Error(), "does not exist") {
-			err = nil
-		}
-		return &cypher.Result{}, true, err
-	}
-	if m := dropAliasRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		err := s.manager.DropAlias(unquoteAdminQualifiedIdentifier(m[1]))
-		if err != nil && m[2] != "" && strings.Contains(err.Error(), "does not exist") {
-			err = nil
-		}
-		return &cypher.Result{}, true, err
+		return &cypher.Result{}, true, nil
 	}
 	if m := alterAccessRE.FindStringSubmatch(query); m != nil {
 		if s.manager == nil {
@@ -1340,39 +1235,10 @@ func isBareSystemUpgradeProcedureCall(query string) bool {
 	return len(call.Args) == 0 && len(call.Yields) == 0 && !call.YieldStar && !call.InQuery && (procedure == "dbms.upgradeStatus" || procedure == "dbms.upgrade")
 }
 
-func parseAliasProperties(source string) (map[string]any, error) {
-	if strings.TrimSpace(source) == "" {
-		return map[string]any{}, nil
-	}
-	parsed, err := cypher.Parse("RETURN " + source + " AS __alias_properties")
-	if err != nil {
-		return nil, fmt.Errorf("invalid alias properties: %w", err)
-	}
-	result, err := cypher.Exec(graph.New(), parsed)
-	if err != nil {
-		return nil, fmt.Errorf("invalid alias properties: %w", err)
-	}
-	if result.RowCount() != 1 {
-		return nil, fmt.Errorf("alias properties must evaluate to one map")
-	}
-	properties, ok := result.Rows[0][0].(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("alias properties must evaluate to a map")
-	}
-	return properties, nil
-}
-
-func parseAliasDriver(source string) (map[string]any, error) {
-	if strings.TrimSpace(source) == "" {
+// aliasDriver checks the DRIVER settings of a remote alias.
+func aliasDriver(options map[string]any) (map[string]any, error) {
+	if options == nil {
 		return nil, nil
-	}
-	var ok bool
-	if source, ok = firstCypherMapLiteral(source); !ok {
-		return nil, fmt.Errorf("invalid DRIVER map")
-	}
-	options, err := parseAliasProperties(source)
-	if err != nil {
-		return nil, err
 	}
 	result := make(map[string]any, len(options))
 	for key, value := range options {
@@ -1410,86 +1276,6 @@ func parseAliasDriver(source string) (map[string]any, error) {
 		result[key] = value
 	}
 	return result, nil
-}
-
-func firstCypherMapLiteral(source string) (string, bool) {
-	source = strings.TrimSpace(source)
-	if source == "" || source[0] != '{' {
-		return "", false
-	}
-	depth := 0
-	var quote byte
-	for index := 0; index < len(source); index++ {
-		current := source[index]
-		if quote != 0 {
-			if current == quote {
-				if index+1 < len(source) && source[index+1] == quote {
-					index++
-					continue
-				}
-				quote = 0
-			}
-			continue
-		}
-		if current == '\'' || current == '"' || current == '`' {
-			quote = current
-			continue
-		}
-		switch current {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return source[:index+1], true
-			}
-		}
-	}
-	return "", false
-}
-
-func parseAliasAdminTail(source string) (map[string]any, string, map[string]any, error) {
-	rest := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(source), ";"))
-	var driver, properties map[string]any
-	language := ""
-	if strings.HasPrefix(strings.ToUpper(rest), "DRIVER") && (len(rest) == len("DRIVER") || isAdminSpace(rest[len("DRIVER")])) {
-		rest = strings.TrimSpace(rest[len("DRIVER"):])
-		literal, ok := firstCypherMapLiteral(rest)
-		if !ok {
-			return nil, "", nil, fmt.Errorf("invalid DRIVER map")
-		}
-		var err error
-		driver, err = parseAliasDriver(literal)
-		if err != nil {
-			return nil, "", nil, err
-		}
-		rest = strings.TrimSpace(rest[len(literal):])
-	}
-	if match := regexp.MustCompile(`(?is)^DEFAULT\s+LANGUAGE\s+CYPHER\s+(5|25)\b`).FindStringSubmatch(rest); match != nil {
-		language = match[1]
-		rest = strings.TrimSpace(rest[len(match[0]):])
-	}
-	if strings.HasPrefix(strings.ToUpper(rest), "PROPERTIES") && (len(rest) == len("PROPERTIES") || isAdminSpace(rest[len("PROPERTIES")])) {
-		rest = strings.TrimSpace(rest[len("PROPERTIES"):])
-		literal, ok := firstCypherMapLiteral(rest)
-		if !ok {
-			return nil, "", nil, fmt.Errorf("invalid alias PROPERTIES map")
-		}
-		var err error
-		properties, err = parseAliasProperties(literal)
-		if err != nil {
-			return nil, "", nil, err
-		}
-		rest = strings.TrimSpace(rest[len(literal):])
-	}
-	if rest != "" {
-		return nil, "", nil, fmt.Errorf("unsupported or malformed remote alias options near %q", rest)
-	}
-	return driver, language, properties, nil
-}
-
-func isAdminSpace(value byte) bool {
-	return value == ' ' || value == '\t' || value == '\r' || value == '\n'
 }
 
 func aliasDurationNanos(value any) (int64, error) {

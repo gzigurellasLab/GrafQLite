@@ -20,7 +20,6 @@ import (
 
 const privilegeQuotedName = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[A-Za-z_*][A-Za-z0-9_*?-]*)(?:\.(?:\x60(?:[^\x60]|\x60\x60)+\x60|[A-Za-z_*][A-Za-z0-9_*?-]*))*`
 const adminIdentifier = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[A-Za-z_][A-Za-z0-9_]*)`
-const adminQualifiedIdentifier = adminIdentifier + `(?:\.` + adminIdentifier + `)?`
 const databaseWaitClause = `(?:\s+(?:WAIT(?:\s+[0-9]+(?:\s+SEC(?:OND(?:S)?)?)?)?|NOWAIT))?`
 
 var (
@@ -34,11 +33,6 @@ var (
 	startDatabaseRE                 = regexp.MustCompile(`(?is)^\s*START\s+DATABASE\s+(` + adminIdentifier + `)` + databaseWaitClause + `\s*;?\s*$`)
 	stopDatabaseRE                  = regexp.MustCompile(`(?is)^\s*STOP\s+DATABASE\s+(` + adminIdentifier + `)` + databaseWaitClause + `\s*;?\s*$`)
 	dropDatabaseRE                  = regexp.MustCompile(`(?is)^\s*DROP\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?(?:\s+(RESTRICT|CASCADE\s+ALIASES))?(?:\s+(DUMP|DESTROY)(?:\s+DATA)?)?` + databaseWaitClause + `\s*;?\s*$`)
-	createAliasRE                   = regexp.MustCompile(`(?is)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?ALIAS\s+(` + adminQualifiedIdentifier + `)\s+FOR\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+PROPERTIES\s+(\{.*\}))?\s*;?\s*$`)
-	createOIDCRemoteAliasRE         = regexp.MustCompile(`(?is)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?ALIAS\s+(` + adminQualifiedIdentifier + `)\s+FOR\s+DATABASE\s+(` + adminIdentifier + `)\s+AT\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)")\s+OIDC\s+CREDENTIAL\s+FORWARDING(.*)\s*;?\s*$`)
-	createRemoteAliasRE             = regexp.MustCompile(`(?is)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?ALIAS\s+(` + adminQualifiedIdentifier + `)\s+FOR\s+DATABASE\s+(` + adminIdentifier + `)\s+AT\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)")\s+USER\s+(` + adminIdentifier + `)\s+PASSWORD\s+'((?:''|[^'])*)'(.*)\s*;?\s*$`)
-	alterAliasRE                    = regexp.MustCompile(`(?is)^\s*ALTER\s+ALIAS\s+(` + adminQualifiedIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+SET\s+DATABASE(?:\s+TARGET\s+(` + adminIdentifier + `)(?:\s+AT\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)"))?)?(?:\s+USER\s+(` + adminIdentifier + `))?(?:\s+PASSWORD\s+'((?:''|[^'])*)')?(.*)\s*;?\s*$`)
-	dropAliasRE                     = regexp.MustCompile(`(?is)^\s*DROP\s+ALIAS\s+(` + adminQualifiedIdentifier + `)(\s+IF\s+EXISTS)?(?:\s+FOR\s+DATABASE)?\s*;?\s*$`)
 	createServerRE                  = regexp.MustCompile(`(?is)^\s*CREATE\s+SERVER\s+'((?:''|[^'])+)'(?:\s+ADDRESS\s+'((?:''|[^'])+)')?\s*;?\s*$`)
 	createServerOptionsRE           = regexp.MustCompile(`(?is)^\s*CREATE\s+SERVER\s+'((?:''|[^'])+)'\s+OPTIONS\s*\{(.*)\}\s*;?\s*$`)
 	enableServerRE                  = regexp.MustCompile(`(?is)^\s*ENABLE\s+SERVER\s+'((?:''|[^'])+)'(?:\s+OPTIONS\s*\{(.*)\})?\s*;?\s*$`)
@@ -119,50 +113,6 @@ func unquoteAdminIdentifier(value string) string {
 		return strings.ReplaceAll(value[1:len(value)-1], "``", "`")
 	}
 	return value
-}
-
-func unquoteAdminQualifiedIdentifier(value string) string {
-	var result strings.Builder
-	for index := 0; index < len(value); {
-		if value[index] != '`' {
-			result.WriteByte(value[index])
-			index++
-			continue
-		}
-		index++
-		for index < len(value) {
-			if value[index] == '`' {
-				if index+1 < len(value) && value[index+1] == '`' {
-					result.WriteByte('`')
-					index += 2
-					continue
-				}
-				index++
-				break
-			}
-			result.WriteByte(value[index])
-			index++
-		}
-	}
-	return result.String()
-}
-
-func isQualifiedAdminIdentifier(value string) bool {
-	quoted := false
-	for index := 0; index < len(value); index++ {
-		if value[index] == '`' {
-			if quoted && index+1 < len(value) && value[index+1] == '`' {
-				index++
-				continue
-			}
-			quoted = !quoted
-			continue
-		}
-		if value[index] == '.' && !quoted {
-			return true
-		}
-	}
-	return false
 }
 
 func hasRole(cs *connState, wanted string) bool {
@@ -457,7 +407,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			if match := removeDatabaseOptionRE.FindStringSubmatch(adminQuery); match != nil && match[2] != "" && s.manager != nil && !s.manager.HasDatabase(unquoteAdminIdentifier(match[1])) {
 				requirements = nil
 			}
-			restrictLocalAliasManagementInheritance(requirements, adminQuery, s.manager)
+			restrictLocalAliasManagementInheritance(requirements, adminQuery, params, s.manager)
 			for _, req := range requirements {
 				database := strings.TrimSpace(cs.database)
 				if req.Element != "" && req.Element != "*" {
@@ -2915,32 +2865,17 @@ type privilegeRequirement struct {
 // implicitly authorizing local alias operations. Neo4j permits that broader
 // privilege for remote aliases; local aliases require ALIAS MANAGEMENT or
 // the specific CREATE/ALTER/DROP ALIAS privilege.
-func restrictLocalAliasManagementInheritance(requirements []privilegeRequirement, query string, manager *db.Manager) {
-	query = strings.TrimSpace(query)
-	localActions := map[string]bool{}
-	switch {
-	case createAliasRE.MatchString(query):
-		match := createAliasRE.FindStringSubmatch(query)
-		localActions["CREATE ALIAS"] = true
-		if strings.HasPrefix(strings.ToUpper(query), "CREATE OR REPLACE ALIAS") {
-			localActions["DROP ALIAS"] = aliasIsLocalOrUnknown(manager, unquoteAdminQualifiedIdentifier(match[1]))
-		}
-	case createRemoteAliasRE.MatchString(query):
-		match := createRemoteAliasRE.FindStringSubmatch(query)
-		if strings.HasPrefix(strings.ToUpper(query), "CREATE OR REPLACE ALIAS") {
-			localActions["DROP ALIAS"] = aliasIsLocalOrUnknown(manager, unquoteAdminQualifiedIdentifier(match[1]))
-		}
-	case createOIDCRemoteAliasRE.MatchString(query):
-		match := createOIDCRemoteAliasRE.FindStringSubmatch(query)
-		if strings.HasPrefix(strings.ToUpper(query), "CREATE OR REPLACE ALIAS") {
-			localActions["DROP ALIAS"] = aliasIsLocalOrUnknown(manager, unquoteAdminQualifiedIdentifier(match[1]))
-		}
-	case alterAliasRE.MatchString(query):
-		match := alterAliasRE.FindStringSubmatch(query)
-		localActions["ALTER ALIAS"] = aliasIsLocalOrUnknown(manager, unquoteAdminQualifiedIdentifier(match[1]))
-	case dropAliasRE.MatchString(query):
-		match := dropAliasRE.FindStringSubmatch(query)
-		localActions["DROP ALIAS"] = aliasIsLocalOrUnknown(manager, unquoteAdminQualifiedIdentifier(match[1]))
+func restrictLocalAliasManagementInheritance(requirements []privilegeRequirement, query string, params cypher.Params, manager *db.Manager) {
+	command, _ := cypher.ParseAliasCommand(query)
+	if command == nil {
+		return
+	}
+	name, _ := command.Name.Value(params) // a wrong parameter stops the command later
+	isLocal := aliasIsLocalOrUnknown(manager, name)
+	localActions := map[string]bool{
+		"CREATE ALIAS": !command.IsRemote(),
+		"ALTER ALIAS":  isLocal,
+		"DROP ALIAS":   isLocal,
 	}
 	for index := range requirements {
 		requirements[index].localAliasManagementOnly = localActions[requirements[index].Action]
@@ -3111,20 +3046,16 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	if match := stopDatabaseRE.FindStringSubmatch(query); match != nil {
 		return privilegeRequirement{Scope: "DATABASE", Action: "STOP", Element: unquoteAdminIdentifier(match[1])}, true
 	}
-	if match := createOIDCRemoteAliasRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "CREATE ALIAS", Element: unquoteAdminIdentifier(match[2])}, true
-	}
-	if match := createRemoteAliasRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "CREATE ALIAS", Element: unquoteAdminIdentifier(match[2])}, true
-	}
-	if match := createAliasRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "CREATE ALIAS", Element: unquoteAdminIdentifier(match[2])}, true
-	}
-	if match := alterAliasRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "ALTER ALIAS", Element: unquoteAdminQualifiedIdentifier(match[1])}, true
-	}
-	if match := dropAliasRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "DROP ALIAS", Element: unquoteAdminQualifiedIdentifier(match[1])}, true
+	if command, _ := cypher.ParseAliasCommand(query); command != nil {
+		name := command.Name
+		if command.Verb == "CREATE" {
+			name = *command.Target
+		}
+		element, err := name.Value(nil)
+		if err != nil {
+			element = "*"
+		}
+		return privilegeRequirement{Scope: "DBMS", Action: command.Verb + " ALIAS", Element: element}, true
 	}
 	if match := alterAccessRE.FindStringSubmatch(query); match != nil {
 		return privilegeRequirement{Scope: "DATABASE", Action: "SET DATABASE ACCESS", Element: unquoteAdminIdentifier(match[1])}, true

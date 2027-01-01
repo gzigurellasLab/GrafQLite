@@ -13962,7 +13962,7 @@ func TestRemoteAliasExecutesAndPersistsEncryptedCredentials(t *testing.T) {
 	}
 	sourceServer := NewServerWithManager(sourceManager, "source")
 	create := fmt.Sprintf("CREATE ALIAS remote FOR DATABASE neo4j AT '%s' USER remote_user PASSWORD 'remote-secret' DRIVER {ssl_enforced: false, connection_timeout: duration({seconds: 10}), connection_pool_max_size: 8} DEFAULT LANGUAGE CYPHER 25", remoteURI)
-	if createRemoteAliasRE.FindStringSubmatch(create) == nil {
+	if command, err := cypher.ParseAliasCommand(create); command == nil || err != nil {
 		t.Fatalf("remote alias statement did not match parser: %s", create)
 	}
 	if _, handled, err := sourceServer.executeAdminQuery(create); err != nil || !handled {
