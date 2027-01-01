@@ -32,13 +32,13 @@ func TestBoltSummaryNamesTheSessionDatabase(t *testing.T) {
 	defer driver.Close()
 
 	for _, test := range []struct{ session, query, want string }{
-		{"", "RETURN 1", "gql"},
-		{"", "SHOW DATABASES", "gql"},
+		{"", "RETURN 1", "neo4j"},
+		{"", "SHOW DATABASES", "neo4j"},
 		{"system", "SHOW DATABASES", "system"},
 		{"other", "RETURN 1", "other"},
 		{"other_alias", "RETURN 1", "other"},
 		// As in Neo4j, USE does not change the reported database.
-		{"", "USE other RETURN 1", "gql"},
+		{"", "USE other RETURN 1", "neo4j"},
 	} {
 		t.Run(test.session+" "+test.query, func(t *testing.T) {
 			session := driver.NewSession(neo4j.SessionConfig{DatabaseName: test.session})
@@ -93,7 +93,7 @@ func TestBoltDiscardKeepsTheSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.Plan() == nil || len(summary.Notifications()) == 0 || summaryDatabase(summary) != "gql" {
+	if summary.Plan() == nil || len(summary.Notifications()) == 0 || summaryDatabase(summary) != "neo4j" {
 		t.Fatalf("plan = %v, notifications = %v, database = %q", summary.Plan(), summary.Notifications(), summaryDatabase(summary))
 	}
 }
@@ -159,7 +159,7 @@ func TestBoltSummaryCountsUpdates(t *testing.T) {
 func TestBoltSummaryCountsUserChanges(t *testing.T) {
 	uri, stop := startAuthServer(t)
 	defer stop()
-	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("gql", "secret", ""))
+	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth("neo4j", "secret", ""))
 	if err != nil {
 		t.Fatal(err)
 	}

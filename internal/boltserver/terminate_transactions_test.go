@@ -13,10 +13,10 @@ func TestTerminateTransactionsAmongOtherClauses(t *testing.T) {
 	uri, stop := startServer(t)
 	defer stop()
 	driver := newDriver(t, uri)
-	const missing = "'gql-transaction-9999'"
+	const missing = "'neo4j-transaction-9999'"
 	for query, want := range map[string][]any{
-		"TERMINATE TRANSACTIONS " + missing:                                                                     {"gql-transaction-9999", nil, "Transaction not found."},
-		"UNWIND [" + missing + "] AS t TERMINATE TRANSACTIONS t YIELD message AS m RETURN *":                    {"gql-transaction-9999", "Transaction not found."},
+		"TERMINATE TRANSACTIONS " + missing:                                                                     {"neo4j-transaction-9999", nil, "Transaction not found."},
+		"UNWIND [" + missing + "] AS t TERMINATE TRANSACTIONS t YIELD message AS m RETURN *":                    {"neo4j-transaction-9999", "Transaction not found."},
 		"CALL { TERMINATE TRANSACTIONS " + missing + " YIELD message RETURN message } RETURN message":           {"Transaction not found."},
 		"TERMINATE TRANSACTIONS " + missing + " YIELD message CREATE (n:Ended) RETURN labels(n)[0]":             {"Ended"},
 		"TERMINATE TRANSACTIONS " + missing + " YIELD message SHOW FUNCTIONS YIELD name RETURN message LIMIT 1": {"Transaction not found."},
@@ -39,7 +39,7 @@ func TestTerminateTransactionsAmongOtherClauses(t *testing.T) {
 		"TERMINATE TRANSACTIONS 1":                   code + "TypeError: Expected a string or a list of strings, but got: Long(1)",
 		"TERMINATE TRANSACTIONS 'abc' YIELD message": "Neo.ClientError.General.InvalidArguments: Could not parse id (expected format: <databasename>-transaction-<id>)",
 	} {
-		err := runForError(t, driver, "gql", "CYPHER 25 "+query)
+		err := runForError(t, driver, "neo4j", "CYPHER 25 "+query)
 		if got := err.Code + ": " + err.Msg; !strings.HasPrefix(got, want) {
 			t.Errorf("%s: got %s, want %s", query, got, want)
 		}
@@ -48,22 +48,22 @@ func TestTerminateTransactionsAmongOtherClauses(t *testing.T) {
 
 // Users can end their own transactions, and others only with the privilege.
 func TestTerminateAsClauseChecksEachTransaction(t *testing.T) {
-	const query = "UNWIND ['gql-transaction-peer'] AS t TERMINATE TRANSACTIONS t YIELD message RETURN message"
+	const query = "UNWIND ['neo4j-transaction-peer'] AS t TERMINATE TRANSACTIONS t YIELD message RETURN message"
 	database, err := db.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer database.Close()
 	server := NewServerWithUsers(database, "test", map[string]User{"alice": {Roles: []string{"reader"}}, "bob": {Roles: []string{"reader"}}})
-	peer := &connState{database: "gql", connectionID: "peer", principal: "alice"}
+	peer := &connState{database: "neo4j", connectionID: "peer", principal: "alice"}
 	peer.txOpen.Store(true)
 	server.registerConnection(peer)
 	for _, test := range []struct {
 		requester *connState
 		message   string
 	}{
-		{&connState{database: "gql", principal: "bob", roles: []string{"reader"}}, "Transaction not found."},
-		{&connState{database: "gql", principal: "alice", roles: []string{"reader"}}, "Transaction terminated."},
+		{&connState{database: "neo4j", principal: "bob", roles: []string{"reader"}}, "Transaction not found."},
+		{&connState{database: "neo4j", principal: "alice", roles: []string{"reader"}}, "Transaction terminated."},
 	} {
 		result, err := server.executeQuery(test.requester, query, cypher.Params{})
 		if err != nil || len(result.Rows) != 1 || result.Rows[0][0] != test.message {

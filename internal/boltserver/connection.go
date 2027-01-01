@@ -190,17 +190,17 @@ func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, ps *bolt.PackSt
 }
 
 // selectDatabase validates the optional database name carried in RUN/BEGIN
-// metadata. The current server exposes one durable database, gql; rejecting
+// metadata. The current server exposes one durable database; rejecting
 // unknown names is safer than silently executing against the wrong database.
 func selectDatabase(cs *connState, metadata any) error {
 	name, ok := databaseNameFromMetadata(metadata)
 	if !ok {
 		return nil
 	}
-	if !strings.EqualFold(name, "gql") {
+	if !cypher.IsDefaultDatabaseName(name) {
 		return fmt.Errorf("database %q does not exist", name)
 	}
-	cs.database = "gql"
+	cs.database = cypher.DefaultDatabaseName
 	return nil
 }
 
@@ -226,12 +226,27 @@ func (s *Server) homeDatabase(cs *connState) string {
 		return s.manager.FoldName(home)
 	}
 	if home != "" {
-		return "gql"
+		return cypher.DefaultDatabaseName
 	}
 	if s.manager != nil {
 		return s.manager.DefaultName()
 	}
-	return "gql"
+	return cypher.DefaultDatabaseName
+}
+
+// homeGraphLocked names the database that a user's home database stands for.
+// The caller holds usersMu.
+func (s *Server) homeGraphLocked(principal string) string {
+	home := strings.TrimSpace(s.users[principal].HomeDatabase)
+	switch {
+	case s.manager != nil && home == "":
+		return s.manager.DefaultName()
+	case s.manager != nil:
+		return s.manager.CanonicalName(home)
+	case home == "" || cypher.IsDefaultDatabaseName(home):
+		return cypher.DefaultDatabaseName
+	}
+	return home
 }
 
 // requestedDatabase names the database a request outside a transaction runs

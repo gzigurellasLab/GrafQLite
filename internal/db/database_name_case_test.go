@@ -30,11 +30,11 @@ func TestDatabaseNamesIgnoreCase(t *testing.T) {
 	if manager.Create("SALES") == nil {
 		t.Error("SALES is created next to Sales")
 	}
-	if got := fmt.Sprint(manager.Names()); got != "[gql sales]" {
+	if got := fmt.Sprint(manager.Names()); got != "[neo4j sales]" {
 		t.Errorf("databases: %s", got)
 	}
 	check("alias", manager.CreateAlias("Shop", "SALES"))
-	if manager.CreateAlias("SHOP", "gql") == nil {
+	if manager.CreateAlias("SHOP", "neo4j") == nil {
 		t.Error("SHOP is created next to Shop")
 	}
 	for _, query := range []string{"CREATE (:Case)", "USE SHOP CREATE (:Case)", "CALL { USE SALES CREATE (:Case) RETURN 1 AS x } RETURN x"} {
@@ -44,7 +44,7 @@ func TestDatabaseNamesIgnoreCase(t *testing.T) {
 	for _, name := range []string{"sales", "SALES", "shop", "ShOp"} {
 		count(name, 3)
 	}
-	count("GQL", 0)
+	count("NEO4J", 0)
 	check("composite", manager.CreateComposite("Both"))
 	check("constituent", manager.CreateCompositeAlias("BOTH.Part", "Sales"))
 	count("both.PART", 3)
@@ -57,13 +57,13 @@ func TestDatabaseNamesIgnoreCase(t *testing.T) {
 		t.Error("a stopped database is open")
 	}
 	check("start", manager.Start("Sales"))
-	check("stop", manager.Stop("GQL"))
+	check("stop", manager.Stop("NEO4J"))
 	if name, err := manager.SetDefaultDatabase("SALES"); err != nil || manager.DefaultName() != "sales" {
 		t.Errorf("default database: %q %q %v", name, manager.DefaultName(), err)
 	}
-	check("start", manager.Start("GQL"))
+	check("start", manager.Start("NEO4J"))
 	check("stop", manager.Stop("SALES"))
-	_, err = manager.SetDefaultDatabase("GQL")
+	_, err = manager.SetDefaultDatabase("NEO4J")
 	check("default", err)
 	check("start", manager.Start("SALES"))
 	check("drop alias", manager.DropAlias("SHOP"))

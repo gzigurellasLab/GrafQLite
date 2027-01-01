@@ -123,7 +123,7 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
 	}
 	if home := strings.TrimSpace(user.HomeDatabase); home != "" {
 		if s.manager == nil {
-			if !strings.EqualFold(home, "gql") {
+			if !cypher.IsDefaultDatabaseName(home) {
 				return fmt.Errorf("home database is unavailable")
 			}
 		} else if _, err := s.manager.Get(home); err != nil {

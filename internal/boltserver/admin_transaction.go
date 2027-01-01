@@ -180,7 +180,7 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 	}
 	current := cs.database
 	if s.manager == nil {
-		if !strings.EqualFold(name, "gql") {
+		if !cypher.IsDefaultDatabaseName(name) {
 			return "", restore, fmt.Errorf("database %q does not exist", name)
 		}
 	} else if !s.manager.HasDatabase(name) && !s.manager.IsRemoteAlias(name) {

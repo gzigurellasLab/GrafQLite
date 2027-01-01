@@ -11,7 +11,7 @@ func TestBoltGraphTypeWhereWithoutYieldSupportsExplainAndProfile(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	runQuery(t, driver, `ALTER CURRENT GRAPH TYPE SET { (:Person => {name :: STRING NOT NULL}) }`, nil)
 

@@ -235,14 +235,14 @@ func TestQueryErrorPropagates(t *testing.T) {
 func TestSingleDatabaseUseRejectsDifferentDatabase(t *testing.T) {
 	d := openTestDB(t)
 	defer d.Close()
-	if _, err := d.Query(`USE gql RETURN 1`); err != nil {
+	if _, err := d.Query(`USE neo4j RETURN 1`); err != nil {
 		t.Fatalf("USE of the database bound to the DB handle failed: %v", err)
 	}
 	if _, err := d.Query(`USE another RETURN 1`); err == nil {
 		t.Fatal("single-database DB handle silently routed USE another to its own graph")
 	}
 	if _, err := d.QueryParams(`USE another RETURN 1`, cypher.Params{
-		cypher.ResolvedDatabaseParam: "gql",
+		cypher.ResolvedDatabaseParam: "neo4j",
 	}); err == nil {
 		t.Fatal("single-database DB handle trusted a caller-supplied resolved-database marker")
 	}
@@ -256,11 +256,11 @@ func TestUseTargetRoutingRequiresTrustedManagerContext(t *testing.T) {
 		route   any
 		want    bool
 	}{
-		{name: "standalone same database", target: "gql", current: "GQL", want: true},
-		{name: "manager resolved alias", target: "alias", current: "gql", route: managerUseRoutingContext{database: "gql"}, want: true},
-		{name: "no manager route", target: "other", current: "gql", want: false},
-		{name: "caller supplied legacy marker", target: "other", current: "gql", route: "gql", want: false},
-		{name: "manager route belongs to another database", target: "alias", current: "gql", route: managerUseRoutingContext{database: "other"}, want: false},
+		{name: "standalone same database", target: "neo4j", current: "GQL", want: true},
+		{name: "manager resolved alias", target: "alias", current: "neo4j", route: managerUseRoutingContext{database: "neo4j"}, want: true},
+		{name: "no manager route", target: "other", current: "neo4j", want: false},
+		{name: "caller supplied legacy marker", target: "other", current: "neo4j", route: "neo4j", want: false},
+		{name: "manager route belongs to another database", target: "alias", current: "neo4j", route: managerUseRoutingContext{database: "other"}, want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := useTargetRoutesToDatabase(test.target, test.current, test.route); got != test.want {

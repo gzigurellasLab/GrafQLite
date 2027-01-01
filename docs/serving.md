@@ -96,7 +96,10 @@ change. `http`, `https` and `ftp` sources are not affected.
 gql serve-root ./databases
 ```
 
-Each immediate subdirectory is a named database, and the default `gql`
-database is created when needed. Catalog administration and the deeper Bolt
+Each immediate subdirectory is a named database, and the default `neo4j`
+database is created when needed. Version 0.1 named it `gql`: a directory that
+version created keeps that name, and each of the two names selects the default
+database until another database takes the name. The same holds for the single
+database of `gql serve`. Catalog administration and the deeper Bolt
 compatibility details are documented in the
 [developer guide](README.md#bolt-server-implementation-and-verification).

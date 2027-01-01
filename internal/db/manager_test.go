@@ -71,7 +71,7 @@ func TestManagerCreatesRoutesAndReopensNamedDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = m.Close() }()
-	if got := m.Names(); len(got) != 1 || got[0] != "gql" {
+	if got := m.Names(); len(got) != 1 || got[0] != "neo4j" {
 		t.Fatalf("initial databases = %v", got)
 	}
 	if err := m.Create("analytics"); err != nil {
@@ -111,7 +111,7 @@ func TestManagerCreatesRoutesAndReopensNamedDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if got := m.Names(); len(got) != 2 || got[0] != "analytics" || got[1] != "gql" {
+	if got := m.Names(); len(got) != 2 || got[0] != "analytics" || got[1] != "neo4j" {
 		t.Fatalf("reopened databases = %v", got)
 	}
 	analytics, err = m.Get("analytics")
@@ -220,21 +220,21 @@ func TestManagerRecreateDatabaseProcedureDefersUntilContainingQuerySucceeds(t *t
 		`CALL dbms.recreateDatabase('recreate_query', {seedURI: 'file:///backup'})`,
 		`CALL dbms.recreateDatabase('recreate_query', {clearData: true, primaries: 2})`,
 	} {
-		if _, err := manager.QueryParams("gql", unsupported, nil); err == nil {
+		if _, err := manager.QueryParams("neo4j", unsupported, nil); err == nil {
 			t.Errorf("unsupported recreation options succeeded: %s", unsupported)
 		}
 	}
-	if _, err := manager.QueryParams("gql", `CALL dbms.recreateDatabase('missing_recreate_query', {clearData: true})`, nil); err == nil || err.Error() != "An unexpected error has occurred: Failed to recreate the specified database 'missing_recreate_query': No database exists with that name or alias." {
+	if _, err := manager.QueryParams("neo4j", `CALL dbms.recreateDatabase('missing_recreate_query', {clearData: true})`, nil); err == nil || err.Error() != "An unexpected error has occurred: Failed to recreate the specified database 'missing_recreate_query': No database exists with that name or alias." {
 		t.Fatalf("missing database recreation error = %v", err)
 	}
-	if _, err := manager.QueryParams("gql", `CALL dbms.recreateDatabase('recreate_query', {clearData: true}) RETURN 1 / 0`, nil); err == nil {
+	if _, err := manager.QueryParams("neo4j", `CALL dbms.recreateDatabase('recreate_query', {clearData: true}) RETURN 1 / 0`, nil); err == nil {
 		t.Fatal("containing query unexpectedly succeeded")
 	}
 	rows, err := database.Query(`MATCH (n:RecreateQuery) RETURN n.value`)
 	if err != nil || !reflect.DeepEqual(rows.Rows, [][]any{{int64(1)}}) {
 		t.Fatalf("failed procedure query changed graph rows=%#v err=%v", rows.Rows, err)
 	}
-	if _, err := manager.QueryParams("gql", `CALL dbms.recreateDatabase('recreate_query', {clearData: true})`, nil); err != nil {
+	if _, err := manager.QueryParams("neo4j", `CALL dbms.recreateDatabase('recreate_query', {clearData: true})`, nil); err != nil {
 		t.Fatalf("successful recreate procedure: %v", err)
 	}
 	recreated, err := manager.Get("recreate_query")
@@ -638,7 +638,7 @@ func TestManagerSetDefaultDatabasePersistsAndRequiresStoppedCurrentDefault(t *te
 	if _, err := manager.SetDefaultDatabase("analytics"); err == nil {
 		t.Fatal("changing a running default database succeeded")
 	}
-	if err := manager.Stop("gql"); err != nil {
+	if err := manager.Stop("neo4j"); err != nil {
 		t.Fatalf("stop current default: %v", err)
 	}
 	if _, err := manager.SetDefaultDatabase("missing"); err == nil {
@@ -675,7 +675,7 @@ func TestManagerSetDefaultDatabasePersistsAndRequiresStoppedCurrentDefault(t *te
 	if _, err := manager.Get(""); err != nil {
 		t.Fatalf("empty database selection did not route to persisted default: %v", err)
 	}
-	if _, err := manager.Get("gql"); err == nil {
+	if _, err := manager.Get("neo4j"); err == nil {
 		t.Fatal("stopped previous default unexpectedly reopened")
 	}
 }
@@ -686,7 +686,7 @@ func TestManagerReopensWithStoppedDefaultAndAllowsRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Stop("gql"); err != nil {
+	if err := manager.Stop("neo4j"); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Close(); err != nil {
@@ -697,13 +697,13 @@ func TestManagerReopensWithStoppedDefaultAndAllowsRecovery(t *testing.T) {
 		t.Fatalf("manager failed to start with a stopped default: %v", err)
 	}
 	defer manager.Close()
-	if got := manager.DefaultName(); got != "gql" {
+	if got := manager.DefaultName(); got != "neo4j" {
 		t.Fatalf("default database name = %q", got)
 	}
 	if _, err := manager.Get(""); err == nil || !strings.Contains(err.Error(), "stopped") {
 		t.Fatalf("default route error = %v, want stopped database", err)
 	}
-	if err := manager.Start("gql"); err != nil {
+	if err := manager.Start("neo4j"); err != nil {
 		t.Fatalf("recover stopped default: %v", err)
 	}
 	if _, err := manager.Get(""); err != nil {
@@ -728,7 +728,7 @@ func TestManagerCreateOrReplaceAliasRetargetsAcrossLocalAndRemoteCatalogs(t *tes
 	if err := manager.CreateOrReplaceAliasWithProperties("reports", "reporting", map[string]any{"generation": 2}); err != nil {
 		t.Fatalf("replace local alias target: %v", err)
 	}
-	if _, err := manager.QueryParams("gql", `USE reports CREATE (:ReplacementTarget)`, nil); err != nil {
+	if _, err := manager.QueryParams("neo4j", `USE reports CREATE (:ReplacementTarget)`, nil); err != nil {
 		t.Fatalf("route writes through replacement alias: %v", err)
 	}
 	for name, want := range map[string]int64{"analytics": 0, "reporting": 1} {
@@ -758,7 +758,7 @@ func TestManagerCreateOrReplaceAliasRetargetsAcrossLocalAndRemoteCatalogs(t *tes
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	if _, err := manager.QueryParams("gql", `USE reports CREATE (:ReopenedReplacement)`, nil); err != nil {
+	if _, err := manager.QueryParams("neo4j", `USE reports CREATE (:ReopenedReplacement)`, nil); err != nil {
 		t.Fatalf("reopened alias did not route to its replacement target: %v", err)
 	}
 	result, err := manager.QueryParams("analytics", `MATCH (n:ReopenedReplacement) RETURN count(n)`, nil)
@@ -1021,7 +1021,7 @@ func TestManagerTopologyLifecycleAllocationsAndPersistence(t *testing.T) {
 		t.Fatalf("initial SHOW SERVERS = %#v", localRows)
 	}
 	localID := localRows.Rows[0][0].(string)
-	wantSinglePrimaryError := "Could not deallocate server(s) '" + localID + "'. Can't move databases with only one primary: [analytics,gql]."
+	wantSinglePrimaryError := "Could not deallocate server(s) '" + localID + "'. Can't move databases with only one primary: [analytics,neo4j]."
 	if _, err := manager.DeallocateServers([]string{localID}, true); err == nil || err.Error() != wantSinglePrimaryError {
 		t.Fatalf("single-primary deallocation error = %v", err)
 	}
@@ -1657,7 +1657,7 @@ func TestAllocationDoesNotSelectManagedServerWithoutUsableBoltAddress(t *testing
 		t.Fatalf("reallocation with local fallback: %v", err)
 	}
 	for _, row := range manager.ShowServers().Rows {
-		if row[1] == "local" && !reflect.DeepEqual(row[5], []any{"analytics", "gql"}) {
+		if row[1] == "local" && !reflect.DeepEqual(row[5], []any{"analytics", "neo4j"}) {
 			t.Fatalf("invalid-address server received a placement: %#v", row)
 		}
 	}
@@ -1683,27 +1683,27 @@ func TestManagerUseClauseRoutesByIdentifierParameterAndAlias(t *testing.T) {
 	if err := m.CreateAlias("reporting", "analytics"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.QueryParams("gql", `CREATE (:OnlyDefault)`, nil); err != nil {
+	if _, err := m.QueryParams("neo4j", `CREATE (:OnlyDefault)`, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.QueryParams("gql", `USE analytics CREATE (:OnlyAnalytics)`, nil); err != nil {
+	if _, err := m.QueryParams("neo4j", `USE analytics CREATE (:OnlyAnalytics)`, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.QueryParams("gql", `USE $database CREATE (:ThroughAlias)`, map[string]any{"database": "reporting"}); err != nil {
+	if _, err := m.QueryParams("neo4j", `USE $database CREATE (:ThroughAlias)`, map[string]any{"database": "reporting"}); err != nil {
 		t.Fatal(err)
 	}
-	created, err := m.QueryParams("gql", `CYPHER 25 USE analytics CREATE (n:ElementRoute {kind: "analytics"}) RETURN elementId(n), db.nameFromElementId(elementId(n))`, nil)
+	created, err := m.QueryParams("neo4j", `CYPHER 25 USE analytics CREATE (n:ElementRoute {kind: "analytics"}) RETURN elementId(n), db.nameFromElementId(elementId(n))`, nil)
 	if err != nil || created.RowCount() != 1 || created.Rows[0][1] != "analytics" {
 		t.Fatalf("create element id for graph routing: %#v, %v", created, err)
 	}
-	if _, err := m.QueryParams("gql", `CREATE (:ElementRoute {kind: "default"})`, nil); err != nil {
+	if _, err := m.QueryParams("neo4j", `CREATE (:ElementRoute {kind: "default"})`, nil); err != nil {
 		t.Fatal(err)
 	}
-	routed, err := m.QueryParams("gql", `USE graph.byElementId($id) MATCH (n:ElementRoute {kind: "analytics"}) RETURN count(n)`, map[string]any{"id": created.Rows[0][0]})
+	routed, err := m.QueryParams("neo4j", `USE graph.byElementId($id) MATCH (n:ElementRoute {kind: "analytics"}) RETURN count(n)`, map[string]any{"id": created.Rows[0][0]})
 	if err != nil || routed.RowCount() != 1 || routed.Rows[0][0] != int64(1) {
 		t.Fatalf("graph.byElementId routing = %#v, %v; want analytics count 1", routed, err)
 	}
-	correlated, err := m.QueryParams("gql", `UNWIND [{id: $id}] AS route CALL (route) { USE graph.byElementId(route.id) MATCH (n:ElementRoute {kind: "analytics"}) RETURN n.kind AS kind } RETURN kind`, map[string]any{"id": created.Rows[0][0]})
+	correlated, err := m.QueryParams("neo4j", `UNWIND [{id: $id}] AS route CALL (route) { USE graph.byElementId(route.id) MATCH (n:ElementRoute {kind: "analytics"}) RETURN n.kind AS kind } RETURN kind`, map[string]any{"id": created.Rows[0][0]})
 	if err != nil || !reflect.DeepEqual(correlated.Rows, [][]any{{"analytics"}}) {
 		t.Fatalf("correlated graph.byElementId routing = %#v, %v", correlated, err)
 	}
@@ -1712,8 +1712,8 @@ func TestManagerUseClauseRoutesByIdentifierParameterAndAlias(t *testing.T) {
 		query    string
 		want     int64
 	}{
-		{"gql", `MATCH (n:OnlyDefault) RETURN count(n)`, 1},
-		{"gql", `MATCH (n:OnlyAnalytics) RETURN count(n)`, 0},
+		{"neo4j", `MATCH (n:OnlyDefault) RETURN count(n)`, 1},
+		{"neo4j", `MATCH (n:OnlyAnalytics) RETURN count(n)`, 0},
 		{"analytics", `MATCH (n:OnlyAnalytics) RETURN count(n)`, 1},
 		{"analytics", `MATCH (n:ThroughAlias) RETURN count(n)`, 1},
 		{"analytics", `MATCH (n:ElementRoute) RETURN count(n)`, 1},
@@ -1730,10 +1730,10 @@ func TestManagerUseClauseRoutesByIdentifierParameterAndAlias(t *testing.T) {
 	if err != nil || info.RowCount() != 1 || info.Rows[0][1] != "analytics" {
 		t.Fatalf("USE query database context = %#v, %v; want analytics", info, err)
 	}
-	if _, err := m.QueryParams("gql", `USE missing RETURN 1`, nil); err == nil {
+	if _, err := m.QueryParams("neo4j", `USE missing RETURN 1`, nil); err == nil {
 		t.Fatal("USE silently accepted a nonexistent database")
 	}
-	if _, err := m.QueryParams("gql", `RETURN 1 USE analytics`, nil); err == nil {
+	if _, err := m.QueryParams("neo4j", `RETURN 1 USE analytics`, nil); err == nil {
 		t.Fatal("USE after another clause was accepted")
 	}
 }
@@ -1801,7 +1801,7 @@ func TestManagerCompositeLocalAliasRoutesAndPersists(t *testing.T) {
 	if got := m.CanonicalName("federated.reports"); got != "analytics" {
 		t.Fatalf("composite alias resolves to %q", got)
 	}
-	result, err := m.QueryParams("gql", `USE federated.reports MATCH (r:Report) RETURN r.name`, nil)
+	result, err := m.QueryParams("neo4j", `USE federated.reports MATCH (r:Report) RETURN r.name`, nil)
 	if err != nil || result.RowCount() != 1 || result.Rows[0][0] != "monthly" {
 		t.Fatalf("composite constituent query = %#v, %v", result, err)
 	}
@@ -1816,7 +1816,7 @@ func TestManagerCompositeLocalAliasRoutesAndPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	result, err = m.QueryParams("gql", `USE federated.reports MATCH (r:Report) RETURN r.name`, nil)
+	result, err = m.QueryParams("neo4j", `USE federated.reports MATCH (r:Report) RETURN r.name`, nil)
 	if err != nil || result.RowCount() != 1 {
 		t.Fatalf("reopened composite route = %#v, %v", result, err)
 	}
@@ -1905,7 +1905,7 @@ func TestManagerAlterRemoteAliasCredentialsArePersistedEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.CreateRemoteAliasWithOptions("remote", "gql", "bolt://127.0.0.1:7687", "alice", "old-secret", map[string]any{"ssl_enforced": false}, "", nil); err != nil {
+	if err := manager.CreateRemoteAliasWithOptions("remote", "neo4j", "bolt://127.0.0.1:7687", "alice", "old-secret", map[string]any{"ssl_enforced": false}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	newURI := "bolt://127.0.0.1:17687"
@@ -2030,7 +2030,7 @@ func TestManagerRoutesCorrelatedReadOnlySubqueriesToCompositeConstituents(t *tes
 		t.Fatal(err)
 	}
 
-	result, err := manager.QueryParams("gql", `UNWIND [2, 1] AS wanted CALL (wanted) { USE federated.archive MATCH (e:Entry) WHERE e.key = wanted RETURN e.value AS value } RETURN value`, nil)
+	result, err := manager.QueryParams("neo4j", `UNWIND [2, 1] AS wanted CALL (wanted) { USE federated.archive MATCH (e:Entry) WHERE e.key = wanted RETURN e.value AS value } RETURN value`, nil)
 	if err != nil {
 		t.Fatalf("correlated composite subquery: %v", err)
 	}
@@ -2068,7 +2068,7 @@ func TestManagerRoutesUnionPartsToDifferentCompositeConstituents(t *testing.T) {
 	query := `USE federated.archive MATCH (n:FederatedValue) RETURN n.value AS value
 UNION ALL
 USE federated.upcoming MATCH (n:FederatedValue) RETURN n.value AS value`
-	allRows, err := manager.QueryParams("gql", query, nil)
+	allRows, err := manager.QueryParams("neo4j", query, nil)
 	if err != nil {
 		t.Fatalf("cross-constituent UNION ALL: %v", err)
 	}
@@ -2076,7 +2076,7 @@ USE federated.upcoming MATCH (n:FederatedValue) RETURN n.value AS value`
 		t.Fatalf("cross-constituent UNION ALL rows/raw rows = %d/%d: %#v", allRows.RowCount(), len(allRows.RawRows), allRows.Rows)
 	}
 
-	distinct, err := manager.QueryParams("gql", strings.Replace(query, "UNION ALL", "UNION", 1), nil)
+	distinct, err := manager.QueryParams("neo4j", strings.Replace(query, "UNION ALL", "UNION", 1), nil)
 	if err != nil {
 		t.Fatalf("cross-constituent UNION: %v", err)
 	}
@@ -2091,14 +2091,14 @@ USE federated.upcoming MATCH (n:FederatedValue) RETURN n.value AS value`
 		t.Fatalf("cross-constituent UNION values = %#v", distinct.Rows)
 	}
 
-	grouped, err := manager.QueryParams("gql", `CYPHER 25 { USE federated.archive RETURN "archive" AS value UNION DISTINCT USE federated.upcoming RETURN "upcoming" AS value } UNION ALL USE federated.archive RETURN "archive" AS value`, nil)
+	grouped, err := manager.QueryParams("neo4j", `CYPHER 25 { USE federated.archive RETURN "archive" AS value UNION DISTINCT USE federated.upcoming RETURN "upcoming" AS value } UNION ALL USE federated.archive RETURN "archive" AS value`, nil)
 	if err != nil {
 		t.Fatalf("grouped cross-constituent UNION: %v", err)
 	}
 	if want := [][]any{{"archive"}, {"upcoming"}, {"archive"}}; !reflect.DeepEqual(grouped.Rows, want) {
 		t.Fatalf("grouped cross-constituent UNION rows = %#v, want %#v", grouped.Rows, want)
 	}
-	explainedGrouped, err := manager.QueryParams("gql", "EXPLAIN "+`CYPHER 25 { USE federated.archive RETURN "archive" AS value UNION DISTINCT USE federated.upcoming RETURN "upcoming" AS value } UNION ALL USE federated.archive RETURN "archive" AS value`, nil)
+	explainedGrouped, err := manager.QueryParams("neo4j", "EXPLAIN "+`CYPHER 25 { USE federated.archive RETURN "archive" AS value UNION DISTINCT USE federated.upcoming RETURN "upcoming" AS value } UNION ALL USE federated.archive RETURN "archive" AS value`, nil)
 	if err != nil || explainedGrouped.Plan == nil || explainedGrouped.Plan["operatorType"] != "UnionAll" {
 		t.Fatalf("EXPLAIN grouped cross-constituent UNION = %#v, err=%v", explainedGrouped, err)
 	}
@@ -2110,12 +2110,12 @@ USE federated.upcoming MATCH (n:FederatedValue) RETURN n.value AS value`
 	if innerPlan["operatorType"] != "Union" {
 		t.Fatalf("grouped cross-constituent inner plan = %#v, want Union", innerPlan)
 	}
-	groupedProfile, err := manager.QueryParams("gql", "PROFILE "+`CYPHER 25 { USE federated.archive RETURN "archive" AS value UNION DISTINCT USE federated.upcoming RETURN "upcoming" AS value } UNION ALL USE federated.archive RETURN "archive" AS value`, nil)
+	groupedProfile, err := manager.QueryParams("neo4j", "PROFILE "+`CYPHER 25 { USE federated.archive RETURN "archive" AS value UNION DISTINCT USE federated.upcoming RETURN "upcoming" AS value } UNION ALL USE federated.archive RETURN "archive" AS value`, nil)
 	if err != nil || groupedProfile.Profile == nil || groupedProfile.Profile["operatorType"] != "UnionAll" || groupedProfile.RowCount() != 3 {
 		t.Fatalf("PROFILE grouped cross-constituent UNION = %#v, err=%v", groupedProfile, err)
 	}
 
-	explained, err := manager.QueryParams("gql", "EXPLAIN "+query, nil)
+	explained, err := manager.QueryParams("neo4j", "EXPLAIN "+query, nil)
 	if err != nil {
 		t.Fatalf("EXPLAIN cross-constituent UNION: %v", err)
 	}
@@ -2125,7 +2125,7 @@ USE federated.upcoming MATCH (n:FederatedValue) RETURN n.value AS value`
 	if children, ok := explained.Plan["children"].([]any); !ok || len(children) != 2 {
 		t.Fatalf("EXPLAIN cross-constituent UNION children = %#v", explained.Plan["children"])
 	}
-	explainedWrites, err := manager.QueryParams("gql", `EXPLAIN USE federated.archive CREATE (:NeverExplain {id: 1}) RETURN 1 AS value UNION USE federated.upcoming CREATE (:NeverExplain {id: 2}) RETURN 2 AS value`, nil)
+	explainedWrites, err := manager.QueryParams("neo4j", `EXPLAIN USE federated.archive CREATE (:NeverExplain {id: 1}) RETURN 1 AS value UNION USE federated.upcoming CREATE (:NeverExplain {id: 2}) RETURN 2 AS value`, nil)
 	if err != nil || explainedWrites.Plan == nil || explainedWrites.Plan["operatorType"] != "Union" {
 		t.Fatalf("EXPLAIN cross-constituent write UNION plan=%#v err=%v", explainedWrites, err)
 	}
@@ -2136,7 +2136,7 @@ USE federated.upcoming MATCH (n:FederatedValue) RETURN n.value AS value`
 		}
 	}
 
-	profiled, err := manager.QueryParams("gql", "PROFILE "+query, nil)
+	profiled, err := manager.QueryParams("neo4j", "PROFILE "+query, nil)
 	if err != nil {
 		t.Fatalf("PROFILE cross-constituent UNION: %v", err)
 	}
@@ -2146,7 +2146,7 @@ USE federated.upcoming MATCH (n:FederatedValue) RETURN n.value AS value`
 	if children, ok := profiled.Profile["children"].([]any); !ok || len(children) != 2 {
 		t.Fatalf("PROFILE cross-constituent UNION children = %#v", profiled.Profile["children"])
 	}
-	if _, err := manager.QueryParams("gql", `USE federated.archive CREATE (:NotAtomic {value: 1}) RETURN 1 AS value UNION USE federated.upcoming CREATE (:NotAtomic {value: 2}) RETURN 2 AS value`, nil); err == nil || !strings.Contains(err.Error(), "cannot contain writes") {
+	if _, err := manager.QueryParams("neo4j", `USE federated.archive CREATE (:NotAtomic {value: 1}) RETURN 1 AS value UNION USE federated.upcoming CREATE (:NotAtomic {value: 2}) RETURN 2 AS value`, nil); err == nil || !strings.Contains(err.Error(), "cannot contain writes") {
 		t.Fatalf("cross-constituent write UNION error = %v", err)
 	}
 }
@@ -2166,7 +2166,7 @@ func TestManagerRoutesNonTransactionalWritesToCompositeConstituents(t *testing.T
 	if err := manager.CreateAlias("federated.archive", "archive"); err != nil {
 		t.Fatal(err)
 	}
-	result, err := manager.QueryParams("gql", `UNWIND [3, 1, 2] AS n CALL (n) { USE federated.archive CREATE (:ImmediateRoute {value: n}) RETURN n AS written } RETURN written ORDER BY written`, nil)
+	result, err := manager.QueryParams("neo4j", `UNWIND [3, 1, 2] AS n CALL (n) { USE federated.archive CREATE (:ImmediateRoute {value: n}) RETURN n AS written } RETURN written ORDER BY written`, nil)
 	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}) {
 		t.Fatalf("non-transactional local composite write rows=%#v err=%v", result, err)
 	}
@@ -2178,7 +2178,7 @@ func TestManagerRoutesNonTransactionalWritesToCompositeConstituents(t *testing.T
 	if err != nil || !reflect.DeepEqual(created.Rows, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}) {
 		t.Fatalf("committed routed writes=%#v err=%v", created, err)
 	}
-	if _, err := manager.QueryParams("gql", `CALL { USE federated.archive CREATE (:ImmediateRollback) RETURN 1 / 0 AS fail } RETURN fail`, nil); err == nil {
+	if _, err := manager.QueryParams("neo4j", `CALL { USE federated.archive CREATE (:ImmediateRollback) RETURN 1 / 0 AS fail } RETURN fail`, nil); err == nil {
 		t.Fatal("failing routed write subquery unexpectedly succeeded")
 	}
 	rolledBack, err := archive.Query(`MATCH (n:ImmediateRollback) RETURN count(n)`)
@@ -2247,7 +2247,7 @@ func TestManagerRemoteUseRoutesNestedGraphByNameExpression(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := manager.QueryParams("gql", `USE graph.byName(coalesce(toLower($target), 'remote (fallback)')) RETURN 42 AS value`, cypher.Params{"target": "REMOTE"})
+	result, err := manager.QueryParams("neo4j", `USE graph.byName(coalesce(toLower($target), 'remote (fallback)')) RETURN 42 AS value`, cypher.Params{"target": "REMOTE"})
 	if err != nil {
 		t.Fatalf("nested remote graph.byName expression: %v", err)
 	}
@@ -2360,7 +2360,7 @@ func TestManagerRejectsInvalidAndDuplicateNames(t *testing.T) {
 			t.Fatalf("invalid name %q accepted", name)
 		}
 	}
-	if err := m.Create("gql"); err == nil {
+	if err := m.Create("neo4j"); err == nil {
 		t.Fatal("duplicate default database accepted")
 	}
 }
@@ -2456,7 +2456,7 @@ func TestManagerSetAccessRejectsCompositeDatabase(t *testing.T) {
 	if err := m.SetAccess("federated", false); err == nil || !strings.Contains(err.Error(), "composite database") {
 		t.Fatalf("restoring composite access mode = %v; want same explicit rejection", err)
 	}
-	if names := m.Names(); len(names) != 1 || names[0] != "gql" {
+	if names := m.Names(); len(names) != 1 || names[0] != "neo4j" {
 		t.Fatalf("composite access changes created a backing database: %v", names)
 	}
 }
@@ -2471,10 +2471,10 @@ func TestManagerStartStopPersistsOfflineStateAndData(t *testing.T) {
 	if err := m.Stop("../escape"); err == nil {
 		t.Fatal("STOP accepted an invalid database name")
 	}
-	if err := m.Stop("gql"); err != nil {
+	if err := m.Stop("neo4j"); err != nil {
 		t.Fatalf("stop current default database: %v", err)
 	}
-	if err := m.Start("gql"); err != nil {
+	if err := m.Start("neo4j"); err != nil {
 		t.Fatalf("restart current default database: %v", err)
 	}
 	if err := m.Stop("missing"); err == nil {
@@ -2676,7 +2676,7 @@ func TestManagerDefaultAllocationNumbersPersistAndValidate(t *testing.T) {
 	}
 	defer manager.Close()
 	allocator, primaries, secondaries, defaultDatabase, autoEnable, shards := manager.TopologyGraphConfig()
-	if allocator != "EQUAL_NUMBERS" || primaries != 1 || secondaries != 3 || defaultDatabase != "gql" || autoEnable || shards != 1 {
+	if allocator != "EQUAL_NUMBERS" || primaries != 1 || secondaries != 3 || defaultDatabase != "neo4j" || autoEnable || shards != 1 {
 		t.Fatalf("persisted topology defaults = %q, %d, %d, %q, %v, %d", allocator, primaries, secondaries, defaultDatabase, autoEnable, shards)
 	}
 	for _, test := range []struct {

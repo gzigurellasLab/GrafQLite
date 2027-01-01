@@ -80,7 +80,7 @@ func TestUserNamesDifferInCase(t *testing.T) {
 		"CREATE USER ada SET PASSWORD 'password2' CHANGE NOT REQUIRED",
 		"CREATE USER `Neo4j` SET PASSWORD 'password3'",
 		"DROP USER Neo4j",
-		"ALTER USER Ada SET HOME DATABASE gql",
+		"ALTER USER Ada SET HOME DATABASE neo4j",
 		"ALTER USER Ada SET TAGS $tags",
 		"CREATE ROLE poet",
 		"GRANT ROLE poet TO Ada",
@@ -95,17 +95,17 @@ func TestUserNamesDifferInCase(t *testing.T) {
 			t.Errorf("%s cannot log in: %v", name, err)
 		}
 	}
-	if upper, lower := server.users["Ada"], server.users["ada"]; upper.HomeDatabase != "gql" || len(upper.Tags) != 1 || len(upper.Roles) != 1 ||
+	if upper, lower := server.users["Ada"], server.users["ada"]; upper.HomeDatabase != "neo4j" || len(upper.Tags) != 1 || len(upper.Roles) != 1 ||
 		lower.HomeDatabase != "" || len(lower.Tags) != 0 || len(lower.Roles) != 0 {
 		t.Errorf("Ada %+v, ada %+v", upper, lower)
 	}
 	for name, want := range map[string]bool{"Ada": true, "ada": false} {
-		granted, _ := server.rolePrivilegeFlagsForUser([]string{"poet"}, "x", "gql", privilegeRequirement{Scope: "DBMS", Action: "IMPERSONATE", Element: name})
+		granted, _ := server.rolePrivilegeFlagsForUser([]string{"poet"}, "x", "neo4j", privilegeRequirement{Scope: "DBMS", Action: "IMPERSONATE", Element: name})
 		if granted != want {
 			t.Errorf("IMPERSONATE (Ada) covers %s: %v", name, granted)
 		}
 	}
-	if server.transactionPrivilegeAllows(&connState{principal: "ada", database: "gql"}, "gql", "Ada", "SHOW TRANSACTION") {
+	if server.transactionPrivilegeAllows(&connState{principal: "ada", database: "neo4j"}, "neo4j", "Ada", "SHOW TRANSACTION") {
 		t.Error("ada sees the transactions of Ada")
 	}
 }

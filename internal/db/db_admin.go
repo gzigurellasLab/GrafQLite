@@ -82,7 +82,7 @@ func transactionRow(connection map[string]any, lockCount func(database, transact
 
 	database := text("database")
 	if database == "" {
-		database = "gql"
+		database = cypher.DefaultDatabaseName
 	}
 	number, _ := connection["transactionNumber"].(uint64)
 	id := TransactionID(database, text("connectionId"), number)

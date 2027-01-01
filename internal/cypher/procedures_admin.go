@@ -614,7 +614,7 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, _ []any) ([][]any, error) {
-			return [][]any{{databaseContextValue(tx, "id", "gql"), databaseContextValue(tx, "name", "gql"), databaseContextValue(tx, "creationDate", "")}}, nil
+			return [][]any{{databaseContextValue(tx, "id", DefaultDatabaseName), databaseContextValue(tx, "name", DefaultDatabaseName), databaseContextValue(tx, "creationDate", "")}}, nil
 		},
 	})
 	storeUnlocked(&Procedure{
@@ -630,7 +630,7 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, _ []any) ([][]any, error) {
-			id := databaseContextValue(tx, "id", "gql")
+			id := databaseContextValue(tx, "id", DefaultDatabaseName)
 			return [][]any{{"dbms-" + id, "system", databaseContextValue(tx, "creationDate", "")}}, nil
 		},
 	})

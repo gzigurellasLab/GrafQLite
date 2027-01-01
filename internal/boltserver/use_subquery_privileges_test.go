@@ -21,7 +21,7 @@ func TestUseSubqueriesNeedPrivileges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	managed, err := manager.Get("gql")
+	managed, err := manager.Get("neo4j")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestUseSubqueriesNeedPrivileges(t *testing.T) {
 			"CREATE ROLE noSecrets", "GRANT ACCESS ON DATABASE * TO noSecrets", "GRANT MATCH {*} ON GRAPH * TO noSecrets",
 			"DENY TRAVERSE ON GRAPH * NODES Secret TO noSecrets",
 		} {
-			cs := &connState{principal: "neo4j", roles: []string{"admin"}, database: "gql"}
+			cs := &connState{principal: "neo4j", roles: []string{"admin"}, database: "neo4j"}
 			if err := server.authorizeQuery(cs, setup); err != nil {
 				t.Fatal(err)
 			}
@@ -48,7 +48,7 @@ func TestUseSubqueriesNeedPrivileges(t *testing.T) {
 		}
 		for _, explicit := range []bool{false, true} {
 			run := func(role, query string) (*cypher.Result, error) {
-				cs := &connState{principal: "user", roles: []string{role}, database: "gql"}
+				cs := &connState{principal: "user", roles: []string{role}, database: "neo4j"}
 				params := cypher.Params{}
 				if explicit {
 					cs.txn = graph.BeginWorking()
@@ -64,14 +64,14 @@ func TestUseSubqueriesNeedPrivileges(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("%s, explicit transaction %v", name, explicit), func(t *testing.T) {
 				for _, write := range []string{
-					"CALL { USE gql CREATE (:X) } RETURN 1",
-					"CALL { USE graph.byName('gql') CREATE (:X) RETURN 1 AS x } RETURN x",
-					"CALL { CALL { USE gql CREATE (:X) RETURN 1 AS x } RETURN x } RETURN x",
-					"MATCH (n:Keep) CALL { USE gql MATCH (m:Keep) DETACH DELETE m } RETURN 1",
-					"MATCH (n:Keep) CALL { USE gql MATCH (m:Keep) SET m:X } RETURN 1",
-					"UNWIND [1, 2] AS i CALL { USE gql CREATE (:X) } IN TRANSACTIONS RETURN i",
-					"CALL { USE gql RETURN 1 AS x UNION CREATE (:X) RETURN 1 AS x } RETURN x",
-					"CALL { RETURN 1 AS x UNION USE gql CREATE (:X) RETURN 1 AS x } RETURN x",
+					"CALL { USE neo4j CREATE (:X) } RETURN 1",
+					"CALL { USE graph.byName('neo4j') CREATE (:X) RETURN 1 AS x } RETURN x",
+					"CALL { CALL { USE neo4j CREATE (:X) RETURN 1 AS x } RETURN x } RETURN x",
+					"MATCH (n:Keep) CALL { USE neo4j MATCH (m:Keep) DETACH DELETE m } RETURN 1",
+					"MATCH (n:Keep) CALL { USE neo4j MATCH (m:Keep) SET m:X } RETURN 1",
+					"UNWIND [1, 2] AS i CALL { USE neo4j CREATE (:X) } IN TRANSACTIONS RETURN i",
+					"CALL { USE neo4j RETURN 1 AS x UNION CREATE (:X) RETURN 1 AS x } RETURN x",
+					"CALL { RETURN 1 AS x UNION USE neo4j CREATE (:X) RETURN 1 AS x } RETURN x",
 				} {
 					if _, err := graph.Query("MATCH (n) DETACH DELETE n"); err != nil {
 						t.Fatal(err)
@@ -88,7 +88,7 @@ func TestUseSubqueriesNeedPrivileges(t *testing.T) {
 						t.Errorf("reader: %s: error %v, data %s", write, err, got)
 					}
 				}
-				const read = "CALL { USE gql MATCH (n) RETURN count(n) AS c } RETURN c"
+				const read = "CALL { USE neo4j MATCH (n) RETURN count(n) AS c } RETURN c"
 				if result, err := run("reader", read); err != nil || fmt.Sprint(result.Rows) != "[[2]]" {
 					if name != "one database" || !explicit {
 						t.Errorf("reader cannot read: %v, %v", result, err)
@@ -100,7 +100,7 @@ func TestUseSubqueriesNeedPrivileges(t *testing.T) {
 				if result, err := run("noSecrets", read); err == nil && fmt.Sprint(result.Rows) != "[[1]]" {
 					t.Errorf("a role that must not see Secret nodes got %v", result.Rows)
 				}
-				if _, err := run("publisher", "CALL { USE gql CREATE (:Allowed) } RETURN 1"); err != nil {
+				if _, err := run("publisher", "CALL { USE neo4j CREATE (:Allowed) } RETURN 1"); err != nil {
 					if name != "one database" || !explicit {
 						t.Errorf("publisher cannot write: %v", err)
 					}

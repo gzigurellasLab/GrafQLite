@@ -371,6 +371,8 @@ func runUseSubquery(g *graph.Graph, p Params, c SubqueryClause, use UseClause, o
 func isCurrentDatabase(p Params, target, current string) bool {
 	if resolve, ok := p[LocalDatabaseNameParam].(LocalDatabaseName); ok {
 		target = resolve(target)
+	} else if IsDefaultDatabaseName(target) && IsDefaultDatabaseName(current) {
+		return true
 	}
 	return current != "" && strings.EqualFold(target, current)
 }
@@ -390,7 +392,7 @@ func validateLocalUseTarget(params Params, use UseClause, scope row, current str
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(database, current) {
+	if !isCurrentDatabase(params, database, current) {
 		return fmt.Errorf("database %q does not exist", database)
 	}
 	return nil

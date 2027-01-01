@@ -20,7 +20,7 @@ func TestUseOwnDatabaseInTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	managed, err := manager.Get("gql")
+	managed, err := manager.Get("neo4j")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,8 +29,8 @@ func TestUseOwnDatabaseInTransaction(t *testing.T) {
 		server    *Server
 		graph     *db.DB
 	}{
-		{"one database", "gql", NewServerWithAuth(database, "test", "neo4j", "password"), database},
-		{"manager", "gql", NewServerWithManagerAndAuth(manager, "test", "neo4j", "password"), managed},
+		{"one database", "neo4j", NewServerWithAuth(database, "test", "neo4j", "password"), database},
+		{"manager", "neo4j", NewServerWithManagerAndAuth(manager, "test", "neo4j", "password"), managed},
 		{"alias", "same", NewServerWithManagerAndAuth(manager, "test", "neo4j", "password"), managed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -43,10 +43,10 @@ func TestUseOwnDatabaseInTransaction(t *testing.T) {
 				return fmt.Sprint(result.Rows)
 			}
 			open := func() *connState {
-				return &connState{principal: "neo4j", roles: []string{"admin"}, database: "gql"}
+				return &connState{principal: "neo4j", roles: []string{"admin"}, database: "neo4j"}
 			}
 			if test.name == "alias" {
-				run(open(), "CREATE ALIAS same FOR DATABASE gql")
+				run(open(), "CREATE ALIAS same FOR DATABASE neo4j")
 			}
 			run(open(), "MATCH (n) DETACH DELETE n")
 			cs := open()
@@ -82,7 +82,7 @@ func TestUseOwnDatabaseInTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := NewServerWithManagerAndAuth(manager, "test", "neo4j", "password")
-	result, err := server.executeQuery(&connState{principal: "neo4j", roles: []string{"admin"}, database: "gql"}, "UNWIND [1, 2] AS i CALL (i) { USE other CREATE (:T {a: i}) } RETURN i", cypher.Params{})
+	result, err := server.executeQuery(&connState{principal: "neo4j", roles: []string{"admin"}, database: "neo4j"}, "UNWIND [1, 2] AS i CALL (i) { USE other CREATE (:T {a: i}) } RETURN i", cypher.Params{})
 	if err != nil || fmt.Sprint(result.Rows) != "[[1] [2]]" {
 		t.Errorf("another database: %v %v", result, err)
 	}

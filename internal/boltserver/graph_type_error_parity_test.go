@@ -18,7 +18,7 @@ func TestBoltGraphTypeSyntaxErrorCodesMatchNeo4jEnterprise(t *testing.T) {
 			REQUIRE (p.name, p.ssn) IS KEY,
 		(:City => {population :: INTEGER})
 	}`, nil)
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, query := range []string{
 		`CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER IS UNIQUE}) }`,
@@ -44,7 +44,7 @@ func TestBoltGraphTypeWrongCaseDropUsesSyntaxErrorAndPreservesPeer(t *testing.T)
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	for _, query := range []string{
@@ -113,7 +113,7 @@ func TestBoltGraphTypeConstraintCreationFailureMatchesNeo4j(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	seed, err := session.Run(`CYPHER 25 CREATE (:Legacy {name: 'duplicate'}), (:Legacy {name: 'duplicate'})`, nil)
@@ -156,7 +156,7 @@ func TestBoltGraphTypePropertyTypeErrorsMatchNeo4jFormat(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	runQuery(t, driver, `CYPHER 25 ALTER CURRENT GRAPH TYPE SET {
@@ -202,7 +202,7 @@ func TestBoltGraphTypeHeterogeneousPropertyArrayUsesTypeError(t *testing.T) {
 	defer cleanup()
 	driver := newDriver(t, uri)
 	defer driver.Close()
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 
 	runQuery(t, driver, `CYPHER 25 ALTER CURRENT GRAPH TYPE SET {

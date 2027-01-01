@@ -15,7 +15,7 @@ func TestAuthorizationDatabaseUsesSingleFileAndRejectsForeignUse(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	server := NewServerWithAuth(database, "test", "neo4j", "password")
-	connection := &connState{database: "gql"}
+	connection := &connState{database: "neo4j"}
 
 	query, err := cypher.Parse("RETURN 1")
 	if err != nil {
@@ -52,7 +52,7 @@ func TestAuthorizationDatabaseResolvesLocalAliasesAndFailsClosedForRemoteOrMissi
 	}
 
 	server := NewServerWithManager(manager, "test")
-	connection := &connState{database: "gql"}
+	connection := &connState{database: "neo4j"}
 	target, err := manager.Get("analytics")
 	if err != nil {
 		t.Fatal(err)

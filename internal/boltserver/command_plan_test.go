@@ -21,14 +21,14 @@ func TestPlansOfAdministrationCommands(t *testing.T) {
 		{query: "EXPLAIN ALTER USER neo4j SET PASSWORD 'password1'"},
 		{query: "EXPLAIN RENAME USER neo4j TO ada"},
 		{query: "EXPLAIN DROP USER ada"},
-		{query: "EXPLAIN DROP DATABASE gql"},
+		{query: "EXPLAIN DROP DATABASE neo4j"},
 		{query: "EXPLAIN ALTER CURRENT USER SET PASSWORD FROM 'x' TO 'password1'"},
 		{query: "EXPLAIN SHOW USERS", columns: userColumns},
 		{query: "EXPLAIN SHOW USER YIELD user", columns: []string{"user"}},
 		{query: "EXPLAIN SHOW CURRENT USER", columns: userColumns},
 		{query: "PROFILE SHOW USERS", columns: userColumns, profile: true},
 	} {
-		for _, database := range []string{"gql", "system"} {
+		for _, database := range []string{"neo4j", "system"} {
 			session := driver.NewSession(neo4j.SessionConfig{DatabaseName: database})
 			result, err := session.Run(test.query, nil)
 			if err != nil {
@@ -56,7 +56,7 @@ func TestPlansOfAdministrationCommands(t *testing.T) {
 	if users := runQuery(t, driver, "SHOW USERS YIELD user", nil); len(users) != 1 || users[0].Values[0] != "neo4j" {
 		t.Errorf("EXPLAIN changed the users: %v", users)
 	}
-	if err := runForError(t, driver, "gql", "EXPLAIN CREATE USER ada"); err.Code != "Neo.ClientError.Statement.SyntaxError" {
+	if err := runForError(t, driver, "neo4j", "EXPLAIN CREATE USER ada"); err.Code != "Neo.ClientError.Statement.SyntaxError" {
 		t.Errorf("EXPLAIN of a wrong command: got %v", err)
 	}
 }
@@ -69,7 +69,7 @@ func TestPlansOfShowCommands(t *testing.T) {
 		"EXPLAIN SHOW FUNCTIONS":                                   {"name", "category", "description"},
 		"PROFILE SHOW PROCEDURES YIELD name, mode ORDER BY name":   {"name", "mode"},
 		"PROFILE SHOW SETTINGS WHERE name = 'server.bolt.enabled'": {"name", "value", "isDynamic", "defaultValue", "description"},
-		"EXPLAIN TERMINATE TRANSACTIONS 'gql-transaction-9999'":    {"transactionId", "username", "message"},
+		"EXPLAIN TERMINATE TRANSACTIONS 'neo4j-transaction-9999'":  {"transactionId", "username", "message"},
 	} {
 		session := driver.NewSession(neo4j.SessionConfig{})
 		result, err := session.Run(query, nil)

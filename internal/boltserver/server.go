@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
@@ -356,7 +358,13 @@ func (s *Server) loadUsers() {
 		s.rolePrivileges = map[string][]Privilege{}
 	}
 	for role, privileges := range state.RolePrivileges {
-		s.rolePrivileges[role] = append([]Privilege(nil), privileges...)
+		privileges = append([]Privilege(nil), privileges...)
+		if s.manager == nil {
+			for index := range privileges {
+				privileges[index].Graph = strings.Join(currentDefaultName(strings.Split(privileges[index].Graph, ",")), ",")
+			}
+		}
+		s.rolePrivileges[role] = privileges
 	}
 	if s.immutableRoles == nil {
 		s.immutableRoles = map[string]bool{}
@@ -383,6 +391,18 @@ func (s *Server) loadUsers() {
 			s.users[name] = user
 		}
 	}
+}
+
+// currentDefaultName replaces the name that the database of a single file had
+// in version 0.1.
+func currentDefaultName(names []string) []string {
+	names = slices.Clone(names)
+	for index, name := range names {
+		if cypher.IsDefaultDatabaseName(name) {
+			names[index] = cypher.DefaultDatabaseName
+		}
+	}
+	return names
 }
 
 func (s *Server) persistUsers() {

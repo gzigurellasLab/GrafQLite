@@ -13,7 +13,7 @@ import (
 func TestConnectionSnapshotReadsCurrentQueryProgressAtomically(t *testing.T) {
 	server := &Server{}
 	progress := cypher.NewQueryProgress()
-	state := &connState{connectionID: "progress", database: "gql", queryProgress: progress}
+	state := &connState{connectionID: "progress", database: "neo4j", queryProgress: progress}
 	server.updateConnection(state)
 	cypher.RecordQueryProgress(cypher.Params{cypher.QueryProgressParam: progress}, "nodesCreated", 7)
 	rows := server.connectionSnapshot()
@@ -70,7 +70,7 @@ func TestUnscopedSubqueryDeprecationRecommendsActualImports(t *testing.T) {
 		{`CALL { CREATE (:StandaloneSubquery) } RETURN 1`, "CALL subquery without a variable scope clause is now deprecated. Use CALL () { ... }", 1},
 		{`UNWIND [1] AS x CALL { WITH x RETURN x } RETURN x`, "CALL subquery without a variable scope clause is now deprecated. Use CALL (x) { ... }", 17},
 	} {
-		notifications := server.queryNotifications(&connState{database: "gql"}, test.query, nil)
+		notifications := server.queryNotifications(&connState{database: "neo4j"}, test.query, nil)
 		if len(notifications) != 1 {
 			t.Fatalf("queryNotifications(%q) = %#v, want one deprecation", test.query, notifications)
 		}
@@ -84,7 +84,7 @@ func TestUnscopedSubqueryDeprecationRecommendsActualImports(t *testing.T) {
 			t.Errorf("notification position = %#v, want line 1 column %d", position, test.column)
 		}
 	}
-	modern := server.queryNotifications(&connState{database: "gql"}, `CYPHER 25 UNWIND [1] AS x CALL (x) { RETURN x } RETURN x`, nil)
+	modern := server.queryNotifications(&connState{database: "neo4j"}, `CYPHER 25 UNWIND [1] AS x CALL (x) { RETURN x } RETURN x`, nil)
 	if len(modern) != 0 {
 		t.Fatalf("explicitly scoped CALL got a deprecation warning: %#v", modern)
 	}
@@ -100,13 +100,13 @@ func TestRelationshipTypeWarningsIgnoreStringsCommentsAndQuotedNames(t *testing.
 
 	noPattern := `CYPHER 25 RETURN format(datetime('2024-01-02T03:04:05Z'), "yyyy-MM-dd'T'HH:mm:ss[.SSS]"), format(time('03:04'), 'HH:mm[ss]'), '[:STRING_TYPE]', s"pattern text [:INTERPOLATED_LITERAL] {1 + 1}" /* -[:BLOCK_COMMENT]-> */ // -[:LINE_COMMENT]->
 `
-	if got := server.queryNotifications(&connState{database: "gql"}, noPattern, nil); len(got) != 0 {
+	if got := server.queryNotifications(&connState{database: "neo4j"}, noPattern, nil); len(got) != 0 {
 		t.Fatalf("string/comment pattern lookalikes produced warnings: %#v", got)
 	}
 
 	actualPattern := `MATCH ()-[:REAL_MISSING]->() RETURN '[:STRING_TYPE]' AS text // -[:COMMENT_TYPE]->
 `
-	warnings := server.queryNotifications(&connState{database: "gql"}, actualPattern, nil)
+	warnings := server.queryNotifications(&connState{database: "neo4j"}, actualPattern, nil)
 	if len(warnings) != 1 {
 		t.Fatalf("real pattern plus quoted/comment lookalikes produced %#v; want only REAL_MISSING", warnings)
 	}
@@ -119,7 +119,7 @@ func TestRelationshipTypeWarningsIgnoreStringsCommentsAndQuotedNames(t *testing.
 	}
 
 	quotedIdentifier := "MATCH ()-[r:`QUOTED TYPE`]->() RETURN r\n"
-	quoted := server.queryNotifications(&connState{database: "gql"}, quotedIdentifier, nil)
+	quoted := server.queryNotifications(&connState{database: "neo4j"}, quotedIdentifier, nil)
 	if len(quoted) != 1 || !strings.HasSuffix(quoted[0].(map[string]any)["description"].(string), "(the missing relationship type is: QUOTED TYPE)") {
 		t.Fatalf("relationship type in backticks produced %#v; want one warning", quoted)
 	}

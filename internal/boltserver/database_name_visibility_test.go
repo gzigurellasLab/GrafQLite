@@ -23,17 +23,17 @@ func TestDatabaseNameVisibleToHonorsAccessAndManagementPrivileges(t *testing.T) 
 			"analyst": nil,
 		},
 	}
-	cs := &connState{database: "gql", principal: "alice", roles: []string{"analyst"}}
-	if server.databaseNameVisibleTo(nil, "gql") || server.databaseNameVisibleTo(cs, "   ") {
+	cs := &connState{database: "neo4j", principal: "alice", roles: []string{"analyst"}}
+	if server.databaseNameVisibleTo(nil, "neo4j") || server.databaseNameVisibleTo(cs, "   ") {
 		t.Fatal("nil requester or blank database name must not be visible")
 	}
-	if !server.databaseNameVisibleTo(cs, "gql") {
+	if !server.databaseNameVisibleTo(cs, "neo4j") {
 		t.Fatal("PUBLIC home-database ACCESS should expose the current home database")
 	}
 	server.rolePrivileges["analyst"] = []Privilege{{
 		Effect: "DENY", Scope: "DATABASE", Action: "ACCESS", Graph: "HOME",
 	}}
-	if server.databaseNameVisibleTo(cs, "gql") {
+	if server.databaseNameVisibleTo(cs, "neo4j") {
 		t.Fatal("selecting the current database must not bypass DENY ACCESS")
 	}
 	server.rolePrivileges["analyst"] = nil
@@ -124,7 +124,7 @@ func TestDatabaseAccessDeniedDistinguishesKnownFromUnknown(t *testing.T) {
 	}
 
 	standalone := &Server{db: &db.DB{}}
-	standaloneErr := standalone.databaseAccessDenied(requester, "gql")
+	standaloneErr := standalone.databaseAccessDenied(requester, "neo4j")
 	if standaloneErr == nil || boltErrorCode(standaloneErr) != "Neo.ClientError.Security.Forbidden" {
 		t.Fatalf("standalone default database ACCESS error = %v (%v), want Security.Forbidden", standaloneErr, boltErrorCode(standaloneErr))
 	}
@@ -147,7 +147,7 @@ func TestPublicHomeDatabaseAccessPrivilegeUsesUserHome(t *testing.T) {
 		manager: manager,
 		users:   map[string]User{"alice": {HomeDatabase: "analytics"}},
 	}
-	user := &connState{principal: "alice", roles: []string{"analyst"}, database: "gql"}
+	user := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
 	if !server.databaseNameVisibleTo(user, "analytics") {
 		t.Fatal("PUBLIC ACCESS ON HOME DATABASE did not expose the user's home database")
 	}
@@ -185,13 +185,13 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 			},
 		},
 	}
-	requester := &connState{principal: "alice", roles: []string{"analyst"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
 	query := `SHOW DATABASES YIELD name ORDER BY name`
 	if err := server.authorizeQuery(requester, query); err != nil {
 		t.Fatalf("authorize SHOW DATABASES: %v", err)
 	}
 	result, handled, err := server.executeAdminQueryWithParams(requester, query, nil)
-	want := [][]any{{"analytics"}, {"gql"}, {"system"}}
+	want := [][]any{{"analytics"}, {"neo4j"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("SHOW DATABASES visible rows = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -200,7 +200,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		Effect: "GRANT", Scope: "DBMS", Action: "CREATE COMPOSITE DATABASE",
 	})
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"analytics"}, {"federated"}, {"gql"}, {"system"}}
+	want = [][]any{{"analytics"}, {"federated"}, {"neo4j"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("composite database management visibility = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -209,7 +209,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		Effect: "DENY", Scope: "DATABASE", Action: "ACCESS", Graph: "analytics",
 	})
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"federated"}, {"gql"}, {"system"}}
+	want = [][]any{{"federated"}, {"neo4j"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("database ACCESS deny visibility = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -217,7 +217,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		Effect: "GRANT", Scope: "DBMS", Action: "CREATE DATABASE",
 	})
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"analytics"}, {"federated"}, {"gql"}, {"secret"}, {"system"}}
+	want = [][]any{{"analytics"}, {"federated"}, {"neo4j"}, {"secret"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("database metadata management visibility despite ACCESS deny = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -226,7 +226,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		{Effect: "GRANT", Scope: "DBMS", Action: "SET DATABASE DEFAULT LANGUAGE"},
 	}
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"analytics"}, {"gql"}, {"secret"}, {"system"}}
+	want = [][]any{{"analytics"}, {"neo4j"}, {"secret"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("database visibility through SET DATABASE DEFAULT LANGUAGE = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -259,7 +259,7 @@ func TestShowAliasesRedactsTargetsBeforeYieldAndWhere(t *testing.T) {
 			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "analytics"},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"analyst"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
 	query := `SHOW ALIASES YIELD name, database ORDER BY name`
 	if err := server.authorizeQuery(requester, query); err != nil {
 		t.Fatalf("authorize aliases: %v", err)
@@ -306,7 +306,7 @@ func TestDatabaseManagementPrivilegeDoesNotGrantQueryAccess(t *testing.T) {
 			{Effect: "DENY", Scope: "DATABASE", Action: "ACCESS", Graph: "analytics"},
 		}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"db_operator"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"db_operator"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, `USE analytics RETURN 1`); err == nil {
 		t.Fatal("CREATE DATABASE metadata privilege bypassed DENY ACCESS in USE")
 	}
@@ -314,7 +314,7 @@ func TestDatabaseManagementPrivilegeDoesNotGrantQueryAccess(t *testing.T) {
 	if err := server.authorizeQuery(requester, `RETURN 1`); err == nil {
 		t.Fatal("query on selected database bypassed DENY ACCESS")
 	}
-	requester.database = "gql"
+	requester.database = "neo4j"
 	server.rolePrivileges["db_operator"] = append(server.rolePrivileges["db_operator"], Privilege{
 		Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "analytics",
 	})
@@ -336,7 +336,7 @@ func TestDatabaseManagementDoesNotGrantShowAliases(t *testing.T) {
 			Effect: "GRANT", Scope: "DBMS", Action: "DATABASE MANAGEMENT",
 		}}},
 	}
-	requester := &connState{principal: "alice", roles: []string{"db_operator"}, database: "gql"}
+	requester := &connState{principal: "alice", roles: []string{"db_operator"}, database: "neo4j"}
 	if err := server.authorizeQuery(requester, "SHOW ALIASES FOR DATABASE"); err == nil {
 		t.Fatal("DATABASE MANAGEMENT must not imply the separate SHOW ALIAS privilege")
 	}

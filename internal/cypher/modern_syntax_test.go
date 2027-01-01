@@ -5785,7 +5785,7 @@ func TestDatabaseNameFromElementIDAndCatalog(t *testing.T) {
 		t.Fatalf("db.nameFromElementId results = %#v, err=%v", result.Rows, err)
 	}
 	other, err := ExecParams(graph.New(), mustParse(t, `CYPHER 25 RETURN db.nameFromElementId($id)`), Params{
-		"id": id, ResolvedDatabaseParam: "gql",
+		"id": id, ResolvedDatabaseParam: "neo4j",
 	})
 	if err != nil || !reflect.DeepEqual(other.Rows, [][]any{{nil}}) {
 		t.Fatalf("database name outside graph scope leaked: %#v, err=%v", other.Rows, err)
@@ -5800,7 +5800,7 @@ func TestDatabaseNameFromElementIDAndCatalog(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := ExecParams(graph.New(), mustParse(t, `CYPHER 25 RETURN db.nameFromElementId($id)`), Params{
-				"id": id, ResolvedDatabaseParam: "gql",
+				"id": id, ResolvedDatabaseParam: "neo4j",
 				DatabaseNameVisibilityParam: DatabaseNameVisibility(func(name string) bool {
 					return tc.visible && name == "analytics"
 				}),

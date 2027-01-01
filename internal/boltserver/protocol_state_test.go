@@ -185,7 +185,7 @@ func TestLogoffChangesTheUser(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 	server := NewServerWithAuth(database, "graphdb 1.0", "neo4j", "password")
-	admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "gql"}
+	admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "neo4j"}
 	if _, _, err := server.executeAdminQueryWithParams(admin, "CREATE USER ada SET PASSWORD 'lovelace1' CHANGE NOT REQUIRED", nil); err != nil {
 		t.Fatal(err)
 	}

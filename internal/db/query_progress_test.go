@@ -18,7 +18,7 @@ func TestShowTransactionsYieldsCurrentQueryProgress(t *testing.T) {
 	}
 	params := cypher.Params{
 		"__gql.connection": map[string]any{
-			"database": "gql", "connectionId": "bolt-progress",
+			"database": "neo4j", "connectionId": "bolt-progress",
 			"currentQueryProgress": progress,
 		},
 	}

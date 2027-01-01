@@ -52,7 +52,7 @@ func TestAdministrationCommandsInTransaction(t *testing.T) {
 		return strings.Join(names, " ")
 	}
 	const create = "CREATE USER ua SET PASSWORD 'password12'"
-	for _, name := range []string{"gql", "system"} {
+	for _, name := range []string{"neo4j", "system"} {
 		must(open(name), create)
 		if got := users(server); got != "" {
 			t.Fatalf("%s: users %q are visible before the commit", name, got)
@@ -83,13 +83,13 @@ func TestAdministrationCommandsInTransaction(t *testing.T) {
 
 	const forbidden = "Neo.ClientError.Transaction.ForbiddenDueToTransactionType"
 	for _, test := range []struct{ name, first, second, message string }{
-		{"gql", "RETURN 1", "SHOW USERS", "Administration command after executing Read query"},
-		{"gql", "CREATE (:T)", "DROP USER ua", "Administration command after executing Write query"},
-		{"gql", "CREATE INDEX i FOR (n:T) ON (n.a)", "DROP USER ua", "Administration command after executing Schema modification"},
-		{"gql", "DROP USER ua", "RETURN 1", "Read query after executing Administration command"},
-		{"gql", "DROP USER ua", "CREATE (:T)", "Write query after executing Administration command"},
-		{"gql", "DROP USER ua", "CREATE INDEX i FOR (n:T) ON (n.a)", "Schema modification after executing Administration command"},
-		{"gql", "DROP USER ua", "SHOW INDEXES", "Read query after executing Administration command"},
+		{"neo4j", "RETURN 1", "SHOW USERS", "Administration command after executing Read query"},
+		{"neo4j", "CREATE (:T)", "DROP USER ua", "Administration command after executing Write query"},
+		{"neo4j", "CREATE INDEX i FOR (n:T) ON (n.a)", "DROP USER ua", "Administration command after executing Schema modification"},
+		{"neo4j", "DROP USER ua", "RETURN 1", "Read query after executing Administration command"},
+		{"neo4j", "DROP USER ua", "CREATE (:T)", "Write query after executing Administration command"},
+		{"neo4j", "DROP USER ua", "CREATE INDEX i FOR (n:T) ON (n.a)", "Schema modification after executing Administration command"},
+		{"neo4j", "DROP USER ua", "SHOW INDEXES", "Read query after executing Administration command"},
 		{"system", "DROP USER ua", "RETURN 1", "Read query after executing Administration command"},
 	} {
 		cs := open(test.name)
@@ -104,7 +104,7 @@ func TestAdministrationCommandsInTransaction(t *testing.T) {
 	if err := run(open("system"), "CREATE DATABASE other"); err == nil || !strings.Contains(err.Error(), "explicit transaction") {
 		t.Errorf("a database command: %v", err)
 	}
-	reader := open("gql")
+	reader := open("neo4j")
 	reader.principal, reader.roles = "ua", []string{"reader"}
 	if err := run(reader, "DROP USER ub"); err == nil || boltErrorCode(err) != "Neo.ClientError.Security.Forbidden" {
 		t.Errorf("a reader drops a user in a transaction: %v", err)

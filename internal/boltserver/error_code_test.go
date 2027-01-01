@@ -18,7 +18,7 @@ func TestBoltErrorCode(t *testing.T) {
 	}{
 		{"duration overflow", "cypher: invalid value for duration, will cause overflow", "Neo.ClientError.Statement.ArgumentError"},
 		{"auth rule CREATE OR REPLACE conflicts with IF NOT EXISTS", "CREATE OR REPLACE AUTH RULE cannot be combined with IF NOT EXISTS", "Neo.ClientError.Statement.SyntaxError"},
-		{"cannot deallocate with a single primary", `Could not deallocate server(s) 'local'. Can't move databases with only one primary: [gql].`, "Neo.ClientError.Statement.ArgumentError"},
+		{"cannot deallocate with a single primary", `Could not deallocate server(s) 'local'. Can't move databases with only one primary: [neo4j].`, "Neo.ClientError.Statement.ArgumentError"},
 		{"query terminated", "query terminated by client", "Neo.ClientError.Transaction.Terminated"},
 		{"lock acquisition timeout", "The transaction has not acquired all locks within the configured timeout of 100ms.", "Neo.TransientError.Transaction.LockAcquisitionTimeout"},
 		{"invalid temporal zone", "cypher: unknown timezone \"Not/AZone\"", "Neo.ClientError.Statement.SyntaxError"},
@@ -175,13 +175,13 @@ func TestBoltFormatReservedPatternCharacterUsesSyntaxGQLStatus(t *testing.T) {
 }
 
 func TestBoltFailureGQLMetadataForSinglePrimaryDeallocation(t *testing.T) {
-	message := "Could not deallocate server(s) 'local'. Can't move databases with only one primary: [gql]."
+	message := "Could not deallocate server(s) 'local'. Can't move databases with only one primary: [neo4j]."
 	metadata := boltFailureGQLMetadata("Neo.ClientError.Statement.ArgumentError", message)
 	want := map[string]any{
 		"neo4j_code": "Neo.ClientError.Statement.ArgumentError",
 		"gql_status": "51N41",
 		"description": "error: system configuration or operation exception - admin operation failed. " +
-			"Server or database admin operation not possible. Reason: Can't move databases with only one primary: [gql].",
+			"Server or database admin operation not possible. Reason: Can't move databases with only one primary: [neo4j].",
 		"diagnostic_record": map[string]any{
 			"_classification": "CLIENT_ERROR",
 			"OPERATION":       "",

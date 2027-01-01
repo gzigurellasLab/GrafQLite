@@ -32,22 +32,22 @@ func showDatabaseServers(t *testing.T) map[string]*Server {
 // The results have the shape of Neo4j 5.26.31 and 2026.11.
 func TestShowDatabasesListsSystem(t *testing.T) {
 	for kind, server := range showDatabaseServers(t) {
-		admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "gql", serverAddress: "127.0.0.1:7687"}
+		admin := &connState{principal: "neo4j", roles: []string{"admin"}, database: "neo4j", serverAddress: "127.0.0.1:7687"}
 		for query, want := range map[string][][]any{
-			"SHOW DATABASES YIELD name, type, default, home":                {{"gql", "standard", true, true}, {"system", "system", false, false}},
+			"SHOW DATABASES YIELD name, type, default, home":                {{"neo4j", "standard", true, true}, {"system", "system", false, false}},
 			"SHOW DATABASE system YIELD name, address, role":                {{"system", "127.0.0.1:7687", "primary"}},
-			"SHOW DATABASE `gql` YIELD name, address":                       {{"gql", "127.0.0.1:7687"}},
-			"SHOW DATABASE $d YIELD name":                                   {{"gql"}},
+			"SHOW DATABASE `neo4j` YIELD name, address":                     {{"neo4j", "127.0.0.1:7687"}},
+			"SHOW DATABASE $d YIELD name":                                   {{"neo4j"}},
 			"SHOW DATABASE nope YIELD name":                                 nil,
-			"SHOW DEFAULT DATABASE YIELD name":                              {{"gql"}},
-			"SHOW HOME DATABASE YIELD name":                                 {{"gql"}},
+			"SHOW DEFAULT DATABASE YIELD name":                              {{"neo4j"}},
+			"SHOW HOME DATABASE YIELD name":                                 {{"neo4j"}},
 			"SHOW DATABASES WHERE name = 'system'":                          {{"system", "system", []any{}, "read-write", "127.0.0.1:7687", "primary", true, "online", "online", "", false, false, []any{}}},
-			"SHOW HOME DATABASE":                                            {{"gql", "standard", []any{}, "read-write", "127.0.0.1:7687", "primary", true, "online", "online", "", []any{}}},
+			"SHOW HOME DATABASE":                                            {{"neo4j", "standard", []any{}, "read-write", "127.0.0.1:7687", "primary", true, "online", "online", "", []any{}}},
 			"SHOW DATABASES YIELD currentPrimariesCount AS n RETURN sum(n)": {{int64(2)}},
 			"SHOW DATABASES YIELD databaseID, serverID, creationTime, lastStartTime WHERE databaseID IS NOT NULL AND serverID IS NOT NULL AND creationTime <= lastStartTime RETURN count(*)": {{int64(2)}},
-			"CYPHER 25 SHOW DATABASES YIELD name, graphShards, defaultLanguage": {{"gql", []any{"gql"}, "CYPHER 5"}, {"system", nil, "CYPHER 5"}},
+			"CYPHER 25 SHOW DATABASES YIELD name, graphShards, defaultLanguage": {{"neo4j", []any{"neo4j"}, "CYPHER 5"}, {"system", nil, "CYPHER 5"}},
 		} {
-			result, handled, err := server.executeAdminQueryWithParams(admin, query, cypher.Params{"d": "gql"})
+			result, handled, err := server.executeAdminQueryWithParams(admin, query, cypher.Params{"d": "neo4j"})
 			if err != nil || !handled {
 				t.Errorf("%s: %s: handled %v, %v", kind, query, handled, err)
 				continue
@@ -62,7 +62,7 @@ func TestShowDatabasesListsSystem(t *testing.T) {
 			"SHOW DEFAULT DATABASE YIELD default":   "Neo.ClientError.Statement.SyntaxError",
 			"SHOW DATABASES WHERE databaseID = 'x'": "Neo.ClientError.Statement.SyntaxError",
 			"SHOW DATABASES YIELD graphShards":      "Neo.ClientError.Statement.SyntaxError",
-			"SHOW DATABASE gql system":              "Neo.ClientError.Statement.SyntaxError",
+			"SHOW DATABASE neo4j system":            "Neo.ClientError.Statement.SyntaxError",
 		} {
 			_, _, err := server.executeAdminQueryWithParams(admin, query, cypher.Params{"number": int64(1)})
 			if got := boltErrorCode(err); err == nil || got != code {

@@ -86,7 +86,7 @@ func TestRoleCapabilityHierarchy(t *testing.T) {
 	noAccessServer := &Server{
 		db:             d,
 		users:          map[string]User{"u": {Password: "p"}},
-		rolePrivileges: map[string][]Privilege{"public": {{Effect: "DENY", Scope: "DATABASE", Action: "ACCESS", Graph: "gql"}}},
+		rolePrivileges: map[string][]Privilege{"public": {{Effect: "DENY", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"}}},
 	}
 	if err := noAccessServer.authorizeQuery(&connState{principal: "u", roles: []string{"analyst"}}, "SHOW PROCEDURES"); err == nil {
 		t.Fatal("SHOW PROCEDURES authorized without database ACCESS")
@@ -132,7 +132,7 @@ func TestEditorTokenAuthorizationResolvesManagedAndRemoteUseTargets(t *testing.T
 		t.Fatal(err)
 	}
 	server := &Server{manager: manager}
-	requester := &connState{database: "gql"}
+	requester := &connState{database: "neo4j"}
 
 	for _, test := range []struct {
 		name    string
@@ -161,7 +161,7 @@ func TestEditorTokenAuthorizationResolvesManagedAndRemoteUseTargets(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := singleFile.authorizeEditorTokens(&connState{database: "gql"}, parsed, `USE other CREATE (:Existing)`, nil); err == nil {
+	if err := singleFile.authorizeEditorTokens(&connState{database: "neo4j"}, parsed, `USE other CREATE (:Existing)`, nil); err == nil {
 		t.Fatal("single-file token authorization accepted USE of a different database")
 	}
 }
@@ -172,14 +172,14 @@ func TestLoadCSVFTPAuthorizationUsesResolvedCIDRHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"ftp-loader": {Password: "secret", Roles: []string{"ftp_loader"}},
 	})
 	server.rolePrivileges["ftp_loader"] = []Privilege{{
 		Scope: "FILE", Action: "LOAD", Graph: "CIDR 127.0.0.1/32", Effect: "GRANT",
 	}}
 	server.rolePrivileges["public"] = nil
-	connection := &connState{principal: "ftp-loader", roles: []string{"ftp_loader"}, database: "gql"}
+	connection := &connState{principal: "ftp-loader", roles: []string{"ftp_loader"}, database: "neo4j"}
 	access, err := server.authorizeLoadCSVSource(connection, "ftp://127.0.0.1:2121/people.csv")
 	if err != nil || access.ResolvedIP != "127.0.0.1" {
 		t.Fatalf("FTP CIDR authorization = %+v, err=%v", access, err)
@@ -244,7 +244,7 @@ func TestEditorDynamicTokenPreflightDoesNotRunUserFunction(t *testing.T) {
 	server := &Server{db: d, users: map[string]User{"editor": {Password: "secret"}}}
 	query := "WITH test.preflightToken($label) AS label CREATE (n:$(label))"
 	params := cypher.Params{"label": "ignored"}
-	requester := &connState{principal: "editor", roles: []string{"editor"}, database: "gql"}
+	requester := &connState{principal: "editor", roles: []string{"editor"}, database: "neo4j"}
 	if err := server.authorizeQueryWithParams(requester, query, params); err == nil {
 		t.Fatal("editor dynamic-token preflight unexpectedly accepted a user-defined function")
 	}
@@ -266,10 +266,10 @@ func TestAdminRoleHonorsExplicitDenyPrivileges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	s := NewServerWithUsers(d, "gql", map[string]User{
+	s := NewServerWithUsers(d, "neo4j", map[string]User{
 		"root": {Password: "secret", Roles: []string{"admin"}},
 	})
-	root := &connState{principal: "root", roles: []string{"admin"}, database: "gql"}
+	root := &connState{principal: "root", roles: []string{"admin"}, database: "neo4j"}
 	mutate := func(query string) {
 		t.Helper()
 		if _, handled, err := s.executeAdminQueryWithParams(root, query, nil); !handled || err != nil {
@@ -280,9 +280,9 @@ func TestAdminRoleHonorsExplicitDenyPrivileges(t *testing.T) {
 		deny, query, revoke string
 	}{
 		{
-			deny:   "DENY TRAVERSE ON GRAPH gql NODES * TO admin",
+			deny:   "DENY TRAVERSE ON GRAPH neo4j NODES * TO admin",
 			query:  "MATCH (n) RETURN n",
-			revoke: "REVOKE DENY TRAVERSE ON GRAPH gql NODES * FROM admin",
+			revoke: "REVOKE DENY TRAVERSE ON GRAPH neo4j NODES * FROM admin",
 		},
 		{
 			deny:   "DENY EXECUTE PROCEDURE db.labels ON DBMS TO admin",
@@ -290,9 +290,9 @@ func TestAdminRoleHonorsExplicitDenyPrivileges(t *testing.T) {
 			revoke: "REVOKE DENY EXECUTE PROCEDURE db.labels ON DBMS FROM admin",
 		},
 		{
-			deny:   "DENY START ON DATABASE gql TO admin",
-			query:  "START DATABASE gql",
-			revoke: "REVOKE DENY START ON DATABASE gql FROM admin",
+			deny:   "DENY START ON DATABASE neo4j TO admin",
+			query:  "START DATABASE neo4j",
+			revoke: "REVOKE DENY START ON DATABASE neo4j FROM admin",
 		},
 	}
 	for _, tc := range cases {
@@ -323,12 +323,12 @@ func TestSpecializedIndexShowCommandsUseShowIndexPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	s := NewServerWithUsers(d, "gql", map[string]User{
+	s := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin":   {Password: "secret", Roles: []string{"admin"}},
 		"auditor": {Password: "secret", Roles: []string{"index_auditor"}},
 	})
 	admin := &connState{principal: "admin", roles: []string{"admin"}}
-	auditor := &connState{principal: "auditor", roles: []string{"index_auditor"}, database: "gql"}
+	auditor := &connState{principal: "auditor", roles: []string{"index_auditor"}, database: "neo4j"}
 	queries := []string{
 		"SHOW INDEX", "SHOW INDEXES", "SHOW ALL INDEXES", "SHOW RANGE INDEX", "SHOW RANGE INDEXES",
 		"SHOW TEXT INDEX", "SHOW TEXT INDEXES", "SHOW POINT INDEX", "SHOW POINT INDEXES",
@@ -342,7 +342,7 @@ func TestSpecializedIndexShowCommandsUseShowIndexPrivilege(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, "CREATE ROLE index_auditor", nil); err != nil || !handled {
 		t.Fatalf("create index auditor role: handled=%v err=%v", handled, err)
 	}
-	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT SHOW INDEX ON DATABASE gql TO index_auditor", nil); err != nil || !handled {
+	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT SHOW INDEX ON DATABASE neo4j TO index_auditor", nil); err != nil || !handled {
 		t.Fatalf("grant SHOW INDEX: handled=%v err=%v", handled, err)
 	}
 	for _, query := range queries {
@@ -358,12 +358,12 @@ func TestFilteredShowConstraintCommandsUseShowConstraintPrivilege(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer d.Close()
-	s := NewServerWithUsers(d, "gql", map[string]User{
+	s := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin":              {Password: "secret", Roles: []string{"admin"}},
 		"constraint_auditor": {Password: "secret", Roles: []string{"constraint_auditor"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
-	auditor := &connState{principal: "constraint_auditor", roles: []string{"constraint_auditor"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
+	auditor := &connState{principal: "constraint_auditor", roles: []string{"constraint_auditor"}, database: "neo4j"}
 	queries := []string{
 		"SHOW NODE KEY CONSTRAINTS",
 		"SHOW RELATIONSHIP PROPERTY TYPE CONSTRAINTS YIELD name RETURN name",
@@ -377,7 +377,7 @@ func TestFilteredShowConstraintCommandsUseShowConstraintPrivilege(t *testing.T) 
 	if _, handled, err := s.executeAdminQueryWithParams(admin, "CREATE ROLE constraint_auditor", nil); err != nil || !handled {
 		t.Fatalf("create constraint auditor role: handled=%v err=%v", handled, err)
 	}
-	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT SHOW CONSTRAINT ON DATABASE gql TO constraint_auditor", nil); err != nil || !handled {
+	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT SHOW CONSTRAINT ON DATABASE neo4j TO constraint_auditor", nil); err != nil || !handled {
 		t.Fatalf("grant SHOW CONSTRAINT: handled=%v err=%v", handled, err)
 	}
 	for _, query := range queries {

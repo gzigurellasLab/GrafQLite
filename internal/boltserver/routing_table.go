@@ -3,6 +3,8 @@ package boltserver
 import (
 	"net"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 const defaultBoltPort = "7687"
@@ -65,6 +67,6 @@ func (s *Server) hasDatabase(cs *connState, name string) bool {
 	case s.manager != nil:
 		return s.manager.HasDatabase(name)
 	default:
-		return s.db != nil && (strings.EqualFold(name, "gql") || strings.EqualFold(name, cs.database))
+		return s.db != nil && (cypher.IsDefaultDatabaseName(name) || strings.EqualFold(name, cs.database))
 	}
 }

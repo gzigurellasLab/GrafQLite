@@ -2433,13 +2433,13 @@ func TestShowYieldCanCallSystemReadOnlyProcedures(t *testing.T) {
 	defer d.Close()
 
 	result, err := d.Query(`SHOW DATABASES YIELD name CALL db.ping() YIELD success RETURN name, success`)
-	want := [][]any{{"gql", true}}
+	want := [][]any{{"neo4j", true}}
 	if err != nil || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("SHOW DATABASES with db.ping() = %#v, err=%v; want %#v", result, err, want)
 	}
 
 	components, err := d.Query(`SHOW DATABASES YIELD name CALL dbms.components() YIELD name AS component, edition RETURN name, component, edition`)
-	want = [][]any{{"gql", "Neo4j Kernel", "community"}}
+	want = [][]any{{"neo4j", "Neo4j Kernel", "community"}}
 	if err != nil || !reflect.DeepEqual(components.Rows, want) {
 		t.Fatalf("SHOW DATABASES with dbms.components() = %#v, err=%v; want %#v", components, err, want)
 	}
@@ -2447,15 +2447,15 @@ func TestShowYieldCanCallSystemReadOnlyProcedures(t *testing.T) {
 		t.Fatalf("SHOW DATABASES graph-write continuation: %v", err)
 	}
 	written, err := d.Query(`MATCH (n:ShowCatalogWrite) RETURN n.database`)
-	if err != nil || !reflect.DeepEqual(written.Rows, [][]any{{"gql"}}) {
+	if err != nil || !reflect.DeepEqual(written.Rows, [][]any{{"neo4j"}}) {
 		t.Fatalf("SHOW DATABASES graph-write result = %#v, err=%v", written, err)
 	}
 	optional, err := d.Query(`SHOW DATABASES YIELD name OPTIONAL CALL db.ping() YIELD success RETURN name, success`)
-	if err != nil || !reflect.DeepEqual(optional.Rows, [][]any{{"gql", true}}) {
+	if err != nil || !reflect.DeepEqual(optional.Rows, [][]any{{"neo4j", true}}) {
 		t.Fatalf("SHOW DATABASES OPTIONAL CALL = %#v, err=%v", optional, err)
 	}
 	union, err := d.Query(`SHOW DATABASES YIELD name RETURN name UNION RETURN name`)
-	if err != nil || !reflect.DeepEqual(union.Rows, [][]any{{"gql"}}) {
+	if err != nil || !reflect.DeepEqual(union.Rows, [][]any{{"neo4j"}}) {
 		t.Fatalf("SHOW DATABASES UNION continuation = %#v, err=%v", union, err)
 	}
 	if _, err := d.Query("CREATE VECTOR INDEX show_search FOR (n:Doc) ON (n.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}"); err != nil {
@@ -2465,7 +2465,7 @@ func TestShowYieldCanCallSystemReadOnlyProcedures(t *testing.T) {
 		t.Fatal(err)
 	}
 	search, err := d.Query(`CYPHER 25 SHOW DATABASES YIELD name MATCH (node:Doc) SEARCH node IN (VECTOR INDEX show_search FOR [1.0, 0.0] LIMIT 1) RETURN name, node.name`)
-	if err != nil || !reflect.DeepEqual(search.Rows, [][]any{{"gql", "nearest"}}) {
+	if err != nil || !reflect.DeepEqual(search.Rows, [][]any{{"neo4j", "nearest"}}) {
 		t.Fatalf("SHOW DATABASES SEARCH continuation = %#v, err=%v", search, err)
 	}
 
@@ -2503,11 +2503,11 @@ func TestShowDatabasesReportsSingleOnlineDatabase(t *testing.T) {
 	d := openTestDB(t)
 	defer d.Close()
 	res, err := d.Query(`SHOW DATABASES`)
-	if err != nil || res.RowCount() != 1 || res.Rows[0][0] != "gql" || res.Rows[0][8] != "online" {
+	if err != nil || res.RowCount() != 1 || res.Rows[0][0] != "neo4j" || res.Rows[0][8] != "online" {
 		t.Fatalf("SHOW DATABASES mismatch: result=%+v err=%v", res, err)
 	}
-	filtered, err := d.Query("SHOW DATABASES YIELD name WHERE name = 'gql' RETURN name ORDER BY name")
-	if err != nil || filtered.RowCount() != 1 || filtered.Columns[0] != "name" || filtered.Rows[0][0] != "gql" {
+	filtered, err := d.Query("SHOW DATABASES YIELD name WHERE name = 'neo4j' RETURN name ORDER BY name")
+	if err != nil || filtered.RowCount() != 1 || filtered.Columns[0] != "name" || filtered.Rows[0][0] != "neo4j" {
 		t.Fatalf("SHOW DATABASES projection mismatch: result=%+v err=%v", filtered, err)
 	}
 }
@@ -2535,7 +2535,7 @@ func TestShowTransactionsCanYieldTransactionMetadata(t *testing.T) {
 	want := map[string]any{"application": "compatibility-test", "attempt": int64(3)}
 	result, err := d.QueryParams(`SHOW TRANSACTIONS YIELD metaData RETURN metaData`, cypher.Params{
 		"__gql.connection": map[string]any{
-			"database":     "gql",
+			"database":     "neo4j",
 			"connectionId": "bolt-metadata",
 			"connectTime":  "2026-01-01T00:00:00Z",
 			"metaData":     want,
@@ -2552,20 +2552,20 @@ func TestShowTransactionsFiltersByTransactionID(t *testing.T) {
 	params := cypher.Params{
 		"__gql.connections": []map[string]any{
 			{
-				"database":     "gql",
+				"database":     "neo4j",
 				"connectionId": "bolt-peer",
 				"connectTime":  "2026-01-01T00:00:00Z",
 			},
 			{
-				"database":     "gql",
+				"database":     "neo4j",
 				"connectionId": "bolt-other",
 				"connectTime":  "2026-01-01T00:00:00Z",
 			},
 		},
-		SelectedTransactionsParam: []any{"gql-transaction-bolt-peer"},
+		SelectedTransactionsParam: []any{"neo4j-transaction-bolt-peer"},
 	}
 	res := d.showTransactions(params)
-	if res.RowCount() != 1 || res.Rows[0][1] != "gql-transaction-bolt-peer" {
+	if res.RowCount() != 1 || res.Rows[0][1] != "neo4j-transaction-bolt-peer" {
 		t.Fatalf("filtered SHOW TRANSACTIONS = %#v", res)
 	}
 }

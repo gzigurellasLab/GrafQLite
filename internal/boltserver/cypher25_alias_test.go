@@ -20,7 +20,7 @@ func TestBoltLocalDateTimeGQLAlias(t *testing.T) {
 		t.Fatalf("local_datetime() Bolt result = %#v; want equivalent=true and null propagation", records)
 	}
 
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run(`CYPHER 5 RETURN local_datetime('2020-05-06T12:30:00')`, nil)
 	if err == nil {
@@ -74,7 +74,7 @@ func TestBoltCypher25DatePatternParsingAndCatalog(t *testing.T) {
 	if len(rows) != 1 || col(t, rows[0], "formattedQuarter") != "4|Q4|4th quarter|4" {
 		t.Fatalf("Cypher 25 quarter patterns over Bolt = %#v", rows)
 	}
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, query := range []string{
 		`CYPHER 25 RETURN date('2024 Q3', 'yyyy QQQ')`,
@@ -137,7 +137,7 @@ func TestBoltCypher25LocalTimeLocalizedZoneNames(t *testing.T) {
 		col(t, rows[0], "specificPatternTime") != "12:34:56Z" {
 		t.Fatalf("zoned time timezone names over Bolt = %#v; component offset %s, named-pattern values 12:34:56Z", rows, expectedOffset)
 	}
-	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "gql"})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	result, err := session.Run(`CYPHER 25 RETURN localtime('12:34:56 Not A Zone', 'HH:mm:ss zzzz')`, nil)
 	if err == nil {

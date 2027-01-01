@@ -54,8 +54,10 @@ func useTargetRoutesToDatabase(target, current string, routeValue any) bool {
 	if strings.EqualFold(target, current) {
 		return true
 	}
-	route, ok := routeValue.(managerUseRoutingContext)
-	return ok && strings.EqualFold(route.database, current)
+	if route, ok := routeValue.(managerUseRoutingContext); ok {
+		return strings.EqualFold(route.database, current)
+	}
+	return cypher.IsDefaultDatabaseName(target) && cypher.IsDefaultDatabaseName(current)
 }
 
 func (d *DB) Query(src string) (*cypher.Result, error) {

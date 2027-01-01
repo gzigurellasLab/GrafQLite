@@ -42,7 +42,7 @@ type DatabaseStatus struct {
 // Status describes the database when no manager holds it.
 func (d *DB) Status() DatabaseStatus {
 	status := DatabaseStatus{
-		Name: "gql", Type: "standard", Role: "primary", Writer: true,
+		Name: cypher.DefaultDatabaseName, Type: "standard", Role: "primary", Writer: true,
 		RequestedStatus: "online", CurrentStatus: "online", Default: true, Home: true, Primaries: 1,
 	}
 	status.describe(d)

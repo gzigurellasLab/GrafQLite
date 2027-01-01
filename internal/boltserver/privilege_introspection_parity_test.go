@@ -89,7 +89,7 @@ func TestPropertyIntrospectionPrivilegeParityWithNeo4jEnterprise(t *testing.T) {
 	for _, endpoint := range []struct {
 		driver          neo4j.Driver
 		dataDB, adminDB string
-	}{{neoDriver, "neo4j", "system"}, {localDriver, "gql", "gql"}} {
+	}{{neoDriver, "neo4j", "system"}, {localDriver, "neo4j", "neo4j"}} {
 		driver, dataDB, adminDB := endpoint.driver, endpoint.dataDB, endpoint.adminDB
 		t.Cleanup(func() {
 			_ = run(driver, dataDB, fmt.Sprintf("MATCH (n:`%s` {runId: '%s'}) DETACH DELETE n", label, runID))
@@ -166,7 +166,7 @@ func TestPropertyIntrospectionPrivilegeParityWithNeo4jEnterprise(t *testing.T) {
 	}
 	for _, test := range queries {
 		neoRows, neoErr := query(neoUserDriver, "neo4j", test.statement)
-		localRows, localErr := query(localUserDriver, "gql", test.statement)
+		localRows, localErr := query(localUserDriver, "neo4j", test.statement)
 		if neoErr != nil || localErr != nil {
 			t.Errorf("%s errors: Neo4j=%v GrafQLite=%v", test.name, neoErr, localErr)
 			continue

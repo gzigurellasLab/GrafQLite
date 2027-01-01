@@ -14,13 +14,13 @@ func TestShowCommandsNeedPrivilegesForTheirQuery(t *testing.T) {
 	}
 	defer database.Close()
 	server := NewServerWithUsers(database, "test", map[string]User{"alice": {Password: "secret", Roles: []string{"analyst"}}})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
-	for _, command := range []string{"CREATE ROLE analyst", "GRANT ACCESS ON DATABASE gql TO analyst"} {
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
+	for _, command := range []string{"CREATE ROLE analyst", "GRANT ACCESS ON DATABASE neo4j TO analyst"} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, command, nil); !handled || err != nil {
 			t.Fatalf("%s: %v, %v", command, handled, err)
 		}
 	}
-	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "gql"}
+	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
 	for _, table := range []string{"SHOW FUNCTIONS ", "SHOW PROCEDURES ", "SHOW FUNCTIONS EXECUTABLE "} {
 		for _, tail := range []string{
 			"YIELD name",

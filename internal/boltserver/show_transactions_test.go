@@ -126,7 +126,7 @@ func TestTransactionIDsAreUnique(t *testing.T) {
 		if len(records) != 1 {
 			t.Fatalf("got %d transactions, want 1", len(records))
 		}
-		for i, form := range []string{`^gql-transaction-\d+$`, `^query-\d+$`} {
+		for i, form := range []string{`^neo4j-transaction-\d+$`, `^query-\d+$`} {
 			id, _ := records[0].Values[i].(string)
 			if !regexp.MustCompile(form).MatchString(id) || seen[id] {
 				t.Errorf("%s is %q: want a new ID like %s", records[0].Keys[i], id, form)

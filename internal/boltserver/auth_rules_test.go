@@ -359,7 +359,7 @@ func TestABACAuthorizationProviderAllowlist(t *testing.T) {
 		t.Fatal("OIDC ABAC provider accepted without a configured issuer")
 	}
 	server.usersMu.Lock()
-	server.oidcProviders = map[string]configuredOIDCProvider{"work": {issuer: "https://issuer.invalid", clientID: "gql"}}
+	server.oidcProviders = map[string]configuredOIDCProvider{"work": {issuer: "https://issuer.invalid", clientID: "neo4j"}}
 	server.usersMu.Unlock()
 	if err := server.ConfigureABACAuthorizationProviders("OIDC"); err != nil {
 		t.Fatal(err)
@@ -471,7 +471,7 @@ func TestUserTagMutationVariantsPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	server := NewServerWithUsers(d, "gql", map[string]User{
+	server := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin": {Roles: []string{"admin"}},
 		"alice": {Tags: []string{"finance", "auditor"}},
 	})
@@ -567,7 +567,7 @@ func TestUserTagMutationVariantsPersist(t *testing.T) {
 	if len(user.Tags) != 0 {
 		t.Fatalf("REMOVE ALL TAGS tags=%#v", user.Tags)
 	}
-	reopened := NewServerWithUsers(d, "gql", nil)
+	reopened := NewServerWithUsers(d, "neo4j", nil)
 	user, ok = reopened.lookupUser("alice")
 	if !ok || len(user.Tags) != 0 {
 		t.Fatalf("persisted REMOVE ALL TAGS user=%#v exists=%v", user, ok)
@@ -674,7 +674,7 @@ func TestCreateUserTagsRequireMetadataPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	server := NewServerWithUsers(d, "gql", map[string]User{
+	server := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin":   {Roles: []string{"admin"}},
 		"creator": {Roles: []string{"user_creator"}},
 	})
@@ -874,11 +874,11 @@ func TestShowRolesWithAuthRulesReportsAssignmentsAndAuthorization(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin":  {Password: "admin-secret", Roles: []string{"admin"}},
 		"viewer": {Password: "viewer-secret", Roles: []string{"auth_rule_viewer"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	for _, query := range []string{
 		"CREATE ROLE finance_reader",
 		"CREATE ROLE finance_auditor",
@@ -928,7 +928,7 @@ func TestShowRolesWithAuthRulesReportsAssignmentsAndAuthorization(t *testing.T) 
 		t.Fatalf("SHOW ROLES WITH AUTH RULES pipeline = %#v handled=%v err=%v", pipeline, handled, err)
 	}
 
-	viewer := &connState{principal: "viewer", roles: []string{"auth_rule_viewer"}, database: "gql"}
+	viewer := &connState{principal: "viewer", roles: []string{"auth_rule_viewer"}, database: "neo4j"}
 	query := "SHOW ROLES WITH AUTH RULES"
 	if err := server.authorizeQuery(viewer, query); err == nil {
 		t.Fatal("SHOW ROLES WITH AUTH RULES succeeded without SHOW AUTH RULE")
@@ -947,11 +947,11 @@ func TestShowAuthRulePrivilegesProjectsRolesAndRequiresBothPrivileges(t *testing
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin":   {Password: "admin-secret", Roles: []string{"admin"}},
 		"auditor": {Password: "auditor-secret", Roles: []string{"privilege_viewer"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	for _, query := range []string{
 		"CREATE ROLE scoped_reader",
 		"GRANT READ ON GRAPH * TO scoped_reader",
@@ -965,7 +965,7 @@ func TestShowAuthRulePrivilegesProjectsRolesAndRequiresBothPrivileges(t *testing
 		}
 	}
 	query := "SHOW AUTH RULE sales PRIVILEGES"
-	auditor := &connState{principal: "auditor", roles: []string{"privilege_viewer"}, database: "gql"}
+	auditor := &connState{principal: "auditor", roles: []string{"privilege_viewer"}, database: "neo4j"}
 	if err := server.authorizeQuery(auditor, query); err == nil {
 		t.Fatal("SHOW AUTH RULE PRIVILEGES succeeded with SHOW PRIVILEGE but without SHOW AUTH RULE")
 	}
@@ -1068,12 +1068,12 @@ func TestAuthRulePrivilegeManagementEnforcesEachLifecycleAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin":  {Password: "admin-secret", Roles: []string{"admin"}},
 		"editor": {Password: "editor-secret", Roles: []string{"rule_editor"}},
 	})
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
-	editor := &connState{principal: "editor", roles: []string{"rule_editor"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
+	editor := &connState{principal: "editor", roles: []string{"rule_editor"}, database: "neo4j"}
 	if _, handled, err := server.executeAdminQueryWithParams(admin, "CREATE ROLE rule_editor", nil); !handled || err != nil {
 		t.Fatalf("create rule_editor role: handled=%v err=%v", handled, err)
 	}
@@ -1125,15 +1125,15 @@ func TestCreateOrReplaceAuthRuleIsAuthorizedAsAdminCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	server := NewServerWithUsers(database, "gql", map[string]User{
+	server := NewServerWithUsers(database, "neo4j", map[string]User{
 		"admin":  {Password: "admin-secret", Roles: []string{"admin"}},
 		"editor": {Password: "editor-secret", Roles: []string{"rule_editor"}},
 	})
 	server.authRules = map[string]AuthRule{
 		"finance": {Name: "finance", Condition: "true", Enabled: true, Roles: []string{"reader"}},
 	}
-	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "gql"}
-	editor := &connState{principal: "editor", roles: []string{"rule_editor"}, database: "gql"}
+	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
+	editor := &connState{principal: "editor", roles: []string{"rule_editor"}, database: "neo4j"}
 	query := "CREATE OR REPLACE AUTH RULE finance SET CONDITION false SET ENABLED true"
 	if err := server.authorizeQuery(editor, query); err == nil {
 		t.Fatal("CREATE OR REPLACE AUTH RULE bypassed CREATE AUTH RULE authorization")
