@@ -164,6 +164,7 @@ type Server struct {
 	connectionSequence         atomic.Uint64
 	querySequence              atomic.Uint64
 	queryLog                   *queryLog
+	securityLog                *securityLog
 	tlsReloadMu                sync.RWMutex
 	tlsReloader                func() error
 	catalog                    *catalogChanges // only in the view of a transaction

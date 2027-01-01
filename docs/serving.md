@@ -144,22 +144,30 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `db.import.csv.legacy_quote_escaping` | `true` | whether a backslash escapes a quote in the files of `LOAD CSV` |
 | `db.query.default_language` | `CYPHER_5` | the same as `--default-language` |
 | `server.directories.import` | | the same as `--import-dir` |
-| `server.directories.logs` | | the directory of the [query log](#query-log) |
+| `server.directories.logs` | | the directory of the [logs](#logs) |
 | `db.logs.query.*` | | what the [query log](#query-log) has |
+| `dbms.security.log_successful_authentication` | `true` | whether the [security log](#security-log) has the logins that succeed |
 
 `SHOW SETTINGS` lists them with their values. Those with `isDynamic` can also be
 changed with `CALL dbms.setConfigValue(name, value)` until the server stops. The
 server does not start with a setting that it does not know, or with one of the
 others that `SHOW SETTINGS` lists, unless it has its default value.
 
-## Query log
+## Logs
 
-With a directory for logs, the server writes the queries of Bolt clients to the
-file `query.log` in it:
+With a directory for logs, the server writes the files `query.log` and, if it
+has users, `security.log`:
 
 ```sh
 gql serve ./people.gqlite --setting server.directories.logs=./logs
 ```
+
+An entry is always one line: a line break in a query is `\n`. A file has up to
+20 MB. Then it gets the name `query.log.01`, and the server keeps seven of these
+files. Only the user of the server can read new files. The logs have only what
+Bolt clients do, not what you do in the web editor.
+
+### Query log
 
 ```text
 2027-01-01 09:30:12.345+0000 INFO  id:3 - transaction id:17 - 12 ms: bolt-session	bolt	neo4j-python/6.0		client/127.0.0.1:50312	server/127.0.0.1:7687>	neo4j - ann - MATCH (n {name: $name}) RETURN n - {name: 'Ada'} - {app: 'people'}
@@ -168,8 +176,8 @@ gql serve ./people.gqlite --setting server.directories.logs=./logs
 An entry has the connection, the transaction, the time that the query took, the
 client, the database, the user, the query, its parameters and the metadata of
 the transaction. The level of a failed query is `ERROR`, and the message is at
-the end. Passwords in administration commands are `******`. An entry is always
-one line: a line break in a query is `\n`.
+the end. Passwords in administration commands are `******`. The time does not
+include what the client needs to read the rows.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -182,9 +190,18 @@ one line: a line break in a query is `\n`.
 | `db.logs.query.obfuscate_errors` | `false` | whether error messages are `******` |
 | `db.logs.query.obfuscate_literals` | `false` | whether the texts, numbers and other literals of queries are `******`, here and in `SHOW TRANSACTIONS` |
 
-A file has up to 20 MB. Then it gets the name `query.log.01`, and the server
-keeps seven of these files. Only the user of the server can read new files. The
-time does not include what the client needs to read the rows.
+### Security log
+
+```text
+2027-01-01 09:30:12.345+0000 INFO  [neo4j]: logged in
+2027-01-01 09:30:14.012+0000 ERROR [ann]: failed to log in: invalid principal or credentials
+2027-01-01 09:30:20.771+0000 INFO  [neo4j]: CREATE USER ann SET PASSWORD ******
+2027-01-01 09:31:02.118+0000 INFO  [neo4j:ann]: SHOW CURRENT USER
+```
+
+It has the logins, the administration commands with their errors, and the
+requests that were refused because the user lacks a privilege. In `[neo4j:ann]`,
+the user `neo4j` impersonates the user `ann`.
 
 ## Database catalogs
 

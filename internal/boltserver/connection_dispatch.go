@@ -93,11 +93,12 @@ func (s *Server) dispatchTelemetry(w *bufio.Writer, cs *connState, ps *bolt.Pack
 	s.sendSuccessMap(w, map[string]any{})
 }
 
-func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
+func (s *Server) authenticateBolt(cs *connState, auth map[string]any) (err error) {
 	if !s.authEnabled() {
 		return nil
 	}
 	principal, _ := auth["principal"].(string)
+	defer func() { s.securityLog.login(principal, err) }()
 	credentials, _ := auth["credentials"].(string)
 	scheme, _ := auth["scheme"].(string)
 	var user User
@@ -277,7 +278,9 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		cs.startTransaction()
 		defer s.queryLog.transactionStarted(cs, s.sessionDatabaseName(cs))()
 	}
+	cs.failure, cs.failureCode = "", ""
 	defer s.queryLog.started(cs, s.sessionDatabaseName(cs))()
+	defer s.securityLog.executed(cs)
 	cs.queryProgress = &cypher.QueryProgress{}
 	cs.running = true
 	s.updateConnection(cs)

@@ -152,7 +152,10 @@ func (s *Server) sendError(w *bufio.Writer, cs *connState, err error) {
 }
 
 func (s *Server) sendFailureWithStatus(w *bufio.Writer, cs *connState, code, message string, status *gqlstatus.Status) {
-	cs.failed, cs.failure = true, errorcode.Message(message)
+	cs.failed, cs.failure, cs.failureCode = true, errorcode.Message(message), code
+	if code == forbiddenCode {
+		s.securityLog.event("ERROR", cs.userText(), cs.failure)
+	}
 	if cs.inbox.interrupted() {
 		s.sendIgnored(w)
 		return

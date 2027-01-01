@@ -16,7 +16,7 @@ func loggedServer(t *testing.T) (*boltClient, func() []string) {
 	t.Helper()
 	directory := t.TempDir()
 	server := newProtocolServer(t)
-	if err := server.OpenQueryLog(directory); err != nil {
+	if err := server.OpenLogs(directory); err != nil {
 		t.Fatal(err)
 	}
 	varying := regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\+0000 |\b\d+ ms|\bid:\d+|/127\.0\.0\.1:\d+`)
