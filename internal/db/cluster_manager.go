@@ -1,0 +1,233 @@
+package db
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
+)
+
+// In a cluster, all servers have the same catalogs of databases, aliases, and
+// servers. They are in a file of their own, which is replicated like a
+// database. The package cluster decides which copies a server opens.
+
+// systemFile has the catalogs of a server in a cluster.
+const systemFile = "system.gqlite"
+
+// ClusterDatabase says which servers have a copy of a database.
+type ClusterDatabase struct {
+	// ID names the group of the copies and their files. A new database with
+	// the same name has another one.
+	ID      string          `json:"id"`
+	Members []ClusterMember `json:"members"`
+	// LastMember is the highest number that a member has had.
+	LastMember uint64 `json:"lastMember"`
+	// Formed means that the founder, which is the first member, must not
+	// found the group again.
+	Formed      bool `json:"formed,omitempty"`
+	Primaries   int  `json:"primaries"`
+	Secondaries int  `json:"secondaries"`
+}
+
+// ClusterMember is one copy of a database.
+type ClusterMember struct {
+	// Number is the ID in the group. A copy that is made again has a new one,
+	// as it has forgotten what it promised.
+	Number  uint64 `json:"number"`
+	Server  string `json:"server"`
+	Primary bool   `json:"primary"`
+}
+
+func (d *ClusterDatabase) clone() *ClusterDatabase {
+	next := *d
+	next.Members = slices.Clone(d.Members)
+	return &next
+}
+
+// On returns the member on a server.
+func (d *ClusterDatabase) On(server string) (ClusterMember, bool) {
+	for _, member := range d.Members {
+		if member.Server == server {
+			return member, true
+		}
+	}
+	return ClusterMember{}, false
+}
+
+// clusterMember is the part of a manager that only servers in a cluster have.
+type clusterMember struct {
+	server   string
+	file     *storage.SingleFileStore
+	mayWrite func() error
+	wake     chan struct{}
+	stop     context.CancelFunc
+	changed  func() // is called after other servers have changed the catalogs
+	failure  error  // of readCatalogs
+}
+
+func (c *clusterMember) close() error {
+	if c.stop != nil {
+		c.stop()
+	}
+	return c.file.Close()
+}
+
+// clusterStore is the store of the catalogs. Only the leader may write.
+type clusterStore struct {
+	singleFileSchemaStore
+	cluster *clusterMember
+}
+
+func (s clusterStore) check() error {
+	if s.cluster.failure != nil {
+		return s.cluster.failure
+	}
+	if s.cluster.mayWrite == nil {
+		return ErrNotLeader
+	}
+	return s.cluster.mayWrite()
+}
+
+func (s clusterStore) Save(name string, data []byte) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	return s.singleFileSchemaStore.Save(name, data)
+}
+
+func (s clusterStore) Remove(name string) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	return s.singleFileSchemaStore.Remove(name)
+}
+
+func (s clusterStore) saveEntries(entries []schemaEntry) (bool, error) {
+	if err := s.check(); err != nil {
+		return true, err
+	}
+	return true, s.cluster.file.PutMetadataTogether(entries)
+}
+
+// OpenClusterManager opens the catalogs of a server in a cluster. It opens no
+// databases.
+func OpenClusterManager(root, server string) (*Manager, error) {
+	if err := os.MkdirAll(filepath.Join(root, ".databases"), 0o755); err != nil {
+		return nil, err
+	}
+	file, err := storage.OpenSingleFile(filepath.Join(root, systemFile), 0)
+	if err != nil {
+		return nil, err
+	}
+	cluster := &clusterMember{server: server, file: file, wake: make(chan struct{}, 1)}
+	m := &Manager{root: root, dbs: map[string]*DB{}, failed: map[string]error{}, cluster: cluster}
+	m.catalogs = clusterStore{singleFileSchemaStore{file}, cluster}
+	if err := m.readCatalogsLocked(); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return m, nil
+}
+
+// ReplicateCatalogs connects the catalogs with a common log, like
+// DB.Replicate. The function changed is called after other servers have changed
+// them. It is called before the manager is used.
+func (m *Manager) ReplicateCatalogs(propose func(command []byte) (any, error), mayWrite func() error, changed func()) (*Replica, error) {
+	c := m.cluster
+	c.mayWrite, c.changed = mayWrite, changed
+	if c.stop == nil {
+		var ctx context.Context
+		ctx, c.stop = context.WithCancel(context.Background())
+		go follow(ctx, c.wake, m.readForeignCatalogs)
+	}
+	return &Replica{c.file}, c.file.ReplicateWith(propose, func(change storage.Foreign) {
+		if change.Metadata {
+			poke(c.wake)
+		}
+	})
+}
+
+func (m *Manager) readForeignCatalogs() {
+	m.mu.Lock()
+	version := m.cluster.file.SchemaVersion()
+	if m.cluster.failure = m.readCatalogsLocked(); m.cluster.failure == nil {
+		m.cluster.file.SchemaIsRead(version)
+	}
+	m.mu.Unlock()
+	m.cluster.changed()
+}
+
+func (m *Manager) readCatalogsLocked() error {
+	catalogs, err := loadManagerCatalogs(m.catalogs, m.root)
+	if err != nil {
+		return err
+	}
+	if catalogs.defaultName == "" {
+		catalogs.defaultName = cypher.DefaultDatabaseName
+	}
+	topology := topologyCatalog{DefaultPrimariesCount: 1, PropertyShardReplicas: 1, Allocator: "EQUAL_NUMBERS"}
+	if err := loadCatalog(m.catalogs, topologyCatalogFile, &topology); err != nil {
+		return fmt.Errorf("load the servers and copies of the cluster: %w", err)
+	}
+	for i := range topology.Servers {
+		topology.Servers[i].Local = topology.Servers[i].ID == m.cluster.server
+	}
+	m.managerCatalogs, m.topology = catalogs, cloneTopology(topology)
+	m.applyClusterOptionsLocked()
+	return nil
+}
+
+// applyClusterOptionsLocked gives the open copies what the catalogs say.
+func (m *Manager) applyClusterOptionsLocked() {
+	for name, database := range m.dbs {
+		database.readOnlyInCluster.Store(m.topology.AccessModes[name])
+	}
+}
+
+// ClusterDatabases returns where the databases are. Those that are stopped are
+// not there.
+func (m *Manager) ClusterDatabases() map[string]*ClusterDatabase {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	databases := make(map[string]*ClusterDatabase, len(m.topology.Databases))
+	for name, database := range m.topology.Databases {
+		if !m.offline[name] {
+			databases[name] = database.clone()
+		}
+	}
+	return databases
+}
+
+// copyPath returns the file of a copy.
+func (m *Manager) copyPath(id string) string {
+	return filepath.Join(m.root, ".databases", id+".gqlite")
+}
+
+// OpenCopy opens the copy of a database on this server. Queries find it after
+// ShowCopy.
+func (m *Manager) OpenCopy(id string) (*DB, error) { return OpenSingleFile(m.copyPath(id)) }
+
+// ShowCopy lets queries use a copy, or another one than before.
+func (m *Manager) ShowCopy(name string, database *DB) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	database.databaseName = name
+	m.dbs[name] = database
+	m.applyClusterOptionsLocked()
+}
+
+// HideCopy ends what ShowCopy began. The caller closes the database.
+func (m *Manager) HideCopy(name string, database *DB) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.dbs[name] == database {
+		delete(m.dbs, name)
+	}
+}
+
+// RemoveCopy deletes the file of a closed copy.
+func (m *Manager) RemoveCopy(id string) error { return storage.RemoveFile(m.copyPath(id)) }

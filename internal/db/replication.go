@@ -29,11 +29,8 @@ func (d *DB) changedElsewhere(lsn uint64) bool {
 	return ok && d.mayWrite != nil && file.ForeignLSN() > lsn
 }
 
-// Replica applies the commands of the log to a database.
-type Replica struct {
-	database *DB
-	file     *storage.SingleFileStore
-}
+// Replica applies the commands of the log to a file.
+type Replica struct{ file *storage.SingleFileStore }
 
 // Replicate makes the database a copy that only changes through a common log.
 // The function propose gives a command to the log and returns when this copy
@@ -48,10 +45,10 @@ func (d *DB) Replicate(propose func(command []byte) (any, error), mayWrite func(
 		d.schemaReader = make(chan struct{}, 1)
 		var ctx context.Context
 		ctx, d.stopReplication = context.WithCancel(context.Background())
-		go d.readForeignSchema(ctx, file)
+		go follow(ctx, d.schemaReader, func() { d.readForeignSchema(file) })
 	}
 	d.mayWrite = mayWrite
-	return &Replica{d, file}, file.ReplicateWith(propose, d.noteForeignChange)
+	return &Replica{file}, file.ReplicateWith(propose, d.noteForeignChange)
 }
 
 // Applied returns the number of the last command that changed the database.
@@ -82,37 +79,53 @@ func (d *DB) noteForeignChange(change storage.Foreign) {
 		d.known.mu.Unlock()
 	}
 	if change.Metadata {
+		poke(d.schemaReader)
+	}
+}
+
+// poke wakes the goroutine of follow. One that is awake reads this change too.
+func poke(wake chan struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+// follow calls read for each poke.
+func follow(ctx context.Context, wake <-chan struct{}, read func()) {
+	for {
 		select {
-		case d.schemaReader <- struct{}{}:
-		default: // it will read this change too
+		case <-ctx.Done():
+			return
+		case <-wake:
+			read()
 		}
 	}
 }
 
 // readForeignSchema reads the schema again when another copy has changed it.
 // Until then, the file refuses writes.
-func (d *DB) readForeignSchema(ctx context.Context, file *storage.SingleFileStore) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-d.schemaReader:
-		}
-		d.constraintsMu.Lock()
-		version := file.SchemaVersion()
-		next, err := loadSchema(d.schemaStore)
-		if err == nil {
-			d.setSchema(next.schemaState)
-			d.catalog.CopyFrom(next.catalog())
-			d.tokens.mu.Lock()
-			d.tokens.tokens = next.tokens
-			d.tokens.mu.Unlock()
-			d.readOnly.Store(next.readOnly)
-			d.schemaFailure.Store(nil)
-			file.SchemaIsRead(version)
-		} else {
-			d.schemaFailure.Store(&err)
-		}
-		d.constraintsMu.Unlock()
+func (d *DB) readForeignSchema(file *storage.SingleFileStore) {
+	d.constraintsMu.Lock()
+	defer d.constraintsMu.Unlock()
+	version := file.SchemaVersion()
+	next, err := loadSchema(d.schemaStore)
+	if err != nil {
+		d.schemaFailure.Store(&err)
+		return
 	}
+	info, err := loadDatabaseInfoFrom(d.schemaStore) // is another one after a new state
+	if err != nil {
+		d.schemaFailure.Store(&err)
+		return
+	}
+	d.info.Store(&info)
+	d.setSchema(next.schemaState)
+	d.catalog.CopyFrom(next.catalog())
+	d.tokens.mu.Lock()
+	d.tokens.tokens = next.tokens
+	d.tokens.mu.Unlock()
+	d.readOnly.Store(next.readOnly)
+	d.schemaFailure.Store(nil)
+	file.SchemaIsRead(version)
 }

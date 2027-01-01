@@ -144,8 +144,9 @@ func (d *DB) newWorkingSchema(txn *WorkingTxn) *workingSchema {
 		constraints: base.constraints, indexes: base.indexes, lookupIndexes: base.lookupIndexes,
 		fulltext: base.fulltext, vector: base.vector, graphType: base.graphType, migrations: base.migrations,
 		catalog: graph.NewIndexCatalog(), schemaStore: unsavedSchemaStore{d.schemaStore},
-		info: d.info, writeLocks: d.writeLocks, explainedPlans: make(map[string]struct{}),
+		writeLocks: d.writeLocks, explainedPlans: make(map[string]struct{}),
 	}
+	view.info.Store(d.info.Load())
 	view.catalog.CopyFrom(d.catalog)
 	view.readOnly.Store(d.readOnly.Load())
 	return &workingSchema{view, base}

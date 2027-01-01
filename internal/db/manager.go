@@ -28,6 +28,7 @@ type Manager struct {
 	compositeRoots map[string]*DB   // see Session
 	failed         map[string]error // those in offline that could not be opened
 	catalogs       schemaStore
+	cluster        *clusterMember // nil without a cluster
 	managerCatalogs
 	topology topologyCatalog
 }
@@ -239,17 +240,11 @@ func (m *Manager) Names() []string {
 }
 
 func (m *Manager) namesLocked() []string {
-	names := make([]string, 0, len(m.dbs)+len(m.offline))
-	for name := range m.dbs {
-		names = append(names, name)
-	}
-	for name := range m.offline {
-		if _, ok := m.dbs[name]; !ok {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names
+	names := slices.Collect(maps.Keys(m.dbs))
+	names = slices.AppendSeq(names, maps.Keys(m.offline))
+	names = slices.AppendSeq(names, maps.Keys(m.topology.Databases))
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // DefaultName returns the database selected when a Bolt session omits db.
@@ -300,7 +295,7 @@ func (m *Manager) SetDefaultDatabase(name string) (string, error) {
 	case m.composites[name]:
 		return "", fmt.Errorf("The composite database '%s' cannot be the default database.", name)
 	}
-	isDatabase := m.dbs[name] != nil || m.offline[name]
+	isDatabase := m.isStandardLocked(name)
 	if err := persistDefaultName(m.catalogs, name, !isDatabase); err != nil {
 		return "", err
 	}
@@ -316,13 +311,16 @@ func (m *Manager) Get(name string) (*DB, error) {
 	}
 	requested := name
 	name = m.resolveNameLocked(name)
-	d := m.dbs[name]
+	d, elsewhere := m.dbs[name], m.topology.Databases[name] != nil
 	err := m.checkStartedLocked(requested)
 	m.mu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
 	if d == nil {
+		if elsewhere {
+			return nil, stoppedDatabase(name) // other servers have it
+		}
 		return nil, &cypher.GraphNotFoundError{Name: requested}
 	}
 	return d, nil
@@ -378,7 +376,7 @@ func (m *Manager) foldNameLocked(name string) string {
 }
 
 func (m *Manager) knownNameLocked(name string) bool {
-	if m.dbs[name] != nil || m.offline[name] || m.composites[name] {
+	if m.isStandardLocked(name) || m.composites[name] {
 		return true
 	}
 	_, alias := m.aliases[name]
@@ -1067,7 +1065,7 @@ func (m *Manager) SetDatabaseOption(name, option string, value any) error {
 	value = strings.ToUpper(strings.TrimSpace(value.(string)))
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.dbs[name] == nil && !m.offline[name] {
+	if !m.isStandardLocked(name) {
 		return fmt.Errorf("database %q does not exist", name)
 	}
 	if m.databaseOptions == nil {
@@ -1125,7 +1123,7 @@ func (m *Manager) RemoveDatabaseOption(name, option string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.dbs[name] == nil && !m.offline[name] {
+	if !m.isStandardLocked(name) {
 		return fmt.Errorf("database %q does not exist", name)
 	}
 	database := m.dbs[name]
@@ -1215,7 +1213,7 @@ func (m *Manager) hasDatabaseLocked(name string) bool {
 // isStandardLocked reports whether a database that is not composite has the
 // name, also if it is stopped.
 func (m *Manager) isStandardLocked(name string) bool {
-	return m.dbs[name] != nil || m.offline[name]
+	return m.dbs[name] != nil || m.offline[name] || m.topology.Databases[name] != nil
 }
 
 func (m *Manager) withDatabaseContext(name string, params cypher.Params) cypher.Params {
@@ -2281,7 +2279,7 @@ func (m *Manager) Create(name string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.dbs[name]; ok || m.offline[name] {
+	if m.isStandardLocked(name) {
 		return fmt.Errorf("database %q already exists", name)
 	}
 	if err := m.checkAmbiguousNameLocked(name, false); err != nil {
@@ -2335,7 +2333,7 @@ func (m *Manager) CreateFromArchive(name, source string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.dbs[name]; ok || m.offline[name] {
+	if m.isStandardLocked(name) {
 		return fmt.Errorf("database %q already exists", name)
 	}
 	destination, exists, err := m.managedDatabasePath(name)
@@ -2700,5 +2698,10 @@ func (m *Manager) Close() error {
 		}
 	}
 	m.dbs = make(map[string]*DB)
+	if m.cluster != nil {
+		if err := m.cluster.close(); err != nil && first == nil {
+			first = err
+		}
+	}
 	return first
 }

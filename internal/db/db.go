@@ -99,33 +99,34 @@ const walSegmentBytes int64 = 1 << 20 // rotate WAL segments at ~1 MiB
 // WAL, then atomically publishes the new committed version — giving writers linearizability and readers
 // snapshot isolation.
 type DB struct {
-	ds              storeBackend
-	databaseName    string
-	accessMu        sync.RWMutex
-	readOnly        atomic.Bool
-	constraintsMu   sync.RWMutex
-	constraints     []uniqueConstraint
-	indexes         []propertyIndex
-	lookupIndexes   []propertyIndex
-	fulltext        []graph.FulltextIndex
-	vector          []graph.VectorIndex
-	tokens          *tokenCatalog
-	known           knownNames
-	catalog         *graph.IndexCatalog
-	graphType       graphTypeCatalog
-	migrations      appliedMigrations
-	schemaStore     schemaStore
-	info            DatabaseInfo
-	started         time.Time
-	commitMu        sync.Mutex // held during a commit, after constraintsMu
-	writeLocks      *writeLocks
-	queryStatistics cypher.QueryStatistics // see db.stats.collect
-	mayWrite        func() error           // of a copy in a cluster
-	stopReplication context.CancelFunc
-	schemaReader    chan struct{}         // wakes readForeignSchema
-	schemaFailure   atomic.Pointer[error] // of readForeignSchema
-	planCacheMu     sync.RWMutex
-	explainedPlans  map[string]struct{}
+	ds                storeBackend
+	databaseName      string
+	accessMu          sync.RWMutex
+	readOnly          atomic.Bool
+	readOnlyInCluster atomic.Bool // the cluster stores it, and not the database
+	constraintsMu     sync.RWMutex
+	constraints       []uniqueConstraint
+	indexes           []propertyIndex
+	lookupIndexes     []propertyIndex
+	fulltext          []graph.FulltextIndex
+	vector            []graph.VectorIndex
+	tokens            *tokenCatalog
+	known             knownNames
+	catalog           *graph.IndexCatalog
+	graphType         graphTypeCatalog
+	migrations        appliedMigrations
+	schemaStore       schemaStore
+	info              atomic.Pointer[DatabaseInfo]
+	started           time.Time
+	commitMu          sync.Mutex // held during a commit, after constraintsMu
+	writeLocks        *writeLocks
+	queryStatistics   cypher.QueryStatistics // see db.stats.collect
+	mayWrite          func() error           // of a copy in a cluster
+	stopReplication   context.CancelFunc
+	schemaReader      chan struct{}         // wakes readForeignSchema
+	schemaFailure     atomic.Pointer[error] // of readForeignSchema
+	planCacheMu       sync.RWMutex
+	explainedPlans    map[string]struct{}
 }
 
 // Open opens (or creates) the database rooted at path, backed by the default in-memory storage engine.
@@ -185,9 +186,10 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 	ds.Graph().SetIndexCatalog(catalog)
 	database := &DB{
 		ds: ds, databaseName: cypher.DefaultDatabaseName, tokens: &tokenCatalog{store: store, tokens: schema.tokens},
-		catalog: catalog, schemaStore: store, info: info, started: time.Now(),
+		catalog: catalog, schemaStore: store, started: time.Now(),
 		writeLocks: newWriteLocks(), explainedPlans: make(map[string]struct{}),
 	}
+	database.info.Store(&info)
 	database.setSchema(schema.schemaState)
 	database.readOnly.Store(schema.readOnly)
 	return database, nil
@@ -197,7 +199,7 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 func (d *DB) Path() string { return d.ds.Path() }
 
 // Info returns the persistent identity metadata for this database.
-func (d *DB) Info() DatabaseInfo { return d.info }
+func (d *DB) Info() DatabaseInfo { return *d.info.Load() }
 
 // LastCommittedLSN returns the log position of the last committed graph write.
 // It is persistent if it never goes back: a directory database counts from zero
@@ -528,7 +530,7 @@ func RestoreSingleFile(source, destination string) error {
 // access mode or of the settings of the server. The access mode is persisted
 // beside the database snapshot so it survives manager restarts.
 func (d *DB) ReadOnly() bool {
-	return d.readOnly.Load() || cypher.ReadOnlyBySettings(d.databaseName)
+	return d.readOnly.Load() || d.readOnlyInCluster.Load() || cypher.ReadOnlyBySettings(d.databaseName)
 }
 
 // SetReadOnly changes and persists the database access mode.

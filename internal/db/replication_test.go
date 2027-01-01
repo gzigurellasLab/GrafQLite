@@ -31,14 +31,7 @@ func replicatedDatabases(t *testing.T, count int) (*sharedLog, []*DB) {
 		}
 		t.Cleanup(func() { _ = d.Close() })
 		databases = append(databases, d)
-		replica, err := d.Replicate(l.propose, func() error {
-			l.mu.Lock()
-			defer l.mu.Unlock()
-			if l.leader != i {
-				return ErrNotLeader
-			}
-			return nil
-		})
+		replica, err := d.Replicate(l.propose, l.mayWrite(i))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,6 +55,17 @@ func (l *sharedLog) propose(command []byte) (any, error) {
 		}
 	}
 	return result, nil
+}
+
+func (l *sharedLog) mayWrite(i int) func() error {
+	return func() error {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.leader != i {
+			return ErrNotLeader
+		}
+		return nil
+	}
 }
 
 func (l *sharedLog) lead(i int) {
@@ -202,6 +206,9 @@ func TestReplicatedDatabaseTakesAWholeState(t *testing.T) {
 	}
 	if got := textOf(t, other, `MATCH (n) RETURN labels(n), n.age`); got != "[[[Person] 30]]" {
 		t.Errorf("the copy has %s", got)
+	}
+	if other.Info().ID != d[0].Info().ID {
+		t.Errorf("the copy has the ID %s, want %s", other.Info().ID, d[0].Info().ID)
 	}
 	if replica.Applied() != l.index {
 		t.Errorf("the copy is at %d, want %d", replica.Applied(), l.index)

@@ -79,7 +79,7 @@ func encodeStoredCDCChange(database *DB, mode string, before, after *graph.Graph
 		return nil, fmt.Errorf("capture CDC after-state: %w", err)
 	}
 	change := storedCDCChange{
-		DatabaseID:     database.info.ID,
+		DatabaseID:     database.Info().ID,
 		DatabaseName:   database.databaseName,
 		Mode:           mode,
 		CommitTime:     time.Now().UTC().Format(time.RFC3339Nano),
@@ -187,7 +187,7 @@ func (d *DB) CDCCurrentID() (string, error) {
 		return "", err
 	}
 	lsn, _ := store.Snapshot()
-	return encodeCDCCursor(d.info.ID, store.ChangeCaptureEpoch(), lsn), nil
+	return encodeCDCCursor(d.Info().ID, store.ChangeCaptureEpoch(), lsn), nil
 }
 
 func (d *DB) CDCCurrentCommitTime() (time.Time, bool, error) {
@@ -220,7 +220,7 @@ func (d *DB) CDCEarliestID() (string, error) {
 	if batches := store.ChangeBatchesAfter(0); len(batches) > 0 {
 		earliest = batches[0].LSN - 1
 	}
-	return encodeCDCCursor(d.info.ID, store.ChangeCaptureEpoch(), earliest), nil
+	return encodeCDCCursor(d.Info().ID, store.ChangeCaptureEpoch(), earliest), nil
 }
 
 // CDCTranslateID rebinds a well-formed cursor from another database or CDC
@@ -240,7 +240,7 @@ func (d *DB) CDCTranslateID(from string) (string, error) {
 	if lsn > current {
 		return "", fmt.Errorf("change identifier is ahead of the current database cursor")
 	}
-	return encodeCDCCursor(d.info.ID, store.ChangeCaptureEpoch(), lsn), nil
+	return encodeCDCCursor(d.Info().ID, store.ChangeCaptureEpoch(), lsn), nil
 }
 
 func encodeCDCCursor(databaseID, epoch string, lsn uint64) string {
@@ -282,7 +282,7 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 	current, _ := store.Snapshot()
 	fromLSN := current
 	if from != "" {
-		fromLSN, err = decodeCDCCursor(from, d.info.ID, store.ChangeCaptureEpoch())
+		fromLSN, err = decodeCDCCursor(from, d.Info().ID, store.ChangeCaptureEpoch())
 		if err != nil {
 			return nil, err
 		}
@@ -315,7 +315,7 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 			"captureMode":  change.Mode,
 			"txCommitTime": change.CommitTime,
 		}
-		id := encodeCDCCursor(d.info.ID, store.ChangeCaptureEpoch(), batch.LSN)
+		id := encodeCDCCursor(d.Info().ID, store.ChangeCaptureEpoch(), batch.LSN)
 		for sequence, event := range events {
 			if len(parsedSelectors) > 0 && !cdcEventMatchesAny(event, parsedSelectors) {
 				continue
