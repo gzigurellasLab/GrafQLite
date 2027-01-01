@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // analyzeSearch checks the SEARCH of a MATCH, whose variables are in the scope.
@@ -252,6 +253,17 @@ func filterText(expression Expr) string {
 		if text, isText := expression.Val.(string); isText {
 			return strconv.Quote(text)
 		}
+		if expression.Val == nil {
+			return "NULL"
+		}
+	case ListExpr:
+		return "[" + expressionsText(expression.Elems) + "]"
+	case MapExpr:
+		parts := make([]string, len(expression.Keys))
+		for i, key := range expression.Keys {
+			parts[i] = neo4jQuoteIdentifier(key) + ": " + filterText(expression.Vals[i])
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
 	case BinExpr:
 		if expression.R != nil {
 			return filterText(expression.L) + " " + expression.Op + " " + filterText(expression.R)
