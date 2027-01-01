@@ -163,6 +163,7 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `db.transaction.timeout` | `0s` | how long a transaction may take if the client gives no limit |
 | `db.transaction.concurrent.maximum` | `1000` | how many transactions of a database can be open at once, 0 for any number |
 | `dbms.max_databases` | `100` | how many databases `serve-root` can have, with `system` and the stopped ones |
+| `server.cypher.debugger.enabled` | `false` | whether the procedures `debug.*` exist. `debug.trace` returns the rows between the operators of a read query; `CALL debug.help()` explains it |
 | `server.databases.read_only` | | names of read-only databases, separated by commas |
 | `server.databases.default_to_read_only` | `false` | whether all databases are read-only, except those in `server.databases.writable` |
 | `server.databases.writable` | | names of databases that `default_to_read_only` leaves out |

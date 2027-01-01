@@ -83,13 +83,15 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 	boundColumns, _ := p[boundColumnsParam].(*[]string)
 	_, innerRows := p[innerRowsParam]
 	measured, _ := p[clauseMeasurementsParam].(*[]OperatorMeasurement)
-	if needed != 0 || boundColumns != nil || innerRows || measured != nil {
+	watched, _ := p[queryWatchParam].(*queryWatch)
+	if needed != 0 || boundColumns != nil || innerRows || measured != nil || watched != nil {
 		// They are for these clauses and not for the subqueries inside of them.
 		p = maps.Clone(p)
 		delete(p, enoughRowsParam)
 		delete(p, boundColumnsParam)
 		delete(p, innerRowsParam)
 		delete(p, clauseMeasurementsParam)
+		delete(p, queryWatchParam)
 	}
 	ctx := NewEvalCtx(g, p)
 	ctx.innerRows = innerRows
@@ -266,6 +268,8 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 			err = execDelete(ctx, g, rows, c)
 		case storedCount:
 			rows = c.execute(g, ctx, rows)
+		case watchClause:
+			err = c.show(ctx, rows)
 		case UnwindClause:
 			rows, err = execUnwind(ctx, rows, c)
 		case ForClause:

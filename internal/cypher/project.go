@@ -199,6 +199,11 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 	if ctx.projectionStats != nil && proj.Where != nil {
 		ctx.projectionStats.FilterRows = int64(len(result))
 	}
+	if proj.watched != nil {
+		if err := (watchClause{proj.watched.watch, proj.watched.after}).show(ctx, result); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 
@@ -394,6 +399,11 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 		}
 		out = uniq
 	}
+	if proj.watched != nil {
+		if err := proj.watched.showProjected(ctx, proj.watched.projected, cols, out, !proj.Distinct); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	// SKIP / LIMIT (may be parameters or literals).
 	skip := 0
@@ -413,7 +423,7 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 	// A sorted LIMIT can retain only the best LIMIT+SKIP candidates while
 	// preserving the full projected-row count for PROFILE accounting.
 	topK := -1
-	if proj.Order != nil && limit >= 0 {
+	if proj.Order != nil && limit >= 0 && proj.watched == nil {
 		if skip > len(out)-min(limit, len(out)) {
 			topK = len(out)
 		} else {
@@ -441,6 +451,11 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 			ctx.projectionStats.ProjectionPropertyDBHits += sortPropertyHits
 			ctx.projectionStats.SortPropertyDBHits += sortPropertyHits
 		}
+		if proj.watched != nil {
+			if err := proj.watched.showProjected(ctx, proj.watched.sorted, cols, out, false); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	if ctx.projectionStats != nil {
 		ctx.projectionStats.ProjectionRows = int64(len(out))
@@ -464,6 +479,11 @@ func projectCore(ctx *EvalCtx, rows []row, proj Projection) ([]string, []projRow
 	}
 	if ctx.projectionStats != nil {
 		ctx.projectionStats.LimitRows = int64(len(out))
+	}
+	if proj.watched != nil {
+		if err := proj.watched.showProjected(ctx, proj.watched.limited, cols, out, false); err != nil {
+			return nil, nil, err
+		}
 	}
 	ctx.keepProfiledPropertyRows(out)
 	return cols, out, nil

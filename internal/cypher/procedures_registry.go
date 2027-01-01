@@ -177,6 +177,9 @@ func lookupProcedure(name string) (*Procedure, bool) {
 	if !ok {
 		p, ok = showCommandTables[name]
 	}
+	if ok && p.isDebugger() && settingNamed(debuggerSetting).current() != "true" {
+		return nil, false
+	}
 	return p, ok
 }
 

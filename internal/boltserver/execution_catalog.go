@@ -45,6 +45,12 @@ func authorizeProcedure(name string, roles []string, may heldPrivileges) (booste
 		// owner-aware policy as TERMINATE TRANSACTIONS.
 		return false, nil
 	}
+	if cypher.NeedsDebugPrivilege(name) {
+		granted, denied := may(privilegeRequirement{Scope: "DBMS", Action: "DEBUG"})
+		if denied || !granted {
+			return false, fmt.Errorf("%s requires privilege DEBUG", name)
+		}
+	}
 	if cypher.ProcedureWritesSecrets(name) {
 		granted, denied := may(privilegeRequirement{Scope: "DBMS", Action: "WRITE SECRETS"})
 		if denied || !granted {

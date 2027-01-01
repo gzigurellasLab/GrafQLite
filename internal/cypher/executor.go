@@ -738,7 +738,8 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	// Streaming full-scan aggregate fast path: for a single unanchored relationship MATCH followed by a pure-aggregate
 	// RETURN (no group keys), stream every matching edge into one aggregate group instead of materializing all rows in
 	// memory. This keeps intermediate memory O(1) so a billion-edge scan stays feasible and avoids any temp-table blowup.
-	if input == nil && !q.Profile {
+	watch, _ := p[queryWatchParam].(*queryWatch)
+	if input == nil && !q.Profile && watch == nil {
 		if res, ok, serr := streamFullScanAggregate(g, q, p); ok {
 			return res, serr
 		}
@@ -764,6 +765,11 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		p, localBatchJournal = paramsWithLocalTransactionBatchCommit(p)
 	}
 	planned := optimizeQuery(target, q, p)
+	if watch != nil {
+		if planned, err = watch.prepare(target, planned, p); err != nil {
+			return nil, err
+		}
+	}
 	var profilePlan map[string]any
 	var progress *QueryProgress // for the profile
 	if q.Profile {

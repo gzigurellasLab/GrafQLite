@@ -3387,7 +3387,12 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 		plannedQuery.Clauses = useStoredCounts(plannedQuery.Clauses, q.imported, params)
 	}
 	plan := BuildPlan(&plannedQuery)
+	parts, _ := params[plannedPartsParam].(plannedParts)
+	if parts != nil && q.part != 0 {
+		parts[q.part] = plannedQuery.Clauses
+	}
 	for opIndex, op := range plan.Ops {
+		parts.mark(child, q, opIndex-1)
 		clause := op.Clause
 		if match, ok := clause.(MatchClause); ok {
 			match.plannerBoundNodeLabels = clonePlannerNodeLabels(boundNodeLabels)
@@ -4472,6 +4477,7 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 			rangeOrderAnchor = ""
 		}
 	}
+	parts.mark(child, q, len(plan.Ops)-1)
 	if child == nil {
 		child = map[string]any{"operatorType": "Argument", "args": map[string]any{}, "identifiers": []any{}, "estimatedRows": float64(1), "children": []any{}}
 	}
@@ -4521,6 +4527,7 @@ func mergeIndependentMatchClauses(clauses []Clause) []Clause {
 		combined := current
 		combined.Patterns = append([]Pattern(nil), current.Patterns...)
 		mergedIndependentClause := false
+		parts := []MatchClause{current}
 		for index+1 < len(clauses) {
 			next, ok := clauses[index+1].(MatchClause)
 			if !ok || !independentMatchClauseEligible(next) || !matchClausesHaveDisjointVariables(combined, next) {
@@ -4528,7 +4535,11 @@ func mergeIndependentMatchClauses(clauses []Clause) []Clause {
 			}
 			combined.Patterns = append(combined.Patterns, next.Patterns...)
 			mergedIndependentClause = true
+			parts = append(parts, next)
 			index++
+		}
+		if mergedIndependentClause {
+			combined.combined = parts
 		}
 		combined.plannerSourceOrder = combined.plannerSourceOrder || mergedIndependentClause
 		out = append(out, combined)
