@@ -1109,8 +1109,10 @@ func TestShowFunctionsExecutableByUserRequiresShowUserAndFiltersRoles(t *testing
 	if err != nil || !handled || !reflect.DeepEqual(result.Columns, []string{"name", "category", "description"}) || result.RowCount() == 0 {
 		t.Fatalf("SHOW FUNCTIONS EXECUTABLE BY alice = %#v, handled=%v err=%v", result, handled, err)
 	}
-	if _, handled, err := s.executeAdminQueryWithParams(alice, "SHOW FUNCTIONS EXECUTABLE BY nobody", nil); !handled || err == nil || !strings.Contains(err.Error(), "does not exist") {
-		t.Fatalf("unknown executable-by user handled=%v err=%v", handled, err)
+	for _, query := range []string{"SHOW FUNCTIONS EXECUTABLE BY nobody", "SHOW FUNCTIONS EXECUTABLE BY `no body`", "SHOW PROCEDURES EXECUTABLE BY nobody"} {
+		if result, handled, err := s.executeAdminQueryWithParams(alice, query, nil); !handled || err != nil || result.RowCount() == 0 {
+			t.Fatalf("%s: handled=%v err=%v, want what everyone can execute", query, handled, err)
+		}
 	}
 	rolesView, handled, err := s.executeAdminQueryWithParams(alice, "SHOW FUNCTIONS EXECUTABLE BY alice YIELD rolesExecution, rolesBoostedExecution", nil)
 	if err != nil || !handled || rolesView.RowCount() == 0 || rolesView.Rows[0][0] != nil || rolesView.Rows[0][1] != nil {
