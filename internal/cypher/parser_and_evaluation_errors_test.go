@@ -11,7 +11,7 @@ import (
 
 func TestPlannerHintsAreAcceptedAndValidated(t *testing.T) {
 	g := fixture(t)
-	catalog := &graph.IndexCatalog{}
+	catalog := graph.NewIndexCatalog()
 	catalog.SetPropertyIndexes([]graph.PropertyIndex{
 		{Name: "person_name", Label: "Person", Property: "name", Type: "RANGE"},
 		{Name: "person_name_age", Label: "Person", Properties: []string{"name", "age"}, Type: "RANGE"},

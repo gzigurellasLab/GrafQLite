@@ -163,6 +163,18 @@ transactions and queries. Only a cluster has those that begin with `cluster.`. I
 | `ids_in_use.property` | gauge | the number of property names |
 | `ids_in_use.relationship_type` | gauge | the number of relationship types |
 | `ids_in_use.relationship` | gauge | the number of relationships |
+| `index.fulltext.populated` | counter | the number of fulltext indexes that were created since the database started |
+| `index.fulltext.queried` | counter | the number of times that queries read a fulltext index |
+| `index.lookup.populated` | counter | the number of lookup indexes that were created since the database started |
+| `index.lookup.queried` | counter | the number of times that queries read a lookup index |
+| `index.point.populated` | counter | the number of point indexes that were created since the database started |
+| `index.point.queried` | counter | the number of times that queries read a point index |
+| `index.range.populated` | counter | the number of range indexes that were created since the database started |
+| `index.range.queried` | counter | the number of times that queries read a range index |
+| `index.text.populated` | counter | the number of text indexes that were created since the database started |
+| `index.text.queried` | counter | the number of times that queries read a text index |
+| `index.vector.populated` | counter | the number of vector indexes that were created since the database started |
+| `index.vector.queried` | counter | the number of times that queries read a vector index |
 | `neo4j.count.node` | gauge | the number of nodes |
 | `neo4j.count.relationship_types` | gauge | the number of relationship types |
 | `neo4j.count.relationship` | gauge | the number of relationships |

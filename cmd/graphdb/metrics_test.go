@@ -234,3 +234,37 @@ func TestCheckpointMetrics(t *testing.T) {
 			got["neo4j_database_neo4j_check_point_total_time_total"], got["neo4j_database_neo4j_check_point_duration"])
 	}
 }
+
+func TestIndexMetrics(t *testing.T) {
+	address := freeAddress(t)
+	settings := []string{"server.metrics.prometheus.enabled=true", "server.metrics.prometheus.endpoint=" + address, "server.metrics.filter=*index*"}
+	server := startAlone(t, settings...)
+	const prefix = "neo4j_database_neo4j_index_"
+	check := func(name string, want float64) {
+		t.Helper()
+		got, known := metricsAt(t, address)[prefix+name+"_total"]
+		if !known || got != want {
+			t.Errorf("%s: %v, want %v (known: %t)", name, got, want, known)
+		}
+	}
+	for _, query := range []string{
+		`CREATE (:A {a: 1, t: 'one'})`, `CREATE INDEX ranged FOR (n:A) ON (n.a)`, `CREATE TEXT INDEX text FOR (n:A) ON (n.t)`,
+		`CREATE CONSTRAINT one FOR (n:B) REQUIRE n.b IS UNIQUE`,
+		`MATCH (n:A {a: 1}) RETURN count(n)`, `MATCH (n:A) WHERE n.t CONTAINS 'n' RETURN count(n)`, `MATCH (n:A) WHERE n.t CONTAINS 'o' RETURN count(n)`,
+	} {
+		server.run("bolt", "neo4j", query)
+	}
+	check("range_populated", 2)
+	check("range_queried", 1)
+	check("text_populated", 1)
+	check("text_queried", 2)
+	check("vector_queried", 0)
+	server.run("bolt", "neo4j", `DROP INDEX text`)
+	check("text_queried", 2) // a counter never falls
+	check("text_populated", 1)
+	server.kill()
+	server.start()
+	server.run("bolt", "neo4j", `RETURN 1`)
+	check("range_populated", 0) // the indexes are not new
+	check("range_queried", 0)
+}
