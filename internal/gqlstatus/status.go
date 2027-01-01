@@ -172,6 +172,8 @@ var conditions = map[string]condition{
 	"22N90": {data, "property type unsupported in constraint", "%s is not supported in property type constraints."},
 	"42N14": {syntax, "invalid use of command", "%s cannot be used together with '%s'."},
 	"42N16": {syntax, "unsupported index or constraint", "Only single %s are supported."},
+	"42N82": {syntax, "cannot drop database with aliases", "The database identified by `%s` has one or more aliases. Drop the aliases `%s` before dropping the database."},
+	"42N87": {syntax, "database or alias with similar name exists", "The database or alias name `%s` conflicts with the name `%s` of an existing database or alias."},
 	"42N11": {syntax, "graph reference already exists", "A graph reference with the name `%s` already exists."},
 	"42N09": {syntax, "no such user", "A user with the name `%s` was not found. Verify that the spelling is correct."},
 	"42N10": {syntax, "no such role", "A role with the name `%s` was not found. Verify that the spelling is correct."},

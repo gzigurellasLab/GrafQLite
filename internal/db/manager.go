@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -587,7 +589,15 @@ func (m *Manager) checkAmbiguousNameLocked(name string, composite bool) error {
 	if other == "" {
 		return nil
 	}
-	return fmt.Errorf("Cannot create database '%s' because another database '%s' exists with an ambiguous name.", name, other)
+	message := fmt.Sprintf("Cannot create database '%s' because another database '%s' exists with an ambiguous name.", name, other)
+	return NewCommandError("Neo.ClientError.Database.ExistingDatabaseFound", message, gqlstatus.New("42001").Because("42N87", name, other))
+}
+
+// hasAliases refuses to drop a database that has aliases.
+func hasAliases(object, name string, aliases []string) error {
+	slices.Sort(aliases)
+	message := fmt.Sprintf("Failed to delete the specified %s '%s': Database has one or more aliases. Drop the aliases '%s' before dropping the database.", object, name, strings.Join(aliases, "', '"))
+	return NewCommandError("Neo.ClientError.Database.ExistingAliasFound", message, gqlstatus.New("42001").Because("42N82", name, strings.Join(aliases, ", ")))
 }
 
 // CreateComposite registers a local composite database. Its constituents are
@@ -643,15 +653,19 @@ func (m *Manager) DropComposite(name string, cascade bool) error {
 	if !m.composites[name] {
 		return fmt.Errorf("composite database %q does not exist", name)
 	}
+	var constituents []string
 	for alias := range m.remoteAliases {
-		if strings.HasPrefix(alias, name+".") && !cascade {
-			return fmt.Errorf("composite database %q has aliases; use CASCADE ALIASES", name)
+		if strings.HasPrefix(alias, name+".") {
+			constituents = append(constituents, alias)
 		}
 	}
 	for alias := range m.compositeAliases {
-		if strings.HasPrefix(alias, name+".") && !cascade {
-			return fmt.Errorf("composite database %q has aliases; use CASCADE ALIASES", name)
+		if strings.HasPrefix(alias, name+".") {
+			constituents = append(constituents, alias)
 		}
+	}
+	if !cascade && len(constituents) > 0 {
+		return hasAliases("composite database", name, constituents)
 	}
 	oldComposites, oldLocalAliases, oldAliasProperties, oldRemoteAliases := m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases
 	oldStopped := m.stoppedComposites
@@ -2570,7 +2584,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 		}
 	}
 	if !cascadeAliases && len(aliasesToDrop)+len(compositeAliasesToDrop) > 0 {
-		return fmt.Errorf("cannot drop database %q because local database aliases target it; use CASCADE ALIASES", name)
+		return hasAliases("database", name, slices.Concat(aliasesToDrop, compositeAliasesToDrop))
 	}
 	if dataAction == "DUMP" {
 		primaryID := m.topology.Allocations[name]
