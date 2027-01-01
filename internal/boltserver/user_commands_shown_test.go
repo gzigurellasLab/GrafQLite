@@ -57,3 +57,24 @@ func TestShownUserCommands(t *testing.T) {
 		}
 	}
 }
+
+// Every user has the role PUBLIC.
+func TestShownRolesOfUsers(t *testing.T) {
+	_, run := roleServer(t)
+	run("CREATE USER new SET PASSWORD 'password'")
+	run("GRANT SHOW USER METADATA ON DBMS TO PUBLIC")
+	run("GRANT ROLE admin TO bob")
+	for query, want := range map[string]string{
+		"SHOW USERS YIELD user, roles WHERE user = 'new' RETURN roles":             "[PUBLIC]",
+		"SHOW USERS YIELD user, roles WHERE user = 'ann' RETURN roles":             "[reader PUBLIC]",
+		"SHOW USERS YIELD user, roles WHERE user = 'bob' RETURN roles":             "[admin editor PUBLIC]",
+		"SHOW USERS AS COMMANDS YIELD user, roles WHERE user = 'ann' RETURN roles": "[reader PUBLIC]",
+		"SHOW USERS YIELD user, roles WHERE 'PUBLIC' IN roles RETURN count(*)":     "4",
+		"ann> SHOW CURRENT USER YIELD roles":                                       "[reader PUBLIC]",
+		"bob> SHOW CURRENT USER YIELD roles":                                       "[admin editor PUBLIC]",
+	} {
+		if rows := run(query); len(rows) != 1 || rows[0] != want {
+			t.Errorf("%s: %v; want %s", query, rows, want)
+		}
+	}
+}

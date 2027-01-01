@@ -9576,7 +9576,7 @@ func TestNativeAuthRulesOverBolt(t *testing.T) {
 	}
 	for _, record := range roleRecords {
 		roles, ok := record.Values[1].([]any)
-		if !ok || len(roles) != 2 || roles[0] != "compliance_auditor" || roles[1] != "finance_analyst" {
+		if !ok || fmt.Sprint(roles) != "[compliance_auditor finance_analyst PUBLIC]" {
 			t.Fatalf("multi-user Bolt role assignment for %v = %#v", record.Values[0], record.Values[1])
 		}
 	}

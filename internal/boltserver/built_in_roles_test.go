@@ -53,7 +53,7 @@ func TestBuiltInRoleCanBeRecreated(t *testing.T) {
 	if got := run("SHOW ROLES YIELD role WHERE role = 'reader'"); len(got) != 0 {
 		t.Errorf("dropped role is shown: %s", got)
 	}
-	if got := fmt.Sprint(run("SHOW USERS YIELD user, roles WHERE user = 'ann'")); got != "[ann []]" {
+	if got := fmt.Sprint(run("SHOW USERS YIELD user, roles WHERE user = 'ann'")); got != "[ann [PUBLIC]]" {
 		t.Errorf("user with a dropped role: %s", got)
 	}
 	runForError(t, serveUsers(t, server)("ann"), "", names)
@@ -111,7 +111,7 @@ func TestAdminRoleCanBeReplaced(t *testing.T) {
 	run("SHOW SETTINGS")
 	run("CREATE ROLE reader IF NOT EXISTS")
 	run("CREATE OR REPLACE ROLE reader")
-	if got := fmt.Sprint(run("SHOW USERS YIELD user, roles WHERE user IN ['neo4j', 'ann'] RETURN user, roles ORDER BY user")); got != "[ann [] neo4j [admin]]" {
+	if got := fmt.Sprint(run("SHOW USERS YIELD user, roles WHERE user IN ['neo4j', 'ann'] RETURN user, roles ORDER BY user")); got != "[ann [PUBLIC] neo4j [admin PUBLIC]]" {
 		t.Errorf("roles: %s", got)
 	}
 	if got := fmt.Sprint(run("SHOW ROLES YIELD role, immutable WHERE immutable RETURN role")); got != "[]" {
