@@ -312,7 +312,8 @@ which says from which servers clients read.
 | `initial.server.denied_databases` |  | the databases that the server does not get, from when it joins a cluster. Names can have the wildcards * and ? |
 | `dbms.ssl.policy.cluster.enabled` | `false` | whether the servers of a cluster encrypt their connections, and show each other their certificates |
 | `dbms.ssl.policy.cluster.base_directory` | `certificates/cluster` | the directory of the files that the other settings of the policy name |
-| `dbms.ssl.policy.cluster.private_key` | `private.key` | the file with the private key of the server, without a password |
+| `dbms.ssl.policy.cluster.private_key` | `private.key` | the file with the private key of the server |
+| `dbms.ssl.policy.cluster.private_key_password` |  | the password of this file, if the key is encrypted |
 | `dbms.ssl.policy.cluster.public_certificate` | `public.crt` | the file with the certificate of the server |
 | `dbms.ssl.policy.cluster.trusted_dir` | `trusted` | the directory of the certificates that the server trusts. Who has a key for one of them, or for one that they signed, can read and change all databases |
 | `dbms.ssl.policy.cluster.revoked_dir` | `revoked` | the directory of lists of revoked certificates. It need not exist |
@@ -323,7 +324,8 @@ which says from which servers clients read.
 | `dbms.ssl.policy.cluster.ciphers` |  | the cipher suites for TLSv1.2. Without a value, and for TLSv1.3, all safe ones |
 | `dbms.ssl.policy.https.enabled` | `false` | whether the server has a certificate for HTTPS. server.https.enabled needs it |
 | `dbms.ssl.policy.https.base_directory` | `certificates/https` | the directory of the files that the other settings of the policy name |
-| `dbms.ssl.policy.https.private_key` | `private.key` | the file with the private key of the server, without a password |
+| `dbms.ssl.policy.https.private_key` | `private.key` | the file with the private key of the server |
+| `dbms.ssl.policy.https.private_key_password` |  | the password of this file, if the key is encrypted |
 | `dbms.ssl.policy.https.public_certificate` | `public.crt` | the file with the certificate of the server |
 | `dbms.ssl.policy.https.trusted_dir` | `trusted` | the directory of the certificates that the server trusts when clients show theirs. It need not exist unless they have to |
 | `dbms.ssl.policy.https.revoked_dir` | `revoked` | the directory of lists of revoked certificates. It need not exist |
