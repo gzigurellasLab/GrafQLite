@@ -657,8 +657,11 @@ func (s *Server) authorizeLoadCSVSource(cs *connState, source string) (cypher.Lo
 	if denied || !granted {
 		return cypher.LoadCSVAccess{}, fmt.Errorf("LOAD CSV requires an applicable LOAD privilege for source %q", source)
 	}
-	if allDataGranted {
-		return cypher.LoadCSVAccess{}, nil
+	if pinnedIP == "" && allDataGranted {
+		if !needCIDRMatch || len(addresses) == 0 {
+			return cypher.LoadCSVAccess{}, nil
+		}
+		pinnedIP = addresses[0].String()
 	}
 	if pinnedIP == "" {
 		return cypher.LoadCSVAccess{}, fmt.Errorf("LOAD CSV source %q is outside granted CIDR ranges", source)

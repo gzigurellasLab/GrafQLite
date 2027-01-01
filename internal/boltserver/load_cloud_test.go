@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +33,25 @@ func TestLoadPrivilegesOfCloudStorage(t *testing.T) {
 		access, err := server.authorizeLoadCSVSource(ann, "s3://bands/artists.csv")
 		if access.ResolvedIP != step.address || (err == nil) != (step.address != "") {
 			t.Errorf("after %s: %q, %v", step.command, access.ResolvedIP, err)
+		}
+	}
+}
+
+// A name can have another address after the check, and a server can redirect to
+// another one. So LOAD CSV must connect to the address that was checked.
+func TestDeniedAddressesKeepTheCheckedOne(t *testing.T) {
+	server, run := roleServer(t)
+	ann := &connState{principal: "ann", roles: []string{"reader"}}
+	for _, step := range []struct{ command, source, address string }{
+		{"RETURN 1", "http://localhost/artists.csv", ""},
+		{"DENY LOAD ON CIDR '169.254.0.0/16' TO reader", "http://localhost/artists.csv", "127.0.0.1"},
+		{"RETURN 1", "http://127.0.0.2/artists.csv", "127.0.0.2"},
+		{"RETURN 1", "file:///artists.csv", ""},
+	} {
+		run(step.command)
+		access, err := server.authorizeLoadCSVSource(ann, step.source)
+		if got := strings.Replace(access.ResolvedIP, "::1", "127.0.0.1", 1); err != nil || got != step.address {
+			t.Errorf("%s after %s: address %q, %v, want %q", step.source, step.command, got, err, step.address)
 		}
 	}
 }
