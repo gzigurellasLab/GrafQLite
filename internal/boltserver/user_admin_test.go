@@ -114,9 +114,6 @@ func TestCreateUserExistingCatalogAndSingleFileHomeBranches(t *testing.T) {
 	}
 	defer manager.Close()
 	for _, server := range []*Server{server, NewServerWithManagerUsers(manager, "neo4j", map[string]User{"admin": {Password: "admin"}})} {
-		if err := run(server, "CREATE USER bob SET HOME DATABASE reports SET AUTH 'oidc' {SET ID 'subject'}"); err == nil {
-			t.Error("unknown home database was accepted")
-		}
 		if err := run(server, "CREATE USER bob SET HOME DATABASE neo4j SET AUTH 'oidc' {SET ID 'subject'}"); err != nil {
 			t.Errorf("default home database: %v", err)
 		}
@@ -2168,8 +2165,8 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Reset()
-	if server.dispatchHello(bufio.NewWriter(&response), &connState{}, &bolt.PackStruct{Fields: []any{map[string]any{"principal": "carol", "credentials": "secret"}}}) {
-		t.Fatal("HELLO accepted a user whose home database is stopped")
+	if !server.dispatchHello(bufio.NewWriter(&response), &connState{}, &bolt.PackStruct{Fields: []any{map[string]any{"principal": "carol", "credentials": "secret"}}}) {
+		t.Fatal("HELLO refused a user whose home database is stopped; the user can name another database")
 	}
 	server = NewServerWithManagerUsers(manager, "neo4j", nil)
 	admin = &connState{principal: "admin", roles: []string{"admin"}}

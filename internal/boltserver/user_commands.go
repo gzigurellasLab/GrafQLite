@@ -72,6 +72,8 @@ type userChange struct {
 	removeAuth []string
 	auth       []UserAuthProvider
 	tags       []userTagChange
+
+	notifications []any
 }
 
 func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Params) (*userChange, error) {
@@ -126,12 +128,35 @@ func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Param
 	if change.home, err = command.HomeDatabase.Value(params); err != nil {
 		return nil, err
 	}
-	if s.manager != nil {
-		_, err = s.manager.Session(change.home)
-	} else if !cypher.IsDefaultDatabaseName(change.home) {
-		err = fmt.Errorf("database %q does not exist", change.home)
+	if !s.willHaveDatabase(change.home) {
+		change.notifications = append(change.notifications, administrationNotification("00N50", "Neo.ClientNotification.Database.HomeDatabaseNotFound", "UNRECOGNIZED",
+			"The request referred to a home database that does not exist.",
+			"The home database provided does not currently exist in the DBMS. This command will not take effect until this database is created. (HOME DATABASE: `"+change.home+"`)",
+			"note: successful completion - home database not found. The database `"+change.home+"` does not exist. Verify that the spelling is correct or create the database for the command to take effect."))
 	}
-	return change, err
+	return change, nil
+}
+
+// willHaveDatabase reports whether a name stands for a database, also after the
+// earlier commands of the transaction.
+func (s *Server) willHaveDatabase(name string) bool {
+	switch {
+	case s.manager == nil:
+		return cypher.IsDefaultDatabaseName(name)
+	case s.catalog != nil:
+		return s.catalog.kindOfName(name) != unusedName
+	}
+	return s.expectedKindOfName(name) != unusedName || s.manager.HasDatabase(name)
+}
+
+func administrationNotification(status, code, classification, title, description, statusDescription string) map[string]any {
+	return map[string]any{
+		"gql_status": status, "neo4j_code": code, "title": title, "description": description, "status_description": statusDescription,
+		"diagnostic_record": map[string]any{
+			"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
+			"_classification": classification, "_severity": "INFORMATION",
+		},
+	}
 }
 
 // namesIn returns the different texts of a text or a list. None is empty.
@@ -281,7 +306,7 @@ func (s *Server) createUser(name string, change *userChange) (*cypher.Result, er
 	if exists {
 		updates = 2 // Neo4j counts the replaced user as well
 	}
-	return &cypher.Result{SystemUpdates: updates}, nil
+	return &cypher.Result{SystemUpdates: updates, Statuses: change.notifications}, nil
 }
 
 // alterUsers changes all of the users, or none of them after an error.
@@ -310,7 +335,7 @@ func (s *Server) alterUsers(names []string, change *userChange) (*cypher.Result,
 	if len(changed) == 0 {
 		return &cypher.Result{}, nil
 	}
-	return &cypher.Result{SystemUpdates: len(changed)}, s.storeUsersLocked(changed)
+	return &cypher.Result{SystemUpdates: len(changed), Statuses: change.notifications}, s.storeUsersLocked(changed)
 }
 
 // storeUsersLocked stores new and changed users. The caller holds usersMu.
