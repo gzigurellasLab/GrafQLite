@@ -41,6 +41,7 @@ func (s *Server) serveConn(conn net.Conn) {
 			_ = cs.remoteTxn.Rollback()
 		}
 		s.releaseGraph(cs)
+		cs.closeTransaction()
 	}()
 
 	version, ok := handshake(r, w)

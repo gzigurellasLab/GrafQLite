@@ -148,6 +148,7 @@ type Server struct {
 	users          map[string]User
 	usersMu        sync.RWMutex
 	logins         loginLimit
+	transactions   openTransactions
 	usersPath      string
 	rolePrivileges map[string][]Privilege
 	immutableRoles map[string]bool

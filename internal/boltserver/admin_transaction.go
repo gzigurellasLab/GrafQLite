@@ -37,6 +37,10 @@ func (cs *connState) inTransaction() bool {
 
 // closeTransaction forgets the state that ends with an explicit transaction.
 func (cs *connState) closeTransaction() {
+	if cs.transactionEnded != nil {
+		cs.transactionEnded()
+		cs.transactionEnded = nil
+	}
 	cs.adminTxn, cs.usedGraph = nil, false
 	cs.txOpen.Store(false)
 	cs.startTimeLimit(0, nil)

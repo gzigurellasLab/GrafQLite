@@ -246,6 +246,12 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	if err == nil && implicitTransaction {
 		err = s.checkBookmark(cs)
 	}
+	if err == nil && implicitTransaction {
+		var ended func()
+		if ended, err = s.transactions.add(s.sessionDatabaseName(cs)); err == nil {
+			defer ended()
+		}
+	}
 	if err != nil {
 		s.sendError(w, cs, err)
 		return true
@@ -690,6 +696,9 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		if err == nil {
 			err = s.checkBookmark(cs)
 		}
+		if err == nil {
+			cs.transactionEnded, err = s.transactions.add(s.sessionDatabaseName(cs))
+		}
 		if err != nil {
 			cs.txMetadata = nil
 			if restoreIdentity != nil {
@@ -701,6 +710,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		if s.manager != nil && s.manager.IsRemoteAlias(cs.database) {
 			transaction, err := s.manager.BeginRemoteTransactionWithMetadata(cs.database, cs.txMetadata, cs.remoteBearerToken)
 			if err != nil {
+				cs.closeTransaction()
 				cs.txMetadata = nil
 				if restoreIdentity != nil {
 					restoreIdentity()
@@ -729,6 +739,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			return true
 		}
 		if err := s.beginOnGraph(cs); err != nil {
+			cs.closeTransaction()
 			cs.txMetadata = nil
 			if restoreIdentity != nil {
 				restoreIdentity()
