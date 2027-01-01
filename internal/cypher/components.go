@@ -63,7 +63,8 @@ var (
 		"offsetseconds": func(t time.Time) any { return int64(zoneSeconds(t)) },
 	}
 	epochComponents = map[string]func(time.Time) any{
-		"epochseconds": func(t time.Time) any { return t.Unix() },
+		// Neo4j drops the milliseconds of epochMillis, also before 1970.
+		"epochseconds": func(t time.Time) any { return t.UnixMilli() / 1000 },
 		"epochmillis":  func(t time.Time) any { return t.UnixMilli() },
 	}
 	// Months, days, and seconds are separate parts of a duration. Names with

@@ -174,7 +174,7 @@ func fnTime(c *EvalCtx, args []any) (any, error) {
 		return temporalFromPattern("time", input, pattern)
 	}
 	if len(args) == 0 {
-		return TimeValue{t: c.now}, nil
+		return timeValue(c.now), nil
 	}
 	if s, ok := args[0].(string); ok {
 		return parseTemporalText("time", s)

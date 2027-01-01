@@ -15,6 +15,13 @@ func localDateTimeValue(t time.Time) LocalDateTimeValue {
 
 func localTimeValue(t time.Time) LocalTimeValue { return LocalTimeValue{t: atUTC(t)} }
 
+// timeValue returns the time of day with the offset at that moment. A time has
+// no date, so it cannot keep the name of a zone whose offset changes.
+func timeValue(t time.Time) TimeValue {
+	_, offset := t.Zone()
+	return TimeValue{t: t.In(fixedZone(offset))}
+}
+
 func atUTC(t time.Time) time.Time { return atOffset(t, time.UTC) }
 
 // atOffset returns the same local time in a zone that always has one offset.
@@ -47,7 +54,7 @@ func temporalFrom(function string, value any) (any, error) {
 	case "localdatetime":
 		return localDateTimeValue(*source), nil
 	case "time":
-		return TimeValue{t: *source}, nil
+		return timeValue(*source), nil
 	default:
 		return localTimeValue(*source), nil
 	}

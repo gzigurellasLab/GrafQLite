@@ -218,7 +218,7 @@ func temporalNow(function string, t time.Time) any {
 	case "localdatetime":
 		return localDateTimeValue(t)
 	case "time":
-		return TimeValue{t: t}
+		return timeValue(t)
 	default:
 		return localTimeValue(t)
 	}
