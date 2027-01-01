@@ -485,7 +485,8 @@ func (m *Manager) knownNameLocked(name string) bool {
 	return alias || compositeAlias || remoteAlias
 }
 
-// CanonicalName resolves an alias to its backing database name.
+// CanonicalName resolves a local alias to the name of its database. A remote
+// alias keeps its name, because its database is not one of this manager.
 func (m *Manager) CanonicalName(name string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -494,8 +495,8 @@ func (m *Manager) CanonicalName(name string) string {
 
 func (m *Manager) resolveNameLocked(name string) string {
 	name = m.foldNameLocked(name)
-	if remote, ok := m.remoteAliases[name]; ok {
-		return remote.Database
+	if _, remote := m.remoteAliases[name]; remote {
+		return name
 	}
 	if target, ok := m.aliases[name]; ok {
 		return target
