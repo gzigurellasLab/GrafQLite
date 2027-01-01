@@ -359,8 +359,8 @@ func TestUnfilteredPatternPrivilegeSelectorsAreAcceptedAndEnforced(t *testing.T)
 	alice := &connState{principal: "alice", roles: []string{"pattern_reader"}, database: "neo4j"}
 	for _, statement := range []string{
 		"CREATE ROLE pattern_reader",
-		"GRANT MATCH ON GRAPH neo4j FOR (n:Person) TO pattern_reader",
-		"GRANT TRAVERSE ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO pattern_reader",
+		"GRANT MATCH ON GRAPH `neo4j` FOR (n:Person) TO `pattern_reader`",
+		"GRANT TRAVERSE ON GRAPH `neo4j` FOR ()-[r:KNOWS]-() TO `pattern_reader`",
 	} {
 		if _, handled, err := s.executeAdminQueryWithParams(admin, statement, nil); err != nil || !handled {
 			t.Fatalf("admin statement %q: handled=%v err=%v", statement, handled, err)
@@ -389,7 +389,7 @@ func TestUnfilteredPatternPrivilegeSelectorsAreAcceptedAndEnforced(t *testing.T)
 		}
 	}
 	shown, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLE pattern_reader PRIVILEGES AS COMMANDS", nil)
-	if err != nil || !handled || shown.RowCount() != 2 || shown.Rows[0][0] != "GRANT MATCH ON GRAPH neo4j NODE Person TO pattern_reader" || shown.Rows[1][0] != "GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIP KNOWS TO pattern_reader" {
+	if err != nil || !handled || shown.RowCount() != 2 || shown.Rows[0][0] != "GRANT MATCH ON GRAPH `neo4j` NODE Person TO `pattern_reader`" || shown.Rows[1][0] != "GRANT TRAVERSE ON GRAPH `neo4j` RELATIONSHIP KNOWS TO `pattern_reader`" {
 		t.Fatalf("unfiltered pattern privilege round trip=%#v handled=%v err=%v", shown, handled, err)
 	}
 }
@@ -409,7 +409,7 @@ func TestPluralGraphPrivilegeSelectorsRoundTripAndEnforce(t *testing.T) {
 		t.Fatalf("CREATE ROLE analyst: handled=%v err=%v", handled, err)
 	}
 
-	grant := "GRANT READ {name} ON GRAPHS neo4j, analytics NODES Person TO analyst"
+	grant := "GRANT READ {name} ON GRAPHS neo4j, analytics NODES Person TO `analyst`"
 	if _, handled, err := s.executeAdminQueryWithParams(admin, grant, nil); err != nil || !handled {
 		t.Fatalf("plural graph grant: handled=%v err=%v", handled, err)
 	}
@@ -438,11 +438,11 @@ func TestPluralGraphPrivilegeSelectorsRoundTripAndEnforce(t *testing.T) {
 		t.Fatalf("SHOW ROLE analyst PRIVILEGES AS COMMANDS = %#v handled=%v err=%v", shown, handled, err)
 	}
 	command, _ := shown.Rows[0][0].(string)
-	if !strings.Contains(command, "ON GRAPH analytics NODE Person") {
+	if !strings.Contains(command, "ON GRAPH `analytics` NODE Person") {
 		t.Fatalf("plural graph grant did not round-trip both canonical graph names: %q", command)
 	}
 
-	revoke := "REVOKE GRANT READ {name} ON GRAPHS neo4j, analytics NODES Person FROM analyst"
+	revoke := "REVOKE GRANT READ {name} ON GRAPHS neo4j, analytics NODES Person FROM `analyst`"
 	if _, handled, err := s.executeAdminQueryWithParams(admin, revoke, nil); err != nil || !handled {
 		t.Fatalf("plural graph revoke: handled=%v err=%v", handled, err)
 	}
@@ -456,7 +456,7 @@ func TestPluralGraphPrivilegeSelectorsRoundTripAndEnforce(t *testing.T) {
 	}
 
 	before := append([]Privilege(nil), s.rolePrivileges["analyst"]...)
-	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT MATCH ON GRAPHS *, neo4j NODES Person TO analyst", nil); err == nil || !handled {
+	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT MATCH ON GRAPHS *, neo4j NODES Person TO `analyst`", nil); err == nil || !handled {
 		t.Fatalf("wildcard-plus-named graph selector should be rejected: handled=%v err=%v", handled, err)
 	}
 	if len(s.rolePrivileges["analyst"]) != len(before) || (len(before) > 0 && !reflect.DeepEqual(s.rolePrivileges["analyst"], before)) {
@@ -478,7 +478,7 @@ func TestPluralDatabasePrivilegeSelectorsRoundTripAndEnforce(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, "CREATE ROLE analyst", nil); err != nil || !handled {
 		t.Fatalf("CREATE ROLE analyst: handled=%v err=%v", handled, err)
 	}
-	grant := "GRANT ACCESS ON DATABASES neo4j, analytics TO analyst"
+	grant := "GRANT ACCESS ON DATABASES neo4j, analytics TO `analyst`"
 	if _, handled, err := s.executeAdminQueryWithParams(admin, grant, nil); err != nil || !handled {
 		t.Fatalf("plural database grant: handled=%v err=%v", handled, err)
 	}
@@ -500,10 +500,10 @@ func TestPluralDatabasePrivilegeSelectorsRoundTripAndEnforce(t *testing.T) {
 		t.Fatalf("SHOW ROLE analyst PRIVILEGES AS COMMANDS = %#v handled=%v err=%v", shown, handled, err)
 	}
 	command, _ := shown.Rows[0][0].(string)
-	if !strings.Contains(command, "ON DATABASE analytics ") {
+	if !strings.Contains(command, "ON DATABASE `analytics` ") {
 		t.Fatalf("plural database grant did not round-trip canonical database names: %q", command)
 	}
-	revoke := "REVOKE GRANT ACCESS ON DATABASES neo4j, analytics FROM analyst"
+	revoke := "REVOKE GRANT ACCESS ON DATABASES neo4j, analytics FROM `analyst`"
 	if _, handled, err := s.executeAdminQueryWithParams(admin, revoke, nil); err != nil || !handled {
 		t.Fatalf("plural database revoke: handled=%v err=%v", handled, err)
 	}
@@ -537,8 +537,8 @@ func TestConjunctiveLabelExpressionPrivilegeSelectorIsEnforced(t *testing.T) {
 	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
 	for _, command := range []string{
 		"CREATE ROLE analyst",
-		"GRANT MATCH ON GRAPH neo4j FOR (n:Person&Employee&!Contractor) TO analyst",
-		"DENY MATCH ON GRAPH neo4j FOR (n:Person&Employee&!Contractor {active: false}) TO analyst",
+		"GRANT MATCH ON GRAPH `neo4j` FOR (n:Person&Employee&!Contractor) TO `analyst`",
+		"DENY MATCH ON GRAPH `neo4j` FOR (n:Person&Employee&!Contractor {active: false}) TO `analyst`",
 	} {
 		if _, handled, err := s.executeAdminQueryWithParams(admin, command, nil); err != nil || !handled {
 			t.Fatalf("admin command %q: handled=%v err=%v", command, handled, err)
@@ -554,7 +554,7 @@ func TestConjunctiveLabelExpressionPrivilegeSelectorIsEnforced(t *testing.T) {
 		t.Fatalf("conjunctive-label GRANT and property-map DENY visible rows=%#v err=%v", result.Rows, err)
 	}
 	shown, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLE analyst PRIVILEGES AS COMMANDS YIELD command RETURN command", nil)
-	if err != nil || !handled || !reflect.DeepEqual(shown.Rows, [][]any{{"DENY MATCH ON GRAPH neo4j FOR (n:Person&Employee&!Contractor {active: false}) TO analyst"}, {"GRANT MATCH ON GRAPH neo4j FOR (n:Person&Employee&!Contractor) TO analyst"}}) {
+	if err != nil || !handled || !reflect.DeepEqual(shown.Rows, [][]any{{"DENY MATCH ON GRAPH `neo4j` FOR (n:Person&Employee&!Contractor {active: false}) TO `analyst`"}, {"GRANT MATCH ON GRAPH `neo4j` FOR (n:Person&Employee&!Contractor) TO `analyst`"}}) {
 		t.Fatalf("conjunctive-label privilege command round trip=%#v handled=%v err=%v", shown, handled, err)
 	}
 	reopened := NewServerWithUsers(d, "neo4j", map[string]User{
@@ -569,7 +569,7 @@ func TestConjunctiveLabelExpressionPrivilegeSelectorIsEnforced(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(reopenedRows.Rows, [][]any{{"Ada"}}) {
 		t.Fatalf("persisted conjunctive-label GRANT/DENY rows=%#v err=%v", reopenedRows.Rows, err)
 	}
-	revoke := "REVOKE DENY MATCH ON GRAPH neo4j FOR (n:Person&Employee&!Contractor {active: false}) FROM analyst"
+	revoke := "REVOKE DENY MATCH ON GRAPH `neo4j` FOR (n:Person&Employee&!Contractor {active: false}) FROM `analyst`"
 	if _, handled, err := reopened.executeAdminQueryWithParams(admin, revoke, nil); err != nil || !handled {
 		t.Fatalf("revoke conjunctive-label DENY: handled=%v err=%v", handled, err)
 	}
@@ -1500,10 +1500,10 @@ func TestRelationshipPrivilegeEndpointSelectorsFilterAndRevoke(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, "CREATE ROLE analyst", nil); err != nil || !handled {
 		t.Fatalf("create analyst role: handled=%v err=%v", handled, err)
 	}
-	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT TRAVERSE ON GRAPH neo4j NODES * TO analyst", nil); err != nil || !handled {
+	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT TRAVERSE ON GRAPH `neo4j` NODES * TO `analyst`", nil); err != nil || !handled {
 		t.Fatalf("grant node traversal: handled=%v err=%v", handled, err)
 	}
-	grant := "GRANT MATCH ON GRAPH neo4j FOR (a:Person)-[r:KNOWS]->(b:Company) WHERE a.active = true AND b.region = 'EU' TO analyst"
+	grant := "GRANT MATCH ON GRAPH `neo4j` FOR (a:Person)-[r:KNOWS]->(b:Company) WHERE a.active = true AND b.region = 'EU' TO `analyst`"
 	if _, handled, err := s.executeAdminQueryWithParams(admin, grant, nil); err != nil || !handled {
 		t.Fatalf("grant endpoint-scoped relationship privilege: handled=%v err=%v", handled, err)
 	}
@@ -1568,7 +1568,7 @@ func TestSingleHopPathPrivilegeSelectorFiltersMatchedRows(t *testing.T) {
 	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
 	for _, command := range []string{
 		"CREATE ROLE analyst",
-		"GRANT MATCH ON GRAPH neo4j FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) TO analyst",
+		"GRANT MATCH ON GRAPH `neo4j` FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) TO `analyst`",
 	} {
 		if _, handled, err := s.executeAdminQueryWithParams(admin, command, nil); err != nil || !handled {
 			t.Fatalf("%s: handled=%v err=%v", command, handled, err)
@@ -1587,7 +1587,7 @@ func TestSingleHopPathPrivilegeSelectorFiltersMatchedRows(t *testing.T) {
 	shown, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLE analyst PRIVILEGES AS COMMANDS YIELD command RETURN command", nil)
 	pathGrantShown := false
 	for _, row := range shown.Rows {
-		pathGrantShown = pathGrantShown || len(row) > 0 && row[0] == "GRANT MATCH ON GRAPH neo4j FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) TO analyst"
+		pathGrantShown = pathGrantShown || len(row) > 0 && row[0] == "GRANT MATCH ON GRAPH `neo4j` FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) TO `analyst`"
 	}
 	if err != nil || !handled || len(shown.Rows) != 1 || !pathGrantShown {
 		t.Fatalf("one-hop path selector command round trip=%#v handled=%v err=%v", shown.Rows, handled, err)
@@ -1604,7 +1604,7 @@ func TestSingleHopPathPrivilegeSelectorFiltersMatchedRows(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(reopenedResult.Rows, want) {
 		t.Fatalf("persisted one-hop path-selector rows=%#v err=%v, want %#v", reopenedResult.Rows, err, want)
 	}
-	revoke := "REVOKE GRANT MATCH ON GRAPH neo4j FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) FROM analyst"
+	revoke := "REVOKE GRANT MATCH ON GRAPH `neo4j` FOR (a:Person {name: 'Ada'})-[r:KNOWS]->(b:Company {region: 'EU'}) FROM `analyst`"
 	if _, handled, err := s.executeAdminQueryWithParams(admin, revoke, nil); err != nil || !handled {
 		t.Fatalf("revoke one-hop path selector: handled=%v err=%v", handled, err)
 	}
@@ -1684,8 +1684,8 @@ func TestReverseDirectedRelationshipPrivilegeSelector(t *testing.T) {
 	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
 	for _, statement := range []string{
 		"CREATE ROLE analyst",
-		"GRANT TRAVERSE ON GRAPH neo4j NODES * TO analyst",
-		"GRANT MATCH ON GRAPH neo4j FOR (b:Company)<-[r:KNOWS]-(a:Person) WHERE a.active = true AND b.region = 'EU' TO analyst",
+		"GRANT TRAVERSE ON GRAPH `neo4j` NODES * TO `analyst`",
+		"GRANT MATCH ON GRAPH `neo4j` FOR (b:Company)<-[r:KNOWS]-(a:Person) WHERE a.active = true AND b.region = 'EU' TO `analyst`",
 	} {
 		if _, handled, err := s.executeAdminQueryWithParams(admin, statement, nil); err != nil || !handled {
 			t.Fatalf("admin statement %q: handled=%v err=%v", statement, handled, err)
@@ -1703,7 +1703,7 @@ func TestReverseDirectedRelationshipPrivilegeSelector(t *testing.T) {
 	shown, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLE analyst PRIVILEGES AS COMMANDS YIELD command RETURN command", nil)
 	containsGrant := false
 	for _, row := range shown.Rows {
-		containsGrant = containsGrant || len(row) > 0 && row[0] == "GRANT MATCH ON GRAPH neo4j FOR (b:Company)<-[r:KNOWS]-(a:Person) WHERE a.active = true AND b.region = 'EU' TO analyst"
+		containsGrant = containsGrant || len(row) > 0 && row[0] == "GRANT MATCH ON GRAPH `neo4j` FOR (b:Company)<-[r:KNOWS]-(a:Person) WHERE a.active = true AND b.region = 'EU' TO `analyst`"
 	}
 	if err != nil || !handled || !containsGrant {
 		t.Fatalf("reverse selector command round trip=%#v handled=%v err=%v", shown, handled, err)
@@ -1725,7 +1725,7 @@ func TestMultiHopPathPrivilegeFiltersAndPersists(t *testing.T) {
 	})
 	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
-	grant := "GRANT MATCH ON GRAPH neo4j FOR (a:Person)-[r:KNOWS]->(b:Person)-[s:WORKS_AT]->(c:Company) WHERE a.active = true AND c.region = 'EU' TO analyst"
+	grant := "GRANT MATCH ON GRAPH `neo4j` FOR (a:Person)-[r:KNOWS]->(b:Person)-[s:WORKS_AT]->(c:Company) WHERE a.active = true AND c.region = 'EU' TO `analyst`"
 	for _, statement := range []string{"CREATE ROLE analyst", grant} {
 		if _, handled, err := s.executeAdminQueryWithParams(admin, statement, nil); err != nil || !handled {
 			t.Fatalf("admin statement %q: handled=%v err=%v", statement, handled, err)
@@ -1740,7 +1740,7 @@ func TestMultiHopPathPrivilegeFiltersAndPersists(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{"Acme"}, {"Ada"}, {"Bea"}}) {
 		t.Fatalf("multi-hop path grant rows=%#v err=%v", result.Rows, err)
 	}
-	traverse := "GRANT TRAVERSE ON GRAPH neo4j NODES Company TO analyst"
+	traverse := "GRANT TRAVERSE ON GRAPH `neo4j` NODES Company TO `analyst`"
 	if _, handled, err := s.executeAdminQueryWithParams(admin, traverse, nil); err != nil || !handled {
 		t.Fatalf("grant unconditional traversal alongside path selector: handled=%v err=%v", handled, err)
 	}
@@ -1756,7 +1756,7 @@ func TestMultiHopPathPrivilegeFiltersAndPersists(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, revokeTraverse, nil); err != nil || !handled {
 		t.Fatalf("revoke unconditional traversal: handled=%v err=%v", handled, err)
 	}
-	deny := "DENY MATCH ON GRAPH neo4j FOR (a:Person)-[r:KNOWS]->(b:Person)-[s:WORKS_AT]->(c:Company) WHERE c.region = 'EU' TO analyst"
+	deny := "DENY MATCH ON GRAPH `neo4j` FOR (a:Person)-[r:KNOWS]->(b:Person)-[s:WORKS_AT]->(c:Company) WHERE c.region = 'EU' TO `analyst`"
 	if _, handled, err := s.executeAdminQueryWithParams(admin, deny, nil); err != nil || !handled {
 		t.Fatalf("create multi-hop path deny: handled=%v err=%v", handled, err)
 	}
@@ -1848,7 +1848,7 @@ func TestAnonymousElementsInPathPrivilegeSelectorsAreEnforced(t *testing.T) {
 	})
 	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
-	grant := "GRANT MATCH ON GRAPH neo4j FOR (__gql_priv_path_0:Person)-[:KNOWS]->(:Person)-[:WORKS_AT]->(:Company) WHERE __gql_priv_path_0.active = true TO analyst"
+	grant := "GRANT MATCH ON GRAPH `neo4j` FOR (__gql_priv_path_0:Person)-[:KNOWS]->(:Person)-[:WORKS_AT]->(:Company) WHERE __gql_priv_path_0.active = true TO `analyst`"
 	for _, statement := range []string{"CREATE ROLE analyst", grant} {
 		if _, handled, err := s.executeAdminQueryWithParams(admin, statement, nil); err != nil || !handled {
 			t.Fatalf("admin statement %q: handled=%v err=%v", statement, handled, err)
@@ -1912,7 +1912,7 @@ func TestQuantifiedPathPrivilegeSelectorsEnforceGroupVariables(t *testing.T) {
 	})
 	admin := &connState{principal: "admin", roles: []string{"admin"}, database: "neo4j"}
 	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
-	grant := "GRANT MATCH ON GRAPH neo4j FOR (:Seed)-[:ANCHOR]->(root:Person) ((a:Person)-[r:KNOWS]->(b:Person))+ WHERE a[0].name = 'Ada' TO analyst"
+	grant := "GRANT MATCH ON GRAPH `neo4j` FOR (:Seed)-[:ANCHOR]->(root:Person) ((a:Person)-[r:KNOWS]->(b:Person))+ WHERE a[0].name = 'Ada' TO `analyst`"
 	for _, statement := range []string{"CREATE ROLE analyst", grant} {
 		if _, handled, err := s.executeAdminQueryWithParams(admin, statement, nil); err != nil || !handled {
 			t.Fatalf("admin statement %q: handled=%v err=%v", statement, handled, err)
@@ -1949,9 +1949,9 @@ func TestImmutablePrivilegesPersistAndRequireAuthDisabledToMutate(t *testing.T) 
 	}
 	defer d.Close()
 	bootstrap := NewServerWithUsers(d, "neo4j", nil)
-	immutableGrant := "GRANT IMMUTABLE TRAVERSE ON GRAPH neo4j NODE Person TO reader"
-	mutableGrant := "GRANT TRAVERSE ON GRAPH neo4j NODES Person TO reader"
-	immutableDeny := "DENY IMMUTABLE READ ON GRAPH neo4j NODE Person TO reader"
+	immutableGrant := "GRANT IMMUTABLE TRAVERSE ON GRAPH `neo4j` NODE Person TO `reader`"
+	mutableGrant := "GRANT TRAVERSE ON GRAPH `neo4j` NODES Person TO `reader`"
+	immutableDeny := "DENY IMMUTABLE READ ON GRAPH `neo4j` NODE Person TO `reader`"
 	for _, command := range []string{immutableGrant, immutableDeny} {
 		if _, handled, err := bootstrap.executeAdminQueryWithParams(nil, command, nil); err != nil || !handled {
 			t.Fatalf("bootstrap privilege command %q: handled=%v err=%v", command, handled, err)
@@ -1994,8 +1994,8 @@ func TestImmutablePrivilegesPersistAndRequireAuthDisabledToMutate(t *testing.T) 
 		revokeSet[row[0].(string)] = true
 	}
 	for _, want := range []string{
-		"REVOKE IMMUTABLE DENY READ ON GRAPH neo4j NODE Person FROM reader",
-		"REVOKE IMMUTABLE GRANT TRAVERSE ON GRAPH neo4j NODE Person FROM reader",
+		"REVOKE IMMUTABLE DENY READ ON GRAPH `neo4j` NODE Person FROM `reader`",
+		"REVOKE IMMUTABLE GRANT TRAVERSE ON GRAPH `neo4j` NODE Person FROM `reader`",
 	} {
 		if !revokeSet[want] {
 			t.Errorf("SHOW ... AS REVOKE COMMANDS omitted %q: %#v", want, revokeSet)
@@ -2013,8 +2013,8 @@ func TestImmutablePrivilegesPersistAndRequireAuthDisabledToMutate(t *testing.T) 
 	}
 	for _, command := range []string{
 		immutableGrant,
-		"REVOKE IMMUTABLE GRANT TRAVERSE ON GRAPH neo4j NODES Person FROM reader",
-		"REVOKE GRANT TRAVERSE ON GRAPH neo4j NODES Person FROM reader",
+		"REVOKE IMMUTABLE GRANT TRAVERSE ON GRAPH `neo4j` NODES Person FROM `reader`",
+		"REVOKE GRANT TRAVERSE ON GRAPH `neo4j` NODES Person FROM `reader`",
 	} {
 		if _, handled, err := adminServer.executeAdminQueryWithParams(admin, command, nil); !handled || err == nil {
 			t.Errorf("authenticated immutable mutation %q: handled=%v err=%v, want rejection", command, handled, err)
@@ -2028,8 +2028,8 @@ func TestImmutablePrivilegesPersistAndRequireAuthDisabledToMutate(t *testing.T) 
 	maintenance.loadUsers()
 	maintenance.users = map[string]User{} // Simulate auth being disabled while retaining the durable catalog.
 	for _, command := range []string{
-		"REVOKE IMMUTABLE DENY READ ON GRAPH neo4j NODES Person FROM reader",
-		"REVOKE IMMUTABLE GRANT TRAVERSE ON GRAPH neo4j NODES Person FROM reader",
+		"REVOKE IMMUTABLE DENY READ ON GRAPH `neo4j` NODES Person FROM `reader`",
+		"REVOKE IMMUTABLE GRANT TRAVERSE ON GRAPH `neo4j` NODES Person FROM `reader`",
 	} {
 		if _, handled, err := maintenance.executeAdminQueryWithParams(nil, command, nil); err != nil || !handled {
 			t.Fatalf("auth-disabled immutable revoke %q: handled=%v err=%v", command, handled, err)
@@ -2479,9 +2479,9 @@ func TestRoleRenamePersistsPrivilegesAndAssignments(t *testing.T) {
 	}
 	run("CREATE ROLE analysts", false)
 	run("CREATE ROLE renamer", false)
-	run("GRANT SHOW DATABASE ON DBMS TO analysts", false)
+	run("GRANT SHOW DATABASE ON DBMS TO `analysts`", false)
 	run("GRANT ROLE analysts TO alice", false)
-	run("GRANT RENAME ROLE ON DBMS TO renamer", false)
+	run("GRANT RENAME ROLE ON DBMS TO `renamer`", false)
 	if err := s.authorizeQuery(&connState{principal: "operator", roles: []string{"renamer"}}, "RENAME ROLE analysts TO analysts_v2"); err != nil {
 		t.Fatalf("RENAME ROLE privilege was not enforced: %v", err)
 	}
@@ -2494,7 +2494,7 @@ func TestRoleRenamePersistsPrivilegesAndAssignments(t *testing.T) {
 		t.Fatalf("role assignment after rename = %#v, exists=%v", alice.Roles, ok)
 	}
 	commands, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLE analysts_v2 PRIVILEGES AS COMMANDS", nil)
-	if err != nil || !handled || len(commands.Rows) != 1 || !strings.Contains(commands.Rows[0][0].(string), "TO analysts_v2") {
+	if err != nil || !handled || len(commands.Rows) != 1 || !strings.Contains(commands.Rows[0][0].(string), "TO `analysts_v2`") {
 		t.Fatalf("renamed role privileges = %#v handled=%v err=%v", commands, handled, err)
 	}
 	run("RENAME ROLE missing IF EXISTS TO unused", false)
@@ -2621,16 +2621,16 @@ func TestPrivilegeAdministrationAndEnforcement(t *testing.T) {
 		"alice": {Password: "secret", Roles: []string{"reader"}},
 	})
 	admin := &connState{principal: "admin", roles: []string{"admin"}}
-	if _, handled, err := s.executeAdminQueryWithParams(admin, "DENY READ ON GRAPH * TO reader", nil); err != nil || !handled {
+	if _, handled, err := s.executeAdminQueryWithParams(admin, "DENY READ ON GRAPH * TO `reader`", nil); err != nil || !handled {
 		t.Fatalf("DENY privilege: handled=%v err=%v", handled, err)
 	}
 	if err := s.authorizeQuery(&connState{principal: "alice", roles: []string{"reader"}}, "MATCH (n) RETURN n.secret"); err != nil {
 		t.Fatalf("DENY READ should mask the property rather than reject the query: %v", err)
 	}
-	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT READ ON GRAPH * TO reader", nil); err != nil || !handled {
+	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT READ ON GRAPH * TO `reader`", nil); err != nil || !handled {
 		t.Fatalf("GRANT privilege: handled=%v err=%v", handled, err)
 	}
-	if _, handled, err := s.executeAdminQueryWithParams(admin, "REVOKE DENY READ ON GRAPH * FROM reader", nil); err != nil || !handled {
+	if _, handled, err := s.executeAdminQueryWithParams(admin, "REVOKE DENY READ ON GRAPH * FROM `reader`", nil); err != nil || !handled {
 		t.Fatalf("REVOKE DENY privilege: handled=%v err=%v", handled, err)
 	}
 	if err := s.authorizeQuery(&connState{principal: "alice", roles: []string{"reader"}}, "MATCH (n) RETURN n.secret"); err != nil {
@@ -2719,8 +2719,8 @@ func TestPrivilegeAdministrationAndEnforcement(t *testing.T) {
 	readerCommand, editorCommand := false, false
 	for _, row := range multipleRoleCommands.Rows {
 		command := row[0].(string)
-		readerCommand = readerCommand || strings.HasSuffix(command, " TO reader")
-		editorCommand = editorCommand || strings.HasSuffix(command, " TO editor")
+		readerCommand = readerCommand || strings.HasSuffix(command, " TO `reader`")
+		editorCommand = editorCommand || strings.HasSuffix(command, " TO `editor`")
 	}
 	if !readerCommand || !editorCommand {
 		t.Fatalf("SHOW ROLES privileges command output omitted a requested role: %#v", multipleRoleCommands.Rows)

@@ -1824,20 +1824,20 @@ func TestGraphPrivilegePatternSelectorsRejectWriteActions(t *testing.T) {
 	}
 	admin := &connState{principal: "root", roles: []string{"admin"}}
 	for _, query := range []string{
-		"GRANT CREATE ON GRAPH neo4j FOR (n:Person) TO reader",
-		"DENY DELETE ON GRAPH neo4j FOR (n:Person) TO reader",
-		"GRANT MERGE ON GRAPH neo4j FOR (n:Person) TO reader",
-		"GRANT SET LABEL Person ON GRAPH neo4j FOR (n:Person) TO reader",
-		"GRANT SET PROPERTY {name} ON GRAPH neo4j FOR (n:Person) TO reader",
-		"GRANT REMOVE LABEL Person ON GRAPH neo4j FOR (n:Person) TO reader",
-		"GRANT REMOVE PROPERTY {name} ON GRAPH neo4j FOR (n:Person) TO reader",
-		"GRANT WRITE ON GRAPH neo4j FOR (n:Person) TO reader",
-		"GRANT CREATE ON GRAPH neo4j FOR ()-[r:KNOWS]->() TO reader",
-		"GRANT DELETE ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO reader",
-		"GRANT WRITE ON GRAPH neo4j NODES Person TO reader",
-		"GRANT ALL GRAPH PRIVILEGES ON GRAPH neo4j ELEMENTS * TO reader",
-		"GRANT TRAVERSE {name} ON GRAPH neo4j TO reader",
-		"GRANT CREATE {name} ON GRAPH neo4j TO reader",
+		"GRANT CREATE ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"DENY DELETE ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"GRANT MERGE ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"GRANT SET LABEL Person ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"GRANT SET PROPERTY {name} ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"GRANT REMOVE LABEL Person ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"GRANT REMOVE PROPERTY {name} ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"GRANT WRITE ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"GRANT CREATE ON GRAPH `neo4j` FOR ()-[r:KNOWS]->() TO `reader`",
+		"GRANT DELETE ON GRAPH `neo4j` FOR ()-[r:KNOWS]-() TO `reader`",
+		"GRANT WRITE ON GRAPH `neo4j` NODES Person TO `reader`",
+		"GRANT ALL GRAPH PRIVILEGES ON GRAPH `neo4j` ELEMENTS * TO `reader`",
+		"GRANT TRAVERSE {name} ON GRAPH `neo4j` TO `reader`",
+		"GRANT CREATE {name} ON GRAPH `neo4j` TO `reader`",
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, query, nil); err == nil || !handled {
 			t.Errorf("write privilege accepted an unsupported FOR pattern selector %q: handled=%v err=%v", query, handled, err)
@@ -1848,12 +1848,12 @@ func TestGraphPrivilegePatternSelectorsRejectWriteActions(t *testing.T) {
 	}
 
 	for _, query := range []string{
-		"GRANT MATCH ON GRAPH neo4j FOR (n:Person) TO reader",
-		"GRANT TRAVERSE ON GRAPH neo4j FOR ()-[r:KNOWS]->() TO reader",
-		"GRANT CREATE ON GRAPH neo4j NODES Person TO reader",
-		"GRANT READ {name} ON GRAPH neo4j NODES Person TO reader",
-		"GRANT SET LABEL Person ON GRAPH neo4j TO reader",
-		"GRANT REMOVE LABEL Private ON GRAPH neo4j TO reader",
+		"GRANT MATCH ON GRAPH `neo4j` FOR (n:Person) TO `reader`",
+		"GRANT TRAVERSE ON GRAPH `neo4j` FOR ()-[r:KNOWS]->() TO `reader`",
+		"GRANT CREATE ON GRAPH `neo4j` NODES Person TO `reader`",
+		"GRANT READ {name} ON GRAPH `neo4j` NODES Person TO `reader`",
+		"GRANT SET LABEL Person ON GRAPH `neo4j` TO `reader`",
+		"GRANT REMOVE LABEL Private ON GRAPH `neo4j` TO `reader`",
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, query, nil); err != nil || !handled {
 			t.Errorf("read privilege rejected a valid FOR pattern selector %q: handled=%v err=%v", query, handled, err)
@@ -1871,7 +1871,7 @@ func TestGraphPrivilegePatternSelectorsRejectWriteActions(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("show canonical label privilege commands: handled=%v err=%v", handled, err)
 	}
-	for _, want := range []string{"GRANT SET LABEL Person ON GRAPH neo4j TO reader", "GRANT REMOVE LABEL Private ON GRAPH neo4j TO reader"} {
+	for _, want := range []string{"GRANT SET LABEL Person ON GRAPH `neo4j` TO `reader`", "GRANT REMOVE LABEL Private ON GRAPH `neo4j` TO `reader`"} {
 		found := false
 		for _, row := range shown.Rows {
 			found = found || len(row) > 0 && row[0] == want
@@ -2742,10 +2742,10 @@ func TestDatabaseAndGraphPrivilegesResolveLocalAliases(t *testing.T) {
 	seenDatabase, seenGraph := false, false
 	for _, row := range commands.Rows {
 		command := row[0].(string)
-		if command == `GRANT ACCESS ON DATABASE analytics TO alias_scoped` {
+		if command == "GRANT ACCESS ON DATABASE `analytics` TO `alias_scoped`" {
 			seenDatabase = true
 		}
-		if command == `GRANT TRAVERSE ON GRAPH analytics NODE Person TO alias_scoped` {
+		if command == "GRANT TRAVERSE ON GRAPH `analytics` NODE Person TO `alias_scoped`" {
 			seenGraph = true
 		}
 	}
@@ -2773,7 +2773,7 @@ func TestPluralDatabasePrivilegeSelectorsDeduplicateLocalAliasTargets(t *testing
 	admin := &connState{principal: "admin", roles: []string{"admin"}}
 	for _, command := range []string{
 		"CREATE ROLE alias_scoped",
-		"GRANT ACCESS ON DATABASES reports, analytics TO alias_scoped",
+		"GRANT ACCESS ON DATABASES reports, analytics TO `alias_scoped`",
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, command, nil); err != nil || !handled {
 			t.Fatalf("admin command %q handled=%v err=%v", command, handled, err)
@@ -2788,11 +2788,11 @@ func TestPluralDatabasePrivilegeSelectorsDeduplicateLocalAliasTargets(t *testing
 		t.Fatalf("canonical target access = granted:%v denied:%v", granted, denied)
 	}
 	shown := server.showPrivileges("alias_scoped", true)
-	if shown.RowCount() != 1 || shown.Rows[0][0] != "GRANT ACCESS ON DATABASE analytics TO alias_scoped" {
+	if shown.RowCount() != 1 || shown.Rows[0][0] != "GRANT ACCESS ON DATABASE `analytics` TO `alias_scoped`" {
 		t.Fatalf("canonical plural-alias privilege command = %#v", shown.Rows)
 	}
 	if _, handled, err := server.executeAdminQueryWithParams(admin,
-		"REVOKE GRANT ACCESS ON DATABASES reports, analytics FROM alias_scoped", nil); err != nil || !handled {
+		"REVOKE GRANT ACCESS ON DATABASES reports, analytics FROM `alias_scoped`", nil); err != nil || !handled {
 		t.Fatalf("revoke canonical duplicate selectors handled=%v err=%v", handled, err)
 	}
 	if len(server.rolePrivileges["alias_scoped"]) != 0 {
@@ -3439,7 +3439,7 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 			rolePrivileges: map[string][]Privilege{"schema_writer": {}},
 		}
 		admin := &connState{principal: "admin", roles: []string{"admin"}}
-		query := "GRANT " + test.spelling + " ON DATABASE neo4j TO schema_writer"
+		query := "GRANT " + test.spelling + " ON DATABASE `neo4j` TO `schema_writer`"
 		if _, handled, err := server.executeAdminQueryWithParams(admin, query, nil); err != nil || !handled {
 			t.Fatalf("%s was not accepted: handled=%v err=%v", query, handled, err)
 		}
@@ -3466,15 +3466,15 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 		privilege Privilege
 		contains  string
 	}{
-		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}}, "ON GRAPH neo4j NODE Person"},
-		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}}, "ON GRAPH neo4j RELATIONSHIP KNOWS"},
-		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "neo4j", EntityKind: "ELEMENT", Elements: []string{"Person"}}, "ON GRAPH neo4j ELEMENT Person"},
+		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}}, "ON GRAPH `neo4j` NODE Person"},
+		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}}, "ON GRAPH `neo4j` RELATIONSHIP KNOWS"},
+		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "neo4j", EntityKind: "ELEMENT", Elements: []string{"Person"}}, "ON GRAPH `neo4j` ELEMENT Person"},
 		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", Properties: []string{"emailAddress"}}, "{emailAddress}"},
 		{Privilege{Effect: "DENY", Action: "SHOW TRANSACTION", Scope: "DATABASE", Graph: "HOME", Users: []string{"Alice"}}, "ON HOME DATABASE"},
 		{Privilege{Effect: "GRANT", Action: "SHOW USER", Scope: "DBMS"}, "ON DBMS"},
 		{Privilege{Effect: "GRANT", Action: "TRAVERSE", Scope: "GRAPH", Graph: "HOME"}, "ON HOME GRAPH"},
-		{Privilege{Effect: "GRANT", Action: "CREATE DATABASE", Scope: "DATABASE", Graph: "analytics"}, "ON DATABASE analytics"},
-		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", EntityKind: "UNKNOWN"}, "ON GRAPH neo4j"},
+		{Privilege{Effect: "GRANT", Action: "CREATE DATABASE", Scope: "DATABASE", Graph: "analytics"}, "ON DATABASE `analytics`"},
+		{Privilege{Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", EntityKind: "UNKNOWN"}, "ON GRAPH `neo4j`"},
 	} {
 		if rendered := privilegeCommand("reader", tc.privilege); !strings.Contains(rendered, tc.contains) {
 			t.Errorf("privilegeCommand = %q, want substring %q", rendered, tc.contains)

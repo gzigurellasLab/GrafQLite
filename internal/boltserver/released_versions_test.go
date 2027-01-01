@@ -30,7 +30,7 @@ func TestServerDirectoryOfReleasedVersion(t *testing.T) {
 		{"neo4j", "films", "MATCH (n:Movie) RETURN n.title", "[[Alien]]"},
 		{"neo4j", "system", "SHOW ALIASES FOR DATABASE YIELD name, database", "[[films movies]]"},
 		{"neo4j", "system", "SHOW USERS YIELD user, roles, home ORDER BY user", "[[ada [watcher] movies] [neo4j [admin] <nil>]]"},
-		{"neo4j", "system", "SHOW ROLE watcher PRIVILEGES AS COMMANDS YIELD command ORDER BY command", "[[GRANT ACCESS ON DATABASE movies TO watcher] [GRANT MATCH {*} ON GRAPH movies NODE Movie TO watcher]]"},
+		{"neo4j", "system", "SHOW ROLE watcher PRIVILEGES AS COMMANDS YIELD command ORDER BY command", "[[GRANT ACCESS ON DATABASE `movies` TO `watcher`] [GRANT MATCH {*} ON GRAPH `movies` NODE Movie TO `watcher`]]"},
 		{"ada", "", "MATCH (n:Movie) RETURN n.title", "[[Alien]]"},
 	} {
 		session := login(test.user).NewSession(neo4j.SessionConfig{DatabaseName: test.database})
