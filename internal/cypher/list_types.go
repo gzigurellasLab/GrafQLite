@@ -14,11 +14,15 @@ func checkIndexTypes(s *semScope, expression IndexExpr) error {
 		return nil
 	}
 	_, isParameter := expression.Target.(ParamExpr)
-	if isParameter && index == "STRING" {
+	_, byParameter := expression.Index.(ParamExpr)
+	if isParameter && index == "STRING" && !byParameter {
 		return checkStaticType(s, expression.Target, propertyOwners...)
 	}
 	if _, nested := expression.Target.(IndexExpr); nested && target == typeOfProperty {
 		target = "" // n['a']['b'] is valid in Neo4j, but not n.a['b']
+	}
+	if target == "" {
+		return nil
 	}
 	isList, isMap := acceptsStaticType("LIST<ANY>", target), acceptsStaticType("MAP", target)
 	switch {
@@ -36,8 +40,11 @@ func checkIndexTypes(s *semScope, expression IndexExpr) error {
 		return nil // the component of a temporal value, as in Neo4j 5.26
 	}
 	accepted := []string{"LIST<ANY>"}
-	if index == "STRING" {
-		accepted = []string{"MAP", "NODE", "RELATIONSHIP"}
+	switch maps := []string{"MAP", "NODE", "RELATIONSHIP"}; {
+	case index == "STRING", byParameter && !isParameter:
+		accepted = maps
+	case byParameter && index != "INTEGER":
+		accepted = append(maps, accepted...)
 	}
 	return s.typeMismatch(expression.Target, roleOf(expression.Target), accepted, target)
 }

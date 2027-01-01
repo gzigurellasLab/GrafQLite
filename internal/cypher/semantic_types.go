@@ -203,10 +203,11 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 }
 
 // parameterType returns the type that Neo4j knows of a parameter before the
-// query runs. It is unknown for null, a FLOAT, bytes, a vector and a UUID. A map
+// query runs. Of the lists, it only knows
+// those of STRINGs. It is unknown for null, a FLOAT, bytes, a vector and a UUID. A map
 // can stand for a node or relationship.
 func parameterType(value any) string {
-	switch value.(type) {
+	switch value := value.(type) {
 	case bool:
 		return "BOOLEAN"
 	case int64:
@@ -214,6 +215,9 @@ func parameterType(value any) string {
 	case string:
 		return "STRING"
 	case []any:
+		if len(value) != 0 && !slices.ContainsFunc(value, isNotText) {
+			return "LIST<STRING>"
+		}
 		return "LIST<ANY>"
 	case map[string]any:
 		return "MAP | NODE | RELATIONSHIP"
@@ -231,10 +235,18 @@ func parameterType(value any) string {
 	return ""
 }
 
+func isNotText(value any) bool {
+	_, isText := value.(string)
+	return !isText
+}
+
 // parameterTypeName returns the name of the same type in errors.
 func parameterTypeName(value any) string {
 	switch value.(type) {
 	case []any:
+		if parameterType(value) == "LIST<STRING>" {
+			return "List<String>"
+		}
 		return "List<T>"
 	case map[string]any:
 		return "Map, Node or Relationship"
