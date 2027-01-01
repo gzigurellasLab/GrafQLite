@@ -3621,8 +3621,7 @@ func TestShowSupportedPrivilegesAndProjection(t *testing.T) {
 	listedActions := map[string]bool{}
 	descriptions := map[string]string{}
 	databaseNamePrivileges := map[string]bool{
-		"create new label": false, "create new type": false,
-		"create new name": false, "create new property name": false,
+		"create new node labels": false, "create new relationship types": false, "create new property names": false,
 	}
 	databaseManagementPrivileges := map[string]bool{
 		"alter database": false, "set database access": false,
@@ -3641,7 +3640,7 @@ func TestShowSupportedPrivilegesAndProjection(t *testing.T) {
 			scopes, ok := row[3].([]any)
 			hasGraphSelector = ok && reflect.DeepEqual(scopes, []any{"elements", "nodes", "pattern", "relationships"})
 		}
-		if row[0] == "show transaction" && row[1] == "username" && row[2] == "database" {
+		if row[0] == "show transactions" && row[1] == "username" && row[2] == "database" {
 			hasTransactionQualifier = true
 		}
 		if row[0] == "database management" && row[2] == "dbms" && row[3] == nil {
@@ -3696,7 +3695,7 @@ func TestShowSupportedPrivilegesAndProjection(t *testing.T) {
 		}
 	}
 	for _, action := range []string{
-		"create new label", "create new type", "create new property name", "create new name",
+		"create new node labels", "create new relationship types", "create new property names",
 		"create auth rule", "alter auth rule", "drop auth rule", "rename auth rule", "show auth rule",
 		"auth rule management", "impersonate", "set user metadata", "show user metadata", "user metadata management", "composite database management", "alias management", "show database",
 	} {
@@ -3706,7 +3705,7 @@ func TestShowSupportedPrivilegesAndProjection(t *testing.T) {
 	}
 	for action, want := range map[string]string{
 		"all database privileges": "allows access, index, constraint, and name management for the specified database or remote database alias",
-		"show transaction":        "Allows listing transactions for the selected users in the selected database.",
+		"show transactions":       "allows listing transactions and queries for the specified users on the specified database",
 		"server management":       "enables the specified roles to show, enable, rename, alter, reallocate, deallocate, and drop servers",
 		"alias management":        "enables the specified roles to list, create, delete, and modify aliases",
 		"set database access":     "enables the specified roles to modify access to standard databases",

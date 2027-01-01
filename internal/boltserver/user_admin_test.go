@@ -2594,7 +2594,7 @@ func TestGranularAlterUserPrivilegesAreEnforcedByField(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("SHOW SUPPORTED PRIVILEGES handled=%v err=%v", handled, err)
 	}
-	wanted := map[string]bool{"set passwords": false, "set auth": false, "set user status": false, "set user home database": false}
+	wanted := map[string]bool{"set password": false, "set auth": false, "set user status": false, "set home database": false}
 	for _, row := range privileges.Rows {
 		if action, ok := row[0].(string); ok {
 			if _, exists := wanted[action]; exists {
