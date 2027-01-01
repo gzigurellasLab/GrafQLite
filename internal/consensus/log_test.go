@@ -104,7 +104,7 @@ func TestLogForgetsAppliedEntries(t *testing.T) {
 	for index := uint64(2); index < 200; index++ {
 		must(t, l.save(raft.Ready{HardState: voted(2, 1), Entries: []*raftpb.Entry{entry(index, 2, fmt.Sprintf("%0100d", index))}}))
 	}
-	must(t, l.compact(198, &raftpb.ConfState{Voters: []uint64{1, 2}}))
+	must(t, l.compact(198, 197, &raftpb.ConfState{Voters: []uint64{1, 2}}))
 	want := fmt.Sprintf("base 198/2 members [1 2] term 2 vote 1: 199/2=%0100d", 199)
 	l = wantLog(t, l, dir, want)
 	files, err := os.ReadDir(dir)
@@ -118,9 +118,12 @@ func TestLogForgetsAppliedEntries(t *testing.T) {
 	if size > 500 {
 		t.Errorf("the log has %d bytes after its entries are forgotten", size)
 	}
-	must(t, l.compact(198, &raftpb.ConfState{Voters: []uint64{1, 2}})) // nothing to do
+	must(t, l.compact(198, 197, &raftpb.ConfState{Voters: []uint64{1, 2}})) // nothing to do
 	must(t, l.save(raft.Ready{Entries: []*raftpb.Entry{entry(200, 2, "x")}}))
-	wantLog(t, l, dir, want+" 200/2=x")
+	l = wantLog(t, l, dir, want+" 200/2=x")
+	if l.needed != 197 {
+		t.Errorf("the database needs entry %d, want 197", l.needed)
+	}
 }
 
 func TestLogBeginsAgainWithTheStateOfTheLeader(t *testing.T) {
@@ -147,7 +150,7 @@ func TestLogAfterAnInterruptedWrite(t *testing.T) {
 	must(t, l.save(raft.Ready{HardState: voted(2, 3), Entries: []*raftpb.Entry{entry(2, 2, "a"), entry(3, 2, "b"), entry(4, 2, "c")}}))
 	before := described(t, l)
 	old := filesOf(t, dir)
-	must(t, l.compact(3, &raftpb.ConfState{Voters: []uint64{1, 2, 3}}))
+	must(t, l.compact(3, 3, &raftpb.ConfState{Voters: []uint64{1, 2, 3}}))
 	after := described(t, l)
 	for name, data := range filesOf(t, dir) {
 		for length := range len(data) + 1 {
