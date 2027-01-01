@@ -275,7 +275,7 @@ func (s *SingleFileStore) load() error {
 			if err != nil {
 				return fmt.Errorf("storage: decode replicated change: %w", err)
 			}
-			if err := s.applyChanges(s.g, index, changes); err != nil {
+			if _, err := s.applyChanges(s.g, index, changes); err != nil {
 				return fmt.Errorf("storage: replay replicated change: %w", err)
 			}
 		default:
@@ -787,7 +787,7 @@ func (s *SingleFileStore) PutMetadata(name string, value []byte) error {
 }
 
 func (s *SingleFileStore) encodeMetadata(entry MetadataEntry) change {
-	return change{singleMetadataKind, s.lsn, encodeSingleMetadata(entry.Name, entry.Value)}
+	return change{singleMetadataKind, s.lsn, encodeSingleMetadata(entry.Name, entry.Data)}
 }
 
 func (s *SingleFileStore) putMetadataLocked(name string, value []byte) error {

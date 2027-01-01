@@ -5,16 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // pendingSchemaName is the name of the entry that has the changes of
 // saveTogether while they are saved.
 const pendingSchemaName = "schema_changes.json"
 
-type schemaEntry struct {
-	Name string `json:"name"`
-	Data []byte `json:"data"` // nil if the entry does not exist
-}
+// schemaEntry has nil as its data if it does not exist.
+type schemaEntry = storage.MetadataEntry
 
 // collectedEntries is a store that only collects what is saved.
 type collectedEntries struct {
@@ -23,7 +23,7 @@ type collectedEntries struct {
 }
 
 func (c *collectedEntries) Save(name string, data []byte) error {
-	c.entries = append(c.entries, schemaEntry{name, data})
+	c.entries = append(c.entries, schemaEntry{Name: name, Data: data})
 	return nil
 }
 
@@ -40,13 +40,18 @@ func saveTogether(store schemaStore, save func(schemaStore) error) error {
 	case 1:
 		return store.Save(next.entries[0].Name, next.entries[0].Data)
 	}
+	if store, ok := store.(singleFileSchemaStore); ok {
+		if file, ok := store.store.(*storage.SingleFileStore); ok && file.Replicated() {
+			return file.PutMetadataTogether(next.entries)
+		}
+	}
 	previous := make([]schemaEntry, len(next.entries))
 	for i, entry := range next.entries {
 		data, err := store.Load(entry.Name)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		previous[i] = schemaEntry{entry.Name, data}
+		previous[i] = schemaEntry{Name: entry.Name, Data: data}
 	}
 	err := replaceEntries(store, next.entries)
 	if err == nil {

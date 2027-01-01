@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -119,6 +120,10 @@ type DB struct {
 	commitMu        sync.Mutex // held during a commit, after constraintsMu
 	writeLocks      *writeLocks
 	queryStatistics cypher.QueryStatistics // see db.stats.collect
+	mayWrite        func() error           // of a copy in a cluster
+	stopReplication context.CancelFunc
+	schemaReader    chan struct{}         // wakes readForeignSchema
+	schemaFailure   atomic.Pointer[error] // of readForeignSchema
 	planCacheMu     sync.RWMutex
 	explainedPlans  map[string]struct{}
 }
@@ -166,42 +171,7 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
-	constraints, err := loadConstraintsFrom(store)
-	if err != nil {
-		_ = ds.Close()
-		return nil, err
-	}
-	indexes, err := loadIndexesFrom(store)
-	if err != nil {
-		_ = ds.Close()
-		return nil, err
-	}
-	lookupIndexes, err := loadLookupIndexesFrom(store)
-	if err != nil {
-		_ = ds.Close()
-		return nil, err
-	}
-	fulltext, err := loadFulltextIndexesFrom(store)
-	if err != nil {
-		_ = ds.Close()
-		return nil, err
-	}
-	vector, err := loadVectorIndexesFrom(store)
-	if err != nil {
-		_ = ds.Close()
-		return nil, err
-	}
-	tokens, err := loadSchemaTokensFrom(store)
-	if err != nil {
-		_ = ds.Close()
-		return nil, err
-	}
-	graphType, err := loadGraphTypeFrom(store)
-	if err != nil {
-		_ = ds.Close()
-		return nil, err
-	}
-	migrations, err := loadAppliedMigrationsFrom(store)
+	schema, err := loadSchema(store)
 	if err != nil {
 		_ = ds.Close()
 		return nil, err
@@ -211,22 +181,15 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
-	catalog := graph.NewIndexCatalog()
-	catalog.SetPropertyIndexes(propertyIndexesForCatalog(indexes, constraints))
-	for _, index := range fulltext {
-		catalog.PutFulltext(index)
-	}
-	for _, index := range vector {
-		catalog.PutVector(index)
-	}
+	catalog := schema.catalog()
 	ds.Graph().SetIndexCatalog(catalog)
-	readOnly, err := loadReadOnlyFrom(store)
-	if err != nil {
-		_ = ds.Close()
-		return nil, err
+	database := &DB{
+		ds: ds, databaseName: cypher.DefaultDatabaseName, tokens: &tokenCatalog{store: store, tokens: schema.tokens},
+		catalog: catalog, schemaStore: store, info: info, started: time.Now(),
+		writeLocks: newWriteLocks(), explainedPlans: make(map[string]struct{}),
 	}
-	database := &DB{ds: ds, databaseName: cypher.DefaultDatabaseName, constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: &tokenCatalog{store: store, tokens: tokens}, catalog: catalog, graphType: graphType, migrations: migrations, schemaStore: store, info: info, started: time.Now(), writeLocks: newWriteLocks(), explainedPlans: make(map[string]struct{})}
-	database.readOnly.Store(readOnly)
+	database.setSchema(schema.schemaState)
+	database.readOnly.Store(schema.readOnly)
 	return database, nil
 }
 
@@ -420,7 +383,12 @@ func firstSchemaName(value any) any {
 }
 
 // Close releases the underlying store handle.
-func (d *DB) Close() error { return d.ds.Close() }
+func (d *DB) Close() error {
+	if d.stopReplication != nil {
+		d.stopReplication()
+	}
+	return d.ds.Close()
+}
 
 // CheckIntegrity validates the durable snapshot and WAL without changing the
 // live database state.
@@ -584,5 +552,11 @@ func (d *DB) ensureWritable() error {
 	if d.ReadOnly() {
 		return errReadOnly
 	}
-	return nil
+	if d.mayWrite == nil {
+		return nil
+	}
+	if failure := d.schemaFailure.Load(); failure != nil {
+		return *failure
+	}
+	return d.mayWrite()
 }

@@ -55,8 +55,11 @@ func (d *DB) locksOf(w writer, before, after *graph.Graph) []wantedLock {
 // publish commits the changes between before, the version lsn, and after. The
 // error is storage.ErrStale if the write has to run again.
 func (d *DB) publish(w *writer, lsn uint64, before, after *graph.Graph) error {
-	if d.ReadOnly() {
-		return d.ensureUnchanged(before, after)
+	if err := d.ensureWritable(); err != nil {
+		if len(storage.DiffGraphs(before, after)) == 0 {
+			return nil
+		}
+		return err
 	}
 	if !w.locks && d.writeLocks.idle() {
 		if done, err := d.publishLocked(w, lsn, before, after, nil); done {
@@ -73,11 +76,11 @@ func (d *DB) publish(w *writer, lsn uint64, before, after *graph.Graph) error {
 	return err
 }
 
-// ensureUnchanged returns an error if the database is read-only and a write has
+// ensureUnchanged returns an error if nobody may write here and a write has
 // changed the graph.
 func (d *DB) ensureUnchanged(before, after *graph.Graph) error {
-	if d.ReadOnly() && len(storage.DiffGraphs(before, after)) != 0 {
-		return errReadOnly
+	if err := d.ensureWritable(); err != nil && len(storage.DiffGraphs(before, after)) != 0 {
+		return err
 	}
 	return nil
 }
@@ -91,6 +94,9 @@ func (d *DB) publishLocked(w *writer, lsn uint64, before, after *graph.Graph, ga
 	d.commitMu.Lock()
 	defer d.commitMu.Unlock()
 	now, current := d.ds.Snapshot()
+	if d.changedElsewhere(lsn) {
+		return true, storage.ErrStale
+	}
 	old := now != lsn && !sameVersion(before, current)
 	if !w.locks && (old || !d.writeLocks.idle()) {
 		return false, nil
@@ -280,6 +286,9 @@ func (d *DB) lockStatement(txn *WorkingTxn, w writer, start *graph.Graph) (stale
 		return false, err
 	}
 	now, current := d.committed()
+	if d.changedElsewhere(txn.BaseLSN) {
+		return true, nil
+	}
 	if now == txn.BaseLSN || len(gained) == 0 {
 		return false, nil
 	}
@@ -310,6 +319,9 @@ func (d *DB) refresh(txn *WorkingTxn) error {
 	}
 	if _, found := txn.Work.NodeWithRelationships(); found {
 		return nil // the transaction still has to delete the relationships
+	}
+	if d.changedElsewhere(txn.BaseLSN) && len(storage.DiffGraphs(txn.Before, txn.Work)) != 0 {
+		return errLeaderChanged
 	}
 	rebased, err := storage.Rebase(current, txn.Before, txn.Work)
 	if err != nil {

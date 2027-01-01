@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ const (
 type replication struct {
 	marked  bool // the header says that a cluster writes the file
 	propose func(command []byte) (any, error)
-	changed func()
+	changed func(Foreign)
 
 	writing sync.Mutex // one command at a time
 
@@ -38,6 +39,7 @@ type replication struct {
 	applied uint64 // the command of the last copied state
 	waiting []byte // the command that a write of this store waits for
 	answer  bool   // its command is applied
+	foreign uint64 // the version of the graph that the last other store made
 	schema  uint64 // the last command of another store that changed metadata
 	read    uint64 // the last one that the database has read
 }
@@ -49,17 +51,24 @@ type change struct {
 	payload []byte
 }
 
+// Foreign is what another store has changed.
+type Foreign struct {
+	Mutations []Mutation
+	Metadata  bool
+	State     bool // the whole file is new
+}
+
 // MetadataEntry is a named value of a file. A nil value takes it out.
 type MetadataEntry struct {
-	Name  string
-	Value []byte
+	Name string `json:"name"`
+	Data []byte `json:"data"`
 }
 
 // ReplicateWith makes all writes go through a common log. The function propose
 // returns when this store has applied the command, with its result. The
-// function changed is called when another store has changed the metadata. It
-// must not wait for a write.
-func (s *SingleFileStore) ReplicateWith(propose func(command []byte) (any, error), changed func()) error {
+// function changed is called after a command of another store. It must not wait
+// for a write.
+func (s *SingleFileStore) ReplicateWith(propose func(command []byte) (any, error), changed func(Foreign)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.replication.propose = propose
@@ -89,13 +98,20 @@ func (s *SingleFileStore) ForgetReplication() error {
 	return s.checkpointLocked()
 }
 
-func (s *SingleFileStore) reportChange() {
+func (s *SingleFileStore) reportChange(foreign Foreign) {
 	s.mu.Lock()
 	changed := s.replication.changed
 	s.mu.Unlock()
 	if changed != nil {
-		changed()
+		changed(foreign)
 	}
+}
+
+// Replicated tells whether the file belongs to a cluster.
+func (s *SingleFileStore) Replicated() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.replication.marked
 }
 
 // loadReplication reads the numbers of the metadata.
@@ -116,6 +132,14 @@ func (s *SingleFileStore) Applied() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return max(s.replication.version, s.replication.applied)
+}
+
+// ForeignLSN returns the version of the graph after the last change by another
+// store. The locks of this one did not hold it off.
+func (s *SingleFileStore) ForeignLSN() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.replication.foreign
 }
 
 // SchemaVersion returns the number of the last change of the metadata by
@@ -144,7 +168,7 @@ func (s *SingleFileStore) PutMetadataTogether(entries []MetadataEntry) error {
 		return changes, nil
 	}, func() error {
 		for _, entry := range entries {
-			if err := s.putMetadataLocked(entry.Name, entry.Value); err != nil {
+			if err := s.putMetadataLocked(entry.Name, entry.Data); err != nil {
 				return err
 			}
 		}
@@ -187,7 +211,7 @@ func (s *SingleFileStore) write(encode func() ([]change, error), local func() er
 	}
 	s.mu.Unlock()
 	if missed {
-		s.reportChange()
+		s.reportChange(Foreign{Metadata: true})
 	}
 	return err
 }
@@ -210,7 +234,11 @@ func (s *SingleFileStore) encodeCommand(encode func() ([]change, error)) ([]byte
 	if size > s.maxBytes {
 		return nil, fmt.Errorf("storage: single-file database would be %d bytes; maximum is %d", size, s.maxBytes)
 	}
-	return encodeReplicated(s.replication.version, changes), nil
+	identity := make([]byte, commandIdentity)
+	if _, err := rand.Read(identity); err != nil {
+		return nil, fmt.Errorf("storage: name a command: %w", err)
+	}
+	return append(identity, encodeReplicated(s.replication.version, changes)...), nil
 }
 
 func (s *SingleFileStore) checkSize(c change) error {
@@ -220,8 +248,12 @@ func (s *SingleFileStore) checkSize(c change) error {
 	return nil
 }
 
-// A command begins with the version that it changes. In the file, it begins
-// with its own number instead.
+// commandIdentity is the number of random bytes at the start of a command. Two
+// stores can want the same change of the same version, and only one gets it.
+const commandIdentity = 16
+
+// After its identity, a command has the version that it changes. In the file,
+// it begins with its own number instead.
 func encodeReplicated(number uint64, changes []change) []byte {
 	data := binary.BigEndian.AppendUint64(nil, number)
 	for _, c := range changes {
@@ -258,29 +290,36 @@ func decodeReplicated(data []byte) (number uint64, changes []change, err error) 
 // same commands. Then the result is an error, which the writer gets. The other
 // error means that this store could not write.
 func (s *SingleFileStore) ApplyReplicated(index uint64, command []byte) (refused, err error) {
-	base, changes, err := decodeReplicated(command)
+	if len(command) < commandIdentity {
+		return nil, errors.New("storage: decode replicated change: the command is truncated")
+	}
+	base, changes, err := decodeReplicated(command[commandIdentity:])
 	if err != nil {
 		return nil, fmt.Errorf("storage: decode replicated change: %w", err)
 	}
 	s.mu.Lock()
 	own := s.replication.waiting != nil && bytes.Equal(s.replication.waiting, command)
-	refused, err = s.applyReplicated(index, base, changes)
-	foreign := false
-	if applied := refused == nil && err == nil; applied && own {
+	foreign, refused, err := s.applyReplicated(index, base, changes)
+	applied := refused == nil && err == nil
+	switch {
+	case applied && own:
 		s.replication.waiting, s.replication.answer = nil, true
-	} else if applied && slices.ContainsFunc(changes, func(c change) bool { return c.kind == singleMetadataKind }) {
-		s.replication.schema, foreign = index, true
+	case applied:
+		s.replication.foreign = s.lsn
+		if foreign.Metadata {
+			s.replication.schema = index
+		}
 	}
 	s.mu.Unlock()
-	if foreign {
-		s.reportChange()
+	if applied && !own {
+		s.reportChange(foreign)
 	}
 	return refused, err
 }
 
-func (s *SingleFileStore) applyReplicated(index, base uint64, changes []change) (refused, err error) {
+func (s *SingleFileStore) applyReplicated(index, base uint64, changes []change) (foreign Foreign, refused, err error) {
 	if base != s.replication.version {
-		return ErrStale, nil
+		return foreign, ErrStale, nil
 	}
 	old := s.copyOfContent()
 	defer func() {
@@ -290,19 +329,20 @@ func (s *SingleFileStore) applyReplicated(index, base uint64, changes []change) 
 		}
 	}()
 	next := graph.Clone(s.g)
-	if err := s.applyChanges(next, index, changes); err != nil {
-		return err, nil
+	foreign, err = s.applyChanges(next, index, changes)
+	if err != nil {
+		return foreign, err, nil
 	}
 	if err := s.appendLocked(encodeSingleFrame(singleReplicatedKind, s.lsn, encodeReplicated(index, changes))); err != nil {
-		return nil, err
+		return foreign, nil, err
 	}
 	next.Publish()
 	s.g = next
-	return nil, nil
+	return foreign, nil, nil
 }
 
 // applyChanges changes g and the rest of the store.
-func (s *SingleFileStore) applyChanges(g *graph.Graph, index uint64, changes []change) error {
+func (s *SingleFileStore) applyChanges(g *graph.Graph, index uint64, changes []change) (all Foreign, err error) {
 	for _, c := range changes {
 		var mutations []Mutation
 		var captured []byte
@@ -311,10 +351,10 @@ func (s *SingleFileStore) applyChanges(g *graph.Graph, index uint64, changes []c
 		case singleMetadataKind:
 			name, value, err := decodeSingleMetadata(c.payload)
 			if err != nil {
-				return err
+				return all, err
 			}
 			epoch := s.changeCaptureEpochLocked()
-			s.metadata[name] = value
+			s.metadata[name], all.Metadata = value, true
 			if name == changeCaptureModeMetadata && epoch != s.changeCaptureEpochLocked() {
 				s.changeBatches = nil
 			}
@@ -327,22 +367,23 @@ func (s *SingleFileStore) applyChanges(g *graph.Graph, index uint64, changes []c
 			err = fmt.Errorf("unknown kind of change %d", c.kind)
 		}
 		if err != nil {
-			return err
+			return all, err
 		}
 		if c.lsn != s.lsn+1 {
-			return ErrStale
+			return all, ErrStale
 		}
 		if err := ApplyMutations(g, mutations); err != nil {
-			return err
+			return all, err
 		}
 		s.lsn = c.lsn
+		all.Mutations = append(all.Mutations, mutations...)
 		if captured != nil {
 			s.changeBatches = append(s.changeBatches, ChangeBatch{LSN: c.lsn, Data: captured})
 		}
 	}
 	s.replication.version = index
 	s.metadata[versionMetadata] = binary.BigEndian.AppendUint64(nil, index)
-	return nil
+	return all, nil
 }
 
 func (s *SingleFileStore) copyOfContent() *fileContent {
@@ -369,6 +410,7 @@ func (s *SingleFileStore) RestoreState(index uint64, state []byte) error {
 	}
 	next.metadata[appliedMetadata] = binary.BigEndian.AppendUint64(nil, index)
 	s.mu.Lock()
+	next.graph.SetIndexCatalog(s.g.IndexCatalog())
 	s.replication.marked = true
 	if err := s.installLocked(next.encode(replicatedFlag)); err != nil {
 		s.mu.Unlock()
@@ -376,9 +418,9 @@ func (s *SingleFileStore) RestoreState(index uint64, state []byte) error {
 	}
 	s.g, s.lsn, s.metadata, s.changeBatches = next.graph, next.lsn, next.metadata, next.changeBatches
 	s.loadReplication()
-	s.replication.schema = index
+	s.replication.schema, s.replication.foreign = index, s.lsn
 	s.mu.Unlock()
-	s.reportChange()
+	s.reportChange(Foreign{Metadata: true, State: true})
 	return nil
 }
 
