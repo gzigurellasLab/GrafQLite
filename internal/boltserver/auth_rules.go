@@ -756,6 +756,7 @@ func containsStringExact(values []string, wanted string) bool {
 }
 
 var nativeUserTagsCallRE = regexp.MustCompile(`(?i)\babac\.native\.user_tags\s*\(\s*\)`)
+var pluginUserTagsCallRE = regexp.MustCompile(`(?i)\babac\.plugin\.user_tags\s*\(\s*\)`)
 var oidcUserAttributePrefixRE = regexp.MustCompile(`(?i)\babac\.oidc\.user_attribute\s*\(`)
 
 var authRuleFunctionAllowlist = map[string]bool{
@@ -791,6 +792,7 @@ func validateAuthRuleCondition(condition string) error {
 		return fmt.Errorf("CREATE AUTH RULE requires a condition")
 	}
 	withoutTags := replaceCypherCallsOutsideLiterals(condition, nativeUserTagsCallRE, func(string) string { return "[]" })
+	withoutTags = replaceCypherCallsOutsideLiterals(withoutTags, pluginUserTagsCallRE, func(string) string { return "[]" })
 	withoutAttributes, err := replaceOIDCUserAttributes(withoutTags, nil, true)
 	if err != nil {
 		return fmt.Errorf("invalid auth-rule OIDC attribute accessor: %w", err)
@@ -874,7 +876,12 @@ func authRuleMatchesUserWithProvidersAt(rule AuthRule, user User, providers map[
 		usesOIDC = true
 		return call
 	})
-	if usesNative && !providers["native"] || usesOIDC && !providers["oidc"] {
+	usesPlugin := false // there are no authorization plugins
+	replaceCypherCallsOutsideLiterals(rule.Condition, pluginUserTagsCallRE, func(call string) string {
+		usesPlugin = true
+		return call
+	})
+	if usesPlugin || usesNative && !providers["native"] || usesOIDC && !providers["oidc"] {
 		return false
 	}
 	return authRuleMatchesContextAt(rule, user.Tags, user.OIDCClaims, transactionTime)

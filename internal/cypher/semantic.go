@@ -139,7 +139,7 @@ func buildKnownFunctionSet() map[string]bool {
 	for _, name := range []string{
 		"date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate",
 		"timestamp", "allreduce", "__stringinterpolate",
-		"abac.native.user_tags", "abac.oidc.user_attribute",
+		"abac.native.user_tags", "abac.plugin.user_tags", "abac.oidc.user_attribute",
 	} {
 		m[name] = true
 	}

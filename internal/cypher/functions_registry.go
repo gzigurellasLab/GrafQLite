@@ -40,7 +40,7 @@ func RegisteredFunctions() []FunctionInfo {
 	for _, name := range []string{"all", "allReduce", "allShortestPaths", "any", "exists", "none", "reduce", "shortestPath", "single", "timestamp", "date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate"} {
 		addFunctionName(names, name)
 	}
-	for _, name := range []string{"uuid", "uuid.mostSignificantBits", "uuid.leastSignificantBits", "abac.native.user_tags", "abac.oidc.user_attribute"} {
+	for _, name := range []string{"uuid", "uuid.mostSignificantBits", "uuid.leastSignificantBits", "abac.native.user_tags", "abac.plugin.user_tags", "abac.oidc.user_attribute"} {
 		addFunctionName(names, name)
 	}
 	userFunctions := userFunctionInfo()
@@ -899,6 +899,9 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 	case "abac.native.user_tags":
 		description = "Returns the native user's tags in an authentication-rule condition."
 		signature, returnDescription = "abac.native.user_tags() :: LIST<STRING>", "LIST<STRING>"
+	case "abac.plugin.user_tags":
+		description = "Returns the list of user tags provided by all configured auth plugins."
+		signature, returnDescription = "abac.plugin.user_tags() :: LIST<STRING>", "LIST<STRING>"
 	case "abac.oidc.user_attribute":
 		description = "Returns an OIDC claim in an authentication-rule condition."
 		signature, returnDescription = "abac.oidc.user_attribute(claimKey :: STRING) :: ANY", "ANY"
