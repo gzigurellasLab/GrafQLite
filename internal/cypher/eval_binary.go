@@ -270,7 +270,7 @@ func compareResult(op string, l, r any) (any, error) {
 	eq := cmp == 0 && !isNanPair(l, r)
 	if eq && (op == "<" || op == ">") {
 		switch l.(type) {
-		case DurationValue, PointValue:
+		case DurationValue, PointValue, graph.Vector:
 			return nil, nil
 		}
 	}
