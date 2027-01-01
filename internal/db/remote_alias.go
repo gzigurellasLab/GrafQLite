@@ -404,7 +404,7 @@ func (m *Manager) CreateRemoteAliasWithOptions(alias, database, uri, username, p
 		if m.composites[alias] {
 			return fmt.Errorf("database alias %q conflicts with a composite database", alias)
 		}
-		if _, exists := m.dbs[alias]; exists {
+		if m.isStandardLocked(alias) {
 			return fmt.Errorf("database alias %q conflicts with a database", alias)
 		}
 	}
@@ -446,7 +446,7 @@ func (m *Manager) CreateOrReplaceRemoteAliasWithOptions(alias, database, uri, us
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.compositeOfLocked(alias) == "" {
-		if _, exists := m.dbs[alias]; exists {
+		if m.isStandardLocked(alias) {
 			return fmt.Errorf("database alias %q conflicts with a database", alias)
 		}
 		if m.composites[alias] {

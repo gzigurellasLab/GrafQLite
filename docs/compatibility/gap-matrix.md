@@ -5894,7 +5894,7 @@ offline catalog. Database lifecycle DDL now accepts `WAIT`, `WAIT n` with
 optional second units, and `NOWAIT` for create/drop standard and composite
 databases, start/stop, and supported ALTER DATABASE changes. A command whose
 database is missing or exists already fails at once with the code, status and
-text of Neo4j (`TestErrorsOfDatabaseCommands`,
+text of Neo4j (`TestErrorsOfDatabaseCommands`, `TestErrorsOfAliasCommands`,
 `TestDatabaseCommandsAfterPendingOnes`). Bolt lifecycle
 commands without a suffix and explicit `NOWAIT` are enqueued asynchronously
 in request order. When no other command is waiting, they return after at most one

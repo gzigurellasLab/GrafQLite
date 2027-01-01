@@ -16,12 +16,6 @@ func (s *Server) executeAliasCommand(command *cypher.AliasCommand, params cypher
 	if err != nil {
 		return err
 	}
-	if command.Verb == "DROP" {
-		if command.Conditional && !s.manager.IsAlias(name) {
-			return nil
-		}
-		return s.manager.DropAlias(name)
-	}
 	texts := make([]*string, 4)
 	for i, text := range []*cypher.CommandText{command.Target, command.URL, command.User, command.Password} {
 		if text != nil {
@@ -33,6 +27,19 @@ func (s *Server) executeAliasCommand(command *cypher.AliasCommand, params cypher
 		}
 	}
 	target, url, user, password := texts[0], texts[1], texts[2], texts[3]
+	var local *string
+	if target != nil && url == nil && (command.Verb == "CREATE" || !s.manager.IsRemoteAlias(name)) {
+		if !s.manager.Exists(*target) && s.manager.HasDatabase(*target) {
+			*target = s.manager.CanonicalName(*target) // the other name of the default database
+		}
+		local = target
+	}
+	if done, err := checkAlias(command, name, local, s.kindOfName); done || err != nil {
+		return err
+	}
+	if command.Verb == "DROP" {
+		return s.manager.DropAlias(name)
+	}
 	driver, err := command.Driver(params)
 	if err == nil {
 		driver, err = aliasDriver(driver)
@@ -45,13 +52,7 @@ func (s *Server) executeAliasCommand(command *cypher.AliasCommand, params cypher
 		return err
 	}
 	if command.Verb == "ALTER" {
-		if command.Conditional && !s.manager.IsAlias(name) {
-			return nil
-		}
 		return s.manager.AlterAlias(name, target, url, user, bytesOf(password), given(properties), given(driver), language(command.Language))
-	}
-	if command.Conditional && s.manager.IsAlias(name) {
-		return nil
 	}
 	if url == nil {
 		if command.Replace {
