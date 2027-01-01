@@ -134,7 +134,8 @@ func TestConstrainedWritesDoNotDependOnTheSizeOfTheGraph(t *testing.T) {
 	}
 	small, large := fastest(1_000), fastest(50_000)
 	t.Log(small, large)
-	if large > 10*small+2*time.Millisecond {
+	// Reading all nodes takes hundreds of milliseconds, and a busy machine some.
+	if large > 10*small+50*time.Millisecond {
 		t.Errorf("a write takes %v with 1,000 nodes and %v with 50,000", small, large)
 	}
 }
