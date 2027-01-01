@@ -488,8 +488,7 @@ func plannerOptionalHashJoinQuantifiedPattern(match MatchClause, pattern Pattern
 	prefix := *pattern.Prefix
 	if prefix.Prefix != nil || prefix.Quantified != nil || prefix.Where != nil ||
 		prefix.PathVar != "" || !optionalHashJoinPathModeSupported(prefix.PathMode, match.RepeatableElements) ||
-		prefix.PathSelector != pattern.PathSelector || prefix.PathSelectorCount != pattern.PathSelectorCount ||
-		!sameOptionalHashJoinSelectorExpression(prefix.PathSelectorCountExpr, pattern.PathSelectorCountExpr) ||
+		prefix.PathSelector != "" || prefix.PathSelectorCount != 0 || prefix.PathSelectorCountExpr != nil ||
 		prefix.SubpathVar != "" || len(prefix.Elements) == 0 || len(prefix.Elements)%2 == 0 {
 		return Pattern{}, nil, false
 	}
@@ -602,13 +601,6 @@ func plannerOptionalHashJoinQuantifiedPattern(match MatchClause, pattern Pattern
 		}
 	}
 	return Pattern{}, nil, false
-}
-
-func sameOptionalHashJoinSelectorExpression(left, right Expr) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	return exprText(left) == exprText(right)
 }
 
 func optionalHashJoinLabelExpressionSupported(expression *LabelExpr) bool {

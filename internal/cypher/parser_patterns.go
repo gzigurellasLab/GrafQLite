@@ -244,8 +244,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 				if err != nil {
 					return pat, err
 				}
-				prefix := pat
-				prefix.PathVar = ""
+				prefix := pat.asPart()
 				quantified.Prefix = &prefix
 				quantified.PathVar = pat.PathVar
 				quantified.PathMode = pat.PathMode
@@ -398,8 +397,7 @@ func (p *parser) parseFollowingQuantifiedPathPatterns(pattern Pattern) (Pattern,
 			if err != nil {
 				return Pattern{}, err
 			}
-			prefix := pattern
-			prefix.PathVar = ""
+			prefix := pattern.asPart()
 			next.Prefix = &prefix
 			next.PathVar = pathVar
 			next.PathMode = pathMode
@@ -431,8 +429,7 @@ func (p *parser) parseFollowingQuantifiedPathPatterns(pattern Pattern) (Pattern,
 			}
 			suffix.Elements = append(suffix.Elements, relationship, nextNode)
 		}
-		prefix := pattern
-		prefix.PathVar = ""
+		prefix := pattern.asPart()
 		pattern = Pattern{Prefix: &prefix, Elements: suffix.Elements, PathVar: pathVar, PathMode: pathMode, PathSelector: pathSelector, PathSelectorCount: pathSelectorCount, PathSelectorCountExpr: pathSelectorCountExpr}
 	}
 	return pattern, nil
