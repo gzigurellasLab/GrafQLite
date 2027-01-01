@@ -3130,7 +3130,7 @@ func TestBoltRangeIndexOrderPlanAndProfile(t *testing.T) {
 	}
 	productPlan := productExplainSummary.Plan()
 	if productPlan == nil || boltPlanContainsOperator(productPlan, "Sort") ||
-		!boltPlanContainsOperator(productPlan, "NodeIndexSeek") || !boltPlanContainsOperator(productPlan, "NodeByLabelScan") {
+		!boltPlanContainsOperator(productPlan, "NodeByLabelScan") {
 		t.Fatalf("Bolt EXPLAIN did not preserve index order through disconnected product: %#v", productPlan)
 	}
 	productProfile, err := session.Run(`PROFILE `+productQuery, nil)
@@ -3154,6 +3154,9 @@ func TestBoltRangeIndexOrderPlanAndProfile(t *testing.T) {
 		3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
 	}; !reflect.DeepEqual(productAges, want) || productSummary.Profile() == nil ||
 		boltProfileContainsOperator(productSummary.Profile(), "Sort") ||
+		// The driver shows the last operator below Apply twice, and not the first
+		// one, in the plan of EXPLAIN. In a profile it shows both.
+		!boltProfileContainsOperator(productSummary.Profile(), "NodeIndexSeek") ||
 		!boltProfileContainsOperator(productSummary.Profile(), "NodeByLabelScan") {
 		t.Fatalf("Bolt PROFILE disconnected product rows/order or plan = %v / %#v", productAges, productSummary.Profile())
 	}
