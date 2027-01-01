@@ -115,3 +115,45 @@ func TestRemoteAliasOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestShowAliases(t *testing.T) {
+	server, run := aliasServer(t)
+	for _, query := range []string{
+		"CREATE COMPOSITE DATABASE garden",
+		"CREATE ALIAS `garden.red flowers` FOR DATABASE movies",
+		"CREATE ALIAS `a-b` FOR DATABASE other PROPERTIES {x: 1}",
+		"CREATE ALIAS stored FOR DATABASE x AT 'neo4j+s://host:7687' USER ann PASSWORD 'password' DEFAULT LANGUAGE CYPHER 25",
+		"CREATE ALIAS oidc FOR DATABASE x AT 'neo4j+s://host:7687' OIDC CREDENTIAL FORWARDING",
+	} {
+		if err := run(query, nil); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	all := "[[a-b <nil> other local <nil> <nil> <nil>]" +
+		" [garden.red flowers garden movies local <nil> <nil> <nil>]" +
+		" [oidc <nil> x remote neo4j+s://host:7687 OIDC CREDENTIAL FORWARDING <nil>]" +
+		" [stored <nil> x remote neo4j+s://host:7687 STORED NATIVE CREDENTIALS ann]]"
+	for query, want := range map[string]string{
+		"SHOW ALIASES FOR DATABASE":                                       all,
+		"SHOW ALIAS FOR DATABASES;":                                       all,
+		"SHOW ALIASES":                                                    all,
+		"SHOW ALIAS `A-b` FOR DATABASE":                                   "[[a-b <nil> other local <nil> <nil> <nil>]]",
+		"SHOW ALIAS $name FOR DATABASE YIELD name, composite":             "[[garden.red flowers garden]]",
+		"SHOW ALIASES FOR DATABASE WHERE composite = 'garden'":            "[[garden.red flowers garden movies local <nil> <nil> <nil>]]",
+		"SHOW ALIAS `a-b` FOR DATABASE YIELD name, properties":            "[[a-b map[x:1]]]",
+		"SHOW ALIAS stored FOR DATABASE\nYIELD *\nRETURN defaultLanguage": "[[CYPHER 25]]",
+		"SHOW ALIAS missing FOR DATABASE":                                 "[]",
+	} {
+		result, _, err := server.executeAdminQueryWithParams(nil, query, cypher.Params{"name": "garden.red flowers"})
+		if err != nil {
+			t.Errorf("%s: %v", query, err)
+		} else if got := fmt.Sprint(result.Rows); got != want {
+			t.Errorf("%s: %s\nwant %s", query, got, want)
+		}
+	}
+	for _, query := range []string{"SHOW ALIASES FOR DATABASE WHERE properties.x = 1", "SHOW ALIAS a FOR DATABASE b"} {
+		if run(query, nil) == nil {
+			t.Errorf("%s was accepted", query)
+		}
+	}
+}

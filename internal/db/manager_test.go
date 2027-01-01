@@ -1763,7 +1763,7 @@ func TestCompositeGraphPropertiesByNamePersistAndRespectVisibility(t *testing.T)
 		t.Fatalf("invisible graph properties = %#v, err=%v; want null", missing, err)
 	}
 	shown := manager.ShowAliases()
-	if shown.RowCount() != 1 || !reflect.DeepEqual(shown.Rows[0][6], properties) {
+	if shown.RowCount() != 1 || !reflect.DeepEqual(shown.Rows[0][9], properties) {
 		t.Fatalf("SHOW ALIASES properties = %#v", shown.Rows)
 	}
 	if err := manager.Close(); err != nil {
@@ -1865,8 +1865,8 @@ func TestManagerAlterLocalAndCompositeAliasesPersists(t *testing.T) {
 		t.Fatalf("SHOW ALIASES = %#v", shown.Rows)
 	}
 	for _, row := range shown.Rows {
-		if row[0] == "reports" && !reflect.DeepEqual(row[6], initialProperties) {
-			t.Fatalf("created local alias properties = %#v", row[6])
+		if row[0] == "reports" && !reflect.DeepEqual(row[9], initialProperties) {
+			t.Fatalf("created local alias properties = %#v", row[9])
 		}
 	}
 	if err := manager.Close(); err != nil {
@@ -1882,11 +1882,11 @@ func TestManagerAlterLocalAndCompositeAliasesPersists(t *testing.T) {
 	}
 	shown = manager.ShowAliases()
 	for _, row := range shown.Rows {
-		if row[0] == "reports" && !reflect.DeepEqual(row[6], initialProperties) {
-			t.Fatalf("local alias properties after reopen = %#v", row[6])
+		if row[0] == "reports" && !reflect.DeepEqual(row[9], initialProperties) {
+			t.Fatalf("local alias properties after reopen = %#v", row[9])
 		}
-		if row[0] == "federated.reports" && !reflect.DeepEqual(row[6], properties) {
-			t.Fatalf("composite alias properties after reopen = %#v", row[6])
+		if row[0] == "federated.reports" && !reflect.DeepEqual(row[9], properties) {
+			t.Fatalf("composite alias properties after reopen = %#v", row[9])
 		}
 	}
 	if err := manager.DropAlias("reports"); err != nil {

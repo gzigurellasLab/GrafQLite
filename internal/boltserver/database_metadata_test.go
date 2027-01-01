@@ -717,12 +717,12 @@ func TestAlterAliasSyntaxRoutesAndPersists(t *testing.T) {
 	}
 	remoteFound := false
 	for _, row := range shown.Rows {
-		if row[0] == "reports" && row[6].(map[string]any)["tag"] != "updated" {
-			t.Fatalf("local alias properties = %#v", row[6])
+		if row[0] == "reports" && row[9].(map[string]any)["tag"] != "updated" {
+			t.Fatalf("local alias properties = %#v", row[9])
 		}
 		if row[0] == "remote" {
-			driver, driverOK := row[5].(map[string]any)
-			remoteFound = row[3] == "bolt://127.0.0.1:17687" && row[4] == "bob" && driverOK && driver["connection_timeout"] == cypher.DurationValue{Seconds: 60} && driver["logging_level"] == "WARN" && row[6].(map[string]any)["region"] == "west" && row[7] == "CYPHER 5"
+			driver, driverOK := row[7].(map[string]any)
+			remoteFound = row[4] == "bolt://127.0.0.1:17687" && row[6] == "bob" && driverOK && driver["connection_timeout"] == cypher.DurationValue{Seconds: 60} && driver["logging_level"] == "WARN" && row[9].(map[string]any)["region"] == "west" && row[8] == "CYPHER 5"
 		}
 	}
 	if !remoteFound {
@@ -730,8 +730,8 @@ func TestAlterAliasSyntaxRoutesAndPersists(t *testing.T) {
 	}
 	for _, row := range shown.Rows {
 		if row[0] == "federated.reports" {
-			if got := row[6].(map[string]any)["version"]; got != int64(2) {
-				t.Fatalf("altered composite properties = %#v", row[6])
+			if got := row[9].(map[string]any)["version"]; got != int64(2) {
+				t.Fatalf("altered composite properties = %#v", row[9])
 			}
 		}
 	}
@@ -771,7 +771,7 @@ func TestQuotedAliasIdentifiersRoundTripThroughAdministration(t *testing.T) {
 		"remotearchive":               "remote target",
 	}
 	for _, row := range manager.ShowAliases().Rows {
-		name, databaseName := row[0].(string), row[1].(string)
+		name, databaseName := row[0].(string), row[2].(string)
 		if wantAliases[name] != databaseName {
 			t.Errorf("alias %q targets %q, want %q", name, databaseName, wantAliases[name])
 		}
@@ -2496,7 +2496,7 @@ func TestShowAliasForDatabaseSelectorsAndFilters(t *testing.T) {
 	}
 
 	selected, handled, err := server.executeAdminQuery(`SHOW ALIAS primary FOR DATABASE`)
-	if err != nil || !handled || selected.RowCount() != 1 || selected.Rows[0][0] != "primary" || selected.Rows[0][1] != "analytics" {
+	if err != nil || !handled || selected.RowCount() != 1 || selected.Rows[0][0] != "primary" || selected.Rows[0][2] != "analytics" {
 		t.Fatalf("named SHOW ALIAS = %#v handled=%v err=%v", selected, handled, err)
 	}
 	filtered, handled, err := server.executeAdminQuery(`SHOW ALIASES FOR DATABASES WHERE database = 'analytics' RETURN name, database`)

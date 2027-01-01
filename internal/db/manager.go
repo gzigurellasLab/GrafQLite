@@ -2695,7 +2695,7 @@ func (m *Manager) dumpRemoteDatabaseLocked(name string, primary ManagedServer) e
 
 // ShowAliases reports local aliases, including constituent aliases in composite databases.
 func (m *Manager) ShowAliases() *cypher.Result {
-	cols := []string{"name", "database", "location", "url", "user", "driver", "properties", "defaultLanguage"}
+	cols := []string{"name", "composite", "database", "location", "url", "credentials", "user", "driver", "defaultLanguage", "properties"}
 	res := &cypher.Result{Columns: cols}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -2711,13 +2711,17 @@ func (m *Manager) ShowAliases() *cypher.Result {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		target := m.aliases[name]
+		target, composite := m.aliases[name], nullableString(m.compositeOfLocked(name))
 		if remote, ok := m.remoteAliases[name]; ok {
 			language := any(nil)
 			if remote.DefaultLanguage != "" {
 				language = "CYPHER " + remote.DefaultLanguage
 			}
-			row := []any{name, remote.Database, "REMOTE", remote.URI, nullableString(remote.Username), remoteDriverDisplay(remote.Driver), cloneAliasProperties(remote.Properties), language}
+			credentials := "STORED NATIVE CREDENTIALS"
+			if remote.Username == "" {
+				credentials = "OIDC CREDENTIAL FORWARDING"
+			}
+			row := []any{name, composite, remote.Database, "remote", remote.URI, credentials, nullableString(remote.Username), remoteDriverDisplay(remote.Driver), language, cloneAliasProperties(remote.Properties)}
 			res.Rows = append(res.Rows, row)
 			res.RawRows = append(res.RawRows, row)
 			continue
@@ -2729,7 +2733,7 @@ func (m *Manager) ShowAliases() *cypher.Result {
 		if value, ok := m.compositeAliasProperties[name]; ok {
 			properties = cloneAliasProperties(value)
 		}
-		row := []any{name, target, "LOCAL", nil, nil, nil, properties, nil}
+		row := []any{name, composite, target, "local", nil, nil, nil, nil, nil, properties}
 		res.Rows = append(res.Rows, row)
 		res.RawRows = append(res.RawRows, row)
 	}

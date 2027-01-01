@@ -2,6 +2,8 @@ package boltserver
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
@@ -87,4 +89,32 @@ func bytesOf(text *string) *[]byte {
 	}
 	value := []byte(*text)
 	return &value
+}
+
+func (s *Server) showAliases(requester *connState, command *cypher.ShowAliasesCommand, params cypher.Params) (*cypher.Result, bool, error) {
+	if s.manager == nil {
+		return nil, true, fmt.Errorf("database administration requires a catalog server")
+	}
+	aliases := s.filterAliasTargetVisibility(requester, s.manager.ShowAliases())
+	if command.Name != nil {
+		name, err := command.Name.Value(params)
+		if err != nil {
+			return nil, true, err
+		}
+		name = s.manager.FoldName(name)
+		aliases.Rows = slices.DeleteFunc(aliases.Rows, func(row []any) bool { return row[0] != name })
+	}
+	if len(command.Rest) > 5 && strings.EqualFold(command.Rest[:5], "YIELD") {
+		return s.showPipelineWithSelectedDatabase(requester, "SHOW ALIASES YIELD "+command.Rest[5:], "SHOW ALIASES YIELD ", aliases, params)
+	}
+	// The other columns need YIELD.
+	columns := slices.Index(aliases.Columns, "driver")
+	shown := &cypher.Result{Columns: aliases.Columns[:columns]}
+	for _, row := range aliases.Rows {
+		shown.Rows = append(shown.Rows, row[:columns])
+	}
+	if command.Rest == "" {
+		return shown, true, nil
+	}
+	return s.showPipelineWithSelectedDatabase(requester, "SHOW ALIASES YIELD * "+command.Rest, "SHOW ALIASES YIELD ", shown, params)
 }
