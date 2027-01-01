@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -376,9 +377,13 @@ func SetAtStartup(assignment string) error {
 	s := settingNamed(name)
 	switch {
 	case s.name == importDirectorySetting:
-		return SetImportDirectory(value)
+		directory, err := filepath.Abs(value) // need not exist, as in Neo4j
+		s.startup = directory
+		return err
+	case s.name == authEnabledSetting && strings.EqualFold(value, s.atStartup()):
+		return nil
 	case s.name == authEnabledSetting:
-		return fmt.Errorf("%q follows from the other options of the server", s.name)
+		return fmt.Errorf("%q follows from the options --user and --password", s.name)
 	case !s.used && !s.accepted && !strings.EqualFold(value, s.value):
 		return fmt.Errorf("GrafQLite does not use the setting %q", s.name)
 	}

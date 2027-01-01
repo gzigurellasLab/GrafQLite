@@ -93,6 +93,8 @@ workflow.
 | `--import-dir DIRECTORY` | the only directory with files for `LOAD CSV` |
 | `--default-language 5` or `25` | the version of Cypher of queries without a `CYPHER` prefix, 5 unless given |
 | `--setting NAME=VALUE` | a setting with the name that Neo4j gives it; can be repeated |
+| `--config FILE` | a file with settings, such as `neo4j.conf`; the other options win over it |
+| `--expand-commands` | run the commands in that file, such as `$(cat secret)` |
 | `--web` | serve the web editor too, only with `serve` |
 | `--web-listen ADDRESS` | a loopback address for the editor, `127.0.0.1` unless given |
 | `--web-port N` | the port for the editor, 8080 unless given |
