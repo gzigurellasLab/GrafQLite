@@ -5918,7 +5918,7 @@ with an interruption message (`TestDatabaseLifecycleNowaitErrorRemainsVisibleInS
 Remote topology provisioning, access-mode changes, and replica removal
 explicitly use `WAIT` before publishing local placement changes. Coverage includes
 non-blocking return, ordered jobs, timeout continuation, and driver-observed
-start completion (`TestParseDatabaseWaitOptions`,
+start completion (`TestParseDatabaseCommand`,
 `TestDatabaseLifecycleWaitTimeoutLeavesQueuedOperationRunning`,
 `TestDatabaseLifecycleNowaitReturnsBeforeQueuedOperation`,
 `TestBoltDatabaseLifecycleCommands`). This is single-process lifecycle

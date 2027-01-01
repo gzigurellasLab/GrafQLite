@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -20,64 +21,49 @@ import (
 
 const privilegeQuotedName = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[A-Za-z_*][A-Za-z0-9_*?-]*)(?:\.(?:\x60(?:[^\x60]|\x60\x60)+\x60|[A-Za-z_*][A-Za-z0-9_*?-]*))*`
 const adminIdentifier = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[A-Za-z_][A-Za-z0-9_]*)`
-const databaseWaitClause = `(?:\s+(?:WAIT(?:\s+[0-9]+(?:\s+SEC(?:OND(?:S)?)?)?)?|NOWAIT))?`
 
 var (
-	createDatabaseTopologyOptionsRE = regexp.MustCompile(`(?is)^\s*CREATE\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?\s+(?:SET\s+)?TOPOLOGY\s+([0-9]+)\s+PRIMAR(?:Y|IES)(?:\s+([0-9]+)\s+SECONDAR(?:Y|IES))?\s+OPTIONS\s*\{(.*)\}(?:\s+(WAIT(?:\s+[0-9]+(?:\s+SEC(?:OND(?:S)?)?)?)?|NOWAIT))?\s*;?\s*$`)
-	createOrReplaceDatabaseRE       = regexp.MustCompile(`(?is)^\s*CREATE\s+OR\s+REPLACE\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+(?:SET\s+)?DEFAULT\s+LANGUAGE\s+CYPHER\s+(5|25))?(?:\s+(?:SET\s+)?TOPOLOGY\s+([0-9]+)\s+PRIMAR(?:Y|IES)(?:\s+([0-9]+)\s+SECONDAR(?:Y|IES))?)?(?:\s+OPTIONS\s*\{(.*?)\})?` + databaseWaitClause + `\s*;?\s*$`)
-	createDatabaseRE                = regexp.MustCompile(`(?is)^\s*CREATE\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?(?:\s+OPTIONS\s*\{(.*?)\})?(?:\s+(?:SET\s+)?TOPOLOGY\s+([0-9]+)\s+PRIMAR(?:Y|IES)(?:\s+([0-9]+)\s+SECONDAR(?:Y|IES))?)?` + databaseWaitClause + `\s*;?\s*$`)
-	alterDatabaseTopologyRE         = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?SET\s+TOPOLOGY\s+([0-9]+)\s+PRIMAR(?:Y|IES)(?:\s+([0-9]+)\s+SECONDAR(?:Y|IES))?` + databaseWaitClause + `\s*;?\s*$`)
-	createCompositeRE               = regexp.MustCompile(`(?is)^\s*CREATE\s+COMPOSITE\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?(?:\s+(?:SET\s+)?DEFAULT\s+LANGUAGE\s+CYPHER\s+(5|25))?(?:\s+OPTIONS\s*\{\s*\})?` + databaseWaitClause + `\s*;?\s*$`)
-	createOrReplaceCompositeRE      = regexp.MustCompile(`(?is)^\s*CREATE\s+OR\s+REPLACE\s+COMPOSITE\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+(?:SET\s+)?DEFAULT\s+LANGUAGE\s+CYPHER\s+(5|25))?(?:\s+OPTIONS\s*\{\s*\})?` + databaseWaitClause + `\s*;?\s*$`)
-	dropCompositeRE                 = regexp.MustCompile(`(?is)^\s*DROP\s+COMPOSITE\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?(?:\s+(CASCADE\s+ALIASES))?` + databaseWaitClause + `\s*;?\s*$`)
-	startDatabaseRE                 = regexp.MustCompile(`(?is)^\s*START\s+DATABASE\s+(` + adminIdentifier + `)` + databaseWaitClause + `\s*;?\s*$`)
-	stopDatabaseRE                  = regexp.MustCompile(`(?is)^\s*STOP\s+DATABASE\s+(` + adminIdentifier + `)` + databaseWaitClause + `\s*;?\s*$`)
-	dropDatabaseRE                  = regexp.MustCompile(`(?is)^\s*DROP\s+DATABASE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?(?:\s+(RESTRICT|CASCADE\s+ALIASES))?(?:\s+(DUMP|DESTROY)(?:\s+DATA)?)?` + databaseWaitClause + `\s*;?\s*$`)
-	createServerRE                  = regexp.MustCompile(`(?is)^\s*CREATE\s+SERVER\s+'((?:''|[^'])+)'(?:\s+ADDRESS\s+'((?:''|[^'])+)')?\s*;?\s*$`)
-	createServerOptionsRE           = regexp.MustCompile(`(?is)^\s*CREATE\s+SERVER\s+'((?:''|[^'])+)'\s+OPTIONS\s*\{(.*)\}\s*;?\s*$`)
-	enableServerRE                  = regexp.MustCompile(`(?is)^\s*ENABLE\s+SERVER\s+'((?:''|[^'])+)'(?:\s+OPTIONS\s*\{(.*)\})?\s*;?\s*$`)
-	alterServerRE                   = regexp.MustCompile(`(?is)^\s*ALTER\s+SERVER\s+'((?:''|[^'])+)'\s+SET\s+OPTIONS\s*\{(.*)\}\s*;?\s*$`)
-	renameServerRE                  = regexp.MustCompile(`(?is)^\s*RENAME\s+SERVER\s+'((?:''|[^'])+)'\s+TO\s+'((?:''|[^'])+)'\s*;?\s*$`)
-	dropServerRE                    = regexp.MustCompile(`(?is)^\s*DROP\s+SERVER\s+'((?:''|[^'])+)'\s*;?\s*$`)
-	reallocateDatabasesRE           = regexp.MustCompile(`(?is)^\s*(DRYRUN\s+)?REALLOCATE\s+DATABASES?\s*;?\s*$`)
-	deallocateServersRE             = regexp.MustCompile(`(?is)^\s*(DRYRUN\s+)?DEALLOCATE\s+DATABASES?\s+FROM\s+SERVERS?\s+(.+?)\s*;?\s*$`)
-	alterAccessRE                   = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(?:IF\s+EXISTS\s+)?SET\s+ACCESS\s+(READ\s+ONLY|READ\s+WRITE)` + databaseWaitClause + `\s*;?\s*$`)
-	alterDefaultLanguageRE          = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?SET\s+DEFAULT\s+LANGUAGE\s+CYPHER\s+(5|25)` + databaseWaitClause + `\s*;?\s*$`)
-	alterDatabaseOptionRE           = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?SET\s+OPTION\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)")` + databaseWaitClause + `\s*;?\s*$`)
-	removeDatabaseOptionRE          = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?REMOVE\s+OPTION\s+([A-Za-z_][A-Za-z0-9_]*)` + databaseWaitClause + `\s*;?\s*$`)
-	showSettingsRE                  = regexp.MustCompile(`(?is)^\s*SHOW\s+SETTINGS?\b`)
-	grantRoleRE                     = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	revokeRoleRE                    = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	createRoleRE                    = regexp.MustCompile(`(?is)^\s*CREATE\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?(?:\s+AS\s+COPY\s+OF\s+(` + adminIdentifier + `))?\s*;?\s*$`)
-	createImmutableRoleRE           = regexp.MustCompile(`(?is)^\s*CREATE\s+IMMUTABLE\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?(?:\s+AS\s+COPY\s+OF\s+(` + adminIdentifier + `))?\s*;?\s*$`)
-	createReplaceRoleRE             = regexp.MustCompile(`(?is)^\s*CREATE\s+OR\s+REPLACE\s+(IMMUTABLE\s+)?ROLE\s+(` + adminIdentifier + `)(?:\s+AS\s+COPY\s+OF\s+(` + adminIdentifier + `))?\s*;?\s*$`)
-	dropRoleRE                      = regexp.MustCompile(`(?is)^\s*DROP\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s*;?\s*$`)
-	renameRoleRE                    = regexp.MustCompile(`(?is)^\s*RENAME\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
-	privilegeRE                     = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+(GRAPHS?|DATABASES?)\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)(?:\s+(ELEMENTS?|NODES?|RELATIONSHIPS?)\s+((?:` + privilegeQuotedName + `)(?:\s*,\s*` + privilegeQuotedName + `)*))?\s+(TO|FROM)\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)\s*;?\s*$`)
-	privilegePatternRE              = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+GRAPHS?\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)\s+FOR\s+\(\s*([A-Za-z_][A-Za-z0-9_]*)?\s*(?::\s*(` + privilegeQuotedName + `(?:\s*\|\s*` + privilegeQuotedName + `)*))?\s*(\{[^{}]*\})?\s*\)(?:\s+WHERE\s+(.+?))?\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	privilegeRelationshipPatternRE  = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+GRAPHS?\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)\s+FOR\s+\(\s*([A-Za-z_][A-Za-z0-9_]*)?\s*(?::\s*(` + privilegeQuotedName + `(?:\s*\|\s*` + privilegeQuotedName + `)*))?\s*\)(<-|-)\[\s*([A-Za-z_][A-Za-z0-9_]*)?\s*(?::\s*(` + privilegeQuotedName + `(?:\s*\|\s*` + privilegeQuotedName + `)*))?\s*(\{[^{}]*\})?\s*\](->|-)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)?\s*(?::\s*(` + privilegeQuotedName + `(?:\s*\|\s*` + privilegeQuotedName + `)*))?\s*\)(?:\s+WHERE\s+(.+?))?\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	privilegePathRE                 = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+GRAPHS?\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)\s+FOR\s+(.+?)\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	privilegeImmutableRevokeRE      = regexp.MustCompile(`(?is)^(\s*REVOKE)\s+IMMUTABLE\s+(GRANT|DENY)\b`)
-	privilegeHomePatternScopeRE     = regexp.MustCompile(`(?is)^(\s*(?:GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+.+?)\s+ON\s+HOME\s+GRAPH(\s+FOR\b.*)$`)
-	privilegeHomeRE                 = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+HOME\s+(GRAPH|DATABASE)\s*(?:\s+(ELEMENTS?|NODES?|RELATIONSHIPS?)\s+((?:` + privilegeQuotedName + `)(?:\s*,\s*` + privilegeQuotedName + `)*))?\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	privilegeDBMSRE                 = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+DBMS\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	privilegeLoadRE                 = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+((?:IMMUTABLE\s+)?LOAD)\s+ON\s+(ALL\s+DATA|CIDR\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)"))\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	createAuthRuleRE                = regexp.MustCompile(`(?is)^\s*CREATE\s+(OR\s+REPLACE\s+)?AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?\s+SET\s+CONDITION\s+(.+?)(?:\s+SET\s+ENABLED\s+(TRUE|FALSE))?\s*;?\s*$`)
-	alterAuthRuleRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+(.+?)\s*;?\s*$`)
-	dropAuthRuleRE                  = regexp.MustCompile(`(?is)^\s*DROP\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s*;?\s*$`)
-	renameAuthRuleRE                = regexp.MustCompile(`(?is)^\s*RENAME\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
-	grantRoleToAuthRuleRE           = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	revokeRoleFromAuthRuleRE        = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	showFunctionsExecutableRE       = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
-	showProceduresExecutableRE      = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
-	showFunctionsRE                 = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
-	showProceduresRE                = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
-	adminQueryRE                    = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE|(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE|SUPPORTED\s+PRIVILEGES?|AUTH\s+RULES?|DEFAULT\s+DATABASE|DATABASES?|HOME\s+DATABASE|ALIAS(?:ES)?|FUNCTIONS?|PROCEDURES|TRANSACTIONS|CURRENT\s+USER|USERS|USER[S]?\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?PRIVILEGES?|ROLES|PRIVILEGES|SERVERS|SETTINGS?|INDEXES|(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR)\s+INDEXES|CONSTRAINTS|CURRENT\s+GRAPH\s+TYPE)|(?:START|STOP)\s+DATABASE|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:CREATE|ALTER|DROP|RENAME)\s+AUTH\s+RULE|RENAME\s+(?:ROLE|USER)|(?:DRYRUN\s+)?(?:REALLOCATE|DEALLOCATE)\s+DATABASE|ALTER\s+CURRENT\s+GRAPH\s+TYPE|CREATE\s+OR\s+REPLACE\s+(?:(?:IMMUTABLE\s+)?ROLE|(?:COMPOSITE\s+)?DATABASE|ALIAS|USER)|CREATE\s+IMMUTABLE\s+ROLE|(?:CREATE|DROP|ALTER)\s+(?:COMPOSITE\s+DATABASE|DATABASE|ALIAS|(?:RANGE|TEXT|POINT|LOOKUP)\s+INDEX|INDEX|CONSTRAINT|FULLTEXT\s+INDEX|VECTOR\s+INDEX|USER|ROLE)|ALTER\s+USERS\b|ALTER\s+USER\b|(?:GRANT|DENY|REVOKE)\s+)`)
-	showIndexQueryRE                = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEX(?:ES)?\b`)
-	showConstraintQueryRE           = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|NODE(?:\s+PROPERTY)?\s+UNIQUE(?:NESS)?|REL(?:ATIONSHIP)?\s+(?:PROPERTY\s+)?UNIQUE(?:NESS)?|(?:PROPERTY\s+)?UNIQUE(?:NESS)?|NODE(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|REL(?:ATIONSHIP)?(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|(?:PROPERTY\s+)?EXIST(?:ENCE)?|NODE\s+PROPERTY\s+TYPE|REL(?:ATIONSHIP)?\s+PROPERTY\s+TYPE|PROPERTY\s+TYPE|NODE\s+KEY|REL(?:ATIONSHIP)?\s+KEY|KEY)\s+)?CONSTRAINTS?\b`)
-	unsupportedTopologyRE           = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+SERVERS|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:REALLOCATE|DEALLOCATE)\s+DATABASE)\b`)
-	showServerSingularRE            = regexp.MustCompile(`(?is)^(\s*SHOW\s+)SERVER(\s|;|$)`)
-	showServersWhereRE              = regexp.MustCompile(`(?is)^\s*SHOW\s+SERVERS\s+WHERE\s+(.+?)\s*;?\s*$`)
+	createServerRE                 = regexp.MustCompile(`(?is)^\s*CREATE\s+SERVER\s+'((?:''|[^'])+)'(?:\s+ADDRESS\s+'((?:''|[^'])+)')?\s*;?\s*$`)
+	createServerOptionsRE          = regexp.MustCompile(`(?is)^\s*CREATE\s+SERVER\s+'((?:''|[^'])+)'\s+OPTIONS\s*\{(.*)\}\s*;?\s*$`)
+	enableServerRE                 = regexp.MustCompile(`(?is)^\s*ENABLE\s+SERVER\s+'((?:''|[^'])+)'(?:\s+OPTIONS\s*\{(.*)\})?\s*;?\s*$`)
+	alterServerRE                  = regexp.MustCompile(`(?is)^\s*ALTER\s+SERVER\s+'((?:''|[^'])+)'\s+SET\s+OPTIONS\s*\{(.*)\}\s*;?\s*$`)
+	renameServerRE                 = regexp.MustCompile(`(?is)^\s*RENAME\s+SERVER\s+'((?:''|[^'])+)'\s+TO\s+'((?:''|[^'])+)'\s*;?\s*$`)
+	dropServerRE                   = regexp.MustCompile(`(?is)^\s*DROP\s+SERVER\s+'((?:''|[^'])+)'\s*;?\s*$`)
+	reallocateDatabasesRE          = regexp.MustCompile(`(?is)^\s*(DRYRUN\s+)?REALLOCATE\s+DATABASES?\s*;?\s*$`)
+	deallocateServersRE            = regexp.MustCompile(`(?is)^\s*(DRYRUN\s+)?DEALLOCATE\s+DATABASES?\s+FROM\s+SERVERS?\s+(.+?)\s*;?\s*$`)
+	showSettingsRE                 = regexp.MustCompile(`(?is)^\s*SHOW\s+SETTINGS?\b`)
+	grantRoleRE                    = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	revokeRoleRE                   = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	createRoleRE                   = regexp.MustCompile(`(?is)^\s*CREATE\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?(?:\s+AS\s+COPY\s+OF\s+(` + adminIdentifier + `))?\s*;?\s*$`)
+	createImmutableRoleRE          = regexp.MustCompile(`(?is)^\s*CREATE\s+IMMUTABLE\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?(?:\s+AS\s+COPY\s+OF\s+(` + adminIdentifier + `))?\s*;?\s*$`)
+	createReplaceRoleRE            = regexp.MustCompile(`(?is)^\s*CREATE\s+OR\s+REPLACE\s+(IMMUTABLE\s+)?ROLE\s+(` + adminIdentifier + `)(?:\s+AS\s+COPY\s+OF\s+(` + adminIdentifier + `))?\s*;?\s*$`)
+	dropRoleRE                     = regexp.MustCompile(`(?is)^\s*DROP\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s*;?\s*$`)
+	renameRoleRE                   = regexp.MustCompile(`(?is)^\s*RENAME\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
+	privilegeRE                    = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+(GRAPHS?|DATABASES?)\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)(?:\s+(ELEMENTS?|NODES?|RELATIONSHIPS?)\s+((?:` + privilegeQuotedName + `)(?:\s*,\s*` + privilegeQuotedName + `)*))?\s+(TO|FROM)\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)\s*;?\s*$`)
+	privilegePatternRE             = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+GRAPHS?\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)\s+FOR\s+\(\s*([A-Za-z_][A-Za-z0-9_]*)?\s*(?::\s*(` + privilegeQuotedName + `(?:\s*\|\s*` + privilegeQuotedName + `)*))?\s*(\{[^{}]*\})?\s*\)(?:\s+WHERE\s+(.+?))?\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	privilegeRelationshipPatternRE = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+GRAPHS?\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)\s+FOR\s+\(\s*([A-Za-z_][A-Za-z0-9_]*)?\s*(?::\s*(` + privilegeQuotedName + `(?:\s*\|\s*` + privilegeQuotedName + `)*))?\s*\)(<-|-)\[\s*([A-Za-z_][A-Za-z0-9_]*)?\s*(?::\s*(` + privilegeQuotedName + `(?:\s*\|\s*` + privilegeQuotedName + `)*))?\s*(\{[^{}]*\})?\s*\](->|-)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)?\s*(?::\s*(` + privilegeQuotedName + `(?:\s*\|\s*` + privilegeQuotedName + `)*))?\s*\)(?:\s+WHERE\s+(.+?))?\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	privilegePathRE                = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+GRAPHS?\s+(` + privilegeQuotedName + `(?:\s*,\s*` + privilegeQuotedName + `)*)\s+FOR\s+(.+?)\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	privilegeImmutableRevokeRE     = regexp.MustCompile(`(?is)^(\s*REVOKE)\s+IMMUTABLE\s+(GRANT|DENY)\b`)
+	privilegeHomePatternScopeRE    = regexp.MustCompile(`(?is)^(\s*(?:GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+.+?)\s+ON\s+HOME\s+GRAPH(\s+FOR\b.*)$`)
+	privilegeHomeRE                = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+HOME\s+(GRAPH|DATABASE)\s*(?:\s+(ELEMENTS?|NODES?|RELATIONSHIPS?)\s+((?:` + privilegeQuotedName + `)(?:\s*,\s*` + privilegeQuotedName + `)*))?\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	privilegeDBMSRE                = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+DBMS\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	privilegeLoadRE                = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+((?:IMMUTABLE\s+)?LOAD)\s+ON\s+(ALL\s+DATA|CIDR\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)"))\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	createAuthRuleRE               = regexp.MustCompile(`(?is)^\s*CREATE\s+(OR\s+REPLACE\s+)?AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?\s+SET\s+CONDITION\s+(.+?)(?:\s+SET\s+ENABLED\s+(TRUE|FALSE))?\s*;?\s*$`)
+	alterAuthRuleRE                = regexp.MustCompile(`(?is)^\s*ALTER\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+(.+?)\s*;?\s*$`)
+	dropAuthRuleRE                 = regexp.MustCompile(`(?is)^\s*DROP\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s*;?\s*$`)
+	renameAuthRuleRE               = regexp.MustCompile(`(?is)^\s*RENAME\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
+	grantRoleToAuthRuleRE          = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	revokeRoleFromAuthRuleRE       = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
+	showFunctionsExecutableRE      = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
+	showProceduresExecutableRE     = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
+	showFunctionsRE                = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
+	showProceduresRE               = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
+	adminQueryRE                   = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE|(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE|SUPPORTED\s+PRIVILEGES?|AUTH\s+RULES?|DEFAULT\s+DATABASE|DATABASES?|HOME\s+DATABASE|ALIAS(?:ES)?|FUNCTIONS?|PROCEDURES|TRANSACTIONS|CURRENT\s+USER|USERS|USER[S]?\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?PRIVILEGES?|ROLES|PRIVILEGES|SERVERS|SETTINGS?|INDEXES|(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR)\s+INDEXES|CONSTRAINTS|CURRENT\s+GRAPH\s+TYPE)|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:CREATE|ALTER|DROP|RENAME)\s+AUTH\s+RULE|RENAME\s+(?:ROLE|USER)|(?:DRYRUN\s+)?(?:REALLOCATE|DEALLOCATE)\s+DATABASE|ALTER\s+CURRENT\s+GRAPH\s+TYPE|CREATE\s+OR\s+REPLACE\s+(?:(?:IMMUTABLE\s+)?ROLE|ALIAS|USER)|CREATE\s+IMMUTABLE\s+ROLE|(?:CREATE|DROP|ALTER)\s+(?:ALIAS|(?:RANGE|TEXT|POINT|LOOKUP)\s+INDEX|INDEX|CONSTRAINT|FULLTEXT\s+INDEX|VECTOR\s+INDEX|USER|ROLE)|ALTER\s+USERS\b|ALTER\s+USER\b|(?:GRANT|DENY|REVOKE)\s+)`)
+	showIndexQueryRE               = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEX(?:ES)?\b`)
+	showConstraintQueryRE          = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|NODE(?:\s+PROPERTY)?\s+UNIQUE(?:NESS)?|REL(?:ATIONSHIP)?\s+(?:PROPERTY\s+)?UNIQUE(?:NESS)?|(?:PROPERTY\s+)?UNIQUE(?:NESS)?|NODE(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|REL(?:ATIONSHIP)?(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|(?:PROPERTY\s+)?EXIST(?:ENCE)?|NODE\s+PROPERTY\s+TYPE|REL(?:ATIONSHIP)?\s+PROPERTY\s+TYPE|PROPERTY\s+TYPE|NODE\s+KEY|REL(?:ATIONSHIP)?\s+KEY|KEY)\s+)?CONSTRAINTS?\b`)
+	unsupportedTopologyRE          = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+SERVERS|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:REALLOCATE|DEALLOCATE)\s+DATABASE)\b`)
+	showServerSingularRE           = regexp.MustCompile(`(?is)^(\s*SHOW\s+)SERVER(\s|;|$)`)
+	showServersWhereRE             = regexp.MustCompile(`(?is)^\s*SHOW\s+SERVERS\s+WHERE\s+(.+?)\s*;?\s*$`)
 )
 
 func unquoteAdminIdentifier(value string) string {
@@ -209,6 +195,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	adminPrivilegeAuthorized := false
 	showAdminContinuation := false
 	userCommand, userCommandErr := cypher.ParseUserCommand(adminQuery)
+	databaseCommand, databaseCommandErr := cypher.ParseDatabaseCommand(adminQuery)
 	if user, ok := s.lookupUser(cs.principal); ok {
 		// Roles are mutable through GRANT/REVOKE ROLE. Refresh the connection
 		// snapshot before every authorization decision so an already-open Bolt
@@ -239,8 +226,8 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		return nil
 	}
 	adminQuery = cypher.CanonicalShowCommand(adminQuery, "")
-	if userCommandErr != nil {
-		return userCommandErr
+	if err := cmp.Or(userCommandErr, databaseCommandErr); err != nil {
+		return err
 	}
 	show, err := cypher.ParseShowAccess(adminQuery)
 	if err != nil {
@@ -251,14 +238,17 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return err
 		}
 	}
-	if show != nil || userCommand != nil || adminQueryRE.MatchString(adminQuery) || createAuthRuleRE.MatchString(adminQuery) || showIndexQueryRE.MatchString(adminQuery) || showConstraintQueryRE.MatchString(adminQuery) {
-		if requirement, ok := adminPrivilegeRequirement(adminQuery); ok || show != nil || userCommand != nil {
+	if show != nil || userCommand != nil || databaseCommand != nil || adminQueryRE.MatchString(adminQuery) || createAuthRuleRE.MatchString(adminQuery) || showIndexQueryRE.MatchString(adminQuery) || showConstraintQueryRE.MatchString(adminQuery) {
+		if requirement, ok := adminPrivilegeRequirement(adminQuery); ok || show != nil || userCommand != nil || databaseCommand != nil {
 			requirements := []privilegeRequirement{requirement}
 			if show != nil {
 				requirements = showAccessRequirements(cs, show, params)
 			}
 			if userCommand != nil {
 				requirements = userCommandRequirements(userCommand)
+			}
+			if databaseCommand != nil {
+				requirements = databaseCommandRequirements(databaseCommand, params, s.manager)
 			}
 			upper := strings.ToUpper(strings.TrimSpace(adminQuery))
 			if strings.HasPrefix(upper, "SHOW TRANSACTIONS") {
@@ -272,27 +262,11 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 				// role assignments) before creating the replacement.
 				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP AUTH RULE"})
 			}
-			if match := dropDatabaseRE.FindStringSubmatch(adminQuery); len(match) > 3 && strings.EqualFold(strings.TrimSpace(match[3]), "CASCADE ALIASES") {
-				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP ALIAS"})
-			}
 			if createReplaceRoleRE.MatchString(adminQuery) {
 				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP ROLE"})
 			}
-			if createOrReplaceDatabaseRE.MatchString(adminQuery) {
-				match := createOrReplaceDatabaseRE.FindStringSubmatch(adminQuery)
-				databaseName := normalizePrivilegeIdentifier(match[1])
-				if s.manager != nil && s.manager.IsCompositeDatabase(databaseName) {
-					requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP COMPOSITE DATABASE", Element: databaseName})
-				} else {
-					requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP DATABASE", Element: "*"})
-				}
-			}
 			if strings.HasPrefix(upper, "CREATE OR REPLACE ALIAS ") {
 				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP ALIAS"})
-			}
-			if match := createOrReplaceCompositeRE.FindStringSubmatch(adminQuery); match != nil {
-				databaseName := normalizePrivilegeIdentifier(match[1])
-				requirements = append(requirements, compositeReplacementDropRequirement(s.manager, databaseName))
 			}
 			if showSettingsRE.MatchString(adminQuery) {
 				// Setting globs are enforced on each SHOW SETTINGS result row so
@@ -317,15 +291,6 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 					}
 				}
 				requirements = graphTypeAdminPrivilegeRequirements(adminQuery, needsNameManagement, needsDropConstraint)
-			}
-			if match := alterDefaultLanguageRE.FindStringSubmatch(adminQuery); match != nil && s.manager != nil && s.manager.IsCompositeDatabase(match[1]) {
-				requirements = []privilegeRequirement{{Scope: "DATABASE", Action: "ALTER COMPOSITE DATABASE", Element: match[1]}}
-			}
-			if match := alterDatabaseOptionRE.FindStringSubmatch(adminQuery); match != nil && match[2] != "" && s.manager != nil && !s.manager.HasDatabase(unquoteAdminIdentifier(match[1])) {
-				requirements = nil
-			}
-			if match := removeDatabaseOptionRE.FindStringSubmatch(adminQuery); match != nil && match[2] != "" && s.manager != nil && !s.manager.HasDatabase(unquoteAdminIdentifier(match[1])) {
-				requirements = nil
 			}
 			restrictLocalAliasManagementInheritance(requirements, adminQuery, params, s.manager)
 			for _, req := range requirements {
@@ -2837,13 +2802,15 @@ func aliasIsLocalOrUnknown(manager *db.Manager, alias string) bool {
 }
 
 func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
-	query = normalizeCreateDatabaseTopologyOptions(query)
 	query = showServerSingularRE.ReplaceAllString(query, `${1}SERVERS${2}`)
 	if show, _ := cypher.ParseShowAccess(query); show != nil {
 		if requirements := showAccessRequirements(&connState{}, show, nil); len(requirements) > 0 {
 			return requirements[0], true
 		}
 		return privilegeRequirement{}, false
+	}
+	if command, _ := cypher.ParseDatabaseCommand(query); command != nil {
+		return databaseCommandRequirements(command, nil, nil)[0], true
 	}
 	if command, _ := cypher.ParseUserCommand(query); command != nil {
 		if requirements := userCommandRequirements(command); len(requirements) > 0 {
@@ -2934,27 +2901,6 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	if showConstraintQueryRE.MatchString(query) || strings.HasPrefix(upper, "SHOW CURRENT GRAPH TYPE") {
 		return privilegeRequirement{Scope: "DATABASE", Action: "SHOW CONSTRAINT", Element: "*"}, true
 	}
-	if createOrReplaceDatabaseRE.MatchString(query) || createDatabaseRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "CREATE DATABASE", Element: "*"}, true
-	}
-	if match := createOrReplaceCompositeRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "CREATE COMPOSITE DATABASE", Element: normalizePrivilegeIdentifier(match[1])}, true
-	}
-	if match := createCompositeRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "CREATE COMPOSITE DATABASE", Element: normalizePrivilegeIdentifier(match[1])}, true
-	}
-	if match := dropCompositeRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "DROP COMPOSITE DATABASE", Element: unquoteAdminIdentifier(match[1])}, true
-	}
-	if match := dropDatabaseRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DBMS", Action: "DROP DATABASE", Element: unquoteAdminIdentifier(match[1])}, true
-	}
-	if match := startDatabaseRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DATABASE", Action: "START", Element: unquoteAdminIdentifier(match[1])}, true
-	}
-	if match := stopDatabaseRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DATABASE", Action: "STOP", Element: unquoteAdminIdentifier(match[1])}, true
-	}
 	if command, _ := cypher.ParseAliasCommand(query); command != nil {
 		name := command.Name
 		if command.Verb == "CREATE" {
@@ -2965,21 +2911,6 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 			element = "*"
 		}
 		return privilegeRequirement{Scope: "DBMS", Action: command.Verb + " ALIAS", Element: element}, true
-	}
-	if match := alterAccessRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DATABASE", Action: "SET DATABASE ACCESS", Element: unquoteAdminIdentifier(match[1])}, true
-	}
-	if match := alterDatabaseTopologyRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DATABASE", Action: "ALTER DATABASE", Element: unquoteAdminIdentifier(match[1])}, true
-	}
-	if match := alterDefaultLanguageRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DATABASE", Action: "SET DATABASE DEFAULT LANGUAGE", Element: unquoteAdminIdentifier(match[1])}, true
-	}
-	if match := alterDatabaseOptionRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DATABASE", Action: "ALTER DATABASE", Element: unquoteAdminIdentifier(match[1])}, true
-	}
-	if match := removeDatabaseOptionRE.FindStringSubmatch(query); match != nil {
-		return privilegeRequirement{Scope: "DATABASE", Action: "ALTER DATABASE", Element: unquoteAdminIdentifier(match[1])}, true
 	}
 	if strings.HasPrefix(upper, "CREATE INDEX") || strings.HasPrefix(upper, "CREATE RANGE INDEX") ||
 		strings.HasPrefix(upper, "CREATE TEXT INDEX") || strings.HasPrefix(upper, "CREATE POINT INDEX") ||
