@@ -92,6 +92,7 @@ type testCluster struct {
 	dirs   map[uint64]string
 	cut    map[uint64]bool // servers without network
 	limit  int
+	tcp    *tcpNetwork // instead of calls within the process
 }
 
 type testNetwork struct {
@@ -136,7 +137,11 @@ func (c *testCluster) open(id uint64, founders ...uint64) (*Group, error) {
 		ID: id, Founders: founders, Directory: c.dirs[id], Machine: c.books[id],
 		Network: testNetwork{c, id}, Tick: 20 * time.Millisecond, KeptEntries: c.limit,
 	}
+	tcp := c.tcp
 	c.mu.Unlock()
+	if tcp != nil {
+		return tcp.open(c, config)
+	}
 	return Open(config)
 }
 
@@ -156,6 +161,9 @@ func (c *testCluster) stop(id uint64) {
 	delete(c.groups, id)
 	c.mu.Unlock()
 	if g != nil {
+		if c.tcp != nil {
+			c.tcp.stop(id)
+		}
 		_ = g.Close()
 	}
 }
@@ -165,6 +173,9 @@ func (c *testCluster) disconnect(cut bool, ids ...uint64) {
 	defer c.mu.Unlock()
 	for _, id := range ids {
 		c.cut[id] = cut
+		if c.tcp != nil {
+			c.tcp.cut(id, cut)
+		}
 	}
 }
 
@@ -440,12 +451,15 @@ func TestServerStopsWhenItCannotWrite(t *testing.T) {
 // Whatever fails, a confirmed command is there once on all servers, a lost one
 // is nowhere, and all servers have the same order.
 func TestCommandsSurviveRandomFailures(t *testing.T) {
-	for seed := range uint64(3) {
+	for seed := range uint64(5) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			random := rand.New(rand.NewPCG(seed, 1))
 			c := newTestCluster(t)
 			c.limit = 20
+			if seed >= 3 {
+				c.tcp = newTCPNetwork(t, nil)
+			}
 			ids := []uint64{1, 2, 3, 4, 5}
 			for _, id := range ids {
 				c.start(id, ids...)
