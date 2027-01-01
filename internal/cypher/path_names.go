@@ -20,3 +20,21 @@ func (p Pattern) namePaths(frames []matchFrame) {
 		}
 	}
 }
+
+// repeatsNode reports whether two nodes of the path have the same name.
+func (p Pattern) repeatsNode() bool {
+	seen := map[string]bool{}
+	for part := &p; part != nil; part = part.Prefix {
+		for _, element := range part.Elements {
+			node, ok := element.(NodeElem)
+			if !ok || node.Var == "" {
+				continue
+			}
+			if seen[node.Var] {
+				return true
+			}
+			seen[node.Var] = true
+		}
+	}
+	return false
+}
