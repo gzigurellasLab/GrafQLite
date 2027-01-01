@@ -35,11 +35,9 @@ type writeAccess struct {
 
 type writeDecision struct{ action, kind, elements, name string }
 
-// writeAccessFilter returns nil if the user may write everything. What a user
-// writes through a remote alias is not known here, so that
-// privilegeDecisionOn checks the text of the query.
+// writeAccessFilter returns nil if the user may write everything.
 func (s *Server) writeAccessFilter(cs *connState, graphName string) cypher.WriteAccessFilter {
-	if s.writesAnything(cs) || s.isRemote(graphName) {
+	if s.writesAnything(cs) {
 		return nil
 	}
 	database, _ := s.databaseNamed(graphName) // without one every name is unknown
@@ -215,10 +213,6 @@ func isWriteAction(action string) bool {
 func (r privilegeRequirement) checkedWhenWritten() bool {
 	return r.Scope == "GRAPH" && isWriteAction(r.Action) ||
 		r.Scope == "DATABASE" && slices.Contains([]string{newLabel, newType, newPropertyName}, r.Action)
-}
-
-func (s *Server) isRemote(graphName string) bool {
-	return s.manager != nil && s.manager.IsRemoteAlias(graphName)
 }
 
 var errMayNotWrite = newStatementError(forbiddenCode, "write query requires writer role")

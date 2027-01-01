@@ -12529,8 +12529,10 @@ property and name that it changes, so that the labels and types that the
 element has count, also when the query does not name them, and a part of a
 query that changes nothing needs no privilege for it. Names that the query
 computes need the same privileges as written ones
-(`TestGrantsProtectWrittenElements`, `TestDenyProtectsWrittenElements`). Only
-for a remote alias the text still decides, as the elements are not known here.
+(`TestGrantsProtectWrittenElements`, `TestDenyProtectsWrittenElements`). For a
+remote alias the privileges here decide only about `ACCESS`. What the user of
+the alias may do there is for the remote server to decide
+(`TestRemoteServerDecidesAboutPrivileges`).
 
 Authorized direct-Bolt planner PROFILE rerun (2026-10-15): reran the complete
 `planner_membership_parity.py --profile-only` corpus against Neo4j Enterprise
