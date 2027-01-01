@@ -2003,6 +2003,7 @@ func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, act
 		}
 	}
 	restore := s.rolesLocked()
+	var idle noEffects
 	for _, role := range roles {
 		role = roleKey(role)
 		if strings.HasPrefix(operation, "REVOKE") {
@@ -2024,12 +2025,17 @@ func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, act
 					filtered = append(filtered, privilege)
 				}
 			}
+			if len(filtered) == len(s.rolePrivileges[role]) {
+				idle.revoke(operation, role, changes)
+			}
 			s.rolePrivileges[role] = filtered
 			continue
 		}
 		for _, change := range changes {
 			if !slices.ContainsFunc(s.rolePrivileges[role], func(existing Privilege) bool { return samePrivilege(existing, change) }) {
 				s.rolePrivileges[role] = append(s.rolePrivileges[role], change)
+			} else {
+				idle.add(true, privilegeCommand(role, change), "The role already has the privilege.")
 			}
 		}
 	}
@@ -2037,7 +2043,7 @@ func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, act
 		restore()
 		return nil, true, fmt.Errorf("persist privilege catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{Statuses: idle.notifications}, true, nil
 }
 
 func cloneRolePrivileges(source map[string][]Privilege) map[string][]Privilege {
@@ -3456,8 +3462,10 @@ func (s *Server) changeUserRoles(roleSpec, userSpec string, grant bool) (*cypher
 		}
 	}
 	before := copyUsers(s.users)
+	var idle noEffects
 	for _, name := range users {
 		user := s.users[name]
+		idle.ofRoles(grant, roles, user.Roles, "user", quotedName(name))
 		if grant {
 			for _, role := range roles {
 				canonical := roleKey(role)
@@ -3485,7 +3493,7 @@ func (s *Server) changeUserRoles(roleSpec, userSpec string, grant bool) (*cypher
 		s.users = before
 		return nil, true, fmt.Errorf("persist user catalog: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{Statuses: idle.notifications}, true, nil
 }
 
 func builtinRole(role string) bool {
