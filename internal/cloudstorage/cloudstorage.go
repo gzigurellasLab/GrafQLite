@@ -84,6 +84,9 @@ type Options struct {
 	// AzureSuffix ends the host names of accounts at Azure. It is empty for the
 	// public cloud, as is AzureAuthority, the address that gives tokens.
 	AzureSuffix, AzureAuthority string
+	// Region, Key, and Secret are for Amazon S3. They win over the
+	// configuration of the server if they are not empty.
+	Region, Key, Secret string
 }
 
 // Get asks for an object. The caller closes the body of the response.
@@ -103,7 +106,7 @@ func Get(ctx context.Context, uri string, options Options) (*http.Response, erro
 	if region := response.Header.Get("X-Amz-Bucket-Region"); options.OtherRegions && region != "" && movedRegion(response) {
 		_ = response.Body.Close()
 		named, _ := parse(uri)
-		if request, err = newS3Request(ctx, named, region); err != nil {
+		if request, err = newS3Request(ctx, named, region, options); err != nil {
 			return nil, err
 		}
 		if response, err = client.Do(request); err != nil {
@@ -135,7 +138,7 @@ func NewRequest(ctx context.Context, uri string, options Options) (*http.Request
 	case "azb":
 		return newAzureRequest(ctx, named, options)
 	}
-	return newS3Request(ctx, named, "")
+	return newS3Request(ctx, named, options.Region, options)
 }
 
 // addressAt returns the address of what an endpoint has under a path.

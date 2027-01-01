@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"errors"
 	"maps"
 	"net/url"
 	"slices"
@@ -36,8 +37,13 @@ func readCreateOptions(name string, options map[string]any, cypher25 bool) (seed
 		switch option {
 		case "existingdataseedserver", "existingdataseedinstance":
 			seed.Server = text
-		case "seedrestoreuntil", "seedsourcedatabase":
-			return seed, nil, wrong("the option '%s' needs a chain or a folder of backups. Only a single archive is supported.", key)
+		case "seedrestoreuntil":
+			return seed, nil, wrong("the option '%s' needs a chain of backups. Only a single archive is supported.", key)
+		case "seedsourcedatabase":
+			if !cypher25 {
+				return seed, nil, wrong("the option '%s' needs Cypher 25.", key)
+			}
+			seed.Database = text
 		case "existingdata", "seeduri", "seedconfig", "seedcredentials", "storeformat":
 		default:
 			return seed, nil, wrong("the option '%s' is unknown.", key)
@@ -62,23 +68,41 @@ func readCreateOptions(name string, options map[string]any, cypher25 bool) (seed
 		return seed, nil, wrong("the options 'seedURI' and 'existingDataSeedServer' exclude each other.")
 	}
 	if !found {
-		for _, option := range []string{"existingData", "seedConfig", "seedCredentials"} {
+		for _, option := range []string{"existingData", "seedConfig", "seedCredentials", "seedSourceDatabase"} {
 			if _, alone := given[strings.ToLower(option)]; alone && !(option == "existingData" && (cypher25 || seed.Server != "")) {
 				return seed, nil, wrong("the option '%s' needs 'seedURI'.", option)
 			}
 		}
 		return seed, stored, nil
 	}
+	seed.URI = uri
 	parsed, err := url.Parse(uri)
-	switch {
-	case err != nil:
-		return seed, nil, wrong("the option 'seedURI' is not a URI.")
-	case parsed.Scheme == "":
-		return db.Seed{URI: uri}, stored, nil
-	case !strings.EqualFold(parsed.Scheme, "file") || parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") || parsed.Path == "":
-		return seed, nil, wrong("the option 'seedURI' must name a local file.")
+	if err == nil && parsed.Scheme == "" {
+		err = cypher.CheckSeedURI("file:///")
+	} else if err = cypher.CheckSeedURI(uri); err == nil && strings.EqualFold(parsed.Scheme, "file") {
+		if seed.URI = parsed.Path; parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") || parsed.Path == "" {
+			err = errors.New("it must name a local file")
+		}
 	}
-	return db.Seed{URI: parsed.Path}, stored, nil
+	if err != nil {
+		return seed, nil, wrong("the option 'seedURI' is not possible: %s.", err)
+	}
+	if seed.Database != "" && (!strings.EqualFold(parsed.Scheme, "server") || strings.Trim(parsed.Path, "/") != "") {
+		return seed, nil, wrong("the option 'seedSourceDatabase' needs a folder of a server, such as server://name/.")
+	}
+	for _, entry := range strings.Split(given["seedconfig"], ",") {
+		if key, value, _ := strings.Cut(strings.TrimSpace(entry), "="); strings.EqualFold(key, "region") {
+			seed.Options.Region = value
+		}
+	}
+	if credentials := given["seedcredentials"]; credentials != "" && strings.EqualFold(parsed.Scheme, "s3") {
+		key, secret, found := strings.Cut(credentials, ";")
+		if !found || key == "" || secret == "" {
+			return seed, nil, wrong("the option 'seedCredentials' must be a key and a secret with ; between them.")
+		}
+		seed.Options.Key, seed.Options.Secret = key, secret
+	}
+	return seed, stored, nil
 }
 
 func isCypher25(params cypher.Params) bool {
