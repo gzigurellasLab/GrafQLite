@@ -3,8 +3,6 @@ package cypher
 import (
 	"fmt"
 	"strings"
-
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 // AliasCommand is CREATE ALIAS, ALTER ALIAS or DROP ALIAS.
@@ -20,7 +18,10 @@ type AliasCommand struct {
 }
 
 // CommandText is a text in a command, or the name of the parameter with it.
-type CommandText struct{ text, parameter string }
+type CommandText struct {
+	text, parameter string
+	of              string // what the text is, for errors
+}
 
 // Value returns the text, if necessary from the parameters.
 func (t CommandText) Value(params Params) (string, error) {
@@ -28,12 +29,12 @@ func (t CommandText) Value(params Params) (string, error) {
 		return t.text, nil
 	}
 	value, given := params[t.parameter]
-	if !given || strings.HasPrefix(t.parameter, "__gql.") {
+	if !given || value == nil && t.of != "" || strings.HasPrefix(t.parameter, "__gql.") {
 		return "", NewMissingParameterError(params, t.parameter)
 	}
 	text, isText := value.(string)
 	if !isText { // the message has no value, because it can be a password
-		return "", typeError("Expected parameter $%s to have type String but was %s", t.parameter, valueTypeName(value))
+		return "", typeError("Expected %sparameter $%s to have type String but was %s", t.of, t.parameter, valueTypeName(value))
 	}
 	return text, nil
 }
@@ -57,12 +58,11 @@ func commandMap(name string, expression Expr, params Params) (map[string]any, er
 	if expression == nil {
 		return nil, nil
 	}
-	projection := ReturnClause{Projection{Items: []ReturnItem{{Expr: expression, Alias: "map"}}}}
-	result, err := ExecParams(graph.New(), &Query{Clauses: []Clause{projection}}, params)
+	value, err := commandValue(expression, params)
 	if err != nil {
 		return nil, err
 	}
-	values, isMap := result.Rows[0][0].(map[string]any)
+	values, isMap := value.(map[string]any)
 	if !isMap {
 		return nil, fmt.Errorf("%s must be a map", name)
 	}

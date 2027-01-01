@@ -102,14 +102,16 @@ func TestPasswordClausePrivileges(t *testing.T) {
 		"ALTER USER bob SET PASSWORD 'x SET STATUS ACTIVE' SET STATUS SUSPENDED": "SET PASSWORDS,SET USER STATUS",
 	}
 	for command, want := range commands {
-		match := alterUserRE.FindStringSubmatch(command)
-		changes, err := parseAlterUserOptionsForAuthorization(match[3])
+		parsed, err := cypher.ParseUserCommand(command)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var actions []string
-		for _, requirement := range userAlterPrivilegeRequirements(changes) {
+		for _, requirement := range userCommandRequirements(parsed) {
 			actions = append(actions, requirement.Action)
 		}
-		if got := strings.Join(actions, ","); err != nil || got != want {
-			t.Errorf("%s requires %q (error %v); want %q", command, got, err, want)
+		if got := strings.Join(actions, ","); got != want {
+			t.Errorf("%s requires %q; want %q", command, got, want)
 		}
 	}
 }

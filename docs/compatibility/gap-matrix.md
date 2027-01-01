@@ -6293,7 +6293,7 @@ valid at both scopes (`TestPrivilegeActionHierarchy`,
 access, persistence, and rejected conditions. Multiple `SET`/`ADD`/`REMOVE`
 tag operations in one `ALTER USER` are evaluated in order and persisted as one
 atomic update (`TestUserTagMutationVariantsPersist`,
-`TestParseUserTagOperationsPreservesNestedAndQuotedText`);
+`TestUserCommandChanges`);
 `TestCreateUserTagsRequireMetadataPrivilege`
 checks the additional metadata authorization. OIDC bearer authentication is
 available for multiple named issuers configured by the host with

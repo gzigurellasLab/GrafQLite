@@ -16,202 +16,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-func TestUserAuthRemovalParsingAndStateHelpers(t *testing.T) {
-	parseRemoval := func(t *testing.T, raw string, initial userAlterations) (int, bool, error, userAlterations) {
-		t.Helper()
-		tokens, err := tokenizeUserOptions(raw)
-		if err != nil {
-			return 0, false, err, initial
-		}
-		fields := make([]string, len(tokens))
-		for index := range tokens {
-			fields[index] = tokens[index].value
-		}
-		next, matched, err := parseUserAuthRemovalOptions(fields, tokens, 0, &initial)
-		return next, matched, err, initial
-	}
-
-	for _, test := range []struct {
-		query       string
-		wantNext    int
-		wantAll     bool
-		wantRemoved []string
-	}{
-		{"REMOVE AUTH 'native'", 3, false, []string{"native"}},
-		{"REMOVE AUTH PROVIDER 'native'", 4, false, []string{"native"}},
-		{"REMOVE AUTH PROVIDERS 'native' SET STATUS ACTIVE", 4, false, []string{"native"}},
-		{"REMOVE ALL AUTH", 3, true, nil},
-		{"REMOVE ALL AUTH PROVIDERS SET STATUS ACTIVE", 4, true, nil},
-	} {
-		t.Run(test.query, func(t *testing.T) {
-			next, matched, err, got := parseRemoval(t, test.query, userAlterations{})
-			if err != nil || !matched || next != test.wantNext || got.removeAllAuth != test.wantAll || !reflect.DeepEqual(got.removeAuth, test.wantRemoved) || !got.setAuth {
-				t.Fatalf("parsed removal = next:%d matched:%v state:%#v err:%v", next, matched, got, err)
-			}
-		})
-	}
-	for _, raw := range []string{"REMOVE HOME DATABASE", "SET AUTH 'native' { SET PASSWORD 'x' }"} {
-		if _, matched, err, _ := parseRemoval(t, raw, userAlterations{}); err != nil || matched {
-			t.Errorf("non-removal %q: matched=%v err=%v", raw, matched, err)
-		}
-	}
-	for _, raw := range []string{"REMOVE AUTH", "REMOVE AUTH native", "REMOVE AUTH 'native',"} {
-		if _, matched, err, _ := parseRemoval(t, raw, userAlterations{}); !matched || err == nil {
-			t.Errorf("malformed removal %q: matched=%v err=%v", raw, matched, err)
-		}
-	}
-	for _, state := range []userAlterations{
-		{removeAllAuth: true},
-		{removeAuth: []string{"native"}},
-	} {
-		if _, matched, err, _ := parseRemoval(t, "REMOVE ALL AUTH", state); !matched || err == nil {
-			t.Errorf("duplicate removal with state %#v: matched=%v err=%v", state, matched, err)
-		}
-	}
-	if _, matched, err := parseUserAuthRemovalOptions(nil, nil, -1, &userAlterations{}); err != nil || matched {
-		t.Fatalf("invalid parser position: matched=%v err=%v", matched, err)
-	}
-	if _, matched, err, _ := parseRemoval(t, "REMOVE ALL AUTH", userAlterations{removeAuth: []string{"native"}}); !matched || err == nil {
-		t.Fatalf("REMOVE ALL after a named removal: matched=%v err=%v", matched, err)
-	}
-
-	for _, test := range []struct {
-		name    string
-		user    User
-		changes userAlterations
-		wantErr bool
-	}{
-		{"matching native removal plus replacement", User{}, userAlterations{removeAuth: []string{"native"}, authProviderSet: true}, false},
-		{"matching case-insensitive OIDC removal", User{AuthProvider: "OIDC"}, userAlterations{removeAuth: []string{"oidc"}, password: stringPointer("next")}, false},
-		{"non-matching provider", User{AuthProvider: "oidc"}, userAlterations{removeAuth: []string{"native"}, password: stringPointer("next")}, true},
-		{"one missing provider in list", User{AuthProvider: "native"}, userAlterations{removeAuth: []string{"native", "oidc"}, password: stringPointer("next")}, true},
-		{"remove all without replacement", User{}, userAlterations{removeAllAuth: true}, true},
-		{"remove all with native password", User{}, userAlterations{removeAllAuth: true, password: stringPointer("next")}, false},
-		{"no auth removal", User{}, userAlterations{}, false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := validateUserAuthRemoval(test.name, test.user, test.changes)
-			if (err != nil) != test.wantErr {
-				t.Fatalf("validate auth removal error = %v, wantErr=%v", err, test.wantErr)
-			}
-		})
-	}
-
-	var nilUser *User
-	applyUserAuthChanges(nilUser, userAlterations{password: stringPointer("ignored")})
-	user := User{Password: "legacy", AuthProvider: "oidc", AuthProviderID: "old", PasswordHash: "old-hash", PasswordSalt: "old-salt"}
-	applyUserAuthChanges(&user, userAlterations{password: stringPointer("native-secret")})
-	if !userHasAuthProvider(user, "native") || user.Password != "" || !verifyPassword(user, "native-secret") {
-		t.Fatalf("native auth application = %#v", user)
-	}
-	applyUserAuthChanges(&user, userAlterations{authProviderSet: true, authProvider: "OIDC:work", authProviderID: "subject-1"})
-	if !userHasAuthProvider(user, "oidc:work") || !userHasAuthProvider(user, "native") || !verifyPassword(user, "native-secret") || user.Password != "" {
-		t.Fatalf("OIDC auth application = %#v", user)
-	}
-	applyUserAuthChanges(&user, userAlterations{authProviderSet: true, authProvider: "native"})
-	if !userHasAuthProvider(user, "native") || !userHasAuthProvider(user, "oidc:work") {
-		t.Fatalf("native provider selection = %#v", user)
-	}
-}
-
-func TestMultiProviderUserAuthLifecycle(t *testing.T) {
-	changes, err := parseAlterUserOptions("SET AUTH 'oidc:work' { SET ID 'work-subject' } SET AUTH 'oidc:personal' { SET ID 'personal-subject' } SET AUTH 'native' { SET PASSWORD 'local-secret' }", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(changes.setAuthProviders) != 3 || changes.password == nil || *changes.password != "local-secret" {
-		t.Fatalf("parsed authentication providers = %#v", changes)
-	}
-	user := User{}
-	applyUserAuthChanges(&user, changes)
-	if !verifyPassword(user, "local-secret") || !userHasAuthProvider(user, "oidc:work") || !userHasAuthProvider(user, "oidc:personal") {
-		t.Fatalf("multiple provider setup = %#v", user)
-	}
-	if err := validateUserAuthRemoval("alice", user, userAlterations{removeAuth: []string{"oidc:work"}, setAuthProviders: []UserAuthProvider{{Name: "oidc:work", ID: "replacement"}}}); err != nil {
-		t.Fatalf("replace one configured provider: %v", err)
-	}
-	applyUserAuthChanges(&user, userAlterations{removeAuth: []string{"oidc:work"}, setAuthProviders: []UserAuthProvider{{Name: "oidc:work", ID: "replacement"}}})
-	if !verifyPassword(user, "local-secret") || !containsAuthProvider(authProvidersForUser(user), "oidc:personal") || !containsAuthProvider(authProvidersForUser(user), "oidc:work") {
-		t.Fatalf("selective provider replacement = %#v", user)
-	}
-	if _, err := parseAlterUserOptions("SET AUTH 'oidc:work' { SET ID 'a' } SET AUTH 'oidc:work' { SET ID 'b' }", nil); err == nil {
-		t.Fatal("duplicate provider configuration was accepted")
-	}
-	applyUserAuthChanges(&user, userAlterations{setAuthProviders: []UserAuthProvider{{Name: "unsupported-provider"}}})
-	if userHasAuthProvider(user, "unsupported-provider") {
-		t.Fatal("unsupported provider bypassed parser validation")
-	}
-}
-
-func TestExtractMultipleOIDCUserAuthValidatesSubjectsAndDuplicates(t *testing.T) {
-	providers, remaining, err := extractOIDCUserAuth("SET AUTH 'oidc:work' { SET ID 'work' } SET AUTH 'oidc:personal' { SET ID 'personal' } SET STATUS ACTIVE")
-	if err != nil || len(providers) != 2 || remaining != "SET STATUS ACTIVE" {
-		t.Fatalf("multiple OIDC extraction = %#v, %q, %v", providers, remaining, err)
-	}
-	if _, _, err := extractOIDCUserAuth("SET AUTH 'oidc' { SET ID '' }"); err == nil {
-		t.Fatal("empty OIDC subject was accepted")
-	}
-	if _, _, err := extractOIDCUserAuth("SET AUTH 'oidc:work' { SET ID 'one' } SET AUTH 'OIDC:WORK' { SET ID 'two' }"); err == nil {
-		t.Fatal("duplicate OIDC provider was accepted")
-	}
-}
-
-func TestParseAlterUserAuthOptionSyntaxAndState(t *testing.T) {
-	parse := func(raw string, start int, changes *userAlterations) (int, bool, error) {
-		tokens, err := tokenizeUserOptions(raw)
-		if err != nil {
-			return start, false, err
-		}
-		fields := make([]string, len(tokens))
-		for index, token := range tokens {
-			fields[index] = token.value
-		}
-		return parseAlterUserAuthOption(fields, tokens, start, changes)
-	}
-	for _, tc := range []struct {
-		name    string
-		query   string
-		start   int
-		changes *userAlterations
-		matched bool
-		wantErr bool
-	}{
-		{name: "nil state", query: "SET AUTH 'oidc' { SET ID 'id' }", start: 0, matched: false},
-		{name: "invalid start", query: "SET AUTH 'oidc' { SET ID 'id' }", start: -1, changes: &userAlterations{}, matched: false},
-		{name: "short fields", query: "SET", start: 0, changes: &userAlterations{}, matched: false},
-		{name: "non auth clause", query: "SET STATUS ACTIVE", start: 0, changes: &userAlterations{}, matched: false},
-		{name: "provider must be quoted", query: "SET AUTH native { SET PASSWORD 'x' }", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "configuration must be braced", query: "SET AUTH 'oidc' SET ID 'x'", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "oidc requires set id", query: "SET AUTH 'oidc' { }", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "oidc id must be quoted", query: "SET AUTH 'oidc' { SET ID subject }", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "native requires password", query: "SET AUTH 'native' { }", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "native password must be quoted", query: "SET AUTH 'native' { SET PASSWORD x }", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "unsupported provider", query: "SET AUTH 'saml' { SET ID 'x' }", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "unsupported provider option", query: "SET AUTH 'oidc' { SET ID 'x' SET EXTRA 'y' }", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "duplicate native provider", query: "SET AUTH 'native' { SET PASSWORD 'x' }", start: 0, changes: &userAlterations{password: stringPointer("existing")}, matched: true, wantErr: true},
-		{name: "duplicate password change", query: "SET AUTH 'native' { SET PASSWORD 'x' CHANGE REQUIRED }", start: 0, changes: &userAlterations{changeRequired: boolPointer(false)}, matched: true, wantErr: true},
-		{name: "bad password change", query: "SET AUTH 'native' { SET PASSWORD 'x' CHANGE SOMETIMES }", start: 0, changes: &userAlterations{}, matched: true, wantErr: true},
-		{name: "duplicate OIDC provider", query: "SET AUTH 'oidc' { SET ID 'x' }", start: 0, changes: &userAlterations{setAuthProviders: []UserAuthProvider{{Name: "OIDC"}}}, matched: true, wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, matched, err := parse(tc.query, tc.start, tc.changes)
-			if matched != tc.matched || (err != nil) != tc.wantErr {
-				t.Fatalf("parse result matched=%v err=%v; want matched=%v wantErr=%v", matched, err, tc.matched, tc.wantErr)
-			}
-		})
-	}
-	changes := userAlterations{}
-	next, matched, err := parse("SET AUTH 'oidc:work' { SET ID 'subject' }", 0, &changes)
-	if err != nil || !matched || next != 8 || len(changes.setAuthProviders) != 1 || changes.setAuthProviders[0].ID != "subject" {
-		t.Fatalf("valid OIDC option next=%d matched=%v changes=%#v err=%v", next, matched, changes, err)
-	}
-	changes = userAlterations{}
-	next, matched, err = parse("SET AUTH 'native' { SET PASSWORD 'secret' SET PASSWORD CHANGE NOT REQUIRED }", 0, &changes)
-	if err != nil || !matched || next == 0 || changes.password == nil || *changes.password != "secret" || changes.passwordsPrivilege || changes.changeRequired == nil || *changes.changeRequired {
-		t.Fatalf("valid native option next=%d matched=%v changes=%#v err=%v", next, matched, changes, err)
-	}
-}
-
 func TestAuthProviderCompatibilityMirrorClearingAndOIDCName(t *testing.T) {
 	setUserAuthProviders(nil, []UserAuthProvider{{Name: "native"}})
 	user := User{AuthProvider: "oidc", AuthProviderID: "old"}
@@ -266,7 +70,7 @@ func TestMultiProviderUserAuthAdminAndPersistence(t *testing.T) {
 			providers = append(providers, row[5].(string))
 		}
 	}
-	if !reflect.DeepEqual(providers, []string{"oidc:work", "oidc:personal", "native"}) {
+	if !reflect.DeepEqual(providers, []string{"native", "oidc:work", "oidc:personal"}) {
 		t.Fatalf("SHOW USERS WITH AUTH providers = %#v", providers)
 	}
 	reopened := NewServerWithManagerUsers(manager, "neo4j", nil)
@@ -285,43 +89,42 @@ func TestMultiProviderUserAuthAdminAndPersistence(t *testing.T) {
 
 func TestCreateUserExistingCatalogAndSingleFileHomeBranches(t *testing.T) {
 	server := &Server{users: map[string]User{"alice": {Password: "existing", AuthProvider: "native"}}}
-	if _, handled, err := server.createUser(false, "alice", true, "ignored", nil, false, "", nil, []UserAuthProvider{{Name: "native"}}); err != nil || !handled {
-		t.Fatalf("CREATE USER IF NOT EXISTS existing user: handled=%v err=%v", handled, err)
+	run := func(server *Server, query string) error {
+		_, _, err := server.executeAdminQueryWithParams(&connState{principal: "admin"}, query, nil)
+		return err
+	}
+	if err := run(server, "CREATE USER alice IF NOT EXISTS SET PASSWORD 'ignored'"); err != nil {
+		t.Fatalf("CREATE USER IF NOT EXISTS existing user: %v", err)
 	}
 	if user, _ := server.lookupUser("alice"); user.Password != "existing" {
 		t.Fatalf("IF NOT EXISTS changed the existing user: %#v", user)
 	}
-	if _, handled, err := server.createUser(false, "alice", false, "ignored", nil, false, "", nil, []UserAuthProvider{{Name: "native"}}); err == nil || !handled {
-		t.Fatalf("duplicate user creation: handled=%v err=%v", handled, err)
+	if err := run(server, "CREATE USER alice SET PASSWORD 'new-password'"); err == nil {
+		t.Fatal("user was created twice")
 	}
-	if _, handled, err := server.createUser(true, "alice", false, "new-password", nil, false, "", nil, []UserAuthProvider{{Name: "native"}}); err != nil || !handled {
-		t.Fatalf("replace existing user: handled=%v err=%v", handled, err)
+	if err := run(server, "CREATE OR REPLACE USER alice SET PASSWORD 'new-password'"); err != nil {
+		t.Fatalf("replace existing user: %v", err)
 	}
 	if user, _ := server.lookupUser("alice"); !verifyPassword(user, "new-password") {
 		t.Fatalf("replacement credentials were not installed: %#v", user)
-	}
-	if _, handled, err := (&Server{}).createUser(false, "invalid-home", false, "", nil, false, "reports", nil, []UserAuthProvider{{Name: "oidc", ID: "subject"}}); err == nil || !handled {
-		t.Fatalf("unmanaged home database was accepted: handled=%v err=%v", handled, err)
 	}
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	managed := &Server{manager: manager}
-	if _, handled, err := managed.createUser(false, "invalid-managed-home", false, "", nil, false, "reports", nil, []UserAuthProvider{{Name: "oidc", ID: "subject"}}); err == nil || !handled {
-		t.Fatalf("unknown managed home database was accepted: handled=%v err=%v", handled, err)
-	}
-	standalone := &Server{}
-	if _, handled, err := standalone.createUser(false, "standalone-home", false, "", nil, false, "neo4j", nil, []UserAuthProvider{{Name: "oidc", ID: "subject"}}); err != nil || !handled {
-		t.Fatalf("default single-file home database: handled=%v err=%v", handled, err)
-	}
-	if user, ok := standalone.lookupUser("standalone-home"); !ok || user.HomeDatabase != "neo4j" {
-		t.Fatalf("standalone home assignment = %#v exists=%v", user, ok)
+	for _, server := range []*Server{server, NewServerWithManagerUsers(manager, "neo4j", map[string]User{"admin": {Password: "admin"}})} {
+		if err := run(server, "CREATE USER bob SET HOME DATABASE reports SET AUTH 'oidc' {SET ID 'subject'}"); err == nil {
+			t.Error("unknown home database was accepted")
+		}
+		if err := run(server, "CREATE USER bob SET HOME DATABASE neo4j SET AUTH 'oidc' {SET ID 'subject'}"); err != nil {
+			t.Errorf("default home database: %v", err)
+		}
+		if user, ok := server.lookupUser("bob"); !ok || user.HomeDatabase != "neo4j" {
+			t.Errorf("home assignment = %#v exists=%v", user, ok)
+		}
 	}
 }
-
-func stringPointer(value string) *string { return &value }
 
 func TestCanShowUserMetadataRequiresGrantAndHonorsDeny(t *testing.T) {
 	server := &Server{rolePrivileges: map[string][]Privilege{"reader": {}}}

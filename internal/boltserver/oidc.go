@@ -88,12 +88,14 @@ func cloneABACAuthorizationProviders(providers map[string]bool) map[string]bool 
 	return copy
 }
 
+// oidcProviderNameForUserAuth reads the provider of a user: oidc-name, as in
+// Neo4j, or oidc:name.
 func oidcProviderNameForUserAuth(authProvider string) (string, bool) {
 	provider := strings.ToLower(strings.TrimSpace(authProvider))
 	if provider == "oidc" {
 		return "oidc", true
 	}
-	name, ok := strings.CutPrefix(provider, "oidc:")
+	name, ok := strings.CutPrefix(strings.Replace(provider, "oidc-", "oidc:", 1), "oidc:")
 	return name, ok && oidcProviderNameRE.MatchString(name)
 }
 

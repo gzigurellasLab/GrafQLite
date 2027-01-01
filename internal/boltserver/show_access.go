@@ -30,7 +30,7 @@ func showAccessRequirements(cs *connState, command *cypher.ShowAccessCommand, pa
 	case "AUTH RULES":
 		actions = []string{"SHOW AUTH RULE"}
 	default:
-		names, err := namesOf(command, params)
+		names, err := namesOf(command.Names, params)
 		isOwnUser := func(name string) bool { return name == cs.principal }
 		switch {
 		case command.Of == "USERS" && err == nil && !slices.ContainsFunc(names, func(name string) bool { return !isOwnUser(name) }):
@@ -50,9 +50,9 @@ func showAccessRequirements(cs *connState, command *cypher.ShowAccessCommand, pa
 	return requirements
 }
 
-func namesOf(command *cypher.ShowAccessCommand, params cypher.Params) ([]string, error) {
-	names := make([]string, len(command.Names))
-	for index, name := range command.Names {
+func namesOf(texts []cypher.CommandText, params cypher.Params) ([]string, error) {
+	names := make([]string, len(texts))
+	for index, name := range texts {
 		var err error
 		if names[index], err = name.Value(params); err != nil {
 			return nil, err
@@ -117,7 +117,7 @@ func (s *Server) accessTable(requester *connState, command *cypher.ShowAccessCom
 	case "SUPPORTED PRIVILEGES":
 		return showSupportedPrivileges(), nil
 	}
-	names, err := namesOf(command, params)
+	names, err := namesOf(command.Names, params)
 	if err != nil {
 		return nil, err
 	}

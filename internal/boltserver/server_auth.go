@@ -46,18 +46,6 @@ var (
 	alterDatabaseOptionRE           = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?SET\s+OPTION\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)")` + databaseWaitClause + `\s*;?\s*$`)
 	removeDatabaseOptionRE          = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?REMOVE\s+OPTION\s+([A-Za-z_][A-Za-z0-9_]*)` + databaseWaitClause + `\s*;?\s*$`)
 	showSettingsRE                  = regexp.MustCompile(`(?is)^\s*SHOW\s+SETTINGS?\b`)
-	createUserRE                    = regexp.MustCompile(`(?is)^\s*CREATE\s+(OR\s+REPLACE\s+)?USER\s+(` + userNamePattern + `)\s*(IF\s+NOT\s+EXISTS\s*)?(.*?)\s*;?\s*$`)
-	createUserTagsRE                = regexp.MustCompile(`(?is)\bSET\s+TAGS?\s+(\$[A-Za-z_][A-Za-z0-9_]*|'(?:''|[^'])*'|\[[^\]]*\])`)
-	alterUserAuthRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + userNamePattern + `)\s+SET\s+AUTH\s+'((?:''|[^'])*)'\s*\{(.*)\}\s*;?\s*$`)
-	alterUserRemoveAuthRE           = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+` + userNamePattern + `(?:\s+IF\s+EXISTS)?\s+REMOVE\s+(?:ALL\s+)?AUTH\b`)
-	oidcUserAuthRE                  = regexp.MustCompile(`(?is)\bSET\s+AUTH\s+'(oidc(?::[A-Za-z][A-Za-z0-9_.-]*)?)'\s*\{\s*SET\s+ID\s+'((?:''|[^'])*)'\s*\}`)
-	alterUserPasswordRE             = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + userNamePattern + `)\s+SET\s+PASSWORD\s+'([^']*)'(?:\s+CHANGE\s+(REQUIRED|NOT\s+REQUIRED))?\s*;?\s*$`)
-	alterUserStatusRE               = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + userNamePattern + `)\s+SET\s+STATUS\s+(ACTIVE|SUSPENDED)\s*;?\s*$`)
-	alterUserHomeRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + userNamePattern + `)(\s+IF\s+EXISTS)?\s+(?:SET\s+HOME\s+DATABASE\s+(` + adminIdentifier + `)|REMOVE\s+HOME\s+DATABASE)\s*;?\s*$`)
-	alterUserRE                     = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + userNamePattern + `)(?:\s+(IF\s+EXISTS))?(?:\s+(.+?))?\s*;?\s*$`)
-	alterCurrentUserRE              = regexp.MustCompile(`(?is)^\s*ALTER\s+CURRENT\s+USER\s+SET\s+PASSWORD\s+FROM\s+(.+?)\s*;?\s*$`)
-	dropUserRE                      = regexp.MustCompile(`(?is)^\s*DROP\s+USER\s+(` + userNamePattern + `)(\s+IF\s+EXISTS)?\s*;?\s*$`)
-	renameUserRE                    = regexp.MustCompile(`(?is)^\s*RENAME\s+USER\s+(` + userNamePattern + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + userNamePattern + `)\s*;?\s*$`)
 	grantRoleRE                     = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	revokeRoleRE                    = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	createRoleRE                    = regexp.MustCompile(`(?is)^\s*CREATE\s+ROLE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?(?:\s+AS\s+COPY\s+OF\s+(` + adminIdentifier + `))?\s*;?\s*$`)
@@ -80,8 +68,6 @@ var (
 	renameAuthRuleRE                = regexp.MustCompile(`(?is)^\s*RENAME\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
 	grantRoleToAuthRuleRE           = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	revokeRoleFromAuthRuleRE        = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	alterUsersTagsRE                = regexp.MustCompile(`(?is)^\s*ALTER\s+USERS\s+((?:` + userNamePattern + `)(?:\s*,\s*` + userNamePattern + `)*)(?:\s+(IF\s+EXISTS))?\s+((?:(?:SET|ADD|REMOVE)\s+TAGS?\b|REMOVE\s+ALL\s+TAGS?\b).*)\s*;?\s*$`)
-	alterUserTagsRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + userNamePattern + `)\s+((?:(?:SET|ADD|REMOVE)\s+TAGS?\b|REMOVE\s+ALL\s+TAGS?\b).*)\s*;?\s*$`)
 	showFunctionsExecutableRE       = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
 	showProceduresExecutableRE      = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
 	showFunctionsRE                 = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
@@ -222,6 +208,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	}
 	adminPrivilegeAuthorized := false
 	showAdminContinuation := false
+	userCommand, userCommandErr := cypher.ParseUserCommand(adminQuery)
 	if user, ok := s.lookupUser(cs.principal); ok {
 		// Roles are mutable through GRANT/REVOKE ROLE. Refresh the connection
 		// snapshot before every authorization decision so an already-open Bolt
@@ -230,7 +217,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		if user.Suspended {
 			return fmt.Errorf("user is suspended")
 		}
-		if user.PasswordChangeRequired && !alterCurrentUserRE.MatchString(adminQuery) {
+		if user.PasswordChangeRequired && (userCommand == nil || userCommand.Verb != "ALTER CURRENT") {
 			return fmt.Errorf("password change required")
 		}
 	}
@@ -252,6 +239,9 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		return nil
 	}
 	adminQuery = cypher.CanonicalShowCommand(adminQuery, "")
+	if userCommandErr != nil {
+		return userCommandErr
+	}
 	show, err := cypher.ParseShowAccess(adminQuery)
 	if err != nil {
 		return err
@@ -261,11 +251,14 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return err
 		}
 	}
-	if show != nil || adminQueryRE.MatchString(adminQuery) || createAuthRuleRE.MatchString(adminQuery) || showIndexQueryRE.MatchString(adminQuery) || showConstraintQueryRE.MatchString(adminQuery) {
-		if requirement, ok := adminPrivilegeRequirement(adminQuery); ok || show != nil {
+	if show != nil || userCommand != nil || adminQueryRE.MatchString(adminQuery) || createAuthRuleRE.MatchString(adminQuery) || showIndexQueryRE.MatchString(adminQuery) || showConstraintQueryRE.MatchString(adminQuery) {
+		if requirement, ok := adminPrivilegeRequirement(adminQuery); ok || show != nil || userCommand != nil {
 			requirements := []privilegeRequirement{requirement}
 			if show != nil {
 				requirements = showAccessRequirements(cs, show, params)
+			}
+			if userCommand != nil {
+				requirements = userCommandRequirements(userCommand)
 			}
 			upper := strings.ToUpper(strings.TrimSpace(adminQuery))
 			if strings.HasPrefix(upper, "SHOW TRANSACTIONS") {
@@ -274,24 +267,10 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 				// transactions owned by other users remain privilege-filtered.
 				requirements = nil
 			}
-			if createUserRE.MatchString(adminQuery) && createUserTagsRE.MatchString(adminQuery) {
-				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "SET USER METADATA"})
-			}
-			if match := createUserRE.FindStringSubmatch(adminQuery); len(match) > 1 && strings.TrimSpace(match[1]) != "" {
-				// CREATE OR REPLACE USER deletes the existing account before
-				// creating its replacement, so it requires both privileges.
-				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP USER"})
-			}
 			if match := createAuthRuleRE.FindStringSubmatch(adminQuery); len(match) > 1 && strings.TrimSpace(match[1]) != "" {
 				// CREATE OR REPLACE AUTH RULE removes the old rule (including its
 				// role assignments) before creating the replacement.
 				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP AUTH RULE"})
-			}
-			if alterUsersTagsRE.MatchString(adminQuery) {
-				requirements = []privilegeRequirement{
-					{Scope: "DBMS", Action: "ALTER USER"},
-					{Scope: "DBMS", Action: "SET USER METADATA"},
-				}
 			}
 			if match := dropDatabaseRE.FindStringSubmatch(adminQuery); len(match) > 3 && strings.EqualFold(strings.TrimSpace(match[3]), "CASCADE ALIASES") {
 				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP ALIAS"})
@@ -314,17 +293,6 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			if match := createOrReplaceCompositeRE.FindStringSubmatch(adminQuery); match != nil {
 				databaseName := normalizePrivilegeIdentifier(match[1])
 				requirements = append(requirements, compositeReplacementDropRequirement(s.manager, databaseName))
-			}
-			if match := alterUserRE.FindStringSubmatch(adminQuery); match != nil {
-				if changes, err := parseAlterUserOptionsForAuthorization(match[3]); err == nil {
-					requirements = userAlterPrivilegeRequirements(changes)
-				}
-			}
-			if isTagOnlyAlterUserCommand(adminQuery) {
-				// Single-user tag mutations are governed by SET USER METADATA on
-				// the tested Neo4j runtime. Match quoted and unquoted identifiers
-				// identically; ALTER USERS batch mutations keep their own rule.
-				requirements = []privilegeRequirement{{Scope: "DBMS", Action: "SET USER METADATA"}}
 			}
 			if showSettingsRE.MatchString(adminQuery) {
 				// Setting globs are enforced on each SHOW SETTINGS result row so
@@ -2839,6 +2807,12 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 		}
 		return privilegeRequirement{}, false
 	}
+	if command, _ := cypher.ParseUserCommand(query); command != nil {
+		if requirements := userCommandRequirements(command); len(requirements) > 0 {
+			return requirements[0], true
+		}
+		return privilegeRequirement{}, false
+	}
 	upper := strings.ToUpper(strings.TrimSpace(query))
 	if createAuthRuleRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "CREATE AUTH RULE"}, true
@@ -2851,12 +2825,6 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	}
 	if renameAuthRuleRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "RENAME AUTH RULE"}, true
-	}
-	if isTagOnlyAlterUserCommand(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "SET USER METADATA"}, true
-	}
-	if alterUserRemoveAuthRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "SET AUTH"}, true
 	}
 	if showSettingsRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "SHOW SETTING"}, true
@@ -2879,30 +2847,7 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	if strings.HasPrefix(upper, "SHOW DATABASE") || strings.HasPrefix(upper, "SHOW DEFAULT DATABASE") || strings.HasPrefix(upper, "SHOW HOME DATABASE") {
 		return privilegeRequirement{Scope: "DBMS", Action: "SHOW DATABASE"}, true
 	}
-	if strings.HasPrefix(upper, "CREATE USER") || createUserRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "CREATE USER"}, true
-	}
-	if strings.HasPrefix(upper, "ALTER USER") || strings.HasPrefix(upper, "ALTER CURRENT USER") {
-		if alterUserPasswordRE.MatchString(query) {
-			return privilegeRequirement{Scope: "DBMS", Action: "SET PASSWORDS"}, true
-		}
-		if alterUserAuthRE.MatchString(query) {
-			return privilegeRequirement{Scope: "DBMS", Action: "SET AUTH"}, true
-		}
-		if alterUserStatusRE.MatchString(query) {
-			return privilegeRequirement{Scope: "DBMS", Action: "SET USER STATUS"}, true
-		}
-		if alterUserHomeRE.MatchString(query) {
-			return privilegeRequirement{Scope: "DBMS", Action: "SET USER HOME DATABASE"}, true
-		}
-		return privilegeRequirement{Scope: "DBMS", Action: "ALTER USER"}, true
-	}
-	if strings.HasPrefix(upper, "DROP USER") {
-		return privilegeRequirement{Scope: "DBMS", Action: "DROP USER"}, true
-	}
-	if renameUserRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "RENAME USER"}, true
-	}
+
 	if strings.HasPrefix(upper, "GRANT ROLE") {
 		return privilegeRequirement{Scope: "DBMS", Action: "ASSIGN ROLE"}, true
 	}
@@ -3017,29 +2962,6 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 		return privilegeRequirement{Scope: "DATABASE", Action: "CREATE CONSTRAINT", Element: "*"}, true
 	}
 	return privilegeRequirement{}, false
-}
-
-func userAlterPrivilegeRequirements(changes userAlterations) []privilegeRequirement {
-	var requirements []privilegeRequirement
-	add := func(action string) {
-		requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: action})
-	}
-	if changes.passwordsPrivilege {
-		add("SET PASSWORDS")
-	}
-	if changes.setAuth {
-		add("SET AUTH")
-	}
-	if changes.suspended != nil {
-		add("SET USER STATUS")
-	}
-	if changes.homeDatabase != nil {
-		add("SET USER HOME DATABASE")
-	}
-	if len(changes.tagOperations) > 0 {
-		add("SET USER METADATA")
-	}
-	return requirements
 }
 
 func compositeReplacementDropRequirement(manager *db.Manager, databaseName string) privilegeRequirement {
