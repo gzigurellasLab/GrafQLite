@@ -42,13 +42,10 @@ func (l *queryLog) started(cs *connState, database string) (ended func()) {
 	cs.failure = ""
 	// The query may end the transaction or change the session.
 	entry := queryLogEntry{
-		session: fmt.Sprintf("bolt-session\tbolt\t%s\t\tclient/%s\tserver/%s>\t%s - %s",
-			cs.userAgent, cs.clientAddress, cs.serverAddress, database, cs.principal),
-		transaction: fmt.Sprintf("id:%s - transaction id:%d", strings.TrimPrefix(cs.connectionID, "bolt-"), cs.transactionNumber.Load()),
-		query:       cs.currentQuery, parameters: cs.currentParameters, metadata: cs.txMetadata,
-		hasPassword: cs.hasPassword,
+		logContext: contextOf(cs, database),
+		query:      cs.currentQuery, parameters: cs.currentParameters, hasPassword: cs.hasPassword,
 	}
-	if settings := cypher.CurrentQueryLogSettings(); settings.Starts {
+	if settings := cypher.CurrentQueryLogSettings(); settings.Queries.Starts {
 		l.write("INFO ", "Query started: "+entry.text(0, settings))
 	}
 	begin := time.Now()
@@ -56,7 +53,7 @@ func (l *queryLog) started(cs *connState, database string) (ended func()) {
 		elapsed := time.Since(begin)
 		settings := cypher.CurrentQueryLogSettings()
 		switch {
-		case !settings.Ends || elapsed < settings.Threshold:
+		case !settings.Queries.Ends || elapsed < settings.Queries.Threshold:
 		case cs.failure == "":
 			l.write("INFO ", entry.text(elapsed, settings))
 		case settings.HidesErrors || entry.hasPassword:
@@ -67,14 +64,60 @@ func (l *queryLog) started(cs *connState, database string) (ended func()) {
 	}
 }
 
+// transactionStarted logs the start of the current transaction of a
+// connection. The returned function logs its end.
+func (l *queryLog) transactionStarted(cs *connState, database string) (ended func()) {
+	if l == nil {
+		return func() {}
+	}
+	context := contextOf(cs, database)
+	write := func(event string, elapsed time.Duration) {
+		l.write("INFO ", fmt.Sprintf("Transaction %s: %s - %s", event, context.text(elapsed), cypher.LiteralText(context.metadata)))
+	}
+	if cypher.CurrentQueryLogSettings().Transactions.Starts {
+		write("started", 0)
+	}
+	begin := time.Now()
+	return func() {
+		elapsed := time.Since(begin)
+		if settings := cypher.CurrentQueryLogSettings().Transactions; settings.Ends && elapsed >= settings.Threshold {
+			write("ended", elapsed)
+		}
+	}
+}
+
+// logContext is what all entries of a transaction have.
+type logContext struct {
+	transaction, session string
+	metadata             map[string]any
+}
+
+func contextOf(cs *connState, database string) logContext {
+	metadata := cs.txMetadata
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	return logContext{
+		session: fmt.Sprintf("bolt-session\tbolt\t%s\t\tclient/%s\tserver/%s>\t%s - %s",
+			cs.userAgent, cs.clientAddress, cs.serverAddress, database, cs.principal),
+		transaction: fmt.Sprintf("id:%s - transaction id:%d", strings.TrimPrefix(cs.connectionID, "bolt-"), cs.transactionNumber.Load()),
+		metadata:    metadata,
+	}
+}
+
+func (c logContext) text(elapsed time.Duration) string {
+	return fmt.Sprintf("%s - %d ms: %s", c.transaction, elapsed.Milliseconds(), c.session)
+}
+
 type queryLogEntry struct {
-	transaction, session, query string
-	parameters, metadata        map[string]any
-	hasPassword                 bool // which an error message can quote
+	logContext
+	query       string
+	parameters  map[string]any
+	hasPassword bool // which an error message can quote
 }
 
 func (e queryLogEntry) text(elapsed time.Duration, settings cypher.QueryLogSettings) string {
-	text := fmt.Sprintf("%s - %d ms: %s - %s", e.transaction, elapsed.Milliseconds(), e.session, e.query)
+	text := e.logContext.text(elapsed) + " - " + e.query
 	if settings.Parameters {
 		text += " - " + cypher.LiteralMap(e.parameters, func(value any) string {
 			literal := []rune(cypher.LiteralText(value))

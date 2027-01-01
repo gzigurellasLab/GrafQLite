@@ -115,6 +115,55 @@ func TestQueryLog(t *testing.T) {
 	}
 }
 
+func TestQueryLogHasTransactions(t *testing.T) {
+	client, entries := loggedServer(t)
+	changeSetting(t, client, "db.logs.query.enabled", "INFO")
+	want := func(want ...string) {
+		t.Helper()
+		got := entries()
+		for i, entry := range got {
+			before, after, _ := strings.Cut(entry, "id: - transaction id: - ms: bolt-session\tbolt\ttest/1\t\tclient/...:\tserver/...:>\tneo4j -  - ")
+			got[i] = before + after
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("entries\n%q, want\n%q", got, want)
+		}
+	}
+	transaction := func(last byte) {
+		client.expect(msgSuccess, msgBegin, map[string]any{"tx_metadata": map[string]any{"app": "test"}})
+		client.expect(msgSuccess, msgRun, "RETURN 1 AS x", map[string]any{}, map[string]any{})
+		client.ask(msgPullAll, map[string]any{"n": int64(-1)})
+		client.expect(msgSuccess, last)
+	}
+	entries()
+	transaction(msgCommit)
+	want("INFO  RETURN 1 AS x - {} - {app: 'test'}")
+
+	changeSetting(t, client, "db.logs.query.transaction.enabled", "VERBOSE")
+	entries()
+	for _, last := range []byte{msgCommit, msgRollback, msgReset} {
+		transaction(last)
+		want("INFO  Transaction started: {app: 'test'}", "INFO  RETURN 1 AS x - {} - {app: 'test'}", "INFO  Transaction ended: {app: 'test'}")
+	}
+	client.expect(msgFailure, msgRun, "RETURN 1 / 0", map[string]any{}, map[string]any{})
+	client.expect(msgSuccess, msgReset)
+	want("INFO  Transaction started: {}", "ERROR RETURN 1 / 0 - {} - {} - / by zero", "INFO  Transaction ended: {}")
+
+	// A transaction that cannot begin.
+	client.expect(msgFailure, msgBegin, map[string]any{"db": "nope"})
+	client.expect(msgSuccess, msgReset)
+	want()
+
+	changeSetting(t, client, "db.logs.query.transaction.enabled", "INFO")
+	entries()
+	transaction(msgCommit)
+	want("INFO  RETURN 1 AS x - {} - {app: 'test'}", "INFO  Transaction ended: {app: 'test'}")
+	changeSetting(t, client, "db.logs.query.transaction.threshold", "1h")
+	entries()
+	transaction(msgCommit)
+	want("INFO  RETURN 1 AS x - {} - {app: 'test'}")
+}
+
 func TestLogFileStartsAgain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "query.log")
 	for range 2 { // also after the server has started again

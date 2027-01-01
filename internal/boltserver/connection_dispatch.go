@@ -275,6 +275,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	cs.queryStarted = time.Now().UTC()
 	if implicitTransaction {
 		cs.startTransaction()
+		defer s.queryLog.transactionStarted(cs, s.sessionDatabaseName(cs))()
 	}
 	defer s.queryLog.started(cs, s.sessionDatabaseName(cs))()
 	cs.queryProgress = &cypher.QueryProgress{}
@@ -725,20 +726,14 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			cs.remoteTxn = transaction
 			cs.remoteTxCancel.Store(&remoteTransactionHandle{transaction: transaction})
 			cs.startTimeLimit(timeout, transaction.CancelQuery)
-			cs.txOpen.Store(true)
-			cs.terminated.Store(false)
-			cs.clearResults()
-			s.updateConnection(cs)
+			s.openTransaction(cs)
 			s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 			return true
 		}
 		cs.startTimeLimit(timeout, nil)
 		if strings.EqualFold(cs.database, "system") {
 			cs.adminTxn = &adminTransaction{}
-			cs.txOpen.Store(true)
-			cs.terminated.Store(false)
-			cs.clearResults()
-			s.updateConnection(cs)
+			s.openTransaction(cs)
 			s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 			return true
 		}
@@ -751,10 +746,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.sendError(w, cs, err)
 			return true
 		}
-		cs.txOpen.Store(true)
-		cs.terminated.Store(false)
-		cs.clearResults()
-		s.updateConnection(cs)
+		s.openTransaction(cs)
 		s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 
 	case msgCommit:

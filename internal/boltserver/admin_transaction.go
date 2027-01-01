@@ -35,11 +35,24 @@ func (cs *connState) inTransaction() bool {
 	return cs.txn != nil || cs.remoteTxn != nil || cs.adminTxn != nil
 }
 
+// openTransaction notes that an explicit transaction has begun.
+func (s *Server) openTransaction(cs *connState) {
+	cs.transactionLogged = s.queryLog.transactionStarted(cs, s.sessionDatabaseName(cs))
+	cs.txOpen.Store(true)
+	cs.terminated.Store(false)
+	cs.clearResults()
+	s.updateConnection(cs)
+}
+
 // closeTransaction forgets the state that ends with an explicit transaction.
 func (cs *connState) closeTransaction() {
 	if cs.transactionEnded != nil {
 		cs.transactionEnded()
 		cs.transactionEnded = nil
+	}
+	if cs.transactionLogged != nil {
+		cs.transactionLogged()
+		cs.transactionLogged = nil
 	}
 	cs.adminTxn, cs.usedGraph = nil, false
 	cs.txOpen.Store(false)

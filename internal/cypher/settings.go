@@ -30,32 +30,34 @@ type validValues struct {
 }
 
 const (
-	authEnabledSetting   = "dbms.security.auth_enabled"
-	batchStrategySetting = "dbms.cypher.transactions.default_subquery_batch_strategy"
-	legacyQuotesSetting  = "db.import.csv.legacy_quote_escaping"
-	analyzerSetting      = "db.index.fulltext.default_analyzer"
-	lockTimeSetting      = "dbms.security.auth_lock_time"
-	maxFailedSetting     = "dbms.security.auth_max_failed_attempts"
-	passwordSetting      = "dbms.security.auth_minimum_password_length"
-	transactionsSetting  = "db.transaction.concurrent.maximum"
-	timeoutSetting       = "db.transaction.timeout"
-	databasesSetting     = "dbms.max_databases"
-	readOnlySetting      = "server.databases.default_to_read_only"
-	readOnlyNamesSetting = "server.databases.read_only"
-	writableNamesSetting = "server.databases.writable"
-	lockTimeoutSetting   = "db.lock.acquisition.timeout"
-	logDirectorySetting  = "server.directories.logs"
-	queryLogSetting      = "db.logs.query.enabled"
-	queryLogThreshold    = "db.logs.query.threshold"
-	queryLogParameters   = "db.logs.query.parameter_logging_enabled"
-	queryLogLength       = "db.logs.query.max_parameter_length"
-	hideLiteralsSetting  = "db.logs.query.obfuscate_literals"
-	queryLogHidesErrors  = "db.logs.query.obfuscate_errors"
-	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
-	durationText         = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
-	byteSizeText         = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
-	checkpointsOfItsOwn  = " GrafQLite writes checkpoints on its own and does not use the value."
-	alwaysDefault        = " GrafQLite always behaves as with the default value."
+	authEnabledSetting      = "dbms.security.auth_enabled"
+	batchStrategySetting    = "dbms.cypher.transactions.default_subquery_batch_strategy"
+	legacyQuotesSetting     = "db.import.csv.legacy_quote_escaping"
+	analyzerSetting         = "db.index.fulltext.default_analyzer"
+	lockTimeSetting         = "dbms.security.auth_lock_time"
+	maxFailedSetting        = "dbms.security.auth_max_failed_attempts"
+	passwordSetting         = "dbms.security.auth_minimum_password_length"
+	transactionsSetting     = "db.transaction.concurrent.maximum"
+	timeoutSetting          = "db.transaction.timeout"
+	databasesSetting        = "dbms.max_databases"
+	readOnlySetting         = "server.databases.default_to_read_only"
+	readOnlyNamesSetting    = "server.databases.read_only"
+	writableNamesSetting    = "server.databases.writable"
+	lockTimeoutSetting      = "db.lock.acquisition.timeout"
+	logDirectorySetting     = "server.directories.logs"
+	queryLogSetting         = "db.logs.query.enabled"
+	queryLogThreshold       = "db.logs.query.threshold"
+	queryLogParameters      = "db.logs.query.parameter_logging_enabled"
+	queryLogLength          = "db.logs.query.max_parameter_length"
+	hideLiteralsSetting     = "db.logs.query.obfuscate_literals"
+	transactionLogSetting   = "db.logs.query.transaction.enabled"
+	transactionLogThreshold = "db.logs.query.transaction.threshold"
+	queryLogHidesErrors     = "db.logs.query.obfuscate_errors"
+	retryTimeoutSetting     = "dbms.cypher.transactions.default_subquery_retry_timeout"
+	durationText            = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
+	byteSizeText            = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
+	checkpointsOfItsOwn     = " GrafQLite writes checkpoints on its own and does not use the value."
+	alwaysDefault           = " GrafQLite always behaves as with the default value."
 )
 
 var (
@@ -161,6 +163,10 @@ var settings = []setting{
 		description: "Whether the query log has the parameters of queries."},
 	{name: queryLogThreshold, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a query takes at least to be in the query log if " + queryLogSetting + " is INFO."},
+	{name: transactionLogSetting, value: "OFF", valid: oneOf("OFF", "INFO", "VERBOSE"), dynamic: true, used: true,
+		description: "What the query log has: OFF for no transactions, INFO for the end of the transactions that take longer than the threshold, VERBOSE for the start and the end of all transactions."},
+	{name: transactionLogThreshold, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
+		description: "How long a transaction takes at least to be in the query log if " + transactionLogSetting + " is INFO."},
 	{name: defaultLanguageSetting, value: "CYPHER_5", valid: oneOf("CYPHER_5", "CYPHER_25"), used: true,
 		description: "The version of Cypher of queries that name none. A server with several databases gives it to new ones."},
 	{name: transactionsSetting, value: "1000", valid: anInt, dynamic: true, used: true,
@@ -359,24 +365,37 @@ func HidesLiterals() bool {
 
 // QueryLogSettings says what the query log has.
 type QueryLogSettings struct {
-	Starts, Ends    bool
-	Threshold       time.Duration // for Ends
-	Parameters      bool
-	ParameterLength int
-	HidesErrors     bool
+	Queries, Transactions LoggedEvents
+	Parameters            bool
+	ParameterLength       int
+	HidesErrors           bool
+}
+
+// LoggedEvents says whether the log has the starts and the ends of something.
+type LoggedEvents struct {
+	Starts, Ends bool
+	Threshold    time.Duration // how long it takes at least to have its end in the log
+}
+
+func loggedEvents(level, threshold string) LoggedEvents {
+	switch strings.ToUpper(settingNamed(level).current()) {
+	case "OFF":
+		return LoggedEvents{}
+	case "VERBOSE":
+		return LoggedEvents{Starts: true, Ends: true}
+	default:
+		return LoggedEvents{Ends: true, Threshold: durationSetting(threshold)}
+	}
 }
 
 func CurrentQueryLogSettings() QueryLogSettings {
 	is := func(setting, value string) bool { return strings.EqualFold(settingNamed(setting).current(), value) }
-	settings := QueryLogSettings{
-		Starts: is(queryLogSetting, "VERBOSE"), Ends: !is(queryLogSetting, "OFF"),
-		Parameters: is(queryLogParameters, "true"), ParameterLength: integerSetting(queryLogLength),
+	return QueryLogSettings{
+		Queries:      loggedEvents(queryLogSetting, queryLogThreshold),
+		Transactions: loggedEvents(transactionLogSetting, transactionLogThreshold),
+		Parameters:   is(queryLogParameters, "true"), ParameterLength: integerSetting(queryLogLength),
 		HidesErrors: is(queryLogHidesErrors, "true"),
 	}
-	if !settings.Starts {
-		settings.Threshold = durationSetting(queryLogThreshold)
-	}
-	return settings
 }
 
 func durationSetting(name string) time.Duration {
