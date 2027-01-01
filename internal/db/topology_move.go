@@ -36,7 +36,7 @@ func (m *Manager) moveDatabaseLocked(database string, from ManagedServer, target
 	}
 	logicalReadOnly, hasAccessMode := m.topology.AccessModes[database]
 	if !hasAccessMode {
-		logicalReadOnly = from.Local && m.dbs[database] != nil && m.dbs[database].ReadOnly()
+		logicalReadOnly = from.Local && m.dbs[database] != nil && m.dbs[database].readOnly.Load()
 	}
 	targetWasReplica := topologyContainsString(m.topology.Replicas[database], target.ID)
 	targetWasReadOnly := targetWasReplica
@@ -45,7 +45,7 @@ func (m *Manager) moveDatabaseLocked(database string, from ManagedServer, target
 		if destination == nil {
 			return fmt.Errorf("database %q is not open on the local destination server", database)
 		}
-		targetWasReadOnly = destination.ReadOnly()
+		targetWasReadOnly = destination.readOnly.Load()
 	}
 	intent := topologyMoveIntent{
 		Database: database, From: from.ID, To: target.ID,

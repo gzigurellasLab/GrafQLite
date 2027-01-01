@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
 )
@@ -39,6 +40,9 @@ const (
 	transactionsSetting  = "db.transaction.concurrent.maximum"
 	timeoutSetting       = "db.transaction.timeout"
 	databasesSetting     = "dbms.max_databases"
+	readOnlySetting      = "server.databases.default_to_read_only"
+	readOnlyNamesSetting = "server.databases.read_only"
+	writableNamesSetting = "server.databases.writable"
 	lockTimeoutSetting   = "db.lock.acquisition.timeout"
 	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
 	durationText         = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
@@ -52,7 +56,30 @@ var (
 	anInt    = anInteger("", math.MinInt64)
 	aPath    = validValues{"A path.", func(string) bool { return true }}
 	analyzer = validValues{"A string.", fulltext.IsAnalyzer}
+
+	databaseNames = validValues{"A comma-separated set of names of databases, without system.", func(value string) bool {
+		return !slices.ContainsFunc(namesIn(value), func(name string) bool {
+			return name == "" || strings.EqualFold(name, "system") || strings.ContainsFunc(name, unicode.IsSpace)
+		})
+	}}
 )
+
+// namesIn returns the names in a text such as `films, people` or
+// `["films", "people"]`.
+func namesIn(value string) []string {
+	value = strings.TrimSpace(value)
+	if inner, list := strings.CutPrefix(value, "["); list {
+		value = strings.TrimSpace(strings.TrimSuffix(inner, "]"))
+	}
+	if value == "" {
+		return nil
+	}
+	names := strings.Split(value, ",")
+	for i, name := range names {
+		names[i] = strings.Trim(strings.TrimSpace(name), `"`)
+	}
+	return names
+}
 
 func oneOfText(text string, values ...string) validValues {
 	return validValues{text, func(value string) bool {
@@ -151,6 +178,12 @@ var settings = []setting{
 		description: "The requests during which the server tells the client that the connection is alive."},
 	{name: "server.bolt.enabled", value: "true", valid: aBoolean,
 		description: "Whether the server accepts Bolt connections."},
+	{name: readOnlySetting, value: "false", valid: aBoolean, dynamic: true, used: true,
+		description: "Whether databases are read-only unless " + writableNamesSetting + " has their name."},
+	{name: readOnlyNamesSetting, valid: databaseNames, dynamic: true, used: true,
+		description: "The names of databases that are read-only. They need not exist yet."},
+	{name: writableNamesSetting, valid: databaseNames, dynamic: true, used: true,
+		description: "The names of databases that are not read-only if " + readOnlySetting + " is true. They need not exist yet."},
 	{name: importDirectorySetting, valid: aPath, nullable: true, used: true,
 		description: "The root directory of file URLs and paths in LOAD CSV. Without it, LOAD CSV can read every file that the server can read."},
 }
@@ -273,6 +306,16 @@ func LoginLimit() (failures int, lock time.Duration) {
 // MaximumTransactions returns how many transactions of a database can be open at
 // once, or a number below 1 for any.
 func MaximumTransactions() int { return integerSetting(transactionsSetting) }
+
+// ReadOnlyBySettings reports whether the settings prevent writes to a database.
+func ReadOnlyBySettings(database string) bool {
+	listed := func(setting string) bool {
+		names := settingNamed(setting).current()
+		return names != "" && slices.ContainsFunc(namesIn(names), func(name string) bool { return strings.EqualFold(name, database) })
+	}
+	return listed(readOnlyNamesSetting) ||
+		strings.EqualFold(settingNamed(readOnlySetting).current(), "true") && !listed(writableNamesSetting)
+}
 
 // MaximumDatabases returns how many databases a server can have.
 func MaximumDatabases() int { return integerSetting(databasesSetting) }
