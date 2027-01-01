@@ -9,7 +9,8 @@ type unwindRows struct {
 
 	waiting []row // the first is that of the items
 	items   []any
-	open    bool // the items are those of the first row
+	numbers integerRange // the items after them, if the list is a range()
+	open    bool         // the items are those of the first row
 }
 
 func execUnwind(ctx *EvalCtx, rows []row, c UnwindClause) ([]row, error) {
@@ -41,9 +42,12 @@ func (s *unwindRows) next(count int) ([]row, error) {
 	}
 	var rows []row
 	for {
-		for len(s.items) != 0 {
+		for len(s.items) != 0 || s.numbers.left != 0 {
 			if len(rows) == count {
 				return rows, nil
+			}
+			if len(s.items) == 0 {
+				s.items = s.numbers.take(count - len(rows))
 			}
 			next := cloneRow(s.waiting[0])
 			next[s.clause.As] = s.items[0]
@@ -60,12 +64,35 @@ func (s *unwindRows) next(count int) ([]row, error) {
 			}
 			s.waiting = waiting
 		}
+		s.open = true
+		if numbers, found := s.rangeFor(s.waiting[0]); found {
+			s.numbers = numbers
+			continue
+		}
 		list, err := evalExpr(s.waiting[0], s.ctx, s.clause.Expr)
 		if err != nil {
 			return nil, err
 		}
-		s.items, s.open = itemsOf(list), true
+		s.items = itemsOf(list)
 	}
+}
+
+// rangeFor returns the list of a range() without making it. An error in the
+// arguments is left to the function.
+func (s *unwindRows) rangeFor(input row) (numbers integerRange, found bool) {
+	call, isCall := s.clause.Expr.(CallExpr)
+	if !isCall || call.Name != "range" {
+		return numbers, false
+	}
+	arguments := make([]any, len(call.Args))
+	for i, argument := range call.Args {
+		var err error
+		if arguments[i], err = evalExpr(input, s.ctx, argument); err != nil {
+			return numbers, false
+		}
+	}
+	numbers, err := newIntegerRange(arguments)
+	return numbers, err == nil
 }
 
 // asUnwind returns the UNWIND that a FOR stands for, too.
