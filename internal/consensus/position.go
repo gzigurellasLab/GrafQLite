@@ -23,6 +23,7 @@ func (g *Group) Last() Position { return *g.last.Load() }
 func (g *Group) noteLast() error {
 	last, err := g.log.last()
 	g.last.Store(&last)
+	g.term.Store(g.log.state.GetTerm())
 	return err
 }
 
@@ -78,7 +79,7 @@ func replay(directory string, log *raftLog, machine StateMachine) error {
 			return err
 		}
 		_, command, isCommand := splitCommand(entries[0].GetData())
-		if entries[0].GetType() != raftpb.EntryNormal || !isCommand || index <= machine.Applied() {
+		if entries[0].GetType() != raftpb.EntryNormal || !isCommand || len(command) == 0 || index <= machine.Applied() {
 			continue
 		}
 		if _, err := machine.Apply(index, command); err != nil {

@@ -55,6 +55,7 @@ func (m *Manager) FoundCluster(c ClusterBeginning) error {
 			ID: c.ID, Members: []ClusterMember{{Number: 1, Server: c.First.ID, Primary: true}}, LastMember: 1, Formed: true,
 		}
 		c.First.State = "Enabled"
+		c.First.Local = true
 		t.Servers = []ManagedServer{c.First}
 		t.InitialServers, t.AutoEnableFreeServers = c.Servers, c.EnableServers
 		t.DefaultPrimariesCount, t.DefaultSecondariesCount = max(c.Primaries, 1), c.Secondaries

@@ -29,6 +29,16 @@ func (s *Server) executeServerProcedure(requester *connState, query string, para
 	return result, true, err
 }
 
+// callProcedureAboutThisServer is for queries on any database. The other
+// procedures change the catalogs, and need the system database.
+func (s *Server) callProcedureAboutThisServer(user, name string, arguments []any) ([][]any, error) {
+	switch name {
+	case "dbms.cluster.statusCheck":
+		return s.callServerProcedure(user, name, arguments)
+	}
+	return nil, fmt.Errorf("%s must be called against the system database of a catalog server", name)
+}
+
 // callServerProcedure is the implementation of the procedures about servers.
 // The types of the arguments are already checked.
 func (s *Server) callServerProcedure(user, name string, arguments []any) ([][]any, error) {
@@ -79,6 +89,21 @@ func (s *Server) callServerProcedure(user, name string, arguments []any) ([][]an
 	case "dbms.showTopologyGraphConfig":
 		allocator, primaries, secondaries, defaultDatabase, autoEnable, replicas := s.manager.TopologyGraphConfig()
 		return [][]any{{allocator, int64(primaries), int64(secondaries), defaultDatabase, autoEnable, int64(replicas)}}, nil
+	case "dbms.cluster.statusCheck":
+		var names []string
+		for _, value := range arguments[0].([]any) {
+			database, _ := value.(string)
+			names = append(names, database)
+		}
+		timeout := time.Second
+		if arguments[1] != nil {
+			timeout = time.Duration(number(1)) * time.Millisecond
+		}
+		var rows [][]any
+		for _, one := range s.manager.StatusCheck(names, timeout) {
+			rows = append(rows, one.Row())
+		}
+		return rows, nil
 	case "dbms.recreateDatabase":
 		options, _ := arguments[1].(map[string]any)
 		return nil, s.manager.Recreate(text(0), options)

@@ -36,6 +36,9 @@ type copyStatus struct {
 	Number  uint64                    `json:"number"`
 	Leader  uint64                    `json:"leader,omitempty"`
 	Members map[uint64]consensus.Role `json:"members"`
+	Term    uint64                    `json:"term,omitempty"`
+	Last    uint64                    `json:"last,omitempty"`    // the last entry that it has
+	Applied uint64                    `json:"applied,omitempty"` // and that it has applied
 	State   db.CopyState              `json:"state"`
 }
 
@@ -62,6 +65,7 @@ func (n *Node) handler() http.Handler {
 	mux.Handle("POST /status", answer(n.exchangeStatus))
 	mux.Handle("POST /promise", answer(n.givePromise))
 	mux.Handle("POST /join", answer(n.letJoin))
+	mux.Handle("POST /confirm", answer(n.confirmHere))
 	mux.HandleFunc("POST /seed", n.sendSeed)
 	return mux
 }

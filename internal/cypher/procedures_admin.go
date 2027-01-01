@@ -479,6 +479,28 @@ func registerAdminBuiltinsLocked() {
 		Fn:            serverProcedure("dbms.cluster.cordonServer"),
 	})
 	storeUnlocked(&Procedure{
+		Name:        "dbms.cluster.statusCheck",
+		Description: "Performs a rafted status check.",
+		Args: []ProcParam{
+			{Name: "databases", Type: "LIST<STRING>", Description: "Databases for which the status check should run. Providing an empty list runs the status check for all clustered databases on that server, i.e. it does not run on singles or secondaries."},
+			{Name: "timeoutMilliseconds", Type: "INTEGER", Optional: true, Default: nil, Description: "Specifies the maximum wait time for replication before marking it unsuccessful. Default value is 1000 milliseconds."},
+		},
+		Outs: []ProcOut{
+			{Name: "database", Type: "STRING", Description: "The database for which a status check entry was replicated."},
+			{Name: "serverId", Type: "STRING", Description: "The UUID of the server, which did or did not participate in a successful replication of the status check entry."},
+			{Name: "serverName", Type: "STRING", Description: "The friendly name of the server, or its UUID if no name is set."},
+			{Name: "address", Type: "STRING", Description: "The address of the Bolt port for the server."},
+			{Name: "replicationSuccessful", Type: "BOOLEAN", Description: "Indicates if the server (on which the procedure is run) can replicate a transaction."},
+			{Name: "memberStatus", Type: "STRING", Description: "The status of each primary member."},
+			{Name: "recognisedLeader", Type: "STRING", Description: "The server id of the perceived leader of each primary member."},
+			{Name: "recognisedLeaderTerm", Type: "INTEGER", Description: "The term of the perceived leader of each primary member. If the members report different leaders, the one with the highest term should be trusted."},
+			{Name: "requester", Type: "BOOLEAN", Description: "Whether a server is the requester or not."},
+			{Name: "error", Type: "STRING", Description: "Contains any error message if present. An example of an error is that one or more of the requested databases do not exist on the requester."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.statusCheck"),
+	})
+	storeUnlocked(&Procedure{
 		Name:          "dbms.cluster.uncordonServer",
 		Description:   "Removes a server cordon and returns it to the enabled state. Deprecated in Cypher 5.23 and removed in Cypher 25; use ENABLE SERVER.",
 		Args:          []ProcParam{{Name: "server", Type: "STRING", Description: "Name or ID of the server to uncordon."}},

@@ -117,6 +117,8 @@ type Group struct {
 	actions chan func()
 	applier applier
 	last    atomic.Pointer[Position]
+	term    atomic.Uint64
+	applied atomic.Uint64
 	leader  atomic.Uint64
 	members atomic.Pointer[raftpb.ConfState]
 
@@ -189,6 +191,7 @@ func (g *Group) begin() error {
 		return behind(applied, g.log.needed)
 	}
 	g.applier = applier{wake: make(chan struct{}, 1), applied: first - 1, members: members}
+	g.applied.Store(first - 1)
 	g.log.snapshot = g.snapshot
 	if err := g.noteLast(); err != nil {
 		return err
@@ -280,6 +283,20 @@ func (g *Group) Propose(ctx context.Context, command []byte) (any, error) {
 		return nil, ctx.Err()
 	}
 }
+
+// Confirm proposes an entry that changes nothing. It returns its number, which
+// tells that the group can confirm commands.
+func (g *Group) Confirm(ctx context.Context) (uint64, error) {
+	result, err := g.Propose(ctx, nil)
+	index, _ := result.(uint64)
+	return index, err
+}
+
+// Applied returns the number of the last entry that the state machine has got.
+func (g *Group) Applied() uint64 { return g.applied.Load() }
+
+// Term returns the number of the last election that this server knows.
+func (g *Group) Term() uint64 { return g.term.Load() }
 
 func (g *Group) forget(id commandID) {
 	g.mu.Lock()
@@ -708,6 +725,7 @@ func (g *Group) applyState(snapshot *raftpb.Snapshot) error {
 		return err
 	}
 	a.applied, a.members = snapshot.GetMetadata().GetIndex(), snapshot.GetMetadata().GetConfState()
+	g.applied.Store(a.applied)
 	a.mark, a.sinceMark, a.bytesInMark = nil, 0, 0
 	// The state can have commands that wait here, or others in their place.
 	g.mu.Lock()
@@ -728,7 +746,9 @@ func (g *Group) applyEntry(entry task) error {
 	a := &g.applier
 	id, command, ok := splitCommand(entry.data)
 	var result any
-	if ok && entry.index > g.config.Machine.Applied() {
+	if ok && len(command) == 0 {
+		result = entry.index // of Confirm
+	} else if ok && entry.index > g.config.Machine.Applied() {
 		var err error
 		if result, err = g.config.Machine.Apply(entry.index, command); err != nil {
 			return fmt.Errorf("consensus: apply entry %d: %w", entry.index, err)
@@ -744,6 +764,7 @@ func (g *Group) applyEntry(entry task) error {
 		g.answer(id, result, nil)
 	}
 	a.applied = entry.index
+	g.applied.Store(a.applied)
 	if entry.members != nil {
 		a.members = entry.members
 	}

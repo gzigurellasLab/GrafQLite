@@ -110,7 +110,10 @@ func (m *member) status(state db.CopyState) copyStatus {
 	if err := group.Err(); err != nil {
 		state.Failure, state.Online = err.Error(), false
 	}
-	return copyStatus{Number: m.config.number, Leader: group.Leader(), Members: group.Members(), State: state}
+	return copyStatus{
+		Number: m.config.number, Leader: group.Leader(), Members: group.Members(), State: state,
+		Term: group.Term(), Last: group.Last().Index, Applied: group.Applied(),
+	}
 }
 
 // changeMembers does the next step, if this server leads, so that the group has
