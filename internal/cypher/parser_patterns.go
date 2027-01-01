@@ -588,7 +588,9 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	} else if p.at(tColon) && p.labelExprAhead() {
 		p.pos++
 		labels.start = p.pos
+		done := p.readLabelsOfElement()
 		labelExpr, err := p.parseLabelOr()
+		done()
 		if err != nil {
 			return e, err
 		}
@@ -682,6 +684,7 @@ func (p *parser) parseIsLabels() (LabelExpr, error) {
 	if err := p.expectKw("is"); err != nil {
 		return LabelExpr{}, err
 	}
+	defer p.readLabelsOfElement()()
 	return p.parseLabelsAfterIs()
 }
 
@@ -691,7 +694,66 @@ func (p *parser) parseLabelsAfterIs() (LabelExpr, error) {
 	previous := p.colonEndsLabels
 	p.colonEndsLabels = true
 	defer func() { p.colonEndsLabels = previous }()
-	return p.parseLabelOr()
+	labels, err := p.parseLabelOr()
+	if err != nil || !p.at(tColon) || p.pos == p.resultAt {
+		return labels, err
+	}
+	var at sourceOffset
+	wrong := labelText(labels)
+	for p.at(tColon) {
+		at = p.sourceOffset(p.pos)
+		p.pos++
+		next, err := p.parseLabelAnd()
+		if err != nil {
+			return LabelExpr{}, err
+		}
+		wrong += ":" + labelText(next)
+		left := labels
+		labels = LabelExpr{Op: "and", Left: &left, Right: &next}
+	}
+	text := labelText(labels)
+	return LabelExpr{}, errorAt(at, "42I29", []any{"IS " + wrong, "IS " + text},
+		"Mixing the IS keyword with colon (':') between labels is not allowed. This expression could be expressed as IS "+text+".")
+}
+
+// readLabelsOfElement notes that the parser reads the labels of an element of a
+// pattern, until the caller runs the result.
+func (p *parser) readLabelsOfElement() func() {
+	previous := p.labelsOfElement
+	p.labelsOfElement = true
+	return func() { p.labelsOfElement = previous }
+}
+
+// labelText writes a label expression with parentheses only around parts with
+// another operator.
+func labelText(expression LabelExpr) string {
+	operand := func(part LabelExpr) string {
+		text := labelText(part)
+		if (part.Op == "and" || part.Op == "or") && part.Op != expression.Op {
+			return "(" + text + ")"
+		}
+		return text
+	}
+	switch expression.Op {
+	case "name":
+		return neo4jQuoteIdentifier(expression.Name)
+	case "not":
+		return "!" + operand(*expression.Left)
+	case "and":
+		return operand(*expression.Left) + "&" + operand(*expression.Right)
+	case "or":
+		return operand(*expression.Left) + "|" + operand(*expression.Right)
+	}
+	return labelExprText(expression)
+}
+
+// labelsAfterPipeColon is the error about '|:' between labels.
+func (p *parser) labelsAfterPipeColon(at sourceOffset, labels LabelExpr) error {
+	message := "Label expressions are not allowed to contain '|:'."
+	if !p.labelsOfElement {
+		message += "\nIf you want to express a disjunction of labels, please use `:" + labelText(labels) + "` instead"
+	}
+	return errorAt(at, "42I20", nil, message)
 }
 
 func (p *parser) parseNodeIsLabels(e *NodeElem) error {
@@ -789,7 +851,12 @@ func (p *parser) parseLabelOr() (LabelExpr, error) {
 	if err != nil {
 		return LabelExpr{}, err
 	}
+	var pipeColon sourceOffset
 	for p.at(tPipe) && p.pos != p.resultAt {
+		if p.peekN(1).kind == tColon {
+			pipeColon = max(pipeColon, p.sourceOffset(p.pos))
+			p.pos++
+		}
 		p.pos++
 		p.deepen()
 		right, err := p.labelOperand(p.parseLabelAnd)
@@ -798,6 +865,9 @@ func (p *parser) parseLabelOr() (LabelExpr, error) {
 		}
 		leftCopy, rightCopy := left, right
 		left = LabelExpr{Op: "or", Left: &leftCopy, Right: &rightCopy}
+	}
+	if pipeColon != 0 {
+		return LabelExpr{}, p.labelsAfterPipeColon(pipeColon, left)
 	}
 	return normalizeLabelExpression(left), nil
 }
@@ -973,9 +1043,26 @@ func (p *parser) parseRelationshipQuantifier(e RelElem) (RelElem, error) {
 	return e, nil
 }
 
+func colonBetweenTypes(at sourceOffset, prefix string, alternatives []LabelExpr) error {
+	text := labelText(alternatives[0])
+	if len(alternatives) > 1 {
+		parts := make([]string, len(alternatives))
+		for i, alternative := range alternatives {
+			parts[i] = labelText(alternative)
+			if alternative.Op == "and" {
+				parts[i] = "(" + parts[i] + ")"
+			}
+		}
+		text = strings.Join(parts, "|")
+	}
+	return errorAt(at, "42I20", nil, "The semantics of using colon in the separation of alternative relationship types in conjunction with\n"+
+		"the use of variable binding, inlined property predicates, or variable length is no longer supported.\n"+
+		"Please separate the relationships types using `"+prefix+text+"` instead.")
+}
+
 // parseRelTypes parses a type expression. The old form [:A|:B] is possible
-// after a colon, and colonBeforeType reports that the pattern uses it.
-func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType sourceOffset, err error) {
+// after a colon, and withColon is the error about it in the patterns where Neo4j rejects it.
+func (p *parser) parseRelTypes(e *RelElem, colon bool) (withColon, err error) {
 	previous := p.colonEndsLabels
 	p.colonEndsLabels, p.readsTypes = true, true
 	defer func() { p.colonEndsLabels, p.readsTypes = previous, false }()
@@ -983,12 +1070,13 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType sourceOf
 	defer func() { p.decideNames(names, relationshipTypeName, nil) }()
 	var alternatives []LabelExpr
 	var written typeAlternatives
+	var colonBeforeType sourceOffset
 	separator := ""
 	read := p.parseLabelAnd
 	for {
 		alternative, err := read()
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		alternatives = append(alternatives, alternative)
 		written.add(separator, alternativeText(alternative))
@@ -998,7 +1086,7 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType sourceOf
 		separator = "|"
 		p.pos++
 		read = func() (LabelExpr, error) { return p.labelOperand(p.parseLabelAnd) }
-		if colon && p.at(tColon) {
+		if p.at(tColon) {
 			written.offset = p.toks[p.pos-1].start
 			separator = "|:"
 			p.pos++
@@ -1006,6 +1094,10 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType sourceOf
 		}
 	}
 	if colonBeforeType != 0 {
+		if !colon {
+			return nil, colonBetweenTypes(colonBeforeType, "IS ", alternatives)
+		}
+		withColon = colonBetweenTypes(colonBeforeType, ":", alternatives)
 		p.noteDeprecated(written.offset, written.status)
 	}
 	// Names, with or without one $(expression) at the end, have fields of
@@ -1028,7 +1120,7 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType sourceOf
 		e.DynamicTypes = []Expr{LabeledExpr{Value: LitExpr{}, Expr: normalizeLabelExpression(expression)}}
 		break
 	}
-	return colonBeforeType, nil
+	return withColon, nil
 }
 
 // relTypeExpression returns the type expression of a relationship whose types
@@ -1055,7 +1147,7 @@ func labelExprIsAlternatives(expression LabelExpr) bool {
 }
 
 func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
-	var colonBeforeType sourceOffset
+	var withColon error
 	if _, err := p.expect(tLBracket, "'['"); err != nil {
 		return types, err
 	}
@@ -1083,7 +1175,7 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 			e.Types = append(e.Types, typ)
 			p.follow("'{'")
 		} else {
-			if colonBeforeType, err = p.parseRelTypes(e, colon); err != nil {
+			if withColon, err = p.parseRelTypes(e, colon); err != nil {
 				return types, err
 			}
 		}
@@ -1151,12 +1243,8 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
 		return types, err
 	}
-	if colonBeforeType != 0 && (e.Var != "" || e.Props != nil || e.Where != nil || e.VarLength) {
-		const message = "The semantics of using colon in the separation of alternative relationship types in conjunction with\n" +
-			"the use of variable binding, inlined property predicates, or variable length is no longer supported.\n" +
-			"Please separate the relationships types using `:%s` instead."
-		text := strings.ReplaceAll(p.src[p.toks[types.start].start:p.toks[types.end-1].end], "|:", "|")
-		return types, errorAt(colonBeforeType, "42I20", nil, fmt.Sprintf(message, text))
+	if withColon != nil && (e.Var != "" || e.Props != nil || e.Where != nil || e.VarLength) {
+		return types, withColon
 	}
 	if expression, ok := relTypeExpression(*e); ok && e.VarLength && !labelExprIsAlternatives(expression) {
 		return types, errorAt(p.typeExpressionAt(types), "42I41", []any{"combination with relationship type expressions"}, "Variable length relationships must not use relationship type expressions.")

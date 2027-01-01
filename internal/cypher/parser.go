@@ -19,6 +19,7 @@ type parser struct {
 	requiresCypher25  bool
 	stopAtColon       bool
 	textKeys          bool // a map can have texts as keys, as in {'a b': 1}
+	labelsOfElement   bool // reads the labels of an element of a pattern
 	colonEndsLabels   bool // ":" does not join labels, as after IS and in relationship types
 	resultAt          int  // the "|" before the result of a comprehension, see findResult
 	labelsAt          int  // the token after the one that an invalid label is reported at, if it is not 0
