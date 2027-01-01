@@ -15,25 +15,6 @@ import (
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
 
-func TestDeniedGraphReadUsesPropertyMask(t *testing.T) {
-	for _, test := range []struct {
-		name        string
-		requirement privilegeRequirement
-		want        bool
-	}{
-		{name: "graph property read", requirement: privilegeRequirement{Scope: "GRAPH", Action: "READ"}, want: true},
-		{name: "other graph action", requirement: privilegeRequirement{Scope: "GRAPH", Action: "TRAVERSE"}},
-		{name: "database read", requirement: privilegeRequirement{Scope: "DATABASE", Action: "READ"}},
-		{name: "case-insensitive graph read", requirement: privilegeRequirement{Scope: "graph", Action: "read"}, want: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := deniedGraphReadIsPropertyMask(test.requirement); got != test.want {
-				t.Fatalf("deniedGraphReadIsPropertyMask(%#v) = %v, want %v", test.requirement, got, test.want)
-			}
-		})
-	}
-}
-
 func TestGraphPrivilegeElementSelectorsAreCaseSensitive(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -1028,9 +1009,6 @@ func TestWriteWithUnreadablePatternPropertyUsesRuntimeMask(t *testing.T) {
 		{Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "SET PROPERTY", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"status"}},
 	}}}
 	allowed, explicit := server.privilegeDecision(&connState{principal: "alice", roles: []string{"writer"}, database: "neo4j"}, parsed, queryText, cypher.Params{"runId": "test"})
-	if !queryHasWriteOutsideRoutedSubqueries(parsed) || queryHasMergeClause(parsed) {
-		t.Fatalf("fixture query classification: writes=%v merge=%v", queryHasWriteOutsideRoutedSubqueries(parsed), queryHasMergeClause(parsed))
-	}
 	if !allowed || !explicit {
 		t.Fatalf("write with a hidden pattern property = allowed:%v explicit:%v; want both true", allowed, explicit)
 	}
@@ -1073,34 +1051,6 @@ func TestDynamicPatternPropertyReadSelectorsFailClosed(t *testing.T) {
 		if !slices.Contains(requirements, test.want) {
 			t.Errorf("dynamic pattern omitted fail-closed READ requirement %#v: %#v", test.want, requirements)
 		}
-	}
-}
-
-func TestQueryHasMergeClauseTraversesNestedQueryForms(t *testing.T) {
-	merge := &cypher.Query{Clauses: []cypher.Clause{cypher.MergeClause{}}}
-	plain := &cypher.Query{Clauses: []cypher.Clause{cypher.ReturnClause{}}}
-	tests := []struct {
-		name  string
-		query *cypher.Query
-		want  bool
-	}{
-		{name: "nil", want: false},
-		{name: "plain", query: plain, want: false},
-		{name: "direct", query: merge, want: true},
-		{name: "subquery", query: &cypher.Query{Clauses: []cypher.Clause{cypher.SubqueryClause{Clauses: merge.Clauses}}}, want: true},
-		{name: "foreach", query: &cypher.Query{Clauses: []cypher.Clause{cypher.ForeachClause{Updates: merge.Clauses}}}, want: true},
-		{name: "conditional branch", query: &cypher.Query{Clauses: []cypher.Clause{cypher.ConditionalClause{Branches: []cypher.ConditionalBranch{{Query: merge}}}}}, want: true},
-		{name: "conditional else", query: &cypher.Query{Clauses: []cypher.Clause{cypher.ConditionalClause{Else: merge}}}, want: true},
-		{name: "union left", query: &cypher.Query{UnionLeft: merge}, want: true},
-		{name: "union right", query: &cypher.Query{Union: merge}, want: true},
-		{name: "next query", query: &cypher.Query{NextQuery: merge}, want: true},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := queryHasMergeClause(test.query); got != test.want {
-				t.Fatalf("queryHasMergeClause() = %v, want %v", got, test.want)
-			}
-		})
 	}
 }
 
@@ -1408,57 +1358,6 @@ func TestConditionalQueryAuthorizationCoversSelectedBranch(t *testing.T) {
 	}
 }
 
-func TestSameQueryPostWriteReadRequirementsRequireEarlierWriteToSameVariable(t *testing.T) {
-	tests := []struct {
-		name      string
-		query     string
-		property  string
-		wantGrant bool
-	}{
-		{name: "SET then RETURN same property", query: `MATCH (n:Person) SET n.email = 'new' RETURN n.email`, property: "email", wantGrant: true},
-		{name: "CREATE then RETURN created property", query: `CREATE (n:Person {email: 'new'}) RETURN n.email`, property: "email", wantGrant: true},
-		{name: "read-only RETURN", query: `MATCH (n:Person) RETURN n.email`, property: "email"},
-		{name: "MERGE reads key before create/update", query: `MERGE (n:Person {email: 'new'}) RETURN n.email`, property: "email"},
-		{name: "SET different property", query: `MATCH (n:Person) SET n.name = 'new' RETURN n.email`, property: "email"},
-		{name: "SET a different variable", query: `MATCH (n:Person), (m:Person) SET n.email = 'new' RETURN m.email`, property: "email"},
-		{name: "binary projection expression", query: `MATCH (n:Person) SET n.email = 'new' RETURN n.email + '!'`, property: "email", wantGrant: true},
-		{name: "function projection expression", query: `MATCH (n:Person) SET n.email = 'new' RETURN toString(n.email)`, property: "email", wantGrant: true},
-		{name: "list and map expressions", query: `MATCH (n:Person) SET n.email = 'new' RETURN [n.email], {value: n.email}`, property: "email", wantGrant: true},
-		{name: "map projection", query: `MATCH (n:Person) SET n.email = 'new' RETURN n{.email}, n.email`, property: "email", wantGrant: true},
-		{name: "list comprehension", query: `MATCH (n:Person) SET n.email = 'new' RETURN [x IN [n.email] WHERE x IS NOT NULL | x]`, property: "email", wantGrant: true},
-		{name: "map comprehension", query: `MATCH (n:Person) SET n.email = 'new' RETURN {x IN [n.email] | x: x}`, property: "email", wantGrant: true},
-		{name: "case expression", query: `MATCH (n:Person) SET n.email = 'new' RETURN CASE WHEN n.email IS NOT NULL THEN n.email ELSE '' END`, property: "email", wantGrant: true},
-		{name: "predicate call", query: `MATCH (n:Person) SET n.email = 'new' RETURN all(x IN [n.email] WHERE x IS NOT NULL)`, property: "email", wantGrant: true},
-		{name: "index and slice expressions", query: `MATCH (n:Person) SET n.email = 'new' RETURN n.email[0], n.email[0..1]`, property: "email", wantGrant: true},
-		{name: "projection order and pagination", query: `MATCH (n:Person) SET n.email = 'new' RETURN n.email ORDER BY n.email SKIP 0 LIMIT 1`, property: "email", wantGrant: true},
-		{name: "WITH carries the written entity alias", query: `MATCH (n:Person) SET n.email = 'new' WITH n AS person RETURN person.email`, property: "email", wantGrant: true},
-		{name: "WITH star carries the written entity", query: `MATCH (n:Person) SET n.email = 'new' WITH * RETURN n.email`, property: "email", wantGrant: true},
-		{name: "post-write WHERE predicate", query: `MATCH (n:Person) SET n.email = 'new' WITH n WHERE n.email IS NOT NULL RETURN n.email`, property: "email", wantGrant: true},
-		{name: "UNWIND reads the written property", query: `MATCH (n:Person) SET n.email = 'new' UNWIND [n.email] AS email RETURN email`, property: "email", wantGrant: true},
-		{name: "SET map merge then return", query: `MATCH (n:Person) SET n += {email: 'new'} RETURN n.email`, property: "email", wantGrant: true},
-		{name: "SET all properties then return", query: `MATCH (n:Person) SET n = {email: 'new'} RETURN n.email`, property: "email", wantGrant: true},
-		{name: "CREATE relationship property then return", query: `CREATE (a:Person)-[r:KNOWS {email: 'new'}]->(b:Person) RETURN r.email`, property: "email", wantGrant: true},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			query, err := cypher.Parse(test.query)
-			if err != nil {
-				t.Fatalf("parse query: %v", err)
-			}
-			got := sameQueryPostWriteReadRequirements(query, test.query, nil)
-			found := false
-			for requirement := range got {
-				if requirement.Action == "READ" && requirement.Property == test.property {
-					found = true
-				}
-			}
-			if found != test.wantGrant {
-				t.Fatalf("post-write READ exemption present=%t, want %t (requirements=%#v)", found, test.wantGrant, got)
-			}
-		})
-	}
-}
-
 func TestExpressionSubqueryAuthorizationRequiresTraversal(t *testing.T) {
 	queryText := `CYPHER 25 RETURN EXISTS { MATCH (:Secret) } AS found`
 	parsed, err := cypher.Parse(queryText)
@@ -1469,15 +1368,24 @@ func TestExpressionSubqueryAuthorizationRequiresTraversal(t *testing.T) {
 	if !slices.Contains(queryPrivilegeRequirements(parsed, queryText, nil), want) {
 		t.Fatalf("EXISTS subquery omitted traversal requirement %#v", want)
 	}
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Query("CREATE (:Secret)"); err != nil {
+		t.Fatal(err)
+	}
 	server := &Server{
+		db:    database,
 		users: map[string]User{"alice": {Roles: []string{"existence_reader"}}},
 		rolePrivileges: map[string][]Privilege{"existence_reader": {
 			{Effect: "GRANT", Scope: "DATABASE", Action: "ACCESS", Graph: "neo4j"},
 		}},
 	}
 	requester := &connState{principal: "alice", roles: []string{"existence_reader"}, database: "neo4j"}
-	if err := server.authorizeQuery(requester, queryText); err == nil {
-		t.Fatal("EXISTS subquery inspected an ungranted node label")
+	for _, query := range []string{"MATCH (n:Secret) WHERE EXISTS { (:Secret) } RETURN n", "CYPHER 25 RETURN 1 AS x NEXT FILTER EXISTS { MATCH (:Secret) } RETURN x"} {
+		wantNothing(t, server, requester, query)
 	}
 	server.rolePrivileges["existence_reader"] = append(server.rolePrivileges["existence_reader"],
 		Privilege{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Secret"}},
@@ -4455,7 +4363,6 @@ func TestAggregatePrivilegesDoNotCrossSecurityDomains(t *testing.T) {
 		t.Fatalf("ALL DBMS PRIVILEGES did not authorize SHOW DATABASES: %v", err)
 	}
 	for _, query := range []string{
-		`MATCH (n:Existing) RETURN n.value`,
 		`CREATE (:Existing)`,
 		`START DATABASE neo4j`,
 		`STOP DATABASE neo4j`,
@@ -4464,6 +4371,7 @@ func TestAggregatePrivilegesDoNotCrossSecurityDomains(t *testing.T) {
 			t.Errorf("ALL DBMS PRIVILEGES authorized graph query %q", query)
 		}
 	}
+	wantNothing(t, server, dbmsUser, `MATCH (n:Existing) RETURN n.value`)
 	if err := server.authorizeQuery(graphUser, `MATCH (n:Existing) RETURN n.value`); err != nil {
 		t.Fatalf("ALL GRAPH PRIVILEGES did not authorize graph read: %v", err)
 	}
@@ -4521,7 +4429,12 @@ func TestBoltAggregatePrivilegesStayWithinTheirDomains(t *testing.T) {
 	if err := consume(dbmsSession, `SHOW DATABASES`); err != nil {
 		t.Fatalf("DBMS aggregate rejected SHOW DATABASES over Bolt: %v", err)
 	}
-	for _, query := range []string{`MATCH (n:Existing) RETURN n.value`, `CREATE (:Existing)`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
+	if result, err := dbmsSession.Run(`MATCH (n:Existing) RETURN n.value`, nil); err != nil {
+		t.Fatal(err)
+	} else if rows, err := result.Collect(); err != nil || len(rows) != 0 {
+		t.Errorf("without graph privileges got %v, %v", rows, err)
+	}
+	for _, query := range []string{`CREATE (:Existing)`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
 		err := consume(dbmsSession, query)
 		neoErr, ok := err.(*neo4j.Neo4jError)
 		if !ok || neoErr.Code != "Neo.ClientError.Security.Forbidden" {
@@ -4707,10 +4620,10 @@ func TestMergePrivilegeInheritanceAndDenyRejection(t *testing.T) {
 	}
 	requirements := queryPrivilegeRequirements(query, `MERGE (n:Person {name: 'Ada'})`, nil)
 	wantRequirements := map[privilegeRequirement]bool{
-		{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "Person"}:                       true,
-		{Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "Person", Property: "name"}:         true,
-		{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "Person"}:                         true,
-		{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "name"}: true,
+		{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "Person", ofMerge: true}:               true,
+		{Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "Person", Property: "name", ofMerge: true}: true,
+		{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "Person"}:                                true,
+		{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "name"}:        true,
 	}
 	for _, requirement := range requirements {
 		delete(wantRequirements, requirement)

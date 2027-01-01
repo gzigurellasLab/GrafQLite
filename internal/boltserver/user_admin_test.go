@@ -469,9 +469,7 @@ func TestUserAndRoleAdministration(t *testing.T) {
 	if len(user.Roles) != 0 {
 		t.Fatalf("revoked roles = %#v", user.Roles)
 	}
-	if err := s.authorizeQuery(current, "MATCH (n) RETURN n"); err == nil {
-		t.Fatal("revoked reader role remained effective on existing session")
-	}
+	wantNothing(t, s, current, "MATCH (n) RETURN n")
 	run("DROP USER alice")
 	if _, ok := s.lookupUser("alice"); ok {
 		t.Fatal("dropped user remains in auth catalog")
@@ -946,9 +944,7 @@ func TestAuthorizeQueryHandlesCommentsAndSelfExecutableCatalog(t *testing.T) {
 	if err := s.authorizeQuery(alice, "GRANT READ ON GRAPH * TO analyst"); err == nil || !strings.Contains(err.Error(), "ASSIGN PRIVILEGE") {
 		t.Fatalf("privilege grant without ASSIGN PRIVILEGE = %v, want authorization denial", err)
 	}
-	if err := s.authorizeQuery(alice, "MATCH (n) RETURN n"); err == nil || !strings.Contains(err.Error(), "reader role") {
-		t.Fatalf("graph read without reader role = %v, want authorization denial", err)
-	}
+	wantNothing(t, s, alice, "MATCH (n) RETURN n")
 	if err := s.authorizeQuery(alice, "CREATE (:AuthorizationWriteGuard)"); err == nil || !strings.Contains(err.Error(), "writer role") {
 		t.Fatalf("graph write without writer role = %v, want authorization denial", err)
 	}
@@ -1362,9 +1358,7 @@ func TestSingleHopPathPrivilegeSelectorFiltersMatchedRows(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, revoke, nil); err != nil || !handled {
 		t.Fatalf("revoke one-hop path selector: handled=%v err=%v", handled, err)
 	}
-	if err := s.authorizeQueryWithParams(alice, query, cypher.Params{}); err == nil {
-		t.Fatal("query remained authorized after one-hop path-selector revoke")
-	}
+	wantNothing(t, s, alice, query)
 }
 
 func TestSingleFilePathScopedTraverseRunsWithoutBuiltInReaderRole(t *testing.T) {
@@ -1550,9 +1544,7 @@ func TestMultiHopPathPrivilegeFiltersAndPersists(t *testing.T) {
 	if _, handled, err := reloaded.executeAdminQueryWithParams(admin, revoke, nil); err != nil || !handled {
 		t.Fatalf("revoke multi-hop path privilege: handled=%v err=%v", handled, err)
 	}
-	if err := reloaded.authorizeQueryWithParams(alice, query, cypher.Params{}); err == nil {
-		t.Fatal("query remained authorized after multi-hop path privilege revoke")
-	}
+	wantNothing(t, reloaded, alice, query)
 }
 
 func TestMultiplePathPrivilegeSelectorFiltersMatchedRows(t *testing.T) {
@@ -1646,9 +1638,7 @@ func TestAnonymousElementsInPathPrivilegeSelectorsAreEnforced(t *testing.T) {
 	if _, handled, err := reloaded.executeAdminQueryWithParams(admin, revoke, nil); err != nil || !handled {
 		t.Fatalf("revoke privilege with unnamed elements: handled=%v err=%v", handled, err)
 	}
-	if err := reloaded.authorizeQueryWithParams(alice, query, cypher.Params{}); err == nil {
-		t.Fatal("anonymous path privilege remained active after revoke")
-	}
+	wantNothing(t, reloaded, alice, query)
 }
 
 func TestQuantifiedPathPrivilegeSelectorsEnforceGroupVariables(t *testing.T) {

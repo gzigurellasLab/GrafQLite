@@ -233,11 +233,11 @@ func TestBoltImpersonationUsesDelegatedSecurityContext(t *testing.T) {
 		t.Fatalf("ordinary current user after delegation=%#v err=%v", record, err)
 	}
 	result, err = ordinary.Run("MATCH (n:ImpersonationProbe) RETURN n.name", nil)
-	if err == nil {
-		_, err = result.Consume()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err == nil {
-		t.Fatal("authenticated user inherited graph privileges from the impersonated target")
+	if rows, err := result.Collect(); err != nil || len(rows) != 0 {
+		t.Fatalf("the user has the privileges of the impersonated user: %v, %v", rows, err)
 	}
 	denied := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j", ImpersonatedUser: "outsider"})
 	deniedResult, deniedErr := denied.Run("RETURN 1", nil)
