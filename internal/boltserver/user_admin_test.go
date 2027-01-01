@@ -1172,7 +1172,7 @@ func TestAuthorizeQueryHandlesCommentsAndSelfExecutableCatalog(t *testing.T) {
 	if err := s.authorizeQuery(alice, "CREATE (:AuthorizationWriteGuard)"); err == nil || !strings.Contains(err.Error(), "writer role") {
 		t.Fatalf("graph write without writer role = %v, want authorization denial", err)
 	}
-	if err := s.authorizeQueryWithParams(alice, "USE $database RETURN 1", cypher.Params{"database": 42}); err == nil || !strings.Contains(err.Error(), "must resolve to a non-empty string") {
+	if err := s.authorizeQueryWithParams(alice, "USE $database RETURN 1", cypher.Params{"database": 42}); err == nil || !strings.Contains(err.Error(), "must be a string") {
 		t.Fatalf("invalid USE parameter error = %v, want a non-string database error", err)
 	}
 	if err := s.authorizeQuery(alice, "/* unfinished"); err == nil || !strings.Contains(err.Error(), "unterminated block comment") {

@@ -12,11 +12,15 @@ const severalGraphsText = "Multiple graphs in the same query not allowed here. T
 // GraphNotFoundError is the error about a database that does not exist, or that
 // the user cannot see.
 type GraphNotFoundError struct {
-	Name       string
-	inSubquery bool // Neo4j has another text there
+	Name        string
+	inSubquery  bool // Neo4j has another text there
+	isElementID bool // the name is an element id that no database has
 }
 
 func (e *GraphNotFoundError) Error() string {
+	if e.isElementID {
+		return "No database is corresponding to `graph.byElementId(" + e.Name + ")`. Verify that the elementId is correct."
+	}
 	if e.inSubquery {
 		return "Database " + e.Name + " not found"
 	}
@@ -24,6 +28,9 @@ func (e *GraphNotFoundError) Error() string {
 }
 
 func (e *GraphNotFoundError) GQLStatus() *gqlstatus.Status {
+	if e.isElementID {
+		return gqlstatus.New("42001").Because("42NA7", e.Name)
+	}
 	return gqlstatus.New("42001").Because("42N00", e.Name)
 }
 
