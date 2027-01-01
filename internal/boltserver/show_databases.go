@@ -12,7 +12,11 @@ import (
 func (s *Server) userDatabases() (statuses []db.DatabaseStatus, serverID string) {
 	switch {
 	case s.manager != nil:
-		return s.applyDatabaseLifecycleStates(s.manager.DatabaseStatuses()), s.manager.LocalServerID()
+		statuses = s.applyDatabaseLifecycleStates(s.manager.DatabaseStatuses())
+		if s.catalog != nil {
+			statuses = s.catalog.applyTo(statuses)
+		}
+		return statuses, s.manager.LocalServerID()
 	case s.db != nil:
 		status := s.db.Status()
 		status.ServerID = standaloneServerID(status.ID)

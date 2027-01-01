@@ -1,0 +1,116 @@
+package boltserver
+
+import (
+	"slices"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+)
+
+// catalogChanges are the commands on databases and aliases in an explicit
+// transaction. They run when it commits; until then it only checks them.
+type catalogChanges struct {
+	server   *Server // the one that will run them
+	kinds    map[string]nameKind
+	commands []*databaseCommand
+}
+
+// kindOfName tells what a name stands for after the commands.
+func (c *catalogChanges) kindOfName(name string) nameKind {
+	if kind, changed := c.kinds[c.server.manager.FoldName(name)]; changed {
+		return kind
+	}
+	return c.server.expectedKindOfName(name)
+}
+
+func (c *catalogChanges) setKind(verb, name string, kind nameKind) {
+	switch verb {
+	case "CREATE":
+		c.kinds[c.server.manager.FoldName(name)] = kind
+	case "DROP":
+		c.kinds[c.server.manager.FoldName(name)] = unusedName
+	}
+}
+
+// add checks a command on a database or on an alias for the end of the
+// transaction. It reports whether the text is one.
+func (c *catalogChanges) add(text string, params cypher.Params) (handled bool, err error) {
+	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
+		if err != nil {
+			return true, err
+		}
+		if command.Wait != nil {
+			return false, nil
+		}
+		return true, c.addDatabaseCommand(command, params)
+	}
+	command, err := cypher.ParseAliasCommand(text)
+	if command == nil || err != nil {
+		return err != nil, err
+	}
+	resolved, err := resolveAliasCommand(command, params)
+	if err != nil {
+		return true, err
+	}
+	done, err := c.server.checkAliasCommand(resolved, c.kindOfName)
+	if err == nil && !done {
+		c.setKind(command.Verb, resolved.name, databaseAlias)
+	}
+	return true, err
+}
+
+func (c *catalogChanges) addDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Params) error {
+	if c.server.manager == nil {
+		return errNoCatalog
+	}
+	resolved, err := resolveDatabaseCommand(command, params)
+	if err != nil {
+		return err
+	}
+	done, err := resolved.check(c.kindOfName)
+	if done || err != nil {
+		return err
+	}
+	kind := standardDatabase
+	if command.Composite {
+		kind = compositeDatabase
+	}
+	c.setKind(command.Verb, resolved.name, kind)
+	c.commands = append(c.commands, resolved)
+	return nil
+}
+
+// applyTo changes the rows of SHOW DATABASES as the commands will do.
+func (c *catalogChanges) applyTo(statuses []db.DatabaseStatus) []db.DatabaseStatus {
+	for _, command := range c.commands {
+		name := c.server.manager.FoldName(command.name)
+		at := slices.IndexFunc(statuses, func(status db.DatabaseStatus) bool { return status.Name == name })
+		if at >= 0 && (command.Verb == "DROP" || command.Verb == "CREATE") {
+			statuses = slices.Delete(statuses, at, at+1)
+		}
+		switch command.Verb {
+		case "DROP":
+			continue
+		case "CREATE":
+			kind := c.kinds[name]
+			statuses = append(statuses, db.DatabaseStatus{Name: name, Type: string(kind), RequestedStatus: "online", CurrentStatus: "creating", DefaultLanguage: defaultLanguageOf(command)})
+			continue
+		}
+		if at < 0 {
+			continue
+		}
+		status := &statuses[at]
+		switch {
+		case command.Verb == "START":
+			status.RequestedStatus = "online"
+		case command.Verb == "STOP":
+			status.RequestedStatus = "offline"
+		case command.Language != "":
+			status.DefaultLanguage = defaultLanguageOf(command)
+		}
+		if command.Access != "" {
+			status.ReadOnly = command.Access == "READ ONLY"
+		}
+	}
+	return statuses
+}

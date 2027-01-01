@@ -99,7 +99,7 @@ func (s *Server) executeAdministrationInTransaction(cs *connState, query string,
 	if cs.usedGraph {
 		return nil, true, transactionTypeError("Administration command", cs.txn.Kind())
 	}
-	if databaseCommandRE.MatchString(text) {
+	if databaseCommandRE.MatchString(text) && !canRunInTransaction(text) {
 		return nil, true, &statementError{
 			"Neo.ClientError.Transaction.ForbiddenDueToTransactionType",
 			"This command cannot run in an explicit transaction. Use an auto-commit transaction: " + text,
@@ -113,11 +113,31 @@ func (s *Server) executeAdministrationInTransaction(cs *connState, query string,
 		cs.adminTxn.view = s.administrationViewLocked()
 		s.usersMu.RUnlock()
 	}
-	result, handled, err := cs.adminTxn.view.executeAdminQueryWithParams(cs, query, params)
+	result, handled, err := cs.adminTxn.view.administer(cs, query, params)
 	if err == nil && handled && !strings.HasPrefix(strings.ToUpper(text), "SHOW") {
 		cs.adminTxn.commands = append(cs.adminTxn.commands, adminCommand{query, params})
 	}
 	return result, handled, err
+}
+
+// canRunInTransaction reports whether a command on the catalog can run in an
+// explicit transaction: one on a database or on an alias that does not wait.
+func canRunInTransaction(text string) bool {
+	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
+		return err != nil || command.Wait == nil
+	}
+	command, err := cypher.ParseAliasCommand(text)
+	return command != nil || err != nil
+}
+
+// administer executes a command on the view of a transaction. Commands on the
+// catalog are only checked.
+func (view *Server) administer(cs *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
+	text, _ := administrationCommand(query)
+	if handled, err := view.catalog.add(text, params); handled {
+		return &cypher.Result{}, true, err
+	}
+	return view.executeAdminQueryWithParams(cs, query, params)
 }
 
 // administrationViewLocked returns a server with a private copy of the users,
@@ -125,6 +145,7 @@ func (s *Server) executeAdministrationInTransaction(cs *connState, query string,
 func (s *Server) administrationViewLocked() *Server {
 	view := &Server{
 		db: s.db, manager: s.manager, version: s.version,
+		catalog:                    &catalogChanges{server: s, kinds: map[string]nameKind{}},
 		users:                      copyUsers(s.users),
 		rolePrivileges:             make(map[string][]Privilege, len(s.rolePrivileges)),
 		immutableRoles:             make(map[string]bool, len(s.immutableRoles)),
@@ -146,19 +167,43 @@ func (s *Server) administrationViewLocked() *Server {
 	return view
 }
 
-// commitAdministration applies the commands of a transaction to the current
-// users and saves the result once. After an error nothing has changed.
+// commitAdministration executes the commands of a transaction. It first checks
+// them all again, as the users and the databases may have changed. Those on
+// users take effect together. Those on databases run one after the other, and
+// before them.
 func (s *Server) commitAdministration(cs *connState) error {
 	if cs.adminTxn == nil || len(cs.adminTxn.commands) == 0 {
 		return nil
 	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	view := s.administrationViewLocked()
+	var catalog, users []adminCommand
 	for _, command := range cs.adminTxn.commands {
-		if _, _, err := view.executeAdminQueryWithParams(cs, command.query, command.params); err != nil {
+		if text, _ := administrationCommand(command.query); databaseCommandRE.MatchString(text) {
+			catalog = append(catalog, command)
+		} else {
+			users = append(users, command)
+		}
+	}
+	if len(catalog) != 0 {
+		s.usersMu.RLock()
+		_, err := s.repeatAdministrationLocked(cs, cs.adminTxn.commands)
+		s.usersMu.RUnlock()
+		if err != nil {
 			return err
 		}
+		for _, command := range catalog {
+			if _, _, err := s.executeAdminQueryWithParams(cs, command.query, command.params); err != nil {
+				return err
+			}
+		}
+	}
+	if len(users) == 0 {
+		return nil
+	}
+	s.usersMu.Lock()
+	defer s.usersMu.Unlock()
+	view, err := s.repeatAdministrationLocked(cs, users)
+	if err != nil {
+		return err
 	}
 	restore := s.rolesLocked()
 	s.users, s.rolePrivileges, s.immutableRoles, s.authRules = view.users, view.rolePrivileges, view.immutableRoles, view.authRules
@@ -168,6 +213,18 @@ func (s *Server) commitAdministration(cs *connState) error {
 		return fmt.Errorf("persist user catalog: %w", err)
 	}
 	return nil
+}
+
+// repeatAdministrationLocked executes commands on a new view. The caller holds
+// usersMu.
+func (s *Server) repeatAdministrationLocked(cs *connState, commands []adminCommand) (*Server, error) {
+	view := s.administrationViewLocked()
+	for _, command := range commands {
+		if _, _, err := view.administer(cs, command.query, command.params); err != nil {
+			return nil, err
+		}
+	}
+	return view, nil
 }
 
 var showClauseRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:DEFAULT\s+|HOME\s+)?DATABASES?|CURRENT\s+USER)\b`)

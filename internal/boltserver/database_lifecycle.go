@@ -287,7 +287,7 @@ func (s *Server) awaitStatementDatabases(sessionDatabase, query string, params m
 // the background.
 func (s *Server) executeDatabaseCommand(requester *connState, command *databaseCommand) (*cypher.Result, error) {
 	if s.manager == nil {
-		return nil, fmt.Errorf("database administration requires a catalog server")
+		return nil, errNoCatalog
 	}
 	fromClient := requester != nil && requester.connectionID != ""
 	if command.Wait == nil && !command.NoWait && !fromClient {

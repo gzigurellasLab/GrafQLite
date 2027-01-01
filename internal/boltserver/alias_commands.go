@@ -1,73 +1,85 @@
 package boltserver
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
-func (s *Server) executeAliasCommand(command *cypher.AliasCommand, params cypher.Params) error {
-	if s.manager == nil {
-		return fmt.Errorf("database administration requires a catalog server")
+// aliasCommand is a command on an alias with the values of its parameters.
+type aliasCommand struct {
+	*cypher.AliasCommand
+	name                        string
+	target, url, user, password *string
+	driver, properties          map[string]any
+}
+
+func resolveAliasCommand(command *cypher.AliasCommand, params cypher.Params) (*aliasCommand, error) {
+	c := &aliasCommand{AliasCommand: command}
+	var err error
+	if c.name, err = command.Name.Value(params); err != nil {
+		return nil, err
 	}
-	name, err := command.Name.Value(params)
-	if err != nil {
-		return err
-	}
-	texts := make([]*string, 4)
+	values := []**string{&c.target, &c.url, &c.user, &c.password}
 	for i, text := range []*cypher.CommandText{command.Target, command.URL, command.User, command.Password} {
-		if text != nil {
-			value, err := text.Value(params)
-			if err != nil {
-				return err
-			}
-			texts[i] = &value
+		if text == nil {
+			continue
 		}
+		value, err := text.Value(params)
+		if err != nil {
+			return nil, err
+		}
+		*values[i] = &value
 	}
-	target, url, user, password := texts[0], texts[1], texts[2], texts[3]
+	if c.driver, err = command.Driver(params); err == nil {
+		c.driver, err = aliasDriver(c.driver)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.properties, err = command.Properties(params)
+	return c, err
+}
+
+// checkAliasCommand is check for a command on an alias.
+func (s *Server) checkAliasCommand(c *aliasCommand, kindOf func(name string) nameKind) (done bool, err error) {
+	if s.manager == nil {
+		return false, errNoCatalog
+	}
 	var local *string
-	if target != nil && url == nil && (command.Verb == "CREATE" || !s.manager.IsRemoteAlias(name)) {
-		if !s.manager.Exists(*target) && s.manager.HasDatabase(*target) {
-			*target = s.manager.CanonicalName(*target) // the other name of the default database
+	if c.target != nil && c.url == nil && (c.Verb == "CREATE" || !s.manager.IsRemoteAlias(c.name)) {
+		if !s.manager.Exists(*c.target) && s.manager.HasDatabase(*c.target) {
+			*c.target = s.manager.CanonicalName(*c.target) // the other name of the default database
 		}
-		local = target
+		local = c.target
 	}
-	if done, err := checkAlias(command, name, local, s.kindOfName); done || err != nil {
+	return checkAlias(c.AliasCommand, c.name, local, kindOf)
+}
+
+func (s *Server) executeAliasCommand(c *aliasCommand) error {
+	if done, err := s.checkAliasCommand(c, s.kindOfName); done || err != nil {
 		return err
 	}
-	if command.Verb == "DROP" {
-		return s.manager.DropAlias(name)
+	switch {
+	case c.Verb == "DROP":
+		return s.manager.DropAlias(c.name)
+	case c.Verb == "ALTER":
+		return s.manager.AlterAlias(c.name, c.target, c.url, c.user, bytesOf(c.password), given(c.properties), given(c.driver), language(c.Language))
+	case c.url == nil && c.Replace:
+		return s.manager.CreateOrReplaceAliasWithProperties(c.name, *c.target, c.properties)
+	case c.url == nil:
+		return s.manager.CreateAliasWithProperties(c.name, *c.target, c.properties)
 	}
-	driver, err := command.Driver(params)
-	if err == nil {
-		driver, err = aliasDriver(driver)
-	}
-	if err != nil {
-		return err
-	}
-	properties, err := command.Properties(params)
-	if err != nil {
-		return err
-	}
-	if command.Verb == "ALTER" {
-		return s.manager.AlterAlias(name, target, url, user, bytesOf(password), given(properties), given(driver), language(command.Language))
-	}
-	if url == nil {
-		if command.Replace {
-			return s.manager.CreateOrReplaceAliasWithProperties(name, *target, properties)
-		}
-		return s.manager.CreateAliasWithProperties(name, *target, properties)
-	}
-	if user == nil { // OIDC CREDENTIAL FORWARDING
-		user, password = new(string), new(string)
+	var user, password string // none with OIDC CREDENTIAL FORWARDING
+	if c.user != nil {
+		user, password = *c.user, *c.password
 	}
 	create := s.manager.CreateRemoteAliasWithOptions
-	if command.Replace {
+	if c.Replace {
 		create = s.manager.CreateOrReplaceRemoteAliasWithOptions
 	}
-	return create(name, *target, *url, *user, *password, driver, command.Language, properties)
+	return create(c.name, *c.target, *c.url, user, password, c.driver, c.Language, c.properties)
 }
 
 func given(values map[string]any) *map[string]any {
@@ -94,7 +106,7 @@ func bytesOf(text *string) *[]byte {
 
 func (s *Server) showAliases(requester *connState, command *cypher.ShowAliasesCommand, params cypher.Params) (*cypher.Result, bool, error) {
 	if s.manager == nil {
-		return nil, true, fmt.Errorf("database administration requires a catalog server")
+		return nil, true, errNoCatalog
 	}
 	aliases := s.filterAliasTargetVisibility(requester, s.manager.ShowAliases())
 	if command.Name != nil {
