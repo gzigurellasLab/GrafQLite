@@ -19,6 +19,6 @@ func (d *DB) Notifications(query string, params cypher.Params) []any {
 	if d == nil {
 		return out
 	}
-	out = append(out, cypher.UnknownNameWarnings(parsed, version, d)...)
+	out = append(out, cypher.UnknownNameWarnings(parsed, version, d, d.databaseName)...)
 	return append(out, cypher.DynamicPropertyWarnings(parsed, d.IndexCatalog())...)
 }

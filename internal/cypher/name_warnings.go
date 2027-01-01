@@ -16,14 +16,19 @@ type KnownNames interface {
 // UnknownNameWarnings returns a notification for each place where a query
 // refers to a label, relationship type or property that the database does not
 // have. A query that writes gets none, because it can create the names. The
-// version is that of a query that names none.
-func UnknownNameWarnings(query *Query, version string, known KnownNames) []any {
+// version is that of a query that names none. The names of a part that runs on
+// another graph than the named database are not checked.
+func UnknownNameWarnings(query *Query, version string, known KnownNames, database string) []any {
 	if query == nil || HasWrite(query) {
 		return nil
 	}
 	var unknown []nameRead
 	needsTypes := false
+	own, _ := firstUse(query)
 	for _, read := range query.names {
+		if read.use != nil && read.use.at != own.at && !read.use.selects(database) {
+			continue
+		}
 		if !read.isKnown(known) {
 			unknown = append(unknown, read)
 			needsTypes = needsTypes || read.owner != nil
@@ -65,6 +70,29 @@ func UnknownNameWarnings(query *Query, version string, known KnownNames) []any {
 		}
 	}
 	return warnings
+}
+
+// setGraphOfNames notes the USE of a part for the names after the first ones. A
+// subquery has noted its own before.
+func (p *parser) setGraphOfNames(first int, clauses []Clause) {
+	if len(clauses) == 0 {
+		return
+	}
+	use, ok := clauses[0].(UseClause)
+	if !ok {
+		return
+	}
+	for i := first; i < len(p.names); i++ {
+		if p.names[i].use == nil {
+			p.names[i].use = &use
+		}
+	}
+}
+
+// selects reports whether the clause has the name of the database.
+func (c UseClause) selects(database string) bool {
+	name, ok := dottedName(c.Graph)
+	return ok && (strings.EqualFold(name, database) || IsDefaultDatabaseName(name) && IsDefaultDatabaseName(database))
 }
 
 func (read nameRead) isKnown(known KnownNames) bool {
