@@ -204,8 +204,10 @@ func (s *Server) changeAuthRuleRoles(roleSpec, ruleSpec string, grant bool) (*cy
 		rule.Roles = append([]string(nil), rule.Roles...)
 		before[name] = rule
 	}
+	var idle noEffects
 	for _, ruleName := range ruleNames {
 		rule := s.authRules[ruleName]
+		idle.ofRoles(grant, roles, rule.Roles, "auth rule", "AUTH RULE "+quotedName(ruleName))
 		if grant {
 			rule.Roles = appendUniqueRoleNames(rule.Roles, roles...)
 		} else {
@@ -230,7 +232,7 @@ func (s *Server) changeAuthRuleRoles(roleSpec, ruleSpec string, grant bool) (*cy
 		s.authRules = before
 		return nil, true, fmt.Errorf("persist auth rule role assignment: %w", err)
 	}
-	return &cypher.Result{}, true, nil
+	return &cypher.Result{Statuses: idle.notifications}, true, nil
 }
 
 func roleHasDeniedPrivileges(privileges []Privilege) bool {
