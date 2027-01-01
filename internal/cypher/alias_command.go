@@ -224,7 +224,7 @@ func (p *parser) commandMapExpression() (Expr, error) {
 	if !p.at(tLBrace) && !p.at(tParam) {
 		return nil, p.wrongInput("a parameter", "'{'")
 	}
-	return p.parseExpr()
+	return p.parsePrimary()
 }
 
 // commandName reads a name, which can have parts, or a parameter.

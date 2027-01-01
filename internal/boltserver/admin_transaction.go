@@ -76,6 +76,9 @@ func administrationCommand(query string) (string, bool) {
 	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
 		return text, true
 	}
+	if command, err := cypher.ParseServerCommand(text); command != nil || err != nil {
+		return text, true
+	}
 	return text, adminQueryRE.MatchString(text)
 }
 

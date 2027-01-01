@@ -136,6 +136,10 @@ func (p *parser) checkShowCommand() error {
 			return nil
 		}
 		p.pos++
+	case "SERVER", "SERVERS":
+		if !p.endsCommand() && !p.atKw("yield") && !p.atKw("where") {
+			return p.wrongInput("'WHERE'", "'YIELD'", "<EOF>")
+		}
 	case "SETTING", "SETTINGS", "TRANSACTION", "TRANSACTIONS":
 		if p.atEOF() || p.at(tSemi) || p.atKw("yield") || p.atKw("where") {
 			return nil
