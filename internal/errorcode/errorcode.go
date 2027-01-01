@@ -160,8 +160,6 @@ func Of(err error) string {
 		return "Neo.ClientError.Security.Forbidden"
 	case strings.Contains(msg, "does not exist") && strings.Contains(msg, "database"):
 		return "Neo.ClientError.Database.DatabaseNotFound"
-	case strings.Contains(msg, "database is read-only"):
-		return "Neo.ClientError.General.ForbiddenOnReadOnlyDatabase"
 	case strings.Contains(msg, "requires admin role") || strings.Contains(msg, "requires writer role") || strings.Contains(msg, "requires reader role") || strings.Contains(msg, "requires privilege") || strings.Contains(msg, "privilege denied") || strings.Contains(msg, "publisher role required") || strings.Contains(msg, "editor role cannot"):
 		return "Neo.ClientError.Security.Forbidden"
 	case strings.Contains(msg, "password change required"):

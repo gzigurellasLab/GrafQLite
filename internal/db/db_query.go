@@ -175,9 +175,6 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		return d.queryTransactionalSubqueriesFromRows(q, p, inputRows, initialVariables)
 	}
 	if cypher.HasCreate(q) {
-		if err := d.ensureWritable(); err != nil {
-			return &cypher.Result{}, err
-		}
 		return d.queryWrite(q, p, func(g *graph.Graph) (*cypher.Result, error) {
 			return executeCypherRowsWithInitialVariables(g, q, p, inputRows, initialVariables)
 		})
@@ -208,11 +205,6 @@ func executeCypherRowsWithInitialVariables(g *graph.Graph, q *cypher.Query, p cy
 func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher.Params, inputRows []map[string]any, declared []string) (*cypher.Result, error) {
 	transactionID := d.transactionID(params)
 	write := cypher.HasWrite(q)
-	if write {
-		if err := d.ensureWritable(); err != nil {
-			return &cypher.Result{}, err
-		}
-	}
 	_, baseline := d.ds.Snapshot()
 	next := graph.Clone(baseline)
 	next.AllowLateDeletes()

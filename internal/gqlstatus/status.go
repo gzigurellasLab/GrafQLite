@@ -231,6 +231,7 @@ var conditions = map[string]condition{
 	"22ND1": {data, "operation not allowed for roles that are granted to an `AUTH RULE`", "Invalid input: '%s' is not allowed for roles that are granted to an `AUTH RULE`."},
 	"22ND2": {data, "operation not allowed for roles with `DENY` privileges", "Invalid input: '%s' is not allowed for roles with `DENY` privileges."},
 	"22NB6": {data, "input empty", "Invalid input. %s is not allowed to be an empty string."},
+	"42N18": {syntax, "read-only database", "The database is in read-only mode."},
 	"42N19": {syntax, "duplicate clause", "Duplicate `%s` clause."},
 	"42I16": {syntax, "invalid point", "Map with keys %s is not a valid POINT. Use either Cartesian or geographic coordinates."},
 	"42I11": {syntax, "invalid name", "A %s name cannot be empty or contain any null-bytes: '%s'."},
