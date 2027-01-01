@@ -44,7 +44,7 @@ func newTestAPIWith(t *testing.T, idle time.Duration) *testAPI {
 	server := boltserver.NewServerWithManagerUsers(manager, "test", map[string]boltserver.User{
 		"neo4j": {Password: "password", Roles: []string{"admin"}},
 	})
-	listener := httptest.NewServer(New(server.Connect, idle))
+	listener := httptest.NewServer(New(Config{Connect: server.Connect, Idle: idle, BoltAddress: ":7687"}))
 	t.Cleanup(listener.Close)
 	return &testAPI{t, listener.URL, "neo4j:password"}
 }
