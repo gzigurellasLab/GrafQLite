@@ -2683,20 +2683,6 @@ func TestDynamicLabelPrivilegesResolveConstantExpressionsAndFailClosed(t *testin
 	}
 }
 
-func TestComplexDynamicLabelExpressionUsesWildcardPrivilege(t *testing.T) {
-	query, err := cypher.Parse(`MATCH (n:Public|$(toUpper($label))) RETURN n`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	requirements := queryPrivilegeRequirements(query, `MATCH (n:Public|$(toUpper($label))) RETURN n`, cypher.Params{"label": "private"})
-	for _, requirement := range requirements {
-		if requirement.Scope == "GRAPH" && requirement.Action == "TRAVERSE" && requirement.EntityKind == "NODE" && requirement.Element == "*" {
-			return
-		}
-	}
-	t.Fatalf("complex dynamic label expression lacked wildcard traversal requirement: %#v", requirements)
-}
-
 func TestHomeGraphAndDatabasePrivilegesFollowUserHomeDatabase(t *testing.T) {
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {

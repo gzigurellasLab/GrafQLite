@@ -80,6 +80,49 @@ func TestReadPrivilegesDecideWhatExists(t *testing.T) {
 	}
 }
 
+// A hidden property is null and a hidden node does not exist, however a query
+// reaches them.
+func TestReadPrivilegesReachEveryExpression(t *testing.T) {
+	_, run := roleServer(t)
+	for _, command := range []string{
+		"CREATE (:A {id: 1, secret: 1})-[:R {w: 1, secret: 1}]->(:B {id: 2, secret: 2})-[:R]->(:Hidden {id: 3})",
+		"CREATE ROLE low",
+		"CREATE USER cat SET PASSWORD 'password' CHANGE NOT REQUIRED",
+		"GRANT ROLE low TO cat",
+		"GRANT MATCH {*} ON GRAPH * TO low",
+		"DENY READ {secret} ON GRAPH * TO low",
+		"DENY TRAVERSE ON GRAPH * NODES Hidden TO low",
+	} {
+		run(command)
+	}
+	for query, want := range map[string]string{
+		"MATCH (n:A) RETURN n.secret":                                                             "[<nil>]",
+		"MATCH (n:A) RETURN n['sec' + 'ret']":                                                     "[<nil>]",
+		"MATCH (n:A) WITH n AS m RETURN m.secret":                                                 "[<nil>]",
+		"MATCH (n:A) RETURN n {.secret, .id}":                                                     "[map[id:1 secret:<nil>]]",
+		"MATCH (n:A) RETURN n {.*}":                                                               "[map[id:1]]",
+		"MATCH (n:A) RETURN properties(n)":                                                        "[map[id:1]]",
+		"MATCH (n:A {secret: 1}) RETURN n.id":                                                     "[]",
+		"MATCH (n:A WHERE n.secret = 1) RETURN n.id":                                              "[]",
+		"MATCH ()-[r:R WHERE r.secret = 1]->() RETURN r.w":                                        "[]",
+		"MATCH ((a WHERE a.secret = 1)-[:R]->()){1,2} RETURN count(*)":                            "[0]",
+		"MATCH (a:A) WHERE (a)-[:R {secret: 1}]->() RETURN a.id":                                  "[]",
+		"MATCH p = (:A)-[:R]->() RETURN nodes(p)[0].secret, relationships(p)[0].secret":           "[<nil> <nil>]",
+		"MATCH (a:A) RETURN [(a)-[r]->(b) | [r.secret, b.secret, b.id]]":                          "[[[<nil> <nil> 2]]]",
+		"MATCH (n:A) RETURN n.secret AS x UNION ALL MATCH (n:B) RETURN n.secret AS x":             "[<nil> <nil>]",
+		"CYPHER 25 MATCH (n:A) RETURN n UNION MATCH (n:B) RETURN n NEXT RETURN collect(n.secret)": "[[]]",
+		"CYPHER 25 MATCH (n:A) LET m = n RETURN m.secret":                                         "[<nil>]",
+		"CYPHER 25 MATCH (n:A) FOR m IN [n] RETURN m.secret":                                      "[<nil>]",
+		"RETURN EXISTS {(:Hidden)}, COUNT {(:Hidden)}, COLLECT {MATCH (h:Hidden) RETURN h.id}":    "[false 0 []]",
+		"MATCH (b:B) RETURN EXISTS {(b)-[:R]->()}, COUNT {(b)--()}, [(b)-->(c) | c.id]":           "[false 1 []]",
+		"MATCH (b:B) OPTIONAL MATCH (b)-->(c) RETURN c":                                           "[<nil>]",
+	} {
+		if got := fmt.Sprint(run("cat> " + query)); got != want {
+			t.Errorf("%s: got %s, want %s", query, got, want)
+		}
+	}
+}
+
 func TestProceduresShowOnlyWhatIsVisible(t *testing.T) {
 	_, run := roleServer(t)
 	for _, command := range []string{
