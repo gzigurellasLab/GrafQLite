@@ -1,7 +1,9 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -11,6 +13,38 @@ import (
 // DatabaseCheckpointParam is an adapter-owned callback installed by the DB
 // layer. It keeps persistence operations out of the graph transaction API.
 const DatabaseCheckpointParam = "__gql.databaseCheckpoint"
+
+// DatabaseBackupParam carries a function that returns an archive of the
+// database.
+const DatabaseBackupParam = "__gql.databaseBackup"
+
+// backupPart is the size of a row of grafqlite.backup().
+const backupPart = 1 << 20
+
+func registerBackupProcedureLocked() {
+	storeUnlocked(&Procedure{
+		Name:        "grafqlite.backup",
+		Description: "Returns an archive of the database in parts, as gql backup writes it.",
+		Outs:        []ProcOut{{Name: "data", Type: "BYTEARRAY", Description: "The next part of the archive."}},
+		Mode:        TxReadOnly, Admin: true, BuiltIn: true,
+		Fn: func(tx *Tx, _ []any) ([][]any, error) {
+			value, _ := tx.ContextValue(DatabaseBackupParam)
+			backup, _ := value.(func() ([]byte, error))
+			if backup == nil {
+				return nil, errors.New("grafqlite.backup requires a database storage context")
+			}
+			archive, err := backup()
+			if err != nil {
+				return nil, err
+			}
+			var rows [][]any
+			for part := range slices.Chunk(archive, backupPart) {
+				rows = append(rows, []any{part})
+			}
+			return rows, nil
+		},
+	})
+}
 
 // DatabaseTLSReloadParam carries the host's atomic TLS-certificate reload
 // callback into the DBMS procedure context.
@@ -294,6 +328,7 @@ func registerAdminBuiltinsLocked() {
 	registerDatabaseRecreateProcedureLocked()
 	registerDatabasePromoteReplicaProcedureLocked()
 	registerDatabaseCheckpointProcedureLocked()
+	registerBackupProcedureLocked()
 	registerDatabaseListLocksProcedureLocked()
 	registerDatabaseListActiveLocksProcedureLocked()
 	registerClearAuthCacheProcedureLocked()

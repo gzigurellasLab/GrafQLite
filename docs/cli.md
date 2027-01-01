@@ -140,6 +140,30 @@ gql backup ./people.gqlite ./people-backup.gqlb
 gql restore ./people-backup.gqlb ./people-restored.gqlite
 ```
 
+While a server has a database open, the server makes the archive:
+
+```sh
+gql backup --from bolt://localhost:7687 --user neo4j --password secret \
+  --to-path /backups films 'archive-*'
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--from URI` | the Bolt address of the server, as drivers use it, such as `bolt+s://graph.example.com` |
+| `--to-path DIRECTORY` | where the archives are written |
+
+The names of the databases can be patterns with `*`, `?` and `[a-z]`, and the
+default is `neo4j`. Each archive gets a name such as
+`films-2027-01-31T10-20-30.backup`, and is checked before. The user needs the
+role `admin`. `GQL_BOLT_USERNAME` and `GQL_BOLT_PASSWORD` take the place of
+`--user` and `--password`, which other users of the computer can see. If one
+database fails, the others are still written, and the status is 1.
+
+The command calls the procedure `grafqlite.backup()`, which returns the archive
+in parts as `data`. So another program can do the same with any driver. Whoever
+may execute admin procedures in a database can read all of it this way. The
+server needs memory for about one more copy of the database while it runs.
+
 Destinations must not already exist. Directory-backed databases contain their
 snapshot, WAL segments, and schema catalogs together; back them up and restore
 them as a unit. See the [getting started guide](getting-started.md) for a

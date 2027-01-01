@@ -10,6 +10,7 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -489,6 +490,20 @@ func (d *DB) BackupArchive(destination string) error {
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
 	return d.ds.BackupArchive(destination)
+}
+
+// archive returns what BackupArchive writes.
+func (d *DB) archive() ([]byte, error) {
+	directory, err := os.MkdirTemp("", "gql-backup-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(directory) //nolint:errcheck
+	file := filepath.Join(directory, "archive.gqlb")
+	if err := d.BackupArchive(file); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(file)
 }
 
 // RestoreArchive restores a single-file backup container into a new database
