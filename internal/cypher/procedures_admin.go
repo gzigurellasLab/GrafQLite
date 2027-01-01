@@ -723,7 +723,11 @@ func registerAdminBuiltinsLocked() {
 		Admin:         true,
 		BuiltIn:       true,
 		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return [][]any{localRuntimeMemoryPool()}, nil
+			pools := [][]any{localRuntimeMemoryPool()}
+			if debuggerEnabled() {
+				pools = append(pools, debuggerMemoryPool())
+			}
+			return pools, nil
 		},
 	})
 	storeUnlocked(&Procedure{

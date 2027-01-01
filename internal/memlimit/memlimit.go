@@ -92,6 +92,15 @@ func reserve(size uint64) error {
 		readable(size), readable(limit), readable(used))}
 }
 
+// Limit returns how much memory all values can take.
+func Limit() uint64 { return heapLimit() }
+
+// PoolIsFull returns the error of a value without room in a part of the memory
+// that has its own limit.
+func PoolIsFull(pool string, size, limit uint64) error {
+	return &Error{fmt.Sprintf("The allocation of an extra %s would use more than the limit %s of the memory pool `%s`.", readable(size), readable(limit), pool)}
+}
+
 func fits(used, size, limit uint64) bool { return used <= limit && size <= limit-used }
 
 // heapLimit leaves a quarter of the memory, but at most 4 GiB, for everything

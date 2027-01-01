@@ -107,6 +107,12 @@ func TestDataStreamEndsWithItsQuery(t *testing.T) {
 			t.Errorf("%s: no error", want)
 		}
 		events := c.rest(rows)
+		if want == "closed" {
+			if len(events) != 0 {
+				t.Errorf("events after the end: %s", eventTexts(events))
+			}
+			continue
+		}
 		last := events[len(events)-1]
 		if last["stopReason"] != want || want == "failed" && last["error"] != "/ by zero" {
 			t.Errorf("end %s, want %s", OptionValueText(last), want)
