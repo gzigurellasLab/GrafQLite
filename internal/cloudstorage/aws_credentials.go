@@ -12,14 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
-type awsCredentials struct {
-	key, secret, token string
-	expires            time.Time // zero if they last
-}
+type awsCredentials struct{ key, secret, token string }
 
 // awsProfile has the settings of a profile in the files of the AWS tools.
 type awsProfile map[string]string
@@ -69,18 +65,7 @@ func (p awsProfile) endpoint() string {
 	return cmp.Or(os.Getenv("AWS_ENDPOINT_URL_S3"), os.Getenv("AWS_ENDPOINT_URL"), p["endpoint_url"])
 }
 
-// lentCredentials are the last ones that a service gave for some time.
-var lentCredentials struct {
-	sync.Mutex
-	awsCredentials
-	unknown time.Time // no service has any, until then
-}
-
-func forgetCredentials() {
-	lentCredentials.Lock()
-	defer lentCredentials.Unlock()
-	lentCredentials.awsCredentials, lentCredentials.unknown = awsCredentials{}, time.Time{}
-}
+var awsRole lent[awsCredentials]
 
 // findAWSCredentials looks for credentials in the environment, in the files of
 // the AWS tools, and at the container or the machine at Amazon that runs the
@@ -92,24 +77,10 @@ func findAWSCredentials(ctx context.Context, profile awsProfile) (awsCredentials
 	if key, secret := profile["aws_access_key_id"], profile["aws_secret_access_key"]; key != "" && secret != "" {
 		return awsCredentials{key: key, secret: secret, token: profile["aws_session_token"]}, nil
 	}
-	lentCredentials.Lock()
-	defer lentCredentials.Unlock()
-	now := time.Now()
-	if now.Before(lentCredentials.expires.Add(-time.Minute)) || now.Before(lentCredentials.unknown) {
-		return lentCredentials.awsCredentials, nil
-	}
-	found, err := lendAWSCredentials(ctx)
-	if err != nil {
-		return awsCredentials{}, err
-	}
-	lentCredentials.awsCredentials = found
-	if found.key == "" {
-		lentCredentials.unknown = now.Add(time.Minute)
-	}
-	return found, nil
+	return awsRole.get(func() (awsCredentials, time.Time, error) { return lendAWSCredentials(ctx) })
 }
 
-func lendAWSCredentials(ctx context.Context) (awsCredentials, error) {
+func lendAWSCredentials(ctx context.Context) (awsCredentials, time.Time, error) {
 	const containers, machine = "http://169.254.170.2", "http://169.254.169.254"
 	address := os.Getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI")
 	if path := os.Getenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"); path != "" {
@@ -120,38 +91,38 @@ func lendAWSCredentials(ctx context.Context) (awsCredentials, error) {
 		if path := os.Getenv("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE"); path != "" {
 			text, err := os.ReadFile(path)
 			if err != nil {
-				return awsCredentials{}, errors.New("the file with the token of the container cannot be read")
+				return awsCredentials{}, time.Time{}, errors.New("the file with the token of the container cannot be read")
 			}
 			token = strings.TrimSpace(string(text))
 		}
 		answer, err := askMetadata(ctx, http.MethodGet, address, "Authorization", token)
 		if err != nil {
-			return awsCredentials{}, err
+			return awsCredentials{}, time.Time{}, err
 		}
 		return decodeAWSCredentials(answer)
 	}
 
 	if strings.EqualFold(os.Getenv("AWS_EC2_METADATA_DISABLED"), "true") {
-		return awsCredentials{}, nil
+		return awsCredentials{}, time.Time{}, nil
 	}
 	token, err := askMetadata(ctx, http.MethodPut, machine+"/latest/api/token", "X-aws-ec2-metadata-token-ttl-seconds", "300")
 	if err != nil {
-		return awsCredentials{}, ctx.Err() // not a machine at Amazon
+		return awsCredentials{}, time.Time{}, ctx.Err() // not a machine at Amazon
 	}
 	const roles = machine + "/latest/meta-data/iam/security-credentials/"
 	role, err := askMetadata(ctx, http.MethodGet, roles, "X-aws-ec2-metadata-token", string(token))
 	if err != nil {
-		return awsCredentials{}, ctx.Err() // a machine without a role
+		return awsCredentials{}, time.Time{}, ctx.Err() // a machine without a role
 	}
 	name, _, _ := strings.Cut(strings.TrimSpace(string(role)), "\n")
 	answer, err := askMetadata(ctx, http.MethodGet, roles+name, "X-aws-ec2-metadata-token", string(token))
 	if err != nil {
-		return awsCredentials{}, err
+		return awsCredentials{}, time.Time{}, err
 	}
 	return decodeAWSCredentials(answer)
 }
 
-func decodeAWSCredentials(answer []byte) (awsCredentials, error) {
+func decodeAWSCredentials(answer []byte) (awsCredentials, time.Time, error) {
 	var given struct {
 		AccessKeyID     string `json:"AccessKeyId"`
 		SecretAccessKey string
@@ -159,9 +130,9 @@ func decodeAWSCredentials(answer []byte) (awsCredentials, error) {
 		Expiration      time.Time
 	}
 	if err := json.Unmarshal(answer, &given); err != nil || given.AccessKeyID == "" || given.SecretAccessKey == "" {
-		return awsCredentials{}, errors.New("the service that lends credentials gave an unexpected answer")
+		return awsCredentials{}, time.Time{}, errors.New("the service that lends credentials gave an unexpected answer")
 	}
-	return awsCredentials{given.AccessKeyID, given.SecretAccessKey, given.Token, given.Expiration}, nil
+	return awsCredentials{given.AccessKeyID, given.SecretAccessKey, given.Token}, given.Expiration, nil
 }
 
 // metadataClient asks services of the machine itself, never through a proxy.

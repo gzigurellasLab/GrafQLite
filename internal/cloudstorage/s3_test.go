@@ -22,12 +22,23 @@ func withoutCredentials(t *testing.T) {
 	} {
 		t.Setenv(name, "")
 	}
+	for _, name := range []string{"GOOGLE_APPLICATION_CREDENTIALS", "STORAGE_EMULATOR_HOST"} {
+		t.Setenv(name, "")
+	}
 	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("CLOUDSDK_CONFIG", missing)
+	t.Setenv("GCE_METADATA_HOST", "none")
 	t.Setenv("AWS_CONFIG_FILE", missing)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", missing)
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	forgetCredentials()
 	t.Cleanup(forgetCredentials)
+}
+
+// forgetCredentials makes the next request ask for credentials again.
+func forgetCredentials() {
+	awsRole.forget()
+	googleTokens.forget()
 }
 
 // The signature is the one of the example "GET Object" in the documentation

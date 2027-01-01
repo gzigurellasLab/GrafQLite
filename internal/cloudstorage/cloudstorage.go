@@ -9,17 +9,18 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
 // IsURI tells whether a URI names an object of cloud storage.
 func IsURI(uri string) bool {
 	scheme, _, _ := strings.Cut(uri, "://")
-	return strings.EqualFold(scheme, "s3")
+	return slices.Contains([]string{"s3", "gs"}, strings.ToLower(scheme))
 }
 
 // object is what a URI such as s3://bucket/folder/name names.
-type object struct{ bucket, key string }
+type object struct{ scheme, bucket, key string }
 
 // Check says what is wrong with a URI, if anything is.
 func Check(uri string) error {
@@ -45,7 +46,7 @@ func parse(uri string) (object, error) {
 	case parsed.Path == "" || parsed.Path == "/":
 		return object{}, errors.New("no object")
 	}
-	return object{parsed.Hostname(), strings.TrimPrefix(parsed.Path, "/")}, nil
+	return object{parsed.Scheme, parsed.Hostname(), strings.TrimPrefix(parsed.Path, "/")}, nil
 }
 
 // Address returns the web address of an object, without asking for it.
@@ -53,6 +54,9 @@ func Address(uri string) (*url.URL, error) {
 	named, err := parse(uri)
 	if err != nil {
 		return nil, err
+	}
+	if named.scheme == "gs" {
+		return googleAddress(named)
 	}
 	profile := loadAWSProfile()
 	return s3Address(named, profile, profile.region())
@@ -109,7 +113,19 @@ func NewRequest(ctx context.Context, uri string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+	if named.scheme == "gs" {
+		return newGoogleRequest(ctx, named)
+	}
 	return newS3Request(ctx, named, "")
+}
+
+// addressAt returns the address of what an endpoint has under a path.
+func addressAt(endpoint, path string) (*url.URL, error) {
+	base, err := url.Parse(endpoint)
+	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" {
+		return nil, fmt.Errorf("the endpoint of the storage is not a web address: %q", endpoint)
+	}
+	return base.Parse(strings.TrimSuffix(base.EscapedPath(), "/") + "/" + escapePath(path))
 }
 
 // escapePath writes the name of an object in a web address. Cloud storage

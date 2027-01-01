@@ -118,7 +118,12 @@ The server looks for credentials and for the region where the AWS tools do:
 Without any it can read public objects. `AWS_ENDPOINT_URL_S3` names another
 storage with the same interface, such as MinIO.
 
-**Every user who may load data can read what these credentials can read.** Give
+`gs://bucket/folder/people.csv` names an object of Google Cloud Storage. Here
+the credentials come from the JSON file that `GOOGLE_APPLICATION_CREDENTIALS`
+names, from `gcloud auth application-default login`, or from the service account
+of the machine at Google that runs the server.
+
+**Every user who may load data can read what the credentials can read.** Give
 the server credentials only for the files to import, or take the privilege away
 from those who do not need it: `REVOKE LOAD ON ALL DATA FROM PUBLIC`. The
 privileges `LOAD ON CIDR` count for the address of the storage.
