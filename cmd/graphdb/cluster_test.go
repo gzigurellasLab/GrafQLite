@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 type testProcess struct {
 	t       *testing.T
 	root    string
-	ports   [3]string // Bolt, cluster, and Raft
+	ports   [4]string // Bolt, cluster, Raft, and routing
 	args    []string
 	command *exec.Cmd
 	output  bytes.Buffer
@@ -63,6 +63,8 @@ func newTestProcesses(t *testing.T, count int, settings ...string) []*testProces
 			"server.cluster.advertised_address=:" + process.ports[1],
 			"server.cluster.raft.listen_address=:" + process.ports[2],
 			"server.cluster.raft.advertised_address=:" + process.ports[2],
+			"server.routing.listen_address=:" + process.ports[3],
+			"server.routing.advertised_address=:" + process.ports[3],
 		}, settings...) {
 			process.args = append(process.args, "--setting", setting)
 		}

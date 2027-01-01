@@ -36,6 +36,7 @@ type addresses struct {
 	Bolt    string `json:"bolt,omitempty"`
 	Cluster string `json:"cluster"`
 	Raft    string `json:"raft"`
+	Routing string `json:"routing,omitempty"` // for transactions that a server passes
 }
 
 // A promise is for one attempt of a server to found a cluster.

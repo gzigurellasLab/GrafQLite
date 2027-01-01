@@ -107,7 +107,7 @@ func (m *Manager) MoveServer(server ManagedServer) error {
 
 func (s *ManagedServer) setAddresses(from ManagedServer) {
 	s.Address, s.ClusterAddress, s.RaftAddress = from.Address, from.ClusterAddress, from.RaftAddress
-	s.Version = from.Version
+	s.RoutingAddress, s.Version = from.RoutingAddress, from.Version
 }
 
 func (d *ClusterDatabase) add(server string, primary bool) ClusterMember {

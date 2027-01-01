@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,9 +13,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
 
 // testAuthority signs the certificates of the servers of a cluster.
@@ -207,7 +211,8 @@ func TestClusterPolicyProblems(t *testing.T) {
 
 func TestEncryptedCluster(t *testing.T) {
 	authority := newTestAuthority(t)
-	servers := newTestProcesses(t, 3, "initial.dbms.default_primaries_count=3", "dbms.ssl.policy.cluster.enabled=true")
+	servers := newTestProcesses(t, 3, "initial.dbms.default_primaries_count=3", "dbms.ssl.policy.cluster.enabled=true",
+		"dbms.routing.default_router=SERVER", "dbms.routing.client_side.enforce_for_domains=*.0.0.1")
 	for i, server := range servers {
 		server.args = append(server.args, "--setting", "dbms.ssl.policy.cluster.base_directory="+authority.directory(int64(i+1), "localhost"))
 		server.start()
@@ -215,6 +220,49 @@ func TestEncryptedCluster(t *testing.T) {
 	servers[0].run("neo4j", "neo4j", `CREATE (:Movie)`)
 	for _, server := range servers {
 		server.waitFor("neo4j", `MATCH (m:Movie) RETURN count(m)`, int64(1))
+	}
+	ctx := context.Background()
+	// Each server takes writes, and passes them to the leader.
+	for _, server := range servers {
+		server.run("neo4j", "neo4j", `MERGE (:Passed)`)
+	}
+	// A driver repeats a transaction if the leader dies during it.
+	leader := servers[0].run("bolt", "system", `SHOW DATABASE neo4j YIELD address, writer WHERE writer RETURN address`)[0]
+	lost := slices.IndexFunc(servers, func(p *testProcess) bool { return leader == "localhost:"+p.ports[0] })
+	driver, err := neo4j.NewDriverWithContext("neo4j://localhost:"+servers[(lost+1)%3].ports[0], neo4j.BasicAuth("neo4j", "secret-of-all", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "neo4j"})
+	attempts := 0
+	_, err = session.ExecuteWrite(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
+		if _, err := tx.Run(ctx, `CREATE (:Repeated)`, nil); err != nil {
+			return nil, err
+		}
+		if attempts++; attempts == 1 {
+			servers[lost].kill()
+		}
+		return nil, nil
+	})
+	if err != nil || attempts < 2 {
+		t.Errorf("transaction on a server that dies: %v after %d attempts", err, attempts)
+	}
+	_ = session.Close(ctx)
+	_ = driver.Close(ctx)
+	servers[lost].start()
+	servers[lost].waitFor("neo4j", `MATCH (r:Repeated) RETURN count(r)`, int64(1))
+	// A client that uses another name of the server finds the leader itself.
+	for host, want := range map[string]int{"localhost": 1, "127.0.0.1": 3} {
+		driver, err := neo4j.NewDriverWithContext("bolt://localhost:"+servers[0].ports[0], neo4j.BasicAuth("neo4j", "secret-of-all", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := neo4j.ExecuteQuery(ctx, driver, `CALL dbms.routing.getRoutingTable({address: $address}, 'neo4j') YIELD servers UNWIND servers AS s UNWIND s.addresses AS a RETURN DISTINCT a`,
+			map[string]any{"address": host + ":" + servers[0].ports[0]}, neo4j.EagerResultTransformer)
+		if err != nil || len(result.Records) != want {
+			t.Errorf("routing table for %s: %v, %v", host, result, err)
+		}
+		_ = driver.Close(ctx)
 	}
 	// Nobody without a certificate gets an answer.
 	for _, port := range servers[0].ports[1:] {

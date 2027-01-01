@@ -17,6 +17,11 @@ import (
 
 func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	auth := helloAuth(ps)
+	cs.wantsRouting = auth["routing"] != nil
+	cs.hello = maps.Clone(auth)
+	for _, name := range []string{"routing", "scheme", "principal", "credentials", "realm", "parameters"} {
+		delete(cs.hello, name)
+	}
 	cs.requiresLogon = !cs.version.before(boltVersion{5, 1})
 	cs.remoteBearerToken = ""
 	if !cs.requiresLogon {
@@ -76,6 +81,8 @@ func (s *Server) dispatchLogon(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 // dispatchLogoff ends the authentication, so that another user can log on.
 func (s *Server) dispatchLogoff(w *bufio.Writer, cs *connState) {
 	cs.logonComplete = false
+	cs.relay.close()
+	cs.relay = nil
 	cs.principal, cs.authPrincipal, cs.remoteBearerToken = "", "", ""
 	cs.roles, cs.authRoles = nil, nil
 	cs.database = s.homeDatabase(cs)
@@ -94,6 +101,9 @@ func (s *Server) dispatchTelemetry(w *bufio.Writer, cs *connState, ps *bolt.Pack
 }
 
 func (s *Server) authenticateBolt(cs *connState, auth map[string]any) (err error) {
+	if cs.relayed {
+		return s.acceptRelay(cs, auth)
+	}
 	if !s.authEnabled() {
 		return nil
 	}
@@ -182,9 +192,13 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 		return true
 	}
 	s.awaitPendingDatabases(databaseName)
-	if err := s.selectDatabase(cs, map[string]any{"db": databaseName}); err != nil {
-		s.sendError(w, cs, err)
-		return true
+	// The servers of a cluster know the addresses of a database that they do not
+	// have themselves.
+	if s.manager == nil || !s.manager.InCluster() || !s.manager.HasDatabase(databaseName) {
+		if err := s.selectDatabase(cs, map[string]any{"db": databaseName}); err != nil {
+			s.sendError(w, cs, err)
+			return true
+		}
 	}
 	ttl, servers, err := s.routingTable(cs, context, databaseName)
 	if err != nil {
@@ -812,6 +826,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 
 	case msgReset:
 		cs.failed = false
+		cs.endRelay()
 		if cs.remoteTxn != nil {
 			_ = cs.remoteTxn.Rollback()
 			cs.remoteTxn = nil

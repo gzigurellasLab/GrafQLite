@@ -25,6 +25,7 @@ type testServers struct {
 	withoutUsers bool
 	prepare      func(i int, node *Node) // before the start
 	ports        []net.Listener          // for Bolt
+	relays       []net.Listener          // for transactions of other servers
 	dropped      *Node                   // does not have to be a member
 
 	primaries, secondaries int // of the default database
@@ -35,7 +36,7 @@ func newTestServers(t *testing.T, count, minimum int) *testServers {
 	s := &testServers{t: t, nodes: make([]*Node, count), minimum: minimum, primaries: 3}
 	for range count {
 		s.roots = append(s.roots, t.TempDir())
-		s.addresses = append(s.addresses, addresses{Cluster: freeAddress(t), Raft: freeAddress(t)})
+		s.addresses = append(s.addresses, addresses{Cluster: freeAddress(t), Raft: freeAddress(t), Routing: freeAddress(t)})
 	}
 	t.Cleanup(func() {
 		for i := range s.nodes {
@@ -80,7 +81,7 @@ func (s *testServers) start(i int) *Node {
 	}
 	own := s.addresses[i]
 	node, err := Open(Config{
-		Root: s.roots[i], BoltAddress: own.Bolt, ClusterAddress: own.Cluster, RaftAddress: own.Raft,
+		Root: s.roots[i], BoltAddress: own.Bolt, ClusterAddress: own.Cluster, RaftAddress: own.Raft, RoutingAddress: own.Routing,
 		ClusterListener: listen(own.Cluster), RaftListener: listen(own.Raft),
 		Endpoints: func(context.Context) ([]string, error) {
 			s.mu.Lock()
@@ -108,7 +109,7 @@ func (s *testServers) start(i int) *Node {
 func (s *testServers) move(i int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.addresses[i] = addresses{Bolt: s.addresses[i].Bolt, Cluster: freeAddress(s.t), Raft: freeAddress(s.t)}
+	s.addresses[i] = addresses{Bolt: s.addresses[i].Bolt, Cluster: freeAddress(s.t), Raft: freeAddress(s.t), Routing: freeAddress(s.t)}
 }
 
 func (s *testServers) stop(i int) {
@@ -116,6 +117,7 @@ func (s *testServers) stop(i int) {
 		s.nodes[i] = nil
 		if s.ports != nil {
 			_ = s.ports[i].Close()
+			_ = s.relays[i].Close()
 		}
 		if err := node.Close(); err != nil {
 			s.t.Errorf("close server %d: %v", i, err)

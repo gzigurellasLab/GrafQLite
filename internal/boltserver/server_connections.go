@@ -336,6 +336,10 @@ type connState struct {
 	queryProgress      *cypher.QueryProgress
 	queryCancel        atomic.Pointer[queryCancellation]
 	inbox              *inbox
+	relayed            bool           // the client is another server of the cluster
+	wantsRouting       bool           // the client lets the server pass its transactions to others
+	hello              map[string]any // without the login
+	relay              *relay         // nil before the first transaction on another server
 	txMetadata         map[string]any
 	txn                *db.WorkingTxn           // non-nil while inside BEGIN..COMMIT/ROLLBACK
 	txnDatabase        string                   // the database of txn; a transaction on system can have one

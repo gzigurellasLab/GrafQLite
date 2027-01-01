@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The settings of a server in a cluster, and of its addresses.
@@ -17,6 +18,10 @@ const (
 	ClusterAdvertisedSetting       = "server.cluster.advertised_address"
 	RaftListenSetting              = "server.cluster.raft.listen_address"
 	RaftAdvertisedSetting          = "server.cluster.raft.advertised_address"
+	RoutingSetting                 = "dbms.routing.enabled"
+	RoutingListenSetting           = "server.routing.listen_address"
+	RoutingAdvertisedSetting       = "server.routing.advertised_address"
+	RoutingTimeoutSetting          = "dbms.routing.driver.connection.connect_timeout"
 	BoltListenSetting              = "server.bolt.listen_address"
 	BoltAdvertisedSetting          = "server.bolt.advertised_address"
 	DefaultListenSetting           = "server.default_listen_address"
@@ -55,6 +60,10 @@ var (
 	}}
 )
 
+// RoutingTimeout is how long a server waits for a connection with another one
+// to which it passes a transaction. Zero means that there is no limit.
+func RoutingTimeout() time.Duration { return durationSetting(RoutingTimeoutSetting) }
+
 // serviceAccount is where Kubernetes puts files for the programs in a pod.
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount/"
 
@@ -75,6 +84,14 @@ var clusterSettings = []setting{
 		description: "The address at which the server waits for the changes of the other servers of the cluster."},
 	{name: RaftAdvertisedSetting, value: ":7000", valid: aSocketAddress, used: true,
 		description: "The address to which the other servers of the cluster send their changes."},
+	{name: RoutingSetting, value: "true", valid: aBoolean, used: true,
+		description: "Whether a server of a cluster passes transactions that it cannot run to the server that can, for clients that connect with neo4j://."},
+	{name: RoutingListenSetting, value: ":7688", valid: aSocketAddress, used: true,
+		description: "The address at which the server waits for the transactions that other servers of the cluster pass."},
+	{name: RoutingAdvertisedSetting, value: ":7688", valid: aSocketAddress, used: true,
+		description: "The address to which the other servers of the cluster pass transactions."},
+	{name: RoutingTimeoutSetting, value: "5s", valid: aDuration("", 0), used: true,
+		description: "How long a server waits for a connection with the server to which it passes a transaction."},
 	{name: BoltListenSetting, value: ":7687", valid: aSocketAddress, used: true,
 		description: "The address at which the server waits for clients. The options --listen and --port win over it."},
 	{name: BoltAdvertisedSetting, value: ":7687", valid: aSocketAddress, used: true,
