@@ -295,6 +295,7 @@ type connState struct {
 	netConn            net.Conn
 	database           string // selected database for this connection; the embedded store is named "neo4j"
 	failed             bool   // a FAILURE was sent; messages are ignored until RESET
+	failure            string // the message of the last FAILURE
 	helloComplete      bool   // HELLO succeeded on this Bolt connection
 	statement          string // text of the last RUN
 	version            boltVersion

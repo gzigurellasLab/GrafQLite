@@ -144,11 +144,44 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `db.import.csv.legacy_quote_escaping` | `true` | whether a backslash escapes a quote in the files of `LOAD CSV` |
 | `db.query.default_language` | `CYPHER_5` | the same as `--default-language` |
 | `server.directories.import` | | the same as `--import-dir` |
+| `server.directories.logs` | | the directory of the [query log](#query-log) |
+| `db.logs.query.*` | | what the [query log](#query-log) has |
 
 `SHOW SETTINGS` lists them with their values. Those with `isDynamic` can also be
 changed with `CALL dbms.setConfigValue(name, value)` until the server stops. The
 server does not start with a setting that it does not know, or with one of the
 others that `SHOW SETTINGS` lists, unless it has its default value.
+
+## Query log
+
+With a directory for logs, the server writes the queries of Bolt clients to the
+file `query.log` in it:
+
+```sh
+gql serve ./people.gqlite --setting server.directories.logs=./logs
+```
+
+```text
+2027-01-01 09:30:12.345+0000 INFO  id:3 - transaction id:17 - 12 ms: bolt-session	bolt	neo4j-python/6.0		client/127.0.0.1:50312	server/127.0.0.1:7687>	neo4j - ann - MATCH (n {name: $name}) RETURN n - {name: 'Ada'} - {app: 'people'}
+```
+
+An entry has the connection, the transaction, the time that the query took, the
+client, the database, the user, the query, its parameters and the metadata of
+the transaction. The level of a failed query is `ERROR`, and the message is at
+the end. Passwords in administration commands are `******`. An entry is always
+one line: a line break in a query is `\n`.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `db.logs.query.enabled` | `VERBOSE` | `INFO` for the end of queries, `VERBOSE` also for their start, `OFF` for nothing |
+| `db.logs.query.threshold` | `0s` | how long a query takes at least to be logged with `INFO` |
+| `db.logs.query.parameter_logging_enabled` | `true` | whether entries have the parameters |
+| `db.logs.query.max_parameter_length` | `2147483647` | the characters of a parameter that an entry has |
+| `db.logs.query.obfuscate_errors` | `false` | whether error messages are `******` |
+
+A file has up to 20 MB. Then it gets the name `query.log.01`, and the server
+keeps seven of these files. Only the user of the server can read new files. The
+time does not include what the client needs to read the rows.
 
 ## Database catalogs
 

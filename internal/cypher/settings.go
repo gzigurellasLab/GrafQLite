@@ -44,6 +44,12 @@ const (
 	readOnlyNamesSetting = "server.databases.read_only"
 	writableNamesSetting = "server.databases.writable"
 	lockTimeoutSetting   = "db.lock.acquisition.timeout"
+	logDirectorySetting  = "server.directories.logs"
+	queryLogSetting      = "db.logs.query.enabled"
+	queryLogThreshold    = "db.logs.query.threshold"
+	queryLogParameters   = "db.logs.query.parameter_logging_enabled"
+	queryLogLength       = "db.logs.query.max_parameter_length"
+	queryLogHidesErrors  = "db.logs.query.obfuscate_errors"
 	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
 	durationText         = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
 	byteSizeText         = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
@@ -142,6 +148,16 @@ var settings = []setting{
 		description: "Whether full-text indexes that do not say so are updated after the transaction. GrafQLite always updates them with it."},
 	{name: lockTimeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a transaction waits for a lock. 0 stands for no limit."},
+	{name: queryLogSetting, value: "VERBOSE", valid: oneOf("OFF", "INFO", "VERBOSE"), dynamic: true, used: true,
+		description: "Which entries the query log has: OFF for none, INFO for the end of queries, VERBOSE also for their start. Needs " + logDirectorySetting + "."},
+	{name: queryLogLength, value: "2147483647", valid: anInt, dynamic: true, used: true,
+		description: "The number of characters of the value of a parameter in the query log."},
+	{name: queryLogHidesErrors, value: "false", valid: aBoolean, dynamic: true, used: true,
+		description: "Whether the query log has ****** in place of error messages."},
+	{name: queryLogParameters, value: "true", valid: aBoolean, dynamic: true, used: true,
+		description: "Whether the query log has the parameters of queries."},
+	{name: queryLogThreshold, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
+		description: "How long a query takes at least to be in the query log if " + queryLogSetting + " is INFO."},
 	{name: defaultLanguageSetting, value: "CYPHER_5", valid: oneOf("CYPHER_5", "CYPHER_25"), used: true,
 		description: "The version of Cypher of queries that name none. A server with several databases gives it to new ones."},
 	{name: transactionsSetting, value: "1000", valid: anInt, dynamic: true, used: true,
@@ -184,6 +200,8 @@ var settings = []setting{
 		description: "The names of databases that are read-only. They need not exist yet."},
 	{name: writableNamesSetting, valid: databaseNames, dynamic: true, used: true,
 		description: "The names of databases that are not read-only if " + readOnlySetting + " is true. They need not exist yet."},
+	{name: logDirectorySetting, valid: aPath, nullable: true, used: true,
+		description: "The directory of the query log. Without it, there is none."},
 	{name: importDirectorySetting, valid: aPath, nullable: true, used: true,
 		description: "The root directory of file URLs and paths in LOAD CSV. Without it, LOAD CSV can read every file that the server can read."},
 }
@@ -326,6 +344,31 @@ func MinimumPasswordLength() int { return integerSetting(passwordSetting) }
 // DefaultFulltextAnalyzer returns the analyzer of a new full-text index that
 // names none.
 func DefaultFulltextAnalyzer() string { return settingNamed(analyzerSetting).current() }
+
+// LogDirectory returns the directory of the log files, or "" for no logs.
+func LogDirectory() string { return settingNamed(logDirectorySetting).current() }
+
+// QueryLogSettings says what the query log has.
+type QueryLogSettings struct {
+	Starts, Ends    bool
+	Threshold       time.Duration // for Ends
+	Parameters      bool
+	ParameterLength int
+	HidesErrors     bool
+}
+
+func CurrentQueryLogSettings() QueryLogSettings {
+	is := func(setting, value string) bool { return strings.EqualFold(settingNamed(setting).current(), value) }
+	settings := QueryLogSettings{
+		Starts: is(queryLogSetting, "VERBOSE"), Ends: !is(queryLogSetting, "OFF"),
+		Parameters: is(queryLogParameters, "true"), ParameterLength: integerSetting(queryLogLength),
+		HidesErrors: is(queryLogHidesErrors, "true"),
+	}
+	if !settings.Starts {
+		settings.Threshold = durationSetting(queryLogThreshold)
+	}
+	return settings
+}
 
 func durationSetting(name string) time.Duration {
 	duration, _ := parseConfigDuration(settingNamed(name).current())
