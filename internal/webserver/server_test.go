@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -26,10 +27,15 @@ func testServer(t *testing.T) http.Handler {
 	return NewHandler(database)
 }
 
+// localRequest is a request to the address that serves the editor.
+func localRequest(method, path string, body io.Reader) *http.Request {
+	return httptest.NewRequest(method, "http://127.0.0.1:8080"+path, body)
+}
+
 func getJSON(t *testing.T, handler http.Handler, path string, value any) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, path, nil)
+	request := localRequest(http.MethodGet, path, nil)
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("GET %s: status %d body %s", path, recorder.Code, recorder.Body.String())
@@ -50,7 +56,7 @@ func TestBrandAssets(t *testing.T) {
 	for _, path := range assets {
 		t.Run(path, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+			handler.ServeHTTP(recorder, localRequest(http.MethodGet, path, nil))
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("GET %s: status %d body %s", path, recorder.Code, recorder.Body.String())
 			}
@@ -64,7 +70,7 @@ func TestBrandAssets(t *testing.T) {
 	}
 
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, assets[0], nil))
+	handler.ServeHTTP(recorder, localRequest(http.MethodPost, assets[0], nil))
 	if recorder.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST %s: status %d, want %d", assets[0], recorder.Code, http.StatusMethodNotAllowed)
 	}
@@ -200,7 +206,7 @@ func TestObservedSchemaAndManualMetadata(t *testing.T) {
 	}, Relationships: map[string]manualEntityDoc{}}
 	body, _ := json.Marshal(manual)
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/manual", bytes.NewReader(body)))
+	handler.ServeHTTP(recorder, localRequest(http.MethodPut, "/api/manual", bytes.NewReader(body)))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("manual save status %d body %s", recorder.Code, recorder.Body.String())
 	}
@@ -215,7 +221,7 @@ func TestQueryReturnsGraphAndPersistsWrites(t *testing.T) {
 	handler := testServer(t)
 	body, _ := json.Marshal(map[string]any{"query": "MATCH (n)-[r]->(m) RETURN n, r, m", "params": map[string]any{}})
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+	handler.ServeHTTP(recorder, localRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("query status %d body %s", recorder.Code, recorder.Body.String())
 	}
@@ -229,7 +235,7 @@ func TestQueryReturnsGraphAndPersistsWrites(t *testing.T) {
 
 	body, _ = json.Marshal(map[string]any{"query": `MATCH (n:Person) WHERE n.name = "Missing" RETURN n`, "params": map[string]any{}})
 	recorder = httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+	handler.ServeHTTP(recorder, localRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("empty query status %d body %s", recorder.Code, recorder.Body.String())
 	}
@@ -243,7 +249,7 @@ func TestQueryReturnsGraphAndPersistsWrites(t *testing.T) {
 
 	body, _ = json.Marshal(map[string]any{"query": "CREATE (n:Person {name:$name})", "params": map[string]any{"name": "Cara"}})
 	recorder = httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+	handler.ServeHTTP(recorder, localRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("write query status %d body %s", recorder.Code, recorder.Body.String())
 	}
@@ -263,7 +269,7 @@ func TestRelationshipTypeChangeReplacesRelationship(t *testing.T) {
 	handler := testServer(t)
 	body, _ := json.Marshal(map[string]any{"type": "FOLLOWS", "properties": map[string]any{"since": 2024}})
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPatch, "/api/relationships/0", bytes.NewReader(body)))
+	handler.ServeHTTP(recorder, localRequest(http.MethodPatch, "/api/relationships/0", bytes.NewReader(body)))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("relationship type change status %d body %s", recorder.Code, recorder.Body.String())
 	}
@@ -279,7 +285,7 @@ func TestRelationshipTypeChangeReplacesRelationship(t *testing.T) {
 	var result queryResponse
 	body, _ = json.Marshal(map[string]any{"query": "MATCH ()-[r]->() RETURN type(r), r.since", "params": map[string]any{}})
 	recorder = httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+	handler.ServeHTTP(recorder, localRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("relationship verification status %d body %s", recorder.Code, recorder.Body.String())
 	}
@@ -313,14 +319,14 @@ func TestReadOnlyOverviewAndQueryGuard(t *testing.T) {
 
 	readBody, _ := json.Marshal(map[string]any{"query": "MATCH (n) RETURN n", "params": map[string]any{}})
 	readRecorder := httptest.NewRecorder()
-	handler.ServeHTTP(readRecorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(readBody)))
+	handler.ServeHTTP(readRecorder, localRequest(http.MethodPost, "/api/query", bytes.NewReader(readBody)))
 	if readRecorder.Code != http.StatusOK {
 		t.Fatalf("read query status %d body %s", readRecorder.Code, readRecorder.Body.String())
 	}
 
 	writeBody, _ := json.Marshal(map[string]any{"query": "CREATE (:Blocked)", "params": map[string]any{}})
 	writeRecorder := httptest.NewRecorder()
-	handler.ServeHTTP(writeRecorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(writeBody)))
+	handler.ServeHTTP(writeRecorder, localRequest(http.MethodPost, "/api/query", bytes.NewReader(writeBody)))
 	if writeRecorder.Code != http.StatusConflict {
 		t.Fatalf("write query status %d body %s", writeRecorder.Code, writeRecorder.Body.String())
 	}
@@ -338,7 +344,7 @@ func TestQueryPaginationAndServerLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
+		handler.ServeHTTP(recorder, localRequest(http.MethodPost, "/api/query", bytes.NewReader(body)))
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("query status %d body %s", recorder.Code, recorder.Body.String())
 		}

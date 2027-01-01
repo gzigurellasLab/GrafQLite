@@ -13,7 +13,8 @@ var staticFiles embed.FS
 
 type Server struct{ db *db.DB }
 
-func NewHandler(database *db.DB) http.Handler { return &Server{db: database} }
+// NewHandler returns the web editor of a database for a loopback address.
+func NewHandler(database *db.DB) http.Handler { return localOnly(&Server{db: database}) }
 
 type graphResponse struct {
 	Nodes         []nodeResponse `json:"nodes"`
