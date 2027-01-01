@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	"os"
 	"path/filepath"
@@ -28,6 +27,7 @@ type Manager struct {
 	aliases                  map[string]string
 	remoteAliases            map[string]remoteAlias
 	composites               map[string]bool
+	compositeRoots           map[string]*DB // see Session
 	compositeAliases         map[string]string
 	compositeAliasProperties map[string]map[string]any
 	offline                  map[string]bool
@@ -664,6 +664,7 @@ func (m *Manager) DropComposite(name string, cascade bool) error {
 		}
 	}
 	m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases = nextComposites, nextLocalAliases, nextAliasProperties, nextRemoteAliases
+	delete(m.compositeRoots, name)
 	if len(nextRemoteAliases) != len(oldRemoteAliases) {
 		if err := persistRemoteAliases(m.root, nextRemoteAliases); err != nil {
 			m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases = oldComposites, oldLocalAliases, oldAliasProperties, oldRemoteAliases
@@ -884,22 +885,7 @@ func (m *Manager) QueryParams(selectedDatabase, query string, params cypher.Para
 		}
 		return result, queryErr
 	}
-	if m.isComposite(databaseName) {
-		queue := &databaseRecreateQueue{}
-		promotions := &databasePromotionQueue{}
-		queryParams := m.withDatabaseLanguage(databaseName, parsed, m.withDatabaseContext(databaseName, params))
-		queryParams[cypher.DatabaseRecreateParam] = queue.schedule
-		queryParams[cypher.DatabasePromoteReplicaParam] = promotions.schedule
-		result, queryErr := cypher.ExecParams(graph.New(), parsed, m.WithSubqueryRouter(queryParams))
-		if queryErr != nil {
-			return result, queryErr
-		}
-		if err := m.runScheduledDatabaseRecreates(queue); err != nil {
-			return result, err
-		}
-		return result, m.runScheduledDatabasePromotions(promotions)
-	}
-	database, err := m.Get(databaseName)
+	database, err := m.Session(databaseName)
 	if err != nil {
 		return nil, err
 	}

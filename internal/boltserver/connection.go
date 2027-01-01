@@ -283,7 +283,7 @@ func (s *Server) selectDatabase(cs *connState, metadata any) error {
 		return selectDatabase(cs, metadata)
 	}
 	if !s.manager.IsRemoteAlias(name) {
-		if _, err := s.manager.Get(name); err != nil {
+		if _, err := s.manager.Session(name); err != nil {
 			return err
 		}
 	}
