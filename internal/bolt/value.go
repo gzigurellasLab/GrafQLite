@@ -3,7 +3,6 @@ package bolt
 import (
 	"fmt"
 	"maps"
-	"strconv"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -21,6 +20,8 @@ type Dialect struct {
 	Vectors bool
 	// UUIDs writes a UUID as a type of its own, from Bolt 6.1, and not as a text.
 	UUIDs bool
+	// Database is where the elements are. It is part of their element ids.
+	Database string
 }
 
 // DialectFor returns the layout of a version of Bolt without patches.
@@ -134,7 +135,7 @@ func (d Dialect) encodeMap(p *Packer, m map[string]any) {
 	}
 }
 
-func elementID(id uint64) string { return strconv.FormatInt(int64(id), 10) }
+func (d Dialect) elementID(id uint64) string { return cypher.ElementID(d.Database, id) }
 
 func (d Dialect) encodeNode(p *Packer, n *graph.Node) {
 	fields := 3
@@ -146,7 +147,7 @@ func (d Dialect) encodeNode(p *Packer, n *graph.Node) {
 	encodeList(d, p, n.Labels)
 	d.encodeMap(p, n.Props)
 	if d.ElementIDs {
-		p.PackString(elementID(n.ID))
+		p.PackString(d.elementID(n.ID))
 	}
 }
 
@@ -162,9 +163,9 @@ func (d Dialect) encodeRelationship(p *Packer, r *graph.Relationship) {
 	p.PackString(r.Type)
 	d.encodeMap(p, r.Props)
 	if d.ElementIDs {
-		p.PackString(elementID(r.ID))
-		p.PackString(elementID(r.Start))
-		p.PackString(elementID(r.End))
+		p.PackString(d.elementID(r.ID))
+		p.PackString(d.elementID(r.Start))
+		p.PackString(d.elementID(r.End))
 	}
 }
 
@@ -213,7 +214,7 @@ func (d Dialect) encodePath(p *Packer, path cypher.PathValue) {
 		p.PackString(r.Type)
 		d.encodeMap(p, r.Props)
 		if d.ElementIDs {
-			p.PackString(elementID(r.ID))
+			p.PackString(d.elementID(r.ID))
 		}
 	}
 	encodeList(d, p, steps)

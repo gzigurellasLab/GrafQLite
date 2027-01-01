@@ -80,7 +80,9 @@ type Result struct {
 	// system catalog. Role, privilege, and database commands do not set it yet.
 	SystemUpdates int
 	// Live has the rows if they come while the client reads them, else it is nil.
-	Live         *LiveRows
+	Live *LiveRows
+	// Database is the name of the database that the query ran on, if known.
+	Database     string
 	unionProfile *unionProfileMeasurement
 	csvPlaces    []row // of each row that comes from LOAD CSV, for file() and linenumber()
 }
@@ -663,6 +665,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	defer func() {
 		placeIn(err, q.text)
 		if result != nil {
+			result.Database, _ = p[ResolvedDatabaseParam].(string)
 			result.Columns = slices.Clone(result.Columns)
 			for i, column := range result.Columns {
 				result.Columns[i] = writtenName(column)

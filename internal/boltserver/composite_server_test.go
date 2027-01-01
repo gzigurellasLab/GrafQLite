@@ -16,6 +16,12 @@ import (
 // query; query" in a transaction that it commits if there is no error.
 func compositeServer(t *testing.T) func(database, query string) string {
 	t.Helper()
+	_, run := compositeServerWithDrivers(t)
+	return run
+}
+
+func compositeServerWithDrivers(t *testing.T) (connect func(user string) neo4j.Driver, run func(database, query string) string) {
+	t.Helper()
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -27,8 +33,8 @@ func compositeServer(t *testing.T) func(database, query string) string {
 		"eve":   {Password: "password", Roles: []string{"editor"}},
 		"bob":   {Password: "password", Roles: []string{"titles"}},
 	})
-	connect := serveUsers(t, server)
-	run := func(database, query string) string {
+	connect = serveUsers(t, server)
+	run = func(database, query string) string {
 		user, text := userOf(query)
 		session := connect(user).NewSession(neo4j.SessionConfig{DatabaseName: database})
 		defer session.Close()
@@ -66,7 +72,7 @@ func compositeServer(t *testing.T) func(database, query string) string {
 	}
 	run("old", "CREATE (:Movie {title: 'Metropolis', year: 1927})")
 	run("new", "CREATE (:Movie {title: 'Dune', year: 2021})")
-	return run
+	return connect, run
 }
 
 // userOf splits "user> query".
