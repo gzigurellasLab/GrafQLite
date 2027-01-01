@@ -458,32 +458,3 @@ func (c *IndexCatalog) Vector(name string) (VectorIndex, bool) {
 	index.FilterProperties = append([]string(nil), index.FilterProperties...)
 	return index, ok
 }
-
-// FindVector returns the first node vector index matching a label and property.
-// It is used by the Cypher vector-seek planner to carry persisted HNSW tuning
-// into the in-memory ANN topology.
-func (c *IndexCatalog) FindVector(label, property string) (VectorIndex, bool) {
-	if c == nil {
-		return VectorIndex{}, false
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	for _, index := range c.vector {
-		if index.EntityType == "RELATIONSHIP" || index.Property != property {
-			continue
-		}
-		if index.Label == label || containsString(index.Labels, label) {
-			return index, true
-		}
-	}
-	return VectorIndex{}, false
-}
-
-func containsString(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
-}

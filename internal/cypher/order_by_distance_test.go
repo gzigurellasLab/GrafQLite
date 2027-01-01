@@ -10,7 +10,7 @@ import (
 )
 
 // cosineDistance is 1 - cos(a,b), the ascending distance used by vectordb.Cosine; smaller means more similar. It mirrors the
-// engine's ordering so the test can compute the expected Top-K independently of ANN internals.
+// order of `<->` so that the test can calculate the expected rows.
 func cosineDistance(a, b []float64) float64 {
 	var dot, na, nb float64
 	for i := range a {
@@ -34,7 +34,7 @@ func detVec(i int) []float64 {
 }
 
 // buildVectorFixture creates n labelled nodes each carrying a distinct embedding (as an []any property) plus the matching stored
-// vector, so both ANN candidate generation and the ORDER BY re-sort agree on distances.
+// vector, as writes through Cypher do.
 func buildVectorFixture(t *testing.T, n int) (*graph.Graph, [][]float64) {
 	t.Helper()
 	g := graph.New()
@@ -74,9 +74,9 @@ func queryParam(v []float64) Params {
 	return Params{"q": l}
 }
 
-// TestVectorSeekTopK verifies that the vector-similarity Top-K optimization returns exactly the k nearest nodes by ascending
+// TestOrderByDistanceTopK verifies that ORDER BY with LIMIT returns exactly the k nearest nodes by ascending
 // cosine distance to the query, matching an independent brute-force ranking.
-func TestVectorSeekTopK(t *testing.T) {
+func TestOrderByDistanceTopK(t *testing.T) {
 	const n = 64
 	g, vecs := buildVectorFixture(t, n)
 
@@ -108,8 +108,8 @@ func TestVectorSeekTopK(t *testing.T) {
 	}
 }
 
-// TestVectorSeekWithWhere verifies the optimization still honours a WHERE filter and returns the k nearest nodes that satisfy it.
-func TestVectorSeekWithWhere(t *testing.T) {
+// TestOrderByDistanceWithWhere verifies that a WHERE filter is applied before LIMIT: the result has the k nearest nodes that satisfy it.
+func TestOrderByDistanceWithWhere(t *testing.T) {
 	const n = 64
 	g, vecs := buildVectorFixture(t, n)
 
@@ -144,8 +144,8 @@ func TestVectorSeekWithWhere(t *testing.T) {
 	}
 }
 
-// TestVectorSeekLabelFilter verifies that a labelled MATCH restricts ANN candidates to that label set.
-func TestVectorSeekLabelFilter(t *testing.T) {
+// TestOrderByDistanceLabelFilter verifies that a labelled MATCH restricts the rows to that label.
+func TestOrderByDistanceLabelFilter(t *testing.T) {
 	const n = 48
 	g, vecs := buildVectorFixture(t, n)
 	// Add decoy nodes under a different label with vectors; they must never appear for a :Doc search.
@@ -190,9 +190,9 @@ func TestVectorSeekLabelFilter(t *testing.T) {
 	}
 }
 
-// TestVectorSeekPipelineComposition verifies the full Seek -> Filter -> Project -> Order -> Limit pipeline composes correctly: a
+// TestOrderByDistancePipelineComposition verifies that match, filter, projection, order and limit work together: a
 // WHERE filter, several projected columns including the computed distance, all ordered by vector similarity with a LIMIT.
-func TestVectorSeekPipelineComposition(t *testing.T) {
+func TestOrderByDistancePipelineComposition(t *testing.T) {
 	const n = 64
 	g, vecs := buildVectorFixture(t, n)
 
@@ -232,9 +232,9 @@ func TestVectorSeekPipelineComposition(t *testing.T) {
 	}
 }
 
-// TestVectorSeekTraversal verifies the Seek -> Traversal stage: a vector-anchored node reached as the first element of a
+// TestOrderByDistanceTraversal verifies a longer pattern: a vector-anchored node reached as the first element of a
 // relationship pattern, where the connected endpoint is bound per candidate and Top-K orders by the anchor's similarity.
-func TestVectorSeekTraversal(t *testing.T) {
+func TestOrderByDistanceTraversal(t *testing.T) {
 	const n = 48
 	g := graph.New()
 	docID := make([]uint64, n)
@@ -300,10 +300,10 @@ func TestVectorSeekTraversal(t *testing.T) {
 	}
 }
 
-// TestVectorSeekSelectiveFilter verifies cost-based stage ordering under a highly selective predicate (matching exactly one node):
+// TestOrderByDistanceSelectiveFilter verifies cost-based stage ordering under a highly selective predicate (matching exactly one node):
 // the exact scan path must return that single surviving node correctly even though its embedding ranks last by similarity — a case
 // where post-filtering an ANN window would drop it entirely.
-func TestVectorSeekSelectiveFilter(t *testing.T) {
+func TestOrderByDistanceSelectiveFilter(t *testing.T) {
 	const n = 64
 	g, vecs := buildVectorFixture(t, n)
 
@@ -328,5 +328,27 @@ func TestVectorSeekSelectiveFilter(t *testing.T) {
 	}
 	if id, _ := res.Rows[0][0].(int64); id != int64(worst) {
 		t.Fatalf("filtered result should be the least-similar node id %d, got %v", worst, res.Rows[0][0])
+	}
+}
+
+func TestOrderByDistanceKeepsTheNearestRows(t *testing.T) {
+	g := graph.New()
+	run(t, g, "UNWIND range(1, 200) AS i CREATE (:Near {id: i, k: 1, v: [1.0, i / 10000.0], embedding: [1.0, i / 10000.0]})")
+	run(t, g, "UNWIND range(1, 3) AS i CREATE (:Far {id: 1000 + i, k: 2, v: [0.1 * i, 1.0], embedding: [0.1 * i, 1.0]})-[:R]->(:X)")
+	for _, property := range []string{"v", "embedding"} {
+		for _, test := range []struct{ query, want string }{
+			{"MATCH (n:Far) RETURN n.id ORDER BY %s LIMIT 2", "[[1003] [1002]]"},
+			{"MATCH (n {k: 2}) RETURN n.id ORDER BY %s LIMIT 2", "[[1003] [1002]]"},
+			{"MATCH (n)-[:R]->(x) RETURN n.id ORDER BY %s LIMIT 2", "[[1003] [1002]]"},
+			{"MATCH (n:Near) RETURN n.id ORDER BY %s SKIP 150 LIMIT 2", "[[151] [152]]"},
+			{"MATCH (n) RETURN n.id ORDER BY %s DESC SKIP 3 LIMIT 2", "[[1001] [1002]]"}, // null is first
+			{"MATCH (n:X) RETURN n.id ORDER BY %s LIMIT 1", "[[<nil>]]"},
+			{"MATCH (m:X) WITH count(m) AS c MATCH (n:Near) RETURN c, n.id ORDER BY %s LIMIT 1", "[[3 1]]"},
+		} {
+			query := fmt.Sprintf(test.query, "n."+property+" <-> [1.0, 0.0]")
+			if got := fmt.Sprint(run(t, g, query).Rows); got != test.want {
+				t.Errorf("%s:\n got %s\nwant %s", query, got, test.want)
+			}
+		}
 	}
 }
