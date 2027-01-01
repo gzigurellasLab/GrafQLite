@@ -44,9 +44,8 @@ func registerVectorBuiltinsLocked() {
 			{Name: "key", Type: "STRING", Description: "The name of the new property."},
 			{Name: "vector", Type: "ANY", Description: "The object containing the embedding."},
 		},
-		Mode:          TxWrite,
-		PreflightSafe: true,
-		BuiltIn:       true,
+		Mode:    TxWrite,
+		BuiltIn: true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
 			return setVectorPropertyProcedure(tx, args, "node", "db.create.setNodeVectorProperty")
 		},
@@ -59,9 +58,8 @@ func registerVectorBuiltinsLocked() {
 			{Name: "key", Type: "STRING", Description: "The name of the new property."},
 			{Name: "vector", Type: "ANY", Description: "The object containing the embedding."},
 		},
-		Mode:          TxWrite,
-		PreflightSafe: true,
-		BuiltIn:       true,
+		Mode:    TxWrite,
+		BuiltIn: true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
 			return setVectorPropertyProcedure(tx, args, "relationship", "db.create.setRelationshipVectorProperty")
 		},
@@ -75,10 +73,9 @@ func registerVectorBuiltinsLocked() {
 			{Name: "key", Type: "STRING", Description: "The name of the new property."},
 			{Name: "vector", Type: "ANY", Description: "The object containing the embedding."},
 		},
-		Outs:          []ProcOut{{Name: "node", Type: "NODE", Description: "The node on which the vector property was set."}},
-		Mode:          TxWrite,
-		PreflightSafe: true,
-		BuiltIn:       true,
+		Outs:    []ProcOut{{Name: "node", Type: "NODE", Description: "The node on which the vector property was set."}},
+		Mode:    TxWrite,
+		BuiltIn: true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
 			if _, err := setVectorPropertyProcedure(tx, args, "node", "db.create.setVectorProperty"); err != nil {
 				return nil, err

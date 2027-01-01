@@ -322,54 +322,7 @@ func TestDynamicLockAcquisitionTimeoutConfiguration(t *testing.T) {
 	}
 }
 
-func TestSafeForAuthorizationPreflightClassifiesSideEffects(t *testing.T) {
-	const customName = "test.preflight.sideEffect"
-	procMu.Lock()
-	previous, hadPrevious := procs[customName]
-	storeProcedure(&Procedure{
-		Name:          customName,
-		Mode:          TxWrite,
-		PreflightSafe: true,
-		Fn:            func(*Tx, []any) ([][]any, error) { return nil, nil },
-	})
-	procMu.Unlock()
-	t.Cleanup(func() {
-		procMu.Lock()
-		if hadPrevious {
-			procs[customName] = previous
-		} else {
-			delete(procs, customName)
-		}
-		procMu.Unlock()
-	})
-
-	tests := []struct {
-		query string
-		want  bool
-	}{
-		{`CALL db.labels() YIELD label RETURN label`, true},
-		{`CALL { MATCH (n) RETURN n } RETURN n`, true},
-		{`USE neo4j CALL db.labels() YIELD label RETURN label`, true},
-		{`CALL db.createNode('Person', 'Alice')`, true},
-		{`CALL db.create.setNodeVectorProperty(null, 'embedding', [])`, true},
-		{`CALL db.create.setRelationshipVectorProperty(null, 'embedding', [])`, true},
-		{`CALL test.preflight.sideEffect()`, false},
-		{`CALL dbms.listConnections()`, false},
-		{`CALL { USE remote RETURN 1 AS value } RETURN value`, false},
-		{`LOAD CSV FROM 'file:///data.csv' AS row RETURN row`, false},
-	}
-	for _, test := range tests {
-		query, err := Parse(test.query)
-		if err != nil {
-			t.Fatalf("Parse(%q): %v", test.query, err)
-		}
-		if got := SafeForAuthorizationPreflight(query); got != test.want {
-			t.Errorf("SafeForAuthorizationPreflight(%q) = %v, want %v", test.query, got, test.want)
-		}
-	}
-}
-
-func TestPluginCannotSelfAssertBuiltinPreflightTrust(t *testing.T) {
+func TestPluginCannotCallItselfBuiltIn(t *testing.T) {
 	const name = "test.forgedBuiltin"
 	calls := 0
 	RegisterFn(&Procedure{
@@ -387,13 +340,6 @@ func TestPluginCannotSelfAssertBuiltinPreflightTrust(t *testing.T) {
 	procedure, ok := lookupProcedure(name)
 	if !ok || procedure.BuiltIn || isBuiltinProcedure(name) {
 		t.Fatalf("plugin forged built-in identity: procedure=%#v registered=%v", procedure, ok)
-	}
-	query, err := Parse("CALL " + name + "()")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if SafeForAuthorizationPreflight(query) {
-		t.Fatal("plugin procedure was classified safe for authorization preflight")
 	}
 	if calls != 0 {
 		t.Fatalf("registration or classification unexpectedly invoked plugin %d times", calls)

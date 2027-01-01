@@ -119,22 +119,14 @@ func (s *csvRows) open() error {
 			return err
 		}
 	}
-	open := func() (io.Reader, func(), error) { return openCSVSource(name, access) }
-	cache, _ := s.ctx.params[LoadCSVSourceCacheParam].(*LoadCSVSourceCache)
 	var reader io.Reader
-	if cache != nil {
-		reader, s.closeFile, err = cache.open(name, access, open)
-	} else {
-		reader, s.closeFile, err = open()
-	}
+	reader, s.closeFile, err = openCSVSource(name, access)
 	if err != nil {
 		return csvSourceError(name, err)
 	}
 	s.source, s.file = name, &csvFile{path: loadCSVSourceName(name), name: csvNameInErrors(name)}
 	if isRemoteCSVSource(name) {
-		if cached := cache.path(name, access); cached != "" {
-			s.file.path = cached
-		} else if reader, err = s.spool(reader); err != nil {
+		if reader, err = s.spool(reader); err != nil {
 			return err
 		}
 	}

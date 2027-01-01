@@ -3,10 +3,8 @@ package cypher
 import (
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -206,19 +204,6 @@ const RoutingTableParam = "__gql.routingTable"
 
 const LoadCSVAuthorizerParam = "__gql.loadCSVAuthorizer"
 
-// LoadCSVSourceCacheParam carries a query-scoped cache used only when a query
-// must be evaluated once for authorization preflight and once for execution.
-const LoadCSVSourceCacheParam = "__gql.loadCSVSourceCache"
-
-// LoadCSVSourceCache spools authorized CSV sources to private temporary files
-// so authorization preflight and execution observe exactly the same bytes
-// without issuing duplicate external requests. Call Close when the query ends.
-type LoadCSVSourceCache struct {
-	mu     sync.Mutex
-	files  map[string]string
-	closed bool
-}
-
 const queryResourceCleanupParam = "__gql.queryResourceCleanup"
 
 type queryResourceCleanup struct {
@@ -257,79 +242,6 @@ func (c *queryResourceCleanup) close() {
 	for index := len(cleanups) - 1; index >= 0; index-- {
 		cleanups[index]()
 	}
-}
-
-func NewLoadCSVSourceCache() *LoadCSVSourceCache {
-	return &LoadCSVSourceCache{files: make(map[string]string)}
-}
-
-func (c *LoadCSVSourceCache) open(source string, access LoadCSVAccess, opener func() (io.Reader, func(), error)) (io.Reader, func(), error) {
-	key := source + "\x00" + access.ResolvedIP
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return nil, func() {}, fmt.Errorf("cypher: LOAD CSV source cache is closed")
-	}
-	if path := c.files[key]; path != "" {
-		file, err := os.Open(path)
-		if err != nil {
-			return nil, func() {}, fmt.Errorf("cypher: reopen cached LOAD CSV source: %w", err)
-		}
-		return file, func() { _ = file.Close() }, nil
-	}
-	reader, closeSource, err := opener()
-	if err != nil {
-		return nil, func() {}, err
-	}
-	defer closeSource()
-	file, err := os.CreateTemp("", "grafqlite-loadcsv-cache-*.csv")
-	if err != nil {
-		return nil, func() {}, fmt.Errorf("cypher: cache LOAD CSV source: %w", err)
-	}
-	path := file.Name()
-	if _, err := io.Copy(file, reader); err != nil {
-		_ = file.Close()
-		_ = os.Remove(path)
-		return nil, func() {}, fmt.Errorf("cypher: cache LOAD CSV source: %w", err)
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		_ = file.Close()
-		_ = os.Remove(path)
-		return nil, func() {}, fmt.Errorf("cypher: rewind cached LOAD CSV source: %w", err)
-	}
-	c.files[key] = path
-	return file, func() { _ = file.Close() }, nil
-}
-
-func (c *LoadCSVSourceCache) path(source string, access LoadCSVAccess) string {
-	if c == nil {
-		return ""
-	}
-	key := source + "\x00" + access.ResolvedIP
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.files[key]
-}
-
-// Close removes every temporary CSV spool owned by this query.
-func (c *LoadCSVSourceCache) Close() error {
-	if c == nil {
-		return nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return nil
-	}
-	c.closed = true
-	var firstErr error
-	for _, path := range c.files {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && firstErr == nil {
-			firstErr = err
-		}
-	}
-	c.files = nil
-	return firstErr
 }
 
 // ResolvedDatabaseParam is populated by db.Manager so elementId() values are
