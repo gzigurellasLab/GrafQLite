@@ -1108,6 +1108,7 @@ func (p *parser) parseConditionalBody() (*Query, error) {
 		return &Query{Clauses: []Clause{clause}, RequiresCypher25: true}, nil
 	}
 	p.inBranch = true
+	start := tokenStart(p.peek())
 	clauses, err := p.parseClauses()
 	if err != nil {
 		return nil, err
@@ -1115,7 +1116,8 @@ func (p *parser) parseConditionalBody() (*Query, error) {
 	if len(clauses) == 0 {
 		return nil, p.wrongClause(true, false)
 	}
-	return &Query{Clauses: clauses, RequiresCypher25: p.requiresCypher25}, nil
+	source := strings.TrimSpace(p.src[start:tokenStart(p.peek())])
+	return &Query{Clauses: onOwnGraph(clauses, source, false), RequiresCypher25: p.requiresCypher25}, nil
 }
 
 // takeMatchMode moves past a match mode, such as REPEATABLE ELEMENTS or
