@@ -1,10 +1,12 @@
 package cypher
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -20,6 +22,8 @@ type pathConditions struct {
 	others []Expr
 	// later has the patterns of the MATCH that have no values yet.
 	later []Pattern
+	// onlyFast forbids to try one path after the other.
+	onlyFast bool
 }
 
 type elementCondition struct {
@@ -116,19 +120,42 @@ func (c *pathConditions) names() []string {
 	return names
 }
 
+// exhaustiveSearchForbidden is the error if only an exhaustive search could go on.
+func exhaustiveSearchForbidden() error {
+	return &ShortestPathError{"The shortest path between two nodes does not meet the conditions of the WHERE. Only a search through all paths can find another one, " +
+		"and the setting " + exhaustiveSetting + " forbids it. If you want the conditions to apply to the shortest path alone, put a WITH between the MATCH and the WHERE.",
+		gqlstatus.New("51N22")}
+}
+
 // matchWithConditions matches a pattern of a MATCH. A shortest path that does
 // not meet the conditions makes place for the shortest one that does.
 func matchWithConditions(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pattern, later []Pattern, where Expr, match func([]row) ([]matchFrame, error)) ([]matchFrame, error) {
+	if pattern.ShortestPath != "" && pattern.Elements[1].(RelElem).MinHops != 0 && settingNamed(sameEndsSetting).current() == "false" {
+		withSameEnds := match
+		match = func(rows []row) ([]matchFrame, error) {
+			frames, err := withSameEnds(rows)
+			return slices.DeleteFunc(frames, func(frame matchFrame) bool {
+				start, end := endsOf(frame.path)
+				return start == end
+			}), err
+		}
+	}
 	conditions := conditionsOfPath(pattern, where)
 	if conditions == nil {
 		return match(rows)
 	}
 	conditions.later = later
+	conditions.onlyFast = conditions.whole != nil && settingNamed(exhaustiveSetting).current() == "true"
 	var out []matchFrame
 	for _, input := range rows {
 		frames, err := match([]row{input})
 		if err != nil {
 			return nil, err
+		}
+		if len(frames) == 0 && conditions.onlyFast && conditions.hasEnds(input) {
+			if met, _, err := conditions.allMet(input, ctx, conditions.others); err != nil || met {
+				return nil, cmp.Or(err, exhaustiveSearchForbidden())
+			}
 		}
 		pattern.namePaths(frames)
 		for len(frames) != 0 {
@@ -150,6 +177,13 @@ func matchWithConditions(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Patte
 		}
 	}
 	return out, nil
+}
+
+// hasEnds reports whether the row has both nodes.
+func (c *pathConditions) hasEnds(r row) bool {
+	start, _ := r[c.pattern.Elements[0].(NodeElem).Var].(*graph.Node)
+	end, _ := r[c.pattern.Elements[2].(NodeElem).Var].(*graph.Node)
+	return start != nil && end != nil
 }
 
 func endsOf(path PathValue) (start, end *graph.Node) {
@@ -187,7 +221,11 @@ func (c *pathConditions) shortest(g *graph.Graph, ctx *EvalCtx, frames []matchFr
 	defer func(shares bool) { ctx.sharesRelationships = shares }(ctx.sharesRelationships)
 	ctx.sharesRelationships = true
 	search := conditionalSearch{pathConditions: c, g: g, ctx: ctx, frame: frames[0], relationship: c.pattern.Elements[1].(RelElem)}
-	return search.run()
+	found, err := search.run()
+	if err == nil && found == nil && c.onlyFast {
+		err = exhaustiveSearchForbidden()
+	}
+	return found, err
 }
 
 // allMet evaluates conditions. known is false if one of them has a variable
@@ -253,7 +291,7 @@ func (s *conditionalSearch) run() ([]matchFrame, error) {
 		if err := s.extend(start, length); err != nil {
 			return nil, err
 		}
-		if s.found != nil || !s.cut {
+		if s.found != nil || !s.cut || s.onlyFast {
 			break
 		}
 	}

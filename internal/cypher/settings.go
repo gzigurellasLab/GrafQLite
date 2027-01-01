@@ -51,6 +51,8 @@ const (
 	bookmarkTimeoutSetting  = "db.transaction.bookmark_ready_timeout"
 	timeoutSetting          = "db.transaction.timeout"
 	databasesSetting        = "dbms.max_databases"
+	exhaustiveSetting       = "dbms.cypher.forbid_exhaustive_shortestpath"
+	sameEndsSetting         = "dbms.cypher.forbid_shortestpath_common_nodes"
 	dynamicSetting          = "server.dynamic.setting.allowlist"
 	readOnlySetting         = "server.databases.default_to_read_only"
 	readOnlyNamesSetting    = "server.databases.read_only"
@@ -79,7 +81,6 @@ const (
 	durationText            = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
 	byteSizeText            = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
 	checkpointsOfItsOwn     = " GrafQLite writes checkpoints on its own and does not use the value."
-	alwaysDefault           = " GrafQLite always behaves as with the default value."
 )
 
 var (
@@ -206,10 +207,10 @@ var generalSettings = []setting{
 		description: "How long a server of a cluster waits for the changes that a client has seen on another one."},
 	{name: timeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a transaction may take if the client gives no limit. 0 stands for no limit."},
-	{name: "dbms.cypher.forbid_exhaustive_shortestpath", value: "false", valid: aBoolean,
-		description: "Whether shortestPath() gives up instead of searching all paths." + alwaysDefault},
-	{name: "dbms.cypher.forbid_shortestpath_common_nodes", value: "true", valid: aBoolean,
-		description: "Whether shortestPath() fails if both ends are the same node." + alwaysDefault},
+	{name: exhaustiveSetting, value: "false", valid: aBoolean, used: true,
+		description: "Whether shortestPath() fails instead of trying all paths if the shortest one does not meet the conditions of the WHERE."},
+	{name: sameEndsSetting, value: "true", valid: aBoolean, used: true,
+		description: "Whether shortestPath() fails if both ends are the same node. Otherwise it finds no path."},
 	{name: "dbms.cypher.hints_error", value: "false", valid: aBoolean,
 		description: "Whether a query fails if a hint cannot be followed. GrafQLite always gives a notification."},
 	{name: "dbms.cypher.infer_schema_parts", value: "OFF", valid: oneOf("MOST_SELECTIVE_LABEL", "OFF"),
