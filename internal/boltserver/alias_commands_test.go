@@ -2,10 +2,12 @@ package boltserver
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 func aliasServer(t *testing.T) (*Server, func(query string, params cypher.Params) error) {
@@ -155,5 +157,57 @@ func TestShowAliases(t *testing.T) {
 		if run(query, nil) == nil {
 			t.Errorf("%s was accepted", query)
 		}
+	}
+}
+
+func TestErrorsOfAliasCommands(t *testing.T) {
+	const aliasFound, notFound, invalid = "Neo.ClientError.Database.ExistingAliasFound", "Neo.ClientError.Database.DatabaseNotFound", "Neo.ClientError.General.InvalidArguments"
+	server, run := aliasServer(t)
+	params := cypher.Params{"name": "nope"}
+	for _, command := range []string{"CREATE COMPOSITE DATABASE garden", "CREATE ALIAS films FOR DATABASE movies", "CREATE ALIAS garden.flowers FOR DATABASE movies",
+		"STOP DATABASE other", "CREATE ALIAS stopped FOR DATABASE other", "CREATE ALIAS garden.stopped FOR DATABASE other", "CREATE OR REPLACE ALIAS stopped FOR DATABASE other"} {
+		if err := run(command, nil); err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+	}
+	const remote = " FOR DATABASE x AT 'bolt://localhost:1' USER a PASSWORD 'b' DRIVER {ssl_enforced: false}"
+	for _, test := range []struct{ command, code, message, cause string }{
+		{"CREATE ALIAS films FOR DATABASE movies", aliasFound, "Failed to create the specified database alias 'films': Database name or alias already exists.", "42N11"},
+		{"CREATE ALIAS films" + remote, aliasFound, "Failed to create the specified database alias 'films': Database name or alias already exists.", "42N11"},
+		{"CREATE ALIAS garden.flowers FOR DATABASE movies", aliasFound, "Failed to create the specified database alias 'garden.flowers': Database name or alias already exists.", "42N11"},
+		{"CREATE ALIAS movies FOR DATABASE neo4j", aliasFound, "Failed to create the specified database alias 'movies': Database name or alias already exists.", "42N11"},
+		{"CREATE OR REPLACE ALIAS movies FOR DATABASE neo4j", aliasFound, "Failed to create the specified database alias 'movies': Database name or alias already exists.", "42N11"},
+		{"CREATE ALIAS other FOR DATABASE neo4j", aliasFound, "Failed to create the specified database alias 'other': Database name or alias already exists.", "42N11"},
+		{"CREATE ALIAS other" + remote, aliasFound, "Failed to create the specified database alias 'other': Database name or alias already exists.", "42N11"},
+		{"CREATE ALIAS system FOR DATABASE neo4j", aliasFound, "Failed to create the specified database alias 'system': Database name or alias already exists.", "42N11"},
+		{"CREATE ALIAS yard FOR DATABASE garden", invalid, "Failed to create the specified database alias 'yard': Database 'garden' is composite.", ""},
+		{"CREATE ALIAS yard FOR DATABASE Nope", notFound, "Failed to create the specified database alias 'yard': Database 'nope' does not exist.", "42N00"},
+		{"CREATE ALIAS yard FOR DATABASE $name", notFound, "Failed to create the specified database alias 'yard': Database 'nope' does not exist.", "42N51"},
+		{"CREATE ALIAS yard FOR DATABASE films", notFound, "Failed to create the specified database alias 'yard': Database 'films' does not exist.", "42N00"},
+		{"DROP ALIAS nope FOR DATABASE", notFound, "Failed to delete the specified database alias 'nope': Database alias does not exist.", "42N00"},
+		{"DROP ALIAS movies FOR DATABASE", notFound, "Failed to delete the specified database alias 'movies': Database alias does not exist.", "42N00"},
+		{"ALTER ALIAS $name SET DATABASE TARGET movies", notFound, "Failed to alter the specified database alias 'nope': Database alias does not exist.", "42N51"},
+		{"ALTER ALIAS films SET DATABASE TARGET nope", notFound, "Failed to alter the specified database alias 'films': Database 'nope' does not exist.", "42N00"},
+		{"ALTER ALIAS films SET DATABASE TARGET garden", invalid, "Failed to alter the specified database alias 'films': Database 'garden' is composite.", ""},
+	} {
+		err := run(test.command, params)
+		if err == nil || !strings.Contains(err.Error(), test.message) {
+			t.Errorf("%s:\n got %v\nwant %s", test.command, err, test.message)
+			continue
+		}
+		if code := boltErrorCode(err); code != test.code {
+			t.Errorf("%s: code %s; want %s", test.command, code, test.code)
+		}
+		if status := gqlstatus.Of(err); test.cause != "" && (status == nil || status.Cause == nil || status.Cause.Code != test.cause) {
+			t.Errorf("%s: status %+v; want the cause %s", test.command, status, test.cause)
+		}
+	}
+	for _, command := range []string{"CREATE ALIAS films IF NOT EXISTS FOR DATABASE nope", "DROP ALIAS nope IF EXISTS FOR DATABASE", "ALTER ALIAS nope IF EXISTS SET DATABASE TARGET movies", "ALTER ALIAS stopped SET DATABASE TARGET movies", "ALTER ALIAS garden.stopped SET DATABASE TARGET other"} {
+		if err := run(command, nil); err != nil {
+			t.Errorf("%s: %v", command, err)
+		}
+	}
+	if row := aliasRow(server, "films"); row["database"] != "movies" {
+		t.Errorf("films: %v", row)
 	}
 }

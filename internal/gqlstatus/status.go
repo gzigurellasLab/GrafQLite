@@ -177,6 +177,7 @@ var conditions = map[string]condition{
 	"42N00": {syntax, "graph reference not found", "A graph reference with the name `%s` was not found. Verify that the spelling is correct."},
 	"42NA5": {syntax, "accessing multiple graphs only supported on composite databases", "Accessing multiple graphs in the same query is only supported on composite databases. Connect to a composite database with the desired constituents."},
 	"42N17": {syntax, "unsupported request", "'%s' is not allowed on the system database."},
+	"42NA6": {syntax, "invalid alias target", "Aliases are not allowed to target composite databases."},
 	"42NA7": {syntax, "referenced database not found", "No database is corresponding to `graph.byElementId(%s)`. Verify that the elementId is correct."},
 	"42NA9": {syntax, "system database rules", "The system database supports a restricted set of Cypher clauses. The supported clauses include procedure calls (if the procedure is allowed), a subset of show and terminate commands, and combinations of the two. 'YIELD' and 'RETURN' are also permitted when combined with procedure calls, show, or terminate commands."},
 	"42N3A": {syntax, "incompatible conditional query", "All conditional queries need to either return rows or update the graph."},

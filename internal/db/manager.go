@@ -705,7 +705,7 @@ func (m *Manager) CreateCompositeAliasWithProperties(alias, target string, prope
 	if _, exists := m.remoteAliases[alias]; exists {
 		return fmt.Errorf("database alias %q already exists", alias)
 	}
-	if _, ok := m.dbs[target]; !ok {
+	if !m.isStandardLocked(target) {
 		return fmt.Errorf("database %q does not exist", target)
 	}
 	if existing, ok := m.compositeAliases[alias]; ok {
@@ -1318,7 +1318,13 @@ func (m *Manager) Exists(name string) bool {
 }
 
 func (m *Manager) hasDatabaseLocked(name string) bool {
-	return m.dbs[name] != nil || m.offline[name] || m.composites[name]
+	return m.isStandardLocked(name) || m.composites[name]
+}
+
+// isStandardLocked reports whether a database that is not composite has the
+// name, also if it is stopped.
+func (m *Manager) isStandardLocked(name string) bool {
+	return m.dbs[name] != nil || m.offline[name]
 }
 
 func (m *Manager) withDatabaseContext(name string, params cypher.Params) cypher.Params {
@@ -1623,13 +1629,13 @@ func (m *Manager) CreateAliasWithProperties(alias, target string, properties map
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.dbs[target]; !ok {
+	if !m.isStandardLocked(target) {
 		return fmt.Errorf("database %q does not exist", target)
 	}
 	if _, ok := m.remoteAliases[alias]; ok {
 		return fmt.Errorf("database alias %q already exists", alias)
 	}
-	if _, ok := m.dbs[alias]; ok {
+	if m.isStandardLocked(alias) {
 		return fmt.Errorf("database alias %q conflicts with a database", alias)
 	}
 	if m.composites[alias] {
@@ -1672,11 +1678,11 @@ func (m *Manager) CreateOrReplaceAliasWithProperties(alias, target string, prope
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	qualified := m.compositeOfLocked(alias) != ""
-	if _, ok := m.dbs[target]; !ok {
+	if !m.isStandardLocked(target) {
 		return fmt.Errorf("database %q does not exist", target)
 	}
 	if !qualified {
-		if _, exists := m.dbs[alias]; exists {
+		if m.isStandardLocked(alias) {
 			return fmt.Errorf("database alias %q conflicts with a database", alias)
 		}
 		if m.composites[alias] {
@@ -1860,7 +1866,7 @@ func (m *Manager) AlterAlias(alias string, target, uri, username *string, passwo
 			if err := validateDatabaseName(*target); err != nil {
 				return err
 			}
-			if _, ok := m.dbs[*target]; !ok {
+			if !m.isStandardLocked(*target) {
 				return fmt.Errorf("target database %q does not exist", *target)
 			}
 			current = *target
@@ -1895,7 +1901,7 @@ func (m *Manager) AlterAlias(alias string, target, uri, username *string, passwo
 		if err := validateDatabaseName(*target); err != nil {
 			return err
 		}
-		if _, ok := m.dbs[*target]; !ok {
+		if !m.isStandardLocked(*target) {
 			return fmt.Errorf("target database %q does not exist", *target)
 		}
 	}
