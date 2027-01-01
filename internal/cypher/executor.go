@@ -413,6 +413,10 @@ const profileMatchPatternHitsParam = "__gql.profileMatchPatternHits"
 const profileBoundRelationshipInputsParam = "__gql.profileBoundRelationshipInputs"
 const profileDependentMatchAfterWithParam = "__gql.profileDependentMatchAfterWith"
 const profileInlineFiltersParam = "__gql.profileInlineFilters"
+
+// clauseMeasurementsParam has a pointer to the measurements of clauses that end
+// without a result.
+const clauseMeasurementsParam = "__gql.clauseMeasurements"
 const profileSubqueryCollectorParam = "__gql.profileSubqueryCollector"
 const profilePlanForMatchExecutionParam = "__gql.profilePlanForMatchExecution"
 const boundedTargetLabelScanAfterLimitParam = "__gql.boundedTargetLabelScanAfterLimit"
@@ -707,7 +711,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		plan := describeQueryPlan(g, planned, p)
 		showIDSeeks(plan, planned)
 		nameUniqueIndexSeeks(plan, g.IndexCatalog())
-		return &Result{Columns: queryColumns(q), Plan: plan, Statuses: missingHintedIndexStatuses(g, q)}, nil
+		return &Result{Columns: queryColumns(q), Plan: endWithoutRows(plan, q), Statuses: missingHintedIndexStatuses(g, q)}, nil
 	}
 	if q.Profile {
 		profileParams := make(Params, len(p)+3)
@@ -797,6 +801,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		showIDSeeks(res.Profile, planned)
 		nameUniqueIndexSeeks(res.Profile, g.IndexCatalog())
 		profileConcurrency(res.Profile, progress.batchStatistics())
+		res.Profile = endWithoutRows(res.Profile, q)
 	}
 	if target != g {
 		graph.ReplaceInto(g, target)
@@ -1040,6 +1045,11 @@ func execClauses(g *graph.Graph, clauses []Clause, p Params) (*Result, error) {
 }
 
 func execClausesFrom(g *graph.Graph, clauses []Clause, p Params, startRows []row) (*Result, error) {
+	var measurements []OperatorMeasurement
+	if profiled, _ := p[profileMeasurementsParam].(bool); profiled {
+		p = maps.Clone(p)
+		p[clauseMeasurementsParam] = &measurements
+	}
 	_, final, err := runClauses(g, clauses, p, startRows)
 	if err != nil {
 		return nil, err
@@ -1048,7 +1058,7 @@ func execClausesFrom(g *graph.Graph, clauses []Clause, p Params, startRows []row
 		return final, nil
 	}
 	// A query without RETURN produces no rows (as in Neo4j).
-	return &Result{}, nil
+	return &Result{OperatorMeasurements: measurements}, nil
 }
 
 // optionalMatchRows implements OPTIONAL MATCH for a single pattern against each

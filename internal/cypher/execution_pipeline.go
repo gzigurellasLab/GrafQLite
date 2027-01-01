@@ -82,12 +82,14 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 	needed, _ := p[enoughRowsParam].(int)
 	boundColumns, _ := p[boundColumnsParam].(*[]string)
 	_, innerRows := p[innerRowsParam]
-	if needed != 0 || boundColumns != nil || innerRows {
+	measured, _ := p[clauseMeasurementsParam].(*[]OperatorMeasurement)
+	if needed != 0 || boundColumns != nil || innerRows || measured != nil {
 		// They are for these clauses and not for the subqueries inside of them.
 		p = maps.Clone(p)
 		delete(p, enoughRowsParam)
 		delete(p, boundColumnsParam)
 		delete(p, innerRowsParam)
+		delete(p, clauseMeasurementsParam)
 	}
 	ctx := NewEvalCtx(g, p)
 	ctx.innerRows = innerRows
@@ -435,6 +437,8 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 	}
 	if final != nil {
 		final.OperatorMeasurements = operatorMeasurements
+	} else if measured != nil {
+		*measured = operatorMeasurements
 	}
 	if collector, ok := p[profileSubqueryCollectorParam].(*subqueryProfileCollector); ok {
 		collector.add(operatorMeasurements)
