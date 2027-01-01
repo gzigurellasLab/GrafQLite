@@ -434,11 +434,11 @@ func TestPluralGraphPrivilegeSelectorsRoundTripAndEnforce(t *testing.T) {
 	}
 
 	shown, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLE analyst PRIVILEGES AS COMMANDS", nil)
-	if err != nil || !handled || shown.RowCount() != 1 {
+	if err != nil || !handled || shown.RowCount() != 2 {
 		t.Fatalf("SHOW ROLE analyst PRIVILEGES AS COMMANDS = %#v handled=%v err=%v", shown, handled, err)
 	}
 	command, _ := shown.Rows[0][0].(string)
-	if !strings.Contains(command, "ON GRAPHS analytics, neo4j NODE Person") {
+	if !strings.Contains(command, "ON GRAPH analytics NODE Person") {
 		t.Fatalf("plural graph grant did not round-trip both canonical graph names: %q", command)
 	}
 
@@ -496,11 +496,11 @@ func TestPluralDatabasePrivilegeSelectorsRoundTripAndEnforce(t *testing.T) {
 		t.Fatalf("plural database grant leaked to other: granted=%v denied=%v", granted, denied)
 	}
 	shown, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLE analyst PRIVILEGES AS COMMANDS", nil)
-	if err != nil || !handled || shown.RowCount() != 1 {
+	if err != nil || !handled || shown.RowCount() != 2 {
 		t.Fatalf("SHOW ROLE analyst PRIVILEGES AS COMMANDS = %#v handled=%v err=%v", shown, handled, err)
 	}
 	command, _ := shown.Rows[0][0].(string)
-	if !strings.Contains(command, "ON DATABASES analytics, neo4j") {
+	if !strings.Contains(command, "ON DATABASE analytics ") {
 		t.Fatalf("plural database grant did not round-trip canonical database names: %q", command)
 	}
 	revoke := "REVOKE GRANT ACCESS ON DATABASES neo4j, analytics FROM analyst"
@@ -2649,15 +2649,15 @@ func TestPrivilegeAdministrationAndEnforcement(t *testing.T) {
 		t.Fatalf("SHOW ALL PRIVILEGES = %#v handled=%v err=%v; SHOW PRIVILEGES = %#v", showAll, handled, err, shown)
 	}
 	showAllPipeline, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ALL PRIVILEGES YIELD role, action, resource, segment WHERE role = 'reader' RETURN role, action, resource, segment ORDER BY action, segment", nil)
-	if err != nil || !handled || len(showAllPipeline.Rows) != 6 {
+	if err != nil || !handled || len(showAllPipeline.Rows) != 7 {
 		t.Fatalf("SHOW ALL PRIVILEGES pipeline = %#v handled=%v err=%v", showAllPipeline, handled, err)
 	}
 	filtered, handled, err := s.executeAdminQueryWithParams(admin, "SHOW PRIVILEGES YIELD role, action, resource, segment WHERE role = 'reader' RETURN role, action, resource, segment ORDER BY action, segment", nil)
-	if err != nil || !handled || len(filtered.Rows) != 6 {
+	if err != nil || !handled || len(filtered.Rows) != 7 {
 		t.Fatalf("SHOW PRIVILEGES pipeline = %#v handled=%v err=%v", filtered, handled, err)
 	}
 	filteredWithoutYield, handled, err := s.executeAdminQueryWithParams(admin, "SHOW PRIVILEGES WHERE role = 'reader'", nil)
-	if err != nil || !handled || len(filteredWithoutYield.Rows) != 6 {
+	if err != nil || !handled || len(filteredWithoutYield.Rows) != 7 {
 		t.Fatalf("SHOW PRIVILEGES without YIELD filter = %#v handled=%v err=%v", filteredWithoutYield, handled, err)
 	}
 	for _, row := range filteredWithoutYield.Rows {
@@ -2671,7 +2671,7 @@ func TestPrivilegeAdministrationAndEnforcement(t *testing.T) {
 	}
 	readGrantFound := false
 	for _, row := range filtered.Rows {
-		if row[1] == "match" && row[2] == "all_properties" && row[3] == "ELEMENT(*)" {
+		if row[1] == "match" && row[2] == "all_properties" && row[3] == "RELATIONSHIP(*)" {
 			readGrantFound = true
 		}
 	}
@@ -2679,7 +2679,7 @@ func TestPrivilegeAdministrationAndEnforcement(t *testing.T) {
 		t.Fatalf("SHOW PRIVILEGES pipeline omitted custom READ grant: %#v", filtered.Rows)
 	}
 	commands, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLE reader PRIVILEGES AS COMMANDS YIELD command RETURN command", nil)
-	if err != nil || !handled || len(commands.Rows) != 6 {
+	if err != nil || !handled || len(commands.Rows) != 7 {
 		t.Fatalf("SHOW ROLE PRIVILEGES AS COMMANDS pipeline = %#v handled=%v err=%v", commands, handled, err)
 	}
 	readCommandFound := false
@@ -2986,7 +2986,7 @@ func TestHomeGraphAndDatabasePrivilegesFollowUserHomeDatabase(t *testing.T) {
 			t.Fatalf("admin query %q: handled=%v err=%v", query, handled, err)
 		}
 	}
-	read := privilegeRequirement{Scope: "GRAPH", Action: "READ", Element: "*"}
+	read := privilegeRequirement{Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "*"}
 	if granted, denied := server.rolePrivilegeFlagsForUser([]string{"home_reader"}, "alice", "analytics", read); !granted || denied {
 		t.Fatalf("HOME GRAPH did not follow alias to analytics: granted=%v denied=%v", granted, denied)
 	}
@@ -3778,8 +3778,8 @@ func TestPrivilegeMutationValidationDeduplicationAndRollback(t *testing.T) {
 			t.Fatalf("repeat grant handled=%v err=%v", handled, err)
 		}
 	}
-	if got := len(s.rolePrivileges["reader"]); got != 1 {
-		t.Fatalf("duplicate grants stored %d privileges, want 1", got)
+	if got := len(s.rolePrivileges["reader"]); got != 2 {
+		t.Fatalf("duplicate grants stored %d privileges, want 2", got)
 	}
 	if _, handled, err := s.executeAdminQueryWithParams(admin, "REVOKE GRANT READ ON GRAPH * FROM reader", nil); !handled || err != nil {
 		t.Fatalf("revoke grant handled=%v err=%v", handled, err)
@@ -3792,11 +3792,11 @@ func TestPrivilegeMutationValidationDeduplicationAndRollback(t *testing.T) {
 			t.Fatalf("multi-graph grant %q handled=%v err=%v", query, handled, err)
 		}
 	}
-	if got := len(s.rolePrivileges["reader"]); got != 1 {
-		t.Fatalf("equivalent multi-graph grants stored %d privileges, want 1", got)
+	if got := len(s.rolePrivileges["reader"]); got != 4 {
+		t.Fatalf("equivalent multi-graph grants stored %d privileges, want 4", got)
 	}
 	for _, graphName := range []string{"analytics", "reports"} {
-		if granted, denied := s.rolePrivilegeFlagsFor([]string{"reader"}, graphName, privilegeRequirement{Scope: "GRAPH", Action: "READ", Element: "*"}); !granted || denied {
+		if granted, denied := s.rolePrivilegeFlagsFor([]string{"reader"}, graphName, privilegeRequirement{Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "*"}); !granted || denied {
 			t.Fatalf("multi-graph grant did not cover %q: granted=%v denied=%v", graphName, granted, denied)
 		}
 	}
@@ -3813,8 +3813,8 @@ func TestPrivilegeMutationValidationDeduplicationAndRollback(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, grant, nil); !handled || err == nil {
 		t.Fatalf("persistence failure handled=%v err=%v", handled, err)
 	}
-	if granted, denied := s.rolePrivilegeFlagsFor([]string{"reader"}, "neo4j", privilegeRequirement{Scope: "GRAPH", Action: "READ", Element: "*"}); granted || denied {
-		t.Fatalf("failed grant mutated in-memory authorization state: granted=%v denied=%v", granted, denied)
+	if stored := s.rolePrivileges["reader"]; len(stored) != 0 {
+		t.Fatalf("failed grant changed the privileges: %v", stored)
 	}
 	scratch := &Server{users: map[string]User{"admin": {Roles: []string{"admin"}}}}
 	if _, handled, err := scratch.changePrivilege("GRANT", "ALL", "DATABASES", "*", "", "", "reader"); !handled || err != nil {

@@ -68,13 +68,16 @@ func TestBuiltInRoleCanBeRecreated(t *testing.T) {
 	} {
 		run(command)
 	}
+	if got := fmt.Sprint(run("SHOW ROLE reader PRIVILEGES AS COMMANDS")); got != readerCommands {
+		t.Errorf("privileges of the new role: %s", got)
+	}
 	if got := fmt.Sprint(run("ann> " + names)); got != "[Ann]" {
 		t.Errorf("after: %s", got)
 	}
 	runForError(t, serveUsers(t, server)("ann"), "", "CREATE (:Person)")
 
 	reopened := NewServerWithUsers(server.db, "test", nil)
-	if got, want := len(reopened.privilegesOf("reader")), 4; got != want {
+	if got, want := len(reopened.privilegesOf("reader")), 5; got != want {
 		t.Errorf("%d privileges after the next start, want %d", got, want)
 	}
 }
