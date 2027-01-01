@@ -1278,7 +1278,7 @@ func TestPatternPrivilegePredicatesFilterMatchedRows(t *testing.T) {
 	}
 	alice := &connState{principal: "alice", roles: []string{"analyst"}, database: "neo4j"}
 	query := `MATCH (n:Person) RETURN n.name ORDER BY n.name`
-	params := cypher.Params{"minimumAge": int64(18)}
+	params := cypher.Params{"minimumAge": int64(0)}
 	if err := s.authorizeQueryWithParams(alice, query, params); err != nil {
 		t.Fatalf("authorize filtered read: %v", err)
 	}
@@ -1344,7 +1344,7 @@ func TestPatternPrivilegePredicatesFilterMatchedRows(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT ROLE reader TO alice", nil); err != nil || !handled {
 		t.Fatalf("grant built-in reader role: handled=%v err=%v", handled, err)
 	}
-	params = cypher.Params{"minimumAge": int64(18)}
+	params = cypher.Params{"minimumAge": int64(0)}
 	if err := s.authorizeQueryWithParams(alice, query, params); err != nil {
 		t.Fatalf("authorize combined reader/predicate role: %v", err)
 	}
@@ -1366,7 +1366,7 @@ func TestPatternPrivilegePredicatesFilterMatchedRows(t *testing.T) {
 		}
 	}
 	relationshipQuery := `MATCH (:Actor)-[r:KNOWS]->(:Actor) RETURN r.since ORDER BY r.since`
-	params = cypher.Params{"minimumYear": int64(2020)}
+	params = cypher.Params{"minimumYear": int64(0)}
 	if err := s.authorizeQueryWithParams(alice, relationshipQuery, params); err != nil {
 		t.Fatalf("authorize relationship-filtered query: %v", err)
 	}
@@ -1381,7 +1381,7 @@ func TestPatternPrivilegePredicatesFilterMatchedRows(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, relationshipMapDeny, nil); err != nil || !handled {
 		t.Fatalf("admin relationship property-map deny: handled=%v err=%v", handled, err)
 	}
-	params = cypher.Params{"minimumYear": int64(2020)}
+	params = cypher.Params{"minimumYear": int64(0)}
 	if err := s.authorizeQueryWithParams(alice, relationshipQuery, params); err != nil {
 		t.Fatalf("authorize query with relationship property-map deny: %v", err)
 	}
@@ -1394,7 +1394,7 @@ func TestPatternPrivilegePredicatesFilterMatchedRows(t *testing.T) {
 	if _, handled, err := s.executeAdminQueryWithParams(admin, deny, nil); err != nil || !handled {
 		t.Fatalf("admin query %q: handled=%v err=%v", deny, handled, err)
 	}
-	params = cypher.Params{"minimumAge": int64(18)}
+	params = cypher.Params{"minimumAge": int64(0)}
 	if err := s.authorizeQueryWithParams(alice, query, params); err != nil {
 		t.Fatalf("authorize grant and deny filtered read: %v", err)
 	}
@@ -1417,12 +1417,12 @@ func TestPatternPrivilegePredicatesFilterMatchedRows(t *testing.T) {
 		shownCommands = append(shownCommands, row[0].(string))
 	}
 	for _, fragment := range []string{
-		"FOR (n:Person) WHERE n.age >= $minimumAge",
+		"FOR (n:Person) WHERE n.age >= 18",
 		"FOR (n:RegionAccess) WHERE n.risk < 10 AND 'EU' IN n.regions",
 		"FOR (n:NonEURegion) WHERE NOT 'EU' IN n.regions",
 		"FOR (n:NestedRegionAccess) WHERE any(x IN [1] WHERE x IN n.regions)",
 		"FOR (:Email|Website {domain: 'example.com'})",
-		"FOR ()-[r:KNOWS]->() WHERE r.since >= $minimumYear",
+		"FOR ()-[r:KNOWS]->() WHERE r.since >= 2020",
 		"FOR ()-[r:KNOWS {since: 2019}]->()",
 	} {
 		found := false
@@ -1437,7 +1437,7 @@ func TestPatternPrivilegePredicatesFilterMatchedRows(t *testing.T) {
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 		"alice": {Password: "secret", Roles: []string{"analyst"}},
 	})
-	params = cypher.Params{"minimumAge": int64(18)}
+	params = cypher.Params{"minimumAge": int64(0)}
 	if err := reloaded.authorizeQueryWithParams(alice, query, params); err != nil {
 		t.Fatalf("authorize read after reloading predicate catalog: %v", err)
 	}
@@ -1445,7 +1445,7 @@ func TestPatternPrivilegePredicatesFilterMatchedRows(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{"Grace"}, {"Staff"}, {nil}, {nil}}) {
 		t.Fatalf("persisted predicate visible rows = %#v, err=%v", result.Rows, err)
 	}
-	params = cypher.Params{"minimumYear": int64(2020)}
+	params = cypher.Params{"minimumYear": int64(0)}
 	if err := reloaded.authorizeQueryWithParams(alice, relationshipQuery, params); err != nil {
 		t.Fatalf("authorize relationship predicate after reload: %v", err)
 	}

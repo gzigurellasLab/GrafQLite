@@ -695,7 +695,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			EndVariable: strings.TrimSpace(m[11]), EndLabels: splitPrivilegeUnion(m[12]),
 			Direction: direction,
 		}
-		return s.changePrivilegeWithPattern(m[1], m[2], "GRAPH", m[3], "RELATIONSHIP", scopeElements, m[15], m[7], predicate, patternProperties, true, endpoints)
+		return s.changePrivilegeWithPattern(params, m[1], m[2], "GRAPH", m[3], "RELATIONSHIP", scopeElements, m[15], m[7], predicate, patternProperties, true, endpoints)
 	}
 	if m := privilegePatternRE.FindStringSubmatch(query); m != nil {
 		scopeElements := "*"
@@ -704,14 +704,18 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		}
 		patternProperties := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[6]), "{"), "}"))
 		predicate := strings.TrimSpace(m[7])
-		return s.changePrivilegeWithPattern(m[1], m[2], "GRAPH", m[3], "NODE", scopeElements, m[9], m[4], predicate, patternProperties, true)
+		return s.changePrivilegeWithPattern(params, m[1], m[2], "GRAPH", m[3], "NODE", scopeElements, m[9], m[4], predicate, patternProperties, true)
 	}
 	if m := privilegePathRE.FindStringSubmatch(query); m != nil {
-		selector, err := parsePrivilegePathSelector(m[4])
+		path, err := fixRuleValues(m[4], params)
 		if err != nil {
 			return nil, true, err
 		}
-		return s.changePrivilegeWithPattern(m[1], m[2], "GRAPH", m[3], "ELEMENT", "*", m[6], "", selector.predicate, "", true, selector)
+		selector, err := parsePrivilegePathSelector(path)
+		if err != nil {
+			return nil, true, err
+		}
+		return s.changePrivilegeWithPattern(params, m[1], m[2], "GRAPH", m[3], "ELEMENT", "*", m[6], "", selector.predicate, "", true, selector)
 	}
 	if m := privilegeRE.FindStringSubmatch(query); m != nil {
 		return s.changePrivilege(m[1], m[2], m[3], m[4], m[5], m[6], m[8])
@@ -729,7 +733,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			}
 			selector = "CIDR " + cidr
 		}
-		return s.changePrivilegeWithPattern(m[1], m[2], "FILE", selector, "", "", m[7], "", "", "", false)
+		return s.changePrivilegeWithPattern(nil, m[1], m[2], "FILE", selector, "", "", m[7], "", "", "", false)
 	}
 	if m := privilegeDBMSRE.FindStringSubmatch(query); m != nil {
 		return s.changePrivilege(m[1], m[2], "DBMS", "", "", "", m[4])
@@ -2421,7 +2425,7 @@ func (s *Server) changePrivilege(operation, actionSpec, scope, graphName, entity
 }
 
 func (s *Server) changePrivilegeWithPredicate(operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, predicateVariable, predicate string) (*cypher.Result, bool, error) {
-	return s.changePrivilegeWithPattern(operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, predicateVariable, predicate, "", false)
+	return s.changePrivilegeWithPattern(nil, operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, predicateVariable, predicate, "", false)
 }
 
 type privilegeEndpoints struct {
@@ -2610,7 +2614,7 @@ func splitPrivilegePathPredicate(raw string) (string, string) {
 	return strings.TrimSpace(raw), ""
 }
 
-func (s *Server) changePrivilegeWithPattern(operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, predicateVariable, predicate, patternProperties string, hasPatternSelector bool, endpointPatterns ...any) (*cypher.Result, bool, error) {
+func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, predicateVariable, predicate, patternProperties string, hasPatternSelector bool, endpointPatterns ...any) (*cypher.Result, bool, error) {
 	var endpoints privilegeEndpoints
 	var pathSelector privilegePathSelector
 	if len(endpointPatterns) != 0 {
@@ -2729,7 +2733,7 @@ func (s *Server) changePrivilegeWithPattern(operation, actionSpec, scope, graphN
 		if scope != "GRAPH" || (normalized != "READ" && normalized != "TRAVERSE" && normalized != "MATCH") {
 			return nil, true, fmt.Errorf("FOR pattern WHERE predicates are supported only for graph READ, TRAVERSE, and MATCH privileges")
 		}
-		if (len(properties) != 0 && normalized != "READ") || len(users) != 0 {
+		if (len(properties) != 0 && normalized != "READ" && normalized != "MATCH") || len(users) != 0 {
 			return nil, true, fmt.Errorf("pattern predicates can be combined only with READ property selectors")
 		}
 		if predicate != "" {
@@ -2740,7 +2744,9 @@ func (s *Server) changePrivilegeWithPattern(operation, actionSpec, scope, graphN
 			if cypher.HasWrite(predicateQuery) {
 				return nil, true, fmt.Errorf("privilege predicate must be read-only")
 			}
-			predicate = canonicalizePrivilegePredicate(predicate)
+			if predicate, err = storedPredicate(predicate, params, effect); err != nil {
+				return nil, true, err
+			}
 		}
 		if predicate != "" && strings.TrimSpace(predicateVariable) == "" && len(pathSelector.bindings) == 0 {
 			return nil, true, fmt.Errorf("privilege predicate requires a pattern variable")
@@ -2748,6 +2754,10 @@ func (s *Server) changePrivilegeWithPattern(operation, actionSpec, scope, graphN
 		if patternProperties != "" {
 			if _, err := cypher.Parse("RETURN {" + patternProperties + "}"); err != nil {
 				return nil, true, fmt.Errorf("invalid privilege pattern property map: %w", err)
+			}
+			var err error
+			if patternProperties, err = fixRuleValues(patternProperties, params); err != nil {
+				return nil, true, err
 			}
 		}
 	}
