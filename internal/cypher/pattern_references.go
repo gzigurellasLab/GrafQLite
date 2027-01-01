@@ -195,32 +195,10 @@ func (references *patternReferences) move(element *elementConditions, own, bound
 	return changed
 }
 
-// referencedVariables returns the names that an expression reads, including
-// those that it declares itself, such as x in [x IN list | x].
+// referencedVariables returns the names that an expression reads, including all
+// names in its patterns and subqueries.
 func referencedVariables(expression Expr) map[string]bool {
 	names := map[string]bool{}
-	var visit func(...Expr)
-	visit = func(expressions ...Expr) {
-		for _, expression := range expressions {
-			walk(expression, func(part Expr) bool {
-				switch value := part.(type) {
-				case VarExpr:
-					names[value.Name] = true
-				case HasLabelExpr:
-					names[value.Var] = true
-				case LabeledExpr:
-					visit(value.Value)
-				case TypePredicate:
-					visit(value.Value)
-				case ReduceExpr:
-					visit(value.Init, value.List, value.Body)
-				case AllReduceExpr:
-					visit(value.Init, value.List, value.Step, value.Predicate)
-				}
-				return true
-			})
-		}
-	}
-	visit(expression)
+	visitVariables(expression, nil, func(_ Expr, name string) { names[name] = true })
 	return names
 }
