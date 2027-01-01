@@ -942,11 +942,11 @@ func TestShowAuthRulePrivilegesProjectsRolesAndRequiresBothPrivileges(t *testing
 	if err != nil || !handled || !reflect.DeepEqual(commandDetails.Columns, wantCommandDetailsColumns) {
 		t.Fatalf("SHOW AUTH RULE PRIVILEGES AS COMMANDS YIELD * = %#v handled=%v err=%v", commandDetails, handled, err)
 	}
-	if len(commandDetails.Rows) == 0 || !reflect.DeepEqual(commandDetails.Rows[0][3], []string{"scoped_reader"}) || !reflect.DeepEqual(commandDetails.Rows[0][5], []string{"sales"}) {
+	if len(commandDetails.Rows) == 0 || !reflect.DeepEqual(commandDetails.Rows[0][3], []any{"scoped_reader"}) || !reflect.DeepEqual(commandDetails.Rows[0][5], []any{"sales"}) {
 		t.Fatalf("auth-rule command detail row = %#v", commandDetails.Rows)
 	}
 	commandPipeline, handled, err := server.executeAdminQueryWithParams(admin, "SHOW AUTH RULE sales PRIVILEGES AS COMMANDS YIELD authRules, roles, action RETURN authRules, roles, action", nil)
-	if err != nil || !handled || !reflect.DeepEqual(commandPipeline.Rows, [][]any{{[]string{"sales"}, []string{"scoped_reader"}, "match"}, {[]string{"sales"}, []string{"scoped_reader"}, "match"}}) {
+	if err != nil || !handled || !reflect.DeepEqual(commandPipeline.Rows, [][]any{{[]any{"sales"}, []any{"scoped_reader"}, "match"}, {[]any{"sales"}, []any{"scoped_reader"}, "match"}}) {
 		t.Fatalf("auth-rule command pipeline = %#v handled=%v err=%v", commandPipeline, handled, err)
 	}
 	revoke, handled, err := server.executeAdminQueryWithParams(admin, "SHOW AUTH RULE sales PRIVILEGES AS REVOKE COMMANDS", nil)

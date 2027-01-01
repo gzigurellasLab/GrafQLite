@@ -745,10 +745,10 @@ func TestAuthRuleLifecyclePersistenceAndTagBasedRoleEnforcement(t *testing.T) {
 		t.Fatalf("auth rule assigned a role to an untagged user: %#v", roles)
 	}
 	listed := run("SHOW USERS YIELD user, tags RETURN user, tags", nil)
-	if !reflect.DeepEqual(listed.Columns, []string{"user", "tags"}) || !reflect.DeepEqual(listed.Rows[0], []any{"admin", []string(nil)}) {
+	if !reflect.DeepEqual(listed.Columns, []string{"user", "tags"}) || !reflect.DeepEqual(listed.Rows[0], []any{"admin", []any{}}) {
 		found := false
 		for _, row := range listed.Rows {
-			if row[0] == "alice" && reflect.DeepEqual(row[1], []string{"finance", "auditor"}) {
+			if row[0] == "alice" && reflect.DeepEqual(row[1], []any{"finance", "auditor"}) {
 				found = true
 			}
 		}
@@ -765,7 +765,7 @@ func TestAuthRuleLifecyclePersistenceAndTagBasedRoleEnforcement(t *testing.T) {
 		t.Fatal("untagged user unexpectedly gained access to SHOW INDEXES")
 	}
 	show := run("SHOW AUTH RULES YIELD name, condition, enabled, roles RETURN name, enabled, roles", nil)
-	if show.RowCount() != 1 || show.Rows[0][0] != "finance" || show.Rows[0][1] != true || !reflect.DeepEqual(show.Rows[0][2], []string{"finance_reader", "reader"}) {
+	if show.RowCount() != 1 || show.Rows[0][0] != "finance" || show.Rows[0][1] != true || !reflect.DeepEqual(show.Rows[0][2], []any{"finance_reader", "reader"}) {
 		t.Fatalf("SHOW AUTH RULES projection = %#v", show.Rows)
 	}
 	run("CREATE ROLE rule_inspector", nil)
@@ -782,12 +782,12 @@ func TestAuthRuleLifecyclePersistenceAndTagBasedRoleEnforcement(t *testing.T) {
 	}
 	run("GRANT USER METADATA MANAGEMENT ON DBMS TO rule_inspector", nil)
 	visibleUsers, handled, err := server.executeAdminQueryWithParams(inspector, "SHOW USERS YIELD user, tags WHERE user = 'alice' RETURN tags", nil)
-	if err != nil || !handled || visibleUsers.RowCount() != 1 || !reflect.DeepEqual(visibleUsers.Rows[0][0], []string{"finance", "auditor"}) {
+	if err != nil || !handled || visibleUsers.RowCount() != 1 || !reflect.DeepEqual(visibleUsers.Rows[0][0], []any{"finance", "auditor"}) {
 		t.Fatalf("SHOW USERS did not reveal tags with USER METADATA MANAGEMENT: %#v handled=%v err=%v", visibleUsers, handled, err)
 	}
 	run("GRANT SHOW ROLE ON DBMS TO rule_inspector", nil)
 	visible, handled, err := server.executeAdminQueryWithParams(inspector, "SHOW AUTH RULES YIELD roles RETURN roles", nil)
-	if err != nil || !handled || visible.RowCount() != 1 || !reflect.DeepEqual(visible.Rows[0][0], []string{"finance_reader", "reader"}) {
+	if err != nil || !handled || visible.RowCount() != 1 || !reflect.DeepEqual(visible.Rows[0][0], []any{"finance_reader", "reader"}) {
 		t.Fatalf("SHOW AUTH RULES did not expose roles with SHOW ROLE: %#v handled=%v err=%v", visible, handled, err)
 	}
 	run("CREATE AUTH RULE regional SET CONDITION 'regional' IN abac.native.user_tags()", nil)

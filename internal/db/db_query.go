@@ -275,7 +275,7 @@ func showYield(text string, source *cypher.Result, execute showExecutor, mode st
 		input[index] = make(map[string]any, len(columns))
 		for _, column := range columns {
 			if at := slices.Index(source.Columns, column); at < len(row) {
-				input[index][column] = row[at]
+				input[index][column] = cypherList(row[at])
 			} else {
 				input[index][column] = nil
 			}
@@ -317,6 +317,20 @@ func showYield(text string, source *cypher.Result, execute showExecutor, mode st
 // package, such as Bolt user administration.
 func ShowAdminPipeline(src, prefix string, source *cypher.Result, queryParams ...cypher.Params) (*cypher.Result, bool, error) {
 	return ShowAdminPipelineWithExecutor(src, prefix, source, nil, queryParams...)
+}
+
+// cypherList returns a list of texts as a query needs it. Other values stay as
+// they are.
+func cypherList(value any) any {
+	texts, ok := value.([]string)
+	if !ok {
+		return value
+	}
+	list := make([]any, len(texts))
+	for index, text := range texts {
+		list[index] = text
+	}
+	return list
 }
 
 // ShowAdminPipelineWithExecutor continues a SHOW table source through the
