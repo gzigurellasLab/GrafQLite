@@ -834,8 +834,8 @@ func TestShowDefaultDatabaseAndAuthorization(t *testing.T) {
 
 	secured := NewServerWithManagerUsers(manager, "test", map[string]User{"alice": {Roles: []string{"catalog-reader"}}})
 	requester := &connState{principal: "alice", roles: []string{"catalog-reader"}, database: "neo4j"}
-	if err := secured.authorizeQuery(requester, `SHOW DEFAULT DATABASE`); err == nil {
-		t.Fatal("SHOW DEFAULT DATABASE bypassed SHOW DATABASE privilege authorization")
+	if err := secured.authorizeQuery(requester, `SHOW DEFAULT DATABASE`); err != nil {
+		t.Fatalf("SHOW DEFAULT DATABASE needs a privilege: %v", err)
 	}
 	if requirement, ok := adminPrivilegeRequirement(`SHOW DEFAULT DATABASE`); !ok || requirement.Scope != "DBMS" || requirement.Action != "SHOW DATABASE" {
 		t.Fatalf("SHOW DEFAULT DATABASE privilege requirement = %#v, %v", requirement, ok)

@@ -5886,52 +5886,52 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 	if _, err := createRole.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	commentedDatabaseQueries := []string{
-		"/* leading comment */ SHOW DATABASES",
-		"SHOW/* between keywords */ DATABASES",
-		"CYPHER 25 /* after prefix */ SHOW DATABASES",
-		"CYPHER 25 /* after prefix */ SHOW DATABASES YIELD name RETURN name",
+	commentedUserQueries := []string{
+		"/* leading comment */ SHOW USERS",
+		"SHOW/* between keywords */ USERS",
+		"CYPHER 25 /* after prefix */ SHOW USERS",
+		"CYPHER 25 /* after prefix */ SHOW USERS YIELD user RETURN user",
 	}
-	for _, query := range commentedDatabaseQueries {
+	for _, query := range commentedUserQueries {
 		result, runErr := viewerSession.Run(query, nil)
 		if runErr == nil {
 			_, runErr = result.Consume()
 		}
 		if runErr == nil {
-			t.Fatalf("viewer ran comment-prefixed %q without SHOW DATABASE privilege", query)
+			t.Fatalf("viewer ran comment-prefixed %q without SHOW USER privilege", query)
 		}
 	}
-	grantShowDatabase, err := adminSession.Run("GRANT SHOW DATABASE ON DBMS TO `viewer`", nil)
+	grantShowUser, err := adminSession.Run("GRANT SHOW USER ON DBMS TO `viewer`", nil)
 	if err != nil {
-		t.Fatalf("grant SHOW DATABASE: %v", err)
+		t.Fatalf("grant SHOW USER: %v", err)
 	}
-	if _, err := grantShowDatabase.Consume(); err != nil {
+	if _, err := grantShowUser.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range commentedDatabaseQueries {
+	for _, query := range commentedUserQueries {
 		result, runErr := viewerSession.Run(query, nil)
 		if runErr != nil {
-			t.Fatalf("matching SHOW DATABASE grant rejected comment-prefixed %q: %v", query, runErr)
+			t.Fatalf("matching SHOW USER grant rejected comment-prefixed %q: %v", query, runErr)
 		}
 		rows, consumeErr := result.Collect()
 		if consumeErr != nil || len(rows) != 2 {
-			t.Fatalf("comment-prefixed %q returned %d rows, err=%v; want neo4j and system", query, len(rows), consumeErr)
+			t.Fatalf("comment-prefixed %q returned %d rows, err=%v; want both users", query, len(rows), consumeErr)
 		}
 	}
-	denyShowDatabase, err := adminSession.Run("DENY SHOW DATABASE ON DBMS TO `viewer`", nil)
+	denyShowUser, err := adminSession.Run("DENY SHOW USER ON DBMS TO `viewer`", nil)
 	if err != nil {
-		t.Fatalf("deny SHOW DATABASE: %v", err)
+		t.Fatalf("deny SHOW USER: %v", err)
 	}
-	if _, err := denyShowDatabase.Consume(); err != nil {
+	if _, err := denyShowUser.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range commentedDatabaseQueries {
+	for _, query := range commentedUserQueries {
 		result, runErr := viewerSession.Run(query, nil)
 		if runErr == nil {
 			_, runErr = result.Consume()
 		}
 		if runErr == nil {
-			t.Fatalf("DENY SHOW DATABASE failed to block comment-prefixed %q", query)
+			t.Fatalf("DENY SHOW USER failed to block comment-prefixed %q", query)
 		}
 	}
 	if _, err := viewerSession.Run("SHOW SETTINGS", nil); err == nil {
@@ -12170,7 +12170,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 	if _, err := writerSession.Run("CREATE (:WriterAllowed)", nil); err != nil {
 		t.Fatalf("writer mutation rejected: %v", err)
 	}
-	adminResult, err := writerSession.Run("SHOW DATABASES", nil)
+	adminResult, err := writerSession.Run("SHOW USERS", nil)
 	if err == nil {
 		_, err = adminResult.Consume()
 	}
@@ -15162,7 +15162,7 @@ func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {
 	for _, record := range visibleRecords {
 		visibleNames = append(visibleNames, record.Values[0].(string))
 	}
-	if want := []string{"neo4j", "reporting", "secret", "system"}; !reflect.DeepEqual(visibleNames, want) {
+	if want := []string{"neo4j", "reporting", "system"}; !reflect.DeepEqual(visibleNames, want) {
 		operator.Close()
 		t.Fatalf("SHOW DATABASES visibility after DBMS SET DATABASE DEFAULT LANGUAGE grant = %v, want %v", visibleNames, want)
 	}

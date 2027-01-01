@@ -17,7 +17,7 @@ func TestCommandsWithOtherSpaces(t *testing.T) {
 		"SHOW ALIASES FOR DATABASE",
 		"ALTER ALIAS films SET DATABASE TARGET other",
 		"DROP ALIAS films FOR DATABASE",
-		"SHOW DATABASES",
+		"SHOW USERS",
 		"CREATE ROLE clerk",
 		"GRANT WRITE ON GRAPH * TO reader",
 		"CREATE AUTH RULE staff SET CONDITION true",

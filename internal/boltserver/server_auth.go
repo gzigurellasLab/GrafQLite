@@ -287,6 +287,9 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 					granted = granted || globalGranted
 					denied = denied || globalDenied
 				}
+				if req.Action == "SHOW DATABASE" {
+					granted = true // its rows depend on other privileges, but it can be denied
+				}
 				if denied || !granted {
 					return fmt.Errorf("administrative query requires privilege %s on %s", req.Action, req.Scope)
 				}
@@ -863,7 +866,7 @@ func (s *Server) databaseNameVisibleTo(cs *connState, database string) bool {
 			"CREATE COMPOSITE DATABASE", "DROP COMPOSITE DATABASE", "ALTER COMPOSITE DATABASE", "COMPOSITE DATABASE MANAGEMENT")
 	} else {
 		managementActions = append(managementActions,
-			"CREATE DATABASE", "DROP DATABASE", "ALTER DATABASE", "SET DATABASE ACCESS", "SET DATABASE DEFAULT LANGUAGE")
+			"CREATE DATABASE", "DROP DATABASE", "ALTER DATABASE", "SET DATABASE ACCESS")
 	}
 	for _, action := range managementActions {
 		granted, denied = s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "",
