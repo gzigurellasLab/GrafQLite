@@ -22,5 +22,7 @@ func (d *DB) Notifications(query string, params cypher.Params) []any {
 		return out
 	}
 	out = append(out, cypher.UnknownNameWarnings(parsed, version, d, d.databaseName)...)
-	return append(out, cypher.DynamicPropertyWarnings(parsed, d.IndexCatalog())...)
+	out = append(out, cypher.DynamicPropertyWarnings(parsed, d.IndexCatalog())...)
+	_, committed := d.ds.Snapshot()
+	return append(out, cypher.LoadCSVWarnings(parsed, committed, params)...)
 }
