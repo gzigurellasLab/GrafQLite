@@ -586,6 +586,11 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 		if denied || !granted {
 			return nil, s.databaseAccessDenied(cs, requestedDatabase)
 		}
+		routedParams = maps.Clone(routedParams)
+		if routedParams == nil {
+			routedParams = cypher.Params{}
+		}
+		routedParams[cypher.ResolvedDatabaseParam] = database // the query has lost its USE
 		allowed, explicit := s.privilegeDecisionOn(cs, database, query, source, routedParams)
 		if !allowed {
 			return nil, fmt.Errorf("privilege denied for routed query")
@@ -603,13 +608,7 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 				return nil, err
 			}
 		}
-		if routedParams == nil {
-			routedParams = cypher.Params{}
-		}
-		authorizedParams := make(cypher.Params, len(routedParams)+2)
-		for key, value := range routedParams {
-			authorizedParams[key] = value
-		}
+		authorizedParams := routedParams
 		delete(authorizedParams, cypher.EntityAccessFilterParam)
 		delete(authorizedParams, cypher.EntityPropertyAccessFilterParam)
 		delete(authorizedParams, cypher.WriteAccessFilterParam)
@@ -2706,18 +2705,28 @@ func (s *Server) authorizationGraphSnapshot(cs *connState, q *cypher.Query, para
 	if cs != nil && cs.remoteTxn != nil {
 		return nil, false
 	}
-	if cs != nil && cs.txn != nil && cs.txn.Work != nil {
-		return graph.Clone(cs.txn.Work), true
-	}
 	d, ok := s.authorizationDatabase(cs, q, params)
 	if !ok || d == nil {
 		return nil, false
 	}
+	if cs != nil && cs.txn != nil && cs.txn.Work != nil {
+		if own, err := s.selectedDB(cs); err == nil && own == d {
+			return graph.Clone(cs.txn.Work), true
+		}
+	}
 	return d.GraphSnapshot(), true
 }
 
+// authorizationDatabase returns the local database that a query, or the part of
+// one that is routed to another database, runs on.
 func (s *Server) authorizationDatabase(cs *connState, q *cypher.Query, params cypher.Params) (*db.DB, bool) {
 	d, err := s.selectedDB(cs)
+	if routed, ok := params[cypher.ResolvedDatabaseParam].(string); ok && s.manager != nil {
+		if s.manager.IsRemoteAlias(routed) {
+			return nil, false
+		}
+		d, err = s.manager.Session(routed)
+	}
 	if err != nil || d == nil {
 		return nil, false
 	}

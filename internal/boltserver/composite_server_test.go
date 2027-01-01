@@ -12,7 +12,8 @@ import (
 // compositeServer has a composite database "films" with the constituents
 // "films.old" and "films.new", and a user ann who can read all but "films.new". The
 // user bob can read the title of the new films and the year of the old ones.
-// The function runs "user> query" in a session on a database.
+// The function runs "user> query" in a session on a database, and "user> BEGIN
+// query" in a transaction that it rolls back.
 func compositeServer(t *testing.T) func(database, query string) string {
 	t.Helper()
 	manager, err := db.OpenManager(t.TempDir())
@@ -30,7 +31,19 @@ func compositeServer(t *testing.T) func(database, query string) string {
 	run := func(user, database, query string) string {
 		session := connect(user).NewSession(neo4j.SessionConfig{DatabaseName: database})
 		defer session.Close()
-		result, err := session.Run(query, nil)
+		start := session.Run
+		command, explicit := strings.CutPrefix(query, "BEGIN ")
+		if explicit {
+			transaction, err := session.BeginTransaction()
+			if err != nil {
+				return err.Error()
+			}
+			defer transaction.Close()
+			start = func(query string, params map[string]any, _ ...func(*neo4j.TransactionConfig)) (neo4j.Result, error) {
+				return transaction.Run(query, params)
+			}
+		}
+		result, err := start(command, nil)
 		if err != nil {
 			return err.Error()
 		}
