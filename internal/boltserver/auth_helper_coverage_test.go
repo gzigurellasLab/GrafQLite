@@ -146,15 +146,13 @@ func TestAuthorizationHelperEdgeCases(t *testing.T) {
 }
 
 func TestHasGraphReadGrantScopedQueryEligibility(t *testing.T) {
-	requirements := []privilegeRequirement{{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "RELATIONSHIP", Element: "KNOWS"}}
 	tests := []struct {
-		name         string
-		graph        string
-		requirements []privilegeRequirement
-		principal    *connState
-		users        map[string]User
-		privileges   map[string][]Privilege
-		want         bool
+		name       string
+		graph      string
+		principal  *connState
+		users      map[string]User
+		privileges map[string][]Privilege
+		want       bool
 	}{
 		{name: "nil principal", want: false},
 		{name: "no graph grant", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{}, want: false},
@@ -162,13 +160,13 @@ func TestHasGraphReadGrantScopedQueryEligibility(t *testing.T) {
 		{name: "unconditional traversal is checked by requirements", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j"}}}, want: false},
 		{name: "predicate traversal permits partial rows", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", Predicate: "n.active = true"}}}, want: true},
 		{name: "exact relationship-type traversal selector permits path query", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}}}}, want: true},
-		{name: "node traversal and matching property read on plural graph permit scoped query", requirements: []privilegeRequirement{{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "Person"}, {Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "Person", Property: "name"}}, principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j, system", EntityKind: "NODE", Elements: []string{"Person"}}, {Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j, system", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}}}}, want: true},
-		{name: "unlisted plural-graph label defers to hidden-row filter", requirements: []privilegeRequirement{{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "Other"}, {Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "Other", Property: "name"}}, principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j, system", EntityKind: "NODE", Elements: []string{"Person"}}, {Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j, system", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}}}}, want: true},
-		{name: "node traversal permits property masks at evaluation", requirements: []privilegeRequirement{{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "Person"}, {Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "Person", Property: "name"}}, principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}}}}, want: true},
-		{name: "relationship traversal permits property masks at evaluation", requirements: []privilegeRequirement{{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "RELATIONSHIP", Element: "KNOWS"}, {Scope: "GRAPH", Action: "READ", EntityKind: "RELATIONSHIP", Element: "KNOWS", Property: "secret"}}, principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}}}}, want: true},
+		{name: "node traversal and matching property read on plural graph permit scoped query", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j, system", EntityKind: "NODE", Elements: []string{"Person"}}, {Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j, system", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}}}}, want: true},
+		{name: "unlisted plural-graph label defers to hidden-row filter", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j, system", EntityKind: "NODE", Elements: []string{"Person"}}, {Effect: "GRANT", Scope: "GRAPH", Action: "READ", Graph: "neo4j, system", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"name"}}}}, want: true},
+		{name: "node traversal permits property masks at evaluation", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"Person"}}}}, want: true},
+		{name: "relationship traversal permits property masks at evaluation", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}}}}, want: true},
 		{name: "path traversal permits partial rows", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", PathPattern: "(a)-[r:KNOWS]->(b)"}}}, want: true},
 		{name: "endpoint traversal permits partial rows", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"KNOWS"}, StartVariable: "a", StartLabels: []string{"Person"}, EndVariable: "b", EndLabels: []string{"Company"}}}}, want: true},
-		{name: "case-distinct element selector permits hidden-row filtering", requirements: []privilegeRequirement{{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "caselabel"}}, principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"CaseLabel"}}}}, want: true},
+		{name: "case-distinct element selector permits hidden-row filtering", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "NODE", Elements: []string{"CaseLabel"}}}}, want: true},
 		{name: "nonmatching endpoint selector defers to entity filtering", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", EntityKind: "RELATIONSHIP", Elements: []string{"LIKES"}, StartVariable: "a", StartLabels: []string{"Person"}}}}, want: true},
 		{name: "deny is not a grant", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "DENY", Scope: "GRAPH", Action: "TRAVERSE", Graph: "neo4j", Predicate: "n.active = true"}}}, want: false},
 		{name: "grant on another graph", principal: &connState{principal: "alice", roles: []string{"custom"}}, privileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "other", Predicate: "n.active = true"}}}, want: false},
@@ -184,11 +182,7 @@ func TestHasGraphReadGrantScopedQueryEligibility(t *testing.T) {
 			if graphName == "" {
 				graphName = "neo4j"
 			}
-			required := test.requirements
-			if required == nil {
-				required = requirements
-			}
-			if got := server.hasGraphReadGrant(test.principal, graphName, required); got != test.want {
+			if got := server.hasGraphReadGrant(test.principal, graphName); got != test.want {
 				t.Fatalf("hasGraphReadGrant() = %v, want %v", got, test.want)
 			}
 		})
@@ -210,7 +204,7 @@ func TestHasGraphReadGrantUsesManagedDefaultAndCanonicalNames(t *testing.T) {
 		rolePrivileges: map[string][]Privilege{"custom": {{Effect: "GRANT", Scope: "GRAPH", Action: "TRAVERSE", Graph: "HOME", Predicate: "n.active = true"}}},
 	}
 	requester := &connState{principal: "alice", roles: []string{"custom"}}
-	if !server.hasGraphReadGrant(requester, "gql-alias", nil) {
+	if !server.hasGraphReadGrant(requester, "gql-alias") {
 		t.Fatal("HOME-scoped conditional grant did not resolve through the manager's default and alias")
 	}
 }

@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -851,15 +852,15 @@ func (m *Manager) QueryParams(selectedDatabase, query string, params cypher.Para
 		return result, queryErr
 	}
 	if parsed.Union != nil {
-		crossDatabase, err := m.unionSelectsDifferentDatabases(selectedDatabase, parsed, params)
+		parts, err := m.UnionParts(selectedDatabase, parsed, params)
 		if err != nil {
 			return nil, err
 		}
-		if crossDatabase {
+		if parts != nil {
 			if cypher.HasWrite(parsed) && !parsed.Explain {
 				return nil, fmt.Errorf("cypher: a top-level UNION across databases cannot contain writes; use CALL ... IN TRANSACTIONS for constituent writes")
 			}
-			return m.executeRoutedUnion(selectedDatabase, parsed, params, "", parsed.Explain, parsed.Profile)
+			return m.executeRoutedUnion(selectedDatabase, parsed, parts, params)
 		}
 	}
 	databaseName, hasUse, err := cypher.ResolveUseDatabase(parsed, params)
@@ -986,78 +987,101 @@ func stripQueryExecutionPrefix(query string) string {
 	return strings.TrimSpace(query)
 }
 
-func (m *Manager) unionSelectsDifferentDatabases(selected string, query *cypher.Query, params cypher.Params) (bool, error) {
-	if query == nil || query.Union == nil {
-		return false, nil
-	}
-	var selectedNames []string
-	var collect func(*cypher.Query) error
-	collect = func(part *cypher.Query) error {
-		if part.UnionLeft != nil {
-			if err := collect(part.UnionLeft); err != nil {
-				return err
-			}
-		} else {
-			branch := &cypher.Query{Clauses: part.Clauses}
-			name, hasUse, err := cypher.ResolveUseDatabase(branch, params)
-			if err != nil {
-				return err
-			}
-			if !hasUse {
-				name = selected
-			}
-			selectedNames = append(selectedNames, m.CanonicalName(name))
-		}
-		if part.Union != nil {
-			return collect(part.Union)
-		}
-		return nil
-	}
-	if err := collect(query); err != nil {
-		return false, err
-	}
-	for _, name := range selectedNames[1:] {
-		if !strings.EqualFold(name, selectedNames[0]) {
-			return true, nil
-		}
-	}
-	return false, nil
+// UnionPart is a part of a UNION whose parts run on different databases. The
+// database can be an alias. The text has the options of the whole query.
+type UnionPart struct {
+	Database, Source string
+	Query            *cypher.Query
 }
 
-func (m *Manager) executeRoutedUnion(selected string, query *cypher.Query, params cypher.Params, inheritedVersion string, inheritedExplain, inheritedProfile bool) (*cypher.Result, error) {
-	if query == nil {
-		return nil, fmt.Errorf("cypher: empty UNION branch")
+// UnionParts returns the parts of a UNION if they run on different databases.
+func (m *Manager) UnionParts(selected string, query *cypher.Query, params cypher.Params) ([]UnionPart, error) {
+	if query == nil || query.Union == nil {
+		return nil, nil
 	}
-	if query.CypherVersion != "" {
-		inheritedVersion = query.CypherVersion
-	}
-	explain, profile := inheritedExplain || query.Explain, inheritedProfile || query.Profile
-	var left *cypher.Result
-	var err error
-	if query.UnionLeft != nil {
-		left, err = m.executeRoutedUnion(selected, query.UnionLeft, params, inheritedVersion, explain, profile)
-	} else {
-		source := strings.TrimSpace(query.Source)
-		if source == "" {
-			return nil, fmt.Errorf("cypher: cannot route UNION branch without its source text")
-		}
-		source = prefixRoutedUnionBranch(source, inheritedVersion, explain, profile)
-		if source == "" {
-			return nil, fmt.Errorf("cypher: cannot route empty UNION branch")
-		}
-		left, err = m.QueryParams(selected, source, params)
-	}
+	parts, err := unionParts(selected, query, params, unionOptions{})
 	if err != nil {
 		return nil, err
+	}
+	for _, part := range parts[1:] {
+		if !strings.EqualFold(m.CanonicalName(part.Database), m.CanonicalName(parts[0].Database)) {
+			return parts, nil
+		}
+	}
+	return nil, nil
+}
+
+// unionOptions are the options that a part takes from the query around it.
+type unionOptions struct {
+	version          string
+	explain, profile bool
+}
+
+func (o unionOptions) with(query *cypher.Query) unionOptions {
+	return unionOptions{
+		version: cmp.Or(query.CypherVersion, o.version),
+		explain: o.explain || query.Explain,
+		profile: o.profile || query.Profile,
+	}
+}
+
+func unionParts(selected string, query *cypher.Query, params cypher.Params, options unionOptions) ([]UnionPart, error) {
+	options = options.with(query)
+	var parts []UnionPart
+	if query.UnionLeft != nil {
+		left, err := unionParts(selected, query.UnionLeft, params, options)
+		if err != nil {
+			return nil, err
+		}
+		parts = left
+	} else {
+		part := *query
+		part.Union = nil
+		name, hasUse, err := cypher.ResolveUseDatabase(&part, params)
+		if err != nil {
+			return nil, err
+		}
+		if !hasUse {
+			name = selected
+		}
+		source := prefixRoutedUnionBranch(query.Source, options.version, options.explain, options.profile)
+		parts = []UnionPart{{Database: name, Source: source, Query: &part}}
 	}
 	if query.Union == nil {
-		return left, nil
+		return parts, nil
 	}
-	right, err := m.executeRoutedUnion(selected, query.Union, params, inheritedVersion, explain, profile)
-	if err != nil {
-		return nil, err
+	right, err := unionParts(selected, query.Union, params, options)
+	return append(parts, right...), err
+}
+
+// executeRoutedUnion runs the parts, each with the access that the user has to
+// its database.
+func (m *Manager) executeRoutedUnion(selected string, query *cypher.Query, parts []UnionPart, params cypher.Params) (*cypher.Result, error) {
+	authorize, _ := params[cypher.RoutedDatabaseAuthorizerParam].(cypher.RoutedDatabaseAuthorizer)
+	var run func(*cypher.Query) (*cypher.Result, error)
+	run = func(query *cypher.Query) (left *cypher.Result, err error) {
+		if query.UnionLeft != nil {
+			left, err = run(query.UnionLeft)
+		} else {
+			part, own := parts[0], params
+			parts = parts[1:]
+			if authorize != nil {
+				if own, err = authorize(part.Database, part.Query, part.Source, params); err != nil {
+					return nil, err
+				}
+			}
+			left, err = m.QueryParams(selected, part.Source, own)
+		}
+		if err != nil || query.Union == nil {
+			return left, err
+		}
+		right, err := run(query.Union)
+		if err != nil {
+			return nil, err
+		}
+		return cypher.MergeUnionResults(left, right, query.UnionAll)
 	}
-	return cypher.MergeUnionResults(left, right, query.UnionAll)
+	return run(query)
 }
 
 // prefixRoutedUnionBranch carries query-wide modes and language into UNION
