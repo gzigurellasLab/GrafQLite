@@ -14,6 +14,7 @@ type streamFilter struct {
 	limit     int64    // -1 for no limit
 	sent      int64
 	errors    int64 // of the predicates
+	version   int64 // 1 for the first filter of a stream
 }
 
 type operatorFilter struct {
@@ -24,7 +25,7 @@ type operatorFilter struct {
 // readStreamFilter checks the filter of a client against the operators of a
 // query.
 func readStreamFilter(given map[string]any, operators []watchedOperator, limit int64) (*streamFilter, error) {
-	filter := &streamFilter{operators: map[int64]*operatorFilter{}, limit: limit}
+	filter := &streamFilter{operators: map[int64]*operatorFilter{}, limit: limit, version: 1}
 	for key := range given {
 		if !slices.Contains([]string{"limit", "operators", "params", "variables"}, key) {
 			return nil, argumentError("Unknown key `%s` in the stream filter. The keys are %s.", key, fmtKeys("limit", "operators", "params", "variables"))
@@ -152,7 +153,7 @@ func (f *streamFilter) event(ctx *EvalCtx, operator *watchedOperator, number int
 	f.sent++
 	return map[string]any{
 		"type": "RowData", "operatorId": operator.id, "rowNumber": number, "variables": variables,
-		"cachedProperties": map[string]any{}, "filterVersion": int64(1),
+		"cachedProperties": map[string]any{}, "filterVersion": f.version,
 	}, nil
 }
 

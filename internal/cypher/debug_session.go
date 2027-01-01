@@ -83,6 +83,14 @@ func (c sessionConfig) values() map[string]any {
 	return map[string]any{"breakOnStart": c.breakOnStart, "idleTimeout": c.idleTimeout, "streamReaderTimeout": c.streamReaderTimeout}
 }
 
+// readerTimeout returns how long a query waits for a client, or -1 for no limit.
+func (c sessionConfig) readerTimeout() time.Duration {
+	if limit := goDuration(c.streamReaderTimeout); limit != 0 {
+		return limit
+	}
+	return -1
+}
+
 func timeoutOf(value any, standard DurationValue) (DurationValue, bool) {
 	if value == nil {
 		return standard, true
@@ -154,7 +162,7 @@ func closeDebugSessions() {
 func (s *debugSession) end() {
 	delete(debugSessions.open, s.id)
 	for _, query := range s.queries {
-		query.detach()
+		query.detach("sessionEnded")
 	}
 	for user := range s.events {
 		s.closeEvents(user, "sessionEnded")
@@ -175,6 +183,9 @@ func (s *debugSession) setRole(user string, role sessionRole) error {
 	}
 	if role < controllerRole {
 		s.closeEvents(user, "closed")
+		for _, query := range s.queries {
+			query.closeData(user)
+		}
 	}
 	if role == 0 {
 		delete(s.users, user)

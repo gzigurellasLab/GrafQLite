@@ -28,6 +28,7 @@ type debuggedQuery struct {
 	breakpoints    []*breakpoint
 	lastBreakpoint int64
 	untold         []map[string]any // events that the query has to send
+	data           *dataStream      // or nil
 }
 
 const (
@@ -142,6 +143,9 @@ func (q *debuggedQuery) leave(failure error) {
 	if failure != nil {
 		ended["status"], ended["error"] = "failed", strings.TrimPrefix(failure.Error(), "cypher: ")
 	}
+	q.mu.Lock()
+	q.endData(ended["status"].(string), ended["error"])
+	q.mu.Unlock()
 	_ = q.tell(ended)
 }
 
@@ -151,6 +155,9 @@ func (q *debuggedQuery) pass(ctx *EvalCtx, operator *watchedOperator, number int
 	defer q.mu.Unlock()
 	if q.detached {
 		return nil
+	}
+	if err := q.sendRow(ctx, operator, number, values); err != nil || q.detached {
+		return err
 	}
 	event := map[string]any{}
 	hit := q.breakpointAt(ctx, operator.id, number, values)
@@ -238,9 +245,10 @@ func (q *debuggedQuery) goOn(steps int64) {
 	}
 }
 
-func (q *debuggedQuery) detach() {
+func (q *debuggedQuery) detach(reason string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.endData(reason, nil)
 	q.detached = true
 	q.goOn(0)
 }
@@ -296,6 +304,15 @@ func (p *breakpoint) values() []any {
 	return []any{p.id, p.operator, p.kind, onRow, text, params, p.state, p.hits, p.errors, p.unread, p.lastError}
 }
 
+func (s *debugSession) queryNamed(id any) (*debuggedQuery, error) {
+	for _, query := range s.queries {
+		if query.id == id {
+			return query, nil
+		}
+	}
+	return nil, argumentError("There is no query `%v` in the debug session.", id)
+}
+
 func (s *debugSession) queryIDs() []any {
 	ids := make([]any, len(s.queries))
 	for index, query := range s.queries {
@@ -347,15 +364,13 @@ func registerDebuggedQueriesLocked() {
 	one := func(name, description, of, query string, args []ProcParam, outs []ProcOut, do func(*debuggedQuery, []any) ([][]any, error)) {
 		args = append([]ProcParam{{Name: "queryId", Type: "STRING", Description: "The id of the query" + query + "."}}, args...)
 		registerInSession("query."+name, description, of, controllerRole, args, outs, func(session *debugSession, args []any) ([][]any, error) {
-			id, _ := args[0].(string)
-			for _, query := range session.queries {
-				if query.id == id {
-					query.mu.Lock()
-					defer query.mu.Unlock()
-					return do(query, args[1:])
-				}
+			query, err := session.queryNamed(args[0])
+			if err != nil {
+				return nil, err
 			}
-			return nil, argumentError("There is no query `%s` in the debug session.", id)
+			query.mu.Lock()
+			defer query.mu.Unlock()
+			return do(query, args[1:])
 		})
 	}
 	one("break", "Break execution of a query.", " to break the query in", " to break execution of", nil, nil, func(query *debuggedQuery, _ []any) ([][]any, error) {
@@ -380,15 +395,14 @@ func registerDebuggedQueriesLocked() {
 	registerInSession("query.detach", "Detach a query from its debug session, so it runs to completion without the debugger.", "to detach the query from", controllerRole,
 		[]ProcParam{{Name: "queryId", Type: "STRING", Description: "The id of the query to detach."}}, nil,
 		func(session *debugSession, args []any) ([][]any, error) {
-			for index, query := range session.queries {
-				if query.id == args[0] {
-					query.detach()
-					session.queries = slices.Delete(session.queries, index, index+1)
-					session.tell(map[string]any{"type": "QueryDetached", "queryId": query.id})
-					return nil, nil
-				}
+			query, err := session.queryNamed(args[0])
+			if err != nil {
+				return nil, err
 			}
-			return nil, argumentError("There is no query `%v` in the debug session.", args[0])
+			query.detach("detached")
+			session.queries = slices.DeleteFunc(session.queries, func(other *debuggedQuery) bool { return other == query })
+			session.tell(map[string]any{"type": "QueryDetached", "queryId": query.id})
+			return nil, nil
 		})
 	one("status", "Whether a query runs or is paused, and where it is paused.", " of the query", "", nil, []ProcOut{
 		{Name: "queryId", Type: "STRING", Description: "The id of the query."},
@@ -402,6 +416,7 @@ func registerDebuggedQueriesLocked() {
 		return [][]any{{query.id, query.status, at}}, nil
 	})
 	registerBreakpoints(one)
+	registerDataStreams(one)
 }
 
 type queryProcedure func(name, description, of, query string, args []ProcParam, outs []ProcOut, do func(*debuggedQuery, []any) ([][]any, error))
