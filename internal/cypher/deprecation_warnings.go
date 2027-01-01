@@ -63,7 +63,10 @@ func DeprecationWarnings(query *Query, version string) []any {
 			status["title"] = "This feature is deprecated and will be removed in future versions."
 		} else {
 			record["_classification"] = "GENERIC"
-			if strings.HasPrefix(status["gql_status"].(string), "03") {
+			switch code := status["gql_status"].(string); {
+			case code == "01N84":
+				record["_classification"] = "UNSUPPORTED"
+			case strings.HasPrefix(code, "03"):
 				record["_severity"] = "INFORMATION"
 			}
 		}
@@ -224,6 +227,17 @@ func (p *parser) noteDeprecatedOption(name token, value string) {
 		p.noteDeprecated(wholeQuery, func(string) map[string]any {
 			return replacedStatus("runtime=interpreted", "runtime=slotted", "The query used a deprecated runtime option. "+
 				"('runtime=interpreted' is deprecated, please use 'runtime=slotted' instead)")
+		})
+	case strings.EqualFold(name.text, "plannerVersion") && value == oldestPlanner:
+		p.noteDeprecated(name.start, func(string) map[string]any {
+			const text = "The Cypher planner version " + oldestPlanner + " is no longer supported. The default planner version is used instead."
+			return map[string]any{
+				"gql_status":         "01N84",
+				"neo4j_code":         "Neo.ClientNotification.Statement.PlannerVersionUnsupportedWarning",
+				"title":              "The requested planner version is no longer supported.",
+				"description":        text,
+				"status_description": "warn: unsupported planner version. " + text,
+			}
 		})
 	case strings.EqualFold(name.text, "connectComponentsPlanner"):
 		p.noteDeprecated(name.start, func(string) map[string]any {
