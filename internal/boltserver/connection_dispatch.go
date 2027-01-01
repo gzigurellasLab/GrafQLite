@@ -113,10 +113,14 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
 		}
 	} else {
 		user, ok = s.lookupUser(principal)
-		ok = ok && verifyPassword(user, credentials)
+		if ok {
+			if err := s.logins.check(principal, func() bool { return verifyPassword(user, credentials) }); err != nil {
+				return err
+			}
+		}
 	}
 	if !ok || user.Suspended {
-		return fmt.Errorf("invalid credentials")
+		return errWrongCredentials
 	}
 	if strings.EqualFold(scheme, "bearer") {
 		cs.remoteBearerToken = credentials
@@ -142,10 +146,13 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
 }
 
 func boltAuthErrorCode(err error) string {
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "invalid credentials") {
+	switch err {
+	case errWrongCredentials:
 		return "Neo.ClientError.Security.Unauthorized"
+	case errTooManyLogins:
+		return "Neo.ClientError.Security.AuthenticationRateLimit"
 	}
+	message := strings.ToLower(err.Error())
 	if strings.Contains(message, "home database is unavailable") {
 		return "Neo.ClientError.Database.DatabaseNotFound"
 	}
