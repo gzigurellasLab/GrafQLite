@@ -258,3 +258,5 @@ database until another database takes the name. The same holds for the single
 database of `gql serve`. Catalog administration and the deeper Bolt
 compatibility details are documented in the
 [developer guide](README.md#bolt-server-implementation-and-verification).
+
+Several servers with the same databases are a [cluster](clustering.md).
