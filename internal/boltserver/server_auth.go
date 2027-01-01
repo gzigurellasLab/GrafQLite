@@ -135,7 +135,7 @@ func (s *Server) hasReadRole(cs *connState) bool {
 // count here: entityAccessFilter and entityPropertyAccessFilter enforce their
 // selectors per candidate, so a query outside a grant's label/type scope must
 // return no visible entities rather than fail before those filters run.
-func (s *Server) hasGraphReadGrant(cs *connState, graphName string, requirements []privilegeRequirement) bool {
+func (s *Server) hasGraphReadGrant(cs *connState, graphName string) bool {
 	if cs == nil {
 		return false
 	}
@@ -439,6 +439,13 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	if err != nil {
 		return nil // preserve the parser's normal Bolt error classification
 	}
+	if s.manager != nil {
+		if parts, err := s.manager.UnionParts(s.sessionDatabaseName(cs), parsed, params); err != nil {
+			return err
+		} else if parts != nil {
+			return s.authorizeUnionParts(cs, parsed, parts, params)
+		}
+	}
 	if !adminPrivilegeAuthorized && !(showAdminContinuation && len(queryPrivilegeRequirements(parsed, query, params)) == 0) {
 		database := strings.TrimSpace(cs.database)
 		if database == "" {
@@ -522,7 +529,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		if s.manager != nil {
 			graphName = s.manager.CanonicalName(graphName)
 		}
-		if !s.hasGraphReadGrant(cs, graphName, queryPrivilegeRequirements(parsed, query, params)) {
+		if !s.hasGraphReadGrant(cs, graphName) {
 			return fmt.Errorf("read query requires reader role")
 		}
 	}
@@ -532,6 +539,21 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		}
 	}
 	return nil
+}
+
+// authorizeUnionParts checks each part of a UNION on its own database. The
+// manager asks for the filters of each part when it runs.
+func (s *Server) authorizeUnionParts(cs *connState, query *cypher.Query, parts []db.UnionPart, params cypher.Params) error {
+	for _, part := range parts {
+		own := maps.Clone(params)
+		if err := s.authorizeQueryWithParams(cs, part.Source, own); err != nil {
+			return err
+		}
+		for _, name := range []string{cypher.LoadCSVAuthorizerParam, cypher.DatabaseNameVisibilityParam} {
+			params[name] = own[name]
+		}
+	}
+	return s.authorizeProcedureCalls(cs, query, params)
 }
 
 func (s *Server) authorizeSchemaChange(cs *connState, database, action string) error {
@@ -564,25 +586,17 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 		if denied || !granted {
 			return nil, s.databaseAccessDenied(cs, requestedDatabase)
 		}
-		requirements := queryPrivilegeRequirements(query, source, routedParams)
-		if refined, ok := s.resolveDynamicWritePrivilegeRequirements(cs, query, source, routedParams, requirements); ok {
-			requirements = refined
+		allowed, explicit := s.privilegeDecisionOn(cs, database, query, source, routedParams)
+		if !allowed {
+			return nil, fmt.Errorf("privilege denied for routed query")
 		}
-		requirements = append(requirements, s.newSchemaTokenPrivilegeRequirements(cs, query, routedParams, database, requirements)...)
-		for _, requirement := range requirements {
-			granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database, requirement)
-			if denied {
-				return nil, fmt.Errorf("privilege denied for routed query")
+		if !explicit && cypher.HasWrite(query) {
+			if !s.hasRole(cs, "writer") && !s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
+				return nil, fmt.Errorf("write query requires writer role")
 			}
-			if !granted {
-				if query != nil && cypher.HasWrite(query) {
-					if !s.hasRole(cs, "writer") && !s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
-						return nil, fmt.Errorf("write query requires writer role")
-					}
-				} else if !s.hasReadRole(cs) {
-					return nil, fmt.Errorf("read query requires reader role")
-				}
-			}
+		} else if !explicit && !s.hasReadRole(cs) && !s.hasGraphReadGrant(cs, database) &&
+			len(queryPrivilegeRequirements(query, source, routedParams)) > 0 {
+			return nil, fmt.Errorf("read query requires reader role")
 		}
 		if routedParams == nil {
 			routedParams = cypher.Params{}
@@ -2076,6 +2090,12 @@ func (s *Server) privilegeDecision(cs *connState, q *cypher.Query, query string,
 			graphName = s.manager.CanonicalName(graphName)
 		}
 	}
+	return s.privilegeDecisionOn(cs, graphName, q, query, params)
+}
+
+// privilegeDecisionOn reports whether no privilege forbids the query on the
+// graph, and whether the granted privileges cover all that it does.
+func (s *Server) privilegeDecisionOn(cs *connState, graphName string, q *cypher.Query, query string, params cypher.Params) (allowed, explicit bool) {
 	requirements := queryPrivilegeRequirements(q, query, params)
 	if refined, ok := s.resolveDynamicWritePrivilegeRequirements(cs, q, query, params, requirements); ok {
 		requirements = refined
