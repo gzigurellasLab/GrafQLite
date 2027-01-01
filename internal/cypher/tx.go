@@ -68,8 +68,19 @@ func newTx(g *graph.Graph, mode TxMode, params Params) *Tx {
 // Bolt adapter. User parameters remain available to Cypher, while built-in
 // procedures can consume server-owned identity metadata.
 func (t *Tx) ContextValue(name string) (any, bool) {
-	v, ok := t.params[name]
-	return v, ok
+	return contextValue(t.params, name)
+}
+
+// LazyParam is a value of the execution context that is only computed for
+// queries that need it.
+type LazyParam func() any
+
+func contextValue(params Params, name string) (any, bool) {
+	value, ok := params[name]
+	if lazy, isLazy := value.(LazyParam); isLazy {
+		return lazy(), true
+	}
+	return value, ok
 }
 
 // TransactionMetadata returns a copy of the current transaction metadata.
