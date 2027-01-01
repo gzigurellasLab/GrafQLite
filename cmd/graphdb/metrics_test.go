@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"testing"
@@ -123,5 +125,35 @@ func TestMetricsForPrometheus(t *testing.T) {
 			t.Error("the filter does not hide a metric")
 		}
 		break
+	}
+}
+
+func TestMetricsForGraphiteAndFiles(t *testing.T) {
+	graphite, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = graphite.Close() }()
+	directory := filepath.Join(t.TempDir(), "metrics")
+	startAlone(t, "server.metrics.graphite.enabled=true", "server.metrics.graphite.server="+graphite.Addr().String(), "server.metrics.graphite.interval=20ms",
+		"server.metrics.csv.interval=20ms", "server.directories.metrics="+directory, "server.metrics.prefix=mine")
+	_ = graphite.(*net.TCPListener).SetDeadline(time.Now().Add(20 * time.Second))
+	connection, err := graphite.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(connection)
+	if !regexp.MustCompile(`(?m)^mine\.database\.neo4j\.neo4j\.count\.node 0 \d{10}$`).Match(text) {
+		t.Errorf("Graphite got %s", text)
+	}
+	path := filepath.Join(directory, "mine.database.neo4j.neo4j.count.node.csv")
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		content, _ := os.ReadFile(path)
+		if regexp.MustCompile(`^t,value\n\d{10},0\n`).Match(content) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the file has %q", content)
+		}
 	}
 }

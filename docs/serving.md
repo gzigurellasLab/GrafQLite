@@ -358,9 +358,8 @@ the user `neo4j` impersonates the user `ann`.
 
 ## Metrics
 
-With `--setting server.metrics.prometheus.enabled=true`, Prometheus can read how
-many connections, transactions, and queries there are, and much more. See
-[Metrics](metrics.md).
+Prometheus, Graphite, and CSV files can have the numbers of connections,
+transactions, and queries, and much more. See [Metrics](metrics.md).
 
 ## Database catalogs
 

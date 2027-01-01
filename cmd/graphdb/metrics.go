@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -19,6 +20,21 @@ func serveMetrics(srv *boltserver.Server) error {
 	}
 	source := &metrics.Source{Collect: srv.Metrics}
 	source.Prefix, source.Only, source.Not = cypher.MetricNames()
+	if isTrue(cypher.GraphiteSetting) {
+		graphite := metrics.Graphite{Address: address(cypher.GraphiteAddress, cypher.DefaultListenSetting, "2003")}
+		go source.Every(context.Background(), cypher.GraphiteInterval(), graphite.Export, func(err error) {
+			fmt.Fprintln(os.Stderr, "gql: metrics for Graphite:", err)
+		})
+	}
+	if settings := cypher.FilesForMetrics(); settings.Directory != "" {
+		files := &metrics.Files{Directory: settings.Directory, Limit: settings.Limit, Kept: settings.Kept, Compression: settings.Compression}
+		if err := files.Export(context.Background(), nil, time.Now()); err != nil {
+			return fmt.Errorf("directory for metrics: %w", err)
+		}
+		go source.Every(context.Background(), settings.Interval, files.Export, func(err error) {
+			fmt.Fprintln(os.Stderr, "gql: files with metrics:", err)
+		})
+	}
 	if isTrue(cypher.PrometheusSetting) {
 		return servePrometheus(source)
 	}

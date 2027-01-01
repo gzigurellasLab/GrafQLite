@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/rotate"
 )
 
 // serverLog is one of the log files of the server.
 type serverLog struct {
-	file        logFile
+	file        rotate.File
 	reportsOnce sync.Once // that the file cannot be written
 }
 
@@ -44,7 +45,7 @@ func (s *Server) OpenLogs(directory string) error {
 }
 
 func openLog(directory, name string) (*serverLog, error) {
-	log := &serverLog{file: logFile{path: filepath.Join(directory, name), limit: 20 << 20, kept: 7}}
+	log := &serverLog{file: rotate.File{Path: filepath.Join(directory, name), Limit: 20 << 20, Kept: 7}}
 	if _, err := log.file.Write(nil); err != nil {
 		return nil, fmt.Errorf("log: %w", err)
 	}
@@ -153,6 +154,6 @@ var oneLine = strings.NewReplacer("\n", `\n`, "\r", `\r`)
 func (l *serverLog) write(level, text string) {
 	line := time.Now().UTC().Format("2006-01-02 15:04:05.000-0700") + " " + level + " " + oneLine.Replace(text) + "\n"
 	if _, err := l.file.Write([]byte(line)); err != nil {
-		l.reportsOnce.Do(func() { slog.Error("cannot write a log", "file", l.file.path, "error", err) })
+		l.reportsOnce.Do(func() { slog.Error("cannot write a log", "file", l.file.Path, "error", err) })
 	}
 }

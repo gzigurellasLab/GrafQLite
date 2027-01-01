@@ -1,7 +1,6 @@
 package boltserver
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -162,26 +161,4 @@ func TestQueryLogHasTransactions(t *testing.T) {
 	entries()
 	transaction(msgCommit)
 	want("INFO  RETURN 1 AS x - {} - {app: 'test'}")
-}
-
-func TestLogFileStartsAgain(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "query.log")
-	for range 2 { // also after the server has started again
-		log := &logFile{path: path, limit: 10, kept: 2}
-		for _, entry := range []string{"aaaa\n", "bbbb\n", "cccc\n", "dddddddddddd\n", "ee\n"} {
-			if _, err := log.Write([]byte(entry)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		log.Close()
-	}
-	files, _ := filepath.Glob(path + "*")
-	var got bytes.Buffer
-	for _, file := range files {
-		content, _ := os.ReadFile(file)
-		got.WriteString(filepath.Base(file) + "=" + strings.ReplaceAll(string(content), "\n", ";") + " ")
-	}
-	if want := "query.log=ee; query.log.01=dddddddddddd; query.log.02=bbbb;cccc; "; got.String() != want {
-		t.Errorf("files %q, want %q", got.String(), want)
-	}
 }

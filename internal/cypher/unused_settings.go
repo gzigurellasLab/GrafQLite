@@ -156,7 +156,6 @@ server.directories.data
 server.directories.dumps.root
 server.directories.lib
 server.directories.licenses
-server.directories.metrics
 server.directories.plugins
 server.directories.run
 server.directories.script.root
@@ -190,14 +189,6 @@ server.memory.pagecache.size
 server.memory.query_cache.per_db_cache_num_entries
 server.memory.query_cache.shared_cache_num_entries
 server.memory.query_cache.sharing_enabled
-server.metrics.csv.enabled
-server.metrics.csv.interval
-server.metrics.csv.rotation.compression
-server.metrics.csv.rotation.keep_number
-server.metrics.csv.rotation.size
-server.metrics.graphite.enabled
-server.metrics.graphite.interval
-server.metrics.graphite.server
 server.metrics.jmx.enabled
 server.panic.shutdown_on_panic
 server.queryapi.transaction_idle_timeout
