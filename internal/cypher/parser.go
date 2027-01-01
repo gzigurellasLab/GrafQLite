@@ -670,8 +670,8 @@ func (p *parser) parseClauses() ([]Clause, error) {
 			}
 		}
 		if _, isWhere := c.(WhereClause); isWhere {
-			if len(out) == 1 && p.at(tEOF) {
-				return nil, fmt.Errorf("cypher: a CALL that is the whole query cannot have WHERE: use WITH * WHERE ... RETURN *")
+			if len(withoutUse(out)) == 1 && p.at(tEOF) {
+				return nil, errorAt(p.sourceOffset(start), "42N71", nil, "Cannot use standalone call with WHERE (instead use: `CALL ... WITH * WHERE ... RETURN *`)")
 			}
 		}
 		out = append(out, c)

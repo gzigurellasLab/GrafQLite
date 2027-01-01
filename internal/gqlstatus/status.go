@@ -187,6 +187,7 @@ var conditions = map[string]condition{
 	"42NAM": {syntax, "unsupported temporal function form in auth rule condition", "'%s' cannot be used in auth rule conditions as it retrieves the current time. Only transaction start time is available at the time of auth rule evaluation. Use '%s' instead."},
 	"42NAE": {syntax, "auth rule already exists", "An auth rule with the name `%s` already exists."},
 	"42N00": {syntax, "graph reference not found", "A graph reference with the name `%s` was not found. Verify that the spelling is correct."},
+	"42N79": {syntax, "invalid `USE` clause", "The `USE` clause is not required for administration commands. Retry the query without the `USE` clause, and it will be routed automatically."},
 	"42NA5": {syntax, "accessing multiple graphs only supported on composite databases", "Accessing multiple graphs in the same query is only supported on composite databases. Connect to a composite database with the desired constituents."},
 	"42N17": {syntax, "unsupported request", "'%s' is not allowed on the system database."},
 	"42NA6": {syntax, "invalid alias target", "Aliases are not allowed to target composite databases."},
