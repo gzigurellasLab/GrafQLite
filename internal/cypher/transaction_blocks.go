@@ -134,6 +134,8 @@ func hasEntities(r row) bool {
 func readsGraph(clause Clause) bool {
 	var expressions []Expr
 	switch clause := clause.(type) {
+	case watchClause:
+		return false
 	case WhereClause:
 		expressions = []Expr{clause.Expr}
 	case FilterClause:

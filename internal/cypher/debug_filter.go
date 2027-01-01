@@ -145,9 +145,23 @@ func (f *streamFilter) event(ctx *EvalCtx, operator *watchedOperator, number int
 			return nil, nil
 		}
 	}
+	variables, err := variablesAt(ctx, operator, values, f.variables, populate)
+	if err != nil {
+		return nil, err
+	}
+	f.sent++
+	return map[string]any{
+		"type": "RowData", "operatorId": operator.id, "rowNumber": number, "variables": variables,
+		"cachedProperties": map[string]any{}, "filterVersion": int64(1),
+	}, nil
+}
+
+// variablesAt returns the variables of a row of an operator, or only the wanted
+// ones, as the user of the query sees them.
+func variablesAt(ctx *EvalCtx, operator *watchedOperator, values row, wanted []string, populate string) (map[string]any, error) {
 	variables := map[string]any{}
 	for _, name := range operator.variables {
-		if value, exists := values[name]; exists && (f.variables == nil || slices.Contains(f.variables, name)) {
+		if value, exists := values[name]; exists && (wanted == nil || slices.Contains(wanted, name)) {
 			visible, err := sanitizeVisibleValue(ctx, value)
 			if err != nil {
 				return nil, err
@@ -155,11 +169,7 @@ func (f *streamFilter) event(ctx *EvalCtx, operator *watchedOperator, number int
 			variables[name] = populatedValue(wireValue(visible), populate)
 		}
 	}
-	f.sent++
-	return map[string]any{
-		"type": "RowData", "operatorId": operator.id, "rowNumber": number, "variables": variables,
-		"cachedProperties": map[string]any{}, "filterVersion": int64(1),
-	}, nil
+	return variables, nil
 }
 
 // rowPredicate is a condition on a row of an operator.

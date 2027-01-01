@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -22,6 +21,7 @@ const QueryAuthorizerParam = "__gql.queryAuthorizer"
 
 func registerDebuggerBuiltinsLocked() {
 	registerDebugSessionsLocked()
+	registerDebuggedQueriesLocked()
 	storeUnlocked(&Procedure{
 		Name:        "debug.help",
 		DisplayMode: "DBMS",
@@ -117,7 +117,7 @@ func trace(tx *Tx, args []any) ([][]any, error) {
 
 	var events [][]any
 	send := func(event map[string]any) { events = append(events, []any{event}) }
-	id := strconv.FormatInt(debuggedQueries.Add(1), 10)
+	id := nextDebuggedQuery()
 	var filter *streamFilter
 	watch := &queryWatch{}
 	watch.planned = func(operators []watchedOperator) error {
@@ -180,6 +180,8 @@ func tracedQuery(text string) (*Query, error) {
 		return nil, argumentError("A query with EXPLAIN cannot be traced.")
 	case query.Profile:
 		return nil, argumentError("A query with PROFILE cannot be traced.")
+	case query.Options[debugSessionOption] != "":
+		return nil, argumentError("A query with the option debugSession cannot be traced.")
 	case query.selectsGraph:
 		return nil, argumentError("A query with USE cannot be traced. Call `debug.trace` in the database of the query.")
 	case query.SchemaCommand() != nil, IsCommandPlaceholder(query), HasWrite(query), HasTransactionalSubquery(query), len(queryColumns(query)) == 0:
@@ -237,19 +239,20 @@ func planEvent(operators []watchedOperator) map[string]any {
 }
 
 // populatedValue returns a value with as much of its nodes and relationships as
-// the client wants.
+// the client wants. It copies them, because the query can change them while the
+// client reads them.
 func populatedValue(value any, populate string) any {
-	if populate == "properties" {
-		return value
-	}
 	switch value := value.(type) {
 	case *graph.Node:
 		if value.IsVirtual() {
 			return value
 		}
 		node := &graph.Node{ID: value.ID}
-		if populate == "structure" {
-			node.Labels = value.Labels
+		if populate != "none" {
+			node.Labels, node.Deleted = slices.Clone(value.Labels), value.Deleted
+		}
+		if populate == "properties" {
+			node.Props = maps.Clone(value.Props)
 		}
 		return node
 	case *graph.Relationship:
@@ -257,8 +260,11 @@ func populatedValue(value any, populate string) any {
 			return value
 		}
 		relationship := &graph.Relationship{ID: value.ID, Start: value.Start, End: value.End}
-		if populate == "structure" {
-			relationship.Type = value.Type
+		if populate != "none" {
+			relationship.Type, relationship.Deleted = value.Type, value.Deleted
+		}
+		if populate == "properties" {
+			relationship.Props = maps.Clone(value.Props)
 		}
 		return relationship
 	case PathValue:
@@ -282,7 +288,7 @@ func populatedValue(value any, populate string) any {
 func unknownOperator(id int64, operators []watchedOperator) error {
 	for _, operator := range operators {
 		if operator.id == id {
-			return argumentError("The rows of %s cannot be streamed, because GrafQLite does its work together with that of another operator. Those with variables in the plan can.", &operator)
+			return argumentError("The rows of %s cannot be observed, because GrafQLite does its work together with that of another operator. Those with variables in the plan can.", &operator)
 		}
 	}
 	return argumentError("The query has no operator %d.", id)
