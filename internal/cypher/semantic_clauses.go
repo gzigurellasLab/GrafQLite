@@ -1045,7 +1045,7 @@ func analyzePatterns(s *semScope, pats []Pattern) error {
 		for _, el := range p.Elements {
 			if re, ok := el.(RelElem); ok {
 				if re.Var != "" {
-					if seen[re.Var] || relVars[re.Var] {
+					if (seen[re.Var] || relVars[re.Var]) && s.cypherVersion != "25" {
 						if p.ShortestPath != "" {
 							return boundInShortestPath(re.Var, p.ShortestPath)
 						}
