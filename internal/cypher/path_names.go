@@ -1,5 +1,7 @@
 package cypher
 
+import "github.com/gzigurellasLab/GrafQLite/internal/graph"
+
 // pathNames returns the names that the query gives to the whole path. There
 // are two in q = ANY SHORTEST (p = (a)-->+(b)).
 func (p Pattern) pathNames() []string {
@@ -45,4 +47,17 @@ func (p Pattern) asPart() Pattern {
 	p.PathVar = ""
 	p.PathSelector, p.PathSelectorCount, p.PathSelectorCountExpr = "", 0, nil
 	return p
+}
+
+func visitsNodeTwice(path []any) bool {
+	seen := map[uint64]bool{}
+	for _, element := range path {
+		if node, ok := element.(*graph.Node); ok && node != nil {
+			if seen[node.ID] {
+				return true
+			}
+			seen[node.ID] = true
+		}
+	}
+	return false
 }

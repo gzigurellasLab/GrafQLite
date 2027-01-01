@@ -23,6 +23,17 @@ type matchFrame struct {
 // matchPattern expands each input row by matching a path pattern against the
 // graph, producing all satisfying frames with concrete paths.
 func matchPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matchFrame, error) {
+	if pat.PathMode != "ACYCLIC" {
+		return findPattern(g, ctx, rows, pat)
+	}
+	if pat.repeatsNode() {
+		return nil, nil
+	}
+	frames, err := findPattern(g, ctx, rows, pat)
+	return slices.DeleteFunc(frames, func(frame matchFrame) bool { return visitsNodeTwice(frame.path) }), err
+}
+
+func findPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matchFrame, error) {
 	if ctx != nil && ctx.inlinePatternScopeVars == nil {
 		ctx.inlinePatternScopeVars = patternVariablesInScope(pat)
 		defer func() { ctx.inlinePatternScopeVars = nil }()
@@ -30,9 +41,6 @@ func matchPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matc
 	if ctx != nil {
 		defer func(outer bool) { ctx.sharesRelationships = outer }(ctx.sharesRelationships)
 		ctx.sharesRelationships = pat.ShortestPath != ""
-	}
-	if pat.PathMode == "ACYCLIC" && pat.repeatsNode() {
-		return nil, nil
 	}
 	if pat.Reversed {
 		pat.Reversed = false
@@ -140,7 +148,7 @@ func matchPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matc
 }
 
 func matchFromBoundRelationshipTargetScan(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pattern) ([]matchFrame, bool, error) {
-	if g == nil || ctx == nil || len(pattern.Elements) != 3 {
+	if g == nil || ctx == nil || len(pattern.Elements) != 3 || pattern.PathMode == "ACYCLIC" {
 		return nil, false, nil
 	}
 	start, startOK := pattern.Elements[0].(NodeElem)
