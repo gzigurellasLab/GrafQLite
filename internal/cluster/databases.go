@@ -20,6 +20,7 @@ type databaseCopy struct {
 	replica  *db.Replica
 	member   *member
 	visible  atomic.Bool // for queries
+	paused   atomic.Bool
 }
 
 // Live tells whether a server answers.
@@ -112,6 +113,9 @@ func (n *Node) updateCopies(ctx context.Context) error {
 			}
 		case here && !database.Stopped:
 			n.showCopy(one, database)
+			if member.Primary && one.paused.Load() {
+				failures = append(failures, n.PauseCopy(one.id, false))
+			}
 			if one.visible.Load() && one.member.leads() {
 				failures = append(failures, n.manager.ApplyOptions(name, one.database))
 			}
@@ -202,6 +206,21 @@ func (n *Node) openCopy(name string, database *db.ClusterDatabase, number uint64
 		return wanted
 	})
 	n.showCopy(one, database)
+	return nil
+}
+
+// PauseCopy stops and continues the changes of a secondary on this server.
+func (n *Node) PauseCopy(id string, pause bool) error {
+	one := n.openCopies()[id]
+	if one == nil {
+		return errors.New("The database is not open on this server.")
+	}
+	ctx, cancel := context.WithTimeout(n.ctx, confirmationTimeout)
+	defer cancel()
+	if err := one.member.group.Load().Pause(ctx, pause); err != nil {
+		return err
+	}
+	one.paused.Store(pause)
 	return nil
 }
 

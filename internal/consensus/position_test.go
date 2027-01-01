@@ -56,3 +56,21 @@ func TestConfirmWithoutACommand(t *testing.T) {
 		t.Error("confirmed without the others")
 	}
 }
+
+func TestPauseOfASecondary(t *testing.T) {
+	c := newTestCluster(t, 1)
+	c.limit = 3      // so that it needs a whole state afterwards
+	c.write("start") // there is a leader
+	c.start(2)
+	must(t, c.group(1).SetMember(t.Context(), 2, Secondary))
+	c.write("a")
+	c.wantText("start a", 1, 2)
+	must(t, c.group(2).Pause(t.Context(), true))
+	c.write("b", "c", "d", "e", "f", "g", "h")
+	c.wantText("start a b c d e f g h", 1)
+	time.Sleep(100 * time.Millisecond)
+	c.wantText("start a", 2)
+	must(t, c.group(2).Pause(t.Context(), false))
+	c.write("i")
+	c.wantText("start a b c d e f g h i", 1, 2)
+}

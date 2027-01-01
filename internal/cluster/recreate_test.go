@@ -41,6 +41,11 @@ func TestRecreateDatabasesInACluster(t *testing.T) {
 	}
 	s.expect("films", 3, olds, "[[12]]")
 
+	s.command(`CREATE COMPOSITE DATABASE everything`)
+	for name, want := range map[string]string{"nobody": "No database exists", "everything": "omposite", "system": "ystem"} {
+		s.refuse(`CALL dbms.recreateDatabase('`+name+`', {seedingServers: []})`, want)
+	}
+
 	// An archive that is not there leaves the old content in reserve.
 	s.command(`CALL dbms.recreateDatabase('films', {seedURI: '/no/such/file.gqlb'})`)
 	waitUntil(t, "the error", func() bool { return strings.Contains(s.copies("films"), "unknown offline") })

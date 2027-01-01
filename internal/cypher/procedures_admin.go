@@ -478,6 +478,26 @@ func registerAdminBuiltinsLocked() {
 		BuiltIn:       true,
 		Fn:            serverProcedure("dbms.cluster.cordonServer"),
 	})
+	pauseSecondary := Procedure{
+		Name:        "dbms.cluster.secondaryReplicationDisable",
+		Description: "The toggle can pause or resume the secondary replication process.",
+		Args: []ProcParam{
+			{Name: "databaseName", Type: "STRING", Description: "The name of the database to toggle the secondary replication process for."},
+			{Name: "pause", Type: "BOOLEAN", Description: "Whether or not to enable/disable the secondary replication process."},
+		},
+		Outs: []ProcOut{{Name: "state", Type: "STRING", Description: "The current state of the secondary replication process."}},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.secondaryReplicationDisable"),
+	}
+	storeUnlocked(&pauseSecondary)
+	pauseReadReplica := pauseSecondary
+	pauseReadReplica.Name = "dbms.cluster.readReplicaToggle"
+	pauseReadReplica.Description = "The toggle can pause or resume read replica (deprecated in favor of dbms.cluster.secondaryReplicationDisable)"
+	pauseReadReplica.IsDeprecated = true
+	pauseReadReplica.Options = map[string]any{"deprecated": true}
+	pauseReadReplica.DeprecatedBy = "dbms.cluster.secondaryReplicationDisable"
+	pauseReadReplica.Fn = serverProcedure(pauseReadReplica.Name)
+	storeUnlocked(&pauseReadReplica)
 	storeUnlocked(&Procedure{
 		Name:        "dbms.cluster.statusCheck",
 		Description: "Performs a rafted status check.",
