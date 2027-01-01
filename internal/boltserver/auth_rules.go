@@ -288,10 +288,8 @@ func (s *Server) changeAuthRuleRoles(roleSpec, ruleSpec string, grant bool) (*cy
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
 	for _, role := range roles {
-		if !builtinRole(role) {
-			if _, exists := s.rolePrivileges[roleKey(role)]; !exists {
-				return nil, true, fmt.Errorf("role %q does not exist", role)
-			}
+		if !s.roleExists(role) {
+			return nil, true, fmt.Errorf("role %q does not exist", role)
 		}
 		if grant && roleHasDeniedPrivileges(s.rolePrivileges[roleKey(role)]) {
 			return nil, true, fmt.Errorf("role %q has denied privileges and cannot be assigned to an auth rule", role)
@@ -419,7 +417,7 @@ func (s *Server) showAuthRulePrivileges(names []string, commands, revoke, includ
 		rows := make([]privilegeCommandViewRow, 0)
 		for _, name := range names {
 			for _, role := range sortedUniquePrivilegeNames(rules[name].Roles) {
-				privileges := privilegesForRole(s.rolePrivileges, role)
+				privileges := s.privilegesOf(role)
 				sortPrivileges(privileges)
 				for _, privilege := range privileges {
 					command := privilegeCommand("$role", privilege)
@@ -442,7 +440,7 @@ func (s *Server) showAuthRulePrivileges(names []string, commands, revoke, includ
 	result := &cypher.Result{Columns: []string{"access", "action", "resource", "graph", "segment", "role", "immutable", "authRule"}}
 	for _, name := range names {
 		for _, role := range sortedUniquePrivilegeNames(rules[name].Roles) {
-			privileges := privilegesForRole(s.rolePrivileges, role)
+			privileges := s.privilegesOf(role)
 			sortPrivileges(privileges)
 			for _, privilege := range privileges {
 				access := "GRANTED"
@@ -456,21 +454,6 @@ func (s *Server) showAuthRulePrivileges(names []string, commands, revoke, includ
 		}
 	}
 	return result, nil
-}
-
-func privilegesForRole(rolePrivileges map[string][]Privilege, role string) []Privilege {
-	custom := rolePrivileges[roleKey(role)]
-	if builtinRole(role) {
-		privileges := builtinRolePrivileges(role)
-		return append(privileges, custom...)
-	}
-	if isPublicRole(role) {
-		if privileges, exists := rolePrivileges["public"]; exists {
-			return append([]Privilege(nil), privileges...)
-		}
-		return defaultPublicPrivileges()
-	}
-	return append([]Privilege(nil), custom...)
 }
 
 func sortPrivileges(privileges []Privilege) {

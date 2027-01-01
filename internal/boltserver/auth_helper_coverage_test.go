@@ -130,20 +130,6 @@ func TestPrivilegeListMembershipGuardWalksClauseExpressions(t *testing.T) {
 
 func TestAuthorizationHelperEdgeCases(t *testing.T) {
 	for _, tc := range []struct {
-		roles []string
-		want  bool
-	}{
-		{roles: []string{"admin"}, want: true},
-		{roles: []string{"architect"}, want: true},
-		{roles: []string{"ARCHITECT"}, want: false}, // a role of a user
-		{roles: []string{"editor", "reader"}, want: false},
-	} {
-		if got := hasSchemaManagementRole(&connState{roles: tc.roles}); got != tc.want {
-			t.Errorf("hasSchemaManagementRole(%v) = %v, want %v", tc.roles, got, tc.want)
-		}
-	}
-
-	for _, tc := range []struct {
 		selector, database string
 		want               bool
 	}{

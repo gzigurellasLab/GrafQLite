@@ -114,6 +114,7 @@ type persistedAuth struct {
 	Users          map[string]User        `json:"users"`
 	RolePrivileges map[string][]Privilege `json:"rolePrivileges,omitempty"`
 	ImmutableRoles map[string]bool        `json:"immutableRoles,omitempty"`
+	ChangedRoles   map[string]bool        `json:"changedRoles,omitempty"`
 	AuthRules      map[string]AuthRule    `json:"authRules,omitempty"`
 }
 
@@ -148,6 +149,7 @@ type Server struct {
 	usersPath      string
 	rolePrivileges map[string][]Privilege
 	immutableRoles map[string]bool
+	changedRoles   map[string]bool // see built_in_roles.go
 	authRules      map[string]AuthRule
 	oidcProviders  map[string]configuredOIDCProvider
 	// nil preserves the local profile's legacy behavior; a non-nil map is an
@@ -376,6 +378,8 @@ func (s *Server) loadUsers() {
 			s.immutableRoles[roleKey(role)] = true
 		}
 	}
+	s.changedRoles = state.ChangedRoles
+	s.restoreRolesOfConfiguredUsers()
 	if s.authRules == nil {
 		s.authRules = map[string]AuthRule{}
 	}
@@ -431,7 +435,7 @@ func (s *Server) persistUsersLocked() error {
 			s.users[name] = user
 		}
 	}
-	data, err := json.MarshalIndent(persistedAuth{Users: s.users, RolePrivileges: s.rolePrivileges, ImmutableRoles: s.immutableRoles, AuthRules: s.authRules}, "", "  ")
+	data, err := json.MarshalIndent(persistedAuth{Users: s.users, RolePrivileges: s.rolePrivileges, ImmutableRoles: s.immutableRoles, ChangedRoles: s.changedRoles, AuthRules: s.authRules}, "", "  ")
 	if err != nil {
 		return err
 	}
