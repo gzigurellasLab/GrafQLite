@@ -21,7 +21,10 @@ func IsURI(uri string) bool {
 
 // object is what a URI such as s3://bucket/folder/name names. At Azure, the
 // bucket is an account, and the key begins with the name of a container.
-type object struct{ scheme, bucket, key string }
+type object struct {
+	scheme, bucket, key string
+	query               string // of a request about a folder
+}
 
 // Check says what is wrong with a URI, if anything is.
 func Check(uri string) error {
@@ -56,7 +59,7 @@ func parse(uri string) (object, error) {
 	case parsed.Path == "" || parsed.Path == "/":
 		return object{}, errors.New("no object")
 	}
-	return object{parsed.Scheme, parsed.Hostname(), strings.TrimPrefix(parsed.Path, "/")}, nil
+	return object{scheme: parsed.Scheme, bucket: parsed.Hostname(), key: strings.TrimPrefix(parsed.Path, "/")}, nil
 }
 
 // Address returns the web address of an object, without asking for it.
@@ -91,7 +94,15 @@ type Options struct {
 
 // Get asks for an object. The caller closes the body of the response.
 func Get(ctx context.Context, uri string, options Options) (*http.Response, error) {
-	request, err := NewRequest(ctx, uri, options)
+	named, err := parse(uri)
+	if err != nil {
+		return nil, err
+	}
+	return get(ctx, named, options)
+}
+
+func get(ctx context.Context, named object, options Options) (*http.Response, error) {
+	request, err := newRequest(ctx, named, options)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +116,6 @@ func Get(ctx context.Context, uri string, options Options) (*http.Response, erro
 	}
 	if region := response.Header.Get("X-Amz-Bucket-Region"); options.OtherRegions && region != "" && movedRegion(response) {
 		_ = response.Body.Close()
-		named, _ := parse(uri)
 		if request, err = newS3Request(ctx, named, region, options); err != nil {
 			return nil, err
 		}
@@ -132,6 +142,10 @@ func NewRequest(ctx context.Context, uri string, options Options) (*http.Request
 	if err != nil {
 		return nil, err
 	}
+	return newRequest(ctx, named, options)
+}
+
+func newRequest(ctx context.Context, named object, options Options) (*http.Request, error) {
 	switch named.scheme {
 	case "gs":
 		return newGoogleRequest(ctx, named)

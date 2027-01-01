@@ -29,6 +29,7 @@ func newS3Request(ctx context.Context, named object, region string, options Opti
 	if err != nil {
 		return nil, err
 	}
+	address.RawQuery = named.query
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
 	if err != nil {
 		return nil, err
@@ -66,7 +67,7 @@ func s3Address(named object, profile awsProfile, region string) (*url.URL, error
 }
 
 // signS3 signs a request without a body, with version 4 of the signatures of
-// Amazon.
+// Amazon. The query must be in the order of its names.
 func signS3(request *http.Request, credentials awsCredentials, region string, now time.Time) {
 	const emptyBody = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	moment := now.UTC().Format("20060102T150405Z")
@@ -90,7 +91,7 @@ func signS3(request *http.Request, credentials awsCredentials, region string, no
 	})
 	signed := strings.Join(names, ";")
 	canonical := strings.Join([]string{
-		request.Method, request.URL.EscapedPath(), "", strings.Join(headers, "\n") + "\n", signed, emptyBody,
+		request.Method, request.URL.EscapedPath(), request.URL.RawQuery, strings.Join(headers, "\n") + "\n", signed, emptyBody,
 	}, "\n")
 
 	scope := moment[:8] + "/" + region + "/s3/aws4_request"
