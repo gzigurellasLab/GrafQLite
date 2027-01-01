@@ -25,32 +25,33 @@ type transaction struct {
 	id, database string
 	session      *session
 	busy         bool // a request uses it
+	terminated   bool // by another request
 	expires      time.Time
 	expiry       *time.Timer
 }
 
 // add begins to keep the session of a request, which still uses it.
-func (t *transactions) add(database string, s *session) *transaction {
+func (t *transactions) add(id, database string, s *session) *transaction {
 	s.kept = true
-	added := &transaction{id: rand.Text()[:16], database: database, session: s, busy: true}
+	added := &transaction{id: id, database: database, session: s, busy: true}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.byID[added.id] = added
 	return added
 }
 
-// take returns the transaction that a request names, for this request alone.
-func (t *transactions) take(r request) (*transaction, error) {
-	id := r.PathValue("id")
+// take returns the transaction that a request names, for this request alone. It
+// returns nil if the user of the request has none with this name, and errBusy if
+// another request uses it.
+func (t *transactions) take(r *http.Request, user string) (*transaction, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	found := t.byID[id]
-	if found == nil || found.session.user != r.session.user || !strings.EqualFold(found.database, r.PathValue("database")) {
-		return nil, &httpError{http.StatusNotFound, failure{invalidRequest, `Transaction with Id: "` + id + `" was not found. ` +
-			"It may have timed out and therefore rolled back or the routing header 'neo4j-cluster-affinity' was not provided."}}
+	found := t.byID[r.PathValue("id")]
+	if found == nil || found.session.user != user {
+		return nil, nil
 	}
 	if found.busy {
-		return nil, errBusy
+		return found, errBusy
 	}
 	found.busy = true
 	found.expiry.Stop()
@@ -58,21 +59,33 @@ func (t *transactions) take(r request) (*transaction, error) {
 	return found, nil
 }
 
-// release lets other requests use the transaction. It returns what a client
-// must know of it.
-func (t *transactions) release(used *transaction) []byte {
+// terminate ends a transaction that another request uses.
+func (t *transactions) terminate(used *transaction) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	used.terminated = true
+	t.removeLocked(used)
+}
+
+func (t *transactions) wasTerminated(used *transaction) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return used.terminated
+}
+
+// release lets other requests use the transaction. It returns when it ends
+// without them.
+func (t *transactions) release(used *transaction) (expires time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	expires = time.Now().Add(t.idle).UTC()
 	if !used.session.unfollow() {
 		t.removeLocked(used) // the client is gone
-		return nil
+		return expires
 	}
-	used.busy = false
-	used.expires = time.Now().Add(t.idle)
+	used.busy, used.expires = false, expires
 	used.expiry = time.AfterFunc(t.idle, func() { t.expire(used) })
-	text := appendText([]byte(`"transaction":{"id":`), used.id)
-	text = appendText(append(text, `,"expires":`...), used.expires.UTC().Format(time.RFC3339))
-	return append(text, '}')
+	return expires
 }
 
 // expire ends a transaction unless a request has used it meanwhile.
@@ -96,6 +109,29 @@ func (t *transactions) removeLocked(ended *transaction) {
 	ended.session.close()
 }
 
+// take returns the transaction of a request.
+func (a *api) take(r request) (*transaction, error) {
+	id := r.PathValue("id")
+	used, err := a.open.take(r.Request, r.session.user)
+	if used == nil || !strings.EqualFold(used.database, r.PathValue("database")) {
+		if used != nil && err == nil {
+			a.open.release(used)
+		}
+		return nil, &httpError{http.StatusNotFound, failure{invalidRequest, `Transaction with Id: "` + id + `" was not found. ` +
+			"It may have timed out and therefore rolled back or the routing header 'neo4j-cluster-affinity' was not provided."}}
+	}
+	return used, err
+}
+
+// release ends the use of a transaction. It returns what a client must know of
+// it, as a field.
+func (a *api) release(used *transaction) []byte {
+	expires := a.open.release(used)
+	text := appendText([]byte(`"transaction":{"id":`), used.id)
+	text = appendText(append(text, `,"expires":`...), expires.Format(time.RFC3339))
+	return append(text, '}')
+}
+
 // begin opens a transaction and can run its first statement.
 func (a *api) begin(w http.ResponseWriter, r request) {
 	work, err := r.body(readWork)
@@ -108,7 +144,7 @@ func (a *api) begin(w http.ResponseWriter, r request) {
 		return
 	}
 	work.options = map[string]any{}
-	a.runIn(w, r, a.open.add(r.PathValue("database"), r.session), work)
+	a.runIn(w, r, a.open.add(rand.Text()[:16], r.PathValue("database"), r.session), work)
 }
 
 // continueTransaction runs a statement in an open transaction. Without one it
@@ -120,7 +156,7 @@ func (a *api) continueTransaction(w http.ResponseWriter, r request) {
 }
 
 func (a *api) takeWithWork(w http.ResponseWriter, r request) (used *transaction, work work, ok bool) {
-	used, err := a.open.take(r)
+	used, err := a.take(r)
 	if err == nil {
 		if work, err = r.body(readStatement); err != nil {
 			a.open.release(used)
@@ -136,7 +172,7 @@ func (a *api) takeWithWork(w http.ResponseWriter, r request) (used *transaction,
 
 func (a *api) runIn(w http.ResponseWriter, r request, used *transaction, work work) {
 	if work.text == "" {
-		writeObject(w, http.StatusAccepted, r.wanted, a.open.release(used))
+		writeObject(w, http.StatusAccepted, r.wanted, a.release(used))
 		return
 	}
 	r.answer(w, used.session, work, func(_ map[string]any, err error) ([]byte, error) {
@@ -144,7 +180,7 @@ func (a *api) runIn(w http.ResponseWriter, r request, used *transaction, work wo
 			a.open.remove(used)
 			return nil, err
 		}
-		return append([]byte{','}, a.open.release(used)...), nil
+		return append([]byte{','}, a.release(used)...), nil
 	})
 }
 
@@ -175,7 +211,7 @@ func (a *api) commit(w http.ResponseWriter, r request) {
 }
 
 func (a *api) rollBack(w http.ResponseWriter, r request) {
-	used, err := a.open.take(r)
+	used, err := a.take(r)
 	if err != nil {
 		writeError(w, r.wanted, err)
 		return

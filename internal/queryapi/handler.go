@@ -33,7 +33,9 @@ type Connector func(client, server net.Addr) *boltserver.Connection
 // Config has what the API needs to know of its server.
 type Config struct {
 	Connect Connector
-	Idle    time.Duration // after which a transaction without requests ends
+	// Idle and OlderIdle are the times after which a transaction of the Query
+	// API, and of the API before it, ends without requests.
+	Idle, OlderIdle time.Duration
 	// BoltAddress is where drivers reach the server. Without a host, they use
 	// the one that the client has used.
 	BoltAddress string
@@ -46,13 +48,13 @@ type Config struct {
 
 type api struct {
 	Config
-	mux  *http.ServeMux
-	open transactions
+	mux             *http.ServeMux
+	open, olderOpen transactions
 }
 
 // New returns the handler of the requests.
 func New(config Config) http.Handler {
-	a := &api{Config: config, mux: http.NewServeMux(), open: transactions{idle: config.Idle, byID: map[string]*transaction{}}}
+	a := &api{Config: config, mux: http.NewServeMux(), open: transactions{idle: config.Idle, byID: map[string]*transaction{}}, olderOpen: transactions{idle: config.OlderIdle, byID: map[string]*transaction{}}}
 	a.mux.HandleFunc("/{$}", a.discover)
 	if !config.WithoutQueryAPI {
 		a.handle("/db/{database}/query/v2", operations{"POST": inForm(a.query)})
@@ -61,7 +63,10 @@ func New(config Config) http.Handler {
 		a.handle("/db/{database}/query/v2/tx/{id}/commit", operations{"POST": inForm(a.commit)})
 	}
 	if !config.WithoutOlderAPI {
+		a.handle("/db/{database}/tx", operations{"POST": older(a.openOlder)})
 		a.handle("/db/{database}/tx/commit", operations{"POST": older(a.commitOlder)})
+		a.handle("/db/{database}/tx/{id}", operations{"POST": older(a.continueOlder), "DELETE": older(a.rollBackOlder)})
+		a.handle("/db/{database}/tx/{id}/commit", operations{"POST": older(a.commitOpenOlder)})
 	}
 	return a
 }

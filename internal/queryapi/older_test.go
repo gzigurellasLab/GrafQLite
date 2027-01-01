@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -46,7 +47,7 @@ func (a *testAPI) older(path, body string, headers ...string) answer {
 }
 
 var (
-	olderVarying   = regexp.MustCompile(`"expires":"\w{3}, \d\d \w{3} \d{4} \d\d:\d\d:\d\d GMT"`)
+	olderVarying   = regexp.MustCompile(`"expires":"\w{3}, \d\d? \w{3} \d{4} \d\d:\d\d:\d\d GMT"`)
 	olderNumbers   = regexp.MustCompile(`/tx/\d+/commit`)
 	olderBookmarks = regexp.MustCompile(`"lastBookmarks":\["[^"]+"\]`)
 )
@@ -192,5 +193,103 @@ func TestOlderStatementsInTransactions(t *testing.T) {
 	got = api.older(olderPath+"/commit", statements("CREATE (:B)", batches))
 	if !strings.Contains(got.body, `"errors":[{`) || api.count("A") != "2" || api.count("B") != "0" {
 		t.Errorf("later: %s, %s and %s nodes", got.body, api.count("A"), api.count("B"))
+	}
+}
+
+func TestOlderTransactions(t *testing.T) {
+	api := newTestAPI(t)
+	const commit = `"commit":"/db/neo4j/tx/N/commit"`
+	open := commit + `,"transaction":{"expires":"E"}}`
+	begin := func(body string) string {
+		t.Helper()
+		got := api.older(olderPath, body)
+		path := strings.TrimPrefix(got.header.Get("Location"), api.url)
+		if got.status != 201 || !regexp.MustCompile(`^/db/neo4j/tx/\d+$`).MatchString(path) {
+			t.Fatalf("%d %v %s", got.status, got.header, got.original)
+		}
+		return path
+	}
+	closed := func(path string) {
+		t.Helper()
+		api.want(path, api.older(path, statements("RETURN 1")), 404,
+			olderBody("", olderError("Neo.ClientError.Transaction.TransactionNotFound", "Unrecognized transaction id. Transaction may have timed out and been rolled back."), ""))
+	}
+	one := `{"columns":["x"],"data":[{"row":[1],"meta":[null]}]}`
+	api.want("begin", api.older(olderPath, statements("RETURN 1 AS x")), 201, olderBody(one, "", open))
+	path := begin("")
+	api.want("create", api.older(path, statements("CREATE (:A)")), 200, olderBody(`{"columns":[],"data":[]}`, "", open))
+	api.want("keep open", api.older(path, ""), 200, olderBody("", "", open))
+	if got := api.count("A"); got != "0" {
+		t.Errorf("others see %s nodes", got)
+	}
+	api.want("commit", api.older(path+"/commit", statements("MATCH (n:A) RETURN count(n) AS x")), 200, olderBody(one, "", commit+","+lastBookmarks))
+	if got := api.count("A"); got != "1" {
+		t.Errorf("%s nodes after the commit", got)
+	}
+	closed(path)
+	path = begin(statements("CREATE (:A)"))
+	api.want("roll back", api.ask("DELETE", path, ""), 200, olderBody("", "", ""))
+	closed(path)
+	path = begin("")
+	api.want("error", api.older(path, statements("RETURN 1/0 AS x")), 200,
+		olderBody(`{"columns":["x"],"data":[]}`, olderError("Neo.ClientError.Statement.ArithmeticError", "/ by zero"), commit))
+	closed(path)
+	closed(olderPath + "/99999")
+	if got := api.older(olderPath+"/abc", ""); got.status != 404 || got.body != errorBody(invalid, "Not Found") {
+		t.Errorf("not a number: %d %s", got.status, got.body)
+	}
+	if got := api.older("/db/nope/tx", ""); got.status != 404 {
+		t.Errorf("unknown database: %d %s", got.status, got.body)
+	}
+	if got := api.count("A"); got != "1" {
+		t.Errorf("%s nodes at the end", got)
+	}
+}
+
+func TestOlderTransactionsEndWhenIdle(t *testing.T) {
+	api := newTestAPIWith(t, 200*time.Millisecond)
+	path := strings.TrimPrefix(api.older(olderPath, "").header.Get("Location"), api.url)
+	if path == "" {
+		t.Fatal("no transaction")
+	}
+	waitUntil(t, "the transaction has ended", func() bool {
+		return !strings.Contains(api.query(statement("SHOW TRANSACTIONS YIELD database, currentQuery WHERE currentQuery = '' RETURN database")).body, "neo4j")
+	})
+	if got := api.older(path+"/commit", ""); got.status != 404 {
+		t.Errorf("%d %s", got.status, got.body)
+	}
+}
+
+func TestOlderTransactionsInUse(t *testing.T) {
+	api := newTestAPI(t)
+	begin := func() string {
+		return strings.TrimPrefix(api.older(olderPath, "").header.Get("Location"), api.url)
+	}
+	refused := func(code, message string) string {
+		return olderBody("", olderError("Neo.ClientError.Transaction."+code, message), "")
+	}
+	path, slow := begin(), make(chan answer, 1)
+	go func() {
+		slow <- api.older(path, statements("UNWIND range(1, 1000000000) AS x WITH x % 3 AS y RETURN count(y) AS x"))
+	}()
+	waitUntil(t, "the query runs", func() bool {
+		return strings.Contains(api.query(statement("SHOW TRANSACTIONS YIELD currentQuery")).body, "range(1, 1000000000)")
+	})
+	api.want("another request", api.older(path, ""), 404, refused("TransactionAccessedConcurrently", "The requested transaction is being used concurrently by another request."))
+	api.want("roll back", api.ask("DELETE", path, ""), 200, olderBody("", "", ""))
+	if got := <-slow; got.status != 200 || !strings.Contains(got.body, `"errors":[{"code":"Neo.ClientError.Transaction.Terminated","message":"The transaction has been terminated.`) {
+		t.Errorf("the query: %d %s", got.status, got.body)
+	}
+	unknown := refused("TransactionNotFound", "Unrecognized transaction id. Transaction may have timed out and been rolled back.")
+	api.want("after that", api.older(path, ""), 404, unknown)
+
+	api.query(statement("CREATE USER other SET PASSWORD 'password' CHANGE NOT REQUIRED"))
+	path = begin()
+	api.user = "other:password"
+	api.want("of another user", api.older(path, ""), 404, unknown)
+	api.want("roll back as another user", api.ask("DELETE", path, ""), 404, unknown)
+	api.user = "neo4j:password"
+	if got := api.older(path+"/commit", ""); got.status != 200 {
+		t.Errorf("commit: %d %s", got.status, got.body)
 	}
 }

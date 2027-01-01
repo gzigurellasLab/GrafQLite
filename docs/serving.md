@@ -104,6 +104,7 @@ transactions over several requests, JSON with types, and results line by line.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `server.queryapi.transaction_idle_timeout` | `1m` | how long a transaction of the Query API can be without requests before it ends |
+| `server.http.transaction_idle_timeout` | `30s` | the same for a transaction of the HTTP API before the Query API |
 | `server.http_enabled_modules` | `TRANSACTIONAL_ENDPOINTS,UNMANAGED_EXTENSIONS,BROWSER,ENTERPRISE_MANAGEMENT_ENDPOINTS,QUERY_API_ENDPOINTS` | what the server answers over HTTP. QUERY_API_ENDPOINTS is the Query API, TRANSACTIONAL_ENDPOINTS the HTTP API before it, and ENTERPRISE_MANAGEMENT_ENDPOINTS the questions about a cluster. The others have no effect |
 | `server.http_enabled_transports` | `HTTP1_1,HTTP2` | the versions of HTTP that the server takes |
 | `dbms.security.http_access_control_allow_origin` | `*` | which web site may use the answers in a browser. A server without users accepts only requests of the site that this names, and not those of all sites |
