@@ -306,20 +306,15 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	if result, handled, err := s.executeTopologyProcedure(requester, trimmed, params); handled {
 		return result, true, err
 	}
-	if (createAuthRuleRE.MatchString(query) || alterAuthRuleRE.MatchString(query) || dropAuthRuleRE.MatchString(query) || renameAuthRuleRE.MatchString(query)) && !s.authEnabled() {
-		return nil, true, fmt.Errorf("user administration requires authentication")
-	}
-	if match := createAuthRuleRE.FindStringSubmatch(query); match != nil {
-		return s.createAuthRule(match[1] != "", unquoteAdminIdentifier(match[2]), match[3] != "", match[4], match[5] == "" || strings.EqualFold(match[5], "TRUE"))
-	}
-	if match := alterAuthRuleRE.FindStringSubmatch(query); match != nil {
-		return s.alterAuthRule(unquoteAdminIdentifier(match[1]), match[2] != "", match[3])
-	}
-	if match := dropAuthRuleRE.FindStringSubmatch(query); match != nil {
-		return s.dropAuthRule(unquoteAdminIdentifier(match[1]), match[2] != "")
-	}
-	if match := renameAuthRuleRE.FindStringSubmatch(query); match != nil {
-		return s.renameAuthRule(unquoteAdminIdentifier(match[1]), unquoteAdminIdentifier(match[3]), match[2] != "")
+	if command, err := cypher.ParseAuthRuleCommand(query); command != nil || err != nil {
+		if err == nil && !s.authEnabled() {
+			err = fmt.Errorf("user administration requires authentication")
+		}
+		if err != nil {
+			return nil, true, err
+		}
+		result, err := s.changeAuthRules(command, params)
+		return result, true, err
 	}
 	if command, ok, err := cypher.ParseShowDatabases(query); ok || err != nil {
 		if err != nil {

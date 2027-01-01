@@ -132,54 +132,6 @@ func TestAuthRuleHelperEdgeCases(t *testing.T) {
 			t.Errorf("privilegeDisplaySegment(%#v) = %q, want %q", tc.privilege, got, tc.want)
 		}
 	}
-
-	start, end, value := findAuthRuleEnabledClause(`'SET ENABLED false' SET ENABLED true`, regexp.MustCompile(`(?is)^SET\s+ENABLED\s+(TRUE|FALSE)`))
-	if start < 0 || end <= start || value != "true" {
-		t.Fatal("enabled clause after a quoted decoy was not found")
-	}
-}
-
-func TestFindAuthRuleEnabledClauseSkipsNestedAndAdjacentDecoys(t *testing.T) {
-	clause := regexp.MustCompile(`(?is)^SET\s+ENABLED\s+(TRUE|FALSE)`)
-	tests := []struct {
-		name, input, want string
-		found             bool
-	}{
-		{
-			name:  "quoted keyword inside nested map/list",
-			input: `SET CONDITION {text: 'SET ENABLED false', nested: [1, {value: 2}]} SET ENABLED true`,
-			want:  "true",
-			found: true,
-		},
-		{
-			name:  "keyword inside parentheses",
-			input: `SET CONDITION exists((SET ENABLED true)) SET ENABLED false`,
-			want:  "false",
-			found: true,
-		},
-		{
-			name:  "keyword without a separating whitespace",
-			input: `SET CONDITION fooSET ENABLED false`,
-		},
-		{
-			name:  "no enabled clause",
-			input: `SET CONDITION true`,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			start, end, got := findAuthRuleEnabledClause(test.input, clause)
-			if !test.found {
-				if start != -1 || end != -1 || got != "" {
-					t.Fatalf("clause = (%d, %d, %q), want no clause", start, end, got)
-				}
-				return
-			}
-			if start != strings.LastIndex(test.input, "SET ENABLED") || end <= start || !strings.EqualFold(got, test.want) {
-				t.Fatalf("clause = (%d, %d, %q), want final SET ENABLED %s", start, end, got, test.want)
-			}
-		})
-	}
 }
 
 func TestAuthRuleParsingAndEvaluationEdgeCases(t *testing.T) {
@@ -665,63 +617,63 @@ func TestAuthRuleCatalogValidationAndPersistenceRollback(t *testing.T) {
 		authRules:      map[string]AuthRule{"existing": {Name: "existing", Condition: "true", Enabled: true, Roles: []string{"reader"}}},
 		rolePrivileges: map[string][]Privilege{"custom": nil, "denied": {{Effect: "DENY", Action: "READ"}}},
 	}
-	if _, _, err := server.createAuthRule(false, "bad", false, "", true); err == nil {
+	if err := changeAuthRule(server, "CREATE AUTH RULE bad SET CONDITION "); err == nil {
 		t.Fatal("empty auth-rule condition was accepted")
 	}
-	if _, _, err := server.createAuthRule(true, "existing", true, "true", true); err == nil {
+	if err := changeAuthRule(server, "CREATE OR REPLACE AUTH RULE existing IF NOT EXISTS SET CONDITION true"); err == nil {
 		t.Fatal("CREATE OR REPLACE AUTH RULE accepted IF NOT EXISTS")
 	}
-	if _, _, err := server.createAuthRule(false, "existing", false, "true", true); err == nil {
+	if err := changeAuthRule(server, "CREATE AUTH RULE existing SET CONDITION true"); err == nil {
 		t.Fatal("duplicate auth rule was accepted")
 	}
-	if _, handled, err := server.createAuthRule(false, "existing", true, "true", true); err != nil || !handled {
-		t.Fatalf("CREATE AUTH RULE IF NOT EXISTS: handled=%v err=%v", handled, err)
+	if err := changeAuthRule(server, "CREATE AUTH RULE existing IF NOT EXISTS SET CONDITION true"); err != nil {
+		t.Fatalf("CREATE AUTH RULE IF NOT EXISTS: %v", err)
 	}
-	if _, _, err := server.createAuthRule(false, "new", false, "true", true); err == nil {
+	if err := changeAuthRule(server, "CREATE AUTH RULE new SET CONDITION true"); err == nil {
 		t.Fatal("auth-rule create persistence failure was ignored")
 	}
 	if _, exists := server.authRules["new"]; exists {
 		t.Fatal("failed create left an in-memory auth rule")
 	}
-	if _, handled, err := server.alterAuthRule("missing", true, "SET ENABLED false"); err != nil || !handled {
-		t.Fatalf("ALTER AUTH RULE IF EXISTS: handled=%v err=%v", handled, err)
+	if err := changeAuthRule(server, "ALTER AUTH RULE missing IF EXISTS SET ENABLED false"); err != nil {
+		t.Fatalf("ALTER AUTH RULE IF EXISTS: %v", err)
 	}
 	for _, options := range []string{"", "SET CONDITION unsupported(value)", "SET ENABLED maybe"} {
-		if _, _, err := server.alterAuthRule("existing", false, options); err == nil {
+		if err := changeAuthRule(server, "ALTER AUTH RULE existing "+options); err == nil {
 			t.Errorf("invalid ALTER AUTH RULE options accepted: %q", options)
 		}
 	}
-	if _, _, err := server.alterAuthRule("absent", false, "SET ENABLED false"); err == nil {
+	if err := changeAuthRule(server, "ALTER AUTH RULE absent SET ENABLED false"); err == nil {
 		t.Fatal("ALTER AUTH RULE accepted an unknown name")
 	}
-	if _, _, err := server.alterAuthRule("existing", false, "SET ENABLED false"); err == nil {
+	if err := changeAuthRule(server, "ALTER AUTH RULE existing SET ENABLED false"); err == nil {
 		t.Fatal("auth-rule alter persistence failure was ignored")
 	}
 	if !server.authRules["existing"].Enabled {
 		t.Fatal("failed alter changed enabled state in memory")
 	}
-	if _, handled, err := server.dropAuthRule("absent", true); err != nil || !handled {
-		t.Fatalf("DROP AUTH RULE IF EXISTS: handled=%v err=%v", handled, err)
+	if err := changeAuthRule(server, "DROP AUTH RULE absent IF EXISTS"); err != nil {
+		t.Fatalf("DROP AUTH RULE IF EXISTS: %v", err)
 	}
-	if _, _, err := server.dropAuthRule("absent", false); err == nil {
+	if err := changeAuthRule(server, "DROP AUTH RULE absent"); err == nil {
 		t.Fatal("DROP AUTH RULE accepted an unknown name")
 	}
-	if _, _, err := server.dropAuthRule("existing", false); err == nil {
+	if err := changeAuthRule(server, "DROP AUTH RULE existing"); err == nil {
 		t.Fatal("auth-rule drop persistence failure was ignored")
 	}
 	if _, exists := server.authRules["existing"]; !exists {
 		t.Fatal("failed drop removed the auth rule from memory")
 	}
-	if _, handled, err := server.renameAuthRule("absent", "new", true); err != nil || !handled {
-		t.Fatalf("RENAME AUTH RULE IF EXISTS: handled=%v err=%v", handled, err)
+	if err := changeAuthRule(server, "RENAME AUTH RULE absent IF EXISTS TO new"); err != nil {
+		t.Fatalf("RENAME AUTH RULE IF EXISTS: %v", err)
 	}
-	if _, _, err := server.renameAuthRule("absent", "new", false); err == nil {
+	if err := changeAuthRule(server, "RENAME AUTH RULE absent TO new"); err == nil {
 		t.Fatal("RENAME AUTH RULE accepted an unknown name")
 	}
-	if _, _, err := server.renameAuthRule("existing", "existing", false); err == nil {
+	if err := changeAuthRule(server, "RENAME AUTH RULE existing TO existing"); err == nil {
 		t.Fatal("RENAME AUTH RULE accepted a duplicate target")
 	}
-	if _, _, err := server.renameAuthRule("existing", "new", false); err == nil {
+	if err := changeAuthRule(server, "RENAME AUTH RULE existing TO new"); err == nil {
 		t.Fatal("auth-rule rename persistence failure was ignored")
 	}
 	if _, exists := server.authRules["existing"]; !exists {
@@ -753,12 +705,8 @@ func TestAlterAuthRuleDoesNotParseEnabledClauseInsideStringLiteral(t *testing.T)
 	}
 	condition := `'contains SET ENABLED false inside' = 'contains SET ENABLED false inside'`
 	query := "ALTER AUTH RULE literal SET CONDITION " + condition
-	match := alterAuthRuleRE.FindStringSubmatch(query)
-	if match == nil {
-		t.Fatalf("auth-rule parser rejected valid condition query: %q", query)
-	}
-	if _, handled, err := server.alterAuthRule(match[1], match[2] != "", match[3]); err != nil || !handled {
-		t.Fatalf("ALTER AUTH RULE condition containing clause-like text: handled=%v err=%v", handled, err)
+	if err := changeAuthRule(server, query); err != nil {
+		t.Fatalf("ALTER AUTH RULE condition containing clause-like text: %v", err)
 	}
 	rule := server.authRules["literal"]
 	if !rule.Enabled || rule.Condition != condition || !authRuleMatches(rule, nil) {
@@ -1045,7 +993,7 @@ func TestAuthRulePrivilegeManagementEnforcesEachLifecycleAction(t *testing.T) {
 		}
 	}
 	if _, handled, err := server.executeAdminQueryWithParams(admin, "DENY DROP AUTH RULE ON DBMS TO rule_editor", nil); !handled || err != nil {
-		t.Fatalf("deny DROP AUTH RULE: handled=%v err=%v", handled, err)
+		t.Fatalf("deny DROP AUTH RULE: %v", err)
 	}
 	if err := server.authorizeQuery(editor, "DROP AUTH RULE revenue"); err == nil {
 		t.Fatal("specific DENY did not override AUTH RULE MANAGEMENT")
@@ -1089,7 +1037,7 @@ func TestCreateOrReplaceAuthRuleIsAuthorizedAsAdminCommand(t *testing.T) {
 		t.Fatalf("create rule_editor role: handled=%v err=%v", handled, err)
 	}
 	if _, handled, err := server.executeAdminQueryWithParams(admin, "GRANT CREATE AUTH RULE ON DBMS TO rule_editor", nil); !handled || err != nil {
-		t.Fatalf("grant CREATE AUTH RULE: handled=%v err=%v", handled, err)
+		t.Fatalf("grant CREATE AUTH RULE: %v", err)
 	}
 	if err := server.authorizeQuery(editor, query); err == nil {
 		t.Fatal("CREATE AUTH RULE grant alone authorized OR REPLACE without DROP AUTH RULE")
@@ -1098,16 +1046,16 @@ func TestCreateOrReplaceAuthRuleIsAuthorizedAsAdminCommand(t *testing.T) {
 		t.Fatalf("replacement without DROP AUTH RULE changed existing rule: %#v", rule)
 	}
 	if _, handled, err := server.executeAdminQueryWithParams(admin, "GRANT DROP AUTH RULE ON DBMS TO rule_editor", nil); !handled || err != nil {
-		t.Fatalf("grant DROP AUTH RULE: handled=%v err=%v", handled, err)
+		t.Fatalf("grant DROP AUTH RULE: %v", err)
 	}
 	if _, handled, err := server.executeAdminQueryWithParams(admin, "DENY DROP AUTH RULE ON DBMS TO rule_editor", nil); !handled || err != nil {
-		t.Fatalf("deny DROP AUTH RULE: handled=%v err=%v", handled, err)
+		t.Fatalf("deny DROP AUTH RULE: %v", err)
 	}
 	if err := server.authorizeQuery(editor, query); err == nil {
 		t.Fatal("DENY DROP AUTH RULE did not override CREATE and DROP grants for OR REPLACE")
 	}
 	if _, handled, err := server.executeAdminQueryWithParams(admin, "REVOKE DENY DROP AUTH RULE ON DBMS FROM rule_editor", nil); !handled || err != nil {
-		t.Fatalf("revoke DENY DROP AUTH RULE: handled=%v err=%v", handled, err)
+		t.Fatalf("revoke DENY DROP AUTH RULE: %v", err)
 	}
 	if err := server.authorizeQuery(editor, query); err != nil {
 		t.Fatalf("CREATE and DROP AUTH RULE grants did not authorize OR REPLACE: %v", err)
