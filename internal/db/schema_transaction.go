@@ -38,6 +38,10 @@ func commandText(query string) string {
 // the database executes itself instead of the Cypher engine.
 func IsDatabaseCommand(query string) bool {
 	text := commandText(query)
+	if text == "" { // the engine explains the other commands
+		text, _ = SchemaCommandText(query)
+		return graphTypeCommandRE.MatchString(text)
+	}
 	return schemaCommandRE.MatchString(text) || showCommandRE.MatchString(text)
 }
 
