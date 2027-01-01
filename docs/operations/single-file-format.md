@@ -14,7 +14,7 @@ All integers are big-endian. The file starts with a 16-byte header:
 | ---: | ---: | --- |
 | 0 | 8 | ASCII magic `GQLSFILE` |
 | 8 | 4 | format version `3` |
-| 12 | 4 | flags `0` (reserved; non-zero values are rejected) |
+| 12 | 4 | flags: `0`, or `1` for a file that a cluster writes (other values are rejected) |
 
 The header is followed by zero or more records. Every record has a 17-byte
 header, payload, and 8-byte CRC-64/ECMA trailer. The CRC covers the record
@@ -38,6 +38,10 @@ Record kinds are:
   by the same CRC and `fsync`.
 - `5`: a compacted change-capture snapshot: batch count (`uint32`), followed by
   each batch's LSN (`uint64`), payload length (`uint32`), and opaque payload.
+- `6`: a command of a cluster, only in files with the flag `1`: the number of
+  the command in the common log (`uint64`), followed by the records that it
+  makes, of the kinds `2`, `3`, and `4`. Each has the header of a record and no
+  trailer. All of them are stored, or none.
 
 Creating a database durably creates any missing parent directories from the
 top down, syncing each directory's parent after adding its entry. It then writes
@@ -52,6 +56,11 @@ same commit frame and becomes visible only with the graph commit. Checkpoints
 atomically replace the file with the header, one complete graph snapshot, the
 change-capture snapshot when retained events exist, and the latest value of
 each metadata key in lexical key order.
+
+In a file of a cluster, the metadata `cluster/version` is the number of the last
+command that changed the file, and `cluster/applied` the number up to which its
+content was copied from another server. Only the cluster can change such a file.
+Versions before the flag refuse to open it.
 
 Checkpoint compaction writes to a uniquely created sibling staging file and
 renames it over the database only after the staged image is synced. It never

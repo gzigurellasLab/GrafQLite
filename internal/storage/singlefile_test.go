@@ -868,7 +868,7 @@ func TestSingleFileCorruptionFailsClosed(t *testing.T) {
 
 func TestSingleFileFutureVersionFailsClosed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "future.gqlite")
-	data := singleFileHeader()
+	data := singleFileHeader(0)
 	data[11] = 4
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
