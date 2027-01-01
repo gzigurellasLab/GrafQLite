@@ -68,8 +68,12 @@ func (s *debugStream) send(event map[string]any, limit time.Duration, cancel Can
 	return nil
 }
 
+func endOfStream(reason string) map[string]any {
+	return map[string]any{"type": "EndOfStream", "stopReason": reason}
+}
+
 // end sends the last event.
-func (s *debugStream) end(reason string) {
+func (s *debugStream) end(last map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended {
@@ -78,7 +82,7 @@ func (s *debugStream) end(reason string) {
 	if s.lost != 0 {
 		s.events = append(s.events, map[string]any{"type": "EventsLost", "events": s.lost})
 	}
-	s.events = append(s.events, map[string]any{"type": "EndOfStream", "stopReason": reason})
+	s.events = append(s.events, last)
 	s.ended = true
 	s.wake()
 }
@@ -186,7 +190,9 @@ func canBeLive(q *Query) bool {
 	return true
 }
 
-func isDebugStream(procedure string) bool { return strings.EqualFold(procedure, "debug.event.stream") }
+func isDebugStream(procedure string) bool {
+	return strings.EqualFold(procedure, "debug.event.stream") || strings.EqualFold(procedure, "debug.query.stream")
+}
 
 // rowsOfStream returns the rows of a procedure that opens a stream. If its
 // query is not live, it waits for the end of the stream.
@@ -229,7 +235,7 @@ func (s *debugSession) closeEvents(user, reason string) bool {
 		return false
 	}
 	delete(s.events, user)
-	stream.end(reason)
+	stream.end(endOfStream(reason))
 	return true
 }
 
@@ -243,11 +249,8 @@ func (q *debuggedQuery) tell(events ...map[string]any) error {
 	for _, stream := range q.session.events {
 		streams = append(streams, stream)
 	}
-	limit := goDuration(q.session.config.streamReaderTimeout)
+	limit := q.session.config.readerTimeout()
 	debugSessions.Unlock()
-	if limit == 0 {
-		limit = -1
-	}
 	for _, event := range events {
 		for _, stream := range streams {
 			if err := stream.send(event, limit, q.cancel); err != nil {
