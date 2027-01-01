@@ -64,6 +64,7 @@ type storeBackend interface {
 	CommitTx(uint64, []storage.Mutation) error
 	CheckIntegrity() error
 	Checkpoint() error
+	Checkpoints() storage.Checkpoints
 	Backup(string) error
 	BackupArchive(string) error
 	Close() error
@@ -104,7 +105,6 @@ type DB struct {
 	databaseName      string
 	accessMu          sync.RWMutex
 	readOnly          atomic.Bool
-	checkpoints       checkpointCounter
 	readOnlyInCluster atomic.Bool // the cluster stores it, and not the database
 	constraintsMu     sync.RWMutex
 	constraints       []uniqueConstraint
@@ -453,39 +453,12 @@ func (d *DB) Backup(destination string) error {
 func (d *DB) Checkpoint() error {
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
-	begin := time.Now()
-	if err := d.ds.Checkpoint(); err != nil {
-		return err
-	}
-	d.checkpoints.add(time.Since(begin))
-	return nil
+	return d.ds.Checkpoint()
 }
 
-// Checkpoints counts checkpoints since the database was opened.
-type Checkpoints struct {
-	Number      int
-	Total, Last time.Duration // that they took
-}
-
-type checkpointCounter struct {
-	mu sync.Mutex
-	Checkpoints
-}
-
-func (c *checkpointCounter) add(elapsed time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.Number++
-	c.Total += elapsed
-	c.Last = elapsed
-}
-
-// Checkpoints returns what the checkpoints since the opening were.
-func (d *DB) Checkpoints() Checkpoints {
-	d.checkpoints.mu.Lock()
-	defer d.checkpoints.mu.Unlock()
-	return d.checkpoints.Checkpoints
-}
+// Checkpoints returns what the checkpoints since the opening were, also those
+// that the store has made on its own.
+func (d *DB) Checkpoints() storage.Checkpoints { return d.ds.Checkpoints() }
 
 func (d *DB) transactionID(params cypher.Params) string {
 	if transactionID, ok := params[cypher.DatabaseTransactionIDParam].(string); ok && transactionID != "" {

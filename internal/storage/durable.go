@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/wal"
@@ -38,9 +39,12 @@ type DurableStore struct {
 	newGraph func() *graph.Graph // factory for empty/recovered graphs; defaults to the in-memory engine
 	mu       sync.Mutex          // serializes WAL writes, checkpointing, and close
 	closed   bool
-	oldLog   uint32 // the snapshot contains the segments before this one
-	limits   Limits
-	lock     *os.File
+
+	checkpoints checkpointCounter
+
+	oldLog uint32 // the snapshot contains the segments before this one
+	limits Limits
+	lock   *os.File
 
 	// testAfterWAL is deliberately unexported and nil in production. Tests use
 	// it to inject a process crash after the WAL durability point but before the
@@ -322,8 +326,16 @@ func (ds *DurableStore) Path() string { return ds.dir }
 func (ds *DurableStore) Checkpoint() error {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
-	return ds.checkpointLocked()
+	begin := time.Now()
+	if err := ds.checkpointLocked(); err != nil {
+		return err
+	}
+	ds.checkpoints.add(time.Since(begin))
+	return nil
 }
+
+// Checkpoints returns what the checkpoints since the opening were.
+func (ds *DurableStore) Checkpoints() Checkpoints { return ds.checkpoints.get() }
 
 // Close flushes and closes the WAL writer.
 func (ds *DurableStore) Close() error {

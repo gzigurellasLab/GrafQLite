@@ -52,8 +52,15 @@ type SingleFileStore struct {
 	mu                        sync.Mutex
 	path                      string
 	f                         *os.File
-	end                       int64 // of the last confirmed record
-	unconfirmed               bool  // the file can have more than end bytes, of a refused record
+	end                       int64      // of the last confirmed record
+	snapshotEnd               int64      // of the part that the last checkpoint has written
+	minimumLog                int64      // see checkpointIsDue
+	notBefore                 int64      // the end from which a checkpoint is tried again after an error
+	automatic                 bool       // checkpointIfDueLocked has started one
+	nameUncertain             bool       // after a loss of power, the path can have the file before the last checkpoint
+	checkpointing             sync.Mutex // held during Checkpoint, and taken before mu
+	checkpoints               checkpointCounter
+	unconfirmed               bool // the file can have more than end bytes, of a refused record
 	g                         *graph.Graph
 	lsn                       uint64
 	maxBytes                  int64
@@ -108,7 +115,8 @@ func OpenSingleFileWithOptions(path string, maxBytes, maxMutationPayloadBytes in
 	if err != nil {
 		return nil, err
 	}
-	s := &SingleFileStore{path: path, f: f, maxBytes: maxBytes, maxMutationPayloadBytes: maxMutationPayloadBytes, g: graph.New(), metadata: make(map[string][]byte)}
+	s := &SingleFileStore{path: path, f: f, maxBytes: maxBytes, maxMutationPayloadBytes: maxMutationPayloadBytes, minimumLog: defaultMinimumLog, g: graph.New(), metadata: make(map[string][]byte)}
+	removeStages(path)
 	if err := s.load(); err != nil {
 		_ = s.Close()
 		return nil, err
@@ -167,6 +175,17 @@ func openSingleFileHandle(path string) (*os.File, error) {
 		}
 		return nil, fmt.Errorf("storage: lock single-file database: %w", err)
 	}
+	opened, err := f.Stat()
+	if err == nil {
+		var current os.FileInfo
+		if current, err = os.Stat(path); err == nil && !os.SameFile(opened, current) {
+			err = fmt.Errorf("%w: %s", ErrAlreadyOpen, path) // a checkpoint has just replaced it
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("storage: open single-file database: %w", err)
+	}
 	return f, nil
 }
 
@@ -221,8 +240,13 @@ func (s *SingleFileStore) load() error {
 			return fmt.Errorf("storage: fsync torn single-file truncation: %w", err)
 		}
 	}
-	s.end = goodEnd
+	s.end, s.snapshotEnd = goodEnd, headerSize
+	size := headerSize
 	for _, frame := range frames {
+		size += singleFrameHeader + int64(len(frame.payload)) + singleFrameTrailer
+		if frame.kind == singleSnapshotKind || frame.kind == singleChangeSnapshotKind {
+			s.snapshotEnd = size
+		}
 		switch frame.kind {
 		case singleSnapshotKind:
 			g, err := Unmarshal(frame.payload)
@@ -568,6 +592,7 @@ func (s *SingleFileStore) appendLocked(frame []byte) error {
 	err := s.writeLocked(frame)
 	if err == nil {
 		s.end, s.unconfirmed = s.end+int64(len(frame)), false
+		s.checkpointIfDueLocked()
 		return nil
 	}
 	if rollbackErr := s.truncateLocked(); rollbackErr != nil {
@@ -587,6 +612,12 @@ func (s *SingleFileStore) writeLocked(frame []byte) error {
 	}
 	if err := s.f.Sync(); err != nil {
 		return fmt.Errorf("fsync: %w", err)
+	}
+	if s.nameUncertain {
+		if err := syncDirectory(filepath.Dir(s.path)); err != nil {
+			return fmt.Errorf("fsync parent: %w", err)
+		}
+		s.nameUncertain = false
 	}
 	return nil
 }
@@ -799,14 +830,6 @@ func (s *SingleFileStore) putMetadataLocked(name string, value []byte) error {
 	return nil
 }
 
-// Checkpoint atomically compacts the file to one complete snapshot record and
-// the latest value of every metadata key.
-func (s *SingleFileStore) Checkpoint() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.checkpointLocked()
-}
-
 func (s *SingleFileStore) checkpointLocked() error {
 	return s.installLocked(s.content().encode(s.flags()))
 }
@@ -839,82 +862,6 @@ func (c fileContent) encode(flags uint32) []byte {
 		data = append(data, encodeSingleFrame(singleMetadataKind, c.lsn, encodeSingleMetadata(key, c.metadata[key]))...)
 	}
 	return data
-}
-
-// installLocked replaces the file by another one.
-func (s *SingleFileStore) installLocked(data []byte) error {
-	if int64(len(data)) > s.maxBytes {
-		return fmt.Errorf("storage: single-file checkpoint would be %d bytes; maximum is %d", len(data), s.maxBytes)
-	}
-	tmpFile, tmp, err := createSingleFileStage(s.path)
-	if err != nil {
-		return fmt.Errorf("storage: create single-file checkpoint temp: %w", err)
-	}
-	keepTemp := true
-	defer func() {
-		if keepTemp {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if s.testBeforeCheckpointWrite != nil {
-		if err := s.testBeforeCheckpointWrite(data); err != nil {
-			_ = tmpFile.Close()
-			return fmt.Errorf("storage: write single-file checkpoint: %w", err)
-		}
-	}
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("storage: write single-file checkpoint: %w", err)
-	}
-	if s.testBeforeCheckpointSync != nil {
-		if err := s.testBeforeCheckpointSync(data); err != nil {
-			_ = tmpFile.Close()
-			return fmt.Errorf("storage: fsync single-file checkpoint: %w", err)
-		}
-	}
-	if err := tmpFile.Sync(); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("storage: fsync single-file checkpoint: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("storage: close single-file checkpoint: %w", err)
-	}
-	if err := syscall.Flock(int(s.f.Fd()), syscall.LOCK_UN); err != nil {
-		return fmt.Errorf("storage: unlock single-file checkpoint: %w", err)
-	}
-	if err := s.f.Close(); err != nil {
-		return fmt.Errorf("storage: close single-file before replace: %w", err)
-	}
-	s.f = nil
-	if err := os.Rename(tmp, s.path); err != nil {
-		f, reopenErr := openSingleFileHandle(s.path)
-		if reopenErr == nil {
-			s.f = f
-		}
-		return fmt.Errorf("storage: replace single-file checkpoint: %w", err)
-	}
-	keepTemp = false
-	f, err := openSingleFileHandle(s.path)
-	if err != nil {
-		return fmt.Errorf("storage: reopen single-file checkpoint: %w", err)
-	}
-	s.f, s.end, s.unconfirmed = f, int64(len(data)), false
-	dir, err := os.Open(filepath.Dir(s.path))
-	if err != nil {
-		return fmt.Errorf("storage: open single-file parent: %w", err)
-	}
-	syncErr := dir.Sync()
-	closeErr := dir.Close()
-	if syncErr != nil {
-		return fmt.Errorf("storage: fsync single-file parent: %w", syncErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("storage: close single-file parent: %w", closeErr)
-	}
-	if s.testAfterCheckpointRename != nil {
-		s.testAfterCheckpointRename()
-	}
-	return nil
 }
 
 // CheckIntegrity scans and validates every complete record without mutating
@@ -996,8 +943,7 @@ func (s *SingleFileStore) Backup(destination string) error {
 }
 
 func createSingleFileStage(destination string) (*os.File, string, error) {
-	pattern := "." + filepath.Base(destination) + ".tmp-*"
-	f, err := os.CreateTemp(filepath.Dir(destination), pattern)
+	f, err := os.CreateTemp(filepath.Dir(destination), stagePrefix(destination)+"*")
 	if err != nil {
 		return nil, "", fmt.Errorf("storage: create single-file staging file: %w", err)
 	}
@@ -1144,6 +1090,8 @@ func writeSingleFileRestoreStage(out *os.File, source io.Reader, maxBytes int64,
 
 // Close flushes and releases the single-file ownership lock.
 func (s *SingleFileStore) Close() error {
+	s.checkpointing.Lock() // it would leave a file
+	defer s.checkpointing.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.f == nil {
