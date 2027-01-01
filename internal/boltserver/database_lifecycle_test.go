@@ -222,13 +222,13 @@ func TestDatabaseLifecycleNowaitReturnsBeforeQueuedOperation(t *testing.T) {
 		return &cypher.Result{}, true, nil
 	})
 
-	started := time.Now()
+	// The job before it is blocked, so a command that waits never returns.
 	result, handled, err := server.executeAdminQuery("CREATE DATABASE nowait_queued NOWAIT")
 	if err != nil || !handled {
 		t.Fatalf("CREATE DATABASE NOWAIT = handled %v err %v", handled, err)
 	}
-	if time.Since(started) > 100*time.Millisecond || result == nil || manager.HasDatabase("nowait_queued") {
-		t.Fatalf("NOWAIT did not return before the queued operation: elapsed=%v result=%#v exists=%v", time.Since(started), result, manager.HasDatabase("nowait_queued"))
+	if result == nil || manager.HasDatabase("nowait_queued") {
+		t.Fatalf("NOWAIT did not return before the queued operation: result=%#v exists=%v", result, manager.HasDatabase("nowait_queued"))
 	}
 	close(release)
 	deadline := time.Now().Add(2 * time.Second)
@@ -433,10 +433,10 @@ func TestBoltLifecycleWithoutWaitDefaultsToBackgroundExecution(t *testing.T) {
 		return &cypher.Result{}, true, nil
 	})
 	requester := &connState{connectionID: "bolt-test-connection", serverAddress: "127.0.0.1:7687"}
-	started := time.Now()
+	// The job before it is blocked, so a command that waits never returns.
 	result, handled, err := server.executeAdminQueryWithParams(requester, "CREATE DATABASE default_queued", nil)
-	if err != nil || !handled || result == nil || time.Since(started) > 100*time.Millisecond {
-		t.Fatalf("default lifecycle behavior result=%#v handled=%v err=%v elapsed=%v", result, handled, err, time.Since(started))
+	if err != nil || !handled || result == nil {
+		t.Fatalf("default lifecycle behavior result=%#v handled=%v err=%v", result, handled, err)
 	}
 	status, handled, err := server.executeAdminQuery("SHOW DATABASES")
 	if err != nil || !handled {
