@@ -44,9 +44,10 @@ func newTestAPI(t *testing.T) *testAPI {
 }
 
 type answer struct {
-	status int
-	header http.Header
-	body   string
+	status   int
+	header   http.Header
+	body     string // without the parts that differ each time
+	original string
 }
 
 // these parts of an answer differ each time.
@@ -83,7 +84,7 @@ func (a *testAPI) ask(method, path, body string, headers ...string) answer {
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	got := answer{response.StatusCode, response.Header, string(text)}
+	got := answer{response.StatusCode, response.Header, string(text), string(text)}
 	for _, part := range varying {
 		got.body = part.pattern.ReplaceAllString(got.body, part.with)
 	}

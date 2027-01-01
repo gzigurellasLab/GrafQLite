@@ -164,7 +164,8 @@ func (a *api) query(w http.ResponseWriter, r request) {
 		writeError(w, form.contentType, err)
 		return
 	}
-	fields, err := r.session.run(work.text, work.parameters, map[string]any{"db": r.PathValue("database")})
+	work.options["db"] = r.PathValue("database")
+	fields, err := r.session.run(work.text, work.parameters, work.options)
 	if err != nil {
 		writeError(w, form.contentType, err)
 		return
