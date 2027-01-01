@@ -147,8 +147,14 @@ func (o serveOptions) apply() error {
 	return cypher.SetImportDirectory(o.importDirectory)
 }
 
-// openListener opens the Bolt listener, with TLS if the options have a certificate.
+// openListener opens the Bolt listener, with TLS if the options have a
+// certificate, and the query log.
 func (o serveOptions) openListener(srv *boltserver.Server) (net.Listener, error) {
+	if directory := cypher.LogDirectory(); directory != "" {
+		if err := srv.OpenQueryLog(directory); err != nil {
+			return nil, err
+		}
+	}
 	address := net.JoinHostPort(o.listen, o.port)
 	if o.certFile == "" {
 		return net.Listen("tcp", address)

@@ -276,6 +276,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	if implicitTransaction {
 		cs.startTransaction()
 	}
+	defer s.queryLog.started(cs, s.sessionDatabaseName(cs))()
 	cs.queryProgress = &cypher.QueryProgress{}
 	cs.running = true
 	s.updateConnection(cs)
