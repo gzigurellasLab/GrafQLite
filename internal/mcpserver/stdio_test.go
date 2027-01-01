@@ -236,10 +236,26 @@ func TestBoltMemoryStoresAndFindsMemories(t *testing.T) {
 			t.Errorf("%s: found %d memories; want %d", test.name, got, test.want)
 		}
 	}
-	found := client.mustCallTool("memory_search", map[string]any{"query": "agents"})
-	for _, want := range []string{`"Use MCP for agents"`, `"decision"`, `["mcp"]`} {
-		if !strings.Contains(found, want) {
-			t.Errorf("search result %s does not contain %s", found, want)
+	client.mustCallTool("memory_store", map[string]any{"content": "long tag", "tags": []string{strings.Repeat("è", 101)}})
+	for query, want := range map[string]string{
+		"agents":   `{"content":"Use MCP for agents","issue_id":"","kind":"decision","project_id":"p1","source":"","tags":["mcp"]}`,
+		"long tag": `{"content":"long tag","issue_id":"","kind":"fact","project_id":"","source":"","tags":["` + strings.Repeat("è", 100) + `"]}`,
+	} {
+		var found struct {
+			Memories []map[string]any `json:"memories"`
+		}
+		text := client.mustCallTool("memory_search", map[string]any{"query": query})
+		if err := json.Unmarshal([]byte(text), &found); err != nil || len(found.Memories) != 1 {
+			t.Fatalf("search for %q: %s, %v", query, text, err)
+		}
+		memory := found.Memories[0]
+		if memory["id"] == nil || memory["created_at"] == nil {
+			t.Errorf("no id or time: %s", text)
+		}
+		delete(memory, "id")
+		delete(memory, "created_at")
+		if got, _ := json.Marshal(memory); string(got) != want {
+			t.Errorf("search for %q: %s", query, got)
 		}
 	}
 
