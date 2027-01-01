@@ -46,7 +46,7 @@ A server uses these ports:
 | Port | For | Setting |
 | --- | --- | --- |
 | 7687 | clients | `server.bolt.listen_address` |
-| 7474 | [load balancers](#load-balancers-and-monitoring) | `server.http.listen_address` |
+| 7474 | [load balancers](#load-balancers-and-monitoring), and clients of the [Query API](serving.md#query-api) | `server.http.listen_address` |
 | 6000 | the other servers | `server.cluster.listen_address` |
 | 7000 | the changes of the other servers | `server.cluster.raft.listen_address` |
 | 7688 | transactions that the other servers pass | `server.routing.listen_address` |
@@ -167,7 +167,8 @@ services.
 
 ## Load balancers and monitoring
 
-Each server answers HTTP requests about itself on port 7474. They need a user
+Each server answers HTTP requests about itself on the port of the
+[Query API](serving.md#query-api), 7474. They need a user
 and a password, unless `dbms.security.cluster_status_auth_enabled=false`:
 
 | Request | Status 200 on |
@@ -292,11 +293,11 @@ which says from which servers clients read.
 | `dbms.kubernetes.cluster_domain` | `cluster.local` | the domain in the names of services |
 | `dbms.kubernetes.label_selector` |  | the labels that the services of the servers have, such as app=grafqlite |
 | `dbms.kubernetes.discovery.service_port_name` | `transaction` | the name of the cluster port in the services |
-| `server.http.enabled` | `true` | whether a server of a cluster answers HTTP requests about the cluster, such as those of load balancers |
-| `server.http.listen_address` | `:7474` | the address at which a server of a cluster waits for HTTP requests |
+| `server.http.enabled` | `true` | whether the server answers HTTP requests: those of the Query API, and in a cluster those about the cluster |
+| `server.http.listen_address` | `:7474` | the address at which the server waits for HTTP requests. Its default host is that of --listen |
 | `server.http.advertised_address` | `:7474` | the address for HTTP requests that SHOW SERVERS has |
-| `server.https.enabled` | `false` | whether a server of a cluster answers the same requests over HTTPS |
-| `server.https.listen_address` | `:7473` | the address at which a server of a cluster waits for HTTPS requests |
+| `server.https.enabled` | `false` | whether the server answers the same requests over HTTPS |
+| `server.https.listen_address` | `:7473` | the address at which the server waits for HTTPS requests. Its default host is that of --listen |
 | `server.https.advertised_address` | `:7473` | the address for HTTPS requests that SHOW SERVERS has |
 | `dbms.security.cluster_status_auth_enabled` | `true` | whether the HTTP requests about a cluster need a user and a password |
 | `db.cluster.backup.pull_interval` | `1m` | how often a replica of a database in another cluster looks for newer archives in its folder |
