@@ -3,12 +3,11 @@ package boltserver
 import (
 	"bufio"
 	"io"
-	"regexp"
-	"strings"
 	"time"
 
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/errorcode"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
@@ -158,7 +157,7 @@ func (s *Server) sendFailureWithStatus(w *bufio.Writer, cs *connState, code, mes
 		s.sendIgnored(w)
 		return
 	}
-	message = boltFailureMessage(message)
+	message = errorcode.Message(message)
 	m := map[string]any{"message": message, "code": code}
 	if !cs.version.before(boltVersion{5, 7}) { // which also renamed the code
 		if status != nil {
@@ -199,84 +198,9 @@ func diagnosticRecord(classification string) map[string]any {
 	return record
 }
 
-// packagePrefix is how errors of Go name the package that they come from.
-var packagePrefix = regexp.MustCompile(`^((bolt|cypher|databases|diskstorage|graph|manager|storage|vectordb|wal|wasm): )+`)
-
-// boltFailureMessage returns the message as Neo4j words it.
-func boltFailureMessage(message string) string {
-	return packagePrefix.ReplaceAllString(message, "")
-}
-
-// boltFailureGQLMetadata supplies the Bolt 5.7+ GQL failure envelope. Use
-// specialized statuses where the equivalent Neo4j behavior is known; otherwise
-// retain the original Neo4j error code and use the protocol's generic status.
+// boltFailureGQLMetadata describes an error without a GQL status of its own.
 func boltFailureGQLMetadata(code, message string) map[string]any {
-	const marker = "can't move databases with only one primary:"
-	status := "50N42"
-	description := "error: general processing exception - unexpected error. Unexpected error has occurred. See debug log for details."
-	switch {
-	case code == "Neo.ClientError.Security.Forbidden":
-		status = "42NFF"
-		description = "error: syntax error or access rule violation - permission/access denied. Access denied, see the security logs for details."
-	case code == "Neo.ClientError.Procedure.ProcedureCallFailed" &&
-		(strings.Contains(strings.ToLower(message), "dbms.recreatedatabase") ||
-			strings.Contains(strings.ToLower(message), "could not recreate database") ||
-			strings.Contains(strings.ToLower(message), "failed to recreate the specified database")):
-		status = "52N02"
-	case code == "Neo.ClientError.Statement.SyntaxError" &&
-		strings.Contains(strings.ToLower(message), "type mismatch for parameter") &&
-		(strings.Contains(strings.ToLower(message), "expected node or relationship") ||
-			strings.Contains(strings.ToLower(message), "expected string or list")):
-		status = "22G03"
-		description = "error: data exception - invalid value type"
-	case code == "Neo.ClientError.Statement.SyntaxError" &&
-		strings.Contains(strings.ToLower(message), "type mismatch: expected boolean, float, integer") &&
-		strings.Contains(strings.ToLower(message), "list<any>") &&
-		strings.Contains(strings.ToLower(message), "but was list<"):
-		status = "22G03"
-		description = "error: data exception - invalid value type"
-	case code == "Neo.ClientError.Statement.SyntaxError":
-		messageLower := strings.ToLower(message)
-		if strings.Contains(messageLower, "cannot parse date ") ||
-			strings.Contains(messageLower, "cannot parse datetime ") ||
-			strings.Contains(messageLower, "cannot parse localdatetime ") ||
-			strings.Contains(messageLower, "cannot parse localtime ") ||
-			strings.Contains(messageLower, "cannot parse time ") {
-			status = "22007"
-			description = "error: data exception - invalid date, time, or datetime format"
-		} else {
-			status = "42001"
-			description = "error: syntax error or access rule violation - invalid syntax"
-		}
-	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(strings.ToLower(message), "invalid value for duration, will cause overflow"):
-		status = "22015"
-		description = "error: data exception - interval field overflow"
-	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(strings.ToLower(message), "format() period-of-day field supports"):
-		status = "42001"
-		description = "error: syntax error or access rule violation - invalid syntax"
-	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(strings.ToLower(message), "format() pattern contains unsupported field"):
-		status = "42001"
-		description = "error: syntax error or access rule violation - invalid syntax"
-	case code == "Neo.ClientError.Statement.ArgumentError" &&
-		(strings.Contains(strings.ToLower(message), "unsupported format() day-of-week field") ||
-			strings.Contains(strings.ToLower(message), "unsupported format() localized day-of-week field") ||
-			(strings.Contains(strings.ToLower(message), "format() field ") &&
-				strings.Contains(strings.ToLower(message), " exceeds pad width"))):
-		status = "42001"
-		description = "error: syntax error or access rule violation - invalid syntax"
-	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(strings.ToLower(message), `format() pattern field "zzzzz"`):
-		status = "42001"
-		description = "error: syntax error or access rule violation - invalid syntax"
-	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(strings.ToLower(message), "format()") && strings.Contains(strings.ToLower(message), "unquoted reserved character"):
-		status = "42001"
-		description = "error: syntax error or access rule violation - invalid syntax"
-	case code == "Neo.ClientError.Statement.ArgumentError" && strings.Contains(strings.ToLower(message), marker):
-		index := strings.Index(strings.ToLower(message), marker)
-		reason := strings.TrimSpace(message[index:])
-		status = "51N41"
-		description = "error: system configuration or operation exception - admin operation failed. " +
-			"Server or database admin operation not possible. Reason: " + reason
-	}
+	status, description := errorcode.Status(code, message)
 	return map[string]any{
 		"neo4j_code":        code,
 		"gql_status":        status,
