@@ -113,9 +113,11 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 		RecordQueryProgress(ctx.params, "relationshipsDeleted", 1)
 	}
 	for id := range nodeSet {
-		if node := g.Node(id); node == nil || node.Deleted && !c.Detach {
+		node := g.Node(id)
+		if node == nil || node.Deleted && !c.Detach {
 			continue
 		}
+		counted := node.Deleted // by a DELETE that left its relationships
 		if err := checkNodeDelete(ctx.params, g, id, c.Detach); err != nil {
 			return err
 		}
@@ -127,7 +129,9 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 			return err
 		}
 		ctx.recordDBHits(1)
-		RecordQueryProgress(ctx.params, "nodesDeleted", 1)
+		if !counted {
+			RecordQueryProgress(ctx.params, "nodesDeleted", 1)
+		}
 	}
 	return nil
 }
