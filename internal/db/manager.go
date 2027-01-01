@@ -194,14 +194,8 @@ func OpenManager(root string) (*Manager, error) {
 	}
 	m := &Manager{root: root, dbs: make(map[string]*DB), defaultName: defaultName, aliases: aliases, remoteAliases: remoteAliases, composites: composites, compositeAliases: compositeAliases, compositeAliasProperties: compositeAliasProperties, offline: offline, defaultLanguages: defaultLanguages, databaseOptions: databaseOptions, lifecycleStatuses: lifecycleStatuses}
 	for name := range remoteAliases {
-		if strings.Contains(name, ".") {
-			composite := strings.SplitN(name, ".", 2)[0]
-			if !composites[composite] {
-				return nil, fmt.Errorf("remote alias %q refers to missing composite database %q", name, composite)
-			}
-			if _, conflict := compositeAliases[name]; conflict {
-				return nil, fmt.Errorf("remote alias %q conflicts with a local composite alias", name)
-			}
+		if _, conflict := compositeAliases[name]; conflict {
+			return nil, fmt.Errorf("remote alias %q conflicts with a local composite alias", name)
 		}
 	}
 	entries, err := os.ReadDir(root)
@@ -285,7 +279,7 @@ func OpenManager(root string) (*Manager, error) {
 			_ = m.Close()
 			return nil, fmt.Errorf("remote alias %q conflicts with a database", name)
 		}
-		if !strings.Contains(name, ".") && m.composites[name] {
+		if m.composites[name] {
 			_ = m.Close()
 			return nil, fmt.Errorf("remote alias %q conflicts with a composite database", name)
 		}
@@ -473,8 +467,8 @@ func (m *Manager) foldNameLocked(name string) string {
 			return known
 		}
 		// Only the first part of a new composite alias can exist.
-		if composite, constituent, ok := strings.Cut(name, "."); ok && strings.EqualFold(known, composite) {
-			lower = known + "." + strings.ToLower(constituent)
+		if at := len(known); at < len(name) && name[at] == '.' && strings.EqualFold(known, name[:at]) {
+			lower = known + strings.ToLower(name[at:])
 		}
 	}
 	for known := range m.aliases {
@@ -529,10 +523,57 @@ func (m *Manager) resolveNameLocked(name string) string {
 	if target, ok := m.compositeAliases[name]; ok {
 		return target
 	}
-	if dot := strings.IndexByte(name, '.'); dot > 0 && m.composites[name[:dot]] {
+	if m.compositeOfLocked(name) != "" {
 		return m.compositeAliases[name]
 	}
 	return name
+}
+
+// compositeOfLocked returns the composite database that a name with dots names
+// a constituent of. Without such a database the dots are part of the name.
+func (m *Manager) compositeOfLocked(name string) string {
+	for at := range len(name) {
+		if name[at] == '.' && m.composites[name[:at]] {
+			return name[:at]
+		}
+	}
+	return ""
+}
+
+func validateAliasName(name string) error {
+	if name == "" || strings.HasSuffix(name, ".") {
+		return fmt.Errorf("invalid database alias name %q", name)
+	}
+	return nil
+}
+
+// checkAmbiguousNameLocked refuses a new database if a name could then mean a
+// constituent of a composite database and something else.
+func (m *Manager) checkAmbiguousNameLocked(name string, composite bool) error {
+	other := m.compositeOfLocked(name)
+	if composite && other == "" {
+		names := m.namesLocked()
+		for alias := range m.aliases {
+			names = append(names, alias)
+		}
+		for alias := range m.remoteAliases {
+			names = append(names, alias)
+		}
+		for known := range m.composites {
+			names = append(names, known)
+		}
+		sort.Strings(names)
+		for _, known := range names {
+			if strings.HasPrefix(known, name+".") {
+				other = known
+				break
+			}
+		}
+	}
+	if other == "" {
+		return nil
+	}
+	return fmt.Errorf("Cannot create database '%s' because another database '%s' exists with an ambiguous name.", name, other)
 }
 
 // CreateComposite registers a local composite database. Its constituents are
@@ -552,6 +593,9 @@ func (m *Manager) CreateComposite(name string) error {
 	}
 	if _, ok := m.offline[name]; ok {
 		return fmt.Errorf("database %q already exists", name)
+	}
+	if err := m.checkAmbiguousNameLocked(name, true); err != nil {
+		return err
 	}
 	m.composites[name] = true
 	if err := m.persistCompositesLocked(); err != nil {
@@ -647,14 +691,14 @@ func (m *Manager) CreateCompositeAliasWithProperties(alias, target string, prope
 	if err := validateDatabaseName(target); err != nil {
 		return err
 	}
-	parts := strings.Split(alias, ".")
-	if len(parts) != 2 || validateDatabaseName(parts[0]) != nil || validateDatabaseName(parts[1]) != nil {
-		return fmt.Errorf("composite alias must be composite.constituent")
+	if err := validateAliasName(alias); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.composites[parts[0]] {
-		return fmt.Errorf("composite database %q does not exist", parts[0])
+	if m.compositeOfLocked(alias) == "" {
+		composite, _, _ := strings.Cut(alias, ".")
+		return fmt.Errorf("composite database %q does not exist", composite)
 	}
 	if _, exists := m.remoteAliases[alias]; exists {
 		return fmt.Errorf("database alias %q already exists", alias)
@@ -1292,9 +1336,12 @@ func (m *Manager) IsCompositeDatabase(name string) bool {
 }
 
 func (m *Manager) withGraphNames(name string, params cypher.Params) cypher.Params {
-	composite := strings.SplitN(name, ".", 2)[0]
 	m.mu.RLock()
-	isComposite := m.composites[composite]
+	composite := name
+	if !m.composites[name] {
+		composite = m.compositeOfLocked(name)
+	}
+	isComposite := composite != ""
 	names := make([]string, 0)
 	properties := make(map[string]any)
 	if isComposite {
@@ -1542,10 +1589,13 @@ func (m *Manager) CreateAlias(alias, target string) error {
 // CreateAliasWithProperties creates a local alias and persists its metadata.
 func (m *Manager) CreateAliasWithProperties(alias, target string, properties map[string]any) error {
 	alias, target = m.FoldName(alias), m.FoldName(target)
-	if strings.Contains(alias, ".") {
+	m.mu.RLock()
+	composite := m.compositeOfLocked(alias)
+	m.mu.RUnlock()
+	if composite != "" {
 		return m.CreateCompositeAliasWithProperties(alias, target, properties)
 	}
-	if err := validateDatabaseName(alias); err != nil {
+	if err := validateAliasName(alias); err != nil {
 		return err
 	}
 	if err := validateDatabaseName(target); err != nil {
@@ -1561,6 +1611,9 @@ func (m *Manager) CreateAliasWithProperties(alias, target string, properties map
 	}
 	if _, ok := m.dbs[alias]; ok {
 		return fmt.Errorf("database alias %q conflicts with a database", alias)
+	}
+	if m.composites[alias] {
+		return fmt.Errorf("database alias %q conflicts with a composite database", alias)
 	}
 	if existing, ok := m.aliases[alias]; ok {
 		if existing == target {
@@ -1592,26 +1645,17 @@ func (m *Manager) CreateOrReplaceAliasWithProperties(alias, target string, prope
 	if err := validateDatabaseName(target); err != nil {
 		return err
 	}
-	qualified := strings.Contains(alias, ".")
-	if qualified {
-		parts := strings.Split(alias, ".")
-		if len(parts) != 2 || validateDatabaseName(parts[0]) != nil || validateDatabaseName(parts[1]) != nil {
-			return fmt.Errorf("composite alias must be composite.constituent")
-		}
-	} else if err := validateDatabaseName(alias); err != nil {
+	if err := validateAliasName(alias); err != nil {
 		return err
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	qualified := m.compositeOfLocked(alias) != ""
 	if _, ok := m.dbs[target]; !ok {
 		return fmt.Errorf("database %q does not exist", target)
 	}
-	if qualified {
-		if composite := strings.SplitN(alias, ".", 2)[0]; !m.composites[composite] {
-			return fmt.Errorf("composite database %q does not exist", composite)
-		}
-	} else {
+	if !qualified {
 		if _, exists := m.dbs[alias]; exists {
 			return fmt.Errorf("database alias %q conflicts with a database", alias)
 		}
@@ -1791,11 +1835,7 @@ func (m *Manager) AlterAlias(alias string, target, uri, username *string, passwo
 		stored := m.foldNameLocked(*target)
 		target = &stored
 	}
-	if strings.Contains(alias, ".") {
-		current, ok := m.compositeAliases[alias]
-		if !ok {
-			return fmt.Errorf("database alias %q does not exist", alias)
-		}
+	if current, ok := m.compositeAliases[alias]; ok {
 		if target != nil {
 			if err := validateDatabaseName(*target); err != nil {
 				return err
@@ -1875,10 +1915,7 @@ func (m *Manager) DropAlias(alias string) error {
 		m.remoteAliases = next
 		return nil
 	}
-	if strings.Contains(alias, ".") {
-		if _, ok := m.compositeAliases[alias]; !ok {
-			return fmt.Errorf("database alias %q does not exist", alias)
-		}
+	if _, ok := m.compositeAliases[alias]; ok {
 		old := m.compositeAliases
 		oldProperties := m.compositeAliasProperties
 		next := make(map[string]string, len(old)-1)
@@ -2301,6 +2338,9 @@ func (m *Manager) Create(name string) error {
 	defer m.mu.Unlock()
 	if _, ok := m.dbs[name]; ok || m.offline[name] {
 		return fmt.Errorf("database %q already exists", name)
+	}
+	if err := m.checkAmbiguousNameLocked(name, false); err != nil {
+		return err
 	}
 	path, exists, err := m.managedDatabasePath(name)
 	if err != nil {

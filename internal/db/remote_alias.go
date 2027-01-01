@@ -31,8 +31,6 @@ const (
 	remoteAliasKeyFile = "remote-aliases.key"
 )
 
-var remoteAliasPartRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
 // remoteAlias stores credentials in memory only. The catalog persists the
 // password as AES-GCM ciphertext under a manager-local, mode-0600 key file.
 type remoteAlias struct {
@@ -357,7 +355,7 @@ func stripRemoteUseClause(query string) string {
 }
 
 func validateRemoteAlias(alias, database, uri string) error {
-	if err := validateRemoteAliasName(alias); err != nil {
+	if err := validateAliasName(alias); err != nil {
 		return err
 	}
 	if err := validateDatabaseName(database); err != nil {
@@ -373,19 +371,6 @@ func validateRemoteAlias(alias, database, uri string) error {
 	default:
 		return fmt.Errorf("unsupported remote alias URI scheme %q", parsed.Scheme)
 	}
-}
-
-func validateRemoteAliasName(alias string) error {
-	parts := strings.Split(alias, ".")
-	if len(parts) < 1 || len(parts) > 2 {
-		return fmt.Errorf("remote alias must be a simple or composite.constituent name")
-	}
-	for _, part := range parts {
-		if err := validateDatabaseName(part); err != nil || !remoteAliasPartRE.MatchString(part) {
-			return fmt.Errorf("invalid remote alias name %q", alias)
-		}
-	}
-	return nil
 }
 
 // CreateRemoteAlias registers an executable alias to a database on a Bolt
@@ -415,15 +400,13 @@ func (m *Manager) CreateRemoteAliasWithOptions(alias, database, uri, username, p
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !strings.Contains(alias, ".") {
+	if m.compositeOfLocked(alias) == "" {
 		if m.composites[alias] {
 			return fmt.Errorf("database alias %q conflicts with a composite database", alias)
 		}
 		if _, exists := m.dbs[alias]; exists {
 			return fmt.Errorf("database alias %q conflicts with a database", alias)
 		}
-	} else if composite := strings.SplitN(alias, ".", 2)[0]; !m.composites[composite] {
-		return fmt.Errorf("composite database %q does not exist", composite)
 	}
 	if _, exists := m.aliases[alias]; exists {
 		return fmt.Errorf("database alias %q already exists", alias)
@@ -460,21 +443,9 @@ func (m *Manager) CreateOrReplaceRemoteAliasWithOptions(alias, database, uri, us
 	if defaultLanguage != "" && defaultLanguage != "5" && defaultLanguage != "25" {
 		return fmt.Errorf("remote alias default language must be CYPHER 5 or CYPHER 25")
 	}
-	qualified := strings.Contains(alias, ".")
-	if qualified {
-		parts := strings.Split(alias, ".")
-		if len(parts) != 2 || validateDatabaseName(parts[0]) != nil || validateDatabaseName(parts[1]) != nil {
-			return fmt.Errorf("composite alias must be composite.constituent")
-		}
-	}
-
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if qualified {
-		if composite := strings.SplitN(alias, ".", 2)[0]; !m.composites[composite] {
-			return fmt.Errorf("composite database %q does not exist", composite)
-		}
-	} else {
+	if m.compositeOfLocked(alias) == "" {
 		if _, exists := m.dbs[alias]; exists {
 			return fmt.Errorf("database alias %q conflicts with a database", alias)
 		}
