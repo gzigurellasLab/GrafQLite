@@ -177,6 +177,8 @@ one line: a line break in a query is `\n`.
 | `db.logs.query.threshold` | `0s` | how long a query takes at least to be logged with `INFO` |
 | `db.logs.query.parameter_logging_enabled` | `true` | whether entries have the parameters |
 | `db.logs.query.max_parameter_length` | `2147483647` | the characters of a parameter that an entry has |
+| `db.logs.query.transaction.enabled` | `OFF` | the same for the start and the end of transactions |
+| `db.logs.query.transaction.threshold` | `0s` | how long a transaction takes at least to be logged with `INFO` |
 | `db.logs.query.obfuscate_errors` | `false` | whether error messages are `******` |
 | `db.logs.query.obfuscate_literals` | `false` | whether the texts, numbers and other literals of queries are `******`, here and in `SHOW TRANSACTIONS` |
 
