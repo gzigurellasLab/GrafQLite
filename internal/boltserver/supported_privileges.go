@@ -188,7 +188,7 @@ var neo4j526PrivilegeDescriptions = map[string]string{
 	"set label\x00label\x00graph":                    "allows setting the specified node labels using the SET clause",
 	"set password\x00\x00dbms":                       "enables the specified roles to modify users' passwords and whether those passwords must be changed upon first login",
 	"set property\x00property\x00graph":              "allows setting and removing properties on nodes and relationships",
-	"set user home database\x00\x00dbms":             "enables the specified roles to modify users' home database",
+	"set home database\x00\x00dbms":                  "enables the specified roles to modify users' home database",
 	"set user status\x00\x00dbms":                    "enables the specified roles to modify the account status of users",
 	"show alias\x00\x00dbms":                         "enables the specified roles to list aliases",
 	"show auth rule\x00\x00dbms":                     "enables the specified roles to list auth rules",
@@ -301,11 +301,9 @@ func showSupportedPrivileges() *cypher.Result {
 
 	// GrafQLite-specific administration and metadata operations remain visible
 	// as explicit extensions rather than being confused with Neo4j 5.26 rows.
-	add("database", "", nil, "SET DATABASE DEFAULT LANGUAGE", "SET DATABASE ACCESS", "ALTER DATABASE", "ALTER COMPOSITE DATABASE", "CREATE NEW LABEL", "CREATE NEW TYPE", "CREATE NEW NAME", "CREATE NEW PROPERTY NAME", "CREATE INDEX", "DROP INDEX", "SHOW INDEX", "CREATE CONSTRAINT", "DROP CONSTRAINT", "SHOW CONSTRAINT")
-	add("database", "username", nil, "SHOW TRANSACTION", "TERMINATE TRANSACTION")
-	add("dbms", "", nil, "CREATE SERVER", "ENABLE SERVER", "ALTER SERVER", "DROP SERVER", "RENAME SERVER", "REALLOCATE DATABASE", "DEALLOCATE DATABASE", "SHOW DATABASE", "SHOW SETTING", "SHOW SECRETS", "SECRETS MANAGEMENT", "WRITE SECRETS")
+	add("database", "", nil, "SET DATABASE DEFAULT LANGUAGE", "SET DATABASE ACCESS", "ALTER DATABASE", "ALTER COMPOSITE DATABASE")
+	add("dbms", "", nil, "CREATE SERVER", "ENABLE SERVER", "ALTER SERVER", "DROP SERVER", "RENAME SERVER", "REALLOCATE DATABASE", "DEALLOCATE DATABASE", "SHOW DATABASE", "SHOW SECRETS", "SECRETS MANAGEMENT", "WRITE SECRETS")
 	add("dbms", "secret", nil, "READ SECRETS")
-	add("dbms", "", nil, "SET PASSWORDS", "SET USER HOME DATABASE")
 
 	sort.Slice(definitions, func(i, j int) bool {
 		left, right := definitions[i], definitions[j]
