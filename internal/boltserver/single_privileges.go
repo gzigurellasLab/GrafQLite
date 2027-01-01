@@ -51,6 +51,11 @@ func singlePrivileges(privilege Privilege) []Privilege {
 		if names, ok := strings.CutPrefix(privilege.Action, prefix); ok {
 			split(func(Privilege) []string { return splitPrivilegeNames(names) },
 				func(p *Privilege, name string) { p.Action = prefix + name })
+			for index := range result {
+				for _, name := range splitPrivilegeNames(strings.TrimPrefix(result[index].Action, prefix)) {
+					result[index].Action = prefix + quotedPattern(name)
+				}
+			}
 		}
 	}
 	return result

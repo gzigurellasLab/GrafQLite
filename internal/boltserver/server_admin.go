@@ -19,7 +19,10 @@ import (
 	"time"
 )
 
-var privilegePlainNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var (
+	privilegePlainNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	plainPatternRE       = regexp.MustCompile(`^(?:[*?]+|[*?]*[A-Za-z_][A-Za-z0-9_*?]*)$`)
+)
 var privilegeRightPropertyComparisonRE = regexp.MustCompile(`(?is)^(.+?)\s*(<=|>=|<>|=|<|>)\s*((?:[A-Za-z_][A-Za-z0-9_]*|` + "`[^`]+`" + `)\s*\.\s*(?:[A-Za-z_][A-Za-z0-9_]*|` + "`[^`]+`" + `))\s*$`)
 
 func canonicalizePrivilegePredicate(predicate string) string {
@@ -2418,7 +2421,11 @@ func privilegeCommandParts(role string, privilege Privilege) (immutable, text, t
 	}
 	if privilege.Action == "SHOW SETTING" {
 		if len(privilege.Elements) > 0 {
-			command += " " + strings.Join(privilege.Elements, ", ")
+			patterns := make([]string, len(privilege.Elements))
+			for i, pattern := range privilege.Elements {
+				patterns[i] = quotedPattern(pattern)
+			}
+			command += " " + strings.Join(patterns, ", ")
 		}
 	} else if privilege.Action == "SET LABEL" || privilege.Action == "REMOVE LABEL" {
 		if len(privilege.Properties) > 0 {
@@ -2486,6 +2493,21 @@ func privilegeCommandParts(role string, privilege Privilege) (immutable, text, t
 		target = quotedName(role)
 	}
 	return immutable, command, target
+}
+
+// quotedPattern writes a pattern for procedures, functions or settings as a
+// command has it: the parts between dots are in backticks where needed.
+func quotedPattern(pattern string) string {
+	parts := strings.Split(pattern, ".")
+	for i, part := range parts {
+		if part == "" {
+			return "`" + strings.ReplaceAll(pattern, "`", "``") + "`"
+		}
+		if !plainPatternRE.MatchString(part) {
+			parts[i] = "`" + strings.ReplaceAll(part, "`", "``") + "`"
+		}
+	}
+	return strings.Join(parts, ".")
 }
 
 func renderPrivilegeNames(names []string) string {
