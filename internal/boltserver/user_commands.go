@@ -107,6 +107,11 @@ func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Param
 				"The auth provider is not defined.", text, "note: successful completion - undefined auth provider. "+text))
 		}
 	}
+	if len(change.auth) > 0 && !s.needsLocalUser() {
+		change.notifications = append(change.notifications, administrationNotification("WARNING", "01N71", "Neo.ClientNotification.Security.ExternalAuthNotEnabled", "SECURITY",
+			"External auth for user is not enabled.", "Use setting `dbms.security.require_local_user` to enable external auth.",
+			"warn: external auth disabled. Use the setting 'dbms.security.require_local_user' to enable external auth."))
+	}
 	removed, err := command.RemovedAuth(params)
 	if err != nil {
 		return nil, err
