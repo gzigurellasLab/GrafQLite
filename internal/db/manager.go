@@ -1043,6 +1043,13 @@ func unionParts(selected string, query *cypher.Query, params cypher.Params, opti
 // executeRoutedUnion runs the parts, each with the access that the user has to
 // its database.
 func (m *Manager) executeRoutedUnion(selected string, query *cypher.Query, parts []UnionPart, params cypher.Params) (*cypher.Result, error) {
+	return executeUnionParts(query, parts, params, func(part UnionPart, params cypher.Params) (*cypher.Result, error) {
+		return m.QueryParams(selected, part.Source, params)
+	})
+}
+
+// executeUnionParts executes each part with execute and joins the results.
+func executeUnionParts(query *cypher.Query, parts []UnionPart, params cypher.Params, execute func(UnionPart, cypher.Params) (*cypher.Result, error)) (*cypher.Result, error) {
 	authorize, _ := params[cypher.RoutedDatabaseAuthorizerParam].(cypher.RoutedDatabaseAuthorizer)
 	var run func(*cypher.Query) (*cypher.Result, error)
 	run = func(query *cypher.Query) (left *cypher.Result, err error) {
@@ -1056,7 +1063,7 @@ func (m *Manager) executeRoutedUnion(selected string, query *cypher.Query, parts
 					return nil, err
 				}
 			}
-			left, err = m.QueryParams(selected, part.Source, own)
+			left, err = execute(part, own)
 		}
 		if err != nil || query.Union == nil {
 			return left, err
@@ -1390,6 +1397,10 @@ func (m *Manager) withGraphNames(name string, params cypher.Params) cypher.Param
 // query parameters. Protocol adapters use it when executing against a pinned
 // local transaction graph instead of calling Manager.QueryParams directly.
 func (m *Manager) WithSubqueryRouter(params cypher.Params) cypher.Params {
+	return m.withSubqueryRouter(params, m.executeRoutedSubquery)
+}
+
+func (m *Manager) withSubqueryRouter(params cypher.Params, routedSubquery cypher.SubqueryRouter) cypher.Params {
 	copyParams := make(cypher.Params, len(params)+3)
 	for key, value := range params {
 		copyParams[key] = value
@@ -1401,7 +1412,6 @@ func (m *Manager) WithSubqueryRouter(params cypher.Params) cypher.Params {
 		return m.CanonicalName(name)
 	})
 	authorize, _ := params[cypher.RoutedDatabaseAuthorizerParam].(cypher.RoutedDatabaseAuthorizer)
-	routedSubquery := cypher.SubqueryRouter(m.executeRoutedSubquery)
 	if authorize != nil {
 		copyParams[cypher.SubqueryRouterParam] = cypher.SubqueryRouter(func(database string, query *cypher.Query, source string, routedParams cypher.Params, input map[string]any) (*cypher.Result, error) {
 			authorizedParams, err := authorize(database, query, source, routedParams)

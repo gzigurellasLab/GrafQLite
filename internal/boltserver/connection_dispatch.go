@@ -730,8 +730,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 			return true
 		}
-		d, err := s.selectedDB(cs)
-		if err != nil {
+		if err := s.beginOnGraph(cs); err != nil {
 			cs.txMetadata = nil
 			if restoreIdentity != nil {
 				restoreIdentity()
@@ -739,7 +738,6 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.sendError(w, cs, err)
 			return true
 		}
-		cs.txn, cs.txnDatabase = d.BeginWorking(cs.transactionID()), cs.database
 		cs.txOpen.Store(true)
 		cs.terminated.Store(false)
 		cs.clearResults()
@@ -800,32 +798,16 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			s.updateConnection(cs)
 		}
 		if cs.txn != nil {
-			name := cs.txnDatabase
-			d, err := s.databaseNamed(name)
-			if err != nil {
-				cs.txn = nil
-				cs.closeTransaction()
-				cs.txMetadata = nil
-				s.clearBoltImpersonation(cs)
-				s.updateConnection(cs)
-				s.sendError(w, cs, err)
-				return true
-			}
-			if err := d.CommitWorking(cs.txn); err != nil {
-				cs.txn = nil
-				cs.closeTransaction()
-				cs.txMetadata = nil
-				s.clearBoltImpersonation(cs)
-				s.updateConnection(cs)
-				s.sendError(w, cs, err)
-				return true
-			}
-			cs.txn = nil
+			name, err := s.commitOnGraph(cs)
 			cs.closeTransaction()
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
 			s.updateConnection(cs)
-			if s.manager != nil {
+			if err != nil {
+				s.sendError(w, cs, err)
+				return true
+			}
+			if s.manager != nil && name != "" {
 				if err := s.manager.SyncSecondaryReplicas(name); err != nil {
 					s.sendFailure(w, cs, boltErrorCode(err), fmt.Sprintf("primary transaction committed but secondary replication failed: %v", err))
 					return true

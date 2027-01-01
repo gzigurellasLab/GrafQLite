@@ -194,10 +194,15 @@ func CheckWorkingQuery(query *cypher.Query) error {
 // transaction has changed and what others have committed until now. It adds to
 // params what belongs to the transaction.
 func (d *DB) RunWorking(txn *WorkingTxn, query *cypher.Query, src string, params cypher.Params) (*cypher.Result, error) {
-	return d.collectStatistics(src, params, func() (*cypher.Result, error) { return d.runWorking(txn, query, src, params) })
+	return d.collectStatistics(src, params, func() (*cypher.Result, error) { return d.runWorking(txn, query, src, params, nil) })
 }
 
-func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params cypher.Params) (*cypher.Result, error) {
+// runWorking is RunWorking for a query that can start with rows.
+func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params cypher.Params, rows []map[string]any) (*cypher.Result, error) {
+	execute := func() (*cypher.Result, error) { return cypher.ExecParams(txn.Work, query, params) }
+	if rows != nil {
+		execute = func() (*cypher.Result, error) { return cypher.ExecParamsFromRows(txn.Work, query, params, rows) }
+	}
 	params[cypher.QueryStatisticsParam] = &d.queryStatistics
 	params[cypher.TransactionTimeParam] = txn.StartedAt
 	params[cypher.DatabaseTransactionIDParam] = txn.transactionID
@@ -230,7 +235,7 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 			params[cypher.QueryProgressParam] = attempt
 		}
 		start := txn.Work.Checkpoint()
-		result, err := cypher.ExecParams(txn.Work, query, params)
+		result, err := execute()
 		if err != nil {
 			return result, err
 		}

@@ -323,10 +323,11 @@ type connState struct {
 	queryCancel        atomic.Pointer[queryCancellation]
 	inbox              *inbox
 	txMetadata         map[string]any
-	txn                *db.WorkingTxn    // non-nil while inside BEGIN..COMMIT/ROLLBACK
-	txnDatabase        string            // the database of txn; a transaction on system can have one
-	adminTxn           *adminTransaction // non-nil on system, or after an administration command
-	usedGraph          bool              // the transaction executed a query on a graph
+	txn                *db.WorkingTxn           // non-nil while inside BEGIN..COMMIT/ROLLBACK
+	txnDatabase        string                   // the database of txn; a transaction on system can have one
+	composite          *db.CompositeTransaction // has txn as its Root, on a composite database
+	adminTxn           *adminTransaction        // non-nil on system, or after an administration command
+	usedGraph          bool                     // the transaction executed a query on a graph
 	remoteTxn          db.RemoteTransaction
 	remoteTxCancel     atomic.Pointer[remoteTransactionHandle]
 	txOpen             atomic.Bool // transaction lifecycle visible to the admin registry
@@ -409,6 +410,9 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		}
 		if err := db.CheckWorkingQuery(q); err != nil {
 			return nil, err
+		}
+		if cs.composite != nil {
+			return cs.composite.Query(q, query, s.withRoutedDatabaseAuthorization(cs, params))
 		}
 		name, hasUse, err := cypher.ResolveUseDatabase(q, params)
 		if err != nil {

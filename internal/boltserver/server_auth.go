@@ -2709,7 +2709,11 @@ func (s *Server) authorizationGraphSnapshot(cs *connState, q *cypher.Query, para
 	if !ok || d == nil {
 		return nil, false
 	}
-	if cs != nil && cs.txn != nil && cs.txn.Work != nil {
+	if cs != nil && cs.composite != nil {
+		if working := cs.composite.Working(d); working != nil {
+			return graph.Clone(working), true
+		}
+	} else if cs != nil && cs.txn != nil && cs.txn.Work != nil {
 		if own, err := s.selectedDB(cs); err == nil && own == d {
 			return graph.Clone(cs.txn.Work), true
 		}
