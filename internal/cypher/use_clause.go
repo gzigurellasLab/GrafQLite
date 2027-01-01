@@ -16,6 +16,7 @@ func (p *parser) parseUse() (UseClause, error) {
 	default:
 		return UseClause{}, p.wrongInput("an identifier", "'('", "'GRAPH'")
 	}
+	p.afterUse = p.pos + 1
 	graph, err := p.parsePostfix()
 	return UseClause{Graph: graph}, err
 }

@@ -215,7 +215,7 @@ func (p *parser) parseYield(c *CallClause) error {
 func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause bool) ([]Clause, error) {
 	at := p.sourceOffset(p.pos)
 	start := tokenStart(p.peek())
-	clauses, err := p.parseClauses()
+	clauses, err := p.parseUnionPart(hasScopeClause)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 		return nil, p.wrongClause(true, false)
 	}
 	if !p.atKw("union") {
-		return clauses, nil
+		return p.joinClauses(clauses), nil
 	}
 	if err := p.checkNextInSubquery(at, clauses, hasScopeClause); err != nil {
 		return nil, err
@@ -237,15 +237,15 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 	first := &Query{}
 	last := first
 	startUnion := func(clauses []Clause) {
-		first = &Query{Clauses: clauses}
-		last = first
-		for i := len(clauses) - 1; i >= 0; i-- {
+		before := 0
+		for i := len(clauses) - 1; i >= 0 && before == 0; i-- {
 			if next, ok := clauses[i].(NextClause); ok {
-				done = append(done, clauses[:i+1]...)
-				first.Clauses, start = clauses[i+1:], next.end
-				break
+				before, start = i+1, next.end
 			}
 		}
+		done = p.joinClauses(done, clauses[:before])
+		first = &Query{Clauses: p.joinClauses(clauses[before:])}
+		last = first
 	}
 	startUnion(clauses)
 	source := func(end int) string {
@@ -265,7 +265,7 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 			p.pos++
 		}
 		start = tokenStart(p.peek())
-		if clauses, err = p.parseClauses(); err != nil {
+		if clauses, err = p.parseUnionPart(hasScopeClause); err != nil {
 			return nil, err
 		}
 		if len(clauses) == 0 {
@@ -274,24 +274,123 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 		if err := p.checkNextInSubquery(at, clauses, hasScopeClause); err != nil {
 			return nil, err
 		}
-		last.Union = &Query{Clauses: clauses}
+		last.Union = &Query{}
 		last = last.Union
-		if i := slices.IndexFunc(clauses, isNext); i >= 0 {
-			next := clauses[i].(NextClause)
-			last.Clauses, last.Source = clauses[:i:i], source(next.start)
-			done = append(append(done, unionOfTable(first)...), next)
-			start = next.end
-			if !p.atKw("union") {
-				return append(done, clauses[i+1:]...), nil
-			}
-			startUnion(clauses[i+1:])
+		i := slices.IndexFunc(clauses, isNext)
+		if i < 0 {
+			last.Clauses = p.joinClauses(clauses)
+			continue
 		}
+		next := clauses[i].(NextClause)
+		last.Clauses, last.Source = p.joinClauses(clauses[:i]), source(next.start)
+		done = p.joinClauses(done, unionOfTable(first), clauses[i:i+1])
+		start = next.end
+		if !p.atKw("union") {
+			return p.joinClauses(done, clauses[i+1:]), nil
+		}
+		startUnion(clauses[i+1:])
 	}
 	last.Source = source(tokenStart(p.peek()))
 	if len(done) != 0 {
-		return append(done, unionOfTable(first)...), nil
+		return p.joinClauses(done, unionOfTable(first)), nil
 	}
 	return []Clause{UnionClause{Query: first, Scope: scope, HasScopeClause: hasScopeClause}}, nil
+}
+
+// groupClause is a query between braces that is a part of another one. The
+// parser puts its clauses in its place once it knows where the parts end.
+type groupClause struct{ clauses []Clause }
+
+func (groupClause) isClause() {}
+
+// parseUnionPart parses the clauses up to a UNION, or to the end. Each query
+// before or after a NEXT can be a group.
+func (p *parser) parseUnionPart(hasScopeClause bool) ([]Clause, error) {
+	var part []Clause
+	for {
+		if !p.at(tLBrace) {
+			clauses, err := p.parseClauses()
+			if err != nil {
+				return nil, err
+			}
+			if part = p.joinParts(part, clauses); !p.at(tLBrace) || len(clauses) == 0 {
+				if len(clauses) == 0 && len(part) != 0 {
+					return nil, p.wrongClause(true, false)
+				}
+				return part, nil
+			}
+		}
+		if !hasScopeClause {
+			const message = "42N3C: Not possible to enclose { ... } in 'CALL { ... }'. Use 'CALL () { ... }' instead."
+			return nil, errorAt(p.sourceOffset(p.pos), "42N3C", nil, message)
+		}
+		group, err := p.parseGroup()
+		if err != nil {
+			return nil, err
+		}
+		part = append(part, groupClause{group})
+		if !p.atKw("next") {
+			return part, nil
+		}
+		next, err := p.parseOneClause()
+		if err != nil {
+			return nil, err
+		}
+		part = append(part, next)
+	}
+}
+
+// parseGroup parses a query between braces that can have UNION and NEXT.
+func (p *parser) parseGroup() ([]Clause, error) {
+	p.pos++
+	p.requiresCypher25, p.wholeQuery = true, false
+	clauses, err := p.parseSubqueryBody("", nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tRBrace, "'}'"); err != nil {
+		return nil, err
+	}
+	if union, ok := subqueryUnion(clauses); ok {
+		return unionOfTable(union.Query), nil
+	}
+	return clauses, nil
+}
+
+// joinClauses returns the clauses of all lists, with those of groups in their
+// place.
+func (p *parser) joinClauses(lists ...[]Clause) []Clause {
+	joined := p.joinParts(lists...)
+	for i, clause := range joined {
+		if group, ok := clause.(groupClause); ok {
+			return p.joinClauses(joined[:i], group.clauses, joined[i+1:])
+		}
+	}
+	return joined
+}
+
+// joinParts returns the clauses of all lists, for which errors have a place.
+func (p *parser) joinParts(lists ...[]Clause) []Clause {
+	joined := slices.Concat(lists...)
+	if p.clauseStarts == nil {
+		return joined
+	}
+	i := 0
+	for _, list := range lists {
+		for j := range list {
+			if start, ok := p.clauseStarts[&list[j]]; ok {
+				p.clauseStarts[&joined[i]] = start
+			}
+			i++
+		}
+	}
+	return joined
+}
+
+// startsGroup reports whether a { after the clause starts a group.
+func startsGroup(clause Clause) bool {
+	_, use := clause.(UseClause)
+	return use || isNext(clause)
 }
 
 func isNext(clause Clause) bool {

@@ -45,6 +45,7 @@ type parser struct {
 	dynamicReads            map[int]dynamicRead   // by position, see readDynamicProperties
 	deprecatedByType        bool
 	expressions             *[]expressionRead // see readExpression
+	afterUse                int               // the position after the first token of a graph, which has no map projection
 	clauseStarts            map[*Clause]int   // the token at which each starts, see locateClause
 	following               mayFollow         // see follow
 	commaPos                int               // where a list could have gone on
@@ -331,6 +332,19 @@ func (p *parser) parseQuery() (*Query, error) {
 	if err := p.parsePrefixes(q); err != nil {
 		return nil, err
 	}
+	if p.composed() {
+		p.requiresCypher25, p.wholeQuery = true, false
+		clauses, err := p.parseSubqueryBody("", nil, true)
+		if err != nil {
+			return nil, err
+		}
+		if union, ok := subqueryUnion(clauses); ok {
+			clauses = unionOfTable(union.Query)
+		}
+		q.Clauses, q.RequiresCypher25 = clauses, true
+		q.Source = strings.TrimSpace(p.src[start:p.peek().start])
+		return q, nil
+	}
 	if p.at(tLBrace) {
 		p.pos++
 		p.requiresCypher25, p.wholeQuery = true, false
@@ -424,6 +438,64 @@ func (p *parser) parseQuery() (*Query, error) {
 		return nil, fmt.Errorf("cypher: empty statement")
 	}
 	return q, nil
+}
+
+// composed reports whether the query has a group that needs a table of its own:
+// a group beside NEXT, or one with a UNION on the right side of another UNION.
+func (p *parser) composed() bool {
+	group, next, unionInGroup := false, false, false
+	depth, right := 0, 0 // right is the depth of the group after a UNION
+	startsQuery, afterUnion := true, false
+	graph := 0 // the number of tokens since USE
+	for i := p.pos; i < len(p.toks); i++ {
+		token := p.toks[i]
+		if token.kind == tLBrace && p.toks[i+1].kind == tDot { // a map projection
+			startsQuery, graph = false, 0
+		}
+		if token.kind == tLBrace && graph > 1 {
+			return true
+		}
+		if token.kind == tDot || token.kind == tIdent || token.kind == tKeyword {
+			if graph > 0 {
+				graph++
+			}
+		} else {
+			graph = 0
+		}
+		starts, union := false, false
+		switch token.kind {
+		case tLBrace:
+			depth++
+			starts, group = startsQuery, group || startsQuery
+			if startsQuery && afterUnion && right == 0 {
+				right = depth
+			}
+		case tRBrace:
+			if depth == right {
+				right = 0
+			}
+			depth--
+		case tKeyword:
+			switch strings.ToLower(token.text) {
+			case "next":
+				starts, next = true, true
+			case "union":
+				starts, union = true, true
+				unionInGroup = unionInGroup || right != 0
+			case "all", "distinct":
+				starts, union = startsQuery, afterUnion
+			case "use":
+				if startsQuery {
+					graph = 1
+				}
+			}
+		}
+		if depth < 0 {
+			break // the end of the group that has the query
+		}
+		startsQuery, afterUnion = starts, union
+	}
+	return group && next || unionInGroup
 }
 
 func tokenStart(t token) int {
@@ -524,6 +596,9 @@ func (p *parser) parseClauses() ([]Clause, error) {
 	p.wholeQuery, p.inBranch = false, false
 	var starts []int
 	for !p.atEOF() && !p.at(tSemi) && !p.atKw("union") && !p.at(tRParen) && !p.at(tRBrace) {
+		if p.at(tLBrace) && len(out) != 0 && startsGroup(out[len(out)-1]) {
+			return p.placeClauses(out, starts), nil // the caller parses the group
+		}
 		t := p.peek()
 		if t.kind != tKeyword {
 			return nil, p.wrongClause(len(out) == 0, wholeQuery)
@@ -606,11 +681,8 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		out, starts = p.completeLoneShow(out, starts)
 	}
 	setShownColumns(out)
-	if p.clauseStarts != nil {
-		for i := range out {
-			p.clauseStarts[&out[i]] = starts[i]
-		}
-	}
+	out = p.placeClauses(out, starts)
+
 	if len(out) != 0 {
 		if isNext(out[len(out)-1]) && !strings.EqualFold(p.cypherVersion, "5") {
 			p.follow("'WHEN'")
@@ -619,6 +691,16 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		p.followClause()
 	}
 	return out, nil
+}
+
+// placeClauses keeps the token at which each clause starts.
+func (p *parser) placeClauses(clauses []Clause, starts []int) []Clause {
+	if p.clauseStarts != nil {
+		for i := range clauses {
+			p.clauseStarts[&clauses[i]] = starts[i]
+		}
+	}
+	return clauses
 }
 
 // checkWherePosition rejects a WHERE that belongs to none of the clauses
