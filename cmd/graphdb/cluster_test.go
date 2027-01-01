@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -176,6 +177,35 @@ func TestServeRootFormsACluster(t *testing.T) {
 }
 
 // Two of three servers are lost. The third one founds a cluster with a new one.
+// The first example for analytics in the manual of Neo4j: one server writes, and
+// it knows only itself.
+func TestClusterWithOneWriter(t *testing.T) {
+	processes := newTestProcesses(t, 3)
+	for i, process := range processes {
+		if i == 0 {
+			process.args = append(process.args, "--setting", "dbms.cluster.endpoints=localhost:"+process.ports[1])
+		} else {
+			process.args = append(process.args, "--setting", "initial.server.mode_constraint=SECONDARY", "--setting", "server.cluster.system_database_mode=SECONDARY")
+		}
+		process.start()
+	}
+	states := `SHOW SERVERS YIELD state, modeConstraint RETURN state + ' ' + modeConstraint AS one ORDER BY one`
+	processes[2].waitFor("system", states, "Enabled NONE", "Free SECONDARY", "Free SECONDARY")
+	writer := processes[0]
+	for _, id := range writer.run("bolt", "system", `SHOW SERVERS YIELD serverId, state WHERE state = 'Free' RETURN serverId`) {
+		writer.run("bolt", "system", fmt.Sprintf(`ENABLE SERVER '%s'`, id))
+	}
+	writer.run("bolt", "system", `CREATE DATABASE films TOPOLOGY 1 PRIMARY 2 SECONDARIES WAIT`)
+	writer.run("bolt", "films", `CREATE (:Film)`)
+	for _, process := range processes {
+		process.waitFor("films", `MATCH (n:Film) RETURN count(n)`, int64(1))
+	}
+	rows := writer.run("bolt", "system", `SHOW DATABASE films YIELD role, writer RETURN role + ' ' + toString(writer) AS one ORDER BY one`)
+	if want := []any{"primary true", "secondary false", "secondary false"}; !slices.Equal(rows, want) {
+		t.Errorf("got %v, want %v", rows, want)
+	}
+}
+
 func TestUnbindCommands(t *testing.T) {
 	servers := newTestProcesses(t, 3, "initial.dbms.default_primaries_count=3", "dbms.cluster.minimum_initial_system_primaries_count=3")
 	for _, server := range servers {
