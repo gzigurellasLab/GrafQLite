@@ -1,10 +1,14 @@
 package cypher
 
-import "fmt"
+import (
+	"fmt"
+	"unicode/utf8"
+)
 
 // StripComments removes Cypher line and block comments while preserving quoted
 // strings and escaped identifiers. Comments become whitespace so tokens on
-// either side cannot accidentally be joined.
+// either side cannot accidentally be joined. Every other whitespace, also that
+// outside ASCII, becomes one space: commands are recognized by their words.
 func StripComments(source string) (string, error) {
 	bytes := []byte(source)
 	output := make([]byte, 0, len(bytes))
@@ -36,8 +40,9 @@ func StripComments(source string) (string, error) {
 			}
 			continue
 		}
-		if bytes[i] == ' ' || bytes[i] == '\t' || bytes[i] == '\n' || bytes[i] == '\r' || bytes[i] == '\f' || bytes[i] == '\v' {
+		if r, size := utf8.DecodeRune(bytes[i:]); isSpace(r) {
 			pendingSpace = true
+			i += size - 1
 			continue
 		}
 		switch bytes[i] {
