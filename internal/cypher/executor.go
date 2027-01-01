@@ -79,8 +79,10 @@ type Result struct {
 	// SystemUpdates counts the changes an administration command made to the
 	// system catalog. Role, privilege, and database commands do not set it yet.
 	SystemUpdates int
-	unionProfile  *unionProfileMeasurement
-	csvPlaces     []row // of each row that comes from LOAD CSV, for file() and linenumber()
+	// Live has the rows if they come while the client reads them, else it is nil.
+	Live         *LiveRows
+	unionProfile *unionProfileMeasurement
+	csvPlaces    []row // of each row that comes from LOAD CSV, for file() and linenumber()
 }
 
 type unionProfileMeasurement struct {
@@ -603,7 +605,14 @@ func Exec(g *graph.Graph, q *Query) (*Result, error) { return ExecParams(g, q, n
 // ExecParams runs a parsed query against g with parameters. Write queries
 // execute atomically against a clone, so a failure leaves g unchanged.
 func ExecParams(g *graph.Graph, q *Query, p Params) (*Result, error) {
-	return execParams(g, q, p, nil, nil)
+	execute := func(p Params) (*Result, error) { return execParams(g, q, p, nil, nil) }
+	switch {
+	case p[LiveResultsParam] != nil:
+		return execLive(q, p, func(p Params) (*Result, error) { return ExecParams(g, q, p) })
+	case q.Options[debugSessionOption] == "attach" && !q.Explain && p[queryWatchParam] == nil:
+		return execDebugged(q, p, execute)
+	}
+	return execute(p)
 }
 
 // ExecParamsFromRows executes a query with an explicit set of input rows.
@@ -738,17 +747,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	// Streaming full-scan aggregate fast path: for a single unanchored relationship MATCH followed by a pure-aggregate
 	// RETURN (no group keys), stream every matching edge into one aggregate group instead of materializing all rows in
 	// memory. This keeps intermediate memory O(1) so a billion-edge scan stays feasible and avoids any temp-table blowup.
-	watch, traced := p[queryWatchParam].(*queryWatch)
-	if !traced {
-		debugged, leave, err := attachToDebugSession(q, p)
-		if err != nil {
-			return nil, err
-		}
-		defer leave()
-		if debugged != nil {
-			watch, p = debugged, withParam(p, queryWatchParam, debugged)
-		}
-	}
+	watch, _ := p[queryWatchParam].(*queryWatch)
 	if input == nil && !q.Profile && watch == nil {
 		if res, ok, serr := streamFullScanAggregate(g, q, p); ok {
 			return res, serr

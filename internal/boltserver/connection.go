@@ -42,6 +42,7 @@ func (s *Server) serveConn(conn net.Conn) {
 		}
 		s.releaseGraph(cs)
 		cs.closeTransaction()
+		cs.clearResults()
 	}()
 
 	version, ok := handshake(r, w)

@@ -70,7 +70,7 @@ func (cs *connState) whyRowsEnd(result *pendingResult) error {
 	if cs.inbox.interrupted() {
 		return cypher.ErrQueryTerminated
 	}
-	if cs.inTransaction() || result.summary["type"] == "r" {
+	if cs.inTransaction() || result.live != nil || result.summary["type"] == "r" {
 		return cs.endedError()
 	}
 	return nil

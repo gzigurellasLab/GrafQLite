@@ -22,6 +22,7 @@ const QueryAuthorizerParam = "__gql.queryAuthorizer"
 func registerDebuggerBuiltinsLocked() {
 	registerDebugSessionsLocked()
 	registerDebuggedQueriesLocked()
+	registerDebugStreamsLocked()
 	storeUnlocked(&Procedure{
 		Name:        "debug.help",
 		DisplayMode: "DBMS",

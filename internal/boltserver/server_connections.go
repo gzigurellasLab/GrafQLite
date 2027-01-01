@@ -354,6 +354,9 @@ type remoteTransactionHandle struct{ transaction db.RemoteTransaction }
 
 // clearResults forgets open results. Query IDs start again from zero.
 func (cs *connState) clearResults() {
+	for _, result := range cs.results {
+		result.close()
+	}
 	cs.results, cs.queries = nil, 0
 }
 
@@ -366,6 +369,15 @@ type pendingResult struct {
 	dialect bolt.Dialect
 	// available is when the query finished and its rows became available.
 	available time.Time
+	// live makes the rows after those in rows, or is nil.
+	live *cypher.LiveRows
+}
+
+func (r *pendingResult) close() {
+	if r.live != nil {
+		r.live.Close()
+		r.live = nil
+	}
 }
 
 // executeQuery runs a statement either inside the active explicit transaction (against its working copy, so writes are

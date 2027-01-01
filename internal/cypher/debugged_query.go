@@ -12,7 +12,9 @@ import (
 // debuggedQuery is a query that is attached to a debug session. It runs on the
 // connection of its user and waits where the other users of the session want.
 type debuggedQuery struct {
-	id string
+	id      string
+	session *debugSession // once it is attached
+	cancel  Cancellation  // or nil
 
 	mu        sync.Mutex
 	changed   chan struct{} // gets a value after a change for a query that waits
@@ -25,6 +27,7 @@ type debuggedQuery struct {
 	// breakpoints are in the order in which they were set.
 	breakpoints    []*breakpoint
 	lastBreakpoint int64
+	untold         []map[string]any // events that the query has to send
 }
 
 const (
@@ -55,12 +58,20 @@ const (
 	debugParam         = "cypher.debug"
 )
 
-// attachToDebugSession returns the watch of a query that asks for a session,
-// and what to call when the query ends.
-func attachToDebugSession(q *Query, params Params) (*queryWatch, func(), error) {
-	if q.Options[debugSessionOption] != "attach" || q.Explain {
-		return nil, func() {}, nil
+// execDebugged runs a query that asks for a debug session.
+func execDebugged(q *Query, params Params, execute func(Params) (*Result, error)) (*Result, error) {
+	watch, leave, err := attachToDebugSession(q, params)
+	if err != nil {
+		return nil, err
 	}
+	result, err := execute(withParam(params, queryWatchParam, watch))
+	leave(err)
+	return result, err
+}
+
+// attachToDebugSession returns the watch of a query, and what to call when the
+// query ends.
+func attachToDebugSession(q *Query, params Params) (*queryWatch, func(error), error) {
 	switch {
 	case !debuggerEnabled():
 		return nil, nil, argumentError("The Cypher Debugger is disabled. The setting `%s` enables it.", debuggerSetting)
@@ -78,44 +89,60 @@ func attachToDebugSession(q *Query, params Params) (*queryWatch, func(), error) 
 	}
 	user, _ := params["__gql.principal"].(string)
 	query := &debuggedQuery{id: nextDebuggedQuery(), changed: make(chan struct{}, 1), status: queryRuns}
-	cancel, _ := params["__gql.cancel"].(Cancellation)
+	query.cancel, _ = params["__gql.cancel"].(Cancellation)
 	watch := &queryWatch{
 		planned: func(operators []watchedOperator) error {
 			query.operators = operators
 			err := inDebugSession(id, user, runnerRole, func(session *debugSession) error {
-				session.queries = append(session.queries, query)
+				session.queries, query.session = append(session.queries, query), session
 				if session.config.breakOnStart {
 					query.status = queryPausedAtStart
 				}
+				attached := planEvent(operators)
+				attached["type"], attached["queryId"], attached["user"], attached["status"] = "QueryAttached", query.id, user, query.status
+				session.tell(attached)
 				return nil
 			})
 			if err != nil {
 				return err
 			}
-			return query.wait(cancel)
+			return query.wait()
 		},
 		row: func(ctx *EvalCtx, operator *watchedOperator, number int64, values row) error {
 			if err := query.pass(ctx, operator, number, values); err != nil {
 				return err
 			}
-			return query.wait(cancel)
+			return query.wait()
 		},
 	}
 	// Who may not attach learns it before the query is planned.
 	err := inDebugSession(id, user, runnerRole, func(*debugSession) error { return nil })
-	return watch, func() { removeDebuggedQuery(id, query) }, err
+	return watch, query.leave, err
 }
 
 func nextDebuggedQuery() string { return strconv.FormatInt(debuggedQueries.Add(1), 10) }
 
 func debuggerEnabled() bool { return settingNamed(debuggerSetting).current() == "true" }
 
-func removeDebuggedQuery(session string, query *debuggedQuery) {
-	debugSessions.Lock()
-	defer debugSessions.Unlock()
-	if open := debugSessions.open[session]; open != nil {
-		open.queries = slices.DeleteFunc(open.queries, func(other *debuggedQuery) bool { return other == query })
+// leave takes a query that has ended from its session.
+func (q *debuggedQuery) leave(failure error) {
+	if q.session == nil {
+		return
 	}
+	debugSessions.Lock()
+	index := slices.Index(q.session.queries, q)
+	if index >= 0 {
+		q.session.queries = slices.Delete(q.session.queries, index, index+1)
+	}
+	debugSessions.Unlock()
+	if index < 0 {
+		return // detached
+	}
+	ended := map[string]any{"type": "QueryEnded", "queryId": q.id, "status": "completed"}
+	if failure != nil {
+		ended["status"], ended["error"] = "failed", strings.TrimPrefix(failure.Error(), "cypher: ")
+	}
+	_ = q.tell(ended)
 }
 
 // pass tells the query to wait if there is a reason for it at a row.
@@ -146,6 +173,7 @@ func (q *debuggedQuery) pass(ctx *EvalCtx, operator *watchedOperator, number int
 	event["queryId"], event["operatorId"], event["rowNumber"] = q.id, operator.id, number
 	event["variables"], event["cachedProperties"] = variables, map[string]any{}
 	q.status, q.pausedAt, q.steps, q.breakNext = queryPaused, event, 0, false
+	q.untold = append(q.untold, event)
 	return nil
 }
 
@@ -160,6 +188,9 @@ func (q *debuggedQuery) breakpointAt(ctx *EvalCtx, operator, number int64, value
 			if hits, err = point.predicate.matches(ctx, number, values); err != nil {
 				point.state, point.errors = "disabledByError", point.errors+1
 				point.lastError = strings.TrimPrefix(err.Error(), "cypher: ")
+				q.untold = append(q.untold, map[string]any{
+					"type": "BreakpointDisabled", "queryId": q.id, "operatorId": operator, "rowNumber": number, "breakpointId": point.id, "error": point.lastError,
+				})
 			}
 		}
 		if hits {
@@ -171,15 +202,22 @@ func (q *debuggedQuery) breakpointAt(ctx *EvalCtx, operator, number int64, value
 }
 
 // wait returns once the query may go on.
-func (q *debuggedQuery) wait(cancel Cancellation) error {
+func (q *debuggedQuery) wait() error {
 	for {
 		q.mu.Lock()
-		paused := q.status != queryRuns && !q.detached
+		paused, events := q.status != queryRuns && !q.detached, q.untold
+		q.untold = nil
 		q.mu.Unlock()
+		if len(events) != 0 {
+			if err := q.tell(events...); err != nil {
+				return err
+			}
+			continue // the query may go on by now
+		}
 		if !paused {
 			return nil
 		}
-		if cancel != nil && cancel.IsCancelled() {
+		if q.cancel != nil && q.cancel.IsCancelled() {
 			return ErrQueryTerminated
 		}
 		select {
@@ -346,6 +384,7 @@ func registerDebuggedQueriesLocked() {
 				if query.id == args[0] {
 					query.detach()
 					session.queries = slices.Delete(session.queries, index, index+1)
+					session.tell(map[string]any{"type": "QueryDetached", "queryId": query.id})
 					return nil, nil
 				}
 			}
