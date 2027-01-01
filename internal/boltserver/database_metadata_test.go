@@ -141,7 +141,7 @@ func TestRoutingTableProbesAndOmitsUnavailableSecondary(t *testing.T) {
 	}
 
 	localAddress := "client-visible.local:7687"
-	_, entries, err := manager.RoutingTable("replicated", localAddress)
+	_, entries, err := manager.RoutingTable("replicated", localAddress, "")
 	if err != nil {
 		t.Fatalf("routing table with reachable secondary: %v; servers=%#v", err, manager.ShowServers().Rows)
 	}
@@ -155,7 +155,7 @@ func TestRoutingTableProbesAndOmitsUnavailableSecondary(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, entries, err = manager.RoutingTable("replicated", localAddress)
+	_, entries, err = manager.RoutingTable("replicated", localAddress, "")
 	if err != nil {
 		t.Fatalf("routing table after secondary disconnect: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestRoutingTableRejectsDisconnectedRemotePrimary(t *testing.T) {
 		t.Fatalf("move database to remote primary: %v", err)
 	}
 
-	_, entries, err := manager.RoutingTable("remoteprimary", "client.example:7687")
+	_, entries, err := manager.RoutingTable("remoteprimary", "client.example:7687", "")
 	if err != nil {
 		t.Fatalf("routing table with reachable remote primary: %v", err)
 	}
@@ -219,7 +219,7 @@ func TestRoutingTableRejectsDisconnectedRemotePrimary(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := manager.RoutingTable("remoteprimary", "client.example:7687"); err == nil || !strings.Contains(err.Error(), "no available enabled Bolt endpoint") {
+	if _, _, err := manager.RoutingTable("remoteprimary", "client.example:7687", ""); err == nil || !strings.Contains(err.Error(), "no available enabled Bolt endpoint") {
 		t.Fatalf("routing table advertised a disconnected remote primary: %v", err)
 	}
 }

@@ -33,7 +33,8 @@ func (s *Server) routingTable(cs *connState, context map[string]any, database st
 	}
 	system := strings.EqualFold(database, "system")
 	if s.manager != nil && (!system || s.manager.InCluster()) && !s.manager.IsCompositeDatabase(database) {
-		ttl, groups, err := s.manager.RoutingTable(database, address)
+		policy, _ := context["policy"].(string)
+		ttl, groups, err := s.manager.RoutingTable(database, address, policy)
 		servers := make([]any, len(groups))
 		for i, group := range groups { // the manager has the roles in the opposite order
 			servers[len(groups)-1-i] = group

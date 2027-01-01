@@ -562,12 +562,12 @@ func (m *Manager) showServerVersions() map[string]string {
 // elect a replacement primary or guarantee failover. clientAddress supplies
 // the connected address for this manager's local server when it has no explicit
 // advertised address.
-func (m *Manager) RoutingTable(name, clientAddress string) (int64, []map[string]any, error) {
+func (m *Manager) RoutingTable(name, clientAddress, policy string) (int64, []map[string]any, error) {
 	name = m.FoldName(name)
 	name = m.CanonicalName(name)
 	ttl := int64(cypher.RoutingTime() / time.Second)
 	if m.cluster != nil {
-		groups, err := m.clusterRoutingTable(name, clientAddress)
+		groups, err := m.clusterRoutingTable(name, clientAddress, policy)
 		return ttl, groups, err
 	}
 	m.mu.RLock()

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 // ask runs a query on one server as the administrator, and returns the rows as
@@ -137,4 +139,35 @@ func TestRoutingTablesOfTheCluster(t *testing.T) {
 		_ = driver.Close(t.Context())
 	}
 	s.expect("neo4j", 3, countNodes, "[[3]]")
+}
+
+func TestRoutingPoliciesOfTheCluster(t *testing.T) {
+	for _, setting := range []string{"north=tags(north)->min(2); halt()", "North=tags(south)", "west=tags(west); halt()"} {
+		must(t, cypher.SetAtStartup("dbms.routing.load_balancing.config.server_policies."+setting))
+	}
+	if err := cypher.SetAtStartup("dbms.routing.load_balancing.config.server_policies.bad=near(a)"); err == nil {
+		t.Error("a wrong policy")
+	}
+	s := newTestServers(t, 3, 3)
+	s.withoutUsers = true
+	s.serveBolt()
+	s.startAll()
+	s.expect("neo4j", 3, countNodes, "[[0]]")
+	for i, tag := range []string{"south", "north", "north"} {
+		s.command(fmt.Sprintf(`ALTER SERVER '%s' SET OPTIONS {tags: ['%s']}`, s.nodes[i].self.ID, tag))
+	}
+	table := func(policy string) string {
+		return `CALL dbms.routing.getRoutingTable(` + policy + `, 'neo4j') YIELD servers UNWIND servers AS server WITH server WHERE server.role = 'READ' UNWIND server.addresses AS address RETURN address`
+	}
+	for i := range s.nodes {
+		s.showIn(i, "system", `SHOW SERVERS YIELD tags RETURN tags[0]`, "north", "north", "south")
+		s.showIn(i, "neo4j", table(`{policy: 'builtin_all'}`), "server0", "server1", "server2")
+		s.showIn(i, "neo4j", table(`{policy: 'north'}`), "server1", "server2")
+		s.showIn(i, "neo4j", table(`{policy: 'North'}`), "server0")
+	}
+	for policy, want := range map[string]string{"west": "allows none of its servers", "nope": `there is no routing policy named "nope"`} {
+		if _, err := s.ask(0, "neo4j", table(`{policy: '`+policy+`'}`)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", policy, err)
+		}
+	}
 }
