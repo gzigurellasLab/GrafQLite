@@ -264,6 +264,7 @@ var conditions = map[string]condition{
 	"51N65": {"system configuration or operation exception", "vector index dimensionality mismatch", "Vector index `%s` has a configured dimensionality of %d, but the provided vector has a dimension %d."},
 	"52N02": {procedure, "procedure execution client error", "Execution of the procedure %s() failed due to a client error."},
 	"52N16": {procedure, "invalid procedure argument list", "Invalid arguments to procedure."},
+	"52N17": {procedure, "quarantine change failed", "Setting/removing the quarantine marker failed: %s."},
 	"52N36": {procedure, "invalid procedure argument with API documentation hint", "Invalid argument `%[1]s` for `%[2]s` on procedure %[3]s(). The expected format of `%[2]s` is outlined in the %[4]s API documentation."},
 	"53N33": {function, "function invocation failed", "Failed to invoke function %s caused by: %s"},
 	"52N37": {procedure, "procedure execution error", "Execution of the procedure %s() failed."},

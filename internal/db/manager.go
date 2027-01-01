@@ -36,6 +36,7 @@ type Manager struct {
 	compositeAliasProperties map[string]map[string]any
 	offline                  map[string]bool
 	failed                   map[string]error // those in offline that could not be opened
+	quarantined              map[string]quarantine
 	defaultLanguages         map[string]string
 	databaseOptions          map[string]map[string]any
 	lifecycleStatuses        map[string]DatabaseLifecycleStatus
@@ -204,6 +205,9 @@ func OpenManager(root string) (*Manager, error) {
 		return nil, err
 	}
 	m := &Manager{root: root, dbs: make(map[string]*DB), defaultName: defaultName, aliases: aliases, remoteAliases: remoteAliases, composites: composites, stoppedComposites: stoppedComposites, compositeAliases: compositeAliases, compositeAliasProperties: compositeAliasProperties, offline: offline, failed: map[string]error{}, defaultLanguages: defaultLanguages, databaseOptions: databaseOptions, lifecycleStatuses: lifecycleStatuses}
+	if err := m.loadQuarantine(); err != nil {
+		return nil, err
+	}
 	for name := range remoteAliases {
 		if _, conflict := compositeAliases[name]; conflict {
 			return nil, fmt.Errorf("remote alias %q conflicts with a local composite alias", name)
@@ -2118,6 +2122,9 @@ func (m *Manager) recreateDatabaseClearData(name string, fileOps databaseRecreat
 	if m.remoteAliases[name].URI != "" {
 		return fmt.Errorf("cannot recreate remote database alias %q with the standalone file runtime", name)
 	}
+	if _, quarantined := m.quarantined[name]; quarantined {
+		return inQuarantine(name)
+	}
 	database, online := m.dbs[name]
 	if !online && !m.offline[name] {
 		return fmt.Errorf("database %q does not exist", name)
@@ -2311,6 +2318,9 @@ func (m *Manager) Stop(name string, bearerToken ...string) error {
 			}
 			return nil
 		}
+		if entry, quarantined := m.quarantined[name]; quarantined {
+			return m.stopInQuarantineLocked(name, entry, true)
+		}
 		if m.offline[name] {
 			return nil
 		}
@@ -2370,6 +2380,12 @@ func (m *Manager) Start(name string, bearerToken ...string) error {
 	defer m.mu.Unlock()
 	if _, ok := m.dbs[name]; ok {
 		return nil
+	}
+	if entry, quarantined := m.quarantined[name]; quarantined {
+		if err := m.stopInQuarantineLocked(name, entry, false); err != nil {
+			return err
+		}
+		return inQuarantine(name)
 	}
 	path, exists, err := m.managedDatabasePath(name)
 	if err != nil {
@@ -2647,6 +2663,11 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	}
 	if err := os.Rename(source, backup); err != nil {
 		return err
+	}
+	if _, quarantined := m.quarantined[name]; quarantined {
+		if err := m.setQuarantineLocked(name, nil); err != nil {
+			return err
+		}
 	}
 	delete(m.dbs, name)
 	delete(m.offline, name)

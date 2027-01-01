@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -30,7 +31,7 @@ func (s *Server) executeServerProcedure(requester *connState, query string, para
 
 // callServerProcedure is the implementation of the procedures about servers.
 // The types of the arguments are already checked.
-func (s *Server) callServerProcedure(name string, arguments []any) ([][]any, error) {
+func (s *Server) callServerProcedure(user, name string, arguments []any) ([][]any, error) {
 	if s.manager == nil {
 		return nil, fmt.Errorf("server topology requires a catalog server")
 	}
@@ -48,6 +49,20 @@ func (s *Server) callServerProcedure(name string, arguments []any) ([][]any, err
 	case "dbms.setDefaultDatabase":
 		message, err := s.manager.SetDefaultDatabase(text(0))
 		return [][]any{{message}}, err
+	case "dbms.quarantineDatabase":
+		result := "Database quarantined"
+		err := error(nil)
+		if flag(1) {
+			err = s.manager.Quarantine(text(0), user, text(2), time.Now())
+		} else if s.manager.QuarantineOf(text(0)) == "" {
+			result = "Database is not quarantined"
+		} else {
+			result = "Quarantine lifted"
+			err = s.manager.LiftQuarantine(s.manager.LocalServerID(), text(0), "")
+		}
+		return [][]any{{text(0), flag(1), result}}, err
+	case "dbms.unquarantineDatabase":
+		return nil, s.manager.LiftQuarantine(text(0), text(1), text(2))
 	case "dbms.setDefaultAllocationNumbers":
 		if number(0) < 1 || number(1) < 0 {
 			return nil, fmt.Errorf("%s requires a positive number of primaries, and no negative number of secondaries", name)

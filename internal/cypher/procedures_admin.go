@@ -42,8 +42,9 @@ const DatabasePromoteReplicaParam = "__gql.databasePromoteReplica"
 // queries on the system database.
 const ServerProceduresParam = "__gql.serverProcedures"
 
-// ServerProcedures runs a procedure by its name and returns its rows.
-type ServerProcedures func(name string, arguments []any) ([][]any, error)
+// ServerProcedures runs a procedure by its name for a user and returns its
+// rows.
+type ServerProcedures func(user, name string, arguments []any) ([][]any, error)
 
 func serverProcedure(name string) func(*Tx, []any) ([][]any, error) {
 	return func(tx *Tx, arguments []any) ([][]any, error) {
@@ -52,7 +53,8 @@ func serverProcedure(name string) func(*Tx, []any) ([][]any, error) {
 		if call == nil {
 			return nil, fmt.Errorf("%s must be called against the system database of a catalog server", name)
 		}
-		return call(name, arguments)
+		user, _ := currentUserProcedureRow(tx)[0].(string)
+		return call(user, name, arguments)
 	}
 }
 
@@ -569,6 +571,34 @@ func registerAdminBuiltinsLocked() {
 		Outs: serverPlacementProcedureOutputs(),
 		Mode: TxWrite, WorksOnSystem: true, Admin: true, BuiltIn: true,
 		Fn: serverProcedure("dbms.cluster.deallocateDatabaseFromServers"),
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.quarantineDatabase",
+		Description: "Place a database into quarantine or remove it from it.",
+		Args: []ProcParam{
+			{Name: "databaseName", Type: "STRING", Description: "The name of the database to set the quarantine status of."},
+			{Name: "setStatus", Type: "BOOLEAN", Description: "Whether or not to quarantine the database."},
+			{Name: "reason", Type: "STRING", Optional: true, HasDefault: true, Default: "No reason given", Description: "The reason to quarantine the database."},
+		},
+		Outs: []ProcOut{
+			{Name: "databaseName", Type: "STRING", Description: "The name of the database."},
+			{Name: "quarantined", Type: "BOOLEAN", Description: "Whether or not the database is quarantined."},
+			{Name: "result", Type: "STRING", Description: "Details about the outcome of the procedure."},
+		},
+		Mode: TxWrite, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
+		IsDeprecated: true, DeprecatedBy: "dbms.unquarantineDatabase",
+		Fn: serverProcedure("dbms.quarantineDatabase"),
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.unquarantineDatabase",
+		Description: "Lift quarantine from a database on a given server.",
+		Args: []ProcParam{
+			{Name: "server", Type: "STRING", Description: "The identifier of the server where the quarantine for database will be lifted."},
+			{Name: "databaseName", Type: "STRING", Description: "The name of the database for the quarantine will be lifted."},
+			{Name: "operation", Type: "STRING", Optional: true, HasDefault: true, Default: "keepStateKeepStore", Description: "Optional operation to apply while lifting the quarantine."},
+		},
+		Mode: TxWrite, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.unquarantineDatabase"),
 	})
 	storeUnlocked(&Procedure{
 		Name:          "db.ping",

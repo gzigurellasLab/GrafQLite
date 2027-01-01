@@ -41,11 +41,17 @@ func (m *Manager) FailedDatabases() map[string]error {
 }
 
 // persistOfflineLocked stores which databases are stopped. One that failed to
-// open is not, so that the next start of the server tries it again.
+// open is not, so that the next start of the server tries it again, nor is one
+// that only its quarantine keeps closed.
 func (m *Manager) persistOfflineLocked() error {
 	stopped := maps.Clone(m.offline)
 	for name := range m.failed {
 		delete(stopped, name)
+	}
+	for name, entry := range m.quarantined {
+		if !entry.stopped {
+			delete(stopped, name)
+		}
 	}
 	return persistOffline(filepath.Join(m.root, "offline.json"), stopped)
 }
