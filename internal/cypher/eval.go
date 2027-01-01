@@ -1385,30 +1385,25 @@ func evalSlice(r row, c *EvalCtx, v SliceExpr) (any, error) {
 		return nil, nil
 	}
 	list := itemsOf(tv)
-	lo, hi := 0, len(list)
-	if v.From != nil {
-		fv, err := evalExpr(r, c, v.From)
-		if err != nil {
-			return nil, err
+	bounds := [2]any{int64(0), int64(len(list))}
+	for i, bound := range []Expr{v.From, v.To} {
+		if bound == nil {
+			continue
 		}
-		if fv == nil { // a null bound yields a null slice (Neo4j behavior)
-			return nil, nil
-		}
-		if lo, err = sliceBound(fv); err != nil {
+		if bounds[i], err = evalExpr(r, c, bound); err != nil {
 			return nil, err
 		}
 	}
-	if v.To != nil {
-		tvv, err := evalExpr(r, c, v.To)
-		if err != nil {
-			return nil, err
-		}
-		if tvv == nil { // a null bound yields a null slice (Neo4j behavior)
-			return nil, nil
-		}
-		if hi, err = sliceBound(tvv); err != nil {
-			return nil, err
-		}
+	if bounds[0] == nil || bounds[1] == nil {
+		return nil, nil
+	}
+	lo, err := sliceBound(bounds[0])
+	if err != nil {
+		return nil, err
+	}
+	hi, err := sliceBound(bounds[1])
+	if err != nil {
+		return nil, err
 	}
 	lo = clampIndex(lo, len(list))
 	hi = clampIndex(hi, len(list))

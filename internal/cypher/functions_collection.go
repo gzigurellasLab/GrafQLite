@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 func fnCollDistinct(args []any) (any, error) {
@@ -116,6 +118,12 @@ func fnCypherCollRemove(args []any) (any, error) {
 	list, ok := args[0].([]any)
 	if !ok {
 		return nil, needsList(args[0])
+	}
+	if len(list) == 0 {
+		return nil, argumentMistake(func(function string) error {
+			return &describedError{argumentError("The argument `list` in the `%s()` function must not be empty.", function),
+				gqlstatus.New("22N38", function).Because("22N04", "[]", "list", "'argument list must not be empty'")}
+		})
 	}
 	index, err := integerArgument("index", args[1], int64(len(list))-1)
 	if err != nil {

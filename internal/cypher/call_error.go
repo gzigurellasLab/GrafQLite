@@ -42,9 +42,6 @@ func explainWrongCall(err error, c *EvalCtx, name string, args []any) error {
 		arity = functionArity{name: name}
 	}
 	if isMistake {
-		if name == "trim" && len(args) > 1 {
-			return mistake("btrim")
-		}
 		if other, ok := functionOfAlias[name]; ok {
 			return mistake(other)
 		}

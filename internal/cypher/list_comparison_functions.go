@@ -1,12 +1,14 @@
 package cypher
 
+import "slices"
+
 // listArguments returns the arguments of a function that takes only lists.
 // ok is false when one of them is null, which makes the result null.
 func listArguments(args []any) (lists [][]any, ok bool, err error) {
+	if slices.Contains(args, nil) {
+		return nil, false, nil
+	}
 	for _, arg := range args {
-		if arg == nil {
-			return nil, false, nil
-		}
 		list, isList := arg.([]any)
 		if !isList {
 			return nil, false, needsList(arg)
