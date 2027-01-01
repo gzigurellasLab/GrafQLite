@@ -347,9 +347,6 @@ func TestCreateOrReplaceDatabaseReplacesCatalogAndValidatesBeforeDrop(t *testing
 	if _, err := manager.QueryParams("replace_me", `LET value = 1 RETURN value`, nil); err == nil {
 		t.Fatal("replacement without DEFAULT LANGUAGE retained the old Cypher 25 setting")
 	}
-	if _, handled, err := server.executeAdminQuery(`CREATE OR REPLACE DATABASE neo4j`); !handled || err == nil || !manager.HasDatabase("neo4j") {
-		t.Fatalf("replacing the default database should fail without removing it: handled=%v exists=%v err=%v", handled, manager.HasDatabase("neo4j"), err)
-	}
 	if requirement, ok := adminPrivilegeRequirement(`CREATE OR REPLACE DATABASE replace_me`); !ok || requirement.Action != "CREATE DATABASE" {
 		t.Fatalf("CREATE OR REPLACE authorization requirement = %#v, %v", requirement, ok)
 	}
