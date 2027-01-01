@@ -1,6 +1,12 @@
 package boltserver
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+)
 
 func TestBoltProfileMetadataConvertsNestedOperatorTimesToMilliseconds(t *testing.T) {
 	profile := map[string]any{
@@ -25,6 +31,7 @@ func TestBoltProfileMetadataConvertsNestedOperatorTimesToMilliseconds(t *testing
 	}
 
 	got := boltProfileMetadata(profile)
+	cypher.NumberOperators(got)
 	if got["time"] != int64(1) || got["rows"] != int64(3) || got["dbHits"] != int64(0) {
 		t.Fatalf("root profile metadata = %#v", got)
 	}
@@ -60,6 +67,7 @@ func TestBoltProfilePlanIDsNumberBoundHashJoinInputFirst(t *testing.T) {
 	}
 
 	got := boltProfileMetadata(profile)
+	cypher.NumberOperators(got)
 	children := got["children"].([]any)
 	branchArgs := children[0].(map[string]any)["args"].(map[string]any)
 	inputArgs := children[1].(map[string]any)["args"].(map[string]any)
@@ -97,7 +105,7 @@ func TestBoltProfilePlanIDsTraverseNestedBoundBranchBeforeOptionalBranch(t *test
 		}},
 	}
 
-	assignBoltProfilePlanIDs(profile)
+	cypher.NumberOperators(profile)
 	join := profile["children"].([]any)[0].(map[string]any)
 	children := join["children"].([]any)
 	optional := children[0].(map[string]any)
@@ -115,4 +123,38 @@ func TestBoltProfilePlanIDsTraverseNestedBoundBranchBeforeOptionalBranch(t *test
 		optionalScan["args"].(map[string]any)["Id"] != int64(7) {
 		t.Fatalf("nested hash-join plan IDs do not follow Neo4j's bound-side depth-first order: %#v", profile)
 	}
+}
+
+// The numbers are those of Neo4j 2026.11: the right side of an operator with
+// two inputs comes first.
+func TestOperatorsHaveNumbers(t *testing.T) {
+	client := dialBolt(t, newProtocolServer(t))
+	for query, want := range map[string]string{
+		"MATCH (a:Person), (b:City) RETURN a, b":                                "ProduceResults 0, CartesianProduct 1, NodeByLabelScan 3, NodeByLabelScan 2",
+		"UNWIND [1, 2] AS x CALL (x) { MATCH (n:Person) RETURN n } RETURN x, n": "ProduceResults 0, Apply 1, Unwind 4, NodeByLabelScan 2, Argument 3",
+		"CREATE (:Person)": "ProduceResults 0, EmptyResult 1, Create 2",
+	} {
+		for _, kind := range []string{"plan", "profile"} {
+			prefix := "EXPLAIN "
+			if kind == "profile" {
+				prefix = "PROFILE "
+			}
+			client.run(msgSuccess, prefix+query)
+			answer := client.expect(msgSuccess, msgPullAll, map[string]any{"n": int64(-1)})
+			plan, _ := answer.meta[kind].(map[string]any)
+			if got := strings.Join(numberedOperators(plan), ", "); got != want {
+				t.Errorf("%s%s\ngot  %s\nwant %s", prefix, query, got, want)
+			}
+		}
+	}
+}
+
+func numberedOperators(plan map[string]any) []string {
+	arguments, _ := plan["args"].(map[string]any)
+	numbered := []string{fmt.Sprint(plan["operatorType"], " ", arguments["Id"])}
+	children, _ := plan["children"].([]any)
+	for _, child := range children {
+		numbered = append(numbered, numberedOperators(child.(map[string]any))...)
+	}
+	return numbered
 }
