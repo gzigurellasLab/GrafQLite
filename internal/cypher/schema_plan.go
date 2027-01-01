@@ -34,7 +34,7 @@ func SchemaCommandPlan(c *SchemaCommand, version string) map[string]any {
 	args := plan["args"].(map[string]any)
 	args["planner"], args["planner-impl"] = "ADMINISTRATION", "ADMINISTRATION"
 	args["runtime"], args["runtime-impl"] = "SCHEMA", "SCHEMA"
-	args["version"] = "CYPHER " + version
+	args["version"] = version
 	return plan
 }
 
@@ -45,7 +45,7 @@ func AdministrationPlan(version string) map[string]any {
 		"args": map[string]any{
 			"planner": "ADMINISTRATION", "planner-impl": "ADMINISTRATION",
 			"runtime": "SYSTEM", "runtime-impl": "SYSTEM",
-			"version": "CYPHER " + cmp.Or(version, "5"),
+			"version": cmp.Or(version, "5"),
 		},
 	}
 }

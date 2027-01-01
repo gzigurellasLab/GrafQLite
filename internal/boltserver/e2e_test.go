@@ -1684,14 +1684,14 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := summary.Plan()
-	if plan == nil || plan.Operator() != "ProduceResults" || len(plan.Children()) != 1 ||
-		plan.Children()[0].Operator() != "Projection" || len(plan.Children()[0].Children()) != 1 ||
-		plan.Children()[0].Children()[0].Operator() != "Create" {
+	if plan == nil || operatorName(plan) != "ProduceResults" || len(plan.Children()) != 1 ||
+		operatorName(plan.Children()[0]) != "Projection" || len(plan.Children()[0].Children()) != 1 ||
+		operatorName(plan.Children()[0].Children()[0]) != "Create" {
 		t.Fatalf("EXPLAIN plan = %#v", plan)
 	}
 	for key, want := range map[string]any{
 		"planner": "COST", "planner-impl": "IDP", "runtime": "SLOTTED",
-		"runtime-impl": "SLOTTED", "version": "CYPHER 5",
+		"runtime-impl": "SLOTTED", "version": "5",
 	} {
 		if got := plan.Arguments()[key]; got != want {
 			t.Errorf("Bolt EXPLAIN plan argument %q = %#v, want %#v", key, got, want)
@@ -1720,15 +1720,15 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	aliasedPlan := aliasedTopSummary.Plan()
-	if aliasedPlan == nil || len(aliasedPlan.Children()) != 1 || aliasedPlan.Children()[0].Operator() != "Projection" {
+	if aliasedPlan == nil || len(aliasedPlan.Children()) != 1 || operatorName(aliasedPlan.Children()[0]) != "Projection" {
 		t.Fatalf("Bolt EXPLAIN omitted output projection around aliased Top: %#v", aliasedPlan)
 	}
 	outputProjection := aliasedPlan.Children()[0]
-	if len(outputProjection.Children()) != 1 || outputProjection.Children()[0].Operator() != "Top" {
+	if len(outputProjection.Children()) != 1 || operatorName(outputProjection.Children()[0]) != "Top" {
 		t.Fatalf("Bolt EXPLAIN aliased output projection child = %#v", outputProjection)
 	}
 	topOperator := outputProjection.Children()[0]
-	if topOperator.Arguments()["Details"] != "v DESC LIMIT 2" || len(topOperator.Children()) != 1 || topOperator.Children()[0].Operator() != "Projection" {
+	if topOperator.Arguments()["Details"] != "v DESC LIMIT 2" || len(topOperator.Children()) != 1 || operatorName(topOperator.Children()[0]) != "Projection" {
 		t.Fatalf("Bolt EXPLAIN aliased Top operator = %#v", topOperator)
 	}
 	for _, test := range []struct {
@@ -1760,7 +1760,7 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	aliasedProfile := aliasedProfileSummary.Profile()
-	if aliasedProfile == nil || len(aliasedProfile.Children()) != 1 || aliasedProfile.Children()[0].Operator() != "Projection" {
+	if aliasedProfile == nil || len(aliasedProfile.Children()) != 1 || operatorName(aliasedProfile.Children()[0]) != "Projection" {
 		t.Fatalf("Bolt PROFILE omitted aliased output projection: %#v", aliasedProfile)
 	}
 	profiledOutput := aliasedProfile.Children()[0]
@@ -1778,11 +1778,11 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 		t.Fatalf("consume Bolt EXPLAIN WITH alias and Top: %v", err)
 	}
 	withPlan := withAliasPlan.Plan()
-	if withPlan == nil || len(withPlan.Children()) != 1 || withPlan.Children()[0].Operator() != "Projection" {
+	if withPlan == nil || len(withPlan.Children()) != 1 || operatorName(withPlan.Children()[0]) != "Projection" {
 		t.Fatalf("Bolt EXPLAIN omitted WITH output projection: %#v", withPlan)
 	}
 	withTop := withPlan.Children()[0].Children()[0]
-	if withTop.Operator() != "Top" || withTop.Arguments()["Details"] != "v DESC LIMIT 2" || len(withTop.Children()) != 1 || withTop.Children()[0].Operator() != "Projection" {
+	if operatorName(withTop) != "Top" || withTop.Arguments()["Details"] != "v DESC LIMIT 2" || len(withTop.Children()) != 1 || operatorName(withTop.Children()[0]) != "Projection" {
 		t.Fatalf("Bolt EXPLAIN WITH alias/Top pipeline = %#v", withPlan)
 	}
 	withProfileResult, err := session.Run(`PROFILE UNWIND [1, 2, 3] AS value WITH value AS v ORDER BY v DESC LIMIT 2 RETURN v`, nil)
@@ -1801,7 +1801,7 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 		t.Fatalf("consume Bolt PROFILE WITH alias and Top: %v", err)
 	}
 	withProfile := withProfileSummary.Profile()
-	if withProfile == nil || len(withProfile.Children()) != 1 || withProfile.Children()[0].Operator() != "Projection" {
+	if withProfile == nil || len(withProfile.Children()) != 1 || operatorName(withProfile.Children()[0]) != "Projection" {
 		t.Fatalf("Bolt PROFILE omitted WITH output projection: %#v", withProfile)
 	}
 	withProfileTop := withProfile.Children()[0].Children()[0]
@@ -1825,7 +1825,7 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := profileSummary.Profile()
-	if profile == nil || profile.Operator() != "ProduceResults" || profile.Records() != 1 {
+	if profile == nil || operatorName(profile) != "ProduceResults" || profile.Records() != 1 {
 		t.Fatalf("Bolt PROFILE summary = %#v", profile)
 	}
 	seed, err := session.Run(`CREATE (:ProfileHit {value: 1}), (:ProfileHit {value: 2})`, nil)
@@ -1844,10 +1844,10 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	hitProfile := hitSummary.Profile()
-	if hitProfile == nil || hitProfile.Operator() != "ProduceResults" || hitProfile.DbHits() != 0 || len(hitProfile.Children()) != 1 || hitProfile.Children()[0].Operator() != "Projection" || hitProfile.Children()[0].DbHits() != 2 {
+	if hitProfile == nil || operatorName(hitProfile) != "ProduceResults" || hitProfile.DbHits() != 0 || len(hitProfile.Children()) != 1 || operatorName(hitProfile.Children()[0]) != "Projection" || hitProfile.Children()[0].DbHits() != 2 {
 		t.Fatalf("Bolt PROFILE dbHits summary = %#v", hitProfile)
 	}
-	if len(hitProfile.Children()[0].Children()) != 1 || hitProfile.Children()[0].Children()[0].Operator() != "NodeByLabelScan" {
+	if len(hitProfile.Children()[0].Children()) != 1 || operatorName(hitProfile.Children()[0].Children()[0]) != "NodeByLabelScan" {
 		t.Fatalf("Bolt PROFILE omitted the source scan below the result projection: %#v", hitProfile)
 	}
 	pathSeed, err := session.Run(`CREATE (:PlanStart {name: "start"})-[:PLAN_LINK]->(:PlanEnd {name: "end"})`, nil)
@@ -1975,13 +1975,13 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 			t.Fatalf("consume Bolt %s: %v", test.operator, err)
 		}
 		profile := summary.Profile()
-		if profile == nil || profile.Operator() != test.operator || profile.DbHits() != 0 || profile.Records() != test.rows {
+		if profile == nil || operatorName(profile) != test.operator || profile.DbHits() != 0 || profile.Records() != test.rows {
 			t.Errorf("Bolt %s profile root = %#v, want %d rows and zero graph hits", test.operator, profile, test.rows)
 			continue
 		}
 		if test.innerOperator != "" {
 			children := profile.Children()
-			if len(children) != 2 || children[0].Operator() != test.innerOperator || children[0].Records() != test.innerRows {
+			if len(children) != 2 || operatorName(children[0]) != test.innerOperator || children[0].Records() != test.innerRows {
 				t.Errorf("Bolt nested %s profile = %#v, want %s with %d rows", test.operator, children, test.innerOperator, test.innerRows)
 			}
 		}
@@ -2003,7 +2003,7 @@ func TestBoltExplainReturnsPlanAndDoesNotExecuteWrites(t *testing.T) {
 		}
 		return total
 	}
-	if readUnionProfile == nil || readUnionProfile.Operator() != "Union" || readUnionProfile.DbHits() != 0 || unionTreeHits(readUnionProfile) == 0 {
+	if readUnionProfile == nil || operatorName(readUnionProfile) != "Union" || readUnionProfile.DbHits() != 0 || unionTreeHits(readUnionProfile) == 0 {
 		t.Fatalf("Bolt read UNION profile counters are not attributed to child operators: %#v", readUnionProfile)
 	}
 }
@@ -2042,13 +2042,13 @@ func TestBoltPlanExposesFilterAndSortAboveProjection(t *testing.T) {
 			projection := sort.Children()[0]
 			filter := projection.Children()[0]
 			scan := filter.Children()[0]
-			if scan.Operator() != "NodeByLabelScan" || scan.Records() != 2 || scan.DbHits() != 3 || filter.Records() != 1 || filter.DbHits() != 2 {
-				t.Fatalf("Bolt PROFILE scan/filter rows+hits = %s:%d/%d / %s:%d/%d, want 2/3 and 1/2", scan.Operator(), scan.Records(), scan.DbHits(), filter.Operator(), filter.Records(), filter.DbHits())
+			if operatorName(scan) != "NodeByLabelScan" || scan.Records() != 2 || scan.DbHits() != 3 || filter.Records() != 1 || filter.DbHits() != 2 {
+				t.Fatalf("Bolt PROFILE scan/filter rows+hits = %s:%d/%d / %s:%d/%d, want 2/3 and 1/2", operatorName(scan), scan.Records(), scan.DbHits(), operatorName(filter), filter.Records(), filter.DbHits())
 			}
-			chain = append(chain, profile.Operator())
+			chain = append(chain, operatorName(profile))
 			children := profile.Children()
 			for len(children) == 1 {
-				chain = append(chain, children[0].Operator())
+				chain = append(chain, operatorName(children[0]))
 				children = children[0].Children()
 			}
 		} else {
@@ -2056,10 +2056,10 @@ func TestBoltPlanExposesFilterAndSortAboveProjection(t *testing.T) {
 			if plan == nil {
 				t.Fatal("Bolt EXPLAIN omitted plan tree")
 			}
-			chain = append(chain, plan.Operator())
+			chain = append(chain, operatorName(plan))
 			children := plan.Children()
 			for len(children) == 1 {
-				chain = append(chain, children[0].Operator())
+				chain = append(chain, operatorName(children[0]))
 				children = children[0].Children()
 			}
 		}
@@ -2282,8 +2282,8 @@ func TestBoltProfileReordersSharedVariableJoinsAndKeepsExpressionDependencies(t 
 		if plan == nil {
 			return
 		}
-		profileTree = append(profileTree, fmt.Sprintf("%s %v rows=%d", plan.Operator(), plan.Arguments(), plan.Records()))
-		if plan.Operator() == "NodeByLabelScan" {
+		profileTree = append(profileTree, fmt.Sprintf("%s %v rows=%d", operatorName(plan), plan.Arguments(), plan.Records()))
+		if operatorName(plan) == "NodeByLabelScan" {
 			details := fmt.Sprint(plan.Arguments()["Details"])
 			scanDetails = append(scanDetails, details)
 			if strings.Contains(details, "rare:RareSource") {
@@ -2403,7 +2403,7 @@ func TestBoltProfileReordersSharedVariableJoinsAndKeepsExpressionDependencies(t 
 		if plan == nil {
 			return
 		}
-		if plan.Operator() == "NodeByLabelScan" && strings.Contains(fmt.Sprint(plan.Arguments()["Details"]), "rare:MultiAnchorRare") {
+		if operatorName(plan) == "NodeByLabelScan" && strings.Contains(fmt.Sprint(plan.Arguments()["Details"]), "rare:MultiAnchorRare") {
 			foundMultiAnchorRareScan = true
 		}
 		for _, child := range plan.Children() {
@@ -2448,7 +2448,7 @@ func TestBoltProfileReordersSharedVariableJoinsAndKeepsExpressionDependencies(t 
 		if plan == nil {
 			return
 		}
-		if plan.Operator() == "NodeByLabelScan" && strings.Contains(fmt.Sprint(plan.Arguments()["Details"]), "rare:QuantifiedJoinRare") {
+		if operatorName(plan) == "NodeByLabelScan" && strings.Contains(fmt.Sprint(plan.Arguments()["Details"]), "rare:QuantifiedJoinRare") {
 			foundQuantifiedRareScan = true
 		}
 		for _, child := range plan.Children() {
@@ -2610,7 +2610,7 @@ func TestBoltProfileExecutesSelectorQPPsWithPreboundSharedAnchor(t *testing.T) {
 		if plan == nil {
 			return
 		}
-		switch plan.Operator() {
+		switch operatorName(plan) {
 		case "StatefulShortestPath(All)":
 			selectorDetails = append(selectorDetails, fmt.Sprint(plan.Arguments()["Details"]))
 		case "Repeat(Trail)":
@@ -2655,7 +2655,7 @@ func TestBoltProfileExecutesSelectorQPPsWithPreboundSharedAnchor(t *testing.T) {
 		if plan == nil {
 			return
 		}
-		hasOptional = hasOptional || plan.Operator() == "Optional"
+		hasOptional = hasOptional || operatorName(plan) == "Optional"
 		for _, child := range plan.Children() {
 			visitOptional(child)
 		}
@@ -2712,10 +2712,10 @@ func TestBoltProfileReordersQuantifiedPathsBySharedFixedPrefixEndpoint(t *testin
 		if plan == nil {
 			return
 		}
-		if plan.Operator() == "Repeat(Trail)" {
+		if operatorName(plan) == "Repeat(Trail)" {
 			repeatDetails = append(repeatDetails, fmt.Sprint(plan.Arguments()["Details"]))
 		}
-		if plan.Operator() == "ValueHashJoin" {
+		if operatorName(plan) == "ValueHashJoin" {
 			joinCount++
 		}
 		for _, child := range plan.Children() {
@@ -2946,10 +2946,10 @@ func TestBoltPlanRetainsResidualFilterAfterIndexSeek(t *testing.T) {
 			if profile == nil {
 				t.Fatal("Bolt PROFILE omitted profile tree")
 			}
-			chain = append(chain, profile.Operator())
+			chain = append(chain, operatorName(profile))
 			children := profile.Children()
 			for len(children) == 1 {
-				chain = append(chain, children[0].Operator())
+				chain = append(chain, operatorName(children[0]))
 				children = children[0].Children()
 			}
 		} else {
@@ -2957,10 +2957,10 @@ func TestBoltPlanRetainsResidualFilterAfterIndexSeek(t *testing.T) {
 			if plan == nil {
 				t.Fatal("Bolt EXPLAIN omitted plan tree")
 			}
-			chain = append(chain, plan.Operator())
+			chain = append(chain, operatorName(plan))
 			children := plan.Children()
 			for len(children) == 1 {
-				chain = append(chain, children[0].Operator())
+				chain = append(chain, operatorName(children[0]))
 				children = children[0].Children()
 			}
 		}
@@ -4170,7 +4170,7 @@ func TestBoltThreeAnchorRangeAndBoundExpansionProfileCounters(t *testing.T) {
 		if operator == nil {
 			return
 		}
-		if operator.Operator() == "Expand(All)" && strings.Contains(fmt.Sprint(operator.Arguments()["Details"]), "(b)-[:ProfileR]->(c)") {
+		if operatorName(operator) == "Expand(All)" && strings.Contains(fmt.Sprint(operator.Arguments()["Details"]), "(b)-[:ProfileR]->(c)") {
 			boundRExpansion = operator
 		}
 		for _, child := range operator.Children() {
@@ -4695,7 +4695,7 @@ func TestBoltSingleFileDisconnectedOptionalQuantifiedPlanComposition(t *testing.
 				if operator == nil || apply != nil {
 					return
 				}
-				if operator["operatorType"] == "Apply" {
+				if operatorType(operator) == "Apply" {
 					apply = operator
 					return
 				}
@@ -4770,7 +4770,7 @@ func boltPlanContainsOperator(plan interface {
 	if plan == nil {
 		return false
 	}
-	if boltPlanOperatorMatchesExpected(plan.Operator(), operator) {
+	if boltPlanOperatorMatchesExpected(operatorName(plan), operator) {
 		return true
 	}
 	for _, child := range plan.Children() {
@@ -4788,7 +4788,7 @@ func boltPlanOperatorList(plan interface {
 	if plan == nil {
 		return nil
 	}
-	operators := []string{plan.Operator()}
+	operators := []string{operatorName(plan)}
 	for _, child := range plan.Children() {
 		operators = append(operators, boltPlanOperatorList(child)...)
 	}
@@ -4803,7 +4803,7 @@ func boltCountPlanOperators(plan interface {
 		return 0
 	}
 	count := 0
-	if boltPlanOperatorMatchesExpected(plan.Operator(), operator) {
+	if boltPlanOperatorMatchesExpected(operatorName(plan), operator) {
 		count++
 	}
 	for _, child := range plan.Children() {
@@ -4816,7 +4816,7 @@ func boltFindPlanOperator(plan neo4j.Plan, operator string) neo4j.Plan {
 	if plan == nil {
 		return nil
 	}
-	if boltPlanOperatorMatchesExpected(plan.Operator(), operator) {
+	if boltPlanOperatorMatchesExpected(operatorName(plan), operator) {
 		return plan
 	}
 	for _, child := range plan.Children() {
@@ -4831,7 +4831,7 @@ func boltProfileContainsOperator(plan neo4j.ProfiledPlan, operator string) bool 
 	if plan == nil {
 		return false
 	}
-	if boltPlanOperatorMatchesExpected(plan.Operator(), operator) {
+	if boltPlanOperatorMatchesExpected(operatorName(plan), operator) {
 		return true
 	}
 	for _, child := range plan.Children() {
@@ -4884,7 +4884,7 @@ func boltFindProfileOperator(plan neo4j.ProfiledPlan, operator string) neo4j.Pro
 	if plan == nil {
 		return nil
 	}
-	if plan.Operator() == operator {
+	if operatorName(plan) == operator {
 		return plan
 	}
 	for _, child := range plan.Children() {
@@ -4899,7 +4899,7 @@ func boltProfileOperatorTime(plan neo4j.ProfiledPlan, operator string) (int64, b
 	if plan == nil {
 		return 0, false
 	}
-	if plan.Operator() == operator {
+	if operatorName(plan) == operator {
 		return plan.Time(), true
 	}
 	for _, child := range plan.Children() {
@@ -8977,7 +8977,7 @@ func TestBoltWirePlanRetainsOrderedRelationshipApply(t *testing.T) {
 	}
 	var contains func(map[string]any, string) bool
 	contains = func(operator map[string]any, name string) bool {
-		if operator["operatorType"] == name {
+		if operatorType(operator) == name {
 			return true
 		}
 		children, _ := operator["children"].([]any)
@@ -8994,7 +8994,7 @@ func TestBoltWirePlanRetainsOrderedRelationshipApply(t *testing.T) {
 	var apply map[string]any
 	var locateApply func(map[string]any)
 	locateApply = func(operator map[string]any) {
-		if operator["operatorType"] == "Apply" {
+		if operatorType(operator) == "Apply" {
 			apply = operator
 			return
 		}
@@ -17295,7 +17295,7 @@ func TestBoltBoundQuantifiedRelationshipPatternUsesCorrelatedPlan(t *testing.T) 
 			return 0
 		}
 		count := 0
-		if plan.Operator() == "VarLengthExpand(All)" {
+		if operatorName(plan) == "VarLengthExpand(All)" {
 			count++
 		}
 		for _, child := range plan.Children() {
@@ -17453,7 +17453,7 @@ func collectOperatorsMap(plan map[string]any, operators *[]string) {
 	if plan == nil {
 		return
 	}
-	operator, _ := plan["operatorType"].(string)
+	operator := operatorType(plan)
 	*operators = append(*operators, operator)
 	children, _ := plan["children"].([]any)
 	for _, child := range children {
@@ -17467,7 +17467,7 @@ func containsRawPlanOperator(plan map[string]any, expected string) bool {
 	if plan == nil {
 		return false
 	}
-	if plan["operatorType"] == expected {
+	if operatorType(plan) == expected {
 		return true
 	}
 	children, _ := plan["children"].([]any)
@@ -17484,7 +17484,7 @@ func countRawPlanOperator(plan map[string]any, expected string) int {
 		return 0
 	}
 	count := 0
-	if plan["operatorType"] == expected {
+	if operatorType(plan) == expected {
 		count++
 	}
 	children, _ := plan["children"].([]any)
@@ -17500,7 +17500,7 @@ func rawProfileOperatorRows(profile map[string]any, expected string) (int64, boo
 	if profile == nil {
 		return 0, false
 	}
-	if profile["operatorType"] == expected {
+	if operatorType(profile) == expected {
 		rows, ok := profile["rows"].(int64)
 		return rows, ok
 	}
@@ -17519,7 +17519,7 @@ func rawProfileOperatorDBHits(profile map[string]any, expected string) (int64, b
 	if profile == nil {
 		return 0, false
 	}
-	if profile["operatorType"] == expected {
+	if operatorType(profile) == expected {
 		hits, ok := profile["dbHits"].(int64)
 		return hits, ok
 	}

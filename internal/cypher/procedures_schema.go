@@ -138,11 +138,11 @@ func registerSchemaBuiltinsLocked() {
 			// versions of Neo4j that each version of Cypher follows.
 			if schemaCypherVersion(tx) == "25" {
 				return [][]any{
-					{"Neo4j Kernel", []any{"2026.11.0"}, "community"},
+					{"Neo4j Kernel", []any{NewestVersion}, "community"},
 					{"Cypher", []any{"5", "25"}, ""},
 				}, nil
 			}
-			return [][]any{{"Neo4j Kernel", []any{"5.26.31"}, "community"}}, nil
+			return [][]any{{"Neo4j Kernel", []any{OldestVersion}, "community"}}, nil
 		},
 	})
 

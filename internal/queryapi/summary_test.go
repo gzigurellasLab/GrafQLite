@@ -105,8 +105,8 @@ func TestPlans(t *testing.T) {
 		}
 	}
 	read(api.query(statement("EXPLAIN MATCH (n:A) RETURN n")))
-	if p := got.QueryPlan; p == nil || got.ProfiledQueryPlan != nil || p.OperatorType != "ProduceResults" || p.Arguments["Details"] != "n" || len(p.Identifiers) != 1 || p.Records != nil ||
-		len(p.Children) != 1 || p.Children[0].OperatorType != "NodeByLabelScan" || p.Children[0].Children == nil {
+	if p := got.QueryPlan; p == nil || got.ProfiledQueryPlan != nil || p.OperatorType != "ProduceResults@neo4j" || p.Arguments["Details"] != "n" || len(p.Identifiers) != 1 || p.Records != nil ||
+		len(p.Children) != 1 || p.Children[0].OperatorType != "NodeByLabelScan@neo4j" || p.Children[0].Children == nil {
 		t.Errorf("EXPLAIN: %+v", p)
 	}
 	read(api.query(statement("PROFILE MATCH (n:A) RETURN n")))
@@ -114,7 +114,7 @@ func TestPlans(t *testing.T) {
 		t.Errorf("PROFILE: %+v", p)
 	}
 	typed := api.query(statement("EXPLAIN RETURN 1"), "Accept: "+typedJSON).body
-	if !regexp.MustCompile(`"queryPlan":\{"operatorType":"ProduceResults","arguments":\{.*"planner":\{"\$type":"String","_value":"COST"\}.*\},"identifiers":\[`).MatchString(typed) {
+	if !regexp.MustCompile(`"queryPlan":\{"operatorType":"ProduceResults@neo4j","arguments":\{.*"planner":\{"\$type":"String","_value":"COST"\}.*\},"identifiers":\[`).MatchString(typed) {
 		t.Errorf("with types: %s", typed)
 	}
 }

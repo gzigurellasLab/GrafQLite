@@ -2077,10 +2077,10 @@ func profileOperatorRowsDifference(neo, gql []planMetric) string {
 		return fmt.Sprintf("operator counts Neo4j=%d GrafQLite=%d", len(neo), len(gql))
 	}
 	for index := range neo {
-		neoOperator := normalizedOperator(neo[index].operator)
-		if neoOperator != gql[index].operator || neo[index].rows != gql[index].rows || neo[index].depth != gql[index].depth {
+		neoOperator, gqlOperator := normalizedOperator(neo[index].operator), normalizedOperator(gql[index].operator)
+		if neoOperator != gqlOperator || neo[index].rows != gql[index].rows || neo[index].depth != gql[index].depth {
 			return fmt.Sprintf("at %d Neo4j=(%s rows=%d depth=%d) GrafQLite=(%s rows=%d depth=%d)",
-				index, neoOperator, neo[index].rows, neo[index].depth, gql[index].operator, gql[index].rows, gql[index].depth)
+				index, neoOperator, neo[index].rows, neo[index].depth, gqlOperator, gql[index].rows, gql[index].depth)
 		}
 	}
 	return ""
