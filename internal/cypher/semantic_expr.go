@@ -456,6 +456,9 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 	if err := checkPercentileLiteral(v); err != nil {
 		return err
 	}
+	if v.Name == pathValue {
+		return checkPathValue(s, v)
+	}
 	return checkArgTypes(s, v)
 }
 

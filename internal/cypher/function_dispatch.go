@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -140,6 +141,8 @@ func callBuiltIn(c *EvalCtx, name string, args []any) (any, error) {
 		return fnToStringOrNull(args)
 	case "tostringlist":
 		return fnToStringList(args, cypher25CompositeStringification(c))
+	case pathValue:
+		return newPath(slices.Clone(args)) // the caller uses args again
 	case "__stringinterpolate":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("cypher: string interpolation expects one expression")
@@ -175,7 +178,7 @@ func isCypher25OnlyFunction(name string) bool {
 		"coll.max", "coll.min", "coll.remove", "coll.sort", "ceiling", "collect_list",
 		"cosh", "coth", "format", "ln", "path_length", "percentile_cont", "percentile_disc", "sinh", "stdev_samp", "stdev_pop", "stddev_samp", "stddev_pop", "tanh",
 		"string.indexof", "string.join", "string.regexreplace", "local_datetime", "local_time", "zoned_time", "zoned_datetime", "duration_between", "property_exists",
-		"vector", "vector_dimension_count", "vector_norm", "vector_distance", "__stringinterpolate",
+		"vector", "vector_dimension_count", "vector_norm", "vector_distance", "__stringinterpolate", pathValue,
 		"abac.native.user_tags", "abac.plugin.user_tags", "abac.oidc.user_attribute":
 		return true
 	default:

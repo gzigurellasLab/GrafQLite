@@ -138,7 +138,7 @@ func buildKnownFunctionSet() map[string]bool {
 	// These names are evaluated without an entry in the tables.
 	for _, name := range []string{
 		"date.truncate", "datetime.truncate", "localdatetime.truncate", "localtime.truncate", "time.truncate",
-		"timestamp", "allreduce", "__stringinterpolate",
+		"timestamp", "allreduce", "__stringinterpolate", pathValue,
 		"abac.native.user_tags", "abac.plugin.user_tags", "abac.oidc.user_attribute",
 	} {
 		m[name] = true

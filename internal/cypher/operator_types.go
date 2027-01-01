@@ -109,6 +109,9 @@ func inferOperatorType(scope *semScope, operator, left, right string) string {
 			if operator == "+" && l == "MAP" && r == "MAP" && scope.isCypher25() {
 				typ = "MAP"
 			}
+			if operator == "||" && l == "PATH" && r == "PATH" && scope.isCypher25() {
+				typ = "PATH"
+			}
 			if typ != "" && !slices.Contains(results, typ) {
 				results = append(results, typ)
 			}

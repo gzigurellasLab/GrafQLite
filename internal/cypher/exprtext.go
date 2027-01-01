@@ -158,6 +158,9 @@ func exprText(e Expr) string {
 		for i := range v.Args {
 			args[i] = exprText(v.Args[i])
 		}
+		if v.Name == pathValue {
+			return "PATH [" + strings.Join(args, ", ") + "]"
+		}
 		prefix := v.Name + "("
 		if v.Distinct {
 			prefix += "DISTINCT "

@@ -772,6 +772,9 @@ func (p *parser) parseNamed() (Expr, error) {
 	}
 	t := p.next()
 	name := t.text
+	if p.atPathValue(t) {
+		return p.parsePathValue()
+	}
 	if p.at(tLBrace) {
 		switch strings.ToLower(name) {
 		case "count", "collect":
