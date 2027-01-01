@@ -44,6 +44,9 @@ type Config struct {
 	DefaultPrimaries, DefaultSecondaries int
 	// EnableServers lets servers that join later get databases at once.
 	EnableServers bool
+	// ServerOptions are those of ENABLE SERVER, for this server when it joins.
+	ServerOptions map[string]any
+	Version       string
 	// TLS has to ask for the certificates of the other servers, as they can do
 	// everything. It is nil for connections without encryption.
 	TLS *tls.Config
@@ -57,6 +60,7 @@ type Node struct {
 	config    Config
 	manager   *db.Manager
 	transport *consensus.Transport
+	self      db.ManagedServer
 	client    *http.Client
 	server    *http.Server
 	// catalogs is a copy, as the manager can be locked by a change that waits
@@ -111,12 +115,18 @@ func Open(config Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	self, err := db.NewClusterServer(current.Server, config.ServerOptions)
+	if err != nil {
+		return nil, err
+	}
+	self.Address, self.ClusterAddress, self.RaftAddress = config.BoltAddress, config.ClusterAddress, config.RaftAddress
+	self.Version = config.Version
 	manager, err := db.OpenClusterManager(config.Root, current.Server)
 	if err != nil {
 		return nil, err
 	}
 	n := &Node{
-		config: config, manager: manager, state: *current,
+		config: config, manager: manager, self: self, state: *current,
 		peers: map[string]peer{}, copies: map[string]*databaseCopy{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 		client: &http.Client{Transport: &http.Transport{TLSClientConfig: config.TLS, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}},
 	}
@@ -299,22 +309,23 @@ func (n *Node) updateServers() error {
 	} else if catalogs.system == nil {
 		defer n.readCatalogs()
 		return n.manager.FoundCluster(db.ClusterBeginning{
-			ID: current.Cluster, First: n.describeServer(), Servers: n.config.MinimumPrimaries,
+			ID: current.Cluster, First: n.self, Servers: n.config.MinimumPrimaries,
 			Primaries: n.config.DefaultPrimaries, Secondaries: n.config.DefaultSecondaries, EnableServers: n.config.EnableServers,
 		})
 	}
 	peers := n.livePeers()
 	for _, server := range catalogs.servers {
-		now := addressesOf(n.describeServer())
+		now, version := addressesOf(n.self), n.self.Version
 		if server.ID != n.currentState().Server {
 			peer, live := peers[server.ID]
 			if !live {
 				continue
 			}
-			now = peer.Addresses
+			now, version = peer.Addresses, peer.Version
 		}
-		if now != addressesOf(server) {
+		if now != addressesOf(server) || version != server.Version {
 			server.Address, server.ClusterAddress, server.RaftAddress = now.Bolt, now.Cluster, now.Raft
+			server.Version = version
 			if err := n.manager.MoveServer(server); err != nil {
 				return err
 			}
@@ -349,14 +360,6 @@ func (n *Node) changeState(change func(*state) bool) error {
 	}
 	n.state = next
 	return nil
-}
-
-func (n *Node) describeServer() db.ManagedServer {
-	id := n.currentState().Server
-	return db.ManagedServer{
-		ID: id, Name: id, State: "Free", Health: "Available", ModeConstraint: "NONE",
-		Address: n.config.BoltAddress, ClusterAddress: n.config.ClusterAddress, RaftAddress: n.config.RaftAddress,
-	}
 }
 
 func addressesOf(server db.ManagedServer) addresses {
@@ -411,7 +414,7 @@ func (n *Node) status() status {
 	current := n.currentState()
 	own := status{
 		Server: current.Server, Cluster: current.Cluster, Primary: n.config.Primary, Promise: current.Promise,
-		Addresses: addressesOf(n.describeServer()), Copies: map[string]copyStatus{},
+		Version: n.self.Version, Addresses: addressesOf(n.self), Copies: map[string]copyStatus{},
 	}
 	if system := n.systemMember(); system != nil {
 		own.Copies[systemGroup] = system.status(n.manager.CatalogState())

@@ -347,7 +347,7 @@ func TestSplitQueryArgs(t *testing.T) {
 func TestParseServeOptions(t *testing.T) {
 	t.Setenv("GQL_BOLT_USERNAME", "someone")
 	t.Setenv("GQL_BOLT_PASSWORD", "secret")
-	defaults := serveOptions{port: "7687", listen: "127.0.0.1", user: "someone", password: "secret", webPort: "8080", webListen: "127.0.0.1"}
+	defaults := serveOptions{user: "someone", password: "secret", webPort: "8080", webListen: "127.0.0.1"}
 	if options, err := parseServeOptions(nil); err != nil || !reflect.DeepEqual(options, defaults) {
 		t.Errorf("defaults = %+v, %v", options, err)
 	}

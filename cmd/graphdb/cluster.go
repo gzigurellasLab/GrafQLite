@@ -1,0 +1,135 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cluster"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+)
+
+func inCluster() bool { return len(cypher.SettingList(cypher.ClusterEndpointsSetting)) != 0 }
+
+// openRoot opens the databases in a directory. With the settings of a cluster,
+// it returns this server as a part of it too.
+func openRoot(root string, options serveOptions) (*db.Manager, *cluster.Node, error) {
+	if !inCluster() {
+		m, err := db.OpenManager(root)
+		return m, nil, err
+	}
+	config, err := clusterConfig(root, options)
+	if err != nil {
+		return nil, nil, err
+	}
+	node, err := cluster.Open(config)
+	if err != nil {
+		return nil, nil, err
+	}
+	return node.Manager(), node, nil
+}
+
+func clusterConfig(root string, options serveOptions) (cluster.Config, error) {
+	text := func(name string) string {
+		value, _ := cypher.SettingAtStartup(name)
+		return value
+	}
+	number := func(name string) int {
+		value, _ := strconv.Atoi(text(name)) // it was checked at the start
+		return value
+	}
+	config := cluster.Config{
+		Root:               root,
+		Version:            serverVersion,
+		BoltAddress:        address(cypher.BoltAdvertisedSetting, cypher.DefaultAdvertisedSetting, options.port),
+		ClusterAddress:     address(cypher.ClusterAdvertisedSetting, cypher.DefaultAdvertisedSetting, "6000"),
+		RaftAddress:        address(cypher.RaftAdvertisedSetting, cypher.DefaultAdvertisedSetting, "7000"),
+		Primary:            strings.EqualFold(text(cypher.ClusterSystemModeSetting), "PRIMARY"),
+		MinimumPrimaries:   number(cypher.ClusterMinimumSetting),
+		DefaultPrimaries:   number(cypher.InitialPrimariesSetting),
+		DefaultSecondaries: number(cypher.InitialSecondariesSetting),
+		EnableServers:      strings.EqualFold(text(cypher.InitialEnableServersSetting), "true"),
+		ServerOptions:      map[string]any{"modeConstraint": text(cypher.InitialModeSetting)},
+		Endpoints: func(ctx context.Context) ([]string, error) {
+			return findServers(ctx, net.DefaultResolver, strings.ToUpper(text(cypher.ClusterResolverSetting)), cypher.SettingList(cypher.ClusterEndpointsSetting))
+		},
+	}
+	for option, setting := range map[string]string{
+		"tags": cypher.InitialTagsSetting, "allowedDatabases": cypher.InitialAllowedDatabasesSetting, "deniedDatabases": cypher.InitialDeniedDatabasesSetting,
+	} {
+		if values := cypher.SettingList(setting); len(values) != 0 {
+			list := make([]any, len(values))
+			for i, value := range values {
+				list[i] = value
+			}
+			config.ServerOptions[option] = list
+		}
+	}
+	var err error
+	if config.ClusterListener, err = net.Listen("tcp", address(cypher.ClusterListenSetting, cypher.DefaultListenSetting, "6000")); err != nil {
+		return config, err
+	}
+	if config.RaftListener, err = net.Listen("tcp", address(cypher.RaftListenSetting, cypher.DefaultListenSetting, "7000")); err != nil {
+		_ = config.ClusterListener.Close()
+		return config, err
+	}
+	host, _, _ := net.SplitHostPort(config.ClusterListener.Addr().String())
+	if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() {
+		fmt.Fprintln(os.Stderr, "gql: the connections between the servers of the cluster are not encrypted, and whoever reaches the cluster ports can read and change all databases")
+	}
+	return config, nil
+}
+
+// address returns an address from the settings. Another setting has the host if
+// it names none.
+func address(setting, hostSetting, defaultPort string) string {
+	value, given := cypher.SettingAtStartup(setting)
+	host, _ := cypher.SettingAtStartup(hostSetting)
+	if !given {
+		return net.JoinHostPort(host, defaultPort)
+	}
+	host, port, _ := cypher.SplitAddress(value, host, defaultPort)
+	return net.JoinHostPort(host, port)
+}
+
+// resolver is the part of net.Resolver that finds the servers of a cluster.
+type resolver interface {
+	LookupHost(ctx context.Context, host string) ([]string, error)
+	LookupSRV(ctx context.Context, service, proto, name string) (string, []*net.SRV, error)
+}
+
+// findServers returns the cluster addresses that the endpoints stand for. See
+// dbms.cluster.discovery.resolver_type.
+func findServers(ctx context.Context, names resolver, kind string, endpoints []string) ([]string, error) {
+	var found []string
+	for _, endpoint := range endpoints {
+		host, port, _ := cypher.SplitAddress(endpoint, "localhost", "6000")
+		switch kind {
+		case "DNS":
+			hosts, err := names.LookupHost(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			for _, one := range hosts {
+				found = append(found, net.JoinHostPort(one, port))
+			}
+		case "SRV":
+			_, records, err := names.LookupSRV(ctx, "", "", host)
+			if err != nil {
+				return nil, err
+			}
+			for _, record := range records {
+				found = append(found, net.JoinHostPort(strings.TrimSuffix(record.Target, "."), strconv.Itoa(int(record.Port))))
+			}
+		default:
+			found = append(found, net.JoinHostPort(host, port))
+		}
+	}
+	slices.Sort(found)
+	return slices.Compact(found), nil
+}

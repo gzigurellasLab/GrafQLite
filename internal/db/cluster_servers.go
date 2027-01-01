@@ -86,7 +86,14 @@ func (m *Manager) JoinCluster(server ManagedServer, primary bool) (ClusterMember
 	return member, err
 }
 
-// MoveServer notes the new addresses of a server.
+// NewClusterServer describes a server before it joins a cluster, with the
+// options of ENABLE SERVER.
+func NewClusterServer(id string, options map[string]any) (ManagedServer, error) {
+	server := ManagedServer{ID: id, Name: id, State: "Free", Health: "Available"}
+	return server, applyServerOptions(&server, options)
+}
+
+// MoveServer notes the new addresses and the version of a server.
 func (m *Manager) MoveServer(server ManagedServer) error {
 	return m.changeTopology(func(t *topologyCatalog) error {
 		if index := findManagedServer(*t, server.ID); index >= 0 {
