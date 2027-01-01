@@ -85,14 +85,14 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		oldLabels, err := s.nodeLabels(id)
+		oldLabels, oldProperties, err := s.node(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err)
 			return
 		}
 		removeLabels, addLabels := labelDiff(oldLabels, request.Labels)
 		_, err = s.db.QueryParams("WITH $id AS nodeID, $remove AS removeLabels, $add AS addLabels, $props AS props MATCH (n) WHERE id(n) = nodeID REMOVE n:$(removeLabels) SET n = props SET n:$(addLabels)", cypher.Params{
-			"id": int64(id), "remove": removeLabels, "add": addLabels, "props": request.Properties.values(),
+			"id": int64(id), "remove": removeLabels, "add": addLabels, "props": s.keepTypes(oldProperties, request.Properties),
 		})
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -126,7 +126,7 @@ func (s *Server) handleRelationship(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		current, err := s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id RETURN type(r) AS type", cypher.Params{"id": int64(id)})
+		current, err := s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id RETURN type(r) AS type, properties(r) AS properties", cypher.Params{"id": int64(id)})
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
@@ -136,6 +136,8 @@ func (s *Server) handleRelationship(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		currentType, _ := current.Rows[0][0].(string)
+		oldProperties, _ := current.WireRows()[0][1].(map[string]any)
+		props := s.keepTypes(oldProperties, request.Properties)
 		if request.Type == "" {
 			request.Type = currentType
 		}
@@ -148,9 +150,9 @@ func (s *Server) handleRelationship(w http.ResponseWriter, r *http.Request) {
 			result, err = s.db.QueryParams(`WITH $id AS relID, $typ AS typ, $props AS props
 				MATCH (a)-[old]->(b) WHERE id(old) = relID
 				CREATE (a)-[replacement:$(typ)]->(b) SET replacement = props DELETE old
-				RETURN id(replacement) AS id`, cypher.Params{"id": int64(id), "typ": request.Type, "props": request.Properties.values()})
+				RETURN id(replacement) AS id`, cypher.Params{"id": int64(id), "typ": request.Type, "props": props})
 		} else {
-			result, err = s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id SET r = $props RETURN id(r) AS id", cypher.Params{"id": int64(id), "props": request.Properties.values()})
+			result, err = s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id SET r = $props RETURN id(r) AS id", cypher.Params{"id": int64(id), "props": props})
 		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
