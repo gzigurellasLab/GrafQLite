@@ -5516,6 +5516,10 @@ the GQL aggregate aliases `collect_list`, `percentile_cont`, `percentile_disc`,
 `path_length()`, plus Cypher 25 hyperbolic functions `cosh()`, `coth()`,
 `sinh()`, and `tanh()`; each remains available under Cypher 25 and is rejected
 under Cypher 5 (`TestCypher25OnlyBuiltinsRejectCypher5`).
+
+Annotations of Neo4j 2026.12 (`@Author(name: "Maja")` before a clause) are read
+and have no effect, also before `SHOW` and administration commands
+(`TestAnnotations`, `TestWrongAnnotations`, `TestAnnotatedCommands`).
 The direct native-file acceptance test now also creates a graph, closes and
 reopens the `.gqlite`, then verifies Cypher 25 `allReduce()` over a quantified
 path's group variable filters paths and returns the expected node sequence

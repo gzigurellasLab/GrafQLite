@@ -187,27 +187,39 @@ type lexer struct {
 	src  string
 	pos  int
 	toks []token
+	// annotated is set if the text has an @.
+	annotated bool
 }
 
 func lex(src string) ([]token, error) {
 	l := &lexer{src: src}
+	err := l.run()
+	if err == nil && l.annotated {
+		l.toks, _, err = dropAnnotations(src, l.toks)
+	}
+	return l.toks, err
+}
+
+// run reads the whole text.
+func (l *lexer) run() error {
 	for {
 		if err := l.skipSpace(); err != nil {
-			return nil, err
+			l.toks = nil
+			return err
 		}
 		if l.pos >= len(l.src) {
 			break
 		}
 		start, first := l.pos, len(l.toks)
 		if err := l.lexToken(); err != nil {
-			return l.toks, err
+			return err
 		}
 		for i := first; i < len(l.toks); i++ {
 			l.toks[i].start, l.toks[i].end = start, l.pos
 		}
 	}
 	l.toks = append(l.toks, token{kind: tEOF, pos: l.pos, start: l.pos, end: l.pos})
-	return l.toks, nil
+	return nil
 }
 
 // skipSpace moves past spaces and comments.
@@ -402,6 +414,7 @@ func (l *lexer) lexToken() error {
 	}
 	l.pos += size
 	l.emit(tInvalid, l.src[start:l.pos], nil)
+	l.annotated = l.annotated || c == '@'
 	return nil
 }
 

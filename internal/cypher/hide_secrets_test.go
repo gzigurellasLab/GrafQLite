@@ -13,6 +13,7 @@ func TestHidePasswords(t *testing.T) {
 		"ALTER USER ann SET AUTH 'native' {SET PASSWORD 'abc'}":         "ALTER USER ann SET AUTH 'native' {SET PASSWORD ******}",
 		"CREATE ALIAS a FOR DATABASE b AT 'c' USER d PASSWORD /**/ 'e'": "CREATE ALIAS a FOR DATABASE b AT 'c' USER d PASSWORD /**/ ******",
 		"MATCH (n {password: 'a'}) WHERE n.password = 'b' RETURN 'c'":   "MATCH (n {password: 'a'}) WHERE n.password = 'b' RETURN 'c'",
+		"@A('b') CREATE USER ann SET PASSWORD 'abc'":                    "@A('b') CREATE USER ann SET PASSWORD ******",
 		"SET PASSWORD":                   "SET PASSWORD",
 		"SET PASSWORD FROM":              "SET PASSWORD FROM",
 		"SET PASSWORD FROM 'a'":          "SET PASSWORD FROM ******",
