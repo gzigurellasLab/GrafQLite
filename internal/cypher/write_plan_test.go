@@ -69,3 +69,57 @@ func TestPlansOfQueriesWithoutRows(t *testing.T) {
 		}
 	}
 }
+
+// The plan names each write and says what it writes, as in Neo4j.
+func TestDetailsOfWrites(t *testing.T) {
+	catalog := graph.New()
+	for _, test := range []struct{ query, operator, details string }{
+		{"CREATE (a:A:B {i: 1}), (c)<-[r:R {k: $q}]-(a)", "Create", "(a:A:B {i: 1}), (c), (c)<-[r:R {k: $q}]-(a)"},
+		{"MATCH (a:A), (b:B) CREATE (a)-[:T]->(b)", "Create", "(a)-[anon_0:T]->(b)"},
+		{"MATCH (a:A) CREATE (a)-[:T {x: a.i}]->(:C)-[q:Q]->(d)", "Create", "(anon_1:C), (d), (a)-[anon_0:T {x: a.i}]->(anon_1), (anon_1)-[q:Q]->(d)"},
+		{"CREATE (n:$($q))", "Create", "(n:$($q))"},
+		{"MERGE (n:A {i: 1}) ON CREATE SET n.x = 1 ON MATCH SET n.x = 2, n:B", "Merge", "CREATE (n:A {i: 1}), ON MATCH SET n.x = 2, n:B, ON CREATE SET n.x = 1"},
+		{"MATCH (a:A) MERGE (a)-[r:R]->(b:B)", "Merge", "CREATE (b:B), (a)-[r:R]->(b)"},
+		{"MATCH (n:A) SET n.x = 1", "SetProperty", "n.x = 1"},
+		{"MATCH (n:A) SET n.x = 1, n.y = 2", "SetProperties", "n.x = 1, n.y = 2"},
+		{"MATCH (n:A) SET n[$q] = 2", "SetDynamicProperty", "n[$q] = 2"},
+		{"MATCH (n:A) SET n:L:M, n:$($q)", "SetLabels", "n:L:M, n:$($q)"},
+		{"MATCH (n:A) SET n = {x: 1}", "SetNodePropertiesFromMap", "n = {x: 1}"},
+		{"MATCH (n:A)-[r]->() SET r += $m", "SetRelationshipPropertiesFromMap", "r += $m"},
+		{"MATCH (n:A) REMOVE n.x", "SetProperty", "n.x = NULL"},
+		{"MATCH (n:A) REMOVE n[$q]", "SetDynamicProperty", "n[$q] = NULL"},
+		{"MATCH (n:A) REMOVE n:L:M", "RemoveLabels", "n:L:M"},
+		{"MATCH (n:A)-[r]->() DELETE r, n", "Delete", "r, n"},
+		{"MATCH (n:A) DETACH DELETE n", "DetachDelete", "n"},
+		{"MATCH (n:A) FOREACH (x IN [1, 2] | SET n.m = x CREATE (:B {x: x}) DELETE n)", "Foreach", "x IN [1, 2], SET n.m = x, CREATE (anon_0:B {x: x}), DELETE n"},
+		{"UNWIND [1, 2] AS i CALL (i) { CREATE (:A {i: i}) }", "SubqueryForeach", ""},
+		{"UNWIND [1, 2] AS i CALL (i) { CREATE (:A {i: i}) } IN TRANSACTIONS", "TransactionForeach", "IN TRANSACTIONS OF 1000 ROWS ON ERROR FAIL"},
+		{"UNWIND [1, 2] AS i CREATE (:A)", "Unwind", "[1, 2] AS i"},
+		{"CALL db.labels() YIELD label RETURN label", "ProcedureCall", "db.labels() :: (label :: STRING)"},
+	} {
+		result, err := ExecParams(catalog, mustParse(t, "CYPHER 25 EXPLAIN "+test.query), Params{"q": "k", "m": map[string]any{"z": int64(1)}})
+		if err != nil {
+			t.Errorf("%s: %v", test.query, err)
+			continue
+		}
+		found := findPlanOperatorByType(result.Plan, test.operator)
+		if found == nil {
+			t.Errorf("%s: no %s in %s", test.query, test.operator, planText(result.Plan))
+			continue
+		}
+		if details, _ := found["args"].(map[string]any)["Details"].(string); details != test.details {
+			t.Errorf("%s: %q, want %q", test.query, details, test.details)
+		}
+	}
+}
+
+// A write keeps the variables of its input.
+func TestVariablesAfterWrites(t *testing.T) {
+	result, err := Exec(graph.New(), mustParse(t, "EXPLAIN MATCH (a:A) SET a.x = 1 CREATE (b:B)"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(findPlanOperatorByType(result.Plan, "Create")["identifiers"]); got != "[a b]" {
+		t.Errorf("variables %s after CREATE", got)
+	}
+}

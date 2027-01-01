@@ -492,12 +492,12 @@ func TestTransactionalSubqueryPlanDetailsModifiers(t *testing.T) {
 		{
 			name: "concurrent with explicit none and default error mode",
 			call: SubqueryClause{Concurrent: true, DisjointMode: "NONE"},
-			want: "IN CONCURRENT TRANSACTIONS DISJOINT BY NONE ON ERROR FAIL",
+			want: "IN CONCURRENT TRANSACTIONS OF 1000 ROWS DISJOINT BY NONE ON ERROR FAIL",
 		},
 		{
 			name: "auto with no inferable expressions",
 			call: SubqueryClause{DisjointMode: "AUTO"},
-			want: "IN TRANSACTIONS DISJOINT BY AUTO ON ERROR FAIL",
+			want: "IN TRANSACTIONS OF 1000 ROWS DISJOINT BY AUTO ON ERROR FAIL",
 		},
 		{
 			name: "explicit expressions and retry status modifiers",

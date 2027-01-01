@@ -3521,6 +3521,10 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 			clause = match
 		}
 		operator, details, identifiers := describePlanOp(g, clause, params)
+		input := planIdentifiers(child["identifiers"])
+		if write, written, writes := describeWrite(clause, input, plan.Ops[:opIndex]); writes {
+			operator, details, identifiers = write, written, appendUniqueColumns(input, identifiers)
+		}
 		// Row-expanding clauses add a binding without discarding the variables
 		// already carried by each input row. Preserve those identifiers in the
 		// physical plan so a later MATCH remains correlated to its input instead
@@ -3538,6 +3542,8 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 			identifiers = appendUniqueColumns(planIdentifiers(child["identifiers"]), []string{expanding.Var})
 		case LoadCSVClause:
 			identifiers = appendUniqueColumns(planIdentifiers(child["identifiers"]), []string{expanding.As})
+		case CallClause:
+			identifiers = appendUniqueColumns(input, identifiers)
 		}
 		switch clause.(type) {
 		case FilterClause, WhereClause:
@@ -18662,7 +18668,7 @@ func partialTopProfileRows(operator map[string]any, measurements []OperatorMeasu
 func isSubqueryApplyOperator(operatorType any) bool {
 	name, _ := operatorType.(string)
 	switch name {
-	case "Apply", "TransactionApply", "TransactionForeach":
+	case "Apply", "SubqueryForeach", "TransactionApply", "TransactionForeach":
 		return true
 	default:
 		return false
@@ -19410,24 +19416,20 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 			}
 		}())
 	case CreateClause:
-		operator = "Create"
 		identifiers = matchBoundVars(nil, c.Patterns)
 	case MergeClause:
-		operator = "Merge"
 		identifiers = matchBoundVars(nil, []Pattern{c.Pattern})
-	case SetClause:
-		operator = "SetProperty"
-	case RemoveClause:
-		operator = "RemoveLabelsOrProperties"
-	case DeleteClause:
-		operator = "Delete"
+	case FinishClause:
+		operator = "EmptyResult"
 	case storedCount:
 		operator, details = c.operator()
 		identifiers = []string{c.as}
 	case UnwindClause:
 		operator, identifiers = "Unwind", []string{c.As}
+		details = filterText(c.Expr) + " AS " + neo4jQuoteIdentifier(c.As)
 	case ForClause:
 		operator, identifiers = "Unwind", []string{c.Var}
+		details = filterText(c.List) + " AS " + neo4jQuoteIdentifier(c.Var)
 	case LoadCSVClause:
 		operator, details, identifiers = "LoadCSV", c.As, []string{c.As}
 	case WithClause:
@@ -19451,8 +19453,17 @@ func describePlanOp(g *graph.Graph, clause Clause, parameterSets ...Params) (ope
 		details = cachedProduceResultsDetails(c.Projection)
 	case CallClause:
 		operator = "Apply"
+		if c.command == "" {
+			operator, details = "ProcedureCall", procedureCallText(c)
+			for _, yield := range c.Yields {
+				identifiers = append(identifiers, cmp.Or(yield.Alias, yield.Col))
+			}
+		}
 	case SubqueryClause:
 		operator = "Apply"
+		if len(subqueryOutputNames(c.Clauses)) == 0 {
+			operator = "SubqueryForeach"
+		}
 		if c.InTransactions {
 			if len(subqueryOutputNames(c.Clauses)) != 0 || c.ReportStatus != "" {
 				operator = "TransactionApply"
@@ -19890,6 +19901,8 @@ func transactionalSubqueryPlanDetails(subquery SubqueryClause, params Params, ou
 		details.WriteString(" OF ")
 		details.WriteString(exprText(subquery.BatchSize))
 		details.WriteString(" ROWS")
+	} else {
+		details.WriteString(" OF 1000 ROWS")
 	}
 	if subquery.DisjointMode != "" {
 		details.WriteString(" DISJOINT BY ")
