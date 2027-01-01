@@ -263,3 +263,100 @@ func (s *Server) ruleTagsLocked(user string) []string {
 	}
 	return s.users[user].Tags
 }
+
+func skipCypherLiteral(input string, start int) (int, bool) {
+	if start >= len(input) || (input[start] != '\'' && input[start] != '"' && input[start] != '`') {
+		return start, false
+	}
+	quote := input[start]
+	for index := start + 1; index < len(input); index++ {
+		if input[index] == '\\' && quote != '`' && index+1 < len(input) {
+			index++
+			continue
+		}
+		if input[index] != quote {
+			continue
+		}
+		if index+1 < len(input) && input[index+1] == quote {
+			index++
+			continue
+		}
+		return index + 1, true
+	}
+	return len(input), true
+}
+
+func hasTopLevelComma(input string) bool {
+	paren, bracket, brace := 0, 0, 0
+	for index := 0; index < len(input); index++ {
+		if end, ok := skipCypherLiteral(input, index); ok {
+			index = end - 1
+			continue
+		}
+		switch input[index] {
+		case '(':
+			paren++
+		case ')':
+			paren--
+		case '[':
+			bracket++
+		case ']':
+			bracket--
+		case '{':
+			brace++
+		case '}':
+			brace--
+		case ',':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func replaceCypherCallsOutsideLiterals(input string, callPattern *regexp.Regexp, replace func(string) string) string {
+	var output strings.Builder
+	for index := 0; index < len(input); {
+		current := input[index]
+		if current == '\'' || current == '"' || current == '`' {
+			quote := current
+			start := index
+			index++
+			for index < len(input) {
+				if input[index] == '\\' && quote != '`' && index+1 < len(input) {
+					index += 2
+					continue
+				}
+				if input[index] == quote {
+					if index+1 < len(input) && input[index+1] == quote {
+						index += 2
+						continue
+					}
+					index++
+					break
+				}
+				index++
+			}
+			output.WriteString(input[start:index])
+			continue
+		}
+		if match := callPattern.FindStringIndex(input[index:]); match != nil && match[0] == 0 {
+			call := input[index : index+match[1]]
+			output.WriteString(replace(call))
+			index += match[1]
+			continue
+		}
+		output.WriteByte(current)
+		index++
+	}
+	return output.String()
+}
+
+func stringListAsAny(values []string) []any {
+	result := make([]any, len(values))
+	for index, value := range values {
+		result[index] = value
+	}
+	return result
+}

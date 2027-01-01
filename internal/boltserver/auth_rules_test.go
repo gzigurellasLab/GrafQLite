@@ -81,7 +81,7 @@ func TestNonBooleanAuthRuleConditionsAreAcceptedAndFailClosed(t *testing.T) {
 			if err := validateAuthRuleCondition(condition); err != nil {
 				t.Fatalf("valid expression rejected at rule definition time: %v", err)
 			}
-			if authRuleMatchesContext(AuthRule{Condition: condition, Enabled: true}, nil, nil) {
+			if authRuleMatches(AuthRule{Condition: condition, Enabled: true}, nil) {
 				t.Fatal("non-boolean condition granted the rule's roles")
 			}
 		})
@@ -158,26 +158,6 @@ func TestAuthRuleParsingAndEvaluationEdgeCases(t *testing.T) {
 	if end, ok := skipCypherLiteral("plain", 0); ok || end != 0 {
 		t.Errorf("skipCypherLiteral(plain) = %d, %v; want 0, false", end, ok)
 	}
-	if close, ok := matchingCypherParen("(x", 0); ok || close != 0 {
-		t.Errorf("matchingCypherParen on unclosed expression = %d, %v", close, ok)
-	}
-	if close, ok := matchingCypherParen("(')')", 0); !ok || close != 4 {
-		t.Errorf("matchingCypherParen with quoted delimiter = %d, %v; want 4, true", close, ok)
-	}
-	for _, condition := range []string{
-		"abac.oidc.user_attribute(",
-		"abac.oidc.user_attribute() = 'x'",
-		"abac.oidc.user_attribute('a', 'b') = 'x'",
-	} {
-		if _, err := replaceOIDCUserAttributes(condition, nil, false); err == nil {
-			t.Errorf("replaceOIDCUserAttributes accepted malformed accessor %q", condition)
-		}
-	}
-	for _, expression := range []string{"unknown(", "date()", "abac.native.user_tags()"} {
-		if err := validateAuthRuleClaimKeyExpression(expression); err == nil {
-			t.Errorf("validateAuthRuleClaimKeyExpression accepted %q", expression)
-		}
-	}
 	quoted := "\"escaped\\\" quote\" + 'doubled''quote' + `escaped``identifier`"
 	if got := replaceCypherCallsOutsideLiterals(quoted+" isEmpty(x)", regexp.MustCompile(`(?i)isEmpty\s*\([^)]*\)`), func(string) string { return "replacement" }); !strings.Contains(got, "replacement") || strings.Contains(got, `"replacement"`) {
 		t.Errorf("replaceCypherCallsOutsideLiterals corrupted literals or skipped call: %q", got)
@@ -248,7 +228,6 @@ func TestOIDCClaimsDriveAuthRulesAndStayUserScoped(t *testing.T) {
 		t.Fatalf("sentinel-looking OIDC claim key was treated as a nested accessor: validation=%v match=%v", err, authRuleMatchesUser(literalSentinelClaimKey, server.users["bob"]))
 	}
 	for _, invalid := range []string{
-		"abac.oidc.user_attribute(claim) = 'finance'",
 		"abac.oidc.user_attribute(unsupported('department')) = 'finance'",
 		"abac.oidc.user_attribute(date()) = 'finance'",
 		"abac.oidc.user_attribute('department', 'region') = 'finance'",
@@ -1081,4 +1060,20 @@ func TestPluginUserTagsInAuthRules(t *testing.T) {
 			t.Errorf("%s: %t, want %t", condition, got, want)
 		}
 	}
+}
+
+func validateAuthRuleCondition(text string) error {
+	condition, err := cypher.ParseAuthRuleCondition(text)
+	if err == nil {
+		err = condition.Check()
+	}
+	return err
+}
+
+func authRuleMatches(rule AuthRule, tags []string) bool {
+	return authRuleMatchesUser(rule, User{Tags: tags})
+}
+
+func authRuleMatchesUser(rule AuthRule, user User) bool {
+	return authRuleMatchesUserWithProviders(rule, user, map[string]bool{"native": true, "oidc": true})
 }

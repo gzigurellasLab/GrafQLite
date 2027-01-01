@@ -184,6 +184,7 @@ var conditions = map[string]condition{
 	"42NFF": {syntax, "permission/access denied", "Access denied, see the security logs for details."},
 	"42N51": {syntax, "invalid parameter", "Invalid parameter $`%s`."},
 	"08N09": {"connection exception", "database unavailable", "The database `%s` is currently unavailable. Check the database status. Retry your request at a later time."},
+	"42NAM": {syntax, "unsupported temporal function form in auth rule condition", "'%s' cannot be used in auth rule conditions as it retrieves the current time. Only transaction start time is available at the time of auth rule evaluation. Use '%s' instead."},
 	"42NAE": {syntax, "auth rule already exists", "An auth rule with the name `%s` already exists."},
 	"42N00": {syntax, "graph reference not found", "A graph reference with the name `%s` was not found. Verify that the spelling is correct."},
 	"42NA5": {syntax, "accessing multiple graphs only supported on composite databases", "Accessing multiple graphs in the same query is only supported on composite databases. Connect to a composite database with the desired constituents."},

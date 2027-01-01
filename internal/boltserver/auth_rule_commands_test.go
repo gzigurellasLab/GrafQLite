@@ -22,6 +22,7 @@ func TestErrorsOfAuthRuleCommands(t *testing.T) {
 		{"CREATE AUTH RULE $rule SET ENABLED false SET CONDITION 1 = 1", ""},
 		{"CREATE AUTH RULE staff SET CONDITION true", "Failed to create the specified auth rule 'staff': Auth rule already exists. 42001 42NAE"},
 		{"CREATE AUTH RULE staff IF NOT EXISTS SET CONDITION true", ""},
+		{"ALTER AUTH RULE staff SET CONDITION rand() > 0.5", "cypher: Invalid input 'rand' for function in auth rule condition. 42001 22N05"},
 		{"ALTER AUTH RULE nope SET ENABLED true", "Failed to alter the specified auth rule 'nope': Auth rule does not exist. 42001 42NAD"},
 		{"ALTER AUTH RULE nope IF EXISTS SET ENABLED true", ""},
 		{"DROP AUTH RULE $nope", "Failed to delete the specified auth rule 'nope': Auth rule does not exist. 42001 42N51 42NAD"},
