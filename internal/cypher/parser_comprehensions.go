@@ -62,11 +62,11 @@ func (p *parser) tryPatternPredicate() (Expr, bool) {
 // parseSubquery parses EXISTS { clauses } / COUNT { clauses }. The '{' is
 // next in the stream.
 func (p *parser) parseSubquery(kind string) (Expr, error) {
-	if _, err := p.expect(tLBrace, "'{'"); err != nil {
+	open, err := p.expect(tLBrace, "'{'")
+	if err != nil {
 		return nil, err
 	}
 	var clauses []Clause
-	var err error
 	if kind != "collect" && p.atGraphPattern() {
 		// The body may leave out MATCH: EXISTS { (n)-->() WHERE ... }.
 		var match Clause
@@ -83,10 +83,11 @@ func (p *parser) parseSubquery(kind string) (Expr, error) {
 	if len(clauses) == 0 {
 		return nil, fmt.Errorf("cypher: empty %s subquery", kind)
 	}
-	if _, err := p.expect(tRBrace, "'}'"); err != nil {
+	close, err := p.expect(tRBrace, "'}'")
+	if err != nil {
 		return nil, err
 	}
-	return SubqueryExpr{Kind: kind, Clauses: clauses}, nil
+	return SubqueryExpr{Kind: kind, Clauses: onOwnGraph(clauses, p.subquerySource(open, close), kind != "collect")}, nil
 }
 
 // atGraphPattern reports whether the pattern of a MATCH is next, and not a clause.

@@ -163,6 +163,36 @@ func firstUse(q *Query) (UseClause, bool) {
 	return use, ok
 }
 
+// onOwnGraph puts the clauses of a subquery in an expression, or of a branch of
+// WHEN, in a CALL (*) if they start with USE: there it selects the graph. If
+// countsRows is set, the subquery can end without RETURN.
+func onOwnGraph(clauses []Clause, source string, countsRows bool) []Clause {
+	if len(clauses) == 0 {
+		return clauses
+	}
+	if _, ok := clauses[0].(UseClause); !ok {
+		return clauses
+	}
+	call := SubqueryClause{Clauses: clauses, Source: source, HasScopeClause: true, replacesNames: true}
+	switch last := clauses[len(clauses)-1].(type) {
+	case ReturnClause, ConditionalClause:
+		returned := ReturnClause{Projection{Star: returnsStar(clauses)}}
+		if !returned.Star {
+			for _, name := range queryColumns(&Query{Clauses: clauses}) {
+				returned.Items = append(returned.Items, ReturnItem{Expr: VarExpr{Name: name}, Alias: name, Text: name})
+			}
+		}
+		return []Clause{call, returned}
+	case FinishClause:
+		return []Clause{call, last}
+	}
+	if countsRows {
+		call.Clauses = append(slices.Clone(clauses), ReturnClause{Projection{Items: []ReturnItem{{Expr: LitExpr{Val: true}, Alias: "found"}}}})
+		call.Source += "\nRETURN true AS found"
+	}
+	return []Clause{call}
+}
+
 func misplacedUse(use UseClause) error {
 	return errorAt(use.at, "42N73", nil, "USE clause must be either the first clause in a (sub-)query or preceded by an importing WITH clause in a sub-query.")
 }

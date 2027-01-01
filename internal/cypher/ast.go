@@ -497,6 +497,7 @@ type SubqueryClause struct {
 	batchSizeText, concurrencyText, retryForText string
 	unionAt                                      sourceOffset // of a part of a UNION
 	wholeTable                                   bool         // see UnionClause
+	replacesNames                                bool         // see onOwnGraph
 }
 
 // RemoveClause applies a list of REMOVE updates.
