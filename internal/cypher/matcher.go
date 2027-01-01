@@ -4654,10 +4654,12 @@ func expandVarLength(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.N
 	var out []matchFrame
 	// A bound list of relationships drives the traversal: follow exactly those
 	// relationships, in order (Neo4j's [rels*] construct).
-	if re.Var != "" {
-		if lst, isList := fr.r[re.Var].([]any); isList {
-			return expandVarLengthFromList(g, ctx, fr, start, re, next, lst)
+	if value, bound := fr.r[re.Var]; bound && re.Var != "" {
+		list, _ := value.([]any)
+		if value == nil || len(list) < minH || maxH >= 0 && len(list) > maxH {
+			return nil, nil
 		}
+		return expandVarLengthFromList(g, ctx, fr, start, re, next, list)
 	}
 	if shortestPathCanUseTargetGuide(ctx, fr, re, next, minH) {
 		frames, handled, err := expandShortestPathToBoundTarget(g, ctx, fr, start, re, next, minH, maxH)
@@ -5193,7 +5195,7 @@ func expandVarLengthFromList(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start 
 			return nil, err
 		}
 		rel, isRel := item.(*graph.Relationship)
-		if !isRel || !orientationOk(rel, cur.ID, re.Dir) || (!ctx.repeatableElements && seen[rel.ID]) {
+		if !isRel || !orientationOk(rel, cur.ID, re.Dir) || (!ctx.repeatableElements && seen[rel.ID]) || !relMatches(rel, re, fr.r, ctx) {
 			ok = false
 			break
 		}
@@ -5348,7 +5350,7 @@ func orientationOk(rel *graph.Relationship, from uint64, dir Direction) bool {
 	case DirIncoming:
 		return rel.End == from
 	default:
-		return true
+		return rel.Start == from || rel.End == from
 	}
 }
 
