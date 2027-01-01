@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 // endlessQuery takes minutes and little memory.
@@ -184,4 +186,32 @@ func TestTimeoutSettingOfTransactions(t *testing.T) {
 	set("")
 	begin(map[string]any{})
 	client.expect(msgSuccess, msgCommit)
+}
+
+// A query that the user terminates before its first step does not run.
+func TestUserTerminatesQueryAtItsStart(t *testing.T) {
+	server := newProtocolServer(t)
+	client := dialBolt(t, server)
+	server.tlsReloadMu.Lock() // no query runs until it is unlocked
+	client.send(msgRun, endlessQuery, map[string]any{}, map[string]any{})
+	found := ""
+	for range 500 {
+		for _, connection := range server.connectionSnapshot() {
+			if connection["currentQuery"] == endlessQuery {
+				found = db.TransactionID("neo4j", connection["connectionId"].(string), connection["transactionNumber"].(uint64))
+			}
+		}
+		if found != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	result, err := server.terminateTransactions("TERMINATE TRANSACTIONS $id", nil, cypher.Params{"id": found})
+	server.tlsReloadMu.Unlock()
+	if err != nil || result.Rows[0][2] != "Transaction terminated." {
+		t.Fatalf("transaction %q: %v, %v", found, result, err)
+	}
+	if answer := client.ask(msgPullAll, map[string]any{"n": int64(-1)}); answer.tag == 0 {
+		t.Error("the query runs")
+	}
 }

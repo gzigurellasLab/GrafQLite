@@ -340,6 +340,10 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	defer s.queryLog.started(cs, s.sessionDatabaseName(cs))()
 	defer s.countQuery(cs, query)()
 	defer s.securityLog.executed(cs)
+	// Others can end the query as soon as they see it.
+	cancel := &queryCancellation{limit: cs.timeLimit.Load(), inbox: cs.inbox}
+	cs.queryCancel.Store(cancel)
+	defer cs.queryCancel.Store(nil)
 	cs.queryProgress = &cypher.QueryProgress{}
 	cs.running = true
 	s.updateConnection(cs)
@@ -376,9 +380,6 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	defer restoreDatabase()
 	query = command
-	cancel := &queryCancellation{limit: cs.timeLimit.Load(), inbox: cs.inbox}
-	cs.queryCancel.Store(cancel)
-	defer cs.queryCancel.Store(nil)
 	params["__gql.cancel"] = cancel
 	params[cypher.LiveResultsParam] = true
 	err = s.authorizeQueryWithParams(cs, query, params)
