@@ -140,10 +140,9 @@ func execSearch(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, 
 			return nil, err
 		}
 		if search.Where != nil {
-			filtered := hits[:0]
+			filtered, wr := hits[:0], cloneRow(r)
 			for _, hit := range hits {
 				candidate := hit[resultKey]
-				wr := cloneRow(hit)
 				if search.Kind == "VECTOR" {
 					candidate = vectorSearchFilterEntity(candidate, vectorFilterProperties)
 				}
