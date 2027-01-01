@@ -38,6 +38,7 @@ const (
 	singleMetadataKind       = byte(3)
 	singleChangeCommitKind   = byte(4)
 	singleChangeSnapshotKind = byte(5)
+	maxSingleFrameKind       = singleChangeSnapshotKind
 )
 
 var singleFileCRC = crc64.MakeTable(crc64.ECMA)
@@ -442,50 +443,77 @@ func decodeChangeSnapshot(payload []byte) ([]ChangeBatch, error) {
 	return result, nil
 }
 
+// readSingleFrames returns the records of a file and where they end. Behind the
+// end there can be a record whose writing a crash or a loss of power cut off.
 func readSingleFrames(f *os.File, size, start int64) ([]singleFrame, int64, error) {
 	var frames []singleFrame
 	offset := start
 	for offset < size {
-		remaining := size - offset
-		if remaining < singleFrameHeader {
-			return frames, offset, nil
-		}
 		h := make([]byte, singleFrameHeader)
-		if _, err := f.ReadAt(h, offset); err != nil {
+		n, err := f.ReadAt(h, offset)
+		if err != nil && err != io.EOF {
 			return nil, 0, fmt.Errorf("storage: read single-file frame header: %w", err)
 		}
+		if n < len(h) {
+			return frames, offset, cutOff(f, h[0], offset, size)
+		}
 		payloadLen := binary.BigEndian.Uint64(h[9:])
-		available := size - offset
-		if available < singleFrameHeader+singleFrameTrailer {
-			return frames, offset, nil
+		if payloadLen > uint64(size) || offset+singleFrameHeader+int64(payloadLen)+singleFrameTrailer > size {
+			return frames, offset, cutOff(f, h[0], offset, size)
 		}
-		maxPayload := available - singleFrameHeader - singleFrameTrailer
-		if payloadLen > uint64(maxPayload) {
-			return frames, offset, nil
-		}
-		frameLen := int64(singleFrameHeader+singleFrameTrailer) + int64(payloadLen)
-		if frameLen > remaining {
-			return frames, offset, nil
-		}
-		frame := make([]byte, frameLen)
+		frame := make([]byte, int64(singleFrameHeader+singleFrameTrailer)+int64(payloadLen))
 		if _, err := f.ReadAt(frame, offset); err != nil {
 			return nil, 0, fmt.Errorf("storage: read single-file frame: %w", err)
 		}
-		want := binary.BigEndian.Uint64(frame[len(frame)-singleFrameTrailer:])
-		if crc64.Checksum(frame[:len(frame)-singleFrameTrailer], singleFileCRC) != want {
-			if lost, err := wal.LostWrite(f, offset, singleFrameHeader, offset+frameLen, size); err != nil || lost {
-				return frames, offset, err
+		if !validSingleFrame(frame) {
+			lost, err := wal.LostWrite(f, offset, singleFrameHeader, offset+int64(len(frame)), size)
+			if err != nil {
+				return nil, 0, err
 			}
-			return nil, 0, fmt.Errorf("storage: single-file checksum mismatch at offset %d", offset)
+			if !lost {
+				return nil, 0, fmt.Errorf("storage: single-file checksum mismatch at offset %d", offset)
+			}
+			return frames, offset, cutOff(f, h[0], offset, size)
 		}
 		frames = append(frames, singleFrame{
 			kind:    frame[0],
 			lsn:     binary.BigEndian.Uint64(frame[1:9]),
 			payload: append([]byte(nil), frame[singleFrameHeader:len(frame)-singleFrameTrailer]...),
 		})
-		offset += frameLen
+		offset += int64(len(frame))
 	}
 	return frames, offset, nil
+}
+
+func validSingleFrame(frame []byte) bool {
+	body := frame[:len(frame)-singleFrameTrailer]
+	return crc64.Checksum(body, singleFileCRC) == binary.BigEndian.Uint64(frame[len(body):])
+}
+
+// cutOff returns an error if the bad record at offset is not one whose writing
+// was cut off: a checkpoint installs its snapshot whole, and nothing is written
+// behind a record that is not confirmed.
+func cutOff(f *os.File, kind byte, offset, size int64) error {
+	if kind == singleSnapshotKind || kind == singleChangeSnapshotKind {
+		return fmt.Errorf("storage: damaged single-file snapshot at offset %d", offset)
+	}
+	rest := make([]byte, size-offset)
+	if _, err := f.ReadAt(rest, offset); err != nil {
+		return fmt.Errorf("storage: read single-file tail: %w", err)
+	}
+	for at := 1; at+singleFrameHeader+singleFrameTrailer <= len(rest); at++ {
+		if rest[at] == 0 || rest[at] > maxSingleFrameKind {
+			continue
+		}
+		length := binary.BigEndian.Uint64(rest[at+9:])
+		if length > uint64(len(rest)-at-singleFrameHeader-singleFrameTrailer) {
+			continue
+		}
+		if validSingleFrame(rest[at : at+singleFrameHeader+int(length)+singleFrameTrailer]) {
+			return fmt.Errorf("storage: damaged single-file record at offset %d, before the valid one at %d", offset, offset+int64(at))
+		}
+	}
+	return nil
 }
 
 // Graph returns the latest committed graph snapshot.
