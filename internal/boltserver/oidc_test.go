@@ -238,7 +238,7 @@ func TestBoltOIDCSelectsBetweenConfiguredIssuers(t *testing.T) {
 	admin := &connState{principal: "admin", roles: []string{"admin"}}
 	for _, query := range []string{
 		`CREATE USER first_identity SET AUTH 'oidc' { SET ID 'shared-subject' }`,
-		`CREATE USER second_identity SET AUTH 'oidc:workforce' { SET ID 'shared-subject' }`,
+		`CREATE USER second_identity SET AUTH PROVIDER 'oidc:workforce' { SET ID 'shared-subject' }`,
 	} {
 		if _, handled, err := server.executeAdminQueryWithParams(admin, query, nil); err != nil || !handled {
 			t.Fatalf("create issuer-bound OIDC user %q: handled=%v err=%v", query, handled, err)
@@ -250,7 +250,7 @@ func TestBoltOIDCSelectsBetweenConfiguredIssuers(t *testing.T) {
 	}
 	foundWorkforceMapping := false
 	for _, row := range exportedUsers.Rows {
-		if row[1] == "second_identity" && strings.Contains(row[0].(string), `SET AUTH 'oidc:workforce'`) {
+		if row[1] == "second_identity" && strings.Contains(row[0].(string), `SET AUTH PROVIDER 'oidc:workforce'`) {
 			foundWorkforceMapping = true
 		}
 	}

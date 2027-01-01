@@ -3478,7 +3478,7 @@ func TestQuotedUserAndRoleIdentifiersRoundTripThroughAdministration(t *testing.T
 		t.Fatal(err)
 	}
 	userCommandFound := false
-	expectedUserCommand := "CREATE USER `alice.smith` SET ENCRYPTED PASSWORD 'gql2," + user.PasswordHash + "," + user.PasswordSalt + "' CHANGE NOT REQUIRED SET STATUS ACTIVE"
+	expectedUserCommand := "CREATE USER `alice.smith` SET AUTH PROVIDER 'native' { SET ENCRYPTED PASSWORD 'gql2," + user.PasswordHash + "," + user.PasswordSalt + "' SET PASSWORD CHANGE NOT REQUIRED }"
 	for _, row := range userCommands.Rows {
 		if row[1] == "alice.smith" {
 			userCommandFound = true
