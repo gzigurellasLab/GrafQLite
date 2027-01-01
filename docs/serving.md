@@ -21,6 +21,18 @@ The server speaks the Bolt versions 4.0 to 4.4, 5.0 to 5.4, 5.6 to 5.8, 6.0 and
 `UUID` too. An older driver receives the coordinates of a vector as a list, and a
 `UUID` as a text.
 
+## Stop the server
+
+Ctrl+C, `systemctl stop` and `docker stop` all end the server in an orderly way:
+it takes no new clients, and closes the connections without a transaction.
+Transactions can go on for up to 10 seconds, or as long as
+`db.shutdown_transaction_end_timeout` says. A second Ctrl+C does not wait.
+Docker kills a container after 10 seconds, so give it more time with
+`docker stop --time 20`.
+
+Nothing committed is lost if the server cannot stop like this, for example
+after `kill -9` or a power cut.
+
 ## Memory
 
 A query that needs more memory than the machine has fails with
@@ -275,6 +287,7 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `initial.dbms.default_database` | `neo4j` | the name of the default database that the first start of `serve-root` creates |
 | `db.temporal.timezone` | `Z` | the time zone of `datetime()` and `time()` without one, such as `Europe/Rome` |
 | `dbms.security.allow_csv_import_from_file_urls` | `true` | whether `LOAD CSV` can read files of the server |
+| `db.shutdown_transaction_end_timeout` | `10s` | how long the server waits for open transactions when it [stops](#stop-the-server) |
 | `db.lock.acquisition.timeout` | `0s` | how long a transaction waits for a lock |
 | `db.memory.transaction.max` | `0B` | about how much memory one transaction can take for the rows of its queries and for its changes. A query that needs more fails with `Neo.TransientError.General.MemoryPoolOutOfMemoryError`. 0 stands for no limit. GrafQLite estimates the memory, so that the limit is not exact |
 | `db.memory.transaction.total.max` | `0B` | the same for all transactions of a database together |

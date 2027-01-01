@@ -60,7 +60,6 @@ db.memory.pagecache.warmup.preload.allowlist
 db.memory.pagecache.warmup.profile.interval
 db.recovery.fail_on_missing_files
 db.relationship_grouping_threshold
-db.shutdown_transaction_end_timeout
 db.store.files.preallocate
 db.store.segment_size
 db.track_query_cpu_time

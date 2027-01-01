@@ -105,16 +105,7 @@ func (s *Server) killConnections(requester *connState, ids []string) ([][]any, e
 			!s.transactionPrivilegeAllows(requester, state.database, state.principal, "TERMINATE TRANSACTION") {
 			return nil, fmt.Errorf("connection privilege does not cover user %q on database %q", state.principal, state.database)
 		}
-		state.terminated.Store(true)
-		if cancel := state.queryCancel.Load(); cancel != nil {
-			cancel.Store(true)
-		}
-		if remoteTransaction := state.remoteTxCancel.Load(); remoteTransaction != nil {
-			remoteTransaction.transaction.CancelQuery()
-		}
-		if state.netConn != nil {
-			_ = state.netConn.Close()
-		}
+		state.terminate()
 		rows = append(rows, []any{id, state.principal, "Connection found"})
 	}
 	return rows, nil
@@ -299,6 +290,7 @@ func (s *Server) sessionDatabaseName(cs *connState) string {
 
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
+	rest               rest
 	transaction        *countedTransaction
 	transactionLogged  func() // logs the end of the explicit transaction
 	netConn            net.Conn
