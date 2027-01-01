@@ -766,7 +766,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		plan := describeQueryPlan(g, planned, p)
 		showIDSeeks(plan, planned)
 		nameUniqueIndexSeeks(plan, g.IndexCatalog())
-		return &Result{Columns: queryOutputColumns(q), Plan: plan, Statuses: missingHintedIndexStatuses(g, q)}, nil
+		return &Result{Columns: queryColumns(q), Plan: plan, Statuses: missingHintedIndexStatuses(g, q)}, nil
 	}
 	if q.Profile {
 		profileParams := make(Params, len(p)+3)

@@ -62,20 +62,30 @@ func subqueryColumns(clauses []Clause) []string {
 	return columns
 }
 
-// queryColumns returns the columns of a branch of WHEN, none for one that
-// returns no rows.
-func queryColumns(query *Query) []string {
+// queryColumns returns the columns of a query, none for one that returns no
+// rows.
+func queryColumns(query *Query) []string { return columnsOf(query, nil) }
+
+// columnsOf returns the columns of a query that gets rows with some columns.
+func columnsOf(query *Query, columns []string) []string {
 	switch {
+	case query == nil:
+		return nil
 	case query.NextQuery != nil:
-		return queryColumns(query.NextQuery)
+		first := *query
+		first.NextQuery = nil
+		return columnsOf(query.NextQuery, columnsOf(&first, columns))
 	case query.UnionLeft != nil:
-		return queryColumns(query.UnionLeft)
+		return columnsOf(query.UnionLeft, columns)
 	case len(query.Clauses) == 0:
 		return nil
 	}
 	switch query.Clauses[len(query.Clauses)-1].(type) {
 	case ReturnClause, ConditionalClause:
-		return subqueryColumns(query.Clauses)
+		for _, clause := range query.Clauses {
+			columns = columnsAfter(columns, clause)
+		}
+		return columns
 	}
 	return nil
 }
