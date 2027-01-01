@@ -14,11 +14,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-jose/go-jose/v4"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	boltneo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
+
+// useAttributes lets rules read the attributes of users of these providers.
+func (s *Server) useAttributes(providers ...string) { s.providers.Attributes = providers }
+
+// useIdentityProvider lets the users log in with tokens of an issuer. As in
+// Neo4j, the users need to exist with a setting that this sets.
+func (s *Server) useIdentityProvider(name string, issuer *httptest.Server, audience string) {
+	if s.providers.identity == nil {
+		s.providers.identity = map[string]*identityProvider{}
+		s.providers.Authentication, s.providers.Authorization = []string{"native"}, []string{"native"}
+	}
+	s.providers.NeedsLocalUser, s.providers.fixed = true, true
+	s.providers.Authentication = append(s.providers.Authentication, "oidc-"+name)
+	s.providers.identity["oidc-"+name] = &identityProvider{client: issuer.Client(), settings: &cypher.SingleSignOn{
+		Discovery: issuer.URL + "/.well-known/openid-configuration", Audiences: []string{audience}, UserClaim: "sub",
+	}}
+}
 
 func signedOIDCTestToken(t *testing.T, key *rsa.PrivateKey, issuer, audience, subject string, expiry time.Time) string {
 	t.Helper()
@@ -82,13 +99,8 @@ func TestBoltOIDCBearerAuthenticationUsesVerifiedIdentity(t *testing.T) {
 	server.authRules = map[string]AuthRule{
 		"finance-role": {Name: "finance-role", Enabled: true, Condition: "abac.oidc.user_attribute('department') = 'finance'", Roles: []string{"finance_reader"}},
 	}
-	providerContext := oidc.ClientContext(context.Background(), discovery.Client())
-	if err := server.ConfigureOIDCProvider(providerContext, "oidc", issuer, clientID); err != nil {
-		t.Fatalf("configure test OIDC issuer: %v", err)
-	}
-	if err := server.ConfigureABACAuthorizationProviders("oidc"); err != nil {
-		t.Fatalf("configure ABAC OIDC provider: %v", err)
-	}
+	server.useIdentityProvider("oidc", discovery, clientID)
+	server.useAttributes("oidc")
 	if _, handled, err := server.executeAdminQueryWithParams(&connState{principal: "admin", roles: []string{"admin"}}, "CREATE USER external_alice SET AUTH 'oidc' { SET ID 'subject-42' }", nil); err != nil || !handled {
 		t.Fatalf("create OIDC-mapped principal through admin Cypher: handled=%v err=%v", handled, err)
 	}
@@ -107,15 +119,8 @@ func TestBoltOIDCBearerAuthenticationUsesVerifiedIdentity(t *testing.T) {
 		return driver
 	}
 	valid := signedOIDCTestToken(t, privateKey, issuer, clientID, subject, time.Now().Add(time.Minute))
-	if _, err := server.oidcProviders["oidc"].verifier.Verify(context.Background(), valid); err != nil {
-		t.Fatalf("test-generated OIDC token did not verify: %v", err)
-	}
-	providerName, claims, verified := server.verifyOIDCBearer(context.Background(), "", valid)
-	if !verified {
-		t.Fatal("server rejected valid token during OIDC verification")
-	}
-	if _, _, ok := server.lookupOIDCUser(providerName, claims["sub"].(string), claims); !ok {
-		t.Fatal("server did not map verified OIDC subject to local user")
+	if name, _, err := server.loginWithToken(context.Background(), "", valid); err != nil || name != "external_alice" {
+		t.Fatalf("login with a token: %s, %v", name, err)
 	}
 	driver := open(valid)
 	if err := driver.VerifyConnectivity(); err != nil {
@@ -165,7 +170,8 @@ func TestBoltOIDCBearerAuthenticationUsesVerifiedIdentity(t *testing.T) {
 	}
 }
 
-func TestConfigureOIDCProviderDiscoversIssuer(t *testing.T) {
+// The first provider in the setting wins, unless the client names another one.
+func TestSeveralIdentityProvidersForAToken(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -173,38 +179,17 @@ func TestConfigureOIDCProviderDiscoversIssuer(t *testing.T) {
 	discovery := newOIDCTestIssuer(t, key)
 	defer discovery.Close()
 	server := NewServer(nil, "neo4j")
-	ctx := oidc.ClientContext(context.Background(), discovery.Client())
-	if err := server.ConfigureOIDCProvider(ctx, "oidc", discovery.URL, "grafqlite"); err != nil {
-		t.Fatalf("configure OIDC issuer by discovery: %v", err)
-	}
-	if _, ok := server.oidcProviders["oidc"]; !ok {
-		t.Fatal("discovered OIDC verifier was not registered")
-	}
-	if err := server.ConfigureOIDCProvider(ctx, "", discovery.URL, "grafqlite"); err == nil {
-		t.Fatal("accepted OIDC provider without a name")
-	}
-}
-
-func TestOIDCBearerRejectsAmbiguousProviderMatch(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	discovery := newOIDCTestIssuer(t, key)
-	defer discovery.Close()
-	ctx := oidc.ClientContext(context.Background(), discovery.Client())
-	server := NewServer(nil, "neo4j")
-	for _, name := range []string{"oidc", "duplicate"} {
-		if err := server.ConfigureOIDCProvider(ctx, name, discovery.URL, "shared-client"); err != nil {
-			t.Fatalf("configure issuer %q: %v", name, err)
+	server.useIdentityProvider("first", discovery, "shared-client")
+	server.useIdentityProvider("second", discovery, "shared-client")
+	server.providers.NeedsLocalUser = false
+	token := signedOIDCTestToken(t, key, discovery.URL, "shared-client", "subject", time.Now().Add(time.Minute))
+	for realm, want := range map[string]string{"": "oidc-first", "second": "oidc-second", "oidc-Second": "oidc-second"} {
+		if name, client, err := server.loginWithToken(context.Background(), realm, token); err != nil || name != "subject" || client.Provider != want {
+			t.Errorf("realm %q: %s, %v, %v", realm, name, client, err)
 		}
 	}
-	token := signedOIDCTestToken(t, key, discovery.URL, "shared-client", "subject", time.Now().Add(time.Minute))
-	if _, _, ok := server.verifyOIDCBearer(context.Background(), "", token); ok {
-		t.Fatal("bearer matching multiple configured providers was accepted without a realm")
-	}
-	if provider, _, ok := server.verifyOIDCBearer(context.Background(), "duplicate", token); !ok || provider != "duplicate" {
-		t.Fatalf("explicit realm did not disambiguate provider: provider=%q ok=%v", provider, ok)
+	if _, _, err := server.loginWithToken(context.Background(), "third", token); err == nil {
+		t.Error("an unknown realm is accepted")
 	}
 }
 
@@ -227,14 +212,8 @@ func TestBoltOIDCSelectsBetweenConfiguredIssuers(t *testing.T) {
 	}
 	defer database.Close()
 	server := NewServerWithUsers(database, "neo4j", map[string]User{"admin": {Password: "admin-secret", Roles: []string{"admin"}}})
-	providerContext := oidc.ClientContext(context.Background(), firstIssuer.Client())
-	if err := server.ConfigureOIDCProvider(providerContext, "oidc", firstIssuer.URL, "first-client"); err != nil {
-		t.Fatal(err)
-	}
-	providerContext = oidc.ClientContext(context.Background(), secondIssuer.Client())
-	if err := server.ConfigureOIDCProvider(providerContext, "workforce", secondIssuer.URL, "second-client"); err != nil {
-		t.Fatal(err)
-	}
+	server.useIdentityProvider("oidc", firstIssuer, "first-client")
+	server.useIdentityProvider("workforce", secondIssuer, "second-client")
 	admin := &connState{principal: "admin", roles: []string{"admin"}}
 	for _, query := range []string{
 		`CREATE USER first_identity SET AUTH 'oidc' { SET ID 'shared-subject' }`,
@@ -304,7 +283,6 @@ func TestBoltOIDCBearerForwardsToCredentiallessRemoteAlias(t *testing.T) {
 	defer discovery.Close()
 	const clientID, subject = "grafqlite", "federated-subject"
 	token := signedOIDCTestToken(t, privateKey, discovery.URL, clientID, subject, time.Now().Add(time.Minute))
-	providerContext := oidc.ClientContext(context.Background(), discovery.Client())
 	users := map[string]User{
 		"federated_alice": {Roles: []string{"reader"}, AuthProvider: "oidc", AuthProviderID: subject},
 	}
@@ -315,9 +293,7 @@ func TestBoltOIDCBearerForwardsToCredentiallessRemoteAlias(t *testing.T) {
 	}
 	defer targetManager.Close()
 	targetServer := NewServerWithManagerUsers(targetManager, "target", users)
-	if err := targetServer.ConfigureOIDCProvider(providerContext, "oidc", discovery.URL, clientID); err != nil {
-		t.Fatal(err)
-	}
+	targetServer.useIdentityProvider("oidc", discovery, clientID)
 	targetListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -337,9 +313,7 @@ func TestBoltOIDCBearerForwardsToCredentiallessRemoteAlias(t *testing.T) {
 	}
 	sourceUsers["source_admin"] = User{Password: "source-secret", Roles: []string{"admin"}}
 	sourceServer := NewServerWithManagerUsers(sourceManager, "source", sourceUsers)
-	if err := sourceServer.ConfigureOIDCProvider(providerContext, "oidc", discovery.URL, clientID); err != nil {
-		t.Fatal(err)
-	}
+	sourceServer.useIdentityProvider("oidc", discovery, clientID)
 	sourceListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -424,7 +398,6 @@ func TestBoltOIDCBearerForwardsToManagedDatabaseLifecycle(t *testing.T) {
 	defer discovery.Close()
 	const clientID, subject = "grafqlite", "lifecycle-subject"
 	token := signedOIDCTestToken(t, privateKey, discovery.URL, clientID, subject, time.Now().Add(time.Minute))
-	providerContext := oidc.ClientContext(context.Background(), discovery.Client())
 
 	targetManager, err := db.OpenManager(t.TempDir())
 	if err != nil {
@@ -435,9 +408,7 @@ func TestBoltOIDCBearerForwardsToManagedDatabaseLifecycle(t *testing.T) {
 		"allocation_admin": {Password: "allocation-secret", Roles: []string{"admin"}},
 		"federated_alice":  {Roles: []string{"admin"}, AuthProvider: "oidc", AuthProviderID: subject},
 	})
-	if err := targetServer.ConfigureOIDCProvider(providerContext, "oidc", discovery.URL, clientID); err != nil {
-		t.Fatal(err)
-	}
+	targetServer.useIdentityProvider("oidc", discovery, clientID)
 	targetListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -471,9 +442,7 @@ func TestBoltOIDCBearerForwardsToManagedDatabaseLifecycle(t *testing.T) {
 	sourceServer := NewServerWithManagerUsers(sourceManager, "source", map[string]User{
 		"federated_alice": {Roles: []string{"admin"}, AuthProvider: "oidc", AuthProviderID: subject},
 	})
-	if err := sourceServer.ConfigureOIDCProvider(providerContext, "oidc", discovery.URL, clientID); err != nil {
-		t.Fatal(err)
-	}
+	sourceServer.useIdentityProvider("oidc", discovery, clientID)
 	sourceListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

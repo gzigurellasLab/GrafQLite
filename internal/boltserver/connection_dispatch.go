@@ -83,7 +83,7 @@ func (s *Server) dispatchLogoff(w *bufio.Writer, cs *connState) {
 	cs.logonComplete = false
 	cs.relay.close()
 	cs.relay = nil
-	cs.principal, cs.authPrincipal, cs.remoteBearerToken = "", "", ""
+	cs.principal, cs.authPrincipal, cs.remoteBearerToken, cs.outsider = "", "", "", nil
 	cs.roles, cs.authRoles = nil, nil
 	cs.database = s.homeDatabase(cs)
 	s.updateConnection(cs)
@@ -108,36 +108,49 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) (err error
 		return nil
 	}
 	principal, _ := auth["principal"].(string)
-	defer func() { s.securityLog.login(principal, err) }()
+	defer func() {
+		s.securityLog.login(principal, err)
+		err = forClient(err)
+	}()
 	credentials, _ := auth["credentials"].(string)
 	scheme, _ := auth["scheme"].(string)
-	var user User
-	var ok bool
+	realm, _ := auth["realm"].(string)
+	var client *outsider
 	if strings.EqualFold(scheme, "bearer") {
-		realm, _ := auth["realm"].(string)
-		authCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		provider, claims, verified := s.verifyOIDCBearer(authCtx, realm, credentials)
-		cancel()
-		if verified {
-			if subject, valid := claims["sub"].(string); valid {
-				principal, user, ok = s.lookupOIDCUser(provider, subject, claims)
-			}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if principal, client, err = s.loginWithToken(ctx, realm, credentials); err != nil {
+			return err
 		}
-	} else {
-		user, ok = s.lookupUser(principal)
-		if ok {
-			if err := s.logins.check(principal, func() bool { return verifyPassword(user, credentials) }); err != nil {
-				return err
-			}
-		}
+	} else if err := s.loginWithPassword(principal, credentials); err != nil {
+		return err
 	}
-	if !ok || user.Suspended {
+	return s.begin(cs, principal, client, credentials)
+}
+
+// loginWithPassword checks the password of a user of this server.
+func (s *Server) loginWithPassword(principal, password string) error {
+	s.usersMu.RLock()
+	user, ok := s.users[principal]
+	ok = ok && s.providers.authenticates(native)
+	s.usersMu.RUnlock()
+	if !ok {
 		return errWrongCredentials
 	}
-	if strings.EqualFold(scheme, "bearer") {
-		cs.remoteBearerToken = credentials
+	return s.logins.check(principal, func() bool { return verifyPassword(user, password) })
+}
+
+// begin lets a connection act as a user who has logged in.
+func (s *Server) begin(cs *connState, principal string, client *outsider, token string) error {
+	cs.principal, cs.outsider = principal, client
+	user, ok := s.sessionUser(cs)
+	if !ok || user.Suspended {
+		cs.principal, cs.outsider = "", nil
+		return errWrongCredentials
 	}
-	cs.principal = principal
+	if client != nil {
+		cs.remoteBearerToken = token
+	}
 	cs.roles = append([]string(nil), user.Roles...)
 	cs.authPrincipal = principal
 	cs.authRoles = append([]string(nil), user.Roles...)
@@ -154,6 +167,14 @@ func boltAuthErrorCode(err error) string {
 		return "Neo.ClientError.Security.Unauthorized"
 	case errTooManyLogins:
 		return "Neo.ClientError.Security.AuthenticationRateLimit"
+	case errTokenExpired:
+		return "Neo.ClientError.Security.TokenExpired"
+	case errLoginExpired:
+		return "Neo.ClientError.Security.AuthorizationExpired"
+	case errAuthProviderFailed:
+		return "Neo.TransientError.Security.AuthProviderFailed"
+	case errAuthProviderTimeout:
+		return "Neo.TransientError.Security.AuthProviderTimeout"
 	}
 	return boltErrorCode(err)
 }
@@ -234,6 +255,12 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		ps.Fields[0], cs.statement = decoded, decoded
 	}
 	implicitTransaction := !cs.inTransaction()
+	if implicitTransaction {
+		if err := checkLogin(cs); err != nil {
+			s.sendFailure(w, cs, boltAuthErrorCode(err), err.Error())
+			return true
+		}
+	}
 	if implicitTransaction && !s.receiveBookmarks(w, cs, fieldAt(ps, 2), `Illegal value for field "metadata": `) {
 		return true
 	}
@@ -668,6 +695,10 @@ func streamingRequest(ps *bolt.PackStruct) (n, qid int64, err error) {
 func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	switch ps.Tag {
 	case msgBegin:
+		if err := checkLogin(cs); err != nil {
+			s.sendFailure(w, cs, boltAuthErrorCode(err), err.Error())
+			return true
+		}
 		cs.startTransaction()
 		if !s.receiveBookmarks(w, cs, fieldAt(ps, 0), "") {
 			return true

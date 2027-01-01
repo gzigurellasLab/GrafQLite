@@ -9429,9 +9429,7 @@ func TestNativeAuthRulesOverBolt(t *testing.T) {
 		"alice": {Password: "alice-secret"},
 		"bob":   {Password: "bob-secret"},
 	})
-	if err := srv.ConfigureABACAuthorizationProviders("native"); err != nil {
-		t.Fatal(err)
-	}
+	srv.useAttributes("native")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -9657,9 +9655,7 @@ func TestNativeAuthRuleTagChangesRefreshRolesOnOpenBoltSession(t *testing.T) {
 		"admin": {Password: "admin-secret", Roles: []string{"admin"}},
 		"alice": {Password: "alice-secret"},
 	})
-	if err := srv.ConfigureABACAuthorizationProviders("native"); err != nil {
-		t.Fatal(err)
-	}
+	srv.useAttributes("native")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -15439,10 +15435,7 @@ func TestBoltOIDCClaimAuthRuleAppliesRolesPerTransaction(t *testing.T) {
 		"alice": {Password: "alice-secret", OIDCClaims: map[string]any{"department": "finance"}},
 		"bob":   {Password: "bob-secret", OIDCClaims: map[string]any{"department": "sales"}},
 	})
-	server.oidcProviders = map[string]configuredOIDCProvider{"oidc": {issuer: "https://issuer.invalid", clientID: "grafqlite"}}
-	if err := server.ConfigureABACAuthorizationProviders("oidc"); err != nil {
-		t.Fatal(err)
-	}
+	server.useAttributes("oidc")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

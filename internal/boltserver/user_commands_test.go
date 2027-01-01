@@ -32,7 +32,8 @@ func TestUserAuthProviders(t *testing.T) {
 	if got := providers("ann"); got != "native= oidc-okta=ann-1 ldap=ann-2" {
 		t.Errorf("providers %q", got)
 	}
-	if name, _, found := server.lookupOIDCUser("okta", "ann-1", nil); name != "ann" || !found {
+	server.providers.NeedsLocalUser = true
+	if name, err := server.userOfLogin("oidc-okta", "ann-1"); name != "ann" || err != nil {
 		t.Errorf("the provider okta finds %q", name)
 	}
 	for query, want := range map[string]string{

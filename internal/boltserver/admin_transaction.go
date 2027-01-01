@@ -179,14 +179,13 @@ func (view *Server) administer(cs *connState, query string, params cypher.Params
 func (s *Server) administrationViewLocked() *Server {
 	view := &Server{
 		db: s.db, manager: s.manager, version: s.version,
-		catalog:                    &catalogChanges{server: s, kinds: map[string]nameKind{}, servers: map[string]bool{}},
-		users:                      copyUsers(s.users),
-		rolePrivileges:             make(map[string][]Privilege, len(s.rolePrivileges)),
-		immutableRoles:             make(map[string]bool, len(s.immutableRoles)),
-		changedRoles:               maps.Clone(s.changedRoles),
-		authRules:                  make(map[string]AuthRule, len(s.authRules)),
-		oidcProviders:              s.oidcProviders,
-		abacAuthorizationProviders: s.abacAuthorizationProviders,
+		catalog:        &catalogChanges{server: s, kinds: map[string]nameKind{}, servers: map[string]bool{}},
+		users:          copyUsers(s.users),
+		rolePrivileges: make(map[string][]Privilege, len(s.rolePrivileges)),
+		immutableRoles: make(map[string]bool, len(s.immutableRoles)),
+		changedRoles:   maps.Clone(s.changedRoles),
+		authRules:      make(map[string]AuthRule, len(s.authRules)),
+		providers:      s.providers,
 	}
 	for role, privileges := range s.rolePrivileges {
 		view.rolePrivileges[role] = append([]Privilege(nil), privileges...)
@@ -343,7 +342,7 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 		return command, restore, nil
 	}
 	if s.authEnabled() {
-		if user, ok := s.lookupUser(cs.principal); ok {
+		if user, ok := s.sessionUser(cs); ok {
 			cs.roles = append(cs.roles[:0], user.Roles...) // another session may have changed them
 		}
 		database := name

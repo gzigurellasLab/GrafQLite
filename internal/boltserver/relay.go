@@ -241,12 +241,11 @@ func (r *relay) agree(wanted boltVersion) error {
 
 // login begins a session of the client on the other server.
 func (r *relay) login(cs *connState) error {
-	roles := make([]any, len(cs.authRoles))
-	for i, role := range cs.authRoles {
-		roles[i] = role
-	}
 	auth := map[string]any{
-		"scheme": relayScheme, "principal": cs.authPrincipal, "roles": roles, "credentials": cs.remoteBearerToken, "client": cs.clientAddress,
+		"scheme": relayScheme, "principal": cs.authPrincipal, "credentials": cs.remoteBearerToken, "client": cs.clientAddress,
+	}
+	if cs.outsider != nil {
+		auth["outsider"] = cs.outsider.text()
 	}
 	hello := maps.Clone(cs.hello)
 	if !cs.requiresLogon {
@@ -380,18 +379,18 @@ func (s *Server) acceptRelay(cs *connState, auth map[string]any) error {
 	cs.principal, _ = auth["principal"].(string)
 	cs.remoteBearerToken, _ = auth["credentials"].(string)
 	if s.authEnabled() {
-		if cs.remoteBearerToken != "" {
-			roles, _ := auth["roles"].([]any)
-			for _, role := range roles {
-				if name, ok := role.(string); ok {
-					cs.roles = append(cs.roles, name)
-				}
+		if text, _ := auth["outsider"].(string); text != "" {
+			client, err := readOutsider(text)
+			if err != nil {
+				return err
 			}
-		} else if user, known := s.lookupUser(cs.principal); known && !user.Suspended {
-			cs.roles = append([]string(nil), user.Roles...)
-		} else {
+			cs.outsider = client
+		}
+		user, known := s.sessionUser(cs)
+		if !known || user.Suspended {
 			return errWrongCredentials
 		}
+		cs.roles = user.Roles
 	}
 	cs.authPrincipal, cs.authRoles = cs.principal, append([]string(nil), cs.roles...)
 	cs.database = s.homeDatabase(cs)

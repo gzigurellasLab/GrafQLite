@@ -1982,12 +1982,12 @@ func (s *Server) showCurrentUserWithTags(requester *connState, includeTags, show
 	var home any
 	var tags any
 	s.usersMu.RLock()
-	if user, ok := s.users[username]; ok {
+	if user, ok := s.users[username]; ok || requester != nil && requester.outsider != nil {
 		passwordChangeRequired = user.PasswordChangeRequired
-		if !userHasAuthProvider(user, "native") {
+		if !ok || !userHasAuthProvider(user, native) {
 			passwordChangeRequired = nil
 		}
-		suspended = user.Suspended
+		suspended = user.Suspended // false for somebody who is not a user here
 		if requester != nil {
 			roles = shownRoles(requester.roles)
 		}

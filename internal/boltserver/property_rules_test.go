@@ -74,9 +74,7 @@ func TestPropertyRulesWithUserTags(t *testing.T) {
 	}
 	check("ann", "one", "[[]]") // the provider of tags is not configured
 	check("ann", "list", "[[2 3]]")
-	if err := server.ConfigureABACAuthorizationProviders("native"); err != nil {
-		t.Fatal(err)
-	}
+	server.useAttributes("native")
 	check("ann", "one", "[[1]]")
 	check("ann", "many", "[[2]]")
 	check("ann", "plugin", "[[]]")

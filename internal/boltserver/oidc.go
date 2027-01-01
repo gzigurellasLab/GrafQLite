@@ -1,92 +1,41 @@
 package boltserver
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
-type oidcIDTokenVerifier interface {
-	Verify(context.Context, string) (*oidc.IDToken, error)
+const singleSignOn = "oidc-" // is what the names of these providers begin with
+
+// identityProvider checks the tokens of an OpenID Connect provider.
+type identityProvider struct {
+	settings *cypher.SingleSignOn
+	client   *http.Client
+
+	mu       sync.Mutex
+	verifier *oidc.IDTokenVerifier // nil before the first token
+	userInfo string
 }
 
-type configuredOIDCProvider struct {
-	issuer   string
-	clientID string
-	verifier oidcIDTokenVerifier
+func newIdentityProvider(settings *cypher.SingleSignOn) *identityProvider {
+	return &identityProvider{settings: settings, client: &http.Client{Timeout: 10 * time.Second}}
 }
 
 var oidcProviderNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
-
-// ConfigureOIDCProvider discovers and configures an OpenID Connect issuer for
-// Bolt bearer-token authentication. Call it during server setup; discovery is
-// performed with ctx and no token is retained by the server.
-func (s *Server) ConfigureOIDCProvider(ctx context.Context, name, issuer, clientID string) error {
-	name, issuer, clientID = strings.TrimSpace(name), strings.TrimSpace(issuer), strings.TrimSpace(clientID)
-	if name == "" || issuer == "" || clientID == "" {
-		return fmt.Errorf("OIDC provider name, issuer, and client ID are required")
-	}
-	if !oidcProviderNameRE.MatchString(name) {
-		return fmt.Errorf("invalid OIDC provider name %q", name)
-	}
-	name = strings.ToLower(name)
-	provider, err := oidc.NewProvider(ctx, issuer)
-	if err != nil {
-		return fmt.Errorf("discover OIDC provider %q: %w", name, err)
-	}
-	configured := configuredOIDCProvider{
-		issuer:   issuer,
-		clientID: clientID,
-		verifier: provider.Verifier(&oidc.Config{ClientID: clientID}),
-	}
-	s.usersMu.Lock()
-	if s.oidcProviders == nil {
-		s.oidcProviders = make(map[string]configuredOIDCProvider)
-	}
-	s.oidcProviders[name] = configured
-	s.usersMu.Unlock()
-	return nil
-}
-
-// ConfigureABACAuthorizationProviders restricts which identity providers may
-// be read by ABAC rule accessors. Configure OIDC providers first, then pass
-// "oidc" and/or "native" here. An empty list disables rule evaluation;
-// leaving this API unused also disables rule evaluation, matching Neo4j's
-// default empty dbms.security.abac.authorization_providers setting.
-func (s *Server) ConfigureABACAuthorizationProviders(providers ...string) error {
-	allowed := make(map[string]bool, len(providers))
-	for _, provider := range providers {
-		name := strings.ToLower(strings.TrimSpace(provider))
-		if name != "native" && name != "oidc" {
-			return fmt.Errorf("unsupported ABAC authorization provider %q", provider)
-		}
-		if allowed[name] {
-			return fmt.Errorf("duplicate ABAC authorization provider %q", provider)
-		}
-		allowed[name] = true
-	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	if allowed["oidc"] && len(s.oidcProviders) == 0 {
-		return fmt.Errorf("ABAC OIDC provider requires at least one configured OIDC issuer")
-	}
-	s.abacAuthorizationProviders = allowed
-	return nil
-}
-
-func cloneABACAuthorizationProviders(providers map[string]bool) map[string]bool {
-	if providers == nil {
-		return nil
-	}
-	copy := make(map[string]bool, len(providers))
-	for provider, enabled := range providers {
-		copy[provider] = enabled
-	}
-	return copy
-}
 
 // oidcProviderNameForUserAuth reads the provider of a user: oidc-name, as in
 // Neo4j, or oidc:name.
@@ -95,67 +44,132 @@ func oidcProviderNameForUserAuth(authProvider string) (string, bool) {
 	if provider == "oidc" {
 		return "oidc", true
 	}
-	name, ok := strings.CutPrefix(strings.Replace(provider, "oidc-", "oidc:", 1), "oidc:")
+	name, ok := strings.CutPrefix(strings.Replace(provider, singleSignOn, "oidc:", 1), "oidc:")
 	return name, ok && oidcProviderNameRE.MatchString(name)
 }
 
-// definesAuthProvider reports whether users of an auth provider can log in.
-func (s *Server) definesAuthProvider(name string) bool {
-	provider, isOIDC := oidcProviderNameForUserAuth(name)
-	s.usersMu.RLock()
-	defer s.usersMu.RUnlock()
-	_, configured := s.oidcProviders[provider]
-	return isOIDC && configured || strings.EqualFold(name, "native")
+// open asks the discovery endpoint for what the settings do not say. It is
+// called with the first token, so that the server starts without the provider.
+func (p *identityProvider) open(ctx context.Context) (*oidc.IDTokenVerifier, string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.verifier != nil {
+		return p.verifier, p.userInfo, nil
+	}
+	found := struct {
+		Issuer     string   `json:"issuer"`
+		Keys       string   `json:"jwks_uri"`
+		UserInfo   string   `json:"userinfo_endpoint"`
+		Algorithms []string `json:"id_token_signing_alg_values_supported"`
+	}{}
+	if p.settings.Discovery != "" {
+		if err := p.get(ctx, p.settings.Discovery, "", &found); err != nil {
+			return nil, "", err
+		}
+	}
+	issuer, keys := cmp.Or(p.settings.Issuer, found.Issuer), cmp.Or(p.settings.Keys, found.Keys)
+	if issuer == "" || keys == "" {
+		return nil, "", fmt.Errorf("%w: the discovery endpoint does not name the issuer and the address of its keys", errAuthProviderFailed)
+	}
+	// Never one with a shared secret, whatever the provider says.
+	algorithms := []string{oidc.RS256, oidc.RS384, oidc.RS512, oidc.ES256, oidc.ES384, oidc.ES512, oidc.PS256, oidc.PS384, oidc.PS512, oidc.EdDSA}
+	if len(found.Algorithms) != 0 {
+		algorithms = slices.DeleteFunc(algorithms, func(one string) bool { return !slices.Contains(found.Algorithms, one) })
+	}
+	background := oidc.ClientContext(context.Background(), p.client)
+	p.verifier = oidc.NewVerifier(issuer, oidc.NewRemoteKeySet(background, keys), &oidc.Config{
+		SkipClientIDCheck:    true, // there can be several, see check
+		SupportedSigningAlgs: algorithms,
+	})
+	p.userInfo = cmp.Or(p.settings.UserInfo, found.UserInfo)
+	return p.verifier, p.userInfo, nil
 }
 
-func (s *Server) verifyOIDCBearer(ctx context.Context, realm, rawToken string) (string, map[string]any, bool) {
-	if strings.TrimSpace(rawToken) == "" {
-		return "", nil, false
+func (p *identityProvider) get(ctx context.Context, address, token string, into any) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errAuthProviderFailed, err)
 	}
-	realm = strings.ToLower(strings.TrimSpace(realm))
-	s.usersMu.RLock()
-	providers := make(map[string]configuredOIDCProvider, len(s.oidcProviders))
-	for name, provider := range s.oidcProviders {
-		providers[name] = provider
+	request.Header.Set("Accept", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	s.usersMu.RUnlock()
-	if realm != "" {
-		provider, ok := providers[realm]
-		if !ok {
-			return "", nil, false
+	response, err := p.client.Do(request)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errAuthProviderTimeout, err)
 		}
-		claims, ok := verifyOIDCToken(ctx, provider, rawToken)
-		return realm, claims, ok
+		return fmt.Errorf("%w: %w", errAuthProviderFailed, err)
 	}
-	matchedName := ""
-	var matchedClaims map[string]any
-	for name, provider := range providers {
-		if claims, ok := verifyOIDCToken(ctx, provider, rawToken); ok {
-			if matchedName != "" {
-				// An audience accepted by multiple configured identities cannot be
-				// mapped safely without an explicit Bolt realm.
-				return "", nil, false
+	defer response.Body.Close() //nolint:errcheck
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("%w: %s answers %s", errAuthProviderFailed, address, response.Status)
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(into); err != nil {
+		return fmt.Errorf("%w: %s: %w", errAuthProviderFailed, address, err)
+	}
+	return nil
+}
+
+// externalLogin is what another system says about a user.
+type externalLogin struct {
+	id      string // that CREATE USER … SET AUTH names
+	groups  []string
+	claims  map[string]any
+	expires time.Time
+}
+
+// check verifies a token, and reads the user and the groups.
+func (p *identityProvider) check(ctx context.Context, raw string) (*externalLogin, error) {
+	verifier, userInfo, err := p.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	token, err := verifier.Verify(ctx, raw)
+	var expired *oidc.TokenExpiredError
+	switch {
+	case errors.As(err, &expired):
+		return nil, errTokenExpired
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", errWrongCredentials, err)
+	case !slices.ContainsFunc(token.Audience, func(one string) bool { return slices.Contains(p.settings.Audiences, one) }):
+		return nil, fmt.Errorf("%w: the token is for %q", errWrongCredentials, token.Audience)
+	}
+	login := &externalLogin{claims: map[string]any{}, expires: token.Expiry}
+	if err := token.Claims(&login.claims); err != nil {
+		return nil, fmt.Errorf("%w: %w", errWrongCredentials, err)
+	}
+	fromEndpoint := map[string]any{}
+	if p.settings.UserFromEndpoint || p.settings.GroupsFromEndpoint {
+		if userInfo == "" {
+			return nil, fmt.Errorf("%w: no setting names the user info endpoint", errAuthProviderFailed)
+		}
+		if err := p.get(ctx, userInfo, raw, &fromEndpoint); err != nil {
+			return nil, err
+		}
+		if subject, _ := fromEndpoint["sub"].(string); token.Subject != "" && subject != token.Subject {
+			return nil, fmt.Errorf("%w: the user info endpoint answers about another user", errWrongCredentials)
+		}
+	}
+	claimsOf := func(endpoint bool) map[string]any {
+		if endpoint {
+			return fromEndpoint
+		}
+		return login.claims
+	}
+	login.id, _ = claimsOf(p.settings.UserFromEndpoint)[p.settings.UserClaim].(string)
+	if login.id == "" {
+		return nil, fmt.Errorf("%w: the claim %q has no name of a user", errWrongCredentials, p.settings.UserClaim)
+	}
+	switch groups := claimsOf(p.settings.GroupsFromEndpoint)[p.settings.GroupsClaim].(type) {
+	case string:
+		login.groups = []string{groups}
+	case []any:
+		for _, group := range groups {
+			if name, ok := group.(string); ok {
+				login.groups = append(login.groups, name)
 			}
-			matchedName, matchedClaims = name, claims
 		}
 	}
-	if matchedName != "" {
-		return matchedName, matchedClaims, true
-	}
-	return "", nil, false
-}
-
-func verifyOIDCToken(ctx context.Context, provider configuredOIDCProvider, rawToken string) (map[string]any, bool) {
-	if provider.verifier == nil {
-		return nil, false
-	}
-	token, err := provider.verifier.Verify(ctx, rawToken)
-	if err != nil || token == nil || token.Subject == "" || token.Issuer != provider.issuer {
-		return nil, false
-	}
-	claims := make(map[string]any)
-	if err := token.Claims(&claims); err != nil {
-		return nil, false
-	}
-	return claims, true
+	return login, nil
 }

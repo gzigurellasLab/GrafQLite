@@ -118,6 +118,43 @@ properties with the tags. The server evaluates the tags only with this setting:
 --setting dbms.security.abac.authorization_providers=native
 ```
 
+The value can also have identity providers, so that auth rules can read the
+claims in a token with `abac.oidc.user_attribute()`.
+
+### Single sign-on
+
+Users can log in with a token of an identity provider that speaks OpenID Connect,
+such as Okta, Microsoft Entra ID, or Keycloak. The settings are those of Neo4j. In
+them, `work` is a name that you choose:
+
+```sh
+gql serve-root ./data --listen 0.0.0.0 --user neo4j --password 'use-a-secret' \
+  --setting dbms.security.authentication_providers=oidc-work,native \
+  --setting dbms.security.authorization_providers=oidc-work,native \
+  --setting dbms.security.oidc.work.well_known_discovery_uri=https://login.example.com/.well-known/openid-configuration \
+  --setting dbms.security.oidc.work.audience=grafqlite \
+  --setting dbms.security.oidc.work.claims.username=email \
+  --setting dbms.security.oidc.work.claims.groups=groups \
+  --setting 'dbms.security.oidc.work.authorization.group_to_role_mapping=staff=reader;it=admin'
+```
+
+| Setting | What it says |
+| --- | --- |
+| `authentication_providers` | Who checks the logins |
+| `authorization_providers` | Who gives the roles: `native` stands for `GRANT ROLE` in this server, `oidc-work` for the groups in the token |
+| `require_local_user=true` | Only users whom `CREATE USER … SET AUTH 'oidc-work' {SET ID '…'}` names can log in |
+| `auth_cache_ttl` | How long a login holds, 10 minutes by default. Drivers then log in again on their own |
+
+Without `group_to_role_mapping`, a group gives the role with its name. A group
+whose role does not exist gives nothing.
+
+With both `native` and `oidc-work` in `authorization_providers`, somebody whose
+token has the name of a user of this server also gets the roles of that user. Use
+a claim that people cannot choose themselves, or `require_local_user`.
+
+Settings such as `display_name`, `auth_endpoint`, and `params` are for clients that
+show a login page. The server accepts them and does not pass them on.
+
 ## Files for LOAD CSV
 
 Without further options, `LOAD CSV` can read every file that the server process

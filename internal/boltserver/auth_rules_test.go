@@ -199,10 +199,7 @@ func TestOIDCClaimsDriveAuthRulesAndStayUserScoped(t *testing.T) {
 			"finance": {Name: "finance", Enabled: true, Condition: "abac.oidc.user_attribute(toLower('DEPARTMENT')) = 'finance' AND abac.oidc.user_attribute('profile').region = 'eu'", Roles: []string{"finance_reader"}},
 		},
 	}
-	server.oidcProviders = map[string]configuredOIDCProvider{"oidc": {issuer: "https://issuer.invalid", clientID: "grafqlite"}}
-	if err := server.ConfigureABACAuthorizationProviders("oidc"); err != nil {
-		t.Fatal(err)
-	}
+	server.useAttributes("oidc")
 	alice, aliceOK := server.lookupUser("alice")
 	if !aliceOK || !hasAuthTestRole(alice.Roles, "finance_reader") {
 		t.Fatalf("OIDC claim auth rule did not add its role: user=%#v ok=%v", alice, aliceOK)
@@ -257,39 +254,23 @@ func TestABACAuthorizationProviderAllowlist(t *testing.T) {
 		t.Fatalf("unconfigured ABAC providers must leave rules inactive: user=%#v ok=%v", user, ok)
 	}
 
-	if err := server.ConfigureABACAuthorizationProviders(" native "); err != nil {
-		t.Fatal(err)
-	}
+	server.useAttributes("native")
 	user, ok := server.lookupUser("alice")
 	if !ok || !hasAuthTestRole(user.Roles, "native_reader") || hasAuthTestRole(user.Roles, "oidc_reader") || !hasAuthTestRole(user.Roles, "temporal_reader") {
 		t.Fatalf("native-only ABAC providers produced roles %#v, want native_reader and temporal_reader", user.Roles)
 	}
-
-	if err := server.ConfigureABACAuthorizationProviders("oidc"); err == nil {
-		t.Fatal("OIDC ABAC provider accepted without a configured issuer")
+	// The claims count only if the provider of the login is listed.
+	for provider, want := range map[string]bool{"oidc-work": true, "oidc-other": false} {
+		server.useAttributes("oidc-work")
+		user, ok = server.userFrom("alice", &outsider{Provider: provider, Claims: map[string]any{"department": "finance"}})
+		if !ok || hasAuthTestRole(user.Roles, "native_reader") || hasAuthTestRole(user.Roles, "oidc_reader") != want || !hasAuthTestRole(user.Roles, "temporal_reader") {
+			t.Fatalf("login through %s produced roles %#v", provider, user.Roles)
+		}
 	}
-	server.usersMu.Lock()
-	server.oidcProviders = map[string]configuredOIDCProvider{"work": {issuer: "https://issuer.invalid", clientID: "neo4j"}}
-	server.usersMu.Unlock()
-	if err := server.ConfigureABACAuthorizationProviders("OIDC"); err != nil {
-		t.Fatal(err)
-	}
-	user, ok = server.lookupUser("alice")
-	if !ok || hasAuthTestRole(user.Roles, "native_reader") || !hasAuthTestRole(user.Roles, "oidc_reader") || !hasAuthTestRole(user.Roles, "temporal_reader") {
-		t.Fatalf("OIDC-only ABAC providers produced roles %#v, want oidc_reader and temporal_reader", user.Roles)
-	}
-
-	if err := server.ConfigureABACAuthorizationProviders(); err != nil {
-		t.Fatal(err)
-	}
+	server.useAttributes()
 	user, ok = server.lookupUser("alice")
 	if !ok || hasAuthTestRole(user.Roles, "native_reader") || hasAuthTestRole(user.Roles, "oidc_reader") || hasAuthTestRole(user.Roles, "temporal_reader") {
 		t.Fatalf("empty ABAC provider list must disable rules; roles=%#v", user.Roles)
-	}
-	for _, invalid := range [][]string{{"ldap"}, {"native", "native"}} {
-		if err := server.ConfigureABACAuthorizationProviders(invalid...); err == nil {
-			t.Errorf("invalid ABAC provider list %v was accepted", invalid)
-		}
 	}
 }
 
