@@ -27,8 +27,8 @@ func (p *parser) noteDeprecated(offset int, status func(version string) map[stri
 }
 
 // DeprecationWarnings returns a notification for each use of a deprecated
-// function, procedure or syntax, and for each procedure whose output will
-// change. The version is that of a query that names none.
+// function, procedure or syntax, for each procedure whose output will change,
+// and for each variable of a subquery that hides an outer one. The version is that of a query that names none.
 func DeprecationWarnings(query *Query, version string) []any {
 	if query == nil {
 		return nil
@@ -59,6 +59,9 @@ func DeprecationWarnings(query *Query, version string) []any {
 			status["title"] = "This feature is deprecated and will be removed in future versions."
 		} else {
 			record["_classification"] = "GENERIC"
+			if strings.HasPrefix(status["gql_status"].(string), "03") {
+				record["_severity"] = "INFORMATION"
+			}
 		}
 		if use.offset != wholeQuery {
 			record["_position"] = NotificationPosition(query.text, use.offset)

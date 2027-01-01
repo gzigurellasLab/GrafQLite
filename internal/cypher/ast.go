@@ -42,7 +42,8 @@ type Query struct {
 	text  string
 	names []nameRead
 	// matches are the MATCH clauses with several patterns, by position.
-	matches map[int]matchRead
+	matches   map[int]matchRead
+	firstUses map[string]int // of a part of a UNION, see parser.firstUses
 	// unmatchable are the type expressions that no relationship has, by position.
 	unmatchable map[int]LabelExpr
 	// unbounded are the patterns of shortestPath with [*], by position.
@@ -115,7 +116,7 @@ func (UnionClause) isClause() {}
 func (u UnionClause) Parts() []SubqueryClause {
 	var parts []SubqueryClause
 	for q := u.Query; q != nil; q = q.Union {
-		parts = append(parts, SubqueryClause{Clauses: q.Clauses, Source: q.Source, Scope: u.Scope, HasScopeClause: u.HasScopeClause, unionAt: u.Query.unionAt, wholeTable: u.wholeTable})
+		parts = append(parts, SubqueryClause{Clauses: q.Clauses, Source: q.Source, Scope: u.Scope, HasScopeClause: u.HasScopeClause, unionAt: u.Query.unionAt, wholeTable: u.wholeTable, firstUses: q.firstUses})
 	}
 	return parts
 }
@@ -482,6 +483,7 @@ type SubqueryClause struct {
 	// variables, while legacy CALL may import through an initial WITH.
 	Scope          []string
 	HasScopeClause bool
+	firstUses      map[string]int // see parser.firstUses
 	BatchSize      Expr
 	Concurrent     bool
 	Optional       bool

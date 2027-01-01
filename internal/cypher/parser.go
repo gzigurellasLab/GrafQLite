@@ -45,6 +45,7 @@ type parser struct {
 	searches                map[int]searchRead           // by position
 	dynamicReads            map[int]dynamicRead          // by position, see readDynamicProperties
 	unmatchable             map[int]LabelExpr            // by position, see readTypeExpression
+	variables               map[int]string               // by position, see readVariable
 	deprecatedByType        bool
 	expressions             *[]expressionRead // see readExpression
 	afterUse                int               // the position after the first token of a graph, which has no map projection
@@ -92,7 +93,7 @@ func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query
 }
 
 func newParser(src string, toks []token) *parser {
-	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}}
+	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}, variables: map[int]string{}}
 }
 
 func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
@@ -254,7 +255,17 @@ func (p *parser) expectVariable() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return variableName(token{kind: tIdent, text: name}), nil
+	name = variableName(token{kind: tIdent, text: name})
+	p.readVariable(name, p.toks[p.pos-1])
+	return name, nil
+}
+
+// takeVariable reads a token that is known to be the name of a variable.
+func (p *parser) takeVariable() string {
+	t := p.next()
+	name := variableName(t)
+	p.readVariable(name, t)
+	return name
 }
 
 // expectProperty reads the name of a property.
@@ -1301,7 +1312,7 @@ func (p *parser) parseSetItem() (SetItem, error) {
 		value, err := p.parseExpr()
 		return SetItem{Kind: SetProp, Target: target, Key: key, DynamicKey: dynamicKey, Value: value}, err
 	}
-	target := VarExpr{Name: variableName(p.next())}
+	target := VarExpr{Name: p.takeVariable()}
 	p.readExpression(p.pos-1, p.pos-1, target)
 	switch {
 	case p.at(tPlus): // +=
@@ -1356,7 +1367,7 @@ func (p *parser) updatesVariable() bool {
 func (p *parser) parseUpdatedProperty(clause string) (target Expr, key string, dynamicKey Expr, err error) {
 	start := p.pos
 	if (p.peekN(1).kind == tDot || p.peekN(1).kind == tLBracket) && p.atName(0) && !p.atWord("null") {
-		target = VarExpr{Name: variableName(p.next())} // also a name such as case
+		target = VarExpr{Name: p.takeVariable()} // also a name such as case
 		p.readExpression(p.pos-1, p.pos-1, target)
 	} else if target, err = p.parsePrimary(); err != nil {
 		return nil, "", nil, err
@@ -1415,7 +1426,7 @@ func (p *parser) parseRemoveItem() (RemoveItem, error) {
 		p.followProperty(dynamicKey)
 		return RemoveItem{RemoveProp: true, Target: target, Key: key, DynamicKey: dynamicKey}, err
 	}
-	target := VarExpr{Name: variableName(p.next())}
+	target := VarExpr{Name: p.takeVariable()}
 	p.readExpression(p.pos-1, p.pos-1, target)
 	if !p.at(tColon) && !p.atKw("is") {
 		return RemoveItem{}, p.wrongUpdateTarget("REMOVE", p.pos-1)

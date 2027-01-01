@@ -785,7 +785,9 @@ func (p *parser) parseNamed() (Expr, error) {
 	if value, ok := namedNumber(name); ok && !t.quoted {
 		return LitExpr{Val: value}, nil
 	}
-	return VarExpr{Name: variableName(t)}, nil
+	variable := VarExpr{Name: variableName(t)}
+	p.readVariable(variable.Name, t)
+	return variable, nil
 }
 
 func (p *parser) parseInterpolatedString(body string) (Expr, error) {

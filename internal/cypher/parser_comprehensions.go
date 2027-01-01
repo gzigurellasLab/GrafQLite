@@ -241,13 +241,13 @@ func (p *parser) parseMapExpr() (Expr, error) {
 	// ({value IN list | key: value}) or a map source
 	// ({key: value IN map | key: value}).
 	if p.atName(0) && p.peekN(1).kind == tKeyword && strings.EqualFold(p.peekN(1).text, "in") {
-		return p.parseMapComp("", variableName(p.next()))
+		return p.parseMapComp("", p.takeVariable())
 	}
 	if p.atName(0) && p.peekN(1).kind == tColon && p.atName(2) &&
 		p.peekN(3).kind == tKeyword && strings.EqualFold(p.peekN(3).text, "in") && p.isMapComprehension() {
-		keyVar := variableName(p.next())
+		keyVar := p.takeVariable()
 		p.pos++ // ':'
-		valueVar := variableName(p.next())
+		valueVar := p.takeVariable()
 		return p.parseMapComp(keyVar, valueVar)
 	}
 	m := MapExpr{}
@@ -460,7 +460,7 @@ func (p *parser) parseListOrComp() (Expr, error) {
 	}
 	// List comprehension: [ x IN list ... ]
 	if p.atName(0) && p.peekN(1).kind == tKeyword && strings.ToLower(p.peekN(1).text) == "in" {
-		v := variableName(p.next())
+		v := p.takeVariable()
 		p.pos++ // IN
 		defer p.findResult()()
 		in, err := p.parseExpr()

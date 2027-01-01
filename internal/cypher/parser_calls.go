@@ -97,7 +97,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 		if err != nil {
 			return nil, err
 		}
-		c := SubqueryClause{Clauses: clauses, Scope: scope, HasScopeClause: true, Source: p.subquerySource(open, close)}
+		c := SubqueryClause{Clauses: clauses, Scope: scope, HasScopeClause: true, Source: p.subquerySource(open, close), firstUses: p.firstUses(open.start, close.start)}
 		return p.parseSubquerySuffix(c)
 	}
 	if p.at(tLBrace) {
@@ -114,7 +114,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 			return nil, err
 		}
 		p.noteDeprecated(p.toks[first].start, deprecatedSubquery(clauses, optional))
-		return p.parseSubquerySuffix(SubqueryClause{Clauses: clauses, Source: p.subquerySource(open, close)})
+		return p.parseSubquerySuffix(SubqueryClause{Clauses: clauses, Source: p.subquerySource(open, close), firstUses: p.firstUses(open.start, close.start)})
 	}
 	p.follow("'('", "'{'")
 	namePart, err := p.expectName("an identifier")
@@ -248,14 +248,14 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 		last = first
 	}
 	startUnion(clauses)
-	source := func(end int) string {
+	endAt := func(part *Query, end int) {
+		part.firstUses = p.firstUses(start, end)
 		if start >= 0 && start <= end && end <= len(p.src) {
-			return strings.TrimSpace(p.src[start:end])
+			part.Source = strings.TrimSpace(p.src[start:end])
 		}
-		return ""
 	}
 	for p.atKw("union") {
-		last.Source = source(tokenStart(p.peek()))
+		endAt(last, tokenStart(p.peek()))
 		last.unionAt = p.sourceOffset(p.pos)
 		p.pos++
 		if p.atKw("all") {
@@ -282,7 +282,8 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 			continue
 		}
 		next := clauses[i].(NextClause)
-		last.Clauses, last.Source = p.joinClauses(clauses[:i]), source(next.start)
+		last.Clauses = p.joinClauses(clauses[:i])
+		endAt(last, next.start)
 		done = p.joinClauses(done, unionOfTable(first), clauses[i:i+1])
 		start = next.end
 		if !p.atKw("union") {
@@ -290,7 +291,7 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 		}
 		startUnion(clauses[i+1:])
 	}
-	last.Source = source(tokenStart(p.peek()))
+	endAt(last, tokenStart(p.peek()))
 	if len(done) != 0 {
 		return p.joinClauses(done, unionOfTable(first)), nil
 	}
