@@ -10,25 +10,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-func TestQueryOutputEntitySelectorsTracksLetAliasesAcrossUnion(t *testing.T) {
-	query, err := cypher.Parse(`CYPHER 25 MATCH (p:Person) LET author = p RETURN author UNION MATCH (p:Pet) LET author = p RETURN author NEXT RETURN author.name`)
-	if err != nil {
-		t.Fatalf("parse union with NEXT: %v", err)
-	}
-	if query.NextQuery == nil {
-		t.Fatal("UNION NEXT continuation was not retained on the root query")
-	}
-	want := map[string][]privilegeRequirement{
-		"author": {
-			{EntityKind: "NODE", Element: "Person"},
-			{EntityKind: "NODE", Element: "Pet"},
-		},
-	}
-	if got := queryOutputEntitySelectors(query, nil); !reflect.DeepEqual(got, want) {
-		t.Fatalf("union output entity selectors = %#v, want %#v", got, want)
-	}
-}
-
 func TestPrivilegeListMembershipGuardWalksNestedExpressions(t *testing.T) {
 	membership := cypher.BinExpr{
 		Op: "IN",

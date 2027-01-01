@@ -106,6 +106,27 @@ func TestGrantsProtectWrittenElements(t *testing.T) {
 			"UNWIND [{k:1}] AS m CREATE (n:A) SET n = m": true,
 			"CREATE (:A $m)":                             true,
 		}},
+		// The same elements under other names.
+		{privileges{"GRANT CREATE ON GRAPH * NODES A", "GRANT SET PROPERTY {k} ON GRAPH * NODES A"}, queries{
+			"CYPHER 25 WHEN true THEN { CREATE (:A) } ELSE { CREATE (:B) }":                       true,
+			"CYPHER 25 WHEN false THEN { CREATE (:A) } ELSE { CREATE (:B) }":                      false,
+			"CYPHER 25 MATCH (n {k: 9}) LET m = n SET m.k = 5":                                    true,
+			"CYPHER 25 MATCH (n {k: 8}) LET m = n SET m.k = 5":                                    false,
+			"CYPHER 25 MATCH (n {k: 9}) RETURN n AS m NEXT SET m.k = 5":                           true,
+			"CYPHER 25 MATCH (n {k: 8}) RETURN n AS m NEXT SET m.k = 5":                           false,
+			"CYPHER 25 MATCH (n:A) RETURN n UNION MATCH (n {k: 8}) RETURN n NEXT SET n.k = 5":     false,
+			"CYPHER 25 MATCH (n:A) RETURN n UNION MATCH (n {k: 9}) RETURN n NEXT SET n.k = 5":     true,
+			"MATCH p = ({k: 9}) FOREACH (n IN nodes(p) | SET n.k = 5)":                            true,
+			"MATCH p = ({k: 1})-->() FOREACH (n IN nodes(p) | SET n.k = 5)":                       false,
+			"MATCH p = ({k: 1})-->() SET (nodes(p)[0]).k = 5":                                     true,
+			"MATCH p = ({k: 1})-->() SET (nodes(p)[1]).k = 5":                                     false,
+			"MATCH (n {k: 9}) WITH collect(n) AS list UNWIND list AS m SET m.k = 5":               true,
+			"MATCH (n {k: 8}) WITH collect(n) AS list UNWIND list AS m SET m.k = 5":               false,
+			"MATCH (n {k: 9}) WITH {x: n} AS map WITH map.x AS m SET m.k = 5":                     true,
+			"MATCH (n {k: 8}) SET (CASE WHEN true THEN n END).k = 5":                              false,
+			"CALL db.index.fulltext.queryNodes('texts', 'a') YIELD node SET node.k = 5":           true,
+			"CALL db.index.fulltext.queryNodes('texts', 'b') YIELD node AS found SET found.k = 5": false,
+		}},
 		{privileges{"GRANT MERGE {*} ON GRAPH * NODES A"}, queries{
 			"MERGE (:A {k:77})":          true,
 			"MERGE (:B {k:77})":          false,
@@ -190,7 +211,8 @@ func TestGrantsProtectWrittenElements(t *testing.T) {
 			_, err := server.executeQuery(cs, query, params)
 			return err
 		}
-		setups := []string{"CREATE ROLE one", "GRANT ACCESS ON DATABASE * TO one", "GRANT MATCH {*} ON GRAPH * TO one", "GRANT NAME MANAGEMENT ON DATABASE * TO one"}
+		setups := []string{"CREATE ROLE one", "GRANT ACCESS ON DATABASE * TO one", "GRANT MATCH {*} ON GRAPH * TO one", "GRANT NAME MANAGEMENT ON DATABASE * TO one",
+			"CREATE FULLTEXT INDEX texts FOR (n:A|C) ON EACH [n.t]"}
 		for _, privilege := range test.privileges {
 			setups = append(setups, privilege+" TO one")
 		}
@@ -200,7 +222,7 @@ func TestGrantsProtectWrittenElements(t *testing.T) {
 			}
 		}
 		for query, allowed := range test.queries {
-			for _, setup := range []string{"MATCH (n) DETACH DELETE n", "CREATE (:A {k: 1, v: 1})-[:R {w: 1}]->(:B {k: 1}), (:A:B {k: 2})-[:S]->(:C {k: 3}), (:A {k: 9}), (), (:B {k: 8}), (:C {k: 8})"} {
+			for _, setup := range []string{"MATCH (n) DETACH DELETE n", "CREATE (:A {k: 1, v: 1, t: 'a'})-[:R {w: 1}]->(:B {k: 1}), (:A:B {k: 2})-[:S]->(:C {k: 3}), (:A {k: 9}), (), (:B {k: 8}), (:C {k: 8, t: 'b'})"} {
 				if err := run("admin", setup); err != nil {
 					t.Fatal(err)
 				}
