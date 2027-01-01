@@ -5520,6 +5520,9 @@ under Cypher 5 (`TestCypher25OnlyBuiltinsRejectCypher5`).
 Annotations of Neo4j 2026.12 (`@Author(name: "Maja")` before a clause) are read
 and have no effect, also before `SHOW` and administration commands
 (`TestAnnotations`, `TestWrongAnnotations`, `TestAnnotatedCommands`).
+
+The path constructor `PATH [a, r, b]` and the concatenation of paths with `||`
+of Neo4j 2026.12 need Cypher 25 (`TestPathValues`, `TestMalformedPaths`).
 The direct native-file acceptance test now also creates a graph, closes and
 reopens the `.gqlite`, then verifies Cypher 25 `allReduce()` over a quantified
 path's group variable filters paths and returns the expected node sequence

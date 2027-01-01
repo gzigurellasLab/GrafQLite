@@ -309,6 +309,8 @@ func inferStaticCallType(scope *semScope, call CallExpr) string {
 			return staticElementType(argument)
 		}
 		return ""
+	case pathValue:
+		return "PATH"
 	case "coll.zip":
 		return "LIST<LIST<ANY>>"
 	case "tail", "reverse":

@@ -107,6 +107,11 @@ func arith(op string, a, b any) (any, error) {
 			out = append(out, bl...)
 			return out, nil
 		}
+		if first, ok := a.(PathValue); ok && op == "||" {
+			if second, ok := b.(PathValue); ok {
+				return joinPaths(first, second)
+			}
+		}
 		if op == "||" {
 			return nil, wrongOperands(op, a, b)
 		}
