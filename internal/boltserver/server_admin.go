@@ -2098,10 +2098,9 @@ func parseAdminOptionsMap(body, kind string) (map[string]any, error) {
 }
 
 func normalizePrivilegeAction(action string) string {
-	action = strings.ToUpper(strings.TrimSpace(action))
 	action = strings.Join(strings.Fields(action), " ")
-	if match := regexp.MustCompile(`^(EXECUTE(?: BOOSTED)? )(?:((?:USER(?: DEFINED)? )?FUNCTIONS?)|(PROCEDURES?))\s+(.+)$`).FindStringSubmatch(action); match != nil {
-		verb := strings.TrimSuffix(match[1], " ")
+	if match := regexp.MustCompile(`(?i)^(EXECUTE(?: BOOSTED)? )(?:((?:USER(?: DEFINED)? )?FUNCTIONS?)|(PROCEDURES?))\s+(.+)$`).FindStringSubmatch(action); match != nil {
+		verb := strings.ToUpper(strings.TrimSuffix(match[1], " "))
 		if match[2] != "" {
 			// Neo4j accepts EXECUTE FUNCTION as shorthand for
 			// EXECUTE USER DEFINED FUNCTION in DBMS privilege commands.
@@ -2109,6 +2108,7 @@ func normalizePrivilegeAction(action string) string {
 		}
 		return verb + " PROCEDURE " + strings.TrimSpace(match[4])
 	}
+	action = strings.ToUpper(action)
 	switch action {
 	case "SHOW SERVER":
 		action = "SHOW SERVERS"
@@ -2572,8 +2572,12 @@ func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, act
 	if _, exists := s.rolePrivileges["public"]; !exists {
 		s.rolePrivileges["public"] = defaultPublicPrivileges()
 	}
+	changes := singlePrivileges(Privilege{Effect: effect, Immutable: immutable, Action: normalized, Scope: scope, Graph: graphName, EntityKind: entityKind, Elements: elements, Properties: properties, Users: users, PredicateVariable: predicateVariable, Predicate: predicate, PatternProperties: patternProperties, StartVariable: endpoints.StartVariable, StartLabels: endpoints.StartLabels, EndVariable: endpoints.EndVariable, EndLabels: endpoints.EndLabels, PatternDirection: endpoints.Direction, PathPattern: pathSelector.pattern, PathBindings: append([]PrivilegePathBinding(nil), pathSelector.bindings...)})
 	matches := func(privilege Privilege) bool {
-		return privilege.Action == normalized && privilege.Scope == scope && samePrivilegeGraph(privilege.Graph, graphName) && (entityKind == "" || privilege.EntityKind == entityKind) && samePrivilegeElementSet(scope, privilege.Elements, elements) && samePrivilegeElementSet(scope, privilege.Properties, properties) && sameNames(privilege.Users, users) && privilege.PredicateVariable == predicateVariable && privilege.Predicate == predicate && privilege.PatternProperties == patternProperties && sameEndpointPatterns(privilege, endpoints) && privilege.PathPattern == pathSelector.pattern && samePathBindings(privilege.PathBindings, pathSelector.bindings)
+		return slices.ContainsFunc(changes, func(change Privilege) bool {
+			change.Effect, change.Immutable = privilege.Effect, privilege.Immutable
+			return samePrivilege(change, privilege)
+		})
 	}
 	if strings.HasPrefix(operation, "REVOKE") && len(s.users) > 0 {
 		if immutable {
@@ -2612,16 +2616,10 @@ func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, act
 			s.rolePrivileges[role] = filtered
 			continue
 		}
-		privilege := Privilege{Effect: effect, Immutable: immutable, Action: normalized, Scope: scope, Graph: graphName, EntityKind: entityKind, Elements: elements, Properties: properties, Users: users, PredicateVariable: predicateVariable, Predicate: predicate, PatternProperties: patternProperties, StartVariable: endpoints.StartVariable, StartLabels: endpoints.StartLabels, EndVariable: endpoints.EndVariable, EndLabels: endpoints.EndLabels, PatternDirection: endpoints.Direction, PathPattern: pathSelector.pattern, PathBindings: append([]PrivilegePathBinding(nil), pathSelector.bindings...)}
-		found := false
-		for _, existing := range s.rolePrivileges[role] {
-			if samePrivilege(existing, privilege) {
-				found = true
-				break
+		for _, change := range changes {
+			if !slices.ContainsFunc(s.rolePrivileges[role], func(existing Privilege) bool { return samePrivilege(existing, change) }) {
+				s.rolePrivileges[role] = append(s.rolePrivileges[role], change)
 			}
-		}
-		if !found {
-			s.rolePrivileges[role] = append(s.rolePrivileges[role], privilege)
 		}
 	}
 	if err := s.persistUsersLocked(); err != nil {
@@ -2734,7 +2732,10 @@ func parsePrivilegeAction(spec string) (string, []string, []string) {
 	}
 	open := strings.Index(spec, "{")
 	if open < 0 {
-		action := strings.ToUpper(strings.Join(strings.Fields(spec), " "))
+		if strings.EqualFold(fields[0], "EXECUTE") {
+			return strings.Join(fields, " "), nil, users // names keep their case
+		}
+		action := strings.ToUpper(strings.Join(fields, " "))
 		if action == "ALL" {
 			return "ALL GRAPH PRIVILEGES", nil, users
 		}
@@ -2926,7 +2927,7 @@ func sameNames(a, b []string) bool {
 }
 
 func samePrivilege(a, b Privilege) bool {
-	return a.Effect == b.Effect && a.Immutable == b.Immutable && a.Action == b.Action && a.Scope == b.Scope && samePrivilegeGraph(a.Graph, b.Graph) && a.EntityKind == b.EntityKind && samePrivilegeElementSet(a.Scope, a.Elements, b.Elements) && samePrivilegeElementSet(a.Scope, a.Properties, b.Properties) && sameNames(a.Users, b.Users) && a.PredicateVariable == b.PredicateVariable && a.Predicate == b.Predicate && a.PatternProperties == b.PatternProperties && sameEndpointPatterns(a, privilegeEndpoints{StartVariable: b.StartVariable, StartLabels: b.StartLabels, EndVariable: b.EndVariable, EndLabels: b.EndLabels, Direction: b.PatternDirection}) && a.PathPattern == b.PathPattern && samePathBindings(a.PathBindings, b.PathBindings)
+	return a.Effect == b.Effect && a.Immutable == b.Immutable && strings.EqualFold(a.Action, b.Action) && a.Scope == b.Scope && samePrivilegeGraph(a.Graph, b.Graph) && a.EntityKind == b.EntityKind && samePrivilegeElementSet(a.Scope, a.Elements, b.Elements) && samePrivilegeElementSet(a.Scope, a.Properties, b.Properties) && sameNames(a.Users, b.Users) && a.PredicateVariable == b.PredicateVariable && a.Predicate == b.Predicate && a.PatternProperties == b.PatternProperties && sameEndpointPatterns(a, privilegeEndpoints{StartVariable: b.StartVariable, StartLabels: b.StartLabels, EndVariable: b.EndVariable, EndLabels: b.EndLabels, Direction: b.PatternDirection}) && a.PathPattern == b.PathPattern && samePathBindings(a.PathBindings, b.PathBindings)
 }
 
 func samePathBindings(a, b []PrivilegePathBinding) bool {

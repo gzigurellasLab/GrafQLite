@@ -362,7 +362,11 @@ func (s *Server) loadUsers() {
 		s.rolePrivileges = map[string][]Privilege{}
 	}
 	for role, privileges := range state.RolePrivileges {
-		privileges = append([]Privilege(nil), privileges...)
+		stored := privileges
+		privileges = nil
+		for _, privilege := range stored {
+			privileges = append(privileges, singlePrivileges(privilege)...)
+		}
 		if s.manager == nil {
 			for index := range privileges {
 				privileges[index].Graph = strings.Join(currentDefaultName(strings.Split(privileges[index].Graph, ",")), ",")
