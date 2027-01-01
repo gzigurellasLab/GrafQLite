@@ -45,7 +45,8 @@ func (s *testServers) change(do func(*db.Manager) error) {
 	})
 }
 
-// write runs a query on the leader of a database.
+// write runs a query on the leader of a database. The leader can take a moment
+// to learn that the database is no replica any more.
 func (s *testServers) write(name, query string) {
 	s.t.Helper()
 	var last error
@@ -58,7 +59,7 @@ func (s *testServers) write(name, query string) {
 			if _, last = database.Query(query); last == nil {
 				return true
 			}
-			if codeOf(last) != "Neo.ClientError.Cluster.NotALeader" {
+			if code := codeOf(last); code != "Neo.ClientError.Cluster.NotALeader" && code != "Neo.ClientError.General.WriteOnReadOnlyAccessDatabase" {
 				s.t.Fatal(last)
 			}
 		}

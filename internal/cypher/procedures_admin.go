@@ -106,8 +106,11 @@ func registerDatabasePromoteReplicaProcedureLocked() {
 				return nil, fmt.Errorf("dbms.promoteReplicaDatabase: options must be a map")
 			}
 			callback, ok := tx.ContextValue(DatabasePromoteReplicaParam)
+			if !ok {
+				return serverProcedure("dbms.promoteReplicaDatabase")(tx, args)
+			}
 			schedule, valid := callback.(func(string, map[string]any) error)
-			if !ok || !valid || schedule == nil {
+			if !valid || schedule == nil {
 				return nil, fmt.Errorf("dbms.promoteReplicaDatabase requires a managed database context")
 			}
 			if err := schedule(database, options); err != nil {
