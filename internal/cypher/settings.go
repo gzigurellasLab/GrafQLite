@@ -36,6 +36,7 @@ const (
 	lockTimeSetting      = "dbms.security.auth_lock_time"
 	maxFailedSetting     = "dbms.security.auth_max_failed_attempts"
 	passwordSetting      = "dbms.security.auth_minimum_password_length"
+	transactionsSetting  = "db.transaction.concurrent.maximum"
 	timeoutSetting       = "db.transaction.timeout"
 	lockTimeoutSetting   = "db.lock.acquisition.timeout"
 	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
@@ -115,6 +116,8 @@ var settings = []setting{
 		description: "How long a transaction waits for a lock. 0 stands for no limit."},
 	{name: defaultLanguageSetting, value: "CYPHER_5", valid: oneOf("CYPHER_5", "CYPHER_25"), used: true,
 		description: "The version of Cypher of queries that name none. A server with several databases gives it to new ones."},
+	{name: transactionsSetting, value: "1000", valid: anInt, dynamic: true, used: true,
+		description: "The number of transactions of a database that can be open at once. 0 stands for no limit."},
 	{name: timeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a transaction may take if the client gives no limit. 0 stands for no limit."},
 	{name: "dbms.cypher.forbid_exhaustive_shortestpath", value: "false", valid: aBoolean,
@@ -263,6 +266,10 @@ func integerSetting(name string) int {
 func LoginLimit() (failures int, lock time.Duration) {
 	return integerSetting(maxFailedSetting), durationSetting(lockTimeSetting)
 }
+
+// MaximumTransactions returns how many transactions of a database can be open at
+// once, or a number below 1 for any.
+func MaximumTransactions() int { return integerSetting(transactionsSetting) }
 
 // MinimumPasswordLength returns how many characters a new password needs.
 func MinimumPasswordLength() int { return integerSetting(passwordSetting) }

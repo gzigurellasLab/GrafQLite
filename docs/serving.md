@@ -129,6 +129,7 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `db.transaction.timeout` | `0s` | how long a transaction may take if the client gives no limit |
+| `db.transaction.concurrent.maximum` | `1000` | how many transactions of a database can be open at once, 0 for any number |
 | `db.lock.acquisition.timeout` | `0s` | how long a transaction waits for a lock |
 | `dbms.cypher.transactions.default_subquery_batch_strategy` | `DEFAULT` | how `CALL { ... } IN CONCURRENT TRANSACTIONS` forms batches |
 | `dbms.cypher.transactions.default_subquery_retry_timeout` | `30s` | how long `ON ERROR RETRY` tries a batch again |
