@@ -274,6 +274,11 @@ func (p *parser) addIsNull(e Expr) (Expr, error) {
 			p.decideNames(names, labelOrTypeName, e)
 			return LabeledExpr{Value: e, Expr: labels, Not: true}, nil
 		}
+		if p.atTemporalPredicate() {
+			op := p.takeTemporalPredicate(neg)
+			right, err := p.parseAdditive()
+			return BinExpr{Op: op, L: e, R: right}, err
+		}
 		if p.atWord("typed") {
 			p.pos++
 			typ, err := p.parseValueType()
@@ -611,17 +616,47 @@ func (p *parser) labelsAfterIs(offset int) bool {
 		return true
 	}
 	inExpression := next.kind == tPipe && p.pos+offset+1 != p.resultAt || next.kind == tAmp
-	ends := inExpression || p.endsOperand(offset+1) && !(next.kind == tColon && p.peekN(offset+2).kind == tColon) &&
+	ends := inExpression || p.startsClause(offset+1) || p.endsOperand(offset+1) && !(next.kind == tColon && p.peekN(offset+2).kind == tColon) &&
 		!(next.kind == tPercent && p.endsOperand(offset+2)) // IS NOT :: INTEGER and IS NOT %
 	switch strings.ToUpper(word.text) {
 	case "NULL", "NORMALIZED":
 		return p.cypherVersion == "25" && inExpression
 	case "NOT", "TYPED", "LABELED":
 		return p.cypherVersion == "25" && ends
+	case "BEFORE", "AFTER":
+		return p.cypherVersion != "25" || ends
+	case "SAME":
+		return p.cypherVersion != "25" || !p.wordAt(offset+1, "instant") && !p.wordAt(offset+1, "representation")
 	case "NFC", "NFD", "NFKC", "NFKD":
 		return !p.wordAt(offset+1, "normalized")
 	}
 	return true
+}
+
+// startsClause reports whether the word at the offset starts the next clause,
+// and is not a variable.
+func (p *parser) startsClause(offset int) bool {
+	word := p.peekN(offset)
+	return word.kind == tKeyword && slices.Contains(clauseWords, "'"+strings.ToUpper(word.text)+"'") && !p.endsOperand(offset+1)
+}
+
+// atTemporalPredicate reports whether the words after IS or IS NOT belong to a
+// predicate that compares two temporal values.
+func (p *parser) atTemporalPredicate() bool {
+	return p.cypherVersion == "25" && (p.atWord("before") || p.atWord("after") || p.atWord("same")) && !p.peek().quoted
+}
+
+// takeTemporalPredicate moves past those words and returns the operator.
+func (p *parser) takeTemporalPredicate(negated bool) string {
+	operator := "IS "
+	if negated {
+		operator = "IS NOT "
+	}
+	word := strings.ToUpper(p.next().text)
+	if word == "SAME" {
+		word += " " + strings.ToUpper(p.next().text) // INSTANT or REPRESENTATION, see labelsAfterIs
+	}
+	return operator + word
 }
 
 // parseExprOpt parses an expression or nil (empty slice bound).
@@ -1062,6 +1097,11 @@ func (p *parser) parseCaseComparator() (CaseComparator, error) {
 				}
 				labels, err := p.parseLabelsAfterIs()
 				comparison.Labeled = &labels
+				return comparison, err
+			case p.atTemporalPredicate():
+				comparison.Op = p.takeTemporalPredicate(comparison.Negated)
+				value, err := p.parseAdditive()
+				comparison.Value = value
 				return comparison, err
 			case p.atKw("null"):
 				comparison.Op = "IS NULL"

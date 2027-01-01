@@ -76,6 +76,9 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 		return regexMatch(l, rv)
 	case "STARTS WITH", "ENDS WITH", "CONTAINS":
 		return stringPred(b.Op, l, rv)
+	case "IS BEFORE", "IS NOT BEFORE", "IS AFTER", "IS NOT AFTER",
+		"IS SAME INSTANT", "IS NOT SAME INSTANT", "IS SAME REPRESENTATION", "IS NOT SAME REPRESENTATION":
+		return temporalPredicate(b.Op, l, rv), nil
 	}
 	return nil, fmt.Errorf("cypher: unknown operator %q", b.Op)
 }

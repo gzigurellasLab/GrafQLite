@@ -130,7 +130,7 @@ func exprText(e Expr) string {
 		}
 		return s + " END"
 	case BinExpr:
-		if strings.HasPrefix(v.Op, "IS ") {
+		if strings.HasPrefix(v.Op, "IS ") && v.R == nil {
 			if v.Op == "IS NORMALIZED" || v.Op == "IS NOT NORMALIZED" {
 				form := v.NormalizationForm
 				if form == "" || form == "NFC" {
