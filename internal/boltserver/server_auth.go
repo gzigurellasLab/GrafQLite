@@ -727,6 +727,9 @@ func isStandaloneServerManagementCall(query *cypher.Query) bool {
 		return false
 	}
 	call, ok := query.Clauses[0].(cypher.CallClause)
+	if ok && recreatesDatabase(call.Proc) {
+		return len(query.Clauses) == 1 // otherwise, it waits for the end of the query
+	}
 	if !ok || !(isServerManagementProcedure(call.Proc) || strings.EqualFold(strings.TrimSpace(call.Proc), "dbms.setDefaultDatabase")) {
 		return false
 	}
@@ -734,6 +737,11 @@ func isStandaloneServerManagementCall(query *cypher.Query) bool {
 		_, ok = query.Clauses[1].(cypher.ReturnClause)
 	}
 	return ok
+}
+
+func recreatesDatabase(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	return name == "dbms.recreatedatabase" || name == "dbms.cluster.recreatedatabase"
 }
 
 func isServerManagementProcedure(name string) bool {

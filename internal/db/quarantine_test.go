@@ -56,7 +56,7 @@ func TestQuarantineOfDatabase(t *testing.T) {
 	if err := m.Start("films"); err == nil || !strings.Contains(err.Error(), "quarantined") {
 		t.Errorf("START: %v", err)
 	}
-	if err := m.RecreateDatabaseClearData("films"); err == nil || !strings.Contains(err.Error(), "quarantined") {
+	if err := recreateEmpty(m, "films"); err == nil || !strings.Contains(err.Error(), "quarantined") {
 		t.Errorf("recreate: %v", err)
 	}
 	if err := m.Create("films"); err == nil {

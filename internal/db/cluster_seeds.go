@@ -28,6 +28,38 @@ type Seed struct {
 	Options  cypher.SeedOptions `json:"options,omitzero"`
 }
 
+// ReadSeed reads the options of a command that name an archive.
+func ReadSeed(uri, database, config, credentials string) (Seed, error) {
+	seed := Seed{URI: uri, Database: database}
+	parsed, err := url.Parse(uri)
+	if err == nil && parsed.Scheme == "" {
+		err = cypher.CheckSeedURI("file:///") // a path
+	} else if err = cypher.CheckSeedURI(uri); err == nil && strings.EqualFold(parsed.Scheme, "file") {
+		if seed.URI = parsed.Path; parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") || parsed.Path == "" {
+			err = errors.New("it must name a local file")
+		}
+	}
+	if err != nil {
+		return seed, fmt.Errorf("the option 'seedURI' is not possible: %w", err)
+	}
+	if database != "" && (!strings.EqualFold(parsed.Scheme, "server") || strings.Trim(parsed.Path, "/") != "") {
+		return seed, errors.New("the option 'seedSourceDatabase' needs a folder of a server, such as server://name/")
+	}
+	for _, entry := range strings.Split(config, ",") {
+		if key, value, _ := strings.Cut(strings.TrimSpace(entry), "="); strings.EqualFold(key, "region") {
+			seed.Options.Region = value
+		}
+	}
+	if credentials != "" && strings.EqualFold(parsed.Scheme, "s3") {
+		key, secret, found := strings.Cut(credentials, ";")
+		if !found || key == "" || secret == "" {
+			return seed, errors.New("the option 'seedCredentials' must be a key and a secret with ; between them")
+		}
+		seed.Options.Key, seed.Options.Secret = key, secret
+	}
+	return seed, nil
+}
+
 // FetchArchive returns a file with the archive that a seed names. The caller
 // calls remove once it does not need it anymore.
 func (m *Manager) FetchArchive(ctx context.Context, name string, seed Seed) (path string, remove func(), err error) {

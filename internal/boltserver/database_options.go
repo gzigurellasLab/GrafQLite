@@ -1,9 +1,7 @@
 package boltserver
 
 import (
-	"errors"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -75,34 +73,11 @@ func readCreateOptions(name string, options map[string]any, cypher25 bool) (seed
 		}
 		return seed, stored, nil
 	}
-	seed.URI = uri
-	parsed, err := url.Parse(uri)
-	if err == nil && parsed.Scheme == "" {
-		err = cypher.CheckSeedURI("file:///")
-	} else if err = cypher.CheckSeedURI(uri); err == nil && strings.EqualFold(parsed.Scheme, "file") {
-		if seed.URI = parsed.Path; parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") || parsed.Path == "" {
-			err = errors.New("it must name a local file")
-		}
-	}
+	read, err := db.ReadSeed(uri, seed.Database, given["seedconfig"], given["seedcredentials"])
 	if err != nil {
-		return seed, nil, wrong("the option 'seedURI' is not possible: %s.", err)
+		return seed, nil, wrong("%s.", err)
 	}
-	if seed.Database != "" && (!strings.EqualFold(parsed.Scheme, "server") || strings.Trim(parsed.Path, "/") != "") {
-		return seed, nil, wrong("the option 'seedSourceDatabase' needs a folder of a server, such as server://name/.")
-	}
-	for _, entry := range strings.Split(given["seedconfig"], ",") {
-		if key, value, _ := strings.Cut(strings.TrimSpace(entry), "="); strings.EqualFold(key, "region") {
-			seed.Options.Region = value
-		}
-	}
-	if credentials := given["seedcredentials"]; credentials != "" && strings.EqualFold(parsed.Scheme, "s3") {
-		key, secret, found := strings.Cut(credentials, ";")
-		if !found || key == "" || secret == "" {
-			return seed, nil, wrong("the option 'seedCredentials' must be a key and a secret with ; between them.")
-		}
-		seed.Options.Key, seed.Options.Secret = key, secret
-	}
-	return seed, stored, nil
+	return read, stored, nil
 }
 
 func isCypher25(params cypher.Params) bool {

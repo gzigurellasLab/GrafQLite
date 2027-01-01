@@ -58,47 +58,33 @@ func serverProcedure(name string) func(*Tx, []any) ([][]any, error) {
 	}
 }
 
+// DatabaseRecreator recreates a database with the options of the procedure, or
+// notes that this is to do after the query.
+type DatabaseRecreator func(name string, options map[string]any) error
+
 func registerDatabaseRecreateProcedureLocked() {
-	storeUnlocked(&Procedure{
+	recreate := Procedure{
 		Name:        "dbms.recreateDatabase",
-		Description: "The seeding and topology options to use for recreating the database.",
+		Description: "Recreates a database while keeping all RBAC settings.",
 		Args: []ProcParam{
 			{Name: "database", Type: "STRING", Description: "The name of the database to recreate."},
 			{Name: "options", Type: "MAP", Default: map[string]any{}, Description: "The seeding and topology options to use for recreating the database."},
 		},
 		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, BuiltIn: true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
-			name, ok := args[0].(string)
-			if !ok || strings.TrimSpace(name) == "" {
-				return nil, fmt.Errorf("dbms.recreateDatabase: database must be a non-empty string")
+			name, _ := args[0].(string)
+			options, _ := args[1].(map[string]any)
+			callback, _ := tx.ContextValue(DatabaseRecreateParam)
+			if recreate, _ := callback.(DatabaseRecreator); recreate != nil {
+				return nil, recreate(name, options)
 			}
-			options, ok := args[1].(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("dbms.recreateDatabase: options must be a map")
-			}
-			clearData, ok := options["clearData"].(bool)
-			if !ok || !clearData {
-				return nil, fmt.Errorf("An unexpected error has occurred: Could not recreate database '%s'. OPTIONS specify 'existingData' expecting 'seedingServers' and/or 'seedURI' to be present.", name)
-			}
-			for key := range options {
-				if key != "clearData" {
-					return nil, fmt.Errorf("dbms.recreateDatabase: option %q is not supported by the standalone file runtime", key)
-				}
-			}
-			callback, ok := tx.ContextValue(DatabaseRecreateParam)
-			schedule, valid := callback.(func(string) error)
-			if !ok || !valid || schedule == nil {
-				return nil, fmt.Errorf("dbms.recreateDatabase: requires a managed database context")
-			}
-			if err := schedule(name); err != nil {
-				if strings.Contains(strings.ToLower(err.Error()), "does not exist") {
-					return nil, fmt.Errorf("An unexpected error has occurred: Failed to recreate the specified database '%s': No database exists with that name or alias.", name)
-				}
-				return nil, fmt.Errorf("dbms.recreateDatabase: %w", err)
-			}
-			return nil, nil
+			return serverProcedure("dbms.recreateDatabase")(tx, args)
 		},
-	})
+	}
+	old := recreate
+	old.Name, old.IsDeprecated, old.DeprecatedBy = "dbms.cluster.recreateDatabase", true, "dbms.recreateDatabase"
+	storeUnlocked(&recreate)
+	storeUnlocked(&old)
 }
 
 func registerDatabasePromoteReplicaProcedureLocked() {

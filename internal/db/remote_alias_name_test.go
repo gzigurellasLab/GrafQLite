@@ -19,7 +19,7 @@ func TestRemoteAliasIsNotTheLocalDatabaseOfTheSameName(t *testing.T) {
 	if err := manager.CreateRemoteAlias("abroad", "sales", "bolt+s://127.0.0.1:1", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.RecreateDatabaseClearData("abroad"); err == nil {
+	if err := recreateEmpty(manager, "abroad"); err == nil {
 		t.Error("a remote database cannot be recreated")
 	}
 	if _, err := manager.Get("abroad"); err == nil {
