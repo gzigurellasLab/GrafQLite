@@ -40,7 +40,7 @@ func TestDynamicLabelsAreCaseSensitiveForPrivileges(t *testing.T) {
 	defer database.Close()
 	connect := serveUsers(t, NewServerWithAuth(database, "test", "neo4j", "password"))
 	for _, query := range []string{
-		"CREATE (:Person)",
+		"CREATE (:Person), (:draft)",
 		"CREATE USER ann SET PASSWORD 'password' CHANGE NOT REQUIRED",
 		"CREATE ROLE r",
 		"GRANT MATCH {*} ON GRAPH * TO r",

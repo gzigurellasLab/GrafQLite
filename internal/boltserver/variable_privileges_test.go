@@ -22,14 +22,15 @@ func TestVariablePrivileges(t *testing.T) {
 		if role == "admin" {
 			cs.principal = "neo4j"
 		}
-		if err := server.authorizeQueryWithParams(cs, query, cypher.Params{}); err != nil {
+		params := cypher.Params{}
+		if err := server.authorizeQueryWithParams(cs, query, params); err != nil {
 			return err
 		}
-		_, err := server.executeQuery(cs, query, cypher.Params{})
+		_, err := server.executeQuery(cs, query, params)
 		return err
 	}
 	for _, setup := range []string{
-		"CREATE (:P)-[:R]->(:Q), (:Secret {k: 0})", "CREATE ROLE one", "GRANT ACCESS ON DATABASE * TO one", "GRANT MATCH {*} ON GRAPH * TO one",
+		"CREATE (:P)-[:R]->(:Q), (:Secret {k: 0})-[:S]->(:Q)", "CREATE ROLE one", "GRANT ACCESS ON DATABASE * TO one", "GRANT MATCH {*} ON GRAPH * TO one",
 		"GRANT CREATE ON GRAPH * NODES P, Secret TO one", "GRANT SET PROPERTY {k} ON GRAPH * NODES P TO one", "GRANT DELETE ON GRAPH * NODES P TO one", "GRANT SET PROPERTY {k} ON GRAPH * RELATIONSHIPS R TO one",
 	} {
 		if err := run("admin", setup); err != nil {
@@ -89,7 +90,7 @@ func TestVariablePrivileges(t *testing.T) {
 		"MATCH (n:Secret) WITH {a: n} AS m DELETE m.a":                                                                          false,
 		"MATCH (n:P) WITH collect(n) AS l MATCH (n:Secret) WITH collect(n) AS l UNWIND l AS x SET x.k = 1":                      false,
 		"MATCH (n:P) WITH collect(n) AS l WITH 1 AS y MATCH (m:Secret) WITH [m] AS l UNWIND l AS x SET x.k = 1":                 false,
-		"MATCH (n:P) CALL (n) { WITH n AS m MATCH (n:Secret) SET n.k = 1 } RETURN 1 AS x":                                       false,
+		"MATCH (n:P) CALL (n) { WITH n AS m MATCH (n:Secret) SET n.k = 1 } RETURN 1 AS x":                                       true, // no node has both labels
 		"MATCH (n:Secret) CALL (n) { RETURN n AS m } SET m.k = 1":                                                               false,
 		"MATCH (n:P) CALL (n) { RETURN n AS m } SET m.k = 1":                                                                    true,
 		"CALL { MATCH (n:P) RETURN n } SET n.k = 1":                                                                             true,

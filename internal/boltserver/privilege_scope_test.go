@@ -1171,151 +1171,6 @@ func TestCreatePatternPropertyRequirementsCoverStaticAndDynamicSelectors(t *test
 	}
 }
 
-func TestNewSchemaTokenPrivilegeRequirementsIgnoreUnavailableDatabase(t *testing.T) {
-	query, err := cypher.Parse(`CREATE (n:FreshLabel {freshProperty: 'value'})`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := &Server{}
-	got := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, query, nil, "neo4j", queryPrivilegeRequirements(query, "", nil))
-	if len(got) != 0 {
-		t.Fatalf("schema-token requirements without an opened database = %#v, want none", got)
-	}
-}
-
-func TestNewNodeLabelTokenRequiresWildcardGraphCreate(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	if _, err := database.Query(`CREATE (:ExistingLabel)`); err != nil {
-		t.Fatal(err)
-	}
-	server := &Server{db: database}
-	query, err := cypher.Parse(`CREATE (:FreshLabel)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, query, nil, "neo4j", queryPrivilegeRequirements(query, "", nil))
-	want := []privilegeRequirement{
-		{Scope: "DATABASE", Action: "CREATE NEW LABEL"},
-		{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "*"},
-	}
-	for _, requirement := range want {
-		if !slices.Contains(got, requirement) {
-			t.Errorf("fresh node label omitted authorization requirement %#v: got %#v", requirement, got)
-		}
-	}
-	knownQuery, err := cypher.Parse(`CREATE (:ExistingLabel)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	known := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, knownQuery, nil, "neo4j", queryPrivilegeRequirements(knownQuery, "", nil))
-	if len(known) != 0 {
-		t.Fatalf("known node label unexpectedly requires new-token privileges: %#v", known)
-	}
-	setQuery, err := cypher.Parse(`MATCH (n:ExistingLabel) SET n:FreshSetLabel`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	setGraphRequirements := queryPrivilegeRequirements(setQuery, "", nil)
-	setRequirements := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, setQuery, nil, "neo4j", setGraphRequirements)
-	if !slices.Contains(setRequirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW LABEL"}) {
-		t.Fatalf("fresh SET LABEL omitted database token requirement: %#v", setRequirements)
-	}
-	if slices.Contains(setRequirements, privilegeRequirement{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "*"}) {
-		t.Fatalf("fresh SET LABEL incorrectly required wildcard graph CREATE: %#v", setRequirements)
-	}
-	wildcardSetLabel := privilegeRequirement{Scope: "GRAPH", Action: "SET LABEL", EntityKind: "NODE", Element: "*", TargetElement: "ExistingLabel"}
-	exactSetLabel := privilegeRequirement{Scope: "GRAPH", Action: "SET LABEL", EntityKind: "NODE", Element: "FreshSetLabel", TargetElement: "ExistingLabel"}
-	if !slices.Contains(setGraphRequirements, wildcardSetLabel) || slices.Contains(setGraphRequirements, exactSetLabel) {
-		t.Fatalf("fresh SET LABEL graph requirements = %#v; want wildcard SET LABEL and no ineffective exact-label selector", setGraphRequirements)
-	}
-	mixedQuery, err := cypher.Parse(`MATCH (n:ExistingLabel) SET n:FreshSetLabel CREATE (:FreshCreateLabel)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mixed := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, mixedQuery, nil, "neo4j", queryPrivilegeRequirements(mixedQuery, "", nil))
-	if !slices.Contains(mixed, privilegeRequirement{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "*"}) {
-		t.Fatalf("later fresh CREATE label was missed after a SET LABEL token: %#v", mixed)
-	}
-	severalQuery, err := cypher.Parse(`CREATE (:FreshCreateLabel), (:AnotherFreshCreateLabel)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	several := server.newSchemaTokenPrivilegeRequirements(&connState{database: "neo4j"}, severalQuery, nil, "neo4j", queryPrivilegeRequirements(severalQuery, "", nil))
-	wildcardCreate := privilegeRequirement{Scope: "GRAPH", Action: "CREATE", EntityKind: "NODE", Element: "*"}
-	wildcardCreateCount := 0
-	for _, requirement := range several {
-		if requirement == wildcardCreate {
-			wildcardCreateCount++
-		}
-	}
-	if wildcardCreateCount != 1 {
-		t.Fatalf("multiple fresh labels require one deduplicated wildcard graph grant, got %#v", several)
-	}
-}
-
-func TestUnknownPropertyTokenDoesNotUseExactGraphPrivilege(t *testing.T) {
-	database, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	if _, err := database.Query(`CREATE (:Person)`); err != nil {
-		t.Fatal(err)
-	}
-	server := &Server{db: database}
-	connection := &connState{database: "neo4j"}
-	query, err := cypher.Parse(`MATCH (n:Person) SET n.freshProperty = 'value'`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	graphRequirements := queryPrivilegeRequirements(query, "", nil)
-	got := server.newSchemaTokenPrivilegeRequirements(connection, query, nil, "neo4j", graphRequirements)
-	if !slices.Contains(got, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"}) {
-		t.Fatalf("unknown property token omitted database name privilege: %#v", got)
-	}
-	wildcardSet := privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "*"}
-	if !slices.Contains(graphRequirements, wildcardSet) {
-		t.Fatalf("unknown property token retained an exact selector instead of requiring wildcard SET PROPERTY: %#v", graphRequirements)
-	}
-	mapQuery, err := cypher.Parse(`MATCH (n:Person) SET n += $props`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mapParams := cypher.Params{"props": map[string]any{"freshMapProperty": "value"}}
-	mapRequirements := queryPrivilegeRequirements(mapQuery, "", mapParams)
-	mapTokenRequirements := server.newSchemaTokenPrivilegeRequirements(connection, mapQuery, mapParams, "neo4j", mapRequirements)
-	if !slices.Contains(mapRequirements, wildcardSet) || !slices.Contains(mapTokenRequirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"}) {
-		t.Fatalf("unknown SET += parameter key requirements = graph %#v, schema %#v", mapRequirements, mapTokenRequirements)
-	}
-	if _, err := database.Query(`CALL db.createProperty('freshMapProperty')`); err != nil {
-		t.Fatal(err)
-	}
-	mapRequirements = queryPrivilegeRequirements(mapQuery, "", mapParams)
-	mapTokenRequirements = server.newSchemaTokenPrivilegeRequirements(connection, mapQuery, mapParams, "neo4j", mapRequirements)
-	if !slices.Contains(mapRequirements, privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "freshMapProperty"}) {
-		t.Fatalf("pre-created SET += parameter key did not retain its exact selector: %#v", mapRequirements)
-	}
-	if slices.Contains(mapTokenRequirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"}) {
-		t.Fatalf("pre-created SET += parameter key still needs database name management: %#v", mapTokenRequirements)
-	}
-	if _, err := database.Query(`CALL db.createProperty('freshProperty')`); err != nil {
-		t.Fatal(err)
-	}
-	graphRequirements = queryPrivilegeRequirements(query, "", nil)
-	got = server.newSchemaTokenPrivilegeRequirements(connection, query, nil, "neo4j", graphRequirements)
-	exactSet := privilegeRequirement{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "freshProperty"}
-	if !slices.Contains(graphRequirements, exactSet) {
-		t.Fatalf("existing property token did not restore exact selector authorization: %#v", graphRequirements)
-	}
-	if slices.Contains(got, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"}) {
-		t.Fatalf("existing property token still requires name management: %#v", got)
-	}
-}
-
 func TestConditionalQueryAuthorizationCoversSelectedBranch(t *testing.T) {
 	queryText := `CYPHER 25 WHEN true THEN { CREATE (:Secret) RETURN 1 AS value } ELSE { CREATE (:Other) RETURN 2 AS value }`
 	parsed, err := cypher.Parse(queryText)
@@ -2346,81 +2201,6 @@ func TestSetMergePrivilegeRequirementsResolveParameterMapKeys(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestNewDynamicPropertyTokensPreflightIsolatedSnapshot(t *testing.T) {
-	database, err := db.OpenSingleFile(filepath.Join(t.TempDir(), "dynamic-property-token.gqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	if _, err := database.Query(`CREATE (:Person {existing: 'value'})`); err != nil {
-		t.Fatal(err)
-	}
-	server := NewServerWithUsers(database, "neo4j", map[string]User{"admin": {Roles: []string{"admin"}}})
-	connection := &connState{principal: "admin", database: "neo4j"}
-	tests := []struct {
-		name     string
-		query    string
-		params   cypher.Params
-		want     []string
-		resolved bool
-	}{
-		{
-			name:     "new key from parameter map",
-			query:    `MATCH (n:Person) SET n += $props`,
-			params:   cypher.Params{"props": map[string]any{"newKey": "value"}},
-			want:     []string{"newKey"},
-			resolved: true,
-		},
-		{
-			name:     "existing key from dynamic property expression",
-			query:    `MATCH (n:Person) SET n[$property] = 'value'`,
-			params:   cypher.Params{"property": "existing"},
-			resolved: true,
-		},
-		{
-			name:     "empty map",
-			query:    `MATCH (n:Person) SET n += $props`,
-			params:   cypher.Params{"props": map[string]any{}},
-			resolved: true,
-		},
-		{
-			name:   "invalid dynamic map fails closed",
-			query:  `MATCH (n:Person) SET n += $props`,
-			params: cypher.Params{"props": []any{"not-a-map"}},
-		},
-		{
-			name:   "external load is not preflighted",
-			query:  `LOAD CSV FROM 'file:///untrusted.csv' AS row MATCH (n:Person) SET n += $props`,
-			params: cypher.Params{"props": map[string]any{"newKey": "value"}},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			parsed, err := cypher.Parse(test.query)
-			if err != nil {
-				t.Fatalf("parse query: %v", err)
-			}
-			got, resolved := server.newDynamicPropertyTokens(connection, parsed, test.params)
-			if resolved != test.resolved || !slices.Equal(got, test.want) {
-				t.Fatalf("new dynamic property tokens = %#v, resolved=%v; want %#v, resolved=%v", got, resolved, test.want, test.resolved)
-			}
-		})
-	}
-	_, _, properties := database.SchemaTokens()
-	if !slices.Contains(properties, "existing") || slices.Contains(properties, "newKey") {
-		t.Fatalf("authorization preflight mutated the real file schema tokens: %#v", properties)
-	}
-
-	serverWithoutDatabase := &Server{}
-	parsed, err := cypher.Parse(`MATCH (n:Person) SET n += $props`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, resolved := serverWithoutDatabase.newDynamicPropertyTokens(connection, parsed, cypher.Params{"props": map[string]any{"newKey": "value"}}); resolved {
-		t.Fatal("preflight without a selected database was treated as resolved")
 	}
 }
 
@@ -3478,7 +3258,7 @@ func TestShowPrivilegesShapesAndRoleFilters(t *testing.T) {
 		"empty":  {},
 	}}
 	all := s.showPrivileges()
-	if len(all.Columns) != 14 || len(all.Rows) != 58 {
+	if len(all.Columns) != 14 || len(all.Rows) != 59 {
 		t.Fatalf("SHOW PRIVILEGES rows/columns = %d/%d", len(all.Rows), len(all.Columns))
 	}
 	filtered := s.showPrivileges("reader")
@@ -3486,7 +3266,7 @@ func TestShowPrivilegesShapesAndRoleFilters(t *testing.T) {
 		t.Fatalf("role-filtered privileges = %#v", filtered.Rows)
 	}
 	commands := s.showPrivilegeCommands(nil, false, false)
-	if len(commands.Columns) != 1 || len(commands.Rows) != 53 { // WRITE has no kind, so it is one command for each of five roles
+	if len(commands.Columns) != 1 || len(commands.Rows) != 54 { // WRITE has no kind, so it is one command for each of five roles
 		t.Fatalf("%d privilege commands = %#v", len(commands.Rows), commands)
 	}
 	empty := s.showPrivilegeCommands([]string{"missing"}, false, false)

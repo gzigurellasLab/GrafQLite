@@ -339,7 +339,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	params[cypher.LoadCSVAuthorizerParam] = cypher.LoadCSVAuthorizer(func(source string) (cypher.LoadCSVAccess, error) {
 		return s.authorizeLoadCSVSource(cs, source)
 	})
-	decision, explicit := s.privilegeDecision(cs, parsed, query, params)
+	decision, mayWrite := s.privilegeDecision(cs, parsed, query, params)
 	if !decision {
 		return fmt.Errorf("privilege denied for query")
 	}
@@ -361,15 +361,8 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return s.databaseNameVisibleTo(cs, database)
 		})
 	}
-	if queryHasWriteOutsideRoutedSubqueries(parsed) {
-		if !s.hasRole(cs, "writer") && !explicit && !isStandaloneServerManagementCall(parsed) && !needsNoGraph(cs, parsed, params) {
-			return fmt.Errorf("write query requires writer role")
-		}
-	}
-	if cypher.HasWrite(parsed) && s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
-		if err := s.authorizeEditorTokens(cs, parsed, query, params); err != nil {
-			return err
-		}
+	if queryHasWriteOutsideRoutedSubqueries(parsed) && !mayWrite && !isStandaloneServerManagementCall(parsed) && !needsNoGraph(cs, parsed, params) {
+		return errMayNotWrite
 	}
 	return nil
 }
@@ -424,19 +417,12 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 			routedParams = cypher.Params{}
 		}
 		routedParams[cypher.ResolvedDatabaseParam] = database // the query has lost its USE
-		allowed, explicit := s.privilegeDecisionOn(cs, database, query, source, routedParams)
+		allowed, mayWrite := s.privilegeDecisionOn(cs, database, query, source, routedParams)
 		if !allowed {
 			return nil, fmt.Errorf("privilege denied for routed query")
 		}
-		if !explicit && cypher.HasWrite(query) {
-			if !s.hasRole(cs, "writer") && !s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
-				return nil, fmt.Errorf("write query requires writer role")
-			}
-		}
-		if cypher.HasWrite(query) && s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
-			if err := s.authorizeEditorTokensOn(database, query, source, routedParams); err != nil {
-				return nil, err
-			}
+		if !mayWrite && cypher.HasWrite(query) {
+			return nil, errMayNotWrite
 		}
 		if err := s.setAccessFilters(cs, database, routedParams); err != nil {
 			return nil, err
@@ -1385,171 +1371,31 @@ func (s *Server) privilegeDecision(cs *connState, q *cypher.Query, query string,
 }
 
 // privilegeDecisionOn reports whether no privilege forbids the query on the
-// graph, and whether the granted privileges cover all that it does.
-func (s *Server) privilegeDecisionOn(cs *connState, graphName string, q *cypher.Query, query string, params cypher.Params) (allowed, explicit bool) {
-	requirements := queryPrivilegeRequirements(q, query, params)
-	if refined, ok := s.resolveDynamicWritePrivilegeRequirements(cs, q, query, params, requirements); ok {
-		requirements = refined
-	}
-	requirements = append(requirements, s.newSchemaTokenPrivilegeRequirements(cs, q, params, graphName, requirements)...)
-	if len(requirements) == 0 {
-		return true, false
-	}
-	allExplicit := true
-	for _, requirement := range requirements {
+// graph, and whether the user may write to it.
+func (s *Server) privilegeDecisionOn(cs *connState, graphName string, q *cypher.Query, query string, params cypher.Params) (allowed, mayWrite bool) {
+	remote := s.isRemote(graphName)
+	covered, writes := true, false
+	for _, requirement := range queryPrivilegeRequirements(q, query, params) {
 		if requirement.isRead() && !requirement.ofMerge {
 			continue // the user does not see what is not readable, see accessRules
 		}
+		if requirement.Scope == "GRAPH" && !requirement.isRead() {
+			writes = true
+		}
+		if requirement.checkedWhenWritten() && !remote {
+			continue
+		}
 		granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, graphName, requirement)
 		if denied {
-			return false, true
+			return false, false
 		}
-		if !granted {
-			allExplicit = false
-		}
+		covered = covered && granted
 	}
-	return true, allExplicit
+	return true, covered && (remote || !writes || s.mayWriteSomething(cs.roles, cs.principal, graphName))
 }
 
 func (r privilegeRequirement) isRead() bool {
 	return r.Scope == "GRAPH" && (r.Action == "TRAVERSE" || r.Action == "READ")
-}
-
-func (s *Server) newSchemaTokenPrivilegeRequirements(cs *connState, q *cypher.Query, params cypher.Params, database string, graphRequirements []privilegeRequirement) []privilegeRequirement {
-	if q == nil || !cypher.HasWrite(q) {
-		return nil
-	}
-	tokens := cypher.WriteTokens(q)
-	propertyNames := append([]string(nil), tokens.Properties...)
-	for _, requirement := range graphRequirements {
-		if requirement.Scope == "GRAPH" && requirement.Action == "SET PROPERTY" && requirement.Property != "" && requirement.Property != "*" {
-			propertyNames = append(propertyNames, requirement.Property)
-		}
-	}
-	if len(tokens.Labels)+len(tokens.Types)+len(propertyNames) == 0 && !tokens.DynamicPropertyKey {
-		return nil
-	}
-	if s.manager != nil && s.manager.IsRemoteAlias(database) {
-		return nil // the remote DBMS performs its own schema-token authorization
-	}
-	var selected *db.DB
-	var err error
-	if s.manager != nil {
-		selected, err = s.manager.Session(database)
-	} else {
-		selected, err = s.selectedDB(cs)
-	}
-	if err != nil || selected == nil {
-		return nil
-	}
-	var requirements []privilegeRequirement
-	newPropertyNames := make(map[string]struct{})
-	unknownDynamicProperties := false
-	appendRequirement := func(requirement privilegeRequirement) {
-		for _, existing := range requirements {
-			if existing == requirement {
-				return
-			}
-		}
-		requirements = append(requirements, requirement)
-	}
-	newLabelPrivilegeAdded := false
-	for _, label := range tokens.Labels {
-		if !selected.HasLabel(label) {
-			if !newLabelPrivilegeAdded {
-				appendRequirement(privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW LABEL"})
-				newLabelPrivilegeAdded = true
-			}
-			// Neo4j authorizes the creation of an unseen label token against the
-			// wildcard graph selector. A label-specific CREATE grant only applies
-			// once that token already exists, so require the broad selector as well
-			// as the ordinary label-scoped CREATE requirement collected above.
-			for _, graphRequirement := range graphRequirements {
-				if graphRequirement.Scope == "GRAPH" && graphRequirement.Action == "CREATE" &&
-					graphRequirement.EntityKind == "NODE" && graphRequirement.Element == label {
-					graphRequirement.Element = "*"
-					appendRequirement(graphRequirement)
-				}
-			}
-			for index := range graphRequirements {
-				requirement := &graphRequirements[index]
-				if requirement.Scope == "GRAPH" && requirement.Action == "SET LABEL" &&
-					requirement.EntityKind == "NODE" && requirement.Element == label {
-					// A graph grant naming a label does not match a token that has
-					// not been created yet. Neo4j requires the wildcard SET LABEL
-					// selector for that write, in addition to CREATE NEW LABEL.
-					requirement.Element = "*"
-				}
-			}
-		}
-	}
-	for _, typ := range tokens.Types {
-		if !selected.HasRelationshipType(typ) {
-			requirements = append(requirements, privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW TYPE"})
-			break
-		}
-	}
-	for _, property := range propertyNames {
-		if !selected.HasPropertyKey(property) {
-			newPropertyNames[property] = struct{}{}
-			appendRequirement(privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"})
-		}
-	}
-	if tokens.DynamicPropertyKey {
-		newProperties, resolved := s.newDynamicPropertyTokens(cs, q, params)
-		if !resolved {
-			unknownDynamicProperties = true
-			appendRequirement(privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"})
-		} else if len(newProperties) > 0 {
-			appendRequirement(privilegeRequirement{Scope: "DATABASE", Action: "CREATE NEW PROPERTY NAME"})
-			for _, property := range newProperties {
-				newPropertyNames[property] = struct{}{}
-			}
-		}
-	}
-	for index := range graphRequirements {
-		requirement := &graphRequirements[index]
-		if requirement.Scope != "GRAPH" || requirement.Action != "SET PROPERTY" {
-			continue
-		}
-		_, newProperty := newPropertyNames[requirement.Property]
-		if unknownDynamicProperties || newProperty {
-			// Neo4j does not apply a property-specific graph privilege to a
-			// property token that does not exist yet. Check the wildcard selector
-			// instead; the database name-management privilege is checked above.
-			requirement.Property = "*"
-		}
-	}
-	return requirements
-}
-
-// newDynamicPropertyTokens compares a safe query execution on a disposable
-// graph snapshot. Dynamic property writes use this to distinguish an existing
-// property token (which needs only its graph SET PROPERTY grant) from a new
-// token (which also needs the database-level CREATE NEW PROPERTY NAME grant).
-// If the query cannot be safely preflighted, callers fail closed by requiring
-// the database-level token privilege.
-func (s *Server) newDynamicPropertyTokens(cs *connState, q *cypher.Query, params cypher.Params) ([]string, bool) {
-	if s.writesAnything(cs) {
-		return nil, true
-	}
-	if !cypher.SafeForAuthorizationPreflight(q) {
-		return nil, false
-	}
-	before, ok := s.authorizationGraphSnapshot(cs, q, params)
-	if !ok || before == nil {
-		return nil, false
-	}
-	after := graph.Clone(before)
-	if _, err := cypher.ExecParams(after, q, params); err != nil {
-		return nil, false
-	}
-	database, ok := s.authorizationDatabase(cs, q, params)
-	if !ok {
-		return nil, false
-	}
-	_, _, added := newSchemaTokens(database, before, after)
-	return added, true
 }
 
 // anyDenied reports whether a privilege of the roles denies something.
@@ -1565,260 +1411,6 @@ func (s *Server) anyDenied(roles ...string) bool {
 // property, so that the names in a query do not matter.
 func (s *Server) writesAnything(cs *connState) bool {
 	return !s.anyDenied(append([]string{"public"}, cs.roles...)...) && s.hasRole(cs, "publisher")
-}
-
-type dynamicWritePrivilegeKey struct {
-	action string
-	kind   string
-}
-
-type dynamicWritePrivilegeUse struct {
-	dynamic bool
-	broad   bool
-}
-
-func (s *Server) resolveDynamicWritePrivilegeRequirements(cs *connState, q *cypher.Query, source string, params cypher.Params, requirements []privilegeRequirement) ([]privilegeRequirement, bool) {
-	if q == nil || !cypher.HasWrite(q) || !safeDynamicTokenPreflight(q, source, params) {
-		return requirements, false
-	}
-	uses := dynamicWritePrivilegeUses(q)
-	maps.DeleteFunc(uses, func(_ dynamicWritePrivilegeKey, use dynamicWritePrivilegeUse) bool { return !use.dynamic || use.broad })
-	if len(uses) == 0 || s.writesAnything(cs) {
-		return requirements, false
-	}
-	preflight, ok := s.authorizationGraphSnapshot(cs, q, params)
-	if !ok {
-		return requirements, false
-	}
-	before := preflight
-	after := graph.Clone(before)
-	if _, err := cypher.ExecParams(after, q, params); err != nil {
-		return requirements, false
-	}
-	refinements := map[dynamicWritePrivilegeKey][]string{}
-	for key := range uses {
-		tokens := dynamicWriteTokensChanged(key, before, after)
-		if len(tokens) > 0 {
-			refinements[key] = tokens
-		}
-	}
-	if len(refinements) == 0 {
-		return requirements, false
-	}
-	refined := make([]privilegeRequirement, 0, len(requirements)+4)
-	targetElements := map[dynamicWritePrivilegeKey]map[string]bool{}
-	for _, requirement := range requirements {
-		key := dynamicWritePrivilegeKey{action: requirement.Action, kind: requirement.EntityKind}
-		if requirement.Scope == "GRAPH" {
-			if targetElements[key] == nil {
-				targetElements[key] = map[string]bool{}
-			}
-			targetElements[key][requirement.TargetElement] = true
-		}
-		if requirement.Scope == "GRAPH" && requirement.Element == "*" {
-			if _, replace := refinements[key]; replace {
-				continue
-			}
-		}
-		refined = append(refined, requirement)
-	}
-	for key, tokens := range refinements {
-		for _, token := range tokens {
-			targets := targetElements[key]
-			if len(targets) == 0 {
-				targets = map[string]bool{"": true}
-			}
-			for target := range targets {
-				requirement := privilegeRequirement{
-					Scope: "GRAPH", Action: key.action, EntityKind: key.kind,
-					Element: token, TargetElement: target,
-				}
-				found := false
-				for _, old := range refined {
-					if old.Scope == requirement.Scope && old.Action == requirement.Action &&
-						old.EntityKind == requirement.EntityKind && old.Element == requirement.Element &&
-						old.TargetElement == requirement.TargetElement && old.Property == requirement.Property {
-						found = true
-						break
-					}
-				}
-				if !found {
-					refined = append(refined, requirement)
-				}
-			}
-		}
-	}
-	return refined, true
-}
-
-func dynamicWritePrivilegeUses(q *cypher.Query) map[dynamicWritePrivilegeKey]dynamicWritePrivilegeUse {
-	uses := map[dynamicWritePrivilegeKey]dynamicWritePrivilegeUse{}
-	mark := func(action, kind string, dynamic, broad bool) {
-		key := dynamicWritePrivilegeKey{action: action, kind: kind}
-		use := uses[key]
-		use.dynamic = use.dynamic || dynamic
-		use.broad = use.broad || broad
-		uses[key] = use
-	}
-	var patterns func([]cypher.Pattern, string)
-	patterns = func(list []cypher.Pattern, action string) {
-		for _, pattern := range list {
-			if pattern.Quantified != nil {
-				patterns([]cypher.Pattern{pattern.Quantified.Pattern}, action)
-			}
-			for _, element := range pattern.Elements {
-				switch value := element.(type) {
-				case cypher.NodeElem:
-					dynamic := len(value.DynamicLabels) > 0 || len(labelExprDynamicExpressions(value.LabelExpr)) > 0
-					broad := len(value.Labels) == 0 && !dynamic && len(labelExprNames(value.LabelExpr)) == 0
-					mark(action, "NODE", dynamic, broad)
-				case cypher.RelElem:
-					dynamic := len(value.DynamicTypes) > 0
-					broad := len(value.Types) == 0 && !dynamic
-					mark(action, "RELATIONSHIP", dynamic, broad)
-				}
-			}
-		}
-	}
-	var clauses func([]cypher.Clause)
-	clauses = func(list []cypher.Clause) {
-		for _, clause := range list {
-			switch value := clause.(type) {
-			case cypher.CreateClause:
-				patterns(value.Patterns, "CREATE")
-			case cypher.SetClause:
-				for _, item := range value.Items {
-					if item.Kind == cypher.SetAddLabels && len(item.DynamicLabels) > 0 {
-						mark("SET LABEL", "NODE", true, false)
-					}
-				}
-			case cypher.RemoveClause:
-				for _, item := range value.Items {
-					if !item.RemoveProp && len(item.DynamicLabels) > 0 {
-						mark("REMOVE LABEL", "NODE", true, false)
-					}
-				}
-			case cypher.UnionClause:
-				for _, part := range value.Parts() {
-					clauses([]cypher.Clause{part})
-				}
-			case cypher.SubqueryClause:
-				clauses(value.Clauses)
-			case cypher.ForeachClause:
-				clauses(value.Updates)
-			}
-		}
-	}
-	clauses(q.Clauses)
-	if q.Union != nil {
-		clauses(q.Union.Clauses)
-	}
-	return uses
-}
-
-func (s *Server) authorizationGraphSnapshot(cs *connState, q *cypher.Query, params cypher.Params) (*graph.Graph, bool) {
-	if cs != nil && cs.remoteTxn != nil {
-		return nil, false
-	}
-	d, ok := s.authorizationDatabase(cs, q, params)
-	if !ok || d == nil {
-		return nil, false
-	}
-	if cs != nil && cs.composite != nil {
-		if working := cs.composite.Working(d); working != nil {
-			return graph.Clone(working), true
-		}
-	} else if cs != nil && cs.txn != nil && cs.txn.Work != nil {
-		if own, err := s.selectedDB(cs); err == nil && own == d {
-			return graph.Clone(cs.txn.Work), true
-		}
-	}
-	return d.GraphSnapshot(), true
-}
-
-// authorizationDatabase returns the local database that a query, or the part of
-// one that is routed to another database, runs on.
-func (s *Server) authorizationDatabase(cs *connState, q *cypher.Query, params cypher.Params) (*db.DB, bool) {
-	d, err := s.selectedDB(cs)
-	if routed, ok := params[cypher.ResolvedDatabaseParam].(string); ok && s.manager != nil {
-		if s.manager.IsRemoteAlias(routed) {
-			return nil, false
-		}
-		d, err = s.manager.Session(routed)
-	}
-	if err != nil || d == nil {
-		return nil, false
-	}
-	if useName, selected, resolveErr := cypher.ResolveUseDatabase(q, params); resolveErr == nil && selected {
-		if s.manager != nil {
-			if s.manager.IsRemoteAlias(useName) {
-				return nil, false
-			}
-			d, err = s.manager.Session(useName)
-		} else if !cypher.IsDefaultDatabaseName(useName) {
-			return nil, false
-		}
-	}
-	if err != nil || d == nil {
-		return nil, false
-	}
-	return d, true
-}
-
-// dynamicWriteTokensChanged returns the names that a query wrote with the
-// action of the key.
-func dynamicWriteTokensChanged(key dynamicWritePrivilegeKey, before, after *graph.Graph) []string {
-	names := map[string]bool{}
-	nodes, relationships := changedElements(before, after)
-	if key.kind == "NODE" {
-		for _, id := range nodes {
-			old, current := before.Node(id), after.Node(id)
-			switch {
-			case current == nil:
-			case key.action == "CREATE" && old == nil:
-				for _, label := range current.Labels {
-					names[label] = true
-				}
-			case key.action == "SET LABEL" && old != nil:
-				for _, label := range current.Labels {
-					if !slices.Contains(old.Labels, label) {
-						names[label] = true
-					}
-				}
-			case key.action == "REMOVE LABEL" && old != nil:
-				for _, label := range old.Labels {
-					if !slices.Contains(current.Labels, label) {
-						names[label] = true
-					}
-				}
-			}
-		}
-	} else if key.kind == "RELATIONSHIP" && key.action == "CREATE" {
-		for _, id := range relationships {
-			if created := after.Rel(id); created != nil && before.Rel(id) == nil {
-				names[created.Type] = true
-			}
-		}
-	}
-	return slices.Sorted(maps.Keys(names))
-}
-
-// changedElements returns the IDs of the elements that can differ between two
-// versions of a graph.
-func changedElements(before, after *graph.Graph) (nodes, relationships []uint64) {
-	nodes, relationships, _, known := graph.ChangedElements(before, after)
-	if known {
-		return nodes, relationships
-	}
-	for _, version := range []*graph.Graph{before, after} {
-		for _, node := range version.Nodes() {
-			nodes = append(nodes, node.ID)
-		}
-		for _, relationship := range version.Rels() {
-			relationships = append(relationships, relationship.ID)
-		}
-	}
-	return nodes, relationships
 }
 
 type privilegeRequirement struct {
@@ -4390,106 +3982,4 @@ func caseSensitiveListCovers(names []string, value string) bool {
 		}
 	}
 	return false
-}
-
-// authorizeEditorTokens refuses a query of an editor that writes a label, a
-// type or a property key that the database does not have yet.
-func (s *Server) authorizeEditorTokens(cs *connState, q *cypher.Query, source string, params cypher.Params) error {
-	name, hasUse, err := cypher.ResolveUseDatabase(q, params)
-	if err != nil || !hasUse {
-		name = s.sessionDatabaseName(cs)
-	}
-	return s.authorizeEditorTokensOn(name, q, source, params)
-}
-
-func (s *Server) authorizeEditorTokensOn(database string, q *cypher.Query, source string, params cypher.Params) error {
-	if s.manager != nil && s.manager.IsRemoteAlias(database) {
-		return nil // The remote DBMS performs its own schema-token authorization.
-	}
-	if s.manager == nil && !cypher.IsDefaultDatabaseName(database) {
-		return &cypher.GraphNotFoundError{Name: database}
-	}
-	tokens := cypher.WriteTokens(q)
-	if len(tokens.Labels)+len(tokens.Types)+len(tokens.Properties) == 0 && !tokens.DynamicLabelOrType &&
-		!tokens.DynamicPropertyKey && !cypher.HasPreflightSafeWriteProcedure(q) {
-		return nil
-	}
-	d, err := s.databaseNamed(database)
-	if err != nil {
-		return err
-	}
-	if tokens.DynamicLabelOrType || tokens.DynamicPropertyKey || cypher.HasPreflightSafeWriteProcedure(q) {
-		if !safeDynamicTokenPreflight(q, source, params) {
-			return fmt.Errorf("editor role cannot preflight schema tokens in queries with unsafe procedures, cross-database or transactional subqueries, or unauthorized external sources")
-		}
-		before := d.GraphSnapshot()
-		preflight := graph.Clone(before)
-		own := cypher.Params{}
-		maps.Copy(own, params)
-		own[cypher.ResolvedDatabaseParam] = database
-		if _, err := cypher.ExecParams(preflight, q, own); err != nil {
-			return fmt.Errorf("editor schema-token preflight failed: %w", err)
-		}
-		labels, types, properties := newSchemaTokens(d, before, preflight)
-		tokens.Labels, tokens.Types, tokens.Properties = append(tokens.Labels, labels...), append(tokens.Types, types...), append(tokens.Properties, properties...)
-	}
-	for _, label := range tokens.Labels {
-		if !d.HasLabel(label) {
-			return fmt.Errorf("editor role cannot create label %q; publisher role required", label)
-		}
-	}
-	for _, typ := range tokens.Types {
-		if !d.HasRelationshipType(typ) {
-			return fmt.Errorf("editor role cannot create relationship type %q; publisher role required", typ)
-		}
-	}
-	for _, property := range tokens.Properties {
-		if !d.HasPropertyKey(property) {
-			return fmt.Errorf("editor role cannot create property key %q; publisher role required", property)
-		}
-	}
-	return nil
-}
-
-func safeDynamicTokenPreflight(query *cypher.Query, source string, params cypher.Params) bool {
-	functions, err := cypher.UserDefinedFunctionsCalled(source)
-	if err != nil || len(functions) != 0 {
-		return false
-	}
-	if cypher.SafeForAuthorizationPreflight(query) {
-		return true
-	}
-	_, hasAuthorizer := params[cypher.LoadCSVAuthorizerParam].(cypher.LoadCSVAuthorizer)
-	_, hasCache := params[cypher.LoadCSVSourceCacheParam].(*cypher.LoadCSVSourceCache)
-	return hasAuthorizer && hasCache && cypher.HasLoadCSV(query) && cypher.SafeForAuthorizationPreflightWithLoadCSV(query)
-}
-
-// newSchemaTokens returns the names in the elements that differ between two
-// versions of the graph, without those that the database already knows.
-func newSchemaTokens(database *db.DB, before, after *graph.Graph) (labels, types, properties []string) {
-	nodes, relationships := changedElements(before, after)
-	labelSet, typeSet, propertySet := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	addProperties := func(names graph.Properties) {
-		for name := range names {
-			propertySet[name] = true
-		}
-	}
-	for _, id := range nodes {
-		if node := after.Node(id); node != nil {
-			for _, label := range node.Labels {
-				labelSet[label] = true
-			}
-			addProperties(node.Props)
-		}
-	}
-	for _, id := range relationships {
-		if relationship := after.Rel(id); relationship != nil {
-			typeSet[relationship.Type] = true
-			addProperties(relationship.Props)
-		}
-	}
-	unknown := func(names map[string]bool, has func(string) bool) []string {
-		return slices.DeleteFunc(slices.Sorted(maps.Keys(names)), has)
-	}
-	return unknown(labelSet, database.HasLabel), unknown(typeSet, database.HasRelationshipType), unknown(propertySet, database.HasPropertyKey)
 }

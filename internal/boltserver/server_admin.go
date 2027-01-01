@@ -2141,7 +2141,7 @@ func builtinRolePrivileges(role string) []Privilege {
 	case "reader":
 		return common
 	case "writer":
-		return append([]Privilege{databasePrivilege("ACCESS"), graphPrivilege("MATCH")}, writePrivileges()...)
+		return append([]Privilege{databasePrivilege("ACCESS"), graphPrivilege("MATCH"), databasePrivilege("NAME MANAGEMENT")}, writePrivileges()...)
 	case "editor":
 		return append(common, writePrivileges()...)
 	case "publisher":
