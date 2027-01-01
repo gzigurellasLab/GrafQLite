@@ -58,7 +58,7 @@ func TestOtherOrigin(t *testing.T) {
 }
 
 func TestWithoutStatements(t *testing.T) {
-	service := New(Config{BoltAddress: ":7687", WithoutStatements: true})
+	service := New(Config{BoltAddress: ":7687", WithoutQueryAPI: true, WithoutOlderAPI: true})
 	answer := httptest.NewRecorder()
 	service.ServeHTTP(answer, httptest.NewRequest("GET", "/", nil))
 	if got := answer.Body.String(); strings.Contains(got, `"query`+`"`) || strings.Contains(got, `"query_api"`) || !strings.Contains(got, `"query_api_versions":[]`) {

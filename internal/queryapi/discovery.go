@@ -50,7 +50,7 @@ func (a *api) discover(w http.ResponseWriter, r *http.Request) {
 		BoltRouting: "neo4j://" + bolt, BoltDirect: "bolt://" + bolt,
 		QueryAPIVersions: []string{}, Version: cypher.NewestVersion, Edition: "community",
 	}
-	if !a.WithoutStatements {
+	if !a.WithoutQueryAPI {
 		answer.Query, answer.QueryAPI = web+"/db/{databaseName}/query/v2", web+"/db/{databaseName}/query/v{queryApiMajorVersion}"
 		answer.QueryAPIVersions = []string{"2.1"}
 	}
