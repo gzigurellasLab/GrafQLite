@@ -106,6 +106,10 @@ certificate too, which one in the directory `trusted` has signed. The directory
 `revoked` can have lists of revoked certificates. The other settings of
 `dbms.ssl.policy.bolt.` are those of a [cluster](clustering.md#settings).
 
+To wait for clients at more than one address, name the others with
+`--setting server.bolt.additional_listen_addresses=10.0.0.5:7687,[::1]:7688`. The
+same users and the same encryption apply to all of them.
+
 The web editor has write access and does not add authentication, so keep it on
 loopback or place it behind an appropriately secured network boundary.
 

@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"maps"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -398,15 +399,15 @@ func TestValidateWebSecurity(t *testing.T) {
 func TestValidateServeSecurity(t *testing.T) {
 	users := map[string]boltserver.User{"admin": {Password: "secret", Roles: []string{"admin"}}}
 	for _, listen := range []string{"127.0.0.1", "::1", "localhost", "127.0.0.2"} {
-		if err := validateServeSecurity(listen, nil); err != nil {
+		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, nil); err != nil {
 			t.Errorf("loopback bind %q rejected: %v", listen, err)
 		}
 	}
 	for _, listen := range []string{"0.0.0.0", "::", "192.0.2.10"} {
-		if err := validateServeSecurity(listen, nil); err == nil || !strings.Contains(err.Error(), "unauthenticated") {
+		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, nil); err == nil || !strings.Contains(err.Error(), "unauthenticated") {
 			t.Errorf("unauthenticated bind %q error = %v", listen, err)
 		}
-		if err := validateServeSecurity(listen, users); err != nil {
+		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, users); err != nil {
 			t.Errorf("authenticated bind %q rejected: %v", listen, err)
 		}
 	}

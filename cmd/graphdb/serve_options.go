@@ -215,9 +215,20 @@ func (o *serveOptions) reload() error {
 	return errors.Join(errs...)
 }
 
-// openListener opens the Bolt listener, with TLS if the options have a
+// addresses returns where the server waits for clients.
+func (o *serveOptions) addresses() []string {
+	addresses := []string{net.JoinHostPort(o.listen, o.port)}
+	defaultHost, _ := cypher.SettingAtStartup(cypher.DefaultListenSetting)
+	for _, more := range cypher.SettingList(cypher.MoreBoltAddressesSetting) {
+		host, port, _ := cypher.SplitAddress(more, defaultHost, "7687")
+		addresses = append(addresses, net.JoinHostPort(host, port))
+	}
+	return addresses
+}
+
+// openListeners opens the Bolt listeners, with TLS if the options have a
 // certificate, and the query log.
-func (o *serveOptions) openListener(srv *boltserver.Server) (net.Listener, error) {
+func (o *serveOptions) openListeners(srv *boltserver.Server) ([]net.Listener, error) {
 	if directory := cypher.LogDirectory(); directory != "" {
 		if err := srv.OpenLogs(directory); err != nil {
 			return nil, err
@@ -226,15 +237,41 @@ func (o *serveOptions) openListener(srv *boltserver.Server) (net.Listener, error
 	if err := serveMetrics(srv); err != nil {
 		return nil, err
 	}
-	address := net.JoinHostPort(o.listen, o.port)
+	encrypt, err := o.encryption(srv)
+	if err != nil {
+		return nil, err
+	}
+	var listeners []net.Listener
+	for _, address := range o.addresses() {
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			return nil, err
+		}
+		listeners = append(listeners, encrypt(listener))
+	}
+	return listeners, nil
+}
+
+// serveBolt waits for clients until one of the listeners fails.
+func serveBolt(srv *boltserver.Server, listeners []net.Listener, database string) error {
+	failed := make(chan error, len(listeners))
+	for _, listener := range listeners {
+		fmt.Printf("Bolt server listening on %s (%s)\n", listener.Addr(), database)
+		go func() { failed <- srv.Serve(listener) }()
+	}
+	return <-failed
+}
+
+// encryption returns what adds the encryption of the options to a listener.
+func (o *serveOptions) encryption(srv *boltserver.Server) (func(net.Listener) net.Listener, error) {
 	if level, _ := cypher.SettingAtStartup(cypher.BoltTLSSetting); !strings.EqualFold(level, "DISABLED") {
-		return o.openWithPolicy(srv, address, strings.EqualFold(level, "OPTIONAL"))
+		return o.encryptionOfPolicy(srv, strings.EqualFold(level, "OPTIONAL"))
 	}
 	if o.certFile == "" {
 		if len(o.reloads) != 0 {
 			srv.SetTLSReloader(o.reload)
 		}
-		return net.Listen("tcp", address)
+		return func(plain net.Listener) net.Listener { return plain }, nil
 	}
 	config, reload, err := newReloadableTLSConfig(o.certFile, o.keyFile)
 	if err != nil {
@@ -242,12 +279,11 @@ func (o *serveOptions) openListener(srv *boltserver.Server) (net.Listener, error
 	}
 	o.reloads = append(o.reloads, reload)
 	srv.SetTLSReloader(o.reload)
-	return tls.Listen("tcp", address, config)
+	return func(plain net.Listener) net.Listener { return tls.NewListener(plain, config) }, nil
 }
 
-// openWithPolicy opens the Bolt listener as the settings for its encryption
-// say.
-func (o *serveOptions) openWithPolicy(srv *boltserver.Server, address string, optional bool) (net.Listener, error) {
+// encryptionOfPolicy is encryption for the settings about it.
+func (o *serveOptions) encryptionOfPolicy(srv *boltserver.Server, optional bool) (func(net.Listener) net.Listener, error) {
 	policy := clusterPolicyOfSettings("bolt")
 	switch {
 	case o.certFile != "":
@@ -261,14 +297,12 @@ func (o *serveOptions) openWithPolicy(srv *boltserver.Server, address string, op
 	}
 	o.reloads = append(o.reloads, reload)
 	srv.SetTLSReloader(o.reload)
-	listener, err := net.Listen("tcp", address)
-	switch {
-	case err != nil:
-		return nil, err
-	case optional:
-		return optionalTLS{listener, encryption}, nil
-	}
-	return tls.NewListener(listener, encryption), nil
+	return func(plain net.Listener) net.Listener {
+		if optional {
+			return optionalTLS{plain, encryption}
+		}
+		return tls.NewListener(plain, encryption)
+	}, nil
 }
 
 // optionalTLS is a listener for clients with and without encryption.

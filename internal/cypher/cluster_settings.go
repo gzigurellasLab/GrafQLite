@@ -23,6 +23,7 @@ const (
 	RoutingAdvertisedSetting       = "server.routing.advertised_address"
 	RoutingTimeoutSetting          = "dbms.routing.driver.connection.connect_timeout"
 	BoltListenSetting              = "server.bolt.listen_address"
+	MoreBoltAddressesSetting       = "server.bolt.additional_listen_addresses"
 	BoltTLSSetting                 = "server.bolt.tls_level"
 	BoltAdvertisedSetting          = "server.bolt.advertised_address"
 	DefaultListenSetting           = "server.default_listen_address"
@@ -180,6 +181,8 @@ var clusterOnlySettings = []setting{
 		description: "How long a server waits for a connection with the server to which it passes a transaction."},
 	{name: BoltListenSetting, value: ":7687", valid: aSocketAddress, used: true,
 		description: "The address at which the server waits for clients. The options --listen and --port win over it."},
+	{name: MoreBoltAddressesSetting, valid: socketAddresses, used: true,
+		description: "More addresses at which the server waits for clients, as it does at the first one."},
 	{name: BoltAdvertisedSetting, value: ":7687", valid: aSocketAddress, used: true,
 		description: "The address at which clients find the server in a cluster."},
 	{name: DefaultListenSetting, value: "localhost", valid: aHostname, used: true,

@@ -274,6 +274,7 @@ which says from which servers clients read.
 | `server.routing.advertised_address` | `:7688` | the address to which the other servers of the cluster pass transactions |
 | `dbms.routing.driver.connection.connect_timeout` | `5s` | how long a server waits for a connection with the server to which it passes a transaction |
 | `server.bolt.listen_address` | `:7687` | the address at which the server waits for clients. The options --listen and --port win over it |
+| `server.bolt.additional_listen_addresses` |  | more addresses at which the server waits for clients, as it does at the first one |
 | `server.bolt.advertised_address` | `:7687` | the address at which clients find the server in a cluster |
 | `server.default_listen_address` | `localhost` | the host in the addresses at which the server waits, if they name none. 0.0.0.0 stands for all networks of the machine |
 | `server.default_advertised_address` | `localhost` | the host in the addresses that the server tells others, if they name none |
