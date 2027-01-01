@@ -228,6 +228,7 @@ type PlannerHint struct {
 	Token      string
 	Properties []string
 	JoinVars   []string
+	impossible bool // of a JOIN, see markImpossibleJoins
 	// Where the hint and its variables are.
 	at, variableAt sourceOffset
 	joinVarsAt     []sourceOffset

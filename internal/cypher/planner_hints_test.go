@@ -1911,64 +1911,64 @@ func TestDescribeFixedPathHashJoinHintSupportsLabelIntersections(t *testing.T) {
 }
 
 func TestPlannerOptionalHashJoinHintSupportedShape(t *testing.T) {
-	base, err := Parse(`OPTIONAL MATCH (s:Scientist)-[:RESEARCHED]->(sc:Science) USING JOIN ON s RETURN sc`)
+	base, err := Parse(`MATCH (s), (m), (e) OPTIONAL MATCH (s:Scientist)-[:RESEARCHED]->(sc:Science) USING JOIN ON s RETURN sc`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	match := base.Clauses[0].(MatchClause)
+	match := base.Clauses[1].(MatchClause)
 	if _, variable, ok := plannerOptionalHashJoinHint(match); !ok || variable != "s" {
 		t.Fatalf("eligible optional JOIN hint = %q, %v", variable, ok)
 	}
-	namedPath, err := Parse(`OPTIONAL MATCH p=(s:Scientist)-[:RESEARCHED]->(sc:Science) USING JOIN ON s RETURN p`)
+	namedPath, err := Parse(`MATCH (s), (m), (e) OPTIONAL MATCH p=(s:Scientist)-[:RESEARCHED]->(sc:Science) USING JOIN ON s RETURN p`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, variable, ok := plannerOptionalHashJoinHint(namedPath.Clauses[0].(MatchClause)); !ok || variable != "s" {
+	if _, variable, ok := plannerOptionalHashJoinHint(namedPath.Clauses[1].(MatchClause)); !ok || variable != "s" {
 		t.Fatalf("eligible named-path optional JOIN hint = %q, %v", variable, ok)
 	}
-	multiHop, err := Parse(`OPTIONAL MATCH (s:A)-[:R]->(m:B)-[:S]->(e:C) USING JOIN ON s RETURN e`)
+	multiHop, err := Parse(`MATCH (s), (m), (e) OPTIONAL MATCH (s:A)-[:R]->(m:B)-[:S]->(e:C) USING JOIN ON s RETURN e`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, variable, ok := plannerOptionalHashJoinHint(multiHop.Clauses[0].(MatchClause)); !ok || variable != "s" {
+	if _, variable, ok := plannerOptionalHashJoinHint(multiHop.Clauses[1].(MatchClause)); !ok || variable != "s" {
 		t.Fatalf("eligible fixed multi-hop optional JOIN hint = %q, %v", variable, ok)
 	}
-	decorated, err := Parse(`OPTIONAL MATCH (s:A)-[:R]->(m:B {score: 2} WHERE m.score > 1)-[r:S {weight: 4} WHERE r.weight > 0]->(e:C {kind: 'x'} WHERE e.kind = 'x') USING JOIN ON s RETURN e`)
+	decorated, err := Parse(`MATCH (s), (m), (e) OPTIONAL MATCH (s:A)-[:R]->(m:B {score: 2} WHERE m.score > 1)-[r:S {weight: 4} WHERE r.weight > 0]->(e:C {kind: 'x'} WHERE e.kind = 'x') USING JOIN ON s RETURN e`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, variable, ok := plannerOptionalHashJoinHint(decorated.Clauses[0].(MatchClause)); !ok || variable != "s" {
+	if _, variable, ok := plannerOptionalHashJoinHint(decorated.Clauses[1].(MatchClause)); !ok || variable != "s" {
 		t.Fatalf("eligible predicate/property-map optional JOIN hint = %q, %v", variable, ok)
 	}
-	decoratedAnchor, err := Parse(`OPTIONAL MATCH (s:A {active: true} WHERE s.score > 3)-[:R]->(e:B) USING JOIN ON s RETURN e`)
+	decoratedAnchor, err := Parse(`MATCH (s), (m), (e) OPTIONAL MATCH (s:A {active: true} WHERE s.score > 3)-[:R]->(e:B) USING JOIN ON s RETURN e`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, variable, ok := plannerOptionalHashJoinHint(decoratedAnchor.Clauses[0].(MatchClause)); !ok || variable != "s" {
+	if _, variable, ok := plannerOptionalHashJoinHint(decoratedAnchor.Clauses[1].(MatchClause)); !ok || variable != "s" {
 		t.Fatalf("eligible decorated-anchor optional JOIN hint = %q, %v", variable, ok)
 	}
-	terminal, err := Parse(`OPTIONAL MATCH (s:A)-[:R]->(m:B)-[:S]->(e:C) USING JOIN ON e RETURN s`)
+	terminal, err := Parse(`MATCH (s), (m), (e) OPTIONAL MATCH (s:A)-[:R]->(m:B)-[:S]->(e:C) USING JOIN ON e RETURN s`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, variable, ok := plannerOptionalHashJoinHint(terminal.Clauses[0].(MatchClause)); !ok || variable != "e" {
+	if _, variable, ok := plannerOptionalHashJoinHint(terminal.Clauses[1].(MatchClause)); !ok || variable != "e" {
 		t.Fatalf("eligible terminal-node optional JOIN hint = %q, %v", variable, ok)
 	}
-	interior, err := Parse(`OPTIONAL MATCH (s:A)-[:R]->(m:B)-[:S]->(e:C) USING JOIN ON m RETURN s`)
+	interior, err := Parse(`MATCH (s), (m), (e) OPTIONAL MATCH (s:A)-[:R]->(m:B)-[:S]->(e:C) USING JOIN ON m RETURN s`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, variable, ok := plannerOptionalHashJoinHint(interior.Clauses[0].(MatchClause)); !ok || variable != "m" {
+	if _, variable, ok := plannerOptionalHashJoinHint(interior.Clauses[1].(MatchClause)); !ok || variable != "m" {
 		t.Fatalf("eligible interior-node optional JOIN hint = %q, %v", variable, ok)
 	}
-	quantified, err := Parse(`OPTIONAL MATCH (s:A)-[r:R]->{1,3}(e:B) USING JOIN ON s RETURN e`)
+	quantified, err := Parse(`MATCH (s), (m), (e) OPTIONAL MATCH (s:A)-[r:R]->{1,3}(e:B) USING JOIN ON s RETURN e`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, variable, ok := plannerOptionalHashJoinHint(quantified.Clauses[0].(MatchClause)); !ok || variable != "s" {
+	if _, variable, ok := plannerOptionalHashJoinHint(quantified.Clauses[1].(MatchClause)); !ok || variable != "s" {
 		t.Fatalf("eligible bounded variable-length optional JOIN hint = %q, %v", variable, ok)
 	}
-	quantifiedPattern, joinVariables, supported := plannerOptionalHashJoinHints(quantified.Clauses[0].(MatchClause))
+	quantifiedPattern, joinVariables, supported := plannerOptionalHashJoinHints(quantified.Clauses[1].(MatchClause))
 	if !supported {
 		t.Fatal("bounded variable-length JOIN hint did not produce its pattern")
 	}
@@ -1988,11 +1988,11 @@ func TestPlannerOptionalHashJoinHintSupportedShape(t *testing.T) {
 		`OPTIONAL MATCH (s:A)-[r:R*]->(e:B) USING JOIN ON s RETURN e`,
 		`OPTIONAL MATCH (s)-[r*]->(e) USING JOIN ON s RETURN e`,
 	} {
-		openBound, err := Parse(source)
+		openBound, err := Parse("MATCH (s) " + source)
 		if err != nil {
 			t.Fatalf("parse open-bound optional JOIN hint %q: %v", source, err)
 		}
-		if _, variable, ok := plannerOptionalHashJoinHint(openBound.Clauses[0].(MatchClause)); !ok || variable != "s" {
+		if _, variable, ok := plannerOptionalHashJoinHint(openBound.Clauses[1].(MatchClause)); !ok || variable != "s" {
 			t.Errorf("eligible open-bound optional JOIN hint %q = %q, %v", source, variable, ok)
 		}
 	}

@@ -77,28 +77,38 @@ func hintedIndexExists(g *graph.Graph, entityType, token string, hint PlannerHin
 }
 
 // missingHintedIndex is an INDEX hint whose index is absent from the schema.
+//
+// It is also a JOIN hint that no plan can fulfil.
 type missingHintedIndex struct {
 	entityType string
 	hint       PlannerHint
 }
 
 // missingHintedIndexStatuses returns one warning for each INDEX hint whose
-// index is absent from the schema. Neo4j plans such a query without the hint.
+// index is absent from the schema, and for each JOIN hint that no plan can
+// fulfil. Neo4j plans such a query without the hint.
 func missingHintedIndexStatuses(g *graph.Graph, q *Query) []any {
 	var statuses []any
 	for _, missing := range missingHintedIndexes(g, q) {
+		if missing.hint.Kind == "JOIN" {
+			statuses = append(statuses, impossibleJoinStatus(missing.hint))
+			continue
+		}
 		statuses = append(statuses, missingHintedIndexStatus(missing.entityType, missing.hint.Token, missing.hint))
 	}
 	return statuses
 }
 
-// checkHintedIndexes fails for a hint whose index is absent, if the setting for
-// it says so.
+// checkHintedIndexes fails for a hint that missingHintedIndexStatuses warns
+// about, if the setting for it says so.
 func checkHintedIndexes(g *graph.Graph, q *Query) error {
 	if settingNamed(hintErrorsSetting).current() != "true" {
 		return nil
 	}
 	for _, missing := range missingHintedIndexes(g, q) {
+		if missing.hint.Kind == "JOIN" {
+			return &statusError{fmt.Errorf("cypher: no plan can fulfil the hint %s", missing.hint.text()), gqlstatus.New("42N76", missing.hint.text())}
+		}
 		index := missing.hint.index(missing.entityType)
 		return &IndexError{indexNotFoundCode, "No such index: " + index, gqlstatus.New("42001").Because("22N69", index)}
 	}
@@ -147,6 +157,9 @@ func missingHintedIndexesIn(g *graph.Graph, clauses []Clause) []missingHintedInd
 			missing = append(missing, missingHintedIndexesIn(g, value.Clauses)...)
 		case MatchClause:
 			for _, hint := range value.PlannerHints {
+				if hint.Kind == "JOIN" && hint.impossible {
+					missing = append(missing, missingHintedIndex{hint: hint})
+				}
 				if hint.Kind != "INDEX" {
 					continue
 				}
@@ -431,7 +444,7 @@ func plannerOptionalHashJoinHints(match MatchClause) (Pattern, []string, bool) {
 		}
 	}
 	for _, hint := range match.PlannerHints {
-		if hint.Kind != "JOIN" || len(hint.JoinVars) == 0 || hint.JoinVars[0] == "" {
+		if hint.Kind != "JOIN" || hint.impossible || len(hint.JoinVars) == 0 || hint.JoinVars[0] == "" {
 			continue
 		}
 		anchorIndex := fixedPatternNodeIndex(pattern, hint.JoinVars[0])
@@ -856,7 +869,7 @@ func plannerFixedPathHashJoinHint(match MatchClause) (Pattern, string, bool) {
 		}
 	}
 	for _, hint := range match.PlannerHints {
-		if hint.Kind == "JOIN" && len(hint.JoinVars) == 1 && fixedPathHashJoinAnchorIndex(pattern, hint.JoinVars[0]) >= 0 {
+		if hint.Kind == "JOIN" && !hint.impossible && len(hint.JoinVars) == 1 && fixedPathHashJoinAnchorIndex(pattern, hint.JoinVars[0]) >= 0 {
 			return pattern, hint.JoinVars[0], true
 		}
 	}

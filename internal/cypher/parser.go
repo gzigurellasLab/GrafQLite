@@ -85,7 +85,11 @@ func Parse(src string) (query *Query, err error) {
 		}
 		return nil, err
 	}
-	return parseTokens(src, toks)
+	query, err = parseTokens(src, toks)
+	if err == nil {
+		markImpossibleJoins(query)
+	}
+	return query, err
 }
 
 func parseTokens(src string, toks []token) (*Query, error) {
