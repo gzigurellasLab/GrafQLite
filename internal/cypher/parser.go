@@ -557,7 +557,7 @@ func (p *parser) parsePrefixes(q *Query) error {
 	if err := checkQueryOptions(q.Options, names, q.CypherVersion); err != nil {
 		return err
 	}
-	if start == 0 && p.pos != 0 && p.atEOF() {
+	if start == 0 && p.atEOF() {
 		return errorAt(1, "42N45", nil, "Unexpected end of input: expected CYPHER, EXPLAIN, PROFILE or Query")
 	}
 	return nil
