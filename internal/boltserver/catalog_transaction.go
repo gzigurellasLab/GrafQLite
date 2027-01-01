@@ -71,6 +71,9 @@ func (c *catalogChanges) addDatabaseCommand(command *cypher.DatabaseCommand, par
 	if done || err != nil {
 		return err
 	}
+	if err := resolved.checkLimit(c.server.manager, c.applyTo(c.server.manager.DatabaseStatuses())); err != nil {
+		return err
+	}
 	kind := standardDatabase
 	if command.Composite {
 		kind = compositeDatabase

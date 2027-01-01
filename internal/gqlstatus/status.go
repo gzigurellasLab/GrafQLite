@@ -282,6 +282,8 @@ var conditions = map[string]condition{
 	"51N47": {"system configuration or operation exception", "cannot rename server", "Cannot rename server %s."},
 	"51N48": {"system configuration or operation exception", "cannot enable server", "Cannot enable server %s."},
 	"51N54": {"system configuration or operation exception", "cannot reallocate", "Failed to calculate reallocation for databases. %s"},
+	"51N55": {"system configuration or operation exception", "cannot create additional database", "Failed to create the database `%s`. The limit of databases is reached. Either increase the limit using the config setting %s or drop a database."},
+	"51N66": {"system configuration or operation exception", "resource exhaustion", "Insufficient resources to complete the request."},
 	"51N72": {"system configuration or operation exception", "memory pool out of memory", "Failed to allocate memory in a memory pool."},
 	"51N74": {"system configuration or operation exception", "maximum number of transactions reached", "Failed to start a new transaction. The limit of concurrent transactions is reached. Increase the number of concurrent transactions using %s in the neo4j.conf file."},
 	"51N65": {"system configuration or operation exception", "vector index dimensionality mismatch", "Vector index `%s` has a configured dimensionality of %d, but the provided vector has a dimension %d."},

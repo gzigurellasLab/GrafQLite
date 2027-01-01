@@ -3,6 +3,7 @@ package boltserver
 import (
 	"cmp"
 	"fmt"
+	"slices"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
@@ -130,6 +131,9 @@ func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error 
 	}
 	switch c.Verb {
 	case "CREATE":
+		if err := c.checkLimit(s.manager, s.manager.DatabaseStatuses()); err != nil {
+			return err
+		}
 		return s.createDatabase(c)
 	case "DROP":
 		if s.manager.IsCompositeDatabase(c.name) {
@@ -142,6 +146,19 @@ func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error 
 		return s.manager.Stop(c.name, requesterBearerToken(requester))
 	}
 	return s.alterDatabase(c)
+}
+
+// checkLimit returns an error if the command adds a database to these ones, and
+// the server cannot have more. The system database counts too.
+func (c *databaseCommand) checkLimit(manager *db.Manager, databases []db.DatabaseStatus) error {
+	name := manager.FoldName(c.name)
+	exists := slices.ContainsFunc(databases, func(status db.DatabaseStatus) bool { return status.Name == name })
+	if c.Verb != "CREATE" || exists || len(databases)+1 < cypher.MaximumDatabases() {
+		return nil
+	}
+	return db.NewCommandError("Neo.DatabaseError.Database.DatabaseLimitReached",
+		"Failed to create the specified database '"+name+"':  The total limit of databases is already reached. To create more you need to either drop databases or change the limit via the config setting 'dbms.max_databases'",
+		gqlstatus.New("51N66").Because("51N55", name, "dbms.max_databases"))
 }
 
 func validateDatabaseOptions(options map[string]any) error {
