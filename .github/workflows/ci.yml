@@ -108,6 +108,10 @@ jobs:
         run: bash tests/gates/durability/recovery_gate.sh
       - name: Verify isolated filesystem-full behavior
         run: bash tests/gates/durability/host_tmpfs_gate.sh
+      - name: Verify failing system calls and loss of power
+        run: |
+          sudo apt-get install -y strace
+          bash tests/gates/durability/kernel_failures_gate.sh
 
   race-tests:
     name: Race tests (${{ matrix.package }})

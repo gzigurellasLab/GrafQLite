@@ -26,6 +26,7 @@ of the compatibility matrix is `PARTIAL`. Earlier 0.x releases may contain
 | Complete behavior | all repository tests pass | `unit-tests` CI job |
 | Durability | commit/checkpoint/rotation/recovery/import/concurrency, corruption, torn tails, limits, backup/restore | `tests/gates/durability/recovery_gate.sh` |
 | Host resource exhaustion | real isolated ENOSPC with integrity after failure | `tests/gates/durability/host_tmpfs_gate.sh` |
+| Kernel failures and loss of power | every system call that writes fails once or for good, and the run is cut off at each one without what `fsync` had not confirmed | `tests/gates/durability/kernel_failures_gate.sh` |
 | Data races | all packages pass the race detector | `race-tests` matrix |
 | Fuzz smoke | parser, PackStream, WAL and single-file recovery targets pass | `tests/gates/fuzz/fuzz_gate.sh` |
 | Performance | all benchmark ceilings pass on the CI runner | `tests/gates/performance/benchmark_gate.sh` |

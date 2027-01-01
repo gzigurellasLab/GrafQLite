@@ -123,6 +123,7 @@ if [ "$MODE" = "release" ]; then
     echo "==> release preflight: blocking reproducible gates"
     bash tests/gates/durability/recovery_gate.sh
     bash tests/gates/durability/host_tmpfs_gate.sh
+    bash tests/gates/durability/kernel_failures_gate.sh
     bash tests/gates/compatibility/version_matrix_gate.sh
     bash tests/gates/security/bolt_security_gate.sh
     bash tests/gates/performance/benchmark_gate.sh

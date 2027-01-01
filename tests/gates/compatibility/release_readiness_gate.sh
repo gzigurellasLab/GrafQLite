@@ -12,6 +12,7 @@ test -f "$contract"
 for gate in \
   tests/gates/durability/recovery_gate.sh \
   tests/gates/durability/host_tmpfs_gate.sh \
+  tests/gates/durability/kernel_failures_gate.sh \
   tests/gates/fuzz/fuzz_gate.sh \
   tests/gates/performance/benchmark_gate.sh \
   tests/gates/compatibility/gap_matrix_gate.sh \
