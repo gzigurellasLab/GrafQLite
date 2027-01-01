@@ -761,6 +761,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	}
 	planned := optimizeQuery(target, q, p)
 	var profilePlan map[string]any
+	var progress *QueryProgress // for the profile
 	if q.Profile {
 		profilePlan = describeQueryProfilePlan(target, planned, p)
 		profilePlanParams := make(Params, len(p)+1)
@@ -768,6 +769,10 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 			profilePlanParams[key] = value
 		}
 		profilePlanParams[profilePlanForMatchExecutionParam] = profilePlan
+		if progress, _ = p[QueryProgressParam].(*QueryProgress); progress == nil {
+			progress = NewQueryProgress()
+			profilePlanParams[QueryProgressParam] = progress
+		}
 		p = profilePlanParams
 	}
 	started := time.Now()
@@ -791,6 +796,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		applyUnionProfileMeasurements(res.Profile, planned, res.unionProfile)
 		showIDSeeks(res.Profile, planned)
 		nameUniqueIndexSeeks(res.Profile, g.IndexCatalog())
+		profileConcurrency(res.Profile, progress.batchStatistics())
 	}
 	if target != g {
 		graph.ReplaceInto(g, target)

@@ -7229,6 +7229,10 @@ subqueries update the corresponding counters (`TestBoltShowTransactionsReturnsCu
 `TestQueryProgressTracksGraphMutationsAndCSVRows`,
 `TestQueryProgressTracksTransactionalSubqueryOutcomes`,
 `TestShowTransactionsYieldsCurrentQueryProgress`).
+For `CALL { ... } IN CONCURRENT TRANSACTIONS` it also has the six
+`concurrentTransactions…` keys of Neo4j 2026.12, and `PROFILE` has the map
+`concurrent-transactions` of 2026.10 (`TestBatchStatistics`,
+`TestProfileOfConcurrentTransactions`, `TestProgressOfConcurrentTransactions`).
 
 Unfiltered privilege pattern selectors such as `FOR (n:Person)` and
 `FOR ()-[r:KNOWS]-()` are accepted without an additional property map or

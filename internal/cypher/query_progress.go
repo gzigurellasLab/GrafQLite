@@ -1,6 +1,11 @@
 package cypher
 
-import "sync/atomic"
+import (
+	"maps"
+	"sync"
+	"sync/atomic"
+	"time"
+)
 
 // QueryProgress exposes atomic write counters while a Bolt query is running.
 // Its snapshot intentionally contains the metrics Neo4j publishes through
@@ -22,6 +27,23 @@ type QueryProgress struct {
 	indexesRemoved     atomic.Int64
 	constraintsAdded   atomic.Int64
 	constraintsRemoved atomic.Int64
+
+	batchesLock sync.Mutex
+	batches     batchStatisticsList // of CALL { ... } IN CONCURRENT TRANSACTIONS
+}
+
+func (p *QueryProgress) addBatches(statistics *batchStatistics) {
+	if p != nil {
+		p.batchesLock.Lock()
+		defer p.batchesLock.Unlock()
+		p.batches = append(p.batches, statistics)
+	}
+}
+
+func (p *QueryProgress) batchStatistics() batchStatisticsList {
+	p.batchesLock.Lock()
+	defer p.batchesLock.Unlock()
+	return p.batches[:len(p.batches):len(p.batches)]
 }
 
 const QueryProgressParam = "__gql.queryProgress"
@@ -78,7 +100,7 @@ func (p *QueryProgress) Snapshot() map[string]any {
 	if p == nil {
 		return nil
 	}
-	return map[string]any{
+	snapshot := map[string]any{
 		"nodesCreated":           p.nodesCreated.Load(),
 		"nodesDeleted":           p.nodesDeleted.Load(),
 		"relationshipsCreated":   p.relationshipsCreated.Load(),
@@ -91,6 +113,8 @@ func (p *QueryProgress) Snapshot() map[string]any {
 		"transactionsCommitted":  p.transactionsCommitted.Load(),
 		"transactionsRolledBack": p.transactionsRolledBack.Load(),
 	}
+	maps.Copy(snapshot, p.batchStatistics().progress(time.Now()))
+	return snapshot
 }
 
 // MergeCommittedData adds the graph-mutation counters from an inner transaction

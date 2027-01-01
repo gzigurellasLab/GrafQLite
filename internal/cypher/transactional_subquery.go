@@ -26,6 +26,10 @@ type transactionalSubquery struct {
 
 	committed int
 	stopped   bool // by an error, with ON ERROR BREAK
+	// statistics is nil unless the transactions are concurrent. The batches of
+	// the last call of run were complete when queued says.
+	statistics *batchStatistics
+	queued     time.Time
 	// writing guards the graph g between concurrent transactions.
 	writing sync.Mutex
 }
@@ -68,6 +72,13 @@ func newTransactionalSubquery(g *graph.Graph, p Params, c SubqueryClause) (*tran
 		}
 		if !valid {
 			return nil, wrongOptionValue("FOR ... SECONDS", value, 0, "")
+		}
+	}
+	if c.Concurrent {
+		if limit, err := t.concurrency(); err == nil { // or the first batch has the error
+			t.statistics = &batchStatistics{limit: limit}
+			progress, _ := p[QueryProgressParam].(*QueryProgress)
+			progress.addBatches(t.statistics)
 		}
 	}
 	t.columns = subqueryOutputNames(c.Clauses)
@@ -203,6 +214,9 @@ func (t *transactionalSubquery) runConcurrently(batches []transactionBatch, outc
 	if err != nil {
 		return err
 	}
+	t.queued = time.Now()
+	t.statistics.enqueue(len(batches), t.queued)
+	defer func() { t.statistics.clear(time.Now()) }()
 	var state sync.Mutex // of t.stopped
 	stopped := func(err error) bool {
 		state.Lock()
@@ -329,7 +343,24 @@ func (t *transactionalSubquery) runBatch(batch transactionBatch) transactionOutc
 			return transactionOutcome{started: true, rows: rows}
 		}
 	}
-	return retryTransactionBatch(attempt, c, t.retryFor, p)
+	return retryTransactionBatch(t.counted(attempt), c, t.retryFor, p)
+}
+
+// counted adds the attempts to run a batch to the statistics.
+func (t *transactionalSubquery) counted(attempt func() transactionOutcome) func() transactionOutcome {
+	again := false
+	return func() transactionOutcome {
+		now := time.Now()
+		queued := t.queued
+		if again {
+			queued = now
+		}
+		began := t.statistics.start(queued, now, again)
+		again = true
+		outcome := attempt()
+		t.statistics.end(began, time.Now(), outcome.err == nil)
+		return outcome
+	}
 }
 
 func (t *transactionalSubquery) runRoutedBatch(batch transactionBatch) (outcome transactionOutcome) {
@@ -397,7 +428,7 @@ func (t *transactionalSubquery) runRoutedBatch(batch transactionBatch) (outcome 
 		}
 		return transactionOutcome{started: true, rows: output, statuses: statuses}
 	}
-	outcome = retryTransactionBatch(attempt, c, t.retryFor, p)
+	outcome = retryTransactionBatch(t.counted(attempt), c, t.retryFor, p)
 	if rootCollector != nil {
 		rootCollector.Add(outcome.statuses...)
 	}
