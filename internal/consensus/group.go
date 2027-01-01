@@ -449,6 +449,9 @@ func (g *Group) run() {
 			return
 		case <-ticker.C:
 			g.node.Tick()
+			if voters := g.members.Load().GetVoters(); g.lead == 0 && len(voters) == 1 && voters[0] == g.config.ID {
+				_ = g.node.Campaign() // nobody else can be the leader
+			}
 		case action := <-g.actions:
 			action()
 			for range len(g.actions) { // one write to the disk for all
