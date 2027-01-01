@@ -17,6 +17,7 @@ type procedureInCypher25 struct {
 var proceduresInCypher25 = map[string]procedureInCypher25{
 	"db.create.setVectorProperty":          {removed: true},
 	"db.index.vector.createNodeIndex":      {removed: true},
+	"dbms.cluster.uncordonServer":          {removed: true},
 	"dbms.upgrade":                         {removed: true},
 	"dbms.upgradeStatus":                   {removed: true},
 	"db.index.fulltext.queryNodes":         {deprecatedBy: "SEARCH"},

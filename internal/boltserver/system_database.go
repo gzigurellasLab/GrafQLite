@@ -56,6 +56,7 @@ func (s *Server) withSystemDatabase(params cypher.Params) cypher.Params {
 		params = cypher.Params{}
 	}
 	params[cypher.ResolvedDatabaseParam] = system.Name
+	params[cypher.ServerProceduresParam] = cypher.ServerProcedures(s.callServerProcedure)
 	params["__gql.databaseInfo"] = map[string]any{
 		"id": system.ID, "name": system.Name, "creationDate": system.Created.Format(time.RFC3339Nano),
 	}

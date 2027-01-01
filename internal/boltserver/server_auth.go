@@ -431,7 +431,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		})
 	}
 	if queryHasWriteOutsideRoutedSubqueries(parsed) {
-		if !s.hasRole(cs, "writer") && !explicit && !isStandaloneServerManagementCall(parsed) {
+		if !s.hasRole(cs, "writer") && !explicit && !isStandaloneServerManagementCall(parsed) && !needsNoGraph(cs, parsed, params) {
 			return fmt.Errorf("write query requires writer role")
 		}
 	} else if len(queryPrivilegeRequirements(parsed, query, params)) > 0 && !s.hasReadRole(cs) && !explicit && !adminPrivilegeAuthorized {

@@ -37,6 +37,25 @@ const DatabaseRecreateParam = "__gql.databaseRecreate"
 // promotion after the procedure's containing query has committed.
 const DatabasePromoteReplicaParam = "__gql.databasePromoteReplica"
 
+// ServerProceduresParam has the implementation of the procedures about the
+// servers and the default database, a ServerProcedures. A server sets it for
+// queries on the system database.
+const ServerProceduresParam = "__gql.serverProcedures"
+
+// ServerProcedures runs a procedure by its name and returns its rows.
+type ServerProcedures func(name string, arguments []any) ([][]any, error)
+
+func serverProcedure(name string) func(*Tx, []any) ([][]any, error) {
+	return func(tx *Tx, arguments []any) ([][]any, error) {
+		value, _ := tx.ContextValue(ServerProceduresParam)
+		call, _ := value.(ServerProcedures)
+		if call == nil {
+			return nil, fmt.Errorf("%s must be called against the system database of a catalog server", name)
+		}
+		return call(name, arguments)
+	}
+}
+
 func registerDatabaseRecreateProcedureLocked() {
 	storeUnlocked(&Procedure{
 		Name:        "dbms.recreateDatabase",
@@ -433,9 +452,7 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.setDefaultDatabase requires a DBMS database-catalog context")
-		},
+		Fn:            serverProcedure("dbms.setDefaultDatabase"),
 	})
 	storeUnlocked(&Procedure{
 		Name:        "dbms.setDefaultAllocationNumbers",
@@ -446,9 +463,7 @@ func registerAdminBuiltinsLocked() {
 			{Name: "propertyShardReplicas", Type: "INTEGER", Optional: true, Default: nil, HasDefault: true, Description: "The default number of property shard replicas."},
 		},
 		Mode: TxWrite, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.setDefaultAllocationNumbers requires a DBMS topology context")
-		},
+		Fn: serverProcedure("dbms.setDefaultAllocationNumbers"),
 	})
 	storeUnlocked(&Procedure{
 		Name:        "dbms.showTopologyGraphConfig",
@@ -462,9 +477,7 @@ func registerAdminBuiltinsLocked() {
 			{Name: "propertyShardReplicas", Type: "INTEGER", Description: "The default number of property shard replicas."},
 		},
 		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.showTopologyGraphConfig requires a DBMS topology context")
-		},
+		Fn: serverProcedure("dbms.showTopologyGraphConfig"),
 	})
 	storeUnlocked(&Procedure{
 		Name:          "dbms.cluster.cordonServer",
@@ -475,9 +488,7 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.cluster.cordonServer requires a DBMS server-topology context")
-		},
+		Fn:            serverProcedure("dbms.cluster.cordonServer"),
 	})
 	storeUnlocked(&Procedure{
 		Name:          "dbms.cluster.uncordonServer",
@@ -488,9 +499,7 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.cluster.uncordonServer requires a DBMS server-topology context")
-		},
+		Fn:            serverProcedure("dbms.cluster.uncordonServer"),
 	})
 	storeUnlocked(&Procedure{
 		Name:          "dbms.cluster.setAutomaticallyEnableFreeServers",
@@ -501,9 +510,7 @@ func registerAdminBuiltinsLocked() {
 		WorksOnSystem: true,
 		Admin:         true,
 		BuiltIn:       true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.cluster.setAutomaticallyEnableFreeServers requires a DBMS server-topology context")
-		},
+		Fn:            serverProcedure("dbms.cluster.setAutomaticallyEnableFreeServers"),
 	})
 	storeUnlocked(&Procedure{
 		Name:        "dbms.cluster.deallocateDatabaseFromServer",
@@ -514,10 +521,8 @@ func registerAdminBuiltinsLocked() {
 			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
 		},
 		Outs: serverPlacementProcedureOutputs(),
-		Mode: TxWrite, Admin: true, BuiltIn: true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.cluster.deallocateDatabaseFromServer requires a DBMS server-topology context")
-		},
+		Mode: TxWrite, WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.deallocateDatabaseFromServer"),
 	})
 	storeUnlocked(&Procedure{
 		Name:        "dbms.cluster.deallocateNumberOfDatabases",
@@ -528,10 +533,8 @@ func registerAdminBuiltinsLocked() {
 			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
 		},
 		Outs: serverPlacementProcedureOutputs(),
-		Mode: TxWrite, Admin: true, BuiltIn: true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.cluster.deallocateNumberOfDatabases requires a DBMS server-topology context")
-		},
+		Mode: TxWrite, WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.deallocateNumberOfDatabases"),
 	})
 	storeUnlocked(&Procedure{
 		Name:        "dbms.cluster.reallocateNumberOfDatabases",
@@ -541,10 +544,8 @@ func registerAdminBuiltinsLocked() {
 			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
 		},
 		Outs: serverPlacementProcedureOutputs(),
-		Mode: TxWrite, Admin: true, BuiltIn: true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.cluster.reallocateNumberOfDatabases requires a DBMS server-topology context")
-		},
+		Mode: TxWrite, WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.reallocateNumberOfDatabases"),
 	})
 	storeUnlocked(&Procedure{
 		Name:        "dbms.cluster.reallocateDatabase",
@@ -554,10 +555,8 @@ func registerAdminBuiltinsLocked() {
 			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
 		},
 		Outs: serverPlacementProcedureOutputs(),
-		Mode: TxWrite, Admin: true, BuiltIn: true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.cluster.reallocateDatabase requires a DBMS server-topology context")
-		},
+		Mode: TxWrite, WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.reallocateDatabase"),
 	})
 	storeUnlocked(&Procedure{
 		Name:        "dbms.cluster.deallocateDatabaseFromServers",
@@ -568,10 +567,8 @@ func registerAdminBuiltinsLocked() {
 			{Name: "dryrun", Type: "BOOLEAN", Optional: true, Default: false, Description: "Set to `true` to dry run the procedure."},
 		},
 		Outs: serverPlacementProcedureOutputs(),
-		Mode: TxWrite, Admin: true, BuiltIn: true,
-		Fn: func(_ *Tx, _ []any) ([][]any, error) {
-			return nil, fmt.Errorf("dbms.cluster.deallocateDatabaseFromServers requires a DBMS server-topology context")
-		},
+		Mode: TxWrite, WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.deallocateDatabaseFromServers"),
 	})
 	storeUnlocked(&Procedure{
 		Name:          "db.ping",

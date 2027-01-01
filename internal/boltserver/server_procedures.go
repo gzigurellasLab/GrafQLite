@@ -1,0 +1,101 @@
+package boltserver
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+)
+
+// executeServerProcedure runs the call of a procedure about servers that
+// stands alone. It needs no graph, so it works in any database, also in the
+// one that it moves. Inside a longer query it needs the system database.
+func (s *Server) executeServerProcedure(requester *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
+	parsed, err := cypher.Parse(query)
+	if err != nil || !isStandaloneServerManagementCall(parsed) {
+		return nil, false, nil
+	}
+	name := parsed.Clauses[0].(cypher.CallClause).Proc
+	switch strings.ToLower(name) {
+	case "dbms.setdefaultdatabase", "dbms.setdefaultallocationnumbers", "dbms.showtopologygraphconfig":
+		if requester != nil && !strings.EqualFold(requester.database, "system") {
+			return nil, true, fmt.Errorf("%s must be called against the system database", name)
+		}
+	}
+	result, err := cypher.ExecParams(graph.New(), parsed, s.withSystemDatabase(params))
+	return result, true, err
+}
+
+// callServerProcedure is the implementation of the procedures about servers.
+// The types of the arguments are already checked.
+func (s *Server) callServerProcedure(name string, arguments []any) ([][]any, error) {
+	if s.manager == nil {
+		return nil, fmt.Errorf("server topology requires a catalog server")
+	}
+	arguments = append(slices.Clone(arguments), nil, nil) // for those that are optional
+	text := func(i int) string { value, _ := arguments[i].(string); return value }
+	number := func(i int) int { value, _ := arguments[i].(int64); return int(value) }
+	flag := func(i int) bool { value, _ := arguments[i].(bool); return value }
+	rows := func(result *cypher.Result, err error) ([][]any, error) {
+		if err != nil {
+			return nil, err
+		}
+		return result.Rows, nil
+	}
+	switch name {
+	case "dbms.setDefaultDatabase":
+		message, err := s.manager.SetDefaultDatabase(text(0))
+		return [][]any{{message}}, err
+	case "dbms.setDefaultAllocationNumbers":
+		if number(0) < 1 || number(1) < 0 {
+			return nil, fmt.Errorf("%s requires a positive number of primaries, and no negative number of secondaries", name)
+		}
+		var replicas *int
+		if arguments[2] != nil {
+			if number(2) < 1 {
+				return nil, fmt.Errorf("%s requires a positive number of property shard replicas", name)
+			}
+			replicas = new(int)
+			*replicas = number(2)
+		}
+		return nil, s.manager.SetDefaultAllocationNumbers(number(0), number(1), replicas)
+	case "dbms.showTopologyGraphConfig":
+		allocator, primaries, secondaries, defaultDatabase, autoEnable, replicas := s.manager.TopologyGraphConfig()
+		return [][]any{{allocator, int64(primaries), int64(secondaries), defaultDatabase, autoEnable, int64(replicas)}}, nil
+	case "dbms.cluster.setAutomaticallyEnableFreeServers":
+		return nil, s.manager.SetAutomaticallyEnableFreeServers(flag(0))
+	case "dbms.cluster.cordonServer":
+		return nil, s.manager.CordonServer(text(0))
+	case "dbms.cluster.uncordonServer":
+		return nil, s.manager.UncordonServer(text(0))
+	case "dbms.cluster.reallocateDatabase":
+		return rows(s.manager.ReallocateDatabase(text(0), flag(1)))
+	case "dbms.cluster.reallocateNumberOfDatabases":
+		return rows(s.manager.ReallocateNumberOfDatabases(number(0), flag(1)))
+	case "dbms.cluster.deallocateNumberOfDatabases":
+		return rows(s.manager.DeallocateNumberOfDatabases(text(0), number(1), flag(2)))
+	case "dbms.cluster.deallocateDatabaseFromServer":
+		return rows(s.manager.DeallocateDatabaseFromServer(text(0), text(1), flag(2)))
+	case "dbms.cluster.deallocateDatabaseFromServers":
+		values, _ := arguments[0].([]any)
+		servers := make([]string, len(values))
+		for i, value := range values {
+			servers[i], _ = value.(string)
+		}
+		return rows(s.manager.DeallocateDatabaseFromServers(servers, text(1), flag(2)))
+	}
+	return nil, fmt.Errorf("unknown procedure %s", name)
+}
+
+// needsNoGraph reports whether a query runs on the system database and has
+// only what works there.
+func needsNoGraph(cs *connState, query *cypher.Query, params cypher.Params) bool {
+	name, named, err := cypher.ResolveUseDatabase(query, params)
+	if err != nil || named && !strings.EqualFold(name, "system") || !named && !strings.EqualFold(cs.database, "system") {
+		return false
+	}
+	refused, _, _ := refusedOnSystem(query, query.CypherVersion)
+	return len(refused) == 0 && cypher.SubqueryOnSystem(query) == nil
+}
