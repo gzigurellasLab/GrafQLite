@@ -23,6 +23,7 @@ func compositeServer(t *testing.T) func(database, query string) string {
 	server := NewServerWithManagerUsers(manager, "test", map[string]User{
 		"neo4j": {Password: "password", Roles: []string{"admin"}},
 		"ann":   {Password: "password", Roles: []string{"reader", "limited"}},
+		"eve":   {Password: "password", Roles: []string{"editor"}},
 		"bob":   {Password: "password", Roles: []string{"titles"}},
 	})
 	connect := serveUsers(t, server)

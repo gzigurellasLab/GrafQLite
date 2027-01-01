@@ -598,6 +598,11 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 			len(queryPrivilegeRequirements(query, source, routedParams)) > 0 {
 			return nil, fmt.Errorf("read query requires reader role")
 		}
+		if cypher.HasWrite(query) && s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
+			if err := s.authorizeEditorTokensOn(database, query, source, routedParams); err != nil {
+				return nil, err
+			}
+		}
 		if routedParams == nil {
 			routedParams = cypher.Params{}
 		}
@@ -5428,35 +5433,42 @@ func caseSensitiveListCovers(names []string, value string) bool {
 	return false
 }
 
+// authorizeEditorTokens refuses a query of an editor that writes a label, a
+// type or a property key that the database does not have yet.
 func (s *Server) authorizeEditorTokens(cs *connState, q *cypher.Query, source string, params cypher.Params) error {
-	if s.manager != nil {
-		selected := cs.database
-		if useName, hasUse, err := cypher.ResolveUseDatabase(q, params); err == nil && hasUse {
-			selected = useName
-		}
-		if s.manager.IsRemoteAlias(selected) {
-			return nil // The remote DBMS performs its own schema-token authorization.
-		}
+	name, hasUse, err := cypher.ResolveUseDatabase(q, params)
+	if err != nil || !hasUse {
+		name = s.sessionDatabaseName(cs)
 	}
-	d, err := s.selectedDB(cs)
-	if useName, selected, resolveErr := cypher.ResolveUseDatabase(q, params); resolveErr == nil && selected {
-		if s.manager != nil {
-			d, err = s.manager.Get(useName)
-		} else if !cypher.IsDefaultDatabaseName(useName) {
-			return &cypher.GraphNotFoundError{Name: useName}
-		}
+	return s.authorizeEditorTokensOn(name, q, source, params)
+}
+
+func (s *Server) authorizeEditorTokensOn(database string, q *cypher.Query, source string, params cypher.Params) error {
+	if s.manager != nil && s.manager.IsRemoteAlias(database) {
+		return nil // The remote DBMS performs its own schema-token authorization.
 	}
+	if s.manager == nil && !cypher.IsDefaultDatabaseName(database) {
+		return &cypher.GraphNotFoundError{Name: database}
+	}
+	tokens := cypher.WriteTokens(q)
+	if len(tokens.Labels)+len(tokens.Types)+len(tokens.Properties) == 0 && !tokens.DynamicLabelOrType &&
+		!tokens.DynamicPropertyKey && !cypher.HasPreflightSafeWriteProcedure(q) {
+		return nil
+	}
+	d, err := s.databaseNamed(database)
 	if err != nil {
 		return err
 	}
-	tokens := cypher.WriteTokens(q)
 	if tokens.DynamicLabelOrType || tokens.DynamicPropertyKey || cypher.HasPreflightSafeWriteProcedure(q) {
 		if !safeDynamicTokenPreflight(q, source, params) {
 			return fmt.Errorf("editor role cannot preflight schema tokens in queries with unsafe procedures, cross-database or transactional subqueries, or unauthorized external sources")
 		}
 		before := d.GraphSnapshot()
 		preflight := graph.Clone(before)
-		if _, err := cypher.ExecParams(preflight, q, params); err != nil {
+		own := cypher.Params{}
+		maps.Copy(own, params)
+		own[cypher.ResolvedDatabaseParam] = database
+		if _, err := cypher.ExecParams(preflight, q, own); err != nil {
 			return fmt.Errorf("editor schema-token preflight failed: %w", err)
 		}
 		labels, types, properties := newSchemaTokens(d, before, preflight)
