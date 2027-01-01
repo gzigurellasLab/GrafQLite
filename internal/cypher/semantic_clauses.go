@@ -126,6 +126,9 @@ func analyzeQuery(s *semScope, q *Query, unionInputs map[string]semVar) error {
 			}
 		}
 		if _, next := c.(NextClause); next {
+			if returnsNoTable(q.Clauses[:i]) {
+				s.vars = cloneVars(s.imported)
+			}
 			nextUnionInputs = make(map[string]semVar, len(s.vars))
 			for name, value := range s.vars {
 				nextUnionInputs[name] = value

@@ -85,3 +85,29 @@ func TestReturnStarInUnionOfSubquery(t *testing.T) {
 		}
 	}
 }
+
+func TestNextAfterQueryWithoutResult(t *testing.T) {
+	const two = "UNWIND [1, 2] AS s "
+	for query, want := range map[string]string{
+		two + "CREATE (:A) NEXT RETURN 1 AS a":                                                                          "[[1]]",
+		"UNWIND [] AS s CREATE (:A) NEXT RETURN 1 AS a":                                                                 "[[1]]",
+		two + "FINISH NEXT RETURN 1 AS a":                                                                               "[[1]]",
+		two + "CALL (s) { CREATE (:A) } NEXT RETURN 1 AS a":                                                             "[[1]]",
+		two + "RETURN s NEXT CREATE (:A) NEXT RETURN count(*) AS a":                                                     "[[1]]",
+		two + "RETURN s NEXT WHEN s = 1 THEN CREATE (:A) ELSE CREATE (:A) NEXT RETURN count(*) AS a":                    "[[1]]",
+		"UNWIND [] AS s RETURN s NEXT WHEN s = 1 THEN CREATE (:A) ELSE CREATE (:A) NEXT RETURN count(*) AS a":           "[[1]]",
+		two + "CREATE (:A) UNION " + two + "CREATE (:A) NEXT RETURN 1 AS a":                                             "[[1]]",
+		"{ " + two + "CREATE (:A) } UNION { " + two + "CREATE (:A) } NEXT RETURN 1 AS a":                                "[[1]]",
+		two + "CALL (s) { UNWIND [1, 2] AS q CREATE (:A) NEXT RETURN s AS a } RETURN s, a":                              "[[1 1] [2 2]]",
+		two + "CREATE (:A {s: s}) NEXT MATCH (n:A) RETURN sum(n.s) AS a":                                                "[[3]]",
+		two + "CREATE (:A {s: s}) NEXT MATCH (n:A) RETURN n.s AS a UNION RETURN 9 AS a NEXT RETURN sum(a) AS a":         "[[12]]",
+		two + "CREATE (:A {s: s}) NEXT { MATCH (n:A) SET n.t = 1 } NEXT MATCH (n:A) DELETE n NEXT RETURN count(*) AS a": "[[1]]",
+	} {
+		if got := fmt.Sprint(run(t, graph.New(), "CYPHER 25 "+query).Rows); got != want {
+			t.Errorf("%s: %s, want %s", query, got, want)
+		}
+	}
+	if err := runErr(t, graph.New(), "CYPHER 25 CREATE (n) NEXT RETURN n"); err == nil || !strings.Contains(err.Error(), "Variable `n` not defined") {
+		t.Errorf("%v", err)
+	}
+}

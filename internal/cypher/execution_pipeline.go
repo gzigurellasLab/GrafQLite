@@ -287,11 +287,20 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 			rows, err = execLet(ctx, rows, c)
 		case FilterClause:
 			rows, err = execWhere(ctx, rows, c.Expr)
-		case UseClause, NextClause:
+		case UseClause:
 			// USE is a validated routing marker at this layer; its database was
-			// selected by DB/Manager before execution. NEXT separates query parts;
-			// the preceding RETURN has already installed its output table in rows.
+			// selected by DB/Manager before execution.
+		case NextClause:
+			// The preceding RETURN has already installed its table in rows.
+			if returnsNoTable(clauses[:clauseIndex]) {
+				rows = []row{cloneRow(ctx.outer)}
+				ctx.boundCols = nil
+			}
 		case FinishClause:
+			if clauseIndex+1 < len(clauses) && isNext(clauses[clauseIndex+1]) {
+				rows = nil
+				break
+			}
 			rows = nil
 			final = &Result{}
 			// FINISH is terminal even for callers that construct an AST directly
