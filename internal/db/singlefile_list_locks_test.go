@@ -28,7 +28,7 @@ func TestSingleFileListLocksReportsCurrentEntityLocks(t *testing.T) {
 
 	const transactionID = "neo4j-transaction-lock-list-test"
 	owner := newWriteLockOwner()
-	if err := database.writeLocks.acquire(owner, transactionID, locks(false, nodeLock, uint64(nodeID)), lockWait{}); err != nil {
+	if _, err := database.writeLocks.acquire(owner, transactionID, locks(false, nodeLock, uint64(nodeID)), lockWait{}); err != nil {
 		t.Fatal(err)
 	}
 	want := [][]any{{"EXCLUSIVE", "NODE", nodeID, transactionID}}
@@ -73,11 +73,11 @@ func TestListActiveLocksOfOneTransaction(t *testing.T) {
 	defer database.Close()
 
 	ownerOne, ownerTwo := newWriteLockOwner(), newWriteLockOwner()
-	if err := database.writeLocks.acquire(ownerOne, "neo4j-transaction-one", locks(false, nodeLock, 7), lockWait{}); err != nil {
+	if _, err := database.writeLocks.acquire(ownerOne, "neo4j-transaction-one", locks(false, nodeLock, 7), lockWait{}); err != nil {
 		t.Fatal(err)
 	}
 	defer database.writeLocks.release(ownerOne)
-	if err := database.writeLocks.acquire(ownerTwo, "neo4j-transaction-two", locks(false, relationshipLock, 9), lockWait{}); err != nil {
+	if _, err := database.writeLocks.acquire(ownerTwo, "neo4j-transaction-two", locks(false, relationshipLock, 9), lockWait{}); err != nil {
 		t.Fatal(err)
 	}
 	defer database.writeLocks.release(ownerTwo)

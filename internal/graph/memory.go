@@ -31,10 +31,13 @@ type InMemoryStorage struct {
 	lateDeletes bool
 	nextNodeID  uint64
 	nextRelID   uint64
+	reserved    *reservedIDs // shared by all versions
 
 	vectors        *btree.Map[uint64, []float32] // embeddings by node ID
 	changedVectors *btree.Set[uint64]
-	ann            *annCache // the HNSW indexes of these vectors
+	recentVectors  *btree.Set[uint64] // since the last Checkpoint
+	mark           *int               // identifies the last Checkpoint
+	ann            *annCache          // the HNSW indexes of these vectors
 
 	// published marks a version that concurrent readers use.
 	published bool
@@ -66,6 +69,7 @@ func newInMemory() *InMemoryStorage {
 		out:            newIncidences(),
 		in:             newIncidences(),
 		typeOrder:      map[string]int{},
+		reserved:       &reservedIDs{},
 		vectors:        &btree.Map[uint64, []float32]{},
 		changedVectors: &btree.Set[uint64]{},
 		ann:            newAnnCache(),

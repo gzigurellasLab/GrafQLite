@@ -14,7 +14,6 @@ import (
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
-	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
 func hashPassword(password string) (encoded, salt string) {
@@ -436,8 +435,8 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		if err != nil {
 			return nil, err
 		}
-		if cypher.HasTransactionalSubquery(q) {
-			return nil, fmt.Errorf("cypher: semantic error: CALL { ... } IN TRANSACTIONS is only allowed in an implicit transaction")
+		if err := db.CheckWorkingQuery(q); err != nil {
+			return nil, err
 		}
 		name, hasUse, err := cypher.ResolveUseDatabase(q, params)
 		if err != nil {
@@ -456,19 +455,11 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 				return nil, errOtherDatabase
 			}
 		}
-		// ExecParams applies writes back into the working copy in place (via ReplaceInto), so successive statements see
-		// each other's changes until COMMIT publishes them.
-		if params == nil {
-			params = cypher.Params{}
-		}
-		params[cypher.TransactionTimeParam] = cs.txn.StartedAt
 		params[cypher.ResolvedDatabaseParam] = s.sessionDatabaseName(cs)
 		database, dbErr := s.selectedDB(cs)
 		if dbErr != nil {
 			return nil, dbErr
 		}
-		params[cypher.DatabaseTransactionIDParam] = cs.transactionID()
-		params[cypher.CreateTokenParam] = database.CreateToken
 		params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return database.ListLocks(), nil }
 		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
 			return s.listActiveLocksForQuery(cs, database, cs.database, queryID)
@@ -478,40 +469,15 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		if s.manager != nil {
 			params = s.manager.WithSubqueryRouter(params)
 		}
-		if !q.Explain {
-			if cypher.IsCommandPlaceholder(q) {
-				version, _ := params[cypher.CypherVersionParam].(string)
-				if err := cypher.ShowCommandError(query, version); err != nil {
-					return nil, err
-				}
-				return nil, fmt.Errorf("this command is not supported in an explicit transaction")
-			}
-			if cypher.HasWrite(q) {
-				if err := cs.txn.StartWrite(); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if names, changed := cs.txn.WorkingIndexNames(); changed {
-			params["__gql.indexNames"] = names
-		}
-		beforeStatement := graph.Clone(cs.txn.Work)
-		res, err := cypher.ExecParams(cs.txn.Work, q, params)
-		if err == nil {
-			if lockErr := database.LockWorkingTxnWrites(cs.txn, params); lockErr != nil {
-				graph.ReplaceInto(cs.txn.Work, beforeStatement)
-				return nil, lockErr
-			}
-		}
-		return res, err
+		return database.RunWorking(cs.txn, q, query, params)
 	}
 	if cs.remoteTxn != nil {
 		q, err := cypher.Parse(query)
 		if err != nil {
 			return nil, err
 		}
-		if cypher.HasTransactionalSubquery(q) {
-			return nil, fmt.Errorf("cypher: semantic error: CALL { ... } IN TRANSACTIONS is only allowed in an implicit transaction")
+		if err := db.CheckWorkingQuery(q); err != nil {
+			return nil, err
 		}
 		name, hasUse, err := cypher.ResolveUseDatabase(q, params)
 		if err != nil {

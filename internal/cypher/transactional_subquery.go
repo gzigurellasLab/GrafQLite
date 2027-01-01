@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // transactionalSubquery runs CALL { ... } IN TRANSACTIONS.
@@ -282,46 +283,51 @@ func (t *transactionalSubquery) runBatch(batch transactionBatch) transactionOutc
 		return t.runRoutedBatch(batch)
 	}
 	g, p, c := t.g, t.params, t.clause
-	retryFromLatestSnapshot := false
-	attempt := func() transactionOutcome {
-		RecordQueryProgress(p, "transactionsStarted", 1)
-		innerProgress := NewQueryProgress()
-		innerParams := paramsWithSubqueryImports(p, c.importedNames(firstRow(batch.scopes)))
-		innerParams[QueryProgressParam] = innerProgress
-		t.writing.Lock()
-		base := graph.Clone(g)
-		t.writing.Unlock()
-		if retryFromLatestSnapshot {
-			if refresh, ok := p[TransactionBatchRefreshParam].(TransactionBatchRefreshFunc); ok {
-				base = refresh()
-			}
-			retryFromLatestSnapshot = false
+	refresh, _ := p[TransactionBatchRefreshParam].(TransactionBatchRefreshFunc)
+	latest := false // begin with the latest committed version
+	run := func(progress *QueryProgress) (rows []row, err error) {
+		params := paramsWithSubqueryImports(p, c.importedNames(firstRow(batch.scopes)))
+		params[QueryProgressParam] = progress
+		var base *graph.Graph
+		if latest && refresh != nil {
+			base = refresh()
+		} else {
+			t.writing.Lock()
+			base = graph.Clone(g)
+			t.writing.Unlock()
 		}
+		latest = false
 		working := graph.Clone(base)
-		var rows []row
 		for i, scope := range batch.scopes {
-			result, err := runSubqueryClauses(working, c.Clauses, innerParams, refreshTransactionalScope(scope, working))
+			result, err := runSubqueryClauses(working, c.Clauses, params, refreshTransactionalScope(scope, working))
 			if err != nil {
-				RecordQueryProgress(p, "transactionsRolledBack", 1)
-				return transactionOutcome{started: true, err: err}
+				return nil, err
 			}
 			rows = append(rows, subqueryRows(c, batch.outer[i], result)...)
 		}
 		t.writing.Lock()
-		err := commitTransactionalBatch(g, p, base, working)
-		t.writing.Unlock()
-		if err != nil {
-			RecordQueryProgress(p, "transactionsRolledBack", 1)
-			if retryableSubqueryError(err) {
-				_, retryFromLatestSnapshot = p[TransactionBatchRefreshParam].(TransactionBatchRefreshFunc)
+		defer t.writing.Unlock()
+		return rows, commitTransactionalBatch(g, p, base, working)
+	}
+	attempt := func() transactionOutcome {
+		RecordQueryProgress(p, "transactionsStarted", 1)
+		for {
+			progress := NewQueryProgress()
+			rows, err := run(progress)
+			latest = retryableSubqueryError(err)
+			if errors.Is(err, storage.ErrStale) {
+				continue // the same transaction, with the data that others have committed
 			}
-			return transactionOutcome{started: true, rows: rows, err: err}
+			if err != nil {
+				RecordQueryProgress(p, "transactionsRolledBack", 1)
+				return transactionOutcome{started: true, rows: rows, err: err}
+			}
+			RecordQueryProgress(p, "transactionsCommitted", 1)
+			if outer, ok := p[QueryProgressParam].(*QueryProgress); ok {
+				outer.MergeCommittedData(progress)
+			}
+			return transactionOutcome{started: true, rows: rows}
 		}
-		RecordQueryProgress(p, "transactionsCommitted", 1)
-		if outerProgress, ok := p[QueryProgressParam].(*QueryProgress); ok {
-			outerProgress.MergeCommittedData(innerProgress)
-		}
-		return transactionOutcome{started: true, rows: rows}
 	}
 	return retryTransactionBatch(attempt, c, t.retryFor, p)
 }

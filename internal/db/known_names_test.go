@@ -92,7 +92,7 @@ func TestDatabaseKnowsNamesOfOpenTransactions(t *testing.T) {
 	if _, err := transaction.Work.AddRel("PENDING", id, id, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(transaction, nil); err != nil {
+	if err := database.LockWorkingTxnWrites(transaction); err != nil {
 		t.Fatal(err)
 	}
 	expectNames(t, database, true, "Pending", "PENDING", "pending")

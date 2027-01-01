@@ -283,6 +283,29 @@ func (ds *DurableStore) Commit(ms []Mutation) error {
 // write set after the transaction's snapshot was taken. The caller may retry against a fresh snapshot.
 var ErrConflict = errors.New("storage: write conflict with a concurrent commit")
 
+// ErrStale is an ErrConflict of a write that has its locks now. The caller runs
+// it again on the current version, and it then succeeds.
+var ErrStale = fmt.Errorf("%w: the data has changed since the query read it", ErrConflict)
+
+// Rebase returns a version of current with the changes between before and after.
+// The caller makes sure that current still has the data that they depend on.
+func Rebase(current, before, after *graph.Graph) (*graph.Graph, error) {
+	delta := DiffGraphs(before, after)
+	for i := range delta {
+		m := &delta[i]
+		m.Additive, m.Delta = false, nil
+		if m.Op == opCreateNode && current.Node(m.ID) != nil || m.Op == opCreateRel && current.Rel(m.ID) != nil {
+			return nil, ErrConflict // an engine that does not reserve IDs
+		}
+	}
+	rebased := graph.Clone(current)
+	rebased.AllowLateDeletes()
+	if err := ApplyMutations(rebased, delta); err != nil {
+		return nil, err
+	}
+	return rebased, nil
+}
+
 // CommitTx optimistically commits delta (the changes a writer computed on base) as multi-writer ACID. Writers
 // execute their queries concurrently; only this final step is serialized, so it validates that no concurrent
 // commit touched any entity in the write set after base, rebases the delta onto the latest committed version

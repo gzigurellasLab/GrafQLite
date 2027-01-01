@@ -1,12 +1,9 @@
 package db
 
 import (
-	"errors"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	"github.com/gzigurellasLab/GrafQLite/internal/storage"
-	"os"
 	"slices"
 	"strings"
 )
@@ -180,46 +177,9 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		if err := d.ensureWritable(); err != nil {
 			return &cypher.Result{}, err
 		}
-		// Multi-writer: execute on a private clone with no global lock held (writers run concurrently), then
-		// commit optimistically. On a write conflict we retry against a fresh snapshot; bounded so a livelock
-		// cannot spin forever.
-		// Conflicts are transient (a retried CREATE re-clones a fresh base and allocates new IDs), so we retry
-		// until success. The cap is only a safety bound against pathological livelock; finite workloads always
-		// terminate well before it because each retry advances the base past prior concurrent commits.
-		const maxAttempts = 100_000
-		var lastErr error
-		outerProgress, _ := p[cypher.QueryProgressParam].(*cypher.QueryProgress)
-		for range maxAttempts {
-			// Count only the attempt that commits.
-			progress := cypher.NewQueryProgress()
-			if outerProgress != nil {
-				p[cypher.QueryProgressParam] = progress
-			}
-			// Capture the base version and its graph atomically so they can never skew apart; a skewed pair would let a
-			// writer re-allocate an ID another commit just created and pass conflict detection (a lost update).
-			base, before := d.ds.Snapshot()
-			next := graph.Clone(before)
-			next.AllowLateDeletes()
-			res, err := executeCypherRowsWithInitialVariables(next, q, p, inputRows, initialVariables)
-			if err != nil {
-				return res, err // failed write: nothing is logged or applied
-			}
-			delta := storage.DiffGraphs(before, next)
-			if len(delta) == 0 && os.Getenv("GDB_DBG_COMMIT") != "" {
-				fmt.Fprintf(os.Stderr, "EMPTY-DELTA write base=%d beforeNodes=%d nextNodes=%d\n", base, before.NodeCount(), next.NodeCount())
-			}
-			cerr := d.commitValidated(base, before, next, delta)
-			if cerr == nil {
-				outerProgress.MergeCommittedData(progress)
-				return res, nil
-			}
-			lastErr = cerr
-			if !errors.Is(cerr, storage.ErrConflict) {
-				return res, cerr // non-conflict error: do not retry
-			}
-			// conflict: another commit touched our write set; loop to rebase and try again
-		}
-		return nil, lastErr
+		return d.queryWrite(q, p, func(g *graph.Graph) (*cypher.Result, error) {
+			return executeCypherRowsWithInitialVariables(g, q, p, inputRows, initialVariables)
+		})
 	}
 	// Read: run against a consistent MVCC snapshot of the committed state. No lock is taken, so concurrent
 	// reads never block each other or writers.
@@ -255,44 +215,20 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 	_, baseline := d.ds.Snapshot()
 	next := graph.Clone(baseline)
 	next.AllowLateDeletes()
+	merge := cypher.HasMerge(q)
 	commitCandidate := func(before, candidate *graph.Graph) error {
 		if !write {
 			return nil
 		}
-		if err := d.validate(before, candidate); err != nil {
+		w := writer{owner: newWriteLockOwner(), transactionID: transactionID, rules: lockRules{merge: merge, labels: merge}, wait: d.waitWithAccess(params), locks: true}
+		defer d.writeLocks.release(w.owner)
+		// Another batch can have committed since the version before.
+		if err := d.publish(&w, unknownVersion, before, candidate); err != nil {
 			return err
 		}
-		delta := storage.DiffGraphs(before, candidate)
-		if len(delta) == 0 {
-			return nil
-		}
-		owner := newWriteLockOwner()
-		lsn, _ := d.ds.Snapshot()
-		if err := d.writeLocks.acquire(owner, transactionID, locksOf(before, candidate), d.waitWithAccess(params)); err != nil {
-			return err
-		}
-		defer d.writeLocks.release(owner)
-		if now, _ := d.ds.Snapshot(); now != lsn {
-			return &lockSnapshotChangedError{}
-		}
-		const maxAttempts = 100_000
-		for range maxAttempts {
-			currentLSN, current := d.ds.Snapshot()
-			rebased := graph.Clone(current)
-			if err := storage.ApplyMutationsRebased(rebased, delta); err != nil {
-				return err
-			}
-			if err := d.commitValidated(currentLSN, current, rebased, storage.DiffGraphs(current, rebased)); err != nil {
-				if errors.Is(err, storage.ErrConflict) {
-					continue
-				}
-				return err
-			}
-			_, baseline = d.ds.Snapshot()
-			graph.ReplaceInto(candidate, baseline)
-			return nil
-		}
-		return storage.ErrConflict
+		_, baseline = d.ds.Snapshot()
+		graph.ReplaceInto(candidate, baseline)
+		return nil
 	}
 	if write {
 		params[cypher.TransactionBatchCommitParam] = cypher.TransactionBatchCommitFunc(commitCandidate)

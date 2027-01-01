@@ -62,8 +62,7 @@ func (d *DB) BeginWorking(transactionIDs ...string) *WorkingTxn {
 	return &WorkingTxn{Before: before, Work: work, BaseLSN: snap, StartedAt: time.Now(), lockOwner: owner, transactionID: transactionID}
 }
 
-// CommitWorking atomically publishes the mutations observed between txn.Before and txn.Work by diffing them and committing
-// against txn.BaseLSN. It returns an error (e.g. a write conflict) if the store rejects the commit; on error the caller
+// CommitWorking commits the changes of a transaction. After an error the caller
 // should treat the transaction as rolled back.
 func (d *DB) CommitWorking(txn *WorkingTxn) error {
 	defer d.ReleaseWorkingTxnLocks(txn)
@@ -72,14 +71,16 @@ func (d *DB) CommitWorking(txn *WorkingTxn) error {
 	return d.commitWorkingWithAccessHeld(txn)
 }
 
-// LockWorkingTxnWrites locks what the transaction has changed. params are those
-// of the query that waits.
-func (d *DB) LockWorkingTxnWrites(txn *WorkingTxn, params cypher.Params) error {
-	if txn == nil || txn.lockOwner == 0 {
-		return nil
-	}
+// writer returns the writer of the transaction.
+func (txn *WorkingTxn) writer(wait lockWait) writer {
+	return writer{owner: txn.lockOwner, transactionID: txn.transactionID, wait: wait}
+}
+
+// LockWorkingTxnWrites locks what the transaction has changed.
+func (d *DB) LockWorkingTxnWrites(txn *WorkingTxn) error {
 	d.known.add(storage.DiffGraphs(txn.Before, txn.Work))
-	return d.writeLocks.acquire(txn.lockOwner, txn.transactionID, locksOf(txn.Before, txn.Work), waitForLocks(params))
+	_, err := d.lockChanges(txn.writer(waitForLocks(nil)), txn.Before, txn.Work)
+	return err
 }
 
 func (d *DB) ReleaseWorkingTxnLocks(txn *WorkingTxn) {
@@ -94,27 +95,14 @@ func (d *DB) commitWorkingWithAccessHeld(txn *WorkingTxn) error {
 	if txn.schema != nil {
 		return d.commitSchema(txn.schema) // such a transaction has no writes
 	}
-	mutations := storage.DiffGraphs(txn.Before, txn.Work)
-	if len(mutations) == 0 {
+	if len(storage.DiffGraphs(txn.Before, txn.Work)) == 0 {
 		return nil
 	}
 	if d.readOnly.Load() {
 		return errReadOnly
 	}
-	return d.commitValidated(txn.BaseLSN, txn.Before, txn.Work, mutations)
-}
-
-// commitValidated commits a write that keeps the constraints. They cannot
-// change between the validation and the commit. A query runs before it, without
-// constraintsMu: a second lock of the same query would wait for a schema
-// command that waits for the first one.
-func (d *DB) commitValidated(base uint64, before, after *graph.Graph, delta []storage.Mutation) error {
-	d.constraintsMu.RLock()
-	defer d.constraintsMu.RUnlock()
-	if err := validateWrite(before, after, d.constraints, d.graphType); err != nil {
-		return err
-	}
-	return d.commitTxWithChangeCapture(base, before, after, delta)
+	w := txn.writer(d.waitWithAccess(nil))
+	return d.publish(&w, txn.BaseLSN, txn.Before, txn.Work)
 }
 
 func (d *DB) validate(before, after *graph.Graph) error {
