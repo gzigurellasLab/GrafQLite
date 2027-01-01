@@ -16,6 +16,7 @@ type debugSession struct {
 	users   map[string]sessionRole
 	config  sessionConfig
 	used    time.Time
+	queries []*debuggedQuery // the attached ones, in their order
 }
 
 // debugSessions has the sessions of this process. Its lock is also for what is
@@ -132,9 +133,9 @@ func inDebugSession(id, user string, least sessionRole, do func(*debugSession) e
 }
 
 func endUnusedSessions() {
-	for id, session := range debugSessions.open {
+	for _, session := range debugSessions.open {
 		if limit := goDuration(session.config.idleTimeout); limit > 0 && debuggerClock().Sub(session.used) >= limit {
-			delete(debugSessions.open, id)
+			session.end()
 		}
 	}
 }
@@ -142,7 +143,17 @@ func endUnusedSessions() {
 func closeDebugSessions() {
 	debugSessions.Lock()
 	defer debugSessions.Unlock()
-	debugSessions.open = nil
+	for _, session := range debugSessions.open {
+		session.end()
+	}
+}
+
+// end closes the session, and its queries go on without it.
+func (s *debugSession) end() {
+	delete(debugSessions.open, s.id)
+	for _, query := range s.queries {
+		query.detach()
+	}
 }
 
 func (s *debugSession) setRole(user string, role sessionRole) error {
@@ -170,30 +181,37 @@ func (t *Tx) user() string {
 	return user
 }
 
+func registerDebugProcedure(name, description string, args []ProcParam, outs []ProcOut, fn func(*Tx, []any) ([][]any, error)) {
+	storeUnlocked(&Procedure{
+		Name: "debug." + name, DisplayMode: "DBMS", Description: description + " See `debug.help()`.", Args: args, Outs: outs, Fn: fn,
+	})
+}
+
+// registerInSession registers a procedure whose first argument is a session, in
+// which the user needs at least a role.
+func registerInSession(name, description, of string, least sessionRole, args []ProcParam, outs []ProcOut, fn func(*debugSession, []any) ([][]any, error)) {
+	if of = strings.TrimSpace(of); of != "" {
+		of = " " + of
+	}
+	args = append([]ProcParam{{Name: "sessionId", Type: "STRING", Description: "The id of the session" + of + "."}}, args...)
+	registerDebugProcedure(name, description, args, outs, func(tx *Tx, args []any) (rows [][]any, err error) {
+		id, _ := args[0].(string)
+		err = inDebugSession(id, tx.user(), least, func(session *debugSession) error {
+			rows, err = fn(session, args[1:])
+			return err
+		})
+		return rows, err
+	})
+}
+
 func registerDebugSessionsLocked() {
 	const (
-		help   = " See `debug.help()`."
 		config = "The session configuration, with optional keys. `breakOnStart` (`BOOLEAN`, default `true`): whether a newly attached query pauses before its first row. " +
 			"`idleTimeout` (`DURATION`, default 8 hours): how long the session may go without a session procedure call, or a query attached, by one of its users. " +
 			"`streamReaderTimeout` (`DURATION`, default 10 minutes): how long a debugged query waits for a stream reader that is behind before it drops events. `PT0S` means no limit."
 		roles = "`Owner`, `Controller` or `Runner`."
 	)
-	add := func(name, description string, args []ProcParam, outs []ProcOut, fn func(*Tx, []any) ([][]any, error)) {
-		storeUnlocked(&Procedure{Name: "debug." + name, DisplayMode: "DBMS", Description: description + help, Args: args, Outs: outs, Fn: fn})
-	}
-	// in registers a procedure whose first argument is a session.
-	in := func(name, description, of string, least sessionRole, args []ProcParam, outs []ProcOut, fn func(*debugSession, []any) ([][]any, error)) {
-		args = append([]ProcParam{{Name: "sessionId", Type: "STRING", Description: "The id of the session " + of + "."}}, args...)
-		add(name, description, args, outs, func(tx *Tx, args []any) (rows [][]any, err error) {
-			id, _ := args[0].(string)
-			err = inDebugSession(id, tx.user(), least, func(session *debugSession) error {
-				rows, err = fn(session, args[1:])
-				return err
-			})
-			return rows, err
-		})
-	}
-	add("startSession", "Start a new debug session.",
+	registerDebugProcedure("startSession", "Start a new debug session.",
 		[]ProcParam{{Name: "config", Type: "MAP", Optional: true, Default: map[string]any{}, HasDefault: true, Description: config}},
 		[]ProcOut{{Name: "sessionId", Type: "STRING", Description: "The id of the debug session."}},
 		func(tx *Tx, args []any) ([][]any, error) {
@@ -208,22 +226,22 @@ func registerDebugSessionsLocked() {
 			id, err := startDebugSession(tx.user(), config)
 			return [][]any{{id}}, err
 		})
-	add("listSessions", "List the debug sessions where the current user has a role.", nil, []ProcOut{
+	registerDebugProcedure("listSessions", "List the debug sessions where the current user has a role.", nil, []ProcOut{
 		{Name: "sessionId", Type: "STRING", Description: "The id of the debug session."},
 		{Name: "role", Type: "STRING", Description: "The role of the current user in the session: " + roles},
 		{Name: "queryIdList", Type: "LIST<STRING>", Description: "The ids of the attached queries, or `null` for a `Runner`."},
 	}, func(tx *Tx, _ []any) ([][]any, error) { return listDebugSessions(tx.user()), nil })
-	in("terminateSession", "Terminate a debug session.", "to terminate", ownerRole, nil, nil, func(session *debugSession, _ []any) ([][]any, error) {
-		delete(debugSessions.open, session.id)
+	registerInSession("terminateSession", "Terminate a debug session.", "to terminate", ownerRole, nil, nil, func(session *debugSession, _ []any) ([][]any, error) {
+		session.end()
 		return nil, nil
 	})
-	in("session.status", "Check the status of a debug session.", "to check status of", controllerRole, nil, []ProcOut{
+	registerInSession("session.status", "Check the status of a debug session.", "to check status of", controllerRole, nil, []ProcOut{
 		{Name: "queryIdList", Type: "LIST<STRING>", Description: "The ids of the attached queries."},
 		{Name: "config", Type: "MAP", Description: "The effective session configuration."},
 	}, func(session *debugSession, _ []any) ([][]any, error) {
-		return [][]any{{[]any{}, session.config.values()}}, nil
+		return [][]any{{session.queryIDs(), session.config.values()}}, nil
 	})
-	in("session.setConfig", "Change the configuration of a debug session. Keys present are updated, absent keys are kept, and a `null` value resets a key to its default.",
+	registerInSession("session.setConfig", "Change the configuration of a debug session. Keys present are updated, absent keys are kept, and a `null` value resets a key to its default.",
 		"to configure", controllerRole, []ProcParam{{Name: "config", Type: "MAP", Description: config}}, nil,
 		func(session *debugSession, args []any) ([][]any, error) {
 			given, _ := args[0].(map[string]any)
@@ -233,7 +251,7 @@ func registerDebugSessionsLocked() {
 			}
 			return nil, err
 		})
-	in("session.grantUser", "Grant a role on a debug session to a user.", "to grant access on", ownerRole, []ProcParam{
+	registerInSession("session.grantUser", "Grant a role on a debug session to a user.", "to grant access on", ownerRole, []ProcParam{
 		{Name: "user", Type: "STRING", Description: "The user to grant access to."},
 		{Name: "role", Type: "STRING", Description: "The role to grant: " + roles},
 	}, nil, func(session *debugSession, args []any) ([][]any, error) {
@@ -245,7 +263,7 @@ func registerDebugSessionsLocked() {
 		}
 		return nil, session.setRole(user, sessionRole(role))
 	})
-	in("session.revokeUser", "Revoke a user's access to a debug session.", "to revoke access from", ownerRole, []ProcParam{
+	registerInSession("session.revokeUser", "Revoke a user's access to a debug session.", "to revoke access from", ownerRole, []ProcParam{
 		{Name: "user", Type: "STRING", Description: "The user to revoke access from."},
 	}, nil, func(session *debugSession, args []any) ([][]any, error) {
 		user, _ := args[0].(string)
@@ -254,7 +272,7 @@ func registerDebugSessionsLocked() {
 		}
 		return nil, session.setRole(user, 0)
 	})
-	in("session.listUsers", "List the users of a debug session and their roles.", "to list the users of", ownerRole, nil, []ProcOut{
+	registerInSession("session.listUsers", "List the users of a debug session and their roles.", "to list the users of", ownerRole, nil, []ProcOut{
 		{Name: "user", Type: "STRING", Description: "The name of the user."},
 		{Name: "role", Type: "STRING", Description: "The role of the user in the session: " + roles},
 	}, func(session *debugSession, _ []any) ([][]any, error) {
@@ -279,7 +297,7 @@ func listDebugSessions(user string) [][]any {
 		}
 		var queries any
 		if role >= controllerRole {
-			queries = []any{}
+			queries = session.queryIDs()
 		}
 		rows = append(rows, []any{session.id, role.String(), queries})
 	}

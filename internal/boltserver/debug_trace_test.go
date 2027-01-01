@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
@@ -104,5 +107,96 @@ func TestDebugSessionsBelongToTheirUsers(t *testing.T) {
 	run("ann> CALL debug.session.grantUser('" + id + "', 'bob', 'Runner')")
 	if got := fmt.Sprint(run("bob> CALL debug.listSessions() YIELD sessionId, role")); got != "["+id+" Runner]" {
 		t.Errorf("sessions of bob: %s", got)
+	}
+}
+
+// A query in the debugger holds its connection, and nothing that the other
+// connections need.
+func TestDebugQueryOfAnotherConnection(t *testing.T) {
+	server, run := roleServer(t)
+	changeSetting(t, dialBolt(t, newProtocolServer(t)), debuggerSetting, "true")
+	connect := serveUsers(t, server)
+	type end struct {
+		rows string
+		err  error
+	}
+	var session string
+	attach := func(user, query string, configure ...func(*neo4j.TransactionConfig)) (string, chan end) {
+		t.Helper()
+		ended := make(chan end, 1)
+		client := connect(user).NewSession(neo4j.SessionConfig{})
+		go func() {
+			defer client.Close()
+			params := map[string]any{"cypher.debug": map[string]any{"sessionId": session}}
+			result, err := client.Run("CYPHER debugSession=attach "+query, params, configure...)
+			var rows []string
+			for err == nil && result.Next() {
+				rows = append(rows, fmt.Sprint(result.Record().Values...))
+			}
+			if err == nil {
+				err = result.Err()
+			}
+			ended <- end{strings.Join(rows, " "), err}
+		}()
+		for range 500 {
+			if ids := run("CALL debug.session.status('" + session + "') YIELD queryIdList UNWIND queryIdList AS id RETURN id"); len(ids) != 0 {
+				return ids[0], ended
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("%s does not attach: %v", query, (<-ended).err)
+		return "", nil
+	}
+	control := func(call, query string) {
+		t.Helper()
+		run("CALL debug.query." + strings.Replace(call, "$", "'"+session+"', '"+query+"'", 1))
+	}
+	run("CREATE (:Person {name: 'Ann', secret: 1})")
+	session = run("CALL debug.startSession()")[0]
+	run("CALL debug.session.grantUser('" + session + "', 'ann', 'Runner')") // without the privilege DEBUG
+	run("DENY READ {secret} ON GRAPH * NODES Person TO reader")
+
+	query, ended := attach("ann", "MATCH (n:Person) RETURN n, n.secret AS secret")
+	control("step($, 2)", query)
+	at := ""
+	for range 500 {
+		if got := run("CALL debug.query.status('" + session + "', '" + query + "') YIELD pausedAt AS at RETURN at.variables.n.name, at.variables.n.secret, at.variables.secret"); len(got) != 0 {
+			if at = got[0]; strings.Contains(at, "Ann") {
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if at != "Ann <nil> <nil>" {
+		t.Errorf("the row is %s", at)
+	}
+	control("continue($)", query)
+	if got := <-ended; got.err != nil || !strings.HasSuffix(got.rows, "<nil>") {
+		t.Errorf("result %s, %v", got.rows, got.err)
+	}
+
+	query, ended = attach("neo4j", "MATCH (n:Person) SET n.age = 38 CREATE (m:New) RETURN n.age")
+	run("CREATE (:Other)") // the other query has not changed anything yet
+	control("step($, 1)", query)
+	run("CREATE (:Other)")
+	if got := fmt.Sprint(run("MATCH (n:New) RETURN n")); got != "[]" {
+		t.Errorf("the change of the paused query is visible: %s", got)
+	}
+	control("detach($)", query)
+	if got := <-ended; got.err != nil || got.rows != "38" {
+		t.Errorf("result %s, %v", got.rows, got.err)
+	}
+	if got := fmt.Sprint(run("MATCH (n) WHERE n:New OR n:Other RETURN labels(n)[0] ORDER BY labels(n)[0]")); got != "[New Other Other]" {
+		t.Errorf("nodes %s", got)
+	}
+
+	_, ended = attach("neo4j", "RETURN 1", neo4j.WithTxTimeout(300*time.Millisecond))
+	select {
+	case got := <-ended:
+		if got.err == nil {
+			t.Error("the timeout of the transaction does not end the query")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the timeout of the transaction does not end the query")
 	}
 }

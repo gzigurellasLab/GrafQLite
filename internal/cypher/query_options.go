@@ -31,6 +31,7 @@ var queryOptions = []queryOption{
 	{name: "inferSchemaParts", values: []string{"most_selective_label", "off"}},
 	{name: "statefulShortestPlanningMode", values: []string{"all_if_possible", "cardinality_heuristic", "into_only"}},
 	{name: "planVarExpandInto", values: []string{"minimum_cost", "single_row"}},
+	{name: "debugSession", values: []string{"attach"}},
 	{name: "parallelRuntimeSupport", values: []string{"all", "disabled"}, added: []string{"experimental"}},
 }
 
