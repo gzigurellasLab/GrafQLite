@@ -43,7 +43,8 @@ type Query struct {
 	names []nameRead
 	// matches are the MATCH clauses with several patterns, by position.
 	matches   map[int]matchRead
-	firstUses map[string]int // of a part of a UNION, see parser.firstUses
+	firstUses map[string]int        // of a part of a UNION, see parser.firstUses
+	optionals map[int]deprecatedUse // by position, see parser.noteOptional
 	// unmatchable are the type expressions that no relationship has, by position.
 	unmatchable map[int]LabelExpr
 	// unbounded are the patterns of shortestPath with [*], by position.
