@@ -197,6 +197,9 @@ func (s *Server) listActiveLocksForQuery(requester *connState, database *db.DB, 
 // Serve accepts connections on l until the listener is closed or an accept error occurs; each connection is served in a
 // new goroutine and does not block the others.
 func (s *Server) Serve(l net.Listener) error {
+	if s.loadError != nil {
+		return s.loadError
+	}
 	for {
 		conn, err := l.Accept()
 		if err != nil {

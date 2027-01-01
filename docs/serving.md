@@ -81,6 +81,10 @@ Separate read and write principals can be configured with
 administrator. After three wrong passwords in a row, a user cannot log in for
 five seconds, as in Neo4j. TLS requires version 1.2 or newer.
 
+The server stores users, roles, and privileges in `auth.json` in the root, or in
+`<database>.auth.json` for one database. Keep this file in your backups. If it is
+damaged, the server does not start, as it would not know what to deny.
+
 To replace the certificate without a restart, write the new files over the old
 ones and run `CALL dbms.security.reloadTLS()` as administrator. New connections
 use the new certificate. If the files are not valid, the call fails and the
