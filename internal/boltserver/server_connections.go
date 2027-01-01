@@ -152,7 +152,7 @@ func connectionMetadata(cs *connState) map[string]any {
 // transactions and for the query log.
 func (cs *connState) setCurrentQuery(query string, parameters map[string]any) {
 	cs.currentQuery, cs.currentParameters = cypher.HidePasswords(query, parameters)
-	cs.hasPassword = cs.currentQuery != query
+	cs.hasPassword, cs.parameters = cs.currentQuery != query, parameters
 	if cypher.HidesLiterals() {
 		cs.currentQuery = cypher.HideLiterals(query)
 	}
@@ -302,6 +302,7 @@ type connState struct {
 	database           string // selected database for this connection; the embedded store is named "neo4j"
 	failed             bool   // a FAILURE was sent; messages are ignored until RESET
 	failure            string // the message of the last FAILURE
+	failureCode        string // its code
 	helloComplete      bool   // HELLO succeeded on this Bolt connection
 	statement          string // text of the last RUN
 	version            boltVersion
@@ -323,11 +324,12 @@ type connState struct {
 	hasPassword        bool     // the current query has one
 	currentQuery       string   // most recent RUN statement, for SHOW TRANSACTIONS introspection
 	currentParameters  map[string]any
-	queryStarted       time.Time     // start of the most recent RUN statement
-	running            bool          // the most recent RUN statement has not finished
-	transactionStarted time.Time     // start of the most recent transaction
-	transactionNumber  atomic.Uint64 // unique number of the most recent transaction
-	queryID            string        // unique ID of the most recent RUN statement
+	parameters         map[string]any // of the most recent RUN statement, with its passwords
+	queryStarted       time.Time      // start of the most recent RUN statement
+	running            bool           // the most recent RUN statement has not finished
+	transactionStarted time.Time      // start of the most recent transaction
+	transactionNumber  atomic.Uint64  // unique number of the most recent transaction
+	queryID            string         // unique ID of the most recent RUN statement
 	queryProgress      *cypher.QueryProgress
 	queryCancel        atomic.Pointer[queryCancellation]
 	inbox              *inbox

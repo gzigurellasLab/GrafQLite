@@ -12,25 +12,43 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
-// queryLog writes an entry for the start and for the end of each query, see
-// cypher.QueryLogSettings. A nil queryLog writes nothing.
-type queryLog struct {
+// serverLog is one of the log files of the server.
+type serverLog struct {
 	file        logFile
 	reportsOnce sync.Once // that the file cannot be written
 }
 
-// OpenQueryLog makes the server write the file query.log in a directory, which
-// need not exist. Call it before Serve.
-func (s *Server) OpenQueryLog(directory string) error {
+// queryLog writes an entry for the start and for the end of each query, see
+// cypher.QueryLogSettings. A nil queryLog writes nothing.
+type queryLog struct{ *serverLog }
+
+// OpenLogs makes the server write the file query.log in a directory, which need
+// not exist, and also security.log if it has users. Call it before Serve.
+func (s *Server) OpenLogs(directory string) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return fmt.Errorf("query log: %w", err)
+		return fmt.Errorf("directory for logs: %w", err)
 	}
-	log := &queryLog{file: logFile{path: filepath.Join(directory, "query.log"), limit: 20 << 20, kept: 7}}
-	if _, err := log.file.Write(nil); err != nil {
-		return fmt.Errorf("query log: %w", err)
+	queries, err := openLog(directory, "query.log")
+	if err != nil {
+		return err
 	}
-	s.queryLog = log
+	if s.authEnabled() {
+		security, err := openLog(directory, "security.log")
+		if err != nil {
+			return err
+		}
+		s.securityLog = &securityLog{security}
+	}
+	s.queryLog = &queryLog{queries}
 	return nil
+}
+
+func openLog(directory, name string) (*serverLog, error) {
+	log := &serverLog{file: logFile{path: filepath.Join(directory, name), limit: 20 << 20, kept: 7}}
+	if _, err := log.file.Write(nil); err != nil {
+		return nil, fmt.Errorf("log: %w", err)
+	}
+	return log, nil
 }
 
 // started logs the start of the current query of a connection. The returned
@@ -39,7 +57,6 @@ func (l *queryLog) started(cs *connState, database string) (ended func()) {
 	if l == nil {
 		return func() {}
 	}
-	cs.failure = ""
 	// The query may end the transaction or change the session.
 	entry := queryLogEntry{
 		logContext: contextOf(cs, database),
@@ -133,9 +150,9 @@ func (e queryLogEntry) text(elapsed time.Duration, settings cypher.QueryLogSetti
 // oneLine keeps a query from adding entries of its own.
 var oneLine = strings.NewReplacer("\n", `\n`, "\r", `\r`)
 
-func (l *queryLog) write(level, text string) {
+func (l *serverLog) write(level, text string) {
 	line := time.Now().UTC().Format("2006-01-02 15:04:05.000-0700") + " " + level + " " + oneLine.Replace(text) + "\n"
 	if _, err := l.file.Write([]byte(line)); err != nil {
-		l.reportsOnce.Do(func() { slog.Error("cannot write the query log", "error", err) })
+		l.reportsOnce.Do(func() { slog.Error("cannot write a log", "file", l.file.path, "error", err) })
 	}
 }

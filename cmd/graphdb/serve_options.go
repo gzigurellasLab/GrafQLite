@@ -151,7 +151,7 @@ func (o serveOptions) apply() error {
 // certificate, and the query log.
 func (o serveOptions) openListener(srv *boltserver.Server) (net.Listener, error) {
 	if directory := cypher.LogDirectory(); directory != "" {
-		if err := srv.OpenQueryLog(directory); err != nil {
+		if err := srv.OpenLogs(directory); err != nil {
 			return nil, err
 		}
 	}

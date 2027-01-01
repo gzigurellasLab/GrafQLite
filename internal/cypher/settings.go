@@ -36,6 +36,7 @@ const (
 	analyzerSetting         = "db.index.fulltext.default_analyzer"
 	lockTimeSetting         = "dbms.security.auth_lock_time"
 	maxFailedSetting        = "dbms.security.auth_max_failed_attempts"
+	loggedLoginsSetting     = "dbms.security.log_successful_authentication"
 	passwordSetting         = "dbms.security.auth_minimum_password_length"
 	transactionsSetting     = "db.transaction.concurrent.maximum"
 	timeoutSetting          = "db.transaction.timeout"
@@ -193,6 +194,8 @@ var settings = []setting{
 		description: "How long a user cannot log in after too many wrong passwords in a row."},
 	{name: maxFailedSetting, value: "3", valid: anInteger("0", 0), used: true,
 		description: "The number of wrong passwords in a row after which a user cannot log in for a time. 0 stands for no limit."},
+	{name: loggedLoginsSetting, value: "true", valid: aBoolean, used: true,
+		description: "Whether the security log has the logins that succeed."},
 	{name: passwordSetting, value: "8", valid: anInteger("1", 1), used: true,
 		description: "The smallest number of characters of a password."},
 	{name: databasesSetting, value: "100", valid: validValues{withMinimum("A long", "2"), anInteger("2", 2).accepts}, used: true,
@@ -356,6 +359,12 @@ func DefaultFulltextAnalyzer() string { return settingNamed(analyzerSetting).cur
 
 // LogDirectory returns the directory of the log files, or "" for no logs.
 func LogDirectory() string { return settingNamed(logDirectorySetting).current() }
+
+// LogsSuccessfulLogins reports whether the security log has the logins that
+// succeed.
+func LogsSuccessfulLogins() bool {
+	return strings.EqualFold(settingNamed(loggedLoginsSetting).current(), "true")
+}
 
 // HidesLiterals reports whether administrators see queries without their
 // literals.
