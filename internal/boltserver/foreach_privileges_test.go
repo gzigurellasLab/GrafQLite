@@ -21,10 +21,11 @@ func TestForeachVariablePrivileges(t *testing.T) {
 		if role == "admin" {
 			cs.principal = "neo4j"
 		}
-		if err := server.authorizeQueryWithParams(cs, query, cypher.Params{}); err != nil {
+		params := cypher.Params{}
+		if err := server.authorizeQueryWithParams(cs, query, params); err != nil {
 			return err
 		}
-		_, err := server.executeQuery(cs, query, cypher.Params{})
+		_, err := server.executeQuery(cs, query, params)
 		return err
 	}
 	for _, setup := range []string{

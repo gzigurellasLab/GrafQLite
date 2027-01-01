@@ -2608,6 +2608,10 @@ func TestDynamicLabelPrivilegesResolveConstantExpressionsAndFailClosed(t *testin
 	if _, err := d.Query(`CREATE (:Existing {nextLabel: 'Other', existingProp: 'before'}), (:Existing {nextLabel: 'Secret'}), (:Source {nextType: 'Knows'}), (:Source {nextType: 'Secret'}), (:Target)`); err != nil {
 		t.Fatal(err)
 	}
+	// A privilege that names a label does not count before the label exists.
+	if _, err := d.Query(`CREATE (:OTHER:Other:SECRET:existing)-[:KNOWS]->()-[:Knows]->()`); err != nil {
+		t.Fatal(err)
+	}
 	s := NewServerWithUsers(d, "neo4j", map[string]User{
 		"admin": {Password: "secret", Roles: []string{"admin"}},
 		"alice": {Password: "secret", Roles: []string{"analyst"}},
@@ -2636,51 +2640,45 @@ func TestDynamicLabelPrivilegesResolveConstantExpressionsAndFailClosed(t *testin
 		}
 	}
 
-	if err := s.authorizeQueryWithParams(alice, `MATCH (n:Existing) SET n:$(toUpper($label))`, cypher.Params{"label": "other"}); err != nil {
+	if err := tryWrite(s, alice, `MATCH (n:Existing) SET n:$(toUpper($label))`, cypher.Params{"label": "other"}); err != nil {
 		t.Fatalf("parameter-derived dynamic SET LABEL denied despite exact privilege: %v", err)
 	}
-	if err := s.authorizeQueryWithParams(alice, `MATCH (n:Existing) REMOVE n:$(toLower($label))`, cypher.Params{"label": "EXISTING"}); err != nil {
+	if err := tryWrite(s, alice, `MATCH (n:Existing) REMOVE n:$(toLower($label))`, cypher.Params{"label": "EXISTING"}); err != nil {
 		t.Fatalf("parameter-derived dynamic REMOVE LABEL denied despite exact privilege: %v", err)
 	}
-	if err := s.authorizeQueryWithParams(alice, `MATCH (n:Existing) SET n:$(toUpper($label))`, cypher.Params{"label": "secret"}); err == nil {
+	if err := tryWrite(s, alice, `MATCH (n:Existing) SET n:$(toUpper($label))`, cypher.Params{"label": "secret"}); err == nil {
 		t.Fatal("dynamic SET LABEL bypassed label-scoped privilege")
 	}
-	if err := s.authorizeQueryWithParams(alice, `MATCH (n:Existing) SET n[$property] = 'after'`, cypher.Params{"property": "existingProp"}); err != nil {
+	if err := tryWrite(s, alice, `MATCH (n:Existing) SET n[$property] = 'after'`, cypher.Params{"property": "existingProp"}); err != nil {
 		t.Fatalf("constant dynamic property key denied despite exact SET PROPERTY grant: %v", err)
 	}
-	if err := s.authorizeQueryWithParams(alice, `MATCH (n:Existing) SET n[$property] = 'blocked'`, cypher.Params{"property": "otherProp"}); err == nil {
+	if err := tryWrite(s, alice, `MATCH (n:Existing) SET n[$property] = 'blocked'`, cypher.Params{"property": "otherProp"}); err == nil {
 		t.Fatal("constant dynamic property key bypassed exact SET PROPERTY grant")
 	}
-	if err := s.authorizeQuery(alice, `MATCH (n:Existing) SET n[n.nextLabel] = 'blocked'`); err == nil {
+	if err := tryWrite(s, alice, `MATCH (n:Existing) SET n[n.nextLabel] = 'blocked'`, nil); err == nil {
 		t.Fatal("row-dependent dynamic property key bypassed exact SET PROPERTY grant")
 	}
-	if err := s.authorizeQuery(alice, `MATCH (n:Existing) WHERE n.nextLabel = 'Other' SET n:$(n.nextLabel)`); err != nil {
+	if err := tryWrite(s, alice, `MATCH (n:Existing) WHERE n.nextLabel = 'Other' SET n:$(n.nextLabel)`, nil); err != nil {
 		t.Fatalf("row-derived token with its specific SET LABEL grant was denied: %v", err)
 	}
-	if err := s.authorizeQueryWithParams(alice, `MATCH (n:Existing) SET n:$(n.nextLabel)`, cypher.Params{}); err == nil {
+	if err := tryWrite(s, alice, `MATCH (n:Existing) SET n:$(n.nextLabel)`, cypher.Params{}); err == nil {
 		t.Fatal("row-derived dynamic SET LABEL bypassed label-scoped privilege")
 	}
-	if err := s.authorizeQueryWithParams(alice, `CREATE ()-[:$(toUpper($typ))]->()`, cypher.Params{"typ": "knows"}); err != nil {
+	if err := tryWrite(s, alice, `CREATE ()-[:$(toUpper($typ))]->()`, cypher.Params{"typ": "knows"}); err != nil {
 		t.Fatalf("parameter-derived dynamic relationship type denied despite exact privilege: %v", err)
 	}
-	if err := s.authorizeQueryWithParams(alice, `CREATE ()-[:$(toUpper($typ))]->()`, cypher.Params{"typ": "secret"}); err == nil {
+	if err := tryWrite(s, alice, `CREATE ()-[:$(toUpper($typ))]->()`, cypher.Params{"typ": "secret"}); err == nil {
 		t.Fatal("dynamic relationship type bypassed type-scoped CREATE privilege")
 	}
 	relationshipWrite := `MATCH (a:Source) WHERE a.nextType = 'Knows' MATCH (b:Target) CREATE (a)-[:$(a.nextType)]->(b)`
-	parsedRelationshipWrite, parseErr := cypher.Parse(relationshipWrite)
-	if parseErr != nil {
-		t.Fatal(parseErr)
-	}
-	if err := s.authorizeQuery(alice, relationshipWrite); err != nil {
-		base := queryPrivilegeRequirements(parsedRelationshipWrite, relationshipWrite, nil)
-		resolved, supported := s.resolveDynamicWritePrivilegeRequirements(alice, parsedRelationshipWrite, relationshipWrite, nil, base)
-		t.Fatalf("row-derived relationship type with its specific CREATE grant was denied: %v; requirements=%#v resolved=%#v supported=%t", err, base, resolved, supported)
+	if err := tryWrite(s, alice, relationshipWrite, nil); err != nil {
+		t.Fatalf("row-derived relationship type with its specific CREATE grant was denied: %v", err)
 	}
 	afterPreflight := d.GraphSnapshot()
 	if gotNodes, gotRels := len(afterPreflight.Nodes()), len(afterPreflight.Rels()); gotNodes != baselineNodeCount || gotRels != baselineRelCount {
 		t.Fatalf("authorization preflight mutated the database: nodes %d -> %d, relationships %d -> %d", baselineNodeCount, gotNodes, baselineRelCount, gotRels)
 	}
-	if err := s.authorizeQuery(alice, `MATCH (a:Source) MATCH (b:Target) CREATE (a)-[:$(a.nextType)]->(b)`); err == nil {
+	if err := tryWrite(s, alice, `MATCH (a:Source) MATCH (b:Target) CREATE (a)-[:$(a.nextType)]->(b)`, nil); err == nil {
 		t.Fatal("row-derived relationship type bypassed the type-scoped CREATE privilege")
 	}
 }

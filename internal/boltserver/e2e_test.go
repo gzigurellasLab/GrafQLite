@@ -10140,7 +10140,7 @@ func TestDynamicTokenScopedPrivilegesOverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if _, err := d.Query(`CREATE (:Existing)`); err != nil {
+	if _, err := d.Query(`CREATE (:Existing), (:OTHER)-[:KNOWS]->()`); err != nil {
 		t.Fatal(err)
 	}
 	srv := NewServerWithUsers(d, "neo4j", map[string]User{

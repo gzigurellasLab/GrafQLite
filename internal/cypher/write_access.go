@@ -5,8 +5,10 @@ import "github.com/gzigurellasLab/GrafQLite/internal/graph"
 // WriteAccessFilter returns an error if the user may not do a write. The
 // executor calls it for each element that a query changes, with the labels or
 // the type that the element has at that moment. The action is "CREATE",
-// "DELETE", "SET PROPERTY", "SET LABEL" or "REMOVE LABEL", and name is the
-// property or the label, or empty for "CREATE" and "DELETE".
+// "DELETE", "SET PROPERTY", "REMOVE PROPERTY", "SET LABEL" or "REMOVE LABEL",
+// and name is the property or the label, or empty for "CREATE" and "DELETE".
+// The procedures that only create a name ask for "CREATE NEW LABEL",
+// "CREATE NEW TYPE" or "CREATE NEW PROPERTY NAME" without an element.
 type WriteAccessFilter func(action, kind string, elements []string, name string) error
 
 const WriteAccessFilterParam = "__gql.writeAccessFilter"

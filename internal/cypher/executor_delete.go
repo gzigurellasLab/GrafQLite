@@ -21,7 +21,7 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 				}
 				switch t := tv.(type) {
 				case *graph.Node:
-					if err := checkNodeWrite(ctx.params, "SET PROPERTY", t.Labels, key); err != nil {
+					if err := checkNodeWrite(ctx.params, "REMOVE PROPERTY", t.Labels, key); err != nil {
 						return err
 					}
 					if _, exists := t.Props[key]; exists {
@@ -30,7 +30,7 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 					g.RemoveNodeProp(t.ID, key)
 					ctx.recordDBHits(1)
 				case *graph.Relationship:
-					if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, key); err != nil {
+					if err := checkRelWrite(ctx.params, "REMOVE PROPERTY", t.Type, key); err != nil {
 						return err
 					}
 					if _, exists := t.Props[key]; exists {

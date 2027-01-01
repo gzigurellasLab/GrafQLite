@@ -16,10 +16,11 @@ func registerSchemaBuiltinsLocked() {
 	for _, definition := range []struct {
 		name, argument, description, argumentDescription string
 		kind                                             TokenKind
+		privilege                                        string
 	}{
-		{"db.createLabel", "newLabel", "Create a label", "Label name.", LabelToken},
-		{"db.createProperty", "newProperty", "Create a Property", "Property name.", PropertyToken},
-		{"db.createRelationshipType", "newRelationshipType", "Create a RelationshipType", "Relationship type name.", RelationshipTypeToken},
+		{"db.createLabel", "newLabel", "Create a label", "Label name.", LabelToken, "CREATE NEW LABEL"},
+		{"db.createProperty", "newProperty", "Create a Property", "Property name.", PropertyToken, "CREATE NEW PROPERTY NAME"},
+		{"db.createRelationshipType", "newRelationshipType", "Create a RelationshipType", "Relationship type name.", RelationshipTypeToken, "CREATE NEW TYPE"},
 	} {
 		storeUnlocked(&Procedure{
 			Name: definition.name, Description: definition.description,
@@ -32,6 +33,9 @@ func registerSchemaBuiltinsLocked() {
 				}
 				if !ok || !validTokenName(name) {
 					return nil, &TokenNameError{args[0], definition.kind}
+				}
+				if err := checkWriteAccess(tx.params, definition.privilege, "", nil, []string{name}); err != nil {
+					return nil, err
 				}
 				if create, ok := tx.ContextValue(CreateTokenParam); ok {
 					return nil, create.(func(TokenKind, string) error)(definition.kind, name)

@@ -67,12 +67,7 @@ func TestRoleCapabilityHierarchy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var err error
-			if tc.params == nil {
-				err = s.authorizeQuery(&connState{roles: tc.roles}, tc.query)
-			} else {
-				err = s.authorizeQueryWithParams(&connState{roles: tc.roles}, tc.query, tc.params)
-			}
+			err := tryWrite(s, &connState{roles: tc.roles}, tc.query, tc.params)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("authorizeQuery(%q) error = %v, wantErr=%v", tc.query, err, tc.wantErr)
 			}
@@ -109,60 +104,6 @@ func TestRoleCapabilityHierarchy(t *testing.T) {
 	}
 	if nodes, err := d.Query("MATCH (n:NewProcedureLabel) RETURN n"); err != nil || nodes.RowCount() != 0 {
 		t.Fatalf("rejected procedure preflight persisted its cloned node: rows=%#v err=%v", nodes, err)
-	}
-}
-
-func TestEditorTokenAuthorizationResolvesManagedAndRemoteUseTargets(t *testing.T) {
-	manager, err := db.OpenManager(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer manager.Close()
-	if err := manager.Create("analytics"); err != nil {
-		t.Fatal(err)
-	}
-	analytics, err := manager.Get("analytics")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := analytics.Query(`CREATE (:Existing {name: 'seed'})`); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.CreateRemoteAlias("remote_editor", "neo4j", "neo4j+s://127.0.0.1:1", "user", "password"); err != nil {
-		t.Fatal(err)
-	}
-	server := &Server{manager: manager}
-	requester := &connState{database: "neo4j"}
-
-	for _, test := range []struct {
-		name    string
-		query   string
-		wantErr bool
-	}{
-		{name: "selected local database known token", query: `USE analytics CREATE (:Existing)`},
-		{name: "selected local database new token", query: `USE analytics CREATE (:NewManagedLabel)`, wantErr: true},
-		{name: "missing selected database", query: `USE missing CREATE (:Existing)`, wantErr: true},
-		{name: "remote alias delegates token authorization", query: `USE remote_editor CREATE (:RemoteLabel)`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			parsed, err := cypher.Parse(test.query)
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = server.authorizeEditorTokens(requester, parsed, test.query, nil)
-			if (err != nil) != test.wantErr {
-				t.Fatalf("authorizeEditorTokens(%q) error = %v, wantErr=%v", test.query, err, test.wantErr)
-			}
-		})
-	}
-
-	singleFile := &Server{db: analytics}
-	parsed, err := cypher.Parse(`USE other CREATE (:Existing)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := singleFile.authorizeEditorTokens(&connState{database: "neo4j"}, parsed, `USE other CREATE (:Existing)`, nil); err == nil {
-		t.Fatal("single-file token authorization accepted USE of a different database")
 	}
 }
 
@@ -219,44 +160,6 @@ func TestLoadCSVAuthorizationHonorsCIDRDenyAlongsideAllDataGrant(t *testing.T) {
 	})
 	if _, err := server.authorizeLoadCSVSource(connection, "ftp://192.0.2.1:2121/people.csv"); err == nil {
 		t.Fatal("LOAD ON ALL DATA DENY did not override a matching grant")
-	}
-}
-
-func TestEditorDynamicTokenPreflightDoesNotRunUserFunction(t *testing.T) {
-	d, err := db.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
-	if _, err := d.Query("CREATE (:Existing)"); err != nil {
-		t.Fatal(err)
-	}
-	calls := 0
-	const functionName = "test.preflightToken"
-	if err := cypher.RegisterUserFunction(functionName, "", "", "STRING", 1, 1, nil, func(args []any) (any, error) {
-		calls++
-		return "Existing", nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cypher.UnregisterUserFunction(functionName) })
-
-	server := &Server{db: d, users: map[string]User{"editor": {Password: "secret"}}}
-	query := "WITH test.preflightToken($label) AS label CREATE (n:$(label))"
-	params := cypher.Params{"label": "ignored"}
-	requester := &connState{principal: "editor", roles: []string{"editor"}, database: "neo4j"}
-	if err := server.authorizeQueryWithParams(requester, query, params); err == nil {
-		t.Fatal("editor dynamic-token preflight unexpectedly accepted a user-defined function")
-	}
-	parsed, err := cypher.Parse(query)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := server.authorizeEditorTokens(requester, parsed, query, params); err == nil {
-		t.Fatal("editor token preflight unexpectedly marked a user-defined function as safe")
-	}
-	if calls != 0 {
-		t.Fatalf("authorization preflight invoked user-defined function %d times", calls)
 	}
 }
 

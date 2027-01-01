@@ -63,9 +63,9 @@ func TestWriteProceduresNeedWritePrivileges(t *testing.T) {
 	all := []string{setNode, setNew, setAny, setRel, setNested, setUse, custom, label, known, labelVar, property, typ}
 	allowed := map[string][]string{
 		"reader":    nil,
-		"vectors":   {setNode, setAny, setNested, setUse},
+		"vectors":   {setNode, setAny, setNested, setUse, custom, known},
 		"namer":     {label, known, labelVar},
-		"editor":    {setNode, setAny, setRel, setNested, custom, known}, // setUse: new names cannot be ruled out, so it is refused
+		"editor":    {setNode, setAny, setRel, setNested, setUse, custom, known},
 		"publisher": all,
 		"admin":     all,
 	}
