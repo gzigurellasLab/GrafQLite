@@ -19,6 +19,13 @@ func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool
 	if err := ended(); err != nil {
 		return err
 	}
+	if p.live != nil && !discard {
+		return s.streamLive(w, p, n, ended, finish)
+	}
+	if p.live != nil {
+		p.close()
+		p.off = len(p.rows)
+	}
 	end := len(p.rows)
 	if n != allRecords && n < int64(end-p.off) {
 		end = p.off + int(n)
@@ -32,14 +39,48 @@ func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool
 		}
 	}
 	p.off = end
-	if p.off < len(p.rows) {
+	s.endBlock(w, p, finish)
+	return nil
+}
+
+// streamLive sends rows as they come.
+func (s *Server) streamLive(w *bufio.Writer, p *pendingResult, n int64, ended func() error, finish func()) error {
+	for n != 0 && (p.live != nil || p.off < len(p.rows)) {
+		if err := ended(); err != nil {
+			return err
+		}
+		if p.off < len(p.rows) {
+			s.sendRecord(w, p.rows[p.off], p.dialect)
+			p.off++
+			if n != allRecords {
+				n--
+			}
+			continue
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		rows, more, err := p.live.Next(20 * time.Millisecond)
+		if err != nil {
+			return err
+		}
+		if p.rows, p.off = rows, 0; !more {
+			p.close()
+		}
+	}
+	s.endBlock(w, p, finish)
+	return nil
+}
+
+// endBlock answers a request for rows after them.
+func (s *Server) endBlock(w *bufio.Writer, p *pendingResult, finish func()) {
+	if p.live != nil || p.off < len(p.rows) {
 		s.sendSuccessMap(w, map[string]any{"has_more": true})
-		return nil
+		return
 	}
 	finish()
 	p.summary["t_last"] = time.Since(p.available).Milliseconds()
 	s.sendSuccessMap(w, p.summary)
-	return nil
 }
 
 // negotiate picks a version from the four that a client offers in its order of

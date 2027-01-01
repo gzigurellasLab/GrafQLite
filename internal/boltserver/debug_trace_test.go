@@ -200,3 +200,94 @@ func TestDebugQueryOfAnotherConnection(t *testing.T) {
 		t.Fatal("the timeout of the transaction does not end the query")
 	}
 }
+
+// The events arrive while the queries run, and not when the stream ends.
+func TestEventStreamOverBolt(t *testing.T) {
+	server, run := roleServer(t)
+	changeSetting(t, dialBolt(t, newProtocolServer(t)), debuggerSetting, "true")
+	connect := serveUsers(t, server)
+	id := run("CALL debug.startSession({breakOnStart: false})")[0]
+	open := "CALL debug.event.stream($id)"
+	login := func() *boltClient {
+		client := connectBolt(t, server, 0)
+		client.expect(msgSuccess, msgHello, map[string]any{"user_agent": "test/1", "scheme": "basic", "principal": "neo4j", "credentials": "password"})
+		return client
+	}
+	other := login()
+	// wantClosed opens another stream, which needs the last one to be closed.
+	wantClosed := func() {
+		t.Helper()
+		for range 500 {
+			answer := other.ask(msgRun, open, map[string]any{"id": id}, map[string]any{})
+			other.expect(msgSuccess, msgReset)
+			if answer.tag == msgSuccess {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Error("the stream stays open")
+	}
+
+	stream := func(configure ...func(*neo4j.TransactionConfig)) (neo4j.Session, neo4j.Result) {
+		t.Helper()
+		session := connect("neo4j").NewSession(neo4j.SessionConfig{})
+		result, err := session.Run("CALL debug.event.stream($id) YIELD event RETURN event.type AS type, event.queryId AS query", map[string]any{"id": id}, configure...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session, result
+	}
+	session, events := stream()
+	defer session.Close()
+	wantEvent := func(want string) string {
+		t.Helper()
+		if !events.Next() {
+			t.Fatalf("no event %s: %v", want, events.Err())
+		}
+		if got := events.Record().Values[0]; got != want {
+			t.Errorf("event %v, want %s", got, want)
+		}
+		query, _ := events.Record().Values[1].(string)
+		return query
+	}
+	debugged := connect("neo4j").NewSession(neo4j.SessionConfig{})
+	defer debugged.Close()
+	for range 3 {
+		result, err := debugged.Run("CYPHER debugSession=attach RETURN 1", map[string]any{"cypher.debug": map[string]any{"sessionId": id}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if query := wantEvent("QueryAttached"); query != wantEvent("QueryEnded") {
+			t.Error("the events are of different queries")
+		}
+		if _, err := result.Consume(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("CALL debug.event.closeStream('" + id + "')")
+	wantEvent("EndOfStream")
+	if events.Next() || events.Err() != nil {
+		t.Errorf("more events: %v", events.Err())
+	}
+	if summary, err := events.Consume(); err != nil || summary.Query().Text() == "" {
+		t.Errorf("summary %v", err)
+	}
+
+	// Who reads no more closes the stream, in each way.
+	_, events = stream(neo4j.WithTxTimeout(200 * time.Millisecond))
+	if events.Next() || events.Err() == nil {
+		t.Error("the timeout does not end the stream")
+	}
+	wantClosed()
+
+	client := login()
+	client.expect(msgSuccess, msgRun, open, map[string]any{"id": id}, map[string]any{})
+	client.expect(msgSuccess, msgReset)
+	wantClosed()
+	client.expect(msgSuccess, msgRun, open, map[string]any{"id": id}, map[string]any{})
+	client.expect(msgSuccess, msgDiscardAll, map[string]any{"n": int64(-1)})
+	wantClosed()
+	client.expect(msgSuccess, msgRun, open, map[string]any{"id": id}, map[string]any{})
+	client.conn.Close()
+	wantClosed()
+}

@@ -16,7 +16,8 @@ type debugSession struct {
 	users   map[string]sessionRole
 	config  sessionConfig
 	used    time.Time
-	queries []*debuggedQuery // the attached ones, in their order
+	queries []*debuggedQuery        // the attached ones, in their order
+	events  map[string]*debugStream // of the users who follow the session
 }
 
 // debugSessions has the sessions of this process. Its lock is also for what is
@@ -111,6 +112,7 @@ func startDebugSession(user string, config sessionConfig) (string, error) {
 	debugSessions.started++
 	debugSessions.open[id] = &debugSession{
 		id: id, started: debugSessions.started, users: map[string]sessionRole{user: ownerRole}, config: config, used: debuggerClock(),
+		events: map[string]*debugStream{},
 	}
 	return id, nil
 }
@@ -154,6 +156,9 @@ func (s *debugSession) end() {
 	for _, query := range s.queries {
 		query.detach()
 	}
+	for user := range s.events {
+		s.closeEvents(user, "sessionEnded")
+	}
 }
 
 func (s *debugSession) setRole(user string, role sessionRole) error {
@@ -167,6 +172,9 @@ func (s *debugSession) setRole(user string, role sessionRole) error {
 		if owners == 1 {
 			return argumentError("The user `%s` is the last owner of the debug session, which needs one.", user)
 		}
+	}
+	if role < controllerRole {
+		s.closeEvents(user, "closed")
 	}
 	if role == 0 {
 		delete(s.users, user)

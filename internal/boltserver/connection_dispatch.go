@@ -320,6 +320,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	cs.queryCancel.Store(cancel)
 	defer cs.queryCancel.Store(nil)
 	params["__gql.cancel"] = cancel
+	params[cypher.LiveResultsParam] = true
 	err = s.authorizeQueryWithParams(cs, query, params)
 	if err != nil && strings.EqualFold(cs.database, "system") {
 		// It is no matter of privileges if the query needs a graph.
@@ -498,8 +499,12 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	// Notifications are result-summary metadata, so they travel with the
 	// terminal PULL SUCCESS rather than the RUN SUCCESS response.
 	rows := res.WireRows()
-	addStatuses(summary, cs.version, statuses, len(res.Columns), len(rows), res.Plan != nil && res.Profile == nil)
-	result := &pendingResult{cols: res.Columns, rows: rows, summary: summary, dialect: cs.dialect, available: time.Now()}
+	hasRows := len(rows)
+	if res.Live != nil {
+		hasRows = 1 // nobody knows it yet
+	}
+	addStatuses(summary, cs.version, statuses, len(res.Columns), hasRows, res.Plan != nil && res.Profile == nil)
+	result := &pendingResult{cols: res.Columns, rows: rows, summary: summary, dialect: cs.dialect, available: time.Now(), live: res.Live}
 	fields := make([]any, len(res.Columns))
 	for i, c := range res.Columns {
 		fields[i] = c
@@ -604,6 +609,7 @@ func (s *Server) dispatchStreaming(w *bufio.Writer, cs *connState, ps *bolt.Pack
 		}
 	})
 	if err != nil {
+		result.close()
 		s.sendError(w, cs, err)
 	}
 }
