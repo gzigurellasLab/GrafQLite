@@ -18,7 +18,7 @@ func inCluster() bool { return len(cypher.SettingList(cypher.ClusterEndpointsSet
 
 // openRoot opens the databases in a directory. With the settings of a cluster,
 // it returns this server as a part of it too.
-func openRoot(root string, options serveOptions) (*db.Manager, *cluster.Node, error) {
+func openRoot(root string, options *serveOptions) (*db.Manager, *cluster.Node, error) {
 	if !inCluster() {
 		m, err := db.OpenManager(root)
 		return m, nil, err
@@ -34,7 +34,7 @@ func openRoot(root string, options serveOptions) (*db.Manager, *cluster.Node, er
 	return node.Manager(), node, nil
 }
 
-func clusterConfig(root string, options serveOptions) (cluster.Config, error) {
+func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 	text := func(name string) string {
 		value, _ := cypher.SettingAtStartup(name)
 		return value
@@ -71,6 +71,14 @@ func clusterConfig(root string, options serveOptions) (cluster.Config, error) {
 		}
 	}
 	var err error
+	policy := clusterPolicyOfSettings()
+	if policy != nil {
+		var reload func() error
+		if config.TLS, reload, err = policy.open(); err != nil {
+			return config, fmt.Errorf("the policy for encryption in the cluster: %w", err)
+		}
+		options.reloads = append(options.reloads, reload)
+	}
 	if config.ClusterListener, err = net.Listen("tcp", address(cypher.ClusterListenSetting, cypher.DefaultListenSetting, "6000")); err != nil {
 		return config, err
 	}
@@ -79,7 +87,7 @@ func clusterConfig(root string, options serveOptions) (cluster.Config, error) {
 		return config, err
 	}
 	host, _, _ := net.SplitHostPort(config.ClusterListener.Addr().String())
-	if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() {
+	if ip := net.ParseIP(host); policy == nil && ip != nil && !ip.IsLoopback() {
 		fmt.Fprintln(os.Stderr, "gql: the connections between the servers of the cluster are not encrypted, and whoever reaches the cluster ports can read and change all databases")
 	}
 	return config, nil
