@@ -17,7 +17,7 @@ func TestAggregatesInWrongPlaces(t *testing.T) {
 		{"MATCH (n) SET n.a = count(n)", wrong + "count(...) in this context", "(offset: 20)", "'count(n)' is not"},
 		{"MATCH (n) SET n += {a: count(n)}", wrong + "count(...) in this context", "(offset: 23)", "'count(n)' is not"},
 		{"MATCH (n) SET n[count(*)] = 1", wrong + "count(...) in this context", "(offset: 16)", "'count(*)' is not"},
-		{"MATCH (n) SET n:$(collect('A'))", wrong + "collect(...) in this context", "", "is not allowed in this context"},
+		{"MATCH (n) SET n:$(collect('A'))", wrong + "collect(...) in this context", "(offset: 18)", "is not allowed in this context"},
 		{"MATCH (n) DELETE count(n)", wrong + "count(...) in this context", "(offset: 17)", "'count(n)' is not"},
 		{"CREATE (n {a: count(1)})", wrong + "count(...) in this context", "(offset: 14)", "'count(1)' is not"},
 		{"MATCH (n {a: count(1)}) RETURN n", wrong + "count(...) in this context", "(offset: 13)", "'count(1)' is not"},

@@ -3776,7 +3776,7 @@ func dynamicNodeLabelCandidates(g *graph.Graph, ctx *EvalCtx, r row, node NodeEl
 		return nil, nil, false
 	}
 	if len(labels) == 0 {
-		return []uint64{}, labels, true
+		return nil, nil, false // every node has all of no labels
 	}
 	anchor := labels[0]
 	for _, label := range labels[1:] {
@@ -5368,7 +5368,7 @@ func nodeMatchesInternal(n *graph.Node, ne NodeElem, r row, ctx *EvalCtx, resolv
 				ctx.matchPatternHits.TypeScanEndpointLabelHits++
 			}
 		}
-		matched, err := evalLabelExpr(*ne.LabelExpr, n.Labels, r, ctx)
+		matched, err := evalLabelExpr(*ne.LabelExpr, n.Labels, LabelToken, r, ctx)
 		if err != nil {
 			ctx.recordMatchError(err)
 			return false
@@ -5516,7 +5516,9 @@ func nodePropertyMapMatches(n *graph.Node, node NodeElem, bindings row, ctx *Eva
 	return matched
 }
 
-func evalLabelExpr(expr LabelExpr, labels []string, r row, ctx *EvalCtx) (bool, error) {
+// evalLabelExpr reports whether an element with the labels, or with the one
+// relationship type, fits the expression.
+func evalLabelExpr(expr LabelExpr, labels []string, kind TokenKind, r row, ctx *EvalCtx) (bool, error) {
 	has := func(name string) bool {
 		for _, label := range labels {
 			if label == name {
@@ -5534,40 +5536,23 @@ func evalLabelExpr(expr LabelExpr, labels []string, r row, ctx *EvalCtx) (bool, 
 	case "wildcard":
 		return len(labels) > 0, nil
 	case "dynamic":
-		value, err := evalExpr(r, ctx, expr.Dynamic)
+		names, err := evalTokenNames(r, ctx, []Expr{expr.Dynamic}, kind)
 		if err != nil {
 			return false, err
 		}
-		values, err := dynamicLabelList(value)
-		if err != nil {
-			return false, err
+		if expr.DynamicMode == "any" {
+			return slices.ContainsFunc(names, has), nil
 		}
-		matches := 0
-		for _, value := range values {
-			if has(value) {
-				matches++
-			}
-		}
-		switch expr.DynamicMode {
-		case "any":
-			return matches > 0, nil
-		case "all":
-			return matches == len(values), nil
-		default:
-			if len(values) != 1 {
-				return false, fmt.Errorf("cypher: dynamic label expression must evaluate to one label")
-			}
-			return matches == 1, nil
-		}
+		return !slices.ContainsFunc(names, func(name string) bool { return !has(name) }), nil
 	case "not":
-		value, err := evalLabelExpr(*expr.Left, labels, r, ctx)
+		value, err := evalLabelExpr(*expr.Left, labels, kind, r, ctx)
 		return !value, err
 	case "and", "or":
-		left, err := evalLabelExpr(*expr.Left, labels, r, ctx)
+		left, err := evalLabelExpr(*expr.Left, labels, kind, r, ctx)
 		if err != nil {
 			return false, err
 		}
-		right, err := evalLabelExpr(*expr.Right, labels, r, ctx)
+		right, err := evalLabelExpr(*expr.Right, labels, kind, r, ctx)
 		if err != nil {
 			return false, err
 		}
@@ -5578,33 +5563,6 @@ func evalLabelExpr(expr LabelExpr, labels []string, r row, ctx *EvalCtx) (bool, 
 	default:
 		return false, fmt.Errorf("cypher: unknown label expression %q", expr.Op)
 	}
-}
-
-func dynamicLabelList(value any) ([]string, error) {
-	var values []string
-	switch value := value.(type) {
-	case string:
-		values = []string{value}
-	case []string:
-		values = append([]string(nil), value...)
-	case []any:
-		values = make([]string, len(value))
-		for i, item := range value {
-			label, ok := item.(string)
-			if !ok || label == "" {
-				return nil, fmt.Errorf("cypher: dynamic label predicate must evaluate to strings")
-			}
-			values[i] = label
-		}
-	default:
-		return nil, fmt.Errorf("cypher: dynamic label predicate must evaluate to a string or list of strings")
-	}
-	for _, label := range values {
-		if label == "" {
-			return nil, fmt.Errorf("cypher: dynamic label predicate must evaluate to non-empty strings")
-		}
-	}
-	return values, nil
 }
 
 func relMatches(r *graph.Relationship, re RelElem, row row, ctx *EvalCtx) bool {
@@ -5630,44 +5588,26 @@ func relMatchesTypeAndAccess(r *graph.Relationship, re RelElem, row row, ctx *Ev
 		row = cloneRow(row)
 		row[re.Var] = r
 	}
-	types := append([]string(nil), re.Types...)
-	var dynamic []string
+	matched := len(re.Types) == 0 && len(re.DynamicTypes) == 0 || slices.Contains(re.Types, r.Type)
 	if expression, ok := relTypeExpression(re); ok {
-		matched, err := evalLabelExpr(expression, []string{r.Type}, row, ctx)
-		if err != nil {
-			ctx.recordMatchError(err)
-		}
-		if err != nil || !matched {
-			return false
-		}
-		dynamic = []string{r.Type}
-	} else {
 		var err error
-		if dynamic, err = evalDynamicTypes(row, ctx, re.DynamicTypes); err != nil {
+		if matched, err = evalLabelExpr(expression, []string{r.Type}, RelationshipTypeToken, row, ctx); err != nil {
 			ctx.recordMatchError(err)
 			return false
 		}
-		slices.Sort(dynamic)
-		dynamic = slices.Compact(dynamic)
-	}
-	// A dynamic relationship type expression may evaluate to a list. Neo4j
-	// treats a single-item list as that type and a multi-item list as an
-	// unsatisfiable conjunction: a relationship has exactly one type.
-	if len(re.DynamicTypes) > 0 && len(dynamic) != 1 {
-		return false
-	}
-	types = append(types, dynamic...)
-	if len(types) > 0 {
-		ok := false
-		for _, t := range types {
-			if r.Type == t {
-				ok = true
-				break
+	} else {
+		// A relationship has one type, so it cannot have all of two.
+		for _, expression := range re.DynamicTypes {
+			names, err := evalDynamicTypes(row, ctx, []Expr{expression})
+			if err != nil {
+				ctx.recordMatchError(err)
+				return false
 			}
+			matched = matched || !slices.ContainsFunc(names, func(name string) bool { return name != r.Type })
 		}
-		if !ok {
-			return false
-		}
+	}
+	if !matched {
+		return false
 	}
 	if ctx.entityAccessFilter != nil {
 		allowed, err := ctx.entityAccessFilter("RELATIONSHIP", r, ctx.g)

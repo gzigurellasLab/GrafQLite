@@ -12721,34 +12721,23 @@ func estimateLabelExpressionRowsWithin(g *graph.Graph, expression LabelExpr, par
 	case "wildcard":
 		return population
 	case "dynamic":
-		value, err := evalExpr(row{}, NewEvalCtx(g, params), expression.Dynamic)
+		labels, err := evalDynamicLabels(row{}, NewEvalCtx(g, params), []Expr{expression.Dynamic})
 		if err != nil {
-			return population
-		}
-		labels, err := dynamicLabelList(value)
-		if err != nil {
-			return population
-		}
-		if expression.DynamicMode == "" && len(labels) != 1 {
 			return population
 		}
 		rows := 0.0
-		if expression.DynamicMode == "all" {
+		if expression.DynamicMode != "any" {
 			rows = population
 		}
 		for index, label := range labels {
 			count := labelRows(label)
-			switch expression.DynamicMode {
-			case "all":
+			switch {
+			case expression.DynamicMode != "any":
 				rows = combine(rows, count, false)
-			case "any":
-				if index == 0 {
-					rows = count
-				} else {
-					rows = combine(rows, count, true)
-				}
-			default:
+			case index == 0:
 				rows = count
+			default:
+				rows = combine(rows, count, true)
 			}
 		}
 		return clamp(rows)

@@ -304,6 +304,15 @@ func (p *parser) parseDynamicExpr() (Expr, error) {
 	toks[len(toks)-1] = token{kind: tRParen, text: ")", start: t.end - 1, end: t.end, pos: t.end}
 	toks = append(toks, token{kind: tEOF, start: t.end, end: t.end, pos: t.end})
 	inner := &parser{toks: toks, src: p.src, depth: p.depth, cypherVersion: p.cypherVersion, deprecations: p.deprecations, commaPos: -1}
+	if p.expressions != nil {
+		inner.expressions = &[]expressionRead{}
+		defer func() {
+			for _, read := range *inner.expressions {
+				read.start, read.end = p.pos-1, p.pos
+				*p.expressions = append(*p.expressions, read)
+			}
+		}()
+	}
 	e, err := inner.parseExpr()
 	if err != nil {
 		return nil, err

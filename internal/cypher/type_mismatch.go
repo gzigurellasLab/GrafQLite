@@ -116,18 +116,19 @@ func joinWithOr(names []string) string {
 	return strings.Join(names[:last], ", ") + " or " + names[last]
 }
 
-// expressionRead is an expression that the parser reads, between two tokens,
-// and the token where an error about it is.
+// expressionRead is an expression that the parser reads, between two tokens.
 type expressionRead struct {
-	start, end, at int
-	expression     Expr
+	start, end int
+	offset     int // in the query, of its start
+	errorAt    int // in the query, of an error about it
+	expression Expr
 }
 
 // readExpression keeps where an expression is, for locateExpression. It returns
 // the expression.
 func (p *parser) readExpression(start, at int, expression Expr) Expr {
 	if p.expressions != nil {
-		read := expressionRead{start, p.pos, at, expression}
+		read := expressionRead{start, p.pos, p.toks[start].start, p.toks[at].start, expression}
 		if !slices.ContainsFunc(*p.expressions, func(other expressionRead) bool { return other.start == read.start && other.end == read.end }) {
 			*p.expressions = append(*p.expressions, read)
 		}
@@ -162,7 +163,12 @@ func (e *placedError) locateExpression(src string, check func([]token) error) {
 		for i, read := range reads {
 			if replaced(i) && read.start >= next {
 				others = append(others, tokens[next:read.start]...)
-				others = append(others, token{kind: tParam, text: "\x00", quoted: true, start: tokens[read.start].start, end: tokens[read.end-1].end})
+				unknown := token{kind: tParam, text: "\x00", quoted: true, start: tokens[read.start].start, end: tokens[read.end-1].end}
+				if tokens[read.start].kind == tDynamic {
+					unknown = tokens[read.start]
+					unknown.text = "$`\x00`"
+				}
+				others = append(others, unknown)
 				next = read.end
 			}
 		}
@@ -192,12 +198,11 @@ func (e *placedError) locateExpression(src string, check func([]token) error) {
 			}
 		}
 	}
-	at := reads[found].at
+	e.text, e.offset = src, reads[found].errorAt
 	if e.fromStart {
-		at = reads[found].start
+		e.offset = reads[found].offset
 	}
 	if e.code == "42I26" { // at the colon or IS
-		at = labelTest(tokens, reads[found].start)
+		e.offset = tokens[labelTest(tokens, reads[found].start)].start
 	}
-	e.text, e.offset = src, tokens[at].start
 }
