@@ -107,7 +107,7 @@ func TestBoltArithmeticFailureUsesDataExceptionStatus(t *testing.T) {
 	}
 }
 
-// The choices are those of Neo4j 5.26.31.
+// The choices are those of Neo4j 5.26.31, and those of 2026.11 for Bolt 6.
 func TestNegotiate(t *testing.T) {
 	none := boltVersion{}
 	for _, test := range []struct {
@@ -129,6 +129,9 @@ func TestNegotiate(t *testing.T) {
 		{[]byte{0, 0, 0, 3, 0, 0, 0, 5}, boltVersion{5, 0}},
 		{[]byte{0, 0, 4, 4, 0, 0, 3, 5}, boltVersion{4, 4}},
 		{[]byte{0, 0, 1, 255, 0, 8, 8, 5}, manifestVersion},
+		{[]byte{0, 0, 0, 6}, boltVersion{6, 0}},
+		{[]byte{0, 1, 1, 6}, boltVersion{6, 1}},
+		{[]byte{0, 0, 2, 6}, none},
 	} {
 		if got, ok := negotiate(test.offers); got != test.want || ok != (test.want != none) {
 			t.Errorf("negotiate(%v) = %v, %v; want %v", test.offers, got, ok, test.want)
@@ -142,6 +145,7 @@ func TestHandshakeWithManifest(t *testing.T) {
 		want   boltVersion
 		ok     bool
 	}{
+		{[]byte{0, 0, 1, 6, 0}, boltVersion{6, 1}, true},
 		{[]byte{0, 0, 8, 5, 0}, boltVersion{5, 8}, true},
 		{[]byte{0, 0, 4, 4, 0}, boltVersion{4, 4}, true},
 		{[]byte{0, 0, 5, 5, 0}, boltVersion{5, 5}, false},
@@ -153,7 +157,7 @@ func TestHandshakeWithManifest(t *testing.T) {
 		if got != test.want || ok != test.ok {
 			t.Errorf("choice %v: %v, %v; want %v, %v", test.choice, got, ok, test.want, test.ok)
 		}
-		want := []byte{0, 0, 1, 255, 3, 0, 4, 4, 4, 0, 4, 4, 5, 0, 2, 8, 5, 0}
+		want := []byte{0, 0, 1, 255, 4, 0, 4, 4, 4, 0, 4, 4, 5, 0, 2, 8, 5, 0, 1, 1, 6, 0}
 		if !bytes.Equal(answer.Bytes(), want) {
 			t.Errorf("answer %v; want %v", answer.Bytes(), want)
 		}

@@ -36,15 +36,10 @@ func fnVector(args []any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(values) == 0 {
-		return nil, &describedError{argumentError("22NBE: Invalid vector dimensions. The number of vector dimensions must be between 1 and %d, but is 0.", maxVectorDimension),
-			gqlstatus.New("22NBE", maxVectorDimension, 0)}
-	}
-	coordinates, err := vectorCoordinatesOf(values, coordinateType)
+	vector, err := NewVector(coordinateType, values)
 	if err != nil {
 		return nil, err
 	}
-	vector := graph.NewVector(coordinateType, coordinates)
 	if len(values) != int(dimension) {
 		expected, found := fmt.Sprintf("VECTOR<%s>(%d)", coordinateType, dimension), fmt.Sprintf("VECTOR<%s>(%d)", coordinateType, len(values))
 		return nil, describeError(typeError("Expected a %s, but got %s", expected, found), "22G03", "22N01", vectorText(vector), expected, found)
@@ -53,6 +48,19 @@ func fnVector(args []any) (any, error) {
 }
 
 const maxVectorDimension = 4096
+
+// NewVector returns a vector with numbers as its coordinates.
+func NewVector(coordinateType string, numbers []any) (graph.Vector, error) {
+	if len(numbers) == 0 || len(numbers) > maxVectorDimension {
+		return graph.Vector{}, &describedError{argumentError("22NBE: Invalid vector dimensions. The number of vector dimensions must be between 1 and %d, but is %d.", maxVectorDimension, len(numbers)),
+			gqlstatus.New("22NBE", maxVectorDimension, len(numbers))}
+	}
+	coordinates, err := vectorCoordinatesOf(numbers, coordinateType)
+	if err != nil {
+		return graph.Vector{}, err
+	}
+	return graph.NewVector(coordinateType, coordinates), nil
+}
 
 func wrongDimension(dimension int64) error {
 	return argumentMistake(func(function string) error {

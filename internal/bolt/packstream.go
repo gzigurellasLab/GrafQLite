@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 // PackStream scalar/container tags. These match the Neo4j Bolt spec exactly as
@@ -43,6 +45,8 @@ const (
 	map16Tag byte = 0xD9
 	map32Tag byte = 0xDA
 
+	uuidTag byte = 0xE0 // from Bolt 6.1
+
 	tinyStringBase byte = 0x80 // + length (0..15)
 	tinyListBase   byte = 0x90 // + count (0..15)
 	tinyMapBase    byte = 0xA0 // + pair count (0..15)
@@ -62,6 +66,7 @@ const (
 	tagUTCDateTime         byte = 'I' // Bolt 5 UTC-patched offset form
 	tagUTCDateTimeZone     byte = 'i' // Bolt 5 UTC-patched named-zone form
 	tagDuration            byte = 'E' // DURATION: [months:int, days:int, seconds:int, nanos:int]
+	tagVector              byte = 'V' // VECTOR: [type of the coordinates:bytes, coordinates:bytes], from Bolt 6
 	tagPoint2D             byte = 'X' // POINT: [srid:int, x:float, y:float]
 	tagPoint3D             byte = 'Y' // POINT: [srid:int, x:float, y:float, z:float]
 )
@@ -173,6 +178,9 @@ func (p *Packer) PackBytes(b []byte) {
 	}
 	p.buf = append(p.buf, b...)
 }
+
+// PackUUID writes the 16 bytes of a UUID.
+func (p *Packer) PackUUID(id [16]byte) { p.buf = append(append(p.buf, uuidTag), id[:]...) }
 
 // PackListStart emits the length header for a list of count elements. The caller
 // then packs exactly count values immediately after it.
@@ -403,6 +411,12 @@ func (u *Unpacker) ReadValue() (any, error) {
 			return nil, err
 		}
 		return u.readMap(int(l))
+	case b == uuidTag:
+		v, err := u.take(16)
+		if err != nil {
+			return nil, err
+		}
+		return cypher.UUIDValue(v), nil
 	default:
 		return nil, fmt.Errorf("bolt: unhandled packstream tag 0x%02X", b)
 	}
