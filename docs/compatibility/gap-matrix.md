@@ -5997,8 +5997,10 @@ parser, take names from parameters and have Neo4j's errors; in Cypher 5 a
 `REVOKE ROLE` about a name that does not exist gives notification `01N70`
 (`TestParseRoleCommand`, `TestErrorsOfRoleCommands`). The parser also reads
 `GRANT`, `DENY` and `REVOKE` of privileges, with parameters for databases,
-graphs, roles, users and CIDR ranges (`TestErrorsOfPrivilegeCommands`,
-`TestPrivilegeCommandsWithParameters`).
+graphs, roles, users and CIDR ranges (`TestParsePrivilegeCommand`,
+`TestPrivilegeCommandsWithParameters`); a `REVOKE` about a role or
+a database that does not exist is a notification in Cypher 5 and an error in
+Cypher 25 (`TestErrorsOfPrivilegeCommands`).
 
 `dbms.cluster.uncordonServer(server)` now provides the deprecated Cypher 5
 procedure path for returning a cordoned server to `Enabled`, retaining its

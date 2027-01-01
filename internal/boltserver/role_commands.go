@@ -213,7 +213,7 @@ func (s *Server) assignRoles(command *cypher.RoleCommand, roles, targets []strin
 			case !targetExists:
 				reason, status = owners.missing, noSuch(owners.status, target, command.Targets[t])
 			case grant && command.AuthRules && roleHasDeniedPrivileges(s.rolePrivileges[role]):
-				return nil, describedArgumentError(gqlstatus.New("22ND2", "GRANT ROLE "+quotedName(name)+" TO AUTH RULE "+quotedName(target)),
+				return nil, describedArgumentError(gqlstatus.New("42001").Because("22ND2", "GRANT ROLE "+quotedName(name)+" TO AUTH RULE "+quotedName(target)),
 					"Failed to grant role '%s' to auth rule '%s': The role has denied privileges.", name, target)
 			}
 			if reason != "" && (grant || cypher25) {

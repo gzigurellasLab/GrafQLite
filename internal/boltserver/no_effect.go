@@ -46,6 +46,10 @@ func (n *noEffects) ofRole(grant, has bool, role, owner, target string) {
 // impossibleRevoke notes a REVOKE about something that does not exist.
 func (n *noEffects) impossibleRevoke(command, reason string) {
 	command = simpleQuotedName.ReplaceAllString(command, "$1")
+	if slices.Contains(n.commands, command) {
+		return
+	}
+	n.commands = append(n.commands, command)
 	const future = "Make sure nothing is misspelled. This notification will become an error in a future major version."
 	n.notifications = append(n.notifications, administrationNotification("WARNING", "01N70", "Neo.ClientNotification.Security.ImpossibleRevokeCommand", "SECURITY",
 		"`"+command+"` has no effect.",

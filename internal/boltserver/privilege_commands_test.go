@@ -106,3 +106,34 @@ func TestShownPrivilegesCanRunAgain(t *testing.T) {
 		t.Errorf("REVOKE of the shown commands leaves %q", left)
 	}
 }
+
+func TestErrorsOfPrivilegeCommands(t *testing.T) {
+	server, _ := roleServer(t)
+	run := outcomes(server, cypher.Params{"nope": "nope", "any": "*"})
+	idle := " See Status Codes documentation for more information."
+	for _, test := range []struct{ query, want string }{
+		{"CREATE ROLE clerk", ""},
+		{"CREATE AUTH RULE staff SET CONDITION true", ""},
+		{"GRANT ROLE editor TO AUTH RULE staff", ""},
+		{"GRANT ACCESS ON DATABASE * TO clerk, nope", "Failed to grant the privilege to role 'nope': Role does not exist. 42001 42N10"},
+		{"DENY ACCESS ON DATABASE * TO $nope", "Failed to deny the privilege to role 'nope': Role does not exist. 42001 42N51 42N10"},
+		{"DENY READ {a} ON GRAPH * NODE A TO clerk, editor", "Failed to deny the privilege to role 'editor': The role is granted to an auth rule. 42001 22ND1"},
+		{"GRANT ACCESS ON DATABASE $any TO clerk", "Parameterized database and graph names do not support wildcards."},
+		{"CYPHER 25 REVOKE ACCESS ON DATABASE * FROM $nope", "Failed to revoke the privilege from role 'nope': Role does not exist. 42001 42N51 42N10"},
+		{"CYPHER 25 REVOKE ACCESS ON DATABASE neo3j FROM clerk", "Failed to revoke the privilege from role 'clerk': Database 'neo3j' does not exist. 42001 42N00"},
+		{"REVOKE GRANT WRITE ON GRAPH * FROM nope, clerk", "01N70 `REVOKE GRANT WRITE ON GRAPH * FROM nope` has no effect. Role does not exist." + noFuture +
+			"; 00N71 `REVOKE GRANT WRITE ON GRAPH * FROM clerk` has no effect. The role does not have the privilege." + idle},
+		{"REVOKE WRITE ON GRAPH * FROM nope", "01N70 `REVOKE WRITE ON GRAPH * FROM nope` has no effect. Role does not exist." + noFuture},
+		{"REVOKE GRANT WRITE ON GRAPH neo3j FROM clerk", "01N70 `REVOKE GRANT WRITE ON GRAPH neo3j FROM clerk` has no effect. Database `neo3j` does not exist." + noFuture},
+		{"CYPHER 5 REVOKE GRANT ACCESS ON DATABASE neo3j, neo4j FROM clerk", "01N70 `REVOKE GRANT ACCESS ON DATABASE neo3j FROM clerk` has no effect. Database `neo3j` does not exist." + noFuture +
+			"; 00N71 `REVOKE GRANT ACCESS ON DATABASE neo4j FROM clerk` has no effect. The role does not have the privilege." + idle},
+		{"REVOKE GRANT CREATE ON GRAPH $any FROM PUBLIC", "01N70 `REVOKE GRANT CREATE ON GRAPH $any FROM PUBLIC` has no effect. Database `*` does not exist." + noFuture},
+		{"GRANT START ON DATABASE later TO clerk", ""}, // as an extension
+		{"CYPHER 25 REVOKE START ON DATABASE later FROM clerk", ""},
+		{"GRANT IMMUTABLE START ON DATABASE * TO clerk", "Failed to grant the privilege to role 'clerk': Immutable privileges can only be changed while authentication is disabled."},
+	} {
+		if got := run(test.query); got != test.want {
+			t.Errorf("%s:\n got %s\nwant %s", test.query, got, test.want)
+		}
+	}
+}

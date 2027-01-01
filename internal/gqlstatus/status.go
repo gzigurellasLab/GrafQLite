@@ -202,6 +202,7 @@ var conditions = map[string]condition{
 	"22N82": {data, "input contains invalid characters", "Input '%s' contains invalid characters for %s. Special characters may require that the input is quoted using backticks."},
 	"22N85": {data, "string too short", "Expected the string to be at least %d characters long."},
 	"22N89": {data, "new password cannot be the same as the old password", "Expected the new password to be different from the old password."},
+	"22ND1": {data, "operation not allowed for roles that are granted to an `AUTH RULE`", "Invalid input: '%s' is not allowed for roles that are granted to an `AUTH RULE`."},
 	"22ND2": {data, "operation not allowed for roles with `DENY` privileges", "Invalid input: '%s' is not allowed for roles with `DENY` privileges."},
 	"22NB6": {data, "input empty", "Invalid input. %s is not allowed to be an empty string."},
 	"42N19": {syntax, "duplicate clause", "Duplicate `%s` clause."},
