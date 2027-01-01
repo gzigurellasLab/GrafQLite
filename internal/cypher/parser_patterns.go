@@ -157,7 +157,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 		p.pos++
 		p.readShortestPath(start, inner)
 		p.written.wrongForm(p, start, function+"(...)")
-		inner.PathVar = pat.PathVar
+		inner.PathVar, inner.functionAt = pat.PathVar, p.sourceOffset(start)
 		return p.legacyShortestPath(function, start, inner)
 	}
 	if p.atKw("any") || p.atKw("shortest") || p.atKw("all") {
