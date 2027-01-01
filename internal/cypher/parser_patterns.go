@@ -78,7 +78,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 		}
 		p.pos++
 		c.skipAt = p.sourceOffset(p.pos)
-		c.Skip, err = p.parseExpr()
+		c.Skip, err = p.parseRowCount()
 		if err != nil {
 			return c, err
 		}
@@ -87,7 +87,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 		return c, err
 	}
 	c.limitAt = p.sourceOffset(p.pos)
-	c.Limit, err = p.parseExpr()
+	c.Limit, err = p.parseRowCount()
 	if err != nil {
 		return c, err
 	}

@@ -49,6 +49,7 @@ const (
 	queryLogThreshold    = "db.logs.query.threshold"
 	queryLogParameters   = "db.logs.query.parameter_logging_enabled"
 	queryLogLength       = "db.logs.query.max_parameter_length"
+	hideLiteralsSetting  = "db.logs.query.obfuscate_literals"
 	queryLogHidesErrors  = "db.logs.query.obfuscate_errors"
 	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
 	durationText         = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
@@ -154,6 +155,8 @@ var settings = []setting{
 		description: "The number of characters of the value of a parameter in the query log."},
 	{name: queryLogHidesErrors, value: "false", valid: aBoolean, dynamic: true, used: true,
 		description: "Whether the query log has ****** in place of error messages."},
+	{name: hideLiteralsSetting, value: "false", valid: aBoolean, dynamic: true, used: true,
+		description: "Whether the query log and SHOW TRANSACTIONS have ****** in place of the literals of queries."},
 	{name: queryLogParameters, value: "true", valid: aBoolean, dynamic: true, used: true,
 		description: "Whether the query log has the parameters of queries."},
 	{name: queryLogThreshold, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
@@ -347,6 +350,12 @@ func DefaultFulltextAnalyzer() string { return settingNamed(analyzerSetting).cur
 
 // LogDirectory returns the directory of the log files, or "" for no logs.
 func LogDirectory() string { return settingNamed(logDirectorySetting).current() }
+
+// HidesLiterals reports whether administrators see queries without their
+// literals.
+func HidesLiterals() bool {
+	return strings.EqualFold(settingNamed(hideLiteralsSetting).current(), "true")
+}
 
 // QueryLogSettings says what the query log has.
 type QueryLogSettings struct {

@@ -178,6 +178,7 @@ one line: a line break in a query is `\n`.
 | `db.logs.query.parameter_logging_enabled` | `true` | whether entries have the parameters |
 | `db.logs.query.max_parameter_length` | `2147483647` | the characters of a parameter that an entry has |
 | `db.logs.query.obfuscate_errors` | `false` | whether error messages are `******` |
+| `db.logs.query.obfuscate_literals` | `false` | whether the texts, numbers and other literals of queries are `******`, here and in `SHOW TRANSACTIONS` |
 
 A file has up to 20 MB. Then it gets the name `query.log.01`, and the server
 keeps seven of these files. Only the user of the server can read new files. The

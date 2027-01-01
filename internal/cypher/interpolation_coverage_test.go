@@ -33,7 +33,7 @@ func TestInterpolatedStringLexerAndParserErrors(t *testing.T) {
 	if _, err := lex(`s"unterminated`); err == nil {
 		t.Fatal("lexer accepted an unterminated interpolated string")
 	}
-	if _, err := (&parser{}).parseInterpolatedString(""); err != nil {
+	if _, _, err := (&parser{}).parseInterpolatedString(""); err != nil {
 		t.Fatalf("parser rejected an empty interpolated string: %v", err)
 	}
 
@@ -50,12 +50,12 @@ func TestInterpolatedStringLexerAndParserErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := &parser{}
-			if _, err := p.parseInterpolatedString(tt.body); err == nil {
+			if _, _, err := p.parseInterpolatedString(tt.body); err == nil {
 				t.Fatalf("parseInterpolatedString(%q) unexpectedly succeeded", tt.body)
 			}
 		})
 	}
-	if _, err := (&parser{}).parseInterpolatedString(`plain \{brace\} {1}`); err != nil {
+	if _, _, err := (&parser{}).parseInterpolatedString(`plain \{brace\} {1}`); err != nil {
 		t.Fatalf("parser rejected escaped braces with a placeholder: %v", err)
 	}
 }
