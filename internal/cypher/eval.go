@@ -1066,14 +1066,11 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 	}
 	switch v.Op {
 	case "NOT":
-		if x == nil {
-			return nil, nil
+		value, err := condition(x)
+		if value == nil {
+			return nil, err
 		}
-		b, ok := x.(bool)
-		if !ok {
-			return nil, notPredicate(x)
-		}
-		return !b, nil
+		return !value.(bool), nil
 	case "+":
 		return x, nil
 	case "-":
@@ -1322,14 +1319,11 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 			}
 		} else {
 			// Searched CASE: WHEN must be a boolean.
-			if when == nil {
-				continue
+			holds, err := boolVal(when)
+			if err != nil {
+				return nil, knownTypeError(err, w.When)
 			}
-			b, ok := when.(bool)
-			if !ok {
-				return nil, knownTypeError(notPredicate(when), w.When)
-			}
-			if b {
+			if holds {
 				return evalStored(r, ctx, w.Then)
 			}
 		}
