@@ -292,24 +292,6 @@ func schemaTable(columns []string, rows [][]any) *cypher.Result {
 	return &cypher.Result{Columns: columns, Rows: rows, RawRows: rows}
 }
 
-// schemaObjectNameExists must be called with constraintsMu held. Neo4j index
-// names are unique across range, point, text, full-text, vector indexes, and
-// constraints, rather than independently within each catalog.
-func (d *DB) schemaObjectNameExists(name string) bool {
-	return d.schemaIndexNameExists(name) || d.constraintNameExists(name)
-}
-
-func (d *DB) constraintNameExists(name string) bool {
-	return slices.ContainsFunc(d.constraints, func(constraint uniqueConstraint) bool { return constraint.Name == name }) ||
-		hasNamedGraphTypeConstraint(d.graphType.Constraints, name)
-}
-
-// schemaIndexNameExists must be called with constraintsMu held. Index names
-// share the same namespace as standalone and graph-type constraints.
-func (d *DB) schemaIndexNameExists(name string) bool {
-	return slices.ContainsFunc(d.indexEntries(), func(entry indexEntry) bool { return entry.name == name && entry.owner == nil })
-}
-
 // propertyIndexesForCatalog returns the indexes that queries can use, with those
 // that belong to constraints.
 func propertyIndexesForCatalog(indexes []propertyIndex, constraints []uniqueConstraint) []graph.PropertyIndex {

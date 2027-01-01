@@ -57,15 +57,8 @@ func graphTypeConstraintRows(catalog graphTypeCatalog) []graphTypeConstraintRow 
 			if property.Type != "" && !strings.EqualFold(property.Type, "ANY") {
 				add(graphTypeConstraintRow{kind: "NODE_PROPERTY_TYPE", entityType: "NODE", element: element.Name, properties: []string{property.Name}, propertyType: property.Type, classification: "dependent"})
 			}
-			if property.Required || property.Key {
+			if property.Required {
 				add(graphTypeConstraintRow{kind: "NODE_PROPERTY_EXISTENCE", entityType: "NODE", element: element.Name, properties: []string{property.Name}, classification: "dependent"})
-			}
-			if property.Key || property.Unique {
-				kind := "NODE_PROPERTY_UNIQUENESS"
-				if property.Key {
-					kind = "NODE_KEY"
-				}
-				add(graphTypeConstraintRow{kind: kind, entityType: "NODE", element: element.Name, properties: []string{property.Name}, classification: "undesignated"})
 			}
 		}
 		for _, label := range element.ImpliedLabels {
@@ -77,15 +70,8 @@ func graphTypeConstraintRows(catalog graphTypeCatalog) []graphTypeConstraintRow 
 			if property.Type != "" && !strings.EqualFold(property.Type, "ANY") {
 				add(graphTypeConstraintRow{kind: "RELATIONSHIP_PROPERTY_TYPE", entityType: "RELATIONSHIP", element: element.Name, properties: []string{property.Name}, propertyType: property.Type, classification: "dependent"})
 			}
-			if property.Required || property.Key {
+			if property.Required {
 				add(graphTypeConstraintRow{kind: "RELATIONSHIP_PROPERTY_EXISTENCE", entityType: "RELATIONSHIP", element: element.Name, properties: []string{property.Name}, classification: "dependent"})
-			}
-			if property.Key || property.Unique {
-				kind := "RELATIONSHIP_PROPERTY_UNIQUENESS"
-				if property.Key {
-					kind = "RELATIONSHIP_KEY"
-				}
-				add(graphTypeConstraintRow{kind: kind, entityType: "RELATIONSHIP", element: element.Name, properties: []string{property.Name}, classification: "undesignated"})
 			}
 		}
 		for _, label := range element.SourceLabels {
@@ -243,11 +229,8 @@ func quoteGraphTypeIdentifier(identifier string) string {
 
 const graphTypeCatalogName = "graph_type.json"
 
-// graphTypeCatalog stores the normalized graph-type schema together with its
-// source specification for atomic DDL mutations. SHOW renders the structured
-// state canonically rather than exposing the original input formatting.
+// graphTypeCatalog is the graph type of a database.
 type graphTypeCatalog struct {
-	Specification string                `json:"specification"`
 	Nodes         []graphTypeElement    `json:"nodes,omitempty"`
 	Relationships []graphTypeElement    `json:"relationships,omitempty"`
 	Constraints   []graphTypeConstraint `json:"constraints,omitempty"`
@@ -255,12 +238,9 @@ type graphTypeCatalog struct {
 
 type graphTypeElement struct {
 	Name          string              `json:"name"`
-	Alias         string              `json:"alias,omitempty"`
 	ImpliedLabels []string            `json:"impliedLabels,omitempty"`
 	SourceLabels  []string            `json:"sourceLabels,omitempty"`
 	TargetLabels  []string            `json:"targetLabels,omitempty"`
-	SourceAlias   string              `json:"sourceAlias,omitempty"`
-	TargetAlias   string              `json:"targetAlias,omitempty"`
 	Properties    []graphTypeProperty `json:"properties,omitempty"`
 }
 
@@ -268,8 +248,10 @@ type graphTypeProperty struct {
 	Name     string `json:"name"`
 	Type     string `json:"type"`
 	Required bool   `json:"required,omitempty"`
-	Unique   bool   `json:"unique,omitempty"`
-	Key      bool   `json:"key,omitempty"`
+	// Files of earlier versions have keys and unique values here. Now they are
+	// constraints, see withoutInlineConstraints.
+	Unique bool `json:"unique,omitempty"`
+	Key    bool `json:"key,omitempty"`
 }
 
 type graphTypeConstraint struct {
@@ -285,35 +267,12 @@ type graphTypeConstraint struct {
 }
 
 var (
-	graphTypeIdentifier      = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[\p{L}_][\p{L}\p{N}\p{M}\p{Pc}]*)`
-	graphTypeNodeRE          = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*\(\s*(?:%s\s*)?(?::|\bIS\b)\s*(%s)(.*)\)\s*(.*)$`, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeNodeAliasRE     = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*\(\s*(%s)\s*(?::|\bIS\b)\s*%s`, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeBareNodeRE      = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*\(\s*(?:%s\s*)?\)\s*$`, graphTypeIdentifier))
-	graphTypeBareNodeAliasRE = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*\(\s*(%s)\s*\)\s*$`, graphTypeIdentifier))
-	// A relationship property identifier may be backtick-quoted and contain
-	// `]`. Do not let the relationship-pattern terminator regex stop inside
-	// that identifier; the escaped-backtick alternative consumes it as a unit.
-	graphTypeRelRE             = regexp.MustCompile(fmt.Sprintf(`(?is)-\s*\[\s*(?:%s\s*)?(?::|\bIS\b)\s*(%s)((?:\x60(?:[^\x60]|\x60\x60)+\x60|[^\]])*)\]`, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeRelAliasRE        = regexp.MustCompile(fmt.Sprintf(`(?is)-\s*\[\s*(%s)\s*(?::|\bIS\b)\s*%s`, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeRelPatternRE      = regexp.MustCompile(`(?is)-\s*\[`)
-	graphTypePropRE            = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*(%s)\s*(?:(?:\bIS\s+(?:::|TYPED)\s*)|::\s*)(.+?)\s*$`, graphTypeIdentifier))
-	graphTypeRequireRE         = regexp.MustCompile(fmt.Sprintf(`(?is)\bREQUIRE\s+\(?\s*%s\.(%s(?:\s*,\s*%s\.%s)*)\s*\)?\s+IS\s+(?:NODE\s+|REL(?:ATIONSHIP)?\s+)?(KEY|UNIQUE)(?:\s+OPTIONS\s*(\{(?:[^{}]|\{[^{}]*\})*\}|\$[\p{L}_][\p{L}\p{N}_]*|\[.*\]))?`, graphTypeIdentifier, graphTypeIdentifier, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeConstraintRE      = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*CONSTRAINT(?:\s+%s)?\s+FOR\s+(.+?)\s+REQUIRE\s+(.+?)\s*$`, graphTypeIdentifier))
-	graphTypeDropConstraintRE  = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*CONSTRAINT\s+(%s)\s*$`, graphTypeIdentifier))
-	graphTypeConstraintIdentRE = regexp.MustCompile(fmt.Sprintf(`(?is)^\s*CONSTRAINT\s+(%s)(?:\s|$)`, graphTypeIdentifier))
-	graphTypePropertyAliasRE   = regexp.MustCompile(fmt.Sprintf(`(?is)(%s)\s*\.\s*(%s)`, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeBareIdentifierRE  = regexp.MustCompile(fmt.Sprintf(`(?is)^%s$`, graphTypeIdentifier))
-	graphTypeAliasPropertyRE   = regexp.MustCompile(fmt.Sprintf(`(?is)^%s\.(%s)$`, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeConstraintTypeRE  = regexp.MustCompile(fmt.Sprintf(`(?is)^(?:\(?\s*%s\.%s\s*\)?)\s*(?:(?:IS\s+(?:::|TYPED)\s*)|::\s*)(.+?)\s*$`, graphTypeIdentifier, graphTypeIdentifier))
-	graphTypeVectorTypeRE      = regexp.MustCompile(`^VECTOR<(INTEGER8|INTEGER16|INTEGER32|INTEGER64|INTEGER|FLOAT32|FLOAT64|FLOAT)(?: NOT NULL)?>\(([1-9][0-9]*)\)$`)
-	graphTypeVectorFunctionRE  = regexp.MustCompile(`^VECTOR\(\s*([1-9][0-9]*)\s*,\s*(INTEGER8|INT8|INTEGER16|INT16|INTEGER32|INT32|INTEGER64|INT64|INTEGER|FLOAT32|FLOAT64|FLOAT)\s*\)$`)
-	graphTypeStmtRE            = regexp.MustCompile(`(?is)^\s*ALTER\s+CURRENT\s+GRAPH\s+TYPE\s+(SET|ADD|ALTER|DROP)\s*\{(.*)\}\s*;?\s*$`)
-	graphTypeCypherPrefixRE    = regexp.MustCompile(`(?is)^\s*CYPHER\s+(5|25)(?:\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*[A-Za-z0-9_.-]+)*\s+`)
-	graphTypeExplainPrefixRE   = regexp.MustCompile(`(?is)^\s*(EXPLAIN|PROFILE)\s+`)
-	graphTypeRequirementsRE    = regexp.MustCompile(`(?is)\s+REQUIRE\s+`)
-	graphTypeOptionsRE         = regexp.MustCompile(`(?is)\s+OPTIONS\s*(\{.*\}|\$[\p{L}_][\p{L}\p{N}_]*|\[.*\])\s*$`)
-	graphTypeNotNullBangRE     = regexp.MustCompile(`!(\s*>|$)`)
-	graphTypeTypeSynonyms      = []struct {
+	graphTypeIdentifier       = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[\p{L}_][\p{L}\p{N}\p{M}\p{Pc}]*)`
+	graphTypeBareIdentifierRE = regexp.MustCompile(fmt.Sprintf(`(?is)^%s$`, graphTypeIdentifier))
+	graphTypeVectorTypeRE     = regexp.MustCompile(`^VECTOR<(INTEGER8|INTEGER16|INTEGER32|INTEGER64|INTEGER|FLOAT32|FLOAT64|FLOAT)(?: NOT NULL)?>\(([1-9][0-9]*)\)$`)
+	graphTypeVectorFunctionRE = regexp.MustCompile(`^VECTOR\(\s*([1-9][0-9]*)\s*,\s*(INTEGER8|INT8|INTEGER16|INT16|INTEGER32|INT32|INTEGER64|INT64|INTEGER|FLOAT32|FLOAT64|FLOAT)\s*\)$`)
+	graphTypeNotNullBangRE    = regexp.MustCompile(`!(\s*>|$)`)
+	graphTypeTypeSynonyms     = []struct {
 		pattern *regexp.Regexp
 		name    string
 	}{
@@ -340,8 +299,29 @@ func loadGraphTypeFrom(store schemaStore) (graphTypeCatalog, error) {
 	if err := json.Unmarshal(b, &catalog); err != nil {
 		return graphTypeCatalog{}, fmt.Errorf("load graph type: %w", err)
 	}
-	catalog = normalizeGraphType(catalog)
-	return catalog, nil
+	return normalizeGraphType(catalog.withoutInlineConstraints()), nil
+}
+
+func (c graphTypeCatalog) withoutInlineConstraints() graphTypeCatalog {
+	move := func(entity string, elements []graphTypeElement) {
+		for _, element := range elements {
+			for i, property := range element.Properties {
+				if !property.Key && !property.Unique {
+					continue
+				}
+				c.Constraints = append(c.Constraints, graphTypeConstraint{
+					EntityType: entity, Element: element.Name, Properties: []string{property.Name}, Key: property.Key, Unique: property.Unique,
+				})
+				if property.Key {
+					element.Properties[i].Required = false // it was set for the key
+				}
+				element.Properties[i].Key, element.Properties[i].Unique = false, false
+			}
+		}
+	}
+	move("NODE", c.Nodes)
+	move("RELATIONSHIP", c.Relationships)
+	return c
 }
 
 func persistGraphTypeTo(store schemaStore, catalog graphTypeCatalog) error {
@@ -353,10 +333,8 @@ func persistGraphTypeTo(store schemaStore, catalog graphTypeCatalog) error {
 }
 
 func normalizeGraphType(c graphTypeCatalog) graphTypeCatalog {
-	c.Specification = strings.TrimSpace(c.Specification)
 	for i := range c.Nodes {
 		c.Nodes[i].Name = strings.TrimSpace(c.Nodes[i].Name)
-		c.Nodes[i].Alias = strings.TrimSpace(c.Nodes[i].Alias)
 		c.Nodes[i].ImpliedLabels = normalizeNames(c.Nodes[i].ImpliedLabels)
 		for j := range c.Nodes[i].Properties {
 			c.Nodes[i].Properties[j].Name = strings.TrimSpace(c.Nodes[i].Properties[j].Name)
@@ -365,7 +343,6 @@ func normalizeGraphType(c graphTypeCatalog) graphTypeCatalog {
 	}
 	for i := range c.Relationships {
 		c.Relationships[i].Name = strings.TrimSpace(c.Relationships[i].Name)
-		c.Relationships[i].Alias = strings.TrimSpace(c.Relationships[i].Alias)
 		c.Relationships[i].SourceLabels = normalizeNames(c.Relationships[i].SourceLabels)
 		c.Relationships[i].TargetLabels = normalizeNames(c.Relationships[i].TargetLabels)
 		for j := range c.Relationships[i].Properties {
@@ -551,166 +528,6 @@ func graphTypeTypeLess(left, right string) bool {
 	return left < right
 }
 
-func parseGraphTypeSpecification(spec string, queryParams ...cypher.Params) (graphTypeCatalog, error) {
-	var err error
-	spec, err = stripGraphTypeComments(spec)
-	if err != nil {
-		return graphTypeCatalog{}, err
-	}
-	c := graphTypeCatalog{Specification: strings.TrimSpace(spec)}
-	var params cypher.Params
-	if len(queryParams) > 0 {
-		params = queryParams[0]
-	}
-	spec = strings.TrimSpace(spec)
-	// Remove only the declaration's outer brace pair. strings.Trim would also
-	// strip the closing brace from a trailing OPTIONS map, corrupting its value.
-	if len(spec) >= 2 && spec[0] == '{' && spec[len(spec)-1] == '}' {
-		spec = strings.TrimSpace(spec[1 : len(spec)-1])
-	}
-	if spec == "" {
-		return normalizeGraphType(c), nil
-	}
-	parts := splitGraphTypeItems(spec)
-	if strings.HasSuffix(spec, ",") {
-		parts = append(parts, "")
-	}
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			return graphTypeCatalog{}, fmt.Errorf("invalid graph type declaration: empty element")
-		}
-		if constraint, err := parseGraphTypeConstraint(part, params); err != nil {
-			return graphTypeCatalog{}, err
-		} else if constraint != nil {
-			c.Constraints = append(c.Constraints, *constraint)
-			continue
-		}
-		if graphTypeRelPatternRE.MatchString(part) {
-			if element, ok := parseGraphTypeRelationship(part); ok {
-				if err := validateGraphTypeElementContent("RELATIONSHIP", element); err != nil {
-					return graphTypeCatalog{}, err
-				}
-				c.Relationships = appendGraphTypeElement(c.Relationships, element)
-				if err := appendElementRequirements(&c, "RELATIONSHIP", element.Name, part, params); err != nil {
-					return graphTypeCatalog{}, err
-				}
-			} else {
-				return graphTypeCatalog{}, fmt.Errorf("invalid graph type relationship declaration %q", part)
-			}
-			continue
-		}
-		if element, ok := parseGraphTypeNode(part); ok {
-			if !graphTypeNodeHasImplication(part) {
-				return graphTypeCatalog{}, fmt.Errorf("invalid graph type declaration %q", part)
-			}
-			if err := validateGraphTypeElementContent("NODE", element); err != nil {
-				return graphTypeCatalog{}, err
-			}
-			c.Nodes = appendGraphTypeElement(c.Nodes, element)
-			if err := appendElementRequirements(&c, "NODE", element.Name, part, params); err != nil {
-				return graphTypeCatalog{}, err
-			}
-		} else {
-			return graphTypeCatalog{}, fmt.Errorf("invalid graph type declaration %q", part)
-		}
-	}
-	if err := resolveGraphTypeEndpointAliases(&c); err != nil {
-		return graphTypeCatalog{}, err
-	}
-	if err := validateGraphTypePropertyTypes(c); err != nil {
-		return graphTypeCatalog{}, err
-	}
-	return normalizeGraphType(c), nil
-}
-
-// validateGraphTypeElementContent enforces the minimum structural content
-// required for a node or relationship element type. Endpoint aliases count as
-// typed relationship endpoints and are resolved against node declarations
-// after all elements have been parsed.
-func validateGraphTypeElementContent(entityType string, element graphTypeElement) error {
-	switch strings.ToUpper(entityType) {
-	case "NODE":
-		if len(element.ImpliedLabels) == 0 && len(element.Properties) == 0 {
-			return fmt.Errorf("node element type requires an implied label or property declaration")
-		}
-	case "RELATIONSHIP":
-		if len(element.SourceLabels) == 0 && element.SourceAlias == "" &&
-			len(element.TargetLabels) == 0 && element.TargetAlias == "" && len(element.Properties) == 0 {
-			return fmt.Errorf("relationship element type requires a typed endpoint or property declaration")
-		}
-	default:
-		return fmt.Errorf("unknown graph type element entity %q", entityType)
-	}
-	return nil
-}
-
-// GraphTypeRequiresDropConstraint reports whether an ALTER CURRENT GRAPH TYPE
-// SET or ALTER operation removes or replaces an existing graph-type
-// constraint. Neo4j requires CREATE CONSTRAINT for new constraints and
-// DROP CONSTRAINT only when the requested schema removes/replaces existing
-// constraints; replacing an empty/current subset with additional types does
-// not itself require DROP CONSTRAINT.
-func (d *DB) GraphTypeRequiresDropConstraint(query string, queryParams ...cypher.Params) (bool, error) {
-	originalQuery := query
-	var err error
-	query, err = stripGraphTypeComments(query)
-	if err != nil {
-		return false, err
-	}
-	statement := graphTypeStmtRE.FindStringSubmatch(query)
-	if statement == nil {
-		return false, fmt.Errorf("invalid ALTER CURRENT GRAPH TYPE statement")
-	}
-	action := strings.ToUpper(statement[1])
-	if action == "DROP" {
-		return true, nil
-	}
-	if action != "SET" && action != "ALTER" {
-		return false, nil
-	}
-	requested, err := parseGraphTypeSpecification(statement[2], queryParams...)
-	if err != nil {
-		return false, graphTypeSyntaxErrorWithPosition(originalQuery, err)
-	}
-	if err := validateGraphTypeDeclarations(requested); err != nil {
-		return false, err
-	}
-	d.constraintsMu.RLock()
-	defer d.constraintsMu.RUnlock()
-	current := cloneGraphType(d.graphType)
-	target := current
-	if action == "SET" {
-		target = requested
-		if len(d.constraints) != 0 {
-			// SET replaces the entire graph type and clears ordinary schema
-			// constraints from the shared constraint catalog as well.
-			return true, nil
-		}
-	} else {
-		target = cloneGraphType(current)
-		for _, element := range requested.Nodes {
-			for index := range target.Nodes {
-				if target.Nodes[index].Name == element.Name {
-					target.Nodes[index] = preserveGraphTypeUniqueness(target.Nodes[index], element)
-					target.Constraints = removeAlterableConstraintsForElement(target.Constraints, "NODE", element.Name)
-					break
-				}
-			}
-		}
-		for _, element := range requested.Relationships {
-			for index := range target.Relationships {
-				if target.Relationships[index].Name == element.Name {
-					target.Relationships[index] = preserveGraphTypeUniqueness(target.Relationships[index], element)
-					target.Constraints = removeAlterableConstraintsForElement(target.Constraints, "RELATIONSHIP", element.Name)
-					break
-				}
-			}
-		}
-	}
-	return graphTypeConstraintsRemoved(current, target), nil
-}
-
 func graphTypeConstraintsRemoved(current, target graphTypeCatalog) bool {
 	requested := graphTypeConstraintRows(target)
 	for _, existing := range graphTypeConstraintRows(current) {
@@ -735,301 +552,12 @@ func graphTypeConstraintsRemoved(current, target graphTypeCatalog) bool {
 	return false
 }
 
-// GraphTypeRequiresNameManagement reports whether an ALTER CURRENT GRAPH TYPE
-// SET, ADD, or ALTER statement introduces a label, relationship type, or
-// property token that is not already present in this database. DROP never
-// creates names. Parse errors fail closed by returning an error to callers.
-func (d *DB) GraphTypeRequiresNameManagement(query string, queryParams ...cypher.Params) (bool, error) {
-	originalQuery := query
-	var err error
-	query, err = stripGraphTypeComments(query)
-	if err != nil {
-		return false, err
-	}
-	statement := graphTypeStmtRE.FindStringSubmatch(query)
-	if statement == nil {
-		return false, fmt.Errorf("invalid ALTER CURRENT GRAPH TYPE statement")
-	}
-	if strings.EqualFold(statement[1], "DROP") {
-		return false, nil
-	}
-	requested, err := parseGraphTypeSpecification(statement[2], queryParams...)
-	if err != nil {
-		return false, graphTypeSyntaxErrorWithPosition(originalQuery, err)
-	}
-	if err := validateGraphTypeDeclarations(requested); err != nil {
-		return false, err
-	}
-
-	labels, relationshipTypes, properties := d.SchemaTokens()
-	knownLabels := stringSet(labels)
-	knownTypes := stringSet(relationshipTypes)
-	knownProperties := stringSet(properties)
-	d.constraintsMu.RLock()
-	defer d.constraintsMu.RUnlock()
-	addElementNames := func(element graphTypeElement, relationship bool) {
-		if relationship {
-			knownTypes[element.Name] = true
-			for _, label := range append(append([]string(nil), element.SourceLabels...), element.TargetLabels...) {
-				knownLabels[label] = true
-			}
-		} else {
-			knownLabels[element.Name] = true
-			for _, label := range element.ImpliedLabels {
-				knownLabels[label] = true
-			}
-		}
-		for _, property := range element.Properties {
-			knownProperties[property.Name] = true
-		}
-	}
-	for _, element := range d.graphType.Nodes {
-		addElementNames(element, false)
-	}
-	for _, element := range d.graphType.Relationships {
-		addElementNames(element, true)
-	}
-	for _, constraint := range d.constraints {
-		if strings.EqualFold(constraint.EntityType, "RELATIONSHIP") {
-			knownTypes[constraint.Label] = true
-		} else {
-			knownLabels[constraint.Label] = true
-		}
-		for _, property := range append(append([]string(nil), constraint.Properties...), constraint.Property) {
-			if property != "" {
-				knownProperties[property] = true
-			}
-		}
-	}
-	for _, index := range d.indexes {
-		if index.RelationshipType != "" {
-			knownTypes[index.RelationshipType] = true
-		} else if index.Label != "" {
-			knownLabels[index.Label] = true
-		}
-		for _, property := range append(append([]string(nil), index.Properties...), index.Property) {
-			if property != "" {
-				knownProperties[property] = true
-			}
-		}
-	}
-	for _, index := range d.fulltext {
-		for _, label := range index.Labels {
-			knownLabels[label] = true
-		}
-		for _, relationshipType := range index.RelationshipTypes {
-			knownTypes[relationshipType] = true
-		}
-		for _, property := range index.Properties {
-			knownProperties[property] = true
-		}
-	}
-	for _, index := range d.vector {
-		for _, label := range index.Labels {
-			if label != "" {
-				knownLabels[label] = true
-			}
-		}
-		if index.Label != "" {
-			knownLabels[index.Label] = true
-		}
-		for _, relationshipType := range index.RelationshipTypes {
-			knownTypes[relationshipType] = true
-		}
-		if index.Property != "" {
-			knownProperties[index.Property] = true
-		}
-	}
-
-	for _, element := range requested.Nodes {
-		if !knownLabels[element.Name] {
-			return true, nil
-		}
-		for _, label := range element.ImpliedLabels {
-			if !knownLabels[label] {
-				return true, nil
-			}
-		}
-		for _, property := range element.Properties {
-			if !knownProperties[property.Name] {
-				return true, nil
-			}
-		}
-	}
-	for _, element := range requested.Relationships {
-		if !knownTypes[element.Name] {
-			return true, nil
-		}
-		for _, label := range append(append([]string(nil), element.SourceLabels...), element.TargetLabels...) {
-			if !knownLabels[label] {
-				return true, nil
-			}
-		}
-		for _, property := range element.Properties {
-			if !knownProperties[property.Name] {
-				return true, nil
-			}
-		}
-	}
-	for _, constraint := range requested.Constraints {
-		if strings.EqualFold(constraint.EntityType, "RELATIONSHIP") {
-			if !knownTypes[constraint.Element] {
-				return true, nil
-			}
-		} else if !knownLabels[constraint.Element] {
-			return true, nil
-		}
-		for _, property := range constraint.Properties {
-			if !knownProperties[property] {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
 func stringSet(values []string) map[string]bool {
 	result := make(map[string]bool, len(values))
 	for _, value := range values {
 		result[value] = true
 	}
 	return result
-}
-
-func validateGraphTypePropertyTypes(c graphTypeCatalog) error {
-	for _, elements := range [][]graphTypeElement{c.Nodes, c.Relationships} {
-		for _, element := range elements {
-			for _, property := range element.Properties {
-				if !validGraphTypeType(property.Type) {
-					return fmt.Errorf("unsupported graph type property type %q", property.Type)
-				}
-				if graphTypeTypeIncludesAny(property.Type) && !property.Required && !property.Key {
-					return fmt.Errorf("graph type property %q uses ANY and must be NOT NULL", property.Name)
-				}
-			}
-		}
-	}
-	for _, constraint := range c.Constraints {
-		if constraint.Type != "" && !validGraphTypeType(constraint.Type) {
-			return fmt.Errorf("unsupported graph type constraint type %q", constraint.Type)
-		}
-		if graphTypeTypeIncludesAny(constraint.Type) {
-			return fmt.Errorf("graph type property type constraints do not support ANY for %q", constraint.Element)
-		}
-	}
-	return nil
-}
-
-// graphTypeSyntaxErrorWithPosition upgrades the local semantic validator's
-// unknown-type diagnostic to the parser-shaped error Neo4j emits for an
-// unrecognized graph-type property type. Keep the token list in parser order:
-// clients and the direct-Bolt compatibility corpus observe this message.
-func graphTypeSyntaxErrorWithPosition(source string, err error) error {
-	if err == nil {
-		return nil
-	}
-	match := regexp.MustCompile(`unsupported graph type (?:property|constraint) type "([^"]+)"`).FindStringSubmatch(err.Error())
-	if match != nil {
-		token := match[1]
-		start := strings.Index(strings.ToUpper(source), strings.ToUpper(token))
-		if start >= 0 {
-			if strings.HasPrefix(strings.ToUpper(token), "LIST<") && strings.HasSuffix(token, ">") {
-				innerType := strings.TrimSpace(token[len("LIST<") : len(token)-1])
-				if !strings.HasSuffix(strings.ToUpper(innerType), " NOT NULL") {
-					return graphTypeNullableListSyntaxError(source, start, token)
-				}
-			}
-			expectedTypes := []string{
-				"ANY", "ARRAY", "BOOL", "BOOLEAN", "DATE", "DURATION", "EDGE", "FLOAT", "FLOAT64", "INT", "INT64", "INTEGER", "INTEGER64", "LIST", "LOCAL", "MAP", "NODE", "NOTHING", "NULL", "PATH", "PATHS", "POINT", "RELATIONSHIP", "SIGNED", "STRING", "TIME", "TIMESTAMP", "UUID", "PROPERTY VALUE", "VARCHAR", "VECTOR", "VERTEX", "ZONED",
-			}
-			quotedTypes := make([]string, len(expectedTypes))
-			for index, typ := range expectedTypes {
-				quotedTypes[index] = "'" + typ + "'"
-			}
-			expected := strings.Join(quotedTypes[:len(quotedTypes)-1], ", ") + " or " + quotedTypes[len(quotedTypes)-1]
-			return graphTypeExpectedSyntaxErrorWithTokenLength(source, start, len(token), expected)
-		}
-	}
-	invalidDeclaration := regexp.MustCompile(`invalid graph type (?:relationship )?declaration ("(?:[^"\\]|\\.)*")`).FindStringSubmatch(err.Error())
-	if invalidDeclaration != nil {
-		declaration, unquoteErr := strconv.Unquote(invalidDeclaration[1])
-		if unquoteErr == nil {
-			declarationStart := strings.Index(source, declaration)
-			if declarationStart >= 0 {
-				isRelationship := strings.Contains(strings.ToLower(err.Error()), "relationship declaration")
-				if isRelationship {
-					if propertyMap := strings.Index(declaration, "{"); propertyMap >= 0 {
-						return graphTypeExpectedSyntaxError(source, declarationStart+propertyMap, "'=' or 'IMPLIES'")
-					}
-					if relationshipEnd := strings.Index(declaration, "]"); relationshipEnd >= 0 {
-						return graphTypeExpectedSyntaxError(source, declarationStart+relationshipEnd, "'=' or 'IMPLIES'")
-					}
-				} else {
-					if propertyMap := strings.Index(declaration, "{"); propertyMap >= 0 {
-						return graphTypeExpectedSyntaxError(source, declarationStart+propertyMap, "')', '=' or 'IMPLIES'")
-					}
-					if declarationEnd := strings.Index(source[declarationStart+len(declaration):], "}"); declarationEnd >= 0 {
-						return graphTypeExpectedSyntaxError(source, declarationStart+len(declaration)+declarationEnd, "'-'")
-					}
-				}
-			}
-		}
-	}
-	return err
-}
-
-func graphTypeNullableListSyntaxError(source string, offset int, propertyType string) error {
-	if offset < 0 || offset >= len(source) {
-		return fmt.Errorf("invalid graph type syntax error offset %d", offset)
-	}
-	line := strings.Count(source[:offset], "\n") + 1
-	lineStart := strings.LastIndex(source[:offset], "\n") + 1
-	lineEnd := len(source)
-	if nextLine := strings.IndexByte(source[offset:], '\n'); nextLine >= 0 {
-		lineEnd = offset + nextLine
-	}
-	column := offset - lineStart + 1
-	lineText := source[lineStart:lineEnd]
-	message := fmt.Sprintf("Failed to create graph type constraint: Invalid property type `%s`. Lists cannot have nullable inner types. (line %d, column %d (offset: %d))\n\"%s\"\n%s^",
-		propertyType, line, column, offset, lineText, strings.Repeat(" ", column))
-	return fmt.Errorf("%s", message)
-}
-
-func graphTypeExpectedSyntaxError(source string, offset int, expected string) error {
-	return graphTypeExpectedSyntaxErrorWithTokenLength(source, offset, 1, expected)
-}
-
-func graphTypeExpectedSyntaxErrorWithTokenLength(source string, offset, tokenLength int, expected string) error {
-	start := offset
-	if start < 0 || start >= len(source) {
-		return fmt.Errorf("invalid graph type syntax error offset %d", offset)
-	}
-	end := min(len(source), start+tokenLength)
-	line := strings.Count(source[:start], "\n") + 1
-	lineStart := strings.LastIndex(source[:start], "\n") + 1
-	lineEnd := len(source)
-	if nextLine := strings.IndexByte(source[start:], '\n'); nextLine >= 0 {
-		lineEnd = start + nextLine
-	}
-	column := start - lineStart + 1
-	lineText := source[lineStart:lineEnd]
-	message := fmt.Sprintf("Invalid input '%s': expected %s (line %d, column %d (offset: %d))\n\"%s\"\n%s^",
-		source[start:end], expected, line, column, start, lineText, strings.Repeat(" ", column))
-	return fmt.Errorf("%s", message)
-}
-
-func graphTypeTypeIncludesAny(typ string) bool {
-	typ = normalizeGraphTypeName(typ)
-	typ = strings.TrimSpace(strings.TrimSuffix(typ, " NOT NULL"))
-	if typ == "ANY" {
-		return true
-	}
-	for _, alternative := range splitGraphTypeUnion(typ) {
-		if alternative != typ && graphTypeTypeIncludesAny(alternative) {
-			return true
-		}
-	}
-	return false
 }
 
 // graphTypeTypeIsNonNull returns true only when a scalar type or every member
@@ -1047,1347 +575,6 @@ func graphTypeTypeIsNonNull(typ string) bool {
 		return true
 	}
 	return strings.HasSuffix(strings.TrimSpace(typ), " NOT NULL")
-}
-
-func validateGraphTypeDeclarations(c graphTypeCatalog) error {
-	for _, element := range c.Nodes {
-		if len(element.ImpliedLabels) == 0 && len(element.Properties) == 0 {
-			return fmt.Errorf("node graph type :%s requires implied labels or a property map", element.Name)
-		}
-	}
-	for _, element := range c.Relationships {
-		if len(element.SourceLabels) == 0 && len(element.TargetLabels) == 0 && len(element.Properties) == 0 {
-			return fmt.Errorf("relationship graph type :%s requires a typed endpoint or a property map", element.Name)
-		}
-	}
-	return nil
-}
-
-func validGraphTypeType(typ string) bool {
-	typ = normalizeGraphTypeName(typ)
-	if typ == "" {
-		return false
-	}
-	if alternatives := splitGraphTypeUnion(typ); len(alternatives) > 1 {
-		nonNull := strings.HasSuffix(strings.TrimSpace(alternatives[0]), " NOT NULL")
-		for _, alternative := range alternatives {
-			if strings.HasSuffix(strings.TrimSpace(alternative), " NOT NULL") != nonNull {
-				return false
-			}
-			if !validGraphTypeType(alternative) {
-				return false
-			}
-		}
-		return true
-	}
-	typ = strings.TrimSpace(strings.TrimSuffix(typ, " NOT NULL"))
-	if strings.HasPrefix(typ, "LIST<") && strings.HasSuffix(typ, ">") {
-		itemType := strings.TrimSpace(typ[len("LIST<") : len(typ)-1])
-		alternatives := splitGraphTypeUnion(itemType)
-		if len(alternatives) == 0 {
-			alternatives = []string{itemType}
-		}
-		for _, alternative := range alternatives {
-			if !strings.HasSuffix(alternative, " NOT NULL") {
-				return false
-			}
-			item := strings.TrimSpace(strings.TrimSuffix(alternative, " NOT NULL"))
-			switch item {
-			case "BOOLEAN", "STRING", "INTEGER", "FLOAT", "DATE", "LOCAL TIME", "ZONED TIME", "LOCAL DATETIME", "ZONED DATETIME", "DURATION", "POINT", "UUID":
-			default:
-				return false
-			}
-		}
-		return true
-	}
-	if strings.HasPrefix(typ, "VECTOR<") {
-		match := graphTypeVectorTypeRE.FindStringSubmatch(typ)
-		if match == nil {
-			return false
-		}
-		dimension := 0
-		if _, err := fmt.Sscanf(match[2], "%d", &dimension); err != nil {
-			return false
-		}
-		return dimension > 0 && dimension <= 4096
-	}
-	switch typ {
-	case "BOOLEAN", "STRING", "INTEGER", "FLOAT", "DATE", "LOCAL TIME", "ZONED TIME", "LOCAL DATETIME", "ZONED DATETIME", "DURATION", "POINT", "UUID", "ANY":
-		return true
-	default:
-		return false
-	}
-}
-
-func splitGraphTypeItems(spec string) []string {
-	var parts []string
-	start, parens, braces, brackets := 0, 0, 0, 0
-	quote := rune(0)
-	escapedBacktick := false
-	for i, r := range spec {
-		if quote != 0 {
-			if escapedBacktick {
-				escapedBacktick = false
-				continue
-			}
-			if quote == '`' && r == '`' && i+1 < len(spec) && spec[i+1] == '`' {
-				escapedBacktick = true
-				continue
-			}
-			if r == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch r {
-		case '\'', '"', '`':
-			quote = r
-		case '(':
-			parens++
-		case ')':
-			parens--
-		case '{':
-			braces++
-		case '}':
-			braces--
-		case '[':
-			brackets++
-		case ']':
-			brackets--
-		case ',':
-			if parens == 0 && braces == 0 && brackets == 0 {
-				parts = append(parts, strings.TrimSpace(spec[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	if start < len(spec) {
-		parts = append(parts, strings.TrimSpace(spec[start:]))
-	}
-	return parts
-}
-
-func parseGraphTypeNode(part string) (graphTypeElement, bool) {
-	part = stripGraphTypeRequirements(part)
-	m := graphTypeNodeRE.FindStringSubmatch(part)
-	if m == nil || strings.TrimSpace(m[3]) != "" {
-		return graphTypeElement{}, false
-	}
-	properties, valid := parseGraphTypeProperties(m[2], "NODE")
-	if !valid {
-		return graphTypeElement{}, false
-	}
-	element := graphTypeElement{Name: normalizeGraphTypeIdentifier(m[1]), Properties: properties}
-	if alias := graphTypeNodeAliasRE.FindStringSubmatch(part); alias != nil {
-		element.Alias = normalizeGraphTypeIdentifier(alias[1])
-	}
-	if remainder := impliedTypeRemainder(m[2]); remainder != "" {
-		if brace := firstUnquotedGraphTypeByte(remainder, '{'); brace >= 0 {
-			remainder = remainder[:brace]
-		}
-		labels, valid := parseGraphTypeImpliedLabels(remainder)
-		if !valid {
-			return graphTypeElement{}, false
-		}
-		element.ImpliedLabels = appendUniqueNames(element.ImpliedLabels, labels...)
-	}
-	return element, true
-}
-
-// graphTypeNodeHasImplication validates the required connector after the
-// identifying label for top-level node element declarations. Endpoint node
-// patterns in relationship declarations intentionally use parseGraphTypeNode
-// without this requirement: Neo4j's relationship grammar uses those patterns
-// as label references rather than complete node element declarations.
-func graphTypeNodeHasImplication(part string) bool {
-	part = stripGraphTypeRequirements(part)
-	match := graphTypeNodeRE.FindStringSubmatch(part)
-	if match == nil {
-		return false
-	}
-	index, _ := graphTypeImplicationOffset(match[2])
-	return index >= 0
-}
-
-func parseGraphTypeImpliedLabels(source string) ([]string, bool) {
-	source = strings.TrimSpace(source)
-	if source == "" {
-		return nil, true
-	}
-	parts := splitGraphTypeImpliedLabels(source)
-	labels := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		// The graph-type grammar permits each implied label to be introduced
-		// independently with either `IS` or `:` (for example,
-		// `=> IS Resident&:Employee`). Normalize those spelling variants,
-		// but do not silently discard an empty or malformed list member.
-		if len(part) >= 2 && strings.EqualFold(part[:2], "IS") && (len(part) == 2 || isGraphTypeWhitespace(part[2])) {
-			part = strings.TrimSpace(part[2:])
-		}
-		if strings.HasPrefix(part, ":") {
-			part = strings.TrimSpace(part[1:])
-		}
-		if part == "" || !graphTypeBareIdentifierRE.MatchString(part) {
-			return nil, false
-		}
-		labels = append(labels, normalizeGraphTypeIdentifier(part))
-	}
-	return labels, true
-}
-
-func isGraphTypeWhitespace(char byte) bool {
-	switch char {
-	case ' ', '\t', '\n', '\r':
-		return true
-	default:
-		return false
-	}
-}
-
-// splitGraphTypeImpliedLabels splits the `&`-joined implied-label list while
-// preserving ampersands inside escaped backtick identifiers.
-func splitGraphTypeImpliedLabels(source string) []string {
-	var labels []string
-	start := 0
-	quoted := false
-	for index := 0; index < len(source); index++ {
-		if source[index] == '`' {
-			if quoted && index+1 < len(source) && source[index+1] == '`' {
-				index++
-				continue
-			}
-			quoted = !quoted
-			continue
-		}
-		if source[index] == '&' && !quoted {
-			labels = append(labels, strings.TrimSpace(source[start:index]))
-			start = index + 1
-		}
-	}
-	labels = append(labels, strings.TrimSpace(source[start:]))
-	return labels
-}
-
-func parseGraphTypeRelationship(part string) (graphTypeElement, bool) {
-	declaration := stripGraphTypeRequirements(part)
-	m := graphTypeRelRE.FindStringSubmatch(declaration)
-	if m == nil {
-		return graphTypeElement{}, false
-	}
-	implicationIndex, _ := graphTypeImplicationOffset(m[2])
-	if implicationIndex < 0 {
-		return graphTypeElement{}, false
-	}
-	properties, valid := parseGraphTypeProperties(m[2], "RELATIONSHIP")
-	if !valid {
-		return graphTypeElement{}, false
-	}
-	element := graphTypeElement{Name: normalizeGraphTypeIdentifier(m[1]), Properties: properties}
-	if alias := graphTypeRelAliasRE.FindStringSubmatch(declaration); alias != nil {
-		element.Alias = normalizeGraphTypeIdentifier(alias[1])
-	}
-	if remainder := impliedTypeRemainder(m[2]); remainder != "" {
-		element.Properties, valid = parseGraphTypeProperties(remainder, "RELATIONSHIP")
-		if !valid {
-			return graphTypeElement{}, false
-		}
-	}
-	if indexes := graphTypeRelRE.FindStringIndex(declaration); indexes != nil {
-		sourceLabels, sourceAlias, sourceOK := parseGraphTypeNodeEndpoint(declaration[:indexes[0]])
-		target := strings.TrimSpace(declaration[indexes[1]:])
-		if !strings.HasPrefix(target, "->") {
-			return graphTypeElement{}, false
-		}
-		targetLabels, targetAlias, targetOK := parseGraphTypeNodeEndpoint(strings.TrimSpace(strings.TrimPrefix(target, "->")))
-		if !sourceOK || !targetOK {
-			return graphTypeElement{}, false
-		}
-		element.SourceLabels = sourceLabels
-		element.TargetLabels = targetLabels
-		element.SourceAlias = sourceAlias
-		element.TargetAlias = targetAlias
-	}
-	return element, true
-}
-
-func parseGraphTypeNodeEndpoint(pattern string) ([]string, string, bool) {
-	if element, ok := parseGraphTypeNode(pattern); ok {
-		return appendUniqueNames([]string{element.Name}, element.ImpliedLabels...), "", true
-	}
-	if alias := graphTypeBareNodeAliasRE.FindStringSubmatch(pattern); alias != nil {
-		return nil, normalizeGraphTypeIdentifier(alias[1]), true
-	}
-	return nil, "", graphTypeBareNodeRE.MatchString(pattern)
-}
-
-// resolveGraphTypeEndpointAliases expands relationship endpoint references
-// such as (person)-[:KNOWS]->(city) to the labels required by the referenced
-// node element types. Endpoint aliases are scoped to one graph type
-// specification and are resolved before the catalog is validated or stored.
-func resolveGraphTypeEndpointAliases(catalog *graphTypeCatalog) error {
-	aliases := make(map[string]graphTypeElement, len(catalog.Nodes))
-	seenAliases := make(map[string]bool, len(catalog.Nodes)+len(catalog.Relationships))
-	for _, node := range catalog.Nodes {
-		if node.Alias == "" {
-			continue
-		}
-		key := node.Alias
-		if seenAliases[key] {
-			return fmt.Errorf("graph type element alias %q is not unique", node.Alias)
-		}
-		seenAliases[key] = true
-		aliases[key] = node
-	}
-	for index := range catalog.Relationships {
-		relationship := &catalog.Relationships[index]
-		if relationship.Alias != "" {
-			key := relationship.Alias
-			if seenAliases[key] {
-				return fmt.Errorf("graph type element alias %q is not unique", relationship.Alias)
-			}
-			seenAliases[key] = true
-		}
-		for _, endpoint := range []struct {
-			alias  string
-			labels *[]string
-			which  string
-		}{{relationship.SourceAlias, &relationship.SourceLabels, "source"}, {relationship.TargetAlias, &relationship.TargetLabels, "target"}} {
-			if endpoint.alias == "" {
-				continue
-			}
-			node, exists := aliases[endpoint.alias]
-			if !exists {
-				return fmt.Errorf("graph type relationship :%s %s endpoint references unknown node element alias %q", relationship.Name, endpoint.which, endpoint.alias)
-			}
-			*endpoint.labels = appendUniqueNames(*endpoint.labels, node.Name)
-			*endpoint.labels = appendUniqueNames(*endpoint.labels, node.ImpliedLabels...)
-		}
-		relationship.SourceAlias = ""
-		relationship.TargetAlias = ""
-	}
-	return nil
-}
-
-func stripGraphTypeRequirements(part string) string {
-	if index := graphTypeRequirementsRE.FindStringIndex(part); index != nil {
-		return strings.TrimSpace(part[:index[0]])
-	}
-	return part
-}
-
-func impliedTypeRemainder(body string) string {
-	index, width := graphTypeImplicationOffset(body)
-	if index < 0 {
-		return ""
-	}
-	return strings.TrimSpace(body[index+width:])
-}
-
-// graphTypeImplicationOffset finds an implication operator outside quoted
-// identifiers and property maps, so token-like text in a property name cannot
-// change the structure of a graph type declaration.
-func graphTypeImplicationOffset(source string) (int, int) {
-	quoted := false
-	propertyDepth := 0
-	for index := 0; index < len(source); index++ {
-		if source[index] == '`' {
-			if quoted && index+1 < len(source) && source[index+1] == '`' {
-				index++
-				continue
-			}
-			quoted = !quoted
-			continue
-		}
-		if quoted {
-			continue
-		}
-		switch source[index] {
-		case '{':
-			propertyDepth++
-			continue
-		case '}':
-			if propertyDepth > 0 {
-				propertyDepth--
-			}
-			continue
-		}
-		if propertyDepth != 0 {
-			continue
-		}
-		if source[index] == '=' && index+1 < len(source) && source[index+1] == '>' {
-			return index, 2
-		}
-		const keyword = "IMPLIES"
-		if index+len(keyword) <= len(source) && strings.EqualFold(source[index:index+len(keyword)], keyword) &&
-			(index == 0 || !isGraphTypeIdentifierByte(source[index-1])) &&
-			(index+len(keyword) == len(source) || !isGraphTypeIdentifierByte(source[index+len(keyword)])) {
-			return index, len(keyword)
-		}
-	}
-	return -1, 0
-}
-
-func isGraphTypeIdentifierByte(value byte) bool {
-	return value >= 0x80 || value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9' || value == '_'
-}
-
-func firstUnquotedGraphTypeByte(source string, target byte) int {
-	quoted := false
-	for index := 0; index < len(source); index++ {
-		if source[index] == '`' {
-			if quoted && index+1 < len(source) && source[index+1] == '`' {
-				index++
-				continue
-			}
-			quoted = !quoted
-			continue
-		}
-		if source[index] == target && !quoted {
-			return index
-		}
-	}
-	return -1
-}
-
-func parseGraphTypeConstraint(part string, queryParams ...cypher.Params) (*graphTypeConstraint, error) {
-	var params cypher.Params
-	if len(queryParams) > 0 {
-		params = queryParams[0]
-	}
-	m := graphTypeConstraintRE.FindStringSubmatch(part)
-	if m == nil {
-		return nil, nil
-	}
-	entityType, element := "NODE", ""
-	patternAlias := ""
-	if graphTypeRelPatternRE.MatchString(m[1]) {
-		entityType = "RELATIONSHIP"
-		rel := graphTypeRelRE.FindStringSubmatch(m[1])
-		if rel != nil {
-			element = normalizeGraphTypeIdentifier(rel[1])
-		}
-		if alias := graphTypeRelAliasRE.FindStringSubmatch(m[1]); alias != nil {
-			patternAlias = normalizeGraphTypeIdentifier(alias[1])
-		}
-	} else if node := graphTypeNodeRE.FindStringSubmatch(m[1]); node != nil {
-		element = normalizeGraphTypeIdentifier(node[1])
-		if alias := graphTypeNodeAliasRE.FindStringSubmatch(m[1]); alias != nil {
-			patternAlias = normalizeGraphTypeIdentifier(alias[1])
-		}
-	}
-	properties := []string{}
-	for _, prop := range graphTypePropertyAliasRE.FindAllStringSubmatch(m[2], -1) {
-		if patternAlias == "" || patternAlias != normalizeGraphTypeIdentifier(prop[1]) {
-			return nil, nil
-		}
-		properties = append(properties, normalizeGraphTypeIdentifier(prop[2]))
-	}
-	if element == "" || len(properties) == 0 {
-		return nil, nil
-	}
-	name := ""
-	if named := graphTypeConstraintIdentRE.FindStringSubmatch(part); named != nil && !strings.EqualFold(named[1], "FOR") {
-		name = normalizeGraphTypeIdentifier(named[1])
-	}
-	requirement := strings.TrimSpace(m[2])
-	upper := strings.ToUpper(requirement)
-	constraint := &graphTypeConstraint{Name: name, EntityType: entityType, Element: element, Properties: properties}
-	baseRequirement, options, err := parseGraphTypeOptionsSuffix(requirement, params)
-	if err != nil {
-		return nil, err
-	}
-	upper = strings.ToUpper(baseRequirement)
-	if graphTypeConstraintQualifierMismatch(upper, entityType) {
-		return nil, nil
-	}
-	constraint.Options = options
-	switch {
-	case strings.Contains(upper, " IS NODE KEY"), strings.Contains(upper, " IS REL KEY"), strings.Contains(upper, " IS RELATIONSHIP KEY"), strings.HasSuffix(upper, " IS KEY"):
-		constraint.Key, constraint.Required = true, true
-	case strings.Contains(upper, " IS NODE UNIQUE"), strings.Contains(upper, " IS REL UNIQUE"), strings.Contains(upper, " IS RELATIONSHIP UNIQUE"), strings.HasSuffix(upper, " IS UNIQUE"):
-		constraint.Unique = true
-	default:
-		if typed := graphTypeConstraintTypeRE.FindStringSubmatch(baseRequirement); typed != nil {
-			constraint.Type = normalizeGraphTypeName(typed[1])
-			if graphTypeTypeIsNonNull(constraint.Type) {
-				constraint.Required = true
-				if len(splitGraphTypeUnion(constraint.Type)) == 1 {
-					constraint.Type = strings.TrimSpace(strings.TrimSuffix(constraint.Type, " NOT NULL"))
-				}
-			}
-		} else if strings.HasSuffix(upper, " IS NOT NULL") || strings.HasSuffix(upper, " NOT NULL") {
-			constraint.Required = true
-		} else {
-			return nil, nil
-		}
-	}
-	return constraint, nil
-}
-
-func graphTypeConstraintQualifierMismatch(requirement, entityType string) bool {
-	for _, suffix := range []string{"IS NODE KEY", "IS NODE UNIQUE"} {
-		if strings.HasSuffix(requirement, suffix) {
-			return !strings.EqualFold(entityType, "NODE")
-		}
-	}
-	for _, suffix := range []string{"IS REL KEY", "IS RELATIONSHIP KEY", "IS REL UNIQUE", "IS RELATIONSHIP UNIQUE"} {
-		if strings.HasSuffix(requirement, suffix) {
-			return !strings.EqualFold(entityType, "RELATIONSHIP")
-		}
-	}
-	return false
-}
-
-func appendElementRequirements(c *graphTypeCatalog, entityType, element, part string, params cypher.Params) error {
-	for _, m := range graphTypeRequireRE.FindAllStringSubmatch(part, -1) {
-		alias := graphTypeDeclarationAlias(part, entityType)
-		if alias == "" {
-			return fmt.Errorf("graph type REQUIRE on %s :%s requires a declared element variable", strings.ToLower(entityType), element)
-		}
-		for _, reference := range graphTypeRequirementReferences(part) {
-			if alias != reference {
-				return fmt.Errorf("graph type REQUIRE variable %q does not match declared variable %q", reference, alias)
-			}
-		}
-		props := []string{}
-		for _, reference := range splitGraphTypeCommaList(m[1]) {
-			if property := graphTypeRequirementProperty(reference); property != "" {
-				props = append(props, property)
-			}
-		}
-		if len(props) != 0 {
-			var options map[string]any
-			if m[3] != "" {
-				_, parsed, err := parseGraphTypeOptionsSuffix(" OPTIONS "+m[3], params)
-				if err != nil {
-					return fmt.Errorf("graph type constraint options: %w", err)
-				}
-				options = parsed
-			}
-			c.Constraints = append(c.Constraints, graphTypeConstraint{
-				EntityType: entityType,
-				Element:    element,
-				Properties: props,
-				Key:        strings.EqualFold(m[2], "KEY"),
-				Unique:     strings.EqualFold(m[2], "UNIQUE"),
-				Options:    options,
-			})
-		}
-	}
-	return nil
-}
-
-func parseGraphTypeOptionsSuffix(source string, params cypher.Params) (string, map[string]any, error) {
-	match := graphTypeOptionsRE.FindStringSubmatchIndex(source)
-	if match == nil {
-		return strings.TrimSpace(source), nil, nil
-	}
-	optionExpr := strings.TrimSpace(source[match[2]:match[3]])
-	query, err := cypher.Parse("RETURN " + optionExpr)
-	if err != nil {
-		return "", nil, fmt.Errorf("invalid OPTIONS expression: %w", err)
-	}
-	result, err := cypher.ExecParams(graph.New(), query, params)
-	if err != nil {
-		return "", nil, fmt.Errorf("evaluate OPTIONS expression: %w", err)
-	}
-	if result == nil || len(result.Rows) != 1 || len(result.Rows[0]) != 1 {
-		return "", nil, fmt.Errorf("OPTIONS must evaluate to a map")
-	}
-	options, ok := result.Rows[0][0].(map[string]any)
-	if !ok || options == nil {
-		return "", nil, fmt.Errorf("OPTIONS must evaluate to a non-null map")
-	}
-	for key, value := range options {
-		switch strings.ToLower(key) {
-		case "indexprovider":
-			provider, ok := value.(string)
-			if !ok || !strings.EqualFold(provider, "range-1.0") {
-				return "", nil, fmt.Errorf("graph type constraints support only the range-1.0 index provider")
-			}
-			options[key] = "range-1.0"
-		case "indexconfig":
-			config, ok := value.(map[string]any)
-			if !ok || config == nil || len(config) != 0 {
-				return "", nil, fmt.Errorf("graph type range constraints support only an empty indexConfig map")
-			}
-		default:
-			return "", nil, fmt.Errorf("unsupported graph type constraint option %q", key)
-		}
-	}
-	return strings.TrimSpace(source[:match[0]]), options, nil
-}
-
-func graphTypeDeclarationAlias(part, entityType string) string {
-	var match []string
-	if strings.EqualFold(entityType, "RELATIONSHIP") {
-		match = graphTypeRelAliasRE.FindStringSubmatch(part)
-	} else {
-		match = graphTypeNodeAliasRE.FindStringSubmatch(part)
-	}
-	if len(match) < 2 {
-		return ""
-	}
-	return normalizeGraphTypeIdentifier(match[1])
-}
-
-func graphTypeRequirementReferences(part string) []string {
-	var references []string
-	for _, match := range graphTypePropertyAliasRE.FindAllStringSubmatch(part, -1) {
-		references = append(references, normalizeGraphTypeIdentifier(match[1]))
-	}
-	return references
-}
-
-func graphTypeRequirementProperty(reference string) string {
-	reference = strings.TrimSpace(reference)
-	// graphTypeRequireRE captures the first property without its variable, then
-	// captures each remaining property as alias.property. Prefer a full-string
-	// match so dots inside a quoted property cannot be mistaken for that alias
-	// separator.
-	if graphTypeBareIdentifierRE.MatchString(reference) {
-		return normalizeGraphTypeIdentifier(reference)
-	}
-	if property := graphTypeAliasPropertyRE.FindStringSubmatch(reference); property != nil {
-		return normalizeGraphTypeIdentifier(property[1])
-	}
-	return ""
-}
-
-func graphTypeRequirementPropertyName(reference string) string {
-	reference = strings.TrimSpace(reference)
-	separator := lastUnquotedGraphTypeByte(reference, '.')
-	if separator >= 0 {
-		reference = strings.TrimSpace(reference[separator+1:])
-	}
-	return normalizeGraphTypeIdentifier(reference)
-}
-
-func lastUnquotedGraphTypeByte(source string, target byte) int {
-	quoted := false
-	last := -1
-	for index := 0; index < len(source); index++ {
-		if source[index] == '`' {
-			if quoted && index+1 < len(source) && source[index+1] == '`' {
-				index++
-				continue
-			}
-			quoted = !quoted
-			continue
-		}
-		if source[index] == target && !quoted {
-			last = index
-		}
-	}
-	return last
-}
-
-func splitGraphTypeCommaList(source string) []string {
-	var parts []string
-	start := 0
-	quoted := false
-	for index := 0; index < len(source); index++ {
-		if source[index] == '`' {
-			if quoted && index+1 < len(source) && source[index+1] == '`' {
-				index++
-				continue
-			}
-			quoted = !quoted
-			continue
-		}
-		if source[index] == ',' && !quoted {
-			parts = append(parts, strings.TrimSpace(source[start:index]))
-			start = index + 1
-		}
-	}
-	parts = append(parts, strings.TrimSpace(source[start:]))
-	return parts
-}
-
-func appendGraphTypeElement(elements []graphTypeElement, element graphTypeElement) []graphTypeElement {
-	for i := range elements {
-		if elements[i].Name != element.Name {
-			continue
-		}
-		elements[i].ImpliedLabels = appendUniqueNames(elements[i].ImpliedLabels, element.ImpliedLabels...)
-		elements[i].SourceLabels = appendUniqueNames(elements[i].SourceLabels, element.SourceLabels...)
-		elements[i].TargetLabels = appendUniqueNames(elements[i].TargetLabels, element.TargetLabels...)
-		for _, property := range element.Properties {
-			found := false
-			for j := range elements[i].Properties {
-				if elements[i].Properties[j].Name == property.Name {
-					elements[i].Properties[j] = property
-					found = true
-					break
-				}
-			}
-			if !found {
-				elements[i].Properties = append(elements[i].Properties, property)
-			}
-		}
-		return elements
-	}
-	return append(elements, element)
-}
-
-func appendUniqueNames(names []string, values ...string) []string {
-	for _, value := range values {
-		found := false
-		for _, name := range names {
-			if name == value {
-				found = true
-				break
-			}
-		}
-		if !found && value != "" {
-			names = append(names, value)
-		}
-	}
-	return names
-}
-
-func parseGraphTypeProperties(body, entityType string) ([]graphTypeProperty, bool) {
-	open, close := strings.Index(body, "{"), strings.LastIndex(body, "}")
-	if open < 0 && close < 0 {
-		return nil, true
-	}
-	if open < 0 || close <= open || strings.TrimSpace(body[close+1:]) != "" {
-		return nil, false
-	}
-	body = body[open+1 : close]
-	var out []graphTypeProperty
-	seen := make(map[string]struct{})
-	for _, part := range splitGraphTypeItems(body) {
-		if strings.TrimSpace(part) == "" {
-			return nil, false
-		}
-		match := graphTypePropRE.FindStringSubmatch(part)
-		if match == nil {
-			return nil, false
-		}
-		name := normalizeGraphTypeIdentifier(match[1])
-		if _, duplicate := seen[name]; duplicate {
-			return nil, false
-		}
-		seen[name] = struct{}{}
-		typeName := strings.TrimSpace(match[2])
-		upper := strings.ToUpper(typeName)
-		property := graphTypeProperty{Name: name}
-		suffixes := []struct {
-			text                  string
-			key, unique, required bool
-		}{
-			{" IS KEY", true, false, true},
-			{" IS UNIQUE", false, true, false},
-			{" NOT NULL", false, false, true},
-			{"!", false, false, true},
-		}
-		if strings.EqualFold(entityType, "NODE") {
-			suffixes = append(suffixes, struct {
-				text                  string
-				key, unique, required bool
-			}{" IS NODE KEY", true, false, true}, struct {
-				text                  string
-				key, unique, required bool
-			}{" IS NODE UNIQUE", false, true, false})
-		} else {
-			suffixes = append(suffixes, struct {
-				text                  string
-				key, unique, required bool
-			}{" IS REL KEY", true, false, true}, struct {
-				text                  string
-				key, unique, required bool
-			}{" IS RELATIONSHIP KEY", true, false, true}, struct {
-				text                  string
-				key, unique, required bool
-			}{" IS REL UNIQUE", false, true, false}, struct {
-				text                  string
-				key, unique, required bool
-			}{" IS RELATIONSHIP UNIQUE", false, true, false})
-		}
-		for _, suffix := range suffixes {
-			if (suffix.text == " NOT NULL" || suffix.text == "!") && len(splitGraphTypeUnion(normalizeGraphTypeName(typeName))) > 1 {
-				continue // preserve per-member nullability on a closed union
-			}
-			if strings.HasSuffix(upper, suffix.text) {
-				typeName = strings.TrimSpace(typeName[:len(typeName)-len(suffix.text)])
-				property.Key, property.Unique, property.Required = suffix.key, suffix.unique, suffix.required
-				break
-			}
-		}
-		property.Type = normalizeGraphTypeName(typeName)
-		if graphTypeTypeIsNonNull(property.Type) {
-			property.Required = true
-			if len(splitGraphTypeUnion(property.Type)) == 1 {
-				property.Type = strings.TrimSpace(strings.TrimSuffix(property.Type, " NOT NULL"))
-			}
-		}
-		out = append(out, property)
-	}
-	return out, true
-}
-
-func (d *DB) queryGraphTypeStatement(src string, params cypher.Params) (*cypher.Result, bool, error) {
-	originalSource := src
-	trimmed, commentErr := stripGraphTypeComments(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(src), ";")))
-	trimmed = strings.TrimSpace(trimmed)
-	if commentErr != nil {
-		upper := strings.ToUpper(trimmed)
-		if strings.HasPrefix(upper, "SHOW CURRENT GRAPH TYPE") || strings.HasPrefix(upper, "ALTER CURRENT GRAPH TYPE") {
-			return &cypher.Result{}, true, commentErr
-		}
-		return nil, false, nil
-	}
-	version := ""
-	if configured, ok := params[cypher.CypherVersionParam].(string); ok && configured != "" {
-		version = strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(configured)), "CYPHER ")
-	}
-	if prefix := graphTypeCypherPrefixRE.FindStringSubmatchIndex(trimmed); prefix != nil {
-		version = trimmed[prefix[2]:prefix[3]]
-		trimmed = strings.TrimSpace(trimmed[prefix[1]:])
-		src = trimmed
-		withVersion := make(cypher.Params, len(params)+1)
-		for key, value := range params {
-			withVersion[key] = value
-		}
-		withVersion[cypher.CypherVersionParam] = version
-		params = withVersion
-	}
-	planMode := ""
-	if prefix := graphTypeExplainPrefixRE.FindStringSubmatchIndex(trimmed); prefix != nil {
-		planMode = strings.ToUpper(trimmed[prefix[2]:prefix[3]])
-		trimmed = strings.TrimSpace(trimmed[prefix[1]:])
-		src = trimmed
-		// Neo4j accepts both PROFILE CYPHER 25 ... and CYPHER 25 PROFILE ...;
-		// the outer CYPHER prefix was already consumed above, so consume the
-		// version prefix here as well for the other ordering.
-		if versionPrefix := graphTypeCypherPrefixRE.FindStringSubmatchIndex(trimmed); versionPrefix != nil {
-			version = trimmed[versionPrefix[2]:versionPrefix[3]]
-			trimmed = strings.TrimSpace(trimmed[versionPrefix[1]:])
-			src = trimmed
-			withVersion := make(cypher.Params, len(params)+1)
-			for key, value := range params {
-				withVersion[key] = value
-			}
-			withVersion[cypher.CypherVersionParam] = version
-			params = withVersion
-		}
-	}
-	upper := strings.ToUpper(trimmed)
-	isGraphTypeCommand := strings.HasPrefix(upper, "SHOW CURRENT GRAPH TYPE") || strings.HasPrefix(upper, "ALTER CURRENT GRAPH TYPE")
-	if isGraphTypeCommand && version != "" && version != "25" {
-		return &cypher.Result{}, true, fmt.Errorf("cypher: graph type commands are only available in Cypher 25")
-	}
-	if planMode != "" && strings.HasPrefix(upper, "ALTER CURRENT GRAPH TYPE") {
-		if planMode == "EXPLAIN" {
-			plan, err := graphTypeAdministrationPlan(trimmed, params)
-			if err != nil {
-				return &cypher.Result{}, true, err
-			}
-			return &cypher.Result{Plan: plan}, true, nil
-		}
-		plan, err := graphTypeAdministrationPlan(trimmed, params)
-		if err != nil {
-			return &cypher.Result{}, true, err
-		}
-		started := time.Now()
-		result, handled, err := d.queryGraphTypeStatement(trimmed, params)
-		if !handled || err != nil {
-			return result, handled, err
-		}
-		profile := make(map[string]any, len(plan)+3)
-		for key, value := range plan {
-			profile[key] = value
-		}
-		profile["rows"] = int64(0)
-		profile["time"] = time.Since(started).Microseconds()
-		// Graph-type DDL validates the current graph, but this statement path
-		// does not expose measured per-record reads. Omit dbHits instead of
-		// manufacturing an operator counter.
-		result.Profile = profile
-		return result, true, nil
-	}
-	if show := showCurrentGraphTypeRE.FindStringSubmatch(trimmed); show != nil {
-		result, err := d.showCurrentGraphType(show[1] != "", strings.TrimSpace(show[2]), planMode, params)
-		return result, true, err
-	}
-	m := graphTypeStmtRE.FindStringSubmatch(src)
-	if m == nil {
-		return nil, false, nil
-	}
-	if err := d.ensureWritable(); err != nil {
-		return &cypher.Result{}, true, err
-	}
-	d.constraintsMu.Lock()
-	defer d.constraintsMu.Unlock()
-	action, body := strings.ToUpper(m[1]), strings.TrimSpace(m[2])
-	next := cloneGraphType(d.graphType)
-	nextConstraints := append([]uniqueConstraint(nil), d.constraints...)
-	switch action {
-	case "SET":
-		parsed, err := parseGraphTypeSpecification(body, params)
-		if err != nil {
-			return &cypher.Result{}, true, graphTypeSyntaxErrorWithPosition(originalSource, err)
-		}
-		if err := validateGraphTypeDeclarations(parsed); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		next = parsed
-		// SET replaces the database's current graph type and constraints as one
-		// schema definition. Standalone constraints therefore cannot remain in
-		// the independent constraint catalog after the replacement.
-		nextConstraints = nil
-	case "ADD":
-		added, err := parseGraphTypeSpecification(body, params)
-		if err != nil {
-			return &cypher.Result{}, true, graphTypeSyntaxErrorWithPosition(originalSource, err)
-		}
-		if err := validateGraphTypeDeclarations(added); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		for _, element := range added.Nodes {
-			if hasGraphTypeElement(next.Nodes, element.Name) {
-				return &cypher.Result{}, true, fmt.Errorf("graph type ADD cannot alter existing node element :%s", element.Name)
-			}
-		}
-		for _, element := range added.Relationships {
-			if hasGraphTypeElement(next.Relationships, element.Name) {
-				return &cypher.Result{}, true, fmt.Errorf("graph type ADD cannot alter existing relationship type :%s", element.Name)
-			}
-		}
-		for index, constraint := range added.Constraints {
-			if constraint.Name != "" && hasNamedGraphTypeConstraint(next.Constraints, constraint.Name) {
-				return &cypher.Result{}, true, fmt.Errorf("graph type constraint %q already exists", constraint.Name)
-			}
-			for _, earlier := range added.Constraints[:index] {
-				if constraint.Name != "" && earlier.Name == constraint.Name {
-					return &cypher.Result{}, true, fmt.Errorf("graph type constraint %q already exists", constraint.Name)
-				}
-			}
-			for _, existing := range next.Constraints {
-				if sameGraphTypeConstraintDefinition(existing, constraint) {
-					return &cypher.Result{}, true, fmt.Errorf("graph type constraint on %s :%s already exists", strings.ToLower(constraint.EntityType), constraint.Element)
-				}
-			}
-			for _, earlier := range added.Constraints[:index] {
-				if sameGraphTypeConstraintDefinition(earlier, constraint) {
-					return &cypher.Result{}, true, fmt.Errorf("duplicate graph type constraint on %s :%s", strings.ToLower(constraint.EntityType), constraint.Element)
-				}
-			}
-		}
-		next.Nodes = append(next.Nodes, added.Nodes...)
-		next.Relationships = append(next.Relationships, added.Relationships...)
-		next.Constraints = append(next.Constraints, added.Constraints...)
-		next.Specification = appendGraphTypeText(next.Specification, body)
-	case "ALTER":
-		altered, err := parseGraphTypeSpecification(body, params)
-		if err != nil {
-			return &cypher.Result{}, true, graphTypeSyntaxErrorWithPosition(originalSource, err)
-		}
-		if err := validateGraphTypeDeclarations(altered); err != nil {
-			return &cypher.Result{}, true, err
-		}
-		for _, element := range append(append([]graphTypeElement(nil), altered.Nodes...), altered.Relationships...) {
-			if graphTypeElementHasUniqueness(element) {
-				if syntaxErr := graphTypeAlterConstraintSyntaxError(originalSource); syntaxErr != nil {
-					return &cypher.Result{}, true, syntaxErr
-				}
-			}
-		}
-		if len(altered.Constraints) != 0 {
-			return &cypher.Result{}, true, fmt.Errorf("graph type ALTER accepts element types, not independent constraints")
-		}
-		for _, element := range altered.Nodes {
-			if graphTypeElementHasUniqueness(element) {
-				return &cypher.Result{}, true, fmt.Errorf("graph type ALTER cannot define key or uniqueness constraints for node element :%s", element.Name)
-			}
-		}
-		for _, element := range altered.Relationships {
-			if graphTypeElementHasUniqueness(element) {
-				return &cypher.Result{}, true, fmt.Errorf("graph type ALTER cannot define key or uniqueness constraints for relationship type :%s", element.Name)
-			}
-		}
-		for _, element := range altered.Nodes {
-			replaced := false
-			for i := range next.Nodes {
-				if next.Nodes[i].Name == element.Name {
-					next.Nodes[i] = preserveGraphTypeUniqueness(next.Nodes[i], element)
-					replaced = true
-					break
-				}
-			}
-			if !replaced {
-				return &cypher.Result{}, true, fmt.Errorf("graph type ALTER cannot add new node element :%s", element.Name)
-			}
-			next.Constraints = removeAlterableConstraintsForElement(next.Constraints, "NODE", element.Name)
-		}
-		for _, element := range altered.Relationships {
-			replaced := false
-			for i := range next.Relationships {
-				if next.Relationships[i].Name == element.Name {
-					next.Relationships[i] = preserveGraphTypeUniqueness(next.Relationships[i], element)
-					replaced = true
-					break
-				}
-			}
-			if !replaced {
-				return &cypher.Result{}, true, fmt.Errorf("graph type ALTER cannot add new relationship type :%s", element.Name)
-			}
-			next.Constraints = removeAlterableConstraintsForElement(next.Constraints, "RELATIONSHIP", element.Name)
-		}
-		drops := make([]string, 0, len(altered.Nodes)+len(altered.Relationships))
-		for _, element := range altered.Nodes {
-			drops = append(drops, "(:"+element.Name+")")
-		}
-		for _, element := range altered.Relationships {
-			drops = append(drops, "()-[:"+element.Name+"]->()")
-		}
-		next.Specification = appendGraphTypeText(dropGraphTypeText(next.Specification, drops), body)
-	case "DROP":
-		drops := splitGraphTypeItems(strings.TrimSpace(strings.Trim(body, "{}")))
-		var retainedConstraints []graphTypeConstraint
-		for _, drop := range drops {
-			if named := graphTypeDropConstraintRE.FindStringSubmatch(drop); named != nil {
-				namedConstraint := normalizeGraphTypeIdentifier(named[1])
-				updated, removed, dropErr := removeShownGraphTypeConstraint(next, namedConstraint)
-				if dropErr != nil {
-					return &cypher.Result{}, true, dropErr
-				}
-				if removed {
-					next = updated
-				} else {
-					found := false
-					kept := make([]uniqueConstraint, 0, len(nextConstraints))
-					for _, constraint := range nextConstraints {
-						if constraint.Name == namedConstraint {
-							found = true
-							continue
-						}
-						kept = append(kept, constraint)
-					}
-					if !found {
-						return &cypher.Result{}, true, fmt.Errorf("constraint %q does not exist", named[1])
-					}
-					nextConstraints = kept
-				}
-				continue
-			}
-			if graphTypeRelPatternRE.MatchString(drop) {
-				element, ok := parseGraphTypeRelationship(drop)
-				if !ok || !hasGraphTypeImplication(drop) {
-					return &cypher.Result{}, true, fmt.Errorf("invalid graph type relationship drop declaration %q", drop)
-				}
-				current, found := graphTypeElementByName(next.Relationships, element.Name)
-				if !found {
-					return &cypher.Result{}, true, fmt.Errorf("relationship graph type :%s does not exist", element.Name)
-				}
-				identityOnly := len(element.Properties) == 0 && len(element.SourceLabels) == 0 && len(element.TargetLabels) == 0
-				if !identityOnly && !sameGraphTypeElementDefinition(current, element) {
-					return &cypher.Result{}, true, fmt.Errorf(
-						"The relationship element type %s identified by the relationship type %s is different to the one specified in the query %s.",
-						canonicalRelationshipElement(next, current), quoteGraphTypeIdentifier(current.Name),
-						canonicalRelationshipElement(graphTypeCatalog{}, element),
-					)
-				}
-				var retained []graphTypeConstraint
-				next.Constraints, retained = detachGraphTypeElementConstraints(next.Constraints, "RELATIONSHIP", current)
-				retainedConstraints = append(retainedConstraints, retained...)
-				next.Relationships = dropGraphTypeElement(next.Relationships, graphTypeElement{Name: element.Name})
-				continue
-			}
-			element, ok := parseGraphTypeNode(drop)
-			if !ok || !hasGraphTypeImplication(drop) {
-				return &cypher.Result{}, true, fmt.Errorf("invalid graph type node drop declaration %q", drop)
-			}
-			current, found := graphTypeElementByName(next.Nodes, element.Name)
-			if !found {
-				return &cypher.Result{}, true, fmt.Errorf("node graph type :%s does not exist", element.Name)
-			}
-			identityOnly := len(element.Properties) == 0 && len(element.ImpliedLabels) == 0
-			if !identityOnly && !sameGraphTypeElementDefinition(current, element) {
-				return &cypher.Result{}, true, fmt.Errorf(
-					"The node element type %s identified by the label %s is different to the one specified in the query %s.",
-					canonicalNodeElement(current), quoteGraphTypeIdentifier(current.Name), canonicalNodeElement(element),
-				)
-			}
-			if err := rejectReferencedNodeGraphTypeDrop(next, current); err != nil {
-				return &cypher.Result{}, true, err
-			}
-			var retained []graphTypeConstraint
-			next.Constraints, retained = detachGraphTypeElementConstraints(next.Constraints, "NODE", current)
-			retainedConstraints = append(retainedConstraints, retained...)
-			next.Nodes = dropGraphTypeElement(next.Nodes, graphTypeElement{Name: element.Name})
-		}
-		next.Specification = dropGraphTypeText(next.Specification, drops)
-		for _, constraint := range retainedConstraints {
-			next.Specification = appendGraphTypeText(next.Specification, graphTypeConstraintText(constraint))
-		}
-	}
-	if err := validateGraphTypeConstraintBindings(next, nextConstraints); err != nil {
-		return &cypher.Result{}, true, err
-	}
-	if err := validateGraphTypeConstraintNames(next, nextConstraints); err != nil {
-		return &cypher.Result{}, true, err
-	}
-	for _, constraint := range next.Constraints {
-		if constraint.Name != "" && d.schemaIndexNameExists(constraint.Name) {
-			return &cypher.Result{}, true, fmt.Errorf("constraint %q already exists", constraint.Name)
-		}
-	}
-	if err := validateGraphType(everythingIn(d.ds.Graph()), next); err != nil {
-		return &cypher.Result{}, true, commandErrorf(constraintCreationFailed, "graph type schema creation failed: %v", err)
-	}
-	schema := d.schemaState()
-	changed := schema
-	changed.constraints, changed.graphType = nextConstraints, next
-	if err := saveSchemaChanges(d.schemaStore, schema, changed); err != nil {
-		return &cypher.Result{}, true, err
-	}
-	d.graphType = next
-	d.constraints = nextConstraints
-	d.catalog.SetPropertyIndexes(propertyIndexesForCatalog(d.indexes, nextConstraints))
-	return &cypher.Result{}, true, nil
-}
-
-// stripGraphTypeComments removes Cypher comments without interpreting comment
-// markers inside strings and escaped identifiers. Each comment is replaced by
-// a separator (and its newlines are retained) so comments between keywords do
-// not leave arbitrary whitespace that defeats the structural grammar.
-func stripGraphTypeComments(source string) (string, error) {
-	return cypher.StripComments(source)
-}
-
-func graphTypeAlterConstraintSyntaxError(source string) error {
-	offset := graphTypeAlterConstraintKeywordOffset(source)
-	if offset < 0 {
-		return nil
-	}
-	line := strings.Count(source[:offset], "\n") + 1
-	lineStart := strings.LastIndex(source[:offset], "\n") + 1
-	lineEnd := strings.IndexByte(source[offset:], '\n')
-	if lineEnd < 0 {
-		lineEnd = len(source)
-	} else {
-		lineEnd += offset
-	}
-	lineText := strings.TrimSuffix(source[lineStart:lineEnd], "\r")
-	column := offset - lineStart + 1
-	message := "Constraint definitions are not supported in the ALTER CURRENT GRAPH TYPE ALTER operation."
-	return fmt.Errorf("%s (line %d, column %d (offset: %d))\n%q\n%s^", message, line, column, offset, lineText, strings.Repeat(" ", column))
-}
-
-// graphTypeAlterConstraintKeywordOffset finds constraint operators in code,
-// ignoring quoted identifiers/literals and comments so text such as a
-// backtick-quoted property named `IS UNIQUE` cannot produce a false syntax
-// diagnostic.
-func graphTypeAlterConstraintKeywordOffset(source string) int {
-	for index := 0; index < len(source); {
-		switch source[index] {
-		case '\'', '"', '`':
-			quote := source[index]
-			index++
-			for index < len(source) {
-				if source[index] == quote {
-					if index+1 < len(source) && source[index+1] == quote {
-						index += 2
-						continue
-					}
-					index++
-					break
-				}
-				if quote != '`' && source[index] == '\\' && index+1 < len(source) {
-					index += 2
-					continue
-				}
-				index++
-			}
-			continue
-		case '/':
-			if index+1 < len(source) && source[index+1] == '/' {
-				index += 2
-				for index < len(source) && source[index] != '\n' && source[index] != '\r' {
-					index++
-				}
-				continue
-			}
-			if index+1 < len(source) && source[index+1] == '*' {
-				index += 2
-				for index+1 < len(source) && !(source[index] == '*' && source[index+1] == '/') {
-					index++
-				}
-				if index+1 < len(source) {
-					index += 2
-				} else {
-					return -1
-				}
-				continue
-			}
-		}
-
-		if index+2 <= len(source) && strings.EqualFold(source[index:index+2], "IS") &&
-			(index == 0 || !isGraphTypeIdentifierByte(source[index-1])) &&
-			(index+2 == len(source) || !isGraphTypeIdentifierByte(source[index+2])) {
-			first, next, ok := graphTypeConstraintWord(source, index+2)
-			if ok {
-				switch first {
-				case "UNIQUE", "KEY":
-					return index
-				case "NODE", "RELATIONSHIP":
-					second, _, secondOK := graphTypeConstraintWord(source, next)
-					if secondOK && (second == "UNIQUE" || second == "KEY") {
-						return index
-					}
-				}
-			}
-		}
-		index++
-	}
-	return -1
-}
-
-func graphTypeConstraintWord(source string, index int) (string, int, bool) {
-	index = skipGraphTypeConstraintTrivia(source, index)
-	start := index
-	for index < len(source) && isGraphTypeIdentifierByte(source[index]) {
-		index++
-	}
-	if start == index {
-		return "", index, false
-	}
-	return strings.ToUpper(source[start:index]), index, true
-}
-
-func skipGraphTypeConstraintTrivia(source string, index int) int {
-	for index < len(source) {
-		switch source[index] {
-		case ' ', '\t', '\n', '\r', '\f', '\v':
-			index++
-		case '/':
-			if index+1 < len(source) && source[index+1] == '/' {
-				index += 2
-				for index < len(source) && source[index] != '\n' && source[index] != '\r' {
-					index++
-				}
-			} else if index+1 < len(source) && source[index+1] == '*' {
-				index += 2
-				for index+1 < len(source) && !(source[index] == '*' && source[index+1] == '/') {
-					index++
-				}
-				if index+1 >= len(source) {
-					return len(source)
-				}
-				index += 2
-			} else {
-				return index
-			}
-		default:
-			return index
-		}
-	}
-	return index
-}
-
-func validateGraphTypeConstraintNames(catalog graphTypeCatalog, constraints []uniqueConstraint) error {
-	for _, graphConstraint := range catalog.Constraints {
-		if graphConstraint.Name == "" {
-			continue
-		}
-		for _, constraint := range constraints {
-			if graphConstraint.Name == constraint.Name {
-				return fmt.Errorf("constraint %q already exists", graphConstraint.Name)
-			}
-		}
-	}
-	return nil
-}
-
-// Property existence/type constraints on an identifying label or type must
-// be declared as part of its graph-type element. Key and uniqueness
-// constraints are allowed independently and are folded into the graph-type
-// schema view.
-func validateGraphTypeConstraintBindings(catalog graphTypeCatalog, constraints []uniqueConstraint) error {
-	for _, constraint := range constraints {
-		kind := normalizedConstraintKind(constraint.Kind)
-		switch kind {
-		case "NODE_PROPERTY_EXISTENCE", "NODE_PROPERTY_TYPE", "RELATIONSHIP_PROPERTY_EXISTENCE", "RELATIONSHIP_PROPERTY_TYPE":
-		default:
-			continue
-		}
-		entityType := normalizedConstraintEntity(constraint.EntityType)
-		if hasGraphTypeElementForEntity(catalog, entityType, constraint.Label) {
-			kind := "label"
-			if strings.EqualFold(entityType, "RELATIONSHIP") {
-				kind = "relationship type"
-			}
-			return fmt.Errorf("Independent constraints cannot be defined on %s %s", kind, quoteGraphTypeIdentifier(constraint.Label))
-		}
-	}
-	return nil
-}
-
-func hasGraphTypeElementForEntity(catalog graphTypeCatalog, entityType, name string) bool {
-	var elements []graphTypeElement
-	if strings.EqualFold(entityType, "RELATIONSHIP") {
-		elements = catalog.Relationships
-	} else {
-		elements = catalog.Nodes
-	}
-	for _, element := range elements {
-		if element.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func graphTypeSpecificationWithConstraints(catalog graphTypeCatalog, constraints []uniqueConstraint) string {
-	return canonicalGraphTypeSpecification(catalog, constraints)
-}
-
-func graphTypeAdministrationPlan(source string, params cypher.Params) (map[string]any, error) {
-	match := graphTypeStmtRE.FindStringSubmatch(source)
-	if match == nil {
-		return nil, fmt.Errorf("cypher: invalid ALTER CURRENT GRAPH TYPE statement")
-	}
-	action := strings.ToUpper(match[1])
-	body := strings.TrimSpace(match[2])
-	details := "{ " + strings.Join(strings.Fields(body), " ") + " }"
-	if action == "DROP" {
-		for _, item := range splitGraphTypeItems(strings.TrimSpace(strings.Trim(body, "{}"))) {
-			if graphTypeDropConstraintRE.MatchString(item) {
-				continue
-			}
-			if graphTypeRelPatternRE.MatchString(item) {
-				if _, ok := parseGraphTypeRelationship(item); !ok || !hasGraphTypeImplication(item) {
-					return nil, fmt.Errorf("invalid graph type relationship drop declaration %q", item)
-				}
-				continue
-			}
-			if _, ok := parseGraphTypeNode(item); !ok || !hasGraphTypeImplication(item) {
-				return nil, fmt.Errorf("invalid graph type node drop declaration %q", item)
-			}
-		}
-	} else {
-		parsed, err := parseGraphTypeSpecification(body, params)
-		if err != nil {
-			return nil, err
-		}
-		if err := validateGraphTypeDeclarations(parsed); err != nil {
-			return nil, err
-		}
-		details = canonicalGraphTypeSpecification(parsed, nil)
-	}
-	operator := map[string]string{
-		"SET": "AlterCurrentGraphTypeSet", "ADD": "AlterCurrentGraphTypeAdd",
-		"ALTER": "AlterCurrentGraphTypeAlter", "DROP": "AlterCurrentGraphTypeDrop",
-	}[action]
-	return map[string]any{
-		"operatorType": operator,
-		"args":         map[string]any{"Details": details, "planner": "ADMINISTRATION", "runtime": "SCHEMA"},
-		"identifiers":  []any{},
-		"children":     []any{},
-	}, nil
 }
 
 func graphTypeShowPlan(asGraph bool) map[string]any {
@@ -2448,7 +635,7 @@ func (d *DB) showCurrentGraphType(asGraph bool, tail, planMode string, params cy
 		nodes, relationships := graphTypeVirtualValues(d.graphType, d.constraints)
 		columns, row = []string{"nodes", "relationships"}, []any{nodes, relationships}
 	} else {
-		row = []any{graphTypeSpecificationWithConstraints(d.graphType, d.constraints)}
+		row = []any{canonicalGraphTypeSpecification(d.graphType, d.constraints)}
 	}
 	d.constraintsMu.RUnlock()
 	source := &cypher.Result{Columns: columns, Rows: [][]any{row}, RawRows: [][]any{row}}
@@ -2552,120 +739,95 @@ func attachGraphTypeShowSource(root map[string]any, asGraph, profile bool, rows 
 	return attachAtLeaf(root)
 }
 
+// canonicalGraphTypeSpecification writes the graph type as SHOW CURRENT GRAPH
+// TYPE does, with the constraints that are not in it.
 func canonicalGraphTypeSpecification(catalog graphTypeCatalog, constraints []uniqueConstraint) string {
-	catalog = normalizeGraphType(cloneGraphType(catalog))
-	var elements []string
-	nodes := append([]graphTypeElement(nil), catalog.Nodes...)
-	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
-	for _, node := range nodes {
-		elements = append(elements, canonicalNodeElement(node))
-	}
-	relationships := append([]graphTypeElement(nil), catalog.Relationships...)
-	sort.Slice(relationships, func(i, j int) bool { return relationships[i].Name < relationships[j].Name })
-	for _, relationship := range relationships {
-		elements = append(elements, canonicalRelationshipElement(catalog, relationship))
-	}
-	for _, constraint := range constraints {
-		properties := append([]string(nil), constraint.Properties...)
-		if len(properties) == 0 && constraint.Property != "" {
-			properties = []string{constraint.Property}
-		}
-		catalog.Constraints = append(catalog.Constraints, graphTypeConstraint{
-			Name: constraint.Name, EntityType: normalizedConstraintEntity(constraint.EntityType),
-			Element: constraint.Label, Properties: properties,
-			Key:      strings.HasSuffix(strings.ToUpper(constraint.Kind), "_KEY"),
-			Unique:   strings.Contains(strings.ToUpper(constraint.Kind), "UNIQUENESS"),
-			Required: constraint.Required || strings.Contains(strings.ToUpper(constraint.Kind), "EXISTENCE"),
-			Type:     normalizeGraphTypeName(constraint.ValueType), Options: cloneGraphTypeOptions(constraint.Options),
-		})
-	}
-	rows := graphTypeConstraintRows(catalog)
-	var nodeConstraintLines, explicitConstraintLines, relationshipConstraintLines []string
-	for _, row := range rows {
-		line, ok := canonicalGraphTypeConstraint(catalog, row)
-		if !ok {
-			continue
-		}
-		if strings.EqualFold(row.entityType, "NODE") && hasGraphTypeElement(catalog.Nodes, row.element) {
-			nodeConstraintLines = append(nodeConstraintLines, line)
-		} else if strings.EqualFold(row.entityType, "RELATIONSHIP") && hasGraphTypeElement(catalog.Relationships, row.element) {
-			relationshipConstraintLines = append(relationshipConstraintLines, line)
-		} else {
-			explicitConstraintLines = append(explicitConstraintLines, line)
-		}
-	}
-	// Neo4j's SHOW CURRENT GRAPH TYPE canonical order groups implicit node
-	// requirements first, standalone constraints next, and implicit
-	// relationship requirements last. graphTypeConstraintRows already orders
-	// each group by element, kind, and property, keeping the rendering stable.
-	elements = append(elements, nodeConstraintLines...)
-	elements = append(elements, explicitConstraintLines...)
-	elements = append(elements, relationshipConstraintLines...)
-	if len(elements) == 0 {
+	return graphTypeText(graphTypeLines(catalog.with(constraints)))
+}
+
+func graphTypeText(lines []string) string {
+	if len(lines) == 0 {
 		return "{}"
 	}
-	return "{\n  " + strings.Join(elements, ",\n  ") + "\n}"
+	return "{\n  " + strings.Join(lines, ",\n  ") + "\n}"
+}
+
+// with returns the graph type with more constraints.
+func (c graphTypeCatalog) with(constraints []uniqueConstraint) graphTypeCatalog {
+	c = normalizeGraphType(cloneGraphType(c))
+	for _, constraint := range constraints {
+		kind := constraint.commandKind()
+		c.Constraints = append(c.Constraints, graphTypeConstraint{
+			Name: constraint.Name, EntityType: normalizedConstraintEntity(constraint.EntityType),
+			Element: constraint.Label, Properties: constraintProperties(constraint),
+			Key: kind == "KEY", Unique: kind == "UNIQUE", Required: constraint.Required || kind == "NOT NULL",
+			Type: normalizeGraphTypeName(constraint.ValueType), Options: cloneGraphTypeOptions(constraint.Options),
+		})
+	}
+	return c
+}
+
+func graphTypeElementLines(catalog graphTypeCatalog) (lines []string) {
+	byName := func(a, b graphTypeElement) int { return strings.Compare(a.Name, b.Name) }
+	for _, node := range slices.SortedFunc(slices.Values(catalog.Nodes), byName) {
+		lines = append(lines, canonicalNodeElement(node))
+	}
+	for _, relationship := range slices.SortedFunc(slices.Values(catalog.Relationships), byName) {
+		lines = append(lines, canonicalRelationshipElement(catalog, relationship))
+	}
+	return lines
+}
+
+// graphTypeLines has the constraints of nodes with an element type before the
+// others, and those of relationships with one at the end.
+func graphTypeLines(catalog graphTypeCatalog) []string {
+	var ofNodes, others, ofRelationships []string
+	for _, row := range graphTypeConstraintRows(catalog) {
+		line, ok := canonicalGraphTypeConstraint(catalog, row)
+		switch {
+		case !ok:
+		case row.entityType == "NODE" && hasGraphTypeElement(catalog.Nodes, row.element):
+			ofNodes = append(ofNodes, line)
+		case row.entityType == "RELATIONSHIP" && hasGraphTypeElement(catalog.Relationships, row.element):
+			ofRelationships = append(ofRelationships, line)
+		default:
+			others = append(others, line)
+		}
+	}
+	return slices.Concat(graphTypeElementLines(catalog), ofNodes, others, ofRelationships)
 }
 
 func canonicalNodeElement(element graphTypeElement) string {
-	var labels []string
-	for _, label := range element.ImpliedLabels {
-		labels = append(labels, quoteGraphTypeIdentifier(label))
+	text := "(:" + quoteGraphTypeIdentifier(element.Name) + " =>" + impliedLabelsText(element.ImpliedLabels)
+	if properties := canonicalGraphTypeProperties(element.Properties); properties != "" {
+		text += " {" + properties + "}"
 	}
-	sort.Strings(labels)
-	var builder strings.Builder
-	builder.WriteString("(:")
-	builder.WriteString(quoteGraphTypeIdentifier(element.Name))
-	builder.WriteString(" =>")
-	for index, label := range labels {
-		if index == 0 {
-			builder.WriteString(" :")
-		} else {
-			builder.WriteString("&:")
-		}
-		builder.WriteString(label)
-	}
-	properties := canonicalGraphTypeProperties(element.Properties)
-	if properties != "" {
-		builder.WriteString(" {")
-		builder.WriteString(properties)
-		builder.WriteString("}")
-	}
-	builder.WriteByte(')')
-	return builder.String()
+	return text + ")"
 }
 
+func impliedLabelsText(labels []string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(labels))
+	for i, label := range labels {
+		quoted[i] = quoteGraphTypeIdentifier(label)
+	}
+	slices.Sort(quoted)
+	return " :" + strings.Join(quoted, "&")
+}
+
+// canonicalGraphTypeEndpoint writes a node of a relationship. More than one
+// label is an extension of GrafQLite.
 func canonicalGraphTypeEndpoint(catalog graphTypeCatalog, labels []string) string {
 	if len(labels) == 0 {
 		return "()"
 	}
-	identifying := labels[0]
-	var implied []string
-	if len(labels) > 1 {
-		implied = append(implied, labels[1:]...)
-		sort.Strings(implied)
+	text := "(:" + quoteGraphTypeIdentifier(labels[0])
+	if hasGraphTypeElement(catalog.Nodes, labels[0]) || len(labels) > 1 {
+		text += " =>" + impliedLabelsText(labels[1:])
 	}
-	var builder strings.Builder
-	builder.WriteString("(:")
-	builder.WriteString(quoteGraphTypeIdentifier(identifying))
-	if hasGraphTypeElement(catalog.Nodes, identifying) || len(implied) > 0 {
-		builder.WriteString(" =>")
-		for index, label := range implied {
-			if index == 0 {
-				builder.WriteString(" :")
-			} else {
-				builder.WriteString("&:")
-			}
-			builder.WriteString(quoteGraphTypeIdentifier(label))
-		}
-	} else {
-		for _, label := range implied {
-			builder.WriteString("&:")
-			builder.WriteString(quoteGraphTypeIdentifier(label))
-		}
-	}
-	builder.WriteByte(')')
-	return builder.String()
+	return text + ")"
 }
 
 func canonicalRelationshipElement(catalog graphTypeCatalog, element graphTypeElement) string {
@@ -2693,7 +855,7 @@ func canonicalGraphTypeProperties(properties []graphTypeProperty) string {
 		item := quoteGraphTypeIdentifier(property.Name)
 		if property.Type != "" {
 			item += " :: " + graphTypeVirtualTypeName(property.Type)
-			if property.Required && !property.Key && !graphTypeTypeIsNonNull(property.Type) {
+			if property.Required && !graphTypeTypeIsNonNull(property.Type) {
 				item += " NOT NULL"
 			}
 		} else if property.Required {
@@ -2780,123 +942,6 @@ func cloneGraphType(c graphTypeCatalog) graphTypeCatalog {
 	return c
 }
 
-func hasNamedGraphTypeConstraint(constraints []graphTypeConstraint, name string) bool {
-	for _, constraint := range constraints {
-		if constraint.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func sameGraphTypeConstraintDefinition(left, right graphTypeConstraint) bool {
-	leftEntity, rightEntity := strings.ToUpper(strings.TrimSpace(left.EntityType)), strings.ToUpper(strings.TrimSpace(right.EntityType))
-	if leftEntity == "" {
-		leftEntity = "NODE"
-	}
-	if rightEntity == "" {
-		rightEntity = "NODE"
-	}
-	if leftEntity != rightEntity || left.Element != right.Element ||
-		left.Key != right.Key || left.Unique != right.Unique || left.Required != right.Required ||
-		normalizeGraphTypeName(left.Type) != normalizeGraphTypeName(right.Type) {
-		return false
-	}
-	leftProperties, rightProperties := normalizeNames(append([]string(nil), left.Properties...)), normalizeNames(append([]string(nil), right.Properties...))
-	sort.Slice(leftProperties, func(i, j int) bool { return strings.ToLower(leftProperties[i]) < strings.ToLower(leftProperties[j]) })
-	sort.Slice(rightProperties, func(i, j int) bool { return strings.ToLower(rightProperties[i]) < strings.ToLower(rightProperties[j]) })
-	if len(leftProperties) != len(rightProperties) {
-		return false
-	}
-	for index := range leftProperties {
-		if leftProperties[index] != rightProperties[index] {
-			return false
-		}
-	}
-	return true
-}
-
-func graphTypeElementHasUniqueness(element graphTypeElement) bool {
-	for _, property := range element.Properties {
-		if property.Key || property.Unique {
-			return true
-		}
-	}
-	return false
-}
-
-func preserveGraphTypeUniqueness(original, replacement graphTypeElement) graphTypeElement {
-	for _, existing := range original.Properties {
-		if !existing.Key && !existing.Unique {
-			continue
-		}
-		found := false
-		for i := range replacement.Properties {
-			if replacement.Properties[i].Name != existing.Name {
-				continue
-			}
-			replacement.Properties[i].Key = existing.Key
-			replacement.Properties[i].Unique = existing.Unique
-			if existing.Key {
-				replacement.Properties[i].Required = true
-			}
-			found = true
-			break
-		}
-		if !found {
-			replacement.Properties = append(replacement.Properties, existing)
-		}
-	}
-	return replacement
-}
-
-func removeAlterableConstraintsForElement(constraints []graphTypeConstraint, entityType, element string) []graphTypeConstraint {
-	kept := constraints[:0]
-	for _, constraint := range constraints {
-		if strings.EqualFold(constraint.EntityType, entityType) && constraint.Element == element && !constraint.Key && !constraint.Unique {
-			continue
-		}
-		kept = append(kept, constraint)
-	}
-	return kept
-}
-
-func appendGraphTypeText(current, addition string) string {
-	current = strings.TrimSpace(strings.Trim(current, "{}"))
-	addition = strings.TrimSpace(strings.Trim(addition, "{}"))
-	if current == "" {
-		return addition
-	}
-	if addition == "" {
-		return current
-	}
-	return current + ", " + addition
-}
-
-func dropGraphTypeElement(elements []graphTypeElement, drop graphTypeElement) []graphTypeElement {
-	for i := range elements {
-		if elements[i].Name != drop.Name {
-			continue
-		}
-		return append(elements[:i], elements[i+1:]...)
-	}
-	return elements
-}
-
-func hasGraphTypeImplication(declaration string) bool {
-	index, _ := graphTypeImplicationOffset(declaration)
-	return index >= 0
-}
-
-func graphTypeElementByName(elements []graphTypeElement, name string) (graphTypeElement, bool) {
-	for _, element := range elements {
-		if element.Name == name {
-			return element, true
-		}
-	}
-	return graphTypeElement{}, false
-}
-
 func sameGraphTypeElementDefinition(current, requested graphTypeElement) bool {
 	if !sameGraphTypeNames(current.ImpliedLabels, requested.ImpliedLabels) ||
 		!sameGraphTypeNames(current.SourceLabels, requested.SourceLabels) ||
@@ -2907,7 +952,7 @@ func sameGraphTypeElementDefinition(current, requested graphTypeElement) bool {
 	for _, property := range current.Properties {
 		found := false
 		for _, candidate := range requested.Properties {
-			if property.Name == candidate.Name &&
+			if property.Name == candidate.Name && property.Required == candidate.Required &&
 				normalizeGraphTypeName(property.Type) == normalizeGraphTypeName(candidate.Type) {
 				found = true
 				break
@@ -2932,277 +977,6 @@ func sameGraphTypeNames(left, right []string) bool {
 	return true
 }
 
-func rejectReferencedNodeGraphTypeDrop(catalog graphTypeCatalog, node graphTypeElement) error {
-	for _, relationship := range catalog.Relationships {
-		if containsName(relationship.SourceLabels, node.Name) || containsName(relationship.TargetLabels, node.Name) {
-			return fmt.Errorf("The node element type identified by the label `%s` is referenced in a relationship type and cannot be dropped.", node.Name)
-		}
-	}
-	return nil
-}
-
-// detachGraphTypeElementConstraints removes constraints whose existence/type
-// semantics were introduced by an element type, while preserving key and
-// uniqueness constraints as constraints on the now non-identifying label or
-// relationship type.
-func detachGraphTypeElementConstraints(constraints []graphTypeConstraint, entityType string, element graphTypeElement) ([]graphTypeConstraint, []graphTypeConstraint) {
-	kept := constraints[:0]
-	var retained []graphTypeConstraint
-	for _, constraint := range constraints {
-		if !strings.EqualFold(constraint.EntityType, entityType) || constraint.Element != element.Name {
-			kept = append(kept, constraint)
-			continue
-		}
-		if constraint.Key || constraint.Unique {
-			kept = append(kept, constraint)
-			retained = append(retained, constraint)
-		}
-	}
-	for _, property := range element.Properties {
-		if !property.Key && !property.Unique {
-			continue
-		}
-		candidate := graphTypeConstraint{
-			EntityType: entityType, Element: element.Name,
-			Properties: []string{property.Name}, Key: property.Key, Unique: property.Unique,
-		}
-		duplicate := false
-		for _, existing := range retained {
-			if existing.Key == candidate.Key && existing.Unique == candidate.Unique && sameGraphTypeNames(existing.Properties, candidate.Properties) {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
-			kept = append(kept, candidate)
-			retained = append(retained, candidate)
-		}
-	}
-	return kept, retained
-}
-
-func graphTypeConstraintText(constraint graphTypeConstraint) string {
-	alias, pattern, prefix := "n", "(n:"+constraint.Element+")", ""
-	if strings.EqualFold(constraint.EntityType, "RELATIONSHIP") {
-		alias, pattern = "r", "()-[r:"+constraint.Element+"]-()"
-	}
-	if constraint.Name != "" {
-		prefix = "CONSTRAINT " + constraint.Name + " "
-	} else {
-		prefix = "CONSTRAINT "
-	}
-	properties := make([]string, len(constraint.Properties))
-	for i, property := range constraint.Properties {
-		properties[i] = alias + "." + property
-	}
-	requirement := properties[0]
-	if len(properties) > 1 {
-		requirement = "(" + strings.Join(properties, ", ") + ")"
-	}
-	suffix := "IS UNIQUE"
-	if constraint.Key {
-		if strings.EqualFold(constraint.EntityType, "RELATIONSHIP") {
-			suffix = "IS RELATIONSHIP KEY"
-		} else {
-			suffix = "IS NODE KEY"
-		}
-	}
-	return prefix + "FOR " + pattern + " REQUIRE " + requirement + " " + suffix
-}
-
-// dropNamedGraphTypeConstraint implements the ordinary DROP CONSTRAINT spelling
-// for named constraints that are owned by the current graph type.
-func (d *DB) dropNamedGraphTypeConstraint(name string) (bool, error) {
-	d.constraintsMu.Lock()
-	defer d.constraintsMu.Unlock()
-	next, found, err := removeShownGraphTypeConstraint(d.graphType, name)
-	if err != nil {
-		return true, err
-	}
-	if !found {
-		return false, nil
-	}
-	if err := persistGraphTypeTo(d.schemaStore, next); err != nil {
-		return true, err
-	}
-	d.graphType = next
-	return true, nil
-}
-
-// removeShownGraphTypeConstraint removes a constraint by the name exposed in
-// SHOW CONSTRAINTS. That name may be generated for inline KEY/UNIQUE
-// declarations, which do not have a persisted name in the source catalog.
-func removeShownGraphTypeConstraint(catalog graphTypeCatalog, name string) (graphTypeCatalog, bool, error) {
-	for _, row := range graphTypeConstraintRows(catalog) {
-		if row.name != name {
-			continue
-		}
-		next := cloneGraphType(catalog)
-		for index, constraint := range next.Constraints {
-			if !graphTypeConstraintMatchesRow(constraint, row) {
-				continue
-			}
-			next.Constraints = append(next.Constraints[:index], next.Constraints[index+1:]...)
-			if constraint.Name != "" {
-				next.Specification = dropGraphTypeText(next.Specification, []string{"CONSTRAINT " + constraint.Name})
-			} else {
-				next.Specification = dropGraphTypeConstraintDeclarationText(next.Specification, row)
-				if next.Specification == catalog.Specification {
-					next.Specification = dropGraphTypeRequirementText(next.Specification, row)
-				}
-			}
-			return next, true, nil
-		}
-
-		if row.classification != "undesignated" || (row.kind != "NODE_KEY" && row.kind != "RELATIONSHIP_KEY" &&
-			row.kind != "NODE_PROPERTY_UNIQUENESS" && row.kind != "RELATIONSHIP_PROPERTY_UNIQUENESS") {
-			return catalog, true, fmt.Errorf("dependent graph type constraint %q cannot be dropped independently", name)
-		}
-		properties := next.Nodes
-		if strings.EqualFold(row.entityType, "RELATIONSHIP") {
-			properties = next.Relationships
-		}
-		for elementIndex := range properties {
-			if properties[elementIndex].Name != row.element {
-				continue
-			}
-			for propertyIndex := range properties[elementIndex].Properties {
-				property := &properties[elementIndex].Properties[propertyIndex]
-				if len(row.properties) != 1 || property.Name != row.properties[0] {
-					continue
-				}
-				if row.kind == "NODE_KEY" || row.kind == "RELATIONSHIP_KEY" {
-					if !property.Key {
-						continue
-					}
-					property.Key = false
-				} else {
-					if !property.Unique {
-						continue
-					}
-					property.Unique = false
-				}
-				// KEY implies existence. Preserve an explicit NOT NULL type
-				// qualifier, but remove existence that came only from KEY.
-				property.Required = strings.HasSuffix(strings.ToUpper(strings.TrimSpace(property.Type)), " NOT NULL")
-				next.Specification = dropInlineGraphTypeConstraintText(next.Specification, row)
-				return next, true, nil
-			}
-		}
-		return catalog, true, fmt.Errorf("graph type constraint %q has no removable declaration", name)
-	}
-	return catalog, false, nil
-}
-
-func graphTypeConstraintMatchesRow(constraint graphTypeConstraint, row graphTypeConstraintRow) bool {
-	if (constraint.Name != "" && constraint.Name != row.name) ||
-		!strings.EqualFold(constraint.EntityType, row.entityType) || constraint.Element != row.element ||
-		!sameGraphTypeNames(constraint.Properties, row.properties) {
-		return false
-	}
-	switch row.kind {
-	case "NODE_KEY", "RELATIONSHIP_KEY":
-		return constraint.Key
-	case "NODE_PROPERTY_UNIQUENESS", "RELATIONSHIP_PROPERTY_UNIQUENESS":
-		return constraint.Unique
-	case "NODE_PROPERTY_TYPE", "RELATIONSHIP_PROPERTY_TYPE":
-		return normalizeGraphTypeName(constraint.Type) == normalizeGraphTypeName(row.propertyType)
-	case "NODE_PROPERTY_EXISTENCE", "RELATIONSHIP_PROPERTY_EXISTENCE":
-		return constraint.Required
-	default:
-		return false
-	}
-}
-
-func dropInlineGraphTypeConstraintText(specification string, row graphTypeConstraintRow) string {
-	items := splitGraphTypeItems(strings.TrimSpace(strings.Trim(specification, "{}")))
-	for itemIndex, item := range items {
-		var element graphTypeElement
-		var parsed bool
-		if strings.EqualFold(row.entityType, "RELATIONSHIP") {
-			element, parsed = parseGraphTypeRelationship(item)
-		} else {
-			element, parsed = parseGraphTypeNode(item)
-		}
-		if !parsed || element.Name != row.element {
-			continue
-		}
-		open, close := strings.Index(item, "{"), strings.LastIndex(item, "}")
-		if open < 0 || close <= open {
-			continue
-		}
-		properties := splitGraphTypeItems(item[open+1 : close])
-		for propertyIndex, source := range properties {
-			declaration, valid := parseGraphTypeProperties("{"+source+"}", row.entityType)
-			if !valid || len(declaration) != 1 || declaration[0].Name != row.properties[0] {
-				continue
-			}
-			var suffix *regexp.Regexp
-			if row.kind == "NODE_KEY" || row.kind == "RELATIONSHIP_KEY" {
-				suffix = regexp.MustCompile(`(?i)\s+IS\s+(?:(?:NODE|REL(?:ATIONSHIP)?)\s+)?KEY\s*$`)
-			} else {
-				suffix = regexp.MustCompile(`(?i)\s+IS\s+(?:(?:NODE|REL(?:ATIONSHIP)?)\s+)?UNIQUE\s*$`)
-			}
-			properties[propertyIndex] = suffix.ReplaceAllString(source, "")
-			item = item[:open+1] + strings.Join(properties, ", ") + item[close:]
-			items[itemIndex] = item
-			return strings.Join(items, ", ")
-		}
-	}
-	return specification
-}
-
-func dropGraphTypeRequirementText(specification string, row graphTypeConstraintRow) string {
-	items := splitGraphTypeItems(strings.TrimSpace(strings.Trim(specification, "{}")))
-	for itemIndex, item := range items {
-		var element graphTypeElement
-		var parsed bool
-		if strings.EqualFold(row.entityType, "RELATIONSHIP") {
-			element, parsed = parseGraphTypeRelationship(item)
-		} else {
-			element, parsed = parseGraphTypeNode(item)
-		}
-		if !parsed || element.Name != row.element {
-			continue
-		}
-		for _, match := range graphTypeRequireRE.FindAllStringSubmatchIndex(item, -1) {
-			properties := make([]string, 0, len(row.properties))
-			for _, reference := range splitGraphTypeCommaList(item[match[2]:match[3]]) {
-				properties = append(properties, graphTypeRequirementPropertyName(reference))
-			}
-			if !sameGraphTypeNames(properties, row.properties) {
-				continue
-			}
-			requirement := strings.ToUpper(item[match[4]:match[5]])
-			wantKey := row.kind == "NODE_KEY" || row.kind == "RELATIONSHIP_KEY"
-			if (requirement == "KEY") != wantKey {
-				continue
-			}
-			items[itemIndex] = strings.TrimSpace(item[:match[0]] + item[match[1]:])
-			return strings.Join(items, ", ")
-		}
-	}
-	return specification
-}
-
-func dropGraphTypeConstraintDeclarationText(specification string, row graphTypeConstraintRow) string {
-	items := splitGraphTypeItems(strings.TrimSpace(strings.Trim(specification, "{}")))
-	kept := make([]string, 0, len(items))
-	removed := false
-	for _, item := range items {
-		constraint, _ := parseGraphTypeConstraint(item)
-		if constraint != nil && graphTypeConstraintMatchesRow(*constraint, row) {
-			removed = true
-			continue
-		}
-		kept = append(kept, strings.TrimSpace(item))
-	}
-	if removed {
-		return strings.Join(kept, ", ")
-	}
-	return specification
-}
-
 func containsName(names []string, name string) bool {
 	for _, candidate := range names {
 		if candidate == name {
@@ -3210,35 +984,6 @@ func containsName(names []string, name string) bool {
 		}
 	}
 	return false
-}
-
-func dropGraphTypeText(specification string, drops []string) string {
-	parts := splitGraphTypeItems(strings.TrimSpace(strings.Trim(specification, "{}")))
-	kept := make([]string, 0, len(parts))
-	for _, part := range parts {
-		remove := false
-		for _, drop := range drops {
-			if named := graphTypeDropConstraintRE.FindStringSubmatch(drop); named != nil {
-				if found := graphTypeConstraintIdentRE.FindStringSubmatch(part); found != nil && normalizeGraphTypeIdentifier(found[1]) == normalizeGraphTypeIdentifier(named[1]) {
-					remove = true
-				}
-				continue
-			}
-			if element, ok := parseGraphTypeNode(drop); ok {
-				if current, parsed := parseGraphTypeNode(part); parsed && current.Name == element.Name {
-					remove = true
-				}
-			} else if element, ok := parseGraphTypeRelationship(drop); ok {
-				if current, parsed := parseGraphTypeRelationship(part); parsed && current.Name == element.Name {
-					remove = true
-				}
-			}
-		}
-		if !remove && strings.TrimSpace(part) != "" {
-			kept = append(kept, strings.TrimSpace(part))
-		}
-	}
-	return strings.Join(kept, ", ")
 }
 
 func (c graphTypeCatalog) empty() bool {
@@ -3296,12 +1041,12 @@ func validateGraphType(w written, catalog graphTypeCatalog) error {
 		}
 	}
 	for _, element := range catalog.Nodes {
-		if err := validateGraphTypeUniqueness(w, false, element.Name, element.Properties, catalog.Constraints); err != nil {
+		if err := validateGraphTypeUniqueness(w, false, element.Name, catalog.Constraints); err != nil {
 			return err
 		}
 	}
 	for _, element := range catalog.Relationships {
-		if err := validateGraphTypeUniqueness(w, true, element.Name, element.Properties, catalog.Constraints); err != nil {
+		if err := validateGraphTypeUniqueness(w, true, element.Name, catalog.Constraints); err != nil {
 			return err
 		}
 	}
@@ -3328,12 +1073,12 @@ func validateGraphType(w written, catalog graphTypeCatalog) error {
 			}
 		}
 		if constraint.EntityType == "NODE" && !hasGraphTypeElement(catalog.Nodes, constraint.Element) {
-			if err := validateGraphTypeUniqueness(w, false, constraint.Element, nil, []graphTypeConstraint{constraint}); err != nil {
+			if err := validateGraphTypeUniqueness(w, false, constraint.Element, []graphTypeConstraint{constraint}); err != nil {
 				return err
 			}
 		}
 		if constraint.EntityType == "RELATIONSHIP" && !hasGraphTypeElement(catalog.Relationships, constraint.Element) {
-			if err := validateGraphTypeUniqueness(w, true, constraint.Element, nil, []graphTypeConstraint{constraint}); err != nil {
+			if err := validateGraphTypeUniqueness(w, true, constraint.Element, []graphTypeConstraint{constraint}); err != nil {
 				return err
 			}
 		}
@@ -3373,14 +1118,7 @@ func hasGraphTypeElement(elements []graphTypeElement, name string) bool {
 	return false
 }
 
-func validateGraphTypeUniqueness(w written, relationships bool, token string, properties []graphTypeProperty, constraints []graphTypeConstraint) error {
-	for _, property := range properties {
-		if property.Unique || property.Key {
-			if err := validateUniqueProperties(w, relationships, token, []string{property.Name}, property.Key); err != nil {
-				return err
-			}
-		}
-	}
+func validateGraphTypeUniqueness(w written, relationships bool, token string, constraints []graphTypeConstraint) error {
 	for _, constraint := range constraints {
 		if (constraint.EntityType == "RELATIONSHIP") == relationships && constraint.Element == token && (constraint.Key || constraint.Unique) {
 			if err := validateUniqueProperties(w, relationships, token, constraint.Properties, constraint.Key); err != nil {
@@ -3414,7 +1152,7 @@ func validateUniqueProperties(w written, relationships bool, token string, names
 func validateGraphTypeProperties(kind, element string, entityID uint64, props graph.Properties, declarations []graphTypeProperty) error {
 	for _, declaration := range declarations {
 		value, present := props[declaration.Name]
-		if (declaration.Required || declaration.Key) && (!present || value == nil) {
+		if declaration.Required && (!present || value == nil) {
 			return fmt.Errorf("graph type violation: %s :%s requires property %q", kind, element, declaration.Name)
 		}
 		if present && value != nil && declaration.Type != "" && !graphTypeValueMatches(value, declaration.Type) {

@@ -59,20 +59,20 @@ func TestGraphTypeCatalogPersistsAndEnforcesPropertyRules(t *testing.T) {
 }
 
 func TestSingleFileGraphTypeExplainAndProfileDDL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "graph-type-plans.gqlite")
+	database, err := OpenSingleFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, invalid := range []string{
 		`not a graph-type command`,
 		`ALTER CURRENT GRAPH TYPE SET { (:Empty =>) }`,
 		`ALTER CURRENT GRAPH TYPE DROP { -[invalid]-> }`,
 		`ALTER CURRENT GRAPH TYPE DROP { not an element }`,
 	} {
-		if _, err := graphTypeAdministrationPlan(invalid, nil); err == nil {
-			t.Errorf("graph-type administrative planner accepted %q", invalid)
+		if _, err := database.Query("EXPLAIN " + invalid); err == nil {
+			t.Errorf("EXPLAIN accepted %q", invalid)
 		}
-	}
-	path := filepath.Join(t.TempDir(), "graph-type-plans.gqlite")
-	database, err := OpenSingleFile(path)
-	if err != nil {
-		t.Fatal(err)
 	}
 	show := func() string {
 		t.Helper()
@@ -446,9 +446,9 @@ func TestShowCurrentGraphTypeReturnsCanonicalReplayableSpecification(t *testing.
 	}
 	wantOrder := []string{
 		"(:`Embedding` => {`value` :: VECTOR<FLOAT32 NOT NULL>(2)})",
-		"(:`Person` => :`Employee`&:`Resident` {`name` :: STRING NOT NULL})",
+		"(:`Person` => :`Employee`&`Resident` {`name` :: STRING NOT NULL})",
 		"(:`Zeta` => {`alpha` :: INTEGER, `id` :: INTEGER, `zeta` :: STRING})",
-		"(:`Person` => :`Employee`&:`Resident`)-[:`WORKS_FOR` => {`since` :: DATE}]->(:`Zeta` =>)",
+		"(:`Person` =>)-[:`WORKS_FOR` => {`since` :: DATE}]->(:`Zeta` =>)",
 		"CONSTRAINT `company_name` FOR (`n`:`Company`) REQUIRE (`n`.`name`) IS KEY",
 		"CONSTRAINT `company_slug` FOR (`n`:`Company`) REQUIRE (`n`.`slug`) IS UNIQUE",
 	}
@@ -497,7 +497,7 @@ func TestShowCurrentGraphTypeReturnsCanonicalReplayableSpecification(t *testing.
 		}
 	}
 	if person == nil || !sameGraphTypeNames(person.ImpliedLabels, []string{"Employee", "Resident"}) ||
-		!sameGraphTypeNames(parsed.Relationships[0].SourceLabels, []string{"Person", "Employee", "Resident"}) {
+		!sameGraphTypeNames(parsed.Relationships[0].SourceLabels, []string{"Person"}) {
 		t.Fatalf("canonical round-trip lost implied or endpoint labels: %#v %#v", parsed.Nodes, parsed.Relationships)
 	}
 }
@@ -555,8 +555,8 @@ func TestGraphTypeRelationshipEndpointsResolveNodeElementAliases(t *testing.T) {
 		(city:City => :Place),
 		(person)-[visit:VISITS => {since :: INTEGER}]->(city)
 	}`
-	catalog, err := parseGraphTypeSpecification(`(person:Person => :Resident {name :: STRING NOT NULL}), (city:City => :Place), (person)-[visit:VISITS => {since :: INTEGER}]->(city)`)
-	if err != nil || len(catalog.Relationships) != 1 || !sameGraphTypeNames(catalog.Relationships[0].SourceLabels, []string{"Person", "Resident"}) || !sameGraphTypeNames(catalog.Relationships[0].TargetLabels, []string{"City", "Place"}) {
+	catalog, err := parseGraphTypeSpecification(strings.TrimPrefix(ddl, "ALTER CURRENT GRAPH TYPE SET "))
+	if err != nil || len(catalog.Relationships) != 1 || !sameGraphTypeNames(catalog.Relationships[0].SourceLabels, []string{"Person"}) || !sameGraphTypeNames(catalog.Relationships[0].TargetLabels, []string{"City"}) {
 		t.Fatalf("node element aliases did not resolve to endpoint labels: %#v, err=%v", catalog.Relationships, err)
 	}
 	for _, invalid := range []string{
@@ -564,8 +564,8 @@ func TestGraphTypeRelationshipEndpointsResolveNodeElementAliases(t *testing.T) {
 		`(person:Person => :Resident), (person)-[person:VISITS =>]->()`,
 		`(person:Person => :Resident), (Person)-[:VISITS =>]->()`,
 	} {
-		if _, err := parseGraphTypeSpecification(invalid); err == nil || !strings.Contains(err.Error(), "alias") {
-			t.Errorf("duplicate graph type element alias %q error = %v", invalid, err)
+		if _, err := parseGraphTypeSpecification("{" + invalid + "}"); err == nil {
+			t.Errorf("duplicate graph type element alias was accepted: %s", invalid)
 		}
 	}
 	if _, err := d.Query(ddl); err != nil {
@@ -577,7 +577,7 @@ func TestGraphTypeRelationshipEndpointsResolveNodeElementAliases(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Person:Resident {name: "Ada"})-[:VISITS {since: 2026}]->(:City:Place)`); err != nil {
 		t.Fatalf("relationship with correctly typed alias endpoints was rejected: %v", err)
 	}
-	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE ADD { (unknown)-[:BROKEN =>]->() }`); err == nil || !strings.Contains(err.Error(), "unknown node element alias") {
+	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE ADD { (unknown)-[:BROKEN =>]->() }`); err == nil || !strings.Contains(err.Error(), "graph type element referenced by 'unknown' not found") {
 		t.Fatalf("unknown graph type endpoint alias was accepted: %v", err)
 	}
 	if err := d.Close(); err != nil {
@@ -673,34 +673,26 @@ func TestGraphTypeConstraintOptionsParsePersistAndShow(t *testing.T) {
 }
 
 func TestGraphTypeConstraintOptionsValidationAndAtomicity(t *testing.T) {
-	tests := []struct {
-		name    string
-		source  string
+	for _, test := range []struct {
+		options string
 		params  cypher.Params
 		wantErr string
 	}{
-		{name: "no options suffix", source: `person.id IS KEY`},
-		{name: "malformed options expression", source: `person.id IS KEY OPTIONS {indexProvider:}`, wantErr: "invalid OPTIONS expression"},
-		{name: "options expression evaluation error", source: `person.id IS KEY OPTIONS {indexProvider: 1 / 0}`, wantErr: "evaluate OPTIONS expression"},
-		{name: "non-map options", source: `person.id IS KEY OPTIONS [1, 2]`, wantErr: "OPTIONS must evaluate to a non-null map"},
-		{name: "null options", source: `person.id IS KEY OPTIONS $options`, params: cypher.Params{"options": nil}, wantErr: "OPTIONS must evaluate to a non-null map"},
-		{name: "invalid provider", source: `person.id IS KEY OPTIONS {indexProvider: 'text-2.0'}`, wantErr: "range-1.0 index provider"},
-		{name: "non-empty index config", source: `person.id IS KEY OPTIONS {indexConfig: {sample: true}}`, wantErr: "empty indexConfig map"},
-		{name: "unknown option", source: `person.id IS KEY OPTIONS {unknownOption: true}`, wantErr: "unsupported graph type constraint option"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			base, options, err := parseGraphTypeOptionsSuffix(test.source, test.params)
-			if test.wantErr == "" {
-				if err != nil || base != test.source || options != nil {
-					t.Fatalf("parseGraphTypeOptionsSuffix() = (%q, %#v, %v), want unchanged source without options", base, options, err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
-				t.Fatalf("parseGraphTypeOptionsSuffix() error = %v, want substring %q", err, test.wantErr)
-			}
-		})
+		{options: "{indexProvider:}", wantErr: "Invalid input '}'"},
+		{options: "{indexProvider: 1 / 0}", wantErr: "/ by zero"},
+		{options: "[1, 2]", wantErr: "Invalid input '['"},
+		{options: "$options", params: cypher.Params{"options": nil}, wantErr: "Expected a map value"},
+		{options: "{indexProvider: 'text-2.0'}", wantErr: "'text-2.0'"},
+		{options: "{indexConfig: {sample: true}}", wantErr: "index config '{sample: true}'"},
+		{options: "{unknownOption: true}", wantErr: "unknownOption"},
+	} {
+		command, err := cypher.ParseGraphTypeCommand("ALTER CURRENT GRAPH TYPE SET { CONSTRAINT c FOR (n:Person) REQUIRE n.id IS KEY OPTIONS " + test.options + " }")
+		if err == nil {
+			_, err = graphTypeOf(command, test.params)
+		}
+		if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+			t.Errorf("OPTIONS %s: error = %v, want substring %q", test.options, err, test.wantErr)
+		}
 	}
 
 	d, err := OpenSingleFile(filepath.Join(t.TempDir(), "graph-type-options-atomic.gqlite"))
@@ -871,7 +863,7 @@ func TestGraphTypeANYRequiresPropertyExistence(t *testing.T) {
 }
 
 func TestGraphTypeClosedUnionPreservesMemberNullability(t *testing.T) {
-	spec := `(:Metric => {value :: INTEGER NOT NULL | FLOAT NOT NULL}), ()-[:SCORED => {value :: INTEGER NOT NULL | FLOAT NOT NULL}]->()`
+	spec := `{(:Metric => {value :: INTEGER NOT NULL | FLOAT NOT NULL}), ()-[:SCORED => {value :: INTEGER NOT NULL | FLOAT NOT NULL}]->()}`
 	catalog, err := parseGraphTypeSpecification(spec)
 	if err != nil {
 		t.Fatalf("parse all-non-null property union: %v", err)
@@ -885,8 +877,8 @@ func TestGraphTypeClosedUnionPreservesMemberNullability(t *testing.T) {
 		}
 	}
 	for _, invalid := range []string{
-		`(:Metric {value :: INTEGER NOT NULL | FLOAT})`,
-		`CONSTRAINT metric_value FOR (m:Metric) REQUIRE m.value IS :: INTEGER | FLOAT NOT NULL`,
+		`{(:Metric => {value :: INTEGER NOT NULL | FLOAT})}`,
+		`{CONSTRAINT metric_value FOR (m:Metric) REQUIRE m.value IS :: INTEGER | FLOAT NOT NULL}`,
 	} {
 		if _, err := parseGraphTypeSpecification(invalid); err == nil {
 			t.Errorf("mixed-nullability union was accepted: %s", invalid)
@@ -1040,27 +1032,15 @@ func TestGraphTypeCommandsIgnoreCypherCommentsAndPersistSingleFile(t *testing.T)
 }
 
 func TestStripGraphTypeCommentsPreservesQuotedText(t *testing.T) {
-	input := "ALTER/*x*/TYPE //line\nSET {'//literal', `/*name*/`, `escaped``/name`, 'a\\'//still literal', \"/*double-quoted*/\", part/a, tail/}"
-	got, err := stripGraphTypeComments(input)
-	if err != nil {
-		t.Fatal(err)
+	d := openTestDB(t)
+	mustQuery(t, d, "ALTER/*x*/CURRENT GRAPH TYPE //line\nSET {(:`/*name*/` => {`escaped``/name` :: STRING})}")
+	if shown := rowsOf(t, d, "SHOW/*x*/CURRENT GRAPH TYPE //line"); !strings.Contains(fmt.Sprint(shown), "(:`/*name*/` => {`escaped``/name` :: STRING})") {
+		t.Errorf("graph type = %v", shown)
 	}
-	for _, want := range []string{"ALTER", "TYPE", "SET", "'//literal'", "`/*name*/`", "`escaped``/name`", `'a\'//still literal'`, `"/*double-quoted*/"`, "part/a", "tail/"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("comment normalization lost %q: %q", want, got)
+	for _, query := range []string{"SHOW CURRENT GRAPH TYPE /* open", "ALTER CURRENT GRAPH TYPE SET {} /* open"} {
+		if _, err := d.Query(query); err == nil {
+			t.Errorf("%s was accepted", query)
 		}
-	}
-	if strings.Contains(got, "/*x*/") || strings.Contains(got, "//line") {
-		t.Fatalf("comments were not blanked: %q", got)
-	}
-	if !strings.Contains(got, "ALTER TYPE SET") {
-		t.Fatalf("comment normalization left unusable keyword spacing: %q", got)
-	}
-	if _, err := stripGraphTypeComments("SHOW CURRENT GRAPH TYPE /* open"); err == nil || !strings.Contains(err.Error(), "unterminated block comment") {
-		t.Fatalf("unterminated block comment error = %v", err)
-	}
-	if trailingSlash, err := stripGraphTypeComments("tail/"); err != nil || trailingSlash != "tail/" {
-		t.Fatalf("trailing slash normalization = %q, err=%v", trailingSlash, err)
 	}
 }
 
@@ -1189,25 +1169,6 @@ func TestGraphTypeAdvancedDeclarationsAndConstraintLifecycle(t *testing.T) {
 	}
 }
 
-func TestDropGraphTypeElementRemovesWholeElementByName(t *testing.T) {
-	elements := []graphTypeElement{
-		{Name: "Person", Properties: []graphTypeProperty{{Name: "id", Type: "INTEGER"}}},
-		{Name: "City", Properties: []graphTypeProperty{{Name: "name", Type: "STRING"}}},
-	}
-	caseMismatch := dropGraphTypeElement(elements, graphTypeElement{Name: "PERSON"})
-	if len(caseMismatch) != 2 || caseMismatch[0].Name != "Person" || caseMismatch[1].Name != "City" {
-		t.Fatalf("case-mismatched drop changed elements: %#v", caseMismatch)
-	}
-	got := dropGraphTypeElement(elements, graphTypeElement{Name: "Person"})
-	if len(got) != 1 || got[0].Name != "City" {
-		t.Fatalf("drop by exact identifying name = %#v; want only City", got)
-	}
-	unchanged := dropGraphTypeElement(got, graphTypeElement{Name: "Missing"})
-	if len(unchanged) != 1 || unchanged[0].Name != "City" {
-		t.Fatalf("drop of missing element changed slice: %#v", unchanged)
-	}
-}
-
 func TestGraphTypeRequirementAliasesMustMatchDeclaredVariables(t *testing.T) {
 	d, err := Open(t.TempDir())
 	if err != nil {
@@ -1287,8 +1248,11 @@ func TestGraphTypeDropFullDefinitionRemovesDependentPropertyRules(t *testing.T) 
 	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE SET { (:Product => {sku :: STRING NOT NULL}) }`); err != nil {
 		t.Fatalf("set graph type with dependent property rules: %v", err)
 	}
-	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE DROP { (:Product => {sku :: STRING}) }`); err != nil {
-		t.Fatalf("DROP rejected the full property type while omitting its dependent existence rule: %v", err)
+	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE DROP { (:Product => {sku :: STRING}) }`); err == nil {
+		t.Fatal("DROP accepted a definition without the existence rule")
+	}
+	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE DROP { (:Product => {sku :: STRING NOT NULL}) }`); err != nil {
+		t.Fatalf("DROP rejected the full definition: %v", err)
 	}
 	if _, err := d.Query(`CREATE (:Product), (:Product {sku: 42})`); err != nil {
 		t.Fatalf("DROP did not remove property rules owned by the element type: %v", err)
@@ -1520,30 +1484,24 @@ func TestSingleFileGraphTypeRequiresNodeOrRelationshipDefinitionContent(t *testi
 }
 
 func TestValidateGraphTypeElementContent(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		entityType string
-		element    graphTypeElement
-		wantError  bool
-	}{
-		{name: "node implied label", entityType: "NODE", element: graphTypeElement{ImpliedLabels: []string{"Resident"}}},
-		{name: "node properties", entityType: "NODE", element: graphTypeElement{Properties: []graphTypeProperty{{Name: "name"}}}},
-		{name: "node both forms", entityType: "NODE", element: graphTypeElement{ImpliedLabels: []string{"Resident"}, Properties: []graphTypeProperty{{Name: "name"}}}},
-		{name: "empty node", entityType: "NODE", wantError: true},
-		{name: "relationship source type", entityType: "RELATIONSHIP", element: graphTypeElement{SourceLabels: []string{"Person"}}},
-		{name: "relationship target type", entityType: "RELATIONSHIP", element: graphTypeElement{TargetLabels: []string{"City"}}},
-		{name: "relationship source alias", entityType: "RELATIONSHIP", element: graphTypeElement{SourceAlias: "person"}},
-		{name: "relationship target alias", entityType: "RELATIONSHIP", element: graphTypeElement{TargetAlias: "city"}},
-		{name: "relationship properties", entityType: "RELATIONSHIP", element: graphTypeElement{Properties: []graphTypeProperty{{Name: "since"}}}},
-		{name: "relationship empty", entityType: "RELATIONSHIP", wantError: true},
-		{name: "unknown entity", entityType: "PATH", wantError: true},
+	for declaration, valid := range map[string]bool{
+		"(:P => :R)":                       true,
+		"(:P => {name :: STRING})":         true,
+		"(:P => :R {name :: STRING})":      true,
+		"(:P =>)":                          false,
+		"(:P => {})":                       false,
+		"(:A)-[:T =>]->()":                 true,
+		"()-[:T =>]->(:A)":                 true,
+		"(p:P => :R), (p)-[:T =>]->()":     true,
+		"(p:P => :R), ()-[:T =>]->(p)":     true,
+		"()-[:T => {since :: DATE}]->()":   true,
+		"()-[:T =>]->()":                   false,
+		"()-[:T => {}]->()":                false,
+		"(:A)-[:T =>]->(:B)-[:U =>]->(:C)": false,
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := validateGraphTypeElementContent(test.entityType, test.element)
-			if (err != nil) != test.wantError {
-				t.Fatalf("validateGraphTypeElementContent(%q, %#v) error=%v; want error=%t", test.entityType, test.element, err, test.wantError)
-			}
-		})
+		if _, err := parseGraphTypeSpecification("{" + declaration + "}"); (err == nil) != valid {
+			t.Errorf("%s: error = %v, want valid = %t", declaration, err, valid)
+		}
 	}
 }
 
@@ -1687,9 +1645,9 @@ func TestSingleFilePropertyOnlyRelationshipGraphTypeEnforcesAfterReopen(t *testi
 
 func TestParseGraphTypeSpecificationErrorPaths(t *testing.T) {
 	for _, spec := range []string{
-		`(:Person) /* unterminated`,
-		`CONSTRAINT bad_options FOR (n:Person) REQUIRE n.id IS KEY OPTIONS {indexProvider: 'unknown'}`,
-		`(:Person)-[:KNOWS]->(:Person) REQUIRE (n.id) IS KEY`,
+		`{(:Person => :Resident)} /* unterminated`,
+		`{CONSTRAINT bad_options FOR (n:Person) REQUIRE n.id IS KEY OPTIONS {indexProvider: 'unknown'}}`,
+		`{(:Person)-[:KNOWS]->(:Person) REQUIRE (n.id) IS KEY}`,
 	} {
 		if _, err := parseGraphTypeSpecification(spec); err == nil {
 			t.Errorf("malformed graph type specification was accepted: %s", spec)
@@ -1698,34 +1656,16 @@ func TestParseGraphTypeSpecificationErrorPaths(t *testing.T) {
 }
 
 func TestParseGraphTypeImpliedLabelsValidatesAllMembers(t *testing.T) {
-	if labels, valid := parseGraphTypeImpliedLabels(" \t"); !valid || len(labels) != 0 {
-		t.Fatalf("empty implied-label suffix = %#v, %v; want no labels and valid", labels, valid)
-	}
-	for _, input := range []string{
-		"Label",
-		"IS Resident&:Employee",
-		":`R&D`& IS `Other``&Label`",
+	for labels, valid := range map[string]bool{
+		":Label": true, "IS Resident&:Employee": true, ":`R&D`& `Other``&Label`": true,
+		"&Label": false, ":Label&": false, ":Label&&Other": false, ":Label&: ": false, "IS ": false, ":Label&not-a-label": false,
 	} {
-		labels, valid := parseGraphTypeImpliedLabels(input)
-		if !valid || len(labels) == 0 {
-			t.Errorf("parseGraphTypeImpliedLabels(%q) = %#v, %v; want valid labels", input, labels, valid)
+		if _, err := parseGraphTypeSpecification("{(:P => " + labels + ")}"); (err == nil) != valid {
+			t.Errorf("%s: error = %v, want valid = %t", labels, err, valid)
 		}
 	}
-	for _, input := range []string{"&Label", "Label&", "Label&&Other", "Label&: ", "IS ", "Label&not-a-label"} {
-		if labels, valid := parseGraphTypeImpliedLabels(input); valid {
-			t.Errorf("parseGraphTypeImpliedLabels(%q) accepted malformed members %#v", input, labels)
-		}
-	}
-	if _, valid := parseGraphTypeNode("(:Person {not a property})"); valid {
-		t.Fatal("parseGraphTypeNode accepted a malformed property declaration")
-	}
-	for _, whitespace := range []byte{' ', '\t', '\n', '\r'} {
-		if !isGraphTypeWhitespace(whitespace) {
-			t.Errorf("isGraphTypeWhitespace(%q) = false", whitespace)
-		}
-	}
-	if isGraphTypeWhitespace('x') {
-		t.Fatal("isGraphTypeWhitespace accepted a non-whitespace byte")
+	if _, err := parseGraphTypeSpecification("{(:P => {not a property})}"); err == nil {
+		t.Error("a malformed property was accepted")
 	}
 }
 
@@ -1759,7 +1699,7 @@ func TestGraphTypeCompositeRequirementKeepsCommaInsideQuotedProperty(t *testing.
 		t.Fatalf("parse graph type with comma in quoted REQUIRE property: %v", err)
 	}
 	if len(parsed.Constraints) != 1 || !reflect.DeepEqual(parsed.Constraints[0].Properties, []string{"given,name.part", "id"}) {
-		t.Fatalf("composite graph-type requirement properties = %#v; matches=%#v", parsed.Constraints, graphTypeRequireRE.FindAllStringSubmatch(specification, -1))
+		t.Fatalf("composite graph-type requirement properties = %#v", parsed.Constraints)
 	}
 
 	d, err := Open(t.TempDir())
@@ -1958,13 +1898,13 @@ func TestGraphTypeNameManagementRequirementTracksExistingSchemaTokens(t *testing
 	}
 	for _, tc := range cases {
 		t.Run(tc.query, func(t *testing.T) {
-			got, err := d.GraphTypeRequiresNameManagement(tc.query)
+			got, err := d.GraphTypeRequiresNameManagement(tc.query, nil)
 			if err != nil || got != tc.want {
 				t.Fatalf("GraphTypeRequiresNameManagement() = %v, %v; want %v", got, err, tc.want)
 			}
 		})
 	}
-	if _, err := d.GraphTypeRequiresNameManagement(`ALTER CURRENT GRAPH TYPE SET { (:Broken =>) }`); err == nil {
+	if _, err := d.GraphTypeRequiresNameManagement(`ALTER CURRENT GRAPH TYPE SET { (:Broken =>) }`, nil); err == nil {
 		t.Fatal("invalid graph type declaration did not fail token analysis")
 	}
 	for _, query := range []string{
@@ -1973,7 +1913,7 @@ func TestGraphTypeNameManagementRequirementTracksExistingSchemaTokens(t *testing
 		`ALTER CURRENT GRAPH TYPE SET { (:Broken => {value :: STRING}) } /* unterminated`,
 		`ALTER CURRENT GRAPH TYPE UNKNOWN {}`,
 	} {
-		if _, err := d.GraphTypeRequiresNameManagement(query); err == nil {
+		if _, err := d.GraphTypeRequiresNameManagement(query, nil); err == nil {
 			t.Errorf("invalid token-management query %q was accepted", query)
 		}
 	}
@@ -2366,28 +2306,28 @@ func TestGraphTypeDropPrivilegeTracksRemovedConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	setExisting := `ALTER CURRENT GRAPH TYPE SET { (:Existing => {name :: STRING NOT NULL}) }`
-	if required, err := database.GraphTypeRequiresDropConstraint(setExisting); err != nil || required {
+	if required, err := database.GraphTypeRequiresDropConstraint(setExisting, nil); err != nil || required {
 		t.Fatalf("adding first graph-type constraints needs DROP = %v, err=%v; want false", required, err)
 	}
 	if _, err := database.Query(setExisting); err != nil {
 		t.Fatalf("set initial graph type: %v", err)
 	}
 	setWithAddition := `ALTER CURRENT GRAPH TYPE SET { (:Existing => {name :: STRING NOT NULL}), (:City => {name :: STRING NOT NULL}) }`
-	if required, err := database.GraphTypeRequiresDropConstraint(setWithAddition); err != nil || required {
+	if required, err := database.GraphTypeRequiresDropConstraint(setWithAddition, nil); err != nil || required {
 		t.Fatalf("SET that preserves existing constraints and adds one needs DROP = %v, err=%v; want false", required, err)
 	}
-	if required, err := database.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE SET { }`); err != nil || !required {
+	if required, err := database.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE SET { }`, nil); err != nil || !required {
 		t.Fatalf("SET that removes existing graph-type constraints needs DROP = %v, err=%v; want true", required, err)
 	}
 	addType := `ALTER CURRENT GRAPH TYPE ALTER { (:Existing => {name :: STRING NOT NULL, age :: INTEGER}) }`
-	if required, err := database.GraphTypeRequiresDropConstraint(addType); err != nil || required {
+	if required, err := database.GraphTypeRequiresDropConstraint(addType, nil); err != nil || required {
 		t.Fatalf("ALTER that adds a property constraint needs DROP = %v, err=%v; want false", required, err)
 	}
 	if _, err := database.Query(addType); err != nil {
 		t.Fatalf("ALTER graph type to add a property: %v", err)
 	}
 	removeType := `ALTER CURRENT GRAPH TYPE ALTER { (:Existing => {age :: INTEGER}) }`
-	if required, err := database.GraphTypeRequiresDropConstraint(removeType); err != nil || !required {
+	if required, err := database.GraphTypeRequiresDropConstraint(removeType, nil); err != nil || !required {
 		t.Fatalf("ALTER that removes an existing property constraint needs DROP = %v, err=%v; want true", required, err)
 	}
 	for _, test := range []struct {
@@ -2401,7 +2341,7 @@ func TestGraphTypeDropPrivilegeTracksRemovedConstraints(t *testing.T) {
 		{query: `ALTER CURRENT GRAPH TYPE SET { invalid }`, wantError: true},
 		{query: `ALTER CURRENT GRAPH TYPE SET { (:Empty => {}) }`, wantError: true},
 	} {
-		got, err := database.GraphTypeRequiresDropConstraint(test.query)
+		got, err := database.GraphTypeRequiresDropConstraint(test.query, nil)
 		if (err != nil) != test.wantError || (err == nil && got != test.want) {
 			t.Errorf("GraphTypeRequiresDropConstraint(%q) = %v, %v; want %v, error=%v", test.query, got, err, test.want, test.wantError)
 		}
@@ -2412,14 +2352,14 @@ func TestGraphTypeDropPrivilegeTracksRemovedConstraints(t *testing.T) {
 	}`); err != nil {
 		t.Fatal(err)
 	}
-	if required, err := database.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE ALTER { (:Endpoint)-[:AUTH_REL => {since :: INTEGER, code :: STRING}]->(:Endpoint) }`); err != nil || required {
+	if required, err := database.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE ALTER { (:Endpoint)-[:AUTH_REL => {since :: INTEGER, code :: STRING}]->(:Endpoint) }`, nil); err != nil || required {
 		t.Fatalf("relationship ALTER adding a property needs DROP = %v, err=%v; want false", required, err)
 	}
-	if required, err := database.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE ALTER { (:Endpoint)-[:AUTH_REL => {code :: STRING}]->(:Endpoint) }`); err != nil || !required {
+	if required, err := database.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE ALTER { (:Endpoint)-[:AUTH_REL => {code :: STRING}]->(:Endpoint) }`, nil); err != nil || !required {
 		t.Fatalf("relationship ALTER removing a property needs DROP = %v, err=%v; want true", required, err)
 	}
-	if required, err := database.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE ALTER { (:Unknown => {x :: STRING}) }`); err != nil || required {
-		t.Fatalf("ALTER with an unmatched node has no known constraint removal: required=%v err=%v", required, err)
+	if required, err := database.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE ALTER { (:Unknown => {x :: STRING}) }`, nil); err == nil {
+		t.Fatalf("ALTER of an unknown element type: required = %v without an error", required)
 	}
 
 	standalone, err := Open(t.TempDir())
@@ -2430,16 +2370,15 @@ func TestGraphTypeDropPrivilegeTracksRemovedConstraints(t *testing.T) {
 	if _, err := standalone.Query(`CREATE CONSTRAINT standalone_id FOR (n:Standalone) REQUIRE n.id IS UNIQUE`); err != nil {
 		t.Fatal(err)
 	}
-	if required, err := standalone.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE SET { }`); err != nil || !required {
+	if required, err := standalone.GraphTypeRequiresDropConstraint(`ALTER CURRENT GRAPH TYPE SET { }`, nil); err != nil || !required {
 		t.Fatalf("SET clearing standalone constraints needs DROP = %v, err=%v; want true", required, err)
 	}
 }
 
 func TestGraphTypeParserHandlesKeySyntaxAndRepeatedElements(t *testing.T) {
 	parsed, err := parseGraphTypeSpecification(`{
-		(p:Person => :Resident&Resident {name IS :: STRING, region IS TYPED STRING})
+		(p:Person => :Resident&Resident {name IS :: STRING, region IS TYPED STRING, age :: INTEGER NOT NULL})
 		REQUIRE (p.name, p.region) IS KEY,
-		(:Person => {name :: STRING, age :: INTEGER NOT NULL}),
 		CONSTRAINT company_name FOR (c:Company) REQUIRE c.name IS UNIQUE
 	}`)
 	if err != nil {
@@ -2450,13 +2389,16 @@ func TestGraphTypeParserHandlesKeySyntaxAndRepeatedElements(t *testing.T) {
 	}
 	person := parsed.Nodes[0]
 	if len(person.ImpliedLabels) != 1 || person.ImpliedLabels[0] != "Resident" || len(person.Properties) != 3 {
-		t.Fatalf("merged repeated Person element = %#v", person)
+		t.Fatalf("Person element = %#v", person)
 	}
-	if parsed.Constraints[0].EntityType != "NODE" || !parsed.Constraints[0].Key || len(parsed.Constraints[0].Properties) != 2 {
-		t.Fatalf("element key requirement = %#v", parsed.Constraints[0])
+	if parsed.Constraints[1].EntityType != "NODE" || !parsed.Constraints[1].Key || len(parsed.Constraints[1].Properties) != 2 {
+		t.Fatalf("element key requirement = %#v", parsed.Constraints[1])
 	}
-	if parsed.Constraints[1].Name != "company_name" || !parsed.Constraints[1].Unique {
-		t.Fatalf("named unique constraint = %#v", parsed.Constraints[1])
+	if parsed.Constraints[0].Name != "company_name" || !parsed.Constraints[0].Unique {
+		t.Fatalf("named unique constraint = %#v", parsed.Constraints[0])
+	}
+	if _, err := parseGraphTypeSpecification(`{(:Person => {name :: STRING}), (:Person => {age :: INTEGER})}`); err == nil {
+		t.Fatal("two element types for one label accepted")
 	}
 	if _, err := parseGraphTypeSpecification(`{CONSTRAINT invalid}`); err == nil {
 		t.Fatal("malformed graph-type declaration accepted")
@@ -2486,13 +2428,17 @@ func TestGraphTypeParserHandlesKeySyntaxAndRepeatedElements(t *testing.T) {
 		{`CONSTRAINT typed FOR (n:Label) REQUIRE n.value IS :: INTEGER`, "INTEGER", false, false, false},
 		{`CONSTRAINT unique FOR ()-[r:LINK]->() REQUIRE r.value IS RELATIONSHIP UNIQUE`, "", false, true, false},
 	} {
-		constraint, err := parseGraphTypeConstraint(tc.definition)
-		if err != nil || constraint == nil || constraint.Type != tc.wantType || constraint.Key != tc.wantKey || constraint.Unique != tc.wantUnique || constraint.Required != tc.wantReq {
-			t.Errorf("parseGraphTypeConstraint(%q) = %#v, err=%v", tc.definition, constraint, err)
+		parsed, err := parseGraphTypeSpecification("{" + tc.definition + "}")
+		if err != nil || len(parsed.Constraints) != 1 {
+			t.Errorf("%s: %#v, err=%v", tc.definition, parsed, err)
+			continue
+		}
+		if constraint := parsed.Constraints[0]; constraint.Type != tc.wantType || constraint.Key != tc.wantKey || constraint.Unique != tc.wantUnique || constraint.Required != tc.wantReq {
+			t.Errorf("%s: %#v", tc.definition, constraint)
 		}
 	}
-	if constraint, err := parseGraphTypeConstraint(`CONSTRAINT invalid FOR (n:Label) REQUIRE n.value IS BOGUS`); constraint != nil || err != nil {
-		t.Fatalf("invalid constraint was parsed: %#v, err=%v", constraint, err)
+	if _, err := parseGraphTypeSpecification(`{CONSTRAINT invalid FOR (n:Label) REQUIRE n.value IS BOGUS}`); err == nil {
+		t.Fatal("invalid constraint was parsed")
 	}
 }
 
@@ -2532,8 +2478,7 @@ func TestRelationshipGraphTypeAcceptsRelConstraintAbbreviation(t *testing.T) {
 		t.Fatalf("parse abbreviated relationship constraints: %v", err)
 	}
 	if len(parsed.Relationships) != 1 || len(parsed.Relationships[0].Properties) != 2 ||
-		!parsed.Relationships[0].Properties[0].Key || !parsed.Relationships[0].Properties[0].Required ||
-		!parsed.Relationships[0].Properties[1].Unique {
+		len(parsed.Constraints) != 2 || !parsed.Constraints[0].Key || !parsed.Constraints[1].Unique {
 		t.Fatalf("abbreviated relationship constraints were not parsed: %#v", parsed.Relationships)
 	}
 	for _, test := range []struct {
@@ -2544,9 +2489,9 @@ func TestRelationshipGraphTypeAcceptsRelConstraintAbbreviation(t *testing.T) {
 		{`CONSTRAINT rel_key FOR ()-[r:REL]->() REQUIRE r.key IS REL KEY`, true, false},
 		{`CONSTRAINT rel_unique FOR ()-[r:REL]->() REQUIRE r.handle IS REL UNIQUE`, false, true},
 	} {
-		constraint, err := parseGraphTypeConstraint(test.query)
-		if err != nil || constraint == nil || constraint.Key != test.key || constraint.Unique != test.unique {
-			t.Errorf("parseGraphTypeConstraint(%q) = %#v, err=%v", test.query, constraint, err)
+		parsed, err := parseGraphTypeSpecification("{" + test.query + "}")
+		if err != nil || len(parsed.Constraints) != 1 || parsed.Constraints[0].Key != test.key || parsed.Constraints[0].Unique != test.unique {
+			t.Errorf("%s: %#v, err=%v", test.query, parsed, err)
 		}
 	}
 
@@ -2614,18 +2559,22 @@ func TestGraphTypeNodeRejectsTrailingTokensWithoutChangingCatalog(t *testing.T) 
 }
 
 func TestValidGraphTypePropertyTypeGrammar(t *testing.T) {
-	if !validGraphTypeType("LIST<INTEGER NOT NULL> | LIST<STRING NOT NULL>") {
+	valid := func(typ string) bool {
+		_, err := parseGraphTypeSpecification("{(:P => {value :: " + typ + "})}")
+		return err == nil
+	}
+	if !valid("LIST<INTEGER NOT NULL> | LIST<STRING NOT NULL>") {
 		t.Error("valid union of homogeneous list property types rejected")
 	}
 	for _, typ := range []string{
-		"BOOLEAN", "STRING", "INTEGER", "FLOAT", "DATE", "LOCAL TIME", "ZONED TIME", "LOCAL DATETIME", "ZONED DATETIME", "DURATION", "POINT", "UUID", "ANY", "ANY NOT NULL", "PROPERTY VALUE", "ANY PROPERTY VALUE", "ANY<INTEGER | STRING>", "LIST<BOOLEAN NOT NULL>", "LIST<STRING NOT NULL>", "LIST<INTEGER NOT NULL>", "LIST<FLOAT NOT NULL>", "LIST<DATE NOT NULL>", "LIST<LOCAL TIME NOT NULL>", "LIST<ZONED TIME NOT NULL>", "LIST<LOCAL DATETIME NOT NULL>", "LIST<ZONED DATETIME NOT NULL>", "LIST<DURATION NOT NULL>", "LIST<POINT NOT NULL>", "LIST<UUID NOT NULL>", "VECTOR<FLOAT32>(3)", "VECTOR<INTEGER8>(3)", "VECTOR<INTEGER16>(3)", "VECTOR<INTEGER32>(3)", "VECTOR<INTEGER64>(3)", "VECTOR<FLOAT64>(4096)", "VECTOR(3, FLOAT32)", "VECTOR(3, INT8)", "VECTOR<INT8>(4096)", "INTEGER | FLOAT | STRING",
+		"BOOLEAN", "STRING", "INTEGER", "FLOAT", "DATE", "LOCAL TIME", "ZONED TIME", "LOCAL DATETIME", "ZONED DATETIME", "DURATION", "POINT", "UUID", "ANY NOT NULL", "ANY VALUE NOT NULL", "ANY<INTEGER | STRING>", "LIST<BOOLEAN NOT NULL>", "LIST<STRING NOT NULL>", "LIST<INTEGER NOT NULL>", "LIST<FLOAT NOT NULL>", "LIST<DATE NOT NULL>", "LIST<LOCAL TIME NOT NULL>", "LIST<ZONED TIME NOT NULL>", "LIST<LOCAL DATETIME NOT NULL>", "LIST<ZONED DATETIME NOT NULL>", "LIST<DURATION NOT NULL>", "LIST<POINT NOT NULL>", "LIST<UUID NOT NULL>", "VECTOR<FLOAT32>(3)", "VECTOR<INTEGER8>(3)", "VECTOR<INTEGER16>(3)", "VECTOR<INTEGER32>(3)", "VECTOR<INTEGER64>(3)", "VECTOR<FLOAT64>(4096)", "VECTOR(3, FLOAT32)", "VECTOR(3, INT8)", "VECTOR<INT8>(4096)", "INTEGER | FLOAT | STRING",
 	} {
-		if !validGraphTypeType(typ) {
+		if !valid(typ) {
 			t.Errorf("valid graph type %q rejected", typ)
 		}
 	}
-	for _, typ := range []string{"", "NOT_A_TYPE", "LIST<STRING>", "LIST<UUID>", "LIST<LIST<STRING NOT NULL> NOT NULL>", "LIST<VECTOR<FLOAT32>(2) NOT NULL>", "VECTOR", "VECTOR<FLOAT32>", "VECTOR<FLOAT>(0)", "VECTOR<FLOAT32>(999999999999999999999999999999999)", "VECTOR<FLOAT>(4097)", "VECTOR<STRING>(2)", "VECTOR(0, FLOAT32)", "VECTOR(4097, FLOAT32)", "VECTOR(2, STRING)", "INTEGER NOT NULL | STRING", "INTEGER | BOGUS"} {
-		if validGraphTypeType(typ) {
+	for _, typ := range []string{"", "ANY", "PROPERTY VALUE NOT NULL", "ANY PROPERTY VALUE", "LIST<FLOAT NOT NULL | INTEGER NOT NULL>", "NOT_A_TYPE", "LIST<STRING>", "LIST<UUID>", "LIST<LIST<STRING NOT NULL> NOT NULL>", "LIST<VECTOR<FLOAT32>(2) NOT NULL>", "VECTOR", "VECTOR<FLOAT32>", "VECTOR<FLOAT>(0)", "VECTOR<FLOAT32>(999999999999999999999999999999999)", "VECTOR<FLOAT>(4097)", "VECTOR<STRING>(2)", "VECTOR(0, FLOAT32)", "VECTOR(4097, FLOAT32)", "VECTOR(2, STRING)", "INTEGER NOT NULL | STRING", "INTEGER | BOGUS"} {
+		if valid(typ) {
 			t.Errorf("invalid graph type %q accepted", typ)
 		}
 	}
@@ -2727,8 +2676,7 @@ func TestSingleFileGraphTypeTypedConstraintsEnforceAfterReopen(t *testing.T) {
 	}
 	ddl := `CYPHER 25 ALTER CURRENT GRAPH TYPE SET {
 		(:Person => :Entity {name :: STRING}),
-		(:Person)-[:KNOWS => {since :: INTEGER}]->(:Person),
-		CONSTRAINT person_external_code FOR (p:Person) REQUIRE p.externalCode IS TYPED STRING NOT NULL,
+		CONSTRAINT person_external_code FOR (p:Entity) REQUIRE p.externalCode IS TYPED STRING NOT NULL,
 		CONSTRAINT knows_weight FOR ()-[r:KNOWS]-() REQUIRE r.weight IS TYPED INTEGER NOT NULL
 	}`
 	if _, err := database.Query(ddl); err != nil {
@@ -2908,9 +2856,6 @@ func TestGraphTypePropertyTypeSynonymsNormalizeAndEnforce(t *testing.T) {
 		if got := normalizeGraphTypeName(test.input); got != test.want {
 			t.Errorf("normalizeGraphTypeName(%q) = %q, want %q", test.input, got, test.want)
 		}
-		if !validGraphTypeType(test.input) {
-			t.Errorf("valid graph type synonym %q rejected", test.input)
-		}
 	}
 	d, err := Open(t.TempDir())
 	if err != nil {
@@ -2943,7 +2888,7 @@ func TestGraphTypePropertyTypeSynonymsNormalizeAndEnforce(t *testing.T) {
 	}
 	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE ADD {
 		(:DynamicUnion =>{value :: ANY<INTEGER | STRING>}),
-		(:AllPropertyValues =>{value :: ANY PROPERTY VALUE NOT NULL})
+		(:AllPropertyValues =>{value :: ANY VALUE NOT NULL})
 	}`); err != nil {
 		t.Fatalf("ADD graph type with dynamic type aliases: %v", err)
 	}
@@ -3171,7 +3116,7 @@ func TestGraphTypeRejectsStructurallyEmptyElementDeclarations(t *testing.T) {
 		`ALTER CURRENT GRAPH TYPE SET { ()-[:EMPTY =>]->() }`,
 		`ALTER CURRENT GRAPH TYPE ADD { ()-[:EMPTY =>]->() }`,
 	} {
-		if _, err := d.Query(query); err == nil || !strings.Contains(err.Error(), "requires") {
+		if _, err := d.Query(query); err == nil || !strings.Contains(err.Error(), "is empty") {
 			t.Errorf("empty graph-type declaration accepted: %s (err=%v)", query, err)
 		}
 	}
@@ -3342,41 +3287,20 @@ func TestGraphTypeConstraintNameCannotCollideWithIndex(t *testing.T) {
 }
 
 func TestSchemaIndexNamesAreSharedWithGraphTypeConstraints(t *testing.T) {
-	indexes := []struct {
-		name string
-		db   *DB
-	}{
-		{name: "lookup", db: &DB{lookupIndexes: []propertyIndex{{Name: "shared"}}}},
-		{name: "range", db: &DB{indexes: []propertyIndex{{Name: "shared"}}}},
-		{name: "fulltext", db: &DB{fulltext: []graph.FulltextIndex{{Name: "shared"}}}},
-		{name: "vector", db: &DB{vector: []graph.VectorIndex{{Name: "shared"}}}},
-	}
-	for _, test := range indexes {
-		t.Run(test.name, func(t *testing.T) {
-			if !test.db.schemaIndexNameExists("shared") {
-				t.Fatal("index name was not found in the shared schema namespace")
-			}
-			if test.db.schemaIndexNameExists("other") {
-				t.Fatal("unrelated name was reported as an index name")
-			}
-		})
-	}
-	for _, test := range []struct {
-		name string
-		db   *DB
-	}{
-		{name: "index", db: &DB{indexes: []propertyIndex{{Name: "shared"}}}},
-		{name: "standalone constraint", db: &DB{constraints: []uniqueConstraint{{Name: "shared"}}}},
-		{name: "graph type constraint", db: &DB{graphType: graphTypeCatalog{Constraints: []graphTypeConstraint{{Name: "shared"}}}}},
+	for kind, d := range map[string]*DB{
+		"lookup index":          {lookupIndexes: []propertyIndex{{Name: "shared"}}},
+		"range index":           {indexes: []propertyIndex{{Name: "shared"}}},
+		"full-text index":       {fulltext: []graph.FulltextIndex{{Name: "shared"}}},
+		"vector index":          {vector: []graph.VectorIndex{{Name: "shared"}}},
+		"standalone constraint": {constraints: []uniqueConstraint{{Name: "shared"}}},
+		"graph type constraint": {graphType: graphTypeCatalog{Constraints: []graphTypeConstraint{{Name: "shared"}}}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			if !test.db.schemaObjectNameExists("shared") {
-				t.Fatal("constraint name was not found in the shared schema namespace")
+		for name, taken := range map[string]bool{"shared": true, "other": false} {
+			wanted := uniqueConstraint{Name: name, EntityType: "NODE", Label: "Person", Properties: []string{"id"}, Kind: "NODE_KEY"}
+			if _, err := d.constraintConflict(wanted, false, "25"); (err != nil) != taken {
+				t.Errorf("%s: a constraint called %s: %v", kind, name, err)
 			}
-			if test.db.schemaObjectNameExists("other") {
-				t.Fatal("unrelated name was reported as a schema object")
-			}
-		})
+		}
 	}
 }
 
@@ -3502,8 +3426,8 @@ func TestGraphTypeMutationErrorsAndEmptyReset(t *testing.T) {
 	}
 	for _, query := range []string{
 		`ALTER CURRENT GRAPH TYPE SET { not a declaration }`,
-		`ALTER CURRENT GRAPH TYPE SET { (:Bad =>{good :: STRING, malformed STRING}) }`,
-		`ALTER CURRENT GRAPH TYPE SET { (:Person)-[:KNOWS =>{good :: INTEGER, malformed INTEGER}]->(:Person) }`,
+		`ALTER CURRENT GRAPH TYPE SET { (:Bad =>{good :: STRING, malformed : : STRING}) }`,
+		`ALTER CURRENT GRAPH TYPE SET { (:Person)-[:KNOWS =>{good :: INTEGER, malformed INTEGER INTEGER}]->(:Person) }`,
 		`ALTER CURRENT GRAPH TYPE SET { (:Bad =>{value :: STRING, value :: INTEGER}) }`,
 		`ALTER CURRENT GRAPH TYPE SET { (:Bad =>{value :: UNKNOWN_TYPE}) }`,
 		`ALTER CURRENT GRAPH TYPE SET { (:Bad =>{value :: LIST<STRING>}) }`,
@@ -4058,35 +3982,21 @@ func TestGraphTypeVirtualConstraintFormattingMatchesNeo4j(t *testing.T) {
 }
 
 func TestGraphTypeVirtualInlinePropertyConstraintFormatting(t *testing.T) {
-	nodeProperties := []graphTypeProperty{
-		{Name: "id", Key: true},
-		{Name: "email", Unique: true},
+	catalog, err := parseGraphTypeSpecification(`{
+		(:Person => {id :: INTEGER IS KEY, email :: STRING IS UNIQUE}), ()-[:OWNS => {code :: STRING IS KEY}]->()
+	}`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	relationshipProperties := []graphTypeProperty{{Name: "code", Key: true}}
-	catalog := graphTypeCatalog{
-		Nodes:         []graphTypeElement{{Name: "Person", Properties: nodeProperties}},
-		Relationships: []graphTypeElement{{Name: "OWNS", Properties: relationshipProperties}},
-	}
-	hasConstraint := func(rows []string, want string) bool {
-		for _, row := range rows {
-			if strings.Contains(row, want) {
-				return true
-			}
-		}
-		return false
-	}
-	nodeConstraints := graphTypeVirtualPropertyConstraints(catalog, "NODE", "Person", nodeProperties)
+	got := strings.Join(append(graphTypeVirtualConstraintTexts(catalog, "NODE", "Person"), graphTypeVirtualConstraintTexts(catalog, "RELATIONSHIP", "OWNS")...), "\n")
 	for _, want := range []string{
 		"FOR (n:Person =>) REQUIRE n.id IS KEY",
 		"FOR (n:Person =>) REQUIRE n.email IS UNIQUE",
+		"FOR ()-[r:OWNS =>]->() REQUIRE r.code IS KEY",
 	} {
-		if !hasConstraint(nodeConstraints, want) {
-			t.Errorf("virtual Person element omitted inline constraint %q: %#v", want, nodeConstraints)
+		if !strings.Contains(got, want) {
+			t.Errorf("constraints = %s\nwant %s", got, want)
 		}
-	}
-	relationshipConstraints := graphTypeVirtualPropertyConstraints(catalog, "RELATIONSHIP", "OWNS", relationshipProperties)
-	if !hasConstraint(relationshipConstraints, "FOR ()-[r:OWNS =>]->() REQUIRE r.code IS KEY") {
-		t.Errorf("virtual OWNS element omitted inline constraint: %#v", relationshipConstraints)
 	}
 }
 
@@ -4383,113 +4293,37 @@ func TestGraphTypeParsesAndEnforcesNeo4jDocumentedDefinition(t *testing.T) {
 }
 
 func TestGraphTypeAlterConstraintSyntaxErrorMatchesNeo4jLocationFormat(t *testing.T) {
-	singleLine := "CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER IS UNIQUE}) }"
-	got := graphTypeAlterConstraintSyntaxError(singleLine)
-	want := "Constraint definitions are not supported in the ALTER CURRENT GRAPH TYPE ALTER operation. " +
-		"(line 1, column 71 (offset: 70))\n\"" + singleLine + "\"\n" + strings.Repeat(" ", 71) + "^"
-	if got == nil || got.Error() != want {
-		t.Fatalf("single-line syntax error = %v, want %q", got, want)
+	d := openTestDB(t)
+	mustQuery(t, d, "ALTER CURRENT GRAPH TYPE SET { (:Person => {name :: STRING}) }")
+	const message = "Constraint definitions are not supported in the ALTER CURRENT GRAPH TYPE ALTER operation."
+	for query, place := range map[string]string{
+		"CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER IS UNIQUE}) }":    "line 1, column 71 (offset: 70)",
+		"CYPHER 25\nALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER IS NODE KEY}) }": "line 2, column 61 (offset: 70)",
+		"CYPHER 25\r\nALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER IS UNIQUE}) }": "line 2, column 61 (offset: 71)",
+	} {
+		_, err := d.Query(query)
+		if err == nil || !strings.Contains(err.Error(), message) {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if _, position := cypher.ErrorPlace(err, query); fmt.Sprintf("line %v, column %v (offset: %v)", position["line"], position["column"], position["offset"]) != place {
+			t.Errorf("%q: place = %+v, want %s", query, position, place)
+		}
 	}
-	multipleConstraints := singleLine + " /* IS NODE KEY */"
-	if got := graphTypeAlterConstraintSyntaxError(multipleConstraints); got == nil || !strings.Contains(got.Error(), "(offset: 70)") {
-		t.Fatalf("syntax location did not select the first constraint token: %v", got)
-	}
-	if got := graphTypeAlterConstraintSyntaxError(singleLine + "\n"); got == nil || !strings.Contains(got.Error(), "(line 1, column 71 (offset: 70))") {
-		t.Fatalf("syntax location before trailing newline = %v", got)
-	}
-
-	multiLine := "CYPHER 25\nALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER IS NODE KEY}) }"
-	got = graphTypeAlterConstraintSyntaxError(multiLine)
-	if got == nil || !strings.Contains(got.Error(), "(line 2, column 61 (offset: 70))") {
-		t.Fatalf("multi-line syntax location = %v", got)
-	}
-	windowsLine := "CYPHER 25\r\nALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER IS UNIQUE}) }"
-	got = graphTypeAlterConstraintSyntaxError(windowsLine)
-	if got == nil || !strings.Contains(got.Error(), "(line 2, column 61 (offset: 71))") || strings.Contains(got.Error(), `\r`) {
-		t.Fatalf("CRLF syntax location = %v", got)
-	}
-	if got := graphTypeAlterConstraintSyntaxError("CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER}) }"); got != nil {
-		t.Fatalf("constraint-free ALTER returned syntax error: %v", got)
-	}
-	for _, source := range []string{
+	for _, query := range []string{
+		"CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: INTEGER}) }",
 		"CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {`IS UNIQUE` :: STRING}) }",
 		"CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: STRING}) } // IS NODE KEY",
 		"CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {id :: STRING}) /* IS UNIQUE */ }",
-		"CYPHER 25 ALTER CURRENT GRAPH TYPE ALTER { (:Person => {`IS NODE KEY` :: STRING}) }",
 	} {
-		if got := graphTypeAlterConstraintSyntaxError(source); got != nil {
-			t.Errorf("quoted/commented constraint keyword was treated as syntax: %v\nsource: %s", got, source)
-		}
+		mustQuery(t, d, query)
 	}
 }
 
 func TestGraphTypeNullableListDiagnosticMatchesNeo4j(t *testing.T) {
-	source := "CYPHER 25 ALTER CURRENT GRAPH TYPE ADD { CONSTRAINT invalid_uuid_list FOR (n:InvalidUuidListProbe) REQUIRE n.value IS :: LIST<UUID> }"
-	offset := strings.Index(source, "LIST<UUID>")
-	got := graphTypeSyntaxErrorWithPosition(source, errors.New(`unsupported graph type constraint type "LIST<UUID>"`))
-	want := "Failed to create graph type constraint: Invalid property type `LIST<UUID>`. Lists cannot have nullable inner types. " +
-		fmt.Sprintf("(line 1, column %d (offset: %d))\n\"%s\"\n%s^", offset+1, offset, source, strings.Repeat(" ", offset+1))
-	if got == nil || got.Error() != want {
-		t.Fatalf("nullable-list syntax error = %v, want %q", got, want)
-	}
-}
-
-func TestGraphTypeSyntaxErrorFormatterCoverageEdges(t *testing.T) {
-	syntaxSource := "CYPHER 25\nFROBNICATE\nNEXT"
-	tokenOffset := strings.Index(syntaxSource, "FROBNICATE")
-	got := graphTypeExpectedSyntaxErrorWithTokenLength(syntaxSource, tokenOffset, len(syntaxSource), "'INTEGER'")
-	if got == nil || !strings.Contains(got.Error(), fmt.Sprintf("(line 2, column 1 (offset: %d))", tokenOffset)) || !strings.Contains(got.Error(), "Invalid input 'FROBNICATE\nNEXT'") {
-		t.Fatalf("multiline syntax error with oversized token length = %v", got)
-	}
-	if got := graphTypeExpectedSyntaxErrorWithTokenLength(syntaxSource, -1, 1, "'INTEGER'"); got == nil || got.Error() != "invalid graph type syntax error offset -1" {
-		t.Fatalf("negative syntax-error offset = %v", got)
-	}
-	nullableSource := "CYPHER 25\nLIST<UUID>"
-	if got := graphTypeNullableListSyntaxError(nullableSource, len(nullableSource), "LIST<UUID>"); got == nil || got.Error() != fmt.Sprintf("invalid graph type syntax error offset %d", len(nullableSource)) {
-		t.Fatalf("out-of-range nullable-list offset = %v", got)
-	}
-	tokenOffset = strings.Index(nullableSource, "LIST<UUID>")
-	got = graphTypeNullableListSyntaxError(nullableSource, tokenOffset, "LIST<UUID>")
-	if got == nil || !strings.Contains(got.Error(), fmt.Sprintf("(line 2, column 1 (offset: %d))", tokenOffset)) || !strings.Contains(got.Error(), "Lists cannot have nullable inner types.") {
-		t.Fatalf("multiline nullable-list diagnostic = %v", got)
-	}
-}
-
-func TestGraphTypeAlterConstraintKeywordOffsetLexicalCases(t *testing.T) {
-	tests := []struct {
-		name   string
-		source string
-		want   int
-	}{
-		{name: "empty", source: "", want: -1},
-		{name: "node unique", source: "IS UNIQUE", want: 0},
-		{name: "node key", source: "is node key", want: 0},
-		{name: "relationship unique", source: "IS RELATIONSHIP UNIQUE", want: 0},
-		{name: "relationship key", source: "IS RELATIONSHIP KEY", want: 0},
-		{name: "comments separate words", source: "IS /* between */ NODE // and\n KEY", want: 0},
-		{name: "single quoted literal", source: "'IS UNIQUE'", want: -1},
-		{name: "escaped quote in literal", source: `'literal \' IS UNIQUE'`, want: -1},
-		{name: "doubled quote in literal", source: `'literal '' IS UNIQUE'`, want: -1},
-		{name: "double quoted literal", source: `"IS UNIQUE"`, want: -1},
-		{name: "backtick identifier", source: "`IS UNIQUE`", want: -1},
-		{name: "escaped backtick identifier", source: "`name`` IS UNIQUE`", want: -1},
-		{name: "line comment", source: "// IS UNIQUE", want: -1},
-		{name: "block comment", source: "/* IS NODE KEY */", want: -1},
-		{name: "unterminated block comment", source: "/* IS UNIQUE", want: -1},
-		{name: "unrecognized suffix", source: "IS CONSTRAINT", want: -1},
-		{name: "non-keyword prefix", source: "THIS UNIQUE", want: -1},
-		{name: "underscore boundary", source: "IS_NODE KEY", want: -1},
-		{name: "plain slash", source: "/ IS UNIQUE", want: 2},
-		{name: "slash after operator", source: "IS / KEY", want: -1},
-		{name: "operator followed by line comment", source: "IS // comment", want: -1},
-		{name: "operator followed by unterminated block comment", source: "IS /* comment", want: -1},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := graphTypeAlterConstraintKeywordOffset(test.source); got != test.want {
-				t.Fatalf("graphTypeAlterConstraintKeywordOffset(%q) = %d, want %d", test.source, got, test.want)
-			}
-		})
+	query := "CYPHER 25 ALTER CURRENT GRAPH TYPE ADD { CONSTRAINT c FOR (n:P) REQUIRE n.value IS :: LIST<UUID> }"
+	_, err := openTestDB(t).Query(query)
+	if err == nil || !strings.Contains(err.Error(), "Invalid property type `LIST<UUID>`. Lists cannot have nullable inner types.") {
+		t.Fatalf("error = %v", err)
 	}
 }
 

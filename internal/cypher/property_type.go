@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // propertyType is one alternative of the type that a constraint requires.
@@ -45,11 +47,11 @@ func typeText(alternatives []propertyType) string {
 }
 
 // typeOrder is the order in which Neo4j writes the alternatives. A property can
-// have the types up to LIST.
+// have the types up to VECTOR, and lists of them.
 var typeOrder = []string{
 	"BOOLEAN", "STRING", "UUID", "INTEGER8", "INTEGER16", "INTEGER32", "INTEGER", "FLOAT32", "FLOAT", "DATE", "LOCAL TIME",
-	"ZONED TIME", "LOCAL DATETIME", "ZONED DATETIME", "DURATION", "POINT", "VECTOR", "LIST",
-	"NODE", "RELATIONSHIP", "MAP", "PATH", "PROPERTY VALUE", "ANY", "NOTHING", "NULL",
+	"ZONED TIME", "LOCAL DATETIME", "ZONED DATETIME", "DURATION", "POINT", "VECTOR",
+	"NODE", "RELATIONSHIP", "MAP", "LIST", "PATH", "PROPERTY VALUE", "ANY", "NOTHING", "NULL",
 }
 
 func compareTypes(a, b propertyType) int {
@@ -64,7 +66,7 @@ func compareTypes(a, b propertyType) int {
 }
 
 func isPropertyType(name string) bool {
-	return slices.Index(typeOrder, name) <= slices.Index(typeOrder, "LIST")
+	return slices.Index(typeOrder, name) <= slices.Index(typeOrder, "VECTOR")
 }
 
 // normalizeType orders the alternatives and leaves out those without effect.
@@ -79,38 +81,52 @@ func normalizeType(alternatives []propertyType) []propertyType {
 }
 
 // invalidPropertyType reports whether a constraint cannot require the type, and
-// the reason if there is one to tell.
-func invalidPropertyType(alternatives []propertyType) (reason string, invalid bool) {
+// the reason if there is one to tell, as a text and as a status.
+func invalidPropertyType(alternatives []propertyType) (reason string, status *gqlstatus.Status, invalid bool) {
 	for _, t := range alternatives {
 		dimension, _ := strconv.Atoi(t.dimension)
 		switch {
-		case t.notNull || !isPropertyType(t.name):
-			return "", true
+		case t.notNull || !isPropertyType(t.name) && t.name != "LIST":
+			return "", nil, true
 		case t.name == "VECTOR" && (t.coordinate == "" || t.dimension == ""):
-			return " Property type constraints for vectors need to define both coordinate type and dimension.", true
+			return " Property type constraints for vectors need to define both coordinate type and dimension.", gqlstatus.New("22NBA"), true
 		case t.name == "VECTOR" && (dimension < 1 || dimension > 4096):
-			return " The dimension of property type constraints for vectors needs to be between 1 and 4096.", true
+			return " The dimension of property type constraints for vectors needs to be between 1 and 4096.",
+				gqlstatus.New("42N31", "DIMENSION", "INTEGER NOT NULL", 1, 4096, t.dimension), true
 		case t.name != "LIST":
 			continue
 		}
 		element := t.elements[0]
 		switch {
+		case len(t.elements) > 1 && mixesNullability(t.elements):
+			return "", nil, true
 		case len(t.elements) > 1:
-			if slices.ContainsFunc(t.elements, func(t propertyType) bool { return !t.notNull }) {
-				return "", true
-			}
-			return " Lists cannot have a union of types as an inner type.", true
+			return " Lists cannot have a union of types as an inner type.", gqlstatus.New("22NB9", "a union of types"), true
 		case element.name == "LIST":
-			return " Lists cannot have lists as an inner type.", true
+			return " Lists cannot have lists as an inner type.", gqlstatus.New("22NB9", "a list"), true
 		case element.name == "VECTOR":
-			return " Lists cannot have a vector as an inner type.", true
-		case !isPropertyType(element.name):
-			return "", true
+			return " Lists cannot have a vector as an inner type.", gqlstatus.New("22NB9", "a vector"), true
 		case !element.notNull:
-			return " Lists cannot have nullable inner types.", true
+			return " Lists cannot have nullable inner types.", gqlstatus.New("22NB9", "a nullable type"), true
+		case !isPropertyType(element.name):
+			return "", nil, true
 		}
 	}
-	return "", false
+	return "", nil, false
+}
+
+// checkPropertyType returns the error for a type that the constraint cannot
+// require. The alternatives are without what only GrafQLite allows.
+func checkPropertyType(at sourceOffset, constraint, text string, alternatives []propertyType) error {
+	reason, status, invalid := invalidPropertyType(alternatives)
+	if !invalid {
+		return nil
+	}
+	return &placedError{
+		place: place{offset: int(at) - 1}, status: "50N11", statusArgs: []any{constraint},
+		code: "22N90", args: []any{text}, reason: status,
+		message: fmt.Sprintf("Failed to create %s: Invalid property type `%s`.%s", constraint, text, reason),
+	}
 }
 
 var typeNames = map[string]string{
@@ -415,10 +431,7 @@ func (p *parser) takePropertyType(c *SchemaCommand) error {
 		alternatives[0].name = "ANY"
 	}
 	c.PropertyType = typeText(alternatives)
-	if reason, invalid := invalidPropertyType(withExtensions(alternatives)); invalid {
-		c.propertyType = errorAt(at, "22N90", []any{c.PropertyType},
-			fmt.Sprintf("Failed to create %s: Invalid property type `%s`.%s", c.Subject("", true), c.PropertyType, reason))
-	}
+	c.propertyType = checkPropertyType(at, c.Subject("", true), c.PropertyType, withExtensions(alternatives))
 	return nil
 }
 

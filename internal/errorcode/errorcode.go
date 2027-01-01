@@ -136,26 +136,12 @@ func Of(err error) string {
 		return "Neo.ClientError.Statement.ArgumentError"
 	case strings.Contains(msg, "no such field"):
 		return "Neo.ClientError.Statement.ArgumentError"
-	case strings.Contains(msg, "constraint definitions are not supported in the alter current graph type alter operation"):
-		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "requires cypher 25"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "not supported") && !errors.As(err, new(*cypher.SyntaxError)):
 		return "Neo.ClientError.Statement.TypeError"
 	case strings.Contains(msg, "dynamic label must evaluate") || strings.Contains(msg, "dynamic relationship type must evaluate") || strings.Contains(msg, "dynamic token must evaluate"):
 		return "Neo.ClientError.Statement.TypeError"
-	case strings.Contains(msg, "unsupported graph type property type") ||
-		strings.Contains(msg, "unsupported graph type constraint type") ||
-		strings.Contains(msg, "failed to create graph type constraint: invalid property type"):
-		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "node graph type") && strings.Contains(msg, "does not exist") ||
-		strings.Contains(msg, "relationship graph type") && strings.Contains(msg, "does not exist"):
-		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "invalid graph type declaration") ||
-		strings.Contains(msg, "invalid graph type relationship declaration") ||
-		strings.Contains(msg, "node element type requires an implied label or property declaration") ||
-		strings.Contains(msg, "relationship element type requires a typed endpoint or property declaration"):
-		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "variable-length relationships cannot be part of a quantified path pattern"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "multiple path patterns cannot be used in the same clause with a selective path selector"):
@@ -192,14 +178,7 @@ func Of(err error) string {
 		return "Neo.ClientError.Procedure.ProcedureCallFailed"
 	case strings.Contains(msg, "unsupported administration command"):
 		return "Neo.ClientError.Statement.UnsupportedAdministrationCommand"
-	case strings.Contains(msg, "graph type alter cannot define key or uniqueness constraints") ||
-		strings.Contains(msg, "independent constraints cannot be defined on label") ||
-		strings.Contains(msg, "independent constraints cannot be defined on relationship type") ||
-		strings.Contains(msg, "create or replace auth rule cannot be combined with if not exists") ||
-		strings.Contains(msg, "is referenced in a relationship type and cannot be dropped") ||
-		strings.Contains(msg, "is different to the one specified in the query") ||
-		strings.Contains(msg, "partial or mismatched definition cannot be used to drop") ||
-		strings.Contains(msg, "graph type add cannot alter existing"):
+	case strings.Contains(msg, "create or replace auth rule cannot be combined with if not exists"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "expected") || strings.Contains(msg, "unexpected") || strings.Contains(msg, "malformed") || strings.Contains(msg, "invalid type predicate") || strings.Contains(msg, "unknown function") || strings.Contains(msg, "takes exactly") || strings.Contains(msg, "sum/avg require numeric values") || strings.Contains(msg, "unsupported index syntax") || strings.Contains(msg, "unsupported point index syntax") || strings.Contains(msg, "only single property point indexes are supported") || strings.Contains(msg, "unsupported constraint syntax") || strings.Contains(msg, "unsupported full-text index syntax") || strings.Contains(msg, "unsupported vector index syntax"):
 		return "Neo.ClientError.Statement.SyntaxError"

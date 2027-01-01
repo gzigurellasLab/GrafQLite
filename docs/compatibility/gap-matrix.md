@@ -5704,10 +5704,10 @@ reject empty node declarations (no implied
 labels or properties) and empty relationship declarations (no typed endpoint or
 properties); partial patterns remain available to DROP as element selectors.
 When DROP supplies a full node/relationship element definition, it must match
-the element shape and property names/types, but the constraint decorations are
-separate: dependent type/existence rules are removed, while key/uniqueness
-constraints survive as independent constraints. Thus the full DROP may omit
-`NOT NULL`, `IS KEY`, and `IS UNIQUE`, matching Neo4j's documented form
+the element shape and the property names and types, `NOT NULL` included: Neo4j
+documents for 22NCC that it "must match exactly". Key and uniqueness
+constraints are separate. They survive as independent constraints, so the full
+DROP may omit `IS KEY` and `IS UNIQUE`
 (`TestGraphTypeDropFullDefinitionRemovesDependentPropertyRules`,
 `TestGraphTypeDropFullDefinitionSeparatesConstraints`,
 `TestRelationshipGraphTypeDropFullDefinitionSeparatesConstraints`).
