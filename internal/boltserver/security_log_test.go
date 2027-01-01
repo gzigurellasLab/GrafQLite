@@ -70,7 +70,7 @@ func TestSecurityLog(t *testing.T) {
 	run(admin, msgFailure, "CREATE USER c SET PASSWORD 'top secret' NOPE", none, none)
 	want("ERROR [neo4j]: CREATE USER c SET PASSWORD ****** NOPE: ******")
 	run(admin, msgSuccess, "CREATE (:A)", none, none)
-	run(admin, msgFailure, "RETURN 1 / 0", none, none)
+	run(admin, msgSuccess, "RETURN 1 / 0", none, none)
 	want()
 
 	ann := login("ann", "top secret", msgSuccess)

@@ -36,13 +36,15 @@ func TestTransactionEndsAtTimeoutOfClient(t *testing.T) {
 	timeout := map[string]any{"tx_timeout": int64(200)}
 	all := map[string]any{"n": int64(-1)}
 
-	client.wantFailure(code, endedByTimeout, msgRun, endlessQuery, map[string]any{}, timeout)
+	client.expect(msgSuccess, msgRun, endlessQuery, map[string]any{}, timeout)
+	client.wantFailure(code, endedByTimeout, msgPullAll, all)
 	client.expect(msgSuccess, msgReset)
 
 	client.expect(msgSuccess, msgBegin, timeout)
 	client.run(msgSuccess, "CREATE (:Late)")
 	client.expect(msgSuccess, msgDiscardAll, all)
-	client.wantFailure(code, endedByTimeout, msgRun, endlessQuery, map[string]any{}, map[string]any{})
+	client.expect(msgSuccess, msgRun, endlessQuery, map[string]any{}, map[string]any{})
+	client.wantFailure(code, endedByTimeout, msgPullAll, all)
 	client.expect(msgSuccess, msgReset)
 
 	client.expect(msgSuccess, msgBegin, timeout)
@@ -101,7 +103,8 @@ func TestUserTerminatesTransaction(t *testing.T) {
 		defer close(done)
 		terminate("currentQuery ENDS WITH 'endless'")
 	}()
-	client.wantFailure(code, endedByUser, msgRun, endlessQuery, map[string]any{}, map[string]any{})
+	client.expect(msgSuccess, msgRun, endlessQuery, map[string]any{}, map[string]any{})
+	client.wantFailure(code, endedByUser, msgPullAll, all)
 	<-done
 	client.expect(msgSuccess, msgReset)
 

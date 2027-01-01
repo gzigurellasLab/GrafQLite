@@ -90,7 +90,7 @@ func (cs *connState) endCount() {
 
 // endImplicit counts the end of a transaction with one query.
 func (cs *connState) endImplicit() {
-	if !cs.failed {
+	if !cs.failed && cs.failureCode == "" {
 		cs.transaction.commit()
 	}
 	cs.endCount()
@@ -108,7 +108,7 @@ func (s *Server) countQuery(cs *connState, query string) (ended func()) {
 	case !cs.relayed:
 		s.activity.local.Add(1)
 	}
-	return func() { transaction.executed(cs.failed, time.Since(begin)) }
+	return func() { transaction.executed(cs.failureCode != "", time.Since(begin)) }
 }
 
 // A query without these words needs no parser.

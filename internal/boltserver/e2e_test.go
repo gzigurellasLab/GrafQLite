@@ -14084,7 +14084,7 @@ func TestRemoteAliasExecutesAndPersistsEncryptedCredentials(t *testing.T) {
 	if err != nil || len(immediateWriteRecords) != 2 || immediateWriteRecords[0].Values[0] != int64(31) || immediateWriteRecords[1].Values[0] != int64(32) {
 		t.Fatalf("persisted non-transactional remote writes=%#v err=%v", immediateWriteRecords, err)
 	}
-	if _, err := defaultSession.Run(`CALL { USE federated.remote CREATE (:FederatedImmediateRollback) RETURN 1 / 0 AS fail } RETURN fail`, nil); err == nil {
+	if _, err := neo4j.Collect(defaultSession.Run(`CALL { USE federated.remote CREATE (:FederatedImmediateRollback) RETURN 1 / 0 AS fail } RETURN fail`, nil)); err == nil {
 		t.Fatal("failing remote write subquery unexpectedly succeeded")
 	}
 	remoteRollbackCheck, err := remoteSession.Run(`MATCH (n:FederatedImmediateRollback) RETURN count(n)`, nil)

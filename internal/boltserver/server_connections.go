@@ -379,6 +379,8 @@ type pendingResult struct {
 	available time.Time
 	// live makes the rows after those in rows, or is nil.
 	live *cypher.LiveRows
+	// failure comes in place of the rows, or is nil.
+	failure error
 }
 
 func (r *pendingResult) close() {

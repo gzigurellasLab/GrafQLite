@@ -65,6 +65,17 @@ func (cs *connState) endedError() error {
 	return db.NewCommandError(code, transactionEnded+reason+" ", gqlstatus.New("25N14", reason))
 }
 
+// failedQuery returns the error of a query of the transaction that the client
+// does not know yet.
+func (cs *connState) failedQuery() error {
+	for _, result := range cs.results {
+		if result.failure != nil {
+			return result.failure
+		}
+	}
+	return nil
+}
+
 // whyRowsEnd returns why the client gets no more rows of a result, or nil if it
 // gets them. The rows of a query outside a transaction that wrote are stored
 // already, so its time has no end.
