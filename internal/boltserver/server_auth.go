@@ -1373,7 +1373,9 @@ func (s *Server) privilegeDecision(cs *connState, q *cypher.Query, query string,
 // privilegeDecisionOn reports whether no privilege forbids the query on the
 // graph, and whether the user may write to it.
 func (s *Server) privilegeDecisionOn(cs *connState, graphName string, q *cypher.Query, query string, params cypher.Params) (allowed, mayWrite bool) {
-	remote := s.isRemote(graphName)
+	if s.manager != nil && s.manager.IsRemoteAlias(graphName) {
+		return true, true // the remote server decides, for the user of the alias
+	}
 	covered, writes := true, false
 	for _, requirement := range queryPrivilegeRequirements(q, query, params) {
 		if requirement.isRead() && !requirement.ofMerge {
@@ -1382,7 +1384,7 @@ func (s *Server) privilegeDecisionOn(cs *connState, graphName string, q *cypher.
 		if requirement.Scope == "GRAPH" && !requirement.isRead() {
 			writes = true
 		}
-		if requirement.checkedWhenWritten() && !remote {
+		if requirement.checkedWhenWritten() {
 			continue
 		}
 		granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, graphName, requirement)
@@ -1391,7 +1393,7 @@ func (s *Server) privilegeDecisionOn(cs *connState, graphName string, q *cypher.
 		}
 		covered = covered && granted
 	}
-	return true, covered && (remote || !writes || s.mayWriteSomething(cs.roles, cs.principal, graphName))
+	return true, covered && (!writes || s.mayWriteSomething(cs.roles, cs.principal, graphName))
 }
 
 func (r privilegeRequirement) isRead() bool {
