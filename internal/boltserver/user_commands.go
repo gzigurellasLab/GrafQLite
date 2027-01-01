@@ -127,7 +127,7 @@ func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Param
 		return nil, err
 	}
 	if s.manager != nil {
-		_, err = s.manager.Get(change.home)
+		_, err = s.manager.Session(change.home)
 	} else if !cypher.IsDefaultDatabaseName(change.home) {
 		err = fmt.Errorf("database %q does not exist", change.home)
 	}

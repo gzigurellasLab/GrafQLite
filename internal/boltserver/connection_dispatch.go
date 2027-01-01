@@ -131,7 +131,7 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
 			if !cypher.IsDefaultDatabaseName(home) {
 				return fmt.Errorf("home database is unavailable")
 			}
-		} else if _, err := s.manager.Get(home); err != nil {
+		} else if _, err := s.manager.Session(home); err != nil {
 			return fmt.Errorf("home database is unavailable")
 		}
 	}
@@ -376,7 +376,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	params[db.ActiveLockCountParam] = func(name, transactionID string) int64 {
 		database := s.db
 		if s.manager != nil {
-			database, _ = s.manager.Get(name)
+			database, _ = s.manager.Session(name)
 		}
 		if database == nil {
 			return 0

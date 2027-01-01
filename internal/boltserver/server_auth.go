@@ -2417,7 +2417,7 @@ func (s *Server) newSchemaTokenPrivilegeRequirements(cs *connState, q *cypher.Qu
 	var selected *db.DB
 	var err error
 	if s.manager != nil {
-		selected, err = s.manager.Get(database)
+		selected, err = s.manager.Session(database)
 	} else {
 		selected, err = s.selectedDB(cs)
 	}
@@ -2726,7 +2726,7 @@ func (s *Server) authorizationDatabase(cs *connState, q *cypher.Query, params cy
 			if s.manager.IsRemoteAlias(useName) {
 				return nil, false
 			}
-			d, err = s.manager.Get(useName)
+			d, err = s.manager.Session(useName)
 		} else if !cypher.IsDefaultDatabaseName(useName) {
 			return nil, false
 		}

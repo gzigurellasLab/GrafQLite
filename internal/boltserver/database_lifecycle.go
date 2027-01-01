@@ -373,7 +373,7 @@ func (s *Server) awaitStatementDatabases(sessionDatabase, query string, params m
 	// already ordered by the job queue. Neither uses the session database, but
 	// it still has to exist for the session to be accepted.
 	if showDatabaseStatusRE.MatchString(query) || databaseLifecycleCommandRE.MatchString(query) && !isDatabaseSettingCommand(query) {
-		if _, err := s.manager.Get(sessionDatabase); err != nil {
+		if _, err := s.manager.Session(sessionDatabase); err != nil {
 			s.awaitPendingDatabases(sessionDatabase)
 		}
 		return

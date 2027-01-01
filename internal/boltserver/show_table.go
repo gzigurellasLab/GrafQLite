@@ -24,7 +24,7 @@ func (s *Server) showTableOf(cs *connState, command string, params cypher.Params
 		if result, handled, err := s.executeAdminQueryWithParams(cs, command, params); handled {
 			return result, err
 		}
-		database, err := s.manager.Get(name)
+		database, err := s.manager.Session(name)
 		if err != nil {
 			return nil, err
 		}

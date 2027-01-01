@@ -24,7 +24,7 @@ func (s *Server) routingTable(cs *connState, context map[string]any, database st
 		return 0, nil, &statementError{"Neo.ClientError.Database.DatabaseNotFound",
 			"Unable to get a routing table for database '" + database + "' because this database does not exist"}
 	}
-	if s.manager != nil && !strings.EqualFold(database, "system") {
+	if s.manager != nil && !strings.EqualFold(database, "system") && !s.manager.IsCompositeDatabase(database) {
 		ttl, groups, err := s.manager.RoutingTable(database, address)
 		servers := make([]any, len(groups))
 		for i, group := range groups { // the manager has the roles in the opposite order

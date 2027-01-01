@@ -205,7 +205,7 @@ func (s *Server) selectedDB(cs *connState) (*db.DB, error) { return s.databaseNa
 
 func (s *Server) databaseNamed(name string) (*db.DB, error) {
 	if s.manager != nil {
-		return s.manager.Get(name)
+		return s.manager.Session(name)
 	}
 	if s.db == nil {
 		return nil, fmt.Errorf("database is not configured")
@@ -231,7 +231,7 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 				return nil, name, nil
 			}
 			canonical := s.manager.CanonicalName(name)
-			database, err := s.manager.Get(name)
+			database, err := s.manager.Session(name)
 			return database, canonical, err
 		}
 		database, err := s.selectedDB(cs)
@@ -262,11 +262,8 @@ func (s *Server) databaseForQuery(cs *connState, query string, params cypher.Par
 		if s.manager.IsRemoteAlias(name) {
 			return nil, name, nil
 		}
-		if s.manager.IsCompositeDatabase(name) {
-			return nil, name, nil
-		}
 		canonical := s.manager.CanonicalName(name)
-		database, err := s.manager.Get(name)
+		database, err := s.manager.Session(name)
 		return database, canonical, err
 	}
 	if hasUse && !cypher.IsDefaultDatabaseName(name) {
