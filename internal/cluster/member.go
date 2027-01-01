@@ -102,3 +102,45 @@ func (m *member) propose(command []byte) (any, error) {
 	}
 	return result, nil
 }
+
+func (m *member) status() copyStatus {
+	group := m.group.Load()
+	return copyStatus{Number: m.config.number, Leader: group.Leader(), Members: group.Members()}
+}
+
+// changeMembers does the next step, if this server leads, so that the group has
+// the members of the catalogs. It adds servers before it removes others.
+func (m *member) changeMembers(ctx context.Context, wanted *db.ClusterDatabase, timeout time.Duration) error {
+	if wanted == nil || !m.leads() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	group := m.group.Load()
+	current := group.Members()
+	for _, member := range wanted.Members {
+		role := consensus.Secondary
+		if member.Primary {
+			role = consensus.Primary
+		}
+		if current[member.Number] != role {
+			return m.setMember(ctx, member.Number, role)
+		}
+		delete(current, member.Number)
+	}
+	for number := range current {
+		if number != m.config.number {
+			return m.setMember(ctx, number, consensus.Removed)
+		}
+	}
+	return nil
+}
+
+func (m *member) setMember(ctx context.Context, number uint64, role consensus.Role) error {
+	err := m.group.Load().SetMember(ctx, number, role)
+	var elsewhere *consensus.NotLeaderError
+	if errors.As(err, &elsewhere) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return nil // the next step or the next leader goes on
+	}
+	return err
+}

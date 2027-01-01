@@ -43,6 +43,10 @@ type ManagedServer struct {
 	DeniedDatabases    []string       `json:"deniedDatabases,omitempty"`
 	Local              bool           `json:"local,omitempty"`
 	Options            map[string]any `json:"options,omitempty"`
+
+	// Where the other servers of a cluster reach this one.
+	ClusterAddress string `json:"clusterAddress,omitempty"`
+	RaftAddress    string `json:"raftAddress,omitempty"`
 }
 
 type topologyCatalog struct {
@@ -58,6 +62,8 @@ type topologyCatalog struct {
 
 	// Databases is what a cluster has instead of Allocations and Replicas.
 	Databases map[string]*ClusterDatabase `json:"databases,omitempty"`
+	// System says the same about the catalogs themselves.
+	System *ClusterDatabase `json:"system,omitempty"`
 }
 
 var topologyColumns = []string{
@@ -315,6 +321,9 @@ func cloneTopology(current topologyCatalog) topologyCatalog {
 		PropertyShardReplicas:   current.PropertyShardReplicas,
 		Allocator:               current.Allocator,
 		Databases:               make(map[string]*ClusterDatabase, len(current.Databases)),
+	}
+	if current.System != nil {
+		next.System = current.System.clone()
 	}
 	for name, database := range current.Databases {
 		next.Databases[name] = database.clone()

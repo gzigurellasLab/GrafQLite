@@ -1,0 +1,427 @@
+package cluster
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+)
+
+// systemGroup is the group of the servers that have the catalogs.
+const systemGroup = "system"
+
+const (
+	defaultPoll = time.Second
+	missedPolls = 5 // until a server counts as not available
+)
+
+// Config describes one server of a cluster.
+type Config struct {
+	Root string
+	// The addresses at which clients and other servers reach this one.
+	BoltAddress, ClusterAddress, RaftAddress string
+	ClusterListener, RaftListener            net.Listener
+	// Endpoints returns the cluster addresses of servers to begin with.
+	Endpoints func(ctx context.Context) ([]string, error)
+	// MinimumPrimaries is how many servers it takes to found a cluster.
+	MinimumPrimaries int
+	// Primary tells whether the server decides about the catalogs with others,
+	// and does not only have a copy.
+	Primary bool
+	// TLS has to ask for the certificates of the other servers, as they can do
+	// everything. It is nil for connections without encryption.
+	TLS *tls.Config
+
+	Poll time.Duration // between two messages about the status, 1 s by default
+	Tick time.Duration // see consensus.Config
+}
+
+// Node is this server as a part of the cluster.
+type Node struct {
+	config    Config
+	manager   *db.Manager
+	transport *consensus.Transport
+	client    *http.Client
+	server    *http.Server
+	// catalogs is a copy, as the manager can be locked by a change that waits
+	// for other servers, and these wait for an address.
+	catalogs atomic.Pointer[catalogs]
+
+	mu        sync.Mutex
+	state     state
+	endpoints []string
+	peers     map[string]peer // by server ID
+	asking    map[string]bool // addresses that have not answered yet
+	system    *member
+	lastError string
+
+	wake    chan struct{} // for run
+	changed chan struct{} // for readCatalogs
+	ctx     context.Context
+	cancel  context.CancelFunc
+	running sync.WaitGroup
+}
+
+type catalogs struct {
+	system  *db.ClusterDatabase // nil if this server does not have the catalogs yet
+	servers []db.ManagedServer
+}
+
+type peer struct {
+	status
+	seen time.Time
+}
+
+// Open starts this server and lets it found or join a cluster.
+func Open(config Config) (*Node, error) {
+	if config.Poll == 0 {
+		config.Poll = defaultPoll
+	}
+	current, err := readState(config.Root)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := db.OpenClusterManager(config.Root, current.Server)
+	if err != nil {
+		return nil, err
+	}
+	n := &Node{
+		config: config, manager: manager, state: *current,
+		peers: map[string]peer{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
+		client: &http.Client{Transport: &http.Transport{TLSClientConfig: config.TLS, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}},
+	}
+	n.ctx, n.cancel = context.WithCancel(context.Background())
+	n.readCatalogs()
+	n.transport = consensus.NewTransport(consensus.TransportConfig{TLS: config.TLS, Resolve: func(group string, number uint64) (string, error) {
+		found, err := n.addressOf(group, number)
+		return found.Raft, err
+	}})
+	n.server = &http.Server{Handler: n.handler(), TLSConfig: config.TLS, ReadHeaderTimeout: 10 * time.Second}
+	n.running.Go(func() { _ = n.transport.Serve(config.RaftListener) })
+	n.running.Go(func() {
+		if config.TLS != nil {
+			_ = n.server.ServeTLS(config.ClusterListener, "", "")
+		} else {
+			_ = n.server.Serve(config.ClusterListener)
+		}
+	})
+	n.running.Go(n.findEndpoints)
+	n.running.Go(func() { n.every(config.Poll, nil, n.askPeers) })
+	n.running.Go(func() { n.every(config.Poll, n.changed, n.readCatalogs) })
+	n.running.Go(func() { n.every(config.Poll, n.wake, func() { n.report(n.step()) }) })
+	return n, nil
+}
+
+// Manager has the databases of this server.
+func (n *Node) Manager() *db.Manager { return n.manager }
+
+// Close stops this server. The others go on without it.
+func (n *Node) Close() error {
+	n.cancel()
+	err := n.server.Close()
+	if system := n.systemMember(); system != nil {
+		err = errors.Join(err, system.close())
+	}
+	n.transport.Close()
+	n.running.Wait()
+	n.client.CloseIdleConnections()
+	return errors.Join(err, n.manager.Close())
+}
+
+// poke lets every call its function now.
+func poke(wake chan struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default: // it is awake
+	}
+}
+
+func (n *Node) readCatalogs() {
+	n.catalogs.Store(&catalogs{system: n.manager.ClusterCatalogs(), servers: n.manager.ClusterServers()})
+	poke(n.wake)
+}
+
+// every calls a function again and again, and also when wake says so.
+func (n *Node) every(interval time.Duration, wake <-chan struct{}, do func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		do()
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-ticker.C:
+		case <-wake:
+		}
+	}
+}
+
+func (n *Node) findEndpoints() {
+	n.every(missedPolls*n.config.Poll, nil, func() {
+		found, err := n.config.Endpoints(n.ctx)
+		if err != nil {
+			n.report(fmt.Errorf("find other servers: %w", err))
+			return
+		}
+		n.mu.Lock()
+		n.endpoints = found
+		n.mu.Unlock()
+	})
+}
+
+// report writes an error to the log, but not again and again.
+func (n *Node) report(err error) {
+	if err == nil || n.ctx.Err() != nil {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if text := err.Error(); text != n.lastError {
+		n.lastError = text
+		log.Printf("cluster: %v", err)
+	}
+}
+
+// step brings this server nearer to what the catalogs say.
+func (n *Node) step() error {
+	ctx, cancel := context.WithTimeout(n.ctx, missedPolls*n.config.Poll)
+	defer cancel()
+	if n.currentState().Cluster == "" {
+		if err := n.form(ctx); err != nil || n.currentState().Cluster == "" {
+			return err
+		}
+	}
+	if err := n.openSystem(); err != nil {
+		return err
+	}
+	return n.updateServers()
+}
+
+// openSystem connects the catalogs with those of the other servers.
+func (n *Node) openSystem() error {
+	if n.systemMember() != nil {
+		return nil
+	}
+	current := n.currentState()
+	system, err := openMember(memberConfig{
+		transport: n.transport, name: systemGroup, number: current.Number, founder: current.Founder,
+		directory: n.logDirectory(systemGroup), tick: n.config.Tick,
+	}, func(propose func([]byte) (any, error), mayWrite func() error) (*db.Replica, error) {
+		return n.manager.ReplicateCatalogs(propose, mayWrite, func() { poke(n.changed) })
+	})
+	if err != nil {
+		return fmt.Errorf("open the catalogs of the cluster: %w", err)
+	}
+	n.mu.Lock()
+	n.system = system
+	n.mu.Unlock()
+	n.running.Go(func() {
+		n.every(n.config.Poll, nil, func() {
+			n.report(system.changeMembers(n.ctx, n.catalogs.Load().system, missedPolls*n.config.Poll))
+		})
+	})
+	return nil
+}
+
+func (n *Node) logDirectory(group string) string {
+	return filepath.Join(n.config.Root, "cluster", "log", group)
+}
+
+// updateServers keeps the list of the servers up to date.
+func (n *Node) updateServers() error {
+	catalogs := n.catalogs.Load()
+	if current := n.currentState(); catalogs.system != nil && current.Founder {
+		return n.changeState(func(s *state) bool { s.Founder = false; return true })
+	} else if !n.systemMember().leads() {
+		return nil
+	} else if catalogs.system == nil {
+		defer n.readCatalogs()
+		return n.manager.FoundCluster(current.Cluster, n.describeServer())
+	}
+	peers := n.livePeers()
+	for _, server := range catalogs.servers {
+		now := addressesOf(n.describeServer())
+		if server.ID != n.currentState().Server {
+			peer, live := peers[server.ID]
+			if !live {
+				continue
+			}
+			now = peer.Addresses
+		}
+		if now != addressesOf(server) {
+			server.Address, server.ClusterAddress, server.RaftAddress = now.Bolt, now.Cluster, now.Raft
+			if err := n.manager.MoveServer(server); err != nil {
+				return err
+			}
+			poke(n.changed)
+		}
+	}
+	return nil
+}
+
+func (n *Node) systemMember() *member {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.system
+}
+
+func (n *Node) currentState() state {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.state
+}
+
+// changeState changes what is on disk, if the function returns true.
+func (n *Node) changeState(change func(*state) bool) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	next := n.state
+	if !change(&next) {
+		return nil
+	}
+	if err := next.save(n.config.Root); err != nil {
+		return err
+	}
+	n.state = next
+	return nil
+}
+
+func (n *Node) describeServer() db.ManagedServer {
+	id := n.currentState().Server
+	return db.ManagedServer{
+		ID: id, Name: id, State: "Free", Health: "Available", ModeConstraint: "NONE",
+		Address: n.config.BoltAddress, ClusterAddress: n.config.ClusterAddress, RaftAddress: n.config.RaftAddress,
+	}
+}
+
+func addressesOf(server db.ManagedServer) addresses {
+	return addresses{Bolt: server.Address, Cluster: server.ClusterAddress, Raft: server.RaftAddress}
+}
+
+// askPeers sends the status of this server to all that it knows. They answer
+// with theirs.
+func (n *Node) askPeers() {
+	own := n.status()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	targets := map[string]bool{}
+	for _, address := range n.endpoints {
+		targets[address] = true
+	}
+	for _, known := range n.state.Servers {
+		targets[known.Cluster] = true
+	}
+	for _, server := range n.catalogs.Load().servers {
+		targets[server.ClusterAddress] = true
+	}
+	for _, known := range n.peers {
+		targets[known.Addresses.Cluster] = true
+	}
+	delete(targets, "")
+	delete(targets, n.config.ClusterAddress)
+	for address := range targets {
+		if n.asking[address] {
+			continue
+		}
+		n.asking[address] = true
+		n.running.Go(func() {
+			ctx, cancel := context.WithTimeout(n.ctx, missedPolls*n.config.Poll)
+			defer cancel()
+			if other, err := ask[status](ctx, n, address, "status", own); err == nil {
+				n.notePeer(other)
+			}
+			n.mu.Lock()
+			delete(n.asking, address)
+			n.mu.Unlock()
+		})
+	}
+}
+
+func (n *Node) exchangeStatus(other status) (status, error) {
+	n.notePeer(other)
+	return n.status(), nil
+}
+
+func (n *Node) status() status {
+	current := n.currentState()
+	own := status{
+		Server: current.Server, Cluster: current.Cluster, Primary: n.config.Primary, Promise: current.Promise,
+		Addresses: addressesOf(n.describeServer()), Copies: map[string]copyStatus{},
+	}
+	if system := n.systemMember(); system != nil {
+		own.Copies[systemGroup] = system.status()
+	}
+	return own
+}
+
+func (n *Node) notePeer(other status) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if other.Server == n.state.Server {
+		return // an endpoint can be this server
+	}
+	old, known := n.peers[other.Server]
+	n.peers[other.Server] = peer{other, time.Now()}
+	if !known || old.Cluster != other.Cluster || (old.Promise == nil) != (other.Promise == nil) {
+		poke(n.wake)
+	}
+}
+
+// livePeers returns the other servers that have answered lately. Servers of
+// another cluster do not count.
+func (n *Node) livePeers() map[string]status {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	live := map[string]status{}
+	for id, peer := range n.peers {
+		foreign := n.state.Cluster != "" && peer.Cluster != "" && peer.Cluster != n.state.Cluster
+		if !foreign && time.Since(peer.seen) < missedPolls*n.config.Poll {
+			live[id] = peer.status
+		}
+	}
+	return live
+}
+
+// addressOf returns where the member of a group is.
+func (n *Node) addressOf(group string, number uint64) (addresses, error) {
+	catalogs := n.catalogs.Load()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	database := catalogs.system
+	if database == nil {
+		database = n.state.Catalogs
+	}
+	if database != nil && group == systemGroup {
+		for _, member := range database.Members {
+			if member.Number == number {
+				return n.addressOfServer(catalogs, member.Server)
+			}
+		}
+	}
+	return addresses{}, fmt.Errorf("the server of member %d of %s is not known", number, group)
+}
+
+func (n *Node) addressOfServer(catalogs *catalogs, id string) (addresses, error) {
+	if peer, known := n.peers[id]; known {
+		return peer.Addresses, nil
+	}
+	for _, server := range catalogs.servers {
+		if server.ID == id {
+			return addressesOf(server), nil
+		}
+	}
+	if found, known := n.state.Servers[id]; known {
+		return found, nil
+	}
+	return addresses{}, fmt.Errorf("the address of server %s is not known", id)
+}
