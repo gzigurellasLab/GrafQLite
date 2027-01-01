@@ -19,11 +19,12 @@ import (
 )
 
 const (
-	invalidRequest = "Neo.ClientError.Request.Invalid"
-	invalidFormat  = "Neo.ClientError.Request.InvalidFormat"
-	unauthorized   = "Neo.ClientError.Security.Unauthorized"
-	jsonType       = "application/json"
-	typedType      = "application/vnd.neo4j.query"
+	invalidRequest   = "Neo.ClientError.Request.Invalid"
+	databaseNotFound = "Neo.ClientError.Database.DatabaseNotFound"
+	invalidFormat    = "Neo.ClientError.Request.InvalidFormat"
+	unauthorized     = "Neo.ClientError.Security.Unauthorized"
+	jsonType         = "application/json"
+	typedType        = "application/vnd.neo4j.query"
 )
 
 // Connector opens a connection with the server for a client.
@@ -39,8 +40,8 @@ type Config struct {
 	InCluster   bool
 	Forwarding  Forwarding
 	AllowOrigin string // the web site whose pages can use the answers, or * if empty
-	// WithoutStatements leaves only the addresses of the server.
-	WithoutStatements bool
+	// Without these two, only the addresses of the server are left.
+	WithoutQueryAPI, WithoutOlderAPI bool
 }
 
 type api struct {
@@ -53,11 +54,14 @@ type api struct {
 func New(config Config) http.Handler {
 	a := &api{Config: config, mux: http.NewServeMux(), open: transactions{idle: config.Idle, byID: map[string]*transaction{}}}
 	a.mux.HandleFunc("/{$}", a.discover)
-	if !config.WithoutStatements {
-		a.handle("/db/{database}/query/v2", operations{"POST": a.query})
-		a.handle("/db/{database}/query/v2/tx", operations{"POST": a.begin})
-		a.handle("/db/{database}/query/v2/tx/{id}", operations{"POST": a.continueTransaction, "DELETE": a.rollBack})
-		a.handle("/db/{database}/query/v2/tx/{id}/commit", operations{"POST": a.commit})
+	if !config.WithoutQueryAPI {
+		a.handle("/db/{database}/query/v2", operations{"POST": inForm(a.query)})
+		a.handle("/db/{database}/query/v2/tx", operations{"POST": inForm(a.begin)})
+		a.handle("/db/{database}/query/v2/tx/{id}", operations{"POST": inForm(a.continueTransaction), "DELETE": inForm(a.rollBack)})
+		a.handle("/db/{database}/query/v2/tx/{id}/commit", operations{"POST": inForm(a.commit)})
+	}
+	if !config.WithoutOlderAPI {
+		a.handle("/db/{database}/tx/commit", operations{"POST": older(a.commitOlder)})
 	}
 	return a
 }
@@ -93,19 +97,26 @@ func (a *api) handle(path string, methods operations) {
 				session.close()
 			}
 		}()
-		do := methods[r.Method]
-		wanted, ok := wantedForm(r.Header.Values("Accept"))
-		switch {
-		case do == nil:
+		if do := methods[r.Method]; do != nil {
+			do(w, request{Request: r, session: session})
+		} else {
 			refuse(w, http.StatusMethodNotAllowed)
-		case !ok:
-			refuse(w, http.StatusNotAcceptable)
-		default:
-			do(w, request{r, session, wanted})
 		}
 	}
 	a.mux.HandleFunc(path, answer)
 	a.mux.HandleFunc(path+"/{$}", answer)
+}
+
+// inForm finds the form that the client wants.
+func inForm(do func(http.ResponseWriter, request)) func(http.ResponseWriter, request) {
+	return func(w http.ResponseWriter, r request) {
+		var ok bool
+		if r.wanted, ok = wantedForm(r.Header.Values("Accept")); ok {
+			do(w, r)
+		} else {
+			refuse(w, http.StatusNotAcceptable)
+		}
+	}
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +125,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mux.ServeHTTP(w, r)
 		return
 	}
-	if !a.WithoutStatements {
+	if !a.WithoutQueryAPI || !a.WithoutOlderAPI {
 		session := a.login(w, r)
 		if session == nil {
 			return
@@ -233,7 +244,7 @@ func writeError(w http.ResponseWriter, form form, err error) {
 		status = http.StatusInternalServerError
 	case errors.As(err, &special):
 		status = special.status
-	case refused.code == "Neo.ClientError.Database.DatabaseNotFound":
+	case refused.code == databaseNotFound:
 		status = http.StatusNotFound
 	}
 	writeFailure(w, status, form, err)
