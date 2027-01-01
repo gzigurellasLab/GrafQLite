@@ -70,10 +70,8 @@ func administrationCommand(query string) (string, bool) {
 }
 
 func transactionTypeError(next, previous string) error {
-	return &statementError{
-		"Neo.ClientError.Transaction.ForbiddenDueToTransactionType",
-		fmt.Sprintf("Tried to execute %s after executing %s", next, previous),
-	}
+	return newStatementError("Neo.ClientError.Transaction.ForbiddenDueToTransactionType",
+		fmt.Sprintf("Tried to execute %s after executing %s", next, previous))
 }
 
 func queryKind(query string) string {
@@ -100,10 +98,8 @@ func (s *Server) executeAdministrationInTransaction(cs *connState, query string,
 		return nil, true, transactionTypeError("Administration command", cs.txn.Kind())
 	}
 	if databaseCommandRE.MatchString(text) && !canRunInTransaction(text) {
-		return nil, true, &statementError{
-			"Neo.ClientError.Transaction.ForbiddenDueToTransactionType",
-			"This command cannot run in an explicit transaction. Use an auto-commit transaction: " + text,
-		}
+		return nil, true, newStatementError("Neo.ClientError.Transaction.ForbiddenDueToTransactionType",
+			"This command cannot run in an explicit transaction. Use an auto-commit transaction: "+text)
 	}
 	if cs.adminTxn == nil {
 		cs.adminTxn = &adminTransaction{}
@@ -276,7 +272,7 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 		if prefix.Version == "25" {
 			message = "The `USE` clause is not required for administration commands. Retry your query without the `USE` clause, and it will be routed automatically."
 		}
-		return "", restore, &statementError{"Neo.ClientError.Statement.SyntaxError", message}
+		return "", restore, newStatementError("Neo.ClientError.Statement.SyntaxError", message)
 	}
 	if system {
 		return s.selectSystem(cs, command)

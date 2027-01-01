@@ -3,6 +3,8 @@ package cypher
 import (
 	"fmt"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // AliasCommand is CREATE ALIAS, ALTER ALIAS or DROP ALIAS.
@@ -37,7 +39,16 @@ func (t CommandText) Value(params Params) (string, error) {
 	}
 	text, isText := value.(string)
 	if !isText { // the message has no value, because it can be a password
-		return "", typeError("Expected %sparameter $%s to have type String but was %s", t.of, t.parameter, valueTypeName(value))
+		shown, kind := literalText(value), ValueText(value)
+		if t.of != "" {
+			shown = "******"
+			if at := strings.IndexAny(kind, "({"); at > 0 {
+				kind = kind[:at]
+			}
+		}
+		status := gqlstatus.New("42N51", t.parameter)
+		status.Because("22G03").Cause.Because("22N27", shown, "$`"+t.parameter+"`", "STRING")
+		return "", &describedError{typeError("Expected %sparameter $%s to have type String but was %s", t.of, t.parameter, kind), status}
 	}
 	return text, nil
 }

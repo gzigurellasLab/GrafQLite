@@ -63,7 +63,7 @@ func TestParseDatabaseCommand(t *testing.T) {
 		"ALTER DATABASE a SET OPTION x $v SET OPTION `y z` 1 + 1 SET DEFAULT LANGUAGE CYPHER 5": "ALTER, a, language 5, options map[x:FULL y z:2]",
 		"ALTER DATABASE a REMOVE OPTION x REMOVE OPTION y":                                      "ALTER, a, removed [x y]",
 		"CREATE DATABASE $nope":                   "Expected parameter(s): nope",
-		"CREATE DATABASE $p":                      "Expected parameter $p to have type String but was INTEGER NOT NULL",
+		"CREATE DATABASE $p":                      "Expected parameter $p to have type String but was Long(1)",
 		"CREATE DATABASE a TOPOLOGY $n PRIMARIES": "Expected parameter $n to have type Integer but was STRING NOT NULL",
 	} {
 		command, err := ParseDatabaseCommand(query)

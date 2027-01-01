@@ -3357,10 +3357,10 @@ func (s *Server) alterCurrentUser(requester *connState, oldPassword, newPassword
 	before := copyUsers(s.users)
 	user, ok := s.users[requester.principal]
 	if !ok || !verifyPassword(user, oldPassword) {
-		return nil, argumentError("User '%s' failed to alter their own password: Invalid principal or credentials.", requester.principal)
+		return nil, describedArgumentError(gqlstatus.New("42NFF"), "User '%s' failed to alter their own password: Invalid principal or credentials.", requester.principal)
 	}
 	if verifyPassword(user, newPassword) {
-		return nil, argumentError("User '%s' failed to alter their own password: Old password and new password cannot be the same.", requester.principal)
+		return nil, describedArgumentError(samePassword(requester.principal), "User '%s' failed to alter their own password: Old password and new password cannot be the same.", requester.principal)
 	}
 	(&passwordValue{text: newPassword}).setOn(&user)
 	user.PasswordChangeRequired = false
@@ -3372,7 +3372,7 @@ func (s *Server) alterCurrentUser(requester *connState, oldPassword, newPassword
 	return &cypher.Result{SystemUpdates: 1}, nil
 }
 
-func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, error) {
+func (s *Server) dropUser(name string, text cypher.CommandText, ifExists bool) (*cypher.Result, error) {
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
 	before := copyUsers(s.users)
@@ -3380,7 +3380,7 @@ func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, error) {
 		if ifExists {
 			return &cypher.Result{}, nil
 		}
-		return nil, argumentError("Failed to delete the specified user '%s': User does not exist.", name)
+		return nil, describedArgumentError(noSuchUser(name, text), "Failed to delete the specified user '%s': User does not exist.", name)
 	}
 	if len(s.users) == 1 {
 		return nil, fmt.Errorf("cannot drop the last user")
@@ -3393,7 +3393,7 @@ func (s *Server) dropUser(name string, ifExists bool) (*cypher.Result, error) {
 	return &cypher.Result{SystemUpdates: 1}, nil
 }
 
-func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result, error) {
+func (s *Server) renameUser(name string, text cypher.CommandText, newName string, ifExists bool) (*cypher.Result, error) {
 	if err := validateNewUserName(newName); err != nil {
 		return nil, err
 	}
@@ -3405,11 +3405,11 @@ func (s *Server) renameUser(name, newName string, ifExists bool) (*cypher.Result
 		if ifExists {
 			return &cypher.Result{}, nil
 		}
-		return nil, argumentError("Failed to rename the specified user '%s' to '%s': The user '%s' does not exist.", name, newName, name)
+		return nil, describedArgumentError(noSuchUser(name, text), "Failed to rename the specified user '%s' to '%s': The user '%s' does not exist.", name, newName, name)
 	}
 	if _, collision := s.users[newName]; collision && newName != name {
 		s.usersMu.Unlock()
-		return nil, argumentError("Failed to rename the specified user '%s' to '%s': User '%s' already exists.", name, newName, newName)
+		return nil, describedArgumentError(userExists(newName), "Failed to rename the specified user '%s' to '%s': User '%s' already exists.", name, newName, newName)
 	}
 	delete(s.users, name)
 	s.users[newName] = user

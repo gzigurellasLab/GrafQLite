@@ -36,7 +36,7 @@ func requestedBookmarks(metadata any) (bookmark bolt.Bookmark, malformed bool, e
 	}
 	list, ok := value.([]any)
 	if !ok {
-		return nil, true, &statementError{"Neo.ClientError.Request.Invalid", `Illegal value for field "bookmarks": Expected list`}
+		return nil, true, newStatementError("Neo.ClientError.Request.Invalid", `Illegal value for field "bookmarks": Expected list`)
 	}
 	for _, item := range list {
 		if item == nil {
@@ -44,11 +44,11 @@ func requestedBookmarks(metadata any) (bookmark bolt.Bookmark, malformed bool, e
 		}
 		text, ok := item.(string)
 		if !ok {
-			return nil, true, &statementError{"Neo.ClientError.Request.Invalid", `Illegal value for field "bookmarks": Expected list of strings`}
+			return nil, true, newStatementError("Neo.ClientError.Request.Invalid", `Illegal value for field "bookmarks": Expected list of strings`)
 		}
 		parsed, err := bolt.ParseBookmark(text)
 		if err != nil {
-			return nil, false, &statementError{"Neo.ClientError.Transaction.InvalidBookmark", "Parsing of supplied bookmarks failed with message: " + err.Error()}
+			return nil, false, newStatementError("Neo.ClientError.Transaction.InvalidBookmark", "Parsing of supplied bookmarks failed with message: "+err.Error())
 		}
 		bookmark.Merge(parsed)
 	}
@@ -90,10 +90,8 @@ func (s *Server) checkBookmark(cs *connState) error {
 	}
 	for id, latest := range databaseBookmark(database) {
 		if requested := cs.bookmark[id]; requested > latest {
-			return &statementError{
-				"Neo.TransientError.Transaction.BookmarkTimeout",
-				fmt.Sprintf("Database '%s' not up to the requested version: %d. Latest database version is %d", name, requested, latest),
-			}
+			return newStatementError("Neo.TransientError.Transaction.BookmarkTimeout",
+				fmt.Sprintf("Database '%s' not up to the requested version: %d. Latest database version is %d", name, requested, latest))
 		}
 	}
 	return nil
