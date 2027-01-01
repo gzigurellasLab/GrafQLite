@@ -27,6 +27,8 @@ type Result struct {
 	Columns []string
 	Rows    [][]any
 	Changes Changes
+
+	source *source // nil if there was no query
 }
 
 // Stats is a point-in-time summary of database contents.
@@ -204,7 +206,7 @@ func (d *DB) QueryParams(query string, params Params) (Result, error) {
 // QueryContext is QueryParams for a query that stops when the context ends. It
 // then returns an Error that wraps the error of the context.
 func (d *DB) QueryContext(ctx context.Context, query string, params Params) (Result, error) {
-	return runQuery(ctx, query, params, func(params cypher.Params) (*cypher.Result, error) {
+	return runQuery(ctx, d.inner, query, params, func(params cypher.Params) (*cypher.Result, error) {
 		return d.inner.QueryParams(query, params)
 	})
 }

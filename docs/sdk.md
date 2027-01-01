@@ -68,6 +68,16 @@ result, err := database.Query("CREATE (:Person {name: 'Ada'})")
 fmt.Println(result.Changes.NodesCreated) // 1
 ```
 
+`Notifications()` returns the hints that Neo4j sends with a result, such as a
+deprecated function, a label that the database does not have, or two patterns
+without a connection:
+
+```go
+for _, hint := range result.Notifications() {
+	fmt.Println(hint.Severity, hint.Title, hint.Line, hint.Column)
+}
+```
+
 ## Errors
 
 A query that fails returns an error of the type `*grafqlite.Error`. It has the

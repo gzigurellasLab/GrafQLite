@@ -43,7 +43,7 @@ func (tx *Tx) QueryParams(query string, params Params) (Result, error) {
 	if err := tx.usable(); err != nil {
 		return Result{}, err
 	}
-	out, err := runQuery(tx.ctx, query, params, func(params cypher.Params) (*cypher.Result, error) {
+	out, err := runQuery(tx.ctx, tx.database, query, params, func(params cypher.Params) (*cypher.Result, error) {
 		return tx.database.QueryWorking(tx.inner, query, params)
 	})
 	if err != nil {
@@ -133,7 +133,7 @@ type contextEnd struct{ ctx context.Context }
 func (c contextEnd) IsCancelled() bool { return c.ctx.Err() != nil }
 
 // runQuery converts the parameters, the result and the error of a query.
-func runQuery(ctx context.Context, query string, params Params, run func(cypher.Params) (*cypher.Result, error)) (Result, error) {
+func runQuery(ctx context.Context, database *db.DB, query string, params Params, run func(cypher.Params) (*cypher.Result, error)) (Result, error) {
 	if ctx.Err() != nil {
 		return Result{}, endedError(ctx)
 	}
@@ -153,7 +153,12 @@ func runQuery(ctx context.Context, query string, params Params, run func(cypher.
 	if err != nil {
 		return Result{}, queryError(err, query)
 	}
-	return Result{Columns: append([]string(nil), result.Columns...), Rows: rowsOf(result), Changes: changesOf(progress)}, nil
+	return Result{
+		Columns: append([]string(nil), result.Columns...),
+		Rows:    rowsOf(result),
+		Changes: changesOf(progress),
+		source:  &source{database, query, values, result.Statuses},
+	}, nil
 }
 
 func endedError(ctx context.Context) error {
