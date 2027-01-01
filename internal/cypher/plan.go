@@ -4246,7 +4246,18 @@ func describeQueryPlanInternalContext(g *graph.Graph, q *Query, profileInternal,
 			} else if expanded := describeFixedRelationshipPlanWithRelationshipScan(g, params, match, operator, details, operatorEstimate, children, profileInternal, len(match.Patterns) == 1 && !matchHasBoundVariable(match.Patterns, matchInputBound)); expanded != nil {
 				child = expanded
 			}
-			if !optionalExpansion && projectedIntersectionFilter == nil {
+			inParts := false
+			if input := len(children) == 1 && projectedIntersectionFilter == nil && match.Search == nil; input {
+				input := children[0].(map[string]any)
+				if parts := partsOf(match, planIdentifiers(input["identifiers"])); !showsParts(child, input, parts) {
+					child, inParts = planWithParts(g, params, q, input, parts, match.Optional, estimate, profileInternal), true
+					match.Where, wholeOptionalMatch = parts.rest, false
+					if match.Optional {
+						match.Where = nil
+					}
+				}
+			}
+			if !inParts && !optionalExpansion && projectedIntersectionFilter == nil {
 				child = addInlinePatternPredicateFilters(child, match.Patterns, profileInternal, params)
 			}
 			if projectedIntersectionFilter != nil {
