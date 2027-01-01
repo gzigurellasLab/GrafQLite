@@ -6481,15 +6481,14 @@ func TestSearchSubclauseExecutesVectorAndFulltext(t *testing.T) {
 	if err != nil || res.RowCount() != 0 {
 		t.Fatalf("unsupported UUID additional property passed an indexed IS NOT NULL filter: result=%#v err=%v", res, err)
 	}
-	// MATCH-level WHERE is a post-filter regardless of whether it appears
-	// before or after SEARCH; SEARCH's own nested WHERE is the in-index filter.
+	// The WHERE of the MATCH filters before the search on either side of it.
 	for _, query := range []string{
 		`CYPHER 25 MATCH (n:Doc) WHERE n.title = "other" SEARCH n IN (VECTOR INDEX docs_vec FOR [1.0, 0.0] LIMIT 1) RETURN n.title`,
 		`CYPHER 25 MATCH (n:Doc) SEARCH n IN (VECTOR INDEX docs_vec FOR [1.0, 0.0] LIMIT 1) WHERE n.title = "other" RETURN n.title`,
 	} {
-		postFiltered, err := Exec(g, mustParse(t, query))
-		if err != nil || postFiltered.RowCount() != 0 {
-			t.Fatalf("MATCH WHERE placement changed SEARCH post-filter semantics for %q: %#v err=%v", query, postFiltered, err)
+		filtered, err := Exec(g, mustParse(t, query))
+		if err != nil || !reflect.DeepEqual(filtered.Rows, [][]any{{"other"}}) {
+			t.Fatalf("%s: %#v, error %v, want only the other document", query, filtered, err)
 		}
 	}
 	res, err = Exec(g, mustParse(t, `CYPHER 25 UNWIND [[1.0, 0.0], [0.0, 1.0]] AS query MATCH (n:Doc) SEARCH n IN (VECTOR INDEX docs_vec FOR query LIMIT 1) RETURN n.title`))
@@ -6777,14 +6776,9 @@ func TestSearchSubclauseRequiresCypher25(t *testing.T) {
 	}
 }
 
-func TestSearchExecutorValidationAndOptionalRows(t *testing.T) {
+func TestSearchExecutorValidation(t *testing.T) {
 	g := graph.New()
 	ctx := NewEvalCtx(g, nil)
-	input := []row{{"keep": int64(1)}}
-	unchanged, err := execSearch(g, ctx, input, nil, nil)
-	if err != nil || len(unchanged) != 1 || unchanged[0]["keep"] != int64(1) {
-		t.Fatalf("nil SEARCH clause = %#v, err=%v", unchanged, err)
-	}
 	for _, test := range []struct {
 		name   string
 		search SearchClause
@@ -6802,7 +6796,7 @@ func TestSearchExecutorValidationAndOptionalRows(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := execSearch(g, ctx, nil, &test.search, nil); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, err := execSearch(g, ctx, row{}, nil, &test.search, nil); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("execSearch error = %v, want %q", err, test.want)
 			}
 		})
@@ -6811,13 +6805,8 @@ func TestSearchExecutorValidationAndOptionalRows(t *testing.T) {
 		Binding: "n", Kind: "VECTOR", Query: VarExpr{Name: "undefined"},
 		Limit: LitExpr{Val: int64(1)},
 	}
-	if _, err := execSearch(g, ctx, []row{{"n": &graph.Node{ID: 1}}}, &invalidQuery, nil); err == nil || !strings.Contains(err.Error(), "Variable `undefined` not defined") {
+	if _, err := execSearch(g, ctx, row{}, []row{{"n": &graph.Node{ID: 1}}}, &invalidQuery, nil); err == nil || !strings.Contains(err.Error(), "Variable `undefined` not defined") {
 		t.Fatalf("undefined SEARCH expression error = %v", err)
-	}
-	optional := SearchClause{Binding: "n", Kind: "VECTOR", Limit: LitExpr{Val: int64(1)}, ScoreAlias: "score"}
-	rows, err := execSearch(g, ctx, []row{{"n": nil}}, &optional, nil)
-	if err != nil || len(rows) != 1 || rows[0]["n"] != nil || rows[0]["score"] != nil {
-		t.Fatalf("optional null SEARCH row = %#v, err=%v", rows, err)
 	}
 }
 
@@ -6839,33 +6828,31 @@ func TestSearchExecutorValidatesCorrelatedGroupsAndFilters(t *testing.T) {
 		{"n": node, "skip": int64(0), "limit": int64(1)},
 		{"n": node, "skip": int64(^uint64(0) >> 1), "limit": int64(1)},
 	}
-	if _, err := execSearch(g, ctx, rows, search, nil); err == nil || !strings.Contains(err.Error(), "but got: 9223372036854775807") {
+	if _, err := execSearch(g, ctx, row{}, rows, search, nil); err == nil || !strings.Contains(err.Error(), "but got: 9223372036854775807") {
 		t.Fatalf("correlated SEARCH skip error = %v", err)
 	}
 	rows[1]["skip"], rows[1]["limit"] = int64(0), int64(1<<31)
-	if _, err := execSearch(g, ctx, rows, search, nil); err == nil || !strings.Contains(err.Error(), "Expected an integer between -2147483648 and 2147483647, but got: 2147483648") {
+	if _, err := execSearch(g, ctx, row{}, rows, search, nil); err == nil || !strings.Contains(err.Error(), "Expected an integer between -2147483648 and 2147483647, but got: 2147483648") {
 		t.Fatalf("correlated SEARCH limit error = %v", err)
 	}
 	rows[1]["skip"], rows[1]["limit"] = int64(0), int64(1)
 	search.Where = VarExpr{Name: "missing"}
-	if _, err := execSearch(g, ctx, rows[:1], search, nil); err == nil || !strings.Contains(err.Error(), "Variable `missing` not defined") {
+	if _, err := execSearch(g, ctx, row{}, rows[:1], search, nil); err == nil || !strings.Contains(err.Error(), "Variable `missing` not defined") {
 		t.Fatalf("SEARCH filter evaluation error = %v", err)
 	}
 	search.Where = LitExpr{Val: "not a boolean"}
-	if _, err := execSearch(g, ctx, rows[:1], search, nil); err == nil || !strings.Contains(err.Error(), "treat that as a predicate") {
+	if _, err := execSearch(g, ctx, row{}, rows[:1], search, nil); err == nil || !strings.Contains(err.Error(), "treat that as a predicate") {
 		t.Fatalf("SEARCH filter type error = %v", err)
 	}
 	search.Where = nil
-	if _, err := execSearch(g, ctx, []row{{"n": "not an entity", "skip": int64(0), "limit": int64(1)}}, search, nil); err == nil || !strings.Contains(err.Error(), "not a node or relationship") {
+	if _, err := execSearch(g, ctx, row{}, []row{{"n": "not an entity", "skip": int64(0), "limit": int64(1)}}, search, nil); err == nil || !strings.Contains(err.Error(), "not a node or relationship") {
 		t.Fatalf("invalid SEARCH binding error = %v", err)
 	}
 }
 
 func TestSearchRejectsUnsupportedPatternShapes(t *testing.T) {
 	for _, query := range []string{
-		`MATCH (n:Doc), (m:Doc) SEARCH n IN (VECTOR INDEX ix FOR [1.0] LIMIT 1) RETURN n`,
-		`MATCH (n:Doc)-[r:R]->() SEARCH n IN (VECTOR INDEX ix FOR [1.0] LIMIT 1) RETURN n`,
-		`MATCH (:Other)-[r:R]->(n:Doc) SEARCH n IN (VECTOR INDEX ix FOR [1.0] LIMIT 1) RETURN n`,
+		`MATCH ANY SHORTEST (n:Doc)-->+() SEARCH n IN (VECTOR INDEX ix FOR [1.0] LIMIT 1) RETURN n`,
 		`MATCH (n:Doc) SEARCH p IN (VECTOR INDEX ix FOR [1.0] LIMIT 1) RETURN n`,
 		`MATCH (n:Doc) SEARCH n IN (VECTOR INDEX ix FOR n.embedding LIMIT 1) RETURN n`,
 		`MATCH (n:Doc) SEARCH n IN (VECTOR INDEX ix FOR [1.0] WHERE n.rank <> 3 LIMIT 1) RETURN n`,

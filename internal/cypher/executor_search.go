@@ -3,194 +3,209 @@ package cypher
 import (
 	"fmt"
 	"math"
-	"reflect"
-	"sort"
+	"slices"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-// execSearch applies a SEARCH subclause after the surrounding MATCH has
-// produced candidate rows. The index procedures remain the single source of
-// truth for scoring and index validation; this adapter supplies Cypher's
-// binding, top-k window, optional score alias, and SEARCH-local WHERE.
-func execSearch(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, params Params) ([]row, error) {
-	if search == nil {
-		return rows, nil
+// searchedInput is the number of the row that a match comes from, while a
+// SEARCH runs.
+const searchedInput = "__searched_input"
+
+// matchSearched runs a MATCH that has a SEARCH: for each row that comes in, the
+// pattern and the conditions tell which elements are searched.
+func matchSearched(g *graph.Graph, ctx *EvalCtx, inputs []row, match MatchClause, params Params) ([]row, error) {
+	var before, after Expr // what reads the score is known only after the search
+	for _, condition := range conjuncts(match.Where) {
+		part := &before
+		if search := match.Search; search.ScoreAlias != "" && slices.Contains(exprVars(condition), search.ScoreAlias) {
+			part = &after
+		}
+		if *part == nil {
+			*part = condition
+		} else {
+			*part = BinExpr{Op: "AND", L: *part, R: condition}
+		}
 	}
+	candidates := match
+	candidates.Search, candidates.Optional, candidates.Where = nil, false, before
+	numbered := make([]row, len(inputs))
+	for i, input := range inputs {
+		numbered[i] = cloneRow(input)
+		numbered[i][searchedInput] = i
+	}
+	rows, err := execMatch(g, numbered, candidates, params)
+	if err != nil {
+		return nil, err
+	}
+	matched := make([][]row, len(inputs))
+	for _, r := range rows {
+		i := r[searchedInput].(int)
+		delete(r, searchedInput)
+		matched[i] = append(matched[i], r)
+	}
+	var out []row
+	for i, input := range inputs {
+		found, err := execSearch(g, ctx, input, matched[i], match.Search, params)
+		if err != nil {
+			return nil, err
+		}
+		if after != nil {
+			if found, err = execWhere(ctx, found, after); err != nil {
+				return nil, err
+			}
+		}
+		if len(found) == 0 && match.Optional {
+			nothing := cloneRow(input)
+			for _, pattern := range match.Patterns {
+				nullUnboundPatternVars(nothing, pattern)
+			}
+			if match.Search.ScoreAlias != "" {
+				nothing[match.Search.ScoreAlias] = nil
+			}
+			found = []row{nothing}
+		}
+		out = append(out, found...)
+	}
+	return out, nil
+}
+
+// execSearch returns those of the matched rows whose element is among the best
+// results, the best first. The input is the row that all of them come from.
+func execSearch(g *graph.Graph, ctx *EvalCtx, input row, matched []row, search *SearchClause, params Params) ([]row, error) {
 	indexName, err := resolveSearchIndexName(search, params)
 	if err != nil {
 		return nil, err
 	}
-	var vectorFilterProperties []string
-	if search.Kind == "VECTOR" && search.Where != nil {
-		index, _ := g.IndexCatalog().Vector(indexName)
-		vectorFilterProperties = index.FilterProperties
-	}
-	if _, err := searchBoundInt(ctx, rows, search.Skip, "SKIP"); err != nil {
-		return nil, err
-	}
-	limit, err := searchBoundInt(ctx, rows, search.Limit, "LIMIT")
-	if err != nil {
-		return nil, err
-	}
-	type rankedRow struct {
-		row   row
-		group int
-		rank  int
-		order int
-	}
-	type searchHit struct {
-		rank  int
-		score any
-	}
-	type searchGroup struct {
-		context row
-		first   row
-		hits    map[searchEntityID]searchHit
-	}
-	includeBinding := exprReferencesVariable(search.Query, search.Binding) ||
-		exprReferencesVariable(search.Analyzer, search.Binding) ||
-		exprReferencesVariable(search.Skip, search.Binding) ||
-		exprReferencesVariable(search.Limit, search.Binding)
-	groups := make([]searchGroup, 0)
-	rowGroups := make([]int, len(rows))
-	for rowOrder, r := range rows {
-		context := searchContext(r, search, includeBinding)
-		group := 0
-		for ; group < len(groups); group++ {
-			if sameSearchContext(groups[group].context, context) {
-				break
+	if len(matched) == 0 { // the numbers can be wrong nevertheless
+		for _, bound := range search.bounds() {
+			if slices.ContainsFunc(exprVars(bound.Expr), func(name string) bool { _, known := input[name]; return !known }) {
+				continue
 			}
-		}
-		if group == len(groups) {
-			groups = append(groups, searchGroup{context: context, first: r})
-		}
-		rowGroups[rowOrder] = group
-	}
-	// Search once per correlated input context, then intersect the ranked hits
-	// with the nodes/relationships produced by MATCH. Re-running a global index
-	// query for every candidate made SEARCH quadratic in the candidate count.
-	for group := range groups {
-		r := groups[group].first
-		entity := r[search.Binding]
-		if entity == nil || limit == 0 {
-			groups[group].hits = map[searchEntityID]searchHit{}
-			continue
-		}
-		query, err := evalExpr(r, ctx, search.Query)
-		if err != nil {
-			return nil, err
-		}
-		if query == nil {
-			continue // nothing is like it
-		}
-		if search.Kind == "VECTOR" {
-			index, _ := g.IndexCatalog().Vector(indexName)
-			if _, _, invalid := checkQueryVector(index, query); invalid != nil {
-				return nil, invalid
-			}
-		}
-		groupSkip, err := searchBoundInt(ctx, []row{r}, search.Skip, "SKIP")
-		if err != nil {
-			return nil, err
-		}
-		groupLimit, err := searchBoundInt(ctx, []row{r}, search.Limit, "LIMIT")
-		if err != nil {
-			return nil, err
-		}
-		k := searchCandidateLimit(g, entity, groupSkip, groupLimit)
-		args, resultKey, err := searchArgs(entity, search, indexName, query, k, ctx, r)
-		if err != nil {
-			return nil, err
-		}
-		if search.Kind == "FULLTEXT" {
-			if err := checkFulltextSearch(query, args[2]); err != nil {
+			if _, err := searchBoundInt(ctx, input, bound.Expr, bound.keyword); err != nil {
 				return nil, err
 			}
 		}
-		hits, err := procInvoke(g, searchProcedure(search.Kind, resultKey), args, params)
+		return nil, nil
+	}
+	// The values can come from other elements of the pattern. Each of their
+	// combinations is a search of its own.
+	var correlated []string
+	correlate := func(expression Expr, without string) {
+		for _, name := range exprVars(expression) {
+			if _, same := input[name]; !same && name != without && !slices.Contains(correlated, name) {
+				correlated = append(correlated, name)
+			}
+		}
+	}
+	for _, expression := range []Expr{search.Query, search.Analyzer, search.Skip, search.Limit} {
+		correlate(expression, "")
+	}
+	correlate(search.Where, search.Binding)
+	var keys []string
+	groups := make(map[string][]row)
+	for _, r := range matched {
+		values := make([]any, len(correlated))
+		for i, name := range correlated {
+			values[i] = r[name]
+		}
+		key := groupingKey(values)
+		if _, known := groups[key]; !known {
+			keys = append(keys, key)
+		}
+		groups[key] = append(groups[key], r)
+	}
+	var out []row
+	for _, key := range keys {
+		found, err := searchGroup(g, ctx, groups[key], search, indexName, params)
 		if err != nil {
 			return nil, err
 		}
-		if search.Where != nil {
-			filtered, wr := hits[:0], cloneRow(r)
-			for _, hit := range hits {
-				candidate := hit[resultKey]
-				if search.Kind == "VECTOR" {
-					candidate = vectorSearchFilterEntity(candidate, vectorFilterProperties)
-				}
-				wr[search.Binding] = candidate
-				v, err := evalExpr(wr, ctx, search.Where)
-				if err != nil {
-					return nil, err
-				}
-				ok, err := boolVal(v)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					filtered = append(filtered, hit)
-				}
-			}
-			hits = filtered
-		}
-		if groupSkip >= len(hits) {
-			hits = nil
-		} else if groupSkip > 0 {
-			hits = hits[groupSkip:]
-		}
-		if len(hits) > groupLimit {
-			hits = hits[:groupLimit]
-		}
-		groups[group].hits = make(map[searchEntityID]searchHit, len(hits))
-		for rank, hit := range hits {
-			id, ok := searchEntityKey(hit[resultKey])
-			if ok {
-				groups[group].hits[id] = searchHit{rank: rank, score: hit["score"]}
-			}
+		out = append(out, found...)
+	}
+	return out, nil
+}
+
+// searchGroup searches the elements of rows that have the same query.
+func searchGroup(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause, indexName string, params Params) ([]row, error) {
+	first := rows[0]
+	skip, err := searchBoundInt(ctx, first, search.Skip, "SKIP")
+	if err != nil {
+		return nil, err
+	}
+	limit, err := searchBoundInt(ctx, first, search.Limit, "LIMIT")
+	if err != nil || limit == 0 {
+		return nil, err
+	}
+	query, err := evalExpr(first, ctx, search.Query)
+	if err != nil || query == nil { // nothing is like null
+		return nil, err
+	}
+	var filterProperties []string
+	if search.Kind == "VECTOR" {
+		index, _ := g.IndexCatalog().Vector(indexName)
+		filterProperties = index.FilterProperties
+		if _, _, invalid := checkQueryVector(index, query); invalid != nil {
+			return nil, invalid
 		}
 	}
-	ranked := make([]rankedRow, 0, len(rows))
-	for rowOrder, r := range rows {
-		group := rowGroups[rowOrder]
-		entity := r[search.Binding]
-		if entity == nil {
-			// OPTIONAL MATCH preserves its null row when SEARCH has no entity to
-			// search. A score alias is also null, matching optional semantics.
-			nr := cloneRow(r)
-			if search.ScoreAlias != "" {
-				nr[search.ScoreAlias] = nil
-			}
-			ranked = append(ranked, rankedRow{row: nr, group: group, rank: int(^uint(0) >> 1), order: rowOrder})
-			continue
-		}
-		id, ok := searchEntityKey(entity)
+	candidates := make(map[searchEntityID][]row, len(rows))
+	for _, r := range rows {
+		id, ok := searchEntityKey(r[search.Binding])
 		if !ok {
 			return nil, fmt.Errorf("cypher: SEARCH binding %q is not a node or relationship", search.Binding)
 		}
-		hit, matched := groups[group].hits[id]
-		if !matched {
+		candidates[id] = append(candidates[id], r)
+	}
+	args, resultKey, err := searchArgs(first[search.Binding], search, indexName, query, searchCandidateLimit(g, first[search.Binding]), ctx, first)
+	if err != nil {
+		return nil, err
+	}
+	if search.Kind == "FULLTEXT" {
+		if err := checkFulltextSearch(query, args[2]); err != nil {
+			return nil, err
+		}
+	}
+	hits, err := procInvoke(g, searchProcedure(search.Kind, resultKey), args, params)
+	if err != nil {
+		return nil, err
+	}
+	var out []row
+	filtered := cloneRow(first)
+	for _, hit := range hits {
+		id, _ := searchEntityKey(hit[resultKey])
+		if len(candidates[id]) == 0 {
 			continue
 		}
-		nr := cloneRow(r)
-		if search.ScoreAlias != "" {
-			nr[search.ScoreAlias] = hit.score
+		if search.Where != nil {
+			filtered[search.Binding] = hit[resultKey]
+			if search.Kind == "VECTOR" {
+				filtered[search.Binding] = vectorSearchFilterEntity(hit[resultKey], filterProperties)
+			}
+			value, err := evalExpr(filtered, ctx, search.Where)
+			if err != nil {
+				return nil, err
+			}
+			if fits, err := boolVal(value); err != nil {
+				return nil, err
+			} else if !fits {
+				continue
+			}
 		}
-		ranked = append(ranked, rankedRow{row: nr, group: group, rank: hit.rank, order: rowOrder})
-	}
-	sort.SliceStable(ranked, func(i, j int) bool {
-		if ranked[i].group != ranked[j].group {
-			return ranked[i].group < ranked[j].group
+		if skip > 0 {
+			skip--
+			continue
 		}
-		if ranked[i].rank != ranked[j].rank {
-			return ranked[i].rank < ranked[j].rank
+		for _, r := range candidates[id] {
+			if search.ScoreAlias != "" {
+				r[search.ScoreAlias] = hit["score"]
+			}
+			out = append(out, r)
 		}
-		return ranked[i].order < ranked[j].order
-	})
-	out := make([]row, len(ranked))
-	for i := range ranked {
-		out[i] = ranked[i].row
+		if limit--; limit == 0 {
+			break
+		}
 	}
 	return out, nil
 }
@@ -245,17 +260,6 @@ func vectorSearchFilterValueSupported(value any) bool {
 	}
 }
 
-func searchContext(r row, search *SearchClause, includeBinding bool) row {
-	context := make(row, len(r))
-	for key, value := range r {
-		if (!includeBinding && key == search.Binding) || key == search.ScoreAlias {
-			continue
-		}
-		context[key] = value
-	}
-	return context
-}
-
 type searchEntityID struct {
 	kind string
 	id   uint64
@@ -278,45 +282,22 @@ func searchEntityKey(entity any) (searchEntityID, bool) {
 	}
 }
 
-func sameSearchContext(a, b row) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for key, left := range a {
-		right, ok := b[key]
-		if !ok || !reflect.DeepEqual(left, right) {
-			return false
-		}
-	}
-	return true
-}
-
-func searchCandidateLimit(g *graph.Graph, entity any, skip, limit int) int {
-	count := g.NodeCount()
+// searchCandidateLimit is a number of results that no search exceeds.
+func searchCandidateLimit(g *graph.Graph, entity any) int {
 	if _, ok := entity.(*graph.Relationship); ok {
-		count = g.RelCount()
+		return max(g.RelCount(), 1)
 	}
-	if count < 1 {
-		count = 1
-	}
-	if skip > int(^uint(0)>>1)-limit || skip+limit > int(^uint(0)>>1)-count {
-		return int(^uint(0) >> 1)
-	}
-	return count + skip + limit
+	return max(g.NodeCount(), 1)
 }
 
-func searchBoundInt(ctx *EvalCtx, rows []row, expr Expr, keyword string) (int, error) {
+func searchBoundInt(ctx *EvalCtx, r row, expr Expr, keyword string) (int, error) {
 	if expr == nil {
 		if keyword == "SKIP" {
 			return 0, nil
 		}
 		return 0, fmt.Errorf("cypher: SEARCH %s is required", keyword)
 	}
-	var base row
-	if len(rows) > 0 {
-		base = rows[0]
-	}
-	v, err := evalExpr(base, ctx, expr)
+	v, err := evalExpr(r, ctx, expr)
 	if err != nil {
 		return 0, err
 	}
@@ -384,17 +365,4 @@ func searchProcedure(kind, resultKey string) string {
 		return "db.index.fulltext.queryRelationships"
 	}
 	return "db.index.fulltext.queryNodes"
-}
-
-func sameEntity(a, b any) bool {
-	switch left := a.(type) {
-	case *graph.Node:
-		right, ok := b.(*graph.Node)
-		return ok && left != nil && right != nil && left.ID == right.ID
-	case *graph.Relationship:
-		right, ok := b.(*graph.Relationship)
-		return ok && left != nil && right != nil && left.ID == right.ID
-	default:
-		return false
-	}
 }

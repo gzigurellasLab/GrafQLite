@@ -198,6 +198,9 @@ func patternHasVariableLengthExpansion(pattern Pattern) bool {
 // execMatch binds pattern variables to graph elements.
 func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, error) {
 	ctx := NewEvalCtx(g, p)
+	if c.Search != nil {
+		return matchSearched(g, ctx, rows, c, p)
+	}
 	ctx.repeatableElements = c.RepeatableElements
 	ctx.indexPredicates = c.IndexPredicates
 	ctx.indexMembershipPredicates = c.IndexMembershipPredicates
@@ -248,10 +251,6 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 				break
 			}
 		}
-	}
-	if c.Optional && c.Search != nil {
-		matched, err := optionalSearchMatchRows(g, ctx, rows, c, p)
-		return stripMatchRelationshipState(matched), err
 	}
 	var patternHits *[]MatchPatternHits
 	if collector, ok := p[profileMatchPatternHitsParam].(*[]MatchPatternHits); ok {
@@ -372,13 +371,6 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 			patternMeasurement.Other = max(int64(0), totalHits-patternMeasurement.NodeScan-patternMeasurement.Expand)
 			*patternHits = append(*patternHits, patternMeasurement)
 			ctx.matchPatternHits = nil
-		}
-	}
-	if c.Search != nil {
-		var err error
-		rows, err = execSearch(g, ctx, rows, c.Search, p)
-		if err != nil {
-			return nil, err
 		}
 	}
 	if c.Where != nil && !c.Optional {
@@ -1163,70 +1155,6 @@ func optionalExpandAdjacencyProfileApplicable(rows []row, pattern Pattern) bool 
 		}
 	}
 	return true
-}
-
-func optionalSearchMatchRows(g *graph.Graph, ctx *EvalCtx, inputs []row, clause MatchClause, params Params) ([]row, error) {
-	var out []row
-	for _, input := range inputs {
-		frames := []matchFrame{{r: cloneRow(input)}}
-		for _, pattern := range clause.Patterns {
-			var err error
-			frames, err = matchPattern(g, ctx, framesToRows(frames), pattern)
-			if err != nil {
-				return nil, err
-			}
-			pattern.namePaths(frames)
-			rememberMatchPatternRelationships(frames, pattern)
-		}
-		matched := make([]row, len(frames))
-		for i := range frames {
-			matched[i] = frames[i].r
-		}
-		searched, err := execSearch(g, ctx, matched, clause.Search, params)
-		if err != nil {
-			return nil, err
-		}
-		if clause.Where != nil {
-			searched, err = execWhere(ctx, searched, clause.Where)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if len(searched) > 0 {
-			out = append(out, searched...)
-			continue
-		}
-		optional := cloneRow(input)
-		for _, pattern := range clause.Patterns {
-			nullUnboundPatternVars(optional, pattern)
-			for _, element := range pattern.Elements {
-				switch value := element.(type) {
-				case NodeElem:
-					if value.Var != "" {
-						if _, alreadyBound := optional[value.Var]; !alreadyBound {
-							optional[value.Var] = nil
-						}
-					}
-				case RelElem:
-					if value.Var != "" {
-						if _, alreadyBound := optional[value.Var]; !alreadyBound {
-							optional[value.Var] = nil
-						}
-					}
-				}
-			}
-			for _, name := range pattern.pathNames() {
-				if _, alreadyBound := optional[name]; !alreadyBound {
-					optional[name] = nil
-				}
-			}
-		}
-		if clause.Search.ScoreAlias != "" {
-			optional[clause.Search.ScoreAlias] = nil
-		}
-		out = append(out, optional)
-	}
-	return stripMatchRelationshipState(out), nil
 }
 
 func nullUnboundPatternVars(bindings row, pattern Pattern) {
