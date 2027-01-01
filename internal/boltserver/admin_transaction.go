@@ -3,6 +3,7 @@ package boltserver
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -123,6 +124,7 @@ func (s *Server) administrationViewLocked() *Server {
 		users:                      copyUsers(s.users),
 		rolePrivileges:             make(map[string][]Privilege, len(s.rolePrivileges)),
 		immutableRoles:             make(map[string]bool, len(s.immutableRoles)),
+		changedRoles:               maps.Clone(s.changedRoles),
 		authRules:                  make(map[string]AuthRule, len(s.authRules)),
 		oidcProviders:              s.oidcProviders,
 		abacAuthorizationProviders: s.abacAuthorizationProviders,
@@ -154,10 +156,11 @@ func (s *Server) commitAdministration(cs *connState) error {
 			return err
 		}
 	}
-	users, privileges, immutable, rules := s.users, s.rolePrivileges, s.immutableRoles, s.authRules
+	restore := s.rolesLocked()
 	s.users, s.rolePrivileges, s.immutableRoles, s.authRules = view.users, view.rolePrivileges, view.immutableRoles, view.authRules
+	s.changedRoles = view.changedRoles
 	if err := s.persistUsersLocked(); err != nil {
-		s.users, s.rolePrivileges, s.immutableRoles, s.authRules = users, privileges, immutable, rules
+		restore()
 		return fmt.Errorf("persist user catalog: %w", err)
 	}
 	return nil

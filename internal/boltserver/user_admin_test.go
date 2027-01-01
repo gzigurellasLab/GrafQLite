@@ -1016,9 +1016,6 @@ func TestAuthRuleLifecyclePersistenceAndTagBasedRoleEnforcement(t *testing.T) {
 		t.Fatalf("persisted auth rule/tags were not enforced after reopen: %#v", roles)
 	}
 	requester := &connState{principal: "admin", roles: []string{"admin"}}
-	if _, handled, err := reopened.executeAdminQueryWithParams(requester, "DROP ROLE finance_reader", nil); err == nil || !handled {
-		t.Fatalf("DROP ROLE ignored an auth-rule assignment: handled=%v err=%v", handled, err)
-	}
 	for _, query := range []string{"RENAME ROLE finance_reader TO analyst", "RENAME ROLE analyst TO finance_reader"} {
 		if _, handled, err := reopened.executeAdminQueryWithParams(requester, query, nil); err != nil || !handled {
 			t.Fatalf("role rename with auth-rule assignment %q: handled=%v err=%v", query, handled, err)
@@ -2413,13 +2410,11 @@ func TestCustomRolePrivilegeLifecycleAndCommandRendering(t *testing.T) {
 		t.Fatalf("custom role commands = %#v", shown)
 	}
 	run("GRANT ROLE auditors TO alice", false)
-	run("DROP ROLE auditors", true)
-	run("REVOKE ROLE auditors FROM alice", false)
 	run("DROP ROLE auditors", false)
 	run("DROP ROLE auditors IF EXISTS", false)
 	run("DROP ROLE missing IF EXISTS", false)
 	run("DROP ROLE missing", true)
-	run("DROP ROLE reader", true)
+	run("DROP ROLE public", true)
 	run("CREATE IMMUTABLE ROLE protected", false)
 	run("CREATE IMMUTABLE ROLE protected IF NOT EXISTS", false)
 	immutable := run("SHOW ROLES YIELD role, immutable WHERE role = 'protected' RETURN role, immutable", false)
@@ -2504,7 +2499,7 @@ func TestRoleRenamePersistsPrivilegesAndAssignments(t *testing.T) {
 	}
 	run("RENAME ROLE missing IF EXISTS TO unused", false)
 	run("RENAME ROLE analysts_v2 TO reader", true)
-	run("RENAME ROLE reader TO reader_v2", true)
+	run("RENAME ROLE public TO reader_v2", true)
 	reloaded := NewServerWithUsers(d, "neo4j", nil)
 	restoredAlice, ok := reloaded.lookupUser("alice")
 	if !ok || !reflect.DeepEqual(restoredAlice.Roles, []string{"reader", "analysts_v2"}) {
@@ -2600,7 +2595,7 @@ func TestCreateOrReplaceRoleIsAtomicAndAuthorized(t *testing.T) {
 		t.Fatalf("replaced role privilege snapshot = %#v", got)
 	}
 	run("GRANT ROLE replaceable TO alice", false)
-	run("CREATE OR REPLACE ROLE replaceable", true)
+	run("CREATE OR REPLACE ROLE public", true)
 	run("CREATE OR REPLACE IMMUTABLE ROLE frozen", false)
 	run("CREATE OR REPLACE ROLE frozen", true)
 	reloaded := NewServerWithUsers(d, "neo4j", nil)

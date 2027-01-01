@@ -18,14 +18,10 @@ func isPublicRole(name string) bool { return roleKey(name) == "public" }
 // wrote the names of roles in lower case, but could keep the written case in
 // an auth rule.
 func (s *Server) storedRoles(names []string) []string {
-	known := func(name string) bool {
-		_, exists := s.rolePrivileges[name]
-		return exists || builtinRole(name)
-	}
 	roles := make([]string, len(names))
 	for i, name := range names {
 		roles[i] = roleKey(name)
-		if lower := strings.ToLower(name); !known(name) && known(lower) {
+		if lower := strings.ToLower(name); !s.roleExists(name) && s.roleExists(lower) {
 			roles[i] = lower
 		}
 	}

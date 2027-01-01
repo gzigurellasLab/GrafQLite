@@ -114,8 +114,15 @@ func unquoteAdminIdentifier(value string) string {
 	return value
 }
 
-func hasRole(cs *connState, wanted string) bool {
+// hasRole reports whether the user has a built-in role, or one that includes
+// it. A built-in role that somebody has changed counts only by its privileges.
+func (s *Server) hasRole(cs *connState, wanted string) bool {
+	s.usersMu.RLock()
+	defer s.usersMu.RUnlock()
 	for _, role := range cs.roles {
+		if s.changedRoles[role] {
+			continue
+		}
 		if wanted == "writer" && role == "writer" {
 			return true
 		}
@@ -145,17 +152,8 @@ func hasRole(cs *connState, wanted string) bool {
 	return false
 }
 
-func hasSchemaManagementRole(cs *connState) bool {
-	for _, role := range cs.roles {
-		if role == "admin" || role == "architect" {
-			return true
-		}
-	}
-	return false
-}
-
-func hasReadRole(cs *connState) bool {
-	return hasRole(cs, "reader") || hasRole(cs, "writer")
+func (s *Server) hasReadRole(cs *connState) bool {
+	return s.hasRole(cs, "reader") || s.hasRole(cs, "writer")
 }
 
 // hasGraphReadGrant reports whether the principal has any positive graph-read
@@ -187,13 +185,7 @@ func (s *Server) hasGraphReadGrant(cs *connState, graphName string, requirements
 		roles = append(roles, "public")
 	}
 	for _, role := range roles {
-		privileges, configured := s.rolePrivileges[roleKey(role)]
-		if isPublicRole(role) && !configured {
-			privileges = defaultPublicPrivileges()
-		} else if builtinRole(role) {
-			privileges = append(builtinRolePrivileges(role), privileges...)
-		}
-		for _, privilege := range privileges {
+		for _, privilege := range s.privilegesOf(role) {
 			if privilege.Scope != "GRAPH" || privilege.Effect != "GRANT" ||
 				!privilegeGraphCoversForHome(privilege.Graph, graphName, homeGraph) {
 				continue
@@ -482,7 +474,8 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 				showAdminContinuation = true
 			}
 		} else {
-			if !hasRole(cs, "admin") {
+			granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{Scope: "DBMS", Action: "ALL DBMS PRIVILEGES"})
+			if !s.hasRole(cs, "admin") && (denied || !granted) {
 				return fmt.Errorf("administrative query requires admin role")
 			}
 			adminPrivilegeAuthorized = true
@@ -586,10 +579,10 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		})
 	}
 	if queryHasWriteOutsideRoutedSubqueries(parsed) {
-		if !hasRole(cs, "writer") && !explicit && !isStandaloneServerManagementCall(parsed) {
+		if !s.hasRole(cs, "writer") && !explicit && !isStandaloneServerManagementCall(parsed) {
 			return fmt.Errorf("write query requires writer role")
 		}
-	} else if len(queryPrivilegeRequirements(parsed, query, params)) > 0 && !hasReadRole(cs) && !explicit && !adminPrivilegeAuthorized {
+	} else if len(queryPrivilegeRequirements(parsed, query, params)) > 0 && !s.hasReadRole(cs) && !explicit && !adminPrivilegeAuthorized {
 		graphName := strings.TrimSpace(cs.database)
 		if graphName == "" {
 			graphName = cypher.DefaultDatabaseName
@@ -604,7 +597,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return fmt.Errorf("read query requires reader role")
 		}
 	}
-	if cypher.HasWrite(parsed) && hasRole(cs, "editor") && !hasRole(cs, "publisher") {
+	if cypher.HasWrite(parsed) && s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
 		if err := s.authorizeEditorTokens(cs, parsed, query, params); err != nil {
 			return err
 		}
@@ -654,10 +647,10 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 			}
 			if !granted {
 				if query != nil && cypher.HasWrite(query) {
-					if !hasRole(cs, "writer") && !hasRole(cs, "editor") && !hasRole(cs, "publisher") {
+					if !s.hasRole(cs, "writer") && !s.hasRole(cs, "editor") && !s.hasRole(cs, "publisher") {
 						return nil, fmt.Errorf("write query requires writer role")
 					}
-				} else if !hasReadRole(cs) {
+				} else if !s.hasReadRole(cs) {
 					return nil, fmt.Errorf("read query requires reader role")
 				}
 			}
@@ -1417,6 +1410,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 	}
 	tags := s.ruleTagsLocked(cs.principal)
 	s.usersMu.RUnlock()
+	readsAll := s.hasReadRole(cs)
 	type rule struct {
 		effect, kind, variable                string
 		startVariable, endVariable, direction string
@@ -1462,7 +1456,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 			rules = append(rules, endpointRule)
 		}
 	}
-	if len(rules) == 0 && hasReadRole(cs) && !s.anyDenied("public") {
+	if len(rules) == 0 && readsAll && !s.anyDenied("public") {
 		return nil, nil // the user reads everything
 	}
 	queryParams := make(cypher.Params, len(params))
@@ -1536,7 +1530,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 		}
 		if len(relevant) == 0 {
 			if len(rules) > 0 {
-				return hasReadRole(cs) || writeTracker.WasWritten(kind, entity, property), nil
+				return readsAll || writeTracker.WasWritten(kind, entity, property), nil
 			}
 			granted, denied := false, false
 			for _, element := range labels {
@@ -1549,7 +1543,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 			if denied {
 				return false, nil
 			}
-			return granted || hasReadRole(cs) || writeTracker.WasWritten(kind, entity, property), nil
+			return granted || readsAll || writeTracker.WasWritten(kind, entity, property), nil
 		}
 		matchedGrant := false
 		for _, candidate := range relevant {
@@ -1610,7 +1604,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 			}
 			matchedGrant = true
 		}
-		return hasReadRole(cs) || matchedGrant || writeTracker.WasWritten(kind, entity, property), nil
+		return readsAll || matchedGrant || writeTracker.WasWritten(kind, entity, property), nil
 	}, nil
 }
 
@@ -1623,6 +1617,7 @@ func (s *Server) entityAccessFilter(cs *connState, graphName string, params cyph
 	}
 	tags := s.ruleTagsLocked(cs.principal)
 	s.usersMu.RUnlock()
+	readsAll := s.hasReadRole(cs)
 
 	rules := make([]entityAccessRule, 0)
 	var unconditionalTraversalGrants []Privilege
@@ -1736,9 +1731,9 @@ func (s *Server) entityAccessFilter(cs *connState, graphName string, params cyph
 				unconditionallyGranted = true
 				break
 			}
-			return hasReadRole(cs) || unconditionallyGranted, nil
+			return readsAll || unconditionallyGranted, nil
 		}
-		grantRules, grantMatched := hasReadRole(cs), hasReadRole(cs)
+		grantRules, grantMatched := readsAll, readsAll
 		for _, rule := range matchedRules {
 			if rule.effect == "GRANT" {
 				grantRules = true
@@ -2225,13 +2220,7 @@ func (s *Server) hasEntityScopedTraversalDeny(cs *connState, graphName string, r
 		roles = append(roles, "public")
 	}
 	for _, role := range roles {
-		privileges, configured := s.rolePrivileges[roleKey(role)]
-		if isPublicRole(role) && !configured {
-			privileges = defaultPublicPrivileges()
-		} else if builtinRole(role) {
-			privileges = append(builtinRolePrivileges(role), privileges...)
-		}
-		for _, privilege := range privileges {
+		for _, privilege := range s.privilegesOf(role) {
 			if privilege.Scope == "GRAPH" && privilege.Effect == "DENY" &&
 				strings.EqualFold(privilege.Action, "TRAVERSE") && privilegeHasEntityAccessScope(privilege) &&
 				len(privilege.Elements) > 0 && !nameListCovers(privilege.Elements, "*") &&
@@ -2610,9 +2599,7 @@ func (s *Server) anyDenied(roles ...string) bool {
 // writesAnything reports whether the user may write every label, type and
 // property, so that the names in a query do not matter.
 func (s *Server) writesAnything(cs *connState) bool {
-	return !s.anyDenied(append([]string{"public"}, cs.roles...)...) && slices.ContainsFunc(cs.roles, func(role string) bool {
-		return role == "admin" || role == "architect" || role == "publisher"
-	})
+	return !s.anyDenied(append([]string{"public"}, cs.roles...)...) && s.hasRole(cs, "publisher")
 }
 
 type dynamicWritePrivilegeKey struct {
@@ -5267,13 +5254,7 @@ func (s *Server) rolePrivilegeFlagsForUser(roles []string, principal, graphName 
 		effectiveRoles = append(effectiveRoles, "public")
 	}
 	for _, role := range effectiveRoles {
-		privileges, configured := s.rolePrivileges[roleKey(role)]
-		if isPublicRole(role) && !configured {
-			privileges = defaultPublicPrivileges()
-		} else if builtinRole(role) {
-			privileges = append(builtinRolePrivileges(role), privileges...)
-		}
-		for _, privilege := range privileges {
+		for _, privilege := range s.privilegesOf(role) {
 			scope := requirement.Scope
 			if scope == "" {
 				scope = "GRAPH"

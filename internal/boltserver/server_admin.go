@@ -1788,7 +1788,7 @@ func (s *Server) filterExecutableUserFunctions(catalog *cypher.Result, roles []s
 		}
 		admin := false
 		for _, role := range roles {
-			admin = admin || role == "admin"
+			admin = admin || role == "admin" && s.isBuiltIn(role)
 		}
 		granted, denied := s.rolePrivilegeFlagsForUser(roles, principal, "", privilegeRequirement{
 			Scope: "DBMS", Action: "EXECUTE USER DEFINED FUNCTION " + strings.ToLower(name),
@@ -2559,10 +2559,8 @@ func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, act
 	// Validate all target roles before changing any privilege state.
 	for _, role := range roles {
 		role = roleKey(role)
-		if !builtinRole(role) && !isPublicRole(role) {
-			if _, exists := s.rolePrivileges[role]; !exists {
-				return nil, true, fmt.Errorf("role %q does not exist", role)
-			}
+		if !s.roleExists(role) {
+			return nil, true, fmt.Errorf("role %q does not exist", role)
 		}
 		if s.immutableRoles[role] {
 			return nil, true, fmt.Errorf("cannot modify privileges of immutable role %q", role)
@@ -2574,26 +2572,31 @@ func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, act
 	if _, exists := s.rolePrivileges["public"]; !exists {
 		s.rolePrivileges["public"] = defaultPublicPrivileges()
 	}
+	matches := func(privilege Privilege) bool {
+		return privilege.Action == normalized && privilege.Scope == scope && samePrivilegeGraph(privilege.Graph, graphName) && (entityKind == "" || privilege.EntityKind == entityKind) && samePrivilegeElementSet(scope, privilege.Elements, elements) && samePrivilegeElementSet(scope, privilege.Properties, properties) && sameNames(privilege.Users, users) && privilege.PredicateVariable == predicateVariable && privilege.Predicate == predicate && privilege.PatternProperties == patternProperties && sameEndpointPatterns(privilege, endpoints) && privilege.PathPattern == pathSelector.pattern && samePathBindings(privilege.PathBindings, pathSelector.bindings)
+	}
 	if strings.HasPrefix(operation, "REVOKE") && len(s.users) > 0 {
 		if immutable {
 			return nil, true, fmt.Errorf("immutable privileges can only be revoked while authentication is disabled")
 		}
 		for _, role := range roles {
 			for _, privilege := range s.rolePrivileges[roleKey(role)] {
-				matches := privilege.Action == normalized && privilege.Scope == scope && samePrivilegeGraph(privilege.Graph, graphName) && privilege.EntityKind == entityKind && samePrivilegeElementSet(scope, privilege.Elements, elements) && samePrivilegeElementSet(scope, privilege.Properties, properties) && sameNames(privilege.Users, users) && privilege.PredicateVariable == predicateVariable && privilege.Predicate == predicate && privilege.PatternProperties == patternProperties && sameEndpointPatterns(privilege, endpoints) && privilege.PathPattern == pathSelector.pattern && samePathBindings(privilege.PathBindings, pathSelector.bindings)
-				if matches && privilege.Immutable {
+				if matches(privilege) && privilege.Immutable {
 					return nil, true, fmt.Errorf("immutable privileges can only be revoked while authentication is disabled")
 				}
 			}
 		}
 	}
-	previous := cloneRolePrivileges(s.rolePrivileges)
+	restore := s.rolesLocked()
 	for _, role := range roles {
 		role = roleKey(role)
 		if strings.HasPrefix(operation, "REVOKE") {
+			if s.isBuiltIn(role) && slices.ContainsFunc(builtinRolePrivileges(role), matches) {
+				s.storeRole(role, s.privilegesOf(role))
+			}
 			filtered := s.rolePrivileges[role][:0]
 			for _, privilege := range s.rolePrivileges[role] {
-				remove := privilege.Action == normalized && privilege.Scope == scope && samePrivilegeGraph(privilege.Graph, graphName) && privilege.EntityKind == entityKind && samePrivilegeElementSet(scope, privilege.Elements, elements) && samePrivilegeElementSet(scope, privilege.Properties, properties) && sameNames(privilege.Users, users) && privilege.PredicateVariable == predicateVariable && privilege.Predicate == predicate && privilege.PatternProperties == patternProperties && sameEndpointPatterns(privilege, endpoints) && privilege.PathPattern == pathSelector.pattern && samePathBindings(privilege.PathBindings, pathSelector.bindings)
+				remove := matches(privilege)
 				if immutable {
 					remove = remove && privilege.Immutable
 				}
@@ -2622,7 +2625,7 @@ func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, act
 		}
 	}
 	if err := s.persistUsersLocked(); err != nil {
-		s.rolePrivileges = previous
+		restore()
 		return nil, true, fmt.Errorf("persist privilege catalog: %w", err)
 	}
 	return &cypher.Result{}, true, nil
@@ -2890,7 +2893,15 @@ func samePrivilegeElementSet(scope string, a, b []string) bool {
 	if scope != "GRAPH" {
 		return sameNameSet(a, b)
 	}
-	return sameNames(a, b)
+	return sameNames(everyName(a), everyName(b))
+}
+
+// everyName writes out the selector of a privilege that names nothing.
+func everyName(names []string) []string {
+	if len(names) == 0 {
+		return []string{"*"}
+	}
+	return names
 }
 
 // sameNames compares names that are case-sensitive, such as those of users.
@@ -2942,13 +2953,13 @@ func samePrivilegeGraph(a, b string) bool {
 }
 
 func (s *Server) showRoles(populated, withUsers, commands, includeMetadata, withAuthRules bool) *cypher.Result {
-	roles := map[string]bool{"public": true, "reader": true, "editor": true, "publisher": true, "architect": true, "admin": true}
+	roles := make(map[string]bool)
 	usersByRole := make(map[string][]string)
 	authRulesByRole := make(map[string][]string)
 	immutableRoles := make(map[string]bool)
 	s.usersMu.RLock()
-	for role := range s.rolePrivileges {
-		roles[roleKey(role)] = true
+	for _, role := range s.roleNames() {
+		roles[role] = true
 	}
 	for role, immutable := range s.immutableRoles {
 		immutableRoles[roleKey(role)] = immutable
@@ -3020,7 +3031,7 @@ func (s *Server) showRoles(populated, withUsers, commands, includeMetadata, with
 		columns = append(columns, "immutable")
 	}
 	result := &cypher.Result{Columns: columns}
-	immutable := func(role string) bool { return builtinRole(role) || immutableRoles[roleKey(role)] }
+	immutable := func(role string) bool { return immutableRoles[roleKey(role)] }
 	for _, role := range names {
 		members := usersByRole[roleKey(role)]
 		authRules := authRulesByRole[roleKey(role)]
@@ -3112,15 +3123,10 @@ func (s *Server) showPrivileges(roleFilter string, commands bool, revokeCommands
 				roles = append(roles, roleKey(role))
 			}
 		} else {
-			roles = append(roles, "reader", "editor", "publisher", "architect", "admin", "public")
-			for role := range s.rolePrivileges {
-				roles = append(roles, role)
-			}
-			sort.Strings(roles)
-			roles = dedupeSortedNames(roles)
+			roles = s.roleNames()
 		}
 		for _, role := range roles {
-			for _, privilege := range privilegesForRole(s.rolePrivileges, role) {
+			for _, privilege := range s.privilegesOf(role) {
 				command := privilegeCommand(role, privilege)
 				if revoke {
 					command = privilegeRevokeCommand(role, privilege)
@@ -3133,17 +3139,11 @@ func (s *Server) showPrivileges(roleFilter string, commands bool, revokeCommands
 		return result
 	}
 	result := &cypher.Result{Columns: []string{"role", "action", "scope", "graph", "entityKind", "elements", "properties", "users", "effect", "predicateVariable", "predicate", "patternProperties", "pathPattern", "immutable"}}
-	roles := []string{"reader", "editor", "publisher", "architect", "admin", "public"}
-	for role := range s.rolePrivileges {
-		roles = append(roles, role)
-	}
-	sort.Strings(roles)
-	roles = dedupeSortedNames(roles)
-	for _, role := range roles {
+	for _, role := range s.roleNames() {
 		if len(selectedRoles) > 0 && !selectedRoles[roleKey(role)] {
 			continue
 		}
-		privileges := privilegesForRole(s.rolePrivileges, role)
+		privileges := s.privilegesOf(role)
 		sort.Slice(privileges, func(i, j int) bool {
 			if privileges[i].Action != privileges[j].Action {
 				return privileges[i].Action < privileges[j].Action
@@ -3231,10 +3231,7 @@ func (s *Server) showPrivilegeCommands(roleFilter string, revoke, includeDetails
 	defer s.usersMu.RUnlock()
 	roles := splitPrivilegeNames(roleFilter)
 	if len(roles) == 0 {
-		roles = []string{"reader", "editor", "publisher", "architect", "admin", "public"}
-		for role := range s.rolePrivileges {
-			roles = append(roles, role)
-		}
+		roles = s.roleNames()
 	}
 	for index := range roles {
 		roles[index] = roleKey(roles[index])
@@ -3243,7 +3240,7 @@ func (s *Server) showPrivilegeCommands(roleFilter string, revoke, includeDetails
 	roles = dedupeSortedNames(roles)
 	rows := make([]privilegeCommandViewRow, 0)
 	for _, role := range roles {
-		privileges := privilegesForRole(s.rolePrivileges, role)
+		privileges := s.privilegesOf(role)
 		sortPrivileges(privileges)
 		for _, privilege := range privileges {
 			command := privilegeCommand(role, privilege)
@@ -3520,7 +3517,7 @@ func (s *Server) showUserPrivileges(requester *connState, names, query string) (
 		for _, role := range roles {
 			if commands {
 				s.usersMu.RLock()
-				privileges := append([]Privilege(nil), privilegesForRole(s.rolePrivileges, role)...)
+				privileges := s.privilegesOf(role)
 				s.usersMu.RUnlock()
 				sortPrivileges(privileges)
 				for _, privilege := range privileges {
@@ -5029,10 +5026,8 @@ func (s *Server) changeUserRoles(roleSpec, userSpec string, grant bool) (*cypher
 		if isPublicRole(canonical) {
 			return nil, true, fmt.Errorf("the PUBLIC role is implicit and cannot be assigned or revoked")
 		}
-		if !builtinRole(canonical) {
-			if _, exists := s.rolePrivileges[canonical]; !exists {
-				return nil, true, fmt.Errorf("role %q does not exist", role)
-			}
+		if !s.roleExists(canonical) {
+			return nil, true, fmt.Errorf("role %q does not exist", role)
 		}
 	}
 	for _, name := range users {
@@ -5157,55 +5152,30 @@ func (s *Server) replaceRole(name string, immutable bool, sourceName string) (*c
 func (s *Server) createRoleWithMode(name string, ifNotExists, immutable bool, sourceName string, replace bool) (*cypher.Result, bool, error) {
 	canonical := roleKey(name)
 	source := roleKey(sourceName)
-	if builtinRole(canonical) || isPublicRole(canonical) {
-		return nil, true, fmt.Errorf("role %q already exists", name)
-	}
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
-	if s.rolePrivileges == nil {
-		s.rolePrivileges = map[string][]Privilege{}
-	}
-	if _, exists := s.rolePrivileges[canonical]; exists {
-		if !replace {
-			if ifNotExists {
-				return &cypher.Result{}, true, nil
-			}
+	if s.roleExists(canonical) && !s.isFreeBuiltIn(canonical) {
+		switch {
+		case isPublicRole(canonical) || !replace && !ifNotExists:
 			return nil, true, fmt.Errorf("role %q already exists", name)
-		}
-		if s.immutableRoles[canonical] {
+		case !replace:
+			return &cypher.Result{}, true, nil
+		case s.immutableRoles[canonical]:
 			return nil, true, fmt.Errorf("cannot replace immutable role %q", name)
-		}
-		for username, user := range s.users {
-			for _, role := range user.Roles {
-				if role == canonical {
-					return nil, true, fmt.Errorf("cannot replace role %q while it is assigned to user %q", name, username)
-				}
-			}
-		}
-		for ruleName, rule := range s.authRules {
-			for _, role := range rule.Roles {
-				if role == canonical {
-					return nil, true, fmt.Errorf("cannot replace role %q while it is assigned to auth rule %q", name, ruleName)
-				}
-			}
 		}
 	}
 	var copied []Privilege
 	if source != "" {
-		if builtinRole(source) {
-			copied = builtinRolePrivileges(source)
-		} else if sourcePrivileges, exists := s.rolePrivileges[source]; exists {
-			copied = cloneRolePrivileges(map[string][]Privilege{source: sourcePrivileges})[source]
-		} else {
+		if !s.roleExists(source) {
 			return nil, true, fmt.Errorf("source role %q does not exist", sourceName)
 		}
+		copied = s.privilegesOf(source)
 	}
-	before := copyRolePrivileges(s.rolePrivileges)
-	beforeImmutable := make(map[string]bool, len(s.immutableRoles))
-	for role, value := range s.immutableRoles {
-		beforeImmutable[role] = value
+	restore := s.rolesLocked()
+	if s.roleExists(canonical) {
+		s.removeRole(canonical)
 	}
-	s.rolePrivileges[canonical] = copied
+	s.storeRole(canonical, copied)
 	if immutable {
 		if s.immutableRoles == nil {
 			s.immutableRoles = map[string]bool{}
@@ -5213,8 +5183,7 @@ func (s *Server) createRoleWithMode(name string, ifNotExists, immutable bool, so
 		s.immutableRoles[canonical] = true
 	}
 	if err := s.persistUsersLocked(); err != nil {
-		s.rolePrivileges = before
-		s.immutableRoles = beforeImmutable
+		restore()
 		return nil, true, fmt.Errorf("persist role catalog: %w", err)
 	}
 	return &cypher.Result{}, true, nil
@@ -5222,44 +5191,24 @@ func (s *Server) createRoleWithMode(name string, ifNotExists, immutable bool, so
 
 func (s *Server) dropRole(name string, ifExists bool) (*cypher.Result, bool, error) {
 	canonical := roleKey(name)
-	if builtinRole(canonical) || isPublicRole(canonical) {
+	if isPublicRole(canonical) {
 		return nil, true, fmt.Errorf("cannot drop built-in role %q", name)
 	}
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
-	if s.immutableRoles[roleKey(canonical)] {
+	if s.immutableRoles[canonical] {
 		return nil, true, fmt.Errorf("cannot drop immutable role %q", name)
 	}
-	if _, exists := s.rolePrivileges[canonical]; !exists {
+	if !s.roleExists(canonical) {
 		if ifExists {
 			return &cypher.Result{}, true, nil
 		}
 		return nil, true, fmt.Errorf("role %q does not exist", name)
 	}
-	for username, user := range s.users {
-		for _, role := range user.Roles {
-			if role == canonical {
-				return nil, true, fmt.Errorf("role %q is assigned to user %q", name, username)
-			}
-		}
-	}
-	for ruleName, rule := range s.authRules {
-		for _, role := range rule.Roles {
-			if role == canonical {
-				return nil, true, fmt.Errorf("role %q is assigned to auth rule %q", name, ruleName)
-			}
-		}
-	}
-	before := copyRolePrivileges(s.rolePrivileges)
-	beforeImmutable := make(map[string]bool, len(s.immutableRoles))
-	for role, value := range s.immutableRoles {
-		beforeImmutable[role] = value
-	}
-	delete(s.rolePrivileges, canonical)
-	delete(s.immutableRoles, canonical)
+	restore := s.rolesLocked()
+	s.removeRole(canonical)
 	if err := s.persistUsersLocked(); err != nil {
-		s.rolePrivileges = before
-		s.immutableRoles = beforeImmutable
+		restore()
 		return nil, true, fmt.Errorf("persist role catalog: %w", err)
 	}
 	return &cypher.Result{}, true, nil
@@ -5268,12 +5217,12 @@ func (s *Server) dropRole(name string, ifExists bool) (*cypher.Result, bool, err
 func (s *Server) renameRole(oldName, newName string, ifExists bool) (*cypher.Result, bool, error) {
 	oldRole := roleKey(oldName)
 	newRole := roleKey(newName)
-	if builtinRole(oldRole) || isPublicRole(oldRole) {
+	if isPublicRole(oldRole) {
 		return nil, true, fmt.Errorf("cannot rename built-in role %q", oldName)
 	}
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
-	if _, exists := s.rolePrivileges[oldRole]; !exists {
+	if !s.roleExists(oldRole) {
 		if ifExists {
 			return &cypher.Result{}, true, nil
 		}
@@ -5282,65 +5231,33 @@ func (s *Server) renameRole(oldName, newName string, ifExists bool) (*cypher.Res
 	if s.immutableRoles[oldRole] {
 		return nil, true, fmt.Errorf("cannot rename immutable role %q", oldName)
 	}
-	if builtinRole(newRole) || isPublicRole(newRole) {
+	if s.roleExists(newRole) && !s.isFreeBuiltIn(newRole) {
 		return nil, true, fmt.Errorf("role %q already exists", newName)
 	}
-	if _, exists := s.rolePrivileges[newRole]; exists {
-		return nil, true, fmt.Errorf("role %q already exists", newName)
-	}
-	if oldRole == newRole {
-		return &cypher.Result{}, true, nil
-	}
-	beforePrivileges := copyRolePrivileges(s.rolePrivileges)
-	beforeUsers := copyUsers(s.users)
-	beforeAuthRules := make(map[string]AuthRule, len(s.authRules))
-	for name, rule := range s.authRules {
-		rule.Roles = append([]string(nil), rule.Roles...)
-		beforeAuthRules[name] = rule
-	}
-	beforeImmutable := make(map[string]bool, len(s.immutableRoles))
-	for role, immutable := range s.immutableRoles {
-		beforeImmutable[role] = immutable
-	}
-	s.rolePrivileges[newRole] = s.rolePrivileges[oldRole]
-	delete(s.rolePrivileges, oldRole)
-	for username, user := range s.users {
-		for i, role := range user.Roles {
-			if role == oldRole {
-				user.Roles[i] = newRole
-			}
+	restore := s.rolesLocked()
+	privileges := s.privilegesOf(oldRole)
+	rename := func(roles []string) []string {
+		roles = slices.Clone(roles)
+		if index := slices.Index(roles, oldRole); index >= 0 {
+			roles[index] = newRole
 		}
+		return roles
+	}
+	for username, user := range s.users {
+		user.Roles = rename(user.Roles)
 		s.users[username] = user
 	}
 	for ruleName, rule := range s.authRules {
-		for i, role := range rule.Roles {
-			if role == oldRole {
-				rule.Roles[i] = newRole
-			}
-		}
+		rule.Roles = rename(rule.Roles)
 		s.authRules[ruleName] = rule
 	}
+	s.removeRole(oldRole)
+	s.storeRole(newRole, privileges)
 	if err := s.persistUsersLocked(); err != nil {
-		s.rolePrivileges = beforePrivileges
-		s.users = beforeUsers
-		s.authRules = beforeAuthRules
-		s.immutableRoles = beforeImmutable
+		restore()
 		return nil, true, fmt.Errorf("persist role rename: %w", err)
 	}
 	return &cypher.Result{}, true, nil
-}
-
-func copyRolePrivileges(source map[string][]Privilege) map[string][]Privilege {
-	copy := make(map[string][]Privilege, len(source))
-	for role, privileges := range source {
-		copy[role] = append([]Privilege(nil), privileges...)
-		for i := range copy[role] {
-			copy[role][i].Elements = append([]string(nil), privileges[i].Elements...)
-			copy[role][i].Properties = append([]string(nil), privileges[i].Properties...)
-			copy[role][i].Users = append([]string(nil), privileges[i].Users...)
-		}
-	}
-	return copy
 }
 
 // terminateTransactions runs TERMINATE TRANSACTIONS. A transaction that the
@@ -5497,13 +5414,7 @@ func (s *Server) transactionPrivilegeAllows(requester *connState, database, user
 		roles = append(roles, "public")
 	}
 	for _, role := range roles {
-		privileges, configured := s.rolePrivileges[roleKey(role)]
-		if isPublicRole(role) && !configured {
-			privileges = defaultPublicPrivileges()
-		} else if builtinRole(role) {
-			privileges = append(builtinRolePrivileges(role), privileges...)
-		}
-		for _, privilege := range privileges {
+		for _, privilege := range s.privilegesOf(role) {
 			if privilege.Scope != "DATABASE" || !privilegeGraphCoversForHome(privilege.Graph, database, homeGraph) || !privilegeActionCovers(privilege.Action, action) {
 				continue
 			}
