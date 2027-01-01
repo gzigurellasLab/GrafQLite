@@ -22,6 +22,7 @@ type setting struct {
 	startup                  string // replaces value, see SetImportDirectory
 	dynamic, nullable        bool
 	used                     bool // a change of the value has an effect
+	secret                   bool // nobody can see the value
 	accepted                 bool // the server may start with any value, although it is not used
 }
 
@@ -144,7 +145,7 @@ func aByteSize(minimum string, least float64) validValues {
 	}}
 }
 
-var settings = slices.Concat(generalSettings, loginSettings, boltPolicySettings, clusterSettings)
+var settings = slices.Concat(generalSettings, loginSettings, allDirectorySettings, boltPolicySettings, clusterSettings)
 
 var generalSettings = []setting{
 	{name: "db.checkpoint", value: "PERIODIC", valid: oneOf("PERIODIC", "CONTINUOUS", "VOLUME", "VOLUMETRIC"),
@@ -304,12 +305,15 @@ func (s *setting) shown(value string) any {
 	if s.nullable && value == "" {
 		return nil
 	}
+	if s.secret && value != "" {
+		return "*******"
+	}
 	return value
 }
 
 func setSetting(name, value string) error {
 	s := settingNamed(name)
-	if s != nil && strings.HasPrefix(s.name, singleSignOnSettings) {
+	if s != nil && (strings.HasPrefix(s.name, singleSignOnSettings) || strings.HasPrefix(s.name, directorySettings)) {
 		defer loginSettingsVersion.Add(1)
 	}
 	if s != nil && s.name == debuggerSetting {

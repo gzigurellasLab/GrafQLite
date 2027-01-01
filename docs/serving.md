@@ -155,6 +155,37 @@ a claim that people cannot choose themselves, or `require_local_user`.
 Settings such as `display_name`, `auth_endpoint`, and `params` are for clients that
 show a login page. The server accepts them and does not pass them on.
 
+### Passwords in an LDAP directory
+
+The server can check passwords in a directory such as OpenLDAP or Active
+Directory, and give roles to its groups. The settings are those of Neo4j:
+
+```sh
+gql serve-root ./data --listen 0.0.0.0 --user neo4j --password 'use-a-secret' \
+  --setting dbms.security.authentication_providers=ldap,native \
+  --setting dbms.security.authorization_providers=ldap,native \
+  --setting dbms.security.ldap.host=ldaps://ldap.example.com \
+  --setting 'dbms.security.ldap.authentication.user_dn_template=uid={0},ou=users,dc=example,dc=com' \
+  --setting 'dbms.security.ldap.authorization.user_search_base=ou=users,dc=example,dc=com' \
+  --setting 'dbms.security.ldap.authorization.group_to_role_mapping="cn=staff,ou=groups,dc=example,dc=com"=reader'
+```
+
+The server asks the providers in their order. With `native` in the list, the users
+of this server can still log in when the directory does not answer.
+
+- Use `ldaps://` or `dbms.security.ldap.use_starttls=true`. Without them, passwords
+  cross the network in clear text. The server trusts the certificates that its
+  operating system trusts.
+- With `dbms.security.ldap.authorization.use_system_account=true`, a system account
+  reads the groups. Changes of groups then hold after `auth_cache_ttl`, without a
+  new login. Without it, drivers log in again after that time.
+- `SHOW SETTINGS` hides `dbms.security.ldap.authorization.system_password`, but other
+  users of the computer can see the options of a command.
+- The directory has to limit wrong passwords. `dbms.security.auth_max_failed_attempts`
+  counts only those for users of this server.
+- The server does not ask other directories to which the directory refers, and it
+  does not remember passwords.
+
 ## Files for LOAD CSV
 
 Without further options, `LOAD CSV` can read every file that the server process
