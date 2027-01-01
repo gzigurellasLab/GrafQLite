@@ -387,6 +387,9 @@ func cmdServe(args []string) {
 	if inCluster() {
 		fatal(fmt.Errorf("%s needs serve-root, as a cluster has several databases", cypher.ClusterEndpointsSetting))
 	}
+	if cypher.FirstDatabaseName() != cypher.DefaultDatabaseName {
+		fatal(errors.New("initial.dbms.default_database needs serve-root: the database of a file is neo4j"))
+	}
 	d, err := db.Open(dbPath)
 	if err != nil {
 		fatal(err)

@@ -264,6 +264,9 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `server.databases.read_only` | | names of read-only databases, separated by commas |
 | `server.databases.default_to_read_only` | `false` | whether all databases are read-only, except those in `server.databases.writable` |
 | `server.databases.writable` | | names of databases that `default_to_read_only` leaves out |
+| `initial.dbms.default_database` | `neo4j` | the name of the default database that the first start of `serve-root` creates |
+| `db.temporal.timezone` | `Z` | the time zone of `datetime()` and `time()` without one, such as `Europe/Rome` |
+| `dbms.security.allow_csv_import_from_file_urls` | `true` | whether `LOAD CSV` can read files of the server |
 | `db.lock.acquisition.timeout` | `0s` | how long a transaction waits for a lock |
 | `dbms.cypher.transactions.default_subquery_batch_strategy` | `DEFAULT` | how `CALL { ... } IN CONCURRENT TRANSACTIONS` forms batches |
 | `dbms.cypher.transactions.default_subquery_retry_timeout` | `30s` | how long `ON ERROR RETRY` tries a batch again |

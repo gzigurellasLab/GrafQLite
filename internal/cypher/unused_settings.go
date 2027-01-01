@@ -123,6 +123,8 @@ server.bolt.enable_network_error_accounting
 server.bolt.network_abort_clear_window_duration
 server.bolt.network_abort_warn_threshold
 server.bolt.network_abort_warn_window_duration
+dbms.security.procedures.allowlist
+dbms.security.procedures.unrestricted
 server.bolt.ocsp_stapling_enabled
 server.bolt.telemetry.enabled
 server.bolt.thread_pool_keep_alive
