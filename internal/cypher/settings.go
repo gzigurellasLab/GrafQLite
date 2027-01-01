@@ -30,6 +30,7 @@ const (
 	authEnabledSetting   = "dbms.security.auth_enabled"
 	batchStrategySetting = "dbms.cypher.transactions.default_subquery_batch_strategy"
 	legacyQuotesSetting  = "db.import.csv.legacy_quote_escaping"
+	timeoutSetting       = "db.transaction.timeout"
 	lockTimeoutSetting   = "db.lock.acquisition.timeout"
 	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
 	durationText         = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
@@ -108,6 +109,8 @@ var settings = []setting{
 		description: "How long a transaction waits for a lock. 0 stands for no limit."},
 	{name: defaultLanguageSetting, value: "CYPHER_5", valid: oneOf("CYPHER_5", "CYPHER_25"),
 		description: "The version of Cypher of queries that name none. A server with several databases gives it to new ones."},
+	{name: timeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true,
+		description: "How long a transaction may take if the client gives no limit. 0 stands for no limit."},
 	{name: "dbms.cypher.forbid_exhaustive_shortestpath", value: "false", valid: aBoolean,
 		description: "Whether shortestPath() gives up instead of searching all paths." + alwaysDefault},
 	{name: "dbms.cypher.forbid_shortestpath_common_nodes", value: "true", valid: aBoolean,
@@ -230,6 +233,10 @@ func defaultSubqueryRetryTimeout() time.Duration { return durationSetting(retryT
 // LockAcquisitionTimeout returns how long a transaction waits for a lock, or 0
 // if there is no limit.
 func LockAcquisitionTimeout() time.Duration { return durationSetting(lockTimeoutSetting) }
+
+// TransactionTimeout returns how long a transaction may take if its client gives
+// no limit, or 0 if there is no limit.
+func TransactionTimeout() time.Duration { return durationSetting(timeoutSetting) }
 
 // defaultSubqueryBatchStrategy returns NONE or AUTO.
 func defaultSubqueryBatchStrategy() string {

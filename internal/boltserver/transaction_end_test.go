@@ -155,3 +155,30 @@ func TestResetWhileRowsAreSent(t *testing.T) {
 	}
 	client.wantAnswers(msgSuccess)
 }
+
+// A limit that the client gives, also 0 for none, wins over the setting.
+func TestTimeoutSettingOfTransactions(t *testing.T) {
+	client := dialBolt(t, newProtocolServer(t))
+	set := func(value string) {
+		t.Helper()
+		client.run(msgSuccess, "CALL dbms.setConfigValue('db.transaction.timeout', '"+value+"')")
+		client.expect(msgSuccess, msgPullAll, map[string]any{"n": int64(-1)})
+	}
+	begin := func(options map[string]any) {
+		t.Helper()
+		client.expect(msgSuccess, msgBegin, options)
+		time.Sleep(300 * time.Millisecond)
+	}
+	set("200ms")
+	defer set("") // it holds for the whole process
+	begin(map[string]any{})
+	client.wantFailure("Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration", endedByTimeout, msgCommit)
+	client.expect(msgSuccess, msgReset)
+	for _, limit := range []int64{0, 60000} {
+		begin(map[string]any{"tx_timeout": limit})
+		client.expect(msgSuccess, msgCommit)
+	}
+	set("")
+	begin(map[string]any{})
+	client.expect(msgSuccess, msgCommit)
+}
