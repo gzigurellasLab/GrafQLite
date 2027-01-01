@@ -14360,9 +14360,7 @@ func attachInMemoryPageCacheProfileMetrics(operator map[string]any) {
 		return
 	}
 	if _, profiled := operator["rows"]; profiled {
-		operator["pageCacheHits"] = int64(0)
-		operator["pageCacheMisses"] = int64(0)
-		operator["pageCacheHitRatio"] = float64(0)
+		attachPageCacheMetrics(operator)
 	}
 	children, _ := operator["children"].([]any)
 	for _, child := range children {
@@ -14370,6 +14368,12 @@ func attachInMemoryPageCacheProfileMetrics(operator map[string]any) {
 			attachInMemoryPageCacheProfileMetrics(nested)
 		}
 	}
+}
+
+func attachPageCacheMetrics(operator map[string]any) {
+	operator["pageCacheHits"] = int64(0)
+	operator["pageCacheMisses"] = int64(0)
+	operator["pageCacheHitRatio"] = float64(0)
 }
 
 // nestIndependentNodeProduct orders disconnected single-node patterns the way
