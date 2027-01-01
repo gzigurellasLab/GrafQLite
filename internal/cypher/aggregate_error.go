@@ -9,9 +9,9 @@ func nameInErrors(function string) string {
 		return "PERCENTILE_CONT"
 	case "percentiledisc":
 		return "PERCENTILE_DISC"
-	case "stdev_samp":
+	case "stdev_samp", "stddev_samp":
 		return "STDEV"
-	case "stdev_pop":
+	case "stdev_pop", "stddev_pop":
 		return "STDEVP"
 	}
 	return strings.ToUpper(function)

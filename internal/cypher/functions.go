@@ -17,7 +17,7 @@ type PathValue []any
 var aggFunctions = map[string]bool{
 	"count": true, "sum": true, "avg": true, "min": true, "max": true, "collect": true,
 	"stdev": true, "stdevp": true,
-	"stdev_samp": true, "stdev_pop": true,
+	"stdev_samp": true, "stdev_pop": true, "stddev_samp": true, "stddev_pop": true,
 	"percentilecont": true, "percentiledisc": true, "percentile_cont": true, "percentile_disc": true,
 	"collectlist": true, "collect_list": true,
 }

@@ -118,6 +118,16 @@ func deprecatedID(version string) map[string]any {
 	return replacedStatus("id", replacement, "The query used a deprecated function. ('id' has been replaced by '"+replacement+"')")
 }
 
+// replacedFunctions has the new name of each function that got another one.
+var replacedFunctions = map[string]string{"stdev_samp": "stdDev_samp", "stdev_pop": "stdDev_pop"}
+
+func replacedFunction(name string) func(string) map[string]any {
+	return func(string) map[string]any {
+		replacement := replacedFunctions[name]
+		return replacedStatus(name, replacement, fmt.Sprintf("The query used a deprecated function. ('%s' has been replaced by '%s')", name, replacement))
+	}
+}
+
 func deprecatedProcedure(name string) func(string) map[string]any {
 	return func(version string) map[string]any {
 		if version != "25" && (name == "db.schema.nodeTypeProperties" || name == "db.schema.relTypeProperties") {

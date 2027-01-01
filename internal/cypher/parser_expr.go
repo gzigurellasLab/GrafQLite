@@ -1228,6 +1228,9 @@ func (p *parser) parseCall(name string) (Expr, error) {
 	if lower == "id" {
 		p.noteDeprecated(p.toks[p.pos-2].start, deprecatedID)
 	}
+	if replacedFunctions[lower] != "" {
+		p.noteDeprecated(p.toks[p.pos-2].start, replacedFunction(lower))
+	}
 	if lower == "trim" {
 		return p.parseTrimCall()
 	}

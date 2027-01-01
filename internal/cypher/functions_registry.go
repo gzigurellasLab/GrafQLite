@@ -76,6 +76,9 @@ func RegisteredFunctions() []FunctionInfo {
 		}
 		isDeprecated := strings.EqualFold(name, "id")
 		var deprecatedBy any
+		if replacement := replacedFunctions[name]; replacement != "" {
+			isDeprecated, deprecatedBy = true, replacement
+		}
 		entry := FunctionInfo{
 			Name: name, Category: category, Description: description,
 			Signature: signature, IsBuiltIn: true,
@@ -240,14 +243,14 @@ func RegisteredFunctionsForCypherVersion(version string) []FunctionInfo {
 				map[string]any{"name": "input", "type": map[string]string{"percentile_cont": "FLOAT", "percentile_disc": "INTEGER | FLOAT"}[functions[index].Name], "description": "A value to be aggregated.", "isDeprecated": false},
 				map[string]any{"name": "percentile", "type": "FLOAT", "description": "A percentile between 0.0 and 1.0.", "isDeprecated": false},
 			}
-		case "stdev_samp", "stdev_pop":
-			if functions[index].Name == "stdev_samp" {
+		case "stdev_samp", "stdev_pop", "stdDev_samp", "stdDev_pop":
+			if strings.HasSuffix(functions[index].Name, "_samp") {
 				functions[index].Description = "Returns the standard deviation for the given value over a group for a sample of a population."
 			} else {
 				functions[index].Description = "Returns the standard deviation for the given value over a group for an entire population."
 			}
 			description := "The value to calculate the standard deviation of."
-			if functions[index].Name == "stdev_pop" {
+			if strings.HasSuffix(functions[index].Name, "_pop") {
 				description = "The value to calculate the population standard deviation of."
 			}
 			functions[index].ArgumentDescription = []any{map[string]any{"name": "input", "type": "FLOAT", "description": description, "isDeprecated": false}}
@@ -1078,12 +1081,12 @@ func functionCatalogMetadata(name, category string) (description, signature, ret
 	case "format":
 		description = "Formats a temporal value or duration as an ISO string or with a temporal pattern."
 		signature, returnDescription = "format(value :: DATE | LOCAL TIME | ZONED TIME | LOCAL DATETIME | ZONED DATETIME | DURATION[, pattern :: STRING]) :: STRING", "STRING"
-	case "stdev_samp":
+	case "stdev_samp", "stddev_samp":
 		description = "Returns the sample standard deviation; an alias of stDev()."
-		signature, returnDescription = "stdev_samp(input :: FLOAT) :: FLOAT", "FLOAT"
-	case "stdev_pop":
+		signature, returnDescription = name+"(input :: FLOAT) :: FLOAT", "FLOAT"
+	case "stdev_pop", "stddev_pop":
 		description = "Returns the population standard deviation; an alias of stDevP()."
-		signature, returnDescription = "stdev_pop(input :: FLOAT) :: FLOAT", "FLOAT"
+		signature, returnDescription = name+"(input :: FLOAT) :: FLOAT", "FLOAT"
 	case "stdev":
 		description = "Returns the sample standard deviation."
 		signature, returnDescription = name+"(input :: FLOAT) :: FLOAT", "FLOAT"
@@ -1294,7 +1297,7 @@ func functionArgumentMetadata(name string) []any {
 		arguments = []argument{{name: "input", typ: "ANY", description: "Value to compare within the aggregation group."}}
 	case "collect", "collectlist", "collect_list":
 		arguments = []argument{{name: "input", typ: "ANY", description: "Value appended to the collected list."}}
-	case "stdev", "stdevp", "stdev_samp", "stdev_pop":
+	case "stdev", "stdevp", "stdev_samp", "stdev_pop", "stddev_samp", "stddev_pop":
 		arguments = []argument{{name: "input", typ: "FLOAT", description: "Numeric value whose standard deviation is calculated."}}
 	case "valuetype":
 		arguments = []argument{{name: "input", typ: "ANY", description: "Value whose precise Cypher type is returned."}}
@@ -1508,6 +1511,10 @@ func addFunctionName(names map[string]bool, name string) {
 		name = "toStringList"
 	case "collectlist":
 		name = "collect_list"
+	case "stddev_samp":
+		name = "stdDev_samp"
+	case "stddev_pop":
+		name = "stdDev_pop"
 	case "percentilecont":
 		name = "percentileCont"
 	case "percentiledisc":
