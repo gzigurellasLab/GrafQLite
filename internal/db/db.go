@@ -112,6 +112,7 @@ type DB struct {
 	known          knownNames
 	catalog        *graph.IndexCatalog
 	graphType      graphTypeCatalog
+	migrations     appliedMigrations
 	schemaStore    schemaStore
 	info           DatabaseInfo
 	started        time.Time
@@ -199,6 +200,11 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
+	migrations, err := loadAppliedMigrationsFrom(store)
+	if err != nil {
+		_ = ds.Close()
+		return nil, err
+	}
 	info, err := loadDatabaseInfoFrom(store)
 	if err != nil {
 		_ = ds.Close()
@@ -218,7 +224,7 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		_ = ds.Close()
 		return nil, err
 	}
-	database := &DB{ds: ds, databaseName: cypher.DefaultDatabaseName, constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: &tokenCatalog{store: store, tokens: tokens}, catalog: catalog, graphType: graphType, schemaStore: store, info: info, started: time.Now(), writeLocks: newWriteLocks(), explainedPlans: make(map[string]struct{})}
+	database := &DB{ds: ds, databaseName: cypher.DefaultDatabaseName, constraints: constraints, indexes: indexes, lookupIndexes: lookupIndexes, fulltext: fulltext, vector: vector, tokens: &tokenCatalog{store: store, tokens: tokens}, catalog: catalog, graphType: graphType, migrations: migrations, schemaStore: store, info: info, started: time.Now(), writeLocks: newWriteLocks(), explainedPlans: make(map[string]struct{})}
 	database.readOnly.Store(readOnly)
 	return database, nil
 }
@@ -440,6 +446,9 @@ func (d *DB) CheckIntegrity() error {
 		return err
 	}
 	if _, err := loadGraphTypeFrom(d.schemaStore); err != nil {
+		return err
+	}
+	if _, err := loadAppliedMigrationsFrom(d.schemaStore); err != nil {
 		return err
 	}
 	return nil

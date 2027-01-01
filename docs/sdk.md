@@ -125,6 +125,31 @@ defer cancel()
 result, err := database.QueryContext(ctx, `MATCH (n) RETURN count(n)`, nil)
 ```
 
+## Schema migrations
+
+`MigrateSchema` brings the indexes and constraints of a database to the version
+that the application needs. Give it all migrations at each start; it applies
+those that the database does not have yet.
+
+```go
+err := database.MigrateSchema([]grafqlite.SchemaMigration{
+	{Version: 1, Name: "people", Statements: []string{
+		"CREATE CONSTRAINT person FOR (p:Person) REQUIRE p.id IS UNIQUE",
+	}},
+	{Version: 2, Name: "names", Statements: []string{
+		"CREATE INDEX person_name FOR (p:Person) ON (p.name)",
+	}},
+})
+```
+
+- The migrations of one call are applied in one transaction: after an error or
+  a crash, the database has the schema from before.
+- The versions count from 1. A migration that was applied keeps its name; add a
+  new one instead of changing it.
+- The statements are schema commands. To change data, use a transaction.
+- `SchemaVersion` returns the version of the database.
+- There is no way back to an older version. Make a copy with `Backup` before.
+
 ## User-defined functions
 
 Applications can register process-local scalar and aggregating Cypher functions

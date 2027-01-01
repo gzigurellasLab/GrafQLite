@@ -247,12 +247,8 @@ Snapshot format v2 is current. Opening a valid v1 snapshot automatically
 migrates it to v2 using a temporary file, fsync, atomic replace, and directory
 fsync before WAL recovery continues. Schema catalogs likewise migrate legacy
 JSON arrays to a versioned envelope on open and fail closed on unknown versions.
-Native `.gqlite` files support an offline, DDL-only application migration
-runner through `db.MigrateSingleFileSchema`: it creates a pre-migration
-backup, applies contiguous migrations on a copy, checks integrity, and
-atomically installs the result. Generic Cypher migration commands, data
-writes inside migrations, and directory-backed migration execution remain
-unsupported.
+`grafqlite.DB.MigrateSchema` applies the versioned schema changes of an
+application in one transaction, for both formats. See [the Go SDK](sdk.md).
 
 For portable directory-backed exchange, `gql backup source.db backup.gqlb`
 creates a deterministic versioned archive with a SHA-256 manifest, and

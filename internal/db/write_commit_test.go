@@ -48,15 +48,19 @@ func inTransaction(d *DB, queries ...string) error {
 
 // bothFormats runs a test on an empty database of each format.
 func bothFormats(t *testing.T, test func(t *testing.T, d *DB)) {
-	t.Run("directory", func(t *testing.T) { test(t, openTestDB(t)) })
-	t.Run("single file", func(t *testing.T) {
-		d, err := OpenSingleFile(filepath.Join(t.TempDir(), "test.gqlite"))
+	bothPaths(t, func(t *testing.T, path string) {
+		d, err := Open(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer d.Close()
 		test(t, d)
 	})
+}
+
+func bothPaths(t *testing.T, test func(t *testing.T, path string)) {
+	t.Run("directory", func(t *testing.T) { test(t, filepath.Join(t.TempDir(), "test")) })
+	t.Run("single file", func(t *testing.T) { test(t, filepath.Join(t.TempDir(), "test.gqlite")) })
 }
 
 // together calls work 15 times in each of 8 goroutines.
