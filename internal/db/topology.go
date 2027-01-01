@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -51,6 +52,9 @@ type ManagedServer struct {
 }
 
 type topologyCatalog struct {
+	// Dumps has the names of dropped databases that servers have to dump before
+	// they remove their copies, by the IDs of these.
+	Dumps                   map[string]string   `json:"dumps,omitempty"`
 	Servers                 []ManagedServer     `json:"servers"`
 	Allocations             map[string]string   `json:"allocations"`           // database -> server ID
 	Replicas                map[string][]string `json:"replicas,omitempty"`    // database -> secondary server IDs
@@ -327,6 +331,7 @@ func cloneTopology(current topologyCatalog) topologyCatalog {
 		Allocator:               current.Allocator,
 		InitialServers:          current.InitialServers,
 		Begun:                   current.Begun,
+		Dumps:                   maps.Clone(current.Dumps),
 		Databases:               make(map[string]*ClusterDatabase, len(current.Databases)),
 	}
 	if current.System != nil {
@@ -1697,6 +1702,9 @@ func topologyCountOption(options map[string]any, name string, fallback int) (int
 // reconciles the requested secondary count with the persisted placement.
 func (m *Manager) SetDatabaseTopology(database string, primaries, secondaries int) error {
 	database = m.FoldName(database)
+	if m.cluster != nil {
+		return m.SetClusterTopology(database, primaries, secondaries)
+	}
 	if primaries != 1 {
 		return fmt.Errorf("requested database topology requires %d primary allocation(s); this runtime supports one primary", primaries)
 	}

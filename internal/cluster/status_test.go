@@ -20,12 +20,18 @@ func (s *testServers) ask(i int, database, query string) ([]string, error) {
 	}
 	ctx := context.Background()
 	defer func() { _ = driver.Close(ctx) }()
-	result, err := neo4j.ExecuteQuery(ctx, driver, query, nil, neo4j.EagerResultTransformer, neo4j.ExecuteQueryWithDatabase(database))
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: database})
+	defer func() { _ = session.Close(ctx) }()
+	result, err := session.Run(ctx, query, nil)
+	if err != nil {
+		return nil, err
+	}
+	records, err := result.Collect(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var rows []string
-	for _, record := range result.Records {
+	for _, record := range records {
 		rows = append(rows, strings.TrimSuffix(strings.TrimPrefix(fmt.Sprint(record.Values), "["), "]"))
 	}
 	return rows, nil

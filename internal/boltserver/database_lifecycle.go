@@ -49,8 +49,10 @@ func (s *Server) applyDatabaseLifecycleStates(statuses []db.DatabaseStatus) []db
 	for index := range statuses {
 		if state, ok := states[statuses[index].Name]; ok {
 			state.applyTo(&statuses[index])
-			delete(states, statuses[index].Name)
 		}
+	}
+	for _, status := range statuses {
+		delete(states, status.Name)
 	}
 	for _, name := range slices.Sorted(maps.Keys(states)) {
 		status := db.DatabaseStatus{Name: name, Type: states[name].databaseType, Role: "primary"}
@@ -312,6 +314,7 @@ func (s *Server) executeDatabaseCommand(requester *connState, command *databaseC
 	if requester != nil {
 		jobRequester = &connState{remoteBearerToken: requester.remoteBearerToken}
 	}
+	started, before := time.Now(), s.manager.CopiesOf(command.name)
 	databaseType := standardDatabase
 	if command.Composite || command.Verb != "CREATE" && s.expectedKindOfName(command.name) == compositeDatabase {
 		databaseType = compositeDatabase
@@ -350,7 +353,46 @@ func (s *Server) executeDatabaseCommand(requester *connState, command *databaseC
 	if err := s.jobError(job); err != nil {
 		return nil, err
 	}
+	if s.manager.InCluster() && databaseType == standardDatabase && !setting && (!access || command.HasTopology()) {
+		return s.awaitServers(*command.Wait, started, before, s.manager.CopiesOf(command.name)), nil
+	}
 	return databaseLifecycleWaitResult(requester, true), nil
+}
+
+// awaitServers waits until the servers of a cluster have the copies that the
+// catalogs want, and returns a row for each server that had something to do. The
+// IDs are those of the copies before and after the command.
+func (s *Server) awaitServers(seconds int64, started time.Time, ids ...string) *cypher.Result {
+	deadline := started.Add(time.Duration(min(seconds, int64(math.MaxInt64/time.Second))) * time.Second)
+	slices.Sort(ids)
+	ids = slices.DeleteFunc(slices.Compact(ids), func(id string) bool { return id == "" })
+	involved := map[string]bool{}
+	for {
+		result := &cypher.Result{Columns: databaseWaitColumns}
+		done := map[string]bool{}
+		complete := true
+		var order []db.ServerProgress
+		for i, id := range ids {
+			for _, server := range s.manager.ClusterProgress(id) {
+				involved[server.Server] = involved[server.Server] || server.Copy
+				done[server.Server] = server.Done && (i == 0 || done[server.Server])
+				if i == len(ids)-1 {
+					order = append(order, server)
+				}
+			}
+		}
+		for _, server := range order {
+			if involved[server.Server] {
+				result.Rows = append(result.Rows, databaseWaitRow(server.Address, done[server.Server]))
+				complete = complete && done[server.Server]
+			}
+		}
+		if complete || !time.Now().Before(deadline) {
+			result.RawRows = result.Rows
+			return result
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // endsInTime waits for the end of a job, but no longer than the time limit in
@@ -396,14 +438,16 @@ func databaseLifecycleWaitResult(requester *connState, success bool) *cypher.Res
 	if requester != nil && requester.serverAddress != "" {
 		address = requester.serverAddress
 	}
-	state, message := "Pending", "operation continues in the background after the WAIT timeout"
+	row := databaseWaitRow(address, success)
+	return &cypher.Result{Columns: databaseWaitColumns, Rows: [][]any{row}, RawRows: [][]any{row}}
+}
+
+// databaseWaitColumns are the columns of a command with WAIT.
+var databaseWaitColumns = []string{"address", "state", "message", "success"}
+
+func databaseWaitRow(address string, success bool) []any {
 	if success {
-		state, message = "CaughtUp", "caught up"
+		return []any{address, "CaughtUp", "caught up", true}
 	}
-	row := []any{address, state, message, success}
-	return &cypher.Result{
-		Columns: []string{"address", "state", "message", "success"},
-		Rows:    [][]any{row},
-		RawRows: [][]any{row},
-	}
+	return []any{address, "Pending", "operation continues in the background after the WAIT timeout", false}
 }

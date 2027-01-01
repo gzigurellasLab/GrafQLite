@@ -102,6 +102,9 @@ func (m *Manager) SetDatabaseLifecycleStatus(status DatabaseLifecycleStatus) err
 	if status.JobID == 0 || !validDatabaseLifecycleState(status.State) || strings.TrimSpace(status.Message) == "" {
 		return fmt.Errorf("database lifecycle state and message are required")
 	}
+	if m.cluster != nil {
+		return nil // the servers tell each other about their copies
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneDatabaseLifecycleStatuses(m.lifecycleStatuses)

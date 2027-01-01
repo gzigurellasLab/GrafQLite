@@ -1063,6 +1063,9 @@ func (m *Manager) SetDatabaseOption(name, option string, value any) error {
 	}
 	option = "txLogEnrichment"
 	value = strings.ToUpper(strings.TrimSpace(value.(string)))
+	if m.cluster != nil {
+		return m.setOptionInCluster(name, option, value)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.isStandardLocked(name) {
@@ -1120,6 +1123,9 @@ func (m *Manager) RemoveDatabaseOption(name, option string) error {
 	option = strings.TrimSpace(option)
 	if !strings.EqualFold(option, "txLogEnrichment") {
 		return fmt.Errorf("unsupported database option %q", option)
+	}
+	if m.cluster != nil {
+		return m.setOptionInCluster(name, "txLogEnrichment", nil)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1884,6 +1890,9 @@ func (m *Manager) SetAccess(name string, readOnly bool) error {
 	}
 	d := m.dbs[name]
 	m.mu.RUnlock()
+	if m.cluster != nil {
+		return m.setAccessInCluster(name, readOnly)
+	}
 	if d == nil {
 		return fmt.Errorf("database %q does not exist", name)
 	}
@@ -2445,17 +2454,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	if !m.isStandardLocked(name) {
 		return fmt.Errorf("database %q does not exist", name)
 	}
-	var aliasesToDrop, compositeAliasesToDrop []string
-	for alias, target := range m.aliases {
-		if target == name {
-			aliasesToDrop = append(aliasesToDrop, alias)
-		}
-	}
-	for alias, target := range m.compositeAliases {
-		if target == name {
-			compositeAliasesToDrop = append(compositeAliasesToDrop, alias)
-		}
-	}
+	aliasesToDrop, compositeAliasesToDrop := m.aliasesOfLocked(name)
 	if !cascadeAliases && len(aliasesToDrop)+len(compositeAliasesToDrop) > 0 {
 		return hasAliases("database", name, slices.Concat(aliasesToDrop, compositeAliasesToDrop))
 	}
@@ -2465,7 +2464,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 				return err
 			}
 		}
-		return m.dropInClusterLocked(name, aliasesToDrop, compositeAliasesToDrop)
+		return m.dropInClusterLocked(name, aliasesToDrop, compositeAliasesToDrop, dataAction == "DUMP")
 	}
 	if dataAction == "DUMP" {
 		primaryID := m.topology.Allocations[name]
@@ -2580,6 +2579,21 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	return nil
 }
 
+// aliasesOfLocked returns the aliases of a database, and those in composites.
+func (m *Manager) aliasesOfLocked(name string) (aliases, compositeAliases []string) {
+	for alias, target := range m.aliases {
+		if target == name {
+			aliases = append(aliases, alias)
+		}
+	}
+	for alias, target := range m.compositeAliases {
+		if target == name {
+			compositeAliases = append(compositeAliases, alias)
+		}
+	}
+	return aliases, compositeAliases
+}
+
 func (m *Manager) dumpDatabaseLocked(name string, database *DB, online bool) error {
 	temporary := false
 	if !online {
@@ -2599,6 +2613,11 @@ func (m *Manager) dumpDatabaseLocked(name string, database *DB, online bool) err
 	if temporary {
 		defer database.Close()
 	}
+	return m.writeDump(name, database)
+}
+
+// writeDump writes a database to an archive in the directory dumps.
+func (m *Manager) writeDump(name string, database *DB) error {
 	directory := filepath.Join(m.root, "dumps")
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return fmt.Errorf("create database dumps directory: %w", err)

@@ -67,6 +67,9 @@ func (c *catalogChanges) addDatabaseCommand(command *cypher.DatabaseCommand, par
 	if err != nil {
 		return err
 	}
+	if err := resolved.checkTopology(c.server.manager); err != nil {
+		return err
+	}
 	done, err := resolved.check(c.kindOfName)
 	if done || err != nil {
 		return err
@@ -87,9 +90,8 @@ func (c *catalogChanges) addDatabaseCommand(command *cypher.DatabaseCommand, par
 func (c *catalogChanges) applyTo(statuses []db.DatabaseStatus) []db.DatabaseStatus {
 	for _, command := range c.commands {
 		name := c.server.manager.FoldName(command.name)
-		at := slices.IndexFunc(statuses, func(status db.DatabaseStatus) bool { return status.Name == name })
-		if at >= 0 && (command.Verb == "DROP" || command.Verb == "CREATE") {
-			statuses = slices.Delete(statuses, at, at+1)
+		if command.Verb == "DROP" || command.Verb == "CREATE" {
+			statuses = slices.DeleteFunc(statuses, func(status db.DatabaseStatus) bool { return status.Name == name })
 		}
 		switch command.Verb {
 		case "DROP":
@@ -99,20 +101,21 @@ func (c *catalogChanges) applyTo(statuses []db.DatabaseStatus) []db.DatabaseStat
 			statuses = append(statuses, db.DatabaseStatus{Name: name, Type: string(kind), RequestedStatus: "online", CurrentStatus: "creating", DefaultLanguage: defaultLanguageOf(command)})
 			continue
 		}
-		if at < 0 {
-			continue
-		}
-		status := &statuses[at]
-		switch {
-		case command.Verb == "START":
-			status.RequestedStatus = "online"
-		case command.Verb == "STOP":
-			status.RequestedStatus = "offline"
-		case command.Language != "":
-			status.DefaultLanguage = defaultLanguageOf(command)
-		}
-		if command.Access != "" {
-			status.ReadOnly = command.Access == "READ ONLY"
+		for i := range statuses { // a cluster has a row for each copy
+			status := &statuses[i]
+			switch {
+			case status.Name != name:
+				continue
+			case command.Verb == "START":
+				status.RequestedStatus = "online"
+			case command.Verb == "STOP":
+				status.RequestedStatus = "offline"
+			case command.Language != "":
+				status.DefaultLanguage = defaultLanguageOf(command)
+			}
+			if command.Access != "" {
+				status.ReadOnly = command.Access == "READ ONLY"
+			}
 		}
 	}
 	return statuses
