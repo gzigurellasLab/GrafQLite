@@ -380,6 +380,9 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 	params[cypher.ShowTableParam] = cypher.ShowTable(func(command string, params cypher.Params) (*cypher.Result, error) {
 		return s.showTableOf(cs, command, params)
 	})
+	if s.authEnabled() {
+		params[cypher.ExecutionCatalogParam] = s.executionCatalog(cs)
+	}
 	if result, handled, err := s.planAdministration(cs, query, params); handled {
 		return result, err
 	}

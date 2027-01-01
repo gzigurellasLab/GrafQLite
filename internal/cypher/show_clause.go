@@ -12,6 +12,20 @@ import (
 // cannot use a SHOW command as one of its clauses.
 const ShowTableParam = "__gql.showTable"
 
+// ExecutionCatalogParam is a parameter with an *ExecutionCatalog, for SHOW
+// PROCEDURES and SHOW FUNCTIONS on a server with users.
+const ExecutionCatalogParam = "__gql.executionCatalog"
+
+// ExecutionCatalog tells who can execute the procedures and the functions that
+// are not built in.
+type ExecutionCatalog struct {
+	// Executable tells if a user, or the current user for "", can execute it.
+	Executable func(user, name string, function bool) bool
+	// Roles returns the roles that can execute it and those that can do so with
+	// elevated privileges. It is nil if the user must not see the roles.
+	Roles func(name string, function bool) (execution, boosted []string)
+}
+
 // ShowTable returns the table of a SHOW command, with all its columns, that
 // the user of a query can see.
 type ShowTable func(command string, params Params) (*Result, error)

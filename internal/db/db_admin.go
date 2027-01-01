@@ -182,7 +182,8 @@ func TransactionStartTime(connection map[string]any) any {
 	return connection["connectTime"]
 }
 
-func showProcedures(version string) *cypher.Result {
+func showProcedures(params cypher.Params) *cypher.Result {
+	version, _ := params[cypher.CypherVersionParam].(string)
 	result := &cypher.Result{Columns: []string{"name", "description", "mode", "worksOnSystem", "signature", "argumentDescription", "returnDescription", "admin", "rolesExecution", "rolesBoostedExecution", "isDeprecated", "deprecatedBy", "option"}}
 	for _, procedure := range cypher.RegisteredProceduresForCypherVersion(version) {
 		mode := procedure.DisplayMode
@@ -200,17 +201,27 @@ func showProcedures(version string) *cypher.Result {
 		if options == nil {
 			options = map[string]any{}
 		}
-		// Role restrictions are populated by the authenticated Bolt SHOW
-		// PROCEDURES EXECUTABLE handler only when the requester has SHOW ROLE.
+		execution, boosted := executingRoles(params, procedure.Name, false)
 		row := []any{
 			procedure.Name, procedure.Description, mode, procedure.WorksOnSystem, procedure.Signature(),
-			procedure.ArgumentDescription(), procedure.ReturnDescription(), procedure.Admin, nil, nil,
+			procedure.ArgumentDescription(), procedure.ReturnDescription(), procedure.Admin, execution, boosted,
 			procedure.IsDeprecated, deprecatedBy, options,
 		}
 		result.Rows = append(result.Rows, row)
 		result.RawRows = append(result.RawRows, row)
 	}
 	return result
+}
+
+// executingRoles returns the roles that can execute a procedure or a function
+// that is not built in, or nil if the user must not see them.
+func executingRoles(params cypher.Params, name string, function bool) (execution, boosted any) {
+	catalog, _ := params[cypher.ExecutionCatalogParam].(*cypher.ExecutionCatalog)
+	if catalog == nil || catalog.Roles == nil {
+		return nil, nil
+	}
+	roles, elevated := catalog.Roles(name, function)
+	return cypherList(roles), cypherList(elevated)
 }
 
 // rolesColumn is null for a function that every role can run.
@@ -226,10 +237,17 @@ func showFunctions(params cypher.Params) *cypher.Result {
 	result := &cypher.Result{Columns: columns}
 	version, _ := params[cypher.CypherVersionParam].(string)
 	for _, function := range cypher.RegisteredFunctionsForCypherVersion(version) {
+		execution, boosted := rolesColumn(function.RolesExecution), rolesColumn(function.RolesBoostedExecution)
+		if _, users := params[cypher.ExecutionCatalogParam]; users {
+			execution, boosted = nil, nil
+			if !function.IsBuiltIn {
+				execution, boosted = executingRoles(params, function.Name, true)
+			}
+		}
 		row := []any{
 			function.Name, function.Category, function.Description, function.Signature,
 			function.IsBuiltIn, function.ArgumentDescription, function.ReturnDescription,
-			function.Aggregating, rolesColumn(function.RolesExecution), rolesColumn(function.RolesBoostedExecution),
+			function.Aggregating, execution, boosted,
 			function.IsDeprecated, function.DeprecatedBy,
 		}
 		result.Rows = append(result.Rows, row)

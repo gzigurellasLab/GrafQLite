@@ -43,14 +43,6 @@ var (
 	showServersWhereRE         = regexp.MustCompile(`(?is)^\s*SHOW\s+SERVERS\s+WHERE\s+(.+?)\s*;?\s*$`)
 )
 
-func unquoteAdminIdentifier(value string) string {
-	value = strings.TrimSpace(value)
-	if len(value) >= 2 && value[0] == '`' && value[len(value)-1] == '`' {
-		return strings.ReplaceAll(value[1:len(value)-1], "``", "`")
-	}
-	return value
-}
-
 // hasRole reports whether the user has a built-in role, or one that includes
 // it. A built-in role that somebody has changed counts only by its privileges.
 func (s *Server) hasRole(cs *connState, wanted string) bool {
@@ -945,20 +937,7 @@ func (s *Server) authorizeUserFunctionCalls(cs *connState, query string, queryPa
 			if !ok {
 				return false, fmt.Errorf("user-defined function %s is not registered for authorization", name)
 			}
-			if len(function.RolesExecution) > 0 && !functionRolesAllow(function.RolesExecution, cs.roles) {
-				return false, fmt.Errorf("function %s is not executable by the current user roles", function.Name)
-			}
-			granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{
-				Scope: "DBMS", Action: "EXECUTE USER DEFINED FUNCTION " + strings.ToLower(function.Name),
-			})
-			if denied || !granted {
-				return false, fmt.Errorf("user-defined function requires privilege EXECUTE USER DEFINED FUNCTION %s", function.Name)
-			}
-			boostedGranted, boostedDenied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{
-				Scope: "DBMS", Action: "EXECUTE BOOSTED USER DEFINED FUNCTION " + strings.ToLower(function.Name),
-			})
-			boostedRoleAllowed := len(function.RolesBoostedExecution) == 0 || functionRolesAllow(function.RolesBoostedExecution, cs.roles)
-			return boostedGranted && !boostedDenied && boostedRoleAllowed, nil
+			return authorizeFunction(function.Name, cs.roles, s.privilegesOfUser(cs.roles, cs.principal))
 		})
 	}
 	return nil
@@ -999,64 +978,13 @@ func (s *Server) authorizeProcedureCalls(cs *connState, query *cypher.Query, que
 					}
 					continue
 				}
-				procedureName := strings.TrimSpace(value.Proc)
-				privilegeName := strings.ToLower(procedureName)
-				executionRoles, boostedRoles, registered := cypher.ProcedureExecutionRoles(procedureName)
-				if registered && len(executionRoles) > 0 && !functionRolesAllow(executionRoles, cs.roles) {
-					return fmt.Errorf("procedure %s is not executable by the current user roles", procedureName)
+				name := strings.TrimSpace(value.Proc)
+				boosted, err := authorizeProcedure(name, cs.roles, s.privilegesOfUser(cs.roles, cs.principal))
+				if err != nil {
+					return err
 				}
-				switch strings.ToLower(procedureName) {
-				case "dbms.recreatedatabase":
-					for _, action := range []string{"CREATE DATABASE", "DROP DATABASE"} {
-						granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{
-							Scope: "DBMS", Action: action, Element: "*",
-						})
-						if denied || !granted {
-							return fmt.Errorf("dbms.recreateDatabase requires privileges CREATE DATABASE and DROP DATABASE on DBMS")
-						}
-					}
-					continue
-				case "dbms.listtransactions":
-					// The callback filters each row by transaction owner and always
-					// includes the caller's own transactions.
-					continue
-				case "dbms.killtransaction", "dbms.killtransactions", "dbms.killquery", "dbms.killqueries":
-					// The callback resolves each target before applying the same
-					// owner-aware policy as TERMINATE TRANSACTIONS.
-					continue
-				}
-				if cypher.ProcedureWritesSecrets(procedureName) {
-					granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{Scope: "DBMS", Action: "WRITE SECRETS"})
-					if denied || !granted {
-						return fmt.Errorf("%s requires privilege WRITE SECRETS", procedureName)
-					}
-				}
-				if isServerManagementProcedure(procedureName) {
-					granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SERVER MANAGEMENT"})
-					if denied || !granted {
-						return fmt.Errorf("%s requires privilege SERVER MANAGEMENT", procedureName)
-					}
-				} else if cypher.ProcedureIsAdmin(procedureName) {
-					adminGranted, adminDenied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{Scope: "DBMS", Action: "EXECUTE ADMIN PROCEDURES"})
-					procedureGranted, procedureDenied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{Scope: "DBMS", Action: "EXECUTE PROCEDURE " + privilegeName})
-					boostedGranted, boostedDenied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{Scope: "DBMS", Action: "EXECUTE BOOSTED PROCEDURE " + privilegeName})
-					boostedRoleAllowed := len(boostedRoles) == 0 || functionRolesAllow(boostedRoles, cs.roles)
-					if adminDenied || procedureDenied || boostedDenied || !boostedRoleAllowed || !(adminGranted || procedureGranted && boostedGranted) {
-						return fmt.Errorf("administrative procedure requires privilege EXECUTE ADMIN PROCEDURES or matching execute and boosted procedure privileges")
-					}
-					if boosts != nil {
-						boosts[privilegeName] = true
-					}
-				} else {
-					granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{Scope: "DBMS", Action: "EXECUTE PROCEDURE " + privilegeName})
-					if denied || !granted {
-						return fmt.Errorf("procedure %s requires privilege EXECUTE PROCEDURE %s", procedureName, procedureName)
-					}
-					boostedGranted, boostedDenied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", privilegeRequirement{Scope: "DBMS", Action: "EXECUTE BOOSTED PROCEDURE " + privilegeName})
-					boostedRoleAllowed := len(boostedRoles) == 0 || functionRolesAllow(boostedRoles, cs.roles)
-					if boosts != nil {
-						boosts[privilegeName] = boostedGranted && !boostedDenied && boostedRoleAllowed
-					}
+				if boosts != nil {
+					boosts[strings.ToLower(name)] = boosted
 				}
 			case cypher.UnionClause:
 				for _, part := range value.Parts() {
