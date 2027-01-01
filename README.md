@@ -26,9 +26,9 @@ zero-ops.
 
 It is not yet a drop-in replacement for Neo4j: 1.0 aims for parity with the
 documented behaviour of Neo4j 5.26 and 2026.x ([ADR
-0001](docs/adr/0001-documented-neo4j-parity-for-1.0.md)). Until then, Cypher and Bolt compatibility are
-deliberately scoped and tracked in the [compatibility gap
-matrix](docs/compatibility/gap-matrix.md). The repository has a 1.0 release
+0001](docs/adr/0001-documented-neo4j-parity-for-1.0.md)). [Coming from
+Neo4j](docs/coming-from-neo4j.md) says what is missing or different now, and
+the [compatibility matrix](docs/compatibility/gap-matrix.md) has the tests. The repository has a 1.0 release
 contract, but a green local test run is not by itself a production-readiness
 claim; see [release readiness](docs/compatibility/release-readiness.md).
 
@@ -72,6 +72,8 @@ configuration and the available tools.
 
 - [Getting started](docs/getting-started.md): install, create, query, serve,
   back up, and connect an agent over MCP.
+- [Coming from Neo4j](docs/coming-from-neo4j.md): moving your data, and what is
+  missing, different or new.
 - [CLI reference](docs/cli.md): commands, query parameters, and storage-format
   operations.
 - [Serving and web editor](docs/serving.md): Bolt, browser access,
@@ -86,10 +88,6 @@ configuration and the available tools.
   performance, and verification.
 - [Examples guide](examples/README.md): official datasets and conversion
   tooling.
-
-Compatibility is deliberately scoped; see the [compatibility gap
-matrix](docs/compatibility/gap-matrix.md) for the supported Cypher and Bolt
-surface.
 
 ## Contributing
 

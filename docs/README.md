@@ -48,9 +48,9 @@ the developer contracts first.
 `GrafQLite` is an embedded Go property-graph database with a Cypher query
 engine, durable snapshot/WAL storage, an optional Bolt compatibility endpoint,
 MCP integration, and a small public Go SDK at `pkg/grafqlite`. The product
-contract is deliberately narrower than universal Neo4j parity: the supported
-subset and every known divergence are tracked in the [compatibility gap
-matrix](compatibility/gap-matrix.md). The active implementation goal includes
+contract is the documented behaviour of Neo4j 5.26 and 2026.x. [Coming from
+Neo4j](coming-from-neo4j.md) has the known exceptions, and the [compatibility gap
+matrix](compatibility/gap-matrix.md) the tests. The active implementation goal includes
 the matrix's evidence-backed compatibility requirements; reconcile historical
 “missing” lists against current code and tests. Preserve the native single-file
 workflow first: opening, querying, backup, restore, and recovery of one
@@ -69,7 +69,7 @@ The 1.0 target is a predictable embedded database with:
 - deterministic `check`, snapshot, online backup, restore, and DDL-only schema
   migration workflows;
 - optional Bolt/TLS/authentication compatibility for clients that need it;
-- a declared Cypher subset verified by strict openCypher TCK and versioned
+- Cypher 5 and Cypher 25, verified by the strict openCypher TCK and versioned
   Neo4j Community differential tests;
 - reproducible performance ceilings for common medium-sized graph workloads.
 
