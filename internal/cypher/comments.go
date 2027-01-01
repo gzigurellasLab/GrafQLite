@@ -5,7 +5,7 @@ import (
 	"unicode/utf8"
 )
 
-// StripComments removes Cypher line and block comments while preserving quoted
+// StripComments removes annotations, line and block comments while preserving quoted
 // strings and escaped identifiers. Comments become whitespace so tokens on
 // either side cannot accidentally be joined. Every other whitespace, also that
 // outside ASCII, becomes one space: commands are recognized by their words.
@@ -80,5 +80,5 @@ func StripComments(source string) (string, error) {
 			output = append(output, bytes[i])
 		}
 	}
-	return string(output), nil
+	return stripAnnotations(string(output)), nil
 }
