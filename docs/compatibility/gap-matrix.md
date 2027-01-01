@@ -12538,6 +12538,11 @@ only about `ACCESS`. What the user of the alias may do there is for the remote
 server to decide
 (`TestRemoteServerDecidesAboutPrivileges`).
 
+Random read privileges (2027-01-01): `TestRestrictedUserSeesFilteredGraph`
+compares 2,500 random queries of a user with random `GRANT` and `DENY` rules,
+also on property values, with those of an administrator on a copy of the graph
+that has only the visible part. All results are equal.
+
 Authorized direct-Bolt planner PROFILE rerun (2026-10-15): reran the complete
 `planner_membership_parity.py --profile-only` corpus against Neo4j Enterprise
 2026.09.0 on port 17688 and GrafQLite on port 17689. Before writing fixtures,
