@@ -111,9 +111,7 @@ func (m *Manager) DatabaseStatuses() []DatabaseStatus {
 			}
 		}
 		if m.offline[name] {
-			status.RequestedStatus, status.CurrentStatus = "offline", "offline"
-			status.Role, status.Writer, status.Address, status.Primaries, status.Secondaries = "", false, "", 0, 0
-			status.Started = time.Time{}
+			status.stop()
 		}
 		statuses = append(statuses, status)
 	}
@@ -128,9 +126,18 @@ func (m *Manager) DatabaseStatuses() []DatabaseStatus {
 			}
 		}
 		slices.Sort(status.Constituents)
+		if m.stoppedComposites[name] {
+			status.stop()
+		}
 		statuses = append(statuses, status)
 	}
 	return statuses
+}
+
+func (status *DatabaseStatus) stop() {
+	status.RequestedStatus, status.CurrentStatus = "offline", "offline"
+	status.Role, status.Writer, status.Address, status.Primaries, status.Secondaries = "", false, "", 0, 0
+	status.Started = time.Time{}
 }
 
 // LocalServerID returns the ID of this server.
