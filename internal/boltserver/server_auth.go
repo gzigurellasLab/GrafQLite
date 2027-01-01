@@ -2723,8 +2723,8 @@ func (s *Server) resolveDynamicWritePrivilegeRequirements(cs *connState, q *cyph
 				found := false
 				for _, old := range refined {
 					if old.Scope == requirement.Scope && old.Action == requirement.Action &&
-						old.EntityKind == requirement.EntityKind && strings.EqualFold(old.Element, requirement.Element) &&
-						strings.EqualFold(old.TargetElement, requirement.TargetElement) && old.Property == requirement.Property {
+						old.EntityKind == requirement.EntityKind && old.Element == requirement.Element &&
+						old.TargetElement == requirement.TargetElement && old.Property == requirement.Property {
 						found = true
 						break
 					}

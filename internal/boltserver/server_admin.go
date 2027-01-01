@@ -3048,7 +3048,7 @@ func appendPrivilegeName(names []string, raw string) []string {
 	if part != "" {
 		duplicate := false
 		for _, name := range names {
-			if strings.EqualFold(name, part) {
+			if name == part {
 				duplicate = true
 				break
 			}
