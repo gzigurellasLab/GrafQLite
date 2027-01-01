@@ -45,6 +45,7 @@ func TestShowAuthContextFunctionsCatalogWithoutGeneralExecution(t *testing.T) {
 	}
 	want := map[string][]any{
 		"abac.native.user_tags": {"abac.native.user_tags", "Security", "abac.native.user_tags() :: LIST<STRING>", []any{}},
+		"abac.plugin.user_tags": {"abac.plugin.user_tags", "Security", "abac.plugin.user_tags() :: LIST<STRING>", []any{}},
 		"abac.oidc.user_attribute": {"abac.oidc.user_attribute", "Security", "abac.oidc.user_attribute(claimKey :: STRING) :: ANY", []any{map[string]any{
 			"name": "claimKey", "type": "STRING", "isDeprecated": false,
 			"description": "Name of the OIDC claim returned inside an authentication-rule condition.",
@@ -55,6 +56,7 @@ func TestShowAuthContextFunctionsCatalogWithoutGeneralExecution(t *testing.T) {
 	}
 	for _, query := range []string{
 		`CYPHER 25 RETURN abac.native.user_tags()`,
+		`CYPHER 25 RETURN abac.plugin.user_tags()`,
 		`CYPHER 25 RETURN abac.oidc.user_attribute('department')`,
 	} {
 		if _, err := d.Query(query); err == nil || !strings.Contains(err.Error(), "only available in authentication-rule conditions") {

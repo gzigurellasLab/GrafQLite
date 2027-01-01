@@ -11,7 +11,7 @@ import (
 // grouped by domain in functions.go; keeping dispatch separate makes call evaluation easy to inspect independently.
 func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 	name := call.Name
-	if strings.EqualFold(name, "abac.native.user_tags") || strings.EqualFold(name, "abac.oidc.user_attribute") {
+	if strings.EqualFold(name, "abac.native.user_tags") || strings.EqualFold(name, "abac.plugin.user_tags") || strings.EqualFold(name, "abac.oidc.user_attribute") {
 		return nil, fmt.Errorf("cypher: %s() is only available in authentication-rule conditions", name)
 	}
 	boostedUserFunction := userFunctionBoosted(c, name)
@@ -176,7 +176,7 @@ func isCypher25OnlyFunction(name string) bool {
 		"cosh", "coth", "format", "ln", "path_length", "percentile_cont", "percentile_disc", "sinh", "stdev_samp", "stdev_pop", "tanh",
 		"string.indexof", "string.join", "string.regexreplace", "local_datetime", "local_time", "zoned_time", "zoned_datetime", "duration_between", "property_exists",
 		"vector", "vector_dimension_count", "vector_norm", "vector_distance", "__stringinterpolate",
-		"abac.native.user_tags", "abac.oidc.user_attribute":
+		"abac.native.user_tags", "abac.plugin.user_tags", "abac.oidc.user_attribute":
 		return true
 	default:
 		return isUUIDFunction(name)

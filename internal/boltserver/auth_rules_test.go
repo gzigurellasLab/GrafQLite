@@ -44,6 +44,7 @@ func TestAuthRuleConditionValidationFailsClosed(t *testing.T) {
 		"abac.oidc.user_attribute('profile').region IN ['eu', 'us']",
 		"any(tag IN abac.native.user_tags() WHERE tag STARTS WITH 'finance')",
 		"NOT ('restricted' IN abac.native.user_tags())",
+		"'engineering' IN abac.plugin.user_tags() AND 'internal' IN abac.native.user_tags()",
 		"true AND (false OR ('a' IN ['a']))",
 		"CASE WHEN (true) THEN (true) ELSE (false) END",
 		"1 IN ([1]) XOR (false) AND NOT(false)",
@@ -1174,5 +1175,20 @@ func TestCreateOrReplaceAuthRuleIsAuthorizedAsAdminCommand(t *testing.T) {
 	}
 	if rule := server.authRules["finance"]; rule.Condition != "false" || !rule.Enabled || len(rule.Roles) != 0 {
 		t.Fatalf("CREATE OR REPLACE AUTH RULE did not replace condition and clear roles: %#v", rule)
+	}
+}
+
+// There are no authorization plugins, so such a rule never applies.
+func TestPluginUserTagsInAuthRules(t *testing.T) {
+	for condition, want := range map[string]bool{
+		"'a' IN abac.plugin.user_tags()":                                     false,
+		"NOT 'a' IN abac.plugin.user_tags()":                                 false,
+		"'a' IN abac.native.user_tags() OR 'a' IN abac.plugin.user_tags()":   false,
+		"'a' IN abac.native.user_tags() AND 'abac.plugin.user_tags()' <> ''": true,
+	} {
+		rule := AuthRule{Condition: condition}
+		if got := authRuleMatchesUserWithProviders(rule, User{Tags: []string{"a"}}, map[string]bool{"native": true, "oidc": true}); got != want {
+			t.Errorf("%s: %t, want %t", condition, got, want)
+		}
 	}
 }
