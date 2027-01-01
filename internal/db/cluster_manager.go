@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
@@ -31,6 +33,8 @@ type ClusterDatabase struct {
 	Formed      bool `json:"formed,omitempty"`
 	Primaries   int  `json:"primaries"`
 	Secondaries int  `json:"secondaries"`
+	// Stopped is in another catalog.
+	Stopped bool `json:"-"`
 }
 
 // ClusterMember is one copy of a database.
@@ -67,7 +71,11 @@ type clusterMember struct {
 	stop     context.CancelFunc
 	changed  func() // is called after other servers have changed the catalogs
 	failure  error  // of readCatalogs
+	// live tells whether a server answers. Without it, all do.
+	live func(server string) bool
 }
+
+func (c *clusterMember) isLive(server string) bool { return c.live == nil || c.live(server) }
 
 func (c *clusterMember) close() error {
 	if c.stop != nil {
@@ -188,19 +196,23 @@ func (m *Manager) applyClusterOptionsLocked() {
 	}
 }
 
-// ClusterDatabases returns where the databases are. Those that are stopped are
-// not there.
+// SetLive sets the function that tells whether another server answers. Only
+// those get new copies. It is called before the manager is used.
+func (m *Manager) SetLive(live func(server string) bool) { m.cluster.live = live }
+
+// ClusterDatabases returns where the databases are.
 func (m *Manager) ClusterDatabases() map[string]*ClusterDatabase {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	databases := make(map[string]*ClusterDatabase, len(m.topology.Databases))
 	for name, database := range m.topology.Databases {
-		if !m.offline[name] {
-			databases[name] = database.clone()
-		}
+		databases[name] = database.clone()
+		databases[name].Stopped = m.offline[name]
 	}
 	return databases
 }
+
+func newCopyID() string { return uuid.NewString() }
 
 // copyPath returns the file of a copy.
 func (m *Manager) copyPath(id string) string {

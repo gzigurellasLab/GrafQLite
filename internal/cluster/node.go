@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -38,6 +39,11 @@ type Config struct {
 	// Primary tells whether the server decides about the catalogs with others,
 	// and does not only have a copy.
 	Primary bool
+	// DefaultPrimaries and DefaultSecondaries are the copies of a database whose
+	// creation does not say it, in a new cluster.
+	DefaultPrimaries, DefaultSecondaries int
+	// EnableServers lets servers that join later get databases at once.
+	EnableServers bool
 	// TLS has to ask for the certificates of the other servers, as they can do
 	// everything. It is nil for connections without encryption.
 	TLS *tls.Config
@@ -63,18 +69,32 @@ type Node struct {
 	peers     map[string]peer // by server ID
 	asking    map[string]bool // addresses that have not answered yet
 	system    *member
+	copies    map[string]*databaseCopy // by ID
 	lastError string
 
-	wake    chan struct{} // for run
-	changed chan struct{} // for readCatalogs
-	ctx     context.Context
-	cancel  context.CancelFunc
-	running sync.WaitGroup
+	stepping sync.Mutex
+	wake     chan struct{} // for step
+	changed  chan struct{} // for readCatalogs
+	ctx      context.Context
+	cancel   context.CancelFunc
+	running  sync.WaitGroup
 }
 
 type catalogs struct {
-	system  *db.ClusterDatabase // nil if this server does not have the catalogs yet
-	servers []db.ManagedServer
+	system    *db.ClusterDatabase // nil if this server does not have the catalogs yet
+	servers   []db.ManagedServer
+	databases map[string]*db.ClusterDatabase
+	begun     bool // the cluster has had enough servers
+}
+
+// database finds a database by its ID.
+func (c *catalogs) database(id string) (name string, database *db.ClusterDatabase) {
+	for name, database := range c.databases {
+		if database.ID == id {
+			return name, database
+		}
+	}
+	return "", nil
 }
 
 type peer struct {
@@ -97,11 +117,15 @@ func Open(config Config) (*Node, error) {
 	}
 	n := &Node{
 		config: config, manager: manager, state: *current,
-		peers: map[string]peer{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
+		peers: map[string]peer{}, copies: map[string]*databaseCopy{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 		client: &http.Client{Transport: &http.Transport{TLSClientConfig: config.TLS, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}},
 	}
 	n.ctx, n.cancel = context.WithCancel(context.Background())
 	n.readCatalogs()
+	manager.SetLive(func(server string) bool {
+		_, live := n.livePeers()[server]
+		return live || server == current.Server
+	})
 	n.transport = consensus.NewTransport(consensus.TransportConfig{TLS: config.TLS, Resolve: func(group string, number uint64) (string, error) {
 		found, err := n.addressOf(group, number)
 		return found.Raft, err
@@ -129,9 +153,14 @@ func (n *Node) Manager() *db.Manager { return n.manager }
 func (n *Node) Close() error {
 	n.cancel()
 	err := n.server.Close()
+	n.stepping.Lock() // no step opens something anymore
+	for _, one := range n.openCopies() {
+		err = errors.Join(err, n.closeCopy(one))
+	}
 	if system := n.systemMember(); system != nil {
 		err = errors.Join(err, system.close())
 	}
+	n.stepping.Unlock()
 	n.transport.Close()
 	n.running.Wait()
 	n.client.CloseIdleConnections()
@@ -147,7 +176,10 @@ func poke(wake chan struct{}) {
 }
 
 func (n *Node) readCatalogs() {
-	n.catalogs.Store(&catalogs{system: n.manager.ClusterCatalogs(), servers: n.manager.ClusterServers()})
+	n.catalogs.Store(&catalogs{
+		system: n.manager.ClusterCatalogs(), servers: n.manager.ClusterServers(), databases: n.manager.ClusterDatabases(),
+		begun: n.manager.HasBegun(),
+	})
 	poke(n.wake)
 }
 
@@ -194,6 +226,11 @@ func (n *Node) report(err error) {
 
 // step brings this server nearer to what the catalogs say.
 func (n *Node) step() error {
+	n.stepping.Lock()
+	defer n.stepping.Unlock()
+	if n.ctx.Err() != nil {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(n.ctx, missedPolls*n.config.Poll)
 	defer cancel()
 	if n.currentState().Cluster == "" {
@@ -204,7 +241,7 @@ func (n *Node) step() error {
 	if err := n.openSystem(); err != nil {
 		return err
 	}
-	return n.updateServers()
+	return errors.Join(n.updateServers(), n.updateCopies(ctx), n.updateDatabases())
 }
 
 // openSystem connects the catalogs with those of the other servers.
@@ -214,7 +251,7 @@ func (n *Node) openSystem() error {
 	}
 	current := n.currentState()
 	system, err := openMember(memberConfig{
-		transport: n.transport, name: systemGroup, number: current.Number, founder: current.Founder,
+		ctx: n.ctx, transport: n.transport, name: systemGroup, number: current.Number, founder: current.Founder,
 		directory: n.logDirectory(systemGroup), tick: n.config.Tick,
 	}, func(propose func([]byte) (any, error), mayWrite func() error) (*db.Replica, error) {
 		return n.manager.ReplicateCatalogs(propose, mayWrite, func() { poke(n.changed) })
@@ -225,12 +262,25 @@ func (n *Node) openSystem() error {
 	n.mu.Lock()
 	n.system = system
 	n.mu.Unlock()
-	n.running.Go(func() {
-		n.every(n.config.Poll, nil, func() {
-			n.report(system.changeMembers(n.ctx, n.catalogs.Load().system, missedPolls*n.config.Poll))
-		})
-	})
+	n.manage(system, func() *db.ClusterDatabase { return n.catalogs.Load().system })
 	return nil
+}
+
+// manage keeps the members of a group as the catalogs want them, as long as the
+// group is open.
+func (n *Node) manage(m *member, wanted func() *db.ClusterDatabase) {
+	n.running.Go(func() {
+		ticker := time.NewTicker(n.config.Poll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-m.group.Load().Done():
+				return
+			case <-ticker.C:
+				n.report(m.changeMembers(n.ctx, wanted(), missedPolls*n.config.Poll))
+			}
+		}
+	})
 }
 
 func (n *Node) logDirectory(group string) string {
@@ -246,7 +296,10 @@ func (n *Node) updateServers() error {
 		return nil
 	} else if catalogs.system == nil {
 		defer n.readCatalogs()
-		return n.manager.FoundCluster(current.Cluster, n.describeServer())
+		return n.manager.FoundCluster(db.ClusterBeginning{
+			ID: current.Cluster, First: n.describeServer(), Servers: n.config.MinimumPrimaries,
+			Primaries: n.config.DefaultPrimaries, Secondaries: n.config.DefaultSecondaries, EnableServers: n.config.EnableServers,
+		})
 	}
 	peers := n.livePeers()
 	for _, server := range catalogs.servers {
@@ -361,6 +414,9 @@ func (n *Node) status() status {
 	if system := n.systemMember(); system != nil {
 		own.Copies[systemGroup] = system.status()
 	}
+	for id, one := range n.openCopies() {
+		own.Copies[id] = one.member.status()
+	}
 	return own
 }
 
@@ -397,15 +453,20 @@ func (n *Node) addressOf(group string, number uint64) (addresses, error) {
 	catalogs := n.catalogs.Load()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	database := catalogs.system
-	if database == nil {
-		database = n.state.Catalogs
+	database := cmp.Or(catalogs.system, n.state.Catalogs)
+	if group != systemGroup {
+		_, database = catalogs.database(group)
 	}
-	if database != nil && group == systemGroup {
+	if database != nil {
 		for _, member := range database.Members {
 			if member.Number == number {
 				return n.addressOfServer(catalogs, member.Server)
 			}
+		}
+	}
+	for id, peer := range n.peers { // the catalogs do not know a member that leaves
+		if peer.Copies[group].Number == number {
+			return n.addressOfServer(catalogs, id)
 		}
 	}
 	return addresses{}, fmt.Errorf("the server of member %d of %s is not known", number, group)

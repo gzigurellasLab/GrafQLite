@@ -28,6 +28,8 @@ type state struct {
 	// Catalogs and Servers are what a server needs until it has the catalogs.
 	Catalogs *db.ClusterDatabase  `json:"catalogs,omitempty"`
 	Servers  map[string]addresses `json:"servers,omitempty"`
+	// Copies has the numbers of the copies whose files are here.
+	Copies map[string]uint64 `json:"copies,omitempty"`
 }
 
 type addresses struct {

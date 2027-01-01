@@ -2141,6 +2141,9 @@ func (m *Manager) Stop(name string, bearerToken ...string) error {
 	if composite, err := m.setCompositeStopped(name, true); composite || err != nil {
 		return err
 	}
+	if m.cluster != nil {
+		return m.setStoppedInCluster(name, true)
+	}
 	remote, remotelyAllocated, err := m.managedServerAlias(name)
 	if err != nil {
 		return err
@@ -2210,6 +2213,9 @@ func (m *Manager) Start(name string, bearerToken ...string) error {
 	}
 	if composite, err := m.setCompositeStopped(name, false); composite || err != nil {
 		return err
+	}
+	if m.cluster != nil {
+		return m.setStoppedInCluster(name, false)
 	}
 	remote, remotelyAllocated, err := m.managedServerAlias(name)
 	if err != nil {
@@ -2436,7 +2442,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, online := m.dbs[name]
-	if !online && !m.offline[name] {
+	if !m.isStandardLocked(name) {
 		return fmt.Errorf("database %q does not exist", name)
 	}
 	var aliasesToDrop, compositeAliasesToDrop []string
@@ -2452,6 +2458,14 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	}
 	if !cascadeAliases && len(aliasesToDrop)+len(compositeAliasesToDrop) > 0 {
 		return hasAliases("database", name, slices.Concat(aliasesToDrop, compositeAliasesToDrop))
+	}
+	if m.cluster != nil {
+		if name == m.defaultName {
+			if err := persistDefaultName(m.catalogs, name, true); err != nil {
+				return err
+			}
+		}
+		return m.dropInClusterLocked(name, aliasesToDrop, compositeAliasesToDrop)
 	}
 	if dataAction == "DUMP" {
 		primaryID := m.topology.Allocations[name]

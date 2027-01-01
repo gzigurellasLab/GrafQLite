@@ -60,7 +60,7 @@ func testCopies(t *testing.T, count int) []*testCopy {
 			t.Fatal(err)
 		}
 		m, err := openMember(memberConfig{
-			transport: transport, name: "movies", number: uint64(i + 1), founder: i == 0,
+			ctx: t.Context(), transport: transport, name: "movies", number: uint64(i + 1), founder: i == 0,
 			directory: filepath.Join(root, "log"), tick: testTick, timeout: time.Second,
 		}, database.Replicate)
 		if err != nil {
