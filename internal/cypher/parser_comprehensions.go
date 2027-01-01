@@ -249,6 +249,12 @@ func (p *parser) parseMapExpr() (Expr, error) {
 		return p.parseMapComp(keyVar, valueVar)
 	}
 	m := MapExpr{}
+	if p.cypherVersion == "25" && !p.at(tRBrace) && (!p.atName(0) && !(p.textKeys && p.at(tString)) || p.peekN(1).kind != tColon) {
+		if p.atName(0) {
+			p.pos++
+		}
+		return nil, p.unexpected("an expression")
+	}
 	p.follow("'}'")
 	for !p.at(tRBrace) {
 		kt, err := p.takeMapKey()

@@ -200,7 +200,7 @@ func lex(src string) ([]token, error) {
 		}
 		start, first := l.pos, len(l.toks)
 		if err := l.lexToken(); err != nil {
-			return nil, err
+			return l.toks, err
 		}
 		for i := first; i < len(l.toks); i++ {
 			l.toks[i].start, l.toks[i].end = start, l.pos
@@ -469,10 +469,7 @@ func (l *lexer) lexParam(start int) error {
 				depth--
 				if depth == 0 {
 					inner := strings.TrimSpace(l.src[exprStart:l.pos])
-					if inner == "" {
-						return fmt.Errorf("cypher: expected dynamic token expression after '$(' at byte %d", start)
-					}
-					l.emit(tDynamic, inner, nil)
+					l.emit(tDynamic, inner, exprStart+strings.Index(l.src[exprStart:l.pos], inner))
 					l.pos++
 					return nil
 				}
@@ -491,11 +488,36 @@ func (l *lexer) lexParam(start int) error {
 		l.toks[len(l.toks)-1].kind = tParam
 		return nil
 	}
-	if r, size := utf8.DecodeRuneInString(l.src[l.pos:]); !isIdentStart(r) && !isDigit(l.peek(0)) {
-		return wrongInputAt(l.pos, l.src[l.pos:l.pos+size], "an identifier or an integer value")
+	if r, _ := utf8.DecodeRuneInString(l.src[l.pos:]); !isIdentStart(r) && !isDigit(l.peek(0)) {
+		return l.wrongParameter(start)
 	}
 	l.emit(tParam, l.identifier(), nil)
 	return nil
+}
+
+// wrongParameter is the error for what follows a "$" that starts no name.
+func (l *lexer) wrongParameter(start int) error {
+	at := l.pos
+	input := ""
+	if at < len(l.src) {
+		_, size := utf8.DecodeRuneInString(l.src[at:])
+		input = l.src[at : at+size]
+		if input == "'" || input == "\"" {
+			if text := (&lexer{src: l.src, pos: at}); text.lexString() == nil {
+				input = l.src[at:text.pos]
+			}
+		}
+	}
+	for i := len(l.toks) - 1; i >= 0; i-- {
+		if l.toks[i].kind == tColon && (i == 0 || l.toks[i-1].kind != tColon) {
+			return wrongInputAt(at, input, "'(', 'ALL' or 'ANY'")
+		}
+		break
+	}
+	return &versionedError{
+		wrongInputAt(at, input, "an identifier or an integer value"),
+		wrongInputAt(at, input, "an identifier, an integer value or an octal integer value"),
+	}
 }
 
 func (l *lexer) lexString() error {

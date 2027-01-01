@@ -499,6 +499,8 @@ type Pattern struct {
 	Elements []PatternElem
 	PathVar  string // optional p = (a)-[r]->(b)
 	PathMode string // ACYCLIC, TRAIL, or WALK
+	at       sourceOffset
+	modeAt   sourceOffset // of PathMode
 	// PathSelector restricts the paths returned for each start/end node pair.
 	// Supported values are ANY, ANY_SHORTEST, SHORTEST, ALL_SHORTEST, and
 	// SHORTEST_GROUPS; PathSelectorCount carries the optional numeric argument.

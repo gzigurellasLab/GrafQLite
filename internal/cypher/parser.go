@@ -8,27 +8,27 @@ import (
 )
 
 type parser struct {
-	toks                  []token
-	pos                   int
-	src                   string
-	insertMode            bool
-	written               *writtenPattern // in the patterns of CREATE, INSERT and MERGE
-	inTypePredicate       bool
-	labelsOfIs            int   // the first of several labels after IS in SET or REMOVE
-	wrongParameterMap     error // the first parameter with properties in a pattern that is not of CREATE
-	requiresCypher25      bool
-	stopAtColon           bool
-	textKeys              bool // a map can have texts as keys, as in {'a b': 1}
-	colonEndsLabels       bool // ":" does not join labels, as after IS and in relationship types
-	resultAt              int  // the "|" before the result of a comprehension, see findResult
-	labelsAt              int  // the token after the one that an invalid label is reported at, if it is not 0
-	negated               int  // the token after a minus sign that is part of a number
-	readsTypes            bool // the names of labels are relationship types
-	cypherVersion         string
-	selectivePathSelector bool
-	combinesShow          bool // see leadingShowCombines
-	plans                 bool // EXPLAIN or PROFILE, for which a SHOW command alone is a clause
-	wholeQuery            bool // at the start, and not in a part of a query
+	toks              []token
+	pos               int
+	src               string
+	insertMode        bool
+	written           *writtenPattern // in the patterns of CREATE, INSERT and MERGE
+	inTypePredicate   bool
+	labelsOfIs        int   // the first of several labels after IS in SET or REMOVE
+	wrongParameterMap error // the first parameter with properties in a pattern that is not of CREATE
+	requiresCypher25  bool
+	stopAtColon       bool
+	textKeys          bool // a map can have texts as keys, as in {'a b': 1}
+	colonEndsLabels   bool // ":" does not join labels, as after IS and in relationship types
+	resultAt          int  // the "|" before the result of a comprehension, see findResult
+	labelsAt          int  // the token after the one that an invalid label is reported at, if it is not 0
+	negated           int  // the token after a minus sign that is part of a number
+	readsTypes        bool // the names of labels are relationship types
+	cypherVersion     string
+	selectedPath      sourceOffset // of the first pattern with a path selector, without it
+	combinesShow      bool         // see leadingShowCombines
+	plans             bool         // EXPLAIN or PROFILE, for which a SHOW command alone is a clause
+	wholeQuery        bool         // at the start, and not in a part of a query
 	// inBranch says that the next clauses are a branch of WHEN without braces,
 	// which ends at WHEN, ELSE or NEXT.
 	inBranch                bool
@@ -63,6 +63,12 @@ func Parse(src string) (query *Query, err error) {
 		return nil, err
 	}
 	toks, err := lex(src)
+	if versioned, ok := err.(*versionedError); ok {
+		// The query starts with its version, before the wrong token.
+		if p := newParser(src, append(toks, token{kind: tEOF})); p.parsePrefixes(&Query{}) == nil {
+			err = p.inVersion(versioned)
+		}
+	}
 	if err != nil {
 		if placed, ok := err.(*placedError); ok {
 			placed.text = src
@@ -86,8 +92,11 @@ func newParser(src string, toks []token) *parser {
 }
 
 func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
-	defer func() { placeIn(err, src) }()
 	p := newParser(src, toks)
+	defer func() {
+		err = p.inVersion(err)
+		placeIn(err, src)
+	}()
 	p.expressions, p.clauseStarts = expressions, clauses
 	query, err := p.parseQuery()
 	if err != nil {
@@ -117,7 +126,7 @@ func (p *parser) finishStatement() error {
 		case p.atEOF() && statements == 1:
 			return nil
 		case p.atEOF():
-			return fmt.Errorf("cypher: Expected exactly one statement per query but got: %d", statements)
+			return errorAt(0, "42I15", []any{statements}, fmt.Sprintf("Expected exactly one statement per query but got: %d", statements))
 		case !semicolon || p.at(tSemi):
 			if semicolon {
 				return p.wrongInput(append(p.statements(), "<EOF>")...)
@@ -285,14 +294,23 @@ func (p *parser) parseDynamicExpr() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	dp := &parser{toks: toks, src: t.text, depth: p.depth}
-	e, err := dp.parseExpr()
+	first, _ := t.val.(int)
+	for i := range toks {
+		toks[i].start += first
+		toks[i].end += first
+		toks[i].pos += first
+	}
+	toks[len(toks)-1] = token{kind: tRParen, text: ")", start: t.end - 1, end: t.end, pos: t.end}
+	toks = append(toks, token{kind: tEOF, start: t.end, end: t.end, pos: t.end})
+	inner := &parser{toks: toks, src: p.src, depth: p.depth, cypherVersion: p.cypherVersion, deprecations: p.deprecations, commaPos: -1}
+	e, err := inner.parseExpr()
 	if err != nil {
 		return nil, err
 	}
-	if !dp.atEOF() {
-		return nil, fmt.Errorf("cypher: invalid dynamic token expression %q", t.text)
+	if _, err := inner.expect(tRParen, "')'"); err != nil {
+		return nil, err
 	}
+	p.requiresCypher25 = p.requiresCypher25 || inner.requiresCypher25
 	return e, p.checkConstantLabels(e, p.pos-1)
 }
 
@@ -328,7 +346,7 @@ func (p *parser) parseQuery() (*Query, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(clauses) == 0 && p.atKw("union") {
+		if len(clauses) == 0 && (p.atKw("union") || wholeQuery && p.at(tSemi)) {
 			return nil, p.wrongClause(true, wholeQuery)
 		}
 		q.Clauses = clauses
@@ -512,6 +530,9 @@ func (p *parser) parseClauses() ([]Clause, error) {
 				return nil, p.wrongClause(len(out) == 0, wholeQuery)
 			}
 		}
+		if p.atKw("else") {
+			return nil, p.wrongClause(len(out) == 0, wholeQuery)
+		}
 		if p.atKw("where") {
 			if err := p.checkWherePosition(out, wholeQuery); err != nil {
 				return nil, err
@@ -533,12 +554,9 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		}
 		if _, next := c.(NextClause); next {
 			if !strings.EqualFold(p.cypherVersion, "5") {
-				if len(out) == 0 {
-					return nil, fmt.Errorf("cypher: NEXT must follow a query part that returns a table")
-				}
-				switch out[len(out)-1].(type) {
-				case NextClause:
-					return nil, fmt.Errorf("cypher: NEXT must follow a query part")
+				if len(out) == 0 || isNext(out[len(out)-1]) {
+					p.pos = start
+					return nil, p.wrongClause(true, wholeQuery && len(out) == 0)
 				}
 			}
 		}
@@ -581,10 +599,11 @@ func (p *parser) parseClauses() ([]Clause, error) {
 		}
 	}
 	if len(out) != 0 {
-		p.followClause()
-		if _, next := out[len(out)-1].(NextClause); next && !strings.EqualFold(p.cypherVersion, "5") {
-			return nil, fmt.Errorf("cypher: NEXT must be followed by a query part")
+		if isNext(out[len(out)-1]) && !strings.EqualFold(p.cypherVersion, "5") {
+			p.follow("'WHEN'")
+			return nil, p.wrongClause(true, false)
 		}
+		p.followClause()
 	}
 	return out, nil
 }
@@ -633,10 +652,10 @@ func (p *parser) parseOneClause() (Clause, error) {
 			case SubqueryClause:
 				call.Optional = true
 				return call, nil
-			default:
-				return nil, fmt.Errorf("cypher: invalid OPTIONAL CALL")
 			}
+			return c, nil
 		}
+		p.follow("'CALL'")
 		if err := p.expectKw("match"); err != nil {
 			return nil, err
 		}
@@ -669,7 +688,7 @@ func (p *parser) parseOneClause() (Clause, error) {
 		}
 		for _, pattern := range patterns {
 			if pattern.PathVar != "" {
-				return nil, fmt.Errorf("cypher: Named patterns are not allowed in `INSERT`. Use `CREATE` instead or remove the name.")
+				return nil, errorAt(pattern.at, "42I54", []any{"Named patterns are", "remove the name"}, "Named patterns are not allowed in `INSERT`. Use `CREATE` instead or remove the name.")
 			}
 		}
 		return CreateClause{Patterns: patterns, Insert: true, written: written}, nil
@@ -969,9 +988,6 @@ func (p *parser) parseConditionalBody() (*Query, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(query.Clauses) == 0 && query.UnionLeft == nil {
-			return nil, fmt.Errorf("cypher: conditional branch cannot be empty")
-		}
 		if _, err := p.expect(tRBrace, "'}'"); err != nil {
 			return nil, err
 		}
@@ -1024,23 +1040,28 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 	if err != nil {
 		return nil, err
 	}
-	previousSelectiveSelector := p.selectivePathSelector
-	p.selectivePathSelector = false
+	previousSelected := p.selectedPath
+	p.selectedPath = 0
 	start := p.pos
 	p.follow("'DIFFERENT'", "'REPEATABLE'")
 	c.Patterns, err = p.parsePatterns()
-	hasSelectiveSelector := p.selectivePathSelector
-	p.selectivePathSelector = previousSelectiveSelector
+	selected := p.selectedPath
+	p.selectedPath = previousSelected
 	if err != nil {
 		return nil, err
 	}
-	if hasSelectiveSelector && len(c.Patterns) > 1 && !p.allowMultiPathSelectors && !c.RepeatableElements {
-		return nil, fmt.Errorf("cypher: multiple path patterns cannot be used in the same clause with a selective path selector")
+	if selected != 0 && len(c.Patterns) > 1 && !p.allowMultiPathSelectors && !c.RepeatableElements {
+		const several = "Multiple path patterns cannot be used in the same clause in combination with a selective path selector."
+		const advice = " You may want to use multiple MATCH clauses, or you might want to consider using the REPEATABLE ELEMENTS match mode."
+		return nil, &versionedError{
+			errorAt(selected, "42I45", []any{several + advice}, several),
+			errorAt(selected, "42I45", []any{several + advice}, several+advice),
+		}
 	}
 	if c.RepeatableElements {
 		for _, pattern := range c.Patterns {
 			if pattern.PathMode == "ACYCLIC" {
-				return nil, fmt.Errorf("cypher: ACYCLIC and REPEATABLE ELEMENTS are incompatible path modes")
+				return nil, errorAt(pattern.modeAt, "42N60", []any{"ACYCLIC"}, "REPEATABLE ELEMENTS with ACYCLIC path mode is not supported.")
 			}
 		}
 	}
@@ -1053,7 +1074,11 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 		switch {
 		case p.atKw("search"):
 			if c.Search != nil {
-				return nil, fmt.Errorf("cypher: MATCH may contain only one SEARCH subclause")
+				p.follow("'WHERE'")
+				if c.Search.ScoreAlias == "" {
+					p.follow("'SCORE AS'")
+				}
+				return nil, p.wrongClause(false, false)
 			}
 			at := p.pos
 			p.pos++
@@ -1364,6 +1389,7 @@ func (p *parser) parseForeach() (Clause, error) {
 // parseProjection parses RETURN/WITH body: items, ORDER BY, SKIP, LIMIT.
 // For RETURN, WHERE is not allowed here.
 func (p *parser) parseProjection(with bool) (Projection, error) {
+	first := p.pos
 	proj := Projection{at: p.sourceOffset(p.pos - 1)}
 	if p.atKw("distinct") && !p.endsOperand(1) {
 		p.pos++
@@ -1471,7 +1497,11 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 	}
 	// After WITH, another ORDER BY, SKIP or LIMIT is a clause of its own.
 	if !with && (p.atKw("order") || p.atKw("skip") || p.atKw("offset") || p.atKw("limit")) {
-		return proj, fmt.Errorf("cypher: invalid pagination clause order or duplicate clause")
+		at := p.sourceOffset(first - 1)
+		return proj, &versionedError{
+			errorAt(at, "42I38", []any{"RETURN"}, "RETURN can only be used at the end of the query."),
+			errorAt(at, "42I63", []any{"RETURN"}, "42I63: `ORDER BY`, `SKIP` and `LIMIT` can only be used in this order in `RETURN`."),
+		}
 	}
 	return proj, nil
 }

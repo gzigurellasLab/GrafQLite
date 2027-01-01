@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"errors"
 	"slices"
 	"strings"
 
@@ -21,13 +20,7 @@ func (p *parser) parseValueType() (*ValueType, error) {
 	p.inTypePredicate = true
 	defer func() { p.inTypePredicate = outer }()
 	alternatives, err := p.parsePropertyType(afterValueType)
-	var versioned *versionedError
-	if errors.As(err, &versioned) {
-		err = versioned.cypher5
-		if p.cypherVersion == "25" {
-			err = versioned.cypher25
-		}
-	}
+	err = p.inVersion(err)
 	if err != nil {
 		return nil, err
 	}

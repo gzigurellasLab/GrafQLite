@@ -78,7 +78,7 @@ func TestQuantifiedPathRejectsLegacyVariableLengthRelationshipsDuringParsing(t *
 		`MATCH ((a)-[r:R*]->(b))+ RETURN a`,
 		`MATCH ((a)-[r:R*1..2]->(b)){1,3} RETURN a`,
 	} {
-		if _, err := Parse(query); err == nil || !strings.Contains(err.Error(), "variable-length relationships cannot be part of a quantified path pattern") {
+		if _, err := Parse(query); err == nil || !strings.Contains(err.Error(), "Variable length relationships cannot be part of a quantified path pattern") {
 			t.Errorf("Parse(%q) = %v, want parse-time quantified-path syntax error", query, err)
 		}
 	}

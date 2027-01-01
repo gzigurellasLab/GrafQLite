@@ -168,8 +168,11 @@ func (p *parser) wrongInput(words ...string) error {
 func (p *parser) unexpected(expected string) error {
 	t := p.peek()
 	input := p.src[t.start:t.end]
-	if t.kind == tArrowR {
+	switch t.kind {
+	case tArrowR:
 		input = "-" // for Neo4j, this is the first of two tokens
+	case tDynamic, tParam:
+		input = "$"
 	}
 	if t.kind == tPlus && p.peekN(1).kind == tEq && p.peekN(1).start == t.end {
 		input = "+=" // and this is one

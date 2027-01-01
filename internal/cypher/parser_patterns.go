@@ -20,20 +20,16 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return c, err
 	}
-	kind, err := p.expectName("'FULLTEXT' or 'VECTOR'")
-	if err != nil {
-		return c, err
+	if !p.wordAt(0, "vector") && !p.wordAt(0, "fulltext") {
+		return c, p.wrongInput("'FULLTEXT INDEX'", "'VECTOR INDEX'")
 	}
-	c.Kind = strings.ToUpper(kind)
-	if c.Kind != "VECTOR" && c.Kind != "FULLTEXT" {
-		return c, fmt.Errorf("cypher: SEARCH expects VECTOR or FULLTEXT, got %q", kind)
-	}
+	c.Kind = strings.ToUpper(p.next().text)
 	if err := p.expectKw("index"); err != nil {
 		return c, err
 	}
 	if p.at(tParam) {
 		if c.Kind == "VECTOR" {
-			return c, fmt.Errorf("cypher: vector SEARCH index name cannot be a parameter")
+			return c, errorAt(p.sourceOffset(p.pos), "42I04", []any{"Parameter", "VECTOR INDEX"}, "Parameter cannot be used in a VECTOR INDEX clause.")
 		}
 		c.IndexNameParam = p.next().text
 	} else {
@@ -51,8 +47,8 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	}
 	if c.Kind == "FULLTEXT" && p.atKw("with") {
 		p.pos++
-		if !(p.at(tIdent) || p.at(tKeyword)) || !strings.EqualFold(p.peek().text, "analyzer") {
-			return c, fmt.Errorf("cypher: expected %q at %s, got %s", "analyzer", p.peek().String(), tokName(p.peek().kind))
+		if !p.wordAt(0, "analyzer") {
+			return c, p.wrongInput("'ANALYZER'")
 		}
 		p.pos++
 		c.Analyzer, err = p.parseExpr()
@@ -62,7 +58,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	}
 	if p.atKw("where") {
 		if c.Kind != "VECTOR" {
-			return c, fmt.Errorf("cypher: SEARCH WHERE filters are only supported for VECTOR indexes")
+			return c, p.notInSearch("WHERE", "FULLTEXT INDEX")
 		}
 		p.pos++
 		c.Where, err = p.parseExpr()
@@ -72,7 +68,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	}
 	if p.atKw("skip") || p.atKw("offset") {
 		if c.Kind != "FULLTEXT" {
-			return c, fmt.Errorf("cypher: SEARCH SKIP/OFFSET is only supported for FULLTEXT indexes")
+			return c, p.notInSearch("SKIP", "VECTOR INDEX")
 		}
 		p.pos++
 		c.Skip, err = p.parseExpr()
@@ -103,6 +99,10 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	return c, nil
 }
 
+func (p *parser) notInSearch(word, index string) error {
+	return errorAt(p.sourceOffset(p.pos), "42N14", []any{word, index}, word+" cannot be used together with "+index+".")
+}
+
 func (p *parser) parsePatterns() ([]Pattern, error) {
 	var out []Pattern
 	for {
@@ -124,6 +124,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 	p.deepen()
 	var pat Pattern
 	first := p.pos
+	pat.at = p.sourceOffset(first)
 	// Optional path assignment: var = pattern
 	if p.atName(0) && p.peekN(1).kind == tEq {
 		pat.PathVar = variableName(p.next())
@@ -157,12 +158,16 @@ func (p *parser) parsePattern() (Pattern, error) {
 			return pat, err
 		}
 		p.written.wrongSelector(p, first, pat)
+		if p.selectedPath == 0 {
+			p.selectedPath = p.sourceOffset(p.pos)
+		}
 		if function, ok := p.atShortestPath(); ok {
 			return pat, errorAt(p.sourceOffset(p.pos), "42I39", []any{function}, "Mixing shortestPath/allShortestPaths with path selectors (e.g. `ANY SHORTEST`), "+
 				"explicit match modes (e.g. `DIFFERENT RELATIONSHIPS`) or explicit path modes (e.g. `ACYCLIC`) is not allowed.")
 		}
 	}
 	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
+		pat.modeAt = p.sourceOffset(p.pos)
 		pat.PathMode = strings.ToUpper(p.next().text)
 		_ = p.takeWords("path") || p.takeWords("paths")
 	}
@@ -293,7 +298,6 @@ func (p *parser) atShortestPathName() (string, bool) {
 // too, but without path modes, parameter counts, or a bare SHORTEST.
 func (p *parser) parsePathSelector(pattern *Pattern) error {
 	bareShortest := false
-	p.selectivePathSelector = true
 	switch {
 	case p.atKw("any"):
 		p.pos++
@@ -308,8 +312,8 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 				}
 				pattern.PathSelector = "ANY"
 				count, ok := p.peek().val.(int64)
-				if !ok || count < 1 || count > int64(^uint(0)>>1) {
-					return fmt.Errorf("cypher: ANY path count must be a positive integer")
+				if !ok || count < 1 {
+					return p.wrongPathCount(count, ok, false)
 				}
 				pattern.PathSelectorCount = int(count)
 				p.pos++
@@ -345,8 +349,8 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 				return err
 			}
 			count, ok := p.peek().val.(int64)
-			if !ok || count < 1 || count > int64(^uint(0)>>1) {
-				return fmt.Errorf("cypher: SHORTEST count must be a positive integer")
+			if !ok || count < 1 {
+				return p.wrongPathCount(count, ok, p.wordAt(1, "group") || p.wordAt(1, "groups"))
 			}
 			pattern.PathSelectorCount = int(count)
 			p.pos++
@@ -354,6 +358,7 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 	}
 	if p.atKw("acyclic") || p.atKw("trail") || p.atKw("walk") {
 		p.requiresCypher25 = true
+		pattern.modeAt = p.sourceOffset(p.pos)
 		pattern.PathMode = strings.ToUpper(p.next().text)
 	}
 	_ = p.takeWords("path") || p.takeWords("paths")
@@ -365,6 +370,18 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 		p.requiresCypher25 = true
 	}
 	return nil
+}
+
+// wrongPathCount is the error for the next token, a number after ANY or SHORTEST.
+func (p *parser) wrongPathCount(count int64, isInteger, groups bool) error {
+	if !isInteger {
+		return p.wrongInput("a graph pattern")
+	}
+	of := "path"
+	if groups {
+		of = "group"
+	}
+	return errorAt(p.sourceOffset(p.pos), "42N31", []any{of + " count", "INTEGER", 1, int64(math.MaxInt64), count}, "The "+of+" count needs to be greater than 0.")
 }
 
 // parseFollowingQuantifiedPathPatterns parses adjacent quantified path
@@ -459,10 +476,25 @@ func (p *parser) parseQuantifiedPattern(pathVar string) (Pattern, error) {
 		return inner, nil
 	}
 	if containsLegacyVariableLengthRelationship(inner) {
-		return Pattern{}, fmt.Errorf("cypher: variable-length relationships cannot be part of a quantified path pattern")
+		return Pattern{}, errorAt(p.variableLengthFrom(first), "42I41", []any{"a quantified path pattern"}, "Variable length relationships cannot be part of a quantified path pattern.")
 	}
 	p.written.wrongQuantifier(p, first, p.src[p.toks[first].start:p.toks[p.pos-1].end])
 	return Pattern{PathVar: pathVar, Quantified: &QuantifiedPattern{Pattern: inner, Min: min, Max: max, Where: where}}, nil
+}
+
+// variableLengthFrom returns where the first relationship with [*] is, from the
+// token at the position first on.
+func (p *parser) variableLengthFrom(first int) sourceOffset {
+	bracket := first
+	for i := first + 1; i < p.pos; i++ {
+		switch previous := p.toks[i-1].kind; {
+		case p.toks[i].kind == tLBracket && (previous == tMinus || previous == tArrowL):
+			bracket = i
+		case p.toks[i].kind == tStar && bracket != first:
+			return p.sourceOffset(bracket - 1)
+		}
+	}
+	return p.sourceOffset(first)
 }
 
 func containsLegacyVariableLengthRelationship(pattern Pattern) bool {
@@ -523,7 +555,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	if e.Var == "" && !p.insertMode {
 		p.follow("a graph pattern", "a parameter", "a variable name", "':'", "'IS'", "'WHERE'", "'{'")
 	}
-	names := len(p.names)
+	names, first := len(p.names), p.pos
 	afterIs := p.atKw("is")
 	if afterIs {
 		labels.start = p.pos + 1
@@ -570,6 +602,12 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 		}
 	}
 	p.decideNames(names, labelName, nil)
+	if p.pos > first && !p.insertMode {
+		p.follow("a parameter", "'&'", "'WHERE'", "'{'", "'|'")
+		if !afterIs {
+			p.follow("':'")
+		}
+	}
 	if p.at(tLBrace) {
 		props, err := p.parsePropMap()
 		if err != nil {
@@ -604,6 +642,10 @@ func (p *parser) parseNodeLabel(e *NodeElem) error {
 	if p.at(tDynamic) {
 		dynamic, err := p.parseDynamicExpr()
 		e.DynamicLabels = append(e.DynamicLabels, dynamic)
+		return err
+	}
+	if p.at(tParam) && p.peekN(1).kind != tLParen {
+		_, err := p.parseLabelUnary()
 		return err
 	}
 	label, err := p.expectLabel()
@@ -648,6 +690,7 @@ func (p *parser) parseIsLabels() (LabelExpr, error) {
 }
 
 func (p *parser) parseNodeIsLabels(e *NodeElem) error {
+	at := p.sourceOffset(p.pos)
 	expression, err := p.parseIsLabels()
 	if err != nil {
 		return err
@@ -656,7 +699,7 @@ func (p *parser) parseNodeIsLabels(e *NodeElem) error {
 	switch {
 	case p.insertMode:
 		if !ok || len(dynamic) != 0 {
-			return fmt.Errorf("cypher: INSERT needs label names, with '&' between them")
+			return errorAt(at, "42I54", []any{"Label expressions are", "label names with ampersand `&` between them"}, "INSERT needs label names, with '&' between them")
 		}
 		e.Labels = labels
 	case expression.Op == "name", expression.Op == "dynamic" && expression.DynamicMode == "":
@@ -804,15 +847,16 @@ func (p *parser) parseLabelUnary() (LabelExpr, error) {
 		}
 		return LabelExpr{Op: "dynamic", Dynamic: e}, nil
 	}
-	if p.at(tParam) && p.peekN(1).kind == tLParen {
+	if p.at(tParam) {
 		at := p.pos
-		mode := strings.ToLower(p.next().text)
-		switch mode {
-		case "any", "all":
-		default:
-			return LabelExpr{}, fmt.Errorf("cypher: unsupported dynamic label predicate $%s", mode)
+		word := p.next().text
+		mode := strings.ToLower(word)
+		if mode != "any" && mode != "all" {
+			return LabelExpr{}, p.unexpectedAt(p.toks[at].start+1, word, "'(', 'ALL' or 'ANY'")
 		}
-		p.pos++ // '('
+		if _, err := p.expect(tLParen, "'('"); err != nil {
+			return LabelExpr{}, err
+		}
 		expression, err := p.parseExpr()
 		if err != nil {
 			return LabelExpr{}, err
@@ -926,7 +970,7 @@ func (p *parser) parseRelationshipQuantifier(e RelElem) (RelElem, error) {
 
 // parseRelTypes parses a type expression. The old form [:A|:B] is possible
 // after a colon, and colonBeforeType reports that the pattern uses it.
-func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType bool, err error) {
+func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType sourceOffset, err error) {
 	previous := p.colonEndsLabels
 	p.colonEndsLabels, p.readsTypes = true, true
 	defer func() { p.colonEndsLabels, p.readsTypes = previous, false }()
@@ -939,7 +983,7 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType bool, er
 	for {
 		alternative, err := read()
 		if err != nil {
-			return false, err
+			return 0, err
 		}
 		alternatives = append(alternatives, alternative)
 		written.add(separator, alternativeText(alternative))
@@ -953,10 +997,10 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (colonBeforeType bool, er
 			written.offset = p.toks[p.pos-1].start
 			separator = "|:"
 			p.pos++
-			colonBeforeType = true
+			colonBeforeType = p.sourceOffset(p.pos - 2)
 		}
 	}
-	if colonBeforeType {
+	if colonBeforeType != 0 {
 		p.noteDeprecated(written.offset, written.status)
 	}
 	// Names, with or without one $(expression) at the end, have fields of
@@ -1006,7 +1050,7 @@ func labelExprIsAlternatives(expression LabelExpr) bool {
 }
 
 func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
-	colonBeforeType := false
+	var colonBeforeType sourceOffset
 	if _, err := p.expect(tLBracket, "'['"); err != nil {
 		return types, err
 	}
@@ -1102,35 +1146,40 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 	if _, err := p.expect(tRBracket, "']'"); err != nil {
 		return types, err
 	}
-	if colonBeforeType && (e.Var != "" || e.Props != nil || e.Where != nil || e.VarLength) {
-		return types, fmt.Errorf("cypher: write [:A|B] instead of [:A|:B] in a relationship with a variable, properties, a predicate or a variable length")
+	if colonBeforeType != 0 && (e.Var != "" || e.Props != nil || e.Where != nil || e.VarLength) {
+		const message = "The semantics of using colon in the separation of alternative relationship types in conjunction with\n" +
+			"the use of variable binding, inlined property predicates, or variable length is no longer supported.\n" +
+			"Please separate the relationships types using `:%s` instead."
+		text := strings.ReplaceAll(p.src[p.toks[types.start].start:p.toks[types.end-1].end], "|:", "|")
+		return types, errorAt(colonBeforeType, "42I20", nil, fmt.Sprintf(message, text))
 	}
 	if expression, ok := relTypeExpression(*e); ok && e.VarLength && !labelExprIsAlternatives(expression) {
-		return types, fmt.Errorf("cypher: a relationship type expression is not allowed in a variable-length relationship; use a quantified relationship")
+		return types, errorAt(p.typeExpressionAt(types), "42I41", []any{"combination with relationship type expressions"}, "Variable length relationships must not use relationship type expressions.")
 	}
 	return types, nil
 }
 
-func (p *parser) parseIntVal() (int, error) {
-	t := p.peek()
-	if t.kind != tNumber {
-		return 0, fmt.Errorf("cypher: expected integer at %s", t.String())
+// typeExpressionAt returns where the first operator of a type expression is.
+func (p *parser) typeExpressionAt(types labelsRead) sourceOffset {
+	for i := types.start; i < types.end; i++ {
+		switch p.toks[i].kind {
+		case tAmp, tBang, tPercent, tPipe:
+			return p.sourceOffset(i)
+		}
 	}
+	return p.sourceOffset(types.start)
+}
+
+func (p *parser) parseIntVal() (int, error) {
 	if err := p.checkNumber("an integer value"); err != nil {
 		return 0, err
 	}
-	i, ok := t.val.(int64)
+	value, ok := p.peek().val.(int64)
 	if !ok {
-		return 0, fmt.Errorf("cypher: expected integer, got %v", t.val)
+		return 0, p.wrongInput("a parameter", "'..'", "'WHERE'", "']'", "'{'", "an integer value")
 	}
 	p.pos++
-	if i < 0 {
-		return 0, fmt.Errorf("cypher: negative hop count not allowed")
-	}
-	if uint64(i) > uint64(^uint(0)>>1) {
-		return 0, fmt.Errorf("cypher: hop count exceeds the supported integer range")
-	}
-	return int(i), nil
+	return int(value), nil
 }
 
 // parseGeneralQuantifier parses {n}, {m,n}, {m,}, {,n}, and {,} into
