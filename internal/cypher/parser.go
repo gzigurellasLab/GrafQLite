@@ -46,6 +46,7 @@ type parser struct {
 	dynamicReads            map[int]dynamicRead          // by position, see readDynamicProperties
 	unmatchable             map[int]LabelExpr            // by position, see readTypeExpression
 	variables               map[int]string               // by position, see readVariable
+	optionals               map[int]deprecatedUse        // by position, see noteOptional
 	deprecatedByType        bool
 	expressions             *[]expressionRead // see readExpression
 	afterUse                int               // the position after the first token of a graph, which has no map projection
@@ -93,7 +94,7 @@ func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query
 }
 
 func newParser(src string, toks []token) *parser {
-	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}, variables: map[int]string{}}
+	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}, variables: map[int]string{}, optionals: map[int]deprecatedUse{}}
 }
 
 func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
@@ -108,6 +109,7 @@ func readClauses(src string, toks []token, expressions *[]expressionRead, clause
 		return nil, err
 	}
 	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
+	query.optionals = p.optionals
 	query.unbounded, query.deprecatedByType, query.dynamicReads = p.unbounded, p.deprecatedByType, p.dynamicReads
 	query.repeated, query.unmatchable = p.repeated, p.unmatchable
 	query.deprecatedNames, query.onlyInCypher5 = checkNameCharacters(src, toks)

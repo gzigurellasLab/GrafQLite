@@ -28,7 +28,8 @@ func (p *parser) noteDeprecated(offset int, status func(version string) map[stri
 
 // DeprecationWarnings returns a notification for each use of a deprecated
 // function, procedure or syntax, for each procedure whose output will change,
-// and for each variable of a subquery that hides an outer one. The version is that of a query that names none.
+// for each variable of a subquery that hides an outer one, and for each OPTIONAL
+// before a call that returns no rows. The version is that of a query that names none.
 func DeprecationWarnings(query *Query, version string) []any {
 	if query == nil {
 		return nil
@@ -39,6 +40,9 @@ func DeprecationWarnings(query *Query, version string) []any {
 	uses := slices.Clone(query.deprecatedNames)
 	for _, key := range slices.Sorted(maps.Keys(query.deprecations)) {
 		uses = append(uses, query.deprecations[key])
+	}
+	for _, key := range slices.Sorted(maps.Keys(query.optionals)) {
+		uses = append(uses, query.optionals[key])
 	}
 	if query.deprecatedByType {
 		uses = slices.AppendSeq(uses, maps.Values(deprecationsByType(query, version)))

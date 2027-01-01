@@ -98,6 +98,9 @@ func (p *parser) parseCallClause() (Clause, error) {
 			return nil, err
 		}
 		c := SubqueryClause{Clauses: clauses, Scope: scope, HasScopeClause: true, Source: p.subquerySource(open, close), firstUses: p.firstUses(open.start, close.start)}
+		if optional {
+			p.noteOptional(p.toks[first].start, redundantOptionalSubquery(clauses))
+		}
 		return p.parseSubquerySuffix(c)
 	}
 	if p.at(tLBrace) {
@@ -114,6 +117,9 @@ func (p *parser) parseCallClause() (Clause, error) {
 			return nil, err
 		}
 		p.noteDeprecated(p.toks[first].start, deprecatedSubquery(clauses, optional))
+		if optional {
+			p.noteOptional(p.toks[first].start, redundantOptionalSubquery(clauses))
+		}
 		return p.parseSubquerySuffix(SubqueryClause{Clauses: clauses, Source: p.subquerySource(open, close), firstUses: p.firstUses(open.start, close.start)})
 	}
 	p.follow("'('", "'{'")
@@ -132,6 +138,9 @@ func (p *parser) parseCallClause() (Clause, error) {
 	}
 
 	p.noteDeprecated(p.toks[first].start, deprecatedProcedure(name))
+	if optional {
+		p.noteOptional(p.toks[first].start, redundantOptionalProcedure(name))
+	}
 	var args []Expr
 	argsProvided := false
 	if p.at(tLParen) {
