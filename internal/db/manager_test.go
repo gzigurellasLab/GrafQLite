@@ -2537,14 +2537,14 @@ func TestManagerStopPersistenceFailureReopensDatabase(t *testing.T) {
 	if err := os.WriteFile(blockedRoot, []byte("file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m.root = blockedRoot
+	m.root, m.catalogs = blockedRoot, fileSchemaStore{blockedRoot}
 	if err := m.Stop("analytics"); err == nil {
 		t.Fatal("STOP succeeded despite catalog persistence failure")
 	}
 	if _, err := m.Get("analytics"); err == nil {
 		t.Fatal("database should not remain available while manager is pointed at an invalid catalog root")
 	}
-	m.root = root
+	m.root, m.catalogs = root, fileSchemaStore{root}
 	if err := m.Start("analytics"); err != nil {
 		t.Fatalf("reopen database after failed STOP: %v", err)
 	}
@@ -2628,14 +2628,14 @@ func TestManagerStartRejectsExistingButInvalidDatabasePath(t *testing.T) {
 	}
 }
 
-func TestPersistOfflineRejectsRenameOverDirectoryAndCleansTempFile(t *testing.T) {
+func TestSaveCatalogRejectsRenameOverDirectoryAndCleansTempFile(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "catalog.json")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := persistOffline(path, map[string]bool{"analytics": true}); err == nil {
-		t.Fatal("persistOffline replaced a directory with a file")
+	if err := saveCatalog(fileSchemaStore{root}, "catalog.json", map[string]bool{"analytics": true}); err == nil {
+		t.Fatal("saveCatalog replaced a directory with a file")
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
 		t.Fatalf("failed offline catalog write left temp file: %v", err)

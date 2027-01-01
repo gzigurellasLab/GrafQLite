@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -53,7 +52,7 @@ func (m *Manager) persistOfflineLocked() error {
 			delete(stopped, name)
 		}
 	}
-	return persistOffline(filepath.Join(m.root, "offline.json"), stopped)
+	return saveCatalog(m.catalogs, offlineCatalog, stopped)
 }
 
 // fail describes a database that could not be opened.

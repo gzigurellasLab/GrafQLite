@@ -17,7 +17,6 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 const topologyCatalogFile = "topology.json"
@@ -64,10 +63,9 @@ var topologyColumns = []string{
 }
 
 func (m *Manager) loadTopology() error {
-	path := filepath.Join(m.root, topologyCatalogFile)
-	data, err := os.ReadFile(path)
+	data, err := m.catalogs.Load(topologyCatalogFile)
 	changed := false
-	missingFile := os.IsNotExist(err)
+	missingFile := errors.Is(err, os.ErrNotExist)
 	if err == nil {
 		if err := json.Unmarshal(data, &m.topology); err != nil {
 			return fmt.Errorf("load server topology catalog: %w", err)
@@ -93,7 +91,7 @@ func (m *Manager) loadTopology() error {
 				server.Password = password
 			}
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !missingFile {
 		return err
 	}
 	if m.topology.Allocations == nil {
@@ -225,7 +223,7 @@ func (m *Manager) loadTopology() error {
 		changed = true
 	}
 	if missingFile || changed {
-		if err := persistTopology(path, m.topology); err != nil {
+		if err := persistTopology(m.catalogs, m.root, m.topology); err != nil {
 			return err
 		}
 	}
@@ -253,7 +251,7 @@ func uuidFromBytes(bytes []byte, version byte) string {
 	return value[:8] + "-" + value[8:12] + "-" + value[12:16] + "-" + value[16:20] + "-" + value[20:]
 }
 
-func persistTopology(path string, catalog topologyCatalog) error {
+func persistTopology(store schemaStore, root string, catalog topologyCatalog) error {
 	persisted := cloneTopology(catalog)
 	needsKey := false
 	for i := range persisted.Servers {
@@ -262,7 +260,7 @@ func persistTopology(path string, catalog topologyCatalog) error {
 	var key []byte
 	var err error
 	if needsKey {
-		key, err = readRemoteAliasKey(filepath.Dir(path), true)
+		key, err = readRemoteAliasKey(root, true)
 		if err != nil {
 			return fmt.Errorf("read managed server credential key: %w", err)
 		}
@@ -276,15 +274,11 @@ func persistTopology(path string, catalog topologyCatalog) error {
 			}
 		}
 	}
-	data, err := json.MarshalIndent(persisted, "", "  ")
-	if err != nil {
-		return err
-	}
-	return storage.ReplaceFile(path, data)
+	return saveCatalog(store, topologyCatalogFile, persisted)
 }
 
 func (m *Manager) saveTopologyLocked(next topologyCatalog) error {
-	if err := persistTopology(filepath.Join(m.root, topologyCatalogFile), next); err != nil {
+	if err := persistTopology(m.catalogs, m.root, next); err != nil {
 		return fmt.Errorf("persist server topology: %w", err)
 	}
 	m.topology = next

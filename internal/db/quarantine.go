@@ -1,17 +1,13 @@
 package db
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
-	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // quarantine keeps a database closed, also after a restart of the server,
@@ -31,25 +27,6 @@ const (
 
 const quarantineProcedure, liftProcedure = "dbms.quarantineDatabase", "dbms.unquarantineDatabase"
 
-// loadQuarantine reads the databases in quarantine.
-func (m *Manager) loadQuarantine() error {
-	data, err := os.ReadFile(filepath.Join(m.root, "quarantine.json"))
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	m.quarantined = map[string]quarantine{}
-	if err == nil {
-		if err := json.Unmarshal(data, &m.quarantined); err != nil {
-			return fmt.Errorf("load quarantined databases: %w", err)
-		}
-	}
-	for name, entry := range m.quarantined {
-		entry.stopped = m.offline[name]
-		m.quarantined[name], m.offline[name] = entry, true
-	}
-	return nil
-}
-
 // setQuarantineLocked stores a change of the databases in quarantine.
 func (m *Manager) setQuarantineLocked(name string, entry *quarantine) error {
 	next := maps.Clone(m.quarantined)
@@ -57,11 +34,7 @@ func (m *Manager) setQuarantineLocked(name string, entry *quarantine) error {
 	if entry != nil {
 		next[name] = *entry
 	}
-	data, err := json.MarshalIndent(next, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := storage.ReplaceFile(filepath.Join(m.root, "quarantine.json"), data); err != nil {
+	if err := saveCatalog(m.catalogs, quarantineCatalog, next); err != nil {
 		return err
 	}
 	m.quarantined = next
