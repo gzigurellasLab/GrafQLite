@@ -728,6 +728,9 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		nameUniqueIndexSeeks(plan, g.IndexCatalog())
 		return &Result{Columns: queryColumns(q), Plan: endWithoutRows(plan, q), Statuses: missingHintedIndexStatuses(g, q)}, nil
 	}
+	if progress, _ := p[QueryProgressParam].(*QueryProgress); progress != nil {
+		progress.begin(q)
+	}
 	if q.Profile {
 		profileParams := make(Params, len(p)+3)
 		for key, value := range p {

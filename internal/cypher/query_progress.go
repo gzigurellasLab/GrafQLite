@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,6 +29,9 @@ type QueryProgress struct {
 	constraintsAdded   atomic.Int64
 	constraintsRemoved atomic.Int64
 
+	columns atomic.Pointer[[]string] // set when the query begins to run
+	query   *QueryProgress           // of which this is an attempt, or nil
+
 	batchesLock sync.Mutex
 	batches     batchStatisticsList // of CALL { ... } IN CONCURRENT TRANSACTIONS
 }
@@ -44,6 +48,34 @@ func (p *QueryProgress) batchStatistics() batchStatisticsList {
 	p.batchesLock.Lock()
 	defer p.batchesLock.Unlock()
 	return p.batches[:len(p.batches):len(p.batches)]
+}
+
+// begin notes that the query is correct and runs now. A query inside it does
+// not change the columns.
+func (p *QueryProgress) begin(q *Query) {
+	if p == nil || p.columns.Load() != nil {
+		return
+	}
+	columns := slices.Clone(queryColumns(q))
+	for i, column := range columns {
+		columns[i] = writtenName(column)
+	}
+	p.columns.CompareAndSwap(nil, &columns)
+	if p.query != nil {
+		p.query.columns.CompareAndSwap(nil, &columns)
+	}
+}
+
+// Attempt returns the progress of an attempt to run the query. Its counts are
+// not those of the query until they are merged.
+func (p *QueryProgress) Attempt() *QueryProgress { return &QueryProgress{query: p} }
+
+// Columns returns those of a query that has begun to run.
+func (p *QueryProgress) Columns() []string {
+	if columns := p.columns.Load(); columns != nil {
+		return *columns
+	}
+	return nil
 }
 
 const QueryProgressParam = "__gql.queryProgress"

@@ -177,7 +177,7 @@ func (d *DB) queryWrite(q *cypher.Query, params cypher.Params, execute func(*gra
 	for pause := time.Millisecond; ; pause = min(2*pause, 100*time.Millisecond) {
 		// Count only the attempt that commits.
 		memory.ForgetChanges()
-		attempt := cypher.NewQueryProgress()
+		attempt := progress.Attempt()
 		if progress != nil {
 			params[cypher.QueryProgressParam] = attempt
 		}
@@ -253,7 +253,7 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 		if err := d.refresh(txn); err != nil {
 			return nil, err
 		}
-		attempt := cypher.NewQueryProgress()
+		attempt := progress.Attempt()
 		if progress != nil {
 			params[cypher.QueryProgressParam] = attempt
 		}

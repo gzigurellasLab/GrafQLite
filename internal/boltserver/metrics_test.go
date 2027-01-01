@@ -70,7 +70,7 @@ func TestEndsOfTransactionsAreCounted(t *testing.T) {
 	session := driver.NewSession(neo4j.SessionConfig{})
 	defer func() { _ = session.Close() }()
 	slow := `UNWIND range(1, 100000000) AS i RETURN sum(i)`
-	if _, err := session.Run(slow, nil, neo4j.WithTxTimeout(50*time.Millisecond)); err == nil {
+	if _, err := neo4j.Collect(session.Run(slow, nil, neo4j.WithTxTimeout(50*time.Millisecond))); err == nil {
 		t.Error("the time has no limit")
 	}
 	transaction, err := session.BeginTransaction(neo4j.WithTxTimeout(50 * time.Millisecond))
@@ -78,7 +78,7 @@ func TestEndsOfTransactionsAreCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = transaction.Run(`CREATE ()`, nil); err == nil {
-		_, err = transaction.Run(slow, nil)
+		_, err = neo4j.Collect(transaction.Run(slow, nil))
 	}
 	if err == nil {
 		t.Error("the time has no limit")
