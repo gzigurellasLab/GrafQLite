@@ -22,7 +22,14 @@ type raftLog struct {
 	disk    *wal.Log
 	records uint64
 	state   *raftpb.HardState
+	// needed is the last command that the database must have, as the log has
+	// forgotten it.
+	needed uint64
+	// snapshot returns the state for a member that needs older entries.
+	snapshot func() (*raftpb.Snapshot, error)
 }
+
+func (l *raftLog) Snapshot() (*raftpb.Snapshot, error) { return l.snapshot() }
 
 func openLog(directory string) (*raftLog, error) {
 	frames, err := wal.Recover(directory)
@@ -84,8 +91,9 @@ func (l *raftLog) save(ready raft.Ready) error {
 }
 
 // compact forgets the entries up to the given one. The database on disk has
-// them. The members are those after this entry.
-func (l *raftLog) compact(index uint64, members *raftpb.ConfState) error {
+// them, the last one of which has the number needed, as it refuses some. The
+// members are those after this entry.
+func (l *raftLog) compact(index, needed uint64, members *raftpb.ConfState) error {
 	first, err := l.FirstIndex()
 	if err != nil || index < first {
 		return err
@@ -98,7 +106,7 @@ func (l *raftLog) compact(index uint64, members *raftpb.ConfState) error {
 	if err != nil {
 		return err
 	}
-	record := &raftpb.Message{Snapshot: &raftpb.Snapshot{
+	record := &raftpb.Message{Index: &needed, Snapshot: &raftpb.Snapshot{
 		Metadata: &raftpb.SnapshotMetadata{Index: &index, Term: &term, ConfState: members},
 	}}
 	if index < last {
@@ -134,7 +142,7 @@ func (l *raftLog) write(record *raftpb.Message) error {
 func (l *raftLog) add(record *raftpb.Message) error {
 	if record.GetSnapshot() != nil {
 		// Raft reads the log only between two calls of save and compact.
-		l.MemoryStorage = raft.NewMemoryStorage()
+		l.MemoryStorage, l.needed = raft.NewMemoryStorage(), record.GetIndex()
 		if err := l.ApplySnapshot(record.GetSnapshot()); err != nil {
 			return err
 		}
