@@ -317,7 +317,16 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	cs.queryCancel.Store(cancel)
 	defer cs.queryCancel.Store(nil)
 	params["__gql.cancel"] = cancel
-	if err := s.authorizeQueryWithParams(cs, query, params); err != nil {
+	err = s.authorizeQueryWithParams(cs, query, params)
+	if err != nil && strings.EqualFold(cs.database, "system") {
+		// It is no matter of privileges if the query needs a graph.
+		if _, parseError := cypher.Parse(query); parseError == nil {
+			if _, elsewhere, refusal := readSystemQuery(query, params); !elsewhere && refusal != nil {
+				err = refusal
+			}
+		}
+	}
+	if err != nil {
 		if implicitTransaction {
 			cs.txMetadata = nil
 			s.updateConnection(cs)

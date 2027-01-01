@@ -148,14 +148,13 @@ func withoutPrefix(query string, params cypher.Params) (string, cypher.Params) {
 }
 
 func (s *Server) showPipelineWithSelectedDatabase(requester *connState, query, prefix string, source *cypher.Result, params cypher.Params) (*cypher.Result, bool, error) {
+	if requester != nil && strings.EqualFold(requester.database, "system") {
+		return s.showPipelineOnSystem(query, prefix, source, params)
+	}
 	var selected *db.DB
 	var err error
 	if requester != nil {
-		if s.manager != nil && strings.EqualFold(requester.database, "system") {
-			selected, err = s.manager.Get(s.manager.DefaultName())
-		} else {
-			selected, err = s.selectedDB(requester)
-		}
+		selected, err = s.selectedDB(requester)
 	} else if s.manager != nil {
 		selected, err = s.manager.Get(s.manager.DefaultName())
 	} else {
@@ -3010,9 +3009,13 @@ func (s *Server) terminateTransactions(command string, requester *connState, par
 }
 
 func (s *Server) showAuthorizedTransactions(requester *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
-	database, err := s.selectedDB(requester)
-	if err != nil && s.manager != nil && s.manager.IsRemoteAlias(requester.database) {
-		database, err = s.manager.Get(s.manager.DefaultName())
+	onSystem := strings.EqualFold(requester.database, "system")
+	database := s.db
+	var err error
+	if s.manager != nil && (onSystem || s.manager.IsRemoteAlias(requester.database)) {
+		database, err = s.manager.Get(s.manager.DefaultName()) // it lists the transactions of all
+	} else if !onSystem {
+		database, err = s.selectedDB(requester)
 	}
 	if err != nil {
 		return nil, true, err
@@ -3078,6 +3081,9 @@ func (s *Server) showAuthorizedTransactions(requester *connState, query string, 
 			return base, true, nil
 		}
 		query = "SHOW TRANSACTIONS " + suffix
+	}
+	if onSystem {
+		return s.showPipelineOnSystem(query, "SHOW TRANSACTIONS YIELD ", base, params)
 	}
 	return database.ShowAdminPipelineWithCypher(query, "SHOW TRANSACTIONS YIELD ", base, params)
 }

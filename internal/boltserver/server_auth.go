@@ -386,6 +386,11 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database,
 			privilegeRequirement{Scope: "DATABASE", Action: "ACCESS"})
 		if denied || !granted {
+			if strings.EqualFold(database, "system") {
+				if err := cypher.SubqueryOnSystem(parsed); err != nil {
+					return err
+				}
+			}
 			return s.databaseAccessDenied(cs, requestedDatabase)
 		}
 	}

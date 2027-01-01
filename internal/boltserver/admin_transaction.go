@@ -9,6 +9,7 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 var (
@@ -281,7 +282,7 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 		if prefix.Version == "25" {
 			message = "The `USE` clause is not required for administration commands. Retry your query without the `USE` clause, and it will be routed automatically."
 		}
-		return "", restore, newStatementError("Neo.ClientError.Statement.SyntaxError", message)
+		return "", restore, &statementError{"Neo.ClientError.Statement.SyntaxError", message, gqlstatus.New("42N79")}
 	}
 	if system {
 		return s.selectSystem(cs, command)
