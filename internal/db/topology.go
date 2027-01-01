@@ -973,17 +973,9 @@ func applyServerOptions(server *ManagedServer, options map[string]any) error {
 			}
 			server.ModeConstraint = mode
 		case "tags":
-			tags, err := stringList(value, "tags")
+			tags, err := readServerTags(value)
 			if err != nil {
 				return err
-			}
-			for i, tag := range tags {
-				if strings.Contains(tag, ",") {
-					return refused(`Server tag "%s" is invalid, due to the inclusion of ","`, tag)
-				}
-				if i > 0 && tags[i-1] == tag {
-					return refused("Server tags must not contain duplicates: '%s'", tag)
-				}
 			}
 			server.Tags = tags
 		case "alloweddatabases":

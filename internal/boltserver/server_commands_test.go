@@ -2,6 +2,7 @@ package boltserver
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,5 +47,36 @@ func TestServerCommandsWithParameters(t *testing.T) {
 	}
 	if _, err := server.executeQuery(cs, "CREATE server = (:Path)-[:OF]->(:Name)", nil); err != nil {
 		t.Errorf("a path called server: %v", err)
+	}
+}
+
+func TestDeprecatedServerTags(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Close() })
+	server := NewServerWithManager(manager, "test")
+	const rule = " is deprecated. Expected a string of 1 to 63 characters without whitespace, control or format characters, quotation marks or commas."
+	for _, step := range []struct {
+		query string
+		want  []string
+	}{
+		{"CREATE SERVER 'one' OPTIONS {address: '127.0.0.1:1', tags: [\"it's\", 'gpu']}", nil},
+		{"ENABLE SERVER 'one'", []string{"The server tag \"it's\"" + rule}},
+		{"ALTER SERVER 'one' SET OPTIONS {tags: ['EU west', 'gpu', '']}", []string{"The server tag ''" + rule, "The server tag 'eu west'" + rule}},
+		{"ALTER SERVER 'one' SET OPTIONS {tags: ['eu']}", nil},
+	} {
+		result, err := server.executeQuery(&connState{database: "neo4j"}, step.query, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", step.query, err)
+		}
+		var got []string
+		for _, status := range result.Statuses {
+			got = append(got, status.(map[string]any)["description"].(string))
+		}
+		if !slices.Equal(got, step.want) {
+			t.Errorf("%s: %q, want %q", step.query, got, step.want)
+		}
 	}
 }
