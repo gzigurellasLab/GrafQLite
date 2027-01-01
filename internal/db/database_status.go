@@ -113,7 +113,9 @@ func (m *Manager) DatabaseStatuses() []DatabaseStatus {
 				status.ServerID, status.Address = server.ID, server.Address
 			}
 		}
-		if err := m.failed[name]; err != nil {
+		if entry, quarantined := m.quarantined[name]; quarantined {
+			status.quarantine(entry)
+		} else if err := m.failed[name]; err != nil {
 			status.fail(err)
 		} else if m.offline[name] {
 			status.stop()
