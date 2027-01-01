@@ -104,9 +104,13 @@ func (m *member) propose(command []byte) (any, error) {
 	return result, nil
 }
 
-func (m *member) status() copyStatus {
+func (m *member) status(state db.CopyState) copyStatus {
 	group := m.group.Load()
-	return copyStatus{Number: m.config.number, Leader: group.Leader(), Members: group.Members()}
+	state.Leads = m.leads()
+	if err := group.Err(); err != nil {
+		state.Failure, state.Online = err.Error(), false
+	}
+	return copyStatus{Number: m.config.number, Leader: group.Leader(), Members: group.Members(), State: state}
 }
 
 // changeMembers does the next step, if this server leads, so that the group has

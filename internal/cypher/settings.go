@@ -58,6 +58,10 @@ const (
 	debuggerSetting         = "server.cypher.debugger.enabled"
 	azureSuffixSetting      = "dbms.integrations.cloud_storage.azb.blob_endpoint_suffix"
 	azureAuthoritySetting   = "dbms.integrations.cloud_storage.azb.authority_endpoint"
+	defaultRouterSetting    = "dbms.routing.default_router"
+	readsOnPrimariesSetting = "dbms.routing.reads_on_primaries_enabled"
+	readsOnWritersSetting   = "dbms.routing.reads_on_writers_enabled"
+	routingTimeSetting      = "dbms.routing_ttl"
 	retryTimeoutSetting     = "dbms.cypher.transactions.default_subquery_retry_timeout"
 	durationText            = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
 	byteSizeText            = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
@@ -193,6 +197,14 @@ var settings = []setting{
 		description: "How CALL { ... } IN CONCURRENT TRANSACTIONS forms batches."},
 	{name: retryTimeoutSetting, value: "30s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long CALL { ... } IN TRANSACTIONS ON ERROR RETRY tries a batch again if the query gives no time."},
+	{name: defaultRouterSetting, value: "CLIENT", valid: oneOf("SERVER", "CLIENT"), used: true,
+		description: "Who finds the server for a query in a cluster: the driver of a client, or the server that the client has chosen."},
+	{name: readsOnPrimariesSetting, value: "true", valid: aBoolean, dynamic: true, used: true,
+		description: "Whether drivers also read from the primaries of a database that do not take its writes. Without secondaries, they always do."},
+	{name: readsOnWritersSetting, value: "false", valid: aBoolean, dynamic: true, used: true,
+		description: "Whether drivers also read from the server that takes the writes of a database. They always do if there is no other one."},
+	{name: routingTimeSetting, value: "5m", valid: aDuration("1s", time.Second), used: true,
+		description: "How long drivers use a routing table before they ask for the next one."},
 	{name: authEnabledSetting, value: "true", valid: aBoolean,
 		description: "Whether clients must log in."},
 	{name: azureAuthoritySetting, valid: aText, used: true,
@@ -372,6 +384,22 @@ func MaximumDatabases() int { return integerSetting(databasesSetting) }
 
 // MinimumPasswordLength returns how many characters a new password needs.
 func MinimumPasswordLength() int { return integerSetting(passwordSetting) }
+
+// RoutingSettings says what the routing tables of a cluster contain.
+type RoutingSettings struct {
+	ByServer, ReadsOnPrimaries, ReadsOnWriters bool
+}
+
+func CurrentRoutingSettings() RoutingSettings {
+	return RoutingSettings{
+		ByServer:         strings.EqualFold(settingNamed(defaultRouterSetting).current(), "SERVER"),
+		ReadsOnPrimaries: strings.EqualFold(settingNamed(readsOnPrimariesSetting).current(), "true"),
+		ReadsOnWriters:   strings.EqualFold(settingNamed(readsOnWritersSetting).current(), "true"),
+	}
+}
+
+// RoutingTime is how long clients use a routing table.
+func RoutingTime() time.Duration { return durationSetting(routingTimeSetting) }
 
 // DefaultFulltextAnalyzer returns the analyzer of a new full-text index that
 // names none.

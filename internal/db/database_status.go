@@ -32,11 +32,15 @@ type DatabaseStatus struct {
 	Home            bool
 	Primaries       int
 	Secondaries     int
-	Created         time.Time
-	Started         time.Time
-	Constituents    []string
-	DefaultLanguage string
-	Options         map[string]any
+	// The following are only known in a cluster.
+	RequestedPrimaries, RequestedSecondaries int
+	Transaction                              uint64 // the last one of the copy
+	Lag                                      int64
+	Created                                  time.Time
+	Started                                  time.Time
+	Constituents                             []string
+	DefaultLanguage                          string
+	Options                                  map[string]any
 }
 
 // Status describes the database when no manager holds it.
@@ -83,13 +87,7 @@ func SystemDatabaseStatus(serverID string, databases []DatabaseStatus) DatabaseS
 func (m *Manager) DatabaseStatuses() []DatabaseStatus {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	names := slices.Collect(maps.Keys(m.dbs))
-	for name := range m.offline {
-		if _, open := m.dbs[name]; !open {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
+	names := m.namesLocked()
 	localServer := m.localServerIDLocked()
 	var statuses []DatabaseStatus
 	for _, name := range names {
@@ -105,6 +103,10 @@ func (m *Manager) DatabaseStatuses() []DatabaseStatus {
 			}
 		}
 		slices.Sort(status.Aliases)
+		if database := m.topology.Databases[name]; database != nil {
+			statuses = append(statuses, m.clusterStatusesLocked(status, database, database.ID)...)
+			continue
+		}
 		if database := m.dbs[name]; database != nil {
 			status.describe(database)
 		}
@@ -193,15 +195,20 @@ var databaseColumns = []struct {
 	{"currentPrimariesCount", false, true, func(d DatabaseStatus) any { return int64(d.Primaries) }},
 	{"currentSecondariesCount", false, true, func(d DatabaseStatus) any { return int64(d.Secondaries) }},
 	{"currentPropertyShardReplicas", true, true, null},
-	{"requestedPrimariesCount", false, true, null},
-	{"requestedSecondariesCount", false, true, null},
+	{"requestedPrimariesCount", false, true, func(d DatabaseStatus) any { return requestedCount(d, d.RequestedPrimaries) }},
+	{"requestedSecondariesCount", false, true, func(d DatabaseStatus) any { return requestedCount(d, d.RequestedSecondaries) }},
 	{"requestedPropertyShardReplicas", true, true, null},
 	{"creationTime", false, true, func(d DatabaseStatus) any { return timeOrNull(d.Created) }},
 	{"lastStartTime", false, true, func(d DatabaseStatus) any { return timeOrNull(d.Started) }},
 	{"lastStopTime", false, true, null},
 	{"store", false, true, func(DatabaseStatus) any { return storeFormat }},
-	{"lastCommittedTxn", false, true, null},
-	{"replicationLag", false, true, func(DatabaseStatus) any { return int64(0) }},
+	{"lastCommittedTxn", false, true, func(d DatabaseStatus) any {
+		if d.Transaction == 0 {
+			return nil
+		}
+		return int64(d.Transaction)
+	}},
+	{"replicationLag", false, true, func(d DatabaseStatus) any { return d.Lag }},
 	{"shardTxnLag", true, true, null},
 	{"constituents", false, true, func(d DatabaseStatus) any { return textList(d.Constituents) }},
 	{"graphShards", true, true, func(d DatabaseStatus) any {
@@ -231,6 +238,14 @@ var databaseColumns = []struct {
 }
 
 func null(DatabaseStatus) any { return nil }
+
+// requestedCount is null without a cluster.
+func requestedCount(d DatabaseStatus, count int) any {
+	if d.RequestedPrimaries == 0 {
+		return nil
+	}
+	return int64(count)
+}
 
 func textList(values []string) []any {
 	list := make([]any, len(values))

@@ -16,13 +16,14 @@ import (
 
 // testServers are servers that can be stopped and started again.
 type testServers struct {
-	t         *testing.T
-	roots     []string
-	mu        sync.Mutex
-	addresses []addresses
-	nodes     []*Node // nil for a stopped one
-	minimum   int
-	prepare   func(i int, node *Node) // before the start
+	t            *testing.T
+	roots        []string
+	mu           sync.Mutex
+	addresses    []addresses
+	nodes        []*Node // nil for a stopped one
+	minimum      int
+	withoutUsers bool
+	prepare      func(i int, node *Node) // before the start
 
 	primaries, secondaries int // of the default database
 }

@@ -1,0 +1,233 @@
+package db
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
+)
+
+// ClusterView tells what the servers of a cluster say about themselves.
+type ClusterView interface {
+	// Live tells whether a server answers.
+	Live(server string) bool
+	// Copy returns the state of a copy that a server has. The catalogs have the
+	// ID CatalogCopy.
+	Copy(server, id string) (CopyState, bool)
+}
+
+// CatalogCopy is the ID of the copies of the catalogs.
+const CatalogCopy = "system"
+
+// CopyState is what a server says about a copy.
+type CopyState struct {
+	Online  bool         `json:"online,omitempty"` // queries can use it
+	Leads   bool         `json:"leads,omitempty"`
+	LSN     uint64       `json:"lsn,omitempty"`
+	Info    DatabaseInfo `json:"info"`
+	Started time.Time    `json:"started,omitzero"`
+	Failure string       `json:"failure,omitempty"`
+}
+
+// CopyState describes an open copy.
+func (d *DB) CopyState() CopyState {
+	lsn, _ := d.LastCommittedLSN()
+	return CopyState{LSN: lsn, Info: d.Info(), Started: d.started}
+}
+
+// clusterStatusesLocked describes the copies of a database, each on its server.
+func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *ClusterDatabase, id string) []DatabaseStatus {
+	status.ReadOnly = m.topology.AccessModes[status.Name]
+	status.RequestedPrimaries, status.RequestedSecondaries = database.Primaries, database.Secondaries
+	status.Primaries, status.Secondaries = 0, 0
+	stopped := m.offline[status.Name] && id != CatalogCopy
+	latest := uint64(0)
+	var statuses []DatabaseStatus
+	for _, member := range database.Members {
+		one := status
+		one.ServerID = member.Server
+		state, known := m.cluster.copyOn(member.Server, id)
+		if known {
+			latest = max(latest, state.LSN)
+		}
+		switch {
+		case !m.cluster.isLive(member.Server):
+			one.Role, one.Writer = "unknown", false
+			one.CurrentStatus, one.StatusMessage = "unknown", "Server is unavailable"
+		case stopped && !known:
+			one.stop()
+			one.Role, one.RequestedStatus = "unknown", "offline"
+		case stopped:
+			one.stop()
+			one.Role, one.CurrentStatus = "unknown", "stopping"
+		default:
+			one.Role, one.Writer = "secondary", state.Leads
+			if member.Primary {
+				one.Role = "primary"
+				status.Primaries++
+			} else {
+				status.Secondaries++
+			}
+			one.ID, one.Started, one.StatusMessage, one.Transaction = state.Info.ID, state.Started, state.Failure, state.LSN
+			one.Created, _ = time.Parse(time.RFC3339Nano, state.Info.CreationDate)
+			switch {
+			case state.Failure != "":
+				one.CurrentStatus = "dirty"
+			case !known:
+				one.CurrentStatus = "starting"
+			case !state.Online:
+				one.CurrentStatus = "store copying"
+			}
+		}
+		if index := findManagedServer(m.topology, member.Server); index >= 0 && m.cluster.isLive(member.Server) {
+			one.Address = m.topology.Servers[index].Address
+		}
+		statuses = append(statuses, one)
+	}
+	for i := range statuses {
+		statuses[i].Primaries, statuses[i].Secondaries = status.Primaries, status.Secondaries
+		if statuses[i].CurrentStatus == "online" {
+			statuses[i].Lag = int64(statuses[i].Transaction) - int64(latest)
+		}
+	}
+	return statuses
+}
+
+// SystemStatuses describes the system database, with a row for each server in
+// a cluster.
+func (m *Manager) SystemStatuses(databases []DatabaseStatus) []DatabaseStatus {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	status := SystemDatabaseStatus(m.localServerIDLocked(), databases)
+	if m.cluster == nil || m.topology.System == nil {
+		return []DatabaseStatus{status}
+	}
+	system := m.topology.System.clone()
+	system.Primaries, system.Secondaries = 0, 0
+	for _, member := range system.Members {
+		if member.Primary {
+			system.Primaries++
+		} else {
+			system.Secondaries++
+		}
+	}
+	statuses := m.clusterStatusesLocked(status, system, CatalogCopy)
+	for i := range statuses {
+		statuses[i].ID = strings.ToUpper(strings.ReplaceAll(system.ID, "-", ""))
+		statuses[i].Created = status.Created
+	}
+	return statuses
+}
+
+// clusterRoutingTable returns where clients write to, read from, and ask for
+// the next table.
+func (m *Manager) clusterRoutingTable(name, clientAddress string) ([]map[string]any, error) {
+	settings := cypher.CurrentRoutingSettings()
+	if settings.ByServer {
+		own := []any{clientAddress}
+		return []map[string]any{{"role": "ROUTE", "addresses": own}, {"role": "READ", "addresses": own}, {"role": "WRITE", "addresses": own}}, nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	database, id := m.topology.System, CatalogCopy
+	if name != "system" {
+		if database = m.topology.Databases[m.resolveNameLocked(name)]; database == nil {
+			return nil, &cypher.GraphNotFoundError{Name: name}
+		}
+		id = database.ID
+	}
+	var writers, primaries, secondaries []string
+	if database != nil {
+		for _, member := range database.Members {
+			state, _ := m.cluster.copyOn(member.Server, id)
+			index := findManagedServer(m.topology, member.Server)
+			if !state.Online || index < 0 || m.topology.Servers[index].Address == "" || !m.cluster.isLive(member.Server) {
+				continue
+			}
+			address := m.topology.Servers[index].Address
+			switch {
+			case state.Leads:
+				writers = append(writers, address)
+			case member.Primary:
+				primaries = append(primaries, address)
+			default:
+				secondaries = append(secondaries, address)
+			}
+		}
+	}
+	routers := slices.Concat(writers, primaries, secondaries)
+	readers := secondaries
+	if settings.ReadsOnPrimaries || len(secondaries) == 0 {
+		readers = slices.Concat(primaries, secondaries)
+	}
+	if len(routers) == 0 {
+		return nil, NewCommandError("Neo.TransientError.General.DatabaseUnavailable",
+			"Unable to get a routing table for database '"+name+"' because this database is unavailable", gqlstatus.New("08N09", name))
+	}
+	if len(readers) == 0 || settings.ReadsOnWriters {
+		readers = slices.Concat(writers, readers)
+	}
+	return []map[string]any{
+		{"role": "ROUTE", "addresses": anyValues(routers)},
+		{"role": "READ", "addresses": anyValues(readers)},
+		{"role": "WRITE", "addresses": anyValues(writers)},
+	}, nil
+}
+
+func anyValues(values []string) []any {
+	list := make([]any, len(values))
+	for i, value := range values {
+		list[i] = value
+	}
+	return list
+}
+
+// showClusterServersLocked is the table of SHOW SERVERS YIELD *.
+func (m *Manager) showClusterServersLocked() *cypher.Result {
+	result := &cypher.Result{Columns: []string{
+		"serverId", "name", "address", "httpAddress", "httpsAddress", "state", "health", "hosting", "requestedHosting", "tags",
+		"allowedDatabases", "deniedDatabases", "modeConstraint", "version",
+	}}
+	groups := maps.Clone(m.topology.Databases)
+	if groups == nil {
+		groups = map[string]*ClusterDatabase{}
+	}
+	if m.topology.System != nil {
+		groups["system"] = m.topology.System
+	}
+	servers := slices.Clone(m.topology.Servers)
+	slices.SortFunc(servers, func(a, b ManagedServer) int { return cmp.Compare(a.Name, b.Name) })
+	for _, server := range servers {
+		var hosting, requested []string
+		for _, name := range slices.Sorted(maps.Keys(groups)) {
+			if m.offline[name] {
+				continue
+			}
+			id := groups[name].ID
+			if name == "system" {
+				id = CatalogCopy
+			}
+			if _, here := groups[name].On(server.ID); here {
+				requested = append(requested, name)
+			}
+			if _, here := m.cluster.copyOn(server.ID, id); here {
+				hosting = append(hosting, name)
+			}
+		}
+		health := "Available"
+		if !m.cluster.isLive(server.ID) {
+			health, hosting = "Unavailable", nil
+		}
+		row := []any{
+			server.ID, server.Name, nullableString(server.Address), nil, nil, server.State, health, anyValues(hosting), anyValues(requested),
+			anyValues(server.Tags), anyValues(server.AllowedDatabases), anyValues(server.DeniedDatabases), server.ModeConstraint, nullableString(server.Version),
+		}
+		result.Rows = append(result.Rows, row)
+	}
+	result.RawRows = result.Rows
+	return result
+}

@@ -19,7 +19,7 @@ import (
 )
 
 // systemGroup is the group of the servers that have the catalogs.
-const systemGroup = "system"
+const systemGroup = db.CatalogCopy
 
 const (
 	defaultPoll = time.Second
@@ -122,10 +122,7 @@ func Open(config Config) (*Node, error) {
 	}
 	n.ctx, n.cancel = context.WithCancel(context.Background())
 	n.readCatalogs()
-	manager.SetLive(func(server string) bool {
-		_, live := n.livePeers()[server]
-		return live || server == current.Server
-	})
+	manager.SetClusterView(n)
 	n.transport = consensus.NewTransport(consensus.TransportConfig{TLS: config.TLS, Resolve: func(group string, number uint64) (string, error) {
 		found, err := n.addressOf(group, number)
 		return found.Raft, err
@@ -417,10 +414,12 @@ func (n *Node) status() status {
 		Addresses: addressesOf(n.describeServer()), Copies: map[string]copyStatus{},
 	}
 	if system := n.systemMember(); system != nil {
-		own.Copies[systemGroup] = system.status()
+		own.Copies[systemGroup] = system.status(n.manager.CatalogState())
 	}
 	for id, one := range n.openCopies() {
-		own.Copies[id] = one.member.status()
+		state := one.database.CopyState()
+		state.Online = one.visible.Load()
+		own.Copies[id] = one.member.status(state)
 	}
 	return own
 }

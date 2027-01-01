@@ -30,6 +30,7 @@ type copyStatus struct {
 	Number  uint64                    `json:"number"`
 	Leader  uint64                    `json:"leader,omitempty"`
 	Members map[uint64]consensus.Role `json:"members"`
+	State   db.CopyState              `json:"state"`
 }
 
 func (c copyStatus) leads() bool { return c.Leader == c.Number }

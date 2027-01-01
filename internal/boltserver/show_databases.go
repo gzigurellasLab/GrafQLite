@@ -35,13 +35,16 @@ func (s *Server) databaseStatuses(requester *connState) []db.DatabaseStatus {
 	home := s.homeGraphLocked(principal)
 	s.usersMu.RUnlock()
 	statuses, serverID := s.userDatabases()
-	system := db.SystemDatabaseStatus(serverID, statuses)
+	systems := []db.DatabaseStatus{db.SystemDatabaseStatus(serverID, statuses)}
 	language := cypher.DefaultLanguage()
 	if s.manager != nil {
-		language = s.manager.DefaultLanguage(system.Name)
+		systems = s.manager.SystemStatuses(statuses)
+		language = s.manager.DefaultLanguage("system")
 	}
 	if language != "" {
-		system.DefaultLanguage = "CYPHER " + language
+		for i := range systems {
+			systems[i].DefaultLanguage = "CYPHER " + language
+		}
 	}
 	if requester != nil && s.authEnabled() {
 		statuses = slices.DeleteFunc(statuses, func(status db.DatabaseStatus) bool {
@@ -49,8 +52,8 @@ func (s *Server) databaseStatuses(requester *connState) []db.DatabaseStatus {
 		})
 	}
 	// Every user can see the system database.
-	statuses = append(statuses, system)
-	slices.SortFunc(statuses, func(a, b db.DatabaseStatus) int { return strings.Compare(a.Name, b.Name) })
+	statuses = append(statuses, systems...)
+	slices.SortStableFunc(statuses, func(a, b db.DatabaseStatus) int { return strings.Compare(a.Name, b.Name) })
 	for index := range statuses {
 		status := &statuses[index]
 		status.Home = strings.EqualFold(status.Name, home)

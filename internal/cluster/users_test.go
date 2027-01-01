@@ -15,6 +15,9 @@ import (
 func (s *testServers) serveBolt() {
 	s.prepare = func(i int, node *Node) {
 		server := boltserver.NewServerWithManagerAndAuth(node.Manager(), "test", "neo4j", "password"+string(rune('0'+i)))
+		if s.withoutUsers {
+			server = boltserver.NewServerWithManager(node.Manager(), "test")
+		}
 		listener, err := net.Listen("tcp", s.addresses[i].Bolt)
 		if err != nil {
 			s.t.Fatal(err)

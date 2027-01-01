@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"sync/atomic"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
@@ -17,7 +18,23 @@ type databaseCopy struct {
 	database *db.DB
 	replica  *db.Replica
 	member   *member
-	visible  bool // for queries
+	visible  atomic.Bool // for queries
+}
+
+// Live tells whether a server answers.
+func (n *Node) Live(server string) bool {
+	_, live := n.livePeers()[server]
+	return live || server == n.currentState().Server
+}
+
+// Copy returns what a server says about a copy.
+func (n *Node) Copy(server, id string) (db.CopyState, bool) {
+	from, live := n.livePeers()[server]
+	if server == n.currentState().Server {
+		from, live = n.status(), true
+	}
+	one, known := from.Copies[id]
+	return one.State, live && known
 }
 
 // openCopies returns the open copies by their IDs.
@@ -116,8 +133,8 @@ func (n *Node) showCopy(one *databaseCopy, database *db.ClusterDatabase) {
 	number := one.member.config.number
 	ready := database.Formed && one.member.group.Load().Members()[number] != consensus.Removed &&
 		(number == 1 || one.replica.Applied() != 0)
-	if ready && !one.visible {
-		one.visible = true
+	if ready && !one.visible.Load() {
+		one.visible.Store(true)
 		n.manager.ShowCopy(one.name, one.database)
 	}
 }
