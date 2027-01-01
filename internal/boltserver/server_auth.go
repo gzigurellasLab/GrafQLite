@@ -90,7 +90,6 @@ var (
 	dropAuthRuleRE                  = regexp.MustCompile(`(?is)^\s*DROP\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s*;?\s*$`)
 	renameAuthRuleRE                = regexp.MustCompile(`(?is)^\s*RENAME\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
 	showAuthRulesRE                 = regexp.MustCompile(`(?is)^\s*SHOW\s+AUTH\s+RULES?(?:\s+AS\s+COMMANDS?)?(?:(?:\s+YIELD|\s+WHERE)\b.*)?\s*;?\s*$`)
-	showAliasForDatabaseRE          = regexp.MustCompile(`(?is)^\s*SHOW\s+ALIAS(?:ES)?\s*(?:([A-Za-z_][A-Za-z0-9_]*)\s+)?FOR\s+DATABASES?\b(.*)$`)
 	grantRoleToAuthRuleRE           = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	revokeRoleFromAuthRuleRE        = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	alterUsersTagsRE                = regexp.MustCompile(`(?is)^\s*ALTER\s+USERS\s+((?:` + userNamePattern + `)(?:\s*,\s*` + userNamePattern + `)*)(?:\s+(IF\s+EXISTS))?\s+((?:(?:SET|ADD|REMOVE)\s+TAGS?\b|REMOVE\s+ALL\s+TAGS?\b).*)\s*;?\s*$`)

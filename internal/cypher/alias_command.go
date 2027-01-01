@@ -248,3 +248,40 @@ func (p *parser) commandString() (CommandText, error) {
 }
 
 func pointer[T any](value T, err error) (*T, error) { return &value, err }
+
+// ShowAliasesCommand is SHOW ALIASES, for one alias if Name is not nil. Rest
+// has the clauses after it.
+type ShowAliasesCommand struct {
+	Name *CommandText
+	Rest string
+}
+
+// ParseShowAliases reads SHOW ALIASES, without its prefix. The result is nil
+// for any other query.
+func ParseShowAliases(query string) (*ShowAliasesCommand, error) {
+	toks, err := lex(query)
+	if err != nil {
+		return nil, nil
+	}
+	p, c := newParser(query, toks), &ShowAliasesCommand{}
+	if !p.takeWords("show", "aliases") && !p.takeWords("show", "alias") {
+		return nil, nil
+	}
+	forDatabase := func() bool {
+		return p.takeWords("for", "database") || p.takeWords("for", "databases")
+	}
+	ends := func() bool {
+		return p.atEOF() || p.at(tSemi) || p.wordAt(0, "yield") || p.wordAt(0, "where")
+	}
+	if !forDatabase() && !ends() { // FOR DATABASE can be left out as an extension
+		if c.Name, err = pointer(p.commandName()); err != nil {
+			return nil, syntaxError(err)
+		}
+		forDatabase()
+	}
+	if !ends() {
+		return nil, syntaxError(p.wrongInput("'WHERE'", "'YIELD'", "<EOF>"))
+	}
+	c.Rest = p.restOfCommand()
+	return c, nil
+}

@@ -481,47 +481,13 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		}
 		return result, true, nil
 	}
-	if aliasQuery := showAliasForDatabaseRE.FindStringSubmatch(trimmed); aliasQuery != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
+	if command, err := cypher.ParseShowAliases(trimmed); command != nil || err != nil {
+		if err != nil {
+			return nil, true, err
 		}
-		base := s.filterAliasTargetVisibility(requester, s.manager.ShowAliases())
-		if aliasQuery[1] != "" {
-			filtered := &cypher.Result{Columns: append([]string(nil), base.Columns...)}
-			for i, row := range base.Rows {
-				if len(row) > 0 && strings.EqualFold(fmt.Sprint(row[0]), aliasQuery[1]) {
-					filtered.Rows = append(filtered.Rows, row)
-					if i < len(base.RawRows) {
-						filtered.RawRows = append(filtered.RawRows, base.RawRows[i])
-					}
-				}
-			}
-			base = filtered
-		}
-		tail := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(aliasQuery[2]), ";"))
-		if tail == "" {
-			return base, true, nil
-		}
-		head := strings.TrimSpace(trimmed[:len(trimmed)-len(aliasQuery[2])])
-		pipelineQuery := trimmed
-		prefix := head + " YIELD "
-		if strings.HasPrefix(strings.ToUpper(tail), "WHERE ") {
-			pipelineQuery = head + " YIELD * " + tail
-		}
-		return s.showPipelineWithSelectedDatabase(requester, pipelineQuery, prefix, base, params)
+		return s.showAliases(requester, command, params)
 	}
-	if strings.EqualFold(trimmed, "SHOW ALIASES") {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		return s.filterAliasTargetVisibility(requester, s.manager.ShowAliases()), true, nil
-	}
-	if strings.HasPrefix(strings.ToUpper(trimmed), "SHOW ALIASES YIELD ") {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		return s.showPipelineWithSelectedDatabase(requester, query, "SHOW ALIASES YIELD ", s.filterAliasTargetVisibility(requester, s.manager.ShowAliases()), params)
-	}
+
 	if showRolesRE.MatchString(query) {
 		match := showRolesRE.FindStringSubmatch(query)
 		populated := strings.EqualFold(match[1], "POPULATED")

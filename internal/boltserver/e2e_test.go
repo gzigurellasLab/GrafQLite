@@ -14243,10 +14243,10 @@ func TestRemoteAliasExecutesAndPersistsEncryptedCredentials(t *testing.T) {
 	}
 	seenRemote, seenComposite := false, false
 	for _, row := range aliases.Rows {
-		if row[0] == "remote" && row[2] == "REMOTE" && row[3] == remoteURI {
-			seenRemote = row[5].(map[string]any)["connection_pool_max_size"] == int64(8) && row[7] == "CYPHER 25"
+		if row[0] == "remote" && row[3] == "remote" && row[4] == remoteURI {
+			seenRemote = row[7].(map[string]any)["connection_pool_max_size"] == int64(8) && row[8] == "CYPHER 25"
 		}
-		if row[0] == "federated.remote" && row[2] == "REMOTE" && row[3] == remoteURI {
+		if row[0] == "federated.remote" && row[3] == "remote" && row[4] == remoteURI {
 			seenComposite = true
 		}
 	}
@@ -16680,7 +16680,7 @@ func TestBoltShowAliasForDatabaseSelectorsAndFilters(t *testing.T) {
 		t.Fatalf("Bolt singular SHOW ALIAS: %v", err)
 	}
 	namedRecord, err := named.Single()
-	if err != nil || namedRecord.Values[0] != "primary" || namedRecord.Values[1] != "analytics" {
+	if err != nil || namedRecord.Values[0] != "primary" || namedRecord.Values[2] != "analytics" {
 		t.Fatalf("Bolt singular SHOW ALIAS = %#v err=%v", namedRecord, err)
 	}
 	filtered, err := session.Run(`SHOW ALIASES FOR DATABASES WHERE database = 'analytics' RETURN name`, nil)
