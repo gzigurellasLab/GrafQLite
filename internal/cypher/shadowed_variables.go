@@ -57,3 +57,23 @@ func (s *semScope) noteShadowed(subquery SubqueryClause, inner *semScope) {
 		}}
 	}
 }
+
+// noteShadowingIndexName reports the index of a SEARCH whose name is that of a
+// variable: an index is never taken from a variable.
+func (s *semScope) noteShadowingIndexName(search *SearchClause) {
+	if _, found := s.vars[search.IndexName]; !found || s.deprecations == nil || search.nameAt == 0 {
+		return
+	}
+	offset := int(search.nameAt) - 1
+	s.deprecations[offset] = deprecatedUse{offset: offset, status: func(string) map[string]any {
+		name, clause := "`"+writtenName(search.IndexName)+"`", search.Kind+" INDEX"
+		const rest = " clause has the same name as a variable in scope. Regardless of what the variable evaluates to, it is the literal "
+		return map[string]any{
+			"gql_status":         "03N63",
+			"neo4j_code":         "Neo.ClientNotification.Statement.IdentifierShadowingVariable",
+			"title":              "An identifier is shadowing a variable in scope.",
+			"description":        "The identifier " + name + " in the `" + clause + "`" + rest + name + " that will be used.",
+			"status_description": "info: identifier shadowing variable. The identifier " + name + " in the " + clause + rest + name + " that will be used.",
+		}
+	}}
+}
