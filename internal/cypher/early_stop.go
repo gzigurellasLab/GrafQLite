@@ -298,7 +298,7 @@ func (b *rowBlocks) columns() ([]string, error) {
 // the other and does not write.
 func passesRows(clause Clause) bool {
 	switch clause := clause.(type) {
-	case MatchClause, WhereClause, FilterClause, UnwindClause, ForClause, LetClause, LoadCSVClause:
+	case MatchClause, WhereClause, FilterClause, UnwindClause, ForClause, LetClause, LoadCSVClause, watchClause:
 		return true
 	case SubqueryClause:
 		return !clause.InTransactions && !hasWriteClauses(clause.Clauses)
@@ -364,7 +364,7 @@ func enoughRows(ctx *EvalCtx, clauses []Clause, input []row, needed int) func([]
 	if !projection.Distinct {
 		return func(rows []row) (bool, error) { return len(rows) >= needed, nil }
 	}
-	projection.Skip, projection.Limit, projection.Where = nil, nil, nil
+	projection.Skip, projection.Limit, projection.Where, projection.watched = nil, nil, nil, nil
 	return func(rows []row) (bool, error) {
 		if len(rows) < needed {
 			return false, nil
@@ -395,7 +395,7 @@ func firstInOrder(ctx *EvalCtx, clauses []Clause, input []row) *orderedRows {
 	default:
 		return nil
 	}
-	if projection.Order == nil || projection.Limit == nil || projection.Distinct || groupsRows(projection) {
+	if projection.Order == nil || projection.Limit == nil || projection.Distinct || groupsRows(projection) || projection.watched != nil {
 		return nil
 	}
 	for _, expression := range append(projection.expressions(), projection.Order.expressions()...) {

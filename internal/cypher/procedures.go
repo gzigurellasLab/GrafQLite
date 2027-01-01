@@ -203,6 +203,7 @@ func registerBuiltinsLocked() {
 	registerSchemaBuiltinsLocked()
 	registerTransactionBuiltinsLocked()
 	registerCDCBuiltinsLocked()
+	registerDebuggerBuiltinsLocked()
 }
 
 func databaseContextValue(tx *Tx, key, fallback string) string {

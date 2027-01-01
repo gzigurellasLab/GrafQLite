@@ -55,6 +55,7 @@ const (
 	transactionLogThreshold = "db.logs.query.transaction.threshold"
 	queryLogHidesErrors     = "db.logs.query.obfuscate_errors"
 	otherRegionsSetting     = "dbms.integrations.cloud_storage.s3.cross_region_access_enabled"
+	debuggerSetting         = "server.cypher.debugger.enabled"
 	azureSuffixSetting      = "dbms.integrations.cloud_storage.azb.blob_endpoint_suffix"
 	azureAuthoritySetting   = "dbms.integrations.cloud_storage.azb.authority_endpoint"
 	retryTimeoutSetting     = "dbms.cypher.transactions.default_subquery_retry_timeout"
@@ -210,6 +211,8 @@ var settings = []setting{
 		description: "The smallest number of characters of a password."},
 	{name: databasesSetting, value: "100", valid: validValues{withMinimum("A long", "2"), anInteger("2", 2).accepts}, used: true,
 		description: "The number of databases, with system and those that are stopped, above which no more can be created."},
+	{name: debuggerSetting, value: "false", valid: aBoolean, dynamic: true, used: true,
+		description: "Enable the Cypher Debugger: the debug.* procedures."},
 	{name: "server.bolt.connection_keep_alive", value: "1m", valid: aDuration("1ms", time.Millisecond),
 		description: "How long the server is silent before it tells a waiting client that the connection is alive."},
 	{name: "server.bolt.connection_keep_alive_for_requests", value: "ALL", valid: oneOf("ALL", "STREAMING", "OFF"),

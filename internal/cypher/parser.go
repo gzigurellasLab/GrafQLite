@@ -8,6 +8,7 @@ import (
 )
 
 type parser struct {
+	selectsGraph      bool // there is a USE
 	toks              []token
 	literals          literalsRead // nil if nobody asks for them
 	pos               int
@@ -129,7 +130,7 @@ func (p *parser) readStatement() (_ *Query, err error) {
 	if p.wrongParameterMap != nil {
 		return nil, p.wrongParameterMap
 	}
-	query.parameters, query.searches = parameterNames(toks), p.searches
+	query.parameters, query.searches, query.selectsGraph = parameterNames(toks), p.searches, p.selectsGraph
 	return query, nil
 }
 

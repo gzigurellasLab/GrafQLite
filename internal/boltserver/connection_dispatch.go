@@ -337,6 +337,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		s.sendError(w, cs, err)
 		return true
 	}
+	s.letProceduresRunQueries(cs, params)
 	// Authorization may try the query on a snapshot. Those changes do not count.
 	params[cypher.QueryProgressParam] = cs.queryProgress
 	// Reserved server-owned context consumed by introspection procedures.

@@ -98,7 +98,7 @@ func (tracker *orderedLimitGroupTracker) reachesBoundary(limit int64) bool {
 // whose PROFILE measurements are retained.
 func executeAdaptiveOrderedLimit(g *graph.Graph, q *Query, p Params, input []row) (*Result, bool, error) {
 	if g == nil || q == nil || q.Union != nil || q.UnionLeft != nil || q.NextQuery != nil ||
-		len(input) != 1 || len(input[0]) != 0 {
+		len(input) != 1 || len(input[0]) != 0 || p[queryWatchParam] != nil {
 		return nil, false, nil
 	}
 	matchIndex, withIndex, _, limit, ok := adaptiveOrderedLimitPrefix(g, q, p)

@@ -37,6 +37,8 @@ type Query struct {
 	imported []string
 	// continued is true if the query gets its input rows from another part.
 	continued bool
+	// part numbers the parts of a query that is watched, from 1.
+	part int
 	// text is the whole statement and names what it refers to in the database.
 	// The query that Parse returns has them, and not the parts of it.
 	text  string
@@ -63,6 +65,8 @@ type Query struct {
 	deprecations map[int]deprecatedUse
 	// deprecatedByType is set if only the types tell what is deprecated.
 	deprecatedByType bool
+	// selectsGraph is set if there is a USE, in a subquery too.
+	selectsGraph bool
 	// parameters are the names of the parameters, in their order.
 	parameters []string
 	// searches are the SEARCH subclauses by position.
@@ -134,6 +138,8 @@ func subqueryUnion(clauses []Clause) (UnionClause, bool) {
 
 // MatchClause binds pattern variables to graph elements.
 type MatchClause struct {
+	// combined are the clauses that the plan shows as this one.
+	combined                []MatchClause
 	Optional                bool // OPTIONAL MATCH
 	RepeatableElements      bool // Cypher 25 MATCH REPEATABLE ELEMENTS permits re-traversal
 	Patterns                []Pattern
@@ -331,6 +337,7 @@ type Projection struct {
 	skipAt     sourceOffset
 	limitAt    sourceOffset
 	shown      []string // columns of the SHOW commands before RETURN *
+	watched    *watchedRows
 }
 
 // ReturnClause projects values and finishes the query pipeline.

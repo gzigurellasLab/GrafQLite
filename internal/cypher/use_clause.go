@@ -10,6 +10,7 @@ import (
 // parseUse parses what follows USE: a graph, which GRAPH can precede and
 // parentheses can enclose.
 func (p *parser) parseUse() (UseClause, error) {
+	p.selectsGraph = true
 	at := p.sourceOffset(p.pos - 1)
 	if p.atWord("graph") && !p.peek().quoted && p.graphFollows(1) {
 		p.pos++
