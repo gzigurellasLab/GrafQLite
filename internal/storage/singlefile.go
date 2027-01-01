@@ -13,9 +13,10 @@ import (
 	"fmt"
 	"hash/crc64"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,7 +39,11 @@ const (
 	singleMetadataKind       = byte(3)
 	singleChangeCommitKind   = byte(4)
 	singleChangeSnapshotKind = byte(5)
-	maxSingleFrameKind       = singleChangeSnapshotKind
+	singleReplicatedKind     = byte(6)
+	maxSingleFrameKind       = singleReplicatedKind
+
+	// replicatedFlag is the header flag of a file that a cluster writes.
+	replicatedFlag = uint32(1)
 )
 
 var singleFileCRC = crc64.MakeTable(crc64.ECMA)
@@ -55,6 +60,7 @@ type SingleFileStore struct {
 	maxMutationPayloadBytes   int64
 	metadata                  map[string][]byte
 	changeBatches             []ChangeBatch
+	replication               replication
 	testAfterSync             func()
 	testAfterCheckpointRename func()
 	testBeforeCommitSync      func() error
@@ -193,7 +199,11 @@ func (s *SingleFileStore) load() error {
 		if _, err := io.ReadFull(io.NewSectionReader(s.f, singleFileHeaderV1, 4), flags); err != nil {
 			return fmt.Errorf("storage: read single-file flags: %w", err)
 		}
-		if binary.BigEndian.Uint32(flags) != 0 {
+		switch binary.BigEndian.Uint32(flags) {
+		case 0:
+		case replicatedFlag:
+			s.replication.marked = true
+		default:
 			return fmt.Errorf("storage: unsupported single-file flags %d", binary.BigEndian.Uint32(flags))
 		}
 	default:
@@ -257,11 +267,23 @@ func (s *SingleFileStore) load() error {
 				return fmt.Errorf("storage: decode single-file change snapshot: %w", err)
 			}
 			s.changeBatches = batches
+		case singleReplicatedKind:
+			if !s.replication.marked {
+				return fmt.Errorf("storage: replicated change in a file without a cluster")
+			}
+			index, changes, err := decodeReplicated(frame.payload)
+			if err != nil {
+				return fmt.Errorf("storage: decode replicated change: %w", err)
+			}
+			if err := s.applyChanges(s.g, index, changes); err != nil {
+				return fmt.Errorf("storage: replay replicated change: %w", err)
+			}
 		default:
 			return fmt.Errorf("storage: unknown single-file frame kind %d", frame.kind)
 		}
 	}
 	s.g.Publish()
+	s.loadReplication()
 	if version == singleFileVersionV1 || version == singleFileVersionV2 {
 		if err := s.checkpointLocked(); err != nil {
 			return fmt.Errorf("storage: migrate single-file v%d to v%d: %w", version, singleFileVersion, err)
@@ -275,7 +297,7 @@ func (s *SingleFileStore) load() error {
 }
 
 func (s *SingleFileStore) initializeEmptyFile() error {
-	if _, err := s.f.WriteAt(singleFileHeader(), 0); err != nil {
+	if _, err := s.f.WriteAt(singleFileHeader(0), 0); err != nil {
 		return fmt.Errorf("storage: initialize single-file header: %w", err)
 	}
 	syncFile := s.f.Sync
@@ -310,10 +332,11 @@ type ChangeBatch struct {
 	Data []byte
 }
 
-func singleFileHeader() []byte {
+func singleFileHeader(flags uint32) []byte {
 	b := make([]byte, singleFileHeaderSize)
 	copy(b, singleFileMagic)
 	binary.BigEndian.PutUint32(b[8:], singleFileVersion)
+	binary.BigEndian.PutUint32(b[12:], flags)
 	return b
 }
 
@@ -522,9 +545,9 @@ func (s *SingleFileStore) Commit(ms []Mutation) error {
 	if len(ms) == 0 {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.commitLocked(ms)
+	return s.write(func() ([]change, error) {
+		return []change{s.encodeCommit(ms, nil)}, nil
+	}, func() error { return s.commitLockedWithChanges(ms, nil) })
 }
 
 // appendLocked writes a record behind the last confirmed one and confirms it.
@@ -585,8 +608,13 @@ func (s *SingleFileStore) truncateLocked() error {
 	return nil
 }
 
-func (s *SingleFileStore) commitLocked(ms []Mutation) error {
-	return s.commitLockedWithChanges(ms, nil)
+// encodeCommit returns the record of a commit, with the changes for readers of
+// the change data capture if there are any.
+func (s *SingleFileStore) encodeCommit(ms []Mutation, changes []byte) change {
+	if changes != nil {
+		return change{singleChangeCommitKind, s.lsn + 1, encodeChangeCommit(ms, changes)}
+	}
+	return change{singleMutationKind, s.lsn + 1, MarshalMutations(ms)}
 }
 
 func (s *SingleFileStore) commitLockedWithChanges(ms []Mutation, changes []byte) error {
@@ -595,17 +623,11 @@ func (s *SingleFileStore) commitLockedWithChanges(ms []Mutation, changes []byte)
 		return err
 	}
 	next.Publish()
-	payload := MarshalMutations(ms)
-	frameKind := singleMutationKind
-	if changes != nil {
-		payload = encodeChangeCommit(ms, changes)
-		frameKind = singleChangeCommitKind
+	record := s.encodeCommit(ms, changes)
+	if err := s.checkSize(record); err != nil {
+		return err
 	}
-	if int64(len(payload)) > s.maxMutationPayloadBytes {
-		return fmt.Errorf("storage: single-file transaction payload is %d bytes; maximum is %d", len(payload), s.maxMutationPayloadBytes)
-	}
-	frame := encodeSingleFrame(frameKind, s.lsn+1, payload)
-	if err := s.appendLocked(frame); err != nil {
+	if err := s.appendLocked(encodeSingleFrame(record.kind, record.lsn, record.payload)); err != nil {
 		return err
 	}
 	if s.testAfterSync != nil {
@@ -638,15 +660,23 @@ func (s *SingleFileStore) commitTx(base uint64, delta []Mutation, changes []byte
 	if len(delta) == 0 {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if changes != nil && s.changeCaptureModeLocked() == "OFF" {
-		return fmt.Errorf("storage: change capture is disabled")
+	check := func() error {
+		if changes != nil && s.changeCaptureModeLocked() == "OFF" {
+			return fmt.Errorf("storage: change capture is disabled")
+		}
+		if base != s.lsn {
+			return ErrStale // in a cluster another server was faster
+		}
+		return nil
 	}
-	if base != s.lsn {
-		return ErrConflict
-	}
-	return s.commitLockedWithChanges(delta, changes)
+	return s.write(func() ([]change, error) {
+		return []change{s.encodeCommit(delta, changes)}, check()
+	}, func() error {
+		if err := check(); err != nil {
+			return err
+		}
+		return s.commitLockedWithChanges(delta, changes)
+	})
 }
 
 // ChangeBatchesAfter returns durable change batches with transaction LSNs
@@ -698,26 +728,43 @@ func (s *SingleFileStore) SetChangeCaptureMode(mode string) error {
 	if mode != "OFF" && mode != "FULL" && mode != "DIFF" {
 		return fmt.Errorf("storage: change capture mode must be FULL, DIFF, or OFF")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	current := s.changeCaptureModeLocked()
-	if mode == current {
-		return nil
-	}
+	return s.write(func() ([]change, error) {
+		if mode == s.changeCaptureModeLocked() {
+			return nil, nil
+		}
+		config, err := s.changeCaptureConfig(mode)
+		if err != nil {
+			return nil, err
+		}
+		return []change{s.encodeMetadata(MetadataEntry{changeCaptureModeMetadata, config})}, nil
+	}, func() error {
+		if mode == s.changeCaptureModeLocked() {
+			return nil
+		}
+		config, err := s.changeCaptureConfig(mode)
+		if err != nil {
+			return err
+		}
+		if mode == "OFF" || s.changeCaptureModeLocked() == "OFF" {
+			s.changeBatches = nil
+		}
+		if err := s.putMetadataLocked(changeCaptureModeMetadata, config); err != nil {
+			return err
+		}
+		return s.checkpointLocked()
+	})
+}
+
+func (s *SingleFileStore) changeCaptureConfig(mode string) ([]byte, error) {
 	epoch := s.changeCaptureEpochLocked()
-	if mode == "OFF" || current == "OFF" {
-		s.changeBatches = nil
+	if mode == "OFF" || s.changeCaptureModeLocked() == "OFF" {
 		random := make([]byte, 16)
 		if _, err := rand.Read(random); err != nil {
-			return fmt.Errorf("storage: create change-capture epoch: %w", err)
+			return nil, fmt.Errorf("storage: create change-capture epoch: %w", err)
 		}
 		epoch = base64.RawURLEncoding.EncodeToString(random)
 	}
-	config := mode + "\x00" + epoch
-	if err := s.putMetadataLocked(changeCaptureModeMetadata, []byte(config)); err != nil {
-		return err
-	}
-	return s.checkpointLocked()
+	return []byte(mode + "\x00" + epoch), nil
 }
 
 // Metadata returns a copy of a named application metadata value.
@@ -734,9 +781,13 @@ func (s *SingleFileStore) PutMetadata(name string, value []byte) error {
 	if name == "" {
 		return fmt.Errorf("storage: metadata name cannot be empty")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.putMetadataLocked(name, value)
+	return s.write(func() ([]change, error) {
+		return []change{s.encodeMetadata(MetadataEntry{name, value})}, nil
+	}, func() error { return s.putMetadataLocked(name, value) })
+}
+
+func (s *SingleFileStore) encodeMetadata(entry MetadataEntry) change {
+	return change{singleMetadataKind, s.lsn, encodeSingleMetadata(entry.Name, entry.Value)}
 }
 
 func (s *SingleFileStore) putMetadataLocked(name string, value []byte) error {
@@ -757,9 +808,43 @@ func (s *SingleFileStore) Checkpoint() error {
 }
 
 func (s *SingleFileStore) checkpointLocked() error {
-	frame := encodeSingleFrame(singleSnapshotKind, s.lsn, MarshalBytes(s.g))
-	if int64(singleFileHeaderSize+len(frame)) > s.maxBytes {
-		return fmt.Errorf("storage: single-file checkpoint would be %d bytes; maximum is %d", singleFileHeaderSize+len(frame), s.maxBytes)
+	return s.installLocked(s.content().encode(s.flags()))
+}
+
+func (s *SingleFileStore) flags() uint32 {
+	if s.replication.marked {
+		return replicatedFlag
+	}
+	return 0
+}
+
+// fileContent is all that a file has at one moment.
+type fileContent struct {
+	lsn           uint64
+	graph         *graph.Graph
+	changeBatches []ChangeBatch
+	metadata      map[string][]byte
+}
+
+func (s *SingleFileStore) content() fileContent {
+	return fileContent{s.lsn, s.g, s.changeBatches, s.metadata}
+}
+
+func (c fileContent) encode(flags uint32) []byte {
+	data := append(singleFileHeader(flags), encodeSingleFrame(singleSnapshotKind, c.lsn, MarshalBytes(c.graph))...)
+	if len(c.changeBatches) > 0 {
+		data = append(data, encodeSingleFrame(singleChangeSnapshotKind, c.lsn, encodeChangeSnapshot(c.changeBatches))...)
+	}
+	for _, key := range slices.Sorted(maps.Keys(c.metadata)) {
+		data = append(data, encodeSingleFrame(singleMetadataKind, c.lsn, encodeSingleMetadata(key, c.metadata[key]))...)
+	}
+	return data
+}
+
+// installLocked replaces the file by another one.
+func (s *SingleFileStore) installLocked(data []byte) error {
+	if int64(len(data)) > s.maxBytes {
+		return fmt.Errorf("storage: single-file checkpoint would be %d bytes; maximum is %d", len(data), s.maxBytes)
 	}
 	tmpFile, tmp, err := createSingleFileStage(s.path)
 	if err != nil {
@@ -771,22 +856,6 @@ func (s *SingleFileStore) checkpointLocked() error {
 			_ = os.Remove(tmp)
 		}
 	}()
-	data := append(singleFileHeader(), frame...)
-	if len(s.changeBatches) > 0 {
-		data = append(data, encodeSingleFrame(singleChangeSnapshotKind, s.lsn, encodeChangeSnapshot(s.changeBatches))...)
-	}
-	keys := make([]string, 0, len(s.metadata))
-	for key := range s.metadata {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		data = append(data, encodeSingleFrame(singleMetadataKind, s.lsn, encodeSingleMetadata(key, s.metadata[key]))...)
-	}
-	if int64(len(data)) > s.maxBytes {
-		_ = tmpFile.Close()
-		return fmt.Errorf("storage: single-file checkpoint would be %d bytes; maximum is %d", len(data), s.maxBytes)
-	}
 	if s.testBeforeCheckpointWrite != nil {
 		if err := s.testBeforeCheckpointWrite(data); err != nil {
 			_ = tmpFile.Close()

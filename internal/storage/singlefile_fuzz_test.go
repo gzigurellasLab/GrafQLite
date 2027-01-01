@@ -9,8 +9,8 @@ import (
 const singleFileFuzzSmokeMaxInput = 64 << 10
 
 func FuzzSingleFileOpenNeverPanics(f *testing.F) {
-	f.Add(singleFileHeader())
-	f.Add(append(singleFileHeader(), []byte{singleMutationKind, 0, 0, 0, 0, 0, 0, 0, 1}...))
+	f.Add(singleFileHeader(0))
+	f.Add(append(singleFileHeader(0), []byte{singleMutationKind, 0, 0, 0, 0, 0, 0, 0, 1}...))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// Keep smoke cases small enough that one malformed input cannot exceed
 		// Go's per-execution fuzz timeout while still exercising headers,
