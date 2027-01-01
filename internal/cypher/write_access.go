@@ -7,6 +7,7 @@ import "github.com/gzigurellasLab/GrafQLite/internal/graph"
 // the type that the element has at that moment. The action is "CREATE",
 // "DELETE", "SET PROPERTY", "REMOVE PROPERTY", "SET LABEL" or "REMOVE LABEL",
 // and name is the property or the label, or empty for "CREATE" and "DELETE".
+// MERGE asks for "MERGE" if it has created an element that the user cannot see.
 // The procedures that only create a name ask for "CREATE NEW LABEL",
 // "CREATE NEW TYPE" or "CREATE NEW PROPERTY NAME" without an element.
 type WriteAccessFilter func(action, kind string, elements []string, name string) error
@@ -43,6 +44,26 @@ func checkCreate(p Params, kind string, elements []string, props map[string]any)
 		return err
 	}
 	return checkWriteAccess(p, "SET PROPERTY", kind, elements, propertyNames(props))
+}
+
+// checkMergeSees refuses an element that MERGE has created if the user cannot
+// see it: the same element may have existed before without a match, and each
+// further MERGE would create one more.
+func checkMergeSees(ctx *EvalCtx, g *graph.Graph, kind string, created any, elements []string, props map[string]any) error {
+	seen := true
+	var err error
+	if ctx.entityAccessFilter != nil {
+		seen, err = ctx.entityAccessFilter(kind, created, g)
+	}
+	for name := range props {
+		if seen && err == nil && ctx.entityPropertyAccessFilter != nil {
+			seen, err = ctx.entityPropertyAccessFilter(kind, created, name, g)
+		}
+	}
+	if err != nil || seen {
+		return err
+	}
+	return checkWriteAccess(ctx.params, "MERGE", kind, elements, []string{""})
 }
 
 // checkNodeDelete checks a node and, for DETACH, its relationships.

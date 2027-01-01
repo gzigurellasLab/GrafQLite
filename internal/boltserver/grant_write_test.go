@@ -158,7 +158,20 @@ func TestGrantsProtectWrittenElements(t *testing.T) {
 		{privileges{"GRANT WRITE ON GRAPH *", "DENY READ {k} ON GRAPH * NODES A"}, queries{
 			"MERGE (:A {k: 9})": false, "MERGE (:A {v: 77})": true, "MERGE (:B {k: 77})": true,
 		}},
-		{privileges{"GRANT WRITE ON GRAPH *", "DENY TRAVERSE ON GRAPH * NODES *"}, queries{"MERGE (:A)": false, "CREATE (:A)": true}},
+		{privileges{"GRANT WRITE ON GRAPH *", "DENY TRAVERSE ON GRAPH * NODES *"}, queries{
+			"MERGE (:A)": false, "CREATE (:A)": true, "UNWIND [] AS x MERGE (:A)": true, "MERGE (n:A) ON CREATE SET n.k = 1": false,
+		}},
+		{privileges{"GRANT WRITE ON GRAPH *", "DENY TRAVERSE ON GRAPH * FOR (n:A) WHERE n.k > 50"}, queries{
+			"MERGE (:A {k: 9})": true, "MERGE (:A {k: 40})": true, "MERGE (:A {k: 77})": false, "MERGE (:B {k: 77})": true,
+			"MATCH (b:B {k: 8}) MERGE (b)-[:R]->(:A {k: 77})": false, "MATCH (b:B {k: 8}) MERGE (b)-[:R]->(:A {k: 40})": true,
+		}},
+		{privileges{"GRANT WRITE ON GRAPH *", "DENY TRAVERSE ON GRAPH * RELATIONSHIPS R"}, queries{
+			"MATCH (a:A {k: 1}), (b:B {k: 1}) MERGE (a)-[:R]->(b)": false, "MATCH (a:A {k: 1}), (b:B {k: 1}) MERGE (a)-[:S]->(b)": true,
+			"MATCH (a:A {k: 1}), (b:B {k: 1}) CREATE (a)-[:R]->(b)": true,
+		}},
+		{privileges{"GRANT WRITE ON GRAPH *", "DENY READ {w} ON GRAPH * RELATIONSHIPS R"}, queries{
+			"MATCH (a:A {k: 1}), (b:B {k: 1}) MERGE (a)-[:R {w: 1}]->(b)": false, "MATCH (a:A {k: 1}), (b:B {k: 1}) MERGE (a)-[:R]->(b)": true,
+		}},
 	} {
 		database, err := db.Open(t.TempDir())
 		if err != nil {

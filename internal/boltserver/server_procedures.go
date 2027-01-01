@@ -111,6 +111,13 @@ func needsNoGraph(cs *connState, query *cypher.Query, params cypher.Params) bool
 	if err != nil || named && !strings.EqualFold(name, "system") || !named && !strings.EqualFold(cs.database, "system") {
 		return false
 	}
+	return readsNoGraph(query)
+}
+
+// readsNoGraph reports whether a query works without a graph: on the system
+// database, or with the given clauses too.
+func readsNoGraph(query *cypher.Query, clauses ...string) bool {
 	refused, _, _ := refusedOnSystem(query, query.CypherVersion)
+	refused = slices.DeleteFunc(refused, func(name string) bool { return slices.Contains(clauses, name) })
 	return len(refused) == 0 && cypher.SubqueryOnSystem(query) == nil
 }

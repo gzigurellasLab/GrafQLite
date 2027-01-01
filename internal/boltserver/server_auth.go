@@ -305,7 +305,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return s.authorizeUnionParts(cs, parsed, parts, params)
 		}
 	}
-	if !adminPrivilegeAuthorized && !(showAdminContinuation && len(queryPrivilegeRequirements(parsed, query, params)) == 0) {
+	if !adminPrivilegeAuthorized && !(showAdminContinuation && readsNoGraph(parsed, "WITH", "WHERE", "UNWIND")) {
 		database := strings.TrimSpace(cs.database)
 		if database == "" {
 			database = cypher.DefaultDatabaseName
@@ -339,29 +339,23 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	params[cypher.LoadCSVAuthorizerParam] = cypher.LoadCSVAuthorizer(func(source string) (cypher.LoadCSVAccess, error) {
 		return s.authorizeLoadCSVSource(cs, source)
 	})
-	decision, mayWrite := s.privilegeDecision(cs, parsed, query, params)
-	if !decision {
-		return fmt.Errorf("privilege denied for query")
+	graphName := strings.TrimSpace(cs.database)
+	if graphName == "" {
+		graphName = cypher.DefaultDatabaseName
 	}
-	if params != nil {
-		graphName := strings.TrimSpace(cs.database)
-		if graphName == "" {
-			graphName = cypher.DefaultDatabaseName
-		}
-		if useName, selected, err := cypher.ResolveUseDatabase(parsed, params); err == nil && selected {
-			graphName = useName
-		}
-		if s.manager != nil {
-			graphName = s.manager.CanonicalName(graphName)
-		}
-		if err := s.setAccessFilters(cs, graphName, params); err != nil {
-			return err
-		}
-		params[cypher.DatabaseNameVisibilityParam] = cypher.DatabaseNameVisibility(func(database string) bool {
-			return s.databaseNameVisibleTo(cs, database)
-		})
+	if useName, selected, err := cypher.ResolveUseDatabase(parsed, params); err == nil && selected {
+		graphName = useName
 	}
-	if queryHasWriteOutsideRoutedSubqueries(parsed) && !mayWrite && !isStandaloneServerManagementCall(parsed) && !needsNoGraph(cs, parsed, params) {
+	if s.manager != nil {
+		graphName = s.manager.CanonicalName(graphName)
+	}
+	if err := s.setAccessFilters(cs, graphName, params); err != nil {
+		return err
+	}
+	params[cypher.DatabaseNameVisibilityParam] = cypher.DatabaseNameVisibility(func(database string) bool {
+		return s.databaseNameVisibleTo(cs, database)
+	})
+	if queryHasWriteOutsideRoutedSubqueries(parsed) && !s.mayStartWrite(cs, graphName) && !isStandaloneServerManagementCall(parsed) && !needsNoGraph(cs, parsed, params) {
 		return errMayNotWrite
 	}
 	return nil
@@ -417,11 +411,7 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 			routedParams = cypher.Params{}
 		}
 		routedParams[cypher.ResolvedDatabaseParam] = database // the query has lost its USE
-		allowed, mayWrite := s.privilegeDecisionOn(cs, database, query, source, routedParams)
-		if !allowed {
-			return nil, fmt.Errorf("privilege denied for routed query")
-		}
-		if !mayWrite && cypher.HasWrite(query) {
+		if queryHasWriteOutsideRoutedSubqueries(query) && !s.mayStartWrite(cs, database) {
 			return nil, errMayNotWrite
 		}
 		if err := s.setAccessFilters(cs, database, routedParams); err != nil {
@@ -443,7 +433,7 @@ func queryHasWriteOutsideRoutedSubqueries(query *cypher.Query) bool {
 			case cypher.CreateClause, cypher.MergeClause, cypher.SetClause, cypher.RemoveClause, cypher.DeleteClause:
 				return true
 			case cypher.CallClause:
-				if cypher.ProcedureWritesGraph(value.Proc) {
+				if cypher.ProcedureWritesGraph(value.Proc) && !cypher.OnlyCreatesName(value.Proc) {
 					return true
 				}
 			case cypher.ForeachClause:
@@ -1354,50 +1344,6 @@ func graphTypeAdminPrivilegeRequirements(query string, needsNameManagement, need
 	default:
 		return []privilegeRequirement{makeReq("DROP CONSTRAINT")}
 	}
-}
-
-func (s *Server) privilegeDecision(cs *connState, q *cypher.Query, query string, params cypher.Params) (bool, bool) {
-	graphName := strings.TrimSpace(cs.database)
-	if graphName == "" {
-		graphName = cypher.DefaultDatabaseName
-	}
-	if useName, selected, err := cypher.ResolveUseDatabase(q, params); err == nil && selected {
-		graphName = useName
-		if s.manager != nil {
-			graphName = s.manager.CanonicalName(graphName)
-		}
-	}
-	return s.privilegeDecisionOn(cs, graphName, q, query, params)
-}
-
-// privilegeDecisionOn reports whether no privilege forbids the query on the
-// graph, and whether the user may write to it.
-func (s *Server) privilegeDecisionOn(cs *connState, graphName string, q *cypher.Query, query string, params cypher.Params) (allowed, mayWrite bool) {
-	if s.manager != nil && s.manager.IsRemoteAlias(graphName) {
-		return true, true // the remote server decides, for the user of the alias
-	}
-	covered, writes := true, false
-	for _, requirement := range queryPrivilegeRequirements(q, query, params) {
-		if requirement.isRead() && !requirement.ofMerge {
-			continue // the user does not see what is not readable, see accessRules
-		}
-		if requirement.Scope == "GRAPH" && !requirement.isRead() {
-			writes = true
-		}
-		if requirement.checkedWhenWritten() {
-			continue
-		}
-		granted, denied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, graphName, requirement)
-		if denied {
-			return false, false
-		}
-		covered = covered && granted
-	}
-	return true, covered && (!writes || s.mayWriteSomething(cs.roles, cs.principal, graphName))
-}
-
-func (r privilegeRequirement) isRead() bool {
-	return r.Scope == "GRAPH" && (r.Action == "TRAVERSE" || r.Action == "READ")
 }
 
 // anyDenied reports whether a privilege of the roles denies something.

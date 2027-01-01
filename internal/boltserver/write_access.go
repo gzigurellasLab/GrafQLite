@@ -67,6 +67,8 @@ func (a *writeAccess) decide(action, kind string, elements []string, name string
 			return a.mustHave(action, name)
 		}
 		return a.mayCreateName(action, name)
+	case "MERGE":
+		return a.refusal(action, kind, elements, name)
 	case "SET LABEL":
 		if err := a.mayCreateName(newLabel, name); err != nil {
 			return err
@@ -172,7 +174,7 @@ func (a *writeAccess) refusal(action, kind string, elements []string, name strin
 		element = "node without labels"
 	}
 	return a.notAllowed(map[string]string{
-		"CREATE": "Create ", "DELETE": "Delete ",
+		"CREATE": "Create ", "DELETE": "Delete ", "MERGE": "Merge ",
 		"SET PROPERTY": "Set property '" + name + "' on ", "REMOVE PROPERTY": "Remove property '" + name + "' from ",
 		"SET LABEL": "Set label '" + name + "' on ", "REMOVE LABEL": "Remove label '" + name + "' from ",
 	}[action] + element)
@@ -187,6 +189,12 @@ func describeUser(name string, roles []string) string {
 	shown := slices.DeleteFunc(slices.Clone(roles), isPublicRole)
 	slices.SortFunc(shown, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return "user '" + name + "' with roles [" + strings.Join(append([]string{"PUBLIC"}, shown...), ", ") + "]"
+}
+
+// mayStartWrite reports whether a query that writes may run on the graph. What
+// it writes on a remote one is checked there, for the user of the alias.
+func (s *Server) mayStartWrite(cs *connState, graphName string) bool {
+	return s.manager != nil && s.manager.IsRemoteAlias(graphName) || s.mayWriteSomething(cs.roles, cs.principal, graphName)
 }
 
 // mayWriteSomething reports whether the user has any privilege to write to the
@@ -206,13 +214,6 @@ func (s *Server) mayWriteSomething(roles []string, principal, graphName string) 
 // isWriteAction reports whether a privilege with this action allows a write.
 func isWriteAction(action string) bool {
 	return slices.ContainsFunc(writeActions, func(write string) bool { return privilegeActionCovers(action, write) })
-}
-
-// checkedWhenWritten reports whether the executor checks the requirement for
-// each element, see writeAccess.
-func (r privilegeRequirement) checkedWhenWritten() bool {
-	return r.Scope == "GRAPH" && isWriteAction(r.Action) ||
-		r.Scope == "DATABASE" && slices.Contains([]string{newLabel, newType, newPropertyName}, r.Action)
 }
 
 var errMayNotWrite = newStatementError(forbiddenCode, "write query requires writer role")

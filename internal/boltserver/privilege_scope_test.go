@@ -304,12 +304,6 @@ func TestProcedureYieldEntityOutputsRetainGraphPrivilegeKinds(t *testing.T) {
 	}
 	requester := &connState{principal: "alice", roles: []string{"procedure_writer"}, database: "neo4j"}
 	for _, test := range tests {
-		parsed, _ := cypher.Parse(test.query)
-		requirements := queryPrivilegeRequirements(parsed, test.query, nil)
-		_, explicit := server.privilegeDecision(requester, parsed, test.query, nil)
-		if !explicit {
-			t.Errorf("procedure output privileges are not all explicit for %q: %#v", test.query, requirements)
-		}
 		if err := server.authorizeQuery(requester, test.query); err != nil {
 			t.Errorf("procedure NODE/RELATIONSHIP output rejected with matching typed graph grant for %q: %v", test.query, err)
 		}
@@ -984,33 +978,6 @@ func TestInlinePatternPredicatesRequirePropertyReadPrivileges(t *testing.T) {
 		if !slices.Contains(quantifiedRequirements, want) {
 			t.Errorf("quantified inline predicate omitted property READ requirement %#v: %#v", want, quantifiedRequirements)
 		}
-	}
-}
-
-func TestWriteWithUnreadablePatternPropertyUsesRuntimeMask(t *testing.T) {
-	queryText := `MATCH (n:Person {runId: $runId}) SET n.status = 'updated' RETURN count(n)`
-	parsed, err := cypher.Parse(queryText)
-	if err != nil {
-		t.Fatalf("parse pattern property-map write: %v", err)
-	}
-	requirements := queryPrivilegeRequirements(parsed, queryText, cypher.Params{"runId": "test"})
-	want := []privilegeRequirement{
-		{Scope: "GRAPH", Action: "TRAVERSE", EntityKind: "NODE", Element: "Person"},
-		{Scope: "GRAPH", Action: "READ", EntityKind: "NODE", Element: "Person", Property: "runId"},
-		{Scope: "GRAPH", Action: "SET PROPERTY", EntityKind: "NODE", Element: "Person", Property: "status"},
-	}
-	for _, requirement := range want {
-		if !slices.Contains(requirements, requirement) {
-			t.Errorf("pattern-property write omitted requirement %#v: %#v", requirement, requirements)
-		}
-	}
-	server := &Server{rolePrivileges: map[string][]Privilege{"writer": {
-		{Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "TRAVERSE", EntityKind: "NODE", Elements: []string{"Person"}},
-		{Effect: "GRANT", Scope: "GRAPH", Graph: "neo4j", Action: "SET PROPERTY", EntityKind: "NODE", Elements: []string{"Person"}, Properties: []string{"status"}},
-	}}}
-	allowed, explicit := server.privilegeDecision(&connState{principal: "alice", roles: []string{"writer"}, database: "neo4j"}, parsed, queryText, cypher.Params{"runId": "test"})
-	if !allowed || !explicit {
-		t.Fatalf("write with a hidden pattern property = allowed:%v explicit:%v; want both true", allowed, explicit)
 	}
 }
 
