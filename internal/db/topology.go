@@ -714,17 +714,18 @@ func (m *Manager) CreateServerWithOptions(name string, options map[string]any) (
 	return m.createServer(name, options, true)
 }
 
-func (m *Manager) createServer(name string, options map[string]any, requireAddress bool) (string, error) {
+func (m *Manager) createServer(name string, options map[string]any, requireAddress bool) (id string, err error) {
+	defer describeRefusal(&err, "51N41")
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", fmt.Errorf("server name must not be empty")
+		return "", refused("Server name must not be empty")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if findManagedServer(m.topology, name) >= 0 {
-		return "", fmt.Errorf("server %q already exists", name)
+		return "", refused("Server '%s' already exists", name)
 	}
-	id, err := randomServerID()
+	id, err = randomServerID()
 	if err != nil {
 		return "", err
 	}
@@ -738,7 +739,7 @@ func (m *Manager) createServer(name string, options map[string]any, requireAddre
 		return "", err
 	}
 	if requireAddress && strings.TrimSpace(server.Address) == "" {
-		return "", fmt.Errorf("CREATE SERVER OPTIONS requires a non-empty address")
+		return "", refused("CREATE SERVER OPTIONS requires a non-empty address")
 	}
 	next.Servers = append(next.Servers, server)
 	if err := validateAllocations(next, m.namesLocked()); err != nil {
@@ -796,17 +797,18 @@ func (m *Manager) TopologyGraphConfig() (allocator string, primaries, secondarie
 	return m.topology.Allocator, m.topology.DefaultPrimariesCount, m.topology.DefaultSecondariesCount, m.defaultName, m.topology.AutoEnableFreeServers, m.topology.PropertyShardReplicas
 }
 
-func (m *Manager) EnableServer(selector string, options map[string]any) error {
+func (m *Manager) EnableServer(selector string, options map[string]any) (err error) {
+	defer describeRefusal(&err, "51N48", selector)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneTopology(m.topology)
 	index := findManagedServer(next, selector)
 	if index < 0 {
-		return fmt.Errorf("server %q does not exist", selector)
+		return refused("Server '%s' does not exist", selector)
 	}
 	state := next.Servers[index].State
 	if state != "Free" && state != "Enabled" && state != "Cordoned" {
-		return fmt.Errorf("server %q cannot be enabled from state %s", selector, state)
+		return refused("Server '%s' cannot be enabled from state %s", selector, state)
 	}
 	if state == "Enabled" && len(options) == 0 {
 		return nil
@@ -821,7 +823,8 @@ func (m *Manager) EnableServer(selector string, options map[string]any) error {
 	return m.saveTopologyLocked(next)
 }
 
-func (m *Manager) AlterServer(selector string, options map[string]any) error {
+func (m *Manager) AlterServer(selector string, options map[string]any) (err error) {
+	defer describeRefusal(&err, "51N46", selector)
 	m.replicaMu.Lock()
 	defer m.replicaMu.Unlock()
 	m.mu.Lock()
@@ -829,10 +832,10 @@ func (m *Manager) AlterServer(selector string, options map[string]any) error {
 	next := cloneTopology(m.topology)
 	index := findManagedServer(next, selector)
 	if index < 0 {
-		return fmt.Errorf("server %q does not exist", selector)
+		return refused("Server '%s' does not exist", selector)
 	}
 	if next.Servers[index].State != "Enabled" {
-		return fmt.Errorf("server %q is not enabled", selector)
+		return refused("Server '%s' is not enabled", selector)
 	}
 	// Neo4j's ALTER SERVER ... SET OPTIONS replaces the previous option set;
 	// omitted placement options return to their defaults. Keep connection
@@ -862,7 +865,7 @@ func (m *Manager) AlterServer(selector string, options map[string]any) error {
 		if m.topology.Allocations[database] == changed.ID && !allocationEligible(changed, database) {
 			target, ok := selectAlterPrimaryTarget(next, database, changed.ID)
 			if !ok {
-				return fmt.Errorf("cannot alter server %q: no eligible primary host for database %q", changed.Name, database)
+				return refused("No eligible primary host for database '%s'", database)
 			}
 			moves = append(moves, placementMove{database: database, source: m.topology.Servers[findManagedServer(m.topology, changed.ID)], target: target})
 		}
@@ -871,7 +874,7 @@ func (m *Manager) AlterServer(selector string, options map[string]any) error {
 		}
 		target, ok := selectAlterReplicaTarget(next, database, changed.ID)
 		if !ok {
-			return fmt.Errorf("cannot alter server %q: no eligible secondary host for database %q", changed.Name, database)
+			return refused("No eligible secondary host for database '%s'", database)
 		}
 		moves = append(moves, placementMove{database: database, source: m.topology.Servers[findManagedServer(m.topology, changed.ID)], target: target, replica: true})
 	}
@@ -890,7 +893,7 @@ func (m *Manager) AlterServer(selector string, options map[string]any) error {
 	}
 	currentIndex := findManagedServer(current, changed.ID)
 	if currentIndex < 0 {
-		return fmt.Errorf("server %q disappeared while applying altered options", changed.Name)
+		return refused("Server '%s' disappeared while applying altered options", changed.Name)
 	}
 	current.Servers[currentIndex] = changed
 	if err := validateAllocations(current, m.namesLocked()); err != nil {
@@ -949,7 +952,7 @@ func applyServerOptions(server *ManagedServer, options map[string]any) error {
 		return false
 	}
 	if optionSpecified("allowedDatabases") && optionSpecified("deniedDatabases") {
-		return fmt.Errorf("server options allowedDatabases and deniedDatabases are mutually exclusive")
+		return refused("Server options allowedDatabases and deniedDatabases are mutually exclusive")
 	}
 	if server.ModeConstraint == "" {
 		server.ModeConstraint = "NONE"
@@ -962,11 +965,11 @@ func applyServerOptions(server *ManagedServer, options map[string]any) error {
 		case "modeconstraint":
 			mode, ok := value.(string)
 			if !ok {
-				return fmt.Errorf("server modeConstraint must be a string")
+				return refused("Server modeConstraint must be a string")
 			}
 			mode = strings.ToUpper(mode)
 			if mode != "NONE" && mode != "PRIMARY" && mode != "SECONDARY" {
-				return fmt.Errorf("invalid server modeConstraint %q", mode)
+				return refused("Invalid server modeConstraint '%s'", mode)
 			}
 			server.ModeConstraint = mode
 		case "tags":
@@ -976,10 +979,10 @@ func applyServerOptions(server *ManagedServer, options map[string]any) error {
 			}
 			for i, tag := range tags {
 				if strings.Contains(tag, ",") {
-					return fmt.Errorf("server tag %q must not contain a comma", tag)
+					return refused(`Server tag "%s" is invalid, due to the inclusion of ","`, tag)
 				}
 				if i > 0 && tags[i-1] == tag {
-					return fmt.Errorf("server tags must not contain duplicates: %q", tag)
+					return refused("Server tags must not contain duplicates: '%s'", tag)
 				}
 			}
 			server.Tags = tags
@@ -1004,37 +1007,37 @@ func applyServerOptions(server *ManagedServer, options map[string]any) error {
 		case "address":
 			address, ok := value.(string)
 			if !ok {
-				return fmt.Errorf("server address must be a string")
+				return refused("Server address must be a string")
 			}
 			server.Address = address
 		case "username":
 			username, ok := value.(string)
 			if !ok {
-				return fmt.Errorf("server username must be a string")
+				return refused("Server username must be a string")
 			}
 			server.Username = username
 		case "password":
 			password, ok := value.(string)
 			if !ok {
-				return fmt.Errorf("server password must be a string")
+				return refused("Server password must be a string")
 			}
 			server.Password = []byte(password)
 			server.PasswordCiphertext = ""
 		case "driver":
 			driver, ok := value.(map[string]any)
 			if !ok {
-				return fmt.Errorf("server driver must be a map")
+				return refused("Server driver must be a map")
 			}
 			server.Driver = cloneTopologyValue(driver).(map[string]any)
 		default:
-			return fmt.Errorf("unsupported server option %q", key)
+			return refused("Unsupported server option '%s'", key)
 		}
 		if strings.ToLower(key) != "username" && strings.ToLower(key) != "password" {
 			server.Options[key] = cloneTopologyValue(value)
 		}
 	}
 	if len(server.AllowedDatabases) > 0 && len(server.DeniedDatabases) > 0 {
-		return fmt.Errorf("server options allowedDatabases and deniedDatabases are mutually exclusive")
+		return refused("Server options allowedDatabases and deniedDatabases are mutually exclusive")
 	}
 	if server.Driver != nil {
 		address := strings.TrimSpace(server.Address)
@@ -1043,7 +1046,7 @@ func applyServerOptions(server *ManagedServer, options map[string]any) error {
 		}
 		driver, err := validateRemoteDriver(address, server.Driver)
 		if err != nil {
-			return fmt.Errorf("server driver options: %w", err)
+			return refused("Server driver options: %v", err)
 		}
 		server.Driver = driver
 	}
@@ -1072,13 +1075,13 @@ func cloneTopologyValue(value any) any {
 func stringList(value any, field string) ([]string, error) {
 	values, ok := value.([]any)
 	if !ok {
-		return nil, fmt.Errorf("server option %s must be a list of strings", field)
+		return nil, refused("Server option %s must be a list of strings", field)
 	}
 	result := make([]string, len(values))
 	for i, item := range values {
 		name, ok := item.(string)
 		if !ok {
-			return nil, fmt.Errorf("server option %s must contain only strings", field)
+			return nil, refused("Server option %s must contain only strings", field)
 		}
 		result[i] = name
 	}
@@ -1089,12 +1092,12 @@ func stringList(value any, field string) ([]string, error) {
 func validateDatabaseNamePatterns(values []string, option string) error {
 	for _, pattern := range values {
 		if len(pattern) == 0 || len(pattern) > 63 {
-			return fmt.Errorf("server option %s pattern %q must contain 1 to 63 characters", option, pattern)
+			return refused("Server option %s pattern '%s' must contain 1 to 63 characters", option, pattern)
 		}
 		for _, char := range pattern {
 			if !((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
 				(char >= '0' && char <= '9') || char == '.' || char == '-' || char == '*' || char == '?') {
-				return fmt.Errorf("server option %s contains invalid database-name pattern %q", option, pattern)
+				return refused("Server option %s contains invalid database-name pattern '%s'", option, pattern)
 			}
 		}
 	}
@@ -1123,48 +1126,50 @@ func databaseNamePatternMatches(pattern, database string) bool {
 	return previous[len(databaseRunes)]
 }
 
-func (m *Manager) RenameServer(selector, newName string) error {
+func (m *Manager) RenameServer(selector, newName string) (err error) {
+	defer describeRefusal(&err, "51N47", selector)
 	newName = strings.TrimSpace(newName)
 	if newName == "" {
-		return fmt.Errorf("server name must not be empty")
+		return refused("Server name must not be empty")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneTopology(m.topology)
 	index := findManagedServer(next, selector)
 	if index < 0 {
-		return fmt.Errorf("server %q does not exist", selector)
+		return refused("Server '%s' does not exist", selector)
 	}
 	if next.Servers[index].State != "Enabled" {
-		return fmt.Errorf("server %q is not enabled", selector)
+		return refused("Server '%s' is not enabled", selector)
 	}
 	if conflict := findManagedServer(next, newName); conflict >= 0 && conflict != index {
-		return fmt.Errorf("server %q already exists", newName)
+		return refused("Server '%s' already exists", newName)
 	}
 	next.Servers[index].Name = newName
 	return m.saveTopologyLocked(next)
 }
 
-func (m *Manager) DropServer(selector string) error {
+func (m *Manager) DropServer(selector string) (err error) {
+	defer describeRefusal(&err, "51N44", selector)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneTopology(m.topology)
 	index := findManagedServer(next, selector)
 	if index < 0 {
-		return fmt.Errorf("server %q does not exist", selector)
+		return refused("Server '%s' does not exist", selector)
 	}
 	server := &next.Servers[index]
 	if server.Local {
-		return fmt.Errorf("cannot drop the local server")
+		return refused("The local server cannot be dropped")
 	}
 	if len(serverHosting(next, server.ID)) > 0 {
-		return fmt.Errorf("server %q still hosts databases", selector)
+		return refused("Server '%s' still hosts databases", selector)
 	}
 	if len(serverReplicaHosting(next, server.ID)) > 0 {
-		return fmt.Errorf("server %q still hosts secondary replicas", selector)
+		return refused("Server '%s' still hosts secondary replicas", selector)
 	}
 	if server.State != "Free" && server.State != "Deallocated" && server.State != "Dropped" {
-		return fmt.Errorf("server %q must be deallocated before it can be dropped", selector)
+		return refused("Server '%s' must be deallocated before it can be dropped", selector)
 	}
 	server.State = "Dropped"
 	return m.saveTopologyLocked(next)
@@ -1347,19 +1352,20 @@ func validateAllocations(catalog topologyCatalog, databases []string) error {
 
 // CordonServer prevents new allocations to a server while preserving existing
 // database placements. ENABLE SERVER transitions it back to Enabled.
-func (m *Manager) CordonServer(selector string) error {
+func (m *Manager) CordonServer(selector string) (err error) {
+	defer describeRefusal(&err, "51N45", selector)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneTopology(m.topology)
 	index := findManagedServer(next, selector)
 	if index < 0 {
-		return fmt.Errorf("server %q does not exist", selector)
+		return refused("Server '%s' does not exist", selector)
 	}
 	if next.Servers[index].State == "Cordoned" {
 		return nil
 	}
 	if next.Servers[index].State != "Enabled" {
-		return fmt.Errorf("server %q cannot be cordoned from state %s", selector, next.Servers[index].State)
+		return refused("Server '%s' cannot be cordoned from state %s", selector, next.Servers[index].State)
 	}
 	next.Servers[index].State = "Cordoned"
 	if err := validateAllocations(next, m.namesLocked()); err != nil {
@@ -1370,20 +1376,21 @@ func (m *Manager) CordonServer(selector string) error {
 
 // UncordonServer returns a cordoned server to the enabled state without
 // changing its existing database placements or placement options.
-func (m *Manager) UncordonServer(selector string) error {
+func (m *Manager) UncordonServer(selector string) (err error) {
+	defer describeRefusal(&err, "51N41")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneTopology(m.topology)
 	index := findManagedServer(next, selector)
 	if index < 0 {
-		return fmt.Errorf("server %q does not exist", selector)
+		return refused("Server '%s' does not exist", selector)
 	}
 	state := next.Servers[index].State
 	if state == "Enabled" {
 		return nil
 	}
 	if state != "Cordoned" {
-		return fmt.Errorf("server %q cannot be uncordoned from state %s", selector, state)
+		return refused("Server '%s' cannot be uncordoned from state %s", selector, state)
 	}
 	next.Servers[index].State = "Enabled"
 	if err := validateAllocations(next, m.namesLocked()); err != nil {
@@ -1963,7 +1970,8 @@ func (m *Manager) ReallocateDatabase(database string, dryRun bool) (*cypher.Resu
 	return m.reallocateDatabases(1, database, dryRun)
 }
 
-func (m *Manager) reallocateDatabases(maxMoves int, onlyDatabase string, dryRun bool) (*cypher.Result, error) {
+func (m *Manager) reallocateDatabases(maxMoves int, onlyDatabase string, dryRun bool) (_ *cypher.Result, err error) {
+	defer describeRefusal(&err, "51N54")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneTopology(m.topology)
@@ -1989,7 +1997,7 @@ func (m *Manager) reallocateDatabases(maxMoves int, onlyDatabase string, dryRun 
 		}
 	}
 	if len(databases) > 0 && len(servers) == 0 {
-		return nil, fmt.Errorf("no enabled server can host databases")
+		return nil, refused("No enabled server can host databases")
 	}
 	sort.Slice(servers, func(i, j int) bool { return servers[i].ID < servers[j].ID })
 	capacity := make(map[string]int, len(servers))
@@ -2016,7 +2024,7 @@ func (m *Manager) reallocateDatabases(maxMoves int, onlyDatabase string, dryRun 
 			}
 		}
 		if best < 0 {
-			return nil, fmt.Errorf("no enabled server is eligible to host database %q", database)
+			return nil, refused("No enabled server is eligible to host database '%s'", database)
 		}
 		target := servers[best]
 		loads[target.ID]++
@@ -2054,7 +2062,8 @@ func (m *Manager) reallocateDatabases(maxMoves int, onlyDatabase string, dryRun 
 
 // DeallocateServers moves databases away from the named servers and marks
 // those servers deallocating, then deallocated when no placements remain.
-func (m *Manager) DeallocateServers(selectors []string, dryRun bool) (*cypher.Result, error) {
+func (m *Manager) DeallocateServers(selectors []string, dryRun bool) (result *cypher.Result, err error) {
+	defer describeRefusal(&err, "51N43", selectors...)
 	m.replicaMu.Lock()
 	defer m.replicaMu.Unlock()
 	m.mu.Lock()
@@ -2064,7 +2073,7 @@ func (m *Manager) DeallocateServers(selectors []string, dryRun bool) (*cypher.Re
 	if err != nil {
 		return nil, err
 	}
-	result := &cypher.Result{Columns: []string{"database", "fromServerName", "fromServerId", "toServerName", "toServerId", "mode"}}
+	result = &cypher.Result{Columns: []string{"database", "fromServerName", "fromServerId", "toServerName", "toServerId", "mode"}}
 	for _, sourceID := range sourceIDs {
 		sourceIndex := findManagedServer(next, sourceID)
 		for _, database := range serverHosting(next, sourceID) {
@@ -2079,11 +2088,7 @@ func (m *Manager) DeallocateServers(selectors []string, dryRun bool) (*cypher.Re
 					blockedDatabases = append(blockedDatabases, serverHosting(next, selectedServerID)...)
 				}
 				blockedDatabases = uniqueTopologyStrings(blockedDatabases)
-				quotedServerIDs := make([]string, len(sourceIDs))
-				for index, selectedServerID := range sourceIDs {
-					quotedServerIDs[index] = fmt.Sprintf("'%s'", selectedServerID)
-				}
-				return nil, fmt.Errorf("Could not deallocate server(s) %s. Can't move databases with only one primary: [%s].", strings.Join(quotedServerIDs, ", "), strings.Join(blockedDatabases, ","))
+				return nil, refused("Can't move databases with only one primary: [%s]", strings.Join(blockedDatabases, ","))
 			}
 			row := []any{database, next.Servers[sourceIndex].Name, sourceID, target.Name, target.ID, "primary"}
 			result.Rows = append(result.Rows, row)
@@ -2109,7 +2114,7 @@ func (m *Manager) DeallocateServers(selectors []string, dryRun bool) (*cypher.Re
 				}
 			}
 			if best < 0 {
-				return nil, fmt.Errorf("cannot deallocate server %q: no eligible target for secondary replica of database %q", next.Servers[sourceIndex].Name, database)
+				return nil, refused("No eligible target for secondary replica of database '%s'", database)
 			}
 			target := next.Servers[best]
 			row := []any{database, next.Servers[sourceIndex].Name, sourceID, target.Name, target.ID, "secondary"}
@@ -2138,7 +2143,7 @@ func deallocationServerIDs(catalog topologyCatalog, selectors []string) ([]strin
 	for _, selector := range selectors {
 		index := findManagedServer(catalog, selector)
 		if index < 0 {
-			return nil, fmt.Errorf("server %q does not exist", selector)
+			return nil, refused("Server '%s' does not exist", selector)
 		}
 		ids = append(ids, catalog.Servers[index].ID)
 	}
