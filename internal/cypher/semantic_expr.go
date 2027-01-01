@@ -108,16 +108,27 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkStaticType(s, v.In, source); err != nil {
 			return err
 		}
+		if actual := inferStaticCypherType(s, v.In); source == "MAP" && (actual == "NODE" || actual == "RELATIONSHIP") {
+			return s.typeMismatch(v.In, roleOf(v.In), []string{source}, actual)
+		}
 		sub := childSemScope(s)
 		sub.vars = cloneVars(s.vars)
 		if v.KeyVar != "" {
-			sub.vars[v.KeyVar] = semVar{kind: "value"}
+			sub.vars[v.KeyVar] = semVar{kind: "value", cypherType: "STRING"}
+			sub.vars[v.ValueVar] = semVar{kind: "value"}
+		} else {
+			sub.vars[v.ValueVar] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.In)}
 		}
-		sub.vars[v.ValueVar] = semVar{kind: "value"}
 		if err := checkExpr(sub, v.Where); err != nil {
 			return err
 		}
+		if err := checkBoolean(sub, v.Where); err != nil {
+			return err
+		}
 		if err := checkExpr(sub, v.Key); err != nil {
+			return err
+		}
+		if err := checkStaticType(sub, v.Key, "STRING"); err != nil {
 			return err
 		}
 		return checkExpr(sub, v.Value)

@@ -194,7 +194,7 @@ func evalMapComp(r row, c *EvalCtx, mc MapCompExpr) (any, error) {
 	} else {
 		values, ok := source.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("cypher: IN operand of map comprehension is not a map: %s", describe(source))
+			return nil, notMap(source)
 		}
 		keys := make([]string, 0, len(values))
 		for key := range values {
@@ -235,7 +235,7 @@ func evalMapComp(r row, c *EvalCtx, mc MapCompExpr) (any, error) {
 		}
 		name, ok := key.(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: map comprehension key must be a STRING, got %s", describe(key))
+			return nil, wrongValueType(key, "STRING", "Expected %s to be a String, but it was a `%s`", ValueText(key), classOf(key))
 		}
 		value, err := evalStored(sub, c, mc.Value)
 		if err != nil {
