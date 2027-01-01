@@ -31,6 +31,8 @@ const (
 	// ClusterPolicySettings is how the names of the settings begin that encrypt
 	// the connections between the servers of a cluster.
 	ClusterPolicySettings = "dbms.ssl.policy.cluster."
+	// KubernetesSettings is how the names of the settings for Kubernetes begin.
+	KubernetesSettings = "dbms.kubernetes."
 )
 
 var (
@@ -53,11 +55,14 @@ var (
 	}}
 )
 
+// serviceAccount is where Kubernetes puts files for the programs in a pod.
+const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount/"
+
 var clusterSettings = []setting{
 	{name: ClusterEndpointsSetting, valid: socketAddresses, used: true,
 		description: "The cluster addresses of the servers of a cluster, separated by commas. With it, serve-root is one of them."},
-	{name: ClusterResolverSetting, value: "LIST", valid: oneOf("LIST", "DNS", "SRV"), used: true,
-		description: "What " + ClusterEndpointsSetting + " has: the addresses themselves (LIST), names with the addresses of all servers (DNS), or a name with SRV records (SRV)."},
+	{name: ClusterResolverSetting, value: "LIST", valid: oneOf("LIST", "DNS", "SRV", "K8S"), used: true,
+		description: "What " + ClusterEndpointsSetting + " has: the addresses themselves (LIST), names with the addresses of all servers (DNS), or a name with SRV records (SRV). With K8S, the servers are the services of Kubernetes that " + KubernetesSettings + "* describes."},
 	{name: ClusterMinimumSetting, value: "3", valid: anInteger("1", 1), used: true,
 		description: "The number of servers that it takes to start a new cluster."},
 	{name: ClusterSystemModeSetting, value: "PRIMARY", valid: oneOf("PRIMARY", "SECONDARY"), used: true,
@@ -100,6 +105,20 @@ var clusterSettings = []setting{
 		description: "The versions of TLS that the server uses."},
 	{name: ClusterPolicySettings + "ciphers", valid: someTexts, used: true,
 		description: "The cipher suites for TLSv1.2. Without a value, and for TLSv1.3, all safe ones."},
+	{name: KubernetesSettings + "address", value: "kubernetes.default.svc:443", valid: aSocketAddress, used: true,
+		description: "The address of the API of Kubernetes."},
+	{name: KubernetesSettings + "ca_crt", value: serviceAccount + "ca.crt", valid: aPath, used: true,
+		description: "The file with the certificate of the authority of the API of Kubernetes."},
+	{name: KubernetesSettings + "token", value: serviceAccount + "token", valid: aPath, used: true,
+		description: "The file with the token for the API of Kubernetes. Its account needs the permission to list services."},
+	{name: KubernetesSettings + "namespace", value: serviceAccount + "namespace", valid: aPath, used: true,
+		description: "The file with the namespace of the services."},
+	{name: KubernetesSettings + "cluster_domain", value: "cluster.local", valid: aText, used: true,
+		description: "The domain in the names of services."},
+	{name: KubernetesSettings + "label_selector", valid: aText, used: true,
+		description: "The labels that the services of the servers have, such as app=grafqlite."},
+	{name: KubernetesSettings + "discovery.service_port_name", value: "transaction", valid: aText, used: true,
+		description: "The name of the cluster port in the services."},
 	{name: InitialPrimariesSetting, value: "1", valid: anIntegerBetween(1, 11), used: true,
 		description: "The number of primaries, in a new cluster, of a database whose creation does not say it."},
 	{name: InitialSecondariesSetting, value: "0", valid: anIntegerBetween(0, 20), used: true,
