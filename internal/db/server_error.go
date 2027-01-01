@@ -55,3 +55,21 @@ func describeRefusal(err *error, status string, servers ...string) {
 	described.Cause = cause
 	*err = NewCommandError(argumentError, fmt.Sprintf("Could not %s %s. %s", serverOperations[status], list, text), described)
 }
+
+// CheckServer returns the error of a command about a server that does not
+// exist, or that has wrong options.
+func (m *Manager) CheckServer(verb, selector string, options map[string]any) (err error) {
+	for status, operation := range serverOperations {
+		if operation == strings.ToLower(verb)+" server" {
+			defer describeRefusal(&err, status, selector)
+		}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	next := cloneTopology(m.topology)
+	index := findManagedServer(next, selector)
+	if index < 0 {
+		return refused("Server '%s' does not exist", selector)
+	}
+	return applyServerOptions(&next.Servers[index], options)
+}

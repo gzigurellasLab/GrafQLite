@@ -15,25 +15,43 @@ func serverCommandRequirement(command *cypher.ServerCommand) privilegeRequiremen
 	return privilegeRequirement{Scope: "DBMS", Action: command.Verb + object}
 }
 
+// serverCommand is a command with the values of its parameters.
+type serverCommand struct {
+	*cypher.ServerCommand
+	names            []string
+	address, newName string
+	options          map[string]any
+}
+
+func resolveServerCommand(command *cypher.ServerCommand, params cypher.Params) (resolved serverCommand, err error) {
+	resolved = serverCommand{ServerCommand: command, names: make([]string, len(command.Names))}
+	for i, name := range command.Names {
+		if resolved.names[i], err = name.Value(params); err != nil {
+			return resolved, err
+		}
+	}
+	if resolved.options, err = command.Options(params); err == nil {
+		resolved.options, err = readServerOptions(resolved.options)
+	}
+	if err == nil && command.Address != nil {
+		resolved.address, err = command.Address.Value(params)
+	}
+	if err == nil && command.Verb == "RENAME" {
+		resolved.newName, err = command.NewName.Value(params)
+	}
+	return resolved, err
+}
+
 // changeServers executes a command about servers, or about the databases on them.
-func (s *Server) changeServers(command *cypher.ServerCommand, params cypher.Params) (*cypher.Result, error) {
+func (s *Server) changeServers(unresolved *cypher.ServerCommand, params cypher.Params) (*cypher.Result, error) {
 	if s.manager == nil {
 		return nil, errNoCatalog
 	}
-	names := make([]string, len(command.Names))
-	for i, name := range command.Names {
-		var err error
-		if names[i], err = name.Value(params); err != nil {
-			return nil, err
-		}
-	}
-	options, err := command.Options(params)
-	if err == nil {
-		options, err = readServerOptions(options)
-	}
+	command, err := resolveServerCommand(unresolved, params)
 	if err != nil {
 		return nil, err
 	}
+	names, options := command.names, command.options
 	switch command.Verb {
 	case "REALLOCATE":
 		return s.manager.ReallocateDatabases(command.DryRun)
@@ -44,22 +62,13 @@ func (s *Server) changeServers(command *cypher.ServerCommand, params cypher.Para
 			_, err = s.manager.CreateServerWithOptions(names[0], options)
 			break
 		}
-		address := ""
-		if command.Address != nil {
-			if address, err = command.Address.Value(params); err != nil {
-				return nil, err
-			}
-		}
-		_, err = s.manager.CreateServer(names[0], address)
+		_, err = s.manager.CreateServer(names[0], command.address)
 	case "ENABLE":
 		err = s.manager.EnableServer(names[0], options)
 	case "ALTER":
 		err = s.manager.AlterServer(names[0], options)
 	case "RENAME":
-		var newName string
-		if newName, err = command.NewName.Value(params); err == nil {
-			err = s.manager.RenameServer(names[0], newName)
-		}
+		err = s.manager.RenameServer(names[0], command.newName)
 	case "DROP":
 		err = s.manager.DropServer(names[0])
 	}
