@@ -171,34 +171,57 @@ func (s *Server) openRelay(cs *connState, address string) error {
 		old.close()
 		cs.relay = nil
 	}
-	conn, err := net.DialTimeout("tcp", address, s.relays.timeout)
+	opened, err := s.relays.dial(address)
 	if err != nil {
 		return err
 	}
-	_ = conn.SetDeadline(s.relays.deadline())
-	if s.relays.tls != nil {
-		config := s.relays.tls.Clone()
-		config.ServerName, _, _ = net.SplitHostPort(address)
-		secured := tls.Client(conn, config)
-		if err := secured.Handshake(); err != nil {
-			_ = conn.Close()
-			return err
-		}
-		conn = secured
+	if err = opened.agree(cs.version); err == nil {
+		err = opened.login(cs)
 	}
-	opened := &relay{address: address, conn: conn, r: bufio.NewReaderSize(conn, 64*1024), w: bufio.NewWriterSize(conn, 64*1024)}
-	if err := opened.login(cs); err != nil {
+	if err != nil {
 		opened.close()
 		return err
 	}
-	_ = conn.SetDeadline(time.Time{})
+	_ = opened.conn.SetDeadline(time.Time{})
 	cs.relay = opened
 	return nil
 }
 
-// login begins a session of the client on the other server.
-func (r *relay) login(cs *connState) error {
-	request := append(handshakeMagic[:len(handshakeMagic):len(handshakeMagic)], 0, 0, cs.version.minor, cs.version.major)
+func (d *relayDialer) dial(address string) (*relay, error) {
+	conn, err := net.DialTimeout("tcp", address, d.timeout)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetDeadline(d.deadline())
+	if d.tls != nil {
+		config := d.tls.Clone()
+		config.ServerName, _, _ = net.SplitHostPort(address)
+		secured := tls.Client(conn, config)
+		if err := secured.Handshake(); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		conn = secured
+	}
+	return &relay{address: address, conn: conn, r: bufio.NewReaderSize(conn, 64*1024), w: bufio.NewWriterSize(conn, 64*1024)}, nil
+}
+
+// checkRelay finds out whether another server takes transactions.
+func (s *Server) checkRelay(address string) error {
+	if s.relays == nil {
+		return errors.New("this server does not pass transactions")
+	}
+	opened, err := s.relays.dial(address)
+	if err != nil {
+		return err
+	}
+	defer opened.close()
+	return opened.agree(boltVersion{5, 4})
+}
+
+// agree asks the other server for a version of the protocol.
+func (r *relay) agree(wanted boltVersion) error {
+	request := append(handshakeMagic[:len(handshakeMagic):len(handshakeMagic)], 0, 0, wanted.minor, wanted.major)
 	if _, err := r.conn.Write(append(request, make([]byte, 12)...)); err != nil {
 		return err
 	}
@@ -210,9 +233,14 @@ func (r *relay) login(cs *connState) error {
 		}
 		version[i] = one
 	}
-	if version != [4]byte{0, 0, cs.version.minor, cs.version.major} {
+	if version != [4]byte{0, 0, wanted.minor, wanted.major} {
 		return errors.New("the other server does not have this version of the protocol")
 	}
+	return nil
+}
+
+// login begins a session of the client on the other server.
+func (r *relay) login(cs *connState) error {
 	roles := make([]any, len(cs.authRoles))
 	for i, role := range cs.authRoles {
 		roles[i] = role

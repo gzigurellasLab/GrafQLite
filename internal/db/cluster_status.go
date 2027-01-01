@@ -33,6 +33,10 @@ type ClusterView interface {
 	Confirm(id string, timeout time.Duration) (confirmed bool, members map[string]MemberStatus)
 	// PauseCopy stops and continues the changes of a secondary on this server.
 	PauseCopy(id string, pause bool) error
+	// CheckConnection tries a port of another server, and Connections returns
+	// what is connected now.
+	CheckConnection(server ManagedServer, port ClusterPort) error
+	Connections() []ClusterConnection
 	// ReadSeed reads an archive in the seeds directory of a server, or the
 	// newest one of a database if the file has no name.
 	ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error)
