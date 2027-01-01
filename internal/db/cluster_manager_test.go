@@ -130,3 +130,49 @@ func TestManagerShowsCopies(t *testing.T) {
 		t.Errorf("the removed copy still has %s nodes", got)
 	}
 }
+
+// copiesView has the states of the copies on the live servers.
+type copiesView struct {
+	ClusterView
+	copies map[string]CopyState
+}
+
+func (v copiesView) Live(server string) bool { _, live := v.copies[server]; return live }
+
+func (v copiesView) Copy(server, _ string) (CopyState, bool) {
+	state, live := v.copies[server]
+	return state, live
+}
+
+func (v copiesView) HasFiles(server, _ string) bool { return v.Live(server) }
+
+// A copy that has the data is not a primary before the others count its vote.
+// Until then, the database cannot lose a server.
+func TestPrimaryWithoutAVote(t *testing.T) {
+	_, m := clusterManagers(t, 1)
+	m[0].mu.Lock()
+	next := cloneTopology(m[0].topology)
+	next.Servers = []ManagedServer{{ID: "a"}, {ID: "b"}}
+	next.Databases["movies"] = &ClusterDatabase{ID: "m1", Members: []ClusterMember{{Number: 1, Server: "a", Primary: true}, {Number: 2, Server: "b", Primary: true}}}
+	if err := m[0].saveTopologyLocked(next); err != nil {
+		t.Fatal(err)
+	}
+	m[0].mu.Unlock()
+	for _, votes := range []bool{false, true} {
+		m[0].SetClusterView(copiesView{copies: map[string]CopyState{"a": {Online: true, Votes: true, Leads: true}, "b": {Online: true, Votes: votes}}})
+		progress := m[0].ClusterProgress("m1")
+		if !progress[0].Done || progress[1].Done != votes {
+			t.Errorf("vote %v: the progress is %v", votes, progress)
+		}
+		m[0].mu.Lock()
+		statuses := m[0].clusterStatusesLocked(DatabaseStatus{Name: "movies", CurrentStatus: "online"}, m[0].topology.Databases["movies"], "m1")
+		m[0].mu.Unlock()
+		status, primaries := "store copying", 1
+		if votes {
+			status, primaries = "online", 2
+		}
+		if got := statuses[1]; got.CurrentStatus != status || got.Primaries != primaries {
+			t.Errorf("vote %v: %s with %d primaries", votes, got.CurrentStatus, got.Primaries)
+		}
+	}
+}
