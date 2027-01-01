@@ -216,7 +216,7 @@ func (m *Manager) loadTopology() error {
 			// The local database sidecar is authoritative while the allocation is
 			// local; this also repairs a crash between persisting SetAccess's two
 			// durable representations.
-			readOnly = m.dbs[database] != nil && m.dbs[database].ReadOnly()
+			readOnly = m.dbs[database] != nil && m.dbs[database].readOnly.Load()
 			if exists && m.topology.AccessModes[database] == readOnly {
 				continue
 			}

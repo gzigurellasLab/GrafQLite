@@ -2039,7 +2039,7 @@ func (m *Manager) SetAccess(name string, readOnly bool) error {
 		return err
 	}
 	if !remotelyAllocated {
-		previous := d.ReadOnly()
+		previous := d.readOnly.Load()
 		if err := d.SetReadOnly(readOnly); err != nil {
 			return err
 		}

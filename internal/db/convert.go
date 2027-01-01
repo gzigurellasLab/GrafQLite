@@ -70,7 +70,7 @@ func Convert(source, destination string) error {
 	if err := copyConversionGraph(sourceDB, targetDB); err != nil {
 		return fmt.Errorf("copy graph data: %w", err)
 	}
-	if sourceDB.ReadOnly() {
+	if sourceDB.readOnly.Load() {
 		if err := targetDB.SetReadOnly(true); err != nil {
 			return fmt.Errorf("preserve read-only mode: %w", err)
 		}

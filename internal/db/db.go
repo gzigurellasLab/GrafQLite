@@ -263,8 +263,8 @@ func (d *DB) LoadMetadata(name string) ([]byte, bool, error) {
 
 // SaveMetadata durably replaces an application metadata value.
 func (d *DB) SaveMetadata(name string, data []byte) error {
-	if err := d.ensureWritable(); err != nil {
-		return err
+	if d.readOnly.Load() { // the settings are about the data
+		return errReadOnly
 	}
 	d.constraintsMu.Lock()
 	defer d.constraintsMu.Unlock()
@@ -556,10 +556,11 @@ func RestoreSingleFile(source, destination string) error {
 	return restored.Close()
 }
 
-// ReadOnly reports whether writes to this database are rejected. The setting
-// is persisted beside the database snapshot so it survives manager restarts.
+// ReadOnly reports whether writes to this database are rejected, because of its
+// access mode or of the settings of the server. The access mode is persisted
+// beside the database snapshot so it survives manager restarts.
 func (d *DB) ReadOnly() bool {
-	return d.readOnly.Load()
+	return d.readOnly.Load() || cypher.ReadOnlyBySettings(d.databaseName)
 }
 
 // SetReadOnly changes and persists the database access mode.
