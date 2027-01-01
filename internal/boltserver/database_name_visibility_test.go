@@ -2,6 +2,7 @@ package boltserver
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
@@ -54,7 +55,7 @@ func TestDatabaseNameVisibleToHonorsAccessAndManagementPrivileges(t *testing.T) 
 		t.Fatal("database ACCESS deny should override its grant")
 	}
 
-	for _, action := range []string{"DATABASE MANAGEMENT", "CREATE DATABASE", "DROP DATABASE", "ALTER DATABASE", "SET DATABASE ACCESS", "SET DATABASE DEFAULT LANGUAGE"} {
+	for _, action := range []string{"DATABASE MANAGEMENT", "CREATE DATABASE", "DROP DATABASE", "ALTER DATABASE", "SET DATABASE ACCESS"} {
 		server.rolePrivileges["analyst"] = []Privilege{{
 			Effect: "GRANT", Scope: "DBMS", Action: action,
 		}}
@@ -226,7 +227,7 @@ func TestShowDatabasesFiltersRowsByEffectiveVisibilityPrivileges(t *testing.T) {
 		{Effect: "GRANT", Scope: "DBMS", Action: "SET DATABASE DEFAULT LANGUAGE"},
 	}
 	result, handled, err = server.executeAdminQueryWithParams(requester, query, nil)
-	want = [][]any{{"analytics"}, {"neo4j"}, {"secret"}, {"system"}}
+	want = [][]any{{"neo4j"}, {"system"}}
 	if err != nil || !handled || !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("database visibility through SET DATABASE DEFAULT LANGUAGE = %#v handled=%v err=%v; want %#v", result, handled, err, want)
 	}
@@ -340,4 +341,46 @@ func TestDatabaseManagementDoesNotGrantShowAliases(t *testing.T) {
 	if err := server.authorizeQuery(requester, "SHOW ALIASES FOR DATABASE"); err == nil {
 		t.Fatal("DATABASE MANAGEMENT must not imply the separate SHOW ALIAS privilege")
 	}
+}
+
+// Everybody sees the databases they have access to, and system.
+func TestShowDatabasesNeedsNoPrivilege(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Close() })
+	for _, name := range []string{"analytics", "secret"} {
+		if err := manager.Create(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := NewServerWithManagerUsers(manager, "test", map[string]User{
+		"neo4j": {Password: "password", Roles: []string{"admin"}},
+		"low":   {Password: "password"},
+	})
+	connect := serveUsers(t, server)
+	names := func(query string) string {
+		t.Helper()
+		var names []string
+		for _, record := range runQuery(t, connect("low"), query, nil) {
+			names = append(names, record.Values[0].(string))
+		}
+		return strings.Join(names, " ")
+	}
+	check := func(query, want string) {
+		t.Helper()
+		if got := names(query); got != want {
+			t.Errorf("%s: %q, want %q", query, got, want)
+		}
+	}
+	check("SHOW DATABASES YIELD name", "neo4j system") // PUBLIC has access to the home database
+	check("SHOW DATABASE secret YIELD name", "")
+	check("SHOW DEFAULT DATABASE YIELD name", "neo4j")
+	check("SHOW HOME DATABASE YIELD name", "neo4j")
+	check("SHOW DATABASES YIELD name ORDER BY name DESC RETURN name", "system neo4j")
+	if err := changePrivilege(server, "REVOKE ACCESS ON HOME DATABASE FROM PUBLIC"); err != nil {
+		t.Fatal(err)
+	}
+	check("SHOW DATABASES YIELD name", "system")
 }

@@ -6478,8 +6478,11 @@ providers and Neo4j-only cluster state remain outside this embedded product's
 execution model.
 
 `SHOW DEFAULT DATABASE` now selects the catalog row marked as the default,
-supports the standard yielded-column pipeline, and requires `SHOW DATABASE`
-authorization (`TestShowDefaultDatabaseAndAuthorization`).
+supports the standard yielded-column pipeline
+(`TestShowDefaultDatabaseAndAuthorization`). Every user may run
+`SHOW DATABASES`. Its rows depend on the privileges, as documented
+(`TestShowDatabasesNeedsNoPrivilege`); only a local `DENY SHOW DATABASE`
+refuses the command.
 
 Dynamic token authorization is now value-aware for the local role model: an
 `editor` may use a dynamic label or relationship type when its evaluated value
@@ -9877,7 +9880,8 @@ The aggregate-domain Bolt regression now exercises `START` and `STOP` as
 well as graph reads/writes and `SHOW DATABASES`, proving that aggregate roles
 do not cross into the lifecycle privilege scope over the wire.
 
-`SHOW DATABASE` privilege catalog correction (2026-10-12): the authorization
+`SHOW DATABASE` privilege catalog correction (2026-10-12; no `GRANT` is needed
+any more, see `TestShowDatabasesNeedsNoPrivilege`): the authorization
 path already required the DBMS-scoped `SHOW DATABASE` action for `SHOW
 DATABASES`, but `SHOW SUPPORTED PRIVILEGES` omitted that action. The catalog
 now advertises the local action, and `TestShowDatabasePrivilegeIsAdvertisedAndEnforced`

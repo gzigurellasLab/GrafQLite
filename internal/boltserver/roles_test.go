@@ -58,7 +58,7 @@ func TestRoleCapabilityHierarchy(t *testing.T) {
 		{name: "publisher write", roles: []string{"publisher"}, query: "CREATE (:X)"},
 		{name: "publisher dynamic token", roles: []string{"publisher"}, query: "WITH $label AS label CREATE (n:$(label))", params: cypher.Params{"label": "PublisherNew"}},
 		{name: "architect schema create", roles: []string{"architect"}, query: "CREATE INDEX i FOR (n:X) ON (n.id)"},
-		{name: "architect database admin denied", roles: []string{"architect"}, query: "SHOW DATABASES", wantErr: true},
+		{name: "architect database admin denied", roles: []string{"architect"}, query: "SHOW USERS", wantErr: true},
 		{name: "admin database admin", roles: []string{"admin"}, query: "SHOW DATABASES"},
 		{name: "admin procedure catalog", roles: []string{"admin"}, query: "SHOW PROCEDURES"},
 		{name: "admin function catalog", roles: []string{"admin"}, query: "SHOW FUNCTIONS"},

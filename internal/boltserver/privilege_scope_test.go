@@ -2149,7 +2149,7 @@ func TestAdministrativePrivilegeRequirementsEnforceCommandScopes(t *testing.T) {
 				database = "analytics"
 			}
 			requester := &connState{principal: "alice", roles: []string{"operator"}, database: database}
-			if err := server.authorizeQuery(requester, test.query); err == nil {
+			if err := server.authorizeQuery(requester, test.query); err == nil && test.action != "SHOW DATABASE" {
 				t.Fatal("administrative command bypassed its privilege")
 			}
 			grant := Privilege{Effect: "GRANT", Scope: test.scope, Graph: database, Action: test.action}
@@ -2180,9 +2180,9 @@ func TestAdministrativeAuthorizationCannotBeBypassedWithCypherComments(t *testin
 		scope  string
 		action string
 	}{
-		{"/* leading */ SHOW DATABASES", "DBMS", "SHOW DATABASE"},
+		{"/* leading */ SHOW USERS", "DBMS", "SHOW USER"},
 		{"SHOW/* between */ INDEXES", "DATABASE", "SHOW INDEX"},
-		{"CYPHER 25 /* prefix */ SHOW DATABASES", "DBMS", "SHOW DATABASE"},
+		{"CYPHER 25 /* prefix */ SHOW USERS", "DBMS", "SHOW USER"},
 		{"// leading line comment\n CYPHER 25 SHOW INDEXES", "DATABASE", "SHOW INDEX"},
 	}
 	for _, test := range tests {
@@ -2310,7 +2310,7 @@ func TestAdministrativePrivilegeAdditionalCommandsEnforceMappedAction(t *testing
 				rolePrivileges: map[string][]Privilege{"operator": {}},
 			}
 			requester := &connState{principal: "alice", roles: []string{"operator"}, database: database}
-			if err := server.authorizeQuery(requester, test.query); err == nil {
+			if err := server.authorizeQuery(requester, test.query); err == nil && requirement.Action != "SHOW DATABASE" {
 				t.Fatal("administrative command succeeded without its mapped privilege")
 			}
 			grant := Privilege{Effect: "GRANT", Scope: requirement.Scope, Graph: database, Action: requirement.Action}
@@ -4468,7 +4468,7 @@ func TestAggregatePrivilegesDoNotCrossSecurityDomains(t *testing.T) {
 	if err := server.authorizeQuery(graphUser, `MATCH (n:Existing) RETURN n.value`); err != nil {
 		t.Fatalf("ALL GRAPH PRIVILEGES did not authorize graph read: %v", err)
 	}
-	for _, query := range []string{`SHOW DATABASES`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
+	for _, query := range []string{`SHOW USERS`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
 		if err := server.authorizeQuery(graphUser, query); err == nil {
 			t.Errorf("ALL GRAPH PRIVILEGES authorized non-graph command %q", query)
 		}
@@ -4534,7 +4534,7 @@ func TestBoltAggregatePrivilegesStayWithinTheirDomains(t *testing.T) {
 	if err := consume(graphSession, `MATCH (n:Existing) RETURN n.value`); err != nil {
 		t.Fatalf("graph aggregate rejected graph read over Bolt: %v", err)
 	}
-	for _, query := range []string{`SHOW DATABASES`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
+	for _, query := range []string{`SHOW USERS`, `START DATABASE neo4j`, `STOP DATABASE neo4j`} {
 		err = consume(graphSession, query)
 		neoErr, ok := err.(*neo4j.Neo4jError)
 		if !ok || neoErr.Code != "Neo.ClientError.Security.Forbidden" {

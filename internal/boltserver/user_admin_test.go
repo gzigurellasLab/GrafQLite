@@ -2143,8 +2143,8 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 	if err != nil || !handled || filteredOut.RowCount() != 0 {
 		t.Fatalf("nonmatching SHOW HOME DATABASE = %#v handled=%v err=%v", filteredOut, handled, err)
 	}
-	if err := server.authorizeQuery(&connState{principal: "alice", roles: []string{"catalog-reader"}}, "SHOW HOME DATABASE WHERE name = 'analytics'"); err == nil {
-		t.Fatal("filtered SHOW HOME DATABASE bypassed SHOW DATABASE privilege authorization")
+	if err := server.authorizeQuery(&connState{principal: "alice", roles: []string{"catalog-reader"}}, "SHOW HOME DATABASE WHERE name = 'analytics'"); err != nil {
+		t.Fatalf("filtered SHOW HOME DATABASE needs a privilege: %v", err)
 	}
 	user, ok := server.lookupUser("alice")
 	if !ok || user.HomeDatabase != "reports" {
@@ -2964,8 +2964,8 @@ func TestDatabaseAndDBMSPrivilegeScopesAndTransactionUsers(t *testing.T) {
 		t.Fatalf("SHOW ROLES WITH USERS rejected both required privileges: %v", err)
 	}
 
-	if err := s.authorizeQuery(alice, "SHOW DATABASES"); err == nil {
-		t.Fatal("reader without DBMS privilege was allowed to show databases")
+	if err := s.authorizeQuery(alice, "SHOW DATABASES"); err != nil {
+		t.Fatalf("SHOW DATABASES needs a privilege: %v", err)
 	}
 	if _, handled, err := s.executeAdminQueryWithParams(admin, "GRANT SHOW DATABASE ON DBMS TO reader", nil); err != nil || !handled {
 		t.Fatalf("grant DBMS scope: handled=%v err=%v", handled, err)
