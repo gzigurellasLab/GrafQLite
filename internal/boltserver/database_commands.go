@@ -22,7 +22,7 @@ type databaseCommand struct {
 	name                   string
 	primaries, secondaries int            // -1 without a number
 	options                map[string]any // without those that only CREATE uses
-	seed                   string         // the archive for a new database
+	seed                   db.Seed        // of a new database
 }
 
 func resolveDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Params) (*databaseCommand, error) {
@@ -190,8 +190,8 @@ func validateDatabaseOptions(options map[string]any) error {
 // createInCluster creates a database, in place of an older one if the command
 // says so.
 func (s *Server) createInCluster(c *databaseCommand) error {
-	if c.seed != "" {
-		return fmt.Errorf("a database in a cluster cannot start from an archive yet")
+	if c.Replace && c.seed.Server != "" {
+		return argumentError("Failed to create the specified database '%s': the option 'existingDataSeedServer' is not possible with CREATE OR REPLACE DATABASE.", c.name)
 	}
 	if c.Replace && s.manager.IsCompositeDatabase(c.name) {
 		if err := s.manager.DropComposite(c.name, true); err != nil {
@@ -206,7 +206,7 @@ func (s *Server) createInCluster(c *databaseCommand) error {
 		}
 	}
 	return s.manager.CreateInCluster(db.ClusterCreation{
-		Name: c.name, Primaries: primaries, Secondaries: secondaries, Language: defaultLanguageOf(c), Options: c.options, Replace: c.Replace,
+		Name: c.name, Primaries: primaries, Secondaries: secondaries, Language: defaultLanguageOf(c), Options: c.options, Seed: c.seed, Replace: c.Replace,
 	})
 }
 
@@ -214,8 +214,11 @@ func (s *Server) createDatabase(c *databaseCommand) error {
 	if s.manager.InCluster() && !c.Composite {
 		return s.createInCluster(c)
 	}
-	if c.seed != "" {
-		if err := s.manager.ValidateSeedArchive(c.seed); err != nil {
+	if c.seed.Server != "" {
+		return argumentError("Failed to create the specified database '%s': the option 'existingDataSeedServer' needs a cluster.", c.name)
+	}
+	if c.seed.URI != "" {
+		if err := s.manager.ValidateSeedArchive(c.seed.URI); err != nil {
 			return err
 		}
 	}
@@ -228,8 +231,8 @@ func (s *Server) createDatabase(c *databaseCommand) error {
 	switch {
 	case c.Composite:
 		err = s.manager.CreateComposite(c.name)
-	case c.seed != "":
-		err = s.manager.CreateFromArchive(c.name, c.seed)
+	case c.seed.URI != "":
+		err = s.manager.CreateFromArchive(c.name, c.seed.URI)
 	default:
 		err = s.manager.Create(c.name)
 	}

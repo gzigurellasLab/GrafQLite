@@ -41,6 +41,7 @@ type ClusterCreation struct {
 	Primaries, Secondaries int
 	Language               string // such as "CYPHER 5", or "" for the default
 	Options                map[string]any
+	Seed                   Seed
 	// Replace drops the database with this name before, and its aliases.
 	Replace bool
 }
@@ -71,7 +72,7 @@ func (m *Manager) CreateInCluster(c ClusterCreation) error {
 			}
 		}
 		next := cloneTopology(m.topology)
-		if err := next.createDatabase(name, c.Primaries, c.Secondaries, m.cluster.isLive); err != nil {
+		if err := next.createDatabase(name, c, m.cluster.isLive); err != nil {
 			return err
 		}
 		if c.Language != "" {
@@ -90,12 +91,21 @@ func (m *Manager) CreateInCluster(c ClusterCreation) error {
 	})
 }
 
-func (t *topologyCatalog) createDatabase(name string, primaries, secondaries int, live func(server string) bool) error {
-	if err := checkCopies("create", primaries, secondaries); err != nil {
+func (t *topologyCatalog) createDatabase(name string, c ClusterCreation, live func(server string) bool) error {
+	if err := checkCopies("create", c.Primaries, c.Secondaries); err != nil {
 		return err
 	}
-	database := &ClusterDatabase{ID: newCopyID(), Primaries: primaries, Secondaries: secondaries}
-	roles, err := t.allocate(name, nil, primaries, secondaries, live)
+	database := &ClusterDatabase{ID: newCopyID(), Primaries: c.Primaries, Secondaries: c.Secondaries}
+	if c.Seed != (Seed{}) {
+		database.Seed = &c.Seed
+	}
+	var roles []copyRole
+	var err error
+	if c.Seed.Server != "" {
+		roles, database.Seed.Server, err = t.allocateFrom(c.Seed.Server, name, c.Primaries, c.Secondaries, live)
+	} else {
+		roles, err = t.allocate(name, nil, c.Primaries, c.Secondaries, live)
+	}
 	if err != nil {
 		return err
 	}
@@ -413,7 +423,7 @@ func (m *Manager) BeginCluster() error {
 	name := m.defaultName
 	for primaries := next.DefaultPrimariesCount; primaries > 0 && next.Databases[name] == nil; primaries-- {
 		for secondaries := next.DefaultSecondariesCount; secondaries >= 0 && next.Databases[name] == nil; secondaries-- {
-			_ = next.createDatabase(name, primaries, secondaries, m.cluster.isLive) // without enough servers, it gets fewer copies
+			_ = next.createDatabase(name, ClusterCreation{Primaries: primaries, Secondaries: secondaries}, m.cluster.isLive) // without enough servers, it gets fewer copies
 		}
 	}
 	if language := cypher.DefaultLanguage(); language != "" {
@@ -441,7 +451,7 @@ func (m *Manager) NoteFormed(ids []string) error {
 	return m.changeTopology(func(t *topologyCatalog) error {
 		for _, database := range t.Databases {
 			if slices.Contains(ids, database.ID) {
-				database.Formed = true
+				database.Formed, database.Seed = true, nil
 			}
 		}
 		return nil

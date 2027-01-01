@@ -110,6 +110,8 @@ func (n *Node) updateCopies(ctx context.Context) error {
 			}
 		case one != nil:
 			failures = append(failures, n.closeCopy(one))
+		default:
+			failures = append(failures, n.endSeed(database.ID))
 		}
 	}
 	return errors.Join(failures...)
@@ -130,6 +132,11 @@ func (n *Node) openCopy(name string, database *db.ClusterDatabase, number uint64
 			s.Copies[database.ID] = number
 			return true
 		}); err != nil {
+			return err
+		}
+	}
+	if founder {
+		if ready, err := n.seeded(name, database); !ready || err != nil {
 			return err
 		}
 	}
@@ -185,6 +192,9 @@ func (n *Node) removeCopy(id, dump string) error {
 		if err := n.closeCopy(one); err != nil {
 			return err
 		}
+	}
+	if err := n.endSeed(id); err != nil {
+		return err
 	}
 	if dump != "" {
 		if err := n.manager.DumpCopy(id, dump); err != nil {
