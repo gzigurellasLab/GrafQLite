@@ -95,7 +95,7 @@ func (m *Manager) DatabaseStatuses() []DatabaseStatus {
 	for _, name := range names {
 		status := DatabaseStatus{
 			Name: name, Type: "standard", Role: "primary", Writer: true, ServerID: localServer,
-			RequestedStatus: "online", CurrentStatus: "online", Default: name == m.defaultName,
+			RequestedStatus: "online", CurrentStatus: "online", Default: name == m.resolveNameLocked(m.defaultName),
 			Primaries: 1, Secondaries: len(m.topology.Replicas[name]),
 			DefaultLanguage: m.defaultLanguages[name], Options: maps.Clone(m.databaseOptions[name]),
 		}

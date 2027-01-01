@@ -6695,9 +6695,9 @@ unsupported URI schemes are rejected. Options and topology counts are
 validated before the old database is moved. The command requires both
 `CREATE DATABASE` and `DROP DATABASE`. The default database can be
 replaced and dropped too; once dropped, a restart does not create it again.
-`STOP DATABASE` can stop the current default, after which
 `CALL dbms.setDefaultDatabase(databaseName)` on the virtual `system` selection
-may switch the persistent default to another existing online database. The
+changes the default database while the previous one keeps running. The name may
+be an alias, or a database that does not exist yet. The
 manager catalog persists this choice; if the configured default remains
 stopped across restart, the manager still starts and allows `START DATABASE`
 or another default switch through `system`. Manager/admin regression coverage is in
