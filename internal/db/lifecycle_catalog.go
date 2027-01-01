@@ -2,13 +2,11 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 const databaseLifecycleCatalogFile = "database-lifecycle.json"
@@ -30,10 +28,9 @@ type databaseLifecycleCatalog struct {
 	Entries map[string]DatabaseLifecycleStatus `json:"entries"`
 }
 
-func loadDatabaseLifecycleStatuses(root string) (map[string]DatabaseLifecycleStatus, error) {
-	path := filepath.Join(root, databaseLifecycleCatalogFile)
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+func loadDatabaseLifecycleStatuses(store schemaStore) (map[string]DatabaseLifecycleStatus, error) {
+	data, err := store.Load(databaseLifecycleCatalogFile)
+	if errors.Is(err, os.ErrNotExist) {
 		return make(map[string]DatabaseLifecycleStatus), nil
 	}
 	if err != nil {
@@ -69,33 +66,22 @@ func loadDatabaseLifecycleStatuses(root string) (map[string]DatabaseLifecycleSta
 		interrupted = true
 	}
 	if interrupted {
-		if err := persistDatabaseLifecycleCatalog(path, catalog.Entries); err != nil {
+		if err := persistDatabaseLifecycleCatalog(store, catalog.Entries); err != nil {
 			return nil, fmt.Errorf("persist interrupted database lifecycle operations: %w", err)
 		}
 	}
 	return catalog.Entries, nil
 }
 
-func persistDatabaseLifecycleCatalog(path string, entries map[string]DatabaseLifecycleStatus) error {
+func persistDatabaseLifecycleCatalog(store schemaStore, entries map[string]DatabaseLifecycleStatus) error {
 	if len(entries) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		dir, err := os.Open(filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		syncErr, closeErr := dir.Sync(), dir.Close()
-		if syncErr != nil {
-			return syncErr
-		}
-		return closeErr
+		return store.Remove(databaseLifecycleCatalogFile)
 	}
 	data, err := json.Marshal(databaseLifecycleCatalog{Version: 1, Entries: entries})
 	if err != nil {
 		return err
 	}
-	return storage.ReplaceFile(path, data)
+	return store.Save(databaseLifecycleCatalogFile, data)
 }
 
 // SetDatabaseLifecycleStatus persists a queued/running lifecycle state before
@@ -120,7 +106,7 @@ func (m *Manager) SetDatabaseLifecycleStatus(status DatabaseLifecycleStatus) err
 	defer m.mu.Unlock()
 	next := cloneDatabaseLifecycleStatuses(m.lifecycleStatuses)
 	next[status.Database] = status
-	if err := persistDatabaseLifecycleCatalog(filepath.Join(m.root, databaseLifecycleCatalogFile), next); err != nil {
+	if err := persistDatabaseLifecycleCatalog(m.catalogs, next); err != nil {
 		return fmt.Errorf("persist database lifecycle status: %w", err)
 	}
 	m.lifecycleStatuses = next
@@ -156,7 +142,7 @@ func (m *Manager) FinishDatabaseLifecycleStatus(database string, jobID uint64, f
 		current.Message = failure
 		next[database] = current
 	}
-	if err := persistDatabaseLifecycleCatalog(filepath.Join(m.root, databaseLifecycleCatalogFile), next); err != nil {
+	if err := persistDatabaseLifecycleCatalog(m.catalogs, next); err != nil {
 		return fmt.Errorf("persist database lifecycle result: %w", err)
 	}
 	m.lifecycleStatuses = next

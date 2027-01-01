@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -22,25 +21,15 @@ import (
 // are native single-file .gqlite stores; legacy directory-backed stores remain
 // readable in place for backwards compatibility.
 type Manager struct {
-	root                     string
-	mu                       sync.RWMutex
-	replicaMu                sync.Mutex
-	dbs                      map[string]*DB
-	defaultName              string
-	aliases                  map[string]string
-	remoteAliases            map[string]remoteAlias
-	composites               map[string]bool
-	compositeRoots           map[string]*DB // see Session
-	stoppedComposites        map[string]bool
-	compositeAliases         map[string]string
-	compositeAliasProperties map[string]map[string]any
-	offline                  map[string]bool
-	failed                   map[string]error // those in offline that could not be opened
-	quarantined              map[string]quarantine
-	defaultLanguages         map[string]string
-	databaseOptions          map[string]map[string]any
-	lifecycleStatuses        map[string]DatabaseLifecycleStatus
-	topology                 topologyCatalog
+	root           string
+	mu             sync.RWMutex
+	replicaMu      sync.Mutex
+	dbs            map[string]*DB
+	compositeRoots map[string]*DB   // see Session
+	failed         map[string]error // those in offline that could not be opened
+	catalogs       schemaStore
+	managerCatalogs
+	topology topologyCatalog
 }
 
 type databaseRecreateQueue struct {
@@ -95,124 +84,12 @@ func OpenManager(root string) (*Manager, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
-	aliases := make(map[string]string)
-	if data, err := os.ReadFile(filepath.Join(root, "aliases.json")); err == nil {
-		if err := json.Unmarshal(data, &aliases); err != nil {
-			return nil, fmt.Errorf("load database aliases: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	remoteAliases, err := loadRemoteAliases(root)
-	if err != nil {
-		return nil, fmt.Errorf("load remote database aliases: %w", err)
-	}
-	composites := make(map[string]bool)
-	compositeAliases := make(map[string]string)
-	compositeAliasProperties := make(map[string]map[string]any)
-	var stoppedComposites map[string]bool
-	if data, err := os.ReadFile(filepath.Join(root, "composites.json")); err == nil {
-		var catalog struct {
-			Databases  map[string]bool           `json:"databases"`
-			Aliases    map[string]string         `json:"aliases"`
-			Properties map[string]map[string]any `json:"aliasProperties"`
-			Stopped    map[string]bool           `json:"stopped"`
-		}
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.UseNumber()
-		if err := decoder.Decode(&catalog); err != nil {
-			return nil, fmt.Errorf("load composite database catalog: %w", err)
-		}
-		stoppedComposites = catalog.Stopped
-		if catalog.Databases != nil {
-			composites = catalog.Databases
-		}
-		if catalog.Aliases != nil {
-			compositeAliases = catalog.Aliases
-		}
-		if catalog.Properties != nil {
-			compositeAliasProperties = catalog.Properties
-			for alias, properties := range compositeAliasProperties {
-				compositeAliasProperties[alias] = normalizeAliasProperties(properties)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	offline := make(map[string]bool)
-	if data, err := os.ReadFile(filepath.Join(root, "offline.json")); err == nil {
-		if err := json.Unmarshal(data, &offline); err != nil {
-			return nil, fmt.Errorf("load database status catalog: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	var defaultName string
-	defaultAbsent := false
-	if data, err := os.ReadFile(filepath.Join(root, "default-database.json")); err == nil {
-		var catalog struct {
-			Version  int    `json:"version"`
-			Database string `json:"database"`
-			Absent   bool   `json:"absent"`
-		}
-		if err := json.Unmarshal(data, &catalog); err != nil {
-			return nil, fmt.Errorf("load default database catalog: %w", err)
-		}
-		if catalog.Version != 1 || validateAliasName(catalog.Database) != nil {
-			return nil, fmt.Errorf("invalid default database catalog")
-		}
-		defaultName, defaultAbsent = catalog.Database, catalog.Absent
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("load default database catalog: %w", err)
-	}
-	defaultLanguages := make(map[string]string)
-	if data, err := os.ReadFile(filepath.Join(root, "default-languages.json")); err == nil {
-		if err := json.Unmarshal(data, &defaultLanguages); err != nil {
-			return nil, fmt.Errorf("load database default languages: %w", err)
-		}
-		for name, language := range defaultLanguages {
-			if err := validateDatabaseName(name); err != nil || (language != "CYPHER 5" && language != "CYPHER 25") {
-				return nil, fmt.Errorf("invalid database default language entry %q=%q", name, language)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	databaseOptions := make(map[string]map[string]any)
-	if data, err := os.ReadFile(filepath.Join(root, "database-options.json")); err == nil {
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.UseNumber()
-		if err := decoder.Decode(&databaseOptions); err != nil {
-			return nil, fmt.Errorf("load database options: %w", err)
-		}
-		for name, options := range databaseOptions {
-			if err := validateDatabaseName(name); err != nil {
-				return nil, fmt.Errorf("invalid database options entry %q: %w", name, err)
-			}
-			for option, value := range options {
-				if err := validateDatabaseOption(option, value); err != nil {
-					return nil, fmt.Errorf("invalid database option %q for %q: %w", option, name, err)
-				}
-				delete(options, option)
-				options["txLogEnrichment"] = strings.ToUpper(strings.TrimSpace(value.(string)))
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	lifecycleStatuses, err := loadDatabaseLifecycleStatuses(root)
+	store := fileSchemaStore{root}
+	catalogs, err := loadManagerCatalogs(store, root)
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{root: root, dbs: make(map[string]*DB), defaultName: defaultName, aliases: aliases, remoteAliases: remoteAliases, composites: composites, stoppedComposites: stoppedComposites, compositeAliases: compositeAliases, compositeAliasProperties: compositeAliasProperties, offline: offline, failed: map[string]error{}, defaultLanguages: defaultLanguages, databaseOptions: databaseOptions, lifecycleStatuses: lifecycleStatuses}
-	if err := m.loadQuarantine(); err != nil {
-		return nil, err
-	}
-	for name := range remoteAliases {
-		if _, conflict := compositeAliases[name]; conflict {
-			return nil, fmt.Errorf("remote alias %q conflicts with a local composite alias", name)
-		}
-	}
+	m := &Manager{root: root, dbs: map[string]*DB{}, failed: map[string]error{}, catalogs: store, managerCatalogs: catalogs}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -250,7 +127,7 @@ func OpenManager(root string) (*Manager, error) {
 		known[name] = filepath.Join(nativeDirectory, entry.Name())
 	}
 	if m.defaultName == "" {
-		if m.defaultName, err = firstDatabaseName(root, known, offline); err != nil {
+		if m.defaultName, err = firstDatabaseName(store, known, m.offline); err != nil {
 			return nil, err
 		}
 	}
@@ -263,14 +140,14 @@ func OpenManager(root string) (*Manager, error) {
 			return nil, fmt.Errorf("open database %q: %w", name, err)
 		}
 	}
-	if _, ok := m.dbs[m.defaultName]; !ok && !m.offline[m.defaultName] && !defaultAbsent {
+	if _, ok := m.dbs[m.defaultName]; !ok && !m.offline[m.defaultName] && !m.defaultAbsent {
 		d, err := Open(filepath.Join(nativeDirectory, m.defaultName+".gqlite"))
 		if err != nil {
 			_ = m.Close()
 			return nil, err
 		}
 		d.databaseName = m.defaultName
-		if err := applyStoredDatabaseOptions(d, databaseOptions[m.defaultName]); err != nil {
+		if err := applyStoredDatabaseOptions(d, m.databaseOptions[m.defaultName]); err != nil {
 			_ = d.Close()
 			_ = m.Close()
 			return nil, fmt.Errorf("apply options for database %q: %w", m.defaultName, err)
@@ -384,17 +261,17 @@ func (m *Manager) DefaultName() string {
 
 // firstDatabaseName names the default database of a root that does not record
 // one. Version 0.1 recorded only a changed name, and its first name was "gql".
-func firstDatabaseName(root string, known map[string]string, offline map[string]bool) (string, error) {
+func firstDatabaseName(store schemaStore, known map[string]string, offline map[string]bool) (string, error) {
 	const former = "gql"
 	if known[former] != "" || offline[former] {
 		return former, nil
 	}
-	return cypher.DefaultDatabaseName, persistDefaultName(root, cypher.DefaultDatabaseName, false)
+	return cypher.DefaultDatabaseName, persistDefaultName(store, cypher.DefaultDatabaseName, false)
 }
 
 // persistDefaultName records the default database. A start creates it if it is
 // missing, unless it is absent because a user wants that.
-func persistDefaultName(root, name string, absent bool) error {
+func persistDefaultName(store schemaStore, name string, absent bool) error {
 	catalog, err := json.Marshal(struct {
 		Version  int    `json:"version"`
 		Database string `json:"database"`
@@ -403,7 +280,7 @@ func persistDefaultName(root, name string, absent bool) error {
 	if err != nil {
 		return err
 	}
-	return storage.ReplaceFile(filepath.Join(root, "default-database.json"), catalog)
+	return store.Save(defaultDatabaseCatalog, catalog)
 }
 
 // SetDefaultDatabase changes the default database. The name can be an alias, or
@@ -424,7 +301,7 @@ func (m *Manager) SetDefaultDatabase(name string) (string, error) {
 		return "", fmt.Errorf("The composite database '%s' cannot be the default database.", name)
 	}
 	isDatabase := m.dbs[name] != nil || m.offline[name]
-	if err := persistDefaultName(m.root, name, !isDatabase); err != nil {
+	if err := persistDefaultName(m.catalogs, name, !isDatabase); err != nil {
 		return "", err
 	}
 	m.defaultName = name
@@ -628,11 +505,7 @@ func (m *Manager) CreateComposite(name string) error {
 				nextLanguages[database] = language
 			}
 		}
-		data, err := json.MarshalIndent(nextLanguages, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := storage.ReplaceFile(filepath.Join(m.root, "default-languages.json"), data); err != nil {
+		if err := saveCatalog(m.catalogs, defaultLanguagesCatalog, nextLanguages); err != nil {
 			return err
 		}
 		m.defaultLanguages = nextLanguages
@@ -691,7 +564,7 @@ func (m *Manager) DropComposite(name string, cascade bool) error {
 	m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases = nextComposites, nextLocalAliases, nextAliasProperties, nextRemoteAliases
 	delete(m.compositeRoots, name)
 	if len(nextRemoteAliases) != len(oldRemoteAliases) {
-		if err := persistRemoteAliases(m.root, nextRemoteAliases); err != nil {
+		if err := persistRemoteAliases(m.catalogs, m.root, nextRemoteAliases); err != nil {
 			m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases = oldComposites, oldLocalAliases, oldAliasProperties, oldRemoteAliases
 			m.stoppedComposites = oldStopped
 			return err
@@ -701,7 +574,7 @@ func (m *Manager) DropComposite(name string, cascade bool) error {
 		m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases = oldComposites, oldLocalAliases, oldAliasProperties, oldRemoteAliases
 		m.stoppedComposites = oldStopped
 		if len(nextRemoteAliases) != len(oldRemoteAliases) {
-			_ = persistRemoteAliases(m.root, oldRemoteAliases)
+			_ = persistRemoteAliases(m.catalogs, m.root, oldRemoteAliases)
 		}
 		return err
 	}
@@ -762,17 +635,7 @@ func (m *Manager) CreateCompositeAliasWithProperties(alias, target string, prope
 }
 
 func (m *Manager) persistCompositesLocked() error {
-	catalog := struct {
-		Databases  map[string]bool           `json:"databases"`
-		Aliases    map[string]string         `json:"aliases"`
-		Properties map[string]map[string]any `json:"aliasProperties"`
-		Stopped    map[string]bool           `json:"stopped,omitempty"`
-	}{m.composites, m.compositeAliases, m.compositeAliasProperties, m.stoppedComposites}
-	data, err := json.MarshalIndent(catalog, "", "  ")
-	if err != nil {
-		return err
-	}
-	return storage.ReplaceFile(filepath.Join(m.root, "composites.json"), data)
+	return saveCatalog(m.catalogs, compositesCatalog, compositeCatalog{m.composites, m.compositeAliases, m.compositeAliasProperties, m.stoppedComposites})
 }
 
 func cloneAliasProperties(properties map[string]any) map[string]any {
@@ -1184,11 +1047,7 @@ func (m *Manager) SetDefaultLanguage(name, language string) error {
 		next[current] = value
 	}
 	next[name] = language
-	data, err := json.MarshalIndent(next, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := storage.ReplaceFile(filepath.Join(m.root, "default-languages.json"), data); err != nil {
+	if err := saveCatalog(m.catalogs, defaultLanguagesCatalog, next); err != nil {
 		return err
 	}
 	m.defaultLanguages = next
@@ -1331,11 +1190,7 @@ func cloneDatabaseOptions(options map[string]map[string]any) map[string]map[stri
 }
 
 func (m *Manager) persistDatabaseOptionsLocked(options map[string]map[string]any) error {
-	data, err := json.MarshalIndent(options, "", "  ")
-	if err != nil {
-		return err
-	}
-	return storage.ReplaceFile(filepath.Join(m.root, "database-options.json"), data)
+	return saveCatalog(m.catalogs, databaseOptionsCatalog, options)
 }
 
 // HasDatabase reports whether name resolves to an existing standard or
@@ -1760,13 +1615,13 @@ func (m *Manager) CreateOrReplaceAliasWithProperties(alias, target string, prope
 
 	remoteChanged := len(newRemoteAliases) != len(oldRemoteAliases)
 	if remoteChanged {
-		if err := persistRemoteAliases(m.root, newRemoteAliases); err != nil {
+		if err := persistRemoteAliases(m.catalogs, m.root, newRemoteAliases); err != nil {
 			return err
 		}
 	}
-	if err := persistAliases(filepath.Join(m.root, "aliases.json"), newAliases); err != nil {
+	if err := saveCatalog(m.catalogs, aliasesCatalog, newAliases); err != nil {
 		if remoteChanged {
-			if restoreErr := persistRemoteAliases(m.root, oldRemoteAliases); restoreErr != nil {
+			if restoreErr := persistRemoteAliases(m.catalogs, m.root, oldRemoteAliases); restoreErr != nil {
 				return fmt.Errorf("persist alias replacement: %v; restore remote aliases: %w", err, restoreErr)
 			}
 		}
@@ -1777,11 +1632,11 @@ func (m *Manager) CreateOrReplaceAliasWithProperties(alias, target string, prope
 	if err := m.persistCompositesLocked(); err != nil {
 		m.aliases, m.compositeAliases, m.compositeAliasProperties = oldAliases, oldCompositeAliases, oldProperties
 		rollbackErrors := make([]string, 0, 2)
-		if restoreErr := persistAliases(filepath.Join(m.root, "aliases.json"), oldAliases); restoreErr != nil {
+		if restoreErr := saveCatalog(m.catalogs, aliasesCatalog, oldAliases); restoreErr != nil {
 			rollbackErrors = append(rollbackErrors, "restore aliases: "+restoreErr.Error())
 		}
 		if remoteChanged {
-			if restoreErr := persistRemoteAliases(m.root, oldRemoteAliases); restoreErr != nil {
+			if restoreErr := persistRemoteAliases(m.catalogs, m.root, oldRemoteAliases); restoreErr != nil {
 				rollbackErrors = append(rollbackErrors, "restore remote aliases: "+restoreErr.Error())
 			}
 		}
@@ -1809,7 +1664,7 @@ func cloneAliasPropertiesMap(properties map[string]map[string]any) map[string]ma
 // entries together. Both catalogs are individually atomic; if the second
 // write fails, restore the previous alias catalog before returning.
 func (m *Manager) persistLocalAliasStateLocked(aliases map[string]string, properties map[string]map[string]any, propertiesChanged bool) error {
-	if err := persistAliases(filepath.Join(m.root, "aliases.json"), aliases); err != nil {
+	if err := saveCatalog(m.catalogs, aliasesCatalog, aliases); err != nil {
 		return err
 	}
 	if propertiesChanged {
@@ -1821,7 +1676,7 @@ func (m *Manager) persistLocalAliasStateLocked(aliases map[string]string, proper
 			if restoreErr := m.persistCompositesLocked(); restoreErr != nil {
 				rollbackErrors = append(rollbackErrors, "restore alias properties catalog: "+restoreErr.Error())
 			}
-			if restoreErr := persistAliases(filepath.Join(m.root, "aliases.json"), m.aliases); restoreErr != nil {
+			if restoreErr := saveCatalog(m.catalogs, aliasesCatalog, m.aliases); restoreErr != nil {
 				rollbackErrors = append(rollbackErrors, "restore aliases catalog: "+restoreErr.Error())
 			}
 			if len(rollbackErrors) > 0 {
@@ -1883,7 +1738,7 @@ func (m *Manager) AlterAlias(alias string, target, uri, username *string, passwo
 			}
 		}
 		next[alias] = remote
-		if err := persistRemoteAliases(m.root, next); err != nil {
+		if err := persistRemoteAliases(m.catalogs, m.root, next); err != nil {
 			return err
 		}
 		clear(m.remoteAliases[alias].Password)
@@ -1970,7 +1825,7 @@ func (m *Manager) DropAlias(alias string) error {
 				next[name] = value
 			}
 		}
-		if err := persistRemoteAliases(m.root, next); err != nil {
+		if err := persistRemoteAliases(m.catalogs, m.root, next); err != nil {
 			return err
 		}
 		clear(remote.Password)
@@ -2457,7 +2312,7 @@ func (m *Manager) Create(name string) error {
 		return fmt.Errorf("topology catalog has no local server")
 	}
 	nextTopology.Allocations[name] = nextTopology.Servers[localIndex].ID
-	if err := persistTopology(filepath.Join(m.root, topologyCatalogFile), nextTopology); err != nil {
+	if err := persistTopology(m.catalogs, m.root, nextTopology); err != nil {
 		_ = d.Close()
 		return fmt.Errorf("persist allocation for database %q: %w", name, err)
 	}
@@ -2521,7 +2376,7 @@ func (m *Manager) CreateFromArchive(name, source string) error {
 		return recoverSeed(fmt.Errorf("topology catalog has no local server"))
 	}
 	nextTopology.Allocations[name] = nextTopology.Servers[localIndex].ID
-	if err := persistTopology(filepath.Join(m.root, topologyCatalogFile), nextTopology); err != nil {
+	if err := persistTopology(m.catalogs, m.root, nextTopology); err != nil {
 		_ = database.Close()
 		return recoverSeed(fmt.Errorf("persist allocation for seeded database %q: %w", name, err))
 	}
@@ -2657,7 +2512,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 		backup += ".gqlite"
 	}
 	if name == m.defaultName {
-		if err := persistDefaultName(m.root, name, true); err != nil {
+		if err := persistDefaultName(m.catalogs, name, true); err != nil {
 			return err
 		}
 	}
@@ -2677,7 +2532,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	for _, alias := range aliasesToDrop {
 		delete(m.aliases, alias)
 	}
-	if err := persistAliases(filepath.Join(m.root, "aliases.json"), m.aliases); err != nil {
+	if err := saveCatalog(m.catalogs, aliasesCatalog, m.aliases); err != nil {
 		return err
 	}
 	for _, alias := range compositeAliasesToDrop {
@@ -2695,11 +2550,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	if err := m.persistDatabaseOptionsLocked(m.databaseOptions); err != nil {
 		return err
 	}
-	defaultLanguages, err := json.MarshalIndent(m.defaultLanguages, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := storage.ReplaceFile(filepath.Join(m.root, "default-languages.json"), defaultLanguages); err != nil {
+	if err := saveCatalog(m.catalogs, defaultLanguagesCatalog, m.defaultLanguages); err != nil {
 		return err
 	}
 	nextTopology := cloneTopology(m.topology)
@@ -2836,22 +2687,6 @@ func (m *Manager) ShowAliases() *cypher.Result {
 		res.RawRows = append(res.RawRows, row)
 	}
 	return res
-}
-
-func persistOffline(path string, offline map[string]bool) error {
-	data, err := json.MarshalIndent(offline, "", "  ")
-	if err != nil {
-		return err
-	}
-	return storage.ReplaceFile(path, data)
-}
-
-func persistAliases(path string, aliases map[string]string) error {
-	data, err := json.MarshalIndent(aliases, "", "  ")
-	if err != nil {
-		return err
-	}
-	return storage.ReplaceFile(path, data)
 }
 
 // Close closes all managed databases.

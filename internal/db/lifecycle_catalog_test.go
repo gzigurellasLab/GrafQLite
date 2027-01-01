@@ -10,7 +10,7 @@ import (
 
 func TestLoadDatabaseLifecycleStatusesValidatesAndRecoversCatalog(t *testing.T) {
 	root := t.TempDir()
-	statuses, err := loadDatabaseLifecycleStatuses(root)
+	statuses, err := loadDatabaseLifecycleStatuses(fileSchemaStore{root})
 	if err != nil || len(statuses) != 0 {
 		t.Fatalf("missing lifecycle catalog = %#v, err=%v", statuses, err)
 	}
@@ -33,7 +33,7 @@ func TestLoadDatabaseLifecycleStatusesValidatesAndRecoversCatalog(t *testing.T) 
 			if err := os.WriteFile(path, []byte(test.data), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := loadDatabaseLifecycleStatuses(root); err == nil {
+			if _, err := loadDatabaseLifecycleStatuses(fileSchemaStore{root}); err == nil {
 				t.Fatalf("invalid catalog accepted: %s", test.data)
 			}
 		})
@@ -52,13 +52,13 @@ func TestLoadDatabaseLifecycleStatusesValidatesAndRecoversCatalog(t *testing.T) 
 	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadDatabaseLifecycleStatuses(root); err == nil {
+	if _, err := loadDatabaseLifecycleStatuses(fileSchemaStore{root}); err == nil {
 		t.Fatal("failed interrupted-status persistence was hidden")
 	}
 	if err := os.Remove(path + ".tmp"); err != nil {
 		t.Fatal(err)
 	}
-	statuses, err = loadDatabaseLifecycleStatuses(root)
+	statuses, err = loadDatabaseLifecycleStatuses(fileSchemaStore{root})
 	if err != nil || statuses["analytics"].State != "failed" || !strings.Contains(statuses["analytics"].Message, "interrupted") {
 		t.Fatalf("interrupted status was not recovered after retry: %#v, err=%v", statuses, err)
 	}
@@ -70,7 +70,7 @@ func TestLoadDatabaseLifecycleStatusesValidatesAndRecoversCatalog(t *testing.T) 
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	statuses, err = loadDatabaseLifecycleStatuses(root)
+	statuses, err = loadDatabaseLifecycleStatuses(fileSchemaStore{root})
 	if err != nil || statuses["analytics"].Message != "already failed" {
 		t.Fatalf("existing failure changed on load: %#v, err=%v", statuses, err)
 	}
@@ -205,20 +205,21 @@ func TestDatabaseLifecycleStatusValidationAndPersistenceFailures(t *testing.T) {
 	if len(statuses) != 1 || statuses[0].State != "creating" {
 		t.Fatalf("failed persistence mutated in-memory status: %#v", statuses)
 	}
-	if err := persistDatabaseLifecycleCatalog(filepath.Join(t.TempDir(), "catalog.json"), nil); err != nil {
+	if err := persistDatabaseLifecycleCatalog(fileSchemaStore{t.TempDir()}, nil); err != nil {
 		t.Fatalf("persist empty lifecycle catalog: %v", err)
 	}
-	if err := persistDatabaseLifecycleCatalog(filepath.Join(t.TempDir(), "missing", "catalog.json"), nil); err == nil {
+	if err := persistDatabaseLifecycleCatalog(fileSchemaStore{filepath.Join(t.TempDir(), "missing")}, nil); err == nil {
 		t.Fatal("empty catalog persistence accepted a missing directory")
 	}
-	obstructed := filepath.Join(t.TempDir(), "catalog.json")
+	directory := t.TempDir()
+	obstructed := filepath.Join(directory, databaseLifecycleCatalogFile)
 	if err := os.Mkdir(obstructed, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(obstructed, "keep"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := persistDatabaseLifecycleCatalog(obstructed, nil); err == nil {
+	if err := persistDatabaseLifecycleCatalog(fileSchemaStore{directory}, nil); err == nil {
 		t.Fatal("empty catalog persistence removed a non-empty directory")
 	}
 

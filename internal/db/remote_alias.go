@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j/dbtype"
 	neo4jlog "github.com/neo4j/neo4j-go-driver/v5/neo4j/log"
@@ -62,19 +60,12 @@ type RemoteTransaction interface {
 	CancelQuery()
 }
 
-func loadRemoteAliases(root string) (map[string]remoteAlias, error) {
+// loadRemoteAliases reads the remote aliases. The key for their passwords is in
+// the directory root.
+func loadRemoteAliases(store schemaStore, root string) (map[string]remoteAlias, error) {
 	aliases := map[string]remoteAlias{}
-	data, err := os.ReadFile(filepath.Join(root, remoteAliasesFile))
-	if os.IsNotExist(err) {
-		return aliases, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var records map[string]remoteAliasRecord
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&records); err != nil {
+	if err := loadCatalog(store, remoteAliasesFile, &records); err != nil {
 		return nil, err
 	}
 	if len(records) == 0 {
@@ -184,7 +175,7 @@ func decryptRemotePassword(key []byte, encoded string) ([]byte, error) {
 	return gcm.Open(nil, nonce, body, nil)
 }
 
-func persistRemoteAliases(root string, aliases map[string]remoteAlias) error {
+func persistRemoteAliases(store schemaStore, root string, aliases map[string]remoteAlias) error {
 	key, err := readRemoteAliasKey(root, len(aliases) > 0)
 	if err != nil && len(aliases) > 0 {
 		return err
@@ -197,11 +188,7 @@ func persistRemoteAliases(root string, aliases map[string]remoteAlias) error {
 		}
 		records[name] = remoteAliasRecord{Database: alias.Database, URI: alias.URI, Username: alias.Username, Password: password, Driver: cloneAliasProperties(alias.Driver), DefaultLanguage: alias.DefaultLanguage, Properties: cloneAliasProperties(alias.Properties)}
 	}
-	data, err := json.MarshalIndent(records, "", "  ")
-	if err != nil {
-		return err
-	}
-	return storage.ReplaceFile(filepath.Join(root, remoteAliasesFile), data)
+	return saveCatalog(store, remoteAliasesFile, records)
 }
 
 func normalizeRemoteDriver(driver map[string]any) map[string]any {
@@ -422,7 +409,7 @@ func (m *Manager) CreateRemoteAliasWithOptions(alias, database, uri, username, p
 		next[name] = value
 	}
 	next[alias] = remoteAlias{Database: database, URI: uri, Username: username, Password: []byte(password), Driver: driver, DefaultLanguage: defaultLanguage, Properties: cloneAliasProperties(properties)}
-	if err := persistRemoteAliases(m.root, next); err != nil {
+	if err := persistRemoteAliases(m.catalogs, m.root, next); err != nil {
 		return err
 	}
 	m.remoteAliases = next
@@ -481,11 +468,11 @@ func (m *Manager) CreateOrReplaceRemoteAliasWithOptions(alias, database, uri, us
 		Driver: driver, DefaultLanguage: defaultLanguage, Properties: cloneAliasProperties(properties),
 	}
 
-	if err := persistRemoteAliases(m.root, newRemoteAliases); err != nil {
+	if err := persistRemoteAliases(m.catalogs, m.root, newRemoteAliases); err != nil {
 		return err
 	}
-	if err := persistAliases(filepath.Join(m.root, "aliases.json"), newAliases); err != nil {
-		if restoreErr := persistRemoteAliases(m.root, oldRemoteAliases); restoreErr != nil {
+	if err := saveCatalog(m.catalogs, aliasesCatalog, newAliases); err != nil {
+		if restoreErr := persistRemoteAliases(m.catalogs, m.root, oldRemoteAliases); restoreErr != nil {
 			return fmt.Errorf("persist remote alias replacement: %v; restore remote aliases: %w", err, restoreErr)
 		}
 		return err
@@ -494,10 +481,10 @@ func (m *Manager) CreateOrReplaceRemoteAliasWithOptions(alias, database, uri, us
 	if err := m.persistCompositesLocked(); err != nil {
 		m.aliases, m.compositeAliases, m.compositeAliasProperties = oldAliases, oldCompositeAliases, oldProperties
 		rollbackErrors := make([]string, 0, 2)
-		if restoreErr := persistAliases(filepath.Join(m.root, "aliases.json"), oldAliases); restoreErr != nil {
+		if restoreErr := saveCatalog(m.catalogs, aliasesCatalog, oldAliases); restoreErr != nil {
 			rollbackErrors = append(rollbackErrors, "restore aliases: "+restoreErr.Error())
 		}
-		if restoreErr := persistRemoteAliases(m.root, oldRemoteAliases); restoreErr != nil {
+		if restoreErr := persistRemoteAliases(m.catalogs, m.root, oldRemoteAliases); restoreErr != nil {
 			rollbackErrors = append(rollbackErrors, "restore remote aliases: "+restoreErr.Error())
 		}
 		clear(newRemoteAliases[alias].Password)
