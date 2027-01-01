@@ -26,10 +26,12 @@ type backupManifest map[string]string
 // database remains snapshot+WAL; this format is the portable single-file
 // interchange/backup contract for the directory-backed engine.
 func (ds *DurableStore) BackupArchive(destination string) error {
+	ds.checkpointing.Lock()
+	defer ds.checkpointing.Unlock()
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	if ds.closed {
-		return fmt.Errorf("storage: store is closed")
+		return errClosedStore
 	}
 	if err := ds.checkpointLocked(); err != nil {
 		return err

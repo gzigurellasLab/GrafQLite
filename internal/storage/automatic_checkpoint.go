@@ -236,3 +236,48 @@ func removeStages(path string) {
 }
 
 func stagePrefix(destination string) string { return "." + filepath.Base(destination) + ".tmp-" }
+
+var errClosedStore = errors.New("storage: store is closed")
+
+// Checkpoint writes the current graph as a new snapshot, and then removes the
+// part of the log that is in it. Changes can go on meanwhile.
+func (ds *DurableStore) Checkpoint() error {
+	ds.checkpointing.Lock()
+	defer ds.checkpointing.Unlock()
+	begin := time.Now()
+	ds.mu.Lock()
+	g, err := ds.beginCheckpointLocked()
+	segment, changes := ds.log.Segment(), ds.changes
+	ds.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := ds.writeCheckpoint(g, segment); err != nil {
+		return err
+	}
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	ds.changes -= changes
+	ds.notBefore = 0
+	ds.checkpoints.add(time.Since(begin))
+	return nil
+}
+
+// checkpointIfDueLocked starts a checkpoint if the log has become too large.
+func (ds *DurableStore) checkpointIfDueLocked() {
+	snapshot := ds.snapshotSize.Load()
+	if ds.automatic || ds.changes < ds.notBefore || !checkpointIsDue(ds.changes, snapshot, ds.minimumLog) {
+		return
+	}
+	ds.automatic = true
+	go func() {
+		err := ds.Checkpoint()
+		ds.mu.Lock()
+		defer ds.mu.Unlock()
+		ds.automatic = false
+		if err != nil && !ds.closed {
+			ds.notBefore = ds.changes + max(snapshot, ds.minimumLog)
+			slog.Error("cannot write a checkpoint", "database", ds.dir, "error", err)
+		}
+	}()
+}
