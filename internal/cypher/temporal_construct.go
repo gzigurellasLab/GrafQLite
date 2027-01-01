@@ -450,22 +450,33 @@ func temporalZone(value any) (*time.Location, error) {
 	if !ok {
 		return nil, wrongFieldType("timezone", value)
 	}
+	if zone := knownZone(strings.ReplaceAll(name, " ", "_")); zone != nil {
+		return zone, nil
+	}
+	return nil, unknownZone(name)
+}
+
+// knownZone returns nil for a name that is not a zone. Its caller replaces
+// spaces, which the names of cities can have, as in America/Los Angeles.
+func knownZone(name string) *time.Location {
 	if name == "Z" || name == "z" {
-		return time.UTC, nil
+		return time.UTC
 	}
 	if offset, ok := zoneOffset(name); ok {
-		return fixedZone(offset), nil
+		return fixedZone(offset)
 	}
 	for _, prefix := range []string{"UTC", "GMT", "UT"} {
 		rest, ok := strings.CutPrefix(strings.ToUpper(name), prefix)
 		if offset, valid := zoneOffset(rest); ok && (valid || rest == "" && prefix == "UT") {
-			return time.FixedZone(prefix+rest, offset), nil
+			return time.FixedZone(prefix+rest, offset)
 		}
 	}
 	if canonical, ok := zoneNames[strings.ToLower(name)]; ok {
-		return loadTemporalPatternLocation(canonical)
+		if zone, err := loadTemporalPatternLocation(canonical); err == nil {
+			return zone
+		}
 	}
-	return nil, unknownZone(name)
+	return nil
 }
 
 // ZoneByID returns the zone of an offset or of a name with the exact spelling
@@ -476,7 +487,7 @@ func ZoneByID(name string) (*time.Location, bool) {
 		return nil, false
 	}
 	canonical, listed := zoneNames[strings.ToLower(name)]
-	return location, !listed || canonical == name
+	return location, canonical == name || !listed && !strings.Contains(name, " ")
 }
 
 // zoneOffset parses ±hh:mm and ±hh:mm:ss, up to 18 hours.

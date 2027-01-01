@@ -168,7 +168,7 @@ func parseTemporalText(function, text string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if strings.ContainsAny(read.zone, ": ") {
+	if strings.Contains(read.zone, ":") {
 		return nil, unreadableTemporal(function, text)
 	}
 	if function == "time" && read.zone != "" {
