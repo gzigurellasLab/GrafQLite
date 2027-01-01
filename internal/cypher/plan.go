@@ -6866,7 +6866,7 @@ func describeFixedPathHashJoinHint(g *graph.Graph, params Params, match MatchCla
 	left = reverseFixedPattern(left)
 	right := Pattern{Elements: append([]PatternElem(nil), pattern.Elements[anchorIndex:]...)}
 	branches := []Pattern{left, right}
-	branchPlans := make([]map[string]any, len(branches))
+	branchPlans := make([]any, len(branches))
 	for index, branchPattern := range branches {
 		branchMatch := match
 		branchMatch.Patterns = []Pattern{branchPattern}
@@ -6883,7 +6883,7 @@ func describeFixedPathHashJoinHint(g *graph.Graph, params Params, match MatchCla
 	return map[string]any{
 		"operatorType": "NodeHashJoin", "args": map[string]any{"Details": variable},
 		"identifiers":   stringValues(matchBoundVars(nil, []Pattern{pattern})),
-		"estimatedRows": planEstimatedRows(branchPlans[0]) * planEstimatedRows(branchPlans[1]),
+		"estimatedRows": planEstimatedRows(branchPlans[0].(map[string]any)) * planEstimatedRows(branchPlans[1].(map[string]any)),
 		"children":      branchPlans,
 	}
 }
