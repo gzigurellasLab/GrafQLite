@@ -1137,11 +1137,17 @@ func replaceCypherCallsOutsideLiterals(input string, callPattern *regexp.Regexp,
 	return output.String()
 }
 
+var operatorWords = map[string]bool{
+	"and": true, "or": true, "xor": true, "not": true, "in": true, "with": true, "contains": true, "where": true,
+	"case": true, "when": true, "then": true, "else": true,
+}
+
 func cypherCallNamesOutsideLiterals(input string) []string {
 	pattern := regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_.]*)\s*\(`)
 	var names []string
 	replaceCypherCallsOutsideLiterals(input, pattern, func(call string) string {
-		if match := pattern.FindStringSubmatch(call); len(match) > 1 {
+		// A parenthesis after an operator does not open the arguments of a call.
+		if match := pattern.FindStringSubmatch(call); len(match) > 1 && !operatorWords[strings.ToLower(match[1])] {
 			names = append(names, match[1])
 		}
 		return call
