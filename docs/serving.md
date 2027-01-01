@@ -316,7 +316,9 @@ gql serve-root ./data --user neo4j --password 'use-a-secret' --config ./neo4j.co
 ```
 
 - Neo4j has settings for its Java machine, caches, and files. GrafQLite does not
-  need them. It ignores them and prints their names.
+  need them. It ignores them and prints their names. The same holds for
+  `dbms.security.keystore.*`: a server makes its own key for the passwords of
+  remote aliases.
 - The server does not start with other settings that it does not support, as
   limits, results, or the rights of users could be different from what you expect.
 - It does not start with a name that Neo4j does not have either, unless the file
