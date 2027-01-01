@@ -130,7 +130,7 @@ func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Param
 		return nil, err
 	}
 	if !s.willHaveDatabase(change.home) {
-		change.notifications = append(change.notifications, administrationNotification("00N50", "Neo.ClientNotification.Database.HomeDatabaseNotFound", "UNRECOGNIZED",
+		change.notifications = append(change.notifications, administrationNotification("INFORMATION", "00N50", "Neo.ClientNotification.Database.HomeDatabaseNotFound", "UNRECOGNIZED",
 			"The request referred to a home database that does not exist.",
 			"The home database provided does not currently exist in the DBMS. This command will not take effect until this database is created. (HOME DATABASE: `"+change.home+"`)",
 			"note: successful completion - home database not found. The database `"+change.home+"` does not exist. Verify that the spelling is correct or create the database for the command to take effect."))
@@ -150,12 +150,12 @@ func (s *Server) willHaveDatabase(name string) bool {
 	return s.expectedKindOfName(name) != unusedName || s.manager.HasDatabase(name)
 }
 
-func administrationNotification(status, code, classification, title, description, statusDescription string) map[string]any {
+func administrationNotification(severity, status, code, classification, title, description, statusDescription string) map[string]any {
 	return map[string]any{
 		"gql_status": status, "neo4j_code": code, "title": title, "description": description, "status_description": statusDescription,
 		"diagnostic_record": map[string]any{
 			"OPERATION": "", "OPERATION_CODE": "0", "CURRENT_SCHEMA": "/",
-			"_classification": classification, "_severity": "INFORMATION",
+			"_classification": classification, "_severity": severity,
 		},
 	}
 }

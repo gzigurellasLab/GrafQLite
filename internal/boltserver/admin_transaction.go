@@ -63,6 +63,9 @@ func administrationCommand(query string) (string, bool) {
 	if command, err := cypher.ParseUserCommand(text); command != nil || err != nil {
 		return text, true
 	}
+	if command, err := cypher.ParseRoleCommand(text); command != nil || err != nil {
+		return text, true
+	}
 	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
 		return text, true
 	}
