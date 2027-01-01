@@ -104,6 +104,19 @@ path with `..` leaves the directory. Links inside it are followed. Queries
 written for Neo4j, whose default configuration has such a directory, need no
 change. `http`, `https` and `ftp` sources are not affected.
 
+## The default version of Cypher
+
+A query without a prefix such as `CYPHER 25` runs as Cypher 5. Another default
+makes the prefix unnecessary, as with Neo4j's `db.query.default_language`:
+
+```sh
+gql serve ./people.gqlite --default-language 25
+```
+
+It also holds for the web editor. `serve-root` gives the option to the databases
+that it creates from then on, and keeps the language of the others. To change
+one, run `ALTER DATABASE films SET DEFAULT LANGUAGE CYPHER 25`.
+
 ## Database catalogs
 
 `serve-root` serves a directory of named databases:

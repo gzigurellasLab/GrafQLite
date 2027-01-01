@@ -275,6 +275,14 @@ func OpenManager(root string) (*Manager, error) {
 			return nil, fmt.Errorf("apply options for database %q: %w", m.defaultName, err)
 		}
 		m.dbs[m.defaultName] = d
+		if language := cypher.DefaultLanguage(); language != "" {
+			for _, name := range []string{m.defaultName, "system"} {
+				if err := m.SetDefaultLanguage(name, "CYPHER "+language); err != nil {
+					_ = m.Close()
+					return nil, err
+				}
+			}
+		}
 	}
 	for name := range m.remoteAliases {
 		if _, exists := m.aliases[name]; exists {

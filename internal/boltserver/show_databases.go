@@ -32,8 +32,12 @@ func (s *Server) databaseStatuses(requester *connState) []db.DatabaseStatus {
 	s.usersMu.RUnlock()
 	statuses, serverID := s.userDatabases()
 	system := db.SystemDatabaseStatus(serverID, statuses)
-	if s.manager != nil && s.manager.DefaultLanguage(system.Name) != "" {
-		system.DefaultLanguage = "CYPHER " + s.manager.DefaultLanguage(system.Name)
+	language := cypher.DefaultLanguage()
+	if s.manager != nil {
+		language = s.manager.DefaultLanguage(system.Name)
+	}
+	if language != "" {
+		system.DefaultLanguage = "CYPHER " + language
 	}
 	if requester != nil && s.authEnabled() {
 		statuses = slices.DeleteFunc(statuses, func(status db.DatabaseStatus) bool {

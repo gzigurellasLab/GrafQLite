@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
@@ -50,5 +51,19 @@ func TestValuesWithoutJSONType(t *testing.T) {
 		if got := answer(t, database, "POST", "/api/query", body); !strings.Contains(got, want) {
 			t.Errorf("%s: %s", body, got)
 		}
+	}
+}
+
+func TestEditorUsesDefaultLanguage(t *testing.T) {
+	database := webDatabase(t, "CREATE (:A)")
+	if err := cypher.SetDefaultLanguage("25"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cypher.SetDefaultLanguage("") })
+	if got := answer(t, database, "POST", "/api/query", `{"query": "RETURN coll.max([1, 2]) AS m"}`); !strings.Contains(got, `"rows":[[2]]`) {
+		t.Errorf("got %s", got)
+	}
+	if got := answer(t, database, "POST", "/api/query", `{"query": "RETURN x"}`); !strings.Contains(got, "line 1, column 8") {
+		t.Errorf("got %s", got)
 	}
 }

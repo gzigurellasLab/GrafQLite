@@ -45,6 +45,9 @@ func (d *DB) Status() DatabaseStatus {
 		Name: cypher.DefaultDatabaseName, Type: "standard", Role: "primary", Writer: true,
 		RequestedStatus: "online", CurrentStatus: "online", Default: true, Home: true, Primaries: 1,
 	}
+	if language := cypher.DefaultLanguage(); language != "" {
+		status.DefaultLanguage = "CYPHER " + language
+	}
 	status.describe(d)
 	return status
 }

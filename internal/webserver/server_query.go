@@ -25,7 +25,8 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 	if request.Limit <= 0 || request.Limit > maxQueryRows {
 		request.Limit = maxQueryRows
 	}
-	parsed, err := cypher.Parse(request.Query)
+	query := cypher.InLanguage(request.Query, cypher.DefaultLanguage())
+	parsed, err := cypher.Parse(query)
 	if err != nil {
 		writeQueryError(w, request.Query, err)
 		return
@@ -35,7 +36,7 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	started := time.Now()
-	res, err := s.db.QueryParams(request.Query, cypher.Params(request.Params.values()))
+	res, err := s.db.QueryParams(query, cypher.Params(request.Params.values()))
 	if err != nil {
 		writeQueryError(w, request.Query, err)
 		return
