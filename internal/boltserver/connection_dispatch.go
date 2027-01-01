@@ -76,6 +76,9 @@ func (s *Server) dispatchLogon(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 		return false
 	}
 	cs.logonComplete = true
+	if inside, ok := cs.netConn.(*pipe); ok {
+		inside.user.Store(cs.principal)
+	}
 	s.sendSuccessMap(w, map[string]any{})
 	return true
 }

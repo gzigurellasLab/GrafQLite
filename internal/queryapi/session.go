@@ -1,10 +1,11 @@
 package queryapi
 
 import (
+	"context"
 	"errors"
-	"net"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/bolt"
+	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 )
 
 // failure is an error that the server reports.
@@ -28,16 +29,23 @@ func metadataOf(answer *bolt.PackStruct) map[string]any {
 }
 
 // session is a connection of a client with the server.
-type session struct{ client *bolt.Client }
+type session struct {
+	client *bolt.Client
+	user   string
+	// unfollow ends what follow began. It returns false if it is too late.
+	unfollow func() bool
+	kept     bool // for a transaction
+}
 
 // openSession logs in. The error is a *failure if the server refuses that.
-func openSession(conn net.Conn, login map[string]any) (*session, error) {
+func openSession(ctx context.Context, conn *boltserver.Connection, login map[string]any) (*session, error) {
 	client, err := bolt.NewClient(conn, 6, 1)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	s := &session{client}
+	s := &session{client: client}
+	s.follow(ctx)
 	err = s.ask(bolt.MessageHello, map[string]any{"user_agent": "neo4j-query-api/v2"})
 	if err == nil {
 		err = s.ask(bolt.MessageLogon, login)
@@ -46,8 +54,12 @@ func openSession(conn net.Conn, login map[string]any) (*session, error) {
 		s.close()
 		return nil, err
 	}
+	s.user = conn.User()
 	return s, nil
 }
+
+// follow closes the session when a request ends, which also ends its query.
+func (s *session) follow(ctx context.Context) { s.unfollow = context.AfterFunc(ctx, s.close) }
 
 func (s *session) close() { _ = s.client.Close() }
 
@@ -58,6 +70,15 @@ func (s *session) ask(tag byte, fields ...any) error {
 	}
 	_, err := s.success()
 	return err
+}
+
+// commit returns the bookmark of the transaction.
+func (s *session) commit() (string, error) {
+	if err := s.client.Send(bolt.MessageCommit); err != nil {
+		return "", err
+	}
+	metadata, err := s.success()
+	return textOf(metadata["bookmark"]), err
 }
 
 // success returns the metadata of the next answer, which must be SUCCESS.
