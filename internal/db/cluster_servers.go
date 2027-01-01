@@ -43,6 +43,9 @@ type ClusterBeginning struct {
 	Servers                int // that it needs to begin
 	Primaries, Secondaries int // of a database whose creation does not say it
 	EnableServers          bool
+	// Origin is the cluster that the catalogs of the server are from, if they
+	// are not empty.
+	Origin string
 }
 
 // FoundCluster puts the first server into the catalogs of a new cluster.
@@ -53,6 +56,14 @@ func (m *Manager) FoundCluster(c ClusterBeginning) error {
 		}
 		t.System = &ClusterDatabase{
 			ID: c.ID, Members: []ClusterMember{{Number: 1, Server: c.First.ID, Primary: true}}, LastMember: 1, Formed: true,
+		}
+		if c.Origin != "" {
+			t.Origins = append(t.Origins, c.Origin)
+			if index := findManagedServer(*t, c.First.ID); index >= 0 && t.Servers[index].State != "Dropped" {
+				t.Servers[index].setAddresses(c.First)
+				return nil
+			}
+			return fmt.Errorf("the server %s does not belong to its own catalogs", c.First.ID)
 		}
 		c.First.State = "Enabled"
 		c.First.Local = true
@@ -65,11 +76,17 @@ func (m *Manager) FoundCluster(c ClusterBeginning) error {
 
 // JoinCluster gives a server a number among those with the catalogs. A server
 // that joins again has lost what it had, and gets a new number.
-func (m *Manager) JoinCluster(server ManagedServer, primary bool) (ClusterMember, error) {
+//
+// The origin is the cluster that the server was in before, if it still has the
+// catalogs of that.
+func (m *Manager) JoinCluster(server ManagedServer, primary bool, origin string) (ClusterMember, error) {
 	var member ClusterMember
 	err := m.changeTopology(func(t *topologyCatalog) error {
 		if t.System == nil {
 			return fmt.Errorf("the cluster is not founded yet")
+		}
+		if origin != "" && !slices.Contains(t.Origins, origin) {
+			return fmt.Errorf("the server %s has other databases. Use gql unbind-server for it", server.ID)
 		}
 		if index := findManagedServer(*t, server.ID); index < 0 {
 			server.State = "Free"

@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
@@ -30,6 +32,32 @@ type state struct {
 	Servers  map[string]addresses `json:"servers,omitempty"`
 	// Copies has the numbers of the copies whose files are here.
 	Copies map[string]uint64 `json:"copies,omitempty"`
+	// Origin says what the catalogs here are while the server has no cluster.
+	// A new cluster begins with them.
+	Origin origin `json:"origin,omitzero"`
+	// Unbinding is true until the catalogs have left their group.
+	Unbinding bool `json:"unbinding,omitempty"`
+	// Unknown has the copies from before, until the catalogs of the new cluster
+	// know them. If these are older, they can lack a database.
+	Unknown []string `json:"unknown,omitempty"`
+}
+
+// origin says from which cluster catalogs are, and how new they are. Without
+// catalogs, it is empty.
+type origin struct {
+	Cluster string             `json:"cluster,omitempty"`
+	End     consensus.Position `json:"end,omitzero"`
+}
+
+// before orders servers by who founds a cluster: the one with the newest
+// catalogs, and of several the one with the smallest ID.
+func (o origin) before(server string, other origin, otherServer string) bool {
+	return cmp.Or(cmp.Compare(other.End.Term, o.End.Term), cmp.Compare(other.End.Index, o.End.Index), cmp.Compare(server, otherServer)) < 0
+}
+
+// fits tells whether two servers can be in the same cluster.
+func (o origin) fits(other origin) bool {
+	return o.Cluster == "" || other.Cluster == "" || o.Cluster == other.Cluster
 }
 
 type addresses struct {
@@ -43,6 +71,7 @@ type addresses struct {
 type promise struct {
 	Server  string `json:"server"`
 	Attempt string `json:"attempt"`
+	Origin  origin `json:"origin,omitzero"`
 }
 
 func stateFile(root string) string { return filepath.Join(root, "cluster", "state.json") }

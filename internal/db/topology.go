@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,6 +54,8 @@ type ManagedServer struct {
 }
 
 type topologyCatalog struct {
+	// Origins has the clusters whose catalogs this one has taken over.
+	Origins []string `json:"origins,omitempty"`
 	// Dumps has the names of dropped databases that servers have to dump before
 	// they remove their copies, by the IDs of these.
 	Dumps                   map[string]string   `json:"dumps,omitempty"`
@@ -333,6 +336,7 @@ func cloneTopology(current topologyCatalog) topologyCatalog {
 		InitialServers:          current.InitialServers,
 		Begun:                   current.Begun,
 		Dumps:                   maps.Clone(current.Dumps),
+		Origins:                 slices.Clone(current.Origins),
 		Databases:               make(map[string]*ClusterDatabase, len(current.Databases)),
 	}
 	if current.System != nil {

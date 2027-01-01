@@ -85,6 +85,12 @@ func (n *Node) updateCopies(ctx context.Context) error {
 	var failures []error
 	for id, number := range own.Copies {
 		_, database := catalogs.database(id)
+		if database != nil && slices.Contains(own.Unknown, id) {
+			failures = append(failures, n.changeState(func(s *state) bool {
+				s.Unknown = slices.DeleteFunc(slices.Clone(s.Unknown), func(other string) bool { return other == id })
+				return true
+			}))
+		}
 		if database != nil {
 			if wanted, here := database.On(own.Server); here && wanted.Number == number {
 				continue
@@ -98,7 +104,12 @@ func (n *Node) updateCopies(ctx context.Context) error {
 			}
 			continue
 		}
-		failures = append(failures, n.removeCopy(id, catalogs.dumps[id]))
+		dump := catalogs.dumps[id]
+		if dump == "" && slices.Contains(own.Unknown, id) {
+			dump = id // somebody has to decide what it was
+			n.report(fmt.Errorf("the catalogs do not know the database %s. Its content is in the dump %s", id, id))
+		}
+		failures = append(failures, n.removeCopy(id, dump))
 	}
 	for name, database := range catalogs.databases {
 		member, here := database.On(own.Server)

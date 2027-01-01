@@ -91,23 +91,25 @@ func main() {
 
 // commands has the commands of gql. docs/cli.md describes them.
 var commands = map[string]func(args []string){
-	"init":       cmdInit,
-	"query":      cmdQuery,
-	"stats":      cmdStats,
-	"check":      cmdCheck,
-	"backup":     cmdBackup,
-	"restore":    cmdRestore,
-	"convert":    cmdConvert,
-	"mcp":        cmdMCP,
-	"memory-mcp": cmdMemoryMCP,
-	"serve":      cmdServe,
-	"serve-root": cmdServeRoot,
-	"help":       cmdHelp,
-	"-h":         cmdHelp,
-	"--help":     cmdHelp,
-	"version":    cmdVersion,
-	"-v":         cmdVersion,
-	"--version":  cmdVersion,
+	"init":             cmdInit,
+	"query":            cmdQuery,
+	"stats":            cmdStats,
+	"check":            cmdCheck,
+	"backup":           cmdBackup,
+	"restore":          cmdRestore,
+	"convert":          cmdConvert,
+	"mcp":              cmdMCP,
+	"memory-mcp":       cmdMemoryMCP,
+	"serve":            cmdServe,
+	"serve-root":       cmdServeRoot,
+	"unbind-system-db": cmdUnbindSystem,
+	"unbind-server":    cmdUnbindServer,
+	"help":             cmdHelp,
+	"-h":               cmdHelp,
+	"--help":           cmdHelp,
+	"version":          cmdVersion,
+	"-v":               cmdVersion,
+	"--version":        cmdVersion,
 }
 
 func cmdHelp([]string) { printUsage(os.Stdout) }
@@ -142,6 +144,10 @@ const usageText = `usage:
 	                         [--writer-user USER --writer-password PASS]
 	                         [--tls-cert FILE --tls-key FILE] [--import-dir DIR]
 	                         [--default-language 5|25] [--setting NAME=VALUE]...
+	gql unbind-system-db <directory> [--archive-path FILE|DIRECTORY]
+	                         take the catalogs of a stopped server out of a lost cluster
+	gql unbind-server <directory> [--archive-path FILE|DIRECTORY]
+	                         let a stopped server forget its cluster
 	gql version
 `
 
