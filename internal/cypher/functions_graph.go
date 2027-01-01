@@ -96,16 +96,19 @@ func fnElementID(args []any) (any, error) {
 	return nil, needsEntity(args[0])
 }
 
+// ElementID returns what elementId() returns in a database.
+func ElementID(database string, id uint64) string {
+	return "gql1:" + base64.RawURLEncoding.EncodeToString([]byte(database)) + ":" + strconv.FormatInt(int64(id), 10)
+}
+
 func fnElementIDWithContext(ctx *EvalCtx, args []any) (any, error) {
 	value, err := fnElementID(args)
-	if err != nil || value == nil {
+	database, _ := ctx.params[ResolvedDatabaseParam].(string)
+	if err != nil || value == nil || database == "" {
 		return value, err
 	}
-	database, _ := ctx.params[ResolvedDatabaseParam].(string)
-	if database == "" {
-		return value, nil
-	}
-	return "gql1:" + base64.RawURLEncoding.EncodeToString([]byte(database)) + ":" + value.(string), nil
+	id, err := strconv.ParseInt(value.(string), 10, 64)
+	return ElementID(database, uint64(id)), err
 }
 
 func fnDatabaseNameFromElementID(ctx *EvalCtx, args []any) (any, error) {
