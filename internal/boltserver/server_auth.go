@@ -1068,7 +1068,7 @@ func (s *Server) databaseAccessDenied(cs *connState, database string) error {
 		exists = s.manager.HasDatabase(database) || s.manager.IsRemoteAlias(database)
 	}
 	if !exists {
-		return fmt.Errorf("database %q does not exist or access is denied", database)
+		return &cypher.GraphNotFoundError{Name: database}
 	}
 	roles := []string{"PUBLIC"}
 	if cs != nil {
@@ -5671,7 +5671,7 @@ func (s *Server) authorizeEditorTokens(cs *connState, q *cypher.Query, source st
 		if s.manager != nil {
 			d, err = s.manager.Get(useName)
 		} else if !cypher.IsDefaultDatabaseName(useName) {
-			return fmt.Errorf("database %q does not exist", useName)
+			return &cypher.GraphNotFoundError{Name: useName}
 		}
 	}
 	if err != nil {

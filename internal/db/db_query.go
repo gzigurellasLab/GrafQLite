@@ -72,7 +72,7 @@ func (d *DB) QueryParams(src string, p cypher.Params) (*cypher.Result, error) {
 	}
 	src, use := NormalizeCommand(src)
 	if use != "" && !useTargetRoutesToDatabase(use, d.databaseName, p[managerUseRoutingContextParam]) {
-		return nil, fmt.Errorf("database %q does not exist", use)
+		return nil, &cypher.GraphNotFoundError{Name: use}
 	}
 	return d.queryParams(src, p, nil)
 }
@@ -162,7 +162,7 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		return nil, err
 	} else if selected {
 		if !useTargetRoutesToDatabase(databaseName, d.databaseName, p[managerUseRoutingContextParam]) {
-			return nil, fmt.Errorf("database %q does not exist", databaseName)
+			return nil, &cypher.GraphNotFoundError{Name: databaseName}
 		}
 		p[cypher.ResolvedDatabaseParam] = d.databaseName
 	}

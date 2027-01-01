@@ -160,6 +160,23 @@ func (s *Server) commitAdministration(cs *connState) error {
 	return nil
 }
 
+var showClauseRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:DEFAULT\s+|HOME\s+)?DATABASES?|CURRENT\s+USER)\b`)
+
+// isShowClause reports whether a query is USE and one of the administration
+// commands that Cypher 25 also has as clauses.
+func isShowClause(query string) bool {
+	_, _, after, used := cypher.SplitUse(query)
+	prefix, _, err := cypher.SplitPrefix(query)
+	return used && err == nil && prefix.Version == "25" && showClauseRE.MatchString(after)
+}
+
+// selectSystem moves the connection to the system database for one query.
+func (s *Server) selectSystem(cs *connState, query string) (string, func(), error) {
+	session := cs.database
+	cs.database = "system"
+	return query, func() { cs.database = session }, nil
+}
+
 // selectCommandDatabase moves the connection to the database that USE names
 // before a schema or SHOW command, so that its privileges are checked there. It
 // returns the command without USE. The caller calls restore after the command.
@@ -170,21 +187,35 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 	}
 	command, name := db.NormalizeCommand(query)
 	if name == "" {
+		if _, use, _, found := cypher.SplitUse(query); found {
+			if name, err := use.Database(nil); err == nil && strings.EqualFold(name, "system") {
+				return s.selectSystem(cs, query)
+			}
+		}
 		return command, restore, nil
 	}
+	system := strings.EqualFold(name, "system")
+	if system && isShowClause(query) {
+		return s.selectSystem(cs, query)
+	}
 	if _, administration := administrationCommand(command); administration {
-		return "", restore, &statementError{
-			"Neo.ClientError.Statement.SyntaxError",
-			"The `USE` clause is not required for Administration Commands. Retry your query omitting the `USE` clause and it will be routed automatically.",
+		prefix, _, _ := cypher.SplitPrefix(command)
+		message := "The `USE` clause is not required for Administration Commands. Retry your query omitting the `USE` clause and it will be routed automatically."
+		if prefix.Version == "25" {
+			message = "The `USE` clause is not required for administration commands. Retry your query without the `USE` clause, and it will be routed automatically."
 		}
+		return "", restore, &statementError{"Neo.ClientError.Statement.SyntaxError", message}
+	}
+	if system {
+		return s.selectSystem(cs, command)
 	}
 	current := cs.database
 	if s.manager == nil {
 		if !cypher.IsDefaultDatabaseName(name) {
-			return "", restore, fmt.Errorf("database %q does not exist", name)
+			return "", restore, &cypher.GraphNotFoundError{Name: name}
 		}
 	} else if !s.manager.HasDatabase(name) && !s.manager.IsRemoteAlias(name) {
-		return "", restore, fmt.Errorf("database %q does not exist", name)
+		return "", restore, &cypher.GraphNotFoundError{Name: name}
 	} else {
 		current = s.manager.CanonicalName(current)
 	}
