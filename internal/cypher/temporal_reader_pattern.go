@@ -278,7 +278,7 @@ var dayPeriods = [][2]int64{{0, 0}, {0, 12 * 60}, {12 * 60, 12 * 60}, {12 * 60, 
 func dayPeriodNames(width int) (map[string]int64, error) {
 	names := map[string]int64{}
 	for period, hour := range []int{0, 1, 12, 13, 18, 21} {
-		name, err := formatFlexibleDayPeriod(time.Date(2000, 1, 1, hour, 0, 0, 0, time.UTC), width)
+		name, err := formatPeriodOfDay(time.Date(2000, 1, 1, hour, 0, 0, 0, time.UTC), width)
 		if err != nil {
 			return nil, err
 		}

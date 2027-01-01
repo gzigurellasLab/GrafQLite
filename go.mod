@@ -3,7 +3,6 @@ module github.com/gzigurellasLab/GrafQLite
 go 1.26.12
 
 require (
-	github.com/agentable/go-intl v0.1.0
 	github.com/blevesearch/snowballstem v0.9.0
 	github.com/coreos/go-oidc/v3 v3.19.0
 	github.com/dlclark/regexp2 v1.11.0
@@ -18,7 +17,6 @@ require (
 )
 
 require (
-	github.com/cockroachdb/apd/v3 v3.2.3 // indirect
 	github.com/google/jsonschema-go v0.4.2 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2 // indirect
 	github.com/spf13/cast v1.7.1 // indirect

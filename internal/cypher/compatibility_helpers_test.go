@@ -6,12 +6,9 @@ import (
 	"math/big"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/agentable/go-intl/datetimeformat"
-	"github.com/agentable/go-intl/locale"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -534,93 +531,31 @@ func TestInstantFormatYearSignAndPadding(t *testing.T) {
 	}
 }
 
-func TestFormatFlexibleDayPeriodWidthsAndBoundaries(t *testing.T) {
-	if _, err := formatFlexibleDayPeriodWithFactory(time.Time{}, 2, func(int, string) (*datetimeformat.DateTimeFormat, error) {
-		t.Fatal("formatter factory called for unsupported width")
-		return nil, nil
-	}); err == nil {
-		t.Fatal("unsupported day-period width unexpectedly succeeded")
-	}
-	for _, test := range []struct {
-		name  string
-		hour  int
-		width int
-		want  string
-	}{
-		{"short morning", 9, 1, "in the morning"},
-		{"full morning", 9, 4, "in the morning"},
-		{"short afternoon", 13, 1, "in the afternoon"},
-		{"full evening", 19, 4, "in the evening"},
-		{"short night", 22, 1, "at night"},
-		{"midnight", 0, 1, "midnight"},
-		{"noon", 12, 4, "noon"},
+func TestFormatPeriodOfDay(t *testing.T) {
+	g := graph.New()
+	for at, want := range map[string]string{ // as Neo4j writes them
+		"00:00": "midnight|midnight|mi", "00:00:59.5": "midnight|midnight|mi",
+		"00:01": "in the morning", "05:59": "in the morning", "06:00": "in the morning", "11:59:59": "in the morning",
+		"12:00": "noon|noon|n", "12:00:59": "noon|noon|n",
+		"12:01": "in the afternoon", "17:59": "in the afternoon", "18:00": "in the evening", "20:59": "in the evening",
+		"21:00": "at night", "23:59": "at night",
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			value := time.Date(2026, time.May, 8, test.hour, 0, 0, 0, time.UTC)
-			got, err := formatInstantField(value, 'B', test.width, false, true, false)
-			if err != nil || got != test.want {
-				t.Fatalf("B%d at %02d:00 = %q, %v; want %q", test.width, test.hour, got, err, test.want)
+		if !strings.Contains(want, "|") {
+			want += "|" + want + "|" + want
+		}
+		for _, value := range []string{"localtime('" + at + "')", "time('" + at + "+14:00')", "datetime('2026-05-08T" + at + "[Asia/Tokyo]')"} {
+			result := run(t, g, "CYPHER 25 RETURN format("+value+", 'B|BBBB|BBBBB') AS f")
+			if got := result.Rows[0][0]; got != want {
+				t.Errorf("%s: %v, want %s", value, got, want)
 			}
-		})
-	}
-	for _, width := range []int{0, 2, 3, 6} {
-		if _, err := formatInstantField(time.Time{}, 'B', width, false, true, false); err == nil {
-			t.Errorf("B%d was accepted; want unsupported-width error", width)
 		}
 	}
-	if _, err := newFlexibleDayPeriodFormatter(1, "Not/A_Timezone"); err == nil {
-		t.Fatal("invalid formatter timezone unexpectedly succeeded")
+	for _, pattern := range []string{"BB", "BBB", "BBBBBB"} {
+		runErr(t, g, "CYPHER 25 RETURN format(localtime('09:00'), '"+pattern+"')")
 	}
-	noPeriod, err := datetimeformat.New(locale.List{locale.MustParse("en-US")}, datetimeformat.Options{
-		TimeZone: "UTC", Year: datetimeformat.NumericFieldStyle,
-	})
-	if err != nil {
-		t.Fatal(err)
+	if got := run(t, g, "CYPHER 25 RETURN format(date('2026-05-08'), 'y[B]') AS f").Rows[0][0]; got != "2026" {
+		t.Errorf("a date without time: %v", got)
 	}
-	if _, err := flexibleDayPeriodPart(noPeriod, time.Now()); err == nil {
-		t.Fatal("formatter without a day-period part unexpectedly succeeded")
-	}
-	localWallClock := time.Date(2026, time.May, 8, 9, 0, 0, 0, time.FixedZone("test+14", 14*60*60))
-	if got, err := formatFlexibleDayPeriod(localWallClock, 1); err != nil || got != "in the morning" {
-		t.Fatalf("B at local 09:00 with +14:00 zone = %q, %v; want local morning", got, err)
-	}
-}
-
-func TestFormatFlexibleDayPeriodConcurrentFirstUse(t *testing.T) {
-	for width := 1; width <= 5; width++ {
-		temporalDayPeriodFormatters.Delete(width)
-	}
-	tests := []struct {
-		hour  int
-		width int
-		want  string
-	}{
-		{0, 1, "midnight"},
-		{9, 1, "in the morning"},
-		{13, 4, "in the afternoon"},
-		{19, 4, "in the evening"},
-		{0, 5, "mi"},
-	}
-	start := make(chan struct{})
-	var workers sync.WaitGroup
-	for i := 0; i < 25; i++ {
-		test := tests[i%len(tests)]
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			<-start
-			value := time.Date(2026, time.May, 8, test.hour, 0, 0, 0, time.UTC)
-			for attempt := 0; attempt < 25; attempt++ {
-				got, err := formatFlexibleDayPeriod(value, test.width)
-				if err != nil || got != test.want {
-					t.Errorf("concurrent B%d at %02d:00 = %q, %v; want %q", test.width, test.hour, got, err, test.want)
-					return
-				}
-			}
-		}()
-	}
-	close(start)
-	workers.Wait()
 }
 
 func TestFormatZoneFieldWidths(t *testing.T) {
