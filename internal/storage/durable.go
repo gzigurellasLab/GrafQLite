@@ -172,6 +172,10 @@ func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine fu
 	return ds, nil
 }
 
+// ErrAlreadyOpen is the reason when another process, or this one, uses the
+// files of a database.
+var ErrAlreadyOpen = errors.New("already open")
+
 func acquireStoreLock(dir string) (*os.File, error) {
 	path := filepath.Join(dir, "database.lock")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec
@@ -181,7 +185,7 @@ func acquireStoreLock(dir string) (*os.File, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
-			return nil, fmt.Errorf("storage: database is already open: %s", dir)
+			return nil, fmt.Errorf("storage: database is %w: %s", ErrAlreadyOpen, dir)
 		}
 		return nil, fmt.Errorf("storage: acquire database lock: %w", err)
 	}

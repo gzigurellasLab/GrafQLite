@@ -437,6 +437,9 @@ func cmdServeRoot(args []string) {
 		fatal(err)
 	}
 	defer m.Close()
+	for name, err := range m.FailedDatabases() {
+		fmt.Fprintf(os.Stderr, "gql: database %q is unavailable: %v\n", name, err)
+	}
 	var srv *boltserver.Server
 	users := options.users()
 	if err := validateServeSecurity(options.listen, users); err != nil {

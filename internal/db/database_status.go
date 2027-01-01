@@ -113,7 +113,9 @@ func (m *Manager) DatabaseStatuses() []DatabaseStatus {
 				status.ServerID, status.Address = server.ID, server.Address
 			}
 		}
-		if m.offline[name] {
+		if err := m.failed[name]; err != nil {
+			status.fail(err)
+		} else if m.offline[name] {
 			status.stop()
 		}
 		statuses = append(statuses, status)

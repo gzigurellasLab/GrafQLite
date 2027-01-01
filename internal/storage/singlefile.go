@@ -157,7 +157,7 @@ func openSingleFileHandle(path string) (*os.File, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
-			return nil, fmt.Errorf("storage: single-file database is already open: %s", path)
+			return nil, fmt.Errorf("storage: single-file database is %w: %s", ErrAlreadyOpen, path)
 		}
 		return nil, fmt.Errorf("storage: lock single-file database: %w", err)
 	}

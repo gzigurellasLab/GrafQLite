@@ -35,6 +35,7 @@ type Manager struct {
 	compositeAliases         map[string]string
 	compositeAliasProperties map[string]map[string]any
 	offline                  map[string]bool
+	failed                   map[string]error // those in offline that could not be opened
 	defaultLanguages         map[string]string
 	databaseOptions          map[string]map[string]any
 	lifecycleStatuses        map[string]DatabaseLifecycleStatus
@@ -202,7 +203,7 @@ func OpenManager(root string) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{root: root, dbs: make(map[string]*DB), defaultName: defaultName, aliases: aliases, remoteAliases: remoteAliases, composites: composites, stoppedComposites: stoppedComposites, compositeAliases: compositeAliases, compositeAliasProperties: compositeAliasProperties, offline: offline, defaultLanguages: defaultLanguages, databaseOptions: databaseOptions, lifecycleStatuses: lifecycleStatuses}
+	m := &Manager{root: root, dbs: make(map[string]*DB), defaultName: defaultName, aliases: aliases, remoteAliases: remoteAliases, composites: composites, stoppedComposites: stoppedComposites, compositeAliases: compositeAliases, compositeAliasProperties: compositeAliasProperties, offline: offline, failed: map[string]error{}, defaultLanguages: defaultLanguages, databaseOptions: databaseOptions, lifecycleStatuses: lifecycleStatuses}
 	for name := range remoteAliases {
 		if _, conflict := compositeAliases[name]; conflict {
 			return nil, fmt.Errorf("remote alias %q conflicts with a local composite alias", name)
@@ -253,18 +254,10 @@ func OpenManager(root string) (*Manager, error) {
 		if m.offline[name] {
 			continue
 		}
-		d, err := Open(path)
-		if err != nil {
+		if err := m.openDatabaseLocked(name, path); err != nil {
 			_ = m.Close()
 			return nil, fmt.Errorf("open database %q: %w", name, err)
 		}
-		d.databaseName = name
-		if err := applyStoredDatabaseOptions(d, databaseOptions[name]); err != nil {
-			_ = d.Close()
-			_ = m.Close()
-			return nil, fmt.Errorf("apply options for database %q: %w", name, err)
-		}
-		m.dbs[name] = d
 	}
 	if _, ok := m.dbs[m.defaultName]; !ok && !m.offline[m.defaultName] && !defaultAbsent {
 		d, err := Open(filepath.Join(nativeDirectory, m.defaultName+".gqlite"))
@@ -2246,13 +2239,14 @@ func (m *Manager) recreateDatabaseClearData(name string, fileOps databaseRecreat
 	wasOffline := m.offline[name]
 	delete(m.offline, name)
 	if wasOffline {
-		if err := persistOffline(filepath.Join(m.root, "offline.json"), m.offline); err != nil {
+		if err := m.persistOfflineLocked(); err != nil {
 			m.offline[name] = true
 			_ = recreated.Close()
 			return restoreOld(fmt.Errorf("persist recreated database status: %w", err))
 		}
 	}
 	m.dbs[name] = recreated
+	delete(m.failed, name)
 	if err := fileOps.syncDirectory(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("recreated database but could not sync its directory: %w", err)
 	}
@@ -2309,6 +2303,14 @@ func (m *Manager) Stop(name string, bearerToken ...string) error {
 	defer m.mu.Unlock()
 	d := m.dbs[name]
 	if d == nil {
+		if failure, failed := m.failed[name]; failed {
+			delete(m.failed, name)
+			if err := m.persistOfflineLocked(); err != nil {
+				m.failed[name] = failure
+				return restartRemote(err)
+			}
+			return nil
+		}
 		if m.offline[name] {
 			return nil
 		}
@@ -2319,7 +2321,7 @@ func (m *Manager) Stop(name string, bearerToken ...string) error {
 	}
 	delete(m.dbs, name)
 	m.offline[name] = true
-	if err := persistOffline(filepath.Join(m.root, "offline.json"), m.offline); err != nil {
+	if err := m.persistOfflineLocked(); err != nil {
 		delete(m.offline, name)
 		path, _, pathErr := m.managedDatabasePath(name)
 		if pathErr != nil {
@@ -2387,7 +2389,7 @@ func (m *Manager) Start(name string, bearerToken ...string) error {
 	}
 	wasOffline := m.offline[name]
 	delete(m.offline, name)
-	if err := persistOffline(filepath.Join(m.root, "offline.json"), m.offline); err != nil {
+	if err := m.persistOfflineLocked(); err != nil {
 		if wasOffline {
 			m.offline[name] = true
 		}
@@ -2395,6 +2397,7 @@ func (m *Manager) Start(name string, bearerToken ...string) error {
 		return stopRemote(err)
 	}
 	m.dbs[name] = d
+	delete(m.failed, name)
 	return nil
 }
 
@@ -2647,6 +2650,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	}
 	delete(m.dbs, name)
 	delete(m.offline, name)
+	delete(m.failed, name)
 	delete(m.databaseOptions, name)
 	delete(m.defaultLanguages, name)
 	for _, alias := range aliasesToDrop {
@@ -2664,7 +2668,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 			return err
 		}
 	}
-	if err := persistOffline(filepath.Join(m.root, "offline.json"), m.offline); err != nil {
+	if err := m.persistOfflineLocked(); err != nil {
 		return err
 	}
 	if err := m.persistDatabaseOptionsLocked(m.databaseOptions); err != nil {
