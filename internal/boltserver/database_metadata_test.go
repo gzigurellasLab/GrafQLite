@@ -2410,7 +2410,7 @@ func TestDeallocateLocalServerMovesAllDatabasesToManagedServer(t *testing.T) {
 			}
 		}
 	}
-	if _, err := manager.DeallocateServers([]string{secondaryID}, true); err == nil || !strings.Contains(err.Error(), "no eligible target for secondary replica") {
+	if _, err := manager.DeallocateServers([]string{secondaryID}, true); err == nil || !strings.Contains(err.Error(), "No eligible target for secondary replica") {
 		t.Fatalf("secondary deallocation without a replica target = %v", err)
 	}
 	unavailableReplicaID, err := manager.CreateServer("unavailable-secondary", "127.0.0.1:1")
