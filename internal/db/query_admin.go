@@ -115,8 +115,8 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 
 var (
 	showIndexesRE      = regexp.MustCompile(`(?is)^SHOW\s+(?:(FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEXES\b(.*)$`)
-	showFunctionsRE    = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS\b(?:\s+EXECUTABLE\b(?:\s+BY\s+CURRENT\s+USER\b)?)?(.*)$`)
-	showProceduresRE   = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES\b(?:\s+EXECUTABLE\b(?:\s+BY\s+CURRENT\s+USER\b)?)?(.*)$`)
+	showFunctionsRE    = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS\b(\s+EXECUTABLE\b(?:\s+BY\s+(?:CURRENT\s+USER\b|(\w+\b|\x60(?:\x60\x60|[^\x60])+\x60)))?)?(.*)$`)
+	showProceduresRE   = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES\b(\s+EXECUTABLE\b(?:\s+BY\s+(?:CURRENT\s+USER\b|(\w+\b|\x60(?:\x60\x60|[^\x60])+\x60)))?)?(.*)$`)
 	showTransactionsRE = regexp.MustCompile(`(?is)^SHOW\s+TRANSACTIONS\b`)
 )
 
@@ -149,17 +149,45 @@ func showCatalog(src string, p cypher.Params, execute showExecutor) (*cypher.Res
 		case "USER DEFINED":
 			functions = filterUserDefinedFunctions(functions)
 		}
-		return showTable(functions, "FUNCTIONS", match[2], p, execute)
+		if match[2] != "" {
+			functions = onlyExecutable(functions, match[3], p)
+		}
+		return showTable(functions, "FUNCTIONS", match[4], p, execute)
 	}
 	if match := showProceduresRE.FindStringSubmatch(src); match != nil {
-		version, _ := p[cypher.CypherVersionParam].(string)
 		kind := "ALL"
 		if match[1] != "" {
 			kind = strings.ToUpper(strings.Join(strings.Fields(match[1]), " "))
 		}
-		return showTable(filterProcedureKind(showProcedures(version), kind), "PROCEDURES", match[2], p, execute)
+		procedures := filterProcedureKind(showProcedures(p), kind)
+		if match[2] != "" {
+			procedures = onlyExecutable(procedures, match[3], p)
+		}
+		return showTable(procedures, "PROCEDURES", match[4], p, execute)
 	}
 	return nil, false, nil
+}
+
+// onlyExecutable returns the rows for what a user can execute. Without users,
+// that is everything without a list of roles.
+func onlyExecutable(table *cypher.Result, user string, p cypher.Params) *cypher.Result {
+	catalog, _ := p[cypher.ExecutionCatalogParam].(*cypher.ExecutionCatalog)
+	if strings.HasPrefix(user, "`") {
+		user = strings.ReplaceAll(user[1:len(user)-1], "``", "`")
+	}
+	builtIn := slices.Index(table.Columns, "isBuiltIn")
+	rows := slices.DeleteFunc(table.Rows, func(row []any) bool {
+		if builtIn >= 0 && row[builtIn] == true {
+			return false
+		}
+		name := row[0].(string)
+		if catalog != nil {
+			return !catalog.Executable(user, name, builtIn >= 0)
+		}
+		roles, _, _ := cypher.ProcedureExecutionRoles(name)
+		return builtIn < 0 && roles != nil
+	})
+	return &cypher.Result{Columns: table.Columns, Rows: rows, RawRows: rows}
 }
 
 func (d *DB) showTable(table *cypher.Result, noun, tail string, params cypher.Params) (*cypher.Result, bool, error) {
@@ -448,10 +476,6 @@ func filterProcedureKind(catalog *cypher.Result, kind string) *cypher.Result {
 		builtIn := cypher.ProcedureIsBuiltIn(name)
 		if (strings.EqualFold(kind, "BUILT IN") && !builtIn) || (strings.EqualFold(kind, "USER DEFINED") && builtIn) {
 			continue
-		}
-		executionRoles, _, _ := cypher.ProcedureExecutionRoles(name)
-		if executionRoles != nil {
-			continue // the unauthenticated DB API has no assigned user roles
 		}
 		filtered.Rows = append(filtered.Rows, row)
 		if i < len(catalog.RawRows) {

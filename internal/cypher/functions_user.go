@@ -415,6 +415,16 @@ func lookupUserFunction(name string) (userFunction, bool) {
 	return function, exists
 }
 
+// UserFunctionExecutionRoles returns the roles that a function is restricted
+// to, and those that can run it with elevated privileges. Nil means all.
+func UserFunctionExecutionRoles(name string) (execution, boosted []string) {
+	if function, found := lookupUserFunction(name); found {
+		return function.info.RolesExecution, function.info.RolesBoostedExecution
+	}
+	function, _ := lookupUserAggregateFunction(name)
+	return function.info.RolesExecution, function.info.RolesBoostedExecution
+}
+
 func lookupUserAggregateFunction(name string) (userAggregateFunction, bool) {
 	userFunctionsMu.RLock()
 	defer userFunctionsMu.RUnlock()

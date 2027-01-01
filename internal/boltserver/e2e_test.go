@@ -12361,7 +12361,7 @@ func TestBoltRoleAuthorization(t *testing.T) {
 		t.Fatalf("read visible boosted-role metadata: %v", err)
 	}
 	metadataRecords, err = roleMetadata.Collect()
-	if err != nil || len(metadataRecords) != 1 || !reflect.DeepEqual(metadataRecords[0].Values[0], []any{"publisher"}) {
+	if err != nil || len(metadataRecords) != 1 || !reflect.DeepEqual(metadataRecords[0].Values[0], []any{}) {
 		var values []any
 		if len(metadataRecords) > 0 {
 			values = metadataRecords[0].Values

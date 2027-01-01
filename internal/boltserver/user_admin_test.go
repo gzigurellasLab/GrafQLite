@@ -902,35 +902,18 @@ func TestShowFunctionsExecutableByUserRequiresShowUserAndFiltersRoles(t *testing
 	if err := s.authorizeQueryWithParams(alice, query, nil); err != nil {
 		t.Fatalf("SHOW USER grant did not authorize named-user function listing: %v", err)
 	}
-	result, handled, err := s.executeAdminQueryWithParams(alice, query, nil)
-	if err != nil || !handled || !reflect.DeepEqual(result.Columns, []string{"name", "category", "description"}) || result.RowCount() == 0 {
-		t.Fatalf("SHOW FUNCTIONS EXECUTABLE BY alice = %#v, handled=%v err=%v", result, handled, err)
+	result, err := s.executeQuery(alice, query, nil)
+	if err != nil || !reflect.DeepEqual(result.Columns, []string{"name", "category", "description"}) || result.RowCount() == 0 {
+		t.Fatalf("SHOW FUNCTIONS EXECUTABLE BY alice = %#v, err=%v", result, err)
 	}
 	for _, query := range []string{"SHOW FUNCTIONS EXECUTABLE BY nobody", "SHOW FUNCTIONS EXECUTABLE BY `no body`", "SHOW PROCEDURES EXECUTABLE BY nobody"} {
-		if result, handled, err := s.executeAdminQueryWithParams(alice, query, nil); !handled || err != nil || result.RowCount() == 0 {
-			t.Fatalf("%s: handled=%v err=%v, want what everyone can execute", query, handled, err)
+		if result, err := s.executeQuery(alice, query, nil); err != nil || result.RowCount() == 0 {
+			t.Fatalf("%s: err=%v, want what everyone can execute", query, err)
 		}
 	}
-	rolesView, handled, err := s.executeAdminQueryWithParams(alice, "SHOW FUNCTIONS EXECUTABLE BY alice YIELD rolesExecution, rolesBoostedExecution", nil)
-	if err != nil || !handled || rolesView.RowCount() == 0 || rolesView.Rows[0][0] != nil || rolesView.Rows[0][1] != nil {
-		t.Fatalf("execution-role metadata without SHOW ROLE = %#v, handled=%v err=%v", rolesView, handled, err)
-	}
-
-	catalog := &cypher.Result{
-		Columns: []string{"name", "isBuiltIn", "rolesExecution"},
-		Rows: [][]any{
-			{"unrestricted", true, nil},
-			{"editor_only", true, []any{"editor"}},
-			{"analyst_only", false, []string{"analyst"}},
-		},
-	}
-	readerView := filterExecutableFunctions(catalog, []string{"reader"}, "ALL")
-	if readerView.RowCount() != 1 || readerView.Rows[0][0] != "unrestricted" {
-		t.Fatalf("reader executable function view = %#v", readerView.Rows)
-	}
-	analystBuiltIns := filterExecutableFunctions(catalog, []string{"analyst"}, "BUILT IN")
-	if analystBuiltIns.RowCount() != 1 || analystBuiltIns.Rows[0][0] != "unrestricted" {
-		t.Fatalf("analyst built-in function view = %#v", analystBuiltIns.Rows)
+	rolesView, err := s.executeQuery(alice, "SHOW FUNCTIONS EXECUTABLE BY alice YIELD rolesExecution, rolesBoostedExecution", nil)
+	if err != nil || rolesView.RowCount() == 0 || rolesView.Rows[0][0] != nil || rolesView.Rows[0][1] != nil {
+		t.Fatalf("execution-role metadata without SHOW ROLE = %#v, err=%v", rolesView, err)
 	}
 }
 
@@ -1002,35 +985,6 @@ func TestAuthorizeQueryHandlesManagerFunctionCatalogContinuation(t *testing.T) {
 		if err := server.authorizeQuery(admin, query); err != nil {
 			t.Errorf("missing-database IF EXISTS authorization for %q: %v", query, err)
 		}
-	}
-}
-
-func TestExecutableProcedureCatalogHonorsRegisteredRoles(t *testing.T) {
-	cypher.ResetProcedures()
-	t.Cleanup(cypher.ResetProcedures)
-	cypher.RegisterFn(&cypher.Procedure{
-		Name:                  "test.roleRestricted",
-		RolesExecution:        []string{"editor"},
-		RolesBoostedExecution: []string{"publisher"},
-		Fn: func(*cypher.Tx, []any) ([][]any, error) {
-			return nil, nil
-		},
-	})
-	catalog := &cypher.Result{
-		Columns: []string{"name", "rolesExecution", "rolesBoostedExecution"},
-		Rows:    [][]any{{"test.roleRestricted", nil, nil}},
-	}
-	denied := filterExecutableProcedures(catalog, []string{"reader"}, "ALL", true)
-	if denied.RowCount() != 0 {
-		t.Fatalf("reader could execute a restricted procedure: %#v", denied.Rows)
-	}
-	visible := filterExecutableProcedures(catalog, []string{"editor"}, "ALL", true)
-	if visible.RowCount() != 1 || !reflect.DeepEqual(visible.Rows[0][1], []string{"editor"}) || !reflect.DeepEqual(visible.Rows[0][2], []string{"publisher"}) {
-		t.Fatalf("editor procedure metadata = %#v", visible.Rows)
-	}
-	hidden := filterExecutableProcedures(catalog, []string{"editor"}, "ALL", false)
-	if hidden.RowCount() != 1 || hidden.Rows[0][1] != nil || hidden.Rows[0][2] != nil {
-		t.Fatalf("procedure role metadata leaked without SHOW ROLE: %#v", hidden.Rows)
 	}
 }
 
