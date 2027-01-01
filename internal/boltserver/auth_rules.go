@@ -178,63 +178,6 @@ func (s *Server) renameAuthRule(oldName, newName string, ifExists bool) (*cypher
 	return &cypher.Result{}, true, nil
 }
 
-func (s *Server) changeAuthRuleRoles(roleSpec, ruleSpec string, grant bool) (*cypher.Result, bool, error) {
-	roles := splitPrivilegeNames(roleSpec)
-	ruleNames := splitPrivilegeNames(ruleSpec)
-	if len(roles) == 0 || len(ruleNames) == 0 {
-		return nil, true, fmt.Errorf("at least one role and auth rule are required")
-	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	for _, role := range roles {
-		if !s.roleExists(role) {
-			return nil, true, fmt.Errorf("role %q does not exist", role)
-		}
-		if grant && roleHasDeniedPrivileges(s.rolePrivileges[roleKey(role)]) {
-			return nil, true, fmt.Errorf("role %q has denied privileges and cannot be assigned to an auth rule", role)
-		}
-	}
-	for _, ruleName := range ruleNames {
-		if _, exists := s.authRules[ruleName]; !exists {
-			return nil, true, fmt.Errorf("auth rule %q does not exist", ruleName)
-		}
-	}
-	before := make(map[string]AuthRule, len(s.authRules))
-	for name, rule := range s.authRules {
-		rule.Roles = append([]string(nil), rule.Roles...)
-		before[name] = rule
-	}
-	var idle noEffects
-	for _, ruleName := range ruleNames {
-		rule := s.authRules[ruleName]
-		idle.ofRoles(grant, roles, rule.Roles, "auth rule", "AUTH RULE "+quotedName(ruleName))
-		if grant {
-			rule.Roles = appendUniqueRoleNames(rule.Roles, roles...)
-		} else {
-			filtered := rule.Roles[:0]
-			for _, existing := range rule.Roles {
-				remove := false
-				for _, role := range roles {
-					if existing == role {
-						remove = true
-						break
-					}
-				}
-				if !remove {
-					filtered = append(filtered, existing)
-				}
-			}
-			rule.Roles = filtered
-		}
-		s.authRules[ruleName] = rule
-	}
-	if err := s.persistUsersLocked(); err != nil {
-		s.authRules = before
-		return nil, true, fmt.Errorf("persist auth rule role assignment: %w", err)
-	}
-	return &cypher.Result{Statuses: idle.notifications}, true, nil
-}
-
 func roleHasDeniedPrivileges(privileges []Privilege) bool {
 	for _, privilege := range privileges {
 		if strings.EqualFold(privilege.Effect, "DENY") {

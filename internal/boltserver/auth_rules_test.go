@@ -727,16 +727,16 @@ func TestAuthRuleCatalogValidationAndPersistenceRollback(t *testing.T) {
 	if _, exists := server.authRules["existing"]; !exists {
 		t.Fatal("failed rename lost the original auth rule")
 	}
-	if _, _, err := server.changeAuthRuleRoles("missing", "existing", true); err == nil {
+	if err := changeRoles(server, "GRANT ROLE missing TO AUTH RULE existing"); err == nil {
 		t.Fatal("auth-rule assignment accepted an unknown role")
 	}
-	if _, _, err := server.changeAuthRuleRoles("custom", "missing", true); err == nil {
+	if err := changeRoles(server, "GRANT ROLE custom TO AUTH RULE missing"); err == nil {
 		t.Fatal("auth-rule assignment accepted an unknown rule")
 	}
-	if _, _, err := server.changeAuthRuleRoles("denied", "existing", true); err == nil {
+	if err := changeRoles(server, "GRANT ROLE denied TO AUTH RULE existing"); err == nil {
 		t.Fatal("auth rule accepted a role with a DENY privilege")
 	}
-	if _, _, err := server.changeAuthRuleRoles("reader", "existing", false); err == nil {
+	if err := changeRoles(server, "REVOKE ROLE reader FROM AUTH RULE existing"); err == nil {
 		t.Fatal("auth-rule assignment persistence failure was ignored")
 	}
 	if !reflect.DeepEqual(server.authRules["existing"].Roles, []string{"reader"}) {

@@ -27,25 +27,31 @@ func (n *noEffects) add(assigned bool, command, reason string) {
 	if assigned {
 		status, state = "00N70", "already assigned"
 	}
-	n.notifications = append(n.notifications, administrationNotification(status, "Neo.ClientNotification.Security.CommandHasNoEffect", "SECURITY",
+	n.notifications = append(n.notifications, administrationNotification("INFORMATION", status, "Neo.ClientNotification.Security.CommandHasNoEffect", "SECURITY",
 		"`"+command+"` has no effect.",
 		reason+" See Status Codes documentation for more information.",
 		"note: successful completion - role or privilege "+state+". The command '"+command+"' has no effect. The role or privilege is "+state+"."))
 }
 
-// ofRoles notes the roles that a user or an auth rule already has or does not
-// have. Target is its name in the command.
-func (n *noEffects) ofRoles(grant bool, roles, assigned []string, owner, target string) {
-	for _, role := range roles {
-		role = roleKey(role)
-		has := slices.Contains(assigned, role)
-		switch {
-		case grant && has:
-			n.add(true, "GRANT ROLE "+quotedName(role)+" TO "+target, "The "+owner+" already has the role.")
-		case !grant && !has:
-			n.add(false, "REVOKE ROLE "+quotedName(role)+" FROM "+target, "The "+owner+" does not have the role.")
-		}
+// ofRole notes a role that the owner, a user or an auth rule, already has or
+// does not have. Target is its name in the command.
+func (n *noEffects) ofRole(grant, has bool, role, owner, target string) {
+	switch {
+	case grant && has:
+		n.add(true, "GRANT ROLE "+quotedName(role)+" TO "+target, "The "+owner+" already has the role.")
+	case !grant && !has:
+		n.add(false, "REVOKE ROLE "+quotedName(role)+" FROM "+target, "The "+owner+" does not have the role.")
 	}
+}
+
+// impossibleRevoke notes a REVOKE about something that does not exist.
+func (n *noEffects) impossibleRevoke(command, reason string) {
+	command = simpleQuotedName.ReplaceAllString(command, "$1")
+	const future = "Make sure nothing is misspelled. This notification will become an error in a future major version."
+	n.notifications = append(n.notifications, administrationNotification("WARNING", "01N70", "Neo.ClientNotification.Security.ImpossibleRevokeCommand", "SECURITY",
+		"`"+command+"` has no effect.",
+		reason+" "+future+" See Status Codes documentation for more information.",
+		"warn: inoperational revoke command. The command '"+command+"' has no effect. "+future+" Cause: '"+reason+"'"))
 }
 
 // revoke notes a REVOKE of privileges that the role does not have.

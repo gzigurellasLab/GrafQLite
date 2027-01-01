@@ -265,6 +265,16 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		result, err := s.changeUsers(requester, command, params)
 		return result, true, err
 	}
+	if command, err := cypher.ParseRoleCommand(query); command != nil || err != nil {
+		if err == nil && !s.authEnabled() {
+			err = fmt.Errorf("user administration requires authentication")
+		}
+		if err != nil {
+			return nil, true, err
+		}
+		result, err := s.changeRoles(command, params)
+		return result, true, err
+	}
 	query = privilegeImmutableRevokeRE.ReplaceAllString(query, "$1 $2 IMMUTABLE")
 	if match := showFunctionsExecutableRE.FindStringSubmatch(query); match != nil {
 		return s.showFunctionsExecutable(requester, query, match)
@@ -288,7 +298,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	if result, handled, err := s.executeTopologyProcedure(requester, trimmed, params); handled {
 		return result, true, err
 	}
-	if (createAuthRuleRE.MatchString(query) || alterAuthRuleRE.MatchString(query) || dropAuthRuleRE.MatchString(query) || renameAuthRuleRE.MatchString(query) || grantRoleToAuthRuleRE.MatchString(query) || revokeRoleFromAuthRuleRE.MatchString(query) || createRoleRE.MatchString(query) || createImmutableRoleRE.MatchString(query) || createReplaceRoleRE.MatchString(query) || dropRoleRE.MatchString(query) || renameRoleRE.MatchString(query) || grantRoleRE.MatchString(query) || revokeRoleRE.MatchString(query) || privilegeRE.MatchString(query) || privilegePatternRE.MatchString(query) || privilegeRelationshipPatternRE.MatchString(query) || privilegePathRE.MatchString(query) || privilegeHomeRE.MatchString(query) || privilegeDBMSRE.MatchString(query) || privilegeLoadRE.MatchString(query)) && !s.authEnabled() && !isImmutablePrivilegeCommand(query) {
+	if (createAuthRuleRE.MatchString(query) || alterAuthRuleRE.MatchString(query) || dropAuthRuleRE.MatchString(query) || renameAuthRuleRE.MatchString(query) || privilegeRE.MatchString(query) || privilegePatternRE.MatchString(query) || privilegeRelationshipPatternRE.MatchString(query) || privilegePathRE.MatchString(query) || privilegeHomeRE.MatchString(query) || privilegeDBMSRE.MatchString(query) || privilegeLoadRE.MatchString(query)) && !s.authEnabled() && !isImmutablePrivilegeCommand(query) {
 		return nil, true, fmt.Errorf("user administration requires authentication")
 	}
 	if match := createAuthRuleRE.FindStringSubmatch(query); match != nil {
@@ -303,12 +313,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	if match := renameAuthRuleRE.FindStringSubmatch(query); match != nil {
 		return s.renameAuthRule(unquoteAdminIdentifier(match[1]), unquoteAdminIdentifier(match[3]), match[2] != "")
 	}
-	if match := grantRoleToAuthRuleRE.FindStringSubmatch(query); match != nil {
-		return s.changeAuthRuleRoles(match[1], match[2], true)
-	}
-	if match := revokeRoleFromAuthRuleRE.FindStringSubmatch(query); match != nil {
-		return s.changeAuthRuleRoles(match[1], match[2], false)
-	}
 	if command, ok, err := cypher.ParseShowDatabases(query); ok || err != nil {
 		if err != nil {
 			return nil, true, err
@@ -322,27 +326,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		return s.showAliases(requester, command, params)
 	}
 
-	if m := createReplaceRoleRE.FindStringSubmatch(query); m != nil {
-		return s.replaceRole(normalizePrivilegeIdentifier(m[2]), strings.TrimSpace(m[1]) != "", normalizePrivilegeIdentifier(m[3]))
-	}
-	if m := createImmutableRoleRE.FindStringSubmatch(query); m != nil {
-		return s.createRoleFrom(normalizePrivilegeIdentifier(m[1]), m[2] != "", true, normalizePrivilegeIdentifier(m[3]))
-	}
-	if m := createRoleRE.FindStringSubmatch(query); m != nil {
-		return s.createRoleFrom(normalizePrivilegeIdentifier(m[1]), m[2] != "", false, normalizePrivilegeIdentifier(m[3]))
-	}
-	if m := dropRoleRE.FindStringSubmatch(query); m != nil {
-		return s.dropRole(normalizePrivilegeIdentifier(m[1]), m[2] != "")
-	}
-	if m := renameRoleRE.FindStringSubmatch(query); m != nil {
-		return s.renameRole(normalizePrivilegeIdentifier(m[1]), normalizePrivilegeIdentifier(m[3]), m[2] != "")
-	}
-	if m := grantRoleRE.FindStringSubmatch(query); m != nil {
-		return s.changeUserRoles(m[1], m[2], true)
-	}
-	if m := revokeRoleRE.FindStringSubmatch(query); m != nil {
-		return s.changeUserRoles(m[1], m[2], false)
-	}
 	if m := privilegeRelationshipPatternRE.FindStringSubmatch(query); m != nil {
 		scopeElements := "*"
 		if m[8] != "" {
@@ -2179,14 +2162,6 @@ func normalizePrivilegeEntity(value string) string {
 	}
 }
 
-func normalizePrivilegeIdentifier(value string) string {
-	value = strings.TrimSpace(value)
-	if len(value) >= 2 && value[0] == '`' && value[len(value)-1] == '`' {
-		return strings.ReplaceAll(value[1:len(value)-1], "``", "`")
-	}
-	return value
-}
-
 func splitPrivilegeNames(value string) []string {
 	return splitPrivilegeIdentifiers(value, ',')
 }
@@ -3433,69 +3408,6 @@ func (s *Server) renameUser(name string, text cypher.CommandText, newName string
 	return &cypher.Result{SystemUpdates: 1}, nil
 }
 
-func (s *Server) changeUserRoles(roleSpec, userSpec string, grant bool) (*cypher.Result, bool, error) {
-	roles := splitPrivilegeNames(roleSpec)
-	users := splitPrivilegeNames(userSpec)
-	if len(roles) == 0 || len(users) == 0 {
-		return nil, true, fmt.Errorf("at least one role and user are required")
-	}
-	for index := range roles {
-		roles[index] = roleKey(roles[index])
-	}
-	for index := range users {
-		users[index] = unquoteAdminIdentifier(users[index])
-	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	for _, role := range roles {
-		canonical := roleKey(role)
-		if isPublicRole(canonical) {
-			return nil, true, fmt.Errorf("the PUBLIC role is implicit and cannot be assigned or revoked")
-		}
-		if !s.roleExists(canonical) {
-			return nil, true, fmt.Errorf("role %q does not exist", role)
-		}
-	}
-	for _, name := range users {
-		if _, exists := s.users[name]; !exists {
-			return nil, true, fmt.Errorf("user %q does not exist", name)
-		}
-	}
-	before := copyUsers(s.users)
-	var idle noEffects
-	for _, name := range users {
-		user := s.users[name]
-		idle.ofRoles(grant, roles, user.Roles, "user", quotedName(name))
-		if grant {
-			for _, role := range roles {
-				canonical := roleKey(role)
-				user.Roles = appendUniqueRoleNames(user.Roles, canonical)
-			}
-		} else {
-			filtered := user.Roles[:0]
-			for _, existing := range user.Roles {
-				remove := false
-				for _, role := range roles {
-					if existing == role {
-						remove = true
-						break
-					}
-				}
-				if !remove {
-					filtered = append(filtered, existing)
-				}
-			}
-			user.Roles = filtered
-		}
-		s.users[name] = user
-	}
-	if err := s.persistUsersLocked(); err != nil {
-		s.users = before
-		return nil, true, fmt.Errorf("persist user catalog: %w", err)
-	}
-	return &cypher.Result{Statuses: idle.notifications}, true, nil
-}
-
 func builtinRole(role string) bool {
 	switch role {
 	case "reader", "editor", "publisher", "architect", "admin", "writer":
@@ -3559,133 +3471,6 @@ func builtinRolePrivileges(role string) []Privilege {
 	default:
 		return nil
 	}
-}
-
-func (s *Server) createRole(name string, ifNotExists bool) (*cypher.Result, bool, error) {
-	return s.createRoleMode(name, ifNotExists, false)
-}
-
-func (s *Server) createRoleMode(name string, ifNotExists, immutable bool) (*cypher.Result, bool, error) {
-	return s.createRoleFrom(name, ifNotExists, immutable, "")
-}
-
-func (s *Server) createRoleFrom(name string, ifNotExists, immutable bool, sourceName string) (*cypher.Result, bool, error) {
-	return s.createRoleWithMode(name, ifNotExists, immutable, sourceName, false)
-}
-
-func (s *Server) replaceRole(name string, immutable bool, sourceName string) (*cypher.Result, bool, error) {
-	return s.createRoleWithMode(name, false, immutable, sourceName, true)
-}
-
-func (s *Server) createRoleWithMode(name string, ifNotExists, immutable bool, sourceName string, replace bool) (*cypher.Result, bool, error) {
-	canonical := roleKey(name)
-	source := roleKey(sourceName)
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	if s.roleExists(canonical) && !s.isFreeBuiltIn(canonical) {
-		switch {
-		case isPublicRole(canonical) || !replace && !ifNotExists:
-			return nil, true, fmt.Errorf("role %q already exists", name)
-		case !replace:
-			return &cypher.Result{}, true, nil
-		case s.immutableRoles[canonical]:
-			return nil, true, fmt.Errorf("cannot replace immutable role %q", name)
-		}
-	}
-	var copied []Privilege
-	if source != "" {
-		if !s.roleExists(source) {
-			return nil, true, fmt.Errorf("source role %q does not exist", sourceName)
-		}
-		copied = s.privilegesOf(source)
-	}
-	restore := s.rolesLocked()
-	if s.roleExists(canonical) {
-		s.removeRole(canonical)
-	}
-	s.storeRole(canonical, copied)
-	if immutable {
-		if s.immutableRoles == nil {
-			s.immutableRoles = map[string]bool{}
-		}
-		s.immutableRoles[canonical] = true
-	}
-	if err := s.persistUsersLocked(); err != nil {
-		restore()
-		return nil, true, fmt.Errorf("persist role catalog: %w", err)
-	}
-	return &cypher.Result{}, true, nil
-}
-
-func (s *Server) dropRole(name string, ifExists bool) (*cypher.Result, bool, error) {
-	canonical := roleKey(name)
-	if isPublicRole(canonical) {
-		return nil, true, fmt.Errorf("cannot drop built-in role %q", name)
-	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	if s.immutableRoles[canonical] {
-		return nil, true, fmt.Errorf("cannot drop immutable role %q", name)
-	}
-	if !s.roleExists(canonical) {
-		if ifExists {
-			return &cypher.Result{}, true, nil
-		}
-		return nil, true, fmt.Errorf("role %q does not exist", name)
-	}
-	restore := s.rolesLocked()
-	s.removeRole(canonical)
-	if err := s.persistUsersLocked(); err != nil {
-		restore()
-		return nil, true, fmt.Errorf("persist role catalog: %w", err)
-	}
-	return &cypher.Result{}, true, nil
-}
-
-func (s *Server) renameRole(oldName, newName string, ifExists bool) (*cypher.Result, bool, error) {
-	oldRole := roleKey(oldName)
-	newRole := roleKey(newName)
-	if isPublicRole(oldRole) {
-		return nil, true, fmt.Errorf("cannot rename built-in role %q", oldName)
-	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	if !s.roleExists(oldRole) {
-		if ifExists {
-			return &cypher.Result{}, true, nil
-		}
-		return nil, true, fmt.Errorf("role %q does not exist", oldName)
-	}
-	if s.immutableRoles[oldRole] {
-		return nil, true, fmt.Errorf("cannot rename immutable role %q", oldName)
-	}
-	if s.roleExists(newRole) && !s.isFreeBuiltIn(newRole) {
-		return nil, true, fmt.Errorf("role %q already exists", newName)
-	}
-	restore := s.rolesLocked()
-	privileges := s.privilegesOf(oldRole)
-	rename := func(roles []string) []string {
-		roles = slices.Clone(roles)
-		if index := slices.Index(roles, oldRole); index >= 0 {
-			roles[index] = newRole
-		}
-		return roles
-	}
-	for username, user := range s.users {
-		user.Roles = rename(user.Roles)
-		s.users[username] = user
-	}
-	for ruleName, rule := range s.authRules {
-		rule.Roles = rename(rule.Roles)
-		s.authRules[ruleName] = rule
-	}
-	s.removeRole(oldRole)
-	s.storeRole(newRole, privileges)
-	if err := s.persistUsersLocked(); err != nil {
-		restore()
-		return nil, true, fmt.Errorf("persist role rename: %w", err)
-	}
-	return &cypher.Result{}, true, nil
 }
 
 // terminateTransactions runs TERMINATE TRANSACTIONS. A transaction that the

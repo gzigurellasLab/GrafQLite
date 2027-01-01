@@ -859,7 +859,7 @@ func TestMultiRoleAssignmentToMultipleUsersIsAtomicAndPersistent(t *testing.T) {
 			t.Fatalf("%s roles after multi-assignment = %#v, exists=%v", username, user.Roles, ok)
 		}
 	}
-	if _, handled, err := server.executeAdminQueryWithParams(admin, "REVOKE ROLES analyst, missing FROM alice, bob", nil); err == nil || !handled {
+	if _, handled, err := server.executeAdminQueryWithParams(admin, "CYPHER 25 REVOKE ROLES analyst, missing FROM alice, bob", nil); err == nil || !handled {
 		t.Fatalf("multi-user revoke accepted missing role: handled=%v err=%v", handled, err)
 	}
 	for _, username := range []string{"alice", "bob"} {
@@ -2248,8 +2248,8 @@ func TestCustomRolePrivilegeLifecycleAndCommandRendering(t *testing.T) {
 	}
 
 	broken := &Server{users: map[string]User{"admin": {Roles: []string{"admin"}}}, usersPath: filepath.Join(t.TempDir(), "missing", "auth.json")}
-	if _, handled, err := broken.createRole("unpersisted", false); !handled || err == nil {
-		t.Fatalf("failed custom-role persistence handled=%v err=%v", handled, err)
+	if err := changeRoles(broken, "CREATE ROLE unpersisted"); err == nil {
+		t.Fatal("failed custom-role persistence was ignored")
 	}
 	if _, exists := broken.rolePrivileges["unpersisted"]; exists {
 		t.Fatal("failed custom-role persistence left an in-memory role")

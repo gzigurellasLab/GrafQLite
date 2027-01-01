@@ -5,15 +5,23 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
-// noSuchUser describes the error about a user who does not exist. Text is the
-// name in the command.
 func noSuchUser(name string, text cypher.CommandText) *gqlstatus.Status {
+	return noSuch("42N09", name, text)
+}
+
+func noSuchRole(name string, text cypher.CommandText) *gqlstatus.Status {
+	return noSuch("42N10", name, text)
+}
+
+// noSuch describes the error about a user, role or auth rule that does not
+// exist. Text is the name in the command.
+func noSuch(code, name string, text cypher.CommandText) *gqlstatus.Status {
 	status := gqlstatus.New("42001")
 	last := status
 	if parameter := text.Parameter(); parameter != "" {
 		last = last.Because("42N51", parameter).Cause
 	}
-	last.Because("42N09", name)
+	last.Because(code, name)
 	return status
 }
 

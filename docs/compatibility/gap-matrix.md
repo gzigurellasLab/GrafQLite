@@ -5992,7 +5992,10 @@ The home database of a user may be one that does not exist yet: the command
 gives notification `00N50`, and until then the user has to name a database
 (`TestHomeDatabaseThatDoesNotExist`). `GRANT`, `DENY` and `REVOKE` of roles and
 privileges name each part that changes nothing in notification `00N70` or
-`00N71` (`TestCommandsOnRolesWithoutEffect`).
+`00N71` (`TestCommandsOnRolesWithoutEffect`). Commands on roles are read by the
+parser, take names from parameters and have Neo4j's errors; in Cypher 5 a
+`REVOKE ROLE` about a name that does not exist gives notification `01N70`
+(`TestParseRoleCommand`, `TestErrorsOfRoleCommands`).
 
 `dbms.cluster.uncordonServer(server)` now provides the deprecated Cypher 5
 procedure path for returning a cordoned server to `Enabled`, retaining its
