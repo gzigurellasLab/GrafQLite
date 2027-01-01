@@ -26,6 +26,18 @@ func (m *Manager) Session(name string) (*DB, error) {
 	if m.stoppedComposites[name] {
 		return nil, stoppedDatabase(name)
 	}
+	return m.emptyDatabaseLocked(name)
+}
+
+// System returns an empty database, for commands that a database executes but
+// that are about the server.
+func (m *Manager) System() (*DB, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.emptyDatabaseLocked("system")
+}
+
+func (m *Manager) emptyDatabaseLocked(name string) (*DB, error) {
 	if root := m.compositeRoots[name]; root != nil {
 		return root, nil
 	}

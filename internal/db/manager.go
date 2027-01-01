@@ -146,10 +146,12 @@ func OpenManager(root string) (*Manager, error) {
 		return nil, err
 	}
 	var defaultName string
+	defaultAbsent := false
 	if data, err := os.ReadFile(filepath.Join(root, "default-database.json")); err == nil {
 		var catalog struct {
 			Version  int    `json:"version"`
 			Database string `json:"database"`
+			Absent   bool   `json:"absent"`
 		}
 		if err := json.Unmarshal(data, &catalog); err != nil {
 			return nil, fmt.Errorf("load default database catalog: %w", err)
@@ -157,7 +159,7 @@ func OpenManager(root string) (*Manager, error) {
 		if catalog.Version != 1 || validateDatabaseName(catalog.Database) != nil {
 			return nil, fmt.Errorf("invalid default database catalog")
 		}
-		defaultName = catalog.Database
+		defaultName, defaultAbsent = catalog.Database, catalog.Absent
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("load default database catalog: %w", err)
 	}
@@ -264,7 +266,7 @@ func OpenManager(root string) (*Manager, error) {
 		}
 		m.dbs[name] = d
 	}
-	if _, ok := m.dbs[m.defaultName]; !ok && !m.offline[m.defaultName] {
+	if _, ok := m.dbs[m.defaultName]; !ok && !m.offline[m.defaultName] && !defaultAbsent {
 		d, err := Open(filepath.Join(nativeDirectory, m.defaultName+".gqlite"))
 		if err != nil {
 			_ = m.Close()
@@ -390,14 +392,17 @@ func firstDatabaseName(root string, known map[string]string, offline map[string]
 	if known[former] != "" || offline[former] {
 		return former, nil
 	}
-	return cypher.DefaultDatabaseName, persistDefaultName(root, cypher.DefaultDatabaseName)
+	return cypher.DefaultDatabaseName, persistDefaultName(root, cypher.DefaultDatabaseName, false)
 }
 
-func persistDefaultName(root, name string) error {
+// persistDefaultName records the default database. A start creates it if it is
+// missing, unless it is absent because a user wants that.
+func persistDefaultName(root, name string, absent bool) error {
 	catalog, err := json.Marshal(struct {
 		Version  int    `json:"version"`
 		Database string `json:"database"`
-	}{Version: 1, Database: name})
+		Absent   bool   `json:"absent,omitempty"`
+	}{Version: 1, Database: name, Absent: absent})
 	if err != nil {
 		return err
 	}
@@ -428,7 +433,7 @@ func (m *Manager) SetDefaultDatabase(name string) (string, error) {
 		}
 		return "", fmt.Errorf("database %q does not exist", name)
 	}
-	if err := persistDefaultName(m.root, name); err != nil {
+	if err := persistDefaultName(m.root, name, false); err != nil {
 		return "", err
 	}
 	m.defaultName = name
@@ -2565,9 +2570,6 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if name == m.defaultName {
-		return fmt.Errorf("cannot drop the default database %q", name)
-	}
 	d, online := m.dbs[name]
 	if !online && !m.offline[name] {
 		return fmt.Errorf("database %q does not exist", name)
@@ -2641,6 +2643,11 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	backup := filepath.Join(m.root, ".dropped-"+name+"-"+time.Now().UTC().Format("20060102T150405.000000000Z"))
 	if strings.HasSuffix(source, ".gqlite") {
 		backup += ".gqlite"
+	}
+	if name == m.defaultName {
+		if err := persistDefaultName(m.root, name, true); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(source, backup); err != nil {
 		return err

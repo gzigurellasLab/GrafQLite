@@ -229,7 +229,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			backing := s.db
 			if s.manager != nil {
 				var err error
-				backing, err = s.manager.Get(s.manager.DefaultName())
+				backing, err = s.manager.System()
 				if err != nil {
 					return nil, true, err
 				}
@@ -2679,7 +2679,7 @@ func (s *Server) showAuthorizedTransactions(requester *connState, query string, 
 	database := s.db
 	var err error
 	if s.manager != nil && (onSystem || s.manager.IsRemoteAlias(requester.database)) {
-		database, err = s.manager.Get(s.manager.DefaultName()) // it lists the transactions of all
+		database, err = s.manager.System() // it lists the transactions of all
 	} else if !onSystem {
 		database, err = s.selectedDB(requester)
 	}

@@ -6693,8 +6693,9 @@ and local `.gqlb` `seedURI` options with `existingData`, `seedConfig`, and
 archives are restored and opened in a staging directory before replacement, and
 unsupported URI schemes are rejected. Options and topology counts are
 validated before the old database is moved. The command requires both
-`CREATE DATABASE` and `DROP DATABASE`. The default database remains protected
-from replacement; `STOP DATABASE` can stop the current default, after which
+`CREATE DATABASE` and `DROP DATABASE`. The default database can be
+replaced and dropped too; once dropped, a restart does not create it again.
+`STOP DATABASE` can stop the current default, after which
 `CALL dbms.setDefaultDatabase(databaseName)` on the virtual `system` selection
 may switch the persistent default to another existing online database. The
 manager catalog persists this choice; if the configured default remains
