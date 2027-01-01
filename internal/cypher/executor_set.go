@@ -90,9 +90,6 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val any) erro
 			ctx.recordEntityPropertyWrite("NODE", t, key)
 		}
 		ctx.recordDBHits(1)
-		if key == nodeVectorProp {
-			syncNodeVector(g, t.ID) // SET prop = null deletes the property.
-		}
 	case *graph.Relationship:
 		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, key); err != nil {
 			return err
@@ -164,7 +161,6 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 			ctx.recordEntityPropertyWrite("NODE", t, key)
 		}
 		RecordQueryProgress(ctx.params, "propertiesSet", int64(propertyChanges))
-		syncNodeVector(g, t.ID) // SET = may add/drop the embedding property wholesale.
 	case *graph.Relationship:
 		propertyChanges := propertyKeyUnionSize(t.Props, m)
 		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, propertyNames(t.Props, cleaned)...); err != nil {
@@ -294,7 +290,6 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 			}
 			ctx.recordEntityPropertyWrite("NODE", t, k)
 		}
-		syncNodeVector(g, t.ID) // SET += may add/update the embedding property.
 	case *graph.Relationship:
 		if err := checkRelWrite(ctx.params, "SET PROPERTY", t.Type, propertyNames(m)...); err != nil {
 			return err

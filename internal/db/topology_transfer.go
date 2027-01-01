@@ -216,11 +216,6 @@ func (m *Manager) transferRemoteDatabaseToLocal(database string, source ManagedS
 			return fmt.Errorf("restore node in local database %q: %w", database, err)
 		}
 		remapped[node.ID] = id
-		if vector, ok := topologyFloat32List(node.Props["embedding"]); ok {
-			if err := working.Work.SetVector(id, vector); err != nil {
-				return fmt.Errorf("restore vector in local database %q: %w", database, err)
-			}
-		}
 	}
 	relationships := remoteGraph.Rels()
 	sort.Slice(relationships, func(i, j int) bool { return relationships[i].ID < relationships[j].ID })
@@ -329,11 +324,6 @@ func snapshotRemoteDatabase(alias remoteAlias, database string) (*graph.Graph, e
 			return nil, fmt.Errorf("materialize remote node %s: %w", id, err)
 		}
 		nodeIDs[id] = localID
-		if vector, ok := topologyFloat32List(properties["embedding"]); ok {
-			if err := graphSnapshot.SetVector(localID, vector); err != nil {
-				return nil, fmt.Errorf("materialize vector on remote node %s: %w", id, err)
-			}
-		}
 	}
 
 	relationships, err := transaction.Query("MATCH (a)-[r]->(b) RETURN elementId(a), elementId(b), type(r), properties(r)", nil)
@@ -518,32 +508,6 @@ func topologyResultColumn(columns []string, row []any, name string) any {
 		}
 	}
 	return nil
-}
-
-func topologyFloat32List(value any) ([]float32, bool) {
-	switch value := value.(type) {
-	case []float64:
-		result := make([]float32, len(value))
-		for index, item := range value {
-			result[index] = float32(item)
-		}
-		return result, len(result) > 0
-	case []any:
-		result := make([]float32, len(value))
-		for index, item := range value {
-			switch number := item.(type) {
-			case float64:
-				result[index] = float32(number)
-			case int64:
-				result[index] = float32(number)
-			default:
-				return nil, false
-			}
-		}
-		return result, len(result) > 0
-	default:
-		return nil, false
-	}
 }
 
 func populateRemoteVectorConfig(index *graph.VectorIndex, config map[string]any) {

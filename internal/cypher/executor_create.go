@@ -205,9 +205,6 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 			RecordQueryProgress(ctx.params, "labelsAdded", int64(len(labels)))
 			RecordQueryProgress(ctx.params, "propertiesSet", int64(len(props)))
 			n = created
-			if _, has := ne.Props[nodeVectorProp]; has {
-				syncNodeVector(g, id) // CREATE ... {embedding: [...]} makes the node vector-searchable
-			}
 			if ne.Var != "" {
 				r[ne.Var] = n
 			}
@@ -296,27 +293,6 @@ func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, erro
 		out = append(out, nr)
 	}
 	return out, nil
-}
-
-// nodeVectorProp is the node property that holds a node's embedding vector. When it stores a numeric list, the node becomes
-// searchable via the <-> similarity operator (Neo4j-style vector index on an embedding property); writing or removing it through
-// Cypher keeps the ANN store in sync so embeddings can be created and updated from within a query.
-const nodeVectorProp = "embedding"
-
-// syncNodeVector re-derives node id's registered vector entity from its current properties: it registers the node when the
-// embedding property holds a numeric list and drops it otherwise. Because this runs against the same working copy that carries
-// the node write, the vector stays atomic with its node (both are diffed/committed or rolled back together). A value whose
-// dimensionality does not match the store's is left unregistered but preserved as ordinary property data.
-func syncNodeVector(g *graph.Graph, id uint64) {
-	n := g.Node(id)
-	if n == nil || n.Deleted {
-		return
-	}
-	if v, ok := toFloat32Vec(n.Props[nodeVectorProp]); ok && len(v) > 0 {
-		_ = g.SetVector(id, v)
-	} else {
-		g.DeleteVector(id)
-	}
 }
 
 // execSet applies SET updates to every row.

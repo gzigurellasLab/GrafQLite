@@ -157,9 +157,7 @@ func setVectorPropertyProcedure(tx *Tx, args []any, entity, procedure string) ([
 		if entity.Deleted {
 			return nil, unknown(entity.ID)
 		}
-		if err = tx.SetNodeProp(entity.ID, property, graph.Float32List(vector)); err == nil && property == nodeVectorProp {
-			syncNodeVector(tx.g, entity.ID)
-		}
+		err = tx.SetNodeProp(entity.ID, property, graph.Float32List(vector))
 	case *graph.Relationship:
 		if entity.Deleted {
 			return nil, unknown(entity.ID)

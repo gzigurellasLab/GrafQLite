@@ -1393,12 +1393,9 @@ func TestLocalAllocationConnectionFailureLeavesVectorSourceUnchanged(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := local.Query(`MATCH (n:Person) RETURN n.name`)
-	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{"Ada"}}) {
+	result, err := local.Query(`MATCH (n:Person) RETURN n.name, n.embedding`)
+	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{"Ada", []any{0.25, 0.75}}}) {
 		t.Fatalf("failed allocation changed source graph: %#v, err=%v", result, err)
-	}
-	if len(local.GraphSnapshot().AllVectors()) != 1 {
-		t.Fatal("failed allocation changed source vector properties")
 	}
 	if local.ReadOnly() {
 		t.Fatal("failed allocation left the source fenced read-only")
