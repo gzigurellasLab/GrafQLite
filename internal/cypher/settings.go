@@ -55,6 +55,8 @@ const (
 	transactionLogThreshold = "db.logs.query.transaction.threshold"
 	queryLogHidesErrors     = "db.logs.query.obfuscate_errors"
 	otherRegionsSetting     = "dbms.integrations.cloud_storage.s3.cross_region_access_enabled"
+	azureSuffixSetting      = "dbms.integrations.cloud_storage.azb.blob_endpoint_suffix"
+	azureAuthoritySetting   = "dbms.integrations.cloud_storage.azb.authority_endpoint"
 	retryTimeoutSetting     = "dbms.cypher.transactions.default_subquery_retry_timeout"
 	durationText            = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
 	byteSizeText            = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
@@ -66,6 +68,7 @@ var (
 	aBoolean = oneOfText("A boolean.", "true", "false")
 	anInt    = anInteger("", math.MinInt64)
 	aPath    = validValues{"A path.", func(string) bool { return true }}
+	aText    = validValues{"A string.", func(string) bool { return true }}
 	analyzer = validValues{"A string.", fulltext.IsAnalyzer}
 
 	databaseNames = validValues{"A comma-separated set of names of databases, without system.", func(value string) bool {
@@ -191,6 +194,10 @@ var settings = []setting{
 		description: "How long CALL { ... } IN TRANSACTIONS ON ERROR RETRY tries a batch again if the query gives no time."},
 	{name: authEnabledSetting, value: "true", valid: aBoolean,
 		description: "Whether clients must log in."},
+	{name: azureAuthoritySetting, valid: aText, used: true,
+		description: "The address that gives LOAD CSV tokens for Azure, if it is not the one of the public cloud, such as https://login.microsoftonline.us."},
+	{name: azureSuffixSetting, value: "blob.core.windows.net", valid: aText, used: true,
+		description: "How the host names of the storage of Azure end."},
 	{name: otherRegionsSetting, value: "false", valid: aBoolean, used: true,
 		description: "Whether LOAD CSV also reads buckets of Amazon S3 in another region than the configured one."},
 	{name: lockTimeSetting, value: "5s", valid: aDuration("0s", 0), used: true,

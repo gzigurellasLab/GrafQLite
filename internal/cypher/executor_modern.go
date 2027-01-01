@@ -111,17 +111,17 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 		return reader, closeFn, nil
 	}
 	if cloudstorage.IsURI(source) {
-		address, err := cloudstorage.Address(source)
+		address, err := CloudAddress(source)
 		if err != nil {
 			return nil, func() {}, err
 		}
 		client, closeClient := csvClient(address, access)
 		return openCSVResponse(source, closeClient, func() (*http.Response, error) {
-			return cloudstorage.Get(context.Background(), source, cloudstorage.Options{
-				Client: client,
-				// The privileges allow one address, and another region has another.
-				OtherRegions: access.ResolvedIP == "" && settingNamed(otherRegionsSetting).current() == "true",
-			})
+			options := cloudOptions()
+			options.Client = client
+			// The privileges allow one address, and another region has another.
+			options.OtherRegions = options.OtherRegions && access.ResolvedIP == ""
+			return cloudstorage.Get(context.Background(), source, options)
 		})
 	}
 	if parsed, err := url.Parse(source); err == nil && (strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")) {
@@ -151,6 +151,21 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 		path = parsed.Path
 	}
 	return openLocalCSVSource(importPath(path))
+}
+
+// cloudOptions returns what the settings say about cloud storage.
+func cloudOptions() cloudstorage.Options {
+	return cloudstorage.Options{
+		OtherRegions:   settingNamed(otherRegionsSetting).current() == "true",
+		AzureSuffix:    settingNamed(azureSuffixSetting).current(),
+		AzureAuthority: settingNamed(azureAuthoritySetting).current(),
+	}
+}
+
+// CloudAddress returns the web address of an object of cloud storage that LOAD
+// CSV names, such as s3://bucket/name.
+func CloudAddress(source string) (*url.URL, error) {
+	return cloudstorage.Address(source, cloudOptions())
 }
 
 // csvClient returns the client that asks for a web address. If the privileges
