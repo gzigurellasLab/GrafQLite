@@ -164,6 +164,7 @@ type Server struct {
 	querySequence              atomic.Uint64
 	tlsReloadMu                sync.RWMutex
 	tlsReloader                func() error
+	catalog                    *catalogChanges // only in the view of a transaction
 	lifecycleMu                sync.Mutex
 	lifecycleTail              <-chan struct{}
 	lifecycleDatabaseTails     map[string]<-chan struct{}

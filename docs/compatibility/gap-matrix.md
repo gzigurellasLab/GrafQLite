@@ -5985,6 +5985,9 @@ fails with `Neo.TransientError.General.DatabaseUnavailable`
 language of the session's database applies to every query without a `CYPHER`
 prefix, in explicit transactions and for `SHOW` and administration commands too
 (`TestDefaultLanguageOfDatabases`, `TestPositionsWithDefaultLanguage`).
+Commands on databases and aliases also work in explicit transactions. They are
+checked at once and run when the transaction commits; `WAIT` and commands on
+servers need an auto-commit transaction (`TestDatabaseCommandsInTransactions`).
 
 `dbms.cluster.uncordonServer(server)` now provides the deprecated Cypher 5
 procedure path for returning a cordoned server to `Enabled`, retaining its

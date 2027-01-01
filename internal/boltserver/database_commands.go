@@ -2,11 +2,14 @@ package boltserver
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
+
+var errNoCatalog = errors.New("database administration requires a catalog server")
 
 // databaseCommand is a command on a database with the values of its parameters.
 type databaseCommand struct {
@@ -187,9 +190,22 @@ func (s *Server) dropReplacedDatabase(name string) error {
 	return s.manager.DropWithAliasCascade(name, true)
 }
 
+// defaultLanguageOf returns the default language that a command gives a
+// database, or "".
+func defaultLanguageOf(c *databaseCommand) string {
+	language := c.Language
+	if c.Verb == "CREATE" {
+		language = cmp.Or(language, cypher.DefaultLanguage())
+	}
+	if language == "" {
+		return ""
+	}
+	return "CYPHER " + language
+}
+
 func (s *Server) configureNewDatabase(c *databaseCommand) error {
-	if language := cmp.Or(c.Language, cypher.DefaultLanguage()); language != "" {
-		if err := s.manager.SetDefaultLanguage(c.name, "CYPHER "+language); err != nil {
+	if language := defaultLanguageOf(c); language != "" {
+		if err := s.manager.SetDefaultLanguage(c.name, language); err != nil {
 			return err
 		}
 	}

@@ -409,7 +409,10 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	}
 	if command, err := cypher.ParseAliasCommand(query); command != nil || err != nil {
 		if err == nil {
-			err = s.executeAliasCommand(command, params)
+			var resolved *aliasCommand
+			if resolved, err = resolveAliasCommand(command, params); err == nil {
+				err = s.executeAliasCommand(resolved)
+			}
 		}
 		if err != nil {
 			return nil, true, err
