@@ -43,6 +43,8 @@ type Query struct {
 	names []nameRead
 	// matches are the MATCH clauses with several patterns, by position.
 	matches map[int]matchRead
+	// unmatchable are the type expressions that no relationship has, by position.
+	unmatchable map[int]LabelExpr
 	// unbounded are the patterns of shortestPath with [*], by position.
 	unbounded map[int][]token
 	// repeated are the relationship variables that a MATCH repeats, by position.

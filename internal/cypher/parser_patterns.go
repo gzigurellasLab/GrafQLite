@@ -1103,6 +1103,7 @@ func colonBetweenTypes(at sourceOffset, prefix string, alternatives []LabelExpr)
 func (p *parser) parseRelTypes(e *RelElem, colon bool) (withColon, err error) {
 	previous := p.colonEndsLabels
 	p.colonEndsLabels, p.readsTypes = true, true
+	start := p.pos
 	defer func() { p.colonEndsLabels, p.readsTypes = previous, false }()
 	names := len(p.names)
 	defer func() { p.decideNames(names, relationshipTypeName, nil) }()
@@ -1155,7 +1156,9 @@ func (p *parser) parseRelTypes(e *RelElem, colon bool) (withColon, err error) {
 			expression = LabelExpr{Op: "or", Left: &left, Right: &right}
 		}
 		e.Types = nil
-		e.DynamicTypes = []Expr{LabeledExpr{Value: LitExpr{}, Expr: normalizeLabelExpression(expression)}}
+		expression = normalizeLabelExpression(expression)
+		p.readTypeExpression(start, expression)
+		e.DynamicTypes = []Expr{LabeledExpr{Value: LitExpr{}, Expr: expression}}
 		break
 	}
 	return withColon, nil
