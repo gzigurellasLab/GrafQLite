@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"math"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 // transactionOptions reads what RUN and BEGIN say about a new transaction.
@@ -21,13 +23,16 @@ func transactionOptions(options any) (timeout time.Duration, metadata map[string
 	if !ok && given["tx_timeout"] != nil {
 		return 0, nil, wrong("tx_timeout", "long")
 	}
-	if milliseconds > math.MaxInt64/int64(time.Millisecond) {
-		milliseconds = 0 // longer than any transaction
-	}
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
-	return time.Duration(milliseconds) * time.Millisecond, metadata, nil
+	switch {
+	case !ok:
+		timeout = cypher.TransactionTimeout()
+	case milliseconds <= math.MaxInt64/int64(time.Millisecond): // others are longer than any transaction
+		timeout = time.Duration(milliseconds) * time.Millisecond
+	}
+	return timeout, metadata, nil
 }
 
 // receiveOptions reads the options of a new transaction. If they are not valid
