@@ -3,9 +3,9 @@ package db
 import (
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	"os"
@@ -573,7 +573,11 @@ func (d *DB) SetReadOnly(readOnly bool) error {
 	return nil
 }
 
-var errReadOnly = errors.New("database is read-only")
+// errReadOnly is the error of a write to a read-only database. A query that has
+// clauses for writes but changes nothing does not get it.
+var errReadOnly = commandErrorf("Neo.ClientError.General.WriteOnReadOnlyAccessDatabase",
+	"No write operations are allowed on this database. The database is in read-only mode on this GrafQLite instance.").
+	with(gqlstatus.New("42N18"))
 
 func (d *DB) ensureWritable() error {
 	if d.ReadOnly() {

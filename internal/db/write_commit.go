@@ -55,6 +55,9 @@ func (d *DB) locksOf(w writer, before, after *graph.Graph) []wantedLock {
 // publish commits the changes between before, the version lsn, and after. The
 // error is storage.ErrStale if the write has to run again.
 func (d *DB) publish(w *writer, lsn uint64, before, after *graph.Graph) error {
+	if d.ReadOnly() {
+		return d.ensureUnchanged(before, after)
+	}
 	if !w.locks && d.writeLocks.idle() {
 		if done, err := d.publishLocked(w, lsn, before, after, nil); done {
 			return err
@@ -68,6 +71,15 @@ func (d *DB) publish(w *writer, lsn uint64, before, after *graph.Graph) error {
 	}
 	_, err = d.publishLocked(w, lsn, before, after, gained)
 	return err
+}
+
+// ensureUnchanged returns an error if the database is read-only and a write has
+// changed the graph.
+func (d *DB) ensureUnchanged(before, after *graph.Graph) error {
+	if d.ReadOnly() && len(storage.DiffGraphs(before, after)) != 0 {
+		return errReadOnly
+	}
+	return nil
 }
 
 // publishLocked is publish for a write that has its locks. Without locks it is
@@ -260,6 +272,9 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 // whether the query has to run again.
 func (d *DB) lockStatement(txn *WorkingTxn, w writer, start *graph.Graph) (stale bool, err error) {
 	d.known.add(storage.DiffGraphs(start, txn.Work))
+	if err := d.ensureUnchanged(start, txn.Work); err != nil {
+		return false, err
+	}
 	gained, err := d.lockChanges(w, start, txn.Work)
 	if err != nil {
 		return false, err
