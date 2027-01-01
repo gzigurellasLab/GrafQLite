@@ -47,11 +47,7 @@ func newS3Request(ctx context.Context, named object, region string) (*http.Reque
 // that the environment names instead, such as a server of MinIO.
 func s3Address(named object, profile awsProfile, region string) (*url.URL, error) {
 	if endpoint := profile.endpoint(); endpoint != "" {
-		base, err := url.Parse(endpoint)
-		if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" {
-			return nil, fmt.Errorf("the endpoint of Amazon S3 is not a web address: %q", endpoint)
-		}
-		return base.Parse(strings.TrimSuffix(base.EscapedPath(), "/") + "/" + escapePath(named.bucket+"/"+named.key))
+		return addressAt(endpoint, named.bucket+"/"+named.key)
 	}
 	host := "s3." + region + ".amazonaws.com"
 	if strings.HasPrefix(region, "cn-") {
@@ -64,7 +60,7 @@ func s3Address(named object, profile awsProfile, region string) (*url.URL, error
 	} else {
 		host = named.bucket + "." + host
 	}
-	return url.Parse("https://" + host + "/" + escapePath(path))
+	return addressAt("https://"+host, path)
 }
 
 // signS3 signs a request without a body, with version 4 of the signatures of

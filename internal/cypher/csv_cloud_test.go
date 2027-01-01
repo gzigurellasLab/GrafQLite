@@ -28,6 +28,20 @@ func serveObjects(t *testing.T, objects map[string]string) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
 }
 
+func TestLoadCSVFromGoogleCloud(t *testing.T) {
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(r.URL.Path))
+	}))
+	t.Cleanup(storage.Close)
+	t.Setenv("STORAGE_EMULATOR_HOST", storage.URL)
+	t.Setenv("CLOUDSDK_CONFIG", t.TempDir())
+	t.Setenv("GCE_METADATA_HOST", "none")
+	result := run(t, graph.New(), "LOAD CSV FROM 'gs://bands/2026/artists.csv' AS line RETURN line[0]")
+	if got := fmt.Sprint(result.Rows); got != "[[/bands/2026/artists.csv]]" {
+		t.Errorf("rows %s", got)
+	}
+}
+
 func TestLoadCSVFromS3(t *testing.T) {
 	serveObjects(t, map[string]string{"bands/2026/artists.csv": "name,year\nABBA,1992\nRoxette,1986\n"})
 	g := graph.New()
