@@ -122,6 +122,20 @@ To wait for clients at more than one address, name the others with
 `--setting server.bolt.additional_listen_addresses=10.0.0.5:7687,[::1]:7688`. The
 same users and the same encryption apply to all of them.
 
+Programs on the same computer can connect through a file instead of a port:
+
+```sh
+--setting server.bolt.unix_socket_enabled=true \
+--setting server.bolt.unix_socket_path=/run/gql/bolt.sock \
+--setting server.bolt.unix_socket_permission_mask=rw-rw----
+```
+
+The address for drivers is `bolt+unix:///run/gql/bolt.sock`. The users are the
+same, and there is no encryption. Clients need the right to write the file, which
+only the user of the server has by default. The server removes the file when it
+stops. After a crash, it starts again only if you remove the file, or with
+`server.bolt.unix_socket_delete=true`.
+
 The web editor has write access and does not add authentication, so keep it on
 loopback or place it behind an appropriately secured network boundary.
 

@@ -45,7 +45,7 @@ storage](serving.md#files-in-cloud-storage).
 | `LOAD CSV ... WITH SECRET` | New in Neo4j 2026.12. Its manuals do not describe yet how to manage the secrets |
 | Sharded databases | Not part of the Enterprise edition, but of a product of its own, Infinigraph |
 | Differential backups | [Backups](cli.md#backup-and-restore) are always complete |
-| Unix sockets | A server does not start with `server.bolt.unix_socket_enabled` or `server.bolt.unix_socket_auth` |
+| Unix sockets without a login | A server does not start with `server.bolt.unix_socket_auth`. Clients of a Unix socket log in as others do |
 | Metrics of the JVM | [All others](metrics.md) have Neo4j's names |
 
 ## What is different

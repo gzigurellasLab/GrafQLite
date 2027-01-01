@@ -171,7 +171,7 @@ func aByteSize(minimum string, least float64) validValues {
 	}}
 }
 
-var settings = slices.Concat(generalSettings, loginSettings, allDirectorySettings, allMetricsSettings, boltPolicySettings, remoteSettings, clusterSettings, retentionSettings)
+var settings = slices.Concat(generalSettings, loginSettings, allDirectorySettings, allMetricsSettings, boltPolicySettings, remoteSettings, unixSocketSettings, clusterSettings, retentionSettings)
 
 var generalSettings = []setting{
 	{name: dynamicSetting, value: "*", valid: someTexts, used: true,
