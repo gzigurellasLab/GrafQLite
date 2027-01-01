@@ -3,6 +3,9 @@ package db
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
@@ -71,6 +74,14 @@ func (r *Replica) Apply(index uint64, command []byte) (any, error) {
 // Snapshot returns a function that encodes the current state.
 func (r *Replica) Snapshot() func() ([]byte, error) { return r.file.Capture() }
 
+// Version returns the number of the last command that has changed the database.
+func (r *Replica) Version() uint64 { return r.file.Version() }
+
+// VersionedState is Snapshot with the version of the state.
+func (r *Replica) VersionedState() (version uint64, encode func() ([]byte, error)) {
+	return r.file.VersionedState()
+}
+
 // Restore replaces the database by the state of another copy.
 func (r *Replica) Restore(index uint64, state []byte) error { return r.file.RestoreState(index, state) }
 
@@ -133,4 +144,36 @@ func (d *DB) readForeignSchema(file *storage.SingleFileStore) {
 	d.readOnly.Store(next.readOnly)
 	d.schemaFailure.Store(nil)
 	file.SchemaIsRead(version)
+}
+
+// Upstream returns the ID of the database in another cluster that this one
+// follows, and the version of it that this one has.
+func (r *Replica) Upstream() (database string, version uint64) { return r.file.Upstream() }
+
+// Follow makes a command for the log of the commands of another cluster. It is
+// nil if none of them changes the database.
+func (r *Replica) Follow(commands []storage.UpstreamCommand) ([]byte, error) {
+	return r.file.Follow(commands)
+}
+
+// WriteState makes a file of the state of a copy in another cluster, whose
+// database has the given ID.
+func WriteState(state io.Reader, path, database string, version uint64) error {
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".state-*.gqlite")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = storage.RemoveFile(temporary.Name()) }()
+	_, err = io.Copy(temporary, state)
+	if err := errors.Join(err, temporary.Close()); err != nil {
+		return err
+	}
+	if err := RestoreSingleFile(temporary.Name(), path); err != nil {
+		return err
+	}
+	restored, err := OpenSingleFile(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(restored.ds.(*storage.SingleFileStore).SetUpstream(database, version), restored.Close())
 }

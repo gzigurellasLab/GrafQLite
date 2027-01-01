@@ -71,6 +71,7 @@ func (n *Node) handler() http.Handler {
 	mux.Handle("POST /join", answer(n.letJoin))
 	mux.Handle("POST /confirm", answer(n.confirmHere))
 	mux.HandleFunc("POST /seed", n.sendSeed)
+	mux.HandleFunc("POST /changes", n.sendChanges)
 	return mux
 }
 
