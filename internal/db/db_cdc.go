@@ -161,12 +161,12 @@ func (d *DB) CDCCurrentCommitTime() (time.Time, bool, error) {
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	batches := store.ChangeBatchesAfter(0)
-	if len(batches) == 0 {
+	_, last, captured := store.ChangeBatchEnds()
+	if !captured {
 		return time.Time{}, false, nil
 	}
 	var change storedCDCChange
-	if err := json.Unmarshal(batches[len(batches)-1].Data, &change); err != nil {
+	if err := json.Unmarshal(last.Data, &change); err != nil {
 		return time.Time{}, false, fmt.Errorf("decode latest change batch: %w", err)
 	}
 	commitTime, err := time.Parse(time.RFC3339Nano, change.CommitTime)
@@ -183,8 +183,8 @@ func (d *DB) CDCEarliestID() (string, error) {
 	}
 	current, _ := store.Snapshot()
 	earliest := current
-	if batches := store.ChangeBatchesAfter(0); len(batches) > 0 {
-		earliest = batches[0].LSN - 1
+	if first, _, captured := store.ChangeBatchEnds(); captured {
+		earliest = first.LSN - 1
 	}
 	return d.cursorAfter(store, earliest), nil
 }

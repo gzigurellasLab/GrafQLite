@@ -464,12 +464,14 @@ func (p *parser) synthesizeStandaloneCall(q *Query) {
 		names = append(names, nm)
 	}
 	if len(names) == 0 || c.YieldStar {
-		if outs, ok2 := procOutputs(c.Proc); ok2 {
-			// For YIELD * (or no explicit yield), expose every declared output column in order.
-			if c.YieldStar || len(names) == 0 {
-				names = append([]string(nil), outs...)
-			} else {
-				_ = outs
+		names = nil // every column
+		procedure, known := lookupProcedureForVersion(c.Proc, p.cypherVersion)
+		if !known { // in this version
+			procedure, known = lookupProcedure(c.Proc)
+		}
+		if known {
+			for _, out := range procedure.Outs {
+				names = append(names, out.Name)
 			}
 		}
 	}

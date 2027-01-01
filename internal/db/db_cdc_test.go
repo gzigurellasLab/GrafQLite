@@ -3,8 +3,10 @@ package db
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
@@ -372,5 +374,40 @@ func TestCDCQueryRejectsCorruptStoredBatches(t *testing.T) {
 				t.Fatal("corrupt CDC batch was accepted")
 			}
 		})
+	}
+}
+
+// Only Cypher 25 has the commit time without asking for it.
+func TestCurrentChangeIdentifierInBothVersionsOfCypher(t *testing.T) {
+	d := capturing(t, "DIFF")
+	before := time.Now()
+	mustQuery(t, d, `CREATE ()`)
+	for query, want := range map[string]string{
+		`CALL db.cdc.current()`:                    "[id]",
+		`CYPHER 5 CALL db.cdc.current() YIELD *`:   "[id]",
+		`CYPHER 25 CALL db.cdc.current()`:          "[id txCommitTime]",
+		`CYPHER 25 CALL db.cdc.current() YIELD *`:  "[id txCommitTime]",
+		`CALL db.cdc.current() YIELD txCommitTime`: "[txCommitTime]", // an extension
+		`CYPHER 25 CALL db.cdc.current() YIELD id`: "[id]",
+		`CYPHER 5 EXPLAIN CALL db.cdc.current()`:   "[id]",
+	} {
+		result, err := d.Query(query)
+		if err != nil {
+			t.Errorf("%s: %v", query, err)
+		} else if got := fmt.Sprint(result.Columns); got != want {
+			t.Errorf("%s returns %s, want %s", query, got, want)
+		}
+	}
+	for version, want := range map[string]string{
+		"5": "db.cdc.current() :: (id :: STRING)", "25": "db.cdc.current() :: (id :: STRING, txCommitTime :: ZONED DATETIME)",
+	} {
+		rows := rowsOf(t, d, `CYPHER `+version+` SHOW PROCEDURES YIELD name, signature WHERE name = 'db.cdc.current' RETURN signature`)
+		if got := fmt.Sprint(rows); got != "[["+want+"]]" {
+			t.Errorf("signature in Cypher %s: %s", version, got)
+		}
+	}
+	committed, known, err := d.CDCCurrentCommitTime()
+	if err != nil || !known || committed.Before(before) {
+		t.Errorf("committed at %v, %v, %v", committed, known, err)
 	}
 }

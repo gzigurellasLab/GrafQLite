@@ -247,6 +247,7 @@ func TestEncryptedCluster(t *testing.T) {
 	for _, server := range servers {
 		server.run("neo4j", "neo4j", `MERGE (:Passed)`)
 	}
+	servers[0].waitFor("system", `SHOW DATABASE neo4j YIELD currentPrimariesCount RETURN DISTINCT currentPrimariesCount`, int64(3))
 	// A driver repeats a transaction if the leader dies during it.
 	leader := servers[0].run("bolt", "system", `SHOW DATABASE neo4j YIELD address, writer WHERE writer RETURN address`)[0]
 	lost := slices.IndexFunc(servers, func(p *testProcess) bool { return leader == "localhost:"+p.ports[0] })

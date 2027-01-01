@@ -39,8 +39,16 @@ var proceduresInCypher25 = map[string]procedureInCypher25{
 // lookupProcedureForVersion returns a procedure as a version of Cypher has it.
 func lookupProcedureForVersion(name, version string) (*Procedure, bool) {
 	procedure, ok := lookupProcedure(name)
-	if !ok || !procedure.engineOwned || !strings.HasPrefix(version, "25") {
+	if !ok || !procedure.engineOwned {
 		return procedure, ok
+	}
+	if !strings.HasPrefix(version, "25") {
+		if newer := func(out ProcOut) bool { return out.inCypher25 }; slices.ContainsFunc(procedure.Outs, newer) {
+			older := *procedure
+			older.Outs = slices.DeleteFunc(slices.Clone(older.Outs), newer)
+			return &older, true
+		}
+		return procedure, true
 	}
 	differs, ok := proceduresInCypher25[name]
 	if !ok {
