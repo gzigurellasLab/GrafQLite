@@ -76,6 +76,8 @@ type User struct {
 	HomeDatabase           string `json:"homeDatabase,omitempty"`
 	PasswordHash           string `json:"passwordHash,omitempty"`
 	PasswordSalt           string `json:"passwordSalt,omitempty"`
+	// PasswordVersion is how the password is hashed, see passwordDigest.
+	PasswordVersion string `json:"passwordVersion,omitempty"`
 }
 
 // Privilege is a local, durable authorization rule attached to a role. Effect
@@ -434,8 +436,7 @@ func (s *Server) persistUsersLocked() error {
 	}
 	for name, user := range s.users {
 		if user.PasswordHash == "" && user.Password != "" {
-			user.PasswordHash, user.PasswordSalt = hashPassword(user.Password)
-			user.Password = ""
+			(&passwordValue{text: user.Password}).setOn(&user)
 			s.users[name] = user
 		}
 	}

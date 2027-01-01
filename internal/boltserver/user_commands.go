@@ -1,9 +1,7 @@
 package boltserver
 
 import (
-	"encoding/hex"
 	"fmt"
-	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
@@ -31,36 +29,23 @@ func userCommandRequirements(command *cypher.UserCommand) []privilegeRequirement
 	return requirements
 }
 
-// newPassword is a password that a command sets, or its hash.
-type newPassword struct{ text, hash, salt string }
+// passwordValue is a password that a command sets, or its hash.
+type passwordValue struct{ text, version, hash, salt string }
 
 // check applies Neo4j's password policy. A password given in encrypted form
 // cannot be checked.
-func (p *newPassword) check() error {
+func (p *passwordValue) check() error {
 	if p.hash != "" {
 		return nil
 	}
 	return validateNewPassword(p.text)
 }
 
-func (p *newPassword) setOn(user *User) {
-	user.Password, user.PasswordHash, user.PasswordSalt = "", p.hash, p.salt
+func (p *passwordValue) setOn(user *User) {
+	user.Password, user.PasswordVersion, user.PasswordHash, user.PasswordSalt = "", p.version, p.hash, p.salt
 	if p.hash == "" {
 		user.PasswordHash, user.PasswordSalt = hashPassword(p.text)
 	}
-}
-
-// encryptedPassword reads '<encryption-version>,<hash>,<salt>'.
-func encryptedPassword(text string) (*newPassword, error) {
-	parts := strings.Split(text, ",")
-	if len(parts) == 3 && parts[0] == "gql2" && len(parts[1]) == 64 && len(parts[2]) == 32 {
-		_, hashErr := hex.DecodeString(parts[1])
-		_, saltErr := hex.DecodeString(parts[2])
-		if hashErr == nil && saltErr == nil {
-			return &newPassword{hash: parts[1], salt: parts[2]}, nil
-		}
-	}
-	return nil, argumentError("Incorrect format of encrypted password. Correct format is '<encryption-version>,<hash>,<salt>'.")
 }
 
 // userTagChange is one change of the tags of a user.
@@ -82,7 +67,7 @@ func (c userTagChange) of(tags []string) []string {
 // userChange is a command on users with the values of its parameters.
 type userChange struct {
 	*cypher.UserCommand
-	password   *newPassword
+	password   *passwordValue
 	home       string
 	removeAuth []string
 	auth       []UserAuthProvider
@@ -96,7 +81,7 @@ func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Param
 		if err != nil {
 			return nil, err
 		}
-		change.password = &newPassword{text: text}
+		change.password = &passwordValue{text: text}
 		if command.Encrypted {
 			if change.password, err = encryptedPassword(text); err != nil {
 				return nil, err
@@ -183,7 +168,7 @@ func (c *userChange) applyTo(name string, user *User, providers []UserAuthProvid
 		if err := c.password.check(); err != nil {
 			return err
 		}
-		if !isNew && verifyPassword(*user, c.password.text) {
+		if !isNew && c.password.hash == "" && verifyPassword(*user, c.password.text) {
 			return argumentError("Failed to alter the specified user '%s': Old password and new password cannot be the same.", name)
 		}
 		c.password.setOn(user)
@@ -204,7 +189,8 @@ func (c *userChange) applyTo(name string, user *User, providers []UserAuthProvid
 		return argumentError("Failed to alter the specified user '%s': User has no auth provider. Add at least one auth provider for the user or consider suspending them.", name)
 	}
 	if !containsAuthProvider(providers, "native") {
-		user.Password, user.PasswordHash, user.PasswordSalt, user.PasswordChangeRequired = "", "", "", false
+		user.Password, user.PasswordVersion, user.PasswordHash, user.PasswordSalt = "", "", "", ""
+		user.PasswordChangeRequired = false
 	}
 	setUserAuthProviders(user, providers)
 	if c.Suspended != nil {
