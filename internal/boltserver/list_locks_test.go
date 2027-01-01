@@ -209,7 +209,7 @@ func TestListActiveLocksRequiresVisibleActiveTransaction(t *testing.T) {
 	if _, err := txn.Work.AddNode([]string{"ActiveLockVisibilityProbe"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(txn); err != nil {
+	if err := database.LockWorkingTxnWrites(txn, nil); err != nil {
 		t.Fatal(err)
 	}
 	defer database.ReleaseWorkingTxnLocks(txn)

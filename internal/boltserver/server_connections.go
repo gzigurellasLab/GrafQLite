@@ -498,7 +498,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		beforeStatement := graph.Clone(cs.txn.Work)
 		res, err := cypher.ExecParams(cs.txn.Work, q, params)
 		if err == nil {
-			if lockErr := database.LockWorkingTxnWrites(cs.txn); lockErr != nil {
+			if lockErr := database.LockWorkingTxnWrites(cs.txn, params); lockErr != nil {
 				graph.ReplaceInto(cs.txn.Work, beforeStatement)
 				return nil, lockErr
 			}

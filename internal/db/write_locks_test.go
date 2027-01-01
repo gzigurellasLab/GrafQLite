@@ -3,70 +3,154 @@ package db
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
-func TestEntityWriteLocksTimeoutAndWakeup(t *testing.T) {
-	locks := newEntityWriteLocks()
-	if waited, err := locks.acquire(99, nil, time.Millisecond); err != nil || waited {
-		t.Fatalf("empty lock acquisition = waited %v, err %v", waited, err)
+func locks(shared bool, kind lockKind, ids ...uint64) []wantedLock {
+	wanted := make([]wantedLock, len(ids))
+	for i, id := range ids {
+		wanted[i] = wantedLock{lockKey{kind, id}, shared}
 	}
-	if waited, err := locks.acquire(1, []string{"node:7"}, time.Second); err != nil || waited {
-		t.Fatalf("initial lock acquisition = waited %v, err %v", waited, err)
-	}
-	if waited, err := locks.acquire(1, []string{"node:7"}, time.Second); err != nil || waited {
-		t.Fatalf("reentrant lock acquisition = waited %v, err %v", waited, err)
-	}
-	if _, err := locks.acquire(3, []string{"node:7"}, 0); err == nil {
-		t.Fatal("zero-timeout lock acquisition unexpectedly succeeded")
-	}
-	if _, err := locks.acquire(2, []string{"node:7"}, 5*time.Millisecond); err == nil {
-		t.Fatal("contended lock acquisition unexpectedly succeeded")
-	} else {
-		var timeout *LockAcquisitionTimeoutError
-		if !errors.As(err, &timeout) {
-			t.Fatalf("contended lock error = %T %v, want LockAcquisitionTimeoutError", err, err)
-		}
-	}
-	locks.release(1)
-	if waited, err := locks.acquire(2, []string{"node:7"}, time.Second); err != nil || waited {
-		t.Fatalf("lock after release = waited %v, err %v", waited, err)
-	}
-	locks.release(2)
-	locks.release(3) // Releasing an owner with no lock set is a no-op.
+	return wanted
 }
 
-func TestEntityWriteLocksWakeWaiterForFreshSnapshot(t *testing.T) {
-	locks := newEntityWriteLocks()
-	if _, err := locks.acquire(1, []string{"node:9"}, time.Second); err != nil {
+func TestLocksOfChanges(t *testing.T) {
+	d := openTestDB(t)
+	mustQuery(t, d, `CREATE (a:N {i: 0})-[:R {i: 0}]->(b:N {i: 1})-[:R {i: 1}]->(c:N {i: 2})`)
+	for query, want := range map[string][]wantedLock{
+		`MATCH (n) SET n.i = n.i`:             nil,
+		`MATCH (n {i: 1}) SET n.x = 1`:        locks(false, nodeLock, 1),
+		`MATCH ()-[r {i: 1}]->() SET r.x = 1`: locks(false, relationshipLock, 1),
+		`CREATE (:N)`:                         locks(false, nodeLock, 3),
+		`MATCH (a {i: 0}), (c {i: 2}) CREATE (a)-[:R]->(c), (c)-[:R]->(:N)`: slices.Concat(locks(false, nodeLock, 3),
+			locks(false, relationshipLock, 2), locks(true, relationshipsLock, 0, 2), locks(false, relationshipLock, 3), locks(true, relationshipsLock, 2)),
+		`MATCH (n {i: 0}) DETACH DELETE n`: slices.Concat(locks(false, nodeLock, 0), locks(false, relationshipsLock, 0),
+			locks(false, relationshipLock, 0), locks(true, relationshipsLock, 0, 1)),
+	} {
+		transaction := d.BeginWorking()
+		parsed, err := cypher.Parse(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cypher.ExecParams(transaction.Work, parsed, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := locksOf(transaction.Before, transaction.Work); !slices.Equal(got, want) {
+			t.Errorf("%s locks\n%v, want\n%v", query, got, want)
+		}
+	}
+}
+
+func TestWriteLocks(t *testing.T) {
+	table := newWriteLocks()
+	short := lockWait{timeout: time.Millisecond}
+	take := func(owner uint64, wanted []wantedLock, free bool) {
+		t.Helper()
+		err := table.acquire(owner, "", wanted, short)
+		if timeout := new(LockAcquisitionTimeoutError); free != (err == nil) || !free && !errors.As(err, &timeout) {
+			t.Fatalf("transaction %d takes %v: %v, want free %v", owner, wanted, err, free)
+		}
+	}
+	take(1, nil, true)
+	take(1, locks(false, nodeLock, 7), true)
+	take(1, locks(false, nodeLock, 7), true) // again
+	take(2, locks(false, nodeLock, 7), false)
+	take(2, locks(false, nodeLock, 8, 7), false)
+	take(3, locks(false, nodeLock, 8), true) // 2 has not kept a part
+	take(2, locks(false, relationshipLock, 7), true)
+	// Several transactions share a lock.
+	take(1, locks(true, relationshipsLock, 9), true)
+	take(2, locks(true, relationshipsLock, 9), true)
+	take(1, locks(false, relationshipsLock, 9), false)
+	table.release(2)
+	take(1, locks(false, relationshipsLock, 9), true)
+	take(1, locks(true, relationshipsLock, 9), true)
+	take(2, locks(true, relationshipsLock, 9), false) // still exclusive
+	table.release(1)
+	take(2, locks(false, nodeLock, 7), true)
+	table.release(2)
+	table.release(3)
+	table.release(4) // holds nothing
+	if len(table.holders)+len(table.held)+len(table.waiting)+len(table.transactionIDs) != 0 {
+		t.Fatalf("left after the release: %+v", table)
+	}
+}
+
+func TestLockWaitEnds(t *testing.T) {
+	table := newWriteLocks()
+	_ = table.acquire(1, "", locks(false, nodeLock, 1), lockWait{})
+	stopped := errors.New("stopped")
+	if err := table.acquire(2, "", locks(false, nodeLock, 1), lockWait{stop: func() error { return stopped }}); err != stopped {
+		t.Fatalf("stopped wait = %v", err)
+	}
+	done := make(chan error)
+	go func() { done <- table.acquire(2, "", locks(false, nodeLock, 1), lockWait{}) }()
+	time.Sleep(20 * time.Millisecond)
+	table.release(1)
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	result := make(chan struct {
-		waited bool
-		err    error
-	}, 1)
-	go func() {
-		waited, err := locks.acquire(2, []string{"node:9"}, time.Second)
-		result <- struct {
-			waited bool
-			err    error
-		}{waited, err}
-	}()
-	time.Sleep(10 * time.Millisecond)
-	locks.release(1)
-	select {
-	case outcome := <-result:
-		if outcome.err != nil || !outcome.waited {
-			t.Fatalf("waiter result = waited %v, err %v; want snapshot refresh", outcome.waited, outcome.err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("write-lock waiter did not wake after release")
+}
+
+// A transaction that would wait for itself gets an error at once. The others
+// go on.
+func TestDeadlockIsFound(t *testing.T) {
+	table := newWriteLocks()
+	for owner := uint64(1); owner <= 3; owner++ {
+		_ = table.acquire(owner, "", locks(false, nodeLock, owner), lockWait{})
 	}
-	locks.release(2)
+	done := make(chan error, 2)
+	go func() { done <- table.acquire(1, "", locks(false, nodeLock, 2), lockWait{}) }()
+	go func() { done <- table.acquire(2, "", locks(false, nodeLock, 3), lockWait{}) }()
+	for waiting := 0; waiting != 2; time.Sleep(time.Millisecond) {
+		table.mu.Lock()
+		waiting = len(table.waiting)
+		table.mu.Unlock()
+	}
+	err := table.acquire(3, "", locks(false, nodeLock, 1), lockWait{})
+	if deadlock := new(DeadlockError); !errors.As(err, &deadlock) || !deadlock.IsRetriableTransient() || deadlock.GQLStatus().Code != "50N05" ||
+		err.Error() != "The transaction can't acquire EXCLUSIVE NODE(1) because holders of that lock are waiting for the transaction." {
+		t.Fatalf("third transaction: %v", err)
+	}
+	table.release(3)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	table.release(2)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadOnlyEndsWaitForLock(t *testing.T) {
+	d := openTestDB(t)
+	mustQuery(t, d, `CREATE (:N)`)
+	holder := d.BeginWorking()
+	if _, err := holder.Work.AddNode(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = holder.Work.SetNodeProp(0, "x", int64(1))
+	if err := d.LockWorkingTxnWrites(holder, nil); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() {
+		_, err := d.Query(`UNWIND [1] AS x CALL (x) { MATCH (n:N) SET n.x = x } IN TRANSACTIONS`)
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if err := d.SetReadOnly(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("waiting query: %v", err)
+	}
 }
 
 func TestWriteLockErrorsAreRetryableTransient(t *testing.T) {
@@ -106,10 +190,10 @@ func TestTransactionalBatchRetriesAgainstSnapshotAfterLockWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	if err := database.LockWorkingTxnWrites(nil); err != nil {
+	if err := database.LockWorkingTxnWrites(nil, nil); err != nil {
 		t.Fatalf("nil working transaction lock request: %v", err)
 	}
-	if err := database.LockWorkingTxnWrites(&WorkingTxn{}); err != nil {
+	if err := database.LockWorkingTxnWrites(&WorkingTxn{}, nil); err != nil {
 		t.Fatalf("unowned working transaction lock request: %v", err)
 	}
 	if _, err := database.Query(`CREATE (:LockRetry {value: 0})`); err != nil {
@@ -124,7 +208,7 @@ func TestTransactionalBatchRetriesAgainstSnapshotAfterLockWait(t *testing.T) {
 	if _, err := cypher.ExecParams(holder.Work, query, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(holder); err != nil {
+	if err := database.LockWorkingTxnWrites(holder, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,7 +280,7 @@ func TestSingleFileTransactionalBatchRetryPersistsAfterReopen(t *testing.T) {
 	if _, err := cypher.ExecParams(holder.Work, query, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(holder); err != nil {
+	if err := database.LockWorkingTxnWrites(holder, nil); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -275,7 +359,7 @@ func TestSingleFileConcurrentTransactionalBatchesRetryAfterLockWait(t *testing.T
 	if _, err := cypher.ExecParams(holder.Work, query, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(holder); err != nil {
+	if err := database.LockWorkingTxnWrites(holder, nil); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -351,7 +435,7 @@ func TestConcurrentTransactionalBatchRetriesAgainstSnapshotAfterLockWait(t *test
 	if _, err := cypher.ExecParams(holder.Work, query, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.LockWorkingTxnWrites(holder); err != nil {
+	if err := database.LockWorkingTxnWrites(holder, nil); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)

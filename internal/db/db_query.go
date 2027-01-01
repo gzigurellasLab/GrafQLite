@@ -97,7 +97,7 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	transactionID := d.transactionID(params)
 	params[cypher.DatabaseTransactionIDParam] = transactionID
 	params[cypher.CreateTokenParam] = d.CreateToken
-	params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return d.listLocks(), nil }
+	params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return d.ListLocks(), nil }
 	if _, ok := params["__gql.databaseInfo"]; !ok {
 		params["__gql.databaseInfo"] = map[string]any{
 			"id":           d.info.ID,
@@ -267,14 +267,14 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 			return nil
 		}
 		owner := newWriteLockOwner()
-		waited, err := d.writeLocks.acquireForTransaction(owner, storage.MutationLockKeys(delta), cypher.LockAcquisitionTimeout(), transactionID)
-		if err != nil {
+		lsn, _ := d.ds.Snapshot()
+		if err := d.writeLocks.acquire(owner, transactionID, locksOf(before, candidate), d.waitWithAccess(params)); err != nil {
 			return err
 		}
-		if waited {
+		defer d.writeLocks.release(owner)
+		if now, _ := d.ds.Snapshot(); now != lsn {
 			return &lockSnapshotChangedError{}
 		}
-		defer d.writeLocks.release(owner)
 		const maxAttempts = 100_000
 		for range maxAttempts {
 			currentLSN, current := d.ds.Snapshot()

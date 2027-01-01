@@ -1,12 +1,20 @@
 package db
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 var writeLockOwnerSequence atomic.Uint64
@@ -26,116 +34,285 @@ func TransactionID(database, connectionID string, number uint64) string {
 	return database + "-transaction-" + connectionID
 }
 
-type entityWriteLocks struct {
+// lockKey names something that a transaction locks until its end.
+type lockKey struct {
+	kind lockKind
+	id   uint64
+}
+
+type lockKind uint8
+
+const (
+	nodeLock          lockKind = iota // the labels, the properties and the vector of a node
+	relationshipLock                  // the properties of a relationship
+	relationshipsLock                 // the relationships at a node: shared to add one, exclusive to delete the node
+)
+
+func (k lockKey) String() string {
+	return [...]string{"NODE", "RELATIONSHIP", "NODE_RELATIONSHIPS"}[k.kind] + "(" + strconv.FormatUint(k.id, 10) + ")"
+}
+
+type wantedLock struct {
+	lockKey
+	shared bool
+}
+
+// writeLocks has the locks of all transactions of a database. The holder of an
+// exclusive lock maps to true.
+type writeLocks struct {
 	mu             sync.Mutex
-	owners         map[string]uint64
-	keys           map[uint64]map[string]struct{}
+	holders        map[lockKey]map[uint64]bool
+	held           map[uint64][]lockKey
+	waiting        map[uint64][]wantedLock // of the transactions that wait
 	transactionIDs map[uint64]string
-	changed        chan struct{}
+	changed        chan struct{} // closed when a transaction releases its locks
 }
 
-type writeLockSnapshot struct {
-	key           string
-	transactionID string
-}
-
-func newEntityWriteLocks() *entityWriteLocks {
-	return &entityWriteLocks{
-		owners:         make(map[string]uint64),
-		keys:           make(map[uint64]map[string]struct{}),
+func newWriteLocks() *writeLocks {
+	return &writeLocks{
+		holders:        make(map[lockKey]map[uint64]bool),
+		held:           make(map[uint64][]lockKey),
+		waiting:        make(map[uint64][]wantedLock),
 		transactionIDs: make(map[uint64]string),
 		changed:        make(chan struct{}),
 	}
 }
 
-// acquire claims a sorted lock set atomically. If the caller had to wait,
-// waited is true so the caller can discard its old snapshot and execute again.
-func (locks *entityWriteLocks) acquire(owner uint64, keys []string, timeout time.Duration) (waited bool, err error) {
-	return locks.acquireForTransaction(owner, keys, timeout, "")
+// blockers returns the transactions that keep owner from a lock.
+func (l *writeLocks) blockers(owner uint64, want wantedLock) (blockers []uint64) {
+	for holder, exclusive := range l.holders[want.lockKey] {
+		if holder != owner && (exclusive || !want.shared) {
+			blockers = append(blockers, holder)
+		}
+	}
+	return blockers
 }
 
-func (locks *entityWriteLocks) acquireForTransaction(owner uint64, keys []string, timeout time.Duration, transactionID string) (waited bool, err error) {
-	if len(keys) == 0 {
-		return false, nil
+// waitsFor tells whether one of the transactions waits, directly or not, for
+// owner.
+func (l *writeLocks) waitsFor(transactions []uint64, owner uint64) bool {
+	seen := map[uint64]bool{}
+	for len(transactions) != 0 {
+		next := transactions[0]
+		transactions = transactions[1:]
+		if next == owner {
+			return true
+		}
+		if seen[next] {
+			continue
+		}
+		seen[next] = true
+		for _, want := range l.waiting[next] {
+			transactions = append(transactions, l.blockers(next, want)...)
+		}
 	}
-	keys = append([]string(nil), keys...)
-	sort.Strings(keys)
-	deadline := time.Now().Add(timeout)
+	return false
+}
+
+// lockWait limits how long a transaction waits for locks.
+type lockWait struct {
+	timeout time.Duration // 0 for no limit
+	stop    func() error  // returns an error to end the wait
+}
+
+// acquire takes all of the locks together, when no other transaction holds one
+// of them. It returns a DeadlockError if a holder waits for this transaction.
+func (l *writeLocks) acquire(owner uint64, transactionID string, wanted []wantedLock, wait lockWait) error {
+	if len(wanted) == 0 {
+		return nil
+	}
+	defer func() {
+		l.mu.Lock()
+		delete(l.waiting, owner)
+		l.mu.Unlock()
+	}()
+	start := time.Now()
 	for {
-		locks.mu.Lock()
-		blocked := false
-		for _, key := range keys {
-			if heldBy, exists := locks.owners[key]; exists && heldBy != owner {
-				blocked = true
-				break
+		changed, err := l.tryAcquire(owner, transactionID, wanted)
+		if changed == nil {
+			return err
+		}
+		pause := 10 * time.Millisecond // between two calls of stop
+		if wait.timeout > 0 {
+			left := wait.timeout - time.Since(start)
+			if left <= 0 {
+				return &LockAcquisitionTimeoutError{Timeout: wait.timeout}
+			}
+			pause = min(pause, left)
+		}
+		if wait.stop != nil {
+			if err := wait.stop(); err != nil {
+				return err
 			}
 		}
-		if !blocked {
-			if waited {
-				locks.mu.Unlock()
-				return true, nil
-			}
-			held := locks.keys[owner]
-			if held == nil {
-				held = make(map[string]struct{}, len(keys))
-				locks.keys[owner] = held
-			}
-			for _, key := range keys {
-				locks.owners[key] = owner
-				held[key] = struct{}{}
-			}
-			if transactionID != "" {
-				locks.transactionIDs[owner] = transactionID
-			}
-			locks.mu.Unlock()
-			return false, nil
-		}
-		changed := locks.changed
-		locks.mu.Unlock()
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return false, &LockAcquisitionTimeoutError{Timeout: timeout}
-		}
-		waited = true
-		timer := time.NewTimer(remaining)
+		timer := time.NewTimer(pause)
 		select {
 		case <-changed:
-			timer.Stop()
 		case <-timer.C:
-			return false, &LockAcquisitionTimeoutError{Timeout: timeout}
 		}
+		timer.Stop()
 	}
 }
 
-func (locks *entityWriteLocks) release(owner uint64) {
-	locks.mu.Lock()
-	defer locks.mu.Unlock()
-	held := locks.keys[owner]
-	if len(held) == 0 {
-		delete(locks.transactionIDs, owner)
+// tryAcquire returns a channel if the transaction has to wait.
+func (l *writeLocks) tryAcquire(owner uint64, transactionID string, wanted []wantedLock) (changed chan struct{}, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, want := range wanted {
+		if blockers := l.blockers(owner, want); len(blockers) != 0 {
+			l.waiting[owner] = wanted
+			if l.waitsFor(blockers, owner) {
+				return nil, &DeadlockError{want}
+			}
+			return l.changed, nil
+		}
+	}
+	if _, known := l.transactionIDs[owner]; !known {
+		l.transactionIDs[owner] = transactionID
+	}
+	for _, want := range wanted {
+		holders := l.holders[want.lockKey]
+		if holders == nil {
+			holders = make(map[uint64]bool, 1)
+			l.holders[want.lockKey] = holders
+		}
+		exclusive, holds := holders[owner]
+		if !holds {
+			l.held[owner] = append(l.held[owner], want.lockKey)
+		}
+		holders[owner] = exclusive || !want.shared
+	}
+	return nil, nil
+}
+
+// release gives back all locks of a transaction.
+func (l *writeLocks) release(owner uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.transactionIDs, owner)
+	if len(l.held[owner]) == 0 {
 		return
 	}
-	for key := range held {
-		if locks.owners[key] == owner {
-			delete(locks.owners, key)
+	for _, key := range l.held[owner] {
+		if delete(l.holders[key], owner); len(l.holders[key]) == 0 {
+			delete(l.holders, key)
 		}
 	}
-	delete(locks.keys, owner)
-	delete(locks.transactionIDs, owner)
-	close(locks.changed)
-	locks.changed = make(chan struct{})
+	delete(l.held, owner)
+	close(l.changed)
+	l.changed = make(chan struct{})
 }
 
-func (locks *entityWriteLocks) snapshot() []writeLockSnapshot {
-	locks.mu.Lock()
-	defer locks.mu.Unlock()
-	rows := make([]writeLockSnapshot, 0, len(locks.owners))
-	for key, owner := range locks.owners {
-		rows = append(rows, writeLockSnapshot{key: key, transactionID: locks.transactionIDs[owner]})
+// list returns the locks on nodes and relationships in the columns of
+// db.listLocks(): of one transaction, or of all without an ID.
+func (l *writeLocks) list(transactionID string) [][]any {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var keys []lockKey
+	for key := range l.holders {
+		if key.kind == nodeLock || key.kind == relationshipLock {
+			keys = append(keys, key)
+		}
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].key < rows[j].key })
+	slices.SortFunc(keys, func(a, b lockKey) int { return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.id, b.id)) })
+	rows := [][]any{}
+	for _, key := range keys {
+		for holder := range l.holders[key] { // one, as these locks are exclusive
+			if id := l.transactionIDs[holder]; transactionID == "" || id == transactionID {
+				name, _, _ := strings.Cut(key.String(), "(")
+				rows = append(rows, []any{"EXCLUSIVE", name, int64(key.id), id})
+			}
+		}
+	}
 	return rows
 }
+
+// locksOf returns the locks that a transaction needs for the changes between
+// two versions of the graph.
+func locksOf(before, after *graph.Graph) []wantedLock {
+	var wanted []wantedLock
+	want := func(kind lockKind, id uint64, shared bool) {
+		wanted = append(wanted, wantedLock{lockKey{kind, id}, shared})
+	}
+	nodes, relationships, vectors, known := graph.ChangedElements(before, after)
+	if !known {
+		nodes = append(before.AllNodeIDs(), after.AllNodeIDs()...)
+		relationships = append(before.AllRelIDs(), after.AllRelIDs()...)
+	}
+	for _, id := range vectors {
+		want(nodeLock, id, false)
+	}
+	for _, id := range nodes {
+		old, new := before.Node(id), after.Node(id)
+		if old == new || old != nil && new != nil && reflect.DeepEqual(old, new) {
+			continue
+		}
+		want(nodeLock, id, false)
+		if new == nil {
+			want(relationshipsLock, id, false)
+		}
+	}
+	for _, id := range relationships {
+		old, new := before.Rel(id), after.Rel(id)
+		if old == new || old != nil && new != nil && reflect.DeepEqual(old, new) {
+			continue
+		}
+		want(relationshipLock, id, false)
+		if old == nil || new == nil {
+			ends := cmp.Or(old, new)
+			for _, end := range []uint64{ends.Start, ends.End} {
+				if before.Node(end) != nil {
+					want(relationshipsLock, end, true)
+				}
+			}
+		}
+	}
+	return wanted
+}
+
+// waitForLocks returns the limits of a query that waits for locks: the setting
+// db.lock.acquisition.timeout, and the end of the query.
+func waitForLocks(params cypher.Params) lockWait {
+	cancellation, _ := params["__gql.cancel"].(cypher.Cancellation)
+	return lockWait{timeout: cypher.LockAcquisitionTimeout(), stop: func() error {
+		if cancellation != nil && cancellation.IsCancelled() {
+			return cypher.ErrQueryTerminated
+		}
+		return nil
+	}}
+}
+
+// waitWithAccess is waitForLocks for a query that holds accessMu. The wait
+// ends when a command such as SetReadOnly needs accessMu for itself: the holder
+// of the lock could not commit any more, and all three would wait forever.
+func (d *DB) waitWithAccess(params cypher.Params) lockWait {
+	wait := waitForLocks(params)
+	stop := wait.stop
+	wait.stop = func() error {
+		if !d.accessMu.TryRLock() {
+			return fmt.Errorf("a command changes the access to the database: %w", storage.ErrConflict)
+		}
+		d.accessMu.RUnlock()
+		return stop()
+	}
+	return wait
+}
+
+// DeadlockError ends a transaction that would wait for a lock forever, because
+// its holder waits for this transaction.
+type DeadlockError struct{ wanted wantedLock }
+
+func (e *DeadlockError) Error() string {
+	mode := "EXCLUSIVE"
+	if e.wanted.shared {
+		mode = "SHARED"
+	}
+	return fmt.Sprintf("The transaction can't acquire %s %s because holders of that lock are waiting for the transaction.", mode, e.wanted.lockKey)
+}
+
+func (*DeadlockError) GQLStatus() *gqlstatus.Status { return gqlstatus.New("50N05") }
+
+func (*DeadlockError) IsRetriableTransient() bool { return true }
 
 // LockAcquisitionTimeoutError is a transient failure so CALL ... IN
 // TRANSACTIONS ON ERROR RETRY can retry a batch after the conflicting
