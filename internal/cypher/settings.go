@@ -38,6 +38,7 @@ const (
 	passwordSetting      = "dbms.security.auth_minimum_password_length"
 	transactionsSetting  = "db.transaction.concurrent.maximum"
 	timeoutSetting       = "db.transaction.timeout"
+	databasesSetting     = "dbms.max_databases"
 	lockTimeoutSetting   = "db.lock.acquisition.timeout"
 	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
 	durationText         = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
@@ -142,6 +143,8 @@ var settings = []setting{
 		description: "The number of wrong passwords in a row after which a user cannot log in for a time. 0 stands for no limit."},
 	{name: passwordSetting, value: "8", valid: anInteger("1", 1), used: true,
 		description: "The smallest number of characters of a password."},
+	{name: databasesSetting, value: "100", valid: validValues{withMinimum("A long", "2"), anInteger("2", 2).accepts}, used: true,
+		description: "The number of databases, with system and those that are stopped, above which no more can be created."},
 	{name: "server.bolt.connection_keep_alive", value: "1m", valid: aDuration("1ms", time.Millisecond),
 		description: "How long the server is silent before it tells a waiting client that the connection is alive."},
 	{name: "server.bolt.connection_keep_alive_for_requests", value: "ALL", valid: oneOf("ALL", "STREAMING", "OFF"),
@@ -270,6 +273,9 @@ func LoginLimit() (failures int, lock time.Duration) {
 // MaximumTransactions returns how many transactions of a database can be open at
 // once, or a number below 1 for any.
 func MaximumTransactions() int { return integerSetting(transactionsSetting) }
+
+// MaximumDatabases returns how many databases a server can have.
+func MaximumDatabases() int { return integerSetting(databasesSetting) }
 
 // MinimumPasswordLength returns how many characters a new password needs.
 func MinimumPasswordLength() int { return integerSetting(passwordSetting) }
