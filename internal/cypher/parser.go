@@ -1083,15 +1083,11 @@ func (p *parser) parseConditional() (Clause, error) {
 
 func (p *parser) parseConditionalBody() (*Query, error) {
 	if p.at(tLBrace) {
-		p.pos++
-		query, err := p.parseQuery()
+		clauses, err := p.parseGroup()
 		if err != nil {
 			return nil, err
 		}
-		if _, err := p.expect(tRBrace, "'}'"); err != nil {
-			return nil, err
-		}
-		return query, nil
+		return &Query{Clauses: clauses, RequiresCypher25: true}, nil
 	}
 	if p.atKw("when") { // Neo4j needs braces here
 		clause, err := p.parseConditional()
