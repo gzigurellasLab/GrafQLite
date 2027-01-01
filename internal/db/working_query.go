@@ -29,7 +29,5 @@ func (d *DB) QueryWorking(txn *WorkingTxn, src string, params cypher.Params) (*c
 		return nil, &cypher.GraphNotFoundError{Name: name}
 	}
 	own[cypher.ResolvedDatabaseParam] = d.databaseName
-	own[cypher.ShowTableParam] = cypher.ShowTable(d.showTableOf)
-	own[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return d.ListLocks(), nil }
 	return d.RunWorking(txn, query, src, own)
 }

@@ -424,7 +424,8 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		}
 	}
 	// A transaction on system has no graph, so other commands execute as usual.
-	if !cs.inTransaction() || strings.EqualFold(cs.database, "system") {
+	_, upgrades := systemUpgradeProcedureCall(query)
+	if !cs.inTransaction() || upgrades || strings.EqualFold(cs.database, "system") {
 		if res, handled, err := s.executeAdminQueryWithParams(cs, query, params); handled {
 			return res, err
 		}
@@ -471,7 +472,6 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 		if dbErr != nil {
 			return nil, dbErr
 		}
-		params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return database.ListLocks(), nil }
 		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
 			return s.listActiveLocksForQuery(cs, database, cs.database, queryID)
 		}

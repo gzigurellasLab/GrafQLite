@@ -36,7 +36,7 @@ func (s *Server) callProcedureAboutThisServer(user, name string, arguments []any
 	case "dbms.cluster.checkConnectivity", "dbms.cluster.protocols", "dbms.cluster.statusCheck", "dbms.cluster.secondaryReplicationDisable", "dbms.cluster.readReplicaToggle":
 		return s.callServerProcedure(user, name, arguments)
 	}
-	return nil, fmt.Errorf("%s must be called against the system database of a catalog server", name)
+	return nil, fmt.Errorf("%s must be called against the system database", name)
 }
 
 // callServerProcedure is the implementation of the procedures about servers.

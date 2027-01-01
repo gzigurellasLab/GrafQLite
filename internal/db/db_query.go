@@ -78,23 +78,18 @@ func (d *DB) queryParams(src string, p cypher.Params, inputRows []map[string]any
 	return d.queryParamsWithInitialVariables(src, p, inputRows, nil)
 }
 
-func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputRows []map[string]any, initialVariables []string) (*cypher.Result, error) {
-	// Hold the database access lock for the full statement. A topology move can
-	// fence this database with SetReadOnly(true), which waits for all statements
-	// already in flight before a source snapshot is taken.
-	d.accessMu.RLock()
-	defer d.accessMu.RUnlock()
-	params := make(cypher.Params, len(p)+1)
-	for key, value := range p {
-		params[key] = value
-	}
-	params[databaseAccessLockInstanceParam] = d
+// servicesOfDatabase are the values of setServices that a caller can give
+// itself. A subquery on another database must not keep them.
+var servicesOfDatabase = []string{
+	"__gql.databaseInfo", "__gql.schemaTokens", "__gql.statsIndexes", "__gql.statsConstraints", "__gql.statsIndexRows", "__gql.indexNames",
+}
+
+// setServices gives a query what procedures and commands need of the database.
+func (d *DB) setServices(params cypher.Params) {
 	params[cypher.QueryStatisticsParam] = &d.queryStatistics
 	params[cypher.ChangeCaptureServiceParam] = d
 	params[cypher.DatabaseCheckpointParam] = func() error { return d.Checkpoint() }
 	params[cypher.DatabaseBackupParam] = d.archive
-	transactionID := d.transactionID(params)
-	params[cypher.DatabaseTransactionIDParam] = transactionID
 	params[cypher.CreateTokenParam] = d.CreateToken
 	params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return d.ListLocks(), nil }
 	if _, ok := params["__gql.databaseInfo"]; !ok {
@@ -120,6 +115,22 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	if _, ok := params["__gql.indexNames"]; !ok {
 		params["__gql.indexNames"] = cypher.LazyParam(func() any { return d.IndexNames() })
 	}
+}
+
+func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputRows []map[string]any, initialVariables []string) (*cypher.Result, error) {
+	// Hold the database access lock for the full statement. A topology move can
+	// fence this database with SetReadOnly(true), which waits for all statements
+	// already in flight before a source snapshot is taken.
+	d.accessMu.RLock()
+	defer d.accessMu.RUnlock()
+	params := make(cypher.Params, len(p)+1)
+	for key, value := range p {
+		params[key] = value
+	}
+	params[databaseAccessLockInstanceParam] = d
+	d.setServices(params)
+	transactionID := d.transactionID(params)
+	params[cypher.DatabaseTransactionIDParam] = transactionID
 	p = params
 	// This DB handle is already pinned to one concrete graph. Keeping its
 	// identity in the execution context lets nested USE clauses select this

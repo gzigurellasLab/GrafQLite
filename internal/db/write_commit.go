@@ -221,10 +221,9 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 	if rows != nil {
 		execute = func() (*cypher.Result, error) { return cypher.ExecParamsFromRows(txn.Work, query, params, rows) }
 	}
-	params[cypher.QueryStatisticsParam] = &d.queryStatistics
+	d.setServices(params)
 	params[cypher.TransactionTimeParam] = txn.StartedAt
 	params[cypher.DatabaseTransactionIDParam] = txn.transactionID
-	params[cypher.CreateTokenParam] = d.CreateToken
 	write := !query.Explain && cypher.HasWrite(query)
 	if !query.Explain && cypher.IsCommandPlaceholder(query) {
 		version, _ := params[cypher.CypherVersionParam].(string)
