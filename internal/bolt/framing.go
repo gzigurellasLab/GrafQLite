@@ -17,7 +17,11 @@ import (
 
 var errShortChunk = errors.New("bolt: short read while reading chunk")
 
-const maxMessageSize = 8 << 20 // bound aggregate chunks before PackStream decoding
+const (
+	// SmallMessage is how large a message from anybody may be.
+	SmallMessage   = 8 << 20
+	maxMessageSize = math.MaxInt32
+)
 
 // WriteMessage writes payload as chunks of at most 65,535 bytes and the empty
 // chunk that ends the message, and flushes w.
@@ -58,10 +62,17 @@ func readChunk(r *bufio.Reader) ([]byte, error) {
 	return buf, nil
 }
 
-// readMessage reads a full Bolt message: the sequence of chunks up to and
+// ReadMessage reads a full Bolt message: the sequence of chunks up to and
 // including the terminating empty chunk, concatenated into a single PackStream
 // byte slice. It returns an empty slice for the zero-chunk (empty) message.
 func ReadMessage(r *bufio.Reader) ([]byte, error) {
+	return ReadMessageFrom(r, func() bool { return true })
+}
+
+// ReadMessageFrom is ReadMessage for a sender that needs a permission, for
+// which it asks once, to send more than SmallMessage bytes.
+func ReadMessageFrom(r *bufio.Reader, allowed func() bool) ([]byte, error) {
+	limit := SmallMessage
 	var msg []byte
 	for {
 		chunk, err := readChunk(r)
@@ -71,8 +82,11 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 		if len(chunk) == 0 {
 			return msg, nil
 		}
-		if len(msg)+len(chunk) > maxMessageSize {
-			return nil, fmt.Errorf("bolt: message exceeds %d-byte limit", maxMessageSize)
+		if len(msg)+len(chunk) > limit && limit == SmallMessage && allowed() {
+			limit = maxMessageSize
+		}
+		if len(msg)+len(chunk) > limit {
+			return nil, fmt.Errorf("bolt: message exceeds %d-byte limit", limit)
 		}
 		msg = append(msg, chunk...)
 	}
