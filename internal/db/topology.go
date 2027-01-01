@@ -55,6 +55,9 @@ type topologyCatalog struct {
 	DefaultSecondariesCount int                 `json:"defaultSecondariesCount,omitempty"`
 	PropertyShardReplicas   int                 `json:"propertyShardReplicas,omitempty"`
 	Allocator               string              `json:"allocator,omitempty"`
+
+	// Databases is what a cluster has instead of Allocations and Replicas.
+	Databases map[string]*ClusterDatabase `json:"databases,omitempty"`
 }
 
 var topologyColumns = []string{
@@ -311,6 +314,10 @@ func cloneTopology(current topologyCatalog) topologyCatalog {
 		DefaultSecondariesCount: current.DefaultSecondariesCount,
 		PropertyShardReplicas:   current.PropertyShardReplicas,
 		Allocator:               current.Allocator,
+		Databases:               make(map[string]*ClusterDatabase, len(current.Databases)),
+	}
+	for name, database := range current.Databases {
+		next.Databases[name] = database.clone()
 	}
 	for i, server := range current.Servers {
 		next.Servers[i] = server
@@ -623,13 +630,13 @@ func (m *Manager) showServersLocked(catalog topologyCatalog) *cypher.Result {
 	res := &cypher.Result{Columns: append([]string(nil), topologyColumns...)}
 	hosting := make(map[string][]string, len(catalog.Servers))
 	for database, serverID := range catalog.Allocations {
-		if _, exists := m.dbs[database]; !exists && !m.offline[database] {
+		if !m.isStandardLocked(database) {
 			continue
 		}
 		hosting[serverID] = append(hosting[serverID], database)
 	}
 	for database, serverIDs := range catalog.Replicas {
-		if _, exists := m.dbs[database]; !exists && !m.offline[database] {
+		if !m.isStandardLocked(database) {
 			continue
 		}
 		for _, serverID := range serverIDs {
@@ -1577,7 +1584,7 @@ func (m *Manager) PromoteReplicaDatabase(database string, options map[string]any
 	m.replicaMu.Lock()
 	m.mu.Lock()
 	databaseName := m.resolveNameLocked(database)
-	if databaseName == "" || m.dbs[databaseName] == nil && !m.offline[databaseName] && !m.composites[databaseName] {
+	if databaseName == "" || !m.hasDatabaseLocked(databaseName) {
 		m.mu.Unlock()
 		m.replicaMu.Unlock()
 		return fmt.Errorf("database %q does not exist", database)
@@ -1669,7 +1676,7 @@ func (m *Manager) SetDatabaseTopology(database string, primaries, secondaries in
 	}
 	m.mu.RLock()
 	databaseName := m.resolveNameLocked(database)
-	if m.dbs[databaseName] == nil && !m.offline[databaseName] {
+	if !m.isStandardLocked(databaseName) {
 		m.mu.RUnlock()
 		return fmt.Errorf("database %q does not exist", databaseName)
 	}

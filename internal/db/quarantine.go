@@ -148,7 +148,7 @@ func (m *Manager) ownDatabaseLocked(name string) (string, error) {
 	if m.composites[own] {
 		return "", refused("'%s' is a composite database", name)
 	}
-	if m.dbs[own] == nil && !m.offline[own] {
+	if !m.isStandardLocked(own) {
 		return "", refused("Database '%s' does not exist", name)
 	}
 	if index := findManagedServer(m.topology, m.topology.Allocations[own]); index >= 0 && !m.topology.Servers[index].Local {

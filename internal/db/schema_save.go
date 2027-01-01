@@ -27,6 +27,18 @@ func (c *collectedEntries) Save(name string, data []byte) error {
 	return nil
 }
 
+// jointStore can save several entries at once, or tells that it cannot.
+type jointStore interface {
+	saveEntries([]schemaEntry) (done bool, err error)
+}
+
+func (s singleFileSchemaStore) saveEntries(entries []schemaEntry) (bool, error) {
+	if file, ok := s.store.(*storage.SingleFileStore); ok && file.Replicated() {
+		return true, file.PutMetadataTogether(entries)
+	}
+	return false, nil
+}
+
 // saveTogether saves all entries that save writes, or none of them, also if
 // the power fails. After an error the store has the entries from before.
 func saveTogether(store schemaStore, save func(schemaStore) error) error {
@@ -40,9 +52,9 @@ func saveTogether(store schemaStore, save func(schemaStore) error) error {
 	case 1:
 		return store.Save(next.entries[0].Name, next.entries[0].Data)
 	}
-	if store, ok := store.(singleFileSchemaStore); ok {
-		if file, ok := store.store.(*storage.SingleFileStore); ok && file.Replicated() {
-			return file.PutMetadataTogether(next.entries)
+	if store, ok := store.(jointStore); ok {
+		if done, err := store.saveEntries(next.entries); done {
+			return err
 		}
 	}
 	previous := make([]schemaEntry, len(next.entries))

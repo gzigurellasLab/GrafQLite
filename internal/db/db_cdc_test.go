@@ -520,7 +520,7 @@ func TestCDCEarliestIDAndDisabledStore(t *testing.T) {
 	if !ok {
 		t.Fatal("single-file store unavailable")
 	}
-	if _, err := database.CDCQuery(encodeCDCCursor(database.info.ID, store.ChangeCaptureEpoch(), ^uint64(0)), nil); err == nil {
+	if _, err := database.CDCQuery(encodeCDCCursor(database.Info().ID, store.ChangeCaptureEpoch(), ^uint64(0)), nil); err == nil {
 		t.Fatal("future CDC cursor accepted")
 	}
 }

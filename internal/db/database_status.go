@@ -54,8 +54,8 @@ func (d *DB) Status() DatabaseStatus {
 
 func (status *DatabaseStatus) describe(database *DB) {
 	status.ReadOnly = database.ReadOnly()
-	status.ID = database.info.ID
-	status.Created, _ = time.Parse(time.RFC3339Nano, database.info.CreationDate)
+	status.ID = database.Info().ID
+	status.Created, _ = time.Parse(time.RFC3339Nano, database.Info().CreationDate)
 	status.Started = database.started
 }
 

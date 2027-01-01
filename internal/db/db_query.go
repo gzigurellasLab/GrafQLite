@@ -98,9 +98,9 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return d.ListLocks(), nil }
 	if _, ok := params["__gql.databaseInfo"]; !ok {
 		params["__gql.databaseInfo"] = map[string]any{
-			"id":           d.info.ID,
+			"id":           d.Info().ID,
 			"name":         d.databaseName,
-			"creationDate": d.info.CreationDate,
+			"creationDate": d.Info().CreationDate,
 		}
 	}
 	if _, ok := params[cypher.ShowTableParam]; !ok {
