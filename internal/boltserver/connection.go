@@ -42,11 +42,7 @@ func (s *Server) serveConn(conn net.Conn) {
 		if cs.remoteTxn != nil {
 			_ = cs.remoteTxn.Rollback()
 		}
-		if cs.txn != nil {
-			if d, err := s.selectedDB(cs); err == nil {
-				d.ReleaseWorkingTxnLocks(cs.txn)
-			}
-		}
+		s.releaseGraph(cs)
 	}()
 
 	version, ok := handshake(r, w)

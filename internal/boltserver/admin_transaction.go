@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -14,6 +15,8 @@ var (
 	graphShowCommandRE = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?(?:FUNCTIONS?|PROCEDURES?|TRANSACTIONS?|SETTINGS?)\b|SHOW\s+CURRENT\s+GRAPH\s+TYPE\b)`)
 	databaseCommandRE  = regexp.MustCompile(`(?is)^\s*(?:(?:START|STOP)\s+DATABASE|(?:DRYRUN\s+)?(?:REALLOCATE|DEALLOCATE)|(?:CREATE|ALTER|DROP|ENABLE|RENAME)\s+(?:OR\s+REPLACE\s+)?(?:COMPOSITE\s+)?(?:DATABASE|ALIAS|SERVER))\b`)
 )
+
+var errOtherDatabase = errors.New("cannot switch databases inside an explicit transaction")
 
 // adminTransaction holds the administration commands of an explicit transaction.
 type adminTransaction struct {
@@ -186,12 +189,17 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 		return query, restore, nil // the remote server runs the original text
 	}
 	command, name := db.NormalizeCommand(query)
+	inSystem := cs.adminTxn != nil && strings.EqualFold(cs.database, "system")
 	if name == "" {
 		if _, use, _, found := cypher.SplitUse(query); found {
-			if name, err := use.Database(nil); err == nil && strings.EqualFold(name, "system") {
+			if used, err := use.Database(nil); err == nil && strings.EqualFold(used, "system") {
 				return s.selectSystem(cs, query)
+			} else if err == nil && inSystem {
+				name = used
 			}
 		}
+	}
+	if name == "" {
 		return command, restore, nil
 	}
 	system := strings.EqualFold(name, "system")
@@ -219,13 +227,13 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 	} else {
 		current = s.manager.CanonicalName(current)
 	}
-	if cs.inTransaction() {
+	if cs.inTransaction() && !inSystem {
 		canonical := name
 		if s.manager != nil {
 			canonical = s.manager.CanonicalName(name)
 		}
 		if !strings.EqualFold(canonical, current) || s.manager != nil && s.manager.IsRemoteAlias(name) {
-			return "", restore, fmt.Errorf("cannot switch databases inside an explicit transaction")
+			return "", restore, errOtherDatabase
 		}
 		return command, restore, nil
 	}
@@ -242,10 +250,53 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 			return "", restore, s.databaseAccessDenied(cs, name)
 		}
 	}
-	session := cs.database
-	cs.database = name
+	database := name
 	if s.manager != nil {
-		cs.database = s.manager.FoldName(name)
+		database = s.manager.FoldName(name)
 	}
+	if inSystem {
+		if err := s.openGraph(cs, database, query); err != nil {
+			return "", restore, err
+		}
+	}
+	session := cs.database
+	cs.database = database
 	return command, func() { cs.database = session }, nil
+}
+
+// openGraph gives a transaction on system the graph that a query uses. It can
+// have one.
+func (s *Server) openGraph(cs *connState, name, query string) error {
+	if cs.adminTxn.view != nil {
+		return transactionTypeError(queryKind(query), "Administration command")
+	}
+	if s.manager != nil {
+		if s.manager.IsRemoteAlias(name) {
+			return errOtherDatabase
+		}
+		name = s.manager.CanonicalName(name)
+	}
+	if cs.txn != nil {
+		if !strings.EqualFold(name, cs.txnDatabase) {
+			return errOtherDatabase
+		}
+		return nil
+	}
+	database, err := s.databaseNamed(name)
+	if err != nil {
+		return err
+	}
+	cs.txn, cs.txnDatabase = database.BeginWorking(cs.transactionID()), name
+	return nil
+}
+
+// releaseGraph ends the use of a graph in a transaction without a commit.
+func (s *Server) releaseGraph(cs *connState) {
+	if cs.txn == nil {
+		return
+	}
+	if database, err := s.databaseNamed(cs.txnDatabase); err == nil {
+		database.ReleaseWorkingTxnLocks(cs.txn)
+	}
+	cs.txn = nil
 }
