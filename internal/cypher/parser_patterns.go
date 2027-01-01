@@ -537,13 +537,45 @@ func (p *parser) assignedSubpath(at int) error {
 	return errorAt(p.sourceOffset(at), "42N42", nil, "Sub-path assignment is currently not supported.")
 }
 
+// atConditionOfElement reports whether the WHERE at the start of a node or a
+// relationship is a condition, as in (WHERE true), and not a variable.
+func (p *parser) atConditionOfElement() bool {
+	if !p.atKw("where") || p.insertMode {
+		return false
+	}
+	switch next := p.peekN(1); next.kind {
+	case tRParen, tRBracket, tColon, tStar, tEq:
+		return false
+	case tKeyword:
+		if strings.EqualFold(next.text, "where") { // the variable is the first one, or the second
+			return p.endsOperand(2)
+		}
+		return !strings.EqualFold(next.text, "is")
+	case tLBrace: // properties or a map
+		at := 2
+		for depth := 1; depth > 0; at++ {
+			switch p.peekN(at).kind {
+			case tLBrace:
+				depth++
+			case tRBrace:
+				depth--
+			case tEOF:
+				return false
+			}
+		}
+		end := p.peekN(at)
+		return end.kind != tRParen && end.kind != tRBracket && (end.kind != tKeyword || !strings.EqualFold(end.text, "where"))
+	}
+	return true
+}
+
 func (p *parser) parseNodePattern() (NodeElem, error) {
 	e := NodeElem{}
 	if _, err := p.expect(tLParen, "'('"); err != nil {
 		return e, err
 	}
 	labels := labelsRead{}
-	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
+	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() && !p.atConditionOfElement() {
 		e.Var = variableName(p.next())
 		if p.at(tEq) {
 			return e, p.assignedSubpath(p.pos - 1)
@@ -1153,7 +1185,7 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 	if _, err := p.expect(tLBracket, "'['"); err != nil {
 		return types, err
 	}
-	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() {
+	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() && !p.atConditionOfElement() {
 		e.Var = variableName(p.next())
 		if !p.insertMode {
 			p.follow("a parameter", "'*'", "':'", "'IS'", "'WHERE'", "'{'")
