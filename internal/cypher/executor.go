@@ -683,11 +683,11 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 			return nil, syntaxError(err)
 		}
 	}
-	if missing := missingParameters(q, version, p); len(missing) != 0 && !q.Explain {
-		return nil, NewMissingParameterError(p, missing...)
-	}
 	if err := checkSearchedIndexes(g, q, p); err != nil {
 		return nil, err
+	}
+	if missing := missingParameters(q, version, p); len(missing) != 0 && !q.Explain {
+		return nil, NewMissingParameterError(p, missing...)
 	}
 	versionParams := make(Params, len(p)+1)
 	for key, value := range p {
