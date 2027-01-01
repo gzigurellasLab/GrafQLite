@@ -1,0 +1,132 @@
+# Metrics
+
+`gql serve` and `gql serve-root` can tell [Prometheus](https://prometheus.io)
+how they are doing:
+
+```sh
+gql serve-root ./databases --setting server.metrics.prometheus.enabled=true
+curl http://localhost:2004/metrics
+```
+
+```text
+# HELP neo4j_database_neo4j_transaction_committed_total neo4j.database.neo4j.transaction.committed: The number of committed transactions.
+# TYPE neo4j_database_neo4j_transaction_committed_total counter
+neo4j_database_neo4j_transaction_committed_total 42
+```
+
+The metrics have the names of Neo4j, so that its dashboards and alerts work. For
+Prometheus, the dots become `_`, a counter ends with `_total`, and a histogram
+is a summary with the quantiles 0.5, 0.75, 0.95, 0.98, 0.99, and 0.999 of the
+last 1,024 values.
+
+The address asks for no password and does not encrypt. The metrics do not have
+queries or data, but the names of the databases. Without the setting
+`server.metrics.prometheus.endpoint`, only programs on the same computer reach
+it.
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `server.metrics.enabled` | `true` | whether the server has metrics |
+| `server.metrics.prometheus.enabled` | `false` | whether Prometheus can read them |
+| `server.metrics.prometheus.endpoint` | `localhost:2004` | the address for Prometheus |
+| `server.metrics.filter` | as in Neo4j | the metrics that the server has: patterns with `*` and `?`, separated by commas |
+| `server.metrics.deny_filter` | | the metrics that it does not have, although the filter has them |
+| `server.metrics.prefix` | `neo4j` | the beginning of all names |
+
+The default filter has what most people need. `SHOW SETTINGS
+'server.metrics.filter'` shows it, and `server.metrics.filter=*` selects
+everything.
+
+## Metrics of the server
+
+The names begin with `neo4j.dbms.`. Counters begin with 0 when the server
+starts. Connections from other servers of a cluster do not count.
+
+| Name | Kind | Meaning |
+| --- | --- | --- |
+| `bolt.accumulated_processing_time` | counter | the milliseconds in which the server handled messages |
+| `bolt.connections_closed` | counter | the number of those that have ended |
+| `bolt.connections_idle` | gauge | the number of the other open connections |
+| `bolt.connections_opened` | counter | the number of connections from clients so far |
+| `bolt.connections_running` | gauge | the number of connections with a message that the server handles now |
+| `bolt.messages_done` | counter | the number of messages that the server has handled |
+| `bolt.messages_failed` | counter | the number of messages with an error |
+| `bolt.messages_received` | counter | the number of messages from clients |
+| `bolt.messages_started` | counter | the number of messages that the server has begun to handle |
+| `db.operation.count.create` | counter | the number of databases that this server created |
+| `db.operation.count.drop` | counter | the number of databases that a command dropped |
+| `db.operation.count.failed` | counter | the number of commands for databases that failed |
+| `db.operation.count.start` | counter | the number of databases that a command started |
+| `db.operation.count.stop` | counter | the number of databases that a command stopped |
+| `db.state.count.desired_started` | gauge | the number of databases that should run on this server |
+| `db.state.count.failed` | gauge | the number of databases of this server that failed |
+| `db.state.count.hosted` | gauge | the number of databases that run on this server |
+| `routing.query.count.local` | counter | the number of queries that this server executed |
+| `routing.query.count.remote_external` | counter | the number of queries on remote databases |
+| `routing.query.count.remote_internal` | counter | the number of queries that another server of the cluster executed |
+| `vm.cpu_load.process` | gauge | the part of all processors that the server uses, from 0 to 1 |
+| `vm.cpu_load.system` | gauge | the part of all processors that is in use, from 0 to 1 |
+| `vm.file.descriptors.count` | gauge | the number of open files and connections |
+| `vm.file.descriptors.maximum` | gauge | how many files and connections can be open |
+| `vm.gc.count.go` | counter | the number of garbage collections |
+| `vm.gc.time.go` | counter | milliseconds of processor time for garbage collection |
+| `vm.heap.committed` | gauge | bytes that the server has reserved for objects |
+| `vm.heap.max` | gauge | the limit of the memory in bytes |
+| `vm.heap.used` | gauge | bytes of the objects in memory |
+| `vm.pause_time` | counter | milliseconds in which garbage collection stopped the server |
+| `vm.threads.virtual` | gauge | the number of goroutines |
+| `vm.threads` | gauge | the number of threads |
+
+## Metrics of a database
+
+The names begin with `neo4j.database.<name>.`. Each server of a cluster has
+those of its own copies, and the database `system` has the ones about
+transactions and queries.
+
+| Name | Kind | Meaning |
+| --- | --- | --- |
+| `db.query.execution.failure` | counter | the number of queries with an error |
+| `db.query.execution.latency.millis` | histogram | the milliseconds until queries without an error have a result |
+| `db.query.execution.success` | counter | the number of queries without an error |
+| `ids_in_use.node` | gauge | the number of nodes |
+| `ids_in_use.property` | gauge | the number of property names |
+| `ids_in_use.relationship_type` | gauge | the number of relationship types |
+| `ids_in_use.relationship` | gauge | the number of relationships |
+| `neo4j.count.node` | gauge | the number of nodes |
+| `neo4j.count.relationship_types` | gauge | the number of relationship types |
+| `neo4j.count.relationship` | gauge | the number of relationships |
+| `store.size.database` | gauge | the bytes of the files without separate transaction logs |
+| `store.size.full` | gauge | the bytes of all files |
+| `transaction.active_read` | gauge | the number of open transactions that have not written |
+| `transaction.active_write` | gauge | the number of open transactions that have written |
+| `transaction.active` | gauge | the number of open transactions |
+| `transaction.committed_read` | counter | the number of committed transactions that only read |
+| `transaction.committed_write` | counter | the number of committed transactions that wrote |
+| `transaction.committed` | counter | the number of committed transactions |
+| `transaction.last_closed_tx_id` | counter | the number of the last transaction that wrote |
+| `transaction.last_committed_tx_id` | counter | the number of the last transaction that wrote |
+| `transaction.peak_concurrent` | counter | the most transactions that were open at once |
+| `transaction.rollbacks_deadlocked` | counter | the number of transactions that were rolled back because of a deadlock |
+| `transaction.rollbacks_read` | counter | the number of transactions that only read and were rolled back |
+| `transaction.rollbacks_write` | counter | the number of transactions that wrote and were rolled back |
+| `transaction.rollbacks` | counter | the number of transactions that were rolled back |
+| `transaction.started` | counter | the number of transactions |
+| `transaction.terminated_read` | counter | the number of those that only read |
+| `transaction.terminated_write` | counter | the number of those that wrote |
+| `transaction.terminated` | counter | the number of transactions that a user or a time limit ended |
+
+## What is different from Neo4j
+
+- The metrics `vm.…` are about the process of GrafQLite, which has no Java
+  virtual machine: `vm.threads.virtual` is the number of goroutines, and
+  `vm.gc.time.go` and `vm.gc.count.go` are about its only garbage collector. The
+  load of the processors, the threads, and the open files are only known on
+  Linux.
+- A transaction writes from its first query that can write. Neo4j waits for the
+  first change.
+- Without an equivalent, these metrics do not exist: `page_cache.…`, because the
+  graph is in memory, `dbms.pool.…`, `bolt_driver.…`, `cypher.cache.…`,
+  `vm.memory.…`, and `server.threads.jetty.…`.
+- There are no MBeans for JMX.

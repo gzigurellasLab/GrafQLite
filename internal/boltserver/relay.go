@@ -117,6 +117,9 @@ func (s *Server) relayMessage(w *bufio.Writer, cs *connState, ps *bolt.PackStruc
 	default:
 		return false
 	}
+	if ps.Tag == msgRun {
+		s.activity.passed.Add(1)
+	}
 	lost := db.ErrLeaderChanged
 	if ps.Tag == msgCommit || ps.Tag != msgBegin && cs.relay.state != stateInTransaction {
 		lost = db.ErrNotConfirmed // the other server can have done it

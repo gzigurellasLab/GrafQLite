@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+)
+
+// metricsAt reads the metrics that a server has for Prometheus.
+func metricsAt(t *testing.T, address string) map[string]float64 {
+	t.Helper()
+	answer, err := http.Get("http://" + address + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	text, err := io.ReadAll(answer.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]float64{}
+	for _, line := range regexp.MustCompile(`(?m)^(\S+) (\S+)$`).FindAllSubmatch(text, -1) {
+		if values[string(line[1])], err = strconv.ParseFloat(string(line[2]), 64); err != nil {
+			t.Error(err)
+		}
+	}
+	return values
+}
+
+func TestMetricsForPrometheus(t *testing.T) {
+	listener, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	_ = listener.Close()
+	server := startAlone(t, "server.metrics.prometheus.enabled=true", "server.metrics.prometheus.endpoint="+address, "server.metrics.filter=*",
+		"server.metrics.deny_filter=*vm.heap.max")
+	server.run("bolt", "neo4j", `CREATE (:A)-[:B {c: 1}]->(:D)`)
+	server.run("bolt", "neo4j", `MATCH (n) RETURN n`)
+	if _, err := server.runOnce("bolt", "neo4j", `RETURN 1 / 0`); err == nil {
+		t.Error("1 / 0 has a result")
+	}
+	server.run("bolt", "system", `CREATE DATABASE other WAIT`)
+
+	ctx := context.Background()
+	driver, err := neo4j.NewDriverWithContext("bolt://localhost:"+server.ports[0], neo4j.BasicAuth("neo4j", "secret-of-all", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = driver.Close(ctx) }()
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "other"})
+	for _, commit := range []bool{true, false} {
+		transaction, err := session.BeginTransaction(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := transaction.Run(ctx, `CREATE ()`, nil); err != nil {
+			t.Fatal(err)
+		} else if _, err := result.Consume(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := metricsAt(t, address); got["neo4j_database_other_transaction_active"] != 1 || got["neo4j_database_other_transaction_active_write"] != 1 {
+			t.Errorf("during a transaction: %v, %v", got["neo4j_database_other_transaction_active"], got["neo4j_database_other_transaction_active_write"])
+		}
+		if commit {
+			err = transaction.Commit(ctx)
+		} else {
+			err = transaction.Rollback(ctx)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const first, other = "neo4j_database_neo4j_", "neo4j_database_other_"
+	want := map[string]float64{
+		first + "transaction_started_total": 3, first + "transaction_committed_total": 2, first + "transaction_committed_read_total": 1,
+		first + "transaction_committed_write_total": 1, first + "transaction_rollbacks_total": 1, first + "transaction_rollbacks_read_total": 1,
+		first + "transaction_rollbacks_write_total": 0, first + "transaction_active": 0, first + "transaction_peak_concurrent_total": 1,
+		first + "neo4j_count_node": 2, first + "neo4j_count_relationship": 1, first + "neo4j_count_relationship_types": 1,
+		first + "ids_in_use_node": 2, first + "ids_in_use_relationship": 1, first + "ids_in_use_relationship_type": 1, first + "ids_in_use_property": 1,
+		first + "db_query_execution_success_total": 2, first + "db_query_execution_failure_total": 1,
+		first + "db_query_execution_latency_millis_count": 2,
+		other + "transaction_committed_write_total":       1, other + "transaction_rollbacks_write_total": 1, other + "transaction_active_write": 0,
+		other + "db_query_execution_success_total": 2, other + "neo4j_count_node": 1,
+		"neo4j_dbms_db_state_count_hosted": 3, "neo4j_dbms_db_state_count_failed": 0, "neo4j_dbms_db_state_count_desired_started": 3,
+		"neo4j_dbms_db_operation_count_create_total": 1, "neo4j_dbms_db_operation_count_stop_total": 0,
+		"neo4j_dbms_bolt_connections_running": 0, "neo4j_dbms_bolt_connections_idle": 1,
+		"neo4j_dbms_bolt_messages_failed_total": 1,
+	}
+	server.run("bolt", "system", `SHOW DATABASES`) // the connections of run are closed after it
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got := metricsAt(t, address)
+		if (got["neo4j_dbms_bolt_connections_idle"] != 1 || got["neo4j_dbms_bolt_connections_running"] != 0) && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		for name, value := range want {
+			if found, known := got[name]; !known || found != value {
+				t.Errorf("%s: %v (known: %v), want %v", name, found, known, value)
+			}
+		}
+		for _, name := range []string{first + "store_size_full", first + "store_size_database", first + "transaction_last_committed_tx_id_total",
+			"neo4j_dbms_bolt_connections_opened_total", "neo4j_dbms_bolt_messages_received_total", "neo4j_dbms_bolt_messages_started_total",
+			"neo4j_dbms_bolt_messages_done_total", "neo4j_dbms_bolt_accumulated_processing_time_total", "neo4j_dbms_vm_heap_used"} {
+			if got[name] <= 0 {
+				t.Errorf("%s: %v", name, got[name])
+			}
+		}
+		if got["neo4j_dbms_bolt_connections_opened_total"] != got["neo4j_dbms_bolt_connections_closed_total"]+1 {
+			t.Errorf("connections: %v opened, %v closed", got["neo4j_dbms_bolt_connections_opened_total"], got["neo4j_dbms_bolt_connections_closed_total"])
+		}
+		if _, known := got["neo4j_dbms_vm_heap_max"]; known {
+			t.Error("the filter does not hide a metric")
+		}
+		break
+	}
+}

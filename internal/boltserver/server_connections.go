@@ -299,7 +299,7 @@ func (s *Server) sessionDatabaseName(cs *connState) string {
 
 // connState is the per-connection session state: an optional explicit transaction and a buffered result awaiting PULL.
 type connState struct {
-	transactionEnded   func() // for an explicit transaction, see openTransactions
+	transaction        *countedTransaction
 	transactionLogged  func() // logs the end of the explicit transaction
 	netConn            net.Conn
 	database           string // selected database for this connection; the embedded store is named "neo4j"

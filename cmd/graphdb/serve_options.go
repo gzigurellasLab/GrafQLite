@@ -223,6 +223,9 @@ func (o *serveOptions) openListener(srv *boltserver.Server) (net.Listener, error
 			return nil, err
 		}
 	}
+	if err := serveMetrics(srv); err != nil {
+		return nil, err
+	}
 	address := net.JoinHostPort(o.listen, o.port)
 	if level, _ := cypher.SettingAtStartup(cypher.BoltTLSSetting); !strings.EqualFold(level, "DISABLED") {
 		return o.openWithPolicy(srv, address, strings.EqualFold(level, "OPTIONAL"))

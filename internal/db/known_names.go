@@ -57,11 +57,22 @@ func (d *DB) HasPropertyKey(name string) bool {
 	}
 	d.known.mu.Lock()
 	defer d.known.mu.Unlock()
+	return d.allPropertyKeysLocked()[name]
+}
+
+// PropertyKeyCount returns how many property keys the data has or had.
+func (d *DB) PropertyKeyCount() int {
+	d.known.mu.Lock()
+	defer d.known.mu.Unlock()
+	return len(d.allPropertyKeysLocked())
+}
+
+func (d *DB) allPropertyKeysLocked() map[string]bool {
 	if !d.known.readPropertyKeys {
 		d.known.names.AddPropertyKeys(d.ds.Graph())
 		d.known.readPropertyKeys = true
 	}
-	return d.known.names.PropertyKeys[name]
+	return d.known.names.PropertyKeys
 }
 
 // schemaPart are the names that an index, a constraint or the token catalog has.

@@ -52,6 +52,8 @@ func (c *queryCancellation) IsCancelled() bool {
 	return c.Load() || c.limit.passed() || c.inbox.interrupted()
 }
 
+const terminatedCode = "Neo.ClientError.Transaction.Terminated"
+
 const transactionEnded = "The transaction has been terminated. Retry your operation in a new transaction, and you should see a successful result. "
 
 // endedError returns why the transaction may not go on, or nil if it may.
@@ -79,7 +81,7 @@ func (cs *connState) whyRowsEnd(result *pendingResult) error {
 func (cs *connState) endReason() (code, reason string) {
 	switch {
 	case cs.terminated.Load():
-		return "Neo.ClientError.Transaction.Terminated", "Explicitly terminated by the user."
+		return terminatedCode, "Explicitly terminated by the user."
 	case cs.timeLimit.Load().passed():
 		return "Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration",
 			"The transaction has not completed within the timeout specified at its start by the client. You may want to retry with a longer timeout."
