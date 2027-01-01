@@ -124,6 +124,7 @@ func (o serveOptions) users() map[string]boltserver.User {
 
 // apply sets what the options say about the whole process.
 func (o serveOptions) apply() error {
+	cypher.SetAuthEnabled(len(o.users()) != 0)
 	if o.defaultLanguage != "" {
 		if err := cypher.SetDefaultLanguage(o.defaultLanguage); err != nil {
 			return err

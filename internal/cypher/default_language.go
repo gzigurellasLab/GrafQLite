@@ -18,13 +18,13 @@ func SetDefaultLanguage(version string) error {
 	if !known {
 		return fmt.Errorf("the default language must be 5 or 25, got %q", version)
 	}
-	configEntry(defaultLanguageSetting).startup = value
+	settingNamed(defaultLanguageSetting).startup = value
 	return nil
 }
 
 // DefaultLanguage returns the version that SetDefaultLanguage set, or "".
 func DefaultLanguage() string {
-	return strings.TrimPrefix(configEntry(defaultLanguageSetting).startup, "CYPHER_")
+	return strings.TrimPrefix(settingNamed(defaultLanguageSetting).startup, "CYPHER_")
 }
 
 // InLanguage returns a query that names no version with a prefix for the given

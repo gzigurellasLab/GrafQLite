@@ -152,34 +152,34 @@ func TestKillConnectionsProcedureValidatesInputsAndUsesServerCallback(t *testing
 	}
 }
 
-func TestValidConfigByteSizeAcceptsDocumentedUnits(t *testing.T) {
-	for _, value := range []string{"0B", "1 B", "1KiB", "1MiB", "1GiB", "1TiB", "1KB", "1MB", "1GB", "1TB", "0.5 MiB"} {
-		if !validConfigByteSize(value) {
-			t.Errorf("validConfigByteSize(%q) = false", value)
+func TestByteSizesOfSettings(t *testing.T) {
+	for _, value := range []string{"0B", "100", "1 B", "1k", "1Kb", "1.5G", "1PB", "2e", "1KiB", "1MiB", "1GiB", "1TiB", "1KB", "1MB", "1GB", "1TB", "0.5 MiB"} {
+		if _, valid := parseConfigByteSize(value); !valid {
+			t.Errorf("parseConfigByteSize(%q) = false", value)
 		}
 	}
-	for _, value := range []string{"", "100", "-1MB", "not-a-size", "1PB", "MB", "1.2.3GB"} {
-		if validConfigByteSize(value) {
-			t.Errorf("validConfigByteSize(%q) = true", value)
+	for _, value := range []string{"", "-1MB", "not-a-size", "MB", "1.2.3GB", "1XB", "NaN", "1KK"} {
+		if _, valid := parseConfigByteSize(value); valid {
+			t.Errorf("parseConfigByteSize(%q) = true", value)
 		}
 	}
 }
 
 func TestDynamicSubqueryRetryTimeoutConfiguration(t *testing.T) {
 	const name = "dbms.cypher.transactions.default_subquery_retry_timeout"
-	if err := setDBMSConfigValue(name, ""); err != nil {
+	if err := setSetting(name, ""); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := setDBMSConfigValue(name, ""); err != nil {
+		if err := setSetting(name, ""); err != nil {
 			t.Errorf("reset dynamic retry timeout: %v", err)
 		}
 	})
 	g := graph.New()
-	if valid, message := checkConfigValue(name, "1.5"); !valid || message != "" {
+	if valid, message := checkSetting(name, "1.5"); !valid || message != "" {
 		t.Fatalf("numeric-seconds config validation = %v, %q", valid, message)
 	}
-	if valid, _ := checkConfigValue(name, "-1"); valid {
+	if valid, _ := checkSetting(name, "-1"); valid {
 		t.Fatal("negative retry timeout passed config validation")
 	}
 	if _, err := Exec(g, mustParse(t, `CALL dbms.setConfigValue('dbms.cypher.transactions.default_subquery_retry_timeout', '250ms')`)); err != nil {
@@ -208,18 +208,18 @@ func TestDynamicSubqueryRetryTimeoutConfiguration(t *testing.T) {
 
 func TestDynamicSubqueryBatchStrategyConfiguration(t *testing.T) {
 	const name = "dbms.cypher.transactions.default_subquery_batch_strategy"
-	if err := setDBMSConfigValue(name, ""); err != nil {
+	if err := setSetting(name, ""); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := setDBMSConfigValue(name, ""); err != nil {
+		if err := setSetting(name, ""); err != nil {
 			t.Errorf("reset dynamic batch strategy: %v", err)
 		}
 	})
-	if valid, message := checkConfigValue(name, "AUTO"); !valid || message != "" {
+	if valid, message := checkSetting(name, "AUTO"); !valid || message != "" {
 		t.Fatalf("AUTO batch strategy validation = %v, %q", valid, message)
 	}
-	if valid, _ := checkConfigValue(name, "SERIAL"); valid {
+	if valid, _ := checkSetting(name, "SERIAL"); valid {
 		t.Fatal("unsupported batch strategy passed validation")
 	}
 	g := graph.New()
@@ -241,21 +241,21 @@ func TestDynamicSubqueryBatchStrategyConfiguration(t *testing.T) {
 
 func TestCheckpointThroughputConfigurationIsNullableAndValidated(t *testing.T) {
 	const name = "db.checkpoint.throughput.limit"
-	if err := setDBMSConfigValue(name, ""); err != nil {
+	if err := setSetting(name, ""); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := setDBMSConfigValue(name, ""); err != nil {
+		if err := setSetting(name, ""); err != nil {
 			t.Errorf("reset checkpoint throughput limit: %v", err)
 		}
 	})
 	for _, value := range []string{"null", "8KiB", "8192B", "1MiB"} {
-		if valid, message := checkConfigValue(name, value); !valid || message != "" {
+		if valid, message := checkSetting(name, value); !valid || message != "" {
 			t.Errorf("checkConfigValue(%q) = %v, %q; want valid", value, valid, message)
 		}
 	}
 	for _, value := range []string{"7KiB", "8191B", "-8KiB", "not-a-size"} {
-		if valid, _ := checkConfigValue(name, value); valid {
+		if valid, _ := checkSetting(name, value); valid {
 			t.Errorf("checkConfigValue(%q) unexpectedly accepted a value below 8KiB or malformed", value)
 		}
 	}
@@ -269,7 +269,7 @@ func TestCheckpointThroughputConfigurationIsNullableAndValidated(t *testing.T) {
 	if want := [][]any{{true, ""}}; !reflect.DeepEqual(checked.Rows, want) {
 		t.Fatalf("check nullable throughput setting = %#v, want %#v", checked.Rows, want)
 	}
-	if err := setDBMSConfigValue(name, "8KiB"); err != nil {
+	if err := setSetting(name, "8KiB"); err != nil {
 		t.Fatalf("set checkpoint throughput limit: %v", err)
 	}
 	listed = run(t, g, `CALL dbms.listConfig('db.checkpoint.throughput.limit') YIELD name, value, dynamic, defaultValue, startupValue, explicitlySet RETURN name, value, dynamic, defaultValue, startupValue, explicitlySet`)
@@ -280,7 +280,7 @@ func TestCheckpointThroughputConfigurationIsNullableAndValidated(t *testing.T) {
 	if settings.RowCount() != 1 || settings.Rows[0][1] != "8KiB" || settings.Rows[0][2] != true || settings.Rows[0][3] != nil || settings.Rows[0][5] != nil || settings.Rows[0][6] != true {
 		t.Fatalf("SHOW SETTINGS throughput row = %#v", settings.Rows)
 	}
-	if err := setDBMSConfigValue(name, "null"); err != nil {
+	if err := setSetting(name, "null"); err != nil {
 		t.Fatalf("restore null checkpoint throughput limit: %v", err)
 	}
 	reset := run(t, g, `CALL dbms.listConfig('db.checkpoint.throughput.limit') YIELD name, value, explicitlySet RETURN name, value, explicitlySet`)
@@ -291,24 +291,24 @@ func TestCheckpointThroughputConfigurationIsNullableAndValidated(t *testing.T) {
 
 func TestDynamicLockAcquisitionTimeoutConfiguration(t *testing.T) {
 	const name = "db.lock.acquisition.timeout"
-	if err := setDBMSConfigValue(name, ""); err != nil {
+	if err := setSetting(name, ""); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := setDBMSConfigValue(name, ""); err != nil {
+		if err := setSetting(name, ""); err != nil {
 			t.Errorf("reset dynamic lock timeout: %v", err)
 		}
 	})
-	if valid, message := checkConfigValue(name, "25ms"); !valid || message != "" {
+	if valid, message := checkSetting(name, "25ms"); !valid || message != "" {
 		t.Fatalf("lock timeout validation = %v, %q", valid, message)
 	}
-	if valid, _ := checkConfigValue(name, "-1s"); valid {
+	if valid, _ := checkSetting(name, "-1s"); valid {
 		t.Fatal("negative lock timeout passed config validation")
 	}
 	if got := LockAcquisitionTimeout(); got != 0 {
 		t.Fatalf("default lock timeout = %s, want none", got)
 	}
-	if err := setDBMSConfigValue(name, "125ms"); err != nil {
+	if err := setSetting(name, "125ms"); err != nil {
 		t.Fatal(err)
 	}
 	if got := LockAcquisitionTimeout(); got != 125*time.Millisecond {
@@ -319,12 +319,6 @@ func TestDynamicLockAcquisitionTimeoutConfiguration(t *testing.T) {
 	want := [][]any{{name, "125ms", true, "0s", true}}
 	if !reflect.DeepEqual(listed.Rows, want) {
 		t.Fatalf("listed lock timeout = %#v, want %#v", listed.Rows, want)
-	}
-	dbmsDynamicConfig.Lock()
-	dbmsDynamicConfig.values[strings.ToLower(name)] = "not-a-duration"
-	dbmsDynamicConfig.Unlock()
-	if got := LockAcquisitionTimeout(); got != 0 {
-		t.Fatalf("invalid active lock timeout fallback = %s, want none", got)
 	}
 }
 

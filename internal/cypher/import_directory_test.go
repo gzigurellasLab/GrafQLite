@@ -11,7 +11,7 @@ func setImportDirectory(t *testing.T, directory string) {
 	if err := SetImportDirectory(directory); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { findDBMSConfigEntry(t, importDirectorySetting).startup = "" })
+	t.Cleanup(func() { settingNamed(importDirectorySetting).startup = "" })
 }
 
 func TestImportDirectoryIsTheRootOfFileURLs(t *testing.T) {

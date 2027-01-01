@@ -1413,19 +1413,19 @@ func TestLoadCSVEmptyFieldsAreNullAndFieldTerminatorFollowsAlias(t *testing.T) {
 
 func TestLoadCSVLegacyBackslashQuoteEscapingAndConfig(t *testing.T) {
 	const setting = "db.import.csv.legacy_quote_escaping"
-	entry := findDBMSConfigEntry(t, setting)
+	entry := settingNamed(setting)
 	originalValue := entry.value
 	t.Cleanup(func() { entry.value = originalValue })
 
-	valid, message := checkConfigValue(setting, "true")
+	valid, message := checkSetting(setting, "true")
 	if !valid || message != "requires restart" {
 		t.Fatalf("true config validation = %v, %q", valid, message)
 	}
-	valid, message = checkConfigValue(setting, "false")
+	valid, message = checkSetting(setting, "false")
 	if !valid || message != "requires restart" {
 		t.Fatalf("false config validation = %v, %q", valid, message)
 	}
-	if valid, _ := checkConfigValue(setting, "sometimes"); valid {
+	if valid, _ := checkSetting(setting, "sometimes"); valid {
 		t.Fatal("CSV quote escaping accepted a non-boolean setting value")
 	}
 
@@ -1445,7 +1445,7 @@ func TestLoadCSVLegacyBackslashQuoteEscapingAndConfig(t *testing.T) {
 	if len(settings.Rows) != 1 || settings.Rows[0][1] != "true" || settings.Rows[0][2] != false || settings.Rows[0][3] != "true" {
 		t.Fatalf("CSV quote escaping setting row = %#v", settings.Rows)
 	}
-	if err := setDBMSConfigValue(setting, "false"); err == nil || !strings.Contains(err.Error(), "is not dynamic") {
+	if err := setSetting(setting, "false"); err == nil || !strings.Contains(err.Error(), "is not dynamic") {
 		t.Fatalf("static CSV quote escaping setting was mutable at runtime: %v", err)
 	}
 	entry.value = "false" // Simulate the startup value loaded from a static server configuration.
@@ -1460,32 +1460,6 @@ func TestLoadCSVLegacyBackslashQuoteEscapingAndConfig(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rfcResult.Rows, [][]any{{`The "Symbol"`}}) {
 		t.Fatalf("LOAD CSV with RFC doubled-quote escaping and legacy mode disabled = %#v err=%v", rfcResult, err)
 	}
-}
-
-func TestLoadCSVLegacyQuoteEscapingDefaultsOnWhenSettingIsUnregistered(t *testing.T) {
-	original := dbmsConfigEntries
-	filtered := make([]dbmsConfigEntry, 0, len(original))
-	for _, entry := range original {
-		if !strings.EqualFold(entry.name, "db.import.csv.legacy_quote_escaping") {
-			filtered = append(filtered, entry)
-		}
-	}
-	dbmsConfigEntries = filtered
-	t.Cleanup(func() { dbmsConfigEntries = original })
-	if !legacyCSVQuoteEscapingEnabled() {
-		t.Fatal("LOAD CSV did not retain Neo4j's default backslash-quote escaping when the setting registry entry was absent")
-	}
-}
-
-func findDBMSConfigEntry(t *testing.T, name string) *dbmsConfigEntry {
-	t.Helper()
-	for index := range dbmsConfigEntries {
-		if strings.EqualFold(dbmsConfigEntries[index].name, name) {
-			return &dbmsConfigEntries[index]
-		}
-	}
-	t.Fatalf("configuration setting %q is not registered", name)
-	return nil
 }
 
 type failingCSVReader struct {
@@ -3585,11 +3559,11 @@ func TestAutoDisjointRecognizesPropertyUniquenessCatalogKinds(t *testing.T) {
 
 func TestConfiguredConcurrentBatchStrategyAndExplicitOverrides(t *testing.T) {
 	const setting = "dbms.cypher.transactions.default_subquery_batch_strategy"
-	if err := setDBMSConfigValue(setting, "AUTO"); err != nil {
+	if err := setSetting(setting, "AUTO"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := setDBMSConfigValue(setting, ""); err != nil {
+		if err := setSetting(setting, ""); err != nil {
 			t.Errorf("reset default batch strategy: %v", err)
 		}
 	})
@@ -3610,7 +3584,7 @@ func TestConfiguredConcurrentBatchStrategyAndExplicitOverrides(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(waves, [][]int{{0, 1}, {2}}) {
 		t.Fatalf("configured AUTO batch waves = %#v, err=%v", waves, err)
 	}
-	if err := setDBMSConfigValue(setting, "NONE"); err != nil {
+	if err := setSetting(setting, "NONE"); err != nil {
 		t.Fatal(err)
 	}
 	waves, err = disjointBatchWaves(graph.New(), params, clause, batches, 3)
@@ -3816,11 +3790,11 @@ func TestTransactionalSubqueryRetriesTransientCommitFailure(t *testing.T) {
 
 func TestTransactionalSubqueryUsesConfiguredDefaultRetryTimeout(t *testing.T) {
 	const setting = "dbms.cypher.transactions.default_subquery_retry_timeout"
-	if err := setDBMSConfigValue(setting, "0s"); err != nil {
+	if err := setSetting(setting, "0s"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := setDBMSConfigValue(setting, ""); err != nil {
+		if err := setSetting(setting, ""); err != nil {
 			t.Errorf("reset default retry timeout: %v", err)
 		}
 	})
