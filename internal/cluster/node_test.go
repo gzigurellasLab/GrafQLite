@@ -17,6 +17,7 @@ import (
 
 // testServers are servers that can be stopped and started again.
 type testServers struct {
+	balanced     bool // leaders move
 	t            *testing.T
 	roots        []string
 	mu           sync.Mutex
@@ -94,7 +95,7 @@ func (s *testServers) start(i int) *Node {
 			}
 			return all, nil
 		},
-		MinimumPrimaries: s.minimum, DefaultPrimaries: s.primaries, DefaultSecondaries: s.secondaries, Primary: true, Poll: cmp.Or(s.poll, 20*time.Millisecond), Tick: testTick,
+		MinimumPrimaries: s.minimum, DefaultPrimaries: s.primaries, DefaultSecondaries: s.secondaries, Primary: true, BalanceLeaders: s.balanced, Poll: cmp.Or(s.poll, 20*time.Millisecond), Tick: testTick,
 	})
 	if err != nil {
 		s.t.Fatal(err)

@@ -358,7 +358,7 @@ func SetAtStartup(assignment string) error {
 		return fmt.Errorf("expected NAME=VALUE, got %q", assignment)
 	}
 	name, value = strings.TrimSpace(name), strings.TrimSpace(value)
-	addRoutingPolicy(name)
+	addSetting(name)
 	if valid, message := checkSetting(name, value); !valid {
 		return errors.New(message)
 	}

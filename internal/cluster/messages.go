@@ -41,6 +41,8 @@ type copyStatus struct {
 	Last    uint64                    `json:"last,omitempty"`    // the last entry that it has
 	Applied uint64                    `json:"applied,omitempty"` // and that it has applied
 	State   db.CopyState              `json:"state"`
+	// ReadOnly says that the settings of the server refuse writes.
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 // leads tells whether the server takes the writes. One without a copy has the

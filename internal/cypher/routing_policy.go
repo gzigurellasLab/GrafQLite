@@ -48,11 +48,17 @@ var routingFilterRE = regexp.MustCompile(`(?s)^\s*([A-Za-z]+)\s*\(([^()]*)\)\s*$
 
 var routingPolicyRE = regexp.MustCompile(`^` + regexp.QuoteMeta(policySettings) + `\w+$`)
 
-// addRoutingPolicy makes a setting of a policy known, as its name is free.
-func addRoutingPolicy(name string) {
-	if routingPolicyRE.MatchString(name) && settingNamed(name) == nil {
+// addSetting makes a setting known whose name ends with a policy or a database.
+func addSetting(name string) {
+	database, ofDatabase := strings.CutPrefix(name, leaderTagSetting+".")
+	switch {
+	case settingNamed(name) != nil:
+	case routingPolicyRE.MatchString(name):
 		settings = append(settings, setting{name: name, value: "all()", valid: aRoutingPolicy, used: true,
 			description: "From which servers of a cluster the clients read that ask for this policy. The one named default is for the others."})
+	case ofDatabase && database != "":
+		settings = append(settings, setting{name: name, valid: aText, used: true,
+			description: "The tag of the servers that should take the writes of this database, before all others."})
 	}
 }
 
