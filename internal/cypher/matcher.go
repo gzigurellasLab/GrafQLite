@@ -76,11 +76,9 @@ func findPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]match
 				if err != nil {
 					return nil, err
 				}
-				integer, ok := value.(int64)
-				if !ok || integer < 1 || uint64(integer) > uint64(^uint(0)>>1) {
-					return nil, fmt.Errorf("cypher: SHORTEST count must evaluate to a positive integer")
+				if count, err = pathCount(value); err != nil {
+					return nil, err
 				}
-				count = int(integer)
 			}
 			// The search that follows is as good for a single relationship list.
 			// It is the better one for many ends, for which it searches only once.

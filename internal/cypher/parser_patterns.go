@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 func (p *parser) parseSearch() (SearchClause, error) {
@@ -315,7 +317,12 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 			pattern.PathSelector = "ANY_SHORTEST"
 			pattern.PathSelectorCount = 1
 		} else {
-			if p.at(tNumber) {
+			if p.at(tParam) {
+				pattern.PathSelector = "ANY"
+				if err := p.parsePathCount(pattern); err != nil {
+					return err
+				}
+			} else if p.at(tNumber) {
 				if err := p.checkNumber("an integer value"); err != nil {
 					return err
 				}
@@ -347,12 +354,9 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 		pattern.PathSelectorCount = 1
 		bareShortest = !p.at(tNumber)
 		if p.at(tParam) {
-			p.requiresCypher25 = true
-			count, err := p.parseExpr()
-			if err != nil {
+			if err := p.parsePathCount(pattern); err != nil {
 				return err
 			}
-			pattern.PathSelectorCountExpr = count
 		} else if p.at(tNumber) {
 			if err := p.checkNumber("an integer value"); err != nil {
 				return err
@@ -379,6 +383,31 @@ func (p *parser) parsePathSelector(pattern *Pattern) error {
 		p.requiresCypher25 = true
 	}
 	return nil
+}
+
+// parsePathCount parses a count of paths that starts with a parameter.
+func (p *parser) parsePathCount(pattern *Pattern) (err error) {
+	p.requiresCypher25 = true
+	pattern.PathSelectorCount = 1
+	pattern.PathSelectorCountExpr, err = p.parseExpr()
+	return err
+}
+
+// pathCount reads the value of a count of paths.
+func pathCount(value any) (int, error) {
+	count, isInteger := value.(int64)
+	if !isInteger {
+		text := ValueText(value)
+		if end := strings.IndexAny(text, "({"); end > 0 {
+			text = text[:end]
+		}
+		return 0, wrongValueType(value, "INTEGER", "Expected Integer but got %s", text)
+	}
+	if count < 1 {
+		return 0, &IndexError{invalidArgumentsCode, fmt.Sprintf("Count requires positive integer argument, got `%d`", count),
+			gqlstatus.New("22003", count).Because("22N02", "count", count)}
+	}
+	return int(min(count, math.MaxInt)), nil
 }
 
 // wrongPathCount is the error for the next token, a number after ANY or SHORTEST.
