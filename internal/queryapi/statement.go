@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,25 +14,51 @@ import (
 type work struct {
 	text       string // empty for none
 	parameters map[string]any
+	counters   bool           // the client wants to know what has changed
 	options    map[string]any // as in Bolt
 }
 
 // sentStatement is the body of a request in an open transaction.
 type sentStatement struct {
-	Statement  *string        `json:"statement"`
-	Parameters map[string]any `json:"parameters"`
+	Statement       *text          `json:"statement"`
+	Parameters      map[string]any `json:"parameters"`
+	IncludeCounters *text          `json:"includeCounters"`
 }
 
 // sentWork is the body of a request that starts a transaction. Neo4j gives no error for an unknown type of transaction.
 type sentWork struct {
 	sentStatement
-	AccessMode       *string        `json:"accessMode"`
-	Bookmarks        []string       `json:"bookmarks"`
-	ImpersonatedUser string         `json:"impersonatedUser"`
+	AccessMode       *text          `json:"accessMode"`
+	Bookmarks        []text         `json:"bookmarks"`
+	ImpersonatedUser text           `json:"impersonatedUser"`
 	MaxExecutionTime any            `json:"maxExecutionTime"` // in seconds
 	TxMetadata       map[string]any `json:"txMetadata"`
-	TxType           string         `json:"txType"`
+	TxType           text           `json:"txType"`
+
+	NotificationsFilter struct {
+		MinimumSeverityLevel *string  `json:"minimumSeverityLevel"`
+		DisabledCategories   []string `json:"disabledCategories"`
+	} `json:"notificationsFilter"`
 }
+
+// text is a string that can also be given as a number or a boolean.
+type text string
+
+func (t *text) UnmarshalJSON(sent []byte) error {
+	if sent[0] == '[' || sent[0] == '{' {
+		return errBadRequest
+	}
+	if sent[0] == '"' {
+		return json.Unmarshal(sent, (*string)(t))
+	}
+	*t = text(sent)
+	return nil
+}
+
+var (
+	severities = []string{"WARNING", "INFORMATION", "OFF"}
+	categories = []string{"HINT", "UNRECOGNIZED", "UNSUPPORTED", "PERFORMANCE", "TOPOLOGY", "SECURITY", "DEPRECATION", "GENERIC", "SCHEMA"}
+)
 
 var errBadRequest = &failure{invalidRequest, "Bad Request"}
 
@@ -72,10 +99,23 @@ func readBody(body io.Reader, sent any) error {
 
 func (sent *sentStatement) work(read readParameter) (work, error) {
 	parameters, err := readAll(sent.Parameters, read)
-	if err != nil || sent.Statement == nil {
+	if err != nil {
 		return work{}, err
 	}
-	return work{text: *sent.Statement, parameters: parameters}, nil
+	result := work{parameters: parameters}
+	if sent.Statement != nil {
+		result.text = string(*sent.Statement)
+	}
+	if sent.IncludeCounters != nil {
+		switch strings.ToLower(string(*sent.IncludeCounters)) {
+		case "true":
+			result.counters = true
+		case "false":
+		default:
+			return work{}, errBadRequest
+		}
+	}
+	return result, nil
 }
 
 func readAll(sent map[string]any, read readParameter) (map[string]any, error) {
@@ -93,7 +133,7 @@ func readAll(sent map[string]any, read readParameter) (map[string]any, error) {
 func (sent *sentWork) options(read readParameter) (map[string]any, error) {
 	options := map[string]any{}
 	if sent.AccessMode != nil {
-		switch strings.ToLower(*sent.AccessMode) {
+		switch strings.ToLower(string(*sent.AccessMode)) {
 		case "read":
 			options["mode"] = "r"
 		case "write":
@@ -104,12 +144,12 @@ func (sent *sentWork) options(read readParameter) (map[string]any, error) {
 	if len(sent.Bookmarks) != 0 {
 		bookmarks := make([]any, len(sent.Bookmarks))
 		for i, bookmark := range sent.Bookmarks {
-			bookmarks[i] = bookmark
+			bookmarks[i] = string(bookmark)
 		}
 		options["bookmarks"] = bookmarks
 	}
 	if sent.ImpersonatedUser != "" {
-		options["imp_user"] = sent.ImpersonatedUser
+		options["imp_user"] = string(sent.ImpersonatedUser)
 	}
 	if sent.MaxExecutionTime != nil {
 		text, _ := textIn(sent.MaxExecutionTime)
@@ -120,6 +160,23 @@ func (sent *sentWork) options(read readParameter) (map[string]any, error) {
 		if milliseconds := math.Ceil(seconds * 1000); milliseconds >= 0 && milliseconds < math.MaxInt64 {
 			options["tx_timeout"] = int64(milliseconds)
 		}
+	}
+	filter := sent.NotificationsFilter
+	if severity := filter.MinimumSeverityLevel; severity != nil {
+		if !slices.Contains(severities, *severity) {
+			return nil, errBadRequest
+		}
+		options["notifications_minimum_severity"] = *severity
+	}
+	if filter.DisabledCategories != nil {
+		disabled := make([]any, len(filter.DisabledCategories))
+		for i, category := range filter.DisabledCategories {
+			if !slices.Contains(categories, category) {
+				return nil, errBadRequest
+			}
+			disabled[i] = category
+		}
+		options["notifications_disabled_classifications"] = disabled
 	}
 	metadata, err := readAll(sent.TxMetadata, read)
 	if err != nil {
