@@ -29,6 +29,7 @@ type writer struct {
 	rules         lockRules // without the unique ones
 	wait          lockWait
 	locks         bool // locks also if no other transaction has a lock
+	origin        transactionOrigin
 }
 
 // committed returns the current version. No commit is under way that began
@@ -120,7 +121,7 @@ func (d *DB) publishLocked(w *writer, lsn uint64, before, after *graph.Graph, ga
 	if len(delta) == 0 {
 		return true, nil
 	}
-	return true, d.commitTxWithChangeCapture(now, before, after, delta)
+	return true, d.commitTxWithChangeCapture(w.origin, now, before, after, delta)
 }
 
 // sameVersion tells whether before is a copy of the current version.
@@ -168,6 +169,7 @@ func (d *DB) queryWrite(q *cypher.Query, params cypher.Params, execute func(*gra
 	w := writer{
 		owner: newWriteLockOwner(), transactionID: d.transactionID(params),
 		rules: lockRules{merge: merge, labels: merge}, wait: d.waitWithAccess(params),
+		origin: originOfTransaction(params, time.Now()),
 	}
 	defer d.writeLocks.release(w.owner)
 	progress, _ := params[cypher.QueryProgressParam].(*cypher.QueryProgress)
@@ -223,6 +225,7 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 	}
 	d.setServices(params)
 	params[cypher.TransactionTimeParam] = txn.StartedAt
+	txn.origin = originOfTransaction(params, txn.StartedAt)
 	params[cypher.DatabaseTransactionIDParam] = txn.transactionID
 	write := !query.Explain && cypher.HasWrite(query)
 	if !query.Explain && cypher.IsCommandPlaceholder(query) {

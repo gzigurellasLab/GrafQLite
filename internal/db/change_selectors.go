@@ -14,6 +14,8 @@ type changeSelector struct {
 	entity, operation, relationshipType string
 	changesTo                           []string
 	start, end                          elementSelector
+	metadata                            map[string]any // users
+	transactionMetadata                 map[string]any
 }
 
 // elementSelector selects an element as it was before or after its change.
@@ -45,6 +47,15 @@ func parseChangeSelectors(values []any) ([]changeSelector, error) {
 				known = true
 			case "type":
 				s.relationshipType, valid = value.(string)
+				known = true
+			case "executingUser", "authenticatedUser":
+				if s.metadata == nil {
+					s.metadata = map[string]any{}
+				}
+				s.metadata[name], valid = value.(string)
+				known = true
+			case "txMetadata":
+				s.transactionMetadata, valid = value.(map[string]any)
 				known = true
 			case "start", "end":
 				selector, err := parseEndSelector(name, value)
@@ -133,7 +144,11 @@ func textsIn(value any) ([]string, bool) {
 	return texts, ok
 }
 
-func (s changeSelector) matches(event changeEvent) bool {
+func (s changeSelector) matches(event changeEvent, metadata map[string]any) bool {
+	ofTransaction, _ := metadata["txMetadata"].(map[string]any)
+	if !containsValues(metadata, s.metadata) || !containsValues(ofTransaction, s.transactionMetadata) {
+		return false
+	}
 	if s.entity != "" && s.entity != "e" && s.entity != event.value["eventType"] ||
 		s.operation != "" && s.operation != event.value["operation"] ||
 		s.relationshipType != "" && s.relationshipType != event.value["type"] {
@@ -160,11 +175,13 @@ func containsAll(texts, wanted []string) bool {
 	return !slices.ContainsFunc(wanted, func(text string) bool { return !slices.Contains(texts, text) })
 }
 
-func sameKey(a, b map[string]any) bool {
-	for name, value := range a {
-		if other, exists := b[name]; !exists || !cypher.Equal(value, other) {
+func sameKey(a, b map[string]any) bool { return len(a) == len(b) && containsValues(a, b) }
+
+func containsValues(values, wanted map[string]any) bool {
+	for name, value := range wanted {
+		if found, exists := values[name]; !exists || !cypher.Equal(found, value) {
 			return false
 		}
 	}
-	return len(a) == len(b)
+	return true
 }

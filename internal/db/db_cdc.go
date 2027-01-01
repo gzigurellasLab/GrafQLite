@@ -15,6 +15,7 @@ type storedCDCChange struct {
 	DatabaseName   string             `json:"databaseName"`
 	Mode           string             `json:"mode"`
 	CommitTime     string             `json:"commitTime"`
+	Origin         *storedOrigin      `json:"origin,omitempty"` // nil in older files
 	Before         []byte             `json:"before"`
 	After          []byte             `json:"after"`
 	KeyConstraints []cdcKeyConstraint `json:"keyConstraints,omitempty"`
@@ -51,20 +52,20 @@ func (d *DB) SetChangeCaptureMode(mode string) error {
 	return store.SetChangeCaptureMode(mode)
 }
 
-func (d *DB) commitTxWithChangeCapture(base uint64, before, after *graph.Graph, delta []storage.Mutation) error {
+func (d *DB) commitTxWithChangeCapture(origin transactionOrigin, base uint64, before, after *graph.Graph, delta []storage.Mutation) error {
 	d.known.add(delta)
 	store, ok := d.ds.(*storage.SingleFileStore)
 	if !ok || store.ChangeCaptureMode() == "OFF" {
 		return d.ds.CommitTx(base, delta)
 	}
-	payload, err := encodeStoredCDCChange(d, store.ChangeCaptureMode(), before, after, delta)
+	payload, err := encodeStoredCDCChange(d, store.ChangeCaptureMode(), origin, before, after, delta)
 	if err != nil {
 		return err
 	}
 	return store.CommitTxWithChanges(base, delta, payload)
 }
 
-func encodeStoredCDCChange(database *DB, mode string, before, after *graph.Graph, delta []storage.Mutation) ([]byte, error) {
+func encodeStoredCDCChange(database *DB, mode string, origin transactionOrigin, before, after *graph.Graph, delta []storage.Mutation) ([]byte, error) {
 	nodeIDs, relationshipIDs := storage.MutationEntityIDs(delta)
 	beforeProjection, err := cdcGraphProjection(before, nodeIDs, relationshipIDs)
 	if err != nil {
@@ -81,6 +82,7 @@ func encodeStoredCDCChange(database *DB, mode string, before, after *graph.Graph
 		CommitTime:     time.Now().UTC().Format(time.RFC3339Nano),
 		Before:         storage.MarshalBytes(beforeProjection),
 		After:          storage.MarshalBytes(afterProjection),
+		Origin:         origin.stored(),
 		KeyConstraints: database.cdcKeyConstraints(),
 	}
 	return json.Marshal(change)
@@ -253,18 +255,16 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 		if start.lsn == batch.LSN && start.sequence >= int64(len(events)) {
 			return nil, captureError(invalidIdentifier, "52N32", from, start.sequence)
 		}
-		metadata := map[string]any{
-			"databaseId":   change.DatabaseID,
-			"databaseName": change.DatabaseName,
-			"captureMode":  change.Mode,
-			"txCommitTime": change.CommitTime,
+		metadata, err := change.metadata()
+		if err != nil {
+			return nil, fmt.Errorf("change batch %d: %w", batch.LSN, err)
 		}
 		for index, event := range events {
 			sequence := int64(index)
 			if start.includes(batch.LSN, sequence) {
 				continue
 			}
-			if len(wanted) > 0 && !slices.ContainsFunc(wanted, func(s changeSelector) bool { return s.matches(event) }) {
+			if len(wanted) > 0 && !slices.ContainsFunc(wanted, func(s changeSelector) bool { return s.matches(event, metadata) }) {
 				continue
 			}
 			id := changeCursor{start.database, start.epoch, batch.LSN, sequence}.String()
