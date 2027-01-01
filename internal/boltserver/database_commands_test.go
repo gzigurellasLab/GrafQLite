@@ -118,6 +118,9 @@ func clientServer(t *testing.T) (*Server, func(command string) error) {
 func TestErrorsOfDatabaseCommands(t *testing.T) {
 	const found, notFound, invalid = "Neo.ClientError.Database.ExistingDatabaseFound", "Neo.ClientError.Database.DatabaseNotFound", "Neo.ClientError.General.InvalidArguments"
 	server, send := clientServer(t)
+	if err := send("CREATE DATABASE garden.flowers"); err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct{ command, code, message, cause string }{
 		{"CREATE DATABASE films", found, "Failed to create the specified database 'films': Database already exists.", "42N11"},
 		{"CREATE DATABASE Films", found, "Failed to create the specified database 'films': Database already exists.", "42N11"},
@@ -127,13 +130,15 @@ func TestErrorsOfDatabaseCommands(t *testing.T) {
 		{"CREATE DATABASE all", found, "Failed to create the specified database 'all': Database already exists.", "42N11"},
 		{"CREATE COMPOSITE DATABASE all", found, "Failed to create the specified composite database 'all': Database already exists.", "42N11"},
 		{"CREATE COMPOSITE DATABASE films", found, "Failed to create the specified composite database 'films': Database already exists.", "42N11"},
-		{"CREATE DATABASE `all.more`", "", "Cannot create database 'all.more' because another database 'all' exists with an ambiguous name.", ""},
+		{"CREATE DATABASE `all.more`", found, "Cannot create database 'all.more' because another database 'all' exists with an ambiguous name.", "42N87"},
+		{"CREATE COMPOSITE DATABASE garden", found, "Cannot create database 'garden' because another database 'garden.flowers' exists with an ambiguous name.", "42N87"},
 		{"DROP DATABASE nope", notFound, "Failed to delete the specified database 'nope': Database does not exist.", "42N00"},
 		{"DROP DATABASE movies", notFound, "Failed to delete the specified database 'movies': Database does not exist.", "42N00"},
 		{"DROP COMPOSITE DATABASE films", notFound, "Failed to delete the specified composite database 'films': Database does not exist.", "42N00"},
 		{"DROP DATABASE system", invalid, "Failed to delete the specified database 'system': The system database cannot be deleted.", ""},
-		{"DROP DATABASE films", "", "cannot drop database", ""},
-		{"DROP DATABASE all", "", "has aliases", ""},
+		{"DROP DATABASE films", aliasFound, "Failed to delete the specified database 'films': Database has one or more aliases. Drop the aliases 'all.films', 'movies' before dropping the database.", "42N82"},
+		{"DROP DATABASE all", aliasFound, "Failed to delete the specified composite database 'all': Database has one or more aliases. Drop the aliases 'all.films' before dropping the database.", "42N82"},
+		{"DROP COMPOSITE DATABASE all", aliasFound, "Failed to delete the specified composite database 'all': Database has one or more aliases. Drop the aliases 'all.films' before dropping the database.", "42N82"},
 		{"START DATABASE nope", notFound, "Failed to start the specified database 'nope': Database does not exist.", "42N00"},
 		{"STOP DATABASE nope", notFound, "Failed to stop the specified database 'nope': Database does not exist.", "42N00"},
 		{"STOP DATABASE system", invalid, "Failed to stop the specified database 'system': The system database cannot be stopped.", ""},
@@ -160,7 +165,7 @@ func TestErrorsOfDatabaseCommands(t *testing.T) {
 	}
 	// A failed command leaves nothing behind once the client knows its error.
 	result, _, err := server.executeAdminQuery("SHOW DATABASES YIELD name, currentStatus")
-	if got := catalogText(result, err); got != "all online, films online, neo4j online, system online" {
+	if got := catalogText(result, err); got != "all online, films online, garden.flowers online, neo4j online, system online" {
 		t.Errorf("databases: %s", got)
 	}
 	for _, command := range []string{
