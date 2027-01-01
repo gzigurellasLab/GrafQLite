@@ -71,7 +71,7 @@ func (d *DB) QueryParams(src string, p cypher.Params) (*cypher.Result, error) {
 	if use != "" && !useTargetRoutesToDatabase(use, d.databaseName, p[managerUseRoutingContextParam]) {
 		return nil, &cypher.GraphNotFoundError{Name: use}
 	}
-	return d.queryParams(src, p, nil)
+	return d.collectStatistics(src, p, func() (*cypher.Result, error) { return d.queryParams(src, p, nil) })
 }
 
 func (d *DB) queryParams(src string, p cypher.Params, inputRows []map[string]any) (*cypher.Result, error) {
@@ -89,6 +89,7 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		params[key] = value
 	}
 	params[databaseAccessLockInstanceParam] = d
+	params[cypher.QueryStatisticsParam] = &d.queryStatistics
 	params[cypher.ChangeCaptureServiceParam] = d
 	params[cypher.DatabaseCheckpointParam] = func() error { return d.Checkpoint() }
 	transactionID := d.transactionID(params)
