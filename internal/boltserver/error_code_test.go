@@ -53,13 +53,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"temporal missing field", "No such field: seconds", "Neo.ClientError.Statement.ArgumentError"},
 		{"unsupported temporal constructor", "cypher: Not supported: epochSeconds", "Neo.ClientError.Statement.TypeError"},
 		{"dynamic token type", "dynamic label must evaluate to a string or list", "Neo.ClientError.Statement.TypeError"},
-		{"unsupported graph type property type", "unsupported graph type property type \"FROBNICATE\"", "Neo.ClientError.Statement.SyntaxError"},
-		{"unsupported graph type constraint type", "unsupported graph type constraint type \"FROBNICATE\"", "Neo.ClientError.Statement.SyntaxError"},
-		{"nullable graph type list constraint", "Failed to create graph type constraint: Invalid property type `LIST<UUID>`. Lists cannot have nullable inner types.", "Neo.ClientError.Statement.SyntaxError"},
-		{"malformed graph type node declaration", "invalid graph type declaration \"(:Person => :Resident&&:Employee)\"", "Neo.ClientError.Statement.SyntaxError"},
-		{"malformed graph type relationship declaration", "invalid graph type relationship declaration \"()-[:KNOWS => :OTHER]->()\"", "Neo.ClientError.Statement.SyntaxError"},
-		{"graph type node declaration without implied type", "node element type requires an implied label or property declaration", "Neo.ClientError.Statement.SyntaxError"},
-		{"graph type relationship declaration without implied type", "relationship element type requires a typed endpoint or property declaration", "Neo.ClientError.Statement.SyntaxError"},
 		{"legacy variable-length relationship in quantified path", "cypher: variable-length relationships cannot be part of a quantified path pattern", "Neo.ClientError.Statement.SyntaxError"},
 		{"multiple patterns with selective path selector", "cypher: multiple path patterns cannot be used in the same clause with a selective path selector", "Neo.ClientError.Statement.SyntaxError"},
 		{"Cypher 25-only syntax under Cypher 5", "cypher: this syntax requires Cypher 25", "Neo.ClientError.Statement.SyntaxError"},
@@ -89,14 +82,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"unsupported schema syntax", "unsupported index syntax; only single-property node or relationship range indexes are supported", "Neo.ClientError.Statement.SyntaxError"},
 		{"unknown function", "unknown function: missing()", "Neo.ClientError.Statement.SyntaxError"},
 		{"semantic cannot use", "cannot use aggregate in this context", "Neo.ClientError.Statement.SemanticError"},
-		{"graph type ALTER cannot add key constraint", "graph type ALTER cannot define key or uniqueness constraints for node element :City", "Neo.ClientError.Statement.SyntaxError"},
-		{"independent node constraint conflicts with graph type element", "Independent constraints cannot be defined on label `Account`", "Neo.ClientError.Statement.SyntaxError"},
-		{"independent relationship constraint conflicts with graph type element", "Independent constraints cannot be defined on relationship type `LINKS`", "Neo.ClientError.Statement.SyntaxError"},
-		{"graph type ALTER constraint definition is a syntax error", "Constraint definitions are not supported in the ALTER CURRENT GRAPH TYPE ALTER operation.", "Neo.ClientError.Statement.SyntaxError"},
-		{"graph type ADD duplicate element", "graph type ADD cannot alter existing node element :Person", "Neo.ClientError.Statement.SyntaxError"},
-		{"graph type DROP rejects partial element definition", "partial or mismatched definition cannot be used to drop node graph type :Person", "Neo.ClientError.Statement.SyntaxError"},
-		{"graph type DROP rejects case-mismatched element", "node graph type :CASEPROBE does not exist", "Neo.ClientError.Statement.SyntaxError"},
-		{"graph type DROP rejects referenced node element", "The node element type identified by the label `Person` is referenced in a relationship type and cannot be dropped.", "Neo.ClientError.Statement.SyntaxError"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -345,5 +330,36 @@ func TestSyntaxErrorAboutSomethingNotSupported(t *testing.T) {
 	_, err := cypher.Parse("MATCH p = shortestPath((a)-->+(b)) RETURN p")
 	if code := boltErrorCode(err); code != "Neo.ClientError.Statement.SyntaxError" {
 		t.Errorf("%v has the code %s", err, code)
+	}
+}
+
+func TestGraphTypeMistakesAreSyntaxErrors(t *testing.T) {
+	driver := administrator(t)
+	alter := func(change string) *neo4j.Neo4jError {
+		return runForErrorOrNil(t, driver, "neo4j", "CYPHER 25 ALTER CURRENT GRAPH TYPE "+change)
+	}
+	if err := alter("SET { (:Person => {name :: STRING NOT NULL}), (:Person)-[:KNOWS =>]->() }"); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{
+		"SET { (:City => {name :: FROBNICATE}) }",
+		"SET { CONSTRAINT FOR (c:City) REQUIRE c.name IS :: FROBNICATE }",
+		"SET { CONSTRAINT FOR (c:City) REQUIRE c.ids IS :: LIST<UUID> }",
+		"SET { (:City => :Place&&:Area) }",
+		"SET { ()-[:KNOWS => :OTHER]->() }",
+		"SET { (:City =>) }",
+		"SET { ()-[:NEAR =>]->() }",
+		"ALTER { (:Person => {name :: STRING NOT NULL IS KEY}) }",
+		"ALTER { CONSTRAINT FOR (p:Person) REQUIRE p.name IS KEY }",
+		"ADD { CONSTRAINT FOR (p:Person) REQUIRE p.name IS NOT NULL }",
+		"ADD { CONSTRAINT FOR ()-[k:KNOWS]->() REQUIRE k.since IS NOT NULL }",
+		"ADD { (:Person => {age :: INTEGER}) }",
+		"DROP { (:Person => {name :: STRING}) }",
+		"DROP { (:PERSON =>) }",
+		"DROP { (:Person =>) }",
+	} {
+		if err := alter(change); err == nil || err.Code != "Neo.ClientError.Statement.SyntaxError" {
+			t.Errorf("%s: %v", change, err)
+		}
 	}
 }

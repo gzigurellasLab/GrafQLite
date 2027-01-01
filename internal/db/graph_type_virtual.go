@@ -12,12 +12,7 @@ import (
 // SHOW CURRENT GRAPH TYPE AS GRAPH. The returned entities use negative IDs and
 // are never inserted into the database storage.
 func graphTypeVirtualValues(catalog graphTypeCatalog, ordinary []uniqueConstraint) ([]any, []any) {
-	if specification := graphTypeSpecificationWithConstraints(catalog, ordinary); strings.TrimSpace(specification) != "" {
-		if combined, err := parseGraphTypeSpecification(specification); err == nil {
-			catalog = combined
-		}
-	}
-
+	catalog = catalog.with(ordinary)
 	nodes := make([]any, 0)
 	rels := make([]any, 0)
 	nextNodeID, nextRelID := int64(0), int64(0)
@@ -88,7 +83,6 @@ func graphTypeVirtualValues(catalog graphTypeCatalog, ordinary []uniqueConstrain
 		element := graphTypeNodeByName(catalog.Nodes, name)
 		propertySpecs := graphTypeVirtualPropertySpecs(element.Properties)
 		constraints := graphTypeVirtualConstraintTexts(catalog, "NODE", name)
-		constraints = append(constraints, graphTypeVirtualPropertyConstraints(catalog, "NODE", name, element.Properties)...)
 		sortGraphTypeVirtualConstraints(constraints)
 		node := newNode([]string{"NodeElementType"}, graph.Properties{
 			"label": name, "properties": stringList(propertySpecs), "constraints": stringList(constraints),
@@ -156,7 +150,6 @@ func graphTypeVirtualValues(catalog graphTypeCatalog, ordinary []uniqueConstrain
 		}
 		properties := graphTypeVirtualPropertySpecs(element.Properties)
 		constraints := graphTypeVirtualConstraintTexts(catalog, "RELATIONSHIP", name)
-		constraints = append(constraints, graphTypeVirtualPropertyConstraints(catalog, "RELATIONSHIP", name, element.Properties)...)
 		sortGraphTypeVirtualConstraints(constraints)
 		for _, start := range sources {
 			for _, end := range targets {
@@ -217,7 +210,7 @@ func graphTypeVirtualPropertySpecs(properties []graphTypeProperty) []string {
 	out := make([]string, 0, len(properties))
 	for _, property := range properties {
 		spec := graphTypeVirtualIdentifier(property.Name) + " :: " + graphTypeVirtualTypeName(property.Type)
-		if property.Required && !property.Key && !graphTypeTypeIsNonNull(property.Type) {
+		if property.Required && !graphTypeTypeIsNonNull(property.Type) {
 			spec += " NOT NULL"
 		}
 		out = append(out, spec)
@@ -252,43 +245,6 @@ func sortGraphTypeVirtualConstraints(constraints []string) {
 		}
 		return constraints[i] < constraints[j]
 	})
-}
-
-func graphTypeVirtualPropertyConstraints(catalog graphTypeCatalog, entityType, element string, properties []graphTypeProperty) []string {
-	var out []string
-	rows := graphTypeConstraintRows(catalog)
-	for _, property := range properties {
-		if !property.Key && !property.Unique {
-			continue
-		}
-		kind := "UNIQUE"
-		rowKind := "NODE_PROPERTY_UNIQUENESS"
-		if property.Key {
-			kind = "KEY"
-			rowKind = "NODE_KEY"
-		}
-		entity := "NODE"
-		pattern := "(n:" + graphTypeVirtualIdentifier(element) + " =>)"
-		alias := "n"
-		if entityType == "RELATIONSHIP" {
-			entity = "RELATIONSHIP"
-			rowKind = "RELATIONSHIP_PROPERTY_UNIQUENESS"
-			if property.Key {
-				rowKind = "RELATIONSHIP_KEY"
-			}
-			pattern, alias = "()-[r:"+graphTypeVirtualIdentifier(element)+" =>]->()", "r"
-		}
-		name := ""
-		for _, row := range rows {
-			if row.kind == rowKind && strings.EqualFold(row.entityType, entity) && row.element == element && len(row.properties) == 1 && row.properties[0] == property.Name {
-				name = row.name
-				break
-			}
-		}
-		requirement := graphTypeVirtualRequirement([]string{alias + "." + graphTypeVirtualIdentifier(property.Name)})
-		out = append(out, fmt.Sprintf("CONSTRAINT %s FOR %s REQUIRE %s IS %s", graphTypeVirtualIdentifier(name), pattern, requirement, kind))
-	}
-	return out
 }
 
 func graphTypeVirtualTypeName(typ string) string {

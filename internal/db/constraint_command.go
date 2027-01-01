@@ -64,26 +64,7 @@ func (c uniqueConstraint) ownsIndex() bool {
 // allConstraints lists the constraints, also those that the graph type names.
 // The caller holds constraintsMu.
 func (d *DB) allConstraints() []uniqueConstraint {
-	constraints := slices.Clone(d.constraints)
-	for _, existing := range d.graphType.Constraints {
-		constraint := uniqueConstraint{
-			Name: existing.Name, EntityType: existing.EntityType, Label: existing.Element, Properties: existing.Properties,
-		}
-		kind := "TYPED"
-		switch {
-		case existing.Key:
-			kind = "KEY"
-		case existing.Unique:
-			kind = "UNIQUE"
-		case existing.Required:
-			kind = "NOT NULL"
-		default:
-			constraint.ValueType = existing.Type
-		}
-		constraint.Kind = normalizedConstraintEntity(existing.EntityType) + constraintKinds[kind]
-		constraints = append(constraints, constraint)
-	}
-	return constraints
+	return slices.Concat(d.constraints, d.graphType.ordinaryConstraints())
 }
 
 // describe writes the constraint as error messages show it. The head and the
@@ -123,7 +104,12 @@ func (d *DB) describeConstraint(c uniqueConstraint, position int, version string
 // IF NOT EXISTS an equal constraint or one with the same name is no error, and
 // the result is the command that creates it. The caller holds constraintsMu.
 func (d *DB) constraintConflict(wanted uniqueConstraint, ifNotExists bool, version string) (existing string, err error) {
-	constraints, indexes := d.allConstraints(), d.indexEntries()
+	return d.conflictAmong(d.allConstraints(), wanted, ifNotExists, version)
+}
+
+// conflictAmong looks for the conflicts with these constraints and all indexes.
+func (d *DB) conflictAmong(constraints []uniqueConstraint, wanted uniqueConstraint, ifNotExists bool, version string) (existing string, err error) {
+	indexes := d.indexEntries()
 	sameName := func(c uniqueConstraint) bool { return c.Name == wanted.Name }
 	onSameSchema := func(c uniqueConstraint) bool {
 		return normalizedConstraintEntity(c.EntityType) == normalizedConstraintEntity(wanted.EntityType) &&
@@ -185,14 +171,13 @@ func (d *DB) createConstraint(command *cypher.SchemaCommand, version string) (ex
 	if existing, err := d.constraintConflict(wanted, command.Conditional, version); existing != "" || err != nil {
 		return existing, err
 	}
-	next := append(slices.Clone(d.constraints), wanted)
-	if err := validateGraphTypeConstraintBindings(d.graphType, next); err != nil {
+	if err := independentConstraintOnElement(d.graphType, []uniqueConstraint{wanted}); err != nil {
 		return "", err
 	}
 	if err := validateNewConstraint(d.ds.Graph(), wanted, version); err != nil {
 		return "", err
 	}
-	return "", d.setConstraints(next)
+	return "", d.setConstraints(append(slices.Clone(d.constraints), wanted))
 }
 
 func (d *DB) setConstraints(constraints []uniqueConstraint) error {
@@ -220,6 +205,10 @@ func (d *DB) dropConstraint(name string, ifExists bool) (bool, error) {
 	if ifExists {
 		return false, nil
 	}
-	return false, commandErrorf(constraintDropFailed, "Unable to drop constraint `%s`: No such constraint %s.", name, name).
+	return false, noSuchConstraint(name)
+}
+
+func noSuchConstraint(name string) error {
+	return commandErrorf(constraintDropFailed, "Unable to drop constraint `%s`: No such constraint %s.", name, name).
 		with(gqlstatus.New("50N12", name).Because("22N64", name))
 }

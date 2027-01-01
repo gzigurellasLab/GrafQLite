@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -461,15 +462,13 @@ func snapshotRemoteSchema(alias remoteAlias, database string) (topologySchemaSna
 	}
 	if len(graphType.Rows) == 1 && len(graphType.Rows[0]) == 1 {
 		if specification, ok := graphType.Rows[0][0].(string); ok && strings.TrimSpace(specification) != "" {
-			drops := make([]string, 0, len(schema.constraints))
-			for _, constraint := range schema.constraints {
-				drops = append(drops, "CONSTRAINT "+constraint.Name)
-			}
-			specification = dropGraphTypeText(specification, drops)
 			schema.graphType, err = parseGraphTypeSpecification(specification)
 			if err != nil {
 				return schema, fmt.Errorf("parse remote graph type for database %q: %w", database, err)
 			}
+			schema.graphType.Constraints = slices.DeleteFunc(schema.graphType.Constraints, func(c graphTypeConstraint) bool {
+				return slices.ContainsFunc(schema.constraints, func(listed uniqueConstraint) bool { return listed.Name == c.Name })
+			})
 		}
 	}
 	return schema, nil
@@ -797,7 +796,7 @@ func dropRemoteTopologySchema(alias remoteAlias, schema topologySchemaSnapshot) 
 			return err
 		}
 	}
-	if strings.TrimSpace(schema.graphType.Specification) != "" {
+	if !schema.graphType.empty() {
 		if err := query("ALTER CURRENT GRAPH TYPE SET {}"); err != nil {
 			return err
 		}

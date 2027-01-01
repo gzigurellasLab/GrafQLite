@@ -144,7 +144,7 @@ func (d *DB) indexConflict(wanted indexEntry, ifNotExists bool, separator string
 	if ifNotExists && named >= 0 {
 		return entries[named].statement(), nil
 	}
-	if d.constraintNameExists(wanted.name) {
+	if slices.ContainsFunc(d.allConstraints(), func(c uniqueConstraint) bool { return c.Name == wanted.name }) {
 		return "", commandErrorf(constraintNameTaken, "There already exists a constraint called '%s'.", wanted.name).with(gqlstatus.New("22N67", wanted.name))
 	}
 	if named >= 0 {

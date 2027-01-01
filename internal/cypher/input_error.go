@@ -30,7 +30,8 @@ type placedError struct {
 	name       string // the unknown name that the error is about
 	status     string // instead of 42001, or the whole status if there is no code
 	statusArgs []any
-	about      Expr // the expression that the error is about, see locateExpression
+	reason     *gqlstatus.Status // the cause of the cause
+	about      Expr              // the expression that the error is about, see locateExpression
 	// fromStart is set if the error is at the start of the expression, and not at
 	// its operator.
 	fromStart bool
@@ -55,8 +56,15 @@ func (e *placedError) GQLStatus() *gqlstatus.Status {
 		return status
 	}
 	status := gqlstatus.New(cmp.Or(e.status, "42001"), e.statusArgs...).Because(e.code, e.args...)
-	status.Position = e.position()
+	if e.status != "50N11" { // as in Neo4j, only the message has the place
+		status.Position = e.position()
+	}
 	status.Cause.Position = status.Position
+	if e.reason != nil {
+		reason := *e.reason
+		reason.Position = status.Position
+		status.Cause.Cause = &reason
+	}
 	return status
 }
 
@@ -132,12 +140,14 @@ func (p place) in(statement string) (place, bool) {
 	if p.elsewhere || p.text == statement {
 		return p, p.text != ""
 	}
+	// Either of them can be without the blanks at the end.
+	part, whole := strings.TrimRightFunc(p.text, isSpace), strings.TrimRightFunc(statement, isSpace)
 	common := 0
-	for common < min(len(p.text), len(statement)) && p.text[len(p.text)-common-1] == statement[len(statement)-common-1] {
+	for common < min(len(part), len(whole)) && part[len(part)-common-1] == whole[len(whole)-common-1] {
 		common++
 	}
-	after := len(p.text) - p.offset
-	return place{text: statement, offset: len(statement) - after}, after <= common && common >= len("WHERE")
+	after := len(part) - p.offset
+	return place{text: statement, offset: min(len(whole)-after, len(statement))}, after <= common && common >= len("WHERE")
 }
 
 // mayFollow is what can stand at a position besides what the parser expects

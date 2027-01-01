@@ -112,11 +112,17 @@ func (p *parser) parseRequirement(c *SchemaCommand) error {
 			return err
 		}
 	}
-	if len(c.Properties) > 1 && (c.Kind == "TYPED" || c.Kind == "NOT NULL") {
+	if c.Kind == "TYPED" || c.Kind == "NOT NULL" {
+		c.needsOneProperty()
+	}
+	return nil
+}
+
+func (c *SchemaCommand) needsOneProperty() {
+	if len(c.Properties) > 1 {
 		c.wrongKind(errorAt(c.places.secondDot, "42N16", []any{"property 'IS " + c.Kind + "' constraints"},
 			"Constraint type 'IS "+c.Kind+"' does not allow multiple properties"))
 	}
-	return nil
 }
 
 // wrongPattern is the error for a constraint of nodes on relationships, or the
