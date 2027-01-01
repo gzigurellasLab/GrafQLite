@@ -70,6 +70,37 @@ Use `--web-port` or `--web-listen` to change the HTTP endpoint. The editor
 source lives in `webapp/` and its bundled assets are embedded in the Go binary.
 Frontend changes and asset freshness are checked by `./check.sh frontend`.
 
+## Query API
+
+The server also takes Cypher over HTTP, for programs without a Bolt driver. It
+has the [Query API of Neo4j](https://neo4j.com/docs/query-api/current/) at port
+7474 of the address of `--listen`:
+
+```sh
+curl http://localhost:7474/db/neo4j/query/v2 -u neo4j:secret-password \
+  -H 'Content-Type: application/json' \
+  -d '{"statement": "MATCH (p:Person {name: $name}) RETURN p.age", "parameters": {"name": "Ada"}}'
+```
+
+```json
+{"data":{"fields":["p.age"],"values":[[36]]},"queryType":"r","bookmarks":["…"]}
+```
+
+Users, privileges, and limits are those of Bolt. All of the manual works:
+transactions over several requests, JSON with types, and results line by line.
+`GET /` returns the addresses of the server without a login.
+
+- `server.http.listen_address` sets another address, and
+  `server.http.enabled=false` switches HTTP off. If another program has port
+  7474, the server says so and starts without HTTP, unless a setting asks for it.
+- Passwords and data are not encrypted. For HTTPS at port 7473, set
+  `server.https.enabled=true` and `dbms.ssl.policy.https.enabled=true`, and put
+  `private.key` and `public.crt` into the directory of
+  `dbms.ssl.policy.https.base_directory`. With `--tls-cert`, the server offers
+  plain HTTP only if `server.http.enabled=true` asks for it.
+- A server without users refuses the requests that other web sites make in your
+  browser, as the [web editor](#web-editor) does.
+
 ## Network access and security
 
 Non-loopback Bolt binds require authentication:

@@ -39,7 +39,8 @@ for dataset in $DATASETS; do
   docker exec "$NAME" neo4j-admin database load neo4j \
     --from-path=/var/lib/neo4j/import --overwrite-destination=true >/dev/null
   docker cp "$TMP/gql" "$NAME:/tmp/gql"
-  docker exec -d "$NAME" /tmp/gql serve /tmp/$dataset.db --listen 0.0.0.0 --port "$GQL_PORT" --user neo4j --password password >/dev/null
+  docker exec -d "$NAME" /tmp/gql serve /tmp/$dataset.db --listen 0.0.0.0 --port "$GQL_PORT" --setting server.http.enabled=false \
+    --user neo4j --password password >/dev/null
   docker exec -d "$NAME" neo4j console >/dev/null
   docker run --rm --network container:"$NAME" \
     -v "$INTEROP:/interop:ro" -v "$ROOT/requirements-ci.txt:/requirements-ci.txt:ro" -e NEO4J_PARITY_URI=bolt://127.0.0.1:7687 \

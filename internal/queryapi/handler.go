@@ -228,6 +228,11 @@ func writeError(w http.ResponseWriter, form form, err error) {
 	writeFailure(w, status, form, err)
 }
 
+// Forbid answers a request that the server does not accept from anybody.
+func Forbid(w http.ResponseWriter, status int, err error) {
+	writeFailure(w, status, forms[0], &failure{"Neo.ClientError.Security.Forbidden", err.Error()})
+}
+
 func writeFailure(w http.ResponseWriter, status int, form form, err error) {
 	w.Header().Set("Content-Type", form.contentType)
 	w.WriteHeader(status)

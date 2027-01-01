@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
@@ -263,9 +264,9 @@ func (o *serveOptions) openListeners(srv *boltserver.Server) ([]net.Listener, er
 }
 
 // serveBolt waits for clients until one of the listeners fails, or somebody
-// stops the server with SIGTERM or SIGINT. Then it ends the connections. A
-// second signal ends the server at once.
-func serveBolt(srv *boltserver.Server, listeners []net.Listener, database string) error {
+// stops the server with SIGTERM or SIGINT. Then it ends the connections, and the
+// HTTP servers. A second signal ends the server at once.
+func serveBolt(srv *boltserver.Server, listeners []net.Listener, web []*http.Server, database string) error {
 	stop, forget := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer forget()
 	failed := make(chan error, len(listeners))
@@ -287,7 +288,9 @@ func serveBolt(srv *boltserver.Server, listeners []net.Listener, database string
 	for _, listener := range listeners {
 		_ = listener.Close()
 	}
+	answered := stopHTTP(web)
 	srv.Shutdown(cypher.ShutdownTimeout())
+	answered()
 	return nil
 }
 

@@ -439,7 +439,11 @@ func cmdServe(args []string) {
 		defer webLn.Close()
 		fmt.Printf("Web UI listening on http://%s (database: %s)\n", webLn.Addr(), d.Path())
 	}
-	if err := serveBolt(srv, listeners, "database: "+d.Path()); err != nil {
+	web, err := options.serveHTTP(srv, listeners[0].Addr(), false)
+	if err != nil {
+		fatal(err)
+	}
+	if err := serveBolt(srv, listeners, web, "database: "+d.Path()); err != nil {
 		fatal(err)
 	}
 }
@@ -507,12 +511,15 @@ func cmdServeRoot(args []string) {
 		if err := serveRelays(srv, &options); err != nil {
 			fatal(err)
 		}
-		if err := serveStatus(srv, &options); err != nil {
-			fatal(err)
-		}
+	}
+	web, err := options.serveHTTP(srv, listeners[0].Addr(), node != nil)
+	if err != nil {
+		fatal(err)
+	}
+	if node != nil {
 		node.Start()
 	}
-	if err := serveBolt(srv, listeners, "database root: "+m.Root()); err != nil {
+	if err := serveBolt(srv, listeners, web, "database root: "+m.Root()); err != nil {
 		fatal(err)
 	}
 	if node != nil {
@@ -521,18 +528,27 @@ func cmdServeRoot(args []string) {
 }
 
 func validateServeSecurity(addresses []string, users map[string]boltserver.User) error {
+	open, err := openToOthers(addresses, users)
+	if open != "" {
+		return fmt.Errorf("refusing unauthenticated non-loopback Bolt bind %q; configure --user/--password (and TLS for untrusted networks)", open)
+	}
+	return err
+}
+
+// openToOthers returns the first host that other computers reach without a
+// login, or "" if there is none.
+func openToOthers(addresses []string, users map[string]boltserver.User) (string, error) {
 	for _, address := range addresses {
 		listen, _, err := net.SplitHostPort(address)
 		if err != nil {
-			return err
+			return "", err
 		}
 		ip := net.ParseIP(listen)
-		if len(users) != 0 || listen == "localhost" || ip != nil && ip.IsLoopback() {
-			continue
+		if len(users) == 0 && listen != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return listen, nil
 		}
-		return fmt.Errorf("refusing unauthenticated non-loopback Bolt bind %q; configure --user/--password (and TLS for untrusted networks)", listen)
 	}
-	return nil
+	return "", nil
 }
 
 func fatal(err error) {
