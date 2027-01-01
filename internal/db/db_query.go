@@ -136,6 +136,9 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 			return result, err
 		}
 		if result, handled, err := d.queryAdministration(src, p); handled {
+			if err == errWrongShow {
+				err = ShowError(src, p)
+			}
 			return result, err
 		}
 	}
@@ -144,6 +147,10 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		return nil, err
 	}
 	if !q.Explain && cypher.IsCommandPlaceholder(q) {
+		version, _ := p[cypher.CypherVersionParam].(string)
+		if err := cypher.ShowCommandError(src, version); err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("cypher: this command is not supported here")
 	}
 	if q.SchemaCommand() != nil && !q.Explain {

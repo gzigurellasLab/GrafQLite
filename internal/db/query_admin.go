@@ -1,6 +1,8 @@
 package db
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -67,7 +69,7 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 		return d.showTable(filterShowConstraints(d.showConstraints(version), kind), "CONSTRAINTS", match[2], p)
 	}
 	if invalidShowConstraintFilterRE.MatchString(src) {
-		return nil, true, fmt.Errorf("cypher: invalid SHOW CONSTRAINTS type filter")
+		return nil, true, errWrongShow
 	}
 	if match := showIndexesRE.FindStringSubmatch(src); match != nil {
 		indexes := d.showIndexes()
@@ -122,8 +124,20 @@ var (
 // columns when it has no name, or runs the query that begins with YIELD in the tail.
 // ShowCatalog runs SHOW FUNCTIONS and SHOW PROCEDURES, which need no database.
 func ShowCatalog(src string, p cypher.Params) (*cypher.Result, bool, error) {
-	src, p = showCommandText(src, p)
-	return showCatalog(cypher.CanonicalShowCommand(src, ""), p, nil)
+	text, own := showCommandText(src, p)
+	result, handled, err := showCatalog(cypher.CanonicalShowCommand(text, ""), own, nil)
+	if err == errWrongShow {
+		err = ShowError(src, own)
+	}
+	return result, handled, err
+}
+
+var errWrongShow = errors.New("cypher: SHOW expects YIELD or WHERE after the command")
+
+// ShowError returns the error of a SHOW command that nothing can execute.
+func ShowError(src string, p cypher.Params) error {
+	version, _ := p[cypher.CypherVersionParam].(string)
+	return cmp.Or(cypher.ShowCommandError(src, version), errWrongShow)
 }
 
 func showCatalog(src string, p cypher.Params, execute showExecutor) (*cypher.Result, bool, error) {
@@ -164,7 +178,7 @@ func showTable(table *cypher.Result, noun, tail string, params cypher.Params, ex
 	}
 	word := strings.Fields(tail)[0]
 	if !strings.EqualFold(word, "YIELD") {
-		return nil, true, fmt.Errorf("cypher: SHOW expects YIELD or WHERE after the command, not %q", word)
+		return nil, true, errWrongShow
 	}
 	result, err := showYield(tail[len(word):], table, execute, "", params)
 	return result, true, err
