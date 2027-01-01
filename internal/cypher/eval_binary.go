@@ -32,6 +32,13 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 			return nil, err
 		}
 		return evalNormalizedPredicate(l, b.NormalizationForm, b.Op == "IS NOT NORMALIZED")
+	case "*":
+		if number, ok := constantNumber(b); ok {
+			return number, nil
+		}
+		if rest, constant, count := constantFactor(b); count > 1 {
+			b.L, b.R = rest, LitExpr{Val: constant}
+		}
 	}
 
 	l, err := evalExpr(r, c, b.L)
