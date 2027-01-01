@@ -489,6 +489,7 @@ func analyzeClause(s *semScope, c Clause) error {
 			}
 			break
 		}
+		s.noteShadowed(v, inner)
 		if err := analyzeQuery(inner, &Query{Clauses: v.Clauses}, nil); err != nil {
 			return err
 		}

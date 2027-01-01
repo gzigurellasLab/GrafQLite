@@ -132,7 +132,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 	pat.at = p.sourceOffset(first)
 	// Optional path assignment: var = pattern
 	if p.atName(0) && p.peekN(1).kind == tEq {
-		pat.PathVar = variableName(p.next())
+		pat.PathVar = p.takeVariable()
 		p.pos++
 	}
 	if function, ok := p.atShortestPathName(); ok {
@@ -182,7 +182,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 	// selection, unlike the graph-pattern WHERE clause parsed by parseMatch.
 	if pat.PathSelector != "" && p.at(tLParen) && (p.peekN(1).kind == tIdent || p.peekN(1).kind == tKeyword) && p.peekN(2).kind == tEq {
 		p.pos++
-		subpathVar := variableName(p.next())
+		subpathVar := p.takeVariable()
 		p.pos++ // '='
 		inner, err := p.parsePattern()
 		if err != nil {
@@ -579,7 +579,7 @@ func (p *parser) parseNodePattern() (NodeElem, error) {
 	}
 	labels := labelsRead{}
 	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() && !p.atConditionOfElement() {
-		e.Var = variableName(p.next())
+		e.Var = p.takeVariable()
 		if p.at(tEq) {
 			return e, p.assignedSubpath(p.pos - 1)
 		}
@@ -1193,7 +1193,7 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 		return types, err
 	}
 	if (p.at(tIdent) || p.at(tKeyword)) && !p.atIsBeforeLabels() && !p.atConditionOfElement() {
-		e.Var = variableName(p.next())
+		e.Var = p.takeVariable()
 		if !p.insertMode {
 			p.follow("a parameter", "'*'", "':'", "'IS'", "'WHERE'", "'{'")
 		} else if !p.at(tColon) && !p.atKw("is") {
