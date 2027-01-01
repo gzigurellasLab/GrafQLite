@@ -206,6 +206,8 @@ var conditions = map[string]condition{
 	"42N99": {syntax, "cannot delete own user", "Cannot delete the user record of the current user."},
 	"42NFF": {syntax, "permission/access denied", "Access denied, see the security logs for details."},
 	"42N51": {syntax, "invalid parameter", "Invalid parameter $`%s`."},
+	"08N03": {"connection exception", "failed to write to graph", "Failed to write to graph `%s`. Check the defined access mode in both driver and database."},
+	"42N02": {syntax, "writing in read access mode", "Writing in read access mode not allowed."},
 	"08N09": {"connection exception", "database unavailable", "The database `%s` is currently unavailable. Check the database status. Retry your request at a later time."},
 	"42NAM": {syntax, "unsupported temporal function form in auth rule condition", "'%s' cannot be used in auth rule conditions as it retrieves the current time. Only transaction start time is available at the time of auth rule evaluation. Use '%s' instead."},
 	"42NAE": {syntax, "auth rule already exists", "An auth rule with the name `%s` already exists."},

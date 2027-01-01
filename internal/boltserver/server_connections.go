@@ -328,6 +328,7 @@ type connState struct {
 	txnDatabase        string                   // the database of txn; a transaction on system can have one
 	composite          *db.CompositeTransaction // has txn as its Root, on a composite database
 	adminTxn           *adminTransaction        // non-nil on system, or after an administration command
+	onlyReads          bool                     // the client began the transaction with the access mode READ
 	usedGraph          bool                     // the transaction executed a query on a graph
 	remoteTxn          db.RemoteTransaction
 	remoteTxCancel     atomic.Pointer[remoteTransactionHandle]

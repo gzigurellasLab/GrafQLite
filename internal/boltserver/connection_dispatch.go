@@ -457,7 +457,10 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		}
 		return rows, nil
 	}
-	res, qerr := s.executeQuery(cs, query, params)
+	res, qerr := (*cypher.Result)(nil), s.refuseWrite(cs, query, params)
+	if qerr == nil {
+		res, qerr = s.executeQuery(cs, query, params)
+	}
 	restoreDatabase()
 	if implicitTransaction {
 		cs.txMetadata = nil

@@ -45,5 +45,7 @@ func (s *Server) receiveOptions(w *bufio.Writer, cs *connState, options any) (ti
 		return 0, false
 	}
 	cs.txMetadata = metadata
+	given, _ := options.(map[string]any)
+	cs.onlyReads = given["mode"] == "r"
 	return timeout, true
 }
