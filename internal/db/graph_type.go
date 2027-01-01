@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -990,96 +991,123 @@ func (c graphTypeCatalog) empty() bool {
 	return len(c.Nodes) == 0 && len(c.Relationships) == 0 && len(c.Constraints) == 0
 }
 
+// validateGraphType returns the error of a write that does not go with the
+// graph type.
 func validateGraphType(w written, catalog graphTypeCatalog) error {
-	if catalog.empty() {
+	if found := catalog.violation(w, false); found != nil {
+		return commandErrorf(constraintViolated, "%s", found.message).with(found.status)
+	}
+	return nil
+}
+
+// validateNewGraphType returns the error of a graph type that the graph breaks
+// already.
+func validateNewGraphType(g *graph.Graph, catalog graphTypeCatalog) error {
+	found := catalog.violation(everythingIn(g), true)
+	if found == nil {
 		return nil
 	}
-	g := w.graph
-	for _, node := range w.nodes {
-		if node.Deleted {
-			continue
+	status := gqlstatus.New("50N11", found.rule)
+	status.Cause = found.status
+	return commandErrorf(constraintCreationFailed, "Unable to change the graph type:\n%s. Note that only the first found violation is shown.",
+		strings.TrimSuffix(found.message, ".")).with(status)
+}
+
+// graphTypeViolation tells which rule of a graph type an element breaks.
+type graphTypeViolation struct {
+	rule, message string
+	status        *gqlstatus.Status
+}
+
+func (c graphTypeCatalog) violation(w written, existing bool) *graphTypeViolation {
+	if c.empty() {
+		return nil
+	}
+	if found := c.labelViolation(w); found != nil {
+		return found
+	}
+	for _, constraint := range c.rules() {
+		if found := constraint.violation(w, existing); found != nil {
+			message, status := found.report(existing)
+			rule := constraint.Name
+			if rule == "" {
+				rule = generatedConstraintName(constraint)
+			}
+			return &graphTypeViolation{rule, message, status}
 		}
-		for _, element := range catalog.Nodes {
+	}
+	return nil
+}
+
+// rules returns what the graph type demands of properties, as constraints.
+func (c graphTypeCatalog) rules() []uniqueConstraint {
+	var rules []uniqueConstraint
+	add := func(entity string, elements []graphTypeElement) {
+		for _, element := range elements {
+			for _, property := range element.Properties {
+				rule := uniqueConstraint{
+					EntityType: entity, Label: element.Name, Property: property.Name,
+					Kind: entity + constraintKinds["TYPED"], ValueType: property.Type, Required: property.Required,
+				}
+				if property.Type == "" || property.Type == "ANY" {
+					rule.Kind, rule.ValueType = entity+constraintKinds["NOT NULL"], ""
+				}
+				rules = append(rules, rule)
+			}
+		}
+	}
+	add("NODE", c.Nodes)
+	add("RELATIONSHIP", c.Relationships)
+	for _, constraint := range c.Constraints {
+		rules = append(rules, constraint.ordinary())
+	}
+	return rules
+}
+
+// labelViolation finds a node without a label that another one implies, or a
+// relationship whose start or end does not have the label it needs.
+func (c graphTypeCatalog) labelViolation(w written) *graphTypeViolation {
+	for _, node := range w.nodes {
+		for _, element := range c.Nodes {
 			if !hasLabel(node.Labels, element.Name) {
 				continue
 			}
-			for _, implied := range element.ImpliedLabels {
-				if !hasLabel(node.Labels, implied) {
-					return fmt.Errorf("graph type violation: node :%s must also have label :%s", element.Name, implied)
+			for _, label := range element.ImpliedLabels {
+				if !hasLabel(node.Labels, label) {
+					return &graphTypeViolation{
+						fmt.Sprintf("(:%s => :%s)", quoteGraphTypeIdentifier(element.Name), quoteGraphTypeIdentifier(label)),
+						fmt.Sprintf("Node(%d) with label %s must have the label %s", node.ID, quoteGraphTypeIdentifier(element.Name), quoteGraphTypeIdentifier(label)),
+						gqlstatus.New("22NB3", "NODE", node.ID, "label", element.Name, "label", label),
+					}
 				}
-			}
-			if err := validateGraphTypeProperties("node", element.Name, node.ID, node.Props, element.Properties); err != nil {
-				return err
 			}
 		}
 	}
-	for _, rel := range withIncident(w) {
-		if rel.Deleted {
-			continue
-		}
-		for _, element := range catalog.Relationships {
-			if rel.Type != element.Name {
+	if !slices.ContainsFunc(c.Relationships, func(e graphTypeElement) bool { return len(e.SourceLabels)+len(e.TargetLabels) > 0 }) {
+		return nil
+	}
+	for _, relationship := range withIncident(w) {
+		for _, element := range c.Relationships {
+			if relationship.Type != element.Name {
 				continue
 			}
-			if err := validateGraphTypeProperties("relationship", element.Name, rel.ID, rel.Props, element.Properties); err != nil {
-				return err
-			}
-			if start := g.Node(rel.Start); start != nil {
-				for _, label := range element.SourceLabels {
-					if !hasLabel(start.Labels, label) {
-						return fmt.Errorf("graph type violation: :%s relationship source must have label :%s", element.Name, label)
+			for _, end := range []struct {
+				name   string
+				id     uint64
+				labels []string
+			}{{"start", relationship.Start, element.SourceLabels}, {"end", relationship.End, element.TargetLabels}} {
+				node := w.graph.Node(end.id)
+				for _, label := range end.labels {
+					if node == nil || hasLabel(node.Labels, label) {
+						continue
+					}
+					return &graphTypeViolation{
+						fmt.Sprintf("()-[:%s =>]->()", quoteGraphTypeIdentifier(element.Name)),
+						fmt.Sprintf("Relationship(%d) with type %s requires its %s node(%d) to have the label %s",
+							relationship.ID, quoteGraphTypeIdentifier(element.Name), end.name, end.id, quoteGraphTypeIdentifier(label)),
+						gqlstatus.New("22NB4", relationship.ID, element.Name, end.name, end.id, label),
 					}
 				}
-			}
-			if end := g.Node(rel.End); end != nil {
-				for _, label := range element.TargetLabels {
-					if !hasLabel(end.Labels, label) {
-						return fmt.Errorf("graph type violation: :%s relationship target must have label :%s", element.Name, label)
-					}
-				}
-			}
-		}
-	}
-	for _, element := range catalog.Nodes {
-		if err := validateGraphTypeUniqueness(w, false, element.Name, catalog.Constraints); err != nil {
-			return err
-		}
-	}
-	for _, element := range catalog.Relationships {
-		if err := validateGraphTypeUniqueness(w, true, element.Name, catalog.Constraints); err != nil {
-			return err
-		}
-	}
-	for _, constraint := range catalog.Constraints {
-		declaration := graphTypeProperty{Name: "", Type: constraint.Type, Required: constraint.Required || constraint.Key}
-		if len(constraint.Properties) == 1 && (declaration.Required || declaration.Type != "") {
-			declaration.Name = constraint.Properties[0]
-			if constraint.EntityType == "NODE" {
-				for _, node := range w.nodes {
-					if node != nil && !node.Deleted && hasLabel(node.Labels, constraint.Element) {
-						if err := validateGraphTypeProperties("node", constraint.Element, node.ID, node.Props, []graphTypeProperty{declaration}); err != nil {
-							return err
-						}
-					}
-				}
-			} else if constraint.EntityType == "RELATIONSHIP" {
-				for _, rel := range w.rels {
-					if rel != nil && !rel.Deleted && rel.Type == constraint.Element {
-						if err := validateGraphTypeProperties("relationship", constraint.Element, rel.ID, rel.Props, []graphTypeProperty{declaration}); err != nil {
-							return err
-						}
-					}
-				}
-			}
-		}
-		if constraint.EntityType == "NODE" && !hasGraphTypeElement(catalog.Nodes, constraint.Element) {
-			if err := validateGraphTypeUniqueness(w, false, constraint.Element, []graphTypeConstraint{constraint}); err != nil {
-				return err
-			}
-		}
-		if constraint.EntityType == "RELATIONSHIP" && !hasGraphTypeElement(catalog.Relationships, constraint.Element) {
-			if err := validateGraphTypeUniqueness(w, true, constraint.Element, []graphTypeConstraint{constraint}); err != nil {
-				return err
 			}
 		}
 	}
@@ -1116,57 +1144,6 @@ func hasGraphTypeElement(elements []graphTypeElement, name string) bool {
 		}
 	}
 	return false
-}
-
-func validateGraphTypeUniqueness(w written, relationships bool, token string, constraints []graphTypeConstraint) error {
-	for _, constraint := range constraints {
-		if (constraint.EntityType == "RELATIONSHIP") == relationships && constraint.Element == token && (constraint.Key || constraint.Unique) {
-			if err := validateUniqueProperties(w, relationships, token, constraint.Properties, constraint.Key); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func validateUniqueProperties(w written, relationships bool, token string, names []string, required bool) error {
-	entity, constraint := "node", uniqueConstraint{EntityType: "NODE", Label: token}
-	if relationships {
-		entity, constraint.EntityType = "relationship", "RELATIONSHIP"
-	}
-	equal := duplicates{written: w, relationships: relationships, token: token, properties: names, equalNaN: true}
-	for _, element := range constraint.elements(w) {
-		if slices.ContainsFunc(names, func(name string) bool { return element.properties[name] == nil }) {
-			if required {
-				return fmt.Errorf("graph type violation: %s :%s requires key properties %v", entity, token, names)
-			}
-			continue
-		}
-		if _, exists := equal.of(element); exists {
-			return fmt.Errorf("graph type violation: duplicate unique properties %v on %s :%s", names, entity, token)
-		}
-	}
-	return nil
-}
-
-func validateGraphTypeProperties(kind, element string, entityID uint64, props graph.Properties, declarations []graphTypeProperty) error {
-	for _, declaration := range declarations {
-		value, present := props[declaration.Name]
-		if declaration.Required && (!present || value == nil) {
-			return fmt.Errorf("graph type violation: %s :%s requires property %q", kind, element, declaration.Name)
-		}
-		if present && value != nil && declaration.Type != "" && !graphTypeValueMatches(value, declaration.Type) {
-			message, status := (&violation{
-				constraint: uniqueConstraint{
-					Kind: strings.ToUpper(kind) + "_PROPERTY_TYPE", EntityType: strings.ToUpper(kind),
-					Label: element, Property: declaration.Name, ValueType: declaration.Type,
-				},
-				element: constrained{entityID, props},
-			}).report(false)
-			return commandErrorf(constraintViolated, "%s", message).with(status)
-		}
-	}
-	return nil
 }
 
 func graphTypeNeo4jTypeName(typ string) string {

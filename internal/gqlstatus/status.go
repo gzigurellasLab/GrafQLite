@@ -101,6 +101,8 @@ var conditions = map[string]condition{
 	"22N43": {data, "unable to load external resource", "Could not load external resource from %s."},
 	"22NAC": {data, "characters after quote in CSV field", "%s"},
 	"22NAD": {data, "missing end quote in CSV field", "%s"},
+	"22NB3": {data, "token presence verification failed", "%s (%d) with %s '%s' must have the %s '%s'."},
+	"22NB4": {data, "endpoint label presence verification failed", "Relationship (%d) with type '%s' requires its %s node (%d) to have the label '%s'."},
 	"22NB9": {data, "invalid inner list type", "Lists cannot have %s as an inner type in this context."},
 	"22NBA": {data, "omitting mandatory field for property type constraints for vectors", "Property type constraints for vectors need to define both coordinate type and dimension."},
 	"22NBC": {data, "index belongs to constraint", "Index belongs to constraint '%s'."},

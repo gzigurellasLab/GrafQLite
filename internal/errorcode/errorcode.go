@@ -156,8 +156,6 @@ func Of(err error) string {
 		return "Neo.DatabaseError.Schema.ConstraintDropFailed"
 	case strings.Contains(msg, "no such index"):
 		return "Neo.ClientError.Schema.IndexNotFound"
-	case strings.Contains(msg, "graph type violation"):
-		return "Neo.ClientError.Schema.ConstraintValidationFailed"
 	case strings.Contains(msg, "access on database") && strings.Contains(msg, "not allowed"):
 		return "Neo.ClientError.Security.Forbidden"
 	case strings.Contains(msg, "does not exist") && strings.Contains(msg, "database"):

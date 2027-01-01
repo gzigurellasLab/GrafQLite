@@ -5521,7 +5521,7 @@ func TestBoltExplainProfileGraphTypeDDLOnSingleFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	if _, err := database.Query(`CREATE (:BoltPlanPerson)`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := database.Query(`CREATE (:BoltPlanPerson)`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("PROFILE DDL enforcement did not survive standalone-file reopen: %v", err)
 	}
 }
