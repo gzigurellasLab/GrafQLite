@@ -26,7 +26,10 @@ Therefore:
 
 - Complete records are checksum-validated before replay.
 - Only a physically truncated tail of the newest WAL/file is tolerated as a
-  crash artifact; it is removed and fsynced before a later append.
+  crash artifact; it is removed and fsynced before a later append. The same holds
+  for a last record in which a whole 4 KiB page, or the part of one that belongs
+  to the record, reads as zeros: a loss of power can leave the new size of a file
+  without its data.
 - CRC/magic corruption, malformed mutation payloads, invalid record kinds, and
   corruption in an older WAL segment fail closed.
 - Snapshot replacement is temporary-file write, file `fsync`, atomic rename,

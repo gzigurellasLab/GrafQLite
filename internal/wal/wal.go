@@ -414,11 +414,20 @@ func readFramesRecoverable(f *os.File, allowTornTail bool) ([]Frame, int64, erro
 		if _, err := f.ReadAt(hdr, cursor); err != nil {
 			return nil, cursor, fmt.Errorf("read header at offset %d: %w", cursor, err)
 		}
-		if !bytes.Equal(hdr[:len(magic)], magicBytes()) {
-			return nil, cursor, fmt.Errorf("invalid magic at offset %d", cursor)
-		}
 		length := int64(binary.BigEndian.Uint32(hdr[len(magic)+8 : len(magic)+12]))
 		frameSize := int64(header) + length + int64(trailer)
+		lost := func() (bool, error) {
+			if !allowTornTail {
+				return false, nil
+			}
+			return LostWrite(f, cursor, int64(header), cursor+frameSize, size)
+		}
+		if !bytes.Equal(hdr[:len(magic)], magicBytes()) {
+			if lost, err := lost(); err != nil || lost {
+				return out, cursor, err
+			}
+			return nil, cursor, fmt.Errorf("invalid magic at offset %d", cursor)
+		}
 		if cursor+frameSize > size {
 			if allowTornTail {
 				return out, cursor, nil
@@ -433,6 +442,9 @@ func readFramesRecoverable(f *os.File, allowTornTail bool) ([]Frame, int64, erro
 		stored := binary.BigEndian.Uint32(body[frameSize-trailer:])
 		calculated := crc32.ChecksumIEEE(body[:frameSize-trailer])
 		if stored != calculated {
+			if lost, err := lost(); err != nil || lost {
+				return out, cursor, err
+			}
 			return nil, cursor, fmt.Errorf("checksum mismatch at offset %d", cursor)
 		}
 		out = append(out, Frame{
