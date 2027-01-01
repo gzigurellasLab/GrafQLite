@@ -8,6 +8,8 @@ package boltserver
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -150,6 +152,7 @@ type Server struct {
 	logins         loginLimit
 	transactions   openTransactions
 	usersPath      string
+	loadError      error // the stored users cannot be read
 	rolePrivileges map[string][]Privilege
 	immutableRoles map[string]bool
 	changedRoles   map[string]bool // see built_in_roles.go
@@ -220,8 +223,9 @@ func NewServerWithUsers(d *db.DB, versionString string, users map[string]User) *
 	if d != nil {
 		s.usersPath = d.Path() + ".auth.json"
 	}
-	s.loadUsers()
-	s.persistUsers()
+	if s.loadError = s.loadUsers(); s.loadError == nil {
+		s.persistUsers()
+	}
 	return s
 }
 
@@ -251,8 +255,9 @@ func NewServerWithManagerUsers(m *db.Manager, versionString string, users map[st
 	if m != nil {
 		s.usersPath = filepath.Join(m.Root(), "auth.json")
 	}
-	s.loadUsers()
-	s.persistUsers()
+	if s.loadError = s.loadUsers(); s.loadError == nil {
+		s.persistUsers()
+	}
 	return s
 }
 
@@ -343,24 +348,29 @@ func (s *Server) lookupOIDCUser(provider, subject string, claims map[string]any)
 	return name, user, true
 }
 
-func (s *Server) loadUsers() {
+// loadUsers reads the stored users, roles, privileges, and rules. After an
+// error, the server must not start: it would not know what it has to deny.
+func (s *Server) loadUsers() error {
 	if s.usersPath == "" {
-		return
+		return nil
 	}
 	data, err := os.ReadFile(s.usersPath)
-	if err != nil {
-		return
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 	var state persistedAuth
-	if json.Unmarshal(data, &state) != nil {
-		return
+	if err == nil {
+		err = json.Unmarshal(data, &state)
+	}
+	if err != nil {
+		return s.unreadableUsers(err)
 	}
 	if state.Users == nil {
 		// Backward compatibility with the original auth.json shape, which was
 		// a plain username-to-user map.
 		var legacy map[string]User
-		if json.Unmarshal(data, &legacy) != nil {
-			return
+		if err := json.Unmarshal(data, &legacy); err != nil {
+			return s.unreadableUsers(err)
 		}
 		state.Users = legacy
 	}
@@ -408,6 +418,11 @@ func (s *Server) loadUsers() {
 			s.users[name] = user
 		}
 	}
+	return nil
+}
+
+func (s *Server) unreadableUsers(err error) error {
+	return fmt.Errorf("read the stored users, roles, and privileges: %w. Restore %s from a backup. If you remove it, all of them are lost", err, s.usersPath)
 }
 
 // currentDefaultName replaces the name that the database of a single file had
@@ -432,6 +447,9 @@ func (s *Server) persistUsers() {
 }
 
 func (s *Server) persistUsersLocked() error {
+	if s.loadError != nil {
+		return s.loadError
+	}
 	if s.usersPath == "" || (len(s.users) == 0 && len(s.rolePrivileges) == 0 && len(s.immutableRoles) == 0 && len(s.authRules) == 0) {
 		return nil
 	}
