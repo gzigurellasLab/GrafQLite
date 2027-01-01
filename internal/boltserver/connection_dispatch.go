@@ -306,6 +306,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	if cs.remoteBearerToken != "" {
 		params[cypher.RemoteBearerTokenParam] = cs.remoteBearerToken
 	}
+	query = s.withDefaultLanguage(cs, query, params)
 	delete(params, cypher.LoadCSVSourceCacheParam)
 	if s.authEnabled() {
 		if parsed, err := cypher.Parse(query); err == nil && cypher.HasLoadCSV(parsed) && cypher.WriteTokens(parsed).DynamicLabelOrType {
@@ -371,7 +372,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		"serverAddress":     cs.serverAddress,
 		"clientAddress":     cs.clientAddress,
 	}
-	params["__gql.currentQuery"] = query
+	params["__gql.currentQuery"] = cs.statement
 	params["__gql.connections"] = s.visibleConnections(cs)
 	params[db.ActiveLockCountParam] = func(name, transactionID string) int64 {
 		database := s.db
@@ -487,6 +488,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	statuses := append([]any(nil), res.Statuses...)
 	statuses = append(statuses, s.queryNotifications(cs, query, params)...)
+	placeInStatement(statuses, cs.statement, query)
 	// Notifications are result-summary metadata, so they travel with the
 	// terminal PULL SUCCESS rather than the RUN SUCCESS response.
 	rows := res.WireRows()

@@ -145,6 +145,8 @@ func (c *databaseCommand) check(kindOf func(name string) nameKind) (done bool, e
 		return false, fail(invalidArguments, "The system database cannot be deleted.", "")
 	case kind == systemDatabase && c.Verb != "ALTER":
 		return false, fail(invalidArguments, "The system database cannot be "+map[string]string{"START": "started", "STOP": "stopped"}[c.Verb]+".", "")
+	case kind == systemDatabase && !c.changesOnlyLanguage():
+		return false, fail(invalidArguments, "Only the default language of the system database can be altered.", "")
 	}
 	return false, nil
 }

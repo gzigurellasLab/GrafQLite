@@ -50,6 +50,10 @@ func changesOnlySettings(command *cypher.DatabaseCommand) bool {
 	return command.Verb == "ALTER" && command.Access == "" && !command.HasTopology()
 }
 
+func (c *databaseCommand) changesOnlyLanguage() bool {
+	return changesOnlySettings(c.DatabaseCommand) && len(c.options) == 0 && len(c.Removed) == 0
+}
+
 // databaseCommandRequirements returns the privileges that a command on a
 // database needs.
 func databaseCommandRequirements(command *cypher.DatabaseCommand, params cypher.Params, manager *db.Manager) []privilegeRequirement {
