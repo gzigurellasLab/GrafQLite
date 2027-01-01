@@ -57,5 +57,8 @@ func TestRequestsOfOtherSites(t *testing.T) {
 		if response.Header().Get("X-Frame-Options") != "DENY" {
 			t.Errorf("%s: other sites can show the editor in a frame", test.name)
 		}
+		if policy := response.Header().Get("Content-Security-Policy"); !strings.HasPrefix(policy, "default-src 'self';") {
+			t.Errorf("%s: policy %q", test.name, policy)
+		}
 	}
 }
