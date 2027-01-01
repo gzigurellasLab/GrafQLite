@@ -45,3 +45,23 @@ func TestListAsCondition(t *testing.T) {
 		t.Errorf("a text as condition: %v", err)
 	}
 }
+
+// A map that is only known when the query runs is true, also without keys.
+func TestMapAsCondition(t *testing.T) {
+	g := fixture(t)
+	for expression, want := range map[string]any{
+		"NOT m.map":                    false,
+		"NOT m.empty":                  false,
+		"m.empty AND m.no":             false,
+		"CASE WHEN m.map THEN 1 END":   int64(1),
+		"size([x IN [1] WHERE m.map])": int64(1),
+	} {
+		query := "UNWIND [{map: {a: 1}, empty: {}, no: false}] AS m RETURN " + expression + " AS a"
+		if got := run(t, g, query).Rows[0][0]; got != want {
+			t.Errorf("%s = %v, want %v", expression, got, want)
+		}
+	}
+	if err := runErr(t, g, "CREATE (n:Condition) WITH [n, 1] AS list RETURN NOT list[0]"); !strings.Contains(err.Error(), "as a predicate") {
+		t.Errorf("a node as condition: %v", err)
+	}
+}
