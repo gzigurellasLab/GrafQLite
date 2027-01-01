@@ -167,23 +167,23 @@ func isQualifiedAdminIdentifier(value string) bool {
 
 func hasRole(cs *connState, wanted string) bool {
 	for _, role := range cs.roles {
-		if wanted == "writer" && strings.EqualFold(role, "writer") {
+		if wanted == "writer" && role == "writer" {
 			return true
 		}
-		if strings.EqualFold(role, "writer") {
+		if role == "writer" {
 			continue
 		}
 		rank := func(name string) int {
 			switch {
-			case strings.EqualFold(name, "admin"):
+			case name == "admin":
 				return 5
-			case strings.EqualFold(name, "architect"):
+			case name == "architect":
 				return 4
-			case strings.EqualFold(name, "publisher"):
+			case name == "publisher":
 				return 3
-			case strings.EqualFold(name, "editor"):
+			case name == "editor":
 				return 2
-			case strings.EqualFold(name, "reader"):
+			case name == "reader":
 				return 1
 			default:
 				return 0
@@ -198,7 +198,7 @@ func hasRole(cs *connState, wanted string) bool {
 
 func hasSchemaManagementRole(cs *connState) bool {
 	for _, role := range cs.roles {
-		if strings.EqualFold(role, "admin") || strings.EqualFold(role, "architect") {
+		if role == "admin" || role == "architect" {
 			return true
 		}
 	}
@@ -229,7 +229,7 @@ func (s *Server) hasGraphReadGrant(cs *connState, graphName string, requirements
 	roles := append([]string(nil), cs.roles...)
 	publicIncluded := false
 	for _, role := range roles {
-		if strings.EqualFold(role, "public") {
+		if isPublicRole(role) {
 			publicIncluded = true
 			break
 		}
@@ -238,8 +238,8 @@ func (s *Server) hasGraphReadGrant(cs *connState, graphName string, requirements
 		roles = append(roles, "public")
 	}
 	for _, role := range roles {
-		privileges, configured := s.rolePrivileges[strings.ToLower(role)]
-		if strings.EqualFold(role, "public") && !configured {
+		privileges, configured := s.rolePrivileges[roleKey(role)]
+		if isPublicRole(role) && !configured {
 			privileges = defaultPublicPrivileges()
 		} else if builtinRole(role) {
 			privileges = append(builtinRolePrivileges(role), privileges...)
@@ -931,7 +931,7 @@ func (s *Server) authorizeLoadCSVSource(cs *connState, source string) (cypher.Lo
 	s.usersMu.RLock()
 	var privileges []Privilege
 	for _, role := range cs.roles {
-		for _, privilege := range s.rolePrivileges[strings.ToLower(role)] {
+		for _, privilege := range s.rolePrivileges[roleKey(role)] {
 			if privilege.Scope == "FILE" && privilege.Action == "LOAD" {
 				privileges = append(privileges, privilege)
 			}
@@ -1073,7 +1073,7 @@ func (s *Server) databaseAccessDenied(cs *connState, database string) error {
 	roles := []string{"PUBLIC"}
 	if cs != nil {
 		for _, role := range cs.roles {
-			if !strings.EqualFold(role, "PUBLIC") {
+			if !isPublicRole(role) {
 				roles = append(roles, role)
 			}
 		}
@@ -1464,7 +1464,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 	homeGraph := s.homeGraphLocked(cs.principal)
 	var privileges []Privilege
 	for _, role := range cs.roles {
-		privileges = append(privileges, s.rolePrivileges[strings.ToLower(role)]...)
+		privileges = append(privileges, s.rolePrivileges[roleKey(role)]...)
 	}
 	s.usersMu.RUnlock()
 	type rule struct {
@@ -1667,7 +1667,7 @@ func (s *Server) entityAccessFilter(cs *connState, graphName string, params cyph
 	homeGraph := s.homeGraphLocked(cs.principal)
 	var privileges []Privilege
 	for _, role := range cs.roles {
-		privileges = append(privileges, s.rolePrivileges[strings.ToLower(role)]...)
+		privileges = append(privileges, s.rolePrivileges[roleKey(role)]...)
 	}
 	s.usersMu.RUnlock()
 
@@ -2254,7 +2254,7 @@ func (s *Server) hasEntityScopedTraversalDeny(cs *connState, graphName string, r
 	roles := append([]string(nil), cs.roles...)
 	publicIncluded := false
 	for _, role := range roles {
-		if strings.EqualFold(role, "public") {
+		if isPublicRole(role) {
 			publicIncluded = true
 			break
 		}
@@ -2263,8 +2263,8 @@ func (s *Server) hasEntityScopedTraversalDeny(cs *connState, graphName string, r
 		roles = append(roles, "public")
 	}
 	for _, role := range roles {
-		privileges, configured := s.rolePrivileges[strings.ToLower(role)]
-		if strings.EqualFold(role, "public") && !configured {
+		privileges, configured := s.rolePrivileges[roleKey(role)]
+		if isPublicRole(role) && !configured {
 			privileges = defaultPublicPrivileges()
 		} else if builtinRole(role) {
 			privileges = append(builtinRolePrivileges(role), privileges...)
@@ -2641,7 +2641,7 @@ func (s *Server) anyDenied(roles ...string) bool {
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
 	return slices.ContainsFunc(roles, func(role string) bool {
-		return slices.ContainsFunc(s.rolePrivileges[strings.ToLower(role)], func(privilege Privilege) bool { return privilege.Effect == "DENY" })
+		return slices.ContainsFunc(s.rolePrivileges[roleKey(role)], func(privilege Privilege) bool { return privilege.Effect == "DENY" })
 	})
 }
 
@@ -2649,7 +2649,6 @@ func (s *Server) anyDenied(roles ...string) bool {
 // property, so that the names in a query do not matter.
 func (s *Server) writesAnything(cs *connState) bool {
 	return !s.anyDenied(append([]string{"public"}, cs.roles...)...) && slices.ContainsFunc(cs.roles, func(role string) bool {
-		role = strings.ToLower(role)
 		return role == "admin" || role == "architect" || role == "publisher"
 	})
 }
@@ -5316,7 +5315,7 @@ func (s *Server) rolePrivilegeFlagsForUser(roles []string, principal, graphName 
 	effectiveRoles := append([]string(nil), roles...)
 	publicIncluded := false
 	for _, role := range effectiveRoles {
-		if strings.EqualFold(role, "public") {
+		if isPublicRole(role) {
 			publicIncluded = true
 			break
 		}
@@ -5325,8 +5324,8 @@ func (s *Server) rolePrivilegeFlagsForUser(roles []string, principal, graphName 
 		effectiveRoles = append(effectiveRoles, "public")
 	}
 	for _, role := range effectiveRoles {
-		privileges, configured := s.rolePrivileges[strings.ToLower(role)]
-		if strings.EqualFold(role, "public") && !configured {
+		privileges, configured := s.rolePrivileges[roleKey(role)]
+		if isPublicRole(role) && !configured {
 			privileges = defaultPublicPrivileges()
 		} else if builtinRole(role) {
 			privileges = append(builtinRolePrivileges(role), privileges...)

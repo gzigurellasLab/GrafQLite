@@ -289,11 +289,11 @@ func (s *Server) changeAuthRuleRoles(roleSpec, ruleSpec string, grant bool) (*cy
 	defer s.usersMu.Unlock()
 	for _, role := range roles {
 		if !builtinRole(role) {
-			if _, exists := s.rolePrivileges[strings.ToLower(role)]; !exists {
+			if _, exists := s.rolePrivileges[roleKey(role)]; !exists {
 				return nil, true, fmt.Errorf("role %q does not exist", role)
 			}
 		}
-		if grant && roleHasDeniedPrivileges(s.rolePrivileges[strings.ToLower(role)]) {
+		if grant && roleHasDeniedPrivileges(s.rolePrivileges[roleKey(role)]) {
 			return nil, true, fmt.Errorf("role %q has denied privileges and cannot be assigned to an auth rule", role)
 		}
 	}
@@ -316,7 +316,7 @@ func (s *Server) changeAuthRuleRoles(roleSpec, ruleSpec string, grant bool) (*cy
 			for _, existing := range rule.Roles {
 				remove := false
 				for _, role := range roles {
-					if strings.EqualFold(existing, role) {
+					if existing == role {
 						remove = true
 						break
 					}
@@ -348,7 +348,7 @@ func roleHasDeniedPrivileges(privileges []Privilege) bool {
 func roleAssignedToAuthRule(rules map[string]AuthRule, role string) bool {
 	for _, rule := range rules {
 		for _, assigned := range rule.Roles {
-			if strings.EqualFold(assigned, role) {
+			if assigned == role {
 				return true
 			}
 		}
@@ -459,12 +459,12 @@ func (s *Server) showAuthRulePrivileges(names []string, commands, revoke, includ
 }
 
 func privilegesForRole(rolePrivileges map[string][]Privilege, role string) []Privilege {
-	custom := rolePrivileges[strings.ToLower(role)]
+	custom := rolePrivileges[roleKey(role)]
 	if builtinRole(role) {
 		privileges := builtinRolePrivileges(role)
 		return append(privileges, custom...)
 	}
-	if strings.EqualFold(role, "public") {
+	if isPublicRole(role) {
 		if privileges, exists := rolePrivileges["public"]; exists {
 			return append([]Privilege(nil), privileges...)
 		}
@@ -501,9 +501,8 @@ func sortedUniquePrivilegeNames(names []string) []string {
 	result := make([]string, 0, len(ordered))
 	for _, name := range ordered {
 		name = strings.TrimSpace(name)
-		key := strings.ToLower(name)
-		if key != "" && !seen[key] {
-			seen[key] = true
+		if name != "" && !seen[name] {
+			seen[name] = true
 			result = append(result, name)
 		}
 	}
@@ -1162,7 +1161,7 @@ func appendUniqueRoleNames(current []string, roles ...string) []string {
 	for _, role := range roles {
 		found := false
 		for _, existing := range current {
-			if strings.EqualFold(existing, role) {
+			if existing == role {
 				found = true
 				break
 			}

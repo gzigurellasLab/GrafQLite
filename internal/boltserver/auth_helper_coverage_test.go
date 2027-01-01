@@ -134,7 +134,8 @@ func TestAuthorizationHelperEdgeCases(t *testing.T) {
 		want  bool
 	}{
 		{roles: []string{"admin"}, want: true},
-		{roles: []string{"ARCHITECT"}, want: true},
+		{roles: []string{"architect"}, want: true},
+		{roles: []string{"ARCHITECT"}, want: false}, // a role of a user
 		{roles: []string{"editor", "reader"}, want: false},
 	} {
 		if got := hasSchemaManagementRole(&connState{roles: tc.roles}); got != tc.want {
@@ -256,7 +257,7 @@ func TestFindRolePrivilegeReturnsCopyAndSendIgnoredEncodesMessage(t *testing.T) 
 		"reader": {{Effect: "GRANT", Action: "SHOW DATABASE", Scope: "DBMS"}},
 	}}
 	want := privilegeCommand("reader", server.rolePrivileges["reader"][0])
-	privilege := server.findRolePrivilege("READER", want)
+	privilege := server.findRolePrivilege("reader", want)
 	if privilege == nil || privilege.Action != "SHOW DATABASE" {
 		t.Fatalf("findRolePrivilege = %#v", privilege)
 	}
