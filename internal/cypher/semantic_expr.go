@@ -417,10 +417,11 @@ func checkCallExpr(s *semScope, v CallExpr) error {
 	if err := wrongShortestPathCall(v); err != nil {
 		return err
 	}
-	if !isKnownFunction(v.Name) {
-		return unknownFunction(v.Name)
+	known := isKnownFunction(v.Name) && (s.isCypher25() || !isCypher25OnlyFunction(v.Name))
+	if v.Distinct && !isAggregateFunction(v.Name) && (known || !s.isCypher25()) && !(s.isCypher25() && isTemporalFunction(v.Name)) {
+		return distinctInFunction(v.Name)
 	}
-	if isCypher25OnlyFunction(v.Name) && !s.isCypher25() {
+	if !known {
 		return unknownFunction(v.Name)
 	}
 	if err := checkArgumentCount(s, v); err != nil {

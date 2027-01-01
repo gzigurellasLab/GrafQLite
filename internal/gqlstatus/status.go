@@ -102,6 +102,7 @@ var conditions = map[string]condition{
 	"22NBG": {data, "invalid vector coordinates", "Invalid vector coordinates. The vector coordinates must be finite, but are %s."},
 	"22NCG": {data, "wrong index type", "Expected the index `%s` to be a %s index but was a %s index."},
 	"42001": {syntax, "invalid syntax", ""},
+	"42I27": {syntax, "invalid use of DISTINCT with non-aggregate function", "`DISTINCT` cannot be used with the %s() function."},
 	"42I28": {syntax, "invalid use of importing WITH", "Importing WITH can consist only of direct references to outside variables. '%s' is not allowed."},
 	"42I37": {syntax, "invalid use of RETURN *", "'RETURN *' is not allowed when there are no variables in scope."},
 	"42I43": {syntax, "invalid use of YIELD *", "'YIELD *' can only be used with a standalone procedure call."},
