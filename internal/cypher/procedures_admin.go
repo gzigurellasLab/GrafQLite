@@ -2,13 +2,9 @@ package cypher
 
 import (
 	"fmt"
-	"math"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
-	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
@@ -396,7 +392,7 @@ func registerAdminBuiltinsLocked() {
 			if !valueOK {
 				return nil, fmt.Errorf("dbms.checkConfigValue expects STRING setting and value arguments")
 			}
-			valid, message := checkConfigValue(name, value)
+			valid, message := checkSetting(name, value)
 			return [][]any{{valid, message}}, nil
 		},
 	})
@@ -421,7 +417,7 @@ func registerAdminBuiltinsLocked() {
 			if !nameOK || !valueOK {
 				return nil, fmt.Errorf("dbms.setConfigValue expects STRING setting and value arguments")
 			}
-			if err := setDBMSConfigValue(name, value); err != nil {
+			if err := setSetting(name, value); err != nil {
 				return nil, err
 			}
 			return nil, nil
@@ -676,7 +672,7 @@ func registerAdminBuiltinsLocked() {
 					return nil, fmt.Errorf("dbms.listConfig: searchString must be a string")
 				}
 			}
-			return dbmsConfigRows(search), nil
+			return listedSettings(search), nil
 		},
 	})
 	storeUnlocked(&Procedure{
@@ -1190,118 +1186,4 @@ func dbmsKillConnectionsProcedure(single bool) *Procedure {
 			return callback(ids)
 		},
 	}
-}
-
-func checkConfigValue(name, value string) (bool, string) {
-	var setting *dbmsConfigEntry
-	for index := range dbmsConfigEntries {
-		if strings.EqualFold(dbmsConfigEntries[index].name, name) {
-			setting = &dbmsConfigEntries[index]
-			break
-		}
-	}
-	if setting == nil {
-		return false, fmt.Sprintf("Unknown configuration setting %q", name)
-	}
-	valid := true
-	switch setting.name {
-	case "db.checkpoint":
-		valid = containsConfigChoice(value, "PERIODIC", "CONTINUOUS", "VOLUME", "VOLUMETRIC")
-	case "db.checkpoint.interval.time":
-		_, err := time.ParseDuration(value)
-		valid = err == nil
-	case "db.lock.acquisition.timeout":
-		duration, err := parseConfigDuration(value)
-		valid = err == nil && duration >= 0
-	case "db.checkpoint.interval.tx", "db.checkpoint.iops.limit":
-		integer, err := strconv.ParseInt(value, 10, 64)
-		valid = err == nil && (setting.name != "db.checkpoint.interval.tx" || integer >= 1)
-	case "db.checkpoint.interval.volume":
-		valid = validConfigByteSize(value)
-	case "db.checkpoint.throughput.limit":
-		valid = strings.EqualFold(strings.TrimSpace(value), "null") || validConfigByteSizeAtLeast(value, 8*1024)
-	case "db.filewatcher.enabled", "dbms.security.auth_enabled", "server.bolt.enabled", "db.index.fulltext.eventually_consistent", "db.import.csv.legacy_quote_escaping":
-		valid = strings.EqualFold(value, "true") || strings.EqualFold(value, "false")
-	case "db.index.fulltext.default_analyzer":
-		valid = fulltext.IsAnalyzer(value)
-	case "server.bolt.connection_keep_alive":
-		_, err := time.ParseDuration(value)
-		valid = err == nil
-	case "dbms.cypher.transactions.default_subquery_retry_timeout":
-		duration, err := parseConfigDuration(value)
-		valid = err == nil && duration >= 0
-	case "dbms.cypher.transactions.default_subquery_batch_strategy":
-		valid = containsConfigChoice(value, "DEFAULT", "NONE", "AUTO")
-	case "server.bolt.connection_keep_alive_for_requests":
-		valid = containsConfigChoice(value, "ALL", "NONE", "READS", "WRITES")
-	}
-	if !valid {
-		return false, fmt.Sprintf("Invalid value %q for setting %q; expected %s", value, setting.name, setting.validValues)
-	}
-	if setting.dynamic {
-		return true, ""
-	}
-	return true, "requires restart"
-}
-
-func parseConfigDuration(value string) (time.Duration, error) {
-	trimmed := strings.TrimSpace(value)
-	if seconds, err := strconv.ParseFloat(trimmed, 64); err == nil {
-		if seconds < 0 || math.IsInf(seconds, 0) || math.IsNaN(seconds) || seconds > float64(int64(^uint64(0)>>1))/float64(time.Second) {
-			return 0, fmt.Errorf("invalid duration %q", value)
-		}
-		return time.Duration(seconds * float64(time.Second)), nil
-	}
-	if strings.HasSuffix(strings.ToLower(trimmed), "d") {
-		amount := strings.TrimSpace(trimmed[:len(trimmed)-1])
-		days, err := strconv.ParseFloat(amount, 64)
-		if err != nil || days < 0 || math.IsInf(days, 0) || math.IsNaN(days) || days > float64(int64(^uint64(0)>>1))/float64(24*time.Hour) {
-			return 0, fmt.Errorf("invalid duration %q", value)
-		}
-		return time.Duration(days * float64(24*time.Hour)), nil
-	}
-	return time.ParseDuration(trimmed)
-}
-
-func containsConfigChoice(value string, choices ...string) bool {
-	for _, choice := range choices {
-		if strings.EqualFold(value, choice) {
-			return true
-		}
-	}
-	return false
-}
-
-func validConfigByteSize(value string) bool {
-	value = strings.TrimSpace(value)
-	_, ok := parseConfigByteSize(value)
-	return ok
-}
-
-func validConfigByteSizeAtLeast(value string, minimum float64) bool {
-	bytes, ok := parseConfigByteSize(value)
-	return ok && bytes >= minimum
-}
-
-func parseConfigByteSize(value string) (float64, bool) {
-	value = strings.TrimSpace(value)
-	units := []struct {
-		name       string
-		multiplier float64
-	}{
-		{"KiB", 1 << 10}, {"MiB", 1 << 20}, {"GiB", 1 << 30}, {"TiB", 1 << 40},
-		{"KB", 1e3}, {"MB", 1e6}, {"GB", 1e9}, {"TB", 1e12}, {"B", 1},
-	}
-	for _, unit := range units {
-		if !strings.HasSuffix(strings.ToUpper(value), strings.ToUpper(unit.name)) {
-			continue
-		}
-		numeric := strings.TrimSpace(value[:len(value)-len(unit.name)])
-		amount, err := strconv.ParseFloat(numeric, 64)
-		if err != nil || amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
-			return 0, false
-		}
-		return amount * unit.multiplier, true
-	}
-	return 0, false
 }

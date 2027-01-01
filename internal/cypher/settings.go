@@ -1,0 +1,318 @@
+package cypher
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/fulltext"
+)
+
+// setting is a row of SHOW SETTINGS and dbms.listConfig.
+type setting struct {
+	name, value, description string
+	valid                    validValues
+	startup                  string // replaces value, see SetImportDirectory
+	dynamic, nullable        bool
+}
+
+// validValues describes the values that a setting can have.
+type validValues struct {
+	text    string
+	accepts func(string) bool
+}
+
+const (
+	authEnabledSetting   = "dbms.security.auth_enabled"
+	batchStrategySetting = "dbms.cypher.transactions.default_subquery_batch_strategy"
+	legacyQuotesSetting  = "db.import.csv.legacy_quote_escaping"
+	lockTimeoutSetting   = "db.lock.acquisition.timeout"
+	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
+	durationText         = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
+	byteSizeText         = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
+	checkpointsOfItsOwn  = " GrafQLite writes checkpoints on its own and does not use the value."
+	alwaysDefault        = " GrafQLite always behaves as with the default value."
+)
+
+var (
+	aBoolean = oneOfText("A boolean.", "true", "false")
+	anInt    = anInteger("", math.MinInt64)
+	aPath    = validValues{"A path.", func(string) bool { return true }}
+	analyzer = validValues{"A string.", fulltext.IsAnalyzer}
+)
+
+func oneOfText(text string, values ...string) validValues {
+	return validValues{text, func(value string) bool {
+		return slices.ContainsFunc(values, func(v string) bool { return strings.EqualFold(v, value) })
+	}}
+}
+
+func oneOf(values ...string) validValues {
+	return oneOfText("One of ["+strings.Join(values, ", ")+"].", values...)
+}
+
+func withMinimum(text, minimum string) string {
+	if minimum != "" {
+		text += " that is minimum `" + minimum + "`"
+	}
+	return text + "."
+}
+
+func anInteger(minimum string, least int64) validValues {
+	return validValues{withMinimum("An integer", minimum), func(value string) bool {
+		number, err := strconv.ParseInt(value, 10, 64)
+		return err == nil && number >= least
+	}}
+}
+
+func aDuration(minimum string, least time.Duration) validValues {
+	return validValues{withMinimum(durationText, minimum), func(value string) bool {
+		duration, err := parseConfigDuration(value)
+		return err == nil && duration >= least
+	}}
+}
+
+func aByteSize(minimum string, least float64) validValues {
+	return validValues{withMinimum(byteSizeText, minimum), func(value string) bool {
+		bytes, valid := parseConfigByteSize(value)
+		return valid && bytes >= least
+	}}
+}
+
+var settings = []setting{
+	{name: "db.checkpoint", value: "PERIODIC", valid: oneOf("PERIODIC", "CONTINUOUS", "VOLUME", "VOLUMETRIC"),
+		description: "When checkpoints happen." + checkpointsOfItsOwn},
+	{name: "db.checkpoint.interval.time", value: "15m", valid: aDuration("", 0),
+		description: "The time between two checkpoints." + checkpointsOfItsOwn},
+	{name: "db.checkpoint.interval.tx", value: "100000", valid: anInteger("1", 1),
+		description: "The number of transactions between two checkpoints." + checkpointsOfItsOwn},
+	{name: "db.checkpoint.interval.volume", value: "250.00MiB", valid: aByteSize("1.00KiB", 1<<10),
+		description: "The size of the transaction log between two checkpoints." + checkpointsOfItsOwn},
+	{name: "db.checkpoint.iops.limit", value: "600", valid: anInt, dynamic: true,
+		description: "The number of writes per second of a checkpoint." + checkpointsOfItsOwn},
+	{name: "db.checkpoint.throughput.limit", valid: aByteSize("8.00KiB", 8<<10), dynamic: true, nullable: true,
+		description: "The number of bytes per second that a checkpoint writes." + checkpointsOfItsOwn},
+	{name: "db.filewatcher.enabled", value: "true", valid: aBoolean,
+		description: "Whether the server notices that files of a database disappear. GrafQLite does not use the value."},
+	{name: legacyQuotesSetting, value: "true", valid: aBoolean,
+		description: "Whether a backslash escapes a quote in the files of LOAD CSV."},
+	{name: "db.index.fulltext.default_analyzer", value: "standard-no-stop-words", valid: analyzer,
+		description: "The analyzer of full-text indexes that name none."},
+	{name: "db.index.fulltext.eventually_consistent", value: "false", valid: aBoolean,
+		description: "Whether full-text indexes that do not say so are updated after the transaction. GrafQLite always updates them with it."},
+	{name: lockTimeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true,
+		description: "How long a transaction waits for a lock. 0 stands for no limit."},
+	{name: defaultLanguageSetting, value: "CYPHER_5", valid: oneOf("CYPHER_5", "CYPHER_25"),
+		description: "The version of Cypher of queries that name none. A server with several databases gives it to new ones."},
+	{name: "dbms.cypher.forbid_exhaustive_shortestpath", value: "false", valid: aBoolean,
+		description: "Whether shortestPath() gives up instead of searching all paths." + alwaysDefault},
+	{name: "dbms.cypher.forbid_shortestpath_common_nodes", value: "true", valid: aBoolean,
+		description: "Whether shortestPath() fails if both ends are the same node." + alwaysDefault},
+	{name: "dbms.cypher.hints_error", value: "false", valid: aBoolean,
+		description: "Whether a query fails if a hint cannot be followed. GrafQLite always gives a notification."},
+	{name: "dbms.cypher.infer_schema_parts", value: "OFF", valid: oneOf("MOST_SELECTIVE_LABEL", "OFF"),
+		description: "Whether estimates use labels that the query does not name. GrafQLite never does."},
+	{name: "dbms.cypher.lenient_create_relationship", value: "false", valid: aBoolean,
+		description: "Whether CREATE skips a relationship if one of its nodes is null. GrafQLite always fails."},
+	{name: batchStrategySetting, value: "DEFAULT", valid: oneOf("DEFAULT", "NONE", "AUTO"), dynamic: true,
+		description: "How CALL { ... } IN CONCURRENT TRANSACTIONS forms batches."},
+	{name: retryTimeoutSetting, value: "30s", valid: aDuration("", 0), dynamic: true,
+		description: "How long CALL { ... } IN TRANSACTIONS ON ERROR RETRY tries a batch again if the query gives no time."},
+	{name: authEnabledSetting, value: "true", valid: aBoolean,
+		description: "Whether clients must log in."},
+	{name: "dbms.security.auth_lock_time", value: "5s", valid: aDuration("0s", 0),
+		description: "How long a user cannot log in after too many wrong passwords in a row."},
+	{name: "dbms.security.auth_max_failed_attempts", value: "3", valid: anInteger("0", 0),
+		description: "The number of wrong passwords in a row after which a user cannot log in for a time."},
+	{name: "dbms.security.auth_minimum_password_length", value: "8", valid: anInteger("1", 1),
+		description: "The smallest number of characters of a password."},
+	{name: "server.bolt.connection_keep_alive", value: "1m", valid: aDuration("1ms", time.Millisecond),
+		description: "How long the server is silent before it tells a waiting client that the connection is alive."},
+	{name: "server.bolt.connection_keep_alive_for_requests", value: "ALL", valid: oneOf("ALL", "STREAMING", "OFF"),
+		description: "The requests during which the server tells the client that the connection is alive."},
+	{name: "server.bolt.enabled", value: "true", valid: aBoolean,
+		description: "Whether the server accepts Bolt connections."},
+	{name: importDirectorySetting, valid: aPath, nullable: true,
+		description: "The root directory of file URLs and paths in LOAD CSV. Without it, LOAD CSV can read every file that the server can read."},
+}
+
+// settingNamed returns the setting with a name, or nil. The case of letters
+// does not matter.
+func settingNamed(name string) *setting {
+	at := slices.IndexFunc(settings, func(s setting) bool { return strings.EqualFold(s.name, name) })
+	if at < 0 {
+		return nil
+	}
+	return &settings[at]
+}
+
+// changedSettings has the values that dbms.setConfigValue set, until the server
+// stops.
+var changedSettings = struct {
+	sync.RWMutex
+	values map[string]string
+}{values: map[string]string{}}
+
+func (s *setting) current() string {
+	changedSettings.RLock()
+	defer changedSettings.RUnlock()
+	if value, changed := changedSettings.values[s.name]; changed {
+		return value
+	}
+	return s.atStartup()
+}
+
+func (s *setting) atStartup() string {
+	if s.startup != "" {
+		return s.startup
+	}
+	return s.value
+}
+
+func (s *setting) shown(value string) any {
+	if s.nullable && value == "" {
+		return nil
+	}
+	return value
+}
+
+func setSetting(name, value string) error {
+	s := settingNamed(name)
+	switch {
+	case s == nil:
+		return argumentError("Unknown configuration setting %q", name)
+	case !s.dynamic:
+		return argumentError("The configuration setting %q is not dynamic. Changing it needs a restart.", s.name)
+	}
+	if value == "" || s.nullable && strings.EqualFold(strings.TrimSpace(value), "null") {
+		changedSettings.Lock()
+		defer changedSettings.Unlock()
+		delete(changedSettings.values, s.name)
+		return nil
+	}
+	if valid, message := checkSetting(name, value); !valid {
+		return argumentError("%s", message)
+	}
+	changedSettings.Lock()
+	defer changedSettings.Unlock()
+	changedSettings.values[s.name] = value
+	return nil
+}
+
+// checkSetting reports whether a setting can have a value, and why not. The
+// message of a valid value says whether it needs a restart.
+func checkSetting(name, value string) (valid bool, message string) {
+	s := settingNamed(name)
+	if s == nil {
+		return false, fmt.Sprintf("Unknown configuration setting %q", name)
+	}
+	value = strings.TrimSpace(value)
+	if !s.valid.accepts(value) && !(s.nullable && strings.EqualFold(value, "null")) {
+		return false, fmt.Sprintf("Invalid value %q for setting %q; expected %s", value, s.name, s.valid.text)
+	}
+	if !s.dynamic {
+		return true, "requires restart"
+	}
+	return true, ""
+}
+
+func durationSetting(name string) time.Duration {
+	duration, _ := parseConfigDuration(settingNamed(name).current())
+	return duration
+}
+
+func defaultSubqueryRetryTimeout() time.Duration { return durationSetting(retryTimeoutSetting) }
+
+// LockAcquisitionTimeout returns how long a transaction waits for a lock, or 0
+// if there is no limit.
+func LockAcquisitionTimeout() time.Duration { return durationSetting(lockTimeoutSetting) }
+
+// defaultSubqueryBatchStrategy returns NONE or AUTO.
+func defaultSubqueryBatchStrategy() string {
+	strategy := strings.ToUpper(strings.TrimSpace(settingNamed(batchStrategySetting).current()))
+	if strategy == "DEFAULT" {
+		return "NONE"
+	}
+	return strategy
+}
+
+func legacyCSVQuoteEscapingEnabled() bool {
+	return strings.EqualFold(settingNamed(legacyQuotesSetting).current(), "true")
+}
+
+// SetAuthEnabled records whether clients must log in. Call it before the first
+// query runs.
+func SetAuthEnabled(enabled bool) {
+	settingNamed(authEnabledSetting).startup = strconv.FormatBool(enabled)
+}
+
+// ConfigurationSettingsResult returns the rows of SHOW SETTINGS for the given
+// names, or for all settings if names is nil.
+func ConfigurationSettingsResult(names []string) *Result {
+	result := &Result{Columns: []string{"name", "value", "isDynamic", "defaultValue", "description", "startupValue", "isExplicitlySet", "validValues", "isDeprecated"}}
+	for _, s := range sortedSettings() {
+		if names != nil && !slices.Contains(names, s.name) {
+			continue
+		}
+		value := s.current()
+		result.Rows = append(result.Rows, []any{s.name, s.shown(value), s.dynamic, s.shown(s.value), s.description,
+			s.shown(s.atStartup()), value != s.value, s.valid.text, false})
+	}
+	result.RawRows = slices.Clone(result.Rows)
+	return result
+}
+
+// listedSettings returns the rows of dbms.listConfig.
+func listedSettings(search string) [][]any {
+	search = strings.TrimSpace(strings.ToLower(search))
+	rows := [][]any{}
+	for _, s := range sortedSettings() {
+		if strings.Contains(s.name, search) {
+			value := s.current()
+			rows = append(rows, []any{s.name, s.description, s.shown(value), s.dynamic, s.shown(s.value),
+				s.shown(s.atStartup()), value != s.value, s.valid.text})
+		}
+	}
+	return rows
+}
+
+func sortedSettings() []setting {
+	return slices.SortedFunc(slices.Values(settings), func(a, b setting) int { return strings.Compare(a.name, b.name) })
+}
+
+func parseConfigDuration(value string) (time.Duration, error) {
+	const longest = float64(math.MaxInt64)
+	amount, unit := strings.TrimSpace(value), float64(time.Second)
+	if days, found := strings.CutSuffix(strings.ToLower(amount), "d"); found {
+		amount, unit = strings.TrimSpace(days), float64(24*time.Hour)
+	}
+	if number, err := strconv.ParseFloat(amount, 64); err == nil {
+		if nanoseconds := number * unit; nanoseconds >= 0 && nanoseconds < longest {
+			return time.Duration(nanoseconds), nil
+		}
+		return 0, fmt.Errorf("invalid duration %q", value)
+	}
+	return time.ParseDuration(amount)
+}
+
+// parseConfigByteSize reads a number of bytes with a unit. All units are powers
+// of 1024.
+func parseConfigByteSize(value string) (bytes float64, valid bool) {
+	number, scale := strings.ToUpper(strings.TrimSpace(value)), 1.0
+	number = strings.TrimSuffix(number, "B")
+	for power, letter := range []string{"K", "M", "G", "T", "P", "E"} {
+		if amount, found := strings.CutSuffix(strings.TrimSuffix(number, "I"), letter); found {
+			number, scale = amount, math.Pow(1024, float64(power+1))
+			break
+		}
+	}
+	amount, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
+	if err != nil || !(amount >= 0) || math.IsInf(amount, 0) {
+		return 0, false
+	}
+	return amount * scale, true
+}

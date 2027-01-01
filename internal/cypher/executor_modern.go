@@ -21,16 +21,6 @@ import (
 	"time"
 )
 
-func legacyCSVQuoteEscapingEnabled() bool {
-	for index := range dbmsConfigEntries {
-		entry := &dbmsConfigEntries[index]
-		if strings.EqualFold(entry.name, "db.import.csv.legacy_quote_escaping") {
-			return strings.EqualFold(dbmsConfigValue(entry), "true")
-		}
-	}
-	return true
-}
-
 func execLet(ctx *EvalCtx, rows []row, c LetClause) ([]row, error) {
 	out := make([]row, 0, len(rows))
 	for _, in := range rows {
