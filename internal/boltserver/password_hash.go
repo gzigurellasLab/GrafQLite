@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // ownPasswordVersion names the hash of new passwords. Users from Neo4j can
@@ -43,7 +45,8 @@ var encryptedPasswordRE = regexp.MustCompile(`^(\d|gql2),((?:[0-9A-Fa-f]{2})+),(
 func encryptedPassword(text string) (*passwordValue, error) {
 	parts := encryptedPasswordRE.FindStringSubmatch(text)
 	if parts == nil {
-		return nil, argumentError("Incorrect format of encrypted password. Correct format is '<encryption-version>,<hash>,<salt>'.")
+		return nil, describedArgumentError(gqlstatus.New("42001").Because("22N04", "*", "password format", "''<encryption-version>,<hash>,<salt>''"),
+			"Incorrect format of encrypted password. Correct format is '<encryption-version>,<hash>,<salt>'.")
 	}
 	password := &passwordValue{version: parts[1], hash: strings.ToLower(parts[2]), salt: strings.ToLower(parts[3])}
 	switch password.version {

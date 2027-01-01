@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // userCommandRequirements returns the privileges that a command on users needs.
@@ -96,7 +97,7 @@ func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Param
 			return nil, err
 		}
 		if id == "" {
-			return nil, argumentError("Invalid input. ID is not allowed to be an empty string.")
+			return nil, describedArgumentError(gqlstatus.New("22NB6", "ID"), "Invalid input. ID is not allowed to be an empty string.")
 		}
 		change.auth = append(change.auth, UserAuthProvider{Name: clause.Provider, ID: id})
 	}
@@ -194,7 +195,7 @@ func (c *userChange) applyTo(name string, user *User, providers []UserAuthProvid
 			return err
 		}
 		if !isNew && c.password.hash == "" && verifyPassword(*user, c.password.text) {
-			return argumentError("Failed to alter the specified user '%s': Old password and new password cannot be the same.", name)
+			return describedArgumentError(samePassword(name), "Failed to alter the specified user '%s': Old password and new password cannot be the same.", name)
 		}
 		c.password.setOn(user)
 		providers = upsertUserAuthProvider(providers, UserAuthProvider{Name: "native"})
@@ -211,7 +212,7 @@ func (c *userChange) applyTo(name string, user *User, providers []UserAuthProvid
 		providers = upsertUserAuthProvider(providers, provider)
 	}
 	if len(providers) == 0 {
-		return argumentError("Failed to alter the specified user '%s': User has no auth provider. Add at least one auth provider for the user or consider suspending them.", name)
+		return describedArgumentError(gqlstatus.New("42N96"), "Failed to alter the specified user '%s': User has no auth provider. Add at least one auth provider for the user or consider suspending them.", name)
 	}
 	if !containsAuthProvider(providers, "native") {
 		user.Password, user.PasswordVersion, user.PasswordHash, user.PasswordSalt = "", "", "", ""
@@ -251,15 +252,15 @@ func (s *Server) changeUsers(requester *connState, command *cypher.UserCommand, 
 	switch command.Verb {
 	case "DROP":
 		if isOwnUser(requester, name) {
-			return nil, argumentError("Failed to delete the specified user '%s': Deleting yourself is not allowed.", name)
+			return nil, describedArgumentError(gqlstatus.New("42N99"), "Failed to delete the specified user '%s': Deleting yourself is not allowed.", name)
 		}
-		return s.dropUser(name, command.Conditional)
+		return s.dropUser(name, command.Names[0], command.Conditional)
 	case "RENAME":
 		newName, err := command.NewName.Value(params)
 		if err != nil {
 			return nil, err
 		}
-		return s.renameUser(name, newName, command.Conditional)
+		return s.renameUser(name, command.Names[0], newName, command.Conditional)
 	}
 	change, err := s.readUserChange(command, params)
 	if err != nil {
@@ -267,12 +268,12 @@ func (s *Server) changeUsers(requester *connState, command *cypher.UserCommand, 
 	}
 	if command.Verb == "CREATE" {
 		if command.Replace && isOwnUser(requester, name) {
-			return nil, argumentError("Failed to replace the specified user '%s': Deleting yourself is not allowed.", name)
+			return nil, describedArgumentError(gqlstatus.New("42N99"), "Failed to replace the specified user '%s': Deleting yourself is not allowed.", name)
 		}
 		return s.createUser(name, change)
 	}
 	if command.Suspended != nil && isOwnUser(requester, name) {
-		return nil, argumentError("Failed to alter the specified user '%s': Changing your own activation status is not allowed.", name)
+		return nil, describedArgumentError(gqlstatus.New("42N98"), "Failed to alter the specified user '%s': Changing your own activation status is not allowed.", name)
 	}
 	return s.alterUsers(names, change)
 }
@@ -293,7 +294,7 @@ func (s *Server) createUser(name string, change *userChange) (*cypher.Result, er
 		return nil, err
 	}
 	if exists && !change.Replace {
-		return nil, argumentError("Failed to create the specified user '%s': User already exists.", name)
+		return nil, describedArgumentError(userExists(name), "Failed to create the specified user '%s': User already exists.", name)
 	}
 	user := User{}
 	if err := change.applyTo(name, &user, nil); err != nil {
@@ -314,7 +315,7 @@ func (s *Server) alterUsers(names []string, change *userChange) (*cypher.Result,
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
 	changed := map[string]User{}
-	for _, name := range names {
+	for index, name := range names {
 		user, exists := s.users[name]
 		if !exists {
 			if change.Conditional {
@@ -325,7 +326,7 @@ func (s *Server) alterUsers(names []string, change *userChange) (*cypher.Result,
 					return nil, err
 				}
 			}
-			return nil, argumentError("Failed to alter the specified user '%s': User does not exist.", name)
+			return nil, describedArgumentError(noSuchUser(name, change.Names[index]), "Failed to alter the specified user '%s': User does not exist.", name)
 		}
 		if err := change.applyTo(name, &user, authProvidersForUser(user)); err != nil {
 			return nil, err

@@ -23,8 +23,8 @@ func (s *Server) routingTable(cs *connState, context map[string]any, database st
 		database = cs.database
 	}
 	if s.authEnabled() && !s.databaseNameVisibleTo(cs, database) || !s.hasDatabase(cs, database) {
-		return 0, nil, &statementError{"Neo.ClientError.Database.DatabaseNotFound",
-			"Unable to get a routing table for database '" + database + "' because this database does not exist"}
+		return 0, nil, newStatementError("Neo.ClientError.Database.DatabaseNotFound",
+			"Unable to get a routing table for database '"+database+"' because this database does not exist")
 	}
 	if s.manager != nil && s.manager.IsStopped(database) {
 		return 0, nil, db.NewCommandError("Neo.TransientError.General.DatabaseUnavailable",
@@ -57,8 +57,8 @@ func routingAddress(cs *connState, context map[string]any) (string, error) {
 	}
 	address, _ := value.(string)
 	if address = strings.TrimSpace(address); address == "" {
-		return "", &statementError{"Neo.ClientError.Procedure.ProcedureCallFailed",
-			"An address key is included in the query string provided to the GetRoutingTableProcedure, but its value could not be parsed."}
+		return "", newStatementError("Neo.ClientError.Procedure.ProcedureCallFailed",
+			"An address key is included in the query string provided to the GetRoutingTableProcedure, but its value could not be parsed.")
 	}
 	if _, _, err := net.SplitHostPort(address); err != nil {
 		address = net.JoinHostPort(strings.Trim(address, "[]"), defaultBoltPort)

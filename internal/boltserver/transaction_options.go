@@ -10,8 +10,8 @@ import (
 func transactionOptions(options any) (timeout time.Duration, metadata map[string]any, err error) {
 	given, _ := options.(map[string]any)
 	wrong := func(field, expected string) error {
-		return &statementError{"Neo.ClientError.Request.Invalid",
-			`Illegal value for field "metadata": Illegal value for field "` + field + `": Expected ` + expected}
+		return newStatementError("Neo.ClientError.Request.Invalid",
+			`Illegal value for field "metadata": Illegal value for field "`+field+`": Expected `+expected)
 	}
 	metadata, ok := given["tx_metadata"].(map[string]any)
 	if !ok && given["tx_metadata"] != nil {
