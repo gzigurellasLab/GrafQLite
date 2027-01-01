@@ -44,6 +44,7 @@ var conditions = map[string]condition{
 	"22N28": {data, "overflow error", "The result of the operation '%s' has caused an overflow."},
 	"22G06": {data, "invalid date, time, or datetime function field value", ""},
 	"22N01": {data, "invalid type", "Expected the value %v to be of type %s, but was of type %s."},
+	"22N02": {data, "specified negative numeric value", "Expected '%s' to be a positive number but found %v instead."},
 	"22N03": {data, "specified numeric value out of range", "Expected '%s' to be of type %s and in the range %v to %v but found %v."},
 	"22ND3": {data, "wrong property for vector search with filters", "The property `%s` is not an additional property for vector search with filters on the vector index `%s`."},
 	"22N04": {data, "invalid input value", "Invalid input '%s' for %s. Expected %s."},
