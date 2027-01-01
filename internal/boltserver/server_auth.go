@@ -206,6 +206,14 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			}
 			restrictLocalAliasManagementInheritance(requirements, adminQuery, params, s.manager)
 			for _, req := range requirements {
+				if req.Action == "SHOW DATABASE" {
+					// Everybody sees some databases. Only DENY SHOW DATABASE
+					// itself forbids the command, as Neo4j has no such privilege.
+					if s.deniesItself(cs.roles, req.Action) {
+						return fmt.Errorf("administrative query requires privilege %s on %s", req.Action, req.Scope)
+					}
+					continue
+				}
 				database := strings.TrimSpace(cs.database)
 				if req.Element != "" && req.Element != "*" {
 					database = req.Element
@@ -220,9 +228,6 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 					globalGranted, globalDenied := s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "", dbmsRequirement)
 					granted = granted || globalGranted
 					denied = denied || globalDenied
-				}
-				if req.Action == "SHOW DATABASE" {
-					granted = true // its rows depend on other privileges, but it can be denied
 				}
 				if denied || !granted {
 					return fmt.Errorf("administrative query requires privilege %s on %s", req.Action, req.Scope)
@@ -594,7 +599,7 @@ func (s *Server) authorizeLoadCSVSource(cs *connState, source string) (cypher.Lo
 		}
 	}
 	if allDataDenied {
-		return cypher.LoadCSVAccess{}, fmt.Errorf("LOAD CSV source is denied by LOAD ON ALL DATA")
+		return cypher.LoadCSVAccess{}, fmt.Errorf("LOAD CSV requires privilege LOAD ON ALL DATA, which is denied")
 	}
 	if allDataGranted && len(cidrPrivileges) == 0 {
 		return cypher.LoadCSVAccess{}, nil
@@ -655,7 +660,7 @@ func (s *Server) authorizeLoadCSVSource(cs *connState, source string) (cypher.Lo
 		}
 	}
 	if denied || !granted {
-		return cypher.LoadCSVAccess{}, fmt.Errorf("LOAD CSV requires an applicable LOAD privilege for source %q", source)
+		return cypher.LoadCSVAccess{}, fmt.Errorf("LOAD CSV requires privilege LOAD ON ALL DATA or LOAD ON CIDR for %q", source)
 	}
 	if pinnedIP == "" && allDataGranted {
 		if !needCIDRMatch || len(addresses) == 0 {
@@ -692,6 +697,11 @@ func (s *Server) databaseNameVisibleTo(cs *connState, database string) bool {
 		granted, denied = s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, "",
 			privilegeRequirement{Scope: "DBMS", Action: action})
 		dbmsVisible = dbmsVisible || granted && !denied
+		if databaseManagementPrivilegeCanBeDBMSScoped(action) {
+			granted, denied = s.rolePrivilegeFlagsForUser(cs.roles, cs.principal, database,
+				privilegeRequirement{Scope: "DATABASE", Action: action})
+			dbmsVisible = dbmsVisible || granted && !denied
+		}
 	}
 	// Database-management privileges intentionally expose database metadata
 	// regardless of ACCESS grants or denies. They do not grant ACCESS itself;
@@ -1507,6 +1517,18 @@ func compositeReplacementDropRequirement(manager *db.Manager, databaseName strin
 	return privilegeRequirement{Scope: "DBMS", Action: action, Element: databaseName}
 }
 
+// deniesItself reports whether one of the roles has a DENY for this very
+// action, and not for one that includes it.
+func (s *Server) deniesItself(roles []string, action string) bool {
+	s.usersMu.RLock()
+	defer s.usersMu.RUnlock()
+	return slices.ContainsFunc(append(slices.Clone(roles), "public"), func(role string) bool {
+		return slices.ContainsFunc(s.rolePrivileges[roleKey(role)], func(privilege Privilege) bool {
+			return privilege.Effect == "DENY" && privilege.Action == action
+		})
+	})
+}
+
 func databaseManagementPrivilegeCanBeDBMSScoped(action string) bool {
 	switch strings.ToUpper(strings.TrimSpace(action)) {
 	case "ALTER DATABASE", "SET DATABASE ACCESS", "SET DATABASE DEFAULT LANGUAGE", "ALTER COMPOSITE DATABASE":
@@ -1782,6 +1804,9 @@ func privilegeActionCovers(granted, required string) bool {
 		return true
 	}
 	if granted == "DATABASE MANAGEMENT" && (required == "CREATE DATABASE" || required == "DROP DATABASE" || required == "ALTER DATABASE" || required == "SET DATABASE ACCESS" || required == "SET DATABASE DEFAULT LANGUAGE" || required == "ALTER COMPOSITE DATABASE" || required == "CREATE COMPOSITE DATABASE" || required == "DROP COMPOSITE DATABASE" || required == "SHOW DATABASE") {
+		return true
+	}
+	if granted == "ALTER DATABASE" && (required == "SET DATABASE ACCESS" || required == "SET DATABASE DEFAULT LANGUAGE") {
 		return true
 	}
 	if granted == "ALIAS MANAGEMENT" && (required == "CREATE ALIAS" || required == "ALTER ALIAS" || required == "DROP ALIAS" || required == "SHOW ALIAS") {
