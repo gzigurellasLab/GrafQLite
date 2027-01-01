@@ -94,6 +94,7 @@ var privilegeDescriptions = map[string]string{
 	"show servers":                  "Allows listing servers and their local topology metadata.",
 	"server management":             "Allows managing servers and database allocations in the local topology catalog.",
 	"show setting":                  "Allows viewing matching server configuration settings.",
+	"debug":                         "Allows using the Cypher Debugger.",
 	"write secrets":                 "enables the specified roles to write secrets to the secrets manager",
 	"execute admin procedures":      "Allows executing registered administrative procedures.",
 	"all graph privileges":          "Allows all graph data operations on the selected graph elements.",
@@ -287,7 +288,7 @@ func showSupportedPrivileges() *cypher.Result {
 	add("dbms", "", nil,
 		"ALIAS MANAGEMENT", "ALL DBMS PRIVILEGES", "ALTER ALIAS", "ALTER AUTH RULE", "ALTER DATABASE", "ALTER COMPOSITE DATABASE", "ALTER USER", "ASSIGN PRIVILEGE", "ASSIGN ROLE",
 		"AUTH RULE MANAGEMENT", "COMPOSITE DATABASE MANAGEMENT", "CREATE ALIAS", "CREATE AUTH RULE", "CREATE COMPOSITE DATABASE", "CREATE DATABASE", "CREATE ROLE", "CREATE USER",
-		"DATABASE MANAGEMENT", "DROP ALIAS", "DROP AUTH RULE", "DROP COMPOSITE DATABASE", "DROP DATABASE", "DROP ROLE", "DROP USER", "EXECUTE ADMIN PROCEDURES",
+		"DATABASE MANAGEMENT", "DEBUG", "DROP ALIAS", "DROP AUTH RULE", "DROP COMPOSITE DATABASE", "DROP DATABASE", "DROP ROLE", "DROP USER", "EXECUTE ADMIN PROCEDURES",
 		"PRIVILEGE MANAGEMENT", "REMOVE PRIVILEGE", "REMOVE ROLE", "RENAME ROLE", "RENAME USER", "ROLE MANAGEMENT", "SERVER MANAGEMENT",
 		"RENAME AUTH RULE", "SET AUTH", "SET DATABASE ACCESS", "SET DATABASE DEFAULT LANGUAGE", "SET HOME DATABASE", "SET PASSWORD", "SET USER STATUS", "SET USER METADATA", "SHOW ALIAS", "SHOW AUTH RULE", "SHOW PRIVILEGE", "SHOW ROLE",
 		"SHOW SERVERS", "SHOW USER", "SHOW USER CREDENTIALS", "SHOW USER METADATA", "USER MANAGEMENT", "USER METADATA MANAGEMENT")

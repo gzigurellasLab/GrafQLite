@@ -207,6 +207,9 @@ var privilegeTree = func() *privilegeWords {
 	add(true, "USER METADATA MANAGEMENT", "", dbmsScope, "")
 	add(true, "WRITE", "", graphScope, "")
 
+	// Neo4j 2026.12 has it. Its list of expected words is not known.
+	add(false, "DEBUG", "", dbmsScope, "")
+
 	// Ours.
 	add(false, "EXECUTE ADMIN PROCEDURE", "EXECUTE ADMIN PROCEDURES", dbmsScope, "")
 	add(false, "REMOVE PROPERTY", "", graphScope, "properties")
