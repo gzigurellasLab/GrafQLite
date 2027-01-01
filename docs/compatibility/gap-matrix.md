@@ -10704,9 +10704,9 @@ GrafQLite now returns the 5.x code; `date`, `time`, `localtime`, `datetime`, and
 to differ here; the declared 5.x versions take precedence. It was not rerun.
 
 `SHOW CURRENT USER` contract (2026-12-25): GrafQLite implements the Enterprise
-role and account-status catalog, so `roles` and `suspended` follow Enterprise:
-real values when the user holds `SHOW USER METADATA`, null otherwise
-(`TestShowCurrentUserRolesAndSuspendedRequireUserMetadataPrivilegeOverBolt`).
+role and account-status catalog, so `roles` and `suspended` follow the manual of
+Enterprise: everybody sees the own ones (`TestShowCurrentUserHasRolesOverBolt`).
+Only `tags` needs `SHOW USER METADATA`.
 Neo4j Community returns null for both columns, and for `suspended` in
 `SHOW USERS`. This is an intentional extension over Community. On a Community
 oracle, `differential_parity.py` excludes only `roles` and `suspended`, and
