@@ -1,0 +1,92 @@
+package db
+
+import (
+	"fmt"
+	"slices"
+)
+
+// Only the leader of the catalogs can use the functions of this file that
+// change something.
+
+func (m *Manager) changeTopology(change func(*topologyCatalog) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := cloneTopology(m.topology)
+	if err := change(&next); err != nil {
+		return err
+	}
+	return m.saveTopologyLocked(next)
+}
+
+// ClusterCatalogs returns which servers have the catalogs, or nil if that is
+// not known yet.
+func (m *Manager) ClusterCatalogs() *ClusterDatabase {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.topology.System == nil {
+		return nil
+	}
+	return m.topology.System.clone()
+}
+
+// ClusterServers returns the servers of the cluster.
+func (m *Manager) ClusterServers() []ManagedServer {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return cloneTopology(m.topology).Servers
+}
+
+// FoundCluster puts the first server into the catalogs of a new cluster.
+func (m *Manager) FoundCluster(id string, first ManagedServer) error {
+	return m.changeTopology(func(t *topologyCatalog) error {
+		if t.System != nil {
+			return fmt.Errorf("the cluster %s exists already", t.System.ID)
+		}
+		t.System = &ClusterDatabase{
+			ID: id, Members: []ClusterMember{{Number: 1, Server: first.ID, Primary: true}}, LastMember: 1, Formed: true,
+		}
+		t.Servers = []ManagedServer{first}
+		return nil
+	})
+}
+
+// JoinCluster gives a server a number among those with the catalogs. A server
+// that joins again has lost what it had, and gets a new number.
+func (m *Manager) JoinCluster(server ManagedServer, primary bool) (ClusterMember, error) {
+	var member ClusterMember
+	err := m.changeTopology(func(t *topologyCatalog) error {
+		if t.System == nil {
+			return fmt.Errorf("the cluster is not founded yet")
+		}
+		if index := findManagedServer(*t, server.ID); index < 0 {
+			t.Servers = append(t.Servers, server)
+		} else {
+			t.Servers[index].setAddresses(server)
+		}
+		t.System.Members = slices.DeleteFunc(t.System.Members, func(m ClusterMember) bool { return m.Server == server.ID })
+		member = t.System.add(server.ID, primary)
+		return nil
+	})
+	return member, err
+}
+
+// MoveServer notes the new addresses of a server.
+func (m *Manager) MoveServer(server ManagedServer) error {
+	return m.changeTopology(func(t *topologyCatalog) error {
+		if index := findManagedServer(*t, server.ID); index >= 0 {
+			t.Servers[index].setAddresses(server)
+		}
+		return nil
+	})
+}
+
+func (s *ManagedServer) setAddresses(from ManagedServer) {
+	s.Address, s.ClusterAddress, s.RaftAddress = from.Address, from.ClusterAddress, from.RaftAddress
+}
+
+func (d *ClusterDatabase) add(server string, primary bool) ClusterMember {
+	d.LastMember++
+	member := ClusterMember{Number: d.LastMember, Server: server, Primary: primary}
+	d.Members = append(d.Members, member)
+	return member
+}
