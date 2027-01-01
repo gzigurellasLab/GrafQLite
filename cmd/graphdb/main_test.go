@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -347,13 +348,15 @@ func TestParseServeOptions(t *testing.T) {
 	t.Setenv("GQL_BOLT_USERNAME", "someone")
 	t.Setenv("GQL_BOLT_PASSWORD", "secret")
 	defaults := serveOptions{port: "7687", listen: "127.0.0.1", user: "someone", password: "secret", webPort: "8080", webListen: "127.0.0.1"}
-	if options, err := parseServeOptions(nil); err != nil || options != defaults {
+	if options, err := parseServeOptions(nil); err != nil || !reflect.DeepEqual(options, defaults) {
 		t.Errorf("defaults = %+v, %v", options, err)
 	}
 	options, err := parseServeOptions([]string{
 		"-p", "9999", "--listen", "::1", "--user", "a", "--password", "b", "--reader-user", "c", "--reader-password", "d",
-		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2", "--import-dir", "i", "--default-language", "25"})
-	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2", "i", "25"}); err != nil || options != want {
+		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2", "--import-dir", "i", "--default-language", "25",
+		"--setting", "db.transaction.timeout=1s", "--setting", "db.checkpoint=PERIODIC"})
+	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2", "i", "25",
+		[]string{"db.transaction.timeout=1s", "db.checkpoint=PERIODIC"}}); err != nil || !reflect.DeepEqual(options, want) {
 		t.Errorf("options = %+v, %v, want %+v", options, err, want)
 	}
 	if options, err := parseServeOptions([]string{"--web", "--port", "1"}); err != nil || !options.web || options.port != "1" {
@@ -366,6 +369,7 @@ func TestParseServeOptions(t *testing.T) {
 		{[]string{"--unknown"}, `unknown flag "--unknown"`},
 		{[]string{"--port"}, "missing value for --port"},
 		{[]string{"--web-port"}, "missing value for --web-port"},
+		{[]string{"--setting"}, "missing value for --setting"},
 		{[]string{"--port", "70000"}, `--port must be an integer between 0 and 65535, got "70000"`},
 		{[]string{"--web-port", "x"}, `--web-port must be an integer between 0 and 65535, got "x"`},
 		{[]string{"--default-language", "4"}, `--default-language must be 5 or 25, got "4"`},

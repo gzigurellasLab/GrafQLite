@@ -136,12 +136,12 @@ const usageText = `usage:
 	                    [--writer-user USER --writer-password PASS]
 	                    [--tls-cert FILE --tls-key FILE] [--web]
 	                    [--web-listen ADDR --web-port N] [--import-dir DIR]
-	                    [--default-language 5|25]
+	                    [--default-language 5|25] [--setting NAME=VALUE]...
 	gql serve-root <directory> [--listen ADDR] [--port N | -p N] [--user USER --password PASS]
 	                         [--reader-user USER --reader-password PASS]
 	                         [--writer-user USER --writer-password PASS]
 	                         [--tls-cert FILE --tls-key FILE] [--import-dir DIR]
-	                         [--default-language 5|25]
+	                         [--default-language 5|25] [--setting NAME=VALUE]...
 	gql version
 `
 

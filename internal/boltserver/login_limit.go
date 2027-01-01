@@ -4,11 +4,8 @@ import (
 	"errors"
 	"sync"
 	"time"
-)
 
-const (
-	maxFailedLogins = 3
-	loginLockTime   = 5 * time.Second
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 var (
@@ -16,8 +13,8 @@ var (
 	errTooManyLogins    = errors.New("The client has provided incorrect authentication details too many times in a row.")
 )
 
-// loginLimit refuses the logins of a user for loginLockTime after
-// maxFailedLogins wrong passwords in a row. After that time, one more wrong
+// loginLimit refuses the logins of a user for a time after too many wrong
+// passwords in a row, see cypher.LoginLimit. After that time, one more wrong
 // password is enough. The zero value is ready.
 type loginLimit struct {
 	mu     sync.Mutex
@@ -60,8 +57,9 @@ func (l *loginLimit) locked(user string) bool {
 }
 
 func (l *loginLimit) lockedLocked(user string) bool {
+	failures, lock := cypher.LoginLimit()
 	failed := l.failed[user]
-	return failed.count >= maxFailedLogins && l.time().Before(failed.last.Add(loginLockTime))
+	return failures > 0 && failed.count >= failures && l.time().Before(failed.last.Add(lock))
 }
 
 func (l *loginLimit) time() time.Time {
