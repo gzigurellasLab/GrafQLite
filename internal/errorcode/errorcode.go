@@ -160,10 +160,6 @@ func Of(err error) string {
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "multiple path patterns cannot be used in the same clause with a selective path selector"):
 		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "repeatable elements requires every quantified pattern to have an upper bound"):
-		return "Neo.ClientError.Statement.SyntaxError"
-	case strings.Contains(msg, "explicit path modes cannot be used with variable-length relationships"):
-		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "vector search index name cannot be a parameter"):
 		return "Neo.ClientError.Statement.SyntaxError"
 	case strings.Contains(msg, "invalid search vector where predicate combination"):

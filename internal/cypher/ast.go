@@ -510,6 +510,7 @@ type Pattern struct {
 	PathMode string // ACYCLIC, TRAIL, or WALK
 	at       sourceOffset
 	modeAt   sourceOffset // of PathMode
+	nodeAt   sourceOffset // of the first node, after the name of the path and the selector
 	// PathSelector restricts the paths returned for each start/end node pair.
 	// Supported values are ANY, ANY_SHORTEST, SHORTEST, ALL_SHORTEST, and
 	// SHORTEST_GROUPS; PathSelectorCount carries the optional numeric argument.
@@ -576,6 +577,7 @@ type RelElem struct {
 	MaxHops         int // -1 = unbound (only valid with MinHops set)
 	VarLength       bool
 	LegacyVarLength bool // bracket-star syntax such as [r*1..3], unlike modern suffix quantifiers
+	at              sourceOffset
 }
 
 func (NodeElem) isElem() {}

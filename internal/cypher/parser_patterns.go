@@ -208,6 +208,8 @@ func (p *parser) parsePattern() (Pattern, error) {
 		inner.Where = where
 		return p.parseFollowingQuantifiedPathPatterns(inner)
 	}
+	at, nodeAt := pat.at, p.sourceOffset(p.pos)
+	pat.nodeAt = nodeAt
 	if p.at(tLParen) && p.peekN(1).kind == tLParen {
 		start := p.pos
 		quantified, err := p.parseQuantifiedPattern(pat.PathVar)
@@ -219,6 +221,7 @@ func (p *parser) parsePattern() (Pattern, error) {
 			return quantified, err
 		}
 		pat, err = p.parseFollowingQuantifiedPathPatterns(quantified)
+		pat.at, pat.nodeAt = at, nodeAt
 		if err == nil && !hasOneNode(pat) {
 			pat.mayBeEmpty = errorAt(p.sourceOffset(start), "42N64", nil,
 				"A top-level path pattern in a `MATCH` clause must be written such that it always evaluates to at least one node pattern.\n"+
@@ -989,6 +992,7 @@ func (p *parser) parseRelPattern() (RelElem, error) {
 	if err != nil {
 		return e, err
 	}
+	e.at = p.sourceOffset(first)
 	arrow := p.pos
 	e, err = p.parseRelationshipQuantifier(e)
 	if err == nil {
