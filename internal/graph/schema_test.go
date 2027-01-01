@@ -52,14 +52,8 @@ func TestIndexCatalogRoundTripAndIsolation(t *testing.T) {
 		Similarity: "cosine", QuantizationEnabled: &quantized, HNSWM: 16,
 	})
 	vector, ok := catalog.Vector("embeddings")
-	if !ok || vector.Dimensions != 3 || vector.QuantizationEnabled == nil || !*vector.QuantizationEnabled {
+	if !ok || vector.Dimensions != 3 || vector.HNSWM != 16 || vector.QuantizationEnabled == nil || !*vector.QuantizationEnabled {
 		t.Fatalf("vector lookup = %#v, %v", vector, ok)
-	}
-	if found, ok := catalog.FindVector("Doc", "embedding"); !ok || found.HNSWM != 16 {
-		t.Fatalf("vector schema lookup = %#v, %v", found, ok)
-	}
-	if _, ok := catalog.FindVector("Other", "embedding"); ok {
-		t.Fatal("vector schema lookup matched an unrelated label")
 	}
 	if !catalog.DeleteVector("embeddings") || catalog.DeleteVector("embeddings") {
 		t.Fatal("vector delete idempotence mismatch")

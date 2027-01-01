@@ -37,39 +37,6 @@ func TestVectorAndLimitHelpers(t *testing.T) {
 			t.Fatalf("vectorDistance(%T, %T) should fail", pair[0], pair[1])
 		}
 	}
-
-	for _, test := range []struct {
-		expr Expr
-		want int
-		ok   bool
-	}{
-		{LitExpr{Val: int64(3)}, 3, true},
-		{LitExpr{Val: int(-2)}, -2, false},
-		{LitExpr{Val: float64(3)}, 3, true},
-		{LitExpr{Val: 3.5}, 3, false},
-		{LitExpr{Val: "3"}, 0, false},
-		{VarExpr{Name: "n"}, 0, false},
-	} {
-		got, ok := evalConstInt(test.expr)
-		if got != test.want || ok != test.ok {
-			t.Errorf("evalConstInt(%#v) = %d, %v; want %d, %v", test.expr, got, ok, test.want, test.ok)
-		}
-	}
-}
-
-func TestPatternAnchoringHelper(t *testing.T) {
-	if patternAnchoredAt(Pattern{}, "n") {
-		t.Fatal("empty pattern cannot be anchored")
-	}
-	if patternAnchoredAt(Pattern{Elements: []PatternElem{RelElem{}}}, "n") {
-		t.Fatal("relationship cannot anchor a node seek")
-	}
-	if patternAnchoredAt(Pattern{Elements: []PatternElem{NodeElem{Var: "other"}}}, "n") {
-		t.Fatal("different variable cannot anchor the seek")
-	}
-	if !patternAnchoredAt(Pattern{Elements: []PatternElem{NodeElem{Var: "n"}}}, "n") {
-		t.Fatal("matching node variable should anchor the seek")
-	}
 }
 
 func TestTemporalAccessorsAndDigitHelper(t *testing.T) {

@@ -123,21 +123,9 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 		logQuery(time.Since(qStart), nrows, qErr)
 	}()
 
-	vsPlan, vsOK := detectVectorSeek(clauses)
-	vsUsed := false
-	vsFiltered := false
-	if vsOK {
-		for _, clause := range clauses {
-			if where, ok := clause.(WhereClause); ok && where.Expr != nil {
-				vsFiltered = true
-				break
-			}
-		}
-	}
-
 	done := 0
 	for clauseIndex, clause := range clauses {
-		if !profileEnabled && !vsOK && (clauseIndex == 0 || makesRows(clause)) && clauseIndex >= done {
+		if !profileEnabled && (clauseIndex == 0 || makesRows(clause)) && clauseIndex >= done {
 			found, count, columns, err := firstRows(g, ctx, clauses[clauseIndex:], rows, needed, p)
 			if ctx.moreRows != nil {
 				defer ctx.moreRows.close()
@@ -251,7 +239,7 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 			if ctx.boundedTargetLabelScanAfterLimit {
 				matchParams[boundedTargetLabelScanAfterLimitParam] = true
 			}
-			rows, err, vsUsed = executeMatchStage(g, rows, c, matchParams, vsPlan, vsOK, vsUsed, vsFiltered)
+			rows, err = execMatch(g, rows, c, matchParams)
 			if err == nil {
 				for _, pattern := range c.Patterns {
 					for elementIndex := 1; elementIndex+1 < len(pattern.Elements); elementIndex += 2 {
@@ -501,16 +489,4 @@ func matchHasRepeatedSelfLoopVariable(match MatchClause) bool {
 		}
 	}
 	return false
-}
-
-func executeMatchStage(g *graph.Graph, rows []row, clause MatchClause, p Params, plan vectorSeekPlan, planOK, used, filtered bool) ([]row, error, bool) {
-	if planOK && !used && len(clause.Patterns) == 1 && patternAnchoredAt(clause.Patterns[0], plan.NodeVar) {
-		used = true
-		if clause.Where == nil && !filtered {
-			matched, err := vectorSeekCandidates(g, p, plan)
-			return matched, err, used
-		}
-	}
-	matched, err := execMatch(g, rows, clause, p)
-	return matched, err, used
 }

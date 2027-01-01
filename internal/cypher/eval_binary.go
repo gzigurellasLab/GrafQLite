@@ -63,6 +63,9 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 	case "||":
 		return arith(b.Op, l, rv)
 	case "<->":
+		if l == nil || rv == nil {
+			return nil, nil
+		}
 		d, derr := vectorDistance(l, rv)
 		if derr != nil {
 			return nil, derr
