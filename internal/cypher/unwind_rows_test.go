@@ -22,6 +22,9 @@ func TestUnwindKeepsOnlySomeRows(t *testing.T) {
 		"UNWIND range(1, 1000) AS a MATCH (n:A) UNWIND range(1, 100) AS b RETURN count(*)":                    int64(1000000),
 		"MATCH (n:A) WITH count(*) AS c UNWIND range(1, 1000) AS a UNWIND range(1, 1000) AS b RETURN sum(c)":  int64(10000000),
 		"UNWIND range(1, 1000) AS a CALL (a) { UNWIND range(1, 1000) AS b RETURN sum(b) AS s } RETURN sum(s)": int64(500500000),
+		"UNWIND range(1, 1000000) AS a RETURN a, a % 7 AS b ORDER BY b DESC, a DESC SKIP 1 LIMIT 2":           int64(999991),
+		"UNWIND range(1, 1000000) AS a WITH a ORDER BY a DESC LIMIT 5 RETURN sum(a)":                          int64(4999990),
+		"MATCH (n:A) UNWIND range(1, 100000) AS a RETURN * ORDER BY a, n.k LIMIT 1":                           int64(1),
 	} {
 		runtime.GC()
 		var before runtime.MemStats

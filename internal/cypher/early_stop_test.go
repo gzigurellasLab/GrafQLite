@@ -64,6 +64,31 @@ func TestLimitsThatNeedAllMatches(t *testing.T) {
 	}
 }
 
+// The first rows in an order are the same with and without a limit, also where
+// the order leaves several rows equal.
+func TestFirstRowsOfOrder(t *testing.T) {
+	random := rand.New(rand.NewPCG(3, 5))
+	g := graph.New()
+	pick := func(texts ...string) string { return texts[random.IntN(len(texts))] }
+	for range 150 {
+		query := pick("UNWIND range(1, 9000) AS a", "UNWIND range(1, 90) AS b UNWIND range(1, 100) AS a", "UNWIND range(0, 8999) AS i WITH i * 7919 % 9001 AS a") +
+			pick("", " WITH a, a % 5 AS b", " WITH a WHERE a % 3 > 0") + pick(" RETURN *", " RETURN a, a % 13 AS c", " WITH a, a % 11 AS c RETURN *") +
+			" ORDER BY " + pick("a % 7", "a % 7 DESC", "a % 2, a % 3 DESC", "a", "a DESC", "null")
+		skip, limit := random.IntN(5), random.IntN([]int{3, 300, 7000}[random.IntN(3)])
+		all := run(t, g, query).Rows
+		limited := run(t, g, fmt.Sprintf("%s SKIP %d LIMIT %d", query, skip, limit)).Rows
+		if got, want := fmt.Sprint(limited), fmt.Sprint(all[min(skip, len(all)):min(skip+limit, len(all))]); got != want {
+			t.Fatalf("%s SKIP %d LIMIT %d returns %.200s, want %.200s", query, skip, limit, got, want)
+		}
+	}
+	// These values would change if they were made twice.
+	for range 5 {
+		if got := run(t, g, "UNWIND range(1, 100000) AS a WITH rand() AS r ORDER BY r LIMIT 1 RETURN r < 0.01").Rows[0][0]; got != true {
+			t.Fatal("the smallest of 100,000 random numbers is large")
+		}
+	}
+}
+
 // A limit returns rows that the query without it returns, and as many as it can.
 func TestLimitsReturnSomeOfAllRows(t *testing.T) {
 	random := rand.New(rand.NewPCG(7, 9))

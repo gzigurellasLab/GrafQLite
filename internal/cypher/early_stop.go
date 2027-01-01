@@ -3,6 +3,7 @@ package cypher
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -55,7 +56,8 @@ func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, need
 	}
 	enough := enoughRows(ctx, clauses[count:], input, needed)
 	grouped := enough == nil && count < len(clauses) && groupsItsRows(clauses[count])
-	if enough == nil && !grouped {
+	ordered := firstInOrder(ctx, clauses[count:], input)
+	if enough == nil && !grouped && ordered == nil {
 		return nil, 0, nil, nil
 	}
 	blocks := newRowBlocks(g, ctx, clauses[:count], input, p)
@@ -70,6 +72,14 @@ func firstRows(g *graph.Graph, ctx *EvalCtx, clauses []Clause, input []row, need
 		return rows, count, columns, err
 	}
 	defer blocks.close()
+	if ordered != nil {
+		rows, err := ordered.of(ctx, blocks)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		columns, err := blocks.columns()
+		return rows, count, columns, err
+	}
 	var rows []row
 	for size := 1; ; size = min(2*size, largestBatch) {
 		if done, err := enough(rows); done || err != nil {
@@ -362,6 +372,90 @@ func enoughRows(ctx *EvalCtx, clauses []Clause, input []row, needed int) func([]
 		distinct, err := projectRows(ctx, rows, projection)
 		return len(distinct) >= needed, err
 	}
+}
+
+// orderedRows picks the rows that ORDER BY with a LIMIT needs.
+type orderedRows struct {
+	projection Projection // returns them
+	needed     int
+}
+
+// firstInOrder returns nil if the first clause needs all rows or can return
+// other values for the same row.
+func firstInOrder(ctx *EvalCtx, clauses []Clause, input []row) *orderedRows {
+	if len(clauses) == 0 {
+		return nil
+	}
+	var projection Projection
+	switch clause := clauses[0].(type) {
+	case ReturnClause:
+		projection = clause.Projection
+	case WithClause:
+		projection = clause.Projection
+	default:
+		return nil
+	}
+	if projection.Order == nil || projection.Limit == nil || projection.Distinct || groupsRows(projection) {
+		return nil
+	}
+	for _, expression := range append(projection.expressions(), projection.Order.expressions()...) {
+		if !givesSameValue(expression) {
+			return nil
+		}
+	}
+	needed := 0
+	for _, bound := range []Expr{projection.Skip, projection.Limit} {
+		if bound == nil {
+			continue
+		}
+		rows, err := evalBound(ctx, input, bound)
+		if err != nil || rows > 1e9 || !givesSameValue(bound) {
+			return nil
+		}
+		needed += rows
+	}
+	projection.Skip, projection.Where, projection.Limit = nil, nil, LitExpr{Val: int64(needed)}
+	return &orderedRows{projection, needed}
+}
+
+// of returns the needed rows of the blocks. Rows that are equal in the order
+// keep theirs, because the projection sorts them so.
+func (o *orderedRows) of(ctx *EvalCtx, blocks *rowBlocks) ([]row, error) {
+	var rows []row
+	for {
+		found, err := blocks.block()
+		if err != nil || len(found) == 0 {
+			return rows, err
+		}
+		if rows = append(rows, found...); len(rows) < 2*o.needed+largestBatch {
+			continue
+		}
+		_, first, err := projectCore(ctx, rows, o.projection)
+		if err != nil {
+			return nil, err
+		}
+		rows = make([]row, len(first))
+		for i, kept := range first {
+			rows[i] = kept.src
+		}
+	}
+}
+
+// givesSameValue tells whether an expression has the same value each time that
+// it is evaluated for a row.
+func givesSameValue(expression Expr) bool {
+	same := true
+	walk(expression, func(e Expr) bool {
+		switch e := e.(type) {
+		case SubqueryExpr, PatternCompExpr: // can take long, too
+			same = false
+		case CallExpr:
+			_, custom := lookupUserFunction(e.Name)
+			same = same && !custom && e.Name != "rand" && e.Name != "randomuuid" && !strings.HasSuffix(e.Name, ".realtime")
+		}
+		return same
+	})
+	return same
 }
 
 // startElements gives the elements where the scan of a match starts as input
