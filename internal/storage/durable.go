@@ -35,10 +35,6 @@ type DurableStore struct {
 	// so a reader always observes a consistent pair — never a newer LSN with an older graph
 	// (that skew was what let concurrent writers re-allocate a just-created ID and lose updates).
 
-	evMu                    sync.Mutex        // guards version maps during the serialized writer step
-	entityVersion           map[uint64]uint64 // per-entity last-modifying commit LSN, for bookkeeping
-	entityStructuralVersion map[uint64]uint64 // last create/delete/label/relationship/vector mutation; property writes rebase over one another
-
 	newGraph func() *graph.Graph // factory for empty/recovered graphs; defaults to the in-memory engine
 	mu       sync.Mutex          // serializes WAL writes, checkpointing, and close
 	closed   bool
@@ -125,14 +121,12 @@ func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine fu
 	}
 	walDir := filepath.Join(dir, "wal")
 	ds := &DurableStore{
-		dir:                     dir,
-		snapPath:                filepath.Join(dir, "snapshot.bin"),
-		walDir:                  walDir,
-		entityVersion:           map[uint64]uint64{},
-		entityStructuralVersion: map[uint64]uint64{},
-		newGraph:                defaultNewGraph(newEngine),
-		limits:                  limits,
-		lock:                    lock,
+		dir:      dir,
+		snapPath: filepath.Join(dir, "snapshot.bin"),
+		walDir:   walDir,
+		newGraph: defaultNewGraph(newEngine),
+		limits:   limits,
+		lock:     lock,
 	}
 	opened := false
 	defer func() {
@@ -160,12 +154,6 @@ func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine fu
 		}
 		if err := ApplyMutations(g, ms); err != nil {
 			return nil, fmt.Errorf("storage: replay frame %d: %w", fr.LSN, err)
-		}
-		for id := range mutationWriteSet(ms) {
-			ds.entityVersion[id] = fr.LSN // record which commit last touched each entity
-		}
-		for id := range mutationStructuralSet(ms) {
-			ds.entityStructuralVersion[id] = fr.LSN
 		}
 		recLSN = fr.LSN
 		if afterFrame != nil {
@@ -250,6 +238,24 @@ func (ds *DurableStore) Commit(ms []Mutation) error {
 	}
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
+	return ds.commitLocked(ms)
+}
+
+// CommitTx is Commit for changes to the version base. It returns ErrConflict if
+// that is not the current version.
+func (ds *DurableStore) CommitTx(base uint64, delta []Mutation) error {
+	if len(delta) == 0 {
+		return nil
+	}
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if base != ds.LSN() {
+		return ErrConflict
+	}
+	return ds.commitLocked(delta)
+}
+
+func (ds *DurableStore) commitLocked(ms []Mutation) error {
 	if ds.closed {
 		return errors.New("storage: store is closed")
 	}
@@ -269,18 +275,12 @@ func (ds *DurableStore) Commit(ms []Mutation) error {
 	if ds.testAfterWAL != nil {
 		ds.testAfterWAL()
 	}
-	for id := range mutationWriteSet(ms) {
-		ds.entityVersion[id] = n
-	}
-	for id := range mutationStructuralSet(ms) {
-		ds.entityStructuralVersion[id] = n
-	}
 	ds.snap.Store(&commitState{lsn: n, g: next}) // publish (LSN, graph) as one atomic value
 	return nil
 }
 
-// ErrConflict reports that a transaction cannot commit because a concurrent commit modified an entity in its
-// write set after the transaction's snapshot was taken. The caller may retry against a fresh snapshot.
+// ErrConflict reports that a transaction cannot commit because of another
+// commit after its version was read.
 var ErrConflict = errors.New("storage: write conflict with a concurrent commit")
 
 // ErrStale is an ErrConflict of a write that has its locks now. The caller runs
@@ -293,7 +293,6 @@ func Rebase(current, before, after *graph.Graph) (*graph.Graph, error) {
 	delta := DiffGraphs(before, after)
 	for i := range delta {
 		m := &delta[i]
-		m.Additive, m.Delta = false, nil
 		if m.Op == opCreateNode && current.Node(m.ID) != nil || m.Op == opCreateRel && current.Rel(m.ID) != nil {
 			return nil, ErrConflict // an engine that does not reserve IDs
 		}
@@ -304,287 +303,6 @@ func Rebase(current, before, after *graph.Graph) (*graph.Graph, error) {
 		return nil, err
 	}
 	return rebased, nil
-}
-
-// CommitTx optimistically commits delta (the changes a writer computed on base) as multi-writer ACID. Writers
-// execute their queries concurrently; only this final step is serialized, so it validates that no concurrent
-// commit touched any entity in the write set after base, rebases the delta onto the latest committed version
-// (merging disjoint concurrent writes), appends one WAL frame, updates per-entity versions, and publishes. On a
-// conflict it returns ErrConflict without publishing or logging.
-func (ds *DurableStore) CommitTx(base uint64, delta []Mutation) error {
-	if len(delta) == 0 {
-		return nil
-	}
-	writeSet := mutationWriteSet(delta)
-	conflictSet := mutationConflictSet(delta)
-
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	if ds.closed {
-		return errors.New("storage: store is closed")
-	}
-	ds.evMu.Lock()
-	defer ds.evMu.Unlock() // serialize only the commit decision; query execution happens outside this lock
-
-	cur := ds.LSN()
-	current := ds.Graph()
-	// Neo4j treats a property write that raced with a delete as a successful
-	// no-op: the row-lock winner removes the entity, and the losing write does
-	// not resurrect it or surface a client-visible conflict.  Keep structural
-	// conflicts strict for every other mutation, but discard only property
-	// mutations whose target disappeared in a later commit.
-	drop := staleDeletedPropertyMutations(current, base, delta, ds.entityStructuralVersion)
-	for id := range conflictSet {
-		if v, ok := ds.entityStructuralVersion[id]; ok && v > base {
-			if drop[id] {
-				continue
-			}
-			return ErrConflict // a concurrent structural commit touched this entity after our snapshot
-		}
-	}
-	if len(drop) > 0 {
-		filtered := make([]Mutation, 0, len(delta))
-		for _, m := range delta {
-			if drop[m.ID] && (m.Op == opSetProp || m.Op == opRemoveProp) {
-				continue
-			}
-			filtered = append(filtered, m)
-		}
-		delta = filtered
-		if len(delta) == 0 {
-			return nil
-		}
-	}
-	// Rebase onto the latest committed version so disjoint concurrent commits are preserved.
-	next := graph.Clone(ds.Graph())
-	delta = rebaseCreatedIDs(next, delta)
-	writeSet = mutationWriteSet(delta)
-	structuralSet := mutationStructuralSet(delta)
-	if err := ApplyMutations(next, delta); err != nil {
-		return fmt.Errorf("storage: apply transaction on base %d: %w", base, err)
-	}
-
-	n := cur + 1
-	logDelta := make([]Mutation, len(delta))
-	copy(logDelta, delta)
-	for i := range logDelta {
-		if logDelta[i].Additive {
-			if logDelta[i].Entity == entityNode {
-				if n := next.Node(logDelta[i].ID); n != nil {
-					logDelta[i].Value = n.Props[logDelta[i].Key]
-				}
-			} else if r := next.Rel(logDelta[i].ID); r != nil {
-				logDelta[i].Value = r.Props[logDelta[i].Key]
-			}
-		}
-		logDelta[i].Additive = false
-		logDelta[i].Delta = nil
-	}
-	payload := MarshalMutations(logDelta)
-	if int64(len(payload)) > ds.limits.MaxMutationPayloadBytes {
-		return fmt.Errorf("storage: transaction payload is %d bytes; maximum is %d", len(payload), ds.limits.MaxMutationPayloadBytes)
-	}
-	if err := ds.log.Append(n, payload); err != nil { // durability point (fsynced)
-		return fmt.Errorf("storage: log commit %d: %w", n, err)
-	}
-	if ds.testAfterWAL != nil {
-		ds.testAfterWAL()
-	}
-	next.Publish()
-	for id := range writeSet {
-		ds.entityVersion[id] = n
-	}
-	for id := range structuralSet {
-		ds.entityStructuralVersion[id] = n
-	}
-	ds.snap.Store(&commitState{lsn: n, g: next}) // publish (LSN, graph) as ONE atomic value — no skew window for readers
-	return nil
-}
-
-// staleDeletedPropertyMutations identifies property-only writes whose entity
-// was structurally deleted after base.  A transaction that also changes the
-// entity structurally must remain a conflict: silently dropping part of that
-// transaction would change its atomic meaning.
-func staleDeletedPropertyMutations(current *graph.Graph, base uint64, delta []Mutation, structural map[uint64]uint64) map[uint64]bool {
-	propertyOnly := make(map[uint64]bool)
-	for _, m := range delta {
-		if m.Op != opSetProp && m.Op != opRemoveProp {
-			continue
-		}
-		idExists := (m.Entity == entityNode && current.Node(m.ID) != nil) ||
-			(m.Entity == entityRel && current.Rel(m.ID) != nil)
-		if !idExists {
-			if version, ok := structural[m.ID]; ok && version > base {
-				propertyOnly[m.ID] = true
-			}
-		}
-	}
-	if len(propertyOnly) == 0 {
-		return nil
-	}
-	for _, m := range delta {
-		for id := range propertyOnly {
-			if mutationTouchesEntity(m, id) && m.Op != opSetProp && m.Op != opRemoveProp {
-				delete(propertyOnly, id)
-			}
-		}
-	}
-	return propertyOnly
-}
-
-func mutationTouchesEntity(m Mutation, id uint64) bool {
-	switch m.Op {
-	case opCreateRel:
-		return m.ID == id || m.Start == id || m.End == id
-	case opSetProp, opRemoveProp:
-		return m.ID == id
-	default:
-		return m.ID == id
-	}
-}
-
-// mutationWriteSet returns every entity (node or relationship) ID that any mutation in ms touches.
-func mutationWriteSet(ms []Mutation) map[uint64]struct{} {
-	set := make(map[uint64]struct{}, len(ms))
-	for _, m := range ms {
-		switch m.Op {
-		case opCreateNode, opDeleteNode, opSetProp, opRemoveProp, opAddLabel, opRemoveLabel, opSetVector, opDeleteVector:
-			set[m.ID] = struct{}{}
-		case opCreateRel, opDeleteRel:
-			set[m.ID] = struct{}{}
-			if m.Start != 0 {
-				set[m.Start] = struct{}{}
-			}
-			if m.End != 0 {
-				set[m.End] = struct{}{}
-			}
-		}
-	}
-	return set
-}
-
-// mutationConflictSet omits the local identity of relationships created by a
-// transaction. Concurrent relationship writes can allocate the same local ID
-// from one snapshot; rebaseCreatedIDs gives the later commit a fresh ID.
-// Node-create IDs remain conflict-checked because the DB layer uses that
-// serialization point to make uniqueness constraints single-winner. Endpoint
-// IDs remain present so a concurrent node deletion still conflicts.
-func mutationConflictSet(ms []Mutation) map[uint64]struct{} {
-	set := mutationWriteSet(ms)
-	for _, m := range ms {
-		if m.Op == opCreateRel {
-			delete(set, m.ID)
-		}
-	}
-	return set
-}
-
-// mutationStructuralSet returns entities whose existence, labels, endpoints,
-// or vector identity changed. Property deltas are intentionally excluded:
-// DiffGraphs emits them per key, so CommitTx can rebase concurrent property
-// writes in the same serialized order as Neo4j row locks. Structural changes
-// still conflict with stale property transactions unless the target has been
-// deleted; that specific case is handled as a successful no-op by CommitTx.
-func mutationStructuralSet(ms []Mutation) map[uint64]struct{} {
-	set := make(map[uint64]struct{}, len(ms))
-	for _, m := range ms {
-		switch m.Op {
-		case opCreateNode, opDeleteNode, opAddLabel, opRemoveLabel, opSetVector, opDeleteVector:
-			set[m.ID] = struct{}{}
-		case opCreateRel, opDeleteRel:
-			set[m.ID] = struct{}{}
-		}
-	}
-	return set
-}
-
-// rebaseCreatedIDs prevents concurrent transactions from overwriting one
-// another when both allocated the same node or relationship ID from a shared
-// snapshot. It also rewrites references in the same mutation batch.
-func rebaseCreatedIDs(g *graph.Graph, ms []Mutation) []Mutation {
-	nodeRemap := make(map[uint64]uint64)
-	relRemap := make(map[uint64]uint64)
-	usedNodes := make(map[uint64]struct{})
-	usedRels := make(map[uint64]struct{})
-	nextNode, nextRel := g.NextNodeID(), g.NextRelID()
-	allocNode := func(id uint64) uint64 {
-		if g.Node(id) == nil {
-			if _, used := usedNodes[id]; !used {
-				usedNodes[id] = struct{}{}
-				return id
-			}
-		}
-		for g.Node(nextNode) != nil {
-			nextNode++
-		}
-		for {
-			if _, used := usedNodes[nextNode]; !used {
-				id := nextNode
-				usedNodes[id] = struct{}{}
-				nextNode++
-				return id
-			}
-			nextNode++
-		}
-	}
-	allocRel := func(id uint64) uint64 {
-		if g.Rel(id) == nil {
-			if _, used := usedRels[id]; !used {
-				usedRels[id] = struct{}{}
-				return id
-			}
-		}
-		for g.Rel(nextRel) != nil {
-			nextRel++
-		}
-		for {
-			if _, used := usedRels[nextRel]; !used {
-				id := nextRel
-				usedRels[id] = struct{}{}
-				nextRel++
-				return id
-			}
-			nextRel++
-		}
-	}
-	for _, m := range ms {
-		switch m.Op {
-		case opCreateNode:
-			if id := allocNode(m.ID); id != m.ID {
-				nodeRemap[m.ID] = id
-			}
-		case opCreateRel:
-			if id := allocRel(m.ID); id != m.ID {
-				relRemap[m.ID] = id
-			}
-		}
-	}
-	result := make([]Mutation, len(ms))
-	copy(result, ms)
-	for i := range result {
-		m := &result[i]
-		nodeID := m.Op == opCreateNode || m.Op == opDeleteNode || m.Op == opAddLabel || m.Op == opRemoveLabel || m.Op == opSetVector || m.Op == opDeleteVector || ((m.Op == opSetProp || m.Op == opRemoveProp) && m.Entity == entityNode)
-		if nodeID {
-			if id, ok := nodeRemap[m.ID]; ok {
-				m.ID = id
-			}
-		}
-		relID := m.Op == opCreateRel || m.Op == opDeleteRel || ((m.Op == opSetProp || m.Op == opRemoveProp) && m.Entity == entityRel)
-		if relID {
-			if id, ok := relRemap[m.ID]; ok {
-				m.ID = id
-			}
-		}
-		if m.Op == opCreateRel {
-			if id, ok := nodeRemap[m.Start]; ok {
-				m.Start = id
-			}
-			if id, ok := nodeRemap[m.End]; ok {
-				m.End = id
-			}
-		}
-	}
-	return result
 }
 
 // Path returns the database root directory this store is persisted under.

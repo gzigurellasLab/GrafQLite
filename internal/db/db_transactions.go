@@ -105,12 +105,6 @@ func (d *DB) commitWorkingWithAccessHeld(txn *WorkingTxn) error {
 	return d.publish(&w, txn.BaseLSN, txn.Before, txn.Work)
 }
 
-func (d *DB) validate(before, after *graph.Graph) error {
-	d.constraintsMu.RLock()
-	defer d.constraintsMu.RUnlock()
-	return validateWrite(before, after, d.constraints, d.graphType)
-}
-
 type IsolationLevel int
 
 const (
