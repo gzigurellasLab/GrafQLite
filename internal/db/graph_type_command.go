@@ -165,8 +165,8 @@ func (d *DB) alterGraphType(command *cypher.GraphTypeCommand, params cypher.Para
 	if err != nil {
 		return err
 	}
-	if err := validateGraphType(everythingIn(d.ds.Graph()), next); err != nil {
-		return commandErrorf(constraintCreationFailed, "graph type schema creation failed: %v", err)
+	if err := validateNewGraphType(d.ds.Graph(), next); err != nil {
+		return err
 	}
 	schema := d.schemaState()
 	changed := schema

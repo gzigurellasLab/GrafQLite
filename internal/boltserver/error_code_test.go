@@ -60,7 +60,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"aggregate list type mismatch", "cypher: sum/avg require numeric values, got list", "Neo.ClientError.Statement.SyntaxError"},
 		{"syntax", "cypher: unexpected keyword RETURN", "Neo.ClientError.Statement.SyntaxError"},
 		{"undefined variable", "cypher: variable n not defined", "Neo.ClientError.Statement.SyntaxError"},
-		{"graph-type validation", "graph type violation: node :TypedUuid property `value` expects UUID", "Neo.ClientError.Schema.ConstraintValidationFailed"},
 		{"constraint-already-exists", "constraint `person_email` already exists", "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists"},
 		{"constraint-not-found", "constraint `person_email` does not exist", "Neo.DatabaseError.Schema.ConstraintDropFailed"},
 		{"index-no-such-index", "no such index: person_name", "Neo.ClientError.Schema.IndexNotFound"},

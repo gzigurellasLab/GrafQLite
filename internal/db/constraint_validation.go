@@ -193,7 +193,7 @@ func (c uniqueConstraint) violation(w written, equalNaN bool) *violation {
 		}
 		switch kind {
 		case "TYPED":
-			if !propertyMatchesType(element.properties[c.Property], c.ValueType) {
+			if !propertyMatchesType(element.properties[properties[0]], c.ValueType) {
 				return &violation{constraint: c, element: element}
 			}
 		case "UNIQUE", "KEY":
@@ -228,9 +228,9 @@ func (v *violation) report(existing bool) (message string, status *gqlstatus.Sta
 		return element + " must have the " + required,
 			gqlstatus.New("22N77", formal+"following properties: "+quoteConstraintProperties(properties)+".")
 	case c.commandKind() == "TYPED":
-		property, valueType := quoteConstraintProperty(c.Property), graphTypeNeo4jTypeName(c.ValueType)
+		property, valueType := quoteConstraintProperty(properties[0]), graphTypeNeo4jTypeName(c.ValueType)
 		return fmt.Sprintf("%s required the property %s to be of type `%s`, but was of type `%s`.",
-				element, property, valueType, graphTypeRuntimeTypeName(v.element.properties[c.Property])),
+				element, property, valueType, graphTypeRuntimeTypeName(v.element.properties[properties[0]])),
 			gqlstatus.New("22N78", formal+"property "+property+" with value type "+valueType+".")
 	}
 	values := formatConstraintProperties(v.element.properties, properties)

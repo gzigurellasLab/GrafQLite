@@ -35,7 +35,7 @@ func TestGraphTypeCatalogPersistsAndEnforcesPropertyRules(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Person {name: "Alice", age: 42})`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Query(`CREATE (:Person {age: 43})`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CREATE (:Person {age: 43})`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("missing graph-type property was accepted: %v", err)
 	}
 	if _, err := d.Query(`CREATE (:Person {name: "Bob", age: "not an integer"})`); err == nil || !strings.Contains(err.Error(), "required the property `age` to be of type `INTEGER`") {
@@ -198,7 +198,7 @@ func TestSingleFileGraphTypeExplainAndProfileDDL(t *testing.T) {
 	if current := show(); !strings.Contains(current, "Person") {
 		t.Fatalf("PROFILE did not execute graph-type DDL: %q", current)
 	}
-	if _, err := database.Query(`CREATE (:Person)`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := database.Query(`CREATE (:Person)`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("PROFILE graph type was not enforced on writes: %v", err)
 	}
 	if err := database.Close(); err != nil {
@@ -571,7 +571,7 @@ func TestGraphTypeRelationshipEndpointsResolveNodeElementAliases(t *testing.T) {
 	if _, err := d.Query(ddl); err != nil {
 		t.Fatalf("set graph type with referenced endpoint aliases: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:Person {name: "missing implied label"})`); err == nil || !strings.Contains(err.Error(), "must also have label :Resident") {
+	if _, err := d.Query(`CREATE (:Person {name: "missing implied label"})`); err == nil || !strings.Contains(err.Error(), "must have the label `Resident`") {
 		t.Fatalf("node element alias did not preserve its implied-label constraint: %v", err)
 	}
 	if _, err := d.Query(`CREATE (:Person:Resident {name: "Ada"})-[:VISITS {since: 2026}]->(:City:Place)`); err != nil {
@@ -739,10 +739,10 @@ func TestGraphTypeSupportsUnquotedUnicodeIdentifiersAcrossPersistence(t *testing
 	if _, err := d.Query(`CREATE (:Résident)-[:SUITÉ {depuis: 2026}]->(:Café:Résident {résumé: "ok"})`); err != nil {
 		t.Fatalf("write Unicode relationship: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:Café:Résident)`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CREATE (:Café:Résident)`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("missing Unicode property accepted: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:Résident)-[:SUITÉ]->(:Café:Résident {résumé: "ok"})`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CREATE (:Résident)-[:SUITÉ]->(:Café:Résident {résumé: "ok"})`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("missing Unicode relationship property accepted: %v", err)
 	}
 	if err := d.Close(); err != nil {
@@ -854,10 +854,10 @@ func TestGraphTypeANYRequiresPropertyExistence(t *testing.T) {
 			t.Errorf("ANY rejected %s: %v", value, err)
 		}
 	}
-	if _, err := d.Query(`CYPHER 25 CREATE (:AnyValue)`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CYPHER 25 CREATE (:AnyValue)`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("required ANY property absence was accepted: %v", err)
 	}
-	if _, err := d.Query(`CYPHER 25 CREATE (:AnyValue {value: null})`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CYPHER 25 CREATE (:AnyValue {value: null})`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("null required ANY property was accepted: %v", err)
 	}
 }
@@ -1059,7 +1059,7 @@ func TestGraphTypeSetReplacesStandaloneConstraints(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Legacy {name: "same"}), (:Legacy {name: "same"})`); err != nil {
 		t.Fatalf("SET retained standalone uniqueness constraint: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:Person)`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CREATE (:Person)`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("SET did not enforce the replacement graph type: %v", err)
 	}
 	if err := d.Close(); err != nil {
@@ -1073,7 +1073,7 @@ func TestGraphTypeSetReplacesStandaloneConstraints(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Legacy {name: "same"})`); err != nil {
 		t.Fatalf("reopened database restored replaced standalone constraint: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:Person)`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CREATE (:Person)`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("reopened graph type lost property enforcement: %v", err)
 	}
 }
@@ -1387,7 +1387,7 @@ func TestGraphTypeImpliedLabelsAcceptISAndColonVariants(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Person:Resident:Employee {name: "Ada"})`); err != nil {
 		t.Fatalf("valid implied labels rejected: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:Person:Resident {name: "Grace"})`); err == nil || !strings.Contains(err.Error(), "must also have label :Employee") {
+	if _, err := d.Query(`CREATE (:Person:Resident {name: "Grace"})`); err == nil || !strings.Contains(err.Error(), "must have the label `Employee`") {
 		t.Fatalf("missing implied label was not enforced: %v", err)
 	}
 }
@@ -1518,7 +1518,7 @@ func TestGraphTypeImpliedLabelKeepsAmpersandInsideQuotedIdentifier(t *testing.T)
 	if _, err := d.Query("CREATE (:Person:`R&D Resident`:`R``&D` {name: 'Ada'})"); err != nil {
 		t.Fatalf("quoted implied label containing ampersand was not enforced as one label: %v", err)
 	}
-	if _, err := d.Query("CREATE (:Person:`R&D Resident` {name: 'Grace'})"); err == nil || !strings.Contains(err.Error(), "R`&D") {
+	if _, err := d.Query("CREATE (:Person:`R&D Resident` {name: 'Grace'})"); err == nil || !strings.Contains(err.Error(), "must have the label `R``&D`") {
 		t.Fatalf("missing quoted implied label was not enforced: %v", err)
 	}
 }
@@ -1812,7 +1812,7 @@ func TestGraphTypeAcceptsBacktickIdentifiersAndEnforcesThem(t *testing.T) {
 	if _, err := d.Query("CREATE (:`Person Type`:`Resident Type` {`display name`: 'Ada'})"); err != nil {
 		t.Fatalf("create node with escaped graph-type identifiers: %v", err)
 	}
-	if _, err := d.Query("CREATE (:`Person Type`:`Resident Type` {`display name`: 'Ada'})"); err == nil || !strings.Contains(err.Error(), "unique") && !strings.Contains(err.Error(), "key") {
+	if _, err := d.Query("CREATE (:`Person Type`:`Resident Type` {`display name`: 'Ada'})"); err == nil || !strings.Contains(err.Error(), "already exists with label `Person Type` and property `display name`") {
 		t.Fatalf("duplicate escaped key was not enforced: %v", err)
 	}
 	if _, err := d.Query("CREATE (:`Person Type` {`display name`: 'Grace'})"); err == nil || !strings.Contains(err.Error(), "Resident Type") {
@@ -2222,13 +2222,13 @@ func TestGraphTypePreservesNotNullAlongsideInlineUniqueness(t *testing.T) {
 	if _, err := d.Query(`CYPHER 25 ALTER CURRENT GRAPH TYPE SET { (:UniqueRequired => {id :: STRING NOT NULL IS UNIQUE}) }`); err != nil {
 		t.Fatalf("set graph type with combined NOT NULL and UNIQUE: %v", err)
 	}
-	if _, err := d.Query(`CYPHER 25 CREATE (:UniqueRequired)`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CYPHER 25 CREATE (:UniqueRequired)`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("inline UNIQUE discarded NOT NULL: missing property error = %v", err)
 	}
 	if _, err := d.Query(`CYPHER 25 CREATE (:UniqueRequired {id: 'one'})`); err != nil {
 		t.Fatalf("valid unique required value rejected: %v", err)
 	}
-	if _, err := d.Query(`CYPHER 25 CREATE (:UniqueRequired {id: 'one'})`); err == nil || !strings.Contains(err.Error(), "duplicate") {
+	if _, err := d.Query(`CYPHER 25 CREATE (:UniqueRequired {id: 'one'})`); err == nil || !strings.Contains(err.Error(), "already exists with label") {
 		t.Fatalf("inline UNIQUE did not reject duplicate after preserving NOT NULL: %v", err)
 	}
 }
@@ -3039,7 +3039,7 @@ func TestStandaloneGraphTypePropertyTypeConstraintHonorsNotNull(t *testing.T) {
 	if _, err := d.Query(`CREATE (:Company {name: 42})`); err == nil || !strings.Contains(err.Error(), "required the property `name` to be of type `STRING`") {
 		t.Fatalf("wrong standalone property type error = %v, want STRING type violation", err)
 	}
-	if _, err := d.Query(`CREATE (:Company)`); err == nil || !strings.Contains(err.Error(), "requires property") {
+	if _, err := d.Query(`CREATE (:Company)`); err == nil || !strings.Contains(err.Error(), "must have the property") {
 		t.Fatalf("missing NOT NULL property error = %v, want required-property violation", err)
 	}
 	if _, err := d.Query(`CREATE (:Product {name: 42})`); err == nil || !strings.Contains(err.Error(), "required the property `name` to be of type `STRING`") {
@@ -3155,7 +3155,7 @@ func TestDroppingGraphTypeElementPreservesKeyConstraint(t *testing.T) {
 	if _, err := d.Query(`ALTER CURRENT GRAPH TYPE DROP { (:Company =>) }`); err != nil {
 		t.Fatalf("drop identifying element type: %v", err)
 	}
-	if _, err := d.Query(`CREATE (:Company {code: "acme"})`); err == nil || !strings.Contains(err.Error(), "duplicate unique") {
+	if _, err := d.Query(`CREATE (:Company {code: "acme"})`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("dropping an element type removed its key constraint: %v", err)
 	}
 	shown, err := d.Query(`SHOW CURRENT GRAPH TYPE`)
@@ -3170,7 +3170,7 @@ func TestDroppingGraphTypeElementPreservesKeyConstraint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if _, err := d.Query(`CREATE (:Company {code: "acme"})`); err == nil || !strings.Contains(err.Error(), "duplicate unique") {
+	if _, err := d.Query(`CREATE (:Company {code: "acme"})`); err == nil || !strings.Contains(err.Error(), "already exists with") {
 		t.Fatalf("preserved key constraint did not survive reopen: %v", err)
 	}
 }
@@ -3385,7 +3385,7 @@ func TestGraphTypeRelationshipEndpointsEnforceImpliedLabelsAndReferences(t *test
 		`CREATE (p:Person:Employee)-[:LIVES_IN]->(c:City:Place:Area)`,
 		`CREATE (p:Person:Resident:Employee)-[:LIVES_IN]->(c:City:Area)`,
 	} {
-		if _, err := d.Query(query); err == nil || !strings.Contains(err.Error(), "graph type violation") {
+		if _, err := d.Query(query); err == nil || !strings.Contains(err.Error(), "must have the label") {
 			t.Errorf("relationship endpoint missing an implied label was accepted: %s (err=%v)", query, err)
 		}
 	}

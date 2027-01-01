@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
+
+var endpointIDs = regexp.MustCompile(`((?:start|end) node) ?\(\d+\)`)
 
 func graphTypeOfDatabase(t *testing.T, d *DB) string {
 	t.Helper()
@@ -156,5 +159,93 @@ func TestShownGraphTypeCanBeSetAgain(t *testing.T) {
 	}
 	if !strings.Contains(shown, "(:`Person` =>)-[:`LIVES_IN` => {`since` :: DATE}]->(:`City` =>)") {
 		t.Errorf("graph type = %s", shown)
+	}
+}
+
+// Writes that do not go with the graph type have the messages of the same
+// constraints outside it. Neo4j documents the statuses for labels, but not the
+// messages.
+func TestWritesThatDoNotGoWithTheGraphType(t *testing.T) {
+	d := openTestDB(t)
+	mustQuery(t, d, petsGraphType)
+	mustQuery(t, d, `CREATE (:Person:Resident {name: 'Ann'}), (:City {name: 'Oslo'}), (:Pet:Resident:Animal {number: 1, certificate: 'a', id: 5})`)
+	for _, test := range []struct{ query, message, status string }{
+		{`CREATE (:Person {name: 'Bob'})`,
+			"Node(#) with label `Person` must have the label `Resident`",
+			"22NB3 NODE(#) with label 'Person' must have the label 'Resident'."},
+		{`MATCH (p:Person) REMOVE p:Resident`,
+			"Node(#) with label `Person` must have the label `Resident`",
+			"22NB3 NODE(#) with label 'Person' must have the label 'Resident'."},
+		{`CREATE (:Person:Resident {name: 1})`,
+			"Node(#) with label `Person` required the property `name` to be of type `STRING`, but was of type `INTEGER`.",
+			"22N78 NODE(#) with label 'Person' must have the property `name` with value type STRING."},
+		{`CREATE (:City)`,
+			"Node(#) with label `City` must have the property `name`",
+			"22N77 NODE(#) with label 'City' must have the following properties: `name`."},
+		{`MATCH (p:Person), (c:City) CREATE (p)-[:LIVES_IN]->(p)`,
+			"Relationship(#) with type `LIVES_IN` requires its end node(#) to have the label `City`",
+			"22NB4 Relationship(#) with type 'LIVES_IN' requires its end node(#) to have the label 'City'."},
+		{`MATCH (c:City) CREATE (c)-[:LIVES_IN]->(c)`,
+			"Relationship(#) with type `LIVES_IN` requires its start node(#) to have the label `Person`",
+			"22NB4 Relationship(#) with type 'LIVES_IN' requires its start node(#) to have the label 'Person'."},
+		{`MATCH (p:Person), (c:City) CREATE (p)-[:LIVES_IN {since: 2020}]->(c)`,
+			"Relationship(#) with type `LIVES_IN` required the property `since` to be of type `DATE`, but was of type `INTEGER`.",
+			"22N78 RELATIONSHIP(#) with type 'LIVES_IN' must have the property `since` with value type DATE."},
+		{`CREATE (:Pet:Resident:Animal {number: 1})`,
+			"Node(#) already exists with label `Pet` and property `number` = 1",
+			"22N79 Node(#) already exists with label `Pet` and property `number` = 1"},
+		{`CREATE (:Pet:Resident:Animal)`,
+			"Node(#) with label `Pet` must have the property `number`",
+			"22N77 NODE(#) with label 'Pet' must have the following properties: `number`."},
+		{`CREATE (:Animal {id: 5})`,
+			"Node(#) already exists with label `Animal` and property `id` = 5",
+			"22N79 Node(#) already exists with label `Animal` and property `id` = 5"},
+		{`CREATE (:Resident {address: 5})`,
+			"Node(#) with label `Resident` required the property `address` to be of type `STRING`, but was of type `INTEGER`.",
+			"22N78 NODE(#) with label 'Resident' must have the property `address` with value type STRING."},
+	} {
+		message, status := violationOf(t, d, test.query, constraintViolated)
+		if message = endpointIDs.ReplaceAllString(message, "$1(#)"); message != test.message {
+			t.Errorf("%s:\n got %s\nwant %s", test.query, message, test.message)
+		}
+		if status == nil {
+			t.Errorf("%s: no status", test.query)
+			continue
+		}
+		got := status.Code + " " + endpointIDs.ReplaceAllString(entityIDs.ReplaceAllString(status.Message, "$1(#)"), "$1(#)")
+		if code, detail, _ := strings.Cut(test.status, " "); status.Code != code || !strings.Contains(got, detail) {
+			t.Errorf("%s: status %s, want %s", test.query, got, test.status)
+		}
+	}
+	// NaN is not equal to itself, also in other constraints.
+	mustQuery(t, d, `CREATE (:Animal {id: 0.0 / 0.0}), (:Animal {id: 0.0 / 0.0})`)
+}
+
+// A graph type that the graph breaks already is refused like a constraint.
+func TestGraphTypesThatTheGraphBreaks(t *testing.T) {
+	d := openTestDB(t)
+	mustQuery(t, d, `CREATE (:Person {name: 'Ann'})-[:KNOWS]->(:Person {name: 'Ann'})`)
+	for _, test := range []struct{ change, message, cause string }{
+		{"ADD { (:Person => :Resident) }",
+			"Unable to change the graph type:\nNode(0) with label `Person` must have the label `Resident`. Note that only the first found violation is shown.", "22NB3"},
+		{"ADD { ()-[:KNOWS =>]->(:City) }",
+			"Unable to change the graph type:\nRelationship(0) with type `KNOWS` requires its end node(1) to have the label `City`. Note that only the first found violation is shown.", "22NB4"},
+		{"ADD { (:Person => {name :: INTEGER}) }",
+			"Unable to change the graph type:\nNode(0) with label `Person` required the property `name` to be of type `INTEGER`, but was of type `STRING`. Note that only the first found violation is shown.", "22N78"},
+		{"ADD { CONSTRAINT person FOR (p:Person) REQUIRE p.name IS KEY }",
+			"Unable to change the graph type:\nBoth Node(0) and Node(1) have the label `Person` and property `name` = 'Ann'. Note that only the first found violation is shown.", "22N79"},
+	} {
+		_, err := d.Query("ALTER CURRENT GRAPH TYPE " + test.change)
+		var failure *CommandError
+		if !errors.As(err, &failure) || failure.Code != constraintCreationFailed || failure.Message != test.message {
+			t.Errorf("%s:\n got %v\nwant %s", test.change, err, test.message)
+			continue
+		}
+		if status := gqlstatus.Of(err); status.Code != "50N11" || status.Cause == nil || status.Cause.Code != test.cause {
+			t.Errorf("%s: status %+v, want 50N11 because of %s", test.change, status, test.cause)
+		}
+	}
+	if shown := graphTypeOfDatabase(t, d); shown != "{}" {
+		t.Errorf("the graph type is %s", shown)
 	}
 }
