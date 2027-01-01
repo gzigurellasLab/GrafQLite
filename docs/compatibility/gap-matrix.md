@@ -5995,7 +5995,10 @@ privileges name each part that changes nothing in notification `00N70` or
 `00N71` (`TestCommandsOnRolesWithoutEffect`). Commands on roles are read by the
 parser, take names from parameters and have Neo4j's errors; in Cypher 5 a
 `REVOKE ROLE` about a name that does not exist gives notification `01N70`
-(`TestParseRoleCommand`, `TestErrorsOfRoleCommands`).
+(`TestParseRoleCommand`, `TestErrorsOfRoleCommands`). The parser also reads
+`GRANT`, `DENY` and `REVOKE` of privileges, with parameters for databases,
+graphs, roles, users and CIDR ranges (`TestErrorsOfPrivilegeCommands`,
+`TestPrivilegeCommandsWithParameters`).
 
 `dbms.cluster.uncordonServer(server)` now provides the deprecated Cypher 5
 procedure path for returning a cordoned server to `Enabled`, retaining its

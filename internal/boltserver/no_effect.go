@@ -3,7 +3,6 @@ package boltserver
 import (
 	"regexp"
 	"slices"
-	"strings"
 )
 
 // noEffects collects the notifications about the parts of a command on roles
@@ -55,11 +54,12 @@ func (n *noEffects) impossibleRevoke(command, reason string) {
 }
 
 // revoke notes a REVOKE of privileges that the role does not have.
-func (n *noEffects) revoke(operation, role string, privileges []Privilege) {
-	for _, effect := range []string{"GRANT", "DENY"} {
-		if other := map[string]string{"GRANT": "DENY", "DENY": "GRANT"}[effect]; strings.Contains(operation, other) {
-			continue
-		}
+func (n *noEffects) revoke(effect, role string, privileges []Privilege) {
+	effects := []string{effect}
+	if effect == "" {
+		effects = []string{"GRANT", "DENY"}
+	}
+	for _, effect := range effects {
 		for _, privilege := range privileges {
 			privilege.Effect = effect
 			n.add(false, privilegeRevokeCommand(role, privilege), "The role does not have the privilege.")

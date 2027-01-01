@@ -1997,8 +1997,8 @@ func TestSupportedPrivilegeCatalogActionsHaveEnforceableScopes(t *testing.T) {
 		if qualifier == "function" || qualifier == "procedure" {
 			grantAction += " *"
 		}
-		normalized := normalizePrivilegeAction(grantAction)
-		if normalized == "" || !privilegeActionAllowedAtScope(normalized, scope) {
+		normalized := privilegeAction(grantAction)
+		if normalized == "" || !privilegeAppliesTo(normalized, scope) {
 			t.Errorf("catalog advertises %q for %s, but equivalent grant %q is not accepted at scope %s", action, target, grantAction, scope)
 			continue
 		}
@@ -2689,7 +2689,7 @@ func TestAlterAliasRequiresAndReportsAliasManagementPrivilege(t *testing.T) {
 	if err := server.authorizeQuery(requester, query); err == nil {
 		t.Fatal("DENY ALTER ALIAS did not override the grant")
 	}
-	if got := normalizePrivilegeAction("ALTER ALIAS"); got != "ALTER ALIAS" {
+	if got := privilegeAction("ALTER ALIAS"); got != "ALTER ALIAS" {
 		t.Fatalf("ALTER ALIAS normalized to %q", got)
 	}
 }
@@ -2982,7 +2982,7 @@ func TestWriteSecretsPrivilegeIsGrantableAndEnforcedAsDBMSAction(t *testing.T) {
 			"secret_writer": {}, "syntax_role": {},
 		},
 	}
-	if got := normalizePrivilegeAction("WRITE SECRETS"); got != "WRITE SECRETS" {
+	if got := privilegeAction("WRITE SECRETS"); got != "WRITE SECRETS" {
 		t.Fatalf("WRITE SECRETS normalized to %q", got)
 	}
 	result := showSupportedPrivileges()
@@ -3003,8 +3003,8 @@ func TestWriteSecretsPrivilegeIsGrantableAndEnforcedAsDBMSAction(t *testing.T) {
 	if privileges := server.rolePrivileges["syntax_role"]; len(privileges) != 1 || privileges[0].Action != "WRITE SECRETS" || privileges[0].Scope != "DBMS" {
 		t.Fatalf("GRANT WRITE SECRETS stored %#v", privileges)
 	}
-	if _, handled, err := server.changePrivilege("GRANT", "WRITE SECRETS", "DBMS", "", "", "", "secret_writer"); err != nil || !handled {
-		t.Fatalf("GRANT WRITE SECRETS handled=%v err=%v", handled, err)
+	if err := changePrivilege(server, "GRANT WRITE SECRETS ON DBMS TO secret_writer"); err != nil {
+		t.Fatalf("GRANT WRITE SECRETS err=%v", err)
 	}
 	check := privilegeRequirement{Scope: "DBMS", Action: "WRITE SECRETS"}
 	granted, denied := server.rolePrivilegeFlagsForUser([]string{"secret_writer"}, "alice", "", check)
@@ -3015,12 +3015,12 @@ func TestWriteSecretsPrivilegeIsGrantableAndEnforcedAsDBMSAction(t *testing.T) {
 		t.Fatal("ALL DBMS PRIVILEGES did not include WRITE SECRETS")
 	}
 	for _, scope := range []string{"DATABASE", "GRAPH"} {
-		if _, handled, err := server.changePrivilege("GRANT", "WRITE SECRETS", scope, "neo4j", "", "", "secret_writer"); !handled || err == nil {
-			t.Errorf("WRITE SECRETS was accepted at %s scope: handled=%v err=%v", scope, handled, err)
+		if err := changePrivilege(server, "GRANT WRITE SECRETS ON "+scope+" neo4j TO secret_writer"); err == nil {
+			t.Errorf("WRITE SECRETS was accepted at %s scope: err=%v", scope, err)
 		}
 	}
-	if _, handled, err := server.changePrivilege("DENY", "WRITE SECRETS", "DBMS", "", "", "", "secret_writer"); err != nil || !handled {
-		t.Fatalf("DENY WRITE SECRETS handled=%v err=%v", handled, err)
+	if err := changePrivilege(server, "DENY WRITE SECRETS ON DBMS TO secret_writer"); err != nil {
+		t.Fatalf("DENY WRITE SECRETS err=%v", err)
 	}
 	granted, denied = server.rolePrivilegeFlagsForUser([]string{"secret_writer"}, "alice", "", check)
 	if !granted || !denied {
@@ -3062,8 +3062,8 @@ func TestSecretPrivilegeSelectorAndManagementHierarchy(t *testing.T) {
 		"vault_reader":  {},
 		"vault_manager": {},
 	}}
-	if _, handled, err := server.changePrivilege("GRANT", "READ SECRETS {vault-key}", "DBMS", "", "", "", "vault_reader"); !handled || err != nil {
-		t.Fatalf("grant selected READ SECRETS: handled=%v err=%v", handled, err)
+	if err := changePrivilege(server, "GRANT READ SECRETS {vault-key} ON DBMS TO vault_reader"); err != nil {
+		t.Fatalf("grant selected READ SECRETS: err=%v", err)
 	}
 	readRequirement := func(secret string) privilegeRequirement {
 		return privilegeRequirement{Scope: "DBMS", Action: "READ SECRETS", Element: secret}
@@ -3076,8 +3076,8 @@ func TestSecretPrivilegeSelectorAndManagementHierarchy(t *testing.T) {
 	if granted || denied {
 		t.Fatalf("secret selector leaked to an unselected secret: %v/%v", granted, denied)
 	}
-	if _, handled, err := server.changePrivilege("GRANT", "SECRETS MANAGEMENT", "DBMS", "", "", "", "vault_manager"); !handled || err != nil {
-		t.Fatalf("grant SECRETS MANAGEMENT: handled=%v err=%v", handled, err)
+	if err := changePrivilege(server, "GRANT SECRETS MANAGEMENT ON DBMS TO vault_manager"); err != nil {
+		t.Fatalf("grant SECRETS MANAGEMENT: err=%v", err)
 	}
 	for _, requirement := range []privilegeRequirement{
 		readRequirement("vault-key"),
@@ -3089,20 +3089,20 @@ func TestSecretPrivilegeSelectorAndManagementHierarchy(t *testing.T) {
 			t.Errorf("SECRETS MANAGEMENT did not authorize %#v: %v/%v", requirement, granted, denied)
 		}
 	}
-	if _, handled, err := server.changePrivilege("DENY", "READ SECRETS {vault-key}", "DBMS", "", "", "", "vault_manager"); !handled || err != nil {
-		t.Fatalf("deny selected READ SECRETS: handled=%v err=%v", handled, err)
+	if err := changePrivilege(server, "DENY READ SECRETS {vault-key} ON DBMS TO vault_manager"); err != nil {
+		t.Fatalf("deny selected READ SECRETS: err=%v", err)
 	}
 	granted, denied = server.rolePrivilegeFlagsForUser([]string{"vault_manager"}, "alice", "", readRequirement("vault-key"))
 	if !granted || !denied {
 		t.Fatalf("specific secret DENY must override aggregate grant: %v/%v", granted, denied)
 	}
 	for _, action := range []string{"READ SECRETS", "SHOW SECRETS", "SECRETS MANAGEMENT"} {
-		if _, handled, err := server.changePrivilege("GRANT", action, "DATABASE", "neo4j", "", "", "vault_manager"); !handled || err == nil {
-			t.Errorf("%s was accepted at DATABASE scope: handled=%v err=%v", action, handled, err)
+		if err := changePrivilege(server, "GRANT "+action+" ON DATABASE neo4j TO vault_manager"); err == nil {
+			t.Errorf("%s was accepted at DATABASE scope: err=%v", action, err)
 		}
 	}
-	if _, handled, err := server.changePrivilege("GRANT", "READ SECRETS", "DBMS", "", "", "", "vault_reader"); !handled || err == nil {
-		t.Errorf("READ SECRETS without a selector was accepted: handled=%v err=%v", handled, err)
+	if err := changePrivilege(server, "GRANT READ SECRETS ON DBMS TO vault_reader"); err == nil {
+		t.Errorf("READ SECRETS without a selector was accepted: err=%v", err)
 	}
 }
 
@@ -3360,29 +3360,11 @@ func TestUserAggregateAuthorizationRequiresMatchingDBMSPrivilege(t *testing.T) {
 }
 
 func TestPrivilegeParsingAndRendering(t *testing.T) {
-	t.Run("action selectors preserve identifier case", func(t *testing.T) {
-		action, properties, users := parsePrivilegeAction("READ {CamelCase, `emailAddress`} (Alice, bob)")
-		if action != "READ" || len(properties) != 2 || properties[0] != "CamelCase" || properties[1] != "emailAddress" || len(users) != 2 || users[0] != "Alice" || users[1] != "bob" {
-			t.Fatalf("parsed privilege = action %q properties %v users %v", action, properties, users)
-		}
-	})
-	t.Run("escaped quoted names are decoded", func(t *testing.T) {
-		action, properties, users := parsePrivilegeAction("READ {`e``mail`, `given``name`} (`al``ice`)")
-		if action != "READ" || len(properties) != 2 || properties[0] != "e`mail" || properties[1] != "given`name" || len(users) != 1 || users[0] != "al`ice" {
-			t.Fatalf("escaped quoted privilege names = action %q properties %v users %v", action, properties, users)
-		}
-	})
-	if action, _, _ := parsePrivilegeAction("ALL"); action != "ALL GRAPH PRIVILEGES" {
-		t.Fatalf("ALL action = %q", action)
-	}
-	if action, properties, users := parsePrivilegeAction("READ {broken"); action != "READ {BROKEN" || len(properties) != 0 || len(users) != 0 {
-		t.Fatalf("malformed property selector = %q, %v, %v", action, properties, users)
-	}
 	for _, action := range []string{
 		"ALL GRAPH PRIVILEGES", "ALL DATABASE PRIVILEGES", "ALL DBMS PRIVILEGES", "READ", "TRAVERSE", "MATCH", "CREATE", "DELETE", "WRITE", "MERGE", "SET LABEL", "REMOVE LABEL", "SET PROPERTY", "REMOVE PROPERTY", "ACCESS", "START", "STOP", "CREATE DATABASE", "DROP DATABASE", "ALTER DATABASE", "SET DATABASE ACCESS", "SET DATABASE DEFAULT LANGUAGE", "ALTER COMPOSITE DATABASE", "COMPOSITE DATABASE MANAGEMENT", "CREATE ALIAS", "ALTER ALIAS", "DROP ALIAS", "SHOW DATABASE", "CREATE INDEX", "DROP INDEX", "SHOW INDEX", "CREATE CONSTRAINT", "DROP CONSTRAINT", "SHOW CONSTRAINT", "NAME MANAGEMENT", "CREATE NEW LABEL", "CREATE NEW TYPE", "CREATE NEW NAME", "INDEX MANAGEMENT", "CONSTRAINT MANAGEMENT", "DATABASE MANAGEMENT", "TRANSACTION MANAGEMENT", "SHOW TRANSACTION", "TERMINATE TRANSACTION", "CREATE ROLE", "DROP ROLE", "RENAME ROLE", "ASSIGN ROLE", "REMOVE ROLE", "SHOW ROLE", "ROLE MANAGEMENT", "CREATE USER", "ALTER USER", "DROP USER", "SHOW USER", "SHOW USER CREDENTIALS", "SET USER METADATA", "SHOW USER METADATA", "USER METADATA MANAGEMENT", "IMPERSONATE", "USER MANAGEMENT", "ASSIGN PRIVILEGE", "REMOVE PRIVILEGE", "SHOW PRIVILEGE", "PRIVILEGE MANAGEMENT", "CREATE SERVER", "ENABLE SERVER", "ALTER SERVER", "DROP SERVER", "RENAME SERVER", "REALLOCATE DATABASE", "DEALLOCATE DATABASE", "SHOW SERVERS", "SERVER MANAGEMENT", "ALIAS MANAGEMENT", "SHOW SETTING", "READ SECRETS", "SHOW SECRETS", "SECRETS MANAGEMENT", "WRITE SECRETS", "EXECUTE ADMIN PROCEDURES",
 	} {
-		if got := normalizePrivilegeAction(action); got != action {
-			t.Errorf("normalizePrivilegeAction(%q) = %q", action, got)
+		if got := privilegeAction(action); got != action {
+			t.Errorf("privilegeAction(%q) = %q", action, got)
 		}
 	}
 	if privilegeActionCovers("USER MANAGEMENT", "SET USER METADATA") {
@@ -3396,13 +3378,10 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 			t.Errorf("SECRETS MANAGEMENT must imply %s", action)
 		}
 	}
-	if action, properties, _ := parsePrivilegeAction("READ SECRETS {vault-key, `oauth``client`}"); action != "READ SECRETS" || !reflect.DeepEqual(properties, []string{"vault-key", "oauth`client"}) {
-		t.Errorf("secret read selector = %q %v", action, properties)
-	}
-	if got := normalizePrivilegeAction("EXECUTE ADMIN PROCEDURE"); got != "EXECUTE ADMIN PROCEDURES" {
+	if got := privilegeAction("EXECUTE ADMIN PROCEDURE"); got != "EXECUTE ADMIN PROCEDURES" {
 		t.Errorf("legacy admin-procedure action = %q", got)
 	}
-	if got := normalizePrivilegeAction("NOT A PRIVILEGE"); got != "" {
+	if got := privilegeAction("NOT A PRIVILEGE"); got != "" {
 		t.Errorf("unsupported action normalized as %q", got)
 	}
 	for input, want := range map[string]string{
@@ -3420,8 +3399,8 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 		"EXECUTE BOOSTED USER DEFINED FUNCTIONS app.fn": "EXECUTE BOOSTED USER DEFINED FUNCTION app.fn",
 		"EXECUTE PROCEDURES dbms.list*":                 "EXECUTE PROCEDURE dbms.list*",
 	} {
-		if got := normalizePrivilegeAction(input); got != want {
-			t.Errorf("normalizePrivilegeAction(%q) = %q, want %q", input, got, want)
+		if got := privilegeAction(input); got != want {
+			t.Errorf("privilegeAction(%q) = %q, want %q", input, got, want)
 		}
 	}
 	for _, test := range []struct {
@@ -3449,13 +3428,6 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 			t.Fatalf("GRANT %s was not enforced for its canonical action: granted=%v denied=%v", test.spelling, granted, denied)
 		}
 	}
-	for input, want := range map[string]string{
-		"node": "NODE", "nodes": "NODE", "relationship": "RELATIONSHIP", "elements": "ELEMENT", "invalid": "",
-	} {
-		if got := normalizePrivilegeEntity(input); got != want {
-			t.Errorf("normalizePrivilegeEntity(%q) = %q, want %q", input, got, want)
-		}
-	}
 	if !sameNameSet([]string{"Name", "Other"}, []string{"other", "name"}) || sameNameSet([]string{"Name"}, []string{"Other"}) || sameNameSet([]string{"Name"}, nil) {
 		t.Fatal("sameNameSet failed set equality cases")
 	}
@@ -3478,27 +3450,16 @@ func TestPrivilegeParsingAndRendering(t *testing.T) {
 		}
 	}
 	roundTrip := privilegeCommand("reader", Privilege{
-		Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j",
-		Properties: []string{"e`mail", "given name"}, Users: []string{"al`ice"},
+		Effect: "GRANT", Action: "READ", Scope: "GRAPH", Graph: "neo4j", Properties: []string{"e`mail", "given name"},
 	})
-	for _, expected := range []string{"{`e``mail`, `given name`}", "(`al``ice`)"} {
-		if !strings.Contains(roundTrip, expected) {
-			t.Errorf("privilege command %q does not round-trip selector %q", roundTrip, expected)
-		}
-	}
-	selectorText := strings.TrimPrefix(strings.SplitN(roundTrip, " ON GRAPH ", 2)[0], "GRANT ")
-	action, properties, users := parsePrivilegeAction(selectorText)
-	if action != "READ" || !reflect.DeepEqual(properties, []string{"e`mail", "given name"}) || !reflect.DeepEqual(users, []string{"al`ice"}) {
-		t.Fatalf("render/parse privilege round trip = %q, %v, %v", action, properties, users)
+	command, err := cypher.ParsePrivilegeCommand(roundTrip)
+	if err != nil || command.Action != "READ" || !reflect.DeepEqual(command.Properties, []string{"e`mail", "given name"}) {
+		t.Fatalf("%s: %v, %v", roundTrip, command, err)
 	}
 }
 
 func TestQuotedPrivilegeSelectorsPersistAndEnforce(t *testing.T) {
 	query := "GRANT TRAVERSE ON GRAPH `analytics, west` NODES `Person,Legal` TO `reader, team`"
-	match := privilegeRE.FindStringSubmatch(query)
-	if match == nil {
-		t.Fatalf("quoted privilege selector did not match: %s", query)
-	}
 	server := &Server{
 		users:          map[string]User{"root": {Roles: []string{"admin"}}},
 		rolePrivileges: map[string][]Privilege{},
@@ -3945,12 +3906,12 @@ func TestAggregatePrivilegeDomainsCoverSupportedPrivilegeCatalog(t *testing.T) {
 		case "EXECUTE BOOSTED FUNCTION":
 			action = "EXECUTE BOOSTED USER DEFINED FUNCTION app.test"
 		default:
-			action = normalizePrivilegeAction(action)
+			action = privilegeAction(action)
 		}
 		scope := map[string]string{
 			"graph": "GRAPH", "database": "DATABASE", "dbms": "DBMS", "all data": "FILE", "cidr": "FILE",
 		}[target]
-		if scope == "" || !privilegeActionAllowedAtScope(action, scope) {
+		if scope == "" || !privilegeAppliesTo(action, scope) {
 			t.Errorf("catalog action %q at target %q is not accepted at scope %q", action, target, scope)
 		}
 		switch target {
@@ -3988,7 +3949,7 @@ func TestAggregatePrivilegeDomainsCoverSupportedPrivilegeCatalog(t *testing.T) {
 		{"DBMS", "NOT A DBMS ACTION"},
 		{"UNKNOWN", "READ"},
 	} {
-		if privilegeActionAllowedAtScope(test.action, test.scope) {
+		if privilegeAppliesTo(test.action, test.scope) {
 			t.Errorf("unknown privilege %q was accepted at scope %q", test.action, test.scope)
 		}
 	}
@@ -4114,7 +4075,7 @@ func TestSupportedPrivilegeCatalogGrantAndDenyEffectsMatchDeclaredScopes(t *test
 			// rolePrivilegeFlagsForUser, which handles graph/database/DBMS rules.
 			continue
 		}
-		requirement := privilegeRequirement{Action: normalizePrivilegeAction(action)}
+		requirement := privilegeRequirement{Action: privilegeAction(action)}
 		switch target {
 		case "graph":
 			requirement.Scope = "GRAPH"
@@ -4144,7 +4105,7 @@ func TestSupportedPrivilegeCatalogGrantAndDenyEffectsMatchDeclaredScopes(t *test
 		}
 
 		privilege := Privilege{
-			Effect: "GRANT", Scope: requirement.Scope, Action: normalizePrivilegeAction(action), Graph: "neo4j",
+			Effect: "GRANT", Scope: requirement.Scope, Action: privilegeAction(action), Graph: "neo4j",
 		}
 		if qualifier == "property" {
 			privilege.Elements, privilege.Properties = []string{"*"}, []string{"*"}
@@ -4182,7 +4143,7 @@ func TestSupportedGraphPrivilegeEntityScopesCoverDeclaredResources(t *testing.T)
 		if row[2] != "graph" {
 			continue
 		}
-		action := normalizePrivilegeAction(row[0].(string))
+		action := privilegeAction(row[0].(string))
 		qualifier, _ := row[1].(string)
 		scopes, _ := row[3].([]any)
 		for _, declared := range scopes {
@@ -4758,8 +4719,8 @@ func TestMergePrivilegeInheritanceAndDenyRejection(t *testing.T) {
 	if len(wantRequirements) != 0 {
 		t.Errorf("MERGE requirements missing component/property checks: %#v; got %#v", wantRequirements, requirements)
 	}
-	if _, handled, err := server.changePrivilege("DENY", "MERGE {*} ", "GRAPH", "neo4j", "", "", "merge_writer"); !handled || err == nil {
-		t.Fatalf("DENY MERGE handled=%v err=%v; want explicit rejection", handled, err)
+	if err := changePrivilege(server, "DENY MERGE {*} ON GRAPH neo4j TO merge_writer"); err == nil {
+		t.Fatalf("DENY MERGE err=%v; want explicit rejection", err)
 	}
 }
 
@@ -4777,9 +4738,13 @@ func TestPrivilegeActionsRejectInvalidScopes(t *testing.T) {
 		{"EXECUTE PROCEDURE dbms.listConfig", "DATABASE"},
 		{"LOAD", "DBMS"},
 	} {
-		_, handled, err := server.changePrivilege("GRANT", test.action, test.scope, "neo4j", "", "", "reader")
-		if !handled || err == nil {
-			t.Errorf("GRANT %s ON %s handled=%v err=%v; want invalid-scope rejection", test.action, test.scope, handled, err)
+		on := test.scope
+		if on != "DBMS" {
+			on += " neo4j"
+		}
+		err := changePrivilege(server, "GRANT "+test.action+" ON "+on+" TO reader")
+		if err == nil {
+			t.Errorf("GRANT %s ON %s err=%v; want invalid-scope rejection", test.action, test.scope, err)
 		}
 	}
 	for _, test := range []struct {
@@ -4792,9 +4757,13 @@ func TestPrivilegeActionsRejectInvalidScopes(t *testing.T) {
 		{"ALTER DATABASE", "DBMS"},
 		{"EXECUTE PROCEDURE dbms.listConfig", "DBMS"},
 	} {
-		_, handled, err := server.changePrivilege("GRANT", test.action, test.scope, "neo4j", "", "", "reader")
-		if !handled || err != nil {
-			t.Errorf("GRANT %s ON %s handled=%v err=%v; want valid scope", test.action, test.scope, handled, err)
+		on := test.scope
+		if on != "DBMS" {
+			on += " neo4j"
+		}
+		err := changePrivilege(server, "GRANT "+test.action+" ON "+on+" TO reader")
+		if err != nil {
+			t.Errorf("GRANT %s ON %s err=%v; want valid scope", test.action, test.scope, err)
 		}
 	}
 }
