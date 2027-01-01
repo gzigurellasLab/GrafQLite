@@ -36,54 +36,64 @@ func isCompositeStringValue(value any) bool {
 }
 
 func fnRangeCtx(c *EvalCtx, args []any) (any, error) {
-	return fnRangeWithCancel(args, c.checkCancelled)
-}
-
-func fnRangeWithCancel(args []any, cancelled func() error) (any, error) {
-	if len(args) < 2 || len(args) > 3 {
-		return nil, fmt.Errorf("cypher: range() takes two or three arguments")
+	numbers, err := newIntegerRange(args)
+	if err != nil || numbers.left == 0 {
+		return []any(nil), err
 	}
-	step := int64(1)
-	var err error
-	if len(args) == 3 {
-		if step, err = numberArgument("step", args[2]); err != nil {
+	const size = 24 // the value and its number
+	if err := memlimit.Reserve(min(numbers.left, math.MaxUint64/size) * size); err != nil {
+		return nil, err
+	}
+	out := make([]any, 0, numbers.left)
+	for numbers.left != 0 {
+		if err := c.checkCancelled(); err != nil {
 			return nil, err
 		}
+		out = append(out, numbers.take(1024)...)
 	}
-	if step == 0 {
-		return nil, &describedError{argumentError("Step argument to 'range()' cannot be zero"),
+	return out, nil
+}
+
+// integerRange is the list of range(), with the values that were not taken yet.
+type integerRange struct {
+	next, step int64
+	left       uint64 // at most 2^64 - 1
+}
+
+func newIntegerRange(args []any) (numbers integerRange, err error) {
+	if len(args) < 2 || len(args) > 3 {
+		return numbers, fmt.Errorf("cypher: range() takes two or three arguments")
+	}
+	numbers.step = 1
+	if len(args) == 3 {
+		if numbers.step, err = numberArgument("step", args[2]); err != nil {
+			return numbers, err
+		}
+	}
+	if numbers.step == 0 {
+		return numbers, &describedError{argumentError("Step argument to 'range()' cannot be zero"),
 			gqlstatus.New("22N38", "range").Because("22N03", "step", "INTEGER", 1, int64(math.MaxInt64), 0)}
 	}
-	start, err := numberArgument("start", args[0])
-	if err != nil {
-		return nil, err
+	if numbers.next, err = numberArgument("start", args[0]); err != nil {
+		return numbers, err
 	}
 	end, err := numberArgument("end", args[1])
 	if err != nil {
-		return nil, err
+		return numbers, err
 	}
-	var out []any
-	if count := rangeCount(start, end, step); count > 0 {
-		const size = 24 // the value and its number
-		if err := memlimit.Reserve(min(count, math.MaxUint64/size) * size); err != nil {
-			return nil, err
-		}
-		out = make([]any, 0, count)
+	numbers.left = rangeCount(numbers.next, end, numbers.step)
+	return numbers, nil
+}
+
+// take returns the next values, at most as many as count.
+func (n *integerRange) take(count int) []any {
+	values := make([]any, min(uint64(count), n.left))
+	for i := range values {
+		values[i] = n.next
+		n.next += n.step // can overflow only after the last value
 	}
-	for i := start; step > 0 && i <= end || step < 0 && i >= end; {
-		if cancelled != nil && len(out)%1024 == 0 {
-			if err := cancelled(); err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, i)
-		next, fits := addIntegers(i, step)
-		if !fits {
-			break
-		}
-		i = next
-	}
-	return out, nil
+	n.left -= uint64(len(values))
+	return values
 }
 
 // rangeCount is the number of values from start to end, at most 2^64 - 1.
