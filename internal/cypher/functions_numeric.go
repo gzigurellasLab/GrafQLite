@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/exactmath"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
@@ -196,7 +197,7 @@ func fnAtan2(args []any) (any, error) {
 	if !xok {
 		return nil, needsNumber(args[1])
 	}
-	return math.Atan2(y, x), nil
+	return exactmath.Atan2(y, x), nil
 }
 
 func fnIsNaN(args []any) (any, error) {

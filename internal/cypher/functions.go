@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/exactmath"
 )
 
 // PathValue is a concrete graph path: alternating *graph.Node and
@@ -65,19 +67,19 @@ var scalarFns = map[string]func([]any) (any, error){
 	"duration.inseconds": durIn("seconds"), "duration.indays": durIn("days"), "duration.inmonths": durIn("months"),
 	// Single-argument numeric functions via num1.
 	"abs": fnAbs, "ceil": n1(math.Ceil), "ceiling": n1(math.Ceil), "floor": n1(math.Floor),
-	"sqrt": n1(math.Sqrt), "exp": n1(math.Exp), "log": n1(math.Log),
-	"log10": n1(math.Log10), "sin": n1(math.Sin), "cos": n1(math.Cos),
-	"tan": n1(math.Tan), "acos": n1(neo4jAcos), "asin": n1(math.Asin),
-	"atan": n1(math.Atan), "cosh": n1(math.Cosh), "sinh": n1(math.Sinh),
-	"tanh": n1(math.Tanh), "ln": n1(math.Log),
-	"cot": n1(func(f float64) float64 { return 1 / math.Tan(f) }),
+	"sqrt": n1(math.Sqrt), "exp": n1(exactmath.Exp), "log": n1(exactmath.Log),
+	"log10": n1(exactmath.Log10), "sin": n1(exactmath.Sin), "cos": n1(exactmath.Cos),
+	"tan": n1(exactmath.Tan), "acos": n1(exactmath.Acos), "asin": n1(exactmath.Asin),
+	"atan": n1(exactmath.Atan), "cosh": n1(exactmath.Cosh), "sinh": n1(exactmath.Sinh),
+	"tanh": n1(exactmath.Tanh), "ln": n1(exactmath.Log),
+	"cot": n1(exactmath.Cot),
 	"coth": n1(func(f float64) float64 {
 		if f == 0 {
 			return math.NaN() // it has no value there
 		}
-		return 1 / math.Tanh(f)
+		return exactmath.Coth(f)
 	}),
-	"haversin": n1(func(f float64) float64 { return (1 - math.Cos(f)) / 2 }),
+	"haversin": n1(exactmath.Haversin),
 	"degrees":  n1(func(f float64) float64 { return f * (180 / math.Pi) }),
 	"radians":  n1(func(f float64) float64 { return f * (math.Pi / 180) }),
 	// Zero-argument constants and generators.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/exactmath"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -214,13 +215,25 @@ func fnDistance(args []any) (any, error) {
 		}
 		return wgs84Distance(p1, p2), nil
 	}
-	dx, dy := p1.X-p2.X, p1.Y-p2.Y
-	distance := dx*dx + dy*dy
-	if p1.HasZ {
-		dz := p1.Z - p2.Z
-		distance += dz * dz
+	return lengthOf(p1.X-p2.X, p1.Y-p2.Y, p1.Z-p2.Z), nil
+}
+
+// lengthOf returns the length of a vector. Divided by the largest coordinate,
+// the squares do not overflow, and the digits are those of Neo4j 2026.
+func lengthOf(coordinates ...float64) float64 {
+	var largest float64
+	for _, coordinate := range coordinates {
+		largest = max(largest, math.Abs(coordinate))
 	}
-	return math.Sqrt(distance), nil
+	if largest == 0 || math.IsInf(largest, 0) || math.IsNaN(largest) {
+		return largest
+	}
+	var squares float64
+	for _, coordinate := range coordinates {
+		ratio := coordinate / largest
+		squares += float64(ratio * ratio)
+	}
+	return largest * math.Sqrt(squares)
 }
 
 // wgs84Distance follows Neo4j's spherical WGS-84 distance contract. Neo4j
@@ -238,11 +251,12 @@ func wgs84Distance3D(a, b PointValue) float64 {
 }
 
 func wgs84ArcDistance(a, b PointValue, radius float64) float64 {
-	lat1, lat2 := a.Y*math.Pi/180, b.Y*math.Pi/180
-	dLat := (b.Y - a.Y) * math.Pi / 180
-	dLon := (b.X - a.X) * math.Pi / 180
-	h := math.Sin(dLat/2)*math.Sin(dLat/2) + math.Cos(lat1)*math.Cos(lat2)*math.Sin(dLon/2)*math.Sin(dLon/2)
-	return radius * 2 * math.Asin(math.Sqrt(h))
+	const radian = math.Pi / 180
+	latitudeA, latitudeB := a.Y*radian, b.Y*radian
+	latitude := exactmath.Sin((latitudeB - latitudeA) / 2)
+	longitude := exactmath.Sin((b.X*radian - a.X*radian) / 2)
+	h := latitude*latitude + exactmath.Cos(latitudeA)*exactmath.Cos(latitudeB)*(longitude*longitude)
+	return radius * 2 * exactmath.Atan2(math.Sqrt(h), math.Sqrt(1-h))
 }
 
 func fnWithinBBox(args []any) (any, error) {
