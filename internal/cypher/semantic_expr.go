@@ -21,7 +21,7 @@ func checkExpr(s *semScope, e Expr) error {
 			return err
 		}
 		s.noteOwner(v.Target)
-		if typ := inferStaticCypherType(s, v.Target); typ == "PATH" || staticallyCannotHaveProperties(typ) {
+		if typ := inferStaticCypherType(s, v.Target); staticallyCannotHaveProperties(typ) {
 			return s.typeMismatch(v.Target, roleOf(v.Target), propertyOwners, typ)
 		}
 	case IndexExpr:
@@ -72,7 +72,7 @@ func checkExpr(s *semScope, e Expr) error {
 			return err
 		}
 		s.noteOwner(v.Source)
-		if typ := inferStaticCypherType(s, v.Source); typ == "PATH" || staticallyCannotHaveProperties(typ) {
+		if typ := inferStaticCypherType(s, v.Source); staticallyCannotHaveProperties(typ) {
 			return s.typeMismatch(v.Source, roleOf(v.Source), []string{"MAP", "NODE", "RELATIONSHIP"}, typ)
 		}
 		for _, entry := range v.Entries {
@@ -323,11 +323,7 @@ func checkExpr(s *semScope, e Expr) error {
 // property containers. Keep this deliberately narrow: MAP, graph entities,
 // temporal values, points, unknown values, and NULL retain their own semantics.
 func staticallyCannotHaveProperties(typ string) bool {
-	switch typ {
-	case "BOOLEAN", "FLOAT", "INTEGER", "STRING", "VECTOR":
-		return true
-	}
-	return isListType(typ)
+	return !slices.ContainsFunc(possibleTypes(typ), func(typ string) bool { return slices.Contains(propertyOwners, typ) })
 }
 
 func expressionContainsSubquery(expression Expr) bool {
