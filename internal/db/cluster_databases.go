@@ -2,8 +2,10 @@ package db
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -38,6 +40,8 @@ type ClusterCreation struct {
 	Primaries, Secondaries int
 	Language               string // such as "CYPHER 5", or "" for the default
 	Options                map[string]any
+	// Replace drops the database with this name before, and its aliases.
+	Replace bool
 }
 
 // CreateInCluster puts a database into the catalogs. The servers that get a
@@ -49,13 +53,22 @@ func (m *Manager) CreateInCluster(c ClusterCreation) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.knownNameLocked(name) {
+	replaced := c.Replace && m.topology.Databases[name] != nil
+	if !replaced && m.knownNameLocked(name) {
 		return fmt.Errorf("database %q already exists", name)
 	}
-	if err := m.checkAmbiguousNameLocked(name, false); err != nil {
-		return err
+	if !replaced {
+		if err := m.checkAmbiguousNameLocked(name, false); err != nil {
+			return err
+		}
 	}
 	return m.changeClusterLocked(func() error {
+		if replaced {
+			aliases, compositeAliases := m.aliasesOfLocked(name)
+			if err := m.removeFromClusterLocked(name, aliases, compositeAliases, false); err != nil {
+				return err
+			}
+		}
 		next := cloneTopology(m.topology)
 		if err := next.createDatabase(name, c.Primaries, c.Secondaries, m.cluster.isLive); err != nil {
 			return err
@@ -200,37 +213,176 @@ func (t *topologyCatalog) allocate(name string, current []ClusterMember, primari
 }
 
 // dropInClusterLocked removes a database and what the catalogs say about it.
-// The servers see this and remove their copies.
-func (m *Manager) dropInClusterLocked(name string, aliases, compositeAliases []string) error {
-	return m.changeClusterLocked(func() error {
-		for _, alias := range aliases {
-			delete(m.aliases, alias)
+// The servers see this and remove their copies, after a dump if that is wanted.
+func (m *Manager) dropInClusterLocked(name string, aliases, compositeAliases []string, dump bool) error {
+	return m.changeClusterLocked(func() error { return m.removeFromClusterLocked(name, aliases, compositeAliases, dump) })
+}
+
+func (m *Manager) removeFromClusterLocked(name string, aliases, compositeAliases []string, dump bool) error {
+	for _, alias := range aliases {
+		delete(m.aliases, alias)
+	}
+	for _, alias := range compositeAliases {
+		delete(m.compositeAliases, alias)
+		delete(m.compositeAliasProperties, alias)
+	}
+	delete(m.offline, name)
+	delete(m.quarantined, name)
+	delete(m.databaseOptions, name)
+	delete(m.defaultLanguages, name)
+	next := cloneTopology(m.topology)
+	if dump {
+		if next.Dumps == nil {
+			next.Dumps = map[string]string{}
 		}
-		for _, alias := range compositeAliases {
-			delete(m.compositeAliases, alias)
-			delete(m.compositeAliasProperties, alias)
+		next.Dumps[next.Databases[name].ID] = name
+	}
+	delete(next.Databases, name)
+	delete(next.AccessModes, name)
+	for _, save := range []func() error{
+		func() error { return saveCatalog(m.catalogs, aliasesCatalog, m.aliases) },
+		m.persistCompositesLocked, m.persistOfflineLocked,
+		func() error { return saveCatalog(m.catalogs, quarantineCatalog, m.quarantined) },
+		func() error { return m.persistDatabaseOptionsLocked(m.databaseOptions) },
+		func() error { return saveCatalog(m.catalogs, defaultLanguagesCatalog, m.defaultLanguages) },
+		func() error { return m.saveTopologyLocked(next) },
+	} {
+		if err := save(); err != nil {
+			return err
 		}
-		delete(m.offline, name)
-		delete(m.quarantined, name)
-		delete(m.databaseOptions, name)
-		delete(m.defaultLanguages, name)
-		next := cloneTopology(m.topology)
-		delete(next.Databases, name)
-		delete(next.AccessModes, name)
-		for _, save := range []func() error{
-			func() error { return saveCatalog(m.catalogs, aliasesCatalog, m.aliases) },
-			m.persistCompositesLocked, m.persistOfflineLocked,
-			func() error { return saveCatalog(m.catalogs, quarantineCatalog, m.quarantined) },
-			func() error { return m.persistDatabaseOptionsLocked(m.databaseOptions) },
-			func() error { return saveCatalog(m.catalogs, defaultLanguagesCatalog, m.defaultLanguages) },
-			func() error { return m.saveTopologyLocked(next) },
-		} {
-			if err := save(); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+// DumpCopy writes the copy of a dropped database on this server to an archive.
+func (m *Manager) DumpCopy(id, name string) error {
+	if _, err := os.Stat(m.copyPath(id)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	database, err := OpenSingleFile(m.copyPath(id))
+	if err != nil {
+		return fmt.Errorf("dump database %q before drop: %w", name, err)
+	}
+	return errors.Join(m.writeDump(name, database), database.Close())
+}
+
+// ClusterDumps returns the names of the dropped databases of which servers can
+// still have to write a dump, by the IDs of the copies.
+func (m *Manager) ClusterDumps() map[string]string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return maps.Clone(m.topology.Dumps)
+}
+
+// ForgetDumps ends what DROP DATABASE ... DUMP DATA began, once every server
+// has done it.
+func (m *Manager) ForgetDumps(ids []string) error {
+	return m.changeTopology(func(t *topologyCatalog) error {
+		for _, id := range ids {
+			delete(t.Dumps, id)
 		}
 		return nil
 	})
+}
+
+// ServerProgress tells whether a server has done what the catalogs want for a
+// database.
+type ServerProgress struct {
+	Server, Address string
+	Copy            bool // it has one, or has to get one
+	Done            bool
+}
+
+// ClusterProgress returns the progress of every server with a database, which
+// it finds by the ID of its copies.
+func (m *Manager) ClusterProgress(id string) []ServerProgress {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var wanted ClusterDatabase // without members for a dropped database
+	stopped := false
+	for name, database := range m.topology.Databases {
+		if database.ID == id {
+			wanted, stopped = *database, m.offline[name]
+		}
+	}
+	var progress []ServerProgress
+	for _, server := range m.topology.Servers {
+		_, member := wanted.On(server.ID)
+		state, open := m.cluster.copyOn(server.ID, id)
+		files := m.cluster.view != nil && m.cluster.view.HasFiles(server.ID, id)
+		one := ServerProgress{Server: server.ID, Address: server.Address, Copy: member || files}
+		switch {
+		case member && !stopped:
+			one.Done = state.Online && state.Failure == ""
+		case member:
+			one.Done = !open && m.cluster.isLive(server.ID)
+		default:
+			one.Done = !files && m.cluster.isLive(server.ID)
+		}
+		progress = append(progress, one)
+	}
+	return progress
+}
+
+// CopiesOf returns the ID of the copies of a database, or "".
+func (m *Manager) CopiesOf(name string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if database := m.topology.Databases[m.resolveNameLocked(name)]; database != nil {
+		return database.ID
+	}
+	return ""
+}
+
+func (m *Manager) setAccessInCluster(name string, readOnly bool) error {
+	err := m.changeTopology(func(t *topologyCatalog) error {
+		if t.Databases[name] == nil {
+			return fmt.Errorf("database %q does not exist", name)
+		}
+		if t.AccessModes == nil {
+			t.AccessModes = map[string]bool{}
+		}
+		t.AccessModes[name] = readOnly
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	m.applyClusterOptionsLocked()
+	return nil
+}
+
+// setOptionInCluster changes an option, or removes it for nil. The server that
+// takes the writes of the database applies it.
+func (m *Manager) setOptionInCluster(name, option string, value any) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.topology.Databases[name] == nil {
+		return fmt.Errorf("database %q does not exist", name)
+	}
+	return m.changeClusterLocked(func() error {
+		if m.databaseOptions[name] == nil {
+			m.databaseOptions[name] = map[string]any{}
+		}
+		if m.databaseOptions[name][option] = value; value == nil {
+			delete(m.databaseOptions, name) // there is only one
+		}
+		return m.persistDatabaseOptionsLocked(m.databaseOptions)
+	})
+}
+
+// ApplyOptions gives a database on the server that takes its writes the options
+// of the catalogs.
+func (m *Manager) ApplyOptions(name string, database *DB) error {
+	m.mu.RLock()
+	mode, _ := m.databaseOptions[name]["txLogEnrichment"].(string)
+	m.mu.RUnlock()
+	if mode = cmp.Or(mode, "OFF"); database.ReadOnly() || database.ChangeCaptureMode() == mode {
+		return nil
+	}
+	return database.SetChangeCaptureMode(mode)
 }
 
 // setStoppedInCluster starts or stops a database on all servers.
