@@ -24,6 +24,9 @@ type ClusterView interface {
 	// HasFiles tells whether a server has the files of a copy, also of one that
 	// is not open.
 	HasFiles(server, id string) bool
+	// Ends asks the servers that have files of a copy, also of one that is not
+	// open, how far they are.
+	Ends(id string) map[string]CopyEnd
 	// ReadSeed reads an archive in the seeds directory of a server, or the
 	// newest one of a database if the file has no name.
 	ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error)
@@ -31,6 +34,14 @@ type ClusterView interface {
 
 // CatalogCopy is the ID of the copies of the catalogs.
 const CatalogCopy = "system"
+
+// CopyEnd is the last change that a copy has. One with a higher term, or with
+// a higher index in the same term, has all confirmed changes of another.
+type CopyEnd struct {
+	Known       bool // the server has read it
+	Leads       bool
+	Term, Index uint64
+}
 
 // CopyState is what a server says about a copy.
 type CopyState struct {

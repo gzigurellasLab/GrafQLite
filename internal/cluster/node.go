@@ -76,8 +76,9 @@ type Node struct {
 	peers     map[string]peer // by server ID
 	asking    map[string]bool // addresses that have not answered yet
 	system    *member
-	copies    map[string]*databaseCopy // by ID
-	seeds     map[string]*seeding      // by the IDs of the databases
+	copies    map[string]*databaseCopy       // by ID
+	seeds     map[string]*seeding            // by the IDs of the databases
+	ends      map[string]*consensus.Position // of the logs of the copies that are not open
 	lastError string
 
 	stepping sync.Mutex
@@ -106,6 +107,16 @@ func (c *catalogs) database(id string) (name string, database *db.ClusterDatabas
 	return "", nil
 }
 
+// inPlaceOf finds the database that replaces a copy and can still need it.
+func (c *catalogs) inPlaceOf(id string) *db.ClusterDatabase {
+	for _, database := range c.databases {
+		if database.Replaces == id {
+			return database
+		}
+	}
+	return nil
+}
+
 type peer struct {
 	status
 	seen time.Time
@@ -132,7 +143,7 @@ func Open(config Config) (*Node, error) {
 	}
 	n := &Node{
 		config: config, manager: manager, self: self, state: *current,
-		peers: map[string]peer{}, copies: map[string]*databaseCopy{}, seeds: map[string]*seeding{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
+		peers: map[string]peer{}, copies: map[string]*databaseCopy{}, seeds: map[string]*seeding{}, ends: map[string]*consensus.Position{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 		// Each has its own configuration, as an http.Server changes the one it gets.
 		client: &http.Client{Transport: &http.Transport{TLSClientConfig: config.TLS.Clone(), MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}},
 	}
@@ -433,7 +444,7 @@ func (n *Node) status() status {
 	own := status{
 		Server: current.Server, Cluster: current.Cluster, Primary: n.config.Primary, Promise: current.Promise,
 		Version: n.self.Version, Addresses: addressesOf(n.self), Copies: map[string]copyStatus{},
-		Files: slices.Sorted(maps.Keys(current.Copies)),
+		Files: map[string]*consensus.Position{},
 	}
 	if system := n.systemMember(); system != nil {
 		own.Copies[systemGroup] = system.status(n.manager.CatalogState())
@@ -443,6 +454,15 @@ func (n *Node) status() status {
 		state.Online = one.visible.Load()
 		own.Copies[id] = one.member.status(state)
 	}
+	n.mu.Lock()
+	for id := range current.Copies {
+		own.Files[id] = n.ends[id]
+		if one := n.copies[id]; one != nil {
+			last := one.member.group.Load().Last()
+			own.Files[id] = &last
+		}
+	}
+	n.mu.Unlock()
 	maps.Copy(own.Copies, n.failedSeeds())
 	return own
 }

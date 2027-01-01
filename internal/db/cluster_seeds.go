@@ -22,6 +22,8 @@ type Seed struct {
 	// Server is the one that has a file with the name of the database, and
 	// founds the group with it. In a command, it can be the name of the server.
 	Server string `json:"server,omitempty"`
+	// Replaced takes the copy that the founder has of the replaced database.
+	Replaced bool `json:"replaced,omitempty"`
 	// Database is the name of the one whose newest archive is wanted, if the URI
 	// names a server without a file. "" stands for the name of the new one.
 	Database string             `json:"database,omitempty"`
@@ -156,7 +158,11 @@ func (m *Manager) FetchSeed(ctx context.Context, name string, database *ClusterD
 		return err
 	}
 	if database.Seed.URI == "" {
-		return errors.Join(RestoreSingleFile(filepath.Join(m.root, ".databases", name+".gqlite"), path), ctx.Err())
+		own := filepath.Join(m.root, ".databases", name+".gqlite")
+		if database.Seed.Replaced {
+			own = m.copyPath(database.Replaces)
+		}
+		return errors.Join(RestoreSingleFile(own, path), ctx.Err())
 	}
 	archive, remove, err := m.FetchArchive(ctx, name, *database.Seed)
 	if err != nil {

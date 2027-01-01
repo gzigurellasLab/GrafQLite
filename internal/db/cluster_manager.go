@@ -39,6 +39,9 @@ type ClusterDatabase struct {
 	// Seed is nil for a database that begins empty, and after the founder has
 	// read it.
 	Seed *Seed `json:"seed,omitempty"`
+	// Replaces is the ID that the database had before it was recreated. The
+	// servers keep the old copies until they have the new content.
+	Replaces string `json:"replaces,omitempty"`
 	// Stopped is in another catalog.
 	Stopped bool `json:"-"`
 }

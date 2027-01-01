@@ -116,6 +116,7 @@ type Group struct {
 
 	actions chan func()
 	applier applier
+	last    atomic.Pointer[Position]
 	leader  atomic.Uint64
 	members atomic.Pointer[raftpb.ConfState]
 
@@ -185,10 +186,13 @@ func (g *Group) begin() error {
 		return err
 	}
 	if applied := g.config.Machine.Applied(); applied < g.log.needed {
-		return fmt.Errorf("consensus: the database has the changes until %d, and the log needs those until %d", applied, g.log.needed)
+		return behind(applied, g.log.needed)
 	}
 	g.applier = applier{wake: make(chan struct{}, 1), applied: first - 1, members: members}
 	g.log.snapshot = g.snapshot
+	if err := g.noteLast(); err != nil {
+		return err
+	}
 	g.node, err = raft.NewRawNode(&raft.Config{
 		ID: g.config.ID, Storage: g.log, ElectionTick: electionTicks, HeartbeatTick: 1,
 		MaxSizePerMsg: 1 << 20, MaxInflightMsgs: 128, CheckQuorum: true, PreVote: true,
@@ -430,6 +434,9 @@ func (g *Group) handle(ready raft.Ready) error {
 		}
 	}
 	if err := g.log.save(ready); err != nil {
+		return err
+	}
+	if err := g.noteLast(); err != nil {
 		return err
 	}
 	g.findCommands(ready.Entries)
