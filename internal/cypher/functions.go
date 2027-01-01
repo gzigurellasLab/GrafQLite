@@ -255,10 +255,8 @@ func evalPatternComp(r row, c *EvalCtx, pc PatternCompExpr) (any, error) {
 		return nil, err
 	}
 	var out []any
+	pc.Pattern.namePaths(frames)
 	for _, fr := range frames {
-		if pc.Pattern.PathVar != "" {
-			fr.r[pc.Pattern.PathVar] = PathValue(append([]any(nil), fr.path...))
-		}
 		if pc.Where != nil {
 			w, err := evalExpr(fr.r, c, pc.Where)
 			if err != nil {

@@ -1624,8 +1624,8 @@ func matchHasBoundVariable(patterns []Pattern, bound map[string]bool) bool {
 // and an optional path variable).
 func patternVars(p Pattern) map[string]struct{} {
 	set := map[string]struct{}{}
-	if p.PathVar != "" {
-		set[p.PathVar] = struct{}{}
+	for _, name := range p.pathNames() {
+		set[name] = struct{}{}
 	}
 	if p.Prefix != nil {
 		for name := range patternVars(*p.Prefix) {

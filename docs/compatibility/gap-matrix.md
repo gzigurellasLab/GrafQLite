@@ -3950,9 +3950,9 @@ both `EXPLAIN` and `PROFILE` contain two repeat operators and no product
 (`TestConcatenatedQuantifiedPathPatternsKeepIndependentGroupVariables`).
 Selective path selectors now accept Neo4j's parenthesized subpath declaration
 and predicate form, such as `SHORTEST 1 (p = (a)-[:R]->+(b) WHERE
-length(p) > 3)`. The subpath is bound only while evaluating the pre-filter,
-which runs before shortest-path selection; it is not exposed outside that
-path pattern (`TestShortestSelectorUsesSubpathPredicateBeforeSelection`,
+length(p) > 3)`. The pre-filter runs before shortest-path selection, and the
+name of the path is visible in the rest of the query
+(`TestShortestSelectorUsesSubpathPredicateBeforeSelection`, `TestNameOfTheSelectedPath`,
 `TestBoltExecutesCypher25ShortestPathSelectors`). `EXPLAIN` and `PROFILE`
 retain the subpath binding and predicate in `StatefulShortestPath` details;
 `PROFILE` reports the selected row count.

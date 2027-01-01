@@ -1,0 +1,22 @@
+package cypher
+
+// pathNames returns the names that the query gives to the whole path. There
+// are two in q = ANY SHORTEST (p = (a)-->+(b)).
+func (p Pattern) pathNames() []string {
+	var names []string
+	for _, name := range []string{p.PathVar, p.SubpathVar} {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// namePaths stores the path of each frame under the names of the pattern.
+func (p Pattern) namePaths(frames []matchFrame) {
+	for _, name := range p.pathNames() {
+		for i := range frames {
+			frames[i].r[name] = PathValue(append([]any(nil), frames[i].path...))
+		}
+	}
+}

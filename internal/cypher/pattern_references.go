@@ -37,8 +37,8 @@ func (p *parser) resolvePatternReferences(patterns []Pattern, where Expr) ([]Pat
 		for _, other := range patterns[i+1:] {
 			addPatternVariables(later, other)
 		}
-		if pattern.PathVar != "" {
-			later[pattern.PathVar] = true
+		for _, name := range pattern.pathNames() {
+			later[name] = true
 		}
 		resolved[i] = references.resolve(pattern, bound, later)
 		addPatternVariables(bound, pattern)
