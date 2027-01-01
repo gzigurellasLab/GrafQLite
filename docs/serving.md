@@ -104,6 +104,25 @@ path with `..` leaves the directory. Links inside it are followed. Queries
 written for Neo4j, whose default configuration has such a directory, need no
 change. `http`, `https` and `ftp` sources are not affected.
 
+### Files in cloud storage
+
+`LOAD CSV FROM 's3://bucket/folder/people.csv'` reads an object of Amazon S3.
+The server looks for credentials and for the region where the AWS tools do:
+
+1. the variables `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+   `AWS_SESSION_TOKEN` and `AWS_REGION`
+2. the files `~/.aws/credentials` and `~/.aws/config`, with the profile that
+   `AWS_PROFILE` names
+3. the role of the container or of the EC2 machine that runs the server
+
+Without any it can read public objects. `AWS_ENDPOINT_URL_S3` names another
+storage with the same interface, such as MinIO.
+
+**Every user who may load data can read what these credentials can read.** Give
+the server credentials only for the files to import, or take the privilege away
+from those who do not need it: `REVOKE LOAD ON ALL DATA FROM PUBLIC`. The
+privileges `LOAD ON CIDR` count for the address of the storage.
+
 ## The default version of Cypher
 
 A query without a prefix such as `CYPHER 25` runs as Cypher 5. Another default
@@ -142,6 +161,7 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `dbms.security.auth_minimum_password_length` | `8` | the characters that a new password needs |
 | `db.index.fulltext.default_analyzer` | `standard-no-stop-words` | the analyzer of new full-text indexes that name none |
 | `db.import.csv.legacy_quote_escaping` | `true` | whether a backslash escapes a quote in the files of `LOAD CSV` |
+| `dbms.integrations.cloud_storage.s3.cross_region_access_enabled` | `false` | whether `LOAD CSV` also reads buckets of Amazon S3 in another region than the configured one |
 | `db.query.default_language` | `CYPHER_5` | the same as `--default-language` |
 | `server.directories.import` | | the same as `--import-dir` |
 | `server.directories.logs` | | the directory of the [logs](#logs) |

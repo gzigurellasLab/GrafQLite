@@ -1906,6 +1906,7 @@ func TestIsRemoteCSVSource(t *testing.T) {
 	}{
 		{source: "https://example.invalid/data.csv", want: true},
 		{source: "HTTP://example.invalid/data.csv", want: true},
+		{source: "s3://example/data.csv", want: true},
 		{source: "file:///tmp/data.csv"},
 		{source: "/tmp/data.csv"},
 		{source: "ftp://example.invalid/data.csv"},

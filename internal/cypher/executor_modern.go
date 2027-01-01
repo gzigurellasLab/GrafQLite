@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cloudstorage"
 )
 
 func execLet(ctx *EvalCtx, rows []row, c LetClause) ([]row, error) {
@@ -43,7 +45,7 @@ func execLet(ctx *EvalCtx, rows []row, c LetClause) ([]row, error) {
 
 func loadCSVSourceName(source string) string {
 	parsed, err := url.Parse(source)
-	if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+	if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") || cloudstorage.IsURI(source) {
 		return source
 	}
 	path := source
@@ -59,7 +61,7 @@ func loadCSVSourceName(source string) string {
 
 func isRemoteCSVSource(source string) bool {
 	parsed, err := url.Parse(source)
-	return err == nil && (strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https"))
+	return cloudstorage.IsURI(source) || err == nil && (strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https"))
 }
 
 func spoolRemoteCSVSource(reader io.Reader, closeSource func()) (io.Reader, string, func(), func(), error) {
@@ -108,62 +110,38 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 		}
 		return reader, closeFn, nil
 	}
+	if cloudstorage.IsURI(source) {
+		address, err := cloudstorage.Address(source)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		client, closeClient := csvClient(address, access)
+		return openCSVResponse(source, closeClient, func() (*http.Response, error) {
+			return cloudstorage.Get(context.Background(), source, cloudstorage.Options{
+				Client: client,
+				// The privileges allow one address, and another region has another.
+				OtherRegions: access.ResolvedIP == "" && settingNamed(otherRegionsSetting).current() == "true",
+			})
+		})
+	}
 	if parsed, err := url.Parse(source); err == nil && (strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")) {
-		client := http.DefaultClient
-		var transport *http.Transport
-		if access.ResolvedIP != "" {
-			hostname := parsed.Hostname()
-			port := parsed.Port()
-			if port == "" {
-				if parsed.Scheme == "https" {
-					port = "443"
-				} else {
-					port = "80"
-				}
+		client, closeClient := csvClient(parsed, access)
+		return openCSVResponse(source, closeClient, func() (*http.Response, error) {
+			request, err := http.NewRequest(http.MethodGet, source, nil)
+			if err != nil {
+				return nil, fmt.Errorf("invalid URL: %w", err)
 			}
-			transport = &http.Transport{
-				TLSClientConfig: &tls.Config{ServerName: hostname},
-				DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-					return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(access.ResolvedIP, port))
-				},
+			request.Header.Set("Accept-Encoding", "gzip, deflate")
+			response, err := client.Do(request)
+			if err != nil {
+				return nil, err
 			}
-			client = &http.Client{
-				Transport: transport,
-				CheckRedirect: func(request *http.Request, via []*http.Request) error {
-					if len(via) > 0 && !strings.EqualFold(request.URL.Hostname(), via[0].URL.Hostname()) {
-						return fmt.Errorf("CIDR authorization does not allow cross-host redirects")
-					}
-					return nil
-				},
+			if response.StatusCode < 200 || response.StatusCode >= 300 {
+				_ = response.Body.Close()
+				return nil, fmt.Errorf("HTTP status %s", response.Status)
 			}
-		}
-		request, err := http.NewRequest(http.MethodGet, source, nil)
-		if err != nil {
-			return nil, func() {}, fmt.Errorf("invalid URL: %w", err)
-		}
-		request.Header.Set("Accept-Encoding", "gzip, deflate")
-		resp, err := client.Do(request)
-		if err != nil {
-			return nil, func() {}, err
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			resp.Body.Close()
-			return nil, func() {}, fmt.Errorf("HTTP status %s", resp.Status)
-		}
-		reader, closeReader, err := openRemoteCSVBody(source, resp)
-		if err != nil {
-			_ = resp.Body.Close()
-			if transport != nil {
-				transport.CloseIdleConnections()
-			}
-			return nil, func() {}, err
-		}
-		return reader, func() {
-			closeReader()
-			if transport != nil {
-				transport.CloseIdleConnections()
-			}
-		}, nil
+			return response, nil
+		})
 	}
 	path := source
 	if parsed, err := url.Parse(path); err == nil && parsed.Scheme == "file" && parsed.Opaque == "" {
@@ -173,6 +151,55 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 		path = parsed.Path
 	}
 	return openLocalCSVSource(importPath(path))
+}
+
+// csvClient returns the client that asks for a web address. If the privileges
+// of the user allow only an IP address, it connects to no other.
+func csvClient(address *url.URL, access LoadCSVAccess) (*http.Client, func()) {
+	if access.ResolvedIP == "" {
+		return http.DefaultClient, func() {}
+	}
+	port := address.Port()
+	if port == "" {
+		port = "80"
+		if strings.EqualFold(address.Scheme, "https") {
+			port = "443"
+		}
+	}
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{ServerName: address.Hostname()},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(access.ResolvedIP, port))
+		},
+	}
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			if len(via) > 0 && !strings.EqualFold(request.URL.Hostname(), via[0].URL.Hostname()) {
+				return fmt.Errorf("CIDR authorization does not allow cross-host redirects")
+			}
+			return nil
+		},
+	}, transport.CloseIdleConnections
+}
+
+// openCSVResponse asks for a source and returns its contents, decompressed.
+func openCSVResponse(source string, closeClient func(), ask func() (*http.Response, error)) (io.Reader, func(), error) {
+	response, err := ask()
+	if err != nil {
+		closeClient()
+		return nil, func() {}, err
+	}
+	reader, closeReader, err := openRemoteCSVBody(source, response)
+	if err != nil {
+		_ = response.Body.Close()
+		closeClient()
+		return nil, func() {}, err
+	}
+	return reader, func() {
+		closeReader()
+		closeClient()
+	}, nil
 }
 
 func openRemoteCSVBody(source string, response *http.Response) (io.Reader, func(), error) {
