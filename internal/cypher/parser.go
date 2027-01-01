@@ -947,7 +947,16 @@ func (p *parser) parseOneClause() (Clause, error) {
 	case p.atKw("next"):
 		word := p.next()
 		p.requiresCypher25 = true
-		return NextClause{start: tokenStart(word), end: word.pos}, nil
+		next := NextClause{start: tokenStart(word), end: word.pos}
+		if p.atKw("use") && !p.endsOperand(1) {
+			p.pos++
+			use, err := p.parseUse()
+			if err != nil {
+				return nil, err
+			}
+			next.use, next.end = use.Graph, tokenStart(p.peek())
+		}
+		return next, nil
 	case p.atKw("finish"):
 		p.pos++
 		return FinishClause{}, nil

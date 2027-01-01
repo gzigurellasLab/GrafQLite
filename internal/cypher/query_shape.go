@@ -120,6 +120,11 @@ func isOnlyClause(clauses []Clause) bool {
 // one CALL, a procedure call without parentheses or with YIELD *.
 func checkClauses(clauses []Clause) error {
 	for i, clause := range clauses {
+		if use, ok := clause.(UseClause); ok && i > 0 {
+			if _, with := clauses[0].(WithClause); !with || i > 1 {
+				return misplacedUse(use)
+			}
+		}
 		if call, ok := clause.(CallClause); ok && !call.Standalone && !call.IsShowCommand() {
 			if call.YieldStar {
 				return errorAt(call.at, "42I43", nil, "Cannot use `YIELD *` outside standalone call")

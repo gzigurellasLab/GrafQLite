@@ -27,7 +27,9 @@ func ResolveUseDatabase(q *Query, params Params) (database string, selected bool
 			continue
 		}
 		if index != 0 {
-			return "", false, fmt.Errorf("cypher: USE must be the first clause in a query")
+			err := misplacedUse(use)
+			placeIn(err, q.text)
+			return "", false, err
 		}
 		name, err := resolveUseExpression(use.Graph, params)
 		if err != nil {
@@ -49,9 +51,6 @@ func ResolveUseDatabase(q *Query, params Params) (database string, selected bool
 		}
 		if selected && otherSelected && !strings.EqualFold(database, other) {
 			return "", false, severalGraphs(other)
-		}
-		if !selected && otherSelected {
-			database, selected = other, true
 		}
 	}
 	if q.NextQuery != nil {
@@ -732,6 +731,9 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		if resolved == "" {
 			return nil, fmt.Errorf("cypher: USE %q requires database-manager routing", database)
 		}
+	}
+	if err := checkUnionGraphs(q, p); err != nil {
+		return nil, err
 	}
 	if q.RequiresCypher25 && !strings.HasPrefix(strings.TrimSpace(version), "25") {
 		return nil, syntaxError(fmt.Errorf("cypher: this syntax requires Cypher 25"))
