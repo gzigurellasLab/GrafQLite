@@ -268,6 +268,19 @@ func (l *Log) RemoveSegmentsBelow(seq uint32) error {
 	return nil
 }
 
+// Restart makes one frame replace all frames before it. After a crash or a loss
+// of power, Recover returns either the old frames, or the new one as the last
+// one.
+func (l *Log) Restart(lsn uint64, payload []byte) error {
+	if err := l.rotate(); err != nil {
+		return err
+	}
+	if err := l.Append(lsn, payload); err != nil {
+		return err
+	}
+	return l.RemoveSegmentsBelow(l.seq)
+}
+
 // Reset discards every existing segment file and starts a fresh, empty log at the next sequence
 // number. Checkpointing calls it after folding all committed state into a snapshot: recovery then
 // reconstructs from the snapshot alone until new frames are appended. LSNs keep advancing because
