@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"cmp"
 	"encoding/hex"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -3503,8 +3504,8 @@ func (s *Server) showUsers(includeTags, showTags, includeAuth bool) *cypher.Resu
 }
 
 // showUsersAsCommands returns replayable local user-creation commands. The
-// gql2 encrypted-password envelope preserves the server's 100,000-round hash;
-// it is intentionally distinct from Neo4j's weaker legacy hash format.
+// version gql2 marks the server's own hash of 100,000 rounds, which Neo4j does
+// not know.
 func (s *Server) showUsersAsCommands(showTags, includeAuth bool) (*cypher.Result, error) {
 	result := &cypher.Result{Columns: []string{"command", "user", "roles", "tags"}}
 	if includeAuth {
@@ -3535,7 +3536,7 @@ func (s *Server) showUsersAsCommands(showTags, includeAuth bool) (*cypher.Result
 			}
 		}
 		if hasNative {
-			command += " SET ENCRYPTED PASSWORD 'gql2," + user.PasswordHash + "," + user.PasswordSalt + "'"
+			command += " SET ENCRYPTED PASSWORD '" + cmp.Or(user.PasswordVersion, ownPasswordVersion) + "," + user.PasswordHash + "," + user.PasswordSalt + "'"
 			if user.PasswordChangeRequired {
 				command += " CHANGE REQUIRED"
 			} else {
@@ -3659,8 +3660,7 @@ func (s *Server) alterCurrentUser(requester *connState, oldPassword, newPassword
 	if verifyPassword(user, newPassword) {
 		return nil, argumentError("User '%s' failed to alter their own password: Old password and new password cannot be the same.", requester.principal)
 	}
-	user.PasswordHash, user.PasswordSalt = hashPassword(newPassword)
-	user.Password = ""
+	(&passwordValue{text: newPassword}).setOn(&user)
 	user.PasswordChangeRequired = false
 	s.users[requester.principal] = user
 	if err := s.persistUsersLocked(); err != nil {

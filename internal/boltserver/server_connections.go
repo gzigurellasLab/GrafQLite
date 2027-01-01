@@ -1,8 +1,6 @@
 package boltserver
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
@@ -16,22 +14,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-func hashPassword(password string) (encoded, salt string) {
-	rawSalt := make([]byte, 16)
-	if _, err := rand.Read(rawSalt); err != nil {
-		rawSalt = []byte("gql-fallback-salt")
-	}
-	salt = hex.EncodeToString(rawSalt)
-	digest := []byte(password)
-	for i := 0; i < 100_000; i++ {
-		h := sha256.New()
-		h.Write(rawSalt)
-		h.Write(digest)
-		digest = h.Sum(nil)
-	}
-	return hex.EncodeToString(digest), salt
-}
-
 func verifyPassword(user User, password string) bool {
 	if !userHasAuthProvider(user, "native") {
 		return false
@@ -39,19 +21,12 @@ func verifyPassword(user User, password string) bool {
 	if user.PasswordHash == "" {
 		return subtle.ConstantTimeCompare([]byte(user.Password), []byte(password)) == 1
 	}
-	rawSalt, err := hex.DecodeString(user.PasswordSalt)
+	salt, err := hex.DecodeString(user.PasswordSalt)
 	if err != nil {
 		return false
 	}
-	digest := []byte(password)
-	for i := 0; i < 100_000; i++ {
-		h := sha256.New()
-		h.Write(rawSalt)
-		h.Write(digest)
-		digest = h.Sum(nil)
-	}
-	got, err := hex.DecodeString(user.PasswordHash)
-	return err == nil && subtle.ConstantTimeCompare(got, digest) == 1
+	want, err := hex.DecodeString(user.PasswordHash)
+	return err == nil && subtle.ConstantTimeCompare(want, passwordDigest(user.PasswordVersion, password, salt)) == 1
 }
 
 func (s *Server) registerConnection(cs *connState) {

@@ -6258,7 +6258,8 @@ tags/provider/auth projections, redact tags without `SHOW USER METADATA`, and
 require both `SHOW USER` and `SHOW USER CREDENTIALS`. The local `gql2` encrypted
 credential envelope preserves GrafQLite's 100,000-round password hash during
 local export/import and is deliberately not presented as Neo4j's encrypted
-hash format. Export fails explicitly rather than silently omitting a local
+hash format. Passwords in Neo4j's own formats, versions `0` and `1`, are accepted
+too, and shown again in the same format (`TestEncryptedPasswordsOfNeo4j`). Export fails explicitly rather than silently omitting a local
 principal without native credentials
 (`TestShowUsersAsCommandsAuthorizationAndRoundTrip`).
 The aggregate `USER MANAGEMENT` privilege covers both `SHOW USER` and
