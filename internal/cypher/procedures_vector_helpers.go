@@ -32,7 +32,7 @@ func queryRelationshipVectorIndex(tx *Tx, args []any) ([][]any, error) {
 		score  float64
 	}
 	scored := make([]scoredRelationship, 0)
-	for _, rel := range tx.Rels() {
+	for _, rel := range tx.g.Rels() {
 		if err := tx.CheckCancelled(); err != nil {
 			return nil, err
 		}
@@ -77,9 +77,7 @@ func queryRelationshipVectorIndex(tx *Tx, args []any) ([][]any, error) {
 			return scored[i].dist < scored[j].dist
 		})
 	}
-	if len(scored) > k {
-		scored = scored[:k]
-	}
+	scored = visibleHits(tx, scored, k, append([]string{index.Property}, index.FilterProperties...), func(hit scoredRelationship) any { return hit.rel })
 	out := make([][]any, 0, len(scored))
 	for _, hit := range scored {
 		score := vectorSimilarityScore(metric, hit.dist)

@@ -83,7 +83,7 @@ func TestOnlyRestrictedUsersHavePropertyFilter(t *testing.T) {
 		{[]string{"extra"}, nil, true},
 	} {
 		server.rolePrivileges = test.privileges
-		filter, err := server.entityPropertyAccessFilter(&connState{database: "neo4j", principal: "alice", roles: test.roles}, "neo4j", nil)
+		_, filter, err := accessFiltersOf(server, &connState{database: "neo4j", principal: "alice", roles: test.roles}, nil)
 		if err != nil || (filter != nil) != test.filtered {
 			t.Errorf("roles %v with %v: has a filter: %v, want %v; %v", test.roles, test.privileges, filter != nil, test.filtered, err)
 		}

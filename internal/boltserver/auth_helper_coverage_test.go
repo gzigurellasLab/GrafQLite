@@ -192,7 +192,8 @@ func TestEntityAccessFilterDefensiveAndFallbackBranches(t *testing.T) {
 
 	filterFor := func(privileges ...Privilege) (cypher.EntityAccessFilter, error) {
 		server := &Server{rolePrivileges: map[string][]Privilege{"custom": privileges}}
-		return server.entityAccessFilter(&connState{principal: "alice", roles: []string{"custom"}}, "neo4j", nil)
+		filter, _, err := accessFiltersOf(server, &connState{principal: "alice", roles: []string{"custom"}}, nil)
+		return filter, err
 	}
 	assertFilter := func(t testing.TB, name, kind string, filter cypher.EntityAccessFilter, entity any, want bool, wantErr bool) {
 		t.Helper()

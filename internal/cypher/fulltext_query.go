@@ -82,7 +82,7 @@ func readFulltextQuery(tx *Tx, name, entity string, args []any) (fulltextQuery, 
 // nodes returns the nodes that the query finds and their scores.
 func (q fulltextQuery) nodes(tx *Tx) ([][]any, error) {
 	return findTexts(tx, q, tx.g.DerivedNodeIndex, func(id uint64) (any, graph.Properties, bool) {
-		node := tx.Node(id)
+		node := tx.g.Node(id)
 		if node == nil || node.Deleted || !nodeHasAnyLabel(node, q.index.Labels) {
 			return nil, nil, false
 		}
@@ -94,7 +94,7 @@ func (q fulltextQuery) nodes(tx *Tx) ([][]any, error) {
 // scores.
 func (q fulltextQuery) relationships(tx *Tx) ([][]any, error) {
 	return findTexts(tx, q, tx.g.DerivedRelIndex, func(id uint64) (any, graph.Properties, bool) {
-		rel := tx.Rel(id)
+		rel := tx.g.Rel(id)
 		if rel == nil || rel.Deleted || !slices.Contains(q.index.RelationshipTypes, rel.Type) {
 			return nil, nil, false
 		}
@@ -134,10 +134,15 @@ func findTexts(tx *Tx, query fulltextQuery, derive deriveIndex, read func(id uin
 		return nil, err
 	}
 	hits := kept.(*fulltext.Index).Search(query.text)
-	hits = hits[min(query.skip, len(hits)):]
-	if query.limit >= 0 {
-		hits = hits[:min(query.limit, len(hits))]
+	end := len(hits)
+	if query.limit >= 0 && query.limit < end-query.skip {
+		end = query.skip + query.limit
 	}
+	hits = visibleHits(tx, hits, end, of.Properties, func(hit fulltext.Hit) any {
+		entity, _, _ := read(hit.Document)
+		return entity
+	})
+	hits = hits[min(query.skip, len(hits)):]
 	rows := make([][]any, len(hits))
 	for i, hit := range hits {
 		entity, _, _ := read(hit.Document)

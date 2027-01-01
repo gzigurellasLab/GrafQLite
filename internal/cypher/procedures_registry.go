@@ -437,19 +437,20 @@ func procInvoke(g *graph.Graph, name string, args []any, params Params) ([]row, 
 	var valRows [][]any
 	var err error
 	if p.ContextFn != nil {
-		boosted := false
-		if boosts, ok := params[ProcedureBoostsParam].(map[string]bool); ok {
-			boosted = boosts[strings.ToLower(name)]
-		}
-		context := ProcedureContext{UserFunctionContext{eval: NewEvalCtx(g, params), boosted: boosted}}
+		context := ProcedureContext{UserFunctionContext{eval: NewEvalCtx(g, params), boosted: isBoosted(name, params)}}
 		contextualArgs := make([]any, len(args))
 		for index, arg := range args {
 			contextualArgs[index] = wrapContextualUserFunctionValue(arg)
 		}
 		valRows, err = p.ContextFn(context, contextualArgs)
 	} else {
+		if isBoosted(name, params) {
+			params = boostedParams(params)
+		}
 		tx := newTx(g, p.Mode, params)
-		valRows, err = p.Fn(tx, args)
+		if valRows, err = p.Fn(tx, args); err == nil {
+			err = tx.failed
+		}
 	}
 	if err != nil {
 		return nil, err

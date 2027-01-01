@@ -164,10 +164,10 @@ func schemaCategoryName(prefix string, names []string) string {
 	return prefix + strings.Join(parts, ":")
 }
 
-func derivedSchemaRows(nodes []*graph.Node, rels []*graph.Relationship, nodeSchema bool, version string) [][]any {
+func derivedSchemaRows(tx *Tx, nodes []*graph.Node, rels []*graph.Relationship, nodeSchema bool, version string) [][]any {
 	categories := make(map[string]*derivedPropertySchema)
 	labelsByKey := make(map[string][]string)
-	add := func(key string, labels []string, properties graph.Properties) {
+	add := func(entity any, key string, labels []string, properties graph.Properties) {
 		category := categories[key]
 		if category == nil {
 			category = &derivedPropertySchema{present: map[string]int{}, types: map[string]map[string]struct{}{}}
@@ -176,6 +176,9 @@ func derivedSchemaRows(nodes []*graph.Node, rels []*graph.Relationship, nodeSche
 		}
 		category.seen++
 		for property, value := range properties {
+			if !tx.shows(entity, property) {
+				continue
+			}
 			category.present[property]++
 			if category.types[property] == nil {
 				category.types[property] = map[string]struct{}{}
@@ -192,12 +195,12 @@ func derivedSchemaRows(nodes []*graph.Node, rels []*graph.Relationship, nodeSche
 			}
 			labels := append([]string(nil), entity.Labels...)
 			sort.Strings(labels)
-			add(strings.Join(labels, "\x00"), labels, entity.Props)
+			add(entity, strings.Join(labels, "\x00"), labels, entity.Props)
 		}
 	} else {
 		for _, entity := range rels {
 			if entity != nil && !entity.Deleted {
-				add(entity.Type, []string{entity.Type}, entity.Props)
+				add(entity, entity.Type, []string{entity.Type}, entity.Props)
 			}
 		}
 	}

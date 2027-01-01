@@ -43,8 +43,9 @@ func (s *Server) accessRules(cs *connState, graphName, action string, params cyp
 	if result.params == nil {
 		result.params = cypher.Params{}
 	}
-	delete(result.params, cypher.EntityAccessFilterParam)
-	delete(result.params, cypher.EntityPropertyAccessFilterParam)
+	for _, filter := range accessFilters {
+		delete(result.params, filter)
+	}
 	result.params[cypher.CypherVersionParam] = "25" // of the rules, not of the query
 	for _, privilege := range privileges {
 		if privilege.Scope != "GRAPH" || !privilegeActionCovers(privilege.Action, action) ||
@@ -108,17 +109,33 @@ func (r accessRules) allowEverything() bool {
 	return !slices.ContainsFunc(r.rules, func(rule accessRule) bool { return rule.Effect == "DENY" }) && grants("NODE") && grants("RELATIONSHIP")
 }
 
+// allowsName reports whether the user may find entities with a label or type. A
+// rule with a pattern or a condition allows it, but cannot deny it.
+func (r accessRules) allowsName(kind, name string) bool {
+	for _, rule := range r.rules {
+		isConditional := rule.hasScopedGraphSelector() || rule.ofEndpoints
+		if rule.isOfKind(kind) && (isForAll(rule.Elements) || slices.Contains(rule.Elements, name)) && (rule.Effect == "GRANT" || !isConditional) {
+			return rule.Effect == "GRANT"
+		}
+	}
+	return false
+}
+
 // allow reports whether the rules grant access to an entity, or to its property
 // if the name is not empty, and do not deny it.
 func (r accessRules) allow(kind string, entity any, property string, g *graph.Graph) (bool, error) {
 	var labels []string
+	isVirtual := false
 	switch value := entity.(type) {
 	case *graph.Node:
-		labels = value.Labels
+		labels, isVirtual = value.Labels, value.IsVirtual()
 	case *graph.Relationship:
-		labels = []string{value.Type}
+		labels, isVirtual = []string{value.Type}, value.IsVirtual()
 	default:
 		return true, nil
+	}
+	if isVirtual {
+		return true, nil // the procedure that made it has checked the privileges
 	}
 	for _, rule := range r.rules {
 		if !rule.isOfKind(kind) || property != "" && !isForAll(rule.Properties) && !slices.Contains(rule.Properties, property) {
@@ -188,39 +205,59 @@ func (r accessRule) appliesTo(entity any, g *graph.Graph, params cypher.Params) 
 	return value == true, err
 }
 
-// entityAccessFilter returns what tells the entities that a user finds, or nil
-// if the user finds all of them.
-func (s *Server) entityAccessFilter(cs *connState, graphName string, params cypher.Params) (cypher.EntityAccessFilter, error) {
-	rules, err := s.accessRules(cs, graphName, "TRAVERSE", params)
-	if err != nil || rules.allowEverything() {
-		return nil, err
+var accessFilters = []string{
+	cypher.EntityAccessFilterParam, cypher.EntityPropertyAccessFilterParam, cypher.NameAccessFilterParam, cypher.WriteAccessFilterParam,
+}
+
+// setAccessFilters adds to the parameters of a query what the user may read
+// and write in a graph. There is no filter for what is not restricted.
+func (s *Server) setAccessFilters(cs *connState, graphName string, params cypher.Params) error {
+	for _, filter := range accessFilters {
+		delete(params, filter)
 	}
+	entities, err := s.accessRules(cs, graphName, "TRAVERSE", params)
+	if err != nil {
+		return err
+	}
+	properties, err := s.accessRules(cs, graphName, "READ", params)
+	if err != nil {
+		return err
+	}
+	if !entities.allowEverything() {
+		params[cypher.EntityAccessFilterParam] = entities.entityFilter()
+		params[cypher.NameAccessFilterParam] = cypher.NameAccessFilter(entities.allowsName)
+	}
+	if !properties.allowEverything() {
+		written, _ := params[cypher.EntityPropertyWriteTrackerParam].(*cypher.EntityPropertyWriteTracker)
+		params[cypher.EntityPropertyAccessFilterParam] = properties.propertyFilter(written)
+	}
+	if filter := s.writeAccessFilter(cs, graphName); filter != nil {
+		params[cypher.WriteAccessFilterParam] = filter
+	}
+	return nil
+}
+
+func (r accessRules) entityFilter() cypher.EntityAccessFilter {
 	return func(kind string, entity any, g *graph.Graph) (bool, error) {
 		// A relationship is hidden together with its nodes, so that no path
 		// leads through a hidden node.
-		if relationship, ok := entity.(*graph.Relationship); ok && g != nil {
+		if relationship, ok := entity.(*graph.Relationship); ok && g != nil && !relationship.IsVirtual() {
 			for _, id := range []uint64{relationship.Start, relationship.End} {
 				if node := g.Node(id); node != nil {
-					if allowed, err := rules.allow("NODE", node, "", g); err != nil || !allowed {
+					if allowed, err := r.allow("NODE", node, "", g); err != nil || !allowed {
 						return false, err
 					}
 				}
 			}
 		}
-		return rules.allow(kind, entity, "", g)
-	}, nil
+		return r.allow(kind, entity, "", g)
+	}
 }
 
-// entityPropertyAccessFilter does the same for properties. A query can read
-// what it has written.
-func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, params cypher.Params) (cypher.EntityPropertyAccessFilter, error) {
-	rules, err := s.accessRules(cs, graphName, "READ", params)
-	if err != nil || rules.allowEverything() {
-		return nil, err
-	}
-	written, _ := params[cypher.EntityPropertyWriteTrackerParam].(*cypher.EntityPropertyWriteTracker)
+// propertyFilter also allows what the same query has written.
+func (r accessRules) propertyFilter(written *cypher.EntityPropertyWriteTracker) cypher.EntityPropertyAccessFilter {
 	return func(kind string, entity any, property string, g *graph.Graph) (bool, error) {
-		allowed, err := rules.allow(kind, entity, property, g)
+		allowed, err := r.allow(kind, entity, property, g)
 		return allowed || err == nil && written.WasWritten(kind, entity, property), err
-	}, nil
+	}
 }

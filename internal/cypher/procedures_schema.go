@@ -230,7 +230,7 @@ func registerSchemaBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, _ []any) ([][]any, error) {
-			return derivedSchemaRows(tx.Nodes(), nil, true, schemaCypherVersion(tx)), nil
+			return derivedSchemaRows(tx, tx.Nodes(), nil, true, schemaCypherVersion(tx)), nil
 		},
 	})
 	storeUnlocked(&Procedure{
@@ -246,7 +246,7 @@ func registerSchemaBuiltinsLocked() {
 		WorksOnSystem: true,
 		BuiltIn:       true,
 		Fn: func(tx *Tx, _ []any) ([][]any, error) {
-			return derivedSchemaRows(nil, tx.Rels(), false, schemaCypherVersion(tx)), nil
+			return derivedSchemaRows(tx, nil, tx.Rels(), false, schemaCypherVersion(tx)), nil
 		},
 	})
 

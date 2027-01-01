@@ -318,10 +318,10 @@ func TestCompatibilitySchemaHelpers(t *testing.T) {
 	if tokens["labels"] == nil || databaseContextValue(tx, "name", "fallback") != "neo4j" || databaseContextValue(tx, "missing", "fallback") != "fallback" {
 		t.Fatalf("statistics/context helpers = %#v", tokens)
 	}
-	if rows := derivedSchemaRows(g.Nodes(), g.Rels(), true, "5"); len(rows) == 0 {
+	if rows := derivedSchemaRows(newTx(g, TxReadOnly, nil), g.Nodes(), g.Rels(), true, "5"); len(rows) == 0 {
 		t.Fatal("node schema rows are empty")
 	}
-	if rows := derivedSchemaRows(g.Nodes(), g.Rels(), false, "5"); len(rows) == 0 {
+	if rows := derivedSchemaRows(newTx(g, TxReadOnly, nil), g.Nodes(), g.Rels(), false, "5"); len(rows) == 0 {
 		t.Fatal("relationship schema rows are empty")
 	}
 	for _, value := range []any{

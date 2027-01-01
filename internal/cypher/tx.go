@@ -56,11 +56,12 @@ type Tx struct {
 	g      *graph.Graph
 	mode   TxMode
 	params Params
-	failed error // of the first Query that failed
+	failed error // of the first Query or check of a privilege that failed
+	access readAccess
 }
 
 func newTx(g *graph.Graph, mode TxMode, params Params) *Tx {
-	return &Tx{g: g, mode: mode, params: params}
+	return &Tx{g: g, mode: mode, params: params, access: readAccessOf(params)}
 }
 
 // ContextValue returns an internal execution-context value supplied by the
@@ -112,13 +113,23 @@ func (t *Tx) CheckCancelled() error {
 // CanWrite reports whether this transaction permits graph mutation.
 func (t *Tx) CanWrite() bool { return t.mode == TxWrite }
 
-// --- read API (always available) ----------------------------------------------
+// --- read API (always available): what the caller may see ---------------------
 
 // NodeCount returns the number of nodes in the graph.
-func (t *Tx) NodeCount() int { return t.g.NodeCount() }
+func (t *Tx) NodeCount() int {
+	if t.access.entity != nil {
+		return len(t.Nodes())
+	}
+	return t.g.NodeCount()
+}
 
 // RelCount returns the number of relationships in the graph.
-func (t *Tx) RelCount() int { return t.g.RelCount() }
+func (t *Tx) RelCount() int {
+	if t.access.entity != nil {
+		return len(t.Rels())
+	}
+	return t.g.RelCount()
+}
 
 // Node returns the node with the given id, or nil if absent.
 func (t *Tx) Node(id uint64) *graph.Node { return t.g.Node(id) }
@@ -127,10 +138,10 @@ func (t *Tx) Node(id uint64) *graph.Node { return t.g.Node(id) }
 func (t *Tx) Rel(id uint64) *graph.Relationship { return t.g.Rel(id) }
 
 // Nodes returns every node in the graph (unstable order).
-func (t *Tx) Nodes() []*graph.Node { return t.g.Nodes() }
+func (t *Tx) Nodes() []*graph.Node { return visibleEntities(t, t.g.Nodes()) }
 
 // Rels returns every relationship in the graph (unstable order).
-func (t *Tx) Rels() []*graph.Relationship { return t.g.Rels() }
+func (t *Tx) Rels() []*graph.Relationship { return visibleEntities(t, t.g.Rels()) }
 
 // NodeIDsByLabel lists node ids carrying the given label.
 func (t *Tx) NodeIDsByLabel(label string) []uint64 { return t.g.NodesByLabel(label) }
@@ -139,10 +150,10 @@ func (t *Tx) NodeIDsByLabel(label string) []uint64 { return t.g.NodesByLabel(lab
 func (t *Tx) RelIDsByType(relType string) []uint64 { return t.g.RelIDsByType(relType) }
 
 // Labels returns the set of node labels present in the graph, sorted.
-func (t *Tx) Labels() []string { return t.g.Labels() }
+func (t *Tx) Labels() []string { return t.visibleNames("NODE", t.g.Labels()) }
 
 // Types returns the set of relationship types present in the graph, sorted.
-func (t *Tx) Types() []string { return t.g.Types() }
+func (t *Tx) Types() []string { return t.visibleNames("RELATIONSHIP", t.g.Types()) }
 
 func (t *Tx) FulltextIndex(name string) (graph.FulltextIndex, bool) {
 	if t.g.IndexCatalog() == nil {
@@ -161,7 +172,7 @@ func (t *Tx) VectorIndex(name string) (graph.VectorIndex, bool) {
 // Neighbors returns relationships incident to a node in the given direction; typ may be ""
 // for any type.
 func (t *Tx) Neighbors(id uint64, dir graph.Direction, typ string) []*graph.Relationship {
-	return t.g.Neighbors(id, dir, typ)
+	return visibleEntities(t, t.g.Neighbors(id, dir, typ))
 }
 
 // --- write API (require TxWrite mode; mutate the working copy) -----------------

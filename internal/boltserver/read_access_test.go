@@ -2,10 +2,23 @@ package boltserver
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
+
+func accessFiltersOf(server *Server, user *connState, params cypher.Params) (cypher.EntityAccessFilter, cypher.EntityPropertyAccessFilter, error) {
+	params = maps.Clone(params)
+	if params == nil {
+		params = cypher.Params{}
+	}
+	err := server.setAccessFilters(user, "neo4j", params)
+	entities, _ := params[cypher.EntityAccessFilterParam].(cypher.EntityAccessFilter)
+	properties, _ := params[cypher.EntityPropertyAccessFilterParam].(cypher.EntityPropertyAccessFilter)
+	return entities, properties, err
+}
 
 // wantNothing checks that a user can run a query and finds nothing.
 func wantNothing(t *testing.T, server *Server, user *connState, query string) {
@@ -61,6 +74,68 @@ func TestReadPrivilegesDecideWhatExists(t *testing.T) {
 			if test.nodes == "[]" {
 				if got := rows("RETURN COUNT {()}, EXISTS {(:A)}"); got != "[0 false]" {
 					t.Errorf("subqueries: got %s", got)
+				}
+			}
+		})
+	}
+}
+
+func TestProceduresShowOnlyWhatIsVisible(t *testing.T) {
+	_, run := roleServer(t)
+	for _, command := range []string{
+		"CREATE (:A {id: 1, t: 'x', v: [1.0, 0.0]})-[:R {id: 1, t: 'x', v: [1.0, 0.0]}]->(:B {id: 2, t: 'x', s: 'x', v: [1.0, 0.1]})-[:S {id: 2, t: 'x', v: [1.0, 0.1]}]->(:A:B {id: 3, t: 'x', v: [0.0, 1.0]}), (:A {id: 4, t: 'x'})",
+		"CREATE FULLTEXT INDEX nodeTexts FOR (n:A|B) ON EACH [n.t, n.s]",
+		"CREATE FULLTEXT INDEX relTexts FOR ()-[r:R|S]-() ON EACH [r.t]",
+		"CREATE VECTOR INDEX nodeVectors FOR (n:A|B) ON n.v WITH [n.id] OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}",
+		"CREATE VECTOR INDEX relVectors FOR ()-[r:R|S]-() ON r.v OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}",
+		"CREATE USER cat SET PASSWORD 'password' CHANGE NOT REQUIRED",
+	} {
+		run(command)
+	}
+	queries := []string{
+		"CALL db.labels() YIELD label RETURN collect(label)",
+		"CALL db.relationshipTypes() YIELD relationshipType AS t RETURN collect(t)",
+		"CALL db.schema.visualization() YIELD nodes, relationships RETURN [n IN nodes | n.name], [r IN relationships | r.name]",
+		"CALL db.schema.nodeTypeProperties() YIELD nodeType, propertyName WITH nodeType + propertyName AS x ORDER BY x RETURN collect(x)",
+		"CALL db.schema.relTypeProperties() YIELD relType, propertyName WITH relType + propertyName AS x ORDER BY x RETURN collect(x)",
+		"CALL db.index.fulltext.queryNodes('nodeTexts', 'x') YIELD node RETURN count(node)",
+		"CALL db.index.fulltext.queryRelationships('relTexts', 'x') YIELD relationship RETURN count(relationship)",
+		"CALL db.index.vector.queryNodes('nodeVectors', 1, [1.0, 0.1]) YIELD node RETURN collect(labels(node))",
+		"CALL db.index.vector.queryRelationships('relVectors', 1, [1.0, 0.1]) YIELD relationship RETURN collect(type(relationship))",
+		"CYPHER 25 MATCH (n:A|B) SEARCH n IN (VECTOR INDEX nodeVectors FOR [1.0, 0.1] LIMIT 1) RETURN collect(labels(n))",
+	}
+	everything := []string{"[A B]", "[R S]", "[A B] [R S S]", "[:`A`:`B`id :`A`:`B`t :`A`:`B`v :`A`id :`A`t :`A`v :`B`id :`B`s :`B`t :`B`v]",
+		"[:`R`id :`R`t :`R`v :`S`id :`S`t :`S`v]", "4", "2", "[[B]]", "[S]", "[[B]]"}
+	for _, test := range []struct {
+		name       string
+		privileges []string
+		want       []string
+	}{
+		{"none", nil, []string{"[]", "[]", "[] []", "[]", "[]", "0", "0", "[]", "[]", "[]"}},
+		{"everything", []string{"GRANT MATCH {*} ON GRAPH * TO low"}, everything},
+		{"boosted", []string{"GRANT EXECUTE BOOSTED PROCEDURE * ON DBMS TO low"},
+			append(slices.Clone(everything[:7]), "[[B]]", "[S]", "[]")},
+		{"one label and type", []string{"GRANT MATCH {*} ON GRAPH * NODES A TO low", "GRANT MATCH {*} ON GRAPH * RELATIONSHIPS S TO low"},
+			[]string{"[A]", "[S]", "[A] []", "[:`A`:`B`id :`A`:`B`t :`A`:`B`v :`A`id :`A`t :`A`v]", "[]", "3", "0", "[[A]]", "[]", "[[A]]"}},
+		{"denied label", []string{"GRANT MATCH {*} ON GRAPH * TO low", "DENY TRAVERSE ON GRAPH * NODES B TO PUBLIC"},
+			[]string{"[A]", "[R S]", "[A] []", "[:`A`id :`A`t :`A`v]", "[]", "2", "0", "[[A]]", "[]", "[[A]]"}},
+		// An index has hits in any of its properties, so all must be readable.
+		{"denied property", []string{"GRANT MATCH {*} ON GRAPH * TO low", "DENY READ {s, id} ON GRAPH * NODES B TO low"},
+			[]string{"[A B]", "[R S]", "[A B] [R S S]", "[:`A`:`B`t :`A`:`B`v :`A`id :`A`t :`A`v :`B`t :`B`v]",
+				everything[4], "2", "2", "[[A]]", "[S]", "[[A]]"}},
+		{"some nodes of a label", []string{"GRANT MATCH {*} ON GRAPH * FOR (n:A) WHERE n.id = 4 TO low"},
+			[]string{"[A]", "[]", "[A] []", "[:`A`id :`A`t]", "[]", "1", "0", "[]", "[]", "[]"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			run("CREATE OR REPLACE ROLE low")
+			run("GRANT ROLE low TO cat")
+			for _, privilege := range test.privileges {
+				run(privilege)
+			}
+			defer run("REVOKE DENY TRAVERSE ON GRAPH * NODES B FROM PUBLIC")
+			for i, query := range queries {
+				if got := fmt.Sprint(run("cat> " + query)); got != "["+test.want[i]+"]" {
+					t.Errorf("%s:\n got %s\nwant [%s]", query, got, test.want[i])
 				}
 			}
 		})

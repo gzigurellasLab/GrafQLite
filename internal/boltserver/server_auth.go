@@ -344,9 +344,6 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		return fmt.Errorf("privilege denied for query")
 	}
 	if params != nil {
-		delete(params, cypher.EntityAccessFilterParam)
-		delete(params, cypher.EntityPropertyAccessFilterParam)
-		delete(params, cypher.WriteAccessFilterParam)
 		graphName := strings.TrimSpace(cs.database)
 		if graphName == "" {
 			graphName = cypher.DefaultDatabaseName
@@ -357,22 +354,8 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		if s.manager != nil {
 			graphName = s.manager.CanonicalName(graphName)
 		}
-		filter, err := s.entityAccessFilter(cs, graphName, params)
-		if err != nil {
+		if err := s.setAccessFilters(cs, graphName, params); err != nil {
 			return err
-		}
-		if filter != nil {
-			params[cypher.EntityAccessFilterParam] = filter
-		}
-		propertyFilter, err := s.entityPropertyAccessFilter(cs, graphName, params)
-		if err != nil {
-			return err
-		}
-		if propertyFilter != nil {
-			params[cypher.EntityPropertyAccessFilterParam] = propertyFilter
-		}
-		if filter := s.writeAccessFilter(cs, graphName); filter != nil {
-			params[cypher.WriteAccessFilterParam] = filter
 		}
 		params[cypher.DatabaseNameVisibilityParam] = cypher.DatabaseNameVisibility(func(database string) bool {
 			return s.databaseNameVisibleTo(cs, database)
@@ -455,31 +438,10 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 				return nil, err
 			}
 		}
-		authorizedParams := routedParams
-		delete(authorizedParams, cypher.EntityAccessFilterParam)
-		delete(authorizedParams, cypher.EntityPropertyAccessFilterParam)
-		delete(authorizedParams, cypher.WriteAccessFilterParam)
-		// Explicit graph grants can be entity- or property-scoped. Rebuild the
-		// runtime filters against the routed target instead of reusing filters
-		// derived for the session database.
-		filter, err := s.entityAccessFilter(cs, database, authorizedParams)
-		if err != nil {
+		if err := s.setAccessFilters(cs, database, routedParams); err != nil {
 			return nil, err
 		}
-		if filter != nil {
-			authorizedParams[cypher.EntityAccessFilterParam] = filter
-		}
-		propertyFilter, err := s.entityPropertyAccessFilter(cs, database, authorizedParams)
-		if err != nil {
-			return nil, err
-		}
-		if propertyFilter != nil {
-			authorizedParams[cypher.EntityPropertyAccessFilterParam] = propertyFilter
-		}
-		if filter := s.writeAccessFilter(cs, database); filter != nil {
-			authorizedParams[cypher.WriteAccessFilterParam] = filter
-		}
-		return authorizedParams, nil
+		return routedParams, nil
 	})
 	return copyParams
 }
