@@ -69,7 +69,7 @@ var functionNames = sync.OnceValue(func() map[string]string {
 // the query runs, and which the function does not accept.
 func checkArgumentTypes(s *semScope, call CallExpr) error {
 	types := functionArgumentTypes()[strings.ToLower(call.Name)]
-	if strings.EqualFold(call.Name, "toString") && s.isCypher25() {
+	if s.isCypher25() && (strings.EqualFold(call.Name, "toString") || strings.EqualFold(call.Name, "reverse")) {
 		return nil
 	}
 	for i, argument := range call.Args {

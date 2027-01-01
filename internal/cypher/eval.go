@@ -847,8 +847,7 @@ func evalStored(r row, c *EvalCtx, e Expr) (any, error) {
 				return nil, err
 			}
 		}
-		value, err := indexValue(tv, iv)
-		return value, knownTypeError(err, v.Target, v.Index)
+		return indexValue(tv, iv)
 	case SliceExpr:
 		return evalSlice(r, c, v)
 	case ListExpr:
@@ -938,20 +937,11 @@ func evalStored(r row, c *EvalCtx, e Expr) (any, error) {
 	case CaseExpr:
 		return evalCase(r, c, v)
 	case BinExpr:
-		value, err := evalBin(r, c, v)
-		return value, knownTypeError(err, v.L, v.R)
+		return evalBin(r, c, v)
 	case UnExpr:
-		value, err := evalUnary(r, c, v)
-		return value, knownTypeError(err, v.X)
+		return evalUnary(r, c, v)
 	case CallExpr:
-		value, err := evalCall(r, c, v)
-		if isTemporalFunction(v.Name) {
-			return value, err // the wrong type is inside of the map, or the error is about the value
-		}
-		if v.Name == "vector" {
-			return value, err // the values in it are only known when the query runs
-		}
-		return value, knownTypeError(err, v.Args...)
+		return evalCall(r, c, v)
 	case PredCallExpr:
 		return evalPredCall(r, c, v)
 	case ExistsExpr:
@@ -1321,7 +1311,7 @@ func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
 			// Searched CASE: WHEN must be a boolean.
 			holds, err := boolVal(when)
 			if err != nil {
-				return nil, knownTypeError(err, w.When)
+				return nil, err
 			}
 			if holds {
 				return evalStored(r, ctx, w.Then)

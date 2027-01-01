@@ -743,8 +743,7 @@ func computeAggregate(ctx *EvalCtx, call *CallExpr, acc *aggAccum) (any, error) 
 		}
 		acc.values = vals
 	}
-	value, err := aggregateValues(call, acc)
-	return value, knownTypeError(err, call.Args...)
+	return aggregateValues(call, acc)
 }
 
 func aggregateValues(call *CallExpr, acc *aggAccum) (any, error) {
