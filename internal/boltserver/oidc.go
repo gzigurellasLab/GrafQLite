@@ -99,6 +99,15 @@ func oidcProviderNameForUserAuth(authProvider string) (string, bool) {
 	return name, ok && oidcProviderNameRE.MatchString(name)
 }
 
+// definesAuthProvider reports whether users of an auth provider can log in.
+func (s *Server) definesAuthProvider(name string) bool {
+	provider, isOIDC := oidcProviderNameForUserAuth(name)
+	s.usersMu.RLock()
+	defer s.usersMu.RUnlock()
+	_, configured := s.oidcProviders[provider]
+	return isOIDC && configured || strings.EqualFold(name, "native")
+}
+
 func (s *Server) verifyOIDCBearer(ctx context.Context, realm, rawToken string) (string, map[string]any, bool) {
 	if strings.TrimSpace(rawToken) == "" {
 		return "", nil, false
