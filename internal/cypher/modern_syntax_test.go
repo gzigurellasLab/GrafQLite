@@ -4682,8 +4682,9 @@ func TestLegacyVariableLengthDetectionTraversesPatternPrefixesAndQuantifiers(t *
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := patternsHaveLegacyVariableLengthRelationship([]Pattern{tc.pattern}); got != tc.want {
-				t.Fatalf("patternsHaveLegacyVariableLengthRelationship() = %v, want %v", got, tc.want)
+			legacy := func(relationship RelElem) bool { return relationship.LegacyVarLength }
+			if got := hasRelationship(tc.pattern, legacy); got != tc.want {
+				t.Fatalf("hasRelationship() = %v, want %v", got, tc.want)
 			}
 		})
 	}

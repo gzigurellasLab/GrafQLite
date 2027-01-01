@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"slices"
 )
 
 func checkProjectionOrder(s *semScope, nextVars map[string]semVar, p Projection, isReturn bool) error {
@@ -81,11 +82,11 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 			return err
 		}
 		for _, key := range groupKeys {
-			if hasAggregateNoSubquery(key) {
-				return fmt.Errorf("cypher: GROUP BY expressions cannot contain aggregate functions")
+			if call, found := firstAggregate(key).(CallExpr); found {
+				return invalidAggregate(call)
 			}
 			if err := checkExpr(s, key); err != nil {
-				return err
+				return invalidGroupKey(p, err)
 			}
 		}
 	}
@@ -161,7 +162,7 @@ func analyzeProjection(s *semScope, p Projection, isReturn bool) error {
 		return redeclared
 	}
 	if err := checkGrouping(s, p, groupKeys); err != nil {
-		return err
+		return invalidGroupKey(p, err)
 	}
 	if p.Star {
 		for name, v := range s.vars {
@@ -193,6 +194,23 @@ func (s *semScope) hasOwnVariables() bool {
 		}
 	}
 	return false
+}
+
+// invalidGroupKey replaces an error of a projection if a grouping key uses a
+// column of the projection in an expression.
+func invalidGroupKey(p Projection, err error) error {
+	for _, key := range p.GroupBy {
+		if _, variable := key.(VarExpr); variable || p.Star {
+			continue
+		}
+		for _, name := range exprVars(key) {
+			if slices.ContainsFunc(p.Items, func(item ReturnItem) bool { return colName(item) == name }) {
+				text := filterText(key)
+				return &placedError{place: place{offset: -1}, about: key, code: "42I80", args: []any{text, name}, message: fmt.Sprintf("The grouping element '%s' is not a valid grouping key. A grouping element that references the projection item alias `%s` must be a simple variable reference.", text, name)}
+			}
+		}
+	}
+	return err
 }
 
 func resolveProjectionGroupKeys(projection Projection) ([]Expr, error) {

@@ -222,6 +222,8 @@ var conditions = map[string]condition{
 	"50N10": {processing, "index drop failed", "Unable to drop '%s'."},
 	"50N11": {processing, "constraint creation failed", "Unable to create '%s'."},
 	"50N12": {processing, "constraint drop failed", "Unable to drop '%s'."},
+	"42N53": {syntax, "unsafe usage of repeatable elements", "The quantified path pattern may yield an infinite number of rows under match mode 'REPEATABLE ELEMENTS'. Add an upper bound to the quantified path pattern."},
+	"42I80": {syntax, "invalid grouping element", "The grouping element '%s' is not a valid grouping key. A grouping element that references the projection item alias `%s` must be a simple variable reference."},
 	"51N26": {"system configuration or operation exception", "not supported in this version", "%s is not available. This implementation of Cypher does not support %s."},
 	"51N72": {"system configuration or operation exception", "memory pool out of memory", "Failed to allocate memory in a memory pool."},
 	"51N65": {"system configuration or operation exception", "vector index dimensionality mismatch", "Vector index `%s` has a configured dimensionality of %d, but the provided vector has a dimension %d."},

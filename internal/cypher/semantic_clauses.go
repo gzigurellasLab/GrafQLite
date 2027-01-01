@@ -680,13 +680,8 @@ func subqueryOutputNames(clauses []Clause) []string {
 // analyzeMatch validates a MATCH clause: bind pattern vars (reuse = filter),
 // then validate the WHERE with the extended scope.
 func analyzeMatch(s *semScope, m MatchClause) error {
-	if m.RepeatableElements && patternsHaveUnboundedQuantifier(m.Patterns) {
-		return fmt.Errorf("cypher: REPEATABLE ELEMENTS requires every quantified pattern to have an upper bound")
-	}
-	for _, pattern := range m.Patterns {
-		if pattern.PathMode != "" && patternsHaveLegacyVariableLengthRelationship([]Pattern{pattern}) {
-			return fmt.Errorf("cypher: explicit path modes cannot be used with variable-length relationships")
-		}
+	if err := checkPathModes(m); err != nil {
+		return err
 	}
 	if err := checkQuantifiedVariables(s, m.Patterns); err != nil {
 		return err
@@ -708,42 +703,6 @@ func analyzeMatch(s *semScope, m MatchClause) error {
 		return checkPredicate(s, m.Where)
 	}
 	return nil
-}
-
-func patternsHaveUnboundedQuantifier(patterns []Pattern) bool {
-	for _, pattern := range patterns {
-		if pattern.Prefix != nil && patternsHaveUnboundedQuantifier([]Pattern{*pattern.Prefix}) {
-			return true
-		}
-		if pattern.Quantified != nil {
-			if pattern.Quantified.Max < 0 || patternsHaveUnboundedQuantifier([]Pattern{pattern.Quantified.Pattern}) {
-				return true
-			}
-		}
-		for _, element := range pattern.Elements {
-			if relationship, ok := element.(RelElem); ok && relationship.VarLength && relationship.MaxHops < 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func patternsHaveLegacyVariableLengthRelationship(patterns []Pattern) bool {
-	for _, pattern := range patterns {
-		if pattern.Prefix != nil && patternsHaveLegacyVariableLengthRelationship([]Pattern{*pattern.Prefix}) {
-			return true
-		}
-		if pattern.Quantified != nil && patternsHaveLegacyVariableLengthRelationship([]Pattern{pattern.Quantified.Pattern}) {
-			return true
-		}
-		for _, element := range pattern.Elements {
-			if relationship, ok := element.(RelElem); ok && relationship.LegacyVarLength {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func searchPatternBindingKind(patterns []Pattern, name string) (string, bool) {
