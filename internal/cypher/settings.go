@@ -51,6 +51,7 @@ const (
 	bookmarkTimeoutSetting  = "db.transaction.bookmark_ready_timeout"
 	timeoutSetting          = "db.transaction.timeout"
 	databasesSetting        = "dbms.max_databases"
+	dynamicSetting          = "server.dynamic.setting.allowlist"
 	readOnlySetting         = "server.databases.default_to_read_only"
 	readOnlyNamesSetting    = "server.databases.read_only"
 	writableNamesSetting    = "server.databases.writable"
@@ -157,6 +158,8 @@ func aByteSize(minimum string, least float64) validValues {
 var settings = slices.Concat(generalSettings, loginSettings, allDirectorySettings, allMetricsSettings, boltPolicySettings, clusterSettings, retentionSettings)
 
 var generalSettings = []setting{
+	{name: dynamicSetting, value: "*", valid: someTexts, used: true,
+		description: "Which settings `dbms.setConfigValue` can change: names, separated by commas, where `*` stands for any characters. An empty list allows none."},
 	{name: "db.checkpoint", value: "PERIODIC", valid: oneOf("PERIODIC", "CONTINUOUS", "VOLUME", "VOLUMETRIC"),
 		description: "When checkpoints happen." + checkpointsOfItsOwn},
 	{name: "db.checkpoint.interval.time", value: "15m", valid: aDuration("", 0),
@@ -343,6 +346,8 @@ func setSetting(name, value string) error {
 		return argumentError("Unknown configuration setting %q", name)
 	case !s.dynamic:
 		return argumentError("The configuration setting %q is not dynamic. Changing it needs a restart.", s.name)
+	case !mayChange(s.name):
+		return argumentError("The configuration setting %q cannot change while the server runs. The setting %q does not list it.", s.name, dynamicSetting)
 	}
 	if value == "" || s.nullable && strings.EqualFold(strings.TrimSpace(value), "null") {
 		changedSettings.Lock()
@@ -357,6 +362,14 @@ func setSetting(name, value string) error {
 	defer changedSettings.Unlock()
 	changedSettings.values[s.name] = value
 	return nil
+}
+
+// mayChange reports whether the list of dynamic settings has a setting.
+func mayChange(name string) bool {
+	return slices.ContainsFunc(namesIn(settingNamed(dynamicSetting).atStartup()), func(pattern string) bool {
+		pattern = strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*")
+		return regexp.MustCompile("(?i)^" + pattern + "$").MatchString(name)
+	})
 }
 
 // checkSetting reports whether a setting can have a value, and why not. The
@@ -403,6 +416,9 @@ func SetAtStartup(assignment string) error {
 	}
 	if s.name == seedProvidersSetting && value == "" {
 		value = "[]" // no provider, and not the default ones
+	}
+	if s.name == dynamicSetting && value == "" {
+		value = "[]" // no setting, and not all
 	}
 	s.startup = value
 	return nil
