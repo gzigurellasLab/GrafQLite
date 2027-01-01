@@ -35,6 +35,9 @@ type state struct {
 	// Origin says what the catalogs here are while the server has no cluster.
 	// A new cluster begins with them.
 	Origin origin `json:"origin,omitzero"`
+	// Importing has the names of the databases that the server had without a
+	// cluster, by the IDs of their copies, until all files are at their place.
+	Importing map[string]string `json:"importing,omitempty"`
 	// Unbinding is true until the catalogs have left their group.
 	Unbinding bool `json:"unbinding,omitempty"`
 	// Unknown has the copies from before, until the catalogs of the new cluster

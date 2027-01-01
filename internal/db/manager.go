@@ -86,6 +86,13 @@ func OpenManager(root string) (*Manager, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, fmt.Errorf("database manager root must not be empty")
 	}
+	if _, err := os.Stat(ClusterCatalogs(root)); err == nil {
+		return nil, fmt.Errorf("%s belongs to a server of a cluster. Start it with the settings of the cluster, or use gql unbind-server", root)
+	}
+	return openManagerAt(root)
+}
+
+func openManagerAt(root string) (*Manager, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
@@ -108,7 +115,7 @@ func OpenManager(root string) (*Manager, error) {
 		if entry.Name() == "dumps" {
 			continue
 		}
-		if err := validateDatabaseName(entry.Name()); err != nil {
+		if err := validateDatabaseName(entry.Name()); err != nil || isClusterDirectory(root, entry.Name()) {
 			continue
 		}
 		known[entry.Name()] = filepath.Join(root, entry.Name())
