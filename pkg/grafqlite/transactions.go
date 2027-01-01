@@ -153,10 +153,15 @@ func runQuery(ctx context.Context, database *db.DB, query string, params Params,
 	if err != nil {
 		return Result{}, queryError(err, query)
 	}
+	plan := result.Profile
+	if plan == nil {
+		plan = result.Plan
+	}
 	return Result{
 		Columns: append([]string(nil), result.Columns...),
 		Rows:    rowsOf(result),
 		Changes: changesOf(progress),
+		Plan:    planOf(plan),
 		source:  &source{database, query, values, result.Statuses},
 	}, nil
 }

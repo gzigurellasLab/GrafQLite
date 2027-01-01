@@ -78,6 +78,9 @@ for _, hint := range result.Notifications() {
 }
 ```
 
+A query that begins with `EXPLAIN` or `PROFILE` has a `Plan`: a tree of
+operators with their details, estimates and, for `PROFILE`, measurements.
+
 ## Errors
 
 A query that fails returns an error of the type `*grafqlite.Error`. It has the
