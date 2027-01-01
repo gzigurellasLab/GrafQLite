@@ -449,6 +449,7 @@ func (p *parser) parseNegative() (Expr, error) {
 	// the sign has to be applied here.
 	if t := p.peek(); t.kind == tNumber && t.val == int64OverflowMag {
 		p.pos++
+		p.readLiteral(start)
 		return p.readExpression(start, start, LitExpr{Val: int64(math.MinInt64)}), nil
 	}
 	p.negated = p.pos
@@ -457,7 +458,11 @@ func (p *parser) parseNegative() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if literal, ok := operand.(LitExpr); ok && isNumber && literal.Val == 0.0 {
+	literal, isLiteral := operand.(LitExpr)
+	if isLiteral && isNumber {
+		p.readLiteral(start)
+	}
+	if isLiteral && isNumber && literal.Val == 0.0 {
 		// -0.0 is a number of its own, while -(0.0) is 0.0.
 		return p.readExpression(start, start, LitExpr{Val: math.Copysign(0, -1)}), nil
 	}
@@ -678,12 +683,17 @@ func (p *parser) parsePrimary() (Expr, error) {
 	switch t.kind {
 	case tInterpolatedString:
 		p.pos++
-		return p.parseInterpolatedString(t.text)
+		expression, hidden, err := p.parseInterpolatedString(t.text)
+		if p.literals != nil {
+			p.literals[t.start] = hiddenLiteral{t.end, "s'" + hidden + "'"}
+		}
+		return expression, err
 	case tString, tNumber:
 		if err := p.checkNumber("an expression"); err != nil {
 			return nil, err
 		}
 		p.pos++
+		p.readLiteral(p.pos - 1)
 		return LitExpr{Val: t.val}, nil
 	case tParam:
 		p.pos++
@@ -697,12 +707,15 @@ func (p *parser) parsePrimary() (Expr, error) {
 		switch strings.ToLower(t.text) {
 		case "true":
 			p.pos++
+			p.readLiteral(p.pos - 1)
 			return LitExpr{Val: true}, nil
 		case "false":
 			p.pos++
+			p.readLiteral(p.pos - 1)
 			return LitExpr{Val: false}, nil
 		case "null":
 			p.pos++
+			p.readLiteral(p.pos - 1)
 			return LitExpr{Val: nil}, nil
 		case "case":
 			if p.whenAt(1) || p.whenAt(2) || !p.endsOperand(1) {
@@ -784,6 +797,7 @@ func (p *parser) parseNamed() (Expr, error) {
 		p.pos = start
 	}
 	if value, ok := namedNumber(name); ok && !t.quoted {
+		p.readLiteral(p.pos - 1)
 		return LitExpr{Val: value}, nil
 	}
 	variable := VarExpr{Name: variableName(t)}
@@ -791,13 +805,16 @@ func (p *parser) parseNamed() (Expr, error) {
 	return variable, nil
 }
 
-func (p *parser) parseInterpolatedString(body string) (Expr, error) {
+// parseInterpolatedString also returns the text without its literals, as Neo4j
+// writes it.
+func (p *parser) parseInterpolatedString(body string) (_ Expr, hidden string, err error) {
 	parts := make([]Expr, 0, 4)
 	var literal strings.Builder
 	flushLiteral := func() {
 		if literal.Len() != 0 {
 			parts = append(parts, LitExpr{Val: decodeInterpolatedLiteral(literal.String())})
 			literal.Reset()
+			hidden += "{" + hiddenPassword + "}"
 		}
 	}
 	for position := 0; position < len(body); {
@@ -816,36 +833,37 @@ func (p *parser) parseInterpolatedString(body string) (Expr, error) {
 		flushLiteral()
 		end, err := interpolationExpressionEnd(body, position+1)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		expressionSource := strings.TrimSpace(body[position+1 : end])
 		if expressionSource == "" {
-			return nil, fmt.Errorf("cypher: string interpolation requires a non-empty expression")
+			return nil, "", fmt.Errorf("cypher: string interpolation requires a non-empty expression")
 		}
 		tokens, err := lex(expressionSource)
 		if err != nil {
-			return nil, fmt.Errorf("cypher: invalid string interpolation expression: %w", err)
+			return nil, "", fmt.Errorf("cypher: invalid string interpolation expression: %w", err)
 		}
-		inner := &parser{src: expressionSource, toks: tokens, depth: p.depth}
+		inner := &parser{src: expressionSource, toks: tokens, depth: p.depth, literals: literalsRead{}}
 		expression, err := inner.parseExpr()
 		if err != nil {
-			return nil, fmt.Errorf("cypher: invalid string interpolation expression: %w", err)
+			return nil, "", fmt.Errorf("cypher: invalid string interpolation expression: %w", err)
 		}
 		if !inner.atEOF() {
-			return nil, fmt.Errorf("cypher: unexpected %s in string interpolation expression", inner.peek().String())
+			return nil, "", fmt.Errorf("cypher: unexpected %s in string interpolation expression", inner.peek().String())
 		}
 		parts = append(parts, CallExpr{Name: "__stringinterpolate", Args: []Expr{expression}})
+		hidden += "{" + inner.literals.hide(expressionSource) + "}"
 		position = end + 1
 	}
 	flushLiteral()
 	if len(parts) == 0 {
-		return LitExpr{Val: ""}, nil
+		return LitExpr{Val: ""}, hidden, nil
 	}
 	result := parts[0]
 	for _, part := range parts[1:] {
 		result = BinExpr{Op: "||", L: result, R: part}
 	}
-	return result, nil
+	return result, hidden, nil
 }
 
 func interpolationExpressionEnd(body string, start int) (int, error) {

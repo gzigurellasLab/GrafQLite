@@ -79,6 +79,8 @@ func TestQueryLog(t *testing.T) {
 			"ERROR |RETURN 1 / 0 - {a: 'it\\'s', b: [1, {c: null}]} - {app: 'test'} - / by zero"}},
 		{"hidden error", []string{"db.logs.query.enabled=INFO", "db.logs.query.obfuscate_errors=true"}, "RETURN 1 / 0", true, []string{
 			"ERROR |RETURN 1 / 0 - {a: 'it\\'s', b: [1, {c: null}]} - {app: 'test'} - ******"}},
+		{"no literals", []string{"db.logs.query.enabled=INFO", "db.logs.query.obfuscate_literals=true"}, "RETURN 'x' AS x SKIP 1", false, []string{
+			"INFO  |RETURN ****** AS x SKIP 1 - {a: 'it\\'s', b: [1, {c: null}]} - {app: 'test'}"}},
 		// An entry is a line, so a query cannot pretend to be another entry.
 		{"lines", []string{"db.logs.query.enabled=INFO"}, "RETURN 1\nAS x", false, []string{
 			"INFO  |RETURN 1\\nAS x - {a: 'it\\'s', b: [1, {c: null}]} - {app: 'test'}"}},

@@ -46,7 +46,7 @@ func (l *queryLog) started(cs *connState, database string) (ended func()) {
 			cs.userAgent, cs.clientAddress, cs.serverAddress, database, cs.principal),
 		transaction: fmt.Sprintf("id:%s - transaction id:%d", strings.TrimPrefix(cs.connectionID, "bolt-"), cs.transactionNumber.Load()),
 		query:       cs.currentQuery, parameters: cs.currentParameters, metadata: cs.txMetadata,
-		hasPassword: cs.currentQuery != cs.statement,
+		hasPassword: cs.hasPassword,
 	}
 	if settings := cypher.CurrentQueryLogSettings(); settings.Starts {
 		l.write("INFO ", "Query started: "+entry.text(0, settings))

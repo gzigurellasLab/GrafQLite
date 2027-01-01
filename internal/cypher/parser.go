@@ -9,6 +9,7 @@ import (
 
 type parser struct {
 	toks              []token
+	literals          literalsRead // nil if nobody asks for them
 	pos               int
 	src               string
 	insertMode        bool
@@ -99,13 +100,19 @@ func newParser(src string, toks []token) *parser {
 	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}, variables: map[int]string{}, optionals: map[int]deprecatedUse{}, exhaustive: map[int][]string{}}
 }
 
-func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
+func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (*Query, error) {
 	p := newParser(src, toks)
+	p.expressions, p.clauseStarts = expressions, clauses
+	return p.readStatement()
+}
+
+// readStatement reads the whole text of a parser.
+func (p *parser) readStatement() (_ *Query, err error) {
+	src, toks := p.src, p.toks
 	defer func() {
 		err = p.inVersion(err)
 		placeIn(err, src)
 	}()
-	p.expressions, p.clauseStarts = expressions, clauses
 	query, err := p.parseQuery()
 	if err != nil {
 		return nil, err
@@ -323,7 +330,7 @@ func (p *parser) parseDynamicExpr() (Expr, error) {
 	}
 	toks[len(toks)-1] = token{kind: tRParen, text: ")", start: t.end - 1, end: t.end, pos: t.end}
 	toks = append(toks, token{kind: tEOF, start: t.end, end: t.end, pos: t.end})
-	inner := &parser{toks: toks, src: p.src, depth: p.depth, cypherVersion: p.cypherVersion, deprecations: p.deprecations, commaPos: -1}
+	inner := &parser{toks: toks, src: p.src, depth: p.depth, cypherVersion: p.cypherVersion, deprecations: p.deprecations, commaPos: -1, literals: p.literals}
 	if p.expressions != nil {
 		inner.expressions = &[]expressionRead{}
 		defer func() {
@@ -1613,7 +1620,7 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 	if p.atKw("skip") || p.atKw("offset") {
 		p.pos++
 		at := p.sourceOffset(p.pos)
-		e, err := p.parseExpr()
+		e, err := p.parseRowCount()
 		if err != nil {
 			return proj, err
 		}
@@ -1622,7 +1629,7 @@ func (p *parser) parseProjection(with bool) (Projection, error) {
 	if p.atKw("limit") {
 		p.pos++
 		at := p.sourceOffset(p.pos)
-		e, err := p.parseExpr()
+		e, err := p.parseRowCount()
 		if err != nil {
 			return proj, err
 		}
@@ -1683,7 +1690,7 @@ func (p *parser) parseStandaloneOrderPage() (Projection, error) {
 	if p.atKw("skip") || p.atKw("offset") {
 		p.pos++
 		at := p.sourceOffset(p.pos)
-		expression, err := p.parseExpr()
+		expression, err := p.parseRowCount()
 		if err != nil {
 			return proj, err
 		}
@@ -1692,7 +1699,7 @@ func (p *parser) parseStandaloneOrderPage() (Projection, error) {
 	if p.atKw("limit") {
 		p.pos++
 		at := p.sourceOffset(p.pos)
-		expression, err := p.parseExpr()
+		expression, err := p.parseRowCount()
 		if err != nil {
 			return proj, err
 		}

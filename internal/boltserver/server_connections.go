@@ -148,9 +148,14 @@ func connectionMetadata(cs *connState) map[string]any {
 	return connection
 }
 
-// setCurrentQuery keeps a query and its parameters for the lists of transactions.
+// setCurrentQuery keeps a query and its parameters for the lists of
+// transactions and for the query log.
 func (cs *connState) setCurrentQuery(query string, parameters map[string]any) {
 	cs.currentQuery, cs.currentParameters = cypher.HidePasswords(query, parameters)
+	cs.hasPassword = cs.currentQuery != query
+	if cypher.HidesLiterals() {
+		cs.currentQuery = cypher.HideLiterals(query)
+	}
 }
 
 func (cs *connState) startTransaction() {
@@ -314,6 +319,7 @@ type connState struct {
 	logonComplete      bool     // LOGON succeeded on this Bolt connection
 	serverAddress      string   // listener address
 	clientAddress      string   // remote client address
+	hasPassword        bool     // the current query has one
 	currentQuery       string   // most recent RUN statement, for SHOW TRANSACTIONS introspection
 	currentParameters  map[string]any
 	queryStarted       time.Time     // start of the most recent RUN statement
