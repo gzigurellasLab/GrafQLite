@@ -9,7 +9,9 @@ import (
 
 // formatFloat writes a FLOAT as Neo4j does, which uses the rules of Java: a
 // decimal number from 0.001 to 10,000,000, otherwise a number such as 1.0E7.
-func formatFloat(f float64) string {
+func formatFloat(f float64) string { return formatFloatOf(f, 64) }
+
+func formatFloatOf(f float64, bits int) string {
 	switch magnitude := math.Abs(f); {
 	case math.IsNaN(f):
 		return "NaN"
@@ -18,16 +20,16 @@ func formatFloat(f float64) string {
 	case math.IsInf(f, -1):
 		return "-Infinity"
 	case magnitude == 0 || magnitude >= 1e-3 && magnitude < 1e7:
-		text := strconv.FormatFloat(f, 'f', -1, 64)
+		text := strconv.FormatFloat(f, 'f', -1, bits)
 		if !strings.Contains(text, ".") {
 			text += ".0"
 		}
 		return text
 	}
 	// The shortest text, but with at least two digits: 4.9E-324, not 5E-324.
-	text := strconv.FormatFloat(f, 'e', -1, 64)
+	text := strconv.FormatFloat(f, 'e', -1, bits)
 	if !strings.Contains(text, ".") {
-		text = strconv.FormatFloat(f, 'e', 1, 64)
+		text = strconv.FormatFloat(f, 'e', 1, bits)
 	}
 	digits, exponent, _ := strings.Cut(text, "e")
 	power, _ := strconv.Atoi(exponent)
@@ -59,3 +61,6 @@ func parseFloat(text string) (float64, bool) {
 
 // FormatFloat writes a number the way that toString does.
 func FormatFloat(value float64) string { return formatFloat(value) }
+
+// FormatFloat32 is FormatFloat for a number with half the digits.
+func FormatFloat32(value float32) string { return formatFloatOf(float64(value), 32) }
