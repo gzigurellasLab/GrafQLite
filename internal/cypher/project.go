@@ -492,7 +492,7 @@ func projectPlain(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]p
 			if measurePropertyHits {
 				propertyHitsBefore = ctx.dbHits.Load()
 			}
-			v, err := evalExpr(r, ctx, item.Expr)
+			v, err := evalStored(r, ctx, item.Expr)
 			if err != nil {
 				return nil, err
 			}
@@ -681,7 +681,7 @@ func (acc *aggAccum) add(ctx *EvalCtx, call *CallExpr, r row) error {
 		acc.values = append(acc.values, args)
 		return nil
 	}
-	value, err := evalExpr(r, ctx, call.Args[0])
+	value, err := evalStored(r, ctx, call.Args[0])
 	if err != nil || value == nil {
 		return err
 	}

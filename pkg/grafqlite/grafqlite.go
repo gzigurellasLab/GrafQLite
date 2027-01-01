@@ -12,13 +12,13 @@ import (
 )
 
 // Params contains named values referenced by $parameters in a query. A value can
-// be nil, a boolean, a number, a string, a time.Time, a time.Duration, one of
+// be nil, a boolean, a number, a string, a []byte, a time.Time, a time.Duration, one of
 // the types of this package except Node, Relationship and Path, or a list, a
 // map with strings as keys, or a pointer of them.
 type Params map[string]any
 
 // Result is the result of a query. The values in its rows are nil, bool, int64,
-// float64, string, []any, map[string]any, time.Time, or a type of this package:
+// float64, string, []byte, []any, map[string]any, time.Time, or a type of this package:
 // Node, Relationship, Path, Date, Time, LocalTime, LocalDateTime, Duration,
 // Point or Vector.
 type Result struct {

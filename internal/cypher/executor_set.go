@@ -34,7 +34,7 @@ func setPropItems(ctx *EvalCtx, g *graph.Graph, r row, items []SetItem) error {
 	type assignment struct{ value, delta any }
 	assignments := make([]assignment, len(items))
 	for i, item := range items {
-		if assignments[i].value, err = evalExpr(r, ctx, item.Value); err != nil {
+		if assignments[i].value, err = evalStored(r, ctx, item.Value); err != nil {
 			return err
 		}
 		assignments[i].delta, _ = additivePropertyDelta(r, ctx, item)
@@ -181,7 +181,7 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if tv == nil {
 		return nil // SET on a null target is ignored (Neo4j behavior).
 	}
-	val, err := evalExpr(r, ctx, it.Value)
+	val, err := evalStored(r, ctx, it.Value)
 	if err != nil {
 		return err
 	}
@@ -315,7 +315,7 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 	if tv == nil {
 		return nil // SET += on a null target is ignored (Neo4j behavior).
 	}
-	val, err := evalExpr(r, ctx, it.Value)
+	val, err := evalStored(r, ctx, it.Value)
 	if err != nil {
 		return err
 	}

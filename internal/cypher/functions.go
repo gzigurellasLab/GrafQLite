@@ -166,7 +166,7 @@ func evalListComp(r row, c *EvalCtx, lc ListCompExpr) (any, error) {
 		}
 		var val any = item
 		if lc.Result != nil {
-			val, err = evalExpr(sub, c, lc.Result)
+			val, err = evalStored(sub, c, lc.Result)
 			if err != nil {
 				return nil, err
 			}
@@ -235,7 +235,7 @@ func evalMapComp(r row, c *EvalCtx, mc MapCompExpr) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("cypher: map comprehension key must be a STRING, got %s", describe(key))
 		}
-		value, err := evalExpr(sub, c, mc.Value)
+		value, err := evalStored(sub, c, mc.Value)
 		if err != nil {
 			return nil, err
 		}
@@ -272,7 +272,7 @@ func evalPatternComp(r row, c *EvalCtx, pc PatternCompExpr) (any, error) {
 				continue
 			}
 		}
-		v, err := evalExpr(fr.r, c, pc.Result)
+		v, err := evalStored(fr.r, c, pc.Result)
 		if err != nil {
 			return nil, err
 		}

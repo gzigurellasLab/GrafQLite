@@ -501,7 +501,7 @@ func disjointBatchWaves(g *graph.Graph, p Params, c SubqueryClause, batches []tr
 		for _, scope := range batch.scopes {
 			if mode == "EXPRESSIONS" {
 				for expressionIndex, expression := range c.DisjointBy {
-					value, err := evalExpr(scope, ctx, expression)
+					value, err := evalStored(scope, ctx, expression)
 					if err != nil {
 						return nil, err
 					}
@@ -509,7 +509,7 @@ func disjointBatchWaves(g *graph.Graph, p Params, c SubqueryClause, batches []tr
 				}
 			} else {
 				for expressionIndex, expression := range autoExpressions {
-					value, err := evalExpr(scope, ctx, expression)
+					value, err := evalStored(scope, ctx, expression)
 					if err != nil {
 						return nil, err // validated above; protects against unexpected mutation.
 					}

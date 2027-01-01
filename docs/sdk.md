@@ -37,6 +37,7 @@ types:
 | --- | --- |
 | `null`, `BOOLEAN`, `INTEGER`, `FLOAT`, `STRING` | `nil`, `bool`, `int64`, `float64`, `string` |
 | `LIST`, `MAP` | `[]any`, `map[string]any` |
+| `LIST` of bytes that came from a `[]byte` parameter | `[]byte` |
 | `NODE`, `RELATIONSHIP`, `PATH` | `Node`, `Relationship`, `Path` |
 | `ZONED DATETIME` | `time.Time` |
 | `DATE`, `ZONED TIME`, `LOCAL TIME`, `LOCAL DATETIME` | `Date`, `Time`, `LocalTime`, `LocalDateTime` |

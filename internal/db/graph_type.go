@@ -3477,7 +3477,7 @@ func graphTypeRuntimeTypeName(value any) string {
 			return "POINT"
 		}
 	}
-	if values, ok := value.([]any); ok {
+	if values, ok := graph.Expand(value).([]any); ok {
 		if len(values) == 0 {
 			return "LIST<NOTHING NOT NULL> NOT NULL"
 		}
@@ -3495,9 +3495,6 @@ func graphTypeRuntimeTypeName(value any) string {
 			types = append(types, "NULL")
 		}
 		return "LIST<" + strings.Join(types, " | ") + "> NOT NULL"
-	}
-	if _, ok := value.(graph.Float32List); ok {
-		return "LIST<FLOAT NOT NULL> NOT NULL"
 	}
 	return "ANY"
 }
@@ -3660,7 +3657,7 @@ func graphTypeValueMatches(value any, typ string) bool {
 }
 
 func graphTypeListValueMatches(value any, itemType string, itemNotNull bool) bool {
-	reflected := reflect.ValueOf(value)
+	reflected := reflect.ValueOf(graph.Expand(value))
 	if !reflected.IsValid() || (reflected.Kind() != reflect.Slice && reflected.Kind() != reflect.Array) {
 		return false
 	}

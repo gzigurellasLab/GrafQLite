@@ -307,7 +307,7 @@ func typeRank(v any) int {
 		return 1 // NODE
 	case *graph.Relationship:
 		return 2 // RELATIONSHIP
-	case []any:
+	case []any, graph.Float32List, graph.ByteArray:
 		return 3 // LIST
 	case PathValue:
 		return 4 // PATH
@@ -368,6 +368,7 @@ func orderCompare(a, b any) (int, bool) {
 	if a == nil || b == nil {
 		return 0, false // a null element makes the ordering comparison undefined
 	}
+	a, b = graph.Expand(a), graph.Expand(b)
 	switch x := a.(type) {
 	case int64, float64:
 		if _, ok := toFloat(b); !ok {
@@ -440,6 +441,7 @@ func compareTotal(a, b any) (int, error) {
 // type. NaN is ordered after all other numbers; nodes and relationships order by ID;
 // lists compare element-wise then by length. An error is returned only when an operand pair cannot be compared.
 func compareSameGroup(a, b any) (int, error) {
+	a, b = graph.Expand(a), graph.Expand(b)
 	switch va := a.(type) {
 	case int64, float64:
 		an, _ := toFloat(a)

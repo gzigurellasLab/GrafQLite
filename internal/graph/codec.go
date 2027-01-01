@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -18,6 +19,7 @@ const (
 	typeFloat32List byte = 7
 	typeUUID        byte = 8
 	typeVector      byte = 9
+	typeByteArray   byte = 10
 )
 
 // TemporalDecoder, when set by the query engine (e.g. cypher), converts a temporal's canonical string back into its concrete
@@ -76,6 +78,9 @@ func AppendValue(buf []byte, v any) []byte {
 			binary.BigEndian.PutUint32(value[:], math.Float32bits(el))
 			buf = append(buf, value[:]...)
 		}
+	case ByteArray:
+		buf = binary.BigEndian.AppendUint32(append(buf, typeByteArray), uint32(len(t)))
+		buf = append(buf, t...)
 	case Vector:
 		buf = append(buf, typeVector)
 		var tmp [4]byte
@@ -126,7 +131,7 @@ func AppendValue(buf []byte, v any) []byte {
 func AppendComparable(buf []byte, value any) []byte { return appendComparable(buf, value, true) }
 
 func appendComparable(buf []byte, value any, signedZero bool) []byte {
-	switch value := value.(type) {
+	switch value := Expand(value).(type) {
 	case float64:
 		negativeZero := signedZero && value == 0 && math.Signbit(value)
 		if value == math.Trunc(value) && value >= math.MinInt64 && value < math.MaxInt64 && !negativeZero {
@@ -206,6 +211,15 @@ func DecodeValue(buf []byte) (any, int, error) {
 			out[i] = math.Float32frombits(binary.BigEndian.Uint32(buf[5+4*i : 9+4*i]))
 		}
 		return out, 5 + 4*n, nil
+	case typeByteArray:
+		if len(buf) < 5 {
+			return nil, 0, fmt.Errorf("graph: truncated byte array length")
+		}
+		n := int(binary.BigEndian.Uint32(buf[1:5]))
+		if len(buf)-5 < n {
+			return nil, 0, fmt.Errorf("graph: truncated byte array")
+		}
+		return ByteArray(bytes.Clone(buf[5 : 5+n])), 5 + n, nil
 	case typeVector:
 		if len(buf) < 5 {
 			return nil, 0, fmt.Errorf("graph: truncated vector coordinate type length")

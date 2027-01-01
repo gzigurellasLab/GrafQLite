@@ -93,6 +93,8 @@ func typeOfValue(value any) cypherType {
 		return cypherType{name: "VECTOR", coordinateType: value.CoordinateType(), dimension: len(value.Coordinates())}
 	case graph.Float32List:
 		return cypherType{name: "LIST", elements: []cypherType{{name: "FLOAT"}}}
+	case graph.ByteArray:
+		return cypherType{name: "LIST", elements: []cypherType{{name: "INTEGER"}}}
 	case []any:
 		return cypherType{name: "LIST", elements: unionOfValueTypes(value)}
 	default:

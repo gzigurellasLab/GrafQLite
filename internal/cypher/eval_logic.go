@@ -146,6 +146,7 @@ func equalThreeWay(a, b any) (bool, bool) {
 	if a == nil || b == nil {
 		return false, true
 	}
+	a, b = graph.Expand(a), graph.Expand(b)
 	al, aok := a.([]any)
 	bl, bok := b.([]any)
 	if aok && bok {

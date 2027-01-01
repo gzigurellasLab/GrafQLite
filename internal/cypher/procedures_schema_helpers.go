@@ -41,6 +41,8 @@ func schemaTypeName(value any) string {
 		return "POINT NOT NULL"
 	case graph.Float32List:
 		return "LIST<FLOAT NOT NULL> NOT NULL"
+	case graph.ByteArray:
+		return "LIST<INTEGER NOT NULL> NOT NULL"
 	case graph.Vector:
 		return valueTypeName(v)
 	case []any:
@@ -119,7 +121,7 @@ func schemaTypeNameForVersion(value any, version string) string {
 		default:
 			return "Any"
 		}
-	case []byte:
+	case graph.ByteArray:
 		return "ByteArray"
 	case []any:
 		if len(v) == 0 {

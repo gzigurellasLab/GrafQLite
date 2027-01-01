@@ -66,6 +66,8 @@ func (d Dialect) Encode(p *Packer, v any) {
 		encodeList(d, p, x)
 	case graph.Float32List:
 		encodeList(d, p, x)
+	case graph.ByteArray:
+		p.PackBytes(x)
 	case graph.Vector:
 		encodeList(d, p, x.Coordinates())
 	case map[string]any:
@@ -272,6 +274,8 @@ func (d Dialect) Decode(v any) (any, error) {
 	switch x := v.(type) {
 	case *PackStruct:
 		return d.decodeStruct(x)
+	case []byte:
+		return graph.ByteArray(x), nil
 	case []any:
 		out := make([]any, len(x))
 		for i, item := range x {

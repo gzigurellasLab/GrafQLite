@@ -193,6 +193,8 @@ func fromEngine(value any) any {
 		return listOf(v)
 	case []float64:
 		return listOf(v)
+	case graph.ByteArray:
+		return append([]byte{}, v...)
 	case graph.Float32List:
 		out := make([]any, len(v))
 		for i, item := range v {
@@ -236,6 +238,11 @@ func toEngine(value any) (any, error) {
 	case nil, bool, string, int64, float64,
 		cypher.UserFunctionEntity:
 		return v, nil
+	case []byte:
+		if v == nil {
+			return nil, nil
+		}
+		return graph.ByteArray(append([]byte{}, v...)), nil
 	case Date:
 		return v.engineValue(), nil
 	case Time:

@@ -55,12 +55,15 @@ func evalCall(r row, c *EvalCtx, call CallExpr) (any, error) {
 	args := c.argBuf(depth, len(call.Args))
 	defer func() { c.callDepth = depth }()
 	for i := range call.Args {
-		v, err := evalExpr(r, c, call.Args[i])
+		v, err := evalStored(r, c, call.Args[i])
 		if err != nil {
 			return nil, err
 		}
 		if v != nil && name == "coalesce" {
 			return v, nil
+		}
+		if !strings.HasPrefix(name, "vector") && name != "nullif" && name != "valuetype" {
+			v = graph.Expand(v)
 		}
 		args[i] = v
 	}

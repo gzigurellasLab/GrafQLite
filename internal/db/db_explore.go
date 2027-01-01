@@ -234,13 +234,8 @@ func exploreValueContains(value any, needle string) bool {
 			}
 		}
 		return false
-	case graph.Float32List:
-		for _, item := range value {
-			if exploreValueContains(float64(item), needle) {
-				return true
-			}
-		}
-		return false
+	case graph.Float32List, graph.ByteArray:
+		return exploreValueContains(graph.Expand(value), needle)
 	case graph.Vector:
 		for _, item := range value.Coordinates() {
 			if exploreValueContains(item, needle) {

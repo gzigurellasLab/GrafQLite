@@ -68,7 +68,7 @@ func TestSchemaTypeNameForCypherVersions(t *testing.T) {
 		{"legacy vector32", vector32, "5", "FloatArray"},
 		{"legacy vector64", vector64, "5", "DoubleArray"},
 		{"legacy unknown vector", vectorUnknown, "5", "Any"},
-		{"legacy bytes", []byte{1}, "5", "ByteArray"},
+		{"legacy bytes", graph.ByteArray{1}, "5", "ByteArray"},
 		{"legacy empty list", []any{}, "5", "Any"},
 		{"legacy string array", []any{"a", "b"}, "5", "StringArray"},
 		{"legacy double array", []any{float64(1), float64(2)}, "5", "DoubleArray"},
