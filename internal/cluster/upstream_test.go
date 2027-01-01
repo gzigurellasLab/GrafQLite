@@ -22,13 +22,13 @@ func TestReadDatabasesOfAnotherCluster(t *testing.T) {
 	path := t.TempDir() + "/films.gqlite"
 	holder := s.holders("films")[0]
 	for i, address := range s.addresses { // also those without a copy
-		source := upstream{Database: "films", Addresses: []string{freeAddress(t), address.Cluster}}
+		source := db.ReplicaSource{Remote: "films", Addresses: []string{freeAddress(t), address.Cluster}}
 		target := path
 		if i != holder {
 			target = t.TempDir() + "/films.gqlite"
 		}
 		// The others hear of the copy at their next poll.
-		waitUntil(t, "the database", func() bool { return node.fetchState(ctx, source, target) == nil })
+		waitUntil(t, "the database", func() bool { return node.FetchUpstream(ctx, source, target) == nil })
 	}
 	database, err := db.OpenSingleFile(path)
 	if err != nil {
@@ -47,7 +47,7 @@ func TestReadDatabasesOfAnotherCluster(t *testing.T) {
 	}
 	pull := func(wantOutdated bool) {
 		t.Helper()
-		_, outdated, err := node.pull(ctx, upstream{Database: "films", Addresses: []string{s.addresses[0].Cluster}}, replica, propose)
+		_, outdated, err := node.pull(ctx, db.ReplicaSource{Remote: "films", Addresses: []string{s.addresses[0].Cluster}}, replica, propose)
 		if err != nil || outdated != wantOutdated {
 			t.Fatalf("outdated %t, %v", outdated, err)
 		}
@@ -92,10 +92,10 @@ func TestReadDatabasesOfAnotherCluster(t *testing.T) {
 	waitUntil(t, "the error", func() bool {
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		_, _, err := node.pull(ctx, upstream{Database: "films", Addresses: []string{s.addresses[0].Cluster}}, replica, propose)
+		_, _, err := node.pull(ctx, db.ReplicaSource{Remote: "films", Addresses: []string{s.addresses[0].Cluster}}, replica, propose)
 		return err != nil
 	})
-	if err := node.fetchState(ctx, upstream{Database: "nobody", Addresses: []string{s.addresses[0].Cluster}}, path+"2"); err == nil {
+	if err := node.FetchUpstream(ctx, db.ReplicaSource{Remote: "nobody", Addresses: []string{s.addresses[0].Cluster}}, path+"2"); err == nil {
 		t.Error("read a database that does not exist")
 	}
 }

@@ -43,6 +43,9 @@ type copyStatus struct {
 	State   db.CopyState              `json:"state"`
 	// ReadOnly says that the settings of the server refuse writes.
 	ReadOnly bool `json:"readOnly,omitempty"`
+	// Outdated says that changes of another cluster cannot bring the copy
+	// forward anymore.
+	Outdated bool `json:"outdated,omitempty"`
 }
 
 // leads tells whether the server takes the writes. One without a copy has the

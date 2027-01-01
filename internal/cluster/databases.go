@@ -21,6 +21,7 @@ type databaseCopy struct {
 	member   *member
 	visible  atomic.Bool // for queries
 	paused   atomic.Bool
+	outdated atomic.Bool // see copyStatus
 }
 
 // Live tells whether a server answers.
@@ -228,6 +229,9 @@ func (n *Node) openCopy(name string, database *db.ClusterDatabase, number uint64
 		_, wanted := n.catalogs.Load().database(one.id)
 		return wanted
 	})
+	if database.Replica != nil {
+		n.running.Go(func() { n.follow(one) })
+	}
 	n.showCopy(one, database)
 	return nil
 }
@@ -352,7 +356,7 @@ func (n *Node) updateDatabases() error {
 	if err := n.forgetDumps(catalogs); err != nil {
 		return err
 	}
-	var formed []string
+	var formed, outdated []string
 	states := []status{n.status()}
 	for _, peer := range n.livePeers() {
 		states = append(states, peer)
@@ -361,12 +365,17 @@ func (n *Node) updateDatabases() error {
 		for _, one := range states {
 			if other, here := one.Copies[database.ID]; !database.Formed && here && other.leads() {
 				formed = append(formed, database.ID)
+			} else if here && other.leads() && other.Outdated {
+				outdated = append(outdated, database.ID)
 			}
 		}
 	}
-	if len(formed) == 0 {
+	if len(formed) == 0 && len(outdated) == 0 {
 		return nil
 	}
 	defer n.readCatalogs()
+	if len(outdated) != 0 {
+		return n.manager.ReadReplicasAgain(outdated)
+	}
 	return n.manager.NoteFormed(formed)
 }

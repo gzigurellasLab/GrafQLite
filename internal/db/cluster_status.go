@@ -13,6 +13,7 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // ClusterView tells what the servers of a cluster say about themselves.
@@ -40,6 +41,10 @@ type ClusterView interface {
 	// what is connected now.
 	CheckConnection(server ManagedServer, port ClusterPort) error
 	Connections() []ClusterConnection
+	// FetchUpstream writes a file with a database of another cluster, and
+	// CheckUpstream returns an error if that is not possible.
+	FetchUpstream(ctx context.Context, from ReplicaSource, path string) error
+	CheckUpstream(ctx context.Context, from ReplicaSource) error
 	// ReadSeed reads an archive in the seeds directory of a server, or the
 	// newest one of a database if the file has no name.
 	ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error)
@@ -58,13 +63,16 @@ type CopyEnd struct {
 
 // CopyState is what a server says about a copy.
 type CopyState struct {
-	Online  bool         `json:"online,omitempty"` // queries can use it
-	Leads   bool         `json:"leads,omitempty"`
-	Votes   bool         `json:"votes,omitempty"`   // it is a primary for the others too
-	Version uint64       `json:"version,omitempty"` // see DB.Version
-	Info    DatabaseInfo `json:"info"`
-	Started time.Time    `json:"started,omitzero"`
-	Failure string       `json:"failure,omitempty"`
+	Online  bool   `json:"online,omitempty"` // queries can use it
+	Leads   bool   `json:"leads,omitempty"`
+	Votes   bool   `json:"votes,omitempty"`   // it is a primary for the others too
+	Version uint64 `json:"version,omitempty"` // see DB.Version
+	// Upstream is the version that a replica has of the database in the other
+	// cluster.
+	Upstream uint64       `json:"upstream,omitempty"`
+	Info     DatabaseInfo `json:"info"`
+	Started  time.Time    `json:"started,omitzero"`
+	Failure  string       `json:"failure,omitempty"`
 }
 
 // RaftMember is a copy on this server as a member of its group. Servers are
@@ -115,12 +123,24 @@ func (m *Manager) HostedDatabases() []HostedDatabase {
 // CopyState describes an open copy.
 func (d *DB) CopyState() CopyState {
 	version, _ := d.Version()
-	return CopyState{Version: version, Info: d.Info(), Started: d.started}
+	var upstream uint64
+	if file, ok := d.ds.(*storage.SingleFileStore); ok {
+		_, upstream = file.Upstream()
+	}
+	return CopyState{Version: version, Upstream: upstream, Info: d.Info(), Started: d.started}
 }
 
 // clusterStatusesLocked describes the copies of a database, each on its server.
 func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *ClusterDatabase, id string) []DatabaseStatus {
-	status.ReadOnly = m.topology.AccessModes[status.Name]
+	status.ReadOnly = m.topology.readOnly(status.Name)
+	if source := database.Replica; source != nil {
+		status.Type = "replica"
+		status.Options = maps.Clone(status.Options)
+		if status.Options == nil {
+			status.Options = map[string]any{}
+		}
+		status.Options["replicaConfig"] = source.options()
+	}
 	status.RequestedPrimaries, status.RequestedSecondaries = database.Primaries, database.Secondaries
 	status.Primaries, status.Secondaries = 0, 0
 	stopped := m.offline[status.Name] && id != CatalogCopy
@@ -130,6 +150,9 @@ func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *Cluster
 		one := status
 		one.ServerID = member.Server
 		state, known := m.cluster.copyOn(member.Server, id)
+		if database.Replica != nil {
+			state.Version = state.Upstream
+		}
 		if known {
 			latest = max(latest, state.Version)
 		}
@@ -251,7 +274,7 @@ func (m *Manager) clusterRoutingTable(name, clientAddress, policyName string) ([
 			copies = append(copies, cypher.RoutingCandidate{Address: address, Role: role, Tags: m.topology.Servers[index].Tags})
 		}
 	}
-	if m.topology.AccessModes[m.resolveNameLocked(name)] { // nobody takes writes
+	if m.topology.readOnly(m.resolveNameLocked(name)) { // nobody takes writes
 		primaries, writers = slices.Concat(primaries, writers), nil
 	}
 	routers := slices.Concat(writers, primaries, secondaries)

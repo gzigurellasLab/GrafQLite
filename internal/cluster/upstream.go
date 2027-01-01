@@ -9,20 +9,16 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // A database can follow one of another cluster, its upstream. This server then
 // reads the changes from any server there, over the cluster port.
-
-// upstream says where a database comes from.
-type upstream struct {
-	Database  string
-	Addresses []string // the cluster ports of servers of the other cluster
-}
 
 // changesSize is how much data an answer has, if there is no larger command.
 const changesSize = 8 << 20
@@ -111,8 +107,8 @@ func (n *Node) sendOwnChanges(ctx context.Context, w http.ResponseWriter, one *d
 }
 
 // askUpstream asks the servers of another cluster until one answers.
-func (n *Node) askUpstream(ctx context.Context, from upstream, question changesRequest) (changesAnswer, io.Reader, io.Closer, error) {
-	question.Database = from.Database
+func (n *Node) askUpstream(ctx context.Context, from db.ReplicaSource, question changesRequest) (changesAnswer, io.Reader, io.Closer, error) {
+	question.Database = from.Remote
 	failure := errors.New("no address is given")
 	for i, position := range rand.Perm(len(from.Addresses)) {
 		if i == 0 {
@@ -134,11 +130,11 @@ func (n *Node) askUpstream(ctx context.Context, from upstream, question changesR
 		}
 		failure = errors.Join(failure, err, body.Close())
 	}
-	return changesAnswer{}, nil, nil, fmt.Errorf("read the database '%s' of another cluster: %w", from.Database, failure)
+	return changesAnswer{}, nil, nil, fmt.Errorf("read the database '%s' of another cluster: %w", from.Remote, failure)
 }
 
-// fetchState writes a file with the whole database of another cluster.
-func (n *Node) fetchState(ctx context.Context, from upstream, path string) error {
+// FetchUpstream writes a file with the whole database of another cluster.
+func (n *Node) FetchUpstream(ctx context.Context, from db.ReplicaSource, path string) error {
 	answer, state, body, err := n.askUpstream(ctx, from, changesRequest{State: true})
 	if err != nil {
 		return err
@@ -148,7 +144,7 @@ func (n *Node) fetchState(ctx context.Context, from upstream, path string) error
 
 // pull brings the changes of another cluster to a database, and tells whether
 // there are more. If outdated is true, only the whole state can help.
-func (n *Node) pull(ctx context.Context, from upstream, replica *db.Replica, propose func([]byte) (any, error)) (more, outdated bool, err error) {
+func (n *Node) pull(ctx context.Context, from db.ReplicaSource, replica *db.Replica, propose func([]byte) (any, error)) (more, outdated bool, err error) {
 	id, version := replica.Upstream()
 	answer, _, body, err := n.askUpstream(ctx, from, changesRequest{ID: id, After: version})
 	if err != nil {
@@ -156,7 +152,7 @@ func (n *Node) pull(ctx context.Context, from upstream, replica *db.Replica, pro
 	}
 	_ = body.Close()
 	if answer.ID != id {
-		return false, false, fmt.Errorf("the database '%s' of the other cluster is another one than before. Create its replica again", from.Database)
+		return false, false, fmt.Errorf("the database '%s' of the other cluster is another one than before. Create its replica again", from.Remote)
 	}
 	if answer.Forgotten {
 		return false, true, nil
@@ -186,4 +182,49 @@ func (n *Node) pull(ctx context.Context, from upstream, replica *db.Replica, pro
 		return false, true, nil
 	}
 	return answer.More, false, nil
+}
+
+// CheckUpstream returns an error if no server of another cluster can send a
+// database.
+func (n *Node) CheckUpstream(ctx context.Context, from db.ReplicaSource) error {
+	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
+	defer cancel()
+	_, _, body, err := n.askUpstream(ctx, from, changesRequest{ID: "none"})
+	if err != nil {
+		return err
+	}
+	return body.Close()
+}
+
+// A server waits this long for the changes of another cluster. The whole
+// database can take longer.
+const upstreamTimeout = time.Minute
+
+// follow brings the changes of another cluster to a replica, as long as this
+// server leads its group and the catalogs say that it is one.
+func (n *Node) follow(one *databaseCopy) {
+	ended := one.member.group.Load().Done()
+	wait := time.Duration(0)
+	for {
+		select {
+		case <-ended:
+			return
+		case <-time.After(wait):
+		}
+		wait = cypher.ChangesInterval()
+		_, database := n.catalogs.Load().database(one.id)
+		if database == nil || database.Replica == nil || !one.visible.Load() || !one.member.leads() || one.outdated.Load() {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(n.ctx, upstreamTimeout)
+		more, outdated, err := n.pull(ctx, *database.Replica, one.replica, one.member.propose)
+		cancel()
+		n.report(err)
+		if one.outdated.Store(outdated); outdated {
+			poke(n.wake)
+		}
+		if more && err == nil {
+			wait = 0
+		}
+	}
 }
