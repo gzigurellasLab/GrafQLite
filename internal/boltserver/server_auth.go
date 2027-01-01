@@ -1466,6 +1466,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 	for _, role := range cs.roles {
 		privileges = append(privileges, s.rolePrivileges[roleKey(role)]...)
 	}
+	tags := s.ruleTagsLocked(cs.principal)
 	s.usersMu.RUnlock()
 	type rule struct {
 		effect, kind, variable                string
@@ -1483,6 +1484,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 		if privilege.Scope != "GRAPH" || !privilegeGraphCoversForHome(privilege.Graph, graphName, homeGraph) || !privilegeActionCovers(privilege.Action, "READ") {
 			continue
 		}
+		privilege = privilege.ruleFor(tags)
 		var pred, pattern *cypher.Query
 		var err error
 		if privilege.Predicate != "" {
@@ -1520,6 +1522,7 @@ func (s *Server) entityPropertyAccessFilter(cs *connState, graphName string, par
 			queryParams[key] = value
 		}
 	}
+	queryParams[cypher.CypherVersionParam] = "25" // of the rules, not of the query
 	return func(kind string, entity any, property string, g *graph.Graph) (bool, error) {
 		var labels []string
 		switch v := entity.(type) {
@@ -1669,6 +1672,7 @@ func (s *Server) entityAccessFilter(cs *connState, graphName string, params cyph
 	for _, role := range cs.roles {
 		privileges = append(privileges, s.rolePrivileges[roleKey(role)]...)
 	}
+	tags := s.ruleTagsLocked(cs.principal)
 	s.usersMu.RUnlock()
 
 	rules := make([]entityAccessRule, 0)
@@ -1683,6 +1687,7 @@ func (s *Server) entityAccessFilter(cs *connState, graphName string, params cyph
 		if !privilegeActionCovers(privilege.Action, "TRAVERSE") {
 			continue
 		}
+		privilege = privilege.ruleFor(tags)
 		var compiledPredicate, compiledProperties *cypher.Query
 		var err error
 		if privilege.Predicate != "" {
@@ -1728,6 +1733,7 @@ func (s *Server) entityAccessFilter(cs *connState, graphName string, params cyph
 			queryParams[key] = value
 		}
 	}
+	queryParams[cypher.CypherVersionParam] = "25" // of the rules, not of the query
 	return func(kind string, entity any, g *graph.Graph) (bool, error) {
 		var labels []string
 		switch value := entity.(type) {
@@ -1941,6 +1947,13 @@ func privilegePredicateListMembershipApplies(query *cypher.Query, bindings map[s
 			visitExpr(value.X)
 		case cypher.CallExpr:
 			for _, argument := range value.Args {
+				if strings.EqualFold(value.Name, "coll.hasAnyOf") && isRuleProperty(argument) {
+					property := argument.(cypher.PropExpr)
+					entity := bindings[property.Target.(cypher.VarExpr).Name]
+					if _, isList := entityPropertyMap(entity)[property.Key].([]any); !isList {
+						valid = false
+					}
+				}
 				visitExpr(argument)
 			}
 		case cypher.PropExpr:
