@@ -373,7 +373,7 @@ func (s *Server) loadUsers() {
 	}
 	for role, immutable := range state.ImmutableRoles {
 		if immutable {
-			s.immutableRoles[strings.ToLower(role)] = true
+			s.immutableRoles[roleKey(role)] = true
 		}
 	}
 	if s.authRules == nil {
@@ -381,7 +381,7 @@ func (s *Server) loadUsers() {
 	}
 	for name, rule := range state.AuthRules {
 		if _, exists := s.authRules[name]; !exists {
-			rule.Roles = append([]string(nil), rule.Roles...)
+			rule.Roles = s.storedRoles(rule.Roles)
 			s.authRules[name] = rule
 		}
 	}
@@ -390,6 +390,7 @@ func (s *Server) loadUsers() {
 	}
 	for name, user := range state.Users {
 		if _, configured := s.users[name]; !configured {
+			user.Roles = s.storedRoles(user.Roles)
 			s.users[name] = user
 		}
 	}

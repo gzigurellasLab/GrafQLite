@@ -47,7 +47,7 @@ func (s *Server) hasDeniedWrites(roles []string) bool {
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
 	for _, role := range append([]string{"public"}, roles...) {
-		for _, privilege := range s.rolePrivileges[strings.ToLower(role)] {
+		for _, privilege := range s.rolePrivileges[roleKey(role)] {
 			if privilege.Scope != "GRAPH" || privilege.Effect != "DENY" {
 				continue
 			}
