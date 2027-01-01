@@ -2,14 +2,18 @@ package boltserver
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
-var errNoCatalog = errors.New("database administration requires a catalog server")
+// errNoCatalog is the error of a server with a single database file for the
+// commands that need more.
+var errNoCatalog error = &statementError{"Neo.ClientError.Statement.UnsupportedAdministrationCommand",
+	"Unsupported administration command: this server has a single database file. To have several databases, serve a directory with gql serve-root.",
+	gqlstatus.New("51N27", "The administration of several databases", "a server with a single database file")}
 
 // databaseCommand is a command on a database with the values of its parameters.
 type databaseCommand struct {
@@ -116,7 +120,7 @@ func databaseCommandRequirements(command *cypher.DatabaseCommand, params cypher.
 // changeDatabase executes a command on a database.
 func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error {
 	if s.manager == nil {
-		return fmt.Errorf("database administration requires a catalog server")
+		return errNoCatalog
 	}
 	if c.Verb != "CREATE" && !s.manager.Exists(c.name) && s.manager.HasDatabase(c.name) {
 		c.name = s.manager.CanonicalName(c.name) // the other name of the default database
