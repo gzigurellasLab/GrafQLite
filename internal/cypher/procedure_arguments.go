@@ -95,7 +95,11 @@ func procedureArguments(input row, ctx *EvalCtx, call CallClause, params Params)
 }
 
 func coercionError(argument ProcParam, value any) error {
-	text, want := ValueText(value), staticTypeNames(argument.acceptedType())
+	return cannotCoerce(value, staticTypeNames(argument.acceptedType()))
+}
+
+func cannotCoerce(value any, want string) error {
+	text := ValueText(value)
 	return describeError(typeError("Can't coerce `%s` to %s", text, want), "22G03", "22N37", text, want)
 }
 

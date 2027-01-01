@@ -21,6 +21,10 @@ func (e *CallError) GQLStatus() *gqlstatus.Status { return e.status }
 // evalCall replaces it with one that says which.
 var errWrongCall = errors.New("cypher: invalid call signature")
 
+// errPatternNeedsText is the error of a temporal function that got a pattern and
+// an input that is not a STRING. evalCall adds the function.
+var errPatternNeedsText = errors.New("A pattern can only be used in conjunction with a `STRING` input.")
+
 // temporalFamilies are the names that this error gives the temporal functions.
 var temporalFamilies = map[string]string{
 	"date": "DateFunction", "datetime": "DateTimeFunction", "localdatetime": "LocalDateTimeFunction",
@@ -34,7 +38,7 @@ var temporalFamilies = map[string]string{
 // error as it is.
 func explainWrongCall(err error, c *EvalCtx, name string, args []any) error {
 	mistake, isMistake := err.(argumentMistake)
-	if !isMistake && err != errWrongCall {
+	if !isMistake && err != errWrongCall && err != errPatternNeedsText {
 		return err
 	}
 	arity, ok := arityOf(name, isCypher25Language(c))
@@ -48,6 +52,9 @@ func explainWrongCall(err error, c *EvalCtx, name string, args []any) error {
 		return mistake(arity.name)
 	}
 	signature := strings.Join(arity.signatures, " or ")
+	if err == errPatternNeedsText {
+		return &CallError{err.Error(), gqlstatus.New("53N33", signature, err.Error())}
+	}
 	texts := make([]string, len(args))
 	for i, arg := range args {
 		texts[i] = ValueText(arg)

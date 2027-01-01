@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -33,24 +35,31 @@ func (u UUIDValue) String() string {
 	return string(out[:])
 }
 
+// parseUUID reads five hexadecimal numbers. As in Neo4j, they can be shorter, and
+// digits that do not fit are left out: 1-2-3-4-5 is valid.
 func parseUUID(text string) (UUIDValue, error) {
-	if len(text) != 36 || text[8] != '-' || text[13] != '-' || text[18] != '-' || text[23] != '-' {
-		return UUIDValue{}, fmt.Errorf("cypher: uuid() expects 32 hexadecimal digits in 8-4-4-4-12 form")
+	groups := strings.Split(text, "-")
+	valid := len(text) <= 36 && len(groups) == 5
+	numbers := [5]uint64{}
+	for i := 0; valid && i < len(groups); i++ {
+		number, err := strconv.ParseInt(groups[i], 16, 64)
+		numbers[i], valid = uint64(number), err == nil
 	}
-	var raw [32]byte
-	position := 0
-	for i := range text {
-		if text[i] == '-' {
-			continue
-		}
-		raw[position] = text[i]
-		position++
+	if !valid {
+		return UUIDValue{}, argumentMistake(func(function string) error {
+			return &describedError{argumentError("The argument `input` in the `%s()` function must be a valid uuid string.", function),
+				gqlstatus.New("22N38", function).Because("22N04", text, "input",
+					"'The UUID string must consist of 32 hexadecimal digits displayed in 5 groups, separated by 4 hyphens.'")}
+		})
 	}
+	return uuidOf(numbers[0]<<32|numbers[1]&0xffff<<16|numbers[2]&0xffff, numbers[3]<<48|numbers[4]&0xffffffffffff), nil
+}
+
+func uuidOf(most, least uint64) UUIDValue {
 	var value UUIDValue
-	if _, err := hex.Decode(value[:], raw[:]); err != nil {
-		return UUIDValue{}, fmt.Errorf("cypher: uuid() expects hexadecimal digits: %w", err)
-	}
-	return value, nil
+	binary.BigEndian.PutUint64(value[:8], most)
+	binary.BigEndian.PutUint64(value[8:], least)
+	return value
 }
 
 func fnUUID(args []any) (any, error) {
@@ -67,22 +76,22 @@ func fnUUID(args []any) (any, error) {
 		}
 		text, ok := args[0].(string)
 		if !ok {
-			return nil, fmt.Errorf("cypher: uuid() expects a STRING, got %s", describe(args[0]))
+			return nil, needsText(args[0])
 		}
 		return parseUUID(text)
 	case 2:
 		if args[0] == nil || args[1] == nil {
 			return nil, nil
 		}
-		most, mostOK := args[0].(int64)
-		least, leastOK := args[1].(int64)
-		if !mostOK || !leastOK {
-			return nil, fmt.Errorf("cypher: uuid() expects two INTEGER arguments")
+		var halves [2]uint64
+		for i, arg := range args {
+			half, isInteger := arg.(int64)
+			if !isInteger {
+				return nil, wrongArgument(arg, "INTEGER", "%s() requires integers%.0s")
+			}
+			halves[i] = uint64(half)
 		}
-		var value UUIDValue
-		binary.BigEndian.PutUint64(value[:8], uint64(most))
-		binary.BigEndian.PutUint64(value[8:], uint64(least))
-		return value, nil
+		return uuidOf(halves[0], halves[1]), nil
 	default:
 		return nil, fmt.Errorf("cypher: uuid() takes zero, one, or two arguments")
 	}
@@ -101,7 +110,7 @@ func fnUUIDBits(args []any, mostSignificant bool) (any, error) {
 	}
 	value, ok := args[0].(UUIDValue)
 	if !ok {
-		return nil, fmt.Errorf("cypher: %s expects a UUID", name)
+		return nil, wrongArgument(args[0], "UUID", "%s() requires a uuid%.0s")
 	}
 	if mostSignificant {
 		return int64(binary.BigEndian.Uint64(value[:8])), nil

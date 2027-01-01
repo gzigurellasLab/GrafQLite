@@ -15,18 +15,18 @@ func fnDuration(c *EvalCtx, args []any) (any, error) {
 	if len(args) == 0 {
 		return DurationValue{}, nil
 	}
-	if s, ok := args[0].(string); ok {
-		if len(args) == 2 {
-			pattern, ok := args[1].(string)
-			if !ok {
-				return nil, fmt.Errorf("cypher: duration() pattern must be a STRING")
-			}
-			return parseDurationWithPattern(s, pattern)
-		}
-		return parseDuration(s)
-	}
 	if len(args) == 2 {
-		return nil, fmt.Errorf("cypher: duration() with a pattern requires string input")
+		input, pattern, err := patternArguments(args)
+		if _, isMap := args[0].(map[string]any); err == errPatternNeedsText && !isMap {
+			err = errWrongCall
+		}
+		if err != nil {
+			return nil, err
+		}
+		return parseDurationWithPattern(input, pattern)
+	}
+	if s, ok := args[0].(string); ok {
+		return parseDuration(s)
 	}
 	if m, ok := args[0].(map[string]any); ok {
 		return durationFromMap(m)

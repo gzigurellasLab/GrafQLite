@@ -36,8 +36,14 @@ func truncateTemporal(c *EvalCtx, function string, args []any) (any, error) {
 		fields, err = copiedProperties(args[2])
 		isMap = err == nil
 	}
+	if !isText && args[0] != nil {
+		return nil, cannotCoerce(args[0], "String")
+	}
+	if !isMap {
+		return nil, cannotCoerce(args[2], "Map")
+	}
 	source := temporalTime(args[1])
-	if !isText || !isMap || source == nil {
+	if !isText || source == nil {
 		return nil, errWrongCall
 	}
 	if !slices.Contains(truncationUnits, unit) {

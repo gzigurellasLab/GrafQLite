@@ -45,7 +45,7 @@ func checkPercentileLiteral(call CallExpr) error {
 func percentile(call *CallExpr, numbers []any, position any) (any, error) {
 	p, ok := toFloat(position)
 	if !ok && position != nil {
-		return nil, describeError(typeError("Can't coerce `%s` to Number", ValueText(position)), "22G03", "22N37", ValueText(position), "Number")
+		return nil, cannotCoerce(position, "Number")
 	}
 	if position == nil || !(p >= 0 && p <= 1) {
 		found := "null"
