@@ -2,8 +2,10 @@ package boltserver
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 func serverCommandRequirement(command *cypher.ServerCommand) privilegeRequirement {
@@ -65,5 +67,23 @@ func (s *Server) changeServers(command *cypher.ServerCommand, params cypher.Para
 	if err != nil {
 		return nil, err
 	}
-	return &cypher.Result{}, nil
+	result := &cypher.Result{}
+	if command.Verb == "ENABLE" || command.Verb == "ALTER" {
+		for _, tag := range s.manager.ServerTags(names[0]) {
+			if db.DeprecatedServerTag(tag) {
+				result.Statuses = append(result.Statuses, deprecatedServerTag(tag))
+			}
+		}
+	}
+	return result, nil
+}
+
+func deprecatedServerTag(tag string) map[string]any {
+	quote := "'"
+	if strings.Contains(tag, quote) {
+		quote = `"`
+	}
+	description := "The server tag " + quote + tag + quote + " is deprecated. Expected a string of 1 to 63 characters without whitespace, control or format characters, quotation marks or commas."
+	return administrationNotification("WARNING", "01N00", "Neo.ClientNotification.Statement.FeatureDeprecationWarning", "DEPRECATION",
+		"This feature is deprecated and will be removed in future versions.", description, "warn: feature deprecated. "+description)
 }
