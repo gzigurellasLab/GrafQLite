@@ -13,8 +13,8 @@ import (
 type discovery struct {
 	BoltRouting      string   `json:"bolt_routing"`
 	BoltDirect       string   `json:"bolt_direct"`
-	Query            string   `json:"query"`
-	QueryAPI         string   `json:"query_api"`
+	Query            string   `json:"query,omitempty"`
+	QueryAPI         string   `json:"query_api,omitempty"`
 	QueryAPIVersions []string `json:"query_api_versions"`
 	ServerCluster    string   `json:"dbms/cluster,omitempty"`
 	DatabaseCluster  string   `json:"db/cluster,omitempty"`
@@ -39,19 +39,20 @@ func (a *api) discover(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusNotAcceptable)
 		return
 	}
-	web := "http://" + r.Host
-	if r.TLS != nil {
-		web = "https://" + r.Host
-	}
+	scheme, asked := a.Forwarding.address(r)
+	web := scheme + "://" + asked
 	host, port, err := net.SplitHostPort(a.BoltAddress)
 	if err == nil && host == "" {
-		host = hostOf(r.Host)
+		host = hostOf(asked)
 	}
 	bolt := net.JoinHostPort(host, port)
 	answer := discovery{
 		BoltRouting: "neo4j://" + bolt, BoltDirect: "bolt://" + bolt,
-		Query: web + "/db/{databaseName}/query/v2", QueryAPI: web + "/db/{databaseName}/query/v{queryApiMajorVersion}",
-		QueryAPIVersions: []string{"2.1"}, Version: cypher.NewestVersion, Edition: "community",
+		QueryAPIVersions: []string{}, Version: cypher.NewestVersion, Edition: "community",
+	}
+	if !a.WithoutStatements {
+		answer.Query, answer.QueryAPI = web+"/db/{databaseName}/query/v2", web+"/db/{databaseName}/query/v{queryApiMajorVersion}"
+		answer.QueryAPIVersions = []string{"2.1"}
 	}
 	if a.InCluster {
 		answer.ServerCluster, answer.DatabaseCluster = web+"/dbms/cluster", web+"/db/{databaseName}/cluster"
