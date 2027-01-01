@@ -39,6 +39,7 @@ const (
 	loggedLoginsSetting     = "dbms.security.log_successful_authentication"
 	passwordSetting         = "dbms.security.auth_minimum_password_length"
 	transactionsSetting     = "db.transaction.concurrent.maximum"
+	bookmarkTimeoutSetting  = "db.transaction.bookmark_ready_timeout"
 	timeoutSetting          = "db.transaction.timeout"
 	databasesSetting        = "dbms.max_databases"
 	readOnlySetting         = "server.databases.default_to_read_only"
@@ -183,6 +184,8 @@ var generalSettings = []setting{
 		description: "The version of Cypher of queries that name none. A server with several databases gives it to new ones."},
 	{name: transactionsSetting, value: "1000", valid: anInt, dynamic: true, used: true,
 		description: "The number of transactions of a database that can be open at once. 0 stands for no limit."},
+	{name: bookmarkTimeoutSetting, value: "30s", valid: aDuration("1s", time.Second), dynamic: true, used: true,
+		description: "How long a server of a cluster waits for the changes that a client has seen on another one."},
 	{name: timeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a transaction may take if the client gives no limit. 0 stands for no limit."},
 	{name: "dbms.cypher.forbid_exhaustive_shortestpath", value: "false", valid: aBoolean,
@@ -467,6 +470,10 @@ func defaultSubqueryRetryTimeout() time.Duration { return durationSetting(retryT
 // LockAcquisitionTimeout returns how long a transaction waits for a lock, or 0
 // if there is no limit.
 func LockAcquisitionTimeout() time.Duration { return durationSetting(lockTimeoutSetting) }
+
+// BookmarkTimeout returns how long a transaction waits for the changes of its
+// bookmarks.
+func BookmarkTimeout() time.Duration { return durationSetting(bookmarkTimeoutSetting) }
 
 // TransactionTimeout returns how long a transaction may take if its client gives
 // no limit, or 0 if there is no limit.

@@ -210,6 +210,17 @@ func (d *DB) LastCommittedLSN() (lsn uint64, persistent bool) {
 	return lsn, persistent
 }
 
+// Version returns the number of the last transaction. Transactions on the same
+// copy, or on other copies in a cluster, have higher numbers later. The other
+// result tells whether queries see it already, with its changes of the schema.
+func (d *DB) Version() (version uint64, visible bool) {
+	if file, ok := d.ds.(*storage.SingleFileStore); ok && file.Replicated() {
+		return file.Version(), file.SchemaIsCurrent()
+	}
+	lsn, _ := d.LastCommittedLSN()
+	return lsn, true
+}
+
 // LoadMetadata reads an application metadata value. Directory databases use
 // a durable sidecar file; single-file databases store the same value inside
 // the .gqlite file.
