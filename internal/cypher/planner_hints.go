@@ -76,26 +76,66 @@ func hintedIndexExists(g *graph.Graph, entityType, token string, hint PlannerHin
 	return false
 }
 
+// missingHintedIndex is an INDEX hint whose index is absent from the schema.
+type missingHintedIndex struct {
+	entityType string
+	hint       PlannerHint
+}
+
 // missingHintedIndexStatuses returns one warning for each INDEX hint whose
 // index is absent from the schema. Neo4j plans such a query without the hint.
 func missingHintedIndexStatuses(g *graph.Graph, q *Query) []any {
-	if q == nil {
-		return nil
-	}
-	statuses := missingHintedIndexStatusesInClauses(g, q.Clauses)
-	for _, nested := range []*Query{q.UnionLeft, q.Union, q.NextQuery} {
-		statuses = append(statuses, missingHintedIndexStatuses(g, nested)...)
+	var statuses []any
+	for _, missing := range missingHintedIndexes(g, q) {
+		statuses = append(statuses, missingHintedIndexStatus(missing.entityType, missing.hint.Token, missing.hint))
 	}
 	return statuses
 }
 
-func missingHintedIndexStatusesInClauses(g *graph.Graph, clauses []Clause) []any {
-	var statuses []any
+// checkHintedIndexes fails for a hint whose index is absent, if the setting for
+// it says so.
+func checkHintedIndexes(g *graph.Graph, q *Query) error {
+	if settingNamed(hintErrorsSetting).current() != "true" {
+		return nil
+	}
+	for _, missing := range missingHintedIndexes(g, q) {
+		index := missing.hint.index(missing.entityType)
+		return &IndexError{indexNotFoundCode, "No such index: " + index, gqlstatus.New("42001").Because("22N69", index)}
+	}
+	return nil
+}
+
+// index describes the index of the hint.
+func (h PlannerHint) index(entityType string) string {
+	properties := make([]string, len(h.Properties))
+	for index, property := range h.Properties {
+		properties[index] = fmt.Sprintf("`%s`.`%s`", h.Variable, property)
+	}
+	target := fmt.Sprintf("(`%s`:`%s`)", h.Variable, h.Token)
+	if entityType == "RELATIONSHIP" {
+		target = fmt.Sprintf("()-[`%s`:`%s`]-()", h.Variable, h.Token)
+	}
+	return fmt.Sprintf("%s FOR %s ON (%s)", strings.TrimSpace(h.IndexType+" INDEX"), target, strings.Join(properties, ", "))
+}
+
+func missingHintedIndexes(g *graph.Graph, q *Query) []missingHintedIndex {
+	if q == nil {
+		return nil
+	}
+	missing := missingHintedIndexesIn(g, q.Clauses)
+	for _, nested := range []*Query{q.UnionLeft, q.Union, q.NextQuery} {
+		missing = append(missing, missingHintedIndexes(g, nested)...)
+	}
+	return missing
+}
+
+func missingHintedIndexesIn(g *graph.Graph, clauses []Clause) []missingHintedIndex {
+	var missing []missingHintedIndex
 	for _, clause := range clauses {
 		switch value := clause.(type) {
 		case UnionClause:
 			for _, part := range value.Parts() {
-				statuses = append(statuses, missingHintedIndexStatusesInClauses(g, []Clause{part})...)
+				missing = append(missing, missingHintedIndexesIn(g, []Clause{part})...)
 			}
 		case SubqueryClause:
 			if len(value.Clauses) != 0 {
@@ -104,7 +144,7 @@ func missingHintedIndexStatusesInClauses(g *graph.Graph, clauses []Clause) []any
 					continue
 				}
 			}
-			statuses = append(statuses, missingHintedIndexStatusesInClauses(g, value.Clauses)...)
+			missing = append(missing, missingHintedIndexesIn(g, value.Clauses)...)
 		case MatchClause:
 			for _, hint := range value.PlannerHints {
 				if hint.Kind != "INDEX" {
@@ -112,30 +152,21 @@ func missingHintedIndexStatusesInClauses(g *graph.Graph, clauses []Clause) []any
 				}
 				entityType := hintedEntityType(value, hint)
 				if !hintedIndexExists(g, entityType, hint.Token, hint) {
-					statuses = append(statuses, missingHintedIndexStatus(entityType, hint.Token, hint))
+					missing = append(missing, missingHintedIndex{entityType, hint})
 				}
 			}
 		}
 	}
-	return statuses
+	return missing
 }
 
 func missingHintedIndexStatus(entityType, token string, hint PlannerHint) map[string]any {
 	family := strings.TrimSpace(hint.IndexType + " INDEX")
-	properties := make([]string, len(hint.Properties))
-	for index, property := range hint.Properties {
-		properties[index] = fmt.Sprintf("`%s`.`%s`", hint.Variable, property)
-	}
-	target := fmt.Sprintf("(`%s`:`%s`)", hint.Variable, token)
-	if entityType == "RELATIONSHIP" {
-		target = fmt.Sprintf("()-[`%s`:`%s`]-()", hint.Variable, token)
-	}
 	return map[string]any{
-		"gql_status": "01N31",
-		"neo4j_code": "Neo.ClientNotification.Schema.HintedIndexNotFound",
-		"title":      "The request (directly or indirectly) referred to an index that does not exist.",
-		"description": fmt.Sprintf("The hinted index does not exist, please check the schema (index is: %s FOR %s ON (%s))",
-			family, target, strings.Join(properties, ", ")),
+		"gql_status":  "01N31",
+		"neo4j_code":  "Neo.ClientNotification.Schema.HintedIndexNotFound",
+		"title":       "The request (directly or indirectly) referred to an index that does not exist.",
+		"description": fmt.Sprintf("The hinted index does not exist, please check the schema (index is: %s)", hint.index(entityType)),
 		"status_description": fmt.Sprintf("warn: hinted index does not exist. Unable to create a plan with '%s :%s(%s)' because the index does not exist.",
 			family, token, strings.Join(hint.Properties, ", ")),
 		"diagnostic_record": map[string]any{
