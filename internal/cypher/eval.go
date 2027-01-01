@@ -1087,7 +1087,7 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 			}
 			return -n, nil
 		case float64:
-			return -n, nil
+			return 0 - n, nil // 0.0 stays 0.0
 		}
 		return nil, wrongOperands("-", int64(0), x)
 	}

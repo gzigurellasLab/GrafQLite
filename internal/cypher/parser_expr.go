@@ -451,9 +451,14 @@ func (p *parser) parseNegative() (Expr, error) {
 		return p.readExpression(start, start, LitExpr{Val: int64(math.MinInt64)}), nil
 	}
 	p.negated = p.pos
+	isNumber := p.at(tNumber)
 	operand, err := p.parsePostfix()
 	if err != nil {
 		return nil, err
+	}
+	if literal, ok := operand.(LitExpr); ok && isNumber && literal.Val == 0.0 {
+		// -0.0 is a number of its own, while -(0.0) is 0.0.
+		return p.readExpression(start, start, LitExpr{Val: math.Copysign(0, -1)}), nil
 	}
 	return p.readExpression(start, start, UnExpr{Op: "-", X: operand}), nil
 }

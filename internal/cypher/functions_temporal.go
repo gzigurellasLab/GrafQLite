@@ -374,16 +374,10 @@ func asListArg(args []any) ([]any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: function takes one argument")
 	}
-	if args[0] == nil {
-		return nil, nil
-	}
-	l, ok := args[0].([]any)
-	if !ok {
-		return nil, needsList(args[0])
-	}
-	return l, nil
+	return asList(args[0])
 }
 
+// asList returns the list, and nil only for null.
 func asList(v any) ([]any, error) {
 	if v == nil {
 		return nil, nil
@@ -391,6 +385,9 @@ func asList(v any) ([]any, error) {
 	l, ok := v.([]any)
 	if !ok {
 		return nil, needsList(v)
+	}
+	if l == nil {
+		return []any{}, nil
 	}
 	return l, nil
 }
