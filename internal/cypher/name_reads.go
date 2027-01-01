@@ -11,6 +11,7 @@ type nameRead struct {
 	// owner is the value that has the name, or nil when the syntax tells that
 	// it is a node or a relationship.
 	owner Expr
+	use   *UseClause // of the part of the query, or nil if it has none
 }
 
 type nameKind int

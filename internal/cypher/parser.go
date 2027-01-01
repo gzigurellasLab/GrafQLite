@@ -594,6 +594,8 @@ func (p *parser) parseClauses() ([]Clause, error) {
 	defer p.restoreDepth(p.depth)
 	p.deepen()
 	var out []Clause
+	names := len(p.names)
+	defer func() { p.setGraphOfNames(names, out) }()
 	wholeQuery, inBranch := p.wholeQuery, p.inBranch
 	p.wholeQuery, p.inBranch = false, false
 	var starts []int

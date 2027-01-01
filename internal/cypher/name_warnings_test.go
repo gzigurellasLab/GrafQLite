@@ -20,7 +20,7 @@ func (onlyNames) HasPropertyKey(name string) bool      { return name == "x" }
 func unknownNamesIn(t *testing.T, query string) []string {
 	t.Helper()
 	parsed := mustParse(t, query)
-	warnings := UnknownNameWarnings(parsed, "5", onlyNames{})
+	warnings := UnknownNameWarnings(parsed, "5", onlyNames{}, "db")
 	found := make([]string, len(warnings))
 	for index, warning := range warnings {
 		status := warning.(map[string]any)
@@ -90,7 +90,7 @@ func TestUnknownNamesInQueries(t *testing.T) {
 }
 
 func TestUnknownNamePositionsCountUTF16Units(t *testing.T) {
-	warnings := UnknownNameWarnings(mustParse(t, "MATCH (n:NtA)\n  WHERE '𝄞' = n.nope RETURN n"), "5", onlyNames{})
+	warnings := UnknownNameWarnings(mustParse(t, "MATCH (n:NtA)\n  WHERE '𝄞' = n.nope RETURN n"), "5", onlyNames{}, "db")
 	if len(warnings) != 1 {
 		t.Fatalf("warnings = %v, want one", warnings)
 	}
@@ -104,7 +104,7 @@ func TestUnknownNamePositionsCountUTF16Units(t *testing.T) {
 func TestUnknownNameMessages(t *testing.T) {
 	const text = " in your query is not available in the database, make sure you didn't misspell it or that the label is available " +
 		"when you run this statement in your application (the missing "
-	warnings := UnknownNameWarnings(mustParse(t, "MATCH (n:L)-[:T]->() RETURN n.p"), "5", onlyNames{})
+	warnings := UnknownNameWarnings(mustParse(t, "MATCH (n:L)-[:T]->() RETURN n.p"), "5", onlyNames{}, "db")
 	want := [][]string{
 		{"01N50", "Neo.ClientNotification.Statement.UnknownLabelWarning", "The provided label is not in the database.",
 			"One of the labels" + text + "label name is: L)",
@@ -136,5 +136,26 @@ func TestNotificationPositionCountsUTF16Units(t *testing.T) {
 	want := map[string]any{"offset": int64(17), "line": int64(2), "column": int64(5)}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("position = %v, want %v", got, want)
+	}
+}
+
+// The names of a part that runs on another graph are not those of the database.
+func TestNoNameWarningsForOtherGraphs(t *testing.T) {
+	for query, want := range map[string]int{
+		"USE db MATCH (n:Nope) RETURN n":                                                                    1,
+		"USE db MATCH (n:Nope) RETURN n.a UNION USE other MATCH (n:Gone) RETURN n.a":                        2,
+		"MATCH (n:Nope) RETURN count(*) AS c UNION USE db MATCH (n:Gone) RETURN count(*) AS c":              2,
+		"MATCH (n:Nope) RETURN count(*) AS c UNION USE other MATCH (n:Gone) RETURN count(*) AS c":           1,
+		"CALL { USE other MATCH (n:Gone) RETURN n.b AS b } RETURN b":                                        0,
+		"CALL { USE db MATCH (n:Nope) RETURN n.b AS b } RETURN b":                                           2,
+		"CALL { USE graph.byName('db') MATCH (n:Gone) RETURN 1 AS b } RETURN b":                             0,
+		"CALL { USE other CALL { USE db MATCH (n:Nope) RETURN 1 AS a } RETURN a } RETURN a":                 1,
+		"MATCH (n:Nope) CALL { USE other MATCH (n:Gone) RETURN 1 AS b } MATCH (m:Nada) RETURN b":            2,
+		"RETURN EXISTS { USE other MATCH (n:Gone) }":                                                        0,
+		"CYPHER 25 WHEN true THEN USE other MATCH (n:Gone) RETURN 1 AS a ELSE MATCH (n:Nope) RETURN 1 AS a": 1,
+	} {
+		if got := UnknownNameWarnings(mustParse(t, query), "5", onlyNames{}, "db"); len(got) != want {
+			t.Errorf("%s: %d warnings, want %d", query, len(got), want)
+		}
 	}
 }
