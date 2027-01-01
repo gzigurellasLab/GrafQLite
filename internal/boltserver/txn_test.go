@@ -444,7 +444,8 @@ func TestTransactionalSubqueryRejectedInExplicitBoltTransaction(t *testing.T) {
 	if runErr == nil {
 		_, runErr = result.Consume()
 	}
-	if runErr == nil || !strings.Contains(runErr.Error(), "only allowed in an implicit transaction") || !hasNeo4jCode(runErr, "Neo.ClientError.Statement.SemanticError") {
+	if runErr == nil || !hasNeo4jCode(runErr, "Neo.DatabaseError.Transaction.TransactionStartFailed") ||
+		!strings.Contains(runErr.Error(), "A query with 'CALL { ... } IN TRANSACTIONS' can only be executed in an implicit transaction, but tried to execute in an explicit transaction.") {
 		_ = tx.Rollback()
 		t.Fatalf("explicit transaction CALL IN TRANSACTIONS error = %v", runErr)
 	}

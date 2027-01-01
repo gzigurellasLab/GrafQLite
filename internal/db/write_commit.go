@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
@@ -207,7 +208,8 @@ func (d *DB) queryWrite(q *cypher.Query, params cypher.Params, execute func(*gra
 // transaction of the client.
 func CheckWorkingQuery(query *cypher.Query) error {
 	if cypher.HasTransactionalSubquery(query) {
-		return fmt.Errorf("cypher: semantic error: CALL { ... } IN TRANSACTIONS is only allowed in an implicit transaction")
+		return &CommandError{"Neo.DatabaseError.Transaction.TransactionStartFailed",
+			"A query with 'CALL { ... } IN TRANSACTIONS' can only be executed in an implicit transaction, but tried to execute in an explicit transaction.", gqlstatus.New("25N17")}
 	}
 	return nil
 }
