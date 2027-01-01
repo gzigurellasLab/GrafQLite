@@ -269,7 +269,7 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkExpr(sub, v.Body); err != nil {
 			return err
 		}
-		return checkReduceTypes(s, v.Body, inferStaticCypherType(s, v.Init), inferStaticCypherType(sub, v.Body))
+		return checkReduceTypes(s, sub, v, "expression")
 	case AllReduceExpr:
 		if !s.isCypher25() {
 			return unknownFunction("allReduce")
@@ -283,28 +283,15 @@ func checkExpr(s *semScope, e Expr) error {
 		if err := checkStaticType(s, v.List, "LIST<ANY>"); err != nil {
 			return err
 		}
-		initialType := inferStaticCypherType(s, v.Init)
-		if initialType == "NULL" {
-			initialType = ""
-		}
-		sub := childSemScope(s)
-		sub.vars = cloneVars(s.vars)
-		sub.vars[v.AccVar] = semVar{kind: "value", cypherType: initialType}
-		sub.vars[v.ListVar] = semVar{kind: "value", cypherType: inferStaticListElementType(s, v.List)}
+		reduce := ReduceExpr{AccVar: v.AccVar, Init: v.Init, ListVar: v.ListVar, List: v.List, Body: v.Step}
+		sub := reduceScope(s, reduce)
 		if err := checkExpr(sub, v.Step); err != nil {
 			return err
 		}
-		if err := checkPredicate(sub, v.Predicate); err != nil {
+		if err := checkReduceTypes(s, sub, reduce, "reduction"); err != nil {
 			return err
 		}
-		stepType := inferStaticCypherType(sub, v.Step)
-		if stepType == "NULL" {
-			stepType = ""
-		}
-		if !slices.ContainsFunc(possibleTypes(initialType), func(typ string) bool { return acceptsStaticType(typ, stepType) }) {
-			return fmt.Errorf("cypher: allReduce() reducer has type %s, but accumulator initial value has type %s", stepType, initialType)
-		}
-		return nil
+		return checkPredicate(sub, v.Predicate)
 	case LabeledExpr:
 		if err := checkExpr(s, v.Value); err != nil {
 			return err

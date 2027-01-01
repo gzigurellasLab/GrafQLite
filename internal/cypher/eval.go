@@ -1175,7 +1175,6 @@ func evalAllReduce(r row, ctx *EvalCtx, ar AllReduceExpr) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	accumulatorType := allReduceAccumulatorType(acc)
 	unknown := false
 	for _, item := range itemsOf(list) {
 		if err := ctx.checkCancelled(); err != nil {
@@ -1187,13 +1186,6 @@ func evalAllReduce(r row, ctx *EvalCtx, ar AllReduceExpr) (any, error) {
 		next, err := evalExpr(bindings, ctx, ar.Step)
 		if err != nil {
 			return nil, err
-		}
-		if nextType := allReduceAccumulatorType(next); nextType != "" {
-			if accumulatorType == "" {
-				accumulatorType = nextType
-			} else if nextType != accumulatorType && (nextType != "INTEGER" || accumulatorType != "FLOAT") {
-				return nil, fmt.Errorf("cypher: allReduce() reducer returned %s, but accumulator type is %s", nextType, accumulatorType)
-			}
 		}
 		acc = next
 		bindings[ar.AccVar] = acc
@@ -1215,23 +1207,6 @@ func evalAllReduce(r row, ctx *EvalCtx, ar AllReduceExpr) (any, error) {
 		return nil, nil
 	}
 	return true, nil
-}
-
-// allReduceAccumulatorType returns the concrete Cypher 25 runtime type of an
-// accumulator value. NULL is polymorphic: it can flow through an accumulator
-// without changing the type established by its initial or first non-NULL
-// reducer value.
-func allReduceAccumulatorType(value any) string {
-	if value == nil {
-		return ""
-	}
-	// An empty list has the bottom element type LIST<NOTHING>. Like a NULL
-	// initial accumulator, it has not established a concrete reducer type yet.
-	// Let the first non-empty reducer result determine that type.
-	if values, ok := value.([]any); ok && len(values) == 0 {
-		return ""
-	}
-	return strings.TrimSuffix(valueTypeName(value), " NOT NULL")
 }
 
 func evalCase(r row, ctx *EvalCtx, c CaseExpr) (any, error) {
