@@ -56,7 +56,7 @@ func (d *DB) Replicate(propose func(command []byte) (any, error), mayWrite func(
 		go follow(ctx, d.schemaReader, func() { d.readForeignSchema(file) })
 	}
 	d.mayWrite = mayWrite
-	return &Replica{file}, file.ReplicateWith(propose, d.noteForeignChange)
+	return &Replica{file}, file.ReplicateWith(d.group, propose, d.noteForeignChange)
 }
 
 // Applied returns the number of the last command that changed the database.
@@ -168,12 +168,5 @@ func WriteState(state io.Reader, path, database string, version uint64) error {
 	if err := errors.Join(err, temporary.Close()); err != nil {
 		return err
 	}
-	if err := RestoreSingleFile(temporary.Name(), path); err != nil {
-		return err
-	}
-	restored, err := OpenSingleFile(path)
-	if err != nil {
-		return err
-	}
-	return errors.Join(restored.ds.(*storage.SingleFileStore).SetUpstream(database, version), restored.Close())
+	return restoreUpstream(temporary.Name(), path, database, version)
 }

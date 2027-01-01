@@ -122,6 +122,7 @@ type DB struct {
 	writeLocks        *writeLocks
 	queryStatistics   cypher.QueryStatistics // see db.stats.collect
 	mayWrite          func() error           // of a copy in a cluster
+	group             string                 // the ID of the copies
 	stopReplication   context.CancelFunc
 	schemaReader      chan struct{}         // wakes readForeignSchema
 	schemaFailure     atomic.Pointer[error] // of readForeignSchema

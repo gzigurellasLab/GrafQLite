@@ -35,7 +35,7 @@ func (m *Manager) recreateInCluster(name string, r Recreation) error {
 	if now := next.Databases[name]; now == nil || now.ID != old.ID {
 		return failed("Another command has changed it.")
 	}
-	created := &ClusterDatabase{ID: newCopyID(), Primaries: old.Primaries, Secondaries: old.Secondaries, Replaces: content}
+	created := &ClusterDatabase{ID: newCopyID(), Primaries: old.Primaries, Secondaries: old.Secondaries, Replaces: content, Replica: r.Replica}
 	if r.Primaries != 0 {
 		created.Primaries, created.Secondaries = r.Primaries, r.Secondaries
 	}
@@ -65,7 +65,7 @@ func (m *Manager) recreateInCluster(name string, r Recreation) error {
 			}
 			current = append(current, ClusterMember{Server: server, Primary: primary})
 		}
-	case r.Seed.URI != "":
+	case r.Seed.URI != "", r.Replica != nil:
 		created.Seed = &r.Seed
 	case !r.Clear:
 		return failed("No server has a copy of it that can be used.")

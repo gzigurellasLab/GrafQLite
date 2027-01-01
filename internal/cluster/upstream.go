@@ -139,6 +139,7 @@ func (n *Node) FetchUpstream(ctx context.Context, from db.ReplicaSource, path st
 	if err != nil {
 		return err
 	}
+	n.statesRead.Add(1)
 	return errors.Join(db.WriteState(state, path, answer.ID, answer.Version), body.Close())
 }
 
@@ -185,15 +186,15 @@ func (n *Node) pull(ctx context.Context, from db.ReplicaSource, replica *db.Repl
 }
 
 // CheckUpstream returns an error if no server of another cluster can send a
-// database.
-func (n *Node) CheckUpstream(ctx context.Context, from db.ReplicaSource) error {
+// database, and otherwise the ID of its copies.
+func (n *Node) CheckUpstream(ctx context.Context, from db.ReplicaSource) (id string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
-	_, _, body, err := n.askUpstream(ctx, from, changesRequest{ID: "none"})
+	answer, _, body, err := n.askUpstream(ctx, from, changesRequest{ID: "none"})
 	if err != nil {
-		return err
+		return "", err
 	}
-	return body.Close()
+	return answer.ID, body.Close()
 }
 
 // A server waits this long for the changes of another cluster. The whole

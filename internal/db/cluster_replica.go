@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
+	"slices"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // ReplicaSource is the database of another cluster that a replica follows.
@@ -30,7 +35,50 @@ func (t *topologyCatalog) readOnly(name string) bool {
 // CheckReplicaSource returns an error if the other cluster does not answer, or
 // does not have the database.
 func (m *Manager) CheckReplicaSource(ctx context.Context, source ReplicaSource) error {
-	return m.cluster.view.CheckUpstream(ctx, source)
+	_, err := m.cluster.view.CheckUpstream(ctx, source)
+	return err
+}
+
+// restoreForReplica makes a file of an archive that comes from the other
+// cluster. The changes after it can then follow.
+func (m *Manager) restoreForReplica(ctx context.Context, archive, path string, source ReplicaSource) error {
+	id, err := m.cluster.view.CheckUpstream(ctx, source)
+	if err != nil {
+		return err
+	}
+	unchanged := path + ".archive.gqlite"
+	if err := storage.RemoveFile(unchanged); err != nil { // from before a crash
+		return err
+	}
+	defer func() { _ = storage.RemoveFile(unchanged) }()
+	if err := storage.RestoreNativeArchive(archive, unchanged); err != nil {
+		return err
+	}
+	content, err := OpenSingleFile(unchanged)
+	if err != nil {
+		return err
+	}
+	group, version := content.ds.(*storage.SingleFileStore).Origin()
+	if err := content.Close(); err != nil {
+		return err
+	}
+	if group != id {
+		return fmt.Errorf("the archive does not come from the database '%s' that the other cluster has now", source.Remote)
+	}
+	return restoreUpstream(unchanged, path, group, version)
+}
+
+// restoreUpstream makes a file for a replica of the file of a copy in another
+// cluster.
+func restoreUpstream(source, path, group string, version uint64) error {
+	if err := RestoreSingleFile(source, path); err != nil {
+		return err
+	}
+	restored, err := OpenSingleFile(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(restored.ds.(*storage.SingleFileStore).SetUpstream(group, version), restored.Close())
 }
 
 // ReadReplicasAgain makes the replicas with these IDs again from the whole
@@ -110,4 +158,61 @@ func (m *Manager) promoteInCluster(name string, options map[string]any) error {
 		}
 		return m.cluster.setCopies(t, name, primaries, secondaries)
 	})
+}
+
+// ReadReplicaSource reads the option that says where a replica comes from.
+func ReadReplicaSource(value any) (*ReplicaSource, error) {
+	config, isMap := value.(map[string]any)
+	if !isMap {
+		return nil, errors.New("OPTIONS need 'replicaConfig', a map with 'remote' and 'addresses'")
+	}
+	source := &ReplicaSource{}
+	for _, key := range slices.Sorted(maps.Keys(config)) {
+		switch key {
+		case "remote":
+			source.Remote, _ = config[key].(string)
+		case "addresses":
+			list, _ := config[key].([]any)
+			for _, one := range list {
+				address, _ := one.(string)
+				if _, _, err := net.SplitHostPort(address); err != nil {
+					return nil, fmt.Errorf("'addresses' of 'replicaConfig' must be a list of addresses with a port, such as 'server01.example.com:6000'")
+				}
+				source.Addresses = append(source.Addresses, address)
+			}
+		default:
+			return nil, fmt.Errorf("'replicaConfig' has no key '%s'", key)
+		}
+	}
+	if source.Remote == "" {
+		return nil, fmt.Errorf("'replicaConfig' needs 'remote', the name of the database in the other cluster")
+	}
+	if len(source.Addresses) == 0 {
+		return nil, fmt.Errorf("'replicaConfig' needs 'addresses', the cluster endpoints of the other cluster")
+	}
+	return source, nil
+}
+
+// replicaToRecreate returns where the content of a replica comes from after
+// dbms.recreateDatabase, or nil for a database that is none.
+func (m *Manager) replicaToRecreate(name string, options map[string]any) (*ReplicaSource, error) {
+	m.mu.RLock()
+	database := m.topology.Databases[name]
+	m.mu.RUnlock()
+	config, given := options["replicaConfig"]
+	switch {
+	case database == nil || database.Replica == nil:
+		if given {
+			return nil, errors.New("The option 'replicaConfig' is not possible, as it is not a replica of a database in another cluster.")
+		}
+		return nil, nil
+	case !given && len(options) == 0:
+		return nil, errors.New("The options of a replica need 'replicaConfig'.")
+	}
+	for _, option := range slices.Sorted(maps.Keys(options)) {
+		if option != "replicaConfig" && option != "seedURI" {
+			return nil, fmt.Errorf("The option '%s' is not possible for a replica.", option)
+		}
+	}
+	return ReadReplicaSource(config)
 }
