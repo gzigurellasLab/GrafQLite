@@ -4627,7 +4627,7 @@ func TestAliasManagementPrivilegeScopeDistinguishesLocalAndRemote(t *testing.T) 
 			if test.replace {
 				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "DROP ALIAS", Element: "local"})
 			}
-			restrictLocalAliasManagementInheritance(requirements, test.query, selectedManager)
+			restrictLocalAliasManagementInheritance(requirements, test.query, nil, selectedManager)
 			server := &Server{
 				manager: selectedManager,
 				rolePrivileges: map[string][]Privilege{
