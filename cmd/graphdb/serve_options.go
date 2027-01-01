@@ -271,7 +271,11 @@ func serveBolt(srv *boltserver.Server, listeners []net.Listener, database string
 	failed := make(chan error, len(listeners))
 	for _, listener := range listeners {
 		fmt.Printf("Bolt server listening on %s (%s)\n", listener.Addr(), database)
-		go func() { failed <- srv.Serve(listener) }()
+		serve := srv.Serve
+		if listener.Addr().Network() == "unix" && !isTrue(cypher.UnixSocketLoginSetting) {
+			serve = srv.ServeWithoutLogin
+		}
+		go func() { failed <- serve(listener) }()
 	}
 	select {
 	case err := <-failed:

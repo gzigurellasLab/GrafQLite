@@ -104,7 +104,7 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) (err error
 	if cs.relayed {
 		return s.acceptRelay(cs, auth)
 	}
-	if !s.authEnabled() {
+	if !s.restricts(cs) {
 		return nil
 	}
 	principal, _ := auth["principal"].(string)
@@ -209,7 +209,7 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 		}
 	}
 	databaseName := s.requestedDatabase(cs, fieldAt(ps, 2))
-	if s.authEnabled() && !s.databaseNameVisibleTo(cs, databaseName) {
+	if s.restricts(cs) && !s.databaseNameVisibleTo(cs, databaseName) {
 		s.sendError(w, cs, &cypher.GraphNotFoundError{Name: databaseName})
 		return true
 	}
@@ -398,7 +398,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	if cs.principal != "" {
 		params["__gql.roles"] = append([]string(nil), cs.roles...)
 	}
-	if s.authEnabled() {
+	if s.restricts(cs) {
 		// Roles belong to the authenticated principal, independently of whether
 		// the server routes to one standalone file or a managed file catalog.
 		params["__gql.showCurrentUserRoles"] = true

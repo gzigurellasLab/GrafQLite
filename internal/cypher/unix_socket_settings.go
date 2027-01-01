@@ -10,6 +10,7 @@ const (
 	UnixSocketSetting       = "server.bolt.unix_socket_enabled"
 	UnixSocketPathSetting   = "server.bolt.unix_socket_path"
 	UnixSocketDeleteSetting = "server.bolt.unix_socket_delete"
+	UnixSocketLoginSetting  = "server.bolt.unix_socket_auth"
 	unixSocketModeSetting   = "server.bolt.unix_socket_permission_mask"
 )
 
@@ -20,6 +21,8 @@ var unixSocketSettings = []setting{
 		description: "The absolute path of this file. The server creates it, and removes it when it stops."},
 	{name: UnixSocketDeleteSetting, value: "false", valid: aBoolean, used: true,
 		description: "Whether the server replaces a socket that a server left behind at this path."},
+	{name: UnixSocketLoginSetting, value: "true", valid: aBoolean, used: true,
+		description: "Whether clients that use the file have to log in. Otherwise they may do everything."},
 	{name: unixSocketModeSetting, value: "rwx--x--x", valid: validValues{"Permissions such as rwx--x--x.", func(text string) bool {
 		_, ok := fileMode(text)
 		return ok

@@ -46,7 +46,7 @@ func (s *Server) databaseStatuses(requester *connState) []db.DatabaseStatus {
 			systems[i].DefaultLanguage = "CYPHER " + language
 		}
 	}
-	if requester != nil && s.authEnabled() {
+	if requester != nil && s.restricts(requester) {
 		statuses = slices.DeleteFunc(statuses, func(status db.DatabaseStatus) bool {
 			return !s.databaseNameVisibleTo(requester, status.Name)
 		})

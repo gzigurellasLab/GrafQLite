@@ -81,7 +81,7 @@ func (s *Server) authorizeQuery(cs *connState, query string) error {
 func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cypher.Params) error {
 	// A server without an auth map is the historical embedded/unauthenticated
 	// mode and intentionally keeps its previous behavior.
-	if !s.authEnabled() {
+	if !s.restricts(cs) {
 		return nil
 	}
 	var commentErr error
@@ -395,7 +395,7 @@ func (s *Server) withRoutedDatabaseAuthorization(cs *connState, params cypher.Pa
 	if params == nil {
 		params = cypher.Params{}
 	}
-	if !s.authEnabled() {
+	if !s.restricts(cs) {
 		return params
 	}
 	copyParams := make(cypher.Params, len(params)+1)
@@ -1610,7 +1610,7 @@ func (s *Server) applyBoltImpersonation(cs *connState, metadata any) (func(), er
 		principal = cs.principal
 		roles = append(roles[:0], cs.roles...)
 	}
-	if principal == "" || !s.authEnabled() {
+	if principal == "" || !s.restricts(cs) {
 		return nil, fmt.Errorf("Bolt impersonation requires an authenticated principal")
 	}
 	// Refresh the authenticated principal's role set before checking the

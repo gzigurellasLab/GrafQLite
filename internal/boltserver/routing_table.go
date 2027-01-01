@@ -23,7 +23,7 @@ func (s *Server) routingTable(cs *connState, context map[string]any, database st
 	if database == "" {
 		database = cs.database
 	}
-	if s.authEnabled() && !s.databaseNameVisibleTo(cs, database) || !s.hasDatabase(cs, database) {
+	if s.restricts(cs) && !s.databaseNameVisibleTo(cs, database) || !s.hasDatabase(cs, database) {
 		return 0, nil, newStatementError("Neo.ClientError.Database.DatabaseNotFound",
 			"Unable to get a routing table for database '"+database+"' because this database does not exist")
 	}

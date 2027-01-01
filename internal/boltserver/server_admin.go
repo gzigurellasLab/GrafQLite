@@ -183,7 +183,7 @@ func (s *Server) showPipelineWithSelectedDatabase(requester *connState, query, p
 // the resolved local database. This filtering happens before YIELD/WHERE so a
 // caller cannot recover a hidden target by filtering or projecting it.
 func (s *Server) filterAliasTargetVisibility(requester *connState, source *cypher.Result) *cypher.Result {
-	if source == nil || requester == nil || !s.authEnabled() {
+	if source == nil || requester == nil || !s.restricts(requester) {
 		return source
 	}
 	result := &cypher.Result{
@@ -575,7 +575,7 @@ func (s *Server) showSettings(requester *connState, trimmed string, params cyphe
 		names = selectedTexts(selected)
 	}
 	result := cypher.ConfigurationSettingsResult(names)
-	if requester != nil && s.authEnabled() {
+	if requester != nil && s.restricts(requester) {
 		visible := &cypher.Result{Columns: append([]string(nil), result.Columns...)}
 		for _, row := range result.Rows {
 			if len(row) == 0 {
@@ -1525,7 +1525,7 @@ func dedupeSortedNames(names []string) []string {
 // rolesOfUsers returns the roles of each user, PUBLIC included. Without names
 // it is the requester.
 func (s *Server) rolesOfUsers(requester *connState, names []string) ([]string, map[string][]string, error) {
-	if requester == nil || requester.principal == "" {
+	if requester == nil || requester.principal == "" && (len(names) == 0 || s.restricts(requester)) {
 		return nil, nil, fmt.Errorf("SHOW USER PRIVILEGES requires an authenticated user")
 	}
 	if len(names) == 0 {
@@ -1539,11 +1539,8 @@ func (s *Server) rolesOfUsers(requester *connState, names []string) ([]string, m
 		if !ok {
 			return nil, nil, fmt.Errorf("user %q does not exist", name)
 		}
-		if name != requester.principal {
-			granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, requester.database, privilegeRequirement{Scope: "DBMS", Action: "SHOW USER"})
-			if denied || !granted {
-				return nil, nil, fmt.Errorf("SHOW USER PRIVILEGES for another user requires SHOW USER")
-			}
+		if name != requester.principal && !s.mayOnServer(requester, "SHOW USER") {
+			return nil, nil, fmt.Errorf("SHOW USER PRIVILEGES for another user requires SHOW USER")
 		}
 		roles := slices.Clone(user.Roles)
 		if !slices.ContainsFunc(roles, isPublicRole) {
@@ -1970,10 +1967,18 @@ func (s *Server) showCurrentUser(requester *connState) *cypher.Result {
 }
 
 func (s *Server) canShowUserMetadata(requester *connState) bool {
+	return s.mayOnServer(requester, "SHOW USER METADATA")
+}
+
+// mayOnServer tells whether a connection has a privilege on the DBMS.
+func (s *Server) mayOnServer(requester *connState, action string) bool {
 	if requester == nil {
 		return false
 	}
-	granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SHOW USER METADATA"})
+	if requester.trusted {
+		return true
+	}
+	granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: action})
 	return granted && !denied
 }
 
@@ -2309,7 +2314,7 @@ func (s *Server) showAuthorizedTransactions(requester *connState, query string, 
 }
 
 func (s *Server) transactionPrivilegeAllows(requester *connState, database, username, action string) bool {
-	if requester == nil || !s.authEnabled() {
+	if requester == nil || !s.restricts(requester) {
 		return true
 	}
 	// Neo4j lets users inspect and terminate their own transactions regardless
