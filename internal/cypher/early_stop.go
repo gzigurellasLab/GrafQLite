@@ -520,6 +520,7 @@ func newStartElements(g *graph.Graph, match MatchClause, input row, p Params) *s
 		starts.relationships(input, types, g)
 		return starts
 	}
+	g.IndexCatalog().CountLookup("NODE")
 	starts.nodes(input, func(from uint64, count int) []uint64 { return g.NodeIDsFrom(label, from, count) }, g)
 	return starts
 }
@@ -543,6 +544,7 @@ func idsInRange(g *graph.Graph, ctx *EvalCtx, r row, node NodeElem) ([]uint64, b
 	if !found || predicate.TextIndex {
 		return nil, false
 	}
+	countRangeRead(g, "NODE", label, key, nil, false)
 	return slices.Sorted(slices.Values(g.NodeIDsInRange(label, key, propertyRange(ctx, r, predicate, value)))), true
 }
 

@@ -217,6 +217,7 @@ func matchFromBoundRelationshipTargetScan(g *graph.Graph, ctx *EvalCtx, rows []r
 			return nil, false, nil
 		}
 		startIDs := g.NodesByLabel(start.Labels[0])
+		g.IndexCatalog().CountLookup("NODE")
 		for _, id := range startIDs {
 			node := g.Node(id)
 			if node == nil || !nodeMatchesStaticLabels(node, start.Labels) {
@@ -233,6 +234,7 @@ func matchFromBoundRelationshipTargetScan(g *graph.Graph, ctx *EvalCtx, rows []r
 		}
 	}
 	ids := g.NodesByLabel(end.Labels[0])
+	g.IndexCatalog().CountLookup("NODE")
 	targets := make([]*graph.Node, 0, len(ids))
 	for _, id := range ids {
 		if target := g.Node(id); target != nil && nodeMatchesStaticLabels(target, end.Labels) {
@@ -3561,9 +3563,11 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 			if candidates, indexed := nodeSchemaSpatialIndexCandidatesForRow(g, ctx, fr.r, ne, ctx.spatialIndexPredicates[ne.Var]); indexed {
 				indexProbed = true
 				ids = candidates
+				countPointRead(g, "NODE", ne.Labels[0], ctx.spatialIndexPredicates[ne.Var])
 			} else if label, key, equalities, predicate, bound, indexed := nodeSchemaCompositeRangeIndexProbeForRow(g, ctx, fr.r, ne, ctx.indexPredicates[ne.Var], ctx.indexMembershipPredicates[ne.Var], ctx.rangeIndexPredicates[ne.Var]); indexed {
 				indexProbed = true
 				ids = nodeCompositeRangeCandidatesForPredicate(g, label, key, predicate, bound, equalities, ctx, fr.r)
+				countRangeRead(g, "NODE", label, key, equalities, false)
 				if len(ids) > 0 {
 					if index, _, found := g.IndexCatalog().FindNodeCompositeRangeIndex(label, equalities, key); found {
 						coveredIndexProperties = append([]string(nil), index.Properties...)
@@ -3599,11 +3603,14 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 				ids = membershipIndexCandidates(values, func(value any) []uint64 {
 					return g.NodeIDsByLabelProp(label, key, value)
 				})
+				countMembershipReads(g, "NODE", label, key, values)
 			} else if label, values, ok := nodeSchemaIndexProbeForRow(g, ctx, fr.r, ne, ctx.indexPredicates[ne.Var]); ok {
 				indexProbed = true
 				ids = g.NodeIDsByLabelProps(label, values)
+				countEqualityReads(g, "NODE", label, values, 1)
 			} else if label, key, predicate, value, ok := nodeSchemaRangeIndexProbeForRow(g, ctx, fr.r, ne, ctx.rangeIndexPredicates[ne.Var]); ok {
 				indexProbed = true
+				countRangeRead(g, "NODE", label, key, nil, predicate.TextIndex)
 				if predicate.TextIndex {
 					if text, ok := value.(string); ok {
 						var postingWork int64
@@ -3645,6 +3652,7 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 				// A point lookup narrows candidates via the secondary index; nodeMatches below still verifies
 				// every constraint.
 				ids = g.NodeIDsByLabelProp(label, key, value)
+				g.IndexCatalog().CountLookup("NODE")
 			}
 		}
 		if !indexProbed && !modeledLabelProfileHits {
@@ -3706,6 +3714,7 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 				if !modeledLabelProfileHits {
 					ids = g.NodesByLabel(rarest)
 				}
+				g.IndexCatalog().CountLookup("NODE")
 			} else {
 				all := g.Nodes()
 				ids = make([]uint64, len(all))
@@ -3823,6 +3832,7 @@ func dynamicNodeLabelCandidates(g *graph.Graph, ctx *EvalCtx, r row, node NodeEl
 			anchor = label
 		}
 	}
+	g.IndexCatalog().CountLookup("NODE")
 	return g.NodesByLabel(anchor), labels, true
 }
 
@@ -4227,6 +4237,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 		indexProbed := false
 		var relationshipIndexDBHits int64
 		if ids, indexed := relationshipSchemaSpatialIndexCandidatesForRow(g, ctx, fr.r, re, ctx.spatialIndexPredicates[re.Var]); indexed {
+			countPointRead(g, "RELATIONSHIP", re.Types[0], ctx.spatialIndexPredicates[re.Var])
 			indexedLookup = true
 			indexProbed = true
 			rels = make([]*graph.Relationship, 0, len(ids))
@@ -4241,6 +4252,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			indexedRangeLookup = true
 			indexProbed = true
 			ids := relationshipCompositeRangeCandidatesForPredicate(g, typ, key, predicate, bound, equalities, ctx, fr.r)
+			countRangeRead(g, "RELATIONSHIP", typ, key, equalities, false)
 			if len(ids) > 0 {
 				if index, _, found := g.IndexCatalog().FindRelationshipCompositeRangeIndex(typ, equalities, key); found {
 					coveredIndexProperties = append([]string(nil), index.Properties...)
@@ -4274,6 +4286,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			ids := membershipIndexCandidates(values, func(value any) []uint64 {
 				return g.RelIDsByTypeProp(typ, key, value)
 			})
+			countMembershipReads(g, "RELATIONSHIP", typ, key, values)
 			rels = make([]*graph.Relationship, 0, len(ids))
 			for _, id := range ids {
 				if rel := g.Rel(id); rel != nil {
@@ -4285,6 +4298,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			indexedLookup = true
 			indexProbed = true
 			ids := g.RelIDsByTypeProps(typ, values)
+			countEqualityReads(g, "RELATIONSHIP", typ, values, 1)
 			rels = make([]*graph.Relationship, 0, len(ids))
 			for _, id := range ids {
 				if rel := g.Rel(id); rel != nil {
@@ -4293,6 +4307,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 				}
 			}
 		} else if typ, key, predicate, value, indexed := relationshipSchemaRangeIndexProbeForRow(g, ctx, fr.r, re, ctx.rangeIndexPredicates[re.Var]); indexed {
+			countRangeRead(g, "RELATIONSHIP", typ, key, nil, predicate.TextIndex)
 			indexedLookup = true
 			indexedRangeLookup = true
 			indexProbed = true

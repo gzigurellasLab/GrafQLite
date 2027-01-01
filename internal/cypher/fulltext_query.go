@@ -109,6 +109,7 @@ type deriveIndex func(name string, update func(index any, changed []uint64) (any
 // read returns an entity and its properties, and whether it is indexed.
 func findTexts(tx *Tx, query fulltextQuery, derive deriveIndex, read func(id uint64) (any, graph.Properties, bool)) ([][]any, error) {
 	of := query.index
+	tx.g.IndexCatalog().CountReads(of.Name, 1)
 	name := fmt.Sprintf("fulltext %q %q %q %q", of.Analyzer, of.Labels, of.RelationshipTypes, of.Properties)
 	kept, err := derive(name, func(known any, changed []uint64) (any, error) {
 		change := func(index *fulltext.Index) error {

@@ -126,6 +126,7 @@ func readVectorQuery(tx *Tx, name, entity string, args []any) (vectorQuery, erro
 	if limit > math.MaxInt32 {
 		return vectorQuery{}, outOfRange("java.lang.ArithmeticException: integer overflow", limit)
 	}
+	tx.g.IndexCatalog().CountReads(indexName, 1)
 	return vectorQuery{index, int(limit), vector}, nil
 }
 

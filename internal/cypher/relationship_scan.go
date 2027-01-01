@@ -83,6 +83,7 @@ func matchSingleRelationshipRangeIndexSeek(g *graph.Graph, ctx *EvalCtx, frames 
 	if !indexed || len(exprVars(predicate.Value)) != 0 || len(exprVars(predicate.SecondValue)) != 0 {
 		return nil, false, nil
 	}
+	countRangeRead(g, "RELATIONSHIP", typ, key, equalities, predicate.TextIndex)
 	if order := ctx.rangeIndexOrder; len(frames) == 1 && order != nil && order.Variable == relationship.Var &&
 		order.EarlyStopAfter > 0 && relationship.Dir != DirEither && !predicate.TextIndex {
 		if order.Desc {
@@ -512,6 +513,7 @@ func preferBoundRelationshipTargetLabelScanWithInputRows(pattern Pattern, source
 		toSource = graph.Outgoing
 	}
 	var matchingRows int64
+	g.IndexCatalog().CountLookup("NODE")
 	for _, target := range g.NodesByLabel(rarestLabel(g, end.Labels)) {
 		if !nodeMatchesStaticLabels(g.Node(target), end.Labels) {
 			continue

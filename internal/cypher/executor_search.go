@@ -150,6 +150,7 @@ func searchGroup(g *graph.Graph, ctx *EvalCtx, rows []row, search *SearchClause,
 			return nil, invalid
 		}
 	}
+	g.IndexCatalog().CountReads(indexName, 1)
 	candidates := make(map[searchEntityID][]row, len(rows))
 	for _, r := range rows {
 		id, ok := searchEntityKey(r[search.Binding])

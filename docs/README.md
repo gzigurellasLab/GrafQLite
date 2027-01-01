@@ -435,6 +435,10 @@ corresponding subset of the same schema metadata.
 Automatic node and relationship token lookup indexes are also exposed through
 `SHOW LOOKUP INDEXES` and included in `SHOW INDEXES`.
 
+`lastRead`, `readCount`, and `trackedSince` tell which indexes nobody needs, as
+in Neo4j. Each server counts its own reads, and begins again at 0 when it opens
+the database.
+
 The full-text query procedures `db.index.fulltext.queryNodes(indexName, query,
 options)` and `db.index.fulltext.queryRelationships(indexName, query, options)`
 are available for Cypher procedure calls and return the matching entity plus
