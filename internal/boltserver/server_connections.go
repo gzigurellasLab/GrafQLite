@@ -341,6 +341,7 @@ type connState struct {
 	hello              map[string]any // without the login
 	relay              *relay         // nil before the first transaction on another server
 	txMetadata         map[string]any
+	notifications      notificationFilter       // for the current transaction
 	txn                *db.WorkingTxn           // non-nil while inside BEGIN..COMMIT/ROLLBACK
 	txnDatabase        string                   // the database of txn; a transaction on system can have one
 	composite          *db.CompositeTransaction // has txn as its Root, on a composite database
