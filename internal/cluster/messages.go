@@ -35,7 +35,9 @@ type copyStatus struct {
 	State   db.CopyState              `json:"state"`
 }
 
-func (c copyStatus) leads() bool { return c.Leader == c.Number }
+// leads tells whether the server takes the writes. One without a copy has the
+// number 0, as the leader that nobody knows.
+func (c copyStatus) leads() bool { return c.Number != 0 && c.Leader == c.Number }
 
 type joinRequest struct {
 	Server  db.ManagedServer `json:"server"`

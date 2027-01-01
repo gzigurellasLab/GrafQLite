@@ -322,6 +322,12 @@ func (n *Node) updateServers() error {
 		now, version := addressesOf(n.self), n.self.Version
 		if server.ID != n.currentState().Server {
 			peer, live := peers[server.ID]
+			if !live && server.State == "Dropped" {
+				if err := n.manager.ForgetServer(server.ID); err != nil {
+					return err
+				}
+				poke(n.changed)
+			}
 			if !live {
 				continue
 			}

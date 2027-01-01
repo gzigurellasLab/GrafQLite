@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,12 +42,15 @@ func newTestProcesses(t *testing.T, count int, settings ...string) []*testProces
 	for range count {
 		process := &testProcess{t: t, root: t.TempDir()}
 		for i := range process.ports {
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
+			// The system does not give a port below 32768 to a connection, so a
+			// server that starts again can use it.
+			for process.ports[i] == "" {
+				port := strconv.Itoa(21000 + rand.IntN(11000))
+				if listener, err := net.Listen("tcp", "127.0.0.1:"+port); err == nil {
+					process.ports[i] = port
+					defer func() { _ = listener.Close() }()
+				}
 			}
-			_, process.ports[i], _ = net.SplitHostPort(listener.Addr().String())
-			defer func() { _ = listener.Close() }()
 		}
 		endpoints = append(endpoints, "localhost:"+process.ports[1])
 		processes = append(processes, process)

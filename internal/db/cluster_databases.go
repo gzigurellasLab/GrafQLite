@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
@@ -132,7 +133,7 @@ func (m *Manager) SetClusterTopology(name string, primaries, secondaries int) er
 		if primaries == 1 && database.Primaries > 1 {
 			return topologyError(gqlstatus.New("51N57", "It is not possible to change from several primaries to a single one. Create the database again from a backup instead."))
 		}
-		roles, err := t.allocate(name, database.Members, primaries, secondaries, m.cluster.isLive)
+		roles, err := t.allocate(name, database.Members, primaries, secondaries, m.cluster.mayGet(database.ID))
 		if err != nil {
 			return err
 		}
@@ -164,25 +165,21 @@ func (d *ClusterDatabase) setRoles(roles []copyRole) {
 }
 
 // allocate chooses the servers for a database. Copies stay where they are if
-// that is possible, and new ones go to the servers that have the fewest.
-func (t *topologyCatalog) allocate(name string, current []ClusterMember, primaries, secondaries int, live func(server string) bool) ([]copyRole, error) {
-	load := map[string]int{}
-	for _, database := range t.Databases {
-		for _, member := range database.Members {
-			load[member.Server]++
-		}
-	}
+// that is possible, and new ones go to the servers that have the fewest of
+// those that may get one.
+func (t *topologyCatalog) allocate(name string, current []ClusterMember, primaries, secondaries int, mayGet func(server string) bool) ([]copyRole, error) {
+	load := t.load()
 	var roles []copyRole
 	for _, primary := range []bool{true, false} {
-		mode, wanted := "PRIMARY", primaries
+		mode, wanted := modeName(primary), primaries
 		if !primary {
-			mode, wanted = "SECONDARY", secondaries
+			wanted = secondaries
 		}
 		servers := slices.DeleteFunc(slices.Clone(t.Servers), func(s ManagedServer) bool {
 			holds := slices.ContainsFunc(current, func(m ClusterMember) bool { return m.Server == s.ID })
 			return slices.ContainsFunc(roles, func(r copyRole) bool { return r.server == s.ID }) ||
-				s.ModeConstraint != "NONE" && s.ModeConstraint != mode || !replicaDatabaseAllowed(s, name) ||
-				!holds && (s.State != "Enabled" || !live(s.ID)) || holds && s.State == "Deallocating"
+				!mayHost(s, name, primary) ||
+				!holds && (s.State != "Enabled" || !mayGet(s.ID)) || holds && s.State == "Deallocating"
 		})
 		rank := func(s ManagedServer) int {
 			index := slices.IndexFunc(current, func(m ClusterMember) bool { return m.Server == s.ID })
@@ -193,7 +190,7 @@ func (t *topologyCatalog) allocate(name string, current []ClusterMember, primari
 				return 1
 			case index >= 0:
 				return 2
-			case s.ModeConstraint == mode: // the others can have the other role
+			case strings.EqualFold(s.ModeConstraint, mode): // the others can have the other role
 				return 3
 			}
 			return 4
@@ -203,7 +200,7 @@ func (t *topologyCatalog) allocate(name string, current []ClusterMember, primari
 		})
 		if len(servers) < wanted {
 			return nil, topologyError(gqlstatus.New("51N57", fmt.Sprintf(
-				"Database '%s' needs %d servers that can have a %s, and there are %d.", name, wanted, map[bool]string{true: "primary", false: "secondary"}[primary], len(servers))))
+				"Database '%s' needs %d servers that can have a %s, and there are %d.", name, wanted, mode, len(servers))))
 		}
 		for _, server := range servers[:wanted] {
 			roles = append(roles, copyRole{server.ID, primary})
@@ -309,7 +306,7 @@ func (m *Manager) ClusterProgress(id string) []ServerProgress {
 	for _, server := range m.topology.Servers {
 		_, member := wanted.On(server.ID)
 		state, open := m.cluster.copyOn(server.ID, id)
-		files := m.cluster.view != nil && m.cluster.view.HasFiles(server.ID, id)
+		files := m.cluster.hasFiles(server.ID, id)
 		one := ServerProgress{Server: server.ID, Address: server.Address, Copy: member || files}
 		switch {
 		case member && !stopped:

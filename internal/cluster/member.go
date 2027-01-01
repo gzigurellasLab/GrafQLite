@@ -114,7 +114,8 @@ func (m *member) status(state db.CopyState) copyStatus {
 }
 
 // changeMembers does the next step, if this server leads, so that the group has
-// the members of the catalogs. It adds servers before it removes others.
+// the members of the catalogs. It adds primaries before it removes others, and
+// another server leads the group before this one leaves.
 func (m *member) changeMembers(ctx context.Context, wanted *db.ClusterDatabase, timeout time.Duration) error {
 	if wanted == nil || !m.leads() {
 		return nil
@@ -123,26 +124,47 @@ func (m *member) changeMembers(ctx context.Context, wanted *db.ClusterDatabase, 
 	defer cancel()
 	group := m.group.Load()
 	current := group.Members()
+	roles := map[uint64]consensus.Role{}
 	for _, member := range wanted.Members {
-		role := consensus.Secondary
+		roles[member.Number] = consensus.Secondary
 		if member.Primary {
-			role = consensus.Primary
+			roles[member.Number] = consensus.Primary
 		}
-		if current[member.Number] != role {
-			return m.setMember(ctx, member.Number, role)
+	}
+	for _, added := range []consensus.Role{consensus.Primary, consensus.Secondary} {
+		for number, role := range roles {
+			if role == added && current[number] != role && number != m.config.number {
+				return m.setMember(ctx, number, role)
+			}
 		}
-		delete(current, member.Number)
+	}
+	if roles[m.config.number] != consensus.Primary {
+		return m.leave(ctx, roles)
 	}
 	for number := range current {
-		if number != m.config.number {
+		if roles[number] == consensus.Removed {
 			return m.setMember(ctx, number, consensus.Removed)
 		}
 	}
 	return nil
 }
 
+// leave makes another primary the leader.
+func (m *member) leave(ctx context.Context, roles map[uint64]consensus.Role) error {
+	for number, role := range roles { // in any order, as one can be away
+		if role == consensus.Primary {
+			return atNextStep(m.group.Load().TransferLeadership(ctx, number))
+		}
+	}
+	return nil
+}
+
 func (m *member) setMember(ctx context.Context, number uint64, role consensus.Role) error {
-	err := m.group.Load().SetMember(ctx, number, role)
+	return atNextStep(m.group.Load().SetMember(ctx, number, role))
+}
+
+// atNextStep returns nil for an error that only means that it takes longer.
+func atNextStep(err error) error {
 	var elsewhere *consensus.NotLeaderError
 	if errors.As(err, &elsewhere) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return nil // the next step or the next leader goes on

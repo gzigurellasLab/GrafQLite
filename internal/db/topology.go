@@ -745,6 +745,9 @@ func (m *Manager) CreateServerWithOptions(name string, options map[string]any) (
 
 func (m *Manager) createServer(name string, options map[string]any, requireAddress bool) (id string, err error) {
 	defer describeRefusal(&err, "51N41")
+	if m.cluster != nil {
+		return "", refused("The servers of a cluster join it when they start")
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", refused("Server name must not be empty")
@@ -798,7 +801,11 @@ func (m *Manager) SetAutomaticallyEnableFreeServers(enabled bool) error {
 // secondary allocations are independent database-file replicas on configured
 // managed servers. Property-shard replicas are not represented by this model.
 func (m *Manager) SetDefaultAllocationNumbers(primaries, secondaries int, propertyShardReplicas *int) error {
-	if primaries != 1 {
+	if m.cluster != nil {
+		if err := checkCopies("alter", primaries, secondaries); err != nil {
+			return err
+		}
+	} else if primaries != 1 {
 		return fmt.Errorf("default topology requires %d primary allocation(s); this runtime supports one primary", primaries)
 	}
 	if secondaries < 0 {
@@ -880,6 +887,12 @@ func (m *Manager) AlterServer(selector string, options map[string]any) (err erro
 		return err
 	}
 	changed := next.Servers[index]
+	if m.cluster != nil {
+		if err := m.alterServerInCluster(&next, changed); err != nil {
+			return err
+		}
+		return m.saveTopologyLocked(next)
+	}
 	type placementMove struct {
 		database string
 		source   ManagedServer
@@ -1172,6 +1185,9 @@ func (m *Manager) RenameServer(selector, newName string) (err error) {
 
 func (m *Manager) DropServer(selector string) (err error) {
 	defer describeRefusal(&err, "51N44", selector)
+	if m.cluster != nil {
+		return m.dropServerInCluster(selector)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneTopology(m.topology)
@@ -1874,9 +1890,13 @@ func (m *Manager) markReplicaSyncFailure(targets []ManagedServer, cause error) e
 
 // DeallocateNumberOfDatabases moves at most number databases away from one
 // server without changing that server's lifecycle state.
-func (m *Manager) DeallocateNumberOfDatabases(selector string, number int, dryRun bool) (*cypher.Result, error) {
+func (m *Manager) DeallocateNumberOfDatabases(selector string, number int, dryRun bool) (_ *cypher.Result, err error) {
+	defer describeRefusal(&err, "51N41")
 	if number < 1 {
 		return nil, fmt.Errorf("number of databases to deallocate must be positive")
+	}
+	if m.cluster != nil {
+		return m.deallocateNumberInCluster(selector, number, dryRun)
 	}
 	m.replicaMu.Lock()
 	defer m.replicaMu.Unlock()
@@ -1914,8 +1934,12 @@ func (m *Manager) DeallocateNumberOfDatabases(selector string, number int, dryRu
 
 // DeallocateDatabaseFromServers removes a database's placement from any of
 // the selected servers, choosing an eligible destination outside that set.
-func (m *Manager) DeallocateDatabaseFromServers(selectors []string, database string, dryRun bool) (*cypher.Result, error) {
+func (m *Manager) DeallocateDatabaseFromServers(selectors []string, database string, dryRun bool) (_ *cypher.Result, err error) {
+	defer describeRefusal(&err, "51N41")
 	database = m.FoldName(database)
+	if m.cluster != nil {
+		return m.deallocateDatabaseInCluster(selectors, database, dryRun)
+	}
 	m.replicaMu.Lock()
 	defer m.replicaMu.Unlock()
 	m.mu.Lock()
@@ -1996,6 +2020,9 @@ func (m *Manager) ReallocateDatabase(database string, dryRun bool) (*cypher.Resu
 
 func (m *Manager) reallocateDatabases(maxMoves int, onlyDatabase string, dryRun bool) (_ *cypher.Result, err error) {
 	defer describeRefusal(&err, "51N54")
+	if m.cluster != nil {
+		return m.reallocateInCluster(maxMoves, onlyDatabase, dryRun)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneTopology(m.topology)
@@ -2088,6 +2115,9 @@ func (m *Manager) reallocateDatabases(maxMoves int, onlyDatabase string, dryRun 
 // those servers deallocating, then deallocated when no placements remain.
 func (m *Manager) DeallocateServers(selectors []string, dryRun bool) (result *cypher.Result, err error) {
 	defer describeRefusal(&err, "51N43", selectors...)
+	if m.cluster != nil {
+		return m.deallocateServersInCluster(selectors, dryRun)
+	}
 	m.replicaMu.Lock()
 	defer m.replicaMu.Unlock()
 	m.mu.Lock()

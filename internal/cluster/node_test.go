@@ -24,6 +24,8 @@ type testServers struct {
 	minimum      int
 	withoutUsers bool
 	prepare      func(i int, node *Node) // before the start
+	ports        []net.Listener          // for Bolt
+	dropped      *Node                   // does not have to be a member
 
 	primaries, secondaries int // of the default database
 }
@@ -43,13 +45,28 @@ func newTestServers(t *testing.T, count, minimum int) *testServers {
 	return s
 }
 
+var usedPorts sync.Map // of all tests, as they can be free for a moment
+
+// freeAddress returns an address that nobody uses. The system does not give its
+// port to a connection, as it takes those from 32768 on, so a stopped server
+// can use it again.
+//
+// The tests of cmd/graphdb run at the same time, and use the ports from 21000
+// on.
 func freeAddress(t *testing.T) string {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		port := 10000 + rand.IntN(11000)
+		if _, used := usedPorts.LoadOrStore(port, true); used {
+			continue
+		}
+		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			defer func() { _ = listener.Close() }()
+			return listener.Addr().String()
+		}
 	}
-	defer func() { _ = listener.Close() }()
-	return listener.Addr().String()
+	t.Fatal("no port is free")
+	return ""
 }
 
 func (s *testServers) start(i int) *Node {
@@ -97,6 +114,9 @@ func (s *testServers) move(i int) {
 func (s *testServers) stop(i int) {
 	if node := s.nodes[i]; node != nil {
 		s.nodes[i] = nil
+		if s.ports != nil {
+			_ = s.ports[i].Close()
+		}
 		if err := node.Close(); err != nil {
 			s.t.Errorf("close server %d: %v", i, err)
 		}
@@ -111,7 +131,7 @@ func (s *testServers) leader() *Node {
 	waitUntil(s.t, "cluster of all servers", func() bool {
 		leader = nil
 		for _, node := range s.nodes {
-			if node == nil {
+			if node == nil || node == s.dropped {
 				continue
 			}
 			system := node.systemMember()

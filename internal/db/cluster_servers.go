@@ -76,6 +76,8 @@ func (m *Manager) JoinCluster(server ManagedServer, primary bool) (ClusterMember
 				server.State = "Enabled"
 			}
 			t.Servers = append(t.Servers, server)
+		} else if t.Servers[index].State == "Dropped" {
+			return fmt.Errorf("the server %s was dropped from the cluster", server.ID)
 		} else {
 			t.Servers[index].setAddresses(server)
 		}
