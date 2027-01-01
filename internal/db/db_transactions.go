@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -102,7 +103,11 @@ func (d *DB) commitWorkingWithAccessHeld(txn *WorkingTxn) error {
 		return errReadOnly
 	}
 	w := txn.writer(d.waitWithAccess(nil))
-	return d.publish(&w, txn.BaseLSN, txn.Before, txn.Work)
+	err := d.publish(&w, txn.BaseLSN, txn.Before, txn.Work)
+	if errors.Is(err, storage.ErrStale) && d.changedElsewhere(txn.BaseLSN) {
+		return errLeaderChanged
+	}
+	return err
 }
 
 type IsolationLevel int

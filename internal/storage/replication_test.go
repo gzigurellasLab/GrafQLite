@@ -44,7 +44,11 @@ func (l *commonLog) open(i int) {
 	}
 	l.t.Cleanup(func() { _ = store.Close() })
 	l.stores[i] = store
-	noError(l.t, store.ReplicateWith(l.propose, func() { l.changed[i]++ }))
+	noError(l.t, store.ReplicateWith(l.propose, func(f Foreign) {
+		if f.Metadata {
+			l.changed[i]++
+		}
+	}))
 	for index, command := range l.commands {
 		if uint64(index+1) > store.Applied() {
 			if _, err := store.ApplyReplicated(uint64(index+1), command); err != nil {
@@ -187,7 +191,7 @@ func TestReplicatedStoreRefusesAStaleChange(t *testing.T) {
 	noError(t, l.stores[1].ReplicateWith(func(command []byte) (any, error) {
 		late = append(late, bytes.Clone(command))
 		return nil, errors.New("not the leader")
-	}, func() {}))
+	}, func(Foreign) {}))
 	if l.create(1, "Bob") == nil || l.stores[1].PutMetadata("a", []byte("old")) == nil {
 		t.Fatal("no error without a leader")
 	}
@@ -268,7 +272,7 @@ func TestReplicatedStoreTakesAWholeState(t *testing.T) {
 	noError(t, err)
 	noError(t, other.PutMetadata("b", []byte("is replaced")))
 	reports := 0
-	noError(t, other.ReplicateWith(nil, func() { reports++ }))
+	noError(t, other.ReplicateWith(nil, func(Foreign) { reports++ }))
 	if other.RestoreState(7, state[:len(state)-1]) == nil {
 		t.Error("a damaged state is accepted")
 	}
@@ -295,4 +299,24 @@ func TestReplicatedStoreTakesAWholeState(t *testing.T) {
 	if other.Applied() != 0 {
 		t.Errorf("a file outside of a cluster has applied %d changes", other.Applied())
 	}
+}
+
+// Two servers can want the same change at the same time. Only one of them
+// makes it.
+func TestReplicatedStoreKnowsItsOwnCommand(t *testing.T) {
+	l := newCommonLog(t, 2)
+	noError(t, l.stores[1].ReplicateWith(func(command []byte) (any, error) {
+		noError(t, l.create(0, "same"))
+		return l.propose(command)
+	}, func(Foreign) { l.changed[1]++ }))
+	if err := l.create(1, "same"); !errors.Is(err, ErrStale) {
+		t.Errorf("the second writer gets %v, want %v", err, ErrStale)
+	}
+	if l.changed[1] != 1 {
+		t.Errorf("the second writer was told of %d foreign changes, want 1", l.changed[1])
+	}
+	if lsn, _ := l.stores[1].Snapshot(); l.stores[1].ForeignLSN() != lsn {
+		t.Errorf("the second writer takes version %d for its own", lsn)
+	}
+	l.wantEqual()
 }
