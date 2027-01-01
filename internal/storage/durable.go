@@ -38,6 +38,7 @@ type DurableStore struct {
 	newGraph func() *graph.Graph // factory for empty/recovered graphs; defaults to the in-memory engine
 	mu       sync.Mutex          // serializes WAL writes, checkpointing, and close
 	closed   bool
+	oldLog   uint32 // the snapshot contains the segments before this one
 	limits   Limits
 	lock     *os.File
 
@@ -135,6 +136,9 @@ func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine fu
 		}
 	}()
 
+	if err := ds.finishCheckpoint(); err != nil {
+		return nil, err
+	}
 	g, err := loadCheckpoint(ds.snapPath, ds.newGraph, limits.MaxSnapshotBytes)
 	if err != nil {
 		return nil, err

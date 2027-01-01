@@ -236,7 +236,7 @@ The complete 1.0 release checklist is defined in
 
 Each committed mutation is fsynced to the WAL before it is published to the
 in-memory graph. `Checkpoint` writes and fsyncs a temporary snapshot, atomically
-renames it, fsyncs the database directory, and only then resets the WAL. A
+renames it, fsyncs the database directory, and only then removes the old WAL. A
 checkpoint is serialized with commits. Closing a database closes its WAL; call
 `DB.Close` when the process is finished with the database.
 

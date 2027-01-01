@@ -67,15 +67,9 @@ func (ds *DurableStore) BackupArchive(destination string) error {
 				err = relErr
 				break
 			}
-			info, statErr := os.Stat(file)
-			if statErr != nil {
-				err = statErr
-				break
-			}
-			// Checkpoint leaves an empty WAL segment whose sequence number
-			// advances on every checkpoint. It is recreated on restore, so omit
-			// it to keep archive bytes deterministic.
-			if strings.HasPrefix(filepath.ToSlash(rel), "wal/") && info.Size() == 0 {
+			// The checkpoint has left nothing in the log but the number of the
+			// last transaction. Without it, the same data has the same archive.
+			if strings.HasPrefix(filepath.ToSlash(rel), "wal/") {
 				continue
 			}
 			data, readErr := os.ReadFile(file)
