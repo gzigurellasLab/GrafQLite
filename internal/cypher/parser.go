@@ -567,7 +567,7 @@ func (p *parser) parseQueryOptions(q *Query) (names []string, err error) {
 		option := p.next()
 		name := strings.ToLower(option.text)
 		p.pos++
-		if !p.at(tIdent) && !p.at(tKeyword) && !(p.at(tNumber) && p.cypherVersion == "25") {
+		if !p.at(tIdent) && !p.at(tKeyword) && !(p.at(tNumber) && (p.cypherVersion == "25" || name == "plannerversion")) {
 			return nil, p.wrongInput("an identifier")
 		}
 		value := strings.ToLower(p.next().text)

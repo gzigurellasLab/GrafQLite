@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -36,6 +37,12 @@ func TestQueryOptionsAreThoseOfNeo4j(t *testing.T) {
 		"25 parallelRuntimeSupport=experimental":        "",
 		"25 parallelRuntimeSupport=foo":                 "foo is not a valid option for parallelRuntimeSupport. Valid options are: all, disabled, experimental",
 		"foo=bar":                                       "Unsupported options: foo",
+		"plannerVersion=2026.03":                        "",
+		"5 plannerVersion=2026.05":                      "",
+		"25 plannerversion=NEXT runtime=slotted":        "",
+		"plannerVersion=2026.11":                        "2026.11 is not a valid option for plannerVersion. Valid options are: experimental, next, 2026.05, 2026.04, 2026.03",
+		"plannerversion=next plannerVersion=2026.04":    "Can't specify multiple conflicting values for plannerVersion",
+		"updatestrategy=eager updatestrategy=default":   "Can't specify multiple conflicting values for updateStrategy",
 		"runtime=slotted runtime=pipelined":             "Can't specify multiple conflicting values for runtime",
 		"runtime=interpreted expressionEngine=compiled": "Cannot combine EXPRESSION ENGINE 'compiled' with RUNTIME 'interpreted'",
 		"runtime=slotted expressionEngine=compiled":     "",
@@ -103,6 +110,29 @@ func TestWrongQueryOptionStatus(t *testing.T) {
 		status := gqlstatus.Of(err)
 		if !errors.As(err, new(*ArgumentError)) || status == nil || status.Code != "22000" || status.Cause.Code != want.code || !strings.HasSuffix(status.Cause.Description(), want.description) {
 			t.Errorf("%s: got %v, %+v; want %v", query, err, status, want)
+		}
+	}
+}
+
+func TestUnsupportedPlannerVersion(t *testing.T) {
+	for query, want := range map[string]string{
+		"CYPHER plannerVersion=2026.03 RETURN 1":                              "2026.03 7",
+		"EXPLAIN CYPHER 25 runtime=slotted PlannerVersion = 2026.03 RETURN 1": "2026.03 34",
+		"CYPHER plannerVersion=2026.04 RETURN 1":                              "",
+		"CYPHER plannerVersion=experimental RETURN 1":                         "",
+	} {
+		got := ""
+		for _, warning := range DeprecationWarnings(mustParse(t, query), "") {
+			status := warning.(map[string]any)
+			record := status["diagnostic_record"].(map[string]any)
+			if status["gql_status"] != "01N84" || record["_classification"] != "UNSUPPORTED" || record["_severity"] != "WARNING" {
+				t.Errorf("%s: %v", query, status)
+			}
+			version, _, _ := strings.Cut(strings.TrimPrefix(status["status_description"].(string), "warn: unsupported planner version. The Cypher planner version "), " ")
+			got += fmt.Sprint(version, " ", record["_position"].(map[string]any)["offset"])
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", query, got, want)
 		}
 	}
 }

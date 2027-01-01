@@ -19,6 +19,7 @@ type queryOption struct {
 
 var queryOptions = []queryOption{
 	{name: "planner", values: []string{"cost", "dp", "idp"}},
+	{name: "plannerVersion", values: []string{"experimental", "next", "2026.05", "2026.04", oldestPlanner}},
 	{name: "runtime", values: []string{"interpreted", "legacy", "parallel", "pipelined", "slotted"}},
 	{name: "updateStrategy", values: []string{"default", "eager"}},
 	{name: "expressionEngine", values: []string{"compiled", "interpreted", "only_when_hot"}},
@@ -33,6 +34,9 @@ var queryOptions = []queryOption{
 	{name: "parallelRuntimeSupport", values: []string{"all", "disabled"}, added: []string{"experimental"}},
 }
 
+// oldestPlanner is a planner version that Neo4j knows but no longer has.
+const oldestPlanner = "2026.03"
+
 // multiPathSelectorsOption is an option of GrafQLite, and has no counterpart in Neo4j.
 const multiPathSelectorsOption = "gqlite_multi_path_selectors"
 
@@ -46,7 +50,14 @@ func unknownOptionValue(value, option string, valid []string) error {
 	return optionError(message, "22N10", value, option, listOfColumns(valid, "'"))
 }
 
+// conflictingOptionValues is the error of an option with two values. The name
+// can be in lower case.
 func conflictingOptionValues(option string) error {
+	for _, known := range queryOptions {
+		if strings.EqualFold(known.name, option) {
+			option = known.name
+		}
+	}
 	return optionError("Can't specify multiple conflicting values for "+option, "22N09", option)
 }
 
