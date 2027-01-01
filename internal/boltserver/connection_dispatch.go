@@ -126,15 +126,6 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) error {
 	if strings.EqualFold(scheme, "bearer") {
 		cs.remoteBearerToken = credentials
 	}
-	if home := strings.TrimSpace(user.HomeDatabase); home != "" {
-		if s.manager == nil {
-			if !cypher.IsDefaultDatabaseName(home) {
-				return fmt.Errorf("home database is unavailable")
-			}
-		} else if _, err := s.manager.Session(home); err != nil {
-			return fmt.Errorf("home database is unavailable")
-		}
-	}
 	cs.principal = principal
 	cs.roles = append([]string(nil), user.Roles...)
 	cs.authPrincipal = principal
@@ -152,10 +143,6 @@ func boltAuthErrorCode(err error) string {
 		return "Neo.ClientError.Security.Unauthorized"
 	case errTooManyLogins:
 		return "Neo.ClientError.Security.AuthenticationRateLimit"
-	}
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "home database is unavailable") {
-		return "Neo.ClientError.Database.DatabaseNotFound"
 	}
 	return boltErrorCode(err)
 }
