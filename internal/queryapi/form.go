@@ -12,9 +12,32 @@ import (
 type form struct {
 	contentType string
 	value       appendValue
+	read        readParameter
 }
 
-var forms = []form{{jsonType, plain}}
+// forms has the types of content, the preferred one first. The versions of JSON
+// with types differ in the types that they know.
+var forms = []form{
+	{jsonType, plain, plainParameter},
+	typedForm(typedType, 0),
+	typedForm(typedType+".v1.0", 0),
+	typedForm(typedType+".v1.1", 1),
+	typedForm(typedType+".v1.2", 2),
+}
+
+func typedForm(contentType string, version int) form {
+	return form{contentType, typedValues(version).append, typedValues(version).read}
+}
+
+// formOf returns the form of a request with a Content-Type header.
+func formOf(header string) (sent form, ok bool) {
+	name, _, err := mime.ParseMediaType(header)
+	index := slices.IndexFunc(forms, func(form form) bool { return form.contentType == name })
+	if err != nil || index < 0 {
+		return form{}, false
+	}
+	return forms[index], true
+}
 
 // wantedForm returns the form that an Accept header prefers.
 func wantedForm(headers []string) (wanted form, ok bool) {

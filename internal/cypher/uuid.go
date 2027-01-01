@@ -126,3 +126,6 @@ func isUUIDFunction(name string) bool {
 		return false
 	}
 }
+
+// UUIDFromText returns the value that the function uuid has for a text.
+func UUIDFromText(text string) (UUIDValue, error) { return parseUUID(text) }
