@@ -3,9 +3,9 @@ package boltserver
 import (
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -13,139 +13,22 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-var databaseWaitSuffixRE = regexp.MustCompile(`(?is)\s+(WAIT(?:\s+([0-9]+)(?:\s+SEC(?:OND(?:S)?)?)?)?|NOWAIT)\s*;?\s*$`)
-var databaseLifecycleCommandRE = regexp.MustCompile(`(?is)^\s*(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:COMPOSITE\s+)?DATABASE|DROP\s+(?:COMPOSITE\s+)?DATABASE|START\s+DATABASE|STOP\s+DATABASE|ALTER\s+DATABASE)\b`)
 var showDatabaseStatusRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:DEFAULT|HOME)\s+)?DATABASES?\b`)
 var databaseNameTokenRE = regexp.MustCompile(`[\p{L}\p{N}_][\p{L}\p{N}_.\-]*`)
 
-type databaseWaitOption struct {
-	mode    string
-	timeout time.Duration
-}
-
-// normalizeCreateDatabaseTopologyOptions accepts Neo4j's documented
-// TOPOLOGY-before-OPTIONS order and rewrites it to the legacy order used by
-// createDatabaseRE. Keep this normalization shared by privilege checking and
-// execution so accepted DDL cannot bypass authorization or get lost before
-// the lifecycle dispatcher sees it.
-func normalizeCreateDatabaseTopologyOptions(query string) string {
-	match := createDatabaseTopologyOptionsRE.FindStringSubmatch(query)
-	if match == nil {
-		return query
+// databaseJobStates returns what SHOW DATABASES shows while a command runs.
+func databaseJobStates(command *cypher.DatabaseCommand) (requested, state string) {
+	switch command.Verb {
+	case "CREATE":
+		return "online", "creating"
+	case "DROP":
+		return "offline", "dropping"
+	case "START":
+		return "online", "starting"
+	case "STOP":
+		return "offline", "stopping"
 	}
-	var normalized strings.Builder
-	normalized.WriteString("CREATE DATABASE ")
-	normalized.WriteString(match[1])
-	if match[2] != "" {
-		normalized.WriteByte(' ')
-		normalized.WriteString(match[2])
-	}
-	normalized.WriteString(" OPTIONS {")
-	normalized.WriteString(match[5])
-	normalized.WriteString("} TOPOLOGY ")
-	normalized.WriteString(match[3])
-	normalized.WriteString(" PRIMARY")
-	if match[4] != "" {
-		normalized.WriteByte(' ')
-		normalized.WriteString(match[4])
-		normalized.WriteString(" SECONDARIES")
-	}
-	if match[6] != "" {
-		normalized.WriteByte(' ')
-		normalized.WriteString(match[6])
-	}
-	return normalized.String()
-}
-
-func parseDatabaseWaitOption(query string) (databaseWaitOption, string, bool, error) {
-	indices := databaseWaitSuffixRE.FindStringSubmatchIndex(query)
-	if indices == nil {
-		return databaseWaitOption{}, query, false, nil
-	}
-	whole := strings.ToUpper(strings.TrimSpace(query[indices[2]:indices[3]]))
-	option := databaseWaitOption{mode: "WAIT", timeout: 300 * time.Second}
-	if whole == "NOWAIT" {
-		option.mode, option.timeout = "NOWAIT", 0
-	} else if indices[4] >= 0 {
-		seconds, err := strconv.ParseUint(query[indices[4]:indices[5]], 10, 64)
-		if err != nil || seconds > uint64((time.Duration(1<<63-1))/time.Second) {
-			return databaseWaitOption{}, "", true, fmt.Errorf("database WAIT timeout is out of range")
-		}
-		option.timeout = time.Duration(seconds) * time.Second
-	}
-	base := strings.TrimSpace(query[:indices[0]])
-	base = strings.TrimSuffix(base, ";")
-	return option, base, true, nil
-}
-
-func validateDatabaseLifecycleRequest(query string) error {
-	for _, topologyCount := range []string{
-		matchAdminCapture(createDatabaseRE, query, 4),
-		matchAdminCapture(createOrReplaceDatabaseRE, query, 3),
-		matchAdminCapture(alterDatabaseTopologyRE, query, 3),
-	} {
-		if topologyCount == "" {
-			continue
-		}
-		if topologyCount != "1" {
-			return fmt.Errorf("requested database topology requires %s primary allocation(s); this runtime supports one primary", topologyCount)
-		}
-	}
-	return nil
-}
-
-func matchAdminCapture(pattern *regexp.Regexp, query string, group int) string {
-	if pattern == nil {
-		return ""
-	}
-	match := pattern.FindStringSubmatch(query)
-	if group >= len(match) {
-		return ""
-	}
-	return match[group]
-}
-
-func databaseLifecycleIdentity(query string, manager databaseManagerView) (name, databaseType, requested, state string) {
-	for _, candidate := range []struct {
-		pattern   *regexp.Regexp
-		group     int
-		typeName  string
-		requested string
-		current   string
-	}{
-		{createOrReplaceCompositeRE, 1, "composite", "online", "creating"},
-		{createCompositeRE, 1, "composite", "online", "creating"},
-		{createOrReplaceDatabaseRE, 1, "standard", "online", "creating"},
-		{createDatabaseRE, 1, "standard", "online", "creating"},
-		{dropCompositeRE, 1, "composite", "offline", "dropping"},
-		{dropDatabaseRE, 1, "standard", "offline", "dropping"},
-		{startDatabaseRE, 1, "standard", "online", "starting"},
-		{stopDatabaseRE, 1, "standard", "offline", "stopping"},
-		{alterDatabaseTopologyRE, 1, "standard", "online", "updating"},
-		{alterAccessRE, 1, "standard", "online", "updating"},
-		{alterDefaultLanguageRE, 1, "standard", "online", "updating"},
-		{alterDatabaseOptionRE, 1, "standard", "online", "updating"},
-		{removeDatabaseOptionRE, 1, "standard", "online", "updating"},
-	} {
-		if candidate.pattern == nil {
-			continue
-		}
-		match := candidate.pattern.FindStringSubmatch(query)
-		if len(match) <= candidate.group {
-			continue
-		}
-		name = unquoteAdminIdentifier(match[candidate.group])
-		databaseType, requested, state = candidate.typeName, candidate.requested, candidate.current
-		if manager != nil && manager.IsCompositeDatabase(name) {
-			databaseType = "composite"
-		}
-		return name, databaseType, requested, state
-	}
-	return "", "standard", "online", "updating"
-}
-
-type databaseManagerView interface {
-	IsCompositeDatabase(name string) bool
+	return "online", "updating"
 }
 
 func (s *Server) applyDatabaseLifecycleStates(statuses []db.DatabaseStatus) []db.DatabaseStatus {
@@ -198,16 +81,6 @@ type databaseLifecycleState struct {
 	requested    string
 	state        string
 	message      string
-}
-
-// isDatabaseSettingCommand reports whether query only edits a database's
-// catalog configuration. NOWAIT skips waiting for a database to change state;
-// it does not defer the configuration commit, so these changes must be visible
-// to every session once the statement returns.
-func isDatabaseSettingCommand(query string) bool {
-	return alterDefaultLanguageRE.MatchString(query) ||
-		alterDatabaseOptionRE.MatchString(query) ||
-		removeDatabaseOptionRE.MatchString(query)
 }
 
 // enqueueDatabaseLifecycle serializes management jobs while allowing callers
@@ -372,7 +245,8 @@ func (s *Server) awaitStatementDatabases(sessionDatabase, query string, params m
 	// SHOW DATABASES must report pending operations, and lifecycle commands are
 	// already ordered by the job queue. Neither uses the session database, but
 	// it still has to exist for the session to be accepted.
-	if showDatabaseStatusRE.MatchString(query) || databaseLifecycleCommandRE.MatchString(query) && !isDatabaseSettingCommand(query) {
+	command := databaseCommandOf(query)
+	if showDatabaseStatusRE.MatchString(query) || command != nil && !changesOnlySettings(command) {
 		if _, err := s.manager.Session(sessionDatabase); err != nil {
 			s.awaitPendingDatabases(sessionDatabase)
 		}
@@ -397,64 +271,73 @@ func (s *Server) awaitStatementDatabases(sessionDatabase, query string, params m
 	s.awaitPendingDatabases(names...)
 }
 
-func (s *Server) executeDatabaseLifecycleWithWait(requester *connState, query string, params cypher.Params, option databaseWaitOption) (*cypher.Result, bool, error) {
+// executeDatabaseCommand executes a command on a database in the order of the
+// commands before it. A command that a client sends without WAIT continues in
+// the background.
+func (s *Server) executeDatabaseCommand(requester *connState, command *databaseCommand) (*cypher.Result, error) {
 	if s.manager == nil {
-		return nil, true, fmt.Errorf("database administration requires a catalog server")
+		return nil, fmt.Errorf("database administration requires a catalog server")
+	}
+	fromClient := requester != nil && requester.connectionID != ""
+	if command.Wait == nil && !command.NoWait && !fromClient {
+		return &cypher.Result{}, s.changeDatabase(requester, command)
 	}
 	// The verified bearer is connection-scoped. Capture it before returning
 	// from NOWAIT rather than retaining a mutable connection state pointer.
-	var lifecycleRequester *connState
+	var jobRequester *connState
 	if requester != nil {
-		lifecycleRequester = &connState{remoteBearerToken: requester.remoteBearerToken}
+		jobRequester = &connState{remoteBearerToken: requester.remoteBearerToken}
 	}
-	var manager databaseManagerView
-	if s.manager != nil {
-		manager = s.manager
+	databaseType := "standard"
+	if command.Composite || s.manager.IsCompositeDatabase(command.name) {
+		databaseType = "composite"
 	}
-	database, databaseType, requested, state := databaseLifecycleIdentity(query, manager)
-	setting := isDatabaseSettingCommand(query)
+	requested, state := databaseJobStates(command.DatabaseCommand)
+	setting := changesOnlySettings(command.DatabaseCommand)
 	// An access-mode change waits for running queries, so its caller does not
 	// wait for it, but later statements must already see the new mode.
-	access := alterAccessRE.MatchString(query)
+	access := command.Access != ""
 	awaited := access || changesDatabaseAvailability(state)
-	job, err := s.enqueueDatabaseJob(database, databaseType, requested, state, setting || access, awaited, func() (*cypher.Result, bool, error) {
-		return s.executeAdminQueryCoreWithParams(lifecycleRequester, query, params)
+	ordered := !setting && (!access || command.HasTopology())
+	job, err := s.enqueueDatabaseJob(command.name, databaseType, requested, state, !ordered, awaited, func() (*cypher.Result, bool, error) {
+		return &cypher.Result{}, true, s.changeDatabase(jobRequester, command)
 	})
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
-	if option.mode == "NOWAIT" {
+	if command.Wait == nil {
 		if setting {
 			<-job.done
 			if job.err != nil {
-				return nil, true, job.err
+				return nil, job.err
 			}
 		}
-		return &cypher.Result{}, true, nil
+		return &cypher.Result{}, nil
 	}
-	if option.timeout == 0 {
+	if *command.Wait == 0 {
 		select {
 		case <-job.done:
-			return s.completedDatabaseLifecycle(requester, job)
+			return completedDatabaseJob(requester, job)
 		default:
-			return databaseLifecycleWaitResult(requester, false), true, nil
+			return databaseLifecycleWaitResult(requester, false), nil
 		}
 	}
-	timer := time.NewTimer(option.timeout)
+	limit := time.Duration(min(*command.Wait, int64(math.MaxInt64/time.Second))) * time.Second
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
 	case <-job.done:
-		return s.completedDatabaseLifecycle(requester, job)
+		return completedDatabaseJob(requester, job)
 	case <-timer.C:
-		return databaseLifecycleWaitResult(requester, false), true, nil
+		return databaseLifecycleWaitResult(requester, false), nil
 	}
 }
 
-func (s *Server) completedDatabaseLifecycle(requester *connState, job *databaseLifecycleJob) (*cypher.Result, bool, error) {
+func completedDatabaseJob(requester *connState, job *databaseLifecycleJob) (*cypher.Result, error) {
 	if job.err != nil {
-		return nil, true, job.err
+		return nil, job.err
 	}
-	return databaseLifecycleWaitResult(requester, true), true, nil
+	return databaseLifecycleWaitResult(requester, true), nil
 }
 
 func databaseLifecycleWaitResult(requester *connState, success bool) *cypher.Result {

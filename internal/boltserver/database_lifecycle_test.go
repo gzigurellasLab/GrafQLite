@@ -13,38 +13,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-func TestParseDatabaseWaitOptions(t *testing.T) {
-	for _, test := range []struct {
-		query       string
-		mode        string
-		timeout     time.Duration
-		wantTimeout bool
-	}{
-		{"START DATABASE analytics NOWAIT", "NOWAIT", 0, true},
-		{"STOP DATABASE analytics WAIT", "WAIT", 300 * time.Second, true},
-		{"CREATE DATABASE analytics WAIT 2", "WAIT", 2 * time.Second, true},
-		{"DROP DATABASE analytics WAIT 3 SECONDS;", "WAIT", 3 * time.Second, true},
-		{"RETURN 1", "", 0, false},
-	} {
-		option, base, ok, err := parseDatabaseWaitOption(test.query)
-		if err != nil {
-			t.Fatalf("parse %q: %v", test.query, err)
-		}
-		if ok != test.wantTimeout {
-			t.Fatalf("parse %q found=%v, want %v", test.query, ok, test.wantTimeout)
-		}
-		if ok && (option.mode != test.mode || option.timeout != test.timeout) {
-			t.Errorf("parse %q option=%+v, want mode=%s timeout=%v", test.query, option, test.mode, test.timeout)
-		}
-		if ok && databaseWaitSuffixRE.MatchString(base) {
-			t.Errorf("parse %q left wait suffix in base query %q", test.query, base)
-		}
-	}
-	if _, _, ok, err := parseDatabaseWaitOption("CREATE DATABASE x WAIT 18446744073709551615"); !ok || err == nil {
-		t.Fatalf("out-of-range timeout accepted: ok=%v err=%v", ok, err)
-	}
-}
-
 func TestRecreateDatabaseProcedureRequiresBothDatabasePrivileges(t *testing.T) {
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {

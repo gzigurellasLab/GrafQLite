@@ -98,21 +98,6 @@ func requesterBearerToken(requester *connState) string {
 	return requester.remoteBearerToken
 }
 
-func executeAlterDefaultLanguage(manager *db.Manager, query string) (*cypher.Result, bool, error) {
-	match := alterDefaultLanguageRE.FindStringSubmatch(query)
-	if match == nil {
-		return nil, false, nil
-	}
-	if manager == nil {
-		return nil, true, fmt.Errorf("database administration requires a catalog server")
-	}
-	databaseName := unquoteAdminIdentifier(match[1])
-	if match[2] != "" && !manager.Exists(databaseName) {
-		return &cypher.Result{}, true, nil
-	}
-	return &cypher.Result{}, true, manager.SetDefaultLanguage(databaseName, "CYPHER "+match[3])
-}
-
 func (s *Server) executeAdminQueryWithParams(requester *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
 	if cypher.IsCombinedShow(query) {
 		return nil, false, nil
@@ -123,22 +108,17 @@ func (s *Server) executeAdminQueryWithParams(requester *connState, query string,
 		return nil, true, commentErr
 	}
 	query, params = withoutPrefix(query, params)
-	query = normalizeCreateDatabaseTopologyOptions(query)
 	version, _ := params[cypher.CypherVersionParam].(string)
 	query = cypher.CanonicalShowCommand(query, version)
-	if option, baseQuery, ok, err := parseDatabaseWaitOption(query); err != nil {
+	if command, err := cypher.ParseDatabaseCommand(query); command != nil || err != nil {
+		if err == nil {
+			var resolved *databaseCommand
+			if resolved, err = resolveDatabaseCommand(command, params); err == nil {
+				result, err := s.executeDatabaseCommand(requester, resolved)
+				return result, true, err
+			}
+		}
 		return nil, true, err
-	} else if ok && databaseLifecycleCommandRE.MatchString(baseQuery) {
-		if err := validateDatabaseLifecycleRequest(baseQuery); err != nil {
-			return nil, true, err
-		}
-		return s.executeDatabaseLifecycleWithWait(requester, baseQuery, params, option)
-	} else if !ok && requester != nil && requester.connectionID != "" && databaseLifecycleCommandRE.MatchString(strings.TrimSpace(query)) {
-		baseQuery := strings.TrimSpace(strings.TrimSuffix(query, ";"))
-		if err := validateDatabaseLifecycleRequest(baseQuery); err != nil {
-			return nil, true, err
-		}
-		return s.executeDatabaseLifecycleWithWait(requester, baseQuery, params, databaseWaitOption{mode: "NOWAIT"})
 	}
 	return s.executeAdminQueryCoreWithParams(requester, query, params)
 }
@@ -427,237 +407,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	if m := privilegeDBMSRE.FindStringSubmatch(query); m != nil {
 		return s.changePrivilege(m[1], m[2], "DBMS", "", "", "", m[4])
 	}
-	if m := createOrReplaceCompositeRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		name := normalizePrivilegeIdentifier(m[1])
-		if s.manager.IsCompositeDatabase(name) {
-			if err := s.manager.DropComposite(name, true); err != nil {
-				return nil, true, err
-			}
-		} else if s.manager.Exists(name) {
-			if err := s.manager.Drop(name); err != nil {
-				return nil, true, err
-			}
-		}
-		if err := s.manager.CreateComposite(name); err != nil {
-			return nil, true, err
-		}
-		if m[2] != "" {
-			if err := s.manager.SetDefaultLanguage(name, "CYPHER "+m[2]); err != nil {
-				_ = s.manager.DropComposite(name, true)
-				return nil, true, err
-			}
-		}
-		return &cypher.Result{}, true, nil
-	}
-	if m := createCompositeRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		name := normalizePrivilegeIdentifier(m[1])
-		alreadyExists := s.manager.IsCompositeDatabase(name) || s.manager.Exists(name)
-		err := s.manager.CreateComposite(name)
-		if err != nil && m[2] != "" && strings.Contains(err.Error(), "already exists") {
-			err = nil
-		}
-		if err == nil && !alreadyExists && m[3] != "" {
-			if languageErr := s.manager.SetDefaultLanguage(name, "CYPHER "+m[3]); languageErr != nil {
-				_ = s.manager.DropComposite(name, true)
-				return nil, true, languageErr
-			}
-		}
-		return &cypher.Result{}, true, err
-	}
-	if m := dropCompositeRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		err := s.manager.DropComposite(unquoteAdminIdentifier(m[1]), m[3] != "")
-		if err != nil && m[2] != "" && strings.Contains(err.Error(), "database alias") && strings.Contains(err.Error(), "does not exist") {
-			err = nil
-		}
-		return &cypher.Result{}, true, err
-	}
-	if m := createDatabaseRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		name := normalizePrivilegeIdentifier(m[1])
-		options := map[string]any{}
-		if m[3] != "" {
-			parsedOptions, parseErr := parseDatabaseOptions(m[3])
-			if parseErr != nil {
-				return nil, true, parseErr
-			}
-			options = parsedOptions
-		}
-		seedURI, seedErr := extractDatabaseSeedURI(options)
-		if seedErr != nil {
-			return nil, true, seedErr
-		}
-		for option, value := range options {
-			if optionErr := db.ValidateDatabaseOption(option, value); optionErr != nil {
-				return nil, true, optionErr
-			}
-		}
-		if seedURI != "" {
-			if seedErr := s.manager.ValidateSeedArchive(seedURI); seedErr != nil {
-				return nil, true, seedErr
-			}
-		}
-		if m[4] != "" && m[4] != "1" {
-			return nil, true, fmt.Errorf("requested database topology requires %s primary allocation(s); this runtime supports one primary", m[4])
-		}
-		secondaryCount := 0
-		if m[5] != "" {
-			parsedCount, parseErr := strconv.Atoi(m[5])
-			if parseErr != nil || parsedCount < 0 {
-				return nil, true, fmt.Errorf("invalid requested secondary replica count %q", m[5])
-			}
-			secondaryCount = parsedCount
-		} else if m[4] == "" {
-			_, _, secondaryCount, _, _, _ = s.manager.TopologyGraphConfig()
-		}
-		alreadyExists := s.manager.Exists(name)
-		var err error
-		if seedURI != "" && !alreadyExists {
-			err = s.manager.CreateFromArchive(name, seedURI)
-		} else {
-			err = s.manager.Create(name)
-		}
-		if err != nil && m[2] != "" && strings.Contains(err.Error(), "already exists") {
-			err = nil
-		}
-		if err == nil && m[2] == "" && len(options) > 0 && !alreadyExists {
-			for option, value := range options {
-				if optionErr := s.manager.SetDatabaseOption(name, option, value); optionErr != nil {
-					_ = s.manager.Drop(name)
-					return nil, true, optionErr
-				}
-			}
-		}
-		if err == nil && (m[4] != "" || secondaryCount > 0) && !alreadyExists {
-			if _, moveErr := s.manager.ReallocateDatabase(name, false); moveErr != nil {
-				_ = s.manager.Drop(name)
-				err = moveErr
-			}
-			if err == nil && secondaryCount > 0 {
-				if replicaErr := s.manager.AddSecondaryReplicas(name, secondaryCount); replicaErr != nil {
-					_ = s.manager.Drop(name)
-					err = replicaErr
-				}
-			}
-		}
-		return &cypher.Result{}, true, err
-	}
-	if m := createOrReplaceDatabaseRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		name := normalizePrivilegeIdentifier(m[1])
-		options := map[string]any{}
-		if m[5] != "" {
-			parsedOptions, parseErr := parseDatabaseOptions(m[5])
-			if parseErr != nil {
-				return nil, true, parseErr
-			}
-			options = parsedOptions
-		}
-		seedURI, seedErr := extractDatabaseSeedURI(options)
-		if seedErr != nil {
-			return nil, true, seedErr
-		}
-		for option, value := range options {
-			if err := db.ValidateDatabaseOption(option, value); err != nil {
-				return nil, true, err
-			}
-		}
-		if seedURI != "" {
-			if err := s.manager.ValidateSeedArchive(seedURI); err != nil {
-				return nil, true, err
-			}
-		}
-		if m[3] != "" && m[3] != "1" {
-			return nil, true, fmt.Errorf("requested database topology requires %s primary allocation(s); this runtime supports one primary", m[3])
-		}
-		secondaryCount := 0
-		if m[4] != "" {
-			parsedCount, parseErr := strconv.Atoi(m[4])
-			if parseErr != nil || parsedCount < 0 {
-				return nil, true, fmt.Errorf("invalid requested secondary replica count %q", m[4])
-			}
-			secondaryCount = parsedCount
-		} else if m[3] == "" {
-			_, _, secondaryCount, _, _, _ = s.manager.TopologyGraphConfig()
-		}
-		if s.manager.IsCompositeDatabase(name) {
-			if err := s.manager.DropComposite(name, true); err != nil {
-				return nil, true, err
-			}
-		} else if s.manager.Exists(name) {
-			if err := s.manager.DropWithAliasCascade(name, true); err != nil {
-				return nil, true, err
-			}
-		}
-		var createErr error
-		if seedURI != "" {
-			createErr = s.manager.CreateFromArchive(name, seedURI)
-		} else {
-			createErr = s.manager.Create(name)
-		}
-		if createErr != nil {
-			return nil, true, createErr
-		}
-		if m[2] != "" {
-			if err := s.manager.SetDefaultLanguage(name, "CYPHER "+m[2]); err != nil {
-				_ = s.manager.Drop(name)
-				return nil, true, err
-			}
-		}
-		for option, value := range options {
-			if err := s.manager.SetDatabaseOption(name, option, value); err != nil {
-				_ = s.manager.Drop(name)
-				return nil, true, err
-			}
-		}
-		if m[3] != "" || secondaryCount > 0 {
-			if _, err := s.manager.ReallocateDatabase(name, false); err != nil {
-				_ = s.manager.Drop(name)
-				return nil, true, err
-			}
-			if secondaryCount > 0 {
-				if err := s.manager.AddSecondaryReplicas(name, secondaryCount); err != nil {
-					_ = s.manager.Drop(name)
-					return nil, true, err
-				}
-			}
-		}
-		return &cypher.Result{}, true, nil
-	}
-	if m := dropDatabaseRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		err := s.manager.DropWithOptions(unquoteAdminIdentifier(m[1]), strings.EqualFold(strings.TrimSpace(m[3]), "CASCADE ALIASES"), strings.ToUpper(strings.TrimSpace(m[4])))
-		if err != nil && m[2] != "" && strings.Contains(err.Error(), "does not exist") {
-			err = nil
-		}
-		return &cypher.Result{}, true, err
-	}
-	if m := startDatabaseRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database lifecycle requires a catalog server")
-		}
-		return &cypher.Result{}, true, s.manager.Start(unquoteAdminIdentifier(m[1]), requesterBearerToken(requester))
-	}
-	if m := stopDatabaseRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database lifecycle requires a catalog server")
-		}
-		return &cypher.Result{}, true, s.manager.Stop(unquoteAdminIdentifier(m[1]), requesterBearerToken(requester))
-	}
 	if command, err := cypher.ParseAliasCommand(query); command != nil || err != nil {
 		if err == nil {
 			err = s.executeAliasCommand(command, params)
@@ -666,66 +415,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			return nil, true, err
 		}
 		return &cypher.Result{}, true, nil
-	}
-	if m := alterAccessRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		if regexp.MustCompile(`(?is)\bIF\s+EXISTS\b`).MatchString(query) && !s.manager.Exists(unquoteAdminIdentifier(m[1])) {
-			return &cypher.Result{}, true, nil
-		}
-		readOnly := strings.EqualFold(strings.ReplaceAll(m[2], " ", ""), "READONLY")
-		return &cypher.Result{}, true, s.manager.SetAccess(unquoteAdminIdentifier(m[1]), readOnly)
-	}
-	if m := alterDatabaseTopologyRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database topology requires a catalog server")
-		}
-		name := unquoteAdminIdentifier(m[1])
-		if m[2] != "" && !s.manager.Exists(name) {
-			return &cypher.Result{}, true, nil
-		}
-		primaries, err := strconv.Atoi(m[3])
-		if err != nil {
-			return nil, true, fmt.Errorf("invalid primary count %q", m[3])
-		}
-		secondaries := 0
-		if m[4] != "" {
-			secondaries, err = strconv.Atoi(m[4])
-			if err != nil {
-				return nil, true, fmt.Errorf("invalid secondary count %q", m[4])
-			}
-		}
-		return &cypher.Result{}, true, s.manager.SetDatabaseTopology(name, primaries, secondaries)
-	}
-	if result, handled, err := executeAlterDefaultLanguage(s.manager, query); handled {
-		return result, handled, err
-	}
-	if m := alterDatabaseOptionRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		name := unquoteAdminIdentifier(m[1])
-		if m[2] != "" && !s.manager.Exists(name) {
-			return &cypher.Result{}, true, nil
-		}
-		value := m[4]
-		if value == "" {
-			value = strings.ReplaceAll(m[5], `""`, `"`)
-		} else {
-			value = strings.ReplaceAll(value, "''", "'")
-		}
-		return &cypher.Result{}, true, s.manager.SetDatabaseOption(name, m[3], value)
-	}
-	if m := removeDatabaseOptionRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database administration requires a catalog server")
-		}
-		name := unquoteAdminIdentifier(m[1])
-		if m[2] != "" && !s.manager.Exists(name) {
-			return &cypher.Result{}, true, nil
-		}
-		return &cypher.Result{}, true, s.manager.RemoveDatabaseOption(name, m[3])
 	}
 	if strings.EqualFold(trimmed, "SHOW SERVERS") {
 		if s.manager == nil {
@@ -1761,10 +1450,6 @@ func parseServerOptions(body string) (map[string]any, error) {
 		options[key] = normalized
 	}
 	return options, nil
-}
-
-func parseDatabaseOptions(body string) (map[string]any, error) {
-	return parseAdminOptionsMap(body, "database")
 }
 
 func extractDatabaseSeedURI(options map[string]any) (string, error) {

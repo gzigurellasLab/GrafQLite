@@ -659,30 +659,30 @@ func TestStandardDatabaseCreationAcceptsEscapedQuotedNames(t *testing.T) {
 	}
 }
 
-func TestExecuteAlterDefaultLanguageCoversTargetsAndErrorPaths(t *testing.T) {
-	if result, handled, err := executeAlterDefaultLanguage(nil, "RETURN 1"); result != nil || handled || err != nil {
-		t.Fatalf("unrelated query result=%#v handled=%v err=%v", result, handled, err)
+func TestAlterDefaultLanguageTargets(t *testing.T) {
+	alone := NewServer(nil, "test")
+	if _, handled, err := alone.executeAdminQuery("ALTER DATABASE neo4j SET DEFAULT LANGUAGE CYPHER 25"); !handled || err == nil {
+		t.Fatalf("without a catalog: handled=%v err=%v", handled, err)
 	}
-	if result, handled, err := executeAlterDefaultLanguage(nil, "ALTER DATABASE neo4j SET DEFAULT LANGUAGE CYPHER 25"); result != nil || !handled || err == nil {
-		t.Fatalf("missing catalog result=%#v handled=%v err=%v", result, handled, err)
-	}
-
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	if result, handled, err := executeAlterDefaultLanguage(manager, "ALTER DATABASE absent IF EXISTS SET DEFAULT LANGUAGE CYPHER 25"); result == nil || !handled || err != nil {
-		t.Fatalf("missing IF EXISTS target result=%#v handled=%v err=%v", result, handled, err)
-	}
 	if err := manager.Create("quoted`database"); err != nil {
-		t.Fatalf("create quoted-name target: %v", err)
+		t.Fatal(err)
 	}
-	if result, handled, err := executeAlterDefaultLanguage(manager, "ALTER DATABASE `quoted``database` SET DEFAULT LANGUAGE CYPHER 5"); result == nil || !handled || err != nil {
-		t.Fatalf("quoted target result=%#v handled=%v err=%v", result, handled, err)
+	server := NewServerWithManager(manager, "test")
+	for _, query := range []string{
+		"ALTER DATABASE absent IF EXISTS SET DEFAULT LANGUAGE CYPHER 25",
+		"ALTER DATABASE `quoted``database` SET DEFAULT LANGUAGE CYPHER 5",
+	} {
+		if _, handled, err := server.executeAdminQuery(query); !handled || err != nil {
+			t.Fatalf("%s: handled=%v err=%v", query, handled, err)
+		}
 	}
 	if _, err := manager.QueryParams("quoted`database", `LET marker = 25 RETURN marker`, nil); err == nil {
-		t.Fatal("quoted target did not persist its new default language")
+		t.Fatal("the new default language is not used")
 	}
 }
 

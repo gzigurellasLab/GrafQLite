@@ -1,0 +1,246 @@
+package boltserver
+
+import (
+	"fmt"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+)
+
+// databaseCommand is a command on a database with the values of its parameters.
+type databaseCommand struct {
+	*cypher.DatabaseCommand
+	name                   string
+	primaries, secondaries int // -1 without a number
+	options                map[string]any
+}
+
+func resolveDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Params) (*databaseCommand, error) {
+	c := &databaseCommand{DatabaseCommand: command}
+	var err error
+	if c.name, err = command.Name.Value(params); err != nil {
+		return nil, err
+	}
+	if c.primaries, c.secondaries, err = command.Topology(params); err != nil {
+		return nil, err
+	}
+	if c.primaries >= 0 && c.primaries != 1 {
+		return nil, fmt.Errorf("requested database topology requires %d primary allocation(s); this runtime supports one primary", c.primaries)
+	}
+	c.options, err = command.Options(params)
+	return c, err
+}
+
+// databaseCommandOf returns the command on a database that the query is, or nil.
+func databaseCommandOf(query string) *cypher.DatabaseCommand {
+	text, err := cypher.StripComments(query)
+	if err != nil {
+		return nil
+	}
+	_, text, _ = cypher.SplitPrefix(text)
+	command, _ := cypher.ParseDatabaseCommand(text)
+	return command
+}
+
+// changesOnlySettings reports whether a command only edits the configuration of
+// a database in the catalog. NOWAIT skips waiting for a database to change its
+// state. It does not defer the configuration, which every session must see once
+// the statement returns.
+func changesOnlySettings(command *cypher.DatabaseCommand) bool {
+	return command.Verb == "ALTER" && command.Access == "" && !command.HasTopology()
+}
+
+// databaseCommandRequirements returns the privileges that a command on a
+// database needs.
+func databaseCommandRequirements(command *cypher.DatabaseCommand, params cypher.Params, manager *db.Manager) []privilegeRequirement {
+	name, err := command.Name.Value(params)
+	if err != nil {
+		name = "*" // the command fails later
+	}
+	isComposite := manager != nil && manager.IsCompositeDatabase(name)
+	var requirements []privilegeRequirement
+	require := func(needed bool, scope, action, element string) {
+		if needed {
+			requirements = append(requirements, privilegeRequirement{Scope: scope, Action: action, Element: element})
+		}
+	}
+	switch command.Verb {
+	case "CREATE":
+		require(!command.Composite, "DBMS", "CREATE DATABASE", "*")
+		require(command.Composite, "DBMS", "CREATE COMPOSITE DATABASE", name)
+		switch {
+		case command.Replace && command.Composite:
+			requirements = append(requirements, compositeReplacementDropRequirement(manager, name))
+		case command.Replace && isComposite:
+			require(true, "DBMS", "DROP COMPOSITE DATABASE", name)
+		case command.Replace:
+			require(true, "DBMS", "DROP DATABASE", "*")
+		}
+	case "DROP":
+		require(command.Composite || isComposite, "DBMS", "DROP COMPOSITE DATABASE", name)
+		require(!command.Composite && !isComposite, "DBMS", "DROP DATABASE", name)
+		require(command.Cascade && !command.Composite, "DBMS", "DROP ALIAS", "")
+	case "START", "STOP":
+		require(true, "DATABASE", command.Verb, name)
+	case "ALTER":
+		if command.Conditional && changesOnlySettings(command) && command.Language == "" && manager != nil && !manager.HasDatabase(name) {
+			return nil
+		}
+		require(command.Access != "", "DATABASE", "SET DATABASE ACCESS", name)
+		require(command.HasTopology() || command.ChangesOptions(), "DATABASE", "ALTER DATABASE", name)
+		require(command.Language != "" && !isComposite, "DATABASE", "SET DATABASE DEFAULT LANGUAGE", name)
+		require(command.Language != "" && isComposite, "DATABASE", "ALTER COMPOSITE DATABASE", name)
+	}
+	return requirements
+}
+
+// changeDatabase executes a command on a database.
+func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error {
+	if s.manager == nil {
+		return fmt.Errorf("database administration requires a catalog server")
+	}
+	switch c.Verb {
+	case "CREATE":
+		if c.Conditional && s.manager.Exists(c.name) {
+			return nil
+		}
+		return s.createDatabase(c)
+	case "DROP":
+		if c.Conditional && !s.manager.Exists(c.name) {
+			return nil
+		}
+		if c.Composite {
+			return s.manager.DropComposite(c.name, c.Cascade)
+		}
+		return s.manager.DropWithOptions(c.name, c.Cascade, c.Data)
+	case "START":
+		return s.manager.Start(c.name, requesterBearerToken(requester))
+	case "STOP":
+		return s.manager.Stop(c.name, requesterBearerToken(requester))
+	}
+	if c.Conditional && !s.manager.Exists(c.name) {
+		return nil
+	}
+	return s.alterDatabase(c)
+}
+
+func validateDatabaseOptions(options map[string]any) error {
+	for option, value := range options {
+		if err := db.ValidateDatabaseOption(option, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) createDatabase(c *databaseCommand) error {
+	seedURI, err := "", error(nil)
+	if c.Composite && len(c.options) > 0 {
+		return fmt.Errorf("a composite database has no options")
+	}
+	if c.options != nil {
+		if seedURI, err = extractDatabaseSeedURI(c.options); err != nil {
+			return err
+		}
+	}
+	if err := validateDatabaseOptions(c.options); err != nil {
+		return err
+	}
+	if seedURI != "" {
+		if err := s.manager.ValidateSeedArchive(seedURI); err != nil {
+			return err
+		}
+	}
+	if c.Replace && s.manager.Exists(c.name) {
+		if err := s.dropReplacedDatabase(c.name); err != nil {
+			return err
+		}
+	}
+	switch {
+	case c.Composite:
+		err = s.manager.CreateComposite(c.name)
+	case seedURI != "":
+		err = s.manager.CreateFromArchive(c.name, seedURI)
+	default:
+		err = s.manager.Create(c.name)
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.configureNewDatabase(c); err != nil {
+		if c.Composite {
+			_ = s.manager.DropComposite(c.name, true)
+		} else {
+			_ = s.manager.Drop(c.name)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Server) dropReplacedDatabase(name string) error {
+	if s.manager.IsCompositeDatabase(name) {
+		return s.manager.DropComposite(name, true)
+	}
+	return s.manager.DropWithAliasCascade(name, true)
+}
+
+func (s *Server) configureNewDatabase(c *databaseCommand) error {
+	if c.Language != "" {
+		if err := s.manager.SetDefaultLanguage(c.name, "CYPHER "+c.Language); err != nil {
+			return err
+		}
+	}
+	if c.Composite {
+		return nil
+	}
+	for option, value := range c.options {
+		if err := s.manager.SetDatabaseOption(c.name, option, value); err != nil {
+			return err
+		}
+	}
+	secondaries := max(c.secondaries, 0)
+	if !c.HasTopology() {
+		_, _, secondaries, _, _, _ = s.manager.TopologyGraphConfig()
+	}
+	if !c.HasTopology() && secondaries == 0 {
+		return nil
+	}
+	if _, err := s.manager.ReallocateDatabase(c.name, false); err != nil {
+		return err
+	}
+	if secondaries == 0 {
+		return nil
+	}
+	return s.manager.AddSecondaryReplicas(c.name, secondaries)
+}
+
+func (s *Server) alterDatabase(c *databaseCommand) error {
+	if err := validateDatabaseOptions(c.options); err != nil {
+		return err
+	}
+	if c.Access != "" {
+		if err := s.manager.SetAccess(c.name, c.Access == "READ ONLY"); err != nil {
+			return err
+		}
+	}
+	if c.HasTopology() {
+		if err := s.manager.SetDatabaseTopology(c.name, 1, max(c.secondaries, 0)); err != nil {
+			return err
+		}
+	}
+	for option, value := range c.options {
+		if err := s.manager.SetDatabaseOption(c.name, option, value); err != nil {
+			return err
+		}
+	}
+	for _, option := range c.Removed {
+		if err := s.manager.RemoveDatabaseOption(c.name, option); err != nil {
+			return err
+		}
+	}
+	if c.Language != "" {
+		return s.manager.SetDefaultLanguage(c.name, "CYPHER "+c.Language)
+	}
+	return nil
+}
