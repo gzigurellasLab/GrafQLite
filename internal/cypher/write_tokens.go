@@ -16,55 +16,25 @@ type WriteSchemaTokens struct {
 }
 
 // WriteTokens returns the labels, relationship types, and statically known
-// property keys touched by write clauses. MATCH-only patterns are excluded.
+// property keys touched by write clauses. MATCH-only patterns are excluded, and
+// so is CALL { USE ... }: it can write to another database, and its names are
+// checked there, see RoutedDatabaseAuthorizer.
 // Dynamic property keys are reported conservatively because an editor cannot
 // prove that the key already exists without evaluating the query.
 func WriteTokens(q *Query) WriteSchemaTokens {
 	var out WriteSchemaTokens
-	if q == nil {
-		return out
-	}
-	for _, clause := range q.Clauses {
-		switch c := clause.(type) {
-		case CreateClause:
-			for _, p := range c.Patterns {
-				collectPatternTokens(&out, p)
-			}
-		case MergeClause:
-			collectPatternTokens(&out, c.Pattern)
-			collectSetTokens(&out, c.OnMatch)
-			collectSetTokens(&out, c.OnCreate)
-		case SetClause:
-			collectSetTokens(&out, c.Items)
-		case CallClause:
-			collectCallTokens(&out, c)
-		case ForeachClause:
-			collectClauseTokens(&out, c.Updates)
-		case SubqueryClause:
-			collectClauseTokens(&out, c.Clauses)
-		}
-	}
-	if q.UnionLeft != nil {
-		other := WriteTokens(q.UnionLeft)
-		appendUnique(&out.Labels, other.Labels...)
-		appendUnique(&out.Types, other.Types...)
-		appendUnique(&out.Properties, other.Properties...)
-		out.DynamicLabelExpressions = append(out.DynamicLabelExpressions, other.DynamicLabelExpressions...)
-		out.DynamicTypeExpressions = append(out.DynamicTypeExpressions, other.DynamicTypeExpressions...)
-		out.DynamicPropertyKey = out.DynamicPropertyKey || other.DynamicPropertyKey
-		out.DynamicLabelOrType = out.DynamicLabelOrType || other.DynamicLabelOrType
-	}
-	if q.Union != nil {
-		other := WriteTokens(q.Union)
-		appendUnique(&out.Labels, other.Labels...)
-		appendUnique(&out.Types, other.Types...)
-		appendUnique(&out.Properties, other.Properties...)
-		out.DynamicLabelExpressions = append(out.DynamicLabelExpressions, other.DynamicLabelExpressions...)
-		out.DynamicTypeExpressions = append(out.DynamicTypeExpressions, other.DynamicTypeExpressions...)
-		out.DynamicPropertyKey = out.DynamicPropertyKey || other.DynamicPropertyKey
-		out.DynamicLabelOrType = out.DynamicLabelOrType || other.DynamicLabelOrType
-	}
+	collectQueryTokens(&out, q)
 	return out
+}
+
+func collectQueryTokens(out *WriteSchemaTokens, q *Query) {
+	if q == nil {
+		return
+	}
+	collectClauseTokens(out, q.Clauses)
+	collectQueryTokens(out, q.UnionLeft)
+	collectQueryTokens(out, q.Union)
+	collectQueryTokens(out, q.NextQuery)
 }
 
 func collectClauseTokens(out *WriteSchemaTokens, clauses []Clause) {
@@ -86,9 +56,19 @@ func collectClauseTokens(out *WriteSchemaTokens, clauses []Clause) {
 			collectClauseTokens(out, c.Updates)
 		case UnionClause:
 			for _, part := range c.Parts() {
-				collectClauseTokens(out, part.Clauses)
+				collectClauseTokens(out, []Clause{part})
 			}
+		case ConditionalClause:
+			for _, branch := range c.Branches {
+				collectQueryTokens(out, branch.Query)
+			}
+			collectQueryTokens(out, c.Else)
 		case SubqueryClause:
+			if len(c.Clauses) != 0 {
+				if _, routed := c.Clauses[0].(UseClause); routed {
+					continue
+				}
+			}
 			collectClauseTokens(out, c.Clauses)
 		}
 	}
