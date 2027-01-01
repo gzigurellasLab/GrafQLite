@@ -4641,6 +4641,9 @@ func nodeUsed(path []any, nodeID uint64) bool {
 }
 
 func expandVarLength(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.Node, re RelElem, next NodeElem) ([]matchFrame, error) {
+	if end, bound := fr.r[next.Var]; bound && end == nil {
+		return nil, nil // null, from an OPTIONAL MATCH
+	}
 	minH, maxH := re.MinHops, re.MaxHops
 	if minH < 0 {
 		minH = 1 // bare * (or *..n) matches one or more
