@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 const defaultBoltPort = "7687"
@@ -23,6 +25,10 @@ func (s *Server) routingTable(cs *connState, context map[string]any, database st
 	if s.authEnabled() && !s.databaseNameVisibleTo(cs, database) || !s.hasDatabase(cs, database) {
 		return 0, nil, &statementError{"Neo.ClientError.Database.DatabaseNotFound",
 			"Unable to get a routing table for database '" + database + "' because this database does not exist"}
+	}
+	if s.manager != nil && s.manager.IsStopped(database) {
+		return 0, nil, db.NewCommandError("Neo.TransientError.General.DatabaseUnavailable",
+			"Unable to get a routing table for database '"+database+"' because this database is unavailable", gqlstatus.New("08N09", database))
 	}
 	if s.manager != nil && !strings.EqualFold(database, "system") && !s.manager.IsCompositeDatabase(database) {
 		ttl, groups, err := s.manager.RoutingTable(database, address)

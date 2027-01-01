@@ -517,14 +517,14 @@ func (m *Manager) getRemoteAlias(name string) (remoteAlias, bool, error) {
 	name = m.FoldName(name)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if err := m.checkStartedLocked(name); err != nil {
+		return remoteAlias{}, false, err
+	}
 	if value, ok := m.remoteAliases[name]; ok {
 		value.Password = append([]byte(nil), value.Password...)
 		return value, true, nil
 	}
 	database := m.resolveNameLocked(name)
-	if m.offline[database] {
-		return remoteAlias{}, false, fmt.Errorf("database %q is stopped", database)
-	}
 	serverID, assigned := m.topology.Allocations[database]
 	if !assigned {
 		return remoteAlias{}, false, nil
@@ -653,7 +653,12 @@ func (m *Manager) IsAlias(name string) bool {
 // IsRemoteAlias reports whether name selects a remote database alias.
 func (m *Manager) IsRemoteAlias(name string) bool {
 	name = m.FoldName(name)
-	_, ok, _ := m.getRemoteAlias(name)
+	m.mu.RLock()
+	_, ok := m.remoteAliases[name]
+	m.mu.RUnlock()
+	if !ok {
+		_, ok, _ = m.getRemoteAlias(name)
+	}
 	return ok
 }
 

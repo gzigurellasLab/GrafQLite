@@ -700,7 +700,7 @@ func TestManagerReopensWithStoppedDefaultAndAllowsRecovery(t *testing.T) {
 	if got := manager.DefaultName(); got != "neo4j" {
 		t.Fatalf("default database name = %q", got)
 	}
-	if _, err := manager.Get(""); err == nil || !strings.Contains(err.Error(), "stopped") {
+	if _, err := manager.Get(""); err == nil || !strings.Contains(err.Error(), "'neo4j' is unavailable") {
 		t.Fatalf("default route error = %v, want stopped database", err)
 	}
 	if err := manager.Start("neo4j"); err != nil {

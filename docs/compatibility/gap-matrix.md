@@ -5977,6 +5977,10 @@ Failed remote commands leave local state unchanged, and local catalog failures
 attempt to reverse remote changes
 (`TestAllocatedDatabaseStartStopControlsManagedRemotePrimary`,
 `TestRemoteAdminFailureKeepsLocalDatabaseOnline`).
+`START DATABASE` and `STOP DATABASE` also work for composite databases; the
+databases behind their graphs keep running. A query on a stopped database
+fails with `Neo.TransientError.General.DatabaseUnavailable`
+(`TestStartAndStopCompositeDatabase`).
 
 `dbms.cluster.uncordonServer(server)` now provides the deprecated Cypher 5
 procedure path for returning a cordoned server to `Enabled`, retaining its

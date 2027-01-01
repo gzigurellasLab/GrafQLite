@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -28,6 +29,7 @@ type Manager struct {
 	remoteAliases            map[string]remoteAlias
 	composites               map[string]bool
 	compositeRoots           map[string]*DB // see Session
+	stoppedComposites        map[string]bool
 	compositeAliases         map[string]string
 	compositeAliasProperties map[string]map[string]any
 	offline                  map[string]bool
@@ -104,17 +106,20 @@ func OpenManager(root string) (*Manager, error) {
 	composites := make(map[string]bool)
 	compositeAliases := make(map[string]string)
 	compositeAliasProperties := make(map[string]map[string]any)
+	var stoppedComposites map[string]bool
 	if data, err := os.ReadFile(filepath.Join(root, "composites.json")); err == nil {
 		var catalog struct {
 			Databases  map[string]bool           `json:"databases"`
 			Aliases    map[string]string         `json:"aliases"`
 			Properties map[string]map[string]any `json:"aliasProperties"`
+			Stopped    map[string]bool           `json:"stopped"`
 		}
 		decoder := json.NewDecoder(bytes.NewReader(data))
 		decoder.UseNumber()
 		if err := decoder.Decode(&catalog); err != nil {
 			return nil, fmt.Errorf("load composite database catalog: %w", err)
 		}
+		stoppedComposites = catalog.Stopped
 		if catalog.Databases != nil {
 			composites = catalog.Databases
 		}
@@ -193,7 +198,7 @@ func OpenManager(root string) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{root: root, dbs: make(map[string]*DB), defaultName: defaultName, aliases: aliases, remoteAliases: remoteAliases, composites: composites, compositeAliases: compositeAliases, compositeAliasProperties: compositeAliasProperties, offline: offline, defaultLanguages: defaultLanguages, databaseOptions: databaseOptions, lifecycleStatuses: lifecycleStatuses}
+	m := &Manager{root: root, dbs: make(map[string]*DB), defaultName: defaultName, aliases: aliases, remoteAliases: remoteAliases, composites: composites, stoppedComposites: stoppedComposites, compositeAliases: compositeAliases, compositeAliasProperties: compositeAliasProperties, offline: offline, defaultLanguages: defaultLanguages, databaseOptions: databaseOptions, lifecycleStatuses: lifecycleStatuses}
 	for name := range remoteAliases {
 		if _, conflict := compositeAliases[name]; conflict {
 			return nil, fmt.Errorf("remote alias %q conflicts with a local composite alias", name)
@@ -409,7 +414,7 @@ func (m *Manager) SetDefaultDatabase(name string) (string, error) {
 	}
 	if m.dbs[name] == nil {
 		if m.offline[name] {
-			return "", fmt.Errorf("database %q is stopped", name)
+			return "", stoppedDatabase(name)
 		}
 		return "", fmt.Errorf("database %q does not exist", name)
 	}
@@ -430,10 +435,10 @@ func (m *Manager) Get(name string) (*DB, error) {
 	requested := name
 	name = m.resolveNameLocked(name)
 	d := m.dbs[name]
-	offline := m.offline[name]
+	err := m.checkStartedLocked(requested)
 	m.mu.RUnlock()
-	if offline {
-		return nil, fmt.Errorf("database %q is stopped", name)
+	if err != nil {
+		return nil, err
 	}
 	if d == nil {
 		return nil, &cypher.GraphNotFoundError{Name: requested}
@@ -641,6 +646,9 @@ func (m *Manager) DropComposite(name string, cascade bool) error {
 		}
 	}
 	oldComposites, oldLocalAliases, oldAliasProperties, oldRemoteAliases := m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases
+	oldStopped := m.stoppedComposites
+	m.stoppedComposites = maps.Clone(oldStopped)
+	delete(m.stoppedComposites, name)
 	nextComposites := make(map[string]bool, len(oldComposites)-1)
 	for current, value := range oldComposites {
 		if current != name {
@@ -668,11 +676,13 @@ func (m *Manager) DropComposite(name string, cascade bool) error {
 	if len(nextRemoteAliases) != len(oldRemoteAliases) {
 		if err := persistRemoteAliases(m.root, nextRemoteAliases); err != nil {
 			m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases = oldComposites, oldLocalAliases, oldAliasProperties, oldRemoteAliases
+			m.stoppedComposites = oldStopped
 			return err
 		}
 	}
 	if err := m.persistCompositesLocked(); err != nil {
 		m.composites, m.compositeAliases, m.compositeAliasProperties, m.remoteAliases = oldComposites, oldLocalAliases, oldAliasProperties, oldRemoteAliases
+		m.stoppedComposites = oldStopped
 		if len(nextRemoteAliases) != len(oldRemoteAliases) {
 			_ = persistRemoteAliases(m.root, oldRemoteAliases)
 		}
@@ -739,7 +749,8 @@ func (m *Manager) persistCompositesLocked() error {
 		Databases  map[string]bool           `json:"databases"`
 		Aliases    map[string]string         `json:"aliases"`
 		Properties map[string]map[string]any `json:"aliasProperties"`
-	}{m.composites, m.compositeAliases, m.compositeAliasProperties}
+		Stopped    map[string]bool           `json:"stopped,omitempty"`
+	}{m.composites, m.compositeAliases, m.compositeAliasProperties, m.stoppedComposites}
 	data, err := json.MarshalIndent(catalog, "", "  ")
 	if err != nil {
 		return err
@@ -2245,6 +2256,9 @@ func (m *Manager) Stop(name string, bearerToken ...string) error {
 	if err := validateDatabaseName(name); err != nil {
 		return err
 	}
+	if composite, err := m.setCompositeStopped(name, true); composite || err != nil {
+		return err
+	}
 	remote, remotelyAllocated, err := m.managedServerAlias(name)
 	if err != nil {
 		return err
@@ -2299,6 +2313,9 @@ func (m *Manager) Stop(name string, bearerToken ...string) error {
 func (m *Manager) Start(name string, bearerToken ...string) error {
 	name = m.FoldName(name)
 	if err := validateDatabaseName(name); err != nil {
+		return err
+	}
+	if composite, err := m.setCompositeStopped(name, false); composite || err != nil {
 		return err
 	}
 	remote, remotelyAllocated, err := m.managedServerAlias(name)
