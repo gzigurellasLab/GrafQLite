@@ -167,7 +167,7 @@ func (t *ValueType) accept(value any) (any, error) {
 // inheritedParams belong to the transaction and not to one of its queries.
 var inheritedParams = []string{
 	"__gql.cancel", QueryProgressParam, TransactionTimeParam, DatabaseTransactionIDParam, CreateTokenParam,
-	TransactionMetadataParam, LocalDatabaseNameParam, "__gql.databaseInfo", "__gql.indexNames", "__gql.statsIndexes", "__gql.statsConstraints",
+	TransactionMetadataParam, TransactionMemoryParam, LocalDatabaseNameParam, "__gql.databaseInfo", "__gql.indexNames", "__gql.statsIndexes", "__gql.statsConstraints",
 }
 
 // Query runs a query of a procedure in the transaction of the query that calls

@@ -101,6 +101,7 @@ const walSegmentBytes int64 = 1 << 20 // rotate WAL segments at ~1 MiB
 // WAL, then atomically publishes the new committed version — giving writers linearizability and readers
 // snapshot isolation.
 type DB struct {
+	memory            cypher.MemoryPool // of the transactions
 	ds                storeBackend
 	databaseName      string
 	accessMu          sync.RWMutex

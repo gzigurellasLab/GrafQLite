@@ -101,6 +101,13 @@ func PoolIsFull(pool string, size, limit uint64) error {
 	return &Error{fmt.Sprintf("The allocation of an extra %s would use more than the limit %s of the memory pool `%s`.", readable(size), readable(limit), pool)}
 }
 
+// OverLimit returns the error of a transaction without room in the memory that a
+// setting gives it.
+func OverLimit(setting string, size, limit, used uint64) error {
+	return &Error{fmt.Sprintf("The allocation of an extra %s would use more than the limit %s. Currently using %s. The setting %s has the limit.",
+		readable(size), readable(limit), readable(used), setting)}
+}
+
 func fits(used, size, limit uint64) bool { return used <= limit && size <= limit-used }
 
 // heapLimit leaves a quarter of the memory, but at most 4 GiB, for everything

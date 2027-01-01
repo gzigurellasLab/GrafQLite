@@ -111,6 +111,12 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 	}
 	rows := startRows
 	var final *Result
+	memory := ctx.memory.rowsNow()
+	defer func() {
+		if ctx.memory != nil { // the caller counts the rows that it gets
+			ctx.memory.add(&ctx.memory.rows, memory-ctx.memory.rowsNow())
+		}
+	}()
 	var operatorMeasurements []OperatorMeasurement
 	relationshipProducedVariables := make(map[string]bool)
 	qStart := time.Now()
@@ -360,6 +366,11 @@ func runClauses(g *graph.Graph, clauses []Clause, p Params, startRows []row) (_ 
 		}
 		if err != nil {
 			err = explainUnstorable(err)
+			qErr = err
+			return nil, nil, err
+		}
+		ctx.memory.since(memory, rows, final)
+		if err := ctx.memory.err(); err != nil {
 			qErr = err
 			return nil, nil, err
 		}

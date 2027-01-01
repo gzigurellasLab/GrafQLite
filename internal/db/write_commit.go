@@ -173,8 +173,10 @@ func (d *DB) queryWrite(q *cypher.Query, params cypher.Params, execute func(*gra
 	}
 	defer d.writeLocks.release(w.owner)
 	progress, _ := params[cypher.QueryProgressParam].(*cypher.QueryProgress)
+	memory, _ := params[cypher.TransactionMemoryParam].(*cypher.TransactionMemory)
 	for pause := time.Millisecond; ; pause = min(2*pause, 100*time.Millisecond) {
 		// Count only the attempt that commits.
+		memory.ForgetChanges()
 		attempt := cypher.NewQueryProgress()
 		if progress != nil {
 			params[cypher.QueryProgressParam] = attempt
@@ -227,6 +229,7 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 	params[cypher.TransactionTimeParam] = txn.StartedAt
 	txn.origin = originOfTransaction(params, txn.StartedAt)
 	params[cypher.DatabaseTransactionIDParam] = txn.transactionID
+	params[cypher.TransactionMemoryParam] = txn.memory
 	write := !query.Explain && cypher.HasWrite(query)
 	if !query.Explain && cypher.IsCommandPlaceholder(query) {
 		version, _ := params[cypher.CypherVersionParam].(string)

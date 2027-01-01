@@ -701,6 +701,7 @@ func (acc *aggAccum) add(ctx *EvalCtx, call *CallExpr, r row) error {
 			return err
 		}
 		acc.values = append(acc.values, args)
+		ctx.memory.keep(args)
 		return nil
 	}
 	value, err := evalStored(r, ctx, call.Args[0])
@@ -717,7 +718,8 @@ func (acc *aggAccum) add(ctx *EvalCtx, call *CallExpr, r row) error {
 		}
 	}
 	acc.values = append(acc.values, value)
-	return nil
+	ctx.memory.keep(value)
+	return ctx.memory.err()
 }
 
 // computeAggregate reduces an accumulator for an aggregate call.

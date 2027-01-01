@@ -47,6 +47,7 @@ type WorkingTxn struct {
 	usedSchema    bool
 	usedWrite     bool
 	origin        transactionOrigin // of its last query
+	memory        *cypher.TransactionMemory
 }
 
 // BeginWorking captures an MVCC snapshot of the current committed state and returns a private working copy for it. Run
@@ -61,7 +62,7 @@ func (d *DB) BeginWorking(transactionIDs ...string) *WorkingTxn {
 	}
 	work := graph.Clone(before)
 	work.AllowLateDeletes()
-	return &WorkingTxn{Before: before, Work: work, BaseLSN: snap, StartedAt: time.Now(), lockOwner: owner, transactionID: transactionID, origin: transactionOrigin{started: time.Now()}}
+	return &WorkingTxn{Before: before, Work: work, BaseLSN: snap, StartedAt: time.Now(), lockOwner: owner, transactionID: transactionID, memory: cypher.NewTransactionMemory(&d.memory), origin: transactionOrigin{started: time.Now()}}
 }
 
 // CommitWorking commits the changes of a transaction. After an error the caller
@@ -85,7 +86,11 @@ func (d *DB) LockWorkingTxnWrites(txn *WorkingTxn) error {
 	return err
 }
 
+// ReleaseWorkingTxnLocks is for the end of a transaction, also without a commit.
 func (d *DB) ReleaseWorkingTxnLocks(txn *WorkingTxn) {
+	if txn != nil {
+		txn.memory.Release()
+	}
 	if txn != nil && txn.lockOwner != 0 && d.writeLocks != nil {
 		d.writeLocks.release(txn.lockOwner)
 	}
