@@ -152,7 +152,8 @@ type Server struct {
 	logins         loginLimit
 	transactions   openTransactions
 	usersPath      string
-	loadError      error // the stored users cannot be read
+	sharedUsers    *db.SharedEntry // instead of the path in a cluster
+	loadError      error           // the stored users cannot be read
 	rolePrivileges map[string][]Privilege
 	immutableRoles map[string]bool
 	changedRoles   map[string]bool // see built_in_roles.go
@@ -254,6 +255,11 @@ func NewServerWithManagerUsers(m *db.Manager, versionString string, users map[st
 	s.immutableRoles = map[string]bool{}
 	if m != nil {
 		s.usersPath = filepath.Join(m.Root(), "auth.json")
+		s.sharedUsers = m.ShareEntry("auth.json", s.loadSharedUsers, s.encodeUsers)
+	}
+	if s.sharedUsers != nil {
+		s.loadError = s.loadSharedUsers()
+		return s
 	}
 	if s.loadError = s.loadUsers(); s.loadError == nil {
 		s.persistUsers()
@@ -358,6 +364,30 @@ func (s *Server) loadUsers() error {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	return s.decodeUsers(data, err)
+}
+
+// loadSharedUsers reads the users that all servers of a cluster have. They
+// replace those of the configuration, which only a new cluster gets.
+func (s *Server) loadSharedUsers() error {
+	data, err := s.sharedUsers.Load()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	s.usersMu.Lock()
+	defer s.usersMu.Unlock()
+	next := &Server{manager: s.manager, usersPath: s.usersPath}
+	if err := next.decodeUsers(data, err); err != nil {
+		return err
+	}
+	s.users, s.rolePrivileges, s.immutableRoles = next.users, next.rolePrivileges, next.immutableRoles
+	s.changedRoles, s.authRules = next.changedRoles, next.authRules
+	return nil
+}
+
+// decodeUsers adds the stored users to those of the configuration. The error is
+// the one of the reading.
+func (s *Server) decodeUsers(data []byte, err error) error {
 	var state persistedAuth
 	if err == nil {
 		err = json.Unmarshal(data, &state)
@@ -450,8 +480,29 @@ func (s *Server) persistUsersLocked() error {
 	if s.loadError != nil {
 		return s.loadError
 	}
-	if s.usersPath == "" || (len(s.users) == 0 && len(s.rolePrivileges) == 0 && len(s.immutableRoles) == 0 && len(s.authRules) == 0) {
+	if s.usersPath == "" {
 		return nil
+	}
+	data, err := s.encodeUsersLocked()
+	if err != nil || data == nil {
+		return err
+	}
+	if s.sharedUsers != nil {
+		return s.sharedUsers.Save(data)
+	}
+	return storage.ReplaceFile(s.usersPath, data)
+}
+
+func (s *Server) encodeUsers() ([]byte, error) {
+	s.usersMu.Lock()
+	defer s.usersMu.Unlock()
+	return s.encodeUsersLocked()
+}
+
+// encodeUsersLocked returns nil if there is nothing to store.
+func (s *Server) encodeUsersLocked() ([]byte, error) {
+	if len(s.users) == 0 && len(s.rolePrivileges) == 0 && len(s.immutableRoles) == 0 && len(s.authRules) == 0 {
+		return nil, nil
 	}
 	if s.users == nil {
 		s.users = map[string]User{}
@@ -462,9 +513,5 @@ func (s *Server) persistUsersLocked() error {
 			s.users[name] = user
 		}
 	}
-	data, err := json.MarshalIndent(persistedAuth{Users: s.users, RolePrivileges: s.rolePrivileges, ImmutableRoles: s.immutableRoles, ChangedRoles: s.changedRoles, AuthRules: s.authRules}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return storage.ReplaceFile(s.usersPath, data)
+	return json.MarshalIndent(persistedAuth{Users: s.users, RolePrivileges: s.rolePrivileges, ImmutableRoles: s.immutableRoles, ChangedRoles: s.changedRoles, AuthRules: s.authRules}, "", "  ")
 }

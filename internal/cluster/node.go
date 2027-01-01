@@ -102,7 +102,7 @@ type peer struct {
 	seen time.Time
 }
 
-// Open starts this server and lets it found or join a cluster.
+// Open opens the catalogs of this server. Start connects it with the others.
 func Open(config Config) (*Node, error) {
 	if config.Poll == 0 {
 		config.Poll = defaultPoll
@@ -131,6 +131,12 @@ func Open(config Config) (*Node, error) {
 		return found.Raft, err
 	}})
 	n.server = &http.Server{Handler: n.handler(), TLSConfig: config.TLS, ReadHeaderTimeout: 10 * time.Second}
+	return n, nil
+}
+
+// Start lets this server found or join a cluster.
+func (n *Node) Start() {
+	config := n.config
 	n.running.Go(func() { _ = n.transport.Serve(config.RaftListener) })
 	n.running.Go(func() {
 		if config.TLS != nil {
@@ -143,7 +149,6 @@ func Open(config Config) (*Node, error) {
 	n.running.Go(func() { n.every(config.Poll, nil, n.askPeers) })
 	n.running.Go(func() { n.every(config.Poll, n.changed, n.readCatalogs) })
 	n.running.Go(func() { n.every(config.Poll, n.wake, func() { n.report(n.step()) }) })
-	return n, nil
 }
 
 // Manager has the databases of this server.
