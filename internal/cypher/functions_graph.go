@@ -94,11 +94,10 @@ func fnElementID(ctx *EvalCtx, args []any) (any, error) {
 		return nil, fmt.Errorf("cypher: elementId() takes one argument")
 	}
 	database, _ := ctx.params[ResolvedDatabaseParam].(string)
-	switch element := args[0].(type) {
-	case *graph.Node:
-		return ElementID(database, element.ID), nil
-	case *graph.Relationship:
-		return ElementID(database, element.ID), nil
+	foreign, _ := ctx.params[ForeignElementsParam].(*ForeignElements)
+	switch args[0].(type) {
+	case *graph.Node, *graph.Relationship:
+		return foreign.IDsIn(database, args[0]).Element, nil
 	case nil:
 		return nil, nil
 	}

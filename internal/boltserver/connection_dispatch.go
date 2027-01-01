@@ -563,7 +563,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	addStatuses(summary, cs.version, statuses, len(res.Columns), hasRows, res.Plan != nil && res.Profile == nil)
 	result := &pendingResult{cols: res.Columns, rows: rows, summary: summary, dialect: cs.dialect, available: time.Now(), live: res.Live}
-	result.dialect.Database = res.Database
+	result.dialect.Database, result.dialect.Foreign = res.Database, res.Foreign
 	fields := make([]any, len(res.Columns))
 	for i, c := range res.Columns {
 		fields[i] = c

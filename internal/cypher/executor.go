@@ -83,6 +83,7 @@ type Result struct {
 	Live *LiveRows
 	// Database is the name of the database that the query ran on, if known.
 	Database     string
+	Foreign      *ForeignElements // in the rows, from other databases
 	unionProfile *unionProfileMeasurement
 	csvPlaces    []row // of each row that comes from LOAD CSV, for file() and linenumber()
 }
@@ -666,6 +667,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		placeIn(err, q.text)
 		if result != nil {
 			result.Database, _ = p[ResolvedDatabaseParam].(string)
+			result.Foreign, _ = p[ForeignElementsParam].(*ForeignElements)
 			result.Columns = slices.Clone(result.Columns)
 			for i, column := range result.Columns {
 				result.Columns[i] = writtenName(column)

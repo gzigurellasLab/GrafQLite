@@ -924,12 +924,12 @@ func collectRemoteResult(ctx context.Context, result neo4j.ResultWithContext) (*
 	if err != nil {
 		return nil, err
 	}
-	rows := &cypher.Result{Columns: append([]string(nil), keys...)}
+	rows := &cypher.Result{Columns: append([]string(nil), keys...), Foreign: &cypher.ForeignElements{}}
 	for result.Next(ctx) {
 		record := result.Record()
 		values := make([]any, len(record.Values))
 		for i, value := range record.Values {
-			values[i] = normalizeRemoteValue(value)
+			values[i] = normalizeRemoteValue(value, rows.Foreign)
 		}
 		rows.Rows = append(rows.Rows, values)
 		rows.RawRows = append(rows.RawRows, append([]any(nil), values...))
@@ -1051,29 +1051,33 @@ func normalizeRemoteParam(value any) any {
 	}
 }
 
-func normalizeRemoteValue(value any) any {
+func normalizeRemoteValue(value any, elements *cypher.ForeignElements) any {
 	switch value := value.(type) {
 	case neo4j.Node:
-		return &graph.Node{ID: uint64(value.Id), Labels: append([]string(nil), value.Labels...), Props: normalizeRemoteMap(value.Props)}
+		node := &graph.Node{ID: uint64(value.Id), Labels: append([]string(nil), value.Labels...), Props: normalizeRemoteMap(value.Props, elements)}
+		elements.Add(node, cypher.ElementIDs{Element: value.ElementId})
+		return node
 	case neo4j.Relationship:
-		return &graph.Relationship{ID: uint64(value.Id), Start: uint64(value.StartId), End: uint64(value.EndId), Type: value.Type, Props: normalizeRemoteMap(value.Props)}
+		relationship := &graph.Relationship{ID: uint64(value.Id), Start: uint64(value.StartId), End: uint64(value.EndId), Type: value.Type, Props: normalizeRemoteMap(value.Props, elements)}
+		elements.Add(relationship, cypher.ElementIDs{Element: value.ElementId, Start: value.StartElementId, End: value.EndElementId})
+		return relationship
 	case neo4j.Path:
 		path := make(cypher.PathValue, 0, len(value.Nodes)+len(value.Relationships))
 		for i, node := range value.Nodes {
-			path = append(path, normalizeRemoteValue(node))
+			path = append(path, normalizeRemoteValue(node, elements))
 			if i < len(value.Relationships) {
-				path = append(path, normalizeRemoteValue(value.Relationships[i]))
+				path = append(path, normalizeRemoteValue(value.Relationships[i], elements))
 			}
 		}
 		return path
 	case []any:
 		out := make([]any, len(value))
 		for i, item := range value {
-			out[i] = normalizeRemoteValue(item)
+			out[i] = normalizeRemoteValue(item, elements)
 		}
 		return out
 	case map[string]any:
-		return normalizeRemoteMap(value)
+		return normalizeRemoteMap(value, elements)
 	case time.Time:
 		return cypher.NewDateTimeValue(value)
 	case []byte:
@@ -1097,13 +1101,13 @@ func normalizeRemoteValue(value any) any {
 	}
 }
 
-func normalizeRemoteMap(values map[string]any) map[string]any {
+func normalizeRemoteMap(values map[string]any, elements *cypher.ForeignElements) map[string]any {
 	if values == nil {
 		return nil
 	}
 	out := make(map[string]any, len(values))
 	for key, value := range values {
-		out[key] = normalizeRemoteValue(value)
+		out[key] = normalizeRemoteValue(value, elements)
 	}
 	return out
 }
