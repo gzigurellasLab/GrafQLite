@@ -112,8 +112,8 @@ func TestSemanticRejectsMapAdditionAsSyntaxTypeMismatch(t *testing.T) {
 	_, err := ExecParams(graph.New(), mustParse(t, `RETURN $left + $right`), Params{
 		"left": map[string]any{"a": int64(1)}, "right": map[string]any{"b": int64(2)},
 	})
-	if err == nil || !strings.Contains(err.Error(), "Type mismatch: expected List<T> but was Map") {
-		t.Fatalf("map parameter addition error = %v; want a runtime type mismatch", err)
+	if err == nil || !strings.Contains(err.Error(), "Type mismatch for parameter 'right': expected List<T> but was Map") {
+		t.Fatalf("map parameter addition error = %v; want a type mismatch", err)
 	}
 }
 

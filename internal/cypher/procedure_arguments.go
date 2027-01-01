@@ -85,7 +85,7 @@ func procedureArguments(input row, ctx *EvalCtx, call CallClause, params Params)
 		}
 		if argument := procedure.Args[i]; !procedureArgumentAccepts(argument, value) {
 			if parameter, ok := expression.(ParamExpr); ok {
-				return nil, syntaxError(fmt.Errorf("cypher: Type mismatch for parameter '%s': expected %s but was %s", parameter.Name, staticTypeNames(argument.acceptedType()), labelPredicateValueType(value)))
+				return nil, syntaxError(fmt.Errorf("cypher: Type mismatch for parameter '%s': expected %s but was %s", parameter.Name, staticTypeNames(argument.acceptedType()), parameterTypeName(value)))
 			}
 			return nil, coercionError(argument, value)
 		}

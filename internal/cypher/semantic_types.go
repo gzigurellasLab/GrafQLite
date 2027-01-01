@@ -102,6 +102,10 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		case map[string]any:
 			return "MAP"
 		}
+	case ParamExpr:
+		if scope != nil {
+			return parameterType(scope.params[value.Name])
+		}
 	case VarExpr:
 		if scope != nil {
 			return variableType(scope.vars[value.Name])
@@ -196,6 +200,50 @@ func inferStaticCypherType(scope *semScope, expression Expr) string {
 		return "BOOLEAN"
 	}
 	return ""
+}
+
+// parameterType returns the type that Neo4j knows of a parameter before the
+// query runs. It is unknown for null, a FLOAT, bytes, a vector and a UUID. A map
+// can stand for a node or relationship.
+func parameterType(value any) string {
+	switch value.(type) {
+	case bool:
+		return "BOOLEAN"
+	case int64:
+		return "INTEGER"
+	case string:
+		return "STRING"
+	case []any:
+		return "LIST<ANY>"
+	case map[string]any:
+		return "MAP | NODE | RELATIONSHIP"
+	case DateValue:
+		return "DATE"
+	case TimeValue, LocalTimeValue:
+		return "TIME"
+	case DateTimeValue, LocalDateTimeValue:
+		return "DATETIME"
+	case DurationValue:
+		return "DURATION"
+	case PointValue:
+		return "POINT"
+	}
+	return ""
+}
+
+// parameterTypeName returns the name of the same type in errors.
+func parameterTypeName(value any) string {
+	switch value.(type) {
+	case []any:
+		return "List<T>"
+	case map[string]any:
+		return "Map, Node or Relationship"
+	case TimeValue:
+		return "Time"
+	case DateTimeValue:
+		return "DateTime"
+	}
+	return labelPredicateValueType(value)
 }
 
 // inferStaticUnion returns the types that one of several expressions can have,

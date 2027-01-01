@@ -15,8 +15,14 @@ var propertyOwners = []string{"MAP", "NODE", "RELATIONSHIP", "POINT", "DURATION"
 
 // typeMismatch is the error about an expression of another type than it needs.
 // The role says what the expression is, or is empty for an operand.
-func (s *semScope) typeMismatch(expression Expr, role string, accepted []string, actual string) error {
-	message := fmt.Sprintf("Type mismatch: expected %s but was %s", s.expectedTypes(accepted, false), s.actualType(actual, false))
+func (s *semScope) typeMismatch(expression Expr, role string, accepted []string, actual string) *placedError {
+	message := "Type mismatch: expected "
+	was := s.actualType(actual, false)
+	if parameter, ok := expression.(ParamExpr); ok {
+		message = "Type mismatch for parameter '" + parameter.Name + "': expected "
+		was = parameterTypeName(s.params[parameter.Name])
+	}
+	message += s.expectedTypes(accepted, false) + " but was " + was
 	return s.wrongType(expression, role, message, accepted, actual)
 }
 
@@ -26,7 +32,7 @@ func (s *semScope) indexMismatch(index Expr, role, accepted, actual string) erro
 	return s.wrongType(index, role, message, []string{accepted}, actual)
 }
 
-func (s *semScope) wrongType(expression Expr, role, message string, accepted []string, actual string) error {
+func (s *semScope) wrongType(expression Expr, role, message string, accepted []string, actual string) *placedError {
 	err := &placedError{place: place{offset: -1}, about: expression, message: message}
 	expected, was := s.expectedTypes(accepted, s.isCypher25()), s.actualType(actual, s.isCypher25())
 	if role == "" {
@@ -173,9 +179,17 @@ func (e *placedError) locateExpression(src string, check func([]token) error) {
 			return ok && same.message == e.message && reflect.DeepEqual(same.about, e.about)
 		})
 		if found < 0 { // the query needs the expression elsewhere, as in WITH x WHERE x
-			found = max(0, slices.IndexFunc(places, func(i int) bool {
-				return checkWithout(func(j int) bool { return j == i }) == nil
-			}))
+			needed := slices.DeleteFunc(places, func(i int) bool {
+				return checkWithout(func(j int) bool { return j == i }) != nil
+			})
+			switch {
+			case len(needed) == 0:
+				found = 0
+			case e.last:
+				found = needed[len(needed)-1]
+			default:
+				found = needed[0]
+			}
 		}
 	}
 	at := reads[found].at

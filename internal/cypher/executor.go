@@ -719,7 +719,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		}
 	}()
 	version := cypherVersionOf(q, p)
-	if err := analyzeQueryForVersion(q, initialVariables, version); err != nil {
+	if err := analyzeQueryForVersion(q, initialVariables, version, p); err != nil {
 		return nil, err
 	}
 	if err := checkTextIndexHints(g, q); err != nil {

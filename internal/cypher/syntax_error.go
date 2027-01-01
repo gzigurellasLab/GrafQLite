@@ -42,7 +42,7 @@ func hasKnownType(expression Expr) bool {
 	switch e := expression.(type) {
 	case LitExpr:
 		return e.Val != nil
-	case ParamExpr, ListExpr, MapExpr:
+	case ListExpr, MapExpr:
 		return true
 	case UnExpr:
 		return hasKnownType(e.X)

@@ -1331,7 +1331,7 @@ func (p *parser) parseParameterMap() Expr {
 		message := fmt.Sprintf("Parameter maps cannot be used in `%s` patterns (use a literal map instead, e.g. `{id: $%s.id}`)", clause, name)
 		p.wrongParameterMap = errorAt(at, "42N32", []any{clause}, message)
 	}
-	return ParamExpr{Name: name}
+	return p.readExpression(p.pos-1, p.pos-1, ParamExpr{Name: name})
 }
 
 func (p *parser) parsePropMap() (map[string]Expr, error) {

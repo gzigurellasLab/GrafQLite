@@ -159,6 +159,9 @@ func checkBooleanRole(s *semScope, expression Expr, role string) error {
 		return nil
 	}
 	types := splitStaticCypherTypeUnion(inferStaticCypherType(s, expression))
+	if _, ok := expression.(ParamExpr); ok && slices.ContainsFunc(types, isListType) {
+		return nil // true if it has elements
+	}
 	if slices.ContainsFunc(types, isListType) {
 		if slices.ContainsFunc(types, func(typ string) bool { return !isListType(typ) }) {
 			return nil
