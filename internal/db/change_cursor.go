@@ -2,10 +2,22 @@ package db
 
 import (
 	"encoding/base64"
-	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
+
+const (
+	captureDisabled   = "Neo.DatabaseError.ChangeDataCapture.Disabled"
+	invalidIdentifier = "Neo.ClientError.ChangeDataCapture.InvalidIdentifier"
+	futureIdentifier  = "Neo.TransientError.ChangeDataCapture.FutureIdentifier"
+)
+
+func captureError(code, status string, args ...any) error {
+	described := gqlstatus.New(status, args...)
+	return NewCommandError(code, described.Message, described)
+}
 
 // wholeTransaction is the sequence of a cursor that is after every change of
 // its transaction.
@@ -29,7 +41,7 @@ func (c changeCursor) String() string {
 }
 
 func parseChangeCursor(text string) (changeCursor, error) {
-	invalid := fmt.Errorf("invalid change identifier")
+	invalid := captureError(invalidIdentifier, "52N26", text)
 	decoded, err := base64.RawURLEncoding.DecodeString(text)
 	if err != nil {
 		return changeCursor{}, invalid

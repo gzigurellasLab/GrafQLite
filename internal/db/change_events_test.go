@@ -1,8 +1,11 @@
 package db
 
 import (
+	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // capturing opens a database that captures its changes.
@@ -176,5 +179,55 @@ func TestChangesResumeAfterEachEvent(t *testing.T) {
 	must(t, err)
 	if translated != from {
 		t.Errorf("translated %s, want %s", translated, from)
+	}
+}
+
+func TestErrorsOfChangeDataCapture(t *testing.T) {
+	d := capturing(t, "FULL")
+	mustQuery(t, d, `CREATE (:A), (:A)`)
+	other := capturing(t, "FULL")
+	disabled, legacy := capturing(t, "OFF"), openTestDB(t)
+	current, err := d.CDCCurrentID()
+	must(t, err)
+	foreign, err := other.CDCCurrentID()
+	must(t, err)
+	cursor, err := parseChangeCursor(current)
+	must(t, err)
+	future, sequence, outdated := cursor, cursor, cursor
+	future.lsn++
+	sequence.sequence = 2
+	outdated.epoch = "earlier"
+	const query = `CALL db.cdc.query($id)`
+	const invalid = "Neo.ClientError.ChangeDataCapture.InvalidIdentifier"
+	const off = "Neo.DatabaseError.ChangeDataCapture.Disabled"
+	for _, test := range []struct {
+		d                        *DB
+		query, id, code, message string
+		status                   string
+	}{
+		{disabled, `CALL db.cdc.current()`, "", off, "Change Data Capture is not currently enabled for this database.", "51N68"},
+		{disabled, `CALL db.cdc.earliest()`, "", off, "Change Data Capture is not currently enabled for this database.", "51N68"},
+		{disabled, query, "", off, "Change Data Capture is not currently enabled for this database.", "51N68"},
+		{legacy, query, "", off, "Change Data Capture is not currently enabled for this database.", "51N68"},
+		{d, query, "nonsense", invalid, "`nonsense` is not a valid change identifier.", "52N26"},
+		{d, `CALL db.cdc.translateId($id)`, "nonsense", invalid, "`nonsense` is not a valid change identifier.", "52N26"},
+		{d, query, foreign, invalid, "Change identifier `" + foreign + "` does not belong to this database.", "52N31"},
+		{d, query, outdated.String(), invalid, "Given ChangeIdentifier describes a transaction that occurred before any enrichment records exist.", "52N29"},
+		{d, query, sequence.String(), invalid, "Change identifier `" + sequence.String() + "` has an invalid sequence number `2`.", "52N32"},
+		{d, query, future.String(), "Neo.TransientError.ChangeDataCapture.FutureIdentifier", "Given ChangeIdentifier describes a transaction that hasn't yet occurred.", "52N30"},
+		{d, `CALL db.cdc.translateId($id)`, future.String(), "Neo.TransientError.ChangeDataCapture.FutureIdentifier", "Given ChangeIdentifier describes a transaction that hasn't yet occurred.", "52N30"},
+	} {
+		_, err := test.d.QueryParams(test.query, map[string]any{"id": test.id})
+		var failure *CommandError
+		if !errors.As(err, &failure) {
+			t.Errorf("%s with %s: %v", test.query, test.id, err)
+			continue
+		}
+		if failure.Code != test.code || failure.Message != test.message {
+			t.Errorf("%s with %s: %s %s, want %s %s", test.query, test.id, failure.Code, failure.Message, test.code, test.message)
+		}
+		if status := gqlstatus.Of(err); status == nil || status.Code != test.status {
+			t.Errorf("%s with %s: status %v, want %s", test.query, test.id, status, test.status)
+		}
 	}
 }

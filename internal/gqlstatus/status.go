@@ -297,12 +297,18 @@ var conditions = map[string]condition{
 	"51N56": {"system configuration or operation exception", "topology out of range", "The number of `%v` seeding servers `%v` is larger than the desired number of `%v` allocations `%v`."},
 	"51N57": {"system configuration or operation exception", "generic topology modification error", "Unexpected error while picking allocations. %v"},
 	"51N66": {"system configuration or operation exception", "resource exhaustion", "Insufficient resources to complete the request."},
+	"51N68": {"system configuration or operation exception", "CDC is disabled for this database", "Change Data Capture is not currently enabled for this database."},
 	"51N72": {"system configuration or operation exception", "memory pool out of memory", "Failed to allocate memory in a memory pool."},
 	"51N74": {"system configuration or operation exception", "maximum number of transactions reached", "Failed to start a new transaction. The limit of concurrent transactions is reached. Increase the number of concurrent transactions using %s in the neo4j.conf file."},
 	"51N65": {"system configuration or operation exception", "vector index dimensionality mismatch", "Vector index `%s` has a configured dimensionality of %d, but the provided vector has a dimension %d."},
 	"52N02": {procedure, "procedure execution client error", "Execution of the procedure %s() failed due to a client error."},
 	"52N16": {procedure, "invalid procedure argument list", "Invalid arguments to procedure."},
 	"52N17": {procedure, "quarantine change failed", "Setting/removing the quarantine marker failed: %s."},
+	"52N26": {procedure, "invalid change identifier", "`%s` is not a valid change identifier."},
+	"52N29": {procedure, "outdated change identifier", "Given ChangeIdentifier describes a transaction that occurred before any enrichment records exist."},
+	"52N30": {procedure, "future change identifier", "Given ChangeIdentifier describes a transaction that hasn't yet occurred."},
+	"52N31": {procedure, "wrong database", "Change identifier `%s` does not belong to this database."},
+	"52N32": {procedure, "invalid sequence number", "Change identifier `%s` has an invalid sequence number `%d`."},
 	"52N36": {procedure, "invalid procedure argument with API documentation hint", "Invalid argument `%[1]s` for `%[2]s` on procedure %[3]s(). The expected format of `%[2]s` is outlined in the %[4]s API documentation."},
 	"53N33": {function, "function invocation failed", "Failed to invoke function %s caused by: %s"},
 	"52N37": {procedure, "procedure execution error", "Execution of the procedure %s() failed."},
@@ -335,8 +341,10 @@ func (s *Status) Description() string {
 // Classification is empty for errors of code that the server does not know.
 func (s *Status) Classification() string {
 	switch s.Code {
-	case "50N10", "50N11":
+	case "50N10", "50N11", "51N68":
 		return "DATABASE_ERROR"
+	case "51N33", "51N34", "52N30":
+		return "TRANSIENT_ERROR"
 	case "52N37", "52U00":
 		return ""
 	}
