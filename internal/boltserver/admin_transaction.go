@@ -236,6 +236,13 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 		if s.manager != nil {
 			canonical = s.manager.CanonicalName(name)
 		}
+		if cs.composite != nil && !strings.EqualFold(canonical, current) {
+			selected, err := s.selectGraphOfComposite(cs, name, command)
+			if err != nil {
+				return "", restore, err
+			}
+			return command, selected, nil
+		}
 		if !strings.EqualFold(canonical, current) || s.manager != nil && s.manager.IsRemoteAlias(name) {
 			return "", restore, errOtherDatabase
 		}
@@ -294,13 +301,68 @@ func (s *Server) openGraph(cs *connState, name, query string) error {
 	return nil
 }
 
+// beginOnGraph starts a transaction on the graph of the session.
+func (s *Server) beginOnGraph(cs *connState) error {
+	if s.manager != nil && s.manager.IsCompositeDatabase(cs.database) {
+		transaction, err := s.manager.BeginComposite(cs.database, cs.transactionID(), cs.txMetadata, cs.remoteBearerToken)
+		if err != nil {
+			return err
+		}
+		cs.composite, cs.txn, cs.txnDatabase = transaction, transaction.Root, cs.database
+		return nil
+	}
+	database, err := s.selectedDB(cs)
+	if err != nil {
+		return err
+	}
+	cs.txn, cs.txnDatabase = database.BeginWorking(cs.transactionID()), cs.database
+	return nil
+}
+
+// commitOnGraph commits a transaction. It returns the name of the database that
+// can have changed, or "" if none has.
+func (s *Server) commitOnGraph(cs *connState) (name string, err error) {
+	transaction, composite := cs.txn, cs.composite
+	cs.txn, cs.composite = nil, nil
+	if composite != nil {
+		return composite.Commit()
+	}
+	database, err := s.databaseNamed(cs.txnDatabase)
+	if err != nil {
+		return "", err
+	}
+	return cs.txnDatabase, database.CommitWorking(transaction)
+}
+
+// selectGraphOfComposite moves a transaction on a composite database to one of
+// its graphs for a command.
+func (s *Server) selectGraphOfComposite(cs *connState, name, command string) (restore func(), err error) {
+	if s.manager.IsRemoteAlias(name) {
+		return nil, errOtherDatabase
+	}
+	transaction, err := cs.composite.On(name)
+	if err != nil {
+		return nil, err
+	}
+	if !db.IsShowCommand(command) {
+		if err := cs.composite.StartChange(name); err != nil {
+			return nil, err
+		}
+	}
+	root, session := cs.txn, cs.database
+	cs.txn, cs.database = transaction, s.manager.CanonicalName(name)
+	return func() { cs.txn, cs.database = root, session }, nil
+}
+
 // releaseGraph ends the use of a graph in a transaction without a commit.
 func (s *Server) releaseGraph(cs *connState) {
 	if cs.txn == nil {
 		return
 	}
-	if database, err := s.databaseNamed(cs.txnDatabase); err == nil {
+	if cs.composite != nil {
+		cs.composite.Rollback()
+	} else if database, err := s.databaseNamed(cs.txnDatabase); err == nil {
 		database.ReleaseWorkingTxnLocks(cs.txn)
 	}
-	cs.txn = nil
+	cs.txn, cs.composite = nil, nil
 }
