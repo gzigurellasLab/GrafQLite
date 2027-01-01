@@ -209,7 +209,7 @@ var databaseColumns = []struct {
 		}
 		return []any{}
 	}},
-	{"defaultLanguage", true, true, func(d DatabaseStatus) any {
+	{"defaultLanguage", false, true, func(d DatabaseStatus) any {
 		if d.DefaultLanguage == "" {
 			return "CYPHER 5"
 		}
@@ -246,6 +246,10 @@ func DatabaseTable(statuses []DatabaseStatus, command cypher.ShowDatabasesComman
 	table := &cypher.Result{}
 	cypher25 := strings.HasPrefix(strings.TrimSpace(version), "25")
 	for _, column := range databaseColumns {
+		// The Cypher 5 of Neo4j 5.26 does not have it.
+		if column.name == "defaultLanguage" && !cypher25 && !namesColumn(command.Yield) {
+			continue
+		}
 		if column.cypher25 && !cypher25 || command.Scope != "" && !column.scoped {
 			continue
 		}
@@ -263,6 +267,8 @@ func DatabaseTable(statuses []DatabaseStatus, command cypher.ShowDatabasesComman
 	}
 	return table
 }
+
+func namesColumn(yield string) bool { return !strings.HasPrefix(strings.TrimSpace(yield), "*") }
 
 // SelectDatabases keeps the databases that a SHOW DATABASE command names.
 func SelectDatabases(statuses []DatabaseStatus, command cypher.ShowDatabasesCommand, params cypher.Params) ([]DatabaseStatus, error) {

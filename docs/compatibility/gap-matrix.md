@@ -5981,6 +5981,10 @@ attempt to reverse remote changes
 databases behind their graphs keep running. A query on a stopped database
 fails with `Neo.TransientError.General.DatabaseUnavailable`
 (`TestStartAndStopCompositeDatabase`).
+`ALTER DATABASE ... SET DEFAULT LANGUAGE` also takes `system`. The default
+language of the session's database applies to every query without a `CYPHER`
+prefix, in explicit transactions and for `SHOW` and administration commands too
+(`TestDefaultLanguageOfDatabases`, `TestPositionsWithDefaultLanguage`).
 
 `dbms.cluster.uncordonServer(server)` now provides the deprecated Cypher 5
 procedure path for returning a cordoned server to `Enabled`, retaining its

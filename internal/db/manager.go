@@ -900,7 +900,7 @@ func (m *Manager) QueryParams(selectedDatabase, query string, params cypher.Para
 	if err != nil {
 		return nil, err
 	}
-	queryParams := m.withDatabaseLanguage(databaseName, parsed, m.withDatabaseContext(databaseName, params))
+	queryParams := m.withDatabaseLanguage(selectedDatabase, parsed, m.withDatabaseContext(databaseName, params))
 	recreateQueue := &databaseRecreateQueue{}
 	promotionQueue := &databasePromotionQueue{}
 	queryParams[cypher.DatabaseRecreateParam] = recreateQueue.schedule
@@ -1125,19 +1125,27 @@ func (m *Manager) withDatabaseLanguage(name string, query *cypher.Query, params 
 	if query != nil && query.CypherVersion != "" {
 		return params
 	}
-	m.mu.RLock()
-	language := m.defaultLanguages[m.resolveNameLocked(name)]
-	m.mu.RUnlock()
-	if language == "" {
+	if version, _ := params[cypher.CypherVersionParam].(string); version != "" {
+		return params // the language of the session's database
+	}
+	version := m.DefaultLanguage(name)
+	if version == "" {
 		return params
 	}
-	version := strings.TrimPrefix(language, "CYPHER ")
 	out := make(cypher.Params, len(params)+1)
 	for key, value := range params {
 		out[key] = value
 	}
 	out[cypher.CypherVersionParam] = version
 	return out
+}
+
+// DefaultLanguage returns the version of Cypher, 5 or 25, that is set for the
+// queries of a session on a database. It is empty if none is set.
+func (m *Manager) DefaultLanguage(name string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return strings.TrimPrefix(m.defaultLanguages[m.resolveNameLocked(name)], "CYPHER ")
 }
 
 // SetDefaultLanguage persists the default Cypher language for a managed
@@ -1151,7 +1159,7 @@ func (m *Manager) SetDefaultLanguage(name, language string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.dbs[name] == nil && !m.composites[name] {
+	if !m.hasDatabaseLocked(name) && name != "system" {
 		return fmt.Errorf("database %q does not exist", name)
 	}
 	next := make(map[string]string, len(m.defaultLanguages)+1)
