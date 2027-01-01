@@ -297,6 +297,12 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "SHOW TRANSACTIONS") && requester != nil {
 		return s.showAuthorizedTransactions(requester, query, params)
 	}
+	if command, err := cypher.ParseShowAccess(query); command != nil || err != nil {
+		if err != nil {
+			return nil, true, err
+		}
+		return s.showAccess(requester, command, params)
+	}
 	trimmed := strings.TrimSpace(strings.TrimSuffix(query, ";"))
 	if showSettingsRE.MatchString(trimmed) {
 		return s.showSettings(requester, trimmed, params)
@@ -311,7 +317,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		}
 		return s.alterCurrentUser(requester, oldPassword, newPassword)
 	}
-	if (showUsersRE.MatchString(query) || showUsersWithAuthRE.MatchString(query) || showUsersPipelineRE.MatchString(query) || showRolesRE.MatchString(query) || showPrivilegesRE.MatchString(query) || showUserPrivilegesRE.MatchString(query) || showAuthRulePrivilegesRE.MatchString(query) || createAuthRuleRE.MatchString(query) || alterAuthRuleRE.MatchString(query) || dropAuthRuleRE.MatchString(query) || renameAuthRuleRE.MatchString(query) || showAuthRulesRE.MatchString(query) || grantRoleToAuthRuleRE.MatchString(query) || revokeRoleFromAuthRuleRE.MatchString(query) || alterUserTagsRE.MatchString(query) || createUserRE.MatchString(query) || alterUserPasswordRE.MatchString(query) || alterUserAuthRE.MatchString(query) || alterUserStatusRE.MatchString(query) || alterUserHomeRE.MatchString(query) || alterUserRE.MatchString(query) || dropUserRE.MatchString(query) || createRoleRE.MatchString(query) || createImmutableRoleRE.MatchString(query) || createReplaceRoleRE.MatchString(query) || dropRoleRE.MatchString(query) || renameRoleRE.MatchString(query) || grantRoleRE.MatchString(query) || revokeRoleRE.MatchString(query) || privilegeRE.MatchString(query) || privilegePatternRE.MatchString(query) || privilegeRelationshipPatternRE.MatchString(query) || privilegePathRE.MatchString(query) || privilegeHomeRE.MatchString(query) || privilegeDBMSRE.MatchString(query) || privilegeLoadRE.MatchString(query)) && !s.authEnabled() && !isImmutablePrivilegeCommand(query) {
+	if (createAuthRuleRE.MatchString(query) || alterAuthRuleRE.MatchString(query) || dropAuthRuleRE.MatchString(query) || renameAuthRuleRE.MatchString(query) || grantRoleToAuthRuleRE.MatchString(query) || revokeRoleFromAuthRuleRE.MatchString(query) || alterUserTagsRE.MatchString(query) || createUserRE.MatchString(query) || alterUserPasswordRE.MatchString(query) || alterUserAuthRE.MatchString(query) || alterUserStatusRE.MatchString(query) || alterUserHomeRE.MatchString(query) || alterUserRE.MatchString(query) || dropUserRE.MatchString(query) || createRoleRE.MatchString(query) || createImmutableRoleRE.MatchString(query) || createReplaceRoleRE.MatchString(query) || dropRoleRE.MatchString(query) || renameRoleRE.MatchString(query) || grantRoleRE.MatchString(query) || revokeRoleRE.MatchString(query) || privilegeRE.MatchString(query) || privilegePatternRE.MatchString(query) || privilegeRelationshipPatternRE.MatchString(query) || privilegePathRE.MatchString(query) || privilegeHomeRE.MatchString(query) || privilegeDBMSRE.MatchString(query) || privilegeLoadRE.MatchString(query)) && !s.authEnabled() && !isImmutablePrivilegeCommand(query) {
 		return nil, true, fmt.Errorf("user administration requires authentication")
 	}
 	if match := createAuthRuleRE.FindStringSubmatch(query); match != nil {
@@ -339,147 +345,11 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		}
 		return s.changeUserTagsOperations(unquoteAdminIdentifier(match[1]), operations, params)
 	}
-	if match := showAuthRulePrivilegesRE.FindStringSubmatch(query); match != nil {
-		commands := regexp.MustCompile(`(?is)\bAS\s+(?:REVOKE\s+)?COMMANDS?\b`).MatchString(query)
-		revoke := regexp.MustCompile(`(?is)\bAS\s+REVOKE\s+COMMANDS?\b`).MatchString(query)
-		trimmedQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-		yieldMatch := regexp.MustCompile(`(?is)\s+YIELD\b`).FindStringIndex(trimmedQuery)
-		hasYield := yieldMatch != nil
-		result, err := s.showAuthRulePrivileges(splitPrivilegeNames(match[1]), commands, revoke, hasYield)
-		if err != nil {
-			return nil, true, err
-		}
-		if hasYield {
-			prefix := trimmedQuery[:yieldMatch[1]] + " "
-			return s.showPipelineWithSelectedDatabase(requester, query, prefix, result, params)
-		}
-		return result, true, nil
-	}
-	if strings.HasPrefix(strings.ToUpper(trimmed), "SHOW USERS WHERE ") {
-		tail := strings.TrimSpace(trimmed[len("SHOW USERS"):])
-		pipeline := "SHOW USERS YIELD * " + tail
-		return s.showPipelineWithSelectedDatabase(requester, pipeline, "SHOW USERS YIELD ", s.showUsers(), params)
-	}
-	if showAuthRulesRE.MatchString(query) {
-		showRole, deniedRole := false, false
-		if requester != nil {
-			showRole, deniedRole = s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SHOW ROLE"})
-			showRole = showRole && !deniedRole
-		}
-		result := s.showAuthRules(regexp.MustCompile(`(?is)\bAS\s+COMMANDS?\b`).MatchString(query), showRole)
-		trimmedQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-		if yieldAt := strings.Index(strings.ToUpper(trimmedQuery), " YIELD "); yieldAt >= 0 {
-			return s.showPipelineWithSelectedDatabase(requester, query, trimmedQuery[:yieldAt]+" YIELD ", result, params)
-		}
-		if whereAt := strings.Index(strings.ToUpper(trimmedQuery), " WHERE "); whereAt >= 0 {
-			pipeline := "SHOW AUTH RULES YIELD *" + trimmedQuery[whereAt:]
-			return s.showPipelineWithSelectedDatabase(requester, pipeline, "SHOW AUTH RULES YIELD ", result, params)
-		}
-		return result, true, nil
-	}
-	if showUsersRE.MatchString(query) {
-		return s.showUsers(), true, nil
-	}
-	if showUsersAsCommandsRE.MatchString(query) {
-		metadataVisible := false
-		if requester != nil {
-			granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SHOW USER METADATA"})
-			metadataVisible = granted && !denied
-		}
-		trimmedQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-		yieldAt := strings.Index(strings.ToUpper(trimmedQuery), " YIELD ")
-		withAuth := regexp.MustCompile(`(?is)\bWITH\s+AUTH\b`).MatchString(trimmedQuery)
-		result, err := s.showUsersAsCommands(metadataVisible, withAuth)
-		if err != nil {
-			return nil, true, err
-		}
-		if yieldAt >= 0 {
-			return s.showPipelineWithSelectedDatabase(requester, query, trimmedQuery[:yieldAt]+" YIELD ", result, params)
-		}
-		commands := &cypher.Result{Columns: []string{"command"}}
-		for _, row := range result.Rows {
-			commands.Rows = append(commands.Rows, []any{row[0]})
-		}
-		commands.RawRows = commands.Rows
-		if whereAt := strings.Index(strings.ToUpper(trimmedQuery), " WHERE "); whereAt >= 0 {
-			prefix := trimmedQuery[:whereAt] + " YIELD "
-			pipeline := trimmedQuery[:whereAt] + " YIELD command" + trimmedQuery[whereAt:]
-			return s.showPipelineWithSelectedDatabase(requester, pipeline, prefix, commands, params)
-		}
-		return commands, true, nil
-	}
-	if showUsersWithAuthRE.MatchString(query) {
-		metadataVisible := false
-		if requester != nil {
-			granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SHOW USER METADATA"})
-			metadataVisible = granted && !denied
-		}
-		trimmedQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-		yieldAt := strings.Index(strings.ToUpper(trimmedQuery), " YIELD ")
-		result := s.showUsersWithAuth(yieldAt >= 0, metadataVisible)
-		if yieldAt >= 0 {
-			return s.showPipelineWithSelectedDatabase(requester, query, trimmedQuery[:yieldAt]+" YIELD ", result, params)
-		}
-		return result, true, nil
-	}
-	if strings.HasPrefix(strings.ToUpper(trimmed), "SHOW USERS WITH AUTH WHERE ") {
-		metadataVisible := false
-		if requester != nil {
-			granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SHOW USER METADATA"})
-			metadataVisible = granted && !denied
-		}
-		tail := strings.TrimSpace(trimmed[len("SHOW USERS WITH AUTH"):])
-		pipeline := "SHOW USERS WITH AUTH YIELD * " + tail
-		return s.showPipelineWithSelectedDatabase(requester, pipeline, "SHOW USERS WITH AUTH YIELD ", s.showUsersWithAuth(false, metadataVisible), params)
-	}
-	if showUsersPipelineRE.MatchString(query) {
-		metadataVisible := false
-		if requester != nil {
-			granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SHOW USER METADATA"})
-			metadataVisible = granted && !denied
-		}
-		return s.showPipelineWithSelectedDatabase(requester, query, "SHOW USERS YIELD ", s.showUsersWithTags(true, metadataVisible), params)
-	}
-	if showCurrentUserRE.MatchString(query) {
-		return s.showCurrentUser(requester), true, nil
-	}
-	if showCurrentUserPipeRE.MatchString(query) {
-		if err := validateShowCurrentUserPipeline(query); err != nil {
-			return nil, true, err
-		}
-		result := s.showCurrentUser(requester)
-		if showCurrentUserYieldIncludesTags(query) {
-			result = s.showCurrentUserWithTags(requester, true, s.canShowUserMetadata(requester))
-		}
-		pipelineQuery := query
-		if strings.Contains(query, "*") && showCurrentUserYieldIncludesTags(query) {
-			pipelineQuery = regexp.MustCompile(`(?i)\bYIELD\s+\*`).ReplaceAllString(query, "YIELD user, roles, passwordChangeRequired, suspended, home, tags")
-		}
-		return s.showPipelineWithSelectedDatabase(requester, pipelineQuery, "SHOW CURRENT USER YIELD ", result, params)
-	}
-	if strings.HasPrefix(strings.ToUpper(trimmed), "SHOW CURRENT USER WHERE ") {
-		tail := strings.TrimSpace(trimmed[len("SHOW CURRENT USER"):])
-		pipeline := "SHOW CURRENT USER YIELD * " + tail
-		return s.showPipelineWithSelectedDatabase(requester, pipeline, "SHOW CURRENT USER YIELD ", s.showCurrentUserWithTags(requester, true, s.canShowUserMetadata(requester)), params)
-	}
 	if command, ok, err := cypher.ParseShowDatabases(query); ok || err != nil {
 		if err != nil {
 			return nil, true, err
 		}
 		return s.showDatabases(requester, command, params)
-	}
-	if showSupportedPrivilegesRE.MatchString(query) {
-		result := showSupportedPrivileges()
-		trimmedQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-		upperQuery := strings.ToUpper(trimmedQuery)
-		if yieldAt := strings.Index(upperQuery, " YIELD "); yieldAt >= 0 {
-			return s.showPipelineWithSelectedDatabase(requester, query, trimmedQuery[:yieldAt]+" YIELD ", result, params)
-		}
-		if whereAt := strings.Index(upperQuery, " WHERE "); whereAt >= 0 {
-			pipeline := trimmedQuery[:whereAt] + " YIELD *" + trimmedQuery[whereAt:]
-			return s.showPipelineWithSelectedDatabase(requester, pipeline, trimmedQuery[:whereAt]+" YIELD ", result, params)
-		}
-		return result, true, nil
 	}
 	if command, err := cypher.ParseShowAliases(trimmed); command != nil || err != nil {
 		if err != nil {
@@ -488,66 +358,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		return s.showAliases(requester, command, params)
 	}
 
-	if showRolesRE.MatchString(query) {
-		match := showRolesRE.FindStringSubmatch(query)
-		populated := strings.EqualFold(match[1], "POPULATED")
-		withUsers := strings.HasPrefix(strings.ToUpper(match[2]), "USER")
-		withAuthRules := strings.HasPrefix(strings.ToUpper(match[2]), "AUTH RULE")
-		commands := regexp.MustCompile(`(?is)\bAS\s+COMMANDS?\b`).MatchString(query)
-		includeMetadata := strings.Contains(strings.ToUpper(query), " YIELD ")
-		roles := s.showRoles(populated, withUsers, commands, includeMetadata, withAuthRules)
-		trimmedQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-		upperQuery := strings.ToUpper(trimmedQuery)
-		if yieldAt := strings.Index(upperQuery, " YIELD "); yieldAt >= 0 {
-			prefix := trimmedQuery[:yieldAt] + " YIELD "
-			return s.showPipelineWithSelectedDatabase(requester, query, prefix, roles, params)
-		}
-		if whereAt := strings.Index(upperQuery, " WHERE "); whereAt >= 0 {
-			prefix := trimmedQuery[:whereAt] + " YIELD "
-			pipeline := trimmedQuery[:whereAt] + " YIELD *" + trimmedQuery[whereAt:]
-			return s.showPipelineWithSelectedDatabase(requester, pipeline, prefix, roles, params)
-		}
-		return roles, true, nil
-	}
-	if showPrivilegesRE.MatchString(query) {
-		match := showPrivilegesRE.FindStringSubmatch(query)
-		commands := regexp.MustCompile(`(?is)\bAS\s+(?:REVOKE\s+)?COMMANDS?\b`).MatchString(query)
-		revokeCommands := regexp.MustCompile(`(?is)\bAS\s+REVOKE\s+COMMANDS?\b`).MatchString(query)
-		hasYield := regexp.MustCompile(`(?is)\bYIELD\b`).MatchString(query)
-		privileges := s.showPrivileges(match[1], commands, revokeCommands)
-		if commands {
-			privileges = s.showPrivilegeCommands(match[1], revokeCommands, hasYield)
-		} else if !requestsLegacyPrivilegeFields(query) {
-			privileges = neo4jPrivilegeView(privileges, false)
-		}
-		trimmedQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-		upperQuery := strings.ToUpper(trimmedQuery)
-		if yieldAt := strings.Index(upperQuery, " YIELD "); yieldAt >= 0 {
-			prefix := trimmedQuery[:yieldAt] + " YIELD "
-			return s.showPipelineWithSelectedDatabase(requester, query, prefix, privileges, params)
-		}
-		if whereAt := strings.Index(upperQuery, " WHERE "); whereAt >= 0 {
-			prefix := trimmedQuery[:whereAt] + " YIELD "
-			pipeline := trimmedQuery[:whereAt] + " YIELD *" + trimmedQuery[whereAt:]
-			return s.showPipelineWithSelectedDatabase(requester, pipeline, prefix, privileges, params)
-		}
-		return privileges, true, nil
-	}
-	if match := showUserPrivilegesRE.FindStringSubmatch(query); match != nil {
-		result, err := s.showUserPrivileges(requester, match[1], query)
-		if err != nil {
-			return nil, true, err
-		}
-		if !regexp.MustCompile(`(?is)\bAS\s+(?:REVOKE\s+)?COMMANDS?\b`).MatchString(query) {
-			result = neo4jPrivilegeView(result, true)
-		}
-		trimmedQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
-		upperQuery := strings.ToUpper(trimmedQuery)
-		if yieldAt := strings.Index(upperQuery, " YIELD "); yieldAt >= 0 {
-			return s.showPipelineWithSelectedDatabase(requester, query, trimmedQuery[:yieldAt]+" YIELD ", result, params)
-		}
-		return result, true, nil
-	}
 	if m := createUserRE.FindStringSubmatch(query); m != nil {
 		names, err := userNames(params, m[2])
 		if err != nil {
@@ -3107,37 +2917,14 @@ func (s *Server) showRoles(populated, withUsers, commands, includeMetadata, with
 	return result
 }
 
-func (s *Server) showPrivileges(roleFilter string, commands bool, revokeCommands ...bool) *cypher.Result {
+// showPrivileges returns the privileges of the roles, or of all roles without
+// any name.
+func (s *Server) showPrivileges(selected ...string) *cypher.Result {
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
-	revoke := len(revokeCommands) > 0 && revokeCommands[0]
-	roleFilters := splitPrivilegeNames(roleFilter)
-	selectedRoles := make(map[string]bool, len(roleFilters))
-	for _, role := range roleFilters {
+	selectedRoles := make(map[string]bool, len(selected))
+	for _, role := range selected {
 		selectedRoles[roleKey(role)] = true
-	}
-	if commands {
-		result := &cypher.Result{Columns: []string{"command"}}
-		roles := []string{}
-		if len(roleFilters) > 0 {
-			for _, role := range roleFilters {
-				roles = append(roles, roleKey(role))
-			}
-		} else {
-			roles = s.roleNames()
-		}
-		for _, role := range roles {
-			for _, privilege := range s.privilegesOf(role) {
-				command := privilegeCommand(role, privilege)
-				if revoke {
-					command = privilegeRevokeCommand(role, privilege)
-				}
-				row := []any{command}
-				result.Rows = append(result.Rows, row)
-				result.RawRows = append(result.RawRows, row)
-			}
-		}
-		return result
 	}
 	result := &cypher.Result{Columns: []string{"role", "action", "scope", "graph", "entityKind", "elements", "properties", "users", "effect", "predicateVariable", "predicate", "patternProperties", "pathPattern", "immutable"}}
 	for _, role := range s.roleNames() {
@@ -3227,10 +3014,10 @@ func privilegeCommandView(rows []privilegeCommandViewRow, memberColumn string, i
 	return result
 }
 
-func (s *Server) showPrivilegeCommands(roleFilter string, revoke, includeDetails bool) *cypher.Result {
+func (s *Server) showPrivilegeCommands(selected []string, revoke, includeDetails bool) *cypher.Result {
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
-	roles := splitPrivilegeNames(roleFilter)
+	roles := slices.Clone(selected)
 	if len(roles) == 0 {
 		roles = s.roleNames()
 	}
@@ -3469,100 +3256,85 @@ func dedupeSortedNames(names []string) []string {
 	return unique
 }
 
-func (s *Server) showUserPrivileges(requester *connState, names, query string) (*cypher.Result, error) {
+// rolesOfUsers returns the roles of each user, PUBLIC included. Without names
+// it is the requester.
+func (s *Server) rolesOfUsers(requester *connState, names []string) ([]string, map[string][]string, error) {
 	if requester == nil || requester.principal == "" {
-		return nil, fmt.Errorf("SHOW USER PRIVILEGES requires an authenticated user")
+		return nil, nil, fmt.Errorf("SHOW USER PRIVILEGES requires an authenticated user")
 	}
-	if names == "" {
-		names = requester.principal
+	if len(names) == 0 {
+		names = []string{requester.principal}
 	}
-	requested := splitPrivilegeNames(names)
-	if len(requested) == 0 {
-		return nil, fmt.Errorf("SHOW USER PRIVILEGES requires at least one user")
-	}
-	for index := range requested {
-		requested[index] = unquoteAdminIdentifier(requested[index])
-	}
-	commands := regexp.MustCompile(`(?is)\bAS\s+(?:REVOKE\s+)?COMMANDS?\b`).MatchString(query)
-	revoke := regexp.MustCompile(`(?is)\bAS\s+REVOKE\s+COMMANDS?\b`).MatchString(query)
-	includeDetails := regexp.MustCompile(`(?is)\bYIELD\b`).MatchString(query)
-	columns := []string{"user", "role", "action", "scope", "graph", "entityKind", "elements", "properties", "users", "effect", "predicateVariable", "predicate", "patternProperties", "pathPattern", "immutable"}
-	result := &cypher.Result{Columns: columns}
-	commandRows := make([]privilegeCommandViewRow, 0)
-	for _, name := range requested {
+	rolesOf := make(map[string][]string, len(names))
+	for _, name := range names {
 		s.usersMu.RLock()
 		user, ok := s.users[name]
 		s.usersMu.RUnlock()
 		if !ok {
-			return nil, fmt.Errorf("user %q does not exist", name)
+			return nil, nil, fmt.Errorf("user %q does not exist", name)
 		}
 		if name != requester.principal {
 			granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, requester.database, privilegeRequirement{Scope: "DBMS", Action: "SHOW USER"})
 			if denied || !granted {
-				return nil, fmt.Errorf("SHOW USER PRIVILEGES for another user requires SHOW USER")
+				return nil, nil, fmt.Errorf("SHOW USER PRIVILEGES for another user requires SHOW USER")
 			}
 		}
-		roles := append([]string(nil), user.Roles...)
-		publicAssigned := false
-		for _, role := range roles {
-			publicAssigned = publicAssigned || isPublicRole(role)
-		}
-		if !publicAssigned {
+		roles := slices.Clone(user.Roles)
+		if !slices.ContainsFunc(roles, isPublicRole) {
 			roles = append(roles, "public")
 		}
 		sort.Strings(roles)
-		for _, role := range roles {
-			if commands {
-				s.usersMu.RLock()
-				privileges := s.privilegesOf(role)
-				s.usersMu.RUnlock()
-				sortPrivileges(privileges)
-				for _, privilege := range privileges {
-					command := privilegeCommand("$role", privilege)
-					if revoke {
-						command = privilegeRevokeCommand("$role", privilege)
-					}
-					access := "GRANTED"
-					if strings.EqualFold(privilege.Effect, "DENY") {
-						access = "DENIED"
-					}
-					commandRows = append(commandRows, privilegeCommandViewRow{
-						command: command, access: access, action: privilegeDisplayAction(privilege.Action),
-						roles: []string{role}, members: []string{name}, immutable: privilege.Immutable,
-					})
-				}
-				continue
-			}
-			view := s.showPrivileges(role, false)
-			for _, sourceRow := range view.Rows {
-				row := append([]any{name}, sourceRow...)
-				if commands && revoke {
-					privilege := s.findRolePrivilege(role, sourceRow[0].(string))
-					if privilege != nil {
-						row[1] = privilegeRevokeCommand(role, *privilege)
-					}
-				}
-				result.Rows = append(result.Rows, row)
-				result.RawRows = append(result.RawRows, row)
+		rolesOf[name] = roles
+	}
+	return names, rolesOf, nil
+}
+
+func (s *Server) showUserPrivileges(requester *connState, names []string) (*cypher.Result, error) {
+	names, rolesOf, err := s.rolesOfUsers(requester, names)
+	if err != nil {
+		return nil, err
+	}
+	result := &cypher.Result{Columns: []string{"user", "role", "action", "scope", "graph", "entityKind", "elements", "properties", "users", "effect", "predicateVariable", "predicate", "patternProperties", "pathPattern", "immutable"}}
+	for _, name := range names {
+		for _, role := range rolesOf[name] {
+			for _, row := range s.showPrivileges(role).Rows {
+				result.Rows = append(result.Rows, append([]any{name}, row...))
 			}
 		}
 	}
-	if commands {
-		return privilegeCommandView(commandRows, "users", includeDetails), nil
-	}
+	result.RawRows = result.Rows
 	return result, nil
 }
 
-func (s *Server) findRolePrivilege(role, command string) *Privilege {
-	s.usersMu.RLock()
-	defer s.usersMu.RUnlock()
-	for _, privilege := range s.rolePrivileges[roleKey(role)] {
-		if privilegeCommand(roleKey(role), privilege) == command {
-			copy := privilege
-			return &copy
+func (s *Server) showUserPrivilegeCommands(requester *connState, names []string, revoke, includeDetails bool) (*cypher.Result, error) {
+	names, rolesOf, err := s.rolesOfUsers(requester, names)
+	if err != nil {
+		return nil, err
+	}
+	var rows []privilegeCommandViewRow
+	for _, name := range names {
+		for _, role := range rolesOf[name] {
+			s.usersMu.RLock()
+			privileges := s.privilegesOf(role)
+			s.usersMu.RUnlock()
+			sortPrivileges(privileges)
+			for _, privilege := range privileges {
+				command := privilegeCommand("$role", privilege)
+				if revoke {
+					command = privilegeRevokeCommand("$role", privilege)
+				}
+				access := "GRANTED"
+				if strings.EqualFold(privilege.Effect, "DENY") {
+					access = "DENIED"
+				}
+				rows = append(rows, privilegeCommandViewRow{
+					command: command, access: access, action: privilegeDisplayAction(privilege.Action),
+					roles: []string{role}, members: []string{name}, immutable: privilege.Immutable,
+				})
+			}
 		}
 	}
-	return nil
+	return privilegeCommandView(rows, "users", includeDetails), nil
 }
 
 func privilegeCommand(role string, privilege Privilege) string {
@@ -3749,19 +3521,7 @@ func privilegePatternText(privilege Privilege) string {
 	return pattern.String()
 }
 
-func (s *Server) showUsers() *cypher.Result {
-	return s.showUsersWithTags(false, false)
-}
-
-func (s *Server) showUsersWithTags(includeTags, showTags bool) *cypher.Result {
-	return s.showUsersWithOptions(includeTags, showTags, false)
-}
-
-func (s *Server) showUsersWithAuth(includeTags, showTags bool) *cypher.Result {
-	return s.showUsersWithOptions(includeTags, showTags, true)
-}
-
-func (s *Server) showUsersWithOptions(includeTags, showTags, includeAuth bool) *cypher.Result {
+func (s *Server) showUsers(includeTags, showTags, includeAuth bool) *cypher.Result {
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
 	names := make([]string, 0, len(s.users))
@@ -3919,28 +3679,6 @@ func (s *Server) canShowUserMetadata(requester *connState) bool {
 	}
 	granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SHOW USER METADATA"})
 	return granted && !denied
-}
-
-func showCurrentUserYieldIncludesTags(query string) bool {
-	upper := strings.ToUpper(query)
-	yieldAt := strings.Index(upper, " YIELD ")
-	if yieldAt < 0 {
-		return false
-	}
-	projection := strings.TrimSpace(query[yieldAt+len(" YIELD "):])
-	projectionEnd := len(projection)
-	for _, clause := range []string{" WHERE ", " RETURN ", " ORDER BY ", " SKIP ", " OFFSET ", " LIMIT "} {
-		if index := strings.Index(strings.ToUpper(projection), clause); index >= 0 && index < projectionEnd {
-			projectionEnd = index
-		}
-	}
-	for _, field := range strings.Split(projection[:projectionEnd], ",") {
-		field = strings.Trim(strings.TrimSpace(field), "`")
-		if field == "*" || strings.EqualFold(field, "tags") || strings.HasPrefix(strings.ToLower(field), "tags as ") {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) showCurrentUserWithTags(requester *connState, includeTags, showTags bool) *cypher.Result {

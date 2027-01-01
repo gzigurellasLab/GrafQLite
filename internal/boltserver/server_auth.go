@@ -45,13 +45,7 @@ var (
 	alterDefaultLanguageRE          = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?SET\s+DEFAULT\s+LANGUAGE\s+CYPHER\s+(5|25)` + databaseWaitClause + `\s*;?\s*$`)
 	alterDatabaseOptionRE           = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?SET\s+OPTION\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)")` + databaseWaitClause + `\s*;?\s*$`)
 	removeDatabaseOptionRE          = regexp.MustCompile(`(?is)^\s*ALTER\s+DATABASE\s+(` + adminIdentifier + `)\s+(IF\s+EXISTS\s+)?REMOVE\s+OPTION\s+([A-Za-z_][A-Za-z0-9_]*)` + databaseWaitClause + `\s*;?\s*$`)
-	showUsersRE                     = regexp.MustCompile(`(?is)^\s*SHOW\s+USERS\s*;?\s*$`)
-	showUsersAsCommandsRE           = regexp.MustCompile(`(?is)^\s*SHOW\s+USERS?(?:\s+WITH\s+AUTH)?\s+AS\s+COMMANDS?(?:(?:\s+YIELD|\s+WHERE)\b.*)?\s*;?\s*$`)
-	showUsersWithAuthRE             = regexp.MustCompile(`(?is)^\s*SHOW\s+USERS\s+WITH\s+AUTH(?:\s+YIELD\b.*)?\s*;?\s*$`)
 	showSettingsRE                  = regexp.MustCompile(`(?is)^\s*SHOW\s+SETTINGS?\b`)
-	showUsersPipelineRE             = regexp.MustCompile(`(?is)^\s*SHOW\s+USERS\s+YIELD\b`)
-	showCurrentUserRE               = regexp.MustCompile(`(?is)^\s*SHOW\s+CURRENT\s+USER\s*;?\s*$`)
-	showCurrentUserPipeRE           = regexp.MustCompile(`(?is)^\s*SHOW\s+CURRENT\s+USER\s+YIELD\b`)
 	createUserRE                    = regexp.MustCompile(`(?is)^\s*CREATE\s+(OR\s+REPLACE\s+)?USER\s+(` + userNamePattern + `)\s*(IF\s+NOT\s+EXISTS\s*)?(.*?)\s*;?\s*$`)
 	createUserTagsRE                = regexp.MustCompile(`(?is)\bSET\s+TAGS?\s+(\$[A-Za-z_][A-Za-z0-9_]*|'(?:''|[^'])*'|\[[^\]]*\])`)
 	alterUserAuthRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+USER\s+(` + userNamePattern + `)\s+SET\s+AUTH\s+'((?:''|[^'])*)'\s*\{(.*)\}\s*;?\s*$`)
@@ -80,16 +74,10 @@ var (
 	privilegeHomeRE                 = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+HOME\s+(GRAPH|DATABASE)\s*(?:\s+(ELEMENTS?|NODES?|RELATIONSHIPS?)\s+((?:` + privilegeQuotedName + `)(?:\s*,\s*` + privilegeQuotedName + `)*))?\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	privilegeDBMSRE                 = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+(.+?)\s+ON\s+DBMS\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	privilegeLoadRE                 = regexp.MustCompile(`(?is)^\s*(GRANT|DENY|REVOKE(?:\s+(?:GRANT|DENY))?)\s+((?:IMMUTABLE\s+)?LOAD)\s+ON\s+(ALL\s+DATA|CIDR\s+(?:'((?:''|[^'])*)'|"((?:""|[^"])*)"))\s+(TO|FROM)\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
-	showRolesRE                     = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|POPULATED)\s+)?ROLES?(?:\s+WITH\s+(USERS?|AUTH\s+RULES?))?(?:\s+AS\s+COMMANDS?)?(?:(?:\s+YIELD|\s+WHERE)\b.*)?\s*;?\s*$`)
-	showPrivilegesRE                = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:ALL\s+)?(?:ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+)?PRIVILEGES(?:\s+AS\s+(?:REVOKE\s+)?COMMANDS?)?(?:(?:\s+YIELD|\s+WHERE)\b.*)?\s*;?\s*$`)
-	showUserPrivilegesRE            = regexp.MustCompile(`(?is)^\s*SHOW\s+USERS?\s+(?:PRIVILEGES?|(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+PRIVILEGES?)(?:\s+AS\s+(?:REVOKE\s+)?COMMANDS?)?(?:\s+YIELD\b.*)?\s*;?\s*$`)
-	showSupportedPrivilegesRE       = regexp.MustCompile(`(?is)^\s*SHOW\s+SUPPORTED\s+PRIVILEGES?(?:(?:\s+YIELD|\s+WHERE)\b.*)?\s*;?\s*$`)
-	showAuthRulePrivilegesRE        = regexp.MustCompile(`(?is)^\s*SHOW\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+PRIVILEGES?(?:\s+AS\s+(REVOKE\s+)?COMMANDS?)?(?:\s+YIELD\b.*)?\s*;?\s*$`)
 	createAuthRuleRE                = regexp.MustCompile(`(?is)^\s*CREATE\s+(OR\s+REPLACE\s+)?AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+NOT\s+EXISTS))?\s+SET\s+CONDITION\s+(.+?)(?:\s+SET\s+ENABLED\s+(TRUE|FALSE))?\s*;?\s*$`)
 	alterAuthRuleRE                 = regexp.MustCompile(`(?is)^\s*ALTER\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+(.+?)\s*;?\s*$`)
 	dropAuthRuleRE                  = regexp.MustCompile(`(?is)^\s*DROP\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s*;?\s*$`)
 	renameAuthRuleRE                = regexp.MustCompile(`(?is)^\s*RENAME\s+AUTH\s+RULE\s+(` + adminIdentifier + `)(?:\s+(IF\s+EXISTS))?\s+TO\s+(` + adminIdentifier + `)\s*;?\s*$`)
-	showAuthRulesRE                 = regexp.MustCompile(`(?is)^\s*SHOW\s+AUTH\s+RULES?(?:\s+AS\s+COMMANDS?)?(?:(?:\s+YIELD|\s+WHERE)\b.*)?\s*;?\s*$`)
 	grantRoleToAuthRuleRE           = regexp.MustCompile(`(?is)^\s*GRANT\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+TO\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	revokeRoleFromAuthRuleRE        = regexp.MustCompile(`(?is)^\s*REVOKE\s+ROLES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s+FROM\s+AUTH\s+RULES?\s+(` + adminIdentifier + `(?:\s*,\s*` + adminIdentifier + `)*)\s*;?\s*$`)
 	alterUsersTagsRE                = regexp.MustCompile(`(?is)^\s*ALTER\s+USERS\s+((?:` + userNamePattern + `)(?:\s*,\s*` + userNamePattern + `)*)(?:\s+(IF\s+EXISTS))?\s+((?:(?:SET|ADD|REMOVE)\s+TAGS?\b|REMOVE\s+ALL\s+TAGS?\b).*)\s*;?\s*$`)
@@ -264,26 +252,27 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		return nil
 	}
 	adminQuery = cypher.CanonicalShowCommand(adminQuery, "")
-	if err := validateShowCurrentUserPipeline(adminQuery); err != nil {
+	show, err := cypher.ParseShowAccess(adminQuery)
+	if err != nil {
 		return err
 	}
-	if adminQueryRE.MatchString(adminQuery) || createAuthRuleRE.MatchString(adminQuery) || showPrivilegesRE.MatchString(adminQuery) || showUserPrivilegesRE.MatchString(adminQuery) || showIndexQueryRE.MatchString(adminQuery) || showConstraintQueryRE.MatchString(adminQuery) {
-		if requirement, ok := adminPrivilegeRequirement(adminQuery); ok {
+	if show != nil && show.Table == "CURRENT USER" {
+		if err := validateShowCurrentUserPipeline(adminQuery); err != nil {
+			return err
+		}
+	}
+	if show != nil || adminQueryRE.MatchString(adminQuery) || createAuthRuleRE.MatchString(adminQuery) || showIndexQueryRE.MatchString(adminQuery) || showConstraintQueryRE.MatchString(adminQuery) {
+		if requirement, ok := adminPrivilegeRequirement(adminQuery); ok || show != nil {
 			requirements := []privilegeRequirement{requirement}
-			upper := strings.ToUpper(strings.TrimSpace(adminQuery))
-			// A user may inspect their own current-user record without the
-			// SHOW USER privilege; listing other users remains protected.
-			if strings.HasPrefix(upper, "SHOW CURRENT USER") {
-				requirements = nil
+			if show != nil {
+				requirements = showAccessRequirements(cs, show, params)
 			}
+			upper := strings.ToUpper(strings.TrimSpace(adminQuery))
 			if strings.HasPrefix(upper, "SHOW TRANSACTIONS") {
 				// Transaction visibility is enforced per row below. Every user may
 				// inspect their own transactions without a SHOW TRANSACTION grant;
 				// transactions owned by other users remain privilege-filtered.
 				requirements = nil
-			}
-			if showUsersAsCommandsRE.MatchString(adminQuery) {
-				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "SHOW USER"})
 			}
 			if createUserRE.MatchString(adminQuery) && createUserTagsRE.MatchString(adminQuery) {
 				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "SET USER METADATA"})
@@ -336,34 +325,6 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 				// the tested Neo4j runtime. Match quoted and unquoted identifiers
 				// identically; ALTER USERS batch mutations keep their own rule.
 				requirements = []privilegeRequirement{{Scope: "DBMS", Action: "SET USER METADATA"}}
-			}
-			if showRolesRE.MatchString(adminQuery) && regexp.MustCompile(`(?is)\bWITH\s+USERS?\b`).MatchString(adminQuery) {
-				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "SHOW USER"})
-			}
-			if showRolesRE.MatchString(adminQuery) && regexp.MustCompile(`(?is)\bWITH\s+AUTH\s+RULES?\b`).MatchString(adminQuery) {
-				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "SHOW AUTH RULE"})
-			}
-			if showAuthRulePrivilegesRE.MatchString(adminQuery) {
-				requirements = append(requirements, privilegeRequirement{Scope: "DBMS", Action: "SHOW AUTH RULE"})
-			}
-			if match := showUserPrivilegesRE.FindStringSubmatch(adminQuery); len(match) == 2 {
-				showingOtherUser := false
-				for _, name := range splitPrivilegeNames(match[1]) {
-					if normalizePrivilegeIdentifier(name) != cs.principal {
-						showingOtherUser = true
-						break
-					}
-				}
-				if showingOtherUser {
-					requirements = []privilegeRequirement{
-						{Scope: "DBMS", Action: "SHOW PRIVILEGE"},
-						{Scope: "DBMS", Action: "SHOW USER"},
-					}
-				} else {
-					// Neo4j allows a user to inspect their own privileges without
-					// requiring either SHOW PRIVILEGE or SHOW USER.
-					requirements = nil
-				}
 			}
 			if showSettingsRE.MatchString(adminQuery) {
 				// Setting globs are enforced on each SHOW SETTINGS result row so
@@ -795,9 +756,6 @@ func showContinuation(command string) (string, bool) {
 }
 
 func validateShowCurrentUserPipeline(query string) error {
-	if !showCurrentUserPipeRE.MatchString(query) {
-		return nil
-	}
 	continuation, ok := showContinuation(query)
 	if !ok {
 		return nil
@@ -2875,6 +2833,12 @@ func aliasIsLocalOrUnknown(manager *db.Manager, alias string) bool {
 func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	query = normalizeCreateDatabaseTopologyOptions(query)
 	query = showServerSingularRE.ReplaceAllString(query, `${1}SERVERS${2}`)
+	if show, _ := cypher.ParseShowAccess(query); show != nil {
+		if requirements := showAccessRequirements(&connState{}, show, nil); len(requirements) > 0 {
+			return requirements[0], true
+		}
+		return privilegeRequirement{}, false
+	}
 	upper := strings.ToUpper(strings.TrimSpace(query))
 	if createAuthRuleRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "CREATE AUTH RULE"}, true
@@ -2888,20 +2852,11 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	if renameAuthRuleRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "RENAME AUTH RULE"}, true
 	}
-	if showAuthRulePrivilegesRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "SHOW PRIVILEGE"}, true
-	}
-	if showAuthRulesRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "SHOW AUTH RULE"}, true
-	}
 	if isTagOnlyAlterUserCommand(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "SET USER METADATA"}, true
 	}
 	if alterUserRemoveAuthRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "SET AUTH"}, true
-	}
-	if showSupportedPrivilegesRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "SHOW PRIVILEGE"}, true
 	}
 	if showSettingsRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "SHOW SETTING"}, true
@@ -2912,18 +2867,6 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	if match := showProceduresExecutableRE.FindStringSubmatch(query); len(match) == 3 && match[2] != "" && !strings.EqualFold(match[2], "CURRENT USER") {
 		return privilegeRequirement{Scope: "DBMS", Action: "SHOW USER"}, true
 	}
-	if showUserPrivilegesRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "SHOW PRIVILEGE"}, true
-	}
-	if strings.HasPrefix(upper, "SHOW USERS") || strings.HasPrefix(upper, "SHOW CURRENT USER") {
-		if showUsersAsCommandsRE.MatchString(query) {
-			return privilegeRequirement{Scope: "DBMS", Action: "SHOW USER CREDENTIALS"}, true
-		}
-		return privilegeRequirement{Scope: "DBMS", Action: "SHOW USER"}, true
-	}
-	if strings.HasPrefix(upper, "SHOW ") && showRolesRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "SHOW ROLE"}, true
-	}
 	if createRoleRE.MatchString(query) || createImmutableRoleRE.MatchString(query) || createReplaceRoleRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "CREATE ROLE"}, true
 	}
@@ -2932,9 +2875,6 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	}
 	if renameRoleRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DBMS", Action: "RENAME ROLE"}, true
-	}
-	if showUserPrivilegesRE.MatchString(query) || showPrivilegesRE.MatchString(query) || strings.HasPrefix(upper, "SHOW ROLE ") {
-		return privilegeRequirement{Scope: "DBMS", Action: "SHOW PRIVILEGE"}, true
 	}
 	if strings.HasPrefix(upper, "SHOW DATABASE") || strings.HasPrefix(upper, "SHOW DEFAULT DATABASE") || strings.HasPrefix(upper, "SHOW HOME DATABASE") {
 		return privilegeRequirement{Scope: "DBMS", Action: "SHOW DATABASE"}, true
