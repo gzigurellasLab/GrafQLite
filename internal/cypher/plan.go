@@ -667,15 +667,6 @@ func reorderMatchPatternsWithLimit(plan *Plan, g *graph.Graph, exactLimit int, p
 		}
 		for b := 0; b < n; b++ {
 			references := patternExternalExpressionVars(pats[b])
-			if mc.Search != nil {
-				for _, expression := range []Expr{mc.Search.Query, mc.Search.Where, mc.Search.Analyzer, mc.Search.Skip, mc.Search.Limit} {
-					for _, name := range exprVars(expression) {
-						if _, boundHere := vars[b][name]; !boundHere {
-							references[name] = struct{}{}
-						}
-					}
-				}
-			}
 			for a := 0; a < b; a++ {
 				if shareVar(vars[a], vars[b]) {
 					canReorder := reorderableFixedPathPair(pats[a], pats[b], vars[a], vars[b])

@@ -5553,11 +5553,13 @@ Linear quantified path groups such as `((a)-[:R]->(b))+` and
 `{min,max}` now execute through the
 variable-length matcher. `SEARCH` now executes against the existing node and
 relationship vector/full-text procedure indexes, including top-k, full-text
-offset, score aliases, vector in-index property filters, and post-search
-`MATCH WHERE`; it enforces Neo4j's single-bound-entity/one-hop pattern limits,
-allows `LIMIT 0`, and preserves null-extension for empty `OPTIONAL MATCH`
+offset, score aliases, and vector in-index property filters. As since Neo4j
+2026.12, the whole `MATCH` with its `WHERE` is applied before the search, and its
+pattern can have several variables, hops and parts, but no path selector
+(`TestSearchOnlyWhatMatches`, from the manual alone: there is no 2026.12 image
+to compare with). It allows `LIMIT 0`, and preserves null-extension for empty `OPTIONAL MATCH`
 searches. `SEARCH` is now gated to Cypher 25, and a `MATCH WHERE` subclause may
-appear on either side of `SEARCH` while retaining post-filter semantics
+appear on either side of `SEARCH`
 (`TestSearchSubclauseRequiresCypher25`, `TestSearchSubclauseExecutesVectorAndFulltext`).
 The implementation follows Neo4j's documented vector and full-text `SEARCH`
 forms; full-text `SEARCH` was introduced in Neo4j 2026.09, newer than the

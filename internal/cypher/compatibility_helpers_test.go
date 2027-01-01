@@ -72,15 +72,6 @@ func TestCypherCompatibilityHelperEdges(t *testing.T) {
 		}
 	}
 
-	firstNode := &graph.Node{ID: 1}
-	secondNode := &graph.Node{ID: 2}
-	firstRel := &graph.Relationship{ID: 7}
-	if !sameEntity(firstNode, &graph.Node{ID: 1}) || sameEntity(firstNode, secondNode) || sameEntity(firstNode, firstRel) || sameEntity((*graph.Node)(nil), firstNode) {
-		t.Error("sameEntity node cases are incorrect")
-	}
-	if !sameEntity(firstRel, &graph.Relationship{ID: 7}) || sameEntity(firstRel, &graph.Relationship{ID: 8}) || sameEntity(firstRel, firstNode) || sameEntity((*graph.Relationship)(nil), firstRel) || sameEntity("node", "node") {
-		t.Error("sameEntity relationship/default cases are incorrect")
-	}
 }
 
 func TestHasLoadCSVFindsNestedSources(t *testing.T) {
@@ -950,20 +941,14 @@ func TestTransactionAndSearchHelperEdges(t *testing.T) {
 	if _, ok := numericFloat("2"); ok {
 		t.Error("numericFloat accepted a string")
 	}
-	if !sameSearchContext(row{"x": int64(1)}, row{"x": int64(1)}) || sameSearchContext(row{"x": 1}, row{"x": 2}) || sameSearchContext(row{"x": 1}, row{"y": 1}) || !sameSearchContext(nil, nil) {
-		t.Error("sameSearchContext returned incorrect map equality results")
-	}
-	if got := searchCandidateLimit(graph.New(), node, 2, 3); got != 6 {
-		t.Errorf("searchCandidateLimit(empty node graph) = %d, want 6", got)
+	if got := searchCandidateLimit(graph.New(), node); got != 1 {
+		t.Errorf("searchCandidateLimit(empty node graph) = %d, want 1", got)
 	}
 	g := graph.New()
 	_, _ = g.AddNode(nil, nil)
 	_, _ = g.AddNode(nil, nil)
-	if got := searchCandidateLimit(g, relationship, 1, 2); got != 4 {
-		t.Errorf("searchCandidateLimit(relationship graph) = %d, want 4", got)
-	}
-	if got := searchCandidateLimit(g, node, int(^uint(0)>>1), 10); got != int(^uint(0)>>1) {
-		t.Errorf("searchCandidateLimit overflow = %d", got)
+	if nodes, relationships := searchCandidateLimit(g, node), searchCandidateLimit(g, relationship); nodes != 2 || relationships != 1 {
+		t.Errorf("searchCandidateLimit = %d nodes and %d relationships, want 2 and 1", nodes, relationships)
 	}
 	ctx := NewEvalCtx(g, nil)
 	if got, err := searchBoundInt(ctx, nil, nil, "SKIP"); err != nil || got != 0 {

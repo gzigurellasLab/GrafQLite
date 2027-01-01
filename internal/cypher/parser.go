@@ -1180,7 +1180,6 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 	start := p.pos
 	p.follow("'DIFFERENT'", "'REPEATABLE'")
 	c.Patterns, err = p.parsePatterns()
-	end := p.pos
 	selected := p.selectedPath
 	p.selectedPath = previousSelected
 	if err != nil {
@@ -1225,7 +1224,6 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 			if searchErr != nil {
 				return nil, searchErr
 			}
-			search.elements = p.searchedElements(start, end)
 			c.Search = &search
 			if p.searches != nil {
 				entity, _ := searchPatternBindingKind(c.Patterns, search.Binding)

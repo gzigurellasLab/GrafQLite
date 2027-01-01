@@ -5,47 +5,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 )
-
-// searchedElement is where a node or a relationship of the MATCH of a SEARCH
-// has its variable, and its first condition.
-type searchedElement struct{ variable, condition sourceOffset }
-
-// searchedElements reads the places in a pattern without groups, whose tokens
-// are given. A relationship without brackets has none.
-func (p *parser) searchedElements(start, end int) []searchedElement {
-	var elements []searchedElement
-	depth := 0
-	for at := start; at < end; at++ {
-		switch kind := p.toks[at].kind; {
-		case kind == tLParen || kind == tLBracket:
-			if depth == 0 {
-				if kind == tLParen && len(elements)%2 == 1 {
-					elements = append(elements, searchedElement{})
-				}
-				elements = append(elements, searchedElement{variable: p.sourceOffset(at + 1)})
-			}
-			depth++
-		case kind == tRParen || kind == tRBracket || kind == tRBrace:
-			depth--
-		case depth == 1 && elements[len(elements)-1].condition == 0:
-			element := &elements[len(elements)-1]
-			switch {
-			case kind == tLBrace:
-				element.condition = p.sourceOffset(at)
-			case kind == tColon || kind == tKeyword && (strings.EqualFold(p.toks[at].text, "where") || strings.EqualFold(p.toks[at].text, "is")):
-				element.condition = p.sourceOffset(at + 1)
-			}
-			if kind == tLBrace {
-				depth++
-			}
-		case kind == tLBrace:
-			depth++
-		}
-	}
-	return elements
-}
 
 // analyzeSearch checks the SEARCH of a MATCH, whose variables are in the scope.
 func analyzeSearch(s *semScope, m MatchClause) error {
@@ -57,7 +17,7 @@ func analyzeSearch(s *semScope, m MatchClause) error {
 	if kind != "node" && kind != "rel" {
 		return fmt.Errorf("cypher: SEARCH binding %q must refer to a node or relationship", search.Binding)
 	}
-	if err := validateSearchPattern(m.Patterns, search); err != nil {
+	if err := validateSearchPattern(m.Patterns); err != nil {
 		return err
 	}
 	if search.Kind == "VECTOR" && slices.Contains(exprVars(search.Query), search.Binding) {
@@ -194,49 +154,14 @@ func dependsOnBinding(value Expr, binding string) error {
 		message: "Non-predicate expressions in the search clause may not depend on the search clause binding variable."}
 }
 
-// validateSearchPattern checks that the pattern of a SEARCH is one node or one
-// relationship, and that only the searched one has a variable and conditions.
-func validateSearchPattern(patterns []Pattern, search *SearchClause) error {
-	pattern := patterns[0]
-	if len(patterns) > 1 {
-		pattern = patterns[1]
-	}
-	if len(patterns) > 1 || pattern.Quantified != nil || len(pattern.Elements) > 3 {
-		return errorAt(pattern.at, "42I72", nil, "In order to have a search clause, a MATCH statement can only have a single node or relationship pattern and no selectors.")
-	}
-	at := make([]searchedElement, len(pattern.Elements))
-	copy(at, search.elements)
-	for i, element := range pattern.Elements {
-		if name := elementVariable(element); name != "" && name != search.Binding {
-			return errorAt(at[i].variable, "42I70", nil, "In order to have a search clause, a MATCH statement can only have one bound variable.")
-		}
-	}
-	for i, element := range pattern.Elements {
-		if elementVariable(element) != search.Binding && elementHasCondition(element) {
-			return errorAt(at[i].condition, "42I71", nil, "In order to have a search clause, a MATCH statement can only have predicates on the bound variable.")
+// validateSearchPattern checks that the MATCH of a SEARCH selects no paths.
+func validateSearchPattern(patterns []Pattern) error {
+	for _, pattern := range patterns {
+		if pattern.PathSelector != "" || pattern.ShortestPath != "" || pattern.PathMode == "TRAIL" {
+			return errorAt(pattern.at, "42I72", nil, "In order to have a search clause, a MATCH statement can only have a single node or relationship pattern and no selectors.")
 		}
 	}
 	return nil
-}
-
-func elementVariable(element PatternElem) string {
-	switch element := element.(type) {
-	case NodeElem:
-		return element.Var
-	case RelElem:
-		return element.Var
-	}
-	return ""
-}
-
-func elementHasCondition(element PatternElem) bool {
-	switch element := element.(type) {
-	case NodeElem:
-		return element.constrained() || element.Where != nil
-	case RelElem:
-		return len(element.Types) != 0 || len(element.DynamicTypes) != 0 || len(element.Props) != 0 || element.PropsMap != nil || element.Where != nil
-	}
-	return false
 }
 
 type searchPropertyConstraints struct {

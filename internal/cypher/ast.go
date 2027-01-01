@@ -247,7 +247,6 @@ type SearchClause struct {
 	ScoreAlias     string
 	// Where the parts are.
 	bindingAt, nameAt, skipAt, limitAt, scoreAt sourceOffset
-	elements                                    []searchedElement
 }
 
 // CreateClause creates graph elements and binds new variables.
