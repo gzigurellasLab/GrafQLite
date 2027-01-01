@@ -38,11 +38,12 @@ type parser struct {
 	halfArrow               int                    // position after the arrow whose "<" is read, see skipComparison
 	patterns                map[int]patternAttempt // by position, see tryPattern
 	names                   []nameRead
-	matches                 map[int]matchRead     // by position, see readMatch
-	unbounded               map[int][]token       // by position, see readShortestPath
-	deprecations            map[int]deprecatedUse // by position, see noteDeprecated
-	searches                map[int]searchRead    // by position
-	dynamicReads            map[int]dynamicRead   // by position, see readDynamicProperties
+	matches                 map[int]matchRead            // by position, see readMatch
+	unbounded               map[int][]token              // by position, see readShortestPath
+	repeated                map[int]repeatedRelationship // by position
+	deprecations            map[int]deprecatedUse        // by position, see noteDeprecated
+	searches                map[int]searchRead           // by position
+	dynamicReads            map[int]dynamicRead          // by position, see readDynamicProperties
 	deprecatedByType        bool
 	expressions             *[]expressionRead // see readExpression
 	afterUse                int               // the position after the first token of a graph, which has no map projection
@@ -90,7 +91,7 @@ func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query
 }
 
 func newParser(src string, toks []token) *parser {
-	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
+	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
 }
 
 func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
@@ -106,6 +107,7 @@ func readClauses(src string, toks []token, expressions *[]expressionRead, clause
 	}
 	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
 	query.unbounded, query.deprecatedByType, query.dynamicReads = p.unbounded, p.deprecatedByType, p.dynamicReads
+	query.repeated = p.repeated
 	query.deprecatedNames, query.onlyInCypher5 = checkNameCharacters(src, toks)
 	if err := p.finishStatement(); err != nil {
 		return nil, err
@@ -1162,6 +1164,9 @@ func (p *parser) parseMatch(optional bool) (Clause, error) {
 		}
 	}
 	p.readMatch(start, c.Patterns)
+	if !c.RepeatableElements {
+		p.readRepeatedRelationships(start, c.Patterns...)
+	}
 	p.follow("a graph pattern", "'USING'", "'WHERE'")
 	if p.cypherVersion == "25" {
 		p.follow("'SEARCH'")

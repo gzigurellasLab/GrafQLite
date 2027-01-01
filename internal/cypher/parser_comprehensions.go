@@ -55,6 +55,7 @@ func (p *parser) tryPatternPredicate() (Expr, bool) {
 		p.pos, p.names, p.wrongParameterMap = start, p.names[:names], wrongMap
 		return nil, false
 	}
+	p.readRepeatedRelationships(start, pattern)
 	return p.readExpression(start, start, PatternExpr{Pattern: pattern}), true
 }
 
@@ -388,6 +389,7 @@ func (p *parser) parseListOrComp() (Expr, error) {
 	if p.at(tLParen) || p.atName(0) && p.peekN(1).kind == tEq && p.peekN(2).kind == tLParen {
 		start, names, wrongMap := p.pos, len(p.names), p.wrongParameterMap
 		if pattern, ok := p.tryPattern(); ok && !hasQuantifier(pattern) && (p.atKw("where") || p.at(tPipe)) {
+			p.readRepeatedRelationships(start, pattern)
 			return p.parsePatternComp(pattern)
 		}
 		p.pos, p.names, p.wrongParameterMap = start, p.names[:names], wrongMap
