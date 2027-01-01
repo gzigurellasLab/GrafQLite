@@ -3452,8 +3452,7 @@ func (s *Server) showUsers(includeTags, showTags, includeAuth bool) *cypher.Resu
 	for _, name := range names {
 		user := s.users[name]
 		providers := authProvidersForUser(user)
-		roles := append([]string(nil), user.Roles...)
-		sort.Strings(roles)
+		roles := shownRoles(user.Roles)
 		var passwordChangeRequired any
 		if userHasAuthProvider(user, "native") {
 			passwordChangeRequired = user.PasswordChangeRequired
@@ -3528,8 +3527,7 @@ func (s *Server) showUsersAsCommands(showTags, includeAuth bool) (*cypher.Result
 			// Silently omitting them would make the export look complete when it is not.
 			return nil, fmt.Errorf("cannot export user %q: native credentials are not configured", name)
 		}
-		roles := append([]string(nil), user.Roles...)
-		sort.Strings(roles)
+		roles := shownRoles(user.Roles)
 		var tags []string
 		if showTags {
 			tags = append(tags, user.Tags...)
@@ -3549,6 +3547,13 @@ func (s *Server) showUsersAsCommands(showTags, includeAuth bool) (*cypher.Result
 	}
 	result.RawRows = result.Rows
 	return result, nil
+}
+
+// shownRoles returns the roles of a user with the one that every user has.
+func shownRoles(roles []string) []string {
+	shown := slices.DeleteFunc(slices.Clone(roles), isPublicRole)
+	slices.Sort(shown)
+	return append(slices.Compact(shown), "PUBLIC")
 }
 
 // createUserCommand leaves out what a new user has without it.
@@ -3617,18 +3622,14 @@ func (s *Server) showCurrentUserWithTags(requester *connState, includeTags, show
 		if showTags {
 			suspended = user.Suspended
 			if requester != nil {
-				roleNames := append([]string(nil), requester.roles...)
-				roleNames = append(roleNames, "PUBLIC")
-				roles = sortedUniquePrivilegeNames(roleNames)
+				roles = shownRoles(requester.roles)
 			}
 		}
 		if user.HomeDatabase != "" {
 			home = user.HomeDatabase
 		}
 		if includeTags && showTags {
-			visibleTags := append([]string{}, user.Tags...)
-			sort.Strings(visibleTags)
-			tags = visibleTags
+			tags = append([]string{}, user.Tags...)
 		}
 	}
 	s.usersMu.RUnlock()

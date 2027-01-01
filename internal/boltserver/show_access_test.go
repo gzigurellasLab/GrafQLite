@@ -19,7 +19,7 @@ func TestShowPrivilegesOfSeveralUsers(t *testing.T) {
 		"SHOW USER bob PRIVILEGES\nYIELD action, segment\nWHERE action = 'write'":             "write NODE(*); write RELATIONSHIP(*)",
 		"SHOW ROLE `show as yield where` PRIVILEGES AS COMMANDS":                              "GRANT EXECUTE PROCEDURE db.labels ON DBMS TO `show as yield where`",
 		"SHOW ROLES\nAS COMMANDS\nWHERE command ENDS WITH 'where`'":                           "CREATE ROLE `show as yield where`",
-		"SHOW USERS\nWHERE user = 'ann'\n":                                                    "ann [reader show as yield where] false false <nil>",
+		"SHOW USERS\nWHERE user = 'ann'\n":                                                    "ann [reader show as yield where PUBLIC] false false <nil>",
 		"SHOW USER // all\n YIELD user ORDER BY user LIMIT 1":                                 "ann",
 	} {
 		if got := strings.Join(run(query), "; "); got != want {
