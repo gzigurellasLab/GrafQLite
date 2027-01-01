@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "name": "docs",
+      "label": "Doc",
+      "labels": [
+        "Doc"
+      ],
+      "property": "e",
+      "dimensions": 3,
+      "similarity": "cosine"
+    }
+  ]
+}

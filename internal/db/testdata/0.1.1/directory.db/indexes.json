@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "name": "person_age",
+      "label": "Person",
+      "property": "age",
+      "type": "RANGE",
+      "entityType": "NODE"
+    },
+    {
+      "name": "person_two",
+      "label": "Person",
+      "property": "",
+      "properties": [
+        "name",
+        "age"
+      ],
+      "type": "RANGE",
+      "entityType": "NODE"
+    },
+    {
+      "name": "person_bio",
+      "label": "Person",
+      "property": "bio",
+      "type": "TEXT",
+      "entityType": "NODE"
+    },
+    {
+      "name": "value_point",
+      "label": "Value",
+      "property": "v",
+      "type": "POINT",
+      "entityType": "NODE",
+      "indexConfig": {
+        "spatial.cartesian-3d.max": [
+          1000000,
+          1000000,
+          1000000
+        ],
+        "spatial.cartesian-3d.min": [
+          -1000000,
+          -1000000,
+          -1000000
+        ],
+        "spatial.cartesian.max": [
+          1000000,
+          1000000
+        ],
+        "spatial.cartesian.min": [
+          -1000000,
+          -1000000
+        ],
+        "spatial.wgs-84-3d.max": [
+          180,
+          90,
+          1000000
+        ],
+        "spatial.wgs-84-3d.min": [
+          -180,
+          -90,
+          -1000000
+        ],
+        "spatial.wgs-84.max": [
+          180,
+          90
+        ],
+        "spatial.wgs-84.min": [
+          -180,
+          -90
+        ]
+      }
+    },
+    {
+      "name": "knows_since",
+      "relationshipType": "KNOWS",
+      "property": "since",
+      "type": "RANGE",
+      "entityType": "RELATIONSHIP"
+    }
+  ]
+}

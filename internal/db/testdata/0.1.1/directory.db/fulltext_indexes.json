@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "name": "bios",
+      "labels": [
+        "Person"
+      ],
+      "properties": [
+        "bio"
+      ]
+    }
+  ]
+}

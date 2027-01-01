@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "name": "gql_lookup_node",
+      "property": "",
+      "type": "LOOKUP",
+      "entityType": "NODE"
+    },
+    {
+      "name": "gql_lookup_relationship",
+      "property": "",
+      "type": "LOOKUP",
+      "entityType": "RELATIONSHIP"
+    }
+  ]
+}
