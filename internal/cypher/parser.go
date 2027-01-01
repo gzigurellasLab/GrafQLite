@@ -44,6 +44,7 @@ type parser struct {
 	deprecations            map[int]deprecatedUse        // by position, see noteDeprecated
 	searches                map[int]searchRead           // by position
 	dynamicReads            map[int]dynamicRead          // by position, see readDynamicProperties
+	unmatchable             map[int]LabelExpr            // by position, see readTypeExpression
 	deprecatedByType        bool
 	expressions             *[]expressionRead // see readExpression
 	afterUse                int               // the position after the first token of a graph, which has no map projection
@@ -91,7 +92,7 @@ func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query
 }
 
 func newParser(src string, toks []token) *parser {
-	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}}
+	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}}
 }
 
 func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (_ *Query, err error) {
@@ -107,7 +108,7 @@ func readClauses(src string, toks []token, expressions *[]expressionRead, clause
 	}
 	query.text, query.names, query.matches, query.deprecations = src, p.names, p.matches, p.deprecations
 	query.unbounded, query.deprecatedByType, query.dynamicReads = p.unbounded, p.deprecatedByType, p.dynamicReads
-	query.repeated = p.repeated
+	query.repeated, query.unmatchable = p.repeated, p.unmatchable
 	query.deprecatedNames, query.onlyInCypher5 = checkNameCharacters(src, toks)
 	if err := p.finishStatement(); err != nil {
 		return nil, err
