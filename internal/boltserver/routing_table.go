@@ -38,12 +38,9 @@ func (s *Server) routingTable(cs *connState, context map[string]any, database st
 		}
 		return ttl, servers, err
 	}
-	here, writers := []any{address}, []any{address}
-	if s.db != nil && s.db.ReadOnly() {
-		writers = []any{}
-	}
+	here := []any{address}
 	return 300, []any{
-		map[string]any{"role": "WRITE", "addresses": writers},
+		map[string]any{"role": "WRITE", "addresses": here},
 		map[string]any{"role": "READ", "addresses": here},
 		map[string]any{"role": "ROUTE", "addresses": here},
 	}, nil
