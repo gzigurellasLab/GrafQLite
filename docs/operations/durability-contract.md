@@ -65,9 +65,9 @@ Therefore:
 
 ## Limits and non-guarantees
 
-- The default mutation payload limit is 64 MiB.
-- The default snapshot/native-file limit is 1 GiB; callers may override both
-  limits through the storage options.
+- The default mutation payload limit is 2 GiB.
+- The default snapshot/native-file limit is 1 TiB, and the memory is the real one;
+  callers may override both limits through the storage options.
 - Filesystem-full, permission, device, and hardware `fsync` failures are
   surfaced as errors. CI deterministically injects these failures; a release
   cannot claim immunity from host or hardware failure without an environment-

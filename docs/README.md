@@ -283,8 +283,8 @@ and committed post-checkpoint WAL state remains recoverable. These are
 reproducible fault models, not a claim that every real filesystem-full behavior
 has been tested.
 
-Persistent-size limits are finite and deterministic: a transaction payload
-defaults to 64 MiB and a database/checkpoint file to 1 GiB. Oversized
+A transaction can have 2 GiB of changes, and a database as much as the memory
+holds: the limit of its file is 1 TiB. Oversized
 transactions are rejected before WAL or single-file append; oversized
 snapshots are rejected before the atomic replace. Embedded callers can
 override the directory-backed limits through `storage.OpenDurableWithOptions`

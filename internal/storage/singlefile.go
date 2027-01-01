@@ -78,7 +78,7 @@ type SingleFileStore struct {
 	testSyncCreateDir         func(string) error
 }
 
-const DefaultSingleFileMaxMutationPayloadBytes int64 = 64 << 20
+const DefaultSingleFileMaxMutationPayloadBytes = DefaultMaxMutationPayloadBytes
 
 const changeCaptureModeMetadata = "cdc/config"
 
@@ -93,7 +93,7 @@ func (s *SingleFileStore) Snapshot() (uint64, *graph.Graph) {
 }
 
 // OpenSingleFile opens or creates the current versioned single-file database.
-// maxBytes limits the physical file size; <=0 selects a 1 GiB default.
+// maxBytes limits the physical file size; <=0 selects DefaultMaxSnapshotBytes.
 func OpenSingleFile(path string, maxBytes int64) (*SingleFileStore, error) {
 	return OpenSingleFileWithOptions(path, maxBytes, DefaultSingleFileMaxMutationPayloadBytes)
 }
