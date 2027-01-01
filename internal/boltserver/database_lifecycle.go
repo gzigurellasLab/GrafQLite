@@ -385,6 +385,7 @@ func (s *Server) awaitServers(seconds int64, started time.Time, ids ...string) *
 		for _, server := range order {
 			if involved[server.Server] {
 				result.Rows = append(result.Rows, databaseWaitRow(server.Address, done[server.Server]))
+				result.Statuses = append(result.Statuses, serverProgress(server, done[server.Server]))
 				complete = complete && done[server.Server]
 			}
 		}

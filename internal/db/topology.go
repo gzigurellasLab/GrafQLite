@@ -1730,6 +1730,21 @@ func topologyCountOption(options map[string]any, name string, fallback int) (int
 
 // SetDatabaseTopology applies the supported single-primary topology and
 // reconciles the requested secondary count with the persisted placement.
+// RequestedTopology returns how many copies a database should have. Without
+// primaries there is no such database.
+func (m *Manager) RequestedTopology(database string) (primaries, secondaries int) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	name := m.resolveNameLocked(m.FoldName(database))
+	if one := m.topology.Databases[name]; one != nil {
+		return one.Primaries, one.Secondaries
+	}
+	if !m.isStandardLocked(name) {
+		return 0, 0
+	}
+	return 1, len(m.topology.Replicas[name])
+}
+
 func (m *Manager) SetDatabaseTopology(database string, primaries, secondaries int) error {
 	database = m.FoldName(database)
 	if m.cluster != nil {

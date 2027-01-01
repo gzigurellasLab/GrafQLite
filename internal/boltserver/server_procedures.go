@@ -25,7 +25,13 @@ func (s *Server) executeServerProcedure(requester *connState, query string, para
 			return nil, true, fmt.Errorf("%s must be called against the system database", name)
 		}
 	}
-	result, err := cypher.ExecParams(graph.New(), parsed, s.withSystemDatabase(params))
+	var notifications []any
+	params = s.withSystemDatabase(params)
+	params[cypher.ServerProceduresParam] = s.notingCordonedServers(&notifications)
+	result, err := cypher.ExecParams(graph.New(), parsed, params)
+	if err == nil {
+		result.Statuses = append(result.Statuses, notifications...)
+	}
 	return result, true, err
 }
 
