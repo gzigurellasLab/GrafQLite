@@ -484,8 +484,11 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		summary["stats"] = map[string]any{"system-updates": int64(res.SystemUpdates), "contains-system-updates": true}
 	}
 	if res.Profile != nil {
-		summary["profile"] = boltProfileMetadata(res.Profile)
+		profile := boltProfileMetadata(res.Profile)
+		cypher.NumberOperators(profile)
+		summary["profile"] = profile
 	} else if res.Plan != nil {
+		cypher.NumberOperators(res.Plan)
 		summary["plan"] = res.Plan
 	}
 	statuses := append([]any(nil), res.Statuses...)
@@ -573,47 +576,7 @@ func boltProfileMetadata(profile map[string]any) map[string]any {
 		}
 		converted["args"] = args
 	}
-	assignBoltProfilePlanIDs(converted)
 	return converted
-}
-
-func assignBoltProfilePlanIDs(profile map[string]any) {
-	if profile == nil {
-		return
-	}
-	var visit func(map[string]any)
-	var id int64
-	visit = func(operator map[string]any) {
-		if operator == nil {
-			return
-		}
-		args, _ := operator["args"].(map[string]any)
-		if args == nil {
-			args = make(map[string]any)
-			operator["args"] = args
-		}
-		args["Id"] = id
-		id++
-		children, _ := operator["children"].([]any)
-		// Outer hash-join plan arguments are numbered from the bound input
-		// side first, even when the PROFILE tree exposes the optional branch
-		// first in Children(). Neo4j assigns IDs in depth-first pre-order, so
-		// visit the complete bound subtree before the optional subtree.
-		if operator["operatorType"] == "NodeRightOuterHashJoin" && len(children) == 2 {
-			children = []any{children[1], children[0]}
-		}
-		// Cartesian-product inputs are numbered in reverse of the displayed
-		// child order by Neo4j's logical plan builder.
-		if operator["operatorType"] == "CartesianProduct" && len(children) == 2 {
-			children = []any{children[1], children[0]}
-		}
-		for _, child := range children {
-			if nested, ok := child.(map[string]any); ok {
-				visit(nested)
-			}
-		}
-	}
-	visit(profile)
 }
 
 // dispatchStreaming handles PULL and DISCARD.
