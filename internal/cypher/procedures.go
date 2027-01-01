@@ -274,7 +274,9 @@ func statsGraphCounts(tx *Tx) map[string]any {
 	constraints := []any{}
 	if raw, ok := tx.ContextValue("__gql.statsConstraints"); ok {
 		if values, ok := raw.([]any); ok {
-			constraints = values
+			for _, value := range values {
+				constraints = append(constraints, statsConstraint(value.(map[string]any)))
+			}
 		}
 	}
 	return map[string]any{"relationships": relationships, "nodes": nodes, "indexes": indexes, "constraints": constraints}
