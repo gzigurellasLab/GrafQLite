@@ -56,6 +56,7 @@ type Tx struct {
 	g      *graph.Graph
 	mode   TxMode
 	params Params
+	failed error // of the first Query that failed
 }
 
 func newTx(g *graph.Graph, mode TxMode, params Params) *Tx {

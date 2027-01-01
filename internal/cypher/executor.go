@@ -461,6 +461,10 @@ type ProjectionProfileStats struct {
 	HasFilter                bool
 }
 
+// runsInPlaceParam marks a query in another one: if it fails, that one fails
+// too, so it needs no copy of the graph.
+const runsInPlaceParam = "__gql.runsInPlace"
+
 const profileMeasurementsParam = "__gql.profileMeasurements"
 const profileDBHitsParam = "__gql.profileDBHits"
 const profileSortTimeParam = "__gql.profileSortTime"
@@ -803,7 +807,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	p = resourceParams
 	defer queryResources.close()
 	target := g
-	if HasWrite(q) {
+	if HasWrite(q) && p[runsInPlaceParam] == nil {
 		target = graph.Clone(g)
 	}
 	// Keep ordinary outer writes atomic while journaling successful inner

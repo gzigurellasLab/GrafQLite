@@ -233,7 +233,12 @@ func listOf[T any](items []T) []any {
 }
 
 // toEngine returns a value of a program as the engine uses it.
-func toEngine(value any) (any, error) {
+func toEngine(value any) (any, error) { return converter{}.toEngine(value) }
+
+// converter finds the entities that a value names, if tx is not nil.
+type converter struct{ tx *cypher.Tx }
+
+func (c converter) toEngine(value any) (any, error) {
 	switch v := value.(type) {
 	case nil, bool, string, int64, float64,
 		cypher.UserFunctionEntity:
@@ -265,6 +270,20 @@ func toEngine(value any) (any, error) {
 			coordinates[i] = coordinate
 		}
 		return graph.NewVector(v.Type, coordinates), nil
+	case Node:
+		if c.tx != nil {
+			return c.node(v.ID)
+		}
+	case Relationship:
+		if c.tx != nil {
+			return c.relationship(v.ID)
+		}
+	case Path:
+		if c.tx != nil {
+			return c.path(v)
+		}
+	}
+	switch value.(type) {
 	case Node, Relationship, Path:
 		return nil, fmt.Errorf("a value of the type %T cannot be sent to a query", value)
 	}
@@ -287,14 +306,14 @@ func toEngine(value any) (any, error) {
 		if v.IsNil() {
 			return nil, nil
 		}
-		return toEngine(v.Elem().Interface())
+		return c.toEngine(v.Elem().Interface())
 	case reflect.Slice, reflect.Array:
 		if v.Kind() == reflect.Slice && v.IsNil() {
 			return nil, nil
 		}
 		out := make([]any, v.Len())
 		for i := range out {
-			item, err := toEngine(v.Index(i).Interface())
+			item, err := c.toEngine(v.Index(i).Interface())
 			if err != nil {
 				return nil, err
 			}
@@ -310,7 +329,7 @@ func toEngine(value any) (any, error) {
 		}
 		out := make(map[string]any, v.Len())
 		for entries := v.MapRange(); entries.Next(); {
-			item, err := toEngine(entries.Value().Interface())
+			item, err := c.toEngine(entries.Value().Interface())
 			if err != nil {
 				return nil, err
 			}
@@ -319,6 +338,42 @@ func toEngine(value any) (any, error) {
 		return out, nil
 	}
 	return nil, fmt.Errorf("a value of the type %T cannot be sent to a query", value)
+}
+
+func (c converter) node(id uint64) (any, error) {
+	if node := c.tx.Node(id); node != nil {
+		return node, nil
+	}
+	return nil, fmt.Errorf("there is no node with the ID %d", id)
+}
+
+func (c converter) relationship(id uint64) (any, error) {
+	if relationship := c.tx.Rel(id); relationship != nil {
+		return relationship, nil
+	}
+	return nil, fmt.Errorf("there is no relationship with the ID %d", id)
+}
+
+func (c converter) path(p Path) (any, error) {
+	if len(p.Nodes) != len(p.Relationships)+1 {
+		return nil, fmt.Errorf("a path has %d nodes and %d relationships", len(p.Nodes), len(p.Relationships))
+	}
+	var out cypher.PathValue
+	for i, node := range p.Nodes {
+		if i != 0 {
+			relationship, err := c.relationship(p.Relationships[i-1].ID)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, relationship)
+		}
+		found, err := c.node(node.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, found)
+	}
+	return out, nil
 }
 
 func engineParams(params Params) (cypher.Params, error) {
