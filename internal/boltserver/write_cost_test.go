@@ -53,6 +53,9 @@ func TestQueriesOfUsersDoNotReadEverything(t *testing.T) {
 		}
 		return least
 	}
+	// Reading all nodes takes 11 MB or more. The race detector adds up to about
+	// 0.5 MB at random, because it drops some of the buffers kept for reuse.
+	const margin = 3 << 20
 	small := map[string]uint64{}
 	for _, nodes := range []int{100, 50000} {
 		runQuery(t, admin, "MATCH (n) DETACH DELETE n", nil)
@@ -62,7 +65,7 @@ func TestQueriesOfUsersDoNotReadEverything(t *testing.T) {
 				got, name := cost(user, query), fmt.Sprintf("%s: %s", user, query)
 				if nodes == 100 {
 					small[name] = got
-				} else if got > small[name]+300_000 {
+				} else if got > small[name]+margin {
 					t.Errorf("%s allocates %d KB with %d nodes, %d KB with 100", name, got>>10, nodes, small[name]>>10)
 				}
 			}
