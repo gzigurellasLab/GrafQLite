@@ -24,6 +24,7 @@ func (g *Group) noteLast() error {
 	last, err := g.log.last()
 	g.last.Store(&last)
 	g.term.Store(g.log.state.GetTerm())
+	g.committed.Store(g.log.state.GetCommit())
 	return err
 }
 

@@ -104,6 +104,7 @@ type DB struct {
 	databaseName      string
 	accessMu          sync.RWMutex
 	readOnly          atomic.Bool
+	checkpoints       checkpointCounter
 	readOnlyInCluster atomic.Bool // the cluster stores it, and not the database
 	constraintsMu     sync.RWMutex
 	constraints       []uniqueConstraint
@@ -452,7 +453,38 @@ func (d *DB) Backup(destination string) error {
 func (d *DB) Checkpoint() error {
 	d.constraintsMu.RLock()
 	defer d.constraintsMu.RUnlock()
-	return d.ds.Checkpoint()
+	begin := time.Now()
+	if err := d.ds.Checkpoint(); err != nil {
+		return err
+	}
+	d.checkpoints.add(time.Since(begin))
+	return nil
+}
+
+// Checkpoints counts checkpoints since the database was opened.
+type Checkpoints struct {
+	Number      int
+	Total, Last time.Duration // that they took
+}
+
+type checkpointCounter struct {
+	mu sync.Mutex
+	Checkpoints
+}
+
+func (c *checkpointCounter) add(elapsed time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Number++
+	c.Total += elapsed
+	c.Last = elapsed
+}
+
+// Checkpoints returns what the checkpoints since the opening were.
+func (d *DB) Checkpoints() Checkpoints {
+	d.checkpoints.mu.Lock()
+	defer d.checkpoints.mu.Unlock()
+	return d.checkpoints.Checkpoints
 }
 
 func (d *DB) transactionID(params cypher.Params) string {

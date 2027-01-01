@@ -25,6 +25,10 @@ func (n *Node) Member(id string) (db.RaftMember, bool) {
 		Applied: own.Applied, Primary: wanted.Primary, Votes: own.State.Votes && own.Leader != 0,
 		Healthy: own.State.Failure == "", CommandsPerSecond: group.CommandsPerSecond(),
 	}
+	result.Appended, result.Committed, result.Term = group.Last().Index, group.Committed(), group.Term()
+	counts := group.Counts()
+	result.Proposed, result.Confirmed, result.Failed, result.Unknown = counts.Proposed, counts.Confirmed, counts.Failed, counts.Unknown
+	result.Elections, result.Attempts = counts.Elections, counts.Attempts
 	result.SinceLeader, result.HeardLeader = group.SinceLeader()
 	for _, one := range database.Members {
 		if one.Number == own.Leader {

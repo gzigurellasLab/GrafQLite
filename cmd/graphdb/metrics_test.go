@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,13 +37,18 @@ func metricsAt(t *testing.T, address string) map[string]float64 {
 	return values
 }
 
-func TestMetricsForPrometheus(t *testing.T) {
+func freeAddress(t *testing.T) string {
+	t.Helper()
 	listener, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	address := listener.Addr().String()
-	_ = listener.Close()
+	defer func() { _ = listener.Close() }()
+	return listener.Addr().String()
+}
+
+func TestMetricsForPrometheus(t *testing.T) {
+	address := freeAddress(t)
 	server := startAlone(t, "server.metrics.prometheus.enabled=true", "server.metrics.prometheus.endpoint="+address, "server.metrics.filter=*",
 		"server.metrics.deny_filter=*vm.heap.max")
 	server.run("bolt", "neo4j", `CREATE (:A)-[:B {c: 1}]->(:D)`)
@@ -155,5 +161,76 @@ func TestMetricsForGraphiteAndFiles(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the file has %q", content)
 		}
+	}
+}
+
+func TestMetricsOfACluster(t *testing.T) {
+	servers := newTestProcesses(t, 3, "initial.dbms.default_primaries_count=3", "server.metrics.prometheus.enabled=true", "server.metrics.filter=*")
+	var addresses []string
+	for _, server := range servers {
+		address := freeAddress(t)
+		addresses = append(addresses, address)
+		server.args = append(server.args, "--setting", "server.metrics.prometheus.endpoint="+address)
+		server.start()
+	}
+	servers[0].waitFor("system", `SHOW DATABASE neo4j YIELD currentPrimariesCount RETURN DISTINCT currentPrimariesCount`, int64(3))
+	for range 3 {
+		servers[0].run("neo4j", "neo4j", `CREATE ()`)
+	}
+	const raft = "neo4j_database_neo4j_cluster_raft_"
+	sums := func() (sum map[string]float64, all []map[string]float64) {
+		sum = map[string]float64{}
+		for _, address := range addresses {
+			one := metricsAt(t, address)
+			all = append(all, one)
+			for name, value := range one {
+				sum[name] += value
+			}
+		}
+		return sum, all
+	}
+	waitUntil := func(what string, holds func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); !holds(); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				sum, _ := sums()
+				for name := range sum {
+					if !strings.Contains(name, "cluster") {
+						delete(sum, name)
+					}
+				}
+				t.Fatalf("%s: %v", what, sum)
+			}
+		}
+	}
+	waitUntil("one leader, and the same changes everywhere", func() bool {
+		sum, all := sums()
+		for _, one := range all {
+			if one[raft+"applied_index"] < 3 || one[raft+"applied_index"] != all[0][raft+"commit_index"] || one[raft+"append_index"] != one[raft+"commit_index"] ||
+				one[raft+"term"] != all[0][raft+"term"] || one["neo4j_dbms_cluster_discovery_memberset_reachable"] != 3 {
+				return false
+			}
+		}
+		return sum[raft+"is_leader"] == 1 && sum["neo4j_database_system_cluster_raft_is_leader"] == 1 && sum[raft+"elections_triggered_total"] >= 1 &&
+			sum[raft+"replication_success_total"] >= 3 && sum[raft+"replication_new_total"] == sum[raft+"replication_success_total"]+sum[raft+"replication_fail_total"]+sum[raft+"replication_maybe_total"]
+	})
+	servers[2].kill()
+	addresses = addresses[:2]
+	waitUntil("a server is missing", func() bool {
+		sum, _ := sums()
+		return sum["neo4j_dbms_cluster_discovery_memberset_unreachable"] == 2 && sum[raft+"is_leader"] == 1
+	})
+}
+
+func TestCheckpointMetrics(t *testing.T) {
+	address := freeAddress(t)
+	server := startAlone(t, "server.metrics.prometheus.enabled=true", "server.metrics.prometheus.endpoint="+address)
+	server.run("bolt", "neo4j", `CREATE ()`)
+	server.run("bolt", "neo4j", `CALL db.checkpoint()`)
+	server.run("bolt", "neo4j", `CALL db.checkpoint()`)
+	got := metricsAt(t, address)
+	if got["neo4j_database_neo4j_check_point_events_total"] != 2 || got["neo4j_database_neo4j_check_point_total_time_total"] <= 0 || got["neo4j_database_neo4j_check_point_duration"] <= 0 {
+		t.Errorf("checkpoints: %v, %v ms, last %v ms", got["neo4j_database_neo4j_check_point_events_total"],
+			got["neo4j_database_neo4j_check_point_total_time_total"], got["neo4j_database_neo4j_check_point_duration"])
 	}
 }

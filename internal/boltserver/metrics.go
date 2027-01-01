@@ -91,7 +91,48 @@ func (s *Server) Metrics() []metrics.Metric {
 		counter("dbms.db.operation.count.drop", "The number of databases that a command dropped.", a.dropped.Load()),
 		counter("dbms.db.operation.count.failed", "The number of commands for databases that failed.", a.failedCommands.Load()),
 	)
-	return append(found, s.databaseMetrics()...)
+	found = append(found, s.databaseMetrics()...)
+	if s.manager == nil || !s.manager.InCluster() {
+		return found
+	}
+	for _, hosted := range s.manager.HostedDatabases() {
+		member := &hosted.Member
+		for _, metric := range memberMetrics(member, member.Leader != "" && member.Leader == s.manager.LocalServerID()) {
+			metric.Name = "database." + hosted.Name + "." + metric.Name
+			found = append(found, metric)
+		}
+	}
+	return append(found, reachMetrics(s.manager.ServersInReach())...)
+}
+
+func reachMetrics(reachable, unreachable int) []metrics.Metric {
+	return []metrics.Metric{
+		gauge("dbms.cluster.discovery.memberset.reachable", "The number of servers of the cluster that answer, with this one.", reachable),
+		gauge("dbms.cluster.discovery.memberset.unreachable", "The number of servers of the cluster that do not answer.", unreachable),
+	}
+}
+
+// memberMetrics describes the copy of a database in a cluster.
+func memberMetrics(member *db.RaftMember, leads bool) []metrics.Metric {
+	leader := 0
+	if leads {
+		leader = 1
+	}
+	return []metrics.Metric{
+		gauge("cluster.raft.append_index", "The number of the last change in the log of this server.", member.Appended),
+		gauge("cluster.raft.commit_index", "The number of the last change that this server knows to be confirmed.", member.Committed),
+		gauge("cluster.raft.applied_index", "The number of the last change that the copy of the database has.", member.Applied),
+		gauge("cluster.raft.term", "The number of the last election.", member.Term),
+		gauge("cluster.raft.is_leader", "1 if this server takes the writes, and 0 otherwise.", leader),
+		gauge("cluster.raft.last_leader_message", "The milliseconds since the last message of the leader.", member.SinceLeader.Milliseconds()),
+		counter("cluster.raft.replication_new", "The number of changes that this server proposed.", member.Proposed),
+		counter("cluster.raft.replication_attempt", "The same number, because the server proposes each change once.", member.Proposed),
+		counter("cluster.raft.replication_success", "The number of its changes that are confirmed.", member.Confirmed),
+		counter("cluster.raft.replication_fail", "The number of its changes that were refused.", member.Failed),
+		counter("cluster.raft.replication_maybe", "The number of its changes of which it does not know whether they are confirmed.", member.Unknown),
+		counter("cluster.raft.elections_triggered", "The number of elections that this server started.", member.Elections),
+		counter("cluster.raft.pre_elections_triggered", "The number of times that it asked whether it could win one.", member.Attempts),
+	}
 }
 
 func (s *Server) databaseMetrics() (found []metrics.Metric) {
@@ -144,6 +185,7 @@ func graphMetrics(database *db.DB) []metrics.Metric {
 	stats := database.Stats()
 	version, _ := database.Version()
 	all, graph := storeSize(database.Path())
+	checkpoints := database.Checkpoints()
 	return []metrics.Metric{
 		gauge("neo4j.count.node", "The number of nodes.", stats.Nodes),
 		gauge("neo4j.count.relationship", "The number of relationships.", stats.Relationships),
@@ -154,6 +196,9 @@ func graphMetrics(database *db.DB) []metrics.Metric {
 		gauge("ids_in_use.property", "The number of property names.", database.PropertyKeyCount()),
 		counter("transaction.last_committed_tx_id", "The number of the last transaction that wrote.", version),
 		counter("transaction.last_closed_tx_id", "The number of the last transaction that wrote.", version),
+		counter("check_point.events", "The number of checkpoints since the database started.", checkpoints.Number),
+		{Name: "check_point.total_time", Kind: metrics.Counter, Help: "The milliseconds that they took.", Value: checkpoints.Total.Seconds() * 1000},
+		{Name: "check_point.duration", Kind: metrics.Gauge, Help: "The milliseconds that the last one took.", Value: checkpoints.Last.Seconds() * 1000},
 		gauge("store.size.full", "The bytes of all files.", all),
 		gauge("store.size.database", "The bytes of the files without separate transaction logs.", graph),
 	}

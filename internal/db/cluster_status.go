@@ -87,12 +87,35 @@ type RaftMember struct {
 	SinceLeader       time.Duration // the last message
 	HeardLeader       bool          // SinceLeader is known
 	CommandsPerSecond float64
+
+	// The last entry of the log, the last confirmed one, and the term.
+	Appended, Committed, Term uint64
+	// Commands that this server gave to the group since its start, what became
+	// of them, and elections that it started.
+	Proposed, Confirmed, Failed, Unknown, Elections, Attempts uint64
 }
 
 // HostedDatabase is a database with a copy on this server.
 type HostedDatabase struct {
 	Name, ID string
 	Member   RaftMember
+}
+
+// ServersInReach counts the servers of the cluster that answer, and the others.
+func (m *Manager) ServersInReach() (reachable, unreachable int) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.cluster == nil {
+		return 0, 0
+	}
+	for _, server := range m.topology.Servers {
+		if m.cluster.isLive(server.ID) {
+			reachable++
+		} else {
+			unreachable++
+		}
+	}
+	return reachable, unreachable
 }
 
 // HostedDatabases returns the databases of a cluster that this server has, in

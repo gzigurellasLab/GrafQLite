@@ -121,10 +121,13 @@ type Group struct {
 	last    atomic.Pointer[Position]
 	term    atomic.Uint64
 	applied atomic.Uint64
-	speed   atomic.Uint64 // see CommandsPerSecond
-	heard   atomic.Int64  // when the leader sent the last message, in Unix nanoseconds
-	leader  atomic.Uint64
-	members atomic.Pointer[raftpb.ConfState]
+	// committed is the number of the last confirmed entry.
+	committed atomic.Uint64
+	counters  counters
+	speed     atomic.Uint64 // see CommandsPerSecond
+	heard     atomic.Int64  // when the leader sent the last message, in Unix nanoseconds
+	leader    atomic.Uint64
+	members   atomic.Pointer[raftpb.ConfState]
 
 	mu      sync.Mutex
 	waiting map[commandID]*waiter
@@ -287,7 +290,9 @@ func (g *Group) do(ctx context.Context, action func()) error {
 // Propose gives a command to the group and waits until this server has applied
 // it. After an error that is not ErrLost or a *NotLeaderError, the command can
 // still be applied.
-func (g *Group) Propose(ctx context.Context, command []byte) (any, error) {
+func (g *Group) Propose(ctx context.Context, command []byte) (result any, err error) {
+	g.counters.proposed.Add(1)
+	defer func() { g.counters.answered(err) }()
 	var id commandID
 	_, _ = rand.Read(id[:]) // never fails
 	w := &waiter{answer: make(chan answer, 1)}
@@ -296,7 +301,7 @@ func (g *Group) Propose(ctx context.Context, command []byte) (any, error) {
 	g.mu.Unlock()
 	defer g.forget(id)
 	data := append(id[:len(id):len(id)], command...)
-	err := g.do(ctx, func() {
+	err = g.do(ctx, func() {
 		if g.node.BasicStatus().RaftState != raft.StateLeader || g.node.Propose(data) != nil {
 			leader := g.Leader()
 			if leader == g.config.ID {
@@ -504,6 +509,7 @@ func (g *Group) run() {
 
 func (g *Group) handle(ready raft.Ready) error {
 	if ready.SoftState != nil {
+		g.counters.enters(ready.RaftState)
 		g.lead = ready.Lead
 		g.announceLeader()
 	}

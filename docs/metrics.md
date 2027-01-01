@@ -105,6 +105,8 @@ starts. Connections from other servers of a cluster do not count.
 | `bolt.messages_failed` | counter | the number of messages with an error |
 | `bolt.messages_received` | counter | the number of messages from clients |
 | `bolt.messages_started` | counter | the number of messages that the server has begun to handle |
+| `cluster.discovery.memberset.reachable` | gauge | the number of servers of the cluster that answer, with this one |
+| `cluster.discovery.memberset.unreachable` | gauge | the number of servers of the cluster that do not answer |
 | `db.operation.count.create` | counter | the number of databases that this server created |
 | `db.operation.count.drop` | counter | the number of databases that a command dropped |
 | `db.operation.count.failed` | counter | the number of commands for databases that failed |
@@ -133,10 +135,27 @@ starts. Connections from other servers of a cluster do not count.
 
 The names begin with `neo4j.database.<name>.`. Each server of a cluster has
 those of its own copies, and the database `system` has the ones about
-transactions and queries.
+transactions and queries. Only a cluster has those that begin with `cluster.`. If
+`cluster.raft.is_leader` is 0 on all servers for some time, nobody can write.
 
 | Name | Kind | Meaning |
 | --- | --- | --- |
+| `check_point.duration` | gauge | the milliseconds that the last one took |
+| `check_point.events` | counter | the number of checkpoints since the database started |
+| `check_point.total_time` | counter | the milliseconds that they took |
+| `cluster.raft.append_index` | gauge | the number of the last change in the log of this server |
+| `cluster.raft.applied_index` | gauge | the number of the last change that the copy of the database has |
+| `cluster.raft.commit_index` | gauge | the number of the last change that this server knows to be confirmed |
+| `cluster.raft.elections_triggered` | counter | the number of elections that this server started |
+| `cluster.raft.is_leader` | gauge | 1 if this server takes the writes, and 0 otherwise |
+| `cluster.raft.last_leader_message` | gauge | the milliseconds since the last message of the leader |
+| `cluster.raft.pre_elections_triggered` | counter | the number of times that it asked whether it could win one |
+| `cluster.raft.replication_attempt` | counter | the same number, because the server proposes each change once |
+| `cluster.raft.replication_fail` | counter | the number of its changes that were refused |
+| `cluster.raft.replication_maybe` | counter | the number of its changes of which it does not know whether they are confirmed |
+| `cluster.raft.replication_new` | counter | the number of changes that this server proposed |
+| `cluster.raft.replication_success` | counter | the number of its changes that are confirmed |
+| `cluster.raft.term` | gauge | the number of the last election |
 | `db.query.execution.failure` | counter | the number of queries with an error |
 | `db.query.execution.latency.millis` | histogram | the milliseconds until queries without an error have a result |
 | `db.query.execution.success` | counter | the number of queries without an error |
