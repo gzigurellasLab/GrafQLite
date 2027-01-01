@@ -48,6 +48,14 @@ func (d *DB) querySchemaCommand(query *cypher.Query, params cypher.Params) (*cyp
 	if err != nil {
 		return nil, err
 	}
+	result, err := d.runSchemaCommand(command, version, params)
+	if err == nil && query.Profile {
+		result.Profile = cypher.SchemaCommandPlan(command, version)
+	}
+	return result, err
+}
+
+func (d *DB) runSchemaCommand(command *cypher.SchemaCommand, version string, params cypher.Params) (*cypher.Result, error) {
 	if command.Named && strings.TrimSpace(command.Name) == "" {
 		return nil, commandErrorf(argumentError, "Schema rule name cannot be the empty string or only contain whitespace.")
 	}
