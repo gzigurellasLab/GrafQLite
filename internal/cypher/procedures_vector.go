@@ -120,7 +120,7 @@ func registerVectorBuiltinsLocked() {
 				score  float64
 			}
 			scored := make([]scoredNode, 0)
-			for _, node := range tx.Nodes() {
+			for _, node := range tx.g.Nodes() {
 				if err := tx.CheckCancelled(); err != nil {
 					return nil, err
 				}
@@ -165,9 +165,7 @@ func registerVectorBuiltinsLocked() {
 					return scored[i].dist < scored[j].dist
 				})
 			}
-			if len(scored) > k {
-				scored = scored[:k]
-			}
+			scored = visibleHits(tx, scored, k, append([]string{index.Property}, index.FilterProperties...), func(hit scoredNode) any { return hit.node })
 			out := make([][]any, 0, len(scored))
 			for _, hit := range scored {
 				score := vectorSimilarityScore(metric, hit.dist)

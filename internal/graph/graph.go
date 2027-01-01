@@ -24,6 +24,15 @@ type Node struct {
 	Deleted bool // set when removed; access after deletion is an error
 }
 
+// firstVirtualID begins the range of IDs that a graph does not use.
+const firstVirtualID = 1 << 63
+
+// IsVirtual reports whether a procedure made the node for its result.
+func (n *Node) IsVirtual() bool { return n.ID >= firstVirtualID }
+
+// IsVirtual reports whether a procedure made the relationship for its result.
+func (r *Relationship) IsVirtual() bool { return r.ID >= firstVirtualID }
+
 // Relationship is a typed, directed edge between two nodes. Both endpoints are referenced by node ID.
 type Relationship struct {
 	ID           uint64

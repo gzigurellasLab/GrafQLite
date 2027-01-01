@@ -138,7 +138,7 @@ func TestDeniedReadAllowsOnlySameQueryOwnPropertyWrite(t *testing.T) {
 	}
 	requester := &connState{principal: "alice", roles: []string{"deny_reader"}}
 	tracker := cypher.NewEntityPropertyWriteTracker()
-	filter, err := server.entityPropertyAccessFilter(requester, "neo4j", cypher.Params{cypher.EntityPropertyWriteTrackerParam: tracker})
+	_, filter, err := accessFiltersOf(server, requester, cypher.Params{cypher.EntityPropertyWriteTrackerParam: tracker})
 	if err != nil {
 		t.Fatal(err)
 	}
