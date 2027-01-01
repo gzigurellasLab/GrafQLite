@@ -4,14 +4,8 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/agentable/go-intl/datetimeformat"
-	"github.com/agentable/go-intl/locale"
 )
-
-var temporalDayPeriodFormatters sync.Map
 
 func fnCypherFormat(args []any) (any, error) {
 	if len(args) < 1 || len(args) > 2 {
@@ -489,7 +483,7 @@ func formatInstantField(value time.Time, field byte, width int, hasDate, hasTime
 		if err := needTime(); err != nil {
 			return "", err
 		}
-		return formatFlexibleDayPeriod(value, width)
+		return formatPeriodOfDay(value, width)
 	case 'X', 'x', 'Z', 'O', 'z', 'V', 'v':
 		if err := validateFormatZoneFieldWidth(field, width); err != nil {
 			return "", err
@@ -590,48 +584,32 @@ func formatInstantYear(year int, field byte, width int) (string, error) {
 	return digits, nil
 }
 
-func formatFlexibleDayPeriod(value time.Time, width int) (string, error) {
-	return formatFlexibleDayPeriodWithFactory(value, width, newFlexibleDayPeriodFormatter)
-}
-
-func formatFlexibleDayPeriodWithFactory(value time.Time, width int, formatterFactory func(int, string) (*datetimeformat.DateTimeFormat, error)) (string, error) {
+// formatPeriodOfDay writes the part of the day in English. Only midnight and
+// noon, which last a minute, have a short form.
+func formatPeriodOfDay(value time.Time, width int) (string, error) {
 	if width != 1 && width != 4 && width != 5 {
 		return "", fmt.Errorf("cypher: format() period-of-day field supports one, four, or five letters")
 	}
-	// Neo4j formats the temporal value's own wall-clock fields. The locale
-	// formatter otherwise converts through the host's default timezone.
-	wallClock := time.Date(value.Year(), value.Month(), value.Day(), value.Hour(), value.Minute(), value.Second(), value.Nanosecond(), time.UTC)
-	if cached, ok := temporalDayPeriodFormatters.Load(width); ok {
-		return flexibleDayPeriodPart(cached.(*datetimeformat.DateTimeFormat), wallClock)
-	}
-	formatter, err := formatterFactory(width, "UTC")
-	if err != nil {
-		return "", err
-	}
-	actual, _ := temporalDayPeriodFormatters.LoadOrStore(width, formatter)
-	return flexibleDayPeriodPart(actual.(*datetimeformat.DateTimeFormat), wallClock)
-}
-
-func newFlexibleDayPeriodFormatter(width int, timeZone string) (*datetimeformat.DateTimeFormat, error) {
-	style := datetimeformat.ShortFieldStyle
-	if width == 4 {
-		style = datetimeformat.LongFieldStyle
-	} else if width == 5 {
-		style = datetimeformat.NarrowFieldStyle
-	}
-	hour12 := true
-	return datetimeformat.New(locale.List{locale.MustParse("en-US")}, datetimeformat.Options{
-		TimeZone: timeZone, Hour: datetimeformat.NumericFieldStyle, DayPeriod: style, Hour12: &hour12,
-	})
-}
-
-func flexibleDayPeriodPart(formatter *datetimeformat.DateTimeFormat, value time.Time) (string, error) {
-	for _, part := range formatter.FormatToParts(value) {
-		if part.Type == datetimeformat.PartDayPeriod {
-			return part.Value, nil
+	period := "in the morning"
+	switch hour := value.Hour(); {
+	case hour == 0 && value.Minute() == 0:
+		period = "midnight"
+		if width == 5 {
+			period = "mi"
 		}
+	case hour == 12 && value.Minute() == 0:
+		period = "noon"
+		if width == 5 {
+			period = "n"
+		}
+	case hour >= 21:
+		period = "at night"
+	case hour >= 18:
+		period = "in the evening"
+	case hour >= 12:
+		period = "in the afternoon"
 	}
-	return "", fmt.Errorf("cypher: format() could not resolve the period-of-day field")
+	return period, nil
 }
 
 func formatQuarterField(value time.Time, field byte, width int) (string, error) {

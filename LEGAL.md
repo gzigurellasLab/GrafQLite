@@ -118,11 +118,6 @@ GrafQLite engine:
 - The official Neo4j Go driver is an external dependency used for client and
   interoperability support. Its licence and notices remain applicable to that
   dependency; it is not GrafQLite engine code.
-- `github.com/agentable/go-intl` is an MIT-licensed external dependency used
-  for CLDR-backed temporal display names. Its generated CLDR data and all
-  transitive dependency notices remain subject to their respective licences;
-  distributors should preserve the dependency notices in accordance with those
-  licences.
 
 Users redistributing these assets or building a combined distribution must
 review and preserve the applicable upstream licences, notices, attribution,
