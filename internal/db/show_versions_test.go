@@ -32,7 +32,7 @@ func TestShowProceduresFollowsTheCypherVersion(t *testing.T) {
 			{"id", nil, nil, nil},
 		},
 		`CYPHER 25 SHOW FUNCTIONS YIELD name, isDeprecated, deprecatedBy WHERE isDeprecated RETURN name, deprecatedBy`: {
-			{"id", "elementId or consider using an application-generated id"},
+			{"id", "elementId or consider using an application-generated id"}, {"stdev_pop", "stdDev_pop"}, {"stdev_samp", "stdDev_samp"},
 		},
 	} {
 		result, err := d.Query(query)

@@ -5510,7 +5510,9 @@ assert that these are rejected both with the default query version and explicit
 `CYPHER 5` (`TestCypher25OnlyBuiltinsRejectCypher5`).
 The same version boundary now applies to the namespaced `string.*` functions,
 the GQL aggregate aliases `collect_list`, `percentile_cont`, `percentile_disc`,
-`stdev_samp`, and `stdev_pop`, and the GQL aliases `ceiling()`, `ln()`, and
+`stdev_samp`, and `stdev_pop` (since Neo4j 2026.12 `stdDev_samp` and
+`stdDev_pop`, the older names are deprecated:
+`TestStandardDeviationNames`), and the GQL aliases `ceiling()`, `ln()`, and
 `path_length()`, plus Cypher 25 hyperbolic functions `cosh()`, `coth()`,
 `sinh()`, and `tanh()`; each remains available under Cypher 25 and is rejected
 under Cypher 5 (`TestCypher25OnlyBuiltinsRejectCypher5`).
