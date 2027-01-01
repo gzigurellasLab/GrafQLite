@@ -53,20 +53,35 @@ type capturedChange struct {
 	before, after  *graph.Graph
 }
 
+// changeEvent is a change of one element: the map that queries get, and what
+// the map does not show in every mode, for the selectors.
+type changeEvent struct {
+	value               map[string]any
+	changed             []string // names of properties
+	element, start, end []elementVersion
+}
+
+// elementVersion is an element before or after a change.
+type elementVersion struct {
+	elementID string
+	labels    []string
+	keys      []any
+}
+
 // events describes the changes of elements in the order that Neo4j documents:
 // created, changed, and deleted elements, nodes always before relationships.
-func (c capturedChange) events() []map[string]any {
-	var created, changed, deleted []map[string]any
-	add := func(before, after bool, event map[string]any) {
+func (c capturedChange) events() []changeEvent {
+	var created, changed, deleted []changeEvent
+	add := func(before, after bool, event changeEvent) {
 		switch {
 		case !before:
-			event["operation"] = "c"
+			event.value["operation"] = "c"
 			created = append(created, event)
 		case !after:
-			event["operation"] = "d"
+			event.value["operation"] = "d"
 			deleted = append(deleted, event)
 		default:
-			event["operation"] = "u"
+			event.value["operation"] = "u"
 			changed = append(changed, event)
 		}
 	}
@@ -85,7 +100,7 @@ func (c capturedChange) events() []map[string]any {
 	return slices.Concat(created, changed, deleted)
 }
 
-func (c capturedChange) nodeEvent(before, after *graph.Node) map[string]any {
+func (c capturedChange) nodeEvent(before, after *graph.Node) changeEvent {
 	first := cmp.Or(before, after)
 	event := c.describeNode(first)
 	event["eventType"] = "n"
@@ -104,10 +119,13 @@ func (c capturedChange) nodeEvent(before, after *graph.Node) map[string]any {
 	state("before", before, after)
 	state("after", after, before)
 	event["state"] = states
-	return event
+	return changeEvent{
+		value: event, element: c.versions(first.ID),
+		changed: changedProperties(cmp.Or(before, &graph.Node{}).Props, cmp.Or(after, &graph.Node{}).Props),
+	}
 }
 
-func (c capturedChange) relationshipEvent(before, after *graph.Relationship) map[string]any {
+func (c capturedChange) relationshipEvent(before, after *graph.Relationship) changeEvent {
 	first := cmp.Or(before, after)
 	states := map[string]any{"before": nil, "after": nil}
 	state := func(name string, relationship, other *graph.Relationship) {
@@ -122,11 +140,37 @@ func (c capturedChange) relationshipEvent(before, after *graph.Relationship) map
 	}
 	state("before", before, after)
 	state("after", after, before)
-	return map[string]any{
-		"elementId": cypher.ElementID(c.database, first.ID), "eventType": "r", "type": first.Type, "state": states,
-		"start": c.endpoint(first.Start), "end": c.endpoint(first.End),
-		"keys": keysOf("RELATIONSHIP", first.Type, first.Props, c.keys),
+	id := cypher.ElementID(c.database, first.ID)
+	event := changeEvent{
+		value: map[string]any{
+			"elementId": id, "eventType": "r", "type": first.Type, "state": states,
+			"start": c.endpoint(first.Start), "end": c.endpoint(first.End),
+			"keys": keysOf("RELATIONSHIP", first.Type, first.Props, c.keys),
+		},
+		changed: changedProperties(cmp.Or(before, &graph.Relationship{}).Props, cmp.Or(after, &graph.Relationship{}).Props),
+		start:   c.versions(first.Start), end: c.versions(first.End),
 	}
+	for _, relationship := range []*graph.Relationship{before, after} {
+		if relationship != nil {
+			event.element = append(event.element, elementVersion{id, nil, keysOf("RELATIONSHIP", first.Type, relationship.Props, c.keys)})
+		}
+	}
+	return event
+}
+
+// versions returns a node before and after the transaction.
+func (c capturedChange) versions(id uint64) []elementVersion {
+	var versions []elementVersion
+	for _, g := range []*graph.Graph{c.before, c.after} {
+		if node := g.Node(id); node != nil {
+			version := elementVersion{cypher.ElementID(c.database, id), node.Labels, nil}
+			for _, label := range node.Labels {
+				version.keys = append(version.keys, keysOf("NODE", label, node.Props, c.keys)...)
+			}
+			versions = append(versions, version)
+		}
+	}
+	return versions
 }
 
 // endpoint describes the start or the end of a relationship as it was before
@@ -181,6 +225,11 @@ func differentProperties(properties, other map[string]any) map[string]any {
 		return exists && reflect.DeepEqual(old, value)
 	})
 	return different
+}
+
+// changedProperties names the properties that differ.
+func changedProperties(before, after map[string]any) []string {
+	return slices.Concat(slices.Collect(maps.Keys(differentProperties(before, after))), slices.Collect(maps.Keys(differentProperties(after, before))))
 }
 
 func copyProperties(properties map[string]any) map[string]any {

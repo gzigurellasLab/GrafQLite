@@ -239,6 +239,9 @@ func temporalEqual(a, b any) (bool, bool) {
 	return ok && order == 0, ok
 }
 
+// Equal tells whether a = b is true in a query.
+func Equal(a, b any) bool { return valuesEqual(a, b) }
+
 func valuesEqual(a, b any) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil

@@ -297,6 +297,7 @@ var conditions = map[string]condition{
 	"51N56": {"system configuration or operation exception", "topology out of range", "The number of `%v` seeding servers `%v` is larger than the desired number of `%v` allocations `%v`."},
 	"51N57": {"system configuration or operation exception", "generic topology modification error", "Unexpected error while picking allocations. %v"},
 	"51N66": {"system configuration or operation exception", "resource exhaustion", "Insufficient resources to complete the request."},
+	"51N67": {"system configuration or operation exception", "invalid CDC selector type", "Unexpected CDC selector `%s` at `%s`, expected selector to be a `%s` selector."},
 	"51N68": {"system configuration or operation exception", "CDC is disabled for this database", "Change Data Capture is not currently enabled for this database."},
 	"51N72": {"system configuration or operation exception", "memory pool out of memory", "Failed to allocate memory in a memory pool."},
 	"51N74": {"system configuration or operation exception", "maximum number of transactions reached", "Failed to start a new transaction. The limit of concurrent transactions is reached. Increase the number of concurrent transactions using %s in the neo4j.conf file."},
