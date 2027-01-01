@@ -71,3 +71,38 @@ func TestPrivilegeCommandsWithParameters(t *testing.T) {
 		t.Error("a missing parameter is accepted")
 	}
 }
+
+func TestShownPrivilegesCanRunAgain(t *testing.T) {
+	server, _ := roleServer(t)
+	shown := func() (commands []string) {
+		for _, row := range server.showPrivilegeCommands([]string{"reader"}, false, false).Rows {
+			commands = append(commands, row[0].(string))
+		}
+		return commands
+	}
+	initial := shown()
+	for _, command := range []string{
+		"GRANT EXECUTE PROCEDURE `a b`.c, d.?e*, `x``y.z`.f ON DBMS TO reader",
+		"GRANT EXECUTE BOOSTED FUNCTION `my-app`.* ON DBMS TO reader",
+		"GRANT SHOW SETTING `a-b`.*, db.* ON DBMS TO reader",
+		"GRANT IMPERSONATE (`a b`) ON DBMS TO reader",
+		"GRANT SET LABEL `A B` ON GRAPH * TO reader",
+		"GRANT TRAVERSE ON GRAPH * FOR (`n m`:`A B` {`a b`: 1}) TO reader",
+	} {
+		if err := changePrivilege(server, command); err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+	}
+	before := shown()
+	for _, command := range before {
+		if slices.Contains(initial, command) {
+			continue
+		}
+		if err := changePrivilege(server, "REVOKE "+command[:len(command)-len(" TO `reader`")]+" FROM reader"); err != nil {
+			t.Errorf("%s: %v", command, err)
+		}
+	}
+	if left := shown(); !slices.Equal(left, initial) {
+		t.Errorf("REVOKE of the shown commands leaves %q", left)
+	}
+}
