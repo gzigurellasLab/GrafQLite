@@ -22,23 +22,15 @@ import (
 const privilegeQuotedName = `(?:\x60(?:[^\x60]|\x60\x60)+\x60|[A-Za-z_*][A-Za-z0-9_*?-]*)(?:\.(?:\x60(?:[^\x60]|\x60\x60)+\x60|[A-Za-z_*][A-Za-z0-9_*?-]*))*`
 
 var (
-	createServerRE             = regexp.MustCompile(`(?is)^\s*CREATE\s+SERVER\s+'((?:''|[^'])+)'(?:\s+ADDRESS\s+'((?:''|[^'])+)')?\s*;?\s*$`)
-	createServerOptionsRE      = regexp.MustCompile(`(?is)^\s*CREATE\s+SERVER\s+'((?:''|[^'])+)'\s+OPTIONS\s*\{(.*)\}\s*;?\s*$`)
-	enableServerRE             = regexp.MustCompile(`(?is)^\s*ENABLE\s+SERVER\s+'((?:''|[^'])+)'(?:\s+OPTIONS\s*\{(.*)\})?\s*;?\s*$`)
-	alterServerRE              = regexp.MustCompile(`(?is)^\s*ALTER\s+SERVER\s+'((?:''|[^'])+)'\s+SET\s+OPTIONS\s*\{(.*)\}\s*;?\s*$`)
-	renameServerRE             = regexp.MustCompile(`(?is)^\s*RENAME\s+SERVER\s+'((?:''|[^'])+)'\s+TO\s+'((?:''|[^'])+)'\s*;?\s*$`)
-	dropServerRE               = regexp.MustCompile(`(?is)^\s*DROP\s+SERVER\s+'((?:''|[^'])+)'\s*;?\s*$`)
-	reallocateDatabasesRE      = regexp.MustCompile(`(?is)^\s*(DRYRUN\s+)?REALLOCATE\s+DATABASES?\s*;?\s*$`)
-	deallocateServersRE        = regexp.MustCompile(`(?is)^\s*(DRYRUN\s+)?DEALLOCATE\s+DATABASES?\s+FROM\s+SERVERS?\s+(.+?)\s*;?\s*$`)
 	showSettingsRE             = regexp.MustCompile(`(?is)^\s*SHOW\s+SETTINGS?\b`)
 	showFunctionsExecutableRE  = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
 	showProceduresExecutableRE = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE(?:\s+BY\s+(CURRENT\s+USER|[A-Za-z_][A-Za-z0-9_]*|\x60(?:\x60\x60|[^\x60])+\x60))?(?:\s*\bYIELD\b.*)?\s*;?\s*$`)
 	showFunctionsRE            = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
 	showProceduresRE           = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?(?:\s+YIELD\b.*|\s+WHERE\b.*)?\s*;?\s*$`)
-	adminQueryRE               = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE|(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE|SUPPORTED\s+PRIVILEGES?|AUTH\s+RULES?|DEFAULT\s+DATABASE|DATABASES?|HOME\s+DATABASE|ALIAS(?:ES)?|FUNCTIONS?|PROCEDURES|TRANSACTIONS|CURRENT\s+USER|USERS|USER[S]?\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?PRIVILEGES?|ROLES|PRIVILEGES|SERVERS|SETTINGS?|INDEXES|(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR)\s+INDEXES|CONSTRAINTS|CURRENT\s+GRAPH\s+TYPE)|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:CREATE|ALTER|DROP|RENAME)\s+AUTH\s+RULE|RENAME\s+(?:ROLE|USER)|(?:DRYRUN\s+)?(?:REALLOCATE|DEALLOCATE)\s+DATABASE|ALTER\s+CURRENT\s+GRAPH\s+TYPE|CREATE\s+OR\s+REPLACE\s+(?:(?:IMMUTABLE\s+)?ROLE|ALIAS|USER)|CREATE\s+IMMUTABLE\s+ROLE|(?:CREATE|DROP|ALTER)\s+(?:ALIAS|(?:RANGE|TEXT|POINT|LOOKUP)\s+INDEX|INDEX|CONSTRAINT|FULLTEXT\s+INDEX|VECTOR\s+INDEX|USER|ROLE)|ALTER\s+USERS\b|ALTER\s+USER\b|(?:GRANT|DENY|REVOKE)\s+)`)
+	adminQueryRE               = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+(?:(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS?\s+EXECUTABLE|(?:(?:ALL|BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES?\s+EXECUTABLE|SUPPORTED\s+PRIVILEGES?|AUTH\s+RULES?|DEFAULT\s+DATABASE|DATABASES?|HOME\s+DATABASE|ALIAS(?:ES)?|FUNCTIONS?|PROCEDURES|TRANSACTIONS|CURRENT\s+USER|USERS|USER[S]?\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?PRIVILEGES?|ROLES|PRIVILEGES|SERVERS|SETTINGS?|INDEXES|(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR)\s+INDEXES|CONSTRAINTS|CURRENT\s+GRAPH\s+TYPE)|(?:CREATE|ALTER|DROP|RENAME)\s+AUTH\s+RULE|RENAME\s+(?:ROLE|USER)|ALTER\s+CURRENT\s+GRAPH\s+TYPE|CREATE\s+OR\s+REPLACE\s+(?:(?:IMMUTABLE\s+)?ROLE|ALIAS|USER)|CREATE\s+IMMUTABLE\s+ROLE|(?:CREATE|DROP|ALTER)\s+(?:ALIAS|(?:RANGE|TEXT|POINT|LOOKUP)\s+INDEX|INDEX|CONSTRAINT|FULLTEXT\s+INDEX|VECTOR\s+INDEX|USER|ROLE)|ALTER\s+USERS\b|ALTER\s+USER\b|(?:GRANT|DENY|REVOKE)\s+)`)
 	showIndexQueryRE           = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEX(?:ES)?\b`)
 	showConstraintQueryRE      = regexp.MustCompile(`(?is)^\s*SHOW\s+(?:(?:ALL|NODE(?:\s+PROPERTY)?\s+UNIQUE(?:NESS)?|REL(?:ATIONSHIP)?\s+(?:PROPERTY\s+)?UNIQUE(?:NESS)?|(?:PROPERTY\s+)?UNIQUE(?:NESS)?|NODE(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|REL(?:ATIONSHIP)?(?:\s+PROPERTY)?\s+EXIST(?:ENCE)?|(?:PROPERTY\s+)?EXIST(?:ENCE)?|NODE\s+PROPERTY\s+TYPE|REL(?:ATIONSHIP)?\s+PROPERTY\s+TYPE|PROPERTY\s+TYPE|NODE\s+KEY|REL(?:ATIONSHIP)?\s+KEY|KEY)\s+)?CONSTRAINTS?\b`)
-	unsupportedTopologyRE      = regexp.MustCompile(`(?is)^\s*(?:SHOW\s+SERVERS|(?:CREATE|ENABLE|ALTER|DROP|RENAME)\s+SERVER|(?:REALLOCATE|DEALLOCATE)\s+DATABASE)\b`)
+	showServersRE              = regexp.MustCompile(`(?is)^\s*SHOW\s+SERVERS?\b`)
 	showServerSingularRE       = regexp.MustCompile(`(?is)^(\s*SHOW\s+)SERVER(\s|;|$)`)
 	showServersWhereRE         = regexp.MustCompile(`(?is)^\s*SHOW\s+SERVERS\s+WHERE\s+(.+?)\s*;?\s*$`)
 )
@@ -168,6 +160,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	privilegeCommand, privilegeCommandErr := cypher.ParsePrivilegeCommand(adminQuery)
 	authRuleCommand, authRuleCommandErr := cypher.ParseAuthRuleCommand(adminQuery)
 	databaseCommand, databaseCommandErr := cypher.ParseDatabaseCommand(adminQuery)
+	serverCommand, serverCommandErr := cypher.ParseServerCommand(adminQuery)
 	if user, ok := s.lookupUser(cs.principal); ok {
 		// Roles are mutable through GRANT/REVOKE ROLE. Refresh the connection
 		// snapshot before every authorization decision so an already-open Bolt
@@ -198,7 +191,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 		return nil
 	}
 	adminQuery = cypher.CanonicalShowCommand(adminQuery, "")
-	if err := cmp.Or(userCommandErr, roleCommandErr, privilegeCommandErr, authRuleCommandErr, databaseCommandErr); err != nil {
+	if err := cmp.Or(userCommandErr, roleCommandErr, privilegeCommandErr, authRuleCommandErr, databaseCommandErr, serverCommandErr); err != nil {
 		return err
 	}
 	show, err := cypher.ParseShowAccess(adminQuery)
@@ -210,7 +203,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return err
 		}
 	}
-	if show != nil || userCommand != nil || roleCommand != nil || privilegeCommand != nil || authRuleCommand != nil || databaseCommand != nil || adminQueryRE.MatchString(adminQuery) || showIndexQueryRE.MatchString(adminQuery) || showConstraintQueryRE.MatchString(adminQuery) {
+	if show != nil || userCommand != nil || roleCommand != nil || privilegeCommand != nil || authRuleCommand != nil || databaseCommand != nil || serverCommand != nil || adminQueryRE.MatchString(adminQuery) || showIndexQueryRE.MatchString(adminQuery) || showConstraintQueryRE.MatchString(adminQuery) {
 		if requirement, ok := adminPrivilegeRequirement(adminQuery); ok || show != nil || userCommand != nil || roleCommand != nil || privilegeCommand != nil || authRuleCommand != nil || databaseCommand != nil {
 			requirements := []privilegeRequirement{requirement}
 			if show != nil {
@@ -2718,6 +2711,9 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	if command, _ := cypher.ParseDatabaseCommand(query); command != nil {
 		return databaseCommandRequirements(command, nil, nil)[0], true
 	}
+	if command, _ := cypher.ParseServerCommand(query); command != nil {
+		return serverCommandRequirement(command), true
+	}
 	if command, _ := cypher.ParseUserCommand(query); command != nil {
 		if requirements := userCommandRequirements(command); len(requirements) > 0 {
 			return requirements[0], true
@@ -2743,27 +2739,6 @@ func adminPrivilegeRequirement(query string) (privilegeRequirement, bool) {
 	}
 	if strings.HasPrefix(upper, "SHOW SERVERS") {
 		return privilegeRequirement{Scope: "DBMS", Action: "SHOW SERVERS"}, true
-	}
-	if strings.HasPrefix(upper, "CREATE SERVER") {
-		return privilegeRequirement{Scope: "DBMS", Action: "CREATE SERVER"}, true
-	}
-	if strings.HasPrefix(upper, "ENABLE SERVER") {
-		return privilegeRequirement{Scope: "DBMS", Action: "ENABLE SERVER"}, true
-	}
-	if strings.HasPrefix(upper, "ALTER SERVER") {
-		return privilegeRequirement{Scope: "DBMS", Action: "ALTER SERVER"}, true
-	}
-	if strings.HasPrefix(upper, "DROP SERVER") {
-		return privilegeRequirement{Scope: "DBMS", Action: "DROP SERVER"}, true
-	}
-	if strings.HasPrefix(upper, "RENAME SERVER") {
-		return privilegeRequirement{Scope: "DBMS", Action: "RENAME SERVER"}, true
-	}
-	if reallocateDatabasesRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "REALLOCATE DATABASE"}, true
-	}
-	if deallocateServersRE.MatchString(query) {
-		return privilegeRequirement{Scope: "DBMS", Action: "DEALLOCATE DATABASE"}, true
 	}
 	if showIndexQueryRE.MatchString(query) {
 		return privilegeRequirement{Scope: "DATABASE", Action: "SHOW INDEX", Element: "*"}, true

@@ -251,6 +251,11 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 			Rows:    [][]any{{"CURRENT", "nothing to do"}},
 		}, true, nil
 	}
+	if showServersRE.MatchString(query) {
+		if err := cypher.ShowCommandError(query, ""); err != nil {
+			return nil, true, err
+		}
+	}
 	query = showServerSingularRE.ReplaceAllString(query, `${1}SERVERS${2}`)
 	if command, err := cypher.ParseUserCommand(query); command != nil || err != nil {
 		if err == nil && command.Verb != "ALTER CURRENT" && !s.authEnabled() {
@@ -352,93 +357,12 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		}
 		return s.showPipelineWithSelectedDatabase(requester, query, "SHOW SERVERS YIELD ", s.manager.ShowServersWithDetails(), params)
 	}
-	if m := createServerOptionsRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("server topology requires a catalog server")
-		}
-		options, err := parseServerOptions(m[2])
+	if command, err := cypher.ParseServerCommand(query); command != nil || err != nil {
 		if err != nil {
 			return nil, true, err
 		}
-		_, err = s.manager.CreateServerWithOptions(unquoteAdminString(m[1]), options)
-		return &cypher.Result{}, true, err
-	}
-	if m := createServerRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("server topology requires a catalog server")
-		}
-		_, err := s.manager.CreateServer(unquoteAdminString(m[1]), unquoteAdminString(m[2]))
-		return &cypher.Result{}, true, err
-	}
-	if m := enableServerRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("server topology requires a catalog server")
-		}
-		options, err := parseServerOptions(m[2])
-		if err == nil {
-			err = s.manager.EnableServer(unquoteAdminString(m[1]), options)
-		}
-		return &cypher.Result{}, true, err
-	}
-	if m := alterServerRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("server topology requires a catalog server")
-		}
-		options, err := parseServerOptions(m[2])
-		if err == nil {
-			err = s.manager.AlterServer(unquoteAdminString(m[1]), options)
-		}
-		return &cypher.Result{}, true, err
-	}
-	if m := renameServerRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("server topology requires a catalog server")
-		}
-		return &cypher.Result{}, true, s.manager.RenameServer(unquoteAdminString(m[1]), unquoteAdminString(m[2]))
-	}
-	if m := dropServerRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("server topology requires a catalog server")
-		}
-		return &cypher.Result{}, true, s.manager.DropServer(unquoteAdminString(m[1]))
-	}
-	if m := reallocateDatabasesRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database allocation requires a catalog server")
-		}
-		result, err := s.manager.ReallocateDatabases(m[1] != "")
+		result, err := s.changeServers(command, params)
 		return result, true, err
-	}
-	if m := deallocateServersRE.FindStringSubmatch(query); m != nil {
-		if s.manager == nil {
-			return nil, true, fmt.Errorf("database allocation requires a catalog server")
-		}
-		selectorPattern := regexp.MustCompile(`'((?:''|[^'])+)'`)
-		selectors := selectorPattern.FindAllStringSubmatch(m[2], -1)
-		selectorIndexes := selectorPattern.FindAllStringIndex(m[2], -1)
-		if len(selectors) == 0 {
-			return nil, true, fmt.Errorf("DEALLOCATE DATABASES requires at least one quoted server name")
-		}
-		cursor := 0
-		for _, bounds := range selectorIndexes {
-			gap := strings.TrimSpace(m[2][cursor:bounds[0]])
-			if gap != "" && gap != "," {
-				return nil, true, fmt.Errorf("invalid server list in DEALLOCATE DATABASES")
-			}
-			cursor = bounds[1]
-		}
-		if strings.TrimSpace(m[2][cursor:]) != "" {
-			return nil, true, fmt.Errorf("invalid server list in DEALLOCATE DATABASES")
-		}
-		names := make([]string, len(selectors))
-		for i, selector := range selectors {
-			names[i] = unquoteAdminString(selector[1])
-		}
-		result, err := s.manager.DeallocateServers(names, m[1] != "")
-		return result, true, err
-	}
-	if unsupportedTopologyRE.MatchString(query) {
-		return nil, true, fmt.Errorf("cluster topology administration is not supported by the standalone runtime")
 	}
 	return nil, false, nil
 }
@@ -1025,18 +949,9 @@ func evaluateTopologyProcedureArgs(expressions []cypher.Expr, params cypher.Para
 	return result.Rows[0], nil
 }
 
-// userOfExecutable returns the user in the BY part of SHOW FUNCTIONS and SHOW
-// PROCEDURES EXECUTABLE, and the roles of the user. A name without a user has
-// only the role of everyone, as in Neo4j.
-func unquoteAdminString(value string) string {
-	return strings.ReplaceAll(value, "''", "'")
-}
-
-func parseServerOptions(body string) (map[string]any, error) {
-	options, err := parseAdminOptionsMap(body, "server")
-	if err != nil {
-		return nil, err
-	}
+// readServerOptions writes the settings of the driver in lower case, and their
+// times in nanoseconds.
+func readServerOptions(options map[string]any) (map[string]any, error) {
 	for key, value := range options {
 		if !strings.EqualFold(key, "driver") {
 			continue
@@ -1064,28 +979,6 @@ func parseServerOptions(body string) (map[string]any, error) {
 			normalized[driverKey] = setting
 		}
 		options[key] = normalized
-	}
-	return options, nil
-}
-
-func parseAdminOptionsMap(body, kind string) (map[string]any, error) {
-	if strings.TrimSpace(body) == "" {
-		return map[string]any{}, nil
-	}
-	query, err := cypher.Parse("RETURN {" + body + "} AS options")
-	if err != nil {
-		return nil, fmt.Errorf("invalid %s OPTIONS map: %w", kind, err)
-	}
-	result, err := cypher.Exec(graph.New(), query)
-	if err != nil {
-		return nil, fmt.Errorf("invalid %s OPTIONS map: %w", kind, err)
-	}
-	if result.RowCount() != 1 || len(result.Rows[0]) != 1 {
-		return nil, fmt.Errorf("%s OPTIONS must be a map literal", kind)
-	}
-	options, ok := result.Rows[0][0].(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("%s OPTIONS must be a map literal", kind)
 	}
 	return options, nil
 }
