@@ -6687,7 +6687,9 @@ requires `SET DATABASE DEFAULT LANGUAGE`; composite databases require
 `CREATE OR REPLACE DATABASE` now replaces an existing local database (the
 previous directory is retained in the manager's recoverable dropped-database
 area), or creates it when absent. It supports the implemented default-language,
-`txLogEnrichment`, topology, wait, and local `.gqlb` `seedURI` options; seed
+`txLogEnrichment`, `storeFormat` (accepted, there is one format), topology, wait,
+and local `.gqlb` `seedURI` options with `existingData`, `seedConfig`, and
+`seedCredentials`; seed
 archives are restored and opened in a staging directory before replacement, and
 unsupported URI schemes are rejected. Options and topology counts are
 validated before the old database is moved. The command requires both
