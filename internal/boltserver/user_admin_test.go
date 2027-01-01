@@ -3037,8 +3037,8 @@ func TestPluralTransactionPrivilegeActionAliases(t *testing.T) {
 		{"SHOW TRANSACTIONS", "SHOW TRANSACTION"},
 		{"TERMINATE TRANSACTIONS", "TERMINATE TRANSACTION"},
 	} {
-		if got := normalizePrivilegeAction(test.action); got != test.canonical {
-			t.Fatalf("normalizePrivilegeAction(%q) = %q, want %q", test.action, got, test.canonical)
+		if got := privilegeAction(test.action); got != test.canonical {
+			t.Fatalf("privilegeAction(%q) = %q, want %q", test.action, got, test.canonical)
 		}
 	}
 
@@ -3550,13 +3550,13 @@ func TestPrivilegeMutationValidationDeduplicationAndRollback(t *testing.T) {
 		"alice": {Password: "secret", Roles: []string{"reader"}},
 	})
 	admin := &connState{principal: "admin", roles: []string{"admin"}}
-	if _, _, err := s.changePrivilege("GRANT", "READ", "GRAPH", "neo4j", "", "", ""); err == nil {
+	if err := changePrivilege(s, "GRANT READ ON GRAPH neo4j TO "); err == nil {
 		t.Fatal("privilege mutation without a target role was accepted")
 	}
-	if _, _, err := s.changePrivilege("GRANT", "SHOW USER (alice)", "DBMS", "", "", "", "reader"); err == nil {
+	if err := changePrivilege(s, "GRANT SHOW USER (alice) ON DBMS TO reader"); err == nil {
 		t.Fatal("user selector was accepted for a non-transaction DBMS action")
 	}
-	if _, _, err := s.changePrivilege("GRANT", "READ", "DATABASE", "neo4j", "NODE", "Person", "reader"); err == nil {
+	if err := changePrivilege(s, "GRANT READ ON DATABASE neo4j NODE Person TO reader"); err == nil {
 		t.Fatal("graph entity selector was accepted at database scope")
 	}
 	for _, query := range []string{
@@ -3614,8 +3614,8 @@ func TestPrivilegeMutationValidationDeduplicationAndRollback(t *testing.T) {
 		t.Fatalf("failed grant changed the privileges: %v", stored)
 	}
 	scratch := &Server{users: map[string]User{"admin": {Roles: []string{"admin"}}}}
-	if _, handled, err := scratch.changePrivilege("GRANT", "ALL", "DATABASES", "*", "", "", "reader"); !handled || err != nil {
-		t.Fatalf("plural database scope with lazy catalog: handled=%v err=%v", handled, err)
+	if err := changePrivilege(scratch, "GRANT ALL ON DATABASES * TO reader"); err != nil {
+		t.Fatalf("plural database scope with lazy catalog: err=%v", err)
 	}
 	if got := scratch.rolePrivileges["reader"][0].Action; got != "ALL DATABASE PRIVILEGES" {
 		t.Fatalf("ALL database action normalized to %q", got)

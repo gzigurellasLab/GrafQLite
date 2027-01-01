@@ -10,7 +10,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"maps"
 	"math/big"
-	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -252,9 +251,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		}, true, nil
 	}
 	query = showServerSingularRE.ReplaceAllString(query, `${1}SERVERS${2}`)
-	// FOR-pattern selectors share the graph-pattern grammar regardless of
-	// whether the graph is named or resolved from the user's home database.
-	query = privilegeHomePatternScopeRE.ReplaceAllString(query, `${1} ON GRAPH HOME${2}`)
 	if command, err := cypher.ParseUserCommand(query); command != nil || err != nil {
 		if err == nil && command.Verb != "ALTER CURRENT" && !s.authEnabled() {
 			err = fmt.Errorf("user administration requires authentication")
@@ -275,7 +271,16 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		result, err := s.changeRoles(command, params)
 		return result, true, err
 	}
-	query = privilegeImmutableRevokeRE.ReplaceAllString(query, "$1 $2 IMMUTABLE")
+	if command, err := cypher.ParsePrivilegeCommand(query); command != nil || err != nil {
+		if err == nil && !s.authEnabled() && !command.Immutable {
+			err = fmt.Errorf("user administration requires authentication")
+		}
+		if err != nil {
+			return nil, true, err
+		}
+		result, err := s.changePrivileges(command, params)
+		return result, true, err
+	}
 	if match := showFunctionsExecutableRE.FindStringSubmatch(query); match != nil {
 		return s.showFunctionsExecutable(requester, query, match)
 	}
@@ -298,7 +303,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	if result, handled, err := s.executeTopologyProcedure(requester, trimmed, params); handled {
 		return result, true, err
 	}
-	if (createAuthRuleRE.MatchString(query) || alterAuthRuleRE.MatchString(query) || dropAuthRuleRE.MatchString(query) || renameAuthRuleRE.MatchString(query) || privilegeRE.MatchString(query) || privilegePatternRE.MatchString(query) || privilegeRelationshipPatternRE.MatchString(query) || privilegePathRE.MatchString(query) || privilegeHomeRE.MatchString(query) || privilegeDBMSRE.MatchString(query) || privilegeLoadRE.MatchString(query)) && !s.authEnabled() && !isImmutablePrivilegeCommand(query) {
+	if (createAuthRuleRE.MatchString(query) || alterAuthRuleRE.MatchString(query) || dropAuthRuleRE.MatchString(query) || renameAuthRuleRE.MatchString(query)) && !s.authEnabled() {
 		return nil, true, fmt.Errorf("user administration requires authentication")
 	}
 	if match := createAuthRuleRE.FindStringSubmatch(query); match != nil {
@@ -326,70 +331,6 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		return s.showAliases(requester, command, params)
 	}
 
-	if m := privilegeRelationshipPatternRE.FindStringSubmatch(query); m != nil {
-		scopeElements := "*"
-		if m[8] != "" {
-			scopeElements = strings.Join(splitPrivilegeUnion(m[8]), ",")
-		}
-		patternProperties := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[9]), "{"), "}"))
-		predicate := strings.TrimSpace(m[13])
-		direction := "->"
-		switch {
-		case m[6] == "<-" && m[10] == "-":
-			direction = "<-"
-		case m[6] == "-" && m[10] == "-":
-			direction = "-"
-		case m[6] != "-" || m[10] != "->":
-			return nil, true, fmt.Errorf("invalid direction in relationship privilege pattern")
-		}
-		endpoints := privilegeEndpoints{
-			StartVariable: strings.TrimSpace(m[4]), StartLabels: splitPrivilegeUnion(m[5]),
-			EndVariable: strings.TrimSpace(m[11]), EndLabels: splitPrivilegeUnion(m[12]),
-			Direction: direction,
-		}
-		return s.changePrivilegeWithPattern(params, m[1], m[2], "GRAPH", m[3], "RELATIONSHIP", scopeElements, m[15], m[7], predicate, patternProperties, true, endpoints)
-	}
-	if m := privilegePatternRE.FindStringSubmatch(query); m != nil {
-		scopeElements := "*"
-		if m[5] != "" {
-			scopeElements = strings.Join(splitPrivilegeUnion(m[5]), ",")
-		}
-		patternProperties := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(m[6]), "{"), "}"))
-		predicate := strings.TrimSpace(m[7])
-		return s.changePrivilegeWithPattern(params, m[1], m[2], "GRAPH", m[3], "NODE", scopeElements, m[9], m[4], predicate, patternProperties, true)
-	}
-	if m := privilegePathRE.FindStringSubmatch(query); m != nil {
-		path, err := fixRuleValues(m[4], params)
-		if err != nil {
-			return nil, true, err
-		}
-		selector, err := parsePrivilegePathSelector(path)
-		if err != nil {
-			return nil, true, err
-		}
-		return s.changePrivilegeWithPattern(params, m[1], m[2], "GRAPH", m[3], "ELEMENT", "*", m[6], "", selector.predicate, "", true, selector)
-	}
-	if m := privilegeRE.FindStringSubmatch(query); m != nil {
-		return s.changePrivilege(m[1], m[2], m[3], m[4], m[5], m[6], m[8])
-	}
-	if m := privilegeHomeRE.FindStringSubmatch(query); m != nil {
-		scope := strings.ToUpper(m[3])
-		return s.changePrivilege(m[1], m[2], scope, "HOME", m[4], m[5], m[7])
-	}
-	if m := privilegeLoadRE.FindStringSubmatch(query); m != nil {
-		selector := "ALL DATA"
-		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(m[3])), "CIDR ") {
-			cidr := m[4]
-			if cidr == "" {
-				cidr = strings.ReplaceAll(m[5], `""`, `"`)
-			}
-			selector = "CIDR " + cidr
-		}
-		return s.changePrivilegeWithPattern(nil, m[1], m[2], "FILE", selector, "", "", m[7], "", "", "", false)
-	}
-	if m := privilegeDBMSRE.FindStringSubmatch(query); m != nil {
-		return s.changePrivilege(m[1], m[2], "DBMS", "", "", "", m[4])
-	}
 	if command, err := cypher.ParseAliasCommand(query); command != nil || err != nil {
 		if err == nil {
 			var resolved *aliasCommand
@@ -1094,11 +1035,6 @@ func evaluateTopologyProcedureArgs(expressions []cypher.Expr, params cypher.Para
 	return result.Rows[0], nil
 }
 
-func isImmutablePrivilegeCommand(query string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(query))
-	return strings.HasPrefix(upper, "GRANT IMMUTABLE ") || strings.HasPrefix(upper, "DENY IMMUTABLE ") || strings.HasPrefix(upper, "REVOKE IMMUTABLE ") || strings.HasPrefix(upper, "REVOKE GRANT IMMUTABLE ") || strings.HasPrefix(upper, "REVOKE DENY IMMUTABLE ")
-}
-
 // userOfExecutable returns the user in the BY part of SHOW FUNCTIONS and SHOW
 // PROCEDURES EXECUTABLE, and the roles of the user. A name without a user has
 // only the role of everyone, as in Neo4j.
@@ -1491,89 +1427,6 @@ func parseAdminOptionsMap(body, kind string) (map[string]any, error) {
 	return options, nil
 }
 
-func normalizePrivilegeAction(action string) string {
-	action = strings.Join(strings.Fields(action), " ")
-	if match := regexp.MustCompile(`(?i)^(EXECUTE(?: BOOSTED)? )(?:((?:USER(?: DEFINED)? )?FUNCTIONS?)|(PROCEDURES?))\s+(.+)$`).FindStringSubmatch(action); match != nil {
-		verb := strings.ToUpper(strings.TrimSuffix(match[1], " "))
-		if match[2] != "" {
-			// Neo4j accepts EXECUTE FUNCTION as shorthand for
-			// EXECUTE USER DEFINED FUNCTION in DBMS privilege commands.
-			return verb + " USER DEFINED FUNCTION " + strings.TrimSpace(match[4])
-		}
-		return verb + " PROCEDURE " + strings.TrimSpace(match[4])
-	}
-	action = strings.ToUpper(action)
-	switch action {
-	case "SHOW SERVER":
-		action = "SHOW SERVERS"
-	case "SHOW TRANSACTIONS":
-		action = "SHOW TRANSACTION"
-	case "TERMINATE TRANSACTIONS":
-		action = "TERMINATE TRANSACTION"
-	case "CREATE NEW NODE LABEL", "CREATE NEW NODE LABELS", "CREATE NEW LABELS":
-		action = "CREATE NEW LABEL"
-	case "CREATE NEW RELATIONSHIP TYPE", "CREATE NEW RELATIONSHIP TYPES", "CREATE NEW TYPES":
-		action = "CREATE NEW TYPE"
-	case "CREATE NEW PROPERTY NAME", "CREATE NEW PROPERTY NAMES", "CREATE NEW NAMES":
-		action = "CREATE NEW NAME"
-	case "SHOW USER CREDENTIAL":
-		action = "SHOW USER CREDENTIALS"
-	case "REALLOCATE DATABASES":
-		action = "REALLOCATE DATABASE"
-	case "DEALLOCATE DATABASES":
-		action = "DEALLOCATE DATABASE"
-	case "EXECUTE ADMINISTRATOR PROCEDURES", "EXECUTE ADMIN PROCEDURE":
-		action = "EXECUTE ADMIN PROCEDURES"
-	case "SET PASSWORD", "SET PASSWORDS":
-		action = "SET PASSWORDS"
-	case "SET HOME DATABASE":
-		action = "SET USER HOME DATABASE"
-	case "CREATE INDEXES":
-		action = "CREATE INDEX"
-	case "DROP INDEXES":
-		action = "DROP INDEX"
-	case "SHOW INDEXES":
-		action = "SHOW INDEX"
-	case "CREATE CONSTRAINTS":
-		action = "CREATE CONSTRAINT"
-	case "DROP CONSTRAINTS":
-		action = "DROP CONSTRAINT"
-	case "SHOW CONSTRAINTS":
-		action = "SHOW CONSTRAINT"
-	case "SHOW SETTINGS":
-		action = "SHOW SETTING"
-	}
-	if action == "READ SECRETS" || action == "SHOW SECRETS" || action == "SECRETS MANAGEMENT" {
-		return action
-	}
-	switch action {
-	case "ALL", "ALL GRAPH PRIVILEGES":
-		return "ALL GRAPH PRIVILEGES"
-	case "ALL DATABASE PRIVILEGES":
-		return "ALL DATABASE PRIVILEGES"
-	case "ALL DBMS PRIVILEGES":
-		return "ALL DBMS PRIVILEGES"
-	case "LOAD":
-		return "LOAD"
-	case "READ SECRETS", "SHOW SECRETS", "SECRETS MANAGEMENT":
-		return action
-	case "READ", "TRAVERSE", "MATCH", "CREATE", "DELETE", "WRITE", "MERGE", "SET LABEL", "REMOVE LABEL", "SET PROPERTY", "REMOVE PROPERTY":
-		return action
-	case "ACCESS", "START", "STOP", "CREATE DATABASE", "CREATE COMPOSITE DATABASE", "DROP COMPOSITE DATABASE", "DROP DATABASE", "ALTER DATABASE", "SET DATABASE ACCESS", "SET DATABASE DEFAULT LANGUAGE", "ALTER COMPOSITE DATABASE", "COMPOSITE DATABASE MANAGEMENT", "CREATE ALIAS", "ALTER ALIAS", "DROP ALIAS", "SHOW DATABASE", "SHOW ALIAS", "CREATE INDEX", "DROP INDEX", "SHOW INDEX", "CREATE CONSTRAINT", "DROP CONSTRAINT", "SHOW CONSTRAINT", "NAME MANAGEMENT", "CREATE NEW LABEL", "CREATE NEW TYPE", "CREATE NEW NAME", "CREATE NEW PROPERTY NAME", "INDEX MANAGEMENT", "CONSTRAINT MANAGEMENT", "DATABASE MANAGEMENT", "TRANSACTION MANAGEMENT", "SHOW TRANSACTION", "TERMINATE TRANSACTION", "CREATE ROLE", "DROP ROLE", "RENAME ROLE", "ASSIGN ROLE", "REMOVE ROLE", "SHOW ROLE", "ROLE MANAGEMENT", "CREATE USER", "ALTER USER", "DROP USER", "RENAME USER", "SHOW USER", "SHOW USER CREDENTIALS", "SET PASSWORDS", "SET AUTH", "SET USER STATUS", "SET USER HOME DATABASE", "SET USER METADATA", "SHOW USER METADATA", "USER METADATA MANAGEMENT", "IMPERSONATE", "USER MANAGEMENT", "ASSIGN PRIVILEGE", "REMOVE PRIVILEGE", "SHOW PRIVILEGE", "PRIVILEGE MANAGEMENT", "CREATE AUTH RULE", "ALTER AUTH RULE", "DROP AUTH RULE", "RENAME AUTH RULE", "SHOW AUTH RULE", "AUTH RULE MANAGEMENT", "CREATE SERVER", "ENABLE SERVER", "ALTER SERVER", "DROP SERVER", "RENAME SERVER", "REALLOCATE DATABASE", "DEALLOCATE DATABASE", "SHOW SERVERS", "SERVER MANAGEMENT", "ALIAS MANAGEMENT", "SHOW SETTING", "WRITE SECRETS", "EXECUTE ADMIN PROCEDURE", "EXECUTE ADMIN PROCEDURES":
-		return action
-	default:
-		return ""
-	}
-}
-
-func (s *Server) changePrivilege(operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec string) (*cypher.Result, bool, error) {
-	return s.changePrivilegeWithPredicate(operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, "", "")
-}
-
-func (s *Server) changePrivilegeWithPredicate(operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, predicateVariable, predicate string) (*cypher.Result, bool, error) {
-	return s.changePrivilegeWithPattern(nil, operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, predicateVariable, predicate, "", false)
-}
-
 type privilegeEndpoints struct {
 	StartVariable string
 	StartLabels   []string
@@ -1760,275 +1613,6 @@ func splitPrivilegePathPredicate(raw string) (string, string) {
 	return strings.TrimSpace(raw), ""
 }
 
-func (s *Server) changePrivilegeWithPattern(params cypher.Params, operation, actionSpec, scope, graphName, entityKind, elementsSpec, roleSpec, predicateVariable, predicate, patternProperties string, hasPatternSelector bool, endpointPatterns ...any) (*cypher.Result, bool, error) {
-	var endpoints privilegeEndpoints
-	var pathSelector privilegePathSelector
-	if len(endpointPatterns) != 0 {
-		switch selector := endpointPatterns[0].(type) {
-		case privilegeEndpoints:
-			endpoints = selector
-		case privilegePathSelector:
-			pathSelector = selector
-		}
-	}
-	operation = strings.ToUpper(strings.TrimSpace(operation))
-	immutable := strings.HasPrefix(strings.ToUpper(strings.TrimSpace(actionSpec)), "IMMUTABLE ")
-	if immutable {
-		actionSpec = strings.TrimSpace(actionSpec[len("IMMUTABLE "):])
-	}
-	scope = strings.ToUpper(strings.TrimSpace(scope))
-	if scope == "DATABASES" {
-		scope = "DATABASE"
-	} else if scope == "GRAPHS" {
-		scope = "GRAPH"
-	}
-	if scope == "GRAPH" || scope == "DATABASE" {
-		if !strings.EqualFold(strings.TrimSpace(graphName), "HOME") {
-			rawGraphNames := splitPrivilegeNames(graphName)
-			if len(rawGraphNames) > 1 {
-				for _, selector := range rawGraphNames {
-					if strings.TrimSpace(selector) == "*" {
-						return nil, true, fmt.Errorf("wildcard selector cannot be combined with named graphs or databases")
-					}
-				}
-			}
-			graphNames := rawGraphNames
-			if len(graphNames) == 0 {
-				return nil, true, fmt.Errorf("at least one graph or database selector is required")
-			}
-			if s.manager != nil {
-				for index, selector := range graphNames {
-					if !strings.ContainsAny(selector, "*?") {
-						graphNames[index] = s.manager.CanonicalName(selector)
-					}
-				}
-			} else {
-				graphNames = currentDefaultName(graphNames)
-			}
-			sort.Slice(graphNames, func(i, j int) bool {
-				left, right := strings.ToLower(graphNames[i]), strings.ToLower(graphNames[j])
-				if left == right {
-					return graphNames[i] < graphNames[j]
-				}
-				return left < right
-			})
-			uniqueGraphNames := graphNames[:0]
-			for _, name := range graphNames {
-				if len(uniqueGraphNames) == 0 || !strings.EqualFold(uniqueGraphNames[len(uniqueGraphNames)-1], name) {
-					uniqueGraphNames = append(uniqueGraphNames, name)
-				}
-			}
-			graphName = renderPrivilegeNames(uniqueGraphNames)
-		}
-	}
-	effect := "GRANT"
-	if strings.HasPrefix(operation, "DENY") {
-		effect = "DENY"
-	}
-	action, properties, users := parsePrivilegeAction(actionSpec)
-	if strings.EqualFold(strings.TrimSpace(actionSpec), "ALL") {
-		switch scope {
-		case "DATABASE":
-			action = "ALL DATABASE PRIVILEGES"
-		case "DBMS":
-			action = "ALL DBMS PRIVILEGES"
-		default:
-			action = "ALL GRAPH PRIVILEGES"
-		}
-	}
-	normalized := normalizePrivilegeAction(action)
-	if normalized == "" {
-		return nil, true, fmt.Errorf("unsupported privilege action %q", action)
-	}
-	if !privilegeActionAllowedAtScope(normalized, scope) {
-		return nil, true, fmt.Errorf("privilege %q is not valid ON %s", normalized, scope)
-	}
-	if scope == "GRAPH" {
-		if err := validateGraphPrivilegeSelectors(normalized, entityKind, elementsSpec, len(properties) > 0); err != nil {
-			return nil, true, err
-		}
-	}
-	if hasPatternSelector && (scope != "GRAPH" || (normalized != "READ" && normalized != "TRAVERSE" && normalized != "MATCH")) {
-		return nil, true, fmt.Errorf("FOR pattern selectors are supported only for graph READ, TRAVERSE, and MATCH privileges")
-	}
-	if effect == "DENY" && normalized == "MERGE" {
-		return nil, true, fmt.Errorf("MERGE is a compound privilege and cannot be denied; deny CREATE or SET PROPERTY instead")
-	}
-	if scope == "FILE" {
-		if normalized != "LOAD" || entityKind != "" || elementsSpec != "" || predicate != "" || patternProperties != "" || len(properties) != 0 || len(users) != 0 {
-			return nil, true, fmt.Errorf("file resources support only LOAD privileges")
-		}
-		selector := strings.TrimSpace(graphName)
-		if strings.EqualFold(selector, "ALL DATA") {
-			graphName = "ALL DATA"
-		} else if strings.HasPrefix(strings.ToUpper(selector), "CIDR ") {
-			_, cidr, _ := strings.Cut(selector, " ")
-			_, network, err := net.ParseCIDR(strings.TrimSpace(cidr))
-			if err != nil {
-				return nil, true, fmt.Errorf("invalid LOAD CIDR %q: %w", cidr, err)
-			}
-			graphName = "CIDR " + network.String()
-		} else {
-			return nil, true, fmt.Errorf("LOAD privilege requires ALL DATA or CIDR cidr")
-		}
-	}
-	if immutable && !strings.HasPrefix(operation, "REVOKE") && s.authEnabled() {
-		return nil, true, fmt.Errorf("immutable privileges can only be granted or denied while authentication is disabled")
-	}
-	if predicate != "" || patternProperties != "" {
-		if scope != "GRAPH" || (normalized != "READ" && normalized != "TRAVERSE" && normalized != "MATCH") {
-			return nil, true, fmt.Errorf("FOR pattern WHERE predicates are supported only for graph READ, TRAVERSE, and MATCH privileges")
-		}
-		if (len(properties) != 0 && normalized != "READ" && normalized != "MATCH") || len(users) != 0 {
-			return nil, true, fmt.Errorf("pattern predicates can be combined only with READ property selectors")
-		}
-		if predicate != "" {
-			predicateQuery, err := cypher.Parse("RETURN (" + predicate + ")")
-			if err != nil {
-				return nil, true, fmt.Errorf("invalid privilege predicate: %w", err)
-			}
-			if cypher.HasWrite(predicateQuery) {
-				return nil, true, fmt.Errorf("privilege predicate must be read-only")
-			}
-			if predicate, err = storedPredicate(predicate, params, effect); err != nil {
-				return nil, true, err
-			}
-		}
-		if predicate != "" && strings.TrimSpace(predicateVariable) == "" && len(pathSelector.bindings) == 0 {
-			return nil, true, fmt.Errorf("privilege predicate requires a pattern variable")
-		}
-		if patternProperties != "" {
-			if _, err := cypher.Parse("RETURN {" + patternProperties + "}"); err != nil {
-				return nil, true, fmt.Errorf("invalid privilege pattern property map: %w", err)
-			}
-			var err error
-			if patternProperties, err = fixRuleValues(patternProperties, params); err != nil {
-				return nil, true, err
-			}
-		}
-	}
-	if pathSelector.pattern != "" && (scope != "GRAPH" || (normalized != "READ" && normalized != "TRAVERSE" && normalized != "MATCH")) {
-		return nil, true, fmt.Errorf("multi-element path selectors are supported only for graph READ, TRAVERSE, and MATCH privileges")
-	}
-	entityKind = normalizePrivilegeEntity(entityKind)
-	elements := splitPrivilegeNames(elementsSpec)
-	if normalized == "SHOW SETTING" {
-		if scope != "DBMS" || entityKind != "" || elementsSpec != "" || len(users) != 0 || predicate != "" || patternProperties != "" {
-			return nil, true, fmt.Errorf("SHOW SETTING privileges require a DBMS scope and setting-name selectors")
-		}
-		elements = append(elements, properties...)
-		properties = nil
-		if len(elements) == 0 {
-			// Preserve the historical broad spelling while canonical output
-			// always makes its all-settings scope explicit.
-			elements = []string{"*"}
-		}
-	}
-	if normalized == "WRITE SECRETS" && scope != "DBMS" {
-		return nil, true, fmt.Errorf("WRITE SECRETS privileges apply only ON DBMS")
-	}
-	if normalized == "READ SECRETS" && (scope != "DBMS" || len(properties) == 0) {
-		return nil, true, fmt.Errorf("READ SECRETS privileges require a secret selector and apply only ON DBMS")
-	}
-	if endpoints.Direction != "" && entityKind != "RELATIONSHIP" {
-		return nil, true, fmt.Errorf("endpoint patterns are only valid for relationship privileges")
-	}
-	if len(users) > 0 && !((scope == "DATABASE" && (normalized == "SHOW TRANSACTION" || normalized == "TERMINATE TRANSACTION" || normalized == "TRANSACTION MANAGEMENT")) || (scope == "DBMS" && normalized == "IMPERSONATE")) {
-		return nil, true, fmt.Errorf("user selectors are only valid for database transaction and DBMS impersonation privileges")
-	}
-	if (scope == "DATABASE" || scope == "DBMS") && (entityKind != "" || len(elements) != 0 || len(properties) != 0) &&
-		!(scope == "DBMS" && normalized == "SHOW SETTING" && len(elements) > 0 && len(properties) == 0) &&
-		!(scope == "DBMS" && normalized == "READ SECRETS" && len(properties) > 0 && len(elements) == 0) {
-		return nil, true, fmt.Errorf("%s privileges do not accept graph entity or property selectors", strings.ToLower(scope))
-	}
-	roles := splitPrivilegeNames(roleSpec)
-	if len(roles) == 0 {
-		return nil, true, fmt.Errorf("at least one role is required")
-	}
-	s.usersMu.Lock()
-	defer s.usersMu.Unlock()
-	if s.rolePrivileges == nil {
-		s.rolePrivileges = map[string][]Privilege{}
-	}
-	// Validate all target roles before changing any privilege state.
-	for _, role := range roles {
-		role = roleKey(role)
-		if !s.roleExists(role) {
-			return nil, true, fmt.Errorf("role %q does not exist", role)
-		}
-		if s.immutableRoles[role] {
-			return nil, true, fmt.Errorf("cannot modify privileges of immutable role %q", role)
-		}
-		if effect == "DENY" && !strings.HasPrefix(operation, "REVOKE") && roleAssignedToAuthRule(s.authRules, role) {
-			return nil, true, fmt.Errorf("cannot add denied privileges to role %q while it is assigned to an auth rule", role)
-		}
-	}
-	if _, exists := s.rolePrivileges["public"]; !exists {
-		s.rolePrivileges["public"] = defaultPublicPrivileges()
-	}
-	changes := singlePrivileges(Privilege{Effect: effect, Immutable: immutable, Action: normalized, Scope: scope, Graph: graphName, EntityKind: entityKind, Elements: elements, Properties: properties, Users: users, PredicateVariable: predicateVariable, Predicate: predicate, PatternProperties: patternProperties, StartVariable: endpoints.StartVariable, StartLabels: endpoints.StartLabels, EndVariable: endpoints.EndVariable, EndLabels: endpoints.EndLabels, PatternDirection: endpoints.Direction, PathPattern: pathSelector.pattern, PathBindings: append([]PrivilegePathBinding(nil), pathSelector.bindings...)})
-	matches := func(privilege Privilege) bool {
-		return slices.ContainsFunc(changes, func(change Privilege) bool {
-			change.Effect, change.Immutable = privilege.Effect, privilege.Immutable
-			return samePrivilege(change, privilege)
-		})
-	}
-	if strings.HasPrefix(operation, "REVOKE") && len(s.users) > 0 {
-		if immutable {
-			return nil, true, fmt.Errorf("immutable privileges can only be revoked while authentication is disabled")
-		}
-		for _, role := range roles {
-			for _, privilege := range s.rolePrivileges[roleKey(role)] {
-				if matches(privilege) && privilege.Immutable {
-					return nil, true, fmt.Errorf("immutable privileges can only be revoked while authentication is disabled")
-				}
-			}
-		}
-	}
-	restore := s.rolesLocked()
-	var idle noEffects
-	for _, role := range roles {
-		role = roleKey(role)
-		if strings.HasPrefix(operation, "REVOKE") {
-			if s.isBuiltIn(role) && slices.ContainsFunc(builtinRolePrivileges(role), matches) {
-				s.storeRole(role, s.privilegesOf(role))
-			}
-			filtered := s.rolePrivileges[role][:0]
-			for _, privilege := range s.rolePrivileges[role] {
-				remove := matches(privilege)
-				if immutable {
-					remove = remove && privilege.Immutable
-				}
-				if remove && strings.Contains(operation, "GRANT") {
-					remove = privilege.Effect == "GRANT"
-				} else if remove && strings.Contains(operation, "DENY") {
-					remove = privilege.Effect == "DENY"
-				}
-				if !remove {
-					filtered = append(filtered, privilege)
-				}
-			}
-			if len(filtered) == len(s.rolePrivileges[role]) {
-				idle.revoke(operation, role, changes)
-			}
-			s.rolePrivileges[role] = filtered
-			continue
-		}
-		for _, change := range changes {
-			if !slices.ContainsFunc(s.rolePrivileges[role], func(existing Privilege) bool { return samePrivilege(existing, change) }) {
-				s.rolePrivileges[role] = append(s.rolePrivileges[role], change)
-			} else {
-				idle.add(true, privilegeCommand(role, change), "The role already has the privilege.")
-			}
-		}
-	}
-	if err := s.persistUsersLocked(); err != nil {
-		restore()
-		return nil, true, fmt.Errorf("persist privilege catalog: %w", err)
-	}
-	return &cypher.Result{Statuses: idle.notifications}, true, nil
-}
-
 func cloneRolePrivileges(source map[string][]Privilege) map[string][]Privilege {
 	cloned := make(map[string][]Privilege, len(source))
 	for role, privileges := range source {
@@ -2043,123 +1627,6 @@ func cloneRolePrivileges(source map[string][]Privilege) map[string][]Privilege {
 		}
 	}
 	return cloned
-}
-
-func privilegeActionAllowedAtScope(action, scope string) bool {
-	switch scope {
-	case "GRAPH":
-		switch action {
-		case "READ", "TRAVERSE", "MATCH", "CREATE", "DELETE", "WRITE", "MERGE", "SET LABEL", "REMOVE LABEL", "SET PROPERTY", "REMOVE PROPERTY", "ALL GRAPH PRIVILEGES":
-			return true
-		}
-	case "FILE":
-		return action == "LOAD"
-	case "DATABASE":
-		switch action {
-		case "ACCESS", "START", "STOP", "CREATE INDEX", "DROP INDEX", "SHOW INDEX", "INDEX MANAGEMENT",
-			"CREATE CONSTRAINT", "DROP CONSTRAINT", "SHOW CONSTRAINT", "CONSTRAINT MANAGEMENT",
-			"NAME MANAGEMENT", "CREATE NEW LABEL", "CREATE NEW TYPE", "CREATE NEW NAME", "CREATE NEW PROPERTY NAME",
-			"SHOW TRANSACTION", "TERMINATE TRANSACTION", "TRANSACTION MANAGEMENT", "ALL DATABASE PRIVILEGES",
-			"ALTER DATABASE", "SET DATABASE ACCESS", "SET DATABASE DEFAULT LANGUAGE", "ALTER COMPOSITE DATABASE":
-			return true
-		}
-	case "DBMS":
-		switch action {
-		case "ALTER DATABASE", "SET DATABASE ACCESS", "SET DATABASE DEFAULT LANGUAGE", "ALTER COMPOSITE DATABASE",
-			"CREATE DATABASE", "DROP DATABASE", "CREATE COMPOSITE DATABASE", "DROP COMPOSITE DATABASE",
-			"COMPOSITE DATABASE MANAGEMENT", "DATABASE MANAGEMENT", "CREATE ALIAS", "ALTER ALIAS", "DROP ALIAS",
-			"SHOW DATABASE", "SHOW ALIAS", "CREATE ROLE", "DROP ROLE", "RENAME ROLE", "ASSIGN ROLE", "REMOVE ROLE",
-			"SHOW ROLE", "ROLE MANAGEMENT", "CREATE USER", "ALTER USER", "DROP USER", "RENAME USER", "SHOW USER",
-			"SHOW USER CREDENTIALS", "SET PASSWORDS", "SET AUTH", "SET USER STATUS", "SET USER HOME DATABASE",
-			"USER MANAGEMENT", "IMPERSONATE", "SET USER METADATA", "SHOW USER METADATA", "USER METADATA MANAGEMENT",
-			"ASSIGN PRIVILEGE", "REMOVE PRIVILEGE", "SHOW PRIVILEGE", "PRIVILEGE MANAGEMENT",
-			"CREATE AUTH RULE", "ALTER AUTH RULE", "DROP AUTH RULE", "RENAME AUTH RULE", "SHOW AUTH RULE", "AUTH RULE MANAGEMENT",
-			"CREATE SERVER", "ENABLE SERVER", "ALTER SERVER", "DROP SERVER", "RENAME SERVER", "REALLOCATE DATABASE",
-			"DEALLOCATE DATABASE", "SHOW SERVERS", "SERVER MANAGEMENT", "ALIAS MANAGEMENT", "SHOW SETTING", "READ SECRETS", "SHOW SECRETS", "SECRETS MANAGEMENT", "WRITE SECRETS",
-			"EXECUTE ADMIN PROCEDURES", "ALL DBMS PRIVILEGES":
-			return true
-		default:
-			return strings.HasPrefix(action, "EXECUTE PROCEDURE ") || strings.HasPrefix(action, "EXECUTE BOOSTED PROCEDURE ") ||
-				strings.HasPrefix(action, "EXECUTE USER DEFINED FUNCTION ") || strings.HasPrefix(action, "EXECUTE BOOSTED USER DEFINED FUNCTION ")
-		}
-	}
-	return false
-}
-
-func validateGraphPrivilegeSelectors(action, entityKind, elementsSpec string, hasPropertySelector bool) error {
-	hasEntitySelector := strings.TrimSpace(entityKind) != "" || strings.TrimSpace(elementsSpec) != ""
-	switch action {
-	case "WRITE", "ALL GRAPH PRIVILEGES":
-		if hasEntitySelector || hasPropertySelector {
-			return fmt.Errorf("%s privileges apply to the whole graph and do not accept entity or property selectors", action)
-		}
-	case "SET LABEL", "REMOVE LABEL":
-		// Neo4j's canonical form selects labels in the action itself. The
-		// historical NODES/RELATIONSHIPS form remains accepted for backwards
-		// compatibility with GrafQLite's earlier local privilege syntax.
-	case "TRAVERSE":
-		if hasPropertySelector {
-			return fmt.Errorf("TRAVERSE privileges do not accept property selectors")
-		}
-	case "CREATE", "DELETE":
-		if hasPropertySelector {
-			return fmt.Errorf("%s privileges do not accept property selectors", action)
-		}
-	default:
-		if hasPropertySelector && action != "READ" && action != "MATCH" && action != "SET PROPERTY" && action != "MERGE" && action != "REMOVE PROPERTY" && action != "SET LABEL" && action != "REMOVE LABEL" {
-			return fmt.Errorf("%s privileges do not accept property selectors", action)
-		}
-	}
-	return nil
-}
-
-func parsePrivilegeAction(spec string) (string, []string, []string) {
-	spec = strings.TrimSpace(spec)
-	var users []string
-	if open := strings.LastIndex(spec, "("); open >= 0 && strings.HasSuffix(spec, ")") {
-		users = splitPrivilegeNames(spec[open+1 : len(spec)-1])
-		spec = strings.TrimSpace(spec[:open])
-	}
-	for _, action := range []string{"SET LABEL", "REMOVE LABEL"} {
-		if len(spec) > len(action) && strings.EqualFold(spec[:len(action)], action) && strings.TrimSpace(spec[len(action):]) != "" {
-			return action, splitPrivilegeNames(strings.TrimSpace(spec[len(action):])), users
-		}
-	}
-	fields := strings.Fields(spec)
-	if len(fields) >= 2 && strings.EqualFold(fields[0], "SHOW") && strings.EqualFold(strings.TrimSuffix(fields[1], "S"), "SETTING") {
-		selectorStart := len(fields[0]) + 1 + len(fields[1])
-		return "SHOW SETTING", splitPrivilegeNames(strings.TrimSpace(spec[selectorStart:])), users
-	}
-	open := strings.Index(spec, "{")
-	if open < 0 {
-		if strings.EqualFold(fields[0], "EXECUTE") {
-			return strings.Join(fields, " "), nil, users // names keep their case
-		}
-		action := strings.ToUpper(strings.Join(fields, " "))
-		if action == "ALL" {
-			return "ALL GRAPH PRIVILEGES", nil, users
-		}
-		return action, nil, users
-	}
-	close := strings.LastIndex(spec, "}")
-	if close < open {
-		return strings.ToUpper(strings.Join(strings.Fields(spec), " ")), nil, users
-	}
-	action := strings.ToUpper(strings.Join(strings.Fields(spec[:open]), " "))
-	return action, splitPrivilegeNames(spec[open+1 : close]), users
-}
-
-func normalizePrivilegeEntity(value string) string {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "ELEMENT", "ELEMENTS":
-		return "ELEMENT"
-	case "NODE", "NODES":
-		return "NODE"
-	case "RELATIONSHIP", "RELATIONSHIPS":
-		return "RELATIONSHIP"
-	default:
-		return ""
-	}
 }
 
 func splitPrivilegeNames(value string) []string {

@@ -244,7 +244,7 @@ func describeSupportedPrivilege(action, qualifier string) string {
 	if description, ok := privilegeDescriptions[action]; ok {
 		return description
 	}
-	if normalized := normalizePrivilegeAction(action); normalized != "" {
+	if normalized, _ := cypher.PrivilegeAction(action); normalized != "" {
 		if description, ok := privilegeDescriptions[strings.ToLower(normalized)]; ok {
 			return description
 		}
@@ -253,14 +253,14 @@ func describeSupportedPrivilege(action, qualifier string) string {
 }
 
 // showSupportedPrivileges is intentionally derived from the local action
-// vocabulary used by normalizePrivilegeAction. It describes this server's
+// vocabulary of the parser. It describes this server's
 // actual grantable surface rather than advertising Neo4j actions that the
 // embedded authorization engine cannot enforce.
 func showSupportedPrivileges() *cypher.Result {
 	var definitions []supportedPrivilege
 	add := func(target, qualifier string, scopes []string, actions ...string) {
 		for _, action := range actions {
-			if normalizePrivilegeAction(action) == "" {
+			if normalized, _ := cypher.PrivilegeAction(action); normalized == "" {
 				continue
 			}
 			definitions = append(definitions, supportedPrivilege{
