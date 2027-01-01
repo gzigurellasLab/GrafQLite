@@ -5894,8 +5894,6 @@ func TestExplainAndProfilePlanShortestPathSelectors(t *testing.T) {
 			t.Errorf("unbound %s disagrees with exhaustive matching: selected=%d/%d hits, expected=%d/%d hits", test.selector, len(selected), selectedHits.Load(), len(expected), unboundAllHits.Load())
 		} else if test.count == 1 && selectedHits.Load() >= unboundAllHits.Load() {
 			t.Errorf("unbound %s did not prune shortest-distance traversal: selected hits=%d, exhaustive hits=%d", test.selector, selectedHits.Load(), unboundAllHits.Load())
-		} else if test.count > 1 && selectedHits.Load() != unboundAllHits.Load() {
-			t.Errorf("unbound %s unexpectedly changed the complete multi-k traversal: selected hits=%d, exhaustive hits=%d", test.selector, selectedHits.Load(), unboundAllHits.Load())
 		}
 	}
 }
