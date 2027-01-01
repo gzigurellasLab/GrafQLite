@@ -19,7 +19,6 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("query cannot be empty"))
 		return
 	}
-	request.Params = normalizeMap(request.Params)
 	if request.Offset < 0 {
 		request.Offset = 0
 	}
@@ -36,15 +35,12 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	started := time.Now()
-	res, err := s.db.QueryParams(request.Query, cypher.Params(request.Params))
+	res, err := s.db.QueryParams(request.Query, cypher.Params(request.Params.values()))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	allRows := res.Rows
-	if allRows == nil {
-		allRows = make([][]any, 0)
-	}
+	allRows := res.JSONRows()
 	totalRows := len(allRows)
 	start := request.Offset
 	if start > totalRows {
@@ -55,9 +51,6 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 		end = totalRows
 	}
 	rows := allRows[start:end]
-	if rows == nil {
-		rows = make([][]any, 0)
-	}
 	collector := newGraphCollector(s.db)
 	typedRows := res.WireRows()
 	if start < len(typedRows) {
@@ -75,7 +68,7 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, queryResponse{
-		Columns: res.Columns, Rows: rows, Graph: collector.response(),
+		Columns: res.JSONColumns(), Rows: rows, Graph: collector.response(),
 		DurationMS: time.Since(started).Milliseconds(),
 		Offset:     request.Offset, Limit: request.Limit, TotalRows: totalRows,
 		HasMore: end < totalRows, CanPage: !cypher.HasWrite(parsed), ServerLimit: maxQueryRows, Truncated: end < totalRows,

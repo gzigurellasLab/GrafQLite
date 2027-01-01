@@ -22,7 +22,7 @@ func (s *Server) explore(w http.ResponseWriter, r *http.Request) {
 	graph := graphResponse{Nodes: make([]nodeResponse, 0, len(items)), Relationships: []relResponse{}}
 	nodeIDs := make(map[uint64]bool, len(items))
 	for _, node := range items {
-		graph.Nodes = append(graph.Nodes, nodeResponse{ID: idText(node.ID), Labels: append([]string(nil), node.Labels...), Properties: propertyMap(node.Props)})
+		graph.Nodes = append(graph.Nodes, nodeResponse{ID: idText(node.ID), Labels: append([]string{}, node.Labels...), Properties: propertyMap(node.Props)})
 		nodeIDs[node.ID] = true
 	}
 	rels, _ := s.db.RelationshipsBetweenFiltered(nodeIDs, filter.RelationshipTypes, maxPageSize)
@@ -89,7 +89,7 @@ func (s *Server) connected(w http.ResponseWriter, r *http.Request) {
 		items := page.Nodes
 		graph := graphResponse{Nodes: make([]nodeResponse, 0, len(items)), Relationships: []relResponse{}}
 		for _, node := range items {
-			graph.Nodes = append(graph.Nodes, nodeResponse{ID: idText(node.ID), Labels: append([]string(nil), node.Labels...), Properties: propertyMap(node.Props)})
+			graph.Nodes = append(graph.Nodes, nodeResponse{ID: idText(node.ID), Labels: append([]string{}, node.Labels...), Properties: propertyMap(node.Props)})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"graph": graph, "total": page.Total, "offset": offset, "limit": limit, "hasMore": page.HasMore,

@@ -21,12 +21,8 @@ func (s *Server) createNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	if request.Properties == nil {
-		request.Properties = map[string]any{}
-	}
-	request.Properties = normalizeMap(request.Properties)
 	res, err := s.db.QueryParams("WITH $labels AS labels, $props AS props CREATE (n) SET n:$(labels), n = props RETURN id(n) AS id", cypher.Params{
-		"labels": request.Labels, "props": request.Properties,
+		"labels": request.Labels, "props": request.Properties.values(),
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -58,12 +54,8 @@ func (s *Server) createRelationship(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	if request.Properties == nil {
-		request.Properties = map[string]any{}
-	}
-	request.Properties = normalizeMap(request.Properties)
 	res, err := s.db.QueryParams("WITH $start AS startID, $end AS endID, $typ AS typ, $props AS props MATCH (a), (b) WHERE id(a) = startID AND id(b) = endID CREATE (a)-[r:$(typ)]->(b) SET r = props RETURN id(r) AS id", cypher.Params{
-		"start": int64(start), "end": int64(end), "typ": request.Type, "props": request.Properties,
+		"start": int64(start), "end": int64(end), "typ": request.Type, "props": request.Properties.values(),
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -93,10 +85,6 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		if request.Properties == nil {
-			request.Properties = map[string]any{}
-		}
-		request.Properties = normalizeMap(request.Properties)
 		oldLabels, err := s.nodeLabels(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err)
@@ -104,7 +92,7 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 		}
 		removeLabels, addLabels := labelDiff(oldLabels, request.Labels)
 		_, err = s.db.QueryParams("WITH $id AS nodeID, $remove AS removeLabels, $add AS addLabels, $props AS props MATCH (n) WHERE id(n) = nodeID REMOVE n:$(removeLabels) SET n = props SET n:$(addLabels)", cypher.Params{
-			"id": int64(id), "remove": removeLabels, "add": addLabels, "props": request.Properties,
+			"id": int64(id), "remove": removeLabels, "add": addLabels, "props": request.Properties.values(),
 		})
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -131,17 +119,13 @@ func (s *Server) handleRelationship(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPatch:
 		var request struct {
-			Type       string         `json:"type"`
-			Properties map[string]any `json:"properties"`
+			Type       string     `json:"type"`
+			Properties properties `json:"properties"`
 		}
 		if err := decodeJSON(r, &request); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		if request.Properties == nil {
-			request.Properties = map[string]any{}
-		}
-		request.Properties = normalizeMap(request.Properties)
 		current, err := s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id RETURN type(r) AS type", cypher.Params{"id": int64(id)})
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -164,9 +148,9 @@ func (s *Server) handleRelationship(w http.ResponseWriter, r *http.Request) {
 			result, err = s.db.QueryParams(`WITH $id AS relID, $typ AS typ, $props AS props
 				MATCH (a)-[old]->(b) WHERE id(old) = relID
 				CREATE (a)-[replacement:$(typ)]->(b) SET replacement = props DELETE old
-				RETURN id(replacement) AS id`, cypher.Params{"id": int64(id), "typ": request.Type, "props": request.Properties})
+				RETURN id(replacement) AS id`, cypher.Params{"id": int64(id), "typ": request.Type, "props": request.Properties.values()})
 		} else {
-			result, err = s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id SET r = $props RETURN id(r) AS id", cypher.Params{"id": int64(id), "props": request.Properties})
+			result, err = s.db.QueryParams("MATCH ()-[r]->() WHERE id(r) = $id SET r = $props RETURN id(r) AS id", cypher.Params{"id": int64(id), "props": request.Properties.values()})
 		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)

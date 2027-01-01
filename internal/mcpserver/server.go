@@ -62,7 +62,7 @@ func handleRunCypher(d *db.DB) func(context.Context, mcp.CallToolRequest) (*mcp.
 		var params cypher.Params
 		if raw, ok := req.GetArguments()["params"]; ok && raw != nil {
 			b, _ := json.Marshal(raw)
-			if err := json.Unmarshal(b, &params); err != nil {
+			if params, err = cypher.ParamsFromJSON(b); err != nil {
 				return mcp.NewToolResultError("invalid 'params': must be an object of scalar values"), nil
 			}
 		}
@@ -70,7 +70,10 @@ func handleRunCypher(d *db.DB) func(context.Context, mcp.CallToolRequest) (*mcp.
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		payload, _ := json.Marshal(map[string]any{"columns": res.Columns, "rows": res.Rows})
+		payload, err := json.Marshal(map[string]any{"columns": res.JSONColumns(), "rows": res.JSONRows()})
+		if err != nil {
+			return nil, err
+		}
 		return mcp.NewToolResultText(string(payload)), nil
 	}
 }
