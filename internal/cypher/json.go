@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -92,6 +93,9 @@ func ParamsFromJSON(text []byte) (Params, error) {
 	decoder.UseNumber()
 	var values map[string]any
 	if err := decoder.Decode(&values); err != nil {
+		if errors.As(err, new(*json.UnmarshalTypeError)) {
+			return nil, fmt.Errorf("the parameters must be a JSON object")
+		}
 		return nil, err
 	}
 	if _, err := decoder.Token(); err != io.EOF {
