@@ -20,6 +20,7 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j/dbtype"
 	neo4jlog "github.com/neo4j/neo4j-go-driver/v5/neo4j/log"
@@ -202,7 +203,7 @@ func persistRemoteAliases(root string, aliases map[string]remoteAlias) error {
 	if err != nil {
 		return err
 	}
-	return persistCatalog(filepath.Join(root, remoteAliasesFile), data)
+	return storage.ReplaceFile(filepath.Join(root, remoteAliasesFile), data)
 }
 
 func normalizeRemoteDriver(driver map[string]any) map[string]any {

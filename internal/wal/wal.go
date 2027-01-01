@@ -55,6 +55,8 @@ type Log struct {
 	offset     int64
 	nameStored bool // the directories hold the name of f after a loss of power
 	hooks      *FaultHooks
+
+	unconfirmed bool // the file can have more than offset bytes, of a refused frame
 }
 
 // Open opens (or creates) a WAL rooted at dir, positioning the writer just past the last complete
@@ -132,7 +134,7 @@ func (l *Log) openSegment(seq uint32) (*os.File, int64, error) {
 		f.Close() //nolint:errcheck
 		return nil, 0, err
 	}
-	l.nameStored = false
+	l.nameStored, l.unconfirmed = false, false
 	return f, info.Size(), nil
 }
 
@@ -141,6 +143,11 @@ func (l *Log) openSegment(seq uint32) (*os.File, int64, error) {
 func (l *Log) Append(lsn uint64, payload []byte) error {
 	frame := encodeFrame(lsn, payload)
 
+	if l.unconfirmed {
+		if err := l.truncate(); err != nil {
+			return fmt.Errorf("wal: remove a refused frame: %w", err)
+		}
+	}
 	if l.maxSegment > 0 && l.offset+int64(len(frame)) > l.maxSegment && l.offset > 0 {
 		if err := l.rotate(); err != nil {
 			return err
@@ -148,12 +155,9 @@ func (l *Log) Append(lsn uint64, payload []byte) error {
 	}
 	start := l.offset
 	rollback := func(cause error) error {
-		if err := l.f.Truncate(start); err != nil {
-			return fmt.Errorf("wal: %v; rollback failed: %w", cause, err)
-		}
 		l.offset = start
-		if err := l.f.Sync(); err != nil {
-			return fmt.Errorf("wal: %v; rollback fsync failed: %w", cause, err)
+		if err := l.truncate(); err != nil {
+			return fmt.Errorf("%w; rollback failed: %v", cause, err)
 		}
 		return cause
 	}
@@ -163,6 +167,7 @@ func (l *Log) Append(lsn uint64, payload []byte) error {
 		}
 	}
 
+	l.unconfirmed = true
 	if _, err := l.f.WriteAt(frame, l.offset); err != nil {
 		return rollback(fmt.Errorf("wal: write frame %d: %w", lsn, err))
 	}
@@ -183,6 +188,19 @@ func (l *Log) Append(lsn uint64, payload []byte) error {
 		}
 		l.nameStored = true
 	}
+	l.unconfirmed = false
+	return nil
+}
+
+// truncate removes what is behind the last confirmed frame.
+func (l *Log) truncate() error {
+	if err := l.f.Truncate(l.offset); err != nil {
+		return err
+	}
+	if err := l.f.Sync(); err != nil {
+		return err
+	}
+	l.unconfirmed = false
 	return nil
 }
 

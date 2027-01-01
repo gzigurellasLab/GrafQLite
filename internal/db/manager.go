@@ -391,7 +391,7 @@ func persistDefaultName(root, name string) error {
 	if err != nil {
 		return err
 	}
-	return persistCatalog(filepath.Join(root, "default-database.json"), catalog)
+	return storage.ReplaceFile(filepath.Join(root, "default-database.json"), catalog)
 }
 
 // SetDefaultDatabase changes the default after its previous target is stopped.
@@ -569,7 +569,7 @@ func (m *Manager) CreateComposite(name string) error {
 		if err != nil {
 			return err
 		}
-		if err := persistCatalog(filepath.Join(m.root, "default-languages.json"), data); err != nil {
+		if err := storage.ReplaceFile(filepath.Join(m.root, "default-languages.json"), data); err != nil {
 			return err
 		}
 		m.defaultLanguages = nextLanguages
@@ -698,7 +698,7 @@ func (m *Manager) persistCompositesLocked() error {
 	if err != nil {
 		return err
 	}
-	return persistCatalog(filepath.Join(m.root, "composites.json"), data)
+	return storage.ReplaceFile(filepath.Join(m.root, "composites.json"), data)
 }
 
 func cloneAliasProperties(properties map[string]any) map[string]any {
@@ -1091,7 +1091,7 @@ func (m *Manager) SetDefaultLanguage(name, language string) error {
 	if err != nil {
 		return err
 	}
-	if err := persistCatalog(filepath.Join(m.root, "default-languages.json"), data); err != nil {
+	if err := storage.ReplaceFile(filepath.Join(m.root, "default-languages.json"), data); err != nil {
 		return err
 	}
 	m.defaultLanguages = next
@@ -1238,7 +1238,7 @@ func (m *Manager) persistDatabaseOptionsLocked(options map[string]map[string]any
 	if err != nil {
 		return err
 	}
-	return persistCatalog(filepath.Join(m.root, "database-options.json"), data)
+	return storage.ReplaceFile(filepath.Join(m.root, "database-options.json"), data)
 }
 
 // HasDatabase reports whether name resolves to an existing standard or
@@ -2561,7 +2561,7 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	if err != nil {
 		return err
 	}
-	if err := persistCatalog(filepath.Join(m.root, "default-languages.json"), defaultLanguages); err != nil {
+	if err := storage.ReplaceFile(filepath.Join(m.root, "default-languages.json"), defaultLanguages); err != nil {
 		return err
 	}
 	nextTopology := cloneTopology(m.topology)
@@ -2701,42 +2701,7 @@ func persistOffline(path string, offline map[string]bool) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	installed := false
-	defer func() {
-		if !installed {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	installed = true
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	syncErr := dir.Sync()
-	closeErr := dir.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
+	return storage.ReplaceFile(path, data)
 }
 
 func persistAliases(path string, aliases map[string]string) error {
@@ -2744,47 +2709,7 @@ func persistAliases(path string, aliases map[string]string) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-func persistCatalog(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err = f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err = f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err = os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	syncErr := dir.Sync()
-	closeErr := dir.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
+	return storage.ReplaceFile(path, data)
 }
 
 // Close closes all managed databases.

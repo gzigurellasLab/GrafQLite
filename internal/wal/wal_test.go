@@ -517,3 +517,47 @@ func TestFrameWaitsForTheNameOfItsFile(t *testing.T) {
 		t.Fatalf("%v, %v", frames, err)
 	}
 }
+
+// A frame that was refused and could not be removed is removed before the next.
+func TestRefusedFrameIsRemovedBeforeTheNext(t *testing.T) {
+	dir := t.TempDir()
+	fail := true
+	var l *Log
+	l, err := OpenWithHooks(dir, 200, &FaultHooks{BeforeSync: func(uint64, []byte) error {
+		if !fail {
+			return nil
+		}
+		// The disk refuses everything from now on.
+		file := l.f
+		readOnly, err := os.Open(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { file.Close(); readOnly.Close() })
+		l.f = readOnly
+		return errors.New("injected")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(1, make([]byte, 150)); err == nil {
+		t.Fatal("no error")
+	}
+	if err := l.Append(1, []byte("behind")); err == nil {
+		t.Fatal("a frame was written behind a refused one")
+	}
+	fail = false
+	if l.f, err = os.OpenFile(l.f.Name(), os.O_RDWR, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for lsn, payload := range [][]byte{[]byte("small"), make([]byte, 180)} { // the second starts a new file
+		if err := l.Append(uint64(lsn+1), payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frames, err := RecoverStrict(dir)
+	if err != nil || len(frames) != 2 || string(frames[0].Payload) != "small" {
+		t.Fatalf("%d frames, %v", len(frames), err)
+	}
+}

@@ -46,6 +46,8 @@ type SingleFileStore struct {
 	mu                        sync.Mutex
 	path                      string
 	f                         *os.File
+	end                       int64 // of the last confirmed record
+	unconfirmed               bool  // the file can have more than end bytes, of a refused record
 	g                         *graph.Graph
 	lsn                       uint64
 	entityVersion             map[uint64]uint64
@@ -57,6 +59,7 @@ type SingleFileStore struct {
 	testAfterSync             func()
 	testAfterCheckpointRename func()
 	testBeforeCommitSync      func() error
+	testBeforeTruncate        func() error
 	testBeforeCheckpointWrite func([]byte) error
 	testBeforeCheckpointSync  func([]byte) error
 	testSyncCreateFile        func() error
@@ -209,6 +212,7 @@ func (s *SingleFileStore) load() error {
 			return fmt.Errorf("storage: fsync torn single-file truncation: %w", err)
 		}
 	}
+	s.end = goodEnd
 	for _, frame := range frames {
 		switch frame.kind {
 		case singleSnapshotKind:
@@ -300,6 +304,7 @@ func (s *SingleFileStore) initializeEmptyFile() error {
 	if err := syncDir(filepath.Dir(s.path)); err != nil {
 		return fmt.Errorf("storage: fsync single-file parent directory: %w", err)
 	}
+	s.end = singleFileHeaderSize
 	return nil
 }
 
@@ -507,6 +512,64 @@ func (s *SingleFileStore) Commit(ms []Mutation) error {
 	return s.commitLocked(ms)
 }
 
+// appendLocked writes a record behind the last confirmed one and confirms it.
+// If that fails, it removes the record.
+func (s *SingleFileStore) appendLocked(frame []byte) error {
+	if s.f == nil {
+		return fmt.Errorf("storage: single-file store is closed")
+	}
+	if s.end+int64(len(frame)) > s.maxBytes {
+		return fmt.Errorf("storage: single-file database would be %d bytes; maximum is %d", s.end+int64(len(frame)), s.maxBytes)
+	}
+	if s.unconfirmed {
+		if err := s.truncateLocked(); err != nil {
+			return fmt.Errorf("storage: remove a refused single-file record: %w", err)
+		}
+	}
+	s.unconfirmed = true
+	err := s.writeLocked(frame)
+	if err == nil {
+		s.end, s.unconfirmed = s.end+int64(len(frame)), false
+		return nil
+	}
+	if rollbackErr := s.truncateLocked(); rollbackErr != nil {
+		return fmt.Errorf("storage: append single-file record: %w (rollback failed: %v)", err, rollbackErr)
+	}
+	return fmt.Errorf("storage: append single-file record: %w", err)
+}
+
+func (s *SingleFileStore) writeLocked(frame []byte) error {
+	if _, err := s.f.WriteAt(frame, s.end); err != nil {
+		return err
+	}
+	if s.testBeforeCommitSync != nil {
+		if err := s.testBeforeCommitSync(); err != nil {
+			return err
+		}
+	}
+	if err := s.f.Sync(); err != nil {
+		return fmt.Errorf("fsync: %w", err)
+	}
+	return nil
+}
+
+// truncateLocked removes what is behind the last confirmed record.
+func (s *SingleFileStore) truncateLocked() error {
+	if s.testBeforeTruncate != nil {
+		if err := s.testBeforeTruncate(); err != nil {
+			return err
+		}
+	}
+	if err := s.f.Truncate(s.end); err != nil {
+		return err
+	}
+	if err := s.f.Sync(); err != nil {
+		return err
+	}
+	s.unconfirmed = false
+	return nil
+}
+
 func (s *SingleFileStore) commitLocked(ms []Mutation) error {
 	return s.commitLockedWithChanges(ms, nil)
 }
@@ -527,35 +590,8 @@ func (s *SingleFileStore) commitLockedWithChanges(ms []Mutation, changes []byte)
 		return fmt.Errorf("storage: single-file transaction payload is %d bytes; maximum is %d", len(payload), s.maxMutationPayloadBytes)
 	}
 	frame := encodeSingleFrame(frameKind, s.lsn+1, payload)
-	info, err := s.f.Stat()
-	if err != nil {
+	if err := s.appendLocked(frame); err != nil {
 		return err
-	}
-	if info.Size()+int64(len(frame)) > s.maxBytes {
-		return fmt.Errorf("storage: single-file database would be %d bytes; maximum is %d", info.Size()+int64(len(frame)), s.maxBytes)
-	}
-	offset := info.Size()
-	rollback := func(cause error) error {
-		if truncateErr := s.f.Truncate(offset); truncateErr != nil {
-			return fmt.Errorf("storage: append single-file commit: %w (rollback failed: %v)", cause, truncateErr)
-		}
-		if syncErr := s.f.Sync(); syncErr != nil {
-			return fmt.Errorf("storage: append single-file commit: %w (rollback sync failed: %v)", cause, syncErr)
-		}
-		return fmt.Errorf("storage: append single-file commit: %w", cause)
-	}
-	if written, err := s.f.WriteAt(frame, offset); err != nil {
-		return rollback(err)
-	} else if written != len(frame) {
-		return rollback(io.ErrShortWrite)
-	}
-	if s.testBeforeCommitSync != nil {
-		if err := s.testBeforeCommitSync(); err != nil {
-			return rollback(err)
-		}
-	}
-	if err := s.f.Sync(); err != nil {
-		return rollback(fmt.Errorf("fsync: %w", err))
 	}
 	if s.testAfterSync != nil {
 		s.testAfterSync()
@@ -742,18 +778,8 @@ func (s *SingleFileStore) PutMetadata(name string, value []byte) error {
 
 func (s *SingleFileStore) putMetadataLocked(name string, value []byte) error {
 	frame := encodeSingleFrame(singleMetadataKind, s.lsn, encodeSingleMetadata(name, value))
-	info, err := s.f.Stat()
-	if err != nil {
+	if err := s.appendLocked(frame); err != nil {
 		return err
-	}
-	if info.Size()+int64(len(frame)) > s.maxBytes {
-		return fmt.Errorf("storage: single-file metadata would exceed maximum size %d", s.maxBytes)
-	}
-	if _, err := s.f.WriteAt(frame, info.Size()); err != nil {
-		return fmt.Errorf("storage: append single-file metadata: %w", err)
-	}
-	if err := s.f.Sync(); err != nil {
-		return fmt.Errorf("storage: fsync single-file metadata: %w", err)
 	}
 	s.metadata[name] = append([]byte(nil), value...)
 	return nil
@@ -840,7 +866,7 @@ func (s *SingleFileStore) checkpointLocked() error {
 	if err != nil {
 		return fmt.Errorf("storage: reopen single-file checkpoint: %w", err)
 	}
-	s.f = f
+	s.f, s.end, s.unconfirmed = f, int64(len(data)), false
 	dir, err := os.Open(filepath.Dir(s.path))
 	if err != nil {
 		return fmt.Errorf("storage: open single-file parent: %w", err)

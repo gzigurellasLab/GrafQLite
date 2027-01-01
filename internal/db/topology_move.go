@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 const topologyMoveFile = "topology-move.json"
@@ -169,41 +171,7 @@ func persistTopologyMove(path string, intent topologyMoveIntent) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	installed := false
-	defer func() {
-		if !installed {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	installed = true
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	syncErr, closeErr := directory.Sync(), directory.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
+	return storage.ReplaceFile(path, data)
 }
 
 func removeTopologyMove(path string) error {
