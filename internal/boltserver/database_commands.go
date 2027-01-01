@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -187,8 +188,8 @@ func (s *Server) dropReplacedDatabase(name string) error {
 }
 
 func (s *Server) configureNewDatabase(c *databaseCommand) error {
-	if c.Language != "" {
-		if err := s.manager.SetDefaultLanguage(c.name, "CYPHER "+c.Language); err != nil {
+	if language := cmp.Or(c.Language, cypher.DefaultLanguage()); language != "" {
+		if err := s.manager.SetDefaultLanguage(c.name, "CYPHER "+language); err != nil {
 			return err
 		}
 	}

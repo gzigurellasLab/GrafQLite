@@ -21,6 +21,7 @@ type serveOptions struct {
 	web                        bool
 	webPort, webListen         string
 	importDirectory            string
+	defaultLanguage            string
 }
 
 func parseServeOptions(args []string) (serveOptions, error) {
@@ -60,7 +61,7 @@ func (o *serveOptions) flags() map[string]*string {
 		"--writer-user": &o.writerUser, "--writer-password": &o.writerPassword,
 		"--tls-cert": &o.certFile, "--tls-key": &o.keyFile,
 		"--web-port": &o.webPort, "--web-listen": &o.webListen,
-		"--import-dir": &o.importDirectory,
+		"--import-dir": &o.importDirectory, "--default-language": &o.defaultLanguage,
 	}
 }
 
@@ -74,6 +75,9 @@ func (o serveOptions) check() error {
 		if (pair.firstValue == "") != (pair.secondValue == "") {
 			return fmt.Errorf("%s and %s must be supplied together", pair.first, pair.second)
 		}
+	}
+	if o.defaultLanguage != "" && o.defaultLanguage != "5" && o.defaultLanguage != "25" {
+		return fmt.Errorf("--default-language must be 5 or 25, got %q", o.defaultLanguage)
 	}
 	if err := validatePort("--port", o.port); err != nil {
 		return err
@@ -120,6 +124,11 @@ func (o serveOptions) users() map[string]boltserver.User {
 
 // apply sets what the options say about the whole process.
 func (o serveOptions) apply() error {
+	if o.defaultLanguage != "" {
+		if err := cypher.SetDefaultLanguage(o.defaultLanguage); err != nil {
+			return err
+		}
+	}
 	if o.importDirectory == "" {
 		return nil
 	}

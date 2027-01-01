@@ -22,23 +22,23 @@ func SetImportDirectory(directory string) error {
 	if err != nil {
 		return fmt.Errorf("import directory: %w", err)
 	}
-	importDirectoryEntry().startup = absolute
+	configEntry(importDirectorySetting).startup = absolute
 	return nil
 }
 
-func importDirectoryEntry() *dbmsConfigEntry {
+func configEntry(name string) *dbmsConfigEntry {
 	for i := range dbmsConfigEntries {
-		if dbmsConfigEntries[i].name == importDirectorySetting {
+		if dbmsConfigEntries[i].name == name {
 			return &dbmsConfigEntries[i]
 		}
 	}
-	panic("no setting " + importDirectorySetting)
+	panic("no setting " + name)
 }
 
 // importPath returns where a path of LOAD CSV is. With an import directory, no
 // path leaves it, however many ".." it has; as in Neo4j, links in it can.
 func importPath(path string) string {
-	directory := importDirectoryEntry().startup
+	directory := configEntry(importDirectorySetting).startup
 	if directory == "" {
 		return path
 	}

@@ -89,6 +89,7 @@ workflow.
 | `--writer-user NAME`, `--writer-password PASSWORD` | a user who reads and writes |
 | `--tls-cert FILE`, `--tls-key FILE` | the certificate and the private key for TLS |
 | `--import-dir DIRECTORY` | the only directory with files for `LOAD CSV` |
+| `--default-language 5` or `25` | the version of Cypher of queries without a `CYPHER` prefix, 5 unless given |
 | `--web` | serve the web editor too, only with `serve` |
 | `--web-listen ADDRESS` | a loopback address for the editor, `127.0.0.1` unless given |
 | `--web-port N` | the port for the editor, 8080 unless given |

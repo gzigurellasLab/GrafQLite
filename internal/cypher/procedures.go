@@ -34,6 +34,7 @@ var dbmsConfigEntries = []dbmsConfigEntry{
 	{name: "db.filewatcher.enabled", value: "true", validValues: "A boolean"},
 	{name: "db.index.fulltext.default_analyzer", value: "standard-no-stop-words"},
 	{name: "db.index.fulltext.eventually_consistent", value: "false"},
+	{name: defaultLanguageSetting, description: "The version of Cypher of queries that name none. A server with several databases gives it to new ones.", value: "CYPHER_5", validValues: "One of [CYPHER_5, CYPHER_25]."},
 	{name: "dbms.cypher.forbid_exhaustive_shortestpath", value: "false"},
 	{name: "dbms.cypher.forbid_shortestpath_common_nodes", value: "true"},
 	{name: "dbms.cypher.hints_error", value: "false"},
