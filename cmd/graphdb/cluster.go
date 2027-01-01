@@ -14,7 +14,15 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-func inCluster() bool { return len(cypher.SettingList(cypher.ClusterEndpointsSetting)) != 0 }
+// inCluster tells whether the settings say how to find other servers.
+func inCluster() bool {
+	return inKubernetes() || len(cypher.SettingList(cypher.ClusterEndpointsSetting)) != 0
+}
+
+func inKubernetes() bool {
+	kind, _ := cypher.SettingAtStartup(cypher.ClusterResolverSetting)
+	return strings.EqualFold(kind, "K8S")
+}
 
 // openRoot opens the databases in a directory. With the settings of a cluster,
 // it returns this server as a part of it too.
@@ -70,6 +78,9 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 			config.ServerOptions[option] = list
 		}
 	}
+	if inKubernetes() {
+		config.Endpoints = kubernetesOfSettings().findServers
+	}
 	var err error
 	policy := clusterPolicyOfSettings()
 	if policy != nil {
@@ -98,7 +109,7 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 func address(setting, hostSetting, defaultPort string) string {
 	value, given := cypher.SettingAtStartup(setting)
 	host, _ := cypher.SettingAtStartup(hostSetting)
-	if !given {
+	if !given && strings.HasPrefix(value, ":") {
 		return net.JoinHostPort(host, defaultPort)
 	}
 	host, port, _ := cypher.SplitAddress(value, host, defaultPort)
