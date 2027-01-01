@@ -305,14 +305,6 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		params[cypher.RemoteBearerTokenParam] = cs.remoteBearerToken
 	}
 	query = s.withDefaultLanguage(cs, query, params)
-	delete(params, cypher.LoadCSVSourceCacheParam)
-	if s.authEnabled() {
-		if parsed, err := cypher.Parse(query); err == nil && cypher.HasLoadCSV(parsed) && cypher.WriteTokens(parsed).DynamicLabelOrType {
-			cache := cypher.NewLoadCSVSourceCache()
-			params[cypher.LoadCSVSourceCacheParam] = cache
-			defer func() { _ = cache.Close() }()
-		}
-	}
 	command, restoreDatabase, err := s.selectCommandDatabase(cs, query)
 	if err != nil {
 		if implicitTransaction {

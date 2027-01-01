@@ -2271,54 +2271,6 @@ func TestLoadCSVResolvedIPRejectsCrossHostRedirect(t *testing.T) {
 	}
 }
 
-func TestLoadCSVSourceCacheReusesAndRemovesPrivateSpool(t *testing.T) {
-	var nilCache *LoadCSVSourceCache
-	if got := nilCache.path("https://csv.example/labels.csv", LoadCSVAccess{}); got != "" {
-		t.Fatalf("nil cache path = %q, want empty", got)
-	}
-	cache := NewLoadCSVSourceCache()
-	var opens int
-	opener := func() (io.Reader, func(), error) {
-		opens++
-		return strings.NewReader("label\nKnown\n"), func() {}, nil
-	}
-	for i := 0; i < 2; i++ {
-		reader, closeFn, err := cache.open("https://csv.example/labels.csv", LoadCSVAccess{ResolvedIP: "192.0.2.1"}, opener)
-		if err != nil {
-			t.Fatal(err)
-		}
-		contents, err := io.ReadAll(reader)
-		closeFn()
-		if err != nil || string(contents) != "label\nKnown\n" {
-			t.Fatalf("cached CSV contents = %q, err=%v", contents, err)
-		}
-	}
-	if opens != 1 {
-		t.Fatalf("source opener invoked %d times, want once", opens)
-	}
-	cache.mu.Lock()
-	paths := make([]string, 0, len(cache.files))
-	for _, path := range cache.files {
-		paths = append(paths, path)
-	}
-	cache.mu.Unlock()
-	if len(paths) != 1 {
-		t.Fatalf("temporary source files = %v, want one", paths)
-	}
-	if got := cache.path("https://csv.example/labels.csv", LoadCSVAccess{ResolvedIP: "192.0.2.1"}); got != paths[0] {
-		t.Fatalf("cached source path = %q, want %q", got, paths[0])
-	}
-	if got := cache.path("https://csv.example/labels.csv", LoadCSVAccess{}); got != "" {
-		t.Fatalf("cache path ignored resolved-IP key: %q", got)
-	}
-	if err := cache.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(paths[0]); !os.IsNotExist(err) {
-		t.Fatalf("cached CSV spool remains after Close: stat error=%v", err)
-	}
-}
-
 func TestLoadCSVRejectsInvalidSourcesAndOptions(t *testing.T) {
 	malformed := filepath.Join(t.TempDir(), "malformed.csv")
 	if err := os.WriteFile(malformed, []byte("\"unterminated\n"), 0o600); err != nil {

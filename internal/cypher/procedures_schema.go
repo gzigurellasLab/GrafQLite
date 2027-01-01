@@ -297,13 +297,12 @@ func registerSchemaBuiltinsLocked() {
 	// returns its id. This proves procedures can execute arbitrary logic against Tx and that
 	// such calls route through the query's atomic write boundary.
 	storeUnlocked(&Procedure{
-		Name:          "db.createNode",
-		Description:   "Creates a node and returns its internal identifier.",
-		Args:          []ProcParam{{Name: "label", Type: "STRING"}, {Name: "name", Type: "ANY"}},
-		Outs:          []ProcOut{{Name: "id", Type: "INTEGER"}},
-		Mode:          TxWrite,
-		PreflightSafe: true,
-		BuiltIn:       true,
+		Name:        "db.createNode",
+		Description: "Creates a node and returns its internal identifier.",
+		Args:        []ProcParam{{Name: "label", Type: "STRING"}, {Name: "name", Type: "ANY"}},
+		Outs:        []ProcOut{{Name: "id", Type: "INTEGER"}},
+		Mode:        TxWrite,
+		BuiltIn:     true,
 		Fn: func(tx *Tx, args []any) ([][]any, error) {
 			label := ""
 			if len(args) > 0 {

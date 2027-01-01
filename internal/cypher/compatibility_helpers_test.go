@@ -160,30 +160,6 @@ func TestUseResolutionTransactionalDetectionAndPlanningEstimates(t *testing.T) {
 			t.Errorf("HasTransactionalSubquery(%q) = %t, want %t", test.query, got, test.want)
 		}
 	}
-	loadCSV, err := Parse(`LOAD CSV FROM "file:///tmp/labels.csv" AS row CREATE (:$(row.label))`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if SafeForAuthorizationPreflight(loadCSV) {
-		t.Fatal("default preflight unexpectedly accepted external CSV I/O")
-	}
-	if !SafeForAuthorizationPreflightWithLoadCSV(loadCSV) {
-		t.Fatal("authorized, cached LOAD CSV preflight was rejected")
-	}
-	for _, unsafe := range []string{
-		`LOAD CSV FROM "file:///tmp/labels.csv" AS row CALL db.createLabel(row.label)`,
-		`LOAD CSV FROM "file:///tmp/labels.csv" AS row CALL { USE other CREATE (:$(row.label)) }`,
-		`LOAD CSV FROM "file:///tmp/labels.csv" AS row CALL { CREATE (:$(row.label)) } IN TRANSACTIONS`,
-	} {
-		query, err := Parse(unsafe)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if SafeForAuthorizationPreflightWithLoadCSV(query) {
-			t.Errorf("unsafe external-source preflight accepted %q", unsafe)
-		}
-	}
-
 	for _, test := range []struct {
 		expr Expr
 		want float64
@@ -1346,39 +1322,6 @@ func TestMergeUnionResultsValidatesAndMergesTypedRows(t *testing.T) {
 	} {
 		if _, err := MergeUnionResults(&Result{Columns: []string{"value"}}, tc.right, false); err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Errorf("UNION mismatch error = %v, want %q", err, tc.message)
-		}
-	}
-}
-
-func TestHasPreflightSafeWriteProcedureTraversesQuery(t *testing.T) {
-	if HasPreflightSafeWriteProcedure(nil) || HasPreflightSafeWriteProcedure(&Query{}) {
-		t.Fatal("empty query reported a preflight-safe write procedure")
-	}
-	parse := func(query string) *Query {
-		t.Helper()
-		parsed, err := Parse(query)
-		if err != nil {
-			t.Fatalf("Parse(%q): %v", query, err)
-		}
-		return parsed
-	}
-	for _, query := range []string{
-		`CALL db.createNode("Person", "Ada")`,
-		`CALL { CALL db.createNode("Person", "Ada") }`,
-		`RETURN 0 UNION CALL db.createNode("Person", "Ada")`,
-	} {
-		if !HasPreflightSafeWriteProcedure(parse(query)) {
-			t.Errorf("preflight-safe built-in not detected in %q", query)
-		}
-	}
-	for _, query := range []string{
-		`RETURN 1`,
-		`CALL db.labels()`,
-		`CALL missing.procedure()`,
-		`CALL dbms.listConfig()`,
-	} {
-		if HasPreflightSafeWriteProcedure(parse(query)) {
-			t.Errorf("query with no eligible preflight-safe write was reported in %q", query)
 		}
 	}
 }

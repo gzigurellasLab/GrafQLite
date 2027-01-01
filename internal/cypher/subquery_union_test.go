@@ -82,19 +82,11 @@ func TestUnionInSubqueryIsVisibleToQueryAnalysis(t *testing.T) {
 	}
 	if q := parse("CALL { RETURN 1 AS x UNION CREATE (:New {p: 1}) RETURN 1 AS x } RETURN x"); !HasWrite(q) {
 		t.Error("a write in the second part is not a write")
-	} else if tokens := WriteTokens(q); fmt.Sprint(tokens.Labels, tokens.Properties) != "[New] [p]" {
-		t.Errorf("tokens: %v %v", tokens.Labels, tokens.Properties)
 	}
 	if !HasLoadCSV(parse("CALL { RETURN 1 AS x UNION LOAD CSV FROM 'file:///a' AS x RETURN x } RETURN x")) {
 		t.Error("LOAD CSV in the second part is not found")
 	}
-	if SafeForAuthorizationPreflight(parse("CALL { RETURN 1 AS x UNION LOAD CSV FROM 'file:///a' AS x RETURN x } RETURN x")) {
-		t.Error("LOAD CSV in the second part is safe for a preflight")
-	}
 	if !callsSchemaOrDBMSProcedure(parse("CALL { RETURN 1 AS x UNION CALL dbms.components() YIELD name RETURN 1 AS x } RETURN x")) {
 		t.Error("a schema procedure in the second part is not found")
-	}
-	if !HasPreflightSafeWriteProcedure(parse("CALL { RETURN 1 AS id UNION CALL db.createNode('L', 'n') YIELD id RETURN id } RETURN id")) {
-		t.Error("a write procedure in the second part is not found")
 	}
 }

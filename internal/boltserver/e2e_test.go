@@ -10062,7 +10062,7 @@ func TestAuthenticatedDynamicTokenAuthorization(t *testing.T) {
 	}
 }
 
-func TestBoltLoadCSVAuthorizationPreflightReusesAuthorizedBytes(t *testing.T) {
+func TestLoadCSVWithComputedLabelReadsSourceOnce(t *testing.T) {
 	database, err := db.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -10130,7 +10130,7 @@ func TestBoltLoadCSVAuthorizationPreflightReusesAuthorizedBytes(t *testing.T) {
 		t.Fatalf("authorized CSV cache remains after query: stat err=%v", err)
 	}
 	if got := csvRequests.Load(); got != 1 {
-		t.Fatalf("authorized CSV source fetched %d times during preflight and execution, want exactly once", got)
+		t.Fatalf("authorized CSV source fetched %d times, want exactly once", got)
 	}
 }
 

@@ -40,10 +40,6 @@ type Procedure struct {
 	Args []ProcParam
 	Outs []ProcOut
 	Mode TxMode // default TxReadOnly; set to TxWrite for mutating procedures
-	// PreflightSafe allows a built-in write procedure to run against the
-	// disposable authorization snapshot. It must mutate only the supplied graph
-	// transaction and perform no external or DBMS side effects.
-	PreflightSafe bool
 	// WritesSecrets marks procedures that mutate a configured secrets provider.
 	// Bolt authorization requires the DBMS WRITE SECRETS privilege before the
 	// procedure body is invoked.
@@ -136,7 +132,7 @@ func RegisterContextualProcedure(p *Procedure, fn func(ProcedureContext, []any) 
 // storeProcedure inserts a procedure into the registry. Caller must hold procMu (write).
 func storeProcedure(p *Procedure) {
 	stored := *p
-	// Built-in status affects security and authorization preflight. Never allow
+	// Built-in status affects security. Never allow
 	// callers of the exported plugin registration API to self-assert it.
 	stored.BuiltIn = false
 	stored.engineOwned = false
@@ -200,99 +196,6 @@ func procedureIsWrite(name string) bool {
 		return p.Mode == TxWrite
 	}
 	return false
-}
-
-// SafeForAuthorizationPreflight reports whether evaluating a query on a graph
-// snapshot can be used to resolve dynamic write tokens without invoking
-// user-supplied code, unmarked write procedures, administrative procedures, or
-// a remote database route. Ordinary graph writes and explicitly preflight-safe
-// built-in write procedures are confined to the disposable snapshot.
-func SafeForAuthorizationPreflight(query *Query) bool {
-	if query == nil {
-		return true
-	}
-	return safePreflightClauses(query.Clauses, true, false) && SafeForAuthorizationPreflight(query.UnionLeft) && SafeForAuthorizationPreflight(query.Union) && SafeForAuthorizationPreflight(query.NextQuery)
-}
-
-// SafeForAuthorizationPreflightWithLoadCSV permits LOAD CSV only for callers
-// that install a LOAD authorizer and a query-scoped LoadCSVSourceCache. The
-// cache ensures the real query consumes the same authorized bytes fetched by
-// the disposable authorization snapshot.
-func SafeForAuthorizationPreflightWithLoadCSV(query *Query) bool {
-	if query == nil {
-		return true
-	}
-	return safePreflightClauses(query.Clauses, true, true) && SafeForAuthorizationPreflightWithLoadCSV(query.UnionLeft) && SafeForAuthorizationPreflightWithLoadCSV(query.Union) && SafeForAuthorizationPreflightWithLoadCSV(query.NextQuery)
-}
-
-func safePreflightClauses(clauses []Clause, allowUse, allowLoadCSV bool) bool {
-	for _, clause := range clauses {
-		switch value := clause.(type) {
-		case CallClause:
-			procedure, ok := lookupProcedure(value.Proc)
-			if !ok || !procedure.engineOwned || procedure.Admin || procedure.DisplayMode == "DBMS" || (procedure.Mode == TxWrite && !procedure.PreflightSafe) {
-				return false
-			}
-		case UnionClause:
-			for _, part := range value.Parts() {
-				if !safePreflightClauses(part.Clauses, false, allowLoadCSV) {
-					return false
-				}
-			}
-		case SubqueryClause:
-			if value.InTransactions || !safePreflightClauses(value.Clauses, false, allowLoadCSV) {
-				return false
-			}
-		case UseClause:
-			if !allowUse {
-				return false
-			}
-		case LoadCSVClause:
-			if !allowLoadCSV {
-				// Repeating a CSV fetch during authorization could repeat observable
-				// external I/O; keep those queries on the conservative path.
-				return false
-			}
-		case ForeachClause:
-			if !safePreflightClauses(value.Updates, allowUse, allowLoadCSV) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// HasPreflightSafeWriteProcedure reports whether a query contains a built-in
-// write procedure explicitly declared safe to run on an isolated graph copy.
-func HasPreflightSafeWriteProcedure(query *Query) bool {
-	if query == nil {
-		return false
-	}
-	for _, clause := range query.Clauses {
-		switch value := clause.(type) {
-		case CallClause:
-			if procedure, ok := lookupProcedure(value.Proc); ok && procedure.engineOwned && procedure.Mode == TxWrite && procedure.PreflightSafe && !procedure.Admin && procedure.DisplayMode != "DBMS" {
-				return true
-			}
-		case UnionClause:
-			if HasPreflightSafeWriteProcedure(value.Query) {
-				return true
-			}
-		case SubqueryClause:
-			if HasPreflightSafeWriteProcedure(&Query{Clauses: value.Clauses}) {
-				return true
-			}
-		case ForeachClause:
-			if hasPreflightSafeWriteProcedureInClauses(value.Updates) {
-				return true
-			}
-		}
-	}
-	return HasPreflightSafeWriteProcedure(query.UnionLeft) || HasPreflightSafeWriteProcedure(query.Union)
-}
-
-func hasPreflightSafeWriteProcedureInClauses(clauses []Clause) bool {
-	return HasPreflightSafeWriteProcedure(&Query{Clauses: clauses})
 }
 
 // procOutputs returns the ordered output column names for a registered procedure. It reports
