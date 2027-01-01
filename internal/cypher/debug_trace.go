@@ -117,7 +117,16 @@ func trace(tx *Tx, args []any) ([][]any, error) {
 	}
 
 	var events [][]any
-	send := func(event map[string]any) { events = append(events, []any{event}) }
+	taken := int64(0)
+	defer func() { debuggerMemory.Add(-taken) }()
+	send := func(event map[string]any) error {
+		size := memoryOf(event)
+		if err := takeDebuggerMemory(size); err != nil {
+			return err
+		}
+		events, taken = append(events, []any{event}), taken+size
+		return nil
+	}
 	id := nextDebuggedQuery()
 	var filter *streamFilter
 	watch := &queryWatch{}
@@ -127,7 +136,9 @@ func trace(tx *Tx, args []any) ([][]any, error) {
 			return err
 		}
 		if config.plan {
-			send(planEvent(operators))
+			if err := send(planEvent(operators)); err != nil {
+				return err
+			}
 		}
 		if filter.limit == 0 {
 			return errWatchedEnough
@@ -140,7 +151,9 @@ func trace(tx *Tx, args []any) ([][]any, error) {
 			return err
 		}
 		event["queryId"] = id
-		send(event)
+		if err := send(event); err != nil {
+			return err
+		}
 		if filter.full() {
 			return errWatchedEnough
 		}
@@ -162,13 +175,14 @@ func trace(tx *Tx, args []any) ([][]any, error) {
 			for index, value := range values {
 				columns[result.Columns[index]] = value
 			}
-			send(map[string]any{"type": "Result", "row": columns})
+			if err := send(map[string]any{"type": "Result", "row": columns}); err != nil {
+				return nil, err
+			}
 			end["resultRows"] = end["resultRows"].(int64) + 1
 		}
 	}
 	end["rows"], end["errors"] = filter.sent, filter.errors
-	send(end)
-	return events, nil
+	return events, send(end)
 }
 
 func tracedQuery(text string) (*Query, error) {

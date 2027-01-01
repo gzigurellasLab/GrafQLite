@@ -18,6 +18,8 @@ type debugStream struct {
 	mu      sync.Mutex
 	changed chan struct{} // closes at the next change
 	events  []map[string]any
+	taken   int64 // of the memory of the debugger, by the events
+	failure error // ends the stream after its events
 	lost    int64 // the events for which there was no room
 	late    bool  // nobody waits for the client until it has read events
 	ended   bool
@@ -39,9 +41,10 @@ func (s *debugStream) send(event map[string]any, limit time.Duration, cancel Can
 	for !s.ended {
 		if len(s.events) < mostWaitingEvents {
 			if s.lost != 0 {
-				s.events = append(s.events, map[string]any{"type": "EventsLost", "events": s.lost})
+				s.add(map[string]any{"type": "EventsLost", "events": s.lost})
 			}
-			s.events, s.lost, s.late = append(s.events, event), 0, false
+			s.add(event)
+			s.lost, s.late = 0, false
 			s.wake()
 			return nil
 		}
@@ -68,6 +71,36 @@ func (s *debugStream) send(event map[string]any, limit time.Duration, cancel Can
 	return nil
 }
 
+// add ends the stream if there is no memory for the event.
+func (s *debugStream) add(event map[string]any) {
+	size := memoryOf(event)
+	if s.ended {
+		return
+	}
+	if err := takeDebuggerMemory(size); err != nil {
+		s.failure, s.ended = err, true
+		return
+	}
+	s.events, s.taken = append(s.events, event), s.taken+size
+}
+
+// takeEvents returns the events that wait, which no longer count as memory of
+// the debugger.
+func (s *debugStream) takeEvents() []map[string]any {
+	events := s.events
+	debuggerMemory.Add(-s.taken)
+	s.events, s.taken = nil, 0
+	return events
+}
+
+// close ends the stream for a client that reads no more.
+func (s *debugStream) close() {
+	s.leave()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.takeEvents()
+}
+
 func endOfStream(reason string) map[string]any {
 	return map[string]any{"type": "EndOfStream", "stopReason": reason}
 }
@@ -80,16 +113,16 @@ func (s *debugStream) end(last map[string]any) {
 		return
 	}
 	if s.lost != 0 {
-		s.events = append(s.events, map[string]any{"type": "EventsLost", "events": s.lost})
+		s.add(map[string]any{"type": "EventsLost", "events": s.lost})
 	}
-	s.events = append(s.events, last)
+	s.add(last)
 	s.ended = true
 	s.wake()
 }
 
 // next returns the events that wait, or those that come within a time, and
 // whether there can be more.
-func (s *debugStream) next(wait time.Duration) (rows [][]any, more bool) {
+func (s *debugStream) next(wait time.Duration) (rows [][]any, more bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.events) == 0 && !s.ended {
@@ -101,14 +134,14 @@ func (s *debugStream) next(wait time.Duration) (rows [][]any, more bool) {
 		}
 		s.mu.Lock()
 	}
-	for _, event := range s.events {
+	for _, event := range s.takeEvents() {
 		rows = append(rows, []any{event})
 	}
 	if len(rows) != 0 {
-		s.events = nil
 		s.wake()
+		return rows, !s.ended || s.failure != nil, nil
 	}
-	return rows, !s.ended
+	return nil, !s.ended, s.failure
 }
 
 // LiveResultsParam tells that the caller can read Result.Live.
@@ -131,9 +164,9 @@ const liveCallParam = "__gql.liveCall"
 
 // Next returns the rows that come within a time, and whether there can be more.
 func (l *LiveRows) Next(wait time.Duration) ([][]any, bool, error) {
-	rows, more := l.call.source.next(wait)
-	if len(rows) == 0 {
-		return nil, more, nil
+	rows, more, err := l.call.source.next(wait)
+	if len(rows) == 0 || err != nil {
+		return nil, more, err
 	}
 	l.call.rows = rows
 	result, err := l.run()
@@ -145,7 +178,7 @@ func (l *LiveRows) Next(wait time.Duration) ([][]any, bool, error) {
 }
 
 // Close ends the rows. The caller must do this once it reads no more.
-func (l *LiveRows) Close() { l.call.source.leave() }
+func (l *LiveRows) Close() { l.call.source.close() }
 
 // execLive runs a query so that its result can be live.
 func execLive(q *Query, params Params, execute func(Params) (*Result, error)) (*Result, error) {
@@ -162,7 +195,7 @@ func execLive(q *Query, params Params, execute func(Params) (*Result, error)) (*
 		return result, err
 	}
 	if err != nil {
-		call.source.leave()
+		call.source.close()
 		return nil, err
 	}
 	result.Live = &LiveRows{call, run}
@@ -209,12 +242,12 @@ func (t *Tx) rowsOfStream(open func() (*debugStream, error)) ([][]any, error) {
 		call.source = source
 		return nil, nil
 	}
-	defer source.leave()
+	defer source.close()
 	var all [][]any
 	for {
-		rows, more := source.next(20 * time.Millisecond)
-		if all = append(all, rows...); !more {
-			return all, nil
+		rows, more, err := source.next(20 * time.Millisecond)
+		if all = append(all, rows...); err != nil || !more {
+			return all, err
 		}
 		if err := t.CheckCancelled(); err != nil {
 			return nil, err
