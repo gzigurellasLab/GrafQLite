@@ -114,6 +114,9 @@ func (s *Server) callServerProcedure(user, name string, arguments []any) ([][]an
 	case "dbms.recreateDatabase":
 		options, _ := arguments[1].(map[string]any)
 		return nil, s.manager.Recreate(text(0), options)
+	case "dbms.promoteReplicaDatabase":
+		options, _ := arguments[1].(map[string]any)
+		return nil, s.manager.PromoteReplicaDatabase(text(0), options)
 	case "dbms.cluster.setAutomaticallyEnableFreeServers":
 		return nil, s.manager.SetAutomaticallyEnableFreeServers(flag(0))
 	case "dbms.cluster.cordonServer":
