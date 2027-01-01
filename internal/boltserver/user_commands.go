@@ -100,6 +100,12 @@ func (s *Server) readUserChange(command *cypher.UserCommand, params cypher.Param
 			return nil, describedArgumentError(gqlstatus.New("22NB6", "ID"), "Invalid input. ID is not allowed to be an empty string.")
 		}
 		change.auth = append(change.auth, UserAuthProvider{Name: clause.Provider, ID: id})
+		if !s.definesAuthProvider(clause.Provider) {
+			text := "The auth provider `" + clause.Provider + "` is not defined in the configuration. " +
+				"Verify that the spelling is correct or define `" + clause.Provider + "` in the configuration."
+			change.notifications = append(change.notifications, administrationNotification("INFORMATION", "00N72", "Neo.ClientNotification.Security.AuthProviderNotDefined", "SECURITY",
+				"The auth provider is not defined.", text, "note: successful completion - undefined auth provider. "+text))
+		}
 	}
 	removed, err := command.RemovedAuth(params)
 	if err != nil {
