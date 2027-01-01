@@ -15,8 +15,9 @@ var errNoCatalog = errors.New("database administration requires a catalog server
 type databaseCommand struct {
 	*cypher.DatabaseCommand
 	name                   string
-	primaries, secondaries int // -1 without a number
-	options                map[string]any
+	primaries, secondaries int            // -1 without a number
+	options                map[string]any // without those that only CREATE uses
+	seed                   string         // the archive for a new database
 }
 
 func resolveDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Params) (*databaseCommand, error) {
@@ -31,7 +32,17 @@ func resolveDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Param
 	if c.primaries >= 0 && c.primaries != 1 {
 		return nil, fmt.Errorf("requested database topology requires %d primary allocation(s); this runtime supports one primary", c.primaries)
 	}
-	c.options, err = command.Options(params)
+	if c.options, err = command.Options(params); err != nil {
+		return nil, err
+	}
+	if c.Verb == "CREATE" {
+		if c.Composite && len(c.options) > 0 {
+			return nil, fmt.Errorf("a composite database has no options")
+		}
+		c.seed, c.options, err = readCreateOptions(c.name, c.options, isCypher25(params))
+	} else {
+		err = validateDatabaseOptions(c.options)
+	}
 	return c, err
 }
 
@@ -139,20 +150,8 @@ func validateDatabaseOptions(options map[string]any) error {
 }
 
 func (s *Server) createDatabase(c *databaseCommand) error {
-	seedURI, err := "", error(nil)
-	if c.Composite && len(c.options) > 0 {
-		return fmt.Errorf("a composite database has no options")
-	}
-	if c.options != nil {
-		if seedURI, err = extractDatabaseSeedURI(c.options); err != nil {
-			return err
-		}
-	}
-	if err := validateDatabaseOptions(c.options); err != nil {
-		return err
-	}
-	if seedURI != "" {
-		if err := s.manager.ValidateSeedArchive(seedURI); err != nil {
+	if c.seed != "" {
+		if err := s.manager.ValidateSeedArchive(c.seed); err != nil {
 			return err
 		}
 	}
@@ -161,11 +160,12 @@ func (s *Server) createDatabase(c *databaseCommand) error {
 			return err
 		}
 	}
+	var err error
 	switch {
 	case c.Composite:
 		err = s.manager.CreateComposite(c.name)
-	case seedURI != "":
-		err = s.manager.CreateFromArchive(c.name, seedURI)
+	case c.seed != "":
+		err = s.manager.CreateFromArchive(c.name, c.seed)
 	default:
 		err = s.manager.Create(c.name)
 	}
@@ -234,9 +234,6 @@ func (s *Server) configureNewDatabase(c *databaseCommand) error {
 }
 
 func (s *Server) alterDatabase(c *databaseCommand) error {
-	if err := validateDatabaseOptions(c.options); err != nil {
-		return err
-	}
 	if c.Access != "" {
 		if err := s.manager.SetAccess(c.name, c.Access == "READ ONLY"); err != nil {
 			return err

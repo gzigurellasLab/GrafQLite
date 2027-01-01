@@ -10,7 +10,6 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"maps"
 	"math/big"
-	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -1067,37 +1066,6 @@ func parseServerOptions(body string) (map[string]any, error) {
 		options[key] = normalized
 	}
 	return options, nil
-}
-
-func extractDatabaseSeedURI(options map[string]any) (string, error) {
-	seedKey := ""
-	for key := range options {
-		if strings.EqualFold(key, "seedURI") {
-			if seedKey != "" {
-				return "", fmt.Errorf("database OPTIONS contains duplicate seedURI keys")
-			}
-			seedKey = key
-		}
-	}
-	if seedKey == "" {
-		return "", nil
-	}
-	value, ok := options[seedKey].(string)
-	if !ok || strings.TrimSpace(value) == "" {
-		return "", fmt.Errorf("database option seedURI must be a non-empty string")
-	}
-	delete(options, seedKey)
-	parsed, err := url.Parse(value)
-	if err != nil {
-		return "", fmt.Errorf("invalid database seedURI: %w", err)
-	}
-	if parsed.Scheme == "" {
-		return value, nil
-	}
-	if !strings.EqualFold(parsed.Scheme, "file") || (parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost")) || parsed.Path == "" {
-		return "", fmt.Errorf("this runtime supports local file seedURI values only")
-	}
-	return parsed.Path, nil
 }
 
 func parseAdminOptionsMap(body, kind string) (map[string]any, error) {
