@@ -3,6 +3,7 @@ package boltserver
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -15049,7 +15050,7 @@ func TestBoltSetDefaultDatabaseProcedureOverWire(t *testing.T) {
 	}
 }
 
-func TestBoltDefaultNowaitLifecycleFailureAppearsInShowDatabases(t *testing.T) {
+func TestBoltReturnsErrorsOfDatabaseCommands(t *testing.T) {
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -15066,34 +15067,21 @@ func TestBoltDefaultNowaitLifecycleFailureAppearsInShowDatabases(t *testing.T) {
 	defer driver.Close()
 	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
-	create, err := session.Run("CREATE DATABASE neo4j", nil)
+	result, err := session.Run("CREATE DATABASE neo4j", nil)
+	if err == nil {
+		_, err = result.Consume()
+	}
+	var failure *neo4j.Neo4jError
+	if !errors.As(err, &failure) || failure.Code != "Neo.ClientError.Database.ExistingDatabaseFound" {
+		t.Fatalf("CREATE DATABASE of an existing database: %v", err)
+	}
+	result, err = session.Run("SHOW DATABASES YIELD name, currentStatus WHERE name = 'neo4j' RETURN currentStatus", nil)
 	if err != nil {
-		t.Fatalf("default-NOWAIT CREATE DATABASE returned before reporting async error: %v", err)
+		t.Fatal(err)
 	}
-	if _, err := create.Consume(); err != nil {
-		t.Fatalf("consume default-NOWAIT CREATE DATABASE: %v", err)
+	if record, err := result.Single(); err != nil || record.Values[0] != "online" {
+		t.Fatalf("status after the error: %v, %v", record, err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	var lifecycleMessage string
-	for time.Now().Before(deadline) {
-		result, runErr := session.Run(`SHOW DATABASES YIELD name, currentStatus, statusMessage WHERE name = 'neo4j' RETURN currentStatus, statusMessage`, nil)
-		if runErr != nil {
-			t.Fatal(runErr)
-		}
-		records, collectErr := result.Collect()
-		if collectErr != nil {
-			t.Fatal(collectErr)
-		}
-		if len(records) == 1 {
-			current, _ := records[0].Values[0].(string)
-			lifecycleMessage, _ = records[0].Values[1].(string)
-			if current == "failed" && strings.Contains(lifecycleMessage, "already exists") {
-				return
-			}
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("SHOW DATABASES did not expose the asynchronous CREATE failure; last statusMessage=%q", lifecycleMessage)
 }
 
 func TestBoltDatabaseAccessPrivilegeAcceptsDatabaseAndDBMSScope(t *testing.T) {

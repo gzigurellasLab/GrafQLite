@@ -23,6 +23,9 @@ type CommandText struct {
 	of              string // what the text is, for errors
 }
 
+// Parameter returns the name of the parameter with the text, or "".
+func (t CommandText) Parameter() string { return t.parameter }
+
 // Value returns the text, if necessary from the parameters.
 func (t CommandText) Value(params Params) (string, error) {
 	if t.parameter == "" {
