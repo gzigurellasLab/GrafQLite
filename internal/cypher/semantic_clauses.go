@@ -516,11 +516,12 @@ func analyzeClause(s *semScope, c Clause) error {
 // analyzeSubqueryUnion analyzes each part of a UNION in a subquery with the
 // variables that it imports, and adds the common output to the scope.
 func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error {
-	if err := checkUnion(union.Query, false); err != nil {
+	if err := checkUnion(union.Query, true); err != nil {
 		return err // of a subquery in an expression, see checkNestedParts for others
 	}
 	var output []string
 	columns := map[string]semVar{}
+	at := union.Query.unionAt
 	for i, part := range union.Parts() {
 		scope := cloneSemScope(s)
 		if expression {
@@ -538,7 +539,7 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 			names = subqueryOutputNames(part.Clauses)
 			if returned.Star {
 				for name := range scope.vars {
-					if !s.has(name) && !slices.Contains(names, name) {
+					if !s.has(name) && !isUnnamed(name) && !slices.Contains(names, name) {
 						names = append(names, name)
 					}
 				}
@@ -546,6 +547,8 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 		}
 		if i == 0 {
 			output = names
+		} else if !sameColumns(s, output, names) {
+			return differentColumns(at)
 		}
 		for _, name := range names {
 			column := subqueryColumn(scope, name)
@@ -561,6 +564,18 @@ func analyzeSubqueryUnion(s *semScope, union UnionClause, expression bool) error
 		}
 	}
 	return nil
+}
+
+// sameColumns compares the columns of two parts of a UNION in a subquery, except
+// those with the name of an outer variable: RETURN * has them only if the part
+// declares them again.
+func sameColumns(outer *semScope, left, right []string) bool {
+	own := func(names []string) []string {
+		names = slices.DeleteFunc(slices.Clone(names), outer.has)
+		slices.Sort(names)
+		return slices.Compact(names)
+	}
+	return slices.Equal(own(left), own(right))
 }
 
 // rejectInertAdminQuery prevents syntax-only admin clauses from silently

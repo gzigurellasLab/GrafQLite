@@ -504,7 +504,7 @@ func (v SubqueryExpr) checkBody() error {
 	if !ok {
 		union = UnionClause{Query: &Query{Clauses: v.Clauses}}
 	}
-	unionError := checkUnion(union.Query, false)
+	unionError := checkUnion(union.Query, true)
 	if placed, ok := unionError.(*placedError); ok && placed.code != "42N39" {
 		return unionError
 	}

@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -197,6 +199,9 @@ func runSubqueryUnion(g *graph.Graph, union UnionClause, p Params, outer row) (*
 			if endsInFinish(part.Clauses) {
 				result = nil
 			}
+			if part.HasScopeClause && returnsStar(part.Clauses) {
+				result = result.without(part.importedNames(outer))
+			}
 		}
 		if err != nil {
 			return nil, 0, err
@@ -223,6 +228,27 @@ func runSubqueryUnion(g *graph.Graph, union UnionClause, p Params, outer row) (*
 		count += merged.RowCount()
 	}
 	return merged, count, nil
+}
+
+// without returns the result without some columns. RETURN * in a subquery has the
+// variables that it imports, which are no columns of the subquery.
+func (r *Result) without(names []string) *Result {
+	var kept []int
+	for i, column := range r.Columns {
+		if !slices.Contains(names, column) {
+			kept = append(kept, i)
+		}
+	}
+	if len(kept) == len(r.Columns) {
+		return r
+	}
+	result := *r
+	result.Columns = nil
+	for _, i := range kept {
+		result.Columns = append(result.Columns, r.Columns[i])
+	}
+	result.Rows, result.RawRows = reorderColumns(r.Rows, kept), reorderColumns(r.RawRows, kept)
+	return &result
 }
 
 // execUnionOfTable gives all rows to each part of a UNION and returns the rows
@@ -263,6 +289,9 @@ func execUnionOfTable(g *graph.Graph, p Params, rows []row, union UnionClause) (
 		if result == nil {
 			out = append(out, partRows...)
 			continue
+		}
+		if returnsStar(part.Clauses) {
+			result = result.without(slices.Collect(maps.Keys(kept)))
 		}
 		if merged == nil {
 			merged = &Result{Columns: result.Columns}
