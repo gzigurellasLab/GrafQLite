@@ -273,6 +273,13 @@ func (s *setting) shown(value string) any {
 
 func setSetting(name, value string) error {
 	s := settingNamed(name)
+	if s != nil && s.name == debuggerSetting {
+		defer func() {
+			if s.current() != "true" {
+				closeDebugSessions()
+			}
+		}()
+	}
 	switch {
 	case s == nil:
 		return argumentError("Unknown configuration setting %q", name)

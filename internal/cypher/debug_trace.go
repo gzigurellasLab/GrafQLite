@@ -21,6 +21,7 @@ type QueryAuthorizer func(database, text string, params Params) error
 const QueryAuthorizerParam = "__gql.queryAuthorizer"
 
 func registerDebuggerBuiltinsLocked() {
+	registerDebugSessionsLocked()
 	storeUnlocked(&Procedure{
 		Name:        "debug.help",
 		DisplayMode: "DBMS",
