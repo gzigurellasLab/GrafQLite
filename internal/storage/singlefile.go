@@ -52,8 +52,9 @@ type SingleFileStore struct {
 	mu                        sync.Mutex
 	path                      string
 	f                         *os.File
-	end                       int64      // of the last confirmed record
-	snapshotEnd               int64      // of the part that the last checkpoint has written
+	end                       int64 // of the last confirmed record
+	snapshotEnd               int64 // of the part that the last checkpoint has written
+	obsoleteChanges           func([]ChangeBatch) int
 	minimumLog                int64      // see checkpointIsDue
 	notBefore                 int64      // the end from which a checkpoint is tried again after an error
 	automatic                 bool       // checkpointIfDueLocked has started one
@@ -81,6 +82,10 @@ type SingleFileStore struct {
 const DefaultSingleFileMaxMutationPayloadBytes = DefaultMaxMutationPayloadBytes
 
 const changeCaptureModeMetadata = "cdc/config"
+
+// removedChangesMetadata has the LSN of the last change batch that a checkpoint
+// has removed.
+const removedChangesMetadata = "cdc/removed"
 
 // Path returns the single-file database path.
 func (s *SingleFileStore) Path() string { return s.path }
@@ -723,6 +728,29 @@ func (s *SingleFileStore) ChangeBatchesAfter(lsn uint64) []ChangeBatch {
 		}
 	}
 	return result
+}
+
+// RemoveChanges sets a function that tells how many of the oldest change batches
+// a checkpoint removes.
+func (s *SingleFileStore) RemoveChanges(obsolete func([]ChangeBatch) int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.obsoleteChanges = obsolete
+}
+
+// RemovedChanges returns the LSN of the last change batch that a checkpoint has
+// removed, or 0.
+func (s *SingleFileStore) RemovedChanges() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return numberIn(s.metadata[removedChangesMetadata])
+}
+
+func numberIn(data []byte) uint64 {
+	if len(data) != 8 {
+		return 0
+	}
+	return binary.BigEndian.Uint64(data)
 }
 
 // ChangeCaptureMode reports OFF when capture has not been explicitly enabled.

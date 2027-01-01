@@ -237,8 +237,12 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	batches, removed := store.ChangeBatchesAfter(max(start.lsn, 1)-1), store.RemovedChanges()
+	if start.lsn < removed || start.lsn == removed && start.sequence != wholeTransaction {
+		return nil, captureError(scanFailure, "52N38")
+	}
 	var rows [][]any
-	for _, batch := range store.ChangeBatchesAfter(max(start.lsn, 1) - 1) {
+	for _, batch := range batches {
 		var change storedCDCChange
 		if err := json.Unmarshal(batch.Data, &change); err != nil {
 			return nil, fmt.Errorf("decode change batch %d: %w", batch.LSN, err)

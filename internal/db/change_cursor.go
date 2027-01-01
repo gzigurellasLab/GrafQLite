@@ -10,6 +10,7 @@ import (
 
 const (
 	captureDisabled   = "Neo.DatabaseError.ChangeDataCapture.Disabled"
+	scanFailure       = "Neo.DatabaseError.ChangeDataCapture.ScanFailure"
 	invalidIdentifier = "Neo.ClientError.ChangeDataCapture.InvalidIdentifier"
 	futureIdentifier  = "Neo.TransientError.ChangeDataCapture.FutureIdentifier"
 )
