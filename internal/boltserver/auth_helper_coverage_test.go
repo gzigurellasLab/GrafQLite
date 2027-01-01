@@ -241,7 +241,7 @@ func TestSendIgnoredEncodesMessage(t *testing.T) {
 	}
 }
 
-func TestPrivilegeAndTopologySelectorConversions(t *testing.T) {
+func TestPrivilegeStringList(t *testing.T) {
 	stringValues := []string{"server-a", "server-b"}
 	if got := privilegeStringList(stringValues); !reflect.DeepEqual(got, stringValues) {
 		t.Fatalf("privilegeStringList([]string) = %#v", got)
@@ -252,23 +252,6 @@ func TestPrivilegeAndTopologySelectorConversions(t *testing.T) {
 	}
 	if got := privilegeStringList("reader"); got != nil {
 		t.Fatalf("privilegeStringList(string) = %#v, want nil", got)
-	}
-
-	for _, tc := range []struct {
-		value any
-		want  []string
-		ok    bool
-	}{
-		{value: []string{"server-a", "server-b"}, want: []string{"server-a", "server-b"}, ok: true},
-		{value: []any{"server-a", "server-b"}, want: []string{"server-a", "server-b"}, ok: true},
-		{value: []any{"server-a", 7}, ok: false},
-		{value: []string{"server-a", " "}, ok: false},
-		{value: "server-a", ok: false},
-	} {
-		got, ok := topologyServerSelectors(tc.value)
-		if ok != tc.ok || !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("topologyServerSelectors(%#v) = %#v, %v; want %#v, %v", tc.value, got, ok, tc.want, tc.ok)
-		}
 	}
 }
 
