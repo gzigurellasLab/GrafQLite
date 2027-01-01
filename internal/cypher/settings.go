@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -18,6 +19,7 @@ type setting struct {
 	valid                    validValues
 	startup                  string // replaces value, see SetImportDirectory
 	dynamic, nullable        bool
+	used                     bool // a change of the value has an effect
 }
 
 // validValues describes the values that a setting can have.
@@ -30,6 +32,10 @@ const (
 	authEnabledSetting   = "dbms.security.auth_enabled"
 	batchStrategySetting = "dbms.cypher.transactions.default_subquery_batch_strategy"
 	legacyQuotesSetting  = "db.import.csv.legacy_quote_escaping"
+	analyzerSetting      = "db.index.fulltext.default_analyzer"
+	lockTimeSetting      = "dbms.security.auth_lock_time"
+	maxFailedSetting     = "dbms.security.auth_max_failed_attempts"
+	passwordSetting      = "dbms.security.auth_minimum_password_length"
 	timeoutSetting       = "db.transaction.timeout"
 	lockTimeoutSetting   = "db.lock.acquisition.timeout"
 	retryTimeoutSetting  = "dbms.cypher.transactions.default_subquery_retry_timeout"
@@ -99,17 +105,17 @@ var settings = []setting{
 		description: "The number of bytes per second that a checkpoint writes." + checkpointsOfItsOwn},
 	{name: "db.filewatcher.enabled", value: "true", valid: aBoolean,
 		description: "Whether the server notices that files of a database disappear. GrafQLite does not use the value."},
-	{name: legacyQuotesSetting, value: "true", valid: aBoolean,
+	{name: legacyQuotesSetting, value: "true", valid: aBoolean, used: true,
 		description: "Whether a backslash escapes a quote in the files of LOAD CSV."},
-	{name: "db.index.fulltext.default_analyzer", value: "standard-no-stop-words", valid: analyzer,
+	{name: analyzerSetting, value: "standard-no-stop-words", valid: analyzer, used: true,
 		description: "The analyzer of full-text indexes that name none."},
 	{name: "db.index.fulltext.eventually_consistent", value: "false", valid: aBoolean,
 		description: "Whether full-text indexes that do not say so are updated after the transaction. GrafQLite always updates them with it."},
-	{name: lockTimeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true,
+	{name: lockTimeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a transaction waits for a lock. 0 stands for no limit."},
-	{name: defaultLanguageSetting, value: "CYPHER_5", valid: oneOf("CYPHER_5", "CYPHER_25"),
+	{name: defaultLanguageSetting, value: "CYPHER_5", valid: oneOf("CYPHER_5", "CYPHER_25"), used: true,
 		description: "The version of Cypher of queries that name none. A server with several databases gives it to new ones."},
-	{name: timeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true,
+	{name: timeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a transaction may take if the client gives no limit. 0 stands for no limit."},
 	{name: "dbms.cypher.forbid_exhaustive_shortestpath", value: "false", valid: aBoolean,
 		description: "Whether shortestPath() gives up instead of searching all paths." + alwaysDefault},
@@ -121,17 +127,17 @@ var settings = []setting{
 		description: "Whether estimates use labels that the query does not name. GrafQLite never does."},
 	{name: "dbms.cypher.lenient_create_relationship", value: "false", valid: aBoolean,
 		description: "Whether CREATE skips a relationship if one of its nodes is null. GrafQLite always fails."},
-	{name: batchStrategySetting, value: "DEFAULT", valid: oneOf("DEFAULT", "NONE", "AUTO"), dynamic: true,
+	{name: batchStrategySetting, value: "DEFAULT", valid: oneOf("DEFAULT", "NONE", "AUTO"), dynamic: true, used: true,
 		description: "How CALL { ... } IN CONCURRENT TRANSACTIONS forms batches."},
-	{name: retryTimeoutSetting, value: "30s", valid: aDuration("", 0), dynamic: true,
+	{name: retryTimeoutSetting, value: "30s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long CALL { ... } IN TRANSACTIONS ON ERROR RETRY tries a batch again if the query gives no time."},
 	{name: authEnabledSetting, value: "true", valid: aBoolean,
 		description: "Whether clients must log in."},
-	{name: "dbms.security.auth_lock_time", value: "5s", valid: aDuration("0s", 0),
+	{name: lockTimeSetting, value: "5s", valid: aDuration("0s", 0), used: true,
 		description: "How long a user cannot log in after too many wrong passwords in a row."},
-	{name: "dbms.security.auth_max_failed_attempts", value: "3", valid: anInteger("0", 0),
-		description: "The number of wrong passwords in a row after which a user cannot log in for a time."},
-	{name: "dbms.security.auth_minimum_password_length", value: "8", valid: anInteger("1", 1),
+	{name: maxFailedSetting, value: "3", valid: anInteger("0", 0), used: true,
+		description: "The number of wrong passwords in a row after which a user cannot log in for a time. 0 stands for no limit."},
+	{name: passwordSetting, value: "8", valid: anInteger("1", 1), used: true,
 		description: "The smallest number of characters of a password."},
 	{name: "server.bolt.connection_keep_alive", value: "1m", valid: aDuration("1ms", time.Millisecond),
 		description: "How long the server is silent before it tells a waiting client that the connection is alive."},
@@ -139,7 +145,7 @@ var settings = []setting{
 		description: "The requests during which the server tells the client that the connection is alive."},
 	{name: "server.bolt.enabled", value: "true", valid: aBoolean,
 		description: "Whether the server accepts Bolt connections."},
-	{name: importDirectorySetting, valid: aPath, nullable: true,
+	{name: importDirectorySetting, valid: aPath, nullable: true, used: true,
 		description: "The root directory of file URLs and paths in LOAD CSV. Without it, LOAD CSV can read every file that the server can read."},
 }
 
@@ -222,6 +228,48 @@ func checkSetting(name, value string) (valid bool, message string) {
 	}
 	return true, ""
 }
+
+// SetAtStartup gives a setting the value of a text such as
+// "db.transaction.timeout=10s". Call it before the first query runs.
+func SetAtStartup(assignment string) error {
+	name, value, found := strings.Cut(assignment, "=")
+	if !found {
+		return fmt.Errorf("expected NAME=VALUE, got %q", assignment)
+	}
+	name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+	if valid, message := checkSetting(name, value); !valid {
+		return errors.New(message)
+	}
+	s := settingNamed(name)
+	switch {
+	case s.name == importDirectorySetting:
+		return SetImportDirectory(value)
+	case s.name == authEnabledSetting:
+		return fmt.Errorf("%q follows from the other options of the server", s.name)
+	case !s.used && !strings.EqualFold(value, s.value):
+		return fmt.Errorf("GrafQLite does not use the setting %q", s.name)
+	}
+	s.startup = value
+	return nil
+}
+
+func integerSetting(name string) int {
+	number, _ := strconv.Atoi(settingNamed(name).current())
+	return number
+}
+
+// LoginLimit returns how many wrong passwords in a row lock a user, or 0 if
+// none do, and for how long.
+func LoginLimit() (failures int, lock time.Duration) {
+	return integerSetting(maxFailedSetting), durationSetting(lockTimeSetting)
+}
+
+// MinimumPasswordLength returns how many characters a new password needs.
+func MinimumPasswordLength() int { return integerSetting(passwordSetting) }
+
+// DefaultFulltextAnalyzer returns the analyzer of a new full-text index that
+// names none.
+func DefaultFulltextAnalyzer() string { return settingNamed(analyzerSetting).current() }
 
 func durationSetting(name string) time.Duration {
 	duration, _ := parseConfigDuration(settingNamed(name).current())

@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
-
-const minimumPasswordLength = 8
 
 // statementError is an error with a known Neo4j status code.
 type statementError struct {
@@ -40,9 +39,9 @@ func validateNewPassword(password string) error {
 	if password == "" {
 		return describedArgumentError(gqlstatus.New("22NB6", "Password"), "A password cannot be empty.")
 	}
-	if utf8.RuneCountInString(password) < minimumPasswordLength {
-		return describedArgumentError(gqlstatus.New("22N05", "***", "password").Because("22N85", minimumPasswordLength),
-			"A password must be at least %d characters.", minimumPasswordLength)
+	if shortest := cypher.MinimumPasswordLength(); utf8.RuneCountInString(password) < shortest {
+		return describedArgumentError(gqlstatus.New("22N05", "***", "password").Because("22N85", shortest),
+			"A password must be at least %d characters.", shortest)
 	}
 	return nil
 }

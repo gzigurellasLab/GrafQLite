@@ -117,6 +117,34 @@ It also holds for the web editor. `serve-root` gives the option to the databases
 that it creates from then on, and keeps the language of the others. To change
 one, run `ALTER DATABASE films SET DEFAULT LANGUAGE CYPHER 25`.
 
+## Settings
+
+`--setting` gives a value to a setting of Neo4j's configuration file:
+
+```sh
+gql serve ./people.gqlite --setting db.transaction.timeout=30s \
+  --setting dbms.security.auth_minimum_password_length=12
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `db.transaction.timeout` | `0s` | how long a transaction may take if the client gives no limit |
+| `db.lock.acquisition.timeout` | `0s` | how long a transaction waits for a lock |
+| `dbms.cypher.transactions.default_subquery_batch_strategy` | `DEFAULT` | how `CALL { ... } IN CONCURRENT TRANSACTIONS` forms batches |
+| `dbms.cypher.transactions.default_subquery_retry_timeout` | `30s` | how long `ON ERROR RETRY` tries a batch again |
+| `dbms.security.auth_max_failed_attempts` | `3` | the wrong passwords in a row that lock a user, 0 for no limit |
+| `dbms.security.auth_lock_time` | `5s` | how long that user stays locked |
+| `dbms.security.auth_minimum_password_length` | `8` | the characters that a new password needs |
+| `db.index.fulltext.default_analyzer` | `standard-no-stop-words` | the analyzer of new full-text indexes that name none |
+| `db.import.csv.legacy_quote_escaping` | `true` | whether a backslash escapes a quote in the files of `LOAD CSV` |
+| `db.query.default_language` | `CYPHER_5` | the same as `--default-language` |
+| `server.directories.import` | | the same as `--import-dir` |
+
+`SHOW SETTINGS` lists them with their values. Those with `isDynamic` can also be
+changed with `CALL dbms.setConfigValue(name, value)` until the server stops. The
+server does not start with a setting that it does not know, or with one of the
+others that `SHOW SETTINGS` lists, unless it has its default value.
+
 ## Database catalogs
 
 `serve-root` serves a directory of named databases:

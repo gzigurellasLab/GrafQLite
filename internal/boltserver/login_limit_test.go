@@ -8,6 +8,7 @@ import (
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
@@ -47,6 +48,32 @@ func TestLoginLimit(t *testing.T) {
 			t.Errorf("step %d: %s, want %s", i, got, step.want)
 		}
 	}
+	setting := func(assignment string) {
+		t.Helper()
+		if err := cypher.SetAtStartup(assignment); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		setting("dbms.security.auth_max_failed_attempts=3")
+		setting("dbms.security.auth_lock_time=5s")
+	})
+	setting("dbms.security.auth_max_failed_attempts=0")
+	for range 10 {
+		login("d", false)
+	}
+	if got := login("d", true); got != "ok" {
+		t.Errorf("without a limit: %s", got)
+	}
+	setting("dbms.security.auth_max_failed_attempts=1")
+	setting("dbms.security.auth_lock_time=1m")
+	login("e", false)
+	now = now.Add(59 * time.Second)
+	if got := login("e", true); got != "locked" {
+		t.Errorf("after 59 s of 1 min: %s", got)
+	}
+	setting("dbms.security.auth_max_failed_attempts=3")
+
 	// A login that was being checked while others failed does not pass.
 	if err := limit.check("c", func() bool {
 		for range 3 {

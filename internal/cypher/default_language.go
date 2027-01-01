@@ -24,7 +24,7 @@ func SetDefaultLanguage(version string) error {
 
 // DefaultLanguage returns the version that SetDefaultLanguage set, or "".
 func DefaultLanguage() string {
-	return strings.TrimPrefix(settingNamed(defaultLanguageSetting).startup, "CYPHER_")
+	return strings.TrimPrefix(strings.ToUpper(settingNamed(defaultLanguageSetting).startup), "CYPHER_")
 }
 
 // InLanguage returns a query that names no version with a prefix for the given

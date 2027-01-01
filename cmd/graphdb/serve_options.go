@@ -22,6 +22,7 @@ type serveOptions struct {
 	webPort, webListen         string
 	importDirectory            string
 	defaultLanguage            string
+	settings                   []string // NAME=VALUE
 }
 
 func parseServeOptions(args []string) (serveOptions, error) {
@@ -44,6 +45,10 @@ func parseServeOptions(args []string) (serveOptions, error) {
 		if i++; i == len(args) {
 			return serveOptions{}, fmt.Errorf("missing value for %s", flag)
 		}
+		if flag == "--setting" {
+			options.settings = append(options.settings, args[i])
+			continue
+		}
 		*value = args[i]
 		if flag == "--web-port" || flag == "--web-listen" {
 			options.web = true
@@ -62,6 +67,7 @@ func (o *serveOptions) flags() map[string]*string {
 		"--tls-cert": &o.certFile, "--tls-key": &o.keyFile,
 		"--web-port": &o.webPort, "--web-listen": &o.webListen,
 		"--import-dir": &o.importDirectory, "--default-language": &o.defaultLanguage,
+		"--setting": nil, // can be repeated
 	}
 }
 
@@ -125,6 +131,11 @@ func (o serveOptions) users() map[string]boltserver.User {
 // apply sets what the options say about the whole process.
 func (o serveOptions) apply() error {
 	cypher.SetAuthEnabled(len(o.users()) != 0)
+	for _, setting := range o.settings {
+		if err := cypher.SetAtStartup(setting); err != nil {
+			return fmt.Errorf("--setting: %w", err)
+		}
+	}
 	if o.defaultLanguage != "" {
 		if err := cypher.SetDefaultLanguage(o.defaultLanguage); err != nil {
 			return err

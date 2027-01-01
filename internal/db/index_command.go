@@ -119,6 +119,9 @@ func (d *DB) createCommandIndex(command *cypher.SchemaCommand, version string, c
 	case "FULLTEXT":
 		index := graph.FulltextIndex{Name: name, Properties: command.Properties, EntityType: entityType}
 		index.Analyzer, _ = config["fulltext.analyzer"].(string)
+		if standard := cypher.DefaultFulltextAnalyzer(); index.Analyzer == "" && standard != defaultFulltextAnalyzer {
+			index.Analyzer = standard
+		}
 		index.EventuallyConsistent, _ = config["fulltext.eventually_consistent"].(bool)
 		if command.Relationship {
 			index.RelationshipTypes = command.Tokens
