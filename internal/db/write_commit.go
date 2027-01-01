@@ -321,7 +321,7 @@ func (d *DB) refresh(txn *WorkingTxn) error {
 		return nil // the transaction still has to delete the relationships
 	}
 	if d.changedElsewhere(txn.BaseLSN) && len(storage.DiffGraphs(txn.Before, txn.Work)) != 0 {
-		return errLeaderChanged
+		return ErrLeaderChanged
 	}
 	rebased, err := storage.Rebase(current, txn.Before, txn.Work)
 	if err != nil {

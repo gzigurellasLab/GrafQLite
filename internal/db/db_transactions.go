@@ -105,7 +105,7 @@ func (d *DB) commitWorkingWithAccessHeld(txn *WorkingTxn) error {
 	w := txn.writer(d.waitWithAccess(nil))
 	err := d.publish(&w, txn.BaseLSN, txn.Before, txn.Work)
 	if errors.Is(err, storage.ErrStale) && d.changedElsewhere(txn.BaseLSN) {
-		return errLeaderChanged
+		return ErrLeaderChanged
 	}
 	return err
 }

@@ -237,11 +237,11 @@ func TestTransactionEndsWhenAnotherLeaderHasWritten(t *testing.T) {
 	l.lead(1)
 	mustQuery(t, d[1], add)
 	l.lead(0)
-	if err := d[0].CommitWorking(commits); !errors.Is(err, errLeaderChanged) {
+	if err := d[0].CommitWorking(commits); !errors.Is(err, ErrLeaderChanged) {
 		t.Errorf("the commit gives %v", err)
 	}
 	d[0].ReleaseWorkingTxnLocks(commits)
-	if err := run(continues, `RETURN 1`); !errors.Is(err, errLeaderChanged) {
+	if err := run(continues, `RETURN 1`); !errors.Is(err, ErrLeaderChanged) {
 		t.Errorf("the next query gives %v", err)
 	}
 	if err := run(reads, add); err != nil { // it had changed nothing
