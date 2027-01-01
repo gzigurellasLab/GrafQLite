@@ -33,7 +33,7 @@ func (s *Server) executeServerProcedure(requester *connState, query string, para
 // The types of the arguments are already checked.
 func (s *Server) callServerProcedure(user, name string, arguments []any) ([][]any, error) {
 	if s.manager == nil {
-		return nil, fmt.Errorf("server topology requires a catalog server")
+		return nil, errNoCatalog
 	}
 	arguments = append(slices.Clone(arguments), nil, nil) // for those that are optional
 	text := func(i int) string { value, _ := arguments[i].(string); return value }

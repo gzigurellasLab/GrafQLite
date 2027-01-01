@@ -1,7 +1,6 @@
 package boltserver
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -19,7 +18,7 @@ func serverCommandRequirement(command *cypher.ServerCommand) privilegeRequiremen
 // changeServers executes a command about servers, or about the databases on them.
 func (s *Server) changeServers(command *cypher.ServerCommand, params cypher.Params) (*cypher.Result, error) {
 	if s.manager == nil {
-		return nil, fmt.Errorf("server topology requires a catalog server")
+		return nil, errNoCatalog
 	}
 	names := make([]string, len(command.Names))
 	for i, name := range command.Names {

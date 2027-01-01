@@ -39,6 +39,15 @@ func TestStandaloneTopologyCommandsFailClosedOverBolt(t *testing.T) {
 		`CREATE DATABASE analytics`,
 		`START DATABASE analytics`,
 		`STOP DATABASE neo4j`,
+		`DROP DATABASE analytics IF EXISTS`,
+		`ALTER DATABASE neo4j SET ACCESS READ ONLY`,
+		`CREATE COMPOSITE DATABASE films`,
+		`CREATE ALIAS a FOR DATABASE neo4j`,
+		`ALTER ALIAS a SET DATABASE TARGET neo4j`,
+		`DROP ALIAS a FOR DATABASE`,
+		`SHOW ALIASES FOR DATABASE`,
+		`DRYRUN REALLOCATE DATABASES`,
+		`CALL dbms.cluster.cordonServer('x')`,
 	} {
 		result, runErr := session.Run(query, nil)
 		if runErr == nil && result != nil {
@@ -48,8 +57,7 @@ func TestStandaloneTopologyCommandsFailClosedOverBolt(t *testing.T) {
 			t.Errorf("standalone accepted manager/cluster operation %q", query)
 			continue
 		}
-		message := strings.ToLower(runErr.Error())
-		if !strings.Contains(message, "catalog") && !strings.Contains(message, "topology") && !strings.Contains(message, "allocation") {
+		if codeOf(runErr) != "Neo.ClientError.Statement.UnsupportedAdministrationCommand" || !strings.Contains(runErr.Error(), "gql serve-root") {
 			t.Errorf("%q failed without explaining standalone limitation: %v", query, runErr)
 		}
 	}

@@ -253,6 +253,7 @@ var conditions = map[string]condition{
 	"42N53": {syntax, "unsafe usage of repeatable elements", "The quantified path pattern may yield an infinite number of rows under match mode 'REPEATABLE ELEMENTS'. Add an upper bound to the quantified path pattern."},
 	"42I80": {syntax, "invalid grouping element", "The grouping element '%s' is not a valid grouping key. A grouping element that references the projection item alias `%s` must be a simple variable reference."},
 	"51N26": {"system configuration or operation exception", "not supported in this version", "%s is not available. This implementation of Cypher does not support %s."},
+	"51N27": {"system configuration or operation exception", "not supported in this edition", "%s is not supported in %s."},
 	"51N41": {"system configuration or operation exception", "admin operation failed", "Server or database admin operation not possible. Reason: %s"},
 	"51N43": {"system configuration or operation exception", "cannot deallocate servers", "Cannot deallocate server(s) %s."},
 	"51N44": {"system configuration or operation exception", "cannot drop server", "Cannot drop server %s."},
