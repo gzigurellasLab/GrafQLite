@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,8 +9,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cloudstorage"
 )
@@ -40,6 +44,24 @@ func CheckSeedURI(uri string) error {
 		return errors.New("it is not a URI")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
+	if err := checkSeedProvider(scheme); err != nil {
+		return err
+	}
+	switch {
+	case cloudstorage.IsURI(uri):
+		if strings.HasSuffix(parsed.Path, "/") {
+			return errors.New("it names a folder. Only a single archive is supported")
+		}
+		return cloudstorage.Check(uri)
+	case parsed.Host == "" && scheme != "file":
+		return errors.New("it names no server")
+	}
+	return nil
+}
+
+// checkSeedProvider returns an error if the settings do not let the server read
+// addresses with this scheme.
+func checkSeedProvider(scheme string) error {
 	var provider string
 	for _, name := range []string{"CloudSeedProvider", "FileSeedProvider", "URLConnectionSeedProvider", "ServerSeedProvider", "S3SeedProvider"} {
 		if !slices.Contains(seedProviders[name], scheme) {
@@ -54,18 +76,78 @@ func CheckSeedURI(uri string) error {
 	}
 	switch {
 	case provider == "":
-		return fmt.Errorf("no provider reads addresses with %s:", parsed.Scheme)
+		return fmt.Errorf("no provider reads addresses with %s:", scheme)
 	case provider[0] == '?':
 		return fmt.Errorf("the setting %s does not have %s", seedProvidersSetting, provider[1:])
-	case cloudstorage.IsURI(uri):
-		if strings.HasSuffix(parsed.Path, "/") {
-			return errors.New("it names a folder. Only a single archive is supported")
-		}
-		return cloudstorage.Check(uri)
-	case parsed.Host == "" && scheme != "file":
-		return errors.New("it names no server")
 	}
 	return nil
+}
+
+// CheckArchiveFolder says what is wrong with the address of a folder of
+// archives, if anything is. It does not ask whether the folder exists.
+func CheckArchiveFolder(uri string) error {
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		return errors.New("it is not a URI")
+	}
+	if err := checkSeedProvider(strings.ToLower(cmp.Or(parsed.Scheme, "file"))); err != nil {
+		return err
+	}
+	if cloudstorage.IsURI(uri) {
+		return cloudstorage.CheckFolder(uri)
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "", "file":
+		if !strings.HasPrefix(parsed.Path, "/") || parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
+			return errors.New("it must be a folder that the servers of this cluster can read, such as file:///backups/")
+		}
+		return nil
+	}
+	return fmt.Errorf("a folder cannot have an address with %s:", parsed.Scheme)
+}
+
+// NewestArchive returns the address of the newest archive of a database in a
+// folder.
+func NewestArchive(ctx context.Context, folder, database string) (string, error) {
+	if !cloudstorage.IsURI(folder) {
+		parsed, err := url.Parse(folder)
+		if err != nil {
+			return "", err
+		}
+		name, err := newestArchive(parsed.Path, database)
+		return filepath.Join(parsed.Path, name), err
+	}
+	entries, err := cloudstorage.List(ctx, folder, cloudOptions())
+	if err != nil {
+		return "", fmt.Errorf("the folder %s: %w", folder, err)
+	}
+	var newest cloudstorage.Entry
+	for _, entry := range entries {
+		address, err := url.Parse(entry.URI)
+		if err == nil && isArchiveOf(path.Base(address.Path), database) && isNewer(entry.Modified, entry.URI, newest.Modified, newest.URI) {
+			newest = entry
+		}
+	}
+	if newest.URI == "" {
+		return "", noArchive(folder, database)
+	}
+	return newest.URI, nil
+}
+
+func noArchive(folder, database string) error {
+	return fmt.Errorf("the folder %s has no archive of database %s", folder, database)
+}
+
+// isArchiveOf accepts films.backup, and names such as
+// films-2026-01-01T10-20-30.backup, for the database films.
+func isArchiveOf(file, database string) bool {
+	rest, ours := strings.CutPrefix(strings.ToLower(file), strings.ToLower(database))
+	return ours && isArchiveName(rest) && (rest[0] == '.' || len(rest) > 1 && rest[0] == '-' && rest[1] >= '0' && rest[1] <= '9')
+}
+
+// isNewer compares two archives. Those of the same second have other names.
+func isNewer(modified time.Time, name string, than time.Time, thanName string) bool {
+	return modified.After(than) || modified.Equal(than) && name > thanName
 }
 
 // SeedOptions are what CREATE DATABASE can say about a source at Amazon S3.
@@ -149,8 +231,7 @@ func isArchiveName(file string) bool {
 	return strings.HasSuffix(lower, ".backup") || strings.HasSuffix(lower, ".gqlb")
 }
 
-// newestArchive finds films.backup and names such as
-// films-2026-01-01T10-20-30.backup for the database films.
+// newestArchive returns the name of the newest archive of a database.
 func newestArchive(directory, database string) (string, error) {
 	files, err := os.ReadDir(directory)
 	if err != nil {
@@ -158,16 +239,15 @@ func newestArchive(directory, database string) (string, error) {
 	}
 	var newest os.FileInfo
 	for _, file := range files {
-		rest, ours := strings.CutPrefix(strings.ToLower(file.Name()), strings.ToLower(database))
-		if !ours || !isArchiveName(rest) || rest[0] != '.' && (len(rest) < 2 || rest[0] != '-' || rest[1] < '0' || rest[1] > '9') {
+		if !isArchiveOf(file.Name(), database) {
 			continue
 		}
-		if info, err := file.Info(); err == nil && info.Mode().IsRegular() && (newest == nil || info.ModTime().After(newest.ModTime())) {
+		if info, err := file.Info(); err == nil && info.Mode().IsRegular() && (newest == nil || isNewer(info.ModTime(), info.Name(), newest.ModTime(), newest.Name())) {
 			newest = info
 		}
 	}
 	if newest == nil {
-		return "", fmt.Errorf("the seeds directory has no archive of database %s", database)
+		return "", noArchive(directory, database)
 	}
 	return newest.Name(), nil
 }

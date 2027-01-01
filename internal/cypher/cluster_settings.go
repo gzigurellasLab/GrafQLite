@@ -36,6 +36,7 @@ const (
 	HTTPSetting                    = "server.http.enabled"
 	HTTPListenSetting              = "server.http.listen_address"
 	statusUserSetting              = "dbms.security.cluster_status_auth_enabled"
+	archivesSetting                = "db.cluster.backup.pull_interval"
 	changesSetting                 = "db.cluster.catchup.pull_interval"
 	balancingSetting               = "dbms.cluster.raft.leader_transfer.balancing_strategy"
 	leaderTagSetting               = "db.cluster.raft.leader_transfer.priority_tag"
@@ -84,6 +85,9 @@ func ClusterStatusNeedsUser() bool {
 
 // ChangesInterval returns how often a replica asks another cluster for changes.
 func ChangesInterval() time.Duration { return durationSetting(changesSetting) }
+
+// ArchivesInterval is how often a replica looks for newer archives.
+func ArchivesInterval() time.Duration { return durationSetting(archivesSetting) }
 
 // LeaderTag returns the tag of the servers that should take the writes of a
 // database, or "" for any.
@@ -172,6 +176,8 @@ var clusterSettings = []setting{
 		description: "The address at which a server of a cluster waits for HTTP requests."},
 	{name: statusUserSetting, value: "true", valid: aBoolean, used: true,
 		description: "Whether the HTTP requests about a cluster need a user and a password."},
+	{name: archivesSetting, value: "1m", valid: aDuration("", 0), used: true,
+		description: "How often a replica of a database in another cluster looks for newer archives in its folder."},
 	{name: changesSetting, value: "1s", valid: aDuration("", 0), used: true,
 		description: "How often a replica of a database in another cluster asks for changes."},
 	{name: balancingSetting, value: "EQUAL_BALANCING", valid: oneOf("NO_BALANCING", "EQUAL_BALANCING"), used: true,

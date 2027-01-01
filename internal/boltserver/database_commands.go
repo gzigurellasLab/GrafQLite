@@ -209,7 +209,7 @@ func (s *Server) createInCluster(c *databaseCommand) error {
 			return err
 		}
 	}
-	if c.replica != nil {
+	if c.replica != nil && (c.replica.PullURI == "" || c.seed.Upstream) {
 		if err := s.manager.CheckReplicaSource(context.Background(), *c.replica); err != nil {
 			return argumentError("Failed to create the specified database '%s': %v.", c.name, err)
 		}
