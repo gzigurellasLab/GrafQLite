@@ -3507,10 +3507,11 @@ func (s *Server) showUsers(includeTags, showTags, includeAuth bool) *cypher.Resu
 // version gql2 marks the server's own hash of 100,000 rounds, which Neo4j does
 // not know.
 func (s *Server) showUsersAsCommands(showTags, includeAuth bool) (*cypher.Result, error) {
-	result := &cypher.Result{Columns: []string{"command", "user", "roles", "tags"}}
+	result := &cypher.Result{Columns: []string{"command", "user", "roles"}}
 	if includeAuth {
 		result.Columns = append(result.Columns, "provider", "auth")
 	}
+	result.Columns = append(result.Columns, "tags")
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
 	names := make([]string, 0, len(s.users))
@@ -3529,54 +3530,60 @@ func (s *Server) showUsersAsCommands(showTags, includeAuth bool) (*cypher.Result
 		}
 		roles := append([]string(nil), user.Roles...)
 		sort.Strings(roles)
-		command := "CREATE USER " + renderPrivilegeNames([]string{name})
-		for _, authProvider := range providers {
-			if !strings.EqualFold(authProvider.Name, "native") {
-				command += " SET AUTH '" + authProvider.Name + "' { SET ID '" + strings.ReplaceAll(authProvider.ID, "'", "''") + "' }"
-			}
-		}
-		if hasNative {
-			command += " SET ENCRYPTED PASSWORD '" + cmp.Or(user.PasswordVersion, ownPasswordVersion) + "," + user.PasswordHash + "," + user.PasswordSalt + "'"
-			if user.PasswordChangeRequired {
-				command += " CHANGE REQUIRED"
-			} else {
-				command += " CHANGE NOT REQUIRED"
-			}
-		}
-		if user.Suspended {
-			command += " SET STATUS SUSPENDED"
-		} else {
-			command += " SET STATUS ACTIVE"
-		}
-		if user.HomeDatabase != "" {
-			command += " SET HOME DATABASE " + renderPrivilegeNames([]string{user.HomeDatabase})
-		}
-		tags := []string(nil)
+		var tags []string
 		if showTags {
 			tags = append(tags, user.Tags...)
-			if len(tags) > 0 {
-				quoted := make([]string, len(tags))
-				for i, tag := range tags {
-					quoted[i] = "'" + strings.ReplaceAll(tag, "'", "''") + "'"
-				}
-				command += " SET TAGS [" + strings.Join(quoted, ", ") + "]"
-			}
 		}
-		row := []any{command, name, roles, tags}
-		if includeAuth {
-			for _, authProvider := range providers {
-				auth := map[string]any{"changeRequired": user.PasswordChangeRequired}
-				if !strings.EqualFold(authProvider.Name, "native") {
-					auth = map[string]any{"id": authProvider.ID}
-				}
-				result.Rows = append(result.Rows, append(append([]any(nil), row...), authProvider.Name, auth))
-			}
+		command := createUserCommand(name, user, tags)
+		if !includeAuth {
+			result.Rows = append(result.Rows, []any{command, name, roles, tags})
 			continue
 		}
-		result.Rows = append(result.Rows, row)
+		for _, provider := range providers {
+			auth := map[string]any{"changeRequired": user.PasswordChangeRequired, "password": "***"}
+			if !strings.EqualFold(provider.Name, "native") {
+				auth = map[string]any{"id": provider.ID}
+			}
+			result.Rows = append(result.Rows, []any{command, name, roles, provider.Name, auth, tags})
+		}
 	}
 	result.RawRows = result.Rows
 	return result, nil
+}
+
+// createUserCommand leaves out what a new user has without it.
+func createUserCommand(name string, user User, tags []string) string {
+	command := "CREATE USER " + renderPrivilegeNames([]string{name})
+	if user.Suspended {
+		command += " SET STATUS SUSPENDED"
+	}
+	if user.HomeDatabase != "" {
+		command += " SET HOME DATABASE " + renderPrivilegeNames([]string{user.HomeDatabase})
+	}
+	for _, provider := range authProvidersForUser(user) {
+		if !strings.EqualFold(provider.Name, "native") {
+			command += " SET AUTH PROVIDER " + quotedString(provider.Name) + " { SET ID " + quotedString(provider.ID) + " }"
+			continue
+		}
+		version := cmp.Or(user.PasswordVersion, ownPasswordVersion)
+		command += " SET AUTH PROVIDER 'native' { SET ENCRYPTED PASSWORD '" + version + "," + user.PasswordHash + "," + user.PasswordSalt + "'"
+		if !user.PasswordChangeRequired {
+			command += " SET PASSWORD CHANGE NOT REQUIRED"
+		}
+		command += " }"
+	}
+	if len(tags) > 0 {
+		quoted := make([]string, len(tags))
+		for i, tag := range tags {
+			quoted[i] = quotedString(tag)
+		}
+		command += " SET TAGS [" + strings.Join(quoted, ", ") + "]"
+	}
+	return command
+}
+
+func quotedString(text string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(text) + "'"
 }
 
 // showCurrentUser returns the SHOW CURRENT USER row. As in Neo4j Enterprise,
