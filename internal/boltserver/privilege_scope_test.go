@@ -2221,7 +2221,6 @@ func TestAdministrativePrivilegeRequirementAdditionalCommands(t *testing.T) {
 		{"SHOW FUNCTIONS EXECUTABLE BY alice", "DBMS", "SHOW USER"},
 		{"SHOW PROCEDURES EXECUTABLE BY alice", "DBMS", "SHOW USER"},
 		{"SHOW USER alice PRIVILEGES", "DBMS", "SHOW PRIVILEGE"},
-		{"SHOW CURRENT USER", "DBMS", "SHOW USER"},
 		{"SHOW USERS WITH AUTH AS COMMANDS", "DBMS", "SHOW USER CREDENTIALS"},
 		{"ALTER USER alice SET AUTH 'native' { SET PASSWORD 'next-secret' }", "DBMS", "SET AUTH"},
 		{"ALTER USER alice REMOVE AUTH 'native'", "DBMS", "SET AUTH"},
@@ -2738,7 +2737,7 @@ func TestDatabaseAndGraphPrivilegesResolveLocalAliases(t *testing.T) {
 	if granted, denied := server.rolePrivilegeFlagsForUser([]string{"alias_scoped"}, "admin", "analytics", traverse); !granted || denied {
 		t.Fatalf("alias graph grant did not resolve to analytics: granted=%v denied=%v", granted, denied)
 	}
-	commands := server.showPrivileges("alias_scoped", true)
+	commands := server.showPrivilegeCommands([]string{"alias_scoped"}, false, false)
 	seenDatabase, seenGraph := false, false
 	for _, row := range commands.Rows {
 		command := row[0].(string)
@@ -2787,7 +2786,7 @@ func TestPluralDatabasePrivilegeSelectorsDeduplicateLocalAliasTargets(t *testing
 	if granted, denied := server.rolePrivilegeFlagsForUser([]string{"alias_scoped"}, "alice", "analytics", access); !granted || denied {
 		t.Fatalf("canonical target access = granted:%v denied:%v", granted, denied)
 	}
-	shown := server.showPrivileges("alias_scoped", true)
+	shown := server.showPrivilegeCommands([]string{"alias_scoped"}, false, false)
 	if shown.RowCount() != 1 || shown.Rows[0][0] != "GRANT ACCESS ON DATABASE `analytics` TO `alias_scoped`" {
 		t.Fatalf("canonical plural-alias privilege command = %#v", shown.Rows)
 	}
@@ -3611,19 +3610,19 @@ func TestShowPrivilegesShapesAndRoleFilters(t *testing.T) {
 		"writer": {{Effect: "DENY", Action: "CREATE", Scope: "GRAPH", Graph: "neo4j"}},
 		"empty":  {},
 	}}
-	all := s.showPrivileges("", false)
+	all := s.showPrivileges()
 	if len(all.Columns) != 14 || len(all.Rows) != 58 {
 		t.Fatalf("SHOW PRIVILEGES rows/columns = %d/%d", len(all.Rows), len(all.Columns))
 	}
-	filtered := s.showPrivileges("reader", false)
+	filtered := s.showPrivileges("reader")
 	if len(filtered.Rows) != 9 || filtered.Rows[0][0] != "reader" {
 		t.Fatalf("role-filtered privileges = %#v", filtered.Rows)
 	}
-	commands := s.showPrivileges("", true)
-	if len(commands.Columns) != 1 || len(commands.Rows) != 58 {
-		t.Fatalf("privilege commands = %#v", commands)
+	commands := s.showPrivilegeCommands(nil, false, false)
+	if len(commands.Columns) != 1 || len(commands.Rows) != 53 { // WRITE has no kind, so it is one command for each of five roles
+		t.Fatalf("%d privilege commands = %#v", len(commands.Rows), commands)
 	}
-	empty := s.showPrivileges("missing", true)
+	empty := s.showPrivilegeCommands([]string{"missing"}, false, false)
 	if len(empty.Rows) != 0 {
 		t.Fatalf("unknown role commands = %#v", empty.Rows)
 	}

@@ -238,23 +238,8 @@ func TestPrivilegeHasEntityAccessScope(t *testing.T) {
 	}
 }
 
-func TestFindRolePrivilegeReturnsCopyAndSendIgnoredEncodesMessage(t *testing.T) {
-	server := &Server{rolePrivileges: map[string][]Privilege{
-		"reader": {{Effect: "GRANT", Action: "SHOW DATABASE", Scope: "DBMS"}},
-	}}
-	want := privilegeCommand("reader", server.rolePrivileges["reader"][0])
-	privilege := server.findRolePrivilege("reader", want)
-	if privilege == nil || privilege.Action != "SHOW DATABASE" {
-		t.Fatalf("findRolePrivilege = %#v", privilege)
-	}
-	privilege.Action = "MUTATED"
-	if server.rolePrivileges["reader"][0].Action != "SHOW DATABASE" {
-		t.Fatal("findRolePrivilege returned a pointer into the live role catalog")
-	}
-	if server.findRolePrivilege("reader", "missing") != nil {
-		t.Fatal("findRolePrivilege found a non-matching command")
-	}
-
+func TestSendIgnoredEncodesMessage(t *testing.T) {
+	server := &Server{}
 	var output bytes.Buffer
 	server.sendIgnored(bufio.NewWriter(&output))
 	if output.Len() == 0 {

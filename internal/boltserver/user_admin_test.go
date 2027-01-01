@@ -259,7 +259,7 @@ func TestMultiProviderUserAuthAdminAndPersistence(t *testing.T) {
 			t.Errorf("OIDC provider %q subject %q match = %q, %v", provider, subject, name, matched)
 		}
 	}
-	rows := server.showUsersWithOptions(false, false, true)
+	rows := server.showUsers(false, false, true)
 	var providers []string
 	for _, row := range rows.Rows {
 		if row[0] == "multi" {
@@ -761,7 +761,7 @@ func TestShowUsersAuthStatusFieldsFollowProviderAndSuspension(t *testing.T) {
 		"unconfigured": {Roles: []string{"reader"}},
 	}}
 
-	plain := server.showUsersWithOptions(false, false, false)
+	plain := server.showUsers(false, false, false)
 	if len(plain.Rows) != 3 {
 		t.Fatalf("SHOW USERS rows = %#v", plain.Rows)
 	}
@@ -774,8 +774,8 @@ func TestShowUsersAuthStatusFieldsFollowProviderAndSuspension(t *testing.T) {
 	if got := plain.Rows[2]; got[0] != "unconfigured" || got[2] != false {
 		t.Errorf("SHOW USERS unconfigured native status = %#v, want passwordChangeRequired false", got)
 	}
-	redactedTags := server.showUsersWithOptions(true, false, false)
-	visibleTags := server.showUsersWithOptions(true, true, false)
+	redactedTags := server.showUsers(true, false, false)
+	visibleTags := server.showUsers(true, true, false)
 	if len(redactedTags.Columns) != 6 || redactedTags.Rows[1][5] != nil {
 		t.Errorf("SHOW USERS without metadata privilege = %#v, want null tags", redactedTags)
 	}
@@ -783,7 +783,7 @@ func TestShowUsersAuthStatusFieldsFollowProviderAndSuspension(t *testing.T) {
 		t.Errorf("SHOW USERS with metadata privilege tags = %#v, want [ops]", visibleTags.Rows[1][5])
 	}
 
-	withAuth := server.showUsersWithOptions(false, false, true)
+	withAuth := server.showUsers(false, false, true)
 	if len(withAuth.Rows) != 3 {
 		t.Fatalf("SHOW USERS WITH AUTH rows = %#v", withAuth.Rows)
 	}
@@ -801,7 +801,7 @@ func TestShowUsersAuthStatusFieldsFollowProviderAndSuspension(t *testing.T) {
 			t.Errorf("unexpected SHOW USERS WITH AUTH row: %#v", row)
 		}
 	}
-	withVisibleTags := server.showUsersWithOptions(true, true, true)
+	withVisibleTags := server.showUsers(true, true, true)
 	if len(withVisibleTags.Columns) != 8 || !reflect.DeepEqual(withVisibleTags.Rows[1][7], []string{"ops"}) {
 		t.Errorf("SHOW USERS WITH AUTH visible tags = %#v, want provider rows with tags", withVisibleTags)
 	}
@@ -1957,7 +1957,7 @@ func TestImmutablePrivilegesPersistAndRequireAuthDisabledToMutate(t *testing.T) 
 			t.Fatalf("bootstrap privilege command %q: handled=%v err=%v", command, handled, err)
 		}
 	}
-	shown := bootstrap.showPrivileges("reader", false)
+	shown := bootstrap.showPrivileges("reader")
 	var immutableRows [][]any
 	for _, row := range shown.Rows {
 		if row[13] == true {
@@ -1967,7 +1967,7 @@ func TestImmutablePrivilegesPersistAndRequireAuthDisabledToMutate(t *testing.T) 
 	if !reflect.DeepEqual(immutableRows, [][]any{{"READ", "DENY", true}, {"TRAVERSE", "GRANT", true}}) {
 		t.Fatalf("immutable privilege structured view=%#v", shown)
 	}
-	commands := bootstrap.showPrivileges("reader", true)
+	commands := bootstrap.showPrivilegeCommands([]string{"reader"}, false, false)
 	if len(commands.Rows) != 7 {
 		t.Fatalf("immutable privilege command view=%#v", commands)
 	}
@@ -2035,7 +2035,7 @@ func TestImmutablePrivilegesPersistAndRequireAuthDisabledToMutate(t *testing.T) 
 			t.Fatalf("auth-disabled immutable revoke %q: handled=%v err=%v", command, handled, err)
 		}
 	}
-	remaining := maintenance.showPrivileges("reader", false)
+	remaining := maintenance.showPrivileges("reader")
 	mutableTraverse, immutableRemaining := false, false
 	for _, row := range remaining.Rows {
 		if row[1] == "TRAVERSE" && row[13] == false {
@@ -2048,7 +2048,7 @@ func TestImmutablePrivilegesPersistAndRequireAuthDisabledToMutate(t *testing.T) 
 	if !mutableTraverse || immutableRemaining {
 		t.Fatalf("immutable-specific revokes removed mutable privilege or kept immutable one: %#v", remaining.Rows)
 	}
-	remaining = maintenance.showPrivileges("reader", false)
+	remaining = maintenance.showPrivileges("reader")
 	if !mutableTraverse || immutableRemaining {
 		t.Fatalf("auth-disabled immutable revoke did not preserve only mutable privilege: %#v", remaining.Rows)
 	}
@@ -2104,35 +2104,32 @@ func TestShowUserPrivilegesValidationAndCommandViews(t *testing.T) {
 			"inspector": {{Effect: "GRANT", Action: "SHOW USER", Scope: "DBMS"}},
 		},
 	}
-	if _, err := s.showUserPrivileges(nil, "alice", "SHOW USER alice PRIVILEGES"); err == nil {
+	if _, err := s.showUserPrivileges(nil, []string{"alice"}); err == nil {
 		t.Fatal("unauthenticated privilege listing succeeded")
 	}
-	if _, err := s.showUserPrivileges(&connState{}, "alice", "SHOW USER alice PRIVILEGES"); err == nil {
+	if _, err := s.showUserPrivileges(&connState{}, []string{"alice"}); err == nil {
 		t.Fatal("privilege listing without a principal succeeded")
 	}
 	alice := &connState{principal: "alice", roles: []string{"inspector"}}
-	if _, err := s.showUserPrivileges(alice, ", ,", "SHOW USER alice PRIVILEGES"); err == nil {
-		t.Fatal("empty user selector succeeded")
-	}
-	if _, err := s.showUserPrivileges(alice, "missing", "SHOW USER missing PRIVILEGES"); err == nil {
+	if _, err := s.showUserPrivileges(alice, []string{"missing"}); err == nil {
 		t.Fatal("nonexistent user selector succeeded")
 	}
-	structured, err := s.showUserPrivileges(alice, "", "SHOW USER PRIVILEGES")
+	structured, err := s.showUserPrivileges(alice, nil)
 	if err != nil || len(structured.Rows) != 5 || structured.Rows[0][0] != "alice" {
 		t.Fatalf("own structured privileges = %#v err=%v", structured, err)
 	}
-	commands, err := s.showUserPrivileges(alice, "alice, bob", "SHOW USERS alice, bob PRIVILEGES AS COMMANDS")
+	commands, err := s.showUserPrivilegeCommands(alice, []string{"alice", "bob"}, false, false)
 	if err != nil || len(commands.Rows) != 5 || !reflect.DeepEqual(commands.Columns, []string{"command", "users"}) {
 		t.Fatalf("multi-user command privileges = %#v err=%v", commands, err)
 	}
 	if !strings.Contains(commands.Rows[0][0].(string), "TO $role") || !reflect.DeepEqual(commands.Rows[0][1], []string{"alice", "bob"}) {
 		t.Fatalf("multi-user privilege command was not parameterized/grouped: %#v", commands.Rows[0])
 	}
-	details, err := s.showUserPrivileges(alice, "alice, bob", "SHOW USERS alice, bob PRIVILEGES AS COMMANDS YIELD *")
+	details, err := s.showUserPrivilegeCommands(alice, []string{"alice", "bob"}, false, true)
 	if err != nil || len(details.Rows) != 5 || !reflect.DeepEqual(details.Columns, []string{"command", "access", "action", "roles", "immutable", "users"}) {
 		t.Fatalf("multi-user command privilege details = %#v err=%v", details, err)
 	}
-	revokes, err := s.showUserPrivileges(alice, "alice", "SHOW USER alice PRIVILEGES AS REVOKE COMMANDS")
+	revokes, err := s.showUserPrivilegeCommands(alice, []string{"alice"}, true, false)
 	if err != nil || len(revokes.Rows) != 5 {
 		t.Fatalf("revoke command privileges = %#v err=%v", revokes, err)
 	}
@@ -2264,7 +2261,7 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 	if !persisted || persistedExternal.AuthProvider != "oidc" || persistedExternal.AuthProviderID != "subject-43" {
 		t.Fatalf("OIDC auth mapping did not survive auth-catalog reload: %#v exists=%v", persistedExternal, persisted)
 	}
-	usersWithAuth := reopened.showUsersWithOptions(false, false, true)
+	usersWithAuth := reopened.showUsers(false, false, true)
 	foundOIDC := false
 	for _, row := range usersWithAuth.Rows {
 		if row[0] == "external" {
@@ -2307,7 +2304,7 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 	if !ok || allAuthMigration.AuthProvider != "native" || !verifyPassword(allAuthMigration, "restored native pass") {
 		t.Fatalf("REMOVE ALL AUTH migration = %#v exists=%v", allAuthMigration, ok)
 	}
-	if rows := server.showUsers(); rows.Rows[2][0] != "bob" || rows.Rows[2][4] != "reports" {
+	if rows := server.showUsers(false, false, false); rows.Rows[2][0] != "bob" || rows.Rows[2][4] != "reports" {
 		t.Fatalf("SHOW USERS home database projection = %#v", rows.Rows)
 	}
 	for _, query := range []string{"ALTER USER alice SET HOME DATABASE reports"} {
@@ -2315,7 +2312,7 @@ func TestHomeDatabaseAdministrationPersistenceAndDefaultRouting(t *testing.T) {
 			t.Fatalf("%s: handled=%v err=%v", query, handled, err)
 		}
 	}
-	if rows := server.showUsers(); rows.Rows[1][0] != "alice" || rows.Rows[1][4] != "reports" {
+	if rows := server.showUsers(false, false, false); rows.Rows[1][0] != "alice" || rows.Rows[1][4] != "reports" {
 		t.Fatalf("ALTER USER did not update SHOW USERS home column: %#v", rows.Rows)
 	}
 	if got, _, err := server.executeAdminQueryWithParams(&connState{principal: "alice"}, "SHOW HOME DATABASE", nil); err != nil || got.RowCount() != 1 || got.Rows[0][0] != "analytics" {
@@ -2425,8 +2422,8 @@ func TestCustomRolePrivilegeLifecycleAndCommandRendering(t *testing.T) {
 	if err != nil || !handled || !reflect.DeepEqual(filteredRoles.Rows, [][]any{{"protected"}}) {
 		t.Fatalf("SHOW ROLES without YIELD filter = %#v handled=%v err=%v", filteredRoles, handled, err)
 	}
-	filteredRoleCommands, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLES AS COMMANDS WHERE role = 'protected'", nil)
-	if err != nil || !handled || filteredRoleCommands.RowCount() != 1 || filteredRoleCommands.Rows[0][1] != "protected" {
+	filteredRoleCommands, handled, err := s.executeAdminQueryWithParams(admin, "SHOW ROLES AS COMMANDS WHERE command CONTAINS 'protected'", nil)
+	if err != nil || !handled || filteredRoleCommands.RowCount() != 1 || filteredRoleCommands.Rows[0][0] != "CREATE IMMUTABLE ROLE protected" {
 		t.Fatalf("SHOW ROLES AS COMMANDS without YIELD filter = %#v handled=%v err=%v", filteredRoleCommands, handled, err)
 	}
 	run("GRANT READ ON GRAPH * TO protected", true)

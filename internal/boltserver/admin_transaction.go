@@ -57,7 +57,10 @@ func administrationCommand(query string) (string, bool) {
 		showIndexQueryRE.MatchString(text) || showConstraintQueryRE.MatchString(text) {
 		return "", false
 	}
-	for _, re := range []*regexp.Regexp{adminQueryRE, alterCurrentUserRE, showPrivilegesRE, showUserPrivilegesRE, showRolesRE, showAuthRulePrivilegesRE} {
+	if command, err := cypher.ParseShowAccess(text); command != nil || err != nil {
+		return text, true
+	}
+	for _, re := range []*regexp.Regexp{adminQueryRE, alterCurrentUserRE} {
 		if re.MatchString(text) {
 			return text, true
 		}
