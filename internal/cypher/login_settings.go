@@ -15,6 +15,9 @@ const (
 	localUserSetting      = "dbms.security.require_local_user"
 	loginLifetimeSetting  = "dbms.security.auth_cache_ttl"
 	singleSignOnSettings  = "dbms.security.oidc."
+
+	// TokenForwardingSetting allows remote aliases with OIDC CREDENTIAL FORWARDING.
+	TokenForwardingSetting = "dbms.security.allow_oidc_credential_forwarding_enabled"
 )
 
 const onlyForClients = " It is for clients such as Neo4j Browser. GrafQLite does not pass it on to them."
@@ -31,6 +34,13 @@ var loginSettings = []setting{
 		description: "Whether only those can log in through another provider whom CREATE USER … SET AUTH names."},
 	{name: loginLifetimeSetting, value: "10m", valid: aDuration("", 0), used: true,
 		description: "How long the login of another provider holds. After that, the client has to log in again, which drivers do themselves. 0 stands for as long as the token."},
+	{name: TokenForwardingSetting, value: "false", valid: aBoolean, used: true,
+		description: "Whether remote aliases with OIDC CREDENTIAL FORWARDING pass the token of a user on to the other server. Without it, such aliases cannot be used."},
+}
+
+// ForwardsTokens tells if remote aliases may pass on the tokens of users.
+func ForwardsTokens() bool {
+	return strings.EqualFold(settingNamed(TokenForwardingSetting).current(), "true")
 }
 
 // singleSignOnSettingsOf returns the settings of an identity provider.

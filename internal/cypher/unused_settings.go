@@ -102,7 +102,6 @@ dbms.routing.driver.connection.pool.acquisition_timeout
 dbms.routing.driver.connection.pool.idle_test
 dbms.routing.driver.connection.pool.max_size
 dbms.routing.driver.logging.level
-dbms.security.allow_oidc_credential_forwarding_enabled
 dbms.security.auth_cache_max_capacity
 dbms.security.auth_cache_use_ttl
 dbms.security.http_access_control_allow_origin

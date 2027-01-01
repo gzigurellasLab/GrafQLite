@@ -275,6 +275,11 @@ func TestBoltOIDCSelectsBetweenConfiguredIssuers(t *testing.T) {
 }
 
 func TestBoltOIDCBearerForwardsToCredentiallessRemoteAlias(t *testing.T) {
+	const allowed = "dbms.security.allow_oidc_credential_forwarding_enabled"
+	t.Cleanup(func() { _ = cypher.SetAtStartup(allowed + "=false") })
+	if err := cypher.SetAtStartup(allowed + "=true"); err != nil {
+		t.Fatal(err)
+	}
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -385,6 +390,34 @@ func TestBoltOIDCBearerForwardsToCredentiallessRemoteAlias(t *testing.T) {
 	for _, row := range rows {
 		if row.Values[1] != "federated_alice" {
 			t.Fatalf("transactional batch used remote principal %v; want federated_alice", row.Values[1])
+		}
+	}
+
+	// Without the setting, no token leaves this server.
+	if err := cypher.SetAtStartup(allowed + "=false"); err != nil {
+		t.Fatal(err)
+	}
+	outcomes := map[string]func() error{
+		"query": func() error { _, err := session.Run(`RETURN 1`, nil); return err },
+		"transaction": func() error {
+			tx, err := session.BeginTransaction()
+			if err == nil {
+				defer func() { _ = tx.Close() }()
+				_, err = tx.Run(`RETURN 1`, nil)
+			}
+			return err
+		},
+		"subquery": func() error {
+			result, err := defaultSession.Run(`CALL () { USE remote RETURN 1 AS one } RETURN one`, nil)
+			if err == nil {
+				_, err = result.Consume()
+			}
+			return err
+		},
+	}
+	for name, run := range outcomes {
+		if err := run(); err == nil || codeOf(err) != "Neo.ClientError.Security.Forbidden" || !strings.Contains(err.Error(), allowed) {
+			t.Errorf("%s: got %v", name, err)
 		}
 	}
 }
