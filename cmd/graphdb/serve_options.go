@@ -5,9 +5,12 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -174,6 +177,9 @@ func (o *serveOptions) openListener(srv *boltserver.Server) (net.Listener, error
 		}
 	}
 	address := net.JoinHostPort(o.listen, o.port)
+	if level, _ := cypher.SettingAtStartup(cypher.BoltTLSSetting); !strings.EqualFold(level, "DISABLED") {
+		return o.openWithPolicy(srv, address, strings.EqualFold(level, "OPTIONAL"))
+	}
 	if o.certFile == "" {
 		if len(o.reloads) != 0 {
 			srv.SetTLSReloader(o.reload)
@@ -187,4 +193,101 @@ func (o *serveOptions) openListener(srv *boltserver.Server) (net.Listener, error
 	o.reloads = append(o.reloads, reload)
 	srv.SetTLSReloader(o.reload)
 	return tls.Listen("tcp", address, config)
+}
+
+// openWithPolicy opens the Bolt listener as the settings for its encryption
+// say.
+func (o *serveOptions) openWithPolicy(srv *boltserver.Server, address string, optional bool) (net.Listener, error) {
+	policy := clusterPolicyOfSettings("bolt")
+	switch {
+	case o.certFile != "":
+		return nil, fmt.Errorf("--tls-cert and the setting %s exclude each other", cypher.BoltTLSSetting)
+	case policy == nil:
+		return nil, fmt.Errorf("%s needs %senabled=true", cypher.BoltTLSSetting, cypher.PolicySettings("bolt"))
+	}
+	encryption, reload, err := policy.open()
+	if err != nil {
+		return nil, fmt.Errorf("the policy for the encryption of clients: %w", err)
+	}
+	o.reloads = append(o.reloads, reload)
+	srv.SetTLSReloader(o.reload)
+	listener, err := net.Listen("tcp", address)
+	switch {
+	case err != nil:
+		return nil, err
+	case optional:
+		return optionalTLS{listener, encryption}, nil
+	}
+	return tls.NewListener(listener, encryption), nil
+}
+
+// optionalTLS is a listener for clients with and without encryption.
+type optionalTLS struct {
+	net.Listener
+	encryption *tls.Config
+}
+
+func (l optionalTLS) Accept() (net.Conn, error) {
+	connection, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &undecided{Conn: connection, encryption: l.encryption}, nil
+}
+
+// undecided is a connection that is encrypted if the first byte of the client
+// begins a handshake of TLS.
+type undecided struct {
+	net.Conn
+	encryption *tls.Config
+	decide     sync.Once
+	chosen     net.Conn
+	failure    error
+}
+
+func (c *undecided) choose() (net.Conn, error) {
+	c.decide.Do(func() {
+		first := make([]byte, 1)
+		if _, c.failure = io.ReadFull(c.Conn, first); c.failure != nil {
+			return
+		}
+		c.chosen = &begun{c.Conn, first}
+		const handshake = 22
+		if first[0] == handshake {
+			c.chosen = tls.Server(c.chosen, c.encryption)
+		}
+	})
+	return c.chosen, c.failure
+}
+
+func (c *undecided) Read(data []byte) (int, error) {
+	chosen, err := c.choose()
+	if err != nil {
+		return 0, err
+	}
+	return chosen.Read(data)
+}
+
+// Write is for a server that has read what the client wants.
+func (c *undecided) Write(data []byte) (int, error) {
+	chosen, err := c.choose()
+	if err != nil {
+		return 0, err
+	}
+	return chosen.Write(data)
+}
+
+// begun is a connection whose first byte has been read.
+type begun struct {
+	net.Conn
+	first []byte
+}
+
+func (c *begun) Read(data []byte) (int, error) {
+	if len(c.first) != 0 && len(data) != 0 {
+		count := copy(data, c.first)
+		c.first = c.first[count:]
+		return count, nil
+	}
+	return c.Conn.Read(data)
 }
