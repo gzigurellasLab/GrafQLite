@@ -14520,7 +14520,7 @@ func TestAllocatedDatabaseRoutesBoltQueriesAndTransactionsToManagedServer(t *tes
 	if err := sourceManager.Create("localdb"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sourceManager.QueryParams("analytics", `CREATE (:MovedNode {value: "source-a", category: "first", embedding: [1.0, 0.0]}), (:MovedNode {value: "source-b", category: "second", embedding: [0.0, 1.0]})`, nil); err != nil {
+	if _, err := sourceManager.QueryParams("analytics", `CREATE (:MovedNode {value: "source-a", category: "first", embedding: [1.0, 0.0]}), (:MovedNode {value: "source-b", category: "second", embedding: [0.0, 1.0, 2.0]})`, nil); err != nil {
 		t.Fatalf("seed local database before remote allocation: %v", err)
 	}
 	if _, err := sourceManager.QueryParams("analytics", `MATCH (a:MovedNode {value: "source-a"}), (b:MovedNode {value: "source-b"}) CREATE (a)-[:MOVED_LINK {weight: 3, code: "edge-1"}]->(b)`, nil); err != nil {
@@ -14644,9 +14644,11 @@ func TestAllocatedDatabaseRoutesBoltQueriesAndTransactionsToManagedServer(t *tes
 	if err != nil || len(movedGraphType.Rows) != 1 || !strings.Contains(fmt.Sprint(movedGraphType.Rows[0][0]), "TypedMoved") {
 		t.Fatalf("local graph type was not transferred to the allocated server: %#v, err=%v", movedGraphType, err)
 	}
-	movedDatabase, err := remoteManager.Get("analytics")
-	if err != nil || len(movedDatabase.GraphSnapshot().AllVectors()) != 2 {
-		t.Fatalf("vector properties were not transferred to the allocated server: database=%v, err=%v", movedDatabase, err)
+	const embeddings = `MATCH (n:MovedNode) RETURN n.embedding ORDER BY n.value`
+	wantEmbeddings := [][]any{{[]any{1.0, 0.0}}, {[]any{0.0, 1.0, 2.0}}}
+	movedEmbeddings, err := remoteManager.QueryParams("analytics", embeddings, nil)
+	if err != nil || !reflect.DeepEqual(movedEmbeddings.Rows, wantEmbeddings) {
+		t.Fatalf("embeddings were not transferred to the allocated server: %#v, err=%v", movedEmbeddings, err)
 	}
 	// USE must override the Bolt session's selected local database and route
 	// the query to the allocated server, not execute it against the local copy.
@@ -14755,8 +14757,12 @@ func TestAllocatedDatabaseRoutesBoltQueriesAndTransactionsToManagedServer(t *tes
 		t.Fatalf("remote-to-local move omitted live data: %#v, err=%v", localRestored, err)
 	}
 	restoredDatabase, err := sourceManager.Get("analytics")
-	if err != nil || len(restoredDatabase.GraphSnapshot().AllVectors()) != 2 {
-		t.Fatalf("remote-to-local move omitted vector properties: database=%v, err=%v", restoredDatabase, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredEmbeddings, err := restoredDatabase.Query(embeddings)
+	if err != nil || !reflect.DeepEqual(restoredEmbeddings.Rows, wantEmbeddings) {
+		t.Fatalf("remote-to-local move omitted embeddings: %#v, err=%v", restoredEmbeddings, err)
 	}
 	if !restoredDatabase.ReadOnly() {
 		t.Fatal("remote-to-local move did not preserve logical READ ONLY mode")
