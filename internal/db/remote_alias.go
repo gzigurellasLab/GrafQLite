@@ -742,8 +742,8 @@ func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Resu
 		return nil, err
 	}
 	query = stripRemoteUseClause(query)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx, cancel := whileQueryRuns(context.Background(), params)
+	defer cancel(nil)
 	params = paramsWithoutRemoteBearerToken(params)
 	auth := remoteAliasAuth(alias, bearerToken)
 	defer clear(alias.Password)
@@ -751,18 +751,65 @@ func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Resu
 	if err != nil {
 		return nil, err
 	}
-	defer driver.Close(ctx)
+	defer closeRemote(driver)
 	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: alias.Database})
-	defer session.Close(ctx)
+	defer closeRemote(session)
 	configurers := []func(*neo4j.TransactionConfig){}
 	if metadata, ok := params[cypher.TransactionMetadataParam].(map[string]any); ok {
 		configurers = append(configurers, neo4j.WithTxMetadata(remoteParams(metadata)))
 	}
 	result, err := session.Run(ctx, remoteQueryLanguage(query, alias.DefaultLanguage), remoteParams(params), configurers...)
 	if err != nil {
-		return nil, err
+		return nil, endOfQuery(ctx, err)
 	}
-	return collectRemoteResult(ctx, result)
+	rows, err := collectRemoteResult(ctx, result)
+	return rows, endOfQuery(ctx, err)
+}
+
+// whileQueryRuns returns a context for a part of a query on another server. It
+// ends when somebody stops the query, or when its time is over. The driver then
+// closes the connection, so the other server stops too.
+func whileQueryRuns(parent context.Context, params cypher.Params) (context.Context, context.CancelCauseFunc) {
+	// The driver notices the end of a context only if it has a deadline.
+	late, release := context.WithTimeout(parent, 10*365*24*time.Hour)
+	ctx, end := context.WithCancelCause(late)
+	cancel := func(reason error) {
+		end(reason)
+		release()
+	}
+	if cancellation, ok := params["__gql.cancel"].(cypher.Cancellation); ok {
+		go func() {
+			ticker := time.NewTicker(20 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if cancellation.IsCancelled() {
+						cancel(cypher.ErrQueryTerminated)
+					}
+				}
+			}
+		}()
+	}
+	return ctx, cancel
+}
+
+// endOfQuery returns the error of a part of a query on another server: why
+// this server stopped it, or what the other one said.
+func endOfQuery(ctx context.Context, err error) error {
+	if err != nil && context.Cause(ctx) == cypher.ErrQueryTerminated {
+		return cypher.ErrQueryTerminated
+	}
+	return err
+}
+
+// closeRemote closes a driver or a session, also after the end of a query.
+func closeRemote(connection interface{ Close(context.Context) error }) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = connection.Close(ctx)
 }
 
 // checkForwarding returns an error if the alias would pass on the token of a
@@ -880,20 +927,21 @@ func (tx *remoteAliasTransaction) Query(query string, params cypher.Params) (*cy
 		tx.mu.Unlock()
 		return nil, fmt.Errorf("remote transaction is closed")
 	}
-	ctx, cancel := context.WithTimeout(tx.ctx, 30*time.Second)
-	tx.activeCancel = cancel
+	ctx, cancel := whileQueryRuns(tx.ctx, params)
+	tx.activeCancel = func() { cancel(cypher.ErrQueryTerminated) }
 	tx.mu.Unlock()
 	defer func() {
-		cancel()
+		cancel(nil)
 		tx.mu.Lock()
 		tx.activeCancel = nil
 		tx.mu.Unlock()
 	}()
 	result, err := tx.tx.Run(ctx, remoteQueryLanguage(query, tx.defaultLanguage), remoteParams(params))
 	if err != nil {
-		return nil, err
+		return nil, endOfQuery(ctx, err)
 	}
-	return collectRemoteResult(ctx, result)
+	rows, err := collectRemoteResult(ctx, result)
+	return rows, endOfQuery(ctx, err)
 }
 
 func (tx *remoteAliasTransaction) Commit() error   { return tx.finish(true) }
@@ -919,7 +967,7 @@ func (tx *remoteAliasTransaction) finish(commit bool) error {
 	defer cancel()
 	var err error
 	if commit {
-		err = tx.tx.Commit(ctx)
+		err = tx.tx.Commit(tx.ctx) // a big transaction takes its time
 	} else {
 		err = tx.tx.Rollback(ctx)
 	}
