@@ -10,6 +10,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	var c SearchClause
 	p.requiresCypher25 = true
 	var err error
+	c.bindingAt = p.sourceOffset(p.pos)
 	c.Binding, err = p.expectVariable()
 	if err != nil {
 		return c, err
@@ -65,12 +66,14 @@ func (p *parser) parseSearch() (SearchClause, error) {
 		if err != nil {
 			return c, err
 		}
+		c.Where = comparePropertiesOf(c.Binding, c.Where)
 	}
 	if p.atKw("skip") || p.atKw("offset") {
 		if c.Kind != "FULLTEXT" {
 			return c, p.notInSearch("SKIP", "VECTOR INDEX")
 		}
 		p.pos++
+		c.skipAt = p.sourceOffset(p.pos)
 		c.Skip, err = p.parseExpr()
 		if err != nil {
 			return c, err
@@ -79,6 +82,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 	if err := p.expectKw("limit"); err != nil {
 		return c, err
 	}
+	c.limitAt = p.sourceOffset(p.pos)
 	c.Limit, err = p.parseExpr()
 	if err != nil {
 		return c, err
@@ -91,6 +95,7 @@ func (p *parser) parseSearch() (SearchClause, error) {
 		if err := p.expectKw("as"); err != nil {
 			return c, err
 		}
+		c.scoreAt = p.sourceOffset(p.pos)
 		c.ScoreAlias, err = p.expectVariable()
 		if err != nil {
 			return c, err

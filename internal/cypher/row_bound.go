@@ -111,8 +111,14 @@ func numberOfRows(ctx *EvalCtx, rows []row, b rowBound) (int, error) {
 			})
 		}
 	}
-	return 0, &statusError{
-		argumentError("%s: %s", b.keyword, invalidNumberOfRows(value)),
+	err = wrongNumberOfRows(value)
+	err.(*statusError).error = argumentError("%s: %s", b.keyword, invalidNumberOfRows(value))
+	return 0, err
+}
+
+func wrongNumberOfRows(value any) error {
+	return &statusError{
+		argumentError("%s", invalidNumberOfRows(value)),
 		gqlstatus.New("22003", boundText(value)).Because("22N03", "value", "INTEGER", 0, math.MaxInt64, boundText(value)),
 	}
 }

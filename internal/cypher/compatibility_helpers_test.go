@@ -990,17 +990,17 @@ func TestTransactionAndSearchHelperEdges(t *testing.T) {
 		t.Errorf("searchCandidateLimit overflow = %d", got)
 	}
 	ctx := NewEvalCtx(g, nil)
-	if got, err := searchBoundInt(ctx, nil, nil, "SEARCH SKIP"); err != nil || got != 0 {
+	if got, err := searchBoundInt(ctx, nil, nil, "SKIP"); err != nil || got != 0 {
 		t.Errorf("default SEARCH SKIP = %d, %v", got, err)
 	}
-	if _, err := searchBoundInt(ctx, nil, nil, "SEARCH LIMIT"); err == nil {
+	if _, err := searchBoundInt(ctx, nil, nil, "LIMIT"); err == nil {
 		t.Error("missing SEARCH LIMIT was accepted")
 	}
-	if got, err := searchBoundInt(ctx, nil, LitExpr{Val: int64(3)}, "SEARCH LIMIT"); err != nil || got != 3 {
+	if got, err := searchBoundInt(ctx, nil, LitExpr{Val: int64(3)}, "LIMIT"); err != nil || got != 3 {
 		t.Errorf("SEARCH LIMIT = %d, %v", got, err)
 	}
 	for _, expression := range []Expr{LitExpr{Val: int64(-1)}, LitExpr{Val: "bad"}} {
-		if _, err := searchBoundInt(ctx, nil, expression, "SEARCH LIMIT"); err == nil {
+		if _, err := searchBoundInt(ctx, nil, expression, "LIMIT"); err == nil {
 			t.Errorf("invalid SEARCH LIMIT %#v was accepted", expression)
 		}
 	}
