@@ -85,3 +85,24 @@ func TestTraceKeepsThePrivileges(t *testing.T) {
 	run("DENY DEBUG ON DBMS TO reader")
 	fails("ann", trace(all), "DEBUG")
 }
+
+func TestDebugSessionsBelongToTheirUsers(t *testing.T) {
+	server, run := roleServer(t)
+	changeSetting(t, dialBolt(t, newProtocolServer(t)), debuggerSetting, "true")
+	for _, call := range []string{"debug.startSession()", "debug.listSessions()", "debug.session.status('x')"} {
+		if err := runForError(t, serveUsers(t, server)("ann"), "", "CALL "+call); !strings.Contains(err.Error(), "DEBUG") {
+			t.Errorf("%s: %v", call, err)
+		}
+	}
+	run("CREATE ROLE debugging")
+	run("GRANT DEBUG ON DBMS TO debugging")
+	run("GRANT ROLE debugging TO ann, bob")
+	id := run("ann> CALL debug.startSession({breakOnStart: false})")[0]
+	if got := run("CALL debug.listSessions()"); len(got) != 0 { // not even for an administrator
+		t.Errorf("sessions of neo4j: %s", got)
+	}
+	run("ann> CALL debug.session.grantUser('" + id + "', 'bob', 'Runner')")
+	if got := fmt.Sprint(run("bob> CALL debug.listSessions() YIELD sessionId, role")); got != "["+id+" Runner]" {
+		t.Errorf("sessions of bob: %s", got)
+	}
+}

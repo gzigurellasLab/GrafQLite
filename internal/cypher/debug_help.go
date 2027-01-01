@@ -21,7 +21,7 @@ var debuggerHelp = [][3]string{
 	{"procedure-api", "Procedure API",
 		"`debug.help(topic)` returns these texts, all of them for an empty topic. `debug.trace(query, params, filter, config)` runs a query and returns events. `SHOW PROCEDURES YIELD name, signature WHERE name STARTS WITH 'debug.'` shows the signatures."},
 	{"sessions", "Sessions",
-		"This is not possible yet. `debug.trace()` needs no session and no second connection. See the topic `tracing-a-query`."},
+		"`debug.startSession(config)` starts a session and returns its id. Who starts it has the role `Owner` and can give others a role with `debug.session.grantUser()`: a `Runner` can attach queries, a `Controller` can also control and inspect them, and an `Owner` can also manage the users and end the session with `debug.terminateSession()`. There is always an owner.\n\nKeys of `config`: `breakOnStart` (default `true`), `idleTimeout` (default 8 hours), after which a session that nobody uses ends, and `streamReaderTimeout` (default 10 minutes). `debug.session.status()` shows them and `debug.session.setConfig()` changes them. Sessions are lost when the server stops or the debugger is disabled. Queries cannot attach to a session yet."},
 	{"execution-control", "Execution control",
 		"This is not possible yet. `debug.trace()` needs no session and no second connection. See the topic `tracing-a-query`."},
 	{"breakpoints", "Breakpoints",
