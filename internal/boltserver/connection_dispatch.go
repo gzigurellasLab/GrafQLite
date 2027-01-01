@@ -46,6 +46,7 @@ func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 		answer["hints"] = map[string]any{"ssr.enabled": true}
 	}
 	cs.dialect = bolt.DialectFor(cs.version.major, cs.version.minor)
+	_, cs.dialect.Deletions = cs.netConn.(*pipe)
 	if patches, _ := auth["patch_bolt"].([]any); cs.version.major == 4 && slices.Contains(patches, any("utc")) {
 		cs.dialect.UTCDateTimes = true
 		answer["patch_bolt"] = []any{"utc"}

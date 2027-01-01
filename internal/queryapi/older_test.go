@@ -61,6 +61,9 @@ func TestOlderStatements(t *testing.T) {
 		{"none", `{"statements":[]}`, "", ""},
 		{"parameters", `{"statements":[{"statement":"RETURN $a AS a, $b AS b","parameters":{"a":{"x":[1,2.5,null]},"b":9007199254740993},"z":1}],"more":1}`,
 			`{"columns":["a","b"],"data":[{"row":[{"x":[1,2.5,null]},9007199254740993],"meta":[null,null,null,null]}]}`, ""},
+		{"changes", `{"statements":[{"statement":"CREATE (:A)","includeStats":true}]}`,
+			`{"columns":[],"data":[],"stats":{"contains_updates":true,"nodes_created":1,"nodes_deleted":0,"properties_set":0,"relationships_created":0,"relationship_deleted":0,` +
+				`"labels_added":1,"labels_removed":0,"indexes_added":0,"indexes_removed":0,"constraints_added":0,"constraints_removed":0,"contains_system_updates":false,"system_updates":0}}`, ""},
 		{"unknown variable", statements("CREATE (:B)", "RETURN oops", "RETURN 1"), `{"columns":[],"data":[]}`,
 			olderError("Neo.ClientError.Statement.SyntaxError", `Variable `+"`oops`"+` not defined (line 1, column 8 (offset: 7))\n\"RETURN oops\"\n        ^`)},
 		{"error while it runs", statements("CREATE (:B)", "RETURN 1/0 AS x"), `{"columns":[],"data":[]},{"columns":["x"],"data":[]}`,
@@ -74,6 +77,7 @@ func TestOlderStatements(t *testing.T) {
 		{"no text", `{"statements":[{"x":1}]}`, "", olderError(invalidFormat, "No statement provided.")},
 		{"wrong parameters", `{"statements":[{"statement":"RETURN 1","parameters":[1]}]}`, "", olderError(invalidFormat, "Could not map the incoming JSON")},
 		{"not JSON", `{"statements":[{"statement":"RETURN 1"`, "", olderError(invalidFormat, "Could not parse the incoming JSON")},
+		{"unknown contents", `{"statements":[{"statement":"RETURN 1","resultDataContents":["bad"]}]}`, "", olderError("Neo.DatabaseError.Statement.ExecutionFailed", "Invalid result data content specifier: bad")},
 	} {
 		last := lastBookmarks
 		if test.errors != "" {
@@ -108,8 +112,8 @@ func TestOlderValues(t *testing.T) {
 		api.want(what, api.older(olderPath+"/commit", statements(query)), 200, olderBody(`{"columns":["x"],"data":[{"row":[`+values+`],"meta":[`+meta+`]}]}`, "", lastBookmarks))
 	}
 	kind := func(name string) string { return `{"type":"` + name + `"}` }
-	element := func(id, name string) string {
-		return `{"id":` + id + `,"elementId":"id ` + id + `","type":"` + name + `","deleted":false}`
+	element := func(id, name, deleted string) string {
+		return `{"id":` + id + `,"elementId":"id ` + id + `","type":"` + name + `","deleted":` + deleted + "}"
 	}
 	row("date", "RETURN date('2020-01-02') AS x", `"2020-01-02"`, kind("date"))
 	row("datetime", "RETURN datetime('2020-01-02T03:04:05.6[Europe/Rome]') AS x", `"2020-01-02T03:04:05.600+01:00[Europe/Rome]"`, kind("datetime"))
@@ -126,7 +130,37 @@ func TestOlderValues(t *testing.T) {
 
 	row("elements", "CREATE p = (n:A {a: 1})-[r:R {c: 2}]->(m:A:B) RETURN [n, r, p, {k: m}] AS x",
 		`[{"a":1},{"c":2},[{"a":1},{"c":2},{}],{"k":{}}]`,
-		element("0", "node")+","+element("0", "relationship")+",["+element("0", "node")+","+element("0", "relationship")+","+element("1", "node")+"],"+element("1", "node"))
+		element("0", "node", "false")+","+element("0", "relationship", "false")+",["+element("0", "node", "false")+","+element("0", "relationship", "false")+","+element("1", "node", "false")+"],"+element("1", "node", "false"))
+	graph := `{"nodes":[{"id":"0","elementId":"id 0","labels":["A"],"properties":{"a":1}},{"id":"1","elementId":"id 1","labels":["A","B"],"properties":{}}],` +
+		`"relationships":[{"id":"0","elementId":"id 0","type":"R","startNode":"0","startNodeElementId":"id 0","endNode":"1","endNodeElementId":"id 1","properties":{"c":2}}]}`
+	for query, contents := range map[string]string{
+		"MATCH p = (:A)-->() RETURN {a: p} AS x": `{"graph":` + graph + "}",
+		"MATCH ()-[r]->() RETURN r AS x":         `{"graph":` + graph + "}", // with its nodes
+	} {
+		body := `{"statements":[{"statement":"` + query + `","resultDataContents":["graph"]}]}`
+		api.want(query, api.older(olderPath+"/commit", body), 200, olderBody(`{"columns":["x"],"data":[`+contents+"]}", "", lastBookmarks))
+	}
+	both := `{"statements":[{"statement":"MATCH (n:B) RETURN n AS x","resultDataContents":["GRAPH","row"]}]}`
+	api.want("both", api.older(olderPath+"/commit", both), 200, olderBody(`{"columns":["x"],"data":[{"graph":{"nodes":[{"id":"1","elementId":"id 1","labels":["A","B"],"properties":{}}],"relationships":[]},`+
+		`"row":[{}],"meta":[`+element("1", "node", "false")+"]}]}", "", lastBookmarks))
+	row("deleted", "MATCH (n:B)<-[r]-(m) DELETE n, r RETURN [n, r, m] AS x", `[{},{},{"a":1}]`, element("1", "node", "true")+","+element("0", "relationship", "true")+","+element("0", "node", "false"))
+}
+
+func TestOlderPlansAndNotifications(t *testing.T) {
+	api := newTestAPI(t)
+	got := api.older(olderPath+"/commit", statements("EXPLAIN MATCH (n) RETURN n")).body
+	for _, want := range []string{`{"columns":["n"],"data":[],"plan":{"root":{"operatorType":"ProduceResults@neo4j",`, `"planner":"COST"`, `"identifiers":["n"],"children":[{"operatorType":"AllNodesScan@neo4j",`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s in %s", want, got)
+		}
+	}
+	if got := api.older(olderPath+"/commit", statements("PROFILE RETURN 1 AS x")).body; !strings.Contains(got, `{"row":[1],"meta":[null]}],"plan":{"root":`) || !strings.Contains(got, `"DbHits":0`) {
+		t.Errorf("profile %s", got)
+	}
+	warning := `{"code":"Neo.ClientNotification.Statement.UnknownLabelWarning","severity":"WARNING","title":"The provided label is not in the database.","description":"One of the labels in your query is not available in the database, ` +
+		`make sure you didn't misspell it or that the label is available when you run this statement in your application (the missing label name is: Nope)","position":{"offset":9,"line":1,"column":10}}`
+	api.want("unknown label", api.older(olderPath+"/commit", statements("MATCH (n:Nope) RETURN n")), 200,
+		strings.Replace(olderBody(`{"columns":["n"],"data":[]}`, "", lastBookmarks), `"notifications":[`, `"notifications":[`+warning+",", 1))
 }
 
 func TestOlderHeaders(t *testing.T) {

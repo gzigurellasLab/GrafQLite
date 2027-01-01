@@ -27,15 +27,18 @@ const (
 // node and relationship are elements as JSON shows them.
 type node struct {
 	number     int64
+	deleted    bool
 	id         string
 	labels     []any
 	properties map[string]any
 }
 
 type relationship struct {
-	number               int64
-	id, start, end, kind string
-	properties           map[string]any
+	number                 int64
+	startNumber, endNumber int64
+	deleted                bool
+	id, start, end, kind   string
+	properties             map[string]any
 }
 
 // fromBolt returns a value of the server as a Cypher value, a node, a
@@ -50,7 +53,7 @@ func fromBolt(value any) (any, error) {
 	case structure.Tag == tagNode && len(fields) == 4:
 		return nodeOf(fields), nil
 	case structure.Tag == tagRelationship && len(fields) == 8:
-		r := relationship{number: numberOf(fields[0]), kind: textOf(fields[3]), id: textOf(fields[5]), start: textOf(fields[6]), end: textOf(fields[7])}
+		r := relationship{number: numberOf(fields[0]), startNumber: numberOf(fields[1]), endNumber: numberOf(fields[2]), deleted: fields[4] == nil, kind: textOf(fields[3]), id: textOf(fields[5]), start: textOf(fields[6]), end: textOf(fields[7])}
 		r.properties, _ = fields[4].(map[string]any)
 		return r, nil
 	case structure.Tag == tagPath && len(fields) == 3:
@@ -70,7 +73,7 @@ func numberOf(value any) int64 {
 }
 
 func nodeOf(fields []any) node {
-	n := node{number: numberOf(fields[0]), id: textOf(fields[3])}
+	n := node{number: numberOf(fields[0]), id: textOf(fields[3]), deleted: fields[2] == nil}
 	n.labels, _ = fields[1].([]any)
 	n.properties, _ = fields[2].(map[string]any)
 	return n
@@ -109,9 +112,10 @@ func pathOf(fields []any) (path, error) {
 			return nil, wrong
 		}
 		next := nodeOf(n)
-		between := relationship{number: numberOf(r[0]), kind: textOf(r[1]), id: textOf(r[3]), start: current.id, end: next.id}
+		between := relationship{number: numberOf(r[0]), startNumber: current.number, endNumber: next.number, deleted: r[2] == nil, kind: textOf(r[1]), id: textOf(r[3]), start: current.id, end: next.id}
 		if number < 0 {
 			between.start, between.end = next.id, current.id
+			between.startNumber, between.endNumber = next.number, current.number
 		}
 		between.properties, _ = r[2].(map[string]any)
 		elements = append(elements, between, next)
