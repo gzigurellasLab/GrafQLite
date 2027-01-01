@@ -700,7 +700,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 		if !q.Explain {
 			return nil, fmt.Errorf("cypher: only a database can run a schema command")
 		}
-		return &Result{Plan: explainSchemaCommand(command, version)}, nil
+		return &Result{Plan: SchemaCommandPlan(command, version)}, nil
 	}
 	if q.Explain {
 		planned := optimizeQuery(g, q, p)

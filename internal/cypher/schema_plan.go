@@ -10,8 +10,8 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
-// explainSchemaCommand describes a schema command that EXPLAIN does not run.
-func explainSchemaCommand(c *SchemaCommand, version string) map[string]any {
+// SchemaCommandPlan describes a schema command for EXPLAIN and PROFILE.
+func SchemaCommandPlan(c *SchemaCommand, version string) map[string]any {
 	what, operator := "INDEX", "Index"
 	if c.Constraint {
 		what, operator = "CONSTRAINT", "Constraint"
