@@ -121,6 +121,13 @@ It can have the same address. Enable it, and then remove the old one with the
 commands above, which also work for a server that is away. Both have the same
 address, so use the names.
 
+To restart all servers, for example for a new version, stop one after the other
+with Ctrl+C or SIGTERM, and wait until `SHOW DATABASES` shows its copies online
+again before you stop the next one. A server that stops like this first lets its
+[transactions end](serving.md#stop-the-server), and then hands the writes of its
+databases over to other servers. After a crash, the others need some seconds to
+notice that the writer is gone.
+
 ## Encrypt the connections
 
 Each server needs a private key and a certificate for its host name, and the
