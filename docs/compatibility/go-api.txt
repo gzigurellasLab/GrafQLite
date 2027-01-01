@@ -1,0 +1,178 @@
+func (c *ProcedureCall) Context() context.Context
+func (c *ProcedureCall) Query(query string, params Params) (Result, error)
+func (c Changes) Any() bool
+func (c UserFunctionContext) IsBoosted() bool
+func (c UserFunctionContext) Properties(entity any) (map[string]any, error)
+func (c UserFunctionContext) Property(entity any, property string) (any, bool, error)
+func (d *DB) Backup(destination string) error
+func (d *DB) BackupArchive(destination string) error
+func (d *DB) Begin(ctx context.Context) (*Tx, error)
+func (d *DB) ChangeCaptureMode() string
+func (d *DB) CheckIntegrity() error
+func (d *DB) Close() error
+func (d *DB) MigrateSchema(migrations []SchemaMigration) error
+func (d *DB) Query(query string) (Result, error)
+func (d *DB) QueryContext(ctx context.Context, query string, params Params) (Result, error)
+func (d *DB) QueryParams(query string, params Params) (Result, error)
+func (d *DB) SchemaVersion() (uint64, error)
+func (d *DB) SetChangeCaptureMode(mode string) error
+func (d *DB) Stats() Stats
+func (d *DB) Transaction(ctx context.Context, work func(*Tx) error) error
+func (d Date) MarshalText() ([]byte, error)
+func (d Date) String() string
+func (d Duration) MarshalText() ([]byte, error)
+func (d Duration) String() string
+func (e *Error) Error() string
+func (e *Error) Retryable() bool
+func (e *Error) Unwrap() error
+func (p Path) MarshalJSON() ([]byte, error)
+func (p Point) MarshalText() ([]byte, error)
+func (p Point) String() string
+func (r Result) Notifications() []Notification
+func (t LocalDateTime) MarshalText() ([]byte, error)
+func (t LocalDateTime) String() string
+func (t LocalTime) MarshalText() ([]byte, error)
+func (t LocalTime) String() string
+func (t Time) MarshalText() ([]byte, error)
+func (t Time) String() string
+func (tx *Tx) Commit() error
+func (tx *Tx) Query(query string) (Result, error)
+func (tx *Tx) QueryParams(query string, params Params) (Result, error)
+func (tx *Tx) Rollback() error
+func Convert(source, destination string) error
+func DateOf(year int, month time.Month, day int) Date
+func Open(path string) (*DB, error)
+func RegisterContextualUserFunction(function UserFunction, implementation func(UserFunctionContext, []any) (any, error)) error
+func RegisterProcedure(procedure Procedure, implementation func(call *ProcedureCall, args []any) ([][]any, error)) error
+func RegisterUserAggregateFunction(function UserAggregateFunction) error
+func RegisterUserFunction(function UserFunction, implementation func([]any) (any, error)) error
+func RestoreArchive(source, destination string) error
+func RestoreSingleFile(source, destination string) error
+func UnregisterProcedure(name string) bool
+func UnregisterUserAggregateFunction(name string) bool
+func UnregisterUserFunction(name string) bool
+type Changes struct
+type Changes struct, ConstraintsAdded int64
+type Changes struct, ConstraintsRemoved int64
+type Changes struct, IndexesAdded int64
+type Changes struct, IndexesRemoved int64
+type Changes struct, LabelsAdded int64
+type Changes struct, LabelsRemoved int64
+type Changes struct, NodesCreated int64
+type Changes struct, NodesDeleted int64
+type Changes struct, PropertiesSet int64
+type Changes struct, RelationshipsCreated int64
+type Changes struct, RelationshipsDeleted int64
+type DB struct
+type Date time.Time
+type Duration struct
+type Duration struct, Days int64
+type Duration struct, Months int64
+type Duration struct, Nanos int
+type Duration struct, Seconds int64
+type Error struct
+type Error struct, Causes []Status
+type Error struct, Code string
+type Error struct, Column int
+type Error struct, GQLStatus string
+type Error struct, Line int
+type Error struct, Message string
+type LocalDateTime time.Time
+type LocalTime time.Time
+type Node struct
+type Node struct, ID uint64 `json:"id"`
+type Node struct, Labels []string `json:"labels"`
+type Node struct, Properties map[string]any `json:"properties"`
+type Notification struct
+type Notification struct, Category string
+type Notification struct, Code string
+type Notification struct, Column int
+type Notification struct, Description string
+type Notification struct, GQLStatus string
+type Notification struct, Line int
+type Notification struct, Severity string
+type Notification struct, Title string
+type Params map[string]any
+type Path struct
+type Path struct, Nodes []Node
+type Path struct, Relationships []Relationship
+type Plan struct
+type Plan struct, Arguments map[string]any
+type Plan struct, Children []*Plan
+type Plan struct, DBHits int64
+type Plan struct, Details string
+type Plan struct, EstimatedRows float64
+type Plan struct, Identifiers []string
+type Plan struct, Operator string
+type Plan struct, Profiled bool
+type Plan struct, Rows int64
+type Plan struct, Time time.Duration
+type Point struct
+type Point struct, Coordinates []float64
+type Point struct, SRID int
+type Procedure struct
+type Procedure struct, Arguments []ProcedureArgument
+type Procedure struct, Description string
+type Procedure struct, Name string
+type Procedure struct, Results []ProcedureResult
+type Procedure struct, Writes bool
+type ProcedureArgument struct
+type ProcedureArgument struct, Default any
+type ProcedureArgument struct, Name string
+type ProcedureArgument struct, Optional bool
+type ProcedureArgument struct, Type string
+type ProcedureCall struct
+type ProcedureResult struct
+type ProcedureResult struct, Name string
+type ProcedureResult struct, Type string
+type Relationship struct
+type Relationship struct, EndID uint64 `json:"end"`
+type Relationship struct, ID uint64 `json:"id"`
+type Relationship struct, Properties map[string]any `json:"properties"`
+type Relationship struct, StartID uint64 `json:"start"`
+type Relationship struct, Type string `json:"type"`
+type Result struct
+type Result struct, Changes Changes
+type Result struct, Columns []string
+type Result struct, Plan *Plan
+type Result struct, Rows [][]any
+type SchemaMigration struct
+type SchemaMigration struct, Name string
+type SchemaMigration struct, Statements []string
+type SchemaMigration struct, Version uint64
+type Stats struct
+type Stats struct, Labels []string
+type Stats struct, Nodes int
+type Stats struct, Relationships int
+type Stats struct, Types []string
+type Status struct
+type Status struct, Code string
+type Status struct, Description string
+type Time time.Time
+type Tx struct
+type UserAggregateFunction struct
+type UserAggregateFunction struct, Description string
+type UserAggregateFunction struct, Initialize func() any
+type UserAggregateFunction struct, MaxArgs int
+type UserAggregateFunction struct, MinArgs int
+type UserAggregateFunction struct, Name string
+type UserAggregateFunction struct, Result func(state any) (any, error)
+type UserAggregateFunction struct, ReturnDescription string
+type UserAggregateFunction struct, RolesBoostedExecution []string
+type UserAggregateFunction struct, RolesExecution []string
+type UserAggregateFunction struct, Signature string
+type UserAggregateFunction struct, Step func(state any, args []any) (any, error)
+type UserFunction struct
+type UserFunction struct, Description string
+type UserFunction struct, MaxArgs int
+type UserFunction struct, MinArgs int
+type UserFunction struct, Name string
+type UserFunction struct, ReturnDescription string
+type UserFunction struct, RolesBoostedExecution []string
+type UserFunction struct, RolesExecution []string
+type UserFunction struct, Signature string
+type UserFunctionContext struct
+type UserFunctionEntity = cypher.UserFunctionEntity
+type Vector struct
+type Vector struct, Coordinates []float64 `json:"coordinates"`
+type Vector struct, Type string `json:"type"`
