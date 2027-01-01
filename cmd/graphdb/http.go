@@ -21,10 +21,17 @@ import (
 // the Query API, and questions about the cluster. It returns the servers that
 // it has started.
 func (o *serveOptions) serveHTTP(srv *boltserver.Server, bolt net.Addr, clustered bool) ([]*http.Server, error) {
+	origin, originGiven := cypher.SettingAtStartup(cypher.AllowOriginSetting)
+	aboutCluster := clustered && cypher.SettingHas(cypher.HTTPModulesSetting, cypher.ClusterModule)
 	handler := http.Handler(queryapi.New(queryapi.Config{
-		Connect: srv.Connect, Idle: time.Minute, BoltAddress: boltAddress(bolt), InCluster: clustered,
+		Connect: srv.Connect, Idle: cypher.QueryAPIIdleTimeout(), BoltAddress: boltAddress(bolt), InCluster: aboutCluster,
+		AllowOrigin: origin, WithoutStatements: !cypher.SettingHas(cypher.HTTPModulesSetting, cypher.QueryAPIModule),
+		Forwarding: queryapi.Forwarding{
+			Enabled: isTrue(cypher.ForwardedSetting), PrivateHosts: isTrue(cypher.ForwardedPrivateSetting),
+			Hosts: cypher.SettingList(cypher.ForwardedHostsSetting), Proxies: cypher.SettingList(cypher.ForwardedProxiesSetting),
+		},
 	}))
-	if clustered {
+	if aboutCluster {
 		mux := http.NewServeMux()
 		mux.Handle("/", handler)
 		mux.Handle("/dbms/cluster/", srv.ClusterStatusHandler())
@@ -32,7 +39,13 @@ func (o *serveOptions) serveHTTP(srv *boltserver.Server, bolt net.Addr, clustere
 		handler = mux
 	}
 	if len(o.users()) == 0 {
-		handler = webserver.RefuseOtherSites("a server without users", handler, queryapi.Forbid)
+		origins := http.NewCrossOriginProtection()
+		if originGiven && origin != "*" {
+			if err := origins.AddTrustedOrigin(origin); err != nil {
+				return nil, fmt.Errorf("%s: %w", cypher.AllowOriginSetting, err)
+			}
+		}
+		handler = webserver.RefuseOtherSites("a server without users", handler, origins, queryapi.Forbid)
 	}
 	var servers []*http.Server
 	_, asked := cypher.SettingAtStartup(cypher.HTTPSetting)
@@ -91,7 +104,14 @@ func (o *serveOptions) listenHTTP(scheme string, handler http.Handler, encryptio
 		fmt.Fprintf(os.Stderr, "gql: no HTTP at %s, which another program may use (see the setting %s): %v\n", where, setting, err)
 		return nil, nil
 	}
-	server := &http.Server{Handler: handler, TLSConfig: encryption, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+	if header, _ := cypher.SettingAtStartup(cypher.StrictTransportSetting); encryption != nil && header != "" {
+		handler = strictTransport(header, handler)
+	}
+	versions := new(http.Protocols)
+	versions.SetHTTP1(cypher.SettingHas(cypher.HTTPTransportsSetting, cypher.HTTP1))
+	versions.SetHTTP2(cypher.SettingHas(cypher.HTTPTransportsSetting, cypher.HTTP2))
+	versions.SetUnencryptedHTTP2(versions.HTTP2())
+	server := &http.Server{Handler: handler, TLSConfig: encryption, Protocols: versions, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 	fmt.Printf("Query API listening on %s://%s\n", scheme, listener.Addr())
 	go func() {
 		serve := server.Serve
@@ -103,6 +123,14 @@ func (o *serveOptions) listenHTTP(scheme string, handler http.Handler, encryptio
 		}
 	}()
 	return server, nil
+}
+
+// strictTransport tells browsers not to use HTTP for this server.
+func strictTransport(header string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", header)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // boltAddress returns where the settings say that drivers reach the server. The

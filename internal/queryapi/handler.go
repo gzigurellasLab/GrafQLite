@@ -4,6 +4,7 @@
 package queryapi
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -36,6 +37,10 @@ type Config struct {
 	// the one that the client has used.
 	BoltAddress string
 	InCluster   bool
+	Forwarding  Forwarding
+	AllowOrigin string // the web site whose pages can use the answers, or * if empty
+	// WithoutStatements leaves only the addresses of the server.
+	WithoutStatements bool
 }
 
 type api struct {
@@ -48,10 +53,12 @@ type api struct {
 func New(config Config) http.Handler {
 	a := &api{Config: config, mux: http.NewServeMux(), open: transactions{idle: config.Idle, byID: map[string]*transaction{}}}
 	a.mux.HandleFunc("/{$}", a.discover)
-	a.handle("/db/{database}/query/v2", operations{"POST": a.query})
-	a.handle("/db/{database}/query/v2/tx", operations{"POST": a.begin})
-	a.handle("/db/{database}/query/v2/tx/{id}", operations{"POST": a.continueTransaction, "DELETE": a.rollBack})
-	a.handle("/db/{database}/query/v2/tx/{id}/commit", operations{"POST": a.commit})
+	if !config.WithoutStatements {
+		a.handle("/db/{database}/query/v2", operations{"POST": a.query})
+		a.handle("/db/{database}/query/v2/tx", operations{"POST": a.begin})
+		a.handle("/db/{database}/query/v2/tx/{id}", operations{"POST": a.continueTransaction, "DELETE": a.rollBack})
+		a.handle("/db/{database}/query/v2/tx/{id}/commit", operations{"POST": a.commit})
+	}
 	return a
 }
 
@@ -102,15 +109,19 @@ func (a *api) handle(path string, methods operations) {
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Origin", cmp.Or(a.AllowOrigin, "*"))
 	if _, known := a.mux.Handler(r); known != "" {
 		a.mux.ServeHTTP(w, r)
 		return
 	}
-	if session := a.login(w, r); session != nil {
+	if !a.WithoutStatements {
+		session := a.login(w, r)
+		if session == nil {
+			return
+		}
 		session.close()
-		refuse(w, http.StatusNotFound)
 	}
+	refuse(w, http.StatusNotFound)
 }
 
 // answerPreflight tells a browser what the pages of other sites may do. They

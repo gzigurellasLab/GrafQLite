@@ -101,6 +101,18 @@ transactions over several requests, JSON with types, and results line by line.
 - A server without users refuses the requests that other web sites make in your
   browser, as the [web editor](#web-editor) does.
 
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `server.queryapi.transaction_idle_timeout` | `1m` | how long a transaction of the Query API can be without requests before it ends |
+| `server.http_enabled_modules` | `TRANSACTIONAL_ENDPOINTS,UNMANAGED_EXTENSIONS,BROWSER,ENTERPRISE_MANAGEMENT_ENDPOINTS,QUERY_API_ENDPOINTS` | what the server answers over HTTP. QUERY_API_ENDPOINTS is the Query API, and ENTERPRISE_MANAGEMENT_ENDPOINTS the questions about a cluster. The others have no effect |
+| `server.http_enabled_transports` | `HTTP1_1,HTTP2` | the versions of HTTP that the server takes |
+| `dbms.security.http_access_control_allow_origin` | `*` | which web site may use the answers in a browser. A server without users accepts only requests of the site that this names, and not those of all sites |
+| `dbms.security.http_strict_transport_security` |  | the header Strict-Transport-Security of answers over HTTPS, which tells browsers not to use HTTP. It is not sent without a value |
+| `server.http.x_forward.enabled` | `true` | whether the addresses that the server returns are those of a proxy that sends X-Forwarded-Host and X-Forwarded-Proto |
+| `server.http.x_forward.allow_hosts` |  | the hosts that X-Forwarded-Host can name, separated by commas. Without a value, all |
+| `server.http.x_forward.allow_proxies` |  | the IP addresses of the proxies that can send these headers. Without a value, all |
+| `server.http.x_forward.private_ips_enabled` | `false` | whether X-Forwarded-Host can name a private address |
+
 ## Network access and security
 
 Non-loopback Bolt binds require authentication:

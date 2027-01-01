@@ -100,10 +100,8 @@ dbms.netty.ssl.provider
 dbms.routing.driver.logging.level
 dbms.security.auth_cache_max_capacity
 dbms.security.auth_cache_use_ttl
-dbms.security.http_access_control_allow_origin
 dbms.security.http_auth_allowlist
 dbms.security.http_static_content_security_policy_header
-dbms.security.http_strict_transport_security
 dbms.security.key.name
 dbms.security.keystore.password
 dbms.security.keystore.path
@@ -163,12 +161,6 @@ server.fleet_discovery.broadcast_interval_jitter
 server.fleet_discovery.enabled
 server.fleet_discovery.port
 server.http.transaction_idle_timeout
-server.http.x_forward.allow_hosts
-server.http.x_forward.allow_proxies
-server.http.x_forward.enabled
-server.http.x_forward.private_ips_enabled
-server.http_enabled_modules
-server.http_enabled_transports
 server.jvm.additional
 server.logs.config
 server.logs.debug.enabled
@@ -190,7 +182,6 @@ server.memory.query_cache.shared_cache_num_entries
 server.memory.query_cache.sharing_enabled
 server.metrics.jmx.enabled
 server.panic.shutdown_on_panic
-server.queryapi.transaction_idle_timeout
 server.split_archive.part_size
 server.threads.worker_count
 server.unmanaged_extension_classes
