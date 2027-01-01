@@ -447,7 +447,11 @@ func (s *Server) showAuthRulePrivileges(names []string, commands, revoke, includ
 				if strings.EqualFold(privilege.Effect, "DENY") {
 					access = "DENIED"
 				}
-				row := []any{access, privilegeDisplayAction(privilege.Action), strings.ToLower(privilege.Scope), privilege.Graph, privilegeDisplaySegment(privilege), role, privilege.Immutable, name}
+				graph := privilege.Graph
+				if privilege.Scope == "DBMS" || privilege.Scope == "FILE" {
+					graph = "*"
+				}
+				row := []any{access, privilegeDisplayAction(privilege.Action), privilegeResource(privilege), graph, privilegeDisplaySegment(privilege), role, privilege.Immutable, name}
 				result.Rows = append(result.Rows, row)
 				result.RawRows = append(result.RawRows, row)
 			}

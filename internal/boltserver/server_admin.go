@@ -3268,6 +3268,21 @@ func requestsLegacyPrivilegeFields(query string) bool {
 	return regexp.MustCompile(`(?is)\b(?:scope|entityKind|elements|properties|users|effect|predicateVariable|predicate|patternProperties|pathPattern)\b`).MatchString(query)
 }
 
+func privilegeResource(privilege Privilege) string {
+	action := strings.ToUpper(privilege.Action)
+	switch {
+	case strings.HasPrefix(action, "EXECUTE PROCEDURE "), strings.HasPrefix(action, "EXECUTE USER DEFINED FUNCTION "), action == "ALL DBMS PRIVILEGES":
+		return "database"
+	case privilege.Scope != "GRAPH" || action != "MATCH" && !strings.HasPrefix(action, "READ"):
+		return strings.ToLower(privilege.Scope)
+	case privilege.PathPattern != "" || privilege.Predicate != "" || privilege.PatternProperties != "":
+		return "subgraph"
+	case len(privilege.Properties) > 0 && !slices.Equal(privilege.Properties, []string{"*"}):
+		return "property"
+	}
+	return "all_properties"
+}
+
 func neo4jPrivilegeView(source *cypher.Result, hasUser bool) *cypher.Result {
 	if source == nil {
 		return nil
@@ -3312,16 +3327,7 @@ func neo4jPrivilegeView(source *cypher.Result, hasUser bool) *cypher.Result {
 			Users: users, Effect: effect, Predicate: predicate,
 			PatternProperties: patternProperties, PathPattern: pathPattern,
 		}
-		resource := strings.ToLower(scope)
-		if scope == "GRAPH" && (strings.EqualFold(actionText, "MATCH") || strings.HasPrefix(strings.ToUpper(actionText), "READ")) {
-			resource = "all_properties"
-			if len(properties) > 0 && !(len(properties) == 1 && properties[0] == "*") {
-				resource = "property"
-			}
-			if pathPattern != "" || predicate != "" || patternProperties != "" {
-				resource = "subgraph"
-			}
-		}
+		resource := privilegeResource(privilege)
 		graphValue := any(graphName)
 		if scope == "DBMS" || scope == "FILE" || graphName == "" {
 			graphValue = "*"
@@ -3333,10 +3339,6 @@ func neo4jPrivilegeView(source *cypher.Result, hasUser bool) *cypher.Result {
 		roleName, _ := role.(string)
 		if isPublicRole(roleName) {
 			roleName = "PUBLIC"
-		}
-		upperAction := strings.ToUpper(actionText)
-		if strings.HasPrefix(upperAction, "EXECUTE PROCEDURE ") || strings.HasPrefix(upperAction, "EXECUTE USER DEFINED FUNCTION ") || upperAction == "ALL DBMS PRIVILEGES" {
-			resource = "database"
 		}
 		out := []any{access, privilegeDisplayAction(actionText), resource, graphValue, privilegeDisplaySegment(privilege), roleName, immutable}
 		if hasUser {
@@ -3450,14 +3452,8 @@ func privilegeStringList(value any) []string {
 }
 
 func privilegeRevokeCommand(role string, privilege Privilege) string {
-	command := privilegeCommand(role, privilege)
-	if privilege.Immutable {
-		command = strings.Replace(command, privilege.Effect+" IMMUTABLE ", "REVOKE IMMUTABLE "+privilege.Effect+" ", 1)
-	} else {
-		command = strings.Replace(command, privilege.Effect+" ", "REVOKE "+privilege.Effect+" ", 1)
-	}
-	command = strings.TrimSuffix(command, " TO "+role) + " FROM " + role
-	return command
+	immutable, text, target := privilegeCommandParts(role, privilege)
+	return "REVOKE " + immutable + privilege.Effect + " " + text + " FROM " + target
 }
 
 func dedupeSortedNames(names []string) []string {
@@ -3570,11 +3566,35 @@ func (s *Server) findRolePrivilege(role, command string) *Privilege {
 }
 
 func privilegeCommand(role string, privilege Privilege) string {
-	command := privilege.Effect + " "
-	if privilege.Immutable {
-		command += "IMMUTABLE "
+	immutable, text, target := privilegeCommandParts(role, privilege)
+	return privilege.Effect + " " + immutable + text + " TO " + target
+}
+
+// quotedName writes the name of a role or database as in the commands of
+// Neo4j, always in backticks.
+func quotedName(name string) string {
+	if name == "*" {
+		return name
 	}
-	command += privilege.Action
+	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+func quotedNames(list string) string {
+	names := splitPrivilegeNames(list)
+	for index, name := range names {
+		names[index] = quotedName(name)
+	}
+	return strings.Join(names, ", ")
+}
+
+func privilegeCommandParts(role string, privilege Privilege) (immutable, text, target string) {
+	if privilege.Immutable {
+		immutable = "IMMUTABLE "
+	}
+	command := strings.Replace(privilege.Action, "USER DEFINED FUNCTION", "FUNCTION", 1)
+	if command == "SET PASSWORDS" {
+		command = "SET PASSWORD"
+	}
 	if privilege.Action == "SHOW SETTING" {
 		if len(privilege.Elements) > 0 {
 			command += " " + strings.Join(privilege.Elements, ", ")
@@ -3600,12 +3620,12 @@ func privilegeCommand(role string, privilege Privilege) string {
 			if len(splitPrivilegeNames(privilege.Graph)) > 1 {
 				databaseKeyword = "DATABASES"
 			}
-			command += " ON " + databaseKeyword + " " + privilege.Graph
+			command += " ON " + databaseKeyword + " " + quotedNames(privilege.Graph)
 		}
 	case "FILE":
 		if strings.HasPrefix(strings.ToUpper(privilege.Graph), "CIDR ") {
 			_, cidr, _ := strings.Cut(privilege.Graph, " ")
-			command += " ON CIDR '" + strings.ReplaceAll(cidr, "'", "''") + "'"
+			command += " ON CIDR \"" + cidr + "\""
 		} else {
 			command += " ON ALL DATA"
 		}
@@ -3617,9 +3637,9 @@ func privilegeCommand(role string, privilege Privilege) string {
 			if len(splitPrivilegeNames(privilege.Graph)) > 1 {
 				graphKeyword = "GRAPHS"
 			}
-			command += " ON " + graphKeyword + " " + privilege.Graph
+			command += " ON " + graphKeyword + " " + quotedNames(privilege.Graph)
 		}
-		if privilege.EntityKind != "" && privilege.Predicate == "" && privilege.PatternProperties == "" && privilege.PathPattern == "" {
+		if privilege.EntityKind != "" && privilege.Action != "WRITE" && privilege.Action != "ALL GRAPH PRIVILEGES" && privilege.Predicate == "" && privilege.PatternProperties == "" && privilege.PathPattern == "" {
 			kind := map[string]string{"NODE": "NODE", "RELATIONSHIP": "RELATIONSHIP", "ELEMENT": "ELEMENT"}[privilege.EntityKind]
 			if kind != "" {
 				command += " " + kind + " " + renderPrivilegeNames(privilege.Elements)
@@ -3636,13 +3656,15 @@ func privilegeCommand(role string, privilege Privilege) string {
 			command += privilegePatternText(privilege)
 		}
 	}
-	roleTarget := renderPrivilegeNames([]string{role})
-	// Authorization-rule command projections use $role as a template variable,
-	// not as a literal role identifier. Preserve it so callers can substitute it.
-	if role == "$role" {
-		roleTarget = role
+	switch {
+	case role == "$role": // a template of the privileges of a user or an auth rule
+		target = role
+	case isPublicRole(role):
+		target = quotedName("PUBLIC")
+	default:
+		target = quotedName(role)
 	}
-	return command + " TO " + roleTarget
+	return immutable, command, target
 }
 
 func renderPrivilegeNames(names []string) string {

@@ -36,8 +36,8 @@ func roleServer(t *testing.T) (*Server, func(string) []string) {
 	}
 }
 
-const readerCommands = "[GRANT ACCESS ON DATABASE * TO reader GRANT MATCH {*} ON GRAPH * NODE * TO reader " +
-	"GRANT MATCH {*} ON GRAPH * RELATIONSHIP * TO reader GRANT SHOW CONSTRAINT ON DATABASE * TO reader GRANT SHOW INDEX ON DATABASE * TO reader]"
+const readerCommands = "[GRANT ACCESS ON DATABASE * TO `reader` GRANT MATCH {*} ON GRAPH * NODE * TO `reader` " +
+	"GRANT MATCH {*} ON GRAPH * RELATIONSHIP * TO `reader` GRANT SHOW CONSTRAINT ON DATABASE * TO `reader` GRANT SHOW INDEX ON DATABASE * TO `reader`]"
 
 func TestBuiltInRoleCanBeRecreated(t *testing.T) {
 	server, run := roleServer(t)

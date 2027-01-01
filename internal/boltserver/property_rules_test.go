@@ -22,14 +22,14 @@ func TestPropertyRuleKeepsItsParameters(t *testing.T) {
 		"CREATE (:Doc {level: 'public', title: 'a'}), (:Doc {level: 'secret', title: 'b'})",
 		"CREATE USER ann SET PASSWORD 'password' CHANGE NOT REQUIRED",
 		"CREATE ROLE r",
-		"GRANT ACCESS ON DATABASE * TO r",
+		"GRANT ACCESS ON DATABASE * TO `r`",
 		"GRANT ROLE r TO ann",
 	} {
 		runQuery(t, admin, query, nil)
 	}
-	runQuery(t, admin, "GRANT TRAVERSE ON GRAPH * FOR (n:Doc) WHERE n.level = $level TO r", map[string]any{"level": "public"})
-	runQuery(t, admin, "GRANT READ {*} ON GRAPH * FOR (n:Doc) WHERE n.level IN $levels TO r", map[string]any{"levels": []any{"public"}})
-	runQuery(t, admin, "GRANT READ {title} ON GRAPH * FOR (:Doc {level: $level}) TO r", map[string]any{"level": "public"})
+	runQuery(t, admin, "GRANT TRAVERSE ON GRAPH * FOR (n:Doc) WHERE n.level = $level TO `r`", map[string]any{"level": "public"})
+	runQuery(t, admin, "GRANT READ {*} ON GRAPH * FOR (n:Doc) WHERE n.level IN $levels TO `r`", map[string]any{"levels": []any{"public"}})
+	runQuery(t, admin, "GRANT READ {title} ON GRAPH * FOR (:Doc {level: $level}) TO `r`", map[string]any{"level": "public"})
 	all := map[string]any{"level": "secret", "levels": []any{"secret", "public"}}
 	for _, params := range []map[string]any{nil, all} {
 		records := runQuery(t, connect("ann"), "MATCH (d:Doc) RETURN collect(d.title)", params)
@@ -106,9 +106,9 @@ func TestStoredFormOfPropertyRules(t *testing.T) {
 		"READ {*} ON GRAPH * FOR (n) WHERE coll.hasAnyOf(ABAC.native.user_tags(), n.`a b`)": "coll.hasAnyOf(n.`a b`, abac.native.user_tags())",
 	} {
 		runQuery(t, driver, "CREATE OR REPLACE ROLE r", nil)
-		runQuery(t, driver, "CYPHER 25 GRANT "+rule+" TO r", params)
+		runQuery(t, driver, "CYPHER 25 GRANT "+rule+" TO `r`", params)
 		command := runQuery(t, driver, "SHOW ROLE r PRIVILEGES AS COMMANDS", nil)[0].Values[0].(string)
-		if _, got, _ := strings.Cut(command, " WHERE "); got != want+" TO r" {
+		if _, got, _ := strings.Cut(command, " WHERE "); got != want+" TO `r`" {
 			t.Errorf("%s: %s", rule, command)
 		}
 		runQuery(t, driver, "CYPHER 25 REVOKE GRANT "+rule+" FROM r", params)
@@ -116,12 +116,12 @@ func TestStoredFormOfPropertyRules(t *testing.T) {
 			t.Errorf("%s: not revoked", rule)
 		}
 	}
-	runQuery(t, driver, "GRANT READ {*} ON GRAPH * FOR (n) WHERE n.created > date() TO r", nil)
+	runQuery(t, driver, "GRANT READ {*} ON GRAPH * FOR (n) WHERE n.created > date() TO `r`", nil)
 	command := runQuery(t, driver, "SHOW ROLE r PRIVILEGES AS COMMANDS", nil)[0].Values[0].(string)
-	if !regexp.MustCompile(`n\.created > date\('\d{4}-\d\d-\d\d'\) TO r$`).MatchString(command) {
+	if !regexp.MustCompile(`n\.created > date\('\d{4}-\d\d-\d\d'\) TO .r.$`).MatchString(command) {
 		t.Errorf("the date is not stored: %s", command)
 	}
-	runForError(t, driver, "", "GRANT READ {*} ON GRAPH * FOR (n) WHERE n.level = $missing TO r")
+	runForError(t, driver, "", "GRANT READ {*} ON GRAPH * FOR (n) WHERE n.level = $missing TO `r`")
 }
 
 // Earlier versions stored the parameter itself.

@@ -5900,7 +5900,7 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 			t.Fatalf("viewer ran comment-prefixed %q without SHOW DATABASE privilege", query)
 		}
 	}
-	grantShowDatabase, err := adminSession.Run("GRANT SHOW DATABASE ON DBMS TO viewer", nil)
+	grantShowDatabase, err := adminSession.Run("GRANT SHOW DATABASE ON DBMS TO `viewer`", nil)
 	if err != nil {
 		t.Fatalf("grant SHOW DATABASE: %v", err)
 	}
@@ -5917,7 +5917,7 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 			t.Fatalf("comment-prefixed %q returned %d rows, err=%v; want neo4j and system", query, len(rows), consumeErr)
 		}
 	}
-	denyShowDatabase, err := adminSession.Run("DENY SHOW DATABASE ON DBMS TO viewer", nil)
+	denyShowDatabase, err := adminSession.Run("DENY SHOW DATABASE ON DBMS TO `viewer`", nil)
 	if err != nil {
 		t.Fatalf("deny SHOW DATABASE: %v", err)
 	}
@@ -5943,7 +5943,7 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 	if unauthorizedConfigErr == nil {
 		t.Fatal("viewer changed a DBMS setting without EXECUTE ADMIN PROCEDURES")
 	}
-	grant, err := adminSession.Run("GRANT SHOW SETTING db.checkpoint ON DBMS TO viewer", nil)
+	grant, err := adminSession.Run("GRANT SHOW SETTING db.checkpoint ON DBMS TO `viewer`", nil)
 	if err != nil {
 		t.Fatalf("grant SHOW SETTING: %v", err)
 	}
@@ -5960,7 +5960,7 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 	}
 	foundSettingGrant := false
 	for _, row := range privilegeRows {
-		if command, ok := row.Values[0].(string); ok && command == "GRANT SHOW SETTING db.checkpoint ON DBMS TO viewer" {
+		if command, ok := row.Values[0].(string); ok && command == "GRANT SHOW SETTING db.checkpoint ON DBMS TO `viewer`" {
 			foundSettingGrant = true
 			break
 		}
@@ -5992,7 +5992,7 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 	if _, err := viewerSession.Run(validationQuery, nil); err == nil {
 		t.Fatal("SHOW SETTINGS validation bypassed EXECUTE ADMIN PROCEDURES authorization")
 	}
-	grantConfigValidation, err := adminSession.Run("GRANT EXECUTE ADMIN PROCEDURES ON DBMS TO viewer", nil)
+	grantConfigValidation, err := adminSession.Run("GRANT EXECUTE ADMIN PROCEDURES ON DBMS TO `viewer`", nil)
 	if err != nil {
 		t.Fatalf("grant config-validation procedure: %v", err)
 	}
@@ -6053,14 +6053,14 @@ func TestBoltShowSettingsAuthorizationAndPipeline(t *testing.T) {
 	if err != nil || len(shownBatchStrategy) != 1 || !reflect.DeepEqual(shownBatchStrategy[0].Values, []any{batchStrategySetting, "AUTO", true, true}) {
 		t.Fatalf("configured batch strategy over Bolt = %#v, err=%v", shownBatchStrategy, err)
 	}
-	grantAll, err := adminSession.Run("GRANT SHOW SETTING * ON DBMS TO viewer", nil)
+	grantAll, err := adminSession.Run("GRANT SHOW SETTING * ON DBMS TO `viewer`", nil)
 	if err != nil {
 		t.Fatalf("grant all SHOW SETTINGS: %v", err)
 	}
 	if _, err := grantAll.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	denyOne, err := adminSession.Run("DENY SHOW SETTING db.checkpoint ON DBMS TO viewer", nil)
+	denyOne, err := adminSession.Run("DENY SHOW SETTING db.checkpoint ON DBMS TO `viewer`", nil)
 	if err != nil {
 		t.Fatalf("deny one SHOW SETTING: %v", err)
 	}
@@ -6125,15 +6125,15 @@ func TestBoltShowUsersAsCommandsCredentialsPrivilegeAndReplay(t *testing.T) {
 	if _, err := viewer.Run("SHOW USERS AS COMMANDS", nil); err == nil {
 		t.Fatal("SHOW USERS AS COMMANDS succeeded without SHOW USER and SHOW USER CREDENTIALS")
 	}
-	run(admin, "GRANT SHOW USER ON DBMS TO viewer")
+	run(admin, "GRANT SHOW USER ON DBMS TO `viewer`")
 	if _, err := viewer.Run("SHOW USERS AS COMMANDS", nil); err == nil {
 		t.Fatal("SHOW USER alone authorized encrypted credential export")
 	}
-	run(admin, "GRANT SHOW USER CREDENTIAL ON DBMS TO viewer")
+	run(admin, "GRANT SHOW USER CREDENTIAL ON DBMS TO `viewer`")
 	privileges := run(admin, "SHOW ROLE viewer PRIVILEGES AS COMMANDS YIELD command RETURN command")
 	foundCanonicalCredentialGrant := false
 	for _, row := range privileges {
-		if row.Values[0] == "GRANT SHOW USER CREDENTIALS ON DBMS TO viewer" {
+		if row.Values[0] == "GRANT SHOW USER CREDENTIALS ON DBMS TO `viewer`" {
 			foundCanonicalCredentialGrant = true
 		}
 	}
@@ -6148,7 +6148,7 @@ func TestBoltShowUsersAsCommandsCredentialsPrivilegeAndReplay(t *testing.T) {
 	if !strings.Contains(command, "SET ENCRYPTED PASSWORD 'gql2,") || !strings.Contains(command, "SET STATUS SUSPENDED") || strings.Contains(command, "SET TAGS") {
 		t.Fatalf("Bolt command export omitted local account state: %q", command)
 	}
-	run(admin, "GRANT SHOW USER METADATA ON DBMS TO viewer")
+	run(admin, "GRANT SHOW USER METADATA ON DBMS TO `viewer`")
 	rows = run(viewer, "SHOW USERS AS COMMANDS YIELD user, command WHERE user = 'alice' RETURN command")
 	command, _ = rows[0].Values[0].(string)
 	if !strings.Contains(command, "SET TAGS ['ops']") {
@@ -6195,9 +6195,9 @@ func TestBoltUnfilteredPatternPrivilegeSelectors(t *testing.T) {
 	defer session.Close()
 	for _, statement := range []string{
 		"CREATE ROLE pattern_reader",
-		"GRANT MATCH ON GRAPH neo4j FOR (n:Person) TO pattern_reader",
-		"GRANT TRAVERSE ON GRAPH neo4j FOR ()-[r:KNOWS]-() TO pattern_reader",
-		"GRANT MATCH ON HOME GRAPH FOR (n:Person) TO pattern_reader",
+		"GRANT MATCH ON GRAPH `neo4j` FOR (n:Person) TO `pattern_reader`",
+		"GRANT TRAVERSE ON GRAPH `neo4j` FOR ()-[r:KNOWS]-() TO `pattern_reader`",
+		"GRANT MATCH ON HOME GRAPH FOR (n:Person) TO `pattern_reader`",
 	} {
 		result, err := session.Run(statement, nil)
 		if err != nil {
@@ -6213,9 +6213,9 @@ func TestBoltUnfilteredPatternPrivilegeSelectors(t *testing.T) {
 	}
 	rows, err := result.Collect()
 	want := [][]any{
-		{"GRANT MATCH ON GRAPH neo4j NODE Person TO pattern_reader"},
-		{"GRANT MATCH ON HOME GRAPH NODE Person TO pattern_reader"},
-		{"GRANT TRAVERSE ON GRAPH neo4j RELATIONSHIP KNOWS TO pattern_reader"},
+		{"GRANT MATCH ON GRAPH `neo4j` NODE Person TO `pattern_reader`"},
+		{"GRANT MATCH ON HOME GRAPH NODE Person TO `pattern_reader`"},
+		{"GRANT TRAVERSE ON GRAPH `neo4j` RELATIONSHIP KNOWS TO `pattern_reader`"},
 	}
 	if err != nil || len(rows) != len(want) {
 		t.Fatalf("Bolt SHOW ROLE rows=%#v err=%v", rows, err)
@@ -9853,10 +9853,10 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPublicCommands := map[string]bool{
-		"GRANT ACCESS ON HOME DATABASE TO public":                 false,
-		"GRANT EXECUTE PROCEDURE * ON DBMS TO public":             false,
-		"GRANT EXECUTE USER DEFINED FUNCTION * ON DBMS TO public": false,
-		"GRANT LOAD ON ALL DATA TO public":                        false,
+		"GRANT ACCESS ON HOME DATABASE TO `PUBLIC`":     false,
+		"GRANT EXECUTE PROCEDURE * ON DBMS TO `PUBLIC`": false,
+		"GRANT EXECUTE FUNCTION * ON DBMS TO `PUBLIC`":  false,
+		"GRANT LOAD ON ALL DATA TO `PUBLIC`":            false,
 	}
 	for _, record := range publicCommands {
 		command, _ := record.Values[0].(string)
@@ -9891,7 +9891,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 			t.Errorf("PUBLIC privilege missing from user privilege view: %q in %#v", command, effectiveCommands)
 		}
 	}
-	revokePublic, err := admin.Run("REVOKE GRANT LOAD ON ALL DATA FROM PUBLIC", nil)
+	revokePublic, err := admin.Run("REVOKE GRANT LOAD ON ALL DATA FROM `PUBLIC`", nil)
 	if err != nil {
 		t.Fatalf("revoke PUBLIC LOAD grant: %v", err)
 	}
@@ -9899,7 +9899,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLoad(fileSession, csvPath, true)
-	grantAll, err := admin.Run("GRANT LOAD ON ALL DATA TO file_loader", nil)
+	grantAll, err := admin.Run("GRANT LOAD ON ALL DATA TO `file_loader`", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -9907,7 +9907,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLoad(fileSession, csvPath, false)
-	denyAll, err := admin.Run("DENY LOAD ON ALL DATA TO file_loader", nil)
+	denyAll, err := admin.Run("DENY LOAD ON ALL DATA TO `file_loader`", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -9921,7 +9921,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 	cidrSession := cidrDriver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer cidrSession.Close()
 	assertLoad(cidrSession, file.URL, true)
-	grantCIDR, err := admin.Run("GRANT LOAD ON CIDR '127.0.0.1/32' TO cidr_loader", nil)
+	grantCIDR, err := admin.Run("GRANT LOAD ON CIDR \"127.0.0.1/32\" TO `cidr_loader`", nil)
 	if err != nil {
 		t.Fatalf("grant CIDR LOAD privilege: %v", err)
 	}
@@ -9936,12 +9936,12 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(privilegeRecords) != 1 || privilegeRecords[0].Values[0] != "GRANT LOAD ON CIDR '127.0.0.1/32' TO cidr_loader" {
+	if len(privilegeRecords) != 1 || privilegeRecords[0].Values[0] != "GRANT LOAD ON CIDR \"127.0.0.1/32\" TO `cidr_loader`" {
 		t.Fatalf("unexpected rendered CIDR privilege: %#v", privilegeRecords)
 	}
 	assertLoad(cidrSession, file.URL, false)
 	assertLoad(cidrSession, "http://192.0.2.1/not-fetched.csv", true)
-	denyCIDR, err := admin.Run("DENY LOAD ON CIDR '127.0.0.1/32' TO cidr_loader", nil)
+	denyCIDR, err := admin.Run("DENY LOAD ON CIDR '127.0.0.1/32' TO `cidr_loader`", nil)
 	if err != nil {
 		t.Fatalf("deny CIDR LOAD privilege: %v", err)
 	}
@@ -9949,7 +9949,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLoad(cidrSession, file.URL, true)
-	revokeDeny, err := admin.Run("REVOKE DENY LOAD ON CIDR '127.0.0.1/32' FROM cidr_loader", nil)
+	revokeDeny, err := admin.Run("REVOKE DENY LOAD ON CIDR '127.0.0.1/32' FROM `cidr_loader`", nil)
 	if err != nil {
 		t.Fatalf("revoke CIDR LOAD deny: %v", err)
 	}
@@ -9957,7 +9957,7 @@ func TestLoadCSVPrivilegesEnforceAllDataAndCIDROverBolt(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLoad(cidrSession, file.URL, false)
-	revokeGrant, err := admin.Run("REVOKE GRANT LOAD ON CIDR '127.0.0.1/32' FROM cidr_loader", nil)
+	revokeGrant, err := admin.Run("REVOKE GRANT LOAD ON CIDR '127.0.0.1/32' FROM `cidr_loader`", nil)
 	if err != nil {
 		t.Fatalf("revoke CIDR LOAD grant: %v", err)
 	}
@@ -11092,8 +11092,8 @@ func TestBoltPluralTransactionPrivilegeActionAliases(t *testing.T) {
 	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "neo4j"})
 	defer session.Close()
 	for _, grant := range []string{
-		"GRANT SHOW TRANSACTIONS (alice) ON DATABASE neo4j TO reader",
-		"GRANT TERMINATE TRANSACTIONS (alice) ON DATABASE neo4j TO reader",
+		"GRANT SHOW TRANSACTIONS (alice) ON DATABASE `neo4j` TO `reader`",
+		"GRANT TERMINATE TRANSACTIONS (alice) ON DATABASE `neo4j` TO `reader`",
 	} {
 		result, err := session.Run(grant, nil)
 		if err != nil {
@@ -11118,8 +11118,8 @@ func TestBoltPluralTransactionPrivilegeActionAliases(t *testing.T) {
 		}
 	}
 	for _, test := range []struct{ want string }{
-		{"GRANT SHOW TRANSACTION (alice) ON DATABASE neo4j TO reader"},
-		{"GRANT TERMINATE TRANSACTION (alice) ON DATABASE neo4j TO reader"},
+		{"GRANT SHOW TRANSACTION (alice) ON DATABASE `neo4j` TO `reader`"},
+		{"GRANT TERMINATE TRANSACTION (alice) ON DATABASE `neo4j` TO `reader`"},
 	} {
 		if !commands[test.want] {
 			t.Errorf("SHOW ROLE omitted canonical command %q; got %v", test.want, commands)
