@@ -2292,7 +2292,7 @@ func privilegeStringList(value any) []string {
 
 func privilegeRevokeCommand(role string, privilege Privilege) string {
 	immutable, text, target := privilegeCommandParts(role, privilege)
-	return "REVOKE " + immutable + privilege.Effect + " " + text + " FROM " + target
+	return "REVOKE " + strings.TrimLeft(immutable+privilege.Effect+" ", " ") + text + " FROM " + target
 }
 
 func dedupeSortedNames(names []string) []string {

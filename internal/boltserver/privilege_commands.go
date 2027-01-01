@@ -1,6 +1,7 @@
 package boltserver
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 var (
@@ -50,6 +52,23 @@ func (s *Server) privilegeOf(command *cypher.PrivilegeCommand, params cypher.Par
 	return privilege, err
 }
 
+var errWildcardParameter = argumentError("Parameterized database and graph names do not support wildcards.")
+
+// missingDatabase returns the name of the database or graph of a single
+// privilege if there is none.
+func (s *Server) missingDatabase(privilege Privilege) string {
+	if privilege.Scope != "GRAPH" && privilege.Scope != "DATABASE" || privilege.Graph == "HOME" {
+		return ""
+	}
+	for _, name := range splitPrivilegeNames(privilege.Graph) {
+		exists := strings.ContainsAny(name, "*?") || strings.EqualFold(name, cypher.DefaultDatabaseName) || strings.EqualFold(name, "system")
+		if !exists && (s.manager == nil || !s.manager.Exists(name)) {
+			return name
+		}
+	}
+	return ""
+}
+
 func (s *Server) graphsOf(command *cypher.PrivilegeCommand, params cypher.Params) (string, error) {
 	switch {
 	case command.Home:
@@ -65,7 +84,7 @@ func (s *Server) graphsOf(command *cypher.PrivilegeCommand, params cypher.Params
 		switch {
 		case strings.ContainsAny(name, "*?"):
 			if command.On[i].Parameter() != "" {
-				return "", argumentError("Parameterized database and graph names do not support wildcards.")
+				return "", errWildcardParameter
 			}
 		case s.manager != nil:
 			names[i] = s.manager.CanonicalName(name)
@@ -169,86 +188,136 @@ func fixRule(privilege *Privilege, effect string, params cypher.Params) (err err
 	return err
 }
 
-// changePrivileges executes GRANT, DENY or REVOKE of a privilege.
+// changePrivileges executes GRANT, DENY or REVOKE of a privilege. In Cypher 5 a
+// REVOKE about something that does not exist is not an error.
 func (s *Server) changePrivileges(command *cypher.PrivilegeCommand, params cypher.Params) (*cypher.Result, error) {
+	revoke, lenient := command.Verb == "REVOKE", false
+	if version, _ := params[cypher.CypherVersionParam].(string); revoke && version != "25" {
+		lenient = true
+	}
 	change, err := s.privilegeOf(command, params)
-	if err != nil {
+	wildcard := lenient && errors.Is(err, errWildcardParameter)
+	if err != nil && !wildcard {
 		return nil, err
 	}
 	roles, err := namesOf(command.Roles, params)
 	if err != nil {
 		return nil, err
 	}
-	revoke := command.Verb == "REVOKE"
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
 	if s.rolePrivileges == nil {
 		s.rolePrivileges = map[string][]Privilege{}
 	}
-	if command.Immutable && !revoke && len(s.users) > 0 {
-		return nil, fmt.Errorf("immutable privileges can only be granted or denied while authentication is disabled")
-	}
-	for _, role := range roles {
-		role = roleKey(role)
-		switch {
-		case !s.roleExists(role):
-			return nil, fmt.Errorf("role %q does not exist", role)
-		case s.immutableRoles[role]:
-			return nil, fmt.Errorf("cannot modify privileges of immutable role %q", role)
-		case command.Verb == "DENY" && roleAssignedToAuthRule(s.authRules, role):
-			return nil, fmt.Errorf("cannot add denied privileges to role %q while it is assigned to an auth rule", role)
+	changes := singlePrivileges(change)
+	failure := func(status *gqlstatus.Status, role, reason string) error {
+		preposition := "to"
+		if revoke {
+			preposition = "from"
 		}
+		return describedArgumentError(status, "Failed to %s the privilege %s role '%s': %s", strings.ToLower(command.Verb), preposition, role, reason)
+	}
+	var idle noEffects
+	impossible := func(role string, change Privilege, reason string) {
+		idle.impossibleRevoke(privilegeRevokeCommand(role, change), reason)
+	}
+	if wildcard {
+		change.Graph = "*"
+		parameter := slices.IndexFunc(command.On, func(name cypher.CommandText) bool { return name.Parameter() != "" })
+		for _, role := range roles {
+			idle.impossibleRevoke(strings.Replace(privilegeRevokeCommand(role, change), command.Scope+" *", command.Scope+" $"+command.On[parameter].Parameter(), 1),
+				"Database `*` does not exist.")
+		}
+		return &cypher.Result{Statuses: idle.notifications}, nil
+	}
+	const immutable = "Immutable privileges can only be changed while authentication is disabled."
+	existing := make([]string, 0, len(roles))
+	for i, name := range roles {
+		role := roleKey(name)
+		switch {
+		case !s.roleExists(role) && lenient:
+			for _, change := range changes {
+				impossible(name, change, "Role does not exist.")
+			}
+			continue
+		case !s.roleExists(role):
+			return nil, failure(noSuchRole(name, command.Roles[i]), name, "Role does not exist.")
+		case s.immutableRoles[role]:
+			return nil, failure(nil, name, "The role is immutable.")
+		case command.Immutable && len(s.users) > 0:
+			return nil, failure(nil, name, immutable)
+		case command.Verb == "DENY" && roleAssignedToAuthRule(s.authRules, role):
+			return nil, failure(gqlstatus.New("42001").Because("22ND1", privilegeCommand(name, changes[0])), name, "The role is granted to an auth rule.")
+		}
+		existing = append(existing, role)
 	}
 	if _, exists := s.rolePrivileges["public"]; !exists {
 		s.rolePrivileges["public"] = defaultPublicPrivileges()
 	}
-	changes := singlePrivileges(change)
-	matches := func(privilege Privilege) bool { // for REVOKE
-		if command.Immutable && !privilege.Immutable || command.Effect != "" && command.Effect != privilege.Effect {
-			return false
-		}
-		return slices.ContainsFunc(changes, func(change Privilege) bool {
-			change.Effect, change.Immutable = privilege.Effect, privilege.Immutable
-			return samePrivilege(change, privilege)
-		})
-	}
-	if revoke && len(s.users) > 0 {
-		immutable := command.Immutable
-		for _, role := range roles {
-			immutable = immutable || slices.ContainsFunc(s.rolePrivileges[roleKey(role)], func(privilege Privilege) bool {
-				return privilege.Immutable && matches(privilege)
-			})
-		}
-		if immutable {
-			return nil, fmt.Errorf("immutable privileges can only be revoked while authentication is disabled")
-		}
-	}
 	restore := s.rolesLocked()
-	var idle noEffects
-	for _, role := range roles {
-		role = roleKey(role)
-		if revoke {
-			if s.isBuiltIn(role) && slices.ContainsFunc(builtinRolePrivileges(role), matches) {
-				s.storeRole(role, s.privilegesOf(role))
-			}
-			before := len(s.rolePrivileges[role])
-			s.rolePrivileges[role] = slices.DeleteFunc(s.rolePrivileges[role], matches)
-			if len(s.rolePrivileges[role]) == before {
-				idle.revoke(command.Effect, role, changes)
+	for _, role := range existing {
+		if !revoke {
+			for _, change := range changes {
+				if slices.ContainsFunc(s.rolePrivileges[role], func(existing Privilege) bool { return samePrivilege(existing, change) }) {
+					idle.add(true, privilegeCommand(role, change), "The role already has the privilege.")
+					continue
+				}
+				s.rolePrivileges[role] = append(s.rolePrivileges[role], change)
 			}
 			continue
 		}
+		revokes := func(change, privilege Privilege) bool {
+			if command.Immutable && !privilege.Immutable || command.Effect != "" && command.Effect != privilege.Effect {
+				return false
+			}
+			change.Effect, change.Immutable = privilege.Effect, privilege.Immutable
+			return samePrivilege(change, privilege)
+		}
+		if s.isBuiltIn(role) && slices.ContainsFunc(builtinRolePrivileges(role), func(privilege Privilege) bool {
+			return slices.ContainsFunc(changes, func(change Privilege) bool { return revokes(change, privilege) })
+		}) {
+			s.storeRole(role, s.privilegesOf(role))
+		}
+		var without []Privilege
 		for _, change := range changes {
-			if slices.ContainsFunc(s.rolePrivileges[role], func(existing Privilege) bool { return samePrivilege(existing, change) }) {
-				idle.add(true, privilegeCommand(role, change), "The role already has the privilege.")
+			has := false
+			for _, privilege := range s.rolePrivileges[role] {
+				if revokes(change, privilege) {
+					if has = true; privilege.Immutable && len(s.users) > 0 {
+						restore()
+						return nil, failure(nil, role, immutable)
+					}
+				}
+			}
+			if missing := s.missingDatabase(change); !has && missing != "" {
+				if !lenient {
+					restore()
+					return nil, failure(noSuchDatabase(missing, command.On, params), role, "Database '"+missing+"' does not exist.")
+				}
+				impossible(role, change, "Database `"+missing+"` does not exist.")
 				continue
 			}
-			s.rolePrivileges[role] = append(s.rolePrivileges[role], change)
+			s.rolePrivileges[role] = slices.DeleteFunc(slices.Clone(s.rolePrivileges[role]), func(privilege Privilege) bool { return revokes(change, privilege) })
+			if !has {
+				without = append(without, change)
+			}
 		}
+		idle.revoke(command.Effect, role, without)
 	}
 	result, err := s.persistRoles(restore)
 	if err == nil {
 		result.Statuses = idle.notifications
 	}
 	return result, err
+}
+
+// noSuchDatabase describes the error about a database that one of the names
+// of a command should be.
+func noSuchDatabase(name string, names []cypher.CommandText, params cypher.Params) *gqlstatus.Status {
+	for _, text := range names {
+		if value, err := text.Value(params); err == nil && strings.EqualFold(value, name) {
+			return noSuch("42N00", name, text)
+		}
+	}
+	return gqlstatus.New("42001").Because("42N00", name)
 }

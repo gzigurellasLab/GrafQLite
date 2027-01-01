@@ -17,11 +17,13 @@ func changeRoles(server *Server, query string) error {
 	return err
 }
 
-func TestErrorsOfRoleCommands(t *testing.T) {
-	server, _ := roleServer(t)
+const noFuture = " Make sure nothing is misspelled. This notification will become an error in a future major version. See Status Codes documentation for more information."
+
+// outcomes returns a function that executes a command as an administrator and
+// tells its error or its notifications.
+func outcomes(server *Server, params cypher.Params) func(query string) string {
 	admin := &connState{principal: "neo4j", roles: []string{"admin"}}
-	params := cypher.Params{"new": "clerk", "nope": "nope", "ann": "ann"}
-	run := func(query string) string {
+	return func(query string) string {
 		result, handled, err := server.executeAdminQueryWithParams(admin, query, params)
 		if !handled {
 			return "not handled"
@@ -40,7 +42,12 @@ func TestErrorsOfRoleCommands(t *testing.T) {
 		}
 		return strings.Join(notes, "; ")
 	}
-	const future = " Make sure nothing is misspelled. This notification will become an error in a future major version. See Status Codes documentation for more information."
+}
+
+func TestErrorsOfRoleCommands(t *testing.T) {
+	server, _ := roleServer(t)
+	params := cypher.Params{"new": "clerk", "nope": "nope", "ann": "ann"}
+	run := outcomes(server, params)
 	for _, test := range []struct{ query, want string }{
 		{"CREATE ROLE $new", ""},
 		{"CREATE ROLE $new", "Failed to create the specified role 'clerk': Role already exists. 42001 42N13"},
@@ -57,12 +64,12 @@ func TestErrorsOfRoleCommands(t *testing.T) {
 		{"GRANT ROLE clerk TO AUTH RULE nope", "Failed to grant role 'clerk' to auth rule 'nope': Auth rule does not exist. 42001 42NAD"},
 		{"CYPHER 25 REVOKE ROLE nope FROM ann", "Failed to revoke role 'nope' from user 'ann': Role does not exist. 42001 42N10"},
 		{"CYPHER 25 REVOKE ROLE clerk FROM nope", "Failed to revoke role 'clerk' from user 'nope': User does not exist. 42001 42N09"},
-		{"CYPHER 5 REVOKE ROLES nope, clerk FROM ann", "01N70 `REVOKE ROLE nope FROM ann` has no effect. Role does not exist." + future},
+		{"CYPHER 5 REVOKE ROLES nope, clerk FROM ann", "01N70 `REVOKE ROLE nope FROM ann` has no effect. Role does not exist." + noFuture},
 		{"REVOKE ROLE clerk FROM ann, nope", "00N71 `REVOKE ROLE clerk FROM ann` has no effect. The user does not have the role. See Status Codes documentation for more information.; " +
-			"01N70 `REVOKE ROLE clerk FROM nope` has no effect. User does not exist." + future},
-		{"REVOKE ROLE clerk FROM AUTH RULE nope", "01N70 `REVOKE ROLE clerk FROM AUTH RULE nope` has no effect. Auth rule does not exist." + future},
+			"01N70 `REVOKE ROLE clerk FROM nope` has no effect. User does not exist." + noFuture},
+		{"REVOKE ROLE clerk FROM AUTH RULE nope", "01N70 `REVOKE ROLE clerk FROM AUTH RULE nope` has no effect. Auth rule does not exist." + noFuture},
 		{"DENY TRAVERSE ON GRAPH * TO clerk", ""},
-		{"GRANT ROLE clerk TO AUTH RULE staff", "Failed to grant role 'clerk' to auth rule 'staff': The role has denied privileges. 22ND2"},
+		{"GRANT ROLE clerk TO AUTH RULE staff", "Failed to grant role 'clerk' to auth rule 'staff': The role has denied privileges. 42001 22ND2"},
 	} {
 		got := run(test.query)
 		if got != test.want {
