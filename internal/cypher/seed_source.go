@@ -212,7 +212,7 @@ func isNewer(modified time.Time, name string, than time.Time, thanName string) b
 type SeedOptions struct{ Region, Key, Secret string }
 
 func (o SeedOptions) cloud() cloudstorage.Options {
-	options := cloudOptions()
+	options := CloudOptions()
 	options.Region, options.Key, options.Secret = o.Region, o.Key, o.Secret
 	return options
 }
@@ -222,7 +222,7 @@ func CloudFiles(ctx context.Context, folder string) ([]string, error) {
 	if !cloudstorage.IsURI(folder) {
 		return nil, errors.New("only folders of cloud storage have a list of their files")
 	}
-	entries, err := cloudstorage.List(ctx, folder, cloudOptions())
+	entries, err := cloudstorage.List(ctx, folder, CloudOptions())
 	names := make([]string, len(entries))
 	for i, entry := range entries {
 		names[i] = entry.URI

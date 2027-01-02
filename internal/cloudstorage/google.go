@@ -27,17 +27,21 @@ func newGoogleRequest(ctx context.Context, named object) (*http.Request, error) 
 	if err != nil {
 		return nil, err
 	}
-	token, err := googleTokens.get(func() (string, time.Time, error) { return lendGoogleToken(ctx) })
+	tokens, scope := &googleTokens, "https://www.googleapis.com/auth/devstorage.read_only"
+	if named.method != "" {
+		tokens, scope = &googleWriteTokens, "https://www.googleapis.com/auth/devstorage.read_write"
+	}
+	token, err := tokens.get(func() (string, time.Time, error) { return lendGoogleToken(ctx, scope) })
 	if err != nil {
 		return nil, fmt.Errorf("credentials of Google Cloud Storage: %w", err)
 	}
 	address.RawQuery = named.query
-	return bearerRequest(ctx, address, token)
+	return named.bearerRequest(ctx, address, token)
 }
 
 // bearerRequest returns a request with a token, if there is one.
-func bearerRequest(ctx context.Context, address *url.URL, token string) (*http.Request, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
+func (o object) bearerRequest(ctx context.Context, address *url.URL, token string) (*http.Request, error) {
+	request, err := o.request(ctx, address.String())
 	if err == nil && token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -52,12 +56,13 @@ func googleAddress(named object) (*url.URL, error) {
 	return addressAt(endpoint, named.bucket+"/"+named.key)
 }
 
-var googleTokens lent[string]
+// A token for reading does not allow more.
+var googleTokens, googleWriteTokens lent[string]
 
 // lendGoogleToken asks for a token with the credentials of the file that the
 // environment names, of the gcloud tool, or of the machine at Google that runs
 // the server. Without any it returns none.
-func lendGoogleToken(ctx context.Context) (string, time.Time, error) {
+func lendGoogleToken(ctx context.Context, scope string) (string, time.Time, error) {
 	const variable = "GOOGLE_APPLICATION_CREDENTIALS"
 	path := os.Getenv(variable)
 	named := path != ""
@@ -72,7 +77,7 @@ func lendGoogleToken(ctx context.Context) (string, time.Time, error) {
 	text, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		return tokenOfGoogleFile(ctx, text)
+		return tokenOfGoogleFile(ctx, text, scope)
 	case named:
 		return "", time.Time{}, errors.New("the file that " + variable + " names cannot be read")
 	}
@@ -89,7 +94,7 @@ func lendGoogleToken(ctx context.Context) (string, time.Time, error) {
 	return decodeToken(answer)
 }
 
-func tokenOfGoogleFile(ctx context.Context, text []byte) (string, time.Time, error) {
+func tokenOfGoogleFile(ctx context.Context, text []byte, scope string) (string, time.Time, error) {
 	var file struct {
 		Type         string `json:"type"`
 		ClientEmail  string `json:"client_email"`
@@ -114,7 +119,7 @@ func tokenOfGoogleFile(ctx context.Context, text []byte) (string, time.Time, err
 		now := time.Now().Unix()
 		assertion, err := signToken(file.PrivateKey, file.PrivateKeyID, map[string]any{
 			"iss": file.ClientEmail, "aud": address, "iat": now, "exp": now + 3600,
-			"scope": "https://www.googleapis.com/auth/devstorage.read_only",
+			"scope": scope,
 		})
 		if err != nil {
 			return "", time.Time{}, err

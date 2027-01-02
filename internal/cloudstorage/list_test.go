@@ -18,7 +18,7 @@ func TestSignedRequestWithAQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	signS3(request, awsCredentials{key: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"},
-		"us-east-1", time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC))
+		"us-east-1", time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC), emptyHash)
 	const want = "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
 	if got := request.Header.Get("Authorization"); !strings.HasSuffix(got, "Signature="+want) {
 		t.Errorf("authorization %s, want %s", got, want)

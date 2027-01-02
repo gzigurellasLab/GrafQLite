@@ -1,4 +1,4 @@
-// Package cloudstorage reads objects of cloud storage.
+// Package cloudstorage reads and writes objects of cloud storage.
 package cloudstorage
 
 import (
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"slices"
@@ -23,7 +24,10 @@ func IsURI(uri string) bool {
 // bucket is an account, and the key begins with the name of a container.
 type object struct {
 	scheme, bucket, key string
-	query               string // of a request about a folder
+	// The rest is about the request, which reads the object if it is empty.
+	method, query string
+	headers       []string // names and values
+	body          *io.SectionReader
 }
 
 // Check says what is wrong with a URI, if anything is.
@@ -123,7 +127,8 @@ func get(ctx context.Context, named object, options Options) (*http.Response, er
 			return nil, err
 		}
 	}
-	if response.StatusCode == http.StatusOK {
+	switch response.StatusCode {
+	case http.StatusOK, http.StatusCreated, http.StatusNoContent, http.StatusPartialContent:
 		return response, nil
 	}
 	defer response.Body.Close()
@@ -132,7 +137,20 @@ func get(ctx context.Context, named object, options Options) (*http.Response, er
 	if xml.NewDecoder(io.LimitReader(response.Body, 1<<16)).Decode(&reason) == nil && reason.Code != "" {
 		message += " (" + reason.Code + ")"
 	}
-	return nil, errors.New(message)
+	return nil, &refusal{response.StatusCode, message}
+}
+
+// refusal is an answer of the storage other than success.
+type refusal struct {
+	status  int
+	message string
+}
+
+func (r *refusal) Error() string { return r.message }
+
+// Is makes the refusal to replace an object an fs.ErrExist.
+func (r *refusal) Is(target error) bool {
+	return target == fs.ErrExist && r.status == http.StatusPreconditionFailed
 }
 
 // NewRequest returns the request that reads an object, with the credentials

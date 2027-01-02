@@ -17,6 +17,7 @@ import (
 type Entry struct {
 	URI      string
 	Modified time.Time
+	Size     int64
 }
 
 // CheckFolder says what is wrong with the URI of a folder, if anything is.
@@ -70,14 +71,15 @@ func List(ctx context.Context, folder string, options Options) ([]Entry, error) 
 		if err != nil {
 			return nil, fmt.Errorf("the list of the storage: %w", err)
 		}
-		for name, modified := range found {
+		for name, entry := range found {
 			if name == prefix || strings.HasSuffix(name, "/") {
 				continue // the folder itself
 			}
 			if azure {
 				name = where.key + "/" + name
 			}
-			entries = append(entries, Entry{where.scheme + "://" + where.bucket + "/" + escapePath(name), modified})
+			entry.URI = where.scheme + "://" + where.bucket + "/" + escapePath(name)
+			entries = append(entries, entry)
 		}
 		if next == "" {
 			return entries, nil
@@ -90,21 +92,22 @@ func List(ctx context.Context, folder string, options Options) ([]Entry, error) 
 	}
 }
 
-// readList returns the names of an answer with the times of their last changes,
+// readList returns the objects of an answer by name, without their addresses,
 // and where the next answer begins.
-func readList(response *http.Response, azure bool) (found map[string]time.Time, next string, err error) {
+func readList(response *http.Response, azure bool) (found map[string]Entry, next string, err error) {
 	defer response.Body.Close()
 	text, err := io.ReadAll(io.LimitReader(response.Body, maxList))
 	if err != nil {
 		return nil, "", err
 	}
 	text = bytes.TrimPrefix(text, []byte("\ufeff"))
-	found = map[string]time.Time{}
+	found = map[string]Entry{}
 	if azure {
 		var list struct {
 			Blobs []struct {
 				Name     string
 				Modified string `xml:"Properties>Last-Modified"`
+				Size     int64  `xml:"Properties>Content-Length"`
 			} `xml:"Blobs>Blob"`
 			NextMarker string
 		}
@@ -112,9 +115,11 @@ func readList(response *http.Response, azure bool) (found map[string]time.Time, 
 			return nil, "", err
 		}
 		for _, blob := range list.Blobs {
-			if found[blob.Name], err = http.ParseTime(blob.Modified); err != nil {
+			modified, err := http.ParseTime(blob.Modified)
+			if err != nil {
 				return nil, "", err
 			}
+			found[blob.Name] = Entry{Modified: modified, Size: blob.Size}
 		}
 		return found, list.NextMarker, nil
 	}
@@ -122,6 +127,7 @@ func readList(response *http.Response, azure bool) (found map[string]time.Time, 
 		Contents []struct {
 			Key          string
 			LastModified time.Time
+			Size         int64
 		}
 		IsTruncated           bool
 		NextContinuationToken string
@@ -130,7 +136,7 @@ func readList(response *http.Response, azure bool) (found map[string]time.Time, 
 		return nil, "", err
 	}
 	for _, one := range list.Contents {
-		found[one.Key] = one.LastModified
+		found[one.Key] = Entry{Modified: one.LastModified, Size: one.Size}
 	}
 	if !list.IsTruncated {
 		return found, "", nil

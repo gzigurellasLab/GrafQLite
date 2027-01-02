@@ -156,7 +156,8 @@ func encodeOnlineArchive(information BackupInformation, name string, data []byte
 type onlineArchive struct {
 	path string
 	BackupInformation
-	files    *zip.ReadCloser
+	files    *zip.Reader
+	close    func() error
 	manifest backupManifest
 }
 
@@ -168,9 +169,9 @@ func openOnlineArchive(path string) (*onlineArchive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("storage: open backup archive: %w", err)
 	}
-	a := &onlineArchive{path: path, files: files}
+	a := &onlineArchive{path: path, files: &files.Reader, close: files.Close}
 	if err := a.readInformation(); err != nil {
-		_ = files.Close()
+		_ = a.close()
 		return nil, err
 	}
 	return a, nil
@@ -238,7 +239,18 @@ func ReadBackupInformation(path string) (BackupInformation, error) {
 	if err != nil {
 		return BackupInformation{}, err
 	}
-	return archive.BackupInformation, archive.files.Close()
+	return archive.BackupInformation, archive.close()
+}
+
+// ReadBackupInformationFrom is ReadBackupInformation for an archive that is not
+// a file here.
+func ReadBackupInformationFrom(file io.ReaderAt, size int64) (BackupInformation, error) {
+	files, err := zip.NewReader(file, size)
+	if err != nil {
+		return BackupInformation{}, fmt.Errorf("storage: open backup archive: %w", err)
+	}
+	a := &onlineArchive{files: files}
+	return a.BackupInformation, a.readInformation()
 }
 
 // backupCommandsName is for the commands that create the users and roles of a
@@ -254,7 +266,7 @@ func ReadCommands(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer archive.files.Close() //nolint:errcheck
+	defer archive.close() //nolint:errcheck
 	if archive.manifest[backupCommandsName] == "" {
 		return "", nil
 	}
@@ -268,7 +280,7 @@ func AddCommands(path, commands string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer archive.files.Close() //nolint:errcheck
+	defer archive.close() //nolint:errcheck
 	if archive.manifest[backupCommandsName] != "" {
 		return errors.New("storage: the archive has commands already")
 	}
@@ -313,7 +325,7 @@ func CheckChanges(path string) (BackupInformation, error) {
 		return BackupInformation{}, err
 	}
 	data, err := archive.checked(backupChangesName)
-	if err := errors.Join(err, archive.files.Close()); err != nil {
+	if err := errors.Join(err, archive.close()); err != nil {
 		return BackupInformation{}, err
 	}
 	_, err = ReadLog(data)
@@ -517,7 +529,7 @@ func joinChain(chain []BackupFile, stage string, until Until) (err error) {
 			name = backupNativeFileName
 		}
 		data, err := archive.checked(name)
-		if err := errors.Join(err, archive.files.Close()); err != nil {
+		if err := errors.Join(err, archive.close()); err != nil {
 			return err
 		}
 		if i == 0 {
