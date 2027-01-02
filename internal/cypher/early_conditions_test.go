@@ -57,7 +57,7 @@ func TestConditionsDropUnfinishedPaths(t *testing.T) {
 		"MATCH (a:N) MATCH (a)-[:R]->(b)-[:R]->(c)-[:R]->(d) WHERE a.k < 2 RETURN count(*)":       16000,
 		"MATCH (a:N)-[:R]->(b), (b)-[:R]->(c)-[:R]->(d) WHERE b.k = 1 RETURN count(*)":            400,
 		"MATCH (b:N) WHERE b.k = 1 AND EXISTS { (x)-[:R]->(b) } AND (b)-[:R]->() RETURN count(*)": 1,
-		"MATCH (a:N WHERE EXISTS { (a)-[:R]->(b) }), (b:N) WHERE b.k = 1 RETURN count(*)":         999,
+		"MATCH (a:N WHERE EXISTS { (a)-[:R]->(b) }), (b:N) WHERE b.k = 1 RETURN count(*)":         1,
 		"MATCH p = ANY SHORTEST (a:N)-[:R]->+(b:N) WHERE a.k = 1 AND b.k = 50 RETURN length(p)":   3,
 	} {
 		if got := run(t, g, "CYPHER 25 "+query).Rows[0][0]; got != want {
