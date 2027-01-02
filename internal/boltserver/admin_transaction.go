@@ -75,14 +75,23 @@ func administrationCommand(query string) (string, bool) {
 	return text, systemCommand(text) || adminQueryRE.MatchString(text)
 }
 
-// forSystem tells whether a query is a command for the catalogs.
+// forSystem tells whether a query is a command for the catalogs, or the call of
+// a procedure about servers.
 func forSystem(query string) bool {
 	text, err := cypher.StripComments(query)
 	if err != nil {
 		return false
 	}
 	prefix, text, _ := cypher.SplitPrefix(text)
-	return !prefix.Explain && systemCommand(strings.TrimSpace(cypher.CanonicalShowCommand(text, "")))
+	if prefix.Explain {
+		return false
+	}
+	text = strings.TrimSpace(cypher.CanonicalShowCommand(text, ""))
+	if len(text) > 4 && strings.EqualFold(text[:4], "CALL") && strings.Contains(strings.ToLower(text), "dbms.") {
+		parsed, err := cypher.Parse(query)
+		return err == nil && isStandaloneServerManagementCall(parsed)
+	}
+	return systemCommand(text)
 }
 
 // commandForCatalogs tells whether a query can run although the database of its
@@ -90,6 +99,28 @@ func forSystem(query string) bool {
 // have a copy of the database.
 func (s *Server) commandForCatalogs(unavailable error, query string) bool {
 	return s.manager != nil && s.manager.InCluster() && boltErrorCode(unavailable) == "Neo.TransientError.General.DatabaseUnavailable" && forSystem(query)
+}
+
+// runsElsewhere reports whether a query does not need the database of its
+// session, which is not available on this server.
+func (s *Server) runsElsewhere(cs *connState, unavailable error, query string, params any) bool {
+	if s.commandForCatalogs(unavailable, query) {
+		return true
+	}
+	if s.manager == nil || !s.manager.InCluster() || boltErrorCode(unavailable) != "Neo.TransientError.General.DatabaseUnavailable" {
+		return false
+	}
+	given, _ := params.(map[string]any)
+	parsed, err := cypher.Parse(query)
+	if err != nil {
+		return false
+	}
+	name, named, err := cypher.ResolveUseDatabase(parsed, given)
+	if err != nil || !named {
+		return false
+	}
+	_, err = s.manager.Session(name)
+	return err == nil
 }
 
 func systemCommand(text string) bool {
@@ -410,6 +441,7 @@ func (s *Server) beginOnGraph(cs *connState) error {
 		if err != nil {
 			return err
 		}
+		transaction.Relay = s.relayFor(cs)
 		cs.composite, cs.txn, cs.txnDatabase = transaction, transaction.Root, cs.database
 		return nil
 	}
@@ -439,7 +471,9 @@ func (s *Server) commitOnGraph(cs *connState) (name string, err error) {
 // extendTransaction lets the transaction use other databases too.
 func (s *Server) extendTransaction(cs *connState) (err error) {
 	if cs.composite == nil {
-		cs.composite, err = s.manager.ExtendTransaction(cs.txnDatabase, cs.txn, cs.txMetadata, cs.remoteBearerToken)
+		if cs.composite, err = s.manager.ExtendTransaction(cs.txnDatabase, cs.txn, cs.txMetadata, cs.remoteBearerToken); err == nil {
+			cs.composite.Relay = s.relayFor(cs)
+		}
 	}
 	return err
 }

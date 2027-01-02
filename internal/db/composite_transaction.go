@@ -14,6 +14,8 @@ type CompositeTransaction struct {
 	// Root is the transaction on the database of the session. A composite
 	// database itself is empty.
 	Root *WorkingTxn
+	// Relay is for graphs on other servers of the cluster, or nil.
+	Relay *Relay
 
 	manager       *Manager
 	name          string
@@ -133,6 +135,16 @@ func (t *CompositeTransaction) run(name string, query *cypher.Query, source stri
 		return t.runRemote(t.manager.FoldName(name), query, source, params, input)
 	}
 	name = t.manager.CanonicalName(name)
+	if t.remote[name] != nil {
+		return t.runRemote(name, query, source, params, input)
+	}
+	if t.local[name] == nil {
+		if _, elsewhere, err := t.manager.remoteGraph(name, cypher.HasWrite(query), t.Relay); err != nil {
+			return nil, err
+		} else if elsewhere {
+			return t.runRemote(name, query, source, params, input)
+		}
+	}
 	member, err := t.member(name)
 	if err != nil {
 		return nil, err
@@ -167,7 +179,7 @@ func (t *CompositeTransaction) runRemote(name string, query *cypher.Query, sourc
 	transaction := t.remote[name]
 	if transaction == nil {
 		var err error
-		if transaction, err = t.manager.BeginRemoteTransactionWithMetadata(name, t.metadata, t.bearerToken); err != nil {
+		if transaction, err = t.manager.beginRemoteTransaction(name, t.metadata, t.Relay, t.bearerToken); err != nil {
 			return nil, err
 		}
 		t.remote[name] = transaction

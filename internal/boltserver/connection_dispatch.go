@@ -302,13 +302,15 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	if err == nil {
 		err = s.selectDatabase(cs, fieldAt(ps, 2))
-		if statement, _ := fieldAt(ps, 0).(string); err != nil && implicitTransaction && s.commandForCatalogs(err, statement) {
+		if statement, _ := fieldAt(ps, 0).(string); err != nil && implicitTransaction && s.runsElsewhere(cs, err, statement, fieldAt(ps, 1)) {
 			cs.database, err = s.manager.FoldName(s.requestedDatabase(cs, fieldAt(ps, 2))), nil
 			s.updateConnection(cs)
 		}
 	}
 	if err == nil && implicitTransaction {
-		err = s.checkBookmark(cs)
+		statement, _ := fieldAt(ps, 0).(string)
+		params, _ := fieldAt(ps, 1).(map[string]any)
+		err = s.checkBookmark(cs, statement, params)
 	}
 	if err == nil && implicitTransaction {
 		if cs.transaction, err = s.transactions.add(s.sessionDatabaseName(cs)); err == nil {
@@ -372,6 +374,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	if cs.remoteBearerToken != "" {
 		params[cypher.RemoteBearerTokenParam] = cs.remoteBearerToken
 	}
+	params[db.RelayParam] = s.relayFor(cs)
 	query = s.withDefaultLanguage(cs, query, params)
 	command, restoreDatabase, err := s.selectCommandDatabase(cs, query)
 	if err != nil {
@@ -752,7 +755,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			err = s.selectDatabase(cs, fieldAt(ps, 0))
 		}
 		if err == nil {
-			err = s.checkBookmark(cs)
+			err = s.checkBookmark(cs, "", nil)
 		}
 		if err == nil {
 			cs.transaction, err = s.transactions.add(s.sessionDatabaseName(cs))

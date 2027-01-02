@@ -773,7 +773,7 @@ func (m *Manager) QueryParams(selectedDatabase, query string, params cypher.Para
 	if !hasUse {
 		databaseName = selectedDatabase
 	}
-	if remote, ok, err := m.getRemoteAlias(databaseName); err != nil {
+	if remote, ok, err := m.remoteGraph(databaseName, cypher.HasWrite(parsed), relayOf(params)); err != nil {
 		return nil, err
 	} else if ok {
 		result, queryErr := remote.query(query, params)
@@ -1359,7 +1359,7 @@ func (m *Manager) withSubqueryRouter(params cypher.Params, routedSubquery cypher
 }
 
 func (m *Manager) executeRoutedTransactionBatch(name string, query *cypher.Query, source string, params cypher.Params, inputs []map[string]any) ([]cypher.TransactionSubqueryRow, error) {
-	if _, remote, err := m.getRemoteAlias(name); err != nil {
+	if _, remote, err := m.remoteGraph(name, cypher.HasWrite(query), relayOf(params)); err != nil {
 		return nil, err
 	} else if remote {
 		return m.executeRemoteTransactionalBatch(name, source, params, inputs)
@@ -1407,7 +1407,7 @@ func (m *Manager) executeRoutedSubquery(name string, query *cypher.Query, source
 	if query == nil {
 		return nil, fmt.Errorf("cypher: routed subquery is empty")
 	}
-	if alias, remote, err := m.getRemoteAlias(name); err != nil {
+	if alias, remote, err := m.remoteGraph(name, cypher.HasWrite(query), relayOf(params)); err != nil {
 		return nil, err
 	} else if remote {
 		return executeRemoteSubquery(alias, source, m.withDatabaseContext(name, params), input)
@@ -1481,7 +1481,7 @@ func prepareRemoteSubquery(source string, params cypher.Params, input map[string
 
 func (m *Manager) executeRemoteTransactionalBatch(name, source string, params cypher.Params, inputs []map[string]any) ([]cypher.TransactionSubqueryRow, error) {
 	bearerToken, _ := params[cypher.RemoteBearerTokenParam].(string)
-	transaction, err := m.BeginRemoteTransactionWithMetadata(name, nil, bearerToken)
+	transaction, err := m.beginRemoteTransaction(name, nil, relayOf(params), bearerToken)
 	if err != nil {
 		return nil, err
 	}
