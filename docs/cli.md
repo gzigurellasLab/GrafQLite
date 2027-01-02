@@ -16,6 +16,7 @@ complete usage text.
 | `gql restore SOURCE DEST` | Restore a native file or `.gqlb` archive |
 | `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
 | `gql import full PATH` | Make a `.gqlite` database from [CSV files](#importing-csv-files) |
+| `gql import incremental PATH` | Change a `.gqlite` database [with CSV files](#changing-a-database-with-csv-files) |
 | `gql serve PATH` | Serve the database over Bolt |
 | `gql serve-root DIRECTORY` | Serve a catalog of named databases over Bolt |
 | `gql unbind-system-db DIRECTORY` | Take the catalogs of a stopped server out of a [lost cluster](#a-cluster-that-has-lost-servers) |
@@ -83,7 +84,8 @@ workflow.
 
 ## Importing CSV files
 
-`gql import full` makes a new database from CSV files. It is for the first load
+`gql import full` makes a new database from CSV files, and `gql import incremental`
+[changes one](#changing-a-database-with-csv-files). It is for the first load
 of much data, where it is faster than `LOAD CSV`. The files and the options are
 those of `neo4j-admin database import full`.
 
@@ -200,6 +202,58 @@ commands, but does not check the data with them.
 
 A server makes a database from this file with `CREATE DATABASE films OPTIONS
 {seedURI: 'file:///imports/films.gqlite'}`.
+
+### Changing a database with CSV files
+
+`gql import incremental` adds data to a database, and changes or deletes what is
+there. The files and the options are those of `neo4j-admin database import
+incremental`. Nobody may use the database at that time: a server has to
+`STOP DATABASE films WAIT` first.
+
+```sh
+gql import incremental ./films.gqlite --nodes=people.csv --relationships=ACTED_IN=roles.csv
+```
+
+```text
+:ACTION,name:ID{label:Person},born:int,:+LABEL,:-LABEL,:-PROPERTY
+CREATE,Keanu,1964,Actor,,
+UPDATE,Carrie,1967,Actor,Dancer,town;age
+DELETE,Hugo,,,,
+
+:ACTION,:START_ID,:END_ID,year:int{identifier:true},role
+UPDATE,Keanu,Carrie,1999,Neo
+```
+
+`:ID{label:Person}`, or `:ID(label:Person)`, has the label of the nodes with these
+ids. A constraint has to make the property unique for this label. A file with a header
+alone says where the nodes of relationships are.
+
+| Column | Meaning |
+| --- | --- |
+| `:ACTION` | `CREATE`, `UPDATE`, or `DELETE`, or the first letter of it. Without the column, or without text, a line creates. If there is a column `:-LABEL` or `:-PROPERTY` and none for the action, it updates. |
+| `:LABEL`, `:+LABEL` | labels that a node gets |
+| `:-LABEL` | labels that a node loses |
+| `:-PROPERTY` | names of properties that a node or a relationship loses |
+| `name:type{identifier:true}` | a property that a relationship must have to be changed or deleted |
+
+An update keeps the properties without text in the line. `DELETE` also deletes the
+relationships of a node.
+
+The command has the options of `gql import full`, except for
+`--overwrite-destination`, and these:
+
+| Option | Meaning |
+| --- | --- |
+| `--update-all-matching-relationships` | a line can change or delete several relationships with this type and these nodes, which is otherwise a bad entry |
+| `--force`, `--stage all` | accepted, as Neo4j needs or has them |
+
+The file of `--schema` can also have `DROP INDEX` and `DROP CONSTRAINT`, and
+`ALTER CURRENT GRAPH TYPE` with `ADD`, `DROP`, or `ALTER` in place of `SET`. What it
+drops is gone before the import, and the other commands come after it.
+
+The command works on a copy of the file, which takes the place of the database at the
+end. After an error the database is as before. The import is one transaction, and needs
+memory for the whole database and all changes.
 
 ## Options of serve and serve-root
 

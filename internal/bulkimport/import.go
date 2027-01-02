@@ -48,6 +48,10 @@ type Options struct {
 	BadTolerance         int64  // how many of them are not an error, or -1
 	ReportFile           string // gets a line for each of them
 	SkipReport           bool
+
+	UpdateAllMatching bool // relationships that a line can mean
+
+	changes bool // to a database, and not a new one
 }
 
 // DefaultOptions returns the options without files.
@@ -82,7 +86,11 @@ func (o *Options) check() error {
 }
 
 // Counts says what an import has made.
-type Counts struct{ Nodes, Relationships, Properties, Skipped int64 }
+type Counts struct {
+	Nodes, Relationships, Properties int64 // new ones, and the properties they have
+	Updated, Deleted                 int64 // nodes and relationships
+	Skipped                          int64
+}
 
 // Full makes a database from files. After an error there is none.
 func Full(path string, options Options) (Counts, error) {
@@ -92,7 +100,7 @@ func Full(path string, options Options) (Counts, error) {
 	if !strings.HasSuffix(path, ".gqlite") {
 		return Counts{}, fmt.Errorf("the name of the database must end with .gqlite, not %q", path)
 	}
-	schema, err := options.readSchema()
+	_, schema, err := options.readSchema()
 	if err != nil {
 		return Counts{}, err
 	}
@@ -110,12 +118,7 @@ func Full(path string, options Options) (Counts, error) {
 		if err := target.Load(i.graph); err != nil {
 			return err
 		}
-		for _, command := range schema {
-			if _, err := target.Query(command); err != nil {
-				return fmt.Errorf("%s: %w", command, err)
-			}
-		}
-		return nil
+		return runSchema(target, schema)
 	})
 	if err = errors.Join(err, i.closeReport()); err != nil {
 		return Counts{}, err
@@ -124,23 +127,32 @@ func Full(path string, options Options) (Counts, error) {
 }
 
 // readSchema returns the commands in the file for the schema.
-func (o *Options) readSchema() ([]string, error) {
+func (o *Options) readSchema() (drops, commands []string, err error) {
 	if o.Schema == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	file, err := open(o.Schema)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	script, err := io.ReadAll(file)
 	if err = errors.Join(err, file.Close()); err != nil {
-		return nil, fmt.Errorf("%s: %w", o.Schema, err)
+		return nil, nil, fmt.Errorf("%s: %w", o.Schema, err)
 	}
-	commands, err := cypher.SchemaScript(string(script))
+	drops, commands, err = cypher.SchemaScript(string(script), o.changes)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %s", o.Schema, strings.TrimPrefix(err.Error(), "cypher: "))
+		return nil, nil, fmt.Errorf("%s: %s", o.Schema, strings.TrimPrefix(err.Error(), "cypher: "))
 	}
-	return commands, nil
+	return drops, commands, nil
+}
+
+func runSchema(target *db.DB, commands []string) error {
+	for _, command := range commands {
+		if _, err := target.Query(command); err != nil {
+			return fmt.Errorf("%s: %w", command, err)
+		}
+	}
+	return nil
 }
 
 // nodeID is the id of a node in the files.
@@ -157,19 +169,25 @@ type importer struct {
 	Options
 	graph  *graph.Graph
 	nodes  map[nodeID]uint64
-	groups map[string]bool // of these ids
+	groups map[string]bool       // of these ids
+	found  map[string][]identity // the same for changes
+	unique []identity            // what constraints make unique
 	counts Counts
 	report *os.File // nil before the first bad entry
 }
 
 func (i *importer) run() error {
+	addNode, addRelationship := i.addNode, i.addRelationship
+	if i.changes {
+		addNode, addRelationship = i.changeNode, i.changeRelationship
+	}
 	for _, source := range i.Nodes {
-		if err := i.read(source, true, i.addNode); err != nil {
+		if err := i.read(source, true, addNode); err != nil {
 			return err
 		}
 	}
 	for _, source := range i.Relationships {
-		if err := i.read(source, false, i.addRelationship); err != nil {
+		if err := i.read(source, false, addRelationship); err != nil {
 			return err
 		}
 	}
@@ -219,6 +237,9 @@ func (i *importer) read(source Source, nodes bool, add func(record) error) error
 				header = fields
 				if columns, err = i.parseHeader(path, fields, nodes); err == nil {
 					err = i.checkGroups(path, columns)
+				}
+				if err == nil && i.changes && nodes {
+					err = i.identify(path, columns)
 				}
 				continue
 			case first && i.SkipRepeatedHeaders && sameFields(header, fields):
@@ -307,12 +328,7 @@ func (i *importer) addNode(r record) error {
 	if _, repeated := i.nodes[id]; known && repeated {
 		return &badNode{id}
 	}
-	labels := append([]string(nil), r.source.Names...)
-	for n, c := range r.columns {
-		if text, present := r.field(n); present && c.kind == labelColumn {
-			labels = append(labels, strings.Split(text, string(i.ArrayDelimiter))...)
-		}
-	}
+	labels := append(slices.Clone(r.source.Names), i.list(r, labelColumn)...)
 	number, err := i.createNode(id, known, labels, properties)
 	if err != nil {
 		return err
@@ -323,6 +339,17 @@ func (i *importer) addNode(r record) error {
 	i.counts.Nodes++
 	i.counts.Properties += count
 	return nil
+}
+
+// list returns the names in the columns of a kind.
+func (i *importer) list(r record, kind columnKind) []string {
+	var names []string
+	for n, c := range r.columns {
+		if text, present := r.field(n); present && c.kind == kind {
+			names = append(names, strings.Split(text, string(i.ArrayDelimiter))...)
+		}
+	}
+	return names
 }
 
 func (i *importer) createNode(id nodeID, known bool, labels []string, properties graph.Properties) (uint64, error) {
@@ -346,45 +373,52 @@ func (i *importer) addRelationship(r record) error {
 	if err != nil {
 		return err
 	}
-	kind := strings.Join(r.source.Names, "")
-	for n, c := range r.columns {
-		if text, _ := r.field(n); c.kind == typeColumn && text != "" {
-			kind = text
-		}
-	}
-	var ids [2]nodeID
-	var given [2]bool
-	for n, end := range []columnKind{startColumn, endColumn} {
-		if ids[n], given[n], err = i.id(r, end); err != nil {
-			return err
-		}
-	}
-	bad := &badRelationship{kind: kind, ids: ids, given: given}
-	switch {
-	case kind == "":
-		bad.missing = "type"
-	case !given[0]:
-		bad.missing = ":START_ID"
-	case !given[1]:
-		bad.missing = ":END_ID"
-	}
-	if bad.missing != "" {
-		return bad
+	bad, err := i.describe(r)
+	if err != nil {
+		return err
 	}
 	var ends [2]uint64
-	for n, id := range ids {
+	for n, id := range bad.ids {
 		var known bool
 		if ends[n], known = i.nodes[id]; !known {
 			bad.unknown = &id
 			return bad
 		}
 	}
-	if _, err := i.graph.AddRel(kind, ends[0], ends[1], properties); err != nil {
+	if _, err := i.graph.AddRel(bad.kind, ends[0], ends[1], properties); err != nil {
 		return err
 	}
 	i.counts.Relationships++
 	i.counts.Properties += count
 	return nil
+}
+
+// describe returns the type and the ids of a relationship, as the error that says
+// what is wrong with them.
+func (i *importer) describe(r record) (*badRelationship, error) {
+	bad := &badRelationship{kind: strings.Join(r.source.Names, "")}
+	for n, c := range r.columns {
+		if text, _ := r.field(n); c.kind == typeColumn && text != "" {
+			bad.kind = text
+		}
+	}
+	for n, end := range []columnKind{startColumn, endColumn} {
+		var err error
+		if bad.ids[n], bad.given[n], err = i.id(r, end); err != nil {
+			return bad, err
+		}
+	}
+	switch {
+	case bad.kind == "":
+		bad.missing = "type"
+	case !bad.given[0]:
+		bad.missing = ":START_ID"
+	case !bad.given[1]:
+		bad.missing = ":END_ID"
+	default:
+		return bad, nil
+	}
+	return bad, bad
 }
 
 // id returns the id of a node. Several columns make one id together.

@@ -10,6 +10,7 @@
 //	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
 //	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite> convert storage format
 //	gql import full <file.gqlite> --nodes=... make a database from CSV files
+//	gql import incremental <file.gqlite> --nodes=... change a database with CSV files
 //	gql mcp   <file.db>              serve the MCP protocol over stdio
 //	gql serve-root <directory>       serve a named-database catalog over Bolt
 package main
@@ -156,6 +157,8 @@ const usageText = `usage:
 	                [--report-file FILE] [--skip-bad-entries-logging]
 	                [--path-pattern-style regex|glob|none] [--schema FILE] [--dry-run]
 	                [--additional-config FILE] [--expand-commands] [@ARGUMENTS-FILE]
+	gql import incremental <file.gqlite> [options of import full] [--update-all-matching-relationships] [--force]
+	                [--stage all]
 	                         make a database from CSV files
 	gql mcp   <file.db>
 	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)

@@ -19,13 +19,20 @@ type badRelationship struct {
 	given   [2]bool
 	missing string  // what the line does not have, or ""
 	unknown *nodeID // the id that no node has, or nil
+	matches int     // how many relationships an update or delete is for
 }
 
 func (b *badRelationship) Error() string {
 	if b.missing != "" {
 		return "the relationship has no " + b.missing
 	}
-	return fmt.Sprintf("no node has the id %v", *b.unknown)
+	if b.unknown != nil {
+		return fmt.Sprintf("no node has the id %v", *b.unknown)
+	}
+	if b.matches > 1 {
+		return fmt.Sprintf("%d relationships have this type and these nodes, which needs more properties with {identifier:true} or --update-all-matching-relationships", b.matches)
+	}
+	return "no relationship has this type and these nodes"
 }
 
 // tooManyError is the error for more bad entries than the options allow.
