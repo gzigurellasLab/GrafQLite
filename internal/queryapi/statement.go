@@ -16,7 +16,7 @@ type work struct {
 var errBadRequest = &failure{invalidRequest, "Bad Request"}
 
 // readStatement reads a body. Its errors are a *failure.
-func readStatement(body io.Reader) (work, error) {
+func readStatement(body io.Reader, read readParameter) (work, error) {
 	var sent struct {
 		Statement  *string        `json:"statement"`
 		Parameters map[string]any `json:"parameters"`
@@ -34,12 +34,15 @@ func readStatement(body io.Reader) (work, error) {
 	parameters := make(map[string]any, len(sent.Parameters))
 	for name, value := range sent.Parameters {
 		var err error
-		if parameters[name], err = plainParameter(value); err != nil {
+		if parameters[name], err = read(value); err != nil {
 			return work{}, err
 		}
 	}
 	return work{*sent.Statement, parameters}, nil
 }
+
+// readParameter returns the Cypher value of JSON.
+type readParameter func(any) (any, error)
 
 // plainParameter returns the Cypher value of JSON without types.
 func plainParameter(value any) (any, error) {

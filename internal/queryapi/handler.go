@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
-	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -23,6 +22,7 @@ const (
 	invalidFormat  = "Neo.ClientError.Request.InvalidFormat"
 	unauthorized   = "Neo.ClientError.Security.Unauthorized"
 	jsonType       = "application/json"
+	typedType      = "application/vnd.neo4j.query"
 )
 
 // Connector opens a connection with the server for a client.
@@ -154,11 +154,12 @@ func (a *api) query(w http.ResponseWriter, r request) {
 		refuse(w, http.StatusNotAcceptable)
 		return
 	}
-	if sent, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || sent != jsonType {
+	sent, ok := formOf(r.Header.Get("Content-Type"))
+	if !ok {
 		refuse(w, http.StatusUnsupportedMediaType)
 		return
 	}
-	work, err := readStatement(r.Body)
+	work, err := readStatement(r.Body, sent.read)
 	if err != nil {
 		writeError(w, form.contentType, err)
 		return
@@ -186,10 +187,7 @@ func writeResult(out *bufio.Writer, s *session, fields []any, value appendValue)
 			if !first {
 				text = append(text, ',')
 			}
-			text, err = appendList(text, row, value)
-			if err != nil {
-				text = append(text, ']')
-			}
+			text, err = appendRow(text, row, value)
 		}
 		switch {
 		case err != nil:
@@ -208,6 +206,22 @@ func writeResult(out *bufio.Writer, s *session, fields []any, value appendValue)
 		}
 		text = text[:0]
 	}
+}
+
+// appendRow adds the values before the first one that has no form.
+func appendRow(text []byte, row []any, value appendValue) ([]byte, error) {
+	text = append(text, '[')
+	for i, column := range row {
+		end := len(text)
+		if i > 0 {
+			text = append(text, ',')
+		}
+		var err error
+		if text, err = value(text, column); err != nil {
+			return append(text[:end], ']'), err
+		}
+	}
+	return append(text, ']'), nil
 }
 
 func appendSummary(text []byte, summary map[string]any) []byte {

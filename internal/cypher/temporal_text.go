@@ -206,3 +206,12 @@ func parseTemporalText(function, text string) (any, error) {
 	}
 	return temporalNow(function, atOffset(wall, zone)), nil
 }
+
+// TemporalFromText returns the value of a temporal function, such as duration,
+// for a text.
+func TemporalFromText(function, text string) (any, error) {
+	if function == "duration" {
+		return parseDuration(text)
+	}
+	return parseTemporalText(function, text)
+}
