@@ -553,6 +553,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	statuses := append([]any(nil), res.Statuses...)
 	statuses = append(statuses, s.queryNotifications(cs, query, params)...)
+	statuses = cs.notifications.wanted(statuses)
 	placeInStatement(statuses, cs.statement, query)
 	// Notifications are result-summary metadata, so they travel with the
 	// terminal PULL SUCCESS rather than the RUN SUCCESS response.
