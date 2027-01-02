@@ -1002,7 +1002,11 @@ func evalUnary(r row, c *EvalCtx, v UnExpr) (any, error) {
 func evalSubquery(r row, c *EvalCtx, sq SubqueryExpr) (any, error) {
 	r = withoutMatchState(c.forgotten.removeFrom(r, sq))
 	if sq.Kind != "collect" {
-		if count, known := storedRowCount(c.g, sq.Clauses, r, c.params); known {
+		count, known := relationshipCount(c, sq.Clauses, r)
+		if !known {
+			count, known = storedRowCount(c.g, sq.Clauses, r, c.params)
+		}
+		if known {
 			c.recordDBHits(1)
 			if sq.Kind == "count" {
 				return count, nil
