@@ -182,6 +182,7 @@ const usageText = `usage:
 	                [--report-file FILE] [--skip-bad-entries-logging]
 	                [--path-pattern-style regex|glob|none] [--schema FILE] [--dry-run]
 	                [--additional-config FILE] [--expand-commands] [@ARGUMENTS-FILE]
+	                [--target-format database|backup] [--target-location DIR] [--compress] [--temp-path DIR]
 	gql import incremental <file.gqlite> [options of import full] [--update-all-matching-relationships] [--force]
 	                [--stage all|prepare|build|merge]
 	                         change a database with CSV or Parquet files

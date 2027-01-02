@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/bulkimport"
+	"github.com/gzigurellasLab/GrafQLite/internal/cloudstorage/cloudtest"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 func TestImportFull(t *testing.T) {
@@ -76,7 +79,7 @@ func TestImportOptions(t *testing.T) {
 		Delimiter:     '\t', ArrayDelimiter: ';', VectorDelimiter: '|', Quote: '\'', IDType: "integer", PatternStyle: "glob", Schema: "s.cypher", DryRun: true, Stage: "all",
 		TrimStrings: true, IgnoreEmptyStrings: true, IgnoreExtraColumns: true, LegacyQuoting: true, MultilineFields: true,
 		SkipRepeatedHeaders: true, OverwriteDestination: true,
-		SkipDuplicateNodes: true, SkipBadRelationships: true, BadTolerance: 7, ReportFile: "r.txt", SkipReport: true,
+		SkipDuplicateNodes: true, SkipBadRelationships: true, BadTolerance: 7, ReportFile: "r.txt", SkipReport: true, TemporaryStorage: "/tmp",
 	}
 	if err != nil || path != "x.gqlite" || !reflect.DeepEqual(options, want) {
 		t.Errorf("got %q, %+v, %v, want %+v", path, options, err, want)
@@ -151,6 +154,67 @@ func TestImportIncremental(t *testing.T) {
 		c.Dir = directory
 		if output, _ := c.CombinedOutput(); !strings.HasPrefix(string(output), test.want) {
 			t.Errorf("%s: got %q, want %q", test.arguments, output, test.want)
+		}
+	}
+}
+
+func TestImportIntoBackup(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "people.csv"), []byte("id:ID,name\n1,Ann\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := func(arguments ...string) (string, error) {
+		c := gqlCommand(arguments...)
+		c.Dir = directory
+		output, err := c.CombinedOutput()
+		return string(output), err
+	}
+	output, err := command("import", "full", "films.gqlite", "--nodes=Person=people.csv", "--target-format=backup", "--target-location=backups", "--compress")
+	if err != nil || !strings.HasPrefix(output, "import OK: backups/films-") || !strings.Contains(output, ".backup (1 nodes, 0 relationships, 2 properties)\n") {
+		t.Fatalf("got %q, %v", output, err)
+	}
+	for _, name := range []string{"films.gqlite", "films.gqlite.log"} {
+		if _, err := os.Stat(filepath.Join(directory, name)); err == nil {
+			t.Errorf("%s is left", name)
+		}
+	}
+	archives, _, err := storage.BackupsIn(filepath.Join(directory, "backups"))
+	if err != nil || len(archives) != 1 || archives[0].Database != "films" || !archives[0].Full || !archives[0].Compressed {
+		t.Fatalf("the archives are %+v, %v", archives, err)
+	}
+	if left, _ := os.ReadDir(filepath.Join(directory, "backups")); len(left) != 1 {
+		t.Errorf("the folder has %v", left)
+	}
+	if output, err := command("restore", archives[0].Path, "restored.gqlite"); err != nil {
+		t.Fatalf("%s: %v", output, err)
+	}
+	if output, err := command("query", "restored.gqlite", "MATCH (a:Person) RETURN a.name AS name"); err != nil || !strings.Contains(output, "Ann") {
+		t.Errorf("the database has %q, %v", output, err)
+	}
+	if output, err := command("import", "full", "films.gqlite", "--nodes=people.csv", "--target-format=backup", "--target-location=backups", "--dry-run"); err != nil || !strings.HasPrefix(output, "dry run OK") {
+		t.Errorf("got %q, %v", output, err)
+	}
+	stored := &cloudtest.Storage{}
+	cloud := httptest.NewServer(stored)
+	defer cloud.Close()
+	t.Setenv("AWS_ENDPOINT_URL", cloud.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	workplace := t.TempDir()
+	output, err = command("import", "full", "films.gqlite", "--nodes=Person=people.csv", "--target-format=backup", "--target-location=s3://bucket/archives", "--temp-path="+workplace)
+	if err != nil || !strings.HasPrefix(output, "import OK: s3://bucket/archives/films-") || len(stored.Objects()) != 1 {
+		t.Errorf("got %q, %v", output, err)
+	}
+	if left, _ := os.ReadDir(workplace); len(left) != 0 {
+		t.Errorf("%d files stay in the temporary directory", len(left))
+	}
+	for want, arguments := range map[string][]string{
+		"needs --target-location":          {"--target-format=backup"},
+		"only with --target-format=backup": {"--target-location=backups"},
+		"the format is database or backup": {"--target-format=tape"},
+	} {
+		if output, err := command(append([]string{"import", "full", "x.gqlite", "--nodes=people.csv"}, arguments...)...); err == nil || !strings.Contains(output, want) {
+			t.Errorf("%q: got %q, %v, want %q", arguments, output, err, want)
 		}
 	}
 }

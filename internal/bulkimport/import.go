@@ -60,6 +60,12 @@ type Options struct {
 	UpdateAllMatching bool   // relationships that a line can mean
 	Stage             string // prepare, build, merge, or all
 
+	// BackupFolder is where the command writes an archive in place of the
+	// database, or "".
+	BackupFolder     string
+	CompressBackup   bool
+	TemporaryStorage string // a directory for an archive that goes to a cloud, or ""
+
 	changes bool // to a database, and not a new one
 }
 

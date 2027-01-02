@@ -503,6 +503,21 @@ func (d *DB) BackupArchive(destination string) error {
 	return d.ds.BackupArchive(destination)
 }
 
+// WriteArchive writes an archive of a database file that nobody uses. The archive
+// has the name for the database.
+func WriteArchive(path, name, destination string, compress bool) error {
+	d, err := OpenSingleFile(path)
+	if err != nil {
+		return err
+	}
+	d.databaseName = name
+	archive, err := d.OnlineBackup(compress, nil)
+	if err = errors.Join(err, d.Close()); err != nil {
+		return err
+	}
+	return os.WriteFile(destination, archive, 0o600)
+}
+
 // OnlineBackup returns an archive of the database, or of its changes after
 // another archive. The database keeps its transactions from then on.
 func (d *DB) OnlineBackup(compress bool, after *storage.BackupInformation) ([]byte, error) {
