@@ -59,6 +59,20 @@ func (c *httpClient) try(method, path, body string, headers ...string) (int, str
 	return response.StatusCode, string(text), err
 }
 
+// wait returns when the server answers.
+func (c *httpClient) wait() {
+	c.t.Helper()
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		_, _, err := c.try("GET", "/", "")
+		if err == nil {
+			return
+		}
+		if time.Since(start) > 20*time.Second {
+			c.t.Fatal(err)
+		}
+	}
+}
+
 const (
 	queryPath = "/db/neo4j/query/v2"
 	oneRow    = `{"statement":"RETURN 1 AS x"}`
@@ -150,13 +164,7 @@ func TestQueryAPIWithoutUsers(t *testing.T) {
 	}
 	defer func() { _ = command.Process.Kill(); _ = command.Wait() }()
 	client := &httpClient{t: t, url: "http://" + address}
-	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
-		if _, _, err := client.try("GET", "/", ""); err == nil {
-			break
-		} else if time.Since(start) > 20*time.Second {
-			t.Fatal(err)
-		}
-	}
+	client.wait()
 	if status, text := client.ask("POST", queryPath, oneRow); status != 202 {
 		t.Errorf("without a browser: %d %s", status, text)
 	}
