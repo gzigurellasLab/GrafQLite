@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -30,7 +31,7 @@ func newS3Request(ctx context.Context, named object, region string, options Opti
 		return nil, err
 	}
 	address.RawQuery = named.query
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
+	request, err := named.request(ctx, address.String())
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +42,11 @@ func newS3Request(ctx context.Context, named object, region string, options Opti
 		}
 	}
 	if credentials.key != "" {
-		signS3(request, credentials, region, time.Now())
+		hash, err := hashOf(named.body)
+		if err != nil {
+			return nil, err
+		}
+		signS3(request, credentials, region, time.Now(), hash)
 	}
 	return request, nil
 }
@@ -66,12 +71,22 @@ func s3Address(named object, profile awsProfile, region string) (*url.URL, error
 	return addressAt("https://"+host, path)
 }
 
-// signS3 signs a request without a body, with version 4 of the signatures of
-// Amazon. The query must be in the order of its names.
-func signS3(request *http.Request, credentials awsCredentials, region string, now time.Time) {
-	const emptyBody = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+func hashOf(body *io.SectionReader) (string, error) {
+	if body == nil {
+		return emptyHash, nil
+	}
+	hash := sha256.New()
+	_, err := io.Copy(hash, io.NewSectionReader(body, 0, body.Size()))
+	return hex.EncodeToString(hash.Sum(nil)), err
+}
+
+// signS3 signs a request with version 4 of the signatures of Amazon. The query
+// must be in the order of its names, and the hash is the one of the body.
+func signS3(request *http.Request, credentials awsCredentials, region string, now time.Time, hash string) {
 	moment := now.UTC().Format("20060102T150405Z")
-	request.Header.Set("X-Amz-Content-Sha256", emptyBody)
+	request.Header.Set("X-Amz-Content-Sha256", hash)
 	request.Header.Set("X-Amz-Date", moment)
 	if credentials.token != "" {
 		request.Header.Set("X-Amz-Security-Token", credentials.token)
@@ -91,7 +106,7 @@ func signS3(request *http.Request, credentials awsCredentials, region string, no
 	})
 	signed := strings.Join(names, ";")
 	canonical := strings.Join([]string{
-		request.Method, request.URL.EscapedPath(), request.URL.RawQuery, strings.Join(headers, "\n") + "\n", signed, emptyBody,
+		request.Method, request.URL.EscapedPath(), request.URL.RawQuery, strings.Join(headers, "\n") + "\n", signed, hash,
 	}, "\n")
 
 	scope := moment[:8] + "/" + region + "/s3/aws4_request"

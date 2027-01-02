@@ -117,7 +117,7 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 		}
 		client, closeClient := csvClient(address, access)
 		return openCSVResponse(source, closeClient, func() (*http.Response, error) {
-			options := cloudOptions()
+			options := CloudOptions()
 			options.Client = client
 			// The privileges allow one address, and another region has another.
 			options.OtherRegions = options.OtherRegions && access.ResolvedIP == ""
@@ -156,8 +156,8 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 	return openLocalCSVSource(importPath(path))
 }
 
-// cloudOptions returns what the settings say about cloud storage.
-func cloudOptions() cloudstorage.Options {
+// CloudOptions returns what the settings say about cloud storage.
+func CloudOptions() cloudstorage.Options {
 	return cloudstorage.Options{
 		OtherRegions:   settingNamed(otherRegionsSetting).current() == "true",
 		AzureSuffix:    settingNamed(azureSuffixSetting).current(),
@@ -168,7 +168,7 @@ func cloudOptions() cloudstorage.Options {
 // CloudAddress returns the web address of an object of cloud storage that LOAD
 // CSV names, such as s3://bucket/name.
 func CloudAddress(source string) (*url.URL, error) {
-	return cloudstorage.Address(source, cloudOptions())
+	return cloudstorage.Address(source, CloudOptions())
 }
 
 // csvClient returns the client that asks for a web address. If the privileges

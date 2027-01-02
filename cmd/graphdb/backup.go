@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,10 +22,12 @@ import (
 
 // serverBackup writes archives of databases that servers have open.
 type serverBackup struct {
-	from                      []string // addresses, which have the same databases
-	directory, user, password string
-	kind                      string   // FULL, DIFF, or AUTO
-	databases                 []string // names, or patterns such as film*
+	from           []string // addresses, which have the same databases
+	folder         backupFolder
+	temporary      string // a directory
+	user, password string
+	kind           string   // FULL, DIFF, or AUTO
+	databases      []string // names, or patterns such as film*
 
 	compress, preferDiff, skipEmpty, skipValidation bool
 	metadata                                        backupMetadata
@@ -43,7 +46,8 @@ func parseServerBackup(args []string) (*serverBackup, error) {
 		}
 		return nil
 	})
-	flags.StringVar(&b.directory, "to-path", "", "")
+	to := flags.String("to-path", "", "")
+	flags.StringVar(&b.temporary, "temp-path", "", "")
 	flags.StringVar(&b.user, "user", os.Getenv("GQL_BOLT_USERNAME"), "")
 	flags.StringVar(&b.password, "password", os.Getenv("GQL_BOLT_PASSWORD"), "")
 	flags.StringVar(&b.kind, "type", "AUTO", "")
@@ -60,8 +64,11 @@ func parseServerBackup(args []string) (*serverBackup, error) {
 	if !slices.Contains([]string{"FULL", "DIFF", "AUTO"}, b.kind) {
 		return nil, fmt.Errorf("--type must be FULL, DIFF, or AUTO, and not %q", b.kind)
 	}
-	if b.directory == "" {
+	if *to == "" {
 		return nil, errors.New("--to-path must name a directory for the archives")
+	}
+	if b.folder, err = openBackupFolder(*to); err != nil {
+		return nil, err
 	}
 	if len(b.databases) == 0 {
 		b.databases = []string{"neo4j"}
@@ -94,9 +101,6 @@ func (b *serverBackup) run(ctx context.Context) error {
 	names, err := b.findDatabases(ctx, servers)
 	if err != nil {
 		return errors.Join(append(problems, err)...)
-	}
-	if err := os.MkdirAll(b.directory, 0o750); err != nil {
-		return err
 	}
 	for _, name := range names {
 		archive, err := b.write(ctx, servers, name)
@@ -155,11 +159,11 @@ func (b *serverBackup) findDatabases(ctx context.Context, servers []neo4j.Driver
 // write writes one archive. It has its name only once it is complete and
 // checked. The result is empty if there is nothing to write.
 func (b *serverBackup) write(ctx context.Context, servers []neo4j.DriverWithContext, name string) (string, error) {
-	parent, err := b.findParent(name)
+	parent, err := b.findParent(ctx, name)
 	if err != nil {
 		return "", err
 	}
-	workplace, err := os.MkdirTemp(b.directory, ".backup-*")
+	workplace, err := b.folder.workplace(b.temporary)
 	if err != nil {
 		return "", err
 	}
@@ -185,17 +189,17 @@ func (b *serverBackup) write(ctx context.Context, servers []neo4j.DriverWithCont
 	if err := b.metadata.add(ctx, servers, name, part); err != nil {
 		return "", err
 	}
-	return nameArchive(part, b.directory, name)
+	return b.folder.add(ctx, part, name)
 }
 
 // findParent returns the archive that the next one of a database continues, or
 // nil for a full one.
-func (b *serverBackup) findParent(name string) (*storage.BackupFile, error) {
+func (b *serverBackup) findParent(ctx context.Context, name string) (*storage.BackupFile, error) {
 	if b.kind == "FULL" {
 		return nil, nil
 	}
-	files, _, err := storage.BackupsIn(b.directory)
-	if err != nil {
+	files, _, err := b.folder.archives(ctx)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	var latest, latestFull, latestDiff *storage.BackupFile
@@ -220,7 +224,7 @@ func (b *serverBackup) findParent(name string) (*storage.BackupFile, error) {
 	case latest == nil && b.kind == "AUTO":
 		return nil, nil
 	case latest == nil:
-		return nil, fmt.Errorf("there is no backup in %s that a differential one could continue", b.directory)
+		return nil, fmt.Errorf("there is no backup in %s that a differential one could continue", b.folder)
 	case b.skipValidation:
 		return latest, nil
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
@@ -140,7 +140,7 @@ func aggregateBackup(last storage.BackupFile, files []storage.BackupFile, keep b
 			return err
 		}
 	}
-	name, err := nameArchive(part.Name(), filepath.Dir(last.Path), last.Database)
+	name, err := backupFolder(filepath.Dir(last.Path)).add(context.Background(), part.Name(), last.Database)
 	if err != nil {
 		return err
 	}
@@ -152,15 +152,4 @@ func aggregateBackup(last storage.BackupFile, files []storage.BackupFile, keep b
 		err = errors.Join(err, os.Remove(file.Path))
 	}
 	return err
-}
-
-// nameArchive gives an archive its name. It never replaces another file.
-func nameArchive(part, folder, database string) (string, error) {
-	for {
-		archive := filepath.Join(folder, strings.ToLower(database)+"-"+time.Now().UTC().Format("2006-01-02T15-04-05")+".backup")
-		if err := os.Link(part, archive); !os.IsExist(err) {
-			return archive, err
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
 }

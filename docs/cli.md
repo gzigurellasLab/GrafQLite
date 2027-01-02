@@ -394,7 +394,8 @@ gql backup --from localhost:7687 --user neo4j --password secret \
 | Option | Meaning |
 | --- | --- |
 | `--from URI` | the Bolt address of the server, as drivers use it, such as `bolt+s://graph.example.com`, or `localhost:7687`. With several ones, separated by commas, the command asks one after another |
-| `--to-path DIRECTORY` | where the archives are written |
+| `--to-path DIRECTORY` | where the archives are written: a directory, or a folder in cloud storage |
+| `--temp-path DIRECTORY` | for cloud storage, where an archive is before it is complete. It needs the space for one. The default is the temporary directory of the system |
 | `--type TYPE` | `FULL`, `DIFF`, or `AUTO`, which is the default |
 | `--compress` | compress the archives. This is the default. With `=false` behind it, they are larger, and need less time |
 | `--include-metadata WHAT` | which users and roles the archive has: `all`, which is the default, `roles`, `users`, `users=alice,bob`, or `none` |
@@ -420,6 +421,18 @@ gql backup --from localhost:7687 --to-path /backups films   # each hour
 gql backup --from localhost:7687 --to-path /backups --type FULL films   # each week
 gql restore /backups/films-2027-01-31T10-20-30.backup ./films.gqlite
 ```
+
+The folder can be in [cloud storage](serving.md#files-in-cloud-storage), with the
+credentials that this page describes:
+
+```sh
+gql backup --from localhost:7687 --to-path s3://backups/graphs/ films
+```
+
+These credentials must allow to write, read, and list objects. An archive is
+there only once it is complete, and it never replaces another one. For a
+differential one, the command reads what the archives in the folder say about
+themselves, and not their data.
 
 An archive also has the commands that create the roles with privileges for the
 database, their auth rules, and the users with these roles, with their encrypted

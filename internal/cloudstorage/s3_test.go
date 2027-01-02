@@ -44,6 +44,7 @@ func withoutCredentials(t *testing.T) {
 func forgetCredentials() {
 	awsRole.forget()
 	googleTokens.forget()
+	googleWriteTokens.forget()
 	azureTokens.forget()
 }
 
@@ -56,7 +57,7 @@ func TestSignedRequest(t *testing.T) {
 	}
 	request.Header.Set("Range", "bytes=0-9")
 	signS3(request, awsCredentials{key: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"},
-		"us-east-1", time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC))
+		"us-east-1", time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC), emptyHash)
 	want := "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request," +
 		"SignedHeaders=host;range;x-amz-content-sha256;x-amz-date," +
 		"Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
