@@ -11,7 +11,8 @@ import (
 // about parts of Neo4j that GrafQLite does not have. Settings that would change
 // results, limits, or what users may do are not here, so that the server refuses
 // them. New databases have only one format, and full-text indexes are always up
-// to date, which is more than an eventually consistent one promises.
+// to date, which is more than an eventually consistent one promises. A server
+// makes its own key for the passwords of remote aliases, and needs no keystore.
 var unusedSettings = strings.Fields(`
 db.checkpoint
 db.checkpoint.interval.time
@@ -104,6 +105,9 @@ dbms.security.http_access_control_allow_origin
 dbms.security.http_auth_allowlist
 dbms.security.http_static_content_security_policy_header
 dbms.security.http_strict_transport_security
+dbms.security.key.name
+dbms.security.keystore.password
+dbms.security.keystore.path
 dbms.security.logs.ldap.groups_at_debug_level_enabled
 dbms.security.logs.oidc.jwt_claims_at_debug_level_enabled
 dbms.security.tls_reload_enabled
@@ -198,9 +202,6 @@ server.windows_service_name
 
 // unsupportedSettings are the other settings in the manual that do not work.
 var unsupportedSettings = strings.Fields(`
-dbms.security.key.name
-dbms.security.keystore.password
-dbms.security.keystore.path
 server.bolt.unix_socket_auth
 server.bolt.unix_socket_enabled
 `)
