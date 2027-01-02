@@ -72,6 +72,7 @@ func importFlags(o *bulkimport.Options) *flag.FlagSet {
 	flags.Func("vector-delimiter", "", character(&o.VectorDelimiter))
 	flags.Func("quote", "", character(&o.Quote))
 	flags.Func("id-type", "", func(text string) error { o.IDType = strings.ToLower(text); return nil })
+	flags.Func("path-pattern-style", "", func(text string) error { o.PatternStyle = strings.ToLower(text); return nil })
 	flags.BoolVar(&o.TrimStrings, "trim-strings", false, "")
 	flags.BoolVar(&o.IgnoreEmptyStrings, "ignore-empty-strings", false, "")
 	flags.BoolVar(&o.IgnoreExtraColumns, "ignore-extra-columns", false, "")
@@ -121,11 +122,7 @@ func importSource(text string) (bulkimport.Source, error) {
 	if names, rest, found := strings.Cut(text, "="); found && !strings.Contains(names, "/") {
 		source.Names, files = strings.Split(names, ":"), rest
 	}
-	for file := range strings.SplitSeq(files, ",") {
-		if file = strings.TrimSpace(file); file != "" {
-			source.Files = append(source.Files, file)
-		}
-	}
+	source.Files = bulkimport.SplitFiles(files)
 	if source.Files == nil {
 		return source, fmt.Errorf("%q has no files", text)
 	}
