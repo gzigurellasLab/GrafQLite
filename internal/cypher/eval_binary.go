@@ -61,8 +61,19 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 				return mergeMaps(left, right), nil
 			}
 		}
+		if list, ok := l.([]any); ok && b.Op == "+" && rv != nil {
+			if added, ok := rv.([]any); ok {
+				return c.growing.add(list, added...)
+			}
+			return c.growing.add(list, rv)
+		}
 		return arith(b.Op, l, rv)
 	case "||":
+		if list, ok := l.([]any); ok {
+			if added, ok := rv.([]any); ok {
+				return c.growing.add(list, added...)
+			}
+		}
 		return arith(b.Op, l, rv)
 	case "<->":
 		if l == nil || rv == nil {
