@@ -2,6 +2,7 @@ package boltserver
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
@@ -56,6 +57,9 @@ func TestProceduresInExplicitTransactions(t *testing.T) {
 		if alone != inside {
 			t.Errorf("%s: %s\nin a transaction: %s", query, alone, inside)
 		}
+		if strings.Contains(alone, "UnknownError") {
+			t.Errorf("%s: %s", query, alone)
+		}
 	}
 	result, err := session.Run(`SHOW PROCEDURES YIELD name, argumentDescription, mode WHERE NOT any(argument IN argumentDescription WHERE argument.default IS NULL) 
 		AND NOT name IN ['dbms.listPools', 'dbms.listTransactions', 'grafqlite.backup'] RETURN name // without those about the moment`, nil)
@@ -67,6 +71,7 @@ func TestProceduresInExplicitTransactions(t *testing.T) {
 		t.Fatalf("%d procedures, %v", len(records), err)
 	}
 	check(`CALL grafqlite.backup() YIELD data RETURN count(data) > 0 AS any`)
+	check(`CALL grafqlite.backup('') YIELD data RETURN count(data) > 0 AS any`)
 	for _, record := range records {
 		check(fmt.Sprintf("CALL %s()", record.Values[0]))
 	}

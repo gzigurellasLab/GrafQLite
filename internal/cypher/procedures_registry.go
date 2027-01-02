@@ -3,6 +3,7 @@ package cypher
 import (
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -364,6 +365,12 @@ func procInvoke(g *graph.Graph, name string, args []any, params Params) ([]row, 
 	} else {
 		if isBoosted(name, params) {
 			params = boostedParams(params)
+		}
+		if p.BuiltIn && len(args) < len(p.Args) {
+			args = slices.Clone(args)
+			for _, missing := range p.Args[len(args):] {
+				args = append(args, missing.Default)
+			}
 		}
 		tx := newTx(g, p.Mode, params)
 		if valRows, err = p.Fn(tx, args); err == nil {
