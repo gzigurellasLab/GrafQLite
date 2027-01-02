@@ -104,7 +104,12 @@ func (m *Manager) FetchArchive(ctx context.Context, name string, seed Seed) (arc
 	}
 	remove = func() { _ = os.RemoveAll(workplace) }
 	if archive = local; local == "" {
-		if archive, err = m.fetchChain(ctx, workplace, parsed, cmp.Or(seed.Database, name), seed); err != nil {
+		var from seedFolder
+		folder, _ := splitSeed(parsed)
+		if from, err = m.seedFolder(ctx, parsed, folder, seed.Options); err == nil {
+			archive, err = fetchChain(ctx, workplace, parsed, from, cmp.Or(seed.Database, name), seed)
+		}
+		if err != nil {
 			err = fmt.Errorf("read %s: %w", parsed.Redacted(), err)
 		}
 	}
@@ -120,12 +125,31 @@ func (m *Manager) FetchArchive(ctx context.Context, name string, seed Seed) (arc
 	return archive, remove, nil
 }
 
-func (m *Manager) fetchChain(ctx context.Context, workplace string, address *url.URL, database string, seed Seed) (string, error) {
-	folder, name := splitSeed(address)
-	from, err := m.seedFolder(ctx, address, folder, seed.Options)
+// FetchCloudArchive returns a file with an archive in cloud storage, or with the
+// newest one of a database in a folder there. The archives that it continues are
+// beside it. The caller calls remove once it does not need them anymore.
+func FetchCloudArchive(ctx context.Context, directory, uri, database string) (archive string, remove func(), err error) {
+	address, err := url.Parse(uri)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	workplace, err := os.MkdirTemp(directory, ".archives-*")
+	if err != nil {
+		return "", nil, err
+	}
+	remove = func() { _ = os.RemoveAll(workplace) }
+	folder, _ := splitSeed(address)
+	archive, err = fetchChain(ctx, workplace, address, otherFolder(ctx, address, folder, cypher.SeedOptions{}), database, Seed{URI: uri})
+	if err != nil {
+		remove()
+		return "", nil, fmt.Errorf("read %s: %w", address.Redacted(), err)
+	}
+	return archive, remove, nil
+}
+
+func fetchChain(ctx context.Context, workplace string, address *url.URL, from seedFolder, database string, seed Seed) (string, error) {
+	folder, name := splitSeed(address)
+	var err error
 	fetch := func(file cypher.SeedFile) (string, error) {
 		target := filepath.Join(workplace, filepath.Base(cmp.Or(file.Name, "archive")))
 		return target, download(ctx, target, func() (io.ReadCloser, error) { return from.open(file.Address) })
@@ -203,17 +227,22 @@ func download(ctx context.Context, target string, open func() (io.ReadCloser, er
 	return errors.Join(err, file.Close())
 }
 
+// otherFolder is a folder that is not on a server of the cluster.
+func otherFolder(ctx context.Context, address *url.URL, folder string, options cypher.SeedOptions) seedFolder {
+	from := seedFolder{open: func(address string) (io.ReadCloser, error) { return cypher.OpenSeed(ctx, address, options) }}
+	if cloudstorage.IsURI(address.String()) {
+		from.list = func() ([]cypher.SeedFile, error) {
+			whole := *address
+			whole.Path, whole.RawPath = folder, ""
+			return cypher.CloudArchives(ctx, whole.String(), options)
+		}
+	}
+	return from
+}
+
 func (m *Manager) seedFolder(ctx context.Context, address *url.URL, folder string, options cypher.SeedOptions) (seedFolder, error) {
 	if !strings.EqualFold(address.Scheme, "server") {
-		from := seedFolder{open: func(address string) (io.ReadCloser, error) { return cypher.OpenSeed(ctx, address, options) }}
-		if cloudstorage.IsURI(address.String()) {
-			from.list = func() ([]cypher.SeedFile, error) {
-				whole := *address
-				whole.Path, whole.RawPath = folder, ""
-				return cypher.CloudArchives(ctx, whole.String(), options)
-			}
-		}
-		return from, nil
+		return otherFolder(ctx, address, folder, options), nil
 	}
 	m.mu.RLock()
 	index := findManagedServer(m.topology, address.Host)

@@ -169,3 +169,21 @@ func assertConvertedDatabase(t *testing.T, converted *DB) {
 		t.Fatalf("converted graph rows = %#v", result.Rows)
 	}
 }
+
+func TestOverwriteRefusesTheFilesOfACluster(t *testing.T) {
+	folder := t.TempDir()
+	from := filepath.Join(folder, "from.gqlite")
+	d, err := OpenSingleFile(from)
+	must(t, err)
+	must(t, d.Close())
+	path := filepath.Join(folder, "copy.gqlite")
+	d, err = OpenSingleFile(path)
+	must(t, err)
+	refuse := func() error { return ErrNotLeader }
+	_, err = d.Replicate(func([]byte) (any, error) { return nil, refuse() }, refuse)
+	must(t, err)
+	must(t, d.Close())
+	if err := Overwrite(path, from); err == nil || !strings.Contains(err.Error(), "cluster") {
+		t.Errorf("got %v", err)
+	}
+}
