@@ -11,6 +11,10 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/ianaindex"
+	"golang.org/x/text/encoding/unicode"
+
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -40,6 +44,8 @@ type Options struct {
 	OverwriteDestination bool
 	PatternStyle         string // of files: regex, glob, or none
 
+	encoding encoding.Encoding // of the files with data, or nil for UTF-8
+
 	Schema string // a file with commands for indexes and constraints, or ""
 	DryRun bool   // read all files and write nothing
 
@@ -58,6 +64,27 @@ type Options struct {
 // DefaultOptions returns the options without files.
 func DefaultOptions() Options {
 	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string", PatternStyle: "regex", BadTolerance: -1, ReportFile: "import.report", Stage: "all"}
+}
+
+// SetEncoding sets the character set of the files with data by its name or one of
+// its other names, such as ISO-8859-1 or latin1.
+func (o *Options) SetEncoding(name string) error {
+	found, err := ianaindex.IANA.Encoding(name)
+	if err != nil || found == nil {
+		return fmt.Errorf("%q is not a character set that gql can read", name)
+	}
+	if o.encoding = found; found == unicode.UTF8 {
+		o.encoding = nil
+	}
+	return nil
+}
+
+// decoded returns the text of a file in UTF-8.
+func (o *Options) decoded(file io.Reader) io.Reader {
+	if o.encoding == nil {
+		return file
+	}
+	return o.encoding.NewDecoder().Reader(file)
 }
 
 // form says how a file is written. multiline has those with fields of more than
@@ -228,7 +255,7 @@ func (i *importer) read(source Source, nodes bool, add func(record) error) error
 		if err != nil {
 			return err
 		}
-		reader := cypher.NewCSVReader(file, path, i.form(path, multiline))
+		reader := cypher.NewCSVReader(i.decoded(file), path, i.form(path, multiline))
 		for first := true; err == nil; first = false {
 			var fields []any
 			if fields, err = reader.Read(); err != nil {
