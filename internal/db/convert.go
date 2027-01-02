@@ -3,6 +3,7 @@ package db
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,63 @@ func Create(path string, replace bool, fill func(*DB) error) error {
 		return err
 	}
 	return syncConversionDirectory(filepath.Dir(path))
+}
+
+// Change runs change with a copy of the database in a file, and then puts the
+// copy in its place. After an error, or if dry, the file is as before.
+func Change(path string, dry bool, change func(*DB) error) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	release, err := storage.LockUnused(path)
+	if err != nil {
+		return err
+	}
+	defer release()
+	stage, err := newConversionStage(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(stage.root) }()
+	if err := copyDatabaseFile(path, stage.path); err != nil {
+		return err
+	}
+	target, err := Open(stage.path)
+	if err != nil {
+		return err
+	}
+	err = change(target)
+	if err == nil && !dry {
+		if err = target.Checkpoint(); err == nil {
+			err = target.CheckIntegrity()
+		}
+	}
+	if err := errors.Join(err, target.Close()); err != nil || dry {
+		return err
+	}
+	if err := os.Rename(stage.path, path); err != nil {
+		return err
+	}
+	return syncConversionDirectory(filepath.Dir(path))
+}
+
+func copyDatabaseFile(from, to string) error {
+	source, err := os.Open(from) // #nosec G304 -- who changes the database chooses the file
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	information, err := source.Stat()
+	if err != nil {
+		return err
+	}
+	target, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, information.Mode().Perm()) // #nosec G304 -- next to from
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(target, source)
+	return errors.Join(err, target.Sync(), target.Close())
 }
 
 // Load makes g the graph of an empty database in a single file. Nobody may

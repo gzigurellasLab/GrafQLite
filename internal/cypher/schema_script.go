@@ -1,19 +1,21 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
 
-// SchemaScript returns the commands of a script with semicolons between them,
-// which create indexes and constraints or set the graph type. CYPHER 5 or
-// CYPHER 25 before a command is also for the commands after it.
-func SchemaScript(script string) ([]string, error) {
+// SchemaScript returns the commands of a script with semicolons between them. For
+// a new database these create indexes and constraints, or set the graph type. For
+// one that changes they can drop something too, which drops has, or change the
+// graph type. CYPHER 5 or CYPHER 25 before a command is also for the commands
+// after it.
+func SchemaScript(script string, changes bool) (drops, commands []string, err error) {
 	tokens, err := lex(script)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", script, err)
+		return nil, nil, fmt.Errorf("%s: %w", script, err)
 	}
-	var commands []string
 	version := ""
 	for len(tokens) > 0 {
 		var command []token
@@ -32,30 +34,38 @@ func SchemaScript(script string) ([]string, error) {
 			continue
 		}
 		text := script[command[0].start:command[len(command)-1].end]
-		if err := checkSchemaScript(text, version); err != nil {
-			return nil, fmt.Errorf("%s: %w", text, err)
+		drop, err := readSchemaCommand(text, version, changes)
+		switch {
+		case err != nil:
+			return nil, nil, fmt.Errorf("%s: %w", text, err)
+		case drop:
+			drops = append(drops, version+text)
+		default:
+			commands = append(commands, version+text)
 		}
-		commands = append(commands, version+text)
 	}
-	return commands, nil
+	return drops, commands, nil
 }
 
-func checkSchemaScript(text, version string) error {
+func readSchemaCommand(text, version string, changes bool) (drop bool, err error) {
 	graphType, err := ParseGraphTypeCommand(text)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if graphType != nil && graphType.Action == "SET" {
-		return nil
+	if graphType != nil && (graphType.Action != "SET") == changes {
+		return graphType.Action == "DROP", nil
 	}
 	if graphType == nil {
 		query, err := Parse(version + text)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if command := query.SchemaCommand(); command != nil && !command.Drop {
-			return nil
+		if command := query.SchemaCommand(); command != nil && (changes || !command.Drop) {
+			return command.Drop, nil
 		}
 	}
-	return fmt.Errorf("a schema can only have CREATE INDEX, CREATE CONSTRAINT, and ALTER CURRENT GRAPH TYPE SET")
+	if changes {
+		return false, errors.New("the schema of an incremental import can only have CREATE and DROP for indexes and constraints, and ALTER CURRENT GRAPH TYPE with ADD, DROP, or ALTER")
+	}
+	return false, errors.New("a schema can only have CREATE INDEX, CREATE CONSTRAINT, and ALTER CURRENT GRAPH TYPE SET")
 }

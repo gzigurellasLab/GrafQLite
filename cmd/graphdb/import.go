@@ -12,20 +12,25 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/bulkimport"
 )
 
-// cmdImport makes a database from CSV files. Its options are those of
+// cmdImport makes or changes a database with CSV files. Its options are those of
 // neo4j-admin database import.
 func cmdImport(args []string) {
 	if len(args) == 0 {
-		fatal(errors.New("gql import needs full and then the options"))
+		fatal(errors.New("gql import needs full or incremental, and then the options"))
 	}
-	if args[0] != "full" {
-		fatal(fmt.Errorf("gql import does not know %q, only full", args[0]))
+	run := bulkimport.Full
+	switch args[0] {
+	case "full":
+	case "incremental":
+		run = bulkimport.Incremental
+	default:
+		fatal(fmt.Errorf("gql import does not know %q, only full and incremental", args[0]))
 	}
-	path, options, err := importOptions(args[1:])
+	path, options, err := importOptions(args[0], args[1:])
 	if err != nil {
 		fatal(err)
 	}
-	counts, err := bulkimport.Full(path, options)
+	counts, err := run(path, options)
 	if err != nil {
 		fatal(err)
 	}
@@ -34,6 +39,9 @@ func cmdImport(args []string) {
 		done = "dry run OK, nothing is written"
 	}
 	fmt.Printf("%s (%d nodes, %d relationships, %d properties)\n", done, counts.Nodes, counts.Relationships, counts.Properties)
+	if counts.Updated+counts.Deleted != 0 {
+		fmt.Printf("%d updated, %d deleted\n", counts.Updated, counts.Deleted)
+	}
 	if counts.Skipped == 0 {
 		return
 	}
@@ -45,7 +53,7 @@ func cmdImport(args []string) {
 }
 
 // importFlags returns the options of gql import.
-func importFlags(o *bulkimport.Options, settings *serveOptions) *flag.FlagSet {
+func importFlags(mode string, o *bulkimport.Options, settings *serveOptions) *flag.FlagSet {
 	flags := flag.NewFlagSet("import", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	sources := func(list *[]bulkimport.Source) func(string) error {
@@ -89,7 +97,13 @@ func importFlags(o *bulkimport.Options, settings *serveOptions) *flag.FlagSet {
 		return nil // the value of --multiline-fields shows it
 	})
 	flags.BoolVar(&o.SkipRepeatedHeaders, "auto-skip-subsequent-headers", false, "")
-	flags.BoolVar(&o.OverwriteDestination, "overwrite-destination", false, "")
+	if mode == "full" {
+		flags.BoolVar(&o.OverwriteDestination, "overwrite-destination", false, "")
+	} else {
+		flags.BoolVar(&o.UpdateAllMatching, "update-all-matching-relationships", false, "")
+		flags.Bool("force", false, "") // the import changes all or nothing
+		flags.Func("stage", "", only("all"))
+	}
 	flags.BoolVar(&o.SkipDuplicateNodes, "skip-duplicate-nodes", false, "")
 	flags.BoolVar(&o.SkipBadRelationships, "skip-bad-relationships", false, "")
 	flags.Int64Var(&o.BadTolerance, "bad-tolerance", o.BadTolerance, "")
@@ -111,10 +125,10 @@ func importFlags(o *bulkimport.Options, settings *serveOptions) *flag.FlagSet {
 	return flags
 }
 
-func importOptions(args []string) (path string, options bulkimport.Options, err error) {
+func importOptions(mode string, args []string) (path string, options bulkimport.Options, err error) {
 	options = bulkimport.DefaultOptions()
 	var settings serveOptions
-	flags := importFlags(&options, &settings)
+	flags := importFlags(mode, &options, &settings)
 	if args, err = withArgumentFiles(args); err != nil {
 		return "", options, err
 	}
@@ -128,7 +142,7 @@ func importOptions(args []string) (path string, options bulkimport.Options, err 
 		}
 	}
 	if len(paths) != 1 {
-		return "", options, fmt.Errorf("gql import full needs one file for the database, not %d", len(paths))
+		return "", options, fmt.Errorf("gql import %s needs one file for the database, not %d", mode, len(paths))
 	}
 	if settings.configFile != "" {
 		err = settings.readConfigFile()

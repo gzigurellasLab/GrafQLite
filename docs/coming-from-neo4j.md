@@ -38,7 +38,8 @@ storage](serving.md#files-in-cloud-storage).
 
 `gql import full` is the way for much data. It reads the same CSV files as
 `neo4j-admin database import full`, see [Importing CSV
-files](cli.md#importing-csv-files).
+files](cli.md#importing-csv-files). `gql import incremental` adds, changes, and
+deletes data in a database that exists.
 
 ## What is missing
 

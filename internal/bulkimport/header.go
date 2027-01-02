@@ -17,6 +17,11 @@ const (
 	endColumn
 	typeColumn
 	ignoredColumn
+
+	// These are only for changes.
+	actionColumn
+	removedLabelColumn
+	removedPropertyColumn
 )
 
 // column is a field of a header, such as age:int or personId:ID(Person).
@@ -49,7 +54,7 @@ func (o *Options) parseHeader(file string, fields []any, nodes bool) ([]column, 
 		if err != nil {
 			return nil, headerError(file, "%v", err)
 		}
-		if nodes && slices.Contains([]columnKind{startColumn, endColumn, typeColumn}, parsed.kind) || !nodes && slices.Contains([]columnKind{idColumn, labelColumn}, parsed.kind) {
+		if nodes && slices.Contains([]columnKind{startColumn, endColumn, typeColumn}, parsed.kind) || !nodes && slices.Contains([]columnKind{idColumn, labelColumn, removedLabelColumn}, parsed.kind) {
 			return nil, headerError(file, "%q has no meaning for %s", text, map[bool]string{true: "nodes", false: "relationships"}[nodes])
 		}
 		for _, before := range columns[:i] {
@@ -107,12 +112,25 @@ func (o *Options) parseColumn(text string) (column, error) {
 		c.group, kind = kind[open+1:len(kind)-1], kind[:open]
 	}
 	kind = strings.ToLower(kind)
-	special := map[string]columnKind{"id": idColumn, "label": labelColumn, "start_id": startColumn, "end_id": endColumn, "type": typeColumn, "ignore": ignoredColumn}
+	special := map[string]columnKind{"id": idColumn, "label": labelColumn, "start_id": startColumn, "end_id": endColumn, "type": typeColumn, "ignore": ignoredColumn,
+		"action": actionColumn, "+label": labelColumn, "-label": removedLabelColumn, "-property": removedPropertyColumn}
 	if known, found := special[kind]; found {
 		c.kind = known
+		if known >= actionColumn && !o.changes {
+			return c, fmt.Errorf("%q is only for an incremental import", text)
+		}
+		if label, found := strings.CutPrefix(c.group, "label:"); found && o.changes && known == idColumn {
+			if c.options == nil {
+				c.options = map[string]string{}
+			}
+			c.group, c.options["label"] = "", label
+		}
 		if known != idColumn {
 			c.name = ""
 			return c, nil
+		}
+		if c.name == "" && o.changes && o.IDType != "actual" {
+			return c, fmt.Errorf("%q needs the name of the property with the id", text)
 		}
 		if c.name == "" || o.IDType == "actual" {
 			c.name = ""
