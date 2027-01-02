@@ -66,7 +66,6 @@ func TestBoltErrorCode(t *testing.T) {
 		{"database not found", "database does not exist: analytics", "Neo.ClientError.Database.DatabaseNotFound"},
 		{"database ACCESS denied", "ACCESS on database 'analytics' is not allowed for user 'alice' with roles [PUBLIC, analyst]", "Neo.ClientError.Security.Forbidden"},
 		{"editor token privilege", "editor role cannot create label \"New\"; publisher role required", "Neo.ClientError.Security.Forbidden"},
-		{"password change required", "password change required", "Neo.ClientError.Security.Forbidden"},
 		{"user suspended", "user is suspended", "Neo.ClientError.Security.Forbidden"},
 		{"invalid current password", "invalid current password", "Neo.ClientError.Security.Unauthorized"},
 		{"recreate database missing target", `dbms.recreateDatabase: database "missing" does not exist`, "Neo.ClientError.Procedure.ProcedureCallFailed"},

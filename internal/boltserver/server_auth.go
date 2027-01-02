@@ -119,7 +119,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 			return fmt.Errorf("user is suspended")
 		}
 		if user.PasswordChangeRequired && (userCommand == nil || userCommand.Verb != "ALTER CURRENT") {
-			return fmt.Errorf("password change required")
+			return passwordChangeRequired()
 		}
 	}
 	params[cypher.SchemaAuthorizerParam] = cypher.SchemaAuthorizer(func(database, action string) error {

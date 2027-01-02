@@ -45,3 +45,13 @@ func validateNewPassword(password string) error {
 	}
 	return nil
 }
+
+// passwordChangeRequired is the error for a user who may only do that. Clients
+// know its code, and ask for a new password.
+func passwordChangeRequired() error {
+	return &statementError{
+		code:    "Neo.ClientError.Security.CredentialsExpired",
+		message: "Permission denied. The user and the password are right, but the password has to be changed first. To do so, run ALTER CURRENT USER SET PASSWORD FROM 'current password' TO 'new password' on the database system.",
+		status:  gqlstatus.New("42NFF"),
+	}
+}

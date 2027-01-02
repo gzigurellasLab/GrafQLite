@@ -3663,3 +3663,21 @@ func TestAlterUserRejectsUnchangedPasswordWithoutMutatingUser(t *testing.T) {
 		t.Fatal("successful password rotation did not replace the old credential")
 	}
 }
+
+func TestPasswordChangeRequired(t *testing.T) {
+	d, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	driver := serveUsers(t, NewServerWithUsers(d, "neo4j", map[string]User{"alice": {Password: "password", Roles: []string{"admin"}, PasswordChangeRequired: true}}))("alice")
+	for query, database := range map[string]string{"RETURN 1": "neo4j", "SHOW CURRENT USER": "system", "SHOW DATABASES": "system"} {
+		got := runForError(t, driver, database, query)
+		if got.Code != "Neo.ClientError.Security.CredentialsExpired" || !strings.Contains(got.Msg, "ALTER CURRENT USER SET PASSWORD FROM") || got.GqlStatus != "42NFF" {
+			t.Errorf("%s: got %v", query, got)
+		}
+	}
+	if err := runForErrorOrNil(t, driver, "system", "ALTER CURRENT USER SET PASSWORD FROM 'password' TO 'other password'"); err != nil {
+		t.Error(err)
+	}
+}
