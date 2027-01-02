@@ -1,7 +1,14 @@
 # Metrics
 
-`gql serve` and `gql serve-root` can tell [Prometheus](https://prometheus.io)
-how they are doing:
+`gql serve` and `gql serve-root` measure how they are doing. They can give the
+metrics to [Prometheus](#prometheus) and to [Graphite](#graphite), and write
+them to [CSV files](#csv-files). The metrics have the names of Neo4j, so that
+its dashboards and alerts work. They do not have queries or data, but the names
+of the databases.
+
+## Prometheus
+
+[Prometheus](https://prometheus.io) asks the server for the metrics:
 
 ```sh
 gql serve-root ./databases --setting server.metrics.prometheus.enabled=true
@@ -14,15 +21,49 @@ curl http://localhost:2004/metrics
 neo4j_database_neo4j_transaction_committed_total 42
 ```
 
-The metrics have the names of Neo4j, so that its dashboards and alerts work. For
-Prometheus, the dots become `_`, a counter ends with `_total`, and a histogram
-is a summary with the quantiles 0.5, 0.75, 0.95, 0.98, 0.99, and 0.999 of the
-last 1,024 values.
+In the names, `_` replaces dots, and a counter ends with `_total`. A histogram is
+a summary with the quantiles 0.5, 0.75, 0.95, 0.98, 0.99, and 0.999 of the last
+1,024 values.
 
-The address asks for no password and does not encrypt. The metrics do not have
-queries or data, but the names of the databases. Without the setting
+The address asks for no password and does not encrypt. Without the setting
 `server.metrics.prometheus.endpoint`, only programs on the same computer reach
 it.
+
+## Graphite
+
+The server sends the metrics to [Graphite](https://graphiteapp.org), or to
+another program that understands its text protocol, every 30 seconds:
+
+```sh
+gql serve-root ./databases \
+  --setting server.metrics.graphite.enabled=true \
+  --setting server.metrics.graphite.server=graphite.example.com:2003
+```
+
+A histogram becomes several values, such as
+`neo4j.database.neo4j.db.query.execution.latency.millis.p95`. The others are
+`count`, `max`, `mean`, `min`, `stddev`, `p50`, `p75`, `p98`, `p99`, and `p999`.
+The connection is not encrypted.
+
+## CSV files
+
+With a directory for metrics, the server adds a row to a file for each metric
+every 30 seconds:
+
+```sh
+gql serve-root ./databases --setting server.directories.metrics=./metrics
+tail -n 1 ./metrics/neo4j.database.neo4j.transaction.committed.csv
+```
+
+```text
+1798817400,42
+```
+
+The first column is the time in seconds since 1970. The columns have the names
+`t` and `value` for a gauge, `t` and `count` for a counter, and for a histogram
+`t` and the names that Graphite gets. A full file is compressed and gets the name
+`….csv.01.zip`. Neo4j writes the files without being asked. GrafQLite needs the
+directory.
 
 ## Settings
 
@@ -31,6 +72,15 @@ it.
 | `server.metrics.enabled` | `true` | whether the server has metrics |
 | `server.metrics.prometheus.enabled` | `false` | whether Prometheus can read them |
 | `server.metrics.prometheus.endpoint` | `localhost:2004` | the address for Prometheus |
+| `server.metrics.graphite.enabled` | `false` | whether the server sends them to Graphite |
+| `server.metrics.graphite.server` | `:2003` | the address of Graphite |
+| `server.metrics.graphite.interval` | `30s` | the time after which it sends them again |
+| `server.directories.metrics` | | the directory of the CSV files |
+| `server.metrics.csv.enabled` | `true` | whether the server writes CSV files if it has the directory |
+| `server.metrics.csv.interval` | `30s` | the time between two rows |
+| `server.metrics.csv.rotation.size` | `10.00MiB` | the size at which a file is full, or `0` for no limit |
+| `server.metrics.csv.rotation.keep_number` | `7` | how many full files the server keeps for each metric |
+| `server.metrics.csv.rotation.compression` | `ZIP` | `ZIP`, `GZ`, or `NONE` for full files |
 | `server.metrics.filter` | as in Neo4j | the metrics that the server has: patterns with `*` and `?`, separated by commas |
 | `server.metrics.deny_filter` | | the metrics that it does not have, although the filter has them |
 | `server.metrics.prefix` | `neo4j` | the beginning of all names |

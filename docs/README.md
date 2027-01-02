@@ -504,7 +504,8 @@ multi-file path for future sharding or HA without changing the standalone
 single-file contract. Before such a runtime is claimed, it needs explicit
 placement/ownership, replication consistency and fencing, recovery, and RPO/RTO
 contracts; the current catalog is not that runtime. JMX is a separate
-Neo4j-specific runtime surface; [Prometheus](metrics.md) can read the metrics.
+Neo4j-specific runtime surface; [Prometheus and Graphite](metrics.md) can have
+the metrics.
 
 Operational introspection includes `SHOW DATABASES`, `SHOW PROCEDURES`, the
 index/constraint schema views, and `CALL db.info()`, `CALL dbms.info()`,
