@@ -23,6 +23,7 @@ db.filewatcher.enabled
 db.format
 db.index.fulltext.eventually_consistent
 dbms.cypher.infer_schema_parts
+dbms.integrations.cloud_storage.s3.target_throughput_gbps
 server.bolt.connection_keep_alive
 server.bolt.connection_keep_alive_for_requests
 browser.allow_outgoing_connections
@@ -152,6 +153,7 @@ server.directories.configuration
 server.directories.data
 server.directories.dumps.root
 server.directories.lib
+server.directories.neo4j_home
 server.directories.licenses
 server.directories.plugins
 server.directories.run
@@ -201,7 +203,14 @@ func KnownSetting(name string) bool {
 	return settingNamed(name) != nil
 }
 
+// backupPolicy is how the settings begin that encrypt the connections for
+// backups. Here clients fetch backups, with the encryption that clients have.
+const backupPolicy = "dbms.ssl.policy.backup."
+
 // UnusedSetting reports whether a server can ignore a setting of Neo4j.
 func UnusedSetting(name string) bool {
+	if len(name) > len(backupPolicy) && strings.EqualFold(name[:len(backupPolicy)], backupPolicy) {
+		return true
+	}
 	return slices.ContainsFunc(unusedSettings, func(unused string) bool { return strings.EqualFold(unused, name) })
 }
