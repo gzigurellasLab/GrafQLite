@@ -26,7 +26,9 @@ type Seed struct {
 	Replaced bool `json:"replaced,omitempty"`
 	// Database is the name of the one whose newest archive is wanted, if the URI
 	// names a server without a file. "" stands for the name of the new one.
-	Database string             `json:"database,omitempty"`
+	Database string `json:"database,omitempty"`
+	// Upstream takes the database of another cluster that a replica follows.
+	Upstream bool               `json:"upstream,omitempty"`
 	Options  cypher.SeedOptions `json:"options,omitzero"`
 }
 
@@ -156,6 +158,9 @@ func (m *Manager) FetchSeed(ctx context.Context, name string, database *ClusterD
 	path := m.seedPath(database.ID)
 	if err := storage.RemoveFile(path); err != nil { // from before a crash
 		return err
+	}
+	if database.Seed.Upstream {
+		return m.cluster.view.FetchUpstream(ctx, *database.Replica, path)
 	}
 	if database.Seed.URI == "" {
 		own := filepath.Join(m.root, ".databases", name+".gqlite")

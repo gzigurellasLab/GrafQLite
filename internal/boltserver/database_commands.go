@@ -24,6 +24,7 @@ type databaseCommand struct {
 	primaries, secondaries int            // -1 without a number
 	options                map[string]any // without those that only CREATE uses
 	seed                   db.Seed        // of a new database
+	replica                *db.ReplicaSource
 }
 
 func resolveDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Params) (*databaseCommand, error) {
@@ -38,7 +39,13 @@ func resolveDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Param
 	if c.options, err = command.Options(params); err != nil {
 		return nil, err
 	}
-	if c.Verb == "CREATE" {
+	if c.Replica && !isCypher25(params) {
+		return nil, newStatementError("Neo.ClientError.Statement.SyntaxError", "CREATE REPLICA DATABASE needs Cypher 25")
+	}
+	if c.Replica {
+		c.replica, c.seed, err = readReplicaOptions(c.name, c.options)
+		c.options = nil
+	} else if c.Verb == "CREATE" {
 		if c.Composite && len(c.options) > 0 {
 			return nil, fmt.Errorf("a composite database has no options")
 		}
@@ -202,6 +209,11 @@ func (s *Server) createInCluster(c *databaseCommand) error {
 			return err
 		}
 	}
+	if c.replica != nil {
+		if err := s.manager.CheckReplicaSource(context.Background(), *c.replica); err != nil {
+			return argumentError("Failed to create the specified database '%s': %v.", c.name, err)
+		}
+	}
 	_, primaries, secondaries, _, _, _ := s.manager.TopologyGraphConfig()
 	if c.HasTopology() {
 		primaries, secondaries = max(c.primaries, 1), max(c.secondaries, 0)
@@ -210,7 +222,7 @@ func (s *Server) createInCluster(c *databaseCommand) error {
 		}
 	}
 	return s.manager.CreateInCluster(db.ClusterCreation{
-		Name: c.name, Primaries: primaries, Secondaries: secondaries, Language: defaultLanguageOf(c), Options: c.options, Seed: c.seed, Replace: c.Replace,
+		Name: c.name, Primaries: primaries, Secondaries: secondaries, Language: defaultLanguageOf(c), Options: c.options, Seed: c.seed, Replica: c.replica, Replace: c.Replace,
 	})
 }
 
@@ -220,6 +232,9 @@ func (s *Server) createDatabase(c *databaseCommand) error {
 	}
 	if c.seed.Server != "" {
 		return argumentError("Failed to create the specified database '%s': the option 'existingDataSeedServer' needs a cluster.", c.name)
+	}
+	if c.Replica {
+		return argumentError("Failed to create the specified database '%s': a replica of a database in another cluster needs a cluster.", c.name)
 	}
 	if c.seed.URI != "" {
 		archive, remove, err := s.manager.FetchArchive(context.Background(), c.name, c.seed)

@@ -42,6 +42,7 @@ type ClusterCreation struct {
 	Language               string // such as "CYPHER 5", or "" for the default
 	Options                map[string]any
 	Seed                   Seed
+	Replica                *ReplicaSource
 	// Replace drops the database with this name before, and its aliases.
 	Replace bool
 }
@@ -95,7 +96,7 @@ func (t *topologyCatalog) createDatabase(name string, c ClusterCreation, live fu
 	if err := checkCopies("create", c.Primaries, c.Secondaries); err != nil {
 		return err
 	}
-	database := &ClusterDatabase{ID: newCopyID(), Primaries: c.Primaries, Secondaries: c.Secondaries}
+	database := &ClusterDatabase{ID: newCopyID(), Primaries: c.Primaries, Secondaries: c.Secondaries, Replica: c.Replica}
 	if c.Seed != (Seed{}) {
 		database.Seed = &c.Seed
 	}
@@ -346,6 +347,9 @@ func (m *Manager) setAccessInCluster(name string, readOnly bool) error {
 		if t.Databases[name] == nil {
 			return fmt.Errorf("database %q does not exist", name)
 		}
+		if t.Databases[name].Replica != nil {
+			return nil // it stays read-only
+		}
 		if t.AccessModes == nil {
 			t.AccessModes = map[string]bool{}
 		}
@@ -368,6 +372,9 @@ func (m *Manager) setOptionInCluster(name, option string, value any) error {
 	defer m.mu.Unlock()
 	if m.topology.Databases[name] == nil {
 		return fmt.Errorf("database %q does not exist", name)
+	}
+	if m.topology.Databases[name].Replica != nil {
+		return fmt.Errorf("the option '%s' of '%s' cannot be changed, as it is a replica of a database in another cluster", option, name)
 	}
 	return m.changeClusterLocked(func() error {
 		if m.databaseOptions[name] == nil {

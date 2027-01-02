@@ -543,6 +543,7 @@ func (n *Node) ownCopy(id string) (copyStatus, bool) {
 	state.Online = one.visible.Load()
 	status := one.member.status(state)
 	status.ReadOnly = cypher.ReadOnlyBySettings(one.name)
+	status.Outdated = one.outdated.Load()
 	return status, true
 }
 

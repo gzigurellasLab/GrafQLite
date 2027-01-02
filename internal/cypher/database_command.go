@@ -11,6 +11,7 @@ import (
 type DatabaseCommand struct {
 	Verb                            string // the first word
 	Replace, Composite, Conditional bool
+	Replica                         bool // CREATE REPLICA DATABASE
 	Name                            CommandText
 	Language                        string // 5, 25 or empty
 	Access                          string // READ ONLY, READ WRITE or empty
@@ -44,6 +45,7 @@ func ParseDatabaseCommand(query string) (*DatabaseCommand, error) {
 	c.Verb = strings.ToUpper(verb)
 	c.Replace = c.Verb == "CREATE" && p.takeWords("or", "replace")
 	c.Composite = (c.Verb == "CREATE" || c.Verb == "DROP") && p.takeWords("composite")
+	c.Replica = c.Verb == "CREATE" && !c.Replace && !c.Composite && p.takeWords("replica")
 	if !p.takeWords("database") || p.at(tEq) { // = follows the name of a path
 		return nil, nil
 	}

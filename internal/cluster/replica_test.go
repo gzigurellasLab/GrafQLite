@@ -1,0 +1,140 @@
+package cluster
+
+import (
+	"encoding/binary"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
+)
+
+// twoClusters starts a cluster with the database films on one server, and
+// another one. The text has the cluster ports of the first as a Cypher list.
+func twoClusters(t *testing.T) (main, other *testServers, addresses string) {
+	t.Helper()
+	main, other = newTestClusterWithClients(t, 3), newTestClusterWithClients(t, 3)
+	main.command(`CREATE DATABASE films TOPOLOGY 1 PRIMARY WAIT 30 SECONDS`)
+	main.write("films", `CREATE CONSTRAINT titles FOR (f:Film) REQUIRE f.title IS UNIQUE`)
+	main.write("films", `UNWIND range(1, 10) AS i CREATE (:Film {title: 'Film ' + i})`)
+	var all []string
+	for _, one := range main.addresses {
+		all = append(all, "'"+one.Cluster+"'")
+	}
+	return main, other, "[" + strings.Join(all, ", ") + "]"
+}
+
+// leaderOfCopy returns the server that leads the group of a database.
+func (s *testServers) leaderOfCopy(name string) (leader int) {
+	s.t.Helper()
+	waitUntil(s.t, "the leader of "+name, func() bool {
+		leader = slices.IndexFunc(s.nodes, func(node *Node) bool {
+			return node != nil && node.status().Copies[node.manager.CopiesOf(name)].leads()
+		})
+		return leader >= 0
+	})
+	return leader
+}
+
+const countFilms = `MATCH (f:Film) RETURN count(f)`
+
+func TestReplicaDatabases(t *testing.T) {
+	main, other, addresses := twoClusters(t)
+	config := `{replicaConfig: {remote: 'films', addresses: ` + addresses + `}}`
+	other.command(`CYPHER 25 CREATE REPLICA DATABASE copy TOPOLOGY 2 PRIMARIES 1 SECONDARY OPTIONS ` + config + ` WAIT 30 SECONDS`)
+	other.expect("copy", 3, countFilms, "[[10]]")
+	main.write("films", `CREATE (:Film {title: 'Heat'})`)
+	main.write("films", `MATCH (f:Film {title: 'Film 1'}) SET f.title = 'Speed'`)
+	main.write("films", `CREATE INDEX years FOR (f:Film) ON (f.year)`)
+	other.expect("copy", 3, countFilms, "[[11]]")
+	other.expect("copy", 3, `SHOW INDEXES YIELD name WHERE name = 'years'`, "[[years]]")
+	other.expect("copy", 3, `MATCH (f:Film {title: 'Speed'}) RETURN f.title`, "[[Speed]]")
+
+	other.show(0, `SHOW DATABASE copy YIELD type, access, role, writer, options
+		RETURN type + ' ' + access + ' ' + role + ' ' + writer + ' ' + options.replicaConfig.remote + ' ' + size(options.replicaConfig.addresses)`,
+		"replica read-only primary false films 3", "replica read-only primary false films 3", "replica read-only secondary false films 3")
+	version := main.command(`SHOW DATABASE films YIELD lastCommittedTxn`)[0]
+	other.show(0, `SHOW DATABASE copy YIELD lastCommittedTxn RETURN DISTINCT lastCommittedTxn`, version)
+	other.show(0, `CALL dbms.routing.getRoutingTable({}, 'copy') YIELD servers
+		RETURN reduce(text = '', s IN servers | text + s.role + ' ' + size(s.addresses) + ' ')`, "WRITE 0 READ 3 ROUTE 3 ")
+	for i := range other.nodes {
+		if _, err := other.ask(i, "copy", `CREATE (:Film)`); err == nil || !strings.Contains(err.Error(), "read-only") {
+			t.Errorf("a write on server %d: %v", i, err)
+		}
+	}
+
+	// It can be changed like others, except for what comes from the other
+	// cluster.
+	other.command(`ALTER DATABASE copy SET ACCESS READ WRITE`)
+	other.command(`ALTER DATABASE copy SET TOPOLOGY 3 PRIMARIES WAIT 30 SECONDS`)
+	other.command(`ALTER DATABASE copy SET DEFAULT LANGUAGE CYPHER 25`)
+	other.refuse(`ALTER DATABASE copy SET OPTION txLogEnrichment 'FULL'`, "replica")
+	waitUntil(t, "the new roles", func() bool { return other.copies("copy") == "primary online, primary online, primary online" })
+	if _, err := other.ask(0, "copy", `CREATE (:Film)`); err == nil {
+		t.Error("the access mode makes a replica writable")
+	}
+	other.command(`STOP DATABASE copy WAIT 30 SECONDS`)
+	main.write("films", `CREATE (:Film {title: 'Ronin'})`)
+	other.command(`START DATABASE copy WAIT 30 SECONDS`)
+	other.expect("copy", 3, countFilms, "[[12]]")
+
+	// Another server goes on after the one that reads the changes.
+	other.stop(other.leaderOfCopy("copy"))
+	main.write("films", `CREATE (:Film {title: 'Alien'})`)
+	other.expect("copy", 2, countFilms, "[[13]]")
+}
+
+func TestReplicaDatabaseErrors(t *testing.T) {
+	_, other, addresses := twoClusters(t)
+	create := func(options string) string { return `CYPHER 25 CREATE REPLICA DATABASE copy OPTIONS ` + options }
+	for options, want := range map[string]string{
+		`{}`:                                    "replicaConfig",
+		`{replicaConfig: 1}`:                    "replicaConfig",
+		`{replicaConfig: {remote: 'films'}}`:    "addresses",
+		`{replicaConfig: {addresses: ['a:1']}}`: "remote",
+		`{replicaConfig: {remote: 'films', addresses: []}}`:                                  "addresses",
+		`{replicaConfig: {remote: 'films', addresses: ['a:1'], other: 1}}`:                   "other",
+		`{replicaConfig: {remote: 'films', addresses: ['` + freeAddress(t) + `']}}`:          "refused",
+		`{replicaConfig: {remote: 'nobody', addresses: ` + addresses + `}}`:                  "nobody",
+		`{replicaConfig: {remote: 'films', addresses: ` + addresses + `}, storeFormat: 'a'}`: "storeFormat",
+	} {
+		other.refuse(create(options), want)
+	}
+	valid := `{replicaConfig: {remote: 'films', addresses: ` + addresses + `}}`
+	other.refuse(`CYPHER 25 CREATE REPLICA DATABASE copy`, "OPTIONS")
+	other.refuse(`CYPHER 5 CREATE REPLICA DATABASE copy OPTIONS `+valid, "Cypher 25")
+	other.refuse(`CYPHER 25 CREATE DATABASE copy OPTIONS `+valid, "replicaConfig")
+	other.refuse(`CYPHER 25 CREATE OR REPLACE REPLICA DATABASE copy OPTIONS `+valid, "REPLICA")
+	other.command(create(valid) + ` WAIT 30 SECONDS`)
+	other.refuse(create(valid), "exists")
+	other.command(`CYPHER 25 CREATE REPLICA DATABASE copy IF NOT EXISTS OPTIONS ` + valid)
+}
+
+// The servers of a replica are away for so long that the other cluster has
+// forgotten the changes.
+func TestReplicaThatIsFarBehind(t *testing.T) {
+	main, other, addresses := twoClusters(t)
+	main.write("films", `CREATE (:Film {title: 'x'})`)
+	other.command(`CYPHER 25 CREATE REPLICA DATABASE copy TOPOLOGY 3 PRIMARIES OPTIONS {replicaConfig: {remote: 'films', addresses: ` + addresses + `}} WAIT 30 SECONDS`)
+	other.expect("copy", 3, countFilms, "[[11]]")
+	// A change that the other cluster never had.
+	id := other.id(0, "copy")
+	one := other.nodes[other.leaderOfCopy("copy")].openCopies()[id]
+	_, version := one.replica.Upstream()
+	empty := binary.BigEndian.AppendUint64(make([]byte, 16), version)
+	command, err := one.replica.Follow([]storage.UpstreamCommand{{Index: version + 1, Data: empty}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := one.member.propose(command); err != nil {
+		t.Fatal(err)
+	}
+	main.write("films", `CREATE (:Film {title: 'w'})`)
+	main.write("films", `CREATE (:Film {title: 'y'})`)
+	waitUntil(t, "a new copy", func() bool { return other.id(0, "copy") != id })
+	other.expect("copy", 3, countFilms, "[[13]]")
+	main.write("films", `CREATE (:Film {title: 'z'})`)
+	other.expect("copy", 3, countFilms, "[[14]]")
+	waitUntil(t, "the files of the old copies", func() bool { return fmt.Sprint(other.files()) == "6" }) // neo4j and copy
+}
