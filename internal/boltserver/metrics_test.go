@@ -26,7 +26,12 @@ func TestMetricsAreDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := map[string][]string{}
-	for _, metric := range NewServer(database, "test").Metrics() {
+	all := append(NewServer(database, "test").Metrics(), reachMetrics(0, 0)...)
+	for _, metric := range memberMetrics(&db.RaftMember{}, false) {
+		metric.Name = "database.neo4j." + metric.Name
+		all = append(all, metric)
+	}
+	for _, metric := range all {
 		section, name := "database", strings.TrimPrefix(metric.Name, "database.neo4j.")
 		if name == metric.Name {
 			if section, name, _ = strings.Cut(metric.Name, "."); section != "dbms" {
