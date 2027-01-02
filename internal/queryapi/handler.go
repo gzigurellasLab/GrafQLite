@@ -28,16 +28,26 @@ const (
 // Connector opens a connection with the server for a client.
 type Connector func(client, server net.Addr) *boltserver.Connection
 
-type api struct {
-	connect Connector
-	mux     *http.ServeMux
-	open    transactions
+// Config has what the API needs to know of its server.
+type Config struct {
+	Connect Connector
+	Idle    time.Duration // after which a transaction without requests ends
+	// BoltAddress is where drivers reach the server. Without a host, they use
+	// the one that the client has used.
+	BoltAddress string
+	InCluster   bool
 }
 
-// New returns the handler of the requests. Transactions end when they have no
-// request for a time.
-func New(connect Connector, idle time.Duration) http.Handler {
-	a := &api{connect: connect, mux: http.NewServeMux(), open: transactions{idle: idle, byID: map[string]*transaction{}}}
+type api struct {
+	Config
+	mux  *http.ServeMux
+	open transactions
+}
+
+// New returns the handler of the requests.
+func New(config Config) http.Handler {
+	a := &api{Config: config, mux: http.NewServeMux(), open: transactions{idle: config.Idle, byID: map[string]*transaction{}}}
+	a.mux.HandleFunc("/{$}", a.discover)
 	a.handle("/db/{database}/query/v2", operations{"POST": a.query})
 	a.handle("/db/{database}/query/v2/tx", operations{"POST": a.begin})
 	a.handle("/db/{database}/query/v2/tx/{id}", operations{"POST": a.continueTransaction, "DELETE": a.rollBack})
@@ -128,7 +138,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) *session {
 	}
 	server, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	client, _ := netip.ParseAddrPort(r.RemoteAddr)
-	conn := a.connect(net.TCPAddrFromAddrPort(client), server)
+	conn := a.Connect(net.TCPAddrFromAddrPort(client), server)
 	s, err := openSession(r.Context(), conn, login)
 	if err == nil {
 		return s
