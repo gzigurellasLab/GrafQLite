@@ -262,21 +262,20 @@ func nanoOfDay(t time.Time) int64 {
 }
 
 func (d Dialect) encodeDateTime(p *Packer, t time.Time) {
-	zone, offset := t.Zone()
+	_, offset := t.Zone()
 	seconds, offsetTag, zoneTag := t.Unix(), tagUTCDateTime, tagUTCDateTimeZone
 	if !d.UTCDateTimes {
 		seconds, offsetTag, zoneTag = seconds+int64(offset), tagZonedDateTime, tagZonedDateTimeZone
 	}
-	name := t.Location().String()
-	named := t.Location() != time.UTC && name != "" && zone != "UTC"
+	name := cypher.ZoneName(t)
 	tag := offsetTag
-	if named {
+	if name != "" {
 		tag = zoneTag
 	}
 	p.PackStructStart(tag, 3)
 	p.PackInt(seconds)
 	p.PackInt(int64(t.Nanosecond()))
-	if named {
+	if name != "" {
 		p.PackString(name)
 	} else {
 		p.PackInt(int64(offset))

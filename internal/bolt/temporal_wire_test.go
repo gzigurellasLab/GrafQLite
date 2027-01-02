@@ -49,6 +49,8 @@ func TestDateTimeWireFormat(t *testing.T) {
 	}{
 		{"UTC seconds from Bolt 5", time.Date(1970, 1, 1, 10, 0, 1, 0, plusTwo), 5, tagUTCDateTime, []any{int64(28801), int64(0), int64(7200)}},
 		{"UTC seconds and zone from Bolt 5", time.Date(1970, 1, 1, 10, 0, 1, 0, rome), 5, tagUTCDateTimeZone, []any{int64(32401), int64(0), "Europe/Rome"}},
+		{"a name for UTC", time.Date(1970, 1, 1, 10, 0, 1, 0, time.FixedZone("UTC", 0)), 5, tagUTCDateTimeZone, []any{int64(36001), int64(0), "UTC"}},
+		{"another name for UTC", time.Date(1970, 1, 1, 10, 0, 1, 0, time.FixedZone("Etc/UTC", 0)), 5, tagUTCDateTimeZone, []any{int64(36001), int64(0), "Etc/UTC"}},
 		{"local seconds before Bolt 5", time.Date(1970, 1, 1, 10, 0, 1, 0, plusTwo), 4, tagZonedDateTime, []any{int64(36001), int64(0), int64(7200)}},
 		{"local seconds and zone before Bolt 5", time.Date(1970, 1, 1, 10, 0, 1, 0, rome), 4, tagZonedDateTimeZone, []any{int64(36001), int64(0), "Europe/Rome"}},
 		{"year 9999", time.Date(9999, 12, 31, 10, 0, 0, 0, time.UTC), 5, tagUTCDateTime, []any{int64(253402250400), int64(0), int64(0)}},

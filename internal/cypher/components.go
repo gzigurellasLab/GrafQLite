@@ -53,7 +53,7 @@ var (
 	}
 	zoneComponents = map[string]func(time.Time) any{
 		"timezone": func(t time.Time) any {
-			if name := zoneName(t); name != "" {
+			if name := ZoneName(t); name != "" {
 				return name
 			}
 			return formatOffset(zoneSeconds(t))

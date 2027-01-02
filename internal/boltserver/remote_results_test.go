@@ -3,6 +3,7 @@ package boltserver
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
@@ -123,5 +124,42 @@ func TestVersionOfPartsOnRemoteDatabases(t *testing.T) {
 	}
 	if got := run("films", "CYPHER 5 CALL () { USE films.far RETURN id(null) AS x } RETURN x"); got != "<nil>" {
 		t.Error(got)
+	}
+}
+
+// A date with an offset has no name for its zone, also if it comes from another
+// server or goes there.
+func TestTimeZonesOfRemoteDatabases(t *testing.T) {
+	driver, run := remoteFilms(t)
+	for _, text := range []string{
+		"2020-07-01T12:00:00Z", "2020-07-01T12:00:00Z[UTC]", "2020-07-01T12:00:00Z[Etc/UTC]", "2020-07-01T12:00:00+05:45",
+		"2020-07-01T12:00:00+02:00[Europe/Rome]", "1850-01-01T00:00:00+00:49:56[Europe/Rome]",
+	} {
+		date := "datetime('" + text + "')"
+		for _, query := range []string{
+			"CALL () { USE films.far RETURN " + date + " AS d } RETURN toString(d) AS d",
+			"WITH " + date + " AS d CALL (d) { USE films.far RETURN toString(d) AS there } RETURN there",
+			"WITH " + date + " AS d CALL (d) { USE films.far RETURN d AS back } RETURN toString(back) AS back",
+		} {
+			if got := run("films", query); got != text {
+				t.Errorf("%s: %s", query, got)
+			}
+		}
+		zone := func(database string) string {
+			session := driver.NewSession(neo4j.SessionConfig{DatabaseName: database})
+			defer func() { _ = session.Close() }()
+			result, err := session.Run("RETURN "+date+" AS d", nil)
+			if err != nil {
+				return err.Error()
+			}
+			record, err := result.Single()
+			if err != nil {
+				return err.Error()
+			}
+			return fmt.Sprint(record.Values[0].(time.Time).Location(), record.Values[0])
+		}
+		if near, far := zone("old"), zone("far"); near != far {
+			t.Errorf("%s: %s, want %s", text, far, near)
+		}
 	}
 }

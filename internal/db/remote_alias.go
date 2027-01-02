@@ -1070,7 +1070,7 @@ func normalizeRemoteParam(value any) any {
 	case cypher.DateValue:
 		return dbtype.Date(value.Time())
 	case cypher.DateTimeValue:
-		return value.Time()
+		return withOffsetZone(value.Time())
 	case cypher.LocalDateTimeValue:
 		return dbtype.LocalDateTime(value.Time())
 	case cypher.TimeValue:
@@ -1174,7 +1174,7 @@ func normalizeRemoteValue(value any, elements remoteElements) any {
 	case map[string]any:
 		return normalizeRemoteMap(value, elements)
 	case time.Time:
-		return cypher.NewDateTimeValue(value)
+		return withoutOffsetZone(value)
 	case []byte:
 		return graph.ByteArray(value)
 	case dbtype.Date:
@@ -1217,6 +1217,31 @@ func normalizeRemotePath(path neo4j.Path, elements remoteElements) cypher.PathVa
 		steps = append(steps, normalizeRemoteValue(relationship, elements), nodes[current])
 	}
 	return steps
+}
+
+// offsetZone is the name that the driver gives to a zone with an offset alone.
+const offsetZone = "Offset"
+
+func withOffsetZone(t time.Time) time.Time {
+	if cypher.ZoneName(t) != "" {
+		return t
+	}
+	_, offset := t.Zone()
+	return t.In(time.FixedZone(offsetZone, offset))
+}
+
+func withoutOffsetZone(t time.Time) cypher.DateTimeValue {
+	zone := t.Location()
+	switch _, offset := t.Zone(); {
+	case zone == time.UTC: // the driver has read the name
+		zone = time.FixedZone("UTC", 0)
+	case zone.String() != offsetZone:
+	case offset == 0:
+		zone = time.UTC
+	default:
+		zone = time.FixedZone("", offset)
+	}
+	return cypher.NewDateTimeValue(t.In(zone))
 }
 
 func normalizeRemoteMap(values map[string]any, elements remoteElements) map[string]any {
