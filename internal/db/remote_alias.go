@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -71,7 +72,7 @@ func loadRemoteAliases(store schemaStore, root string) (map[string]remoteAlias, 
 	if len(records) == 0 {
 		return aliases, nil
 	}
-	key, err := readRemoteAliasKey(root, false)
+	key, err := remotePasswordKey(store, root, false)
 	if err != nil {
 		return nil, fmt.Errorf("read remote alias encryption key: %w", err)
 	}
@@ -93,6 +94,24 @@ func loadRemoteAliases(store schemaStore, root string) (map[string]remoteAlias, 
 		aliases[name] = remoteAlias{Database: record.Database, URI: record.URI, Username: record.Username, Password: password, Driver: driver, DefaultLanguage: record.DefaultLanguage, Properties: normalizeAliasProperties(record.Properties)}
 	}
 	return aliases, nil
+}
+
+// remotePasswordKey returns the key that encrypts the passwords for other
+// servers. In a cluster, it is a catalog, as all servers need the same one.
+func remotePasswordKey(store schemaStore, root string, create bool) ([]byte, error) {
+	if _, alone := store.(fileSchemaStore); alone {
+		return readRemoteAliasKey(root, create)
+	}
+	key, err := store.Load(remoteAliasKeyFile)
+	if errors.Is(err, os.ErrNotExist) && create {
+		key = make([]byte, 32)
+		_, _ = rand.Read(key) // never fails
+		return key, store.Save(remoteAliasKeyFile, key)
+	}
+	if err == nil && len(key) != 32 {
+		err = errors.New("invalid key length")
+	}
+	return key, err
 }
 
 func readRemoteAliasKey(root string, create bool) ([]byte, error) {
@@ -176,7 +195,7 @@ func decryptRemotePassword(key []byte, encoded string) ([]byte, error) {
 }
 
 func persistRemoteAliases(store schemaStore, root string, aliases map[string]remoteAlias) error {
-	key, err := readRemoteAliasKey(root, len(aliases) > 0)
+	key, err := remotePasswordKey(store, root, len(aliases) > 0)
 	if err != nil && len(aliases) > 0 {
 		return err
 	}

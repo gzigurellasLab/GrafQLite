@@ -97,7 +97,7 @@ func (m *Manager) loadTopology() error {
 			needsKey = needsKey || m.topology.Servers[i].PasswordCiphertext != ""
 		}
 		if needsKey {
-			key, err := readRemoteAliasKey(m.root, false)
+			key, err := remotePasswordKey(m.catalogs, m.root, false)
 			if err != nil {
 				return fmt.Errorf("read managed server credential key: %w", err)
 			}
@@ -282,7 +282,7 @@ func persistTopology(store schemaStore, root string, catalog topologyCatalog) er
 	var key []byte
 	var err error
 	if needsKey {
-		key, err = readRemoteAliasKey(root, true)
+		key, err = remotePasswordKey(store, root, true)
 		if err != nil {
 			return fmt.Errorf("read managed server credential key: %w", err)
 		}
