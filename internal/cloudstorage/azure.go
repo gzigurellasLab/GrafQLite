@@ -25,6 +25,7 @@ func newAzureRequest(ctx context.Context, named object, options Options) (*http.
 	if err != nil {
 		return nil, fmt.Errorf("credentials of Azure: %w", err)
 	}
+	address.RawQuery = named.query
 	request, err := bearerRequest(ctx, address, token)
 	if err != nil {
 		return nil, err

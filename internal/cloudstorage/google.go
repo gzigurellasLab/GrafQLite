@@ -31,6 +31,7 @@ func newGoogleRequest(ctx context.Context, named object) (*http.Request, error) 
 	if err != nil {
 		return nil, fmt.Errorf("credentials of Google Cloud Storage: %w", err)
 	}
+	address.RawQuery = named.query
 	return bearerRequest(ctx, address, token)
 }
 
