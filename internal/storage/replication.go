@@ -414,11 +414,17 @@ func (s *SingleFileStore) copyOfContent() *fileContent {
 
 // Capture returns a function that encodes the current state for another store.
 func (s *SingleFileStore) Capture() func() ([]byte, error) {
+	_, capture := s.VersionedState()
+	return capture
+}
+
+// VersionedState is Capture with the version of the state.
+func (s *SingleFileStore) VersionedState() (version uint64, capture func() ([]byte, error)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	content := s.copyOfContent()
 	delete(content.metadata, appliedMetadata)
-	return func() ([]byte, error) { return content.encode(replicatedFlag), nil }
+	return s.replication.version, func() ([]byte, error) { return content.encode(replicatedFlag), nil }
 }
 
 // RestoreState replaces the whole file by the state that another store had
