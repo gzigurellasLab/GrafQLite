@@ -25,7 +25,8 @@ const systemGroup = db.CatalogCopy
 
 const (
 	defaultPoll = time.Second
-	missedPolls = 5 // until a server counts as not available
+	missedPolls = 5  // until a server counts as not available
+	quickPolls  = 10 // how much faster the polls are after a change, and how long
 )
 
 // Config describes one server of a cluster.
@@ -82,6 +83,7 @@ type Node struct {
 	lastError string
 
 	stepping sync.Mutex
+	hurry    hurry
 	wake     chan struct{} // for step
 	changed  chan struct{} // for readCatalogs
 	ctx      context.Context
@@ -154,6 +156,7 @@ func Open(config Config) (*Node, error) {
 		client: &http.Client{Transport: &http.Transport{TLSClientConfig: config.TLS.Clone(), MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}},
 	}
 	n.ctx, n.cancel = context.WithCancel(context.Background())
+	n.hurry.begun = make(chan struct{})
 	n.readCatalogs()
 	manager.SetClusterView(n)
 	n.transport = consensus.NewTransport(consensus.TransportConfig{TLS: config.TLS, Resolve: func(group string, number uint64) (string, error) {
@@ -176,9 +179,9 @@ func (n *Node) Start() {
 		}
 	})
 	n.running.Go(n.findEndpoints)
-	n.running.Go(func() { n.every(config.Poll, nil, n.askPeers) })
-	n.running.Go(func() { n.every(config.Poll, n.changed, n.readCatalogs) })
-	n.running.Go(func() { n.every(config.Poll, n.wake, func() { n.report(n.step()) }) })
+	n.running.Go(func() { n.every(1, nil, n.askPeers) })
+	n.running.Go(func() { n.every(1, n.changed, n.readCatalogs) })
+	n.running.Go(func() { n.every(1, n.wake, func() { n.report(n.step()) }) })
 }
 
 // Manager has the databases of this server.
@@ -217,6 +220,9 @@ func poke(wake chan struct{}) {
 }
 
 func (n *Node) readCatalogs() {
+	if version, _ := n.manager.CatalogVersion(); version != n.hurry.version.Swap(version) {
+		n.beQuick()
+	}
 	n.catalogs.Store(&catalogs{
 		system: n.manager.ClusterCatalogs(), servers: n.manager.ClusterServers(), databases: n.manager.ClusterDatabases(),
 		dumps: n.manager.ClusterDumps(), begun: n.manager.HasBegun(),
@@ -224,23 +230,58 @@ func (n *Node) readCatalogs() {
 	poke(n.wake)
 }
 
-// every calls a function again and again, and also when wake says so.
-func (n *Node) every(interval time.Duration, wake <-chan struct{}, do func()) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+// A hurry is the time after a change of the cluster. The servers need several
+// steps then, and each step can need news from another server.
+type hurry struct {
+	version atomic.Uint64 // of the catalogs
+	mu      sync.Mutex
+	begun   chan struct{} // closed at the next change
+	until   time.Time
+}
+
+// beQuick shortens the time between two polls for a while.
+func (n *Node) beQuick() {
+	n.hurry.mu.Lock()
+	defer n.hurry.mu.Unlock()
+	now := time.Now()
+	if now.After(n.hurry.until) {
+		close(n.hurry.begun)
+		n.hurry.begun = make(chan struct{})
+	}
+	n.hurry.until = now.Add(quickPolls * n.config.Poll)
+}
+
+// nextPoll returns when the next poll is due, unless a change comes first.
+func (n *Node) nextPoll() (after time.Duration, change <-chan struct{}) {
+	n.hurry.mu.Lock()
+	defer n.hurry.mu.Unlock()
+	if time.Now().Before(n.hurry.until) {
+		return max(n.config.Poll/quickPolls, min(n.config.Poll, 20*time.Millisecond)), nil
+	}
+	return n.config.Poll, n.hurry.begun
+}
+
+// every calls a function after each number of polls, and also when wake says
+// so.
+func (n *Node) every(polls time.Duration, wake <-chan struct{}, do func()) {
 	for {
 		do()
+		after, change := n.nextPoll()
+		timer := time.NewTimer(polls * after)
 		select {
 		case <-n.ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
+		case <-change:
 		case <-wake:
 		}
+		timer.Stop()
 	}
 }
 
 func (n *Node) findEndpoints() {
-	n.every(missedPolls*n.config.Poll, nil, func() {
+	n.every(missedPolls, nil, func() {
 		found, err := n.config.Endpoints(n.ctx)
 		if err != nil {
 			n.report(fmt.Errorf("find other servers: %w", err))
@@ -311,15 +352,18 @@ func (n *Node) openSystem() error {
 // group is open.
 func (n *Node) manage(m *member, wanted func() *db.ClusterDatabase) {
 	n.running.Go(func() {
-		ticker := time.NewTicker(n.config.Poll)
-		defer ticker.Stop()
 		for {
+			after, change := n.nextPoll()
+			timer := time.NewTimer(after)
 			select {
 			case <-m.group.Load().Done():
+				timer.Stop()
 				return
-			case <-ticker.C:
-				n.report(m.changeMembers(n.ctx, wanted(), missedPolls*n.config.Poll))
+			case <-timer.C:
+			case <-change:
 			}
+			timer.Stop()
+			n.report(m.changeMembers(n.ctx, wanted(), missedPolls*n.config.Poll))
 		}
 	})
 }
@@ -482,6 +526,7 @@ func (n *Node) notePeer(other status) {
 	old, known := n.peers[other.Server]
 	n.peers[other.Server] = peer{other, time.Now()}
 	if !known || old.Cluster != other.Cluster || (old.Promise == nil) != (other.Promise == nil) {
+		n.beQuick()
 		poke(n.wake)
 	}
 }

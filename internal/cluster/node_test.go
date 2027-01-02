@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -26,6 +27,7 @@ type testServers struct {
 	prepare      func(i int, node *Node) // before the start
 	ports        []net.Listener          // for Bolt
 	relays       []net.Listener          // for transactions of other servers
+	poll         time.Duration           // or a short one
 	dropped      *Node                   // does not have to be a member
 
 	primaries, secondaries int // of the default database
@@ -92,7 +94,7 @@ func (s *testServers) start(i int) *Node {
 			}
 			return all, nil
 		},
-		MinimumPrimaries: s.minimum, DefaultPrimaries: s.primaries, DefaultSecondaries: s.secondaries, Primary: true, Poll: 20 * time.Millisecond, Tick: testTick,
+		MinimumPrimaries: s.minimum, DefaultPrimaries: s.primaries, DefaultSecondaries: s.secondaries, Primary: true, Poll: cmp.Or(s.poll, 20*time.Millisecond), Tick: testTick,
 	})
 	if err != nil {
 		s.t.Fatal(err)
