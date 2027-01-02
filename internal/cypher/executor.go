@@ -782,6 +782,11 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	if HasTransactionalSubquery(q) {
 		p, localBatchJournal = paramsWithLocalTransactionBatchCommit(p)
 	}
+	if len(initialVariables) != 0 {
+		importing := *q
+		importing.imported = initialVariables
+		q = &importing
+	}
 	planned := optimizeQuery(target, q, p)
 	if watch != nil {
 		if planned, err = watch.prepare(target, planned, p); err != nil {
