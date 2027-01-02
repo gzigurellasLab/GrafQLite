@@ -89,10 +89,12 @@ type Node struct {
 	stepping sync.Mutex
 	hurry    hurry
 	wake     chan struct{} // for step
-	changed  chan struct{} // for readCatalogs
-	ctx      context.Context
-	cancel   context.CancelFunc
-	running  sync.WaitGroup
+	// statesRead counts the whole databases that came from another cluster.
+	statesRead atomic.Int64
+	changed    chan struct{} // for readCatalogs
+	ctx        context.Context
+	cancel     context.CancelFunc
+	running    sync.WaitGroup
 }
 
 type catalogs struct {

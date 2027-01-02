@@ -24,6 +24,9 @@ import (
 const (
 	versionMetadata = "cluster/version"
 	appliedMetadata = "cluster/applied"
+	// groupMetadata is the ID of the copies. An archive has it too, so that a
+	// replica in another cluster can begin with it.
+	groupMetadata = "cluster/group"
 )
 
 // replication is the part of a store that belongs to a cluster.
@@ -67,8 +70,8 @@ type MetadataEntry struct {
 // ReplicateWith makes all writes go through a common log. The function propose
 // returns when this store has applied the command, with its result. The
 // function changed is called after a command of another store. It must not wait
-// for a write.
-func (s *SingleFileStore) ReplicateWith(propose func(command []byte) (any, error), changed func(Foreign)) error {
+// for a write. The group is the ID of the copies.
+func (s *SingleFileStore) ReplicateWith(group string, propose func(command []byte) (any, error), changed func(Foreign)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.replication.propose = propose
@@ -77,6 +80,9 @@ func (s *SingleFileStore) ReplicateWith(propose func(command []byte) (any, error
 		return nil
 	}
 	s.replication.marked = true
+	if group != "" {
+		s.metadata[groupMetadata] = []byte(group)
+	}
 	if err := s.checkpointLocked(); err != nil {
 		s.replication.marked, s.replication.propose = false, nil
 		return err
@@ -93,6 +99,8 @@ func (s *SingleFileStore) ForgetReplication() error {
 	}
 	delete(s.metadata, versionMetadata)
 	delete(s.metadata, appliedMetadata)
+	delete(s.metadata, groupMetadata)
+	delete(s.metadata, upstreamMetadata)
 	s.loadReplication()
 	s.replication.marked, s.replication.propose = false, nil
 	return s.checkpointLocked()
@@ -105,6 +113,14 @@ func (s *SingleFileStore) reportChange(foreign Foreign) {
 	if changed != nil {
 		changed(foreign)
 	}
+}
+
+// Origin returns the ID of the copies to which a file belongs, or "", and the
+// number of its last change there.
+func (s *SingleFileStore) Origin() (group string, version uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return string(s.metadata[groupMetadata]), s.replication.version
 }
 
 // Replicated tells whether the file belongs to a cluster.

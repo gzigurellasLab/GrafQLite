@@ -22,6 +22,7 @@ type Recreation struct {
 	FromServers            bool
 	Servers                []string
 	Primaries, Secondaries int // as before if there are 0 primaries
+	Replica                *ReplicaSource
 }
 
 // readRecreation reads the options of the procedure and the name of a database,
@@ -44,6 +45,11 @@ func (m *Manager) recreationOf(database string, options map[string]any) (name st
 	case !m.Exists(name):
 		return "", r, fmt.Errorf("An unexpected error has occurred: Failed to recreate the specified database '%s': No database exists with that name or alias.", database)
 	}
+	replica, err := m.replicaToRecreate(name, options)
+	if err != nil {
+		return failed("%w", err)
+	}
+	r.Replica = replica
 	for _, option := range slices.Sorted(maps.Keys(options)) {
 		value := options[option]
 		switch option {
@@ -58,6 +64,7 @@ func (m *Manager) recreationOf(database string, options map[string]any) (name st
 			if r.Seed, err = ReadSeed(uri, "", "", ""); err != nil {
 				return failed("%w.", err)
 			}
+		case "replicaConfig": // is read already
 		case "seedingServers":
 			list, isList := value.([]any)
 			if !isList {
@@ -95,6 +102,8 @@ func (m *Manager) recreationOf(database string, options map[string]any) (name st
 	_, format := options["storeFormat"]
 	_, secondaries := options["secondaries"]
 	switch {
+	case r.Replica != nil:
+		r.Seed.Upstream = r.Seed.URI == ""
 	case !r.Clear && !r.FromServers && r.Seed.URI == "":
 		return "", r, fmt.Errorf("An unexpected error has occurred: Could not recreate database '%s'. OPTIONS specify 'existingData' expecting 'seedingServers' and/or 'seedURI' to be present.", database)
 	case r.Clear && (r.FromServers || r.Seed.URI != ""):

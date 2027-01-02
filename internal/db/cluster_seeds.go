@@ -174,6 +174,9 @@ func (m *Manager) FetchSeed(ctx context.Context, name string, database *ClusterD
 		return err
 	}
 	defer remove()
+	if database.Replica != nil {
+		return errors.Join(m.restoreForReplica(ctx, archive, path, *database.Replica), ctx.Err())
+	}
 	return errors.Join(RestoreArchive(archive, path), ctx.Err())
 }
 

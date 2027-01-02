@@ -3,6 +3,8 @@ package cluster
 import (
 	"encoding/binary"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -174,4 +176,65 @@ func TestPromoteAReplica(t *testing.T) {
 	main.expect("films", 3, countFilms, "[[11]]")
 	other.write("copy", `CREATE (:Film {title: 'Alien'})`)
 	main.expect("films", 3, countFilms, "[[12]]")
+}
+
+// A large database can come from an archive. Only the changes after it go over
+// the network then.
+func TestReplicaFromAnArchive(t *testing.T) {
+	main, other, addresses := twoClusters(t)
+	films := main.nodes[main.leaderOfCopy("films")]
+	archive, strange := filepath.Join(t.TempDir(), "films.backup"), filepath.Join(t.TempDir(), "strange.backup")
+	if err := films.openCopies()[films.manager.CopiesOf("films")].database.BackupArchive(archive); err != nil {
+		t.Fatal(err)
+	}
+	_, alone := writeFilms(t)
+	if err := os.Rename(alone, strange); err != nil {
+		t.Fatal(err)
+	}
+	main.write("films", `CREATE (:Film {title: 'Heat'})`)
+	config := `replicaConfig: {remote: 'films', addresses: ` + addresses + `}`
+	// It has to be made from the archive, and not from the other cluster.
+	wasRead := func() (read bool) {
+		for _, node := range other.nodes {
+			read = read || node.statesRead.Load() != 0
+		}
+		return read
+	}
+	other.command(`CYPHER 25 CREATE REPLICA DATABASE copy OPTIONS {seedURI: '` + archive + `', ` + config + `} WAIT 30 SECONDS`)
+	other.expect("copy", 3, countFilms, "[[11]]")
+	if wasRead() {
+		t.Error("the servers did not use the archive")
+	}
+	other.show(0, `SHOW DATABASE copy YIELD options RETURN DISTINCT keys(options)[0] + size(keys(options))`, "replicaConfig1")
+
+	// An archive of another database cannot be continued.
+	other.command(`CYPHER 25 CREATE REPLICA DATABASE wrong OPTIONS {seedURI: '` + strange + `', ` + config + `}`)
+	waitUntil(t, "the error", func() bool { return strings.Contains(other.copies("wrong"), "unknown offline") })
+
+	other.command(`CYPHER 25 CALL dbms.recreateDatabase('copy', {seedURI: '` + archive + `', ` + config + `})`)
+	other.expect("copy", 3, countFilms, "[[11]]")
+	main.write("films", `CREATE (:Film {title: 'Ronin'})`)
+	other.expect("copy", 3, countFilms, "[[12]]")
+	if wasRead() {
+		t.Error("the servers did not use the archive")
+	}
+	other.show(0, `SHOW DATABASE copy YIELD type RETURN DISTINCT type`, "replica")
+	// An extension: without an archive, the other cluster sends everything.
+	id := other.id(0, "copy")
+	other.command(`CYPHER 25 CALL dbms.recreateDatabase('copy', {` + config + `})`)
+	waitUntil(t, "a new copy", func() bool { return other.id(0, "copy") != id })
+	other.expect("copy", 3, countFilms, "[[12]]")
+
+	for options, want := range map[string]string{
+		`{}`:                                         "replicaConfig",
+		`{seedURI: '` + archive + `'}`:               "replicaConfig",
+		`{clearData: true}`:                          "clearData",
+		`{seedingServers: []}`:                       "seedingServers",
+		`{primaries: 1, ` + config + `}`:             "primaries",
+		`{replicaConfig: {remote: 'x'}}`:             "addresses",
+		`{seedURI: 'nothing://x/y', ` + config + `}`: "seedURI",
+	} {
+		other.refuse(`CYPHER 25 CALL dbms.recreateDatabase('copy', `+options+`)`, want)
+	}
+	other.refuse(`CYPHER 25 CALL dbms.recreateDatabase('neo4j', {`+config+`})`, "not a replica")
 }

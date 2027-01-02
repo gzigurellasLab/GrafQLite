@@ -201,7 +201,7 @@ func (m *Manager) ReplicateCatalogs(propose func(command []byte) (any, error), m
 		ctx, c.stop = context.WithCancel(context.Background())
 		go follow(ctx, c.wake, m.readForeignCatalogs)
 	}
-	return &Replica{c.file}, c.file.ReplicateWith(propose, func(change storage.Foreign) {
+	return &Replica{c.file}, c.file.ReplicateWith("", propose, func(change storage.Foreign) {
 		if change.Metadata {
 			poke(c.wake)
 		}
@@ -293,7 +293,13 @@ func (m *Manager) copyPath(id string) string {
 
 // OpenCopy opens the copy of a database on this server. Queries find it after
 // ShowCopy.
-func (m *Manager) OpenCopy(id string) (*DB, error) { return OpenSingleFile(m.copyPath(id)) }
+func (m *Manager) OpenCopy(id string) (*DB, error) {
+	database, err := OpenSingleFile(m.copyPath(id))
+	if err == nil {
+		database.group = id
+	}
+	return database, err
+}
 
 // ShowCopy lets queries use a copy, or another one than before.
 func (m *Manager) ShowCopy(name string, database *DB) {

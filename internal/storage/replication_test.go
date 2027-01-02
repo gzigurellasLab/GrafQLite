@@ -44,7 +44,7 @@ func (l *commonLog) open(i int) {
 	}
 	l.t.Cleanup(func() { _ = store.Close() })
 	l.stores[i] = store
-	noError(l.t, store.ReplicateWith(l.propose, func(f Foreign) {
+	noError(l.t, store.ReplicateWith("", l.propose, func(f Foreign) {
 		if f.Metadata {
 			l.changed[i]++
 		}
@@ -188,7 +188,7 @@ func TestReplicatedStoreRefusesAStaleChange(t *testing.T) {
 	noError(t, l.create(0, "Ann"))
 	// A leader that lost its office proposes what it has made before.
 	var late [][]byte
-	noError(t, l.stores[1].ReplicateWith(func(command []byte) (any, error) {
+	noError(t, l.stores[1].ReplicateWith("", func(command []byte) (any, error) {
 		late = append(late, bytes.Clone(command))
 		return nil, errors.New("not the leader")
 	}, func(Foreign) {}))
@@ -272,7 +272,7 @@ func TestReplicatedStoreTakesAWholeState(t *testing.T) {
 	noError(t, err)
 	noError(t, other.PutMetadata("b", []byte("is replaced")))
 	reports := 0
-	noError(t, other.ReplicateWith(nil, func(Foreign) { reports++ }))
+	noError(t, other.ReplicateWith("", nil, func(Foreign) { reports++ }))
 	if other.RestoreState(7, state[:len(state)-1]) == nil {
 		t.Error("a damaged state is accepted")
 	}
@@ -305,7 +305,7 @@ func TestReplicatedStoreTakesAWholeState(t *testing.T) {
 // makes it.
 func TestReplicatedStoreKnowsItsOwnCommand(t *testing.T) {
 	l := newCommonLog(t, 2)
-	noError(t, l.stores[1].ReplicateWith(func(command []byte) (any, error) {
+	noError(t, l.stores[1].ReplicateWith("", func(command []byte) (any, error) {
 		noError(t, l.create(0, "same"))
 		return l.propose(command)
 	}, func(Foreign) { l.changed[1]++ }))

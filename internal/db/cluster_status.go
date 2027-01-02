@@ -42,9 +42,10 @@ type ClusterView interface {
 	CheckConnection(server ManagedServer, port ClusterPort) error
 	Connections() []ClusterConnection
 	// FetchUpstream writes a file with a database of another cluster, and
-	// CheckUpstream returns an error if that is not possible.
+	// CheckUpstream returns an error if that is not possible, and otherwise the
+	// ID of the copies.
 	FetchUpstream(ctx context.Context, from ReplicaSource, path string) error
-	CheckUpstream(ctx context.Context, from ReplicaSource) error
+	CheckUpstream(ctx context.Context, from ReplicaSource) (id string, err error)
 	// ReadSeed reads an archive in the seeds directory of a server, or the
 	// newest one of a database if the file has no name.
 	ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error)
