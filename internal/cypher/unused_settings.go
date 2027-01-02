@@ -138,9 +138,6 @@ server.bolt.traffic_accounting_check_period
 server.bolt.traffic_accounting_clear_duration
 server.bolt.traffic_accounting_incoming_threshold_mbps
 server.bolt.traffic_accounting_outgoing_threshold_mbps
-server.bolt.unix_socket_delete
-server.bolt.unix_socket_path
-server.bolt.unix_socket_permission_mask
 server.bolt.unix_socket_thread_pool_keep_alive
 server.bolt.unix_socket_thread_pool_max_size
 server.bolt.unix_socket_thread_pool_min_size
@@ -202,7 +199,6 @@ server.windows_service_name
 // unsupportedSettings are the other settings in the manual that do not work.
 var unsupportedSettings = strings.Fields(`
 server.bolt.unix_socket_auth
-server.bolt.unix_socket_enabled
 `)
 
 func unknownSetting(name string) string {

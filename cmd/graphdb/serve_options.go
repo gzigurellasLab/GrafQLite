@@ -252,6 +252,13 @@ func (o *serveOptions) openListeners(srv *boltserver.Server) ([]net.Listener, er
 		}
 		listeners = append(listeners, encrypt(listener))
 	}
+	local, err := listenOnUnixSocket()
+	if err != nil {
+		return nil, err
+	}
+	if local != nil {
+		listeners = append(listeners, local)
+	}
 	return listeners, nil
 }
 
