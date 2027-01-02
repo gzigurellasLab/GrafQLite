@@ -337,7 +337,9 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 				return nil, matchErr
 			}
 			pat.namePaths(frames)
-			rememberMatchPatternRelationships(frames, pat)
+			if patternIndex < len(c.Patterns)-1 || c.partOfMatch.moreFollow {
+				rememberMatchPatternRelationships(frames, pat)
+			}
 			rows = make([]row, len(frames))
 			for i := range frames {
 				rows[i] = frames[i].r

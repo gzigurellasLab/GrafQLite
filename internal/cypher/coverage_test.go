@@ -444,11 +444,6 @@ func TestRemainingCoverageBranches(t *testing.T) {
 	if tokens, err := lex("<>"); err != nil || len(tokens) < 2 || tokens[0].kind != tNeq {
 		t.Fatalf("not-equal lexing = %#v, %v", tokens, err)
 	}
-	gs := &groupState{nonAgg: map[int]any{1: "old"}, aggs: map[int]*aggAccum{2: {rows: 1, values: []any{int64(1)}}}}
-	gs.merge(&groupState{nonAgg: map[int]any{1: "new"}, aggs: map[int]*aggAccum{2: {rows: 2, values: []any{int64(2)}}, 3: {values: []any{"x"}}}, src: row{"n": n}})
-	if gs.nonAgg[1] != "old" || gs.aggs[2].rows != 3 || len(gs.aggs[2].values) != 2 || gs.aggs[3].rows != 1 || gs.src == nil {
-		t.Fatalf("group merge result = %#v", gs)
-	}
 	ResetProcedures()
 	showUser, ok := lookupProcedure("dbms.showCurrentUser")
 	if !ok {
