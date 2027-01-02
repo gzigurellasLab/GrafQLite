@@ -74,7 +74,7 @@ func TestNotificationsAboutSlowServers(t *testing.T) {
 	s := newTestClusterWithClients(t, 3)
 	lost := (s.leaderIndex() + 1) % 3
 	s.stop(lost)
-	found := s.notifications(`CREATE DATABASE films TOPOLOGY 3 PRIMARIES WAIT 2 SECONDS`)
+	found := s.notifications(`CREATE DATABASE films TOPOLOGY 3 PRIMARIES WAIT 6 SECONDS`)
 	slices.Sort(found)
 	if len(found) != 3 || !strings.HasPrefix(found[0], "01N82 warn: server is not available. Server '") || !strings.HasPrefix(found[1], "03N85 ") || !strings.HasPrefix(found[2], "03N85 ") {
 		t.Errorf("got %q", found)

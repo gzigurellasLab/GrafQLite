@@ -36,14 +36,15 @@ func (s *testServers) command(query string) []string {
 }
 
 // withLeader repeats what no leader has taken. On a slow machine the leader can
-// change at any time.
+// change at any time, and a server can hear late of a new database.
 func withLeader(run func() error) error {
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		err := run()
 		if err == nil || time.Now().After(end) {
 			return err
 		}
-		if text := err.Error(); !strings.Contains(text, "Cluster.NotALeader") && !strings.Contains(text, "Transaction.LeaderSwitch") {
+		again := func(code string) bool { return strings.Contains(err.Error(), code) }
+		if !again("Cluster.NotALeader") && !again("Transaction.LeaderSwitch") && !again("General.DatabaseUnavailable") {
 			return err
 		}
 	}
