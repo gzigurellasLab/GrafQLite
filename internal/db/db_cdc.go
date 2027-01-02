@@ -134,11 +134,8 @@ func cloneCDCProperties(props map[string]any) map[string]any {
 
 func (d *DB) cdcStore() (*storage.SingleFileStore, error) {
 	store, ok := d.ds.(*storage.SingleFileStore)
-	if !ok {
-		return nil, fmt.Errorf("change capture is supported only for native single-file databases")
-	}
-	if store.ChangeCaptureMode() == "OFF" {
-		return nil, fmt.Errorf("change capture is disabled")
+	if !ok || store.ChangeCaptureMode() == "OFF" {
+		return nil, captureError(captureDisabled, "51N68")
 	}
 	return store, nil
 }
@@ -205,7 +202,7 @@ func (d *DB) CDCTranslateID(from string) (string, error) {
 	}
 	current, _ := store.Snapshot()
 	if cursor.lsn > current {
-		return "", fmt.Errorf("change identifier is ahead of the current database cursor")
+		return "", captureError(futureIdentifier, "52N30")
 	}
 	cursor.database, cursor.epoch = d.Info().ID, store.ChangeCaptureEpoch()
 	return cursor.String(), nil
@@ -223,12 +220,15 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if cursor.database != start.database || cursor.epoch != start.epoch {
-			return nil, fmt.Errorf("change identifier does not belong to this database")
+		if cursor.database != start.database {
+			return nil, captureError(invalidIdentifier, "52N31", from)
+		}
+		if cursor.epoch != start.epoch { // the capture was off since then
+			return nil, captureError(invalidIdentifier, "52N29")
 		}
 		start = cursor
 		if start.lsn > current {
-			return nil, fmt.Errorf("change identifier is ahead of the current database cursor")
+			return nil, captureError(futureIdentifier, "52N30")
 		}
 	}
 	parsedSelectors, err := parseCDCSelectors(selectors)
@@ -250,6 +250,9 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 			return nil, fmt.Errorf("decode change batch %d after-state: %w", batch.LSN, err)
 		}
 		events := capturedChange{d.databaseName, change.Mode, change.KeyConstraints, before, after}.events()
+		if start.lsn == batch.LSN && start.sequence >= int64(len(events)) {
+			return nil, captureError(invalidIdentifier, "52N32", from, start.sequence)
+		}
 		metadata := map[string]any{
 			"databaseId":   change.DatabaseID,
 			"databaseName": change.DatabaseName,
