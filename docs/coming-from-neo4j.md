@@ -41,6 +41,34 @@ storage](serving.md#files-in-cloud-storage).
 files](cli.md#importing-csv-files). `gql import incremental` adds, changes, and
 deletes data in a database that exists.
 
+## The commands of neo4j-admin
+
+Options have the same names where the command of GrafQLite can do the same.
+[The CLI](cli.md) describes them.
+
+| `neo4j-admin` | GrafQLite |
+| --- | --- |
+| `backup aggregate`, `database aggregate-backup` | `gql aggregate-backup` |
+| `backup inspect` | `gql inspect-backup` |
+| `database backup` | `gql backup --from` |
+| `database check` | `gql check` |
+| `database copy` | `gql copy` |
+| `database dump`, `database load` | `gql backup PATH DEST.gqlb`, `gql restore` |
+| `database import full`, `incremental` | `gql import full`, `gql import incremental` |
+| `database info` | `gql info` |
+| `database migrate` | No need: a file of an older version becomes a new one when it is opened |
+| `database restore` | `gql restore` |
+| `dbms set-initial-password` | `gql set-initial-password` |
+| `dbms set-default-admin` | None: `GRANT ROLE admin TO name` |
+| `dbms unbind-system-db`, `server unbind` | `gql unbind-system-db`, `gql unbind-server` |
+| `server console` | `gql serve-root` |
+| `server start`, `stop`, `restart`, `status` | None: use the service manager of the system, or containers |
+| `server validate-config` | `gql validate-config` |
+| `server get-id` | None: `SHOW SERVERS` has the IDs |
+| `server memory-recommendation` | None: there are no heap and page cache whose sizes need a choice. See [Memory](serving.md#memory) |
+| `server migrate-configuration` | None: a `neo4j.conf` of version 5 or 2026.x works as it is |
+| `server report`, `server license`, `database upload`, `fleet` | None: these are for Neo4j's support, licences, and cloud service |
+
 ## What is missing
 
 | | |
