@@ -154,6 +154,36 @@ func TestServersPassCommandsForAliases(t *testing.T) {
 	}
 }
 
+// So do the procedures that change the catalogs, if they stand alone.
+func TestServersPassProceduresForTheCatalogs(t *testing.T) {
+	serverSideRouting(t)
+	s := newTestClusterWithClients(t, 3)
+	s.leaderOf(3)
+	id := s.command(`SHOW SERVERS YIELD name RETURN name LIMIT 1`)[0]
+	for i, name := range []string{"one", "two", "three"} { // each on its own server
+		s.command(`CREATE DATABASE ` + name + ` TOPOLOGY 1 PRIMARY WAIT`)
+		session := s.routed(i, "", "", name)
+		for _, change := range []struct{ procedure, state string }{{"cordonServer", "Cordoned"}, {"uncordonServer", "Enabled"}} {
+			values(t, session, `CALL dbms.cluster.`+change.procedure+`($id)`, map[string]any{"id": id})
+			if got := values(t, session, `SHOW SERVERS YIELD name, state WHERE name = '`+id+`' RETURN state`, nil); !slices.Equal(got, []any{change.state}) {
+				t.Errorf("%s: %v after %s", name, got, change.procedure)
+			}
+		}
+	}
+}
+
+// adminPassword returns the password of neo4j: the users of the first leader are
+// those of all servers.
+func (s *testServers) adminPassword() string {
+	for i := range s.nodes {
+		if one := "password" + string(rune('0'+i)); s.run(0, "neo4j", one, "system", `SHOW CURRENT USER`) == nil {
+			return one
+		}
+	}
+	s.t.Fatal("no administrator")
+	return ""
+}
+
 // A passed transaction has the privileges of the client, and ends with it.
 func TestPassedTransactionsBelongToTheClient(t *testing.T) {
 	serverSideRouting(t)
@@ -162,13 +192,7 @@ func TestPassedTransactionsBelongToTheClient(t *testing.T) {
 	s.startAll()
 	s.expect("neo4j", 3, countNodes, "[[0]]")
 	s.leaderOf(3)
-	password := ""
-	for i := range s.nodes { // the users of the first leader are those of all
-		one := "password" + string(rune('0'+i))
-		if s.run(0, "neo4j", one, "system", `SHOW CURRENT USER`) == nil {
-			password = one
-		}
-	}
+	password := s.adminPassword()
 	admin := s.routed(0, "neo4j", password, "system")
 	values(t, admin, `CREATE USER jane SET PASSWORD 'password-of-jane' CHANGE NOT REQUIRED`, nil)
 	values(t, admin, `GRANT ROLE editor TO jane`, nil)

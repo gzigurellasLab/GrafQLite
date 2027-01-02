@@ -532,17 +532,7 @@ func (m *Manager) DropComposite(name string, cascade bool) error {
 	if !m.composites[name] {
 		return fmt.Errorf("composite database %q does not exist", name)
 	}
-	var constituents []string
-	for alias := range m.remoteAliases {
-		if strings.HasPrefix(alias, name+".") {
-			constituents = append(constituents, alias)
-		}
-	}
-	for alias := range m.compositeAliases {
-		if strings.HasPrefix(alias, name+".") {
-			constituents = append(constituents, alias)
-		}
-	}
+	constituents := m.constituentsLocked(name)
 	if !cascade && len(constituents) > 0 {
 		return hasAliases("composite database", name, constituents)
 	}
@@ -773,7 +763,7 @@ func (m *Manager) QueryParams(selectedDatabase, query string, params cypher.Para
 	if !hasUse {
 		databaseName = selectedDatabase
 	}
-	if remote, ok, err := m.getRemoteAlias(databaseName); err != nil {
+	if remote, ok, err := m.remoteGraph(databaseName, cypher.HasWrite(parsed), relayOf(params)); err != nil {
 		return nil, err
 	} else if ok {
 		result, queryErr := remote.query(query, params)
@@ -1359,7 +1349,7 @@ func (m *Manager) withSubqueryRouter(params cypher.Params, routedSubquery cypher
 }
 
 func (m *Manager) executeRoutedTransactionBatch(name string, query *cypher.Query, source string, params cypher.Params, inputs []map[string]any) ([]cypher.TransactionSubqueryRow, error) {
-	if _, remote, err := m.getRemoteAlias(name); err != nil {
+	if _, remote, err := m.remoteGraph(name, cypher.HasWrite(query), relayOf(params)); err != nil {
 		return nil, err
 	} else if remote {
 		return m.executeRemoteTransactionalBatch(name, source, params, inputs)
@@ -1407,7 +1397,7 @@ func (m *Manager) executeRoutedSubquery(name string, query *cypher.Query, source
 	if query == nil {
 		return nil, fmt.Errorf("cypher: routed subquery is empty")
 	}
-	if alias, remote, err := m.getRemoteAlias(name); err != nil {
+	if alias, remote, err := m.remoteGraph(name, cypher.HasWrite(query), relayOf(params)); err != nil {
 		return nil, err
 	} else if remote {
 		return executeRemoteSubquery(alias, source, m.withDatabaseContext(name, params), input)
@@ -1481,7 +1471,7 @@ func prepareRemoteSubquery(source string, params cypher.Params, input map[string
 
 func (m *Manager) executeRemoteTransactionalBatch(name, source string, params cypher.Params, inputs []map[string]any) ([]cypher.TransactionSubqueryRow, error) {
 	bearerToken, _ := params[cypher.RemoteBearerTokenParam].(string)
-	transaction, err := m.BeginRemoteTransactionWithMetadata(name, nil, bearerToken)
+	transaction, err := m.beginRemoteTransaction(name, nil, relayOf(params), bearerToken)
 	if err != nil {
 		return nil, err
 	}
@@ -2618,6 +2608,33 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 }
 
 // aliasesOfLocked returns the aliases of a database, and those in composites.
+// CountAliases counts the aliases that CASCADE ALIASES deletes with a database.
+func (m *Manager) CountAliases(name string) int {
+	name = m.FoldName(name)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.composites[name] {
+		return len(m.constituentsLocked(name))
+	}
+	aliases, compositeAliases := m.aliasesOfLocked(name)
+	return len(aliases) + len(compositeAliases)
+}
+
+// constituentsLocked returns the aliases in a composite database.
+func (m *Manager) constituentsLocked(name string) (aliases []string) {
+	for alias := range m.remoteAliases {
+		if strings.HasPrefix(alias, name+".") {
+			aliases = append(aliases, alias)
+		}
+	}
+	for alias := range m.compositeAliases {
+		if strings.HasPrefix(alias, name+".") {
+			aliases = append(aliases, alias)
+		}
+	}
+	return aliases
+}
+
 func (m *Manager) aliasesOfLocked(name string) (aliases, compositeAliases []string) {
 	for alias, target := range m.aliases {
 		if target == name {

@@ -13,7 +13,10 @@ import (
 
 // RemoteError is an error of a query on another server, as that server
 // described it.
-type RemoteError struct{ cause *neo4j.Neo4jError }
+type RemoteError struct {
+	cause       *neo4j.Neo4jError
+	sameCluster bool
+}
 
 func (e *RemoteError) Error() string { return e.cause.Msg }
 func (e *RemoteError) Unwrap() error { return e.cause }
@@ -23,7 +26,7 @@ func (e *RemoteError) Unwrap() error { return e.cause }
 // nothing about this one, so they are not passed on.
 func (e *RemoteError) Code() string {
 	code := e.cause.Code
-	if code == "Neo.ClientError.Security.Forbidden" {
+	if e.sameCluster || code == "Neo.ClientError.Security.Forbidden" {
 		return code
 	}
 	for _, aboutServer := range []string{".Security.", ".Cluster.", ".Database.", ".Request.", "DatabaseUnavailable", "ForbiddenOnReadOnlyDatabase"} {
@@ -67,7 +70,7 @@ func remoteError(err error) error {
 			return NewCommandError("Neo.ClientError.Statement.TypeError",
 				"The other server does not support vectors. Pass a list of numbers, for example with `toFloatList()`.", nil)
 		}
-		return &RemoteError{failure}
+		return &RemoteError{cause: failure}
 	}
 	return err
 }

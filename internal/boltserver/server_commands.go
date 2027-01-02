@@ -74,7 +74,7 @@ func (s *Server) changeServers(unresolved *cypher.ServerCommand, params cypher.P
 		_, err = s.manager.CreateServer(names[0], command.address)
 	case "ENABLE":
 		if len(options) == 0 && s.manager.ServerState(names[0]) == "Enabled" {
-			return &cypher.Result{Statuses: []any{serverAlreadyEnabled(names[0])}}, nil
+			return &cypher.Result{SystemUpdates: 1, Statuses: []any{serverAlreadyEnabled(names[0])}}, nil
 		}
 		err = s.manager.EnableServer(names[0], options)
 	case "ALTER":
@@ -87,7 +87,7 @@ func (s *Server) changeServers(unresolved *cypher.ServerCommand, params cypher.P
 	if err != nil {
 		return nil, err
 	}
-	result := &cypher.Result{}
+	result := &cypher.Result{SystemUpdates: 1}
 	if command.Verb == "ENABLE" || command.Verb == "ALTER" {
 		for _, tag := range s.manager.ServerTags(names[0]) {
 			if db.DeprecatedServerTag(tag) {

@@ -42,8 +42,8 @@ func (c *catalogChanges) add(text string, params cypher.Params) (result *cypher.
 		}
 		return result, true, err
 	}
-	handled, err = c.addCommand(text, params)
-	return &cypher.Result{}, handled, err
+	updates, handled, err := c.addCommand(text, params)
+	return &cypher.Result{SystemUpdates: updates}, handled, err
 }
 
 // addServerCommand finds wrong names and options. The state of a server can
@@ -73,57 +73,60 @@ func (c *catalogChanges) addServerCommand(unresolved *cypher.ServerCommand, para
 		if len(c.servers) == 0 {
 			return c.server.changeServers(&cypher.ServerCommand{Verb: command.Verb, Names: command.Names, DryRun: true}, params)
 		}
+		return &cypher.Result{}, nil
 	}
-	return &cypher.Result{}, nil
+	return &cypher.Result{SystemUpdates: 1}, nil
 }
 
-func (c *catalogChanges) addCommand(text string, params cypher.Params) (handled bool, err error) {
+func (c *catalogChanges) addCommand(text string, params cypher.Params) (updates int, handled bool, err error) {
 	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
-		if err != nil {
-			return true, err
+		if err == nil {
+			updates, err = c.addDatabaseCommand(command, params)
 		}
-		return true, c.addDatabaseCommand(command, params)
+		return updates, true, err
 	}
 	command, err := cypher.ParseAliasCommand(text)
 	if command == nil || err != nil {
-		return err != nil, err
+		return 0, err != nil, err
 	}
 	resolved, err := resolveAliasCommand(command, params)
 	if err != nil {
-		return true, err
+		return 0, true, err
 	}
 	done, err := c.server.checkAliasCommand(resolved, c.kindOfName)
 	if err == nil && !done {
+		updates = c.server.aliasUpdates(resolved, c.kindOfName)
 		c.setKind(command.Verb, resolved.name, databaseAlias)
 	}
-	return true, err
+	return updates, true, err
 }
 
-func (c *catalogChanges) addDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Params) error {
+func (c *catalogChanges) addDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Params) (updates int, err error) {
 	if c.server.manager == nil {
-		return errNoCatalog
+		return 0, errNoCatalog
 	}
 	resolved, err := resolveDatabaseCommand(command, params)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := resolved.checkTopology(c.server.manager); err != nil {
-		return err
+		return 0, err
 	}
 	done, err := resolved.check(c.kindOfName)
 	if done || err != nil {
-		return err
+		return 0, err
 	}
 	if err := resolved.checkLimit(c.server.manager, c.applyTo(c.server.manager.DatabaseStatuses())); err != nil {
-		return err
+		return 0, err
 	}
+	updates = c.server.databaseUpdates(resolved, c.kindOfName)
 	kind := standardDatabase
 	if command.Composite {
 		kind = compositeDatabase
 	}
 	c.setKind(command.Verb, resolved.name, kind)
 	c.commands = append(c.commands, resolved)
-	return nil
+	return updates, nil
 }
 
 // applyTo changes the rows of SHOW DATABASES as the commands will do.

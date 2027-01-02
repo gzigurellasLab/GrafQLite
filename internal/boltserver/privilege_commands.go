@@ -254,7 +254,7 @@ func (s *Server) changePrivileges(command *cypher.PrivilegeCommand, params cyphe
 	if _, exists := s.rolePrivileges["public"]; !exists {
 		s.rolePrivileges["public"] = defaultPublicPrivileges()
 	}
-	restore := s.rolesLocked()
+	restore, updates := s.rolesLocked(), 0
 	for _, role := range existing {
 		if !revoke {
 			for _, change := range changes {
@@ -263,6 +263,7 @@ func (s *Server) changePrivileges(command *cypher.PrivilegeCommand, params cyphe
 					continue
 				}
 				s.rolePrivileges[role] = append(s.rolePrivileges[role], change)
+				updates++
 			}
 			continue
 		}
@@ -297,14 +298,16 @@ func (s *Server) changePrivileges(command *cypher.PrivilegeCommand, params cyphe
 				impossible(role, change, "Database `"+missing+"` does not exist.")
 				continue
 			}
+			before := len(s.rolePrivileges[role])
 			s.rolePrivileges[role] = slices.DeleteFunc(slices.Clone(s.rolePrivileges[role]), func(privilege Privilege) bool { return revokes(change, privilege) })
+			updates += before - len(s.rolePrivileges[role])
 			if !has {
 				without = append(without, change)
 			}
 		}
 		idle.revoke(command.Effect, role, without)
 	}
-	result, err := s.persistRoles(restore)
+	result, err := s.persistRoles(restore, updates)
 	if err == nil {
 		result.Statuses = idle.notifications
 	}
