@@ -19,19 +19,28 @@ const ownContent = "default-src 'self'; img-src 'self' data:; style-src 'self' '
 //     which the browser takes the editor for a part of that site,
 //   - with a frame that shows the editor below something to click on.
 func localOnly(editor http.Handler) http.Handler {
-	origins := http.NewCrossOriginProtection()
+	guarded := RefuseOtherSites("the web editor", editor, writeError)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", ownContent)
+		guarded.ServeHTTP(w, r)
+	})
+}
+
+// RefuseOtherSites protects a service without a login from the first two of
+// these requests. The function answers them.
+func RefuseOtherSites(name string, service http.Handler, refuse func(w http.ResponseWriter, status int, err error)) http.Handler {
+	origins := http.NewCrossOriginProtection()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopback(r.Host) {
-			writeError(w, http.StatusForbidden, fmt.Errorf("the web editor answers only to localhost and loopback addresses, not to %q", r.Host))
+			refuse(w, http.StatusForbidden, fmt.Errorf("%s answers only to localhost and loopback addresses, not to %q", name, r.Host))
 			return
 		}
 		if err := origins.Check(r); err != nil {
-			writeError(w, http.StatusForbidden, fmt.Errorf("the web editor does not accept requests of other sites"))
+			refuse(w, http.StatusForbidden, fmt.Errorf("%s does not accept requests of other sites", name))
 			return
 		}
-		editor.ServeHTTP(w, r)
+		service.ServeHTTP(w, r)
 	})
 }
 

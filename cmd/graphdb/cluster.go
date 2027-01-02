@@ -5,12 +5,10 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/cluster"
@@ -156,50 +154,9 @@ func serveRelays(srv *boltserver.Server, options *serveOptions) error {
 	return nil
 }
 
-// serveStatus answers HTTP requests about the cluster, unless the settings
-// forbid it.
-func serveStatus(srv *boltserver.Server, options *serveOptions) error {
-	if isTrue(cypher.HTTPSetting) {
-		if err := serveStatusAt(srv, cypher.HTTPSetting, cypher.HTTPListenSetting, "7474", nil); err != nil {
-			return err
-		}
-	}
-	if !isTrue(cypher.HTTPSSetting) {
-		return nil
-	}
-	policy := clusterPolicyOfSettings("https")
-	if policy == nil {
-		return fmt.Errorf("%s needs %senabled=true", cypher.HTTPSSetting, cypher.PolicySettings("https"))
-	}
-	encryption, reload, err := policy.open()
-	if err != nil {
-		return fmt.Errorf("the policy for HTTPS: %w", err)
-	}
-	options.reloads = append(options.reloads, reload)
-	srv.SetTLSReloader(options.reload)
-	return serveStatusAt(srv, cypher.HTTPSSetting, cypher.HTTPSListenSetting, "7473", encryption)
-}
-
 func isTrue(setting string) bool {
 	value, _ := cypher.SettingAtStartup(setting)
 	return strings.EqualFold(value, "true")
-}
-
-func serveStatusAt(srv *boltserver.Server, enabled, listen, port string, encryption *tls.Config) error {
-	listener, err := net.Listen("tcp", address(listen, cypher.DefaultListenSetting, port))
-	if err != nil {
-		return fmt.Errorf("requests about the cluster (see the settings %s and %s): %w", enabled, listen, err)
-	}
-	if encryption != nil {
-		listener = tls.NewListener(listener, encryption)
-	}
-	status := &http.Server{Handler: srv.ClusterStatusHandler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		if err := status.Serve(listener); err != nil {
-			fmt.Fprintln(os.Stderr, "gql: requests about the cluster:", err)
-		}
-	}()
-	return nil
 }
 
 // address returns an address from the settings. Another setting has the host if
