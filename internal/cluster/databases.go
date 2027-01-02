@@ -44,7 +44,8 @@ func (n *Node) HasFiles(server, id string) bool {
 	if server == n.currentState().Server {
 		return n.currentState().Copies[id] != 0
 	}
-	return slices.Contains(n.livePeers()[server].Files, id)
+	_, here := n.livePeers()[server].Files[id]
+	return here
 }
 
 // forgetDumps removes the dumps from the catalogs that no server has to write
@@ -90,6 +91,12 @@ func (n *Node) updateCopies(ctx context.Context) error {
 				continue // the others can still need its confirmation
 			}
 		}
+		if next := catalogs.inPlaceOf(id); database == nil && next != nil && n.needsReplaced(next, own.Server) {
+			if one := n.openCopies()[id]; one != nil {
+				failures = append(failures, n.closeCopy(one))
+			}
+			continue
+		}
 		failures = append(failures, n.removeCopy(id, catalogs.dumps[id]))
 	}
 	for name, database := range catalogs.databases {
@@ -113,6 +120,37 @@ func (n *Node) updateCopies(ctx context.Context) error {
 		default:
 			failures = append(failures, n.endSeed(database.ID))
 		}
+	}
+	return errors.Join(append(failures, n.readEnds())...)
+}
+
+// needsReplaced tells whether this server keeps the copy that a database
+// replaces: until the group has its first member, and then until the server has
+// the new content itself.
+func (n *Node) needsReplaced(next *db.ClusterDatabase, server string) bool {
+	_, here := next.On(server)
+	one := n.openCopies()[next.ID]
+	return !next.Formed || here && (one == nil || !one.visible.Load())
+}
+
+// readEnds reads the logs of the copies that are not open.
+func (n *Node) readEnds() error {
+	var failures []error
+	for id := range n.currentState().Copies {
+		n.mu.Lock()
+		known := n.copies[id] != nil || n.ends[id] != nil
+		n.mu.Unlock()
+		if known || !n.manager.HasCopy(id) {
+			continue
+		}
+		last, err := consensus.LastOf(n.logDirectory(id))
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		n.mu.Lock()
+		n.ends[id] = &last
+		n.mu.Unlock()
 	}
 	return errors.Join(failures...)
 }
@@ -157,6 +195,7 @@ func (n *Node) openCopy(name string, database *db.ClusterDatabase, number uint64
 	}
 	n.mu.Lock()
 	n.copies[one.id] = one
+	delete(n.ends, one.id)
 	n.mu.Unlock()
 	n.manage(one.member, func() *db.ClusterDatabase {
 		_, wanted := n.catalogs.Load().database(one.id)
@@ -179,10 +218,13 @@ func (n *Node) showCopy(one *databaseCopy, database *db.ClusterDatabase) {
 
 func (n *Node) closeCopy(one *databaseCopy) error {
 	n.manager.HideCopy(one.name, one.database)
+	err := one.member.close()
+	last := one.member.group.Load().Last()
 	n.mu.Lock()
 	delete(n.copies, one.id)
+	n.ends[one.id] = &last
 	n.mu.Unlock()
-	return errors.Join(one.member.close(), one.database.Close())
+	return errors.Join(err, one.database.Close())
 }
 
 // removeCopy removes what this server has of a database. With a name, it writes
@@ -214,6 +256,9 @@ func (n *Node) removeCopy(id, dump string) error {
 // removeFiles removes the log first, as a log without its database is not
 // possible.
 func (n *Node) removeFiles(id string) error {
+	n.mu.Lock()
+	delete(n.ends, id)
+	n.mu.Unlock()
 	if err := os.RemoveAll(n.logDirectory(id)); err != nil {
 		return err
 	}

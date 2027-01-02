@@ -3,7 +3,6 @@ package db
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -117,7 +116,7 @@ func (m *Manager) Recreate(database string, options map[string]any) error {
 		return err
 	}
 	if m.InCluster() {
-		return errors.New("Recreating a database in a cluster is not supported yet.")
+		return m.recreateInCluster(name, r)
 	}
 	available, err := m.checkLocalRecreation(name, r)
 	if err != nil {

@@ -2,9 +2,13 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"sync"
+	"time"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
@@ -32,7 +36,13 @@ func (n *Node) seeded(name string, database *db.ClusterDatabase) (bool, error) {
 		n.seeds[database.ID] = job
 		go func() {
 			defer close(job.done)
-			if job.err = n.manager.FetchSeed(ctx, name, database); job.err != nil && ctx.Err() == nil {
+			if database.Seed.Replaced {
+				job.err = n.completeCopy(database.Replaces)
+			}
+			if job.err == nil {
+				job.err = n.manager.FetchSeed(ctx, name, database)
+			}
+			if job.err != nil && ctx.Err() == nil {
 				log.Printf("cluster: read the seed of database %s: %v", name, job.err)
 			}
 			poke(n.wake)
@@ -81,4 +91,55 @@ func (n *Node) failedSeeds() map[string]copyStatus {
 		}
 	}
 	return failed
+}
+
+// completeCopy gives a closed copy the changes that only its log has. The
+// server can have confirmed them to the leader that is lost.
+func (n *Node) completeCopy(id string) error {
+	if !n.manager.HasCopy(id) {
+		return errors.New("the copy is gone")
+	}
+	database, err := n.manager.OpenCopy(id)
+	if err != nil {
+		return err
+	}
+	refuse := func() error { return db.ErrNotLeader }
+	replica, err := database.Replicate(func([]byte) (any, error) { return nil, refuse() }, refuse)
+	if err == nil {
+		err = consensus.Replay(n.logDirectory(id), replica)
+	}
+	return errors.Join(err, database.Close())
+}
+
+// Ends asks all servers how far their copies of a database are.
+func (n *Node) Ends(id string) map[string]db.CopyEnd {
+	var mu sync.Mutex
+	ends := map[string]db.CopyEnd{}
+	note := func(from status) {
+		position, here := from.Files[id]
+		if !here {
+			return
+		}
+		end := db.CopyEnd{Leads: from.Copies[id].leads()}
+		if position != nil {
+			end.Known, end.Term, end.Index = true, position.Term, position.Index
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		ends[from.Server] = end
+	}
+	own := n.status()
+	note(own)
+	ctx, cancel := context.WithTimeout(n.ctx, max(missedPolls*n.config.Poll, time.Second))
+	defer cancel()
+	var asked sync.WaitGroup
+	for _, peer := range n.livePeers() {
+		asked.Go(func() {
+			if now, err := ask[status](ctx, n, peer.Addresses.Cluster, "status", own); err == nil {
+				note(now)
+			}
+		})
+	}
+	asked.Wait()
+	return ends
 }
