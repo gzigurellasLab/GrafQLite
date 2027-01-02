@@ -175,6 +175,51 @@ func TestServeRootFormsACluster(t *testing.T) {
 	}
 }
 
+// Two of three servers are lost. The third one founds a cluster with a new one.
+func TestUnbindCommands(t *testing.T) {
+	servers := newTestProcesses(t, 3, "initial.dbms.default_primaries_count=3", "dbms.cluster.minimum_initial_system_primaries_count=3")
+	for _, server := range servers {
+		server.start()
+	}
+	servers[0].run("neo4j", "system", `CREATE ALIAS cinema FOR DATABASE neo4j`)
+	for _, server := range servers {
+		server.waitFor("system", `SHOW ALIASES FOR DATABASE YIELD name`, "cinema")
+	}
+	gql := func(works bool, args ...string) string {
+		t.Helper()
+		command := exec.Command(os.Args[0], args...)
+		command.Env = append(os.Environ(), "GQL_TEST_COMMAND=1")
+		output, err := command.CombinedOutput()
+		if (err == nil) != works {
+			t.Fatalf("%v: %v, %s", args, err, output)
+		}
+		return string(output)
+	}
+	gql(false, "unbind-system-db", servers[2].root) // it runs
+	for _, server := range servers {
+		server.kill()
+	}
+	gql(false, "unbind-system-db")
+	gql(false, "unbind-system-db", t.TempDir())
+	archives := t.TempDir()
+	if output := gql(true, "unbind-system-db", servers[2].root, "--archive-path", archives); !strings.Contains(output, "archive: "+archives) {
+		t.Error(output)
+	}
+	if output := gql(true, "unbind-server", servers[1].root); !strings.Contains(output, "databases: "+servers[1].root) {
+		t.Error(output)
+	}
+	for _, server := range servers[:2] {
+		server.root = t.TempDir()
+		server.args[1] = server.root
+	}
+	for _, server := range servers {
+		server.start()
+	}
+	for _, server := range servers {
+		server.waitFor("system", `SHOW ALIASES FOR DATABASE YIELD name`, "cinema")
+	}
+}
+
 func TestClusterSettings(t *testing.T) {
 	for _, c := range []struct{ setting, problem string }{
 		{"dbms.cluster.endpoints=a:1:2", "dbms.cluster.endpoints"},

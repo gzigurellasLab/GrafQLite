@@ -306,3 +306,40 @@ func (m *Manager) HideCopy(name string, database *DB) {
 
 // RemoveCopy deletes the file of a closed copy.
 func (m *Manager) RemoveCopy(id string) error { return storage.RemoveFile(m.copyPath(id)) }
+
+// LeaveCatalogGroup makes the catalogs of a server independent of the group
+// that has replicated them. They keep the servers and databases. The manager
+// has to be closed afterwards.
+func (m *Manager) LeaveCatalogGroup() error {
+	if err := m.cluster.file.ForgetReplication(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.readCatalogsLocked(); err != nil {
+		return err
+	}
+	next := cloneTopology(m.topology)
+	next.System = nil
+	m.catalogs = singleFileSchemaStore{m.cluster.file}
+	return m.saveTopologyLocked(next)
+}
+
+// ClusterCatalogs returns the file with the catalogs of a server in a cluster.
+func ClusterCatalogs(root string) string { return filepath.Join(root, systemFile) }
+
+// RemoveClusterCatalogs removes the catalogs of a server that is stopped.
+func RemoveClusterCatalogs(root string) error { return storage.RemoveFile(ClusterCatalogs(root)) }
+
+// ReleaseCopy makes the copy of a database that is not open independent of the
+// cluster, and gives it another name.
+func (m *Manager) ReleaseCopy(id, path string) error {
+	file, err := storage.OpenSingleFile(m.copyPath(id), 0)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(file.ForgetReplication(), file.Close()); err != nil {
+		return err
+	}
+	return storage.MoveFile(m.copyPath(id), path)
+}

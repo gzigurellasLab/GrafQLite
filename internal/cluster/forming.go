@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/google/uuid"
@@ -9,8 +10,9 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-// At the first start, the servers have to agree on one cluster. The server with
-// the smallest ID founds it alone, and the others join. Before that, it needs
+// At the first start, the servers have to agree on one cluster. One of them
+// founds it alone, and the others join: the one with the newest catalogs from
+// an earlier cluster, or else with the smallest ID. Before that, it needs
 // the promise of enough servers, and no server promises this to two others at
 // the same time. So two clusters can only exist if there are at least twice as
 // many servers as dbms.cluster.minimum_initial_system_primaries_count.
@@ -21,6 +23,11 @@ func (n *Node) form(ctx context.Context) error {
 	for _, peer := range peers {
 		if peer.Cluster != "" {
 			return n.join(ctx, peer.Addresses.Cluster)
+		}
+	}
+	for _, peer := range peers {
+		if own := n.currentState().Origin; !own.fits(peer.Origin) {
+			return fmt.Errorf("server %s at %s has other databases. Use gql unbind-server for one of the two servers", peer.Server, peer.Addresses.Cluster)
 		}
 	}
 	if err := n.checkPromise(ctx, peers); err != nil {
@@ -96,10 +103,10 @@ func (n *Node) choosePromise(peers map[string]status) (attempt *promise, candida
 	}
 	err = n.changeState(func(s *state) bool {
 		old := s.Promise
-		first := s.Server
+		first, firstOrigin := s.Server, s.Origin
 		for _, peer := range candidates {
-			if peer.Server < first && (s.Promise == nil || peer.Promise != nil && peer.Promise.Server == peer.Server) {
-				first = peer.Server
+			if peer.Origin.before(peer.Server, firstOrigin, first) && (s.Promise == nil || peer.Promise != nil && peer.Promise.Server == peer.Server) {
+				first, firstOrigin = peer.Server, peer.Origin
 			}
 		}
 		switch {
@@ -108,7 +115,7 @@ func (n *Node) choosePromise(peers map[string]status) (attempt *promise, candida
 				s.Promise = nil // the other one comes first
 			}
 		case s.Promise == nil && len(candidates)+1 >= n.config.MinimumPrimaries:
-			s.Promise = &promise{Server: s.Server, Attempt: uuid.NewString()}
+			s.Promise = &promise{Server: s.Server, Attempt: uuid.NewString(), Origin: s.Origin}
 		}
 		if s.Promise != nil && s.Promise.Server == s.Server {
 			attempt = s.Promise
@@ -124,6 +131,9 @@ func (n *Node) givePromise(wanted promise) (given bool, err error) {
 		if s.Cluster != "" || !n.config.Primary {
 			return false
 		}
+		if !s.Origin.fits(wanted.Origin) || s.Origin.before("", wanted.Origin, "") {
+			return false // this server has newer catalogs
+		}
 		given = s.Promise == nil || *s.Promise == wanted
 		if s.Promise != nil {
 			return false
@@ -136,7 +146,7 @@ func (n *Node) givePromise(wanted promise) (given bool, err error) {
 
 // join asks a server of an existing cluster for a place.
 func (n *Node) join(ctx context.Context, address string) error {
-	request := joinRequest{Server: n.self, Primary: n.config.Primary}
+	request := joinRequest{Server: n.self, Primary: n.config.Primary, Origin: n.currentState().Origin.Cluster}
 	answer, err := ask[joinAnswer](ctx, n, address, "join", request)
 	if err == nil && answer.Leader != "" {
 		answer, err = ask[joinAnswer](ctx, n, answer.Leader, "join", request)
@@ -149,7 +159,7 @@ func (n *Node) join(ctx context.Context, address string) error {
 	}
 	return n.changeState(func(s *state) bool {
 		s.Cluster, s.Number, s.Promise = answer.Cluster, answer.Number, nil
-		s.Catalogs, s.Servers = answer.Catalogs, answer.Servers
+		s.Catalogs, s.Servers, s.Origin = answer.Catalogs, answer.Servers, origin{}
 		return true
 	})
 }
@@ -169,7 +179,7 @@ func (n *Node) letJoin(request joinRequest) (joinAnswer, error) {
 		}
 		return joinAnswer{Leader: leader.Cluster}, nil
 	}
-	member, err := n.manager.JoinCluster(request.Server, request.Primary)
+	member, err := n.manager.JoinCluster(request.Server, request.Primary, request.Origin)
 	if err != nil {
 		return joinAnswer{}, err
 	}

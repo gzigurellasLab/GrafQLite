@@ -17,6 +17,8 @@ complete usage text.
 | `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
 | `gql serve PATH` | Serve the database over Bolt |
 | `gql serve-root DIRECTORY` | Serve a catalog of named databases over Bolt |
+| `gql unbind-system-db DIRECTORY` | Take the catalogs of a stopped server out of a [lost cluster](#a-cluster-that-has-lost-servers) |
+| `gql unbind-server DIRECTORY` | Let a stopped server forget its cluster |
 | `gql mcp PATH` | Serve [MCP](integrations/mcp.md) over stdio |
 | `gql memory-mcp` | Serve [memory tools](integrations/mcp.md#memory-tools) over MCP, stored in a Bolt server |
 | `gql version` | Print the version, also `-v` and `--version` |
@@ -142,3 +144,31 @@ Destinations must not already exist. Directory-backed databases contain their
 snapshot, WAL segments, and schema catalogs together; back them up and restore
 them as a unit. See the [getting started guide](getting-started.md) for a
 short first-use walkthrough.
+
+## A cluster that has lost servers
+
+A cluster needs more than half of the servers that decide about its catalogs.
+With fewer of them, no command can change it anymore. This is the way back:
+
+1. Stop all servers.
+2. Use `gql unbind-system-db DIRECTORY` for the directory of each server that is
+   left.
+3. Start these servers, and new ones in place of those that are lost. The server
+   with the newest catalogs founds a new cluster, and the others join it. So
+   start all servers that are left, as the cluster takes the newest catalogs
+   that it finds.
+4. Remove the lost servers with `dbms.cluster.cordonServer`, `DEALLOCATE
+   DATABASES FROM SERVER` and `DROP SERVER`.
+5. Use `dbms.recreateDatabase` for each database that has lost most of its
+   servers.
+
+Changes that only a lost server had are gone. If the catalogs do not know a
+database whose copy a server has, the server writes a dump of it to its
+directory `dumps`.
+
+`gql unbind-server DIRECTORY` is for a single server with a problem. It starts
+as a new server, which the cluster has to enable. The databases that it had are
+in `DIRECTORY/unbound` then, as `.gqlite` files.
+
+Both commands write an archive of what the server knew about its cluster with
+`--archive-path PATH`, and both refuse a server that is running.

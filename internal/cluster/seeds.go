@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -37,7 +38,7 @@ func (n *Node) seeded(name string, database *db.ClusterDatabase) (bool, error) {
 		go func() {
 			defer close(job.done)
 			if database.Seed.Replaced {
-				job.err = n.completeCopy(database.Replaces)
+				job.err = completeCopy(n.manager, n.config.Root, database.Replaces)
 			}
 			if job.err == nil {
 				job.err = n.manager.FetchSeed(ctx, name, database)
@@ -95,18 +96,18 @@ func (n *Node) failedSeeds() map[string]copyStatus {
 
 // completeCopy gives a closed copy the changes that only its log has. The
 // server can have confirmed them to the leader that is lost.
-func (n *Node) completeCopy(id string) error {
-	if !n.manager.HasCopy(id) {
+func completeCopy(manager *db.Manager, root, id string) error {
+	if !manager.HasCopy(id) {
 		return errors.New("the copy is gone")
 	}
-	database, err := n.manager.OpenCopy(id)
+	database, err := manager.OpenCopy(id)
 	if err != nil {
 		return err
 	}
 	refuse := func() error { return db.ErrNotLeader }
 	replica, err := database.Replicate(func([]byte) (any, error) { return nil, refuse() }, refuse)
 	if err == nil {
-		err = consensus.Replay(n.logDirectory(id), replica)
+		err = consensus.Replay(filepath.Join(root, "cluster", "log", id), replica)
 	}
 	return errors.Join(err, database.Close())
 }

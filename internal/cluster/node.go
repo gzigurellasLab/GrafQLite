@@ -131,6 +131,9 @@ func Open(config Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := finishUnbind(config.Root, current); err != nil {
+		return nil, err
+	}
 	self, err := db.NewClusterServer(current.Server, config.ServerOptions)
 	if err != nil {
 		return nil, err
@@ -326,13 +329,13 @@ func (n *Node) logDirectory(group string) string {
 func (n *Node) updateServers() error {
 	catalogs := n.catalogs.Load()
 	if current := n.currentState(); catalogs.system != nil && current.Founder {
-		return n.changeState(func(s *state) bool { s.Founder = false; return true })
+		return n.changeState(func(s *state) bool { s.Founder, s.Origin = false, origin{}; return true })
 	} else if !n.systemMember().leads() {
 		return nil
 	} else if catalogs.system == nil {
 		defer n.readCatalogs()
 		return n.manager.FoundCluster(db.ClusterBeginning{
-			ID: current.Cluster, First: n.self, Servers: n.config.MinimumPrimaries,
+			ID: current.Cluster, First: n.self, Origin: current.Origin.Cluster, Servers: n.config.MinimumPrimaries,
 			Primaries: n.config.DefaultPrimaries, Secondaries: n.config.DefaultSecondaries, EnableServers: n.config.EnableServers,
 		})
 	}
@@ -442,7 +445,7 @@ func (n *Node) exchangeStatus(other status) (status, error) {
 func (n *Node) status() status {
 	current := n.currentState()
 	own := status{
-		Server: current.Server, Cluster: current.Cluster, Primary: n.config.Primary, Promise: current.Promise,
+		Server: current.Server, Cluster: current.Cluster, Primary: n.config.Primary, Promise: current.Promise, Origin: current.Origin,
 		Version: n.self.Version, Addresses: addressesOf(n.self), Copies: map[string]copyStatus{},
 		Files: map[string]*consensus.Position{},
 	}

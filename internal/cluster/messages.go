@@ -25,6 +25,7 @@ type status struct {
 	Addresses addresses             `json:"addresses"`
 	Cluster   string                `json:"cluster,omitempty"`
 	Primary   bool                  `json:"primary"` // may found a cluster and decide about its catalogs
+	Origin    origin                `json:"origin,omitzero"`
 	Promise   *promise              `json:"promise,omitempty"`
 	Copies    map[string]copyStatus `json:"copies,omitempty"` // the open ones by the name of the group
 	// Files has the ends of the logs of all copies on disk, by their IDs. One
@@ -49,6 +50,7 @@ func (c copyStatus) leads() bool { return c.Number != 0 && c.Leader == c.Number 
 type joinRequest struct {
 	Server  db.ManagedServer `json:"server"`
 	Primary bool             `json:"primary"`
+	Origin  string           `json:"origin,omitempty"` // the cluster of the catalogs that the server has
 }
 
 type joinAnswer struct {
