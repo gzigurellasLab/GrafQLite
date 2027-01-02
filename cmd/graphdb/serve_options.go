@@ -2,16 +2,19 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -252,14 +255,29 @@ func (o *serveOptions) openListeners(srv *boltserver.Server) ([]net.Listener, er
 	return listeners, nil
 }
 
-// serveBolt waits for clients until one of the listeners fails.
+// serveBolt waits for clients until one of the listeners fails, or somebody
+// stops the server with SIGTERM or SIGINT. Then it ends the connections. A
+// second signal ends the server at once.
 func serveBolt(srv *boltserver.Server, listeners []net.Listener, database string) error {
+	stop, forget := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer forget()
 	failed := make(chan error, len(listeners))
 	for _, listener := range listeners {
 		fmt.Printf("Bolt server listening on %s (%s)\n", listener.Addr(), database)
 		go func() { failed <- srv.Serve(listener) }()
 	}
-	return <-failed
+	select {
+	case err := <-failed:
+		return err
+	case <-stop.Done():
+	}
+	forget()
+	fmt.Println("gql: stopping")
+	for _, listener := range listeners {
+		_ = listener.Close()
+	}
+	srv.Shutdown(cypher.ShutdownTimeout())
+	return nil
 }
 
 // encryption returns what adds the encryption of the options to a listener.

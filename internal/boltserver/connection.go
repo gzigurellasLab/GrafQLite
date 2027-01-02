@@ -69,8 +69,12 @@ func (s *Server) serve(conn net.Conn, relayed bool) {
 	go cs.inbox.read(r)
 	loggedIn := false
 	for {
+		state := cs.state()
+		if !cs.rest.begin(s, state != stateInTransaction && state != stateAutoCommit) {
+			return
+		}
 		msg := cs.inbox.next()
-		if msg == nil {
+		if msg == nil || !cs.rest.end() {
 			return
 		}
 		u := bolt.NewUnpacker(msg)

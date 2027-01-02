@@ -63,6 +63,7 @@ const (
 	readOnlyNamesSetting     = "server.databases.read_only"
 	writableNamesSetting     = "server.databases.writable"
 	lockTimeoutSetting       = "db.lock.acquisition.timeout"
+	shutdownTimeoutSetting   = "db.shutdown_transaction_end_timeout"
 	logDirectorySetting      = "server.directories.logs"
 	queryLogSetting          = "db.logs.query.enabled"
 	queryLogThreshold        = "db.logs.query.threshold"
@@ -195,6 +196,8 @@ var generalSettings = []setting{
 		description: "The analyzer of full-text indexes that name none."},
 	{name: "db.index.fulltext.eventually_consistent", value: "false", valid: aBoolean,
 		description: "Whether full-text indexes that do not say so are updated after the transaction. GrafQLite always updates them with it."},
+	{name: shutdownTimeoutSetting, value: "10s", valid: aDuration("", 0), used: true,
+		description: "How long a server that stops waits for the end of open transactions."},
 	{name: lockTimeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a transaction waits for a lock. 0 stands for no limit."},
 	{name: queryLogSetting, value: "VERBOSE", valid: oneOf("OFF", "INFO", "VERBOSE"), dynamic: true, used: true,
@@ -570,6 +573,9 @@ func defaultSubqueryRetryTimeout() time.Duration { return durationSetting(retryT
 // LockAcquisitionTimeout returns how long a transaction waits for a lock, or 0
 // if there is no limit.
 func LockAcquisitionTimeout() time.Duration { return durationSetting(lockTimeoutSetting) }
+
+// ShutdownTimeout returns how long a server that stops waits for transactions.
+func ShutdownTimeout() time.Duration { return durationSetting(shutdownTimeoutSetting) }
 
 // BookmarkTimeout returns how long a transaction waits for the changes of its
 // bookmarks.

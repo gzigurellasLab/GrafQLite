@@ -140,6 +140,7 @@ var manifestVersion = boltVersion{255, 1}
 // Server is a Bolt protocol server backed by a *db.DB. It is safe for concurrent use; each accepted connection is
 // handled in its own goroutine with private buffered I/O and independent session/transaction state.
 type Server struct {
+	stopping atomic.Bool // see Shutdown
 	// loginTimeout limits how long a client may take to authenticate. Zero
 	// means defaultLoginTimeout.
 	loginTimeout           time.Duration
