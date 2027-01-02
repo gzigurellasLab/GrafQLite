@@ -42,11 +42,15 @@ func serverSideRouting(t *testing.T) {
 
 func values(t *testing.T, session neo4j.SessionWithContext, query string, params map[string]any) []any {
 	t.Helper()
-	result, err := session.Run(context.Background(), query, params)
-	if err != nil {
-		t.Fatalf("%s: %v", query, err)
-	}
-	records, err := result.Collect(context.Background())
+	var records []*neo4j.Record
+	err := withLeader(func() error {
+		result, err := session.Run(context.Background(), query, params)
+		if err != nil {
+			return err
+		}
+		records, err = result.Collect(context.Background())
+		return err
+	})
 	if err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
