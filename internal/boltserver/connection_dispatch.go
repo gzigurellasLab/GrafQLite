@@ -290,6 +290,10 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	if err == nil {
 		err = s.selectDatabase(cs, fieldAt(ps, 2))
+		if statement, _ := fieldAt(ps, 0).(string); err != nil && implicitTransaction && s.commandForCatalogs(err, statement) {
+			cs.database, err = s.manager.FoldName(s.requestedDatabase(cs, fieldAt(ps, 2))), nil
+			s.updateConnection(cs)
+		}
 	}
 	if err == nil && implicitTransaction {
 		err = s.checkBookmark(cs)

@@ -133,6 +133,27 @@ func TestServersPassTransactions(t *testing.T) {
 	}
 }
 
+// Commands for aliases go to the leader of the catalogs, whatever database the
+// session has.
+func TestServersPassCommandsForAliases(t *testing.T) {
+	serverSideRouting(t)
+	s := newTestClusterWithClients(t, 3)
+	s.leaderOf(3)
+	for i, name := range []string{"one", "two", "three"} { // each on its own server
+		s.command(`CREATE DATABASE ` + name + ` TOPOLOGY 1 PRIMARY WAIT`)
+		session := s.routed(i, "", "", name)
+		values(t, session, `CREATE ALIAS `+name+`s FOR DATABASE `+name, nil)
+		values(t, session, `ALTER ALIAS `+name+`s SET DATABASE PROPERTIES {number: 1}`, nil)
+		if got := values(t, session, `SHOW ALIASES FOR DATABASE YIELD properties RETURN properties.number`, nil); !slices.Equal(got, []any{int64(1)}) {
+			t.Errorf("%s: %v", name, got)
+		}
+		values(t, session, `DROP ALIAS `+name+`s FOR DATABASE`, nil)
+		if got := values(t, session, `SHOW ALIASES FOR DATABASE`, nil); len(got) != 0 {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 // A passed transaction has the privileges of the client, and ends with it.
 func TestPassedTransactionsBelongToTheClient(t *testing.T) {
 	serverSideRouting(t)

@@ -141,7 +141,7 @@ func lateBookmark(database string, requested, latest int64) error {
 func (s *Server) addBookmark(cs *connState, metadata map[string]any, query string) {
 	bookmark := bolt.Bookmark{}
 	bookmark.Merge(cs.bookmark)
-	if cs.database == "system" {
+	if cs.database == "system" || forSystem(query) {
 		version := int64(1)
 		if s.manager != nil && s.manager.InCluster() {
 			number, _ := s.manager.CatalogVersion()
