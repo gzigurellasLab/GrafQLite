@@ -69,6 +69,9 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 			return findServers(ctx, net.DefaultResolver, strings.ToUpper(text(cypher.ClusterResolverSetting)), cypher.SettingList(cypher.ClusterEndpointsSetting))
 		},
 	}
+	if _, given := cypher.SettingAtStartup(cypher.ClusterMinimumSetting); !given && knowsOnlyItself(config.ClusterAddress) {
+		config.MinimumPrimaries = 1 // it will never find others
+	}
 	for option, setting := range map[string]string{
 		"tags": cypher.InitialTagsSetting, "allowedDatabases": cypher.InitialAllowedDatabasesSetting, "deniedDatabases": cypher.InitialDeniedDatabasesSetting,
 	} {
@@ -108,6 +111,18 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 		fmt.Fprintln(os.Stderr, "gql: the connections between the servers of the cluster are not encrypted, and whoever reaches the cluster ports can read and change all databases")
 	}
 	return config, nil
+}
+
+// knowsOnlyItself tells whether a server is the only one in its list. Neo4j
+// describes this for a cluster with a single server that writes.
+func knowsOnlyItself(own string) bool {
+	kind, _ := cypher.SettingAtStartup(cypher.ClusterResolverSetting)
+	endpoints := cypher.SettingList(cypher.ClusterEndpointsSetting)
+	if !strings.EqualFold(kind, "LIST") || len(endpoints) != 1 {
+		return false
+	}
+	host, port, _ := cypher.SplitAddress(endpoints[0], "localhost", "6000")
+	return net.JoinHostPort(host, port) == own
 }
 
 // serveRelays lets the servers of the cluster pass transactions to each other,
