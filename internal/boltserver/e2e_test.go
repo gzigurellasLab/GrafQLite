@@ -10712,9 +10712,9 @@ func TestBoltSessionRecoversAfterFailure(t *testing.T) {
 	}
 }
 
-// Roles and suspended follow Neo4j Enterprise: visible with SHOW USER METADATA,
-// null without it. Neo4j Community always returns null for both.
-func TestShowCurrentUserRolesAndSuspendedRequireUserMetadataPrivilegeOverBolt(t *testing.T) {
+// Everybody sees the own roles and status, as in Neo4j Enterprise. Community
+// returns null for both.
+func TestShowCurrentUserHasRolesOverBolt(t *testing.T) {
 	database, err := db.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -10736,7 +10736,7 @@ func TestShowCurrentUserRolesAndSuspendedRequireUserMetadataPrivilegeOverBolt(t 
 		want []any
 	}{
 		{"admin", []any{"admin", []any{"admin", "PUBLIC"}, false, false, nil}},
-		{"alice", []any{"alice", nil, false, nil, nil}},
+		{"alice", []any{"alice", []any{"reader", "PUBLIC"}, false, false, nil}},
 	} {
 		t.Run(tc.user, func(t *testing.T) {
 			driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth(tc.user, tc.user+"-secret", ""))

@@ -1957,9 +1957,8 @@ func quotedString(text string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(text) + "'"
 }
 
-// showCurrentUser returns the SHOW CURRENT USER row. As in Neo4j Enterprise,
-// roles and suspended carry real values only when the user holds SHOW USER
-// METADATA and are null otherwise. Neo4j Community always returns null for both.
+// showCurrentUser returns the SHOW CURRENT USER row. Neo4j Community has null for
+// roles and suspended.
 func (s *Server) showCurrentUser(requester *connState) *cypher.Result {
 	return s.showCurrentUserWithTags(requester, false, s.canShowUserMetadata(requester))
 }
@@ -1977,7 +1976,7 @@ func (s *Server) showCurrentUserWithTags(requester *connState, includeTags, show
 	if requester != nil && requester.principal != "" {
 		username = requester.principal
 	}
-	passwordChangeRequired := false
+	var passwordChangeRequired any = false
 	var roles any
 	var suspended any
 	var home any
@@ -1985,11 +1984,12 @@ func (s *Server) showCurrentUserWithTags(requester *connState, includeTags, show
 	s.usersMu.RLock()
 	if user, ok := s.users[username]; ok {
 		passwordChangeRequired = user.PasswordChangeRequired
-		if showTags {
-			suspended = user.Suspended
-			if requester != nil {
-				roles = shownRoles(requester.roles)
-			}
+		if !userHasAuthProvider(user, "native") {
+			passwordChangeRequired = nil
+		}
+		suspended = user.Suspended
+		if requester != nil {
+			roles = shownRoles(requester.roles)
 		}
 		if user.HomeDatabase != "" {
 			home = user.HomeDatabase
