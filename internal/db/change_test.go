@@ -28,19 +28,19 @@ func TestChange(t *testing.T) {
 		}
 	}
 	add := func(d *DB) error { mustQuery(t, d, "CREATE (:A)"); return nil }
-	must(t, Change(path, false, add))
+	must(t, Change(path, path, add))
 	count("[[2]]")
-	must(t, Change(path, true, add))
+	must(t, Change(path, "", add))
 	count("[[2]]")
 	wrong := errors.New("wrong")
-	if err := Change(path, false, func(d *DB) error { return errors.Join(add(d), wrong) }); !errors.Is(err, wrong) {
+	if err := Change(path, path, func(d *DB) error { return errors.Join(add(d), wrong) }); !errors.Is(err, wrong) {
 		t.Errorf("got %v", err)
 	}
 	count("[[2]]")
 	if information, err := os.Stat(path); err != nil || information.Mode().Perm() != 0o640 {
 		t.Errorf("got %v, %v", information.Mode(), err)
 	}
-	if err := Change(filepath.Join(t.TempDir(), "b.gqlite"), false, add); !errors.Is(err, os.ErrNotExist) {
+	if err := Change(filepath.Join(t.TempDir(), "b.gqlite"), path, add); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("got %v", err)
 	}
 }

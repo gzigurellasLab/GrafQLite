@@ -1,6 +1,8 @@
 package bulkimport
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -162,4 +164,82 @@ func TestIncrementalImportWithSchema(t *testing.T) {
 	i.changes(before...)
 	i.options.Schema = i.file("schema.cypher", "DROP CONSTRAINT age; CREATE CONSTRAINT FOR (p:Person) REQUIRE p.town IS NOT NULL")
 	i.changesFail("CREATE CONSTRAINT FOR (p:Person) REQUIRE p.town IS NOT NULL: ")
+}
+
+func TestIncrementalImportInStages(t *testing.T) {
+	path := people(t)
+	i := newTestImport(t).nodes("", ":ACTION,name:ID(label:Person)\nU,Bob\nC,Cid\n")
+	i.options.Schema = i.file("schema.cypher", "DROP CONSTRAINT age")
+	work := path + ".increment"
+	stage := func(name, want string) Counts {
+		t.Helper()
+		options := i.options
+		options.Stage = name
+		counts, err := Incremental(path, options)
+		if text := fmt.Sprint(err); want == "" && err != nil || !strings.Contains(text, want) {
+			t.Errorf("%s: got %v, want %q", name, err, want)
+		}
+		return counts
+	}
+	change := func(query string) {
+		t.Helper()
+		d, err := db.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		if _, err := d.Query(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage("some", `"some" is not a stage`)
+	stage("build", "the stage prepare comes before build")
+	stage("merge", "the stage prepare comes before merge")
+	stage("prepare", "")
+	stage("merge", "the stage build comes before merge")
+
+	// The database can have readers during this stage.
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage("prepare", "another program uses")
+	want := Counts{Nodes: 1, Properties: 1, Updated: 1}
+	for range 2 { // the second time starts again
+		if counts := stage("build", ""); counts != want {
+			t.Errorf("got %+v, want %+v", counts, want)
+		}
+	}
+	stage("merge", "another program uses")
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := contents(t, path); !slices.Equal(got, before) {
+		t.Errorf("before the last stage there is\n%s", strings.Join(got, "\n"))
+	}
+
+	for _, query := range []string{"CREATE INDEX later FOR (p:Person) ON (p.town)", "CREATE (:Later)"} {
+		change(query)
+		stage("merge", "the database has changed since the stage prepare")
+		stage("prepare", "")
+		stage("build", "")
+	}
+	i.options.Nodes = nil // not needed any more
+	if counts := stage("merge", ""); counts != want {
+		t.Errorf("got %+v, want %+v", counts, want)
+	}
+	if got := contents(t, path); !slices.Equal(got, append(slices.Clone(before[:3]), "3 :Later", `4 :Person name="Cid"`, before[3], before[4], before[5])) {
+		t.Errorf("at the end there is\n%s", strings.Join(got, "\n"))
+	}
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Errorf("%s is still there: %v", work, err)
+	}
+
+	i.nodes("", "name:ID(label:Actor)\n")
+	stage("prepare", "no constraint makes")
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Errorf("%s is there after an error: %v", work, err)
+	}
+	i.options.DryRun = true
+	stage("build", "a dry run has no stages")
 }

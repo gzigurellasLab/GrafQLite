@@ -38,6 +38,13 @@ func cmdImport(args []string) {
 	if options.DryRun {
 		done = "dry run OK, nothing is written"
 	}
+	switch options.Stage {
+	case "prepare":
+		fmt.Printf("prepare OK: %s, the next stage is build\n", path)
+		return
+	case "build":
+		done = "build OK: " + path + ", the next stage is merge"
+	}
 	fmt.Printf("%s (%d nodes, %d relationships, %d properties)\n", done, counts.Nodes, counts.Relationships, counts.Properties)
 	if counts.Updated+counts.Deleted != 0 {
 		fmt.Printf("%d updated, %d deleted\n", counts.Updated, counts.Deleted)
@@ -102,7 +109,7 @@ func importFlags(mode string, o *bulkimport.Options, settings *serveOptions) *fl
 	} else {
 		flags.BoolVar(&o.UpdateAllMatching, "update-all-matching-relationships", false, "")
 		flags.Bool("force", false, "") // the import changes all or nothing
-		flags.Func("stage", "", only("all"))
+		flags.StringVar(&o.Stage, "stage", o.Stage, "")
 	}
 	flags.BoolVar(&o.SkipDuplicateNodes, "skip-duplicate-nodes", false, "")
 	flags.BoolVar(&o.SkipBadRelationships, "skip-bad-relationships", false, "")

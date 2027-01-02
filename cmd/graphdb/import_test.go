@@ -73,7 +73,7 @@ func TestImportOptions(t *testing.T) {
 		Nodes: []bulkimport.Source{
 			{Files: []string{"a.csv"}}, {Names: []string{"A", "B"}, Files: []string{"/x/b=c.csv", "c.csv"}}, {Files: []string{"/x/a=b.csv"}}},
 		Relationships: []bulkimport.Source{{Names: []string{"R"}, Files: []string{"r.csv"}}},
-		Delimiter:     '\t', ArrayDelimiter: ';', VectorDelimiter: '|', Quote: '\'', IDType: "integer", PatternStyle: "glob", Schema: "s.cypher", DryRun: true,
+		Delimiter:     '\t', ArrayDelimiter: ';', VectorDelimiter: '|', Quote: '\'', IDType: "integer", PatternStyle: "glob", Schema: "s.cypher", DryRun: true, Stage: "all",
 		TrimStrings: true, IgnoreEmptyStrings: true, IgnoreExtraColumns: true, LegacyQuoting: true, MultilineFields: true,
 		SkipRepeatedHeaders: true, OverwriteDestination: true,
 		SkipDuplicateNodes: true, SkipBadRelationships: true, BadTolerance: 7, ReportFile: "r.txt", SkipReport: true,
@@ -120,6 +120,9 @@ func TestImportIncremental(t *testing.T) {
 		{"import full a.gqlite --nodes=Person=people.csv --relationships=KNOWS=knows.csv --schema=schema.cypher", "import OK: a.gqlite (3 nodes, 2 relationships, 3 properties)\n"},
 		{"import incremental a.gqlite --force --stage=all --nodes=changes.csv --relationships=KNOWS=years.csv", "gql: "},
 		{"import incremental a.gqlite --nodes=changes.csv --relationships=KNOWS=years.csv --update-all-matching-relationships", "import OK: a.gqlite (1 nodes, 0 relationships, 2 properties)\n3 updated, 1 deleted\n"},
+		{"import incremental a.gqlite --nodes=people.csv --stage=prepare", "prepare OK: a.gqlite, the next stage is build\n"},
+		{"import incremental a.gqlite --nodes=people.csv --stage=build --skip-duplicate-nodes", "build OK: a.gqlite, the next stage is merge (1 nodes, 0 relationships, 1 properties)\n2 bad"},
+		{"import incremental a.gqlite --stage=merge", "import OK: a.gqlite (1 nodes, 0 relationships, 1 properties)\n"},
 		{"import incremental a.gqlite --nodes=changes.csv --overwrite-destination", "gql: flag provided but not defined: -overwrite-destination"},
 		{"import full a.gqlite --nodes=changes.csv --force", "gql: flag provided but not defined: -force"},
 	} {
