@@ -14,6 +14,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -129,6 +131,7 @@ const usageText = `usage:
 	gql stats <file.db|file.gqlite>
 	gql check <file.db|file.gqlite>
 	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb>
+	gql backup --from <bolt://server:port> --to-path <directory> [--user USER --password PASS] [<database>...]
 	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
 	gql mcp   <file.db>
@@ -264,6 +267,16 @@ func cmdCheck(args []string) {
 }
 
 func cmdBackup(args []string) {
+	if slices.Contains(args, "--from") {
+		backup, err := parseServerBackup(args)
+		if err == nil {
+			err = backup.run(context.Background())
+		}
+		if err != nil {
+			fatal(err)
+		}
+		return
+	}
 	needExactArgs(args, 2)
 	if !strings.HasSuffix(args[1], ".gqlb") && strings.HasSuffix(args[0], ".gqlite") != strings.HasSuffix(args[1], ".gqlite") {
 		fatal(fmt.Errorf("backup cannot change storage format; use a matching destination suffix or a .gqlb archive"))

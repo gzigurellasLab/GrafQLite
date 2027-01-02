@@ -92,6 +92,7 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	params[cypher.QueryStatisticsParam] = &d.queryStatistics
 	params[cypher.ChangeCaptureServiceParam] = d
 	params[cypher.DatabaseCheckpointParam] = func() error { return d.Checkpoint() }
+	params[cypher.DatabaseBackupParam] = d.archive
 	transactionID := d.transactionID(params)
 	params[cypher.DatabaseTransactionIDParam] = transactionID
 	params[cypher.CreateTokenParam] = d.CreateToken
