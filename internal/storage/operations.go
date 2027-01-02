@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/wal"
 )
 
@@ -16,10 +17,12 @@ import (
 // as a crash artifact, while a complete frame with an invalid mutation payload
 // is reported as corruption.
 func (ds *DurableStore) CheckIntegrity() error {
+	ds.checkpointing.Lock()
+	defer ds.checkpointing.Unlock()
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	if ds.closed {
-		return fmt.Errorf("storage: store is closed")
+		return errClosedStore
 	}
 	g, err := loadCheckpoint(ds.snapPath, ds.newGraph, ds.limits.MaxSnapshotBytes)
 	if err != nil {
@@ -48,10 +51,12 @@ func (ds *DurableStore) CheckIntegrity() error {
 // with respect to commits. The destination must not already exist. The copy
 // includes snapshot, WAL, and any files owned by higher-level DB metadata.
 func (ds *DurableStore) Backup(destination string) error {
+	ds.checkpointing.Lock()
+	defer ds.checkpointing.Unlock()
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	if ds.closed {
-		return fmt.Errorf("storage: store is closed")
+		return errClosedStore
 	}
 	if err := ds.checkpointLocked(); err != nil {
 		return err
@@ -165,18 +170,45 @@ func copyFile(source, destination string, mode os.FileMode) error {
 	return out.Close()
 }
 
-// checkpointLocked is Checkpoint's implementation for callers that already
-// hold ds.mu, such as Backup.
+// checkpointLocked is Checkpoint for callers that hold both locks, such as
+// Backup.
 func (ds *DurableStore) checkpointLocked() error {
-	if ds.closed {
-		return fmt.Errorf("storage: store is closed")
+	g, err := ds.beginCheckpointLocked()
+	if err != nil {
+		return err
 	}
+	if err := ds.writeCheckpoint(g, ds.log.Segment()); err != nil {
+		return err
+	}
+	ds.changes, ds.notBefore = 0, 0
+	return nil
+}
+
+// beginCheckpointLocked returns the current graph. Later changes go to a new
+// segment of the log. It begins with a change of nothing, which has the number
+// of the last transaction.
+func (ds *DurableStore) beginCheckpointLocked() (*graph.Graph, error) {
+	if ds.closed {
+		return nil, errClosedStore
+	}
+	if err := ds.log.Rotate(); err != nil {
+		return nil, err
+	}
+	lsn, g := ds.Snapshot()
+	if err := ds.log.Append(lsn, MarshalMutations(nil)); err != nil {
+		return nil, fmt.Errorf("storage: start a segment of the log: %w", err)
+	}
+	return g, nil
+}
+
+// writeCheckpoint makes a graph the snapshot, and removes the log before the
+// given segment. The caller holds checkpointing.
+func (ds *DurableStore) writeCheckpoint(g *graph.Graph, segment uint32) error {
 	if ds.oldLog != 0 { // the last checkpoint could not remove them
 		if err := ds.removeSegments(ds.oldLog); err != nil {
 			return err
 		}
 	}
-	lsn, g := ds.Snapshot()
 	if err := ValidateSnapshot(g); err != nil {
 		return fmt.Errorf("storage: checkpoint validation: %w", err)
 	}
@@ -218,15 +250,6 @@ func (ds *DurableStore) checkpointLocked() error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("storage: write snapshot: %w", err)
 	}
-	// The new segment begins with a change of nothing, which has the number of
-	// the last transaction.
-	if err := ds.log.Rotate(); err != nil {
-		return err
-	}
-	if err := ds.log.Append(lsn, MarshalMutations(nil)); err != nil {
-		return fmt.Errorf("storage: start a segment of the log: %w", err)
-	}
-	segment := ds.log.Segment()
 	if err := ds.writeMark(buf, segment); err != nil {
 		return err
 	}
@@ -234,6 +257,7 @@ func (ds *DurableStore) checkpointLocked() error {
 		return fmt.Errorf("storage: rename snapshot: %w", err)
 	}
 	installed, ds.oldLog = true, segment
+	ds.snapshotSize.Store(int64(len(buf)))
 	dir, err := os.Open(ds.dir)
 	if err != nil {
 		return fmt.Errorf("storage: open snapshot directory: %w", err)

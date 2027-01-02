@@ -131,3 +131,116 @@ func TestFailedAutomaticCheckpoint(t *testing.T) {
 		t.Errorf("number %v", got)
 	}
 }
+
+func openSmallDirectory(t *testing.T, path string) *DurableStore {
+	t.Helper()
+	store, err := OpenDurable(path, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.minimumLog = 2000
+	t.Cleanup(func() { store.Close() }) //nolint:errcheck
+	return store
+}
+
+func logSize(t *testing.T, store *DurableStore) (size int64) {
+	t.Helper()
+	segments, err := filepath.Glob(filepath.Join(store.walDir, "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, segment := range segments {
+		if info, err := os.Stat(segment); err == nil { // a checkpoint may remove it
+			size += info.Size()
+		}
+	}
+	return size
+}
+
+func TestLogOfDirectoryDoesNotGrowForever(t *testing.T) {
+	store := openSmallDirectory(t, t.TempDir())
+	if err := store.Commit([]Mutation{{Op: opCreateNode, ID: 1, Props: graph.Properties{}}}); err != nil {
+		t.Fatal(err)
+	}
+	largest := int64(0)
+	for i := range 2000 {
+		if err := store.Commit(setNumber(i)); err != nil {
+			t.Fatal(err)
+		}
+		largest = max(largest, logSize(t, store))
+	}
+	if largest > 20_000 { // all changes have more than 80,000 bytes
+		t.Errorf("the log had %d bytes", largest)
+	}
+	if store.Checkpoints().Number == 0 {
+		t.Error("no checkpoint is counted")
+	}
+	if err := store.CheckIntegrity(); err != nil {
+		t.Error(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openSmallDirectory(t, store.Path())
+	if got := reopened.Graph().Node(1).Props["number"]; got != int64(1999) || reopened.LSN() != 2001 {
+		t.Errorf("number %v at transaction %d", got, reopened.LSN())
+	}
+}
+
+func TestWritesDuringCheckpointOfDirectory(t *testing.T) {
+	store := openSmallDirectory(t, t.TempDir())
+	if err := store.Commit([]Mutation{{Op: opCreateNode, ID: 1, Props: graph.Properties{}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, hook := range []*func([]byte) error{&store.testBeforeCheckpointWrite, &store.testBeforeCheckpointSync} {
+		*hook = func([]byte) error {
+			for i := range 20 { // in several segments
+				if err := store.Commit(setNumber(i)); err != nil {
+					t.Error(err)
+				}
+			}
+			return nil
+		}
+	}
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	store.testBeforeCheckpointWrite, store.testBeforeCheckpointSync = nil, nil
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openSmallDirectory(t, store.Path())
+	if got := reopened.Graph().Node(1).Props["number"]; got != int64(19) || reopened.LSN() != 41 {
+		t.Errorf("number %v at transaction %d", got, reopened.LSN())
+	}
+}
+
+func TestFailedAutomaticCheckpointOfDirectory(t *testing.T) {
+	store := openSmallDirectory(t, t.TempDir())
+	var mu sync.Mutex
+	attempts := 0
+	store.testBeforeCheckpointSync = func([]byte) error {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts++
+		return errors.New("the disk is full")
+	}
+	if err := store.Commit([]Mutation{{Op: opCreateNode, ID: 1, Props: graph.Properties{}}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 200 {
+		if err := store.Commit(setNumber(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if attempts == 0 || attempts > 10 {
+		t.Errorf("%d attempts", attempts)
+	}
+	reopened := openSmallDirectory(t, store.Path())
+	if got := reopened.Graph().Node(1).Props["number"]; got != int64(199) || reopened.LSN() != 201 {
+		t.Errorf("number %v at transaction %d", got, reopened.LSN())
+	}
+}

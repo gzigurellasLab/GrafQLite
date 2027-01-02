@@ -99,5 +99,6 @@ func openTestDB(t *testing.T) *DB {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { d.Close() }) //nolint:errcheck
 	return d
 }

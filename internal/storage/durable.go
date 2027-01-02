@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/wal"
@@ -40,7 +39,13 @@ type DurableStore struct {
 	mu       sync.Mutex          // serializes WAL writes, checkpointing, and close
 	closed   bool
 
-	checkpoints checkpointCounter
+	checkpointing sync.Mutex // held during checkpoints, and taken before mu
+	checkpoints   checkpointCounter
+	minimumLog    int64        // see checkpointIsDue
+	snapshotSize  atomic.Int64 // of the last checkpoint
+	changes       int64        // the bytes of the log behind it
+	notBefore     int64        // the changes from which a checkpoint is tried again after an error
+	automatic     bool         // checkpointIfDueLocked has started one
 
 	oldLog uint32 // the snapshot contains the segments before this one
 	limits Limits
@@ -126,12 +131,13 @@ func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine fu
 	}
 	walDir := filepath.Join(dir, "wal")
 	ds := &DurableStore{
-		dir:      dir,
-		snapPath: filepath.Join(dir, "snapshot.bin"),
-		walDir:   walDir,
-		newGraph: defaultNewGraph(newEngine),
-		limits:   limits,
-		lock:     lock,
+		dir:        dir,
+		snapPath:   filepath.Join(dir, "snapshot.bin"),
+		walDir:     walDir,
+		newGraph:   defaultNewGraph(newEngine),
+		limits:     limits,
+		minimumLog: defaultMinimumLog,
+		lock:       lock,
 	}
 	opened := false
 	defer func() {
@@ -150,6 +156,9 @@ func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine fu
 	if err := migrateCheckpoint(ds.snapPath, g); err != nil {
 		return nil, err
 	}
+	if info, err := os.Stat(ds.snapPath); err == nil {
+		ds.snapshotSize.Store(info.Size())
+	}
 	frames, err := wal.Recover(walDir)
 	if err != nil {
 		return nil, fmt.Errorf("storage: recover WAL: %w", err)
@@ -164,6 +173,7 @@ func openDurableWithRecoveryHook(dir string, maxSegmentBytes int64, newEngine fu
 			return nil, fmt.Errorf("storage: replay frame %d: %w", fr.LSN, err)
 		}
 		recLSN = fr.LSN
+		ds.changes += int64(len(fr.Payload))
 		if afterFrame != nil {
 			afterFrame(fr.LSN)
 		}
@@ -269,7 +279,7 @@ func (ds *DurableStore) CommitTx(base uint64, delta []Mutation) error {
 
 func (ds *DurableStore) commitLocked(ms []Mutation) error {
 	if ds.closed {
-		return errors.New("storage: store is closed")
+		return errClosedStore
 	}
 	n := ds.LSN() + 1
 	next := graph.Clone(ds.Graph())
@@ -288,6 +298,8 @@ func (ds *DurableStore) commitLocked(ms []Mutation) error {
 		ds.testAfterWAL()
 	}
 	ds.snap.Store(&commitState{lsn: n, g: next}) // publish (LSN, graph) as one atomic value
+	ds.changes += int64(len(payload))
+	ds.checkpointIfDueLocked()
 	return nil
 }
 
@@ -320,25 +332,13 @@ func Rebase(current, before, after *graph.Graph) (*graph.Graph, error) {
 // Path returns the database root directory this store is persisted under.
 func (ds *DurableStore) Path() string { return ds.dir }
 
-// Checkpoint writes the current graph as a new whole-graph snapshot and then discards WAL segments
-// that no longer contain un-checkpointed frames. This bounds log growth while preserving recovery
-// of any commits made after the checkpoint.
-func (ds *DurableStore) Checkpoint() error {
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	begin := time.Now()
-	if err := ds.checkpointLocked(); err != nil {
-		return err
-	}
-	ds.checkpoints.add(time.Since(begin))
-	return nil
-}
-
 // Checkpoints returns what the checkpoints since the opening were.
 func (ds *DurableStore) Checkpoints() Checkpoints { return ds.checkpoints.get() }
 
 // Close flushes and closes the WAL writer.
 func (ds *DurableStore) Close() error {
+	ds.checkpointing.Lock()
+	defer ds.checkpointing.Unlock()
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	if ds.closed {
