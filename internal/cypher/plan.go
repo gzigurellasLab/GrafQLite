@@ -1707,7 +1707,9 @@ func optimizeQuery(g *graph.Graph, q *Query, parameterSets ...Params) *Query {
 	for _, part := range []**Query{&planned.UnionLeft, &planned.Union, &planned.NextQuery} {
 		if *part != nil {
 			next := **part
-			next.continued = q.partContinues(*part)
+			if next.continued = q.partContinues(*part); !next.continued {
+				next.imported = q.imported
+			}
 			*part = optimizeQuery(g, &next, parameterSets...)
 		}
 	}
@@ -1724,7 +1726,7 @@ func optimizeQueryPart(g *graph.Graph, q *Query, parameterSets ...Params) *Query
 		params = parameterSets[0]
 	}
 	o := *q
-	o.Clauses = applyRangeIndexOrderHints(g, OptimizeClausesWithPlanner(g, q.Clauses, q.Options["planner"], params), params, effectiveQueryRuntime(q))
+	o.Clauses = applyRangeIndexOrderHints(g, optimizeClausesWithInput(g, q.Clauses, q.imported, q.Options["planner"], params), params, effectiveQueryRuntime(q))
 	o.Clauses = mergeBoundNodeIntoFollowingRelationshipMatch(o.Clauses)
 	if !q.continued {
 		o.Clauses = useStoredCounts(o.Clauses, q.imported, params)
