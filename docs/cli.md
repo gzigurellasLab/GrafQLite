@@ -15,6 +15,7 @@ complete usage text.
 | `gql backup PATH DEST` | Create a validated native copy or `.gqlb` archive |
 | `gql restore SOURCE DEST` | Restore a native file or `.gqlb` archive |
 | `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
+| `gql copy SOURCE COPY` | Copy [a part of a database](#copying-a-part-of-a-database), or make its file smaller |
 | `gql import full PATH` | Make a `.gqlite` database from [CSV files](#importing-csv-files) |
 | `gql import incremental PATH` | Change a `.gqlite` database [with CSV files](#changing-a-database-with-csv-files) |
 | `gql serve PATH` | Serve the database over Bolt |
@@ -329,6 +330,47 @@ For the storage contracts and native file layout, see the
 [single-file format](operations/single-file-format.md),
 [backup format](operations/backup-format.md), and
 [versioning policy](compatibility/versioning-policy.md).
+
+## Copying a part of a database
+
+`gql copy` follows `neo4j-admin database copy`. This copies `people.gqlite`
+without the nodes with the label `Draft`, and without the relationships of these
+nodes:
+
+```sh
+gql copy ./people.gqlite ./public.gqlite --copy-schema --ignore-nodes-with-labels=Draft
+```
+
+No server may have the database open. The source is a database or an archive, and
+the copy is a new `.gqlite` file, or an archive if its name ends with `.gqlb`. If
+both are the same file, the copy replaces it, and can be much smaller. Names that
+only omitted data has are not in the copy.
+
+| Option | Meaning |
+| --- | --- |
+| `--copy-only-nodes-with-labels LABELS` | only nodes that have one of the labels |
+| `--ignore-nodes-with-labels LABELS` | no nodes that have one of the labels |
+| `--copy-only-relationships-with-types TYPES` | only relationships of these types |
+| `--ignore-relationships-with-types TYPES` | no relationships of these types |
+| `--skip-labels LABELS` | the nodes do not have these labels in the copy. The other options still see them |
+| `--skip-properties KEYS` | no properties with these names |
+| `--copy-only-node-properties LABEL.KEY` | nodes with this label have only the properties in the list |
+| `--skip-node-properties LABEL.KEY` | nodes with this label do not have these properties |
+| `--copy-only-relationship-properties TYPE.KEY` | relationships of this type have only the properties in the list |
+| `--skip-relationship-properties TYPE.KEY` | relationships of this type do not have these properties |
+| `--compact-node-store` | new IDs without gaps. Otherwise, nodes and relationships keep their IDs |
+| `--copy-schema` | the copy has the indexes and constraints. It is an error if the copied data breaks a constraint |
+| `--to-path-schema DIRECTORY` | without `--copy-schema`, the directory for a file with the commands that create the schema, such as `public-schema.cypher`. The default is the current directory |
+| `--from-path-data DIRECTORY`, `--to-path-data DIRECTORY` | the directories of the source and of the copy, which then have names and not paths |
+
+There are commas between several names. An option can also be there several times.
+Put backticks around a name with a comma or a dot, such as `` `first.name` ``.
+
+Options that only say how Neo4j does the work have no effect, for example
+`--force` and `--from-pagecache`. The command does not know
+`--property-shard-count`, `--source-format`, `--target-format`, `--compress` and
+`--split-archive-part-size`. To copy the files of a server in a cluster, write to
+another file and create a database from it.
 
 ## Backup and restore
 
