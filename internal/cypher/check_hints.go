@@ -9,6 +9,13 @@ import (
 
 // text returns the hint as Neo4j writes it.
 func (h PlannerHint) text() string {
+	if h.Kind == "JOIN" {
+		names := make([]string, len(h.JoinVars))
+		for i, name := range h.JoinVars {
+			names[i] = neo4jQuoteIdentifier(name)
+		}
+		return "USING JOIN ON " + strings.Join(names, ", ")
+	}
 	text := "USING "
 	if h.IndexType != "" {
 		text += h.IndexType + " "
