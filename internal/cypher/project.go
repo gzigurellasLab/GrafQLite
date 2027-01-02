@@ -146,16 +146,13 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 		forgotten = forgottenAtRunTime(ctx, out[0].src, proj, cols, proj.Where)
 	}
 	var result []row
+	merged := row{} // used again for each row
 	for _, p := range out {
-		nr := make(row, len(cols))
-		for i, c := range cols {
-			nr[c] = p.vals[i]
-		}
-		if p.aggCtx == nil {
-			copyCSVPlace(nr, p.src)
-		}
 		if proj.Where != nil {
-			filterStart := time.Now()
+			var filterStart time.Time
+			if ctx.projectionStats != nil {
+				filterStart = time.Now()
+			}
 			filterDBHitsBefore := int64(0)
 			if ctx.dbHits != nil {
 				filterDBHitsBefore = ctx.dbHits.Load()
@@ -163,8 +160,11 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 			// WITH ... WHERE may reference pre-projection variables too, so
 			// evaluate the predicate against a row merged with the source. An
 			// alias hides a variable of the same name.
-			merged := cloneRow(p.src)
-			maps.Copy(merged, nr)
+			clear(merged)
+			maps.Copy(merged, p.src)
+			for i, c := range cols {
+				merged[c] = p.vals[i]
+			}
 			previousFilterState := ctx.profileFilterEvaluation
 			ctx.profileFilterEvaluation = true
 			previousResolver := ctx.aggResolver
@@ -193,6 +193,13 @@ func projectRows(ctx *EvalCtx, rows []row, proj Projection) ([]row, error) {
 			if !b {
 				continue
 			}
+		}
+		nr := make(row, len(cols))
+		for i, c := range cols {
+			nr[c] = p.vals[i]
+		}
+		if p.aggCtx == nil {
+			copyCSVPlace(nr, p.src)
 		}
 		result = append(result, nr)
 	}
@@ -502,7 +509,7 @@ func projectStar(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]pr
 }
 
 func projectPlain(ctx *EvalCtx, rows []row, proj Projection, cols []string) ([]projRow, error) {
-	var out []projRow
+	out := make([]projRow, 0, len(rows))
 	for _, r := range rows {
 		resetProfiledPropertyReadsForProjectionRow(ctx)
 		reads := ctx.newProfiledPropertyRow()
@@ -546,33 +553,6 @@ type groupState struct {
 	aggs   map[int]*aggAccum // aggregate accumulators; top-level single-aggregate items use the raw item index as key
 	reads  map[profiledPropertyRead]struct{}
 	src    row // representative source row so nested-agg / ORDER BY can resolve pre-projection variables
-}
-
-// merge folds a freshly accumulated per-row group state into an existing group, combining its accumulators and non-aggregate
-// key values. It is invoked once for each input row that lands on an already-seen group key.
-func (gs *groupState) merge(fresh *groupState) {
-	for k, acc := range fresh.aggs {
-		e := gs.aggs[k]
-		if e == nil {
-			e = &aggAccum{rows: 1}
-			gs.aggs[k] = e
-		} else {
-			e.rows += acc.rows
-		}
-		if len(e.values) == 0 {
-			e.percentile = acc.percentile
-		}
-		e.counted += acc.counted
-		e.values = append(e.values, acc.values...)
-	}
-	for k, v := range fresh.nonAgg {
-		if _, seen := gs.nonAgg[k]; !seen {
-			gs.nonAgg[k] = v
-		}
-	}
-	if gs.src == nil {
-		gs.src = fresh.src
-	}
 }
 
 // nestKey derives a unique accumulator key for (itemIdx, callIdx). Top-level

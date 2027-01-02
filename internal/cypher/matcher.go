@@ -4463,6 +4463,9 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			if ctx.acyclic && nodeUsed(fr.path, on.ID) {
 				continue
 			}
+			if ctx.dbHits == nil && next.LabelExpr == nil && !hasAllLabels(on, next.Labels) {
+				continue // before the row is copied
+			}
 			nr := cloneRow(fr.r)
 			if re.Var != "" {
 				nr[re.Var] = rel
@@ -4473,7 +4476,7 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			if !nodeMatches(on, next, nr, ctx) {
 				continue
 			}
-			path := append(append([]any(nil), fr.path...), rel, on)
+			path := append(append(make([]any, 0, len(fr.path)+2), fr.path...), rel, on)
 			deferred := append([]Expr(nil), fr.deferredInlineWhere...)
 			if relationshipInlinePredicateIsDeferred(fr.r, ctx, re, rel) {
 				deferred = append(deferred, re.Where)
@@ -5402,6 +5405,15 @@ func orientationOk(rel *graph.Relationship, from uint64, dir Direction) bool {
 	}
 }
 
+func hasAllLabels(node *graph.Node, labels []string) bool {
+	for _, label := range labels {
+		if !slices.Contains(node.Labels, label) {
+			return false
+		}
+	}
+	return true
+}
+
 func nodeMatches(n *graph.Node, ne NodeElem, r row, ctx *EvalCtx) bool {
 	return nodeMatchesInternal(n, ne, r, ctx, nil, false)
 }
@@ -5437,7 +5449,10 @@ func nodeMatchesInternal(n *graph.Node, ne NodeElem, r row, ctx *EvalCtx, resolv
 		}
 	}
 	staticLabelsMatch := true
-	labelStarted := time.Now()
+	var labelStarted time.Time
+	if ctx != nil && ctx.inlineFilterProfile != nil {
+		labelStarted = time.Now()
+	}
 	labelHitsBefore := matchOperatorDBHits(ctx)
 	if ctx != nil && ctx.quantifiedInlineLabelProfile && ctx.inlineFilterProfile != nil {
 		// PROFILE models the label-token lookup and the per-node label membership

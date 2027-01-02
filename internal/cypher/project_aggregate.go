@@ -74,77 +74,75 @@ func (g *rowGroups) add(ctx *EvalCtx, rows []row, proj Projection, aggCalls [][]
 			return err
 		}
 	}
+	nonAggregates := make([]any, len(proj.Items))
+	var key []byte
 	for _, r := range rows {
-		state := &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}, reads: ctx.newProfiledPropertyRow()}
-		restoreRow := ctx.profilePropertyRow(state.reads)
-		var keyParts []any
+		reads := ctx.newProfiledPropertyRow()
+		restoreRow := ctx.profilePropertyRow(reads)
+		key = key[:0]
 		for _, expression := range explicitKeys {
 			value, err := evalStored(r, ctx, expression)
 			if err != nil {
 				return err
 			}
-			keyParts = append(keyParts, value)
+			key = appendGroupingKey(key, value)
 		}
-		for i := range proj.Items {
-			if err := accumulateProjectionItem(ctx, state, i, r, proj.Items[i].Expr, aggCalls[i]); err != nil {
+		for i, item := range proj.Items {
+			if len(aggCalls[i]) != 0 {
+				continue
+			}
+			value, err := evalStored(r, ctx, item.Expr)
+			if err != nil {
 				return err
 			}
-			if len(aggCalls[i]) == 0 && (!proj.GroupBySet || proj.GroupByAll) {
-				keyParts = append(keyParts, state.nonAgg[i])
+			nonAggregates[i] = value
+			if !proj.GroupBySet || proj.GroupByAll {
+				key = appendGroupingKey(key, value)
 			}
 		}
-		for i := len(proj.Items); i < len(aggCalls); i++ {
-			if err := accumulateAggregateCalls(ctx, state, i, aggCalls[i], r); err != nil {
+		state := g.states[string(key)]
+		if state == nil {
+			state = &groupState{nonAgg: map[int]any{}, aggs: map[int]*aggAccum{}, reads: reads, src: r}
+			for i := range proj.Items {
+				if len(aggCalls[i]) == 0 {
+					state.nonAgg[i] = nonAggregates[i]
+				}
+			}
+			name := string(key)
+			g.states[name] = state
+			g.order = append(g.order, name)
+		}
+		for i := range aggCalls {
+			if err := accumulateItem(ctx, state, i, r, proj, aggCalls[i]); err != nil {
 				return err
 			}
 		}
 		restoreRow()
-		state.src = r
-		key := groupingKey(keyParts)
-		if existing, ok := g.states[key]; ok {
-			existing.merge(state)
-		} else {
-			g.states[key] = state
-			g.order = append(g.order, key)
-		}
 	}
 	return nil
 }
 
-func accumulateProjectionItem(ctx *EvalCtx, state *groupState, item int, r row, expr Expr, calls []*CallExpr) error {
-	if len(calls) == 0 {
-		value, err := evalStored(r, ctx, expr)
-		if err != nil {
-			return err
-		}
-		state.nonAgg[item] = value
-		return nil
+// accumulateItem adds a row to the aggregations of an item, or of a subclause
+// for the numbers after the last item.
+func accumulateItem(ctx *EvalCtx, state *groupState, item int, r row, proj Projection, calls []*CallExpr) error {
+	if item < len(proj.Items) && len(calls) == 1 && isTopLevelAggregate(proj.Items[item].Expr) {
+		return state.accumulator(item).add(ctx, calls[0], r)
 	}
-	if len(calls) == 1 && isTopLevelAggregate(expr) {
-		return accumulateAggregateCall(ctx, state, item, calls[0], r)
-	}
-	return accumulateAggregateCalls(ctx, state, item, calls, r)
-}
-
-func accumulateAggregateCalls(ctx *EvalCtx, state *groupState, item int, calls []*CallExpr, r row) error {
 	for callIndex, call := range calls {
-		key := nestKey(item, callIndex)
-		acc := state.aggs[key]
-		if acc == nil {
-			acc = &aggAccum{}
-			state.aggs[key] = acc
-		}
-		if err := acc.add(ctx, call, r); err != nil {
+		if err := state.accumulator(nestKey(item, callIndex)).add(ctx, call, r); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func accumulateAggregateCall(ctx *EvalCtx, state *groupState, item int, call *CallExpr, r row) error {
-	acc := &aggAccum{}
-	state.aggs[item] = acc
-	return acc.add(ctx, call, r)
+func (gs *groupState) accumulator(key int) *aggAccum {
+	acc := gs.aggs[key]
+	if acc == nil {
+		acc = &aggAccum{}
+		gs.aggs[key] = acc
+	}
+	return acc
 }
 
 func evalAggregateArguments(ctx *EvalCtx, r row, expressions []Expr) ([]any, error) {
