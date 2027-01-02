@@ -59,7 +59,9 @@ func (s *testServers) write(name, query string) {
 			if _, last = database.Query(query); last == nil {
 				return true
 			}
-			if code := codeOf(last); code != "Neo.ClientError.Cluster.NotALeader" && code != "Neo.ClientError.General.WriteOnReadOnlyAccessDatabase" {
+			switch codeOf(last) {
+			case "Neo.ClientError.Cluster.NotALeader", "Neo.ClientError.General.WriteOnReadOnlyAccessDatabase", "Neo.TransientError.Transaction.LeaderSwitch":
+			default:
 				s.t.Fatal(last)
 			}
 		}

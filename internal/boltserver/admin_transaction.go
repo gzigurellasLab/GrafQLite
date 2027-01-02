@@ -85,6 +85,13 @@ func forSystem(query string) bool {
 	return !prefix.Explain && systemCommand(strings.TrimSpace(cypher.CanonicalShowCommand(text, "")))
 }
 
+// commandForCatalogs tells whether a query can run although the database of its
+// session is not available: the server with the catalogs of a cluster need not
+// have a copy of the database.
+func (s *Server) commandForCatalogs(unavailable error, query string) bool {
+	return s.manager != nil && s.manager.InCluster() && boltErrorCode(unavailable) == "Neo.TransientError.General.DatabaseUnavailable" && forSystem(query)
+}
+
 func systemCommand(text string) bool {
 	if command, err := cypher.ParseShowAccess(text); command != nil || err != nil {
 		return true
@@ -102,6 +109,9 @@ func systemCommand(text string) bool {
 		return true
 	}
 	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
+		return true
+	}
+	if command, err := cypher.ParseAliasCommand(text); command != nil || err != nil {
 		return true
 	}
 	if command, err := cypher.ParseServerCommand(text); command != nil || err != nil {
