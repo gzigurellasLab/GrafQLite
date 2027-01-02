@@ -42,3 +42,24 @@ func TestDeletedEntities(t *testing.T) {
 		}
 	}
 }
+
+func TestDeletedNodesCountOnce(t *testing.T) {
+	for _, query := range []string{
+		"DETACH DELETE a",
+		"DELETE a DETACH DELETE a",
+		"DETACH DELETE a DELETE a",
+		"DELETE a WITH a DETACH DELETE a",
+		"FOREACH (x IN [1, 2] | DELETE a) DETACH DELETE a",
+	} {
+		g := graph.New()
+		g.AllowLateDeletes()
+		progress := NewQueryProgress()
+		if _, err := ExecParams(g, mustParse(t, "CREATE (a)-[:R]->() "+query), Params{QueryProgressParam: progress}); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		counts := progress.UpdateCounts()
+		if counts["nodes-deleted"] != int64(1) || counts["relationships-deleted"] != int64(1) {
+			t.Errorf("%s: counts %v, want one node and one relationship", query, counts)
+		}
+	}
+}
