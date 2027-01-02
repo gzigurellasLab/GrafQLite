@@ -20,6 +20,7 @@ complete usage text.
 | `gql serve PATH` | Serve the database over Bolt |
 | `gql serve-root DIRECTORY` | Serve a catalog of named databases over Bolt |
 | `gql set-initial-password PATH [PASSWORD]` | Set the password of the user `neo4j` [before the first start](serving.md#network-access-and-security) of `serve` or `serve-root`. Without `PASSWORD`, read it from the standard input. With `--require-password-change`, the first login has to change it |
+| `gql validate-config FILE` | Check the settings of a [configuration file](serving.md#the-configuration-file-of-neo4j) without a server. It lists all problems, and then the exit status is 78 |
 | `gql unbind-system-db DIRECTORY` | Take the catalogs of a stopped server out of a [lost cluster](#a-cluster-that-has-lost-servers) |
 | `gql unbind-server DIRECTORY` | Let a stopped server forget its cluster |
 | `gql mcp PATH` | Serve [MCP](integrations/mcp.md) over stdio |

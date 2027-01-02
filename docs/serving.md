@@ -423,6 +423,9 @@ gql serve-root ./data --user neo4j --password 'use-a-secret' --config ./neo4j.co
   and the group may be able to read it.
 - Relative paths start at the directory in which you start the server.
 
+`gql validate-config ./neo4j.conf` lists all problems of a file without a server.
+It looks at each setting by itself, not at the files that settings name.
+
 ## Logs
 
 With a directory for logs, the server writes the files `query.log` and, if it

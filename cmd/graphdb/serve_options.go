@@ -179,9 +179,19 @@ func (o *serveOptions) apply() error {
 
 // readConfigFile uses the settings of a file such as neo4j.conf.
 func (o *serveOptions) readConfigFile() error {
-	assignments, err := readConfiguration(o.configFile, o.expandCommands)
+	problems, err := useConfiguration(o.configFile, o.expandCommands)
+	if err == nil && problems != nil {
+		err = problems[0]
+	}
+	return err
+}
+
+// useConfiguration uses the settings of a file, and returns what is wrong with
+// them. It is an error if nobody can read the file.
+func useConfiguration(path string, commands bool) (problems []error, err error) {
+	assignments, err := readConfiguration(path, commands)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	strict := !slices.ContainsFunc(assignments, func(setting string) bool {
 		return strings.EqualFold(setting, strictValidation+"=false")
@@ -197,14 +207,14 @@ func (o *serveOptions) readConfigFile() error {
 			}
 		default:
 			if err := cypher.SetAtStartup(setting); err != nil {
-				return fmt.Errorf("%s: %w", o.configFile, err)
+				problems = append(problems, fmt.Errorf("%s: %w", path, err))
 			}
 		}
 	}
-	if ignored != nil {
+	if ignored != nil && problems == nil {
 		fmt.Fprintf(os.Stderr, "GrafQLite has no use for these settings and ignores them: %s\n", strings.Join(ignored, ", "))
 	}
-	return nil
+	return problems, nil
 }
 
 // strictValidation is the setting that refuses names that nobody knows.
