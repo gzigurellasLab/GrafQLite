@@ -217,3 +217,44 @@ func TestDamagedDifferentialBackup(t *testing.T) {
 		t.Errorf("%d damaged archives were accepted", accepted)
 	}
 }
+
+// The result of an aggregation takes the place of its archives: later ones can
+// continue it.
+func TestAggregateChain(t *testing.T) {
+	b := newTestBackups(t)
+	addNode(t, b.s, 1)
+	b.take("first", "")
+	addNode(t, b.s, 2)
+	b.take("second", "first")
+	b.schema("a")
+	third := b.take("third", "second")
+	files, err := BackupsIn(b.folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := BackupChain(BackupFile{b.path("third"), third}, files, Until{})
+	if err != nil || len(chain) != 3 {
+		t.Fatalf("%v, %v", chain, err)
+	}
+	archive, err := AggregateChain(chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first", "second", "third"} {
+		if err := os.Remove(b.path(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(b.path("all"), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all := b.read("all")
+	if !all.Full || !all.Recovered || all.LowestTransaction != 1 || all.HighestTransaction != 2 || all.After != nil || all.Empty ||
+		all.Position != third.Position || all.Metadata != third.Metadata || !all.Time.Equal(third.Time) || all.DatabaseID != "1" {
+		t.Errorf("%+v\n%+v", all, third)
+	}
+	addNode(t, b.s, 3)
+	b.take("fourth", "all")
+	b.want("all", "[1 2]a")
+	b.want("fourth", "[1 2 3]a")
+}

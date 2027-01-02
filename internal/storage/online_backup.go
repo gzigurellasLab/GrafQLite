@@ -386,6 +386,36 @@ func RestoreChain(chain []BackupFile, destination string, until Until) error {
 	return RestoreSingleFile(stage, destination)
 }
 
+// AggregateChain returns a full archive in place of what BackupChain returns.
+// Other archives can continue it.
+func AggregateChain(chain []BackupFile) ([]byte, error) {
+	last := chain[len(chain)-1]
+	workplace, err := os.MkdirTemp(filepath.Dir(last.Path), ".gqlb-native-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(workplace) //nolint:errcheck
+	stage := filepath.Join(workplace, backupNativeFileName)
+	if err := joinChain(chain, stage, Until{}); err != nil {
+		return nil, err
+	}
+	store, err := OpenSingleFile(stage, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close() //nolint:errcheck
+	if err := store.CheckIntegrity(); err != nil {
+		return nil, err
+	}
+	information := last.BackupInformation
+	information.Full, information.Recovered, information.Empty, information.After = true, true, false, nil
+	information.LowestTransaction, information.HighestTransaction = 1, store.lsn
+	if now := store.Position(); now.ID != last.Position.ID || now.LSN != last.Position.LSN || now.differs(last.Position.Checksum) || checksumOfMetadata(store.metadata) != last.Metadata {
+		return nil, fmt.Errorf("storage: the chain ends at %+v, and not at %+v", now, last.Position)
+	}
+	return encodeOnlineArchive(information, backupNativeFileName, store.content().encode(store.flags()))
+}
+
 func mustNotExist(destination string) error {
 	if _, err := os.Stat(destination); err == nil {
 		return fmt.Errorf("storage: restore destination already exists: %s", destination)
