@@ -54,3 +54,46 @@ func TestOversizedSnapshotIsRejectedBeforeReplace(t *testing.T) {
 		t.Fatalf("failed checkpoint unexpectedly replaced snapshot, stat error=%v", err)
 	}
 }
+
+// Neo4j has no limit for a transaction but its memory.
+func TestLargeTransaction(t *testing.T) {
+	text := strings.Repeat("x", 70<<20)
+	large := []Mutation{{Op: opCreateNode, ID: 1, Props: graph.Properties{"text": text}}}
+	root := t.TempDir()
+	check := func(g *graph.Graph) {
+		t.Helper()
+		if n := g.Node(1); n == nil || n.Props["text"] != text {
+			t.Error("the text is lost")
+		}
+	}
+	file, err := OpenSingleFile(filepath.Join(root, "a.gqlite"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Commit(large); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if file, err = OpenSingleFile(file.Path(), 0); err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close() //nolint:errcheck
+	check(file.g)
+	directory, err := OpenDurable(filepath.Join(root, "a.db"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.Commit(large); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if directory, err = OpenDurable(directory.Path(), 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close() //nolint:errcheck
+	check(directory.Graph())
+}

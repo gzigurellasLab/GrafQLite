@@ -75,8 +75,8 @@ type Limits struct {
 }
 
 const (
-	DefaultMaxMutationPayloadBytes int64 = 64 << 20 // 64 MiB per transaction
-	DefaultMaxSnapshotBytes        int64 = 1 << 30  // 1 GiB per checkpoint
+	DefaultMaxMutationPayloadBytes int64 = 2 << 30 // per transaction, because the length has 32 bits
+	DefaultMaxSnapshotBytes        int64 = 1 << 40 // per database, more than the memory holds
 )
 
 var defaultLimits = Limits{
