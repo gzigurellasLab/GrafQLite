@@ -23,6 +23,10 @@ func Of(err error) string {
 	if errors.As(err, &command) {
 		return command.Code
 	}
+	var remote *db.RemoteError
+	if errors.As(err, &remote) {
+		return remote.Code()
+	}
 	var index *cypher.IndexError
 	if errors.As(err, &index) {
 		return index.Code

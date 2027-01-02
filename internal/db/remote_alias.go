@@ -726,7 +726,7 @@ func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[strin
 		closeRemote(session)
 		release()
 		cancel()
-		return nil, err
+		return nil, remoteError(err)
 	}
 	return &remoteAliasTransaction{ctx: ctx, cancel: cancel, release: release, session: session, tx: tx, defaultLanguage: alias.DefaultLanguage, server: alias.URI}, nil
 }
@@ -792,7 +792,7 @@ func endOfQuery(ctx context.Context, err error) error {
 	if err != nil && context.Cause(ctx) == cypher.ErrQueryTerminated {
 		return cypher.ErrQueryTerminated
 	}
-	return err
+	return remoteError(err)
 }
 
 // closeRemote closes a driver or a session, also after the end of a query.
@@ -966,7 +966,7 @@ func (tx *remoteAliasTransaction) finish(commit bool) error {
 	_ = tx.session.Close(ctx)
 	tx.release()
 	tx.cancel()
-	return err
+	return remoteError(err)
 }
 
 func remoteParams(params cypher.Params) map[string]any {
