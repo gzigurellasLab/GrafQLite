@@ -25,13 +25,13 @@ func (a *api) openOlder(w http.ResponseWriter, r olderRequest) {
 		err = wrong
 	}
 	if err != nil {
-		startOlderAnswer(w, olderStatus(err, http.StatusOK), r.contentType).finish(err, nil)
+		startOlderAnswer(w, olderStatus(err, http.StatusOK), r.form).finish(err, nil)
 		return
 	}
 	id, _ := rand.Int(rand.Reader, big.NewInt(1<<53)) // every client can read such a number
 	used := a.olderOpen.add(id.String(), r.PathValue("database"), r.session)
 	w.Header().Set("Location", a.olderAddress(r, used.id))
-	a.runInOlder(startOlderAnswer(w, http.StatusCreated, r.contentType), r, used)
+	a.runInOlder(startOlderAnswer(w, http.StatusCreated, r.form), r, used)
 }
 
 // olderAddress returns where a transaction is.
@@ -43,7 +43,7 @@ func (a *api) olderAddress(r olderRequest, id string) string {
 // continueOlder runs statements in an open transaction.
 func (a *api) continueOlder(w http.ResponseWriter, r olderRequest) {
 	if used := a.takeOlder(w, r); used != nil {
-		a.runInOlder(startOlderAnswer(w, http.StatusOK, r.contentType), r, used)
+		a.runInOlder(startOlderAnswer(w, http.StatusOK, r.form), r, used)
 	}
 }
 
@@ -57,7 +57,7 @@ func (a *api) takeOlder(w http.ResponseWriter, r olderRequest) *transaction {
 	used, err := a.olderOpen.take(r.Request, r.session.user)
 	if r.Method == "DELETE" && err != nil {
 		a.olderOpen.terminate(used)
-		startOlderAnswer(w, http.StatusOK, r.contentType).finish(nil, nil)
+		startOlderAnswer(w, http.StatusOK, r.form).finish(nil, nil)
 		return nil
 	}
 	if used == nil {
@@ -66,7 +66,7 @@ func (a *api) takeOlder(w http.ResponseWriter, r olderRequest) *transaction {
 		err = errOlderBusy
 	}
 	if err != nil {
-		startOlderAnswer(w, http.StatusNotFound, r.contentType).finish(err, nil)
+		startOlderAnswer(w, http.StatusNotFound, r.form).finish(err, nil)
 		return nil
 	}
 	return used
@@ -102,7 +102,7 @@ func (a *api) commitOpenOlder(w http.ResponseWriter, r olderRequest) {
 	if used == nil {
 		return
 	}
-	out := startOlderAnswer(w, http.StatusOK, r.contentType)
+	out := startOlderAnswer(w, http.StatusOK, r.form)
 	err := a.runOlder(out, r, used)
 	var bookmark string
 	if err == nil {
@@ -123,5 +123,5 @@ func (a *api) rollBackOlder(w http.ResponseWriter, r olderRequest) {
 	if refused := new(failure); !errors.As(err, &refused) {
 		err = nil // the session has ended, and the transaction with it
 	}
-	startOlderAnswer(w, http.StatusOK, r.contentType).finish(err, nil)
+	startOlderAnswer(w, http.StatusOK, r.form).finish(err, nil)
 }
