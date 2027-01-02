@@ -1074,8 +1074,8 @@ func evalReduce(r row, c *EvalCtx, re ReduceExpr) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	sub := cloneRow(r)
 	for _, item := range itemsOf(list) {
-		sub := cloneRow(r)
 		sub[re.AccVar] = acc
 		sub[re.ListVar] = item
 		acc, err = evalExpr(sub, c, re.Body)
@@ -1099,11 +1099,11 @@ func evalAllReduce(r row, ctx *EvalCtx, ar AllReduceExpr) (any, error) {
 		return nil, err
 	}
 	unknown := false
+	bindings := cloneRow(r)
 	for _, item := range itemsOf(list) {
 		if err := ctx.checkCancelled(); err != nil {
 			return nil, err
 		}
-		bindings := cloneRow(r)
 		bindings[ar.AccVar] = acc
 		bindings[ar.ListVar] = item
 		next, err := evalExpr(bindings, ctx, ar.Step)

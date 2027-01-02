@@ -147,11 +147,11 @@ func evalListComp(r row, c *EvalCtx, lc ListCompExpr) (any, error) {
 	}
 	lv := itemsOf(list)
 	out := make([]any, 0, len(lv))
+	sub := cloneRow(r)
 	for _, item := range lv {
 		if err := c.checkCancelled(); err != nil {
 			return nil, err
 		}
-		sub := cloneRow(r)
 		sub[lc.Var] = item
 		if lc.Where != nil {
 			w, err := evalExpr(sub, c, lc.Where)
@@ -207,11 +207,11 @@ func evalMapComp(r row, c *EvalCtx, mc MapCompExpr) (any, error) {
 		}
 	}
 	out := make(map[string]any)
+	sub := cloneRow(r)
 	for _, item := range bindings {
 		if err := c.checkCancelled(); err != nil {
 			return nil, err
 		}
-		sub := cloneRow(r)
 		if mc.KeyVar != "" {
 			sub[mc.KeyVar] = item.key
 		}
@@ -295,8 +295,8 @@ func evalPredCall(r row, c *EvalCtx, pc PredCallExpr) (any, error) {
 	// quantifiers honour Cypher three-valued logic, e.g. all(x IN [null] WHERE x)
 	// is null rather than true.
 	trueCount, falseCount, nullCount := 0, 0, 0
+	sub := cloneRow(r)
 	for _, item := range lv {
-		sub := cloneRow(r)
 		sub[pc.Var] = item
 		if pc.Where == nil {
 			trueCount++
