@@ -27,6 +27,7 @@ type serverBackup struct {
 	databases                 []string // names, or patterns such as film*
 
 	compress, preferDiff, skipEmpty, skipValidation bool
+	metadata                                        backupMetadata
 }
 
 func parseServerBackup(args []string) (*serverBackup, error) {
@@ -50,6 +51,7 @@ func parseServerBackup(args []string) (*serverBackup, error) {
 	flags.BoolVar(&b.preferDiff, "prefer-diff-as-parent", false, "")
 	flags.BoolVar(&b.skipEmpty, "skip-empty-diffs", false, "")
 	flags.BoolVar(&b.skipValidation, "skip-backup-chain-validation", false, "")
+	flags.Func("include-metadata", "", b.metadata.set)
 	var err error
 	if b.databases, err = parseMixed(flags, args); err != nil {
 		return nil, err
@@ -178,6 +180,9 @@ func (b *serverBackup) write(ctx context.Context, servers []neo4j.DriverWithCont
 			}
 		}
 	} else if information, err := storage.CheckChanges(part); err != nil || information.Empty && b.skipEmpty {
+		return "", err
+	}
+	if err := b.metadata.add(ctx, servers, name, part); err != nil {
 		return "", err
 	}
 	return nameArchive(part, b.directory, name)

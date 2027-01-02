@@ -120,7 +120,25 @@ func (r restoration) restore(source, destination string) (string, error) {
 	if err == nil && target != destination {
 		err = db.Overwrite(destination, target)
 	}
+	if err == nil && !storage.IsSingleFile(archive) {
+		err = writeCommands(archive, destination)
+	}
 	return destination, err
+}
+
+// writeCommands writes the commands that create the users and roles of a
+// database into a file beside it.
+func writeCommands(archive, destination string) error {
+	commands, err := storage.ReadCommands(archive)
+	if err != nil || commands == "" {
+		return err
+	}
+	file := strings.TrimSuffix(destination, ".gqlite") + ".restore_metadata.cypher"
+	if err := os.WriteFile(file, []byte(commands), 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("the commands for its users and roles: %s\n", file)
+	return nil
 }
 
 // find returns a file with an archive. Those that it continues are beside it.

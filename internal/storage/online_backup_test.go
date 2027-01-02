@@ -258,3 +258,27 @@ func TestAggregateChain(t *testing.T) {
 	b.want("all", "[1 2]a")
 	b.want("fourth", "[1 2 3]a")
 }
+
+func TestCommandsInAnArchive(t *testing.T) {
+	b := newTestBackups(t)
+	addNode(t, b.s, 1)
+	b.take("first", "")
+	path := b.path("first")
+	if commands, err := ReadCommands(path); err != nil || commands != "" {
+		t.Errorf("without commands: %q, %v", commands, err)
+	}
+	before := b.read("first")
+	if err := AddCommands(path, "CREATE ROLE a;\n"); err != nil {
+		t.Fatal(err)
+	}
+	if commands, err := ReadCommands(path); err != nil || commands != "CREATE ROLE a;\n" {
+		t.Errorf("commands: %q, %v", commands, err)
+	}
+	if after := b.read("first"); after != before {
+		t.Errorf("%+v\n%+v", before, after)
+	}
+	addNode(t, b.s, 2)
+	b.take("second", "first")
+	b.want("first", "[1]")
+	b.want("second", "[1 2]")
+}

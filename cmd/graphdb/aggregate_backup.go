@@ -131,6 +131,15 @@ func aggregateBackup(last storage.BackupFile, files []storage.BackupFile, keep b
 	if err := errors.Join(err, part.Sync(), part.Close()); err != nil {
 		return err
 	}
+	commands, err := storage.ReadCommands(last.Path)
+	if err != nil {
+		return err
+	}
+	if commands != "" {
+		if err := storage.AddCommands(part.Name(), commands); err != nil {
+			return err
+		}
+	}
 	name, err := nameArchive(part.Name(), filepath.Dir(last.Path), last.Database)
 	if err != nil {
 		return err

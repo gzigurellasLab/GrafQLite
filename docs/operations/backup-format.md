@@ -35,7 +35,7 @@ prefix.
 ## Archive version 3
 
 The archives of a running server say `GrafQLite backup v3` in `.gqlb-version`.
-They have the manifest of version 2, and exactly two other entries:
+They have the manifest of version 2, and two or three other entries:
 
 - `information.json` describes the archive: the name and the ID of the database,
   the time in UTC, whether it is full, and the lowest and the highest number of
@@ -47,6 +47,8 @@ They have the manifest of version 2, and exactly two other entries:
   position `after`, at which it begins. The records are those of the
   [log of a database](single-file-format.md). They can begin with metadata that
   is already in the archive before.
+- `restore_metadata.cypher`, which can be absent, has the commands that create the
+  users and roles of the database.
 
 The second entry can be compressed with Deflate. An archive continues another one
 if both have the same history, and the other one ends neither before `after` nor

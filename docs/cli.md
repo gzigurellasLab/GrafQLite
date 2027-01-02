@@ -397,6 +397,7 @@ gql backup --from localhost:7687 --user neo4j --password secret \
 | `--to-path DIRECTORY` | where the archives are written |
 | `--type TYPE` | `FULL`, `DIFF`, or `AUTO`, which is the default |
 | `--compress` | compress the archives. This is the default. With `=false` behind it, they are larger, and need less time |
+| `--include-metadata WHAT` | which users and roles the archive has: `all`, which is the default, `roles`, `users`, `users=alice,bob`, or `none` |
 | `--prefer-diff-as-parent` | continue the last differential archive, also after a later full one |
 | `--skip-empty-diffs` | write no archive if nothing has changed |
 | `--skip-backup-chain-validation` | do not look whether the archives in the directory are complete |
@@ -419,6 +420,22 @@ gql backup --from localhost:7687 --to-path /backups films   # each hour
 gql backup --from localhost:7687 --to-path /backups --type FULL films   # each week
 gql restore /backups/films-2027-01-31T10-20-30.backup ./films.gqlite
 ```
+
+An archive also has the commands that create the roles with privileges for the
+database, their auth rules, and the users with these roles, with their encrypted
+passwords. So treat archives like the users file of the server. This needs the
+privileges `SHOW PRIVILEGE`, `SHOW USER` and `SHOW USER CREDENTIALS`. Without
+them, the archive has only the database, and the command gives a warning.
+`gql restore` writes the commands into a file beside the database, and you decide
+whether to run them:
+
+```sh
+cypher-shell -u neo4j -p secret -d system --param "database => 'films'" \
+  < films.restore_metadata.cypher
+```
+
+Privileges for all databases become privileges for the restored one. Of the
+built-in roles, such as `reader`, the archive has only what was added to them.
 
 To restore a differential archive, leave those that it continues in the same
 directory. `gql restore` finds them, and applies the changes to the last full
