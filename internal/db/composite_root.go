@@ -73,6 +73,7 @@ func (s *emptyStore) Path() string                     { return "" }
 func (s *emptyStore) Snapshot() (uint64, *graph.Graph) { return 0, s.graph }
 func (s *emptyStore) CheckIntegrity() error            { return nil }
 func (s *emptyStore) Checkpoint() error                { return nil }
+func (s *emptyStore) Checkpoints() storage.Checkpoints { return storage.Checkpoints{} }
 func (s *emptyStore) Backup(string) error              { return storesNoData() }
 func (s *emptyStore) BackupArchive(string) error       { return storesNoData() }
 func (s *emptyStore) Close() error                     { return nil }

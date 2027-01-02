@@ -46,8 +46,14 @@ Therefore:
 
 ## Checkpoint, backup, and restore
 
-- A checkpoint is serialized with commits and never replaces the previous
-  snapshot before the new snapshot is complete and synced.
+- A checkpoint never replaces the previous snapshot before the new snapshot is
+  complete and synced. For a native file, commits go on meanwhile: their records
+  are copied behind the new snapshot, and only the last of them wait for it. For
+  a directory, a checkpoint is serialized with commits.
+- A native file gets a checkpoint on its own when the changes behind its snapshot
+  need more than 16 MiB and more than the snapshot. If such a checkpoint fails,
+  the log of the process says why, the file stays as it was, and the next attempt
+  comes after as many changes again.
 - Online backup takes a consistent checkpointed image while holding the store
   lock; native and archive restore validate checksums and metadata before
   publishing output.
