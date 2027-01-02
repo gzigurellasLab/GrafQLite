@@ -509,13 +509,6 @@ func TestFrameWaitsForTheNameOfItsFile(t *testing.T) {
 	}
 	appendFrame(1, 2) // the names of the file and of its directory
 	appendFrame(2, 2) // in a new file
-	if err := l.Reset(); err != nil {
-		t.Fatal(err)
-	}
-	appendFrame(3, 0) // Reset has done it
-	if frames, err := Recover(dir); err != nil || len(frames) != 1 {
-		t.Fatalf("%v, %v", frames, err)
-	}
 }
 
 // A frame that was refused and could not be removed is removed before the next.

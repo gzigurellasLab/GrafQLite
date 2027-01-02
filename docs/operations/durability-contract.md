@@ -37,7 +37,10 @@ Therefore:
   corruption in an older WAL segment fail closed.
 - Snapshot replacement is temporary-file write, file `fsync`, atomic rename,
   and directory `fsync`.
-- WAL reset after checkpoint also fsyncs the WAL directory.
+- A checkpoint of a directory begins a new WAL segment. Before it replaces the
+  snapshot, the file `checkpoint.mark` names the new snapshot and that segment.
+  If a crash leaves older segments behind, recovery removes them, because their
+  changes are already in the snapshot.
 - A single-writer lock prevents two processes from mutating one database at
   the same time.
 

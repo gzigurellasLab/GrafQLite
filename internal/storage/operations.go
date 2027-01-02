@@ -171,7 +171,12 @@ func (ds *DurableStore) checkpointLocked() error {
 	if ds.closed {
 		return fmt.Errorf("storage: store is closed")
 	}
-	g := ds.Graph()
+	if ds.oldLog != 0 { // the last checkpoint could not remove them
+		if err := ds.removeSegments(ds.oldLog); err != nil {
+			return err
+		}
+	}
+	lsn, g := ds.Snapshot()
 	if err := ValidateSnapshot(g); err != nil {
 		return fmt.Errorf("storage: checkpoint validation: %w", err)
 	}
@@ -213,10 +218,22 @@ func (ds *DurableStore) checkpointLocked() error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("storage: write snapshot: %w", err)
 	}
+	// The new segment begins with a change of nothing, which has the number of
+	// the last transaction.
+	if err := ds.log.Rotate(); err != nil {
+		return err
+	}
+	if err := ds.log.Append(lsn, MarshalMutations(nil)); err != nil {
+		return fmt.Errorf("storage: start a segment of the log: %w", err)
+	}
+	segment := ds.log.Segment()
+	if err := ds.writeMark(buf, segment); err != nil {
+		return err
+	}
 	if err := os.Rename(tmp, ds.snapPath); err != nil {
 		return fmt.Errorf("storage: rename snapshot: %w", err)
 	}
-	installed = true
+	installed, ds.oldLog = true, segment
 	dir, err := os.Open(ds.dir)
 	if err != nil {
 		return fmt.Errorf("storage: open snapshot directory: %w", err)
@@ -232,5 +249,9 @@ func (ds *DurableStore) checkpointLocked() error {
 	if ds.testAfterCheckpointRename != nil {
 		ds.testAfterCheckpointRename()
 	}
-	return ds.log.Reset()
+	if err := ds.removeSegments(segment); err != nil {
+		return err
+	}
+	ds.oldLog = 0
+	return ds.removeMark()
 }

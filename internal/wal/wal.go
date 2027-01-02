@@ -149,7 +149,7 @@ func (l *Log) Append(lsn uint64, payload []byte) error {
 		}
 	}
 	if l.maxSegment > 0 && l.offset+int64(len(frame)) > l.maxSegment && l.offset > 0 {
-		if err := l.rotate(); err != nil {
+		if err := l.Rotate(); err != nil {
 			return err
 		}
 	}
@@ -211,8 +211,8 @@ func (l *Log) syncDirectory(path string) error {
 	return syncDirectory(path)
 }
 
-// rotate closes the current segment and starts a new one.
-func (l *Log) rotate() error {
+// Rotate closes the current segment and starts a new one.
+func (l *Log) Rotate() error {
 	if l.hooks != nil && l.hooks.BeforeRotate != nil {
 		if err := l.hooks.BeforeRotate(l.seq); err != nil {
 			return fmt.Errorf("wal: rotate segment %d: %w", l.seq, err)
@@ -251,8 +251,14 @@ func (l *Log) rotate() error {
 // RemoveSegmentsBelow drops segment files with a sequence number strictly less than seq. It is used
 // by checkpointing: once the frames in older segments have been folded into a snapshot they can be
 // deleted without affecting recovery of later transactions.
-func (l *Log) RemoveSegmentsBelow(seq uint32) error {
-	segs, err := segmentFiles(l.dir)
+func (l *Log) RemoveSegmentsBelow(seq uint32) error { return RemoveSegments(l.dir, seq) }
+
+// Segment returns the sequence number of the segment that gets the next frame.
+func (l *Log) Segment() uint32 { return l.seq }
+
+// RemoveSegments is RemoveSegmentsBelow for a log that is not open.
+func RemoveSegments(dir string, seq uint32) error {
+	segs, err := segmentFiles(dir)
 	if err != nil {
 		return err
 	}
@@ -261,7 +267,7 @@ func (l *Log) RemoveSegmentsBelow(seq uint32) error {
 		if err != nil || sq >= seq {
 			continue
 		}
-		if err := os.Remove(filepath.Join(l.dir, name)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("wal: remove segment %s: %w", name, err)
 		}
 	}
@@ -272,44 +278,13 @@ func (l *Log) RemoveSegmentsBelow(seq uint32) error {
 // of power, Recover returns either the old frames, or the new one as the last
 // one.
 func (l *Log) Restart(lsn uint64, payload []byte) error {
-	if err := l.rotate(); err != nil {
+	if err := l.Rotate(); err != nil {
 		return err
 	}
 	if err := l.Append(lsn, payload); err != nil {
 		return err
 	}
 	return l.RemoveSegmentsBelow(l.seq)
-}
-
-// Reset discards every existing segment file and starts a fresh, empty log at the next sequence
-// number. Checkpointing calls it after folding all committed state into a snapshot: recovery then
-// reconstructs from the snapshot alone until new frames are appended. LSNs keep advancing because
-// the caller controls them independently of segment sequence numbers.
-func (l *Log) Reset() error {
-	if l.f != nil {
-		l.f.Close() //nolint:errcheck
-		l.f = nil
-	}
-	segs, err := segmentFiles(l.dir)
-	if err != nil {
-		return err
-	}
-	for _, name := range segs {
-		if err := os.Remove(filepath.Join(l.dir, name)); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("wal: remove segment %s during reset: %w", name, err)
-		}
-	}
-	l.seq++
-	f, off, err := l.openSegment(l.seq)
-	if err != nil {
-		return err
-	}
-	l.f, l.offset = f, off
-	if err := l.syncDirectory(l.dir); err != nil {
-		return err
-	}
-	l.nameStored = true
-	return nil
 }
 
 func syncDirectory(path string) error {
