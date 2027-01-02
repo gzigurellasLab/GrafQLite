@@ -54,9 +54,11 @@ type InMemoryStorage struct {
 // relationships of a node by the other end, and then by ID.
 type incidence struct{ node, other, rel uint64 }
 
-func incidenceLess(a, b incidence) bool {
-	return cmp.Or(cmp.Compare(a.node, b.node), cmp.Compare(a.other, b.other), cmp.Compare(a.rel, b.rel)) < 0
+func compareIncidences(a, b incidence) int {
+	return cmp.Or(cmp.Compare(a.node, b.node), cmp.Compare(a.other, b.other), cmp.Compare(a.rel, b.rel))
 }
+
+func incidenceLess(a, b incidence) bool { return compareIncidences(a, b) < 0 }
 
 func newIncidences() *btree.BTreeG[incidence] {
 	return btree.NewBTreeGOptions(incidenceLess, btree.Options{NoLocks: true})

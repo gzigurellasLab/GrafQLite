@@ -227,8 +227,10 @@ func (s *InMemoryStorage) Publish() {
 	if s.published {
 		return
 	}
-	s.buildNodeIndex()
-	s.buildRelIndex()
+	var building sync.WaitGroup
+	building.Go(s.buildNodeIndex)
+	building.Go(s.buildRelIndex)
+	building.Wait()
 	s.nodes.publish()
 	s.rels.publish()
 	s.byLabel.own, s.byType.own = nil, nil

@@ -523,7 +523,7 @@ func readSingleFrames(f *os.File, size, start int64) ([]singleFrame, int64, erro
 		frames = append(frames, singleFrame{
 			kind:    frame[0],
 			lsn:     binary.BigEndian.Uint64(frame[1:9]),
-			payload: append([]byte(nil), frame[singleFrameHeader:len(frame)-singleFrameTrailer]...),
+			payload: frame[singleFrameHeader : len(frame)-singleFrameTrailer],
 		})
 		offset += int64(len(frame))
 	}
