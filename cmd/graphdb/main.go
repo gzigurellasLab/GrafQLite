@@ -438,7 +438,7 @@ func cmdServeRoot(args []string) {
 	if err := options.apply(); err != nil {
 		fatal(err)
 	}
-	m, node, err := openRoot(root, options)
+	m, node, err := openRoot(root, &options)
 	if err != nil {
 		fatal(err)
 	}
