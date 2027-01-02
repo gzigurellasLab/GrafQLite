@@ -5,7 +5,6 @@ package queryapi
 
 import (
 	"bufio"
-	"context"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -15,6 +14,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 )
 
 const (
@@ -26,17 +28,22 @@ const (
 )
 
 // Connector opens a connection with the server for a client.
-type Connector func(client, server net.Addr) net.Conn
+type Connector func(client, server net.Addr) *boltserver.Connection
 
 type api struct {
 	connect Connector
 	mux     *http.ServeMux
+	open    transactions
 }
 
-// New returns the handler of the requests.
-func New(connect Connector) http.Handler {
-	a := &api{connect, http.NewServeMux()}
+// New returns the handler of the requests. Transactions end when they have no
+// request for a time.
+func New(connect Connector, idle time.Duration) http.Handler {
+	a := &api{connect: connect, mux: http.NewServeMux(), open: transactions{idle: idle, byID: map[string]*transaction{}}}
 	a.handle("/db/{database}/query/v2", operations{"POST": a.query})
+	a.handle("/db/{database}/query/v2/tx", operations{"POST": a.begin})
+	a.handle("/db/{database}/query/v2/tx/{id}", operations{"POST": a.continueTransaction, "DELETE": a.rollBack})
+	a.handle("/db/{database}/query/v2/tx/{id}/commit", operations{"POST": a.commit})
 	return a
 }
 
@@ -44,6 +51,7 @@ func New(connect Connector) http.Handler {
 type request struct {
 	*http.Request
 	session *session
+	wanted  form // of the answer
 }
 
 // operations has what the methods of HTTP do for a path.
@@ -65,11 +73,20 @@ func (a *api) handle(path string, methods operations) {
 		if session == nil {
 			return
 		}
-		defer session.close()
-		if do := methods[r.Method]; do != nil {
-			do(w, request{r, session})
-		} else {
+		defer func() {
+			if !session.kept {
+				session.close()
+			}
+		}()
+		do := methods[r.Method]
+		wanted, ok := wantedForm(r.Header.Values("Accept"))
+		switch {
+		case do == nil:
 			refuse(w, http.StatusMethodNotAllowed)
+		case !ok:
+			refuse(w, http.StatusNotAcceptable)
+		default:
+			do(w, request{r, session, wanted})
 		}
 	}
 	a.mux.HandleFunc(path, answer)
@@ -114,8 +131,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) *session {
 	server, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	client, _ := netip.ParseAddrPort(r.RemoteAddr)
 	conn := a.connect(net.TCPAddrFromAddrPort(client), server)
-	context.AfterFunc(r.Context(), func() { _ = conn.Close() }) // ends the query too
-	s, err := openSession(conn, login)
+	s, err := openSession(r.Context(), conn, login)
 	if err == nil {
 		return s
 	}
@@ -147,39 +163,54 @@ func loginOf(header string) (login map[string]any, ok bool) {
 	return nil, false
 }
 
+// body reads the body of a request with one of the functions for that.
+func (r request) body(read func(io.Reader, readParameter) (work, error)) (work, error) {
+	header := r.Header.Get("Content-Type")
+	sent, ok := formOf(header)
+	if !ok && (header != "" || r.ContentLength != 0) {
+		return work{}, errUnsupportedType
+	}
+	return read(r.Body, sent.read)
+}
+
 // query runs one statement in a transaction of its own.
 func (a *api) query(w http.ResponseWriter, r request) {
-	form, ok := wantedForm(r.Header.Values("Accept"))
-	if !ok {
-		refuse(w, http.StatusNotAcceptable)
-		return
+	work, err := r.body(readWork)
+	if err == nil && work.text == "" {
+		err = errNoStatement
 	}
-	sent, ok := formOf(r.Header.Get("Content-Type"))
-	if !ok {
-		refuse(w, http.StatusUnsupportedMediaType)
-		return
-	}
-	work, err := readStatement(r.Body, sent.read)
 	if err != nil {
-		writeError(w, form.contentType, err)
+		writeError(w, r.wanted.contentType, err)
 		return
 	}
 	work.options["db"] = r.PathValue("database")
-	fields, err := r.session.run(work.text, work.parameters, work.options)
+	r.answer(w, r.session, work, func(summary map[string]any, err error) ([]byte, error) {
+		return appendBookmark(nil, textOf(summary["bookmark"])), err
+	})
+}
+
+// ending is called with the summary of a statement or its error, before the
+// client gets the end of the answer. It returns the last fields of the answer.
+type ending func(summary map[string]any, err error) ([]byte, error)
+
+// answer runs a statement.
+func (r request) answer(w http.ResponseWriter, s *session, work work, end ending) {
+	fields, err := s.run(work.text, work.parameters, work.options)
 	if err != nil {
-		writeError(w, form.contentType, err)
+		_, _ = end(nil, err)
+		writeError(w, r.wanted.contentType, err)
 		return
 	}
-	w.Header().Set("Content-Type", form.contentType)
+	w.Header().Set("Content-Type", r.wanted.contentType)
 	w.WriteHeader(http.StatusAccepted)
 	out := bufio.NewWriterSize(w, 32*1024)
-	writeResult(out, r.session, fields, form.value)
+	writeResult(out, s, fields, r.wanted.value, end)
 	_ = out.Flush()
 }
 
 // writeResult writes the rows as they come and then what the server says about
 // them. An error can come after some rows.
-func writeResult(out *bufio.Writer, s *session, fields []any, value appendValue) {
+func writeResult(out *bufio.Writer, s *session, fields []any, value appendValue, end ending) {
 	text, _ := appendList([]byte(`{"data":{"fields":`), fields, plain)
 	text = append(text, `,"values":[`...)
 	for first := true; ; first = false {
@@ -190,20 +221,19 @@ func writeResult(out *bufio.Writer, s *session, fields []any, value appendValue)
 			}
 			text, err = appendRow(text, row, value)
 		}
-		switch {
-		case err != nil:
-			text = append(text, `]},"errors":`...)
-			text = appendErrors(text, err)
-		case summary != nil:
-			text = append(text, `]}`...)
-			text = appendSummary(text, summary)
-		}
 		if err != nil || summary != nil {
+			last, err := end(summary, err)
+			if err != nil {
+				text = appendErrors(append(text, `]},"errors":`...), err)
+			} else {
+				text = append(appendSummary(append(text, `]}`...), summary), last...)
+			}
 			_, _ = out.Write(append(text, '}'))
 			return
 		}
 		if _, err := out.Write(text); err != nil {
-			return // the client is gone
+			_, _ = end(nil, err) // the client is gone
+			return
 		}
 		text = text[:0]
 	}
@@ -235,11 +265,15 @@ func appendSummary(text []byte, summary map[string]any) []byte {
 		text = append(text, `,"`+time.name+`":`...)
 		text = strconv.AppendInt(text, milliseconds, 10)
 	}
-	if bookmark := textOf(summary["bookmark"]); bookmark != "" {
-		text = append(text, `,"bookmarks":[`...)
-		text = append(appendText(text, bookmark), ']')
-	}
 	return text
+}
+
+func appendBookmark(text []byte, bookmark string) []byte {
+	if bookmark == "" {
+		return text
+	}
+	text = append(text, `,"bookmarks":[`...)
+	return append(appendText(text, bookmark), ']')
 }
 
 func appendErrors(text []byte, err error) []byte {
@@ -251,6 +285,16 @@ func appendErrors(text []byte, err error) []byte {
 	return append(appendText(text, described.message), `}]`...)
 }
 
+// httpError is an error with a status of its own.
+type httpError struct {
+	status int
+	failure
+}
+
+func (e *httpError) Unwrap() error { return &e.failure }
+
+var errUnsupportedType = &httpError{http.StatusUnsupportedMediaType, failure{invalidRequest, http.StatusText(http.StatusUnsupportedMediaType)}}
+
 // refuse answers with an error that HTTP has a name for.
 func refuse(w http.ResponseWriter, status int) {
 	writeFailure(w, status, jsonType, &failure{invalidRequest, http.StatusText(status)})
@@ -260,9 +304,12 @@ func refuse(w http.ResponseWriter, status int) {
 func writeError(w http.ResponseWriter, contentType string, err error) {
 	status := http.StatusBadRequest
 	var refused *failure
+	var special *httpError
 	switch {
 	case !errors.As(err, &refused):
 		status = http.StatusInternalServerError
+	case errors.As(err, &special):
+		status = special.status
 	case refused.code == "Neo.ClientError.Database.DatabaseNotFound":
 		status = http.StatusNotFound
 	}

@@ -11,15 +11,20 @@ import (
 
 // work is what the body of a request asks for.
 type work struct {
-	text       string
+	text       string // empty for none
 	parameters map[string]any
 	options    map[string]any // as in Bolt
 }
 
-// sentWork is a body. Neo4j gives no error for an unknown type of transaction.
+// sentStatement is the body of a request in an open transaction.
+type sentStatement struct {
+	Statement  *string        `json:"statement"`
+	Parameters map[string]any `json:"parameters"`
+}
+
+// sentWork is the body of a request that starts a transaction. Neo4j gives no error for an unknown type of transaction.
 type sentWork struct {
-	Statement        *string        `json:"statement"`
-	Parameters       map[string]any `json:"parameters"`
+	sentStatement
 	AccessMode       *string        `json:"accessMode"`
 	Bookmarks        []string       `json:"bookmarks"`
 	ImpersonatedUser string         `json:"impersonatedUser"`
@@ -30,25 +35,47 @@ type sentWork struct {
 
 var errBadRequest = &failure{invalidRequest, "Bad Request"}
 
-// readStatement reads a body. Its errors are a *failure.
-func readStatement(body io.Reader, read readParameter) (work, error) {
+var errNoStatement = &failure{invalidRequest, "statement cannot be null or empty"}
+
+// readWork reads a body, which can be empty. Its errors are a *failure.
+func readWork(body io.Reader, read readParameter) (work, error) {
 	var sent sentWork
+	if err := readBody(body, &sent); err != nil {
+		return work{}, err
+	}
+	result, err := sent.work(read)
+	if err == nil {
+		result.options, err = sent.options(read)
+	}
+	return result, err
+}
+
+// readStatement is readWork for a transaction that is open.
+func readStatement(body io.Reader, read readParameter) (work, error) {
+	var sent sentStatement
+	if err := readBody(body, &sent); err != nil {
+		return work{}, err
+	}
+	return sent.work(read)
+}
+
+func readBody(body io.Reader, sent any) error {
 	decoder := json.NewDecoder(body)
 	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&sent); err != nil && !errors.Is(err, io.EOF) {
-		return work{}, errBadRequest
+	if err := decoder.Decode(sent); err != nil && !errors.Is(err, io.EOF) {
+		return errBadRequest
 	}
 	_, _ = io.Copy(io.Discard, body) // the server sees only then that a client leaves
-	if sent.Statement == nil || *sent.Statement == "" {
-		return work{}, &failure{invalidRequest, "statement cannot be null or empty"}
-	}
+	return nil
+}
+
+func (sent *sentStatement) work(read readParameter) (work, error) {
 	parameters, err := readAll(sent.Parameters, read)
-	if err != nil {
+	if err != nil || sent.Statement == nil {
 		return work{}, err
 	}
-	options, err := sent.options(read)
-	return work{*sent.Statement, parameters, options}, err
+	return work{text: *sent.Statement, parameters: parameters}, nil
 }
 
 func readAll(sent map[string]any, read readParameter) (map[string]any, error) {

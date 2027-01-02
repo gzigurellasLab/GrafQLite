@@ -30,6 +30,12 @@ type testAPI struct {
 
 func newTestAPI(t *testing.T) *testAPI {
 	t.Helper()
+	return newTestAPIWith(t, time.Minute)
+}
+
+// newTestAPIWith returns an API that ends idle transactions after a time.
+func newTestAPIWith(t *testing.T, idle time.Duration) *testAPI {
+	t.Helper()
 	manager, err := db.OpenManager(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +44,7 @@ func newTestAPI(t *testing.T) *testAPI {
 	server := boltserver.NewServerWithManagerUsers(manager, "test", map[string]boltserver.User{
 		"neo4j": {Password: "password", Roles: []string{"admin"}},
 	})
-	listener := httptest.NewServer(New(server.Connect))
+	listener := httptest.NewServer(New(server.Connect, idle))
 	t.Cleanup(listener.Close)
 	return &testAPI{t, listener.URL, "neo4j:password"}
 }
@@ -57,6 +63,7 @@ var varying = []struct {
 }{
 	{regexp.MustCompile(`"bookmarks":\["[^"]+"\]`), `"bookmarks":["B"]`},
 	{regexp.MustCompile(`,"resultAvailableAfter":\d+,"resultConsumedAfter":\d+`), ""},
+	{regexp.MustCompile(`"transaction":\{"id":"\w{16}","expires":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"\}`), `"transaction":{"id":"T","expires":"E"}`},
 	{regexp.MustCompile(`"gql1:[^"]+:(\d+)"`), `"id $1"`},
 }
 
