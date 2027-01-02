@@ -92,14 +92,14 @@ func TestTransactionsEndWithErrors(t *testing.T) {
 		api.wantClosed(path)
 	}
 	api.want("first statement", api.ask("POST", transactionPath, statement("RETURN 1/0 AS x")), 202, byZero)
-	api.query(statement("CREATE CONSTRAINT one FOR (n:C) REQUIRE n.id IS UNIQUE"))
-	api.query(statement("CREATE (:C {id: 1})"))
-	path := api.begin(statement("CREATE (:C {id: 1})"))
+	api.query(statement("CREATE (:C)-[:R]->()"))
+	onlyTheNode := statement("MATCH (c:C) DELETE c") // the commit refuses it
+	path := api.begin(onlyTheNode)
 	got := api.ask("POST", path+"/commit", "")
 	if got.status != 400 || !strings.Contains(got.body, "ConstraintValidationFailed") {
 		t.Errorf("commit: %d %s", got.status, got.body)
 	}
-	path = api.begin(statement("CREATE (:C {id: 1})"))
+	path = api.begin(onlyTheNode)
 	got = api.ask("POST", path+"/commit", statement("RETURN 1 AS x"))
 	if got.status != 202 || !strings.HasPrefix(got.body, `{"data":{"fields":["x"],"values":[[1]]},"errors":[{"code":"Neo.ClientError.Schema.ConstraintValidationFailed"`) {
 		t.Errorf("commit after a statement: %d %s", got.status, got.body)

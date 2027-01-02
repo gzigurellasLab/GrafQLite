@@ -251,6 +251,7 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 	w := txn.writer(waitForLocks(params))
 	w.rules.merge = cypher.HasMerge(query)
 	progress, _ := params[cypher.QueryProgressParam].(*cypher.QueryProgress)
+	repeatedIn := ^uint64(0) // the version in which the query repeated a unique value
 	for {
 		if err := d.refresh(txn); err != nil {
 			return nil, err
@@ -267,6 +268,20 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 		stale := false
 		if write {
 			stale, err = d.lockStatement(txn, w, start)
+			if err == nil && !stale {
+				if repeated := d.repeatedValue(start, txn.Work); repeated != nil {
+					// Another commit can have removed the other element. The
+					// query sees that when it runs again. If the transaction
+					// has to keep its version, only the commit can tell.
+					now, _ := d.committed()
+					switch {
+					case now == txn.BaseLSN:
+						err = repeated
+					case txn.BaseLSN != repeatedIn:
+						stale, repeatedIn = true, txn.BaseLSN
+					}
+				}
+			}
 		}
 		if err != nil || stale {
 			graph.ReplaceInto(txn.Work, start)

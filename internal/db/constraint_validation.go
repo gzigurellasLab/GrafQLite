@@ -43,6 +43,8 @@ type written struct {
 	// indexes counts the reads to find equal values. It is nil if nobody is
 	// interested.
 	indexes *graph.IndexCatalog
+	// unfinished is set if the transaction can still add what is missing.
+	unfinished bool
 }
 
 func everythingIn(g *graph.Graph) written {
@@ -95,6 +97,20 @@ func validateConstraints(w written, constraints []uniqueConstraint) error {
 		}
 	}
 	return nil
+}
+
+// repeatedValue returns the error of a query of a transaction that repeats a
+// unique value. The commit finds what else breaks a constraint, because a later
+// query can still add a property.
+func (d *DB) repeatedValue(before, after *graph.Graph) error {
+	d.constraintsMu.RLock()
+	defer d.constraintsMu.RUnlock()
+	if len(d.constraints) == 0 {
+		return nil
+	}
+	w := writtenBetween(before, after)
+	w.indexes, w.unfinished = nil, true
+	return validateConstraints(w, d.constraints)
 }
 
 // validateNewConstraint returns the error of creating a constraint that the
@@ -189,14 +205,14 @@ func (c uniqueConstraint) violation(w written, equalNaN bool) *violation {
 	for _, element := range c.elements(w) {
 		incomplete := slices.ContainsFunc(properties, func(name string) bool { return element.properties[name] == nil })
 		if incomplete {
-			if required {
+			if required && !w.unfinished {
 				return &violation{constraint: c, element: element, missing: true}
 			}
 			continue
 		}
 		switch kind {
 		case "TYPED":
-			if !propertyMatchesType(element.properties[properties[0]], c.ValueType) {
+			if !w.unfinished && !propertyMatchesType(element.properties[properties[0]], c.ValueType) {
 				return &violation{constraint: c, element: element}
 			}
 		case "UNIQUE", "KEY":
