@@ -3,6 +3,7 @@ package graph
 import (
 	"cmp"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -180,22 +181,29 @@ func (x *propertyIndex) removeAll(tokens []string, properties Properties, id uin
 // build fills the index from the postings of all elements.
 func (x *propertyIndex) build(postings map[propertyKey][]posting) {
 	x.trees, x.own, x.built = make(map[propertyKey]*btree.BTreeG[posting], len(postings)), nil, true
+	var building sync.WaitGroup
+	free := make(chan struct{}, runtime.GOMAXPROCS(0))
 	for key, list := range postings {
-		slices.SortFunc(list, func(a, b posting) int {
-			switch {
-			case postingLess(a, b):
-				return -1
-			case postingLess(b, a):
-				return 1
-			}
-			return 0
-		})
 		tree := newPostings()
-		for _, entry := range list {
-			tree.Load(entry)
-		}
 		x.trees[key] = tree
+		free <- struct{}{}
+		building.Go(func() {
+			defer func() { <-free }()
+			slices.SortFunc(list, func(a, b posting) int {
+				switch {
+				case postingLess(a, b):
+					return -1
+				case postingLess(b, a):
+					return 1
+				}
+				return 0
+			})
+			for _, entry := range list {
+				tree.Load(entry)
+			}
+		})
 	}
+	building.Wait()
 }
 
 func (s *InMemoryStorage) buildNodeIndex() {

@@ -160,7 +160,7 @@ func Unmarshal(buf []byte) (*graph.Graph, error) {
 	nodeCnt := binary.BigEndian.Uint64(buf[28:36])
 	relCnt := binary.BigEndian.Uint64(buf[36:44])
 
-	g := graph.New()
+	loader, known := graph.NewLoader(), names{}
 	pos := headerSizeV1 // v1 layout; advanced to the v2 record offset below when a vector section is present
 	var vecCnt uint64
 	if ver == version {
@@ -168,29 +168,29 @@ func Unmarshal(buf []byte) (*graph.Graph, error) {
 		pos = headerSize
 	}
 
-	// Replay records through Adopt*, which rebuilds indexes and bumps the
-	// next-ID counters past any ID encountered, so counters stay consistent
-	// with the data even if a stored counter was stale.
+	// The loader raises the next-ID counters past any ID, so that they are
+	// consistent with the data even if a stored counter was stale.
 	for i := uint64(0); i < nodeCnt; i++ {
-		id, labels, props, n, err := decodeNode(buf[pos:payloadEnd])
+		id, labels, props, n, err := decodeNode(buf[pos:payloadEnd], known)
 		if err != nil {
 			return nil, fmt.Errorf("storage: node record %d: %w", i, err)
 		}
 		pos += n
-		if err := g.AdoptNode(id, labels, props); err != nil {
+		if err := loader.AddNode(id, labels, props); err != nil {
 			return nil, fmt.Errorf("storage: node record %d: %w", i, err)
 		}
 	}
 	for i := uint64(0); i < relCnt; i++ {
-		id, typ, start, end, props, n, err := decodeRel(buf[pos:payloadEnd])
+		id, typ, start, end, props, n, err := decodeRel(buf[pos:payloadEnd], known)
 		if err != nil {
 			return nil, fmt.Errorf("storage: relationship record %d: %w", i, err)
 		}
 		pos += n
-		if err := g.AdoptRel(id, typ, start, end, props); err != nil {
+		if err := loader.AddRel(id, typ, start, end, props); err != nil {
 			return nil, fmt.Errorf("storage: relationship record %d: %w", i, err)
 		}
 	}
+	g := loader.Graph()
 	if ver == version { // v2: decode the vector-entity section appended after the relationship records
 		for i := uint64(0); i < vecCnt; i++ {
 			id, vec, n, err := decodeVector(buf[pos:payloadEnd])
@@ -264,7 +264,20 @@ func sortedPropertyKeys(props graph.Properties) []string {
 	return keys
 }
 
-func decodeNode(buf []byte) (id uint64, labels []string, props graph.Properties, n int, err error) {
+// names keeps one text for each label, type and property key, which many
+// elements have.
+type names map[string]string
+
+func (n names) of(text []byte) string {
+	name, known := n[string(text)]
+	if !known {
+		name = string(text)
+		n[name] = name
+	}
+	return name
+}
+
+func decodeNode(buf []byte, known names) (id uint64, labels []string, props graph.Properties, n int, err error) {
 	if len(buf) < 12 {
 		return 0, nil, nil, 0, fmt.Errorf("truncated header")
 	}
@@ -281,17 +294,17 @@ func decodeNode(buf []byte) (id uint64, labels []string, props graph.Properties,
 		if len(buf) < pos+ln {
 			return 0, nil, nil, 0, fmt.Errorf("truncated label")
 		}
-		labels = append(labels, string(buf[pos:pos+ln]))
+		labels = append(labels, known.of(buf[pos:pos+ln]))
 		pos += ln
 	}
-	props, pos, err = decodeProps(buf, pos)
+	props, pos, err = decodeProps(buf, pos, known)
 	if err != nil {
 		return 0, nil, nil, 0, err
 	}
 	return id, labels, props, pos, nil
 }
 
-func decodeRel(buf []byte) (id uint64, typ string, start, end uint64, props graph.Properties, n int, err error) {
+func decodeRel(buf []byte, known names) (id uint64, typ string, start, end uint64, props graph.Properties, n int, err error) {
 	if len(buf) < 20 {
 		return 0, "", 0, 0, nil, 0, fmt.Errorf("truncated header")
 	}
@@ -301,7 +314,7 @@ func decodeRel(buf []byte) (id uint64, typ string, start, end uint64, props grap
 	if len(buf) < pos+tn {
 		return 0, "", 0, 0, nil, 0, fmt.Errorf("truncated type")
 	}
-	typ = string(buf[pos : pos+tn])
+	typ = known.of(buf[pos : pos+tn])
 	pos += tn
 	if len(buf) < pos+16 {
 		return 0, "", 0, 0, nil, 0, fmt.Errorf("truncated endpoints")
@@ -309,14 +322,14 @@ func decodeRel(buf []byte) (id uint64, typ string, start, end uint64, props grap
 	start = binary.BigEndian.Uint64(buf[pos : pos+8])
 	end = binary.BigEndian.Uint64(buf[pos+8 : pos+16])
 	pos += 16
-	props, pos, err = decodeProps(buf, pos)
+	props, pos, err = decodeProps(buf, pos, known)
 	if err != nil {
 		return 0, "", 0, 0, nil, 0, err
 	}
 	return id, typ, start, end, props, pos, nil
 }
 
-func decodeProps(buf []byte, pos int) (graph.Properties, int, error) {
+func decodeProps(buf []byte, pos int, known names) (graph.Properties, int, error) {
 	if len(buf) < pos+4 {
 		return nil, 0, fmt.Errorf("truncated property count")
 	}
@@ -332,7 +345,7 @@ func decodeProps(buf []byte, pos int) (graph.Properties, int, error) {
 		if len(buf) < pos+kn {
 			return nil, 0, fmt.Errorf("truncated key")
 		}
-		key := string(buf[pos : pos+kn])
+		key := known.of(buf[pos : pos+kn])
 		pos += kn
 		v, used, err := graph.DecodeValue(buf[pos:])
 		if err != nil {
