@@ -46,6 +46,7 @@ type remoteAlias struct {
 	// name and drivers are empty for a database on a server of the catalog.
 	name    string
 	drivers *remoteDrivers
+	relay   *Relay // for a database on another server of the cluster
 }
 
 type remoteAliasRecord struct {
@@ -693,7 +694,11 @@ func (m *Manager) BeginRemoteTransaction(name string) (RemoteTransaction, error)
 // BeginRemoteTransactionWithMetadata opens a remote transaction and attaches
 // the Bolt transaction metadata map to its Neo4j driver configuration.
 func (m *Manager) BeginRemoteTransactionWithMetadata(name string, metadata map[string]any, bearerToken ...string) (RemoteTransaction, error) {
-	alias, ok, err := m.getRemoteAlias(name)
+	return m.beginRemoteTransaction(name, metadata, nil, bearerToken...)
+}
+
+func (m *Manager) beginRemoteTransaction(name string, metadata map[string]any, relay *Relay, bearerToken ...string) (RemoteTransaction, error) {
+	alias, ok, err := m.remoteGraph(name, false, relay)
 	if err != nil {
 		return nil, err
 	}
@@ -725,7 +730,7 @@ func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[strin
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: alias.Database, AccessMode: accessMode})
+	session := driver.NewSession(ctx, alias.relay.session(neo4j.SessionConfig{DatabaseName: alias.Database, AccessMode: accessMode}))
 	configurers := []func(*neo4j.TransactionConfig){}
 	if metadata != nil {
 		configurers = append(configurers, neo4j.WithTxMetadata(remoteParams(metadata)))
@@ -735,9 +740,9 @@ func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[strin
 		closeRemote(session)
 		release()
 		cancel()
-		return nil, remoteError(err)
+		return nil, alias.error(err, false)
 	}
-	return &remoteAliasTransaction{ctx: ctx, cancel: cancel, release: release, session: session, tx: tx, defaultLanguage: alias.DefaultLanguage, server: alias.URI}, nil
+	return &remoteAliasTransaction{ctx: ctx, cancel: cancel, release: release, session: session, tx: tx, alias: alias}, nil
 }
 
 func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Result, error) {
@@ -751,7 +756,7 @@ func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Resu
 	ctx, cancel := whileQueryRuns(context.Background(), params)
 	defer cancel(nil)
 	params = paramsWithoutRemoteBearerToken(params)
-	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: alias.Database})
+	session := driver.NewSession(ctx, alias.relay.session(neo4j.SessionConfig{DatabaseName: alias.Database}))
 	defer closeRemote(session)
 	configurers := []func(*neo4j.TransactionConfig){}
 	if metadata, ok := params[cypher.TransactionMetadataParam].(map[string]any); ok {
@@ -759,10 +764,11 @@ func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Resu
 	}
 	result, err := session.Run(ctx, remoteQueryLanguage(query, alias.DefaultLanguage), remoteParams(params), configurers...)
 	if err != nil {
-		return nil, endOfQuery(ctx, err)
+		return nil, alias.endOfQuery(ctx, err, true)
 	}
 	rows, err := collectRemoteResult(ctx, alias.URI, result, params)
-	return rows, endOfQuery(ctx, err)
+	alias.relay.finished(session, err)
+	return rows, alias.endOfQuery(ctx, err, true)
 }
 
 // whileQueryRuns returns a context for a part of a query on another server. It
@@ -797,9 +803,16 @@ func whileQueryRuns(parent context.Context, params cypher.Params) (context.Conte
 
 // endOfQuery returns the error of a part of a query on another server: why
 // this server stopped it, or what the other one said.
-func endOfQuery(ctx context.Context, err error) error {
+func (alias remoteAlias) endOfQuery(ctx context.Context, err error, committing bool) error {
 	if err != nil && context.Cause(ctx) == cypher.ErrQueryTerminated {
 		return cypher.ErrQueryTerminated
+	}
+	return alias.error(err, committing)
+}
+
+func (alias remoteAlias) error(err error, committing bool) error {
+	if alias.relay != nil {
+		return relayError(err, committing && alias.relay.Write)
 	}
 	return remoteError(err)
 }
@@ -823,6 +836,9 @@ func (alias remoteAlias) checkForwarding(bearerToken string) error {
 }
 
 func remoteAliasAuth(alias remoteAlias, bearerToken string) neo4j.AuthToken {
+	if alias.relay != nil {
+		return alias.relay.Login
+	}
 	// Credentials explicitly configured on an alias take precedence over the
 	// caller identity. Forward a Bolt bearer token only for credential-less
 	// aliases, so it is never silently substituted for stored credentials.
@@ -909,16 +925,15 @@ func paramsWithoutRemoteBearerToken(params cypher.Params) cypher.Params {
 }
 
 type remoteAliasTransaction struct {
-	mu              sync.Mutex
-	ctx             context.Context
-	cancel          context.CancelFunc
-	release         func() // gives the driver back
-	session         neo4j.Session
-	tx              neo4j.ExplicitTransaction
-	activeCancel    context.CancelFunc
-	closed          bool
-	defaultLanguage string
-	server          string
+	mu           sync.Mutex
+	ctx          context.Context
+	cancel       context.CancelFunc
+	release      func() // gives the driver back
+	session      neo4j.Session
+	tx           neo4j.ExplicitTransaction
+	activeCancel context.CancelFunc
+	closed       bool
+	alias        remoteAlias // without its password
 }
 
 func (tx *remoteAliasTransaction) Query(query string, params cypher.Params) (*cypher.Result, error) {
@@ -936,12 +951,12 @@ func (tx *remoteAliasTransaction) Query(query string, params cypher.Params) (*cy
 		tx.activeCancel = nil
 		tx.mu.Unlock()
 	}()
-	result, err := tx.tx.Run(ctx, remoteQueryLanguage(query, tx.defaultLanguage), remoteParams(params))
+	result, err := tx.tx.Run(ctx, remoteQueryLanguage(query, tx.alias.DefaultLanguage), remoteParams(params))
 	if err != nil {
-		return nil, endOfQuery(ctx, err)
+		return nil, tx.alias.endOfQuery(ctx, err, false)
 	}
-	rows, err := collectRemoteResult(ctx, tx.server, result, params)
-	return rows, endOfQuery(ctx, err)
+	rows, err := collectRemoteResult(ctx, tx.alias.URI, result, params)
+	return rows, tx.alias.endOfQuery(ctx, err, false)
 }
 
 func (tx *remoteAliasTransaction) Commit() error   { return tx.finish(true) }
@@ -968,6 +983,7 @@ func (tx *remoteAliasTransaction) finish(commit bool) error {
 	var err error
 	if commit {
 		err = tx.tx.Commit(tx.ctx) // a big transaction takes its time
+		tx.alias.relay.finished(tx.session, err)
 	} else {
 		err = tx.tx.Rollback(ctx)
 	}
@@ -975,7 +991,7 @@ func (tx *remoteAliasTransaction) finish(commit bool) error {
 	_ = tx.session.Close(ctx)
 	tx.release()
 	tx.cancel()
-	return remoteError(err)
+	return tx.alias.error(err, commit)
 }
 
 func remoteParams(params cypher.Params) map[string]any {

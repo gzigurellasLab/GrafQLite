@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sync"
 	"time"
 
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 )
 
 // systemDatabaseID is the ID Neo4j gives the system database. Without a cluster,
@@ -74,7 +76,59 @@ func (s *Server) receiveBookmarks(w *bufio.Writer, cs *connState, metadata any, 
 		return false
 	}
 	cs.bookmark = bookmark
+	cs.seen.clear()
 	return true
+}
+
+// seenByParts collects bookmarks for the client from the parts of a transaction
+// that used other graphs than that of the session, here or on other servers.
+// Parts can run at the same time.
+type seenByParts struct {
+	mu       sync.Mutex
+	bookmark bolt.Bookmark
+	graphs   map[*db.DB]bool
+}
+
+func (p *seenByParts) clear() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.bookmark, p.graphs = bolt.Bookmark{}, map[*db.DB]bool{}
+}
+
+func (p *seenByParts) add(bookmarks neo4j.Bookmarks) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, text := range bookmarks {
+		if bookmark, err := bolt.ParseBookmark(text); err == nil {
+			p.bookmark.Merge(bookmark)
+		}
+	}
+}
+
+// mergeInto adds what the client has seen to a bookmark.
+func (p *seenByParts) mergeInto(bookmark bolt.Bookmark) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	bookmark.Merge(p.bookmark)
+	for graph := range p.graphs {
+		bookmark.Merge(databaseBookmark(graph))
+	}
+}
+
+// useGraph waits until the copy of a graph on this server has what the client
+// has seen.
+func (cs *connState) useGraph(name string, database *db.DB) error {
+	for id := range databaseBookmark(database) {
+		if requested := cs.bookmark[id]; requested > 0 {
+			if err := awaitVersion(name, requested, database.Version); err != nil {
+				return err
+			}
+		}
+	}
+	cs.seen.mu.Lock()
+	defer cs.seen.mu.Unlock()
+	cs.seen.graphs[database] = true
+	return nil
 }
 
 // awaitCatalogs waits, in a cluster, until this server has the databases and
@@ -87,15 +141,16 @@ func (s *Server) awaitCatalogs(cs *connState) error {
 	return awaitVersion("system", requested, s.manager.CatalogVersion)
 }
 
-// checkBookmark refuses a transaction that the session database does not have.
+// checkBookmark refuses a transaction that the database of the query, or of the
+// session, does not have.
 // In a cluster, it waits for it first. On a single server, a transaction is
 // visible to every connection before a client can learn its bookmark, so
 // waiting would not help.
-func (s *Server) checkBookmark(cs *connState) error {
+func (s *Server) checkBookmark(cs *connState, query string, params cypher.Params) error {
 	if len(cs.bookmark) == 0 {
 		return nil
 	}
-	database, name, err := s.databaseForQuery(cs, "", nil)
+	database, name, err := s.databaseForQuery(cs, query, params)
 	if err != nil || database == nil {
 		return nil // reported when the database is used
 	}
@@ -141,6 +196,7 @@ func lateBookmark(database string, requested, latest int64) error {
 func (s *Server) addBookmark(cs *connState, metadata map[string]any, query string) {
 	bookmark := bolt.Bookmark{}
 	bookmark.Merge(cs.bookmark)
+	cs.seen.mergeInto(bookmark)
 	if cs.database == "system" || forSystem(query) {
 		version := int64(1)
 		if s.manager != nil && s.manager.InCluster() {

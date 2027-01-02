@@ -12,6 +12,7 @@ import (
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 )
 
 // Server-side routing: in a cluster, a server passes a transaction that it
@@ -371,11 +372,41 @@ func (r *relay) follow(cs *connState, tag byte, answer []byte) error {
 	return nil
 }
 
+// relayFor lets parts of the queries of a client run on other servers, such as
+// graphs of a composite database that this server has no copy of. It returns nil
+// if the client does not let the server pass transactions.
+func (s *Server) relayFor(cs *connState) *db.Relay {
+	if s.relays == nil || !cs.wantsRouting || s.manager == nil || !s.manager.InCluster() {
+		return nil
+	}
+	parameters := map[string]any{}
+	if cs.outsider != nil {
+		parameters["outsider"] = cs.outsider.text()
+	}
+	relay := &db.Relay{
+		Login:        neo4j.CustomAuth(relayScheme, cs.authPrincipal, cs.remoteBearerToken, "", parameters),
+		Impersonated: cs.impersonatedUser, TLS: s.relays.tls, ConnectTimeout: s.relays.timeout, Write: !cs.onlyReads,
+		Seen: cs.seen.add, Use: cs.useGraph,
+	}
+	if cs.relayed {
+		relay.Here = s.sessionDatabaseName(cs)
+	}
+	if len(cs.bookmark) > 0 {
+		relay.Bookmarks = neo4j.Bookmarks{cs.bookmark.String()}
+	}
+	return relay
+}
+
 // acceptRelay takes the client that another server names.
 func (s *Server) acceptRelay(cs *connState, auth map[string]any) error {
 	if scheme, _ := auth["scheme"].(string); scheme != relayScheme {
 		return errWrongCredentials
 	}
+	if more, ok := auth["parameters"].(map[string]any); ok {
+		auth = maps.Clone(auth) // from relayFor
+		maps.Copy(auth, more)
+	}
+	cs.wantsRouting = true // or the other server would not have asked
 	if client, _ := auth["client"].(string); client != "" {
 		cs.clientAddress = client
 	}

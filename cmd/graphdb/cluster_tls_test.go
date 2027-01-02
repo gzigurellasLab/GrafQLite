@@ -247,6 +247,18 @@ func TestEncryptedCluster(t *testing.T) {
 	for _, server := range servers {
 		server.run("neo4j", "neo4j", `MERGE (:Passed)`)
 	}
+	// Each server asks the others for the graphs of a composite database.
+	servers[0].run("neo4j", "system", `CREATE COMPOSITE DATABASE films WAIT`)
+	for _, name := range []string{"old", "new", "other"} {
+		servers[0].run("neo4j", "system", `CREATE DATABASE `+name+` TOPOLOGY 1 PRIMARY WAIT`)
+		servers[0].run("neo4j", "system", `CREATE ALIAS films.`+name+` FOR DATABASE `+name)
+		servers[0].run("neo4j", "films", `USE films.`+name+` CREATE (:Movie)`)
+	}
+	for _, server := range servers {
+		if got := server.run("neo4j", "films", `UNWIND graph.names() AS name CALL (name) { USE graph.byName(name) MATCH (m:Movie) RETURN count(m) AS n } RETURN sum(n)`); !slices.Equal(got, []any{int64(3)}) {
+			t.Errorf("%v movies in the composite database, want 3", got)
+		}
+	}
 	servers[0].waitFor("system", `SHOW DATABASE neo4j YIELD currentPrimariesCount RETURN DISTINCT currentPrimariesCount`, int64(3))
 	// A driver repeats a transaction if the leader dies during it.
 	leader := servers[0].run("bolt", "system", `SHOW DATABASE neo4j YIELD address, writer WHERE writer RETURN address`)[0]

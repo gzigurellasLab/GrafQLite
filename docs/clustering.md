@@ -62,6 +62,11 @@ others, and sends writes to the server that takes them. Any server also accepts
 any transaction, and passes it on if it has to. `dbms.routing.enabled=false`
 switches that off.
 
+Parts of a query can run on other servers too. A composite database is on every
+server, and each server asks the others for the graphs that it has no copy of.
+The same holds for `USE` in a transaction. Like all transactions, this needs a
+client that connects with `neo4j://`.
+
 After a write, a client sees its change on every server if it uses bookmarks, as
 drivers do within a session. The server waits for the change, at most for
 `db.transaction.bookmark_ready_timeout`.

@@ -172,6 +172,18 @@ func TestServersPassProceduresForTheCatalogs(t *testing.T) {
 	}
 }
 
+// adminPassword returns the password of neo4j: the users of the first leader are
+// those of all servers.
+func (s *testServers) adminPassword() string {
+	for i := range s.nodes {
+		if one := "password" + string(rune('0'+i)); s.run(0, "neo4j", one, "system", `SHOW CURRENT USER`) == nil {
+			return one
+		}
+	}
+	s.t.Fatal("no administrator")
+	return ""
+}
+
 // A passed transaction has the privileges of the client, and ends with it.
 func TestPassedTransactionsBelongToTheClient(t *testing.T) {
 	serverSideRouting(t)
@@ -180,13 +192,7 @@ func TestPassedTransactionsBelongToTheClient(t *testing.T) {
 	s.startAll()
 	s.expect("neo4j", 3, countNodes, "[[0]]")
 	s.leaderOf(3)
-	password := ""
-	for i := range s.nodes { // the users of the first leader are those of all
-		one := "password" + string(rune('0'+i))
-		if s.run(0, "neo4j", one, "system", `SHOW CURRENT USER`) == nil {
-			password = one
-		}
-	}
+	password := s.adminPassword()
 	admin := s.routed(0, "neo4j", password, "system")
 	values(t, admin, `CREATE USER jane SET PASSWORD 'password-of-jane' CHANGE NOT REQUIRED`, nil)
 	values(t, admin, `GRANT ROLE editor TO jane`, nil)

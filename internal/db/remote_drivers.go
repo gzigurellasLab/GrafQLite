@@ -39,7 +39,7 @@ func (d *remoteDrivers) take(alias remoteAlias, bearerToken string) (neo4j.Drive
 	defer d.mu.Unlock()
 	one := d.open[key]
 	if one == nil {
-		driver, err := neo4j.NewDriver(alias.URI, auth, remoteDriverConfig(alias.Driver))
+		driver, err := neo4j.NewDriver(alias.URI, auth, remoteDriverConfig(alias.Driver), alias.relay.configure)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -102,7 +102,11 @@ func (d *remoteDrivers) close() {
 
 // remoteDriverKey is different for aliases that cannot share a connection.
 func remoteDriverKey(alias remoteAlias, bearerToken string) [sha256.Size]byte {
-	text, _ := json.Marshal([]any{alias.URI, alias.Username, string(alias.Password), bearerToken, alias.Driver})
+	identity := []any{alias.URI, alias.Username, string(alias.Password), bearerToken, alias.Driver}
+	if alias.relay != nil {
+		identity = append(identity, alias.relay.Login.Tokens)
+	}
+	text, _ := json.Marshal(identity)
 	defer clear(text)
 	return sha256.Sum256(text)
 }
@@ -119,7 +123,7 @@ func (alias remoteAlias) connect(bearerToken string) (neo4j.Driver, func(), erro
 	}
 	auth := remoteAliasAuth(alias, bearerToken)
 	clear(alias.Password)
-	driver, err := neo4j.NewDriver(alias.URI, auth, remoteDriverConfig(alias.Driver))
+	driver, err := neo4j.NewDriver(alias.URI, auth, remoteDriverConfig(alias.Driver), alias.relay.configure)
 	if err != nil {
 		return nil, nil, err
 	}
