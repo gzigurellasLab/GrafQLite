@@ -13,8 +13,8 @@
 //	gql inspect-backup <archive|directory> show what archives contain
 //	gql aggregate-backup --from-path <archive|directory> [<database>] make one archive of a chain
 //	gql copy <source> <copy.gqlite|copy.gqlb> copy a part of a database
-//	gql import full <file.gqlite> --nodes=... make a database from CSV files
-//	gql import incremental <file.gqlite> --nodes=... change a database with CSV files
+//	gql import full <file.gqlite> --nodes=... make a database from CSV or Parquet files
+//	gql import incremental <file.gqlite> --nodes=... change a database with CSV or Parquet files
 //	gql mcp   <file.db>              serve the MCP protocol over stdio
 //	gql serve-root <directory>       serve a named-database catalog over Bolt
 package main
@@ -174,7 +174,8 @@ const usageText = `usage:
 	gql import full <file.gqlite> [--nodes [LABEL[:LABEL]...=]FILE[,FILE]...]...
 	                [--relationships [TYPE=]FILE[,FILE]...]...
 	                [--delimiter CHAR] [--array-delimiter CHAR] [--vector-delimiter CHAR]
-	                [--quote CHAR] [--id-type string|integer|actual] [--input-encoding NAME] [--trim-strings]
+	                [--quote CHAR] [--id-type string|integer|actual] [--input-encoding NAME] [--input-type csv|parquet]
+	                [--trim-strings]
 	                [--ignore-empty-strings] [--ignore-extra-columns] [--legacy-style-quoting]
 	                [--multiline-fields true|false|FILE[,FILE]...] [--auto-skip-subsequent-headers] [--overwrite-destination]
 	                [--skip-duplicate-nodes] [--skip-bad-relationships] [--bad-tolerance N]
@@ -183,7 +184,7 @@ const usageText = `usage:
 	                [--additional-config FILE] [--expand-commands] [@ARGUMENTS-FILE]
 	gql import incremental <file.gqlite> [options of import full] [--update-all-matching-relationships] [--force]
 	                [--stage all|prepare|build|merge]
-	                         change a database with CSV files
+	                         change a database with CSV or Parquet files
 	gql mcp   <file.db>
 	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)
 	gql serve <file.db> [--listen ADDR] [--port N | -p N] [--user USER --password PASS]

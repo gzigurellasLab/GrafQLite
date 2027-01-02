@@ -76,14 +76,6 @@ func importFlags(mode string, o *bulkimport.Options, settings *serveOptions) *fl
 			return err
 		}
 	}
-	only := func(accepted string) func(string) error {
-		return func(text string) error {
-			if !strings.EqualFold(text, accepted) {
-				return fmt.Errorf("gql reads only %s", accepted)
-			}
-			return nil
-		}
-	}
 	flags.Func("nodes", "", sources(&o.Nodes))
 	flags.Func("relationships", "", sources(&o.Relationships))
 	flags.Func("delimiter", "", character(&o.Delimiter))
@@ -118,7 +110,13 @@ func importFlags(mode string, o *bulkimport.Options, settings *serveOptions) *fl
 	flags.BoolVar(&o.SkipReport, "skip-bad-entries-logging", false, "")
 	flags.StringVar(&o.Schema, "schema", "", "")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "")
-	flags.Func("input-type", "", only("csv"))
+	flags.Func("input-type", "", func(text string) error {
+		o.Parquet = strings.EqualFold(text, "parquet")
+		if !o.Parquet && !strings.EqualFold(text, "csv") {
+			return errors.New("the type is csv or parquet")
+		}
+		return nil
+	})
 	flags.Func("input-encoding", "", o.SetEncoding)
 	flags.StringVar(&settings.configFile, "additional-config", "", "")
 	flags.BoolVar(&settings.expandCommands, "expand-commands", false, "")

@@ -1,4 +1,4 @@
-// Package bulkimport makes a database from CSV files, as the command
+// Package bulkimport makes a database from CSV or Parquet files, as the command
 // neo4j-admin database import does.
 package bulkimport
 
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -33,6 +34,7 @@ type Options struct {
 
 	Delimiter, ArrayDelimiter, VectorDelimiter, Quote rune
 
+	Parquet              bool     // files, and not CSV files
 	IDType               string   // string, integer, or actual
 	LegacyQuoting        bool     // \" and \\ inside quotes stand for " and \
 	MultilineFields      bool     // in all files
@@ -232,11 +234,19 @@ type record struct {
 
 // field returns the text of a column, if it has one.
 func (r record) field(i int) (string, bool) {
-	if i >= len(r.fields) {
+	value := r.value(i)
+	if value == nil {
 		return "", false
 	}
-	text, present := r.fields[i].(string)
-	return text, present
+	return textOf(value), true
+}
+
+// value returns the value of a column. It is a text or nil in a CSV file.
+func (r record) value(i int) any {
+	if i >= len(r.fields) {
+		return nil
+	}
+	return r.fields[i]
 }
 
 func (i *importer) read(source Source, nodes bool, add func(record) error) error {
@@ -249,6 +259,9 @@ func (i *importer) read(source Source, nodes bool, add func(record) error) error
 	multiline, err := i.expand(i.MultilineFiles)
 	if err != nil {
 		return err
+	}
+	if i.Parquet {
+		return i.readParquet(source, files, nodes, add)
 	}
 	for _, path := range files {
 		file, err := open(path)
@@ -264,13 +277,7 @@ func (i *importer) read(source Source, nodes bool, add func(record) error) error
 			switch {
 			case columns == nil:
 				header = fields
-				if columns, err = i.parseHeader(path, fields, nodes); err == nil {
-					err = i.checkGroups(path, columns)
-				}
-				if err == nil && i.changes && nodes {
-					err = i.identify(path, columns)
-				}
-				if err == nil && i.onlyHeaders {
+				if columns, err = i.begin(path, fields, nodes); err == nil && i.onlyHeaders {
 					return file.Close()
 				}
 				continue
@@ -293,6 +300,18 @@ func (i *importer) read(source Source, nodes bool, add func(record) error) error
 		}
 	}
 	return nil
+}
+
+// begin reads the header of a source.
+func (i *importer) begin(path string, header []any, nodes bool) ([]column, error) {
+	columns, err := i.parseHeader(path, header, nodes)
+	if err == nil {
+		err = i.checkGroups(path, columns)
+	}
+	if err == nil && i.changes && nodes {
+		err = i.identify(path, columns)
+	}
+	return columns, err
 }
 
 // checkGroups remembers the groups of nodes, and finds those of relationships
@@ -377,7 +396,12 @@ func (i *importer) addNode(r record) error {
 func (i *importer) list(r record, kind columnKind) []string {
 	var names []string
 	for n, c := range r.columns {
-		if text, present := r.field(n); present && c.kind == kind {
+		if c.kind != kind {
+			continue
+		}
+		if list, isList := r.value(n).([]any); isList {
+			names = append(names, textsOf(list)...)
+		} else if text, present := r.field(n); present {
 			names = append(names, strings.Split(text, string(i.ArrayDelimiter))...)
 		}
 	}
@@ -480,18 +504,62 @@ func (i *importer) id(r record, kind columnKind) (nodeID, bool, error) {
 func (i *importer) properties(r record) (_ graph.Properties, count int64, _ error) {
 	properties := graph.Properties{}
 	for n, c := range r.columns {
-		text, present := r.field(n)
-		if c.value == nil || !present || text == "" && !c.isText {
+		if c.value == nil {
 			continue
 		}
-		value, err := c.value(text)
-		if err != nil {
-			return nil, 0, fmt.Errorf("%s: %s", c.text, strings.TrimPrefix(err.Error(), "cypher: "))
+		all, isMap := r.value(n).(entries)
+		if !isMap {
+			all = entries{{c.name, r.value(n)}}
 		}
-		if value != nil {
-			properties[c.name] = value
-			count++
+		for _, entry := range all {
+			value, err := c.convert(entry.value)
+			if err != nil {
+				return nil, 0, fmt.Errorf("%s: %s", c.text, strings.TrimPrefix(err.Error(), "cypher: "))
+			}
+			if value != nil {
+				properties[entry.name] = value
+			}
 		}
 	}
-	return properties, count, nil
+	return properties, int64(len(properties)), nil
+}
+
+// convert returns what a property gets for a value of a file, which can be nil.
+func (c column) convert(value any) (any, error) {
+	switch given := value.(type) {
+	case nil:
+		return nil, nil
+	case string:
+		if given == "" && !c.isText {
+			return nil, nil
+		}
+		return c.value(given)
+	case []any:
+		switch {
+		case c.untyped:
+			return given, nil
+		case c.list != nil:
+			return c.list(textsOf(given))
+		}
+		out := make([]any, len(given))
+		for i, element := range given {
+			var err error
+			if out[i], err = c.convert(element); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	case float64:
+		if c.isInteger && given >= math.MinInt64 && given < 1<<63 {
+			return int64(given), nil
+		}
+	case int64:
+		if c.isDate {
+			return dateOfDays(given), nil
+		}
+	}
+	if c.untyped {
+		return value, nil
+	}
+	return c.value(textOf(value))
 }

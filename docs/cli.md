@@ -147,6 +147,7 @@ A field without text gives no property, and `""` gives an empty text.
 | `--vector-delimiter CHAR` | the character between the coordinates of a vector, `;` unless given |
 | `--quote CHAR` | the character around a field, `"` unless given |
 | `--input-encoding NAME` | the character set of the files with data, such as `ISO-8859-1`, `windows-1252`, or `UTF-16`; `UTF-8` unless given |
+| `--input-type TYPE` | `csv` or [`parquet`](#parquet-files); `csv` unless given |
 | `--id-type TYPE` | `string`, `integer`, or `actual`, which makes the ids the internal numbers of the nodes; `string` unless given |
 | `--path-pattern-style STYLE` | the kind of patterns for files, see below |
 | `--trim-strings` | remove spaces around fields |
@@ -192,6 +193,48 @@ files, and the format of the database have no effect.
 Any other mistake in a file ends the import, and the error has the line. The
 database is there only once all of it is written. The import needs memory for
 the whole database.
+
+### Parquet files
+
+With `--input-type=parquet`, the files with data are Parquet files. The names of their
+columns are the header, such as `movieId:ID`, `title`, and `:LABEL`.
+
+```sh
+gql import full ./films.gqlite --input-type=parquet --nodes=Movie=movies-header.csv,movies.parquet
+```
+
+If the names are others, the first file is a CSV file with a header. Its first line
+has the columns as above, and the second one their names in the Parquet files:
+
+```text
+movieId:ID,title,year,:LABEL
+id,movie_title,release_year,label
+```
+
+Without the second line, the header is for the columns in their order. Columns that
+the header does not have are left out.
+
+A column without a type in the header gets the type that the file has for it:
+
+| Parquet | Property |
+| --- | --- |
+| `BOOLEAN` | `BOOLEAN` |
+| `INT32`, `INT64`, and integers of other sizes | `INTEGER` |
+| `FLOAT`, `DOUBLE` | `FLOAT` |
+| `STRING`, `ENUM`, `JSON`, `UUID`, `DECIMAL` | `STRING` |
+| other bytes | a `STRING` such as `0x61FF` |
+| `DATE` | `DATE` |
+| `TIME`, `TIMESTAMP` | `ZONED TIME` and `ZONED DATETIME` if the file has them in UTC, or else `LOCAL TIME` and `LOCAL DATETIME` |
+| `INTERVAL` | `DURATION` |
+| `LIST` | a list |
+| `MAP`, or a group of columns | a property for each entry, such as `address.city` |
+
+The ids of nodes keep their type too. The names of the properties of a `MAP` begin
+with the name of the column in the Parquet file, also if the header has another one.
+
+With a type, such as `year:string`, the value is converted. A null or an empty text
+gives no property, and an empty list is an empty list. Parquet files have their own compression, and
+can be in cloud storage.
 
 ### Indexes and constraints of an import
 

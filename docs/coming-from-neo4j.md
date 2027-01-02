@@ -36,7 +36,7 @@ cypher-shell -a bolt://localhost:7687 -u neo4j -p secret-password -f export.cyph
 `--import-dir`, or from HTTP, FTP and [cloud
 storage](serving.md#files-in-cloud-storage).
 
-`gql import full` is the way for much data. It reads the same CSV files as
+`gql import full` is the way for much data. It reads the same CSV and Parquet files as
 `neo4j-admin database import full`, see [Importing CSV
 files](cli.md#importing-csv-files). `gql import incremental` adds, changes, and
 deletes data in a database that exists.

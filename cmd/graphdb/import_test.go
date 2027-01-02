@@ -95,7 +95,7 @@ func TestImportOptions(t *testing.T) {
 	}
 	for argument, want := range map[string]string{
 		"--delimiter=ab": `"ab" is not a character`, "--delimiter=": `"" is not a character`, "--quote=U+ZZZZ": "is not a character",
-		"--input-type=parquet": "only csv", "--input-encoding=latin99": "is not a character set", "--nodes=A=": "has no files", "--multiline-fields-format=v3": "v1 or v2",
+		"--input-type=orc": "the type is csv or parquet", "--input-encoding=latin99": "is not a character set", "--nodes=A=": "has no files", "--multiline-fields-format=v3": "v1 or v2",
 		"--additional-config=/no/such/file": "no such file", "y.gqlite": "needs one file",
 	} {
 		if _, _, err := importOptions("full", []string{"x.gqlite", argument}); err == nil || !strings.Contains(err.Error(), want) {
