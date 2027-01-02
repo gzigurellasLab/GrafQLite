@@ -1458,6 +1458,9 @@ func prepareRemoteSubquery(source string, params cypher.Params, input map[string
 			remoteInput[key] = value
 		}
 		for i, key := range keys {
+			if err := checkSendable(key, input[key]); err != nil {
+				return "", nil, err
+			}
 			param := fmt.Sprintf("_gql_federated_scope_%d", i)
 			for {
 				if _, exists := remoteInput[param]; !exists {

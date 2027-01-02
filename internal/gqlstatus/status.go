@@ -14,7 +14,12 @@ type Status struct {
 	Cause   *Status
 	// Position is where in the query the error is, if that is known.
 	Position map[string]any
+	// Received is set if another server described the error.
+	Received *Received
 }
+
+// Received is how another server described an error.
+type Received struct{ Description, Classification string }
 
 type condition struct{ name, detail, message string }
 
@@ -333,6 +338,9 @@ func (s *Status) Because(code string, args ...any) *Status {
 }
 
 func (s *Status) Description() string {
+	if s.Received != nil {
+		return s.Received.Description
+	}
 	known := conditions[s.Code]
 	text := "error: " + known.name
 	if known.detail != "" {
@@ -346,6 +354,9 @@ func (s *Status) Description() string {
 
 // Classification is empty for errors of code that the server does not know.
 func (s *Status) Classification() string {
+	if s.Received != nil {
+		return s.Received.Classification
+	}
 	switch s.Code {
 	case "50N10", "50N11", "51N68", "52N38":
 		return "DATABASE_ERROR"
