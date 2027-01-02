@@ -152,7 +152,7 @@ const usageText = `usage:
 	gql stats <file.db|file.gqlite>
 	gql check <file.db|file.gqlite>
 	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb>
-	gql backup --from <bolt://server:port>[,<bolt://server:port>...] --to-path <directory> [--temp-path <directory>] [--user USER --password PASS] [--type FULL|DIFF|AUTO] [--include-metadata none|all|users|roles] [--compress | --compress=false] [--prefer-diff-as-parent] [--skip-empty-diffs] [--skip-backup-chain-validation] [<database>...]
+	gql backup --from <bolt://server:port>[,<bolt://server:port>...] --to-path <directory> [--temp-path <directory>] [--user USER --password PASS] [--type FULL|DIFF|AUTO] [--include-metadata none|all|users|roles] [--keep-failed] [--compress | --compress=false] [--prefer-diff-as-parent] [--skip-empty-diffs] [--skip-backup-chain-validation] [<database>...]
 	gql restore <archive|directory|backup.gqlite> <file.db|file.gqlite> [--source-database NAME]
 	            [--restore-until TIME|TRANSACTION] [--overwrite-destination]
 	gql restore --from-path PATH[,PATH...] --to-path-data DIRECTORY

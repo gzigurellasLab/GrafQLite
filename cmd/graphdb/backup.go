@@ -29,8 +29,8 @@ type serverBackup struct {
 	kind           string   // FULL, DIFF, or AUTO
 	databases      []string // names, or patterns such as film*
 
-	compress, preferDiff, skipEmpty, skipValidation bool
-	metadata                                        backupMetadata
+	compress, preferDiff, skipEmpty, skipValidation, keepFailed bool
+	metadata                                                    backupMetadata
 }
 
 func parseServerBackup(args []string) (*serverBackup, error) {
@@ -55,7 +55,21 @@ func parseServerBackup(args []string) (*serverBackup, error) {
 	flags.BoolVar(&b.preferDiff, "prefer-diff-as-parent", false, "")
 	flags.BoolVar(&b.skipEmpty, "skip-empty-diffs", false, "")
 	flags.BoolVar(&b.skipValidation, "skip-backup-chain-validation", false, "")
+	flags.BoolVar(&b.keepFailed, "keep-failed", false, "")
 	flags.Func("include-metadata", "", b.metadata.set)
+	flags.Func("split-archive-part-size", "", func(text string) error {
+		if text != "0" {
+			return errors.New("gql does not split archives")
+		}
+		return nil
+	})
+	// These say how Neo4j shall do its work.
+	for _, name := range []string{"verbose", "expand-commands", "parallel-download", "parallel-recovery", "remote-address-resolution", "skip-recovery"} {
+		flags.Bool(name, false, "")
+	}
+	for _, name := range []string{"pagecache", "additional-config"} {
+		flags.String(name, "", "")
+	}
 	var err error
 	if b.databases, err = parseMixed(flags, args); err != nil {
 		return nil, err
@@ -158,7 +172,7 @@ func (b *serverBackup) findDatabases(ctx context.Context, servers []neo4j.Driver
 
 // write writes one archive. It has its name only once it is complete and
 // checked. The result is empty if there is nothing to write.
-func (b *serverBackup) write(ctx context.Context, servers []neo4j.DriverWithContext, name string) (string, error) {
+func (b *serverBackup) write(ctx context.Context, servers []neo4j.DriverWithContext, name string) (archive string, err error) {
 	parent, err := b.findParent(ctx, name)
 	if err != nil {
 		return "", err
@@ -167,7 +181,13 @@ func (b *serverBackup) write(ctx context.Context, servers []neo4j.DriverWithCont
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(workplace) //nolint:errcheck
+	defer func() {
+		if err != nil && b.keepFailed {
+			err = fmt.Errorf("%w (its files are in %s)", err, workplace)
+			return
+		}
+		_ = os.RemoveAll(workplace)
+	}()
 	part := filepath.Join(workplace, "archive")
 	if err = b.receive(ctx, servers, name, parent, part); err != nil && parent != nil && b.kind == "AUTO" &&
 		strings.Contains(err.Error(), storage.ErrNoLog.Error()) {
