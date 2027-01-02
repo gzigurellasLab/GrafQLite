@@ -269,10 +269,20 @@ type showExecutor = func(string, cypher.Params, []map[string]any, []string) (*cy
 // showYield runs the text after YIELD in a SHOW command as a query on the
 // rows of its table. Without an executor it has no graph to read or change.
 func showYield(text string, source *cypher.Result, execute showExecutor, mode string, queryParams ...cypher.Params) (*cypher.Result, error) {
-	queryText, columns, err := cypher.ShowYieldQuery(text, source.Columns)
+	return showYieldOf(cypher.ShowSource{Columns: source.Columns}, text, source, execute, mode, queryParams...)
+}
+
+func showYieldOf(table cypher.ShowSource, text string, source *cypher.Result, execute showExecutor, mode string, queryParams ...cypher.Params) (*cypher.Result, error) {
+	params := cypher.Params(nil)
+	if len(queryParams) != 0 {
+		params = queryParams[0]
+	}
+	table.Version, _ = params[cypher.CypherVersionParam].(string)
+	view, err := table.View(text)
 	if err != nil {
 		return nil, err
 	}
+	queryText, columns := view.Query, view.Columns
 	if mode != "" {
 		queryText = mode + " " + queryText
 	}
@@ -292,12 +302,9 @@ func showYield(text string, source *cypher.Result, execute showExecutor, mode st
 			}
 		}
 	}
-	params := cypher.Params(nil)
-	if len(queryParams) != 0 {
-		params = queryParams[0]
-	}
 	if execute != nil {
-		return execute(queryText, params, input, columns)
+		result, err := execute(queryText, params, input, columns)
+		return result, view.Locate(err)
 	}
 	query, err := cypher.Parse(queryText)
 	if err != nil {
@@ -320,7 +327,8 @@ func showYield(text string, source *cypher.Result, execute showExecutor, mode st
 			return nil, fmt.Errorf("cypher: clause %T is not supported after SHOW YIELD", clause)
 		}
 	}
-	return cypher.ExecParamsFromRowsWithInitialVariables(graph.New(), query, params, input, columns)
+	result, err := cypher.ExecParamsFromRowsWithInitialVariables(graph.New(), query, params, input, columns)
+	return result, view.Locate(err)
 }
 
 // ShowAdminPipeline applies the same projection/filter/order semantics used
@@ -352,7 +360,10 @@ func ShowAdminPipelineWithExecutor(src, prefix string, source *cypher.Result, ex
 	if len(text) < len(prefix) || !strings.EqualFold(text[:len(prefix)], prefix) {
 		return nil, false, nil
 	}
-	result, err := showYield(text[len(prefix):], source, execute, "", queryParams...)
+	table := cypher.ShowSource{Columns: source.Columns, Administration: !slices.ContainsFunc([]string{"DATABASES", "SETTINGS", "TRANSACTIONS", "CURRENT USER"}, func(kind string) bool {
+		return prefix == "SHOW "+kind+" YIELD "
+	})}
+	result, err := showYieldOf(table, text[len(prefix):], source, execute, "", queryParams...)
 	return result, true, err
 }
 

@@ -244,5 +244,9 @@ func duplicateColumnError(s *semScope, first, secondName sourceOffset) error {
 	if s.isCypher25() {
 		first = secondName
 	}
-	return errorAt(first, "42N38", nil, "Multiple result columns with the same name are not supported")
+	return sameColumnNames(first)
+}
+
+func sameColumnNames(at sourceOffset) error {
+	return errorAt(at, "42N38", nil, "Multiple result columns with the same name are not supported")
 }

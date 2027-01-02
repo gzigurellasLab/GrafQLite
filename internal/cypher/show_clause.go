@@ -407,12 +407,16 @@ func checkShowClause(show CallClause, version string) error {
 	columns := showColumns(show.Proc, version)
 	for _, item := range show.Yields {
 		if !slices.Contains(columns, item.Col) {
-			sorted := slices.Sorted(slices.Values(columns))
-			return errorAt(item.at, "22N04", []any{item.Col, "column name", strings.Replace(listOfColumns(sorted, "'"), " and ", " or ", 1)},
-				"Trying to YIELD non-existing column: `"+item.Col+"`")
+			return unknownShowColumn(item.at, item.Col, columns)
 		}
 	}
 	return nil
+}
+
+func unknownShowColumn(at sourceOffset, name string, columns []string) error {
+	sorted := slices.Sorted(slices.Values(columns))
+	return errorAt(at, "22N04", []any{name, "column name", strings.Replace(listOfColumns(sorted, "'"), " and ", " or ", 1)},
+		"Trying to YIELD non-existing column: `"+name+"`")
 }
 
 func unnamedColumns(show CallClause) error {

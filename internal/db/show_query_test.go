@@ -47,9 +47,9 @@ func TestShowCommandsAreQueriesOnTheirTable(t *testing.T) {
 		}
 	}
 	for command, want := range map[string]string{
-		"YIELD x":                               "cypher: trying to YIELD non-existing column: `x`",
-		"YIELD NAME":                            "cypher: trying to YIELD non-existing column: `NAME`",
-		"YIELD name, category AS name":          "cypher: variable `name` already declared",
+		"YIELD x":                               "cypher: Trying to YIELD non-existing column: `x`",
+		"YIELD NAME":                            "cypher: Trying to YIELD non-existing column: `NAME`",
+		"YIELD name, category AS name":          "cypher: Multiple result columns with the same name are not supported",
 		"YIELD name WHERE category = 'Numeric'": "",
 		"YIELD name ORDER BY category":          "",
 		"YIELD name AS n RETURN name":           "",
