@@ -17,6 +17,7 @@ const (
 	ForwardedHostsSetting   = "server.http.x_forward.allow_hosts"
 	ForwardedProxiesSetting = "server.http.x_forward.allow_proxies"
 	ForwardedPrivateSetting = "server.http.x_forward.private_ips_enabled"
+	httpLogSetting          = "dbms.logs.http.enabled"
 	olderAPIIdleSetting     = "server.http.transaction_idle_timeout"
 	queryAPIIdleSetting     = "server.queryapi.transaction_idle_timeout"
 
@@ -50,6 +51,13 @@ var httpSettings = []setting{
 		description: "The IP addresses of the proxies that can send these headers. Without a value, all."},
 	{name: ForwardedPrivateSetting, value: "false", valid: aBoolean, used: true,
 		description: "Whether X-Forwarded-Host can name a private address."},
+	{name: httpLogSetting, value: "false", valid: aBoolean, used: true,
+		description: "Whether the server writes each HTTP request to http.log. Needs " + logDirectorySetting + "."},
+}
+
+// LogsRequests says whether http.log is wanted.
+func LogsRequests() bool {
+	return strings.EqualFold(settingNamed(httpLogSetting).current(), "true")
 }
 
 func setOf(values ...string) validValues {

@@ -93,7 +93,6 @@ dbms.cypher.statistics_divergence_threshold
 dbms.db.timezone
 dbms.fleet_manager.enabled
 dbms.integrations.cloud_storage.gs.project_id
-dbms.logs.http.enabled
 dbms.memory.pagecache.prefetch_enabled
 dbms.memory.tracking.enable
 dbms.netty.ssl.provider

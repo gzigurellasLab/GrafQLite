@@ -49,6 +49,7 @@ func (o *serveOptions) serveHTTP(srv *boltserver.Server, bolt net.Addr, clustere
 		}
 		handler = webserver.RefuseOtherSites("a server without users", handler, origins, queryapi.Forbid)
 	}
+	handler = srv.LogRequests(handler)
 	var servers []*http.Server
 	_, asked := cypher.SettingAtStartup(cypher.HTTPSetting)
 	// Who encrypts Bolt with the options may not expect passwords in the clear

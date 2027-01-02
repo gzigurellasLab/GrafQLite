@@ -24,7 +24,8 @@ type serverLog struct {
 type queryLog struct{ *serverLog }
 
 // OpenLogs makes the server write the file query.log in a directory, which need
-// not exist, and also security.log if it has users. Call it before Serve.
+// not exist, also security.log if it has users, and http.log if the settings ask
+// for it. Call it before Serve.
 func (s *Server) OpenLogs(directory string) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return fmt.Errorf("directory for logs: %w", err)
@@ -39,6 +40,11 @@ func (s *Server) OpenLogs(directory string) error {
 			return err
 		}
 		s.securityLog = &securityLog{security}
+	}
+	if cypher.LogsRequests() {
+		if s.httpLog, err = openLog(directory, "http.log"); err != nil {
+			return err
+		}
 	}
 	s.queryLog = &queryLog{queries}
 	return nil
