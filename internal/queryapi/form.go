@@ -12,28 +12,37 @@ import (
 type form struct {
 	contentType string
 	value       appendValue
-	read        readParameter
+	read        readParameter // nil if no request has it
+	layout      layout
 }
 
 // forms has the types of content, the preferred one first. The versions of JSON
 // with types differ in the types that they know.
 var forms = []form{
-	{jsonType, plain, plainParameter},
+	{jsonType, plain, plainParameter, oneObject},
 	typedForm(typedType, 0),
 	typedForm(typedType+".v1.0", 0),
 	typedForm(typedType+".v1.1", 1),
 	typedForm(typedType+".v1.2", 2),
+	{"application/jsonl", plain, nil, eventLines},
+	typedLines(typedType+".v1.0", 0),
+	typedLines(typedType+".v1.1", 1),
+	typedLines(typedType+".v1.2", 2),
 }
 
 func typedForm(contentType string, version int) form {
-	return form{contentType, typedValues(version).append, typedValues(version).read}
+	return form{contentType, typedValues(version).append, typedValues(version).read, oneObject}
+}
+
+func typedLines(contentType string, version int) form {
+	return form{contentType + "+jsonl", typedValues(version).append, nil, eventLines}
 }
 
 // formOf returns the form of a request with a Content-Type header.
 func formOf(header string) (sent form, ok bool) {
 	name, _, err := mime.ParseMediaType(header)
 	index := slices.IndexFunc(forms, func(form form) bool { return form.contentType == name })
-	if err != nil || index < 0 {
+	if err != nil || index < 0 || forms[index].read == nil {
 		return form{}, false
 	}
 	return forms[index], true

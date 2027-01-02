@@ -4,7 +4,6 @@
 package queryapi
 
 import (
-	"bufio"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -124,7 +123,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) *session {
 	header := r.Header.Get("Authorization")
 	login, ok := loginOf(header)
 	if !ok {
-		writeFailure(w, http.StatusBadRequest, jsonType, &failure{invalidFormat, "Invalid authentication header."})
+		writeFailure(w, http.StatusBadRequest, forms[0], &failure{invalidFormat, "Invalid authentication header."})
 		return nil
 	}
 	server, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
@@ -136,11 +135,11 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) *session {
 	}
 	refused := &failure{unauthorized, "No authentication header supplied."}
 	if header != "" && !errors.As(err, &refused) {
-		writeError(w, jsonType, err)
+		writeError(w, forms[0], err)
 		return nil
 	}
 	w.Header().Set("WWW-Authenticate", `Basic realm="Neo4j", Bearer realm="Neo4j"`)
-	writeFailure(w, http.StatusUnauthorized, jsonType, refused)
+	writeFailure(w, http.StatusUnauthorized, forms[0], refused)
 	return nil
 }
 
@@ -179,100 +178,13 @@ func (a *api) query(w http.ResponseWriter, r request) {
 		err = errNoStatement
 	}
 	if err != nil {
-		writeError(w, r.wanted.contentType, err)
+		writeError(w, r.wanted, err)
 		return
 	}
 	work.options["db"] = r.PathValue("database")
 	r.answer(w, r.session, work, func(summary map[string]any, err error) ([]byte, error) {
 		return appendBookmark(nil, textOf(summary["bookmark"])), err
 	})
-}
-
-// ending is called with the summary of a statement or its error, before the
-// client gets the end of the answer. It returns the last fields of the answer.
-type ending func(summary map[string]any, err error) ([]byte, error)
-
-// answer runs a statement.
-func (r request) answer(w http.ResponseWriter, s *session, work work, end ending) {
-	fields, err := s.run(work.text, work.parameters, work.options)
-	if err != nil {
-		_, _ = end(nil, err)
-		writeError(w, r.wanted.contentType, err)
-		return
-	}
-	w.Header().Set("Content-Type", r.wanted.contentType)
-	w.WriteHeader(http.StatusAccepted)
-	out := bufio.NewWriterSize(w, 32*1024)
-	writeResult(out, s, fields, work, r.wanted.value, end)
-	_ = out.Flush()
-}
-
-// writeResult writes the rows as they come and then what the server says about
-// them. An error can come after some rows.
-func writeResult(out *bufio.Writer, s *session, fields []any, work work, value appendValue, end ending) {
-	text, _ := appendList([]byte(`{"data":{"fields":`), fields, plain)
-	text = append(text, `,"values":[`...)
-	for first := true; ; first = false {
-		row, summary, err := s.next()
-		if err == nil && summary == nil {
-			if !first {
-				text = append(text, ',')
-			}
-			text, err = appendRow(text, row, value)
-		}
-		if err != nil || summary != nil {
-			last, err := end(summary, err)
-			if err != nil {
-				text = appendErrors(append(text, `]},"errors":`...), err)
-			} else {
-				text, err = appendSummary(append(text, `]}`...), summary, work, value)
-				if err != nil {
-					text = appendErrors(append(text, `,"errors":`...), err)
-				}
-				text = append(text, last...)
-			}
-			_, _ = out.Write(append(text, '}'))
-			return
-		}
-		if _, err := out.Write(text); err != nil {
-			_, _ = end(nil, err) // the client is gone
-			return
-		}
-		text = text[:0]
-	}
-}
-
-// appendRow adds the values before the first one that has no form.
-func appendRow(text []byte, row []any, value appendValue) ([]byte, error) {
-	text = append(text, '[')
-	for i, column := range row {
-		end := len(text)
-		if i > 0 {
-			text = append(text, ',')
-		}
-		var err error
-		if text, err = value(text, column); err != nil {
-			return append(text[:end], ']'), err
-		}
-	}
-	return append(text, ']'), nil
-}
-
-func appendBookmark(text []byte, bookmark string) []byte {
-	if bookmark == "" {
-		return text
-	}
-	text = append(text, `,"bookmarks":[`...)
-	return append(appendText(text, bookmark), ']')
-}
-
-func appendErrors(text []byte, err error) []byte {
-	described := &failure{"Neo.DatabaseError.General.UnknownError", "The server cannot answer this request."}
-	errors.As(err, &described)
-	text = append(text, `[{"code":`...)
-	text = appendText(text, described.code)
-	text = append(text, `,"message":`...)
-	return append(appendText(text, described.message), `}]`...)
 }
 
 // httpError is an error with a status of its own.
@@ -287,11 +199,11 @@ var errUnsupportedType = &httpError{http.StatusUnsupportedMediaType, failure{inv
 
 // refuse answers with an error that HTTP has a name for.
 func refuse(w http.ResponseWriter, status int) {
-	writeFailure(w, status, jsonType, &failure{invalidRequest, http.StatusText(status)})
+	writeFailure(w, status, forms[0], &failure{invalidRequest, http.StatusText(status)})
 }
 
 // writeError answers a statement that does not run.
-func writeError(w http.ResponseWriter, contentType string, err error) {
+func writeError(w http.ResponseWriter, form form, err error) {
 	status := http.StatusBadRequest
 	var refused *failure
 	var special *httpError
@@ -303,11 +215,11 @@ func writeError(w http.ResponseWriter, contentType string, err error) {
 	case refused.code == "Neo.ClientError.Database.DatabaseNotFound":
 		status = http.StatusNotFound
 	}
-	writeFailure(w, status, contentType, err)
+	writeFailure(w, status, form, err)
 }
 
-func writeFailure(w http.ResponseWriter, status int, contentType string, err error) {
-	w.Header().Set("Content-Type", contentType)
+func writeFailure(w http.ResponseWriter, status int, form form, err error) {
+	w.Header().Set("Content-Type", form.contentType)
 	w.WriteHeader(status)
-	_, _ = w.Write(append(appendErrors([]byte(`{"errors":`), err), '}'))
+	_, _ = w.Write(append(appendErrors([]byte(form.layout.refused), err), form.layout.refusedEnd...))
 }

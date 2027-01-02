@@ -104,7 +104,7 @@ func (a *api) begin(w http.ResponseWriter, r request) {
 		err = r.session.ask(bolt.MessageBegin, work.options)
 	}
 	if err != nil {
-		writeError(w, r.wanted.contentType, err)
+		writeError(w, r.wanted, err)
 		return
 	}
 	work.options = map[string]any{}
@@ -127,7 +127,7 @@ func (a *api) takeWithWork(w http.ResponseWriter, r request) (used *transaction,
 		}
 	}
 	if err != nil {
-		writeError(w, r.wanted.contentType, err)
+		writeError(w, r.wanted, err)
 		return nil, work, false
 	}
 	work.options = map[string]any{}
@@ -168,7 +168,7 @@ func (a *api) commit(w http.ResponseWriter, r request) {
 	}
 	bookmark, err := commit(nil, nil)
 	if err != nil {
-		writeError(w, r.wanted.contentType, err)
+		writeError(w, r.wanted, err)
 		return
 	}
 	writeObject(w, http.StatusAccepted, r.wanted, bytes.TrimPrefix(bookmark, []byte{','}))
@@ -177,7 +177,7 @@ func (a *api) commit(w http.ResponseWriter, r request) {
 func (a *api) rollBack(w http.ResponseWriter, r request) {
 	used, err := a.open.take(r)
 	if err != nil {
-		writeError(w, r.wanted.contentType, err)
+		writeError(w, r.wanted, err)
 		return
 	}
 	_ = used.session.ask(bolt.MessageRollback)
@@ -189,5 +189,5 @@ func (a *api) rollBack(w http.ResponseWriter, r request) {
 func writeObject(w http.ResponseWriter, status int, form form, fields []byte) {
 	w.Header().Set("Content-Type", form.contentType)
 	w.WriteHeader(status)
-	_, _ = w.Write(append(append([]byte{'{'}, fields...), '}'))
+	_, _ = w.Write(append(append([]byte(form.layout.empty), fields...), form.layout.summaryEnd...))
 }
