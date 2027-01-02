@@ -155,6 +155,9 @@ The first mistake in a file ends the import, and the error has the line. The
 database is there only once all of it is written. The import needs memory for
 the whole database.
 
+A server makes a database from this file with `CREATE DATABASE films OPTIONS
+{seedURI: 'file:///imports/films.gqlite'}`.
+
 ## Options of serve and serve-root
 
 | Option | Meaning |

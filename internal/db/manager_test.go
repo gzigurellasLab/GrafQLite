@@ -626,6 +626,29 @@ func TestManagerSeedArchiveRestoresIntoNativeSingleFile(t *testing.T) {
 	}
 }
 
+// A database can begin with a closed .gqlite file, such as one of gql import.
+func TestSeedFromASingleFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "films.gqlite")
+	source, err := Open(path)
+	must(t, err)
+	mustQuery(t, source, "CREATE (:Seeded {value: 99})")
+	manager := openManager(t, t.TempDir())
+	if err := manager.CreateFromArchive("films", path); err == nil {
+		t.Error("the database began with a file that is open")
+	}
+	must(t, source.Close())
+	must(t, manager.ValidateSeedArchive(path))
+	must(t, manager.CreateFromArchive("films", path))
+	films, err := manager.Get("films")
+	must(t, err)
+	if got := rowsOf(t, films, "MATCH (n:Seeded) RETURN n.value"); fmt.Sprint(got) != "[[99]]" {
+		t.Errorf("the database has %v", got)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the source: %v", err)
+	}
+}
+
 func TestManagerSetDefaultDatabase(t *testing.T) {
 	root := t.TempDir()
 	manager, err := OpenManager(root)

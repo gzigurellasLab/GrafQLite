@@ -1038,6 +1038,18 @@ func (s *SingleFileStore) BackupArchive(destination string) error {
 	return writeBackupArchive(destination, map[string][]byte{backupNativeFileName: data})
 }
 
+// IsSingleFile reports whether a file is a database, going by its first bytes.
+func IsSingleFile(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close() //nolint:errcheck
+	begin := make([]byte, len(singleFileMagic))
+	_, err = io.ReadFull(file, begin)
+	return err == nil && string(begin) == singleFileMagic
+}
+
 // RestoreSingleFile validates source through the same recovery path used for
 // normal opens, then installs it atomically into a new destination.
 func RestoreSingleFile(source, destination string) error {
