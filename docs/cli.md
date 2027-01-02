@@ -399,9 +399,14 @@ gql backup --from localhost:7687 --user neo4j --password secret \
 | `--type TYPE` | `FULL`, `DIFF`, or `AUTO`, which is the default |
 | `--compress` | compress the archives. This is the default. With `=false` behind it, they are larger, and need less time |
 | `--include-metadata WHAT` | which users and roles the archive has: `all`, which is the default, `roles`, `users`, `users=alice,bob`, or `none` |
+| `--keep-failed` | keep the files of a backup that fails |
 | `--prefer-diff-as-parent` | continue the last differential archive, also after a later full one |
 | `--skip-empty-diffs` | write no archive if nothing has changed |
 | `--skip-backup-chain-validation` | do not look whether the archives in the directory are complete |
+
+The other options of `neo4j-admin database backup` only say how Neo4j does the work
+and have no effect, for example `--pagecache`. An archive is always one file, so
+`--split-archive-part-size` can only be `0`.
 
 The names of the databases can be patterns with `*`, `?` and `[a-z]`, and the
 default is `neo4j`. Each archive gets a name such as
