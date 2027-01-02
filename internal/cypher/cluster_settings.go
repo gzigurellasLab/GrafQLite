@@ -33,6 +33,9 @@ const (
 	InitialModeSetting             = "initial.server.mode_constraint"
 	InitialAllowedDatabasesSetting = "initial.server.allowed_databases"
 	InitialDeniedDatabasesSetting  = "initial.server.denied_databases"
+	HTTPSetting                    = "server.http.enabled"
+	HTTPListenSetting              = "server.http.listen_address"
+	statusUserSetting              = "dbms.security.cluster_status_auth_enabled"
 	balancingSetting               = "dbms.cluster.raft.leader_transfer.balancing_strategy"
 	leaderTagSetting               = "db.cluster.raft.leader_transfer.priority_tag"
 	// ClusterPolicySettings is how the names of the settings begin that encrypt
@@ -70,6 +73,12 @@ func RoutingTimeout() time.Duration { return durationSetting(RoutingTimeoutSetti
 // whose writes they take evenly.
 func BalancesLeaders() bool {
 	return strings.EqualFold(settingNamed(balancingSetting).current(), "EQUAL_BALANCING")
+}
+
+// ClusterStatusNeedsUser reports whether HTTP requests about a cluster need a
+// user.
+func ClusterStatusNeedsUser() bool {
+	return strings.EqualFold(settingNamed(statusUserSetting).current(), "true")
 }
 
 // LeaderTag returns the tag of the servers that should take the writes of a
@@ -153,6 +162,12 @@ var clusterSettings = []setting{
 		description: "The labels that the services of the servers have, such as app=grafqlite."},
 	{name: KubernetesSettings + "discovery.service_port_name", value: "transaction", valid: aText, used: true,
 		description: "The name of the cluster port in the services."},
+	{name: HTTPSetting, value: "true", valid: aBoolean, used: true,
+		description: "Whether a server of a cluster answers HTTP requests about the cluster, such as those of load balancers."},
+	{name: HTTPListenSetting, value: ":7474", valid: aSocketAddress, used: true,
+		description: "The address at which a server of a cluster waits for HTTP requests."},
+	{name: statusUserSetting, value: "true", valid: aBoolean, used: true,
+		description: "Whether the HTTP requests about a cluster need a user and a password."},
 	{name: balancingSetting, value: "EQUAL_BALANCING", valid: oneOf("NO_BALANCING", "EQUAL_BALANCING"), used: true,
 		description: "Whether the servers of a cluster share the databases whose writes they take evenly (EQUAL_BALANCING)."},
 	{name: leaderTagSetting, valid: aText, used: true,

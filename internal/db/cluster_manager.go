@@ -95,6 +95,13 @@ func (c *clusterMember) copyOn(server, id string) (CopyState, bool) {
 	return c.view.Copy(server, id)
 }
 
+func (c *clusterMember) raftMember(id string) (RaftMember, bool) {
+	if c.view == nil {
+		return RaftMember{}, false
+	}
+	return c.view.Member(id)
+}
+
 func (c *clusterMember) hasFiles(server, id string) bool {
 	return c.view != nil && c.view.HasFiles(server, id)
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -120,6 +121,8 @@ type Group struct {
 	last    atomic.Pointer[Position]
 	term    atomic.Uint64
 	applied atomic.Uint64
+	speed   atomic.Uint64 // see CommandsPerSecond
+	heard   atomic.Int64  // when the leader sent the last message, in Unix nanoseconds
 	leader  atomic.Uint64
 	members atomic.Pointer[raftpb.ConfState]
 
@@ -237,9 +240,13 @@ func (g *Group) Members() map[uint64]Role {
 // Receive takes a message of another member.
 func (g *Group) Receive(message *raftpb.Message) {
 	_ = g.do(g.ctx, func() {
-		if !g.paused {
-			_ = g.node.Step(message)
+		if g.paused {
+			return
 		}
+		if message.GetFrom() == g.lead {
+			g.heard.Store(time.Now().UnixNano())
+		}
+		_ = g.node.Step(message)
 	})
 }
 
@@ -417,6 +424,26 @@ func (g *Group) pause(ctx context.Context) error {
 	}
 }
 
+// speedWindow is the time over which CommandsPerSecond is an average.
+const speedWindow = 5 * time.Second
+
+// CommandsPerSecond returns how many entries the state machine got in a second,
+// on average, in the last complete window.
+func (g *Group) CommandsPerSecond() float64 { return math.Float64frombits(g.speed.Load()) }
+
+// SinceLeader returns how long ago the leader sent its last message. It is 0 if
+// this member leads, and not known if there is no leader.
+func (g *Group) SinceLeader() (since time.Duration, known bool) {
+	switch leader, heard := g.Leader(), g.heard.Load(); {
+	case leader == g.config.ID:
+		return 0, true
+	case leader == 0 || heard == 0:
+		return 0, false
+	default:
+		return time.Since(time.Unix(0, heard)), true
+	}
+}
+
 // TransferLeadership makes another primary the leader and waits for that.
 func (g *Group) TransferLeadership(ctx context.Context, id uint64) error {
 	for g.Leader() != id {
@@ -443,12 +470,18 @@ func (g *Group) run() {
 	}()
 	ticker := time.NewTicker(g.config.Tick)
 	defer ticker.Stop()
+	window, before := time.Now(), g.Applied()
 	for {
 		select {
 		case <-g.ctx.Done():
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
 			g.node.Tick()
+			if passed := now.Sub(window); passed >= speedWindow {
+				applied := g.Applied()
+				g.speed.Store(math.Float64bits(float64(applied-before) / passed.Seconds()))
+				window, before = now, applied
+			}
 			if voters := g.members.Load().GetVoters(); g.lead == 0 && len(voters) == 1 && voters[0] == g.config.ID {
 				_ = g.node.Campaign() // nobody else can be the leader
 			}
