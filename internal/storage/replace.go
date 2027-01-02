@@ -81,19 +81,26 @@ func installFile(path string, data []byte) (err error) {
 	return os.Rename(temporary, path)
 }
 
+// ErrInUse says that a program has a database open.
+var ErrInUse = errors.New("another program uses the database")
+
 // LockUnused locks a database file until release, or says who uses it.
 func LockUnused(path string) (release func(), err error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
+	_, release, err = lockUnused(path)
+	return release, err
+}
+
+func lockUnused(path string) (file *os.File, release func(), err error) {
+	if file, err = os.Open(path); err != nil {
+		return nil, nil, err
 	}
 	if information, err := file.Stat(); err != nil || !information.Mode().IsRegular() {
 		_ = file.Close()
-		return nil, errors.Join(err, fmt.Errorf("%s is not a file", path))
+		return nil, nil, errors.Join(err, fmt.Errorf("%s is not a file", path))
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("another program uses the database %s", path)
+		return nil, nil, fmt.Errorf("%w %s", ErrInUse, path)
 	}
-	return func() { _ = file.Close() }, nil
+	return file, func() { _ = file.Close() }, nil
 }
