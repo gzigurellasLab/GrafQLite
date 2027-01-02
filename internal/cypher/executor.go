@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -678,7 +679,7 @@ func execParams(g *graph.Graph, q *Query, p Params, input []row, initialVariable
 	if err := analyzeQueryForVersion(q, initialVariables, version, p); err != nil {
 		return nil, err
 	}
-	if err := checkTextIndexHints(g, q); err != nil {
+	if err := cmp.Or(checkTextIndexHints(g, q), checkHintedIndexes(g, q)); err != nil {
 		return nil, err
 	}
 	if database, selected, err := ResolveUseDatabase(q, p); err != nil {

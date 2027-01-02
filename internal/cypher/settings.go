@@ -54,6 +54,7 @@ const (
 	exhaustiveSetting       = "dbms.cypher.forbid_exhaustive_shortestpath"
 	sameEndsSetting         = "dbms.cypher.forbid_shortestpath_common_nodes"
 	lenientCreateSetting    = "dbms.cypher.lenient_create_relationship"
+	hintErrorsSetting       = "dbms.cypher.hints_error"
 	dynamicSetting          = "server.dynamic.setting.allowlist"
 	readOnlySetting         = "server.databases.default_to_read_only"
 	readOnlyNamesSetting    = "server.databases.read_only"
@@ -212,8 +213,8 @@ var generalSettings = []setting{
 		description: "Whether shortestPath() fails instead of trying all paths if the shortest one does not meet the conditions of the WHERE."},
 	{name: sameEndsSetting, value: "true", valid: aBoolean, used: true,
 		description: "Whether shortestPath() fails if both ends are the same node. Otherwise it finds no path."},
-	{name: "dbms.cypher.hints_error", value: "false", valid: aBoolean,
-		description: "Whether a query fails if a hint cannot be followed. GrafQLite always gives a notification."},
+	{name: hintErrorsSetting, value: "false", valid: aBoolean, used: true,
+		description: "Whether a query fails if it has a hint for an index that does not exist, instead of giving a notification."},
 	{name: "dbms.cypher.infer_schema_parts", value: "OFF", valid: oneOf("MOST_SELECTIVE_LABEL", "OFF"),
 		description: "Whether estimates use labels that the query does not name. GrafQLite never does."},
 	{name: lenientCreateSetting, value: "false", valid: aBoolean, used: true,
