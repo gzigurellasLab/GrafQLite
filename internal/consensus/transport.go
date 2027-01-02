@@ -39,7 +39,7 @@ type Transport struct {
 
 	mu          sync.Mutex
 	groups      map[string]*Group
-	connections map[net.Conn]bool
+	connections map[net.Conn]bool // true if the other side has connected
 	listeners   []net.Listener
 	running     sync.WaitGroup
 }
@@ -90,7 +90,7 @@ func (t *Transport) Serve(listener net.Listener) error {
 		if t.config.TLS != nil {
 			connection = tls.Server(connection, t.config.TLS)
 		}
-		if t.add(connection) {
+		if t.add(connection, true) {
 			go func() {
 				defer t.remove(connection)
 				t.receive(connection)
@@ -113,14 +113,32 @@ func (t *Transport) Close() {
 	t.running.Wait()
 }
 
-func (t *Transport) add(connection net.Conn) bool {
+// Connection is one with another server.
+type Connection struct {
+	Inbound   bool
+	Address   string // of the other side
+	Encrypted bool
+}
+
+// Connections returns what is connected now.
+func (t *Transport) Connections() []Connection {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	connections := make([]Connection, 0, len(t.connections))
+	for connection, inbound := range t.connections {
+		connections = append(connections, Connection{inbound, connection.RemoteAddr().String(), t.config.TLS != nil})
+	}
+	return connections
+}
+
+func (t *Transport) add(connection net.Conn, inbound bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.ctx.Err() != nil {
 		_ = connection.Close()
 		return false
 	}
-	t.connections[connection] = true
+	t.connections[connection] = inbound
 	t.running.Add(1)
 	return true
 }
@@ -296,6 +314,15 @@ func (n *GroupNetwork) Send(ctx context.Context, message *raftpb.Message) error 
 	return s.send(data)
 }
 
+// Check connects with another member to find out whether that is possible.
+func (n *GroupNetwork) Check(ctx context.Context, to uint64) error {
+	s, err := n.connect(ctx, to)
+	if err == nil {
+		s.close()
+	}
+	return err
+}
+
 // Close ends the connections of the group.
 func (n *GroupNetwork) Close() {
 	n.mu.Lock()
@@ -341,7 +368,7 @@ func (n *GroupNetwork) connect(ctx context.Context, to uint64) (*stream, error) 
 		}
 		connection = tls.Client(connection, secure)
 	}
-	if !t.add(connection) {
+	if !t.add(connection, false) {
 		return nil, errTransportClosed
 	}
 	if err := n.sayHello(ctx, connection, to); err != nil {

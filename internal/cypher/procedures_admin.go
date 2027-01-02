@@ -478,6 +478,38 @@ func registerAdminBuiltinsLocked() {
 		BuiltIn:       true,
 		Fn:            serverProcedure("dbms.cluster.cordonServer"),
 	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.cluster.checkConnectivity",
+		Description: "Check the connectivity of this instance to other cluster members. Not all ports are relevant to all members. Valid values for 'port-name' are: [CLUSTER, INTRA_BOLT, RAFT]",
+		Args: []ProcParam{
+			{Name: "port-name", Type: "STRING", Optional: true, Default: nil, Description: "The name of the port: ('CLUSTER', 'RAFT')."},
+			{Name: "server", Type: "STRING", Optional: true, Default: nil, Description: "The id of the server to check connectivity of."},
+		},
+		Outs: []ProcOut{
+			{Name: "serverId", Type: "STRING", Description: "The id of the checked server."},
+			{Name: "name", Type: "STRING", Description: "name :: STRING"},
+			{Name: "address", Type: "STRING", Description: "address :: STRING"},
+			{Name: "mode-constraint", Type: "STRING", Description: "The instance mode constraint of the server."},
+			{Name: "port-name", Type: "STRING", Description: "The name of the checked port."},
+			{Name: "port-address", Type: "STRING", Description: "The address of the checked port."},
+			{Name: "result", Type: "STRING", Description: "Whether the check was successful or not."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, Admin: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.checkConnectivity"),
+	})
+	storeUnlocked(&Procedure{
+		Name:        "dbms.cluster.protocols",
+		Description: "Overview of installed protocols",
+		Outs: []ProcOut{
+			{Name: "orientation", Type: "STRING", Description: "Direction of the protocol (inbound or outbound)."},
+			{Name: "remoteAddress", Type: "STRING", Description: "The socket address this protocol is available on."},
+			{Name: "applicationProtocol", Type: "STRING", Description: "The name of the protocol."},
+			{Name: "applicationProtocolVersion", Type: "INTEGER", Description: "The version of the protocol."},
+			{Name: "modifierProtocols", Type: "STRING", Description: "Installed modifier protocols, for example, compression."},
+		},
+		Mode: TxReadOnly, DisplayMode: "DBMS", WorksOnSystem: true, BuiltIn: true,
+		Fn: serverProcedure("dbms.cluster.protocols"),
+	})
 	pauseSecondary := Procedure{
 		Name:        "dbms.cluster.secondaryReplicationDisable",
 		Description: "The toggle can pause or resume the secondary replication process.",
