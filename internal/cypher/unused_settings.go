@@ -97,10 +97,6 @@ dbms.logs.http.enabled
 dbms.memory.pagecache.prefetch_enabled
 dbms.memory.tracking.enable
 dbms.netty.ssl.provider
-dbms.routing.driver.connection.max_lifetime
-dbms.routing.driver.connection.pool.acquisition_timeout
-dbms.routing.driver.connection.pool.idle_test
-dbms.routing.driver.connection.pool.max_size
 dbms.routing.driver.logging.level
 dbms.security.auth_cache_max_capacity
 dbms.security.auth_cache_use_ttl

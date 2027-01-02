@@ -293,6 +293,11 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `dbms.integrations.cloud_storage.azb.blob_endpoint_suffix` | `blob.core.windows.net` | how the host names of the storage of Azure end |
 | `dbms.integrations.cloud_storage.azb.authority_endpoint` | | the address that gives tokens for Azure, if it is not the public one |
 | `dbms.integrations.cloud_storage.s3.cross_region_access_enabled` | `false` | whether `LOAD CSV` also reads buckets of Amazon S3 in another region than the configured one |
+| `dbms.routing.driver.connection.connect_timeout` | `5s` | how long a remote alias waits for a connection with its server |
+| `dbms.routing.driver.connection.max_lifetime` | `1h` | how old such a connection can get, 0 for any age |
+| `dbms.routing.driver.connection.pool.acquisition_timeout` | `1m` | how long a query waits if all connections of a remote alias are in use, less than 0 for no limit |
+| `dbms.routing.driver.connection.pool.idle_test` | | how long a connection can be idle before the server tests it ahead of the next query. Without a value it always does |
+| `dbms.routing.driver.connection.pool.max_size` | `-1` | how many connections remote aliases can have to one address with one user, less than 0 for no limit |
 | `db.query.default_language` | `CYPHER_5` | the same as `--default-language` |
 | `server.directories.import` | | the same as `--import-dir` |
 | `server.directories.logs` | | the directory of the [logs](#logs) |

@@ -42,7 +42,9 @@ type remoteAlias struct {
 	DefaultLanguage string
 	Properties      map[string]any
 
-	name string // of an alias, and "" for a database on a server of the catalog
+	// name and drivers are empty for a database on a server of the catalog.
+	name    string
+	drivers *remoteDrivers
 }
 
 type remoteAliasRecord struct {
@@ -304,6 +306,7 @@ func validateRemoteDriver(uri string, driver map[string]any) (map[string]any, er
 
 func remoteDriverConfig(driver map[string]any) func(*neo4j.Config) {
 	return func(config *neo4j.Config) {
+		useSettings(config)
 		for key, raw := range driver {
 			switch key {
 			case "connection_timeout":
@@ -531,7 +534,7 @@ func (m *Manager) getRemoteAlias(name string) (remoteAlias, bool, error) {
 	}
 	if value, ok := m.remoteAliases[name]; ok {
 		value.Password = append([]byte(nil), value.Password...)
-		value.name = name
+		value.name, value.drivers = name, &m.remoteDrivers
 		return value, true, nil
 	}
 	database := m.resolveNameLocked(name)
@@ -708,17 +711,11 @@ func beginRemoteAliasTransactionWithAccessMode(alias remoteAlias, metadata map[s
 }
 
 func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[string]any, accessMode neo4j.AccessMode, bearerToken string) (RemoteTransaction, error) {
-	if err := alias.checkForwarding(bearerToken); err != nil {
+	driver, release, err := alias.connect(bearerToken)
+	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	auth := remoteAliasAuth(alias, bearerToken)
-	clear(alias.Password)
-	driver, err := neo4j.NewDriverWithContext(alias.URI, auth, remoteDriverConfig(alias.Driver))
-	if err != nil {
-		cancel()
-		return nil, err
-	}
 	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: alias.Database, AccessMode: accessMode})
 	configurers := []func(*neo4j.TransactionConfig){}
 	if metadata != nil {
@@ -726,32 +723,25 @@ func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[strin
 	}
 	tx, err := session.BeginTransaction(ctx, configurers...)
 	if err != nil {
-		closeCtx, closeCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		_ = session.Close(closeCtx)
-		_ = driver.Close(closeCtx)
-		closeCancel()
+		closeRemote(session)
+		release()
 		cancel()
 		return nil, err
 	}
-	return &remoteAliasTransaction{ctx: ctx, cancel: cancel, driver: driver, session: session, tx: tx, defaultLanguage: alias.DefaultLanguage}, nil
+	return &remoteAliasTransaction{ctx: ctx, cancel: cancel, release: release, session: session, tx: tx, defaultLanguage: alias.DefaultLanguage}, nil
 }
 
 func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Result, error) {
 	bearerToken, _ := params[cypher.RemoteBearerTokenParam].(string)
-	if err := alias.checkForwarding(bearerToken); err != nil {
+	driver, release, err := alias.connect(bearerToken)
+	if err != nil {
 		return nil, err
 	}
+	defer release()
 	query = stripRemoteUseClause(query)
 	ctx, cancel := whileQueryRuns(context.Background(), params)
 	defer cancel(nil)
 	params = paramsWithoutRemoteBearerToken(params)
-	auth := remoteAliasAuth(alias, bearerToken)
-	defer clear(alias.Password)
-	driver, err := neo4j.NewDriverWithContext(alias.URI, auth, remoteDriverConfig(alias.Driver))
-	if err != nil {
-		return nil, err
-	}
-	defer closeRemote(driver)
 	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: alias.Database})
 	defer closeRemote(session)
 	configurers := []func(*neo4j.TransactionConfig){}
@@ -913,7 +903,7 @@ type remoteAliasTransaction struct {
 	mu              sync.Mutex
 	ctx             context.Context
 	cancel          context.CancelFunc
-	driver          neo4j.DriverWithContext
+	release         func() // gives the driver back
 	session         neo4j.SessionWithContext
 	tx              neo4j.ExplicitTransaction
 	activeCancel    context.CancelFunc
@@ -973,7 +963,7 @@ func (tx *remoteAliasTransaction) finish(commit bool) error {
 	}
 	_ = tx.tx.Close(ctx)
 	_ = tx.session.Close(ctx)
-	_ = tx.driver.Close(ctx)
+	tx.release()
 	tx.cancel()
 	return err
 }

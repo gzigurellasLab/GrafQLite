@@ -30,7 +30,8 @@ type Manager struct {
 	catalogs       schemaStore
 	cluster        *clusterMember // nil without a cluster
 	managerCatalogs
-	topology topologyCatalog
+	topology      topologyCatalog
+	remoteDrivers remoteDrivers
 }
 
 type databaseRecreateQueue struct {
@@ -2760,6 +2761,7 @@ func (m *Manager) Close() error {
 		}
 	}
 	m.dbs = make(map[string]*DB)
+	m.remoteDrivers.close()
 	if m.cluster != nil {
 		if err := m.cluster.close(); err != nil && first == nil {
 			first = err
