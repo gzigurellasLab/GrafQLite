@@ -1,7 +1,7 @@
 package cypher
 
 import (
-	"fmt"
+	"errors"
 	"slices"
 	"strings"
 )
@@ -31,31 +31,87 @@ func ShowQuery(command string) (string, bool) {
 			}
 			switch strings.ToLower(token.text) {
 			case "yield":
-				query, _, err := ShowYieldQuery(command[token.end:], nil)
-				return query, err == nil
+				view, err := ShowSource{}.View(command[token.end:])
+				return view.Query, err == nil
 			case "where":
-				query, _, err := ShowYieldQuery("* "+command[token.start:], nil)
-				return query, err == nil
+				view, err := ShowSource{}.View("* " + command[token.start:])
+				return view.Query, err == nil
 			}
 		}
 	}
 	return "", false
 }
 
-// ShowYieldQuery returns the query for the text after YIELD in a SHOW command,
-// and the columns of the table that it can use. Without columns to check
-// against, a star stays in the query.
-func ShowYieldQuery(text string, columns []string) (query string, used []string, err error) {
+// ShowSource is the table that a SHOW command returns without YIELD and WHERE.
+type ShowSource struct {
+	Columns []string // nil if they are not known. Then a star stays in the query
+	Version string   // of the command
+	// Administration is set for commands about users, roles, privileges, servers
+	// and aliases. For Neo4j, their columns are variables.
+	Administration bool
+}
+
+// endOfPredicate closes the brackets around the condition of a SHOW command. The
+// condition can end with a comment.
+const endOfPredicate = "\n)"
+
+// ShowView is a query on the rows of a table.
+type ShowView struct {
+	Query   string
+	Columns []string // those of the table that it can use
+
+	text       string // what stands after YIELD
+	start, end int    // where the text and the query continue after the columns of YIELD
+}
+
+// Locate gives an error of the query its place in the SHOW command.
+func (v ShowView) Locate(err error) error {
+	var placed *placedError
+	if !errors.As(err, &placed) {
+		return err
+	}
+	query := strings.Index(placed.text, v.Query)
+	offset := placed.offset - query - v.end
+	if query < 0 || offset < 0 || v.start+offset > len(v.text) {
+		return err
+	}
+	if part := v.text[v.start : v.start+offset]; strings.HasPrefix(v.Query[v.end:], part) {
+		// What CanonicalShowCommand adds is not in the command.
+		placed.place = place{text: strings.TrimSuffix(v.text, endOfPredicate), offset: v.start + offset}
+	}
+	return err
+}
+
+func (t ShowSource) unknownColumn(at sourceOffset, name string) error {
+	if t.Administration {
+		return undefinedVariableAt(at, name)
+	}
+	return unknownShowColumn(at, name, t.Columns)
+}
+
+// View returns the query for the text after YIELD in a SHOW command.
+func (t ShowSource) View(text string) (view ShowView, err error) {
 	defer func() { err = syntaxError(err) }()
 	text, err = DecodeUnicodeEscapes(text)
 	if err != nil {
-		return "", nil, err
+		return view, err
 	}
 	toks, err := lex(text)
 	if err != nil {
-		return "", nil, err
+		return view, err
 	}
-	p := &parser{toks: toks, src: text}
+	p := newParser(text, toks)
+	p.cypherVersion = t.Version
+	view, err = t.view(p)
+	if placed, ok := err.(*placedError); ok && placed.text == "" {
+		placed.text = text
+	}
+	return view, err
+}
+
+func (t ShowSource) view(p *parser) (view ShowView, err error) {
+	text, toks, columns := p.src, p.toks, t.Columns
+	var used []string
 	with, names := "*", "*"
 	if p.at(tStar) {
 		p.pos++
@@ -64,21 +120,28 @@ func ShowYieldQuery(text string, columns []string) (query string, used []string,
 			names, used = with, columns
 		}
 	} else {
+		if kind := p.peek().kind; kind != tIdent && kind != tKeyword {
+			return view, p.wrongInput("a variable name", "'*'")
+		}
 		var aliases, items []string
 		for {
+			at := p.sourceOffset(p.pos)
 			source, err := p.expectVariable()
 			if err != nil {
-				return "", nil, err
+				return view, err
 			}
 			if columns != nil && !slices.Contains(columns, source) {
-				return "", nil, fmt.Errorf("cypher: trying to YIELD non-existing column: `%s`", source)
+				return view, t.unknownColumn(at, source)
 			}
 			alias, item := source, quotedNames([]string{source})
+			p.follow("','", "'AS'")
 			if p.atKw("as") {
 				p.pos++
+				at = p.sourceOffset(p.pos)
 				if alias, err = p.expectVariable(); err != nil {
-					return "", nil, err
+					return view, err
 				}
+				p.follow("','")
 				item += " AS " + quotedNames([]string{alias})
 			}
 			if index := slices.Index(aliases, alias); index >= 0 {
@@ -89,7 +152,7 @@ func ShowYieldQuery(text string, columns []string) (query string, used []string,
 				if items[index] == item {
 					break
 				}
-				return "", nil, fmt.Errorf("cypher: variable `%s` already declared", alias)
+				return view, sameColumnNames(at)
 			}
 			aliases, items = append(aliases, alias), append(items, item)
 			if !slices.Contains(used, source) {
@@ -102,8 +165,15 @@ func ShowYieldQuery(text string, columns []string) (query string, used []string,
 		}
 		with, names = strings.Join(items, ", "), quotedNames(aliases)
 	}
-	query = "WITH " + with
+	query := "WITH " + with
+	view = ShowView{Columns: used, text: text, start: p.peek().start, end: len(query) + 1}
 	if !p.at(tEOF) && !p.at(tSemi) {
+		if !p.continuesYield() {
+			if p.cypherVersion == "25" {
+				p.followClause()
+			}
+			return view, p.wrongInput("'ORDER BY'", "'LIMIT'", "'OFFSET'", "'RETURN'", "'SKIP'", "'WHERE'", "<EOF>")
+		}
 		rest := p.pos
 		tail := text[p.peek().start:]
 		// A star has the columns in the order of YIELD, not sorted by name.
@@ -123,10 +193,24 @@ func ShowYieldQuery(text string, columns []string) (query string, used []string,
 	// YIELD without another clause returns its columns.
 	returned := strings.TrimSuffix(strings.TrimSpace(query), ";") + "\nRETURN " + names
 	if parsed, err := Parse(returned); err == nil && len(parsed.Clauses) == 2 && parsed.Union == nil && parsed.NextQuery == nil {
-		return returned, used, nil
+		view.Query = returned
+		return view, nil
 	}
-	_, err = Parse(query)
-	return query, used, err
+	view.Query = query
+	if _, err = Parse(query); err != nil && p.cypherVersion == "25" {
+		if _, now := Parse("CYPHER 25 " + query); now != nil {
+			err = now // it names what can stand there in this version
+		}
+	}
+	return view, view.Locate(err)
+}
+
+// continuesYield reports whether the next token can stand after the columns of
+// YIELD. All clauses can, also in Cypher 5.
+func (p *parser) continuesYield() bool {
+	word := "'" + strings.ToUpper(p.peek().text) + "'"
+	return !p.peek().quoted && (p.atWord("order") || p.atWord("limit") || p.atWord("offset") || p.atWord("skip") || p.atWord("where") ||
+		p.atWord("union") || p.atWord("next") || p.atWord("load") || slices.Contains(clauseWords, word) || slices.Contains(newClauses, word))
 }
 
 func (p *parser) keywordAt(index int, word string) bool {
@@ -246,7 +330,7 @@ func CanonicalShowCommand(command, version string) string {
 		columns := quotedNames(ShowDefaultColumns(noun, version))
 		predicate := strings.TrimSuffix(strings.TrimSpace(command[p.peek().end:]), ";")
 		// In brackets, because no other clause can follow without YIELD.
-		return head + " YIELD " + columns + " WHERE (" + predicate + "\n)"
+		return head + " YIELD " + columns + " WHERE (" + predicate + endOfPredicate
 	}
 	if start == 0 {
 		return head

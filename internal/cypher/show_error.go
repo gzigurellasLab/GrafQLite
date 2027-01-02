@@ -39,6 +39,10 @@ func (p *parser) showWordsAfter(word string) []string {
 		more = quotedWords("AUTH,CURRENT")
 	case word == "SHOW":
 		more = quotedWords("BTREE,CURRENT USER,EXISTS")
+	case word == "CURRENT" && p.cypherVersion == "25":
+		more = quotedWords("GRAPH TYPE,USER")
+	case word == "CURRENT":
+		more = quotedWords("USER")
 	case word == "PROPERTY" && p.cypherVersion == "25":
 		more = quotedWords("UNIQUE,UNIQUENESS")
 	case (word == "NODE" || word == "RELATIONSHIP") && p.cypherVersion != "25":
@@ -129,11 +133,12 @@ func (p *parser) checkShowCommand() error {
 			p.follow("'BY'")
 			break
 		}
-		if p.pos++; p.atWord("current") && strings.EqualFold(p.peekN(1).text, "user") {
+		p.pos++
+		switch kind := p.peek().kind; {
+		case p.atWord("current") && strings.EqualFold(p.peekN(1).text, "user"):
 			p.pos++
-		}
-		if p.atEOF() {
-			return nil
+		case kind != tIdent && kind != tKeyword:
+			return p.wrongInput("an identifier", "'CURRENT USER'")
 		}
 		p.pos++
 	case "SERVER", "SERVERS":
@@ -154,7 +159,14 @@ func (p *parser) checkShowCommand() error {
 		}
 	case "USER", "USERS", "ROLE", "ROLES":
 		if !p.atEOF() && p.peekN(1).kind == tEOF {
+			yield, defined := p.atWord("yield"), p.atWord("defined")
 			p.pos++
+			switch {
+			case yield:
+				return p.wrongInput("a variable name", "'*'", "','", "'PRIVILEGE'", "'PRIVILEGES'")
+			case defined:
+				return p.wrongInput("','", "'FUNCTION'", "'FUNCTIONS'", "'PRIVILEGE'", "'PRIVILEGES'")
+			}
 			return p.wrongInput("'PRIVILEGE'", "'PRIVILEGES'")
 		}
 		return nil

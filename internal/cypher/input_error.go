@@ -140,14 +140,19 @@ func (p place) in(statement string) (place, bool) {
 	if p.elsewhere || p.text == statement {
 		return p, p.text != ""
 	}
-	// Either of them can be without the blanks at the end.
-	part, whole := strings.TrimRightFunc(p.text, isSpace), strings.TrimRightFunc(statement, isSpace)
+	// Either of them can be without the blanks and the semicolon at the end.
+	isEnd := func(r rune) bool { return isSpace(r) || r == ';' }
+	part, whole := strings.TrimRightFunc(p.text, isEnd), strings.TrimRightFunc(statement, isEnd)
 	common := 0
 	for common < min(len(part), len(whole)) && part[len(part)-common-1] == whole[len(whole)-common-1] {
 		common++
 	}
 	after := len(part) - p.offset
-	return place{text: statement, offset: min(len(whole)-after, len(statement))}, after <= common && common >= len("WHERE")
+	known := common >= len("WHERE")
+	if before := strings.TrimRightFunc(whole[:len(whole)-common], isSpace); common == len(part) && len(before) > len("YIELD") {
+		known = known || strings.EqualFold(before[len(before)-len("YIELD"):], "YIELD") // it is all that follows YIELD
+	}
+	return place{text: statement, offset: min(len(whole)-after, len(statement))}, after <= common && known
 }
 
 // mayFollow is what can stand at a position besides what the parser expects

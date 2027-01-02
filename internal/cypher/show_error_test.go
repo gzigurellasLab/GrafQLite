@@ -67,7 +67,7 @@ func TestShowCommandError(t *testing.T) {
 		}
 	}
 	// Commands without a known error, some of them our own.
-	for _, query := range []string{"SHOW INDEXES", "SHOW FUNCTIONS EXECUTABLE BY CURRENT USER YIELD name", "SHOW ROLES", "SHOW FUNCTIONS EXECUTABLE BY", "SHOW TRANSACTIONS", "SHOW USER foo PRIVILEGES", "SHOW SUPPORTED PRIVILEGES", "RETURN 1", "SHOW 'a", "SHOW SETTINGS WHERE true"} {
+	for _, query := range []string{"SHOW INDEXES", "SHOW FUNCTIONS EXECUTABLE BY CURRENT USER YIELD name", "SHOW ROLES", "SHOW FUNCTIONS EXECUTABLE BY someone", "SHOW TRANSACTIONS", "SHOW USER foo PRIVILEGES", "SHOW SUPPORTED PRIVILEGES", "RETURN 1", "SHOW 'a", "SHOW SETTINGS WHERE true"} {
 		if err := ShowCommandError(query, ""); err != nil {
 			t.Errorf("%s: %v", query, err)
 		}

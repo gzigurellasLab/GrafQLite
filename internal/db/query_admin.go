@@ -115,8 +115,8 @@ func (d *DB) queryAdministration(src string, p cypher.Params) (*cypher.Result, b
 
 var (
 	showIndexesRE      = regexp.MustCompile(`(?is)^SHOW\s+(?:(FULLTEXT|LOOKUP|POINT|RANGE|TEXT|VECTOR)\s+)?INDEXES\b(.*)$`)
-	showFunctionsRE    = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS\b(\s+EXECUTABLE\b(?:\s+BY\s+(?:CURRENT\s+USER\b|(\w+\b|\x60(?:\x60\x60|[^\x60])+\x60)))?)?(.*)$`)
-	showProceduresRE   = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES\b(\s+EXECUTABLE\b(?:\s+BY\s+(?:CURRENT\s+USER\b|(\w+\b|\x60(?:\x60\x60|[^\x60])+\x60)))?)?(.*)$`)
+	showFunctionsRE    = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?FUNCTIONS\b(\s+EXECUTABLE\b(?:\s+BY\s+(?:CURRENT\s+USER\b|([A-Za-z_]\w*\b|\x60(?:\x60\x60|[^\x60])+\x60)))?)?(.*)$`)
+	showProceduresRE   = regexp.MustCompile(`(?is)^SHOW\s+(?:(BUILT\s+IN|USER\s+DEFINED)\s+)?PROCEDURES\b(\s+EXECUTABLE\b(?:\s+BY\s+(?:CURRENT\s+USER\b|([A-Za-z_]\w*\b|\x60(?:\x60\x60|[^\x60])+\x60)))?)?(.*)$`)
 	showTransactionsRE = regexp.MustCompile(`(?is)^SHOW\s+TRANSACTIONS\b`)
 )
 
