@@ -77,6 +77,7 @@ type Node struct {
 	asking    map[string]bool // addresses that have not answered yet
 	system    *member
 	copies    map[string]*databaseCopy // by ID
+	seeds     map[string]*seeding      // by the IDs of the databases
 	lastError string
 
 	stepping sync.Mutex
@@ -131,7 +132,7 @@ func Open(config Config) (*Node, error) {
 	}
 	n := &Node{
 		config: config, manager: manager, self: self, state: *current,
-		peers: map[string]peer{}, copies: map[string]*databaseCopy{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
+		peers: map[string]peer{}, copies: map[string]*databaseCopy{}, seeds: map[string]*seeding{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 		// Each has its own configuration, as an http.Server changes the one it gets.
 		client: &http.Client{Transport: &http.Transport{TLSClientConfig: config.TLS.Clone(), MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}},
 	}
@@ -173,6 +174,12 @@ func (n *Node) Close() error {
 	n.stepping.Lock() // no step opens something anymore
 	for _, one := range n.openCopies() {
 		err = errors.Join(err, n.closeCopy(one))
+	}
+	n.mu.Lock()
+	seeds := slices.Collect(maps.Keys(n.seeds))
+	n.mu.Unlock()
+	for _, id := range seeds {
+		err = errors.Join(err, n.endSeed(id))
 	}
 	if system := n.systemMember(); system != nil {
 		err = errors.Join(err, system.close())
@@ -436,6 +443,7 @@ func (n *Node) status() status {
 		state.Online = one.visible.Load()
 		own.Copies[id] = one.member.status(state)
 	}
+	maps.Copy(own.Copies, n.failedSeeds())
 	return own
 }
 

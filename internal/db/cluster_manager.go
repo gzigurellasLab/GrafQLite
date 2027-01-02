@@ -36,6 +36,9 @@ type ClusterDatabase struct {
 	Formed      bool `json:"formed,omitempty"`
 	Primaries   int  `json:"primaries"`
 	Secondaries int  `json:"secondaries"`
+	// Seed is nil for a database that begins empty, and after the founder has
+	// read it.
+	Seed *Seed `json:"seed,omitempty"`
 	// Stopped is in another catalog.
 	Stopped bool `json:"-"`
 }

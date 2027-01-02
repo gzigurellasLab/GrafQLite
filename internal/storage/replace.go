@@ -43,12 +43,15 @@ func RemoveFile(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
+	return syncDirectory(filepath.Dir(path))
+}
+
+// MoveFile gives a file another name in the same directory for good.
+func MoveFile(from, to string) error {
+	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	defer directory.Close() //nolint:errcheck
-	return directory.Sync()
+	return syncDirectory(filepath.Dir(to))
 }
 
 func installFile(path string, data []byte) (err error) {

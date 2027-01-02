@@ -79,6 +79,8 @@ func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *Cluster
 			one.ID, one.Started, one.StatusMessage, one.Transaction = state.Info.ID, state.Started, state.Failure, state.Version
 			one.Created, _ = time.Parse(time.RFC3339Nano, state.Info.CreationDate)
 			switch {
+			case state.Failure != "" && state.Started.IsZero():
+				one.Role, one.CurrentStatus = "unknown", "offline"
 			case state.Failure != "":
 				one.CurrentStatus = "dirty"
 			case !known:

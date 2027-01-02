@@ -501,7 +501,7 @@ func RestoreArchive(source, destination string) error {
 		if err != nil {
 			return fmt.Errorf("validate restored single-file archive: %w", err)
 		}
-		if err := restored.CheckIntegrity(); err != nil {
+		if err := restored.becomeIndependent(); err != nil {
 			_ = restored.Close()
 			return fmt.Errorf("validate restored single-file archive: %w", err)
 		}
@@ -530,11 +530,24 @@ func RestoreSingleFile(source, destination string) error {
 	if err != nil {
 		return fmt.Errorf("validate restored single-file database: %w", err)
 	}
-	if err := restored.CheckIntegrity(); err != nil {
+	if err := restored.becomeIndependent(); err != nil {
 		_ = restored.Close()
 		return fmt.Errorf("validate restored single-file database: %w", err)
 	}
 	return restored.Close()
+}
+
+// becomeIndependent checks a restored database. If it comes from a cluster, it
+// forgets the numbers of the changes there. It would otherwise take the first
+// changes of another cluster for ones that it has already.
+func (d *DB) becomeIndependent() error {
+	if err := d.CheckIntegrity(); err != nil {
+		return err
+	}
+	if file, ok := d.ds.(*storage.SingleFileStore); ok {
+		return file.ForgetReplication()
+	}
+	return nil
 }
 
 // ReadOnly reports whether writes to this database are rejected, because of its
