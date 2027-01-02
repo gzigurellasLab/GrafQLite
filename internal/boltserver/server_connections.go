@@ -310,22 +310,23 @@ type connState struct {
 	statement          string // text of the last RUN
 	version            boltVersion
 	dialect            bolt.Dialect
-	principal          string   // authenticated principal, empty for unauthenticated compatibility servers
-	authPrincipal      string   // identity authenticated at HELLO, retained across Bolt impersonation
-	remoteBearerToken  string   // verified Bolt bearer credential, held only for this connection lifetime
-	roles              []string // copied role names for the authenticated principal
-	authRoles          []string // authenticated roles retained while acting as another user
-	impersonatedUser   string   // effective transaction principal selected via Bolt imp_user
-	connectionID       string   // stable identifier for this accepted Bolt connection
-	connectTime        string   // RFC3339 timestamp captured at accept time
-	connector          string   // protocol connector name
-	userAgent          string   // driver user agent announced in HELLO
-	requiresLogon      bool     // Bolt 5.1+ separates authentication into LOGON
-	logonComplete      bool     // LOGON succeeded on this Bolt connection
-	serverAddress      string   // listener address
-	clientAddress      string   // remote client address
-	hasPassword        bool     // the current query has one
-	currentQuery       string   // most recent RUN statement, for SHOW TRANSACTIONS introspection
+	principal          string    // authenticated principal, empty for unauthenticated compatibility servers
+	authPrincipal      string    // identity authenticated at HELLO, retained across Bolt impersonation
+	remoteBearerToken  string    // verified Bolt bearer credential, held only for this connection lifetime
+	outsider           *outsider // nil for a user with a password of this server
+	roles              []string  // copied role names for the authenticated principal
+	authRoles          []string  // authenticated roles retained while acting as another user
+	impersonatedUser   string    // effective transaction principal selected via Bolt imp_user
+	connectionID       string    // stable identifier for this accepted Bolt connection
+	connectTime        string    // RFC3339 timestamp captured at accept time
+	connector          string    // protocol connector name
+	userAgent          string    // driver user agent announced in HELLO
+	requiresLogon      bool      // Bolt 5.1+ separates authentication into LOGON
+	logonComplete      bool      // LOGON succeeded on this Bolt connection
+	serverAddress      string    // listener address
+	clientAddress      string    // remote client address
+	hasPassword        bool      // the current query has one
+	currentQuery       string    // most recent RUN statement, for SHOW TRANSACTIONS introspection
 	currentParameters  map[string]any
 	parameters         map[string]any // of the most recent RUN statement, with its passwords
 	queryStarted       time.Time      // start of the most recent RUN statement

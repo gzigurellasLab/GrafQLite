@@ -110,7 +110,7 @@ func (s *Server) authorizeQueryWithParams(cs *connState, query string, params cy
 	authRuleCommand, authRuleCommandErr := cypher.ParseAuthRuleCommand(adminQuery)
 	databaseCommand, databaseCommandErr := cypher.ParseDatabaseCommand(adminQuery)
 	serverCommand, serverCommandErr := cypher.ParseServerCommand(adminQuery)
-	if user, ok := s.lookupUser(cs.principal); ok {
+	if user, ok := s.sessionUser(cs); ok {
 		// Roles are mutable through GRANT/REVOKE ROLE. Refresh the connection
 		// snapshot before every authorization decision so an already-open Bolt
 		// session observes revocations and grants without reconnecting.
@@ -1593,7 +1593,7 @@ func (s *Server) applyBoltImpersonation(cs *connState, metadata any) (func(), er
 	}
 	// Refresh the authenticated principal's role set before checking the
 	// delegation grant so revocations take effect on an already-open session.
-	if authenticated, exists := s.lookupUser(principal); exists {
+	if authenticated, exists := s.sessionUser(cs); exists {
 		roles = append(roles[:0], authenticated.Roles...)
 		cs.authRoles = append(cs.authRoles[:0], authenticated.Roles...)
 	}

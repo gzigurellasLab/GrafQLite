@@ -58,9 +58,10 @@ func TestMultiProviderUserAuthAdminAndPersistence(t *testing.T) {
 		t.Fatalf("persisted user providers = %#v exists=%v", user, ok)
 	}
 	for provider, subject := range map[string]string{"work": "work-subject", "personal": "personal-subject"} {
-		name, _, matched := server.lookupOIDCUser(provider, subject, nil)
-		if !matched || name != "multi" {
-			t.Errorf("OIDC provider %q subject %q match = %q, %v", provider, subject, name, matched)
+		server.providers.NeedsLocalUser = true
+		name, err := server.userOfLogin("oidc-"+provider, subject)
+		if err != nil || name != "multi" {
+			t.Errorf("OIDC provider %q subject %q match = %q, %v", provider, subject, name, err)
 		}
 	}
 	rows := server.showUsers(false, false, true)
@@ -695,9 +696,7 @@ func TestAuthRuleLifecyclePersistenceAndTagBasedRoleEnforcement(t *testing.T) {
 		"alice": {Password: "alice-secret"},
 		"bob":   {Password: "bob-secret"},
 	})
-	if err := server.ConfigureABACAuthorizationProviders("native"); err != nil {
-		t.Fatal(err)
-	}
+	server.useAttributes("native")
 	admin := &connState{principal: "admin", roles: []string{"admin"}}
 	run := func(query string, params cypher.Params) *cypher.Result {
 		t.Helper()
@@ -807,9 +806,7 @@ func TestAuthRuleLifecyclePersistenceAndTagBasedRoleEnforcement(t *testing.T) {
 	}
 
 	reopened := NewServerWithUsers(d, "neo4j", map[string]User{"admin": {Roles: []string{"admin"}}})
-	if err := reopened.ConfigureABACAuthorizationProviders("native"); err != nil {
-		t.Fatal(err)
-	}
+	reopened.useAttributes("native")
 	if roles := lookup(reopened, "alice").Roles; !reflect.DeepEqual(roles, []string{"reader", "finance_reader"}) {
 		t.Fatalf("persisted auth rule/tags were not enforced after reopen: %#v", roles)
 	}

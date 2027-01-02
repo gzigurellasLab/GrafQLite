@@ -22,6 +22,7 @@ type setting struct {
 	startup                  string // replaces value, see SetImportDirectory
 	dynamic, nullable        bool
 	used                     bool // a change of the value has an effect
+	accepted                 bool // the server may start with any value, although it is not used
 }
 
 // validValues describes the values that a setting can have.
@@ -143,7 +144,7 @@ func aByteSize(minimum string, least float64) validValues {
 	}}
 }
 
-var settings = slices.Concat(generalSettings, boltPolicySettings, clusterSettings)
+var settings = slices.Concat(generalSettings, loginSettings, boltPolicySettings, clusterSettings)
 
 var generalSettings = []setting{
 	{name: "db.checkpoint", value: "PERIODIC", valid: oneOf("PERIODIC", "CONTINUOUS", "VOLUME", "VOLUMETRIC"),
@@ -229,7 +230,7 @@ var generalSettings = []setting{
 	{name: otherRegionsSetting, value: "false", valid: aBoolean, used: true,
 		description: "Whether LOAD CSV also reads buckets of Amazon S3 in another region than the configured one."},
 	{name: attributeSetting, valid: someTexts, used: true,
-		description: "Whose attributes of users auth rules and property rules can read: native for the tags of users. Without one, the server does not evaluate auth rules."},
+		description: "Whose attributes of users auth rules and property rules can read: native for the tags of users, and oidc-NAME for the claims in a token. Without one, the server does not evaluate auth rules."},
 	{name: lockTimeSetting, value: "5s", valid: aDuration("0s", 0), used: true,
 		description: "How long a user cannot log in after too many wrong passwords in a row."},
 	{name: maxFailedSetting, value: "3", valid: anInteger("0", 0), used: true,
@@ -308,6 +309,9 @@ func (s *setting) shown(value string) any {
 
 func setSetting(name, value string) error {
 	s := settingNamed(name)
+	if s != nil && strings.HasPrefix(s.name, singleSignOnSettings) {
+		defer loginSettingsVersion.Add(1)
+	}
 	if s != nil && s.name == debuggerSetting {
 		defer func() {
 			if s.current() != "true" {
@@ -371,7 +375,7 @@ func SetAtStartup(assignment string) error {
 		return SetImportDirectory(value)
 	case s.name == authEnabledSetting:
 		return fmt.Errorf("%q follows from the other options of the server", s.name)
-	case !s.used && !strings.EqualFold(value, s.value):
+	case !s.used && !s.accepted && !strings.EqualFold(value, s.value):
 		return fmt.Errorf("GrafQLite does not use the setting %q", s.name)
 	}
 	if s.name == seedProvidersSetting && value == "" {
@@ -385,9 +389,6 @@ func integerSetting(name string) int {
 	number, _ := strconv.Atoi(settingNamed(name).current())
 	return number
 }
-
-// AttributeProviders returns whose attributes of users rules can read.
-func AttributeProviders() []string { return namesIn(settingNamed(attributeSetting).current()) }
 
 // LoginLimit returns how many wrong passwords in a row lock a user, or 0 if
 // none do, and for how long.

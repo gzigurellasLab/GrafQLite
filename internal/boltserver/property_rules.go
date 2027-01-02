@@ -258,7 +258,7 @@ func (p Privilege) ruleFor(tags []string) Privilege {
 
 // ruleTagsLocked returns the tags of a user if property rules can read them.
 func (s *Server) ruleTagsLocked(user string) []string {
-	if !s.abacAuthorizationProviders["native"] {
+	if !slices.Contains(s.providers.Attributes, native) {
 		return nil
 	}
 	return s.users[user].Tags

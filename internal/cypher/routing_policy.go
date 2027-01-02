@@ -48,7 +48,8 @@ var routingFilterRE = regexp.MustCompile(`(?s)^\s*([A-Za-z]+)\s*\(([^()]*)\)\s*$
 
 var routingPolicyRE = regexp.MustCompile(`^` + regexp.QuoteMeta(policySettings) + `\w+$`)
 
-// addSetting makes a setting known whose name ends with a policy or a database.
+// addSetting makes a setting known whose name has one of a policy, a database, or
+// an identity provider.
 func addSetting(name string) {
 	database, ofDatabase := strings.CutPrefix(name, leaderTagSetting+".")
 	switch {
@@ -56,6 +57,10 @@ func addSetting(name string) {
 	case routingPolicyRE.MatchString(name):
 		settings = append(settings, setting{name: name, value: "all()", valid: aRoutingPolicy, used: true,
 			description: "From which servers of a cluster the clients read that ask for this policy. The one named default is for the others."})
+	case singleSignOnRE.MatchString(name):
+		if provider := strings.ToLower(singleSignOnRE.FindStringSubmatch(name)[1]); settingNamed(singleSignOnSettings+provider+".audience") == nil {
+			settings = append(settings, singleSignOnSettingsOf(provider)...)
+		}
 	case ofDatabase && database != "":
 		settings = append(settings, setting{name: name, valid: aText, used: true,
 			description: "The tag of the servers that should take the writes of this database, before all others."})

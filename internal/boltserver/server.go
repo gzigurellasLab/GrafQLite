@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,42 +142,39 @@ var manifestVersion = boltVersion{255, 1}
 type Server struct {
 	// loginTimeout limits how long a client may take to authenticate. Zero
 	// means defaultLoginTimeout.
-	loginTimeout   time.Duration
-	db             *db.DB
-	manager        *db.Manager
-	version        string // advertised to clients in the HELLO response
-	users          map[string]User
-	usersMu        sync.RWMutex
-	logins         loginLimit
-	transactions   openTransactions
-	usersPath      string
-	sharedUsers    *db.SharedEntry // instead of the path in a cluster
-	loadError      error           // the stored users cannot be read
-	rolePrivileges map[string][]Privilege
-	immutableRoles map[string]bool
-	changedRoles   map[string]bool // see built_in_roles.go
-	authRules      map[string]AuthRule
-	oidcProviders  map[string]configuredOIDCProvider
-	// nil preserves the local profile's legacy behavior; a non-nil map is an
-	// explicit ABAC provider allowlist, and an empty map disables ABAC rules.
-	abacAuthorizationProviders map[string]bool
-	connectionsMu              sync.RWMutex
-	connections                map[string]map[string]any
-	connectionStates           map[string]*connState
-	connectionSequence         atomic.Uint64
-	querySequence              atomic.Uint64
-	queryLog                   *queryLog
-	securityLog                *securityLog
-	relays                     *relayDialer // nil without server-side routing
-	tlsReloadMu                sync.RWMutex
-	tlsReloader                func() error
-	catalog                    *catalogChanges // only in the view of a transaction
-	lifecycleMu                sync.Mutex
-	lifecycleTail              <-chan struct{}
-	lifecycleDatabaseTails     map[string]<-chan struct{}
-	lifecyclePending           map[string]<-chan struct{} // jobs that later statements on a database wait for
-	lifecycleNextID            uint64
-	lifecycleStates            map[string]databaseLifecycleState
+	loginTimeout           time.Duration
+	db                     *db.DB
+	manager                *db.Manager
+	version                string // advertised to clients in the HELLO response
+	users                  map[string]User
+	usersMu                sync.RWMutex
+	logins                 loginLimit
+	transactions           openTransactions
+	usersPath              string
+	sharedUsers            *db.SharedEntry // instead of the path in a cluster
+	loadError              error           // the stored users cannot be read
+	rolePrivileges         map[string][]Privilege
+	immutableRoles         map[string]bool
+	changedRoles           map[string]bool // see built_in_roles.go
+	authRules              map[string]AuthRule
+	providers              loginProviders
+	connectionsMu          sync.RWMutex
+	connections            map[string]map[string]any
+	connectionStates       map[string]*connState
+	connectionSequence     atomic.Uint64
+	querySequence          atomic.Uint64
+	queryLog               *queryLog
+	securityLog            *securityLog
+	relays                 *relayDialer // nil without server-side routing
+	tlsReloadMu            sync.RWMutex
+	tlsReloader            func() error
+	catalog                *catalogChanges // only in the view of a transaction
+	lifecycleMu            sync.Mutex
+	lifecycleTail          <-chan struct{}
+	lifecycleDatabaseTails map[string]<-chan struct{}
+	lifecyclePending       map[string]<-chan struct{} // jobs that later statements on a database wait for
+	lifecycleNextID        uint64
+	lifecycleStates        map[string]databaseLifecycleState
 }
 
 // NewServer constructs a Bolt server over d, advertising versionString (e.g. "graphdb 1.0").
@@ -283,76 +279,23 @@ func copyUsers(users map[string]User) map[string]User {
 	}
 	out := make(map[string]User, len(users))
 	for name, user := range users {
-		user.Roles = append([]string(nil), user.Roles...)
-		user.Tags = append([]string(nil), user.Tags...)
-		user.AuthProviders = append([]UserAuthProvider(nil), user.AuthProviders...)
-		user.OIDCClaims = cloneAuthAttributes(user.OIDCClaims)
-		out[name] = user
+		out[name] = copyUser(user)
 	}
 	return out
+}
+
+func copyUser(user User) User {
+	user.Roles = append([]string(nil), user.Roles...)
+	user.Tags = append([]string(nil), user.Tags...)
+	user.AuthProviders = append([]UserAuthProvider(nil), user.AuthProviders...)
+	user.OIDCClaims = cloneAuthAttributes(user.OIDCClaims)
+	return user
 }
 
 func (s *Server) authEnabled() bool {
 	s.usersMu.RLock()
 	defer s.usersMu.RUnlock()
 	return len(s.users) != 0
-}
-
-func (s *Server) lookupUser(name string) (User, bool) {
-	s.usersMu.RLock()
-	user, ok := s.users[name]
-	user.Roles = append([]string(nil), user.Roles...)
-	user.Tags = append([]string(nil), user.Tags...)
-	user.AuthProviders = append([]UserAuthProvider(nil), user.AuthProviders...)
-	user.OIDCClaims = cloneAuthAttributes(user.OIDCClaims)
-	rules := make([]AuthRule, 0, len(s.authRules))
-	for _, rule := range s.authRules {
-		rule.Roles = append([]string(nil), rule.Roles...)
-		rules = append(rules, rule)
-	}
-	providers := cloneABACAuthorizationProviders(s.abacAuthorizationProviders)
-	s.usersMu.RUnlock()
-	sort.Slice(rules, func(i, j int) bool { return rules[i].Name < rules[j].Name })
-	if ok {
-		user.Roles = authRuleGrantedRoles(rules, user, providers, time.Now())
-	}
-	return user, ok
-}
-
-func (s *Server) lookupOIDCUser(provider, subject string, claims map[string]any) (string, User, bool) {
-	s.usersMu.RLock()
-	var name string
-	var user User
-	for candidate, configured := range s.users {
-		for _, authProvider := range authProvidersForUser(configured) {
-			configuredProvider, isOIDC := oidcProviderNameForUserAuth(authProvider.Name)
-			if isOIDC && strings.EqualFold(configuredProvider, provider) && authProvider.ID == subject && authProvider.ID != "" {
-				name, user = candidate, configured
-				break
-			}
-		}
-		if name != "" {
-			break
-		}
-	}
-	if name == "" {
-		s.usersMu.RUnlock()
-		return "", User{}, false
-	}
-	user.Roles = append([]string(nil), user.Roles...)
-	user.Tags = append([]string(nil), user.Tags...)
-	user.AuthProviders = append([]UserAuthProvider(nil), user.AuthProviders...)
-	user.OIDCClaims = cloneAuthAttributes(claims)
-	rules := make([]AuthRule, 0, len(s.authRules))
-	for _, rule := range s.authRules {
-		rule.Roles = append([]string(nil), rule.Roles...)
-		rules = append(rules, rule)
-	}
-	providers := cloneABACAuthorizationProviders(s.abacAuthorizationProviders)
-	s.usersMu.RUnlock()
-	sort.Slice(rules, func(i, j int) bool { return rules[i].Name < rules[j].Name })
-	user.Roles = authRuleGrantedRoles(rules, user, providers, time.Now())
-	return name, user, true
 }
 
 // loadUsers reads the stored users, roles, privileges, and rules. After an

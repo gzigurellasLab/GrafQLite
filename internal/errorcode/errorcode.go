@@ -214,6 +214,9 @@ func Status(code, message string) (status, description string) {
 	case strings.HasPrefix(code, "Neo.ClientError.Request."):
 		status = "08N06"
 		description = "error: connection exception - protocol error. General network protocol error."
+	case code == "Neo.ClientError.Security.AuthorizationExpired" || code == "Neo.ClientError.Security.TokenExpired":
+		status = "42NFE"
+		description = "error: syntax error or access rule violation - auth info expired. Authentication and/or authorization info expired."
 	case code == "Neo.ClientError.Security.Forbidden":
 		status = "42NFF"
 		description = "error: syntax error or access rule violation - permission/access denied. Access denied, see the security logs for details."

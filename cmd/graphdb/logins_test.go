@@ -22,8 +22,13 @@ func startAlone(t *testing.T, settings ...string) *testProcess {
 // runAs executes a query for a client.
 func (p *testProcess) runAs(client neo4j.AuthToken, query string) ([]any, error) {
 	p.t.Helper()
+	return p.runWith("bolt", client, query)
+}
+
+func (p *testProcess) runWith(scheme string, client neo4j.AuthToken, query string) ([]any, error) {
+	p.t.Helper()
 	ctx := context.Background()
-	driver, err := neo4j.NewDriverWithContext("bolt://localhost:"+p.ports[0], client)
+	driver, err := neo4j.NewDriverWithContext(scheme+"://localhost:"+p.ports[0], client)
 	if err != nil {
 		p.t.Fatal(err)
 	}

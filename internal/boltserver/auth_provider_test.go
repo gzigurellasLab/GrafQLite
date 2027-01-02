@@ -4,7 +4,7 @@ import "testing"
 
 func TestUndefinedAuthProvider(t *testing.T) {
 	server, _ := roleServer(t)
-	server.oidcProviders = map[string]configuredOIDCProvider{"okta": {}}
+	server.providers.Authentication = []string{"native", "oidc-okta"}
 	run := outcomes(server, nil)
 	note := func(name string) string {
 		return "00N72 The auth provider is not defined. The auth provider `" + name + "` is not defined in the configuration. " +
