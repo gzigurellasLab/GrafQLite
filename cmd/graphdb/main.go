@@ -363,6 +363,9 @@ func cmdServe(args []string) {
 	if err := options.apply(); err != nil {
 		fatal(err)
 	}
+	if inCluster() {
+		fatal(fmt.Errorf("%s needs serve-root, as a cluster has several databases", cypher.ClusterEndpointsSetting))
+	}
 	d, err := db.Open(dbPath)
 	if err != nil {
 		fatal(err)
@@ -374,9 +377,9 @@ func cmdServe(args []string) {
 		fatal(err)
 	}
 	if len(users) != 0 {
-		srv = boltserver.NewServerWithUsers(d, "GrafQLite 1.0", users)
+		srv = boltserver.NewServerWithUsers(d, serverVersion, users)
 	} else {
-		srv = boltserver.NewServer(d, "GrafQLite 1.0")
+		srv = boltserver.NewServer(d, serverVersion)
 	}
 	ln, err := options.openListener(srv)
 	if err != nil {
@@ -415,6 +418,9 @@ func validateWebSecurity(listen string) error {
 	return fmt.Errorf("refusing non-loopback web UI bind %q; use localhost or a loopback address", listen)
 }
 
+// serverVersion is what clients see of this server.
+const serverVersion = "GrafQLite 1.0"
+
 // cmdServeRoot exposes a persistent catalog of named databases over Bolt.
 // Each immediate subdirectory is opened as a database; gql is created as the
 // default when absent. Network and authentication options mirror serve.
@@ -432,11 +438,15 @@ func cmdServeRoot(args []string) {
 	if err := options.apply(); err != nil {
 		fatal(err)
 	}
-	m, err := db.OpenManager(root)
+	m, node, err := openRoot(root, options)
 	if err != nil {
 		fatal(err)
 	}
-	defer m.Close()
+	if node != nil {
+		defer node.Close()
+	} else {
+		defer m.Close()
+	}
 	for name, err := range m.FailedDatabases() {
 		fmt.Fprintf(os.Stderr, "gql: database %q is unavailable: %v\n", name, err)
 	}
@@ -446,13 +456,16 @@ func cmdServeRoot(args []string) {
 		fatal(err)
 	}
 	if len(users) != 0 {
-		srv = boltserver.NewServerWithManagerUsers(m, "GrafQLite 1.0", users)
+		srv = boltserver.NewServerWithManagerUsers(m, serverVersion, users)
 	} else {
-		srv = boltserver.NewServerWithManager(m, "GrafQLite 1.0")
+		srv = boltserver.NewServerWithManager(m, serverVersion)
 	}
 	ln, err := options.openListener(srv)
 	if err != nil {
 		fatal(err)
+	}
+	if node != nil {
+		node.Start()
 	}
 	fmt.Printf("Bolt server listening on %s (database root: %s)\n", ln.Addr(), m.Root())
 	if err := srv.Serve(ln); err != nil {

@@ -19,6 +19,7 @@ const maxMessage = 64 << 20
 // status is what servers tell each other all the time.
 type status struct {
 	Server    string                `json:"server"`
+	Version   string                `json:"version,omitempty"`
 	Addresses addresses             `json:"addresses"`
 	Cluster   string                `json:"cluster,omitempty"`
 	Primary   bool                  `json:"primary"` // may found a cluster and decide about its catalogs

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -27,7 +28,6 @@ type serveOptions struct {
 
 func parseServeOptions(args []string) (serveOptions, error) {
 	options := serveOptions{
-		port: "7687", listen: "127.0.0.1",
 		user: os.Getenv("GQL_BOLT_USERNAME"), password: os.Getenv("GQL_BOLT_PASSWORD"),
 		webPort: "8080", webListen: "127.0.0.1",
 	}
@@ -85,8 +85,10 @@ func (o serveOptions) check() error {
 	if o.defaultLanguage != "" && o.defaultLanguage != "5" && o.defaultLanguage != "25" {
 		return fmt.Errorf("--default-language must be 5 or 25, got %q", o.defaultLanguage)
 	}
-	if err := validatePort("--port", o.port); err != nil {
-		return err
+	if o.port != "" {
+		if err := validatePort("--port", o.port); err != nil {
+			return err
+		}
 	}
 	return validatePort("--web-port", o.webPort)
 }
@@ -129,13 +131,17 @@ func (o serveOptions) users() map[string]boltserver.User {
 }
 
 // apply sets what the options say about the whole process.
-func (o serveOptions) apply() error {
+func (o *serveOptions) apply() error {
 	cypher.SetAuthEnabled(len(o.users()) != 0)
 	for _, setting := range o.settings {
 		if err := cypher.SetAtStartup(setting); err != nil {
 			return fmt.Errorf("--setting: %w", err)
 		}
 	}
+	address, _ := cypher.SettingAtStartup(cypher.BoltListenSetting)
+	defaultHost, _ := cypher.SettingAtStartup(cypher.DefaultListenSetting)
+	host, port, _ := cypher.SplitAddress(address, defaultHost, "7687")
+	o.listen, o.port = cmp.Or(o.listen, host), cmp.Or(o.port, port)
 	if o.defaultLanguage != "" {
 		if err := cypher.SetDefaultLanguage(o.defaultLanguage); err != nil {
 			return err

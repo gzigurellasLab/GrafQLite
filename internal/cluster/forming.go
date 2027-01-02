@@ -136,7 +136,7 @@ func (n *Node) givePromise(wanted promise) (given bool, err error) {
 
 // join asks a server of an existing cluster for a place.
 func (n *Node) join(ctx context.Context, address string) error {
-	request := joinRequest{Server: n.describeServer(), Primary: n.config.Primary}
+	request := joinRequest{Server: n.self, Primary: n.config.Primary}
 	answer, err := ask[joinAnswer](ctx, n, address, "join", request)
 	if err == nil && answer.Leader != "" {
 		answer, err = ask[joinAnswer](ctx, n, answer.Leader, "join", request)

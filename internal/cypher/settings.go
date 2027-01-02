@@ -138,7 +138,9 @@ func aByteSize(minimum string, least float64) validValues {
 	}}
 }
 
-var settings = []setting{
+var settings = slices.Concat(generalSettings, clusterSettings)
+
+var generalSettings = []setting{
 	{name: "db.checkpoint", value: "PERIODIC", valid: oneOf("PERIODIC", "CONTINUOUS", "VOLUME", "VOLUMETRIC"),
 		description: "When checkpoints happen." + checkpointsOfItsOwn},
 	{name: "db.checkpoint.interval.time", value: "15m", valid: aDuration("", 0),
