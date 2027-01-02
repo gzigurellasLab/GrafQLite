@@ -94,7 +94,7 @@ func TestQueryLog(t *testing.T) {
 			}
 			entries()
 			want := byte(msgSuccess)
-			if test.fails {
+			if test.fails && !strings.HasPrefix(test.query, "RETURN") { // an error comes with the rows
 				want = msgFailure
 			}
 			client.expect(want, msgRun, test.query, map[string]any{"a": "it's", "b": []any{int64(1), map[string]any{"c": nil}}},
@@ -144,7 +144,7 @@ func TestQueryLogHasTransactions(t *testing.T) {
 		transaction(last)
 		want("INFO  Transaction started: {app: 'test'}", "INFO  RETURN 1 AS x - {} - {app: 'test'}", "INFO  Transaction ended: {app: 'test'}")
 	}
-	client.expect(msgFailure, msgRun, "RETURN 1 / 0", map[string]any{}, map[string]any{})
+	client.expect(msgSuccess, msgRun, "RETURN 1 / 0", map[string]any{}, map[string]any{})
 	client.expect(msgSuccess, msgReset)
 	want("INFO  Transaction started: {}", "ERROR RETURN 1 / 0 - {} - {} - / by zero", "INFO  Transaction ended: {}")
 

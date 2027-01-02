@@ -2,6 +2,7 @@ package boltserver
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	bolt "github.com/gzigurellasLab/GrafQLite/internal/bolt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/errorcode"
 )
 
 func (s *Server) dispatchHello(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
@@ -235,12 +237,18 @@ func (s *Server) dispatchRoute(w *bufio.Writer, cs *connState, ps *bolt.PackStru
 	return true
 }
 
+// refusedLate tells whether an error says that the query may not run at all,
+// although only its execution has found that.
+func refusedLate(err error) bool {
+	return errors.As(err, new(*cypher.SyntaxError)) || strings.HasPrefix(boltErrorCode(err), "Neo.ClientError.Security.")
+}
+
 func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	if !cs.inTransaction() {
 		cs.clearResults()
 	}
 	if cs.inTransaction() {
-		if err := cs.endedError(); err != nil {
+		if err := cmp.Or(cs.endedError(), cs.failedQuery()); err != nil {
 			s.sendError(w, cs, err)
 			return true
 		}
@@ -523,8 +531,34 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		cs.txMetadata = nil
 	}
 	s.updateConnection(cs)
+	sendFields := func(result *pendingResult) {
+		fields := make([]any, len(result.cols))
+		for i, c := range result.cols {
+			fields[i] = c
+		}
+		meta := map[string]any{}
+		if implicitTransaction {
+			meta = s.databaseNotice(cs, fieldAt(ps, 2))
+		} else {
+			meta["qid"] = cs.queries
+		}
+		meta["fields"], meta["t_first"] = fields, result.available.Sub(cs.queryStarted).Milliseconds()
+		if cs.results == nil {
+			cs.results = make(map[int64]*pendingResult)
+		}
+		cs.results[cs.queries] = result
+		cs.queries++
+		s.sendSuccessMap(w, meta)
+	}
 	if qerr != nil {
-		s.sendError(w, cs, cs.whyEnded(qerr))
+		qerr = cs.whyEnded(qerr)
+		columns := cs.queryProgress.Columns()
+		if len(columns) == 0 || refusedLate(qerr) || cs.inbox.interrupted() {
+			s.sendError(w, cs, qerr)
+			return true
+		}
+		cs.failure, cs.failureCode = errorcode.Message(qerr.Error()), boltErrorCode(qerr) // for the log
+		sendFields(&pendingResult{cols: columns, available: time.Now(), failure: qerr})
 		return true
 	}
 	// The summary names the session database, even when the query has a USE clause.
@@ -565,26 +599,10 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	addStatuses(summary, cs.version, statuses, len(res.Columns), hasRows, res.Plan != nil && res.Profile == nil)
 	result := &pendingResult{cols: res.Columns, rows: rows, summary: summary, dialect: cs.dialect, available: time.Now(), live: res.Live}
 	result.dialect.Database, result.dialect.Foreign = res.Database, res.Foreign
-	fields := make([]any, len(res.Columns))
-	for i, c := range res.Columns {
-		fields[i] = c
-	}
-	meta := map[string]any{}
-	if implicitTransaction {
-		meta = s.databaseNotice(cs, fieldAt(ps, 2))
-	}
-	meta["fields"], meta["t_first"] = fields, result.available.Sub(cs.queryStarted).Milliseconds()
-	if cs.results == nil {
-		cs.results = make(map[int64]*pendingResult)
-	}
-	cs.results[cs.queries] = result
 	if implicitTransaction {
 		s.addBookmark(cs, summary, query)
-	} else {
-		meta["qid"] = cs.queries
 	}
-	cs.queries++
-	s.sendSuccessMap(w, meta)
+	sendFields(result)
 	return true
 }
 
@@ -782,8 +800,9 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		s.sendSuccessMap(w, s.databaseNotice(cs, fieldAt(ps, 0)))
 
 	case msgCommit:
+		failed := cs.failedQuery()
 		cs.clearResults() // a result cannot be read after its transaction
-		if ended := cs.endedError(); ended != nil {
+		if ended := cmp.Or(cs.endedError(), failed); ended != nil {
 			if cs.remoteTxn != nil {
 				_ = cs.remoteTxn.Rollback()
 				cs.remoteTxn = nil

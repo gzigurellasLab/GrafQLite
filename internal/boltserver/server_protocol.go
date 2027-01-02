@@ -2,6 +2,7 @@ package boltserver
 
 import (
 	"bufio"
+	"cmp"
 	"io"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 // has the summary can ask other connections about the query.
 // ended gives the error that stops them.
 func (s *Server) stream(w *bufio.Writer, p *pendingResult, n int64, discard bool, ended func() error, finish func()) error {
-	if err := ended(); err != nil {
+	if err := cmp.Or(ended(), p.failure); err != nil {
 		return err
 	}
 	if p.live != nil && !discard {
