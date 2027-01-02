@@ -54,9 +54,18 @@ func (s *Server) changeServers(unresolved *cypher.ServerCommand, params cypher.P
 	names, options := command.names, command.options
 	switch command.Verb {
 	case "REALLOCATE":
-		return s.manager.ReallocateDatabases(command.DryRun)
+		result, err := s.manager.ReallocateDatabases(command.DryRun)
+		if err == nil && len(result.Rows) == 0 {
+			result.Statuses = append(result.Statuses, nothingReallocated())
+		}
+		return result, err
 	case "DEALLOCATE":
-		return s.manager.DeallocateServers(names, command.DryRun)
+		cordoned := s.cordonedServers()
+		result, err := s.manager.DeallocateServers(names, command.DryRun)
+		if err == nil {
+			result.Statuses = append(result.Statuses, cordoned...)
+		}
+		return result, err
 	case "CREATE":
 		if options != nil {
 			_, err = s.manager.CreateServerWithOptions(names[0], options)
@@ -64,6 +73,9 @@ func (s *Server) changeServers(unresolved *cypher.ServerCommand, params cypher.P
 		}
 		_, err = s.manager.CreateServer(names[0], command.address)
 	case "ENABLE":
+		if len(options) == 0 && s.manager.ServerState(names[0]) == "Enabled" {
+			return &cypher.Result{Statuses: []any{serverAlreadyEnabled(names[0])}}, nil
+		}
 		err = s.manager.EnableServer(names[0], options)
 	case "ALTER":
 		err = s.manager.AlterServer(names[0], options)

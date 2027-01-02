@@ -30,6 +30,30 @@ func (m *Manager) ServerTags(selector string) []string {
 	return slices.Clone(m.topology.Servers[index].Tags)
 }
 
+// ServerState returns the state of the server with this name or ID, or "".
+func (m *Manager) ServerState(selector any) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	name, _ := selector.(string)
+	if index := findManagedServer(m.topology, name); index >= 0 {
+		return m.topology.Servers[index].State
+	}
+	return ""
+}
+
+// ServersInState returns the IDs of these servers in order.
+func (m *Manager) ServersInState(state string) (ids []string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, server := range m.topology.Servers {
+		if server.State == state {
+			ids = append(ids, server.ID)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // readServerTags checks the tags of a server, which are stored in lower case.
 func readServerTags(value any) ([]string, error) {
 	values, isList := value.([]any)

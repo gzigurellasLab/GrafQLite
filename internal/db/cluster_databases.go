@@ -305,6 +305,7 @@ type ServerProgress struct {
 	Server, Address string
 	Copy            bool // it has one, or has to get one
 	Done            bool
+	Live            bool
 }
 
 // ClusterProgress returns the progress of every server with a database, which
@@ -324,14 +325,14 @@ func (m *Manager) ClusterProgress(id string) []ServerProgress {
 		copy, member := wanted.On(server.ID)
 		state, open := m.cluster.copyOn(server.ID, id)
 		files := m.cluster.hasFiles(server.ID, id)
-		one := ServerProgress{Server: server.ID, Address: server.Address, Copy: member || files}
+		one := ServerProgress{Server: server.ID, Address: server.Address, Copy: member || files, Live: m.cluster.isLive(server.ID)}
 		switch {
 		case member && !stopped:
 			one.Done = state.Online && state.Failure == "" && state.Votes == copy.Primary
 		case member:
-			one.Done = !open && m.cluster.isLive(server.ID)
+			one.Done = !open && one.Live
 		default:
-			one.Done = !files && m.cluster.isLive(server.ID)
+			one.Done = !files && one.Live
 		}
 		progress = append(progress, one)
 	}

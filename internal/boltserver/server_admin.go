@@ -114,7 +114,11 @@ func (s *Server) executeAdminQueryWithParams(requester *connState, query string,
 		if err == nil {
 			var resolved *databaseCommand
 			if resolved, err = resolveDatabaseCommand(command, params); err == nil {
+				notifications := s.allocationNotifications(resolved)
 				result, err := s.executeDatabaseCommand(requester, resolved)
+				if err == nil {
+					result.Statuses = append(notifications, result.Statuses...)
+				}
 				return result, true, err
 			}
 		}
