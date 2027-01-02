@@ -104,6 +104,27 @@ func TestImportOptions(t *testing.T) {
 	}
 }
 
+// Like in Neo4j, all files after an option belong to it.
+func TestImportOfSeveralSources(t *testing.T) {
+	nodes := []bulkimport.Source{{Names: []string{"A"}, Files: []string{"a.csv"}}, {Files: []string{"b.csv", "c.csv"}}, {Names: []string{"D"}, Files: []string{"d.csv"}}}
+	relationships := []bulkimport.Source{{Names: []string{"R"}, Files: []string{"r.csv"}}, {Names: []string{"S"}, Files: []string{"s.csv"}}}
+	for _, arguments := range []string{
+		"x.gqlite --nodes A=a.csv b.csv,c.csv D=d.csv --relationships R=r.csv S=s.csv",
+		"x.gqlite --nodes=A=a.csv b.csv,c.csv --strict --nodes D=d.csv --relationships=R=r.csv S=s.csv",
+		"--nodes A=a.csv b.csv,c.csv D=d.csv --relationships R=r.csv S=s.csv x.gqlite",
+		"--relationships R=r.csv S=s.csv --nodes A=a.csv b.csv,c.csv D=d.csv -- x.gqlite",
+		"--nodes A=a.csv b.csv,c.csv D=d.csv x.gqlite --relationships=R=r.csv --relationships=S=s.csv",
+	} {
+		path, options, err := importOptions("full", strings.Fields(arguments))
+		if err != nil || path != "x.gqlite" || !reflect.DeepEqual(options.Nodes, nodes) || !reflect.DeepEqual(options.Relationships, relationships) {
+			t.Errorf("%s: got %q, %+v, %+v, %v", arguments, path, options.Nodes, options.Relationships, err)
+		}
+	}
+	if _, _, err := importOptions("full", []string{"x.gqlite", "--nodes"}); err == nil || !strings.Contains(err.Error(), "needs an argument: -nodes") {
+		t.Errorf("error %v", err)
+	}
+}
+
 func TestImportIncremental(t *testing.T) {
 	directory := t.TempDir()
 	for name, text := range map[string]string{
