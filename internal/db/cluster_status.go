@@ -58,6 +58,7 @@ type CopyEnd struct {
 type CopyState struct {
 	Online  bool         `json:"online,omitempty"` // queries can use it
 	Leads   bool         `json:"leads,omitempty"`
+	Votes   bool         `json:"votes,omitempty"`   // it is a primary for the others too
 	Version uint64       `json:"version,omitempty"` // see DB.Version
 	Info    DatabaseInfo `json:"info"`
 	Started time.Time    `json:"started,omitzero"`
@@ -99,7 +100,9 @@ func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *Cluster
 			one.Role, one.Writer = "secondary", state.Leads && !status.ReadOnly
 			if member.Primary {
 				one.Role = "primary"
-				status.Primaries++
+				if state.Votes {
+					status.Primaries++
+				}
 			} else {
 				status.Secondaries++
 			}
@@ -112,7 +115,7 @@ func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *Cluster
 				one.CurrentStatus = "dirty"
 			case !known:
 				one.CurrentStatus = "starting"
-			case !state.Online:
+			case !state.Online, member.Primary && !state.Votes:
 				one.CurrentStatus = "store copying"
 			}
 		}

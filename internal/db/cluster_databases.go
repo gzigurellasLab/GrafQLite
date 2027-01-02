@@ -314,13 +314,13 @@ func (m *Manager) ClusterProgress(id string) []ServerProgress {
 	}
 	var progress []ServerProgress
 	for _, server := range m.topology.Servers {
-		_, member := wanted.On(server.ID)
+		copy, member := wanted.On(server.ID)
 		state, open := m.cluster.copyOn(server.ID, id)
 		files := m.cluster.hasFiles(server.ID, id)
 		one := ServerProgress{Server: server.ID, Address: server.Address, Copy: member || files}
 		switch {
 		case member && !stopped:
-			one.Done = state.Online && state.Failure == ""
+			one.Done = state.Online && state.Failure == "" && state.Votes == copy.Primary
 		case member:
 			one.Done = !open && m.cluster.isLive(server.ID)
 		default:

@@ -110,8 +110,10 @@ func (m *member) status(state db.CopyState) copyStatus {
 	if err := group.Err(); err != nil {
 		state.Failure, state.Online = err.Error(), false
 	}
+	members := group.Members()
+	state.Votes = members[m.config.number] == consensus.Primary
 	return copyStatus{
-		Number: m.config.number, Leader: group.Leader(), Members: group.Members(), State: state,
+		Number: m.config.number, Leader: group.Leader(), Members: members, State: state,
 		Term: group.Term(), Last: group.Last().Index, Applied: group.Applied(),
 	}
 }

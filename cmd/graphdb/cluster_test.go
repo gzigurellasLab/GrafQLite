@@ -161,7 +161,8 @@ func TestServeRootFormsACluster(t *testing.T) {
 	}
 	servers[0].waitFor("system", `SHOW SERVERS YIELD tags RETURN DISTINCT tags[0] + ' ' + tags[1]`, "local test")
 
-	// The process that takes the writes dies.
+	// The process that takes the writes dies. The others need both votes.
+	servers[0].waitFor("system", `SHOW DATABASE neo4j YIELD currentStatus RETURN currentStatus`, "online", "online", "online")
 	leader := servers[0].run("bolt", "system", `SHOW DATABASE neo4j YIELD address, writer WHERE writer RETURN address`)[0]
 	lost := slices.IndexFunc(servers, func(p *testProcess) bool { return leader == "localhost:"+p.ports[0] })
 	if lost < 0 {
