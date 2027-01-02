@@ -120,6 +120,7 @@ var commands = map[string]func(args []string){
 	"set-initial-password": cmdSetInitialPassword,
 	"unbind-system-db":     cmdUnbindSystem,
 	"unbind-server":        cmdUnbindServer,
+	"validate-config":      cmdValidateConfig,
 	"help":                 cmdHelp,
 	"-h":                   cmdHelp,
 	"--help":               cmdHelp,
@@ -177,6 +178,7 @@ const usageText = `usage:
 	                         [--default-language 5|25] [--setting NAME=VALUE]...
 	                         [--config FILE] [--expand-commands]
 	gql set-initial-password <database|directory> [PASSWORD] [--require-password-change] [--additional-config FILE]
+	gql validate-config <file> [--expand-commands]
 	gql unbind-system-db <directory> [--archive-path FILE|DIRECTORY]
 	                         take the catalogs of a stopped server out of a lost cluster
 	gql unbind-server <directory> [--archive-path FILE|DIRECTORY]
